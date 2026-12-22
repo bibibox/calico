@@ -35,9 +35,15 @@ func TestParseClaudePromptSuggestion(t *testing.T) {
 	}
 }
 
+// codexReplayed is a fakeCodexDaemon reply that sends more messages after its result.
+type codexReplayed struct {
+	result any
+	after  []map[string]any
+}
+
 // fakeCodexDaemon serves the shared daemon's socket under a fresh CODEX_HOME,
 // answering each request from reply (called under a lock) and recording the
-// methods called.
+// methods called ("" for an answer to one of its own requests).
 func fakeCodexDaemon(t *testing.T, reply func(method string, params map[string]any) any) (sock string, calls func() []string, mu *sync.Mutex) {
 	t.Helper()
 	home, err := os.MkdirTemp("/tmp", "cx") // short: unix socket paths are limited
@@ -75,9 +81,16 @@ func fakeCodexDaemon(t *testing.T, reply func(method string, params map[string]a
 			}
 			mu.Lock()
 			methods = append(methods, m.Method)
-			out, _ := json.Marshal(map[string]any{"id": *m.ID, "result": reply(m.Method, m.Params)})
+			res := reply(m.Method, m.Params)
 			mu.Unlock()
-			ws.Write(r.Context(), websocket.MessageText, out)
+			more, _ := res.(codexReplayed)
+			if more.after != nil {
+				res = more.result
+			}
+			for _, msg := range append([]map[string]any{{"id": *m.ID, "result": res}}, more.after...) {
+				out, _ := json.Marshal(msg)
+				ws.Write(r.Context(), websocket.MessageText, out)
+			}
 		}
 	})}
 	go srv.Serve(ln)

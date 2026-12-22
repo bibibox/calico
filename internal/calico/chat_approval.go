@@ -177,8 +177,10 @@ type Choice struct {
 
 type Approval struct {
 	// ID fingerprints the dialog's content (approvalID); an answer carries it
-	// so it is refused once the dialog on screen has changed.
+	// so it is refused once the dialog on screen has changed. Key, with a Call,
+	// takes in all the screen shows, and an answer carries it instead.
 	ID       string   `json:"id"`
+	Key      string   `json:"key,omitempty"`
 	Title    string   `json:"title"`
 	Question string   `json:"question"`
 	Choices  []Choice `json:"choices"`
@@ -186,6 +188,9 @@ type Approval struct {
 	Freeform bool   `json:"freeform,omitempty"`
 	Hint     string `json:"hint,omitempty"`
 	Screen   string `json:"screen"`
+	// Call is the command or edit it asks leave for, laid out (ask_call.go);
+	// nil for any other dialog. The rest above stays the screen's word.
+	Call *askCall `json:"call,omitempty"`
 	// Interaction is its showing (interactions.go): an answer carries its ID
 	// so it lands on this one, once, never on another alike that came after.
 	Interaction *Interaction `json:"interaction,omitempty"`
@@ -447,7 +452,7 @@ func moveKeys(cur, idx int) []string {
 func parseApproval(screen string) Approval {
 	a := parseDialog(screen)
 	if len(a.Choices) > 0 {
-		a.ID = approvalID(a)
+		a.fingerprint()
 	}
 	return a
 }
@@ -796,6 +801,9 @@ func parseDialog(screen string) Approval {
 		a.Freeform = false
 	}
 	a.Question = dialogQuestion(lines, rules, start, true)
+	if numbered && len(a.Choices) > 0 {
+		a.Call = screenCall(screen, a.Choices[0].Label)
+	}
 	return a
 }
 

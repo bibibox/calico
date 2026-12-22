@@ -100,7 +100,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const sc = { state: { todo: [{ kind: "ask", pane_id: "p1", ask: { id: "d1", interaction: { id: "i1" } } }] }, _liveAsks: { ref: null, map: new Map() },
     dismissBlockedToast() {}, scheduleLiveUpdates: () => updates++, LIVE_SIDE: 1, LIVE_HEAD: 2, LIVE_SUPER: 4, superBodyKey: "", view: "pane",
     renderPendingBar() {}, syncNavPendingBadge() {} };
-  const S = load(sc, ["askShowing", "syncSuperAskFromLive"]);
+  const S = load(sc, ["askShowing", "sameDialog", "syncSuperAskFromLive"]);
   const live = (it) => ({ status: "blocked", asking: true, approval: { id: "d1", ...(it && { interaction: { id: it } }) } });
   const over = () => (sc._liveAsks.ref === sc.state.todo ? sc._liveAsks.map.get("p1") : undefined);
   S.syncSuperAskFromLive("p1", "", live("i1"));
@@ -133,7 +133,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
     { kind: "ask", pane_id: "p1", ask: { id: "d1", interaction: { id: "i1" } } }] },
     find: () => ({ actions: { approve: true } }), actsOf: (o) => o?.actions || {}, tx, toast() {},
     api: (url, opts) => { asked.push(JSON.parse(JSON.stringify(opts.body))); return Promise.resolve({}); } };
-  const L = load(lc, ["askShowing", "answerAsk", "answerShownAsk", "answerLiveKey", "liveCardAsk"]);
+  const L = load(lc, ["askShowing", "sameDialog", "answerAsk", "answerShownAsk", "answerLiveKey", "liveCardAsk"]);
   const type = (kind, body) => typed.push(...body.keys);
   await L.answerLiveKey("p1", "enter", type, "d1", "i1");
   L.answerLiveKey("p1", "down", type, "d1", "i1");

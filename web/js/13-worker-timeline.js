@@ -1729,8 +1729,9 @@
       delete curAsk.dataset.busy;
       curAsk.style.opacity = "";
     }
-    if (moved) { // folded and scrolled for the last request only
+    if (moved) { // folded, opened and scrolled for the last request only
       setAskFold(curAsk, false);
+      curAsk.classList?.toggle("is-full", false);
       curAsk.scrollTop = 0;
     }
     const curHead = curAsk.querySelector?.(".ask-head");
@@ -1738,6 +1739,8 @@
     if (curHead && nextHead) {
       const cw = curHead.querySelector?.(".who"), nw = nextHead.querySelector?.(".who");
       if (cw && nw && cw.textContent !== nw.textContent) cw.textContent = nw.textContent;
+      const cv = curHead.querySelector?.(".ask-wants"), nv = nextHead.querySelector?.(".ask-wants");
+      if (cv && nv && cv.textContent !== nv.textContent) cv.textContent = nv.textContent;
       const cs = curHead.querySelector?.(".ask-sum"), ns = nextHead.querySelector?.(".ask-sum");
       if (cs && ns && cs.textContent !== ns.textContent) cs.textContent = ns.textContent;
       const cr = curHead.querySelector?.("button[data-raw]"), nr = nextHead.querySelector?.("button[data-raw]");
@@ -1910,6 +1913,12 @@
     if (fold && ask.contains(document.activeElement)) btn.focus({ preventScroll: true }); // its input just hid
     stick(th, was);
   }
+  // Opens a card's long code, or closes it again; like the fold, this page's own.
+  function toggleAskFull(btn, th) {
+    const was = nearBottom(th);
+    btn.closest(".ask")?.classList.toggle("is-full");
+    stick(th, was);
+  }
   function setAskFold(ask, fold) {
     ask.classList?.toggle("is-folded", fold);
     const b = ask.querySelector?.("[data-ask-fold]");
@@ -2002,7 +2011,47 @@
     if (!t) return false;
     return DIALOG_TOOL_GLYPH_RE.test(t) || isDialogToolOutputLine(t);
   }
-  function readDialog(text) {
+  // An agent's stock phrase for asking leave, or for giving it, in the page's language; any other text as it is.
+  function askSaid(text) {
+    const said = [
+      [/^Would you like to run the following command\?$/, "calico.askRunIt", "允许运行这个命令吗？"],
+      [/^Would you like to make the following edits\?$/, "calico.askEditIt", "允许这样修改文件吗？"],
+      [/^Do you want to proceed\?$/, "calico.askContinue", "要继续吗？"],
+      [/^Do you want to create (.+)\?$/, "calico.askCreate", "允许新建 {what} 吗？"],
+      [/^Do you want to make this edit to (.+)\?$/, "calico.askEdit", "允许修改 {what} 吗？"],
+      [/^Do you want to overwrite (.+)\?$/, "calico.askOverwrite", "允许覆盖 {what} 吗？"],
+      [/^Yes(?:, proceed \(y\))?$/, "calico.askYes", "允许"],
+      [/^Yes, and don['’]t ask again for commands that start with `(.+)` \(p\)$/, "calico.askYesPrefix", "允许，以后不再询问以 {what} 开头的命令"],
+      [/^Yes, and don['’]t ask again for these files \(a\)$/, "calico.askYesFiles", "允许，以后不再询问这些文件"],
+      [/^Yes, and don['’]t ask again for: (.+)$/, "calico.askYesRule", "允许，以后不再询问：{what}"],
+      [/^Yes, and switch to auto mode · auto mode handles these prompts for you$/, "calico.askYesAuto", "允许，并切换到自动模式，以后由它处理这类确认"],
+      [/^Yes, and switch to accept edits \(auto-approve file edits and common file commands\) for this session \(shift\+tab\)$/, "calico.askYesEdits", "允许，本会话之后自动同意修改文件和常用文件命令"],
+      [/^No$/, "calico.askNo", "拒绝"],
+      [/^No, and tell (?:Codex|Claude) what to do differently \(esc\)$/, "calico.askNoTell", "拒绝，并告诉它该怎么做"],
+    ];
+    const t = String(text || "").trim();
+    for (const [re, key, zh] of said) {
+      const m = t.match(re);
+      if (m) return tx(key, zh, { what: m[1] || "" });
+    }
+    return text;
+  }
+  // A choice of dialog a as a button says it: the stock ones of a dialog that asks leave for a call (call).
+  function askChoiceSaid(a, c) {
+    return a?.call ? askSaid(c.label) : c.label;
+  }
+  // What a dialog says besides the call it asks leave for: that only a part shows, where it runs, its warnings.
+  function askCallNotes(call) {
+    return [call.cut ? tx("calico.askCut", "内容太长，这里只显示了一部分，全文请到终端查看。") : "", ...String(call.note || "").split("\n")].filter(Boolean);
+  }
+  // A dialog as a card shows it: its title and the blocks under it. call (askCall) is the command or edit it asks
+  // leave for, laid out by the Hub; without one, the dialog's text as its terminal wrapped it.
+  function readDialog(text, call) {
+    if (call) {
+      const run = call.kind === "command";
+      const blocks = [{ code: true, text: call.detail }, ...askCallNotes(call).map((text) => ({ code: false, text }))];
+      return { q: call.reason || (run ? tx("calico.askRunIt", "允许运行这个命令吗？") : askSaid(call.ask)), blocks };
+    }
     let raw = (text || "").split("\n").map((l) => (isBlockArtLine(l) ? "" : l));
     const ind = (l) => l.match(/^ */)[0].length;
     // If Claude's AskUserQuestion tab bar ("☐ Scope  ✔ Submit") is present,
@@ -2112,13 +2161,27 @@
     return `<div class="ask-login-hint" role="note"><svg class="ask-login-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.15" fill="currentColor"/></svg><span class="ask-login-text">${sentence}</span>${retryBtn}</div>`;
   }
 
+  // The text under a card's title. Long code shows its first lines till opened (toggleAskFull).
+  function askBodyHTML(blocks) {
+    return blocks.map((b) => {
+      if (!b.code) return `<p>${esc(b.text)}</p>`;
+      const n = b.text.split("\n").length, long = n > 8 || b.text.length > 800;
+      if (!long) return `<pre class="ctx-code">${esc(b.text)}</pre>`;
+      return `<pre class="ctx-code is-long">${esc(b.text)}</pre>`
+        + `<button type="button" class="ask-more" data-ask-full>${esc(n > 8 ? tx("calico.askShowLines", "显示全部 {n} 行", { n }) : tx("calico.askShowAll", "显示全部"))}</button>`
+        + `<button type="button" class="ask-less" data-ask-full>${esc(tx("calico.askShowLess", "收起"))}</button>`;
+    }).join("");
+  }
+
   // A calm decision sheet: the question as the title, the dialog's text
   // reflowed under it, the choices as a list.
   function askHTML(a, who) {
-    const { q, blocks } = readDialog(a.question);
+    const { q, blocks } = readDialog(a.question, a.call);
     const choices = a.choices || [];
     const isFreeform = !!a.freeform || !choices.length;
-    const body = blocks.map((b) => b.code ? `<pre class="ctx-code">${esc(b.text)}</pre>` : `<p>${esc(b.text)}</p>`).join("");
+    const body = askBodyHTML(blocks);
+    const wants = a.call?.kind === "command" ? tx("calico.askWantsRun", "等你批准运行命令")
+      : a.call?.kind === "edit" ? tx("calico.askWantsEdit", "等你批准修改文件") : tx("calico.askNeedsConfirm", "需要你确认");
     const cardText = [a.question || "", a.screen || "",
       ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     const loginHint = loginAuthHintHTML(cardText);
@@ -2128,13 +2191,13 @@
     const freeformHTML = isFreeform
       ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(freeformPh)}" aria-label="${esc(freeformPh)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("calico.askSend", "发送"))}</button></form>`
       : "";
-    return `<div class="ask" data-ask-id="${esc(a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span>${esc(tx("calico.askNeedsConfirm", "需要你确认"))}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
+    return `<div class="ask" data-ask-id="${esc(a.key || a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}">
+      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(wants)}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
       <button data-raw>${esc(showRaw ? tx("calico.askHideTerm", "收起终端") : tx("calico.askViewTerm", "查看终端"))}</button><button type="button" class="ask-fold" data-ask-fold aria-expanded="true" title="${esc(tx("calico.askFoldTip", "只折叠这张卡片，不会作答"))}">${esc(tx("calico.askFold", "折叠"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${showRaw ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}
       ${choices.length ? `<div class="choices">${choices.map((c, i) => `<button class="choice ${c.current ? "current" : ""}" data-choice="${i}">
-          <span class="n">${esc(c.text || i + 1)}</span><span class="l">${esc(c.label)}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("")}</div>` : ""}
+          <span class="n">${esc(c.text || i + 1)}</span><span class="l">${esc(askChoiceSaid(a, c))}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("")}</div>` : ""}
       ${freeformHTML}
       ${choices.length || isFreeform
         ? `<div class="ask-keys"><button type="button" data-k="esc">${esc(tx("calico.askEscCancel", "Esc 取消"))}</button></div>`
@@ -2195,6 +2258,15 @@
       });
   }
 
+  // A card's answer p came back: one that did nothing leaves the card open to another, if it still shows that request.
+  function askSettled(p, ask, redraw) {
+    const { askId, askInteraction } = ask.dataset;
+    Promise.resolve(p).then((took) => {
+      if (took !== false || ask.dataset.askId !== askId || ask.dataset.askInteraction !== askInteraction) return;
+      delete ask.dataset.busy;
+      ask.style.opacity = "";
+    }).finally(() => setTimeout(redraw, 600));
+  }
   $("#live").addEventListener("mousedown", (e) => { if (e.target.closest(".ask button")) e.preventDefault(); });
   $("#live").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.isComposing || e.keyCode === 229) && e.target?.closest?.(".ask-freeform-input")) {
@@ -2212,6 +2284,7 @@
     const b = e.target.closest("button");
     if (!b || !current) return;
     if (b.hasAttribute("data-ask-fold")) { toggleAskFold(b, $("#thread")); return; }
+    if (b.hasAttribute("data-ask-full")) { toggleAskFull(b, $("#thread")); return; }
     if (b.hasAttribute("data-raw")) { showRaw = !showRaw; if (lastLive) drawLive(lastLive); return; }
     if (!actsOf(find(current)).approve) return; // choices and keys: only where its pane takes dialog answers
     const ask = b.closest(".ask");
@@ -2227,7 +2300,7 @@
     if (ask) {
       ask.dataset.busy = "1";
       ask.style.opacity = ".5";
-      Promise.resolve(p).finally(() => setTimeout(() => { $("#live")._html = ""; }, 600));
+      askSettled(p, ask, () => { $("#live")._html = ""; });
     }
   });
 

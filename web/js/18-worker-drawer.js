@@ -3762,6 +3762,7 @@
       const b = e.target.closest("button");
       if (!b || !wdPaneId) return;
       if (b.hasAttribute("data-ask-fold")) { toggleAskFold(b, wdThreadEl); return; }
+      if (b.hasAttribute("data-ask-full")) { toggleAskFull(b, wdThreadEl); return; }
       if (b.hasAttribute("data-raw")) { wdShowRaw = !wdShowRaw; if (wdLastLive) drawWdLive(wdLastLive); return; }
       if (!wdActs().approve) return; // choices and keys: only where the drawer's run and its pane take dialog answers
       const ask = b.closest(".ask");
@@ -3777,7 +3778,7 @@
       if (ask) {
         ask.dataset.busy = "1";
         ask.style.opacity = ".5";
-        Promise.resolve(p).finally(() => setTimeout(() => { if (wdLiveEl) wdLiveEl._html = ""; }, 600));
+        askSettled(p, ask, () => { if (wdLiveEl) wdLiveEl._html = ""; });
       }
     });
     wdLogEl?.addEventListener("scroll", () => {

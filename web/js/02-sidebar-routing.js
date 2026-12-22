@@ -90,7 +90,7 @@
       statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
       // The question its dialog asks, as the Hub queues it, else what it works on.
       const ask = todoAsks().asks.find((p) => p.pane_id === v.pane_id)?.ask;
-      const question = cleanLabel(ask?.question || ask?.title || "");
+      const question = cleanLabel(ask?.call ? readDialog("", ask.call).q : ask?.question || ask?.title || "");
       const rest = question || (sumText || sub).replace(/^等待确认[：:]\s*/, "");
       subHtml = `<span class="sub-attn">${esc(statusTitle)}</span> · ${esc(rest)}`;
       subCls = "sub item-sum";

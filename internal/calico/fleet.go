@@ -1755,7 +1755,7 @@ func screenAsk(screen string) (a Approval, ok bool) {
 		ok = a.Hint != "" || a.cursors == 1
 	}
 	if ok {
-		a.ID = approvalID(a)
+		a.fingerprint()
 	}
 	return a, ok
 }

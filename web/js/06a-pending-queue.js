@@ -54,7 +54,7 @@
   }
   // The queue as the bar shows it, dialogs by their id and showing.
   function todoSig() {
-    return activeTodo().map((p) => (p.kind === "ask" ? `${p.id}:${p.ask?.id || ""}:${askShowing(p.ask)}` : p.id)).join(",");
+    return activeTodo().map((p) => (p.kind === "ask" ? `${p.id}:${p.ask?.key || p.ask?.id || ""}:${askShowing(p.ask)}` : p.id)).join(",");
   }
   // A dialog's showing (the Hub's interaction id): an answer names it, so it lands on that one only, once.
   function askShowing(ask) {
@@ -62,6 +62,10 @@
   }
   function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked) {
     return isAgentPendingAskVisible(agent) ? confirmation : tx("worker.viewStatus", "待查看");
+  }
+  // Dialogs a and b read alike: all their screens show (key), or as an older node tells them, their last lines (id).
+  function sameDialog(a, b) {
+    return a?.id === b?.id && (!a?.key || !b?.key || a.key === b.key);
   }
   // An open pane's live card sees its menu close or change before the Hub's
   // next snapshot; until then the pane's queued dialog follows the card.
@@ -75,7 +79,7 @@
     const raw = Array.isArray(list) && list.find((p) => p?.kind === "ask" && p.pane_id === pane);
     if (!raw) return;
     // Another dialog, or a newer showing of this one (an older node's card has none: its id alone tells).
-    const same = (a, b) => a.id === b?.id && (!askShowing(a) || askShowing(a) === askShowing(b));
+    const same = (a, b) => sameDialog(a, b) && (!askShowing(a) || askShowing(a) === askShowing(b));
     const shown = closed ? null : (live.approval?.id && !same(live.approval, raw.ask) ? live.approval : undefined);
     const map = _liveAsks.ref === list ? _liveAsks.map : null;
     const had = map?.get(pane);
@@ -95,7 +99,7 @@
   function answerAsk(pane, ask, pick) {
     if (!actsOf(find(pane)).approve) return Promise.reject(new Error(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答")));
     const it = askShowing(ask);
-    return api("/api/super/ask/answer", { body: { pane, id: ask?.id || "", ...(it && { interaction: it }), ...pick } });
+    return api("/api/super/ask/answer", { body: { pane, id: ask?.key || ask?.id || "", ...(it && { interaction: it }), ...pick } });
   }
   // What came of the showing an answer named (its state): another tab answered it, the terminal did, it lapsed,
   // a newer one alike is up, or it is history.
@@ -115,7 +119,7 @@
   // A live card answers with the dialog id and showing it shows (data-ask-id, data-ask-interaction), so the Hub
   // refuses a card the screen has already moved past.
   function answerShownAsk(pane, id, pick, it = "") {
-    return answerAsk(pane, { id, ...(it && { interaction: { id: it } }) }, pick).catch((err) => toast(askAnswerError(err), "attn"));
+    return answerAsk(pane, { id, ...(it && { interaction: { id: it } }) }, pick).then(() => true, (err) => { toast(askAnswerError(err), "attn"); return false; });
   }
   // A pane's live card picks choice i through the Hub. A card from an older
   // node has no dialog id, so it still types the choice; send(kind, body).
@@ -142,8 +146,8 @@
     if (!a?.id || askShowing(a)) return a;
     if (!l.shownAs) {
       const was = prev?.shownAs;
-      l.shownAs = was?.pane === pane && prev.approval?.id === a.id ? was
-        : { pane, it: askShowing((state.todo || []).find((p) => p?.kind === "ask" && p.pane_id === pane && p.ask?.id === a.id)?.ask) };
+      l.shownAs = was?.pane === pane && sameDialog(prev.approval, a) ? was
+        : { pane, it: askShowing((state.todo || []).find((p) => p?.kind === "ask" && p.pane_id === pane && sameDialog(p.ask, a))?.ask) };
     }
     return l.shownAs.it ? { ...a, interaction: { id: l.shownAs.it } } : a;
   }
@@ -229,7 +233,7 @@
       const sendKey = `${paneId}|${askShowing(askObj) || askObj?.id || ""}`;
       keys.add(sendKey);
       const choices = Array.isArray(askObj?.choices) ? askObj.choices : [];
-      const dlg = askObj ? readDialog(askObj.question) : null;
+      const dlg = askObj ? readDialog(askObj.question, askObj.call) : null;
       const cardText = askObj ? [askObj.question || "", askObj.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n") : "";
       const loginHint = cardText ? loginAuthHintHTML(cardText) : "";
       const isRouterLogin = a.name === ROUTER && !!loginHint;
@@ -416,19 +420,26 @@
     bar.querySelector?.("[data-toggle-pending]")?.setAttribute?.("aria-expanded", val);
   }
 
+  // The queue is not drawn again each second: a countdown's time stays on the live card.
+  function askQueueNotes(call) {
+    return askCallNotes(call).map((t) => t.replace(/^(⚠ Claude Code will automatically \w+ this request) in .*$/, "$1"));
+  }
   function renderPendingAskActions(p) {
     // Each answer button carries the dialog id it shows, so a stale click is refused. A pane whose actions
     // don't say approve (answerAsk's own check) shows its answers disabled; viewing and opening it stay.
     const off = p.sending || !actsOf(find(p.paneId)).approve;
     const it = askShowing(p.asking);
-    const pane = esc(p.paneId), act = ` data-pq-ask-id="${esc(p.asking?.id || "")}"${it ? ` data-pq-ask-int="${esc(it)}"` : ""}${off ? " disabled" : ""}`;
-    const qHtml = p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "";
+    const pane = esc(p.paneId), act = ` data-pq-ask-id="${esc(p.asking?.key || p.asking?.id || "")}"${it ? ` data-pq-ask-int="${esc(it)}"` : ""}${off ? " disabled" : ""}`;
+    // What it asks leave for shows too: its reason alone is only the agent's word.
+    const call = p.asking?.call;
+    const qHtml = (p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "")
+      + (call ? `<pre class="pq-ask-call">${esc(call.detail)}</pre>` + askQueueNotes(call).map((t) => `<div class="pq-ask-note">${esc(t)}</div>`).join("") : "");
     const loginHintHtml = p.loginHint || "";
     const openTermBtn = (p.isRouterLogin || loginHintHtml)
       ? `<button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askViewTerm", "查看终端"))}</button>`
       : "";
     if (p.choices.length) {
-      const btns = p.choices.map((c, idx) => `<button type="button" class="pq-opt${(c.current || idx === 0) ? " is-primary" : ""}" data-pq-ask-pane="${pane}" data-pq-ask-choice="${idx}"${act}>${esc(c.label || c.text || String(idx + 1))}</button>`).join("");
+      const btns = p.choices.map((c, idx) => `<button type="button" class="pq-opt${(c.current || idx === 0) ? " is-primary" : ""}" data-pq-ask-pane="${pane}" data-pq-ask-choice="${idx}"${act}>${esc(askChoiceSaid(p.asking, c) || c.text || String(idx + 1))}</button>`).join("");
       return `<div class="pq-row-body">${qHtml}<div class="pq-opts">${btns}<button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>${esc(tx("calico.askEscCancel", "Esc 取消"))}</button>${openTermBtn}</div>${loginHintHtml}</div>`;
     }
     if (p.asking) {
@@ -516,10 +527,11 @@
       const listSig = JSON.stringify([
         curLang(), dismissableCount,
         pend.map((p, i) => [
-          p.id, p.asking?.id || "", askShowing(p.asking), p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].actionLabel,
+          p.id, p.asking?.key || p.asking?.id || "", askShowing(p.asking), p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].actionLabel,
           p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
           p.sending ? 1 : 0, p.loading ? 1 : 0,
           p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0,
+          p.asking?.call ? [p.asking.call.detail, askQueueNotes(p.asking.call)] : 0,
           p.kind === "ask" && actsOf(find(p.paneId)).approve ? 1 : 0,
         ]),
       ]);
@@ -627,7 +639,7 @@
   async function answerPendingAsk(pane, choiceIdx = null, keyName = "", shownId, shownInt) {
     const ask = pane ? todoAsks().asks.find((p) => p.pane_id === pane)?.ask : null;
     if (!ask) return;
-    if ((shownId !== undefined && shownId !== (ask.id || "")) || (shownInt && shownInt !== askShowing(ask))) { toast(askAnswerError({ code: "ask_changed" }), "attn"); return; }
+    if ((shownId !== undefined && shownId !== (ask.key || ask.id || "")) || (shownInt && shownInt !== askShowing(ask))) { toast(askAnswerError({ code: "ask_changed" }), "attn"); return; }
     const sendKey = `${pane}|${askShowing(ask) || ask.id || ""}`;
     if ((askSending.get(sendKey) || 0) > Date.now()) return;
     let pick;

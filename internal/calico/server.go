@@ -80,6 +80,7 @@ type Server struct {
 	commands commandLocks // the page's session commands, one at a time per session (session_command.go)
 	ops      opStore      // their operations, run once each (session_command_op.go)
 	asks     askLedger    // each request to the human as shown, and what came of it (interactions.go)
+	calls    askTellings  // the calls panes ask leave for, as their agents tell them (ask_call.go)
 	imgDims  imageDimCache
 
 	quotaOnce sync.Once
@@ -1005,23 +1006,36 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 // tells it says (dialogOf), newest first, ahead of pending (already in queue
 // order). A pane at work, or at rest with no menu its probe saw, shows none.
 func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingItem) {
+	type dialog struct {
+		ask  *Approval
+		read bool
+	}
+	shown := make([]dialog, len(st.Agents))
+	var reads sync.WaitGroup // at once: an agent slow to tell its dialog holds up no other's
+	for i, a := range st.Agents {
+		if a.Status == "blocked" && !a.AskSilenced && !a.Stale {
+			reads.Go(func() {
+				shown[i].ask, shown[i].read = s.dialogOf(a.PaneID, a.Kind, s.withCall(a.PaneID, a.Kind,
+					func() (*Approval, bool) { return s.herdr.PendingAsk(ctx, a.PaneID) }))
+			})
+		}
+	}
+	reads.Wait()
 	todo := make([]PendingItem, 0, len(pending)+1)
-	for _, a := range st.Agents {
+	for i, a := range st.Agents {
 		if a.Status != "blocked" || a.AskSilenced {
 			// At rest by a kept list, it may show a menu since that herdr never told of: its last probe saw it.
 			rest := a.Status == workerStatusDone || a.Status == workerStatusIdle
 			if !a.Stale && (a.Status == workerStatusWorking || rest && s.herdr.lastProbe(a.PaneID).approval == nil) {
 				s.asks.leave(a.PaneID, askScreen, askGone, time.Now())
+				s.calls.drop(a.PaneID)
 			}
 			continue
 		}
-		var ask *Approval
-		var read bool
+		ask, read := shown[i].ask, shown[i].read
 		if a.Stale { // its herdr is not asked again: the dialog its screen last showed
 			c := s.herdr.lastProbe(a.PaneID)
 			ask, read = s.lastDialog(a.PaneID, c.approval), c.read
-		} else {
-			ask, read = s.dialogOf(a.PaneID, a.Kind, func() (*Approval, bool) { return s.herdr.PendingAsk(ctx, a.PaneID) })
 		}
 		if read && ask == nil {
 			continue // herdr still says blocked, but the menu is gone

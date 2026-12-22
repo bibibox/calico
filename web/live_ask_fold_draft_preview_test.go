@@ -59,7 +59,7 @@ func TestLiveAskFold(t *testing.T) {
 	}
 	script := askFoldPrelude + `
 // 1. The head carries the question and the fold beside View terminal; Esc stays in the keys row.
-const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML"]);
+const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askChoiceSaid"]);
 const html = A.askHTML({ id: "d1", interaction: { id: "i1" }, question: "Allow edit?", choices: [{ text: "1", label: "Yes" }] }, "claude");
 const head = html.slice(html.indexOf('class="ask-head"'), html.indexOf('class="ask-q"'));
 assert.match(head, /<span class="ask-sum">Allow edit\?<\/span>/);
@@ -101,7 +101,7 @@ function el(tag, cls = "", attrs = {}, kids = [], text = "") {
   return e;
 }
 const card = (id, it, q, cur = 0, ctx = "") => el("div", "ask", { "data-ask-id": id, "data-ask-interaction": it }, [
-  el("div", "ask-head", {}, [el("span", "who", {}, [], "claude"), el("span", "ask-sum", {}, [], q),
+  el("div", "ask-head", {}, [el("span", "who", {}, [], "claude"), el("span", "ask-wants", {}, [], "wants " + q), el("span", "ask-sum", {}, [], q),
     el("button", "", { "data-raw": "" }, [], "查看终端"), el("button", "ask-fold", { "data-ask-fold": "", "aria-expanded": "true" }, [], "折叠")]),
   el("div", "ask-q", {}, [el("div", "q", {}, [], q), ...(ctx ? [el("div", "ctx", {}, [el("p", "", {}, [], ctx)])] : [])]),
   el("div", "choices", {}, [el("button", "choice" + (cur === 0 ? " current" : ""), { "data-choice": "0" }, [el("span", "n", {}, [], "1"), el("span", "l", {}, [], "Yes")]),
@@ -148,6 +148,12 @@ assert.deepEqual([fold.getAttribute("aria-expanded"), live.scrollTop], ["true", 
 F.toggleAskFold(fold, th);
 F.patchAskCardInPlace(live, card("d2", "i2", "Push?"));
 assert.ok(!live.classList.contains("is-folded"), "another dialog");
+assert.equal(live.querySelector(".ask-wants").textContent, "wants Push?", "and what it wants leave for");
+live.classList.toggle("is-full", true);
+F.patchAskCardInPlace(live, card("d2", "i2", "Push?", 1));
+assert.ok(live.classList.contains("is-full"), "its long code stays open");
+F.patchAskCardInPlace(live, card("d2", "i3", "Push?"));
+assert.ok(!live.classList.contains("is-full"), "till another request");
 // An older node's card names no dialog: its words and digits as they read tell one request from the next; its
 // cursor moving or its spacing is the same one.
 const old = card("", "", "Choose job 123?", 0, "in /srv/a");

@@ -284,6 +284,7 @@ type codexRPC struct {
 	mu      sync.Mutex
 	next    int64
 	pending map[int64]chan codexReply
+	heard   func(method string, params json.RawMessage) // hear
 }
 
 type codexReply struct {
@@ -313,20 +314,34 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 					close(ch)
 					delete(c.pending, id)
 				}
+				heard := c.heard
 				c.mu.Unlock()
+				if heard != nil {
+					heard("", nil)
+				}
 				return
 			}
 			var m struct {
 				ID     *int64          `json:"id"`
 				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
 				Result json.RawMessage `json:"result"`
 				Error  *struct {
 					Code    int    `json:"code"`
 					Message string `json:"message"`
 				} `json:"error"`
 			}
-			if json.Unmarshal(b, &m) != nil || m.ID == nil || m.Method != "" {
-				continue // notifications and server requests: not ours to answer
+			if json.Unmarshal(b, &m) != nil {
+				m.ID, m.Method, m.Params = nil, "", nil
+			}
+			if m.ID == nil || m.Method != "" { // notifications and server requests: not ours to answer
+				c.mu.Lock()
+				heard := c.heard
+				c.mu.Unlock()
+				if heard != nil {
+					heard(m.Method, m.Params)
+				}
+				continue
 			}
 			c.mu.Lock()
 			ch := c.pending[*m.ID]
@@ -344,6 +359,15 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 	}
 	c.notify("initialized", map[string]any{})
 	return c, nil
+}
+
+// hear has f told each notification and request the daemon sends from now on,
+// one at a time as they come, and "" for one it can't read and once the
+// connection is gone; f must not wait.
+func (c *codexRPC) hear(f func(method string, params json.RawMessage)) {
+	c.mu.Lock()
+	c.heard = f
+	c.mu.Unlock()
 }
 
 func (c *codexRPC) close() { c.ws.Close(websocket.StatusNormalClosure, "") }
