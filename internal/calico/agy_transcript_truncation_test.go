@@ -281,7 +281,9 @@ func TestSuperStopPostReportDrainsAgyReplyWithoutEscTruncation(t *testing.T) {
 	})
 
 	// Simulate Antigravity finishing its closing stream 60ms after superStop starts.
-	go func() {
+	var stream sync.WaitGroup
+	t.Cleanup(stream.Wait) // the stop may settle on the first file, before the second is written
+	stream.Go(func() {
 		time.Sleep(60 * time.Millisecond)
 		appendLine(t, fullPath, string(finalPayload))
 		appendLine(t, shortPath, string(finalPayload))
@@ -289,7 +291,7 @@ func TestSuperStopPostReportDrainsAgyReplyWithoutEscTruncation(t *testing.T) {
 		mock.pane.status = "idle"
 		mock.pane.screen = "> \n? for shortcuts\n"
 		mock.mu.Unlock()
-	}()
+	})
 
 	rec := callSuperStopWithBody(t, srv, map[string]any{"worker": "wk-release"})
 	if rec.Code != 200 {
@@ -374,13 +376,15 @@ func TestSuperStopPostReportBridgesBriefIdleFlickerOnPendingAgyTranscript(t *tes
 		"created_at": time.Now().UTC().Format(time.RFC3339),
 		"content":    replyText,
 	})
+	var stream sync.WaitGroup
+	t.Cleanup(stream.Wait)
 	mock.paneReadHook = func(m *stopDrainMockHerdr) {
 		reads++
 		if reads == 2 {
 			// Transition back to working while streaming closing reply.
 			m.pane.status = "working"
 			m.pane.screen = "⠋ Streaming reply… (esc to cancel)\n"
-			go func() {
+			stream.Go(func() {
 				time.Sleep(45 * time.Millisecond)
 				appendLine(t, fullPath, string(finalLine))
 				appendLine(t, shortPath, string(finalLine))
@@ -388,7 +392,7 @@ func TestSuperStopPostReportBridgesBriefIdleFlickerOnPendingAgyTranscript(t *tes
 				m.pane.status = "idle"
 				m.pane.screen = "> \n? for shortcuts\n"
 				m.mu.Unlock()
-			}()
+			})
 		}
 	}
 
