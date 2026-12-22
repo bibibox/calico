@@ -1,0 +1,332 @@
+package calico
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A personal session belongs to the project linking the deepest directory
+// that holds its cwd on its own machine: a linked directory, or any worktree
+// root of a linked repository. A manual choice in project_session_overrides
+// (by the session's record, session_index.go) wins, '' filing it as
+// unclassified.
+
+// projectSessionRow is one session of GET /api/super/project-sessions.
+type projectSessionRow struct {
+	SessionRef
+	Updated   string `json:"updated,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Automatic string `json:"automatic,omitempty"`
+	Manual    bool   `json:"manual,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	PaneID    string `json:"pane_id,omitempty"` // live, started from a project
+	// Talked: Updated is its talk time (session_talk.go), read now or as last
+	// stored; a session without one has no Updated. talk is the one read now,
+	// Unix ms, 0 for none.
+	Talked bool `json:"talked,omitempty"`
+	talk   int64
+	bound  string // the linked directory that gave Automatic
+	stale  bool   // its candidate's: its record is read, never made
+}
+
+const projectTalkWait = time.Second // how long a list waits for talk times not read yet
+
+// projectRootInfo is a linked directory as probed now, with its project.
+type projectRootInfo struct {
+	Project string `json:"project"`
+	projectDirInfo
+	bound string // the linked path, matched even when probing fails
+}
+
+func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
+	rows, roots, recorded, pending, err := s.projectSessionRows(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": rows, "roots": roots, "recorded": recorded, "pending": pending})
+}
+
+// projectSessionRows files every session as of now and records the project
+// activity: the listed rows, newest first by their talk times, those with
+// none last, the linked roots, and the recorded rows that listing no longer
+// shows but a project still claims, less those archived in their apps. A list
+// waits projectTalkWait for talk times not read yet (pending: some still were
+// then, so asking again soon gets more).
+func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
+	pending bool, err error) {
+	seen := time.Now()
+	type listed struct {
+		cands    []projectCandidate
+		archived map[sessionKey]bool
+		err      error
+	}
+	ch := make(chan listed, 1)
+	go func() {
+		cands, archived, err := s.projectCandidates(ctx)
+		ch <- listed{cands, archived, err}
+	}()
+	roots, err = s.listProjectRoots(ctx)
+	got := <-ch
+	if err == nil {
+		err = got.err
+	}
+	var manual map[sessionKey]string
+	if err == nil {
+		manual, err = loadSessionProjectOverrides(s.sup.db)
+	}
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+	rows = s.assignSessionProjects(roots, manual, got.cands)
+	stored, serr := loadProjectActivity(s.sup.db)
+	if serr != nil {
+		log.Printf("project activity: %v", serr)
+	}
+	// Listed first, newest first, so they are read first; then those recorded, less the archived.
+	keys := make([]sessionKey, 0, len(rows)+len(stored))
+	asked := map[sessionKey]bool{}
+	for i, r := range slices.Concat(rows, stored) {
+		if k := r.key(); r.Session != "" && !asked[k] && (i < len(rows) || !got.archived[k]) {
+			asked[k] = true
+			keys = append(keys, k)
+		}
+	}
+	tctx, cancel := context.WithTimeout(ctx, projectTalkWait)
+	talk, unread := s.sessionTalk(tctx, keys)
+	cancel()
+	for i := range rows {
+		if r := &rows[i]; r.Session != "" { // a launch with no session yet keeps its pane's time
+			r.Updated = ""
+			if t, ok := talk[r.key()]; ok {
+				r.Updated, r.Talked, r.talk = t.UTC().Format(time.RFC3339), true, t.UnixMilli()
+			}
+		}
+	}
+	recorded = []projectSessionRow{}
+	if serr == nil {
+		recorded = s.recordProjectActivity(seen, roots, manual, rows, stored, talk, got.archived)
+	}
+	if err := identifyProjectRows(s.sup.db, rows, recorded); err != nil {
+		return nil, nil, nil, false, err
+	}
+	sortProjectRows(rows)
+	return rows, roots, recorded, unread > 0, nil
+}
+
+// identifyProjectRows gives each row with a native session its record's ID
+// and aliases, those known read at once, once its activity is recorded; a
+// launch's row with none has the launch's already. A session only stale rows
+// name gets none made.
+func identifyProjectRows(db *sql.DB, lists ...[]projectSessionRow) error {
+	var keys []sessionKey
+	var stale []bool
+	for _, rows := range lists {
+		for _, r := range rows {
+			keys, stale = append(keys, r.key()), append(stale, r.stale)
+		}
+	}
+	ids, aliases, err := readSessionIdentities(db, keys, staleOnly(keys, stale))
+	if err != nil {
+		return err
+	}
+	for _, rows := range lists {
+		for i := range rows {
+			rows[i].identify(ids, aliases)
+		}
+	}
+	return nil
+}
+
+// listProjectRoots probes every linked directory at once, so offline or slow
+// machines cost one timeout in all. A failed probe keeps the link as stored.
+func (s *Server) listProjectRoots(ctx context.Context) ([]projectRootInfo, error) {
+	projects, err := listHubProjects(s.sup.db)
+	if err != nil {
+		return nil, err
+	}
+	roots := []projectRootInfo{}
+	for _, p := range projects {
+		for _, d := range p.Directories {
+			info := projectDirInfo{Machine: d.Machine, Path: d.Path, Display: d.Path, Status: projectDirUnavailable}
+			roots = append(roots, projectRootInfo{p.ID, info, d.Path})
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range roots {
+		r := &roots[i]
+		wg.Go(func() {
+			if info, err := s.inspectProjectDir(ctx, r.Machine, r.bound); err == nil {
+				r.projectDirInfo = info
+			}
+		})
+	}
+	wg.Wait()
+	return roots, nil
+}
+
+// assignSessionProjects gives each candidate its automatic project, then its
+// manual one if any. Only the hub's own cwds touch the disk, to resolve links;
+// other machines' are matched as written, after ~, and never against the hub's.
+func (s *Server) assignSessionProjects(roots []projectRootInfo, manual map[sessionKey]string, cands []projectCandidate) []projectSessionRow {
+	type root struct{ path, project, branch, bound string }
+	byMachine := map[string][]root{}
+	for _, r := range roots {
+		// Worktrees first: on a tie the entry with a branch wins.
+		for _, wt := range r.Worktrees {
+			byMachine[r.Machine] = append(byMachine[r.Machine], root{wt.Path, r.Project, wt.Branch, r.bound})
+		}
+		byMachine[r.Machine] = append(byMachine[r.Machine], root{r.Path, r.Project, "", r.bound}, root{r.bound, r.Project, "", r.bound})
+	}
+	homes, aliases := map[string]string{"": s.home}, s.homeAliases()
+	localKeys := map[string]string{} // hub cwd -> resolved match key, probed once per request
+	rows := make([]projectSessionRow, 0, len(cands))
+	for _, c := range cands {
+		row := projectSessionRow{SessionRef: c.SessionRef, Status: c.Status, PaneID: c.pane, stale: c.stale}
+		row.ID = "" // listing never hands out session IDs
+		if !c.Updated.IsZero() {
+			row.Updated = c.Updated.UTC().Format(time.RFC3339)
+		}
+		home, ok := homes[c.Machine]
+		if !ok {
+			h, _ := s.lookupProjectDirHost(c.Machine)
+			home, homes[c.Machine] = h.home, h.home
+		}
+		if dir, err := normalizeProjectDirIn(home, c.Cwd); err == nil {
+			key := dir
+			if c.Machine == "" {
+				dir = canonicalDirFor(home, aliases, dir)
+				k, ok := localKeys[dir]
+				if !ok {
+					// No hub roots, or a macOS background path: match as written.
+					k = dir
+					if len(byMachine[""]) > 0 && !shouldSkipMacOSBackgroundPath(home, dir) {
+						if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+							k = canonicalDirFor(home, aliases, resolved)
+						}
+					}
+					k = projectDirShortPath(k)
+					localKeys[dir] = k
+				}
+				key = k
+			}
+			row.Cwd = tildeFor(home, dir)
+			var best root
+			for _, r := range byMachine[c.Machine] {
+				if len(r.path) > len(best.path) && (key == r.path || strings.HasPrefix(key, strings.TrimSuffix(r.path, "/")+"/")) {
+					best = r
+				}
+			}
+			row.Automatic, row.Branch, row.bound = best.project, best.branch, best.bound
+		}
+		row.Project = row.Automatic
+		if p, ok := manual[c.key()]; ok {
+			row.Project, row.Manual = p, true
+		} else if c.pin != nil {
+			row.Project, row.Manual = *c.pin, true
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// loadSessionProjectOverrides maps each session's native key to its manual
+// project, through its record; one since deleted reads as unclassified.
+func loadSessionProjectOverrides(db *sql.DB) (map[sessionKey]string, error) {
+	rows, err := db.Query(`SELECT s.kind, s.machine, s.native, coalesce(p.id, '') FROM project_session_overrides o
+		JOIN sessions s ON s.id = o.sid LEFT JOIN projects p ON p.id = o.project`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := map[sessionKey]string{}
+	for rows.Next() {
+		var k sessionKey
+		var p string
+		if err := rows.Scan(&k[0], &k[1], &k[2], &p); err != nil {
+			return nil, err
+		}
+		m[k] = p
+	}
+	return m, rows.Err()
+}
+
+// saveSessionProjectOverride files ref under project ("" = unclassified), or
+// with project nil restores its automatic project. The existence check and
+// the write are one statement, in the transaction that finds its record.
+func saveSessionProjectOverride(db *sql.DB, ref SessionRef, project *string) error {
+	k := ref.key()
+	if project == nil {
+		_, err := db.Exec(`DELETE FROM project_session_overrides WHERE sid = (SELECT id FROM sessions WHERE kind = ? AND machine = ? AND native = ?)`,
+			k[0], k[1], k[2])
+		return err
+	}
+	return inTx(db, func(tx *sql.Tx) error {
+		sid, err := registerSession(tx, k)
+		if err != nil {
+			return err
+		}
+		res, err := tx.Exec(`INSERT INTO project_session_overrides (kind, machine, session, sid, project) SELECT ?, ?, ?, ?, ?
+			WHERE ? = '' OR EXISTS (SELECT 1 FROM projects WHERE id = ?)
+			ON CONFLICT (kind, machine, session) DO UPDATE SET sid = excluded.sid, project = excluded.project`,
+			k[0], k[1], k[2], sid, *project, *project, *project)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return errHubProjectNotFound
+		}
+		return nil
+	})
+}
+
+// superSetProjectSession files one session by hand: a project ID, "" for
+// unclassified, or null to restore its automatic project. Calico's own
+// sessions (calicoOwned) belong to no project and cannot be filed.
+func (s *Server) superSetProjectSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionRef
+		Project json.RawMessage `json:"project"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ref := SessionRef{Kind: strings.ToLower(req.Kind), Machine: req.Machine, Session: req.Session}
+	var project *string
+	if string(req.Project) != "null" {
+		project = new(string)
+		if json.Unmarshal(req.Project, project) != nil { // also when missing
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": `project must be a project ID, "" or null`})
+			return
+		}
+	}
+	if !tidySessionRef(&ref) || s.partialCodexRef(ref) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "kind, session and machine must name one agent session"})
+		return
+	}
+	if owned, _, _ := s.calicoOwned(s.endedSessions()); project != nil && owned[ref.key()] {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "a Calico worker's session belongs to no project"})
+		return
+	}
+	err := saveSessionProjectOverride(s.sup.db, ref, project)
+	switch {
+	case errors.Is(err, errHubProjectNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}
+}

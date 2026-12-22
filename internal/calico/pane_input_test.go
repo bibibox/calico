@@ -1,0 +1,149 @@
+package calico
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// inputBoxScreen draws an idle TUI around an input box whose lines are given
+// raw (with ANSI), as herdr reads a pane.
+func inputBoxScreen(lines ...string) string {
+	rule := "\x1b[0m\x1b[38;2;128;128;128m" + strings.Repeat("─", 40) + "\x1b[0m"
+	return "⏺ 好的\n\n❯\u00a0更早的一条消息\n" + rule + "\n" + strings.Join(lines, "\n") + "\n" + rule + "\n  ? for shortcuts"
+}
+
+func TestPromptBox(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen, typed, dim string
+		ok                       bool
+	}{
+		{"claude suggestion", inputBoxScreen("❯\u00a0\x1b[0m\x1b[2m修吧，历史记录那块也一起处理\x1b[0m"), "", "修吧，历史记录那块也一起处理", true},
+		{"claude suggestion taken in", inputBoxScreen("❯\u00a0修吧，历史记录那块也一起处理"), "修吧，历史记录那块也一起处理", "", true},
+		{"several lines", inputBoxScreen("❯\u00a0第一行", "  第二行", ""), "第一行\n第二行", "", true},
+		{"codex placeholder", inputBoxScreen("\x1b[0m\x1b[1m›\x1b[0m \x1b[0m\x1b[2mAsk Codex to do anything\x1b[0m"), "", "Ask Codex to do anything", true},
+		{"codex typed in color", inputBoxScreen("\x1b[0m\x1b[1m›\x1b[0m \x1b[38;2;200;200;200m修吧\x1b[0m"), "修吧", "", true},
+		{"codex menu, no box", "  Hooks need review\n› 1. Review hooks\n  2. Trust all and continue", "", "", false},
+	} {
+		typed, dim, ok := promptBox(tc.screen)
+		if typed != tc.typed || dim != tc.dim || ok != tc.ok {
+			t.Errorf("%s: got (%q, %q, %v), want (%q, %q, %v)", tc.name, typed, dim, ok, tc.typed, tc.dim, tc.ok)
+		}
+	}
+}
+
+// Codex's rate-limit model switch, as herdr 0.9.5 reads it while still
+// calling the pane idle and interactive_ready.
+const codexRateLimitSwitch = "• 改好了。\n\n" +
+	"  Approaching rate limits\n" +
+	"  Switch to gpt-6-luna for lower credit usage?\n" +
+	"\x1b[0m\x1b[36m›\x1b[0m \x1b[36m1. Switch to gpt-6-luna\x1b[0m                   \x1b[2mFast and affordable model for easier tasks.\x1b[0m\n" +
+	"  2. Keep current model\n" +
+	"  3. Keep current model (never show again)  \x1b[2mHide future rate limit reminders about switching models\x1b[0m\n" +
+	"  \x1b[2menter select · esc back\x1b[0m"
+
+// A message sent from the chat view must not go out glued to text already in
+// the agent's input box: it is refused until the user asks to clear the box.
+// Nor may its Enter answer a dialog drawn in place of the box.
+func TestPromptAgentAsksBeforeClearingInput(t *testing.T) {
+	orig := clearInputSettle
+	clearInputSettle = 0
+	t.Cleanup(func() { clearInputSettle = orig })
+	dir, err := os.MkdirTemp("/tmp", "pi") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+
+	var mu sync.Mutex
+	kind, status, box, dialog, keys := "claude", "idle", []string{"修吧，历史记录那块也一起处理", "第二行"}, "", 0
+	var readErr *HerdrError
+	var prompts []string
+	sock := filepath.Join(dir, "herdr.sock")
+	startFakeHerdrSocket(t, sock, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case "agent.get":
+			return map[string]any{"agent": map[string]any{"agent": kind, "agent_status": status}}, nil, false
+		case "pane.read":
+			if readErr != nil {
+				return nil, readErr, false
+			}
+			if dialog != "" {
+				return map[string]any{"read": map[string]any{"text": dialog}}, nil, false
+			}
+			return map[string]any{"read": map[string]any{"text": inputBoxScreen("❯\u00a0" + strings.Join(box, "\n  "))}}, nil, false
+		case "pane.send_keys": // ctrl+e ctrl+u backspace takes the last line
+			box = box[:max(len(box)-1, 0)]
+			keys++
+		case "agent.prompt":
+			prompts = append(prompts, params["text"].(string))
+		}
+		return map[string]any{}, nil, false
+	})
+	s := &Server{herdr: newHerdr(sock, "hub", dir)}
+	post := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/agents/w1:p1/prompt", strings.NewReader(body))
+		r.SetPathValue("target", "w1:p1")
+		w := httptest.NewRecorder()
+		s.promptAgent(w, r)
+		return w
+	}
+
+	w := post(`{"text":"1. 这个重复项"}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "input_pending") || !strings.Contains(w.Body.String(), "修吧") || len(prompts) != 0 {
+		t.Fatalf("pending input: %d %s, prompts %q", w.Code, w.Body, prompts)
+	}
+	if !s.seen.sentAt("w1:p1").IsZero() {
+		t.Fatal("a refused prompt dates the session for 上班喵")
+	}
+	if w = post(`{"text":"1. 这个重复项","clear":true}`); w.Code != 200 || len(box) != 0 || len(prompts) != 1 || prompts[0] != "1. 这个重复项" {
+		t.Fatalf("clear and send: %d %s, box %q, prompts %q", w.Code, w.Body, box, prompts)
+	}
+	if s.seen.sentAt("w1:p1").IsZero() {
+		t.Fatal("a sent prompt leaves the session undated for 上班喵")
+	}
+
+	// Other agents draw their screens their own way: never read as an input box.
+	mu.Lock()
+	kind, box = "custom-acp", []string{"历史输出里的示例"}
+	mu.Unlock()
+	if w = post(`{"text":"2"}`); w.Code != 200 || len(prompts) != 2 {
+		t.Fatalf("other agent: %d %s, prompts %q", w.Code, w.Body, prompts)
+	}
+
+	// The prompt's Enter would pick "Switch to gpt-6-luna": refused as blocked
+	// (the chat view says so and keeps the draft) whether herdr calls the pane
+	// idle or, lagging the screen, still working; an unreadable screen may be
+	// showing it. With or without clear, nothing is typed into the pane.
+	for _, tc := range []struct {
+		status string
+		err    *HerdrError
+		want   string
+	}{
+		{"idle", nil, "agent_blocked"},
+		{"working", nil, "agent_blocked"},
+		{"idle", &HerdrError{Code: "read_failed", Message: "pane.read timed out"}, "read_failed"},
+	} {
+		mu.Lock()
+		kind, status, dialog, readErr, keys = "codex", tc.status, codexRateLimitSwitch, tc.err, 0
+		mu.Unlock()
+		for _, body := range []string{`{"text":"3"}`, `{"text":"3","clear":true}`} {
+			if w = post(body); w.Code != 409 || !strings.Contains(w.Body.String(), tc.want) || len(prompts) != 2 || keys != 0 {
+				t.Fatalf("%s %v %s: %d %s, prompts %q, keys %d", tc.status, tc.err, body, w.Code, w.Body, prompts, keys)
+			}
+		}
+	}
+	// A working agent showing its input box takes a follow-up, even with the
+	// dialog left in the history above it.
+	mu.Lock()
+	status, dialog, readErr = "working", codexRateLimitSwitch+"\n"+inputBoxScreen("› "), nil
+	mu.Unlock()
+	if w = post(`{"text":"3"}`); w.Code != 200 || len(prompts) != 3 {
+		t.Fatalf("working with box: %d %s, prompts %q", w.Code, w.Body, prompts)
+	}
+}

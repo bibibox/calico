@@ -1,0 +1,720 @@
+/* ─── projects: sidebar entry, #/projects overview, create/edit dialog ─── */
+/* The "+" is a sibling of the nav link (no button inside <a>), pinned to the row's right edge. */
+.nav-proj { position: relative; display: grid; }
+.side.is-plan-a .nav-proj > .nav-auto-slim { padding-right: 38px; }
+.nav-proj:hover > .nav-item:not(.active) { background: var(--st-tint); }
+.nav-proj-add {
+  position: absolute; top: 50%; right: 6px; width: 26px; height: 26px; margin-top: -13px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 7px;
+  background: transparent; color: var(--fg-3); cursor: pointer;
+  transition: background-color .12s, color .12s;
+}
+.nav-proj-add:hover { background: var(--st-tint-strong); color: var(--fg); }
+.nav-proj-add:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; color: var(--fg); }
+.nav-proj-add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+/* Sidebar view switch (by project / by status). It takes over the divider .side-scroll used to draw. */
+#proj-side-switch {
+  position: relative; flex: none; display: flex; gap: 2px;
+  margin-top: 4px; padding: 12px 16px 4px; border-top: 1px solid var(--line);
+}
+#proj-side-switch::before { content: ""; position: absolute; inset: 10px 14px 2px; border-radius: 8px; background: var(--st-tint); }
+#proj-side-switch + .side-scroll { margin-top: 0; border-top: 0; }
+#proj-side-switch > button, .ps-seg > button {
+  position: relative; flex: 1 1 0; min-width: 0; height: 24px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg-2);
+  font: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  transition: background-color .12s, color .12s;
+}
+#proj-side-switch > button:hover, .ps-seg > button:hover { color: var(--fg); }
+#proj-side-switch > button[aria-pressed="true"], .ps-seg > button[aria-pressed="true"] { background: var(--bg); color: var(--fg); font-weight: 550; box-shadow: 0 0 0 1px var(--line); }
+#proj-side-switch > button:focus-visible, .ps-seg > button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
+.side-scroll.is-by-project > :is(#live-group, #recent-group) { display: none; }
+
+/* Project tree: each row links to its project page; the chevron shows up to 4 sessions beneath it, one line each
+   (engine, title, then the status as the status rows draw it, centred in a 16x18px slot at the end). */
+#proj-side-tree { padding: 8px 0 12px; }
+.ps-row { display: flex; align-items: center; height: 32px; margin-top: 5px; border-radius: 8px; color: var(--fg); }
+.ps-row:hover { background: var(--st-tint); }
+.ps-row.is-current { background: var(--st-tint-strong); }
+.ps-main {
+  flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 8px;
+  padding: 0 4px 0 9px; border-radius: inherit; color: inherit; font-size: 13.5px; text-decoration: none;
+}
+.ps-row.is-current .ps-main { font-weight: 570; }
+.ps-main .proj-ico { flex: none; width: 18px; height: 18px; }
+.ps-main .proj-ico svg { width: 16px; height: 16px; }
+:where(.ps-main .proj-ico) { color: var(--fg-3); }
+.ps-name { flex: 1; min-width: 0; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-count { flex: none; font-size: 12px; font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.ps-toggle {
+  flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); cursor: pointer;
+  transition: background-color .12s, color .12s;
+}
+.ps-toggle:hover { background: var(--st-tint-strong); color: var(--fg); }
+.ps-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
+.ps-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ps-kids { margin: 0 0 7px 17px; }
+.ps-kid, .ps-all {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 9px 0 11px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg-2);
+  font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer;
+}
+/* "View all" in small type, starting where the titles do (22px + 11px), its chevron after the words. */
+.ps-all { width: fit-content; margin-left: 22px; gap: 2px; padding: 0 8px 0 11px; color: var(--fg-3); font-size: 12px; }
+.ps-all svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.ps-kid:hover, .ps-all:hover { background: var(--st-tint); color: var(--fg); }
+/* 展开其余 on its own line; then one line with 下班喵 (its moon where the rows' engines sit, its count) and 查看全部
+   kept whole at its right end; 下班喵's rows under it, indented behind a faint line. A row's time sits before its
+   status: off duty when it last worked; on duty its order, shown only while the rows are hovered or focused, its
+   place always kept so nothing shifts. */
+.ps-all > svg:last-child { transition: transform .12s; }
+.ps-rest[aria-expanded="true"] > svg:last-child { transform: rotate(-90deg); }
+.ps-offt[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.ps-foot { display: flex; align-items: center; gap: 4px; }
+.ps-foot > .ps-offt { min-width: 0; margin-left: 0; white-space: nowrap; overflow: hidden; }
+.ps-offt .moon { flex: none; width: 14px; margin-right: 6px; }
+.ps-foot > [data-ps-a="a"] { flex: none; margin-left: auto; white-space: nowrap; }
+.ps-off { margin: 2px 0 2px 17px; padding-left: 3px; border-left: 1px solid var(--line); }
+.ps-kids time { flex: none; min-width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: right; }
+.ps-kids .ps-sort { visibility: hidden; }
+.ps-kids:is(:hover, :focus-within) .ps-sort { visibility: visible; }
+/* In the full list, one off duty and read: a small moon in its status slot. */
+.ps-moon { display: grid; place-items: center; color: var(--fg-3); }
+.ps-moon svg { width: 12px; height: 12px; }
+.ps-kid.is-current { background: var(--st-tint-strong); color: var(--fg); }
+.ps-kid.is-unread .ps-name { font-weight: 600; color: var(--fg); }
+/* Work, a question or an error shows in the title too, as on the status rows. */
+.ps-kid:has(> .ps-st > .dot:is(.working, .blocked, .error)) { color: var(--fg); }
+.ps-st { flex: none; display: grid; place-items: center; width: 16px; height: 18px; }
+.ps-st .dot { margin: 0; }
+.ps-glyph { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--fg-3); }
+.ps-glyph svg, .ps-glyph img { display: block; width: 13px; height: 13px; }
+.ps-main:focus-visible, .ps-toggle:focus-visible, .ps-kid:focus-visible, .ps-all:focus-visible,
+#proj-side-tree .square:focus-visible, #proj-side-tree .scope-name:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px;
+}
+.ps-note { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px 0 11px; font-size: 12.5px; color: var(--fg-3); }
+#proj-side-tree > .ps-note { flex-wrap: wrap; padding: 4px 10px; }
+.ps-note .btn.small { height: 26px; padding: 0 10px; font-size: 12px; }
+/* A project row's ＋ and … take the count's place while the row is hovered or focused; the list's header keeps them. */
+#proj-side-tree .square {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--fg-2); cursor: pointer;
+}
+#proj-side-tree .square:hover { background: var(--st-tint-strong); color: var(--fg); }
+#proj-side-tree .square svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#proj-side-tree .square.more svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+#proj-side-tree .ps-row .square { display: none; }
+#proj-side-tree .ps-row:is(:hover, :focus-within, :has([data-ps-a="o"][aria-expanded="true"])) .square { display: flex; }
+.ps-row:is(:hover, :focus-within, :has([data-ps-a="o"][aria-expanded="true"])) .ps-count { display: none; }
+#proj-side-menu [role="menuitem"] { padding-left: 10px; }
+
+/* View all: back, name, count, ＋ …; search and filter; then the rows by day, scrolling on their own under them. */
+.side-scroll.is-by-project:has(> #proj-side-tree > .local-top) { display: flex; flex-direction: column; overflow: hidden; }
+.side-scroll.is-by-project:has(> #proj-side-tree > .local-top) > #shell-group { display: none; }
+.side-scroll.is-by-project > #proj-side-tree:has(> .local-top) { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
+#proj-side-tree .local-top { flex: none; display: flex; align-items: center; gap: 3px; padding: 2px 5px 9px 3px; }
+#proj-side-tree .scope-name { min-width: 0; color: var(--fg); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#proj-side-tree .scope-name:hover { text-decoration: underline; }
+#proj-side-tree .local-top strong { margin-left: 2px; font-size: 14px; font-weight: 580; }
+#proj-side-tree .local-top .ps-count { margin: 1px auto 0 4px; }
+#proj-side-tree :is(.local-top, .local-search) .square { border-radius: 7px; }
+#proj-side-tree .local-search .square.on { color: var(--attn); background: var(--attn-soft); }
+#proj-side-tree :is(.local-top, .local-search) .square:hover { background: var(--st-tint); }
+#proj-side-tree .local-search { flex: none; display: flex; align-items: center; gap: 5px; margin: 0 6px 6px; }
+#proj-side-tree .local-search .proj-search { flex: 1; width: auto; height: 29px; padding: 0 8px; background: var(--bg); }
+#proj-side-tree .local-search svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+/* 全部 / 上班 / 下班 / 未读 under the search, drawn as the view switch is. */
+#proj-side-tree .ps-seg { flex: none; display: flex; gap: 2px; margin: 0 6px 6px; padding: 2px; border-radius: 8px; background: var(--st-tint); }
+#all-rows { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 12px; scrollbar-width: thin; }
+#all-rows .rail-title { padding: 12px 11px 4px; font-size: 11.5px; font-weight: 500; color: var(--fg-3); }
+#all-rows .rail-title:first-child { padding-top: 6px; }
+/* A row's time sits before its status; hovered or focused, its eye (the read-only preview) shows over it. */
+#all-rows .entry { position: relative; }
+#all-rows .entry time { flex: none; width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: center; }
+#all-rows .mini-eye { position: absolute; top: 2px; right: 38px; width: 25px; height: 24px; opacity: 0; }
+#all-rows .entry:is(:hover, :focus-within) .mini-eye { opacity: 1; }
+#all-rows .entry:is(:hover, :focus-within) time { visibility: hidden; }
+#all-rows .entry:is(:hover, :focus-within) .ps-kid:not(.is-current) { background: var(--st-tint); }
+
+/* A countdown to 下班喵 on a tree row: 03's button over the empty status slot. */
+.ps-duty { position: relative; }
+.ps-duty:hover > .ps-kid:not(.is-current) { background: var(--st-tint); color: var(--fg); }
+.ps-duty > .duty { top: 2px; right: 6px; width: 22px; height: 24px; padding-left: 2px; }
+.ps-duty > .duty svg { width: 18px; height: 18px; stroke-width: 1.6; }
+/* By status: the owning project trails the title of live and recent rows, keeping up to 40% while the title gives way. */
+.side .item .name:has(> .ps-project) { display: flex; align-items: center; gap: 6px; }
+.side .item .name:has(> .ps-project) > .nm { margin-right: 0; }
+.side .item .name > .ps-project {
+  flex: none; max-width: 40%; margin-left: 6px;
+  font-size: 11.5px; font-weight: 400; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* A dotless (ended outside) countdown row: its title line stops where a dot's would, clear of the 24px button (03). */
+.list li.duty-row > .item:not(:has(> .dot)) .name { margin-right: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  #proj-side-switch > button, .ps-seg > button, .ps-toggle, .ps-toggle svg, .ps-all > svg:last-child { transition: none; }
+}
+
+#v-projects .d-head { min-height: 52px; flex: none; }
+#v-projects .d-head .d-name { font-size: 13.5px; font-weight: 500; }
+.proj-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; background: var(--bg); }
+.proj-page { max-width: 1120px; margin: 0 auto; padding: 40px 48px 64px; }
+.proj-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.proj-head-l { min-width: 0; }
+.proj-ttl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.proj-ttl h1 { margin: 0; font-size: 32px; line-height: 41px; font-weight: 700; letter-spacing: -.015em; white-space: nowrap; }
+.proj-art { width: 136px; height: 41px; flex: none; display: block; margin-bottom: -3px; object-fit: contain; object-position: left bottom; }
+.proj-sub { margin: 4px 0 0; font-size: 13.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-head > .btn { flex: none; margin-bottom: 3px; }
+
+.proj-list { margin-top: 18px; border-top: 1px solid var(--line); }
+.proj-row {
+  position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
+  width: calc(100% + 16px); min-height: 62px; margin: 0 -8px; padding: 10px 8px;
+  border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.proj-row::after { content: ""; position: absolute; left: 44px; right: 8px; bottom: 0; height: 1px; background: var(--line); }
+.proj-row:hover { background: var(--bg-2); }
+.proj-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px; }
+.proj-ico { display: grid; place-items: center; width: 22px; height: 22px; }
+.proj-ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.proj-c0 { color: #d9822b; }
+.proj-c1 { color: #3b82f6; }
+.proj-c2 { color: #16a34a; }
+.proj-c3 { color: #9b5de5; }
+.proj-c4 { color: #e0457b; }
+.proj-c5 { color: #0f9b8e; }
+.proj-nm { min-width: 0; }
+.proj-nm b { display: block; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-nm small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-nm small.is-empty { color: var(--fg-3); }
+.proj-dn { display: inline-flex; align-items: center; gap: 5px; padding-right: 4px; font-size: 12.5px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.proj-dn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.proj-dn.is-empty { color: var(--fg-3); }
+.proj-empty { margin-top: 18px; padding: 56px 16px; border-top: 1px solid var(--line); text-align: center; font-size: 13.5px; color: var(--fg-2); }
+.proj-empty b { display: block; font-size: 15px; font-weight: 600; color: var(--fg); }
+.proj-empty p { margin: 6px 0 16px; }
+.proj-note { margin: 18px 0 0; padding: 24px 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--fg-3); }
+
+/* Overview rows link to the project page; the edit button sits over the row's right edge. */
+.proj-item { position: relative; }
+a.proj-row { text-decoration: none; padding-right: 50px; }
+.proj-nums { display: inline-flex; align-items: center; gap: 14px; }
+.proj-edit { position: absolute; top: 50%; right: 4px; width: 30px; height: 30px; margin-top: -15px; color: var(--fg-3); }
+.proj-edit:hover, .proj-edit:focus-visible { color: var(--fg); }
+.proj-edit svg, .proj-sbr svg, .proj-smore svg, .proj-back svg, .proj-search svg, .proj-fbtn svg {
+  width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.proj-inbox { margin-top: 12px; }
+.proj-inbox .proj-ico { color: var(--fg-2); }
+.proj-note .btn { margin-left: 8px; }
+
+/* Project page: back link, name + description + edit, then sessions | working directories. */
+.proj-detail { padding-top: 24px; }
+.proj-back { display: inline-flex; align-items: center; gap: 4px; margin-left: -6px; padding: 4px 8px 4px 4px; border-radius: 7px; font-size: 13px; color: var(--fg-2); text-decoration: none; }
+.proj-back:hover { background: var(--st-tint); color: var(--fg); }
+.proj-back:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
+.proj-dhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-top: 12px; }
+.proj-dhead h1 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-dhead > .btn { flex: none; }
+.proj-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+[data-proj-launch] { display: inline-flex; align-items: center; gap: 6px; }
+[data-proj-launch] svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+.proj-sub.is-empty { color: var(--fg-3); }
+.proj-cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 36px; margin-top: 22px; align-items: start; }
+.proj-sess, .proj-side { min-width: 0; }
+.proj-sess h2, .proj-side h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.proj-count { font-size: 12.5px; font-weight: 500; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.proj-sbar { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.proj-sbar h2 { margin-right: auto; }
+.proj-search {
+  display: flex; align-items: center; gap: 6px; width: min(280px, 100%); min-width: 0; height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg-3);
+}
+.proj-search:focus-within { border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
+.proj-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+.proj-fbtn { display: inline-flex; align-items: center; gap: 5px; }
+.proj-fbtn b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.proj-fbtn b:empty { display: none; }
+.proj-fbtn.is-on { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
+
+.proj-filter { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); }
+.proj-frow { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: start; gap: 10px; font-size: 12.5px; }
+.proj-frow > span { padding-top: 5px; color: var(--fg-2); }
+.proj-frow > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.proj-frow small { padding-top: 5px; color: var(--fg-3); }
+.proj-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 13px; background: var(--bg); color: var(--fg-2); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.proj-chip:hover { color: var(--fg); }
+.proj-chip.is-on { border-color: color-mix(in srgb, var(--fg) 45%, transparent); background: var(--st-tint-strong); color: var(--fg); }
+.proj-chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 1px; }
+.proj-fend { display: flex; justify-content: flex-end; }
+
+.proj-found { margin: 12px 0 0; font-size: 12.5px; color: var(--fg-3); }
+.proj-day { margin: 16px 0 4px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
+.proj-srows { list-style: none; margin: 0; padding: 0; }
+.proj-srow { position: relative; }
+.proj-sopen {
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto 72px; align-items: center; column-gap: 12px;
+  width: calc(100% + 16px); min-height: 52px; margin: 0 -8px; padding: 7px 46px 7px 8px;
+  border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.proj-sopen:hover { background: var(--bg-2); }
+.proj-sopen:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px; }
+.proj-sg { display: grid; place-items: center; width: 20px; height: 20px; }
+.proj-sg svg, .proj-sg img { width: 18px; height: 18px; }
+.proj-sm { min-width: 0; }
+.proj-sm b { display: block; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-sm small { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; font-size: 12px; color: var(--fg-2); }
+.proj-sbr { display: inline-flex; align-items: center; gap: 3px; flex: 0 1 auto; min-width: 0; max-width: 45%; }
+.proj-sbr svg { width: 12px; height: 12px; }
+.proj-sbr > span, .proj-swhere { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-swhere { flex: 1 1 auto; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; color: var(--fg-3); }
+.proj-tag { grid-column: 3; padding: 1px 6px; border-radius: 5px; background: var(--st-tint); font-size: 11px; color: var(--fg-2); white-space: nowrap; }
+.proj-sst { grid-column: 4; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-2); white-space: nowrap; }
+.proj-stime { grid-column: 5; font-size: 12px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.proj-srow:hover .proj-sopen { background: var(--bg-2); }
+.proj-sopen[aria-current="true"] { background: var(--st-tint-strong); }
+.proj-srow.is-new > .proj-sopen { animation: proj-new 2.6s ease-out; }
+@keyframes proj-new {
+  0%, 45% { background: color-mix(in srgb, #3b82f6 13%, transparent); }
+  100% { background: transparent; }
+}
+.proj-smore { position: absolute; top: 50%; right: 0; width: 30px; height: 30px; margin-top: -15px; color: var(--fg-3); }
+.proj-smore:hover, .proj-smore:focus-visible, .proj-smore[aria-expanded="true"] { color: var(--fg); }
+/* Read-only preview: an eye over the time's end (its column ends 38px in), shown while the row is hovered or
+   holds focus, the time hidden meanwhile, so nothing moves. */
+.proj-speek {
+  position: absolute; top: 50%; right: 38px; width: 30px; height: 30px; margin-top: -15px;
+  color: var(--fg-3); opacity: 0; pointer-events: none;
+}
+.proj-srow:is(:hover, :focus-within) .proj-speek { opacity: 1; pointer-events: auto; }
+.proj-srow:is(:hover, :focus-within) .proj-stime { visibility: hidden; }
+.proj-speek:hover, .proj-speek:focus-visible { color: var(--fg); }
+.proj-speek svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.proj-more-rows { display: block; margin: 14px auto 0; }
+.proj-sempty { margin: 0; padding: 40px 0; text-align: center; font-size: 13px; color: var(--fg-3); }
+.proj-sempty p { margin: 0 0 12px; }
+
+.proj-side { padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.proj-side h2 { margin-bottom: 10px; }
+.proj-side > p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.55; color: var(--fg-2); }
+.proj-side .proj-dir-list { margin: 0; }
+.proj-dir.is-ro { grid-template-columns: minmax(0, 1fr) auto; padding-right: 10px; }
+
+/* A real project's home (07h): back, colored folder + name, settings and new session, three tabs; the overview in two
+   columns (where work stopped, outputs | links, follow-ups, directories), the other tabs one. */
+.proj-home { max-width: 1058px; padding-top: 36px; padding-bottom: 58px; }
+.proj-home .topline { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 18px; }
+.proj-home .lineup { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.proj-home .lineup .proj-ico { flex: none; width: 28px; height: 28px; }
+.proj-home .lineup .proj-ico svg { width: 26px; height: 26px; stroke-width: 1.65; }
+.proj-home h1 { margin: 0; font-size: 26px; line-height: 36px; font-weight: 660; letter-spacing: -.55px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-home .actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.proj-home .actions > .btn { height: 33px; padding: 0 13px; font-size: 13px; font-weight: 500; }
+.proj-home .actions > .btn.primary { font-weight: 550; }
+.proj-home .pa-tabs { gap: 24px; margin-top: 14px; }
+.proj-home .pa-tabs > button { height: 42px; font-size: 14px; }
+.proj-home .sh { display: flex; align-items: center; justify-content: space-between; gap: 9px; margin: 0 0 14px; }
+.proj-home .sh h2 { margin: 0; font-size: 15px; font-weight: 590; letter-spacing: 0; }
+.pa-shlink { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
+.pa-shlink:hover { color: var(--fg); }
+.pa-shlink svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.pa-hint, .pa-dirs > p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--fg-3); }
+.pa-overview { display: grid; grid-template-columns: minmax(0, 1fr) 252px; column-gap: 50px; margin-top: 29px; align-items: start; }
+.pa-overview > div { min-width: 0; }
+.pa-overview > div > * + *, .proj-home .shelf > * + * { margin-top: 32px; }
+.proj-home .shelf { max-width: 720px; margin-top: 26px; }
+/* Where work stopped: the latest session's title, agent, branch, computer and time, and a way back in. */
+.pa-last { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 18px 20px 17px; border: 1px solid var(--line); border-radius: 13px; }
+.pa-last h3 { max-width: 100%; margin: 0; font-size: 16.5px; font-weight: 560; overflow-wrap: anywhere; }
+.pa-last-m { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 12.5px; color: var(--fg-2); }
+.pa-last-m > span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.pa-last-m .proj-sg { width: 16px; height: 16px; margin-right: -6px; }
+.pa-last-m .proj-sg svg, .pa-last-m .proj-sg img { width: 15px; height: 15px; }
+.pa-last-m > span > svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.pa-last-m time { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.pa-last .btn { height: 29px; margin-top: 6px; padding: 0 11px; font-size: 12.5px; }
+/* Follow-ups: the status dot, then the title (a remote one names its computer). */
+.pa-follow ul { list-style: none; margin: 0; padding: 0; }
+.pa-follow li + li { margin-top: 8px; }
+.pa-follow li > button {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 0; border: 0; background: none;
+  font: inherit; font-size: 13px; line-height: 1.65; color: var(--fg-2); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+}
+.pa-follow li > button:hover { color: var(--fg); }
+.pa-follow li > button:hover > span { text-decoration: underline; text-underline-offset: 3px; }
+.pa-follow .dot { margin: 7px 3px 0; }
+.pa-follow small { font-size: 11.5px; color: var(--fg-3); }
+/* Working directories in the narrow column: the path, then computer and Git state on one line. */
+.pa-dirs .proj-dir-list { margin: 0; border: 0; border-radius: 0; }
+.pa-dirs .proj-dir.is-ro { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "p p" "m k" "w w"; column-gap: 10px; padding: 4px 0 8px; }
+.pa-dirs .proj-dir + .proj-dir { border-top: 0; }
+.pa-dirs .proj-dir-info { display: contents; }
+.pa-dirs .proj-dir-p { grid-area: p; margin: 0; font-size: 12px; color: var(--fg-2); }
+.pa-dirs .proj-dir-m { grid-area: m; margin-top: 5px; font-size: 12px; }
+.pa-dirs .proj-dir-kind { grid-area: k; justify-self: start; max-width: 100%; margin-top: 5px; }
+.pa-dirs button.proj-dir-kind { margin: 2px 0 -3px -6px; }
+.pa-dirs .proj-wts { grid-area: w; }
+.pa-dirs > .btn { margin-top: 10px; }
+
+/* Project page tabs (overview | resources | activity). */
+.pa-tabs { display: flex; gap: 22px; margin-top: 20px; border-bottom: 1px solid var(--line); }
+.pa-tabs > button {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; margin-bottom: -1px; padding: 0 2px;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 5px 5px 0 0; background: transparent;
+  color: var(--fg-2); font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.pa-tabs > button:hover { color: var(--fg); }
+.pa-tabs > button[aria-pressed="true"] { color: var(--fg); border-bottom-color: var(--fg); }
+.pa-tabs > button:focus-visible, .pa-filter > button:focus-visible, .pa-item:focus-visible, .pa-follow li > button:focus-visible, .pa-shlink:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px;
+}
+.pa-note { margin: 0; padding: 6px 0; font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere; }
+.pa-note .btn { margin-left: 8px; }
+#proj-commit .pa-note { padding: 36px 0; text-align: center; }
+
+/* Activity: filter + refresh, day groups, and a timeline whose rail sits behind the node column (commits: hollow nodes). */
+.pa-activity { max-width: 790px; margin-top: 20px; }
+.pa-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pa-filter { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--st-tint); }
+.pa-filter > button {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg-2);
+  font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.pa-filter > button:hover { color: var(--fg); }
+.pa-filter > button[aria-pressed="true"] { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
+.pa-filter span { font-size: 11.5px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.pa-activity .proj-day { margin: 22px 0 4px; }
+.pa-activity .proj-day .proj-count { margin-left: 2px; font-size: inherit; }
+.pa-time { position: relative; }
+/* Rail x: time column 56 + gap 12 + half the 20px node − .5. Rows stay unpositioned so the rail paints over
+   their hover fill, while the positioned node (filled with the row colour) paints over the rail. */
+.pa-time::before { content: ""; position: absolute; top: 18px; bottom: 18px; left: 77.5px; width: 1px; background: var(--line); }
+.pa-item {
+  display: grid; grid-template-columns: 56px 20px minmax(0, 1fr); align-items: center; column-gap: 12px;
+  width: calc(100% + 16px); min-height: 52px; margin: 0 -8px; padding: 7px 8px;
+  border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.pa-item:hover { background: var(--bg-2); }
+.pa-item > time { font-size: 12px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pa-node { position: relative; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); color: var(--fg-2); }
+.pa-item:hover .pa-node, .pa-item:hover .pa-node::after { background: var(--bg-2); }
+.pa-node svg, .pa-node img { display: block; width: 16px; height: 16px; }
+.pa-node.is-commit::after { content: ""; box-sizing: border-box; width: 9px; height: 9px; border: 1.5px solid var(--fg-3); border-radius: 50%; background: var(--bg); }
+.pa-item:hover .pa-node.is-commit::after { border-color: var(--fg-2); }
+.pa-info { min-width: 0; }
+.pa-info b { display: block; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pa-info small {
+  display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px;
+  font-size: 12px; color: var(--fg-2); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.pa-info small > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The branch icon and status / computer dots sit inline in their text (spans keep the ellipsis), centred on it. */
+.pa-info small svg, .pa-meta svg {
+  width: 12px; height: 12px; margin-right: 3px; vertical-align: -2px;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.pa-info .dot, .pa-meta .proj-dot { display: inline-block; margin-right: 5px; vertical-align: 1px; }
+.pa-info .dot:is(.blocked, .error) { margin-left: 3px; } /* their halo, clear of the clipping span */
+.pa-info small > .proj-tag { flex: none; }
+/* A recorded session is history only: no pointer, no hover fill. */
+div.pa-item { cursor: default; }
+div.pa-item:hover, div.pa-item:hover .pa-node { background: var(--bg); }
+
+/* Commit dialog: only the body scrolls; the title shows two lines at most (full text in its tooltip), hashes and
+   paths wrap; +/− columns line up with the totals. */
+#proj-commit { width: min(640px, calc(100vw - 32px)); }
+#proj-commit .sheet-head h3 {
+  display: -webkit-box; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+#proj-commit .sheet-head > .icon-btn { flex: none; }
+#proj-commit .sheet-body { max-height: min(600px, calc(100dvh - 180px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
+.pa-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px 18px; margin: 0; font-size: 13px; line-height: 1.45; }
+.pa-meta dt { color: var(--fg-3); white-space: nowrap; }
+.pa-meta dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.pa-meta code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.pa-meta dd small { display: block; margin-top: 2px; font-size: 12px; color: var(--fg-3); }
+.pa-stats, .pa-files li { display: grid; grid-template-columns: minmax(0, 1fr) 56px 56px; align-items: baseline; column-gap: 8px; }
+.pa-stats { margin-top: 18px; padding: 14px 0 6px; border-top: 1px solid var(--line); font-size: 13px; }
+.pa-stats b { font-weight: 600; }
+.pa-files { list-style: none; margin: 0 -8px; padding: 0; font-size: 12.5px; }
+.pa-files li { padding: 4px 8px; border-radius: 6px; }
+.pa-files li:hover { background: var(--bg-2); }
+.pa-files li > :first-child { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; overflow-wrap: anywhere; }
+.pa-files li > span:nth-child(2):last-child { grid-column: 2 / -1; text-align: right; color: var(--fg-3); white-space: nowrap; }
+.pa-add, .pa-del { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pa-add { color: #16a34a; }
+.pa-del { color: #e5484d; }
+
+/* Settings dialog: label | control rows with light separators; only the body scrolls, so
+   the header and Cancel / Save stay put however many directories there are. */
+#proj-modal { width: min(620px, calc(100vw - 32px)); }
+#proj-modal .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
+@media (min-width: 761px) {
+  #proj-modal .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 20px; align-items: start; margin: 0; padding: 14px 0; }
+  #proj-modal .field + .field { border-top: 1px solid var(--line); }
+  #proj-modal .field:first-child { padding-top: 2px; }
+  #proj-modal .field > label { margin: 0; padding-top: 8px; line-height: 1.35; }
+  #proj-modal .form-error { padding-left: 116px; }
+}
+.proj-dirs-ctl { min-width: 0; }
+.proj-dir-list { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.proj-dir { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; padding: 8px 6px 8px 12px; }
+.proj-dir + .proj-dir { border-top: 1px solid var(--line); }
+.proj-dir-none { padding: 11px 12px; font-size: 12.5px; color: var(--fg-3); }
+.proj-dir-info { min-width: 0; }
+.proj-dir-m { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; }
+.proj-dir-m b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-dir-m small { flex: none; font-size: 11.5px; color: var(--fg-3); }
+.proj-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--fg-3); opacity: .55; }
+.proj-dot.is-on { background: #16a34a; opacity: 1; }
+.proj-dir-p { display: block; margin-top: 2px; font-size: 12.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-dir-kind {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 168px;
+  font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.proj-dir-kind > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.proj-dir-kind svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.proj-dir-kind.is-muted { color: var(--fg-3); }
+.proj-dir-kind.is-warn { color: var(--warn, #c2410c); }
+button.proj-dir-kind { margin: -3px 0; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+button.proj-dir-kind:hover { background: var(--st-tint); color: var(--fg); }
+button.proj-dir-kind:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
+.proj-chev { transition: transform .12s; }
+button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg); }
+.proj-dir-rm { width: 28px; height: 28px; }
+.proj-dir.is-removed .proj-dir-info { opacity: .5; text-decoration: line-through; }
+.proj-wts { grid-column: 1 / -1; list-style: none; margin: 8px 0 2px; padding: 6px 0 0 13px; border-top: 1px dashed var(--line); }
+.proj-wts li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 12px; padding: 3px 0; font-size: 12px; color: var(--fg-2); }
+.proj-wts li > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-wts li > span:first-child { color: var(--fg); font-weight: 500; }
+.proj-wts li.is-cur > span:first-child::before { content: "• "; color: #16a34a; }
+.proj-dir-add { display: flex; align-items: center; gap: 8px; }
+.proj-dir-add > select, .proj-dir-add > .pick { flex: 0 0 174px; width: 174px; min-width: 0; }
+.proj-dir-add > .dir-field, .proj-dir-add > input { flex: 1 1 auto; min-width: 0; }
+.proj-dir-add > .btn { flex: none; }
+.proj-dir-hint { margin: 6px 0 0; min-height: 1.45em; font-size: 12px; line-height: 1.45; color: var(--fg-3); overflow-wrap: anywhere; }
+.proj-dir-hint[data-tone="ok"] { color: var(--fg-2); }
+.proj-dir-hint[data-tone="warn"] { color: var(--warn, #c2410c); }
+
+/* New session picker (07g): computer pills when there are several, then agent cards that open its blank chat. */
+#proj-launch {
+  width: min(526px, calc(100vw - 32px));
+  border-color: var(--float-edge, var(--line)); background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg));
+  box-shadow: var(--float-shadow, var(--shadow-lg));
+}
+/* Calico only: lift inner hairlines (.pl-machine > span, .pl-kind) so they read on the dark float panel. */
+:root:not([data-coat]) #proj-launch { --line: var(--float-rule); }
+#proj-launch .sheet-head { gap: 10px; padding: 22px 24px 6px; }
+#proj-launch .sheet-head h3 { flex: none; white-space: nowrap; font-weight: 600; }
+.pl-project {
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 60%; height: 24px;
+  margin-right: auto; padding: 0 9px 0 7px; border-radius: 12px; background: var(--st-tint);
+  font-size: 12.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pl-project > :not(.proj-ico) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pl-project .proj-ico { flex: none; width: 16px; height: 16px; }
+.pl-project .proj-ico svg { width: 14px; height: 14px; }
+#proj-launch .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 24px; padding-right: 24px; padding-bottom: 20px; overflow-y: auto; overscroll-behavior: contain; }
+#proj-launch .pl-field { display: block; min-width: 0; margin: 0; padding: 0; border: 0; }
+#proj-launch .pl-field + .pl-field { margin-top: 20px; }
+.pl-field > legend, label.pl-field > span { display: block; margin: 0 0 8px; padding: 0; font-size: 12.5px; font-weight: 550; color: var(--fg-2); }
+
+.pl-machines { display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-machine { position: relative; cursor: pointer; }
+.pl-machine > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.pl-machine > span {
+  display: inline-flex; align-items: center; height: 30px; max-width: 220px; padding: 0 12px; border: 1px solid var(--line); border-radius: 15px;
+  font-size: 13px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: border-color .12s, background-color .12s, color .12s;
+}
+.pl-machine:hover > span { border-color: color-mix(in srgb, var(--fg) 26%, transparent); }
+.pl-machine:has(:checked) > span { border-color: color-mix(in srgb, var(--fg) 60%, transparent); background: var(--st-tint); color: var(--fg); }
+.pl-machine:has(:focus-visible) > span { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; }
+
+.pl-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pl-kind {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; column-gap: 10px;
+  min-height: 58px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .12s, background-color .12s;
+}
+.pl-kind:hover { border-color: color-mix(in srgb, var(--fg) 26%, transparent); background: var(--bg-2); }
+.pl-kind:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; }
+.pl-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--st-tint); }
+.pl-icon svg, .pl-icon img { display: block; width: 18px; height: 18px; }
+.pl-kind > span:last-child { min-width: 0; }
+.pl-kind b, .pl-kind small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-kind b { font-size: 13.5px; font-weight: 600; }
+.pl-kind small { margin-top: 2px; font-size: 12px; color: var(--fg-2); }
+.pl-kind small.is-draft { color: var(--fg); font-weight: 500; }
+.pl-empty { margin: 0; font-size: 13px; color: var(--fg-2); }
+.pl-hint { margin: 16px 0 0; font-size: 13px; line-height: 1.6; color: var(--float-muted, var(--fg-2)); }
+
+/* A new session's blank chat (#/new): who it will be, a centered composer with the model, effort and
+   permission chips in its bar, then the project, folder and branch it starts with. */
+#v-new .d-head { min-height: 52px; flex: none; }
+#v-new .d-head .d-name { font-size: 13.5px; font-weight: 500; }
+.nc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; padding: 24px 24px 14vh; }
+.nc-main { width: min(var(--col), 100%); margin: auto; }
+.nc-who { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 22px; font-size: 13px; color: var(--fg-2); }
+.nc-who b { font-weight: 600; color: var(--fg); }
+.nc-ico { display: grid; place-items: center; width: 20px; height: 20px; }
+.nc-ico svg, .nc-ico img { display: block; width: 18px; height: 18px; }
+.nc-hero { margin: 8px 0 22px; text-align: center; font-size: 24px; font-weight: 600; letter-spacing: -.01em; color: var(--fg); }
+.nc-pick { display: block; margin: 0 auto; }
+.nc-main:not(.is-empty) .nc-pick, .nc-main.is-empty :is(.nc-composer, .nc-ctx, .nc-sending, .nc-status, .nc-error) { display: none; }
+#nc-composer { padding: 0; contain: none; }
+#nc-composer textarea { min-height: 76px; }
+#nc-composer .cbar { gap: 2px; }
+#nc-composer .cm-input .cm-editor { min-height: 76px; }
+.nc-sending:not(:empty) {
+  margin: 0 0 12px auto; width: fit-content; max-width: 80%; padding: 9px 14px; border-radius: 16px; background: var(--bg-2);
+  font-size: 14px; line-height: 1.5; color: var(--fg-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto;
+}
+.nc-ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 10px 6px 0; }
+.nc-ctx .dir-field { flex: 0 1 320px; min-width: 180px; }
+#nc-cwd { height: 28px; padding: 0 30px 0 10px; border-radius: 14px; border-color: transparent; background: transparent; font-size: 12.5px; color: var(--fg-2); }
+#nc-cwd:hover, #nc-cwd:focus { background: var(--bg-2); color: var(--fg); }
+.nc-status { margin: 12px 0 0; text-align: center; font-size: 12.5px; color: var(--fg-2); }
+.nc-status:empty, .nc-error:empty { display: none; }
+.nc-error { margin: 8px 6px 0; }
+.d-perm::before { content: "· "; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-kind, .pl-machine > span { transition: none; }
+  .proj-srow.is-new > .proj-sopen { animation: none; }
+}
+
+/* Project links (07j): the 常用 block of a project's overview and resources pages, and its add / edit dialog.
+   Tones by kind: repositories blue, documents green, boards and other links orange. Edit controls show on hover or focus. */
+.plk-more { width: 26px; height: 26px; margin: -4px -4px -4px 0; color: var(--fg-3); }
+.plk-more svg, .plk-ico svg, .plk-acts svg { width: 15px; height: 15px; }
+.plk-list { list-style: none; margin: 0; padding: 0; }
+.plk-list li { display: flex; align-items: center; gap: 4px; }
+.plk-link { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 39px; border-radius: 6px; font-size: 13.5px; color: var(--fg); text-decoration: none; }
+.plk-link:hover .plk-t { text-decoration: underline; text-underline-offset: 3px; }
+.plk-link:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 10%, transparent); }
+.plk-ico { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 6px; }
+.plk-ico.is-repo { background: color-mix(in srgb, #4c85c8 10%, var(--bg)); color: light-dark(#416ca4, #80b0ef); }
+.plk-ico.is-doc { background: color-mix(in srgb, #3e965a 10%, var(--bg)); color: light-dark(#387753, #69bb8e); }
+.plk-ico.is-stats, .plk-ico.is-link, .plk-ico.is-web { background: color-mix(in srgb, #eb882c 12%, var(--bg)); color: light-dark(#ae5817, #ecad76); }
+.plk-ico.is-pic { background: color-mix(in srgb, #9772bd 10%, var(--bg)); color: light-dark(#876299, #c29ddd); }
+.plk-ico.is-file { background: var(--bg-2); color: var(--fg-2); }
+.plk-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plk-go { display: flex; margin-left: auto; opacity: .54; color: var(--fg-3); }
+.plk-go svg { width: 14px; height: 14px; }
+.plk-acts { display: flex; opacity: 0; transition: opacity 120ms ease; }
+.plk-acts .icon-btn { width: 28px; height: 28px; }
+.plk-list li:is(:hover, :focus-within) .plk-acts { opacity: 1; }
+#plk-modal { width: min(460px, calc(100vw - 32px)); }
+
+/* Project outputs (07k): the latest on the overview, all on the resources page; a row is its kind icon (extension
+   under it), the title (opens it) over computer · source session, time, pin (amber once pinned) and, on resources, remove
+   (shown on hover or focus); removed ones end in 恢复 instead. Pinned ones sit in 07j's 常用 as file buttons styled like its links.
+   已移除 / 返回全部产物 is a quiet link ahead of the head's buttons. */
+button.plk-link { padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
+.po-acts { display: flex; align-items: center; gap: 6px; }
+.po-acts > .pa-shlink { margin-right: 6px; }
+.po-n { font-variant-numeric: tabular-nums; color: var(--fg-3); }
+.po-row > .btn { flex: none; }
+.po-list { list-style: none; margin: 0; padding: 0; }
+.po-row { display: flex; align-items: center; gap: 13px; min-height: 64px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.po-row:first-child { padding-top: 3px; }
+.po-row:last-child { border-bottom: 0; }
+.po-row > .plk-ico { width: 35px; height: 37px; border-radius: 8px; }
+.po-row > .plk-ico svg { width: 18px; height: 18px; }
+.po-ext { margin-top: -4px; font-size: 8px; line-height: 1; font-weight: 650; letter-spacing: .04em; }
+.po-data { flex: 1; min-width: 0; }
+.po-t {
+  display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 500; color: var(--fg);
+  text-align: left; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.po-meta { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 4px; font-size: 12px; color: var(--fg-3); }
+.po-meta > * { flex: none; white-space: nowrap; }
+.po-meta > .mono, .po-src { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.po-src { padding: 0; border: 0; background: none; font: inherit; color: var(--fg-2); cursor: pointer; }
+.po-t:hover, .po-src:hover { text-decoration: underline; text-underline-offset: 3px; }
+.po-t:focus-visible, .po-src:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 1px; border-radius: 3px; }
+.po-row time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }
+.po-row .icon-btn, .po-pins .icon-btn { width: 28px; height: 28px; color: var(--fg-3); }
+.po-row .icon-btn svg, .po-pins .icon-btn svg { width: 15px; height: 15px; }
+.po-pin.is-on, .po-pin:hover { color: var(--attn); }
+.po-rm { opacity: 0; transition: opacity 120ms ease; }
+.po-row:is(:hover, :focus-within) .po-rm { opacity: 1; }
+#po-modal { width: min(560px, calc(100vw - 32px)); }
+/* A row with versions: its title, then a quiet 「N 个版本」 tag; both open the versions dialog. */
+.po-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.po-head > .po-t { flex: 0 1 auto; min-width: 0; }
+.po-vers {
+  flex: none; padding: 1px 7px; border: 0; border-radius: 999px; background: var(--bg-2); font: inherit; font-size: 11.5px;
+  line-height: 18px; color: var(--fg-3); white-space: nowrap; cursor: pointer;
+}
+.po-vers:hover { color: var(--fg); }
+.po-vers:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 1px; }
+
+/* Versions dialog (07k): head (title, quiet link / unlink / remove, pin, close) over a hairline; the version bar
+   (selected inverted); a 670×370 preview box (HTML laid out at 1280px wide, scaled into it); the file's place and
+   times; then source · open · take to a new chat over another hairline. Colors follow the theme. */
+#pov-modal { width: min(720px, calc(100vw - 32px)); }
+.pov-head { gap: 12px; padding: 18px 25px 14px; border-bottom: 1px solid var(--line); }
+.pov-head h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pov-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.pov-acts > .pa-shlink { margin-right: 10px; }
+.pov-acts .icon-btn { width: 28px; height: 28px; color: var(--fg-3); }
+.pov-acts .icon-btn svg { width: 15px; height: 15px; }
+.pov-pick { padding: 14px 25px 0; }
+.pov-pick input {
+  box-sizing: border-box; width: 100%; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--fg); font: inherit; font-size: 13px;
+}
+.pov-cands { max-height: 196px; margin: 8px 0 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid var(--line); border-radius: 10px; }
+.pov-cands .pa-hint { margin: 0; padding: 10px; }
+.pov-cands button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; color: var(--fg); text-align: left; cursor: pointer; }
+.pov-cands button:is(:hover, :focus-visible) { outline: none; background: var(--bg-2); }
+.pov-cands small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--fg-3); overflow-wrap: anywhere; }
+.pov-err { margin: 12px 25px 0; }
+.pov-err:empty { display: none; }
+.pov-vers { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 25px 0; }
+.pov-vers:empty { display: none; }
+.pov-vers > button {
+  max-width: 260px; height: 30px; padding: 0 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg-2);
+  font: inherit; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.pov-vers > button:hover { color: var(--fg); border-color: var(--fg-3); }
+.pov-vers > button[aria-pressed="true"] { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.pov-vers > button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; }
+.pov-box {
+  position: relative; display: grid; place-items: center; box-sizing: border-box; width: 670px; height: 370px; margin: 16px auto 0;
+  overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2);
+}
+/* 1280 × 705 scaled by 668 / 1280 fills the box inside its border; a page without a background reads as on white. */
+.pov-frame {
+  position: absolute; top: 0; left: 0; width: 1280px; height: 705px; border: 0; background: #fff; color-scheme: light;
+  transform: scale(.521875); transform-origin: 0 0; pointer-events: none;
+}
+.pov-box > img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.pov-text {
+  align-self: stretch; justify-self: stretch; margin: 0; padding: 14px 16px; overflow: auto; background: var(--bg); color: var(--fg);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.pov-note { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 460px; margin: 0; padding: 0 24px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.pov-note p { margin: 0; }
+.pov-note .mono { font-size: 12.5px; overflow-wrap: anywhere; color: var(--fg); }
+.pov-note > .plk-ico { width: 40px; height: 42px; border-radius: 9px; }
+.pov-note > .plk-ico svg { width: 20px; height: 20px; }
+.pov-info { padding: 12px 25px 16px; font-size: 12.5px; color: var(--fg-3); }
+.pov-path { margin: 0; font-size: 12.5px; color: var(--fg-2); overflow-wrap: anywhere; }
+.pov-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0 0; }
+.pov-tag { padding: 0 6px; border-radius: 4px; background: var(--bg-2); color: var(--fg-2); font-size: 11.5px; line-height: 18px; }
+.pov-warn { margin: 6px 0 0; color: var(--fg-2); }
+.pov-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 14px 25px 20px; border-top: 1px solid var(--line); }
+.pov-foot > .po-src, .pov-src { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-3); }
+.pov-foot > .po-src { color: var(--fg-2); }
+.pov-foot > .btn { text-decoration: none; }
+.pov-foot > .btn.primary { justify-self: end; }

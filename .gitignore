@@ -1,0 +1,6 @@
+bin/
+.DS_Store
+/calico
+/calico-*
+__pycache__/
+dist/

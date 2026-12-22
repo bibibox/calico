@@ -1,0 +1,2109 @@
+  // ───────────────────────────── one agent: conversation
+  let showRaw = false;
+  { const th = $("#thread"); if (th) th._live = paneLiveCtx; } // its tail is the open pane's
+  function clearDetailLive() {
+    lastLive = null;
+    const box = $("#live");
+    if (box) { box.hidden = true; box.innerHTML = ""; box._html = ""; }
+    const th = $("#thread");
+    if (th) {
+      th.classList?.remove("asking");
+      if (typeof stopTlLiveTicker === "function") stopTlLiveTicker(th);
+    }
+  }
+  function resetChat(opts = null) {
+    const th = $("#thread");
+    cancelChatDraw(th);
+    clearStartupFallback(th);
+    stopTlLiveTicker(th);
+    if (!opts?.preserveBriefPref) {
+      cancelBriefAutoCollapse(th);
+      th._taskBriefManualState = null;
+      th._startupBriefAutoExpanded = false;
+      th._hadRealProgress = false;
+    } else if (th._hadRealProgress) {
+      cancelBriefAutoCollapse(th);
+      th._startupBriefAutoExpanded = false;
+    }
+    th.innerHTML = "";
+    clearDetailLive();
+    clearSessCard(sessCardOf(th));
+    cancelThreadStreamPacer(th);
+    th._streamSeenSegs = null;
+    stopStreamBottomFollow(th);
+    cancelThreadScrollPin(th);
+    clearEarlierLoadTimers(th);
+    th._hasInitialTaskAtTop = false;
+    th._earlierIdentity = "";
+    th._pendingReconnectAnchor = null;
+    const keepTl = opts?.preserveTlState ? th._tlState : null;
+    clearTimeout(th._chunkTimer);
+    th._chunkTimer = 0;
+    th._chunking = false;
+    th._backfilling = false;
+    th._startBackfill = null;
+    th._fillViewportTail = null;
+    th._chunkState = null;
+    th._renderedCacheKey = "";
+    th._rawMsgsSig = "";
+    th._tailCacheKey = "";
+    th._tailRawSig = "";
+    th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
+    drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
+  }
+  // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)
+  // and whose newest turn has a final reply (doneTurn) and is idle. Asked once per turn while its chat is open, kept per pane
+  // (paneSuggs), shown as the empty composer's placeholder; a bare → takes it into the draft, it
+  // never sends. A draft or IME hides it (a turn ending on a draft asks once the box is empty) and an
+  // emptied box shows it again; taking it or a message sent from the box sets it aside for that turn.
+  // A new turn, a question, leaving the chat or its own message still echoing hides it. A failed or
+  // empty answer is asked again on the chat's next visit, never polled. Each outcome goes to the hub
+  // log by name and req (once each), never text.
+  const paneSuggs = new Map(); // pane id -> { pane, key, text, req, off, asked, told, retry }, newest 50 panes
+  // The newest turn's key: its turn_id and final reply's time. The reply, not the user line, since
+  // a long turn's tail may leave that line out; loading it later keeps the key.
+  function doneTurn(msgs) {
+    const tid = Array.isArray(msgs) && msgs.at(-1)?.turn_id;
+    for (let i = tid ? msgs.length - 1 : -1; i >= 0 && msgs[i]?.turn_id === tid; i--) {
+      const m = msgs[i];
+      if (m.kind === "assistant" && (m.error || m.err_kind)) return ""; // a turn that failed has no reply to follow
+      if (m.kind === "assistant" && m.phase !== "interim" && m.text) return tid + "@" + (m.started_at || 0);
+    }
+    return "";
+  }
+  function paneSuggester(input, id, alive) {
+    clearPaneSuggestion(input);
+    const old = paneSuggs.get(id);
+    if (old?.retry && !old.off) paneSuggs.delete(id);
+    if (!input._suggBound) {
+      input._suggBound = true;
+      for (const type of ["input", "compositionstart", "compositionend"]) input.addEventListener(type, () => input._suggSync?.());
+      // A message the box sent (bindComposer, once it takes one: files only, an ask card's option) sets it aside.
+      input.addEventListener("calico:sent", () => {
+        const e = input._suggTurn?.();
+        if (e) e.off = true;
+        clearPaneSuggestion(input);
+      });
+      input.addEventListener("keydown", (e) => {
+        const s = input._sugg;
+        if (!s || e.defaultPrevented || e.key !== "ArrowRight" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
+        if (input.value || input.placeholder !== s.text) return;
+        e.preventDefault();
+        const t = input._suggTurn?.();
+        if (t) t.off = true; // taken
+        clearPaneSuggestion(input);
+        input.value = s.text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    let status = "", turn = "";
+    const local = () => !!actsOf(find(id)).suggest; // the pane's actions, as listed now
+    const idle = () => status === "idle" || status === "done";
+    const note = (outcome, req = 0) => api(paneURL(id, "suggestion/outcome"), { body: { outcome, req } }).catch(() => {});
+    const tell = (e, outcome) => { if (!e.told.has(outcome)) { e.told.add(outcome); note(outcome, e.req); } };
+    const busyBox = () => !!input.value || !!input._imeTracker?.composing; // a draft, or IME under way
+    const kept = () => { const e = paneSuggs.get(id); return e?.key === turn ? e : null; };
+    input._suggTurn = () => (alive() ? kept() : null);
+    // Shows an answer kept for the turn this open chat rests on, or names why not.
+    const offer = input._suggOffer = (e) => {
+      if (e.pane !== id || !alive()) return "left";
+      if (status === "blocked") return "blocked";
+      if (e !== kept() || !idle() || paneEchoes.has(id)) return "turn";
+      if (e.off || busyBox()) return "typed";
+      if (input._sugg?.text !== e.text) {
+        clearPaneSuggestion(input);
+        input._sugg = { text: e.text, ph: input.placeholder, req: e.req };
+        input.placeholder = e.text;
+      }
+      return "shown";
+    };
+    // The box decides: a draft or IME hides it (typed, if it showed), an emptied box asks or shows it again.
+    input._suggSync = () => {
+      if (!busyBox()) return check();
+      const e = input._suggTurn();
+      if (e && input._sugg) tell(e, "typed");
+      clearPaneSuggestion(input);
+    };
+    const ask = (e) => {
+      e.asked = true;
+      api(paneURL(id, "suggestion"), { body: {} }).then((r) => {
+        e.text = String(r?.text || "").trim();
+        e.req = r?.req || 0;
+        if (e.text) tell(e, input._suggOffer(e)); // whichever chat the input shows by now
+        else e.retry = true; // the hub logged why (busy, timeout, a late native hint)
+      }, () => { e.retry = true; note("failed"); });
+    };
+    const check = () => {
+      if (!local() || !turn || !idle() || !alive() || paneEchoes.has(id)) return;
+      const k = kept();
+      if (k) { // show it, or ask once the box is empty, or wait for the answer on its way
+        if (k.text) { if (offer(k) === "shown") tell(k, "shown"); } else if (!k.asked && !k.off && !busyBox()) ask(k);
+        return;
+      }
+      const e = { pane: id, key: turn, text: "", req: 0, off: false, asked: false, told: new Set(), retry: false };
+      paneSuggs.delete(id); // re-set goes last, so the oldest pane's is the one dropped past 50
+      paneSuggs.set(id, e);
+      if (paneSuggs.size > 50) paneSuggs.delete(paneSuggs.keys().next().value);
+      if (busyBox()) tell(e, "draft");
+      else ask(e);
+    };
+    const suggest = (meta) => {
+      const was = status;
+      status = meta?.status || "";
+      if (!idle()) {
+        const shown = input._sugg;
+        clearPaneSuggestion(input);
+        if (status === "blocked" && (shown || (was === "working" && local()))) {
+          const k = shown && kept();
+          if (k) tell(k, "blocked");
+          else note("blocked", shown?.req);
+        }
+        return;
+      }
+      check();
+    };
+    // After each draw of the chat's msgs: the turn it rests on now.
+    suggest.turn = (msgs) => {
+      const t = doneTurn(msgs);
+      if (t === turn) return;
+      turn = t;
+      clearPaneSuggestion(input);
+      check();
+    };
+    return suggest;
+  }
+  function clearPaneSuggestion(input) {
+    if (!input) return;
+    const s = input._sugg;
+    input._sugg = null;
+    if (s && input.placeholder === s.text) input.placeholder = s.ph;
+  }
+  // Context usage beside the send button, for a self-built session only (the
+  // scope of selfChat in drawThread): a ring and percent when Claude's own
+  // status line reported its share (native) or the transcript names the
+  // window, the bare token count otherwise, nothing without a report. The
+  // stream's latest report is kept so renderHead can re-check scope.
+  function clearCtxUsage() {
+    const el = $("#ctx-ring");
+    if (!el) return;
+    el._ctx = null;
+    el.hidden = true;
+  }
+  function drawCtxUsage(u, id) {
+    const el = $("#ctx-ring");
+    if (!el) return;
+    el._ctx = u || null;
+    const v = view === "pane" && find(id);
+    const used = Number(u?.used) || 0, win = Number(u?.window) || 0, at = Number(u?.compacted_at) || 0;
+    if (!v || isShell() || isCalicoOwned(v) || (used <= 0 && !at)) { el.hidden = true; return; }
+    // Claude's own share counts even at 0. A tiny share reads "<1%", not 0%; past the window the number says so and the ring just fills.
+    const ratio = u.native ? (Number(u.pct) || 0) / 100 : used > 0 && win > 0 ? used / win : -1;
+    const pct = ratio < 0 ? "" : ratio < 0.01 ? "<1" : String(Math.round(ratio * 100));
+    const num = (n) => n.toLocaleString();
+    const label = ratio >= 0 ? pct + "%"
+      : used > 0 ? tx("detail.ctxTokens", "{used} tokens", { used: chpCompactTokens(used) })
+        : tx("detail.ctxCompacted", "已压缩");
+    // Claude's share is of a limit it doesn't name, so it stays apart from the input it counts and the model's capacity.
+    const cap = Number(u.capacity) || 0;
+    const now = u.native ? [
+      tx("detail.ctxNativePct", "Claude 报告的占用比例：{pct}%", { pct }),
+      tx("detail.ctxInputUsed", "已用输入：{used} tokens", { used: num(used) }),
+      cap > 0 ? tx("detail.ctxCapacity", "模型容量：{cap} tokens", { cap: num(cap) }) : "",
+    ].filter(Boolean).join("\n")
+      : ratio >= 0 ? tx("detail.ctxUsedOf", "上下文已用 {used} / {window} tokens（{pct}%）", { used: num(used), window: num(win), pct })
+        : used > 0 ? tx("detail.ctxUsedOnly", "上下文已用 {used} tokens，窗口上限未知", { used: num(used) })
+          : tx("detail.ctxAwaiting", "上下文刚压缩，等待新的用量");
+    const compact = at
+      ? tx("detail.ctxCompactedAt", "最近一次压缩：{time}", { time: formatCalendarTimeCompact(at) })
+      : tx("detail.ctxNoCompact", "已加载记录中未见压缩");
+    el.classList.toggle("no-pct", ratio < 0);
+    el.querySelector(".used").setAttribute("stroke-dasharray", `${Math.min(Math.max(ratio, 0), 1) * 100} 100`);
+    el.querySelector(".ctx-ring-lbl").textContent = label;
+    el.querySelector(".ctx-ring-tip").textContent = now + "\n" + compact;
+    el.setAttribute("aria-label", tx("detail.ctxAria", "上下文用量 {label}", { label }));
+    el.hidden = false;
+  }
+  // A chat whose pane's actions say echo (a self-built Codex / Claude Code): a message sent from #composer
+  // while it shows, or a launch's first task where its launch said so (first: its pane, not open yet, has
+  // nothing to show, and may not be listed yet), shows at once in #pane-echo
+  // (under #thread, outside its msgs and cache) until the transcript's user line arrives. Each
+  // user line past the newest one this stream drew (its baseline) takes the oldest echo saying the same, one more per
+  // repeat (the Hub folds a question sent again before its answer into its line's repeats), and the
+  // baseline line takes one per repeat it gains (none seen first: drawn without its line, those are old). Without
+  // a baseline (no user line drawn since the stream opened or reset: history not here yet, an
+  // empty or new session, another transcript) a user line takes it only if not older than that
+  // echo by more than ECHO_CLOCK_SKEW_MS, so history drawn late stays history. A failed send
+  // takes back its own (its caller restores the draft); one still unseen PANE_ECHO_TTL_MS after
+  // the prompt was accepted (late) stays and says so: while the agent works it waits to be taken
+  // (Codex logs a message only then), else nobody saw it land, and it can be put away. Slash commands get none.
+  // Claude Code logs what waits in its queue, and the Hub lists it (a patch's queued): each entry shows here
+  // as queued, with the words of the echo it takes (item.key) if this page sent it, till it leaves the queue.
+  // A line takes an echo by its words (echoWords: agents record attachments their own way), so one typed in the
+  // terminal, or the next message's, leaves it. The skew allows second-precision times and small drift; a transcript clock further behind
+  // leaves a baseline-less echo to its TTL. bind: the run the message went to (its pane's binding as
+  // sent); once the pane lists another run, the echo goes (pruneEchoes), never shown in it or taken by its
+  // lines. A send nobody can vouch for (00b's unknown) keeps its echo for the transcript, as an answer cut
+  // off does; one whose own line came first was that line, the one message, and settles quietly.
+  const PANE_ECHO_TTL_MS = 30000, ECHO_CLOCK_SKEW_MS = 2000;
+  const paneEchoes = new Map(); // pane id -> { after: newest user line's offset, -1 none, reps: its repeats, -1 unseen, items: [{ text, at, timer, bind, seen, late, key }] }
+  const paneQueues = new Map(); // pane id -> the messages waiting in its agent's queue, as last drawn: [{ text, at }]
+  let echoStatus = ""; // the open pane's status, by its stream
+  let echoCan = { now: false, back: false }; // what its stream says its waiting messages take: sending now, taking back
+  const echoBusy = new Set(); // panes one of these is under way in
+  let echoSeen = ""; // the pane whose msgs the open chat's stream has drawn since it opened or reset
+  // Where a message's turn starts in its transcript: turn_id is "turn-<byte offset of its user line>" (transcript.add).
+  const turnAt = (m) => Number(/^turn-(\d+)$/.exec(m?.turn_id || "")?.[1] ?? -1);
+  function echoPaneSend(paneId, text, send, first = null, bind = "") {
+    const th = $("#thread");
+    const echo = first ?? (!!actsOf(find(paneId)).echo && view === "pane" && current === paneId && curMode() === "chat");
+    if (!echo || !text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
+    let q = paneEchoes.get(paneId);
+    if (!q) {
+      const ms = echoSeen === paneId ? threadMsgs(th) : [], after = ms.reduce((a, m) => Math.max(a, turnAt(m)), -1);
+      const u = ms.find((m) => m?.kind === "user" && turnAt(m) === after);
+      paneEchoes.set(paneId, q = { after, reps: u ? u.repeats || 0 : -1, items: [] });
+    }
+    const item = { text, at: Date.now(), timer: 0, bind: bind || "", seen: false };
+    q.items.push(item);
+    drawPaneEcho(true);
+    const wait = () => {
+      if (q.items.includes(item)) item.timer = setTimeout(() => {
+        item.late = true;
+        drawPaneEcho();
+      }, PANE_ECHO_TTL_MS);
+    };
+    return send().then((r) => {
+      wait();
+      return r;
+    }, (err) => {
+      if (err?.delivery === "unknown") {
+        if (item.seen) return;
+        wait();
+        throw err;
+      }
+      dropPaneEcho(paneId, item);
+      throw err;
+    });
+  }
+  // Echoes of a run the pane no longer lists (bind): dropped, their sends still answering their own composer.
+  function pruneEchoes(id) {
+    const q = paneEchoes.get(id), v = q && find(id), b = v?.is_agent && v.binding;
+    if (!b) return;
+    q.items = q.items.filter((it) => {
+      if (!it.bind || it.bind === b) return true;
+      clearTimeout(it.timer);
+      return false;
+    });
+    if (!q.items.length) paneEchoes.delete(id);
+  }
+  function dropPaneEcho(paneId, item) {
+    const q = paneEchoes.get(paneId), i = q ? q.items.indexOf(item) : -1;
+    if (i < 0) return;
+    clearTimeout(item.timer);
+    q.items.splice(i, 1);
+    if (!q.items.length) paneEchoes.delete(paneId);
+    drawPaneEcho();
+  }
+  const queueKey = (e) => e.at + "\n" + e.text;
+  // What a message says, however its agent logs it: its lines and its files, but no images (Claude Code takes their
+  // paths out, leaving marks and a bare "附件："), nor spacing.
+  function echoWords(text) {
+    const { bodyRaw, files, videos } = parseUserParts(text);
+    return [...bodyRaw.replace(/\[Image #\d+\]|\[image\]|\n附件：\s*$|^附件：\s*$/g, "").split("\n"), ...files, ...videos]
+      .map((l) => l.replace(/\s+/g, "")).filter(Boolean).join("\n");
+  }
+  // Whether a message has images: an echo names them, an entry of the queue has them marked, or left as a bare "附件：".
+  const echoHasImage = (text, marked) => !!(marked || parseUserParts(text).imgs.length || /\[Image #\d+\]|(?:^|\n)附件：\s*$/.test(text));
+  // The queue as now listed: an entry new to it takes the oldest echo saying the same; an echo whose entry left goes
+  // with it (taken: its line, here or a patch later, is no other's, q.left; or withdrawn), unless it is being sent again
+  // (q.resend, withdrawQueued): it waits for its new entry. An entry known to be an ended run's (old) stays so.
+  // changed: the queue is another.
+  function syncPaneQueue(id, queued) {
+    const was = new Map((paneQueues.get(id) || []).map((e) => [queueKey(e), e])), q = paneEchoes.get(id), items = q?.items || [];
+    const list = queued.map((e) => was.get(queueKey(e)) || { ...e }), now = new Set(list.map(queueKey));
+    if (q) {
+      const t = Date.now(), gone = [...was.values()].filter((e) => !e.old && !now.has(queueKey(e)) && !q.resend?.has(queueKey(e))); // an old one's echo is still here for its line
+      q.left = [...(q.left || []).filter((x) => t - x.t < ECHO_CLOCK_SKEW_MS), ...gone.map((e) => ({ words: echoWords(e.text), t }))];
+    }
+    list.bind = find(id)?.binding;
+    if (list.length) paneQueues.set(id, list);
+    else paneQueues.delete(id);
+    for (const it of items.filter((x) => x.key && !now.has(x.key))) {
+      if (q.resend?.has(it.key)) it.key = "";
+      else takeEcho(items, it);
+    }
+    for (const e of list) {
+      const key = queueKey(e), words = echoWords(e.text);
+      if (was.has(key) || items.some((x) => x.key === key)) continue;
+      const image = echoHasImage(e.text, e.image);
+      const same = items.filter((x) => !x.key && echoWords(x.text) === words && echoHasImage(x.text) === image);
+      // More images saying the same than this page sent: whose is whose nobody can tell, and a wrong one would be sent again.
+      if (!same.length || image && list.filter((x) => !was.has(queueKey(x)) && !items.some((y) => y.key === queueKey(x))
+        && echoHasImage(x.text, x.image) && echoWords(x.text) === words).length > same.length) continue;
+      const it = same[0];
+      it.key = key;
+      it.seen = true;
+      clearTimeout(it.timer);
+    }
+    return list.length !== was.size || list.some((e) => !was.has(queueKey(e)));
+  }
+  function takeEcho(items, it) {
+    items.splice(items.indexOf(it), 1);
+    it.seen = true;
+    clearTimeout(it.timer);
+  }
+  // Its agent rests, so nothing waits in its queue: what is still listed is an ended run's, never shown again, and an
+  // echo of it is one nobody saw land.
+  function retireQueue(id) {
+    for (const e of paneQueues.get(id) || []) e.old = true;
+    for (const it of paneEchoes.get(id)?.items || []) if (it.key) { it.key = ""; it.late = true; }
+  }
+  const echoResting = () => echoStatus === "idle" || echoStatus === "done";
+  // After each draw of pane `id`'s msgs: the user lines that arrived take the echoes saying the same (queued: what
+  // waits in its agent's queue).
+  function syncPaneEcho(id, msgs, queued = []) {
+    const fresh = echoSeen !== id;
+    echoSeen = id;
+    const n = paneEchoes.get(id)?.items.length || 0;
+    pruneEchoes(id);
+    const changed = syncPaneQueue(id, queued);
+    if (fresh && echoResting()) retireQueue(id);
+    const q = paneEchoes.get(id);
+    if (!q) { if (n || changed || fresh) drawPaneEcho(); return; }
+    if (fresh) q.after = -1; // kept from an earlier stream: maybe another transcript's offsets
+    const known = q.after >= 0;
+    for (const m of msgs) {
+      const at = m?.kind === "user" ? turnAt(m) : -1, r = m?.repeats || 0;
+      if (at < 0 || at < q.after) continue;
+      // Sends it stands for past the baseline: a newer line all 1 + r; the baseline's own, the repeats it gained.
+      let k = at > q.after ? 1 + r : q.reps < 0 ? 0 : r - q.reps;
+      q.reps = at > q.after ? r : Math.max(q.reps, r);
+      q.after = at;
+      if (k <= 0 || !q.items.length) continue;
+      const words = echoWords(m.text || "");
+      for (let i; k > 0 && (i = q.left.findIndex((x) => x.words === words)) >= 0; k--) q.left.splice(i, 1);
+      if (!k) continue;
+      const free = q.items.filter((it) => !it.key
+        && (known || !(m.started_at > 0 && m.started_at < it.at - ECHO_CLOCK_SKEW_MS)));
+      const same = free.filter((it) => echoWords(it.text) === words).slice(0, k);
+      // None: several queued ones may have gone as one line.
+      const within = (it) => { const w = echoWords(it.text); return w && `\n${words}\n`.includes(`\n${w}\n`); };
+      for (const it of same.length ? same : free.filter(within)) takeEcho(q.items, it);
+    }
+    if (!q.items.length) paneEchoes.delete(id);
+    if (q.items.length !== n || changed || fresh) drawPaneEcho();
+  }
+  // The open pane's stream says its status: what an echo still here waits for reads by it.
+  function setEchoStatus(status) {
+    if (status === echoStatus) return;
+    echoStatus = status;
+    if (echoResting()) retireQueue(current);
+    if (paneEchoes.has(current) || paneQueues.has(current)) drawPaneEcho();
+  }
+  // Its stream says what the waiting messages take now (live's send_now, withdraw).
+  function setEchoCan(lv) {
+    const now = !!lv?.send_now, back = !!lv?.withdraw;
+    if (now === echoCan.now && back === echoCan.back) return;
+    echoCan = { now, back };
+    if (paneEchoes.has(current) || paneQueues.has(current)) drawPaneEcho();
+  }
+  // Has the open pane's waiting messages taken now (all of them: neither agent takes one alone).
+  async function sendQueuedNow() {
+    const id = current, c = paneCmd(find(id));
+    if (!c || echoBusy.has(id)) return;
+    echoBusy.add(id);
+    drawPaneEcho();
+    try {
+      await sessionCommand(c, "send-now");
+    } catch (err) {
+      toast(err.message, "attn");
+    } finally {
+      echoBusy.delete(id);
+      drawPaneEcho();
+    }
+  }
+  // Takes queued entry e back into the composer. The agent gives its whole queue back and the Hub sends the others
+  // again, in this page's own words where it has them (an image's path); one it could not goes to the composer too.
+  async function withdrawQueued(e) {
+    const id = current, v = find(id), c = paneCmd(v), scope = paneSid(id) || "p:" + id, q = paneEchoes.get(id);
+    if (!c || echoBusy.has(id)) return;
+    const own = new Map((q?.items || []).filter((it) => it.key).map((it) => [it.key, it.text]));
+    const listed = (paneQueues.get(id) || []).filter((x) => !x.old), others = listed.filter((x) => queueKey(x) !== queueKey(e)), words = {};
+    for (const x of others) if (own.has(queueKey(x))) words[x.at] = own.get(queueKey(x));
+    const mine = own.get(queueKey(e)), text = mine ?? e.text.replace(/\n?附件：\s*$/, "");
+    const putBack = (t) => { if (t) paneComposer.putBack(scope, t); };
+    // Those sent again: listed soon, or nobody saw them land.
+    const awaitResent = () => { for (const it of q?.items || []) if (!it.key || q.resend?.has(it.key)) it.late = true; };
+    echoBusy.add(id);
+    if (q) q.resend = new Set(others.map(queueKey));
+    drawPaneEcho();
+    try {
+      const r = await sessionCommand(c, "withdraw", { at: e.at, text: e.text, words });
+      const unsent = r?.unsent || [], unsure = r?.unsure || [], says = [];
+      for (const x of listed) x.moved = true; // till the stream lists the queue as it now is
+      for (const x of unsent) dropPaneEcho(id, (q?.items || []).find((it) => it.text === x.text));
+      awaitResent();
+      putBack([...(r?.taken ? [] : [text]), ...unsent.map((x) => x.text)].join("\n\n"));
+      if (r?.taken) says.push(tx("detail.withdrawTaken", "这条消息刚被取走，没能撤回"));
+      else if (e.image && mine == null) says.push(tx("detail.withdrawImage", "已撤回；原来的图片需要重新添加"));
+      if (unsure.length) says.push(tx("detail.withdrawUnsure", "另一条排队的消息没法确定是否重新发出，请到终端核对：{text}", { text: unsure[0].text }));
+      if (unsent.length) says.push(tx("detail.withdrawUnsent", "其余排队的消息没能重新发出，已放回输入框"));
+      if (r?.warning) says.push(r.warning);
+      if (says.length) toast(says.join("\n"), "attn");
+    } catch (err) {
+      // No word of what became of it (the network, a gateway): its text is kept, to be checked first.
+      const unknown = !err?.code && !(err?.status < 500);
+      if (unknown) { awaitResent(); putBack(text); } else if (q) q.resend = null;
+      toast(unknown ? tx("detail.withdrawUnknown", "没法确定是否已撤回；文字已放回输入框，请先核对它是否还在排队，再决定是否发送") : err.message, "attn");
+    } finally {
+      echoBusy.delete(id);
+      drawPaneEcho();
+    }
+  }
+  // What the open pane shows as not taken yet: its agent's queue (this page's own by its echo), then the echoes not in it.
+  function paneEchoItems() {
+    if (view !== "pane" || !current) return [];
+    const items = paneEchoes.get(current)?.items || [], queued = (paneQueues.get(current) || []).filter((e) => !e.old);
+    return [...queued.map((e) => ({ text: items.find((it) => it.key === queueKey(e))?.text ?? (e.text.replace(/\n?附件：\s*$/, "") || tx("quote.imageBracket", "[图片]")), entry: e, st: "queued" })),
+      ...items.filter((it) => !it.key).map((it) => ({ text: it.text, item: it, st: !it.late && !(echoCan.now && !queued.length) ? "sending" : echoResting() ? "unconfirmed" : "waiting" }))];
+  }
+  // last: the last of those waiting, where sending them all now is offered.
+  function echoStateHTML({ st }, last, many) {
+    const busy = echoBusy.has(current) || (paneQueues.get(current) || []).some((e) => e.moved);
+    const act = (name, label) => `<button type="button" data-echo-${name}${busy ? " disabled" : ""}>${esc(label)}</button>`;
+    const now = last && echoCan.now ? act("now", many ? tx("detail.echoAllNow", "全部立即发送") : tx("detail.echoNow", "立即发送")) : "";
+    if (st === "queued") return esc(tx("detail.echoQueued", "排队中，当前步骤结束后送达")) + now + (echoCan.back ? act("back", tx("detail.echoBack", "撤回")) : "");
+    if (st === "waiting") return esc(tx("detail.echoWaiting", "已送出，等待接收")) + now;
+    if (st === "sending") return esc(tx("detail.sending", "发送中"));
+    const tip = esc(tx("detail.echoUnseen", "还没在会话记录里看到这条消息，请先检查终端，再决定是否重发"));
+    return `<span title="${tip}">${esc(tx("detail.echoUnconfirmed", "未确认送达"))}</span>`
+      + `<button type="button" data-echo-close>${esc(tx("detail.echoClose", "移除"))}</button>`;
+  }
+  // The open pane's echoes, drawn like its user messages (renderTurnBlock), each with how far it got.
+  function drawPaneEcho(added = false) {
+    const box = $("#pane-echo"), th = $("#thread");
+    if (!box) return;
+    if (!box._echoBound) bindPaneEcho(box, th);
+    if (view === "pane" && current) pruneEchoes(current);
+    const items = paneEchoItems(), waiting = items.filter((it) => it.st === "queued" || it.st === "waiting");
+    const was = added && nearBottom(th);
+    // Just sent, or shown anew (it was hidden, or another pane's): from its end; else where it was left.
+    const fresh = added || box.hidden || box._pane !== current;
+    box._pane = current;
+    box.hidden = !items.length;
+    box.innerHTML = items.map((it, i) => {
+      const parts = parseUserParts(it.text), media = renderUserAttachments(parts);
+      const bubble = renderWorkerUserBubble(parts, box, -1 - i, false, "");
+      return (media && !parts.hasBubbleContent ? `<div class="msg user is-media-only">${media}</div>`
+        : media ? `<div class="mine-group">${media}${bubble}</div>` : bubble)
+        + `<div class="pane-echo-st">${echoStateHTML(it, it === waiting.at(-1), waiting.length > 1)}</div>`;
+    }).join("");
+    box._items = items;
+    if (!box.hidden) {
+      if (fresh) box._stuck = true;
+      if (box._stuck) box.scrollTop = box.scrollHeight; // past its room, keep the newest in view
+      box._h = box.offsetHeight;
+    }
+    stick(th, was);
+  }
+  // An image loading in the echo grows it: an echo kept at its end (since shown or sent, unless read up since) stays
+  // there, and the thread, which gave it that height, keeps to its bottom if it was there before (within nearBottom's
+  // 80px once the growth is taken off).
+  function bindPaneEcho(box, th) {
+    box._echoBound = true;
+    box.addEventListener("click", (e) => {
+      const btn = e.target.closest?.("[data-echo-close], [data-echo-now], [data-echo-back]");
+      if (!btn || box._pane !== current) return;
+      const it = box._items[[...box.querySelectorAll(".pane-echo-st")].indexOf(btn.parentElement)];
+      if (btn.hasAttribute("data-echo-now")) sendQueuedNow();
+      else if (btn.hasAttribute("data-echo-back")) it?.entry && withdrawQueued(it.entry);
+      else if (it?.item) dropPaneEcho(box._pane, it.item);
+    });
+    box.addEventListener("scroll", () => { box._stuck = box.scrollHeight - box.scrollTop - box.clientHeight < 8; }, { passive: true });
+    box.addEventListener("load", () => {
+      const grew = box.offsetHeight - (box._h || 0);
+      box._h = box.offsetHeight;
+      if (box._stuck) box.scrollTop = box.scrollHeight;
+      stick(th, grew > 0 && th.scrollHeight - th.scrollTop - th.clientHeight - grew < 80);
+    }, { capture: true, passive: true });
+  }
+  function openChat(id, restore = null) {
+    const th = $("#thread");
+    leaveChatFeed(th);
+    clearCtxUsage();
+    if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = 0; }
+    if (stream) { try { stream.close(); } catch {} stream = null; }
+    const cacheKey = "p:" + id;
+    const chat = {}; // this pane's view on its chat's feed (11-chat-feed), shared with a Worker drawer showing it
+    const alive = () => id === current && curMode() === "chat" && th._chatView === chat;
+    echoSeen = ""; // msgs shown till this stream draws (cache) are no echo baseline
+    echoStatus = find(id)?.status || "";
+    echoCan = { now: false, back: false };
+    th._queued = [];
+    if (paneQueues.get(id)?.bind !== find(id)?.binding) paneQueues.delete(id); // another run's
+    drawPaneEcho();
+    let receivedPatch = false;
+    clearStartupFallback(th);
+    resetEarlier(th, (c) => paneURL(id, "earlier") + "?before=" + c, cacheKey);
+    openSessCard(sessCardOf(th), paneURL(id, "overview"));
+    th._restore = restore && !restore.atBottom ? restore : null;
+    th._redraw = () => alive() && drawThread(threadMsgs(th), th, undefined, { cacheKey });
+    if (!th._msgs && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
+    const suggest = paneSuggester(paneInputEl(), id, alive);
+    const showPane = (msgs) => {
+      keepThread(cacheKey, msgs);
+      keepThreadPlan(cacheKey, th._serverPlan || null);
+      if (th._older && th._older.length) keepThreadEarlier(cacheKey, msgs, earlierCursor(th));
+      drawThread(msgs, th, undefined, { cacheKey });
+      if (!th._chunking) th._renderedCacheKey = cacheKey;
+      syncPaneEcho(id, msgs, th._queued || []);
+      suggest.turn(msgs);
+    };
+    let metaAgent = false;
+    let metaStatus = "";
+    chat.draw = (msgs) => { if (alive()) showPane(msgs !== null ? msgs : threadMsgs(th)); };
+    // A new connection (the feed's own reconnect too) may carry no usage, so drop the old one.
+    chat.open = () => { if (alive()) clearCtxUsage(); };
+    chat.reset = () => {
+      if (!alive()) return;
+      clearCtxUsage();
+      echoSeen = ""; // another transcript: its offsets start over
+      th._queued = []; // and its queue
+      paneQueues.delete(id);
+      drawPaneEcho();
+      suggest.turn([]); // and the old one's turn, with any answer on its way, is past
+      // another transcript: paging starts over
+      th._earlierIdentity = "";
+      resetEarlier(th, th._earlierURL, cacheKey);
+      if (!receivedPatch && ((th._renderedCacheKey === cacheKey && !!(th._blocks || th._sig)) || (th._tailCacheKey === cacheKey && !!th._chunking))) {
+        th._msgs = null;
+        th._base = undefined;
+        return;
+      }
+      if (receivedPatch) clearThreadEarlierCache(cacheKey);
+      resetChat({ preserveBriefPref: true, preserveTlState: true });
+    };
+    chat.meta = (meta) => {
+      if (!alive()) return;
+      suggest(meta);
+      const v = find(id);
+      const w = findWorkerForPane(id, v);
+      metaAgent = !!(meta && meta.kind && meta.status !== "shell");
+      metaStatus = meta?.status || "";
+      if (metaStatus) setEchoStatus(metaStatus); // before the first patch: the sidebar's may be behind
+      if (meta && meta.structured === true) {
+        syncStartupStatus(th, meta.status || "", { structured: true });
+        return;
+      }
+      if (meta && meta.status && !th._msgs?.length) {
+        syncStartupStatus(th, meta.status);
+      }
+      if (meta && meta.structured === false && !th._msgs?.length && (isKnownAgentPane(id, v, w) || metaAgent || isMetaPending(v))) {
+        scheduleStartupFallback(th, {
+          task: w?.task || "",
+          paneId: id,
+          scope: "detail",
+          isAlive: alive,
+          liveAgent: (v && v.is_agent) ? v : { status: w?.status || (meta?.status && meta.status !== "shell" ? meta.status : "starting"), created_at: w?.created_at },
+          supW: w,
+          status: metaStatus,
+        });
+        renderStartupPlaceholder(th, w?.task || "");
+      }
+    };
+    // The feed applied a patch (or an older computer's whole list) to th.
+    chat.applied = () => {
+      receivedPatch = true;
+      if (th._msgs?.length) clearStartupFallback(th);
+    };
+    chat.log = (d) => {
+      if (!alive()) return;
+      drawFallback(d.text, {
+        isAlive: alive,
+        paneId: id,
+        metaAgent,
+        status: metaStatus,
+        alert: d.alert,
+        bootOnly: d.boot_only,
+        ready: d.ready,
+        detail: d.detail,
+      });
+    };
+    chat.live = (lv) => {
+      if (!alive()) return;
+      if (lv && lv.status) {
+        metaStatus = lv.status;
+        setEchoStatus(lv.status);
+        setEchoCan(lv);
+        if (!th._msgs?.length) syncStartupStatus(th, lv.status, lv);
+      }
+      drawLive(lv);
+    };
+    chat.usage = (u) => {
+      if (alive()) drawCtxUsage(u, id);
+    };
+    chat.gone = () => {
+      if (!alive()) return;
+      flushThreadStreamPacer(th);
+      clearStartupFallback(th);
+      const needRedraw = !!(th._msgs?.length && typeof th._redraw === "function" && (th._lastLiveWorking || !th._isEnded));
+      clearDetailLive();
+      if (needRedraw) th._redraw();
+      $("#gone").hidden = false;
+      closeStream();
+    };
+    joinChatFeed(th, paneURL(id, "chat"), chat, find(id)?.binding);
+  }
+  // Threads on a .viewer.chatbg scroll the viewer around them.
+  const scroller = (el) => el.closest(".viewer.chatbg") || el;
+  const nearBottom = (el) => { const s = scroller(el); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; };
+
+  const THREAD_PIN_DELAYS = [120, 240, 360, 600, 1000];
+  const activeThreadScrollPins = new Set();
+
+  function bindThreadScrollPinAbort(sc) {
+    if (!sc || sc._pinAbortBound || typeof sc.addEventListener !== "function") return;
+    sc._pinAbortBound = true;
+    const abortByGesture = (ev) => {
+      const el = sc._activePinEl;
+      if (el && el._scrollPin) {
+        cancelThreadScrollPin(el, { userAction: true });
+      }
+      const streamEl = sc._activeStreamEl || el;
+      if (streamEl && streamEl._streamFollowBottom) {
+        stopStreamBottomFollow(streamEl, { userAction: true });
+      }
+      if (el && typeof el._onUserScrollAbort === "function") {
+        el._onUserScrollAbort(ev);
+      } else if (typeof sc._onUserScrollAbort === "function") {
+        sc._onUserScrollAbort(ev);
+      }
+    };
+    sc.addEventListener("wheel", abortByGesture, { passive: true });
+    sc.addEventListener("touchstart", abortByGesture, { passive: true });
+    sc.addEventListener("touchmove", abortByGesture, { passive: true });
+    sc.addEventListener("pointerdown", abortByGesture, { passive: true });
+    sc.addEventListener("keydown", (ev) => {
+      const k = ev?.key;
+      if (k === "ArrowUp" || k === "ArrowDown" || k === "PageUp" || k === "PageDown" || k === "Home" || k === "End" || k === " ") {
+        abortByGesture(ev);
+      }
+    }, { passive: true });
+    sc.addEventListener("scroll", () => {
+      const streamEl = sc._activeStreamEl;
+      if (streamEl && streamEl._streamFollowBottom && !streamEl._streamScrollApplying) {
+        const st0 = sc.scrollTop;
+        const sh0 = sc.scrollHeight;
+        const ch0 = sc.clientHeight;
+        const dist0 = sh0 - st0 - ch0;
+        if (streamEl._streamHasWrittenST && st0 < streamEl._streamLastWrittenST - 4 && dist0 > 8) {
+          stopStreamBottomFollow(streamEl, { userAction: true });
+        } else if (streamEl._streamHasWrittenST && st0 > streamEl._streamLastWrittenST + 4) {
+          streamEl._streamLastWrittenST = Math.min(st0, Math.max(0, sh0 - ch0));
+        }
+      }
+      const el = sc._activePinEl;
+      const pin = el?._scrollPin;
+      if (!pin || pin.sc !== sc || pin.applying) return;
+      const st = sc.scrollTop;
+      const sh = sc.scrollHeight;
+      const ch = sc.clientHeight;
+      if (pin.mode === "bottom") {
+        const distBottom = sh - st - ch;
+        if (pin.hasWritten && st < pin.lastWrittenST - 4 && distBottom > 8) {
+          cancelThreadScrollPin(el, { userAction: true });
+          if (el.id === "wd-thread") el._trackedAtBottom = false;
+          return;
+        }
+        if (pin.hasWritten && st > pin.lastWrittenST + 4) {
+          pin.lastWrittenST = Math.min(st, Math.max(0, sh - ch));
+        }
+        return;
+      }
+      if (pin.mode === "anchor") {
+        if (Math.abs(st - pin.lastWrittenST) <= 4) return;
+        const resolved = resolvePrependAnchor(el, sc, pin.anchors);
+        if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
+          const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+          if (Math.abs(curRelTop - resolved.anchor.relTop) <= 4) {
+            pin.lastWrittenST = st;
+            pin.baseSH = sh;
+            pin.baseST = st;
+            return;
+          }
+        }
+        cancelThreadScrollPin(el, { userAction: true });
+      }
+    }, { passive: true });
+    sc.addEventListener("load", () => {
+      const el = sc._activePinEl;
+      if (el && el._scrollPin) reconcileThreadScrollPin(el);
+    }, { capture: true, passive: true });
+  }
+
+  function setDetailsOpenProgrammatic(det, wantOpen) {
+    if (!det) return false;
+    const next = !!wantOpen;
+    if (!!det.open === next) return false;
+    if (det._progToggleTimer) {
+      clearTimeout(det._progToggleTimer);
+      det._progToggleTimer = 0;
+    }
+    det._programmaticToggle = true;
+    det.open = next;
+    if (det._programmaticToggle && typeof setTimeout === "function") {
+      det._progToggleTimer = setTimeout(() => {
+        det._progToggleTimer = 0;
+        det._programmaticToggle = false;
+      }, 0);
+    }
+    return true;
+  }
+  function consumeProgrammaticToggle(det) {
+    if (!det || !det._programmaticToggle) return false;
+    det._programmaticToggle = false;
+    if (det._progToggleTimer) {
+      clearTimeout(det._progToggleTimer);
+      det._progToggleTimer = 0;
+    }
+    return true;
+  }
+
+  function cancelFoldRevealScroll(sc) {
+    if (!sc || typeof sc._foldRevealCancel !== "function") return;
+    const fn = sc._foldRevealCancel;
+    sc._foldRevealCancel = null;
+    try { fn(); } catch {}
+  }
+
+  function estimateFoldExpandedBottom(foldEl, foldRect) {
+    if (!foldEl || !foldRect) return 0;
+    let extra = 0;
+    let shell = null;
+    try {
+      shell = foldEl.querySelector?.(":scope > .tl-rail-shell, :scope > .wd-task-fold-shell, :scope > .tl-det-shell") || null;
+    } catch {}
+    if (!shell && foldEl.children) {
+      for (const ch of foldEl.children) {
+        const cl = ch?.classList;
+        if (cl && (cl.contains("tl-rail-shell") || cl.contains("wd-task-fold-shell") || cl.contains("tl-det-shell"))) {
+          shell = ch;
+          break;
+        }
+      }
+    }
+    if (shell && typeof shell.getBoundingClientRect === "function") {
+      const shellH = shell.getBoundingClientRect().height || 0;
+      const inner = shell.querySelector?.(".tl-rail-inner, .wd-task-fold-body, .tl-detail") || shell.firstElementChild;
+      let targetH = 0;
+      if (inner) {
+        let mt = 0, mb = 0;
+        if (typeof getComputedStyle === "function") {
+          try {
+            const cs = getComputedStyle(inner);
+            mt = parseFloat(cs.marginTop) || 0;
+            mb = parseFloat(cs.marginBottom) || 0;
+          } catch {}
+        }
+        targetH = Math.max(inner.scrollHeight || 0, inner.offsetHeight || 0) + mt + mb;
+      }
+      const clip = shell.firstElementChild;
+      if (clip) targetH = Math.max(targetH, clip.scrollHeight || 0);
+      extra = Math.max(0, targetH - shellH);
+    }
+    return foldRect.bottom + extra;
+  }
+
+  function scrollExpandedFoldIntoView(threadEl, foldEl, headEl = null) {
+    if (!threadEl || !foldEl) return false;
+    const sc = scroller(threadEl);
+    if (!sc || typeof foldEl.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return false;
+    cancelFoldRevealScroll(sc);
+    const schedFrame = typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame
+      : (cb) => setTimeout(() => cb(typeof performance !== "undefined" ? performance.now() : Date.now()), 0);
+    const cancelFrame = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout;
+
+    let cancelled = false;
+    let rafId = 0;
+    const onUserInterrupt = () => cancel();
+    const onKeyInterrupt = (ev) => {
+      const k = ev?.key || "";
+      if (k === "ArrowUp" || k === "ArrowDown" || k === "PageUp" || k === "PageDown" || k === "Home" || k === "End" || k === " ") {
+        cancel();
+      }
+    };
+    const cleanup = () => {
+      if (rafId) { cancelFrame(rafId); rafId = 0; }
+      sc.removeEventListener?.("wheel", onUserInterrupt);
+      sc.removeEventListener?.("touchstart", onUserInterrupt);
+      sc.removeEventListener?.("touchmove", onUserInterrupt);
+      sc.removeEventListener?.("pointerdown", onUserInterrupt);
+      if (typeof window !== "undefined") window.removeEventListener?.("keydown", onKeyInterrupt);
+      if (sc._foldRevealCancel === cancel) {
+        sc._foldRevealCancel = null;
+        sc._foldRevealDriving = false;
+      }
+    };
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      cleanup();
+    };
+    sc._foldRevealCancel = cancel;
+    sc.addEventListener?.("wheel", onUserInterrupt, { passive: true });
+    sc.addEventListener?.("touchstart", onUserInterrupt, { passive: true });
+    sc.addEventListener?.("touchmove", onUserInterrupt, { passive: true });
+    sc.addEventListener?.("pointerdown", onUserInterrupt, { passive: true });
+    if (typeof window !== "undefined") window.addEventListener?.("keydown", onKeyInterrupt, { passive: true });
+
+    const measureAndDrive = () => {
+      rafId = 0;
+      if (cancelled || foldEl.isConnected === false || sc.isConnected === false) { cleanup(); return; }
+      const scRect = sc.getBoundingClientRect();
+      if (!scRect || scRect.height <= 0) { cleanup(); return; }
+      const foldRect = foldEl.getBoundingClientRect();
+      const headRect = (headEl && typeof headEl.getBoundingClientRect === "function")
+        ? headEl.getBoundingClientRect()
+        : foldRect;
+      const targetBottom = estimateFoldExpandedBottom(foldEl, foldRect);
+      const padBottom = 16;
+      const padTop = 16;
+      if (targetBottom <= scRect.bottom - 6) { cleanup(); return; }
+      const needDelta = (targetBottom - scRect.bottom) + padBottom;
+      const headRelTop = headRect.top - scRect.top;
+    const maxDelta = Math.max(0, headRelTop - padTop);
+      const delta = Math.min(needDelta, maxDelta);
+      if (delta <= 2) { cleanup(); return; }
+
+      if (sc._foldRevealCancel === cancel) sc._foldRevealCancel = null;
+      cancelThreadScrollPin(threadEl);
+      sc._foldRevealCancel = cancel;
+      sc._foldRevealDriving = true;
+      const startST = sc.scrollTop;
+      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) {
+        const maxNow = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+        const nextST = Math.min(startST + delta, maxNow > 0 ? maxNow : startST + delta);
+        markProgrammaticScroll(80);
+        sc.scrollTop = nextST;
+        if (threadEl.id === "wd-thread") threadEl._trackedAtBottom = nearBottom(threadEl);
+        if (threadEl.id === "super-thread") syncCalicoResizeBaseline();
+        cleanup();
+        return;
+      }
+
+      const durMs = 260;
+      const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let lastWrittenST = startST;
+      const step = (now) => {
+        rafId = 0;
+        if (cancelled || foldEl.isConnected === false || sc.isConnected === false) { cleanup(); return; }
+        if (Math.abs(sc.scrollTop - lastWrittenST) > 4) { cancel(); return; }
+        const curNow = typeof now === "number" ? now : (typeof performance !== "undefined" ? performance.now() : Date.now());
+        const p = Math.min(1, Math.max(0, (curNow - t0) / durMs));
+        const eased = 1 - Math.pow(1 - p, 3);
+        const maxNow = Math.max(0, (sc.scrollHeight || 0) - (sc.clientHeight || 0));
+        const desired = startST + delta * eased;
+        const clamped = maxNow > 0 ? Math.min(desired, maxNow) : desired;
+        markProgrammaticScroll(60);
+        sc.scrollTop = clamped;
+        lastWrittenST = sc.scrollTop;
+        if (p < 1) {
+          rafId = schedFrame(step);
+        } else {
+          if (threadEl.id === "wd-thread") threadEl._trackedAtBottom = nearBottom(threadEl);
+          if (threadEl.id === "super-thread") syncCalicoResizeBaseline();
+          cleanup();
+        }
+      };
+      rafId = schedFrame(step);
+    };
+
+    rafId = schedFrame(measureAndDrive);
+    return true;
+  }
+
+  function cancelThreadScrollPin(el) {
+    if (!el) return;
+    cancelFoldRevealScroll(scroller(el));
+    el._scrollPinGen = (el._scrollPinGen || 0) + 1;
+    const pin = el._scrollPin;
+    el._scrollPin = null;
+    activeThreadScrollPins.delete(el);
+    if (!pin) return;
+    if (pin.raf1 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pin.raf1);
+    if (pin.raf2 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pin.raf2);
+    if (pin.timer) clearTimeout(pin.timer);
+    pin.raf1 = 0;
+    pin.raf2 = 0;
+    pin.timer = 0;
+    if (pin.sc && pin.sc._activePinEl === el) pin.sc._activePinEl = null;
+  }
+
+  function reconcileThreadScrollPin(el) {
+    const pin = el?._scrollPin;
+    if (!pin) return false;
+    const sc = pin.sc;
+    if (!sc || el.isConnected === false || sc.isConnected === false) {
+      cancelThreadScrollPin(el);
+      return false;
+    }
+    if (pin.mode === "bottom") {
+      if (el.id === "wd-thread" && (el._trackedAtBottom === false || el._restore)) {
+        cancelThreadScrollPin(el);
+        return false;
+      }
+      const sh = sc.scrollHeight;
+      const ch = sc.clientHeight;
+      const st = sc.scrollTop;
+      if (ch <= 0 || sh <= ch) return false;
+      const distBottom = sh - st - ch;
+      if (pin.hasWritten && st < pin.lastWrittenST - 4 && distBottom > 8) {
+        cancelThreadScrollPin(el);
+        if (el.id === "wd-thread") el._trackedAtBottom = false;
+        return false;
+      }
+      if (distBottom > 1) {
+        pin.applying = true;
+        markProgrammaticScroll(120);
+        try {
+          sc.scrollTop = sh;
+        } finally {
+          pin.applying = false;
+        }
+      }
+      pin.lastWrittenST = Math.min(sc.scrollTop, Math.max(0, sc.scrollHeight - sc.clientHeight));
+      pin.hasWritten = true;
+      if (el.id === "wd-thread") el._trackedAtBottom = true;
+      return true;
+    }
+    if (pin.mode === "anchor") {
+      const sh = sc.scrollHeight;
+      const ch = sc.clientHeight;
+      const st = sc.scrollTop;
+      if (ch <= 0) return false;
+      const resolved = resolvePrependAnchor(el, sc, pin.anchors, pin);
+      if (Math.abs(st - pin.lastWrittenST) > 4) {
+        if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
+          const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+          if (Math.abs(curRelTop - resolved.anchor.relTop) <= 4) {
+            pin.lastWrittenST = st;
+            pin.baseSH = sh;
+            pin.baseST = st;
+            return true;
+          }
+        }
+        cancelThreadScrollPin(el);
+        return false;
+      }
+      if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
+        const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+        const delta = curRelTop - resolved.anchor.relTop;
+        if (Math.abs(delta) > 0.5) {
+          const prevOA = sc.style ? sc.style.overflowAnchor : "";
+          if (sc.style) sc.style.overflowAnchor = "none";
+          pin.applying = true;
+          markProgrammaticScroll(120);
+          try {
+            sc.scrollTop = Math.max(0, st + delta);
+          } finally {
+            pin.applying = false;
+            if (sc.style) sc.style.overflowAnchor = prevOA;
+          }
+        }
+        pin.lastWrittenST = sc.scrollTop;
+        pin.baseSH = sc.scrollHeight;
+        pin.baseST = sc.scrollTop;
+        return true;
+      }
+      if (pin.allowSHFallback && getThreadTurnNodes(el).length === pin.commitTurnCount) {
+        const shDelta = sh - pin.baseSH;
+        if (Math.abs(shDelta) > 0.5) {
+          const prevOA = sc.style ? sc.style.overflowAnchor : "";
+          if (sc.style) sc.style.overflowAnchor = "none";
+          pin.applying = true;
+          markProgrammaticScroll(120);
+          try {
+            sc.scrollTop = Math.max(0, pin.baseST + shDelta);
+          } finally {
+            pin.applying = false;
+            if (sc.style) sc.style.overflowAnchor = prevOA;
+          }
+          pin.lastWrittenST = sc.scrollTop;
+          pin.baseSH = sc.scrollHeight;
+          pin.baseST = sc.scrollTop;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function armThreadScrollPin(el, mode, opts = null) {
+    if (!el) return;
+    const sc = scroller(el);
+    if (!sc) return;
+    if (sc._stickRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(sc._stickRAF);
+      sc._stickRAF = 0;
+    }
+    cancelThreadScrollPin(el);
+    bindThreadScrollPinAbort(sc);
+    const gen = (el._scrollPinGen || 0) + 1;
+    el._scrollPinGen = gen;
+    const delays = opts?.delays || THREAD_PIN_DELAYS;
+    const pin = {
+      mode,
+      gen,
+      el,
+      sc,
+      raf1: 0,
+      raf2: 0,
+      timer: 0,
+      applying: false,
+      hasWritten: mode === "anchor" ? true : !!opts?.hasWritten,
+      lastWrittenST: typeof opts?.lastWrittenST === "number" ? opts.lastWrittenST : (sc.scrollTop || 0),
+      anchors: opts?.anchors || null,
+      baseSH: typeof opts?.baseSH === "number" ? opts.baseSH : 0,
+      baseST: typeof opts?.baseST === "number" ? opts.baseST : 0,
+      allowSHFallback: !!opts?.allowSHFallback,
+      commitTurnCount: typeof opts?.commitTurnCount === "number" ? opts.commitTurnCount : 0,
+      mutatedNodes: opts?.mutatedNodes || null,
+      mutatedTurnIds: opts?.mutatedTurnIds || null,
+    };
+    el._scrollPin = pin;
+    sc._activePinEl = el;
+    activeThreadScrollPins.add(el);
+
+    if (mode === "bottom" && !opts?.deferImmediate && !opts?.skipInitialWrite) {
+      reconcileThreadScrollPin(el);
+    }
+
+    const stillActive = () => el._scrollPin === pin && el._scrollPinGen === gen;
+    if (typeof requestAnimationFrame === "function") {
+      pin.raf1 = requestAnimationFrame(() => {
+        pin.raf1 = 0;
+        if (!stillActive()) return;
+        reconcileThreadScrollPin(el);
+        if (!stillActive()) return;
+        pin.raf2 = requestAnimationFrame(() => {
+          pin.raf2 = 0;
+          if (!stillActive()) return;
+          reconcileThreadScrollPin(el);
+        });
+      });
+    }
+    let idx = 0;
+    let prevAt = 0;
+    const scheduleNext = () => {
+      if (!stillActive()) return;
+      if (idx >= delays.length) {
+        cancelThreadScrollPin(el);
+        return;
+      }
+      const nextAt = delays[idx++];
+      const wait = Math.max(0, nextAt - prevAt);
+      prevAt = nextAt;
+      pin.timer = setTimeout(() => {
+        pin.timer = 0;
+        if (!stillActive()) return;
+        reconcileThreadScrollPin(el);
+        if (!stillActive()) return;
+        if (idx >= delays.length) {
+          cancelThreadScrollPin(el);
+        } else {
+          scheduleNext();
+        }
+      }, wait);
+    };
+    scheduleNext();
+  }
+
+  function armThreadBottomPin(el, opts = null) {
+    armThreadScrollPin(el, "bottom", opts);
+  }
+  function armThreadAnchorPin(el, opts = null) {
+    armThreadScrollPin(el, "anchor", opts);
+  }
+  function reconcileActiveThreadScrollPins() {
+    if (!activeThreadScrollPins.size) return;
+    for (const el of [...activeThreadScrollPins]) reconcileThreadScrollPin(el);
+  }
+  function reconcileThreadScrollPinFor(root) {
+    if (!activeThreadScrollPins.size || !root) return;
+    if (root._scrollPin) {
+      reconcileThreadScrollPin(root);
+      return;
+    }
+    const th = typeof root.closest === "function" ? root.closest(".thread") : null;
+    if (th && th._scrollPin) {
+      reconcileThreadScrollPin(th);
+      return;
+    }
+    for (const el of [...activeThreadScrollPins]) {
+      if (el === root || (typeof root.contains === "function" && root.contains(el)) || (typeof el.contains === "function" && el.contains(root))) {
+        reconcileThreadScrollPin(el);
+      }
+    }
+  }
+  function scheduleAutoLoadEarlier(el) {
+    if (!el || el._autoLoadEarlierTimer || el._hasInitialTaskAtTop || !el._earlierURL || el._loadingEarlier || el._earlierFailed || earlierCursor(el) <= 0) return;
+    const s = scroller(el);
+    if (!s || s.scrollHeight > s.clientHeight + 100) return;
+    const gen = el._earlierGen || 0;
+    el._autoLoadEarlierTimer = setTimeout(() => {
+      el._autoLoadEarlierTimer = 0;
+      if ((el._earlierGen || 0) !== gen) return;
+      if (!el._hasInitialTaskAtTop && !el._loadingEarlier && !el._earlierFailed && earlierCursor(el) > 0) loadEarlier(el, { auto: true });
+    });
+  }
+
+  const stick = (el, was, opts = null) => {
+    if (!was) return;
+    const s = scroller(el);
+    if (!s) return;
+    if (s._stickRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(s._stickRAF);
+      s._stickRAF = 0;
+    }
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const gap = s.scrollHeight - s.scrollTop - s.clientHeight;
+    const isStreaming = !!(opts?.streaming || el._streamPacer?.active);
+    if (!reduced && (isStreaming || (opts?.smooth && gap > 2 && gap <= 360))) {
+      startStreamBottomFollow(el);
+      return;
+    }
+    stopStreamBottomFollow(el);
+    armThreadBottomPin(el);
+  };
+
+  function samePatchMsg(a, b) {
+    if (!a || !b) return false;
+    if (a.kind !== b.kind) return false;
+    // The hub's turn and step ids are the same wherever a read of the log began.
+    if (a.turn_id && b.turn_id && a.turn_id !== b.turn_id) return false;
+    if (a.step_id && b.step_id && a.step_id !== b.step_id) return false;
+    if (a.started_at && b.started_at && a.started_at !== b.started_at) return false;
+    if ((a.name || "") !== (b.name || "")) return false;
+    const at = String(a.text || "");
+    const bt = String(b.text || "");
+    const nt = Math.min(at.length, bt.length, 64);
+    if (nt > 0 && at.slice(0, nt) !== bt.slice(0, nt)) return false;
+    const ai = String(a.input || "");
+    const bi = String(b.input || "");
+    const ni = Math.min(ai.length, bi.length, 64);
+    if (ni > 0 && ai.slice(0, ni) !== bi.slice(0, ni)) return false;
+    return true;
+  }
+  function findCachedPrefixOverlap(cachedMsgs, incoming) {
+    if (!Array.isArray(cachedMsgs) || !cachedMsgs.length || !Array.isArray(incoming) || !incoming.length) return -1;
+    for (let i = 0; i < cachedMsgs.length; i++) {
+      const overlapLen = Math.min(cachedMsgs.length - i, incoming.length);
+      const headCheck = Math.min(overlapLen, 6);
+      let ok = true;
+      for (let k = 0; k < headCheck; k++) {
+        if (!samePatchMsg(cachedMsgs[i + k], incoming[k])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok && overlapLen > headCheck) {
+        const mid = Math.floor(overlapLen / 2);
+        if (!samePatchMsg(cachedMsgs[i + mid], incoming[mid])) ok = false;
+      }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  // Prefix hash state for workerMsgsRawSig (12a), owned here where applyPatch seeds and cuts it.
+  const _rawSigPrefix = new WeakMap();
+
+  function applyPatch(el, p) {
+    if (p && typeof p.pos === "number" && typeof p.append_text === "string" && p.append_text.length > 0) {
+      const curList = el._msgs, curBase = el._base;
+      if (Array.isArray(curList) && typeof curBase === "number" && p.base === curBase) {
+        const idx = p.pos - curBase;
+        if (idx >= 0 && idx < curList.length && curList[idx]) {
+          const v = heldView(el);
+          const prev = curList[idx];
+          const next = { ...prev, text: (prev.text || "") + p.append_text };
+          extendDeltaTextHash(prev, next, p.append_text);
+          curList[idx] = next;
+          if (v) {
+            const at = v.all.length - curList.length + idx;
+            v.all[at] = next;
+            viewWritten(el, v, at);
+          }
+          if (p.plan !== undefined) el._serverPlan = p.plan || null;
+          if (p.earlier !== undefined) el._liveEarlier = p.earlier || 0;
+          return threadMsgs(el);
+        }
+      }
+    }
+    const incoming = Array.isArray(p?.msgs) ? p.msgs : [];
+    let list = el._msgs, base = el._base, v = heldView(el);
+    if (!list || p.from === p.base || p.from < base || p.from > base + list.length) {
+      v = null; // a fresh view, joined anew
+      let preservedOlder = false;
+      if (list && list.length > 0 && el._older && p.from === p.base && typeof base === "number" && p.base >= base) {
+        const shift = p.base - base;
+        if (shift < list.length && incoming.length > 0 && samePatchMsg(list[shift], incoming[0])) {
+          for (let i = 0; i < shift; i++) el._older.push(list[i]);
+          preservedOlder = true;
+          const sc = scroller(el);
+          if (sc && !nearBottom(el) && sc.clientHeight > 0) {
+            el._pendingReconnectAnchor = {
+              anchors: capturePrependAnchors(el, sc),
+              prevST: sc.scrollTop,
+              prevSH: sc.scrollHeight,
+            };
+          }
+        }
+      }
+      if (!preservedOlder && p.from === p.base && incoming.length > 0 && el._earlierIdentity) {
+        const ec = getThreadEarlierCache(el._earlierIdentity);
+        if (ec && ec.msgs.length) {
+          const overlapIdx = findCachedPrefixOverlap(ec.msgs, incoming);
+          if (overlapIdx > 0) {
+            el._older = ec.msgs.slice(0, overlapIdx);
+            el._olderEarlier = ec.earlier;
+            preservedOlder = true;
+            const sc = scroller(el);
+            if (sc && !nearBottom(el) && sc.clientHeight > 0) {
+              el._pendingReconnectAnchor = {
+                anchors: capturePrependAnchors(el, sc),
+                prevST: sc.scrollTop,
+                prevSH: sc.scrollHeight,
+              };
+            }
+          } else if (overlapIdx < 0) {
+            clearThreadEarlierCache(el._earlierIdentity);
+          }
+        }
+      }
+      list = []; base = p.from;
+      if (!preservedOlder) {
+        el._older = null; // a fresh view: what was loaded before may not join it
+        el._olderEarlier = 0;
+        el._serverPlan = null;
+      }
+    }
+    const keep = p.from - base;
+    if (v && keep >= 0) { // the joined list goes on in place from the same place
+      v.all.length -= list.length - keep;
+      viewWritten(el, v, v.all.length);
+      for (const m of incoming) v.all.push(m);
+    } else v = null; // no place known (a list drawn whole, no base): joined anew
+    list = list.slice(0, keep).concat(incoming);
+    if (p.base > base) {
+      const dropped = list.slice(0, p.base - base);
+      if (el._older) for (const m of dropped) el._older.push(m); // the joined list stays as it is
+      else {
+        v = null; // its head gone, every place shifts
+        if (p.plan === undefined) {
+          for (let i = dropped.length - 1; i >= 0; i--) {
+            const dm = dropped[i];
+            if (dm && dm.kind === "tool" && tlIsPlanToolName(dm.name) && (dm.detail || dm.input)) {
+              el._serverPlan = dm;
+              break;
+            }
+          }
+        }
+      }
+      list = list.slice(p.base - base); base = p.base;
+    }
+    if (p.plan !== undefined) {
+      el._serverPlan = p.plan || null;
+    }
+    if (p.queued || p.from === p.base) el._queued = p.queued || [];
+    el._msgs = list; el._base = base; el._liveEarlier = p.earlier || 0;
+    if (v) v.live = list;
+    else el._view = null;
+    return threadMsgs(el);
+  }
+  // A thread's messages: the older ones loaded on request, then the live view, as one list (el._view) kept while
+  // neither is replaced. applyPatch keeps it in step in place, so a patch neither copies nor joins the history; what is
+  // reckoned from it (drawThread's grouping, a worker's sign) stands up to where applyPatch writes it (viewWritten).
+  function threadMsgs(el) {
+    let v = heldView(el);
+    if (!v) {
+      el._view = v = { older: el._older || null, live: el._msgs || null, all: (el._older || []).concat(el._msgs || []) };
+      _rawSigPrefix.set(v.all, { h1: [], h2: [] });
+    }
+    return v.all;
+  }
+  // applyPatch writes the joined list from at on: what was reckoned from it there on goes, each reckoned again when next
+  // read, so patches may come many to a draw or a sign.
+  function viewWritten(el, v, at) {
+    const g = el._grp, st = _rawSigPrefix.get(v.all);
+    if (g?.list === v.all && g.n > at) g.n = at;
+    if (st && st.h1.length > at) st.h1.length = st.h2.length = at;
+  }
+  function heldView(el) {
+    const v = el._view, older = el._older || null, live = el._msgs || null;
+    return v && v.older === older && v.live === live && v.all.length === (older?.length || 0) + (live?.length || 0) ? v : null;
+  }
+  const earlierCursor = (el) => (el._older ? el._olderEarlier : el._liveEarlier) || 0;
+  const WD_EARLIER_AUTO_DELAY_MS = 200;
+  const WD_EARLIER_MANUAL_DELAY_MS = 190;
+  const WD_EARLIER_MIN_VISIBLE_MS = 420;
+  const WD_EARLIER_LEAVE_MS = 300;
+  const WD_EARLIER_ENTER_MS = 440;
+  const WD_EARLIER_STAGGER_STEP_MS = 40;
+  const WD_EARLIER_STAGGER_MAX_MS = 160;
+  const WD_EARLIER_ANIM_CAP = 8;
+  function clearEarlierLoadTimers(el) {
+    if (!el) return;
+    clearTimeout(el._earlierLeaveTimer); el._earlierLeaveTimer = 0;
+    clearTimeout(el._earlierLoadingDelayTimer); el._earlierLoadingDelayTimer = 0;
+    clearTimeout(el._autoLoadEarlierTimer); el._autoLoadEarlierTimer = 0;
+    if (el._earlierDwellCancel) { const fn = el._earlierDwellCancel; el._earlierDwellCancel = null; fn(); }
+    el._earlierLoadingVisual = false;
+    el._earlierLoadingShownAt = 0;
+  }
+  function earlierRowHTML(state = "loading", opts = null) {
+    const cls = state === "idle"
+      ? " is-idle"
+      : state === "leaving"
+        ? " is-leaving"
+        : (" is-loading" + (opts?.ready ? " is-ready" : ""));
+    const aria = state === "loading" ? ' aria-busy="true"' : ' aria-hidden="true"';
+    return `<div class="earlier-row${cls}" role="status" aria-live="polite"${aria}><span class="earlier-dot" aria-hidden="true"><span class="earlier-dot-core"></span></span><span class="earlier-label">${esc(tx("common.loading", "加载中…"))}</span></div>`;
+  }
+  function findEarlierRow(el) {
+    const first = el?.firstElementChild;
+    if (first && first.classList?.contains?.("earlier-row")) return first;
+    return el?.querySelector?.(":scope > .earlier-row") || null;
+  }
+  function getThreadTurnNodes(el) {
+    const kids = el?.children;
+    if (!kids || !kids.length) return [];
+    const out = [];
+    for (let i = 0; i < kids.length; i++) {
+      if (!kids[i].classList?.contains?.("earlier-row")) out.push(kids[i]);
+    }
+    return out;
+  }
+  function parseHtmlNodes(html) {
+    if (!html || typeof document?.createElement !== "function") return null;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    if (!tpl.content || !tpl.content.children) return null;
+    const list = Array.from(tpl.content.children);
+    return list.length ? list : null;
+  }
+  function desiredEarlierRowState(el) {
+    if (!el) return "none";
+    if (el._loadingEarlier) {
+      if (el._earlierLoadingDelayTimer && !el._earlierLoadingVisual) {
+        return (!el._hasInitialTaskAtTop && el._earlierURL && earlierCursor(el) > 0) ? "idle" : "none";
+      }
+      return "loading";
+    }
+    if (el._earlierLeaving) return "leaving";
+    if (el._keepEmptyEarlierSlot) {
+      const s = scroller(el);
+      if (!s || s.scrollTop <= 80) return "leaving";
+      el._keepEmptyEarlierSlot = false;
+    }
+    if (el._hasInitialTaskAtTop) return "none";
+    if (el._earlierURL && earlierCursor(el) > 0) return "idle";
+    return "none";
+  }
+  function applyEarlierRowState(row, state, opts = null) {
+    if (!row) return;
+    const isLoading = state === "loading";
+    row.classList?.toggle?.("is-loading", isLoading);
+    row.classList?.toggle?.("is-ready", isLoading && !!opts?.ready);
+    row.classList?.toggle?.("is-idle", state === "idle");
+    row.classList?.toggle?.("is-leaving", state === "leaving");
+    if (isLoading) {
+      row.setAttribute?.("aria-busy", "true");
+      row.removeAttribute?.("aria-hidden");
+    } else {
+      row.removeAttribute?.("aria-busy");
+      row.setAttribute?.("aria-hidden", "true");
+    }
+    const lbl = row.querySelector?.(".earlier-label");
+    const text = tx("common.loading", "加载中…");
+    if (lbl && lbl.textContent !== text) lbl.textContent = text;
+  }
+  function syncEarlierRow(el, state = desiredEarlierRowState(el), opts = null) {
+    if (!el) return null;
+    const rowOpts = opts || (state === "loading" && el._earlierLoadingVisual ? { ready: true } : null);
+    const existing = findEarlierRow(el);
+    if (state === "none") {
+      if (existing) existing.remove?.();
+      return null;
+    }
+    if (existing) {
+      if (existing !== el.firstElementChild && typeof el.insertBefore === "function") {
+        el.insertBefore(existing, el.firstElementChild);
+      }
+      applyEarlierRowState(existing, state, rowOpts);
+      return existing;
+    }
+    const nodes = parseHtmlNodes(earlierRowHTML(state, rowOpts));
+    if (nodes && nodes[0] && typeof el.insertBefore === "function") {
+      el.insertBefore(nodes[0], el.firstElementChild || null);
+      return nodes[0];
+    }
+    if (typeof el.insertAdjacentHTML === "function") {
+      el.insertAdjacentHTML("afterbegin", earlierRowHTML(state, rowOpts));
+      return findEarlierRow(el);
+    }
+    return null;
+  }
+  function syncEarlierRowPreservingScroll(el, state = desiredEarlierRowState(el), opts = null) {
+    if (!el) return null;
+    const existing = findEarlierRow(el);
+    const willInsert = !existing && state !== "none";
+    const willRemove = !!existing && state === "none";
+    if (opts?.skipSyncScroll || (!willInsert && !willRemove)) {
+      return syncEarlierRow(el, state, opts);
+    }
+    const scEl = scroller(el);
+    if (!scEl) return syncEarlierRow(el, state, opts);
+    const prevSH = scEl.scrollHeight;
+    const prevST = scEl.scrollTop;
+    const prevOA = scEl.style ? scEl.style.overflowAnchor : "";
+    if (scEl.style) scEl.style.overflowAnchor = "none";
+    const row = syncEarlierRow(el, state, opts);
+    const dh = scEl.scrollHeight - prevSH;
+    if (Math.abs(dh) > 0.5 && (prevST > 0 || (willInsert && dh > 0 && scEl.scrollHeight > scEl.clientHeight))) {
+      markProgrammaticScroll(80);
+      scEl.scrollTop = Math.max(0, prevST + dh);
+    }
+    if (scEl.style) scEl.style.overflowAnchor = prevOA;
+    return row;
+  }
+  function findNodeByAnchorKey(el, key) {
+    if (!el || !key) return null;
+    const turns = getThreadTurnNodes(el);
+    for (let i = 0; i < turns.length; i++) {
+      const kids = turns[i]?.children;
+      if (!kids || !kids.length) continue;
+      for (let j = 0; j < kids.length; j++) {
+        if (kids[j]?.dataset?.anchorKey === key) return kids[j];
+      }
+    }
+    return null;
+  }
+  function findNodeByTurnId(el, turnId) {
+    if (!el || !turnId) return null;
+    const turns = getThreadTurnNodes(el);
+    for (let i = 0; i < turns.length; i++) {
+      if (turns[i]?.dataset?.turnId === turnId) return turns[i];
+    }
+    return null;
+  }
+  function findNodeByStepAnchor(el, stepId, groupId) {
+    if (!el || (!stepId && !groupId) || typeof el.querySelector !== "function") return null;
+    const escAttr = (v) => String(v).replace(/["\\]/g, "\\$&");
+    const sel = stepId
+      ? `.tl-capsule.is-expanded .tl-step[data-step-id="${escAttr(stepId)}"]`
+      : `.tl-capsule.is-expanded .tl-step[data-group-id="${escAttr(groupId)}"]`;
+    try {
+      return el.querySelector(sel) || null;
+    } catch {
+      return null;
+    }
+  }
+  function capturePrependAnchors(el, scEl) {
+    const out = [];
+    if (!el || !scEl) return out;
+    const turnNodes = getThreadTurnNodes(el);
+    if (!turnNodes.length) return out;
+    const hasRect = typeof scEl.getBoundingClientRect === "function";
+    const scTop = hasRect ? scEl.getBoundingClientRect().top : 0;
+    const primaryOut = [];
+    const expCapOut = [];
+    const turnOut = [];
+    for (let i = 0; i < turnNodes.length; i++) {
+      const node = turnNodes[i];
+      if (typeof node.getBoundingClientRect !== "function") continue;
+      const r = node.getBoundingClientRect();
+      if (turnOut.length === 0 && r.bottom <= scTop + 0.5 && i < turnNodes.length - 1) continue;
+      const turnId = node.dataset?.turnId || "";
+      turnOut.push({ node, turnId, anchorKey: "", isTurn: true, top: r.top, relTop: r.top - scTop });
+      if (primaryOut.length < 6 && node.children && node.children.length) {
+        const kids = node.children;
+        for (let j = 0; j < kids.length; j++) {
+          const ch = kids[j];
+          const ak = ch?.dataset?.anchorKey || "";
+          if (!ak || typeof ch.getBoundingClientRect !== "function") continue;
+          const cr = ch.getBoundingClientRect();
+          if (primaryOut.length === 0 && expCapOut.length === 0 && cr.bottom <= scTop + 0.5 && j < kids.length - 1) continue;
+          const isExpCap = !!(ch.classList?.contains?.("tl-capsule") && ch.classList?.contains?.("is-expanded"));
+          if (isExpCap) {
+            const railKids = ch.querySelector?.(".tl-rail-inner")?.children;
+            if (railKids && railKids.length) {
+              let capturedSteps = 0;
+              for (let si = 0; si < railKids.length && capturedSteps < 4 && primaryOut.length < 6; si++) {
+                const stEl = railKids[si];
+                const stepId = stEl?.dataset?.stepId || "";
+                const groupId = stEl?.dataset?.groupId || "";
+                if ((!stepId && !groupId) || typeof stEl.getBoundingClientRect !== "function") continue;
+                const sr = stEl.getBoundingClientRect();
+                if (capturedSteps === 0 && sr.bottom <= scTop + 0.5 && si < railKids.length - 1) continue;
+                primaryOut.push({ node: stEl, turnId, anchorKey: "", stepId, groupId, isStep: true, isTurn: false, isExpCap: false, top: sr.top, relTop: sr.top - scTop });
+                capturedSteps++;
+              }
+            }
+            if (expCapOut.length < 3) {
+              expCapOut.push({ node: ch, turnId, anchorKey: ak, isStep: false, isTurn: false, isExpCap: true, top: cr.top, relTop: cr.top - scTop });
+            }
+          } else {
+            primaryOut.push({ node: ch, turnId, anchorKey: ak, isStep: false, isTurn: false, isExpCap: false, top: cr.top, relTop: cr.top - scTop });
+          }
+          if (primaryOut.length >= 6) break;
+        }
+      }
+      if (turnOut.length >= 4) break;
+    }
+    for (const a of primaryOut) out.push(a);
+    for (const a of expCapOut) out.push(a);
+    for (const a of turnOut) out.push(a);
+    if (!out.length && typeof turnNodes[0].getBoundingClientRect === "function") {
+      const r0 = turnNodes[0].getBoundingClientRect();
+      out.push({ node: turnNodes[0], turnId: turnNodes[0].dataset?.turnId || "", anchorKey: "", isTurn: true, top: r0.top, relTop: r0.top - scTop });
+    }
+    return out;
+  }
+  function resolvePrependAnchor(el, scEl, anchors, opts = null) {
+    if (!el || !scEl || !anchors || !anchors.length) return null;
+    const mutNodes = opts?.mutatedNodes || el._mutatedPrependNodes || null;
+    const mutTurnIds = opts?.mutatedTurnIds || el._mutatedPrependTurnIds || null;
+    const isStepVisible = (n) => {
+      if (!n || !n.isConnected) return false;
+      const cap = n.closest?.(".tl-capsule");
+      return !cap || !!cap.classList?.contains?.("is-expanded");
+    };
+    for (const a of anchors) {
+      if (a.isTurn) continue;
+      if (a.isStep) {
+        if (a.node && isStepVisible(a.node)) {
+          const sidOk = !a.stepId || a.node.dataset?.stepId === a.stepId;
+          const gidOk = !a.groupId || a.node.dataset?.groupId === a.groupId;
+          if (sidOk && gidOk) return { node: a.node, anchor: a };
+        }
+        continue;
+      }
+      if (a.node && a.node.isConnected && (!mutNodes || !mutNodes.has(a.node))) {
+        if (!a.anchorKey || a.node.dataset?.anchorKey === a.anchorKey) {
+          return { node: a.node, anchor: a };
+        }
+      }
+    }
+    for (const a of anchors) {
+      if (a.isTurn) continue;
+      if (a.isStep && (a.stepId || a.groupId)) {
+        const found = findNodeByStepAnchor(el, a.stepId, a.groupId);
+        if (found && isStepVisible(found)) { a.node = found; return { node: found, anchor: a }; }
+        continue;
+      }
+      if (a.anchorKey) {
+        const found = findNodeByAnchorKey(el, a.anchorKey);
+        if (found && found.isConnected && (!mutNodes || !mutNodes.has(found))) {
+          a.node = found;
+          return { node: found, anchor: a };
+        }
+      }
+    }
+    for (const a of anchors) {
+      if (!a.isTurn) continue;
+      if (mutNodes && a.node && mutNodes.has(a.node)) continue;
+      if (mutTurnIds && a.turnId && mutTurnIds.has(a.turnId)) continue;
+      if (a.node && a.node.isConnected) return { node: a.node, anchor: a };
+    }
+    for (const a of anchors) {
+      if (!a.isTurn || !a.turnId) continue;
+      if (mutTurnIds && mutTurnIds.has(a.turnId)) continue;
+      const found = findNodeByTurnId(el, a.turnId);
+      if (found && found.isConnected && (!mutNodes || !mutNodes.has(found))) {
+        a.node = found;
+        return { node: found, anchor: a };
+      }
+    }
+    return null;
+  }
+  const earlierScrollTargets = new WeakMap();
+  function unregisterEarlierScroller(el) {
+    if (!el || !el._earlierScrollers) return;
+    for (const sc of el._earlierScrollers) {
+      if (sc && earlierScrollTargets.get(sc) === el) {
+        earlierScrollTargets.delete(sc);
+      }
+    }
+    el._earlierScrollers = null;
+  }
+  function registerEarlierScroller(el) {
+    if (!el) return;
+    unregisterEarlierScroller(el);
+    const targets = [];
+    const addTarget = (node) => {
+      if (!node || typeof node !== "object" || targets.includes(node)) return;
+      targets.push(node);
+      earlierScrollTargets.set(node, el);
+    };
+    addTarget(el);
+    if (typeof el.closest === "function") addTarget(scroller(el));
+    const parent = el.parentElement;
+    if (parent && parent !== document.body && parent !== document.documentElement) {
+      addTarget(parent);
+    }
+    el._earlierScrollers = targets;
+  }
+  function resetEarlier(el, url, identityKey = null) {
+    if (!el) return;
+    const sameIdentity = !!(identityKey && el._earlierIdentity && el._earlierIdentity === identityKey && url);
+    if (sameIdentity) {
+      el._earlierURL = url;
+      el._earlierFailed = false;
+      el._loadMore = () => { if (el._earlierTerminal) return; el._earlierFailed = false; if (earlierCursor(el) > 0) loadEarlier(el); };
+      registerEarlierScroller(el);
+      return;
+    }
+    el._earlierGen = (el._earlierGen || 0) + 1;
+    el._earlierIdentity = identityKey || "";
+    el._older = null; el._olderEarlier = 0; el._liveEarlier = 0; el._earlierURL = url;
+    el._loadingEarlier = false; el._earlierFailed = false; el._earlierTerminal = false; el._earlierLeaving = false;
+    el._earlierLoadingVisual = false; el._hasInitialTaskAtTop = false;
+    el._keepEmptyEarlierSlot = false; el._animateEarlierPrepend = false; el._deferEarlierRowSync = false;
+    el._pendingReconnectAnchor = null;
+    el._mutatedPrependNodes = null;
+    el._mutatedPrependTurnIds = null;
+    clearEarlierLoadTimers(el);
+    cancelThreadScrollPin(el);
+    el._loadMore = url && (() => { if (el._earlierTerminal) return; el._earlierFailed = false; if (earlierCursor(el) > 0) loadEarlier(el); });
+    if (url) registerEarlierScroller(el);
+    else unregisterEarlierScroller(el);
+  }
+
+  // The page on its way stays on el for a jump to wait on; opts.from: all from that line on.
+  function loadEarlier(el, opts) {
+    if (!el._loadingEarlier) el._earlierLoad = loadEarlierPage(el, opts);
+    return el._earlierLoad;
+  }
+  async function loadEarlierPage(el, opts) {
+    // not before the live view's first messages
+    if (!el || el._loadingEarlier || el._earlierTerminal || !el._earlierURL || !el._msgs) return;
+    const cursor = earlierCursor(el);
+    if (!cursor) return;
+    const gen = el._earlierGen || 0;
+    const isAuto = !!opts?.auto;
+    const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
+    const loadStartMs = nowMs();
+    el._loadingEarlier = true;
+    el._earlierLeaving = false;
+    el._keepEmptyEarlierSlot = false;
+    clearEarlierLoadTimers(el);
+
+    if (isAuto) {
+      el._earlierLoadingDelayTimer = setTimeout(() => {
+        el._earlierLoadingDelayTimer = 0;
+        if ((el._earlierGen || 0) !== gen || !el._loadingEarlier) return;
+        el._earlierLoadingVisual = true;
+        el._earlierLoadingShownAt = nowMs();
+        syncEarlierRowPreservingScroll(el, "loading", { ready: true });
+      }, WD_EARLIER_AUTO_DELAY_MS);
+    } else {
+      const scStart = scroller(el);
+      const hadRowBefore = !!findEarlierRow(el);
+      const startSH = scStart ? scStart.scrollHeight : 0;
+      const startST = scStart ? scStart.scrollTop : 0;
+      const startOA = scStart?.style ? scStart.style.overflowAnchor : "";
+      if (!hadRowBefore && scStart?.style) scStart.style.overflowAnchor = "none";
+      const rowNode = syncEarlierRow(el, "loading");
+      if (!hadRowBefore && scStart) {
+        const dh = scStart.scrollHeight - startSH;
+        if (dh > 0.5) {
+          markProgrammaticScroll(80);
+          scStart.scrollTop = startST + dh;
+        }
+        if (scStart.style) scStart.style.overflowAnchor = startOA;
+      }
+      if (!rowNode && !el.childElementCount) {
+        el._redraw?.();
+      }
+    }
+
+    let incoming = null;
+    let nextCursor = 0;
+    let failed = false;
+    try {
+      const r = await api(el._earlierURL(cursor) + (opts?.from != null ? "&from=" + opts.from : ""));
+      if ((el._earlierGen || 0) !== gen) return;
+      incoming = Array.isArray(r?.messages) ? r.messages : [];
+      nextCursor = r?.earlier || 0;
+    } catch (err) {
+      if ((el._earlierGen || 0) !== gen) return;
+      failed = true;
+      el._earlierFailed = true; // scrolling up tries again; nothing loops on its own
+      if (err?.status === 404 || err?.code === "pane_agent_gone") {
+        el._earlierTerminal = true;
+        el._liveEarlier = 0;
+        el._olderEarlier = 0;
+        el._keepEmptyEarlierSlot = false;
+      } else if (el.offsetParent !== null) { // not for a chat left
+        toast(err.message, "attn", { key: "earlier-load:" + (el._earlierIdentity || el._earlierURL || "") });
+      }
+    }
+    if ((el._earlierGen || 0) !== gen) return;
+    clearTimeout(el._earlierLoadingDelayTimer);
+    el._earlierLoadingDelayTimer = 0;
+    const shownAt = isAuto
+      ? (el._earlierLoadingShownAt || 0)
+      : ((nowMs() - loadStartMs) >= WD_EARLIER_MANUAL_DELAY_MS ? (loadStartMs + WD_EARLIER_MANUAL_DELAY_MS) : 0);
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced && !failed && shownAt > 0) {
+      const remainMs = Math.ceil(WD_EARLIER_MIN_VISIBLE_MS - Math.max(0, nowMs() - shownAt));
+      if (remainMs > 0) {
+        const dwellAborted = await new Promise((res) => {
+          let settled = false;
+          const finish = (aborted) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(el._earlierDwellTimer);
+            el._earlierDwellTimer = 0;
+            if (el._earlierDwellCancel === cancelDwell) el._earlierDwellCancel = null;
+            res(aborted);
+          };
+          const cancelDwell = () => finish(true);
+          el._earlierDwellCancel = cancelDwell;
+          el._earlierDwellTimer = setTimeout(() => finish(false), remainMs);
+        });
+        if (dwellAborted || (el._earlierGen || 0) !== gen) {
+          if ((el._earlierGen || 0) === gen) el._loadingEarlier = false;
+          return;
+        }
+      }
+    }
+    let addedCount = 0;
+    if (!failed && el._earlierURL && earlierCursor(el) === cursor) {
+      addedCount = incoming ? incoming.length : 0;
+      if (addedCount) {
+        el._older = incoming.concat(el._older || []);
+      } else if (!el._older) {
+        el._older = [];
+      }
+      el._olderEarlier = nextCursor;
+      if (el._earlierIdentity && (addedCount > 0 || el._older.length > 0)) {
+        const merged = threadMsgs(el);
+        const curCursor = earlierCursor(el);
+        keepThread(el._earlierIdentity, merged);
+        keepThreadEarlier(el._earlierIdentity, merged, curCursor);
+        if (typeof keepWdEarlier === "function") {
+          keepWdEarlier(el._earlierIdentity, merged.length <= 240 ? curCursor : 0);
+        }
+      }
+    }
+    const showedLoading = !isAuto || !!el._earlierLoadingVisual;
+    el._earlierLoadingVisual = false;
+    el._earlierLoadingShownAt = 0;
+    el._loadingEarlier = false;
+
+    const s = scroller(el);
+    if (addedCount === 0) {
+      if (!showedLoading && !findEarlierRow(el)) return;
+      el._earlierLeaving = true;
+      const hasMoreAfter = !el._earlierTerminal && !!(el._earlierURL && earlierCursor(el) > 0);
+      if (!hasMoreAfter && !el._earlierTerminal) el._keepEmptyEarlierSlot = true;
+      syncEarlierRow(el, "leaving");
+      el._earlierLeaveTimer = setTimeout(() => {
+        el._earlierLeaveTimer = 0;
+        if ((el._earlierGen || 0) !== gen || el._loadingEarlier) return;
+        el._earlierLeaving = false;
+        if (el._earlierTerminal) {
+          el._keepEmptyEarlierSlot = false;
+          syncEarlierRow(el, "none");
+        } else if (hasMoreAfter) {
+          syncEarlierRow(el, "idle");
+        } else if (s && s.scrollTop > 80) {
+          el._keepEmptyEarlierSlot = false;
+          syncEarlierRow(el, "none");
+        }
+      }, WD_EARLIER_LEAVE_MS);
+      return;
+    }
+
+    if (s?._stickRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(s._stickRAF);
+      s._stickRAF = 0;
+    }
+    cancelThreadScrollPin(el);
+    el._restore = null;
+    const prevST = s ? s.scrollTop : 0;
+    const prevSH = s ? s.scrollHeight : 0;
+    const prevTurnCount = getThreadTurnNodes(el).length;
+    const prevRow = findEarlierRow(el);
+    let prevRowFootprint = 0;
+    if (prevRow) {
+      prevRowFootprint = (prevRow.offsetHeight || 28) + 6;
+      const nextSib = prevRow.nextElementSibling;
+      if (nextSib && typeof prevRow.getBoundingClientRect === "function" && typeof nextSib.getBoundingClientRect === "function") {
+        const span = nextSib.getBoundingClientRect().top - prevRow.getBoundingClientRect().top;
+        if (span > 0) prevRowFootprint = span;
+      }
+    }
+    const anchors = capturePrependAnchors(el, s);
+    const prevOA = s?.style ? s.style.overflowAnchor : "";
+    if (s?.style) s.style.overflowAnchor = "none";
+
+    const mutatedNodes = new Set();
+    const mutatedTurnIds = new Set();
+    el._mutatedPrependNodes = mutatedNodes;
+    el._mutatedPrependTurnIds = mutatedTurnIds;
+    el._animateEarlierPrepend = true;
+    el._skipAutoStick = true;
+    el._deferEarlierRowSync = true;
+    try {
+      el._redraw?.();
+    } finally {
+      el._animateEarlierPrepend = false;
+      el._skipAutoStick = false;
+      el._deferEarlierRowSync = false;
+      el._mutatedPrependNodes = null;
+      el._mutatedPrependTurnIds = null;
+    }
+
+    const nextRowState = desiredEarlierRowState(el);
+    let deferRowCheckToRead = false;
+    if (nextRowState === "none") {
+      const existingRow = findEarlierRow(el);
+      if (existingRow) {
+        const addedTurns = getThreadTurnNodes(el).length - prevTurnCount;
+        if (addedTurns >= 1) {
+          syncEarlierRow(el, "none");
+        } else {
+          deferRowCheckToRead = true;
+        }
+      }
+    } else {
+      syncEarlierRow(el, nextRowState);
+    }
+
+    if (s) {
+      markProgrammaticScroll(120);
+      const pinMutOpts = (mutatedNodes.size || mutatedTurnIds.size) ? { mutatedNodes, mutatedTurnIds } : null;
+      const resolved = resolvePrependAnchor(el, s, anchors, pinMutOpts);
+      let compensatedByAnchor = false;
+      let compensated = false;
+      let measuredDelta = 0;
+      if (resolved && typeof resolved.node.getBoundingClientRect === "function") {
+        const scTopNow = typeof s.getBoundingClientRect === "function" ? s.getBoundingClientRect().top : 0;
+        const nextRelTop = resolved.node.getBoundingClientRect().top - scTopNow;
+        measuredDelta = nextRelTop - resolved.anchor.relTop;
+        if (deferRowCheckToRead) {
+          if (prevST + measuredDelta < prevRowFootprint) {
+            el._earlierLeaving = true;
+            el._keepEmptyEarlierSlot = true;
+            syncEarlierRow(el, "leaving");
+            el._earlierLeaveTimer = setTimeout(() => {
+              el._earlierLeaveTimer = 0;
+              if ((el._earlierGen || 0) !== gen || el._loadingEarlier) return;
+              el._earlierLeaving = false;
+            }, WD_EARLIER_LEAVE_MS);
+          } else {
+            syncEarlierRow(el, "none");
+            measuredDelta = (resolved.node.getBoundingClientRect().top - scTopNow) - resolved.anchor.relTop;
+          }
+        }
+        compensatedByAnchor = true;
+        if (Math.abs(measuredDelta) > 0.5) {
+          s.scrollTop = Math.max(0, prevST + measuredDelta);
+          compensated = true;
+        }
+      }
+      if (!compensated && !compensatedByAnchor) {
+        const nextSH = s.scrollHeight;
+        let shDelta = nextSH - prevSH;
+        if (deferRowCheckToRead) {
+          if (prevST + shDelta < prevRowFootprint) {
+            el._earlierLeaving = true;
+            el._keepEmptyEarlierSlot = true;
+            syncEarlierRow(el, "leaving");
+            el._earlierLeaveTimer = setTimeout(() => {
+              el._earlierLeaveTimer = 0;
+              if ((el._earlierGen || 0) !== gen || el._loadingEarlier) return;
+              el._earlierLeaving = false;
+            }, WD_EARLIER_LEAVE_MS);
+          } else {
+            shDelta -= prevRowFootprint;
+            syncEarlierRow(el, "none");
+          }
+        }
+        if (Math.abs(shDelta) > 0.5) {
+          s.scrollTop = Math.max(0, prevST + shDelta);
+        }
+      }
+      if (s.style) s.style.overflowAnchor = prevOA;
+      armThreadAnchorPin(el, {
+        anchors,
+        lastWrittenST: s.scrollTop,
+        baseSH: s.scrollHeight,
+        baseST: s.scrollTop,
+        allowSHFallback: !compensatedByAnchor,
+        commitTurnCount: getThreadTurnNodes(el).length,
+        mutatedNodes: pinMutOpts?.mutatedNodes || null,
+        mutatedTurnIds: pinMutOpts?.mutatedTurnIds || null,
+      });
+    }
+  }
+  document.addEventListener("scroll", (ev) => {
+    const s = ev.target;
+    if (!s || typeof s !== "object") return;
+    const el = earlierScrollTargets.get(s);
+    if (!el || !el._loadMore) return;
+    if (performance.now() < programmaticScrollUntil) return;
+    if (s.scrollTop >= 40 || s.scrollHeight <= s.clientHeight + 100) return;
+    el._loadMore();
+  }, { capture: true, passive: true });
+
+  const threadCache = new Map();
+  const threadPlanCache = new Map();
+  const threadEarlierCache = new Map();
+  const THREAD_EARLIER_CACHE_MAX_MSGS = 600;
+  function getThreadEarlierCache(key) {
+    return (key && threadEarlierCache.get(key)) || null;
+  }
+  function keepThreadEarlier(key, msgs, earlier) {
+    if (!key || !Array.isArray(msgs) || !msgs.length) return;
+    threadEarlierCache.delete(key);
+    if (msgs.length > THREAD_EARLIER_CACHE_MAX_MSGS) return;
+    threadEarlierCache.set(key, { msgs: msgs.slice(), earlier: Number(earlier) || 0 });
+    while (threadEarlierCache.size > 12) threadEarlierCache.delete(threadEarlierCache.keys().next().value);
+  }
+  function clearThreadEarlierCache(key) {
+    if (key) threadEarlierCache.delete(key);
+  }
+  function keepThreadPlan(key, plan) {
+    if (!key) return;
+    threadPlanCache.delete(key);
+    if (plan) {
+      threadPlanCache.set(key, plan);
+      while (threadPlanCache.size > 24) threadPlanCache.delete(threadPlanCache.keys().next().value);
+    }
+  }
+  const SKELETON = `<div class="thread-skel" aria-label="Loading">${["user", "a", "a short", "tools", "user short", "a", "a short"].map((c) => `<div class="sk ${c}"></div>`).join("")}</div>`;
+  function primeThread(el, key) {
+    el._sig = ""; el._dataSigAll = ""; el._blocks = null; el._turnIds = null; el._turnDataSigs = null; el._turnRunFlags = null; el._turnContentKeys = null; el._renderedCacheKey = ""; el._fresh = true;
+    const ec = getThreadEarlierCache(key);
+    const got = (ec?.msgs?.length ? ec.msgs : null) || (key && threadCache.get(key));
+    if (got) {
+      if (ec?.msgs?.length) el._liveEarlier = ec.earlier;
+      el._serverPlan = threadPlanCache.get(key) || null;
+      drawThread(got, el, undefined, { cacheKey: key, noBirthPace: true });
+      if (!el._chunking) el._renderedCacheKey = key;
+      el._fresh = true;
+    } else el.innerHTML = SKELETON;
+  }
+  function keepThread(key, msgs) {
+    if (!key || !msgs || !msgs.length) return;
+    threadCache.delete(key);
+    threadCache.set(key, msgs.slice(-240));
+    while (threadCache.size > 20) threadCache.delete(threadCache.keys().next().value);
+  }
+
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-act=ask-reveal]"), e = b && shownExt();
+    if (!actsOf(e).reveal) return;
+    b.disabled = true;
+    try { await sessionCommand(extCmd(e), "reveal"); toast(tx("ext.revealedClaude", "已在电脑上的 Claude 桌面版打开这个会话")); }
+    catch (err) { toast(err.message, "attn"); }
+    finally { b.disabled = false; }
+  });
+  // An end-of-turn button answers by sending its label from this view's composer.
+  document.addEventListener("click", (ev) => {
+    const startupTermBtn = ev.target.closest?.('[data-act="startup-term"]');
+    if (startupTermBtn) {
+      const scope = startupTermBtn.dataset?.scope || (startupTermBtn.closest?.("#worker-drawer") ? "wd" : "detail");
+      if (scope === "wd") {
+        if (!drawerShell().hasLiveWorkerPane() || isWdShell()) return;
+        drawerShell().switchWorkerMode("screen");
+      } else if (current && !isShell()) {
+        if (prefs.devMode()) {
+          setMode("screen");
+        } else {
+          detailPeekMode = "screen";
+          applyMode();
+          closeStream();
+          resetChat();
+          resetScreen();
+          openStream();
+        }
+      }
+      return;
+    }
+    const foldHead = ev.target.closest?.(".wd-task-fold-head");
+    if (foldHead) {
+      const msg = foldHead.closest?.(".msg.user.is-task-fold");
+      const threadEl = foldHead.closest?.(".thread");
+      if (!msg) return;
+      if (threadEl) cancelBriefAutoCollapse(threadEl);
+      const expanded = msg.classList.toggle("is-expanded");
+      if (expanded) {
+        msg.classList.remove("is-startup-open");
+      } else {
+        clearStartupCapAfterCollapse(threadEl, msg);
+      }
+      foldHead.setAttribute("aria-expanded", expanded ? "true" : "false");
+      const key = msg.dataset?.promptKey;
+      if (threadEl) {
+        if (msg.dataset?.initialTask === "1") {
+          threadEl._taskBriefManualState = expanded ? "expanded" : "collapsed";
+          threadEl._startupBriefAutoExpanded = false;
+        }
+        if (key) {
+          if (!threadEl._expandedPromptKeys) threadEl._expandedPromptKeys = new Set();
+          if (expanded) threadEl._expandedPromptKeys.add(key);
+          else threadEl._expandedPromptKeys.delete(key);
+        }
+        if (expanded) scrollExpandedFoldIntoView(threadEl, msg, foldHead);
+      }
+      return;
+    }
+    const btn = ev.target.closest?.(".wd-prompt-toggle");
+    if (btn) {
+      const msg = btn.closest?.(".msg.user.is-collapsible");
+      const threadEl = btn.closest?.(".thread");
+      if (!msg) return;
+      const expanded = msg.classList.toggle("is-expanded");
+      btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+      clearTimeout(msg._ptAnimTimer);
+      msg._ptAnimTimer = 0;
+      if (expanded) {
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!reduced) {
+          msg.classList.add("is-just-expanded");
+          msg._ptAnimTimer = setTimeout(() => {
+            msg._ptAnimTimer = 0;
+            msg.classList.remove("is-just-expanded");
+          }, 200);
+        }
+      } else {
+        msg.classList.remove("is-just-expanded");
+      }
+      const key = msg.dataset?.promptKey;
+      if (threadEl && key) {
+        if (!threadEl._expandedPromptKeys) threadEl._expandedPromptKeys = new Set();
+        if (expanded) threadEl._expandedPromptKeys.add(key);
+        else threadEl._expandedPromptKeys.delete(key);
+      }
+      if (expanded && threadEl) scrollExpandedFoldIntoView(threadEl, msg, msg);
+      return;
+    }
+    const b = ev.target.closest("[data-act=ask-reply]");
+    // One drawn before its run ended (history, an ended worker) answers nothing: its redraw shows it read only.
+    if (!b || resolveThreadLiveContext(b.closest(".thread")).isEnded) return;
+    if (b.closest("#worker-drawer") && wdPaneId) {
+      sendMessageToPane(wdPaneId, b.dataset.text || "", undefined, find(wdPaneId), wdRun()).catch((err) => toast(err.message, "attn"));
+      return;
+    }
+    // Through the view's composer (its editor, if it has one), leaving what is being written there as it is.
+    const form = b.closest("section.view")?.querySelector("form.composer:not([hidden])");
+    if (!form?._sendText) { toast(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答"), "attn"); return; }
+    form._sendText(b.dataset.text);
+  });

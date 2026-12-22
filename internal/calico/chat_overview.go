@@ -1,0 +1,403 @@
+package calico
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// One reader per log keeps reading it from where it stopped into its turns
+// (turnIndex): the card beside a personal chat lists the messages I sent over
+// the whole log, to jump back to, and a finished conversation's chat reads its
+// grouped turns page by page.
+
+type overviewTurn struct {
+	ID        string `json:"id"`                   // the turn_id the chat's messages carry
+	At        int64  `json:"at"`                   // where its line starts: a jump back reads the log from there
+	StartedAt int64  `json:"started_at,omitempty"` // when I sent it: the card shows it on row hover
+	Text      string `json:"text"`
+}
+
+type chatOverview struct {
+	V         string         `json:"v"` // asked with the same v: nothing else is sent
+	Same      bool           `json:"same,omitempty"`
+	Turns     []overviewTurn `json:"turns,omitempty"`
+	Subagents []subagentRow  `json:"subagents,omitempty"` // its direct sub-agents (subagents.go)
+	Commands  []commandRow   `json:"commands,omitempty"`  // its background commands (Claude Code)
+	Kind      string         `json:"kind,omitempty"`      // with them: the kind of its log, theirs too
+}
+
+type overviewReader struct {
+	mu           sync.Mutex
+	path, format string
+	t            *transcript
+	file         os.FileInfo // the log read: another file there is read from the top
+	gen          int64       // this read of the log, unique in this run
+	idx          turnIndex
+	calls        []*Message             // its sub-agent calls, as the read settles them
+	agents       map[string]agentState  // its Claude sub-agents, as its events left them
+	commands     map[string]*commandRow // its background commands, as its events left them
+	early        map[string][]taskEvent // notices of tasks it knows nothing of yet: a command's, its result to come
+	used         time.Time
+}
+
+var overviews = struct {
+	sync.Mutex
+	m map[string]*overviewReader
+}{m: map[string]*overviewReader{}}
+
+// Versions differ across reads of different logs and across runs of the hub,
+// so a card never keeps another log's list for this one's.
+var (
+	overviewRun  = strconv.FormatInt(time.Now().UnixNano(), 36)
+	overviewGens atomic.Int64
+)
+
+const (
+	maxOverviews     = 32
+	overviewTurnText = 300 // enough to find the first line worth showing
+)
+
+// overviewOf reads what was added to the log since last time. v is what the
+// caller has: when nothing changed, only Same comes back. ok is false for a
+// session kept in a database rather than a log read line by line.
+func overviewOf(path, format, v string) (o chatOverview, ok bool) {
+	r := overviewReaderOf(path, format)
+	if r == nil {
+		return chatOverview{}, false
+	}
+	return r.read(v), true
+}
+
+// overviewReaderOf is the reader of a log, nil for one kept in a database.
+func overviewReaderOf(path, format string) *overviewReader {
+	if format == "cursor-store" {
+		return nil
+	}
+	key := format + "\x00" + path
+	overviews.Lock()
+	r := overviews.m[key]
+	if r == nil {
+		if len(overviews.m) >= maxOverviews {
+			var oldest string
+			for k, o := range overviews.m {
+				if oldest == "" || o.used.Before(overviews.m[oldest].used) {
+					oldest = k
+				}
+			}
+			delete(overviews.m, oldest)
+		}
+		r = &overviewReader{path: path, format: format}
+		overviews.m[key] = r
+	}
+	r.used = time.Now()
+	overviews.Unlock()
+	return r
+}
+
+// readOn reads what was added to the log since last time; r.mu is held. A turn is grouped once my next
+// message closes it, and again when an output of its calls is logged after that.
+func (r *overviewReader) readOn() {
+	if fi, err := os.Stat(resolveTranscriptPath(r.path, r.format)); r.t == nil || err == nil && !sameLogFile(r.path, fi, r.file) {
+		r.reset()
+	}
+	r.t.update()
+	if r.t.onAdd == nil { // the read started over on its own (a rewritten log): so does the list
+		r.reset()
+		r.t.update()
+	}
+	r.idx.lateOutputs(r.regroup)
+	for id, m := range r.t.tools { // a finished tool is never looked up again; a whole log's worth would pile up
+		if m.Status == "done" || m.Status == "error" || m.Status == "interrupted" {
+			delete(r.t.tools, id)
+		}
+	}
+}
+
+func (r *overviewReader) read(v string) chatOverview {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readOn()
+	var turns []overviewTurn
+	text := 0
+	mine := func(m *Message) { // ACP fills a message in over several lines: read when asked
+		if m != nil && m.Kind == "user" {
+			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(m.Text, overviewTurnText)})
+			text += len(m.Text)
+		}
+	}
+	for _, t := range r.idx.all() {
+		mine(t.user)
+	}
+	subs, cmds := subagentsOf(r.path, r.format, r.calls, r.agents), r.commandRows()
+	o := chatOverview{V: fmt.Sprintf("%s.%d.%d.%d", overviewRun, r.gen, len(turns), text)}
+	if len(subs) > 0 || len(cmds) > 0 {
+		o.V += "." + subagentsSig(subs) + "." + commandsSig(cmds)
+	}
+	if o.V == v {
+		o.Same = true
+		return o
+	}
+	o.Turns, o.Subagents, o.Commands = turns, subs, cmds
+	if len(subs) > 0 || len(cmds) > 0 {
+		o.Kind = r.format
+	}
+	return o
+}
+
+// commandRows are its background commands, running ones first, then by their latest change, newest first.
+func (r *overviewReader) commandRows() []commandRow {
+	rows := make([]commandRow, 0, len(r.commands))
+	for _, c := range r.commands {
+		rows = append(rows, *c)
+	}
+	slices.SortFunc(rows, func(a, b commandRow) int {
+		if ra, rb := a.Status == "running", b.Status == "running"; ra != rb {
+			if ra {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(b.ChangedAt, a.ChangedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return rows
+}
+
+// command is its background command id as its read so far left it, nil for none.
+func (r *overviewReader) command(id string) *commandRow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readOn()
+	if c := r.commands[id]; c != nil {
+		cp := *c
+		return &cp
+	}
+	return nil
+}
+
+// subagents lists the log's direct sub-agents, their calls as the read so far settled them.
+func (r *overviewReader) subagents() []subagentRow {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readOn()
+	return subagentsOf(r.path, r.format, r.calls, r.agents)
+}
+
+// page is a page of the log's grouped turns (turnPage), with its latest plan.
+func (r *overviewReader) page(from, before int64) (msgs []*Message, earlier int64, plan *Message) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readOn()
+	msgs, earlier = turnPage(r.idx.all(), from, before)
+	for i, m := range msgs { // sent after r.mu is let go, while reading on may fold into the turn
+		c := *m
+		if c.Work != nil {
+			w := *c.Work
+			c.Work = &w
+		}
+		msgs[i] = &c
+	}
+	if r.t.lastPlan != nil {
+		p := *r.t.lastPlan
+		plan = &p
+	}
+	return msgs, earlier, plan
+}
+
+func (r *overviewReader) reset() {
+	r.t = newTranscript(r.path, r.format)
+	r.idx = turnIndex{collapse: true}
+	r.calls, r.agents, r.commands, r.early = nil, map[string]agentState{}, map[string]*commandRow{}, map[string][]taskEvent{}
+	r.t.onTask = func(ev taskEvent) { // a command's launch, or the end of one it knows; else a sub-agent's
+		switch c := r.commands[ev.id]; {
+		case ev.cmd != nil:
+			if c := newCommandRow(r.path, ev); c != nil {
+				r.commands[ev.id] = c
+				for _, p := range r.early[ev.id] { // its notice came before its launch's result did
+					c.settle(p)
+				}
+				delete(r.agents, ev.id)
+			}
+			delete(r.early, ev.id)
+		case c != nil:
+			c.settle(ev)
+		default:
+			if ev.notice && r.agents[ev.id].run == "" { // no launch or resume of its seen yet: perhaps a command's, its result to come
+				r.early[ev.id] = append(r.early[ev.id], ev)
+			}
+			foldAgent(r.agents, ev)
+		}
+	}
+	r.t.onAdd = func(m *Message) {
+		r.idx.add(m)
+		if m.Subagent != nil {
+			r.calls = append(r.calls, m)
+		}
+	}
+	r.file, _ = os.Stat(r.t.path)
+	r.gen = overviewGens.Add(1)
+}
+
+// regroup groups the closed turn t, its lines [t.at, end), again, with the outputs logged after it.
+func (r *overviewReader) regroup(t *indexedTurn, end int64) *indexedTurn {
+	y := turnIndex{collapse: r.idx.collapse, sawUser: true}
+	for _, m := range readLines(r.path, r.format, t.at, end, t.late) {
+		y.add(m)
+	}
+	y.close(end)
+	if len(y.turns) != 1 { // the log changed under it: the next read starts over
+		return t
+	}
+	g := y.turns[0]
+	if t.user != nil {
+		g.shown[0].First = t.shown[0].First
+	}
+	g.waiting, g.late = t.waiting, t.late // the calls the reader's own read fills in
+	return g
+}
+
+// lateIn is where the lines start, in order, that brought outputs to the calls of the closed turns
+// whose lines run into [from, to), logged after them, and where the last turn there ends (0: it is
+// the open one, which ends with the log).
+func (r *overviewReader) lateIn(from, to int64) (late []int64, end int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readOn()
+	ts := r.idx.turns
+	i, _ := slices.BinarySearchFunc(ts, from+1, func(t *indexedTurn, at int64) int { return cmp.Compare(t.at, at) })
+	for i = max(i-1, 0); i < len(ts) && ts[i].at < to; i++ { // from the one from falls in
+		late = append(late, ts[i].late...)
+		end = r.idx.open.at // closing a turn opens the next
+		if i+1 < len(ts) {
+			end = ts[i+1].at
+		}
+	}
+	if r.idx.open != nil && r.idx.open.at < to {
+		end = 0
+	}
+	slices.Sort(late)
+	return slices.Compact(late), end
+}
+
+// readLines reads the messages of the lines [from, to) (to 0: to the log's end), as the whole log's
+// read has them: with what the line at to, my next message's, ends in them, and the outputs their
+// calls got from the lines at late, past them.
+func readLines(path, format string, from, to int64, late []int64) []*Message {
+	t := newTranscript(path, format)
+	size, ok := t.size()
+	if !ok {
+		return nil
+	}
+	if from > 0 {
+		t.offset, t.partial = from-1, true // the line at from is its first
+	}
+	t.limit = size
+	if to > 0 {
+		t.limit = min(size, to+1)
+	}
+	t.update()
+	n := len(t.msgs)
+	for to > 0 && n > 0 && t.msgs[n-1].at >= to {
+		n--
+	}
+	t.readLate(late, size)
+	return t.msgs[:n]
+}
+
+// readLate reads each line at late that t has not read past, alone: the outputs it brings t's calls.
+func (t *transcript) readLate(late []int64, size int64) {
+	for _, at := range late {
+		if at >= t.offset && at < size {
+			t.offset, t.limit = at, at+1 // that line alone
+			t.update()
+		}
+	}
+}
+
+// workSteps reads the steps and notes of the run of work block in the turn(s) whose lines are
+// [from, to) (to 0: to the log's end), grouped as the reader that collapsed it grouped them, with the
+// outputs its calls got after the turn.
+func workSteps(path, format string, from, to int64, block string) []*Message {
+	if format == "cursor-store" || from < 0 || to < 0 || (to > 0 && to <= from) {
+		return []*Message{}
+	}
+	var late []int64
+	if to > 0 {
+		late, _ = overviewReaderOf(path, format).lateIn(from, to)
+	}
+	out := []*Message{}
+	for _, m := range groupMsgs(readLines(path, format, from, to, late), true, false) {
+		if m.Block == block {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// paneOverview: GET /api/panes/{id}/overview?v=, the card's view of a herdr agent's whole conversation.
+func (s *Server) paneOverview(w http.ResponseWriter, r *http.Request) {
+	tr, ok := s.paneTranscript(w, r)
+	if !ok {
+		return
+	}
+	if tr == nil { // no log yet: nothing to list
+		writeJSON(w, 200, chatOverview{})
+		return
+	}
+	writeOverview(w, tr.path, tr.format, r.URL.Query().Get("v"))
+}
+
+// externalOverview: GET /api/external/{id}/overview?v=, the same for a session outside herdr.
+func (s *Server) externalOverview(w http.ResponseWriter, r *http.Request) {
+	e := s.viewableByID(r.PathValue("id"))
+	if e == nil || e.path == "" {
+		writeJSON(w, 404, map[string]any{"error": "这个会话没有记录"})
+		return
+	}
+	writeOverview(w, e.path, e.format, r.URL.Query().Get("v"))
+}
+
+// transcriptWork: GET /api/transcript/work?kind=&session=&cwd=&from=&to=&block=, the steps of a run of
+// work a grouped read of a finished conversation collapsed (its "work" message says from, to and block).
+// ponytail: a run comes whole, outputs and all; read each step's own when opened if big runs are slow on phones.
+func (s *Server) transcriptWork(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	path, format, err := s.historyTranscript(s.transcriptKindForHistory(q.Get("kind")), q.Get("session"), s.expand(q.Get("cwd")))
+	if err != nil {
+		writeHistoryErr(w, err)
+		return
+	}
+	from, err1 := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, err2 := strconv.ParseInt(orStr(q.Get("to"), "0"), 10, 64)
+	if err1 != nil || err2 != nil || q.Get("block") == "" {
+		writeJSON(w, 400, map[string]any{"error": "from, to and block say which run to read"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"messages": workSteps(path, format, from, to, q.Get("block"))})
+}
+
+// transcriptOverview: GET /api/transcript/overview?kind=&session=&cwd=&v=, the same for a finished conversation.
+func (s *Server) transcriptOverview(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	path, format, err := s.historyTranscript(s.transcriptKindForHistory(q.Get("kind")), q.Get("session"), s.expand(q.Get("cwd")))
+	if err != nil {
+		writeHistoryErr(w, err)
+		return
+	}
+	writeOverview(w, path, format, q.Get("v"))
+}
+
+func writeOverview(w http.ResponseWriter, path, format, v string) {
+	o, ok := overviewOf(path, format, v)
+	if !ok {
+		writeJSON(w, 404, map[string]any{"error": "这类会话没有概览", "code": "no_overview"})
+		return
+	}
+	writeJSON(w, 200, o)
+}

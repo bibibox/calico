@@ -1,0 +1,1971 @@
+/* Calico — Account Subscription Quota Badge & Popover/Sheet UI
+   Standalone stylesheet to avoid merge conflicts with parallel UI branches. */
+
+@property --q-val {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+:root {
+  --q-danger: #b42318;
+  --q-danger-soft: rgba(180, 35, 24, .08);
+  --q-danger-line: rgba(180, 35, 24, .26);
+  --q-attn-soft: rgba(180, 114, 24, .09);
+  --q-attn-line: rgba(180, 114, 24, .28);
+  --q-bn-bg: rgba(17, 17, 17, .04);
+  --q-bn-line: rgba(17, 17, 17, .14);
+  --q-bn-tag-bg: rgba(17, 17, 17, .085);
+  --q-soft: rgba(17, 17, 17, .035);
+  --q-ring-track: #deded9;
+  --q-ring-fill: #55554f;
+  --q-ring-fill-hover: #111111;
+  --q-fallback-ring: #82827c;
+  --q-fallback-track: #e6e6e1;
+  --q-muted-ring: #9a9a94;
+  --q-muted-fg: #73736d;
+  --q-muted-sub: #8a8a84;
+  --q-scrim: rgba(17, 17, 17, .28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --q-danger: #e57368;
+    --q-danger-soft: rgba(229, 115, 104, .12);
+    --q-danger-line: rgba(229, 115, 104, .34);
+    --q-attn-soft: rgba(235, 173, 76, .13);
+    --q-attn-line: rgba(235, 173, 76, .34);
+    --q-bn-bg: rgba(255, 255, 255, .05);
+    --q-bn-line: rgba(255, 255, 255, .15);
+    --q-bn-tag-bg: rgba(255, 255, 255, .12);
+    --q-soft: rgba(255, 255, 255, .055);
+    --q-ring-track: #303038;
+    --q-ring-fill: #9b9b95;
+    --q-ring-fill-hover: #ededeb;
+    --q-fallback-ring: #767670;
+    --q-fallback-track: #28282f;
+    --q-muted-ring: #6f6f6a;
+    --q-muted-fg: #8f8f89;
+    --q-muted-sub: #767670;
+    --q-scrim: rgba(0, 0, 0, .56);
+  }
+}
+
+:root[data-theme="dark"] {
+  --q-danger: #e57368;
+  --q-danger-soft: rgba(229, 115, 104, .12);
+  --q-danger-line: rgba(229, 115, 104, .34);
+  --q-attn-soft: rgba(235, 173, 76, .13);
+  --q-attn-line: rgba(235, 173, 76, .34);
+  --q-bn-bg: rgba(255, 255, 255, .05);
+  --q-bn-line: rgba(255, 255, 255, .15);
+  --q-bn-tag-bg: rgba(255, 255, 255, .12);
+  --q-soft: rgba(255, 255, 255, .055);
+  --q-ring-track: #303038;
+  --q-ring-fill: #9b9b95;
+  --q-ring-fill-hover: #ededeb;
+  --q-fallback-ring: #767670;
+  --q-fallback-track: #28282f;
+  --q-muted-ring: #6f6f6a;
+  --q-muted-fg: #8f8f89;
+  --q-muted-sub: #767670;
+  --q-scrim: rgba(0, 0, 0, .56);
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"] {
+    --q-fallback-ring: var(--fg-2);
+    --q-fallback-track: var(--q-ring-track);
+    --q-muted-ring: var(--fg-2);
+    --q-muted-fg: var(--fg-2);
+    --q-muted-sub: var(--fg-2);
+  }
+}
+
+/* ─── Pure-Icon Footer Triggers (0px height increase on desktop & mobile) ─── */
+.sf-quota-btn {
+  anchor-name: --quota-anchor-full;
+}
+.sr-quota-btn {
+  anchor-name: --quota-anchor-rail;
+}
+.sf-quota-btn[hidden],
+.sr-quota-btn[hidden] {
+  display: none;
+}
+
+.sf-quota-btn[aria-expanded="true"] {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+}
+.sr-quota-btn[aria-expanded="true"] {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.sf-quota-btn .q-ring-box,
+.sr-quota-btn .q-ring-box {
+  --ring-size: 18px;
+  --ring-stroke: 2.1px;
+}
+
+.sf-quota-btn:hover .q-ring:not(.is-low):not(.is-exhausted):not(.is-unknown):not(.is-fallback),
+.sr-quota-btn:hover .q-ring:not(.is-low):not(.is-exhausted):not(.is-unknown):not(.is-fallback),
+.sf-quota-btn[aria-expanded="true"] .q-ring:not(.is-low):not(.is-exhausted):not(.is-unknown):not(.is-fallback),
+.sr-quota-btn[aria-expanded="true"] .q-ring:not(.is-low):not(.is-exhausted):not(.is-unknown):not(.is-fallback) {
+  --fill: var(--q-ring-fill-hover);
+}
+
+@media (max-width: 760px) {
+  .sf-quota-btn .q-ring-box {
+    --ring-size: 20px;
+    --ring-stroke: 2.2px;
+  }
+}
+
+/* ─── Micro Progress Ring (Native <progress> + conic-gradient + border-area / mask fallback) ─── */
+.q-ring-box {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--ring-size, 18px);
+  height: var(--ring-size, 18px);
+  flex: none;
+  pointer-events: none;
+}
+
+progress.q-ring {
+  appearance: none;
+  -webkit-appearance: none;
+  --size: var(--ring-size, 18px);
+  --thickness: var(--ring-stroke, 2.1px);
+  --fill: var(--q-ring-fill);
+  --track: var(--q-ring-track);
+  display: block;
+  width: var(--size);
+  height: var(--size);
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--fill) calc(var(--q-val) * 1%),
+    var(--track) 0
+  );
+  background-clip: border-area;
+  border: var(--thickness) solid transparent;
+  background-origin: border-box;
+  transition: --q-val 0s ease-out;
+  pointer-events: none;
+}
+
+/* Hide native progress bar visuals (separate rules per browser engine) */
+progress.q-ring::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+progress.q-ring::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+progress.q-ring::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+progress.q-ring::slider-fill {
+  display: none;
+  background: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  progress.q-ring {
+    transition: --q-val .35s cubic-bezier(.4, 0, .2, 1);
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.q-ring {
+    border: 0;
+    -webkit-mask-image: radial-gradient(
+      transparent calc(50% - var(--thickness)),
+      #000 calc(50% - var(--thickness) + 0.5px)
+    );
+    mask-image: radial-gradient(
+      transparent calc(50% - var(--thickness)),
+      #000 calc(50% - var(--thickness) + 0.5px)
+    );
+  }
+}
+
+progress.q-ring.is-low {
+  --fill: var(--attn);
+}
+progress.q-ring.is-exhausted {
+  --fill: var(--q-danger);
+  --track: color-mix(in srgb, var(--q-danger) 42%, transparent);
+}
+.q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after {
+  content: "";
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--q-danger);
+  pointer-events: none;
+}
+progress.q-ring.is-fallback {
+  --fill: var(--q-fallback-ring);
+  --track: var(--q-fallback-track);
+}
+.sf-quota-btn:hover .q-ring.is-fallback,
+.sr-quota-btn:hover .q-ring.is-fallback,
+.sf-quota-btn[aria-expanded="true"] .q-ring.is-fallback,
+.sr-quota-btn[aria-expanded="true"] .q-ring.is-fallback {
+  --fill: var(--q-ring-fill);
+}
+progress.q-ring.is-unknown {
+  background: none;
+  border: 1.6px dashed var(--fg-3);
+  -webkit-mask-image: none;
+  mask-image: none;
+  opacity: .76;
+}
+progress.q-ring.is-unavailable {
+  background: none;
+  border: 1.5px dashed var(--q-muted-ring);
+  -webkit-mask-image: none;
+  mask-image: none;
+  opacity: .72;
+}
+.sf-quota-btn:hover .q-ring.is-unavailable,
+.sr-quota-btn:hover .q-ring.is-unavailable,
+.sf-quota-btn[aria-expanded="true"] .q-ring.is-unavailable,
+.sr-quota-btn[aria-expanded="true"] .q-ring.is-unavailable {
+  border-color: var(--fg-3);
+  opacity: .92;
+}
+
+@media (prefers-contrast: more) {
+  progress.q-ring.is-unknown,
+  progress.q-ring.is-unavailable {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  progress.q-ring {
+    forced-color-adjust: none;
+    --fill: CanvasText;
+    --track: Canvas;
+  }
+  progress.q-ring.is-fallback {
+    --fill: GrayText;
+    --track: Canvas;
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
+  progress.q-ring.is-unknown,
+  progress.q-ring.is-unavailable {
+    border-color: GrayText;
+    opacity: 1;
+  }
+}
+
+/* ─── Native Top-Layer Quota Popover & Mobile Bottom Sheet ─── */
+/* Surface and bars come from the theme, as in the status popover: the floating
+   panel tokens, ink bars on --fg-3, --attn when low. */
+#quota-popover {
+  --q-bar-track: var(--float-track, var(--line));
+  --q-bar-fill: var(--fg-3);
+  --q-bar-low: var(--attn);
+  padding: 0;
+  border: 1px solid var(--float-edge, var(--pin-list-line));
+  border-radius: 14px;
+  background: var(--float-panel, var(--pin-list-bg));
+  color: var(--float-fg, var(--fg));
+  box-shadow: var(--float-shadow, var(--pin-list-shadow));
+  width: min(348px, calc(100vw - 24px));
+  max-height: min(580px, calc(100dvh - 32px));
+  overflow: hidden;
+  flex-direction: column;
+  transform-origin: bottom left;
+  box-sizing: border-box;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: .18s;
+  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-behavior: allow-discrete;
+}
+
+:root:not([data-coat]) #quota-popover { --fg-3: var(--float-muted); }
+
+#quota-popover:not(:popover-open):not(.\:popover-open) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #quota-popover {
+    transform: translate3d(0, 5px, 0) scale(.975);
+  }
+  #quota-popover.is-sheet {
+    transform: translate3d(0, 28px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #quota-popover {
+    transition-duration: .1s;
+  }
+  #quota-popover.is-sheet .qp-handle span {
+    transition: none;
+  }
+}
+
+#quota-popover:is(:popover-open, .\:popover-open) {
+  display: flex;
+  opacity: 1;
+}
+
+@starting-style {
+  #quota-popover:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #quota-popover:is(:popover-open, .\:popover-open) {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  @starting-style {
+    #quota-popover:is(:popover-open, .\:popover-open) {
+      transform: translate3d(0, 5px, 0) scale(.975);
+    }
+    #quota-popover.is-sheet:is(:popover-open, .\:popover-open) {
+      transform: translate3d(0, 28px, 0);
+    }
+  }
+}
+
+#quota-popover::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+}
+
+/* Top-layer blocking scrim for mobile quota bottom sheet (pure GPU opacity, 0 backdrop-filter).
+   Native popover="auto" ::backdrop is non-modal and lets taps pass through to underlying UI;
+   showing #quota-scrim (popover="manual") directly under #quota-popover in the top layer
+   absorbs the full touch/pointer/click chain so nothing underneath is triggered. */
+.quota-scrim {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--q-scrim);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  display: none;
+  transition-property: opacity, display, overlay;
+  transition-duration: .24s;
+  transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+  transition-behavior: allow-discrete;
+}
+.quota-scrim::backdrop {
+  display: none;
+}
+.quota-scrim:is(:popover-open, .\:popover-open) {
+  display: block;
+  opacity: 1;
+  pointer-events: auto;
+}
+@starting-style {
+  .quota-scrim:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+.quota-scrim.is-dragging {
+  transition: none !important;
+  will-change: opacity;
+}
+@media (min-width: 761px) {
+  .quota-scrim {
+    display: none !important;
+    pointer-events: none !important;
+  }
+}
+
+/* Gate inset:auto and margin inside @supports for CSS Anchor Positioning */
+@supports (position-area: block-start) {
+  #quota-popover.pos-anchor-full {
+    position-anchor: --quota-anchor-full;
+    inset: auto;
+    margin: 0 0 8px 0;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+  #quota-popover.pos-anchor-rail {
+    position-anchor: --quota-anchor-rail;
+    inset: auto;
+    margin: 12px 0 12px 12px;
+    max-height: min(580px, calc(var(--vh, 100dvh) - 24px));
+    position-area: inline-end span-block-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+}
+
+#quota-popover.pos-manual {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+
+/* Desktop panel: 586 wide (positionPopover clamps with it); auto height up to 544. */
+#quota-popover:is(.pos-anchor-full, .pos-anchor-rail, .pos-manual) {
+  width: min(586px, calc(100vw - 24px));
+  max-height: min(544px, calc(100dvh - 24px));
+  border-radius: 17px;
+}
+
+/* Mobile bottom sheet presentation */
+#quota-popover.is-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: min(82dvh, calc(var(--vh, 100dvh) - 20px));
+  bottom: var(--kb-bottom, 0px);
+  border-radius: 18px 18px 0 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-right: 0;
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);
+  contain: layout style;
+  overscroll-behavior: contain;
+  transform-origin: bottom center;
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+@media (min-width: 560px) and (max-width: 760px) and (min-height: 700px) {
+  #quota-popover.is-sheet {
+    width: min(580px, calc(100vw - 32px));
+    max-width: 580px;
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    border-left: 1px solid var(--line-2);
+    border-right: 1px solid var(--line-2);
+  }
+}
+#quota-popover.is-sheet .qp-head {
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+#quota-popover.is-sheet .qp-foot {
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+@media (prefers-reduced-motion: no-preference) {
+  #quota-popover.is-sheet {
+    transition-duration: .26s;
+    transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #quota-popover.is-sheet,
+  .quota-scrim {
+    transition-duration: .1s;
+  }
+  .quota-scrim.is-dragging {
+    will-change: auto;
+  }
+}
+:root[data-theme="dark"] #quota-popover.is-sheet {
+  box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #quota-popover.is-sheet {
+    box-shadow: 0 -2px 14px rgba(0, 0, 0, .36);
+  }
+}
+#quota-popover.is-sheet.is-dragging {
+  transition: none !important;
+  will-change: transform;
+}
+#quota-popover.is-sheet.is-drag-dismissed:not(:popover-open):not(.\:popover-open) {
+  transform: translate3d(0, 100%, 0);
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #quota-popover.is-sheet.is-sheet-spring {
+    transition-property: transform;
+    transition-duration: 300ms;
+    transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+    transition-timing-function: linear(0, 0.014 1%, 0.053 2%, 0.194 4.5%, 0.483 10%, 0.715 17%, 0.858 25%, 0.935 34%, 0.973 45%, 0.991 59%, 0.998 77%, 1);
+  }
+  .quota-scrim.is-sheet-spring {
+    transition-property: opacity;
+    transition-duration: 240ms;
+    transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+  }
+}
+
+/* Fallback stacking when browser lacks native top-layer popover */
+.quota-scrim.\:popover-open {
+  z-index: var(--z-popover-fallback-scrim);
+}
+#quota-popover.\:popover-open {
+  z-index: var(--z-popover-fallback);
+}
+
+/* ─── Popover Internals ─── */
+.qp-handle {
+  display: none;
+  justify-content: center;
+  padding: 8px 0 2px;
+  flex: none;
+  touch-action: none;
+  cursor: grab;
+}
+#quota-popover.is-sheet .qp-handle {
+  display: flex;
+}
+#quota-popover.is-sheet .qp-head {
+  touch-action: none;
+}
+.qp-handle span {
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-2);
+  transform-origin: center center;
+  transition: background .15s, transform .15s cubic-bezier(.32, .72, 0, 1);
+}
+#quota-popover.is-sheet.is-dragging .qp-handle span {
+  background: var(--fg-3);
+  transform: scaleX(1.18);
+}
+
+.qp-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.qp-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  color: var(--fg);
+}
+.qp-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+#qp-updated {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#qp-updated.is-stale {
+  color: var(--attn);
+  font-weight: 500;
+}
+
+.qp-refresh,
+.qp-close {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  transition: background .12s, color .12s, scale .1s;
+}
+.qp-refresh:hover:not(:disabled),
+.qp-close:hover {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+.qp-refresh:active:not(:disabled),
+.qp-close:active {
+  scale: .94;
+}
+.qp-refresh:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.qp-refresh svg,
+.qp-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.qp-refresh.is-spinning svg {
+  animation: q-spin .75s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qp-refresh.is-spinning svg {
+    animation: none;
+  }
+}
+@keyframes q-spin {
+  to { transform: rotate(360deg); }
+}
+
+.qp-close {
+  display: none;
+  width: 28px;
+  height: 28px;
+}
+#quota-popover.is-sheet .qp-close {
+  display: inline-grid;
+}
+/* Desktop chrome: light header rule, no tinted footer. The mobile sheet keeps
+   its own layout. Help text lives in the refresh button's title, so the footer
+   only carries usage and cooldown and disappears when both are empty. */
+#quota-popover:not(.is-sheet) .qp-head {
+  gap: 4px;
+  padding: 12px 16px 12px 19px;
+}
+#quota-popover:not(.is-sheet) .qp-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: normal;
+}
+#quota-popover:not(.is-sheet) .qp-head-right {
+  gap: 1px;
+}
+#quota-popover:not(.is-sheet) #qp-updated {
+  margin-right: 3px;
+}
+#quota-popover:not(.is-sheet) .qp-refresh {
+  width: 29px;
+  height: 29px;
+}
+#quota-popover:not(.is-sheet) .qp-refresh svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+/* Desktop refresh: symmetric double arrow turning counterclockwise; the sheet
+   keeps the single arrow. */
+#quota-popover:not(.is-sheet) .qp-refresh svg {
+  stroke-width: 1.75;
+}
+#quota-popover:not(.is-sheet) .qp-refresh.is-spinning svg {
+  animation-direction: reverse;
+}
+#quota-popover:not(.is-sheet) .qp-refresh-sheet,
+#quota-popover.is-sheet .qp-refresh-desk {
+  display: none;
+}
+#quota-popover:not(.is-sheet) .qp-body {
+  padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+#quota-popover:not(.is-sheet) .qp-foot {
+  padding: 8px 19px 9px;
+  background: transparent;
+}
+#quota-popover:not(.is-sheet) .qp-foot-meta > [data-i18n^="quota.foot"],
+#quota-popover:not(.is-sheet) .qp-foot-meta:has(> .qp-cooldown:empty),
+#quota-popover:not(.is-sheet) .qp-foot:not(:has(.qp-usage-row:not([hidden]), .qp-cooldown:not(:empty))) {
+  display: none;
+}
+
+.qp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 0;
+}
+
+.qp-empty {
+  padding: 20px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--fg-3);
+}
+
+.qa-sec {
+  padding: 11px 14px;
+}
+.qa-sec + .qa-sec {
+  border-top: 1px solid var(--line);
+}
+
+.qa-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.qa-id {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.qa-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.qa-updated {
+  font-size: 10.5px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.qa-updated.is-stale {
+  color: var(--attn);
+}
+.qa-stale {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--q-attn-soft);
+  box-shadow: inset 0 0 0 1px var(--q-attn-line);
+  color: var(--attn);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ─── Pinned Over-Limit Alert & Active Context Hint ─── */
+.qp-alert {
+  margin: 8px 12px 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--q-danger-soft);
+  box-shadow: inset 0 0 0 1px var(--q-danger-line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow: hidden;
+  gap: 5px;
+}
+.qp-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--q-danger);
+}
+.qp-alert-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 4px;
+}
+.qp-alert-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg);
+}
+.qp-alert-lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-alert-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 10.5px;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.qp-alert-more {
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+.qp-ctx-hint {
+  margin: 8px 12px 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--q-bn-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg-2);
+}
+.qp-ctx-hint.is-unavailable {
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line);
+  color: var(--q-muted-fg);
+}
+
+/* ─── Multi-Machine Grouping ─── */
+.qm-machine-group + .qm-machine-group {
+  border-top: 1px solid var(--line);
+}
+.qm-machine-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px 5px;
+  background: color-mix(in srgb, var(--bg-2) 72%, var(--float-panel, var(--pin-list-bg)));
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.qm-machine-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.qm-machine-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qm-machine-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--q-bn-tag-bg);
+  color: var(--fg-2);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.qm-machine-status {
+  font-size: 10.5px;
+  font-weight: 450;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+.qm-machine-msg {
+  padding: 10px 14px;
+}
+
+/* ─── Magpie gateway sources (display-only, own upstream refresh) ─── */
+.qp-body > .qa-sec + .qm-magpie {
+  border-top: 1px solid var(--line);
+}
+.qm-magpie-refresh {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.qm-magpie-refresh:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--fg);
+}
+.qm-magpie-refresh:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.qm-magpie-refresh svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.qm-magpie-refresh:where(:not(.cq-cloud)).is-spinning svg {
+  animation: q-spin .75s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qm-magpie-refresh.is-spinning svg {
+    animation: none;
+  }
+}
+.qa-name {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.qa-plan {
+  font-size: 11.5px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  flex: none;
+}
+.qa-model {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--fg-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.qa-model::before {
+  content: "·";
+  margin-right: 5px;
+  opacity: .7;
+}
+.qa-state {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-3);
+  white-space: nowrap;
+  flex: none;
+}
+.qa-state.is-low {
+  color: var(--attn);
+}
+.qa-state.is-exhausted {
+  color: var(--q-danger);
+}
+
+.qa-meters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.qm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 4.5px;
+}
+.qm-row.is-expired {
+  opacity: .56;
+}
+.qm-row.is-bottleneck {
+  margin: -1px -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--q-bn-bg);
+  box-shadow: inset 0 0 0 1px var(--q-bn-line);
+}
+.qm-row.is-bottleneck.is-low {
+  background: var(--q-attn-soft);
+  box-shadow: inset 0 0 0 1px var(--q-attn-line);
+}
+.qm-row.is-bottleneck.is-exhausted {
+  background: var(--q-danger-soft);
+  box-shadow: inset 0 0 0 1px var(--q-danger-line);
+}
+.qm-row.is-bottleneck .qm-lbl {
+  color: var(--fg);
+  font-weight: 550;
+}
+.qm-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--q-bn-tag-bg);
+  color: var(--fg);
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.qm-tag.is-low {
+  background: color-mix(in srgb, var(--attn) 18%, transparent);
+  color: var(--attn);
+}
+.qm-tag.is-exhausted {
+  background: var(--q-danger-soft);
+  color: var(--q-danger);
+}
+.qm-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.qm-left {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.qm-lbl {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.qm-reset {
+  font-size: 11px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qm-meter {
+  position: relative;
+}
+.qm-pace-mark {
+  position: absolute;
+  inset-block: -2px;
+  margin-inline-start: -1px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--fg);
+  box-shadow: 0 0 0 1px var(--bg);
+  pointer-events: none;
+}
+.qm-pct {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.qm-pct.is-low {
+  color: var(--attn);
+}
+.qm-pct.is-exhausted {
+  color: var(--q-danger);
+}
+
+/* Native semantic <progress> bar (separate -webkit / -moz rules per modern-web-guidance) */
+progress.q-bar {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  border: 0 solid;
+  border-radius: 999px;
+  overflow: clip;
+  background: var(--q-bar-track);
+  --bar-c: var(--q-bar-fill);
+}
+progress.q-bar.is-low {
+  --bar-c: var(--attn);
+}
+progress.q-bar.is-exhausted {
+  --bar-c: var(--q-danger);
+}
+progress.q-bar::-webkit-progress-bar {
+  background: transparent;
+}
+progress.q-bar::-webkit-progress-value {
+  background: var(--bar-c);
+  border-radius: 999px;
+  transition: inline-size .3s ease-out;
+}
+progress.q-bar::-moz-progress-bar {
+  background: var(--bar-c);
+  border-radius: 999px;
+  transition: inline-size .3s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  progress.q-bar::-webkit-progress-value { transition: none; }
+  progress.q-bar::-moz-progress-bar { transition: none; }
+}
+
+.qm-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 11.5px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.qm-compact.is-bottleneck {
+  margin: -1px -8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--q-bn-bg);
+  box-shadow: inset 0 0 0 1px var(--q-bn-line);
+  color: var(--fg);
+}
+.qm-compact.is-bottleneck .qm-lbl {
+  color: var(--fg);
+  font-weight: 550;
+}
+@media (forced-colors: active) {
+  .qm-row.is-bottleneck,
+  .qm-compact.is-bottleneck {
+    outline: 1px solid Highlight;
+    box-shadow: none;
+  }
+  .qm-tag,
+  .qa-stale,
+  .qp-alert {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+}
+
+.qa-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.qa-sec.is-unavailable .qa-name {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.qa-sec.is-unavailable .qa-plan,
+.qa-sec.is-unavailable .qa-updated {
+  color: var(--q-muted-sub);
+}
+.qa-note.is-unavailable {
+  color: var(--q-muted-fg);
+}
+.qa-unavail-msg {
+  min-width: 0;
+}
+.qa-err-detail {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--q-muted-sub);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.qp-empty.is-unavailable {
+  padding: 18px 14px;
+  text-align: left;
+}
+.qp-empty.is-unavailable .qa-note.is-unavailable {
+  justify-content: flex-start;
+}
+.qa-note.is-sub {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--fg-3);
+}
+.qa-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .12s, text-decoration-color .12s;
+}
+.qa-link:hover {
+  color: var(--fg);
+  text-decoration-color: var(--fg-2);
+}
+
+.qa-guide {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-2);
+}
+.qa-guide code {
+  font: 11px/1.4 var(--mono);
+  color: var(--fg);
+  background: var(--bg-3);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.qp-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-2) 65%, var(--float-panel, var(--pin-list-bg)));
+  font-size: 11px;
+  color: var(--fg-3);
+}
+.qp-foot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.qp-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.qp-usage-summary {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-muted-fg);
+}
+.qp-usage-link {
+  margin-inline-start: auto;
+  flex: 0 1 auto;
+  max-width: 48%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-block-size: 24px;
+  margin-block: -4px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 11px;
+  font-weight: 450;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .12s;
+}
+.qp-usage-link:hover {
+  color: var(--fg);
+}
+.qp-usage-link:focus-visible {
+  outline: 2px solid var(--fg-2);
+  outline-offset: 2px;
+}
+.qp-usage-link-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-usage-chev {
+  flex: none;
+  opacity: .72;
+  line-height: 1;
+}
+@media (pointer: coarse) {
+  .qp-usage-link {
+    min-block-size: 28px;
+    margin-block: -6px;
+    padding: 0 4px;
+  }
+}
+@media (prefers-contrast: more) {
+  .qp-usage-summary,
+  .qp-usage-link {
+    color: var(--fg-2);
+  }
+  .qp-usage-link:hover {
+    color: var(--fg);
+  }
+}
+@media (forced-colors: active) {
+  .qp-usage-link {
+    color: LinkText;
+  }
+  .qp-usage-link:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+.qp-cooldown {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ─── Grouped overview: one light block per source, one row per quota window ─── */
+.qp-body .cq-block {
+  margin: 0 19px;
+  padding: 6px 0 10px;
+}
+.qp-body .cq-block + .cq-block {
+  border-top: 1px solid var(--line);
+}
+.qp-body .cq-block:last-child {
+  padding-bottom: 9px;
+}
+.qp-body :is(.cq-disclose, .cq-cloud, .cq-closed, .cq-others) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  transition: background .16s, color .16s;
+}
+.qp-body :is(.cq-disclose, .cq-cloud, .cq-closed, .cq-others):hover:not(:disabled) {
+  background: var(--q-soft);
+  color: var(--fg);
+}
+.qp-body :is(.cq-disclose, .cq-cloud, .cq-closed, .cq-others):focus-visible {
+  outline-offset: -2px;
+}
+.qp-body :is(.cq-disclose, .cq-others) svg {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: var(--fg-3);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .16s;
+}
+.qp-body :is(.cq-disclose, .cq-others)[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.qp-body .cq-heading {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 36px;
+}
+.qp-body .cq-disclose {
+  flex: 0 1 auto;
+  gap: 6px;
+  min-height: 29px;
+  margin-left: -5px;
+  padding: 4px 5px 4px 2px;
+  border-radius: 6px;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.qp-body .cq-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.qp-body .cq-origin::before {
+  content: "";
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .75;
+}
+.qp-body .cq-cloud {
+  flex: none;
+  justify-content: center;
+  gap: 5px;
+  min-width: 26px;
+  min-height: 26px;
+  height: auto;
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+/* margin-inline makes the icon box 16px, so it stays on whole pixels whether
+   it is centered alone or sits beside the cooldown label. */
+.qp-body .cq-cloud svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-inline: .5px;
+}
+/* Busy: only the arrow flows down; the cloud stays put. */
+.qp-body .cq-cloud.is-spinning .cq-arrow {
+  animation: cq-flow 1s ease-in-out infinite;
+}
+/* Upstream success (quota.js renders .is-ok for MAGPIE_OK_MS): the tick draws,
+   holds, then crossfades back into the cloud. --okt is minus the time since
+   success, so a re-render resumes the animation instead of replaying it. */
+.qp-body .cq-cloud .cq-tick {
+  stroke: var(--ok);
+  stroke-width: 2.45;
+  stroke-dasharray: 20;
+  animation: cq-draw .18s ease-out backwards, cq-out .15s linear forwards;
+  animation-delay: var(--okt), calc(1.5s + var(--okt));
+}
+/* Retry can start spinning before the done tick ends: skip delayed cloud fade-in, hide tick. */
+.qp-body .cq-cloud:where(:not(.is-spinning)) .is-ok .cq-up {
+  animation: cq-in .15s linear backwards;
+  animation-delay: calc(1.5s + var(--okt));
+}
+.qp-body .cq-cloud.is-spinning .cq-tick { display: none; }
+@keyframes cq-flow {
+  0%, 100% { transform: translateY(0); opacity: 1; }
+  45% { transform: translateY(3.5px); opacity: 0; }
+  50% { transform: translateY(-3.5px); opacity: 0; }
+}
+@keyframes cq-draw {
+  from { stroke-dashoffset: 20; }
+}
+@keyframes cq-out {
+  to { opacity: 0; }
+}
+@keyframes cq-in {
+  from { opacity: 0; }
+}
+/* Reduced motion: no flow or draw; the tick still shows and then swaps back. */
+@media (prefers-reduced-motion: reduce) {
+  .qp-body .cq-cloud.is-spinning .cq-arrow {
+    animation: none;
+  }
+  .qp-body .cq-cloud .is-ok :is(.cq-tick, .cq-up) {
+    animation-duration: 0s;
+  }
+}
+.qp-body .cq-cloud:disabled {
+  opacity: 1;
+}
+/* Icon only; the label shows just while cooling down (busy animates the arrow). */
+.qp-body .cq-cloud .qm-magpie-refresh-lbl {
+  display: none;
+}
+.qp-body .cq-cloud:disabled:not(.is-spinning) .qm-magpie-refresh-lbl {
+  display: inline;
+}
+.qp-body .cq-closed {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 11px;
+  margin-left: auto;
+  padding: 5px 0;
+  border-radius: 5px;
+  color: var(--fg-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.qp-body .cq-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--attn);
+}
+.qp-body .cq-issue::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--q-bar-low);
+}
+
+/* One grid spans the desktop body and every block and entry subgrids it: the
+   agent, then per window its label, bar, percentage and reset time. Each column
+   fits its widest cell across all sources (up to a cap), so windows line up and
+   stay whole in any language or reading font. */
+#quota-popover:not(.is-sheet) .qp-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(128px) minmax(64px, 120px) auto fit-content(164px);
+  column-gap: 12px;
+  align-content: start;
+}
+#quota-popover:not(.is-sheet) .qp-body > *,
+.qp-body .cq-block > * {
+  grid-column: 1 / -1;
+}
+.qp-body .cq-block,
+.qp-body .cq-ent {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+.qp-body .cq-ent {
+  align-items: center;
+  row-gap: 6px;
+  padding: 7px 0;
+}
+/* A note spanning the window columns wraps within them, never widens them. */
+.qp-body .cq-note {
+  contain: inline-size;
+}
+/* A status row keeps out of the window columns, which may be empty: the agent,
+   then its status and any reason flush right in the rest of the row. */
+.qp-body .cq-ent.cq-stat {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+}
+.qp-body .cq-id {
+  align-self: start;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+.qp-body .cq-id > span:last-child {
+  min-width: 0;
+}
+.qp-body .cq-logo,
+.qp-body .cq-logo svg {
+  flex: none;
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.qp-body .cq-id b {
+  display: block;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.qp-body .cq-id small {
+  display: block;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.qp-body :is(.cq-lbl, .cq-time) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-body .cq-lbl {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.qp-body .cq-lbl.is-bn {
+  color: var(--fg);
+  font-weight: 600;
+}
+.qp-body .cq-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 5px;
+  background: var(--q-bar-track);
+}
+.qp-body .cq-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--pct, 0%);
+  border-radius: inherit;
+  background: var(--cq-fill, var(--q-bar-fill));
+}
+.qp-body .cq-bar.is-low {
+  --cq-fill: var(--q-bar-low);
+}
+.qp-body .cq-bar.is-exhausted {
+  --cq-fill: var(--q-danger);
+}
+/* Where the bar would stand if the window were used evenly; hover for the gap. */
+.qp-body .cq-pace {
+  position: absolute;
+  inset-block: -2px;
+  width: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: var(--fg);
+  box-shadow: 0 0 0 1px var(--float-panel, var(--pin-list-bg));
+}
+.qp-body .cq-pct {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.qp-body .cq-pct.is-low {
+  color: var(--attn);
+}
+.qp-body .cq-pct.is-exhausted {
+  color: var(--q-danger);
+}
+.qp-body .cq-time {
+  color: var(--fg-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.qp-body .cq-note {
+  grid-column: 2 / -1;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.qp-body .cq-status {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg-3);
+  font-size: 11.5px;
+}
+.qp-body .cq-status > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qp-body .cq-ent.is-unavailable .cq-id b {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.qp-body .cq-ent.is-unavailable .cq-status {
+  color: var(--q-muted-fg);
+}
+.qp-body .cq-ent > .qa-err-detail {
+  grid-column: 2 / -1;
+  margin: 0;
+  text-align: right;
+}
+.qp-body .cq-guide {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.qp-body .cq-ago {
+  margin-left: auto;
+  color: var(--fg-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.qp-body .cq-others {
+  width: 100%;
+  gap: 5px;
+  padding: 8px 0;
+  border-radius: 6px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.qp-body .cq-others .cq-issue {
+  margin-left: auto;
+}
+.qp-body .cq-mutedrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0 6px 18px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.qp-body .cq-mutedrow small {
+  color: var(--fg-3);
+  font-size: 11.5px;
+}
+.qp-body .cq-mutedrow small.cq-bad {
+  color: var(--attn);
+}
+@media (pointer: coarse) {
+  .qp-body .cq-heading,
+  .qp-body :is(.cq-disclose, .cq-closed, .cq-others) {
+    min-height: 44px;
+  }
+  .qp-body .cq-cloud {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qp-body :is(.cq-disclose, .cq-cloud, .cq-closed, .cq-others),
+  .qp-body :is(.cq-disclose, .cq-others) svg {
+    transition: none;
+  }
+}
+
+/* ─── Composer Bottom-Bar Low-Quota Light Alert (0px height increase, frameless) ─── */
+.cbar-quota-alert {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: min(220px, calc(100% - 84px));
+  flex: 0 1 auto;
+  height: 24px;
+  padding: 0 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--attn) 84%, var(--fg-2));
+  font: 450 11.5px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity .16s ease, color .14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.cbar-quota-alert[hidden] {
+  display: none;
+}
+@starting-style {
+  .cbar-quota-alert:not([hidden]) {
+    opacity: 0;
+  }
+}
+.cbar-quota-alert.is-exhausted {
+  color: color-mix(in srgb, var(--q-danger) 88%, var(--fg-2));
+}
+.cbar-quota-alert .cqa-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+  opacity: .84;
+}
+.cbar-quota-alert .cqa-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cbar-quota-alert:hover,
+.cbar-quota-alert[aria-expanded="true"] {
+  color: var(--attn);
+}
+.cbar-quota-alert.is-exhausted:hover,
+.cbar-quota-alert.is-exhausted[aria-expanded="true"] {
+  color: var(--q-danger);
+}
+.cbar-quota-alert:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 36%, transparent);
+  outline-offset: -1px;
+}
+@media (pointer: coarse) {
+  .cbar-quota-alert::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+  }
+  .dispatch-quota::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+}
+
+/* ─── Composer Dispatch-Target Inline Quota % (0px height increase, frameless, unifies low/exhausted alert) ─── */
+.dispatch-quota {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  height: 24px;
+  padding: 0 5px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--fg-3);
+  font: 450 11.5px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity .16s ease, color .14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.dispatch-quota[hidden] {
+  display: none;
+}
+@starting-style {
+  .dispatch-quota:not([hidden]) {
+    opacity: 0;
+  }
+}
+.dispatch-quota:hover,
+.dispatch-quota[aria-expanded="true"] {
+  color: var(--fg-2);
+}
+.dispatch-quota.is-low {
+  color: color-mix(in srgb, var(--attn) 84%, var(--fg-2));
+}
+.dispatch-quota.is-low:hover,
+.dispatch-quota.is-low[aria-expanded="true"] {
+  color: var(--attn);
+}
+.dispatch-quota.is-exhausted {
+  color: color-mix(in srgb, var(--q-danger) 88%, var(--fg-2));
+}
+.dispatch-quota.is-exhausted:hover,
+.dispatch-quota.is-exhausted[aria-expanded="true"] {
+  color: var(--q-danger);
+}
+.dispatch-quota:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 36%, transparent);
+  outline-offset: -1px;
+}
+@media (max-width: 375px) {
+  .dispatch-quota {
+    padding: 0 4px;
+    font-size: 11px;
+  }
+  #t-bar:not([hidden]) + .cbar-quota-alert {
+    padding: 0 4px;
+    gap: 4px;
+    font-size: 11px;
+    max-width: min(148px, 44%);
+  }
+}
+@media (orientation: landscape) and (min-width: 480px) and (max-width: 760px) and (max-height: 440px) and (pointer: coarse) {
+  .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
+    order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 30%;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse) {
+  .app.is-kb-open #super-composer .cbox > .cbar > .cbar-quota-alert {
+    order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(200px, 28%);
+    white-space: nowrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cbar-quota-alert,
+  .dispatch-quota {
+    transition: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .cbar-quota-alert,
+  .dispatch-quota.is-low {
+    color: var(--attn);
+  }
+  .cbar-quota-alert.is-exhausted,
+  .dispatch-quota.is-exhausted {
+    color: var(--q-danger);
+  }
+  .dispatch-quota {
+    color: var(--fg-2);
+  }
+  .cbar-quota-alert .cqa-dot {
+    opacity: 1;
+  }
+}
+@media (forced-colors: active) {
+  .cbar-quota-alert,
+  .cbar-quota-alert.is-exhausted,
+  .dispatch-quota,
+  .dispatch-quota.is-low,
+  .dispatch-quota.is-exhausted {
+    color: LinkText;
+  }
+  .cbar-quota-alert .cqa-dot {
+    border: 2.5px solid CanvasText;
+  }
+  .cbar-quota-alert:focus-visible,
+  .dispatch-quota:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}

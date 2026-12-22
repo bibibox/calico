@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "Calico",
+  "short_name": "Calico",
+  "description": "在一个对话里管理你的 Agent",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] },
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "user_preferences": { "color_scheme": { "dark": { "background_color": "#111113", "theme_color": "#111113" } } },
+  "icons": [
+    { "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/app-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

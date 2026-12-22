@@ -1,0 +1,1570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <!-- Clamp iOS/iPadOS WebKit automatic viewport scale before first paint so keyboard dismissal cannot rasterize a 1-frame zoom jump when html/body/.app height is locked; keep Android and desktop browsers untouched. -->
+  <script>
+    try {
+      const nav = typeof navigator !== "undefined" ? navigator : null;
+      const ua = nav && nav.userAgent ? String(nav.userAgent) : "";
+      const plat = nav && nav.platform ? String(nav.platform) : "";
+      const mtp = nav ? Number(nav.maxTouchPoints || 0) : 0;
+      const isIOS = /iPad|iPhone|iPod/.test(ua)
+        || /iPad|iPhone|iPod/.test(plat)
+        || ((plat === "MacIntel" || (!plat && /Macintosh/i.test(ua))) && mtp > 1);
+      if (isIOS) {
+        const vp = document.querySelector('meta[name="viewport"]');
+        if (vp) {
+          const raw = typeof vp.getAttribute === "function" ? vp.getAttribute("content") : null;
+          const cur = String(raw != null ? raw : (vp.content || "")).trim();
+          if (!/(?:^|[,;\s])maximum-scale\s*=/i.test(cur)) {
+            const next = cur ? cur.replace(/[,;\s]+$/, "") + ", maximum-scale=1" : "maximum-scale=1";
+            if (typeof vp.setAttribute === "function") vp.setAttribute("content", next);
+            if (vp.content !== next) vp.content = next;
+          }
+        }
+      }
+    } catch {}
+  </script>
+  <script data-previous-app="">
+    (() => {
+      const old = document.currentScript.dataset.previousApp;
+      if (!old) return;
+      globalThis.__calicoPreviousApp = old;
+      const route = new RegExp("^(#?/)" + old + "(?=$|[/?#])");
+      const update = value => value.replace(route, "$1calico");
+      try {
+        const hash = update(location.hash);
+        if (hash !== location.hash) history.replaceState(history.state, "", hash);
+      } catch {}
+      try {
+        const store = localStorage;
+        const keys = [];
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i);
+          if (key && key.startsWith(old + ".") && !key.startsWith(old + ".snap.")) keys.push(key);
+        }
+        for (const key of keys) {
+          const next = "calico" + key.slice(old.length);
+          try {
+            let value = store.getItem(key);
+            if (value === null) continue;
+            if (next === "calico.last") {
+              value = value.startsWith('"') ? JSON.stringify(update(JSON.parse(value))) : update(value);
+            }
+            if (store.getItem(next) === null) store.setItem(next, value);
+            if (store.getItem(next) === value || next === "calico.authToken") store.removeItem(key);
+          } catch {}
+        }
+      } catch {}
+    })();
+  </script>
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" data-theme-color="light">
+  <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" data-theme-color="dark">
+  <!-- Apply this device's look & language before stylesheets and first paint (see 偏好设置). -->
+  <script>
+    try {
+      const g = (k) => { try { return JSON.parse(localStorage.getItem("calico." + k) || "null"); } catch { return null; } };
+      const t = g("theme"), c = g("coat"), f = g("font"), x = g("text");
+      const coatBg = {
+        shiba: ["#faf4e8", "#1c1713"],
+        husky: ["#f4f7fa", "#11161d"],
+        "russian-blue": ["#f3f6f6", "#111616"],
+        ragdoll: ["#f8f7fb", "#14131b"],
+        "black-cat": ["#f7f7f8", "#0d0d0f"],
+      };
+      const pair = Object.prototype.hasOwnProperty.call(coatBg, c) ? coatBg[c] : null;
+      if (pair) document.documentElement.dataset.coat = c;
+      const bgL = pair ? pair[0] : "#ffffff", bgD = pair ? pair[1] : "#111113";
+      if (t === "light" || t === "dark") {
+        document.documentElement.dataset.theme = t;
+        const cs = document.querySelector('meta[name="color-scheme"]');
+        if (cs) cs.content = t;
+        const tc = t === "dark" ? bgD : bgL;
+        document.querySelectorAll('meta[name="theme-color"]').forEach((m, i) => {
+          if (i === 0) {
+            m.removeAttribute("media");
+            m.content = tc;
+          } else {
+            m.setAttribute("media", "not all");
+            m.content = tc;
+          }
+        });
+      } else if (pair) {
+        document.querySelectorAll('meta[name="theme-color"]').forEach((m, i) => {
+          const k = m.dataset && m.dataset.themeColor;
+          if (k === "light" || (!k && i === 0)) m.content = bgL;
+          else if (k === "dark" || (!k && i === 1)) m.content = bgD;
+        });
+      }
+      if (f === "serif" || f === "mono") document.documentElement.dataset.font = f;
+      if (x === "small" || x === "large") document.documentElement.dataset.text = x;
+      let lp = "auto";
+      const rawLang = localStorage.getItem("calico.lang");
+      if (rawLang) {
+        try { lp = JSON.parse(rawLang); } catch { lp = rawLang; }
+      }
+      if (lp !== "zh" && lp !== "en" && lp !== "auto") lp = "auto";
+      const navLang = (navigator.language || (navigator.languages && navigator.languages[0]) || "").toLowerCase();
+      const effLang = lp === "auto" ? (/^zh(?:[-_]|$)/.test(navLang) ? "zh" : "en") : lp;
+      document.documentElement.lang = effLang === "en" ? "en" : "zh-CN";
+      document.documentElement.dataset.lang = effLang;
+      document.documentElement.dataset.langPref = lp;
+    } catch {}
+  </script>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Calico">
+  <title>Calico</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/quota.css">
+  <link rel="stylesheet" href="/custom.css">
+</head>
+<body>
+
+<!-- ───────────── sign in ───────────── -->
+<section id="login" class="login" hidden>
+  <form class="login-card" id="login-form">
+    <img src="/icon.svg" alt="" class="login-mark">
+    <h1>Calico</h1>
+    <p class="muted" data-i18n-html="login.descHtml">手机：扫 hub 终端里的二维码，或在已登录的设备上打开「设备 → 连接手机」。<br>也可以输入配对码或访问令牌。</p>
+    <p class="login-tip" id="login-tip" data-i18n="login.pwaTip" hidden>桌面图标与浏览器登录态独立，请在此直接输入新生成的 8 位配对码或主令牌。</p>
+    <label for="login-token" class="visually-hidden" data-i18n="login.tokenLabel">配对码或访问令牌</label>
+    <input id="login-token" name="token" type="password" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" data-i18n-placeholder="login.tokenPlaceholder" placeholder="配对码或访问令牌" aria-describedby="login-tip login-error" required>
+    <button class="btn primary block" type="submit" data-i18n="login.submit">进入</button>
+    <p class="login-error" id="login-error" role="alert" aria-live="polite"></p>
+  </form>
+</section>
+
+<!-- ───────────── app ───────────── -->
+<div id="app" class="app" hidden>
+
+  <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>
+  <aside class="side is-plan-a">
+    <div class="side-full" id="side-full">
+      <header class="side-head">
+        <div class="brand-wrap">
+          <button type="button" class="brand-toggle" id="side-toggle-btn" data-toggle-side data-i18n-title="side.collapseKey" data-i18n-aria="side.collapse" title="收起侧栏 (⌘\)" aria-label="收起侧栏" aria-pressed="false">
+            <img class="bt-logo" src="/icon.svg" alt="">
+            <svg class="bt-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+          </button>
+          <a class="brand-name" href="#/calico" data-i18n-title="side.brandHome" title="回到 Calico 主会话">Calico</a>
+        </div>
+        <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
+          <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
+          <span class="hub-trig-lbl" id="hub-switch-lbl"></span>
+          <svg class="hub-trig-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8l3 3 3-3"/></svg>
+        </button>
+      </header>
+
+      <nav class="side-nav" data-i18n-aria="side.primaryNav" aria-label="主导航">
+        <a class="nav-item nav-calico" id="nav-calico" href="#/calico">
+          <span class="nav-ico"><img src="/icon.svg" alt=""></span>
+          <span class="body"><div class="name" data-i18n="side.chatCalico">和 Calico 对话</div><div class="sub nav-st"><span class="dot" id="nav-calico-dot" aria-hidden="true"></span><span id="nav-calico-sub" data-i18n="calico.st.asleep">休眠中</span></div></span>
+          <span class="nav-right"><span class="count-pill attn" id="nav-pending" hidden></span></span>
+        </a>
+        <details id="worker-group" open hidden>
+          <summary>
+            <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="4.5" cy="10" rx="1.7" ry="2.3" transform="rotate(-20 4.5 10)"/><ellipse cx="9.1" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="15" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="19.5" cy="10" rx="1.7" ry="2.3" transform="rotate(20 19.5 10)"/><path d="M6.4 15.4c1.4-1.5 2.6-4.2 5.6-4.2s4.1 2.7 5.6 4.2c2.1 2.6.7 5.6-2.2 5.1-2.4-.5-4.4-.5-6.8 0-2.9.5-4.3-2.5-2.2-5.1Z"/></svg></span>
+            <span class="name"><span data-i18n="side.workers">喵小弟</span><span class="count" id="worker-count"></span></span>
+            <span class="count-pill attn" id="worker-need" hidden></span>
+          </summary>
+          <ul class="list" id="worker-list"></ul>
+        </details>
+        <a class="nav-item nav-auto-slim" id="nav-auto" href="#/auto" data-i18n-title="side.autoTitle" title="自动化 · 接入与定时">
+          <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg></span>
+          <span class="body"><div class="name" data-i18n="side.auto">自动化</div></span>
+          <span class="nav-auto-right" hidden>
+            <span class="auto-meta" id="nav-auto-sub" hidden></span>
+            <span class="nav-right nav-auto-pills" hidden><span class="count-pill attn" id="nav-int-err" hidden></span><span class="count-pill" id="nav-queue" hidden></span></span>
+          </span>
+        </a>
+        <div class="nav-proj">
+          <a class="nav-item nav-auto-slim" id="nav-projects" href="#/projects" data-i18n-title="side.projects" title="项目">
+            <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="body"><div class="name" data-i18n="side.projects">项目</div></span>
+          </a>
+          <button type="button" class="nav-proj-add" id="nav-projects-add" data-i18n-title="projects.new" data-i18n-aria="projects.new" title="新建项目" aria-label="新建项目">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+      </nav>
+
+      <div class="proj-side-switch" id="proj-side-switch" role="group" data-i18n-aria="projects.sideView" aria-label="侧栏视图">
+        <button type="button" data-proj-mode="project" aria-pressed="false" data-i18n="projects.sideByProject">按项目</button>
+        <button type="button" data-proj-mode="status" aria-pressed="true" data-i18n="projects.sideByStatus">按状态</button>
+      </div>
+
+      <div class="side-scroll">
+        <div id="proj-side-tree" hidden></div>
+        <details class="group" id="live-group" open>
+          <summary data-i18n-lead="side.working">
+            <h2 id="live-title">上班喵 <span class="count" id="live-count"></span></h2>
+            <button type="button" class="recent-find-btn" id="recent-find-btn" data-i18n-aria="side.recentFindAria" data-i18n-title="side.recentFindAria" aria-label="搜索会话" title="搜索会话" aria-expanded="false" aria-controls="recent-inline">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+            </button>
+            <button type="button" class="group-add-btn" id="recent-add-btn" data-i18n-aria="side.newAgentOnly" data-i18n-title="side.newAgentOnly" aria-label="手动开一个独立 Agent" title="手动开一个独立 Agent">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <div class="recent-inline" id="recent-inline" hidden>
+              <label class="recent-inline-ico" for="recent-find-input">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+                <span class="visually-hidden" data-i18n="side.recentFindAria">搜索会话</span>
+              </label>
+              <span class="recent-inline-field">
+                <input id="recent-find-input" class="recent-inline-input" type="search" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" data-i18n-placeholder="side.recentFindPh" placeholder="搜索会话" aria-controls="recent-list">
+              </span>
+              <span class="recent-inline-cnt" id="recent-inline-cnt" aria-live="polite" hidden></span>
+              <button type="button" class="recent-find-clear" id="recent-find-clear" data-i18n-aria="side.recentFindClose" data-i18n-title="side.recentFindClose" aria-label="清空并收起 (Esc)" title="清空并收起 (Esc)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+          </summary>
+          <ul class="list" id="live-list"></ul>
+        </details>
+        <section class="group" id="recent-group">
+          <div class="recent-head" id="recent-head">
+            <h2 id="recent-title"><button type="button" class="recent-toggle" id="recent-toggle" aria-expanded="true" aria-controls="recent-list"><span data-i18n="side.recent">下班喵</span></button></h2>
+          </div>
+          <ul class="list" id="recent-list"></ul>
+        </section>
+        <details class="group" id="shell-group">
+          <summary class="shell-head" data-i18n-lead="side.terminals">
+            <h2>终端 <span class="count" id="shell-count"></span></h2>
+            <button type="button" class="group-add-btn" id="shell-add-btn" data-i18n-aria="side.newShell" data-i18n-title="side.newShell" aria-label="开一个本机终端" title="开一个本机终端">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </summary>
+          <ul class="list" id="shells"></ul>
+        </details>
+      </div>
+
+      <div class="local-app" id="local-app" hidden>
+        <a href="#" id="local-app-open"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M3 8h18M8 21h8"/></svg><span data-i18n="side.openLocalApp">在 Calico app 中打开</span></a>
+        <button class="icon-btn" id="local-app-x" data-i18n-title="side.dismissLocalApp" title="不再提示"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="side-plugins" id="side-plugins" hidden></div>
+      <footer class="side-foot">
+        <button type="button" class="update-pill" id="update-all-btn" hidden></button>
+        <div class="sf-row">
+          <a class="foot-status" href="#/devices" id="nav-devices" data-i18n-title="side.manageDevices" title="管理电脑与连接">
+            <span class="conn" id="conn" aria-hidden="true"></span><span id="herdr-status" class="foot-status-lbl"><span class="foot-dev-noun" data-i18n="side.devNoun">设备</span><span class="foot-dev-sep" aria-hidden="true">·</span><span class="foot-dev-cnt" id="herdr-dev-cnt">本机在线</span></span><svg class="foot-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>
+          </a>
+          <div class="sf-acts" role="group" data-i18n-aria="side.footerActsAria" aria-label="额度与设置">
+            <button type="button" class="icon-btn sf-btn sf-quota-btn" id="nav-quota" aria-controls="quota-popover" aria-expanded="false" data-i18n-title="side.quota" data-i18n-aria="side.quota" title="订阅额度" aria-label="订阅额度" hidden>
+              <span class="q-ring-box" aria-hidden="true">
+                <progress class="q-ring is-unknown" id="nav-quota-ring" value="0" max="100" tabindex="-1"></progress>
+              </span>
+            </button>
+            <a class="icon-btn sf-btn side-prefs-btn" id="nav-prefs" href="#/prefs" data-i18n-title="side.prefs" data-i18n-aria="side.prefs" title="设置" aria-label="设置">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            </a>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <nav class="side-rail" id="side-rail" data-i18n-aria="side.railNav" aria-label="快捷窄轨">
+      <div class="sr-top">
+        <button type="button" class="sr-btn sr-brand brand-toggle" id="side-expand-btn" data-toggle-side aria-controls="side-full" aria-expanded="false" data-i18n-title="side.expandKey" data-i18n-aria="side.expand" title="展开侧栏 (⌘\)" aria-label="展开侧栏" aria-pressed="true">
+          <img class="bt-logo" src="/icon.svg" alt="">
+          <svg class="bt-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+        </button>
+        <button type="button" class="sr-btn sr-hub-btn" id="rail-hub-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg>
+          <span class="sr-hub-dot online" id="rail-hub-dot" aria-hidden="true"></span>
+        </button>
+        <a class="sr-btn" id="rail-calico" href="#/calico" data-i18n-title="side.chatCalico" data-i18n-aria="side.chatCalico" title="和 Calico 对话" aria-label="和 Calico 对话">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 20.5l1.4-5.7A8.5 8.5 0 1 1 21 11.5z"/></svg>
+          <span class="sr-badge-dot" id="rail-calico-dot" aria-hidden="true" hidden></span>
+        </a>
+        <a class="sr-btn" id="rail-auto" href="#/auto" data-i18n-title="side.autoTitle" data-i18n-aria="side.auto" title="自动化 · 接入与定时" aria-label="自动化">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg>
+          <span class="sr-badge-dot" id="rail-auto-dot" aria-hidden="true" hidden></span>
+        </a>
+        <a class="sr-btn" id="rail-projects" href="#/projects" data-i18n-title="side.projects" data-i18n-aria="side.projects" title="项目" aria-label="项目">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+        </a>
+      </div>
+      <div class="sr-mid">
+        <div class="sr-sep" id="rail-live-sep" aria-hidden="true" hidden></div>
+        <div class="sr-agents" id="rail-live" role="list" data-i18n-aria="side.workingAgentsAria" aria-label="工作中的 Agent"></div>
+      </div>
+      <div class="sr-plugins" id="rail-plugins" hidden></div>
+      <div class="sr-foot">
+        <div class="sr-sep" aria-hidden="true"></div>
+        <button type="button" class="sr-btn sr-quota-btn" id="rail-quota" aria-controls="quota-popover" aria-expanded="false" data-i18n-title="side.quota" data-i18n-aria="side.quota" title="订阅额度" aria-label="订阅额度" hidden>
+          <span class="q-ring-box" aria-hidden="true">
+            <progress class="q-ring is-unknown" id="rail-quota-ring" value="0" max="100" tabindex="-1"></progress>
+          </span>
+        </button>
+        <a class="sr-btn" id="rail-devices" href="#/devices" data-i18n-title="side.devicesConn" data-i18n-aria="side.devicesConn" title="设备与连接" aria-label="设备与连接">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8 20h8M12 17v3"/></svg>
+          <span class="sr-conn-dot" id="rail-conn" aria-hidden="true"></span>
+        </a>
+        <a class="sr-btn" id="rail-prefs" href="#/prefs" data-i18n-title="side.prefs" data-i18n-aria="side.prefs" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </a>
+      </div>
+    </nav>
+  </aside>
+
+  <main class="main">
+
+    <!-- ── Calico: the super-agent conversation ── -->
+    <section class="view" id="v-calico" hidden>
+      <div class="calico-top">
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title chp-title">
+          <button type="button" class="hdr-btn chp-two-line" id="calico-head-btn" popovertarget="calico-head-pop" aria-haspopup="dialog" aria-expanded="false" aria-controls="calico-head-pop" data-i18n-aria="calico.head.popAria" data-i18n-title="calico.head.popTitle" title="切换模型、引擎与查看上下文" aria-label="Calico 模型与上下文">
+            <span class="chp-top">
+              <span class="plan-title">Calico</span>
+              <span class="chp-dot-slot" aria-hidden="true"><span class="dot sm online" id="calico-head-dot"></span></span>
+              <span class="chp-state" id="calico-head-human"></span>
+              <span class="chp-warn" id="calico-head-nudge" hidden>
+                <svg class="c-ring-svg" id="calico-head-ring" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle class="c-ring-track" cx="8" cy="8" r="6"></circle><circle class="c-ring-fill" id="calico-head-ring-fill" cx="8" cy="8" r="6" stroke-dasharray="37.7" stroke-dashoffset="8.29"></circle></svg>
+                <span class="nudge-pct" id="calico-head-nudge-pct">78%</span>
+              </span>
+            </span>
+            <span class="chp-sub">
+              <span class="chp-eng" id="calico-head-eng" aria-hidden="true" hidden></span>
+              <span class="chp-model" id="calico-head-model" hidden></span>
+              <span class="chp-effort" id="calico-head-effort" hidden></span>
+              <svg class="hdr-chev" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </button>
+          <div class="d-meta chp-legacy" hidden aria-hidden="true">
+            <div class="d-name">Calico <span class="kind" id="router-kind"></span></div>
+            <span class="status" id="router-status"></span><span class="muted" id="router-model"></span><span class="muted" id="router-queue"></span><span class="muted ctx" id="router-ctx"></span>
+          </div>
+        </div>
+        <div class="d-head-acts">
+          <button type="button" class="head-text-btn notes-head-btn" id="open-notes-btn" data-i18n-aria="calico.notes" data-i18n-title="calico.notes" aria-label="小本本" aria-pressed="false" aria-controls="notes-pane" title="小本本">
+            <span>小本本</span>
+            <span class="th-head-dot" id="open-notes-dot" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" class="icon-btn super-search-trig" id="super-search-btn" data-i18n-aria="calico.search" data-i18n-title="calico.search" aria-label="搜索对话" aria-keyshortcuts="Meta+k Control+k" aria-expanded="false" aria-controls="super-search" title="搜索对话">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+            <kbd class="ss-trig-kbd" id="super-search-kbd" aria-hidden="true">⌘K</kbd>
+          </button>
+        </div>
+      </header>
+
+      </div>
+
+      <div class="viewer chatbg" tabindex="-1">
+        <div class="thread" id="super-thread"></div>
+        <div class="working-row" id="super-working" hidden></div>
+      </div>
+      <nav class="turn-nav" id="turn-nav" data-i18n-aria="calico.turnNav" aria-label="我发的消息" hidden>
+        <button type="button" class="tn-track" id="tn-track" aria-expanded="false" aria-controls="tn-card" data-i18n-aria="calico.turnNavHint" aria-label="我发的消息：上下方向键预览，回车定位"></button>
+        <div class="tn-card" id="tn-card" hidden>
+          <button type="button" class="tn-excerpt"><span class="tn-q"></span><span class="tn-a"></span></button>
+          <button type="button" class="tn-pin" aria-pressed="false"></button>
+        </div>
+      </nav>
+
+      <div class="notes-scrim" id="notes-scrim" aria-hidden="true"></div>
+      <aside class="notepane is-hidden" id="notes-pane" data-side-mode="notes" data-i18n-aria="notes.title" aria-label="小本本" aria-hidden="true" inert>
+        <img class="book-nap" alt="" aria-hidden="true" src="/calico-nap.svg">
+        <div class="np-inner">
+          <button type="button" class="np-handle" id="np-handle" data-i18n-aria="notes.handleAria" data-i18n-title="notes.handleTitle" aria-label="下滑或轻点收起小本本" title="收起小本本">
+            <span class="np-handle-pill" aria-hidden="true"></span>
+          </button>
+          <header class="np-head" id="np-head" data-i18n-title="notes.headTitle" title="点击空白处切换紧凑或展开">
+            <div class="np-title-row">
+              <h2 class="np-title" data-i18n="notes.title" id="np-title">小本本</h2>
+              <span class="np-sub" id="np-date"></span>
+            </div>
+            <div class="np-head-acts">
+              <button type="button" class="icon-btn np-act-btn" id="np-exp-btn" data-i18n-aria="notes.expand" data-i18n-title="notes.expand" aria-label="展开" aria-pressed="false" title="展开">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>
+              </button>
+              <button type="button" class="icon-btn np-act-btn" id="np-close" data-i18n-aria="notes.hideAria" data-i18n-title="notes.hideTitle" aria-label="隐藏小本本" title="隐藏到顶栏">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+          </header>
+          <div class="np-body" id="np-body">
+            <section class="np-sec np-sec-primary" id="np-sec-tasks" aria-labelledby="np-tab-threads">
+              <div class="np-sec-head">
+                <div class="np-slash-tabs" id="np-tabs" role="tablist" data-i18n-aria="notes.tabsAria" aria-label="话题与书签">
+                  <button type="button" class="np-slash-tab on" id="np-tab-threads" role="tab" aria-selected="true" tabindex="0" data-np-tab="threads"><span data-i18n="notes.tabThreads">话题</span><span class="np-tab-dot" id="calico-threads-dot" aria-hidden="true" hidden></span><span class="np-tab-cnt" id="np-threads-cnt" aria-hidden="true"></span></button>
+                  <span class="np-slash-sep" aria-hidden="true">/</span>
+                  <button type="button" class="np-slash-tab" id="np-tab-pins" role="tab" aria-selected="false" tabindex="-1" data-np-tab="pins"><span data-i18n="notes.tabPins">书签</span><span class="np-tab-cnt" id="np-pins-cnt" aria-hidden="true"></span></button>
+                </div>
+                <div class="np-sec-acts">
+                  <button type="button" class="np-more-pill" id="np-threads-more" data-np-expand hidden></button>
+                  <button type="button" class="np-more-pill" id="np-pins-more" data-np-expand hidden></button>
+                </div>
+              </div>
+              <div class="np-sec-panel" id="np-panel-threads" role="tabpanel" aria-labelledby="np-tab-threads">
+                <div class="np-th-list th-pop-list" id="calico-threads-list" role="list"></div>
+              </div>
+              <div class="np-sec-panel" id="np-panel-pins" role="tabpanel" aria-labelledby="np-tab-pins" hidden>
+                <div class="np-pins-list" id="np-pins-list" role="list"></div>
+              </div>
+            </section>
+            <div class="np-ref" id="np-ref">
+              <section class="np-sec np-ref-sec" id="np-sec-plans" data-np-ref="plans" aria-labelledby="np-h-plans" hidden>
+                <div class="np-sec-head">
+                  <h3 class="np-sec-title" id="np-h-plans">
+                    <button type="button" class="np-sec-toggle" data-np-fold="plans" aria-expanded="true">
+                      <span data-i18n="notes.plans">目标</span><span class="np-sec-count" id="np-plans-count" aria-hidden="true"></span><svg class="np-sec-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </h3>
+                  <button type="button" class="np-more-pill" id="np-plans-more" data-np-ref-more="plans" hidden></button>
+                </div>
+                <div class="np-sec-body" id="np-body-plans">
+                  <ul class="np-list" id="np-plans-list" role="list"></ul>
+                  <div class="np-plan-tree" id="np-plans-tree" hidden>
+                    <div class="np-okr-groups" id="np-plans-groups"></div>
+                    <div class="np-plan-foot" id="np-plans-foot" hidden></div>
+                  </div>
+                </div>
+              </section>
+              <section class="np-sec np-ref-sec" id="np-sec-files" data-np-ref="files" aria-labelledby="np-h-files">
+                <div class="np-sec-head">
+                  <h3 class="np-sec-title" id="np-h-files">
+                    <button type="button" class="np-sec-toggle" data-np-fold="files" aria-expanded="true">
+                      <span data-i18n="notes.todayFiles">今日产物</span><span class="np-sec-count" id="np-files-count" aria-hidden="true"></span><svg class="np-sec-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </h3>
+                  <button type="button" class="np-more-pill" id="np-files-more" data-np-ref-more="files" hidden></button>
+                </div>
+                <div class="np-sec-body" id="np-body-files">
+                  <ul class="np-list" id="np-files-list"></ul>
+                </div>
+              </section>
+              <section class="np-sec np-ref-sec" id="np-sec-timers" data-np-ref="timers" aria-labelledby="np-h-timers">
+                <div class="np-sec-head">
+                  <h3 class="np-sec-title" id="np-h-timers">
+                    <button type="button" class="np-sec-toggle" data-np-fold="timers" aria-expanded="true">
+                      <span data-i18n="notes.nextTimer">下一条定时</span><span class="np-sec-count" id="np-timers-count" aria-hidden="true"></span><svg class="np-sec-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </h3>
+                  <button type="button" class="np-more-pill" id="np-timers-more" data-np-ref-more="timers" hidden></button>
+                </div>
+                <div class="np-sec-body" id="np-body-timers">
+                  <ul class="np-list" id="np-timers-list"></ul>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <form class="composer" id="super-composer">
+        <button type="button" class="super-jump" id="super-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg><span class="sj-badge" id="super-jump-badge" aria-hidden="true" hidden></span></button>
+        <div class="pending-wrap" id="pending-wrap" hidden>
+          <div class="pending-list" id="pending-list" hidden></div>
+          <div class="pending-bar" id="pending-bar"></div>
+        </div>
+        <div class="sel-quote-bar" id="sel-quote-bar" role="region" data-i18n-aria="calico.selQuoteBarAria" aria-label="选区操作" aria-hidden="true">
+          <span class="sqb-preview"><span class="sqb-lbl" data-i18n="calico.selQuoteSelected">已选：</span><span class="sqb-text" id="sel-quote-bar-text"></span></span>
+          <span class="sqb-acts">
+            <button type="button" class="sqb-act" id="sel-quote-bar-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg><span class="sqb-lbl-full" data-i18n="calico.quoteReply">引用回复</span></button>
+            <button type="button" class="sqb-act sqb-act-share" id="sel-quote-bar-share" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span class="sqb-lbl-full" data-i18n="share.btn">分享图</span></button>
+          </span>
+        </div>
+        <div class="chat-undo-bar" id="chat-undo-bar" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true">
+          <span class="cub-msg" id="chat-undo-msg"></span>
+          <button type="button" class="cub-undo" id="chat-undo-btn" tabindex="-1" data-i18n="calico.deleteUndo">撤销</button>
+        </div>
+        <div class="cite-suggest-wrap" id="cite-suggest-wrap">
+          <div class="cite-suggest" id="cite-suggest" role="listbox" data-i18n-aria="calico.citeSuggestAria" aria-label="引用历史消息" hidden></div>
+        </div>
+        <div class="cbox">
+          <div class="re-draft" id="re-draft" hidden><span class="re-who">Calico</span><span class="re-topic" hidden></span><span class="re-t"></span><button type="button" data-i18n-title="calico.unquote" data-i18n-aria="calico.unquote" title="不引用了" aria-label="不引用了">×</button></div>
+          <div class="files" hidden></div>
+          <textarea id="super-input" rows="1" data-i18n-placeholder="calico.inputPlaceholder" placeholder="告诉 Calico 你要做什么…" enterkeyhint="send"></textarea>
+          <div class="cbar">
+            <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <div class="chips is-collapsed" id="t-bar" hidden>
+              <button type="button" class="dispatch-pill" id="t-toggle" aria-expanded="false" aria-controls="t-controls" data-i18n-title="calico.dispatchTitle" title="按记忆偏好优先；点击可临时指定本次派活目标">
+                <span class="dp-lbl" id="t-toggle-lbl" data-i18n="calico.dispatchDefault">派活 · 默认</span>
+                <svg class="dp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
+              </button>
+              <div class="dispatch-controls" id="t-controls" hidden>
+                <select id="t-machine" data-pick="chip" data-i18n-pick-title="calico.dispatchMachineTitle" data-i18n-title="calico.dispatchMachineTitle" data-title="这次在哪台电脑上做" title="这次在哪台电脑上做"></select>
+                <select id="t-kind" data-pick="chip" data-i18n-pick-title="calico.dispatchKindTitle" data-i18n-title="calico.dispatchKindTitle" data-title="这次派哪个 agent" title="这次派哪个 agent"></select>
+                <select id="t-model" data-pick="chip" data-i18n-pick-title="calico.dispatchModelTitle" data-i18n-title="calico.dispatchModelTitle" data-title="这次用哪个模型" title="这次用哪个模型"></select>
+                <select id="t-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度"></select>
+              </div>
+              <button type="button" class="dispatch-reset" id="t-reset" data-i18n="calico.dispatchReset" data-i18n-title="calico.dispatchResetTitle" data-i18n-aria="calico.dispatchResetTitle" title="恢复默认派活" aria-label="恢复默认派活" hidden>恢复默认</button>
+              <button type="button" class="dispatch-quota" id="t-quota" aria-controls="quota-popover" aria-expanded="false" hidden></button>
+            </div>
+            <button type="button" class="cbar-quota-alert" id="super-quota-alert" aria-controls="quota-popover" aria-expanded="false" hidden><span class="cqa-dot" aria-hidden="true"></span><span class="cqa-text" id="super-quota-alert-text"></span></button>
+            <span class="spacer"></span>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+        <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+      </form>
+    </section>
+
+    <!-- ── automation ── -->
+    <section class="view" id="v-auto" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title"><div class="d-name" data-i18n="auto.title">自动化</div></div>
+      </header>
+      <div class="tabs" id="auto-tabs">
+        <button type="button" role="tab" data-tab="memory" class="on" aria-selected="true" data-i18n="auto.tab.memory">记忆</button>
+        <button type="button" role="tab" data-tab="timers" aria-selected="false" data-i18n="auto.tab.timers">定时</button>
+        <button type="button" role="tab" data-tab="inbox" aria-selected="false" data-i18n="auto.tab.inbox">收件箱</button>
+        <button type="button" role="tab" data-tab="integrations" aria-selected="false" data-i18n="auto.tab.integrations">接入</button>
+      </div>
+      <div class="auto-body" id="auto-body"></div>
+    </section>
+
+    <!-- ── devices: phones, browsers and computers ── -->
+    <section class="view" id="v-devices" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title"><div class="d-name" data-i18n="dev.title">设备</div><div class="d-meta muted" data-i18n="dev.subtitle">这台 hub 管着哪些电脑，谁能连进来</div></div>
+      </header>
+      <div class="auto-body" id="devices-body"></div>
+    </section>
+
+    <!-- ── projects overview: body rendered by js/07d-projects.js ── -->
+    <section class="view" id="v-projects" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title"><div class="d-name" data-i18n="projects.title">项目</div></div>
+      </header>
+      <div class="proj-body" id="projects-body"></div>
+    </section>
+
+    <!-- ── a new session's blank chat until its first message (07g-project-launch.js) ── -->
+    <section class="view" id="v-new" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title"><div class="d-name" data-i18n="nc.head">新对话</div></div>
+        <button type="button" class="btn ghost small" id="nc-discard" data-i18n="nc.discard" data-i18n-title="nc.discardTitle" title="放弃这个新对话" hidden>放弃</button>
+      </header>
+      <div class="nc-body">
+        <div class="nc-main is-empty" id="nc-main">
+          <div class="nc-who" id="nc-who"></div>
+          <h2 class="nc-hero" id="nc-hero"></h2>
+          <button type="button" class="btn primary nc-pick" id="nc-pick" data-i18n="nc.pick">选择 Agent</button>
+          <div class="nc-sending" id="nc-sending"></div>
+          <form class="composer nc-composer" id="nc-composer">
+            <div class="cbox">
+              <div class="files" hidden></div>
+              <textarea id="nc-input" rows="3" enterkeyhint="send"></textarea>
+              <div class="cbar">
+                <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                <select id="nc-cite" data-pick="chip" data-i18n-pick-title="nc.citeTitle" data-i18n-title="nc.citeTitle" data-title="引用一个会话" title="引用一个会话"><option value="" data-short="@" disabled selected data-i18n="nc.citePick">选一个会话插入引用</option></select>
+                <select id="nc-model" data-pick="chip" data-i18n-pick-title="nc.modelTitle" data-i18n-title="nc.modelTitle" data-title="启动时用的模型" title="启动时用的模型"></select>
+                <select id="nc-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度"></select>
+                <select id="nc-perm" data-pick="chip" data-i18n-pick-title="nc.permTitle" data-i18n-title="nc.permTitle" data-title="这次启动的权限模式" title="这次启动的权限模式" hidden></select>
+                <span class="spacer"></span>
+                <button class="send" type="submit" data-i18n-title="nc.sendTitle" title="发送并启动"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+              </div>
+            </div>
+            <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+          </form>
+          <div class="nc-ctx">
+            <select id="nc-project" data-pick="chip" data-i18n-pick-title="nc.projectTitle" data-i18n-title="nc.projectTitle" data-title="归入哪个项目" title="归入哪个项目"></select>
+            <input id="nc-cwd" class="mono" data-i18n-placeholder="nc.cwdPh" placeholder="不填则新建独立目录" data-i18n-title="nc.cwdTitle" title="在哪个目录启动" data-i18n-aria="nc.cwdTitle" aria-label="在哪个目录启动" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <select id="nc-branch" data-pick="chip" data-i18n-pick-title="nc.branchTitle" data-i18n-title="nc.branchTitle" data-title="Git 分支（worktree）" title="Git 分支（worktree）" hidden></select>
+          </div>
+          <p class="nc-status" id="nc-status" role="status"></p>
+          <p class="form-error nc-error" id="nc-error" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── an agent running in another terminal: read-only, can be taken over ── -->
+    <section class="view" id="v-ext" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title">
+          <div class="d-name"><span id="x-name"></span><span class="kind" id="x-kind"></span><span class="tag" id="x-tag" data-i18n="ext.readonly">只读</span></div>
+          <div class="d-meta"><span class="status" id="x-status"></span><span class="muted mono" id="x-cwd"></span></div>
+        </div>
+        <div class="d-head-acts">
+          <button type="button" class="icon-btn head-bell" id="x-remind" aria-controls="remind-menu" aria-expanded="false" data-i18n-aria="remind.aria" aria-label="这个会话的提醒" title="提醒我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+        </div>
+      </header>
+      <div class="viewer chatbg" tabindex="-1">
+        <div class="thread" id="x-thread"></div>
+        <div class="working-row" id="x-working" hidden></div>
+      </div>
+      <div class="chat-jump"><button type="button" class="super-jump" id="x-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
+      <form class="composer" id="x-composer" hidden>
+        <div class="cbox">
+          <div class="files" hidden></div>
+          <textarea id="x-input" rows="1" data-i18n-placeholder="ext.inputPh" placeholder="发消息给它，它会在原来的窗口里接着做…" enterkeyhint="send"></textarea>
+          <div class="cbar">
+            <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <span class="muted x-hint" id="x-hint"></span>
+            <span class="spacer"></span>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+        <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+      </form>
+      <div class="ext-bar">
+        <p id="x-note"></p>
+        <button class="btn ghost small" id="x-takeover" data-i18n="ext.takeover">一键接管</button>
+      </div>
+      <aside class="sess-card" id="x-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+    </section>
+
+    <!-- ── unified settings: Calico & dispatch / notifications / appearance & devices ── -->
+    <section class="view" id="v-prefs" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title"><div class="d-name" data-i18n="prefs.title">设置</div></div>
+      </header>
+      <div class="tabs" id="prefs-tabs" role="tablist" data-i18n-aria="prefs.title" aria-label="设置">
+        <button type="button" role="tab" data-prefs-tab="calico" class="on" aria-selected="true" data-i18n="prefs.tab.calico">Calico 与派活</button>
+        <button type="button" role="tab" data-prefs-tab="notify" aria-selected="false" data-i18n="prefs.tab.notify">通知与渠道</button>
+        <button type="button" role="tab" data-prefs-tab="appearance" aria-selected="false" data-i18n="prefs.tab.appearance">外观与设备</button>
+      </div>
+      <div class="auto-body" id="prefs-body"></div>
+    </section>
+
+    <!-- ── one agent terminal, wrapped ── -->
+    <section class="view detail" id="detail" hidden>
+      <header class="d-head">
+        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <div class="d-title">
+          <div class="d-name"><span id="d-name"></span><span class="kind" id="d-kind"></span><span class="tag" id="d-worker" hidden></span></div>
+          <div class="d-meta"><span class="status" id="d-status"></span><span class="d-bg" id="d-bg" data-i18n="side.bgRun" data-i18n-title="side.bgRunTip" title="仍有后台任务在运行" hidden>后台运行</span><span class="muted mono d-worker-id" id="d-worker-id" hidden></span><span class="muted" id="d-model" hidden></span><span class="muted d-perm" id="d-perm" hidden></span><span class="muted mono" id="d-cwd"></span><a class="d-fork" id="d-fork" hidden></a></div>
+        </div>
+        <button type="button" class="icon-btn head-bell" id="d-remind" aria-controls="remind-menu" aria-expanded="false" data-i18n-aria="remind.aria" aria-label="这个会话的提醒" title="提醒我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+        <div class="wd-mode-tabs d-mode-tabs" id="mode-seg" role="group" data-i18n-aria="detail.modeAria" aria-label="切换视图" hidden>
+          <button type="button" data-mode="chat" class="on" aria-pressed="true" data-i18n="worker.modeChat">对话</button>
+          <button type="button" data-mode="screen" aria-pressed="false" data-i18n="worker.modeScreen">屏幕</button>
+          <button type="button" data-mode="log" aria-pressed="false" data-i18n="worker.modeLog">日志</button>
+        </div>
+        <div class="menu-wrap">
+          <button class="icon-btn" data-menu="more-menu" data-i18n-title="common.more" data-i18n-aria="common.more" title="更多" aria-label="更多">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+          </button>
+          <div class="menu" id="more-menu" hidden>
+            <button type="button" data-act="interrupt" data-i18n="detail.interruptBtn" data-i18n-title="worker.interruptTitle" title="发送 Ctrl-C 中断当前执行">中断 (Ctrl-C)</button>
+            <button data-act="shell-here" data-i18n="detail.shellHere">在这个目录开个终端</button>
+            <button data-act="copy" data-i18n="detail.copyPaneId">复制 pane ID</button>
+            <hr>
+            <button data-act="close" class="danger" data-i18n="detail.closeWs">关闭会话（结束后台进程）</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="viewer" id="viewer">
+        <div class="chat" id="chat">
+          <div class="thread" id="thread" tabindex="-1"></div>
+          <div class="pane-echo" id="pane-echo" hidden></div>
+          <div class="chat-jump"><button type="button" class="super-jump" id="d-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
+          <div class="live" id="live" hidden></div>
+        </div>
+        <div class="screen" id="screen" tabindex="-1"></div>
+        <div class="screen-hint" id="screen-hint" data-i18n="detail.screenHint">点终端即可输入</div>
+        <pre class="log" id="log" tabindex="-1"></pre>
+        <button class="jump" id="jump" data-i18n-title="worker.jumpLatest" data-i18n-aria="worker.jumpLatest" title="回到最新" aria-label="回到最新" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+        <div class="gone" id="gone" data-i18n="detail.gone" hidden>这个 pane 已经关闭。</div>
+      </div>
+
+      <div class="keys" id="keys">
+        <button class="screen-only" id="term-kbd" data-i18n-title="detail.termKbdTitle" title="在终端里打字"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg></button>
+        <button data-k="esc">Esc</button>
+        <button data-k="ctrl+c">^C</button>
+        <button data-k="tab">Tab</button>
+        <button data-k="shift+tab">⇧Tab</button>
+        <button data-k="up">↑</button>
+        <button data-k="down">↓</button>
+        <button data-k="left">←</button>
+        <button data-k="right">→</button>
+        <button data-k="enter">↵</button>
+        <button data-t="1">1</button>
+        <button data-t="2">2</button>
+        <button data-t="3">3</button>
+        <button data-k="backspace">⌫</button>
+        <button class="screen-only" id="term-fit" data-i18n="detail.termFitOverview" data-i18n-title="detail.termFitTitle" title="整屏缩到一屏宽 / 放大到能看清">全览</button>
+      </div>
+
+      <form class="composer" id="composer">
+        <div class="q-card" id="q-card" role="group" data-i18n-aria="detail.qTitle" aria-label="Codex 在问你" hidden></div>
+        <div class="cbox">
+          <div class="files" hidden></div>
+          <textarea id="input" rows="1" data-i18n-placeholder="detail.inputPh" placeholder="给 agent 发消息…" enterkeyhint="send"></textarea>
+          <div class="cbar">
+            <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" class="icon-btn kbd-toggle" id="kbd-toggle" data-i18n-title="detail.kbdBtnTitle" title="按键">
+              <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>
+            </button>
+            <span class="spacer"></span>
+            <button type="button" class="ctx-ring" id="ctx-ring" aria-describedby="ctx-ring-tip" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="rim" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 100"/></svg><span class="ctx-ring-lbl"></span><span class="ctx-ring-tip" id="ctx-ring-tip" role="tooltip"></span></button>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+        <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+      </form>
+      <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+    </section>
+
+    <!-- ── standalone wide-screen file reader (#/file?path=...) ── -->
+    <section class="view reader-view" id="v-file" hidden>
+      <header class="rv-head">
+        <div class="rv-head-inner">
+          <div class="rv-title">
+            <div class="rv-name-row">
+              <h1 id="rv-name"></h1>
+              <span class="fv-lang" id="rv-lang" hidden></span>
+            </div>
+            <p class="muted mono rv-meta" id="rv-path"></p>
+          </div>
+          <div class="rv-actions">
+            <div class="seg fv-mode-seg" id="rv-mode-seg" role="group" data-i18n-aria="file.modeSegAria" aria-label="切换表格或原文" hidden>
+              <button type="button" data-rv-mode="table" class="on" aria-pressed="true" data-i18n="file.modeTable">表格</button>
+              <button type="button" data-rv-mode="raw" aria-pressed="false" data-i18n="file.modeRaw">原文</button>
+            </div>
+            <button type="button" class="icon-btn fv-act-btn" id="rv-dl" data-i18n-aria="file.download" data-i18n-title="file.download" aria-label="下载完整原件" title="下载完整原件" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>
+            </button>
+            <span class="fv-copy" id="rv-copy-wrap" hidden>
+              <button type="button" class="icon-btn fv-act-btn fv-copy-btn" id="rv-copy" command="--copy" commandfor="rv-body" data-i18n-aria="file.copyAll" data-i18n-title="file.copyAll" aria-label="复制全文" title="复制全文">
+                <svg class="ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+                <svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              </button>
+            </span>
+            <a class="btn small rv-home-btn" id="rv-home" href="#/calico" data-i18n-title="file.returnHomeTitle" title="返回 Calico 主界面">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+              <span data-i18n="file.returnHome">返回主界面</span>
+            </a>
+          </div>
+        </div>
+      </header>
+      <div class="rv-scroller" id="rv-scroller" tabindex="-1">
+        <div class="rv-container" id="rv-body"></div>
+      </div>
+    </section>
+  </main>
+  <!-- unified three-in-one right drawer: file preview / reply-thread / dispatched worker -->
+  <div class="file-scrim drawer-scrim" id="file-scrim" hidden aria-hidden="true"></div>
+  <aside class="filepane side-drawer" id="file-view" data-drawer-kind="file" hidden inert data-i18n-aria="drawer.fileAria" aria-label="文件预览" aria-hidden="true">
+    <div class="fv-grip sd-grip" id="fv-grip" data-i18n-title="drawer.gripTitle" title="拖动调整宽度"></div>
+    <div class="fv-inner sd-inner">
+      <button type="button" class="fv-handle sd-handle" id="fv-handle" data-i18n-aria="drawer.fileCollapse" data-i18n-title="drawer.fileCollapse" aria-label="收起预览" title="收起预览">
+        <span class="fv-handle-pill sd-handle-pill" aria-hidden="true"></span>
+      </button>
+      <div class="sd-top fv-top">
+        <header class="fv-head sd-head">
+          <button type="button" class="sd-back" id="fv-return" data-sd-back hidden data-i18n-aria="drawer.returnNotesAria" data-i18n-title="drawer.returnNotesAria" aria-label="返回小本本" title="返回小本本">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+            <span class="sd-back-label" id="fv-return-label" data-i18n="drawer.returnNotes">小本本</span>
+          </button>
+          <div class="sd-title-wrap">
+            <div class="sd-title-row">
+              <h2 class="sd-title" id="fv-name"></h2>
+              <span class="fv-lang sd-badge" id="fv-lang" hidden></span>
+            </div>
+            <div class="sd-meta fv-meta">
+              <span class="mono fv-path" id="fv-path"></span>
+              <span class="fv-sandbox-tag" id="fv-sandbox-tag" hidden><span class="dot ok" aria-hidden="true"></span><span data-i18n="file.sandboxTag">只读沙盒</span></span>
+            </div>
+          </div>
+          <div class="fv-actions sd-head-acts">
+            <div class="seg fv-mode-seg" id="fv-mode-seg" role="group" data-i18n-aria="file.modeSegAria" aria-label="切换表格或原文" hidden>
+              <button type="button" data-fv-mode="table" class="on" aria-pressed="true" data-i18n="file.modeTable">表格</button>
+              <button type="button" data-fv-mode="raw" aria-pressed="false" data-i18n="file.modeRaw">原文</button>
+            </div>
+            <button type="button" class="icon-btn sd-act-btn fv-act-btn" id="fv-dl" data-i18n-aria="file.download" data-i18n-title="file.download" aria-label="下载完整原件" title="下载完整原件" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>
+            </button>
+            <span class="fv-copy" id="fv-copy-wrap" hidden>
+              <button type="button" class="icon-btn sd-act-btn fv-act-btn fv-copy-btn" id="fv-copy" command="--copy" commandfor="fv-body" data-i18n-aria="file.copyAll" data-i18n-title="file.copyAll" aria-label="复制全文" title="复制全文">
+                <svg class="ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+                <svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              </button>
+            </span>
+            <a class="icon-btn sd-act-btn fv-act-btn" id="fv-wide" href="#/file" target="_blank" rel="noopener" data-i18n-aria="file.openNewTab" data-i18n-title="file.openNewTab" aria-label="新标签打开" title="新标签打开" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>
+            </a>
+            <button type="button" class="icon-btn sd-act-btn fv-act-btn sd-widen fv-widen" id="fv-widen" data-i18n-aria="drawer.widen" data-i18n-title="drawer.widen" aria-label="拓宽抽屉" aria-pressed="false" title="拓宽抽屉">
+              <svg class="ic-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h6M15 12h6"/></svg>
+              <svg class="ic-restore" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5M9 12H3M15 12h6"/></svg>
+            </button>
+            <button type="button" class="icon-btn sd-act-btn fv-act-btn fv-x" data-fv-close data-i18n-aria="drawer.closeAria" data-i18n-title="common.closeEsc" aria-label="关闭抽屉" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </div>
+        </header>
+      </div>
+      <div class="fv-body" id="fv-body"></div>
+    </div>
+  </aside>
+  <!-- natural reply-chain thread drawer, unified right drawer mode -->
+  <div class="thread-scrim drawer-scrim" id="thread-scrim" hidden aria-hidden="true"></div>
+  <aside class="threadpane side-drawer" id="thread-drawer" data-drawer-kind="thread" hidden data-i18n-aria="drawer.threadAria" aria-label="话题抽屉" aria-hidden="true">
+    <div class="td-grip sd-grip" id="td-grip" data-i18n-title="drawer.gripTitle" title="拖动调整宽度"></div>
+    <div class="td-inner sd-inner">
+      <button type="button" class="td-handle sd-handle" id="td-handle" data-i18n-aria="drawer.threadHandleAria" data-i18n-title="drawer.threadHandleTitle" aria-label="下滑或轻点收起话题抽屉" title="收起话题抽屉">
+        <span class="td-handle-pill sd-handle-pill" aria-hidden="true"></span>
+      </button>
+      <div class="sd-top td-top">
+        <header class="td-head sd-head">
+          <button type="button" class="sd-back" id="td-return" data-sd-back hidden data-i18n-aria="drawer.returnNotesAria" data-i18n-title="drawer.returnNotesAria" aria-label="返回小本本" title="返回小本本">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+            <span class="sd-back-label" id="td-return-label" data-i18n="drawer.returnNotes">小本本</span>
+          </button>
+          <div class="td-title-wrap sd-title-wrap">
+            <div class="sd-title-row" id="td-title-row">
+              <h2 class="td-title sd-title" id="td-title" data-i18n="drawer.threadTitle">话题线</h2>
+              <button type="button" class="icon-btn td-rename-btn" id="td-rename-btn" data-no-sheet-pull data-i18n-aria="topic.renameAria" data-i18n-title="topic.renameTitle" aria-label="重命名话题" title="重命名话题" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <form class="td-rename-form" id="td-rename-form" data-no-sheet-pull hidden>
+                <input type="text" class="td-title-input" id="td-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
+              </form>
+            </div>
+            <div class="td-meta sd-meta" id="td-meta"></div>
+          </div>
+          <div class="td-head-acts sd-head-acts">
+            <button type="button" class="icon-btn sd-act-btn" id="td-locate-root" data-i18n-aria="drawer.locateRootAria" data-i18n-title="drawer.locateRootTitle" aria-label="定位到主聊天" title="定位到主聊天流">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+            </button>
+            <button type="button" class="icon-btn sd-act-btn sd-widen td-widen" id="td-widen" data-i18n-aria="drawer.widen" data-i18n-title="drawer.widen" aria-label="拓宽抽屉" aria-pressed="false" title="拓宽抽屉">
+              <svg class="ic-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h6M15 12h6"/></svg>
+              <svg class="ic-restore" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5M9 12H3M15 12h6"/></svg>
+            </button>
+            <button type="button" class="icon-btn sd-act-btn" id="td-close" data-i18n-aria="drawer.closeAria" data-i18n-title="common.closeEsc" aria-label="关闭抽屉" title="关闭 (Esc)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </header>
+        <nav class="td-workers" id="td-workers" data-i18n-aria="drawer.threadWorkersAria" aria-label="话题关联的 Agent" hidden></nav>
+      </div>
+      <div class="td-body" id="td-body" tabindex="-1">
+        <div class="td-list" id="td-list"></div>
+        <div class="td-working" id="td-working" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+      </div>
+      <form class="td-foot" id="td-composer">
+        <div class="sel-quote-bar" id="td-sel-quote-bar" role="region" data-i18n-aria="calico.selQuoteBarAria" aria-label="选区操作" aria-hidden="true">
+          <span class="sqb-preview"><span class="sqb-lbl" data-i18n="calico.selQuoteSelected">已选：</span><span class="sqb-text" id="td-sel-quote-bar-text"></span></span>
+          <span class="sqb-acts">
+            <button type="button" class="sqb-act" id="td-sel-quote-bar-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg><span class="sqb-lbl-full" data-i18n="calico.quoteReply">引用回复</span></button>
+            <button type="button" class="sqb-act sqb-act-share" id="td-sel-quote-bar-share" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span class="sqb-lbl-full" data-i18n="share.btn">分享图</span></button>
+          </span>
+        </div>
+        <div class="td-cbox">
+          <div class="td-target" id="td-target">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v8a3 3 0 0 0 3 3h9"/><path d="M15 13l3 3-3 3"/></svg>
+            <span class="td-target-text" id="td-target-text" data-i18n="drawer.threadTargetDefault">接续最新消息</span>
+            <button type="button" class="td-target-reset" id="td-target-reset" data-i18n="drawer.threadTargetReset" hidden>回到最新</button>
+          </div>
+          <div class="files td-files" hidden></div>
+          <label for="td-input" class="visually-hidden" data-i18n="drawer.threadInputAria">在这条话题线继续回复</label>
+          <textarea class="td-ta" id="td-input" rows="1" data-i18n-placeholder="drawer.threadInputPlaceholder" placeholder="在这条线里继续回复…" enterkeyhint="send"></textarea>
+          <div class="td-cbar">
+            <button type="button" class="icon-btn attach td-attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <span class="td-hint" id="td-hint">Enter 发送 · 同步写入主聊天流</span>
+            <button class="send" id="td-send" type="submit" title="发送回复 (Enter)" data-i18n-aria="drawer.threadSendAria" aria-label="发送回复" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            </button>
+          </div>
+        </div>
+        <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+      </form>
+    </div>
+  </aside>
+  <!-- Calico-dispatched worker live task drawer, unified right drawer mode -->
+  <div class="worker-scrim drawer-scrim" id="worker-scrim" hidden aria-hidden="true"></div>
+  <aside class="workerpane side-drawer" id="worker-drawer" data-drawer-kind="worker" hidden inert data-i18n-aria="worker.drawerAria" aria-label="任务抽屉" aria-hidden="true">
+    <div class="wd-grip sd-grip" id="wd-grip" data-i18n-title="drawer.gripTitle" title="拖动调整宽度"></div>
+    <div class="wd-inner sd-inner">
+      <button type="button" class="wd-handle sd-handle" id="wd-handle" data-i18n-aria="worker.handleAria" data-i18n-title="worker.handleTitle" aria-label="下滑或轻点收起任务抽屉" title="收起任务抽屉">
+        <span class="wd-handle-pill sd-handle-pill" aria-hidden="true"></span>
+      </button>
+      <div class="sd-top wd-top">
+        <header class="wd-head sd-head">
+          <button type="button" class="sd-back" id="wd-return" data-sd-back hidden data-i18n-aria="drawer.returnNotesAria" data-i18n-title="drawer.returnNotesAria" aria-label="返回小本本" title="返回小本本">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+            <span class="sd-back-label" id="wd-return-label" data-i18n="drawer.returnNotes">小本本</span>
+          </button>
+          <div class="sd-title-wrap">
+            <div class="sd-title-row">
+              <h2 class="sd-title" id="wd-title" data-i18n="worker.defaultTitle">进行中任务</h2>
+            </div>
+            <div class="sd-meta wd-meta">
+              <span class="status" id="wd-status"></span>
+            </div>
+          </div>
+          <div class="wd-head-acts sd-head-acts">
+            <button type="button" class="wd-topic-btn" id="wd-topic-btn" hidden>
+              <svg class="wd-topic-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a7.5 7.5 0 0 1-7.5 7.5c-1.2 0-2.4-.3-3.4-.8L5 20l1.3-4.1A7.46 7.46 0 0 1 5.5 12 7.5 7.5 0 1 1 21 12z"/></svg>
+              <span class="wd-topic-label" id="wd-topic-label"></span>
+              <span class="wd-topic-count" id="wd-topic-count" hidden></span>
+            </button>
+            <div id="wd-topic-menu" class="wd-topic-pop" popover="auto" data-i18n-aria="worker.linkedTopicsAria" aria-label="关联话题列表">
+              <div class="wd-topic-list" id="wd-topic-list"></div>
+            </div>
+            <button type="button" class="icon-btn sd-act-btn" id="wd-locate-call" hidden data-i18n-aria="sess.subLocate" data-i18n-title="sess.subLocate" aria-label="定位到调用处" title="定位到调用处">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+            </button>
+            <button type="button" class="icon-btn sd-act-btn wd-more-btn" id="wd-more-btn" popovertarget="wd-more-menu" aria-expanded="false" aria-controls="wd-more-menu" data-i18n-aria="worker.moreAria" data-i18n-title="worker.moreTitle" aria-label="任务操作与详情" title="更多操作">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="19" cy="12" r="1.25"/></svg>
+            </button>
+            <div id="wd-more-menu" class="wd-more-pop" popover="auto" data-i18n-aria="worker.moreAria" aria-label="任务操作与详情">
+              <div class="wd-mp-info" id="wd-mp-info" hidden>
+                <button type="button" class="wd-mp-cwd" id="wd-mp-cwd" data-i18n-title="worker.moreCopyCwd" title="复制工作目录" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  <span class="mono" id="wd-mp-cwd-text"></span>
+                </button>
+              </div>
+              <hr class="wd-mp-sep" id="wd-mp-info-sep" hidden>
+              <div class="wd-mp-acts" id="wd-mp-acts">
+                <button type="button" class="wd-mp-item" id="wd-mp-screen" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M8 10l3 2.5L8 15M13 15h4"/></svg>
+                  <span id="wd-mp-screen-label" data-i18n="worker.moreViewScreen">查看终端屏幕</span>
+                </button>
+                <button type="button" class="wd-mp-item" id="wd-mp-log" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+                  <span id="wd-mp-log-label" data-i18n="worker.moreViewLog">查看原始日志</span>
+                </button>
+                <button type="button" class="wd-mp-item wd-mp-widen" id="wd-mp-widen">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h6M15 12h6"/></svg>
+                  <span id="wd-mp-widen-label" data-i18n="drawer.widen">拓宽抽屉</span>
+                </button>
+                <a class="wd-mp-item" id="wd-mp-popout" href="#/calico" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>
+                  <span id="wd-mp-popout-label" data-i18n="worker.popout">独立全屏打开</span>
+                </a>
+              </div>
+              <hr class="wd-mp-sep" id="wd-mp-danger-sep" hidden>
+              <div class="wd-mp-acts" id="wd-mp-danger-group" hidden>
+                <button type="button" class="wd-mp-item is-danger" id="wd-mp-interrupt">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  <span id="wd-mp-interrupt-label" data-i18n="worker.moreInterrupt">中断当前执行 (Ctrl-C)</span>
+                </button>
+                <button type="button" class="wd-mp-item is-danger" id="wd-mp-stop" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v7"/><path d="M17.2 6.8a7.5 7.5 0 1 1-10.4 0"/></svg>
+                  <span id="wd-mp-stop-label" data-i18n="worker.moreStop">停止任务并关闭会话</span>
+                </button>
+              </div>
+            </div>
+            <button type="button" class="icon-btn sd-act-btn" id="wd-close" data-i18n-aria="drawer.closeAria" data-i18n-title="common.closeEsc" aria-label="关闭抽屉" title="关闭 (Esc)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="wd-bar" id="wd-bar" hidden>
+          <div class="wd-mode-tabs" id="wd-mode-seg" role="group" data-i18n-aria="worker.modeAria" aria-label="切换任务视图">
+            <button type="button" data-wd-mode="chat" class="on" aria-pressed="true" data-i18n="worker.modeChat">对话</button>
+            <button type="button" data-wd-mode="screen" aria-pressed="false" data-i18n="worker.modeScreen">屏幕</button>
+            <button type="button" data-wd-mode="log" aria-pressed="false" data-i18n="worker.modeLog">日志</button>
+          </div>
+        </div>
+      </div>
+      <div class="wd-err-banner" id="wd-err-banner" role="status" hidden></div>
+      <div class="viewer wd-viewer" id="wd-viewer" data-mode="chat">
+        <div class="chat wd-chat" id="wd-chat">
+          <div class="thread wd-thread" id="wd-thread"></div>
+          <div class="live wd-live" id="wd-live" hidden></div>
+        </div>
+        <div class="screen wd-screen" id="wd-screen" tabindex="-1"></div>
+        <pre class="log wd-log" id="wd-log" tabindex="-1"></pre>
+        <button type="button" class="jump wd-jump" id="wd-jump" data-i18n-title="worker.jumpLatest" data-i18n-aria="worker.jumpLatest" title="回到最新" aria-label="回到最新" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        </button>
+        <div class="gone wd-gone" id="wd-gone" data-i18n="worker.gone" hidden>这个任务会话已经结束。</div>
+      </div>
+      <div class="keys wd-keys" id="wd-keys">
+        <button type="button" data-k="esc">Esc</button>
+        <button type="button" data-k="ctrl+c">^C</button>
+        <button type="button" data-k="tab">Tab</button>
+        <button type="button" data-k="up">↑</button>
+        <button type="button" data-k="down">↓</button>
+        <button type="button" data-k="enter">↵</button>
+        <button type="button" data-t="1">1</button>
+        <button type="button" data-t="2">2</button>
+        <button type="button" data-t="3">3</button>
+      </div>
+      <div class="wd-dock-wrap" id="wd-dock-wrap">
+        <div class="wd-todo-sheet" id="wd-todo-sheet" role="region" data-i18n-aria="worker.todoAria" aria-label="执行计划" aria-hidden="true" inert>
+          <ol class="wd-todo-list" id="wd-todo-list"></ol>
+        </div>
+        <div class="wd-peek-foot" id="wd-peek-foot" hidden>
+          <button type="button" class="wd-todo-trigger" id="wd-todo-trigger" aria-expanded="false" aria-controls="wd-todo-sheet" hidden>
+            <svg class="wd-progress-ring" viewBox="0 0 18 18" aria-hidden="true">
+              <circle class="track" cx="9" cy="9" r="6.8"></circle>
+              <circle class="arc" id="wd-todo-ring-arc" cx="9" cy="9" r="6.8" stroke-dasharray="42.73" stroke-dashoffset="42.73"></circle>
+            </svg>
+            <span class="wd-todo-count" id="wd-todo-count"></span>
+            <span class="wd-todo-sep" aria-hidden="true">·</span>
+            <span class="wd-todo-cur" id="wd-todo-cur"></span>
+            <svg class="wd-todo-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 10 8 6.25 11.75 10"/></svg>
+          </button>
+          <span class="wd-peek-note" id="wd-peek-note" data-i18n="worker.peekMonitoring">由 Calico 持续盯控</span>
+          <button type="button" class="wd-pill-btn wd-interject-btn" id="wd-interject-btn" data-i18n="worker.interject">直接插话</button>
+        </div>
+        <form class="td-foot wd-foot" id="wd-composer" hidden>
+          <div class="td-cbox wd-cbox">
+            <div class="files td-files wd-files" hidden></div>
+            <label for="wd-input" class="visually-hidden" data-i18n="worker.inputAria">给这个任务 Agent 发消息</label>
+            <textarea class="td-ta wd-ta" id="wd-input" rows="1" data-i18n-placeholder="worker.inputPlaceholder" placeholder="直接给这个 Agent 插话…" enterkeyhint="send"></textarea>
+            <div class="td-cbar wd-cbar">
+              <button type="button" class="icon-btn attach td-attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <button type="button" class="icon-btn wd-kbd-toggle" id="wd-kbd-toggle" data-i18n-title="worker.kbdTitle" data-i18n-aria="worker.kbdTitle" title="快捷按键" aria-label="快捷按键" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>
+              </button>
+              <span class="td-hint" id="wd-hint">Enter 发送 · 直达该任务会话</span>
+              <button type="button" class="wd-collapse-btn" id="wd-composer-collapse" data-i18n="common.collapse" data-i18n-title="worker.collapseInputTitle" title="收起输入框">收起</button>
+              <button class="send" id="wd-send" type="submit" data-i18n-title="common.sendEnter" data-i18n-aria="common.send" title="发送 (Enter)" aria-label="发送" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
+            </div>
+          </div>
+          <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
+        </form>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ───────────── centered command search palette (Cmd/Ctrl+K) ───────────── -->
+<search class="super-search" id="super-search" hidden role="dialog" aria-modal="true" data-i18n-aria="search.aria" aria-label="搜索和 Calico 的对话">
+  <div class="ss-card" id="super-search-card">
+    <div class="ss-bar">
+      <div class="ss-field">
+        <label class="ss-ico" for="super-search-input">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>
+          <span class="visually-hidden" data-i18n="search.aria">搜索和 Calico 的对话</span>
+        </label>
+        <input id="super-search-input" name="q" type="search" data-i18n-placeholder="search.placeholder" placeholder="搜索对话或任务（多词用空格分隔）…" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="super-search-list">
+        <span class="ss-meta" id="super-search-meta" hidden></span>
+        <button type="button" class="ss-clear" id="super-search-clear" data-i18n="common.clear" data-i18n-title="search.clearTitle" data-i18n-aria="search.clearTitle" title="清空输入" aria-label="清空输入" hidden>清空</button>
+        <button type="button" class="icon-btn ss-close" id="super-search-close" data-i18n-title="search.closeTitle" data-i18n-aria="search.closeAria" title="关闭搜索 (Esc)" aria-label="关闭搜索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="ss-scopes" id="super-search-scopes" role="tablist" data-i18n-aria="search.scopesAria" aria-label="搜索范围">
+        <button type="button" class="ss-scope-tab" role="tab" aria-selected="true" tabindex="0" data-ss-scope="all" data-i18n="search.scopeAll">全部</button>
+        <button type="button" class="ss-scope-tab" role="tab" aria-selected="false" tabindex="-1" data-ss-scope="mine" data-i18n="search.scopeMine">我发的</button>
+        <button type="button" class="ss-scope-tab" role="tab" aria-selected="false" tabindex="-1" data-ss-scope="topic" data-i18n="search.scopeTopic">话题</button>
+      </div>
+    </div>
+    <div class="ss-panel" id="super-search-panel" hidden>
+      <div class="ss-head" id="super-search-head" hidden></div>
+      <div class="ss-list" id="super-search-list" role="listbox" data-i18n-aria="search.resultsAria" aria-label="搜索结果"></div>
+    </div>
+    <footer class="ss-foot" id="super-search-foot">
+      <span class="ss-foot-hint" id="super-search-hint" data-i18n="search.hintDefault">多词用空格分隔</span>
+      <span class="ss-foot-keys" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n="search.keySelect">选择</span></span><span><kbd>↵</kbd> <span data-i18n="search.keyJump">定位</span></span><span><kbd>Esc</kbd> <span data-i18n="search.keyClose">关闭</span></span></span>
+    </footer>
+  </div>
+</search>
+
+<!-- ───────────── launcher: a terminal (its Agent tab opens the new-session picker) ───────────── -->
+<dialog class="sheet" id="launch">
+  <form method="dialog" id="launch-form">
+    <header class="sheet-head">
+      <h3 id="launch-title" data-i18n="launch.title">新建</h3>
+      <button class="icon-btn" value="cancel" formnovalidate data-i18n-title="common.close" data-i18n-aria="common.close" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <div class="launch-seg" id="launch-mode-seg" role="tablist" data-i18n-aria="launch.modeAria" aria-label="新建类型切换">
+        <button type="button" class="launch-seg-btn" id="launch-tab-agent" role="tab" aria-selected="false" tabindex="-1" data-launch-mode="agent" data-i18n="launch.tabAgent">独立 Agent</button>
+        <button type="button" class="launch-seg-btn" id="launch-tab-shell" role="tab" aria-selected="true" tabindex="0" data-launch-mode="shell" data-i18n="launch.tabShell">终端</button>
+      </div>
+      <div class="field" id="l-machine-field" hidden>
+        <label data-i18n="launch.machine">在哪台电脑上</label>
+        <div class="machine-pick" id="l-machines"></div>
+      </div>
+      <div class="field">
+        <label for="l-cwd" data-i18n="launch.cwd">目录</label>
+        <input id="l-cwd" class="mono" value="~" data-i18n-placeholder="set.cwdPh" placeholder="~ 或输入任意目录路径" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <p class="form-error" id="launch-error"></p>
+    </div>
+    <footer class="sheet-foot">
+      <button class="btn" value="cancel" formnovalidate data-i18n="common.cancel">取消</button>
+      <button class="btn primary" id="launch-go" value="go" data-i18n="common.open">打开</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- ───────────── project create / edit ───────────── -->
+<dialog class="sheet proj-sheet" id="proj-modal" closedby="any" aria-labelledby="proj-modal-title">
+  <form id="proj-form" novalidate>
+    <header class="sheet-head">
+      <h3 id="proj-modal-title" data-i18n="projects.new">新建项目</h3>
+      <button type="button" class="icon-btn" id="proj-close" data-i18n-title="common.closeEsc" data-i18n-aria="common.close" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <div class="field">
+        <label for="proj-name" data-i18n="projects.name">名称</label>
+        <input id="proj-name" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-placeholder="projects.namePh" placeholder="例如：家庭账本" aria-describedby="proj-error">
+      </div>
+      <div class="field">
+        <label for="proj-desc"><span data-i18n="projects.desc">简介</span> <span class="muted" data-i18n="common.optional">可选</span></label>
+        <input id="proj-desc" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="projects.descPh" placeholder="一句话说明这个项目" aria-describedby="proj-error">
+      </div>
+      <div class="field proj-dirs">
+        <label for="proj-dir-path"><span data-i18n="projects.dirs">工作目录</span> <span class="muted" data-i18n="common.optional">可选</span></label>
+        <div class="proj-dirs-ctl">
+          <ul class="proj-dir-list" id="proj-dir-list" data-i18n-aria="projects.dirs" aria-label="工作目录" hidden></ul>
+          <div class="proj-dir-add">
+            <select id="proj-dir-machine" data-i18n-aria="projects.dirMachine" aria-label="电脑"></select>
+            <input id="proj-dir-path" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="projects.dirPathPhNew" placeholder="留空则不关联目录" aria-describedby="proj-dir-hint proj-error">
+            <button type="button" class="btn" id="proj-dir-add" data-i18n="projects.dirAdd" hidden>添加</button>
+          </div>
+          <p class="proj-dir-hint" id="proj-dir-hint" aria-live="polite"></p>
+        </div>
+      </div>
+      <p class="form-error" id="proj-error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn" id="proj-cancel" data-i18n="common.cancel">取消</button>
+      <button type="submit" class="btn primary" id="proj-save" data-i18n="projects.create">创建</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- ───────────── new session: computer + agent picker (filled by 07g-project-launch.js) ───────────── -->
+<dialog class="sheet proj-sheet" id="proj-launch" aria-labelledby="proj-launch-title"></dialog>
+
+<!-- ───────────── project: commit details (filled by 07h-project-activity.js) ───────────── -->
+<dialog class="sheet proj-sheet" id="proj-commit" aria-labelledby="pa-title"></dialog>
+
+<!-- ───────────── project: add / edit a link (07j-project-links.js); no backdrop close, so a stray click keeps the draft ───────────── -->
+<dialog class="sheet proj-sheet" id="plk-modal" aria-labelledby="plk-title">
+  <form id="plk-form" novalidate>
+    <header class="sheet-head">
+      <h3 id="plk-title" data-i18n="projects.linkAdd">添加链接</h3>
+      <button type="button" class="icon-btn" id="plk-close" data-i18n-title="common.closeEsc" data-i18n-aria="common.close" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <div class="field">
+        <label for="plk-name" data-i18n="projects.name">名称</label>
+        <input id="plk-name" autocomplete="off" enterkeyhint="next" data-i18n-placeholder="projects.linkNamePh" placeholder="例如：代码仓库" aria-describedby="plk-error">
+      </div>
+      <div class="field">
+        <label for="plk-url" data-i18n="projects.linkUrl">网址</label>
+        <input id="plk-url" type="url" class="mono" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="https://" aria-describedby="plk-error">
+      </div>
+      <p class="form-error" id="plk-error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn" id="plk-cancel" data-i18n="common.cancel">取消</button>
+      <button type="submit" class="btn primary" id="plk-save" data-i18n="common.save">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- ───────────── project: add an output by hand, a file or an address (07k-project-outputs.js); no backdrop close ───────────── -->
+<dialog class="sheet proj-sheet" id="po-modal" aria-labelledby="po-title">
+  <form id="po-form" novalidate>
+    <header class="sheet-head">
+      <h3 id="po-title" data-i18n="projects.outAdd">添加产物</h3>
+      <button type="button" class="icon-btn" id="po-close" data-i18n-title="common.closeEsc" data-i18n-aria="common.close" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <div class="field">
+        <label for="po-loc" data-i18n="projects.outLoc">文件路径或网址</label>
+        <div class="proj-dir-add">
+          <select id="po-machine" data-i18n-aria="projects.dirMachine" aria-label="电脑"></select>
+          <input id="po-loc" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" data-i18n-placeholder="projects.outLocPh" placeholder="~/path/to/report.html 或 https://" aria-describedby="po-hint po-error">
+        </div>
+        <p class="proj-dir-hint" id="po-hint" data-i18n="projects.outLocHint">文件请选择所在的电脑；只记录位置，不会复制或移动文件</p>
+      </div>
+      <div class="field">
+        <label for="po-name"><span data-i18n="projects.outTitle">标题</span> <span class="muted" data-i18n="common.optional">可选</span></label>
+        <input id="po-name" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="projects.outTitlePh" placeholder="留空则用文件名或网址" aria-describedby="po-error">
+      </div>
+      <p class="form-error" id="po-error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn" id="po-cancel" data-i18n="common.cancel">取消</button>
+      <button type="submit" class="btn primary" id="po-save" data-i18n="common.add">添加</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- ───────────── project: an output's versions, the selected one's preview and actions (filled by 07k-project-outputs.js) ───────────── -->
+<dialog class="sheet proj-sheet" id="pov-modal" aria-labelledby="pov-title">
+  <header class="sheet-head pov-head" id="pov-head"></header>
+  <div class="pov-pick" id="pov-pick" hidden>
+    <input id="pov-q" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="projects.outLinkPh" placeholder="按名称、路径或网址筛选" data-i18n-aria="projects.outLinkPick" aria-label="选择要关联为版本的产物" aria-controls="pov-cands">
+    <ul class="pov-cands" id="pov-cands"></ul>
+  </div>
+  <p class="form-error pov-err" id="pov-err" role="alert"></p>
+  <div class="pov-vers" id="pov-vers" role="group" data-i18n-aria="projects.outVersions" aria-label="版本"></div>
+  <div class="pov-box" id="pov-box"></div>
+  <div class="pov-info" id="pov-info"></div>
+  <footer class="pov-foot" id="pov-foot"></footer>
+</dialog>
+
+<!-- ───────────── integration config modal ───────────── -->
+<dialog class="sheet int-sheet" id="int-modal" closedby="any" aria-labelledby="int-modal-title">
+  <header class="int-sheet-head">
+    <span class="int-logo" id="int-modal-icon" aria-hidden="true"></span>
+    <div class="int-sheet-info">
+      <div class="int-sheet-title-row">
+        <h2 id="int-modal-title" tabindex="-1"></h2>
+        <span class="int-sheet-state" id="int-modal-state"></span>
+      </div>
+      <p class="int-sheet-sub" id="int-modal-sub"></p>
+    </div>
+    <button type="button" class="icon-btn" id="int-modal-close" autofocus data-i18n-aria="int.modalCloseAria" data-i18n-title="common.closeEsc" aria-label="关闭配置弹窗" title="关闭 (Esc)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="int-tabs" id="int-modal-tabs" hidden></div>
+  <div class="int-sheet-body" id="int-modal-body"></div>
+  <footer class="int-sheet-foot" id="int-modal-foot"></footer>
+</dialog>
+
+<!-- ───────────── new timer modal ───────────── -->
+<dialog class="sheet tm-sheet" id="timer-modal" closedby="any" aria-labelledby="tm-modal-title">
+  <form class="tm-dialog-form" id="timer-form" data-mode="weekdays">
+    <header class="tm-sheet-head">
+      <h2 id="tm-modal-title" data-i18n="timer.modalTitle">新建定时</h2>
+      <button type="button" class="icon-btn" id="tm-modal-close" autofocus data-i18n-aria="timer.modalCloseAria" data-i18n-title="common.closeEsc" aria-label="关闭新建定时弹窗" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="tm-sheet-body">
+      <div class="tm-mfield">
+        <span class="tm-lab" data-i18n="timer.when">什么时候</span>
+        <div class="tm-when">
+          <div class="seg tm-mode">
+            <button type="button" data-mode="daily" data-i18n="timer.modeDaily">每天</button>
+            <button type="button" data-mode="weekdays" class="on" data-i18n="timer.modeWeekdays">工作日</button>
+            <button type="button" data-mode="weekly" data-i18n="timer.modeWeekly">每周</button>
+            <button type="button" data-mode="every" data-i18n="timer.modeEvery">每隔</button>
+            <button type="button" data-mode="once" data-i18n="timer.modeOnce">一次</button>
+          </div>
+          <div class="tm-days" data-show="weekly" hidden>
+            <button type="button" data-day="mon" class="on" data-i18n="timer.dayMon">一</button>
+            <button type="button" data-day="tue" data-i18n="timer.dayTue">二</button>
+            <button type="button" data-day="wed" data-i18n="timer.dayWed">三</button>
+            <button type="button" data-day="thu" data-i18n="timer.dayThu">四</button>
+            <button type="button" data-day="fri" data-i18n="timer.dayFri">五</button>
+            <button type="button" data-day="sat" data-i18n="timer.daySat">六</button>
+            <button type="button" data-day="sun" data-i18n="timer.daySun">日</button>
+          </div>
+          <input type="time" name="clock" value="09:00" data-show="daily weekdays weekly">
+          <span class="tm-every" data-show="every" hidden>
+            <input type="number" name="every_n" min="1" value="2">
+            <select name="every_u" data-pick="compact" data-i18n-pick-title="timer.unitTitle" data-title="单位">
+              <option value="m" data-i18n="timer.unitMin">分钟</option>
+              <option value="h" selected data-i18n="timer.unitHour">小时</option>
+              <option value="d" data-i18n="timer.unitDay">天</option>
+            </select>
+          </span>
+          <span class="tm-once" data-show="once" hidden>
+            <input type="datetime-local" name="at">
+            <span class="tm-chips">
+              <button type="button" class="chip-btn" data-at="30" data-i18n="timer.chip30m">30 分钟后</button>
+              <button type="button" class="chip-btn" data-at="60" data-i18n="timer.chip1h">1 小时后</button>
+              <button type="button" class="chip-btn" data-at="am" data-i18n="timer.chip9am">明早 9 点</button>
+            </span>
+          </span>
+        </div>
+      </div>
+      <div class="tm-mfield" id="tm-link-field" hidden>
+        <span class="tm-lab" data-i18n="timer.link">关联会话</span>
+        <div class="tm-link" id="tm-link"></div>
+      </div>
+      <label class="tm-mfield">
+        <span class="tm-lab" data-i18n="timer.what">说什么</span>
+        <textarea name="text" rows="3" data-i18n-placeholder="timer.whatPlaceholder" placeholder="例如：检查各个任务的进展，有卡住的告诉我" required></textarea>
+      </label>
+      <label class="tm-mfield tm-target">
+        <span class="tm-lab" data-i18n="timer.target">交给</span>
+        <select name="target" data-i18n-pick-title="timer.targetTitle" data-title="到点交给谁">
+          <option value="" data-i18n="timer.targetAssistant" data-i18n-sub="timer.targetCalicoSub" data-sub="由它决定怎么处理">Calico</option>
+        </select>
+      </label>
+    </div>
+    <footer class="tm-sheet-foot">
+      <span class="tm-sum muted"></span>
+      <div class="tm-sheet-acts">
+        <button type="button" class="btn small" id="tm-modal-cancel" data-i18n="common.cancel">取消</button>
+        <button type="submit" class="btn primary small" id="tm-modal-submit" data-i18n="common.add">添加</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
+
+<!-- ───────────── image lightbox ───────────── -->
+<dialog class="lightbox" id="lightbox" closedby="any" aria-labelledby="lb-name">
+  <header class="lb-bar">
+    <div class="lb-info">
+      <div class="lb-title-row">
+        <h2 class="lb-name" id="lb-name" data-i18n="lb.title">图片预览</h2>
+        <span class="lb-count" id="lb-count" hidden></span>
+      </div>
+      <div class="lb-meta" id="lb-meta"></div>
+    </div>
+    <div class="lb-actions">
+      <button type="button" class="lb-btn lb-zoom-btn" id="lb-zoom" data-i18n-aria="lb.zoomIn" data-i18n-title="lb.zoomIn" aria-label="放大查看细节" title="放大查看细节" aria-pressed="false" disabled>
+        <svg class="ic-zoom-in" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2M11 8.5v5M8.5 11h5"/></svg>
+        <svg class="ic-zoom-out" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2M8.5 11h5"/></svg>
+        <span class="lb-zoom-pct" id="lb-zoom-pct">1x</span>
+      </button>
+      <a class="lb-btn" id="lb-open" href="#" target="_blank" rel="noopener" data-i18n-aria="lb.openOrig" data-i18n-title="lb.openOrig" aria-label="在新标签页打开原图" title="在新标签页打开原图" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M10 14L19 5M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>
+      </a>
+      <a class="lb-btn" id="lb-dl" href="#" download data-i18n-aria="lb.download" data-i18n-title="lb.download" aria-label="下载原图" title="下载原图" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>
+      </a>
+      <button type="button" class="lb-btn lb-close" id="lb-close" autofocus data-i18n-aria="lb.closeAria" data-i18n-title="common.closeEsc" aria-label="关闭大图预览" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="lb-stage" id="lb-stage">
+    <div class="lb-status" id="lb-status" hidden></div>
+    <img class="lb-img" id="lb-img" alt="" draggable="false" hidden>
+    <div class="lb-svg" id="lb-svg" hidden></div>
+  </div>
+  <button type="button" class="lb-nav prev" id="lb-prev" data-i18n-aria="lb.prevAria" data-i18n-title="lb.prevTitle" aria-label="上一张图片" title="上一张 (←)" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <button type="button" class="lb-nav next" id="lb-next" data-i18n-aria="lb.nextAria" data-i18n-title="lb.nextTitle" aria-label="下一张图片" title="下一张 (→)" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+  </button>
+</dialog>
+
+<!-- ───────────── memory import confirm modal ───────────── -->
+<dialog class="sheet mem-io-sheet" id="mem-import-modal" closedby="any" aria-labelledby="mem-io-title">
+  <form class="mem-io-form" id="mem-import-form" method="post" action="/api/memory/import" enctype="multipart/form-data">
+    <header class="mem-io-head">
+      <h2 id="mem-io-title" data-i18n="mem.importTitle">导入记忆</h2>
+      <button type="button" class="icon-btn" id="mem-io-close" data-i18n-aria="mem.importCloseAria" data-i18n-title="common.closeEsc" aria-label="关闭导入记忆弹窗" title="关闭 (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="mem-io-body">
+      <div class="mem-io-file">
+        <svg class="mem-io-file-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+        <div class="mem-io-file-info">
+          <span class="mem-io-file-name" id="mem-io-file-name"></span>
+          <span class="mem-io-file-meta muted" id="mem-io-file-meta"></span>
+        </div>
+        <button type="button" class="btn ghost small" id="mem-io-repick" data-i18n="mem.importRepick">重选</button>
+      </div>
+      <fieldset class="mem-io-modes">
+        <legend data-i18n="mem.importModeLegend">导入方式</legend>
+        <label class="mem-io-opt">
+          <input type="radio" name="mode" value="merge" checked>
+          <span class="mem-io-opt-body">
+            <b data-i18n="mem.importMergeTitle">合并导入（默认）</b>
+            <small data-i18n-html="mem.importMergeDescHtml">写入压缩包中的 <code>.md</code> 文件并保留现有其他记忆，同名文件以导入为准。</small>
+          </span>
+        </label>
+        <label class="mem-io-opt is-replace">
+          <input type="radio" name="mode" value="replace">
+          <span class="mem-io-opt-body">
+            <b data-i18n="mem.importReplaceTitle">覆盖导入</b>
+            <small data-i18n-html="mem.importReplaceDescHtml">清空当前 <code>memory/</code> 并完整替换为压缩包中的记忆文件。</small>
+          </span>
+        </label>
+      </fieldset>
+      <p class="mem-io-notice" id="mem-io-notice">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.4-3.6"/></svg>
+        <span data-i18n-html="mem.importBackupNoticeHtml">导入前会自动备份当前记忆到 <code>router/memory-backups/</code>，可随时恢复。</span>
+      </p>
+      <p class="mem-io-err" id="mem-io-error" role="alert" aria-live="polite" hidden></p>
+    </div>
+    <footer class="mem-io-foot">
+      <button type="button" class="btn small" id="mem-io-cancel" autofocus data-i18n="common.cancel">取消</button>
+      <button type="submit" class="btn primary small" id="mem-io-submit" data-i18n="mem.importStart">开始导入</button>
+    </footer>
+  </form>
+</dialog>
+<input type="file" id="mem-import-file" accept=".zip,application/zip" class="visually-hidden" tabindex="-1" data-i18n-aria="mem.importPickAria" aria-label="选择记忆压缩包">
+
+<!-- ───────────── account subscription quota popover / mobile sheet ───────────── -->
+<div id="quota-scrim" class="quota-scrim" popover="manual" aria-hidden="true"></div>
+<div id="quota-popover" class="quota-pop" popover="auto" aria-labelledby="qp-title">
+  <div class="qp-handle" aria-hidden="true"><span></span></div>
+  <header class="qp-head">
+    <h2 class="qp-title" id="qp-title" data-i18n="quota.title">订阅额度</h2>
+    <div class="qp-head-right">
+      <span id="qp-updated" data-i18n="common.reading">读取中…</span>
+      <button type="button" class="qp-refresh" id="qp-refresh-btn" data-i18n-aria="quota.refreshAria" data-i18n-title="quota.refreshTitle" aria-label="刷新订阅额度" title="手动刷新（不消耗模型额度）">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path class="qp-refresh-sheet" d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/>
+          <path class="qp-refresh-desk" d="M20 11a8 8 0 0 0-13.7-4.7L4 8.6M4 4v5h5M4 13a8 8 0 0 0 13.7 4.7l2.3-2.3M20 20v-5h-5"/>
+        </svg>
+      </button>
+      <button type="button" class="qp-close" id="qp-close-btn" data-i18n-aria="quota.closeAria" data-i18n-title="common.close" aria-label="关闭订阅额度面板" title="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="qp-body" id="qp-body"></div>
+  <footer class="qp-foot">
+    <div class="qp-usage-row" id="qp-usage-row" hidden>
+      <span class="qp-usage-summary" id="qp-usage-summary" hidden></span>
+      <a class="qp-usage-link" id="qp-usage-link" target="_blank" rel="noopener noreferrer" hidden><span class="qp-usage-link-name" id="qp-usage-link-name"></span><span class="qp-usage-chev" aria-hidden="true">›</span></a>
+    </div>
+    <div class="qp-foot-meta">
+      <span data-i18n="quota.foot">仅读取本机官方状态，不消耗模型额度</span>
+      <span id="qp-cooldown" class="qp-cooldown"></span>
+    </div>
+  </footer>
+</div>
+<div class="visually-hidden" role="status" aria-live="polite" id="quota-live-status"></div>
+
+<div id="calico-head-pop" class="calico-pop chp-pop" popover="auto" role="dialog"
+     data-i18n-aria="calico.head.popAria" aria-label="Calico 模型与上下文"></div>
+
+<div id="side-plugins-pop" class="side-plugins-pop" popover="auto" role="dialog"
+     data-i18n-aria="side.pluginPages" aria-label="插件页面"></div>
+
+<div id="hub-switch-pop" class="hub-switch-pop" popover="auto" role="dialog"
+     data-i18n-aria="hub.switchAria" aria-label="切换 Hub"></div>
+
+<!-- ───────────── mobile connect dialog (QR pairing + notification channels) ───────────── -->
+<dialog id="mobile-connect-sheet" class="sheet mobile-connect-sheet" aria-labelledby="mc-title">
+  <div class="mc-box">
+    <header class="mc-head">
+      <div>
+        <h2 id="mc-title" class="mc-title" data-i18n="nudge.sheetTitle">在手机上接着看</h2>
+        <p class="mc-sub" data-i18n="nudge.sheetSub">合上电脑后，随时用手机查看进展或拍板确认。</p>
+      </div>
+      <button type="button" class="icon-btn mc-close" id="mc-close" data-i18n-aria="common.close" data-i18n-title="common.close" aria-label="关闭" title="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="mc-body" id="mc-body"></div>
+  </div>
+</dialog>
+
+<div class="sel-quote-pop" id="sel-quote-pop" role="toolbar" focusgroup="toolbar wrap" data-i18n-aria="calico.selQuoteBarAria" aria-label="选区操作" aria-hidden="true">
+  <button type="button" class="sel-quote-btn" id="sel-quote-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg><span data-i18n="calico.quoteReply">引用回复</span></button>
+  <span class="sel-quote-sep" role="separator" aria-orientation="vertical"></span>
+  <button type="button" class="sel-quote-btn" id="sel-share-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span data-i18n="share.btn">分享图</span></button>
+</div>
+
+<!-- ───────────── project session preview (read-only, non-modal) + owner menu + undo ───────────── -->
+<dialog class="proj-preview" id="proj-preview" aria-labelledby="proj-pv-title"></dialog>
+<div class="proj-owner-menu" id="proj-owner-menu" popover="auto" data-i18n-aria="projects.ownerMenuAria" aria-label="更改会话归属"></div>
+<div class="proj-owner-menu" id="proj-side-menu" popover="auto"></div>
+<div class="proj-owner-menu" id="remind-menu" popover="auto" role="group" data-i18n-aria="remind.aria" aria-label="这个会话的提醒"></div>
+<div class="proj-undo" id="proj-undo" popover="manual" role="status" aria-live="polite"></div>
+
+<div class="toasts" id="toasts" popover="manual" role="region" data-i18n-aria="common.notifRegion" aria-label="通知" aria-live="polite" aria-atomic="false"></div>
+
+<!-- #t16637 ultra-light boot watchdog: if /app.js never executes (hub restart
+     or a network switch mid-load), #app and #login stay hidden and this inline
+     fallback surfaces a bilingual reload prompt instead of a silent white page.
+     app.js cancels the timer on its very first statement. Zero dependencies. -->
+<style>
+  #boot-watchdog{position:fixed;inset:0;z-index:99999;display:none;align-items:center;justify-content:center;padding:24px;
+    background:#ffffff;color:#111111;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;}
+  #boot-watchdog.is-show{display:flex;}
+  #boot-watchdog .bw-card{max-width:360px;width:100%;text-align:center;}
+  #boot-watchdog .bw-mark{width:46px;height:46px;margin:0 auto 14px;border-radius:13px;border:1px solid #e9e9e6;
+    display:grid;place-items:center;color:#111111;background:#ffffff;}
+  #boot-watchdog .bw-mark img{width:27px;height:27px;}
+  #boot-watchdog h1{margin:0 0 7px;font-size:16px;font-weight:600;letter-spacing:-.01em;line-height:1.4;}
+  #boot-watchdog p{margin:0 0 20px;font-size:13px;line-height:1.65;color:#555555;}
+  #boot-watchdog button{height:38px;padding:0 20px;border-radius:9px;border:1px solid #dcdcd8;
+    background:#111111;color:#ffffff;font-size:13.5px;font-weight:500;cursor:pointer;
+    font-family:inherit;transition:transform .12s ease,opacity .15s ease;}
+  #boot-watchdog button:hover{opacity:.9;}
+  #boot-watchdog button:active{transform:scale(.98);}
+  :root[data-theme="dark"] #boot-watchdog{background:#111113;color:#ededeb;}
+  :root[data-theme="dark"] #boot-watchdog .bw-mark{background:#18181b;border-color:#26262b;color:#ededeb;}
+  :root[data-theme="dark"] #boot-watchdog p{color:#a8a8a3;}
+  :root[data-theme="dark"] #boot-watchdog button{background:#dcdcd9;color:#111113;border-color:#dcdcd9;}
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) #boot-watchdog{background:#111113;color:#ededeb;}
+    :root:not([data-theme="light"]) #boot-watchdog .bw-mark{background:#18181b;border-color:#26262b;color:#ededeb;}
+    :root:not([data-theme="light"]) #boot-watchdog p{color:#a8a8a3;}
+    :root:not([data-theme="light"]) #boot-watchdog button{background:#dcdcd9;color:#111113;border-color:#dcdcd9;}
+  }
+</style>
+<script>
+(function () {
+  "use strict";
+  var TIMEOUT_MS = 3500;
+  var timer = 0, shown = false;
+
+  function watchdogLang() {
+    var ds = document.documentElement && document.documentElement.dataset;
+    var dl = ds && ds.lang ? String(ds.lang) : "";
+    if (dl === "zh" || dl.indexOf("zh") === 0) return "zh";
+    if (dl === "en" || dl.indexOf("en") === 0) return "en";
+    var n = navigator.language || (navigator.languages && navigator.languages[0]) || "";
+    return /^zh(?:[-_]|$)/i.test(n) ? "zh" : "en";
+  }
+
+  function buildWatchdog() {
+    var zh = watchdogLang() === "zh";
+    var box = document.createElement("div");
+    box.id = "boot-watchdog";
+    box.setAttribute("role", "alert");
+    box.innerHTML =
+      '<div class="bw-card">' +
+        '<div class="bw-mark" aria-hidden="true">' +
+          '<img src="icon.svg" alt="">' +
+        '</div>' +
+        '<h1>' + (zh ? "页面资源加载失败" : "Failed to load Calico") + '</h1>' +
+        '<p>' + (zh
+          ? "Calico 的界面脚本未能加载，通常是 Hub 重启或网络切换瞬间中断。请重新加载页面。"
+          : "Calico’s interface script failed to load, usually because the hub restarted or the network changed. Please reload the page.") + '</p>' +
+        '<button type="button" id="boot-watchdog-reload">' + (zh ? "重新加载" : "Reload") + '</button>' +
+      '</div>';
+    document.body.appendChild(box);
+    var btn = box.querySelector("#boot-watchdog-reload");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        try { location.reload(); } catch (e) { location.href = location.href; }
+      });
+    }
+    return box;
+  }
+
+  function rootVisible(id) {
+    var el = document.getElementById(id);
+    if (!el || el.hasAttribute("hidden")) return false;
+    try {
+      var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (cs && cs.display === "none") return false;
+    } catch (e) {}
+    return true;
+  }
+
+  function fireWatchdog() {
+    timer = 0;
+    if (shown) return;
+    // app.js boots and cancels this timer; reaching here means the bundle never
+    // ran. Re-check the roots in case a later inline path already un-hid them.
+    if (rootVisible("app") || rootVisible("login")) return;
+    shown = true;
+    var box = buildWatchdog();
+    box.classList.add("is-show");
+  }
+
+  window.__calicoBootWatchdog = {
+    cancel: function () { if (timer) { clearTimeout(timer); timer = 0; } },
+    fire: fireWatchdog
+  };
+  timer = setTimeout(fireWatchdog, TIMEOUT_MS);
+})();
+</script>
+<script src="/i18n.js"></script>
+<script src="/cache.js"></script>
+<script src="/quota.js"></script>
+<script src="/vendor/cm-composer.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

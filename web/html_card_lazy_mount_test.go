@@ -1,0 +1,412 @@
+package web
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestHtmlAttachmentCardLazyMountAndLargeDefer verifies P3 HTML attachment
+// card lazy mounting:
+//   - Fast-scroll fly-by past html-file cards triggers 0 fetches & 0 iframe mounts.
+//   - Active scroll holds mounting until scrollend / settle idle, then mounts normal files.
+//   - Large HTML attachments (>512 KiB) cancel response stream early via X-File-Size,
+//     render a quiet accessible click-to-preview placeholder (.rv-html-defer) without
+//     blocking the main thread, survive SSE re-renders via liveAnchorKey / carryRichVisualState,
+//     and mount the sandboxed iframe on user click.
+func TestHtmlAttachmentCardLazyMountAndLargeDefer(t *testing.T) {
+	t.Parallel()
+
+	script := `
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const bundle = require("./scripts/web-bundle.cjs");
+
+const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
+const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
+
+function verifyBundle(label, appSrc, cssSrc) {
+  // 1) Static CSS hygiene for .rv-html-defer
+  assert.ok(cssSrc.includes(".rv-html-defer {"), label + ": missing .rv-html-defer rule");
+  assert.ok(cssSrc.includes(':root[data-theme="dark"] .rv-html-defer'), label + ": missing dark theme token for .rv-html-defer");
+  assert.ok(cssSrc.includes("#v-calico .viewer.chatbg.is-scrolling .rv-html-defer"), label + ": missing .is-scrolling freeze for .rv-html-defer");
+  assert.ok(!/\.rv-html-defer[^{]*\{[^}]*(?:translate3d|will-change)/s.test(cssSrc), label + ": .rv-html-defer must not use translate3d or will-change");
+
+  const idxEnd = appSrc.lastIndexOf("})();");
+  const bootPos = appSrc.lastIndexOf("  boot();\n", idxEnd);
+  assert.ok(idxEnd > 0 && bootPos > 0, label + ": missing boot tail");
+
+  const expose = [
+    "  globalThis.__H = {",
+    "    observeRichVisuals,",
+    "    mountHtmlCard,",
+    "    disposeHtmlCard,",
+    "    carryRichVisualState,",
+    "    patchAssistantBlocksFrom,",
+    "    htmlFileCache,",
+    "    htmlFileDeferredSizes,",
+    "    htmlCardFrames,",
+    "  };",
+  ].join("\n");
+  const injected = appSrc.slice(0, bootPos) + expose + "\n" + appSrc.slice(idxEnd);
+
+  let nowMs = 1000;
+  let seq = 1;
+  const timers = new Map();
+  const ioList = [];
+  const fetchCalls = [];
+  let bootDone = false;
+
+  function makeClassList(owner) {
+    const set = new Set();
+    const sync = () => { owner._className = [...set].join(" "); };
+    return {
+      add: (...cs) => { for (const c of cs) if (c) set.add(c); sync(); },
+      remove: (...cs) => { for (const c of cs) set.delete(c); sync(); },
+      toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); sync(); return on; },
+      contains: (c) => set.has(c),
+      setFromString: (s) => { set.clear(); for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c); sync(); },
+    };
+  }
+
+  function matchesSimple(el, sel) {
+    const s = sel.trim();
+    if (!s) return false;
+    if (s.includes(",")) return s.split(",").some((p) => matchesSimple(el, p));
+    let rest = s;
+    const tagM = rest.match(/^([a-zA-Z0-9_-]+)/);
+    if (tagM) {
+      if (el.tagName !== tagM[1].toUpperCase()) return false;
+      rest = rest.slice(tagM[0].length);
+    }
+    for (const im of rest.matchAll(/#([a-zA-Z0-9_-]+)/g)) {
+      if (el.id !== im[1]) return false;
+    }
+    rest = rest.replace(/#[a-zA-Z0-9_-]+/g, "");
+    const attrRe = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+    let am;
+    while ((am = attrRe.exec(rest)) !== null) {
+      if (!el.hasAttribute(am[1])) return false;
+      if (am[2] !== undefined && el.getAttribute(am[1]) !== am[2]) return false;
+    }
+    rest = rest.replace(attrRe, "");
+    for (const cm of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!el.classList.contains(cm[1])) return false;
+    }
+    return true;
+  }
+
+  const docEl = makeEl("html");
+  const headEl = makeEl("head");
+  const bodyEl = makeEl("body");
+  function makeEl(tag = "div") {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      localName: String(tag).toLowerCase(),
+      nodeType: 1,
+      id: "",
+      hidden: false,
+      _className: "",
+      _html: "",
+      textContent: "",
+      children: [],
+      dataset: {},
+      style: { height: "", minHeight: "", colorScheme: "", setProperty() {}, removeProperty() {}, getPropertyValue() { return ""; } },
+      get className() { return el._className; },
+      set className(v) { el.classList.setFromString(v); },
+      get innerHTML() { return el._html; },
+      set innerHTML(v) {
+        el._html = String(v || "");
+        el.children = [];
+        if (el._html.includes("data-rv-load-html")) {
+          const btn = makeEl("button");
+          btn.className = "rv-html-defer";
+          btn.setAttribute("data-rv-load-html", "");
+          btn._html = el._html;
+          el.appendChild(btn);
+        } else if (el._html.includes("rv-html-skeleton")) {
+          const sk = makeEl("div");
+          sk.className = "rv-html-skeleton";
+          el.appendChild(sk);
+        }
+      },
+      get firstChild() { return el.children[0] || null; },
+      get childElementCount() { return el.children.length; },
+      get nextSibling() {
+        const p = el.parentNode;
+        if (!p) return null;
+        const i = p.children.indexOf(el);
+        return i >= 0 && i + 1 < p.children.length ? p.children[i + 1] : null;
+      },
+      get isConnected() {
+        let cur = el;
+        while (cur) {
+          if (cur === bodyEl || cur === headEl || cur === docEl) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      setAttribute(k, v) {
+        const sv = String(v);
+        attrs.set(k, sv);
+        if (k === "id") el.id = sv;
+        if (k === "class") el.className = sv;
+        if (k.startsWith("data-")) {
+          const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          el.dataset[dk] = sv;
+        }
+      },
+      getAttribute(k) {
+        if (k === "id" && el.id) return el.id;
+        if (k.startsWith("data-")) {
+          const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          if (dk in el.dataset) return String(el.dataset[dk]);
+        }
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      hasAttribute(k) { return el.getAttribute(k) !== null; },
+      removeAttribute(k) {
+        attrs.delete(k);
+        if (k.startsWith("data-")) {
+          const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          delete el.dataset[dk];
+        }
+      },
+      appendChild(c) {
+        if (c && c.nodeType === 11) { for (const k of [...c.children]) el.appendChild(k); return c; }
+        if (c.parentNode && c.parentNode.removeChild) c.parentNode.removeChild(c);
+        c.parentNode = el;
+        el.children.push(c);
+        return c;
+      },
+      append(...ns) { for (const n of ns) if (n && typeof n === "object") el.appendChild(n); },
+      prepend(...ns) { for (const n of ns.reverse()) if (n && typeof n === "object") el.insertBefore(n, el.firstChild); },
+      replaceChildren(...ns) { el.children = []; el.append(...ns); },
+      focus() {}, blur() {}, click() {},
+      insertBefore(c, ref) {
+        if (!ref) return el.appendChild(c);
+        if (c.parentNode && c.parentNode.removeChild) c.parentNode.removeChild(c);
+        c.parentNode = el;
+        const i = el.children.indexOf(ref);
+        if (i < 0) el.children.push(c);
+        else el.children.splice(i, 0, c);
+        return c;
+      },
+      removeChild(c) {
+        const i = el.children.indexOf(c);
+        if (i >= 0) { el.children.splice(i, 1); c.parentNode = null; }
+        return c;
+      },
+      remove() { if (el.parentNode) el.parentNode.removeChild(el); },
+      contains(other) { let c = other; while (c) { if (c === el) return true; c = c.parentNode; } return false; },
+      closest(sel) { let c = el; while (c && c.nodeType === 1) { if (matchesSimple(c, sel)) return c; c = c.parentNode; } return null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = sel.trim().split(/\s+/);
+        const leaf = parts[parts.length - 1];
+        const walk = (n) => { for (const c of n.children || []) { if (matchesSimple(c, leaf)) out.push(c); walk(c); } };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || (!bootDone ? makeEl("div") : null); },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      removeEventListener(type, fn) { const a = listeners.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+      dispatch(type, ev = {}) { for (const fn of [...(listeners.get(type) || [])]) fn({ target: el, preventDefault() {}, ...ev }); },
+      getBoundingClientRect() { return { top: 0, left: 0, width: 600, height: 240, right: 600, bottom: 240 }; },
+    };
+    Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
+    el.classList = makeClassList(el);
+    return el;
+  }
+
+  class MockIO {
+    constructor(cb, opts = {}) { this.cb = cb; this.opts = opts; this.targets = new Set(); ioList.push(this); }
+    observe(el) { this.targets.add(el); }
+    unobserve(el) { this.targets.delete(el); }
+    disconnect() { this.targets.clear(); }
+    emit(el, isIntersecting) { if (this.targets.has(el)) this.cb([{ target: el, isIntersecting }], this); }
+  }
+
+  const docListeners = new Map();
+  let canceledBodies = 0;
+  const ctx = {
+    console, Math, Date, JSON, RegExp, Array, Object, String, Number, Boolean, Set, Map, WeakMap, Promise, Error,
+    URL, URLSearchParams, Blob, encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN, isFinite,
+    setTimeout: (fn, ms = 0) => { const id = seq++; timers.set(id, { fn, due: nowMs + ms }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    setInterval: () => seq++, clearInterval() {},
+    requestAnimationFrame: (fn) => { fn(nowMs); return seq++; }, cancelAnimationFrame() {},
+    performance: { now: () => nowMs },
+    innerWidth: 1440, innerHeight: 900,
+    navigator: { userAgent: "NodeTest", language: "zh-CN", languages: ["zh-CN"] },
+    location: { protocol: "http:", host: "127.0.0.1:7788", origin: "http://127.0.0.1:7788", pathname: "/", search: "", hash: "#/calico" },
+    history: { replaceState() {}, pushState() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => "" }),
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    EventSource: class { addEventListener() {} close() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: MockIO,
+    MutationObserver: class { observe() {} disconnect() {} },
+    HTMLDialogElement: { prototype: { closedBy: "any" } },
+    HTMLElement: class {}, Element: class {}, Node: class {},
+    Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    fetch: async (url) => {
+      fetchCalls.push(String(url));
+      if (String(url).includes("big-report.html")) {
+        return {
+          ok: true, status: 200,
+          headers: { get: (k) => ({ "X-File-Size": String(2537472), "X-File-Path": "~/reports/big-report.html" })[k] || null },
+          body: { cancel: () => { canceledBodies++; } },
+          text: async () => "<!doctype html><html><body>Big Report Body</body></html>",
+        };
+      }
+      return {
+        ok: true, status: 200,
+        headers: { get: (k) => ({ "X-File-Size": "4096", "X-File-Path": "~/reports/small-card.html" })[k] || null },
+        body: { cancel: () => { canceledBodies++; } },
+        text: async () => "<!doctype html><html><body>Small Card</body></html>",
+      };
+    },
+    document: {
+      hidden: false, visibilityState: "visible",
+      hasFocus: () => true,
+      head: headEl, body: bodyEl, documentElement: docEl,
+      addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+      removeEventListener() {},
+      dispatch(t, ev) { for (const fn of [...(docListeners.get(t) || [])]) fn({ preventDefault() {}, ...ev }); },
+      querySelector() { return !bootDone ? makeEl("div") : null; },
+      querySelectorAll() { return []; },
+      getElementById() { return makeEl("div"); },
+      createElement(tag) {
+        const e = makeEl(tag);
+        if (String(tag).toLowerCase() === "iframe") {
+          e.contentWindow = { postMessage() {} };
+          e.srcdoc = "";
+        }
+        return e;
+      },
+      createDocumentFragment() { const f = makeEl("#frag"); f.nodeType = 11; return f; },
+    },
+  };
+  ctx.window = ctx; ctx.globalThis = ctx; ctx.self = ctx;
+
+  vm.createContext(ctx);
+  vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+  vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
+  vm.runInContext(injected, ctx, { filename: label + "/app.js" });
+  bootDone = true;
+  const H = ctx.__H;
+
+  function advance(ms) {
+    nowMs += ms;
+    let guard = 0;
+    while (guard++ < 30) {
+      const due = [...timers.entries()].filter(([, t]) => t.due <= nowMs);
+      if (!due.length) break;
+      for (const [id, t] of due) { timers.delete(id); t.fn(); }
+    }
+  }
+
+  function makeFileCard(filePath, hash) {
+    const card = makeEl("section");
+    card.className = "snap-card rv-card rv-html-card is-pending";
+    card.setAttribute("data-rv-kind", "html-file");
+    card.setAttribute("data-rv-path", filePath);
+    card.setAttribute("data-rv-hash", hash);
+    const stage = makeEl("div");
+    stage.className = "rv-html-stage";
+    stage.setAttribute("data-rv-stage", "");
+    const sk = makeEl("div");
+    sk.className = "rv-html-skeleton";
+    stage.appendChild(sk);
+    card.appendChild(stage);
+    return { card, stage };
+  }
+
+  const viewer = makeEl("div");
+  viewer.className = "viewer chatbg";
+  bodyEl.appendChild(viewer);
+
+  // Case 1: Fast-scroll fly-by past big HTML attachment -> ZERO fetch, ZERO iframe!
+  const big1 = makeFileCard("~/reports/big-report.html", "h-big-1");
+  viewer.appendChild(big1.card);
+  H.observeRichVisuals(viewer);
+  const fileIO = ioList.find((io) => io.targets.has(big1.card));
+  assert.ok(fileIO, label + ": html-file card observed by dedicated html-file IO");
+  assert.equal(fileIO.opts.rootMargin, "80px 0px", label + ": html-file IO uses tight 80px rootMargin");
+
+  viewer.classList.add("is-scrolling");
+  viewer.dispatch("scroll");
+  fileIO.emit(big1.card, true);
+  advance(60);
+  viewer.dispatch("scroll");
+  fileIO.emit(big1.card, false); // flew past viewport before settling!
+  viewer.classList.remove("is-scrolling");
+  viewer.dispatch("scrollend");
+  advance(300);
+  assert.equal(fetchCalls.length, 0, label + ": fast-scroll fly-by must issue 0 /api/file fetches");
+  assert.equal(big1.stage.querySelector("iframe"), null, label + ": fast-scroll fly-by must mount 0 iframes");
+
+  // Case 2: User scrolls back and STOPS on big 2.4 MiB HTML attachment -> early cancel + quiet click placeholder!
+  fileIO.emit(big1.card, true);
+  advance(200);
+  return Promise.resolve().then(async () => {
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fetchCalls.length, 1, label + ": settled dwell probes big HTML header once");
+    assert.equal(canceledBodies, 1, label + ": large HTML auto-probe cancels response body early via X-File-Size");
+    assert.equal(big1.stage.querySelector("iframe"), null, label + ": large HTML (>512 KiB) must NOT auto-mount iframe");
+    assert.equal(big1.card.classList.contains("is-deferred"), true, label + ": large HTML transitions to .is-deferred");
+    assert.equal(big1.card.classList.contains("is-pending"), false, label + ": deferred card drops .is-pending so jump settle never stalls");
+    const deferBtn = big1.stage.querySelector("[data-rv-load-html]");
+    assert.ok(deferBtn, label + ": renders accessible click-to-preview button");
+    assert.ok(big1.stage.innerHTML.includes("2.4 MB") && big1.stage.innerHTML.includes("big-report.html"), label + ": placeholder shows filename and formatted size");
+
+    // SSE re-render preserves deferred state without re-fetching
+    const freshWrap = makeEl("div");
+    const freshBig = makeFileCard("~/reports/big-report.html", "h-big-1");
+    freshWrap.appendChild(freshBig.card);
+    H.carryRichVisualState(viewer, freshWrap);
+    assert.equal(freshBig.card.classList.contains("is-deferred"), true, label + ": carryRichVisualState preserves deferred state");
+
+    // Clicking the placeholder force-mounts the sandboxed iframe cleanly
+    ctx.document.dispatch("click", { target: deferBtn });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fetchCalls.length, 2, label + ": click fetches full HTML body on demand");
+    assert.ok(big1.stage.querySelector("iframe"), label + ": click mounts sandboxed iframe");
+    assert.equal(big1.card.classList.contains("is-deferred"), false, label + ": click clears .is-deferred");
+
+    // Case 3: Small HTML file (<= 512 KiB) mounts smoothly once scroll settles!
+    const small = makeFileCard("~/reports/small-card.html", "h-small-1");
+    viewer.appendChild(small.card);
+    H.observeRichVisuals(viewer);
+    viewer.classList.add("is-scrolling");
+    viewer.dispatch("scroll");
+    fileIO.emit(small.card, true);
+    advance(100);
+    assert.equal(small.stage.querySelector("iframe"), null, label + ": active scroll holds even small html-file mount");
+    viewer.classList.remove("is-scrolling");
+    viewer.dispatch("scrollend");
+    await new Promise((r) => setImmediate(r));
+    assert.ok(small.stage.querySelector("iframe"), label + ": small html-file mounts automatically on scrollend");
+  });
+}
+
+(async () => {
+  await verifyBundle("web", bundle.readWebAppJS("."), bundle.readWebAppCSS("."));
+  console.log("OK: web HTML card lazy-mount & large-file defer verified");
+})().catch((err) => { console.error(err); process.exit(1); });
+`
+	out, err := runNodeScript(t, "..", script)
+	if err != nil {
+		t.Fatalf("node verification failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "OK:") {
+		t.Fatalf("unexpected node output: %s", string(out))
+	}
+}

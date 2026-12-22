@@ -1,0 +1,93 @@
+/* Keep the original layout, status colours and explicit coat preferences. */
+:root {
+  --apricot: #f4c795;
+  --fold: #f7c499;
+  --apricot-ink: #432811;
+  --apricot-ring: #c66d30;
+  --composer-focus: #8ec5f2;
+  --composer-glow: rgb(120 182 240 / .30);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --composer-focus: #7ab6ea;
+    --composer-glow: rgb(110 170 240 / .34);
+  }
+}
+:root[data-theme="dark"] {
+  --composer-focus: #7ab6ea;
+  --composer-glow: rgb(110 170 240 / .34);
+}
+:root:not([data-coat]):not([data-theme="dark"]),
+:root[data-coat="default"]:not([data-theme="dark"]) {
+  --user-bubble-bg: #f2f2f3;
+  --user-bubble-fg: #242427;
+  --composer-bg: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):is(:not([data-coat]), [data-coat="default"]) {
+    --user-bubble-bg: var(--human-bg);
+    --user-bubble-fg: var(--human-line);
+    --composer-bg: var(--bg);
+  }
+}
+.msg.user:not(.is-media-only), .td-text.td-user-text {
+  position: relative;
+  padding: 8px 24px 8px 16px;
+  border-radius: 13px 4px 13px 13px;
+  background: var(--user-bubble-bg);
+  color: var(--user-bubble-fg);
+  clip-path: polygon(0 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%);
+}
+.msg.user:not(.is-media-only)::after, .td-text.td-user-text::after {
+  content: "";
+  position: absolute;
+  top: 0; right: 0;
+  width: 13px; height: 13px;
+  border-radius: 0 0 0 4px;
+  background: var(--fold);
+  clip-path: polygon(0 0, 0 100%, 100% 100%);
+  transform: rotate3d(1, 1, 0, 0deg);
+  pointer-events: none;
+}
+:is(.msg.user:not(.is-media-only), .td-text.td-user-text):is(:hover, :active, :focus-visible) {
+  clip-path: polygon(0 0, 100% 0, 100% 0, 100% 100%, 0 100%);
+}
+:is(.msg.user:not(.is-media-only), .td-text.td-user-text):is(:hover, :active, :focus-visible)::after {
+  transform: rotate3d(1, 1, 0, 180deg);
+  background-color: var(--user-bubble-bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .msg.user:not(.is-media-only), .td-text.td-user-text { transition: clip-path .42s ease-in-out; }
+  .msg.user:not(.is-media-only)::after, .td-text.td-user-text::after {
+    transition: transform .42s ease-in-out, background-color .42s ease-in-out;
+  }
+}
+button.send {
+  background: var(--apricot);
+  color: var(--apricot-ink);
+  transition: transform 90ms ease, opacity .15s, background-color .17s, color .17s;
+}
+button.send:enabled:hover { background: #efb57c; }
+button.send:disabled { background: #8a8a8e2e; color: #8a8a8e; opacity: 1; }
+.cbox { transition: border-color .15s, box-shadow .15s; }
+.cbox:focus-within, .td-cbox:focus-within { border-color: var(--composer-focus); }
+.cbox:focus-within { box-shadow: 0 0 11px var(--composer-glow), var(--shadow); }
+.td-cbox:focus-within { box-shadow: 0 0 11px var(--composer-glow); }
+.notepane .np-tab-dot.is-unread-only, .notepane .th-pop-dot.is-unread {
+  background: var(--apricot-ring);
+}
+.book-nap, .dev-computers-card .dev-auto-upd { display: none; }
+@media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
+  /* Clip the scrolling card, leaving its decorative top edge visible. */
+  .notepane { contain: layout style; overflow: visible; }
+  .notepane > .np-inner { border-radius: inherit; overflow: hidden; }
+  .app:not(.has-drawer) .notepane:not(.is-hidden) > .book-nap {
+    display: block;
+    position: absolute;
+    right: 24px; top: -26px;
+    width: 66px; height: 31px;
+    z-index: 2;
+    pointer-events: none;
+    user-select: none;
+  }
+}

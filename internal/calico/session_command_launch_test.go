@@ -1,0 +1,228 @@
+package calico
+
+import (
+	"encoding/json"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// sessionHerdr is the fake herdr of sessionCommandHub. It opens pane w1:p1,
+// whose agent herdr says runs told ("" none); pane.list shows that pane once
+// listed and fails while down. It keeps each agent's start args and each
+// prompt's text.
+type sessionHerdr struct {
+	mu           sync.Mutex
+	told         string
+	listed, down bool
+	starts       [][]string
+	prompts      []string
+}
+
+func (f *sessionHerdr) set(change func(*sessionHerdr)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
+func (f *sessionHerdr) started() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.starts)
+}
+
+func (f *sessionHerdr) prompted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.prompts)
+}
+
+func sessionCommandHub(t *testing.T) (*testAPIHub, *sessionHerdr) {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	fakeAgentBins(t, "claude")
+	isolateHistory(t)
+	isolateForkOrigins(t)
+	h, f := newTestAPIHub(t, "hub"), &sessionHerdr{}
+	startFakeHerdrSocket(t, filepath.Join(h.dir, "herdr.sock"), func(method string, p map[string]any) (any, *HerdrError, bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch method {
+		case "workspace.create":
+			return map[string]any{"workspace": map[string]any{"workspace_id": "w1"}, "root_pane": map[string]any{"pane_id": "w1:p1"}}, nil, false
+		case "agent.start":
+			list, _ := p["args"].([]any)
+			args := []string{}
+			for _, a := range list {
+				args = append(args, a.(string))
+			}
+			f.starts = append(f.starts, args)
+		case "agent.prompt":
+			text, _ := p["text"].(string)
+			f.prompts = append(f.prompts, text)
+		case "agent.get":
+			if f.told != "" {
+				return map[string]any{"agent": map[string]any{"agent_session": map[string]any{"kind": "id", "value": f.told}}}, nil, false
+			}
+		case "pane.list":
+			if f.down {
+				return nil, &HerdrError{Code: "unavailable", Message: "herdr is down"}, false
+			}
+			if f.listed {
+				return map[string]any{"panes": []map[string]any{{"pane_id": "w1:p1", "workspace_id": "w1"}}}, nil, false
+			}
+		}
+		return map[string]any{}, nil, false
+	})
+	return h, f
+}
+
+func postSessionCommand(h *testAPIHub, action string, target, input map[string]any) (int, map[string]any) {
+	h.t.Helper()
+	resp, raw := h.doOwner(http.MethodPost, "/api/session/"+action, map[string]any{"target": target, "input": input})
+	var v map[string]any
+	_ = json.Unmarshal(raw, &v)
+	return resp.StatusCode, v
+}
+
+// An ended session reopens only as the Hub lists it now, by its own record:
+// an old or other identity, a read-only entry, or a message where it takes
+// none starts nothing; the one it allows starts once, with the record's args
+// and model, never the page's, its message typed in only once herdr says its
+// pane runs that very session. With no pane writing it, nothing starts while
+// herdr can't list what runs; reopened, it isn't started again, listed yet or
+// not, herdr listing or not.
+func TestResumeCommand(t *testing.T) {
+	h, f := sessionCommandHub(t)
+	const native, other = "55555555-5555-4555-8555-555555555555", "88888888-8888-4888-8888-888888888888"
+	history.Lock()
+	history.list, history.loaded = []*Ended{
+		{ID: "h-off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Reason: "off_duty", Ended: time.Now()},
+		{ID: "h-other", Kind: "claude", Session: other, Cwd: h.dir, Reason: "off_duty", Ended: time.Now()},
+		{ID: "h-done", Kind: "claude", Session: "66666666-6666-4666-8666-666666666666", Cwd: h.dir, Ended: time.Now()},
+		{ID: "h-read", Kind: "claude", Cwd: h.dir, Ended: time.Now()},
+	}, true
+	history.Unlock()
+	_, raw := h.doOwner(http.MethodGet, "/api/history", nil)
+	var hist struct {
+		Sessions []*Ended `json:"sessions"`
+	}
+	_ = json.Unmarshal(raw, &hist)
+	view := map[string]map[string]any{}
+	for _, e := range hist.Sessions {
+		view[e.ID] = map[string]any{"id": e.ID, "sid": e.SID, "machine": e.Machine, "kind": e.Kind, "session": e.Session}
+	}
+	if off := view["h-off"]; off == nil || off["sid"] == "" || len(view) != 4 {
+		t.Fatalf("history = %s", raw)
+	}
+	with := func(id, k string, v any) map[string]any {
+		out := maps.Clone(view[id])
+		out[k] = v
+		return out
+	}
+	send := map[string]any{"label": "接着", "prompt": "接着做", "args": []string{"--dangerously-skip-permissions"}}
+	for _, tc := range []struct {
+		why, action string
+		target      map[string]any
+		input       map[string]any
+		code        int
+		reason      string
+	}{
+		{"an old sid", "resume-send", with("h-off", "sid", "s-old"), send, 409, "target_changed"},
+		{"another session", "resume-send", with("h-off", "session", "77777777-7777-4777-8777-777777777777"), send, 409, "target_changed"},
+		{"another machine", "resume", with("h-off", "machine", "mac"), map[string]any{}, 409, "target_changed"},
+		{"a pane's binding too", "resume", with("h-off", "binding", "b1"), map[string]any{}, 409, "target_changed"},
+		{"gone from history", "resume", with("h-off", "id", "h-gone"), map[string]any{}, 409, "target_changed"},
+		{"read only", "resume", view["h-read"], map[string]any{}, 409, "action_unavailable"},
+		{"a message it takes none of", "resume-send", view["h-done"], send, 409, "action_unavailable"},
+		{"a message with the continue button", "resume", view["h-off"], send, 400, ""},
+	} {
+		if code, r := postSessionCommand(h, tc.action, tc.target, tc.input); code != tc.code || tc.reason != "" && r["code"] != tc.reason {
+			t.Errorf("%s: %d %v, want %d %s", tc.why, code, r, tc.code, tc.reason)
+		}
+	}
+	f.set(func(f *sessionHerdr) { f.down = true })
+	if code, r := postSessionCommand(h, "resume", view["h-off"], map[string]any{}); code != http.StatusBadGateway {
+		t.Errorf("resume while herdr can't list = %d %v", code, r)
+	}
+	f.set(func(f *sessionHerdr) { f.down = false })
+	if n := len(f.started()); n != 0 {
+		t.Fatalf("refused commands started %d agents", n)
+	}
+
+	// Its pane runs another session: the message stays out.
+	f.set(func(f *sessionHerdr) { f.told = native })
+	code, r := postSessionCommand(h, "resume-send", view["h-other"], send)
+	if w, _ := r["warning"].(string); code != http.StatusAccepted || r["sent"] != false || !strings.Contains(w, "另一个会话") ||
+		len(f.started()) != 1 || len(f.prompted()) != 0 {
+		t.Fatalf("resume-send into another session = %d %v, prompts %q", code, r, f.prompted())
+	}
+
+	code, r = postSessionCommand(h, "resume-send", view["h-off"], send)
+	runs := f.started()
+	if code != http.StatusOK || r["pane_id"] != "w1:p1" || r["sid"] != view["h-off"]["sid"] || r["sent"] != true || len(runs) != 2 ||
+		!slices.Equal(f.prompted(), []string{"接着做"}) {
+		t.Fatalf("resume-send = %d %v, %d starts, prompts %q", code, r, len(runs), f.prompted())
+	}
+	if args := strings.Join(runs[1], " "); !strings.Contains(args, "--resume "+native) || !strings.Contains(args, "--model opus") ||
+		strings.Contains(args, "--dangerously-skip-permissions") {
+		t.Fatalf("resumed with %q", args)
+	}
+
+	for _, tc := range []struct {
+		why   string
+		herdr func(*sessionHerdr)
+	}{
+		{"not listed yet", func(*sessionHerdr) {}},
+		{"listed", func(f *sessionHerdr) { f.listed = true }},
+		{"herdr can't list", func(f *sessionHerdr) { f.down = true }},
+	} {
+		f.set(tc.herdr)
+		if code, r := postSessionCommand(h, "resume", view["h-off"], map[string]any{}); code != http.StatusConflict || r["code"] != "session_live" || r["pane_id"] != "w1:p1" {
+			t.Errorf("resume of a running session, %s = %d %v", tc.why, code, r)
+		}
+	}
+	if n := len(f.started()); n != 2 {
+		t.Fatalf("%d starts, want 2", n)
+	}
+}
+
+// A launch command starts only a fresh session on the machine it names, with
+// the picks its launch actions allow.
+func TestLaunchCommandChecksSettings(t *testing.T) {
+	h, f := sessionCommandHub(t)
+	started := f.started
+	here := map[string]any{"machine": ""}
+	for _, tc := range []struct {
+		why    string
+		target map[string]any
+		input  map[string]any
+		code   int
+	}{
+		{"resume args", here, map[string]any{"kind": "claude", "cwd": h.dir, "args": resumeArgs("claude", "55555555-5555-4555-8555-555555555555")}, 400},
+		{"another machine than its target", here, map[string]any{"kind": "claude", "cwd": h.dir, "machine": "mac"}, 400},
+		{"a session's target", map[string]any{"machine": "", "sid": "s1"}, map[string]any{"kind": "claude", "cwd": h.dir}, 400},
+		{"an offline machine", map[string]any{"machine": "mac"}, map[string]any{"kind": "claude", "machine": "mac"}, 503},
+		{"another agent's mode", here, map[string]any{"kind": "codex", "cwd": h.dir, "permission": "plan"}, 400},
+		{"an effort a model sets itself", here, map[string]any{"kind": "cursor", "cwd": h.dir, "model": "claude-opus-4-8[context=1m,effort=high]", "effort": "max"}, 400},
+		{"an effort for a shell", here, map[string]any{"kind": "shell", "cwd": h.dir, "effort": "high"}, 400},
+		{"a model for a shell", here, map[string]any{"kind": "shell", "cwd": h.dir, "model": "opus"}, 400},
+		{"an unknown agent", here, map[string]any{"kind": "nope", "cwd": h.dir}, 400},
+	} {
+		if code, r := postSessionCommand(h, "launch", tc.target, tc.input); code != tc.code || r["error"] == nil {
+			t.Errorf("%s: %d %v, want %d", tc.why, code, r, tc.code)
+		}
+	}
+	if n := len(started()); n != 0 {
+		t.Fatalf("refused launches started %d agents", n)
+	}
+	code, r := postSessionCommand(h, "launch", here, map[string]any{"kind": "claude", "name": "fresh", "cwd": h.dir, "model": "opus", "permission": "plan"})
+	if runs := started(); code != http.StatusOK || r["pane_id"] != "w1:p1" || len(runs) != 1 || !strings.Contains(strings.Join(runs[0], " "), "--permission-mode plan") {
+		t.Fatalf("launch = %d %v, started %q", code, r, runs)
+	}
+}

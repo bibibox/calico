@@ -1,0 +1,150 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// The composer's context ring: percent only with a reported window or Claude's
+// own share, tokens alone otherwise, hidden without data or outside self-built sessions, and
+// dropped whenever the chat stream opens, resets or closes.
+func TestComposerContextRing(t *testing.T) {
+	t.Parallel()
+	tmpJS := filepath.Join(t.TempDir(), "app.js")
+	if err := os.WriteFile(tmpJS, AppJS(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const html = fs.readFileSync("index.html", "utf8");
+const i18n = fs.readFileSync("i18n.js", "utf8");
+function extractFn(name) {
+  const idx = src.indexOf("function " + name + "(");
+  assert.ok(idx >= 0, "missing " + name);
+  let b = 0;
+  for (let i = src.indexOf("{", src.indexOf(")", idx)); i < src.length; i++) {
+    if (src[i] === "{") b++;
+    else if (src[i] === "}" && --b === 0) return src.slice(idx, i + 1);
+  }
+  throw new Error("unterminated " + name);
+}
+
+// Wiring: beside send in #composer, cleared on open / reset / close, redrawn by renderHead.
+const composer = html.slice(html.indexOf('id="composer"'));
+assert.ok(composer.indexOf('id="ctx-ring"') > 0 && composer.indexOf('id="ctx-ring"') < composer.indexOf('class="send"'), "ring sits before send in #composer");
+const openChat = extractFn("openChat");
+assert.match(openChat, /leaveChatFeed\(th\);\s*clearCtxUsage\(\);/);
+assert.match(openChat, /chat\.reset = \(\) => \{\s*if \(!alive\(\)\) return;\s*clearCtxUsage\(\);/);
+// The feed's connection, reopened by EventSource or the feed itself, may carry none: every (re)open drops the old usage.
+assert.match(openChat, /const alive = [^\n]*\n[\s\S]*?chat\.open = \(\) => \{ if \(alive\(\)\) clearCtxUsage\(\); \};/);
+assert.match(openChat, /chat\.usage = \(u\) => \{\s*if \(alive\(\)\) drawCtxUsage\(u, id\);/);
+assert.match(extractFn("openChatFeedES"), /es\.onopen = \(\) => \{[\s\S]*?f\.usage = null;[\s\S]*?v\.open\?\.\(\)/);
+assert.match(extractFn("closeStream"), /clearCtxUsage\(\);/);
+assert.match(extractFn("renderHead"), /drawCtxUsage\(\$\("#ctx-ring"\)\?\._ctx, current\);/);
+for (const k of ["ctxAria", "ctxTokens", "ctxCompacted", "ctxUsedOf", "ctxUsedOnly", "ctxAwaiting", "ctxCompactedAt", "ctxNoCompact", "ctxNativePct", "ctxInputUsed", "ctxCapacity"]) {
+  assert.equal(i18n.split('"detail.' + k + '":').length - 1, 2, k + " in zh and en");
+}
+
+function node() {
+  const attrs = {};
+  return { textContent: "", setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => attrs[k] };
+}
+const parts = { ".used": node(), ".ctx-ring-lbl": node(), ".ctx-ring-tip": node() };
+const cls = new Set();
+const ring = Object.assign(node(), {
+  hidden: true, _ctx: null,
+  classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) },
+  querySelector: (s) => parts[s],
+});
+const panes = { mine: { name: "mine" }, worker: { name: "w-1" } };
+const ctx = {
+  view: "pane", shell: false,
+  $: (s) => (s === "#ctx-ring" ? ring : null),
+  find: (id) => panes[id],
+  isShell: () => ctx.shell,
+  isCalicoOwned: (v) => v.name === "w-1",
+  tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]),
+  formatCalendarTimeCompact: (ms) => "T" + ms,
+};
+vm.createContext(ctx);
+vm.runInContext(["chpCompactTokens", "clearCtxUsage", "drawCtxUsage"].map(extractFn).join("\n"), ctx);
+const lbl = () => parts[".ctx-ring-lbl"].textContent, tip = () => parts[".ctx-ring-tip"].textContent;
+const arc = () => Number(parts[".used"].getAttribute("stroke-dasharray").split(" ")[0]);
+
+// Codex: a reported window gives the ring (at the actual share) and a percent.
+ctx.drawCtxUsage({ used: 42180, window: 258400 }, "mine");
+assert.equal(ring.hidden, false);
+assert.equal(lbl(), "16%");
+assert.equal(cls.has("no-pct"), false);
+assert.ok(Math.abs(arc() - 42180 / 258400 * 100) < 1e-9, String(arc()));
+assert.ok(tip().includes((42180).toLocaleString() + " / " + (258400).toLocaleString()), tip());
+assert.ok(tip().includes("已加载记录中未见压缩"), tip());
+assert.equal(ring.getAttribute("aria-label"), "上下文用量 16%");
+
+// A tiny share is "<1%", never 0%, and the ring isn't empty; past the window the number says so, the ring just fills.
+ctx.drawCtxUsage({ used: 33, window: 1000000 }, "mine");
+assert.equal(lbl(), "<1%");
+assert.ok(tip().includes("（<1%）") && !tip().includes("0%"), tip());
+assert.ok(arc() > 0 && arc() < 1, String(arc()));
+ctx.drawCtxUsage({ used: 210000, window: 200000 }, "mine");
+assert.equal(lbl(), "105%");
+assert.equal(arc(), 100);
+
+// Claude: no window, so tokens only, without a ring or a made-up percent.
+ctx.drawCtxUsage({ used: 250015 }, "mine");
+assert.equal(lbl(), "250k tokens");
+assert.equal(cls.has("no-pct"), true);
+assert.ok(!lbl().includes("%") && tip().includes("窗口上限未知"), tip());
+
+// Claude's own report: its share is the label and the ring; the input it counts
+// and the model's capacity are lines of their own, never "used / capacity (share)".
+ctx.drawCtxUsage({ used: 160000, native: true, pct: 40, capacity: 1000000 }, "mine");
+assert.equal(lbl(), "40%");
+assert.ok(Math.abs(arc() - 40) < 1e-9, String(arc()));
+assert.equal(cls.has("no-pct"), false);
+assert.deepEqual(tip().split("\n").slice(0, 3), [
+  "Claude 报告的占用比例：40%",
+  "已用输入：" + (160000).toLocaleString() + " tokens",
+  "模型容量：" + (1000000).toLocaleString() + " tokens",
+]);
+assert.ok(!tip().includes(" / "), tip());
+// A reported 0 (pct omitted) is a share, read "<1%"; no capacity, no line for it.
+ctx.drawCtxUsage({ used: 1200, native: true }, "mine");
+assert.equal(lbl(), "<1%");
+assert.ok(tip().startsWith("Claude 报告的占用比例：<1%\n") && !tip().includes("模型容量"), tip());
+
+// After a compaction, the old figure is gone until the next report.
+ctx.drawCtxUsage({ used: 0, compacted_at: 1700000000000 }, "mine");
+assert.equal(ring.hidden, false);
+assert.equal(lbl(), "已压缩");
+assert.ok(tip().includes("最近一次压缩：T1700000000000"), tip());
+ctx.drawCtxUsage({ used: 9000, window: 258400, compacted_at: 1700000000000 }, "mine");
+assert.equal(lbl(), "3%");
+
+// Nothing reported, a Calico-owned pane, or a shell: hidden.
+ctx.drawCtxUsage({}, "mine");
+assert.equal(ring.hidden, true);
+ctx.drawCtxUsage({ used: 5000, window: 200000 }, "worker");
+assert.equal(ring.hidden, true);
+ctx.shell = true;
+ctx.drawCtxUsage({ used: 5000, window: 200000 }, "mine");
+assert.equal(ring.hidden, true);
+ctx.shell = false;
+
+// Reset / switch / reconnect: cleared, and renderHead's redraw keeps it hidden.
+ctx.drawCtxUsage({ used: 5000, window: 200000 }, "mine");
+assert.equal(ring.hidden, false);
+ctx.clearCtxUsage();
+assert.equal(ring.hidden, true);
+ctx.drawCtxUsage(ring._ctx, "mine");
+assert.equal(ring.hidden, true);
+console.log("ok");
+`
+	if out, err := runNodeScript(t, "", script, tmpJS); err != nil {
+		t.Fatalf("context ring test failed: %v\n%s", err, out)
+	}
+}

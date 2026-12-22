@@ -1,0 +1,518 @@
+  // ── New personal session, from the sidebar's ＋ or a project page (which presets its project).
+  // The picker asks only for a computer (when there is more than one) and an agent, then opens that
+  // agent's blank chat (#/new). Nothing starts there: the first send starts the agent with the chat's
+  // settings and hands it that message, once (POST /api/super/project-sessions/new, which files it too).
+  // Drafts live in page memory per computer + agent (a quote for another project gets one beside it, ncFind):
+  // text and files in ncComposer's scopes, settings in ncDrafts as { machine, kind, project, cwd, picked,
+  // autoFor, model, effort, perm, info, acts, perms, ready, inited, busy, sending, carry }. carry: a quote that
+  // joins the text once it shows (ncCarry). cwd: as sent, which the Hub reads as written for that computer ("~" its home), "" a new folder of its own; picked: the person
+  // chose it, else it follows the project (autoFor: the project it was filled in for). A draft's own
+  // catalog (info), modes (perms) and start model / effort come once, when ready settles (ncPrepare);
+  // the permission mode starts at the agent's own each time. busy: a send holds its settings.
+  const NC_API = "/api/super/project-sessions/new";
+  const NC_KINDS = { claude: "claude", codex: "codex", agy: "agy", "windows-codex": "codex.exe", doubao: "doubao", cursor: "cursor-agent", pi: "pi", omp: "omp" };
+  const NC_PERM = {
+    plan: ["计划模式", "只出方案，不改文件"], acceptEdits: ["自动接受编辑", "改文件不再逐个确认"],
+    bypassPermissions: ["跳过所有确认", "bypassPermissions · 风险高"], "read-only": ["只读", "沙箱只读，需要时询问"],
+    auto: ["自动", "可写工作区，越界时询问"], "full-access": ["完全访问", "不限沙箱也不询问 · 风险高"], bypass: ["跳过权限确认", "风险高"],
+  };
+  const projLaunchDlg = $("#proj-launch");
+  const projLn = { seq: 0, machine: "", project: null, hash: "", t: null, carry: "", only: null };
+  const ncDrafts = new Map();
+  const nc = { key: "", bSeq: 0, side: 0 };
+  let ncComposer = null, ncInput = null;
+  const plEl = (sel) => projLaunchDlg?.querySelector?.(sel) || null;
+  const ncKey = (machine, kind) => machine + "\n" + kind;
+  const ncDraft = () => ncDrafts.get(nc.key) || null;
+  const ncIn = () => ncInput || $("#nc-input");
+  const ncPlugin = (machine, kind) => standalonePluginsFor(machine).find((p) => p.id === kind);
+  // Claude Code through another Magpie the Hub's computer found ({ id, label }, launch-prefs): an agent of its own there.
+  let ncEngines = [];
+  const ncEngine = (machine, kind) => (machine ? null : ncEngines.find((e) => e.id === kind));
+  const ncLabel = (kind, machine) => AGENT_LABEL[kind] || ncPlugin(machine, kind)?.label || ncEngine(machine, kind)?.label || kind;
+  const ncGlyph = (kind, machine) => (kind in NC_KINDS ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph("claude") : pluginGlyph(ncPlugin(machine, kind) || { id: kind }));
+  // A permission mode's name (a session's header shows it too, 12) and what it does.
+  const launchPermLabel = (id) => (NC_PERM[id] ? tx("nc.perm." + id, NC_PERM[id][0]) : id);
+  const launchPermSub = (id) => (NC_PERM[id] ? tx("nc.perm." + id + "Sub", NC_PERM[id][1]) : "");
+
+  // A project by its tree id (PROJ_INBOX = uncategorized; by default the open project page's) as
+  // { id ("" = uncategorized), name, ico }, or null.
+  function projLaunchTarget(at = view === "projects" ? projUI.at : "") {
+    if (!at) return null;
+    if (at === PROJ_INBOX) return { id: "", name: tx("projects.inbox", "未归类"), ico: `<span class="proj-ico">${PROJ_INBOX_SVG}</span>` };
+    const list = projUI.list || [], i = list.findIndex((p) => p.id === at);
+    return i < 0 ? null : { id: list[i].id, name: String(list[i].name || list[i].id), ico: `<span class="proj-ico proj-c${i % 6}">${PROJ_FOLDER_SVG}</span>` };
+  }
+  // This hub's computers that are on now ("" is the hub's own), and the agents one can start.
+  const ncMachines = () => projMachines().filter((m) => m.online);
+  // The picker's: a quoted file's computer only.
+  const plMachines = () => ncMachines().filter((m) => projLn.only === null || m.id === projLn.only);
+  // Why a quote can't go ("" if it can): its project is gone, or the computer it goes from is off.
+  function plRefused(project, machine) {
+    if (project === null || (project && !(projUI.list || []).some((p) => p.id === project))) return tx("projects.errGone", "这个项目已不存在");
+    if (machine === null || ncMachines().some((m) => m.id === machine)) return "";
+    return tx("ext.continueOffline", "{machine} 现在不在线，连上后才能继续。", { machine: projMachines().find((m) => m.id === machine)?.name || machine });
+  }
+  function ncAgents(machine) {
+    return [...Object.keys(NC_KINDS).filter((k) => builtinAgentOn(k, machine)).map((k) => ({ kind: k, cmd: NC_KINDS[k] })),
+      ...standalonePluginsFor(machine).filter((p) => p.installed && !(p.id in NC_KINDS)).map((p) => ({ kind: p.id, cmd: p.id })),
+      ...(machine || !builtinAgentOn("claude", "") ? [] : ncEngines.map((e) => ({ kind: e.id, cmd: NC_KINDS.claude })))];
+  }
+
+  function projLaunchHTML(t) {
+    const ms = plMachines(), agents = ncAgents(projLn.machine), close = tx("common.close", "关闭");
+    const machines = ms.length < 2 ? "" : `<fieldset class="pl-field"><legend>${esc(tx("launch.machine", "在哪台电脑上"))}</legend><div class="pl-machines">`
+      + ms.map((m) => `<label class="pl-machine"><input type="radio" name="pl-machine" value="${esc(m.id)}"${m.id === projLn.machine ? " checked" : ""}><span>${esc(m.name || tx("projects.dirLocal", "本机"))}</span></label>`).join("")
+      + `</div></fieldset>`;
+    const kinds = !agents.length ? `<p class="pl-empty">${esc(tx("launch.noInstalled", "这台电脑暂未检测到已安装的独立 Agent。"))}</p>`
+      : `<div class="pl-kinds">` + agents.map((a) => {
+        const key = ncFind(projLn.machine, a.kind, projLn.project, !!projLn.carry), draft = !!key && !!ncComposer?.hasDraft(key);
+        return `<button type="button" class="pl-kind" data-pl-kind="${esc(a.kind)}"><span class="pl-icon">${ncGlyph(a.kind, projLn.machine)}</span><span><b>${esc(ncLabel(a.kind, projLn.machine))}</b>`
+          + `<small${draft ? ' class="is-draft"' : ""}>${esc(draft ? tx("nc.hasDraft", "有未发送的草稿") : a.cmd)}</small></span></button>`;
+      }).join("") + `</div>`;
+    return `<header class="sheet-head"><h3 id="proj-launch-title">${esc(tx("projects.launch", "新建会话"))}</h3>`
+      + (t ? `<span class="pl-project" title="${esc(t.name)}">${t.ico}<span>${esc(t.name)}</span></span>` : "")
+      + `<button type="button" class="icon-btn" data-pl-close aria-label="${esc(close)}" title="${esc(close)}">${PROJ_X_SVG}</button></header>`
+      + `<div class="sheet-body">${machines}<fieldset class="pl-field"><legend>${esc(tx("projects.launchAgent", "Agent"))}</legend>${kinds}</fieldset>`
+      + `<p class="pl-hint">${esc(tx("nc.pickHint", "选好后进入空白对话，发出第一条消息时才启动 Agent。"))}</p></div>`;
+  }
+  function projLaunchPaint() {
+    projLaunchDlg.innerHTML = projLaunchHTML(projLn.t);
+  }
+  // A computer's plugin agents come with its catalog, this one's Magpie engines with the Hub's launch prefs;
+  // the picker repaints once both land.
+  function projLaunchPlugins() {
+    const seq = projLn.seq, machine = projLn.machine;
+    Promise.all([loadAgentPlugins(machine), api("/api/super/launch-prefs", { local: true }).then(ncKeepEngines, () => {})]).then(() => {
+      if (seq !== projLn.seq || machine !== projLn.machine || !projLaunchDlg.open) return;
+      const at = document.activeElement?.dataset?.plKind;
+      projLaunchPaint();
+      if (at) plEl(`[data-pl-kind="${at.replace(/["\\]/g, "\\$&")}"]`)?.focus();
+    }, () => {});
+  }
+  // fromProject: a project page's button (07e), which presets that project; at: a sidebar project row's ＋ (07f),
+  // which presets that one by its tree id from any page. The sidebar's own ＋ keeps a draft's.
+  // carry { text, machine }: a quote for project at's draft, added once an agent is picked; machine is the
+  // quoted file's computer, the only one offered ("" the hub), or null (a link) for any. Refused, with
+  // nothing opened, while that project is gone or that computer off.
+  function projLaunchOpen(fromProject, at, carry) {
+    if (!projLaunchDlg) return;
+    const text = String(carry?.text || ""), only = text && typeof carry.machine === "string" ? carry.machine : null;
+    const t = at ? projLaunchTarget(at) : fromProject && !text ? projLaunchTarget() : null, no = text && plRefused(t ? t.id : null, only);
+    if (no) { toast(no, "attn"); return; }
+    projLn.seq++;
+    Object.assign(projLn, { t, project: t ? t.id : null, hash: location.hash, carry: text, only });
+    const ms = plMachines();
+    if (!ms.some((m) => m.id === projLn.machine)) projLn.machine = ms[0]?.id || "";
+    projLaunchPaint();
+    if (!projLaunchDlg.open) projLaunchDlg.showModal();
+    (plEl("[data-pl-kind]") || plEl('[name="pl-machine"]:checked'))?.focus();
+    projLaunchPlugins();
+  }
+  // Sign-out (07d resetProjects): the picker closes and every draft goes.
+  function projLaunchReset() {
+    projLn.seq++;
+    if (projLaunchDlg?.open) projLaunchDlg.close();
+    if (projLaunchDlg) projLaunchDlg.innerHTML = "";
+    for (const key of ncDrafts.keys()) ncComposer?.take(key);
+    ncDrafts.clear();
+    nc.key = "";
+    if (view === "new") ncRender();
+  }
+  projLaunchDlg?.addEventListener("click", (e) => {
+    if (e.target?.closest?.("[data-pl-close]")) { projLaunchDlg.close(); return; }
+    const b = e.target?.closest?.("[data-pl-kind]");
+    if (!b) return;
+    const k = projLn.carry ? ncFind(projLn.machine, b.dataset.plKind, projLn.project, true) : null;
+    const no = projLn.carry && (plRefused(projLn.project, projLn.machine) || (ncDrafts.get(k)?.busy && ncTaken(k, projLn.project)));
+    if (no) { toast(no, "attn"); projLaunchDlg.close(); return; }
+    ncStart(projLn.machine, b.dataset.plKind, projLn.project, projLn.carry);
+  });
+  projLaunchDlg?.addEventListener("change", (e) => {
+    if (e.target?.name !== "pl-machine") return;
+    projLn.machine = e.target.value;
+    projLaunchPaint();
+    plEl('[name="pl-machine"]:checked')?.focus();
+    projLaunchPlugins();
+  });
+  projLaunchDlg?.addEventListener("close", () => {
+    if (projLaunchDlg.open) return;
+    projLn.seq++;
+    projLn.carry = "";
+    projLaunchDlg.innerHTML = "";
+  });
+  addEventListener("hashchange", () => { if (projLaunchDlg?.open && location.hash !== projLn.hash) projLaunchDlg.close(); });
+
+  // ── the blank chat
+  // machine + kind's draft filed under project (null: any), other than skip.
+  const ncFiled = (machine, kind, project, skip = "") =>
+    [...ncDrafts].find(([k, x]) => k !== skip && x.machine === machine && x.kind === kind && (project === null || x.project === project))?.[0] || null;
+  // The draft machine + kind opens under project (null: the plain ＋, the computer + agent's own, else any
+  // left): the one filed there (one per project, ncTaken), else the computer + agent's own, which the pick
+  // refiles. A quote (carry) never refiles one holding something for another project: null, it takes a
+  // draft of its own beside it, which that project's ＋ finds again.
+  function ncFind(machine, kind, project, carry) {
+    const key = ncKey(machine, kind), d = ncDrafts.get(key);
+    if (project === null) return d ? key : ncFiled(machine, kind, null) || key;
+    return ncFiled(machine, kind, project) || (!carry || !d || (!d.busy && !ncComposer?.hasDraft(key)) ? key : null);
+  }
+  // Why draft k keeps its place under project ("" if it can give it up): it is being sent or holds something.
+  function ncTaken(k, project) {
+    const x = ncDrafts.get(k);
+    if (!x || (!x.busy && !ncComposer?.hasDraft(k))) return "";
+    return (projLaunchTarget(project || PROJ_INBOX)?.name || project) + " · " + (x.busy ? tx("detail.sending", "发送中") : tx("nc.hasDraft", "有未发送的草稿"));
+  }
+  // Opens (or goes back to) machine + kind's draft (ncFind); a project page files it under its project.
+  function ncStart(machine, kind, project, carry = "") {
+    const key = ncFind(machine, kind, project, !!carry) || ncKey(machine, kind) + "\n" + ++nc.side;
+    let d = ncDrafts.get(key);
+    if (!d) {
+      ncDrafts.set(key, d = { machine, kind, project: "", cwd: "", picked: false, autoFor: null, model: "", effort: "", perm: "",
+        info: null, acts: NO_ACTS, perms: [], inited: false, busy: false, sending: "", carry: "" });
+      d.ready = ncPrepare(d);
+    }
+    if (project !== null && !d.busy) d.project = project;
+    if (carry) d.carry = carry;
+    nc.key = key;
+    if (projLaunchDlg?.open) projLaunchDlg.close();
+    if (view === "new") { ncSyncScope(); ncOpen(); }
+    else location.hash = "#/new";
+  }
+  // A new draft's start values, once: asks the Hub for the last pick here now (another browser's
+  // counts; GET /api/super/launch-prefs), what the agent starts with on that computer (its actions:
+  // whether a launch takes a model or an effort, the permission modes, whether its pane opens early and its
+  // first message shows at once) and the agent's catalog, then takes that model and effort while the
+  // catalog still has them. Nothing comes from another draft or an earlier answer; a failed ask leaves
+  // the agent's own defaults, and no actions: it starts with none of these.
+  async function ncPrepare(d) {
+    const [prefs, info] = await Promise.all([
+      api("/api/super/launch-prefs", { local: true }).catch(() => null),
+      modelsFor(d.kind, d.machine).catch(() => null),
+    ]);
+    ncKeepEngines(prefs);
+    const last = (Array.isArray(prefs?.models) ? prefs.models : []).find((x) => x.machine === d.machine && x.kind === d.kind);
+    const acts = d.acts = prefs?.actions?.[d.machine]?.[d.kind] || NO_ACTS;
+    d.info = info && typeof info === "object" ? info : {};
+    d.perms = Array.isArray(acts.permissions) ? acts.permissions : [];
+    d.model = acts.model && last && (d.info.models || []).some((x) => x.id === last.model) ? last.model : "";
+    d.effort = acts.effort && last && effortsFor(d.info, d.kind, d.model).includes(last.effort) ? last.effort : "";
+    d.inited = true;
+    if (view === "new" && ncDraft() === d) ncRender();
+  }
+  function ncKeepEngines(prefs) {
+    if (Array.isArray(prefs?.engines)) ncEngines = prefs.engines;
+  }
+  // The project's directories on d's computer that can start a session (as 07d last saw them).
+  function ncProjectDirs(d) {
+    const p = (projUI.list || []).find((x) => x.id === d.project);
+    if (!p) return [];
+    const seen = new Map(projUI.roots.filter((r) => r.project === p.id).map((r) => [projDirKey(r.machine, r.path), r]));
+    return (p.directories || []).filter((x) => (x.machine || "") === d.machine && ["git", "plain", "offline", "error", undefined].includes(seen.get(projDirKey(d.machine, x.path))?.status))
+      .map((x) => ({ path: x.path, display: tildeForMachine(x.path, d.machine), label: p.name }));
+  }
+  // Until the person picks a directory, it is the project's first usable one there (as linked), else none.
+  function ncAutoCwd(d) {
+    if (d.busy || d.picked || d.autoFor === d.project || (d.project && !projUI.list)) return;
+    d.cwd = ncProjectDirs(d)[0]?.path || "";
+    d.autoFor = d.project;
+  }
+
+  function ncBind() {
+    if (ncComposer) return;
+    ncInput = composerEditor($("#nc-input"), { want: () => view === "new" && !!ncDraft() });
+    // c: the very draft sent, as beforeSend took it ({ key, d }). Its session links go by ID, what comes back of it is as
+    // written, and only into it: signed out meanwhile (its files still uploading, its links resolving), a new draft may
+    // have its key (gone).
+    ncComposer = bindComposer($("#nc-composer"), ncInput, (text, c) => withSessionIDs(text, (t) => ncSend(t, c.key, c.d, text), "new"),
+      () => ncDraft()?.machine || "", {
+      scope: () => (view === "new" && ncDraft() && nc.key) || "",
+      grow: () => grow($("#nc-input")),
+      // Once sent (its files may still be uploading), the draft's settings hold until it starts or fails.
+      beforeSend: () => {
+        const d = ncDraft();
+        if (!d || d.busy) return false;
+        d.busy = true;
+        ncRender();
+        return { key: nc.key, d };
+      },
+      gone: (c) => ncDrafts.get(c.key) !== c.d,
+      onError: ({ d }) => {
+        Object.assign(d, { busy: false, sending: "" });
+        if (view !== "new" || ncDraft() !== d) return;
+        ncRender();
+        // Focus left the box when it went inert; it comes back unless the person went elsewhere.
+        if (!document.activeElement || document.activeElement === document.body) ncIn().focus({ preventScroll: true });
+      },
+    });
+    bindCiteSuggest(ncInput, { form: $("#nc-composer"), active: () => view === "new" && !!ncInput.editor });
+    enhanceDirInput($("#nc-cwd"), {
+      getMachine: () => ncDraft()?.machine || "", local: true,
+      shortcuts: () => { const d = ncDraft(); return d ? ncProjectDirs(d) : []; },
+    });
+  }
+  // The composer shows the open draft, and none off this page (02 route calls this on every route).
+  function ncSyncScope() {
+    if (!ncComposer) return;
+    ncComposer.syncScope();
+    ncIn().syncMode?.();
+  }
+  function ncOpen() {
+    ncBind();
+    ncSyncScope();
+    $("#nc-cwd")._dir?.close();
+    ncRender();
+    ncCarry();
+    if (ncDraft() && !ncDraft().busy && shouldAutoFocusInput()) ncIn().focus({ preventScroll: true });
+  }
+  // A quote brought along joins its draft once that shows: at the end, on lines of its own, unless those lines
+  // are there already; the text, selection and files there stay, and nothing is sent. Into an empty one, the
+  // caret goes on the line after it.
+  function ncCarry() {
+    const d = ncDraft(), q = d?.carry, el = ncIn();
+    if (!q || d.busy) return;
+    d.carry = "";
+    const v = String(el.value || ""), s = el.selectionStart, e = el.selectionEnd;
+    if (("\n" + v + "\n").includes("\n" + q + "\n")) return;
+    el.setSelectionRange(v.length, v.length);
+    insertPastedText(el, v ? (v.endsWith("\n") ? "" : "\n") + q : q + "\n");
+    if (v) el.setSelectionRange(s, e);
+  }
+  function ncRender() {
+    const d = ncDraft(), main = $("#nc-main");
+    if (!main) return;
+    main.classList.toggle("is-empty", !d);
+    main.classList.toggle("is-busy", !!d?.busy);
+    // A sent draft's box takes nothing more (typing, files, Enter): it would stay behind under this key.
+    $("#nc-composer").inert = !!d?.busy;
+    $("#nc-discard").hidden = !d;
+    if (!d) {
+      $("#nc-who").innerHTML = "";
+      $("#nc-hero").textContent = tx("nc.emptyTitle", "选一个 Agent 开始新对话");
+      return;
+    }
+    if (!projUI.list && !projUI.pBusy) loadProjects(); // its projRepaint brings the choices (ncProjectsSync)
+    const where = d.machine || ncMachines().length > 1 ? projMachines().find((x) => x.id === d.machine)?.name || tx("projects.dirLocal", "本机") : "";
+    $("#nc-who").innerHTML = `<span class="nc-ico" aria-hidden="true">${ncGlyph(d.kind, d.machine)}</span><b>${esc(ncLabel(d.kind, d.machine))}</b>`
+      + (where ? `<span>· ${esc(where)}</span>` : "");
+    $("#nc-hero").textContent = tx("nc.title", "要做点什么？");
+    ncIn().placeholder = tx("nc.inputPh", "给 {agent} 发第一条消息，发出后才会启动", { agent: ncLabel(d.kind, d.machine) });
+    $("#nc-sending").textContent = d.sending;
+    $("#nc-status").textContent = !d.busy ? ""
+      : d.inited ? tx("nc.starting", "正在启动 {agent}…", { agent: ncLabel(d.kind, d.machine) }) : tx("nc.preparing", "正在读取上次的设置…");
+    $("#nc-discard").disabled = d.busy;
+    $("#nc-cwd").readOnly = d.busy;
+    $("#nc-cite").disabled = d.busy;
+    syncPick($("#nc-cite"));
+    ncRenderCtx();
+    ncFillModels();
+    ncFillPerm();
+  }
+  // Under the box: the project, the directory and its branch.
+  function ncRenderCtx() {
+    const d = ncDraft();
+    if (!d) return;
+    ncFillProjects(d);
+    ncShowCwd(d);
+    ncBranch();
+  }
+  // The project choices as 07d has them; a directory not picked follows the project (ncAutoCwd).
+  function ncFillProjects(d) {
+    const sel = $("#nc-project"), list = projUI.list || [];
+    ncAutoCwd(d);
+    sel.innerHTML = `<option value="" data-sub="${esc(tx("nc.projectAuto", "按工作目录归类"))}">${esc(tx("projects.inbox", "未归类"))}</option>`
+      + list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
+      + (d.project && !list.some((p) => p.id === d.project) ? `<option value="${esc(d.project)}">${esc(tx("projects.loading", "正在加载…"))}</option>` : "");
+    sel.value = d.project;
+    sel.disabled = d.busy;
+    syncPick(sel);
+  }
+  // 07d's lists changed (projRepaint, also after every sessions load; projUI.onRepaint, below): the open
+  // page's project choices follow; the directory and branch are read again only when the directory
+  // followed a project in.
+  function ncProjectsSync() {
+    const d = view === "new" ? ncDraft() : null;
+    if (!d) return;
+    const cwd = d.cwd;
+    ncFillProjects(d);
+    if (d.cwd === cwd) return;
+    ncShowCwd(d);
+    ncBranch();
+  }
+  // From the draft's own catalog once it is ready, where its actions say a launch takes a model or an
+  // effort; until then the choices wait, disabled.
+  function ncFillModels() {
+    const d = ncDraft(), mSel = $("#nc-model"), eSel = $("#nc-effort");
+    if (!d) return;
+    const { effs, html } = d.inited && d.acts.effort ? launchEffortOptions(d.info, d.kind, d.model) : { effs: [], html: "" };
+    mSel.innerHTML = d.inited ? launchModelOptions(d.info) : `<option value="">${esc(tx("nc.loading", "读取中…"))}</option>`;
+    eSel.innerHTML = html;
+    if (!effs.includes(d.effort)) d.effort = "";
+    mSel.value = d.model;
+    eSel.value = d.effort;
+    mSel.hidden = d.inited && !d.acts.model;
+    eSel.hidden = !effs.length;
+    if (mSel.hidden && pickOpen === mSel) closePick();
+    if (eSel.hidden && pickOpen === eSel) closePick();
+    mSel.disabled = mSel.hidden || d.busy || !d.inited;
+    eSel.disabled = eSel.hidden || d.busy;
+    syncPick(mSel);
+    syncPick(eSel);
+  }
+  // Modes the agent starts in there, as its actions list them (none on a computer whose Calico would ignore them).
+  function ncFillPerm() {
+    const d = ncDraft(), sel = $("#nc-perm");
+    if (!d) return;
+    const ids = d.inited ? d.perms : [];
+    if (!ids.includes(d.perm)) d.perm = "";
+    sel.innerHTML = `<option value="" data-sub="${esc(tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(tx("nc.permDefault", "默认权限"))}</option>`
+      + ids.map((id) => `<option value="${esc(id)}" data-sub="${esc(launchPermSub(id))}">${esc(launchPermLabel(id))}</option>`).join("");
+    sel.value = d.perm;
+    sel.hidden = !ids.length;
+    sel.disabled = sel.hidden || d.busy;
+    syncPick(sel);
+    sel._pick?.classList.toggle("changed", !!d.perm);
+  }
+  // A repository root's branches are its worktrees: picking one starts the session there.
+  async function ncBranch() {
+    const d = ncDraft(), sel = $("#nc-branch"), note = $("#nc-error"), seq = ++nc.bSeq, path = d?.cwd || "";
+    sel.hidden = true;
+    syncPick(sel);
+    note.textContent = "";
+    if (!path) return;
+    const v = await projDirInfo(d.machine, path);
+    if (seq !== nc.bSeq || ncDraft() !== d || d.cwd !== path) return;
+    if (v?.status === "missing" || v?.status === "invalid") note.textContent = v.error || tx("projects.dirMissing", "目录不存在");
+    const wts = projWts(v);
+    if (!wts.length) return;
+    sel.innerHTML = wts.map((w) => `<option value="${esc(w.path)}" data-sub="${esc(w.display || w.path)}">${esc(projBranch(w))}</option>`).join("");
+    sel.value = wts.some((w) => w.path === v.path) ? v.path : wts[0].path;
+    sel.hidden = false;
+    sel.disabled = wts.length < 2 || d.busy;
+    syncPick(sel);
+  }
+  // The directory reads as people write it (home as ~), its last part in view.
+  function ncShowCwd(d) {
+    const el = $("#nc-cwd"), shown = d.cwd ? tildeForMachine(d.cwd, d.machine) : "";
+    if (el.value !== shown && document.activeElement !== el) el.value = shown;
+    el.title = shown;
+    el.scrollLeft = el.scrollWidth;
+  }
+  // Typed or picked, the directory goes as the field says it.
+  function ncSetCwd(v) {
+    const d = ncDraft();
+    if (!d || d.busy) return;
+    Object.assign(d, { cwd: String(v || "").trim(), picked: true });
+    ncShowCwd(d);
+    ncBranch();
+  }
+  // An unsent draft anywhere (11c asks before reloading for an update).
+  function ncHasDraft() {
+    return !!ncComposer && (ncComposer.hasParkedDraft() || !!(nc.key && ncComposer.hasDraft(nc.key)));
+  }
+
+  // The first message starts the agent, with the settings the draft held when it was sent (beforeSend),
+  // once its start values are in (ready). Refused before a pane exists, it throws: bindComposer puts the
+  // draft back, onError lets the settings go. Once a pane exists the draft is done: a message that did not
+  // go in waits as the draft of the conversation the answer names, on its pane (launchEarly does that for
+  // its own), and nothing starts again.
+  async function ncSend(text, key, d, draft) {
+    const live = () => ncDrafts.get(key) === d, shown = () => view === "new" && nc.key === key && live(); // not signed out meanwhile
+    if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
+    Object.assign(d, { busy: true, sending: text });
+    if (shown()) ncRender();
+    await d.ready;
+    if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
+    const body = { project: d.project, kind: d.kind, machine: d.machine, cwd: d.cwd, model: d.model, effort: d.effort, permission: d.perm, prompt: text };
+    const gen = projUI.gen, current = () => projUI.gen === gen; // not signed out since
+    let r, unsent = false;
+    try {
+      // Its pane opens first where its actions say early; its first message shows at once where they say echo.
+      r = d.acts.early ? await launchEarly(body, NC_API, { local: true, echo: !!d.acts.echo, draft, current }) : await api(NC_API, { body, local: true });
+      if (!r) throw new Error(tx("nc.gone", "这个新对话已经不在了")); // asked to sign in again, and signed out meanwhile
+      unsent = r?.sent === false; // an early start's first line has no say; a plain reply (also after signing in again) does
+    } catch (err) {
+      if (!err?.data?.pane_id) throw err;
+      r = { pane_id: err.data.pane_id, sid: err.data.sid, warning: err.message };
+      unsent = true;
+    }
+    // Started, but its draft gone meanwhile: the page goes nowhere and the message waits nowhere it wasn't written for.
+    const here = shown(), was = live(), sid = noteLaunch(r);
+    if (was) {
+      ncDrafts.delete(key);
+      if (nc.key === key) nc.key = "";
+    }
+    if (d.cwd) recordRecentDir(d.machine, tildeForMachine(d.cwd, d.machine));
+    if (unsent && was) paneComposer?.putBack(sid, draft);
+    if (r.warning) toast(r.warning, "attn");
+    loadSessions();
+    if (here) {
+      replaceHash("#/p/" + encodeURIComponent(r.pane_id));
+      route();
+      return;
+    }
+    const open = () => { if (current()) location.hash = "#/p/" + encodeURIComponent(r.pane_id); };
+    toast(tx("projects.launchDone", "已创建 {agent} 会话", { agent: ncLabel(d.kind, d.machine) }), "",
+      { key: "nc:" + r.pane_id, action: { label: tx("projects.launchOpen", "打开会话"), run: open } });
+  }
+
+  // A draft being sent keeps what it was sent with.
+  const ncEditable = () => { const d = ncDraft(); return d && d.inited && !d.busy ? d : null; };
+  $("#nc-model")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.model = e.target.value; ncFillModels(); });
+  $("#nc-effort")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.effort = e.target.value; ncFillModels(); });
+  $("#nc-perm")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.perm = e.target.value; ncFillPerm(); });
+  $("#nc-project")?.addEventListener("change", (e) => {
+    const d = ncDraft(), v = e.target.value;
+    if (!d || d.busy) return;
+    // One draft per project here: one there being sent or holding something stays (the choice goes back);
+    // an empty one gives way.
+    const k = ncFiled(d.machine, d.kind, v, nc.key), no = ncTaken(k, v);
+    if (no) { toast(no, "attn"); ncFillProjects(d); return; }
+    if (k) { ncDrafts.delete(k); ncComposer?.take(k); }
+    d.project = v;
+    ncRenderCtx();
+  });
+  $("#nc-cwd")?.addEventListener("input", (e) => { const d = ncDraft(); if (d && !d.busy) Object.assign(d, { cwd: String(e.target.value || "").trim(), picked: true }); });
+  $("#nc-cwd")?.addEventListener("change", (e) => ncSetCwd(e.target.value));
+  $("#nc-cwd")?.addEventListener("blur", (e) => { e.target.scrollLeft = e.target.scrollWidth; });
+  $("#nc-branch")?.addEventListener("change", (e) => ncSetCwd(e.target.value));
+  $("#nc-pick")?.addEventListener("click", () => projLaunchOpen());
+
+  projUI.onRepaint = ncProjectsSync;
+
+  // @: one of the person's own sessions (the sidebar's, as rankSessionCiteCandidates ranks them) goes into
+  // the draft at the caret as its link, as typing @ in the box puts it, to edit or send like any text; sent,
+  // it becomes the session's ID and the command that reads it (withSessionIDs). Nothing is read, sent or
+  // changed anywhere else. The list is drawn as the chip opens (until then it holds only its "@" option, index.html).
+  const NC_CITE_MAX = 20;
+  function ncFillCite() {
+    const sel = $("#nc-cite");
+    if (!sel || sel.disabled) return;
+    sel._items = rankSessionCiteCandidates("", NC_CITE_MAX);
+    sel.innerHTML = `<option value="" data-short="@" disabled>${esc(sel._items.length ? tx("nc.citePick", "选一个会话插入引用") : tx("nc.citeNone", "还没有可以引用的会话"))}</option>`
+      + sel._items.map((it) => `<option value="${esc(it.target)}" data-sub="${esc([it.summary, it.when].filter(Boolean).join(" · "))}">${esc(it.label)}</option>`).join("");
+    sel.value = "";
+    syncPick(sel);
+  }
+  function ncCite(item) {
+    const d = ncDraft(), inp = ncIn();
+    if (!SESSION_REF_TARGET_RE.test(String(item?.target || "")) || !d || d.busy) return;
+    applySuperInputCiteValue(inp, insertCiteTokenIntoValue(inp.value, inp.selectionStart, inp.selectionEnd, item.label, item.target));
+  }
+  $("#nc-cite")?._pick?.addEventListener("pointerdown", ncFillCite);
+  $("#nc-cite")?._pick?.addEventListener("focus", ncFillCite);
+  $("#nc-cite")?.addEventListener("change", (e) => {
+    const v = e.target.value, item = v ? e.target._items?.find((it) => it.target === v) : null;
+    e.target.value = "";
+    syncPick(e.target);
+    if (item) ncCite(item);
+  });
+  $("#nc-discard")?.addEventListener("click", () => {
+    const d = ncDraft();
+    if (!d || d.busy) return;
+    if (ncComposer?.hasDraft(nc.key) && !confirm(tx("nc.discardConfirm", "放弃这个新对话？写好的内容和附件都会丢掉。"))) return;
+    const taken = ncComposer?.take(nc.key);
+    $("#nc-composer")?._revokeFiles?.(taken?.files);
+    ncDrafts.delete(nc.key);
+    nc.key = "";
+    goBack(true);
+  });

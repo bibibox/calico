@@ -1,0 +1,732 @@
+  // ───────────────────────────── Active Pending Bar & Pinned State (Pins live inside #notes-pane)
+  // Hoisted functions + var state: zero TDZ even when invoked from earlier modules.
+  var pendingOpen = false;
+  var pendingBarSig = "";
+  var pendingListSig = "";
+  // "pane|dialog id" -> until (ms): an answered dialog's buttons stay disabled
+  // until the Hub's queue moves past it, or the hold runs out.
+  var askSending = new Map();
+  var ASK_SEND_HOLD_MS = 4000;
+  var _pqDismissAllBusy = false;
+  var _pqBound = false;
+  var _activePendingCache = { ref: null, key: "", val: [] };
+  var _todoAsksCache = { ref: null, live: null, asks: [], panes: new Set() };
+  // Open panes' live cards since the Hub's last snapshot (ref, its todo):
+  // pane -> null (menu closed) or the dialog now on screen.
+  var _liveAsks = { ref: null, map: new Map() };
+  var _activeTodoCache = { ref: null, key: "", live: null, val: [], rest: [] };
+  var _activePinnedCache = { ref: null, len: -1, locKey: "", val: [] };
+
+  function pqKeepSnap(anchorEntryId = "") {
+    const sc = view === "calico" ? viewScroller("calico") : null;
+    if (!sc || activeThreadRoot || isCalicoNearBottom(sc)) return null;
+    return ScrollController.captureInPlaceSnap(sc, anchorEntryId);
+  }
+
+  // A blocked agent shows "needs you" only while the Hub queues its dialog.
+  function isAgentPendingAskVisible(a) {
+    if (!isAgentAskVisible(a)) return false;
+    if (state.todo === undefined) return a.asking !== false; // no snapshot yet
+    const pid = String(a?.pane_id || "").trim();
+    return !pid || todoAskPanes().has(pid);
+  }
+  // The Hub's terminal dialogs, which lead its to-do queue (state.todo).
+  function todoAsks() {
+    const list = state.todo || [];
+    const live = _liveAsks.ref === list ? _liveAsks.map : null;
+    if (_todoAsksCache.ref !== list || _todoAsksCache.live !== live) {
+      const asks = [];
+      for (const p of list) {
+        if (p?.kind !== "ask" || !p.pane_id) continue;
+        const v = live?.get(p.pane_id);
+        if (v === undefined) asks.push(p);
+        else if (v) asks.push({ ...p, ask: v });
+      }
+      _todoAsksCache = { ref: list, live, asks, panes: new Set(asks.map((p) => p.pane_id)) };
+    }
+    return _todoAsksCache;
+  }
+  function todoAskPanes() {
+    return todoAsks().panes;
+  }
+  function pendingAskSig() {
+    return [...todoAskPanes()].join(",");
+  }
+  // The queue as the bar shows it, dialogs by their id and showing.
+  function todoSig() {
+    return activeTodo().map((p) => (p.kind === "ask" ? `${p.id}:${p.ask?.id || ""}:${askShowing(p.ask)}` : p.id)).join(",");
+  }
+  // A dialog's showing (the Hub's interaction id): an answer names it, so it lands on that one only, once.
+  function askShowing(ask) {
+    return ask?.interaction?.id || "";
+  }
+  function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked) {
+    return isAgentPendingAskVisible(agent) ? confirmation : tx("worker.viewStatus", "待查看");
+  }
+  // An open pane's live card sees its menu close or change before the Hub's
+  // next snapshot; until then the pane's queued dialog follows the card.
+  function syncSuperAskFromLive(pane, workerName, live) {
+    const st = String(live?.status || "");
+    if (!pane || !st) return;
+    const closed = st !== "blocked" || live.asking === false || live.ask_silenced === true;
+    if (closed) dismissBlockedToast(pane, workerName || "");
+    else if (live.asking !== true) return; // the screen read failed: no news
+    const list = state.todo;
+    const raw = Array.isArray(list) && list.find((p) => p?.kind === "ask" && p.pane_id === pane);
+    if (!raw) return;
+    // Another dialog, or a newer showing of this one (an older node's card has none: its id alone tells).
+    const same = (a, b) => a.id === b?.id && (!askShowing(a) || askShowing(a) === askShowing(b));
+    const shown = closed ? null : (live.approval?.id && !same(live.approval, raw.ask) ? live.approval : undefined);
+    const map = _liveAsks.ref === list ? _liveAsks.map : null;
+    const had = map?.get(pane);
+    if (had === shown || (had && shown && same(shown, had))) return;
+    const next = new Map(map || []);
+    if (shown === undefined) next.delete(pane);
+    else next.set(pane, shown);
+    _liveAsks = { ref: list, map: next };
+    scheduleLiveUpdates(LIVE_SIDE | LIVE_HEAD | (superBodyKey ? LIVE_SUPER : 0));
+    if (view === "calico") renderPendingBar({ skipJump: true });
+    syncNavPendingBadge();
+  }
+  // Answer a pane's dialog through the Hub, which reads it again and acts only
+  // while it is still this showing (interaction), else this dialog (id), and
+  // only once. pick: { choice: index } or { key }.
+  // Only a pane whose actions say approve: one not listed, or read only, answers nothing.
+  function answerAsk(pane, ask, pick) {
+    if (!actsOf(find(pane)).approve) return Promise.reject(new Error(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答")));
+    const it = askShowing(ask);
+    return api("/api/super/ask/answer", { body: { pane, id: ask?.id || "", ...(it && { interaction: it }), ...pick } });
+  }
+  // What came of the showing an answer named (its state): another tab answered it, the terminal did, it lapsed,
+  // a newer one alike is up, or it is history.
+  var ASK_STATE_SAID = {
+    sending: ["calico.askSending", "这个回答已经提交，正在等结果"],
+    answered: ["calico.askAnswered", "这个问题已经在 Calico 里回答过了"],
+    elsewhere: ["calico.askElsewhere", "这个问题已经在终端里回答过了"],
+    expired: ["calico.askExpired", "这个问题已经失效，没有作答"],
+    gone: ["calico.askGone", "这个问题已经关闭"],
+    history: ["calico.askHistory", "这是历史里的问题，只能查看"],
+  };
+  function askAnswerError(err) {
+    const said = ASK_STATE_SAID[err?.data?.state];
+    if (said) return tx(said[0], said[1]);
+    return err?.code === "ask_changed" ? tx("calico.askChanged", "这个确认已经变了，请看最新的问题") : err?.message;
+  }
+  // A live card answers with the dialog id and showing it shows (data-ask-id, data-ask-interaction), so the Hub
+  // refuses a card the screen has already moved past.
+  function answerShownAsk(pane, id, pick, it = "") {
+    return answerAsk(pane, { id, ...(it && { interaction: { id: it } }) }, pick).catch((err) => toast(askAnswerError(err), "attn"));
+  }
+  // A pane's live card picks choice i through the Hub. A card from an older
+  // node has no dialog id, so it still types the choice; send(kind, body).
+  function answerLiveChoice(pane, a, i, send, id = a?.id, it = askShowing(a)) {
+    const c = a?.choices?.[i];
+    if (!c || !actsOf(find(pane)).approve) return null;
+    if (id) return answerShownAsk(pane, id, { choice: i }, it);
+    if (c.keys?.length) return send("keys", { keys: c.keys });
+    if (c.text) return send("text", { text: c.text });
+    return send("keys", { keys: ["enter"] });
+  }
+  // A live card's key k: Esc and Enter answer through the Hub like a choice; the arrows, and an older node's card
+  // (no dialog id), type it.
+  function answerLiveKey(pane, k, send, id, it) {
+    if (id && (k === "esc" || k === "enter")) return answerShownAsk(pane, id, { key: k }, it);
+    return send("keys", { keys: [k] });
+  }
+  // The dialog a pane's live card l answers. A paired remote's card has only its id (the menu's fingerprint), no
+  // showing: as it first shows, it takes the one of the Hub's queued dialog of this pane with that id, if any, and
+  // keeps it on l (shownAs). prev, the pane's live before, passes it on while the card stays up, so a newer menu
+  // alike queued later never lands on this card. Its own showing, or none to take, stays as it is.
+  function liveCardAsk(pane, l, prev) {
+    const a = l?.approval;
+    if (!a?.id || askShowing(a)) return a;
+    if (!l.shownAs) {
+      const was = prev?.shownAs;
+      l.shownAs = was?.pane === pane && prev.approval?.id === a.id ? was
+        : { pane, it: askShowing((state.todo || []).find((p) => p?.kind === "ask" && p.pane_id === pane && p.ask?.id === a.id)?.ask) };
+    }
+    return l.shownAs.it ? { ...a, interaction: { id: l.shownAs.it } } : a;
+  }
+
+  function pendingKindOf(p, e = null) {
+    if (p?.kind === "ask" || p?.kind === "opt" || p?.kind === "check") return p.kind;
+    const hasOpts = (Array.isArray(p?.options) && p.options.some((o) => typeof o === "string" && o.trim()))
+      || (e ? entryConfirmOptions(e).length > 0 : false);
+    return hasOpts ? "opt" : "check";
+  }
+  function optimisticallyResolved(p, list = chatEntries()) {
+    const id = typeof p === "string" ? p : p?.id;
+    if (!id) return false;
+    if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return true;
+    if (!pendingSays.length) return false;
+    if (optimisticallyReceded(id, list)) return true;
+    return pendingSays.some((m) => userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
+  }
+  // What this page settled ahead of the Hub: dismissals, picks, replies in
+  // flight and deletions.
+  function pendingLocalKey() {
+    const sayKey = pendingSays.length ? `${pendingSays.length}:${pendingSays[pendingSays.length - 1]?._localId || ""}:${sup.entries?.length || 0}` : "";
+    return `${[...dismissedLocal].join(",")}|${[...pickedReplyOpts.keys()].join(",")}|${sayKey}|${pendingChatDeleteSig()}`;
+  }
+  function withoutLocallyResolved(list) {
+    const entries = pendingSays.length ? chatEntries() : sup.entries;
+    const deleting = !!pendingChatDeleteSig();
+    return list.filter((p) => p?.id && !(deleting && isPendingChatDelete(p.id)) && !optimisticallyResolved(p, entries));
+  }
+  function activePending() {
+    const list = sup.pending || [];
+    if (!list.length) return [];
+    const key = pendingLocalKey(), c = _activePendingCache;
+    if (c.ref === list && c.key === key) return c.val;
+    const out = withoutLocallyResolved(list); // already in the Hub's order
+    _activePendingCache = { ref: list, key, val: out };
+    return out;
+  }
+  // The Hub's to-do queue (dialogs, then --opt/--check, in its order) minus
+  // the messages this page already settled. A restored state has no todo yet,
+  // so sup.pending stands in until the Hub sends one; a sent [] or null is final.
+  function activeTodo() {
+    const list = (state.todo === undefined ? sup.pending : state.todo) || [];
+    const key = pendingLocalKey(), c = _activeTodoCache, { asks, live } = todoAsks();
+    if (c.ref === list && c.key === key && c.live === live) return c.val;
+    const rest = withoutLocallyResolved(list.filter((p) => p?.kind !== "ask"));
+    _activeTodoCache = { ref: list, key, live, val: asks.length ? [...asks, ...rest] : rest, rest };
+    return _activeTodoCache.val;
+  }
+
+  function activeCardPendingIdSet() {
+    const ids = new Set();
+    for (const p of activePending()) if (p?.id) ids.add(p.id);
+    const topics = sup.topics || [];
+    if (topics.length) {
+      const entries = pendingSays.length ? chatEntries() : sup.entries;
+      for (const t of topics) {
+        if (!t || t.closed || !t.pending_ids?.length) continue;
+        for (const id of t.pending_ids) {
+          if (id && !ids.has(id) && !isPendingChatDelete(id) && !optimisticallyResolved(id, entries)) ids.add(id);
+        }
+      }
+    }
+    return ids;
+  }
+
+  function isTopicOnlyPendingId(id) {
+    return !!id && !!sup.hasPending && !activePending().some((p) => p?.id === id)
+      && (sup.topics || []).some((t) => t && !t.closed && t.pending_ids?.includes(id));
+  }
+
+  function blockedAskPendingItems() {
+    const todo = todoAsks().asks;
+    if (!todo.length) return [];
+    const now = Date.now(), out = [], keys = new Set();
+    for (let i = 0; i < todo.length; i++) {
+      const t = todo[i];
+      const paneId = String(t.pane_id || "").trim();
+      if (!paneId) continue;
+      const a = (state.agents || []).find((x) => x?.pane_id === paneId) || { pane_id: paneId, name: t.name || "" };
+      const w = findWorkerForPane(paneId, a);
+      const askObj = t.ask || null;
+      const sendKey = `${paneId}|${askShowing(askObj) || askObj?.id || ""}`;
+      keys.add(sendKey);
+      const choices = Array.isArray(askObj?.choices) ? askObj.choices : [];
+      const dlg = askObj ? readDialog(askObj.question) : null;
+      const cardText = askObj ? [askObj.question || "", askObj.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n") : "";
+      const loginHint = cardText ? loginAuthHintHTML(cardText) : "";
+      const isRouterLogin = a.name === ROUTER && !!loginHint;
+      const who = isRouterLogin ? `${cliAuthMeta(a.kind).engine} CLI` : title(a);
+      const topic = cleanTopicText(w?.topic || a.topic);
+      const askBadge = a.name === ROUTER ? null : renderEngineModelBadge({ kind: w?.kind || a.kind || "", run: resolveWorkerRunTuple(a, w, null), machine: a.machine ?? w?.machine ?? "", omitIcon: true });
+      const fallbackSub = isRouterLogin
+        ? tx("calico.askRouterCliSignIn", "底层引擎待登录（非 Calico 本身）")
+        : a.name === ROUTER
+          ? tx("calico.blockedRouterSub", "它停在一个对话框上，处理后才能继续")
+          : [askBadge?.text || askBadge?.engineName || "", a.cwd ? tilde(a.cwd) : ""].filter(Boolean).join(" · ");
+      out.push({
+        id: t.id,
+        kind: "ask",
+        paneId,
+        agent: a,
+        worker: w,
+        who,
+        topic,
+        summary: plainLine(dlg?.q || "") || fallbackSub || who,
+        at: t.at || a.created_at || w?.created_at || "",
+        asking: askObj,
+        choices,
+        isRouterLogin,
+        loginHint,
+        sending: (askSending.get(sendKey) || 0) > now || askObj?.interaction?.state === "sending", // this tab's, or another's
+        loading: !askObj,
+      });
+    }
+    for (const [k, until] of askSending) if (until <= now || !keys.has(k)) askSending.delete(k);
+    return out;
+  }
+  function unifiedPendingQueue() {
+    activeTodo();
+    const asks = blockedAskPendingItems(), rest = _activeTodoCache.rest;
+    return asks.length ? [...asks, ...rest] : rest;
+  }
+  function unifiedPendingCount() {
+    return activeTodo().length;
+  }
+
+  // ───────────────────────────── Independent Pinned Messages (Feishu-Pin style)
+  function clientPinSummary(e) {
+    if (!e) return "";
+    let t = String(e.text || "");
+    if (e.role === "user") t = formatQuoteSnippet(t, e).plain;
+    const sum = plainLine(t.replace(/```[\s\S]*?```/g, " ").replace(/\[image:[^\]]+\]/g, " ")).slice(0, 120) || plainLine(t).slice(0, 120);
+    return sum || (Array.isArray(e.files) && e.files.length ? (String(e.files[0]).split(/[\\/]/).pop() || "") : "");
+  }
+  function activePinned() {
+    const list = sup.pinned || [];
+    if (!list.length && !pinnedLocal.size) return [];
+    const locKey = pinnedLocal.size ? [...pinnedLocal.entries()].map(([id, v]) => `${id}:${v.pinned ? 1 : 0}`).join(",") : "";
+    const delKey = pendingChatDeleteSig();
+    const c = _activePinnedCache;
+    if (c.ref === list && c.len === list.length && c.locKey === locKey && c.delKey === delKey) return c.val;
+    const base = [];
+    const have = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p?.id || (delKey && isPendingChatDelete(p.id)) || pinnedLocal.get(p.id)?.pinned === false || have.has(p.id)) continue;
+      have.add(p.id);
+      base.push(p);
+    }
+    const added = [];
+    for (const [id, loc] of pinnedLocal) {
+      if (loc.pinned && (!delKey || !isPendingChatDelete(id)) && !have.has(id) && loc.item) {
+        have.add(id);
+        added.unshift(loc.item);
+      }
+    }
+    const out = added.length ? [...added, ...base] : base;
+    _activePinnedCache = { ref: list, len: list.length, locKey, delKey, val: out };
+    return out;
+  }
+  function renderPinsUI() {
+    if (typeof renderNotebookPins === "function") renderNotebookPins();
+  }
+  // `entry` lets callers pin a message the main view hasn't loaded (turn nav pages past it).
+  async function togglePin(id, forceVal, entry) {
+    if (!id) return;
+    const cur = activePinned().some((p) => p.id === id);
+    const next = typeof forceVal === "boolean" ? forceVal : !cur;
+    if (next === cur) return;
+    const e = findChatEntryById(id) || entry || null;
+    pinnedLocal.set(id, {
+      pinned: next,
+      item: next ? { id, at: e?.at || new Date().toISOString(), summary: clientPinSummary(e), role: e?.role || "calico", topic: cleanTopicText(e?.topic) } : null,
+    });
+    renderPinsUI();
+    if (view === "calico") renderSuper();
+    try {
+      await api("/api/super/pin", { body: { id, pinned: next } });
+    } catch (err) {
+      pinnedLocal.delete(id);
+      renderPinsUI();
+      if (view === "calico") renderSuper();
+      toast(err.message, "attn");
+    }
+  }
+
+  function pendingItemMeta(p, entries = null, threadInfo = null, byId = null) {
+    if (!p) return { topic: "", kind: "check", actionLabel: tx("calico.todoCue", "待处理") };
+    if (pendingKindOf(p) === "ask") {
+      return {
+        topic: p.who || p.topic || "",
+        kind: "ask",
+        actionLabel: p.isRouterLogin
+          ? tx("calico.head.cliAuthNeeded", "底层引擎待登录")
+          : tx("calico.pendingAskTag", "终端审批"),
+      };
+    }
+    const e = p.id ? (byId ? (byId.get(p.id) || null) : ((entries || []).find((x) => x?.id === p.id) || null)) : null;
+    let topic = cleanTopicText(e?.topic || p.topic);
+    if (!topic && p.id && threadInfo) {
+      const rootId = threadInfo.allMsgToRoot?.get(p.id) || threadInfo.msgToRoot?.get(p.id) || "";
+      const th = rootId ? (threadInfo.allThreads?.get(rootId) || threadInfo.threads?.get(rootId) || null) : null;
+      topic = cleanTopicText(th?.topic);
+    }
+    if (!topic && e) {
+      const wName = typeof e.re?.worker === "string" ? e.re.worker.trim() : "";
+      if (wName) {
+        const w = (sup.workers || []).find((x) => x?.name === wName && cleanTopicText(x.topic));
+        if (w) topic = cleanTopicText(w.topic);
+      }
+      if (!topic && e.re?.entry && byId) {
+        let cur = byId.get(e.re.entry);
+        for (let step = 0; step < 64 && cur && !topic; step++) {
+          topic = cleanTopicText(cur.topic);
+          cur = cur.re?.entry ? byId.get(cur.re.entry) : null;
+        }
+      }
+    }
+    const kind = pendingKindOf(p, e);
+    const actionLabel = kind === "opt"
+      ? tx("calico.needsDecision", "待拍板")
+      : tx("calico.todoCue", "待处理");
+    return { topic, kind, actionLabel };
+  }
+
+  function closePendingMoreMenu() {
+    const menu = $("#pending-more-menu"), btn = $("#pending-more-btn");
+    if (menu) {
+      if (typeof menu.hidePopover === "function") {
+        try { if (menu.matches?.(":popover-open")) menu.hidePopover(); } catch {}
+      }
+      menu.classList?.remove("is-fallback-open");
+    }
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+  function positionPendingMoreMenuFallback(btn, menu) {
+    anchorPopover(menu, btn, {
+      checkNativeAnchor: "area",
+      placement: "top",
+      align: "end",
+      gap: 6,
+      margin: 8,
+      fallbackVW: 1280,
+      fallbackVH: 800,
+      estWidth: 136,
+      estHeight: 40,
+    });
+  }
+  function syncPendingMorePopoverEvents() {
+    const menu = $("#pending-more-menu");
+    if (!menu || menu._pqToggleBound) return;
+    menu._pqToggleBound = true;
+    menu.addEventListener("toggle", (ev) => {
+      const open = ev.newState === "open";
+      const curBtn = $("#pending-more-btn");
+      if (curBtn) curBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open && curBtn) positionPendingMoreMenuFallback(curBtn, menu);
+    });
+  }
+
+  function syncPendingToggleExpanded(bar, expanded) {
+    if (!bar) return;
+    const val = String(!!expanded);
+    const toggles = typeof bar.querySelectorAll === "function" ? bar.querySelectorAll("[data-toggle-pending]") : null;
+    if (toggles && toggles.length) {
+      for (let i = 0; i < toggles.length; i++) toggles[i].setAttribute("aria-expanded", val);
+      return;
+    }
+    bar.querySelector?.("[data-toggle-pending]")?.setAttribute?.("aria-expanded", val);
+  }
+
+  function renderPendingAskActions(p) {
+    // Each answer button carries the dialog id it shows, so a stale click is refused. A pane whose actions
+    // don't say approve (answerAsk's own check) shows its answers disabled; viewing and opening it stay.
+    const off = p.sending || !actsOf(find(p.paneId)).approve;
+    const it = askShowing(p.asking);
+    const pane = esc(p.paneId), act = ` data-pq-ask-id="${esc(p.asking?.id || "")}"${it ? ` data-pq-ask-int="${esc(it)}"` : ""}${off ? " disabled" : ""}`;
+    const qHtml = p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "";
+    const loginHintHtml = p.loginHint || "";
+    const openTermBtn = (p.isRouterLogin || loginHintHtml)
+      ? `<button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askViewTerm", "查看终端"))}</button>`
+      : "";
+    if (p.choices.length) {
+      const btns = p.choices.map((c, idx) => `<button type="button" class="pq-opt${(c.current || idx === 0) ? " is-primary" : ""}" data-pq-ask-pane="${pane}" data-pq-ask-choice="${idx}"${act}>${esc(c.label || c.text || String(idx + 1))}</button>`).join("");
+      return `<div class="pq-row-body">${qHtml}<div class="pq-opts">${btns}<button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>${esc(tx("calico.askEscCancel", "Esc 取消"))}</button>${openTermBtn}</div>${loginHintHtml}</div>`;
+    }
+    if (p.asking) {
+      if (p.asking.freeform) {
+        return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><button type="button" class="pq-opt is-primary" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button><button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>${esc(tx("calico.askEscCancel", "Esc 取消"))}</button></div>${loginHintHtml}</div>`;
+      }
+      return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><button type="button" class="pq-opt is-primary" data-pq-ask-pane="${pane}" data-pq-ask-key="enter"${act}>${esc(tx("calico.askConfirm", "确认 ↵"))}</button><button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>Esc</button><button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button></div>${loginHintHtml}</div>`;
+    }
+    return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><span class="pq-loading">${esc(tx("calico.askLoading", "读取确认项…"))}</span><button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button></div>${loginHintHtml}</div>`;
+  }
+
+  function renderPendingBar(opts = {}) {
+    renderPinsUI();
+    const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
+    if (!wrap || !bar || !listEl) return;
+    const pend = unifiedPendingQueue(), total = pend.length;
+    if (!total) {
+      pendingOpen = false;
+      closePendingMoreMenu();
+      wrap.hidden = true;
+      wrap.classList.remove("open");
+      listEl.hidden = true;
+      if (pendingListSig !== "") listEl.innerHTML = "";
+      pendingBarSig = pendingListSig = "";
+      if (!opts.skipJump) updateSuperJump();
+      return;
+    }
+    const activeItem = pend[0];
+    const canExpand = total >= 2 || activeItem.kind === "ask";
+    if (!canExpand) pendingOpen = false;
+    wrap.hidden = false;
+    wrap.classList.toggle("open", pendingOpen);
+
+    // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
+    const fastHeadKey = `${curLang()}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
+    if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
+      syncPendingToggleExpanded(bar, false);
+      closePendingMoreMenu();
+      listEl.hidden = true;
+      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+      if (!opts.skipJump) updateSuperJump();
+      return;
+    }
+
+    const entries = opts.entries || chatEntries();
+    const byId = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i]?.id) byId.set(entries[i].id, entries[i]);
+    }
+    const threadInfo = opts.threadInfo || computeReplyThreads(entries);
+    const activeMeta = pendingItemMeta(activeItem, entries, threadInfo, byId);
+    const sum = activeItem.summary || "";
+    const barSig = `${fastHeadKey}|${activeMeta.topic}:${activeMeta.kind}:${activeMeta.actionLabel}`;
+    if (barSig !== pendingBarSig) {
+      pendingBarSig = barSig;
+      let mainInner = "", mainTitle = sum;
+      const dotCls = `pending-dot is-${activeMeta.kind}`;
+      if (activeMeta.kind === "ask") {
+        mainTitle = activeItem.topic ? `${activeItem.who} · ${activeItem.topic} — ${sum}` : `${activeItem.who} · ${activeMeta.actionLabel} — ${sum}`;
+        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeItem.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeItem.who ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
+      } else if (activeMeta.topic) {
+        mainTitle = sum ? `${activeMeta.topic} · ${activeMeta.actionLabel} — ${sum}` : `${activeMeta.topic} · ${activeMeta.actionLabel}`;
+        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeMeta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${activeMeta.kind}">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeMeta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
+      } else {
+        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-label">${esc(activeMeta.actionLabel)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>`;
+      }
+      const mainBtn = activeMeta.kind === "ask"
+        ? `<button type="button" class="pending-main" data-toggle-pending data-pq-ask-pane="${esc(activeItem.paneId)}" aria-expanded="${pendingOpen}" aria-controls="pending-list" title="${esc(mainTitle)}">${mainInner}</button>`
+        : `<button type="button" class="pending-main" data-goto-pending="${esc(activeItem.id)}" title="${esc(mainTitle)}">${mainInner}</button>`;
+      if (!canExpand) {
+        const doneBtn = `<button type="button" class="pending-done" data-dismiss="${esc(activeItem.id)}" title="${esc(tx("calico.markHandled", "标为已处理"))}" aria-label="${esc(tx("calico.markHandled", "标为已处理"))}">${ICON_CHECK_BOX}</button>`;
+        bar.innerHTML = `${mainBtn}${doneBtn}`;
+      } else {
+        const moreTitle = tx("calico.viewAllPending", "查看全部 {p} 条待处理消息", { p: total });
+        const moreAria = tx("calico.expandAllPending", "展开全部 {p} 条待处理消息", { p: total });
+        bar.innerHTML = `${mainBtn}<button type="button" class="pending-more" data-toggle-pending aria-expanded="${pendingOpen}" aria-controls="pending-list" title="${esc(moreTitle)}" aria-label="${esc(moreAria)}"><span class="pending-count">${total}</span><svg class="pending-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>`;
+      }
+    } else {
+      syncPendingToggleExpanded(bar, pendingOpen);
+    }
+
+    if (canExpand && pendingOpen) {
+      const pendMetaList = pend.map((p) => pendingItemMeta(p, entries, threadInfo, byId));
+      const dismissableCount = pend.filter((p) => pendingKindOf(p) !== "ask").length;
+      const listSig = JSON.stringify([
+        curLang(), dismissableCount,
+        pend.map((p, i) => [
+          p.id, p.asking?.id || "", askShowing(p.asking), p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].actionLabel,
+          p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
+          p.sending ? 1 : 0, p.loading ? 1 : 0,
+          p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0,
+          p.kind === "ask" && actsOf(find(p.paneId)).approve ? 1 : 0,
+        ]),
+      ]);
+      if (listSig !== pendingListSig) {
+        pendingListSig = listSig;
+        const moreMenuHtml = dismissableCount >= 1
+          ? `<button type="button" class="pending-overflow-btn" id="pending-more-btn" popovertarget="pending-more-menu" aria-controls="pending-more-menu" aria-expanded="false" aria-label="${esc(tx("calico.pendingMoreActions", "更多操作"))}" title="${esc(tx("calico.pendingMoreActions", "更多操作"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button><div class="pending-more-menu" id="pending-more-menu" popover="auto"><button type="button" class="pending-menu-item" data-dismiss-all title="${esc(tx("calico.dismissAllTitle", "全部标为不处理（{n} 条）", { n: dismissableCount }))}" aria-label="${esc(tx("calico.dismissAllAria", "全部不处理（{n} 条）", { n: dismissableCount }))}">${esc(tx("calico.dismissAll", "全部不处理"))}</button></div>`
+          : "";
+        const headHtml = `<div class="pending-list-head"><span class="pending-list-title">${esc(tx("calico.pendingQueueTitle", "待拍板"))}<span class="pending-sep" aria-hidden="true">·</span><span class="pending-list-n">${total}</span></span><div class="pending-list-acts">${moreMenuHtml}</div></div>`;
+        const rows = pend.map((p, i) => {
+          const meta = pendMetaList[i];
+          const dotCls = `pending-dot is-${meta.kind}`;
+          const rowTitle = meta.kind === "ask"
+            ? tx("calico.openContext", "查看上下文")
+            : (meta.topic ? (p.summary ? `${meta.topic} · ${meta.actionLabel} — ${p.summary}` : `${meta.topic} · ${meta.actionLabel}`) : p.summary);
+          let bodyHtml = "";
+          if (meta.kind === "ask") {
+            const subTopic = p.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.topic)}</span>` : "";
+            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(p.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(meta.actionLabel)}</span>${subTopic}</span>`;
+          } else if (meta.topic) {
+            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(meta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${meta.kind}">${esc(meta.actionLabel)}</span>${p.summary && p.summary !== meta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.summary)}</span>` : ""}</span>`;
+          } else {
+            bodyHtml = `<span class="pending-kind is-${meta.kind}">${esc(meta.actionLabel)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.summary)}</span>`;
+          }
+          const jumpAttr = meta.kind === "ask" ? `data-pq-open-worker="${esc(p.paneId)}"` : `data-goto-pending="${esc(p.id)}"`;
+          const doneBtnHtml = meta.kind === "ask" ? "" : `<button type="button" class="pending-done" data-dismiss="${esc(p.id)}" title="${esc(tx("calico.markHandled", "标为已处理"))}" aria-label="${esc(tx("calico.markHandled", "标为已处理"))}">${ICON_CHECK_BOX}</button>`;
+          const askBodyHtml = meta.kind === "ask" ? renderPendingAskActions(p) : "";
+          return `<div class="pending-item is-${meta.kind}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
+        });
+        listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
+        syncPendingMorePopoverEvents();
+      }
+      listEl.hidden = false;
+    } else {
+      closePendingMoreMenu();
+      listEl.hidden = true;
+      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+    }
+    if (!opts.skipJump) updateSuperJump();
+  }
+
+  async function dismissPending(id, opts = null) {
+    if (!id || dismissedLocal.has(id)) return;
+    const keepSnap = pqKeepSnap(id);
+    const syncViews = (snap) => {
+      renderSide();
+      if (view === "calico") renderSuper(snap ? { restore: snap } : undefined);
+      else {
+        renderCalicoThreadsMenu();
+        if (activeThreadRoot) syncThreadDrawer();
+      }
+    };
+    dismissedLocal.add(id);
+    dismissedAt.set(id, new Date().toISOString());
+    const nearBot = !anchorWin && isCalicoNearBottom(viewScroller("calico"));
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+    if (replyTo?.entry === id) setReply(null);
+    syncViews(keepSnap);
+    try {
+      if (opts?.keepalive) await api("/api/super/dismiss", { body: { id }, keepalive: true });
+      else await api("/api/super/dismiss", { body: { id } });
+    } catch (err) {
+      dismissedLocal.delete(id);
+      dismissedAt.delete(id);
+      syncViews(null);
+      if (!opts?.silent) toast(err.message, "attn");
+    }
+  }
+
+  async function dismissAllPending() {
+    if (_pqDismissAllBusy) return;
+    const targets = activePending().map((p) => p.id).filter((id) => id && !dismissedLocal.has(id));
+    if (!targets.length) return;
+    _pqDismissAllBusy = true;
+    closePendingMoreMenu();
+    const keepSnap = pqKeepSnap();
+    const added = [];
+    const nearBot = !anchorWin && isCalicoNearBottom(viewScroller("calico"));
+    const nowIso = new Date().toISOString();
+    for (const id of targets) {
+      dismissedLocal.add(id);
+      dismissedAt.set(id, nowIso);
+      markTopicReadByEntryId(id, chatEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+      added.push(id);
+      if (replyTo?.entry === id) setReply(null);
+      if (openInlineDecisionId === id) { openInlineDecisionId = null; lastInlineFocusMeta = null; }
+    }
+    if (!todoAsks().asks.length) pendingOpen = false;
+    renderSide();
+    if (view === "calico") renderSuper(keepSnap ? { restore: keepSnap } : undefined);
+    try {
+      await api("/api/super/dismiss-all", { body: { thread: "chat:main" } });
+    } catch (err) {
+      for (const id of added) { dismissedLocal.delete(id); dismissedAt.delete(id); }
+      renderSide();
+      if (view === "calico") renderSuper();
+      toast(err.message, "attn");
+    } finally {
+      _pqDismissAllBusy = false;
+    }
+  }
+
+  // shownId, shownInt: the dialog id and showing the clicked button was rendered for; a button left
+  // over from the pane's previous dialog, or from an earlier one alike, must not answer its next one.
+  async function answerPendingAsk(pane, choiceIdx = null, keyName = "", shownId, shownInt) {
+    const ask = pane ? todoAsks().asks.find((p) => p.pane_id === pane)?.ask : null;
+    if (!ask) return;
+    if ((shownId !== undefined && shownId !== (ask.id || "")) || (shownInt && shownInt !== askShowing(ask))) { toast(askAnswerError({ code: "ask_changed" }), "attn"); return; }
+    const sendKey = `${pane}|${askShowing(ask) || ask.id || ""}`;
+    if ((askSending.get(sendKey) || 0) > Date.now()) return;
+    let pick;
+    if (choiceIdx !== null && choiceIdx !== undefined && choiceIdx !== "") {
+      if (!ask.choices?.[Number(choiceIdx)]) return;
+      pick = { choice: Number(choiceIdx) };
+    } else if (keyName) {
+      pick = { key: keyName };
+    } else return;
+    const rerender = () => { if (view === "calico") renderPendingBar({ skipJump: true }); };
+    askSending.set(sendKey, Date.now() + ASK_SEND_HOLD_MS);
+    rerender();
+    try {
+      await answerAsk(pane, ask, pick);
+      setTimeout(rerender, ASK_SEND_HOLD_MS + 50); // still the same dialog by then: enable it again
+    } catch (err) {
+      askSending.delete(sendKey);
+      rerender();
+      toast(askAnswerError(err), "attn");
+    }
+  }
+
+  function openPendingAskContext(paneId) {
+    if (!paneId) return;
+    pendingOpen = false;
+    renderPendingBar();
+    const ag = (state.agents || []).find((a) => a && (a.pane_id === paneId || a.id === paneId));
+    if (ag && ag.name && ag.name !== ROUTER && typeof openWorkerDrawer === "function") {
+      openWorkerDrawer({ worker: ag.name, paneId: ag.pane_id || paneId });
+      return;
+    }
+    if (typeof openDetailScreenPeek === "function") {
+      openDetailScreenPeek(paneId);
+      return;
+    }
+    location.hash = "#/p/" + encodeURIComponent(paneId);
+  }
+
+  function pqWrapClick(ev) {
+    const disAll = ev.target.closest("[data-dismiss-all]");
+    if (disAll) { ev.preventDefault(); ev.stopPropagation(); dismissAllPending(); return; }
+    const moreBtn = ev.target.closest("#pending-more-btn");
+    if (moreBtn) {
+      const menu = $("#pending-more-menu");
+      if (menu && typeof menu.showPopover !== "function") {
+        ev.preventDefault(); ev.stopPropagation();
+        const nextOpen = !menu.classList.contains("is-fallback-open");
+        menu.classList.toggle("is-fallback-open", nextOpen);
+        moreBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+        if (nextOpen) positionPendingMoreMenuFallback(moreBtn, menu);
+      }
+      return;
+    }
+    const dis = ev.target.closest("[data-dismiss]");
+    if (dis) { ev.preventDefault(); ev.stopPropagation(); dismissPending(dis.dataset.dismiss); return; }
+    const askOpt = ev.target.closest("[data-pq-ask-pane][data-pq-ask-choice], [data-pq-ask-pane][data-pq-ask-key]");
+    if (askOpt) { ev.preventDefault(); ev.stopPropagation(); answerPendingAsk(askOpt.dataset.pqAskPane, askOpt.dataset.pqAskChoice ?? null, askOpt.dataset.pqAskKey || "", askOpt.dataset.pqAskId, askOpt.dataset.pqAskInt); return; }
+    if (ev.target.closest("[data-toggle-pending]")) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      pendingOpen = !pendingOpen;
+      if (pendingOpen && typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
+      renderPendingBar();
+      return;
+    }
+    const openW = ev.target.closest("[data-pq-open-worker]");
+    if (openW) { ev.preventDefault(); ev.stopPropagation(); openPendingAskContext(openW.dataset.pqOpenWorker); return; }
+    const go = ev.target.closest("[data-goto-pending]");
+    if (go) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (pendingOpen) { pendingOpen = false; renderPendingBar({ skipJump: true }); }
+      jumpToEntry(go.dataset.gotoPending);
+    }
+  }
+  function bindPendingQueueEvents() {
+    if (_pqBound) return;
+    _pqBound = true;
+    const wrap = $("#pending-wrap");
+    if (!wrap) return;
+    wrap.addEventListener("click", pqWrapClick);
+    document.addEventListener("click", (ev) => {
+      if (!pendingOpen) return;
+      const w = $("#pending-wrap");
+      const inside = (typeof ev.composedPath === "function" && ev.composedPath().includes(w)) || !!ev.target?.closest?.("#pending-wrap");
+      if (!inside) { closePendingMoreMenu(); if (pendingOpen) { pendingOpen = false; renderPendingBar(); } }
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      const menu = $("#pending-more-menu");
+      if (menu && (menu.classList.contains("is-fallback-open") || menu.matches?.(":popover-open"))) {
+        closePendingMoreMenu();
+        return;
+      }
+      if (!pendingOpen) return;
+      const returnFocus = $("#pending-list")?.contains?.(document.activeElement);
+      pendingOpen = false;
+      renderPendingBar();
+      if (returnFocus) $("#pending-bar")?.querySelector?.("[data-toggle-pending]")?.focus?.({ preventScroll: true });
+    });
+  }
+  bindPendingQueueEvents();
