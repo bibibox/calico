@@ -54,7 +54,7 @@ go build -o ./calico .
 ./calico version
 ```
 
-运行 `sh docs/install.sh hub` 可以把源码版安装为后台服务，脚本见 [docs/install.sh](docs/install.sh)。源码版的版本号是 `dev` 或 `dev-<commit>`，不接收正式版更新。两种安装共用后台服务和数据目录，请不要在同一个系统用户下混用。在 macOS 上，已安装的源码版可以在干净的 checkout 上用 `scripts/update.sh` 更新。
+运行 `sh docs/install.sh hub` 可以把源码版安装为后台服务，脚本见 [docs/install.sh](docs/install.sh)。源码版的版本号是 `dev` 或 `dev-<commit>`，不接收正式版更新。两种安装共用后台服务和数据目录，请不要在同一个系统用户下混用。在 macOS 和有 systemd 用户服务的 Linux 上，已安装的源码版可以在干净的 checkout 上用 `scripts/update.sh` 更新。
 
 ## 参与开发
 

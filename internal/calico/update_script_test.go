@@ -15,6 +15,7 @@ import (
 // Fakes for scripts/update.sh, all logging to @STATE@/calls.log. launchctl keeps
 // the loaded job in @STATE@/loaded and a copy of the binary it launched in
 // @STATE@/running, which curl asks for its version like the real /api/version.
+// systemctl does the same for the unit, with extra serve flags from @STATE@/flags.
 // codesign keeps a certificate signature in the file itself as "#cs <-dvv line>"
 // lines, so it follows renames; a file without them is ad-hoc.
 var updateScriptFakes = map[string]string{
@@ -24,6 +25,7 @@ echo "go $*" >> "$s/calls.log"
 case "$1" in
 build)
   while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+  [ -f "$s/late" ] && mv "$s/late" "$s/flags" # the unit changes during the build
   sed "s/@REV@/$(git rev-parse HEAD)/" "$s/calico.tmpl" > "$out" && chmod 755 "$out" ;;
 version)
   printf '%s: go1.25.0\n\tpath\tgithub.com/bibibox/calico\n\tbuild\tvcs.revision=%s\n\tbuild\tvcs.modified=%s\n' \
@@ -68,6 +70,25 @@ bootstrap)
     "$2" "$3" "$HOME/.local/bin/calico" "$pid" > "$s/loaded" ;;
 esac
 `,
+	"systemctl": `#!/bin/sh
+s="@STATE@"
+echo "systemctl $*" >> "$s/calls.log"
+bin="$HOME/.local/bin/calico"
+case "$2" in
+show)
+  cat "$s/loaded" 2>/dev/null || printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\nNRestarts=0\n'
+  printf 'FragmentPath=%s\nNeedDaemonReload=%s\n' "$HOME/.config/systemd/user/calico-hub.service" "$(cat "$s/edited" 2>/dev/null || echo no)"
+  printf 'ExecStart={ path=%s ; argv[]=%s serve -name Box%s ; ignore_errors=no ; pid=1 }\n' "$bin" "$bin" "$(cat "$s/flags" 2>/dev/null)"
+  printf 'Environment=CALICO_HOME=%s "NOTE=a b"\n' "$HOME/.calico" ;;
+stop) rm -f "$s/loaded" ;;
+start)
+  cp "$bin" "$s/running"
+  pid=$(( $(cat "$s/pid" 2>/dev/null || echo 100) + 1 )); echo "$pid" > "$s/pid"
+  # crash: died at first launch, respawned after RestartSec and now healthy
+  [ "$(sed -n 's/^# rev=//p' "$s/running")" = "$(cat "$s/crash" 2>/dev/null)" ] && n=1 || n=0
+  printf 'ActiveState=active\nSubState=running\nResult=success\nMainPID=%s\nNRestarts=%s\n' "$pid" "$n" > "$s/loaded" ;;
+esac
+`,
 	"curl": `#!/bin/sh
 s="@STATE@"
 echo "curl $* proxy=${http_proxy:-}" >> "$s/calls.log"
@@ -82,7 +103,7 @@ esac
 `,
 }
 
-// updateScriptEnv is a throwaway HOME, git checkout and fake toolchain/launchd;
+// updateScriptEnv is a throwaway HOME, git checkout and fake toolchain/launchd/systemd;
 // nothing reaches the real service, ~/.calico or ~/.local/bin.
 type updateScriptEnv struct {
 	home, state, repo, fake, bin, plist, rev string
@@ -102,7 +123,10 @@ func updateScriptPlist(bin, addr, sock string) string {
 `
 }
 
-func newUpdateScriptEnv(t *testing.T) *updateScriptEnv {
+func newUpdateScriptEnv(t *testing.T) *updateScriptEnv { return newUpdateScriptEnvOn(t, true) }
+
+// newUpdateScriptEnvOn picks the script's macOS or Linux path, whatever runs the test.
+func newUpdateScriptEnvOn(t *testing.T, mac bool) *updateScriptEnv {
 	t.Helper()
 	for _, tool := range []string{"bash", "python3", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -119,16 +143,22 @@ func newUpdateScriptEnv(t *testing.T) *updateScriptEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	platform, start := "MAC = True", []string{"launchctl", "bootstrap", "gui/501", e.plist}
+	if !mac {
+		platform, start = "MAC = False", []string{"systemctl", "--user", "start", "calico-hub.service"}
+	}
 	const calico = "#!/bin/sh\n# rev=@REV@\n[ \"$1\" = version ] && echo 'calico v0.0.1'\n"
 	files := map[string]string{
 		// A short start timeout keeps the never-runs=1 rollback test fast.
-		filepath.Join(e.repo, "scripts", "update.sh"): strings.Replace(string(script), "START_TIMEOUT = 60", "START_TIMEOUT = 2", 1),
-		filepath.Join(e.state, "calico.tmpl"):         calico,
-		e.bin:                                         strings.ReplaceAll(calico, "@REV@", "old"),
-		e.plist:                                       updateScriptPlist(e.bin, "127.0.0.1:7789", filepath.Join(data, "herdr.sock")),
-		filepath.Join(data, "token"):                  "tok-secret-42\n",
-		filepath.Join(data, "router", "ROUTER.md"):    "notes\n",
-		filepath.Join(data, "cache", "quota.json"):    "{}\n",
+		filepath.Join(e.repo, "scripts", "update.sh"): strings.NewReplacer("START_TIMEOUT = 60", "START_TIMEOUT = 2",
+			`MAC = sys.platform == "darwin"`, platform).Replace(string(script)),
+		filepath.Join(e.state, "calico.tmpl"): calico,
+		e.bin:                                 strings.ReplaceAll(calico, "@REV@", "old"),
+		e.plist:                               updateScriptPlist(e.bin, "127.0.0.1:7789", filepath.Join(data, "herdr.sock")),
+		filepath.Join(e.home, ".config", "systemd", "user", "calico-hub.service"): "[Service]\n",
+		filepath.Join(data, "token"):               "tok-secret-42\n",
+		filepath.Join(data, "router", "ROUTER.md"): "notes\n",
+		filepath.Join(data, "cache", "quota.json"): "{}\n",
 	}
 	for name, body := range updateScriptFakes {
 		files[filepath.Join(e.fake, name)] = strings.ReplaceAll(body, "@STATE@", e.state)
@@ -165,10 +195,10 @@ func newUpdateScriptEnv(t *testing.T) *updateScriptEnv {
 	e.git(t, "commit", "-qm", "init")
 	e.rev = e.git(t, "rev-parse", "HEAD")
 	// The old hub is running.
-	cmd := exec.Command(filepath.Join(e.fake, "launchctl"), "bootstrap", "gui/501", e.plist)
+	cmd := exec.Command(filepath.Join(e.fake, start[0]), start[1:]...)
 	cmd.Env = e.env()
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("fake bootstrap: %v\n%s", err, out)
+		t.Fatalf("fake start: %v\n%s", err, out)
 	}
 	os.Remove(filepath.Join(e.state, "calls.log"))
 	return e
@@ -358,6 +388,57 @@ func TestUpdateScriptPreflightKeepsService(t *testing.T) {
 			}
 			if _, err := os.Stat(e.bin + ".update-new"); !os.IsNotExist(err) {
 				t.Fatalf("staged binary left behind: %v", err)
+			}
+		})
+	}
+}
+
+// On Linux the hub is a systemd user unit, which may also listen on every
+// interface: same build, backup, checks and rollback, without codesign.
+func TestUpdateScriptSystemd(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, body string // a file in the fakes' state directory
+		ok               bool
+		stops            int
+		want             string
+	}{
+		{"default_addr", "", "", true, 1, "runs = 1"},
+		{"all_interfaces", "flags", " -addr :7789", true, 1, "runs = 1"},
+		{"crash_rolls_back", "crash", "@REV@", false, 2, "已回滚"},
+		{"args_changed_while_building", "late", " -name Other", false, 0, "已变化"},
+		{"other_port", "flags", " --addr=:7789 --addr=:7788", false, 0, "监听地址 应为 127.0.0.1:7789"},
+		{"changed_while_building", "late", " -addr :7788", false, 0, "监听地址 应为 127.0.0.1:7789"},
+		{"other_socket", "flags", " -socket /tmp/other.sock", false, 0, "herdr socket 应为"},
+		{"one_interface", "flags", " -addr 10.0.0.5:7789", false, 0, "监听地址 应为 127.0.0.1:7789"},
+		{"unit_not_reloaded", "edited", "yes", false, 0, "NeedDaemonReload 应为 no"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newUpdateScriptEnvOn(t, false)
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(e.state, tc.file), []byte(strings.ReplaceAll(tc.body, "@REV@", e.rev)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, calls, ok := e.update(t)
+			if ok != tc.ok || !strings.Contains(out, tc.want) {
+				t.Fatalf("ok = %v, want %v with %q:\n%s\n%s", ok, tc.ok, tc.want, out, calls)
+			}
+			if n := strings.Count(calls, "systemctl --user stop"); n != tc.stops || strings.Count(calls, "systemctl --user start") != n {
+				t.Fatalf("want %d stops, each followed by a start:\n%s", tc.stops, calls)
+			}
+			if strings.Contains(calls, "codesign") || strings.Contains(calls, "launchctl") || strings.Contains(calls, "systemctl --user restart") {
+				t.Fatalf("unexpected service or signing command:\n%s", calls)
+			}
+			rev := "# rev=old"
+			if tc.ok {
+				rev = "# rev=" + e.rev
+			}
+			if !strings.Contains(readUpdateFile(e.bin), rev) || !strings.Contains(readUpdateFile(filepath.Join(e.state, "running")), rev) {
+				t.Fatalf("want %q installed and running:\n%s", rev, out)
+			}
+			b := e.backups(t)
+			if len(b) != min(tc.stops, 1) || len(b) == 1 && readUpdateFile(filepath.Join(b[0], "calico-hub.service")) == "" {
+				t.Fatalf("want a backup with the unit only once the hub is stopped, got %v", b)
 			}
 		})
 	}

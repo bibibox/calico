@@ -1,23 +1,27 @@
 #!/bin/bash
-# Update this Mac's Calico hub (launchd com.calico.hub) to a commit of this
-# clean checkout. This is the only supported way to update the local service:
+# Update this computer's Calico hub (launchd com.calico.hub on macOS, systemd
+# --user calico-hub.service on Linux) to a commit of this clean checkout. This is
+# the only supported way to update the local service:
 #
 #   scripts/update.sh [<commit>]     # default HEAD; must be the checkout's HEAD
 #
-# Nothing touches the service until the plist (~/.local/bin/calico serve,
-# ~/.calico, 127.0.0.1:7789, ~/.calico/herdr.sock) and current health check
+# Nothing touches the service until its plist or unit (~/.local/bin/calico serve,
+# ~/.calico, port 7789 on loopback, ~/.calico/herdr.sock) and current health check
 # out, the installed calico is a source build (dev, dev-<sha> or v0.0.1; a
-# release is left to `calico update`), go build yields vcs.revision=<commit> vcs.modified=false, is re-signed
-# with the installed binary's leaf Authority and Identifier unless that one is
-# ad-hoc (an unreadable or unknown signature aborts; no certificate is ever
-# picked), passes codesign --verify --strict, and the binary, plist and
-# ~/.calico (herd.db via SQLite online backup) are copied to a new
-# ~/.calico/backups/update-*, and the binary, plist and hub pid still match
-# preflight. Then: launchctl bootout, atomic replace in the same directory,
-# bootstrap of the original plist; the first launch must stay up (runs = 1)
-# and pass /api/state and /api/version. Any failure after the stop puts the old
-# binary back, restarts the original plist and exits non-zero. Data is never
-# restored automatically, and the hub is never kickstarted or signalled directly.
+# release is left to `calico update`), go build yields vcs.revision=<commit>
+# vcs.modified=false, and the binary, plist or unit and ~/.calico (herd.db via
+# SQLite online backup) are copied to a new ~/.calico/backups/update-*, and the
+# binary, plist or unit and hub pid still match preflight. On macOS the build is
+# also re-signed with the installed binary's leaf Authority and Identifier unless
+# that one is ad-hoc (an unreadable or unknown signature aborts; no certificate is
+# ever picked) and passes codesign --verify --strict. On Linux the unit may also
+# listen on every interface (-addr :7789); it is never changed here.
+# Then: stop the service (launchctl bootout, systemctl stop), atomic replace in
+# the same directory, start it from the original plist or unit; the first launch
+# must stay up (runs = 1) and pass /api/state and /api/version. Any failure after
+# the stop puts the old binary back, starts the service again and exits non-zero.
+# Data is never restored automatically, and the hub is never kickstarted or
+# signalled directly.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 exec python3 -I -X utf8 - "$root" "$@" <<'PY'
@@ -27,6 +31,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -39,16 +44,23 @@ from urllib.parse import quote
 
 ROOT = sys.argv[1]
 HOME = os.path.expanduser("~")
-LABEL = "com.calico.hub"
-PLIST = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
+MAC = sys.platform == "darwin"
+MANAGER = "launchd" if MAC else "systemd"
+if MAC:
+    LABEL = "com.calico.hub"
+    CONF = os.path.join(HOME, "Library", "LaunchAgents", LABEL + ".plist")
+else:
+    LABEL = "calico-hub.service"
+    CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "systemd", "user", LABEL)
 BIN = os.path.join(HOME, ".local", "bin", "calico")
 STAGED = BIN + ".update-new"  # same directory, so os.replace is atomic
 DATA = os.path.join(HOME, ".calico")
 SOCK = os.path.join(DATA, "herdr.sock")
 BACKUPS = os.path.join(DATA, "backups")
 ADDR = "127.0.0.1:7789"
+LOOPBACK_ADDRS = (ADDR, "localhost:7789", ":7789", "0.0.0.0:7789", "[::]:7789")  # all answer on ADDR
 DOMAIN = "gui/%d" % os.getuid()
-TARGET = DOMAIN + "/" + LABEL
+TARGET = DOMAIN + "/" + LABEL if MAC else LABEL
 NEVER = "(never exited)"
 START_TIMEOUT = 60
 # Not copied from the top of ~/.calico (herd.db gets an online SQLite copy);
@@ -107,7 +119,9 @@ def version_of(path):
 
 def signature(path):
     """(leaf Authority, Identifier or None) of a certificate signature, None for
-    ad-hoc; an unsigned, unreadable or unknown signature fails."""
+    ad-hoc and on Linux; an unsigned, unreadable or unknown signature fails."""
+    if not MAC:
+        return None
     fields = {}
     r = run("codesign", "-dvv", path)
     for line in (r.stderr + r.stdout).splitlines():
@@ -119,6 +133,11 @@ def signature(path):
     if "Authority" not in fields:
         raise Fail("%s 的签名既不是 ad-hoc 也没有证书 Authority，无法保留" % path)
     return fields["Authority"], fields.get("Identifier")
+
+
+def verify_signature(path):
+    if MAC:
+        run("codesign", "--verify", "--strict", path)
 
 
 def launchd():
@@ -136,9 +155,37 @@ def launchd():
     return info
 
 
+def systemd_props():
+    r = run("systemctl", "--user", "show", LABEL, "-p", "ActiveState,SubState,Result,MainPID,NRestarts,"
+            "FragmentPath,NeedDaemonReload,ExecStart,Environment", timeout=20)
+    p = dict(line.partition("=")[::2] for line in r.stdout.splitlines())
+    m = re.search(r"path=(.*?) ; argv\[\]=(.*?) ; ignore_errors=", p.get("ExecStart", ""))
+    p["path"], p["argv"] = m.groups() if m else ("", "")  # argv is joined with spaces, unquoted
+    return p
+
+
+def systemd():
+    """The unit's state under the field names launchd() reports."""
+    p = systemd_props()
+    state = (p.get("ActiveState"), p.get("SubState"))
+    info = {"path": p.get("FragmentPath", ""), "program": p["path"],
+            "argv": p["argv"], "environment": p.get("Environment"),
+            "state": "running" if state == ("active", "running") else "%s/%s" % state,
+            "runs": str(int(p["NRestarts"]) + 1)}  # systemd < 235 lacks it: fails in preflight
+    if p.get("MainPID", "0") != "0":
+        info["pid"] = p["MainPID"]
+    if p.get("Result", "success") != "success":
+        info["last exit reason"] = p["Result"]
+    return info
+
+
+def service():
+    return (launchd() if MAC else systemd()) or {}
+
+
 def evidence(info):
     keys = ("path", "program", "state", "pid", "runs", "last exit code", "last terminating signal", "last exit reason")
-    return ", ".join("%s = %s" % (k, info[k]) for k in keys if k in info) or "launchctl print 无输出"
+    return ", ".join("%s = %s" % (k, info[k]) for k in keys if k in info) or MANAGER + " 没有报告状态"
 
 
 def api(path, token):
@@ -166,6 +213,48 @@ def unhealthy(token, version):
     return None
 
 
+def plist_checks(raw):
+    pl = plistlib.loads(raw)
+    env = pl.get("EnvironmentVariables") or {}
+    return (("Label", pl.get("Label"), LABEL),
+            ("Program", pl.get("Program", BIN), BIN),
+            ("ProgramArguments", pl.get("ProgramArguments"), [BIN, "serve"]),
+            ("CALICO_ADDR", env.get("CALICO_ADDR", ADDR), ADDR),
+            ("HERDR_SOCKET_PATH", env.get("HERDR_SOCKET_PATH", SOCK), SOCK),
+            ("CALICO_HOME", env.get("CALICO_HOME", DATA), DATA))
+
+
+def unit_checks():
+    """What systemd has loaded, drop-ins included: that is what a start runs."""
+    p = systemd_props()
+    env = dict(kv.partition("=")[::2] for kv in shlex.split(p.get("Environment", "")))
+
+    def setting(flag, var, default):  # as in main.go, a flag wins over the environment
+        given = re.findall(r" --?%s[ =](\S*)" % flag, p["argv"])
+        return given[-1] if given else env.get(var, default)
+
+    addr, serve = setting("addr", "CALICO_ADDR", ADDR), BIN + " serve "
+    return (("NeedDaemonReload", p.get("NeedDaemonReload"), "no"),
+            ("ExecStart", (p["argv"] + " ")[:len(serve)], serve),
+            ("监听地址", addr if addr not in LOOPBACK_ADDRS else ADDR, ADDR),
+            ("herdr socket", setting("socket", "HERDR_SOCKET_PATH", SOCK), SOCK),
+            ("CALICO_HOME", env.get("CALICO_HOME", DATA), DATA))
+
+
+def check_service():
+    """The hash of the plist or unit and the running service; fails unless both are this hub's."""
+    with open(CONF, "rb") as f:
+        raw = f.read()  # hashed as checked, so the re-check before the stop sees any later edit
+    bad = ["%s 应为 %s" % (k, want) for k, got, want in (plist_checks(raw) if MAC else unit_checks()) if got != want]
+    if bad:
+        raise Fail("%s 与本机 hub 不符：%s" % (CONF, "；".join(bad)))
+    info = service()
+    if info.get("path") != CONF or info.get("program") != BIN or info.get("state") != "running" \
+            or not info.get("pid"):
+        raise Fail("%s 没有按 %s 运行 %s（%s）" % (TARGET, CONF, BIN, evidence(info)))
+    return hashlib.sha256(raw).hexdigest(), info
+
+
 def preflight(ref):
     if run("git", "-C", ROOT, "status", "--porcelain").stdout.strip():
         raise Fail("%s 有未提交的改动，先提交再更新" % ROOT)
@@ -174,23 +263,7 @@ def preflight(ref):
     if r.stdout.strip() != head:
         raise Fail("%s 不是当前 checkout 的 HEAD（%s），先 checkout 到要部署的 commit" % (ref, head[:12]))
 
-    with open(PLIST, "rb") as f:
-        raw = f.read()  # hashed as checked, so the pre-bootout re-check sees any later edit
-    pl = plistlib.loads(raw)
-    env = pl.get("EnvironmentVariables") or {}
-    checks = (("Label", pl.get("Label"), LABEL),
-              ("Program", pl.get("Program", BIN), BIN),
-              ("ProgramArguments", pl.get("ProgramArguments"), [BIN, "serve"]),
-              ("CALICO_ADDR", env.get("CALICO_ADDR", ADDR), ADDR),
-              ("HERDR_SOCKET_PATH", env.get("HERDR_SOCKET_PATH", SOCK), SOCK),
-              ("CALICO_HOME", env.get("CALICO_HOME", DATA), DATA))
-    bad = ["%s 应为 %s" % (k, want) for k, got, want in checks if got != want]
-    if bad:
-        raise Fail("%s 与本机 hub 不符：%s" % (PLIST, "；".join(bad)))
-    info = launchd() or {}
-    if info.get("path") != PLIST or info.get("program") != BIN or info.get("state") != "running" \
-            or not info.get("pid"):
-        raise Fail("%s 没有按 %s 运行 %s（%s）" % (TARGET, PLIST, BIN, evidence(info)))
+    conf_sha, info = check_service()
     if not stat.S_ISREG(os.lstat(BIN).st_mode):
         raise Fail(BIN + " 不是普通文件")
     old_sha = sha256(BIN)
@@ -210,14 +283,14 @@ def preflight(ref):
     if why:
         raise Fail("当前服务没通过健康检查（%s），先排查再更新" % why)
     say("==> 预检通过：%s pid %s，当前 calico %s" % (LABEL, info["pid"], old_version))
-    return head, old_version, token, old_sha, hashlib.sha256(raw).hexdigest(), info["pid"], cert
+    return head, old_version, token, old_sha, conf_sha, info, cert
 
 
 def build(rev, cert):
     say("==> 编译 %s" % rev[:12])
     remove(STAGED)
     run("go", "build", "-buildvcs=true", "-o", STAGED, ".",
-        cwd=ROOT, env=dict(os.environ, CGO_ENABLED="1"), timeout=None)
+        cwd=ROOT, env=dict(os.environ, CGO_ENABLED="1" if MAC else "0"), timeout=None)
     meta = run("go", "version", "-m", STAGED).stdout
     revs = re.findall(r"^\s*build\s+vcs\.revision=(\S+)\s*$", meta, re.M)
     mods = re.findall(r"^\s*build\s+vcs\.modified=(\S+)\s*$", meta, re.M)
@@ -230,10 +303,10 @@ def build(rev, cert):
         got = signature(STAGED)
         if got is None or got[0] != authority or (identifier and got[1] != identifier):
             raise Fail("用 %s 重签后新二进制的签名为 %s，与原签名不符" % (authority, got))
-    run("codesign", "--verify", "--strict", STAGED)
+    verify_signature(STAGED)
     version = version_of(STAGED)
-    say("    vcs.revision=%s vcs.modified=false，%scodesign --strict 通过，calico %s"
-        % (rev, "按原证书 %s 重签，" % cert[0] if cert else "", version))
+    signed = "%scodesign --strict 通过，" % ("按原证书 %s 重签，" % cert[0] if cert else "") if MAC else ""
+    say("    vcs.revision=%s vcs.modified=false，%scalico %s" % (rev, signed, version))
     return version
 
 
@@ -256,9 +329,9 @@ def copy_live(src, dst):
         return dst
 
 
-def backup(bdir, old_sha, plist_sha):
+def backup(bdir, old_sha, conf_sha):
     say("==> 备份到 %s" % bdir)
-    for src, name, want in ((BIN, "calico", old_sha), (PLIST, LABEL + ".plist", plist_sha)):
+    for src, name, want in ((BIN, "calico", old_sha), (CONF, os.path.basename(CONF), conf_sha)):
         dst = os.path.join(bdir, name)
         shutil.copy2(src, dst)
         if sha256(dst) != want:
@@ -279,6 +352,9 @@ def backup(bdir, old_sha, plist_sha):
 
 
 def stop():
+    if not MAC:
+        run("systemctl", "--user", "stop", LABEL, timeout=120)  # returns once stopped; TimeoutStopSec is 90 s
+        return
     run("launchctl", "bootout", TARGET, check=False)
     deadline = time.monotonic() + 30
     while launchd() is not None:  # bootout is asynchronous
@@ -288,8 +364,12 @@ def stop():
 
 
 def start():
+    if not MAC:
+        run("systemctl", "--user", "reset-failed", LABEL, check=False)  # a crash loop must not block the rollback
+        run("systemctl", "--user", "start", LABEL)
+        return
     for _ in range(5):  # bootstrap right after bootout can fail transiently (EIO)
-        r = run("launchctl", "bootstrap", DOMAIN, PLIST, check=False)
+        r = run("launchctl", "bootstrap", DOMAIN, CONF, check=False)
         if r.returncode == 0:
             return
         time.sleep(1)
@@ -297,7 +377,7 @@ def start():
 
 
 def first_launch_broken(info, pid):
-    """True once launchd shows the first process exited or was replaced."""
+    """True once the first process is known to have exited or been replaced."""
     if info.get("runs", "0") not in ("0", "1") or info.get("last exit code", NEVER) != NEVER \
             or "last exit reason" in info or "last terminating signal" in info:
         return True
@@ -305,13 +385,13 @@ def first_launch_broken(info, pid):
 
 
 def verify_start(token, version):
-    """The first launch after bootstrap must stay up, pass the health check and
-    read runs = 1 before and after it; a crash that launchd respawns after
-    ThrottleInterval does not count, nor does a missing runs field."""
+    """The first launch must stay up, pass the health check and read runs = 1
+    before and after it; a crash that launchd or systemd respawns later does not
+    count, nor does a missing runs field."""
     deadline = time.monotonic() + START_TIMEOUT
-    pid, healthy, why = None, False, "launchd 还没有报告进程"
+    pid, healthy, why = None, False, MANAGER + " 还没有报告进程"
     while True:
-        info = launchd() or {}
+        info = service()
         if first_launch_broken(info, pid):
             raise Fail("首次启动没有稳定运行（%s）" % evidence(info))
         if healthy and info.get("runs") == "1":
@@ -321,10 +401,10 @@ def verify_start(token, version):
         if pid:
             why = unhealthy(token, version)
             if why is None and info.get("runs") != "1":
-                why = "launchd 没有报告 runs = 1"  # briefly 0 while starting
+                why = MANAGER + " 没有报告 runs = 1"  # briefly 0 while starting
             healthy = why is None
             if healthy:
-                continue  # re-read launchd: same pid, still the first run
+                continue  # re-read the service: same pid, still the first run
         if time.monotonic() > deadline:
             raise Fail("%d 秒内没通过健康检查：%s（%s）" % (START_TIMEOUT, why, evidence(info)))
         time.sleep(0.5)
@@ -332,20 +412,22 @@ def verify_start(token, version):
 
 def rollback(err, bdir, old_sha, old_version, token):
     say("!! 更新失败：%s" % err, err=True)
-    say("==> 回滚：bootout → 恢复旧二进制 → 按原 plist bootstrap", err=True)
+    say("==> 回滚：恢复旧二进制 → 停止服务 → 按原配置启动", err=True)
     try:
-        stop()
-        if not os.path.isfile(BIN) or sha256(BIN) != old_sha:
-            shutil.copy2(os.path.join(bdir, "calico"), STAGED)
-            if sha256(STAGED) != old_sha:
-                raise Fail("备份中的旧二进制校验不符")
-            os.replace(STAGED, BIN)
+        try:  # first, so that the old binary is back even if the service manager fails
+            if not os.path.isfile(BIN) or sha256(BIN) != old_sha:
+                shutil.copy2(os.path.join(bdir, "calico"), STAGED)
+                if sha256(STAGED) != old_sha:
+                    raise Fail("备份中的旧二进制校验不符")
+                os.replace(STAGED, BIN)
+        finally:  # a broken new build must not keep respawning
+            stop()
         start()
         info = verify_start(token, old_version)
     except Exception as e:
         remove(STAGED)
-        raise Fail("回滚失败：%s。服务可能没有运行；备份在 %s（calico、%s.plist、data/），没有自动恢复任何数据"
-                   % (e, bdir, LABEL))
+        raise Fail("回滚失败：%s。服务可能没有运行；备份在 %s（calico、%s、data/），没有自动恢复任何数据"
+                   % (e, bdir, os.path.basename(CONF)))
     raise Fail("已回滚到原二进制，服务已恢复（%s）。备份保留在 %s" % (evidence(info), bdir))
 
 
@@ -364,18 +446,18 @@ def main():
     except BlockingIOError:
         raise Fail("已有一个 update.sh 在运行")
 
-    rev, old_version, token, old_sha, plist_sha, pid, cert = preflight(args[0] if args else "HEAD")
+    rev, old_version, token, old_sha, conf_sha, before, cert = preflight(args[0] if args else "HEAD")
     # Private and unique even for the same second and commit; only this one is ever removed.
     bdir = tempfile.mkdtemp(prefix=time.strftime("update-%Y%m%d-%H%M%S-") + rev[:12] + "-", dir=BACKUPS)
     try:
         new_version = build(rev, cert)
-        backup(bdir, old_sha, plist_sha)
+        backup(bdir, old_sha, conf_sha)
         # A deploy since preflight would make the backup the wrong rollback target.
-        info = launchd() or {}
-        if sha256(BIN) != old_sha or sha256(PLIST) != plist_sha \
-                or (info.get("state"), info.get("pid")) != ("running", pid):
+        conf_now, info = check_service()
+        if sha256(BIN) != old_sha or conf_now != conf_sha \
+                or any(info.get(k) != before.get(k) for k in ("pid", "argv", "environment")):
             raise Fail("预检后 %s、%s 或服务进程（预检 pid %s）已变化，可能有其他部署在进行；服务未改动（%s）"
-                       % (BIN, PLIST, pid, evidence(info)))
+                       % (BIN, CONF, before["pid"], evidence(info)))
         # Once the hub is stopped an interrupt would strand it: finish or roll back.
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)
@@ -384,18 +466,18 @@ def main():
         shutil.rmtree(bdir, ignore_errors=True)
         raise
 
-    say("==> bootout → 替换二进制 → bootstrap（切换期间忽略 Ctrl-C）")
+    say("==> 停止服务 → 替换二进制 → 启动服务（切换期间忽略 Ctrl-C）")
     try:
         stop()
         os.replace(STAGED, BIN)
-        run("codesign", "--verify", "--strict", BIN)
+        verify_signature(BIN)
         start()
         info = verify_start(token, new_version)
     except Exception as e:
         remove(STAGED)
         rollback(e, bdir, old_sha, old_version, token)
     say("==> 已更新到 %s（calico %s）" % (rev[:12], new_version))
-    say("    launchd：%s" % evidence(info))
+    say("    %s：%s" % (MANAGER, evidence(info)))
     say("    健康检查：/api/state ok=true，/api/version = %s" % new_version)
     say("    备份：%s" % bdir)
 
