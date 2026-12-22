@@ -917,9 +917,9 @@ func (h *herdrConn) callOnce(ctx context.Context, method string, params any) (js
 		return nil, err
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
-	} else {
+	// ctx alone ends a call that has a deadline: a conn deadline for the same
+	// moment could fire first, and callers would not see ctx expired.
+	if _, ok := ctx.Deadline(); !ok {
 		conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
 	if ctx.Done() != nil {

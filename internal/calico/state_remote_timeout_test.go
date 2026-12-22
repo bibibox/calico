@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -253,5 +254,29 @@ func TestStateRemoteTitleColdTimeoutBounded(t *testing.T) {
 	}
 	if dur >= 600*time.Millisecond {
 		t.Fatalf("cold remote title stall took %v, want bounded near remoteTitleWait (50ms)", dur)
+	}
+}
+
+// A call that times out returns with its context expired: that is how callers
+// tell a slow node, to skip it for a while, from one that failed.
+func TestHerdrCallTimeoutLeavesContextExpired(t *testing.T) {
+	t.Parallel()
+	var delay atomic.Int64
+	delay.Store(int64(5 * time.Second))
+	c := newMockPaneHerdrConn("w1:p1", "wk", "done", &delay, nil)
+	var early atomic.Int64
+	var wg sync.WaitGroup
+	for range 500 {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			if _, err := c.call(ctx, "agent.list", nil); err == nil || ctx.Err() == nil {
+				early.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := early.Load(); n != 0 {
+		t.Fatalf("%d of 500 timed-out calls returned before their context expired", n)
 	}
 }
