@@ -1621,6 +1621,19 @@ func validateWorkerBrief(text string) error {
 	return nil
 }
 
+// unfilledRefRe matches an in-page link whose ID is still a placeholder,
+// like `[name](#w<ID>)` or `[name](#wID)`.
+var unfilledRefRe = regexp.MustCompile(`\[[^\[\]\n]+\]\(#[wsme]?(?:<[^<>()\n]*>|ID)\)`)
+
+// validateReplyRefs rejects a reply that still has such a link, so its author
+// fills it in; links quoted in code are left alone.
+func validateReplyRefs(text string) error {
+	if link := unfilledRefRe.FindString(stripMarkdownCodeSpans(text)); link != "" {
+		return fmt.Errorf("reply not sent: link %s has no real ID; fill it in (a worker's is the \"id\" spawn returned, e.g. #w59) and send again", link)
+	}
+	return nil
+}
+
 // validateReplyCheckOptExclusion enforces mutual exclusion between --check
 // (pure offline wrap-up) and --opt (actionable buttons that wake Calico).
 func validateReplyCheckOptExclusion(check bool, options []string) error {

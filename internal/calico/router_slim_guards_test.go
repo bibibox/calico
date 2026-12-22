@@ -216,6 +216,53 @@ func TestReplyCheckOptMutualExclusionCLIAndAPI(t *testing.T) {
 	}
 }
 
+func TestReplyUnfilledRefRejected(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+	post := func(text string) (int, string) {
+		rr := call(http.MethodPost, "/api/super/reply", map[string]any{"text": text})
+		return rr.Code, rr.Body.String()
+	}
+	entries := func() int {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return len(sp.st.Entries)
+	}
+
+	for _, text := range []string{
+		"已派 [create-lf-1429](#w<ID>) 处理",
+		"已派 [a](#w<W_ID>)",
+		"[a](#wID)",
+		"[`a`](#w<ID>)",
+		"[t](#s<ID>)",
+		"[t](#<ID>)",
+	} {
+		if code, body := post(text); code != http.StatusBadRequest || !strings.Contains(body, "no real ID") {
+			t.Errorf("reply %q = %d %s, want 400 naming the link", text, code, body)
+		}
+	}
+	if n := entries(); n != 0 {
+		t.Fatalf("rejected replies left %d entries", n)
+	}
+
+	allowed := []string{
+		"已派 [create-lf-1429](#w1578) 处理",
+		"[t](#s456) [m](#m7) [e](#e9)",
+		"写法是 `[name](#wID)`",
+		"```md\n[a](#w<ID>)\n```",
+		"见 [章节](#section) 和 [w](#worker)",
+		"[x](https://a.b/#w<ID>)",
+	}
+	for _, text := range allowed {
+		if code, body := post(text); code != http.StatusOK {
+			t.Errorf("reply %q = %d %s, want 200", text, code, body)
+		}
+	}
+	if n := entries(); n != len(allowed) {
+		t.Fatalf("got %d entries, want %d", n, len(allowed))
+	}
+}
+
 func TestNormalizeTopicInputCLIAndAPI(t *testing.T) {
 	t.Parallel()
 
