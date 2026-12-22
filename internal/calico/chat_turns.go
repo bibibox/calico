@@ -11,7 +11,8 @@ import (
 // How a conversation reads, decided here once rather than guessed by each
 // client, live or finished: a turn is my message and all the agent did and said
 // till my next one; within it each run of work (thoughts, tool calls, the notes
-// between them) is one block, and the prose that ends the turn its reply. Every
+// between them) is one block, and the prose that ends the turn its reply, as is
+// any the agent called final before it was woken to work on in the same turn. Every
 // read a chat shows (its live view and patches, pages back, a finished one's
 // pages) is whole turns grouped so: Block on a run's steps and notes, Phase
 // final or interim on prose, ErrKind on an API error. A collapsed block is one
@@ -265,14 +266,20 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 				m.Phase = "interim"
 				segs = append(segs, seg{kind: "interim", msgs: []*Message{m}})
 			} else {
-				if !open { // still being written, only the agent's own word makes it final yet
-					m.Phase = "final"
-				}
 				segs = append(segs, seg{kind: "reply", msgs: []*Message{m}})
 			}
 		}
 	}
 	flush()
+	if !open { // ended on it, a reply is final; still being written, or before more, only by the agent's own word
+		last := len(segs) - 1
+		for last >= 0 && segs[last].kind == "compaction" {
+			last--
+		}
+		if last >= 0 && segs[last].kind == "reply" && !segs[last].msgs[0].goesOn {
+			segs[last].msgs[0].Phase = "final"
+		}
+	}
 
 	limit := -1 // runs fold up to here
 	steps2, notes := 0, false

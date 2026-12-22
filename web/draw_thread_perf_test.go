@@ -446,7 +446,7 @@ function createHarness() {
 
   const expose = [
     "  globalThis.__perf = {",
-    "    drawThread, redrawWhenForkable, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
+    "    drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
     "    getChatPatchRAF: () => chatDrawRAF,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
@@ -680,8 +680,8 @@ function createHarness() {
   const cap1Before = H.getTurnNodes(wd)[1].querySelector('.tl-capsule[data-capsule="e-1"]');
   assert.ok(cap1Before && !cap1Before.classList.contains("is-expanded"), "done capsule e-1 starts collapsed when fold is enabled");
 
-  // 3a. Capsule expand (tlState.openTurnIds) must NOT short-circuit and must ONLY re-render e-1!
-  wd._tlState.openTurnIds.add("e-1");
+  // 3a. Capsule expand (tlState.picks) must NOT short-circuit and must ONLY re-render e-1!
+  H.T.pickTlRow(wd, "e-1", true);
   H.T.resetRenderCalls();
   H.T.drawThread(msgs, wd, "empty", { noBirthPace: true });
   assert.deepEqual(H.getRenderCalls(), ["e-1"], "expanding capsule e-1 must re-render ONLY e-1 (no false short-circuit)");
@@ -1299,9 +1299,9 @@ async function paneWorkedFoldTest() {
   const setStatus = (status, kind = "codex") => H.T.setState({ agents: [{ pane_id: "p1", name: kind + "-1", kind, status, is_agent: true, cwd: "/tmp/p1" }] });
   setStatus("working");
   const th = H.getEl("#thread");
-  const clickFns = [];
+  const clickFns = [], toggleFns = [];
   const addListener = th.addEventListener;
-  th.addEventListener = (type, fn, opt) => { if (type === "click") clickFns.push(fn); return addListener.call(th, type, fn, opt); };
+  th.addEventListener = (type, fn, opt) => { if (type === "click") clickFns.push(fn); if (type === "toggle") toggleFns.push(fn); return addListener.call(th, type, fn, opt); };
   const click = (btn) => { for (const fn of clickFns) fn({ target: btn, detail: 1, preventDefault() {}, stopPropagation() {} }); };
   const draw = (msgs, el = th) => { H.T.drawThread(msgs, el, "empty", { noBirthPace: true }); H.flushRAF(2); };
   const turn = (el = th) => { const ts = H.getTurnNodes(el); return ts[ts.length - 1]; };
@@ -1362,9 +1362,157 @@ async function paneWorkedFoldTest() {
   const cut = [u, ...runA, { kind: "assistant", turn_id: "w-1", text: "API Error: Server error mid-response", err_kind: "stream", started_at: 15000 }, ...runB, fin];
   draw(cut);
   const cutKeys = keys().filter((k) => !k.startsWith("acts:"));
-  assert.ok(cutKeys.length === 5 && cutKeys[1] === "cap:w-1:worked1" && cutKeys[3] === "cap:w-1:worked" && cutKeys[4] === "rep:0", cutKeys.join());
+  assert.ok(cutKeys.length === 5 && cutKeys[1] === "cap:w-1:worked" && cutKeys[3] === "cap:w-1:worked1" && cutKeys[4] === "rep:0", cutKeys.join());
   assert.deepEqual(turn().querySelectorAll(".tl-capsule").map((c) => c.querySelector(".tl-cap-summary").textContent), ["用时 5 秒 · 运行 1 条命令", "用时 13 秒 · 运行 1 条命令"], "each timed to what ended it");
   assert.deepEqual(inlineProse(), []);
+
+  // Woken by a background task after its reply: the reply and the row before it stay as they were, opened or not, while
+  // the new work shows live after them, then folds into a row of its own before the next reply.
+  const woke = [u, ...runA, { ...fin, text: "FIRST_REPLY", started_at: 15000 }];
+  const wokeRun = run({ items: 1, command: 1 }, t2run);
+  const segKeys = () => keys().filter((k) => !k.startsWith("acts:"));
+  const row1 = "cap:w-1:worked", row2 = "cap:w-1:worked1", run1 = "cap:w-1", run2 = "cap:w-1:seg1";
+  const openCaps = () => turn().querySelectorAll(".tl-capsule").filter((c) => c.classList.contains("is-expanded")).map((c) => c.dataset.segKey);
+  const toggle = (key) => click(turn().querySelectorAll(".tl-capsule").find((c) => c.dataset.segKey === key).querySelector(".tl-cap-head"));
+  const fresh = (status) => { th._tlState = null; setStatus(status, "claude"); };
+  fresh("working");
+  draw([u, ...run({ items: 1, command: 1 }, { ...t1, status: "running", output: "" })]);
+  toggle(run1);
+  draw(woke);
+  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0"], [row1]], "a run opened while it works stays so as it folds");
+  draw([...woke, { ...n2, started_at: 20000 }, ...wokeRun]);
+  assert.deepEqual(segKeys(), ["u", row1, "rep:0", "int:0", run1], "at work again: only the new work is out");
+  assert.deepEqual([inlineProse(), openCaps()], [["NOTE_TWO 再跑测试。"], [row1]], "the new run is not the one opened before");
+  setStatus("idle", "claude");
+  draw([...woke, ...runB, fin]);
+  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0", row2, "rep:1"], [row1]], "still the one I opened");
+  assert.ok(turn().textContent.includes("FIRST_REPLY") && turn().textContent.includes("FINAL_ANSWER"));
+  // What I opened by hand goes with its steps, whatever row they are drawn in. The turn's earlier part read later, or out
+  // of view as the tail moves on, done or at work:
+  toggle(row1);
+  draw([...runB, fin]);
+  toggle(row1);
+  draw([...woke, ...runB, fin]);
+  assert.deepEqual(openCaps(), [row2]);
+  fresh("working");
+  draw(wokeRun);
+  toggle(run1);
+  draw([...woke, ...wokeRun]);
+  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0", run1], [run1]], "earlier pages in: still the run at work");
+  toggle(run1);
+  toggle(row1);
+  draw(wokeRun);
+  assert.deepEqual([segKeys(), openCaps()], [[run1], []], "the opened row out of view");
+  draw([...woke, ...wokeRun]);
+  assert.deepEqual(openCaps(), [row1], "back in view as it was");
+  // cut by a compaction, the next closed by hand meanwhile:
+  fresh("working");
+  const cmp = { kind: "compaction", turn_id: "w-1", text: "summary", started_at: 18000 };
+  const twoRuns = [u, ...run({ items: 1, command: 1 }, t1), cmp, ...wokeRun];
+  draw(twoRuns);
+  toggle(run1);
+  toggle(run2);
+  toggle(run2);
+  draw(twoRuns.slice(2));
+  assert.deepEqual(openCaps(), []);
+  draw(twoRuns);
+  assert.deepEqual(openCaps(), [run1]);
+  // folded into one row and parted again (its end told before it says it left something running, a card come and gone):
+  fresh("working");
+  const cutRun = run({ items: 4, command: 2, notes: 2 }, n1, t1, n2, t2);
+  for (const [mine, folded] of [[[run1], [row1]], [[run2], [row1]], [[run1, run2, run2], []]]) {
+    th._tlState = null;
+    draw([u, ...cutRun]);
+    mine.forEach(toggle);
+    const was = openCaps();
+    draw([u, ...cutRun, fin]);
+    assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0"], folded], mine.join());
+    draw([u, ...cutRun]);
+    assert.deepEqual(openCaps(), was, mine.join());
+  }
+  // (opened as one row, every part of it is, whatever goes out of view)
+  th._tlState = null;
+  draw([u, ...cutRun, fin]);
+  toggle(row1);
+  draw([u, ...cutRun]);
+  assert.deepEqual(openCaps(), [run1, run2]);
+  // a collapsed run of words alone, its text read as it opens; the same words in another turn are not it.
+  fresh("idle");
+  const said = { kind: "work", turn_id: "w-1", step_id: "work:7", block: "work:7", work: { items: 1, notes: 1, from: 0, to: 0 } };
+  const lazy = [u, said, fin];
+  const hadSteps = th._workSteps;
+  th._workSteps = new Map();
+  draw(lazy);
+  toggle(row1);
+  th._workSteps.set("work:7", [{ ...n1, block: "work:7" }]);
+  th._grp = null;
+  draw(lazy.map((m) => ({ ...m })));
+  assert.deepEqual(openCaps(), [row1]);
+  assert.ok(turn().textContent.includes("NOTE_ONE"));
+  draw([u, { ...n1, block: "work:9" }, fin]);
+  assert.deepEqual(openCaps(), []);
+  th._workSteps = hadSteps;
+  th._grp = null;
+  // while its run grows, the steps it was opened by gone from view:
+  fresh("working");
+  const grown = (...ids) => run({ items: ids.length, command: ids.length }, ...ids.map((id) => ({ ...t1, step_id: "tool:" + id })));
+  draw([u, ...grown("g1", "g2")]);
+  toggle(run1);
+  draw([u, ...grown("g1", "g2", "g3", "g4")]);
+  draw(grown("g3", "g4"));
+  assert.deepEqual(openCaps(), [run1]);
+  // before the chat groups its messages anew (a sub-agent's word came in):
+  fresh("idle");
+  draw(done);
+  th._grp = null;
+  toggle(row1);
+  draw([...done.slice(0, -1), { ...fin, text: "FINAL_ANSWER 又补了一句。" }]);
+  assert.deepEqual(openCaps(), [row1]);
+  // and by a step of it opened by hand, not one put back open as the row is drawn again.
+  fresh("working");
+  draw([u, ...cutRun]);
+  toggle(run1);
+  toggle(run2);
+  toggle(run2);
+  const det = (restored) => {
+    const cap = turn().querySelectorAll(".tl-capsule").at(-1);
+    const classes = new Set(["tl-step-det", ...(restored ? ["is-restored-open"] : [])]);
+    return { open: true, dataset: { detStep: "tool:b", stepTurn: "w-1" }, classList: { contains: (c) => classes.has(c), add() {}, remove() {} }, querySelector: () => null,
+      closest: (sel) => (sel.includes("tl-capsule") ? cap : null), getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0 }) };
+  };
+  for (const fn of toggleFns) fn({ target: det(true) });
+  draw([u, ...cutRun]);
+  assert.deepEqual(openCaps(), [run1]);
+  for (const fn of toggleFns) fn({ target: det(false) });
+  draw([u, ...cutRun]);
+  assert.deepEqual(openCaps(), [run1, run2]);
+  // Left running: its run says so, unfolded, till that is done; the row before keeps folded.
+  fresh("idle");
+  H.T.resetChat();
+  H.T.openChat("p1");
+  const waitES = H.openedES[H.openedES.length - 1];
+  waitES.emit("patch", { base: 0, from: 0, msgs: [...woke, ...runB, { ...fin, text: "SECOND_REPLY" }] });
+  waitES.emit("live", { status: "waiting" });
+  H.flushRAF(2);
+  const liveCaps = () => turn().querySelectorAll(".tl-capsule").filter((c) => c.classList.contains("is-live")).map((c) => c.dataset.segKey);
+  assert.deepEqual([segKeys(), liveCaps()], [["u", row1, "rep:0", "int:0", run1, "rep:1"], [run1]]);
+  // (a word more after its reply: nothing before the reply waits for it)
+  const answered = { kind: "ask", turn_id: "w-1", name: "AskUserQuestion", text: "哪个？", options: ["是"], output: "是", started_at: 14000 };
+  waitES.emit("patch", { base: 0, from: 0, msgs: [u, ...runA, answered, ...runB, fin, { ...n1, text: "ONE_MORE", started_at: 34000 }] });
+  H.flushRAF(2);
+  assert.deepEqual([segKeys(), liveCaps()], [["u", "int:0", run1, "ask:0", row1, "rep:0", "int:1"], []]);
+  waitES.emit("patch", { base: 0, from: 0, msgs: [...woke, ...runB, { ...fin, text: "SECOND_REPLY" }] });
+  waitES.emit("live", { status: "idle" });
+  H.flushRAF(2);
+  assert.deepEqual([segKeys(), liveCaps()], [["u", row1, "rep:0", row2, "rep:1"], []]);
+  // Woken, it asks: what led to the reply before stays folded, what led to the question alone inline.
+  const wokeAsk = { kind: "ask", turn_id: "w-1", name: "AskUserQuestion", text: "继续吗？", options: ["是"], started_at: 27000 };
+  setStatus("working", "claude");
+  draw([...woke, ...runB, wokeAsk]);
+  assert.deepEqual([segKeys().slice(0, 3), inlineProse()], [["u", row1, "rep:0"], ["NOTE_TWO 再跑测试。"]]);
+  setStatus("idle", "claude");
+  draw([...woke, ...runB, { ...wokeAsk, output: "是" }, fin]);
+  assert.deepEqual([segKeys().slice(0, 3), inlineProse()], [["u", row1, "rep:0"], ["NOTE_TWO 再跑测试。"]]);
 
   // Claude Code folds as they do: its note inline while it works, one Worked row before the reply once idle.
   const claude = [u, ...runA, { ...fin, phase: undefined }];
@@ -1472,6 +1620,60 @@ async function paneWorkedFoldTest() {
   assert.deepEqual([inlineProse(), turn().querySelectorAll(".tl-capsule").length], [[], 1], "a final while working: notes in their run");
   draw(noFinal);
   assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。", "NOTE_TWO 再跑测试。"], "working: its notes show");
+  draw([...woke, { ...n2, started_at: 20000 }, ...wokeRun]);
+  assert.deepEqual([inlineProse(), segKeys()], [["NOTE_TWO 再跑测试。"], ["u", "cap:w-1", "rep:0", "int:0", "cap:w-1:seg1"]], "woken after a reply: the notes before it stay in their run");
+  // Each of its runs opens and closes alone, however the work goes on.
+  th._tlState = null;
+  draw([...woke, ...wokeRun]);
+  toggle("cap:w-1:seg1");
+  draw([...woke, ...run({ items: 1, command: 1 }, { ...t2run, output: "PA" })]);
+  assert.deepEqual(openCaps(), ["cap:w-1:seg1"], "the run at work opened: not the one before it");
+  toggle("cap:w-1:seg1");
+  toggle("cap:w-1");
+  draw([...woke, ...run({ items: 1, command: 1 }, { ...t2run, output: "PASS" })]);
+  assert.deepEqual(openCaps(), ["cap:w-1"], "the one before it opened: the work leaves it open");
+  // Left running, its last runs stay parted, the one that waits saying so whatever I did to the one before.
+  th._tlState = null;
+  draw([u, ...cutRun]);
+  toggle("cap:w-1");
+  toggle("cap:w-1");
+  es.emit("live", { status: "waiting" });
+  H.flushRAF(2);
+  draw([u, ...cutRun, fin]);
+  assert.deepEqual([segKeys(), openCaps()], [["u", "int:0", "cap:w-1", "int:1", "cap:w-1:seg1", "rep:0"], ["cap:w-1:seg1"]]);
+  es.emit("live", { status: "working", tail: "x" });
+  H.flushRAF(2);
+  // Held on a card or retrying its runs fold into one, then part again: each as I left it.
+  for (const status of ["blocked", "retrying"]) {
+    th._tlState = null;
+    draw([u, ...cutRun]);
+    toggle("cap:w-1:seg1");
+    es.emit("live", { status });
+    H.flushRAF(2);
+    draw([u, ...cutRun]);
+    es.emit("live", { status: "working", tail: "x" });
+    H.flushRAF(2);
+    draw([u, ...cutRun]);
+    assert.deepEqual([segKeys().filter((k) => k.startsWith("cap:")), openCaps()], [["cap:w-1", "cap:w-1:seg1"], ["cap:w-1:seg1"]], status);
+  }
+  // Its notes move out of a run as the work goes on: opened or closed, it stays so, as I left it last.
+  th._tlState = null;
+  const wrapped = run({ items: 3, command: 1, notes: 2 }, n1, t1, n2), asks = { ...ask, output: "" };
+  es.emit("live", { status: "idle" });
+  H.flushRAF(2);
+  draw([u, ...wrapped, asks]);
+  toggle("cap:w-1");
+  es.emit("live", { status: "working", tail: "x" });
+  H.flushRAF(2);
+  draw([u, ...wrapped, { ...asks, output: "是" }, ...wokeRun]);
+  assert.deepEqual([inlineProse().length, openCaps()], [2, ["cap:w-1"]]);
+  toggle("cap:w-1");
+  es.emit("live", { status: "idle" });
+  H.flushRAF(2);
+  draw([u, ...wrapped, { ...asks, output: "是" }, ...run({ items: 1, command: 1 }, t2), fin]);
+  assert.deepEqual(openCaps(), []);
+  es.emit("live", { status: "working" });
+  H.flushRAF(2);
   es.emit("live", { status: "idle" });
   H.flushRAF(2);
   draw(noFinal);

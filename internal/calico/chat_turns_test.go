@@ -386,3 +386,106 @@ func TestTurnPageJumpPastTheEnd(t *testing.T) {
 		t.Fatalf("to the last turn: %d messages, earlier %d", len(msgs), earlier)
 	}
 }
+
+// Claude Code's reply (it stopped there: end_turn) stays one when a background task's notice wakes it to work on
+// in the same turn: that work is a run of its own, whether the chat is live, ended or collapsed.
+func TestClaudeReplyStaysWhenWokenAgain(t *testing.T) {
+	t.Parallel()
+	stop := func(line, reason string) string {
+		return strings.Replace(line, `"message":{`, `"message":{"stop_reason":"`+reason+`",`, 1)
+	}
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	appendLines(t, p, clUser("go"), stop(clSay("m1", "looking"), "tool_use"), clCall("a"), clResult("a", "ok"), stop(clSay("m2", "all done"), "end_turn"),
+		`{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><status>completed</status></task-notification>"}}`,
+		clCall("b"), clResult("b", "ok"), stop(clSay("m3", "one more"), "tool_use"), clCall("c"), clResult("c", "ok"))
+	view := func(live bool) string {
+		tr := newTranscript(p, "claude")
+		tr.openView()
+		return shownKinds(tr.turnView(live))
+	}
+	// What a worker's work came to: the reply before it was woken is not what the work since did.
+	outcome := func() string {
+		tr := newTranscript(p, "claude")
+		tr.update()
+		text, _, _, _ := selectAssistantAfterBaseline(tr.view(), workerTurnBaseline{lastTurnID: "turn-before"})
+		return text
+	}
+	const first = "user interim@tool:a tool@tool:a final "
+	if got := view(true); got != first+"tool@tool:b interim tool@tool:c" || outcome() != "" {
+		t.Fatalf("woken, at work: %s, outcome %q", got, outcome())
+	}
+	appendLines(t, p, stop(clSay("m4", "checked too"), "end_turn"))
+	if got := outcome(); got != "checked too" {
+		t.Fatalf("outcome %q", got)
+	}
+	// Woken to ask, or to work after a compaction, it goes on after that reply too.
+	ask := claudeToolUse("k", "AskUserQuestion", `{"questions":[{"question":"which?","options":[{"label":"x"}]}]}`)
+	compacted := clUser("This session is being continued from a previous conversation that ran out of context. The summary is below.")
+	whole := p
+	for name, lines := range map[string][]string{"ask": {ask}, "compaction": {compacted, clCall("d"), clResult("d", "ok")}} {
+		p = filepath.Join(t.TempDir(), name+".jsonl")
+		appendLines(t, p, clUser("go"), clCall("a"), clResult("a", "ok"), stop(clSay("m1", "which first?"), "tool_use"),
+			strings.Replace(ask, `"k"`, `"j"`, 1), clResult("j", "x"), stop(clSay("m2", "all done"), "end_turn"))
+		if got := outcome(); got != "all done" {
+			t.Fatalf("%s: outcome before %q", name, got)
+		}
+		appendLines(t, p, lines...)
+		if got := outcome(); got != "" {
+			t.Fatalf("%s: outcome %q", name, got)
+		}
+		// Nor is it, once a message of mine typed meanwhile has gone the same way, that turn's reply before it or not.
+		appendLines(t, p, clUser("and this"), stop(clSay("m3", "on it"), "end_turn"), ask)
+		if got := outcome(); got != "" {
+			t.Fatalf("%s: outcome after two turns %q", name, got)
+		}
+		p = filepath.Join(t.TempDir(), name+"2.jsonl")
+		appendLines(t, p, clUser("go"), clCall("a"), clResult("a", "ok"), stop(clSay("m1", "started it"), "end_turn"),
+			clUser("and this"), clCall("b"), clResult("b", "ok"), stop(clSay("m2", "on it"), "end_turn"))
+		if got := outcome(); got != "on it" {
+			t.Fatalf("%s: the later turn's outcome %q", name, got)
+		}
+		appendLines(t, p, lines...)
+		if got := outcome(); got != "" {
+			t.Fatalf("%s: outcome %q, a turn back", name, got)
+		}
+		p = filepath.Join(t.TempDir(), name+"3.jsonl")
+		appendLines(t, p, append([]string{clUser("go"), clCall("a"), clResult("a", "ok"), stop(clSay("m1", "started it"), "end_turn"), clUser("and this")}, lines...)...)
+		if got := outcome(); got != "" {
+			t.Fatalf("%s: outcome %q, the turn since having none", name, got)
+		}
+	}
+	p = whole
+	for _, live := range []bool{true, false} {
+		if got := view(live); got != first+"tool@tool:b interim@tool:b tool@tool:b final" {
+			t.Fatalf("live %v: %s", live, got)
+		}
+	}
+	page, _, _ := overviewReaderOf(p, "claude").page(-1, 0)
+	if got := shownKinds(page); got != "user work@tool:a final work@tool:b final" {
+		t.Fatalf("collapsed: %s", got)
+	}
+	// A page that ends before a question, a compaction before it or not, holds what led up to it, no final reply;
+	// one that ends with its turn does.
+	q := filepath.Join(t.TempDir(), "q.jsonl")
+	appendLines(t, q, clUser("go"), clCall("a"), clResult("a", "ok"), clSay("m1", "which one?"))
+	cut := logSize(t, q)
+	appendLines(t, q, compacted)
+	cut2 := logSize(t, q)
+	appendLines(t, q, ask, clResult("k", "x"), clSay("m2", "done"))
+	end := logSize(t, q)
+	appendLines(t, q, clUser("next"))
+	for before, want := range map[int64]string{cut: "user tool@tool:a ", cut2: "user tool@tool:a  compaction", end: "user tool@tool:a  compaction ask final"} {
+		msgs, _ := earlierMessages(q, "claude", 0, before, 0)
+		if got := shownKinds(msgs); got != want {
+			t.Fatalf("page up to %d: %q, want %q", before, got, want)
+		}
+	}
+	// The question further on than the read past the page goes: not told, so no final reply.
+	r := filepath.Join(t.TempDir(), "r.jsonl")
+	appendLines(t, r, clUser("go"), clCall("a"), clResult("a", "ok"), clSay("m1", "which one?"))
+	cut = logSize(t, r)
+	appendLines(t, r, `{"type":"progress","data":"`+strings.Repeat("x", 2<<20)+`"}`, ask)
+	if msgs, _ := earlierMessages(r, "claude", 0, cut, 0); shownKinds(msgs) != "user tool@tool:a " {
+		t.Fatalf("a page before a long gap: %q", shownKinds(msgs))
+	}
+}

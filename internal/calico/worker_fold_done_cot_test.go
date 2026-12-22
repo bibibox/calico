@@ -338,7 +338,6 @@ T.setWorkerLive(true, "running tests");
 T.drawThread(activeInterleaved, wd);
 // User expands trailing live sub-capsule t-run:seg2 while active!
 clickCapsule("t-run:seg2", { isLive: true, turnId: "t-run" });
-assert.ok(wd._tlState.pinnedTurnIds.has("t-run"), "expanding live sub-capsule pins parent turnId");
 // Worker completes -> unifies into t-run AND stays silently expanded because user was inspecting it!
 T.setWorkerLive(false, "");
 T.drawThread(completedTurn, wd);

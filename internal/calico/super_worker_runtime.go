@@ -987,7 +987,9 @@ func (sp *Super) lockWorkerTranscript(w Worker, pane string, a agentDetail) *tra
 // selectAssistantAfterBaseline returns the latest non-interim assistant message
 // from msgs that was produced strictly after base. Interim tool-lead commentary
 // (Phase == "interim") is skipped so an interrupted mid-turn narration cannot
-// masquerade as a completed turn. When base is inactive (zero), it falls back
+// masquerade as a completed turn. What it said before its last tool call, in that
+// turn or one before, is not what that work came to; nor is a reply it had
+// called final before a question. When base is inactive (zero), it falls back
 // to returning the latest non-interim assistant message.
 func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (text, turnID string, startedAt int64, ok bool) {
 	sinceMs := int64(0)
@@ -995,9 +997,17 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 		sinceMs = base.deliveredAt.UnixMilli() - 1000
 	}
 	watermarkAt := max(base.lastActivityAt, base.lastAssistantAt)
+	asked := false
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
-		if m == nil || m.Kind != "assistant" || m.Phase == "interim" {
+		if m == nil {
+			continue
+		}
+		if m.Kind == "tool" || asked && m.Phase == "final" {
+			break
+		}
+		asked = asked || m.Kind == "ask"
+		if m.Kind != "assistant" || m.Phase == "interim" {
 			continue
 		}
 		if !base.active() {

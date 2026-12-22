@@ -1695,6 +1695,13 @@ section6.then(async () => {
   await settle();
   assert.deepEqual(asks(), ["p1", "p1"], "a turn whose working status never came by asks all the same");
   assert.equal(input.placeholder, "下一句 p1");
+  s.turn([...turns(1, 2), { kind: "tool", turn_id: "turn-2", step_id: "s" }]);
+  await settle();
+  assert.deepEqual([asks().length, input.placeholder], [2, ph], "a turn that went on past its reply and stopped there: nothing to follow");
+  s.turn(turns(1, 2));
+  s.turn([...turns(1, 2), { kind: "thought", turn_id: "turn-2", step_id: "h" }]);
+  await settle();
+  assert.deepEqual([asks().length, input.placeholder], [2, ph], "or only thought on");
   let other = chat("p2");
   assert.equal(input.placeholder, ph, "switching chats hides it");
   other.turn(turns(5));

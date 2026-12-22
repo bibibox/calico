@@ -2,103 +2,54 @@
   function ensureTlState(el) {
     if (!el._tlState) {
       el._tlState = {
-        openTurnIds: new Set(),
-        closedTurnIds: new Set(),
+        picks: new Map(),
+        pickN: 0,
         openEarlierIds: new Set(),
         openStepIds: new Set(),
         openGroupIds: new Set(),
-        pinnedTurnIds: new Set(),
-        activeTurnIds: new Set(),
         copyPayloads: new Map(),
         lazyTurns: new Map(),
         lazyEarlier: new Map(),
         prevStepCounts: new Map(),
-        capStepFingerprints: new Map(),
       };
     }
-    if (!el._tlState.capStepFingerprints) el._tlState.capStepFingerprints = new Map();
     return el._tlState;
   }
   function tlRawStepSig(item) {
     const m = item?.msg;
     if (!m) return "";
     if (m.step_id) return "sid:" + m.step_id;
-    return `${m.kind || ""}|${m.started_at || 0}|${m.name || ""}|${String(m.text || m.input || "").slice(0, 48)}`;
+    return `${m.kind || ""}|${m.started_at || 0}|${m.name || ""}|${m.started_at ? "" : String(m.text || m.input || "").slice(0, 48)}`; // its text may still grow
   }
-  // Follows a chat's open, closed, pinned and active runs to their new keys when its turns group anew, matched by a
-  // run's first or last step (st.capStepFingerprints, by run key). keep (groupThreadFor): the first keep turns are the
-  // very ones last fingerprinted (st.fpTurns), their entries standing; only the runs after them are looked at again.
-  function migrateTlStateOnPrepend(turns, st, keep = 0) {
-    if (!st || !Array.isArray(turns)) return;
-    const prevFp = st.capStepFingerprints;
-    const kept = keep > 0 && st.fpTurns?.[keep - 1] === turns[keep - 1] ? keep : 0;
-    const eachRun = (list, fn) => {
-      for (let i = kept; i < list.length; i++) {
-        const t = list[i];
-        for (const seg of t?.segments || []) if (seg?.kind === "steps") fn(seg, seg.segKey || t.id, t);
-      }
-    };
-    // The runs fingerprinted last time that may be gone: all of them, or those after the turns that stand.
-    let oldKeys = prevFp?.keys() || [];
-    if (kept) {
-      oldKeys = [];
-      eachRun(st.fpTurns, (seg, k) => { if (prevFp.has(k)) oldKeys.push(k); });
-    }
-    if (prevFp?.size > 0) {
-      const curKeys = new Set();
-      for (let i = kept; i < turns.length; i++) if (turns[i]?.id) curKeys.add(turns[i].id);
-      eachRun(turns, (seg, k) => curKeys.add(k));
-      const missingKeys = [];
-      for (const k of oldKeys) {
-        if (curKeys.has(k)) continue;
-        if (st.openTurnIds.has(k) || st.closedTurnIds.has(k) || st.pinnedTurnIds.has(k) || st.activeTurnIds.has(k)) {
-          missingKeys.push(k);
-        }
-      }
-      if (missingKeys.length) {
-        const stepOwner = new Map();
-        eachRun(turns, (seg, segKey, t) => {
-          if (!Array.isArray(seg.steps)) return;
-          const target = { segKey, turnId: t.id };
-          for (const item of seg.steps) {
-            const sSig = tlRawStepSig(item);
-            if (sSig && !stepOwner.has(sSig)) stepOwner.set(sSig, target);
-          }
-        });
-        const moveSetKey = (set, from, to) => {
-          if (set && from && to && from !== to && set.has(from)) {
-            set.delete(from);
-            set.add(to);
-          }
-        };
-        for (const oldKey of missingKeys) {
-          const fp = prevFp.get(oldKey);
-          const match = (fp?.last && stepOwner.get(fp.last)) || (fp?.first && stepOwner.get(fp.first)) || null;
-          if (!match) continue;
-          moveSetKey(st.openTurnIds, oldKey, match.segKey);
-          moveSetKey(st.closedTurnIds, oldKey, match.segKey);
-          moveSetKey(st.pinnedTurnIds, oldKey, match.segKey);
-          moveSetKey(st.activeTurnIds, oldKey, match.segKey);
-          if (fp?.turnId && match.turnId && fp.turnId !== match.turnId) {
-            moveSetKey(st.pinnedTurnIds, fp.turnId, match.turnId);
-            moveSetKey(st.activeTurnIds, fp.turnId, match.turnId);
-          }
-          if (st.prevStepCounts?.has?.(oldKey) && !st.prevStepCounts.has(match.segKey)) {
-            st.prevStepCounts.set(match.segKey, st.prevStepCounts.get(oldKey));
-            st.prevStepCounts.delete(oldKey);
-          }
-        }
+  // The rows I opened or closed by hand, kept by their steps (st.picks, by step: open, and n, which pick it was) and in
+  // this page alone: whatever rows the steps are drawn in next (folded together, parted, paged in, out of view and
+  // back), a row stands as I last left any of its steps; undefined, one I never touched, is the chat's to say.
+  // Notes move in and out of rows, so they count for none; a row of nothing else goes by its block. Steps with no note
+  // between are in one row always, so those that come later stand as the ones they came after (shareTlPicks).
+  function tlRowSteps(seg) {
+    const steps = (seg.steps || []).filter((s) => !s.asNote);
+    return steps.length ? steps.map(tlRawStepSig) : ["sid:" + (seg.block || seg.segKey)];
+  }
+  function tlRowPick(st, seg) {
+    let last = null;
+    if (st?.picks.size) for (const k of tlRowSteps(seg)) { const p = st.picks.get(k); if (p && !(last?.n > p.n)) last = p; }
+    return last?.open;
+  }
+  function pickTlRow(el, segKey, open) {
+    const st = ensureTlState(el), seg = el._tlTurns?.flatMap((t) => t.segments).find((s) => s.kind === "steps" && s.segKey === segKey);
+    const pick = { open, n: ++st.pickN };
+    if (seg) for (const k of tlRowSteps(seg)) st.picks.set(k, pick);
+  }
+  function shareTlPicks(st, turns, keep = 0) {
+    if (!st.picks.size) return;
+    for (let i = keep; i < turns.length; i++) for (const seg of turns[i].segments) {
+      for (let a = 0, b; seg.kind === "steps" && a < seg.steps.length; a = b + 1) {
+        for (b = a; b < seg.steps.length && !seg.steps[b].asNote;) b++;
+        const keys = seg.steps.slice(a, b).map(tlRawStepSig);
+        const pick = keys.map((k) => st.picks.get(k)).reduce((x, p) => (p && !(x?.n > p.n) ? p : x), null);
+        if (pick) for (const k of keys) if (!st.picks.has(k)) st.picks.set(k, pick);
       }
     }
-    // The standing turns' entries kept as they are, the rest's taken anew.
-    const nextFp = kept ? prevFp : new Map();
-    if (kept) for (const k of oldKeys) nextFp.delete(k);
-    eachRun(turns, (seg, segKey, t) => {
-      if (!Array.isArray(seg.steps) || !seg.steps.length) return;
-      nextFp.set(segKey, { turnId: t.id, first: tlRawStepSig(seg.steps[0]), last: tlRawStepSig(seg.steps[seg.steps.length - 1]) });
-    });
-    st.capStepFingerprints = nextFp;
-    st.fpTurns = turns;
   }
   // The tail turn still going (streaming, waiting, held on an approval, retrying): its reply is not final yet.
   // canFork and the turn's render signature both read it, so a change redraws exactly what it gates.
@@ -150,28 +101,6 @@
     const isBlocked = !isWorking && !isRetrying && (st === "blocked" || lastLive?.status === "blocked");
     const liveTail = isWorking && liveStreamWorking ? String(lastLive.tail || "") : "";
     return { isWorking, isLiveWorking: isWorking, isWaiting, isBlocked, isRetrying, isEnded: false, liveTail };
-  }
-  function syncTlTurnTransitions(turns, st) {
-    const nextActive = new Set();
-    for (const t of turns) {
-      if (t.status === "active") nextActive.add(t.id);
-      for (const seg of t.segments) {
-        if (seg.kind !== "steps") continue;
-        const key = seg.segKey || t.id;
-        if (seg.status === "active") {
-          nextActive.add(key);
-        } else if (st.activeTurnIds.has(key) || (t.status === "done" && key === t.id && st.activeTurnIds.has(t.id))) {
-          // Active -> Done transition: keep open silently if the user manually inspected it.
-          if (st.pinnedTurnIds.has(key) || (t.status === "done" && key === t.id && st.pinnedTurnIds.has(t.id))) {
-            st.openTurnIds.add(key);
-            st.closedTurnIds.delete(key);
-          } else {
-            st.openTurnIds.delete(key);
-          }
-        }
-      }
-    }
-    st.activeTurnIds = nextActive;
   }
   function tlTurnContentKey(turn) {
     if (!turn) return "";
@@ -876,8 +805,9 @@
       + `</summary><div class="tl-det-shell"><div class="tl-det-clip">${detailHtml}</div></div></details></div>`;
   }
   // workedMs: a "Worked for" row's turn time; work: what the run did, the hub's on a grouped read; lazy: a collapsed
-  // run of one, its steps not read yet ({block, from, to}, read when it opens: loadWorkSteps).
-  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, workedMs = 0, work = null, lazy = null) {
+  // run of one, its steps not read yet ({block, from, to}, read when it opens: loadWorkSteps); pick: as I left it by
+  // hand (tlRowPick).
+  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, workedMs = 0, work = null, lazy = null, pick = undefined) {
     if (!steps.length && !lazy) return "";
     const w = work || tlWorkOf(steps, segInterrupted);
     const errCount = w.errors || 0;
@@ -890,11 +820,7 @@
     if (segStatus === "done") {
       const isInterrupted = !!(segInterrupted || w.interrupted);
       const hasAnyProse = turn.replies.length > 0 || (turn.segments || []).some((s) => s.kind === "interim") || w.notes > 0;
-      let isOpen = false;
-      if (tlState.openTurnIds.has(segKey)) isOpen = true;
-      else if (tlState.closedTurnIds.has(segKey)) isOpen = false;
-      else if (!foldEnabled) isOpen = true;
-      else if (!isInterrupted && turn.status === "done" && !hasAnyProse && turn.asks.length === 0 && turn.isLastTurn) isOpen = true;
+      const isOpen = pick ?? (!foldEnabled || (!isInterrupted && turn.status === "done" && !hasAnyProse && turn.asks.length === 0 && turn.isLastTurn));
 
       const summaryText = tlWorkLabel(isInterrupted ? { ...w, interrupted: true } : w, workedMs);
       const diffHtml = (w.added || w.removed)
@@ -930,9 +856,7 @@
         + `</div>`;
     }
 
-    const isExpanded = segWaiting
-      ? !tlState.closedTurnIds.has(segKey)
-      : (tlState.openTurnIds.has(segKey) || (!foldEnabled && !tlState.closedTurnIds.has(segKey)));
+    const isExpanded = pick ?? (segWaiting || !foldEnabled);
     const latest = steps[steps.length - 1];
     const hasRunning = steps.some((s) => s.running);
     const liveHead = (!segWaiting || hasRunning) ? tlActiveLiveHeadline(steps) : null;
@@ -1110,7 +1034,7 @@
           ? `${rawRef?.step_id || ""}|${refStep.kind || ""}|${refStep.startedAt || Number(rawRef?.started_at) || 0}|${refStep.rawName || rawRef?.name || ""}|${String(refStep.target || refStep.text || rawRef?.text || "").slice(0, 64)}`
           : segKey;
         const capAnchor = allocAnchorKey("cap", capSeed);
-        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, seg.worked ? seg.workedMs : 0, seg.work || null, seg.lazyWork || null));
+        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, seg.worked ? seg.workedMs : 0, seg.work || null, seg.lazyWork || null, tlRowPick(tlState, seg)));
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);

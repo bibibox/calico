@@ -286,7 +286,7 @@ function flushTimers() {
   assert.equal(det.open, true, "det.open becomes true on Frame 0");
   assert.equal(det.classList.contains("is-opening-prep"), true, "is-opening-prep holds 0fr on Frame 0");
   assert.equal(wd._tlState.openStepIds.has("s-open-1"), true, "openStepIds tracks opened step");
-  assert.equal(wd._tlState.pinnedTurnIds.has("t1"), true, "opening step in active turn pins turn");
+  assert.equal(wd._tlState.picks.get("sid:s-cmd")?.open, true, "opening a step holds its row open");
   // rAF #1 keeps prep armed for first paint; rAF #2 removes prep to start 0fr -> 1fr transition
   flushNextRaf();
   assert.equal(det.classList.contains("is-opening-prep"), true, "rAF #1 waits for Frame 0 paint");

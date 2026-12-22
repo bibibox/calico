@@ -47,7 +47,7 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
     assert.ok(D.en[key], name + " missing en key " + key);
   }
 }
-assert.ok(appSrc.includes("function renderTurnTimelineSegment(") && appSrc.includes("function syncTlTurnTransitions("), "web/app.js must define the worker timeline renderer");
+assert.ok(appSrc.includes("function renderTurnTimelineSegment(") && appSrc.includes("function tlRowPick("), "web/app.js must define the worker timeline renderer");
 
 // ─── 2. Runtime VM Verification: Grouping, CoT, Diff, Lazy Hydrate, userPinned ───
 function makeClassList() {
@@ -308,7 +308,7 @@ stepDetEl.classList.add("tl-step-det");
 stepDetEl.dataset.detStep = "t2-th2";
 stepDetEl.dataset.stepTurn = "turn-2";
 wdThread.dispatch("toggle", { target: stepDetEl });
-assert.equal(wdThread._tlState.pinnedTurnIds.has("turn-2"), true, "expanding a step in active turn sets userPinned");
+assert.ok([...wdThread._tlState.picks.values()].every((p) => p.open) && wdThread._tlState.picks.size, "expanding a step in active turn holds its row open");
 
 T.setWorkerLive(false, "");
 T.drawThread(msgsTurn2Completed, wdThread);

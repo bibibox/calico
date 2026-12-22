@@ -24,7 +24,7 @@ const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
   assert.ok(src.includes("_hadRealProgress"), name + " must track _hadRealProgress across SSE resets");
   assert.ok(src.includes("_matureStartupGraceTimer"), name + " must guard mature live workers during transient startup meta/empty patch");
   assert.ok(!src.includes("else if (!curExp && nextExp && nextFold.classList.contains(\"is-startup-open\"))"), name + " must never auto-re-expand a collapsed task brief in patchTurnInPlace");
-  assert.ok(src.includes("function migrateTlStateOnPrepend("), name + " must define migrateTlStateOnPrepend");
+  assert.ok(src.includes("function tlRowPick("), name + " must define tlRowPick");
   assert.ok(src.includes("function isExplicitTaskBriefText("), name + " must define isExplicitTaskBriefText");
   assert.ok(src.includes("function findNodeByStepAnchor("), name + " must define findNodeByStepAnchor");
   assert.ok(src.includes("function syncWdSummaryBar(") && !src.includes("wdMpSummary"), name + " must keep top #wd-summary hidden and omit redundant #wd-mp-summary from slimmed More menu");

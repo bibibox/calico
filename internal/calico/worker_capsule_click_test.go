@@ -11,7 +11,7 @@ import (
 //     even if _tlState was unexpectedly null (ensureTlState self-heal).
 //   - High-frequency streaming DOM patches update duration/whisper text in place without replacing
 //     `.tl-cap-right.innerHTML` or `summary.tl-step-sum.innerHTML` (preventing click target loss).
-//   - Multi-segment active turns keep earlier finished segments independent of activeTurnIds auto-folding.
+//   - Multi-segment active turns keep earlier finished segments as I left them by hand.
 //   - Quiet scrollbars stay transparent at rest, drop `.side-scroll:focus-within`, and reveal `.is-scrolling`
 //     only on genuine user scroll intent (never programmatic/streaming scroll).
 func TestWebWorkerCapsuleClickAndQuietScrollbars(t *testing.T) {
@@ -217,7 +217,7 @@ const expose = [
   "  globalThis.__t = {",
   "    setState: (s) => { state = s; },",
   "    setSup: (s) => { sup = normSup(s); },",
-  "    openWorkerDrawer, drawThread, ensureTlState, syncTlTurnTransitions, patchCapsuleInPlace, patchTlRailInPlace,",
+  "    openWorkerDrawer, drawThread, ensureTlState, tlRowPick, patchCapsuleInPlace, patchTlRailInPlace,",
   "    markProgrammaticScroll,",
   "  };",
   "})();",
@@ -289,14 +289,13 @@ wdThread.dispatch("click", { target: liveDom.headBtn });
 assert.equal(liveDom.cap.classList.contains("is-expanded"), true, "clicking running capsule opens it");
 assert.equal(liveDom.headBtn.getAttribute("aria-expanded"), "true", "running capsule sets aria-expanded=true");
 assert.equal(liveDom.railShell.inert, false, "running capsule clears inert on .tl-rail-shell");
-assert.equal(wdThread._tlState.openTurnIds.has("t1"), true, "running capsule records t1 in openTurnIds");
-assert.equal(wdThread._tlState.pinnedTurnIds.has("t1"), true, "running capsule pins t1 on manual toggle");
+const rowT1 = { segKey: "t1", steps: [{ msg: runningMsgs[1] }] };
+assert.equal(T.tlRowPick(wdThread._tlState, rowT1), true, "running capsule records its row opened by hand");
 
 // SSE event: reset fires on stream attach/reconnect — MUST preserve _tlState!
 es.emit("reset", {});
 assert.ok(wdThread._tlState, "SSE reset MUST NOT wipe wdThread._tlState to null");
-assert.equal(wdThread._tlState.openTurnIds.has("t1"), true, "SSE reset preserves user-opened capsule t1");
-assert.equal(wdThread._tlState.pinnedTurnIds.has("t1"), true, "SSE reset preserves user-pinned capsule t1");
+assert.equal(T.tlRowPick(wdThread._tlState, rowT1), true, "SSE reset preserves user-opened capsule t1");
 
 // Clicking again closes cleanly after SSE reset
 wdThread.dispatch("click", { target: liveDom.headBtn });
@@ -412,31 +411,6 @@ assert.equal(doneDom.cap.classList.contains("is-expanded"), false, "clicking fin
   assert.equal(sumInnerHtmlWrites, 0, "patchTlRailInPlace MUST NOT destroy summary.tl-step-sum.innerHTML on live tick");
   assert.equal(cur.dur.textContent, "2.4s", "patchTlRailInPlace updates .tl-dur text in place");
   assert.equal(cur.whisper.textContent, "reading line 42", "patchTlRailInPlace updates .tl-whisper text in place");
-}
-
-// ─── 2c. Multi-segment active turn MUST NOT clobber manual toggle on earlier done segment ───
-{
-  const segHost = makeEl("seg-host", "DIV");
-  const st = T.ensureTlState(segHost);
-  const turns = [
-    {
-      id: "turn-multi",
-      status: "active",
-      segments: [
-        { kind: "steps", segKey: "turn-multi:seg0", status: "done", steps: [{ step_id: "a1", status: "done" }] },
-        { kind: "steps", segKey: "turn-multi:seg1", status: "active", steps: [{ step_id: "a2", status: "running" }] },
-      ],
-    },
-  ];
-  // First sync: seg0 is already done, seg1 is active
-  T.syncTlTurnTransitions(turns, st);
-  assert.equal(st.activeTurnIds.has("turn-multi:seg0"), false, "earlier done segment is not marked active");
-  assert.equal(st.activeTurnIds.has("turn-multi:seg1"), true, "live segment is marked active");
-  // User manually opens earlier done segment seg0 (without pinning seg1)
-  st.openTurnIds.add("turn-multi:seg0");
-  // Next SSE tick while turn-multi is still active
-  T.syncTlTurnTransitions(turns, st);
-  assert.equal(st.openTurnIds.has("turn-multi:seg0"), true, "subsequent ticks MUST NOT auto-collapse user-opened earlier done segment");
 }
 
 // ─── 2d. Quiet scrollbars: user-intent gating for .is-scrolling ───

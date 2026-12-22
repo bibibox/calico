@@ -67,6 +67,7 @@
     for (let i = tid ? msgs.length - 1 : -1; i >= 0 && msgs[i]?.turn_id === tid; i--) {
       const m = msgs[i];
       if (m.kind === "assistant" && (m.error || m.err_kind)) return ""; // a turn that failed has no reply to follow
+      if (m.kind === "tool" || m.kind === "thought") return ""; // nor one that went on past its reply, or never came to it
       if (m.kind === "assistant" && m.phase !== "interim" && m.text) return tid + "@" + (m.started_at || 0);
     }
     return "";

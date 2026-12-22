@@ -316,9 +316,10 @@ func (t *transcript) claudeLine(line []byte) bool {
 		SentAtMs          int64           `json:"sentAtMs"`  // a queued message delivered: when it was enqueued
 		ToolUseResult     json.RawMessage `json:"toolUseResult"`
 		Message           struct {
-			ID      string          `json:"id"`
-			Content json.RawMessage `json:"content"`
-			Usage   *claudeUsage    `json:"usage"`
+			ID         string          `json:"id"`
+			Content    json.RawMessage `json:"content"`
+			StopReason string          `json:"stop_reason"`
+			Usage      *claudeUsage    `json:"usage"`
 		} `json:"message"`
 		Origin *struct {
 			Kind string `json:"kind"`
@@ -575,6 +576,11 @@ func (t *transcript) claudeLine(line []byte) bool {
 					t.msgs[n-1].Text += "\n\n" + b.Text
 				} else {
 					t.add(&Message{Kind: "assistant", Text: b.Text, Error: e.IsAPIErrorMessage, StartedAt: tsMs})
+				}
+				// It stopped here: a reply, whatever wakes it later in the same turn (a background task's
+				// notice, a hook, its own schedule). A note before a tool call stops for tool_use.
+				if e.Message.StopReason == "end_turn" {
+					t.msgs[len(t.msgs)-1].Phase = "final"
 				}
 				changed = true
 			case "tool_use":

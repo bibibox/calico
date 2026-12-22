@@ -69,6 +69,7 @@ type Message struct {
 	at         int64        // where in the log its line starts
 	outAt      int64        // a tool: where the line that last brought its output or status starts
 	background bool         // Claude task-notification response, for worker settlement
+	goesOn     bool         // the last of a page of the log, its turn going on past it
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -1424,6 +1425,20 @@ func earlierLog(path, format string, from, before int64, want int) (msgs []*Mess
 			mine = mine || m.Kind == "user"
 		}
 		msgs = t.msgs[page:hi]
+		if page < hi { // a page that ends mid-turn, but for a compaction: what it ends on is not the turn's last word
+			end, next := hi-1, hi
+			for end > page && t.msgs[end].Kind == "compaction" {
+				end--
+			}
+			for next < len(t.msgs) && t.msgs[next].Kind == "compaction" {
+				next++
+			}
+			if next < len(t.msgs) {
+				t.msgs[end].goesOn = t.msgs[next].Kind != "user"
+			} else if t.limit < size { // nothing told within the read past the page
+				t.msgs[end].goesOn = true
+			}
+		}
 		if slices.ContainsFunc(msgs, awaitsOutput) { // its output is further on in its turn, or where the log's reader saw it come after
 			late, turnEnd := overviewReaderOf(path, format).lateIn(msgs[0].at, before)
 			if turnEnd == 0 {

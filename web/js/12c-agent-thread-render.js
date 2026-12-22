@@ -568,7 +568,8 @@
     } catch {}
     return det.querySelector?.(".tl-det-shell") || null;
   }
-  function syncStepDetOpenState(el, det, isOpen) {
+  // byHand: I opened it, and so its row, not a redraw putting it back as it was.
+  function syncStepDetOpenState(el, det, isOpen, byHand = true) {
     const st = el ? ensureTlState(el) : null;
     if (!st || !det) return;
     const sid = det.dataset?.detStep;
@@ -577,10 +578,7 @@
     if (!sid) return;
     if (isOpen) {
       st.openStepIds.add(sid);
-      if (capKey && (st.activeTurnIds.has(capKey) || (tid && st.activeTurnIds.has(tid)))) {
-        st.pinnedTurnIds.add(capKey);
-        if (tid) st.pinnedTurnIds.add(tid);
-      }
+      if (capKey && byHand) pickTlRow(el, capKey, true);
     } else {
       st.openStepIds.delete(sid);
     }
@@ -626,8 +624,9 @@
         if (!sid) return;
         if (det.open) {
           if (det.classList?.contains?.("is-closing")) return;
-          syncStepDetOpenState(el, det, true);
-          if (!wasProgrammatic && !det.classList?.contains?.("is-restored-open")) {
+          const byHand = !wasProgrammatic && !det.classList?.contains?.("is-restored-open");
+          syncStepDetOpenState(el, det, true, byHand);
+          if (byHand) {
             scrollExpandedFoldIntoView(el, det, det.querySelector?.("summary.tl-step-sum") || det);
           }
         } else {
@@ -733,7 +732,6 @@
         const st = ensureTlState(el);
         const segKey = cap.dataset.capsule;
         if (!segKey) return;
-        const turnId = cap.closest?.(".turn[data-turn-id]")?.dataset?.turnId || "";
         const expanded = cap.classList.toggle("is-expanded");
         const headBtn = cap.querySelector?.(".tl-cap-head");
         if (headBtn) headBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
@@ -743,15 +741,8 @@
           if (expanded) railShell.removeAttribute?.("inert");
           else railShell.setAttribute?.("inert", "");
         }
-        const isLive = cap.classList.contains("is-live");
-        const inActiveTurn = isLive || (!!turnId && st.activeTurnIds.has(turnId));
+        pickTlRow(el, segKey, expanded);
         if (expanded) {
-          st.openTurnIds.add(segKey);
-          st.closedTurnIds.delete(segKey);
-          if (inActiveTurn) {
-            st.pinnedTurnIds.add(segKey);
-            if (turnId) st.pinnedTurnIds.add(turnId);
-          }
           const work = cap.querySelector?.(".tl-rail-inner[data-lazy-work]");
           if (work && !work.childElementCount) work.innerHTML = tlWorkLoadingHtml();
           if (work) void loadWorkSteps(el, work);
@@ -766,18 +757,6 @@
             if (inner.nodeType === 1) hydrateRichContent(inner);
           }
           scrollExpandedFoldIntoView(el, cap, headBtn || cap);
-        } else {
-          st.openTurnIds.delete(segKey);
-          st.closedTurnIds.add(segKey);
-          st.pinnedTurnIds.delete(segKey);
-          if (turnId) {
-            const prefix = turnId + ":";
-            let otherPinned = false;
-            for (const pk of st.pinnedTurnIds) {
-              if (pk !== turnId && pk.startsWith(prefix)) { otherPinned = true; break; }
-            }
-            if (!otherPinned) st.pinnedTurnIds.delete(turnId);
-          }
         }
         return;
       }
@@ -932,8 +911,8 @@
     if (!msgs?.length) { // failed, or its log changed since: folded back with a word, read again when it opens next
       got.delete(block);
       toast(failed || tx("tl.stepsGone", "读不到这段步骤，会话记录可能已经变了"), "attn");
-      const key = rail.closest?.(".tl-capsule[data-capsule]")?.dataset?.capsule, st = el._tlState;
-      if (key && st) { st.openTurnIds.delete(key); st.closedTurnIds.add(key); st.pinnedTurnIds?.delete?.(key); }
+      const key = rail.closest?.(".tl-capsule[data-capsule]")?.dataset?.capsule;
+      if (key) pickTlRow(el, key, false);
     } else got.set(block, msgs);
     el._grp = null; // its run's turn groups anew
     el._redraw?.();
@@ -1041,7 +1020,7 @@
   function markLiveTail(tail, opts) {
     const working = !!(opts.isLiveWorking ?? opts.isWorking), waiting = !!opts.isWaiting, segs = tail.segments;
     let run = null;
-    for (const s of segs) if (s.kind === "steps" && s.steps.length) run = Object.assign(s, { status: "done", waiting: false });
+    for (const s of segs) if (s.kind === "steps" && s.steps.length) run = s.worked ? null : Object.assign(s, { status: "done", waiting: false });
     const lastStep = run?.steps[run.steps.length - 1].msg;
     if (run && run === segs[segs.length - 1] && (working || run.steps.some((s) => s.msg.status === "running")
       || (lastStep.kind === "tool" && !lastStep.output && !lastStep.error && !lastStep.status))) run.status = "active";
@@ -1051,48 +1030,55 @@
     Object.assign(tail, { status: active ? "active" : "done", isWaiting: active && waiting, isRetrying: !working && !!opts.isRetrying });
   }
   // Where a turn's process prose shows. The hub keeps each note in its run (block): it stays there once the turn
-  // is over (history, idle, or a reply the agent called final); while the turn goes on, notes show inline between
-  // their run's steps. A personal pane chat (selfChat) folds what led to its final reply (an explicit final at once,
-  // an untagged one, as Claude Code's, once work stops): one "Worked for" row, or one on each side of a
-  // compaction, a retry or an error, which stay in view; what came before an ask I answered stays inline.
+  // is over (history, idle) or in the runs before a reply the agent called final; while the turn goes on, the notes
+  // since show inline between their run's steps. A personal pane chat (selfChat) folds what led to a reply, one the
+  // agent called final at once, an untagged one that ends the turn once work stops (either once what it left running
+  // is done: its run says so till then): one "Worked for" row, or one on each side of a reply before it, a compaction,
+  // a retry or an error, which stay in view; what came before an ask I answered, with no final reply between, stays
+  // inline.
   function placeTurnProse(t, opts) {
     const segs = t.segments, live = t.isLastTurn && !opts.isEnded;
-    let r = segs.length - 1;
-    while (segs[r]?.kind === "compaction") r--; // Claude Code compacts after its reply: still the turn's last word
     const working = live && !!(opts.isLiveWorking ?? opts.isWorking), waiting = live && !!opts.isWaiting;
+    let last = segs.length - 1;
+    while (segs[last]?.kind === "compaction") last--; // Claude Code compacts after its reply: still the turn's last word
+    // A reply its work folds to: one the agent called final, but while what it left running is still going.
+    const isFinal = (i) => segs[i].kind === "reply" && segs[i].item.msg.phase === "final" && !(waiting && i === last);
     if (!opts.selfChat) {
-      if (t.status !== "done" || ((working || waiting) && !t.replies.some((x) => x.msg.phase === "final"))) inlineRunNotes(t, segs.length);
-      return;
+      if (t.status === "done" && !working && !waiting) return;
+      let from = segs.length;
+      while (from > 0 && !isFinal(from - 1)) from--;
+      return inlineRunNotes(t, from);
     }
-    const fin = segs[r]?.kind === "reply" ? segs[r].item.msg : null;
-    const idle = !working && !waiting && !(live && (opts.isRetrying || opts.isBlocked));
-    if (!fin || t.status !== "done" || !(idle || fin.phase === "final")) return inlineRunNotes(t, segs.length);
-    let end = r;
-    for (let nth = 0; end > 0 && segs[end].kind !== "ask"; end--) {
-      const cut = end;
-      while (end > 0 && (segs[end - 1].kind === "steps" || segs[end - 1].kind === "interim")) end--;
-      if (end < cut) foldWorkedRun(t, end, cut, nth++);
+    const over = t.status === "done" && !working && !waiting && !(live && (opts.isRetrying || opts.isBlocked));
+    for (let i = segs.length - 1, fold = false; i > 0; i--) {
+      if (segs[i].kind === "ask") fold = false;
+      else if (isFinal(i) || (over && i === last && segs[i].kind === "reply")) fold = true;
+      if (!fold) continue;
+      const cut = i;
+      while (i > 0 && (segs[i - 1].kind === "steps" || segs[i - 1].kind === "interim")) i--;
+      if (i < cut) foldWorkedRun(t, i, cut);
     }
-    inlineRunNotes(t, end);
+    inlineRunNotes(t, 0);
   }
-  // The steps and notes from segment s0 up to end (the final reply, or what cut them; the nth so from the last) as one
-  // "Worked for" row: timed from the user's message when it starts the turn, else from its own first item, to end's.
+  // The steps and notes from segment s0 up to end (the reply they led to, or what cut them) as one "Worked for" row:
+  // timed from the user's message when it starts the turn, else from its own first item, to end's.
   // One whole run keeps the hub's summary and lazy read.
-  function foldWorkedRun(t, s0, end, nth) {
+  function foldWorkedRun(t, s0, end) {
     const run = t.segments.slice(s0, end);
     const steps = run.flatMap((s) => (s.kind === "steps" ? s.steps : [{ ...s.item, asNote: true }]));
     let start = s0 === 0 ? Number(t.user?.msg?.started_at) || 0 : 0;
     if (!start) for (const s of steps) { const at = Number(s.msg.started_at) || 0; if (at > 0 && (!start || at < start)) start = at; }
     const till = Number(t.segments[end].item.msg.started_at) || 0;
-    const one = run.length === 1 && run[0].kind === "steps" ? run[0] : { steps };
-    t.segments.splice(s0, run.length, { ...one, kind: "steps", segKey: `${t.id}:worked${nth || ""}`, status: "done", waiting: false, worked: true, workedMs: start > 0 && till >= start ? till - start : -1 });
+    const one = run.length === 1 && run[0].kind === "steps" ? run[0] : { steps, block: run.find((s) => s.block)?.block };
+    t.segments.splice(s0, run.length, { ...one, kind: "steps", status: "done", waiting: false, worked: true, workedMs: start > 0 && till >= start ? till - start : -1 });
   }
-  // The notes of a turn's runs before segment end drawn as interim prose, each between the steps around it:
-  // a run so cut reckons its own summary, not the whole run's, its end alone interrupted.
-  function inlineRunNotes(t, end) {
+  // The notes of a turn's runs from segment from on, but for "Worked for" rows, drawn as interim prose, each between
+  // the steps around it: a run so cut reckons its own summary, not the whole run's, its end alone interrupted.
+  // Keys the runs, by their place in the turn: the rows and the others each on their own count.
+  function inlineRunNotes(t, from) {
     const out = [];
     t.segments.forEach((s, i) => {
-      if (i >= end || s.kind !== "steps" || !s.steps.some((st) => st.asNote)) out.push(s);
+      if (i < from || s.kind !== "steps" || s.worked || !s.steps.some((st) => st.asNote)) out.push(s);
       else {
         let part = null;
         for (const st of s.steps) {
@@ -1103,8 +1089,11 @@
         if (part) part.interrupted = !!s.interrupted;
       }
     });
-    let nth = 0;
-    for (const s of out) if (s.kind === "steps" && !s.worked) { s.segKey = nth ? `${t.id}:seg${nth}` : t.id; nth++; }
+    let nth = 0, rows = 0;
+    for (const s of out) {
+      if (s.kind !== "steps") continue;
+      if (s.worked) { s.segKey = `${t.id}:worked${rows || ""}`; rows++; } else { s.segKey = nth ? `${t.id}:seg${nth}` : t.id; nth++; }
+    }
     t.segments = out;
     t.replies = out.filter((s) => s.kind === "reply").map((s) => s.item);
   }
@@ -2135,7 +2124,7 @@
     // All a turn's signature reads besides the turn itself and, for the last, the live context: the same, a kept
     // turn's signature stands (buildTurnRenderSig).
     const setKey = (s) => (s?.size ? Array.from(s).join("\u001f") : "");
-    const epoch = [renderCtxSig, setKey(tlState?.openTurnIds), setKey(tlState?.closedTurnIds), setKey(openStepIds),
+    const epoch = [renderCtxSig, tlState?.pickN || 0, setKey(openStepIds),
       setKey(openGroupIds), setKey(el?._openCompactKeys), setKey(expPrompts), el?._taskBriefManualState || "",
       canAutoExpandBrief ? 1 : 0, fullTaskSig, firstUserTurnId, lastRealUserIdx].join("\u001e");
     return {
@@ -2183,7 +2172,6 @@
     // The last turn's final reply forks only once the turn is over (liveTurnOpen, as canFork reads it): redraw it when that changes.
     const parts = [renderCtxSig, turnDataHash(turn), turn.isLastTurn ? (liveTurnOpen(liveCtx) ? "L1w" : "L1") : "L0"];
     let hasActiveSteps = false;
-    let stepSegCount = 0;
     let compactSeq = 0;
     let apiErrSeq = 0;
     const segs = turn.segments || [];
@@ -2191,11 +2179,7 @@
       const seg = segs[si];
       if (seg.kind === "steps") {
         if (seg.status === "active") hasActiveSteps = true;
-        const segKey = seg.segKey || (stepSegCount === 0 ? turn.id : `${turn.id}:seg${stepSegCount}`);
-        stepSegCount++;
-        const capState = tlState?.openTurnIds?.has?.(segKey)
-          ? "o"
-          : (tlState?.closedTurnIds?.has?.(segKey) ? "c" : "");
+        const pick = tlRowPick(tlState, seg), capState = pick === undefined ? "" : pick ? "o" : "c";
         let noteCount = 0;
         if (Array.isArray(seg.steps)) {
           for (let j = 0; j < seg.steps.length; j++) {
@@ -2432,9 +2416,9 @@
     const canAutoExpandBrief = !!(awaitingFirstProgress && shouldAutoExpandStartupBrief(el, wdCtx));
     el._startupBriefAutoExpanded = !!(canAutoExpandBrief && groups[0]?.user?.isFirstUser);
     const tlState = ensureTlState(el);
+    el._tlTurns = groups;
+    shareTlPicks(tlState, groups, el._grp.keep);
     const foldEnabled = prefs.fold();
-    migrateTlStateOnPrepend(groups, tlState, el._grp.keep);
-    syncTlTurnTransitions(groups, tlState);
     if (!liveCtx.isLiveWorking || liveCtx.isEnded) {
       if (el._streamPacer) {
         cancelThreadStreamPacer(el);
