@@ -122,6 +122,12 @@ func WithNodeMemoryLimitEnv(baseEnv []string, maxOldSpaceMB int) []string {
 	return out
 }
 
+// middayZone is a time zone where it is about noon now: a script's "20 minutes
+// ago" is then always today, never split off by a day divider past midnight.
+func middayZone(now time.Time) string {
+	return fmt.Sprintf("Etc/GMT%+d", now.UTC().Hour()-12) // POSIX sign: +N is N hours behind UTC
+}
+
 // Run executes node under the memory/timeout/process-group/guard cage.
 func Run(t testing.TB, opts Options, nodeArgs ...string) ([]byte, error) {
 	t.Helper()
@@ -164,7 +170,7 @@ func Run(t testing.TB, opts Options, nodeArgs ...string) ([]byte, error) {
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
-	baseEnv := os.Environ()
+	baseEnv := append(os.Environ(), "TZ="+middayZone(time.Now()))
 	if len(opts.Env) > 0 {
 		baseEnv = append(baseEnv, opts.Env...)
 	}

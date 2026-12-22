@@ -99,3 +99,14 @@ func TestRunScriptPastArgLimit(t *testing.T) {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
 }
+
+func TestMiddayZone(t *testing.T) {
+	t.Parallel()
+	for h := range 24 {
+		now := time.Date(2026, 12, 23, h, 30, 0, 0, time.UTC)
+		loc, err := time.LoadLocation(middayZone(now))
+		if err != nil || now.In(loc).Hour() != 12 {
+			t.Fatalf("%02d:30 UTC in %s: %v, %v", h, middayZone(now), now.In(loc), err)
+		}
+	}
+}
