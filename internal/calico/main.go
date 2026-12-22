@@ -156,7 +156,7 @@ func serve() {
 	addr := flag.String("addr", envOr("CALICO_ADDR", "127.0.0.1:7789"), "listen address")
 	sock := flag.String("socket", envOr("HERDR_SOCKET_PATH", filepath.Join(dir, "herdr.sock")), "herdr API socket")
 	token := flag.String("token", os.Getenv("CALICO_TOKEN"), "access token (default: generated and stored in ~/.calico/token)")
-	publicURL := flag.String("url", os.Getenv("CALICO_URL"), "address phones and computers should use, e.g. http://10.0.0.5:7788 (default: detected LAN addresses)")
+	publicURL := flag.String("url", os.Getenv("CALICO_URL"), "address phones and computers should use, e.g. http://10.0.0.5:7789 (default: detected LAN addresses)")
 	name := flag.String("name", os.Getenv("CALICO_NAME"), "how this hub computer is shown (default: hostname)")
 	isolated := flag.Bool("isolated", envTruthy(os.Getenv(calicoIsolatedEnv)), "run with a separate CALICO_HOME and a private herdr socket, stopping auto-started herdr with this hub")
 	adopt := flag.Bool("adopt", envTruthy(os.Getenv(calicoAdoptDBEnv)), "adopt an existing herd.db from a different CALICO_HOME or HERDR_SOCKET_PATH")
@@ -332,7 +332,7 @@ func printBanner(s *Server, a *net.TCPAddr, token string) {
 		fmt.Printf("  %s/?t=%s\n", h, token)
 	}
 	if a != nil && a.IP != nil && a.IP.IsLoopback() {
-		fmt.Println("\n  只监听本机。要让手机和其他电脑连进来，用 -addr :7788")
+		fmt.Println("\n  只监听本机。要让手机和其他电脑连进来，用 -addr :7789")
 		fmt.Println()
 		return
 	}

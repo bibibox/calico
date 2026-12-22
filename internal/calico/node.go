@@ -56,7 +56,7 @@ func runNode(args []string) {
 	host, _ := os.Hostname()
 	host = strings.TrimSuffix(host, ".local")
 	fs := flag.NewFlagSet("node", flag.ExitOnError)
-	hub := fs.String("hub", "", "hub address, e.g. http://10.0.0.5:7788")
+	hub := fs.String("hub", "", "hub address, e.g. http://10.0.0.5:7789")
 	code := fs.String("code", "", "pairing code shown by the hub (first time only)")
 	name := fs.String("name", host, "how this computer is shown on the hub")
 	pairOnly := fs.Bool("pair-only", false, "join the hub and exit (a service runs `calico node` afterwards)")
@@ -102,7 +102,7 @@ func runNode(args []string) {
 			return
 		}
 	} else if !ok {
-		fmt.Fprintln(os.Stderr, "这台电脑还没加入 hub。先在 hub 的「设备 → 连接电脑」里拿到命令，形如：\n  calico node --hub http://<hub 地址>:7788 --code <配对码>")
+		fmt.Fprintln(os.Stderr, "这台电脑还没加入 hub。先在 hub 的「设备 → 连接电脑」里拿到命令，形如：\n  calico node --hub http://<hub 地址>:7789 --code <配对码>")
 		os.Exit(2)
 	} else if *hub != "" {
 		cfg.Hub = normalizeBaseURL(*hub)

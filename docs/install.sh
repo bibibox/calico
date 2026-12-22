@@ -16,11 +16,11 @@
 #   下面的命令用正式版时，把 `sh docs/install.sh` 换成 `curl -fsSL <上面的地址> | sh -s --`。
 #
 #   把这台电脑加入 hub，并作为后台服务常驻（macOS: launchd，Linux: systemd --user）：
-#     sh docs/install.sh node --hub http://<hub>:7788 --code <配对码>
+#     sh docs/install.sh node --hub http://<hub>:7789 --code <配对码>
 #
 #   让这台电脑做 hub，并作为后台服务常驻。默认只监听 127.0.0.1:7789；要让其他电脑
-#   加入，用 --addr :7788 监听所有网卡。--url 只是对外公开的访问地址，不改变监听：
-#     sh docs/install.sh hub [--addr :7788] [--url <公开地址>]
+#   加入，用 --addr :7789 监听所有网卡。--url 只是对外公开的访问地址，不改变监听：
+#     sh docs/install.sh hub [--addr :7789] [--url <公开地址>]
 #
 # 环境变量：CALICO_BIN_DIR（默认 ~/.local/bin）、CALICO_BINARY（直接安装这个可信的现成文件，不做校验，也不检查已装的版本）、
 # CALICO_VERSION（正式版的版本 vX.Y.Z，默认 latest 即最新正式版）、CALICO_NO_HERDR（设为 1 跳过 herdr 检查、自动安装、拉起服务端与集成）、
@@ -798,7 +798,7 @@ detect_ip() {
 
 format_http_url() {
   host=${1:-}
-  port=${2:-7788}
+  port=${2:-7789}
   case "${host}" in
     \[*\]) printf 'http://%s:%s\n' "${host}" "${port}" ;;
     *:*)   printf 'http://[%s]:%s\n' "${host}" "${port}" ;;
@@ -896,7 +896,7 @@ case "${mode}" in
     say ""
     say "下一步："
     say "  让这台电脑做 hub：   calico serve（默认只监听 127.0.0.1:7789）"
-    say "  把电脑加入 hub：     calico node --hub http://<hub>:7788 --code <配对码>"
+    say "  把电脑加入 hub：     calico node --hub http://<hub>:7789 --code <配对码>"
     say "  （加 node / hub 参数重跑这个脚本，会顺便装成后台服务）"
     check_herdr
     ;;
