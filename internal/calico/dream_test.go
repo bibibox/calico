@@ -531,7 +531,11 @@ func TestRecoverActiveDreamNightlyRetryWindow(t *testing.T) {
 				retried = true
 				break
 			}
-			if _, active := sp.loadActiveDream(); active {
+			// Failed already, between two looks: it left its next attempt or a new watermark.
+			sp.mu.Lock()
+			rescheduled := !sp.dreamRetryAfter.IsZero()
+			sp.mu.Unlock()
+			if _, active := sp.loadActiveDream(); active || rescheduled || !sp.lastDream().Equal(yesterday) {
 				retried = true
 				break
 			}

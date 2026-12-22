@@ -2145,10 +2145,12 @@ func TestFeishuQuotedMessageFailureDegradationAndLimits(t *testing.T) {
 		t.Fatalf("unauthorized quote failed: %v", err)
 	}
 	ff.mu.Lock()
-	callsAfterUnauth := len(ff.calls)
+	callsUnauth := slices.Clone(ff.calls[callsBeforeUnauth:])
 	ff.mu.Unlock()
-	if callsAfterUnauth != callsBeforeUnauth {
-		t.Fatalf("unauthorized sender triggered %d Feishu API calls", callsAfterUnauth-callsBeforeUnauth)
+	for _, c := range callsUnauth { // the allowed sender's reaction may still arrive here
+		if !strings.Contains(c.Path, "/om_deg_4/reactions") {
+			t.Fatalf("unauthorized sender triggered Feishu API call %+v", c)
+		}
 	}
 }
 

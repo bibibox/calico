@@ -206,10 +206,10 @@ func TestRemoteFastStateTimeoutAndCooldownIsolatedFromTickWorkers(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// Healthy high-latency remote node (550ms RTT > default 450ms /api/state budget,
+	// Healthy high-latency remote node (1.2s RTT > default 450ms /api/state budget,
 	// well within tickWorkers' 2s workerTickListBudget). Uses REAL default 450ms timeout!
 	remoteDelay := &atomic.Int64{}
-	remoteDelay.Store(int64(550 * time.Millisecond))
+	remoteDelay.Store(int64(1200 * time.Millisecond))
 	remoteCalls := &atomic.Int64{}
 
 	h := newHerdr(filepath.Join(home, "herdr.sock"), "hub-host", home)
@@ -254,7 +254,7 @@ func TestRemoteFastStateTimeoutAndCooldownIsolatedFromTickWorkers(t *testing.T) 
 		CreatedAt:   time.Now().Add(-time.Minute),
 	}
 
-	// 1. Super.tickWorkers polls the 550ms healthy remote node cleanly using its
+	// 1. Super.tickWorkers polls the 1.2s healthy remote node cleanly using its
 	//    own 2s workerTickListBudget without hitting the 450ms fast-state timeout
 	//    and without entering remoteSlowUntil cooldown.
 	sp.tickWorkers(context.Background(), false)
@@ -262,10 +262,10 @@ func TestRemoteFastStateTimeoutAndCooldownIsolatedFromTickWorkers(t *testing.T) 
 	st1 := sp.st.Workers["remote-wk"].Status
 	sp.mu.Unlock()
 	if st1 != workerStatusDone {
-		t.Fatalf("tickWorkers did not reconcile 550ms remote worker: status = %q, want %q", st1, workerStatusDone)
+		t.Fatalf("tickWorkers did not reconcile 1.2s remote worker: status = %q, want %q", st1, workerStatusDone)
 	}
 	if h.isRemoteSlow(remoteID, time.Now()) {
-		t.Fatalf("tickWorkers must not mark healthy 550ms remote node %q as slow", remoteID)
+		t.Fatalf("tickWorkers must not mark healthy 1.2s remote node %q as slow", remoteID)
 	}
 
 	// 2. GET /api/state fast path STILL enforces the 450ms timeout and 3s slow cooldown.
@@ -275,7 +275,7 @@ func TestRemoteFastStateTimeoutAndCooldownIsolatedFromTickWorkers(t *testing.T) 
 		t.Fatalf("GET /api/state status = %d", rec.Code)
 	}
 	if !h.isRemoteSlow(remoteID, time.Now()) {
-		t.Fatalf("expected /api/state fast path to put 550ms remote node %q into slow cooldown", remoteID)
+		t.Fatalf("expected /api/state fast path to put 1.2s remote node %q into slow cooldown", remoteID)
 	}
 
 	// 3. Even WHILE /api/state holds remoteID in 3s slow cooldown, Super.tickWorkers
