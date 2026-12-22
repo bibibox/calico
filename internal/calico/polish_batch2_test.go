@@ -205,7 +205,18 @@ func TestPolishBatch2CodexReadinessBaselineAndPrompts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newSuper: %v", err)
 	}
-	t.Cleanup(func() { _ = sp.db.Close() })
+	t.Cleanup(func() {
+		// tick launches the router in the background; it writes under dir until done.
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			sp.mu.Lock()
+			launching := sp.routerLaunching
+			sp.mu.Unlock()
+			if !launching {
+				break
+			}
+		}
+		_ = sp.db.Close()
+	})
 	srv.sup = sp
 
 	sp.mu.Lock()

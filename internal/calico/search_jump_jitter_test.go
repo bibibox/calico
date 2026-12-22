@@ -47,6 +47,12 @@ function camelToDataAttr(prop) {
 
 function createHarness(label, appSrc) {
   let fakeNow = 10000;
+  // The page's clock is the fake one too: a slow machine must not expire its cues.
+  const epoch = Date.now();
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [FakeDate.now()])); }
+    static now() { return epoch + fakeNow; }
+  }
   let timerSeq = 1;
   const timers = new Map();
   let rafSeq = 1;
@@ -575,7 +581,7 @@ function createHarness(label, appSrc) {
     setInterval: () => 0,
     clearInterval: () => {},
     queueMicrotask,
-    Date, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, RegExp, Error, Promise, JSON, URLSearchParams,
+    Date: FakeDate, Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, WeakSet, RegExp, Error, Promise, JSON, URLSearchParams,
     performance: { now: () => fakeNow },
     encodeURIComponent, decodeURIComponent, btoa, atob, AbortController, Event,
     CSS: { escape: (s) => String(s).replace(/([^a-zA-Z0-9_-])/g, "\\$1"), supports: () => false },

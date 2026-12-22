@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -42,6 +43,11 @@ func TestMain(m *testing.M) {
 	pairFailDelay = 0
 	// Release-build tests drive latestRel directly; never start the hourly poll.
 	latestRel.once.Do(func() {})
+	// The host's config roots (GitHub's Linux runners set XDG_CONFIG_HOME) must
+	// not redirect tests that build their own home.
+	for _, name := range []string{"XDG_CONFIG_HOME", "CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"} {
+		os.Unsetenv(name)
+	}
 	// Tests expect the built-in agents to be installed; stand-ins make that hold
 	// on any machine and keep the real ones out of reach.
 	bins, err := os.MkdirTemp("", "calico-test-bin-")
@@ -55,6 +61,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "stand-in agents: %v\n", err)
 		os.Exit(1)
 	}
+	// Known up front: the background look would run in whichever test's home came
+	// first, and outlive it.
+	localAgentList.list, localAgentList.at = []string{"claude", "codex", "agy"}, time.Now().Add(24*time.Hour)
 	code := m.Run()
 	os.RemoveAll(bins)
 	os.Exit(code)
