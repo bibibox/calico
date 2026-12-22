@@ -455,8 +455,8 @@ func TestDefaultWebPluginNativeEscapeAndAntiLoop(t *testing.T) {
 	}
 }
 
+// Not parallel: once upstream closes, a parallel test's server could take its port.
 func TestDefaultWebPluginGracefulDegradation(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test")
 	}
