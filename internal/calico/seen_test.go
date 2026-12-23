@@ -20,7 +20,7 @@ func (sp *seenPanes) observeDuty(pane, status string, errSeen bool, now time.Tim
 	sp.mu.Lock()
 	sp.ensureMapsLocked()
 	old := sp.duty[pane]
-	d := old.take(restOf(status, errSeen, false), now)
+	d := old.take(restOf(status, errSeen, false), now, sp.waitLocked(old))
 	sp.setDutyLocked(pane, d)
 	sp.unlockPersist(d != old)
 	return d
@@ -386,12 +386,12 @@ func TestExternalDutyClock(t *testing.T) {
 		t.Helper()
 		now = t0.Add(at)
 		got := s.seen.observeExternal([]*External{desk, old}, s.dutyNow())
-		d, a, off := got[0].shown()
+		d, a, off := got[0].shown(offDutyMin)
 		counting := a != nil && off != nil && a.Equal(t0.Add(away)) && off.Equal(t0.Add(away+30*m))
 		if d != duty || (away >= 0 && !counting) || (away < 0 && (a != nil || off != nil)) {
 			t.Fatalf("%s: duty=%s away=%v off_at=%v, want %s from %v", why, d, a, off, duty, away)
 		}
-		if d, _, _ := got[1].shown(); d != "off" {
+		if d, _, _ := got[1].shown(offDutyMin); d != "off" {
 			t.Fatalf("%s: a conversation settled hours ago is %s duty, want off from the start", why, d)
 		}
 	}

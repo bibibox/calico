@@ -998,6 +998,9 @@ type Settings struct {
 	// in for idle workers (>=45m): 0 means default (12), -1 disables cap LRU.
 	// Physical memory pressure is primarily managed by mem_guard.go.
 	WorkerMaxLivePerMachine int `json:"worker_max_live_per_machine,omitempty"`
+	// Minutes a settled personal session waits before it goes to 下班喵: 0 means
+	// default (30), else offDutyMin to offDutyMax in offDutySteps.
+	OffDutyMinutes int `json:"off_duty_minutes,omitempty"`
 	// Optional local loopback web plugin ID to redirect authenticated `/`
 	// navigations to (`/plugins/<id>/`). Empty (default) serves native `/`.
 	DefaultWebPlugin string `json:"default_web_plugin,omitempty"`
@@ -1039,6 +1042,10 @@ const MaxDelegateDecisionLabelRunes = 24
 
 func newBool(v bool) *bool       { return &v }
 func newString(v string) *string { return &v }
+
+func (s Settings) offDutyWait() time.Duration {
+	return cmp.Or(time.Duration(s.OffDutyMinutes)*time.Minute, offDutyMin)
+}
 
 func (s Settings) autoUpdateEnabled() bool {
 	return releaseBuild() && s.AutoUpdate != nil && *s.AutoUpdate

@@ -472,7 +472,7 @@ func releaseKey(a AgentView) string { return a.PaneID + " " + a.Updated.Format(t
 
 // offDutyRelease picks one of this Hub's own personal sessions off duty for
 // good (offForGood) to go to history: on this computer, idle or with its error
-// read, no background work, alone in its workspace, with a session to reopen,
+// read (a side chat's end needs no reading), no background work, alone in its workspace, with a session to reopen,
 // and not waiting out an earlier try in this time off; never one a failed read
 // shows (Stale, or its session from a native read that failed), nor one
 // observeEndings left out of prev or holds as closed (GC closing or just
@@ -487,7 +487,7 @@ func (s *Server) offDutyRelease(st PaneState, prev map[string]*endingSeen, retry
 			continue
 		}
 		if a.Duty == "off" && !a.Stale && !a.held && !a.Background && st.fresh(a.Machine, sourceNative) && a.Updated != nil && a.Machine == "" && a.Session != "" && inWS[a.WorkspaceID] == 1 &&
-			(a.Status == workerStatusIdle || a.Status == workerStatusError && a.Seen) &&
+			(a.Status == workerStatusIdle || a.Status == workerStatusError && (a.Seen || a.sideChat()) || a.Status == workerStatusDone && a.sideChat()) &&
 			!now.Before(retry[releaseKey(a)]) && s.seen.offForGood(a.PaneID, *a.Updated, s.dutyNow()) {
 			return a, true
 		}

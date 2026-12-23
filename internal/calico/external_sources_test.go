@@ -230,7 +230,7 @@ func TestExternalDutyReadMovesNothing(t *testing.T) {
 		{ID: "cx-old", Kind: "codex", Updated: t0.Add(-2 * time.Hour)},
 		{ID: "cx-new", Kind: "codex", Updated: t0},
 	}
-	shown := func(d paneDuty) string { duty, _, _ := d.shown(); return duty }
+	shown := func(d paneDuty) string { duty, _, _ := d.shown(offDutyMin); return duty }
 	if got := sp.externalDuties(list, t0); shown(got[0]) != "off" || shown(got[1]) != "on" || !got[1].Since.Equal(t0) || len(sp.duty) != 0 {
 		t.Fatalf("first read: %+v, clocks %v", got, sp.duty)
 	}

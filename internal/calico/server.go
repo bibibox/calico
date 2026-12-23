@@ -690,6 +690,8 @@ type AgentView struct {
 	held    bool            // Status is the rest it was in, though herdr lists it at work (claude_rounds.go)
 }
 
+func (a AgentView) sideChat() bool { return a.ForkedFrom != nil && a.ForkedFrom.Side != "" }
+
 type PaneState struct {
 	OK              bool           `json:"ok"`
 	Error           string         `json:"error,omitempty"`
@@ -862,7 +864,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			if !managed && !isHubSystemName(v.Name) {
 				bornAt = s.herdr.BornAt(p.ID)
 			}
-			life = &paneLife{run: bornAt, duty: !bornAt.IsZero(), managed: managed,
+			life = &paneLife{run: bornAt, duty: !bornAt.IsZero(), side: v.sideChat(), managed: managed,
 				first: v.Name != routerName, term: p.TerminalID, fresh: prune && !v.Stale}
 		}
 		if v.IsAgent && v.Name != routerName {

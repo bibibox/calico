@@ -100,7 +100,7 @@ func TestReleaseOffDutyGuards(t *testing.T) {
 	born, t0 := s.herdr.BornAt(pane), time.Now().Add(-time.Hour)
 	s.seen.first = map[string]paneSight{pane: {At: t0, Term: "term_a"}}
 	s.seen.observeDuty(pane, workerStatusIdle, false, t0)
-	s.seen.observeDuty(pane, workerStatusIdle, false, t0.Add(offDutyAfter))
+	s.seen.observeDuty(pane, workerStatusIdle, false, t0.Add(offDutyMin))
 	a := AgentView{PaneID: pane, WorkspaceID: ws, Kind: "claude", Status: workerStatusIdle, Duty: "off", Session: sess, CreatedAt: &born, Updated: &t0}
 	e := Ended{Kind: "claude", Cwd: "/proj", CalicoBorn: true, Session: sess}
 	s.remember(&Ended{Kind: "codex", Session: "older", Ended: t0})

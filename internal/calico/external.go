@@ -732,7 +732,7 @@ func (s *Server) hubExternalView() ([]*External, sessionSources) {
 		if t := s.seen.sentAt("x:" + e.ID); !t.IsZero() {
 			e.SentAt = &t
 		}
-		e.Duty, e.Away, e.OffAt = duty[i].shown()
+		e.Duty, e.Away, e.OffAt = duty[i].shown(s.seen.waitOf(duty[i]))
 		setExternalActions(e)
 	}
 	return all, sources

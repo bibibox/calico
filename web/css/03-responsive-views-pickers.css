@@ -1942,6 +1942,10 @@ mark.mem-hl {
 .set-grid.three { grid-template-columns: minmax(210px, 1.35fr) minmax(176px, 1.15fr) minmax(96px, 0.65fr); }
 .set-sec label { display: grid; gap: 6px; align-content: start; font-size: 12.5px; font-weight: 400; color: var(--fg-2); min-width: 0; }
 .set-sec label small { font-weight: 400; color: var(--fg-3); line-height: 1.5; }
+/* As a label, for a field of two selects. */
+.set-field { display: grid; gap: 6px; align-content: start; font-size: 12.5px; color: var(--fg-2); min-width: 0; }
+.set-field small { color: var(--fg-3); line-height: 1.5; }
+.set-dur { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .set-sec input[type=number] { field-sizing: content; width: auto; min-inline-size: 76px; max-inline-size: 132px; justify-self: start; }
 @supports not (field-sizing: content) { .set-sec input[type=number] { width: 88px; } }
 .set-sec .check { display: flex; align-items: flex-start; gap: 8px; font-weight: 400; font-size: 13px; line-height: 1.5; color: var(--fg); }

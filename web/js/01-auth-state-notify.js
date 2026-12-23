@@ -1589,8 +1589,8 @@
     if (!v || !v.pane_id) return;
     markPaneSeen(v.pane_id);
   }
-  // The Hub moves its own personal sessions, and the sessions outside herdr it lists ("x:"+id), to 下班喵 30 minutes
-  // after you last had them in front of you. Tell it when this tab shows one, each minute while it does, and when it
+  // The Hub moves its own personal sessions, and the sessions outside herdr it lists ("x:"+id), to 下班喵 some time
+  // (a setting) after you last had them in front of you. Tell it when this tab shows one, each minute while it does, and when it
   // leaves or hides it; a closed or crashed tab just stops beating. Every report means "seen now", so tabs and late
   // requests can't undo each other. Each reply names the countdown the Hub then runs, which the rows take to show and
   // to clock out of (11a's adoptDuty); a clock-out first waits for the reports still on their way (viewReports).

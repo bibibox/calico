@@ -60,8 +60,8 @@ func TestLastTurnOpen(t *testing.T) {
 
 // A Codex App thread done 80 minutes ago that took a settings change later
 // (the file's time and the index's moved) stays off duty while the change is
-// fresh, 20-30 minutes old and past the wait, once the file goes unread; its
-// next turn's end starts a new countdown.
+// fresh, 20-30 minutes old and past the wait; its next turn's end starts a new
+// countdown.
 func TestCodexSettingsWriteKeepsOffDuty(t *testing.T) {
 	t.Parallel()
 	now, m := time.Now(), time.Minute
@@ -77,16 +77,21 @@ func TestCodexSettingsWriteKeepsOffDuty(t *testing.T) {
 		if err := os.Chtimes(path, now.Add(-silent), now.Add(-silent)); err != nil {
 			t.Fatal(err)
 		}
-		running, ended, _, _ := codexTurn(path)
+		running, ended, _, _ := codexTurn(path, offDutyMin)
 		e := &External{ID: "cx-1", Kind: "codex", App: appCodex, Updated: now.Add(-m), Ended: ended} // the index moved a minute ago
-		d, a, _ := sp.observeExternal([]*External{e}, now)[0].shown()
+		d, a, _ := sp.observeExternal([]*External{e}, now)[0].shown(offDutyMin)
 		if running != wantRunning || d != duty || (away.IsZero() != (a == nil)) || (a != nil && !a.Equal(away)) {
 			t.Fatalf("%s: running=%v duty=%s away=%v, want %v %s %v", why, running, d, a, wantRunning, duty, away)
 		}
 	}
 	check("settings 10 minutes ago", 10*m, false, "off", time.Time{})
 	check("settings 25 minutes ago", 25*m, false, "off", time.Time{})
-	check("settings 40 minutes ago, file unread", 40*m, false, "off", time.Time{})
+	check("settings 40 minutes ago", 40*m, false, "off", time.Time{})
+	// A computer with a shorter wait than its Hub's still dates the end by the
+	// log: by the file's time it would come back on duty there.
+	if _, ended, _, _ := codexTurn(path, offDutyMin); ended.Sub(now.Add(-80*m)).Abs() > time.Second {
+		t.Fatalf("its last turn ended at %v, want 80 minutes ago", ended)
+	}
 	log += rolloutLine("task_started", now.Add(-3*m)) + rolloutLine("task_complete", now.Add(-2*m))
 	check("a new turn's end", 2*m, false, "on", now.Add(-2*m))
 	// An open turn has no end to date: the last write stands in, as before.

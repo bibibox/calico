@@ -119,7 +119,7 @@ func (s *Server) paneObs(a AgentView) sessionObs {
 // running is no end.
 func externalObs(e *External) sessionObs {
 	if e.Kind == "codex" && !e.desktop && e.Live && e.Status == "" && e.path != "" && e.Machine == "" {
-		running, ended, aborted, failed := codexTurn(e.path)
+		running, ended, aborted, failed := codexTurn(e.path, offDutyMin)
 		switch {
 		case running:
 			return sessionObs{phase: sessionPhaseWork}

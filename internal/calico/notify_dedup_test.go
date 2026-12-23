@@ -314,6 +314,29 @@ async function waitFor(pred, timeoutMs) {
   await waitFor(() => patchBodies.length === 2, 2000);
   assert.deepEqual(patchBodies[1], { stall_minutes: 0, paused: false });
 
+  // ── (d) 自动下班时间: hours and minutes from 30 minutes to 24 hours, saved as minutes ──
+  const offDuty = (minutes) => {
+    const at = (name) => {
+      const sel = T.settingsHTML({ settings: { ...baseSettings, off_duty_minutes: minutes }, router_dir: "/tmp/r" }).split('<select name="' + name + '"')[1].split("</select>")[0];
+      const opts = [...sel.matchAll(/<option value="(\d+)" (selected)?/g)];
+      return { all: opts.map((o) => Number(o[1])), cur: Number(opts.find((o) => o[2])?.[1]) };
+    };
+    return { h: at("off_duty_h"), m: at("off_duty_m") };
+  };
+  let od = offDuty(undefined);
+  assert.deepEqual([od.h.all.length, od.h.all[24], od.h.cur, od.m.cur, od.m.all], [25, 24, 0, 30, [30, 45]], "30 minutes by default, and at least");
+  od = offDuty(135);
+  assert.deepEqual([od.h.cur, od.m.cur, od.m.all], [2, 15, [0, 15, 30, 45]]);
+  od = offDuty(1440);
+  assert.deepEqual([od.h.cur, od.m.cur, od.m.all], [24, 0, [0]], "24 hours at most");
+  const form3 = fakeForm({ off_duty_h: ctrl("0"), off_duty_m: ctrl("30") });
+  const saver3 = T.createSettingsAutoSaver(form3, baseSettings);
+  form3.off_duty_h.value = "2";
+  form3.off_duty_m.value = "15";
+  saver3.flush();
+  await waitFor(() => patchBodies.length === 3, 2000);
+  assert.deepEqual(patchBodies[2], { off_duty_minutes: 135 });
+
   // Let the fire-and-forget post-save refresh chain (renderSide/renderTarget) settle.
   await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(unhandled, [], "no unhandled VM promise rejections: " + unhandled.join("\n"));

@@ -234,6 +234,7 @@ func serve() {
 		loadAgentPerms(sup.db, srv.herdr)
 		loadAgentBorn(sup.db, srv.herdr)
 		srv.seen.attachDB(sup.db)
+		srv.seen.setOffDutyWait(sup.st.Settings.offDutyWait())
 		sup.loadSessionReminders()
 	}
 	loadMachineAliases(sup.db, srv.herdr)

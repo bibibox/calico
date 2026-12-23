@@ -500,7 +500,7 @@ func (s *Server) codexAppRows() []desktopRow {
 		d.path = ""
 		if rollout != "" && !shouldSkipMacOSBackgroundPath(s.home, rollout) && tccPermGuard.isFile(rollout) {
 			d.path, d.format = rollout, "codex"
-			d.running, d.ended, d.aborted, d.failed = codexTurn(rollout)
+			d.running, d.ended, d.aborted, d.failed = codexTurn(rollout, s.seen.waitOf(paneDuty{}))
 		}
 	}
 	return rows
@@ -556,29 +556,26 @@ func (s *Server) codexAppThreads(since time.Time, limit int) []desktopRow {
 }
 
 // codexTurn: whether the rollout's last turn has started and not ended, and
-// when the last one ended, by that line's timestamp (zero if none dates it;
-// settings the App writes after a turn move the file's time, not this). A
-// turn silent for 20 minutes is taken as over (the App may have died
-// mid-turn). Silent past the off-duty wait (a minute spare for a hub's
-// clock), the file isn't read: its last write dates the end well enough.
+// when the last one ended, by that line's timestamp (settings the App writes
+// after a turn move the file's time, not this; zero if none dates it). A turn
+// silent for 20 minutes is taken as over (the App may have died mid-turn).
 // aborted: the last turn was stopped, and failed: the error it finished on
-// instead, as far as the file was read.
-func codexTurn(path string) (running bool, ended time.Time, aborted bool, failed string) {
-	f, err := tccPermGuard.open(path)
-	if err != nil {
+// instead. Silent past wait, the off-duty one (a minute spare for a hub's
+// clock), neither tells any more, and its last write dates an end nothing else
+// does.
+func codexTurn(path string, wait time.Duration) (running bool, ended time.Time, aborted bool, failed string) {
+	t, ok := codexLastTurn(path)
+	if !ok {
 		return false, time.Time{}, false, ""
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return false, time.Time{}, false, ""
+	silent := time.Since(t.mod)
+	if silent > wait+time.Minute {
+		if t.ended.IsZero() {
+			t.ended = t.mod
+		}
+		return false, t.ended, false, ""
 	}
-	silent := time.Since(fi.ModTime())
-	if silent > offDutyAfter+time.Minute {
-		return false, fi.ModTime(), false, ""
-	}
-	open, ended, aborted, failed := lastTurnOpen(f, fi.Size())
-	return open && silent <= 20*time.Minute, ended, aborted, failed
+	return t.open && silent <= 20*time.Minute, t.ended, t.aborted, t.failed
 }
 
 // lastTurnOpen reads backwards a chunk at a time until a start or an end
@@ -638,45 +635,57 @@ func lastTurnOpen(r io.ReaderAt, size int64) (open bool, ended time.Time, aborte
 	return false, time.Time{}, false, ""
 }
 
-// codexFailures keeps codexTurnFailure's answer per rollout until the file changes.
-var codexFailures = struct {
+// codexTurns keeps codexLastTurn's answer per rollout until the file changes.
+var codexTurns = struct {
 	sync.Mutex
-	m map[string]codexFailure
-}{m: map[string]codexFailure{}}
+	m map[string]codexTurnEnd
+}{m: map[string]codexTurnEnd{}}
 
-type codexFailure struct {
-	size int64
-	mod  time.Time
-	msg  string
+// codexTurnEnd is what lastTurnOpen read of a rollout of that size and time.
+type codexTurnEnd struct {
+	size    int64
+	mod     time.Time
+	open    bool
+	ended   time.Time
+	aborted bool
+	failed  string
 }
 
-// codexTurnFailure is the error a resting Codex rollout's last turn ended on,
-// "" for a clean end. A pane's state is built again and again on an unchanged
-// file, so the answer is kept until its size or time moves.
-func codexTurnFailure(path string) string {
+// codexLastTurn is how the rollout's last turn stands. State is built again
+// and again on an unchanged file, so the answer is kept until its size or time
+// moves; ok is false for one that can't be read.
+func codexLastTurn(path string) (t codexTurnEnd, ok bool) {
 	fi, err := tccPermGuard.stat(path)
 	if err != nil {
-		return ""
+		return t, false
 	}
-	codexFailures.Lock()
-	c, ok := codexFailures.m[path]
-	codexFailures.Unlock()
-	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
-		return c.msg
+	codexTurns.Lock()
+	t, ok = codexTurns.m[path]
+	codexTurns.Unlock()
+	if ok && t.size == fi.Size() && t.mod.Equal(fi.ModTime()) {
+		return t, true
 	}
 	f, err := tccPermGuard.open(path)
 	if err != nil {
-		return ""
+		return codexTurnEnd{}, false
 	}
 	defer f.Close()
-	_, _, _, msg := lastTurnOpen(f, fi.Size())
-	codexFailures.Lock()
-	if len(codexFailures.m) >= 256 {
-		clear(codexFailures.m)
+	t = codexTurnEnd{size: fi.Size(), mod: fi.ModTime()}
+	t.open, t.ended, t.aborted, t.failed = lastTurnOpen(f, fi.Size())
+	codexTurns.Lock()
+	defer codexTurns.Unlock()
+	if len(codexTurns.m) >= 256 {
+		clear(codexTurns.m)
 	}
-	codexFailures.m[path] = codexFailure{fi.Size(), fi.ModTime(), msg}
-	codexFailures.Unlock()
-	return msg
+	codexTurns.m[path] = t
+	return t, true
+}
+
+// codexTurnFailure is the error a resting Codex rollout's last turn ended on,
+// "" for a clean end.
+func codexTurnFailure(path string) string {
+	t, _ := codexLastTurn(path)
+	return t.failed
 }
 
 // The Codex App's local message bus: its windows ask each other to run a turn

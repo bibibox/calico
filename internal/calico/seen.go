@@ -43,12 +43,18 @@ type paneSight struct {
 }
 
 // A personal session this Hub started (Herdr.born) stays in 上班喵 while it
-// works or holds news; once read or idle it goes to 下班喵 offDutyAfter after
-// it settled or a tab last showed it. Tabs report when they show or leave it
-// and beat every minute in between, so any tab still looking holds it and a
-// closed one stops counting at its last beat. A session outside herdr this
-// Hub lists runs the same clock under "x:"+id (observeExternal).
-const offDutyAfter = 30 * time.Minute
+// works or holds news; once read or idle it goes to 下班喵 some time after it
+// settled or a tab last showed it: as long as the settings say
+// (Settings.OffDutyMinutes), offDutyMin by default. Tabs report when they show
+// or leave it and beat every minute in between, so any tab still looking holds
+// it and a closed one stops counting at its last beat. A session outside herdr
+// this Hub lists runs the same clock under "x:"+id (observeExternal). A side
+// chat, in no list to go to, waits offDutyMin from its answer, read or not.
+const (
+	offDutyMin  = 30 * time.Minute
+	offDutyMax  = 24 * time.Hour
+	offDutyStep = 15 * time.Minute
+)
 
 // undoClockOutFor is how long a clock-out ahead of the deadline can be
 // undone, as long as the page's undo toast offers it.
@@ -59,6 +65,7 @@ type paneDuty struct {
 	Since  time.Time `json:"since,omitempty"`  // countdown start; zero while it works, holds news or runs background work
 	Off    bool      `json:"off,omitempty"`    // in 下班喵 until its next round
 	Early  time.Time `json:"early,omitempty"`  // off ahead of the deadline since then; names that clock-out for its undo
+	Side   bool      `json:"side,omitempty"`   // a side chat's
 }
 
 type seenPanes struct {
@@ -68,6 +75,7 @@ type seenPanes struct {
 	at         map[string]time.Time // pane → when you last had it open in Calico
 	doneSince  map[string]time.Time // pane → when it turned "done"
 	errorSince map[string]time.Time // pane → when it turned "error"
+	offWait    time.Duration        // the settings' wait (waitOf)
 	duty       map[string]paneDuty  // own personal pane, or "x:"+id of a listed external session → its off-duty clock
 	sent       map[string]time.Time // pane, or "x:"+id of an external session → when you last sent it a message from Calico
 	prompted   map[string]time.Time // own Claude pane → when its hooks last told of a round starting (claude_rounds.go)
@@ -330,9 +338,31 @@ func restOf(status string, errSeen, bg bool) int {
 	return restUnknown
 }
 
-// take moves the clock on how its pane rests. News after a countdown is a new
-// round's end; one first seen settled counts from now.
-func (d paneDuty) take(rest int, now time.Time) paneDuty {
+// setOffDutyWait takes the settings' wait, for the countdowns under way too;
+// a session already off stays so.
+func (sp *seenPanes) setOffDutyWait(wait time.Duration) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	sp.offWait = wait
+}
+
+// waitLocked is how long d counts down.
+func (sp *seenPanes) waitLocked(d paneDuty) time.Duration {
+	if d.Side {
+		return offDutyMin
+	}
+	return cmp.Or(sp.offWait, offDutyMin)
+}
+
+func (sp *seenPanes) waitOf(d paneDuty) time.Duration {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.waitLocked(d)
+}
+
+// take moves the clock on how its pane rests, off once wait is up. News after a
+// countdown is a new round's end; one first seen settled counts from now.
+func (d paneDuty) take(rest int, now time.Time, wait time.Duration) paneDuty {
 	switch rest {
 	case restBusy:
 		d = paneDuty{}
@@ -349,7 +379,7 @@ func (d paneDuty) take(rest int, now time.Time) paneDuty {
 			d.Since = now
 		}
 	}
-	d.settle(now)
+	d.settle(now, wait)
 	return d
 }
 
@@ -376,7 +406,7 @@ func (sp *seenPanes) observeExternal(list []*External, now time.Time) []paneDuty
 		dirty = dirty || changed
 	}
 	for k, d := range sp.duty {
-		if strings.HasPrefix(k, "x:") && !listed[k] && now.Sub(d.Since) >= offDutyAfter {
+		if strings.HasPrefix(k, "x:") && !listed[k] && now.Sub(d.Since) >= sp.waitLocked(d) {
 			delete(sp.duty, k)
 			dirty = true
 		}
@@ -403,7 +433,7 @@ func (sp *seenPanes) adoptExternal(e *External, now time.Time) {
 func (sp *seenPanes) keepExternalLocked(e *External, now time.Time) (paneDuty, bool) {
 	k := "x:" + e.ID
 	old, ok := sp.duty[k]
-	d := externalDuty(old, ok, e, now)
+	d := externalDuty(old, ok, e, now, sp.waitLocked(old))
 	switch {
 	case d == old:
 		return d, false
@@ -424,13 +454,13 @@ func (sp *seenPanes) externalDuties(list []*External, now time.Time) []paneDuty 
 	out := make([]paneDuty, len(list))
 	for i, e := range list {
 		d, ok := sp.duty["x:"+e.ID]
-		out[i] = externalDuty(d, ok, e, now)
+		out[i] = externalDuty(d, ok, e, now, sp.waitLocked(d))
 	}
 	return out
 }
 
 // externalDuty is e's clock d (ok: it has one) after a look at e at now.
-func externalDuty(d paneDuty, ok bool, e *External, now time.Time) paneDuty {
+func externalDuty(d paneDuty, ok bool, e *External, now time.Time, wait time.Duration) paneDuty {
 	if e.Stale {
 		return d
 	}
@@ -447,26 +477,26 @@ func externalDuty(d paneDuty, ok bool, e *External, now time.Time) paneDuty {
 		}
 		d = paneDuty{Active: at, Since: at}
 	}
-	d.settle(now)
+	d.settle(now, wait)
 	return d
 }
 
-func (d *paneDuty) settle(now time.Time) {
-	if !d.Since.IsZero() && now.Sub(d.Since) >= offDutyAfter {
+func (d *paneDuty) settle(now time.Time, wait time.Duration) {
+	if !d.Since.IsZero() && now.Sub(d.Since) >= wait {
 		d.Off = true
 	}
 }
 
 // shown is what a page gets of a clock: on or off duty and, while it counts
-// down, since when and until when.
-func (d paneDuty) shown() (duty string, away, offAt *time.Time) {
+// wait down, since when and until when.
+func (d paneDuty) shown(wait time.Duration) (duty string, away, offAt *time.Time) {
 	switch {
 	case d.Off:
 		return "off", nil, nil
 	case d.Since.IsZero():
 		return "on", nil, nil
 	}
-	off := d.Since.Add(offDutyAfter)
+	off := d.Since.Add(wait)
 	return "on", &d.Since, &off
 }
 
@@ -478,7 +508,7 @@ func (d paneDuty) shown() (duty string, away, offAt *time.Time) {
 func (sp *seenPanes) clockOut(pane string, since, now time.Time) bool {
 	sp.mu.Lock()
 	d, ok := sp.duty[pane]
-	ok = ok && !d.Off && !since.IsZero() && d.Since.Equal(since) && now.Before(since.Add(offDutyAfter))
+	ok = ok && !d.Off && !since.IsZero() && d.Since.Equal(since) && now.Before(since.Add(sp.waitLocked(d)))
 	if ok {
 		d.Off, d.Early = true, now
 		sp.duty[pane] = d
@@ -495,7 +525,7 @@ func (sp *seenPanes) undoClockOut(pane string, early, now time.Time) bool {
 	sp.mu.Lock()
 	d, ok := sp.duty[pane]
 	ok = ok && d.Off && !early.IsZero() && d.Early.Equal(early) &&
-		now.Before(early.Add(undoClockOutFor)) && now.Before(d.Since.Add(offDutyAfter))
+		now.Before(early.Add(undoClockOutFor)) && now.Before(d.Since.Add(sp.waitLocked(d)))
 	if ok {
 		d.Off, d.Early = false, time.Time{}
 		sp.duty[pane] = d
@@ -523,7 +553,7 @@ func (sp *seenPanes) view(pane string, now time.Time, read bool) paneDuty {
 	d, ok := sp.duty[pane]
 	old := d
 	if ok && (read || !d.Since.IsZero()) {
-		d.settle(now) // a report after the deadline doesn't pull it back
+		d.settle(now, sp.waitLocked(d)) // a report after the deadline doesn't pull it back
 		if !d.Off {
 			d.Since = now
 		}
@@ -752,7 +782,8 @@ func (s *Server) viewingPane(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"ok": true}
 	now := s.dutyNow()
 	if !s.adoptExternalDuty(body.Pane, now) {
-		if _, away, offAt := s.seen.view(body.Pane, now, false).shown(); away != nil {
+		d := s.seen.view(body.Pane, now, false)
+		if _, away, offAt := d.shown(s.seen.waitOf(d)); away != nil {
 			res["away"], res["off_at"] = away, offAt
 		}
 	}

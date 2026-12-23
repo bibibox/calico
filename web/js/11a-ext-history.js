@@ -7,7 +7,7 @@
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       if (!e) continue;
-      out += `|${e.id || ""}:${e.sid || ""}:${e.live ? 1 : 0}:${e.status || ""}:${e.label || ""}:${e.title || ""}:${e.updated || e.ended || e.started || ""}:${e.sent_at || ""}:${e.duty || ""}:${e.away || ""}`;
+      out += `|${e.id || ""}:${e.sid || ""}:${e.live ? 1 : 0}:${e.status || ""}:${e.label || ""}:${e.title || ""}:${e.updated || e.ended || e.started || ""}:${e.sent_at || ""}:${e.duty || ""}:${e.away || ""}:${e.off_at || ""}`;
     }
     return out;
   }
@@ -2457,8 +2457,14 @@
     if (r?.early && undoFor > 0) toast(msg, "", { icon: DUTY_MOON, ttl: undoFor, action: { label: tx("common.undo", "撤销"), run: undo } });
     else toast(msg, "", { icon: DUTY_MOON });
   }
+  // A wait of n minutes, in hours and minutes.
+  function dutyWaitText(n) {
+    const part = (n, unit) => tx("timer.durUnit", "{n} {unit}", { n, unit });
+    const h = Math.floor(n / 60), m = n % 60;
+    return [h ? part(h, tx("timer.unitHour", "小时")) : "", m ? part(m, tx("timer.unitMin", "分钟")) : ""].filter(Boolean).join(" ");
+  }
   // 提前下班, over when the Hub would clock it out: shown, the clock is held while you look, so leaving starts it;
-  // otherwise the minutes left, rounded up, and the local time.
+  // otherwise the time left, in minutes rounded up, and the local time.
   function showDutyTip(btn) {
     if (!dutyTipEl) {
       dutyTipEl = document.createElement("div");
@@ -2469,8 +2475,8 @@
     }
     dutyTipFor = btn;
     const end = Number(btn.dataset.end), n = Math.max(1, Math.ceil((end - Date.now()) / 60e3));
-    const info = btn.dataset.dutyPane === dutyViewing() ? tx("side.dutyViewingTip", "正在查看，离开 30 分钟后自动下班")
-      : tx("side.dutyTip", "{n} 分钟后自动下班（{time}）", { n, time: formatHHMM24(end) });
+    const info = btn.dataset.dutyPane === dutyViewing() ? tx("side.dutyViewingTip", "正在查看，离开 {wait}后自动下班", { wait: dutyWaitText(Math.round((end - Number(btn.dataset.from)) / 60e3)) })
+      : tx("side.dutyTip", "{wait}后自动下班（{time}）", { wait: dutyWaitText(n), time: formatHHMM24(end) });
     dutyTipEl.innerHTML = `<b>${esc(tx("side.dutyEarly", "提前下班"))}</b><span class="info">${esc(info)}</span>`;
     dutyTipEl.hidden = false;
     const r = btn.getBoundingClientRect();

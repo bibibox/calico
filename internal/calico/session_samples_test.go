@@ -200,7 +200,7 @@ func TestStaleMachinePanesHoldStill(t *testing.T) {
 	s.seen.mu.Lock()
 	kept := s.seen.duty[theirs]
 	s.seen.mu.Unlock()
-	if !ok || !a.Stale || a.Duty != "on" || a.OffAt == nil || !a.OffAt.Equal(t0.Add(offDutyAfter)) || kept.Off {
+	if !ok || !a.Stale || a.Duty != "on" || a.OffAt == nil || !a.OffAt.Equal(t0.Add(offDutyMin)) || kept.Off {
 		t.Fatalf("mac's herdr failed: its pane %+v (shown %v), want kept read-only, its clock as it stood", a, ok)
 	}
 	if v[mine].Stale || v[mine].Duty != "off" {

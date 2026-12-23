@@ -1444,6 +1444,7 @@
         worker_machine: form.worker_machine ? form.worker_machine.value : (base.worker_machine || ""),
         reply_chars: readNum(form.reply_chars, base.reply_chars || 0, 0),
         stall_minutes: readNum(form.stall_minutes, base.stall_minutes || 0, 0),
+        ...(form.off_duty_h ? { off_duty_minutes: Number(form.off_duty_h.value) * 60 + Number(form.off_duty_m.value) } : {}),
         rotate_pct: Number(form.rotate_pct.value),
         dream_at: form.dream_at.value,
         ...(form.notify_level ? { notify_level: form.notify_level.value } : {}),
@@ -1583,6 +1584,13 @@
     for (const name of ["rotate_pct", "dream_at", "notify_level", "default_web_plugin", "bypass", "paused"]) {
       form[name]?.addEventListener("change", () => saver.flush());
     }
+    // 30 minutes to 24 hours: the hour picked says which minutes there are.
+    form.off_duty_h?.addEventListener("change", () => {
+      form.off_duty_m.innerHTML = offDutyMinuteOpts(Number(form.off_duty_h.value), Number(form.off_duty_m.value));
+      syncPick(form.off_duty_m);
+      saver.flush();
+    });
+    form.off_duty_m?.addEventListener("change", () => saver.flush());
     if (form.default_web_plugin && !__S.pluginsPayload && typeof fetchAutoPlugins === "function") {
       fetchAutoPlugins().then((plg) => {
         if (!form.isConnected || !form.default_web_plugin || !Array.isArray(plg?.plugins)) return;
@@ -1804,6 +1812,20 @@
       </section>`;
   }
 
+  function offDutyMinuteOpts(h, m) {
+    const opts = h === 0 ? [30, 45] : h === 24 ? [0] : [0, 15, 30, 45];
+    const cur = opts.includes(m) ? m : opts[0];
+    return opts.map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${v} ${esc(tx("timer.unitMin", "分钟"))}</option>`).join("");
+  }
+  function offDutyFieldHTML(s) {
+    const cur = s.off_duty_minutes || 30, h = Math.floor(cur / 60);
+    const hours = Array.from({ length: 25 }, (_, v) => `<option value="${v}" ${v === h ? "selected" : ""}>${v} ${esc(tx("timer.unitHour", "小时"))}</option>`).join("");
+    const pick = (name, title, opts) => `<select name="${name}" data-pick="compact" data-title="${esc(title)}" title="${esc(title)}">${opts}</select>`;
+    return `<div class="set-field" role="group" aria-label="${esc(tx("set.offDuty", "自动下班时间"))}">${esc(tx("set.offDuty", "自动下班时间"))}<span class="set-dur">`
+      + pick("off_duty_h", tx("set.offDutyHours", "自动下班时间：小时"), hours)
+      + pick("off_duty_m", tx("set.offDutyMins", "自动下班时间：分钟"), offDutyMinuteOpts(h, cur % 60))
+      + `</span><small>${esc(tx("set.offDutyHelp", "看过的会话闲置这么久后移到「下班喵」"))}</small></div>`;
+  }
   function settingsCoreSectionsHTML(r) {
     const s = r.settings;
     __S.latestSettingsBase = s;
@@ -1886,6 +1908,7 @@
         <div class="set-grid">
           <label>${esc(tx("set.replyChars", "聊天回复长度"))}<input name="reply_chars" type="number" min="0" step="20" value="${s.reply_chars > 0 ? s.reply_chars : 0}"><small>${esc(tx("set.replyCharsHelp", "0 表示不设上限（默认简洁，要求详述时自动展开）"))}</small></label>
           <label>${esc(tx("set.stallMins", "多久没进展算卡住"))}<input name="stall_minutes" type="number" min="0" value="${s.stall_minutes}"><small>${esc(tx("set.stallMinsHelp", "分钟；0 表示不检查"))}</small></label>
+          ${offDutyFieldHTML(s)}
           <label class="span2">${esc(tx("set.defaultWebPluginLabel", "默认 Web 插件首页"))}<select name="default_web_plugin" data-title="${esc(tx("set.defaultWebPluginLabel", "默认 Web 插件首页"))}">${settingsDefaultWebPluginOptsHTML(s.default_web_plugin)}</select><small>${tx("set.defaultWebPluginHelpHtml", "已登录访问 <code>/</code> 时自动跳转至所选插件；选为默认首页会在 Hub 启动时自动拉起该服务；插件停止或不可达时自动回退原生界面，随时可访问 <code>/?native=1</code> 直达原生首页。")}</small></label>
         </div>
         <label class="check"><input type="checkbox" name="bypass" ${s.ask_permissions ? "" : "checked"}> ${esc(tx("set.bypassLabel", "跳过权限确认：自动执行命令与改文件（新会话与新派 agent 生效）"))}</label>

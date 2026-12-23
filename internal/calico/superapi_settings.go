@@ -259,6 +259,11 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		patch.values.EngineDefaultEfforts = effs
 	}
+	if wait := time.Duration(patch.values.OffDutyMinutes) * time.Minute; patch.fields["off_duty_minutes"] && wait != 0 &&
+		(wait < offDutyMin || wait > offDutyMax || wait%offDutyStep != 0) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "自动下班时间只能是 30 分钟到 24 小时，每 15 分钟一档", "code": "invalid_off_duty_minutes"})
+		return
+	}
 	if patch.fields["default_web_plugin"] {
 		id := strings.ToLower(strings.TrimSpace(patch.values.DefaultWebPlugin))
 		patch.values.DefaultWebPlugin = id
@@ -309,6 +314,7 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		// snapshot, remember the settings it was running with so changes to
 		// router_args or ask_permissions also surface router.pending accurately.
 		sp.st.Settings = ns
+		s.seen.setOffDutyWait(ns.offDutyWait())
 		effNext := sp.effectiveRouterSettingsLocked()
 		if !routerLaunchEqual(routerLaunchOf(effPrev), routerLaunchOf(effNext)) {
 			sp.pendingHandoverRetryAfter = time.Time{}

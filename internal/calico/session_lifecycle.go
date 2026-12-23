@@ -34,6 +34,7 @@ type paneLife struct {
 	run     time.Time // its run's start: a finish marked before is its pane's last run's
 	errRun  time.Time // the same for its error
 	duty    bool      // an own personal session, on the off-duty clock
+	side    bool      // a side chat, whose finish holds no clock
 	managed bool      // a Worker's: the Super shows its status, a finish read already
 	first   bool      // its first listing is kept (seenPanes.first): every agent pane but the Hub's router
 	term    string    // the herdr terminal its list names
@@ -53,6 +54,7 @@ type paneListing struct {
 type paneShown struct {
 	read, seen bool // its finish read since; its error read since
 	duty       paneDuty
+	wait       time.Duration // what duty counts down
 }
 
 // foregroundStatus is a's own phase, a finish read or not; a view built by
@@ -105,7 +107,14 @@ func (sp *seenPanes) lifeLocked(pane string, l *paneLife, over, bg, stale, keep 
 		if r.read {
 			shows = workerStatusIdle
 		}
-		next := d.take(restOf(shows, r.seen, bg), now)
+		rest, side := restOf(shows, r.seen, bg), l.side || d.Side
+		if side && rest == restNews {
+			rest = restSettled
+		}
+		next := d.take(rest, now, sp.waitLocked(paneDuty{Side: side}))
+		if next != (paneDuty{}) {
+			next.Side = side
+		}
 		switch {
 		case keep && next != d:
 			sp.setDutyLocked(pane, next)
@@ -119,7 +128,7 @@ func (sp *seenPanes) lifeLocked(pane string, l *paneLife, over, bg, stale, keep 
 		}
 		changed, d = changed || next != d, next
 	}
-	r.duty = d
+	r.duty, r.wait = d, sp.waitLocked(d)
 	return r, changed
 }
 
@@ -150,7 +159,7 @@ func (v *AgentView) showLife(r paneShown) {
 	}
 	v.Seen = r.seen
 	if v.life.duty {
-		v.Duty, v.Away, v.OffAt = r.duty.shown()
+		v.Duty, v.Away, v.OffAt = r.duty.shown(r.wait)
 		v.Updated = nil
 		if active := r.duty.Active; !active.IsZero() {
 			v.Updated = &active
