@@ -28,6 +28,11 @@ type RouterErrorView struct {
 	Detail   string    `json:"detail,omitempty"`
 	At       time.Time `json:"at,omitempty"`
 	Retries  int       `json:"retries,omitempty"`
+	// Held: the router's process still runs, at what reads as a sign-in page (holdRouterAuth).
+	Held  bool   `json:"held,omitempty"`
+	pane  string // where
+	over  bool   // its turn ended there: its messages wait to go in again
+	asked bool   // a human wrote to it since
 }
 
 // OnbCliView is one row of the supported-CLI checklist (the four CLIs the

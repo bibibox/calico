@@ -397,7 +397,7 @@ async function runSuite(label, appSrc) {
 
 // TestPendingQueueRouterLoginToggleAndDetailPeekJS verifies P1 fixes in
 // web/app.js:
-//  1. Multi-CLI LOGIN_AUTH_CARD_RE + isRouterLogin propagation from
+//  1. isRouterLogin propagation, for a dialog the Hub marks sign_in, from
 //     blockedAskPendingItems into #pending-bar and #pending-list (label
 //     switches from 终端审批 to 底层引擎待登录 / CLI sign-in needed, expanded
 //     body renders .ask-login-hint + login-retry + terminal entry button,
@@ -635,7 +635,7 @@ async function runSuite(label, appSrc) {
     // Calico queues a pane's dialog in the Hub's state.todo; ask stays empty until its screen is read.
     "  setAsk: (pane, a) => { localState = { ...localState, todo: [{ kind: 'ask', id: 'ask:' + pane, pane_id: pane, ...(a ? { ask: a } : {}) }] }; state = mergedState(); },",
     "  blockedAskPendingItems, renderPendingBar, openPendingAskContext,",
-    "  loginAuthCardMatches, curMode, setMode, route, prefs, store,",
+    "  curMode, setMode, route, prefs, store,",
     "  getDetailPeekMode: () => detailPeekMode,",
     "};",
   ].join("\n");
@@ -646,29 +646,6 @@ async function runSuite(label, appSrc) {
   vm.runInContext(i18nSrc, ctx);
   vm.runInContext(instrumented, ctx, { filename: label });
   const T = sandbox.__p1Test;
-
-  // ── 1. Multi-CLI LOGIN_AUTH_CARD_RE positive & negative coverage ──
-  const authScreens = [
-    "Choose how you want to use Codex.\n› Sign in with ChatGPT\n  Sign in with Device Code\n  Use an API key",
-    "Choose how you want to use Codex.\n  Use an API key",
-    "Select login method:\n❯ Claude account with subscription\n  Anthropic Console account",
-    "Welcome to the Antigravity CLI. You are currently not signed in.\nSelect login method:",
-    "How would you like to authenticate for this project?\n● 1. Login with Google\n  2. Use Gemini API Key",
-    "cursor authentication required: run 'cursor-agent login'",
-    "No API key found for \"anthropic\"",
-    "Connect a provider\n▸ Claude Pro/Max\n  Manually enter API Key",
-    "登录二维码已过期，请重新扫码",
-  ];
-  for (const s of authScreens) {
-    assert.equal(T.loginAuthCardMatches(s), true, label + ": LOGIN_AUTH_CARD_RE must match " + JSON.stringify(s));
-  }
-  for (const s of [
-    "Run deployment dry-run command?\n1. Allow once\n2. Deny",
-    "Do you want to trust this workspace folder?",
-    "Choose a model for this session",
-  ]) {
-    assert.equal(T.loginAuthCardMatches(s), false, label + ": LOGIN_AUTH_CARD_RE must not match " + JSON.stringify(s));
-  }
 
   // ── 2. isRouterLogin propagation, cache invalidation (loading -> login), ZH/EN copy ──
   sandbox.CalicoI18n.setLang("zh");
@@ -693,6 +670,7 @@ async function runSuite(label, appSrc) {
 
   // Once Codex first-run login screen arrives, bar and expanded list must immediately switch to router-login presentation.
   T.setAsk("w1:p1", {
+    sign_in: true,
     question: "Choose how you want to use Codex.",
     screen: "Choose how you want to use Codex.\n› Sign in with ChatGPT\n  Sign in with Device Code\n  Use an API key",
     choices: [

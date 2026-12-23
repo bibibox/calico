@@ -498,7 +498,7 @@ func (sp *Super) handoverGuardLocked(a liveAgent, alive bool) error {
 		return ErrHandoverInProgress
 	case sp.hubUpdating:
 		return ErrHandoverHubUpdating
-	case !alive || isRouterDeadStatus(a.Status):
+	case !alive || isRouterDeadStatus(a.Status) || sp.routerHeldLocked():
 		return ErrHandoverRouterDown
 	case sp.routerHandoverBlockedLocked() || !routerAtIdleBoundary(a.Status, sp.routerStaleForPaneLocked(a)):
 		return ErrHandoverRouterBusy
@@ -1104,7 +1104,7 @@ func (sp *Super) maybeRotateIdleColdRouter(ctx context.Context, live map[string]
 	prevPtr := sp.rotateRouterUnflushed(&routerUnflushedPrev{Kind: kind, Session: sess, Transcript: trPath, Reason: "idle_cold_cache"},
 		sess != "", "Calico · 长时间空闲轻量轮换（"+now.Format("01-02 15:04")+"）", now)
 	ref := prevPtr.HistoryRef
-	if err := sp.restartRouter(ctx, true); err != nil {
+	if err := sp.restartRouter(ctx, true, false); err != nil {
 		if prevPtr != nil {
 			sp.mu.Lock()
 			if sp.routerPrevUnflushed == prevPtr {
@@ -1365,7 +1365,7 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	}
 	sp.mu.Lock()
 	if sp.hasReadyPendingUpdateLocked() {
-		sp.resetRouterForRestartLocked()
+		sp.resetRouterForRestartLocked(false)
 	} else {
 		sp.mu.Unlock()
 		if err := sp.RestartRouter(ctx); err != nil {

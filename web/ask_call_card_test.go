@@ -47,7 +47,7 @@ func TestAskCallCard(t *testing.T) {
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
 const ctx = { esc, tx, showRaw: false, loginAuthHintHTML: () => "", nearBottom: () => true, stick: () => {} };
 vm.createContext(ctx);
-vm.runInContext(cut("const CJK = /", "const LOGIN_AUTH_CARD_RE") + ["askHTML", "askBodyHTML", "toggleAskFull"].map(extractFn).join("\n")
+vm.runInContext(cut("const CJK = /", "// Under the router's dialog, where the Hub says") + ["askHTML", "askBodyHTML", "toggleAskFull"].map(extractFn).join("\n")
   + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askOptsHTML, askBodyHTML, toggleAskFull };", ctx);
 const T = ctx.__t;
 const why = "沙箱读不到服务状态。可以只读查询演示服务的规则吗？不改动配置。";

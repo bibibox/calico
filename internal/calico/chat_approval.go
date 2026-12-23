@@ -206,6 +206,7 @@ type Approval struct {
 	Choices  []Choice `json:"choices"`
 	// Freeform: the prompt takes typed text (POST /api/panes/{id}/text, enter).
 	Freeform bool   `json:"freeform,omitempty"`
+	SignIn   bool   `json:"sign_in,omitempty"` // it is the CLI's own sign-in page (signInMenu)
 	Hint     string `json:"hint,omitempty"`
 	Screen   string `json:"screen"`
 	// Call is the command or edit it asks leave for, laid out (ask_call.go);
@@ -214,6 +215,7 @@ type Approval struct {
 	// Interaction is its showing (interactions.go): an answer carries its ID
 	// so it lands on this one, once, never on another alike that came after.
 	Interaction *Interaction `json:"interaction,omitempty"`
+	question    bool         // Claude's question box (questionDialog)
 	after       int          // lines of other text below the menu
 	cursors     int          // choices marked with a selection cursor glyph
 	idleBelow   bool         // an idle input prompt or shortcut footer appears below the menu
@@ -229,6 +231,7 @@ var (
 	pressEnterMultiKeyRe       = regexp.MustCompile(`(?i)(?:\bconfirm\b|\bselect\b|\bnavigate\b|\bcancel\b|\bnumber\b|\besc\b|\btab\b|↑|↓)`)
 	blockArtOnlyRe             = regexp.MustCompile(`^[\s.*░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝═║╭╮╰╯┌┐└┘─━│┃]+$`)
 	blockArtGlyphRe            = regexp.MustCompile(`[░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝]|(?:[.*]\s*){4,}`)
+	questionTitleRe            = regexp.MustCompile(`^\s*Ask · \S`)
 	idleBelowRe                = regexp.MustCompile(`(?i)^\s*[❯›>]\s*$`)
 	frameRe                    = regexp.MustCompile(`^[\s│┃|╭╮╰╯─━═▔┌┐└┘╌┄┈]*$`)
 	ruleRe                     = regexp.MustCompile(`[─━═▔]{12,}`) // ▔ tops Claude Code's own panels
@@ -821,6 +824,14 @@ func parseDialog(screen string) Approval {
 		a.Freeform = false
 	}
 	a.Question = dialogQuestion(lines, rules, start, true)
+	from := max(0, start-18) // the dialog's top, at a rule or about here
+	for _, r := range rules {
+		if r.idx <= start {
+			from = r.idx
+		}
+	}
+	a.question = slices.ContainsFunc(lines[from:start], func(l string) bool { return approvalTabLineRe.MatchString(l) || questionTitleRe.MatchString(l) })
+	a.SignIn = signInMenu(&a)
 	if numbered && len(a.Choices) > 0 {
 		a.Call = screenCall(screen, a.Choices[0].Label)
 		if a.Call != nil {

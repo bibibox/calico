@@ -152,12 +152,14 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
 			return
 		}
-		sp.resetRouterTurnStateLocked()
+		if paneID == "" || sp.routerTurnPane != paneID { // else a message went in meanwhile (routerResumeSettle): its turn is on
+			sp.resetRouterTurnStateLocked()
+			sp.routerLastPrompts = nil
+		}
 		// A resumed session keeps its context: no Session start, no startup baseline.
 		sp.resetRouterBaselineLocked(resume == "")
 		sp.routerErr = nil
 		sp.routerFresh = resume == ""
-		sp.routerLastPrompts = nil
 		if !routerAuthPending {
 			delete(sp.authWallPending, routerName)
 		}
@@ -211,6 +213,12 @@ func (sp *Super) finishRouterLaunch() {
 // single deduplicated plain-language notice in chat:main, and keeps queued
 // messages intact until the user signs in and retries or switches engines.
 func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
+	sp.blockRouterTurnLocked(detail)
+	sp.routerErr = newCLIAuthRouterError(sp.routerAuthKindLocked(kind), detail)
+	sp.noteRouterCLIAuthLocked()
+}
+
+func (sp *Super) routerAuthKindLocked(kind string) string {
 	eff := sp.effectiveRouterSettingsLocked()
 	if kind == "" {
 		kind = eff.RouterKind
@@ -220,22 +228,28 @@ func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
 			kind = expected
 		}
 	}
-	if len(sp.routerTurnTriggers) > 0 {
-		sp.recordBlockedTriggersLocked(sp.routerTurnTriggers)
-	}
-	var authFailedIDs []string
-	authFailedIDs = append(authFailedIDs, sp.routerTurnTriggers...)
+	return kind
+}
+
+// blockRouterTurnLocked ends the router's turn with its messages kept for its
+// next process (resetRouterForRestartLocked).
+func (sp *Super) blockRouterTurnLocked(detail string) {
+	ids := slices.Clone(sp.routerTurnTriggers)
 	for _, ack := range sp.routerPendingAck {
-		authFailedIDs = append(authFailedIDs, ack.TriggerIDs...)
+		ids = append(ids, ack.TriggerIDs...)
 	}
-	if len(authFailedIDs) > 0 {
-		sp.settleRunningTimerTriggersLocked(authFailedIDs, timerRunStatusFailed, firstLine(detail), sp.now())
+	if len(ids) > 0 {
+		sp.recordBlockedTriggersLocked(ids)
+		sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, firstLine(detail), sp.now())
 	}
 	sp.resetRouterTurnStateLocked()
 	sp.routerLastPrompts = nil
 	delete(sp.authWallPending, routerName)
-	sp.routerErr = newCLIAuthRouterError(kind, detail)
-	text := formatRouterCLIAuthNotice(kind)
+}
+
+// noteRouterCLIAuthLocked says so in the main chat, once in a while.
+func (sp *Super) noteRouterCLIAuthLocked() {
+	text := formatRouterCLIAuthNotice(sp.routerErr.Kind)
 	dup := false
 	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
 		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == routerName && e.Tone == "error" && e.Text == text && time.Since(e.At) < 10*time.Minute {
@@ -248,6 +262,130 @@ func (sp *Super) recordRouterCLIAuthLocked(kind, detail string) {
 		return
 	}
 	sp.changedLocked()
+}
+
+// clearRouterErrLocked: the router's process gives way to another. One held
+// leaves it its turn.
+func (sp *Super) clearRouterErrLocked() {
+	if sp.routerHeldLocked() {
+		sp.blockRouterTurnLocked("")
+	}
+	sp.routerErr = nil
+}
+
+// requeueBlockedLocked gives the messages of a turn cut off (blockRouterTurnLocked)
+// to the router again.
+func (sp *Super) requeueBlockedLocked() {
+	sp.requeueTriggersForRouterLocked(sp.routerBlockedTriggersLocked())
+	sp.clearBlockedTriggersLocked()
+}
+
+// holdRouterAuth: the router's screen reads as its CLI's sign-in page. It may
+// be no such thing, so its process stays, its turn with it unless over (the
+// turn ended there, or only waited to be tried again or for another engine). Nothing goes into it (routerHeld) till that page is gone,
+// be it a dialog the human answered or a sign-in done there, or till the human
+// has it started again (RetryRouter). A handover or a dream ends its session
+// anyway: then it is closed.
+func (sp *Super) holdRouterAuth(ctx context.Context, pane, kind string, wall cliAuthWall, over bool) {
+	sp.mu.Lock()
+	if sp.handoverBusyLocked() || sp.dream != nil {
+		sp.mu.Unlock()
+		sp.handleRouterAuthWall(ctx, pane, kind, wall)
+		return
+	}
+	if over = over || sp.routerRetrying || sp.pendingEngineSwitch != nil; over {
+		sp.blockRouterTurnLocked(wall.Reason)
+	}
+	e := newCLIAuthRouterError(sp.routerAuthKindLocked(kind), wall.Reason)
+	e.Held, e.pane, e.over = true, pane, over
+	sp.routerErr = e
+	sp.noteRouterCLIAuthLocked()
+	sp.mu.Unlock()
+	sp.flush()
+	log.Printf("router held at a sign-in page of the underlying %s CLI (waiting=%v, rule=%s)", kind, wall.Waiting, firstNonEmpty(wall.Rule, classifyCLIAuthRule(wall.Reason)))
+}
+
+func (sp *Super) routerHeldLocked() bool { return sp.routerErr != nil && sp.routerErr.Held }
+
+// routerHeld: the router is still held (holdRouterAuth). It is let go once its
+// screen no longer reads so, or its process is gone, and to routerSettled once
+// its turn ended all the same. A turn that stopped at the page, nothing said, goes in again. New router settings start
+// it again, and so does, at rest there with no menu up, a message from the
+// human, as it would a router that is gone: they may have signed in elsewhere.
+func (sp *Super) routerHeld(ctx context.Context, live map[string]liveAgent) bool {
+	sp.mu.Lock()
+	e := sp.routerErr
+	sp.mu.Unlock()
+	if e == nil || !e.Held {
+		return false
+	}
+	a, alive := live[routerName]
+	same, rest := alive && a.Pane == e.pane, routerAtIdleBoundary(a.Status, false)
+	if same {
+		source, lines := "detection", 0
+		if rest { // as its turn's end was read (routerSettled)
+			source, lines = "recent_unwrapped", 60
+		}
+		rr, err := sp.s.herdr.Read(ctx, a.Pane, source, "text", lines)
+		if err != nil {
+			return true
+		}
+		if _, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(ctx, a.Pane, rr.Text)); ok {
+			sp.mu.Lock()
+			held := sp.routerErr == e
+			ended := held && rest && !e.over && !sp.routerAskedAt.IsZero()
+			retry := held && !ended && !sp.st.Settings.Paused &&
+				(e.asked && rest && !screenAsks(rr.Text) || sp.routerPendingLocked(a.Kind, sp.effectiveRouterSettingsLocked()))
+			if ended {
+				sp.routerErr = nil
+				sp.changedLocked()
+			}
+			sp.mu.Unlock()
+			if retry {
+				sp.RetryRouter(ctx)
+			}
+			return !ended
+		}
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.routerErr != e {
+		return false
+	}
+	if !alive {
+		gone := *e
+		gone.Held = false
+		sp.routerErr = &gone
+	} else {
+		cut := !same || rest && !sp.hasCalicoReplySinceLocked(sp.routerAskedAt)
+		if cut {
+			sp.blockRouterTurnLocked("")
+		}
+		if e.over || cut {
+			sp.requeueBlockedLocked()
+		}
+		sp.routerErr = nil
+		sp.addSilentEntryLocked("event", mainThread, "Calico 停在的登录页已经消失，接着运行了", routerName, "info")
+	}
+	sp.changedLocked()
+	log.Printf("router no longer held at a sign-in page (alive=%v)", alive)
+	return false
+}
+
+// freshMessageForAuthLocked: the human wrote to a router stopped at a sign-in.
+// One that is gone may start again, with what it had not answered; one held is
+// up to routerHeld.
+func (sp *Super) freshMessageForAuthLocked() {
+	e := sp.routerErr
+	switch {
+	case e == nil || e.Code != "auth" || sp.routerLaunching || time.Since(e.At) < 10*time.Second:
+	case e.Held:
+		e.asked = true
+	default:
+		sp.requeueBlockedLocked()
+		sp.routerErr = nil
+		sp.routerLaunchAt = time.Time{}
+	}
 }
 
 // handleRouterAuthWall stops a live router pane that is sitting on an
@@ -810,26 +948,38 @@ func (sp *Super) closeStaleRouterWorkspaces(ctx context.Context) {
 }
 
 func (sp *Super) RestartRouter(ctx context.Context) error {
-	return sp.restartRouter(ctx, false)
+	return sp.restartRouter(ctx, false, false)
 }
 
-func (sp *Super) restartRouter(ctx context.Context, silent bool) error {
+// RetryRouter starts the router again on the conversation it had: a new
+// process reads a sign-in made since. What its turn left unanswered goes to it
+// again.
+func (sp *Super) RetryRouter(ctx context.Context) error {
+	return sp.restartRouter(ctx, false, true)
+}
+
+func (sp *Super) restartRouter(ctx context.Context, silent, resume bool) error {
 	var routerPane string
 	if live, _, ok := sp.routerTickSnapshot(ctx); ok {
 		if a, ok := live[routerName]; ok {
 			routerPane = a.Pane
 		}
 	}
+	sp.mu.Lock()
+	if resume || sp.routerHeldLocked() { // before a tick finds it gone, its turn cut off
+		sp.blockRouterTurnLocked("")
+	}
+	sp.mu.Unlock()
 	sp.closeRouterWorkspaces(ctx, routerPane)
 	sp.mu.Lock()
-	sp.resetRouterForRestartLocked()
+	sp.resetRouterForRestartLocked(resume)
 	sp.mu.Unlock()
 	sp.flush()
 	sp.ensureRouterOpts(ctx, silent)
 	return nil
 }
 
-func (sp *Super) resetRouterForRestartLocked() {
+func (sp *Super) resetRouterForRestartLocked(resume bool) {
 	blocked := slices.Clone(sp.routerBlockedTriggersLocked())
 	blockedSet := make(map[string]bool, len(blocked))
 	for _, bid := range blocked {
@@ -854,7 +1004,11 @@ func (sp *Super) resetRouterForRestartLocked() {
 	interruptedDA := cloneDeliverAfter(sp.routerTurnDeliverAfter)
 	sp.resetRouterTurnStateLocked()
 	sp.resetRouterBaselineLocked(true)
-	sp.retireRouterResumeLocked()
+	if c := sp.routerCanonicalLocked(); resume && c != nil && c.Session != "" {
+		sp.markRouterResumedLocked(time.Time{}) // it was not lost: another try is no repeat of one that failed
+	} else {
+		sp.retireRouterResumeLocked()
+	}
 	sp.routerLaunchAt = time.Time{}
 	sp.routerErr = nil
 	sp.routerWindowProbe = nil
@@ -1549,7 +1703,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.mu.Lock()
 		curKind := sp.effectiveRouterSettingsLocked().RouterKind
 		sp.mu.Unlock()
-		sp.handleRouterAuthWall(ctx, pane, curKind, wall)
+		sp.holdRouterAuth(ctx, pane, curKind, wall, true)
 		return
 	}
 	if msg != "" {

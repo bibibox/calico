@@ -24,7 +24,7 @@ var (
 	errRouterNotLive      = errors.New("router is not currently running")
 	errRouterNotWorking   = errors.New("router is not currently busy")
 	errRouterNudgeBusy    = errors.New("router interrupt is already in progress")
-	errRouterNudgeBlocked = errors.New("router cannot be interrupted during handover, dream, or update")
+	errRouterNudgeBlocked = errors.New("router cannot be interrupted during handover, dream, or update, or at a sign-in page")
 )
 
 type routerHealthSnap struct {
@@ -190,7 +190,7 @@ func (sp *Super) NudgeRouter(ctx context.Context) error {
 	}
 
 	sp.mu.Lock()
-	if sp.hubUpdating || sp.handoverBusyLocked() || sp.dream != nil {
+	if sp.hubUpdating || sp.handoverBusyLocked() || sp.dream != nil || sp.routerHeldLocked() {
 		sp.mu.Unlock()
 		return errRouterNudgeBlocked
 	}

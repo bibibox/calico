@@ -1027,7 +1027,7 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	// the sign-in screen is persistent rather than transient command output.
 	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerScreenOptions(ctx, a.Pane, res.Text)); ok {
 		if sp.confirmAuthWall(routerName, a.Pane, wall, now) {
-			sp.handleRouterAuthWall(ctx, a.Pane, a.Kind, wall)
+			sp.holdRouterAuth(ctx, a.Pane, a.Kind, wall, false)
 		}
 		return
 	}

@@ -24,6 +24,18 @@ Select login method:
 
   ↑/↓ Navigate · enter Select`
 
+	// Antigravity CLI on 2026-12-23.
+	realAgySSOSelectorScreen = `     ▄▀▀▄
+    ▀▀▀▀▀▀
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+ Select login method:
+ > 1. Continue with Google
+   2. Use enterprise SSO
+
+   ↑/↓ Navigate · enter Select`
+
 	realAgyOAuthWaitScreen = `⣷  Signing in...Your browser should open automatically. If not:
 https://accounts.google.com/o/oauth2/auth?client_id=example&response_type=code
 (1–20 of 29 lines)
@@ -239,6 +251,7 @@ type cliAuthMockHerdr struct {
 	sentKeys    []string
 	prompts     []string
 	startCalls  int
+	startArgs   [][]string
 	startMode   string // "ok" | "block" | "not_ready"
 	startScreen string
 	startDone   chan struct{}
@@ -310,6 +323,12 @@ func (m *cliAuthMockHerdr) handle(ctx context.Context, method string, params map
 	case "agent.start":
 		m.mu.Lock()
 		m.startCalls++
+		var args []string
+		list, _ := params["args"].([]any)
+		for _, a := range list {
+			args = append(args, fmt.Sprint(a))
+		}
+		m.startArgs = append(m.startArgs, args)
 		paneID, _ := params["pane_id"].(string)
 		name, _ := params["name"].(string)
 		kind, _ := params["kind"].(string)
@@ -603,7 +622,7 @@ func TestRouterBlockedAndWorkingOAuthCaughtWithoutEscLoop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("blocked router on Select login method closes cleanly after re-scan confirm", func(t *testing.T) {
+	t.Run("blocked router on Select login method is held after re-scan confirm", func(t *testing.T) {
 		t.Parallel()
 		mock := newCLIAuthMockHerdr()
 		mock.panes["ws1:p1"] = &workerErrMockPane{
@@ -627,7 +646,7 @@ func TestRouterBlockedAndWorkingOAuthCaughtWithoutEscLoop(t *testing.T) {
 			t.Fatalf("first tick must arm re-scan confirmation before stopping, got routerErr=%+v", rErr1)
 		}
 
-		// Second tick after 3s confirms the persistent login wall and closes cleanly.
+		// Second tick after 3s confirms the persistent login wall.
 		now = now.Add(3 * time.Second)
 		sp.tick(ctx)
 
@@ -640,12 +659,12 @@ func TestRouterBlockedAndWorkingOAuthCaughtWithoutEscLoop(t *testing.T) {
 		mock.mu.Lock()
 		live := len(mock.panes)
 		mock.mu.Unlock()
-		if live != 0 {
-			t.Fatalf("expected login-walled router pane to be closed, live=%d", live)
+		if live != 1 || !rErr.Held {
+			t.Fatalf("expected the login-walled router held in its pane, live=%d held=%v", live, rErr.Held)
 		}
 	})
 
-	t.Run("working router stuck on OAuth Signing in stops cleanly without Esc loop", func(t *testing.T) {
+	t.Run("working router stuck on OAuth Signing in is held without Esc loop", func(t *testing.T) {
 		t.Parallel()
 		mock := newCLIAuthMockHerdr()
 		mock.panes["ws1:p1"] = &workerErrMockPane{
@@ -662,7 +681,7 @@ func TestRouterBlockedAndWorkingOAuthCaughtWithoutEscLoop(t *testing.T) {
 
 		// First tick arms confirmation without pressing Esc or sending prompts.
 		sp.tick(ctx)
-		// Second tick after 3s confirms the persistent OAuth wait and stops cleanly.
+		// Second tick after 3s confirms the persistent OAuth wait; later ones leave it be.
 		now = now.Add(3 * time.Second)
 		sp.tick(ctx)
 
@@ -680,8 +699,8 @@ func TestRouterBlockedAndWorkingOAuthCaughtWithoutEscLoop(t *testing.T) {
 		if len(keys) != 0 || len(prompts) != 0 {
 			t.Fatalf("OAuth wait must not trigger Esc/retry loop: keys=%v prompts=%v", keys, prompts)
 		}
-		if live != 0 {
-			t.Fatalf("expected stuck OAuth router pane to be closed, live=%d", live)
+		if live != 1 || !rErr.Held {
+			t.Fatalf("expected the OAuth router held in its pane, live=%d held=%v", live, rErr.Held)
 		}
 	})
 }
@@ -1886,6 +1905,13 @@ assert.equal(zhHead.human, "底层引擎待登录");
 assert.equal(T.resolveSuperBusy(agyAuthRouter, [{ id: "e1", role: "user", text: "你好" }], { immediate: true }), null,
   "resolveSuperBusy must return null when stopped on auth error");
 
+// Its process still runs: held at what reads as the sign-in page it shows the same, any other error of a live one does not.
+const held = (h, status = "idle") => ({ ...agyAuthRouter, alive: true, status, error: { ...agyAuthRouter.error, held: h } });
+assert.equal(T.renderRouterAuthNotice(held(true, "blocked")), zhNotice);
+assert.equal(T.renderRouterAuthNotice(held(false)), "");
+for (const st of ["idle", "blocked", "working"]) assert.equal(T.chpHeadState(held(true, st)).human, "底层引擎待登录");
+assert.equal(T.resolveSuperBusy(held(true), [{ id: "e1", role: "user", text: "你好" }], { immediate: true }), null);
+
 // Verify claude, codex, pi, omp, and oh-my-pi command mapping too.
 const claudeNotice = T.renderRouterAuthNotice({ alive: false, status: "asleep", kind: "claude", error: { code: "auth", reason: "not_signed_in", kind: "claude" } });
 assert.ok(claudeNotice.includes('<code class="ask-login-cmd">claude auth login</code>'), "claude notice uses claude auth login");
@@ -1905,6 +1931,8 @@ const enHead = T.chpHeadState(agyAuthRouter);
 assert.equal(enHead.human, "CLI sign-in needed");
 const enEvent = T.locEv("你已登录 Calico，但底层 Antigravity CLI（agy）尚未登录：请在终端运行 agy 完成登录，再点「我已登录，重试」，或在左上角切换其他引擎");
 assert.ok(enEvent.includes("You're signed in to Calico") && enEvent.includes("underlying Antigravity CLI (agy)") && enEvent.includes("agy"), "en localizeEventText translates CLI auth notice");
+
+assert.equal(T.locEv("Calico 停在的登录页已经消失，接着运行了"), "Calico is past the sign-in page and carries on.");
 
 // 3. Style A onboarding not_signed_in variant.
 I18N.setLang("zh");

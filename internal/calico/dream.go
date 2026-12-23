@@ -1007,6 +1007,12 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 				}
 			}
 		}
+		sp.mu.Lock()
+		if sp.routerHeldLocked() { // before a tick finds it gone
+			sp.clearRouterErrLocked()
+			sp.requeueBlockedLocked()
+		}
+		sp.mu.Unlock()
 		sp.closeRouterWorkspaces(bg, routerPane)
 		sp.closeDreamWorkspaces(bg)
 		sp.mu.Lock()

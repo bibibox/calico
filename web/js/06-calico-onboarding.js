@@ -81,10 +81,12 @@
     const hint = ONB_HINT[code] || ONB_HINT.generic;
     return { text: tx(hint.key, hint.zh) };
   }
+  // Its CLI needs a sign-in: it could not start, or stands at what reads as the sign-in page (held).
+  function routerAuthBlocked(r) {
+    return !!r && r.status !== "starting" && r.error?.code === "auth" && (!r.alive || !!r.error.held);
+  }
   function routerAuthNoticeError(r) {
-    if (!r || r.alive || r.status === "starting") return null;
-    if (!r.error || r.error.code !== "auth") return null;
-    return r.error;
+    return routerAuthBlocked(r) ? r.error : null;
   }
   function renderRouterAuthNotice(r) {
     const err = routerAuthNoticeError(r);
@@ -1064,7 +1066,7 @@
     try { renderSuper({ force: true }); } catch {}
     onbWatchLaunch(kind, errSig0);
     try {
-      await api("/api/super/router/restart", { method: "POST", body: {} });
+      await api("/api/super/router/restart", { method: "POST", body: { resume: true } });
     } catch (err2) {
       onbLaunchSettled();
       toast(err2?.message || tx("calico.onb.toast.actionFailed", "操作失败，请稍后重试"), "attn");

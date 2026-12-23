@@ -234,9 +234,8 @@
       keys.add(sendKey);
       const choices = Array.isArray(askObj?.choices) ? askObj.choices : [];
       const dlg = askObj ? readDialog(askObj.question, askObj.call) : null;
-      const cardText = askObj ? [askObj.question || "", askObj.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n") : "";
-      const loginHint = cardText ? loginAuthHintHTML(cardText) : "";
-      const isRouterLogin = a.name === ROUTER && !!loginHint;
+      const isRouterLogin = a.name === ROUTER && !!askObj?.sign_in;
+      const loginHint = isRouterLogin ? loginAuthHintHTML() : "";
       const who = isRouterLogin ? `${cliAuthMeta(a.kind).engine} CLI` : title(a);
       const topic = cleanTopicText(w?.topic || a.topic);
       const askBadge = a.name === ROUTER ? null : renderEngineModelBadge({ kind: w?.kind || a.kind || "", run: resolveWorkerRunTuple(a, w, null), machine: a.machine ?? w?.machine ?? "", omitIcon: true });

@@ -1440,7 +1440,7 @@
     const calicoId = latestCalicoEntryId(allEntries);
     const gotNewCalicoReply = !!(calicoId && superLastCalicoId && calicoId !== superLastCalicoId);
     if (calicoId) superLastCalicoId = calicoId;
-    const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
+    const authBlocked = routerAuthBlocked(r);
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
     const errBlocked = authBlocked || regionBlocked;
     const persistentState = r.status === "blocked" || r.status === "dreaming";

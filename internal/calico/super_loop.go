@@ -787,6 +787,13 @@ func (sp *Super) tickRouter(parent context.Context) bool {
 	sp.mu.Unlock()
 	sp.startDueTimerChecks(parent, dueChecks)
 
+	if sp.routerHeld(ctx, live) {
+		delete(live, routerName) // as good as gone to a queued engine switch
+		if !plan.paused {
+			sp.maybeExecutePendingEngineSwitch(ctx, live, now)
+		}
+		return herdrRecovered
+	}
 	sp.processBlockedRouterPane(ctx, live, &plan, now)
 	if plan.paused {
 		return herdrRecovered
@@ -1616,7 +1623,7 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 		if rr, rerr := sp.s.herdr.Read(ctx, plan.blockedRouterPane, "detection", "text", 0); rerr == nil {
 			if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)); ok {
 				if sp.confirmAuthWall(routerName, plan.blockedRouterPane, wall, now) {
-					sp.handleRouterAuthWall(ctx, plan.blockedRouterPane, plan.blockedRouterKind, wall)
+					sp.holdRouterAuth(ctx, plan.blockedRouterPane, plan.blockedRouterKind, wall, false)
 					routerAuthStopped = true
 					delete(live, routerName)
 				} else {
@@ -1827,8 +1834,12 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 		return
 	}
 	sp.mu.Lock()
+	held := sp.routerHeldLocked() // since this very tick (routerSettled)
 	retrying := sp.routerRetrying || sp.routerNudgeGraceActiveLocked()
 	sp.mu.Unlock()
+	if held {
+		return
+	}
 	busy := (a.Status == "working" && !stale) || retrying
 	if busy {
 		list = fromHuman(list)

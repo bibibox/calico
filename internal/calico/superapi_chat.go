@@ -406,10 +406,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not save human message"})
 		return
 	}
-	if sp.routerErr != nil && sp.routerErr.Code == "auth" && !sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second {
-		sp.routerErr = nil
-		sp.routerLaunchAt = time.Time{}
-	}
+	sp.freshMessageForAuthLocked()
 	if trigChannel == "" {
 		sp.webTypingUntil = time.Time{}
 	}

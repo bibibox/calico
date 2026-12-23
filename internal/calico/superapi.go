@@ -1246,6 +1246,7 @@ func (s *Server) superRecoverRouter(w http.ResponseWriter, r *http.Request) {
 
 type restartRouterRequest struct {
 	Handover bool `json:"handover,omitempty"`
+	Resume   bool `json:"resume,omitempty"` // on the conversation it had (RetryRouter)
 }
 
 func (s *Server) superNudgeRouter(w http.ResponseWriter, r *http.Request) {
@@ -1268,7 +1269,11 @@ func (s *Server) superRestartRouter(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if !body.Handover {
-		s.sup.RestartRouter(ctx)
+		restart := s.sup.RestartRouter
+		if body.Resume {
+			restart = s.sup.RetryRouter
+		}
+		restart(ctx)
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "mode": "restart"})
 		return
 	}

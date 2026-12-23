@@ -295,7 +295,9 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		if routerPrimaryChanged || patch.clearFallback {
 			sp.clearRouterFallbackLocked()
-			sp.routerErr = nil
+			if !sp.routerHeldLocked() { // else they start it again (routerHeld)
+				sp.routerErr = nil
+			}
 			sp.routerLaunchAt = time.Time{}
 			sp.routerRetries = 0
 			sp.cancelRouterRetryLocked()

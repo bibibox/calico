@@ -2063,7 +2063,7 @@
     if (__S.hydratedFromCache && !__S.liveSuperSynced) return null;
     if (__S.sup.paused) return null;
     const r = __S.sup.router || {};
-    const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
+    const authBlocked = !!((!r.alive || r.error?.held) && r.status !== "starting" && r.error?.code === "auth");
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
     if (authBlocked || regionBlocked || r.status === "dreaming" || r.status === "blocked") return null;
 

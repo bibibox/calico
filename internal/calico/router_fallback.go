@@ -1279,7 +1279,7 @@ func (sp *Super) ApplyQuotaSwitchRecovery(ctx context.Context, entryID string, o
 	}
 	sp.st.Settings = ns
 	sp.clearRouterFallbackLocked()
-	sp.routerErr = nil
+	sp.clearRouterErrLocked()
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 
@@ -1354,7 +1354,7 @@ func (sp *Super) RestorePrimaryRouter(ctx context.Context) (kind, model string, 
 	now := time.Now()
 	sp.mu.Lock()
 	sp.clearRouterFallbackLocked()
-	sp.routerErr = nil
+	sp.clearRouterErrLocked()
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 	resolved := sp.resolveOpenSwitchCardsLocked("已切回主模型 "+sp.formatRouterTargetLabel(primaryKind, primaryModel), now)

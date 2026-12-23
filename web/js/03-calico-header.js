@@ -270,6 +270,9 @@
     if (handover) {
       return { dot: "working", human: tx("calico.head.handoverBusy", "正在整理记忆…"), active: true, warn: false, pct, handover: true };
     }
+    if (routerAuthBlocked(r)) {
+      return { dot: "blocked", human: tx("calico.head.cliAuthNeeded", "底层引擎待登录"), active: false, warn: false, pct, handover: false };
+    }
     const st = (r && r.status) || "idle";
     if (st === "working" || st === "waiting") {
       if (r && r.health === "stuck") {
@@ -303,9 +306,6 @@
     }
     if (sup.paused) {
       return { dot: "idle", human: tx("calico.head.paused", "已暂停"), active: false, warn, pct, handover: false };
-    }
-    if (!alive && r && r.error && r.error.code === "auth") {
-      return { dot: "blocked", human: tx("calico.head.cliAuthNeeded", "底层引擎待登录"), active: false, warn: false, pct, handover: false };
     }
     if (r && r.error && r.error.code === "region") {
       return { dot: "blocked", human: tx("calico.head.regionBlocked", "地区受限"), active: false, warn: false, pct, handover: false };

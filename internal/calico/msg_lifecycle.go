@@ -1211,7 +1211,7 @@ func (sp *Super) commitHumanRetryLocked(next *Super, primary, paired *Entry) err
 	if sp.routerSilentAck != nil && (slices.Contains(sp.routerSilentAck.Entries, primary.ID) || (paired != nil && slices.Contains(sp.routerSilentAck.Entries, paired.ID))) {
 		sp.routerSilentAck = nil
 	}
-	if sp.routerErr != nil && (sp.routerErr.Code != "auth" || (!sp.routerLaunching && time.Since(sp.routerErr.At) >= 10*time.Second)) {
+	if sp.freshMessageForAuthLocked(); sp.routerErr != nil && sp.routerErr.Code != "auth" {
 		sp.routerErr = nil
 		sp.routerLaunchAt = time.Time{}
 	}

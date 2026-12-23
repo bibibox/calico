@@ -11,9 +11,8 @@ import (
 // Two layers are pinned here:
 //
 //	(a) Go string contracts over the REAL shipped sources (web/): the exact
-//	    bilingual copy, the matcher
-//	    helper and both render call sites (live askHTML + historical
-//	    renderThreadGroup ask-card), the #t17158 one-click retry button
+//	    bilingual copy, the
+//	    helper and its render call site (live askHTML), the #t17158 one-click retry button
 //	    (markup, global data-act branch, existing router/restart call, busy
 //	    state, CSS pill/spin/mobile rules), the CSS block/tokens/
 //	    responsive rule, the absence
@@ -21,7 +20,7 @@ import (
 //	    scan over every production file this task touches.
 //	(b) A Node VM runtime matrix that executes the real web/i18n.js +
 //	    web/app.js (tail-instrumented to export the private helpers) and
-//	    asserts the login/auth positive matrix renders the hint with the
+//	    asserts a card the Hub marks sign_in renders the hint with the
 //	    exact copy and retry button label (and no command chip) in both
 //	    languages, while ordinary approval/safety cards render nothing.
 //
@@ -89,11 +88,9 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	contains(i18n, `"calico.askLoginRetryDone":`, "web/i18n.js retry done toast key exists")
 
 	// ── 2. app.js: precise matcher + hint builder + both render sites ──────
-	contains(app, "const LOGIN_AUTH_CARD_RE = /", "login/auth matcher regex exists")
-	contains(app, "function loginAuthCardMatches(text)", "matcher helper exists")
-	contains(app, "function loginAuthHintHTML(cardText)", "hint builder exists")
+	contains(app, "function loginAuthHintHTML()", "hint builder exists")
 	contains(app, `const sentence = esc(tx("calico.askLoginProxyHint", "`+t17134ZhHint+`"));`, "hint builder escapes the i18n copy with zh fallback")
-	hintStart := strings.Index(app, "function loginAuthHintHTML(cardText)")
+	hintStart := strings.Index(app, "function loginAuthHintHTML()")
 	hintEnd := strings.Index(app, "function askHTML(")
 	if hintStart < 0 || hintEnd < hintStart {
 		t.Fatal("loginAuthHintHTML must precede askHTML in web/app.js")
@@ -107,11 +104,7 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	contains(app, `class="ask-login-ico"`, "hint icon class")
 	contains(app, `class="ask-login-text"`, "hint text wrapper class")
 	// Live confirmation card path (askHTML).
-	contains(app, "const cardText = [a.question || \"\", a.screen || \"\",", "askHTML builds card text from question/screen/choices")
-	contains(app, "      ${loginAuthHintHTML(cardText)}\n    </div>`;", "askHTML appends the hint as the last card child")
-	// Historical thread ask-card path (renderThreadGroup).
-	contains(app, "const askLoginHint = loginAuthHintHTML([m.input || \"\", m.text || \"\", ...(m.options || [])].join(\"\\n\"));", "thread ask branch computes the hint from message fields")
-	contains(app, "        + askLoginHint\n        + `</div>`;", "thread ask-card appends the hint before closing")
+	contains(app, "      ${router && a.sign_in ? loginAuthHintHTML() : \"\"}\n    </div>`;", "askHTML appends the hint as the last card child, where the Hub says it is a sign-in page")
 	// #t17158: the shared hint renderer appends the one-click retry button,
 	// wired through the global [data-act] delegation (covers both surfaces).
 	contains(app, `class="ask-login-retry" data-act="login-retry"`, "retry button carries class + data-act")
@@ -122,7 +115,7 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	contains(app, `retryLabel.textContent = tx("calico.askLoginRetryBusy", "`+t17158ZhRetryBusy+`")`, "retry swaps to busy label")
 	contains(app, `tx("calico.askLoginRetryDone"`, "retry fires the done toast key")
 	// The branch must call the EXISTING router restart endpoint (no new API),
-	// POST with empty body, and refresh super state afterwards. Extract the
+	// POST, and refresh super state afterwards. Extract the
 	// branch block so the endpoint call is pinned to the login-retry handler.
 	retryBranchStart := strings.Index(app, `if (act === "login-retry") {`)
 	if retryBranchStart < 0 {
@@ -132,7 +125,7 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	if end := strings.Index(retryBranch, `if (act === "logout")`); end >= 0 {
 		retryBranch = retryBranch[:end]
 	}
-	contains(retryBranch, `await api("/api/super/router/restart", { method: "POST", body: {} })`, "retry calls existing router restart POST")
+	contains(retryBranch, `await api("/api/super/router/restart", { method: "POST", body: { resume: true } })`, "retry restarts the router on the conversation it had")
 	contains(retryBranch, `api("/api/super").then((d) => {`, "retry refreshes /api/super after restart")
 	contains(retryBranch, `retryCard.dataset.loginRetried = "1"`, "retry marks the card as retried")
 	// The retry branch sits in the same global delegation as router-restart-apply.
@@ -170,7 +163,6 @@ func TestLoginProxyHintContracts(t *testing.T) {
 		`.ask-login-retry[data-busy="1"] .ask-login-retry-ico { animation: ask-login-spin .8s linear infinite; }`,
 		"@keyframes ask-login-spin { to { transform: rotate(360deg); } }",
 		".ask > .ask-login-hint { padding: 10px 16px 12px; background: var(--attn-soft); border-top: 1px solid var(--attn-line); }",
-		".ask-card > .ask-login-hint { padding: 9px 11px; background: var(--attn-soft); border: 1px solid var(--attn-line); border-radius: 10px; }",
 		"@media (max-width: 760px) {",
 		".ask-login-retry { margin-left: 0; flex: 1 1 100%; padding: 8px 12px; }",
 		"@media (prefers-reduced-motion: reduce) {",
@@ -358,7 +350,7 @@ vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__t17134 = { askHTML, loginAuthHintHTML, loginAuthCardMatches };\n})();"
+  "  globalThis.__t17134 = { askHTML, loginAuthHintHTML };\n})();"
 );
 assert.ok(instrumented !== appSrc, "app.js tail boot marker must be present and instrumented");
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
@@ -367,55 +359,10 @@ const I18n = ctx.CalicoI18n;
 assert.ok(I18n && I18n.t, "CalicoI18n must load in the VM");
 assert.ok(T && typeof T.askHTML === "function", "export askHTML");
 assert.ok(typeof T.loginAuthHintHTML === "function", "export loginAuthHintHTML");
-assert.ok(typeof T.loginAuthCardMatches === "function", "export loginAuthCardMatches");
-
-const positive = [
-  "Not signed in",
-  "You are not signed in to this engine",
-  "Select login method",
-  "Select login method\n1. Sign in with OAuth",
-  "Sign in with OAuth",
-  "Please sign in to continue",
-  "OAuth authorization is required",
-  "login required",
-  "401 Unauthorized: login required",
-  "Session expired, please log in again",
-  "Authentication required to continue",
-  "未登录该引擎",
-  "请选择登录方式",
-  "扫码登录后继续",
-  "鉴权失败，请重新授权",
-  "登录已过期，请重新登录",
-  "认证失效",
-];
-for (const text of positive) {
-  assert.ok(T.loginAuthCardMatches(text), "login card must match: " + JSON.stringify(text));
-  assert.ok(T.loginAuthHintHTML(text).indexOf("ask-login-hint") !== -1, "hint HTML for: " + JSON.stringify(text));
-}
-
-const negative = [
-  "This command requires approval: rm -rf build",
-  "Quick safety check: Is this a safe command?",
-  "Allow tool call: run the test suite",
-  "Run the tests",
-  "Approve",
-  "Deny",
-  "Do you want to trust this workspace folder?",
-  "The build completed successfully",
-  "Press Enter to confirm",
-  "Choose a model for this session",
-  "Allow network access to example.com",
-  "请确认执行该命令",
-  "是否允许运行测试？",
-];
-for (const text of negative) {
-  assert.ok(!T.loginAuthCardMatches(text), "ordinary card must NOT match: " + JSON.stringify(text));
-  assert.strictEqual(T.loginAuthHintHTML(text), "", "ordinary card hint must be empty: " + JSON.stringify(text));
-}
 
 // ── zh copy, no command chip ──
 I18n.setLang("zh");
-let h = T.loginAuthHintHTML("Not signed in. Select login method.");
+let h = T.loginAuthHintHTML();
 assert.ok(h.indexOf('class="ask-login-hint"') !== -1, "zh hint root class");
 assert.ok(h.indexOf('role="note"') !== -1, "zh hint role=note");
 assert.ok(h.indexOf("` + t17134ZhHint + `") !== -1, "zh exact copy");
@@ -432,7 +379,7 @@ assert.ok(h.indexOf("Signed in") === -1, "zh hint must not carry the English ret
 
 // ── en copy, no Chinese leakage ──
 I18n.setLang("en");
-h = T.loginAuthHintHTML("Sign in with OAuth");
+h = T.loginAuthHintHTML();
 assert.ok(h.indexOf("` + t17134EnHint + `") !== -1, "en exact copy");
 assert.ok(h.indexOf("ask-login-cmd") === -1 && h.indexOf("calico service") === -1, "en hint must not render the disabled command");
 assert.ok(!/[一-鿿]/.test(h), "en hint must not contain Chinese copy");
@@ -444,13 +391,14 @@ assert.ok(h.indexOf("我已登录") === -1, "en hint must not carry the zh retry
 // ── real askHTML integration: login card carries the hint at the card tail ──
 I18n.setLang("zh");
 const loginCard = T.askHTML({
+  sign_in: true,
   question: "Select login method\nHow do you want to sign in?",
   screen: "engine login screen\nNot signed in",
   choices: [
     { text: "Sign in with OAuth", label: "OAuth", desc: "open browser" },
     { text: "Use an API key", label: "API key" },
   ],
-}, "codex");
+}, "codex", true);
 assert.ok(loginCard.indexOf("ask-login-hint") !== -1, "askHTML login card must include the hint");
 assert.ok(loginCard.indexOf("` + t17134ZhHint + `") !== -1, "askHTML hint must carry zh copy");
 assert.ok(loginCard.indexOf("calico service") === -1, "askHTML hint must not suggest the disabled command");
@@ -465,6 +413,7 @@ assert.ok(loginCard.indexOf("askNeedsConfirm") === -1 || loginCard.indexOf("需�
 // ── real askHTML integration: ordinary approval / safety cards stay clean ──
 const ordinary = T.askHTML({
   question: "This command requires approval: rm -rf build",
+  screen: "登录已过期，请重新登录\\nNot logged in · Please run /login", // words alone make no sign-in page
   choices: [
     { text: "Allow", label: "Allow" },
     { text: "Deny", label: "Deny" },
@@ -483,9 +432,10 @@ assert.ok(safety.indexOf("Is this a safe command?") !== -1, "safety question tit
 // ── English askHTML integration ──
 I18n.setLang("en");
 const enCard = T.askHTML({
+  sign_in: true,
   question: "Not signed in",
   choices: [{ text: "Select login method", label: "login" }],
-}, "codex");
+}, "codex", true);
 assert.ok(enCard.indexOf("ask-login-hint") !== -1, "en askHTML login card carries hint");
 assert.ok(enCard.indexOf("This engine may be signed out") !== -1, "en askHTML hint copy");
 assert.ok(enCard.indexOf("Signed in — Retry") !== -1, "en askHTML retry label exact");
@@ -494,7 +444,7 @@ assert.ok(enCard.indexOf("未登录") === -1, "en card must not leak zh hint");
 I18n.setLang("zh");
 
 assert.deepStrictEqual(unhandled, [], "no unhandled VM promise rejections: " + unhandled.join("\n"));
-console.log("OK: t17134 login hint runtime matrix passed (" + positive.length + " positive / " + negative.length + " negative cases, zh+en)");
+console.log("OK: t17134 login hint runtime matrix passed (zh+en)");
 `
 	if out, err := runNodeTest(t, filepath.Join("..", ".."), script); err != nil {
 		t.Fatalf("login hint Node VM matrix failed: %v\n%s", err, string(out))

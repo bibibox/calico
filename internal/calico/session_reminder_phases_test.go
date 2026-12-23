@@ -226,9 +226,10 @@ func TestSessionReminderBlockedTodo(t *testing.T) {
 	if got := posted(); len(got) != 0 {
 		t.Fatalf("blocked with no dialog in the queue must stay quiet: %q", got)
 	}
+	question := parseApproval(" ☐ Scope  ✔ Submit\n\n  Which files?\n\n  ❯ 1. Changed\n    2. All\n\nEnter to select · Esc to cancel")
 	sp.s.watchSessionReminders(PaneState{Agents: agents(workerStatusBlocked), Todo: []PendingItem{
 		{Kind: "ask", PaneID: "pa"},
-		{Kind: "ask", PaneID: "pq", Ask: &Approval{Screen: " ☐ Scope  ✔ Submit"}},
+		{Kind: "ask", PaneID: "pq", Ask: &question},
 	}}, nil)
 	got := strings.Join(posted(), "\n")
 	if !strings.Contains(got, "等你审批 [sess-a]") || !strings.Contains(got, "等你回复 [sess-q]") {

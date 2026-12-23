@@ -676,8 +676,11 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	// A confirmed engine choice is a recovery action: clear the Style A fail
 	// state immediately so the next SSE snapshot carries router.error:null
 	// while the new engine launches, resolve any open quota-switch cards, and
-	// re-queue any triggers stalled on the exhausted model.
-	sp.routerErr = nil
+	// re-queue any triggers stalled on the exhausted model, or in the turn of a
+	// router held at a sign-in page.
+	if curKind != webKind || !sp.routerHeldLocked() { // one held stays so on the same engine, till new settings start it again (routerHeld)
+		sp.clearRouterErrLocked()
+	}
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 	resolvedSwitchIDs := sp.resolveOpenSwitchCardsLocked("已切至 "+sp.formatRouterTargetLabel(webKind, model), now)

@@ -945,7 +945,6 @@
     const opts = (m.options || []).map((o) => box && isAskOpen && !liveCtx?.isEnded
       ? `<button type="button" class="btn small" data-act="ask-reply" data-text="${esc(o)}">${esc(o)}</button>`
       : `<span class="opt">${esc(o)}</span>`).join("");
-    const askLoginHint = loginAuthHintHTML([m.input || "", m.text || "", ...(m.options || [])].join("\n"));
     // An outside session whose actions say reveal (the Claude desktop app's) answers in that app.
     const reveal = el.id === "x-thread" && !!actsOf(shownExt()).reveal;
     return `<div class="ask-card ${isAskOpen ? "open" : ""}">`
@@ -956,7 +955,6 @@
         : isAskOpen && !box ? (reveal
           ? `<div class="where"><button type="button" class="btn small" data-act="ask-reveal">${esc(tx("ext.answerInClaude", "去 Claude 桌面版回答"))}</button><span>${esc(tx("ext.onlyDesktopDialog", "这个对话框只能在电脑上答"))}</span></div>`
           : (el.id === "thread" || el.id === "wd-thread") ? "" : `<div class="where">${esc(tx("ext.answerOnComputer", "在电脑上的会话里回答"))}</div>`) : "")
-        + askLoginHint
         + `</div>`;
   }
   // Pane chat (#thread) time + copy bar, a sibling right after its message so streaming
@@ -1692,7 +1690,7 @@
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);
-      html = askHTML(liveCardAsk(current, l, prev), v ? title(v) : "agent");
+      html = askHTML(liveCardAsk(current, l, prev), v ? title(v) : "agent", v?.name === ROUTER);
     }
     const htmlChanged = html !== box._html;
     mountOrPatchAskBox(box, html, current);
@@ -2139,12 +2137,9 @@
     return { q: blocks[last].text, blocks: blocks.filter((_, k) => k !== last) };
   }
 
-  const LOGIN_AUTH_CARD_RE = /(not\s+(?:signed|logged)\s+in|signed\s*out|logged\s*out|please\s+(?:sign|log)\s*in|\bsign[-\s]?in(?:\b|$)|\blog[-\s]?in(?:\b|$)|login\s+required|(?:login|auth(?:entication)?)\s+method|select\s+(?:a\s+)?(?:login|auth)|choose\s+(?:a\s+)?login|choose\s+how\s+you\s+want\s+to\s+use\s+(?:codex|claude|gemini|cursor|antigravity|opencode|pi|oh\s+my\s+pi|omp)|how\s+would\s+you\s+like\s+to\s+(?:sign\s+in|log\s*in|authenticate)|connect\s+a\s+provider|device\s+code|use\s+(?:an?\s+)?(?:gemini\s+)?api\s+key|(?:manually\s+)?enter\s+(?:an?\s+|your\s+)?api\s+key|no\s+api\s+key(?:\s+(?:found|configured|for|set))?\b|oauth|unauthori[sz]ed|authentication\s+required|session\s+(?:has\s+)?expired|token\s+expired|invalid\s+(?:api[ -]?key|credentials?|token)|登录|登陆|未登录|请登录|重新登录|登录(?:已)?(?:过期|失效|超时)|选择登录|登录方式|扫码登录|授权登录|鉴权|身份认证|认证(?:失败|过期|失效))/i;
-  function loginAuthCardMatches(text) {
-    return !!text && LOGIN_AUTH_CARD_RE.test(String(text));
-  }
-  function loginAuthHintHTML(cardText) {
-    if (!loginAuthCardMatches(cardText)) return "";
+  // Under the router's dialog, where the Hub says it is its CLI's own sign-in page (sign_in): one that only speaks of
+  // signing in has none, nor has another session's, which its button would not start again.
+  function loginAuthHintHTML() {
     const sentence = esc(tx("calico.askLoginProxyHint", "该引擎可能未登录。请先登录后重试，或点左上角切换其他引擎。"));
     const retryBtn = `<button type="button" class="ask-login-retry" data-act="login-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("calico.askLoginRetry", "我已登录，重试"))}</span></button>`;
     return `<div class="ask-login-hint" role="note"><svg class="ask-login-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.15" fill="currentColor"/></svg><span class="ask-login-text">${sentence}</span>${retryBtn}</div>`;
@@ -2163,12 +2158,10 @@
   }
 
   // The live card of a pane's dialog: who asks, what (askBodyHTML), and the answers (askOptsHTML).
-  function askHTML(a, who) {
+  function askHTML(a, who, router = false) {
     const { q, blocks } = readDialog(a.question, a.call);
     const choices = a.choices || [];
     const body = askBodyHTML(blocks);
-    const cardText = [a.question || "", a.screen || "",
-      ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     // Words on a request for leave refuse it and go to the agent; on a question they answer it.
     const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…")
       : choices.length ? tx("calico.askNotesPlaceholder", "补充说明或自定义回复…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
@@ -2182,7 +2175,7 @@
       ${showRaw && a.screen ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}
       ${askOptsHTML({ ...a, freeform: !!freeformHTML })}
       ${freeformHTML}
-      ${loginAuthHintHTML(cardText)}
+      ${router && a.sign_in ? loginAuthHintHTML() : ""}
     </div>`;
   }
 

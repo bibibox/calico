@@ -280,7 +280,7 @@ const e2eQuestion = ` + string(e2eQuestionJSON) + `;
   vm.runInContext(i18nSrc, ctx);
 
   const start = appSrc.indexOf("const CJK =");
-  const end = appSrc.indexOf("const LOGIN_AUTH_CARD_RE =", start);
+  const end = appSrc.indexOf("// Under the router's dialog, where the Hub says", start);
   assert.ok(start > 0 && end > start, label + ": readDialog slice located");
   const slice = appSrc.slice(start, end) + "\nwindow.__readDialog = readDialog;";
   ctx.tx = (k, fb) => fb;

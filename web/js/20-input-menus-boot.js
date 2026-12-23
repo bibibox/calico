@@ -2547,7 +2547,7 @@
         const retryIdleLabel = retryLabel ? retryLabel.textContent : "";
         if (retryLabel) retryLabel.textContent = tx("calico.askLoginRetryBusy", "正在重启，重连中…");
         try {
-          await api("/api/super/router/restart", { method: "POST", body: {} });
+          await api("/api/super/router/restart", { method: "POST", body: { resume: true } });
           toast(tx("calico.askLoginRetryDone", "已触发重启：卡住的登录进程将被结束并重拉，新进程读取最新登录态"));
           api("/api/super").then((d) => {
             sup = normSup(d);

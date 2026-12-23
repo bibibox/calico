@@ -286,7 +286,7 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   assert.ok(supGo.includes("v.Router.Error = sp.routerErr"), "snapshot must carry sp.routerErr");
   assert.ok(srvGo.includes("onbVersionProbe func(bin, path string) string"), "Server must carry the version-probe seam");
   assert.match(superGo, /routerErr\s+\*RouterErrorView/, "Super must hold the mutable router error");
-  assert.ok(engGo.includes("sp.routerErr = nil"), "engine switch must clear the router error");
+  assert.ok(engGo.includes("sp.clearRouterErrLocked()"), "engine switch must clear the router error");
   assert.ok(onbGo.includes('InstallCmd: "npm i -g @anthropic-ai/claude-code"')
     && onbGo.includes('InstallCmd: "npm i -g @openai/codex"')
     && onbGo.includes('InstallCmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash"')

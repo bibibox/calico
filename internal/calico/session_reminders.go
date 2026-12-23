@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -147,10 +146,9 @@ func externalObs(e *External) sessionObs {
 }
 
 // questionDialog: the dialog is Claude's question box (AskUserQuestion), known
-// by its tab bar; any other dialog counts as an approval.
-func questionDialog(a *Approval) bool {
-	return a != nil && slices.ContainsFunc(strings.Split(a.Screen, "\n"), approvalTabLineRe.MatchString)
-}
+// by its tab bar, or its title ("Ask · Format") with one question; any other
+// dialog counts as an approval.
+func questionDialog(a *Approval) bool { return a != nil && a.question }
 
 // watchSessionReminders advances the reminders of sessions in a herdr pane on
 // state, just built and shown with its to-do queue. worked: panes a herdr

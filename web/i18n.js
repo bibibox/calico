@@ -6998,6 +6998,7 @@
     "的上下文(?:用了 \\d+%|已达 \\d+K tokens（\\d+%）)，正在把要记住的事写进记忆",
     "换了一个新会话，记忆已交接",
     "上次的会话意外中断，未能恢复",
+    "停在的登录页已经消失，接着运行了",
     // Legacy English maintenance events (main_timeline.go legacyMaintRe).
     "(?:switched to a new session|is handing over|is dreaming|woke up)\\b",
   ].join("|") + ")");
@@ -7059,6 +7060,7 @@
     if ((m = raw.match(/^你已登录 Calico，但底层 (.+?) CLI（([^）]+)）尚未登录：请在终端运行 (.+?) 完成登录，再点「我已登录，重试」，或在左上角切换其他引擎$/))) {
       return `You're signed in to Calico, but the underlying ${m[1]} CLI (${m[2]}) isn't signed in — run \`${m[3]}\` in your terminal, then click "Signed in — Retry", or switch engines from the top-left.`;
     }
+    if (raw === "Calico 停在的登录页已经消失，接着运行了") return "Calico is past the sign-in page and carries on.";
     if (raw === "Calico 当前引擎登录态或鉴权失效，请重新登录后再试，或在 自动化 → 设置 里更换引擎") {
       return "Calico's engine login or credentials expired — sign in again or switch engines in Automation → Settings.";
     }

@@ -3,6 +3,7 @@ package calico
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -192,7 +193,7 @@ var (
 	cliAuthSelectHeaderRe = regexp.MustCompile(`(?i)^(?:select\s+(?:a\s+)?(?:login|auth(?:entication)?)\s+method|choose\s+(?:a\s+)?(?:login|auth(?:entication)?)\s+method|choose\s+how\s+(?:you(?:'d|\s+would)?\s+(?:want|like)\s+to|to)\s+(?:sign\s+in|log\s*in|authenticate|use\s+(?:codex|claude|gemini|cursor|antigravity|opencode|pi|oh\s+my\s+pi|omp))|how\s+would\s+you\s+like\s+to\s+(?:sign\s+in|log\s*in|authenticate)|(?:sign|log)\s*in\s+to\s+(?:antigravity|claude|codex|cursor|gemini|opencode|pi|oh\s+my\s+pi|omp)|connect\s+a\s+provider|select\s+(?:a\s+)?provider\s+to\s+(?:log\s*in|sign\s+in|authenticate|connect))\b`)
 	cliAuthChoicePrefixRe = regexp.MustCompile(`^(?:[❯›▸>●◉○◯]\s*\d+[.)]\s+|[❯›▸>●◉○◯]\s+|\d+[.)]\s+)`)
 	cliAuthCursorPrefixRe = regexp.MustCompile(`^[❯›▸>●◉○◯]\s+`)
-	cliAuthSelectOptionRe = regexp.MustCompile(`(?i)^(?:google\s+oauth|use\s+a\s+google\s+cloud\s+project|use\s+gemini\s+api\s+key|claude\s+account(?:\s+with\s+subscription)?|claude\s+pro(?:/max)?|anthropic\s+console\s+account|sign\s+in\s+with\s+(?:chatgpt|api\s+key|device\s+code|google|oauth|browser|claude|anthropic|openai|github|cursor)|log\s*in\s+with\s+(?:google|chatgpt|oauth|browser|api\s+key|device\s+code)|use\s+(?:an?\s+)?(?:gemini\s+)?api\s+key|(?:manually\s+)?enter\s+(?:an?\s+|your\s+)?api\s+key|create\s+an?\s+api\s+key|provide\s+your\s+own\s+api\s+key|device\s+code|(?:use\s+)?vertex\s+ai)\b`)
+	cliAuthSelectOptionRe = regexp.MustCompile(`(?i)^(?:google\s+oauth|continue\s+with\s+google|use\s+enterprise\s+sso|use\s+a\s+google\s+cloud\s+project|use\s+gemini\s+api\s+key|claude\s+account(?:\s+with\s+subscription)?|claude\s+pro(?:/max)?|anthropic\s+console\s+account|sign\s+in\s+with\s+(?:chatgpt|api\s+key|device\s+code|google|oauth|browser|claude|anthropic|openai|github|cursor)|log\s*in\s+with\s+(?:google|chatgpt|oauth|browser|api\s+key|device\s+code)|use\s+(?:an?\s+)?(?:gemini\s+)?api\s+key|(?:manually\s+)?enter\s+(?:an?\s+|your\s+)?api\s+key|create\s+an?\s+api\s+key|provide\s+your\s+own\s+api\s+key|device\s+code|(?:use\s+)?vertex\s+ai)\b`)
 
 	// Paired cues for Codex / Claude / Gemini welcome sign-in screens without a "Select login method" title.
 	cliAuthWelcomeSignInRe = regexp.MustCompile(`(?i)^(?:sign\s+in\s+with\s+(?:chatgpt|google|oauth|browser)|log\s*in\s+with\s+google|claude\s+account(?:\s+with\s+subscription)?)\b`)
@@ -205,6 +206,7 @@ var (
 	cliAuthOAuthURLRe      = regexp.MustCompile(`(?i)(?:https?://[^\s]*(?:/o/oauth2/auth|/oauth/authorize|/oauth2/auth|/device|accounts\.google\.com/o/oauth|claude\.ai/oauth|auth\.openai\.com|cursor\.com/login|authenticator\.cursor\.sh)|your\s+browser\s+should\s+open\s+automatically)`)
 
 	// Standalone "Not logged in" / "Not signed in" paired with a CLI login hint.
+	cliAuthSignedInRe  = regexp.MustCompile(`(?i)^(?:⎿\s*)?login\s+successful\b`)
 	cliAuthNotLoggedRe = regexp.MustCompile(`(?i)^not\s+(?:logged|signed)\s+in[.:·]?$`)
 	cliAuthLoginCueRe  = regexp.MustCompile(`(?i)^(?:(?:please\s+)?(?:(?:run|type|use)\s+['"]?)?(?:/login\b|claude\s+auth\s+login\b|codex\s+login\b|(?:cursor-)?agent\s+login\b|pi\s+auth\s+login\b|opencode\s+auth\s+login\b|doubao\s+login\b)|(?:please\s+)?(?:sign\s+in|log\s*in)\s+to\s+continue\b)`)
 
@@ -1372,7 +1374,35 @@ func detectCLIAuthWallEx(screen string, opts cliAuthDetectOptions) (cliAuthWall,
 	return detectCLIAuthWallWithBoundary(rawLines, boundary, boundary.scanStart)
 }
 
+// detectCLIAuthWallWithBoundary: a menu on screen is a sign-in page by what it
+// has to choose from (signInMenu). An approval or a question may say any of
+// the words scanCLIAuthWall looks for.
 func detectCLIAuthWallWithBoundary(lines []string, boundary calicoInputBoundary, start int) (cliAuthWall, bool) {
+	wall, ok := scanCLIAuthWall(lines, boundary, start)
+	if ok {
+		if a, asks := screenAsk(strings.Join(lines, "\n")); asks && len(a.Choices) > 1 && !a.SignIn {
+			return cliAuthWall{}, false
+		}
+	}
+	return wall, ok
+}
+
+// signInMenu: dialog a has the CLI's ways to sign in to choose from: some
+// choice is one known, or it is what the line right above them asks, whose
+// ways may be new. Claude's question box is never its sign-in page, whatever
+// it asks about.
+func signInMenu(a *Approval) bool {
+	if len(a.Choices) < 2 || questionDialog(a) {
+		return false
+	}
+	q := strings.TrimSpace(a.Question)
+	return cliAuthSelectHeaderRe.MatchString(strings.TrimSpace(q[strings.LastIndex(q, "\n")+1:])) ||
+		slices.ContainsFunc(a.Choices, func(c Choice) bool {
+			return cliAuthSelectOptionRe.MatchString(c.Label) || cliAuthAPIKeyOptionRe.MatchString(c.Label)
+		})
+}
+
+func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (cliAuthWall, bool) {
 	// Walk the full active tail to retain fence and assistant state, even
 	// when a reply is long enough that its first lines cannot be candidates.
 	var visible []string
@@ -1388,6 +1418,10 @@ func detectCLIAuthWallWithBoundary(lines []string, boundary calicoInputBoundary,
 	fenceLen := 0
 	for i := start; i < len(lines); i++ {
 		t := strings.TrimSpace(lines[i])
+		if cliAuthSignedInRe.MatchString(t) { // since what is above it
+			visible = visible[:0]
+			continue
+		}
 		if t == "" || boundary.ignored(i) {
 			if boundary.relayLines[i] || isToolCallHeaderLine(t) {
 				inAssistantReply = false

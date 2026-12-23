@@ -449,7 +449,7 @@ func TestTimerRunHistoryTerminalFailuresAndOrphanRecovery(t *testing.T) {
 	sp.routerTurnTriggers = []string{tid5}
 	sp.routerAskedAt = time.Now().Add(-5 * time.Second)
 	sp.mu.Unlock()
-	_ = sp.restartRouter(ctx, true)
+	_ = sp.restartRouter(ctx, true, false)
 	waitRouterLaunchSettled(t, sp)
 	sp.mu.Lock()
 	if tm5.Runs[0].Status != timerRunStatusFailed || tm5.Runs[0].EndedAt == nil {
