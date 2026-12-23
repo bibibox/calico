@@ -643,25 +643,6 @@ func TestCLIReplyRejectBeforeHubCallAndRouterDocQuoteReminder(t *testing.T) {
 		t.Fatalf("open empty pipe cliReply: hits=%d text=%q", hits.Load(), gotIdleText)
 	}
 	os.Stdin = origStdin
-
-	// ROUTER.md concisely reminds agents to quote spaced --opt/--topic values.
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	rb, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkRouterDocBudget(t, rb)
-	doc := string(rb)
-	if !strings.Contains(doc, "quote spaced `--opt`/`--topic`") {
-		t.Fatalf("ROUTER.md missing concise --opt/--topic quoting reminder:\n%s", doc)
-	}
-	if !strings.Contains(doc, "- <<'EOF'") || !strings.Contains(doc, "backticks/`$`/multiline") {
-		t.Fatalf("ROUTER.md missing single-quoted heredoc default and backtick/$/multiline warning:\n%s", doc)
-	}
 }
 
 func TestReplyHelpAndHeredocVerbatimGuidance(t *testing.T) {

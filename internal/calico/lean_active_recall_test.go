@@ -416,17 +416,6 @@ func TestStaleFollowUpgradedZeroTokenGateAndCandidates(t *testing.T) {
 	now := time.Date(2026, 12, 18, 17, 35, 0, 0, loc) // Friday
 	sp.nowFn = func() time.Time { return now }
 
-	// 0) ROUTER.md stays strictly compact (no topic reopen bloat) while giving the
-	//    concise close + full live-list closure loop within the 4864B budget.
-	if strings.Contains(routerDoc, "topic reopen") {
-		t.Fatal("ROUTER.md must remain concise; keep topic reopen usage in CLI --help")
-	}
-	for _, want := range []string{"{{BIN}} topic close", "{{BIN}} topic ls --live"} {
-		if !strings.Contains(routerDoc, want) {
-			t.Fatalf("ROUTER.md missing concise anti-forgetting hint %q", want)
-		}
-	}
-
 	// 1) Empty state -> zero-token skipped.
 	if sig := sp.evalStaleFollowGate(now); sig.Fired {
 		t.Fatalf("empty state fired stale_follow: %+v", sig)

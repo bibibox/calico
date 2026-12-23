@@ -185,29 +185,7 @@ func TestPromptsRulesAndMemoryVolumeGuardrails(t *testing.T) {
 		t.Fatalf("writeRouterFiles: %v", err)
 	}
 
-	// 1) ROUTER.md contract: P0-1, P0-2, P1-4, and backtick shell-safety hint.
-	routerRaw, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	routerText := string(routerRaw)
-	for _, want := range []string{
-		"`instructions.md`: save user corrections/prefs promptly",
-		"Reminders: cite open pending cards; `--opt` only if none.",
-		"tasks/index.md",
-		"`tasks/`: skip one-off single-worker jobs",
-		"`calico list`",
-		"<=4KB",
-		"tasks/<slug>.md",
-		"`notes/<topic>.md`/`okr.md`",
-		"--confirm=TOKEN",
-	} {
-		if !strings.Contains(routerText, want) {
-			t.Fatalf("ROUTER.md missing %q:\n%s", want, routerText)
-		}
-	}
-
-	// 2) handoverPrompt contract (slim pointer referencing ROUTER.md rules).
+	// 1) handoverPrompt contract (slim pointer referencing ROUTER.md rules).
 	hp := sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000})
 	for _, want := range []string{
 		"[calico] Handover.",

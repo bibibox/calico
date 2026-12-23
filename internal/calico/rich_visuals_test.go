@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1214,78 +1213,5 @@ function testDefaultWrappedCodeNoFalseScrollShadows() {
 	}
 	if !strings.Contains(string(out), "ALL_RICH_VISUALS_TESTS_PASSED") {
 		t.Fatalf("unexpected test output:\n%s", string(out))
-	}
-}
-
-func TestRouterDocIncludesRichReplyGuidance(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkRouterDocBudget(t, routerBytes)
-	routerStr := string(routerBytes)
-	start := strings.Index(routerStr, "## Turn & Reply")
-	end := strings.Index(routerStr, "## Memory ")
-	if start < 0 || end <= start {
-		t.Fatalf("ROUTER.md missing expected section boundaries:\n%s", routerStr)
-	}
-	talkingSection := routerStr[start:end]
-	normalizedTalking := strings.Join(strings.Fields(talkingSection), " ")
-	for _, want := range []string{
-		"use over bullet walls:",
-		"stats=`metrics`(`Label|ShortVal[|Sub]`)",
-		"progress=`steps`",
-		"alerts=`> [!NOTE|WARNING|...]`",
-		"vs=tables",
-		"long=`<details>`",
-		"diagrams=script-free `svg`",
-		"`steps`",
-		"`metrics`",
-		"`> [!NOTE|WARNING|...]`",
-		"tables",
-		"`<details>`",
-		"`svg`",
-		"`viewBox`",
-		"`--calico-*`",
-		"`html-card`",
-		"`--file PATH`",
-	} {
-		if !strings.Contains(normalizedTalking, want) {
-			t.Fatalf("ROUTER.md Talking to the human section missing %q:\n%s", want, talkingSection)
-		}
-	}
-	checkRouterDocBudget(t, routerBytes)
-	if strings.Contains(strings.ToLower(routerStr), "mermaid") {
-		t.Fatalf("ROUTER.md must no longer recommend mermaid (prefer svg or html-card while frontend keeps legacy mermaid rendering):\n%s", routerStr)
-	}
-	if strings.Contains(talkingSection, "+Delta") {
-		t.Fatalf("ROUTER.md metrics hint should specify short value + generic subtitle instead of delta-only '+Delta':\n%s", talkingSection)
-	}
-	if strings.Contains(talkingSection, "Use them only when") {
-		t.Fatalf("ROUTER.md should use intuitive scenario guidance instead of discouraging 'Use them only when':\n%s", talkingSection)
-	}
-	if !strings.Contains(talkingSection, "- Rich:") {
-		t.Fatalf("ROUTER.md Turn & Reply section missing compact Rich block line:\n%s", talkingSection)
-	}
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(b) != routerStr {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
-	}
-	for _, mirror := range routerInstructionMirrors {
-		p := filepath.Join(sp.routerDir(), mirror)
-		target, err := os.Readlink(p)
-		if err != nil || target != "ROUTER.md" {
-			t.Fatalf("mirror %s readlink = (%q, %v), want relative symlink to ROUTER.md", mirror, target, err)
-		}
 	}
 }

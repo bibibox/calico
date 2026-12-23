@@ -1,7 +1,6 @@
 package calico
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -288,45 +287,5 @@ console.log("ALL_COMPACT_PATH_CHIP_TESTS_PASSED");
 	}
 	if !strings.Contains(string(out), "ALL_COMPACT_PATH_CHIP_TESTS_PASSED") {
 		t.Fatalf("unexpected test output:\n%s", string(out))
-	}
-}
-
-func TestRouterDocPrefersFileCardsOverInlinePaths(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	routerStr := string(routerBytes)
-	normalized := strings.Join(strings.Fields(routerStr), " ")
-	for _, want := range []string{
-		"--file PATH",
-	} {
-		if !strings.Contains(normalized, want) {
-			t.Fatalf("ROUTER.md missing --file guidance %q:\n%s", want, routerStr)
-		}
-	}
-	if strings.Contains(normalized, "add the full path of any file with the details") {
-		t.Fatalf("ROUTER.md still contains obsolete inline full-path instruction:\n%s", routerStr)
-	}
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(b) != routerStr {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
-	}
-	for _, mirror := range routerInstructionMirrors {
-		p := filepath.Join(sp.routerDir(), mirror)
-		target, err := os.Readlink(p)
-		if err != nil || target != "ROUTER.md" {
-			t.Fatalf("mirror %s readlink = (%q, %v), want relative symlink to ROUTER.md", mirror, target, err)
-		}
 	}
 }

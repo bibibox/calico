@@ -3,7 +3,6 @@ package calico
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,7 +226,7 @@ func TestDelegateDecisionBackendApprovalSafety(t *testing.T) {
 	}
 }
 
-// TestExternalApprovalPromptGuidanceContracts verifies that ROUTER.md and all
+// TestExternalApprovalPromptGuidanceContracts verifies that all
 // external-channel guardrails (Feishu group feedback and
 // GitForge advise/fallback) explicitly require --approval-action (plus target /
 // --approve-opt guidance) so the Router binds SetApprovalScope and the Web UI
@@ -235,33 +234,7 @@ func TestDelegateDecisionBackendApprovalSafety(t *testing.T) {
 func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 	t.Parallel()
 
-	// 1) ROUTER.md template carries explicit --approval-action contract guidance.
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	docBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(docBytes)
-	for _, want := range []string{
-		"--approval-action feishu_reply|forge_comment",
-		"--approval-target ID",
-		"--approve-opt <label|index>",
-		"--approve-opt 1",
-		"mixed cards: require",
-		"view draft",
-		"from pick event",
-		"Feishu allowlist bare `--confirm` = that group reply only",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("ROUTER.md missing external approval contract guidance %q:\n%s", want, doc)
-		}
-	}
-
-	// 3) Feishu group feedback guardrail requires --approve-opt on mixed cards (never "可选").
+	// 1) Feishu group feedback guardrail requires --approve-opt on mixed cards (never "可选").
 	fbTxt := formatFeishuGroupFeedbackWithBin("calico", "Alice (ou_1…9)", "oc_grp1", "om_msg9", "按钮遮挡", "")
 	if !strings.Contains(fbTxt, "--approval-action feishu_reply --approval-target oc_grp1:om_msg9") ||
 		!strings.Contains(fbTxt, "混合卡必填 `--approve-opt <发送选项标签或序号>`") ||
@@ -270,7 +243,7 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 		t.Fatalf("feishu group feedback guardrail missing required mixed-card --approve-opt guidance:\n%s", fbTxt)
 	}
 
-	// 4) GitForge advise + agent-fallback guardrails require --approve-opt on mixed cards (never "可选").
+	// 2) GitForge advise + agent-fallback guardrails require --approve-opt on mixed cards (never "可选").
 	for _, mode := range []string{forgeModeAdvise, forgeModeAgent} {
 		fsp, mgr, adapter, _ := newTestForgeEnv(t, &stubForgeProvider{name: "mockforge"})
 		fsp.bin = "calico"

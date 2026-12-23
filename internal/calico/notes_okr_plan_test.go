@@ -217,29 +217,7 @@ func TestNotebookAndMemoryAPIOKRIntegration(t *testing.T) {
 		}
 	}
 
-	// ROUTER.md & dreamPrompt include open-source generic OKR guidance.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatal(err)
-	}
-	rBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rDoc := string(rBytes)
-	for _, want := range []string{
-		"okr.md",
-		"okr-done.md",
-		"[x]`/`[~]`/`[ ]",
-		"on demand",
-		"Up-front (`instructions.md`, `notes/index.md`, `tasks/index.md`)",
-	} {
-		if !strings.Contains(rDoc, want) {
-			t.Fatalf("ROUTER.md missing %q", want)
-		}
-	}
-	if strings.Contains(rDoc, "Up-front (`instructions.md`, `notes/index.md`, `okr.md`") {
-		t.Fatalf("ROUTER.md must not include okr.md in up-front budget list")
-	}
+	// dreamPrompt includes open-source generic OKR guidance.
 	dPrompt := renderDreamPrompt("2026-12-03-0400", "calico", 10, "", false)
 	for _, want := range []string{"okr.md", "okr-done.md", "Preserve unconfirmed objectives as written"} {
 		if !strings.Contains(dPrompt, want) {

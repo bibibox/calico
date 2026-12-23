@@ -1,43 +1,9 @@
 package calico
 
 import (
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
-
-func TestAttentionB1RouterPromptContract(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatalf("read ROUTER.md: %v", err)
-	}
-	checkRouterDocBudget(t, b)
-	doc := string(b)
-	for _, want := range []string{
-		"Decisions or actionable next steps: 2-3 `--opt` (recommended first)",
-		"Ask first (`--opt`, recommended first)",
-		"FYIs: no `--opt`/`--check`",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("ROUTER.md missing A6 guidance %q:\n%s", want, doc)
-		}
-	}
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	mb, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(mb) != doc {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
-	}
-}
 
 func TestAttentionB1NotifyTriageAndReportDedupJS(t *testing.T) {
 	t.Parallel()

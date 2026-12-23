@@ -700,17 +700,3 @@ func TestCLIFeishuReplyAndForgeCommentParsers(t *testing.T) {
 		t.Fatalf("conflicting provider and thread should fail")
 	}
 }
-
-func TestRouterDocIncludesRouteAConfirmationGuardrails(t *testing.T) {
-	t.Parallel()
-	for _, want := range []string{
-		"`feishu reply`",
-		"`forge comment`",
-		"--confirm=TOKEN",
-		"after confirmation",
-	} {
-		if !strings.Contains(routerDoc, want) {
-			t.Fatalf("routerDoc missing Route A guidance %q", want)
-		}
-	}
-}

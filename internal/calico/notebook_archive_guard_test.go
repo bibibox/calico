@@ -55,26 +55,6 @@ func TestNotebookArchiveGuardPrompts(t *testing.T) {
 			t.Fatalf("handoverPrompt missing archive-guard rule %q:\n%s", want, hp)
 		}
 	}
-
-	// 3) Retain conservative archive redlines within the Router prompt budget.
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatalf("read ROUTER.md: %v", err)
-	}
-	checkRouterDocBudget(t, routerBytes)
-	routerText := string(routerBytes)
-	for _, want := range []string{
-		"Move to `tasks/done/` ONLY on clear closure",
-		"NEVER with running/hibernated worker awaiting sign-off",
-		"read-only triage/proposal",
-		"pending card",
-		"enabled timer",
-		"when in doubt, keep open",
-	} {
-		if !strings.Contains(routerText, want) {
-			t.Fatalf("ROUTER.md missing archive-guard rule %q:\n%s", want, routerText)
-		}
-	}
 }
 
 func TestSuperMemoryTaskStateAPI(t *testing.T) {

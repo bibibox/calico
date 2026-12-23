@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -332,34 +330,6 @@ func TestDismissCLICommaHashAndReloadPersistence(t *testing.T) {
 		if e == nil || e.Pick == nil || e.Pick.State != "dismissed" {
 			t.Fatalf("reloaded entry %s Pick = %+v, want dismissed", id, e)
 		}
-	}
-}
-
-func TestRouterDocExplicitSupersedeAndDismissContract(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatalf("read ROUTER.md: %v", err)
-	}
-	checkRouterDocBudget(t, b)
-	doc := string(b)
-	for _, want := range []string{"--supersedes", "dismiss"} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("ROUTER.md missing explicit card cleanup hint %q:\n%s", want, doc)
-		}
-	}
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	mb, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(mb) != doc {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
 	}
 }
 

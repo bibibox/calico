@@ -11,49 +11,6 @@ import (
 func TestProgressiveMemoryLayersRouterAndDreamContract(t *testing.T) {
 	t.Parallel()
 
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-
-	rb, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatalf("read ROUTER.md: %v", err)
-	}
-	checkRouterDocBudget(t, rb)
-	doc := string(rb)
-	if re := regexp.MustCompile(`\{\{[^}]+\}\}`); re.MatchString(doc) {
-		t.Fatalf("ROUTER.md has unreplaced placeholders: %v", re.FindAllString(doc, -1))
-	}
-
-	memStart := strings.Index(doc, "## Memory ")
-	memEnd := strings.Index(doc, "\n## Tools")
-	if memStart < 0 || memEnd <= memStart {
-		t.Fatalf("ROUTER.md missing ## Memory section boundaries:\n%s", doc)
-	}
-	memSection := doc[memStart:memEnd]
-	for _, want := range []string{
-		"notes/archive/",
-		"notes/<topic>.md",
-		"<=12KB",
-		"only top-level active notes in `notes/index.md`",
-		"notes/archive/<topic>-history.md",
-	} {
-		if !strings.Contains(memSection, want) {
-			t.Fatalf("ROUTER.md ## Memory missing %q:\n%s", want, memSection)
-		}
-	}
-
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	mb, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(mb) != doc {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
-	}
-
 	for _, askPerms := range []bool{false, true} {
 		dp := renderDreamPrompt("2026-12-04-0400", "calico", upFrontBudget>>10, "", askPerms)
 		if re := regexp.MustCompile(`\{\{[^}]+\}\}`); re.MatchString(dp) {

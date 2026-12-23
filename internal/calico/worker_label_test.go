@@ -517,25 +517,6 @@ func TestWorkerLabelSpawnResumeStateListShowAndRouterDoc(t *testing.T) {
 	if updatedLabel != "补回归测试" {
 		t.Fatalf("--resume with new --label = %q, want 补回归测试", updatedLabel)
 	}
-
-	// 6) ROUTER.md template guides Calico to pass short --label with zero extra model calls.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	routerStr := string(routerBytes)
-	for _, want := range []string{
-		"[--label L]",
-		"Short `--label`",
-		"[--resume W]",
-	} {
-		if !strings.Contains(routerStr, want) {
-			t.Fatalf("ROUTER.md missing worker label guidance %q:\n%s", want, routerStr)
-		}
-	}
 }
 
 func TestWebWorkerLabelUIContracts(t *testing.T) {

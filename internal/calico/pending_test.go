@@ -365,30 +365,6 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 		t.Fatalf("explicit quote should resolve cDirect, got %v", got)
 	}
 
-	// Verify routerDoc steers plain updates away from both flags, reserves --check for
-	// pure offline wrap-ups with no Calico follow-up, and routes follow-up-needed
-	// offline actions (login re-test, approval continuation) to a one-tap --opt button
-	// that clears the todo and wakes the router.
-	for _, want := range []string{
-		"FYIs: no `--opt`/`--check`",
-		"`--check` (excl. `--opt`) = offline wrap-up",
-		"`--check` if standalone outbound draft",
-		"verify/continue",
-	} {
-		if !strings.Contains(routerDoc, want) {
-			t.Fatalf("routerDoc missing --check/--opt follow-up guidance %q", want)
-		}
-	}
-	// The old wording wrongly grouped manual login under silent --check or left standalone --check overly broad.
-	for _, bad := range []string{
-		"approving a ticket, manual login",
-		"(`--check` if standalone).",
-	} {
-		if strings.Contains(routerDoc, bad) {
-			t.Fatalf("routerDoc must not contain old overly broad --check wording %q", bad)
-		}
-	}
-
 	// Persistence across SQLite saveState/loadState and /api/super/earlier, plus 7-day cutoff.
 	sp.mu.Lock()
 	sp.st.Entries = append(sp.st.Entries, &Entry{

@@ -148,51 +148,8 @@ func TestMemoryUpFrontSplitAnd24KBBudget(t *testing.T) {
 		t.Fatalf("upFrontBudget = %d, want %d (24 KB)", upFrontBudget, 24<<10)
 	}
 
-	// Verify routerDoc and dreamPrompt carry 24 KB budget, have no hardcoded "6 KB",
-	// and dreamPrompt explicitly allows removing recurring items covered by active timers + notes/.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatal(err)
-	}
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	routerStr := string(routerBytes)
-	if !strings.Contains(routerStr, "~24 KB") || strings.Contains(routerStr, "~6 KB") {
-		t.Fatalf("ROUTER.md budget text unexpected:\n%s", routerStr)
-	}
-	if !strings.Contains(routerStr, "schedules -> timer + `notes/`") ||
-		!strings.Contains(routerStr, "1 rule/bullet") ||
-		!strings.Contains(routerStr, "FYIs: no `--opt`/`--check`") ||
-		strings.Contains(routerStr, "whenever you propose an actionable suggestion") {
-		t.Fatalf("ROUTER.md missing timer-in-notes, one-rule-per-bullet, or disciplined --opt guidance:\n%s", routerStr)
-	}
-	for _, want := range []string{
-		"local file pointers, inline facts for remote `--machine`",
-		"Spawn footer sets local-only default",
-		"omit `--kind`/`--model`/`--effort`",
-		"instructions.md",
-		"`notes/agents.md`",
-	} {
-		if !strings.Contains(routerStr, want) {
-			t.Fatalf("ROUTER.md missing dispatch slimming & default-model policy %q:\n%s", want, routerStr)
-		}
-	}
-	activeMirror := routerInstructionFile(sp.st.Settings.RouterKind)
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), activeMirror))
-	if err != nil {
-		t.Fatalf("read %s: %v", activeMirror, err)
-	}
-	if string(b) != routerStr {
-		t.Fatalf("%s diverged from ROUTER.md", activeMirror)
-	}
-	for _, mirror := range routerInstructionMirrors {
-		p := filepath.Join(sp.routerDir(), mirror)
-		target, err := os.Readlink(p)
-		if err != nil || target != "ROUTER.md" {
-			t.Fatalf("mirror %s readlink = (%q, %v), want relative symlink to ROUTER.md", mirror, target, err)
-		}
-	}
+	// Verify dreamPrompt carries 24 KB budget, has no hardcoded "6 KB",
+	// and explicitly allows removing recurring items covered by active timers + notes/.
 	renderedDream := strings.ReplaceAll(dreamPrompt, "{{BUDGET}}", "24")
 	if !strings.Contains(renderedDream, "~24 KB") || strings.Contains(renderedDream, "~6 KB") {
 		t.Fatalf("dreamPrompt budget text unexpected:\n%s", renderedDream)

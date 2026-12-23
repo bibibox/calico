@@ -557,10 +557,40 @@ func TestSuperAnswerEscBypassesScreenAsksAndCodexHooksAutoContinue(t *testing.T)
 		mock.mu.Unlock()
 	})
 
-	t.Run("ROUTER.md includes Codex hooks Review guardrail", func(t *testing.T) {
+	t.Run("BLOCKED event says how to answer a hooks review left unanswered", func(t *testing.T) {
 		t.Parallel()
-		if !strings.Contains(routerDoc, "NEVER `Review hooks`") || !strings.Contains(routerDoc, "Continue without trusting") {
-			t.Fatalf("ROUTER.md missing Codex hooks guardrail")
+		const hint = `else leave for human. For Codex hooks review in bypass mode, pick "Continue without trusting" or send esc; never select "Review hooks".`
+		for _, tc := range []struct {
+			name, screen string
+			ask, want    bool
+		}{
+			{"bypass", "Hooks need review\n› 1. Review hooks\n  2. Continue without trusting\nPress enter to confirm", false, true},
+			{"ask", "Hooks need review\n› 1. Review hooks\n  2. Continue without trusting\nPress enter to confirm", true, false},
+			{"bypass without a review choice", "Hooks need review\n 1 hook needs review before it can run.\n› 1. Trust all and continue\n  2. Continue without trusting (hooks won't run)\n  enter continue · esc back", false, true},
+			{"other dialog", "Do you want to proceed?\n1. Yes\n2. No", false, false},
+			{"other menu", "Which task first?\n› 1. Review hooks\n  2. Write tests\nPress enter to confirm", false, false},
+		} {
+			_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+				{name: "wk", paneID: "w6:p1", wsID: "w6", kind: "codex", status: "working", cwd: "/tmp", screen: "Working..."},
+			})
+			sp.st.Settings.AskPermissions = tc.ask
+			sp.st.Workers["wk"] = &Worker{
+				Name: "wk", Kind: "codex", Cwd: "/tmp", Task: "audit",
+				Thread: mainThread, PaneID: "w6:p1", WorkspaceID: "w6",
+				CreatedBy: routerName, CreatedAt: time.Now().Add(-time.Minute), Status: "working",
+			}
+			sp.lastTrust = map[string]time.Time{"w6:p1": time.Now()} // answerWorkerTrust just tried this pane
+			mock.setPane("wk", "blocked", tc.screen)
+			sp.tick(ctx)
+			sp.mu.Lock()
+			trigs := slices.Clone(sp.st.Triggers)
+			sp.mu.Unlock()
+			if len(trigs) != 1 || !strings.Contains(trigs[0].Text, "is BLOCKED on a dialog") {
+				t.Fatalf("%s: want one BLOCKED event, got %+v", tc.name, trigs)
+			}
+			if got := strings.Contains(trigs[0].Text, hint); got != tc.want {
+				t.Fatalf("%s: hooks hint = %v, want %v:\n%s", tc.name, got, tc.want, trigs[0].Text)
+			}
 		}
 	})
 }

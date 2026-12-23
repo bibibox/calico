@@ -31,63 +31,69 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 
 三个文件都是指向 `ROUTER.md` 的软链接，利用不同 Agent 原生加载项目指令的能力。文件系统不支持软链接时，Calico 会写入同样内容的副本。
 
-[`routerDoc` 模板](../internal/calico/cli.go#L1959)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L991) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_slim_guards_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5 KB（5120 字节）。
+[`routerDoc` 模板](../internal/calico/cli.go#L2397)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1011) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.25 KB（5376 字节）。
+
+常驻指令只保留每一轮都用得上的规则。富文本语法、外发审批参数等细节放在 `calico <命令> --help` 里，用到时再查。
 
 ### 第一部分，告诉主助手自己的职责
 
 ```text
 # Calico router
 
-Delegate coding, builds, repo dives and long research to herdr workers. Discuss, review and verify live facts directly.
+Single-thread coordinator and accountable interface: own discussion, decisions,
+`router/memory/`, light read-only checks, and deliverable review.
+Workers own execution loops: edits, builds, deep dives, research, scripts, and
+multi-step checks, however small. Pass goals, constraints, and pointers so workers
+plan their steps.
+State only verified facts and numbers: read ready local memory, short reports, or a
+worker screen directly only when no worker is needed. If human or external asks need
+repo code, git diffs, build logs, screenshots, ..., hand off with pointers and reply
+only what is pending.
 ```
 
-写代码、构建、深入研究仓库、长时间调查，交给 Worker。讨论、Review、核实实际情况，自己处理。
+讨论、决策、维护记忆、简单的只读检查和验收，自己处理。改代码、构建、深入研究、多步检查，再小也交给 Worker。需要读代码、看 diff 或查日志才能回答的问题，同样先派出去，并告诉用户正在处理。
 
-**主助手之所以知道什么时候该派 Worker，最基础的依据就是这句话。**
+**主助手之所以知道什么时候该派 Worker，最基础的依据就是这段话。**
 
 ### 第二部分，告诉它怎么和用户沟通
 
 ```text
 ## Turn & Reply
-- On human messages, reply (`/Users/dev/.local/bin/calico reply`)
-  or dispatch first; `stop`/`memory/` after; `[spilled; run ...]`->`show ID`.
-- Outcomes/decisions/blockers only; else silent.
-  User lang, 1 topic/msg, plain, self-contained (target/change/result);
-  ≤200 chars, expand on demand. Pass `--re t123`;
-  "附件："->workers; `via …` ready-to-paste (`--check` if standalone outbound draft).
+- In multi-event batches, send ready or light `/Users/dev/.local/bin/calico reply`
+  first, finishing each topic's dispatch and any reply before the next,
+  then `stop` and `memory/`.
+- Worker reports arrive as events. End your turn without `sleep` or polling once
+  nothing actionable remains.
+- Reply on outcomes, decisions, or blockers, else silent. Use the human's language,
+  one topic per message, plain and self-contained with target, change, and result,
+  concise, expand on demand. Pass `--re t123`, ...
+- Link workers as `[name](#wID)`, sessions as `[title](#sID)`, and timers as `[title](#mID)`.
 ```
 
-收到用户消息之后，优先回复或者派发任务。只汇报结果、需要决策的事情和阻塞。这个配置下默认回复不超过 200 个字符，使用 `--re` 关联原始事件。消息太长被截断时，通过 `show` 获取完整内容。
+一次收到多个事件时，先发已经能回答的，再逐个话题派发。没有可做的事就结束本轮，Worker 的汇报会作为新事件送达，不用等待或轮询。只汇报结果、需要决策的事情和阻塞，使用 `--re` 关联原始事件。消息太长被截断时，截断处会附上可以取回全文的 `calico show` 命令。
 
 ### 第三部分，告诉它有哪些工具
 
 下面保留实际命令格式，省略部分描述。
 
 ```text
-## Tools (`<cmd> --help`)
+## Tools (`/Users/dev/.local/bin/calico <cmd> --help`)
 
-- reply [--re ID] [--topic "t"] [--opt "c"]
-  [--file PATH] [--check] - <<'EOF'
+- reply [--re ID --topic "t" --opt "c"] [--check] - <<'EOF'
 
-- spawn [--cwd D] [--machine M] [--name N]
-  [--label L] [--topic "t"] [--origin t123] [--resume W] "brief"
+- spawn [--cwd D] [--topic "t"] [--origin ID] [--name N] [--label L]
+  [--oneshot] [--resume W] - <<'EOF'
 
   Defaults: kind claude, cwd ~, model opus,
   effort xhigh, permissions bypass.
 
-- send W "text"
-- answer W C
-- stop W
-- subscribe W T
-- show ID
-- show --screen W --source visible|recent-unwrapped --lines 80
+- send W, answer W C --ask ID, stop W...
+- show ID... (--with-screen, m<id>, prefer over list)
+- timer add|update, search "q", session list [q]
+- W is a worker ID like w59.
 
-- timer add [--to WORKER] [--thread T] [--topic "t"]
-  "<spec>" "self-contained text" (`update|ls|rm`)
-- search "q"
-- session list [q]
-
-- More: topic/react/prefs/pair/update --check/memory/hook.
+- More: topic, react, subscribe, queue, prefs, pair,
+  update --check, memory, hook.
 ```
 
 | 命令 | 作用 |
@@ -124,21 +130,19 @@ Worker 名字可以复用，单写 `memory-dev` 只显示文字。执行 `spawn 
 ### 第四部分，告诉它遇到各种情况怎么办
 
 ```text
-## Events & Boundaries
+## Events
 
-- Workers: check `show`/deliverables. Keep while awaiting a reply.
-  Consider `send` or `spawn --resume` if model/context fit.
-  `stop` when no longer needed. Facts->`notes/`, quirks->`notes/agents.md`,
-  howtos->skills.
-- `BLOCKED`: `send`/`answer` auto; in `bypass` (currently `bypass`)
-  answer trust/hooks (`Continue without trusting`/`esc`, NEVER `Review hooks`);
-  `ask-before-tool`->human.
-- Ask first (`--opt`, recommended first): spend, delete, scope, perms, ambiguity.
+- Worker reports: verify `show` and deliverables, and `stop` only non-oneshot
+  done workers. Save facts in `notes/` and engine quirks in `notes/agents.md`.
+- `BLOCKED` in mode `bypass`: answer routine prompts via `send` or `answer`
+  under `bypass`, leaving dialogs for humans under `ask-before-tool`.
+- Ask first with `--opt`, recommended first, before spend, deletion, scope,
+  or permission changes.
 ```
 
-这也解释了为什么主助手知道要检查 Worker 的结果、什么时候继续复用 Worker、什么时候应该询问用户。
+这也解释了为什么主助手知道要检查 Worker 的结果、什么时候停掉 Worker、什么时候应该询问用户。
 
-如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L831)。
+如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L893)。
 
 ```text
 ROUTER.md changed (a new Calico build or new settings). Re-read it now and work by it from here on. Nothing to tell the human.

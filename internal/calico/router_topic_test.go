@@ -291,21 +291,6 @@ func TestReplyTopicPersistenceBackbindAndMessagesMD(t *testing.T) {
 		t.Fatalf("messages.md altered format for untagged reply:\n%s", msgMD)
 	}
 
-	// G) ROUTER.md documents optional --topic concisely.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	routerBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatalf("read ROUTER.md: %v", err)
-	}
-	routerStr := string(routerBytes)
-	for _, want := range []string{`[--topic "t"]`, "`--topic`", "`messages.md`"} {
-		if !strings.Contains(routerStr, want) {
-			t.Fatalf("ROUTER.md missing %q:\n%s", want, routerStr)
-		}
-	}
-
 	// H) SQLite round-trip persistence + backbind of a trimmed older entry stored only in SQLite.
 	sp.flush()
 	reloaded, err := loadState(db, dir)

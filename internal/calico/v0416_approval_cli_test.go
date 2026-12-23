@@ -8,9 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -788,55 +786,5 @@ func TestCLIShellTrapsHelpExitZeroAndRouterDocAlignment(t *testing.T) {
 	fgPrompt := formatForgeAdviseGuardrail("只读调研建议", "github:org/repo#1", "calico")
 	if !strings.Contains(fgPrompt, "--confirm=<approval_token> - <<'EOF'") {
 		t.Fatalf("forge prompt should recommend single-quoted heredoc:\n%s", fgPrompt)
-	}
-
-	// 4) ROUTER.md aligns plugin:<id>:<verb>, action+target default, optional payload_sha256,
-	//    multi show/--with-screen/m<id>, batch stop, and stays <= 4864 bytes with no double-quoted backtick traps.
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "/usr/local/bin/calico"
-	sp.mu.Lock()
-	sp.st.Settings.WorkerKind = "codex"
-	sp.st.Settings.WorkerCwd = sp.s.home
-	sp.st.Settings.WorkerMachine = "macbook"
-	sp.st.Settings.WorkerModel = "o4-mini"
-	sp.st.Settings.WorkerEffort = "high"
-	sp.mu.Unlock()
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	rb, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkRouterDocBudget(t, rb)
-	doc := string(rb)
-	for _, want := range []string{
-		"feishu_reply|forge_comment|plugin:<id>:<verb>",
-		"`action+target`",
-		"`payload_sha256`",
-		"`approval consume`",
-		"`stop W...`",
-		"`show ID`",
-		"`--with-screen`",
-		"`m<id>`",
-		"- <<'EOF'",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("ROUTER.md missing %q:\n%s", want, doc)
-		}
-	}
-	// Ensure ROUTER.md has no double-quoted shell trap inside CLI inline-code snippets
-	// (e.g., no backtick or $ inside "..." within a command example, and spawn uses heredoc).
-	if strings.Contains(doc, `"brief"`) {
-		t.Fatalf("ROUTER.md spawn example must use single-quoted heredoc instead of double-quoted \"brief\":\n%s", doc)
-	}
-	inlineCodeRe := regexp.MustCompile("`[^`\n]+`")
-	quotedArgRe := regexp.MustCompile(`"[^"\n]+"`)
-	for _, span := range inlineCodeRe.FindAllString(doc, -1) {
-		for _, q := range quotedArgRe.FindAllString(span, -1) {
-			if strings.ContainsAny(q, "`$") {
-				t.Fatalf("ROUTER.md CLI snippet %s contains shell-expanding double-quoted arg %s", span, q)
-			}
-		}
 	}
 }

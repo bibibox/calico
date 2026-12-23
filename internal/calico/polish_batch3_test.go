@@ -67,27 +67,6 @@ func TestBatch3TopicMixedOriginGuardAndImmediateMessagesRefresh(t *testing.T) {
 	if !strings.Contains(string(msgBytes), "[topic: 登录白屏排查]") {
 		t.Fatalf("messages.md missing [topic: 登录白屏排查]:\n%s", string(msgBytes))
 	}
-
-	// 3) ROUTER.md carries concise topic verbatim/new-title/routine guidance within byte budget.
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	rb, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rdoc := string(rb)
-	for _, want := range []string{
-		"`messages.md`",
-		"`[topic: X]`",
-		"no date prefix",
-	} {
-		if !strings.Contains(rdoc, want) {
-			t.Fatalf("ROUTER.md missing %q", want)
-		}
-	}
-	checkRouterDocBudget(t, rb)
 }
 
 func TestBatch3TodoToolCategoryAndStepsSummary(t *testing.T) {

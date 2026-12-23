@@ -337,11 +337,6 @@ func TestCLIReplyOptParsingAndCall(t *testing.T) {
 	if gotBody["check"] != true || gotBody["re"] != "t99" || gotBody["text"] != "请审阅这份报告" {
 		t.Fatalf("server got --check %+v", gotBody)
 	}
-
-	// routerDoc documents --check concisely alongside reply.
-	if !strings.Contains(routerDoc, "[--check]") || !strings.Contains(routerDoc, "`--check`") {
-		t.Fatalf("routerDoc missing --check documentation")
-	}
 }
 
 func TestNotifyCheckInQuietMode(t *testing.T) {

@@ -366,34 +366,6 @@ func TestSuperSnapshotTasksDirSignatureChangesOnFileMutations(t *testing.T) {
 	waitSnapSig("")
 }
 
-func TestRouterDocTaskChecklistConciseAndBudget(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(b)
-	checkRouterDocBudget(t, b)
-	for _, want := range []string{
-		"`[x]/[~]/[ ]`",
-		"tasks/<slug>.md",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("ROUTER.md Tasks guidance missing %q:\n%s", want, doc)
-		}
-	}
-	talkStart := strings.Index(doc, "## Turn & Reply\n")
-	talkEnd := strings.Index(doc, "\n## Memory ")
-	if talkStart < 0 || talkEnd <= talkStart {
-		t.Fatalf("missing Turn & Reply section")
-	}
-}
-
 func TestWebNotebookInProgressLightProgressAndLayeringContracts(t *testing.T) {
 	t.Parallel()
 	requireNode(t)

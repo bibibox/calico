@@ -809,6 +809,9 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		how := fmt.Sprintf("Its choices can't be read now: see `%s show --screen %s`, or leave it for human.", sp.cliBin(), workerCmdRef(w))
 		if asks.id != "" {
 			how = fmt.Sprintf("Answer routine prompts via `%s`; else leave for human.", asks.answerCmd(sp.cliBin(), workerCmdRef(w)))
+			if !askNow && asks.codexHooksReview() { // answerWorkerTrust didn't get to it
+				how += ` For Codex hooks review in bypass mode, pick "Continue without trusting" or send esc; never select "Review hooks".`
+			}
 		}
 		text := fmt.Sprintf("worker %s is BLOCKED on a dialog (%s). %s\nScreen:\n%s%s", w.Name, note, how, summary, asks.choices)
 		quote := workerScreenQuote("等你确认", summary+asks.choices)
@@ -1855,6 +1858,13 @@ func (sp *Super) askText(ctx context.Context, pane string) (r routerAsk, err err
 // answerCmd is the command that answers r on worker ref, and no other dialog.
 func (r routerAsk) answerCmd(bin, ref string) string {
 	return bin + " answer " + ref + " <choice> --ask " + r.id
+}
+
+// codexHooksReview is isCodexHooksReviewDialog for a dialog already read.
+func (r routerAsk) codexHooksReview() bool {
+	choices := strings.ToLower(r.choices)
+	return strings.Contains(strings.ToLower(r.request), "hooks need review") &&
+		(strings.Contains(choices, "continue without trusting") || strings.Contains(choices, "review hooks"))
 }
 
 // trustOwnDir answers the "do you trust this folder?" dialog for the router's

@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -52,10 +51,6 @@ func TestReplyCharsUncappedDefaultAndSoftGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(raw)
-	checkRouterDocBudget(t, raw)
-	if re := regexp.MustCompile(`\{\{[^}]+\}\}`); re.MatchString(doc) {
-		t.Fatalf("ROUTER.md has unreplaced placeholders: %v", re.FindAllString(doc, -1))
-	}
 	if !strings.Contains(doc, "concise, expand on demand") {
 		t.Fatalf("default ROUTER.md missing concise guidance:\n%s", doc)
 	}

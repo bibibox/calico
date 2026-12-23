@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -513,18 +512,7 @@ func TestEmitHumanSourceLabelInTriggerAndRouterDoc(t *testing.T) {
 	t.Parallel()
 	sp, _, _ := newPendingTestEnv(t)
 
-	// 1) Default ROUTER.md includes concise positive external-chat ready-to-paste convention.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	if !strings.Contains(routerDoc, "`via …`") || !strings.Contains(routerDoc, "ready-to-paste") {
-		t.Fatalf("routerDoc missing concise positive external-chat drafting convention")
-	}
-	if !strings.Contains(routerDoc, "`--check` if standalone") {
-		t.Fatalf("routerDoc missing standalone ready-to-paste --check convention")
-	}
-
-	// 2) Integration EmitHuman propagates sanitized SourceLabel + SourceContext into Trigger + router prompt
+	// Integration EmitHuman propagates sanitized SourceLabel + SourceContext into Trigger + router prompt
 	// without polluting the visible user bubble text.
 	mgr := newIntegrationManager(sp, sp.db, nil)
 	sink := &managerSink{mgr: mgr, kind: "bridge"}
@@ -1649,18 +1637,6 @@ func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	}
 	if len(reloaded.Entries) != 3 || !reloaded.Entries[1].NoCopyOpen || reloaded.Entries[2].NoCopyOpen {
 		t.Fatalf("reloaded entries lost no_copy_open fidelity: %+v", reloaded.Entries)
-	}
-
-	// 3) ROUTER.md documents --no-copy-open clearly.
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatal(err)
-	}
-	docBytes, err := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(docBytes), "--no-copy-open") {
-		t.Fatalf("ROUTER.md must document --no-copy-open:\n%s", string(docBytes))
 	}
 }
 

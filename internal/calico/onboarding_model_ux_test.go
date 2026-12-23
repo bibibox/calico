@@ -1,49 +1,10 @@
 package calico
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-// TestRouterDocDispatchReceiptAndPreferenceContract pins the built-in
-// ROUTER.md / GEMINI.md dispatch-receipt and preference guidance while
-// keeping the total rendered prompt within budget.
-func TestRouterDocDispatchReceiptAndPreferenceContract(t *testing.T) {
-	t.Parallel()
-	sp, _, _ := newPendingTestEnv(t)
-	sp.bin = "calico"
-	sp.st.Settings.RouterKind = "antigravity"
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles: %v", err)
-	}
-	for _, fname := range []string{"ROUTER.md", "GEMINI.md"} {
-		b, err := os.ReadFile(filepath.Join(sp.routerDir(), fname))
-		if err != nil {
-			t.Fatalf("read %s: %v", fname, err)
-		}
-		checkRouterDocBudget(t, b)
-		doc := string(b)
-		for _, want := range []string{
-			"Per human topic: dispatch+",
-			"omit `--kind`/`--model`/`--effort`",
-			"instructions.md",
-		} {
-			if !strings.Contains(doc, want) {
-				t.Fatalf("%s missing %q", fname, want)
-			}
-		}
-		for _, bad := range []string{
-			"已派 xxx（Codex）",
-			"Sent xxx (Codex)",
-		} {
-			if strings.Contains(doc, bad) {
-				t.Fatalf("%s must not use stiff parentheses next to worker name (%q)", fname, bad)
-			}
-		}
-	}
-}
 
 // TestOnboardingModelUXContracts covers the onboarding model quick-pick,
 // header capsule discoverability, amber handover copy clarity, and #/auto?tab=settings
