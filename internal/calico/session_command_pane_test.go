@@ -31,6 +31,7 @@ type paneRig struct {
 	panes       map[string][2]string // pane → workspace, terminal
 	claude      string               // the pane the Claude Code runs in, "" none
 	native      string               // on this session, "" paneRigNative
+	kind        string               // or another agent, "" Claude Code
 	sent        []string
 	gets, lists int
 
@@ -77,7 +78,7 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 	view := func(id string, at [2]string) map[string]any {
 		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1]}
 		if id == r.claude {
-			v["agent"], v["agent_session"] = "claude", map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
+			v["agent"], v["agent_session"] = cmp.Or(r.kind, "claude"), map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
 			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
 		}
 		return v

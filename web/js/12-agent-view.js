@@ -75,10 +75,11 @@
     const home = ms.find((m) => m.id === (v.machine || ""))?.home;
     const cwd = home && (v.cwd || "").startsWith(home) ? "~" + v.cwd.slice(home.length) : tilde(v.cwd);
     $("#d-cwd").textContent = (ms.length > 1 ? machineName(v.machine) + " · " : "") + cwd;
-    // The permission mode picked for its launch (07g), as started; later changes in the agent don't show.
+    // The permission mode picked for its launch (07g), as started; later changes in the agent don't show. One that can change
+    // here shows its mode now in its composer (syncRunPicks).
     const dPerm = $("#d-perm");
     if (dPerm) {
-      dPerm.hidden = !v.perm;
+      dPerm.hidden = !v.perm || !!actsOf(v).permissions;
       dPerm.textContent = v.perm ? launchPermLabel(v.perm) : "";
       dPerm.title = v.perm ? tx("nc.permLaunchTitle", "启动时选的权限：{mode}（只对这次启动有效，之后在 agent 里改过不会更新）", { mode: launchPermLabel(v.perm) }) : "";
     }
@@ -300,51 +301,61 @@
     syncQuotaContext();
   }
 
-  // ───────────────────────────── one agent: its model and thinking effort
+  // ───────────────────────────── one agent: its model, thinking effort and permission mode
   // Where the pane's actions say so (changeModel on the hub): "live" from its next turn on, any time; "reopen" once it
-  // rests, on a new run of the same conversation, asked first. The agent's own default is a choice only while it runs it.
+  // rests, on a new run of the same conversation, asked first. The agent's own default is a choice only while it runs it,
+  // as is a permission mode that is none of those on offer.
   const RUN_REST = ["idle", "done", "error"];
   var runSwitch = ""; // the pane being reopened (11a leaves its page be)
   function syncRunPicks(v, force = false) {
-    const mSel = $("#d-run-model"), eSel = $("#d-run-effort");
-    if (!mSel || !eSel) return;
+    const mSel = $("#d-run-model"), eSel = $("#d-run-effort"), pSel = $("#d-run-perm");
+    if (!mSel || !eSel || !pSel) return;
     const how = view === "pane" ? actsOf(v).model || "" : "", kind = normModelKind(v?.kind);
     const info = how && modelInfoResolved[kind + "@"], [model, effort] = resolveWorkerRunTuple(v, null, null) || ["", ""];
     if (how && !info) modelsFor(kind, "", { passive: true }).then((i) => { if (hasModelCatalog(i) && current === v.pane_id) syncRunPicks(find(current)); }, () => {});
     const off = runSwitch === current || (how === "reopen" && !RUN_REST.includes(effectiveAgentStatus(v)));
-    const key = info ? [current, how, model, effort, off, copyLang(), info.models?.length].join("|") : "";
+    const perms = (how && actsOf(v).permissions) || [], perm = v?.perm || "";
+    const key = how ? [current, how, model, effort, perm, perms.length, off, copyLang(), info?.models?.length].join("|") : "";
     if (!force && mSel._key === key) return;
     mSel._key = key;
-    for (const sel of [mSel, eSel]) if (pickOpen === sel) closePick();
+    for (const sel of [mSel, eSel, pSel]) if (pickOpen === sel) closePick();
     const { effs, html } = info ? launchEffortOptions(info, kind, model) : { effs: [], html: "" };
     const own = (h, val, name) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val ? h.replace(/<option value="".*?<\/option>/s, "") : h);
     const models = info ? launchModelOptions(info) : "";
     mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model);
     eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort);
+    pSel.innerHTML = (perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(perm ? launchPermLabel(perm) : tx("nc.permDefault", "默认权限"))}</option>`)
+      + launchPermOptions(perms, kind);
     mSel.value = model;
     eSel.value = effort;
+    pSel.value = perm;
     mSel.hidden = !info;
     eSel.hidden = !info || !effs.length;
-    mSel.disabled = eSel.disabled = off;
+    pSel.hidden = !perms.length;
+    mSel.disabled = eSel.disabled = pSel.disabled = off;
     mSel.title = off ? tx("detail.runWait", "这一轮结束后可以换") : tx("detail.runModel", "换模型");
     eSel.title = off ? mSel.title : tx("effort.title", "思考强度");
-    syncPick(mSel);
-    syncPick(eSel);
+    pSel.title = off ? mSel.title : tx("detail.runPermTitle", "权限模式");
+    for (const sel of [mSel, eSel, pSel]) syncPick(sel);
   }
-  async function switchRun(model, effort) {
+  async function switchRun(model, effort, perm) {
     const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind), info = modelInfoResolved[kind + "@"] || {};
     const was = resolveWorkerRunTuple(v, null, null) || ["", ""], effs = effortsFor(info, kind, model);
     // One the new model doesn't take: a new run starts on its own default, a live one needs it named.
-    if (effort && !effs.includes(effort)) effort = how === "live" ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
-    // Both, whichever was picked: the terminal may have moved on from what this page shows.
-    const name = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
-      tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · ");
-    if (how === "reopen" && !confirm([
-      tx("detail.runConfirm", "换成「{name}」？\n\n这个会话会重启几秒，对话保留。", { name }),
+    if (model !== was[0] && effort && !effs.includes(effort)) effort = how === "live" ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
+    const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) ? perm : "";
+    // All of it, whichever was picked: the terminal may have moved on from what this page shows.
+    const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
+      tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm) : run;
+    const risky = moved && ["bypassPermissions", "full-access"].includes(perm);
+    if ((how === "reopen" || risky) && !confirm([
+      how === "reopen" ? tx("detail.runConfirm", "换成「{name}」？\n\n这个会话会重启几秒，对话保留。", { name }) : tx("detail.runConfirmLive", "换成「{name}」？\n\n下一轮生效。", { name }),
+      risky ? tx("detail.runPermRisky", "之后它改文件、执行命令都不再问你，风险高。") : "",
+      how === "reopen" && moved ? tx("detail.runKeep", "模型保持「{name}」。", { name: run }) : "",
       model !== was[0] ? tx("detail.runReread", "换模型后的第一轮要重新读整段对话，会慢一些，也更费额度。") : "",
-      v.background ? tx("detail.runBackground", "它还有后台任务在运行，重启会中断它们。") : "",
-      SIDE_PAGE ? "" : v.perm ? tx("detail.runPerm", "权限仍用启动时选的「{mode}」；之后在终端里改过的不保留。", { mode: launchPermLabel(v.perm) })
-        : tx("detail.runPermOwn", "权限用 agent 自己的设置；之后在终端里改过的不保留。"),
+      how === "reopen" && v.background ? tx("detail.runBackground", "它还有后台任务在运行，重启会中断它们。") : "",
+      moved || !offered.length ? "" : kept ? tx("detail.runPerm", "权限保持「{mode}」。", { mode: launchPermLabel(kept) })
+        : tx("detail.runPermOwn", "权限回到启动时的设置；之后在终端里改过的不保留。"),
     ].filter(Boolean).join("\n"))) { syncRunPicks(v, true); return; }
     const c = paneCmd(v);
     let failed = false;
@@ -352,12 +363,12 @@
     syncRunPicks(v, true);
     try {
       if (how === "live") { // what changes alone: the rest stays as the session has it now
-        await api("/api/session/model", { body: { target: c.target, input: { model: model === was[0] ? "" : model, effort: effort === was[1] ? "" : effort } }, local: true });
-        v.run = [model, effort]; // until the Hub's next word
+        await api("/api/session/model", { body: { target: c.target, input: { model: model === was[0] ? "" : model, effort: effort === was[1] ? "" : effort, permission: moved ? perm : "" } }, local: true });
+        Object.assign(v, { run: [model, effort], perm }); // until the Hub's next word
         toast(tx("detail.runSwitched", "已换成 {name}，下一轮生效", { name }));
         return;
       }
-      const r = await launchEarly({ model, effort }, "/api/session/model", { stub: { kind: v.kind, cwd: v.cwd || "" }, echo: !!actsOf(v).echo, target: c.target, local: true,
+      const r = await launchEarly({ model, effort, permission: kept }, "/api/session/model", { stub: { kind: v.kind, cwd: v.cwd || "" }, echo: !!actsOf(v).echo, target: c.target, local: true,
         onLast: (last, pane) => (failed = !!last?.error) && launchAside(last, current === src ? src : pane) });
       if (!r.starting) { // a plain answer: the launch is over
         if (r.warning) toast(r.warning, "attn");
@@ -372,7 +383,7 @@
       syncRunPicks(find(current), true);
     }
   }
-  for (const id of ["#d-run-model", "#d-run-effort"]) $(id)?.addEventListener("change", () => switchRun($("#d-run-model").value, $("#d-run-effort").value));
+  for (const id of ["#d-run-model", "#d-run-effort", "#d-run-perm"]) $(id)?.addEventListener("change", () => switchRun($("#d-run-model").value, $("#d-run-effort").value, $("#d-run-perm").value));
 
   // ───────────────────────────── one agent: streams
   const TERM_SCROLLBACK = 600;

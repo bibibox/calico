@@ -90,6 +90,33 @@ func dialogUp(t *testing.T, s *Server) *Approval {
 	return a
 }
 
+// A side chat's edit is allowed or refused, never with all that follow.
+func TestSideChatAskKeepsAsking(t *testing.T) {
+	isolateForkOrigins(t)
+	s := claudeAsksServer(t)
+	edit := map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": "/w/a", "content": "x"},
+		"permission_suggestions": []any{map[string]any{"type": "setMode", "mode": "acceptEdits", "destination": "session"}}}
+	for _, want := range [][]string{{askAllow, askAlways, askRefuse}, {askAllow, askRefuse}} {
+		_, said := claudeAsking(t, s, edit)
+		until(t, "the request", func() bool { return s.desk.first("w1:p1") != nil })
+		a, acts := dialogUp(t, s), []string{}
+		for _, c := range a.Choices {
+			acts = append(acts, c.Act)
+		}
+		if !slices.Equal(acts, want) {
+			t.Fatalf("choices %q, want %q", acts, want)
+		}
+		if code, out := askPost(s, map[string]any{"pane": "w1:p1", "id": a.ID, "interaction": a.Interaction.ID, "choice": len(want) - 1}); code != 200 {
+			t.Fatalf("%d %v", code, out)
+		}
+		if got := heardOf(t, said); !strings.Contains(got, `"behavior":"deny"`) {
+			t.Fatalf("its last choice says %s", got)
+		}
+		until(t, "the end of it", func() bool { return s.desk.first("w1:p1") == nil && !s.desk.redrawing("w1:p1") })
+		s.recordForkOrigin("claude", "s1", "", &ForkOrigin{Kind: "claude", Session: "s0", Side: "q", At: time.Now()})
+	}
+}
+
 // Each answer goes back down its request's own line, as Claude's hook output,
 // and no key to the terminal.
 func TestClaudeAskAnswered(t *testing.T) {

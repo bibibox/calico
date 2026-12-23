@@ -118,14 +118,16 @@ func matchesClaudeBackgroundCounts(line string, abovePrompt bool) bool {
 		strings.HasPrefix(strings.ToLower(line), "status:") || strings.Contains(line, "↓ to manage")
 }
 
-// background says whether a stopped agent has background work, from its last
-// screen probe (probeScreenStatus, shared with the status fixes). A probe older
-// than a few seconds is redone off the caller's path, so the state stream
-// never waits on a screen read.
+// background says whether a stopped agent has background work.
 func (h *Herdr) background(pane, status string) bool {
-	if status != workerStatusDone && status != workerStatusIdle {
-		return false
-	}
+	return (status == workerStatusDone || status == workerStatusIdle) && h.freshProbe(pane, false).bg
+}
+
+// freshProbe is pane's last screen probe (probeScreenStatus, shared with the
+// status fixes). One older than a few seconds is redone off the caller's path,
+// so the state stream never waits on a screen read. busy: its agent works now,
+// so what is read tells its mode, and is no answer to whether it asks.
+func (h *Herdr) freshProbe(pane string, busy bool) askCheck {
 	h.mu.Lock()
 	c := h.asks[pane]
 	stale := time.Since(c.at) > 4*time.Second && !h.probing[pane]
@@ -142,9 +144,13 @@ func (h *Herdr) background(pane, status string) bool {
 			defer cancel()
 			h.probeScreenStatus(ctx, pane)
 			h.mu.Lock()
+			if c, ok := h.asks[pane]; ok && busy {
+				c.busy = true
+				h.asks[pane] = c
+			}
 			delete(h.probing, pane)
 			h.mu.Unlock()
 		}()
 	}
-	return c.bg
+	return c
 }

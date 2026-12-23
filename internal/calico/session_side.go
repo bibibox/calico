@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,12 @@ func sideChatArgs(kind string) []string {
 	}
 	return []string{"--permission-mode", "default"}
 }
+
+// leavesAskingRe: an answer to one request, or to a plan, that also takes
+// Claude Code to a permission mode which asks less, by its label. A side
+// chat's requests, told by its hook or read off its screen, are shown without
+// them. It names the modes: the choices of a question are the model's words.
+var leavesAskingRe = regexp.MustCompile(`(?i)^Yes, (?:.*\band )?(?:(?:switch to |use )?(?:auto mode|auto \(no |accept edits|bypass permissions|don['’]t ask \(auto-deny)|auto-accept edits)`)
 
 // startSideChat is the page's side command {text}: a side chat on the personal
 // session here in t's pane (forkSource), opened with text. It answers as the

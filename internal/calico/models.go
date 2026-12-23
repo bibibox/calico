@@ -791,6 +791,10 @@ type claudeSettings struct {
 	StatusLine       *struct {
 		Command string `json:"command"`
 	} `json:"statusLine"`
+	Permissions struct {
+		DefaultMode     string `json:"defaultMode"`
+		DisableAutoMode string `json:"disableAutoMode"`
+	} `json:"permissions"`
 }
 
 func (s *Server) readClaudeSettings() claudeSettings {

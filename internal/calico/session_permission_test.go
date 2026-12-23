@@ -1,0 +1,187 @@
+package calico
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+)
+
+func modeScreen(foot string) string {
+	return "  ⏸ plan mode on\n" + askRule + "\n❯\u00a0\n" + askRule + "\n" + foot + "\n"
+}
+
+// Claude Code's mode is what stands under its input box, not what a message above says.
+func TestClaudeScreenPerm(t *testing.T) {
+	for foot, want := range map[string]string{
+		"  ⏸ manual mode on · ? for shortcuts · ← for agents":            "default",
+		"  ⏸ plan mode on (shift+tab to cycle)     ✘ Auto-update failed": "plan",
+		"  ⏵⏵ accept edits on (shift+tab to cycle)":                      "acceptEdits",
+		"  ⏵⏵ auto mode on · esc to interrupt":                           "auto",
+		"  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle)":   "bypassPermissions",
+		"  ⏵⏵ don't ask on (shift+tab to cycle)":                         "dontAsk",
+		"  Press Ctrl-C again to exit":                                   "",
+	} {
+		if got := claudeScreenPerm(modeScreen(foot)); got != want {
+			t.Errorf("%q reads as %q, want %q", foot, got, want)
+		}
+	}
+}
+
+// The state tells the mode a session is in, not the one it was started in: at rest, at work, and behind a dialog keys were
+// just sent to; never that of the session its pane had before.
+func TestStateTellsPerm(t *testing.T) {
+	resetTitlesForTest(t)
+	r := newPaneRig(t)
+	s := r.h.srv
+	h := s.herdr
+	h.RememberPerm("w1:p1", "bypassPermissions")
+	now := func() string {
+		t.Helper()
+		h.mu.Lock()
+		if c, ok := h.asks["w1:p1"]; ok {
+			c.at = time.Time{} // time to look again
+			h.asks["w1:p1"] = c
+		}
+		h.mu.Unlock()
+		st := s.state(t.Context())
+		if len(st.Agents) != 1 || !slices.Equal(st.Agents[0].Actions.Permissions, launchPermissionIDs()["claude"]) {
+			t.Fatalf("agents %+v", st.Agents)
+		}
+		return st.Agents[0].Perm
+	}
+	show := func(screen string, busy bool) {
+		r.mu.Lock()
+		r.screen, r.busy = screen, busy
+		r.mu.Unlock()
+	}
+	for _, c := range []struct {
+		why, screen string
+		busy        bool
+		want        string
+	}{
+		{"at rest", modeScreen("  ⏵⏵ auto mode on"), false, "auto"},
+		{"moved on at work", modeScreen("  ⏵⏵ accept edits on"), true, "acceptEdits"},
+	} {
+		show(c.screen, c.busy)
+		until(t, c.why+": "+c.want, func() bool { return now() == c.want })
+	}
+	until(t, "no look under way", func() bool { h.mu.RLock(); defer h.mu.RUnlock(); return !h.probing["w1:p1"] })
+	show(claudeDialog("ls", "List", ""), true)
+	if err := h.Call(t.Context(), "pane.send_keys", map[string]any{"pane_id": "w1:p1", "keys": []string{"1"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "a look at the dialog", func() bool {
+		if got := now(); got != "acceptEdits" {
+			t.Fatalf("behind a dialog: %q", got)
+		}
+		return h.lastProbe("w1:p1").asks
+	})
+
+	// What was read while it worked says nothing of the dialog it then stops at.
+	until(t, "no look under way", func() bool { h.mu.RLock(); defer h.mu.RUnlock(); return !h.probing["w1:p1"] })
+	show(modeScreen("  ⏵⏵ accept edits on"), true)
+	now()
+	until(t, "a look at work", func() bool { c := h.lastProbe("w1:p1"); return c.busy && !c.asks && !c.at.IsZero() })
+	show("Which one?\n\n❯ 1. Yes, use the helper\n  2. No\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n", false)
+	if st := s.state(t.Context()); st.Agents[0].Status != workerStatusBlocked {
+		t.Fatalf("it stopped at a question: %q", st.Agents[0].Status)
+	}
+
+	s.markStarted("w1:p1") // another session in a pane of that id
+	if got := s.permNow(&AgentView{PaneID: "w1:p1", Kind: "claude"}, nil); got != "" {
+		t.Fatalf("a new session shows %q", got)
+	}
+}
+
+// Codex's is what its rollout last set, by a turn or between two.
+func TestCodexLinePerm(t *testing.T) {
+	const (
+		read  = `{"type":"managed","file_system":{"type":"restricted","entries":[{"path":{"type":"special","value":{"kind":"root"}},"access":"read"}]},"network":"restricted"}`
+		write = `{"type":"managed","file_system":{"type":"restricted","entries":[{"path":{"type":"special","value":{"kind":"root"}},"access":"read"},{"path":{"type":"path","path":"/w"},"access":"write"}]},"network":"enabled"}`
+		off   = `{"type":"disabled"}`
+	)
+	turn := func(approval, profile, more string) string {
+		return fmt.Sprintf(`{"type":"turn_context","payload":{"turn_id":"t1","approval_policy":%s,"permission_profile":%s%s}}`, approval, profile, more)
+	}
+	applied := func(approval, profile, more string) string {
+		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"approval_policy":%s,"permission_profile":%s%s}}}`, approval, profile, more)
+	}
+	sc := codexQuestionScan{}
+	for _, c := range [][2]string{
+		{turn(`"on-request"`, write, ""), "auto"},
+		{applied(`"on-request"`, read, ""), "read-only"},
+		{`{"type":"event_msg","payload":{"type":"agent_message","message":"\"permission_profile\":{"}}`, "read-only"},
+		{applied(`"never"`, off, ""), "full-access"},
+		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":":read-only"}`), "read-only"},
+		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":"mine"}`), codexCustom},
+		{turn(`{"granular":{"rules":true}}`, write, ""), codexCustom},
+		{turn(`"on-request"`, off, ""), codexCustom},
+	} {
+		if sc.line([]byte(c[0])); sc.perm != c[1] {
+			t.Errorf("after %s: %q, want %q", c[0], sc.perm, c[1])
+		}
+	}
+}
+
+// What an agent starts in with no mode picked: Claude Code's settings, the project's over the user's but for the modes a
+// project can't set; Codex's as its daemon reads them there, when they say both what it may touch and when it asks.
+func TestOwnPerm(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	s, work := &Server{home: home}, filepath.Join(home, "work")
+	write := func(dir, name, body string) {
+		os.MkdirAll(filepath.Join(dir, ".claude"), 0o755)
+		os.WriteFile(filepath.Join(dir, ".claude", name), []byte(body), 0o600)
+	}
+	mode := func(m string) string { return fmt.Sprintf(`{"permissions":{"defaultMode":%q}}`, m) }
+	for _, c := range []struct{ dir, name, body, want string }{
+		{home, "none.json", "", ""},
+		{home, "settings.json", mode("manual"), "default"},
+		{home, "settings.json", mode("auto"), "auto"},
+		{work, "settings.json", mode("bypassPermissions"), "auto"},
+		{work, "settings.json", mode("plan"), "plan"},
+		{work, "settings.local.json", mode("acceptEdits"), "acceptEdits"},
+		{work, "settings.local.json", `{"permissions":{"disableAutoMode":"disable"}}`, "plan"},
+		{work, "settings.json", "{}", "default"},
+	} {
+		write(c.dir, c.name, c.body)
+		if got := s.ownPerm(t.Context(), "claude", work); got != c.want {
+			t.Errorf("with %s in %s: %q, want %q", c.body, c.name, got, c.want)
+		}
+	}
+
+	write(home, "settings.json", mode("plan"))
+	write(home, "settings.local.json", mode("acceptEdits"))
+	if got := s.ownPerm(t.Context(), "claude", ""); got != "plan" {
+		t.Errorf("a new folder of its own: %q", got)
+	}
+
+	if got := s.ownPerm(t.Context(), "codex", work); got != "" {
+		t.Errorf("no daemon to ask: %q", got)
+	}
+	var cfg, asked map[string]any
+	fakeCodexDaemon(t, func(method string, p map[string]any) any {
+		if method == "config/read" {
+			asked = p
+		}
+		return map[string]any{"config": cfg}
+	})
+	for _, c := range []struct {
+		cfg  map[string]any
+		want string
+	}{
+		{map[string]any{"approval_policy": "on-request", "sandbox_mode": "workspace-write"}, "auto"},
+		{map[string]any{"approval_policy": "never", "sandbox_mode": "read-only"}, codexCustom},
+		{map[string]any{"approval_policy": "on-request", "sandbox_mode": nil}, ""},
+		{map[string]any{"default_permissions": "mine"}, codexCustom},
+	} {
+		cfg = c.cfg
+		if got := s.ownPerm(t.Context(), "codex", work); got != c.want || !reflect.DeepEqual(asked, map[string]any{"cwd": work, "includeLayers": false}) {
+			t.Errorf("with %v: %q, want %q (asked %v)", c.cfg, got, c.want, asked)
+		}
+	}
+}

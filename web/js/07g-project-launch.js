@@ -4,17 +4,18 @@
   // settings and hands it that message, once (POST /api/super/project-sessions/new, which files it too).
   // Drafts live in page memory per computer + agent (a quote for another project gets one beside it, ncFind):
   // text and files in ncComposer's scopes, settings in ncDrafts as { machine, kind, project, cwd, picked,
-  // autoFor, model, effort, perm, info, acts, perms, ready, inited, busy, sending, carry }. carry: a quote that
+  // autoFor, model, effort, perm, own, info, acts, perms, ready, inited, busy, sending, carry }. carry: a quote that
   // joins the text once it shows (ncCarry). cwd: as sent, which the Hub reads as written for that computer ("~" its home), "" a new folder of its own; picked: the person
   // chose it, else it follows the project (autoFor: the project it was filled in for). A draft's own
   // catalog (info), modes (perms) and start model / effort come once, when ready settles (ncPrepare);
-  // the permission mode starts at the agent's own each time. busy: a send holds its settings.
+  // the permission mode starts at the agent's own each time, named where known (own, ncOwnPerm). busy: a send holds its settings.
   const NC_API = "/api/super/project-sessions/new";
   const NC_KINDS = { claude: "claude", codex: "codex", agy: "agy", "windows-codex": "codex.exe", doubao: "doubao", cursor: "cursor-agent", pi: "pi", omp: "omp" };
   const NC_PERM = {
-    plan: ["计划模式", "只出方案，不改文件"], acceptEdits: ["自动接受编辑", "改文件不再逐个确认"],
+    plan: ["计划模式", "只出方案，不改文件"], default: ["逐条询问", "改文件、执行命令前先问你"], acceptEdits: ["自动接受编辑", "改文件不再逐个确认"],
     bypassPermissions: ["跳过所有确认", "bypassPermissions · 风险高"], "read-only": ["只读", "沙箱只读，需要时询问"],
-    auto: ["自动", "可写工作区，越界时询问"], "full-access": ["完全访问", "不限沙箱也不询问 · 风险高"], bypass: ["跳过权限确认", "风险高"],
+    auto: ["自动", "可写工作区，越界时询问"], autoClaude: ["", "由 Claude 判断，有风险的才拦下"], "full-access": ["完全访问", "不限沙箱也不询问 · 风险高"], bypass: ["跳过权限确认", "风险高"],
+    dontAsk: ["不询问"], custom: ["自定义"], // these only shown, never offered
   };
   const projLaunchDlg = $("#proj-launch");
   const projLn = { seq: 0, machine: "", project: null, hash: "", t: null, carry: "", only: null };
@@ -31,9 +32,11 @@
   const ncEngine = (machine, kind) => (machine ? null : ncEngines.find((e) => e.id === kind));
   const ncLabel = (kind, machine) => AGENT_LABEL[kind] || ncPlugin(machine, kind)?.label || ncEngine(machine, kind)?.label || kind;
   const ncGlyph = (kind, machine) => (kind in NC_KINDS ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph("claude") : pluginGlyph(ncPlugin(machine, kind) || { id: kind }));
-  // A permission mode's name (a session's header shows it too, 12) and what it does.
+  // A permission mode's name (a session's page shows it too, 12) and what it does; Codex's "auto" is a sandbox, Claude Code's is not.
   const launchPermLabel = (id) => (NC_PERM[id] ? tx("nc.perm." + id, NC_PERM[id][0]) : id);
   const launchPermSub = (id) => (NC_PERM[id] ? tx("nc.perm." + id + "Sub", NC_PERM[id][1]) : "");
+  const launchPermOptions = (ids, kind) => ids.map((id) =>
+    `<option value="${esc(id)}" data-sub="${esc(launchPermSub(id === "auto" && kind !== "codex" ? "autoClaude" : id))}">${esc(launchPermLabel(id))}</option>`).join("");
 
   // A project by its tree id (PROJ_INBOX = uncategorized; by default the open project page's) as
   // { id ("" = uncategorized), name, ico }, or null.
@@ -364,13 +367,23 @@
     if (!d) return;
     const ids = d.inited ? d.perms : [];
     if (!ids.includes(d.perm)) d.perm = "";
-    sel.innerHTML = `<option value="" data-sub="${esc(tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(tx("nc.permDefault", "默认权限"))}</option>`
-      + ids.map((id) => `<option value="${esc(id)}" data-sub="${esc(launchPermSub(id))}">${esc(launchPermLabel(id))}</option>`).join("");
+    const own = d.own ? tx("nc.permDefaultAs", "默认（{mode}）", { mode: launchPermLabel(d.own) }) : tx("nc.permDefault", "默认权限");
+    sel.innerHTML = `<option value="" data-sub="${esc(tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(own)}</option>` + launchPermOptions(ids, d.kind);
     sel.value = d.perm;
     sel.hidden = !ids.length;
     sel.disabled = sel.hidden || d.busy;
     syncPick(sel);
     sel._pick?.classList.toggle("changed", !!d.perm);
+  }
+  // The mode it starts in there when none is picked, as its own settings say; the Hub reads this computer's alone.
+  async function ncOwnPerm(d) {
+    const q = `kind=${encodeURIComponent(ncEngine(d.machine, d.kind) ? "claude" : d.kind)}&cwd=${encodeURIComponent(d.cwd)}`;
+    if (d.machine) return;
+    const seq = d.ownSeq = (d.ownSeq || 0) + 1;
+    const own = (await api("/api/super/launch-perm?" + q, { local: true }).catch(() => null))?.mode || "";
+    if (d.ownSeq !== seq || own === (d.own || "")) return;
+    d.own = own;
+    if (view === "new" && ncDraft() === d) ncFillPerm();
   }
   // A repository root's branches are its worktrees: picking one starts the session there.
   async function ncBranch() {
@@ -378,6 +391,7 @@
     sel.hidden = true;
     syncPick(sel);
     note.textContent = "";
+    if (d) ncOwnPerm(d);
     if (!path) return;
     const v = await projDirInfo(d.machine, path);
     if (seq !== nc.bSeq || ncDraft() !== d || d.cwd !== path) return;

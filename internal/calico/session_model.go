@@ -12,27 +12,35 @@ import (
 	"time"
 )
 
-// changeModel is the page's model command {model, effort, early}: the personal
-// session here in t's pane (forkSource) goes on under another model and
-// thinking effort, "" the agent's own default. A Codex the shared daemon runs
-// takes them from its next turn on (thread/settings/update), "" as it has it.
+// changeModel is the page's model command {model, effort, permission, early}:
+// the personal session here in t's pane (forkSource) goes on under another
+// model and thinking effort, "" the agent's own default, and in another
+// permission mode (launchPermissions), "" the one it was started in; a side
+// chat's stays (sideChatArgs). A Codex the shared daemon runs takes them from
+// its next turn on (thread/settings/update), "" as it has it.
 // Claude Code, whose own /model would also set the default of every new
 // session, and a Codex run on its own are reopened with them (reopenWith).
 func (s *Server) changeModel(w http.ResponseWriter, r *http.Request, t commandTarget, input json.RawMessage) {
 	var in struct {
-		Model, Effort string
-		Early         bool
+		Model, Effort, Permission string
+		Early                     bool
 	}
 	if json.Unmarshal(input, &in) != nil || !launchModelOK(in.Model, in.Effort) {
 		badCommand(w, "invalid model or effort")
 		return
 	}
 	src, err := s.forkSource(r.Context(), t.PaneID)
-	switch {
-	case err != nil:
+	if err != nil {
 		refuseModel(w, err.Error())
+		return
+	}
+	if _, ok := launchPermissionArgs(src.kind, in.Permission); !ok || in.Permission != "" && s.sideChatOrigin(src.kind, src.session, "") != nil {
+		badCommand(w, "unsupported permission mode")
+		return
+	}
+	switch {
 	case src.kind == "codex" && s.onCodexDaemon(t.PaneID, src.session):
-		if err := s.setCodexModel(r.Context(), src.session, in.Model, in.Effort); err != nil {
+		if err := s.setCodexRun(r.Context(), src, in.Model, in.Effort, in.Permission); err != nil {
 			fail(w, err)
 			return
 		}
@@ -41,11 +49,12 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request, t commandTa
 			was = *src.run
 		}
 		s.herdr.RememberRun(t.PaneID, cmp.Or(in.Model, was[0]), cmp.Or(in.Effort, was[1]))
+		s.herdr.RememberPerm(t.PaneID, cmp.Or(in.Permission, s.herdr.Perm(t.PaneID)))
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case src.kind == "codex" && s.codexSessionUnsure(t.PaneID, src.session):
 		refuseModel(w, "有别的 Codex 会话和它同名，确认不了这个窗口里是哪一个；先给它改个名再换")
 	default:
-		s.reopenWith(w, r, t, src, in.Model, in.Effort, in.Early)
+		s.reopenWith(w, r, t, src, in.Model, in.Effort, cmp.Or(in.Permission, s.herdr.Perm(t.PaneID)), in.Early)
 	}
 }
 
@@ -53,13 +62,18 @@ func refuseModel(w http.ResponseWriter, why string) {
 	writeJSON(w, http.StatusConflict, map[string]any{"error": why})
 }
 
-// onCodexDaemon: pane's Codex runs session in the shared daemon.
+// onCodexDaemon: pane's Codex runs session in the shared daemon, as its title
+// confirms or, till then, its launch there to resume it and nothing in its
+// title against that. Reopening it would wait for a thread the daemon keeps.
 func (s *Server) onCodexDaemon(pane, session string) bool {
 	p, ok := s.codexTitleFor(pane)
-	return ok && session != "" && p.id == session
+	return ok && session != "" && (p.id == session ||
+		p.daemon && p.id == "" && strings.HasPrefix(session, p.prefix) && s.boundSessionFor("codex", pane) == session)
 }
 
-func (s *Server) setCodexModel(ctx context.Context, session, model, effort string) error {
+// setCodexRun has the shared daemon run src's thread with model, effort and
+// perm from its next turn on, each "" left as it is.
+func (s *Server) setCodexRun(ctx context.Context, src *forkSrc, model, effort, perm string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	c, err := dialCodex(ctx, s.codexDaemonSock())
@@ -67,23 +81,27 @@ func (s *Server) setCodexModel(ctx context.Context, session, model, effort strin
 		return err
 	}
 	defer c.close()
-	params := map[string]any{"threadId": session}
+	params := map[string]any{"threadId": src.session}
 	if model != "" {
 		params["model"] = model
 	}
 	if effort != "" {
 		params["effort"] = effort
 	}
+	if perm != "" {
+		if params["approvalPolicy"], params["sandboxPolicy"], err = codexPermParams(c, src.cwd, perm); err != nil {
+			return err
+		}
+	}
 	return c.call("thread/settings/update", params, nil)
 }
 
 // reopenWith ends src's run in t's pane and reopens the same conversation with
-// model and effort in a new pane (launchAgent, which answers), in the
-// permission mode its launch took. It must be at rest, alone in its workspace,
-// with nothing typed in its terminal. It is in history before its pane closes,
-// and there again to go on from (history_id) should the old run linger or the
-// new one not start.
-func (s *Server) reopenWith(w http.ResponseWriter, r *http.Request, t commandTarget, src *forkSrc, model, effort string, early bool) {
+// model and effort in a new pane (launchAgent, which answers), in permission
+// mode perm. It must be at rest, alone in its workspace, with nothing typed in
+// its terminal. It is in history before its pane closes, and there again to go
+// on from (history_id) should the old run linger or the new one not start.
+func (s *Server) reopenWith(w http.ResponseWriter, r *http.Request, t commandTarget, src *forkSrc, model, effort, perm string, early bool) {
 	ctx := r.Context()
 	release, ok := s.holdPane(t.PaneID, true)
 	if !ok {
@@ -119,7 +137,6 @@ func (s *Server) reopenWith(w http.ResponseWriter, r *http.Request, t commandTar
 		refuseModel(w, "终端输入框里还有没发送的文字：「"+clip(typed, 200)+"」，先发送或清空它再换")
 		return
 	}
-	perm := s.herdr.Perm(t.PaneID)
 	e := &Ended{Kind: src.kind, Cwd: src.cwd, Title: src.title, Reason: "model", CalicoBorn: true, Session: src.session, Ended: time.Now()}
 	if src.run != nil {
 		e.Model, e.Effort = src.run[0], src.run[1]

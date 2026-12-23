@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -177,6 +178,7 @@ func (s *Server) markStarted(pane string) {
 	forgetTitlePane(pane)
 	if s.herdr != nil {
 		s.herdr.SetBorn(pane, false)
+		s.herdr.dropProbe(pane)
 	}
 	s.seen.forgetDuty(func(p string) bool { return p != pane })
 	s.seen.forgetPanes(func(p string, _ time.Time) bool { return p != pane }) // pane ids are per computer
@@ -1002,6 +1004,9 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			v.WorkerGroup = workers.workerGroup(wk, v) // on the error read look shows
 		}
 		s.setPaneActions(v, managed(v.PaneID))
+		if v.Actions != nil && v.Actions.Permissions != nil {
+			v.Perm = cmp.Or(s.permNow(v, topics[""]), v.Perm)
+		}
 	}
 	for i := range st.Shells {
 		s.setPaneActions(&st.Shells[i], managed(st.Shells[i].PaneID))

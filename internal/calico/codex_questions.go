@@ -114,7 +114,7 @@ func codexReplyDisplay(text string) (string, bool) {
 }
 
 // codexQuestionScan is how far a rollout has been read for questions, which
-// are still open and what answers it recorded.
+// are still open and what answers it recorded, and for its permission mode.
 type codexQuestionScan struct {
 	size    int64
 	mod     time.Time
@@ -124,6 +124,7 @@ type codexQuestionScan struct {
 	turn    string // the turn its last task_started began
 	open    []codexQuestion
 	answers map[string]string // codexAnswerKey → the answer recorded for it
+	perm    string            // the permission mode it is in (codexLinePerm)
 }
 
 var codexQuestionScans = struct {
@@ -253,6 +254,7 @@ var (
 )
 
 func (sc *codexQuestionScan) line(line []byte) {
+	sc.perm = cmp.Or(codexLinePerm(line), sc.perm)
 	if !bytes.Contains(line, codexAskMark) && !bytes.Contains(line, codexReplyMark) &&
 		!bytes.Contains(line, codexTurnMarks[0]) && !bytes.Contains(line, codexTurnMarks[1]) {
 		return

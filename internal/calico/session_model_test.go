@@ -3,8 +3,10 @@ package calico
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +14,8 @@ import (
 
 // A Claude Code goes on under another model on a new run of the same
 // conversation: only at rest, alone in its workspace and with nothing typed,
-// in the permission mode it was started in, and kept in history should the
-// new run not start.
+// in the permission mode it was started in unless given another, and kept in
+// history should the new run not start.
 func TestModelCommandReopensClaude(t *testing.T) {
 	historyForTest(t)
 	r := newPaneRig(t)
@@ -57,6 +59,7 @@ func TestModelCommandReopensClaude(t *testing.T) {
 		says    string
 	}{
 		{"a flag for a model", func() {}, func() {}, r.mine, map[string]any{"model": "--x"}, 400, "bad_command"},
+		{"a mode it has not", func() {}, func() {}, r.mine, map[string]any{"permission": "full-access"}, 400, "bad_command"},
 		{"a shell", func() {}, func() {}, r.shell, in, 409, "action_unavailable"},
 		{"at work", func() { r.busy = true }, func() { r.busy = false }, r.mine, in, 409, "这一轮还没结束"},
 		{"beside another terminal", func() { r.panes["w1:p2"] = [2]string{"w1", "t3"} }, func() { delete(r.panes, "w1:p2") }, r.mine, in, 409, "别的终端"},
@@ -129,9 +132,19 @@ func TestModelCommandReopensClaude(t *testing.T) {
 		}
 	}
 
+	// Another permission mode, all else as it was.
+	mine := runAgain()
+	set(func() {
+		r.startErr, r.exited, r.onRun = nil, false, func(starts bool) { runs(map[bool]string{true: paneRigNative}[starts]) }
+	})
+	code, says, sent = r.do("model", mine, map[string]any{"model": "opus", "effort": "high", "permission": "auto"})
+	if want := "start w9:p1 [--model opus --effort high --permission-mode auto --resume "; code != 200 || len(sent) != 2 || !strings.HasPrefix(sent[1], want) || s.herdr.Perm("w9:p1") != "auto" {
+		t.Fatalf("another mode: %d %q, sent %q, recorded %q", code, says, sent, s.herdr.Perm("w9:p1"))
+	}
+	set(func() { r.onRun = func(bool) { runs("") } })
+
 	// On a dialog at its start, which registers nothing yet, whether herdr says so or not: the pane stays for the person
 	// to answer it.
-	var mine map[string]any
 	for _, says := range []*HerdrError{{Code: "agent_not_ready", Message: "asks"}, nil} {
 		mine = runAgain()
 		set(func() { r.startErr, r.exited = says, false })
@@ -156,22 +169,74 @@ func TestModelCommandReopensClaude(t *testing.T) {
 	}
 }
 
-// A Codex on the shared daemon is told on it, naming only what changes.
-func TestSetCodexModel(t *testing.T) {
+// A Codex on the shared daemon is told on it, naming only what changes; a writable workspace is the one its settings make.
+func TestSetCodexRun(t *testing.T) {
 	var got []string
 	fakeCodexDaemon(t, func(method string, p map[string]any) any {
 		if method == "thread/settings/update" {
 			got = append(got, fmt.Sprint(p))
 		}
+		if method == "config/read" {
+			return map[string]any{"config": map[string]any{"sandbox_workspace_write": map[string]any{"network_access": true, "writable_roots": []string{p["cwd"].(string) + "/x"}}}}
+		}
 		return map[string]any{}
 	})
 	s := &Server{home: t.TempDir()}
-	for _, in := range [][2]string{{"gpt-x", "high"}, {"", "low"}} {
-		if err := s.setCodexModel(context.Background(), "th1", in[0], in[1]); err != nil {
+	for _, in := range [][3]string{{"gpt-x", "high"}, {"", "low"}, {"", "", "read-only"}, {"", "", "auto"}, {"", "", "full-access"}} {
+		if err := s.setCodexRun(context.Background(), &forkSrc{session: "th1", cwd: "/w"}, in[0], in[1], in[2]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"map[effort:high model:gpt-x threadId:th1]", "map[effort:low threadId:th1]"}; !slices.Equal(got, want) {
+	if want := []string{"map[effort:high model:gpt-x threadId:th1]", "map[effort:low threadId:th1]",
+		"map[approvalPolicy:on-request sandboxPolicy:map[type:readOnly] threadId:th1]",
+		"map[approvalPolicy:on-request sandboxPolicy:map[excludeSlashTmp:false excludeTmpdirEnvVar:false networkAccess:true type:workspaceWrite writableRoots:[/w/x]] threadId:th1]",
+		"map[approvalPolicy:never sandboxPolicy:map[type:dangerFullAccess] threadId:th1]"}; !slices.Equal(got, want) {
 		t.Fatalf("told %q, want %q", got, want)
+	}
+}
+
+// The page's command does so for the Codex in its pane, and what it is told is what the pane runs with from then on.
+func TestModelCommandTellsCodex(t *testing.T) {
+	var got map[string]any
+	fakeCodexDaemon(t, func(method string, p map[string]any) any {
+		if method == "thread/settings/update" {
+			got = p
+		}
+		return map[string]any{}
+	})
+	r := newPaneRig(t)
+	s := r.h.srv
+	log := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+actionsTestSession+".jsonl")
+	os.MkdirAll(filepath.Dir(log), 0o755)
+	os.WriteFile(log, []byte(fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q}}`+"\n", actionsTestSession, r.h.dir)), 0o600)
+	r.mu.Lock()
+	r.kind, r.native, r.cwd, r.busy = "codex", actionsTestSession, r.h.dir, true
+	r.mu.Unlock()
+	title := func(p codexTitlePane) {
+		s.codexTitleMu.Lock()
+		s.codexTitles = map[string]*codexTitlePane{"w1:p1": &p}
+		s.codexTitleMu.Unlock()
+	}
+	title(codexTitlePane{daemon: true, prefix: actionsTestSession[:29]})
+	if s.onCodexDaemon("w1:p1", actionsTestSession) {
+		t.Fatal("a title's clipped id names a session for sure")
+	}
+	s.rememberPaneSession("w1:p1", "codex", actionsTestSession)
+	if !s.onCodexDaemon("w1:p1", actionsTestSession) || s.onCodexDaemon("w1:p1", paneRigNative) {
+		t.Fatal("reopened on the daemon, not known to be till its title is confirmed")
+	}
+	if title(codexTitlePane{prefix: actionsTestSession[:29]}); s.onCodexDaemon("w1:p1", actionsTestSession) {
+		t.Fatal("one that runs on its own, titled so by its user's settings, taken for one on the daemon")
+	}
+	title(codexTitlePane{id: actionsTestSession, path: log})
+	s.herdr.RememberRun("w1:p1", "gpt-x", "high")
+	w := httptest.NewRecorder()
+	s.changeModel(w, httptest.NewRequest("POST", "/", nil), commandTarget{PaneID: "w1:p1"}, []byte(`{"permission":"read-only"}`))
+	want := map[string]any{"threadId": actionsTestSession, "approvalPolicy": "on-request", "sandboxPolicy": map[string]any{"type": "readOnly"}}
+	if w.Code != 200 || !reflect.DeepEqual(got, want) || s.herdr.Perm("w1:p1") != "read-only" {
+		t.Fatalf("%d %s, told %v, recorded %q", w.Code, w.Body, got, s.herdr.Perm("w1:p1"))
+	}
+	if run, _ := s.herdr.Run("w1:p1"); run == nil || *run != [2]string{"gpt-x", "high"} {
+		t.Fatalf("its run: %v", run)
 	}
 }

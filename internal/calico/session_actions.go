@@ -24,18 +24,17 @@ import (
 // sessionActions is the "actions" object. A bool shows only when true; a page
 // takes a missing one, or a missing object, as "can't".
 type sessionActions struct {
-	Read       bool `json:"read,omitempty"`       // its conversation reads here (chat view, transcript)
-	Terminal   bool `json:"terminal,omitempty"`   // its terminal shows and takes keys and typed text
-	Interrupt  bool `json:"interrupt,omitempty"`  // Ctrl-C into its terminal
-	Answer     bool `json:"answer,omitempty"`     // a local Codex's open questions are answered here (codex_questions.go)
-	Approve    bool `json:"approve,omitempty"`    // its terminal dialogs are answered here (superAskAnswer)
-	Fork       bool `json:"fork,omitempty"`       // a message forks it (forkPane)
-	Suggest    bool `json:"suggest,omitempty"`    // the next-line suggestion (paneSuggestion)
-	Permission bool `json:"permission,omitempty"` // its permission mode changes while it runs: nothing offers that yet
-	Echo       bool `json:"echo,omitempty"`       // a sent message shows at once, until its transcript line lands
-	Early      bool `json:"early,omitempty"`      // reopened with a first message, its pane opens first (launchEarly)
-	Remind     bool `json:"remind,omitempty"`     // a session reminder can name it (session_reminders.go)
-	Reveal     bool `json:"reveal,omitempty"`     // it opens in the desktop app it runs in (revealExternal)
+	Read      bool `json:"read,omitempty"`      // its conversation reads here (chat view, transcript)
+	Terminal  bool `json:"terminal,omitempty"`  // its terminal shows and takes keys and typed text
+	Interrupt bool `json:"interrupt,omitempty"` // Ctrl-C into its terminal
+	Answer    bool `json:"answer,omitempty"`    // a local Codex's open questions are answered here (codex_questions.go)
+	Approve   bool `json:"approve,omitempty"`   // its terminal dialogs are answered here (superAskAnswer)
+	Fork      bool `json:"fork,omitempty"`      // a message forks it (forkPane)
+	Suggest   bool `json:"suggest,omitempty"`   // the next-line suggestion (paneSuggestion)
+	Echo      bool `json:"echo,omitempty"`      // a sent message shows at once, until its transcript line lands
+	Early     bool `json:"early,omitempty"`     // reopened with a first message, its pane opens first (launchEarly)
+	Remind    bool `json:"remind,omitempty"`    // a session reminder can name it (session_reminders.go)
+	Reveal    bool `json:"reveal,omitempty"`    // it opens in the desktop app it runs in (revealExternal)
 	// Send: where the page's composer sends to it; "" none (a shell takes
 	// typed text through Terminal).
 	Send string `json:"send,omitempty"`
@@ -47,6 +46,8 @@ type sessionActions struct {
 	// Model: its model and thinking effort change (changeModel); modelReopen
 	// ends its run and reopens it with them, so the page asks before.
 	Model string `json:"model,omitempty"`
+	// Permissions: the permission modes it changes to, as its model does (launchPermissions).
+	Permissions []string `json:"permissions,omitempty"`
 	// Resume: the launch args that reopen it in a pane (resumeArgs).
 	Resume []string `json:"resume,omitempty"`
 }
@@ -99,6 +100,7 @@ type paneFacts struct {
 	custom   bool   // started by a custom command (markCustomCommandPane)
 	node     bool   // judged on a node, which forks and suggests nothing
 	daemon   bool   // a Codex the shared daemon runs (codexTitleFor)
+	side     bool   // a side chat, whose permission mode is always the same (sideChatArgs)
 	readable bool   // its conversation reads here (readsTranscript)
 }
 
@@ -110,7 +112,8 @@ var echoKindRe = regexp.MustCompile(`(?i)^(?:codex|claude)(?:$|[-_])`)
 // conversation (else it is terminal-only). A personal session (not a worker's,
 // the router's or Dream's) adds its reminder, a local Codex its questions, and
 // a local Claude Code or Codex this Hub started, not by a custom command,
-// forks and changes model (forkSource). A stale pane only reads.
+// forks and changes model (forkSource), and permission mode unless a side
+// chat. A stale pane only reads.
 func paneActions(f paneFacts) *sessionActions {
 	if f.stale {
 		return sessionActions{Read: f.agent && f.readable}.ptr()
@@ -132,6 +135,9 @@ func paneActions(f paneFacts) *sessionActions {
 	case a.Fork:
 		a.Model = modelReopen
 	}
+	if a.Fork && !f.side {
+		a.Permissions = launchPermissionIDs()[f.kind]
+	}
 	a.Remind = personal && remindable(f.kind, f.session, f.machine)
 	return a.ptr()
 }
@@ -146,6 +152,7 @@ func (s *Server) setPaneActions(v *AgentView, managed bool) {
 		if v.Machine == "" && (v.Kind == "claude" || v.Kind == "codex") && s.herdr != nil {
 			f.born, f.custom = s.herdr.Born(v.PaneID), s.isCustomCommandPane(v.PaneID)
 			f.daemon = v.Kind == "codex" && s.onCodexDaemon(v.PaneID, v.Session)
+			f.side = s.sideChatOrigin(v.Kind, v.Session, "") != nil
 		}
 	}
 	v.Actions = paneActions(f)

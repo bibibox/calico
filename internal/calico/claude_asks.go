@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -273,6 +274,9 @@ func (s *Server) takeClaudeAsk(ctx context.Context, conn net.Conn) {
 	}
 	conn.SetReadDeadline(time.Now().Add(claudeAskHold)) // the hook's own limit: past it no one waits there
 	a := in.ask()
+	if s.sideChatOrigin("claude", in.Session, "") != nil {
+		a.choices = slices.DeleteFunc(a.choices, func(c agentChoice) bool { return leavesAskingRe.MatchString(c.Label) })
+	}
 	a.answer = func(_ context.Context, reply any) error {
 		conn.SetWriteDeadline(time.Now().Add(5 * time.Second)) // its pane's commands wait on this
 		if err := json.NewEncoder(conn).Encode(reply); err != nil {

@@ -177,13 +177,14 @@ func (f *flushSigHasher) worker(w *Worker) flushSig {
 		f.writeBool(false)
 	} else {
 		f.writeBool(true)
-		for _, b := range [...]bool{a.Read, a.Terminal, a.Interrupt, a.Answer, a.Approve, a.Fork, a.Suggest, a.Permission, a.Echo, a.Early, a.Remind, a.Reveal} {
+		for _, b := range [...]bool{a.Read, a.Terminal, a.Interrupt, a.Answer, a.Approve, a.Fork, a.Suggest, a.Echo, a.Early, a.Remind, a.Reveal} {
 			f.writeBool(b)
 		}
 		f.writeString(a.Send)
 		f.writeString(a.Via)
 		f.writeString(a.Takeover)
 		f.writeString(a.Model)
+		f.writeStrings(a.Permissions)
 		f.writeStrings(a.Resume)
 	}
 	f.writeString(w.WorkerRun)

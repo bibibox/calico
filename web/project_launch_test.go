@@ -104,6 +104,7 @@ const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r
 const pending = [];
 const api = (path, opts) => {
   calls.api.push({ path, opts });
+  if (path.startsWith("/api/super/launch-perm?")) return Promise.resolve({ mode: path === "/api/super/launch-perm?kind=claude&cwd=" ? "auto" : "" });
   if (path === "/api/super/launch-prefs") return (prefsGate ? prefsGate.p : Promise.resolve()).then(() => JSON.parse(JSON.stringify(prefsReply)));
   return new Promise((res, rej) => pending.push({ path, opts, res, rej }));
 };
@@ -225,6 +226,7 @@ assert(bound.opts.scope() === "\nclaude" && bound.machine() === "" && $("#nc-inp
 assert(!$("#nc-main").cls.has("is-empty") && $("#nc-who").innerHTML.includes("<b>Claude Code</b><span>· mbp</span>") && focused === "nc-input", "who it is, cursor in the box");
 assert($("#nc-model").value === "opus" && $("#nc-effort").value === "high" && !$("#nc-model").disabled, "last model and effort here");
 assert(!$("#nc-perm").hidden && $("#nc-perm").value === "" && $("#nc-perm").innerHTML.includes('value="bypassPermissions"'), "modes offered, the agent's own first");
+assert($("#nc-perm").innerHTML.includes(">默认（自动）</option>"), "and named, as its settings there say");
 
 // Settings hold when the page is left and found again.
 change("nc-model", "sonnet");

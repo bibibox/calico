@@ -419,6 +419,9 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 	its := s.showAsks(pane, askScreen, []askSeen{{native: shown.key()}}, true, nil)
 	cp := *shown
 	cp.Interaction = &its[0]
+	if kind, session := s.paneSession(pane); s.sideChatOrigin(kind, session, "") != nil {
+		cp.Choices = slices.DeleteFunc(slices.Clone(cp.Choices), func(c Choice) bool { return leavesAskingRe.MatchString(c.Label) })
+	}
 	return &cp, true
 }
 

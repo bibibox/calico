@@ -245,19 +245,22 @@ func manualLaunch(kind, canon string, plugin *AgentPluginSpec, model, effort str
 // ---------------------------------------------------------------- permissions a person picks
 
 // launchPermissions are the permission modes a person may start a fresh
-// agent in, by canonical kind, each as its CLI's own mode and the flags that
-// set it; "" (no flags, the agent's own setting) is always allowed and the
-// default. Nothing else is passed through, and the mode holds for that launch
-// only. Claude Code's bypass goes by --permission-mode, which leaves folder
-// trust alone; agy's only flag for it is --dangerously-skip-permissions, so a
-// launch with a mode skips trustForStart (withoutFolderTrust).
+// agent in, or change a session here to (changeModel), by canonical kind, each
+// as its CLI's own mode and the flags that set it; "" (no flags, the agent's
+// own setting) is always allowed and the default. Nothing else is passed
+// through, and the mode holds for that run only. Claude Code's bypass goes by
+// --permission-mode, which leaves folder trust alone; agy's only flag for it
+// is --dangerously-skip-permissions, so a launch with a mode skips
+// trustForStart (withoutFolderTrust).
 var launchPermissions = map[string][]struct {
 	id   string
 	args []string
 }{
 	"claude": {
 		{"plan", []string{"--permission-mode", "plan"}},
+		{"default", []string{"--permission-mode", "default"}},
 		{"acceptEdits", []string{"--permission-mode", "acceptEdits"}},
+		{"auto", []string{"--permission-mode", "auto"}},
 		{"bypassPermissions", []string{"--permission-mode", "bypassPermissions"}},
 	},
 	"codex": {

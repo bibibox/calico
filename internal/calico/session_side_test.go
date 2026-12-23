@@ -163,6 +163,24 @@ func TestSideChat(t *testing.T) {
 	if got := say(); got != "prompt w9:p1 "+sideChatRules+"again" { // its first never went in, as on a dialog at its start
 		t.Fatalf("its first message went in as %q", got)
 	}
+	// It asks before each change for good: no other mode, not from its dialogs either.
+	v := AgentView{PaneID: "w9:p1", Kind: "claude", IsAgent: true, Session: fork}
+	if s.setPaneActions(&v, false); v.Actions.Model != modelReopen || v.Actions.Permissions != nil {
+		t.Fatalf("its page can %+v", v.Actions)
+	}
+	r.mu.Lock()
+	r.screen = strings.Replace(claudeDialog("rm x", "Remove it", ""), "   3. No", "   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n   4. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)\n   5. No", 1)
+	r.mu.Unlock()
+	a, err := s.dialogNow(t.Context(), "w9:p1", "claude")
+	if err != nil || a == nil || len(a.Choices) != 3 || a.Choices[2].Text != "5" || a.Choices[2].Act != askRefuse {
+		t.Fatalf("its dialog: %+v %v", a, err)
+	}
+	r.mu.Lock()
+	r.screen = inputBoxScreen("❯\u00a0")
+	r.mu.Unlock()
+	if code, says, sent := r.do("model", own, map[string]any{"model": "opus", "permission": "auto"}); code != 400 || len(sent) != 0 {
+		t.Fatalf("another mode: %d %q, sent %q", code, says, sent)
+	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	for _, m := range []map[string]any{
 		{"type": "assistant", "uuid": "q0", "parentUuid": "u2", "message": map[string]any{"id": "m0", "role": "assistant", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "No response requested."}}}}, // Claude Code's own, resuming a cut turn
@@ -250,6 +268,33 @@ func TestSideChatPageFrames(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		if got := rec.Header().Get("X-Frame-Options"); got != want {
 			t.Errorf("%s: %q, want %q", url, got, want)
+		}
+	}
+}
+
+// A side chat loses the answers that would take it out of asking, and no others.
+func TestLeavesAsking(t *testing.T) {
+	for label, want := range map[string]bool{
+		"Yes, and switch to auto mode · auto mode handles these prompts for you":                                          true,
+		"Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)": true,
+		"Yes, and accept edits for this session":                                                                          true,
+		"Yes, and switch to auto (no routine prompts; Claude judges) for this session":                                    true,
+		"Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session":                                     true,
+		"Yes, and always allow access to tmp/ from this project and switch to accept edits (auto-approve file edits)":     true,
+		"Yes, and use auto mode":                              true,
+		"Yes, auto-accept edits":                              true,
+		"Yes, and bypass permissions":                         true,
+		"Yes, clear context (42% used) and auto-accept edits": true,
+		"Yes":                                false,
+		"Yes, manually approve edits":        false,
+		"Yes, and don't ask again for: ls *": false,
+		"Yes, and always allow access to /w from this project": false,
+		"Yes, use the existing helper":                         false,
+		"Yes, switch to Postgres (Recommended)":                false,
+		"Yes, accept the change":                               false,
+	} {
+		if leavesAskingRe.MatchString(label) != want {
+			t.Errorf("%q: want %v", label, want)
 		}
 	}
 }

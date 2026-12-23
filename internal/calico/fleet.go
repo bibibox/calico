@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -416,6 +417,8 @@ type askCheck struct {
 	approval *Approval // the dialog, while it asks
 	bgShell  bool      // a Claude background shell or monitor
 	bg       bool      // any background work (hasBackground)
+	perm     string    // the permission mode Claude Code last showed there (claudeScreenPerm)
+	busy     bool      // read while its agent worked (freshProbe): says nothing of a dialog once it stops
 }
 
 func isClaudeAgentKind(kind string) bool {
@@ -427,7 +430,7 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 	h.mu.RLock()
 	c, ok := h.asks[pane]
 	h.mu.RUnlock()
-	if ok && time.Since(c.at) < 3*time.Second {
+	if ok && !c.busy && time.Since(c.at) < 3*time.Second {
 		return c
 	}
 	machine := machineOf(pane)
@@ -435,8 +438,7 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 	if machine != "" && fastRemote && h.isRemoteSlow(machine, time.Now()) {
 		return c
 	}
-	var next askCheck
-	next.at = time.Now()
+	next := askCheck{at: time.Now(), perm: c.perm}
 	readCtx := ctx
 	var cancel context.CancelFunc
 	if machine != "" && fastRemote {
@@ -450,6 +452,7 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 		}
 		next.bgShell = hasClaudeBackgroundShell(res.Text)
 		next.bg = next.bgShell || hasBackground(res.Text)
+		next.perm = cmp.Or(claudeScreenPerm(res.Text), c.perm) // a dialog hides it
 	} else if machine != "" && fastRemote && readCtx.Err() != nil && ctx.Err() == nil {
 		// A slow node: keep its last probe and skip it for the cooldown.
 		if mc, merr := h.machine(machine); merr == nil {
@@ -471,8 +474,23 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 // forgetProbe has pane's screen read anew when next asked about.
 func (h *Herdr) forgetProbe(pane string) {
 	h.mu.Lock()
+	h.expireProbeLocked(pane)
+	h.mu.Unlock()
+}
+
+// dropProbe forgets pane's screen altogether: another agent starts there.
+func (h *Herdr) dropProbe(pane string) {
+	h.mu.Lock()
 	delete(h.asks, pane)
 	h.mu.Unlock()
+}
+
+// expireProbeLocked drops what pane's screen showed but for the permission
+// mode, which the next one may hide (a dialog).
+func (h *Herdr) expireProbeLocked(pane string) {
+	if c, ok := h.asks[pane]; ok {
+		h.asks[pane] = askCheck{perm: c.perm}
+	}
 }
 
 // lastProbe is pane's last screen probe, read nowhere anew: for a pane shown
@@ -1086,8 +1104,8 @@ func (h *Herdr) call(ctx context.Context, method string, params any) (json.RawMe
 	if method == "pane.send_keys" || method == "pane.send_text" {
 		if id, _ := p["pane_id"].(string); id != "" {
 			h.mu.Lock()
-			delete(h.asks, id)
-			delete(h.asks, join(id, target))
+			h.expireProbeLocked(id)
+			h.expireProbeLocked(join(id, target))
 			h.mu.Unlock()
 		}
 	}

@@ -38,6 +38,7 @@ func codexTitleThread(title string) (text, prefix string) {
 
 type codexTitlePane struct {
 	cwd      string
+	daemon   bool   // started on the shared daemon by this Hub (watchCodexTitle)
 	prefix   string // the thread as the title shows it
 	gen      uint64 // new for every thread, so an answer about an older one is dropped
 	id, path string // the thread and its rollout (maybe not written yet), once confirmed
@@ -49,7 +50,7 @@ type codexTitlePane struct {
 func (s *Server) watchCodexTitle(pane, cwd string) {
 	if local, machine := split(pane); machine == "" {
 		s.codexTitleMu.Lock()
-		s.newCodexTitleLocked(local, cwd)
+		s.newCodexTitleLocked(local, cwd).daemon = true
 		s.codexTitleMu.Unlock()
 	}
 }
@@ -156,7 +157,7 @@ func (s *Server) noteCodexTitle(pane, cwd, title string) string {
 	known, moved := firstNonEmpty(p.id, p.prefix), false
 	if prefix != "" && (known == "" || !strings.HasPrefix(known, prefix) && !strings.HasPrefix(prefix, known)) {
 		s.codexTitleGen++
-		*p = codexTitlePane{cwd: firstNonEmpty(p.cwd, cwd), prefix: prefix, gen: s.codexTitleGen}
+		*p = codexTitlePane{cwd: firstNonEmpty(p.cwd, cwd), daemon: p.daemon, prefix: prefix, gen: s.codexTitleGen}
 		if moved = known != ""; moved {
 			// /new: the thread it left is no longer this pane's, nor anyone's to guess.
 			claimed.Lock()

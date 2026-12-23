@@ -315,7 +315,7 @@ func TestProjectLaunchLocal(t *testing.T) {
 	if err := json.Unmarshal(raw, &prefs); err != nil || resp.StatusCode != http.StatusOK || len(prefs.Models) != 3 ||
 		!slices.Contains(prefs.Models, launchModel{"", "claude", "", ""}) || !slices.Contains(prefs.Models, launchModel{"", "agy", "", ""}) ||
 		!slices.Contains(prefs.Models, launchModel{"", "codex", "gpt-5.2", "high"}) || prefs.Permissions != nil ||
-		!slices.Equal(prefs.Actions[""]["claude"].Permissions, []string{"plan", "acceptEdits", "bypassPermissions"}) ||
+		!slices.Equal(prefs.Actions[""]["claude"].Permissions, []string{"plan", "default", "acceptEdits", "auto", "bypassPermissions"}) ||
 		!slices.Equal(prefs.Actions[""]["agy"].Permissions, []string{"plan", "acceptEdits", "bypass"}) {
 		t.Fatalf("launch prefs = %d %s", resp.StatusCode, raw)
 	}
