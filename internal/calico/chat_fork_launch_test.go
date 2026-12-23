@@ -25,15 +25,17 @@ func shortForkChecks(t *testing.T) {
 	t.Cleanup(func() { forkCheckWait, forkCheckEvery = wait, every })
 }
 
-func stubCodexBin(t *testing.T, dir string) {
+func stubCodexBin(t *testing.T, dir string) { stubAgentBin(t, dir, "codex") }
+
+func stubAgentBin(t *testing.T, dir, kind string) {
 	t.Helper()
-	prev, had := binCache.Load("codex")
-	binCache.Store("codex", writeExecutable(t, dir, "codex", "#!/bin/sh\nexit 0\n"))
+	prev, had := binCache.Load(kind)
+	binCache.Store(kind, writeExecutable(t, dir, kind, "#!/bin/sh\nexit 0\n"))
 	t.Cleanup(func() {
 		if had {
-			binCache.Store("codex", prev)
+			binCache.Store(kind, prev)
 		} else {
-			binCache.Delete("codex")
+			binCache.Delete(kind)
 		}
 	})
 }

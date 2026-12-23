@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"maps"
@@ -540,29 +541,51 @@ func (s *Server) releaseOffDuty(ctx context.Context, a AgentView, e Ended) bool 
 		return false
 	}
 	e.Reason, e.Ended = "off_duty", *a.Updated // by when it last worked, where its off-duty row sat
-	if s.record(&e, true) != nil {
+	if err := s.closeToHistory(ctx, a.PaneID, a.WorkspaceID, &e, still); err != nil {
+		if err != errCloseOff {
+			log.Printf("off duty: keeping %s: %v", a.PaneID, err)
+		}
 		return false
-	}
-	if !still() { // asked again once saved, right before the close, holding no lock across it
-		s.forgetSession(e.Kind, "", e.Session)
-		return false
-	}
-	if err := s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": a.WorkspaceID}, nil); err != nil && !isHerdrNotFoundErr(err) {
-		s.forgetSession(e.Kind, "", e.Session)
-		log.Printf("off duty: keeping %s: close workspace %s: %v", a.PaneID, a.WorkspaceID, err)
-		return false
-	}
-	if s.sup != nil {
-		// A list taken before the close, handed over soon after it, must neither
-		// forget the entry nor pick the pane again; the loop that closed it
-		// holds it as closed (endingSeen) for as long as lists still show it.
-		s.sup.mu.Lock()
-		s.sup.recordRecentlyClosedPaneLocked(a.PaneID, time.Now())
-		s.sup.mu.Unlock()
 	}
 	s.excludeSession(e.Kind, e.Session) // no new pane here guesses it is theirs
 	log.Printf("off duty: %s (%s %s) went to history", a.PaneID, e.Kind, e.Session)
 	return true
+}
+
+var errCloseOff = errors.New("the session moved on")
+
+// closeToHistory saves e, the session in pane, in history, then closes its
+// workspace ws. still, asked once more after the save and right before the
+// close, holding no lock across it, calls it off (errCloseOff). Whatever fails
+// leaves the pane open and no entry.
+func (s *Server) closeToHistory(ctx context.Context, pane, ws string, e *Ended, still func() bool) (err error) {
+	if s.sup != nil {
+		// A list taken before the close, however soon after the save it lands,
+		// must neither forget the entry nor pick the pane again; the loop that
+		// closed it holds it as closed (endingSeen) for as long as lists still
+		// show it.
+		mark := func(closed bool) {
+			s.sup.mu.Lock()
+			defer s.sup.mu.Unlock()
+			if s.sup.recordRecentlyClosedPaneLocked(pane, time.Now()); !closed {
+				delete(s.sup.gc.recentlyClosed, pane)
+			}
+		}
+		mark(true)
+		defer func() { mark(err == nil) }()
+	}
+	if err := s.record(e, true); err != nil {
+		return err
+	}
+	if !still() {
+		s.forgetSession(e.Kind, "", e.Session)
+		return errCloseOff
+	}
+	if err := s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": ws}, nil); err != nil && !isHerdrNotFoundErr(err) {
+		s.forgetSession(e.Kind, "", e.Session)
+		return fmt.Errorf("close workspace %s: %w", ws, err)
+	}
+	return nil
 }
 
 // paneKeepsWork: closing a's pane would lose something, as herdr names another

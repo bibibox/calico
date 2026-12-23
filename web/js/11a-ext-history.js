@@ -456,10 +456,15 @@
   // draft and files; a parked one's wait there, as they would on a pane resuming it. Only the pane's latest
   // release follows, and only while the pane stays empty: one running again (any conversation) keeps its page.
   const releasedPanes = new Map(); // pane id → the agent that last left it
+  let leftOpen = null; // the agent that left the open pane: reopened elsewhere (another tab's switchRun), its page goes along
   function followReleasedPanes(prevAgents, nextAgents) {
     const left = new Set((nextAgents || []).map((b) => b?.pane_id));
+    const on = leftOpen && view === "pane" && current === leftOpen.pane_id && runSwitch !== current && !left.has(current)
+      && (nextAgents || []).find((b) => sidOf(b) === sidOf(leftOpen));
+    if (on) { leftOpen = null; replaceHash("#/p/" + encodeURIComponent(on.pane_id)); route(); }
     const gone = (prevAgents || []).filter((a) => a?.sid && !a.machine && !a.hub && !left.has(a.pane_id));
     if (!gone.length) return;
+    leftOpen = gone.find((a) => view === "pane" && a.pane_id === current) || leftOpen;
     for (const a of gone) releasedPanes.set(a.pane_id, a);
     loadHistory({ force: true }).then(() => {
       for (const a of gone) {

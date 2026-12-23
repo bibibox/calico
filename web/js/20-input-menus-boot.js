@@ -2878,6 +2878,16 @@
   // on the pane it was closed in. Left for elsewhere while it ran, the user stays there. Only from a pane
   // whose actions say fork; the branch, the same agent here, shows its messages at once as the pane did (echo).
   const forkingPanes = new Set();
+  // A session whose launch failed waits in history (d.history_id): the toast says why and leads there, and so does a
+  // page still on pane, the one it was closed in.
+  function launchAside(d, pane = "", label = tx("common.view", "查看")) {
+    const hid = d?.history_id ? String(d.history_id) : "";
+    const open = () => { location.hash = "#/h/" + encodeURIComponent(hid); };
+    if (hid) loadHistory({ force: true }).catch(() => {});
+    toast(d?.error || tx("launch.failed", "启动失败：{err}", { err: "" }), "attn", hid ? { action: { label, run: open } } : null);
+    if (hid && pane && view === "pane" && current === pane) open();
+    return true;
+  }
   async function forkPaneMsg(btn, m, session) {
     const src = current, v = find(src);
     if (view !== "pane" || !actsOf(v).fork || !session || forkingPanes.has(src)) return;
@@ -2885,13 +2895,7 @@
     btn.disabled = true;
     const draft = m.kind === "user" ? parseUserParts(m.text).bodyRaw : "";
     let failed = false;
-    const aside = (d, pane = "") => {
-      const hid = d?.history_id ? String(d.history_id) : "";
-      const open = () => { location.hash = "#/h/" + encodeURIComponent(hid); };
-      if (hid) loadHistory({ force: true }).catch(() => {});
-      toast(d?.error || tx("fork.failed", "分叉没有成功"), "attn", hid ? { action: { label: tx("fork.viewBranch", "查看分支"), run: open } } : null);
-      if (hid && pane && view === "pane" && current === pane) open();
-    };
+    const aside = (d, pane) => launchAside({ ...d, error: d?.error || tx("fork.failed", "分叉没有成功") }, pane, tx("fork.viewBranch", "查看分支"));
     // key: the branch's own conversation, whichever pane it opened in.
     const settled = (last, pane, key) => {
       if (last?.error) {

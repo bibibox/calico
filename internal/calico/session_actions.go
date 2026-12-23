@@ -31,9 +31,7 @@ type sessionActions struct {
 	Approve    bool `json:"approve,omitempty"`    // its terminal dialogs are answered here (superAskAnswer)
 	Fork       bool `json:"fork,omitempty"`       // a message forks it (forkPane)
 	Suggest    bool `json:"suggest,omitempty"`    // the next-line suggestion (paneSuggestion)
-	Model      bool `json:"model,omitempty"`      // its model changes while it runs: nothing offers that yet
-	Effort     bool `json:"effort,omitempty"`     // likewise its thinking effort
-	Permission bool `json:"permission,omitempty"` // likewise its permission mode
+	Permission bool `json:"permission,omitempty"` // its permission mode changes while it runs: nothing offers that yet
 	Echo       bool `json:"echo,omitempty"`       // a sent message shows at once, until its transcript line lands
 	Early      bool `json:"early,omitempty"`      // reopened with a first message, its pane opens first (launchEarly)
 	Remind     bool `json:"remind,omitempty"`     // a session reminder can name it (session_reminders.go)
@@ -46,6 +44,9 @@ type sessionActions struct {
 	// Takeover: it continues in a herdr pane from here; takeoverStop ends
 	// what runs it first, so the page asks before.
 	Takeover string `json:"takeover,omitempty"`
+	// Model: its model and thinking effort change (changeModel); modelReopen
+	// ends its run and reopens it with them, so the page asks before.
+	Model string `json:"model,omitempty"`
 	// Resume: the launch args that reopen it in a pane (resumeArgs).
 	Resume []string `json:"resume,omitempty"`
 }
@@ -58,6 +59,9 @@ const (
 
 	takeoverStop   = "stop"   // ends what runs it (as Ctrl-C would), then continues it
 	takeoverResume = "resume" // nothing runs it: just continues it
+
+	modelLive   = "live"   // from its next turn on, as it runs
+	modelReopen = "reopen" // on a new run of the same conversation
 )
 
 // ptr is a as a list's copy shows it: nil when it allows nothing.
@@ -94,6 +98,7 @@ type paneFacts struct {
 	born     bool   // a personal session this Hub started (Herdr.born)
 	custom   bool   // started by a custom command (markCustomCommandPane)
 	node     bool   // judged on a node, which forks and suggests nothing
+	daemon   bool   // a Codex the shared daemon runs (codexTitleFor)
 	readable bool   // its conversation reads here (readsTranscript)
 }
 
@@ -105,7 +110,7 @@ var echoKindRe = regexp.MustCompile(`(?i)^(?:codex|claude)(?:$|[-_])`)
 // conversation (else it is terminal-only). A personal session (not a worker's,
 // the router's or Dream's) adds its reminder, a local Codex its questions, and
 // a local Claude Code or Codex this Hub started, not by a custom command,
-// forks (forkSource). A stale pane only reads.
+// forks and changes model (forkSource). A stale pane only reads.
 func paneActions(f paneFacts) *sessionActions {
 	if f.stale {
 		return sessionActions{Read: f.agent && f.readable}.ptr()
@@ -121,6 +126,12 @@ func paneActions(f paneFacts) *sessionActions {
 	a.Suggest = local && !f.node && !f.system && native
 	a.Answer = local && personal && canonicalSessionKind(f.kind) == "codex"
 	a.Fork = local && !f.node && personal && native && f.born && !f.custom && f.session != ""
+	switch {
+	case a.Fork && f.daemon:
+		a.Model = modelLive
+	case a.Fork:
+		a.Model = modelReopen
+	}
 	a.Remind = personal && remindable(f.kind, f.session, f.machine)
 	return a.ptr()
 }
@@ -134,6 +145,7 @@ func (s *Server) setPaneActions(v *AgentView, managed bool) {
 		f.readable = s.readsTranscript(v.Kind, v.Machine)
 		if v.Machine == "" && (v.Kind == "claude" || v.Kind == "codex") && s.herdr != nil {
 			f.born, f.custom = s.herdr.Born(v.PaneID), s.isCustomCommandPane(v.PaneID)
+			f.daemon = v.Kind == "codex" && s.onCodexDaemon(v.PaneID, v.Session)
 		}
 	}
 	v.Actions = paneActions(f)

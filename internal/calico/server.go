@@ -1618,7 +1618,12 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		label = body.Name
 	}
 	launch := manualLaunch(body.Kind, kind, plugin, body.Model, body.Effort, body.Args, s.engineDefaultEfforts())
-	launch.flags = append(launch.flags, perm...)
+	again, _ := r.Context().Value(reopeningKey{}).(*reopening)
+	if again != nil { // only Calico's own reopening keeps a permission mode
+		body.Permission = again.perm
+		perm, _ = launchPermissionArgs(kind, again.perm)
+	}
+	launch.flags = slices.Insert(launch.flags, len(launch.flags)-len(body.Args), perm...) // a resume's args stay last
 	fresh := len(body.Args) == 0 && !s.node
 	run := agentRun{canon: kind, plugin: plugin, name: body.Name, cwd: cwd, label: label, prompt: body.Prompt, perm: body.Permission,
 		launch: launch, fresh: fresh, born: fresh || s.continuesCalicoBorn(body.Args), id: id}
@@ -1628,8 +1633,11 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	if !fresh && plugin == nil {
 		run.fork = s.forkBranchOf(kind, body.Args, cwd, launch.model, launch.effort)
 	}
+	if again != nil {
+		run.fork, run.aside = again.entry, reopenAsideMsg // checked as a fork's branch is: it runs and writes this session, or goes back to history
+	}
 	// A fork's branch answers once it is seen to run it: a refusal keeps its text where it was typed.
-	if early && run.fork == nil {
+	if early && (run.fork == nil || again != nil) {
 		ctx, reply = earlyLaunchReply(ctx, w, id, cwd)
 	}
 	s.runAgent(ctx, run, reply, nil)
@@ -1645,9 +1653,10 @@ type agentRun struct {
 	perm             string // permission mode picked for it, its flags in launch.flags
 	launch           agentLaunchPlan
 	fresh, born      bool
-	fork             *Ended     // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
-	id               *launchSID // its sid, reserved by the caller, which settles it
-	resumed          string     // the session resume-send reopens: its first task waits for resumedOn
+	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
+	aside            func(why error) string // tells why fork went back to history, forkAsideMsg by default
+	id               *launchSID             // its sid, reserved by the caller, which settles it
+	resumed          string                 // the session resume-send reopens: its first task waits for resumedOn
 }
 
 // runAgent starts a and hands it its first task, answering through reply:
@@ -1693,7 +1702,11 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 			if rebound {
 				paneID = ""
 			}
-			reply(409, map[string]any{"code": "fork_unwritable", "error": forkAsideMsg(why), "history_id": s.putForkAside(paneID, wsID, a.fork)})
+			aside := forkAsideMsg
+			if a.aside != nil {
+				aside = a.aside
+			}
+			reply(409, map[string]any{"code": "fork_unwritable", "error": aside(why), "history_id": s.putForkAside(paneID, wsID, a.fork)})
 			return
 		}
 	}

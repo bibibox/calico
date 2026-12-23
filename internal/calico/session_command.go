@@ -72,7 +72,7 @@ type commandRunner func(w http.ResponseWriter, r *http.Request, t commandTarget,
 func (s *Server) commandFor(action string) commandRunner {
 	var run func(w http.ResponseWriter, r *http.Request, action string, t commandTarget, input json.RawMessage)
 	switch action {
-	case "prompt", "text", "keys", "interrupt", "close", "fork", "send-now", "withdraw":
+	case "prompt", "text", "keys", "interrupt", "close", "fork", "model", "send-now", "withdraw":
 		run = s.paneCommand
 	case "stop":
 		return func(w http.ResponseWriter, r *http.Request, t commandTarget, _ json.RawMessage) {

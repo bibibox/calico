@@ -32,7 +32,8 @@ func TestPaneActions(t *testing.T) {
 		{"shell", paneFacts{kind: "", machine: "mac"}, `{"terminal":true,"interrupt":true}`},
 		{"stale shell", paneFacts{stale: true}, `null`},
 		{"stale agent only reads", with(func(f *paneFacts) { f.stale = true }), `{"read":true}`},
-		{"own local Codex", mine, `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt"}`},
+		{"own local Codex", mine, `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"reopen"}`},
+		{"on the shared daemon", with(func(f *paneFacts) { f.daemon = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"live"}`},
 		{"custom command never forks", with(func(f *paneFacts) { f.custom = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"suggest":true,"echo":true,"remind":true,"send":"prompt"}`},
 		{"not started here", with(func(f *paneFacts) { f.born = false }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"suggest":true,"echo":true,"remind":true,"send":"prompt"}`},
 		{"worker's pane", with(func(f *paneFacts) { f.owned, f.born = true, false }), `{"read":true,"terminal":true,"interrupt":true,"approve":true,"suggest":true,"send":"prompt"}`},
@@ -40,7 +41,7 @@ func TestPaneActions(t *testing.T) {
 		{"Dream", with(func(f *paneFacts) { f.system, f.born = true, false }), `{"read":true,"terminal":true,"interrupt":true,"approve":true,"echo":true,"send":"prompt"}`},
 		{"another computer's Claude Code", paneFacts{kind: "claude", session: id, machine: "mac", agent: true, readable: true}, `{"read":true,"terminal":true,"interrupt":true,"approve":true,"echo":true,"remind":true,"send":"prompt"}`},
 		{"on a node", with(func(f *paneFacts) { f.node = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"echo":true,"remind":true,"send":"prompt"}`},
-		{"short Codex id names no reminder", with(func(f *paneFacts) { f.session = "0193f0a2" }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"send":"prompt"}`},
+		{"short Codex id names no reminder", with(func(f *paneFacts) { f.session = "0193f0a2" }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"send":"prompt","model":"reopen"}`},
 		{"Pi bridge", paneFacts{kind: "pi", session: "s1", agent: true, readable: true}, `{"read":true,"terminal":true,"interrupt":true,"approve":true,"remind":true,"send":"prompt"}`},
 		{"unread agent: terminal only", paneFacts{kind: "gemini", agent: true}, `{"terminal":true,"interrupt":true,"approve":true,"send":"prompt"}`},
 	} {

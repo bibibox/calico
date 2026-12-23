@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,7 +32,11 @@ type paneRig struct {
 	sent        []string
 	gets, lists int
 
-	screen    string            // what every pane shows
+	screen    string // what every pane shows
+	cwd       string // where the Claude Code runs, at rest unless busy
+	busy      bool
+	startErr  *HerdrError
+	onRun     func(starts bool) // an agent started, or its workspace closed, under mu
 	onKeys    func(keys string) // a pane took keys, under mu
 	promptErr *HerdrError
 }
@@ -70,6 +75,7 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1]}
 		if id == r.claude {
 			v["agent"], v["agent_session"] = "claude", map[string]any{"kind": "id", "value": paneRigNative}
+			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
 		}
 		return v
 	}
@@ -113,6 +119,24 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 		ws, _ := p["workspace_id"].(string)
 		r.sent = append(r.sent, "close "+ws)
 		maps.DeleteFunc(r.panes, func(_ string, at [2]string) bool { return at[0] == ws })
+		if r.onRun != nil {
+			r.onRun(false)
+		}
+	case "pane.process_info":
+		return map[string]any{"process_info": map[string]any{"pane_id": id,
+			"foreground_processes": []map[string]any{{"pid": os.Getpid(), "name": "claude", "argv": []string{"claude"}}}}}, nil, false
+	case "workspace.create":
+		r.panes["w9:p1"] = [2]string{"w9", "t9"}
+		return map[string]any{"workspace": map[string]any{"workspace_id": "w9"}, "root_pane": map[string]any{"pane_id": "w9:p1"}}, nil, false
+	case "agent.start":
+		if r.startErr != nil {
+			return nil, r.startErr, false
+		}
+		r.claude = id
+		r.sent = append(r.sent, fmt.Sprintf("start %s %v", id, p["args"]))
+		if r.onRun != nil {
+			r.onRun(true)
+		}
 	}
 	return map[string]any{}, nil, false
 }
