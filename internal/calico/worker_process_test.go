@@ -3,6 +3,7 @@ package calico
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -516,6 +517,7 @@ func TestPaneHelperProcess(t *testing.T) {
 	if os.Getenv("CALICO_TEST_PANE_HELPER") != "1" {
 		return
 	}
+	fmt.Println(os.Getpid())
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	os.Exit(0)
 }
@@ -538,8 +540,9 @@ func TestWorkerSettleWithRealPersistentHelperAndQuietLegitWaiting(t *testing.T) 
 	}
 
 	// Start a pane shell holding a real persistent `gopls` child (no work jobs).
+	// It runs in the foreground: dash gives a background job /dev/null as stdin.
 	shellCmd := exec.CommandContext(ctx, "sh", "-c",
-		`CALICO_TEST_PANE_HELPER=1 "$1" -test.run=^TestPaneHelperProcess$ <&0 & child=$!; echo "$child"; read _; kill "$child" 2>/dev/null; wait "$child" 2>/dev/null`,
+		`CALICO_TEST_PANE_HELPER=1 "$1" -test.run=^TestPaneHelperProcess$; :`,
 		"sh", goplsLink,
 	)
 	stdin, err := shellCmd.StdinPipe()
@@ -563,6 +566,9 @@ func TestWorkerSettleWithRealPersistentHelperAndQuietLegitWaiting(t *testing.T) 
 	}
 	if pid, perr := strconv.Atoi(strings.TrimSpace(line)); perr != nil || pid <= 1 {
 		t.Fatalf("helper child PID = %q, err=%v", line, perr)
+	}
+	if n := len(listDescendantProcs(shellCmd.Process.Pid)); n != 1 {
+		t.Fatalf("pane shell has %d live descendants, want gopls", n)
 	}
 
 	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -740,19 +746,37 @@ func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
 	tmpDir := t.TempDir()
 	stubSrc := filepath.Join(tmpDir, "stub.go")
 	codexBin := filepath.Join(tmpDir, "codex")
-	if err := os.WriteFile(stubSrc, []byte("package main\nimport (\"io\"; \"os\")\nfunc main() { _, _ = io.Copy(io.Discard, os.Stdin) }\n"), 0o600); err != nil {
+	// Run bare, the stub is the TUI: it starts its app-server, then reports its PID.
+	if err := os.WriteFile(stubSrc, []byte(`package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+)
+
+func main() {
+	if len(os.Args) == 1 {
+		srv := exec.Command(os.Args[0], "app-server", "--listen", "unix://", "--managed-daemon")
+		srv.Stdin = os.Stdin
+		if err := srv.Start(); err != nil {
+			panic(err)
+		}
+		fmt.Println(os.Getpid())
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.CommandContext(ctx, "go", "build", "-o", codexBin, stubSrc).CombinedOutput(); err != nil {
 		t.Fatalf("build codex stub: %v\n%s", err, out)
 	}
 
-	// Simulate a pane shell hosting a foreground `codex` process with a
-	// persistent `codex app-server --listen unix:// --managed-daemon` child.
-	shellCmd := exec.CommandContext(ctx, "sh", "-c",
-		`"$1" app-server --listen unix:// --managed-daemon <&0 & child=$!; echo "$child"; read _; kill "$child" 2>/dev/null; wait "$child" 2>/dev/null`,
-		"sh", codexBin,
-	)
+	// A pane shell hosts the foreground `codex`, which keeps a persistent
+	// `codex app-server` child. The `:` stops sh from replacing itself with codex.
+	shellCmd := exec.CommandContext(ctx, "sh", "-c", `"$1"; :`, "sh", codexBin)
 	stdin, err := shellCmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -772,9 +796,12 @@ func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childPID, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || childPID <= 1 {
-		t.Fatalf("helper child PID = %q, err=%v", line, err)
+	codexPID, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || codexPID <= 1 {
+		t.Fatalf("codex PID = %q, err=%v", line, err)
+	}
+	if n := len(listDescendantProcs(shellCmd.Process.Pid)); n != 2 {
+		t.Fatalf("pane shell has %d live descendants, want codex and its app-server", n)
 	}
 
 	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -788,9 +815,9 @@ func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
 		}},
 		processInfo: map[string]PaneProcessInfo{pane: {
 			ShellPID:          shellCmd.Process.Pid,
-			ForegroundGroupID: shellCmd.Process.Pid,
+			ForegroundGroupID: codexPID,
 			ForegroundProcesses: []PaneProcess{{
-				PID:  shellCmd.Process.Pid,
+				PID:  codexPID,
 				Name: "codex",
 				Argv: []string{codexBin},
 			}},

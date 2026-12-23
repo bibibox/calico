@@ -69,7 +69,7 @@ const make = new Function(...Object.keys(stubs), `
   const paneSuggs = new Map();
   ${['composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
     'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'withSessionIDs',
-    'doneTurn', 'paneSuggester', 'clearPaneSuggestion'].map(fn).join('')}
+    'doneTurn', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
   return {
     composerEditor, bindComposer, insertCiteTokenIntoValue, extractSessionCiteTrigger, applySuperInputCiteValue, withSessionIDs, paneSuggester,
     go: (id) => { current = id; },
