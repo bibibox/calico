@@ -1847,7 +1847,7 @@ const ctx = vm.createContext(sandbox);
 vm.runInContext(i18nSrc, ctx);
 const instrumented = appSrc.replace(
   /\n\}\)\(\);\s*$/,
-  "\n  globalThis.__cliAuthTest = { renderRouterAuthNotice, chpHeadState, resolveSuperBusy, superAskHTML, onbRenderFail, onb, setSup: (s) => { sup = normSup(s); }, locEv };\n})();\n"
+  "\n  globalThis.__cliAuthTest = { renderRouterAuthNotice, chpHeadState, resolveSuperBusy, onbRenderFail, onb, setSup: (s) => { sup = normSup(s); }, locEv };\n})();\n"
 );
 vm.runInContext(instrumented, ctx);
 const T = sandbox.__cliAuthTest;
@@ -1867,7 +1867,7 @@ const agyAuthRouter = {
   },
 };
 
-// 1. ZH main-chat auth notice, header state, busy suppression, and superAskHTML.
+// 1. ZH main-chat auth notice, header state, and busy suppression.
 I18N.setLang("zh");
 T.setSup({ router: agyAuthRouter, entries: [{ id: "e1", role: "user", text: "你好", at: "2026-12-03T12:00:00Z" }], workers: [] });
 
@@ -1885,13 +1885,6 @@ assert.equal(zhHead.human, "底层引擎待登录");
 
 assert.equal(T.resolveSuperBusy(agyAuthRouter, [{ id: "e1", role: "user", text: "你好" }], { immediate: true }), null,
   "resolveSuperBusy must return null when stopped on auth error");
-
-const zhAsk = T.superAskHTML(
-  { question: "Welcome to the Antigravity CLI. You are currently not signed in.\nSelect login method:", choices: [{ text: "1", label: "Google OAuth", current: true }] },
-  { name: "calico", kind: "agy", pane_id: "w1:p1" }
-);
-assert.ok(zhAsk.includes("Antigravity CLI") && zhAsk.includes("底层引擎待登录（非 Calico 本身）"), "superAskHTML must clarify router login card");
-assert.ok(zhAsk.includes("ask-login-hint") && zhAsk.includes('data-act="login-retry"'), "superAskHTML must include loginAuthHintHTML + retry button");
 
 // Verify claude, codex, pi, omp, and oh-my-pi command mapping too.
 const claudeNotice = T.renderRouterAuthNotice({ alive: false, status: "asleep", kind: "claude", error: { code: "auth", reason: "not_signed_in", kind: "claude" } });

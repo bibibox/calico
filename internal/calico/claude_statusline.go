@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,8 @@ var claudeSessionHooks = map[string]any{"SessionStart": []any{map[string]any{"ho
 }}}}}
 
 // claudeSettingsArgs gives a Claude Code launch on this machine Calico's own
-// settings, for this process only: claudeSessionHooks; when statusLine,
+// settings, for this process only: claudeSessionHooks and the hook that puts
+// its requests for leave to this Hub (claudeAskHook); when statusLine,
 // Calico's status line, unless the user's or the project's settings draw one
 // (Orca's own hook counts as none: it draws only inside Orca); and for a model
 // that carries its Magpie, the model alone and that Magpie (magpieLaunch). A
@@ -83,7 +85,11 @@ func (s *Server) claudeSettingsArgs(ctx context.Context, args []string, cwd stri
 	if own {
 		return args, nil
 	}
-	settings := map[string]any{"hooks": claudeSessionHooks}
+	hooks := maps.Clone(claudeSessionHooks)
+	if !s.node && !slices.Contains(append(slices.Clone(args), fixed...), "--dangerously-skip-permissions") { // a node's Hub reads its dialogs off their screen; one started to ask nothing (bypassArgs) has them answered there
+		hooks["PermissionRequest"] = []any{map[string]any{"hooks": []any{s.claudeAskHook()}}}
+	}
+	settings := map[string]any{"hooks": hooks}
 	if statusLine && !s.drawsStatusLine(cwd) {
 		cmd := shellQuote(s.calicoBinFor("")) + " _statusline " + shellQuote(s.statusLineDir())
 		settings["statusLine"] = map[string]string{"type": "command", "command": cmd}

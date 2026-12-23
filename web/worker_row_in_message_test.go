@@ -818,7 +818,7 @@ function createEnv() {
   E.T.renderSuper();
   E.T.expandPending();
   assert.equal(E.T.blockedAskPendingItems().length, 1);
-  assert.equal(E.getEl("#pending-list").querySelector('[data-pq-ask-choice="0"]').textContent, "Compact");
+  assert.equal(E.getEl("#pending-list").querySelector('[data-choice="0"]').textContent, "Compact");
   for (const row of [mainRow, tdRow]) {
     assert.equal(row.querySelector(".dl-state").textContent, E.T.t("dispatch.blocked"));
   }

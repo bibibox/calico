@@ -1143,10 +1143,14 @@ func cliStop(args []string) error {
 }
 
 func cliAnswer(args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: calico answer <worker ID like w59 | name> <choice number | label words | esc>")
+	ask := ""
+	if i := slices.Index(args, "--ask"); i >= 0 && i+1 < len(args) {
+		ask, args = args[i+1], slices.Delete(slices.Clone(args), i, i+2)
 	}
-	b, err := cliCall("POST", "/api/super/answer", map[string]any{"worker": args[0], "choice": strings.Join(args[1:], " ")})
+	if len(args) < 2 {
+		return fmt.Errorf("usage: calico answer <worker ID like w59 | name> <choice number | label words | esc> [--ask <dialog ID, as its BLOCKED notice gives>]")
+	}
+	b, err := cliCall("POST", "/api/super/answer", map[string]any{"worker": args[0], "choice": strings.Join(args[1:], " "), "ask": ask})
 	if err == nil {
 		printResult(b)
 	}

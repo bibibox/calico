@@ -108,8 +108,7 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	contains(app, `class="ask-login-text"`, "hint text wrapper class")
 	// Live confirmation card path (askHTML).
 	contains(app, "const cardText = [a.question || \"\", a.screen || \"\",", "askHTML builds card text from question/screen/choices")
-	contains(app, "const loginHint = loginAuthHintHTML(cardText);", "askHTML computes the hint")
-	contains(app, "      ${loginHint}\n    </div>`;", "askHTML appends the hint as the last card child")
+	contains(app, "      ${loginAuthHintHTML(cardText)}\n    </div>`;", "askHTML appends the hint as the last card child")
 	// Historical thread ask-card path (renderThreadGroup).
 	contains(app, "const askLoginHint = loginAuthHintHTML([m.input || \"\", m.text || \"\", ...(m.options || [])].join(\"\\n\"));", "thread ask branch computes the hint from message fields")
 	contains(app, "        + askLoginHint\n        + `</div>`;", "thread ask-card appends the hint before closing")

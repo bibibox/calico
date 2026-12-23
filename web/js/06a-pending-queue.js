@@ -421,34 +421,23 @@
   }
 
   // The queue is not drawn again each second: a countdown's time stays on the live card.
-  function askQueueNotes(call) {
-    return askCallNotes(call).map((t) => t.replace(/^(⚠ Claude Code will automatically \w+ this request) in .*$/, "$1"));
+  function askQueueNote(note) {
+    return String(note || "").replace(/^(⚠ .*) in \d+:\d\d\b.*$/gm, "$1");
   }
+  // A queued dialog's row: the same body and buttons as its live card, which the row names (data-ask-*) so a stale click
+  // is refused. A pane whose actions don't say approve (answerAsk's own check) shows them disabled; opening it stays.
   function renderPendingAskActions(p) {
-    // Each answer button carries the dialog id it shows, so a stale click is refused. A pane whose actions
-    // don't say approve (answerAsk's own check) shows its answers disabled; viewing and opening it stay.
-    const off = p.sending || !actsOf(find(p.paneId)).approve;
-    const it = askShowing(p.asking);
-    const pane = esc(p.paneId), act = ` data-pq-ask-id="${esc(p.asking?.key || p.asking?.id || "")}"${it ? ` data-pq-ask-int="${esc(it)}"` : ""}${off ? " disabled" : ""}`;
+    const a = p.asking, off = p.sending || !actsOf(find(p.paneId)).approve;
+    const open = (label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-pq-open-worker="${esc(p.paneId)}">${esc(label)}</button>`;
+    const viewTerm = tx("calico.askViewTerm", "查看终端"), goTo = tx("calico.askOpen", "打开 →");
     // What it asks leave for shows too: its reason alone is only the agent's word.
-    const call = p.asking?.call;
-    const qHtml = (p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "")
-      + (call ? `<pre class="pq-ask-call">${esc(call.detail)}</pre>` + askQueueNotes(call).map((t) => `<div class="pq-ask-note">${esc(t)}</div>`).join("") : "");
-    const loginHintHtml = p.loginHint || "";
-    const openTermBtn = (p.isRouterLogin || loginHintHtml)
-      ? `<button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askViewTerm", "查看终端"))}</button>`
-      : "";
-    if (p.choices.length) {
-      const btns = p.choices.map((c, idx) => `<button type="button" class="pq-opt${(c.current || idx === 0) ? " is-primary" : ""}" data-pq-ask-pane="${pane}" data-pq-ask-choice="${idx}"${act}>${esc(askChoiceSaid(p.asking, c) || c.text || String(idx + 1))}</button>`).join("");
-      return `<div class="pq-row-body">${qHtml}<div class="pq-opts">${btns}<button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>${esc(tx("calico.askEscCancel", "Esc 取消"))}</button>${openTermBtn}</div>${loginHintHtml}</div>`;
-    }
-    if (p.asking) {
-      if (p.asking.freeform) {
-        return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><button type="button" class="pq-opt is-primary" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button><button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>${esc(tx("calico.askEscCancel", "Esc 取消"))}</button></div>${loginHintHtml}</div>`;
-      }
-      return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><button type="button" class="pq-opt is-primary" data-pq-ask-pane="${pane}" data-pq-ask-key="enter"${act}>${esc(tx("calico.askConfirm", "确认 ↵"))}</button><button type="button" class="pq-opt is-ghost" data-pq-ask-pane="${pane}" data-pq-ask-key="esc"${act}>Esc</button><button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button></div>${loginHintHtml}</div>`;
-    }
-    return `<div class="pq-row-body">${qHtml}<div class="pq-opts"><span class="pq-loading">${esc(tx("calico.askLoading", "读取确认项…"))}</span><button type="button" class="pq-opt is-ghost" data-pq-open-worker="${pane}">${esc(tx("calico.askOpen", "打开 →"))}</button></div>${loginHintHtml}</div>`;
+    const call = a?.call && { ...a.call, note: askQueueNote(a.call.note) };
+    const body = (p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "")
+      + (call ? `<div class="ctx">${askBodyHTML(readDialog("", call).blocks)}</div>` : "");
+    const opts = !a ? `<div class="pq-opts"><span class="pq-loading">${esc(tx("calico.askLoading", "读取确认项…"))}</span>${open(goTo)}</div>`
+      : a.freeform && !p.choices.length ? askOptsHTML(a, { off, more: open(goTo, "is-primary") })
+        : askOptsHTML(a, { off, more: p.isRouterLogin || p.loginHint || call ? open(viewTerm) : p.choices.length ? "" : open(goTo) });
+    return `<div class="pq-row-body" data-ask-pane="${esc(p.paneId)}" data-ask-id="${esc(a?.key || a?.id || "")}" data-ask-interaction="${esc(askShowing(a))}">${body}${opts}${p.loginHint || ""}</div>`;
   }
 
   function renderPendingBar(opts = {}) {
@@ -531,7 +520,7 @@
           p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
           p.sending ? 1 : 0, p.loading ? 1 : 0,
           p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0,
-          p.asking?.call ? [p.asking.call.detail, askQueueNotes(p.asking.call)] : 0,
+          p.asking?.call ? { ...p.asking.call, note: askQueueNote(p.asking.call.note) } : 0,
           p.kind === "ask" && actsOf(find(p.paneId)).approve ? 1 : 0,
         ]),
       ]);
@@ -695,8 +684,10 @@
     }
     const dis = ev.target.closest("[data-dismiss]");
     if (dis) { ev.preventDefault(); ev.stopPropagation(); dismissPending(dis.dataset.dismiss); return; }
-    const askOpt = ev.target.closest("[data-pq-ask-pane][data-pq-ask-choice], [data-pq-ask-pane][data-pq-ask-key]");
-    if (askOpt) { ev.preventDefault(); ev.stopPropagation(); answerPendingAsk(askOpt.dataset.pqAskPane, askOpt.dataset.pqAskChoice ?? null, askOpt.dataset.pqAskKey || "", askOpt.dataset.pqAskId, askOpt.dataset.pqAskInt); return; }
+    const row = ev.target.closest("[data-ask-pane]");
+    if (row && ev.target.closest("[data-ask-full]")) { ev.preventDefault(); ev.stopPropagation(); row.classList.toggle("is-full"); return; }
+    const askOpt = row && ev.target.closest("[data-choice], [data-k]");
+    if (askOpt) { ev.preventDefault(); ev.stopPropagation(); answerPendingAsk(row.dataset.askPane, askOpt.dataset.choice ?? null, askOpt.dataset.k || "", row.dataset.askId, row.dataset.askInteraction); return; }
     if (ev.target.closest("[data-toggle-pending]")) {
       ev.preventDefault();
       ev.stopPropagation();

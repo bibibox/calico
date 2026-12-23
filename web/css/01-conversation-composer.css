@@ -3250,52 +3250,40 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .live-working .meta { flex: none; font: 11.5px/18px var(--sans); color: var(--fg-3); opacity: .8; font-variant-numeric: tabular-nums; }
 .live-working pre { margin: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow: hidden; max-height: 4.5em; }
 
-/* ─── approval: a calm decision sheet ─── */
+/* ─── approval: one look for the live card and its row in the to-do queue (.pq-row-body) ─── */
 .ask {
   background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg);
   overflow: hidden; animation: rise .22s ease-out;
 }
-.ask-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; font-size: 12px; color: var(--fg-3); }
+.ask-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px 0; font-size: 12px; color: var(--fg-3); }
 .ask-head .who { color: var(--fg-2); font-weight: 500; }
 .ask-head .spacer { flex: 1; }
 .ask-head button { border: 0; background: none; color: var(--fg-3); font-size: 12px; padding: 2px 4px; }
 .ask-head button:hover { color: var(--fg); }
-.ask-q { padding: 10px 18px 16px; }
-.ask-q .q { font-size: 16px; font-weight: 600; letter-spacing: -.01em; line-height: 1.45; text-wrap: pretty; }
-.ask-q .ctx { margin-top: 8px; max-height: 32vh; overflow: auto; color: var(--fg-2); font-size: 13.5px; line-height: 1.65; overflow-wrap: anywhere; }
-.ask-q .ctx p { margin: 0 0 6px; text-wrap: pretty; }
-.ask-q .ctx p:last-child, .ask-q .ctx pre:last-child { margin-bottom: 0; }
-.ask-q .ctx-code { margin: 2px 0 8px; padding: 7px 10px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); font: 12.5px/1.5 var(--mono); color: var(--fg); white-space: pre-wrap; word-break: break-all; }
+.ask-q { padding: 8px 14px 0; }
+.ask-q .q { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--fg); text-wrap: pretty; }
+.ask > .pq-opts { padding: 8px 14px 12px; }
+.pq-opt .d { display: block; margin-top: 1px; font-size: 11.5px; color: var(--fg-3); font-weight: 400; }
+.ask-q .ctx { margin-top: 6px; max-height: 32vh; overflow: auto; }
+:is(.ask-q, .pq-row-body) .ctx { color: var(--fg-2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+:is(.ask-q, .pq-row-body) .ctx p { margin: 0 0 6px; text-wrap: pretty; }
+:is(.ask-q, .pq-row-body) .ctx > :is(p, pre):last-child { margin-bottom: 0; }
+:is(.ask-q, .pq-row-body) .ctx-code { margin: 2px 0 8px; padding: 7px 10px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); font: 12px/1.5 var(--mono); color: var(--fg); white-space: pre-wrap; word-break: break-all; }
 /* Long code shows its first lines, the last one fading, till Show all (.is-full, toggleAskFull). */
-.ask:not(.is-full) .ctx-code.is-long { max-height: 8em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+:is(.ask, .pq-row-body):not(.is-full) .ctx-code.is-long { max-height: 8em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .ask-more, .ask-less { margin: 0 0 8px; border: 0; padding: 2px 0; background: none; color: var(--accent); font-size: 12.5px; }
 .ask-more:hover, .ask-less:hover { text-decoration: underline; }
-.ask.is-full .ask-more, .ask:not(.is-full) .ask-less { display: none; }
+:is(.ask, .pq-row-body).is-full .ask-more, :is(.ask, .pq-row-body):not(.is-full) .ask-less { display: none; }
 .ask-raw { margin: 0 16px 12px; padding: 10px 12px; max-height: 30vh; overflow: auto; border-radius: 10px; background: var(--term-bg); border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
-.choices { border-top: 1px solid var(--line); }
-.choice {
-  display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 16px; text-align: left;
-  border: 0; border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px;
-  transition: background .12s;
-}
-.choice:last-child { border-bottom: 0; }
-.choice:hover { background: var(--bg-2); }
-.choice:active { background: var(--bg-3); }
-.choice .n { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--line-2); font: 500 11.5px var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-2); }
-.choice .l { flex: 1; min-width: 0; }
-.choice .l .d { display: block; margin-top: 2px; font-size: 12.5px; color: var(--fg-3); font-weight: 400; }
-.choice .hint { font-size: 11px; color: var(--fg-3); }
-.choice.current .n { background: var(--fg); border-color: var(--fg); color: var(--bg); }
-.choice.current .l { font-weight: 500; }
 .ask-freeform {
   display: flex; align-items: center; gap: 8px;
-  padding: 8px 12px 8px 16px; border-top: 1px solid var(--line);
+  padding: 4px 10px 4px 14px; border-top: 1px solid var(--line);
   background: var(--bg); transition: background-color .12s ease;
 }
 .ask-freeform:focus-within { background: var(--bg-2); }
 .ask-freeform-input {
   flex: 1 1 auto; min-width: 0; border: 0; outline: 0; padding: 6px 0;
-  background: transparent; color: var(--fg); font: 400 14px/1.45 var(--sans);
+  background: transparent; color: var(--fg); font: 400 13px/1.45 var(--sans);
 }
 .ask-freeform-input::placeholder { color: var(--fg-3); }
 .ask-freeform-input:disabled { opacity: .6; }
@@ -3308,14 +3296,6 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-freeform-send:active { opacity: .78; }
 .ask-freeform-send:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .ask-freeform-send:disabled { opacity: .38; cursor: default; }
-.ask-keys { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg-2); }
-.ask-keys button {
-  height: 32px; min-width: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2);
-  background: var(--bg); font-size: 13px; color: var(--fg-2);
-}
-.ask-keys button.go { margin-left: auto; background: var(--fg); border-color: var(--fg); color: var(--bg); font-weight: 500; }
-.ask-keys button:hover { color: var(--fg); }
-.ask-keys button.go:hover { color: var(--bg); opacity: .9; }
 /* A pane's live sheet (#live, #wd-live) takes at most 40% of its chat, the thread above keeping the rest; a long
    one scrolls inside under its head, which holds the fold. Folded (toggleAskFold), only the head shows, as one
    line: the pending dot, the question and Expand. */
@@ -4401,11 +4381,6 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .pq-ask-q {
   font-size: 12px; line-height: 1.42; color: var(--fg-2); overflow-wrap: break-word;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.pq-ask-note { font-size: 12px; line-height: 1.42; color: var(--attn); overflow-wrap: anywhere; }
-.pq-ask-call {
-  margin: 0 0 8px; padding: 6px 9px; max-height: 6.6em; overflow: auto; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--bg-2); color: var(--fg); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .pq-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .pq-opt {

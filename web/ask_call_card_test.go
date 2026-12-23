@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-// A dialog whose call the Hub laid out (askCall): the agent's reason is the
-// title, the command keeps its lines, never lends the title a "?", and the
-// stock choices read in the page's language. Any other dialog reads as before.
+// A dialog the Hub says the meaning of reads by that alone, whoever asks: the
+// agent's reason is the title, the command keeps its lines, and each choice
+// reads by what it does. Any other dialog shows its terminal's words. The live
+// card and the to-do queue show one alike.
 func TestAskCallCard(t *testing.T) {
 	t.Parallel()
 	js := filepath.Join(t.TempDir(), "app.js")
@@ -25,61 +26,90 @@ func TestAskCallCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	said := string(src[strings.Index(string(src), "function askSaid("):strings.Index(string(src), "function readDialog(")])
-	keys := regexp.MustCompile(`"(calico\.ask\w+)"`).FindAllStringSubmatch(said, -1)
-	if len(keys) < 14 {
+	card := string(src[strings.Index(string(src), "function askTitle("):strings.Index(string(src), "function submitAskFreeform(")])
+	for _, own := range []string{"Claude", "Codex", "codex", "claude", "Yes", "source ==="} {
+		if strings.Contains(regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(card, ""), own+" ") || strings.Contains(card, `"`+own) {
+			t.Errorf("the card knows an agent by %q: that belongs to its adapter in the Hub", own)
+		}
+	}
+	keys := regexp.MustCompile(`"(calico\.ask\w+)"`).FindAllStringSubmatch(card, -1)
+	if len(keys) < 20 {
 		t.Fatalf("only %d phrases", len(keys))
 	}
-	for _, k := range append(keys, []string{"", "calico.askCut"}, []string{"", "calico.askWantsRun"}, []string{"", "calico.askWantsEdit"},
-		[]string{"", "calico.askShowLines"}, []string{"", "calico.askShowAll"}, []string{"", "calico.askShowLess"}) {
-		if n := strings.Count(string(i18n), `"`+k[1]+`":`); n != 2 {
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if n := strings.Count(string(i18n), `"`+k[1]+`":`); n != 2 && !seen[k[1]] {
 			t.Errorf("i18n key %s must appear once in zh and once in en, got %d", k[1], n)
 		}
+		seen[k[1]] = true
 	}
 	script := askFoldPrelude + `
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
 const ctx = { esc, tx, showRaw: false, loginAuthHintHTML: () => "", nearBottom: () => true, stick: () => {} };
 vm.createContext(ctx);
 vm.runInContext(cut("const CJK = /", "const LOGIN_AUTH_CARD_RE") + ["askHTML", "askBodyHTML", "toggleAskFull"].map(extractFn).join("\n")
-  + "\n;globalThis.__t = { readDialog, askSaid, askChoiceSaid, askHTML, toggleAskFull };", ctx);
+  + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askOptsHTML, askBodyHTML, toggleAskFull };", ctx);
 const T = ctx.__t;
 const why = "沙箱读不到服务状态。可以只读查询演示服务的规则吗？不改动配置。";
 const lines = Array.from({ length: 12 }, (_, i) => "curl http://127.0.0.1/rules?page=" + i);
-const choices = ["Yes, proceed (y)", "Yes, and don't ask again for commands that start with ` + "`curl`" + ` (p)", "No, and tell Codex what to do differently (esc)"]
-  .map((label, i) => ({ text: String(i + 1), label }));
-const ask = (call, more) => T.askHTML({ id: "d1", question: "Reason: x\n\n$ y", choices, ...(call && { call }), ...more }, "codex");
+const choices = [{ label: "Yes, proceed (y)", act: "allow" }, { label: "x", act: "always", for: "prefix", what: "curl <b>" }, { label: "No", act: "refuse" }];
+const ask = (call, more) => T.askHTML({ id: "d1", question: "Reason: x\n\n$ y", choices, ...(call && { call }), ...more }, "any agent");
+const buttons = (html) => [...html.matchAll(/<button[^>]*class="pq-opt[^"]*"[^>]*>(?:<span>)?([^<]*)/g)].map((m) => m[1]);
 
-let html = ask({ kind: "command", ask: "Would you like to run the following command?", reason: why, detail: lines.join("\n"), note: "One\nTwo" });
+let html = ask({ kind: "command", reason: why, detail: lines.join("\n"), note: "One\nTwo" });
 assert.ok(html.includes('<div class="q">' + why + "</div>"), "the whole reason is the title");
 assert.ok(html.includes('<pre class="ctx-code is-long">' + esc(lines.join("\n")) + "</pre>"), "each line of the command");
 assert.match(html, /data-ask-full>显示全部 12 行<\/button><button type="button" class="ask-less" data-ask-full>收起</);
 assert.ok(html.includes("<p>One</p><p>Two</p>") && html.includes("等你批准运行命令"));
-assert.ok(!html.includes("Reason: x"), "not the terminal's text too");
-assert.deepEqual([...html.matchAll(/class="l">([^<]*)</g)].map((m) => m[1]), ["允许", "允许，以后不再询问以 curl 开头的命令", "拒绝，并告诉它该怎么做"]);
+assert.ok(!html.includes("Reason: x") && !html.includes("data-raw"), "not the terminal's text too, nor a way to one there isn't");
+assert.deepEqual(buttons(html), ["允许", "允许，以后不再询问以 " + esc("curl <b>") + " 开头的命令", "拒绝"], "Esc is the refusal there already");
 assert.deepEqual([...html.matchAll(/data-choice="(\d)"/g)].map((m) => m[1]), ["0", "1", "2"], "each still answers by its place");
+assert.ok(ask({ kind: "command", detail: "ls" }, { screen: "$ ls" }).includes("data-raw"));
 
-html = ask({ kind: "command", ask: "Do you want to proceed?", detail: "ls -l what?" });
-assert.ok(html.includes('<div class="q">允许运行这个命令吗？</div>') && html.includes('<pre class="ctx-code">ls -l what?</pre>') && !html.includes("data-ask-full"));
-html = ask({ kind: "", ask: "Do you want to proceed?", detail: "PY", cut: true });
-assert.ok(html.includes('<div class="q">要继续吗？</div>') && html.includes("只显示了一部分") && html.includes("需要你确认"));
-html = ask({ kind: "edit", ask: "Do you want to create a <b>.txt?", detail: "1 x" });
-assert.ok(html.includes("允许新建 " + esc("a <b>.txt") + " 吗？") && html.includes("等你批准修改文件"));
+for (const [call, title, wants] of [
+  [{ kind: "command", detail: "ls what?" }, "允许运行这个命令吗？", "等你批准运行命令"],
+  [{ kind: "write", what: "a <b>.txt", detail: "+ x" }, "允许新建 a <b>.txt 吗？", "等你批准修改文件"],
+  [{ kind: "write", what: "a.txt", over: true, detail: "+ x" }, "允许覆盖 a.txt 吗？", "等你批准修改文件"],
+  [{ kind: "edit", what: "a.go", detail: "+ x" }, "允许修改 a.go 吗？", "等你批准修改文件"],
+  [{ kind: "edit", detail: "/a\n/b" }, "允许这样修改文件吗？", "等你批准修改文件"],
+  [{ kind: "tool", what: "mcp__db__query", detail: "{}" }, "允许使用 mcp__db__query 吗？", "需要你确认"],
+  [{ kind: "", detail: "PY", cut: true }, "要继续吗？", "可能不完整"],
+]) {
+  html = ask(call);
+  assert.ok(html.includes('<div class="q">' + esc(title) + "</div>") && html.includes(wants), title);
+}
+// Only a part shows: it can be refused, not allowed, also once the page has said its pane takes answers.
+const offs = (h) => opts2(h).map((b) => /data-off/.test(b));
+const opts2 = (h) => h.match(/<button[^>]*data-choice[^>]*>/g);
+html = ask({ kind: "command", detail: "PY", cut: true });
+assert.deepEqual(offs(html), [true, true, false]);
+assert.deepEqual(opts2(html).map((b) => b.includes(" disabled")), [true, true, false]);
+assert.deepEqual(offs(ask({ kind: "command", detail: "PY" })), [false, false, false]);
+const pq = (off) => ({ disabled: false, hasAttribute: (k) => k === "data-off" && off }), btns = [pq(true), pq(false)];
+const { syncAskActs } = load({}, ["syncAskActs"]);
+syncAskActs({ querySelectorAll: () => btns }, true);
+assert.deepEqual(btns.map((b) => b.disabled), [true, false]);
+// Words refuse a request where its agent takes them, and only there.
+assert.ok(ask({ kind: "command", detail: "ls" }, { freeform: true }).includes("写下理由") && !ask({ kind: "command", detail: "ls" }).includes("ask-freeform"));
+assert.equal(T.askChoiceSaid({ label: "Yes, a new kind", act: "always", for: "later" }), "Yes, a new kind", "one it has no words for keeps its own");
 
-// No call: the terminal's text and the agent's own words, as ever.
-html = ask(null, { question: "Pick a color?", choices: [{ text: "1", label: "No" }] });
-assert.ok(html.includes('<div class="q">Pick a color?</div>') && html.includes('class="l">No<') && html.includes("需要你确认"));
-assert.equal(T.askSaid("Yes, and allow this host in the future"), "Yes, and allow this host in the future");
-assert.equal(T.askSaid("Yes, and don’t ask again for: cat O’Brien 'x'"), "允许，以后不再询问：cat O’Brien 'x'", "what it allows, to the letter");
+// No call: the terminal's text and the agent's own words.
+html = ask(null, { question: "Pick a color?", screen: "Pick", choices: [{ text: "1", label: "No" }] });
+assert.ok(html.includes('<div class="q">Pick a color?</div>') && html.includes("需要你确认"));
+assert.deepEqual(buttons(html), ["No", "Esc 取消"]);
 
-// The to-do queue shows the command its buttons answer for, not the agent's reason alone.
-const Q = load({ esc, tx, actsOf: () => ({ approve: true }), find: () => ({}), askShowing: () => "i1", askChoiceSaid: T.askChoiceSaid }, ["renderPendingAskActions", "askCallNotes", "askQueueNotes"]);
-const row = (call) => Q.renderPendingAskActions({ paneId: "w1:p1", who: "codex", summary: why, choices, asking: { id: "d1", choices, call } });
-assert.ok(row({ detail: "rm -r <x>\nls" }).includes('<pre class="pq-ask-call">' + esc("rm -r <x>\nls") + "</pre>"));
-assert.ok(!row({ detail: "x" }).includes("只显示了一部分") && row({ detail: "x", cut: true }).includes("只显示了一部分") && !row(null).includes("<pre"));
-assert.ok(row({ detail: "x", note: "Environment: build box\nDangerous rm" }).includes(">Environment: build box</div>") && row({ detail: "x", note: "a\nDangerous rm" }).includes(">Dangerous rm</div>"), "where it runs, and its warnings");
-assert.ok(row({ detail: "x" }).includes(">允许</button>"));
-assert.match(extractFn("renderPendingBar"), /p\.asking\?\.call \? \[p\.asking\.call\.detail, askQueueNotes\(p\.asking\.call\)\]/, "an open queue is drawn again as these change");
-assert.ok(/this request<\/div>/.test(row({ detail: "x", note: "⚠ Claude Code will automatically block this request in 1:36, to avoid holding up" })), "no time left there, which would stand still");
+// The to-do queue shows the same body and buttons, not the agent's reason alone.
+const env = { esc, tx, actsOf: () => ({ approve: true }), find: () => ({}), askShowing: (a) => a?.interaction?.id || "", askOptsHTML: T.askOptsHTML, askBodyHTML: T.askBodyHTML, readDialog: T.readDialog };
+const Q = load(env, ["renderPendingAskActions", "askQueueNote"]);
+const row = (call, more) => Q.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { id: "d1", interaction: { id: "i1" }, choices, ...(call && { call }) }, ...more });
+const opts = (h) => h.match(/<button[^>]*data-choice[\s\S]*?<\/button>/g);
+assert.deepEqual(opts(row({ kind: "command", detail: "rm" })), opts(ask({ kind: "command", detail: "rm" })), "one look");
+assert.ok(row({ detail: "rm -r <x>\nls" }).includes('<pre class="ctx-code">' + esc("rm -r <x>\nls") + "</pre>") && !row(null).includes("<pre"));
+assert.ok(!row({ detail: "x" }).includes("可能不完整") && row({ detail: "x", cut: true }).includes("可能不完整"));
+assert.ok(row({ detail: "x", note: "Environment: build box\nDangerous rm" }).includes("<p>Environment: build box</p><p>Dangerous rm</p>"), "where it runs, and its warnings");
+assert.ok(row({ detail: "x", note: "⚠ It will block this request in 1:36, to avoid holding up" }).includes("<p>⚠ It will block this request</p>"), "no time left there, which would stand still");
+assert.ok(opts(row({ detail: "x" }, { sending: true })).every((b) => b.includes(" disabled")));
+assert.match(extractFn("renderPendingBar"), /p\.asking\?\.call \? \{ \.\.\.p\.asking\.call, note: askQueueNote/, "an open queue is drawn again as these change");
 
 // A card names all its dialog shows, where the Hub told that; dialogs alike in their last lines only are two.
 assert.match(ask({ detail: "x" }, { key: "d1/k1" }), /data-ask-id="d1&#47;k1"|data-ask-id="d1\/k1"/);
@@ -98,18 +128,21 @@ assert.deepEqual([sameDialog({ id: "a", key: "a/1" }, { id: "a", key: "a/2" }), 
     await new Promise((r) => setImmediate(r));
     return [card.dataset.busy, drawn];
   };
-  // The queue's buttons answer the dialog they are drawn for, not one that took its place.
+  // The queue's buttons answer the dialog their row is drawn for, not one that took its place.
   const now = { id: "d1", key: "d1/k1", interaction: { id: "i1" }, choices, call: { detail: "ls" } }, sent = [], said = [];
-  const P = load({ esc, tx, choices, actsOf: () => ({ approve: true }), find: () => ({}), askChoiceSaid: T.askChoiceSaid, view: "", askSending: new Map(), ASK_SEND_HOLD_MS: 1, setTimeout: () => 0,
+  const P = load({ ...env, pendingOpen: true, view: "", askSending: new Map(), ASK_SEND_HOLD_MS: 1, setTimeout: () => 0,
     todoAsks: () => ({ asks: [{ pane_id: "w1:p1", ask: now }] }), toast: (m) => said.push(m), askAnswerError: (e) => e.code, api: async (u, o) => { sent.push(o.body); } },
-    ["renderPendingAskActions", "askCallNotes", "askQueueNotes", "askShowing", "answerAsk", "answerPendingAsk"]);
-  const drawn = P.renderPendingAskActions({ paneId: "w1:p1", who: "codex", summary: why, choices, asking: { ...now } });
-  const at = (k) => new RegExp("data-pq-ask-" + k + '="([^"]*)"').exec(drawn)[1].replace(/&#47;/g, "/");
-  const click = () => P.answerPendingAsk("w1:p1", "2", "", at("id"), at("int"));
-  await click();
+    ["renderPendingAskActions", "askQueueNote", "answerAsk", "answerPendingAsk", "pqWrapClick"]);
+  const drawn = P.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { ...now } });
+  const at = (k) => new RegExp("data-ask-" + k + '="([^"]*)"').exec(drawn)[1].replace(/&#47;/g, "/");
+  const rowEl = { dataset: { askPane: at("pane"), askId: at("id"), askInteraction: at("interaction") }, classList: { toggle: (c) => said.push(c) } };
+  const click = async (hit, el) => { P.pqWrapClick({ preventDefault() {}, stopPropagation() {}, target: { closest: (s) => s === "[data-ask-pane]" ? rowEl : s.includes(hit) ? el : null } }); await new Promise((r) => setImmediate(r)); };
+  await click("[data-choice]", { dataset: { choice: "2" } });
   assert.deepEqual(JSON.parse(JSON.stringify([sent, said])), [[{ pane: "w1:p1", id: "d1/k1", interaction: "i1", choice: 2 }], []]);
+  await click("[data-ask-full]", {});
+  assert.deepEqual([sent.length, said.splice(0)], [1, ["is-full"]], "show all answers nothing");
   now.key = "d1/k2";
-  await click();
+  await click("[data-choice]", { dataset: { choice: "2" } });
   assert.deepEqual([sent.length, said.length], [1, 1], "its first lines changed");
   assert.deepEqual([await settle(false), await settle(true), await settle(false, true)], [[undefined, 1], ["1", 1], ["1", 1]]);
 })().catch((e) => { console.error(e); process.exit(1); });

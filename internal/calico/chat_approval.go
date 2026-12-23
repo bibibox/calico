@@ -173,7 +173,27 @@ type Choice struct {
 	Text    string   `json:"text,omitempty"`
 	Desc    string   `json:"desc,omitempty"` // a line under the option that explains it
 	Current bool     `json:"current,omitempty"`
+	// What it does, when known, in terms no agent owns, for pages to word in
+	// their language: Act, and of askAlways what it covers (For), named by
+	// What. Without an Act, Label is all there is to say.
+	Act  string `json:"act,omitempty"`
+	For  string `json:"for,omitempty"`
+	What string `json:"what,omitempty"`
 }
+
+// What a choice does.
+const (
+	askAllow  = "allow"
+	askAlways = "always" // allow, and don't ask again for what For and What say
+	askRefuse = "refuse"
+
+	forRule    = "rule"    // what What, a rule, matches
+	forPrefix  = "prefix"  // commands that start with What
+	forCommand = "command" // this command, in this session
+	forFiles   = "files"   // these files
+	forEdits   = "edits"   // file edits and common file commands, in this session
+	forAuto    = "auto"    // anything: the agent's own auto mode decides
+)
 
 type Approval struct {
 	// ID fingerprints the dialog's content (approvalID); an answer carries it
@@ -803,6 +823,11 @@ func parseDialog(screen string) Approval {
 	a.Question = dialogQuestion(lines, rules, start, true)
 	if numbered && len(a.Choices) > 0 {
 		a.Call = screenCall(screen, a.Choices[0].Label)
+		if a.Call != nil {
+			for i, c := range a.Choices {
+				a.Choices[i] = screenChoice(c)
+			}
+		}
 	}
 	return a
 }

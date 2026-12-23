@@ -284,7 +284,7 @@ type codexRPC struct {
 	mu      sync.Mutex
 	next    int64
 	pending map[int64]chan codexReply
-	heard   func(method string, params json.RawMessage) // hear
+	heard   func(id json.RawMessage, method string, params json.RawMessage) // hear
 }
 
 type codexReply struct {
@@ -317,12 +317,12 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 				heard := c.heard
 				c.mu.Unlock()
 				if heard != nil {
-					heard("", nil)
+					heard(nil, "", nil)
 				}
 				return
 			}
 			var m struct {
-				ID     *int64          `json:"id"`
+				ID     json.RawMessage `json:"id"`
 				Method string          `json:"method"`
 				Params json.RawMessage `json:"params"`
 				Result json.RawMessage `json:"result"`
@@ -334,18 +334,19 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 			if json.Unmarshal(b, &m) != nil {
 				m.ID, m.Method, m.Params = nil, "", nil
 			}
-			if m.ID == nil || m.Method != "" { // notifications and server requests: not ours to answer
+			var ours int64                                            // the daemon's own requests may have ids of any kind
+			if m.Method != "" || json.Unmarshal(m.ID, &ours) != nil { // notifications and the daemon's requests
 				c.mu.Lock()
 				heard := c.heard
 				c.mu.Unlock()
 				if heard != nil {
-					heard(m.Method, m.Params)
+					heard(m.ID, m.Method, m.Params)
 				}
 				continue
 			}
 			c.mu.Lock()
-			ch := c.pending[*m.ID]
-			delete(c.pending, *m.ID)
+			ch := c.pending[ours]
+			delete(c.pending, ours)
 			c.mu.Unlock()
 			if ch != nil {
 				ch <- codexReply{Result: m.Result, Err: m.Error}
@@ -364,10 +365,15 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 // hear has f told each notification and request the daemon sends from now on,
 // one at a time as they come, and "" for one it can't read and once the
 // connection is gone; f must not wait.
-func (c *codexRPC) hear(f func(method string, params json.RawMessage)) {
+func (c *codexRPC) hear(f func(id json.RawMessage, method string, params json.RawMessage)) {
 	c.mu.Lock()
 	c.heard = f
 	c.mu.Unlock()
+}
+
+// reply answers the daemon's request id.
+func (c *codexRPC) reply(ctx context.Context, id json.RawMessage, result any) error {
+	return c.ws.Write(ctx, websocket.MessageText, jsonNoEscape(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
 func (c *codexRPC) close() { c.ws.Close(websocket.StatusNormalClosure, "") }

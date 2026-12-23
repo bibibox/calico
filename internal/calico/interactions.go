@@ -20,13 +20,16 @@ import (
 
 // An interaction is one request an agent puts to the human, and one source
 // tells it: a question a local Codex asks while it works on, by its rollout
-// (native, codex_questions.go); a dialog a bridge raises, by the request it
+// (native, codex_questions.go); a request for leave its agent puts to Calico
+// itself (agent, agent_asks.go); a dialog a bridge raises, by the request it
 // writes to its pane meta (bridge, bridge_common.go); else a menu its
 // terminal shows (screen, parseApproval). A source says what it knows, no
 // more: a rollout proves a question open while no menu shows; a bridge which
-// request it holds and how the last one ended; a screen only that a menu is
-// up or isn't. A pane's dialogs are its live bridge's word when that tells
-// its requests, else its screen's, never both (dialogOf).
+// request it holds and how the last one ended; an agent's line to Calico that
+// its request is open, as long as it holds; a screen only that a menu is up or
+// isn't. A pane's dialog is its agent's own request while one is open, its live
+// bridge's word when that tells its requests, else its screen's, never two of
+// them at once (dialogOf).
 //
 // Each showing of a request has an ID, the sid and binding of the run it is
 // on, the source's own request id (a Codex call, a bridge's request, a
@@ -42,6 +45,7 @@ import (
 // Sources.
 const (
 	askNative = "native"
+	askAgent  = "agent"
 	askBridge = "bridge"
 	askScreen = "screen"
 )
@@ -113,7 +117,6 @@ type askRec struct {
 	Interaction
 	pane   string
 	key    askKey
-	req    string    // a menu's: its agent's own id of what it asks (askCall.req), once told
 	after  time.Time // an answer that names no showing may be for the last one alike till then
 	until  time.Time // sending: its hold
 	answer string    // what Calico answered it with, as its source records one
@@ -122,14 +125,11 @@ type askRec struct {
 
 // askSeen is a request a source shows: its own id, and its version when the
 // source counts them (a bridge, a Codex call by its questions answered), 0
-// when the ledger does (a menu); pid, a bridge's process; req, what the agent
-// itself calls what a menu asks, "" while it hasn't told: a menu alike for
-// another is another showing, one not told of is the same.
+// when the ledger does (a menu); pid, a bridge's process.
 type askSeen struct {
 	native  string
 	version int64
 	pid     int
-	req     string
 }
 
 // show takes what pane's source shows now, on the run sid and binding name:
@@ -163,8 +163,7 @@ func (l *askLedger) show(pane, sid, binding, source string, seen []askSeen, whol
 		case r == nil:
 			r = l.openLocked(pane, k, max(s.version, 1))
 			r.after = held
-		case r.closed.IsZero() && (s.version == 0 || s.version == r.Version) && (r.Binding == "" || r.Binding == binding) &&
-			(s.req == "" || r.req == "" || s.req == r.req):
+		case r.closed.IsZero() && (s.version == 0 || s.version == r.Version) && (r.Binding == "" || r.Binding == binding):
 		default: // back, a newer request alike, or on another run
 			if r.closed.IsZero() {
 				if r.Binding != "" && r.Binding != binding {
@@ -180,7 +179,7 @@ func (l *askLedger) show(pane, sid, binding, source string, seen []askSeen, whol
 			r = l.openLocked(pane, k, v)
 			r.after = held
 		}
-		r.SID, r.Binding, r.req = cmp.Or(sid, r.SID), cmp.Or(binding, r.Binding), cmp.Or(s.req, r.req)
+		r.SID, r.Binding = cmp.Or(sid, r.SID), cmp.Or(binding, r.Binding)
 		out[i] = r.Interaction
 	}
 	if whole {
@@ -227,7 +226,7 @@ func (l *askLedger) openLocked(pane string, k askKey, version int64) *askRec {
 // closeLocked closes r as why; one an answer from here was on its way to was
 // answered from here unless its source tells it went otherwise.
 func (l *askLedger) closeLocked(r *askRec, why string, now time.Time) {
-	if r.State == askSending && why != askElsewhere && why != askExpired {
+	if r.State == askSending && (r.Source == askAgent || why != askElsewhere && why != askExpired) { // its line took the answer: that is why it went
 		why = askAnswered
 	}
 	r.State, r.closed = why, now
@@ -342,14 +341,6 @@ func (l *askLedger) stateLocked(id string) string {
 	return askChanged
 }
 
-// toldOf: the agent told what showing id asks.
-func (l *askLedger) toldOf(id string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	r := l.by[id]
-	return r != nil && r.req != ""
-}
-
 // gone is why an answer to want finds nothing up: what came of want, else askGone.
 func (l *askLedger) gone(want string) string {
 	l.mu.Lock()
@@ -389,8 +380,9 @@ func (s *Server) showAsks(pane, source string, seen []askSeen, whole bool, ended
 // ---------------------------------------------------------------- dialogs
 
 // dialogOf is the dialog pane shows the human now, if any, as the one source
-// that tells its dialogs there says: its bridge, when that tells its requests
-// (bridgeOf), else its screen, which screen reads (the dialog screenAsk finds,
+// that tells its dialogs there says: its agent, by the request it holds open to
+// Calico (agentAskOf); its bridge, when that tells its requests (bridgeOf);
+// else its screen, which screen reads (the dialog screenAsk finds,
 // nil for none; read false when it couldn't). told: that source answered, so
 // nil means none is up; else nothing is known of it, as of a bridge that
 // tells its requests but can't be read live now: never its screen instead.
@@ -399,6 +391,11 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 	if s.node { // its Hub holds the showings, read by the screen: a node tells only the menu, by its fingerprint
 		return screen()
 	}
+	if a := s.agentAskOf(pane); a != nil { // the menu its terminal may show is the same request
+		s.asks.leave(pane, askScreen, askGone, time.Now())
+		return s.agentDialog(pane, a), true
+	}
+	s.asks.leave(pane, askAgent, askElsewhere, time.Now()) // its agent let go of it, and not for an answer from here
 	switch m, tells, live := s.bridgeOf(pane, kind); {
 	case live:
 		s.asks.leave(pane, askScreen, askGone, time.Now())
@@ -407,16 +404,19 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 		return nil, false
 	}
 	s.asks.leave(pane, askBridge, askExpired, time.Now())
+	if local, machine := split(pane); machine == "" && s.desk.redrawing(local) {
+		s.showAsks(pane, askScreen, nil, true, nil)
+		return nil, true
+	}
 	shown, read := screen()
 	if !read {
 		return nil, false
 	}
 	if shown == nil {
 		s.showAsks(pane, askScreen, nil, true, nil)
-		s.calls.drop(pane)
 		return nil, true
 	}
-	its := s.showAsks(pane, askScreen, []askSeen{{native: shown.key(), req: shown.reqID()}}, true, nil)
+	its := s.showAsks(pane, askScreen, []askSeen{{native: shown.key()}}, true, nil)
 	cp := *shown
 	cp.Interaction = &its[0]
 	return &cp, true
@@ -437,7 +437,7 @@ func (s *Server) lastDialog(pane string, a *Approval) *Approval {
 // known of it is an error.
 func (s *Server) dialogNow(ctx context.Context, pane, kind string) (*Approval, error) {
 	var err error
-	read := func() (*Approval, bool) {
+	a, told := s.dialogOf(pane, kind, func() (*Approval, bool) {
 		var rr ReadResult
 		if rr, err = s.herdr.Read(ctx, pane, "detection", "text", 0); err != nil {
 			return nil, false
@@ -446,19 +446,6 @@ func (s *Server) dialogNow(ctx context.Context, pane, kind string) (*Approval, e
 			return &a, true
 		}
 		return nil, true
-	}
-	a, told := s.dialogOf(pane, kind, func() (*Approval, bool) {
-		shown, ok := read()
-		if shown == nil || shown.Call == nil {
-			return shown, ok
-		}
-		whole := s.wholeCall(pane, kind, shown, true)
-		// Its agent took a moment to tell: the menu, its cursor too, is the one up now, told of or not.
-		now, ok := read()
-		if now != nil && whole.reqID() != "" && now.key() == shown.key() {
-			now.Call = whole.Call
-		}
-		return now, ok
 	})
 	if err == nil && !told {
 		err = &askError{status: 409, msg: "暂时读不到这个会话的对话框，稍后再试"}
@@ -655,8 +642,9 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 		return Choice{}, askRefused(s.asks.gone(want))
 	case seen != "" && seen != a.ID && seen != a.key() && (want == "" || want == a.Interaction.ID):
 		return Choice{}, askRefused(askChanged)
-	case want == a.Interaction.ID && a.reqID() == "" && s.asks.toldOf(want): // the page may show more than the screen does
-		return Choice{}, &askError{status: 409, msg: "暂时核对不了这条请求的全文，稍后再试，或到终端处理"}
+	}
+	if a.Interaction.Source == askAgent {
+		return s.answerAgent(ctx, pane, want, a, pick, current)
 	}
 	it, bridge := *a.Interaction, a.Interaction.Source == askBridge
 	notes, typable := takesText(*a)
@@ -670,11 +658,7 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 	case pick.named != "":
 		var ok bool
 		if c, ok = pickChoice(*a, pick.named); !ok {
-			list := make([]string, len(a.Choices))
-			for i, c := range a.Choices {
-				list[i] = strconv.Itoa(i+1) + ". " + c.Label
-			}
-			return Choice{}, &askError{status: 400, msg: "no single choice matches " + strconv.Quote(pick.named), extra: map[string]any{"choices": list}}
+			return Choice{}, noChoice(*a, pick.named)
 		}
 	case pick.text != "":
 		if bridge || !typable {
@@ -683,6 +667,9 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 		c = Choice{} // its text stays out of the showing's record
 	case bridge && pick.key != "esc": // a bridge's menu takes a number or Esc
 		return Choice{}, &askError{status: 400, msg: "no such choice"}
+	}
+	if a.Call != nil && a.Call.Cut && pick.key != "esc" && c.Act != askRefuse { // another that looks alike would pass for it
+		return Choice{}, &askError{status: 409, msg: "这条请求是从终端屏幕读到的，可能不完整，请到终端看全文再批准", extra: map[string]any{"code": "ask_cut"}}
 	}
 	if err := s.onRun(ctx, pane, it); err != nil {
 		return Choice{}, err
@@ -693,7 +680,6 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 	if why := s.asks.claim(want, it, time.Now()); why != "" {
 		return Choice{}, askRefused(why)
 	}
-	defer s.calls.drop(pane) // one alike that comes next is asked about anew
 	said := cmp.Or(strings.Join(strings.Fields(c.Label), " "), strings.Join(c.Keys, "+"))
 	switch {
 	case bridge:
@@ -739,6 +725,15 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 		case <-time.After(codexReplyPoll):
 		}
 	}
+}
+
+// noChoice refuses named, which is no one choice of a's, and lists them.
+func noChoice(a Approval, named string) error {
+	list := make([]string, len(a.Choices))
+	for i, c := range a.Choices {
+		list[i] = strconv.Itoa(i+1) + ". " + c.Label
+	}
+	return &askError{status: 400, msg: "no single choice matches " + strconv.Quote(named), extra: map[string]any{"choices": list}}
 }
 
 // lockPane waits for the commands on pane's session before it
@@ -809,10 +804,12 @@ func (s *Server) choose(ctx context.Context, pane string, c Choice) error {
 
 // chooseShown is choose for Calico's own answers to a menu it read on pane's
 // screen (screen): through its showing when it is one a page may answer too,
-// so only one of them goes; never on a pane whose bridge tells its dialogs,
-// which takes answers by its requests only (dialogOf).
+// so only one of them goes; never on a pane whose bridge or agent tells its
+// dialogs, which takes answers by its requests only (dialogOf), nor on one
+// whose screen may still show a request that ended.
 func (s *Server) chooseShown(ctx context.Context, pane, screen string, c Choice) error {
-	if _, tells, _ := s.bridgeOf(pane, s.paneKind(pane)); tells {
+	local, machine := split(pane)
+	if _, tells, _ := s.bridgeOf(pane, s.paneKind(pane)); tells || machine == "" && (s.desk.first(local) != nil || s.desk.redrawing(local)) {
 		return askRefused(askChanged)
 	}
 	a, ok := screenAsk(screen)

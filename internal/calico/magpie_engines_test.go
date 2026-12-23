@@ -3,6 +3,7 @@ package calico
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,7 +119,9 @@ func TestMagpieEngines(t *testing.T) {
 	if got := must(s.claudeSettingsArgs(ctx, []string{"--model", sol}, home, false, wrapper...)); len(got) != 4 || got[2] != "--settings" {
 		t.Fatalf("through %q: %q", wrapper, got)
 	}
-	hooksOnly, _ := json.Marshal(map[string]any{"hooks": claudeSessionHooks})
+	hooks := maps.Clone(claudeSessionHooks)
+	hooks["PermissionRequest"] = []any{map[string]any{"hooks": []any{s.claudeAskHook()}}}
+	hooksOnly, _ := json.Marshal(map[string]any{"hooks": hooks})
 	for _, as := range [][]string{{"--model", "claude/opus"}, {"--model", "shared/x"}, {"--model", "claude-sonnet@20241022"}} {
 		if got := must(s.claudeSettingsArgs(ctx, as, home, false)); !slices.Equal(got, append(slices.Clone(as), "--settings", string(hooksOnly))) {
 			t.Fatalf("%q became %q", as, got)

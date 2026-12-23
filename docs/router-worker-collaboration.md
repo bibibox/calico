@@ -536,7 +536,7 @@ calico send w103 "用户已确认，第一轮采用全局开关，继续开发�
 [calico] 1 new event · ctx 29% (29k/100k) · workers 1 blocked · turn 7
 
 #t109 · chat:main · worker · from memory-dev · w103 · [topic: 项目记忆] · entry e89 · 10:15
-  worker memory-dev is BLOCKED on a dialog (human sees card). Answer routine prompts via `calico answer w103 <choice>`; else leave for human.
+  worker memory-dev is BLOCKED on a dialog (human sees card). Answer routine prompts via `calico answer w103 <choice> --ask <确认框编号>`; else leave for human.
   Screen:
   Allow this action?
   Choices:
@@ -544,7 +544,7 @@ calico send w103 "用户已确认，第一轮采用全局开关，继续开发�
     2. No
 ```
 
-主助手就知道使用 `calico answer` 可以操作这个确认框。具体由谁回答，还要看当前权限设置和确认框的内容。
+主助手就知道使用 `calico answer` 可以操作这个确认框。编号让答复只对这一个确认框有效；如果它已经处理完、换成了别的，命令会拒绝并给出新的内容。具体由谁回答，还要看当前权限设置和确认框的内容。
 
 **一种是 Worker 主动汇报，另一种是 Calico 从运行环境检测出来。** 前者通常用 `send` 给 Worker 补充信息。后者需要通过 [`answer`](../internal/calico/superapi_workers.go#L281) 或用户在界面上的操作来处理实际的终端对话框。
 

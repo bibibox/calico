@@ -468,6 +468,13 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 	return next
 }
 
+// forgetProbe has pane's screen read anew when next asked about.
+func (h *Herdr) forgetProbe(pane string) {
+	h.mu.Lock()
+	delete(h.asks, pane)
+	h.mu.Unlock()
+}
+
 // lastProbe is pane's last screen probe, read nowhere anew: for a pane shown
 // from a kept list, whose herdr is not to be asked again.
 func (h *Herdr) lastProbe(pane string) askCheck {

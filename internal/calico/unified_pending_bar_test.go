@@ -317,7 +317,7 @@ async function runSuite(label, appSrc) {
   assert.ok(!listHtml.includes("data-pq-opt-entry"), label + ": inline opt pills removed from pending list (jump to context instead)");
   assert.ok(!listHtml.includes("data-pq-note-toggle"), label + ": inline note toggle removed from pending list");
   assert.ok(listHtml.includes('id="pending-more-btn"') && listHtml.includes('id="pending-more-menu" popover="auto"') && listHtml.includes(">全部不处理<"), label + ": 全部不处理 tucked inside native popover menu");
-  assert.ok(listHtml.includes('data-pq-ask-pane="w8:p1" data-pq-ask-choice="0"') && listHtml.includes("Allow once"), label + ": blocked terminal approval exposes inline choice buttons");
+  assert.ok(listHtml.includes('data-ask-pane="w8:p1" data-ask-id="dlg-1"') && listHtml.includes('data-choice="0"') && listHtml.includes("Allow once"), label + ": blocked terminal approval exposes inline choice buttons");
   assert.ok(listHtml.includes('data-goto-pending="e1"') && listHtml.includes('data-dismiss="e1"'), label + ": Calico opt row exposes direct context jump & done control");
 
   // A pane whose actions don't say approve (an old sample, a read-only one) shows its answers disabled, as
@@ -326,11 +326,11 @@ async function runSuite(label, appSrc) {
   askPane.actions = { read: true };
   T.renderPendingBar({ skipJump: true });
   const roHtml = getEl("#pending-list").innerHTML;
-  assert.ok(roHtml.includes('data-pq-ask-choice="0" data-pq-ask-id="dlg-1" disabled>') && roHtml.includes('data-pq-ask-key="esc" data-pq-ask-id="dlg-1" disabled>'), label + ": a read-only pane's choice and Esc buttons are disabled");
+  assert.ok(roHtml.includes('data-choice="0" disabled>') && roHtml.includes('data-k="esc" disabled>'), label + ": a read-only pane's choice and Esc buttons are disabled");
   assert.ok(/class="pending-jump" data-pq-open-worker="w8:p1" title="[^"]*">/.test(roHtml), label + ": a read-only pane's ask row still opens its context");
   askPane.actions = askPaneActs;
   T.renderPendingBar({ skipJump: true });
-  assert.ok(getEl("#pending-list").innerHTML.includes('data-pq-ask-choice="0" data-pq-ask-id="dlg-1">'), label + ": approve back re-renders the answers enabled");
+  assert.ok(getEl("#pending-list").innerHTML.includes('data-choice="0">'), label + ": approve back re-renders the answers enabled");
 
   // A terminal approval choice goes to the Hub as (dialog id, choice index) in-place, without closing drawers or jumping;
   // the Hub checks the dialog and types the keys.
@@ -343,7 +343,7 @@ async function runSuite(label, appSrc) {
   assert.equal(posts().length, 0, label + ": a click from an older dialog id is refused without a request");
   await T.answerPendingAsk("w8:p1", 1, "");
   assert.deepEqual(posts().map((c) => [c.url, c.body]), [["/api/super/ask/answer", { pane: "w8:p1", id: "dlg-1", choice: 1 }]], label + ": terminal approval choice posts the dialog id and choice, never raw keys");
-  assert.ok(getEl("#pending-list").innerHTML.includes('data-pq-ask-pane="w8:p1" data-pq-ask-choice="0" data-pq-ask-id="dlg-1" disabled>'), label + ": answered dialog's button keeps its id and stays disabled until the Hub's queue moves on");
+  assert.ok(getEl("#pending-list").innerHTML.includes('data-choice="0" disabled>'), label + ": answered dialog's button keeps its id and stays disabled until the Hub's queue moves on");
   await T.answerPendingAsk("w8:p1", 0, "");
   assert.equal(posts().length, 1, label + ": a second click on the same dialog is ignored while it is answered");
   assert.equal(scroller.scrollTop, 180, label + ": terminal approval answer must NOT jump #super-thread");

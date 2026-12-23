@@ -1,26 +1,3 @@
-  function superAskHTML(a, agent) {
-    const { q, blocks } = readDialog(a.question);
-    const body = blocks.map((b) => b.code ? `<pre class="ctx-code">${esc(b.text)}</pre>` : `<p>${esc(b.text)}</p>`).join("");
-    const choices = a.choices || [];
-    const cardText = [a.question || "", a.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
-    const loginHint = loginAuthHintHTML(cardText);
-    const isRouterLogin = agent.name === ROUTER && !!loginHint;
-    const headWho = isRouterLogin ? `${cliAuthMeta(agent.kind).engine} CLI` : title(agent);
-    const headVerb = isRouterLogin
-      ? tx("calico.askRouterCliSignIn", "底层引擎待登录（非 Calico 本身）")
-      : tx("calico.askNeedsConfirm", "需要你确认");
-    return `<div class="ask" data-pane="${esc(agent.pane_id)}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(headWho)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
-        <a href="#/p/${encodeURIComponent(agent.pane_id)}">${esc(tx("calico.askOpen", "打开 →"))}</a></div>
-      <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
-      ${choices.length ? `<div class="choices">${choices.map((c, i) => `<button type="button" class="choice ${c.current ? "current" : ""}" data-choice="${i}">
-          <span class="n">${esc(c.text || i + 1)}</span><span class="l">${esc(c.label)}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("")}</div>
-        <div class="ask-keys"><button type="button" data-k="esc">${esc(tx("calico.askEscCancel", "Esc 取消"))}</button></div>`
-        : `<div class="ask-keys"><button type="button" data-k="up">↑</button><button type="button" data-k="down">↓</button><button type="button" data-k="esc">Esc</button><button type="button" class="go" data-k="enter">${esc(tx("calico.askConfirm", "确认 ↵"))}</button></div>`}
-      ${loginHint}
-    </div>`;
-  }
-
   function extractWorkerTargetFromEl(a) {
     if (!a || a.id === "wd-popout" || a.closest?.("#worker-drawer")) return null;
     const href = a.getAttribute?.("href") || "";

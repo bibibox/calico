@@ -59,12 +59,12 @@ func TestLiveAskFold(t *testing.T) {
 	}
 	script := askFoldPrelude + `
 // 1. The head carries the question and the fold beside View terminal; Esc stays in the keys row.
-const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askChoiceSaid"]);
-const html = A.askHTML({ id: "d1", interaction: { id: "i1" }, question: "Allow edit?", choices: [{ text: "1", label: "Yes" }] }, "claude");
+const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askOptsHTML", "askChoiceSaid", "askWants"]);
+const html = A.askHTML({ id: "d1", interaction: { id: "i1" }, question: "Allow edit?", screen: "Allow edit?", choices: [{ text: "1", label: "Yes" }] }, "claude");
 const head = html.slice(html.indexOf('class="ask-head"'), html.indexOf('class="ask-q"'));
 assert.match(head, /<span class="ask-sum">Allow edit\?<\/span>/);
 assert.match(head, /data-raw>[^<]*<\/button><button type="button" class="ask-fold" data-ask-fold aria-expanded="true"[^>]*>折叠<\/button>/);
-assert.doesNotMatch(html.slice(html.indexOf('class="ask-keys"')), /data-ask-fold/);
+assert.doesNotMatch(html.slice(html.indexOf('class="pq-opts"')), /data-ask-fold/);
 // Both live boxes fold before any answer path runs.
 for (const start of ['$("#live").addEventListener("click"', 'wdLiveEl?.addEventListener("click"']) {
   const i = src.indexOf(start);
@@ -78,7 +78,7 @@ function el(tag, cls = "", attrs = {}, kids = [], text = "") {
   const set = new Set(cls.split(" ").filter(Boolean));
   const e = {
     tagName: tag.toUpperCase(), attrs: { ...attrs }, children: [], parentNode: null, dataset: {}, style: {}, _t: text, innerHTML: "", value: "", scrollTop: 0,
-    get textContent() { return e._t + e.children.map((k) => k.textContent).join(""); },
+    get className() { return [...set].join(" "); }, get textContent() { return e._t + e.children.map((k) => k.textContent).join(""); },
     set textContent(v) { e._t = String(v); },
     classList: { contains: (c) => set.has(c), toggle: (c, on = !set.has(c)) => { if (on) set.add(c); else set.delete(c); return on; } },
     getAttribute: (k) => (k in e.attrs ? e.attrs[k] : null),
@@ -93,6 +93,7 @@ function el(tag, cls = "", attrs = {}, kids = [], text = "") {
     contains: (n) => { for (let c = n; c; c = c.parentNode) if (c === e) return true; return false; },
     appendChild: (n) => { n.parentNode = e; e.children.push(n); return n; },
     insertBefore: (n, ref) => { n.parentNode = e; const i = e.children.indexOf(ref); if (i < 0) e.children.push(n); else e.children.splice(i, 0, n); return n; },
+    replaceChild: (n, old) => { n.parentNode = e; e.children.splice(e.children.indexOf(old), 1, n); old.parentNode = null; return old; },
     remove: () => { const p = e.parentNode; if (p) { p.children.splice(p.children.indexOf(e), 1); e.parentNode = null; } },
     cloneNode: () => el(tag, [...set].join(" "), e.attrs, e.children.map((k) => k.cloneNode()), e._t),
     focus: () => { doc.activeElement = e; },
@@ -104,10 +105,9 @@ const card = (id, it, q, cur = 0, ctx = "") => el("div", "ask", { "data-ask-id":
   el("div", "ask-head", {}, [el("span", "who", {}, [], "claude"), el("span", "ask-wants", {}, [], "wants " + q), el("span", "ask-sum", {}, [], q),
     el("button", "", { "data-raw": "" }, [], "查看终端"), el("button", "ask-fold", { "data-ask-fold": "", "aria-expanded": "true" }, [], "折叠")]),
   el("div", "ask-q", {}, [el("div", "q", {}, [], q), ...(ctx ? [el("div", "ctx", {}, [el("p", "", {}, [], ctx)])] : [])]),
-  el("div", "choices", {}, [el("button", "choice" + (cur === 0 ? " current" : ""), { "data-choice": "0" }, [el("span", "n", {}, [], "1"), el("span", "l", {}, [], "Yes")]),
-    el("button", "choice" + (cur === 1 ? " current" : ""), { "data-choice": "1" }, [el("span", "n", {}, [], "2"), el("span", "l", {}, [], "No")])]),
+  el("div", "pq-opts", {}, [...["Yes", "No"].map((l, i) => { const b = el("button", "pq-opt" + (cur === i ? " is-primary" : ""), { "data-choice": String(i) }, [], l); b.innerHTML = l; return b; }),
+    el("button", "pq-opt is-ghost", { "data-k": "esc" }, [], "Esc 取消")]),
   el("form", "ask-freeform", {}, [el("input", "ask-freeform-input", { placeholder: "p" }), el("button", "ask-freeform-send", {}, [], "发送")]),
-  el("div", "ask-keys", {}, [el("button", "", { "data-k": "esc" }, [], "Esc 取消")]),
 ]);
 const sticks = [], parsed = [];
 const F = load({ tx, document: doc, nearBottom: (th) => th.near, stick: (th, was) => sticks.push(was),
@@ -116,7 +116,7 @@ const F = load({ tx, document: doc, nearBottom: (th) => th.near, stick: (th, was
 const live = card("d1", "i1", "Run rm -rf build?");
 const fold = live.querySelector("[data-ask-fold]");
 const input = live.querySelector(".ask-freeform-input");
-const choice = live.querySelector(".choice");
+const choice = live.querySelector(".pq-opt");
 input.value = "only build/, keep dist";
 doc.activeElement = input;
 const th = { near: false };
@@ -125,14 +125,14 @@ assert.ok(live.classList.contains("is-folded"));
 assert.deepEqual([fold.getAttribute("aria-expanded"), fold.textContent], ["false", "展开"]);
 assert.equal(doc.activeElement, fold, "focus leaves the hidden input for the toggle");
 assert.deepEqual(sticks, [false], "reading older messages: the thread stays where it is");
-assert.equal(choice.classList.contains("current"), true, "no option picked");
+assert.equal(choice.classList.contains("is-primary"), true, "no option picked");
 // The same showing patched again (an SSE tick, a refresh): still folded, its draft, choices and scroll as they were.
 live.scrollTop = 80;
 F.patchAskCardInPlace(live, card("d1", "i1", "Run rm -rf build/?"));
 assert.ok(live.classList.contains("is-folded"));
 assert.equal(live.querySelector(".ask-freeform-input"), input);
 assert.equal(input.value, "only build/, keep dist");
-assert.equal(live.querySelector(".choice"), choice);
+assert.equal(live.querySelector(".pq-opt"), choice);
 assert.equal(live.scrollTop, 80);
 assert.equal(live.querySelector(".ask-sum").textContent, "Run rm -rf build/?", "the folded line follows the question");
 // Opened again near the bottom: the thread keeps to its bottom.
@@ -143,6 +143,7 @@ assert.deepEqual([fold.getAttribute("aria-expanded"), fold.textContent, sticks],
 // A new showing of the same dialog opens expanded, and so does another dialog.
 F.toggleAskFold(fold, th);
 F.patchAskCardInPlace(live, card("d1", "i2", "Run rm -rf build/?"));
+assert.notEqual(live.querySelector(".pq-opt"), choice, "its buttons are its own: a press on the last one's is no click on them");
 assert.ok(!live.classList.contains("is-folded"), "a new showing alike is a new request");
 assert.deepEqual([fold.getAttribute("aria-expanded"), live.scrollTop], ["true", 0], "read from its top");
 F.toggleAskFold(fold, th);

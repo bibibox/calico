@@ -565,6 +565,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					status, silenced, displayStatus = display.status, display.askSilenced, display.display
 				}
 			}
+			if !silenced && s.agentAskOf(id) != nil {
+				status, displayStatus = "blocked", "blocked"
+			}
 			if isStreamChatFastStatus(prevStatus) && !isStreamChatFastStatus(status) && tr != nil {
 				lastTranscriptWriteAt = time.Now()
 			}
@@ -693,7 +696,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				if silenced {
 					live["ask_silenced"] = true
 					live["asking"] = false
-				} else if a, told := s.dialogOf(id, kind, s.withCall(id, kind, func() (*Approval, bool) {
+				} else if a, told := s.dialogOf(id, kind, func() (*Approval, bool) {
 					dt, ok := readDetection()
 					if !ok {
 						return nil, false
@@ -702,14 +705,13 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						return &a, true
 					}
 					return nil, true
-				})); told {
+				}); told {
 					live["asking"] = a != nil
 					if a != nil {
 						live["approval"] = a
 					}
 				}
 			} else if status == "working" && err == nil && info.Agent.Agent != nil {
-				s.calls.drop(id) // its dialog went
 				if dt, ok := readDetection(); ok {
 					live["tail"], live["meta"] = activityLine(dt)
 					if sendNowKeys(kind, dt) != nil {

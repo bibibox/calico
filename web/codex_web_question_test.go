@@ -360,7 +360,7 @@ function runSuite(label, appSrc) {
     freeform: true,
     choices: [{ text: "1", label: "Core", current: true }, { text: "2", label: "All" }],
   }, "codex");
-  assert.ok(notesFreeformHTML.includes('class="choices"'), label + ": choices+freeform keeps choice buttons");
+  assert.ok(notesFreeformHTML.includes('data-choice="1"'), label + ": choices+freeform keeps choice buttons");
   assert.ok(notesFreeformHTML.includes('class="ask-freeform"'), label + ": choices+freeform includes freeform input");
   assert.ok(notesFreeformHTML.includes("补充说明或自定义回复…"), label + ": choices+freeform uses notes placeholder");
 
@@ -387,7 +387,7 @@ function runSuite(label, appSrc) {
       form.append(inp, btn);
       ask.appendChild(form);
     }
-    const keys = makeEl("", "DIV"); keys.classList.add("ask-keys");
+    const keys = makeEl("", "DIV"); keys.classList.add("pq-opts");
     ask.appendChild(keys);
     return ask;
   }

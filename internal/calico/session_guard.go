@@ -298,6 +298,17 @@ func (s *Server) forgetPaneSession(pane string) {
 	s.startMu.Unlock()
 }
 
+// namedSession is the session of kind that pane's launch named, as kept from
+// it, "" for none.
+func (s *Server) namedSession(kind, pane string) string {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if b := s.paneSessions[pane]; b.Kind == kind {
+		return b.Session
+	}
+	return ""
+}
+
 // boundSessionFor is the session pane, its hub-wide id, was launched or bound
 // to; another computer's pane is told by its own binding alone, never by a
 // worker or Antigravity conversation of this one.
@@ -306,11 +317,8 @@ func (s *Server) boundSessionFor(kind, pane string) string {
 		return ""
 	}
 	kind = canonicalSessionKind(kind)
-	s.startMu.Lock()
-	b := s.paneSessions[pane]
-	s.startMu.Unlock()
-	if b.Kind == kind && b.Session != "" {
-		return b.Session
+	if sess := s.namedSession(kind, pane); sess != "" {
+		return sess
 	}
 	if local, machine := split(pane); machine == "" {
 		if kind == "agy" {

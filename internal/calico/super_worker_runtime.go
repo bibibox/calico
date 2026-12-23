@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -782,7 +783,10 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			// On a blocked dialog, the terminal screen itself holds the dialog text.
 			summary = tailLines(screenText, 14)
 		}
-		choices := sp.choicesText(ctx, snapshot.PaneID)
+		asks, _ := sp.askText(ctx, snapshot.PaneID)
+		if asks.id != "" { // of one reading with its choices and ID
+			summary = cmp.Or(asks.request, "(it shows no text beside its choices)")
+		}
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		w := sp.observedWorkerLocked(obs)
@@ -802,8 +806,12 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		if !askNow && !surfaceNow {
 			note = fmt.Sprintf("bypass: silent for %ds before surfacing", int(sp.bypassBlockedGrace().Seconds()))
 		}
-		text := fmt.Sprintf("worker %s is BLOCKED on a dialog (%s). Answer routine prompts via `%s answer %s <choice>`; else leave for human.\nScreen:\n%s%s", w.Name, note, sp.cliBin(), workerCmdRef(w), summary, choices)
-		quote := workerScreenQuote("等你确认", summary+choices)
+		how := fmt.Sprintf("Its choices can't be read now: see `%s show --screen %s`, or leave it for human.", sp.cliBin(), workerCmdRef(w))
+		if asks.id != "" {
+			how = fmt.Sprintf("Answer routine prompts via `%s`; else leave for human.", asks.answerCmd(sp.cliBin(), workerCmdRef(w)))
+		}
+		text := fmt.Sprintf("worker %s is BLOCKED on a dialog (%s). %s\nScreen:\n%s%s", w.Name, note, how, summary, asks.choices)
+		quote := workerScreenQuote("等你确认", summary+asks.choices)
 		if surfaceNow {
 			sp.ingestWorkerEventLocked(w, workerTriggerBlocked, text, quote, w.Name+" 等你确认", "blocked")
 		} else {
@@ -1803,19 +1811,41 @@ func formatWorkerPromptRetryExhaustedTrigger(workerName string, attempts int) st
 	return fmt.Sprintf("worker %s did not start after %d prompt retries; inspect or resend.", workerName, attempts)
 }
 
-// choicesText lists a dialog's choices for the router, as the source that
-// tells it says (dialogNow), numbered as `calico answer` takes them.
-func (sp *Super) choicesText(ctx context.Context, pane string) string {
+// routerAsk is a dialog as the router is told of it.
+type routerAsk struct {
+	id      string // its showing: the answer names it (--ask); "" with none up, or none that could be read
+	request string // what it asks
+	choices string // numbered as `calico answer` takes them
+}
+
+// askText is the dialog pane shows now, as the source that tells it says
+// (dialogNow), for the router.
+func (sp *Super) askText(ctx context.Context, pane string) (r routerAsk, err error) {
 	a, err := sp.s.dialogNow(ctx, pane, sp.s.paneKind(pane))
 	if err != nil || a == nil {
-		return ""
+		return r, err
+	}
+	if it := a.Interaction; it != nil {
+		r.id = it.ID
+		if a.Call != nil {
+			r.request = strings.Join(slices.DeleteFunc([]string{a.Call.Ask, a.Call.Reason, a.Call.Detail, a.Call.Note}, func(s string) bool { return s == "" }), "\n")
+		}
+	}
+	if r.request == "" {
+		r.request = strings.TrimSpace(a.Question)
 	}
 	var b strings.Builder
 	b.WriteString("\nChoices:")
 	for i, c := range a.Choices {
 		fmt.Fprintf(&b, "\n  %d. %s", i+1, c.Label)
 	}
-	return b.String()
+	r.choices = b.String()
+	return r, nil
+}
+
+// answerCmd is the command that answers r on worker ref, and no other dialog.
+func (r routerAsk) answerCmd(bin, ref string) string {
+	return bin + " answer " + ref + " <choice> --ask " + r.id
 }
 
 // trustOwnDir answers the "do you trust this folder?" dialog for the router's

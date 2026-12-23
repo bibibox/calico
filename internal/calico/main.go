@@ -32,6 +32,7 @@ const (
 	mainActionBridge
 	mainActionHerdrGuard
 	mainActionStatusLine
+	mainActionAsk
 	mainActionService
 	mainActionCLI
 	mainActionUnknown
@@ -47,6 +48,8 @@ func classifyMainArg(arg string) mainAction {
 		return mainActionBridge
 	case "_herdr-guard":
 		return mainActionHerdrGuard
+	case "_ask":
+		return mainActionAsk
 	case "_statusline":
 		return mainActionStatusLine
 	case "service":
@@ -84,6 +87,9 @@ func Main(v string) {
 			return
 		case mainActionBridge:
 			runBridge(os.Args[2:])
+			return
+		case mainActionAsk:
+			runAsk(os.Args[2:], os.Stdin, os.Stdout)
 			return
 		case mainActionStatusLine:
 			runStatusLine(os.Args[2:], os.Stdin)
@@ -261,6 +267,7 @@ func serve() {
 	go sup.Run(ctx)
 	go srv.broadcaster().serve(ctx, srv)
 	go srv.watchEndings(ctx)
+	srv.serveAsks(ctx)
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

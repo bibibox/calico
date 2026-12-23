@@ -1623,7 +1623,10 @@
   // A live card's answers (its choices and dialog keys) open only while its pane takes dialog answers, as listed
   // now; its terminal view stays. Run on each draw and refresh, since the card's HTML may stay as it was.
   function syncAskActs(box, approve) {
-    for (const b of box?.querySelectorAll?.(".ask .choice, .ask [data-k]") || []) if (b.disabled !== !approve) b.disabled = !approve;
+    for (const b of box?.querySelectorAll?.(".ask .pq-opt") || []) {
+      const off = !approve || !!b.hasAttribute?.("data-off");
+      if (b.disabled !== off) b.disabled = off;
+    }
   }
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
@@ -1720,7 +1723,7 @@
     if (!moved && nextAsk.getAttribute?.("data-ask-id") === "" && !nextAsk.getAttribute("data-ask-interaction")) {
       const said = (a) => {
         const qb = a.querySelector?.(".ask-q");
-        return [qb?.querySelector?.(".q"), ...(qb?.querySelector?.(".ctx")?.children || []), ...(a.querySelector?.(".choices")?.children || [])]
+        return [qb?.querySelector?.(".q"), ...(qb?.querySelector?.(".ctx")?.children || []), ...(a.querySelector?.(".pq-opts")?.children || [])]
           .map((n) => String(n?.textContent || "").replace(/\s+/g, " ").trim()).join("\n");
       };
       moved = said(curAsk) !== said(nextAsk);
@@ -1745,6 +1748,8 @@
       if (cs && ns && cs.textContent !== ns.textContent) cs.textContent = ns.textContent;
       const cr = curHead.querySelector?.("button[data-raw]"), nr = nextHead.querySelector?.("button[data-raw]");
       if (cr && nr && cr.textContent !== nr.textContent) cr.textContent = nr.textContent;
+      else if (cr && !nr) cr.remove();
+      else if (!cr && nr) curHead.insertBefore(nr.cloneNode(true), curHead.querySelector?.("[data-ask-fold]") || null);
       const ca = curHead.querySelector?.("a[href]"), na = nextHead.querySelector?.("a[href]");
       if (ca && na) {
         const nh = na.getAttribute("href") || "";
@@ -1793,41 +1798,16 @@
     } else if (curRaw && !nextRaw) {
       curRaw.remove();
     }
-    const curChoices = curAsk.querySelector?.(".choices");
-    const nextChoices = nextAsk.querySelector?.(".choices");
-    const curKeys = curAsk.querySelector?.(".ask-keys");
-    if (curChoices && nextChoices) {
-      const cBtns = [...(curChoices.children || [])];
-      const nBtns = [...(nextChoices.children || [])];
-      const common = Math.min(cBtns.length, nBtns.length);
-      for (let i = 0; i < common; i++) {
-        const cb = cBtns[i], nb = nBtns[i];
-        cb.classList?.toggle("current", !!nb.classList?.contains("current"));
-        const dc = nb.getAttribute?.("data-choice");
-        if (dc != null && cb.getAttribute?.("data-choice") !== dc) cb.setAttribute("data-choice", dc);
-        const cn = cb.querySelector?.(".n"), nn = nb.querySelector?.(".n");
-        if (cn && nn && cn.textContent !== nn.textContent) cn.textContent = nn.textContent;
-        const cl = cb.querySelector?.(".l"), nl = nb.querySelector?.(".l");
-        if (cl && nl) {
-          const cd = cl.querySelector?.(".d"), nd = nl.querySelector?.(".d");
-          if (!!cd === !!nd && cl.firstChild?.nodeType === 3 && nl.firstChild?.nodeType === 3) {
-            if (cl.firstChild.nodeValue !== nl.firstChild.nodeValue) cl.firstChild.nodeValue = nl.firstChild.nodeValue;
-            if (cd && nd && cd.textContent !== nd.textContent) cd.textContent = nd.textContent;
-          } else if (cl.innerHTML !== nl.innerHTML) {
-            cl.innerHTML = nl.innerHTML;
-          }
-        }
-      }
-      for (let i = common; i < nBtns.length; i++) curChoices.appendChild(nBtns[i].cloneNode(true));
+    // Another request's buttons are new ones, even alike: a press on the last one's never becomes a click on these.
+    const curOpts = curAsk.querySelector?.(".pq-opts"), nextOpts = nextAsk.querySelector?.(".pq-opts");
+    if (curOpts && nextOpts) {
+      const cBtns = [...(curOpts.children || [])], nBtns = [...(nextOpts.children || [])];
+      const same = (a, b) => a.className === b.className && ["data-choice", "data-k", "data-off"].every((k) => a.getAttribute(k) === b.getAttribute(k)) && a.innerHTML === b.innerHTML;
+      nBtns.forEach((nb, i) => {
+        if (!cBtns[i]) curOpts.appendChild(nb.cloneNode(true));
+        else if (moved || !same(cBtns[i], nb)) curOpts.replaceChild(nb.cloneNode(true), cBtns[i]);
+      });
       for (let i = cBtns.length - 1; i >= nBtns.length; i--) cBtns[i].remove();
-    } else if (!curChoices && nextChoices) {
-      const cloned = nextChoices.cloneNode(true);
-      const curFreeformBefore = curAsk.querySelector?.(".ask-freeform");
-      const anchor = curFreeformBefore || curKeys;
-      if (anchor && anchor.parentNode === curAsk) curAsk.insertBefore(cloned, anchor);
-      else curAsk.appendChild(cloned);
-    } else if (curChoices && !nextChoices) {
-      curChoices.remove();
     }
     let curFreeform = curAsk.querySelector?.(".ask-freeform");
     const nextFreeform = nextAsk.querySelector?.(".ask-freeform");
@@ -1850,18 +1830,10 @@
       if (cb && nb && cb.textContent !== nb.textContent) cb.textContent = nb.textContent;
     } else if (!curFreeform && nextFreeform) {
       const cloned = nextFreeform.cloneNode(true);
-      if (curKeys && curKeys.parentNode === curAsk) curAsk.insertBefore(cloned, curKeys);
+      if (curOpts?.parentNode === curAsk) curAsk.insertBefore(cloned, curOpts.nextSibling);
       else curAsk.appendChild(cloned);
     } else if (curFreeform && !nextFreeform) {
       curFreeform.remove();
-    }
-    const nextKeys = nextAsk.querySelector?.(".ask-keys");
-    if (curKeys && nextKeys) {
-      if (curKeys.innerHTML !== nextKeys.innerHTML) curKeys.innerHTML = nextKeys.innerHTML;
-    } else if (!curKeys && nextKeys) {
-      curAsk.appendChild(nextKeys.cloneNode(true));
-    } else if (curKeys && !nextKeys) {
-      curKeys.remove();
     }
     const curHint = curAsk.querySelector?.(".ask-login-hint");
     const nextHint = nextAsk.querySelector?.(".ask-login-hint");
@@ -2011,46 +1983,60 @@
     if (!t) return false;
     return DIALOG_TOOL_GLYPH_RE.test(t) || isDialogToolOutputLine(t);
   }
-  // An agent's stock phrase for asking leave, or for giving it, in the page's language; any other text as it is.
-  function askSaid(text) {
-    const said = [
-      [/^Would you like to run the following command\?$/, "calico.askRunIt", "允许运行这个命令吗？"],
-      [/^Would you like to make the following edits\?$/, "calico.askEditIt", "允许这样修改文件吗？"],
-      [/^Do you want to proceed\?$/, "calico.askContinue", "要继续吗？"],
-      [/^Do you want to create (.+)\?$/, "calico.askCreate", "允许新建 {what} 吗？"],
-      [/^Do you want to make this edit to (.+)\?$/, "calico.askEdit", "允许修改 {what} 吗？"],
-      [/^Do you want to overwrite (.+)\?$/, "calico.askOverwrite", "允许覆盖 {what} 吗？"],
-      [/^Yes(?:, proceed \(y\))?$/, "calico.askYes", "允许"],
-      [/^Yes, and don['’]t ask again for commands that start with `(.+)` \(p\)$/, "calico.askYesPrefix", "允许，以后不再询问以 {what} 开头的命令"],
-      [/^Yes, and don['’]t ask again for these files \(a\)$/, "calico.askYesFiles", "允许，以后不再询问这些文件"],
-      [/^Yes, and don['’]t ask again for: (.+)$/, "calico.askYesRule", "允许，以后不再询问：{what}"],
-      [/^Yes, and switch to auto mode · auto mode handles these prompts for you$/, "calico.askYesAuto", "允许，并切换到自动模式，以后由它处理这类确认"],
-      [/^Yes, and switch to accept edits \(auto-approve file edits and common file commands\) for this session \(shift\+tab\)$/, "calico.askYesEdits", "允许，本会话之后自动同意修改文件和常用文件命令"],
-      [/^No$/, "calico.askNo", "拒绝"],
-      [/^No, and tell (?:Codex|Claude) what to do differently \(esc\)$/, "calico.askNoTell", "拒绝，并告诉它该怎么做"],
-    ];
-    const t = String(text || "").trim();
-    for (const [re, key, zh] of said) {
-      const m = t.match(re);
-      if (m) return tx(key, zh, { what: m[1] || "" });
-    }
-    return text;
+  // A dialog reads the same wherever it shows (the live card, the drawer, the to-do queue) and whoever asks: from what
+  // the Hub says it asks leave for (call: kind, what) and what each choice does (act, for, what). Only a dialog the Hub
+  // could not tell that of shows its terminal's own words.
+  function askTitle(call) {
+    const what = call.what || "";
+    if (call.reason) return call.reason;
+    if (call.kind === "command") return tx("calico.askRunIt", "允许运行这个命令吗？");
+    if (call.kind === "tool") return tx("calico.askUse", "允许使用 {what} 吗？", { what });
+    if (call.kind === "write") return call.over ? tx("calico.askOverwrite", "允许覆盖 {what} 吗？", { what }) : tx("calico.askCreate", "允许新建 {what} 吗？", { what });
+    if (call.kind === "edit") return what ? tx("calico.askEdit", "允许修改 {what} 吗？", { what }) : tx("calico.askEditIt", "允许这样修改文件吗？");
+    return tx("calico.askContinue", "要继续吗？");
   }
-  // A choice of dialog a as a button says it: the stock ones of a dialog that asks leave for a call (call).
-  function askChoiceSaid(a, c) {
-    return a?.call ? askSaid(c.label) : c.label;
+  function askWants(call) {
+    if (call?.kind === "command") return tx("calico.askWantsRun", "等你批准运行命令");
+    if (call?.kind === "edit" || call?.kind === "write") return tx("calico.askWantsEdit", "等你批准修改文件");
+    return tx("calico.askNeedsConfirm", "需要你确认");
+  }
+  const ASK_ALWAYS = {
+    rule: ["calico.askYesRule", "允许，以后不再询问：{what}"],
+    prefix: ["calico.askYesPrefix", "允许，以后不再询问以 {what} 开头的命令"],
+    command: ["calico.askYesSession", "允许，本会话不再询问这个命令"],
+    files: ["calico.askYesFiles", "允许，以后不再询问这些文件"],
+    edits: ["calico.askYesEdits", "允许，本会话之后自动同意修改文件和常用文件命令"],
+    auto: ["calico.askYesAuto", "允许，并切换到自动模式，以后由它处理这类确认"],
+  };
+  function askChoiceSaid(c) {
+    if (c.act === "allow") return tx("calico.askYes", "允许");
+    if (c.act === "refuse") return tx("calico.askNo", "拒绝");
+    const always = c.act === "always" && ASK_ALWAYS[c.for];
+    return always ? tx(always[0], always[1], { what: c.what || "" }) : c.label;
+  }
+  // A dialog's buttons, one row of them; off: shown, not to press. A dialog with no choices takes Enter or Esc.
+  function askOptsHTML(a, { off = false, more = "" } = {}) {
+    const choices = a.choices || [], dis = off ? " disabled" : "";
+    // Read off the screen, it may not be all of it: it can be refused here, and allowed in its terminal (the Hub's rule too).
+    const cut = (c) => (a.call?.cut && c.act !== "refuse" ? ` data-off${off ? "" : " disabled"}` : "");
+    const first = Math.max(0, choices.findIndex((c) => c.current));
+    const key = (k, label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-k="${k}"${dis}>${esc(label)}</button>`;
+    const picks = choices.map((c, i) => `<button type="button" class="pq-opt${i === first ? " is-primary" : ""}" data-choice="${i}"${dis}${cut(c)}><span>${esc(askChoiceSaid(c) || c.text || String(i + 1))}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("");
+    const keys = choices.some((c) => c.act === "refuse") ? "" // Esc is that choice
+      : choices.length || a.freeform ? key("esc", tx("calico.askEscCancel", "Esc 取消"))
+        : key("enter", tx("calico.askConfirm", "确认 ↵"), "is-primary") + key("esc", "Esc");
+    return `<div class="pq-opts">${picks}${keys}${more}</div>`;
   }
   // What a dialog says besides the call it asks leave for: that only a part shows, where it runs, its warnings.
   function askCallNotes(call) {
-    return [call.cut ? tx("calico.askCut", "内容太长，这里只显示了一部分，全文请到终端查看。") : "", ...String(call.note || "").split("\n")].filter(Boolean);
+    return [call.cut ? tx("calico.askCut", "这是从终端屏幕读到的，可能不完整，请到终端看全文再批准。") : "", ...String(call.note || "").split("\n")].filter(Boolean);
   }
   // A dialog as a card shows it: its title and the blocks under it. call (askCall) is the command or edit it asks
   // leave for, laid out by the Hub; without one, the dialog's text as its terminal wrapped it.
   function readDialog(text, call) {
     if (call) {
-      const run = call.kind === "command";
       const blocks = [{ code: true, text: call.detail }, ...askCallNotes(call).map((text) => ({ code: false, text }))];
-      return { q: call.reason || (run ? tx("calico.askRunIt", "允许运行这个命令吗？") : askSaid(call.ask)), blocks };
+      return { q: askTitle(call), blocks };
     }
     let raw = (text || "").split("\n").map((l) => (isBlockArtLine(l) ? "" : l));
     const ind = (l) => l.match(/^ */)[0].length;
@@ -2173,36 +2159,27 @@
     }).join("");
   }
 
-  // A calm decision sheet: the question as the title, the dialog's text
-  // reflowed under it, the choices as a list.
+  // The live card of a pane's dialog: who asks, what (askBodyHTML), and the answers (askOptsHTML).
   function askHTML(a, who) {
     const { q, blocks } = readDialog(a.question, a.call);
     const choices = a.choices || [];
-    const isFreeform = !!a.freeform || !choices.length;
     const body = askBodyHTML(blocks);
-    const wants = a.call?.kind === "command" ? tx("calico.askWantsRun", "等你批准运行命令")
-      : a.call?.kind === "edit" ? tx("calico.askWantsEdit", "等你批准修改文件") : tx("calico.askNeedsConfirm", "需要你确认");
     const cardText = [a.question || "", a.screen || "",
       ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
-    const loginHint = loginAuthHintHTML(cardText);
-    const freeformPh = choices.length
-      ? tx("calico.askNotesPlaceholder", "补充说明或自定义回复…")
-      : tx("calico.askAnswerPlaceholder", "输入你的回答…");
-    const freeformHTML = isFreeform
-      ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(freeformPh)}" aria-label="${esc(freeformPh)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("calico.askSend", "发送"))}</button></form>`
+    // Words on a request for leave refuse it and go to the agent; on a question they answer it.
+    const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…")
+      : choices.length ? tx("calico.askNotesPlaceholder", "补充说明或自定义回复…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
+    const freeformHTML = a.freeform || !a.call && !choices.length
+      ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("calico.askSend", "发送"))}</button></form>`
       : "";
     return `<div class="ask" data-ask-id="${esc(a.key || a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(wants)}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
-      <button data-raw>${esc(showRaw ? tx("calico.askHideTerm", "收起终端") : tx("calico.askViewTerm", "查看终端"))}</button><button type="button" class="ask-fold" data-ask-fold aria-expanded="true" title="${esc(tx("calico.askFoldTip", "只折叠这张卡片，不会作答"))}">${esc(tx("calico.askFold", "折叠"))}</button></div>
+      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(askWants(a.call))}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
+      ${a.screen ? `<button type="button" data-raw>${esc(showRaw ? tx("calico.askHideTerm", "收起终端") : tx("calico.askViewTerm", "查看终端"))}</button>` : ""}<button type="button" class="ask-fold" data-ask-fold aria-expanded="true" title="${esc(tx("calico.askFoldTip", "只折叠这张卡片，不会作答"))}">${esc(tx("calico.askFold", "折叠"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
-      ${showRaw ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}
-      ${choices.length ? `<div class="choices">${choices.map((c, i) => `<button class="choice ${c.current ? "current" : ""}" data-choice="${i}">
-          <span class="n">${esc(c.text || i + 1)}</span><span class="l">${esc(askChoiceSaid(a, c))}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("")}</div>` : ""}
+      ${showRaw && a.screen ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}
+      ${askOptsHTML({ ...a, freeform: !!freeformHTML })}
       ${freeformHTML}
-      ${choices.length || isFreeform
-        ? `<div class="ask-keys"><button type="button" data-k="esc">${esc(tx("calico.askEscCancel", "Esc 取消"))}</button></div>`
-        : `<div class="ask-keys"><button type="button" data-k="up">↑</button><button type="button" data-k="down">↓</button><button type="button" data-k="esc">Esc</button><button type="button" class="go" data-k="enter">${esc(tx("calico.askConfirm", "确认 ↵"))}</button></div>`}
-      ${loginHint}
+      ${loginAuthHintHTML(cardText)}
     </div>`;
   }
 

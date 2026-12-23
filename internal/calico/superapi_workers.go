@@ -502,12 +502,14 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 
 // superAnswer: the router answers a dialog a worker is stuck on, by choice
 // number, label words or "esc", as a page does (answerDialog): only once, and
-// never one a page or the terminal already answered. The human sees what it
-// picked.
+// never one a page or the terminal already answered. It names the dialog by its
+// showing (ask), as its notice gave it; one that names none, or one gone, gets
+// the dialog up now to answer instead. The human sees what it picked.
 func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Worker string `json:"worker"`
 		Choice string `json:"choice"`
+		Ask    string `json:"ask"` // the showing it was told of (routerAsk)
 	}
 	if !decode(w, r, &body) {
 		return
@@ -530,18 +532,40 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 		pick = askPick{key: "esc"}
 	}
 	current := func() bool { return sp.activeWorkerRefCurrent(ref) }
-	c, err := s.answerDialog(r.Context(), ref.paneID, "", "", pick, current)
-	var ae *askError
-	switch {
-	case errors.As(err, &ae) && ae.state == askGone && pick.key == "esc" && !current():
-		err = &askError{status: 409, msg: "worker state changed before answer"}
-	case errors.As(err, &ae) && ae.state == askGone && pick.key == "esc":
-		// Always allow escaping non-standard submenus/banners (e.g. Codex hooks
-		// detail tables or startup overlays) even when no dialog shows.
-		c, err = Choice{Label: "Esc"}, s.herdr.Call(r.Context(), "pane.send_keys", map[string]any{"pane_id": ref.paneID, "keys": []string{"esc"}}, nil)
-	case errors.As(err, &ae) && ae.state == askGone:
-		writeJSON(w, 409, map[string]any{"error": body.Worker + " isn't showing a dialog now"})
-		return
+	other := func(up routerAsk, state string) {
+		writeJSON(w, 409, map[string]any{"code": "ask_changed", "state": state, "error": fmt.Sprintf("nothing was answered: %s shows this dialog now. To answer it: `%s`\n%s%s",
+			body.Worker, up.answerCmd(sp.cliBin(), body.Worker), up.request, up.choices)})
+	}
+	var c Choice
+	var err error
+	if body.Ask != "" {
+		c, err = s.answerDialog(r.Context(), ref.paneID, body.Ask, "", pick, current)
+		var ae *askError
+		if errors.As(err, &ae) && ae.status == http.StatusConflict && ae.state != "" && ae.state != askSending {
+			if up, e := sp.askText(r.Context(), ref.paneID); e == nil && up.id != "" && up.id != body.Ask {
+				other(up, ae.state)
+				return
+			}
+		}
+	} else { // for no dialog: Esc alone, and only with none up
+		up, e := sp.askText(r.Context(), ref.paneID)
+		local, _ := split(ref.paneID)
+		switch {
+		case e != nil:
+			err = e
+		case up.id != "":
+			other(up, askChanged)
+			return
+		case pick.key != "esc" || s.desk.redrawing(local):
+			writeJSON(w, 409, map[string]any{"error": body.Worker + " isn't showing a dialog now"})
+			return
+		case !current():
+			err = &askError{status: 409, msg: "worker state changed before answer"}
+		default:
+			// Always allow escaping non-standard submenus/banners (e.g. Codex hooks
+			// detail tables or startup overlays) even when no dialog shows.
+			c, err = Choice{Label: "Esc"}, s.herdr.Call(r.Context(), "pane.send_keys", map[string]any{"pane_id": ref.paneID, "keys": []string{"esc"}}, nil)
+		}
 	}
 	if err != nil { // a bridge's answer it hasn't confirmed (202) included: not taken yet
 		answerFailed(w, err, map[string]string{askSending: "ask_sending"}, "ask_changed")

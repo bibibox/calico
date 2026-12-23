@@ -80,7 +80,8 @@ type Server struct {
 	commands commandLocks // the page's session commands, one at a time per session (session_command.go)
 	ops      opStore      // their operations, run once each (session_command_op.go)
 	asks     askLedger    // each request to the human as shown, and what came of it (interactions.go)
-	calls    askTellings  // the calls panes ask leave for, as their agents tell them (ask_call.go)
+	desk     askDesk      // the requests for leave agents hold open to Calico (agent_asks.go)
+	threads  codexThreads // the thread each Codex pane is known to be on (codex_asks.go)
 	imgDims  imageDimCache
 
 	quotaOnce sync.Once
@@ -745,6 +746,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 	}
 	names := map[string]string{}
 	told := map[string]string{} // pane → the session herdr says its agent runs
+	codexOn := map[string]string{}
 	for _, a := range agents {
 		names[a.PaneID] = deref(a.Name)
 		if a.Session != nil {
@@ -884,10 +886,15 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			if v.CreatedAt != nil {
 				life.errRun = *v.CreatedAt
 			}
+			asks := s.agentAskOf(p.ID) != nil // a sub-agent's leaves the rest at work, which herdr tells of alone
 			if managed {
 				v.Status, v.AskSilenced, v.DisplayStatus = wk.status, wk.askSilenced, wk.display
 				v.LastError, v.RetryCount = wk.lastError, wk.retryCount
 				v.Foreground, life.fg, life.run = wk.foreground, wk.live, wk.createdAt
+				if asks && !v.AskSilenced {
+					v.Working = v.Status == workerStatusWorking
+					v.Status, v.DisplayStatus, v.LastError = workerStatusBlocked, workerStatusBlocked, ""
+				}
 			} else {
 				if canonicalSessionKind(v.Kind) == "codex" && v.Machine == "" && !isHubSystemPane(v) {
 					if rollout := s.codexPaneRollout(local, topics[""]); rollout != "" {
@@ -904,6 +911,10 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 							v.Status, v.LastError = workerStatusBlocked, ""
 						}
 					}
+				}
+				if asks {
+					v.Working = v.Working || v.Status == workerStatusWorking
+					v.Status, v.LastError = workerStatusBlocked, ""
 				}
 				v.Foreground, life.fg = v.Status, v.Status
 				if v.Stale { // its screen as it last stood
@@ -933,6 +944,11 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 					said = ps.Session // its own machine's live bridge wrote it, read just now, for this terminal's agent
 				}
 				run.native, run.told = s.paneNativeOf(p.ID, v.Kind, worker, said)
+				if run.kind == "codex" && v.Machine == "" {
+					if thread := s.codexThreadKnown(p.ID, said); thread != "" && (codexOn[thread] == "" || p.ID < codexOn[thread]) {
+						codexOn[thread] = p.ID
+					}
+				}
 			}
 			runs[p.ID] = run
 		}
@@ -966,6 +982,9 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 		s.asks.forget(alive, listed, time.Now())
 		s.pruneCodexTitles()
 		s.syncBindings(snap.at, runs, listed)
+		if listed("") {
+			s.threads.set(codexOn)
+		}
 	}
 	s.withBindings(st.Agents)
 	managed := func(pane string) bool { wk, ok := workers.byPane[pane]; return ok && wk.name != routerName }
@@ -1006,36 +1025,23 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 // tells it says (dialogOf), newest first, ahead of pending (already in queue
 // order). A pane at work, or at rest with no menu its probe saw, shows none.
 func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingItem) {
-	type dialog struct {
-		ask  *Approval
-		read bool
-	}
-	shown := make([]dialog, len(st.Agents))
-	var reads sync.WaitGroup // at once: an agent slow to tell its dialog holds up no other's
-	for i, a := range st.Agents {
-		if a.Status == "blocked" && !a.AskSilenced && !a.Stale {
-			reads.Go(func() {
-				shown[i].ask, shown[i].read = s.dialogOf(a.PaneID, a.Kind, s.withCall(a.PaneID, a.Kind,
-					func() (*Approval, bool) { return s.herdr.PendingAsk(ctx, a.PaneID) }))
-			})
-		}
-	}
-	reads.Wait()
 	todo := make([]PendingItem, 0, len(pending)+1)
-	for i, a := range st.Agents {
+	for _, a := range st.Agents {
 		if a.Status != "blocked" || a.AskSilenced {
 			// At rest by a kept list, it may show a menu since that herdr never told of: its last probe saw it.
 			rest := a.Status == workerStatusDone || a.Status == workerStatusIdle
 			if !a.Stale && (a.Status == workerStatusWorking || rest && s.herdr.lastProbe(a.PaneID).approval == nil) {
 				s.asks.leave(a.PaneID, askScreen, askGone, time.Now())
-				s.calls.drop(a.PaneID)
 			}
 			continue
 		}
-		ask, read := shown[i].ask, shown[i].read
+		var ask *Approval
+		var read bool
 		if a.Stale { // its herdr is not asked again: the dialog its screen last showed
 			c := s.herdr.lastProbe(a.PaneID)
 			ask, read = s.lastDialog(a.PaneID, c.approval), c.read
+		} else {
+			ask, read = s.dialogOf(a.PaneID, a.Kind, func() (*Approval, bool) { return s.herdr.PendingAsk(ctx, a.PaneID) })
 		}
 		if read && ask == nil {
 			continue // herdr still says blocked, but the menu is gone
@@ -1553,8 +1559,8 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	if body.Name == "" {
 		body.Name = s.freeName(r.Context(), kind)
 	}
-	if !nameRe.MatchString(body.Name) || (body.Name == routerName && !s.node) {
-		writeJSON(w, 400, map[string]any{"error": "name must be lowercase letters, digits, - or _ (max 32), starting with a letter; 'calico' is reserved"})
+	if !nameRe.MatchString(body.Name) || (isHubSystemName(body.Name) && !s.node) {
+		writeJSON(w, 400, map[string]any{"error": "name must be lowercase letters, digits, - or _ (max 32), starting with a letter; 'calico' and its Dreams' names are reserved"})
 		return
 	}
 	cwd := s.expand(body.Cwd)

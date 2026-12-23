@@ -133,7 +133,7 @@ const submitDisabled = () => /data-q-submit disabled/.test(box.innerHTML);
   assert.match(extractFn("drawLive"), /lastLive = l;\s*renderPaneQuestions\(find\(current\)\);/);
   // A live card's choices and keys follow whether its pane (the drawer: its run) takes answers, on every refresh.
   const syncAskActs = new Function("return " + extractFn("syncAskActs"))();
-  const keys = [{ disabled: false }, { disabled: false }], card = { querySelectorAll: (s) => (s === ".ask .choice, .ask [data-k]" ? keys : []) };
+  const keys = [{ disabled: false }, { disabled: false }], card = { querySelectorAll: (s) => (s === ".ask .pq-opt" ? keys : []) };
   syncAskActs(card, false);
   assert.deepEqual(keys.map((k) => k.disabled), [true, true]);
   syncAskActs(card, true);

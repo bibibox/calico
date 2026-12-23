@@ -1,0 +1,374 @@
+package calico
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Codex's shared daemon puts each request for leave to every client that has
+// joined its thread, and takes the first answer: the terminal's own Codex is
+// one of them, Calico another. Calico keeps one connection and joins the
+// threads its panes run. The daemon says "…/requestApproval" as a request
+// opens, again for one open already as Calico joins, and
+// "serverRequest/resolved" as it is answered by whoever; with the connection
+// gone, so are the requests it brought, till the next one brings them again.
+
+const codexAsksHeard = 4096 // messages that may wait; more, and it starts over
+
+// How often the panes' threads are looked at, and how long the daemon may take
+// over one call: longer, and it is left and joined anew.
+var (
+	codexAsksEvery = 2 * time.Second
+	codexAsksCall  = 5 * time.Second
+)
+
+func (s *Server) serveCodexAsks(ctx context.Context) error {
+	go s.watchCodexAsks(ctx)
+	return nil
+}
+
+// watchCodexAsks keeps the panes' Codex requests on the desk till ctx ends.
+func (s *Server) watchCodexAsks(ctx context.Context) {
+	tick := time.NewTicker(codexAsksEvery)
+	defer tick.Stop()
+	for {
+		if sock := s.codexDaemonSock(); sock != "" && len(s.codexPaneThreads()) > 0 {
+			s.followCodexAsks(ctx, sock, tick.C)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// codexThreads is the thread each of this computer's Codex panes was last
+// listed on, as its title, herdr or its launch names it: never one paired by
+// folder or time, which a worker's own record of its session may be.
+type codexThreads struct {
+	mu sync.Mutex
+	on map[string]string // thread → pane
+}
+
+func (t *codexThreads) set(on map[string]string) {
+	t.mu.Lock()
+	t.on = on
+	t.mu.Unlock()
+}
+
+// codexThreadKnown is the thread local pane is on, told by its title, herdr
+// (told) or its launch, "" when none of them tells.
+func (s *Server) codexThreadKnown(pane, told string) string {
+	p, _ := s.codexTitleFor(pane)
+	thread := cmp.Or(p.id, strings.TrimSpace(told), s.namedSession("codex", pane))
+	if !wholeNative("codex", thread) || s.codexTitleOff(pane, thread) {
+		return ""
+	}
+	return thread
+}
+
+// codexPaneThreads is the pane each such thread is on now: not one its title
+// has moved on from (/new).
+func (s *Server) codexPaneThreads() map[string]string {
+	s.threads.mu.Lock()
+	on := maps.Clone(s.threads.on)
+	s.threads.mu.Unlock()
+	maps.DeleteFunc(on, func(thread, pane string) bool { return s.codexTitleOff(pane, thread) })
+	return on
+}
+
+type codexHeard struct {
+	id     json.RawMessage // of a request, to answer it by
+	method string          // "": the connection went, or a message it can't read
+	params json.RawMessage
+}
+
+// followCodexAsks is one connection's worth of watchCodexAsks. It returns when
+// the connection goes, no pane runs a Codex thread, or ctx ends.
+func (s *Server) followCodexAsks(ctx context.Context, sock string, tick <-chan time.Time) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	late := time.AfterFunc(codexAsksCall, cancel)
+	conn, err := dialCodex(ctx, sock)
+	if late.Stop(); err != nil {
+		return
+	}
+	defer conn.close()
+	heard := make(chan codexHeard, codexAsksHeard)
+	conn.hear(func(id json.RawMessage, method string, params json.RawMessage) {
+		select {
+		case heard <- codexHeard{id, method, params}:
+		default: // some would be missed: over, and the next connection is told all of them
+			cancel()
+		}
+	})
+	f := codexFollow{s: s, conn: conn, over: cancel, joined: map[string]string{}, open: map[string]*agentAsk{}, edits: map[string]string{}}
+	f.unsubscribe = func(thread string) {
+		defer time.AfterFunc(codexAsksCall, cancel).Stop()
+		conn.notify("thread/unsubscribe", map[string]any{"threadId": thread})
+	}
+	defer f.leave(func(string) bool { return true })
+	for f.join() {
+		for again := false; !again; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick:
+				again = true
+			case m := <-heard:
+				if !f.take(m) {
+					return
+				}
+			}
+		}
+	}
+}
+
+type codexFollow struct {
+	s           *Server
+	conn        *codexRPC
+	over        context.CancelFunc // ends the connection
+	unsubscribe func(thread string)
+	joined      map[string]string    // thread → its pane
+	open        map[string]*agentAsk // codexAskKey → the request
+	edits       map[string]string    // codexAskKey of an item → the change it makes
+}
+
+func codexAskKey(thread, id string) string { return thread + "\x00" + id }
+
+// join joins the threads panes run now and leaves those they no longer do;
+// false when there are none, or the daemon can't be asked.
+func (f *codexFollow) join() bool {
+	want := f.s.codexPaneThreads()
+	if len(want) == 0 {
+		return false
+	}
+	f.leave(func(thread string) bool { return want[thread] != f.joined[thread] })
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(want)), func(t string) bool { return f.joined[t] == "" }) {
+		return true
+	}
+	late := time.AfterFunc(codexAsksCall, f.over)
+	defer late.Stop()
+	loaded, err := f.conn.loaded()
+	if err != nil {
+		return false
+	}
+	for thread, pane := range want {
+		if f.joined[thread] == "" && loaded[thread] { // resuming one it doesn't run would start it there
+			late.Reset(codexAsksCall)
+			f.joined[thread] = pane // first: its open requests come before the reply
+			if f.conn.call("thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, nil) != nil {
+				delete(f.joined, thread)
+			}
+		}
+	}
+	return true
+}
+
+// leave leaves the joined threads which picks, with their requests.
+func (f *codexFollow) leave(which func(thread string) bool) {
+	for thread := range f.joined {
+		if !which(thread) {
+			continue
+		}
+		for key, a := range f.open {
+			if strings.HasPrefix(key, codexAskKey(thread, "")) {
+				delete(f.open, key)
+				f.s.dropAsk(a)
+			}
+		}
+		maps.DeleteFunc(f.edits, func(key, _ string) bool { return strings.HasPrefix(key, codexAskKey(thread, "")) })
+		delete(f.joined, thread)
+		f.unsubscribe(thread)
+	}
+}
+
+// take takes in a message; false when the connection can't be followed on.
+func (f *codexFollow) take(m codexHeard) bool {
+	if m.method == "" {
+		return false
+	}
+	var p struct {
+		Thread  string          `json:"threadId"`
+		Request json.RawMessage `json:"requestId"`
+		codexAskParams
+		Item struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Changes []struct {
+				Path string `json:"path"`
+				Diff string `json:"diff"`
+				Kind struct {
+					To string `json:"move_path"`
+				} `json:"kind"`
+			} `json:"changes"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(m.params, &p) != nil {
+		return !strings.HasSuffix(m.method, "/requestApproval")
+	}
+	pane := f.joined[p.Thread]
+	if pane == "" {
+		return true
+	}
+	here := func() bool { return f.s.codexPaneThreads()[p.Thread] == pane }
+	switch m.method {
+	case "item/started":
+		if p.Item.Type == "fileChange" {
+			var text []string
+			for _, ch := range p.Item.Changes {
+				path := ch.Path
+				if ch.Kind.To != "" {
+					path += " → " + ch.Kind.To
+				}
+				text = append(text, path+"\n"+strings.TrimRight(ch.Diff, "\n"))
+			}
+			f.edits[codexAskKey(p.Thread, p.Item.ID)] = strings.Join(text, "\n\n")
+		}
+	case "item/completed":
+		delete(f.edits, codexAskKey(p.Thread, p.Item.ID))
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+		key := codexAskKey(p.Thread, string(m.id))
+		if f.open[key] != nil {
+			return true
+		}
+		if !here() { // the pane moved on: join tells again whatever is still open there
+			f.leave(func(thread string) bool { return thread == p.Thread })
+			return true
+		}
+		edit, isEdit := "", m.method == "item/fileChange/requestApproval"
+		if isEdit {
+			edit = f.edits[codexAskKey(p.Thread, p.ItemID)]
+		}
+		if isEdit && edit == "" || !isEdit && p.Command == "" && p.Network == nil { // what for is not told: its terminal's dialog says
+			return true
+		}
+		a := p.ask(isEdit, edit)
+		a.pane = pane
+		a.answer = func(ctx context.Context, reply any) error {
+			if !here() {
+				return errAskLeft
+			}
+			ctx, cancel := context.WithTimeout(ctx, codexAsksCall)
+			defer cancel()
+			return f.conn.reply(ctx, m.id, map[string]any{"decision": reply})
+		}
+		f.open[key] = a
+		f.s.desk.put(a)
+	case "serverRequest/resolved":
+		key := codexAskKey(p.Thread, string(p.Request))
+		if a := f.open[key]; a != nil {
+			delete(f.open, key)
+			f.s.dropAsk(a)
+		}
+	}
+	return true
+}
+
+// codexAskParams is what the daemon says of a request for leave.
+type codexAskParams struct {
+	ItemID      string            `json:"itemId"`
+	Reason      string            `json:"reason"`
+	Command     string            `json:"command"`
+	Environment string            `json:"environmentId"`
+	GrantRoot   string            `json:"grantRoot"`
+	Decisions   []json.RawMessage `json:"availableDecisions"`
+	Network     *struct {
+		Host     string `json:"host"`
+		Protocol string `json:"protocol"`
+	} `json:"networkApprovalContext"`
+}
+
+// ask is p as the desk holds it, with the answers Codex says it takes. One
+// there are no words for gets no button.
+func (p codexAskParams) ask(isEdit bool, edit string) *agentAsk {
+	c := askCall{Kind: askCommand, Ask: "Would you like to run the following command?", Reason: p.Reason, Detail: codexScript(p.Command)}
+	if isEdit {
+		c.Kind, c.Ask, c.Detail = askEdit, "Would you like to make the following edits?", edit
+	}
+	var notes []string
+	if p.Environment != "" && p.Environment != "local" {
+		notes = append(notes, "Environment: "+p.Environment)
+	}
+	if p.Network != nil {
+		notes = append(notes, "Network: "+strings.TrimPrefix(p.Network.Protocol+"://"+p.Network.Host, "://"))
+	}
+	if p.GrantRoot != "" {
+		notes = append(notes, "Grant: "+p.GrantRoot)
+	}
+	c.Note = strings.Join(notes, "\n")
+	a := &agentAsk{id: askIDBase + "x" + strconv.FormatUint(askIDs.Add(1), 36), call: c, refuse: func() any { return "cancel" }}
+	decisions := p.Decisions
+	if len(decisions) == 0 {
+		decisions = []json.RawMessage{[]byte(`"accept"`), []byte(`"cancel"`)}
+		if isEdit {
+			decisions = slices.Insert(decisions, 1, []byte(`"acceptForSession"`))
+		}
+	}
+	for _, d := range decisions {
+		c, ok := codexDecision(d, isEdit)
+		if c.Act == askRefuse && slices.ContainsFunc(a.choices, func(o agentChoice) bool { return o.Act == askRefuse }) {
+			continue // "decline" beside "cancel": one button, Esc is the other
+		}
+		if ok {
+			a.choices = append(a.choices, agentChoice{c, d})
+		}
+	}
+	return a
+}
+
+// codexDecision is decision d as a choice; ok is false for one of a kind there
+// are no words for.
+func codexDecision(d json.RawMessage, isEdit bool) (c Choice, ok bool) {
+	var word string
+	if json.Unmarshal(d, &word) == nil {
+		switch {
+		case word == "accept":
+			return Choice{Label: "Yes, proceed", Act: askAllow}, true
+		case word == "acceptForSession" && isEdit:
+			return Choice{Label: "Yes, and don't ask again for these files", Act: askAlways, For: forFiles}, true
+		case word == "acceptForSession":
+			return Choice{Label: "Yes, and don't ask again for this command in this session", Act: askAlways, For: forCommand}, true
+		case word == "decline", word == "cancel":
+			return Choice{Label: "No", Act: askRefuse}, true
+		}
+		return c, false
+	}
+	var rule struct {
+		Accept *struct {
+			Prefix []string `json:"execpolicy_amendment"`
+		} `json:"acceptWithExecpolicyAmendment"`
+	}
+	if json.Unmarshal(d, &rule) != nil || rule.Accept == nil || len(rule.Accept.Prefix) == 0 {
+		return c, false
+	}
+	prefix := rule.Accept.Prefix[len(rule.Accept.Prefix)-1]
+	if w := rule.Accept.Prefix; len(w) != 3 || w[1] != "-lc" && w[1] != "-c" { // else a whole script, as codexScript has it
+		quoted := make([]string, len(w))
+		for i := range w {
+			quoted[i] = shellQuote(w[i])
+		}
+		prefix = strings.Join(quoted, " ")
+	}
+	if strings.ContainsAny(prefix, "\r\n") { // too much for a button: Codex's own dialog leaves it out too
+		return c, false
+	}
+	return Choice{Label: "Yes, and don't ask again for commands that start with " + prefix, Act: askAlways, For: forPrefix, What: prefix}, true
+}
+
+// codexScript is the script of a command Codex runs in a shell
+// ("/bin/zsh -lc '…'"), as its dialog shows it; else the command.
+func codexScript(cmd string) string {
+	if t := splitShellTokens(cmd); len(t) == 3 && (t[1] == "-lc" || t[1] == "-c") {
+		return t[2]
+	}
+	return cmd
+}
