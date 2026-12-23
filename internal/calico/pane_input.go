@@ -20,8 +20,21 @@ import (
 // placeholder. A prompt Calico pastes in lands after whatever is typed there,
 // and the chat view never shows that box.
 
-// The cursor (reverse video) on the first character of a dim suggestion.
-var cursorOnDimRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m\x1b\\[2m")
+// The cursor (reverse video) on the first character of a suggestion: dim, or
+// in the grey some themes of Claude Code draw it in.
+var cursorOnDimRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m\x1b\\[(?:2|90|38;5;(?:8|23[2-9]|24\\d|25[0-5])|38;2;(\\d+);(\\d+);(\\d+))m")
+
+// cursorOnDim redraws such a first character dim, as the rest then counts too.
+func cursorOnDim(line string) string {
+	m := cursorOnDimRe.FindStringSubmatchIndex(line)
+	if m == nil {
+		return line
+	}
+	if m[4] >= 0 && (line[m[4]:m[5]] != line[m[6]:m[7]] || line[m[6]:m[7]] != line[m[8]:m[9]]) {
+		return line // another colour: text typed, the cursor moved to its start
+	}
+	return line[:m[0]] + "\x1b[2m" + line[m[2]:m[3]] + line[m[1]:]
+}
 
 // promptBox returns what is typed into the input box on screen and the dim
 // text its first line shows. ok is false when no input box is on screen (a
@@ -44,7 +57,7 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 		if i == start {
 			j := strings.IndexAny(line, "❯›")
 			_, n := utf8.DecodeRuneInString(line[j:])
-			line = cursorOnDimRe.ReplaceAllString(line[j+n:], "\x1b[2m$1")
+			line = cursorOnDim(line[j+n:])
 		}
 		t, d := splitDim(line)
 		typedLines = append(typedLines, strings.TrimSpace(t))
