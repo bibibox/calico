@@ -2036,10 +2036,10 @@
         seedUploadedThumbs(files);
         const r = await send(text, ctx);
         // An answer whose message settles later (a reopened session's, its pane first): told then, as here.
-        if (typeof r?.later?.then === "function") r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || key, draft, files, ctx));
+        if (typeof r?.later?.then === "function") r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || lock.key, draft, files, ctx));
         else form._revokeFiles?.(files);
       } catch (err) {
-        failed(err, key, draft, files, ctx);
+        failed(err, lock.key, draft, files, ctx);
       } finally {
         busy.delete(lock);
         syncBtn();
@@ -2060,7 +2060,7 @@
       }
       if (!d || d === "rejected") {
         putBack(key, draft, files);
-        opts.onError?.(ctx);
+        opts.onError?.(ctx, key);
       } else form._revokeFiles?.(files);
       toast(err?.message, "attn", err?.toastOpts || null);
     }
@@ -2078,6 +2078,7 @@
       if (input.prependDraft) input.prependDraft(pre, d);
       else delete d.state; // an editor's parked state another composer can't edit: rebuilt from the text
       d.files.unshift(...files);
+      opts.onParkedDraft?.(key, d.text);
     }
     function putLive(draft, files = []) {
       if (draft) {
@@ -2163,6 +2164,19 @@
         absorb();
         growFn(input);
         syncBtn();
+      },
+      // A scope goes by another key from now on (a topic renamed): its draft goes with it, shown or parked.
+      rekey(from, to) {
+        for (const l of busy) if (l.key === from) l.key = to;
+        if (shown === from) {
+          show(to);
+          absorb();
+          syncBtn();
+          return;
+        }
+        const d = drafts.get(from);
+        drafts.delete(from);
+        if (d) putBack(to, d.text, d.files);
       },
       hasParkedDraft: () => [...drafts].some(([k, d]) => k !== shown && (d.text || d.files.length)),
       // Whether key's draft has unsent text or files, shown or parked.

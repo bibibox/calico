@@ -786,6 +786,7 @@
           at: Date.now(),
         };
       }
+      moveThreadDraft(topicDraftKey(fromTopic) || ctx.rootId, topicDraftKey(finalTo));
       hideTopicMergeBar("all");
       if (surface === "drawer") cancelThreadTitleRename({ skipSync: true });
       else cancelNotesTopicRename();
@@ -1133,40 +1134,90 @@
     const hasFiles = !!(tdComposer?._files?.length);
     tdSendBtn.disabled = !!sending || (!hasText && !hasFiles);
   }
-  var _threadDraftsMap;
+  // Read anew each time: other tabs keep theirs in the same place.
   function getThreadDraftMap() {
-    if (!_threadDraftsMap) _threadDraftsMap = readDraftMapFromStore("draft.threads");
-    return _threadDraftsMap;
+    return readDraftMapFromStore("draft.threads");
   }
-  function getThreadDraft(rootId) {
-    if (!rootId) return "";
-    return getThreadDraftMap().get(rootId) || "";
+  // A topic's draft goes by its title, an untitled thread's by its first message. Unsent text and files are the
+  // composer's (bindComposer's scopes), the message replied to is here, and the text is in storage too, for a reload.
+  // _tdDraftRoots keeps a message of each draft's thread: once that message is in a thread of another title or first
+  // message (renamed or merged, here or in another tab, or older messages loaded), the draft follows it.
+  // ponytail: a topic has one stored draft, the last tab to write it wins; a draft per tab if two on one topic matter.
+  var _tdDraftKey = "";
+  const _tdReplies = new Map(); // key -> { target, excerpt }
+  const _tdDraftRoots = new Map(); // key -> message ID; those with text are stored along with it
+  function topicDraftKey(topic) {
+    const k = normalizeTopicKey(topic);
+    return k ? "#" + k : "";
   }
-  function setThreadDraft(rootId, val) {
-    if (!rootId) return;
-    const map = getThreadDraftMap();
-    const s = String(val || "");
+  function storeThreadDraft(key, text) {
+    const map = getThreadDraftMap(), roots = readDraftMapFromStore("draft.threads.roots"), s = String(text || "");
+    if (!s.trim() && !map.has(key)) return;
+    map.delete(key);
+    roots.delete(key);
     if (s.trim()) {
-      map.delete(rootId);
-      map.set(rootId, s.slice(0, 32768));
-    } else {
-      map.delete(rootId);
+      map.set(key, s.slice(0, 32768));
+      if (_tdDraftRoots.has(key)) roots.set(key, _tdDraftRoots.get(key));
     }
     writeDraftMapToStore("draft.threads", map);
+    writeDraftMapToStore("draft.threads.roots", roots);
   }
-  function clearThreadDraft(rootId) {
-    if (!rootId) return;
-    const map = getThreadDraftMap();
-    if (map.delete(rootId)) writeDraftMapToStore("draft.threads", map);
+  // The shown draft's text changed.
+  function setThreadDraft(rootId, val) {
+    const key = _tdDraftKey || rootId;
+    if (key) storeThreadDraft(key, val);
   }
+  // A draft goes by another key from now on, along with any already there.
+  function moveThreadDraft(from, to) {
+    if (!from || !to || from === to) return;
+    const map = getThreadDraftMap(), text = map.has(from) || !!tdComposerCtrl?.hasDraft(from);
+    for (const key of [to, from]) { // text in storage alone, since a reload
+      if (map.get(key) && !tdComposerCtrl?.hasDraft(key)) tdComposerCtrl?.putBack(key, map.get(key));
+    }
+    for (const m of [_tdReplies, _tdDraftRoots]) {
+      if (m.has(from) && !m.has(to)) m.set(to, m.get(from));
+      m.delete(from);
+    }
+    if (_tdDraftKey === from) _tdDraftKey = to;
+    tdComposerCtrl?.rekey(from, to);
+    if (!text) return; // another tab may have stored a newer one under either
+    if (_tdDraftKey === to) storeThreadDraft(to, tdInput?.value);
+    storeThreadDraft(from, "");
+  }
+  // An untitled thread's first message changed; a titled one's draft doesn't go by it.
   function migrateThreadDraft(oldRootId, newRootId) {
-    if (!oldRootId || !newRootId || oldRootId === newRootId) return;
-    const map = getThreadDraftMap();
-    const val = map.get(oldRootId);
-    if (val === undefined) return;
-    map.delete(oldRootId);
-    if (!map.has(newRootId) && String(val).trim()) map.set(newRootId, val);
-    writeDraftMapToStore("draft.threads", map);
+    moveThreadDraft(oldRootId, newRootId);
+  }
+  function stashThreadReply() {
+    if (__S.drawerReplyTarget || __S.drawerReplyExcerpt) _tdReplies.set(_tdDraftKey, { target: __S.drawerReplyTarget, excerpt: __S.drawerReplyExcerpt });
+    else _tdReplies.delete(_tdDraftKey);
+  }
+  // Shows the draft of the thread now opening, the one left kept as it was.
+  function showThreadDraft(th, info) {
+    const keyOf = (t) => topicDraftKey(t.topic) || t.rootId, key = keyOf(th), shown = _tdDraftKey;
+    if (shown && __S.activeThreadRoot) stashThreadReply();
+    for (const [k, id] of readDraftMapFromStore("draft.threads.roots")) {
+      if (!tdComposerCtrl?.hasDraft(k)) _tdDraftRoots.set(k, id); // stored by another tab since, or before a reload
+    }
+    const moves = [];
+    for (const [k, id] of _tdDraftRoots) {
+      const now = id === th.rootId ? th : info.allThreads.get(info.allMsgToRoot.get(id));
+      if (now && keyOf(now) !== k) moves.push([k, keyOf(now)]);
+    }
+    for (const [k] of moves) moveThreadDraft(k, "~" + k); // all off their keys first: one may go where another was
+    for (const [k, to] of moves) moveThreadDraft("~" + k, to);
+    _tdDraftRoots.set(key, th.rootId);
+    moveThreadDraft(th.rootId, key); // kept by its first message before drafts went by title
+    const r = _tdReplies.get(key), quoted = r && info.byId.has(r.target); // else that message is gone, its excerpt with it
+    __S.drawerReplyTarget = quoted ? r.target : null;
+    __S.drawerReplyExcerpt = quoted ? r.excerpt : "";
+    __S.tdDraftRoot = th.rootId;
+    _tdDraftKey = key;
+    tdComposerCtrl?.syncScope();
+    if (!tdInput) return;
+    if (!tdInput.value) tdInput.value = getThreadDraftMap().get(key) || "";
+    growThreadInput();
+    syncThreadSendBtn();
   }
   function focusThreadDrawerInput() {
     if (!tdInput || !tdDrawer || tdDrawer.hidden || tdDrawer.inert || tdInput.disabled || tdInput.readOnly) return false;
@@ -2788,31 +2839,12 @@
     }
     tdDrawer._fullRenderRAF = 0;
     const switched = __S.activeThreadRoot !== realRoot || __S.activeThreadAnchor !== targetId;
-    const prevDraftRoot = __S.tdDraftRoot;
-    if (prevDraftRoot && prevDraftRoot !== realRoot) {
-      if (tdInput) setThreadDraft(prevDraftRoot, tdInput.value);
-      if (tdComposer?._files?.length) tdComposer._clearFiles();
-    }
-    __S.tdDraftRoot = realRoot;
-    if (tdInput) {
-      const savedTdDraft = getThreadDraft(realRoot);
-      if (prevDraftRoot && prevDraftRoot !== realRoot) {
-        tdInput.value = savedTdDraft;
-        growThreadInput();
-        syncThreadSendBtn();
-      } else if (!tdInput.value && savedTdDraft) {
-        tdInput.value = savedTdDraft;
-        growThreadInput();
-        syncThreadSendBtn();
-      }
-    }
+    showThreadDraft(resolved, info);
     __S.activeThreadRoot = realRoot;
     __S.activeThreadAnchor = anchorId || targetId;
     if (switched) {
       if (tdRenameState) cancelThreadTitleRename({ skipSync: true });
       hideTopicMergeBar("drawer");
-      __S.drawerReplyTarget = null;
-      __S.drawerReplyExcerpt = "";
       __S.tdLastSig = "";
       tdWorkersSig = "";
       __S.tdLastCount = 0;
@@ -3255,6 +3287,7 @@
     tdSmoothScrolling = false;
     if (tdRenameState) cancelThreadTitleRename({ skipSync: true });
     hideTopicMergeBar("drawer");
+    if (__S.activeThreadRoot) stashThreadReply();
     __S.activeThreadRoot = null;
     __S.activeThreadAnchor = "";
     stopRouterHealthTick();
@@ -3740,6 +3773,7 @@
         await sendSuper(text, ctx.targetRe, false, undefined, { scrollBottom: false, commitRead });
         if (tdBodyEl) requestAnimationFrame(() => { setTdScrollTop(tdBodyEl.scrollHeight, 120); });
       }, () => targetNow().machine, {
+        scope: () => _tdDraftKey,
         fallbackToHubOnOffline: true,
         routerTyping: true,
         sendBtn: tdSendBtn,
@@ -3785,18 +3819,18 @@
               ...(excerpt ? { excerpt: true } : {}),
               ...(tdTopic ? { topic: tdTopic } : {}),
             },
-            prevBranch: __S.drawerReplyTarget,
-            prevExcerpt: __S.drawerReplyExcerpt,
+            reply: { target: __S.drawerReplyTarget, excerpt: __S.drawerReplyExcerpt },
           };
           __S.drawerReplyTarget = null;
           __S.drawerReplyExcerpt = "";
           return ctx;
         },
-        onError: (ctx) => {
-          if (ctx) {
-            __S.drawerReplyTarget = ctx.prevBranch;
-            __S.drawerReplyExcerpt = ctx.prevExcerpt || "";
-          }
+        onParkedDraft: storeThreadDraft,
+        onError: (ctx, key) => {
+          if (__S.activeThreadRoot && key === _tdDraftKey) {
+            __S.drawerReplyTarget = ctx.reply.target;
+            __S.drawerReplyExcerpt = ctx.reply.excerpt;
+          } else _tdReplies.set(key, ctx.reply); // sent from a topic left since
           if (__S.activeThreadRoot) syncThreadDrawer();
         },
       });

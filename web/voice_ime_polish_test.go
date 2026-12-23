@@ -689,7 +689,7 @@ function createHarness(appSrc, opts = {}) {
   vm.runInContext(instrumented, ctx, { filename: "app.js" });
   const tSrc = webThreadSrc.replace(
     "  return __threadExport;\n};",
-    "  Object.assign(globalThis.__test, { getThreadDraft });\n  return __threadExport;\n};"
+    "  Object.assign(globalThis.__test, { getThreadDraft: () => getThreadDraftMap().get(_tdDraftKey) || \"\" });\n  return __threadExport;\n};"
   );
   vm.runInContext(tSrc, ctx, { filename: "app-thread.js" });
   ctx.__test.mountAppThreadIfRegistered();
