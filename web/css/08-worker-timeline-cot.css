@@ -2293,7 +2293,7 @@ dialog::backdrop {
 /* Medium-wide tall portrait (e.g. unfolded 669x951; untouched on 390x844 and 594x368) */
 @media (min-width: 560px) and (max-width: 760px) and (min-height: 700px) {
   :root { --duo-port-col: 580px; }
-  .thread:not(.wd-thread) {
+  .thread:not(.wd-thread), .pane-echo {
     padding-left: max(24px, calc((100% - var(--duo-port-col)) / 2), env(safe-area-inset-left, 0px));
     padding-right: max(24px, calc((100% - var(--duo-port-col)) / 2), env(safe-area-inset-right, 0px));
   }

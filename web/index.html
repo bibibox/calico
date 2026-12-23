@@ -665,8 +665,10 @@
 
       <div class="viewer" id="viewer">
         <div class="chat" id="chat">
-          <div class="thread" id="thread" tabindex="-1"></div>
-          <div class="pane-echo" id="pane-echo" hidden></div>
+          <div class="viewer chatbg">
+            <div class="thread" id="thread" tabindex="-1"></div>
+            <div class="pane-echo" id="pane-echo" hidden></div>
+          </div>
           <div class="chat-jump"><button type="button" class="super-jump" id="d-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
           <div class="live" id="live" hidden></div>
         </div>
@@ -699,6 +701,7 @@
         <div class="q-card" id="q-card" role="group" data-i18n-aria="detail.qTitle" aria-label="Codex 在问你" hidden></div>
         <div class="cbox">
           <div class="files" hidden></div>
+          <button type="button" class="sugg-take" data-i18n="detail.suggTake" data-i18n-aria="detail.suggTakeAria" aria-label="把建议填入输入框" hidden>填入</button>
           <textarea id="input" rows="1" data-i18n-placeholder="detail.inputPh" placeholder="给 agent 发消息…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>

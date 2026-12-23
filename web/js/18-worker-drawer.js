@@ -1107,7 +1107,6 @@
   }
   function closeWorkerDrawerStream(opts = {}) {
     leaveChatFeed(wdThreadEl);
-    clearPaneSuggestion(wdInputEl);
     clearStartupFallback(wdThreadEl);
     clearTimeout(wdSkelTimer);
     wdSkelTimer = 0;
@@ -2604,7 +2603,6 @@
       const sameRendered = wdThreadEl._renderedCacheKey === cacheKey && !!wdThreadEl._sig;
       const isBgReconnect = !!(opts._isRetry || opts._isReconnect);
       const alive = () => seq === wdSeq && !!activeWorkerKey && wdPaneId === id && curWdMode() === "chat";
-      const wdSuggest = wdInputEl ? paneSuggester(wdInputEl, id, alive) : null;
       const emptyMsg = tx("worker.waitingOutput", "等待任务输出…");
       const sameWorkerBriefMounted = !!(
         !sameRendered &&
@@ -2728,7 +2726,6 @@
           if (!alive()) return;
           const msgs = explicitMsgs !== null ? explicitMsgs : threadMsgs(wdThreadEl);
           showPane(msgs);
-          wdSuggest?.turn(msgs);
         },
       };
       let wdMetaAgent = false;
@@ -2808,7 +2805,6 @@
       };
       chat.reset = () => {
         if (!alive()) return;
-        wdSuggest?.turn([]); // another transcript: the old one's turn, with any answer on its way, is past
         const hasMountedSame = !receivedPatch && (
           (wdThreadEl._renderedCacheKey === cacheKey && !!(wdThreadEl._blocks || wdThreadEl._sig)) ||
           (wdThreadEl._tailCacheKey === cacheKey && !!wdThreadEl._chunking)
@@ -2825,7 +2821,6 @@
       };
       chat.meta = (meta) => {
         if (!alive()) return;
-        wdSuggest?.(meta);
         wdMetaAgent = !!(meta && meta.kind && meta.status !== "shell");
         wdMetaStatus = meta?.status || "";
         if (meta && meta.structured === true) {

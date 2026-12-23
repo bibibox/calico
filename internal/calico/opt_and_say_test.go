@@ -885,7 +885,7 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   send("插一句\n附件：\n/tmp/a.png"); await settle();
   T.syncPaneEcho(C, base, [e1]);
   assert.equal(shown(), 1, "one message, not two");
-  assert.ok(box.innerHTML.includes("排队中") && !box.innerHTML.includes("[Image #1]"), "this page's own words: " + box.innerHTML);
+  assert.ok(box.innerHTML.includes("步骤结束后送达") && !box.innerHTML.includes("[Image #1]"), "this page's own words: " + box.innerHTML);
   assert.equal(ttls().length, 0, "queued: no timeout");
   T.syncPaneEcho(C, base, [e1, e2]);
   assert.equal(shown(), 2);
@@ -948,7 +948,7 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   send("附件：\n/tmp/a.txt"); await settle();
   T.syncPaneEcho(C, [user("压线送达", 1750)], [{ text: "看图说话\n附件：", at: 8 }, { text: "附件：\n/tmp/b.txt", at: 9 }]);
   assert.equal(shown(), 3, box.innerHTML);
-  assert.equal((box.innerHTML.match(/排队中/g) || []).length, 2);
+  assert.equal((box.innerHTML.match(/步骤结束后送达/g) || []).length, 2);
   assert.ok(box.innerHTML.includes("a.txt") && box.innerHTML.includes("发送中"));
   T.syncPaneEcho(C, [user("压线送达", 1750), user("看图说话\n[image:~/.calico/images/x.png]", 1800), user("附件：\n/tmp/a.txt", 1900)], []);
   assert.equal(shown(), 0);
@@ -958,7 +958,8 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   const lines = [user("压线送达", 1750), user("看图说话", 1800), user("附件：\n/tmp/a.txt", 1900)];
   const qs = [{ text: "甲", at: 21 }, { text: "乙\n附件：", at: 22, image: true }, { text: "丙", at: 23 }];
   const count = (re) => (box.innerHTML.match(re) || []).length;
-  const cmds = [];
+  const cmds = [], pane = T.state.agents.find((a) => a.pane_id === C);
+  pane.kind = "claude"; // only it lists its queue and gives one back
   let answer = null;
   const promptFetch = ctx.fetch;
   ctx.fetch = async (url, init) => {
@@ -1019,7 +1020,7 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   const twins = [{ ...qs[1], at: 41 }, { text: "同图\n附件：", at: 46, image: true }, { text: "同图\n附件：", at: 47, image: true }];
   send("同图\n\n附件：\n/tmp/c.png"); await settle();
   T.syncPaneEcho(C, lines.concat(user("乙", 1950)), twins);
-  assert.equal(count(/排队中/g), 3);
+  assert.equal(count(/步骤结束后送达/g), 3);
   assert.equal(shown(), 4, "its own stays apart till its line");
   T.syncPaneEcho(C, lines.concat(user("乙", 1950), user("同图\n[image:~/.calico/images/c.png]", 1955)), twins);
   assert.equal(shown(), 3);
@@ -1057,6 +1058,7 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   T.setEchoCan({});
   T.syncPaneEcho(C, lines, []);
   ctx.fetch = promptFetch;
+  pane.kind = "codex";
 
   // 4. A failed send takes its echo back and the draft returns, also after leaving the pane.
   reply = () => errJSON(500, "x", { error: "发送失败", delivery: "rejected" });
@@ -1107,36 +1109,18 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   T.syncPaneEcho(C, [history, user("第一句", 20)]);
   assert.equal(shown(), 0);
 
-  // 7. The echo takes the room the thread gives up rather than a fixed share. An image loading grows it:
-  //    kept at its end it stays there, and the thread that was at its bottom (less the growth) stays too;
-  //    an echo or a thread read up stays put.
-  const css = fs.readFileSync(path.join(root, "web/css/01-conversation-composer.css"), "utf8");
-  assert.match(css, /#thread:has\(\+ \.pane-echo:not\(\[hidden\]\)\) \{ flex: 0 1000 auto; min-height: [^;]+; \}/, "the thread gives way first");
-  assert.doesNotMatch(css.match(/\n\.pane-echo \{[^}]*\}/)[0], /max-height/, "no fixed cap on the echo");
+  // 7. An image loading grows the echo, which scrolls with the thread: a chat at its bottom (less the growth) stays
+  //    there, one read up stays put.
   box.offsetHeight = 100;
   send("看图"); await settle();
-  Object.assign(box, { offsetHeight: 300, scrollHeight: 700, clientHeight: 300 });
+  box.offsetHeight = 300;
   Object.assign(th, { scrollHeight: 2000, scrollTop: 1600, clientHeight: 200 });
   box.dispatch("load");
-  assert.deepEqual([box.scrollTop, th.scrollTop], [700, 2000], "both keep to their ends");
-  Object.assign(box, { scrollTop: 100 }); box.dispatch("scroll");
-  Object.assign(box, { offsetHeight: 400, scrollHeight: 900 });
+  assert.equal(th.scrollTop, 2000, "at its bottom: stays there");
+  box.offsetHeight = 400;
   Object.assign(th, { scrollTop: 1000, clientHeight: 100 });
   box.dispatch("load");
-  assert.deepEqual([box.scrollTop, th.scrollTop], [100, 1000], "read up: both stay put");
-
-  // 8. Shown anew (here back from another pane, as a new session's first message once its pane opens), already past
-  //    its room before its image loads: it starts at its end and keeps there as the image lands, until read up.
-  go(K);
-  assert.equal(shown(), 0);
-  Object.assign(box, { scrollTop: 0, scrollHeight: 429, clientHeight: 336 });
-  go(C);
-  assert.deepEqual([shown(), box.scrollTop], [1, 429], "first shown overflowing: at its end");
-  box.scrollHeight = 520; box.dispatch("load");
-  assert.equal(box.scrollTop, 520, "a late image keeps it there");
-  Object.assign(box, { scrollTop: 50 }); box.dispatch("scroll");
-  box.scrollHeight = 600; box.dispatch("load");
-  assert.equal(box.scrollTop, 50, "read up: a late image leaves it");
+  assert.equal(th.scrollTop, 1000, "read up: stays put");
 
   console.log("OK: pane echo");
 })().catch((err) => {

@@ -76,7 +76,7 @@ func claudeQueueShown(screen string) bool {
 }
 
 func nothingQueued(w http.ResponseWriter) {
-	writeJSON(w, http.StatusConflict, map[string]any{"code": "not_queued", "error": "这条消息已经不在排队，可能刚被取走"})
+	writeJSON(w, http.StatusConflict, map[string]any{"code": "not_queued", "error": "这条消息已经不在等待送达，可能刚被取走"})
 }
 
 // queueAgent is the agent in pane and its screen.
@@ -179,7 +179,7 @@ func (s *Server) withdrawQueued(w http.ResponseWriter, r *http.Request) {
 		return q.Image && !is(q) && !strings.Contains(body.Words[q.At], "附件：\n")
 	}
 	if slices.ContainsFunc(before, lost) {
-		writeJSON(w, http.StatusConflict, map[string]any{"code": "queued_image", "error": "排队里还有带图片的消息，撤回后没法原样重发，这次没有撤回"})
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "queued_image", "error": "待送达的还有带图片的消息，撤回后没法原样重发，这次没有撤回"})
 		return
 	}
 	// Up takes the queue back only from an empty box.
@@ -203,7 +203,7 @@ func (s *Server) withdrawQueued(w http.ResponseWriter, r *http.Request) {
 		tr.update()
 	}
 	if left() {
-		writeJSON(w, http.StatusConflict, map[string]any{"code": "not_withdrawn", "error": "没能确认排队的消息已经收回，终端里的内容没有动，请到终端核对"})
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "not_withdrawn", "error": "没能确认待送达的消息已经收回，终端里的内容没有动，请到终端核对"})
 		return
 	}
 	time.Sleep(clearInputSettle) // the box after its log, and what the queue had besides (a slash command)
@@ -220,7 +220,7 @@ func (s *Server) withdrawQueued(w http.ResponseWriter, r *http.Request) {
 	}
 	copyAt, err := keepWithdrawn(id, popped, body.Words)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": "not_withdrawn", "error": "排队的消息已经收回到终端输入框，但没能另存一份，所以留在那里没有动：" + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": "not_withdrawn", "error": "待送达的消息已经收回到终端输入框，但没能另存一份，所以留在那里没有动：" + err.Error()})
 		return
 	}
 	err = s.emptyInput(ctx, id)

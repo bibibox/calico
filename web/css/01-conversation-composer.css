@@ -20,7 +20,7 @@
   }
 }
 .chatbg .thread { overflow: visible; min-height: 100%; }
-.chatbg .thread:has(+ .working-row:not([hidden])) { min-height: 0; }
+.chatbg .thread:has(+ :is(.working-row, .pane-echo):not([hidden])) { min-height: 0; }
 #v-calico > .viewer.chatbg {
   overflow-anchor: none;
 }
@@ -3235,12 +3235,10 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 }
 
 .live { padding: 0 max(20px, calc((100% - var(--col)) / 2)) 14px; }
-/* A just-sent self-built Codex message, until the transcript shows it (drawPaneEcho). The thread
-   hugs its content meanwhile, so the echo sits where that message lands and .live stays at the bottom.
-   Short of room the thread gives way first, down to a few lines, so the message and its images take the
-   rest (all of it in a new session) and scroll on their own only past that. */
-#thread:has(+ .pane-echo:not([hidden])) { flex: 0 1000 auto; min-height: min(96px, 20%); }
-.pane-echo { display: flex; flex: 0 1 auto; flex-direction: column; align-items: flex-end; gap: 4px; overflow-y: auto; overscroll-behavior-y: contain; margin-bottom: auto; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 14px; }
+/* A just-sent self-built Codex message, until the transcript shows it (drawPaneEcho): after the thread and scrolling
+   with it, where that message lands: its state line takes the thread's bottom padding, so the bubble stays put then. */
+.pane-echo { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 8px; }
+@media (max-width: 760px) { .pane-echo { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); } }
 .pane-echo-st { font: 11.5px/18px var(--sans); color: var(--fg-3); }
 .pane-echo-st button { margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .pane-echo-st button:disabled { opacity: .5; cursor: default; }

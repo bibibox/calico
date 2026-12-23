@@ -53,8 +53,8 @@
   }
   // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)
   // and whose newest turn has a final reply (doneTurn) and is idle. Asked once per turn while its chat is open, kept per pane
-  // (paneSuggs), shown as the empty composer's placeholder; a bare → takes it into the draft, it
-  // never sends. A draft or IME hides it (a turn ending on a draft asks once the box is empty) and an
+  // (paneSuggs), shown as the empty composer's placeholder; a bare → or, where there is a touchscreen, its
+  // button (.sugg-take) takes it into the draft, it never sends. A draft or IME hides it (a turn ending on a draft asks once the box is empty) and an
   // emptied box shows it again; taking it or a message sent from the box sets it aside for that turn.
   // A new turn, a question, leaving the chat or its own message still echoing hides it. A failed or
   // empty answer is asked again on the chat's next visit, never polled. Each outcome goes to the hub
@@ -85,16 +85,26 @@
         if (e) e.off = true;
         clearPaneSuggestion(input);
       });
-      input.addEventListener("keydown", (e) => {
+      const take = (e) => {
         const s = input._sugg;
-        if (!s || e.defaultPrevented || e.key !== "ArrowRight" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
-        if (input.value || input.placeholder !== s.text) return;
+        if (!s || input.value || input.placeholder !== s.text) return;
         e.preventDefault();
         const t = input._suggTurn?.();
         if (t) t.off = true; // taken
         clearPaneSuggestion(input);
         input.value = s.text;
         input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.defaultPrevented || e.key !== "ArrowRight" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
+        take(e);
+      });
+      const btn = suggButton(input);
+      btn?.addEventListener("mousedown", (e) => e.preventDefault()); // the box keeps its focus, and a phone its keyboard
+      btn?.addEventListener("click", (e) => {
+        const focused = document.activeElement === btn; // reached by keyboard: it hides now
+        take(e);
+        if (focused) input.focus();
       });
     }
     let status = "", turn = "";
@@ -115,6 +125,8 @@
         clearPaneSuggestion(input);
         input._sugg = { text: e.text, ph: input.placeholder, req: e.req };
         input.placeholder = e.text;
+        const btn = suggButton(input);
+        if (btn) btn.hidden = false;
       }
       return "shown";
     };
@@ -173,10 +185,12 @@
     };
     return suggest;
   }
+  function suggButton(input) { return input.form?.querySelector?.(".sugg-take"); }
   function clearPaneSuggestion(input) {
     if (!input) return;
-    const s = input._sugg;
+    const s = input._sugg, btn = suggButton(input);
     input._sugg = null;
+    if (btn) btn.hidden = true;
     if (s && input.placeholder === s.text) input.placeholder = s.ph;
   }
   // Context usage beside the send button, for a self-built session only (the
@@ -227,7 +241,7 @@
   // A chat whose pane's actions say echo (a self-built Codex / Claude Code): a message sent from #composer
   // while it shows, or a launch's first task where its launch said so (first: its pane, not open yet, has
   // nothing to show, and may not be listed yet), shows at once in #pane-echo
-  // (under #thread, outside its msgs and cache) until the transcript's user line arrives. Each
+  // (after #thread, in its scroller, outside its msgs and cache) until the transcript's user line arrives. Each
   // user line past the newest one this stream drew (its baseline) takes the oldest echo saying the same, one more per
   // repeat (the Hub folds a question sent again before its answer into its line's repeats), and the
   // baseline line takes one per repeat it gains (none seen first: drawn without its line, those are old). Without
@@ -255,8 +269,9 @@
   // Where a message's turn starts in its transcript: turn_id is "turn-<byte offset of its user line>" (transcript.add).
   const turnAt = (m) => Number(/^turn-(\d+)$/.exec(m?.turn_id || "")?.[1] ?? -1);
   function echoPaneSend(paneId, text, send, first = null, bind = "") {
-    const th = $("#thread");
-    const echo = first ?? (!!actsOf(find(paneId)).echo && view === "pane" && current === paneId && curMode() === "chat");
+    const th = $("#thread"), here = view === "pane" && current === paneId && curMode() === "chat";
+    const echo = first ?? (here && !!actsOf(find(paneId)).echo);
+    if (here) { th._restore = null; stick(th, true); } // one's own message shows at the end, wherever the chat was read
     if (!echo || !text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
     let q = paneEchoes.get(paneId);
     if (!q) {
@@ -266,7 +281,7 @@
     }
     const item = { text, at: Date.now(), timer: 0, bind: bind || "", seen: false };
     q.items.push(item);
-    drawPaneEcho(true);
+    drawPaneEcho();
     const wait = () => {
       if (q.items.includes(item)) item.timer = setTimeout(() => {
         item.late = true;
@@ -447,15 +462,15 @@
       putBack([...(r?.taken ? [] : [text]), ...unsent.map((x) => x.text)].join("\n\n"));
       if (r?.taken) says.push(tx("detail.withdrawTaken", "这条消息刚被取走，没能撤回"));
       else if (e.image && mine == null) says.push(tx("detail.withdrawImage", "已撤回；原来的图片需要重新添加"));
-      if (unsure.length) says.push(tx("detail.withdrawUnsure", "另一条排队的消息没法确定是否重新发出，请到终端核对：{text}", { text: unsure[0].text }));
-      if (unsent.length) says.push(tx("detail.withdrawUnsent", "其余排队的消息没能重新发出，已放回输入框"));
+      if (unsure.length) says.push(tx("detail.withdrawUnsure", "另一条待送达的消息没法确定是否重新发出，请到终端核对：{text}", { text: unsure[0].text }));
+      if (unsent.length) says.push(tx("detail.withdrawUnsent", "其余待送达的消息没能重新发出，已放回输入框"));
       if (r?.warning) says.push(r.warning);
       if (says.length) toast(says.join("\n"), "attn");
     } catch (err) {
       // No word of what became of it (the network, a gateway): its text is kept, to be checked first.
       const unknown = !err?.code && !(err?.status < 500);
       if (unknown) { awaitResent(); putBack(text); } else if (q) q.resend = null;
-      toast(unknown ? tx("detail.withdrawUnknown", "没法确定是否已撤回；文字已放回输入框，请先核对它是否还在排队，再决定是否发送") : err.message, "attn");
+      toast(unknown ? tx("detail.withdrawUnknown", "没法确定是否已撤回；文字已放回输入框，请先核对它是否还在等待送达，再决定是否发送") : err.message, "attn");
     } finally {
       echoBusy.delete(id);
       drawPaneEcho();
@@ -468,28 +483,31 @@
     return [...queued.map((e) => ({ text: items.find((it) => it.key === queueKey(e))?.text ?? (e.text.replace(/\n?附件：\s*$/, "") || tx("quote.imageBracket", "[图片]")), entry: e, st: "queued" })),
       ...items.filter((it) => !it.key).map((it) => ({ text: it.text, item: it, st: !it.late && !(echoCan.now && !queued.length) ? "sending" : echoResting() ? "unconfirmed" : "waiting" }))];
   }
-  // last: the last of those waiting, where sending them all now is offered.
+  // last: the last of those waiting, where sending them all now is offered (sendNowKeys): by Claude Code's own key, which
+  // ends the turn only where it must, or by the Esc that always ends Codex's. What Claude Code's queue lists, or Codex's
+  // screen (it lists none), goes in once the step ends.
   function echoStateHTML({ st }, last, many) {
     const busy = echoBusy.has(current) || (paneQueues.get(current) || []).some((e) => e.moved);
     const act = (name, label) => `<button type="button" data-echo-${name}${busy ? " disabled" : ""}>${esc(label)}</button>`;
-    const now = last && echoCan.now ? act("now", many ? tx("detail.echoAllNow", "全部立即发送") : tx("detail.echoNow", "立即发送")) : "";
-    if (st === "queued") return esc(tx("detail.echoQueued", "排队中，当前步骤结束后送达")) + now + (echoCan.back ? act("back", tx("detail.echoBack", "撤回")) : "");
+    const cutIn = find(current)?.kind === "codex";
+    const now = last && echoCan.now ? act("now", cutIn ? (many ? tx("detail.echoCutInAll", "打断并全部发送") : tx("detail.echoCutIn", "打断并发送"))
+      : many ? tx("detail.echoAllNow", "全部立即发送") : tx("detail.echoNow", "立即发送")) : "";
+    if (st === "queued" || (st === "waiting" && cutIn && echoCan.now)) return esc(tx("detail.echoQueued", "当前步骤结束后送达")) + now + (st === "queued" && echoCan.back ? act("back", tx("detail.echoBack", "撤回")) : "");
     if (st === "waiting") return esc(tx("detail.echoWaiting", "已送出，等待接收")) + now;
     if (st === "sending") return esc(tx("detail.sending", "发送中"));
     const tip = esc(tx("detail.echoUnseen", "还没在会话记录里看到这条消息，请先检查终端，再决定是否重发"));
     return `<span title="${tip}">${esc(tx("detail.echoUnconfirmed", "未确认送达"))}</span>`
       + `<button type="button" data-echo-close>${esc(tx("detail.echoClose", "移除"))}</button>`;
   }
-  // The open pane's echoes, drawn like its user messages (renderTurnBlock), each with how far it got.
-  function drawPaneEcho(added = false) {
+  // The open pane's echoes, drawn like its user messages (renderTurnBlock), each with how far it got. A thread at its
+  // bottom stays there (one not drawn yet, or to be put back where it was read, is left to its own draw).
+  function drawPaneEcho() {
     const box = $("#pane-echo"), th = $("#thread");
     if (!box) return;
     if (!box._echoBound) bindPaneEcho(box, th);
     if (view === "pane" && current) pruneEchoes(current);
     const items = paneEchoItems(), waiting = items.filter((it) => it.st === "queued" || it.st === "waiting");
-    const was = added && nearBottom(th);
-    // Just sent, or shown anew (it was hidden, or another pane's): from its end; else where it was left.
-    const fresh = added || box.hidden || box._pane !== current;
+    const was = !!th.childElementCount && !th._restore && nearBottom(th);
     box._pane = current;
     box.hidden = !items.length;
     box.innerHTML = items.map((it, i) => {
@@ -500,15 +518,10 @@
         + `<div class="pane-echo-st">${echoStateHTML(it, it === waiting.at(-1), waiting.length > 1)}</div>`;
     }).join("");
     box._items = items;
-    if (!box.hidden) {
-      if (fresh) box._stuck = true;
-      if (box._stuck) box.scrollTop = box.scrollHeight; // past its room, keep the newest in view
-      box._h = box.offsetHeight;
-    }
+    box._h = box.offsetHeight;
     stick(th, was);
   }
-  // An image loading in the echo grows it: an echo kept at its end (since shown or sent, unless read up since) stays
-  // there, and the thread, which gave it that height, keeps to its bottom if it was there before (within nearBottom's
+  // An image loading in the echo grows it: the thread keeps to its bottom if it was there before (within nearBottom's
   // 80px once the growth is taken off).
   function bindPaneEcho(box, th) {
     box._echoBound = true;
@@ -520,12 +533,10 @@
       else if (btn.hasAttribute("data-echo-back")) it?.entry && withdrawQueued(it.entry);
       else if (it?.item) dropPaneEcho(box._pane, it.item);
     });
-    box.addEventListener("scroll", () => { box._stuck = box.scrollHeight - box.scrollTop - box.clientHeight < 8; }, { passive: true });
     box.addEventListener("load", () => {
-      const grew = box.offsetHeight - (box._h || 0);
+      const grew = box.offsetHeight - (box._h || 0), sc = scroller(th);
       box._h = box.offsetHeight;
-      if (box._stuck) box.scrollTop = box.scrollHeight;
-      stick(th, grew > 0 && th.scrollHeight - th.scrollTop - th.clientHeight - grew < 80);
+      stick(th, grew > 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight - grew < 80);
     }, { capture: true, passive: true });
   }
   function openChat(id, restore = null) {

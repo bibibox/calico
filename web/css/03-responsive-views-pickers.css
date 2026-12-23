@@ -3314,6 +3314,20 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   .detail:not(.chat-mode) .composer textarea,
   textarea.td-ta { font-size: 16px; }
 }
+/* Takes the shown next-line suggestion (12b's paneSuggester) where there is a touchscreen, whose keyboard may have no →.
+   No height of its own: over the first line's right end, which the box leaves free for it. */
+.sugg-take { display: none; }
+@media (any-pointer: coarse) {
+  .sugg-take:not([hidden]) {
+    display: block; position: relative; z-index: 1; align-self: flex-end; height: 28px; margin: 6px 8px -34px 0; padding: 0 12px;
+    border: 1px solid var(--line-2); border-radius: 14px; background: var(--bg); color: var(--fg-2); font: 500 13px/1 var(--sans); cursor: pointer;
+  }
+  .app.is-kb-open #composer .sugg-take { margin-block: 2px -30px; } /* its lower box: clear of the send button */
+  .sugg-take::after { content: ""; position: absolute; inset: -8px -8px 0; } /* a finger's size, none of it the send button's */
+  .sugg-take:active { background: var(--bg-3); }
+  #composer .sugg-take:not([hidden]) ~ textarea { padding-right: 76px; }
+  #composer .sugg-take:not([hidden]) ~ .cm-input .cm-content { padding-right: 76px; }
+}
 
 /* one-click update capsule */
 .side-foot:has(.update-pill:not([hidden])) { gap: 6px; padding-left: 12px; padding-right: 12px; }

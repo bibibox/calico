@@ -1641,6 +1641,9 @@ section6.then(async () => {
   const input = E.document.getElementById("input");
   const ph = "给 Codex 发消息…";
   input.placeholder = ph;
+  const take = E.makeEl("", "BUTTON"); // a touchscreen's →
+  take.hidden = true;
+  input.form = { querySelector: (sel) => (sel === ".sugg-take" ? take : null) };
   const asks = () => E.apiCalls.filter((c) => c.url.endsWith("/suggestion")).map((c) => c.url.split("/")[3]);
   const outcomes = () => E.apiCalls.filter((c) => c.url.endsWith("/suggestion/outcome")).map((c) => JSON.parse(c.body));
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
@@ -1790,6 +1793,13 @@ section6.then(async () => {
   s.turn([u(9), a(9, "interim"), a(9)]);
   await settle();
   assert.deepEqual([asks().length - n, input.placeholder], [1, "下一句 p8"], "a long turn's tail without its user line asks once; loading that line asks nothing more");
+  assert.equal(take.hidden, false, "its button shows with it");
+  typeIn("x");
+  assert.equal(take.hidden, true, "and goes with it");
+  typeIn("");
+  take.dispatchEvent({ type: "click", preventDefault() {} });
+  assert.deepEqual([input.value, input.placeholder, take.hidden], ["下一句 p8", ph, true], "the button fills the draft as → does");
+  input.value = "";
   empty = true;
   s = chat("p9");
   s.turn(turns(1));
