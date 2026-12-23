@@ -1,0 +1,116 @@
+  // ───────────────────────────── side chats: ask beside a session
+  // A side chat is a fork of the open pane's session the Hub keeps with it (session_side.go): its rows, live and ended,
+  // carry forked_from.side, the question it opened with, and leave every list of the page (01's mergedState, 00a's
+  // composeSessionRows) for the panel beside their source. The panel shows one as Calico's own page of it, in a frame
+  // (/?side=1, SIDE_PAGE): its stream, approvals, sends and resuming are that page's. A new one starts at its first
+  // question, with all its source holds so far. What the frame hands back (sideToMain) joins the source's draft.
+  const sideChat = { src: "", open: new Map(), busy: "" }; // open: source session → the chat its panel shows, by sid ("" a new one); busy: the source one is being opened for
+  var sideComposer = null; // the first question's box (20 binds it)
+  const sideSrcKey = (v) => (v && actsOf(v).fork && v.session && !SIDE_PAGE ? transcriptKey(v) : "");
+  // The source's side chats, newest first: { sid, title, at, hash, status }.
+  function sideChatsOf(key) {
+    const out = new Map();
+    for (const [rows, hash] of [[sideRows.agents, (a) => "#/p/" + encodeURIComponent(a.pane_id)], [sideRows.hist, (h) => "#/h/" + encodeURIComponent(h.id)]]) {
+      for (const r of rows) {
+        const f = r.forked_from;
+        if (r.sid && !out.has(r.sid) && transcriptKey({ kind: f.kind, session: f.session }) === key) {
+          out.set(r.sid, { sid: r.sid, title: f.side, at: Date.parse(f.at) || 0, hash: hash(r), status: r.pane_id ? effectiveAgentStatus(r) : "" });
+        }
+      }
+    }
+    return [...out.values()].sort((a, b) => b.at - a.at);
+  }
+  // Follows the open page: each session has its own panel, open or not.
+  function syncSidePanel() {
+    const box = $("#side-chat"), btn = $("#d-side"), v = view === "pane" ? find(current) : null, key = sideSrcKey(v);
+    if (!box || !btn) return;
+    const list = key ? sideChatsOf(key) : [], ask = list.some((c) => c.status === "blocked");
+    btn.hidden = !key;
+    btn.classList.toggle("on", sideChat.open.has(key));
+    btn.classList.toggle("attn", ask);
+    btn.title = ask ? tx("sidechat.waits", "侧边对话在等你确认") : list.length ? tx("sidechat.openN", "侧边对话（{n}）", { n: list.length }) : tx("sidechat.open", "在侧边问，不影响这个会话");
+    const show = !!key && sideChat.open.has(key);
+    box.hidden = !show;
+    $("#app")?.classList.toggle("has-sidechat", show);
+    sideChat.src = show ? key : "";
+    sideComposer?.syncScope();
+    if (!show) { $("iframe", box)?.remove(); return; } // a frame out of sight would still count as watching it (viewing)
+    const sid = sideChat.open.get(key), cur = list.find((c) => c.sid === sid), busy = sideChat.busy === key, sel = $("#sdc-pick");
+    const html = `<option value="">${esc(tx("sidechat.new", "新的侧边对话"))}</option>` + list.map((c) => `<option value="${esc(c.sid)}" data-sub="${esc(sepTime(c.at))}">${esc(c.title)}</option>`).join("");
+    if (sel._html !== html) sel.innerHTML = sel._html = html;
+    sel.value = cur ? sid : "";
+    sel.hidden = !list.length;
+    syncPick(sel);
+    $("#sdc-form").hidden = !!sid || busy;
+    const note = $("#sdc-note");
+    note.hidden = !!sid;
+    note.textContent = busy ? tx("sidechat.opening", "正在打开侧边对话…") : tx("sidechat.hint", "它知道这个会话到目前为止的全部内容，只回答问题，默认不改文件。这里聊的不会进入主会话。");
+    let frame = $("iframe", box);
+    if (!sid) { frame?.remove(); return; }
+    if (frame?.dataset.sid === sid || !cur) return; // it follows its own session from there on, pane or history
+    frame?.remove();
+    frame = document.createElement("iframe");
+    frame.dataset.sid = sid;
+    frame.title = tx("sidechat.title", "侧边对话");
+    frame.src = "/?side=1" + cur.hash;
+    $("#sdc-body").append(frame);
+  }
+  // Opens the panel beside the open pane: on a new chat with quote in its draft, else on the latest one, ended ones as
+  // history lists them now.
+  async function openSideChat(quote = "") {
+    const key = sideSrcKey(find(current));
+    if (!key) return;
+    if (!quote) await loadHistory({ minIntervalMs: 3000 }).catch(() => {});
+    if (sideSrcKey(view === "pane" ? find(current) : null) !== key) return;
+    sideChat.open.set(key, quote ? "" : sideChat.open.get(key) || sideChatsOf(key)[0]?.sid || "");
+    syncSidePanel();
+    if (quote) quoteIntoDraft($("#sdc-input"), quote);
+    else if (!$("#sdc-form").hidden) $("#sdc-input").focus({ preventScroll: true });
+  }
+  function closeSideChat() {
+    sideChat.open.delete(sideChat.src);
+    syncSidePanel();
+  }
+  async function startSideChat(text, { key, target, src }) {
+    sideChat.busy = key;
+    syncSidePanel();
+    try {
+      const r = await api("/api/session/side", { body: { target, input: { text } }, local: true });
+      if (r.warning) toast(r.warning, "attn");
+      if (sideChat.open.get(key) === "") sideChat.open.set(key, r.sid);
+      // Until the state lists it, the reply says where it is.
+      if (!sideRows.agents.some((a) => a.sid === r.sid)) {
+        sideRows.agents = [...sideRows.agents, { pane_id: r.pane_id, sid: r.sid, forked_from: { kind: src.kind, session: src.session, side: sideTitle(text), at: new Date().toISOString() } }];
+      }
+    } finally {
+      if (sideChat.busy === key) sideChat.busy = "";
+      syncSidePanel();
+    }
+  }
+  const sideTitle = (text) => (text.split("\n").find((l) => l.trim() && !l.startsWith(">")) || text).trim();
+  // In the frame: hands text to the source's draft. A link to another page opens in the source's window.
+  function sideToMain(text) {
+    if (SIDE_PAGE && text) parent.postMessage({ calicoSide: String(text) }, location.origin);
+  }
+  if (SIDE_PAGE) {
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest?.('a[href^="#/"]');
+      if (!a || /^#\/file/.test(a.getAttribute("href"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      parent.location.hash = a.getAttribute("href");
+    }, true);
+  } else {
+    addEventListener("message", (e) => {
+      const text = e.data?.calicoSide;
+      if (e.origin !== location.origin || typeof text !== "string" || e.source !== $("#side-chat iframe")?.contentWindow || view !== "pane") return;
+      quoteIntoDraft(paneInput, text);
+    });
+  }
+  $("#d-side")?.addEventListener("click", () => (sideChat.src ? closeSideChat() : openSideChat()));
+  $("#sdc-close")?.addEventListener("click", closeSideChat);
+  $("#sdc-pick")?.addEventListener("change", (e) => {
+    sideChat.open.set(sideChat.src, e.target.value);
+    syncSidePanel();
+    if (!e.target.value) $("#sdc-input").focus({ preventScroll: true });
+  });

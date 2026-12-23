@@ -971,9 +971,12 @@
     const fork = canFork
       ? `<button type="button" class="fork-btn" data-fork-msg="${mine ? "u" : "a"}:${idx}" title="${forkLabel}" aria-label="${forkLabel}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7v2a4 4 0 0 1-4 4h-4a4 4 0 0 0-4 4"/></svg></button>`
       : "";
+    const toMain = SIDE_PAGE && !mine && canCopy
+      ? `<button type="button" class="fork-btn" data-to-main="${idx}" title="${esc(tx("sidechat.toMain", "放进主会话的输入框"))}" aria-label="${esc(tx("sidechat.toMain", "放进主会话的输入框"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v14M15 12H4M8.5 7.5L4 12l4.5 4.5"/></svg></button>`
+      : "";
     if (!at && !copy && !fork) return "";
     const time = actTimeHtml(at, at ? fullTime(at) : "");
-    return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + fork : copy + fork + time}</div>`;
+    return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + fork : copy + toMain + fork + time}</div>`;
   }
   function renderTurnBlock(turn, msgs, el, renderOpts) {
     const { fullTask, tlState, foldEnabled, liveCtx } = renderOpts;

@@ -1,0 +1,26 @@
+/* ─── side chats (12e-side-chat.js) ─── */
+.main { --sidechat-w: clamp(340px, 40%, 560px); }
+.side-chat {
+  position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; width: var(--sidechat-w);
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--bg); border-left: 1px solid var(--line);
+}
+.app.has-sidechat #detail { margin-right: var(--sidechat-w); }
+/* The panel has the room the session's card had (05-notebook-sidecard.css). */
+.app.has-sidechat #detail.chat-mode > .sess-card { display: none; }
+.app.has-sidechat #detail.chat-mode :is(#thread, #pane-echo, #live) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.app.has-sidechat #detail.chat-mode #composer { padding-inline: max(12px, calc((100% - var(--col) - 24px) / 2)); }
+.app.has-sidechat #detail.chat-mode .chat-jump { margin-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.sdc-head { display: flex; align-items: center; gap: 8px; min-height: 67px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); }
+.sdc-head b { flex: none; font-size: 13.5px; font-weight: 600; }
+.sdc-head .pick { flex: 0 1 auto; min-width: 0; }
+.sdc-head .spacer { flex: 1; }
+.sdc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sdc-body iframe { flex: 1; width: 100%; border: 0; }
+.sdc-note { margin: auto; max-width: 300px; padding: 0 20px; font-size: 13px; line-height: 1.65; text-align: center; color: var(--fg-3); }
+.head-side.on { color: var(--fg); background: var(--bg-2); }
+.head-side.attn { color: var(--attn); }
+
+/* A side chat's own page, in the panel's frame: the conversation and its composer alone. */
+html[data-side-page] .app { grid-template-columns: minmax(0, 1fr); }
+html[data-side-page] :is(.side, .d-head, .sess-card, .keys, #kbd-toggle, .side-drawer, .notepane) { display: none !important; }

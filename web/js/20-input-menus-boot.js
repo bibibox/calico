@@ -2336,6 +2336,9 @@
         return false;
       } });
 
+  // The side panel's first question (12e): a draft per source session, sent to its pane as listed now.
+  sideComposer = bindComposer($("#sdc-form"), $("#sdc-input"), startSideChat, null, { scope: () => sideChat.src && "side:" + sideChat.src,
+    beforeSend: () => { const v = find(current); return sideChat.src && !sideChat.busy ? { key: sideChat.src, target: paneCmd(v).target, src: v } : false; } });
   // ───────────────────────────── menus
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-menu]");
@@ -4909,8 +4912,9 @@
     const tdBarShareBtn = $("#td-sel-quote-bar-share");
     if (!pop && !mainBar && !tdBar) return;
 
+    const popSideBtn = $("#sel-side-btn");
     const popSep = pop?.querySelector?.(".sel-quote-sep");
-    const popBtns = [popBtn, popShareBtn].filter(Boolean);
+    const popBtns = [popBtn, popSideBtn, popShareBtn].filter(Boolean);
     const mainBarBtns = [mainBarBtn, mainBarShareBtn].filter(Boolean);
     const tdBarBtns = [tdBarBtn, tdBarShareBtn].filter(Boolean);
     const noFG = typeof HTMLElement === "undefined" || !("focusGroup" in HTMLElement.prototype);
@@ -4992,14 +4996,14 @@
         if (i >= 0) setPopTab(i);
       });
       pop.addEventListener?.("keydown", (e) => {
-        const i = pop.classList?.contains("is-open") ? popBtns.indexOf(document.activeElement) : -1;
+        const shown = popBtns.filter((b) => !b.hidden), i = pop.classList?.contains("is-open") ? shown.indexOf(document.activeElement) : -1;
         if (i < 0) return;
         const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-        const n = d ? (i + (typeof getComputedStyle === "function" && getComputedStyle(pop)?.direction === "rtl" ? -d : d) + popBtns.length) % popBtns.length : (e.key === "Home" ? 0 : e.key === "End" ? popBtns.length - 1 : -1);
+        const n = d ? (i + (typeof getComputedStyle === "function" && getComputedStyle(pop)?.direction === "rtl" ? -d : d) + shown.length) % shown.length : (e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : -1);
         if (n < 0) return;
         e.preventDefault?.();
-        setPopTab(n);
-        popBtns[n]?.focus?.({ preventScroll: true });
+        setPopTab(popBtns.indexOf(shown[n]));
+        shown[n]?.focus?.({ preventScroll: true });
       });
     }
 
@@ -5170,7 +5174,14 @@
       }
       hideTouchBars();
       if (!pop) return;
-      for (const el of [popSep, popShareBtn]) if (el) el.hidden = inSession;
+      // In a session: ask beside it; in a side chat: hand it to its source.
+      const side = inSession && (SIDE_PAGE || (view === "pane" && !!actsOf(find(current)).fork));
+      if (popSideBtn) {
+        popSideBtn.hidden = !side;
+        $("#sel-side-lbl").textContent = SIDE_PAGE ? tx("sidechat.toMainShort", "放进主会话") : tx("sidechat.ask", "在侧边问");
+      }
+      if (popShareBtn) popShareBtn.hidden = inSession;
+      if (popSep) popSep.hidden = inSession && !side;
       const rect = getSelectionRect(target.range);
       if (!rect) {
         hideAll();
@@ -5233,7 +5244,7 @@
       const now = nowTs();
       const isShare = opts.action === "share";
       const t = target || getLockedTarget();
-      const applyKey = t ? `${isShare ? "s" : "q"}|${t.key || ""}` : "";
+      const applyKey = t ? `${opts.action || "quote"}|${t.key || ""}` : "";
       if (opts.dedupe && lastAppliedAt && now - lastAppliedAt < 450 && (!applyKey || !lastAppliedKey || applyKey === lastAppliedKey)) {
         return false;
       }
@@ -5248,7 +5259,9 @@
       if (t?.scope === "session") {
         lastAppliedAt = now;
         lastAppliedKey = applyKey;
-        quoteIntoDraft(t.input, t.rawText);
+        if (opts.action !== "side") quoteIntoDraft(t.input, t.rawText);
+        else if (SIDE_PAGE) sideToMain(t.rawText);
+        else openSideChat(t.rawText);
         return true;
       }
       if (!t || !t.entry) return false;
@@ -5338,7 +5351,7 @@
         applySelectionAction(t, { action: opts.action, dedupe: true });
       });
     };
-    [...popBtns, ...mainBarBtns, ...tdBarBtns].forEach((b) => bindActionBtn(b, { action: isShareEl(b) ? "share" : "quote" }));
+    [...popBtns, ...mainBarBtns, ...tdBarBtns].forEach((b) => bindActionBtn(b, { action: b === popSideBtn ? "side" : isShareEl(b) ? "share" : "quote" }));
     bindActionBtn(mainBar, { barOnly: true });
     bindActionBtn(tdBar, { barOnly: true });
 

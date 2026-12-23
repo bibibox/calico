@@ -306,14 +306,16 @@ type personalRow struct {
 // personalRows are personalSessions in their sources' order (panes, other
 // terminals and apps, ended), duplicates and all. Calico's own are left out by
 // one calicoOwned of ended, those outside herdr as filterCalicoOwnedExternal
-// leaves them out, so a source may come unfiltered.
+// leaves them out, so a source may come unfiltered; so are side chats, their
+// source's alone.
 func (s *Server) personalRows(panes []AgentView, ext []*External, ended []*Ended) []personalRow {
 	owned, born, clash := s.calicoOwned(ended)
 	var out []personalRow
 	// mine: the Hub marks it a personal session it started (a pane's duty, a
 	// history's calico_born), so a worker's name it reuses there does not hide it.
 	add := func(name, label string, mine bool, ref SessionRef, at time.Time, status string, live, stale bool) {
-		if ref.Session == "" || isHubSystemName(name) || !mine && clash[[2]string{ref.Machine, name}] || owned[ref.key()] {
+		if ref.Session == "" || isHubSystemName(name) || !mine && clash[[2]string{ref.Machine, name}] || owned[ref.key()] ||
+			s.sideChatOrigin(ref.Kind, ref.Session, ref.Machine) != nil {
 			return
 		}
 		dir := ""

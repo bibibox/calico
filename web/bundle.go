@@ -68,6 +68,7 @@ var AppJSFiles = []string{
 	"js/12b-agent-chat-stream.js",
 	"js/12c-agent-thread-render.js",
 	"js/12d-session-card.js",
+	"js/12e-side-chat.js",
 	"js/12a-stream-pacer.js",
 	"js/13-worker-timeline.js",
 	"js/14-files-lightbox.js",
@@ -117,6 +118,7 @@ var AppCSSFiles = []string{
 	"css/08-worker-timeline-cot.css",
 	"css/09-calico.css",
 	"css/10-projects.css",
+	"css/11-side-chat.css",
 }
 
 // AssembleAppJS concatenates AppJSFiles from fsys inside AppJSHeader/AppJSFooter

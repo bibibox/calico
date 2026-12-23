@@ -3,6 +3,7 @@
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const SIDE_PAGE = document.documentElement?.dataset?.sidePage === "1"; // this page is a side chat in its source's panel (12e)
   const store = {
     get(k, d) { try { const v = localStorage.getItem("calico." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("calico." + k, JSON.stringify(v)); } catch {} },

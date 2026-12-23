@@ -450,6 +450,12 @@
     };
   }
   function mergedState() {
+    const s = mergedHubStates(), side = sideRows.agents = (s.agents || []).filter(isSideRow);
+    if (!side.length) return s;
+    const panes = new Set(side.map((a) => a.pane_id));
+    return { ...s, agents: s.agents.filter((a) => !panes.has(a.pane_id)), ...(s.todo && { todo: s.todo.filter((t) => !panes.has(t.pane_id)) }) };
+  }
+  function mergedHubStates() {
     const parts = [...remote.values()].map((r) => r.state).filter(Boolean);
     if (!parts.length) return localState;
     const todo = localState.todo || [];
@@ -1657,7 +1663,7 @@
       text: tx("notify.default", "开启后会请求浏览器授权；页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知"),
     };
   }
-  const canBrowserNotify = () => notifyEnvState().active;
+  const canBrowserNotify = () => !SIDE_PAGE && notifyEnvState().active;
   function calicoNotifySummary(text) {
     const cleaned = stripFencedBlocks(String(text || ""), " ")
       .replace(/\[image:[^\]]+\]/g, " ")
@@ -1711,6 +1717,7 @@
   }
 
   function notifyTransitions(next) {
+    if (SIDE_PAGE) return; // its source's window tells
     // Calico's own panes (02's isCalicoOwned), a worker's that ended (findWorkerForAgent) and one that was its last
     // frame report through Calico; a personal session the Hub marks (duty) or a linked Hub's pane never does.
     const isManagedWorker = (a) => !!a && (isCalicoOwned(a)

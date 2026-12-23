@@ -1623,6 +1623,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		body.Permission = again.perm
 		perm, _ = launchPermissionArgs(kind, again.perm)
 	}
+	if resume && s.sideChatOrigin(kind, native, "") != nil {
+		perm = sideChatArgs(kind)
+	}
 	launch.flags = slices.Insert(launch.flags, len(launch.flags)-len(body.Args), perm...) // a resume's args stay last
 	fresh := len(body.Args) == 0 && !s.node
 	run := agentRun{canon: kind, plugin: plugin, name: body.Name, cwd: cwd, label: label, prompt: body.Prompt, perm: body.Permission,
@@ -2952,7 +2955,11 @@ func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Frame-Options", "DENY")
+		frame := "DENY"
+		if r.URL.Path == "/" && r.URL.Query().Get("side") == "1" {
+			frame = "SAMEORIGIN" // a side chat's page, in the panel of Calico's own (12e-side-chat.js)
+		}
+		w.Header().Set("X-Frame-Options", frame)
 		h.ServeHTTP(w, r)
 	})
 }

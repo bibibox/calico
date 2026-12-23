@@ -786,6 +786,11 @@
         if (m && el._forkSession && m.kind === (kind === "u" ? "user" : "assistant")) forkPaneMsg(forkBtn, m, el._forkSession);
         return;
       }
+      const toMain = ev.target?.closest?.("[data-to-main]");
+      if (toMain) {
+        sideToMain(el._copyMsgs?.[Number(toMain.dataset.toMain)]?.text);
+        return;
+      }
       const msgCopy = ev.target?.closest?.("[data-copy-msg]");
       if (msgCopy) {
         ev.preventDefault();

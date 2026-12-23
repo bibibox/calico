@@ -102,7 +102,7 @@ type transcript struct {
 	lineAt             int64    // where the line being parsed starts
 	limit              int64    // stop reading here (0: at the end)
 	sidechain          bool     // a Claude sub-agent's own log (subagents.go): its lines are all sidechain
-	top                int64    // a Codex child's own part starts here, past its parent's history: its log's top (-1: not written yet)
+	top                int64    // a Codex child's or a side chat's own part starts here, past its parent's history: its log's top (-1: not written yet)
 	// Offsets above are in the history the log continues (codex_history.go)
 	// and its own lines after it; base is nil for a log of its own.
 	base     codexBase
@@ -205,6 +205,9 @@ func newTranscript(path, format string) *transcript {
 			}
 		}
 	}
+	if start, ok := sideChatStart(path, format); ok {
+		t.top = start
+	}
 	return t
 }
 
@@ -264,8 +267,12 @@ func (t *transcript) update() bool {
 	if !ok {
 		return false
 	}
-	if t.top < 0 { // a child whose own part is not written yet: nothing of its own to read
-		return false
+	if t.top < 0 { // a child or side chat whose own part is not written yet: nothing of its own to read
+		if start, _ := sideChatStart(t.path, t.format); start > 0 {
+			t.top = start
+		} else {
+			return false
+		}
 	}
 	if t.offset < t.top { // a read reaching back past a child's own part starts with it, as at the top of a log
 		t.offset, t.partial = t.top, false
@@ -1208,6 +1215,9 @@ func (t *transcript) add(m *Message) {
 	}
 	m.background = t.backgroundTurn
 	if m.Kind == "user" {
+		if rules, text, ok := strings.Cut(m.Text, sideChatClose); ok && strings.HasPrefix(rules, sideChatOpen) {
+			m.Text = strings.TrimSpace(text)
+		}
 		t.turnID = fmt.Sprintf("turn-%d", t.lineAt)
 		t.userCount++
 	}

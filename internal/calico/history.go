@@ -45,6 +45,8 @@ type Ended struct {
 	// session and the ids it took in; never kept.
 	SID        string   `json:"sid,omitempty"`
 	SIDAliases []string `json:"sid_aliases,omitempty"`
+	// ForkedFrom: on those copies too, where a side chat belongs.
+	ForkedFrom *ForkOrigin `json:"forked_from,omitempty"`
 	// Actions: on those copies too, what the page can do with it (session_actions.go).
 	Actions *sessionActions `json:"actions,omitempty"`
 }

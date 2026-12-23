@@ -8,6 +8,9 @@
   let state = { ok: false, agents: [], shells: [] };
   let localState = state; // this Hub's own; state adds the linked Hubs'
   let ext = [], hist = [];
+  // Side chats' rows: their source's panel alone shows them (12e), no list of the page; a side chat's own page keeps them.
+  const isSideRow = (r) => !SIDE_PAGE && !!r?.forked_from?.side;
+  const sideRows = { agents: [], hist: [] };
   const newSessionScope = () => ({ fact: null, trusted: null, stream: "", revision: 0 });
   const localSessions = { state: newSessionScope(), ext: newSessionScope(), hist: newSessionScope() };
   const isSessionRevision = (v) => Number.isSafeInteger(v) && v > 0;
@@ -104,8 +107,9 @@
   // ext or hist as shown: this Hub's rows, then each linked Hub's in hubs' order, each row on its own Hub. A linked
   // Hub's rows get their actions here (peerActions): stale ones reading only, an ended one by this Hub's peer_resume.
   function composeSessionRows(field) {
-    const resume = localSessions.hist.fact?.peer_resume || null;
-    return (localSessions[field].fact?.sessions || []).concat(...hubs.map((h) => {
+    const resume = localSessions.hist.fact?.peer_resume || null, own = localSessions[field].fact?.sessions || [];
+    if (field === "hist") sideRows.hist = own.filter(isSideRow);
+    return own.filter((e) => !isSideRow(e)).concat(...hubs.map((h) => {
       const r = remote.get(h.key);
       if (!r) return [];
       const l = hubList(r, field);

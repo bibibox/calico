@@ -112,6 +112,7 @@
       document.documentElement.lang = effLang === "en" ? "en" : "zh-CN";
       document.documentElement.dataset.lang = effLang;
       document.documentElement.dataset.langPref = lp;
+      if (/[?&]side=1(&|$)/.test(location.search)) document.documentElement.dataset.sidePage = "1"; // a side chat in its panel
     } catch {}
   </script>
   <meta name="mobile-web-app-capable" content="yes">
@@ -642,6 +643,7 @@
           <div class="d-meta"><span class="status" id="d-status"></span><span class="d-bg" id="d-bg" data-i18n="side.bgRun" data-i18n-title="side.bgRunTip" title="仍有后台任务在运行" hidden>后台运行</span><span class="muted mono d-worker-id" id="d-worker-id" hidden></span><span class="muted" id="d-model" hidden></span><span class="muted d-perm" id="d-perm" hidden></span><span class="muted mono" id="d-cwd"></span><a class="d-fork" id="d-fork" hidden></a></div>
         </div>
         <button type="button" class="icon-btn head-bell" id="d-remind" aria-controls="remind-menu" aria-expanded="false" data-i18n-aria="remind.aria" aria-label="这个会话的提醒" title="提醒我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+        <button type="button" class="icon-btn head-side" id="d-side" aria-controls="side-chat" data-i18n-aria="sidechat.title" aria-label="侧边对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M14 4.5v15M17 9h1.5M17 12h1.5"/></svg></button>
         <div class="wd-mode-tabs d-mode-tabs" id="mode-seg" role="group" data-i18n-aria="detail.modeAria" aria-label="切换视图" hidden>
           <button type="button" data-mode="chat" class="on" aria-pressed="true" data-i18n="worker.modeChat">对话</button>
           <button type="button" data-mode="screen" aria-pressed="false" data-i18n="worker.modeScreen">屏幕</button>
@@ -714,6 +716,26 @@
       </form>
       <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
     </section>
+
+    <!-- ── side chats of the open session (12e-side-chat.js) ── -->
+    <aside class="side-chat" id="side-chat" data-i18n-aria="sidechat.title" aria-label="侧边对话" hidden>
+      <header class="sdc-head">
+        <b data-i18n="sidechat.title">侧边对话</b>
+        <select id="sdc-pick" data-pick="chip" data-i18n-pick-title="sidechat.title" data-i18n-title="sidechat.pick" data-title="侧边对话" title="切换侧边对话" hidden></select>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn" id="sdc-close" data-i18n-title="sidechat.close" data-i18n-aria="sidechat.close" title="收起（会保留）" aria-label="收起（会保留）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <div class="sdc-body" id="sdc-body"><p class="sdc-note" id="sdc-note"></p></div>
+      <form class="composer" id="sdc-form">
+        <div class="cbox">
+          <textarea id="sdc-input" rows="2" data-i18n-placeholder="sidechat.ph" placeholder="在侧边问一个问题…" enterkeyhint="send"></textarea>
+          <div class="cbar">
+            <span class="spacer"></span>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+          </div>
+        </div>
+      </form>
+    </aside>
 
     <!-- ── standalone wide-screen file reader (#/file?path=...) ── -->
     <section class="view reader-view" id="v-file" hidden>
@@ -1452,6 +1474,7 @@
 <div class="sel-quote-pop" id="sel-quote-pop" role="toolbar" focusgroup="toolbar wrap" data-i18n-aria="calico.selQuoteBarAria" aria-label="选区操作" aria-hidden="true">
   <button type="button" class="sel-quote-btn" id="sel-quote-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg><span data-i18n="calico.quoteReply">引用回复</span></button>
   <span class="sel-quote-sep" role="separator" aria-orientation="vertical"></span>
+  <button type="button" class="sel-quote-btn" id="sel-side-btn" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M14 4.5v15"/></svg><span id="sel-side-lbl"></span></button>
   <button type="button" class="sel-quote-btn" id="sel-share-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span data-i18n="share.btn">分享图</span></button>
 </div>
 

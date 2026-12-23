@@ -11,7 +11,7 @@ import (
 
 // paneCommand runs a command on a herdr pane: prompt (its agent's chat),
 // text and keys (typed into its terminal), interrupt (Ctrl-C there), close
-// (its workspace), fork and model (changeModel). It acts only on the run t names as the pane's
+// (its workspace), fork, side (startSideChat) and model (changeModel). It acts only on the run t names as the pane's
 // herdr tells it right then (livePane), never as a list showed it: t's
 // workspace and terminal, under the binding the pane has once herdr answered
 // (none for a shell or the Hub's own), running no other agent or session
@@ -72,6 +72,8 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 		s.samples.dirty() // no list begun before shows it gone: a command after asks its herdr
 	case "fork":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/fork", t.PaneID, input, s.forkPane)
+	case "side":
+		s.startSideChat(w, r, t, input)
 	case "model":
 		s.changeModel(w, r, t, input)
 		s.samples.dirty()
@@ -169,7 +171,7 @@ func (s *Server) paneAllows(action string, t commandTarget, e *paneBinding, p li
 		return false
 	case action == "prompt" || action == "send-now" || action == "withdraw":
 		return e != nil && a.Send == sendPrompt
-	case action == "fork":
+	case action == "fork" || action == "side":
 		return e != nil && a.Fork
 	case action == "model":
 		return e != nil && a.Model != ""

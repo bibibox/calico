@@ -93,6 +93,7 @@
     syncRemindBell($("#d-remind"), paneRemindSrc(v));
     renderWorkerModel(v);
     syncRunPicks(v);
+    if (typeof syncSidePanel === "function") syncSidePanel();
     if (view === "pane" && $("#viewer").dataset.mode && $("#viewer").dataset.mode !== curMode()) { closeStream(); resetChat(); resetScreen(); openStream(); }
     if (view === "pane" && curMode() === "chat") {
       syncStartupTask($("#thread"), curW?.task);
@@ -341,7 +342,7 @@
       tx("detail.runConfirm", "换成「{name}」？\n\n这个会话会重启几秒，对话保留。", { name }),
       model !== was[0] ? tx("detail.runReread", "换模型后的第一轮要重新读整段对话，会慢一些，也更费额度。") : "",
       v.background ? tx("detail.runBackground", "它还有后台任务在运行，重启会中断它们。") : "",
-      v.perm ? tx("detail.runPerm", "权限仍用启动时选的「{mode}」；之后在终端里改过的不保留。", { mode: launchPermLabel(v.perm) })
+      SIDE_PAGE ? "" : v.perm ? tx("detail.runPerm", "权限仍用启动时选的「{mode}」；之后在终端里改过的不保留。", { mode: launchPermLabel(v.perm) })
         : tx("detail.runPermOwn", "权限用 agent 自己的设置；之后在终端里改过的不保留。"),
     ].filter(Boolean).join("\n"))) { syncRunPicks(v, true); return; }
     const c = paneCmd(v);

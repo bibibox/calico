@@ -440,7 +440,7 @@ function runSelectionRuntime(label, appSrc) {
   let activeSel = null;
   let activeElement = null;
   const quoteCalls = [];
-  const shareCalls = [];
+  const shareCalls = [], sideCalls = [];
   let drawerOpen = false;
   let drawerReply = { target: null, excerpt: "" };
 
@@ -468,7 +468,10 @@ function runSelectionRuntime(label, appSrc) {
   const pop = makeWidget("sel-quote-pop", "DIV", "sel-quote-pop");
   const popBtn = makeWidget("sel-quote-btn", "BUTTON", "sel-quote-btn");
   const popShareBtn = makeWidget("sel-share-btn", "BUTTON", "sel-quote-btn sel-share-btn");
+  const popSideBtn = makeWidget("sel-side-btn", "BUTTON", "sel-quote-btn");
+  popSideBtn.hidden = true;
   pop.appendChild(popBtn);
+  pop.appendChild(popSideBtn);
   pop.appendChild(popShareBtn);
 
   const mainBar = makeWidget("sel-quote-bar", "DIV", "sel-quote-bar");
@@ -505,6 +508,8 @@ function runSelectionRuntime(label, appSrc) {
     "#sel-quote-pop": pop,
     "#sel-quote-btn": popBtn,
     "#sel-share-btn": popShareBtn,
+    "#sel-side-btn": popSideBtn,
+    "#sel-side-lbl": makeWidget("sel-side-lbl", "SPAN"),
     "#sel-quote-bar": mainBar,
     "#sel-quote-bar-text": mainBarText,
     "#sel-quote-bar-btn": mainBarBtn,
@@ -577,6 +582,12 @@ function runSelectionRuntime(label, appSrc) {
     clearTimeout: (id) => { timers.delete(id); },
     $: (s) => byId[s] || null,
     view: "calico",
+    SIDE_PAGE: false,
+    current: "w1:p1",
+    find: () => ({ actions: { fork: true } }),
+    actsOf: (v) => v.actions,
+    tx: (k, zh) => zh,
+    openSideChat: (q) => { sideCalls.push(q); },
     superSearchOpen: false,
     replyTo: null,
     openInlineDecisionId: null,
@@ -723,12 +734,16 @@ function runSelectionRuntime(label, appSrc) {
   popBtn.dispatch("click");
   assert.equal(draft.value, "note\n\n> server:\n>   port: 8080\n>\n> end\n\n", label + ": quoted below the draft, line by line");
   assert.deepEqual([draft.at, draft.focused, quoteCalls.length, pop.classList.contains("is-open")], [[4, 4], 1, 0, false], label + ": added at the end, ready to type");
+  assert.equal(pickIn(reply.firstChild, reply.firstChild, code) && !popSideBtn.hidden, true, label + ": a session that forks can be asked beside");
+  popSideBtn.dispatch("pointerdown");
+  popSideBtn.dispatch("click");
+  assert.deepEqual([sideCalls, draft.value.endsWith("end\n\n")], [[code], true], label + ": the side chat gets the text, the draft does not");
   const xThread = makeWidget("x-thread", "DIV"), xReply = makeEl("div", { cls: "msg assistant", children: ["outside"] });
   xThread.appendChild(xReply);
   sandbox.view = "ext";
   assert.equal(pickIn(xReply.firstChild, xReply.firstChild, "outside"), false, label + ": no bar on an outside session that takes no message");
   extForm.offsetParent = {};
-  assert.equal(pickIn(xReply.firstChild, xReply.firstChild, "outside"), true, label + ": an outside session has it too");
+  assert.equal(pickIn(xReply.firstChild, xReply.firstChild, "outside") && popSideBtn.hidden, true, label + ": an outside session has Quote, but no side chat");
   sandbox.closeSelectionBar();
   assert.equal(pop.classList.contains("is-open"), false, label + ": a page changed in place closes it");
   pickIn(xReply.firstChild, xReply.firstChild, "outside");

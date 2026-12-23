@@ -42,6 +42,7 @@ type ForkOrigin struct {
 	Cwd     string    `json:"cwd,omitempty"`
 	Title   string    `json:"title,omitempty"`
 	At      time.Time `json:"at"`
+	Side    string    `json:"side,omitempty"` // a side chat (session_side.go): the question it opened with
 }
 
 const maxForkOrigins = 500
@@ -724,15 +725,10 @@ func writeClaudeFork(src string, chain []claudeForkEntry, srcID, newID string) (
 	return dst, nil
 }
 
-// forkCodexThread forks the thread, then has Codex confirm the new one: it
-// came from src (forkedFromId, when given) and its last native turn is the
-// one the point keeps (codexForkHolds). A thread Codex made comes back by id
-// even when it does not match.
+// forkCodexThread forks the thread, then has Codex confirm the new one's last
+// native turn is the one the point keeps (codexForkHolds). A thread Codex made
+// comes back by id even when it does not match.
 func (s *Server) forkCodexThread(ctx context.Context, src *forkSrc, pt forkPoint, beforeUser bool) (string, error) {
-	bin := findBin("codex", s.home)
-	if bin == "" {
-		return "", errors.New("这台电脑上找不到 codex")
-	}
 	// excludeTurns: the answer leaves out the thread's turns, which a long session makes huge.
 	params := map[string]any{"threadId": src.session, "cwd": src.cwd, "excludeTurns": true}
 	if beforeUser {
@@ -740,9 +736,25 @@ func (s *Server) forkCodexThread(ctx context.Context, src *forkSrc, pt forkPoint
 	} else {
 		params["lastTurnId"] = pt.turn
 	}
+	id, err := s.forkCodex(ctx, params)
+	if err != nil {
+		return id, err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	raw, err := s.callCodexFork(cctx, bin, params)
+	return id, s.codexForkHolds(cctx, id, pt.tail)
+}
+
+// forkCodex has Codex fork params' thread: the new thread's id, also with an
+// error when it says it came from another.
+func (s *Server) forkCodex(ctx context.Context, params map[string]any) (string, error) {
+	bin := findBin("codex", s.home)
+	if bin == "" {
+		return "", errors.New("这台电脑上找不到 codex")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	raw, err := s.callCodexFork(ctx, bin, params)
 	if err != nil {
 		return "", fmt.Errorf("Codex 分叉失败：%w", err)
 	}
@@ -752,14 +764,14 @@ func (s *Server) forkCodexThread(ctx context.Context, src *forkSrc, pt forkPoint
 			ForkedFromID string `json:"forkedFromId"`
 		} `json:"thread"`
 	}
-	if json.Unmarshal(raw, &res) != nil || !isForkUUID(res.Thread.ID) || res.Thread.ID == src.session {
+	from := params["threadId"]
+	if json.Unmarshal(raw, &res) != nil || !isForkUUID(res.Thread.ID) || res.Thread.ID == from {
 		return "", errors.New("Codex 没有给出分叉后的会话")
 	}
-	id := res.Thread.ID
-	if from := res.Thread.ForkedFromID; from != "" && from != src.session {
-		return id, errForkMade
+	if of := res.Thread.ForkedFromID; of != "" && of != from {
+		return res.Thread.ID, errForkMade
 	}
-	return id, s.codexForkHolds(cctx, id, pt.tail)
+	return res.Thread.ID, nil
 }
 
 // codexForkHolds asks Codex for thread id's last native turn, which must be
@@ -934,6 +946,15 @@ func (s *Server) recordForkOrigin(kind, session, pane string, o *ForkOrigin) {
 	}
 	forkOrigins.bySession[sessionExcludeKey(kind, session)] = o
 	s.saveForkOriginsLocked()
+}
+
+// forkOriginOf is where session was forked from, or nil.
+func (s *Server) forkOriginOf(kind, session string) *ForkOrigin {
+	key := sessionExcludeKey(kind, session)
+	forkOrigins.Lock()
+	defer forkOrigins.Unlock()
+	s.loadForkOriginsLocked()
+	return forkOrigins.bySession[key]
 }
 
 // forkOriginFor is where the session in pane was forked from, or nil. A fresh

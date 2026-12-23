@@ -60,6 +60,7 @@ func (s *Server) withExternalSIDs(list []*External) {
 	for i, e := range list {
 		e.SID = ids[keys[i]]
 		e.SIDAliases = aliases[e.SID]
+		e.ForkedFrom = s.sideChatOrigin(e.Kind, e.Session, e.Machine)
 		e.Binding = externalBinding(e)
 	}
 }
@@ -93,6 +94,7 @@ func (s *Server) endedViews(list []*Ended) []*Ended {
 	for i, e := range out {
 		e.SID = ids[keys[i]]
 		e.SIDAliases = aliases[e.SID]
+		e.ForkedFrom = s.sideChatOrigin(e.Kind, e.Session, e.Machine)
 	}
 	s.withEndedActions(out)
 	return out

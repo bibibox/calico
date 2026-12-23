@@ -237,6 +237,7 @@ func serve() {
 		sup.loadSessionReminders()
 	}
 	loadMachineAliases(sup.db, srv.herdr)
+	srv.forkOriginOf("", "") // loads them: a side chat's log is read by its own (sideChatStart)
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
