@@ -379,7 +379,7 @@ func (t *transcript) openView() {
 // before on. Past a base, the fork's own log is scanned, then the base's
 // latest plan, found once per base, stands in.
 func (t *transcript) latestPlanBefore(before int64) *Message {
-	if t.top > 0 { // a child's own part: no plan of its parent's from before it
+	if t.top > 0 && t.base == nil { // a child's own part: no plan of its parent's from before it
 		f, _, err := openLog(t.path)
 		if err != nil {
 			return nil
@@ -398,11 +398,14 @@ func (t *transcript) latestPlanBefore(before int64) *Message {
 	defer f.Close()
 	h := &histFile{base: t.base, leaf: f}
 	defer h.Close()
-	if size := t.base.size(); before > size {
-		lo := max(size, before-planScanMaxBackScan)
-		if m := findLatestPlanInRange(h, t.format, lo, before, lo == size); m != nil || lo > size {
+	if own := max(t.base.size(), t.top); before > own {
+		lo := max(own, before-planScanMaxBackScan)
+		if m := findLatestPlanInRange(h, t.format, lo, before, lo == own); m != nil || lo > own {
 			return m
 		}
+	}
+	if t.side {
+		return nil // nor its source's
 	}
 	return h.basePlan()
 }

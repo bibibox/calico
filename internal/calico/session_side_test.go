@@ -165,7 +165,7 @@ func TestSideChat(t *testing.T) {
 	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	for _, m := range []map[string]any{
-		{"type": "assistant", "uuid": "q0", "parentUuid": "u2", "message": map[string]any{"id": "m0", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "No response requested."}}}}, // Claude Code's own, resuming a cut turn
+		{"type": "assistant", "uuid": "q0", "parentUuid": "u2", "message": map[string]any{"id": "m0", "role": "assistant", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "No response requested."}}}}, // Claude Code's own, resuming a cut turn
 		{"type": "user", "uuid": "q1", "parentUuid": "q0", "message": map[string]any{"role": "user", "content": sideChatRules + ask}},
 		{"type": "assistant", "uuid": "q2", "parentUuid": "q1", "message": map[string]any{"id": "mq", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Because."}}}},
 	} {
@@ -230,6 +230,15 @@ func TestSideChatsKeepOutOfHistoryCap(t *testing.T) {
 	}
 	if n != 1 || len(s.endedSessions()) != maxEnded+1 {
 		t.Fatalf("%d of %d entries is the listed session", n, len(s.endedSessions()))
+	}
+
+	// Nor of the forks whose source is remembered, or the other way round.
+	s.recordForkOrigin("claude", "fork", "", &ForkOrigin{Kind: "claude", Session: "mine"})
+	for i := range maxForkOrigins + 5 {
+		s.recordForkOrigin("claude", fmt.Sprintf("later-%d", i), "", &ForkOrigin{Kind: "claude", Session: "mine", Side: "?", At: time.Unix(int64(1000+i), 0)})
+	}
+	if s.forkOriginOf("claude", "fork") == nil || s.forkOriginOf("claude", "side-0") != nil {
+		t.Fatal("side chats and other forks share a cap")
 	}
 }
 

@@ -912,21 +912,15 @@ func (s *Server) loadForkOriginsLocked() {
 
 func (s *Server) saveForkOriginsLocked() {
 	m := forkOrigins.bySession
-	if extra := len(m) - maxForkOrigins; extra > 0 {
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		// Side chats last: one forgotten would be an ordinary session, listed and in its agent's own permission mode.
-		sort.Slice(keys, func(i, j int) bool {
-			a, b := m[keys[i]], m[keys[j]]
-			if (a.Side == "") != (b.Side == "") {
-				return a.Side == ""
+	if len(m) > maxForkOrigins {
+		// Side chats have a cap of their own: one forgotten would be an ordinary session, listed and in its agent's own
+		// permission mode.
+		n := map[bool]int{}
+		for _, k := range slices.SortedFunc(maps.Keys(m), func(a, b string) int { return m[b].At.Compare(m[a].At) }) {
+			side := m[k].Side != ""
+			if n[side]++; n[side] > maxForkOrigins {
+				delete(m, k)
 			}
-			return a.At.Before(b.At)
-		})
-		for _, k := range keys[:extra] {
-			delete(m, k)
 		}
 	}
 	if !s.sup.hasDB() {

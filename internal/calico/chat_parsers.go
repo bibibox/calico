@@ -579,8 +579,8 @@ func (t *transcript) claudeLine(line []byte) bool {
 				}
 				// It stopped here: a reply, whatever wakes it later in the same turn (a background task's
 				// notice, a hook, its own schedule). A note before a tool call stops for tool_use.
-				if e.Message.StopReason == "end_turn" {
-					t.msgs[len(t.msgs)-1].Phase = "final"
+				if n := len(t.msgs); e.Message.StopReason == "end_turn" && n > 0 && t.msgs[n-1].Kind == "assistant" { // none kept before a side chat's first question
+					t.msgs[n-1].Phase = "final"
 				}
 				changed = true
 			case "tool_use":
