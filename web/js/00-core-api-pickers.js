@@ -1573,11 +1573,53 @@
     }
     return r.hub ? tagIds(data, r.hub.key) : data;
   }
+  // A Hub's /api/events through sse-worker.js, one connection for all tabs. It answers as the
+  // EventSource it stands for, one handler a type, and is one where tabs can't share: no SharedWorker,
+  // its script not loaded, or a phone (one page, whose browser suspends workers).
+  function openEvents(url, superTag = "") {
+    const direct = () => new EventSource(superTag ? url + (url.includes("?") ? "&" : "?") + "super_etag=" + encodeURIComponent(superTag) : url);
+    if (typeof SharedWorker !== "function" || !matchMedia("(pointer: fine)").matches) return direct();
+    const heard = {};
+    let own = null, closed = false;
+    const hear = (m) => {
+      if (closed) return;
+      if (m.type === "open") { es.readyState = 1; es.onopen?.(m); }
+      else if (m.type === "error") { es.readyState = own ? own.readyState : m.state; es.onerror?.(m); }
+      else heard[m.type]?.(m);
+    };
+    const worker = new SharedWorker(lazyAssetUrl("sse-worker.js", 'script[src*="app.js"]', "app.js"), "calico-events");
+    const es = {
+      readyState: 0, onopen: null, onerror: null,
+      addEventListener(type, fn) { heard[type] = fn; },
+      close() {
+        if (closed) return;
+        closed = true;
+        es.readyState = 2;
+        removeEventListener("pagehide", leave);
+        removeEventListener("pageshow", back);
+        if (own) own.close();
+        else leave();
+      },
+    };
+    // A page put away hears nothing meanwhile; one brought back (bfcache) joins again.
+    const leave = () => worker.port.postMessage({}), join = (tag) => worker.port.postMessage({ url, tag });
+    const back = (e) => { if (e.persisted && !own) join(""); };
+    worker.port.onmessage = (e) => hear(e.data);
+    worker.onerror = () => {
+      if (closed || own) return;
+      own = direct();
+      own.onopen = own.onerror = hear;
+      for (const type in heard) own.addEventListener(type, hear);
+    };
+    addEventListener("pagehide", leave);
+    addEventListener("pageshow", back);
+    join(superTag);
+    return es;
+  }
   // EventSource can't set headers: a remote hub takes its token in the URL.
   function openES(path, hub) {
-    const r = routeReq(path, undefined, hub);
-    if (!r.hub) return new EventSource(path);
-    return new EventSource(r.url + (r.url.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(r.hub.token));
+    const r = routeReq(path, undefined, hub), url = !r.hub ? path : r.url + (r.url.includes("?") ? "&" : "?") + "access_token=" + encodeURIComponent(r.hub.token);
+    return path === "/api/events" ? openEvents(url) : new EventSource(url);
   }
   const paneURL = (id, rest) => `/api/panes/${encodeURIComponent(id)}/${rest}`;
   const hasNativePopover = typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");

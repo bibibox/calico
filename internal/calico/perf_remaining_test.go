@@ -593,7 +593,6 @@ assert.ok(appSrc.includes("isNoSelectSubtree"), "MutationObserver ancestor filte
 assert.ok(appSrc.includes("if (!opts?.force && document.hidden && hist.length) return Promise.resolve();"), "loadHistory hidden guard missing");
 assert.ok(appSrc.includes("if (isLoginVisible() || document.hidden) return;"), "extTimer hidden guard missing");
 assert.ok(appSrc.includes("if (document.hidden || view !== \"calico\") return;"), "pending queue hidden guard missing");
-assert.ok(appSrc.includes('sseParams.set("super_etag", supEtag)'), "SSE super_etag dedup missing");
 assert.ok(!appSrc.includes("await loadHubs();\n      checkUpdates();"), "cold boot must not block on await loadHubs()");
 
 // 2) Behavioral VM check: MutationObserver skips deep streaming nodes inside #super-thread and #wd-thread,

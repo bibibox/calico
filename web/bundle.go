@@ -1293,6 +1293,7 @@ var versionedIndexAssets = []string{
 	"i18n-en.js",
 	"cache.js",
 	"quota.js",
+	"sse-worker.js",
 	"share-card.js",
 	"vendor/cm-composer.js",
 	"app-panels.js",

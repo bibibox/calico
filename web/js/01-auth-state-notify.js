@@ -1316,12 +1316,7 @@
     }
     const sseConnId = openSnapshotSseConnection();
     // sessions=1: this Hub's state versioned, a full one first on every connection, then deltas (00a).
-    const sseParams = new URLSearchParams({ sessions: "1" });
-    if (liveSuperSynced) {
-      const supEtag = apiEtags.get("super");
-      if (supEtag) sseParams.set("super_etag", supEtag);
-    }
-    const ev = new EventSource(`/api/events?${sseParams}`);
+    const ev = openEvents("/api/events?sessions=1", (liveSuperSynced && apiEtags.get("super")) || "");
     let lastSuperRaw = "", lastStateRaw = "", evHadError = false;
     const touchSSE = () => {
       if (liveEv === ev) {
