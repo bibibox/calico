@@ -36,8 +36,10 @@ type raceMockHerdr struct {
 	startedArgs   map[string][][]string
 	nextWS        int
 	procInfoCalls map[string]int
-	exitSessions  map[string]bool                  // agent.start on these sessions quits at once
-	failAgentList bool                             // agent.list answers with an error
+	exitSessions  map[string]bool // agent.start on these sessions quits at once
+	failAgentList bool            // agent.list answers with an error
+	upAfter       time.Duration   // agent.start answers this long before the CLI is up
+	startedAt     time.Time
 	onStart       func(kind string, args []string) // the CLI coming up in agent.start
 }
 
@@ -125,6 +127,9 @@ func (m *raceMockHerdr) dial(ctx context.Context) (net.Conn, error) {
 			m.procInfoCalls[pid]++
 			for _, p := range m.panes {
 				if p.paneID == pid {
+					if time.Since(m.startedAt) < m.upAfter {
+						p.kind, p.argv = "zsh", []string{"/usr/bin/zsh"}
+					}
 					res = map[string]any{
 						"process_info": map[string]any{
 							"pane_id": pid,
@@ -168,6 +173,7 @@ func (m *raceMockHerdr) dial(ctx context.Context) (net.Conn, error) {
 					}
 				}
 			}
+			m.startedAt = time.Now()
 			m.startedArgs[name] = append(m.startedArgs[name], append([]string(nil), args...))
 			if m.onStart != nil {
 				m.onStart(kind, args)

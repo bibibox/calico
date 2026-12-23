@@ -45,10 +45,13 @@ func routerEventWith(sp *Super, text string) *Entry {
 	return nil
 }
 
+func init() { routerResumeSettle = 200 * time.Millisecond }
+
 func TestRouterWakeResumesLostSession(t *testing.T) {
 	t.Parallel()
 	const lostID = "a11c5b12-3d55-42e6-a126-ea74e3b0ed01"
 	mock := newRaceMockHerdr(nil)
+	mock.upAfter = routerResumeSettle / 2
 	sp, setClock := newLostRouterSuper(t, mock, routerCanonicalState{PaneID: "w-gone:p1", Kind: "agy", Session: lostID, Generation: 4})
 
 	wakeRouterAndWait(t, sp)

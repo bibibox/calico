@@ -97,6 +97,7 @@ func (sp *Super) tryResumeRouter(lost *routerCanonicalState, rkind string, argv 
 	if paneID == "" || errors.As(err, &authErr) || isHerdrUnavailableErr(err) {
 		return paneID, false, err
 	}
+	time.Sleep(routerResumeSettle)
 	if !sp.paneBackAtShell(ctx, paneID) {
 		var he *HerdrError
 		if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
@@ -109,6 +110,11 @@ func (sp *Super) tryResumeRouter(lost *routerCanonicalState, rkind string, argv 
 	sp.spendRouterResume(lost)
 	return "", true, nil
 }
+
+// routerResumeSettle is how long a resumed CLI gets to come up, or to quit:
+// herdr answers its start before it runs, its pane still a bare shell. One that
+// quits later is lost again before routerResumeConfirmAfter.
+var routerResumeSettle = 3 * time.Second
 
 // spendRouterResume records that lost's one resume attempt is used up.
 func (sp *Super) spendRouterResume(lost *routerCanonicalState) {
