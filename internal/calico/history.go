@@ -486,7 +486,7 @@ func (s *Server) offDutyRelease(st PaneState, prev map[string]*endingSeen, retry
 		if p := prev[a.PaneID]; p == nil || !p.closed.IsZero() {
 			continue
 		}
-		if a.Duty == "off" && !a.Stale && !a.Background && st.fresh(a.Machine, sourceNative) && a.Updated != nil && a.Machine == "" && a.Session != "" && inWS[a.WorkspaceID] == 1 &&
+		if a.Duty == "off" && !a.Stale && !a.held && !a.Background && st.fresh(a.Machine, sourceNative) && a.Updated != nil && a.Machine == "" && a.Session != "" && inWS[a.WorkspaceID] == 1 &&
 			(a.Status == workerStatusIdle || a.Status == workerStatusError && a.Seen) &&
 			!now.Before(retry[releaseKey(a)]) && s.seen.offForGood(a.PaneID, *a.Updated, s.dutyNow()) {
 			return a, true

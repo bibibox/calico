@@ -27,7 +27,7 @@ func (s *Server) permNow(v *AgentView, titles map[string]paneSession) (perm stri
 		codexQuestionScanned(s.codexPaneRollout(v.PaneID, titles), func(sc *codexQuestionScan) { perm = sc.perm })
 		return perm
 	}
-	return s.herdr.freshProbe(v.PaneID, v.Status == workerStatusWorking).perm
+	return s.herdr.freshProbe(v.PaneID, v.Status == workerStatusWorking || v.held).perm
 }
 
 // claudePermRe is Claude Code's word for its mode, on the line under its input

@@ -1376,20 +1376,22 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 		}
 		// A round begun and ended between two lists still ends anew; a status
 		// the list shows otherwise stands, whatever the messages said. One
-		// shown from a kept sample waits on a list that shows it.
+		// shown from a kept sample waits on a list that shows it. All before
+		// any view of this pass reads the clocks, Worker views included.
+		now, ran := s.dutyNow(), map[string]bool{}
 		for _, p := range hsnap.panes {
-			switch {
-			case !worked[p.ID]:
-			case hsnap.stale(machineOf(p.ID)):
-				delete(worked, p.ID)
+			if !hsnap.stale(machineOf(p.ID)) {
+				if s.seen.listed(p.ID, p.AgentStatus, worked[p.ID], now) {
+					ran[p.ID] = true
+				}
+			} else if worked[p.ID] {
 				if rs.worked == nil {
 					rs.worked = map[string]bool{}
 				}
 				rs.worked[p.ID] = true
-			case p.AgentStatus == workerStatusDone || p.AgentStatus == workerStatusIdle:
-				s.seen.worked(p.ID) // before any view of this pass reads its clocks, Worker views included
 			}
 		}
+		worked = ran
 	} else if s.herdr != nil && rs.hasHerdrSnap {
 		hsnap, haveHerdr = rs.lastHerdrSnap, true
 		if rs.feedReady && !rs.screenHeld {

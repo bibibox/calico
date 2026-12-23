@@ -29,6 +29,7 @@ type seenPanesDisk struct {
 	ErrorSince map[string]time.Time `json:"error_since,omitempty"`
 	Duty       map[string]paneDuty  `json:"duty,omitempty"`
 	Sent       map[string]time.Time `json:"sent,omitempty"`
+	Prompted   map[string]time.Time `json:"prompted,omitempty"`
 	First      map[string]paneSight `json:"first,omitempty"`
 }
 
@@ -69,6 +70,8 @@ type seenPanes struct {
 	errorSince map[string]time.Time // pane → when it turned "error"
 	duty       map[string]paneDuty  // own personal pane, or "x:"+id of a listed external session → its off-duty clock
 	sent       map[string]time.Time // pane, or "x:"+id of an external session → when you last sent it a message from Calico
+	prompted   map[string]time.Time // own Claude pane → when its hooks last told of a round starting (claude_rounds.go)
+	rests      map[string]paneRest  // pane last listed at rest (claude_rounds.go); not kept on disk
 	first      map[string]paneSight // agent pane → when it was first listed, across Hub restarts
 	stops      map[string]time.Time // pane → when a Calico page last sent it Esc or Ctrl-C; not kept on disk
 	seq, saved uint64               // snapshots taken; the newest one on disk (under persistMu)
@@ -128,6 +131,12 @@ func (sp *seenPanes) ensureMapsLocked() {
 	if sp.sent == nil {
 		sp.sent = map[string]time.Time{}
 	}
+	if sp.prompted == nil {
+		sp.prompted = map[string]time.Time{}
+	}
+	if sp.rests == nil {
+		sp.rests = map[string]paneRest{}
+	}
 	if sp.first == nil {
 		sp.first = map[string]paneSight{}
 	}
@@ -172,6 +181,11 @@ func (sp *seenPanes) attachDB(db *sql.DB) {
 			sp.sent[k] = t
 		}
 	}
+	for k, t := range disk.Prompted {
+		if k != "" && t.After(sp.prompted[k]) {
+			sp.prompted[k] = t
+		}
+	}
 	for k, f := range disk.First {
 		if _, ok := sp.first[k]; k != "" && !f.At.IsZero() && !ok {
 			sp.first[k] = f
@@ -206,12 +220,14 @@ func (sp *seenPanes) snapshotDiskLocked() (*sql.DB, []byte, uint64) {
 	pruneSeenTimeMap(sp.doneSince, seenPanesMaxEntries)
 	pruneSeenTimeMap(sp.errorSince, seenPanesMaxEntries)
 	pruneSeenTimeMap(sp.sent, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.prompted, seenPanesMaxEntries)
 	disk := seenPanesDisk{
 		At:         sp.at,
 		DoneSince:  sp.doneSince,
 		ErrorSince: sp.errorSince,
 		Duty:       sp.duty,
 		Sent:       sp.sent,
+		Prompted:   sp.prompted,
 		First:      sp.first,
 	}
 	b, err := json.Marshal(disk)
@@ -271,13 +287,6 @@ func (sp *seenPanes) finishRead(pane string, run time.Time) bool {
 	return readAt(sp.at[pane], since)
 }
 
-// worked: pane worked between two lists (a herdr event saw it) that show it at
-// rest, so the rest the next list shows is a new round's end.
-func (sp *seenPanes) worked(pane string) {
-	sp.mu.Lock()
-	sp.unlockPersist(sp.forgetLocked(pane))
-}
-
 // forgetLocked drops what pane's clocks hold of its last round or run.
 func (sp *seenPanes) forgetLocked(pane string) bool {
 	_, done := sp.doneSince[pane]
@@ -286,6 +295,7 @@ func (sp *seenPanes) forgetLocked(pane string) bool {
 	delete(sp.doneSince, pane)
 	delete(sp.errorSince, pane)
 	delete(sp.duty, pane)
+	delete(sp.rests, pane)
 	return done || failed || duty
 }
 
@@ -581,6 +591,10 @@ func (sp *seenPanes) sightedLocked(pane string, l *paneLife, run string, now tim
 		delete(sp.sent, pane)
 		changed = true
 	}
+	if t, ok := sp.prompted[pane]; ok && other && !t.After(now) {
+		delete(sp.prompted, pane)
+		changed = true
+	}
 	if old, ok := sp.first[pane]; !ok || old != f {
 		sp.first[pane] = f
 		changed = true
@@ -603,10 +617,12 @@ func (sp *seenPanes) forgetPanes(keep func(pane string, at time.Time) bool) {
 }
 
 func (sp *seenPanes) forgetPanesLocked(keep func(pane string, at time.Time) bool) bool {
-	n := len(sp.sent) + len(sp.first)
+	n := len(sp.sent) + len(sp.prompted) + len(sp.first)
 	maps.DeleteFunc(sp.sent, func(p string, at time.Time) bool { return !keep(p, at) })
+	maps.DeleteFunc(sp.prompted, func(p string, at time.Time) bool { return !keep(p, at) })
+	maps.DeleteFunc(sp.rests, func(p string, r paneRest) bool { return !keep(p, r.at) })
 	maps.DeleteFunc(sp.first, func(p string, f paneSight) bool { return !keep(p, f.At) })
-	return len(sp.sent)+len(sp.first) != n
+	return len(sp.sent)+len(sp.prompted)+len(sp.first) != n
 }
 
 // unlockPersist releases sp.mu, saving the watermarks first if dirty.

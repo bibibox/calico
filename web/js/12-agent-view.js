@@ -58,10 +58,12 @@
     const stVal = (isKnown && !v.is_agent) ? resolveEffectiveWorkerStatus(curW, v) : effectiveAgentStatus(v);
     const stErr = (stVal === "error" || stVal === "retrying") ? effectiveAgentLastError(v, curW) : "";
     const stRetries = (stVal === "error" || stVal === "retrying") ? effectiveAgentRetryCount(v, curW) : 0;
-    const stText = stVal === "blocked" ? blockedWorkerLabel(v) : formatWorkerRetryStatusLabel(stVal, stRetries, true);
-    st.className = "status " + stVal;
+    // Claude Code compacting an idle conversation shows here alone: the lists keep the rest it is in.
+    const stText = v.compacting ? STATUS_LABEL.compacting : stVal === "blocked" ? blockedWorkerLabel(v) : formatWorkerRetryStatusLabel(stVal, stRetries, true);
+    const stCls = v.compacting ? "working" : stVal;
+    st.className = "status " + stCls;
     st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stVal)}" aria-hidden="true"></span>${esc(stText)}`;
+    st.innerHTML = `<span class="dot ${esc(stCls)}" aria-hidden="true"></span>${esc(stText)}`;
     $("#d-bg").hidden = !v.background; // beside the status, which it leaves alone
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();

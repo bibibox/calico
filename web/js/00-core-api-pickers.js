@@ -976,7 +976,7 @@
   }
   const STATUS_ZH = {
     idle: "空闲", working: "工作中", waiting: "在等后台任务", blocked: "等你确认", done: "已完成", error: "出错", retrying: "重试中", unknown: "运行中", shell: "终端",
-    asleep: "休眠中", starting: "启动中", gone: "已退出", failed: "启动失败",
+    asleep: "休眠中", starting: "启动中", gone: "已退出", failed: "启动失败", compacting: "正在压缩",
   };
   const STATUS_LABEL = new Proxy(STATUS_ZH, {
     get(target, prop) {

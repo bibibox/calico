@@ -19,7 +19,7 @@ import (
 // no one. So nothing about it is read off the screen, and no key is pressed.
 //
 // Another agent takes one more file like those two, listed in askAdapters, and
-// whatever its launch needs to reach it (Claude's: claudeAskHook, in its
+// whatever its launch needs to reach it (Claude's: claudeHubHooks, in its
 // settings). It puts its requests on the desk (put) and takes them off as
 // they end (dropAsk). The ledger, the to-do
 // queue, the answers and the pages know a request by its askCall and its

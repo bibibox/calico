@@ -39,15 +39,31 @@ const (
 
 func (s *Server) claudeAskSock() string { return filepath.Join(s.calicoDataDir(), "asks.sock") }
 
-// claudeAskHook is the hook that puts a session's requests to this Hub.
-func (s *Server) claudeAskHook() map[string]any {
-	return map[string]any{"type": "command", "timeout": int(claudeAskHold / time.Second),
-		"command": "exec " + shellQuote(s.calicoBinFor("")) + " _ask " + shellQuote(s.claudeAskSock())}
+// claudeHubHooks are the hooks that run _ask, for a session's launch: those
+// that tell this Hub of its rounds and compactions (claude_rounds.go), which
+// Claude waits for, and with asks the one that puts its requests to it.
+func (s *Server) claudeHubHooks(asks bool) map[string]any {
+	command := "exec " + shellQuote(s.calicoBinFor("")) + " _ask " + shellQuote(s.claudeAskSock())
+	hook := func(matcher string, limit time.Duration) []any {
+		h := map[string]any{"hooks": []any{map[string]any{"type": "command", "timeout": int(limit / time.Second), "command": command}}}
+		if matcher != "" {
+			h["matcher"] = matcher
+		}
+		return []any{h}
+	}
+	const tell = 5 * time.Second
+	hooks := map[string]any{"UserPromptSubmit": hook("", tell), "PreCompact": hook("auto", tell), "PostCompact": hook("auto", tell)}
+	if asks {
+		hooks["PermissionRequest"] = hook("", claudeAskHold)
+	}
+	return hooks
 }
 
-// claudeRequest is a PermissionRequest hook's input, and the pane it is on.
+// claudeRequest is a PermissionRequest hook's input, or what a hook that only
+// tells (tellClaudeRound) has of its own, and the pane it is on.
 type claudeRequest struct {
 	Pane        string          `json:"pane"` // _ask's own word: herdr's name for the terminal it runs in
+	Event       string          `json:"hook_event_name"`
 	Session     string          `json:"session_id"`
 	Agent       string          `json:"agent_id"`
 	Transcript  string          `json:"transcript_path"`
@@ -92,6 +108,11 @@ func runAsk(args []string, stdin io.Reader, stdout io.Writer) {
 	if len(args) != 1 || pane == "" || err != nil || len(raw) > claudeAskMax || json.Unmarshal(raw, &in) != nil {
 		return
 	}
+	in.Pane = pane
+	if in.Tool == "" {
+		tellClaudeRound(args[0], in)
+		return
+	}
 	switch in.Tool {
 	case "AskUserQuestion", "ExitPlanMode": // more than a yes or no: the terminal's dialog, as its screen shows it
 		return
@@ -105,7 +126,6 @@ func runAsk(args []string, stdin io.Reader, stdout io.Writer) {
 		return
 	}
 	defer conn.Close()
-	in.Pane = pane
 	if json.NewEncoder(conn).Encode(in) != nil {
 		return
 	}
@@ -269,7 +289,11 @@ func (s *Server) takeClaudeAsk(ctx context.Context, conn net.Conn) {
 	r := bufio.NewReader(io.LimitReader(conn, 2*claudeAskMax))
 	line, err := r.ReadBytes('\n')
 	var in claudeRequest
-	if err != nil || json.Unmarshal(line, &in) != nil || in.Pane == "" || in.Tool == "" {
+	if err != nil || json.Unmarshal(line, &in) != nil || in.Pane == "" {
+		return
+	}
+	if in.Tool == "" {
+		s.claudeTold(in)
 		return
 	}
 	conn.SetReadDeadline(time.Now().Add(claudeAskHold)) // the hook's own limit: past it no one waits there

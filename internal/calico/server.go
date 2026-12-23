@@ -647,6 +647,7 @@ type AgentView struct {
 	Status         string        `json:"status"`
 	Foreground     string        `json:"foreground,omitempty"` // its own phase, a finish still done once read (session_lifecycle.go)
 	Background     bool          `json:"background,omitempty"` // personal session: done or idle with background work running
+	Compacting     bool          `json:"compacting,omitempty"` // its Claude compacts the idle conversation, which Status leaves out (claude_rounds.go)
 	Seen           bool          `json:"seen,omitempty"`
 	LastError      string        `json:"last_error,omitempty"`
 	RetryCount     int           `json:"retry_count,omitempty"`
@@ -686,6 +687,7 @@ type AgentView struct {
 	Stale   bool            `json:"stale,omitempty"`
 	Actions *sessionActions `json:"actions,omitempty"` // what it can do now (setPaneActions)
 	life    *paneLife       // what this pass sampled for its clocks; nil in one built by hand
+	held    bool            // Status is the rest it was in, though herdr lists it at work (claude_rounds.go)
 }
 
 type PaneState struct {
@@ -898,6 +900,11 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 					v.Status, v.DisplayStatus, v.LastError = workerStatusBlocked, workerStatusBlocked, ""
 				}
 			} else {
+				if v.Status == workerStatusWorking && !bornAt.IsZero() {
+					if rest, compacting := s.seen.stillRests(p.ID, s.dutyNow()); rest != "" {
+						v.Status, v.Compacting, v.held = rest, compacting, true
+					}
+				}
 				if canonicalSessionKind(v.Kind) == "codex" && v.Machine == "" && !isHubSystemPane(v) {
 					if rollout := s.codexPaneRollout(local, topics[""]); rollout != "" {
 						// herdr ends a Codex turn that failed like any other; its rollout tells.
@@ -916,10 +923,10 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 				}
 				if asks {
 					v.Working = v.Working || v.Status == workerStatusWorking
-					v.Status, v.LastError = workerStatusBlocked, ""
+					v.Status, v.LastError, v.Compacting = workerStatusBlocked, "", false
 				}
 				v.Foreground, life.fg = v.Status, v.Status
-				if v.Stale { // its screen as it last stood
+				if v.Stale || v.held { // its screen as it last stood
 					v.Background = (v.Status == workerStatusDone || v.Status == workerStatusIdle) && s.herdr.lastProbe(p.ID).bg
 				} else {
 					v.Background = s.herdr.background(p.ID, v.Status)

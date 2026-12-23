@@ -120,7 +120,7 @@ func TestMagpieEngines(t *testing.T) {
 		t.Fatalf("through %q: %q", wrapper, got)
 	}
 	hooks := maps.Clone(claudeSessionHooks)
-	hooks["PermissionRequest"] = []any{map[string]any{"hooks": []any{s.claudeAskHook()}}}
+	maps.Copy(hooks, s.claudeHubHooks(true))
 	hooksOnly, _ := json.Marshal(map[string]any{"hooks": hooks})
 	for _, as := range [][]string{{"--model", "claude/opus"}, {"--model", "shared/x"}, {"--model", "claude-sonnet@20241022"}} {
 		if got := must(s.claudeSettingsArgs(ctx, as, home, false)); !slices.Equal(got, append(slices.Clone(as), "--settings", string(hooksOnly))) {
