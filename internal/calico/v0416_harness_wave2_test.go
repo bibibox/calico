@@ -354,6 +354,12 @@ func TestHarnessWave2OneShotWorkerAutoHibernate(t *testing.T) {
 		if err := sp.Report("wk-one", "completed audit cleanly"); err != nil {
 			t.Fatalf("Report: %v", err)
 		}
+		// While still working, oneshot waits for workerSettled to confirm closing settle.
+		sp.mu.Lock()
+		wkOne := sp.st.Workers["wk-one"]
+		sp.mu.Unlock()
+		sp.testSettleWorker(context.Background(), wkOne, false, workerStatusIdle, false)
+
 		waitCond(t, 3*time.Second, "wk-one auto-hibernated", func() bool {
 			sp.mu.Lock()
 			defer sp.mu.Unlock()
@@ -392,6 +398,10 @@ func TestHarnessWave2OneShotWorkerAutoHibernate(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("POST /api/super/report --done = %d %s", rec.Code, rec.Body.String())
 		}
+		sp.mu.Lock()
+		wkDone := sp.st.Workers["wk-done-flag"]
+		sp.mu.Unlock()
+		sp.testSettleWorker(context.Background(), wkDone, false, workerStatusIdle, false)
 
 		waitCond(t, 3*time.Second, "wk-done-flag auto-hibernated", func() bool {
 			sp.mu.Lock()
@@ -457,6 +467,10 @@ func TestHarnessWave2OneShotWorkerAutoHibernate(t *testing.T) {
 		if err := sp.Report("wk-cancel", "phase 1 complete"); err != nil {
 			t.Fatalf("Report: %v", err)
 		}
+		sp.mu.Lock()
+		wkCancel := sp.st.Workers["wk-cancel"]
+		sp.mu.Unlock()
+		sp.testSettleWorker(context.Background(), wkCancel, false, workerStatusIdle, false)
 		time.Sleep(30 * time.Millisecond)
 
 		sendBody, _ := json.Marshal(map[string]any{"to": "wk-cancel", "text": "also check edge case B", "if_busy": "queue"})

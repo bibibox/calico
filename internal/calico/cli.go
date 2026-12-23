@@ -758,13 +758,14 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	oneshot := fs.Bool("oneshot", false, "auto-hibernate losslessly shortly after a normal (non-BLOCKED) report; resumable via --resume")
 	resume := fs.String("resume", "", "a stopped worker (ID like w59, or name) to carry on from: its computer, directory and conversation")
 	origin := fs.String("origin", "", "optional trigger or entry id (e.g. t123 or e123) that originated this worker")
+	re := fs.String("re", "", "alias for --origin (trigger or entry id, e.g. t123 or e123)")
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this worker's thread")
 	var refs flagList
 	fs.Var(&refs, "session-ref", sessionRefFlagUsage)
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{
 			"kind": true, "cwd": true, "thread": true, "name": true, "label": true,
-			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "topic": true,
+			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "re": true, "topic": true,
 			"session-ref": true,
 		},
 		map[string]bool{"subscribe": true, "oneshot": true, "h": true, "help": true},
@@ -790,6 +791,10 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	if err := validateWorkerBrief(t); err != nil {
 		return nil, "", err
 	}
+	effOrigin := strings.TrimSpace(*origin)
+	if effOrigin == "" {
+		effOrigin = strings.TrimSpace(*re)
+	}
 	body := map[string]any{
 		"kind":   *kind,
 		"cwd":    *cwd,
@@ -800,7 +805,7 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 		"model":  *model,
 		"effort": *effort,
 		"resume": *resume,
-		"origin": *origin,
+		"origin": effOrigin,
 	}
 	if tp != "" {
 		body["topic"] = tp
@@ -1568,6 +1573,8 @@ Commands:
   ls | list                                    list scheduled timers
   add [--thread T] [--to worker] [--topic "t"] [--check-cmd "cmd"] "<spec>" <text>
                                                create a scheduled timer (e.g. "in 30m", "every 2h", "daily 09:00", "weekdays 09:00", "weekly mon,thu 09:00", "at 2026-11-18 09:00")
+  update <id> [--spec "<spec>"] [--text "<text>"] [--topic "t"] [--to worker] [--thread T] [--check-cmd "cmd"]
+                                               change a user timer in place, keeping its ID and history (--check-cmd "" removes the check; a new --spec restarts an ended timer)
   rm | delete <id>                             delete a user timer (e.g. m12)
   run [--force] <routine>                      run a built-in routine (morning_brief | weekly_review | stale_follow | proactive_checkin)
 `
@@ -1584,7 +1591,7 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		errOut = os.Stderr
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: calico timer add|ls|rm|run …")
+		return fmt.Errorf("usage: calico timer add|update|ls|rm|run …")
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
@@ -1639,6 +1646,19 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 			return err
 		}
 		b, err := call("POST", "/api/super/timers", body)
+		if err == nil {
+			writeResult(out, errOut, b)
+		}
+		return err
+	case "update":
+		id, body, err := parseTimerUpdate(args[1:], errOut)
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		b, err := call("PATCH", "/api/super/timers/"+url.PathEscape(id), body)
 		if err == nil {
 			writeResult(out, errOut, b)
 		}
@@ -1714,6 +1734,29 @@ func parseTimerAdd(args []string) (map[string]any, error) {
 		body["check_cmd"] = cmd
 	}
 	return body, nil
+}
+
+// parseTimerUpdate sends only the flags given, so an empty value clears one.
+func parseTimerUpdate(args []string, errOut io.Writer) (string, map[string]any, error) {
+	const usage = `usage: calico timer update <id> [--spec "<spec>"] [--text "<text>"] [--topic "title"] [--to worker] [--thread T] [--check-cmd "cmd"]`
+	fs := flag.NewFlagSet("timer update", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	fs.Usage = func() { fmt.Fprintln(errOut, usage) }
+	fields := map[string]string{"spec": "spec", "text": "text", "topic": "topic", "to": "target", "thread": "thread", "check-cmd": "check_cmd"}
+	known := map[string]bool{}
+	for name := range fields {
+		fs.String(name, "", "")
+		known[name] = true
+	}
+	if err := fs.Parse(reorderKnownFlagsFirst(args, known, map[string]bool{"h": true, "help": true})); err != nil {
+		return "", nil, err
+	}
+	body := map[string]any{}
+	fs.Visit(func(f *flag.Flag) { body[fields[f.Name]] = f.Value.String() })
+	if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" || len(body) == 0 {
+		return "", nil, errors.New(usage)
+	}
+	return strings.TrimSpace(fs.Arg(0)), body, nil
 }
 
 func cliHook(args []string) error {
@@ -2356,7 +2399,7 @@ Single-thread coordinator & accountable interface: own discussion, decisions, ` 
 Workers own execution loops (project edits/builds/dives/research/scripts/multi-step checks, however small); pass goal/constraints/pointers; let workers plan steps.
 
 ## Turn & Reply
-- On human messages, reply (` + "`{{BIN}} reply`" + `) or dispatch first; stop/memory/ after; [spilled; run ...]->show ID.
+- Per human topic: dispatch+` + "`{{BIN}} reply`" + ` before the next; stop/memory/ after; [spilled; run ...]->show ID.
 - Outcome/decision/blocker; else silent. User lang, 1 topic/msg, plain, self-contained (target/change/result); {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `; 附件->workers; ` + "`via …`" + ` ready-to-paste (` + "`--check`" + ` if standalone outbound draft).
 - External/forwarded intake acks, async/delayed/topic-switch/timer updates: briefly anchor who/where/why in sentence 1 + cite for context; weave linked worker names into the body.
 - Link workers as ` + "`[name](#wID)`" + `, sessions as ` + "`[title](#sID)`" + `, and timers as ` + "`[title](#mID)`" + `.
@@ -2374,10 +2417,10 @@ Workers own execution loops (project edits/builds/dives/research/scripts/multi-s
   - ` + "`--topic`" + `: 4-12ch, fixed, no date prefix; 1 closable task = 1 natural title, no forced format, context if ambiguous; split independent sub-tasks; reuse ` + "`[topic: X]`" + `/` + "`messages.md`" + `/` + "`Active topics`" + ` on follow-ups/fixes/wrap-up; close/open: ` + "`{{BIN}} topic close`" + `/` + "`{{BIN}} topic ls --live`" + `.
   - FYIs: no ` + "`--opt`" + `/` + "`--check`" + ` (--no-copy-open receipts). ` + "`--check`" + ` (excl. ` + "`--opt`" + `) = offline wrap-up; ` + "`--opt`" + ` verify/continue. Decisions or actionable next steps: 2-3 ` + "`--opt`" + ` (recommended first). Reminders: cite open pending cards; ` + "`--opt`" + ` only if none.
   - Stale: ` + "`--supersedes`" + `/` + "`dismiss`" + `.
-- ` + "`spawn [--cwd/--machine/--name] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
+- ` + "`spawn [--cwd/machine/name] [--label L] [--topic \"t\"] [--origin t123] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Short ` + "`--label`" + `; self-contained brief (local file pointers, inline facts for remote ` + "`--machine`" + `); omit ` + "`--kind`" + `/` + "`--model`" + `/` + "`--effort`" + ` unless needed. Spawn footer sets local-only default; run deploy/release/external steps separately when asked.
 - ` + "`send W`" + `/answer/` + "`stop W...`" + ` (auto-hibernates; --oneshot/report --done), ` + "`show ID`" + ` (multi/` + "`--with-screen`" + `/` + "`m<id>`" + `; prefer over ` + "`list`" + `), ` + "`show --screen W --source visible|recent-unwrapped --lines 80`" + `. W: worker ID.
-- ` + "`timer add [--to WORKER] [--thread T] [--topic \"t\"] \"<spec>\" \"self-contained text\"`" + ` (` + "`ls|rm|run`" + `; --check-cmd: 0+empty=silent), ` + "`search \"q\"`" + `, ` + "`session list [q]`" + `.
+- ` + "`timer add [--to WORKER] [--thread T] [--topic \"t\"] \"<spec>\" \"self-contained text\"`" + ` (` + "`update|ls|rm|run`" + `; --check-cmd: 0+empty=silent), ` + "`search \"q\"`" + `, ` + "`session list [q]`" + `.
 - More: topic/react/subscribe/queue/` + "`prefs`" + `/` + "`pair`" + `/` + "`update --check`" + `/` + "`memory`" + `/` + "`hook`" + `.
 
 ## Events & Boundaries

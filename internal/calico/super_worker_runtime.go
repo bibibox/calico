@@ -875,6 +875,10 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
 	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter)
+	reportOneShotDone := false
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+		reportOneShotDone = rt.oneShotDone
+	}
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
@@ -911,6 +915,11 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		sp.workerBaseline[w.Name] = curBase
 	}
 	sp.changedLocked()
+	if !suppressSettled {
+		sp.cancelWorkerOneShotRetireLocked(w.Name)
+	} else if (w.OneShot || reportOneShotDone) && !w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport) {
+		sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+	}
 	if suppressSettled {
 		log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
 	} else if foundNew {

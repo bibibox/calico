@@ -18,8 +18,8 @@ import (
 const topicUsage = `usage: calico topic ls [--live] [--limit N] [--json]
        calico topic close <topic> [--json]
        calico topic reopen <topic> [--json]
-       calico topic mv <from> <to> [--dry-run] [--json]
-       calico topic set <to> [--entry ID]... [--worker NAME]... [--timer ID]... [--dry-run] [--json]
+       calico topic mv <from> <to> [--force] [--dry-run] [--json]
+       calico topic set <to> [--entry ID]... [--worker NAME]... [--timer ID]... [--force] [--dry-run] [--json]
 
 Commands:
   ls [--live]      List topics (use --live for the objective open/active recall list
@@ -28,8 +28,10 @@ Commands:
   close <topic>    Archive a finished topic (auto-reopens on new messages, active workers,
                    or waiting timers; refuses topics with live workers/timers; never edits tasks/).
   reopen <topic>   Remove a topic from closed_topics so it returns to active views.
-  mv <from> <to>   Rename or merge topics across history, workers, timers, pins, and closed state.
-  set <to> ...     Reclassify specific entries, workers, or timers into a topic.
+  mv <from> <to>   Rename or merge topics across history, workers, timers, pins, and closed state
+                   (requires --force to overwrite existing topics).
+  set <to> ...     Assign untagged entries, workers, or timers into a topic (requires --force
+                   to overwrite items that already have an explicit topic).
 
 Topic names containing spaces must be quoted. ID flags accept comma-separated lists.
 `
@@ -53,6 +55,7 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	var req topicOrganizeRequest
 	limit := defaultTopicLimit
 	liveOnly := false
+	force := false
 	positionalCount := 0
 	switch cmd {
 	case "ls":
@@ -65,7 +68,9 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	case "mv", "set":
 		positionalCount = 2
 		fs.BoolVar(&req.DryRun, "dry-run", false, "preview changes")
+		fs.BoolVar(&force, "force", false, "allow overwriting existing explicit topics")
 		boolFlags["dry-run"] = true
+		boolFlags["force"] = true
 		if cmd == "set" {
 			positionalCount = 1
 			for name, ids := range map[string]*[]string{"entry": &req.Entries, "worker": &req.Workers, "timer": &req.Timers} {
@@ -167,6 +172,7 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	} else {
 		req.To = positional[0]
 	}
+	req.RejectOverwrite = !force
 	if err := req.validate(); err != nil {
 		return err
 	}

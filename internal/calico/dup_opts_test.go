@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -614,5 +615,224 @@ func TestDupOptionsRecededCardUpgradesToSuperseded(t *testing.T) {
 	recAfter := dupEntry(sp, recTwin.ID)
 	if recAfter.Pick == nil || recAfter.Pick.State != PickStateSuperseded || recAfter.Pick.By != liveTwin.ID {
 		t.Fatalf("receded twin Pick = %+v, want superseded by %s", recAfter.Pick, liveTwin.ID)
+	}
+}
+
+func postScopedOptCard(t *testing.T, sp *Super, topic, text string, opts, supersedes []string, action, target string) *Entry {
+	t.Helper()
+	var scope approvalScope
+	if action != "" || target != "" {
+		var err error
+		scope, err = normalizeApprovalScope(action, target, "", nil, opts)
+		if err != nil {
+			t.Fatalf("normalizeApprovalScope(%q, %q): %v", action, target, err)
+		}
+	}
+	e, _, _, err := sp.postReplyWithGroundingAndSupersedes(mainThread, text, "", "", opts, false, nil, SourceMeta{}, false, topic, supersedes, nil, scope)
+	if err != nil {
+		t.Fatalf("postReplyWithGroundingAndSupersedes: %v", err)
+	}
+	return e
+}
+
+func approvalStatusForEntry(sp *Super, entryID string) string {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	tok := sp.findApprovalByEntryLocked(entryID)
+	if tok == nil {
+		return ""
+	}
+	return tok.Status
+}
+
+// Regression: independent approval cards in the same topic with identical
+// option labels but different approval targets must never auto-supersede each
+// other across all four automatic paths (write, pick, reconcile, topic
+// progression), and their approval tokens must remain valid.
+func TestDupOptionsApprovalScopeIsolation(t *testing.T) {
+	t.Parallel()
+	sp, mux, _ := newDupOptHarness(t)
+	opts := []string{"Approve", "Cancel"}
+	const topic = "release-review"
+	const action = "plugin:git:merge"
+
+	// 1) Write-time: two approval cards for different targets coexist.
+	c1 := postScopedOptCard(t, sp, topic, "Approve merge for MR !148?", opts, nil, action, "mr:148")
+	c2 := postScopedOptCard(t, sp, topic, "Approve merge for MR !150?", opts, nil, action, "mr:150")
+	if dupEntry(sp, c1.ID).Pick != nil {
+		t.Fatalf("c1 was unexpectedly superseded on write: %+v", dupEntry(sp, c1.ID).Pick)
+	}
+	if got := approvalStatusForEntry(sp, c1.ID); got != approvalStatusPending {
+		t.Fatalf("c1 token status = %q, want %q", got, approvalStatusPending)
+	}
+	if got := approvalStatusForEntry(sp, c2.ID); got != approvalStatusPending {
+		t.Fatalf("c2 token status = %q, want %q", got, approvalStatusPending)
+	}
+
+	// 2) Reconcile-time: both stay open; distinct peer-event refs also stay isolated.
+	if closed := func() []string {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return sp.reconcileDuplicateOptionsLocked(time.Now())
+	}(); len(closed) != 0 {
+		t.Fatalf("reconcileDuplicateOptionsLocked closed %v, want none", closed)
+	}
+	if dupEntry(sp, c1.ID).Pick != nil || dupEntry(sp, c2.ID).Pick != nil {
+		t.Fatalf("approval cards changed on reconcile: c1=%+v c2=%+v", dupEntry(sp, c1.ID).Pick, dupEntry(sp, c2.ID).Pick)
+	}
+
+	sp.mu.Lock()
+	peerA := sp.addEntryReplyLocked("calico", mainThread, "Peer A ask", "", "", nil, []string{"Yes", "No"}, false)
+	peerA.Topic = "peer-sync"
+	peerA.Ref = "peer:evt:a"
+	peerB := sp.addEntryReplyLocked("calico", mainThread, "Peer B ask", "", "", nil, []string{"Yes", "No"}, false)
+	peerB.Topic = "peer-sync"
+	peerB.Ref = "peer:evt:b"
+	peerClosed := sp.reconcileDuplicateOptionsLocked(time.Now())
+	sp.mu.Unlock()
+	if len(peerClosed) != 0 {
+		t.Fatalf("reconcileDuplicateOptionsLocked must isolate distinct peer refs, closed=%v", peerClosed)
+	}
+
+	// 3) Topic progression: a same-topic user message followed by a new approval
+	//    card for mr:150 must not supersede the open mr:148 card.
+	sp.mu.Lock()
+	u := sp.addEntryReplyLocked("user", mainThread, "Check the other MR too", "", "", nil, nil, false)
+	u.Topic = topic
+	sp.mu.Unlock()
+	c3 := postScopedOptCard(t, sp, topic, "Updated merge approval for MR !150?", opts, nil, action, "mr:150")
+	if dupEntry(sp, c1.ID).Pick != nil {
+		t.Fatalf("c1 (mr:148) was superseded by c3 (mr:150): %+v", dupEntry(sp, c1.ID).Pick)
+	}
+	if got := approvalStatusForEntry(sp, c1.ID); got != approvalStatusPending {
+		t.Fatalf("c1 token status after c3 = %q, want %q", got, approvalStatusPending)
+	}
+	// Same scope (mr:150): c3 supersedes c2 and revokes c2's token.
+	if p := dupEntry(sp, c2.ID).Pick; p == nil || p.State != PickStateSuperseded || p.By != c3.ID {
+		t.Fatalf("c2 (mr:150) Pick = %+v, want superseded by %s", p, c3.ID)
+	}
+	if got := approvalStatusForEntry(sp, c2.ID); got != approvalStatusRevoked {
+		t.Fatalf("c2 token status = %q, want %q", got, approvalStatusRevoked)
+	}
+
+	// 4) Pick-time: picking c3 (mr:150) must not sweep c1 (mr:148).
+	body, _ := json.Marshal(map[string]any{
+		"text": "Approve", "re": c3.ID, "pick": true, "client_msg_id": "pick-mr-150",
+	})
+	req := httptest.NewRequest("POST", "/api/super/say", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer test-tok")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("pick c3 status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := approvalStatusForEntry(sp, c3.ID); got != approvalStatusActive {
+		t.Fatalf("c3 token status = %q, want %q", got, approvalStatusActive)
+	}
+	if dupEntry(sp, c1.ID).Pick != nil {
+		t.Fatalf("c1 (mr:148) was swept when picking c3 (mr:150): %+v", dupEntry(sp, c1.ID).Pick)
+	}
+	if got := approvalStatusForEntry(sp, c1.ID); got != approvalStatusPending {
+		t.Fatalf("c1 token status after picking c3 = %q, want %q", got, approvalStatusPending)
+	}
+}
+
+// Re-sending an approval card with the exact same approval_action and
+// approval_target continues to auto-supersede the previous card and revoke its
+// pending token.
+func TestDupOptionsSameApprovalScopeSupersedesOld(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newDupOptHarness(t)
+	opts := []string{"Approve", "Cancel"}
+	c1 := postScopedOptCard(t, sp, "release-review", "Merge MR !148?", opts, nil, "plugin:git:merge", "mr:148")
+	c2 := postScopedOptCard(t, sp, "release-review", "Merge MR !148 (retry)?", opts, nil, "plugin:git:merge", "mr:148")
+	if p := dupEntry(sp, c1.ID).Pick; p == nil || p.State != PickStateSuperseded || p.By != c2.ID {
+		t.Fatalf("c1 Pick = %+v, want superseded by %s", p, c2.ID)
+	}
+	if got := approvalStatusForEntry(sp, c1.ID); got != approvalStatusRevoked {
+		t.Fatalf("c1 token status = %q, want %q", got, approvalStatusRevoked)
+	}
+	if got := approvalStatusForEntry(sp, c2.ID); got != approvalStatusPending {
+		t.Fatalf("c2 token status = %q, want %q", got, approvalStatusPending)
+	}
+}
+
+// An approval card and a plain --opt card with identical option labels must
+// never auto-supersede each other on write, reconcile, or pick.
+func TestDupOptionsApprovalAndPlainCardsDoNotSupersedeEachOther(t *testing.T) {
+	t.Parallel()
+	sp, mux, _ := newDupOptHarness(t)
+	opts := []string{"Approve", "Cancel"}
+	const topic = "release-review"
+
+	approvalCard := postScopedOptCard(t, sp, topic, "Approval card for MR !148", opts, nil, "plugin:git:merge", "mr:148")
+	plainCard := postScopedOptCard(t, sp, topic, "Plain discussion card", opts, nil, "", "")
+	if dupEntry(sp, approvalCard.ID).Pick != nil || dupEntry(sp, plainCard.ID).Pick != nil {
+		t.Fatalf("approval/plain cards must coexist on write: approval=%+v plain=%+v", dupEntry(sp, approvalCard.ID).Pick, dupEntry(sp, plainCard.ID).Pick)
+	}
+	if got := approvalStatusForEntry(sp, approvalCard.ID); got != approvalStatusPending {
+		t.Fatalf("approvalCard token status = %q, want %q", got, approvalStatusPending)
+	}
+
+	sp.mu.Lock()
+	reconciled := sp.reconcileDuplicateOptionsLocked(time.Now())
+	sp.mu.Unlock()
+	if len(reconciled) != 0 {
+		t.Fatalf("reconcile closed %v, want none", reconciled)
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"text": "Approve", "re": plainCard.ID, "pick": true, "client_msg_id": "pick-plain-card",
+	})
+	req := httptest.NewRequest("POST", "/api/super/say", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer test-tok")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("pick plainCard status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if dupEntry(sp, approvalCard.ID).Pick != nil {
+		t.Fatalf("approvalCard was swept when picking plainCard: %+v", dupEntry(sp, approvalCard.ID).Pick)
+	}
+	if got := approvalStatusForEntry(sp, approvalCard.ID); got != approvalStatusPending {
+		t.Fatalf("approvalCard token status after picking plainCard = %q, want %q", got, approvalStatusPending)
+	}
+}
+
+// Explicit --supersedes bypasses approvalScopesConflictLocked and closes the
+// specified approval card as expected.
+func TestSupersedeExplicitIgnoresApprovalScopeConflict(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newDupOptHarness(t)
+	opts := []string{"Approve", "Cancel"}
+	oldCard := postScopedOptCard(t, sp, "release-review", "Merge MR !148", opts, nil, "plugin:git:merge", "mr:148")
+	newCard := postScopedOptCard(t, sp, "release-review", "Merge MR !150 instead", opts, []string{oldCard.ID}, "plugin:git:merge", "mr:150")
+
+	if p := dupEntry(sp, oldCard.ID).Pick; p == nil || p.State != PickStateSuperseded || p.By != newCard.ID {
+		t.Fatalf("oldCard Pick = %+v, want superseded by %s", p, newCard.ID)
+	}
+	if got := approvalStatusForEntry(sp, oldCard.ID); got != approvalStatusRevoked {
+		t.Fatalf("oldCard token status = %q, want %q", got, approvalStatusRevoked)
+	}
+}
+
+// A card bound only to its payload hash is an approval too.
+func TestDupOptionsPayloadOnlyApprovalStaysOpen(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newDupOptHarness(t)
+	opts := []string{"Approve", "Cancel"}
+	scope, err := normalizeApprovalScope("", "", strings.Repeat("a", 64), nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, _, _, err := sp.postReplyWithGroundingAndSupersedes(mainThread, "Send this exact text?", "", "", opts, false, nil, SourceMeta{}, false, "release-review", nil, nil, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postScopedOptCard(t, sp, "release-review", "Plain question", opts, nil, "", "")
+	if p := dupEntry(sp, card.ID).Pick; p != nil {
+		t.Fatalf("payload-only approval was superseded by a plain card: %+v", p)
 	}
 }

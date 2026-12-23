@@ -613,7 +613,7 @@ func TestRouterContextWindowClaudeStatusLineReport(t *testing.T) {
 	srv.herdr = startMockProcessInfoHerdr(t, func(string, map[string]any) (any, *HerdrError) { return map[string]any{}, nil })
 	sp.st.Settings.RouterKind = "claude"
 	sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
-	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), statusLineSess, 1000, 299000, 0) // 300K
+	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), statusLineSess, 1000, 249000, 0) // 250K
 
 	ctx, launched := context.Background(), time.Now()
 	launch := func(kind string, win contextWindowSpec) {
@@ -640,8 +640,8 @@ func TestRouterContextWindowClaudeStatusLineReport(t *testing.T) {
 		t.Fatalf("this run's report = %+v, want Claude's 1M", got)
 	}
 	sp.checkHandoverAt(ctx, live, false, launched.Add(time.Second))
-	if v := srv.superStateWithLive(live); sp.handover != nil || v.Router.ContextWindow != 1000000 || v.Router.ContextUsed != 300000 || v.Router.Context != 30 {
-		t.Fatalf("/api/super router = %+v handover=%+v, want 300K of 1M and no handover", v.Router, sp.handover)
+	if v := srv.superStateWithLive(live); sp.handover != nil || v.Router.ContextWindow != 1000000 || v.Router.ContextUsed != 250000 || v.Router.Context != 25 {
+		t.Fatalf("/api/super router = %+v handover=%+v, want 250K of 1M and no handover", v.Router, sp.handover)
 	}
 
 	launch("claude", contextWindowSpec{ContextWindow: 512000, AutoCompactWindow: 409600})
@@ -717,33 +717,40 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 	t.Parallel()
 
 	// 1) 512K window with 409.6K auto-compact and default 75% rotate threshold:
-	// 120K / 250K / 383999 tokens must NOT rotate prematurely;
-	// 384K tokens hits 75% dynamically, and 85% still stops at 409.6K auto-compact.
+	// default 272K anti-rot soft ceiling triggers at 272K; when soft ceiling is
+	// disabled (maxTokens=0), safe auto-compact headroom clamps at 335,872 (82% of 409.6K)
+	// well before Claude Code's observed 373K-383K in-turn auto-compact trigger.
 	if ok, _ := shouldRotateForSize(ctxUsage{Used: 120000, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); ok {
-		t.Fatal("120K / 512K must not rotate under 75% threshold")
+		t.Fatal("120K / 512K must not rotate")
 	}
-	if ok, _ := shouldRotateForSize(ctxUsage{Used: 250000, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); ok {
-		t.Fatal("250K / 512K must not rotate prematurely under dynamic 75% threshold")
+	if ok, _ := shouldRotateForSize(ctxUsage{Used: 271999, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); ok {
+		t.Fatal("271999 / 512K should not rotate before 272K soft cap")
 	}
-	if ok, _ := shouldRotateForSize(ctxUsage{Used: 383999, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); ok {
-		t.Fatal("383999 / 512K should not rotate before 75%")
+	if ok, why := shouldRotateForSize(ctxUsage{Used: 272000, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); !ok || why != "tokens" {
+		t.Fatalf("272000 / 512K = (%v, %q), want (true, tokens)", ok, why)
 	}
-	if ok, why := shouldRotateForSize(ctxUsage{Used: 384000, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct); !ok || why != "pct" {
-		t.Fatalf("384000 / 512K = (%v, %q), want (true, pct)", ok, why)
+	if ok, _ := shouldRotateForSizeWithCap(ctxUsage{Used: 335871, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct, 0); ok {
+		t.Fatal("335871 / 512K (soft cap off) should not rotate before safe auto-compact 335872")
 	}
-	if ok, why := shouldRotateForSize(ctxUsage{Used: 409600, Window: 512000, AutoCompactWindow: 409600}, 85); !ok || why != "tokens" {
-		t.Fatalf("409600 / 512K at 85%% (autoCompact=409600) = (%v, %q), want (true, tokens)", ok, why)
+	if ok, why := shouldRotateForSizeWithCap(ctxUsage{Used: 335872, Window: 512000, AutoCompactWindow: 409600}, defaultRotatePct, 0); !ok || why != "tokens" {
+		t.Fatalf("335872 / 512K (soft cap off) = (%v, %q), want (true, tokens)", ok, why)
+	}
+	if ok, why := shouldRotateForSizeWithCap(ctxUsage{Used: 335872, Window: 512000, AutoCompactWindow: 409600}, 85, 0); !ok || why != "tokens" {
+		t.Fatalf("335872 / 512K at 85%% (autoCompact=409600, soft cap off) = (%v, %q), want (true, tokens)", ok, why)
 	}
 
-	// 2) AutoCompactWindow below pct threshold tightens token cap so Calico hands over before auto-compact fires.
-	if ok, _ := shouldRotateForSize(ctxUsage{Used: 99999, Window: 200000, AutoCompactWindow: 100000}, defaultRotatePct); ok {
-		t.Fatal("99999 / 200K (autoCompact=100K) must not rotate early")
+	// 2) AutoCompactWindow applies safety headroom (min(82%, -50K) with 70% floor for small windows).
+	if ok, _ := shouldRotateForSize(ctxUsage{Used: 69999, Window: 200000, AutoCompactWindow: 100000}, defaultRotatePct); ok {
+		t.Fatal("69999 / 200K (autoCompact=100K, safe=70K) must not rotate early")
 	}
-	if ok, why := shouldRotateForSize(ctxUsage{Used: 100000, Window: 200000, AutoCompactWindow: 100000}, defaultRotatePct); !ok || why != "tokens" {
-		t.Fatalf("100000 / 200K (autoCompact=100K) = (%v, %q), want (true, tokens)", ok, why)
+	if ok, why := shouldRotateForSize(ctxUsage{Used: 70000, Window: 200000, AutoCompactWindow: 100000}, defaultRotatePct); !ok || why != "tokens" {
+		t.Fatalf("70000 / 200K (autoCompact=100K) = (%v, %q), want (true, tokens)", ok, why)
 	}
-	if ok, why := shouldRotateForSize(ctxUsage{Used: 200000, Window: 512000, AutoCompactWindow: 200000}, defaultRotatePct); !ok || why != "tokens" {
-		t.Fatalf("200000 / 512K (autoCompact=200K) = (%v, %q), want (true, tokens)", ok, why)
+	if ok, _ := shouldRotateForSize(ctxUsage{Used: 149999, Window: 512000, AutoCompactWindow: 200000}, defaultRotatePct); ok {
+		t.Fatal("149999 / 512K (autoCompact=200K, safe=150K) must not rotate early")
+	}
+	if ok, why := shouldRotateForSize(ctxUsage{Used: 150000, Window: 512000, AutoCompactWindow: 200000}, defaultRotatePct); !ok || why != "tokens" {
+		t.Fatalf("150000 / 512K (autoCompact=200K) = (%v, %q), want (true, tokens)", ok, why)
 	}
 
 	// 3) rotatePct <= 0 disables automatic handover completely.
@@ -751,7 +758,9 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 		t.Fatal("rotatePct=0 must disable automatic handover")
 	}
 
-	// 4) End-to-end checkHandoverAt with 512K proxy plugin: no prompt at 252K, triggers at 385K (75%).
+	// 4) End-to-end checkHandoverAt with 512K/409.6K proxy plugin:
+	//    no prompt at 252K, triggers at 273K (272K default soft cap);
+	//    and with RotateMaxTokens=-1, no prompt at 330K, triggers at 336K (safe auto-compact headroom).
 	srv, sp := newHandoverTestSuper(t)
 	srv.dataDir = sp.dir
 	wrapper := filepath.Join(sp.dir, "launch-512k")
@@ -789,7 +798,7 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 		return map[string]any{}, nil
 	})
 	sp.st.Settings.RouterKind = "proxy-512k"
-	sp.st.Settings.RotatePct = 0 // default 75% of 512K = 384K
+	sp.st.Settings.RotatePct = 0 // default 75% with 272K soft cap
 	sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
 	now := time.Now()
 	sp.routerLaunchAt = now.Add(-10 * time.Minute)
@@ -799,7 +808,7 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 		routerName: {Pane: "w10:p1", Kind: "claude", Status: "idle", Session: sessID},
 	}
 
-	// 252K used -> 49% of 512K, below 75% (384K) -> NO handover.
+	// 252K used -> 49% of 512K, below 272K soft cap -> NO handover.
 	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), sessID, 1000, 250000, 1000)
 	sp.checkHandoverAt(context.Background(), live, false, now)
 	if prompted.Load() != 0 || sp.handover != nil {
@@ -809,9 +818,8 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 		t.Fatalf("252K/512K usage = %+v (pct=%d), want Window=512000 Pct=49", sp.routerUsage, sp.routerUsage.Pct())
 	}
 
-	// 385K used -> 75% of 512K -> triggers handover cleanly!
-	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), sessID, 1000, 383000, 1000)
-	// Bump file mtime so usageCache refreshes immediately even within the same filesystem tick.
+	// 273K used -> crosses 272K soft cap -> triggers handover cleanly with token hint!
+	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), sessID, 1000, 271000, 1000)
 	slug := strings.NewReplacer("/", "-", "_", "-").Replace(sp.routerDir())
 	trPath := filepath.Join(srv.home, ".claude", "projects", slug, sessID+".jsonl")
 	future := time.Now().Add(2 * time.Second)
@@ -819,13 +827,248 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 
 	sp.checkHandoverAt(context.Background(), live, false, now.Add(5*time.Second))
 	if prompted.Load() != 1 || sp.handover == nil {
-		t.Fatalf("385K/512K failed to trigger 75%% handover: prompted=%d handover=%+v usage=%+v", prompted.Load(), sp.handover, sp.routerUsage)
+		t.Fatalf("273K/512K failed to trigger 272K soft-cap handover: prompted=%d handover=%+v usage=%+v", prompted.Load(), sp.handover, sp.routerUsage)
 	}
 	promptMu.Lock()
 	gotPrompt := lastPrompt
 	promptMu.Unlock()
-	if !strings.Contains(gotPrompt, "75% full") {
-		t.Fatalf("handover prompt = %q, want 75%% full", gotPrompt)
+	if !strings.Contains(gotPrompt, "273K tokens") {
+		t.Fatalf("handover prompt = %q, want 273K tokens", gotPrompt)
+	}
+
+	// Disable soft cap (-1): 330K stays below safeAutoCompactTokens(409600)=335872; 336K triggers before auto-compact!
+	sp.mu.Lock()
+	sp.handover = nil
+	sp.st.Settings.RotateMaxTokens = -1
+	sp.mu.Unlock()
+
+	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), sessID, 1000, 328000, 1000)
+	future2 := future.Add(2 * time.Second)
+	_ = os.Chtimes(trPath, future2, future2)
+	sp.checkHandoverAt(context.Background(), live, false, now.Add(10*time.Second))
+	if prompted.Load() != 1 || sp.handover != nil {
+		t.Fatalf("330K/512K (soft cap off) unexpectedly triggered before safeAutoCompact 335872: prompted=%d handover=%+v", prompted.Load(), sp.handover)
+	}
+
+	writeTestClaudeTranscriptUsage(t, srv.home, sp.routerDir(), sessID, 1000, 334000, 1000)
+	future3 := future2.Add(2 * time.Second)
+	_ = os.Chtimes(trPath, future3, future3)
+	sp.checkHandoverAt(context.Background(), live, false, now.Add(15*time.Second))
+	if prompted.Load() != 2 || sp.handover == nil {
+		t.Fatalf("336K/512K (soft cap off) failed to trigger safe auto-compact handover: prompted=%d handover=%+v", prompted.Load(), sp.handover)
+	}
+	promptMu.Lock()
+	gotPrompt2 := lastPrompt
+	promptMu.Unlock()
+	if !strings.Contains(gotPrompt2, "336K tokens") {
+		t.Fatalf("safe auto-compact handover prompt = %q, want 336K tokens", gotPrompt2)
+	}
+}
+
+func TestRouterContextWindowCodexConfigTOML(t *testing.T) {
+	origReadEnv := readProcessEnvFn
+	t.Cleanup(func() { readProcessEnvFn = origReadEnv })
+	readProcessEnvFn = func(pid int) (map[string]string, error) {
+		return nil, os.ErrNotExist
+	}
+
+	// 1) Pure TOML parsing: top-level, underscores, inline comments, and [profiles.*] overrides.
+	raw := `
+# Global defaults
+model_context_window = 500_000 # half million
+model_auto_compact_token_limit = 400_000 # 80%
+profile = "default_prof"
+
+[profiles.default_prof]
+model_auto_compact_token_limit = 360000
+
+[profiles.small]
+model_context_window = 200000
+model_auto_compact_token_limit = 160000
+
+[projects."/tmp/ignored"]
+model_auto_compact_token_limit = 999999
+`
+	if got := parseCodexConfigContextWindow(raw, ""); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 360000}) {
+		t.Fatalf("parseCodexConfigContextWindow(active profile) = %+v, want {500000 360000}", got)
+	}
+	if got := parseCodexConfigContextWindow(raw, "small"); got != (contextWindowSpec{ContextWindow: 200000, AutoCompactWindow: 160000}) {
+		t.Fatalf("parseCodexConfigContextWindow(cli profile small) = %+v, want {200000 160000}", got)
+	}
+	if got := parseCodexConfigContextWindow("model_auto_compact_token_limit = 400000\n", ""); got != (contextWindowSpec{ContextWindow: 0, AutoCompactWindow: 400000}) {
+		t.Fatalf("parseCodexConfigContextWindow(compact only) = %+v, want {0 400000}", got)
+	}
+
+	// 2) Server.codexWindowSpec reads $CODEX_HOME/config.toml and respects argv -c overrides.
+	srv, sp := newHandoverTestSuper(t)
+	srv.dataDir = sp.dir
+	codexHome := filepath.Join(srv.home, ".codex")
+	t.Setenv("CODEX_HOME", codexHome)
+	if err := os.MkdirAll(codexHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_context_window = 500000\nmodel_auto_compact_token_limit = 400000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := srv.codexWindowSpec(nil); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 400000}) {
+		t.Fatalf("codexWindowSpec(nil) = %+v, want {500000 400000}", got)
+	}
+	// argv -c model_auto_compact_token_limit overrides config.toml while keeping model_context_window.
+	if got := srv.codexWindowSpec([]string{"-c", "model_auto_compact_token_limit=300000"}); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 300000}) {
+		t.Fatalf("codexWindowSpec(-c compact=300k) = %+v, want {500000 300000}", got)
+	}
+	// argv -c model_context_window matching config.toml keeps config.toml compact limit.
+	if got := srv.codexWindowSpec([]string{"-c", "model_context_window=500000"}); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 400000}) {
+		t.Fatalf("codexWindowSpec(-c window=500k) = %+v, want {500000 400000}", got)
+	}
+	// argv -c model_context_window changing to 128K must NOT bleed stale 400K auto-compact.
+	if got := srv.codexWindowSpec([]string{"-c", "model_context_window=128000"}); got != (contextWindowSpec{ContextWindow: 128000, AutoCompactWindow: 0}) {
+		t.Fatalf("codexWindowSpec(-c window=128k) = %+v, want {128000 0}", got)
+	}
+	// argv -c compact BEFORE -c window keeps both.
+	if got := extractProcessArgvContextWindow([]string{"codex", "-c", "model_auto_compact_token_limit=300_000", "-c", "model_context_window=500_000"}, "", srv.home); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 300000}) {
+		t.Fatalf("extractProcessArgvContextWindow(compact then window) = %+v, want {500000 300000}", got)
+	}
+
+	// 3) Live Codex router without -c argv picks up config.toml auto_compact_token_limit=400000
+	//    even when config.toml omits model_context_window and rollout JSONL reports 500000.
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_auto_compact_token_limit = 400000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sid := "019a0000-0000-7000-8000-00000000c0de"
+	sessDir := filepath.Join(codexHome, "sessions", "2026", "12", "22")
+	if err := os.MkdirAll(sessDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rolloutPath := filepath.Join(sessDir, "rollout-2026-12-22-"+sid+".jsonl")
+	if err := os.WriteFile(rolloutPath, []byte(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":329000},"model_context_window":500000}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var prompted atomic.Int32
+	srv.herdr = startMockProcessInfoHerdr(t, func(method string, params map[string]any) (any, *HerdrError) {
+		switch method {
+		case "pane.process_info":
+			return map[string]any{
+				"process_info": map[string]any{
+					"pane_id":                     params["pane_id"],
+					"foreground_process_group_id": 3101,
+					"foreground_processes": []any{
+						map[string]any{
+							"pid":  3101,
+							"name": "codex",
+							"argv": []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
+							"cwd":  sp.routerDir(),
+						},
+					},
+				},
+			}, nil
+		case "agent.prompt", "pane.send_input":
+			prompted.Add(1)
+		}
+		return map[string]any{}, nil
+	})
+
+	sp.st.Settings.RouterKind = "codex"
+	sp.st.Settings.RotatePct = 0        // default 75% (375K of 500K)
+	sp.st.Settings.RotateMaxTokens = -1 // disable soft cap so safeAutoCompactTokens(400K)=328K is tested directly
+	sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
+	now := time.Now()
+	sp.routerLaunchAt = now.Add(-10 * time.Minute)
+
+	live := map[string]liveAgent{
+		routerName: {Pane: "w20:p1", Kind: "codex", Status: "idle", Ready: true, Session: sid},
+	}
+	sp.checkHandoverAt(context.Background(), live, false, now)
+	if sp.routerUsage.Window != 500000 || sp.routerUsage.AutoCompactWindow != 400000 {
+		t.Fatalf("codex compact-only config.toml usage = %+v, want Window=500000 AutoCompactWindow=400000", sp.routerUsage)
+	}
+	if prompted.Load() != 1 || sp.handover == nil {
+		t.Fatalf("codex 329K/500K (config.toml auto_compact=400K -> safe=328K) failed to trigger handover: prompted=%d handover=%+v", prompted.Load(), sp.handover)
+	}
+
+	// 3b) Live Codex process with -c model_auto_compact_token_limit=300000 overrides config.toml's 400000.
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_context_window = 500000\nmodel_auto_compact_token_limit = 400000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.herdr = startMockProcessInfoHerdr(t, func(method string, params map[string]any) (any, *HerdrError) {
+		if method == "pane.process_info" {
+			return map[string]any{
+				"process_info": map[string]any{
+					"pane_id":                     params["pane_id"],
+					"foreground_process_group_id": 3102,
+					"foreground_processes": []any{
+						map[string]any{
+							"pid":  3102,
+							"name": "codex",
+							"argv": []string{"codex", "-c", "model_auto_compact_token_limit=300000"},
+							"cwd":  sp.routerDir(),
+						},
+					},
+				},
+			}, nil
+		}
+		return map[string]any{}, nil
+	})
+	sp.mu.Lock()
+	sp.handover = nil
+	sp.setRouterCanonicalLocked(nil)
+	sp.routerWindowProbe = nil
+	sp.mu.Unlock()
+	if got := sp.resolveRouterWindow(context.Background(), liveAgent{Pane: "w20:p2", Kind: "codex", Status: "idle", Ready: true, Session: "sess-override"}, now); got != (contextWindowSpec{ContextWindow: 500000, AutoCompactWindow: 300000}) {
+		t.Fatalf("codex live argv override = %+v, want {500000 300000}", got)
+	}
+
+	// 4) Standalone bridge plugin with detect_as="codex" must NOT bleed ~/.codex/config.toml.
+	wrapper := filepath.Join(sp.dir, "codex-proxy-bin")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestBridgePluginManifest(t, sp.dir, "bare-codex-proxy", map[string]any{
+		"id":          "bare-codex-proxy",
+		"name":        "Bare Codex Proxy",
+		"description": "Standalone plugin with detect_as=codex",
+		"kind":        "bridge",
+		"version":     "1.0.0",
+		"agent": map[string]any{
+			"protocol":  "tui",
+			"detect_as": "codex",
+			"command":   wrapper,
+		},
+	})
+	srv.herdr = startMockProcessInfoHerdr(t, func(method string, params map[string]any) (any, *HerdrError) {
+		if method == "pane.process_info" {
+			return map[string]any{
+				"process_info": map[string]any{
+					"pane_id":                     params["pane_id"],
+					"foreground_process_group_id": 3103,
+					"foreground_processes": []any{
+						map[string]any{
+							"pid":  3103,
+							"name": "codex",
+							"argv": []string{"codex"},
+							"cwd":  sp.routerDir(),
+						},
+					},
+				},
+			}, nil
+		}
+		return map[string]any{}, nil
+	})
+	sp.mu.Lock()
+	sp.handover = nil
+	sp.setRouterCanonicalLocked(nil)
+	sp.routerWindowProbe = nil
+	sp.st.Settings.RouterKind = "bare-codex-proxy"
+	sp.mu.Unlock()
+	sp.setRouterLaunch(routerLaunchOf(sp.st.Settings))
+	if got := sp.routerWindowLocked(); got != 200000 {
+		t.Fatalf("bare-codex-proxy window = %d, want 200000 (must not bleed ~/.codex/config.toml)", got)
+	}
+	proxyWin := sp.resolveRouterWindow(context.Background(), liveAgent{Pane: "w21:p1", Kind: "codex", Status: "idle", Session: "other"}, now)
+	if proxyWin.AutoCompactWindow != 0 || proxyWin.ContextWindow != 200000 {
+		t.Fatalf("bare-codex-proxy resolveRouterWindow = %+v, want {200000 0} (must not bleed ~/.codex/config.toml)", proxyWin)
 	}
 }
 

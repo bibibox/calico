@@ -524,10 +524,13 @@ func TestTopicCLI(t *testing.T) {
 	if err := run("ls", "--limit=1", "--json"); err != nil || !strings.Contains(out.String(), `"topic":"Old name"`) {
 		t.Fatalf("topic ls: %q, err = %v", out.String(), err)
 	}
-	if err := run("mv", "Old name", "New name", "--dry-run"); err != nil || !strings.Contains(out.String(), "Would update 2 entries, 1 workers, 1 timers") {
-		t.Fatalf("topic mv preview: %q, err = %v", out.String(), err)
+	if err := run("mv", "Old name", "New name", "--dry-run"); err != nil || !strings.Contains(out.String(), "Would update 2 entries, 1 workers, 1 timers") || !strings.Contains(errOut.String(), "--force") {
+		t.Fatalf("topic mv preview: out=%q errOut=%q err=%v", out.String(), errOut.String(), err)
 	}
-	if err := run("set", "New name", "--entry", "e1, e2", "--entry=e1", "--worker", "worker-one", "--timer=m3", "--json"); err != nil {
+	if err := run("set", "New name", "--entry", "e1, e2", "--entry=e1", "--worker", "worker-one", "--timer=m3", "--json"); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("topic set without --force must refuse overwriting existing topic: err=%v", err)
+	}
+	if err := run("set", "New name", "--entry", "e1, e2", "--entry=e1", "--worker", "worker-one", "--timer=m3", "--force", "--json"); err != nil {
 		t.Fatal(err)
 	}
 	var result topicOrganizeResult
@@ -540,7 +543,10 @@ func TestTopicCLI(t *testing.T) {
 	if err := run("mv", "New name", "--dry-rnu"); err == nil || !strings.Contains(err.Error(), "unexpected flag") {
 		t.Fatalf("mistyped flag was accepted: %v", err)
 	}
-	if err := run("mv", "--", "New name", "-Literal name"); err != nil || !strings.Contains(out.String(), `"-Literal name"`) {
+	if err := run("mv", "--", "New name", "-Literal name"); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("topic mv without --force must refuse overwriting existing topic: err=%v", err)
+	}
+	if err := run("mv", "--force", "--", "New name", "-Literal name"); err != nil || !strings.Contains(out.String(), `"-Literal name"`) {
 		t.Fatalf("literal topic name: %q, err = %v", out.String(), err)
 	}
 	if err := run("ls", "--limit=0"); err == nil {

@@ -101,6 +101,7 @@ func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descen
 
 	// listDescendantProcs visits parents before their children. The launcher
 	// chain and idle shells can contain jobs, so keep examining their children.
+	codexHelpers := map[int]bool{}
 	ignored := map[int]bool{}
 	for _, proc := range descendants {
 		argv := args[proc.PID]
@@ -112,8 +113,9 @@ func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descen
 			continue
 		}
 		// The foreground group leader can be a shell or an npm wrapper.
-		if detectKind == "codex" && launchers[proc.PPID] && paneCodexHelper(argv) &&
-			(agents[proc.PPID] || isAgent(PaneProcess{Argv: args[proc.PPID]})) {
+		if detectKind == "codex" && paneCodexHelper(argv) && (codexHelpers[proc.PPID] ||
+			launchers[proc.PPID] && (agents[proc.PPID] || isAgent(PaneProcess{Argv: args[proc.PPID]}))) {
+			codexHelpers[proc.PID] = true
 			continue
 		}
 		if shellNamesSet[paneCommandName(argv[0])] && (hasChild[proc.PID] || !paneShellRunsCommand(argv[1:])) {
@@ -124,11 +126,22 @@ func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descen
 	return false
 }
 
-// Codex keeps the stdio Code Mode Host alive between turns. Its children
-// can run jobs, so skip only the host itself.
+// Codex keeps its stdio Code Mode Host and app-server daemon alive between
+// turns. Their children can run jobs, so skip only the helpers themselves.
 func paneCodexHelper(argv []string) bool {
-	if len(argv) == 0 || paneCommandName(argv[0]) != "codex-code-mode-host" {
+	argv = normalizePaneArgv(argv)
+	if len(argv) == 0 {
 		return false
+	}
+	if paneCommandName(argv[0]) != "codex-code-mode-host" {
+		if !matchesNativeAgentProcess("codex", PaneProcess{Argv: argv}) {
+			return false
+		}
+		args := argv[1:]
+		if isScriptRuntime(paneCommandName(argv[0])) { // node or bun running codex.js
+			args = args[slices.Index(args, nodeScriptArg(args))+1:]
+		}
+		return len(args) > 0 && args[0] == "app-server"
 	}
 	var endpoint string
 	switch {

@@ -296,6 +296,37 @@ func (sp *Super) entryIndexLocked(id string) int {
 	return -1
 }
 
+// approvalScopesConflictLocked reports whether two option cards carry
+// incompatible explicit approval scopes and therefore must not automatically
+// supersede each other. When neither side has an explicit approval scope,
+// returns false. When either side has an explicit scope,
+// automatic supersession is allowed only when both Action and Target are
+// non-empty and match exactly. Explicit --supersedes bypasses this guard.
+// Caller holds sp.mu.
+func (sp *Super) approvalScopesConflictLocked(old, newE *Entry) bool {
+	if old == nil || newE == nil {
+		return false
+	}
+	oldTok := sp.findApprovalByEntryLocked(old.ID)
+	newTok := sp.findApprovalByEntryLocked(newE.ID)
+	var oldAction, oldTarget, newAction, newTarget string
+	if oldTok != nil {
+		oldAction = strings.TrimSpace(oldTok.Action)
+		oldTarget = strings.TrimSpace(oldTok.Target)
+	}
+	if newTok != nil {
+		newAction = strings.TrimSpace(newTok.Action)
+		newTarget = strings.TrimSpace(newTok.Target)
+	}
+	if !approvalTokenHasExplicitScope(oldTok) && !approvalTokenHasExplicitScope(newTok) {
+		return false
+	}
+	if oldAction == "" || oldTarget == "" || newAction == "" || newTarget == "" {
+		return true
+	}
+	return oldAction != newAction || oldTarget != newTarget
+}
+
 // supersedeDuplicatesOnWriteLocked is the write-time hook invoked right after
 // a new option card newE is appended: close recent open cards in the same
 // thread whose option set duplicates newE's. The scan walks at most
@@ -340,6 +371,9 @@ func (sp *Super) supersedeDuplicatesOnWriteLocked(newE *Entry) []string {
 			continue
 		}
 		if (isPeerEventRef(old.Ref) || isPeerEventRef(newE.Ref)) && strings.TrimSpace(old.Ref) != strings.TrimSpace(newE.Ref) {
+			continue
+		}
+		if sp.approvalScopesConflictLocked(old, newE) {
 			continue
 		}
 		if optionSetsDuplicate(old.Options, newE.Options) {
@@ -399,6 +433,9 @@ func (sp *Super) supersedeExactPeersOnPickLocked(target *Entry, now time.Time) [
 			return
 		}
 		if effectiveEntryTopicInMap(old, byID, sp.st.Workers) != targetTopic {
+			return
+		}
+		if sp.approvalScopesConflictLocked(old, target) {
 			return
 		}
 		if sameOptionSet(old.Options, target.Options) {
@@ -465,9 +502,17 @@ func (sp *Super) reconcileDuplicateOptionsLocked(now time.Time) []string {
 		}
 		eTopic := effectiveEntryTopicInMap(e, byID, sp.st.Workers)
 		for _, old := range openByThread[thread] {
-			if sp.optionCardOpenLocked(old) &&
-				effectiveEntryTopicInMap(old, byID, sp.st.Workers) == eTopic &&
-				optionSetsDuplicate(old.Options, e.Options) {
+			if !sp.optionCardOpenLocked(old) ||
+				effectiveEntryTopicInMap(old, byID, sp.st.Workers) != eTopic {
+				continue
+			}
+			if (isPeerEventRef(old.Ref) || isPeerEventRef(e.Ref)) && strings.TrimSpace(old.Ref) != strings.TrimSpace(e.Ref) {
+				continue
+			}
+			if sp.approvalScopesConflictLocked(old, e) {
+				continue
+			}
+			if optionSetsDuplicate(old.Options, e.Options) {
 				if sp.markSupersededLocked(old, e.ID, e.At) {
 					closed = append(closed, old.ID)
 					closedSet[old.ID] = true

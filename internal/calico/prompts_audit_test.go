@@ -436,7 +436,8 @@ func TestRouterDocThinRoutingPositiveGuidance(t *testing.T) {
 	checkRouterDocBudget(t, b)
 	doc := string(b)
 	for _, want := range []string{
-		"On human messages, reply (`calico reply`) or dispatch first",
+		"Per human topic: dispatch+`calico reply` before the next",
+		"[--topic \"t\"] [--origin t123]",
 		"prefer over `list`",
 		"show --screen W --source visible|recent-unwrapped --lines 80",
 		"check `show`/deliverables",

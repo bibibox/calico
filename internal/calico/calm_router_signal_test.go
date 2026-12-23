@@ -474,7 +474,7 @@ func TestRouterDocCalmContractAndByteBudget(t *testing.T) {
 
 	checkRouterDocBudget(t, b)
 	for _, want := range []string{
-		"dispatch first",
+		"Per human topic: dispatch+",
 		"`tasks/`: skip one-off single-worker jobs",
 		"tasks/<slug>.md",
 		"read-only check",

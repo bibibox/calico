@@ -88,31 +88,33 @@ type topicLiveResult struct {
 }
 
 type topicOrganizeRequest struct {
-	From        string   `json:"from,omitempty"`
-	ThreadRoot  string   `json:"thread_root,omitempty"`
-	To          string   `json:"to"`
-	Entries     []string `json:"entries,omitempty"`
-	Workers     []string `json:"workers,omitempty"`
-	Timers      []string `json:"timers,omitempty"`
-	DryRun      bool     `json:"dry_run,omitempty"`
-	RejectMerge bool     `json:"reject_merge,omitempty"`
+	From            string   `json:"from,omitempty"`
+	ThreadRoot      string   `json:"thread_root,omitempty"`
+	To              string   `json:"to"`
+	Entries         []string `json:"entries,omitempty"`
+	Workers         []string `json:"workers,omitempty"`
+	Timers          []string `json:"timers,omitempty"`
+	DryRun          bool     `json:"dry_run,omitempty"`
+	RejectMerge     bool     `json:"reject_merge,omitempty"`
+	RejectOverwrite bool     `json:"reject_overwrite,omitempty"`
 }
 
 type topicOrganizeResult struct {
-	From          string `json:"from,omitempty"`
-	To            string `json:"to"`
-	Entries       int    `json:"entries"`
-	Workers       int    `json:"workers"`
-	Timers        int    `json:"timers"`
-	Pinned        bool   `json:"pinned"`
-	Closed        bool   `json:"closed,omitempty"`
-	DryRun        bool   `json:"dry_run"`
-	MergeTarget   string `json:"merge_target,omitempty"`
-	TargetEntries int    `json:"target_entries,omitempty"`
-	TargetWorkers int    `json:"target_workers,omitempty"`
-	TargetTimers  int    `json:"target_timers,omitempty"`
-	RootID        string `json:"root_id,omitempty"`
-	Warning       string `json:"warning,omitempty"`
+	From           string `json:"from,omitempty"`
+	To             string `json:"to"`
+	Entries        int    `json:"entries"`
+	Workers        int    `json:"workers"`
+	Timers         int    `json:"timers"`
+	Pinned         bool   `json:"pinned"`
+	Closed         bool   `json:"closed,omitempty"`
+	DryRun         bool   `json:"dry_run"`
+	MergeTarget    string `json:"merge_target,omitempty"`
+	TargetEntries  int    `json:"target_entries,omitempty"`
+	TargetWorkers  int    `json:"target_workers,omitempty"`
+	TargetTimers   int    `json:"target_timers,omitempty"`
+	OverwriteCount int    `json:"overwrite_count,omitempty"`
+	RootID         string `json:"root_id,omitempty"`
+	Warning        string `json:"warning,omitempty"`
 }
 
 func (req *topicOrganizeRequest) validate() error {
@@ -193,9 +195,10 @@ func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	errTopicTargetNotFound = errors.New("topic target not found")
-	errTopicMergeConflict  = errors.New("target topic already exists")
-	errTopicHasActiveWork  = errors.New("topic has active work")
+	errTopicTargetNotFound    = errors.New("topic target not found")
+	errTopicMergeConflict     = errors.New("target topic already exists")
+	errTopicOverwriteConflict = errors.New("refusing to overwrite existing topic")
+	errTopicHasActiveWork     = errors.New("topic has active work")
 )
 
 func (s *Server) superTopicClose(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +243,19 @@ func (s *Server) superTopicOrganize(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errTopicTargetNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, errTopicOverwriteConflict):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":           err.Error(),
+			"code":            "overwrite_conflict",
+			"from":            result.From,
+			"to":              result.To,
+			"entries":         result.Entries,
+			"workers":         result.Workers,
+			"timers":          result.Timers,
+			"pinned":          result.Pinned,
+			"dry_run":         true,
+			"overwrite_count": result.OverwriteCount,
+		})
 	case errors.Is(err, errTopicMergeConflict):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":          err.Error(),
@@ -751,6 +767,12 @@ func resolveColdTopicLastAt(query topicQuery, byTopic map[string]*topicSummary, 
 	return nil
 }
 
+type topicOverwriteSample struct {
+	kind  string
+	id    string
+	topic string
+}
+
 type topicChanges struct {
 	entries, workers, timers map[string]bool
 	pins                     []string
@@ -762,8 +784,40 @@ type topicChanges struct {
 	targetEntries            int
 	targetWorkers            int
 	targetTimers             int
+	overwriteCount           int
+	overwriteSamples         []topicOverwriteSample
 	rootID                   string
 	rootAt                   time.Time
+}
+
+func (p *topicChanges) recordOverwrite(kind, id, topic string) {
+	p.overwriteCount++
+	if len(p.overwriteSamples) < 3 {
+		p.overwriteSamples = append(p.overwriteSamples, topicOverwriteSample{
+			kind:  kind,
+			id:    id,
+			topic: cleanTopic(topic),
+		})
+	}
+}
+
+func (p topicChanges) hasOverwrite() bool {
+	return p.overwriteCount > 0
+}
+
+func (p topicChanges) overwriteError() error {
+	if p.overwriteCount == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(p.overwriteSamples))
+	for _, s := range p.overwriteSamples {
+		parts = append(parts, fmt.Sprintf("%s %s (%q)", s.kind, s.id, s.topic))
+	}
+	detail := strings.Join(parts, ", ")
+	if p.overwriteCount > len(p.overwriteSamples) {
+		detail += fmt.Sprintf(", and %d more", p.overwriteCount-len(p.overwriteSamples))
+	}
+	return fmt.Errorf("%w on %d item(s): %s; pass --force to overwrite", errTopicOverwriteConflict, p.overwriteCount, detail)
 }
 
 func (p topicChanges) any() bool {
@@ -775,7 +829,7 @@ func (p topicChanges) hasMergeTarget() bool {
 }
 
 func (p topicChanges) result(req topicOrganizeRequest) topicOrganizeResult {
-	return topicOrganizeResult{
+	res := topicOrganizeResult{
 		From:          req.From,
 		To:            req.To,
 		DryRun:        req.DryRun,
@@ -790,6 +844,10 @@ func (p topicChanges) result(req topicOrganizeRequest) topicOrganizeResult {
 		TargetTimers:  p.targetTimers,
 		RootID:        p.rootID,
 	}
+	if req.RejectOverwrite {
+		res.OverwriteCount = p.overwriteCount
+	}
+	return res
 }
 
 func topicIDSet(ids []string) map[string]bool {
@@ -929,18 +987,31 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			p.mergeTarget = label
 		}
 	}
-	move := func(it topicItem, missing, changes map[string]bool) (string, bool) {
+	var untaggedMatchedEntries, untaggedMatchedWorkers []string
+	move := func(kind string, it topicItem, missing, changes map[string]bool) (string, bool) {
 		match := missing[it.id] || (req.From != "" && it.topic == req.From)
 		delete(missing, it.id)
 		if match && it.topic != req.To {
 			changes[it.id] = true
+			if req.RejectOverwrite {
+				if cleanTopic(it.topic) != "" {
+					p.recordOverwrite(kind, it.id, it.topic)
+				} else if req.From == "" {
+					switch kind {
+					case "entry":
+						untaggedMatchedEntries = append(untaggedMatchedEntries, it.id)
+					case "worker":
+						untaggedMatchedWorkers = append(untaggedMatchedWorkers, it.id)
+					}
+				}
+			}
 			p.affected[normalizeTopicKey(it.topic)] = true
 			return req.To, true
 		}
 		return it.topic, match
 	}
 	if err := inv.walkEntries(query, func(it topicItem) {
-		topic, matched := move(it, entries, p.entries)
+		topic, matched := move("entry", it, entries, p.entries)
 		if !matched && toKey != "" && normalizeTopicKey(it.topic) == toKey {
 			p.targetEntries++
 			recordMergeTarget(it.topic)
@@ -959,7 +1030,7 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 		return p, err
 	}
 	for _, it := range inv.workers {
-		topic, matched := move(it, workers, p.workers)
+		topic, matched := move("worker", it, workers, p.workers)
 		if !matched && toKey != "" && normalizeTopicKey(it.topic) == toKey {
 			p.targetWorkers++
 			recordMergeTarget(it.topic)
@@ -969,7 +1040,7 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 		}
 	}
 	for _, it := range inv.timers {
-		_, matched := move(it, timers, p.timers)
+		_, matched := move("timer", it, timers, p.timers)
 		if !matched && toKey != "" && normalizeTopicKey(it.topic) == toKey {
 			p.targetTimers++
 			recordMergeTarget(it.topic)
@@ -991,6 +1062,62 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 	}
 	if len(absent) > 0 {
 		return p, fmt.Errorf("%w: %s", errTopicTargetNotFound, strings.Join(absent, ", "))
+	}
+	if req.RejectOverwrite && req.From == "" && (len(untaggedMatchedEntries) > 0 || len(untaggedMatchedWorkers) > 0) {
+		liveByID := make(map[string]*Entry, len(inv.liveEntries))
+		for _, e := range inv.liveEntries {
+			liveByID[e.ID] = e
+		}
+		coldCache := map[string]*Entry{}
+		var lookupEntry func(string) *Entry
+		lookupEntry = func(id string) *Entry {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				return nil
+			}
+			if e, ok := liveByID[id]; ok {
+				return e
+			}
+			if e, ok := coldCache[id]; ok {
+				return e
+			}
+			if query == nil {
+				coldCache[id] = nil
+				return nil
+			}
+			rows, qerr := query(`SELECT data FROM entries WHERE id = ?`, id)
+			if qerr != nil {
+				coldCache[id] = nil
+				return nil
+			}
+			var found *Entry
+			if rows.Next() {
+				var raw string
+				var e Entry
+				if rows.Scan(&raw) == nil && json.Unmarshal([]byte(raw), &e) == nil {
+					found = &e
+				}
+			}
+			rows.Close()
+			coldCache[id] = found
+			return found
+		}
+		for _, id := range untaggedMatchedEntries {
+			if e := lookupEntry(id); e != nil {
+				if inh := effectiveEntryTopicDisplay(e, inv.liveWorkers, lookupEntry); inh != "" && topicsConflict(inh, req.To) {
+					p.recordOverwrite("entry", id, inh)
+				}
+			}
+		}
+		for _, name := range untaggedMatchedWorkers {
+			if w := inv.liveWorkers[name]; w != nil && strings.TrimSpace(w.OriginEntry) != "" {
+				if orig := lookupEntry(w.OriginEntry); orig != nil {
+					if inh := effectiveEntryTopicDisplay(orig, inv.liveWorkers, lookupEntry); inh != "" && topicsConflict(inh, req.To) {
+						p.recordOverwrite("worker", name, inh)
+					}
+				}
+			}
+		}
 	}
 	for _, pin := range inv.pins {
 		if req.From != "" && pinnedTopicEqual(pin, req.From) {
@@ -1048,6 +1175,9 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			}
 		}
 	}
+	if req.RejectOverwrite && req.From != "" && p.overwriteCount == 0 && (p.pins != nil || p.closedChanged) {
+		p.recordOverwrite("topic", req.From, req.From)
+	}
 	if !req.DryRun {
 		maps.DeleteFunc(p.aggs, func(key string, _ *topicAgg) bool { return !p.affected[key] })
 	}
@@ -1065,6 +1195,9 @@ func (sp *Super) organizeTopics(ctx context.Context, req topicOrganizeRequest) (
 		err := sp.readTopicInventory(ctx, func(inv topicInventory, query topicQuery) error {
 			plan, err := inv.plan(req, query)
 			result = plan.result(req)
+			if err == nil && req.RejectOverwrite && plan.hasOverwrite() {
+				result.Warning = fmt.Sprintf("would overwrite existing topic on %d item(s); pass --force to apply", plan.overwriteCount)
+			}
 			return err
 		})
 		return result, err
@@ -1116,6 +1249,11 @@ func (sp *Super) commitTopicChanges(ctx context.Context, req topicOrganizeReques
 	if !stale && (planErr != nil || !plan.any()) {
 		return plan.result(req), planErr
 	}
+	if !stale && req.RejectOverwrite && plan.hasOverwrite() {
+		res := plan.result(req)
+		res.DryRun = true
+		return res, plan.overwriteError()
+	}
 	if !stale && req.RejectMerge && plan.hasMergeTarget() {
 		res := plan.result(req)
 		res.DryRun = true
@@ -1128,6 +1266,9 @@ func (sp *Super) commitTopicChanges(ctx context.Context, req topicOrganizeReques
 			plan, planErr = sp.topicInventoryLocked(true).plan(req, tx.Query)
 			if planErr != nil || !plan.any() {
 				return false, planErr
+			}
+			if req.RejectOverwrite && plan.hasOverwrite() {
+				return false, plan.overwriteError()
 			}
 			if req.RejectMerge && plan.hasMergeTarget() {
 				return false, errTopicMergeConflict
@@ -1142,7 +1283,7 @@ func (sp *Super) commitTopicChanges(ctx context.Context, req topicOrganizeReques
 		err = ctx.Err()
 	}
 	res := plan.result(req)
-	if errors.Is(err, errTopicMergeConflict) {
+	if errors.Is(err, errTopicMergeConflict) || errors.Is(err, errTopicOverwriteConflict) {
 		res.DryRun = true
 	}
 	return res, err

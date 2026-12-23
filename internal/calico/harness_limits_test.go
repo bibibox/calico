@@ -34,44 +34,92 @@ func TestDynamicHandoverThresholdsAndUnknownFallback(t *testing.T) {
 			wantReasonAt:  "pct",
 		},
 		{
-			name:          "400k_window_default_75",
+			name:          "200k_window_custom_60",
+			usage:         ctxUsage{Window: 200000},
+			rotatePct:     60,
+			wantRotateCap: 120000,
+			wantIdleFloor: 96000,
+			wantReasonAt:  "pct",
+		},
+		{
+			name:          "400k_window_default_75_soft_capped_272k",
 			usage:         ctxUsage{Window: 400000},
 			rotatePct:     defaultRotatePct,
-			wantRotateCap: 300000,
-			wantIdleFloor: 240000,
-			wantReasonAt:  "pct",
-		},
-		{
-			name:          "512k_window_default_75_below_auto_compact",
-			usage:         ctxUsage{Window: 512000, AutoCompactWindow: 409600},
-			rotatePct:     defaultRotatePct,
-			wantRotateCap: 384000,
-			wantIdleFloor: 307200,
-			wantReasonAt:  "pct",
-		},
-		{
-			name:          "512k_window_85_clamped_by_auto_compact",
-			usage:         ctxUsage{Window: 512000, AutoCompactWindow: 409600},
-			rotatePct:     85,
-			wantRotateCap: 409600,
-			wantIdleFloor: 327680,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
 			wantReasonAt:  "tokens",
 		},
 		{
-			name:          "1M_window_default_75_no_250k_cap",
-			usage:         ctxUsage{Window: 1000000},
+			name:          "512k_409k_default_75_soft_capped_272k",
+			usage:         ctxUsage{Window: 512000, AutoCompactWindow: 409600},
 			rotatePct:     defaultRotatePct,
-			wantRotateCap: 750000,
-			wantIdleFloor: 600000,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "512k_409k_custom_60_soft_capped_272k",
+			usage:         ctxUsage{Window: 512000, AutoCompactWindow: 409600},
+			rotatePct:     60,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "512k_409k_custom_50_below_soft_cap",
+			usage:         ctxUsage{Window: 512000, AutoCompactWindow: 409600},
+			rotatePct:     50,
+			wantRotateCap: 256000,
+			wantIdleFloor: 204800,
 			wantReasonAt:  "pct",
 		},
 		{
-			name:          "2M_window_custom_60",
-			usage:         ctxUsage{Window: 2000000},
+			name:          "1M_350k_default_75_soft_capped_272k",
+			usage:         ctxUsage{Window: 1000000, AutoCompactWindow: 350000},
+			rotatePct:     defaultRotatePct,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "1M_350k_custom_60_soft_capped_272k",
+			usage:         ctxUsage{Window: 1000000, AutoCompactWindow: 350000},
 			rotatePct:     60,
-			wantRotateCap: 1200000,
-			wantIdleFloor: 960000,
-			wantReasonAt:  "pct",
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "1M_no_compact_default_75_soft_capped_272k",
+			usage:         ctxUsage{Window: 1000000},
+			rotatePct:     defaultRotatePct,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "1M_no_compact_custom_60_soft_capped_272k",
+			usage:         ctxUsage{Window: 1000000},
+			rotatePct:     60,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "200k_100k_small_auto_compact_70pct_floor",
+			usage:         ctxUsage{Window: 200000, AutoCompactWindow: 100000},
+			rotatePct:     defaultRotatePct,
+			wantRotateCap: 70000,
+			wantIdleFloor: 56000,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "80k_64k_tiny_auto_compact_70pct_floor",
+			usage:         ctxUsage{Window: 80000, AutoCompactWindow: 64000},
+			rotatePct:     defaultRotatePct,
+			wantRotateCap: 44800,
+			wantIdleFloor: 35840,
+			wantReasonAt:  "tokens",
 		},
 		{
 			name:          "unknown_window_default_75_fallback",
@@ -90,11 +138,19 @@ func TestDynamicHandoverThresholdsAndUnknownFallback(t *testing.T) {
 			wantReasonAt:  "tokens",
 		},
 		{
-			name:          "unknown_window_with_explicit_auto_compact",
+			name:          "unknown_window_with_explicit_180k_auto_compact_headroom",
 			usage:         ctxUsage{AutoCompactWindow: 180000},
 			rotatePct:     defaultRotatePct,
-			wantRotateCap: 180000,
-			wantIdleFloor: 144000,
+			wantRotateCap: 130000,
+			wantIdleFloor: 104000,
+			wantReasonAt:  "tokens",
+		},
+		{
+			name:          "unknown_window_with_explicit_350k_auto_compact_soft_capped",
+			usage:         ctxUsage{AutoCompactWindow: 350000},
+			rotatePct:     defaultRotatePct,
+			wantRotateCap: defaultRotateMaxTokens,
+			wantIdleFloor: 217600,
 			wantReasonAt:  "tokens",
 		},
 		{
@@ -149,6 +205,137 @@ func TestDynamicHandoverThresholdsAndUnknownFallback(t *testing.T) {
 				t.Fatalf("at idle floor (%d) failed to rotate at 3h", idleAt.Used)
 			}
 		})
+	}
+}
+
+func TestHandoverAutoCompactSafetyMarginAndSoftCapOverrides(t *testing.T) {
+	// 1) safeAutoCompactTokens exact values, bounds, and monotonicity across window sizes.
+	safeCases := []struct {
+		compact int
+		want    int
+	}{
+		{0, 0},
+		{-100, 0},
+		{8000, 5600},
+		{32000, 22400},
+		{64000, 44800},
+		{99999, 70000},
+		{100000, 70000},
+		{160000, 112000},
+		{180000, 130000},
+		{200000, 150000},
+		{250000, 200000},
+		{300000, 246000},
+		{350000, 287000},
+		{400000, 328000},
+		{409600, 335872},
+		{800000, 656000},
+	}
+	prev := -1
+	for _, tc := range safeCases {
+		got := safeAutoCompactTokens(tc.compact)
+		if got != tc.want {
+			t.Fatalf("safeAutoCompactTokens(%d) = %d, want %d", tc.compact, got, tc.want)
+		}
+		if tc.compact > 0 {
+			if got <= 0 || got >= tc.compact {
+				t.Fatalf("safeAutoCompactTokens(%d) = %d must satisfy 0 < safe < compact", tc.compact, got)
+			}
+			if tc.compact >= 180000 && tc.compact-got < autoCompactSafeMargin {
+				t.Fatalf("safeAutoCompactTokens(%d) = %d leaves only %d headroom, want >= %d", tc.compact, got, tc.compact-got, autoCompactSafeMargin)
+			}
+			if got < prev {
+				t.Fatalf("safeAutoCompactTokens(%d) = %d regressed below previous %d", tc.compact, got, prev)
+			}
+			prev = got
+		}
+	}
+
+	// 2) Full window matrix with soft cap raised or disabled (verifying AutoCompact headroom always holds).
+	matrixCases := []struct {
+		name      string
+		usage     ctxUsage
+		rotatePct int
+		maxTokens int
+		wantCap   int
+		wantWhy   string
+	}{
+		{"512k_409k_75_soft_off_clamped_by_safe_compact", ctxUsage{Window: 512000, AutoCompactWindow: 409600}, 75, 0, 335872, "tokens"},
+		{"512k_409k_60_soft_off_uses_pct_307k", ctxUsage{Window: 512000, AutoCompactWindow: 409600}, 60, 0, 307200, "pct"},
+		{"512k_409k_85_soft_off_clamped_by_safe_compact", ctxUsage{Window: 512000, AutoCompactWindow: 409600}, 85, 0, 335872, "tokens"},
+		{"1M_350k_75_soft_off_never_races_350k", ctxUsage{Window: 1000000, AutoCompactWindow: 350000}, 75, 0, 287000, "tokens"},
+		{"1M_350k_60_soft_off_never_races_350k", ctxUsage{Window: 1000000, AutoCompactWindow: 350000}, 60, 0, 287000, "tokens"},
+		{"1M_350k_75_custom_400k_still_clamped_287k", ctxUsage{Window: 1000000, AutoCompactWindow: 350000}, 75, 400000, 287000, "tokens"},
+		{"1M_0_75_soft_off_uses_750k", ctxUsage{Window: 1000000}, 75, 0, 750000, "pct"},
+		{"1M_0_60_soft_off_uses_600k", ctxUsage{Window: 1000000}, 60, 0, 600000, "pct"},
+		{"1M_0_75_custom_400k_uses_400k", ctxUsage{Window: 1000000}, 75, 400000, 400000, "tokens"},
+		{"codex_500k_400k_75_soft_off_clamped_328k", ctxUsage{Window: 500000, AutoCompactWindow: 400000}, 75, 0, 328000, "tokens"},
+		{"codex_500k_400k_60_soft_off_uses_300k", ctxUsage{Window: 500000, AutoCompactWindow: 400000}, 60, 0, 300000, "pct"},
+		{"200k_0_75_custom_400k_keeps_150k", ctxUsage{Window: 200000}, 75, 400000, 150000, "pct"},
+	}
+	for _, tc := range matrixCases {
+		got := effectiveRouterRotateTokensWithCap(tc.usage, tc.rotatePct, tc.maxTokens)
+		if got != tc.wantCap {
+			t.Fatalf("%s: effectiveRouterRotateTokensWithCap = %d, want %d", tc.name, got, tc.wantCap)
+		}
+		uAt := tc.usage
+		uAt.Used = got
+		if ok, why := shouldRotateForSizeWithCap(uAt, tc.rotatePct, tc.maxTokens); !ok || why != tc.wantWhy {
+			t.Fatalf("%s: shouldRotateForSizeWithCap(%d) = (%v, %q), want (true, %q)", tc.name, got, ok, why, tc.wantWhy)
+		}
+	}
+
+	// 3) Env CALICO_ROTATE_MAX_TOKENS and Settings.RotateMaxTokens precedence + PATCH normalization.
+	t.Setenv(rotateMaxTokensEnv, "320000")
+	if got := effectiveRouterRotateTokens(ctxUsage{Window: 1000000}, defaultRotatePct); got != 320000 {
+		t.Fatalf("env 320000 cap = %d, want 320000", got)
+	}
+	if got := effectiveRouterRotateTokens(ctxUsage{Window: 1000000, AutoCompactWindow: 350000}, defaultRotatePct); got != 287000 {
+		t.Fatalf("env 320000 with 350k autoCompact = %d, want 287000", got)
+	}
+	for _, disableVal := range []string{"0", "-1", "off", "none", "unlimited"} {
+		t.Setenv(rotateMaxTokensEnv, disableVal)
+		if got := effectiveRouterRotateTokens(ctxUsage{Window: 1000000}, defaultRotatePct); got != 750000 {
+			t.Fatalf("env %q cap = %d, want 750000", disableVal, got)
+		}
+	}
+	t.Setenv(rotateMaxTokensEnv, "not-a-number")
+	if got := effectiveRouterRotateTokens(ctxUsage{Window: 1000000}, defaultRotatePct); got != defaultRotateMaxTokens {
+		t.Fatalf("invalid env cap = %d, want default %d", got, defaultRotateMaxTokens)
+	}
+
+	srv, sp := newHandoverTestSuper(t)
+	t.Setenv(rotateMaxTokensEnv, "360000")
+	// Unset Settings.RotateMaxTokens (0) falls back to env (360000).
+	if got := sp.rotateMaxTokensLocked(); got != 360000 {
+		t.Fatalf("rotateMaxTokensLocked(setting=0, env=360000) = %d, want 360000", got)
+	}
+	// PATCH Settings.RotateMaxTokens overrides env cleanly.
+	rec := httptest.NewRecorder()
+	srv.superPatchSettings(rec, httptest.NewRequest(http.MethodPatch, "/api/super/settings", strings.NewReader(`{"rotate_max_tokens":420000}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH rotate_max_tokens=420000 status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := sp.rotateMaxTokensLocked(); got != 420000 {
+		t.Fatalf("rotateMaxTokensLocked(setting=420000) = %d, want 420000", got)
+	}
+	// PATCH -1 disables soft cap even when env is set.
+	recOff := httptest.NewRecorder()
+	srv.superPatchSettings(recOff, httptest.NewRequest(http.MethodPatch, "/api/super/settings", strings.NewReader(`{"rotate_max_tokens":-5}`)))
+	if recOff.Code != http.StatusOK {
+		t.Fatalf("PATCH rotate_max_tokens=-5 status=%d body=%s", recOff.Code, recOff.Body.String())
+	}
+	if sp.st.Settings.RotateMaxTokens != -1 || sp.rotateMaxTokensLocked() != 0 {
+		t.Fatalf("negative rotate_max_tokens normalized to (%d, effective=%d), want (-1, 0)", sp.st.Settings.RotateMaxTokens, sp.rotateMaxTokensLocked())
+	}
+	// PATCH invalid tiny positive value resets to 0 (default / env fallback).
+	recTiny := httptest.NewRecorder()
+	srv.superPatchSettings(recTiny, httptest.NewRequest(http.MethodPatch, "/api/super/settings", strings.NewReader(`{"rotate_max_tokens":50}`)))
+	if recTiny.Code != http.StatusOK {
+		t.Fatalf("PATCH rotate_max_tokens=50 status=%d body=%s", recTiny.Code, recTiny.Body.String())
+	}
+	if sp.st.Settings.RotateMaxTokens != 0 {
+		t.Fatalf("tiny rotate_max_tokens normalized to %d, want 0", sp.st.Settings.RotateMaxTokens)
 	}
 }
 

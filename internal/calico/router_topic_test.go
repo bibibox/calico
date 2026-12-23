@@ -168,7 +168,8 @@ func TestReplyTopicPersistenceBackbindAndMessagesMD(t *testing.T) {
 		t.Fatalf("reply entry r1 topic missing: %+v", r1Entry)
 	}
 
-	// B) Reply with --re to an ALREADY-tagged entry must NOT overwrite the source's topic.
+	// B) Reply with --re to an ALREADY-tagged entry must NOT overwrite the source's topic
+	//    and locks the reply to the source's existing topic with a warning instead of drifting.
 	code, r1b := postJSON("/api/super/reply", map[string]any{
 		"re":    e1ID,
 		"topic": "另一个新话题",
@@ -177,6 +178,12 @@ func TestReplyTopicPersistenceBackbindAndMessagesMD(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("reply 1b status=%d", code)
 	}
+	if r1b["topic"] != "插件误报 排查" {
+		t.Fatalf("reply 1b response topic = %v, want locked 插件误报 排查", r1b["topic"])
+	}
+	if warn, _ := r1b["warning"].(string); !strings.Contains(warn, "already belongs to topic") {
+		t.Fatalf("reply 1b warning = %q, want cross-topic lock warning", warn)
+	}
 	sp.mu.Lock()
 	e1Kept := sp.findEntryLocked(e1ID)
 	r1bEntry := sp.findEntryLocked(r1b["entry"].(string))
@@ -184,8 +191,8 @@ func TestReplyTopicPersistenceBackbindAndMessagesMD(t *testing.T) {
 	if e1Kept.Topic != "插件误报 排查" {
 		t.Fatalf("existing source topic overwritten: got %q, want 插件误报 排查", e1Kept.Topic)
 	}
-	if r1bEntry.Topic != "另一个新话题" {
-		t.Fatalf("new reply topic = %q, want 另一个新话题", r1bEntry.Topic)
+	if r1bEntry.Topic != "插件误报 排查" {
+		t.Fatalf("new reply topic = %q, want locked 插件误报 排查", r1bEntry.Topic)
 	}
 
 	// C) Reply WITHOUT --re during an unambiguous single-trigger router turn backbinds that trigger's user entry.

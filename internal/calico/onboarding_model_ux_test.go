@@ -26,7 +26,7 @@ func TestRouterDocDispatchReceiptAndPreferenceContract(t *testing.T) {
 		checkRouterDocBudget(t, b)
 		doc := string(b)
 		for _, want := range []string{
-			"dispatch first",
+			"Per human topic: dispatch+",
 			"omit `--kind`/`--model`/`--effort`",
 			"instructions.md",
 		} {

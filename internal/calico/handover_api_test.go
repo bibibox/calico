@@ -305,15 +305,22 @@ func TestHandoverDynamicWindowAndCopyContract(t *testing.T) {
 	if defaultRotatePct != 75 {
 		t.Fatalf("defaultRotatePct = %d, want 75", defaultRotatePct)
 	}
-	// 1M window: scales dynamically with rotate_pct (75% = 750K), no hardcoded 250K cap.
-	if ok, _ := shouldRotateForSize(ctxUsage{Used: 250000, Window: 1000000}, defaultRotatePct); ok {
-		t.Fatal("250000/1M must not rotate prematurely under dynamic 75% threshold")
+	if defaultRotateMaxTokens != 272000 {
+		t.Fatalf("defaultRotateMaxTokens = %d, want 272000", defaultRotateMaxTokens)
 	}
-	if ok, _ := shouldRotateForSize(ctxUsage{Used: 749999, Window: 1000000}, defaultRotatePct); ok {
-		t.Fatal("749999/1M should not rotate before 75%")
+	// 1M window: default 272K anti-rot soft ceiling caps handover at 272K (reason="tokens");
+	// disabling the soft cap restores dynamic 75% (750K).
+	if ok, _ := shouldRotateForSize(ctxUsage{Used: 271999, Window: 1000000}, defaultRotatePct); ok {
+		t.Fatal("271999/1M must not rotate before 272K soft ceiling")
 	}
-	if ok, why := shouldRotateForSize(ctxUsage{Used: 750000, Window: 1000000}, defaultRotatePct); !ok || why != "pct" {
-		t.Fatalf("750000/1M = (%v, %q), want (true, pct)", ok, why)
+	if ok, why := shouldRotateForSize(ctxUsage{Used: 272000, Window: 1000000}, defaultRotatePct); !ok || why != "tokens" {
+		t.Fatalf("272000/1M = (%v, %q), want (true, tokens)", ok, why)
+	}
+	if ok, _ := shouldRotateForSizeWithCap(ctxUsage{Used: 749999, Window: 1000000}, defaultRotatePct, 0); ok {
+		t.Fatal("749999/1M with soft cap disabled should not rotate before 75%")
+	}
+	if ok, why := shouldRotateForSizeWithCap(ctxUsage{Used: 750000, Window: 1000000}, defaultRotatePct, 0); !ok || why != "pct" {
+		t.Fatalf("750000/1M with soft cap disabled = (%v, %q), want (true, pct)", ok, why)
 	}
 	// 200K window: default 75% rotates at 150K, while explicit 60% still rotates at 120K.
 	if ok, _ := shouldRotateForSize(ctxUsage{Used: 149999, Window: 200000}, defaultRotatePct); ok {
@@ -350,12 +357,20 @@ func TestHandoverDynamicWindowAndCopyContract(t *testing.T) {
 		}
 	}
 
+	if p := sp.handoverPrompt(ctxUsage{Used: 150000, Window: 200000}); strings.Contains(p, "150K tokens") || !strings.Contains(p, "75% full") {
+		t.Fatalf("handover prompt for normal 200K pct rotation unexpected:\n%s", p)
+	}
+	if p := sp.handoverPrompt(ctxUsage{Used: 272000, Window: 1000000}); !strings.Contains(p, "272K tokens") {
+		t.Fatalf("handover prompt at 272K soft cap missing token hint:\n%s", p)
+	}
+	sp.st.Settings.RotateMaxTokens = -1
 	if p := sp.handoverPrompt(ctxUsage{Used: 750000, Window: 1000000}); strings.Contains(p, "750K tokens") || !strings.Contains(p, "75% full") {
-		t.Fatalf("handover prompt for normal pct rotation unexpected:\n%s", p)
+		t.Fatalf("handover prompt with soft cap disabled for 1M pct rotation unexpected:\n%s", p)
 	}
-	if p := sp.handoverPrompt(ctxUsage{Used: 410000, Window: 512000, AutoCompactWindow: 409600}); !strings.Contains(p, "410K tokens") {
-		t.Fatalf("handover prompt at auto-compact cap missing token hint:\n%s", p)
+	if p := sp.handoverPrompt(ctxUsage{Used: 336000, Window: 512000, AutoCompactWindow: 409600}); !strings.Contains(p, "336K tokens") {
+		t.Fatalf("handover prompt at safe auto-compact headroom missing token hint:\n%s", p)
 	}
+	sp.st.Settings.RotateMaxTokens = 0
 	if p := sp.handoverPrompt(ctxUsage{Used: 150000}); !strings.Contains(p, "about 150K tokens") {
 		t.Fatalf("handover prompt for unknown window missing token hint:\n%s", p)
 	}
@@ -372,9 +387,9 @@ func TestHandoverDynamicWindowAndCopyContract(t *testing.T) {
 	i18n := read("web/i18n.js")
 	for _, want := range []string{
 		`"calico.head.autoRotate": "自动交接 {pct}%"`,
-		`"set.rotateHelp": "窗口大小按当前模型动态计算"`,
+		`"set.rotateHelp": "按当前模型的窗口计算，默认最多用到 272K"`,
 		`"calico.head.autoRotate": "Auto handover {pct}%"`,
-		`"set.rotateHelp": "Window size scales with the active model"`,
+		`"set.rotateHelp": "Of the active model's window, up to 272K by default"`,
 	} {
 		if !strings.Contains(i18n, want) {
 			t.Errorf("web/i18n.js missing %s", want)
@@ -383,7 +398,7 @@ func TestHandoverDynamicWindowAndCopyContract(t *testing.T) {
 	app := read("web/app.js") + "\n" + read("web/app-panels.js")
 	for _, want := range []string{
 		`tx("calico.head.autoRotate", "自动交接 {pct}%"`,
-		`tx("set.rotateHelp", "窗口大小按当前模型动态计算")`,
+		`tx("set.rotateHelp", "按当前模型的窗口计算，默认最多用到 272K")`,
 		`const cur = s.rotate_pct || 75;`,
 	} {
 		if !strings.Contains(app, want) {

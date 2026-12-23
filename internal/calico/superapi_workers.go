@@ -19,42 +19,48 @@ import (
 
 // Worker lifecycle, dialog answer, inspection, and thread/trigger listing APIs.
 
+type spawnRequest struct {
+	Kind      string  `json:"kind"`
+	Cwd       string  `json:"cwd"`
+	Task      string  `json:"task"`
+	Thread    string  `json:"thread"`
+	Name      string  `json:"name"`
+	Label     string  `json:"label"`
+	By        string  `json:"by"`
+	Machine   *string `json:"machine"`
+	Model     string  `json:"model"`
+	Effort    string  `json:"effort"`
+	Subscribe *bool   `json:"subscribe"`
+	OneShot   bool    `json:"oneshot"`
+	Resume    string  `json:"resume"` // a stopped worker to carry on from
+	Origin    string  `json:"origin"` // optional originating trigger or entry id
+	Topic     string  `json:"topic"`  // optional short topic title for thread grouping
+	// SessionRefs are session IDs (s456) the worker gets read commands for.
+	SessionRefs []string `json:"session_refs"`
+	revives     workerRef
+}
+
 func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Kind      string  `json:"kind"`
-		Cwd       string  `json:"cwd"`
-		Task      string  `json:"task"`
-		Thread    string  `json:"thread"`
-		Name      string  `json:"name"`
-		Label     string  `json:"label"`
-		By        string  `json:"by"`
-		Machine   *string `json:"machine"`
-		Model     string  `json:"model"`
-		Effort    string  `json:"effort"`
-		Subscribe *bool   `json:"subscribe"`
-		OneShot   bool    `json:"oneshot"`
-		Resume    string  `json:"resume"` // a stopped worker to carry on from
-		Origin    string  `json:"origin"` // optional originating trigger or entry id
-		Topic     string  `json:"topic"`  // optional short topic title for thread grouping
-		// SessionRefs are session IDs (s456) the worker gets read commands for.
-		SessionRefs []string `json:"session_refs"`
+	var body spawnRequest
+	if decode(w, r, &body) {
+		code, res := s.spawnWorker(body)
+		writeJSON(w, code, res)
 	}
-	if !decode(w, r, &body) {
-		return
-	}
+}
+
+// spawnWorker starts the worker asked for and returns the HTTP answer.
+func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 	body.Label = cleanWorkerLabel(body.Label)
 	topic, err := normalizeTopicInput(body.Topic)
 	if err != nil {
-		writeJSON(w, 400, map[string]any{"error": err.Error()})
-		return
+		return 400, map[string]any{"error": err.Error()}
 	}
 	body.Topic = topic
 	session := ""
 	if body.Resume != "" {
 		old, err := s.sup.resumeFrom(body.Resume)
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"error": err.Error()})
-			return
+			return 400, map[string]any{"error": err.Error()}
 		}
 		// Its own computer, directory and agent: that is where the conversation is.
 		body.Kind, body.Cwd, session = old.Kind, old.Cwd, old.Session
@@ -75,16 +81,13 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.TrimSpace(body.Task) == "" {
-		writeJSON(w, 400, map[string]any{"error": "task is required"})
-		return
+		return 400, map[string]any{"error": "task is required"}
 	}
 	if err := validateWorkerBrief(body.Task); err != nil {
-		writeJSON(w, 400, map[string]any{"error": err.Error()})
-		return
+		return 400, map[string]any{"error": err.Error()}
 	}
 	if !modelNameRe.MatchString(body.Model) || !modelNameRe.MatchString(body.Effort) {
-		writeJSON(w, 400, map[string]any{"error": "invalid model or effort"})
-		return
+		return 400, map[string]any{"error": "invalid model or effort"}
 	}
 	body.By = normalizeWorkerCreatedBy(body.By)
 	if body.By == "" {
@@ -110,15 +113,16 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		refs, err := s.sessionRefsTaskLocked(body.SessionRefs)
 		s.sup.mu.Unlock()
 		if err != nil {
-			writeJSON(w, 400, map[string]any{"error": err.Error()})
-			return
+			return 400, map[string]any{"error": err.Error()}
 		}
 		body.Task += refs
 	}
-	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{oneShot: body.OneShot})
+	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{oneShot: body.OneShot, revives: body.revives})
+	if errors.Is(err, errWorkerChanged) {
+		return 409, map[string]any{"error": err.Error()}
+	}
 	if err != nil {
-		writeJSON(w, 400, map[string]any{"error": err.Error()})
-		return
+		return 400, map[string]any{"error": err.Error()}
 	}
 	// Most failures (the computer's herdr down, a bad directory) show in the
 	// first seconds: say them now, so nobody hears "started" first.
@@ -135,17 +139,15 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 				if cands := parseNameTakenCandidates(he.Message, machine); len(cands) > 0 {
 					res["candidates"] = cands
 				}
-				writeJSON(w, 409, res)
-				return
+				return 409, res
 			}
-			writeJSON(w, 502, map[string]any{"error": "worker " + wk.Name + " failed to start: " + err.Error()})
-			return
+			return 502, map[string]any{"error": "worker " + wk.Name + " failed to start: " + err.Error()}
 		}
 		status = "started"
 	case <-time.After(8 * time.Second):
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback, wkTopic := wk.Cwd, wk.cwdFallbackNote, wk.Topic
+	wkCwd, cwdFallback, wkTopic, wkTopicWarn, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.Topic, wk.topicLockWarning, wk.OriginEntry
 	s.sup.mu.Unlock()
 	res := map[string]any{"id": workerShortID(wk.ID), "name": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
 	if cwdFallback != "" {
@@ -157,13 +159,16 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	if wkTopic != "" {
 		res["topic"] = wkTopic
 	}
-	if wk.OriginEntry != "" {
-		res["origin_entry"] = wk.OriginEntry
+	if wkTopicWarn != "" {
+		res["warning"] = wkTopicWarn
+	}
+	if wkOrigin != "" {
+		res["origin_entry"] = wkOrigin
 	}
 	if wk.OneShot {
 		res["oneshot"] = true
 	}
-	writeJSON(w, 202, res)
+	return 202, res
 }
 
 func validSendBusyPolicy(policy string) bool {
@@ -197,6 +202,19 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
 	sp.mu.Lock()
 	wk := sp.lookupWorkerLocked(body.To)
+	if wk != nil && wk.Ended && !wk.Hibernating && !sp.isQuarantinedWorkerLocked(wk) && sp.workerStopLocked(wk) == nil &&
+		wk.Status != workerStatusFailed && wk.Status != workerStatusError && wk.Session != "" {
+		// Hibernated or stopped: open its conversation again with this message.
+		req := spawnRequest{Resume: orStr(workerShortID(wk.ID), wk.Name), Task: body.Text, Thread: body.Thread, By: wk.CreatedBy,
+			OneShot: wk.OneShot, SessionRefs: body.SessionRefs, revives: sp.workerRefLocked(wk)}
+		sp.mu.Unlock()
+		code, res := s.spawnWorker(req)
+		if code == 202 {
+			res["resumed"] = true
+		}
+		writeJSON(w, code, res)
+		return
+	}
 	if wk == nil || sp.isQuarantinedWorkerLocked(wk) ||
 		((wk.Ended || wk.Stopped) && sp.workerStopLocked(wk) == nil) {
 		sp.mu.Unlock()

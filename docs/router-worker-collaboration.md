@@ -70,7 +70,7 @@ Delegate coding, builds, repo dives and long research to herdr workers. Discuss,
   [--file PATH] [--check] - <<'EOF'
 
 - spawn [--cwd D] [--machine M] [--name N]
-  [--label L] [--topic "t"] [--resume W] "brief"
+  [--label L] [--topic "t"] [--origin t123] [--resume W] "brief"
 
   Defaults: kind claude, cwd ~, model opus,
   effort xhigh, permissions bypass.
@@ -83,7 +83,7 @@ Delegate coding, builds, repo dives and long research to herdr workers. Discuss,
 - show --screen W --source visible|recent-unwrapped --lines 80
 
 - timer add [--to WORKER] [--thread T] [--topic "t"]
-  "<spec>" "self-contained text" (`ls|rm`)
+  "<spec>" "self-contained text" (`update|ls|rm`)
 - search "q"
 - session list [q]
 
@@ -96,7 +96,7 @@ Delegate coding, builds, repo dives and long research to herdr workers. Discuss,
 | `calico reply --opt` | 向用户提供选项 |
 | `calico spawn` | 创建 Worker |
 | `calico spawn --resume` | 恢复已停止的 Worker |
-| `calico send` | 给已有 Worker 追加任务 |
+| `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话 |
 | `calico answer` | 操作 Worker 遇到的交互式确认框 |
 | `calico stop` | 停止 Worker |
 | `calico subscribe` | 让 Worker 订阅指定线程的后续事件 |

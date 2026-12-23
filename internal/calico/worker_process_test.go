@@ -637,3 +637,225 @@ func TestWorkerSettleWithRealPersistentHelperAndQuietLegitWaiting(t *testing.T) 
 		t.Fatalf("expected 1 finished-a-turn trigger once background cleared, got %+v", spBg.st.Triggers)
 	}
 }
+
+func TestPaneWorkDescendantsCodexAppServer(t *testing.T) {
+	t.Parallel()
+	srv := &Server{}
+	info := PaneProcessInfo{
+		ShellPID: 10, ForegroundGroupID: 20,
+		ForegroundProcesses: []PaneProcess{{PID: 20, Name: "codex", Argv: []string{"/opt/bin/codex"}}},
+	}
+
+	t.Run("daemon and managed app-server chain stays idle", func(t *testing.T) {
+		tree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+			{PID: 31, PPID: 30, PGID: 31},
+		}
+		args := map[int][]string{
+			20: {"/opt/bin/codex"},
+			30: {"/opt/bin/codex", "app-server", "daemon", "pid-update-loop"},
+			31: {"/opt/bin/codex", "app-server", "--listen", "unix://", "--analytics-default-enabled", "--managed-daemon"},
+		}
+		if srv.paneHasWorkDescendant(info, "codex", tree, args) {
+			t.Fatal("codex app-server daemon chain should be treated as idle")
+		}
+	})
+
+	t.Run("node wrapped codex app-server stays idle", func(t *testing.T) {
+		tree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		args := map[int][]string{
+			20: {"/opt/bin/codex"},
+			30: {"node", "/opt/bin/codex.js", "app-server", "--listen", "stdio://"},
+		}
+		if srv.paneHasWorkDescendant(info, "codex", tree, args) {
+			t.Fatal("node-wrapped codex app-server should be treated as idle")
+		}
+	})
+
+	t.Run("real job below app-server still counts as work", func(t *testing.T) {
+		tree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+			{PID: 40, PPID: 30, PGID: 40},
+		}
+		args := map[int][]string{
+			20: {"/opt/bin/codex"},
+			30: {"/opt/bin/codex", "app-server", "--listen", "unix://"},
+			40: {"go", "test", "./..."},
+		}
+		if !srv.paneHasWorkDescendant(info, "codex", tree, args) {
+			t.Fatal("background job under codex app-server must still count as work")
+		}
+	})
+
+	t.Run("codex exec still counts as work", func(t *testing.T) {
+		tree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		args := map[int][]string{
+			20: {"/opt/bin/codex"},
+			30: {"/opt/bin/codex", "exec", "run tests"},
+		}
+		if !srv.paneHasWorkDescendant(info, "codex", tree, args) {
+			t.Fatal("codex exec subcommand must still count as active work")
+		}
+	})
+
+	t.Run("app-server under shell or non-codex agent still counts as work", func(t *testing.T) {
+		tree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		shellArgs := map[int][]string{
+			20: {"bash"},
+			30: {"/opt/bin/codex", "app-server", "--listen", "stdio://"},
+		}
+		shellInfo := PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20}
+		if !srv.paneHasWorkDescendant(shellInfo, "codex", tree, shellArgs) {
+			t.Fatal("app-server launched by a shell must still count as work")
+		}
+		codexArgs := map[int][]string{
+			20: {"/opt/bin/codex"},
+			30: {"/opt/bin/codex", "app-server", "--listen", "stdio://"},
+		}
+		if !srv.paneHasWorkDescendant(info, "claude", tree, codexArgs) {
+			t.Fatal("app-server exception must be specific to codex workers")
+		}
+	})
+}
+
+func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires local Unix process inspection")
+	}
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	tmpDir := t.TempDir()
+	stubSrc := filepath.Join(tmpDir, "stub.go")
+	codexBin := filepath.Join(tmpDir, "codex")
+	if err := os.WriteFile(stubSrc, []byte("package main\nimport (\"io\"; \"os\")\nfunc main() { _, _ = io.Copy(io.Discard, os.Stdin) }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", codexBin, stubSrc).CombinedOutput(); err != nil {
+		t.Fatalf("build codex stub: %v\n%s", err, out)
+	}
+
+	// Simulate a pane shell hosting a foreground `codex` process with a
+	// persistent `codex app-server --listen unix:// --managed-daemon` child.
+	shellCmd := exec.CommandContext(ctx, "sh", "-c",
+		`"$1" app-server --listen unix:// --managed-daemon <&0 & child=$!; echo "$child"; read _; kill "$child" 2>/dev/null; wait "$child" 2>/dev/null`,
+		"sh", codexBin,
+	)
+	stdin, err := shellCmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := shellCmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shellCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = shellCmd.Wait()
+	})
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || childPID <= 1 {
+		t.Fatalf("helper child PID = %q, err=%v", line, err)
+	}
+
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	const pane = "w-codex-os:p1"
+	const ws = "w-codex-os"
+	const sess = "019c0000-0000-7000-8000-000000000001"
+	node := &gcMockNode{
+		panes: []gcMockPane{{
+			name: "wk-codex-os", paneID: pane, wsID: ws, kind: "codex", status: "working", sess: sess,
+			screen: "› Working...\n",
+		}},
+		processInfo: map[string]PaneProcessInfo{pane: {
+			ShellPID:          shellCmd.Process.Pid,
+			ForegroundGroupID: shellCmd.Process.Pid,
+			ForegroundProcesses: []PaneProcess{{
+				PID:  shellCmd.Process.Pid,
+				Name: "codex",
+				Argv: []string{codexBin},
+			}},
+		}},
+	}
+	_, sp := newWorkerGCTestEnv(t, node, nil)
+	sp.nowFn = func() time.Time { return t0 }
+	sp.workerOneShotGrace = 40 * time.Millisecond
+	stopDrainTimingsMu.Lock()
+	stopDrainTimingsOverride[sp] = stopDrainTimings{
+		freshWindow: 90 * time.Second,
+		maxWait:     250 * time.Millisecond,
+		poll:        10 * time.Millisecond,
+		idleSettle:  15 * time.Millisecond,
+		escSettle:   10 * time.Millisecond,
+	}
+	stopDrainTimingsMu.Unlock()
+	t.Cleanup(func() {
+		sp.cancelAllWorkerOneShotRetires()
+		stopDrainTimingsMu.Lock()
+		delete(stopDrainTimingsOverride, sp)
+		stopDrainTimingsMu.Unlock()
+	})
+
+	w := &Worker{
+		Name: "wk-codex-os", Kind: "codex", Cwd: sp.dir, Task: "fix codex waiting",
+		Thread: mainThread, PaneID: pane, WorkspaceID: ws, Session: sess,
+		CreatedBy: routerName, CreatedAt: t0.Add(-time.Minute), Status: workerStatusWorking,
+		OneShot: true,
+	}
+	sp.mu.Lock()
+	sp.installWorkerGenerationLocked(w)
+	sp.workerTurnAt[w.Name] = t0.Add(-30 * time.Second)
+	sp.mu.Unlock()
+
+	if err := sp.reportWorkerWithOpts(w.Name, pane, "all checks green", true); err != nil {
+		t.Fatalf("reportWorkerWithOpts: %v", err)
+	}
+
+	node.mu.Lock()
+	node.panes[0].status = "idle"
+	node.panes[0].screen = "Done.\n› \n  gpt-5 · 90% left · ~/repo\n"
+	node.mu.Unlock()
+
+	sp.testSettleWorker(ctx, w, false, workerStatusIdle, false)
+
+	sp.mu.Lock()
+	settled := sp.st.Workers[w.Name].Status
+	sp.mu.Unlock()
+	if settled != workerStatusDone {
+		t.Fatalf("settled status with persistent codex app-server = %q, want done", settled)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sp.mu.Lock()
+		cur := sp.st.Workers[w.Name]
+		done := cur != nil && cur.Ended && !cur.Hibernating && cur.WorkspaceID == "" && cur.Session == sess
+		sp.mu.Unlock()
+		if done {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	t.Fatalf("codex --oneshot worker did not auto-hibernate: %+v", sp.st.Workers[w.Name])
+}

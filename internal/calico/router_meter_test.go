@@ -20,18 +20,18 @@ func TestEffectiveRouterRotateTokensMatchesShouldRotate(t *testing.T) {
 		wantReason string
 	}{
 		{
-			name:       "512k_default_75_pct_384k",
+			name:       "512k_default_75_soft_capped_272k",
 			usage:      ctxUsage{Window: 512000},
 			rotatePct:  defaultRotatePct,
-			wantCap:    384000,
-			wantReason: "pct",
+			wantCap:    defaultRotateMaxTokens,
+			wantReason: "tokens",
 		},
 		{
-			name:       "1M_default_75_pct_750k",
+			name:       "1M_default_75_soft_capped_272k",
 			usage:      ctxUsage{Window: 1000000},
 			rotatePct:  defaultRotatePct,
-			wantCap:    750000,
-			wantReason: "pct",
+			wantCap:    defaultRotateMaxTokens,
+			wantReason: "tokens",
 		},
 		{
 			name:       "200k_default_75_pct_150k",
@@ -62,31 +62,31 @@ func TestEffectiveRouterRotateTokensMatchesShouldRotate(t *testing.T) {
 			wantReason: "pct",
 		},
 		{
-			name:       "512k_auto_compact_below_pct",
+			name:       "512k_auto_compact_200k_with_headroom_150k",
 			usage:      ctxUsage{Window: 512000, AutoCompactWindow: 200000},
 			rotatePct:  defaultRotatePct,
-			wantCap:    200000,
+			wantCap:    150000,
 			wantReason: "tokens",
 		},
 		{
-			name:       "200k_auto_compact_below_pct_cap",
+			name:       "200k_auto_compact_100k_small_floor_70k",
 			usage:      ctxUsage{Window: 200000, AutoCompactWindow: 100000},
 			rotatePct:  defaultRotatePct,
-			wantCap:    100000,
+			wantCap:    70000,
 			wantReason: "tokens",
 		},
 		{
-			name:       "512k_auto_compact_above_75pct_uses_384k",
+			name:       "512k_auto_compact_409k_75pct_soft_capped_272k",
 			usage:      ctxUsage{Window: 512000, AutoCompactWindow: 409600},
 			rotatePct:  defaultRotatePct,
-			wantCap:    384000,
-			wantReason: "pct",
+			wantCap:    defaultRotateMaxTokens,
+			wantReason: "tokens",
 		},
 		{
-			name:       "512k_auto_compact_below_85pct_uses_auto_compact",
+			name:       "512k_auto_compact_409k_85pct_soft_capped_272k",
 			usage:      ctxUsage{Window: 512000, AutoCompactWindow: 409600},
 			rotatePct:  85,
-			wantCap:    409600,
+			wantCap:    defaultRotateMaxTokens,
 			wantReason: "tokens",
 		},
 		{
@@ -111,10 +111,10 @@ func TestEffectiveRouterRotateTokensMatchesShouldRotate(t *testing.T) {
 			wantReason: "tokens",
 		},
 		{
-			name:       "unknown_window_uses_auto_compact_cap",
+			name:       "unknown_window_uses_safe_auto_compact_headroom",
 			usage:      ctxUsage{AutoCompactWindow: 180000},
 			rotatePct:  defaultRotatePct,
-			wantCap:    180000,
+			wantCap:    130000,
 			wantReason: "tokens",
 		},
 		{
@@ -351,26 +351,51 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name      string
-		rotatePct int
-		usage     ctxUsage
-		fresh     bool
-		wantCap   int
-		wantMeter string
+		name            string
+		rotatePct       int
+		rotateMaxTokens int
+		usage           ctxUsage
+		fresh           bool
+		wantCap         int
+		wantMeter       string
 	}{
 		{
-			name:      "512k_default_75_uses_384k_cap",
+			name:      "512k_default_75_uses_272k_soft_cap",
 			rotatePct: 0,
 			usage:     ctxUsage{Used: 196000, Window: 512000},
-			wantCap:   384000,
-			wantMeter: "ctx 51% (196k/384k) · workers 0",
+			wantCap:   272000,
+			wantMeter: "ctx 72% (196k/272k) · workers 0",
 		},
 		{
-			name:      "1M_default_75_uses_750k_cap",
+			name:            "512k_409k_soft_cap_disabled_uses_safe_compact_336k",
+			rotatePct:       0,
+			rotateMaxTokens: -1,
+			usage:           ctxUsage{Used: 196000, Window: 512000, AutoCompactWindow: 409600},
+			wantCap:         335872,
+			wantMeter:       "ctx 58% (196k/336k) · workers 0",
+		},
+		{
+			name:      "1M_default_75_uses_272k_soft_cap",
 			rotatePct: 0,
 			usage:     ctxUsage{Used: 210000, Window: 1000000},
-			wantCap:   750000,
-			wantMeter: "ctx 28% (210k/750k) · workers 0",
+			wantCap:   272000,
+			wantMeter: "ctx 77% (210k/272k) · workers 0",
+		},
+		{
+			name:            "1M_default_75_soft_cap_disabled_uses_750k",
+			rotatePct:       0,
+			rotateMaxTokens: -1,
+			usage:           ctxUsage{Used: 210000, Window: 1000000},
+			wantCap:         750000,
+			wantMeter:       "ctx 28% (210k/750k) · workers 0",
+		},
+		{
+			name:            "1M_custom_rotate_max_tokens_400k",
+			rotatePct:       0,
+			rotateMaxTokens: 400000,
+			usage:           ctxUsage{Used: 200000, Window: 1000000},
+			wantCap:         400000,
+			wantMeter:       "ctx 50% (200k/400k) · workers 0",
 		},
 		{
 			name:      "200k_default_75_uses_150k_cap",
@@ -394,11 +419,11 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 			wantMeter: "ctx 75% (150k/200k) · workers 0",
 		},
 		{
-			name:      "auto_compact_below_pct",
+			name:      "auto_compact_200k_uses_safe_150k_headroom",
 			rotatePct: 0,
-			usage:     ctxUsage{Used: 160000, Window: 512000, AutoCompactWindow: 200000},
-			wantCap:   200000,
-			wantMeter: "ctx 80% (160k/200k) · workers 0",
+			usage:     ctxUsage{Used: 120000, Window: 512000, AutoCompactWindow: 200000},
+			wantCap:   150000,
+			wantMeter: "ctx 80% (120k/150k) · workers 0",
 		},
 		{
 			name:      "disabled_rotate_pct_negative_falls_back_to_window",
@@ -417,9 +442,9 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 		{
 			name:      "over_cap_not_clamped",
 			rotatePct: 0,
-			usage:     ctxUsage{Used: 392000, Window: 512000},
-			wantCap:   384000,
-			wantMeter: "ctx 102% (392k/384k) · workers 0",
+			usage:     ctxUsage{Used: 278000, Window: 512000},
+			wantCap:   272000,
+			wantMeter: "ctx 102% (278k/272k) · workers 0",
 		},
 		{
 			name:      "fresh_turn_suppresses_ctx_and_cap",
@@ -436,7 +461,7 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 			t.Parallel()
 			sp := &Super{
 				st: &State{
-					Settings: Settings{RotatePct: tc.rotatePct},
+					Settings: Settings{RotatePct: tc.rotatePct, RotateMaxTokens: tc.rotateMaxTokens},
 					Workers:  map[string]*Worker{},
 				},
 				routerRuntime: routerRuntime{
@@ -616,7 +641,7 @@ func TestDeliverRouterMeterEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("512k_window_uses_dynamic_384k_cap_and_disabled_rotate_falls_back_to_window", func(t *testing.T) {
+	t.Run("512k_window_uses_272k_soft_cap_and_disabled_rotate_falls_back_to_window", func(t *testing.T) {
 		_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "idle", "❯ ", false)
 		sp.mu.Lock()
 		sp.routerUsage = ctxUsage{Used: 196000, Window: 512000}
@@ -638,7 +663,7 @@ func TestDeliverRouterMeterEndToEnd(t *testing.T) {
 		if len(prompts) != 2 {
 			t.Fatalf("prompts = %d, want 2", len(prompts))
 		}
-		wantCapped := "[calico] 1 new event · ctx 51% (196k/384k) · workers 0\n"
+		wantCapped := "[calico] 1 new event · ctx 72% (196k/272k) · workers 0\n"
 		if !strings.HasPrefix(prompts[0], wantCapped) {
 			t.Fatalf("512k capped prompt mismatch:\nwant prefix: %q\ngot:\n%s", wantCapped, prompts[0])
 		}

@@ -567,7 +567,7 @@ func isCalicoEventBatchHeader(line string) bool {
 	if i == 0 || i >= len(rest) {
 		return false
 	}
-	return strings.HasPrefix(rest[i:], " new event")
+	return strings.HasPrefix(rest[i:], " new event") || strings.HasPrefix(rest[i:], " mid-turn event")
 }
 
 func triggerIDFromEventHeader(line string) (string, bool) {

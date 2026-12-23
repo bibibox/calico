@@ -3,6 +3,7 @@ package calico
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -287,6 +288,141 @@ func (sp *Super) workerEventTopicLocked(source, from, ref string) string {
 	}
 }
 
+func (sp *Super) entryExplicitTopicLocked(e *Entry) string {
+	if e == nil {
+		return ""
+	}
+	if e.Role == "event" && isWorkerEntryRef(e.Ref) {
+		if tp := cleanTopic(e.Topic); tp != "" {
+			return tp
+		}
+		if w := sp.workerForIdentityLocked(e.Ref, e.WorkerID, e.At); w != nil {
+			if tp := sp.workerTopicLocked(w.Name); tp != "" {
+				return tp
+			}
+			if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
+				return sp.effectiveEntryTopicDisplayLocked(orig)
+			}
+		}
+		return ""
+	}
+	return sp.effectiveEntryTopicDisplayLocked(e)
+}
+
+func (sp *Super) explicitRefTopicLocked(rawID string) string {
+	id := strings.TrimPrefix(strings.TrimSpace(rawID), "#")
+	if id == "" || sp == nil || sp.st == nil {
+		return ""
+	}
+	if e := sp.findEntryLocked(id); e != nil {
+		return sp.entryExplicitTopicLocked(e)
+	}
+	if t := sp.findTriggerLocked(id); t != nil {
+		if tp := cleanTopic(t.Topic); tp != "" {
+			return tp
+		}
+		if tp := sp.workerTopicForTriggerLocked(t); tp != "" {
+			return tp
+		}
+		if t.Source == "worker" || (t.Source == "system" && t.From == "watchdog") {
+			if w := sp.workerForTriggerLocked(t); w != nil && strings.TrimSpace(w.OriginEntry) != "" {
+				if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
+					if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
+						return tp
+					}
+				}
+			}
+		}
+		if t.Source == "chat" {
+			if eid := strings.TrimSpace(t.Ref); eid != "" {
+				if ref := sp.findEntryLocked(eid); ref != nil {
+					if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+						return tp
+					}
+				}
+			}
+		}
+		if eid := strings.TrimSpace(t.Entry); eid != "" {
+			if ref := sp.findEntryLocked(eid); ref != nil {
+				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+					return tp
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// explicitReplyTargetTopicLocked resolves the existing explicit topic that an
+// accepted --re reference already belongs to. Returns "" when the referenced
+// entry/trigger is untagged so normal new-topic naming keeps working.
+func (sp *Super) explicitReplyTargetTopicLocked(re *Quote, effReID string, originChain []string, now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	if re != nil {
+		if eid := strings.TrimSpace(re.Entry); eid != "" {
+			if ref := sp.findEntryLocked(eid); ref != nil {
+				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+					return tp
+				}
+			}
+		}
+		if wn := strings.TrimSpace(re.Worker); wn != "" {
+			if w := sp.workerForQuoteLocked(re, now); w != nil {
+				if tp := sp.workerTopicLocked(w.Name); tp != "" {
+					return tp
+				}
+				if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
+					if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
+						return tp
+					}
+				}
+			}
+		}
+	}
+	for _, oid := range originChain {
+		if ref := sp.findEntryLocked(oid); ref != nil {
+			if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+				return tp
+			}
+		}
+	}
+	return sp.explicitRefTopicLocked(effReID)
+}
+
+func (sp *Super) explicitSpawnOriginTopicLocked(explicitOrigin, originEntry string) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	if originEntry = strings.TrimSpace(originEntry); originEntry != "" {
+		if orig := sp.findEntryLocked(originEntry); orig != nil {
+			if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
+				return tp
+			}
+		}
+	}
+	return sp.explicitRefTopicLocked(explicitOrigin)
+}
+
+// resolveSpawnTopicWithGuardLocked resolves a spawned worker's topic while
+// locking explicit --origin / --re references that already belong to a topic so
+// a conflicting --topic cannot silently drift the worker into another topic.
+func (sp *Super) resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic string) (string, string) {
+	reqTP := cleanTopic(explicitTopic)
+	if strings.TrimSpace(explicitOrigin) != "" {
+		if locked := sp.explicitSpawnOriginTopicLocked(explicitOrigin, originEntry); locked != "" {
+			if reqTP != "" && topicsConflict(locked, reqTP) {
+				warn := fmt.Sprintf("--origin %s already belongs to topic %q; kept %q and ignored --topic %q",
+					strings.TrimSpace(explicitOrigin), locked, locked, reqTP)
+				return locked, warn
+			}
+			return locked, ""
+		}
+	}
+	return sp.resolveSpawnTopicLocked(name, resume, originEntry, reqTP), ""
+}
+
 func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopic string) string {
 	if tp := cleanTopic(explicitTopic); tp != "" {
 		return tp
@@ -312,7 +448,7 @@ func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopi
 	}
 	if originEntry != "" {
 		if orig := sp.findEntryLocked(originEntry); orig != nil {
-			if tp := cleanTopic(orig.Topic); tp != "" {
+			if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
 				return tp
 			}
 		}

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Scheduled timer APIs (`GET/POST /api/super/timers`, `POST /api/super/timers/{id}/delete`, `POST /api/super/timers/{id}/run`).
+// Scheduled timer APIs (`GET/POST /api/super/timers`, `PATCH /api/super/timers/{id}`, `POST /api/super/timers/{id}/delete`, `POST /api/super/timers/{id}/run`).
 
 func (s *Server) superTimers(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
@@ -158,22 +158,11 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	}
 	checkCmd := strings.TrimSpace(body.CheckCmd)
 	if checkCmd != "" {
-		// A shell command the Hub runs: only its own computer's CLI may set one.
-		if !s.localCLIMaster(r) {
-			writeJSON(w, http.StatusForbidden, map[string]any{
-				"code":  "local_cli_required",
-				"error": "check_cmd requires the local Hub token (local CLI only)",
-			})
+		if !s.checkTimerCheckCmd(w, r, checkCmd) {
 			return
 		}
 		if body.Kind == timerKindReminder {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "check_cmd is for timers that wake Calico, not reminders"})
-			return
-		}
-		if len(checkCmd) > timerCheckCmdMaxBytes {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error": fmt.Sprintf("check_cmd exceeds %d bytes", timerCheckCmdMaxBytes),
-			})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": errReminderCheckCmd})
 			return
 		}
 	}
@@ -199,20 +188,16 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	}
 	sp := s.sup
 	sp.mu.Lock()
-	var targetID string
-	if workerIDRe.MatchString(body.Target) {
-		wk := sp.lookupWorkerLocked(body.Target)
-		if wk == nil {
-			sp.mu.Unlock()
-			writeJSON(w, 400, map[string]any{"error": body.Target + " is not a current worker run"})
-			return
-		}
-		body.Target, targetID = wk.Name, wk.ID
+	target, targetID, err := sp.timerTargetLocked(body.Target)
+	if err != nil {
+		sp.mu.Unlock()
+		writeJSON(w, 400, map[string]any{"error": err.Error()})
+		return
 	}
 	if topic == "" && (body.Owner == "" || isRouterCreatedBy(body.Owner)) {
 		topic = sp.captureActiveTurnTopicLocked(body.Thread)
 	}
-	t := &Timer{ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: body.Target, TargetID: targetID,
+	t := &Timer{ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: target, TargetID: targetID,
 		Topic: topic, Text: body.Text, SessionLink: link, CheckCmd: checkCmd, NextRun: next, Enabled: true, Owner: body.Owner, Kind: body.Kind}
 	sp.st.Timers = append(sp.st.Timers, t)
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
@@ -222,6 +207,143 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	view := cloneTimer(t)
 	sp.mu.Unlock()
 	writeJSON(w, 200, view)
+}
+
+const errReminderCheckCmd = "check_cmd is for timers that wake Calico, not reminders"
+
+// checkTimerCheckCmd reports whether r may set check_cmd, a shell command the
+// Hub runs: only its own computer's CLI may. It answers the request if not.
+func (s *Server) checkTimerCheckCmd(w http.ResponseWriter, r *http.Request, cmd string) bool {
+	if !s.localCLIMaster(r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"code":  "local_cli_required",
+			"error": "check_cmd requires the local Hub token (local CLI only)",
+		})
+		return false
+	}
+	if len(cmd) > timerCheckCmdMaxBytes {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": fmt.Sprintf("check_cmd exceeds %d bytes", timerCheckCmdMaxBytes),
+		})
+		return false
+	}
+	return true
+}
+
+// timerTargetLocked resolves a timer's target: a worker ID means that run only.
+func (sp *Super) timerTargetLocked(ref string) (name, id string, err error) {
+	if !workerIDRe.MatchString(ref) {
+		return ref, "", nil
+	}
+	wk := sp.lookupWorkerLocked(ref)
+	if wk == nil {
+		return "", "", errors.New(ref + " is not a current worker run")
+	}
+	return wk.Name, wk.ID, nil
+}
+
+// superUpdateTimer changes the fields sent, keeping the timer's ID and run
+// history. A new spec starts an ended timer again.
+func (s *Server) superUpdateTimer(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if isBuiltinTimerID(id) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "cannot update built-in timer"})
+		return
+	}
+	var body timerUpdate
+	if !decode(w, r, &body) {
+		return
+	}
+	fail := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg}) }
+	for _, f := range []*string{body.Spec, body.Text, body.Thread, body.Target, body.CheckCmd} {
+		if f != nil {
+			*f = strings.TrimSpace(*f)
+		}
+	}
+	if body == (timerUpdate{}) {
+		fail("at least one field to update is required")
+		return
+	}
+	if body.CheckCmd != nil && !s.checkTimerCheckCmd(w, r, *body.CheckCmd) {
+		return
+	}
+	if body.Text != nil && *body.Text == "" {
+		fail("text cannot be empty")
+		return
+	}
+	var next time.Time
+	if body.Spec != nil {
+		var err error
+		if next, err = parseSpec(*body.Spec, time.Now()); err != nil {
+			fail(err.Error())
+			return
+		}
+	}
+	if body.Topic != nil {
+		topic, err := normalizeTopicInput(*body.Topic)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		body.Topic = &topic
+	}
+	code, res := s.sup.updateTimer(id, body, next, s.localCLIMaster(r))
+	writeJSON(w, code, res)
+}
+
+type timerUpdate struct {
+	Spec     *string `json:"spec"`
+	Text     *string `json:"text"`
+	Thread   *string `json:"thread"`
+	Target   *string `json:"target"`
+	Topic    *string `json:"topic"`
+	CheckCmd *string `json:"check_cmd"`
+}
+
+// updateTimer applies u, whose spec next runs at next, and returns the answer.
+func (sp *Super) updateTimer(id string, u timerUpdate, next time.Time, localCLI bool) (int, any) {
+	fail := func(code int, msg string) (int, any) { return code, map[string]any{"error": msg} }
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	t := sp.findTimerLocked(id)
+	switch {
+	case t == nil:
+		return fail(http.StatusNotFound, "no timer "+id)
+	case t.CheckCmd != "" && !localCLI:
+		// When its command runs and who gets the output stay with that CLI too.
+		return http.StatusForbidden, map[string]any{"code": "local_cli_required", "error": "this timer has a check_cmd: only the local CLI may change it"}
+	case sp.timerCheckInFlight[id]:
+		return fail(http.StatusConflict, "timer "+id+" is running its check_cmd; retry in a moment")
+	case t.Kind == timerKindReminder && (u.CheckCmd != nil && *u.CheckCmd != "" || u.Target != nil && *u.Target != ""):
+		return fail(http.StatusBadRequest, "a reminder is for you: it takes no check_cmd or target")
+	}
+	if u.Target != nil {
+		name, runID, err := sp.timerTargetLocked(*u.Target)
+		if err != nil {
+			return fail(http.StatusBadRequest, err.Error())
+		}
+		t.Target, t.TargetID = name, runID
+	}
+	if u.Spec != nil {
+		t.Spec, t.NextRun, t.Enabled = *u.Spec, next, true
+	}
+	if u.Text != nil {
+		t.Text = *u.Text
+	}
+	if u.Thread != nil {
+		t.Thread = orStr(*u.Thread, mainThread)
+	}
+	if u.Topic != nil {
+		t.Topic = *u.Topic
+	}
+	if u.CheckCmd != nil {
+		t.CheckCmd = *u.CheckCmd
+	}
+	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
+		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
+	}
+	sp.changedLocked()
+	return http.StatusOK, cloneTimer(t)
 }
 
 func (s *Server) superDeleteTimer(w http.ResponseWriter, r *http.Request) {

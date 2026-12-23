@@ -89,7 +89,7 @@ func (sp *Super) scheduleWorkerOneShotRetireLocked(w *Worker, reportAt time.Time
 	})
 }
 
-func (sp *Super) verifyOneShotRetireLocked(ref workerRef, gen uint64, reportAt time.Time, allowOwnClosing bool) (*Worker, bool) {
+func (sp *Super) verifyOneShotRetireLocked(ref workerRef, gen uint64, reportAt time.Time, allowOwnClosing, ignoreScreenWorked bool) (*Worker, bool) {
 	if sp == nil || sp.st == nil || ref.name == "" {
 		return nil, false
 	}
@@ -116,8 +116,13 @@ func (sp *Super) verifyOneShotRetireLocked(ref workerRef, gen uint64, reportAt t
 		hasTriggerForWorkerAfterLocked(sp.st.Triggers, ref.name, reportAt) {
 		return nil, false
 	}
-	if rt, ok := sp.workerReportState[ref.name]; ok && rt.reportAt.Equal(reportAt) && (rt.lifecycleWorked || rt.screenWorked) {
-		return nil, false
+	if rt, ok := sp.workerReportState[ref.name]; ok && rt.reportAt.Equal(reportAt) {
+		if rt.lifecycleWorked {
+			return nil, false
+		}
+		if rt.screenWorked && !ignoreScreenWorked {
+			return nil, false
+		}
 	}
 	return w, true
 }
@@ -180,11 +185,19 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 		return
 	}
 	delete(sp.workerOneShotTimers, name)
-	w, ok := sp.verifyOneShotRetireLocked(ref, gen, reportAt, false)
+	// For hub-local panes, defer rt.screenWorked veto until we check the local
+	// structured transcript outside sp.mu so slow closing replies are never
+	// falsely vetoed when the transcript confirms zero post-report tool work.
+	localPane := isHubLocalPane(ref.paneID)
+	w, ok := sp.verifyOneShotRetireLocked(ref, gen, reportAt, false, localPane)
 	if !ok || sp.s == nil || sp.s.herdr == nil {
 		sp.mu.Unlock()
 		return
 	}
+	rt, hasReportTrack := sp.workerReportState[name]
+	hasMatchingReportTrack := hasReportTrack && rt.reportAt.Equal(reportAt)
+	base := sp.workerBaseline[name]
+	turnAt := sp.workerTurnAt[name]
 	if sp.gc.closing == nil {
 		sp.gc.closing, sp.gc.closingPane = map[string]*Worker{}, map[string]*Worker{}
 	}
@@ -245,6 +258,21 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 		return
 	}
 
+	// When a hub-local worker still has an active post-report tracker (e.g.
+	// reported while already idle/done before workerSettled cleared it), verify
+	// against the structured local transcript: confirmed no post-report tool
+	// work overrides screenWorked, while real post-report tool work aborts.
+	txConfirmedIdle := false
+	if localPane && hasMatchingReportTrack {
+		outcome := sp.inspectWorkerTurnOutcome(ctx, &wkCopy, base, reportAt, turnAt, false)
+		if outcome.hasTranscript {
+			if outcome.txPostReportWorked {
+				return
+			}
+			txConfirmedIdle = true
+		}
+	}
+
 	sess := sp.resolveWorkerSessionForRetire(ctx, &wkCopy)
 	if sess == "" {
 		log.Printf("worker oneshot: skipping auto-hibernate for %s (no resumable session id yet)", name)
@@ -254,7 +282,7 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 	// Phase 1: re-verify and persist Hibernating=true BEFORE closing workspace.
 	now := sp.now()
 	sp.mu.Lock()
-	w, ok = sp.verifyOneShotRetireLocked(ref, gen, reportAt, true)
+	w, ok = sp.verifyOneShotRetireLocked(ref, gen, reportAt, true, txConfirmedIdle)
 	if !ok || ctx.Err() != nil {
 		sp.mu.Unlock()
 		return

@@ -145,6 +145,9 @@ type Worker struct {
 	// cwdFallbackNote holds an in-memory notice when spawn fell back to home (~)
 	// because the requested cwd did not exist and could not be created.
 	cwdFallbackNote string
+	// topicLockWarning holds an in-memory warning when spawn locked the worker's
+	// topic to the explicit --origin's existing topic instead of a conflicting --topic.
+	topicLockWarning string
 	// In-memory identity for work performed outside Super.mu. A stop attempt
 	// invalidates earlier observations even when its workspace remains open.
 	generation uint64
@@ -973,6 +976,10 @@ type Settings struct {
 	// Calico starts itself in a fresh session (memory.md carries over) once its
 	// context is this full: 0 means the default (75), -1 never.
 	RotatePct int `json:"rotate_pct,omitempty"`
+	// Optional anti-rot / tail-latency soft token cap on automatic router
+	// handover: 0 means default (272000, or CALICO_ROTATE_MAX_TOKENS if set),
+	// -1 disables the soft cap, >0 sets an explicit token ceiling.
+	RotateMaxTokens int `json:"rotate_max_tokens,omitempty"`
 	// When Calico dreams (reviews recent sessions and tidies its memory):
 	// "HH:MM" each night, "" for 04:00, "off" never.
 	DreamAt string `json:"dream_at,omitempty"`

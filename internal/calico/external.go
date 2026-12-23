@@ -1276,12 +1276,14 @@ func calicoSession(title string) bool {
 // Worker conversation whose first line is now the bare task body is still
 // recognised as Calico-owned and kept out of the computer's external list.
 var calicoTranscriptMarkers = []string{
-	workerBriefFooterHeading, // "Local collaboration notes" (new task-first briefs)
-	`You are worker "`,       // legacy role-override briefs still on disk
-	"[calico] 1 new event",   // Router single-event envelope
-	"new events (batched)",   // Router multi-event envelope ("[calico] N new events (batched)")
-	"[calico] Follow-up",     // legacy Worker follow-up batch headers
-	"Follow-up (ref #t",      // clean Worker follow-up header
+	workerBriefFooterHeading,    // "Local collaboration notes" (new task-first briefs)
+	`You are worker "`,          // legacy role-override briefs still on disk
+	"[calico] 1 new event",      // Router single-event envelope
+	"new events (batched)",      // Router multi-event envelope ("[calico] N new events (batched)")
+	"[calico] 1 mid-turn event", // Router single mid-turn event envelope
+	"mid-turn events (batched)", // Router multi mid-turn event envelope
+	"[calico] Follow-up",        // legacy Worker follow-up batch headers
+	"Follow-up (ref #t",         // clean Worker follow-up header
 	"[calico] Session start.",
 	"Scheduled offline memory-maintenance session", // Dream offline memory session
 }

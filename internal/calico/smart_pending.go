@@ -905,6 +905,9 @@ func (sp *Super) supersedeTopicProgressedOptionsLocked(newE *Entry, now time.Tim
 		if effectiveEntryTopicInMap(cand, byID, sp.st.Workers) != rTopic {
 			continue
 		}
+		if sp.approvalScopesConflictLocked(cand, newE) {
+			continue
+		}
 
 		explicitLink := newReID != "" && (newReID == cand.ID || inReplyChain(newReID, cand.ID, parentOf))
 		if !explicitLink {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -177,7 +178,8 @@ func readLinuxProcessEnv(pid int) (map[string]string, error) {
 			"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 			"CALICO_CONTEXT_WINDOW",
 			"CALICO_AUTO_COMPACT_WINDOW",
-			"ANTHROPIC_MODEL":
+			"ANTHROPIC_MODEL",
+			"CODEX_HOME":
 			if out == nil {
 				out = make(map[string]string, 4)
 			}
@@ -250,14 +252,14 @@ func extractProcessArgvContextWindow(argv []string, cwd, home string) contextWin
 		v = strings.Trim(strings.TrimSpace(v), `"'`)
 		switch k {
 		case "model_context_window":
-			if n := parseContextWindowInt(v); n > 0 {
-				if ctxWin != n {
+			if n := parseTOMLContextWindowInt(v); n > 0 {
+				if ctxWin > 0 && ctxWin != n {
 					compactWin = 0
 				}
 				ctxWin = n
 			}
 		case "model_auto_compact_token_limit":
-			if n := parseContextWindowInt(v); n > 0 {
+			if n := parseTOMLContextWindowInt(v); n > 0 {
 				compactWin = n
 			}
 		}
@@ -283,7 +285,174 @@ func extractProcessArgvContextWindow(argv []string, cwd, home string) contextWin
 	return sanitizeContextWindowSpec(ctxWin, compactWin)
 }
 
+func parseTOMLContextWindowInt(raw string) int {
+	s := strings.TrimSpace(unquoteTOMLValue(raw))
+	if s == "" {
+		return 0
+	}
+	if strings.ContainsRune(s, '_') {
+		var b strings.Builder
+		b.Grow(len(s))
+		for i := 0; i < len(s); i++ {
+			if s[i] == '_' {
+				if i == 0 || i == len(s)-1 || s[i-1] < '0' || s[i-1] > '9' || s[i+1] < '0' || s[i+1] > '9' {
+					return 0
+				}
+				continue
+			}
+			b.WriteByte(s[i])
+		}
+		s = b.String()
+	}
+	return parseContextWindowInt(s)
+}
+
+func extractCodexProfileArg(argv []string) string {
+	var prof string
+	for i := 0; i < len(argv); i++ {
+		a := strings.TrimSpace(argv[i])
+		switch {
+		case (a == "-p" || a == "--profile") && i+1 < len(argv):
+			prof = strings.TrimSpace(argv[i+1])
+			i++
+		case strings.HasPrefix(a, "-p="):
+			prof = strings.TrimSpace(strings.TrimPrefix(a, "-p="))
+		case strings.HasPrefix(a, "--profile="):
+			prof = strings.TrimSpace(strings.TrimPrefix(a, "--profile="))
+		case (a == "-c" || a == "--config") && i+1 < len(argv):
+			if k, v, ok := strings.Cut(strings.TrimSpace(argv[i+1]), "="); ok && strings.TrimSpace(k) == "profile" {
+				prof = unquoteTOMLValue(v)
+			}
+			i++
+		case strings.HasPrefix(a, "-c="):
+			if k, v, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(a, "-c=")), "="); ok && strings.TrimSpace(k) == "profile" {
+				prof = unquoteTOMLValue(v)
+			}
+		case strings.HasPrefix(a, "--config="):
+			if k, v, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(a, "--config=")), "="); ok && strings.TrimSpace(k) == "profile" {
+				prof = unquoteTOMLValue(v)
+			}
+		}
+	}
+	return prof
+}
+
+// parseCodexConfigContextWindow extracts model_context_window and
+// model_auto_compact_token_limit from Codex config.toml content (top-level
+// plus active [profiles.<name>] override when profile is set in config or CLI).
+func parseCodexConfigContextWindow(raw, cliProfile string) contextWindowSpec {
+	var (
+		activeProfile string
+		top           contextWindowSpec
+		profiles      = map[string]*contextWindowSpec{}
+		section       []string
+		inArrayTable  bool
+	)
+	apply := func(dst *contextWindowSpec, key, val string) {
+		switch key {
+		case "model_context_window":
+			if n := parseTOMLContextWindowInt(val); n > 0 {
+				dst.ContextWindow = n
+			}
+		case "model_auto_compact_token_limit":
+			if n := parseTOMLContextWindowInt(val); n > 0 {
+				dst.AutoCompactWindow = n
+			}
+		}
+	}
+
+	for _, rawLine := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(stripTOMLComment(rawLine))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]") {
+			section, inArrayTable = nil, true
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section, inArrayTable = parseTOMLTablePath(line[1:len(line)-1]), false
+			continue
+		}
+		if inArrayTable {
+			continue
+		}
+		kRaw, vRaw, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		kParts := parseTOMLTablePath(kRaw)
+		if len(kParts) == 0 {
+			continue
+		}
+		full := append(slices.Clone(section), kParts...)
+		switch {
+		case len(full) == 1 && full[0] == "profile":
+			activeProfile = unquoteTOMLValue(vRaw)
+		case len(full) == 1:
+			apply(&top, full[0], vRaw)
+		case len(full) == 3 && full[0] == "profiles":
+			p := profiles[full[1]]
+			if p == nil {
+				p = &contextWindowSpec{}
+				profiles[full[1]] = p
+			}
+			apply(p, full[2], vRaw)
+		}
+	}
+
+	prof := strings.TrimSpace(cliProfile)
+	if prof == "" {
+		prof = strings.TrimSpace(activeProfile)
+	}
+	if prof != "" {
+		if p := profiles[prof]; p != nil {
+			return sanitizeContextWindowSpec(p.ContextWindow, p.AutoCompactWindow).
+				mergeFallback(sanitizeContextWindowSpec(top.ContextWindow, top.AutoCompactWindow))
+		}
+	}
+	return sanitizeContextWindowSpec(top.ContextWindow, top.AutoCompactWindow)
+}
+
+func readCodexConfigContextWindow(codexHome, cliProfile string) contextWindowSpec {
+	codexHome = strings.TrimSpace(codexHome)
+	if codexHome == "" {
+		return contextWindowSpec{}
+	}
+	f, err := os.Open(filepath.Join(codexHome, "config.toml"))
+	if err != nil {
+		return contextWindowSpec{}
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxProcessSettingsFileBytes))
+	if err != nil {
+		return contextWindowSpec{}
+	}
+	return parseCodexConfigContextWindow(string(b), cliProfile)
+}
+
+// codexWindowSpec resolves native Codex CLI's context window and auto-compact
+// threshold from explicit -c/--config argv overrides, falling back to
+// $CODEX_HOME/config.toml (default ~/.codex/config.toml).
+func (s *Server) codexWindowSpec(args []string) contextWindowSpec {
+	var home string
+	if s != nil {
+		home = s.home
+	}
+	argsSpec := extractProcessArgvContextWindow(args, "", home)
+	var codexHome string
+	if s != nil && (strings.TrimSpace(os.Getenv("CODEX_HOME")) != "" || strings.TrimSpace(s.home) != "") {
+		codexHome = s.codexHome()
+	}
+	cfgSpec := readCodexConfigContextWindow(codexHome, extractCodexProfileArg(args))
+	return argsSpec.mergeFallback(cfgSpec)
+}
+
 func inspectPaneProcessContextWindow(ctx context.Context, herdr *Herdr, paneID, detectKind, home string) (contextWindowSpec, bool) {
+	return inspectPaneProcessContextWindowWithCodexConfig(ctx, herdr, paneID, detectKind, home, false)
+}
+
+func inspectPaneProcessContextWindowWithCodexConfig(ctx context.Context, herdr *Herdr, paneID, detectKind, home string, allowCodexConfig bool) (contextWindowSpec, bool) {
 	paneID = strings.TrimSpace(paneID)
 	if herdr == nil || paneID == "" {
 		return contextWindowSpec{}, false
@@ -322,14 +491,30 @@ func inspectPaneProcessContextWindow(ctx context.Context, herdr *Herdr, paneID, 
 	}
 
 	for _, proc := range ordered {
+		var envMap map[string]string
 		var envSpec contextWindowSpec
 		if proc.PID > 0 {
-			if envMap, eerr := readProcessEnvFn(proc.PID); eerr == nil && len(envMap) > 0 {
-				envSpec = contextWindowFromEnvMap(envMap)
+			if m, eerr := readProcessEnvFn(proc.PID); eerr == nil && len(m) > 0 {
+				envMap = m
+				envSpec = contextWindowFromEnvMap(m)
 			}
 		}
-		argvSpec := extractProcessArgvContextWindow(processArgv(proc), proc.Cwd, home)
+		argv := processArgv(proc)
+		argvSpec := extractProcessArgvContextWindow(argv, proc.Cwd, home)
 		combined := envSpec.mergeFallback(argvSpec)
+		if allowCodexConfig && matchesNativeAgentProcess("codex", proc) {
+			codexHome := strings.TrimSpace(envMap["CODEX_HOME"])
+			if codexHome == "" {
+				if envHome := strings.TrimSpace(os.Getenv("CODEX_HOME")); envHome != "" {
+					codexHome = envHome
+				} else if strings.TrimSpace(home) != "" {
+					codexHome = filepath.Join(home, ".codex")
+				}
+			}
+			if cfgSpec := readCodexConfigContextWindow(codexHome, extractCodexProfileArg(argv)); cfgSpec.effectiveWindow() > 0 {
+				combined = combined.mergeFallback(cfgSpec)
+			}
+		}
 		if combined.effectiveWindow() > 0 {
 			return combined, true
 		}
@@ -536,6 +721,13 @@ func (sp *Super) routerFallbackWindow(activeKind, activeModel string, args []str
 		}
 		return contextWindowSpec{ContextWindow: 200000}
 	}
+	if kind == "codex" {
+		if sp != nil && sp.s != nil {
+			if spec := sp.s.codexWindowSpec(args); spec.effectiveWindow() > 0 {
+				return spec
+			}
+		}
+	}
 	model := strings.TrimSpace(activeModel)
 	for i, a := range args {
 		if a == "--model" && i+1 < len(args) {
@@ -608,9 +800,15 @@ func (sp *Super) resolveRouterDeclaredWindow(ctx context.Context, a liveAgent, n
 	}
 	sp.mu.Unlock()
 
+	var configured contextWindowSpec
+	if sp.s != nil {
+		configured = sp.s.resolveConfiguredRouterWindow(activeKind, activeModel, overrides, askPerms)
+	}
+	allowCodexConfig := normalizeRouterLiveKind(activeKind) == "codex" && configured.effectiveWindow() == 0
+
 	if !skipProbe && pane != "" && sp.s != nil && sp.s.herdr != nil && !isACPBridgeRouterKind(sp.s, normalizeRouterLiveKind(a.Kind)) {
 		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
-		procWin, found := inspectPaneProcessContextWindow(pctx, sp.s.herdr, pane, detectKind, sp.s.home)
+		procWin, found := inspectPaneProcessContextWindowWithCodexConfig(pctx, sp.s.herdr, pane, detectKind, sp.s.home, allowCodexConfig)
 		pcancel()
 		sp.mu.Lock()
 		sp.routerWindowProbe = &routerWindowProbeCache{
@@ -628,10 +826,6 @@ func (sp *Super) resolveRouterDeclaredWindow(ctx context.Context, a liveAgent, n
 		sp.mu.Unlock()
 	}
 
-	var configured contextWindowSpec
-	if sp.s != nil {
-		configured = sp.s.resolveConfiguredRouterWindow(activeKind, activeModel, overrides, askPerms)
-	}
 	return sp.routerFallbackWindow(activeKind, activeModel, args, configured)
 }
 
@@ -650,17 +844,24 @@ func (sp *Super) resolveLaunchedRouterWindow(ctx context.Context, paneID, wantKi
 	overrides := cloneEngineOverrides(eff.EngineOverrides)
 	sp.mu.Unlock()
 
+	cfgWin := sp.s.resolveConfiguredRouterWindow(wantKind, eff.RouterModel, overrides, eff.AskPermissions)
+	allowCodexConfig := normalizeRouterLiveKind(wantKind) == "codex" && cfgWin.effectiveWindow() == 0
+
 	if strings.TrimSpace(paneID) != "" && sp.s.herdr != nil && !isACPBridgeRouterKind(sp.s, normalizeRouterLiveKind(wantKind)) {
 		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
-		procWin, found := inspectPaneProcessContextWindow(pctx, sp.s.herdr, paneID, detectKind, sp.s.home)
+		procWin, found := inspectPaneProcessContextWindowWithCodexConfig(pctx, sp.s.herdr, paneID, detectKind, sp.s.home, allowCodexConfig)
 		pcancel()
 		if found && procWin.effectiveWindow() > 0 {
 			return procWin, true
 		}
 	}
-	cfgWin := sp.s.resolveConfiguredRouterWindow(wantKind, eff.RouterModel, overrides, eff.AskPermissions)
 	if cfgWin.effectiveWindow() > 0 {
 		return cfgWin, false
+	}
+	if allowCodexConfig {
+		if cxWin := sp.s.codexWindowSpec(eff.RouterArgs); cxWin.effectiveWindow() > 0 {
+			return cxWin, false
+		}
 	}
 	return contextWindowSpec{}, false
 }

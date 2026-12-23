@@ -112,11 +112,11 @@ func (sp *Super) resumeFrom(ref string) (*Worker, error) {
 	if m != nil {
 		if w = sp.workerByIDLocked("w_" + m[1]); w == nil {
 			w, former = sp.formerRunLocked("w_"+m[1]), true
-			for _, o := range sp.st.Workers {
-				if w != nil && o != nil && !o.Ended && workerNativeKey(o) == workerNativeKey(w) {
-					w = o // continued by a live run since
-				}
-			}
+		}
+	}
+	if w != nil && (former || w.Ended) {
+		if o := sp.liveRunOfSessionLocked(w); o != nil {
+			w = o // continued by a live run since
 		}
 	}
 	if w != nil {
@@ -170,6 +170,17 @@ func (sp *Super) resumeFrom(ref string) (*Worker, error) {
 	return nil, fmt.Errorf("no worker named %s", ref)
 }
 
+// liveRunOfSessionLocked is the live run on w's session, if any: two agents
+// must not share one.
+func (sp *Super) liveRunOfSessionLocked(w *Worker) *Worker {
+	for _, o := range sp.st.Workers {
+		if o != nil && !o.Ended && w.Session != "" && workerNativeKey(o) == workerNativeKey(w) {
+			return o
+		}
+	}
+	return nil
+}
+
 func (e *Ended) resumeTemplate() *Worker {
 	return &Worker{Name: e.Name, Label: e.Label, Kind: e.Kind, Machine: e.Machine, Cwd: e.Cwd, Model: e.Model,
 		Effort: e.Effort, Thread: e.Thread, CreatedBy: e.CreatedBy, Session: e.Session, Ended: true}
@@ -185,6 +196,22 @@ func (sp *Super) Spawn(kind, cwd, task, thread, name, label, by, machine, model,
 
 type spawnOpts struct {
 	oneShot bool
+	// revives is the ended run a message brings back: it keeps that run's
+	// origin and topic, and fails once the name has another run.
+	revives workerRef
+}
+
+var errWorkerChanged = errors.New("worker changed, retry send")
+
+// spawnNameTakenLocked says why name cannot start a run now, if so.
+func (sp *Super) spawnNameTakenLocked(name string, opts spawnOpts) error {
+	if opts.revives.generation != 0 && sp.workerForRefLocked(opts.revives) == nil {
+		return errWorkerChanged
+	}
+	if w := sp.st.Workers[name]; w != nil && (!w.Ended || w.Hibernating) {
+		return fmt.Errorf("worker %s already exists", name)
+	}
+	return nil
 }
 
 func (sp *Super) SpawnWithTopic(kind, cwd, task, thread, name, label, by, machine, model, effort string, subscribe bool, resume, explicitOrigin, explicitTopic string) (*Worker, <-chan error, error) {
@@ -303,9 +330,9 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("worker name %q reads as a worker ID; pick another name", name)
 	}
-	if w := sp.st.Workers[name]; w != nil && (!w.Ended || w.Hibernating) {
+	if err := sp.spawnNameTakenLocked(name, opts); err != nil {
 		sp.mu.Unlock()
-		return nil, nil, fmt.Errorf("worker %s already exists", name)
+		return nil, nil, err
 	}
 	dir := expandIn(m.Home, cwd)
 	var cwdFallbackNote string
@@ -326,9 +353,9 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		resolved, created, fbNote, handled := sp.s.ensureRemoteDir(rctx, m.ID, dir)
 		rcancel()
 		sp.mu.Lock()
-		if w := sp.st.Workers[name]; w != nil && (!w.Ended || w.Hibernating) {
+		if err := sp.spawnNameTakenLocked(name, opts); err != nil {
 			sp.mu.Unlock()
-			return nil, nil, fmt.Errorf("worker %s already exists", name)
+			return nil, nil, err
 		}
 		if handled {
 			if created {
@@ -358,8 +385,15 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		// when a replacement has the same creation timestamp.
 		originEntry = sp.workerSpawnOriginLocked(explicitOrigin, originEntry)
 	}
-	topic := sp.resolveSpawnTopicLocked(name, resume, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote}
+	if old := sp.workerForRefLocked(opts.revives); old != nil {
+		originEntry, explicitTopic = old.OriginEntry, old.Topic
+	}
+	topic, topicWarn := sp.resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic)
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, topicLockWarning: topicWarn}
+	if o := sp.liveRunOfSessionLocked(w); o != nil {
+		sp.mu.Unlock()
+		return nil, nil, fmt.Errorf("that conversation is still running as %s: `send` it instead", workerCmdRef(o))
+	}
 	if topic != "" && originEntry != "" {
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}
@@ -961,7 +995,18 @@ func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error 
 	if isBlockedWorkerReport(text) {
 		sp.cancelWorkerOneShotRetireLocked(w.Name)
 	} else if w.OneShot || done {
-		sp.scheduleWorkerOneShotRetireLocked(w, now)
+		if done {
+			if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(now) {
+				rt.oneShotDone = true
+				sp.workerReportState[w.Name] = rt
+			}
+		}
+		// Arm immediately only when the worker is already idle/done at report
+		// time; while still working, defer until workerSettled confirms
+		// suppressSettled==true so closing replies >6s are not raced or vetoed.
+		if w.Status == workerStatusIdle || w.Status == workerStatusDone {
+			sp.scheduleWorkerOneShotRetireLocked(w, now)
+		}
 	}
 	return nil
 }

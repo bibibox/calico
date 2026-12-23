@@ -476,6 +476,11 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 	} else if ns.RotatePct < 0 {
 		ns.RotatePct = -1
 	}
+	if ns.RotateMaxTokens < 0 {
+		ns.RotateMaxTokens = -1
+	} else if ns.RotateMaxTokens > 0 && !validContextWindowTokens(ns.RotateMaxTokens) {
+		ns.RotateMaxTokens = 0
+	}
 	if ns.WorkerIdleGCMinutes < 0 {
 		ns.WorkerIdleGCMinutes = -1
 	}
