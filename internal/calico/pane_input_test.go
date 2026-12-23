@@ -23,6 +23,8 @@ func TestPromptBox(t *testing.T) {
 	}{
 		{"claude suggestion", inputBoxScreen("❯\u00a0\x1b[0m\x1b[2m修吧，历史记录那块也一起处理\x1b[0m"), "", "修吧，历史记录那块也一起处理", true},
 		{"claude suggestion in grey", inputBoxScreen("❯\u00a0\x1b[0m\x1b[7m修\x1b[0m\x1b[38;2;95;95;95m吧\x1b[0m"), "", "修吧", true},
+		{"claude suggestion in grey, no cursor, on two lines", inputBoxScreen("❯\u00a0\x1b[0m\x1b[38;2;153;153;153m修吧，\x1b[0m", "  \x1b[0m\x1b[38;2;153;153;153m一起处理\x1b[0m"), "", "修吧，", true},
+		{"typed in white", inputBoxScreen("❯\u00a0\x1b[0m\x1b[38;2;255;255;255m修吧\x1b[0m"), "修吧", "", true},
 		{"typed in a colour, cursor at its start", inputBoxScreen("❯\u00a0\x1b[0m\x1b[7m/\x1b[0m\x1b[38;2;87;105;247mclear\x1b[0m"), "/clear", "", true},
 		{"claude suggestion taken in", inputBoxScreen("❯\u00a0修吧，历史记录那块也一起处理"), "修吧，历史记录那块也一起处理", "", true},
 		{"several lines", inputBoxScreen("❯\u00a0第一行", "  第二行", ""), "第一行\n第二行", "", true},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,24 +18,13 @@ import (
 //	──────────
 //
 // Dim text in it is not input: Claude Code's next-line suggestion, or a
-// placeholder. A prompt Calico pastes in lands after whatever is typed there,
-// and the chat view never shows that box.
+// placeholder; some themes of Claude Code draw it grey instead. A prompt Calico
+// pastes in lands after whatever is typed there, and the chat view never shows
+// that box.
 
-// The cursor (reverse video) on the first character of a suggestion: dim, or
-// in the grey some themes of Claude Code draw it in.
-var cursorOnDimRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m\x1b\\[(?:2|90|38;5;(?:8|23[2-9]|24\\d|25[0-5])|38;2;(\\d+);(\\d+);(\\d+))m")
-
-// cursorOnDim redraws such a first character dim, as the rest then counts too.
-func cursorOnDim(line string) string {
-	m := cursorOnDimRe.FindStringSubmatchIndex(line)
-	if m == nil {
-		return line
-	}
-	if m[4] >= 0 && (line[m[4]:m[5]] != line[m[6]:m[7]] || line[m[6]:m[7]] != line[m[8]:m[9]]) {
-		return line // another colour: text typed, the cursor moved to its start
-	}
-	return line[:m[0]] + "\x1b[2m" + line[m[2]:m[3]] + line[m[1]:]
-}
+// The cursor (reverse video) on a first character, and how what follows is
+// drawn: the character is part of it.
+var cursorFirstRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m(\x1b\\[[0-9;]+m)")
 
 // promptBox returns what is typed into the input box on screen and the dim
 // text its first line shows. ok is false when no input box is on screen (a
@@ -52,14 +42,15 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 		return "", "", false
 	}
 	var typedLines []string
+	claude := strings.HasPrefix(stripANSI(lines[start]), "❯")
 	for i := start; i < len(lines) && !isRuleLine(stripANSI(lines[i])); i++ {
 		line := lines[i]
 		if i == start {
 			j := strings.IndexAny(line, "❯›")
 			_, n := utf8.DecodeRuneInString(line[j:])
-			line = cursorOnDim(line[j+n:])
+			line = cursorFirstRe.ReplaceAllString(line[j+n:], "$2$1")
 		}
-		t, d := splitDim(line)
+		t, d := splitDim(line, claude)
 		typedLines = append(typedLines, strings.TrimSpace(t))
 		if i == start {
 			dim = strings.TrimSpace(d)
@@ -73,12 +64,13 @@ func isRuleLine(plain string) bool {
 	return utf8.RuneCountInString(t) >= 10 && strings.Trim(t, "─") == ""
 }
 
-// splitDim splits a line's text by whether it is drawn dim (SGR 2).
-func splitDim(line string) (normal, dim string) {
+// splitDim splits a line's text by whether it is drawn dim (SGR 2) or, where
+// grey says it counts, grey.
+func splitDim(line string, grey bool) (normal, dim string) {
 	var n, d strings.Builder
-	faint, last := false, 0
+	faint, inGrey, last := false, false, 0
 	add := func(s string) {
-		if faint {
+		if faint || grey && inGrey {
 			d.WriteString(s)
 		} else {
 			n.WriteString(s)
@@ -94,21 +86,43 @@ func splitDim(line string) (normal, dim string) {
 		ps := strings.Split(esc[2:len(esc)-1], ";")
 		for i := 0; i < len(ps); i++ {
 			switch ps[i] {
-			case "", "0", "22":
+			case "", "0":
+				faint, inGrey = false, false
+			case "22":
 				faint = false
 			case "2":
 				faint = true
-			case "38", "48", "58": // a color: 5;n or 2;r;g;b, not dim
+			case "39":
+				inGrey = false
+			case "90":
+				inGrey = true
+			case "38", "48", "58": // a color: 5;n or 2;r;g;b, whose 2 is not dim
+				from, n := i, 0
 				if i+1 < len(ps) && ps[i+1] == "5" {
-					i += 2
+					n = 2
 				} else if i+1 < len(ps) && ps[i+1] == "2" {
-					i += 4
+					n = 4
+				}
+				if i += n; ps[from] == "38" {
+					inGrey = i < len(ps) && isGrey(ps[from+1:i+1])
 				}
 			}
 		}
 	}
 	add(line[last:])
 	return n.String(), d.String()
+}
+
+// isGrey: color, as SGR 38 names it, is a grey, neither black nor white.
+func isGrey(color []string) bool {
+	switch {
+	case len(color) == 2:
+		n, err := strconv.Atoi(color[1])
+		return err == nil && (n == 8 || n >= 232 && n <= 255)
+	case len(color) == 4:
+		return color[1] == color[2] && color[2] == color[3] && color[1] != "0" && color[1] != "255"
+	}
+	return false
 }
 
 // paneInput is what is typed into the input box of the Claude Code or Codex
