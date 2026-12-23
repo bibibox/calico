@@ -2247,7 +2247,7 @@ func TestFrontendSuperTypingSignalContract(t *testing.T) {
 	requireNode(t)
 
 	appJS := string(web.AppJS())
-	i18nJS, err := web.FS.ReadFile("i18n.js")
+	i18nJS, err := os.ReadFile("../../web/i18n.js")
 	if err != nil {
 		t.Fatalf("read web/i18n.js: %v", err)
 	}

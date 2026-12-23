@@ -6794,6 +6794,27 @@
     },
   };
 
+  // Pages get this file without D.en, and that as /i18n-en.js once they show English
+  // (splitI18n in bundle.go). Read whole, as tests do, both are here.
+  const enSrc = typeof document === "undefined" ? "" : String(document.currentScript?.src || "").replace("i18n.js", "i18n-en.js");
+  let enLoad = null;
+  function loadEn() {
+    enLoad ||= new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = enSrc;
+      s.onload = resolve;
+      s.onerror = () => { enLoad = null; s.remove(); reject(new Error("i18n-en.js failed")); };
+      document.head.appendChild(s);
+    });
+    return enLoad;
+  }
+  function addEn(dict) {
+    D.en = dict;
+    if (curLang !== "en") return;
+    applyDOM();
+    notifyListeners(); // late, after a failed load: what is drawn already is in Chinese
+  }
+
   let curPref = readPref();
   let curLang = resolveLang(curPref);
   const listeners = new Set();
@@ -7095,8 +7116,12 @@
     const nextLang = resolveLang(nextPref, navLang);
     const changed = nextPref !== curPref || nextLang !== curLang;
     curPref = nextPref;
-    curLang = nextLang;
     if (persist) writePref(curPref);
+    if (!D[nextLang]) {
+      loadEn().then(() => { if (D.en && curPref === nextPref) setLang(pref, opts); }, () => {});
+      return curLang;
+    }
+    curLang = nextLang;
     // Rewriting data-i18n copy without notifying would leave dynamic labels
     // (e.g. the nickname in the sidebar) reset until the next repaint.
     if (!changed) return curLang;
@@ -7143,6 +7168,7 @@
     resolveLang,
     normalizePref,
     setLang,
+    addEn,
     applyDOM,
     onChange,
     localizeQuotaText,
@@ -7152,4 +7178,6 @@
 
   if (typeof window !== "undefined") window.CalicoI18n = api;
   if (typeof globalThis !== "undefined") globalThis.CalicoI18n = api;
+  // Now, ahead of the scripts after this one: nothing is drawn in Chinese first.
+  if (!D[curLang]) document.write(`<script src="${enSrc}"><\/script>`);
 })();

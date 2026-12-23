@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -519,7 +520,19 @@ if (a !== b) {
 }
 process.stdout.write("OK:" + a.length);
 `
-	if out, err := runNodeScriptOutput(t, "", i18nEquivDriver, rawI18nPath, filepath.Join(tmpDir, "served-i18n.js")); err != nil {
+	// English, served apart, loads on top.
+	en, err := FS.ReadFile("i18n-en.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, _ := FS.ReadFile("i18n.js")
+	if bytes.Contains(core, []byte(`"common.cancel":"Cancel"`)) || !bytes.Contains(en, []byte(`"common.cancel":"Cancel"`)) {
+		t.Fatal("the English dictionary belongs in i18n-en.js alone")
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "both.js"), slices.Concat(core, en), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runNodeScriptOutput(t, "", i18nEquivDriver, rawI18nPath, filepath.Join(tmpDir, "both.js")); err != nil {
 		t.Fatalf("i18n.js runtime equivalence failed: %v\n%s", err, string(out))
 	}
 
@@ -559,10 +572,10 @@ process.stdout.write("OK:" + a.length);
 
 // Calico's first-screen measure, the same as TestSubtleLayeredDatesUIAndBoundaries: the served gzip of the
 // page and the scripts it runs before first paint. The thread drawer, settings and plugin panels stay in the
-// lazy app-thread.js / app-panels.js chunks and never count here.
+// lazy app-thread.js / app-panels.js chunks and never count here, nor does i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "quota.js", "app.js"}
 
-const firstScreenGzipBudgetKiB = 960
+const firstScreenGzipBudgetKiB = 930
 
 func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 	t.Parallel()

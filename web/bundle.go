@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -1289,6 +1290,7 @@ var versionedIndexAssets = []string{
 	"quota.css",
 	"share-card.css",
 	"i18n.js",
+	"i18n-en.js",
 	"cache.js",
 	"quota.js",
 	"share-card.js",
@@ -1361,6 +1363,7 @@ type BundleFS struct {
 	htmlErr   error
 
 	i18nJS       strippedAsset
+	i18nEnJS     strippedAsset
 	quotaJS      strippedAsset
 	cacheJS      strippedAsset
 	quotaCSS     strippedAsset
@@ -1397,6 +1400,18 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// splitI18n takes the English dictionary out of i18n.js: half of it, which only
+// pages in English load, as i18n-en.js. Chinese stays, English falls back on it.
+func splitI18n(src []byte) (core, en []byte) {
+	const open, end = "\n    en: {\n", "\n    },\n  };\n"
+	head, rest, ok := bytes.Cut(src, []byte(open))
+	dict, tail, ok2 := bytes.Cut(rest, []byte(end))
+	if !ok || !ok2 {
+		return src, nil
+	}
+	return slices.Concat(head, []byte("\n  };\n"), tail), slices.Concat([]byte("CalicoI18n.addEn({\n"), dict, []byte("\n});\n"))
 }
 
 func (b *BundleFS) loadStrippedAsset(slot *strippedAsset, name string, strip func([]byte) []byte) ([]byte, bool, error) {
@@ -1439,7 +1454,15 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 		})
 		return b.htmlBytes, true, b.htmlErr
 	case "i18n.js":
-		return b.loadStrippedAsset(&b.i18nJS, name, stripJSCommentLines)
+		return b.loadStrippedAsset(&b.i18nJS, name, func(src []byte) []byte {
+			core, _ := splitI18n(src)
+			return stripJSCommentLines(core)
+		})
+	case "i18n-en.js":
+		return b.loadStrippedAsset(&b.i18nEnJS, "i18n.js", func(src []byte) []byte {
+			_, en := splitI18n(src)
+			return stripJSCommentLines(en)
+		})
 	case "quota.js":
 		return b.loadStrippedAsset(&b.quotaJS, name, stripJSCommentLines)
 	case "cache.js":
@@ -1536,7 +1559,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js", "i18n-en.js"} {
 		if has[virt] {
 			continue
 		}
