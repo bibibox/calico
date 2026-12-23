@@ -98,7 +98,7 @@ EOF
 
 ### Magpie 额度
 
-每台机器独立读取自己的 Magpie 额度。普通刷新只同步 Magpie 已有的读数，点击某个来源的「刷新 Magpie」才会让该网关向上游重新查询。Magpie 的读数不参与 Agent 路由或额度告警。
+每台机器独立读取自己的 Magpie 额度。普通刷新只同步 Magpie 已有的读数，点击某个来源名称旁的云朵图标才会让该网关向上游重新查询。Magpie 的读数不参与 Agent 路由或额度告警。
 
 默认从 Claude Code 的 `settings.json` 和 Codex 当前使用的 `model_provider` 发现本机回环地址，确认服务是 Magpie 后读取额度。额外的网关可以写入该机的 `~/.calico/magpie.json`（设置了 `CALICO_HOME` 时放在该目录下）。例如，保留自动发现，同时添加一个本地转发端口和一个远程网关。
 

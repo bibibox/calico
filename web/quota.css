@@ -14,7 +14,6 @@
   --q-attn-soft: rgba(180, 114, 24, .09);
   --q-attn-line: rgba(180, 114, 24, .28);
   --q-bn-bg: rgba(17, 17, 17, .04);
-  --q-bn-line: rgba(17, 17, 17, .14);
   --q-bn-tag-bg: rgba(17, 17, 17, .085);
   --q-soft: rgba(17, 17, 17, .035);
   --q-ring-track: #deded9;
@@ -36,7 +35,6 @@
     --q-attn-soft: rgba(235, 173, 76, .13);
     --q-attn-line: rgba(235, 173, 76, .34);
     --q-bn-bg: rgba(255, 255, 255, .05);
-    --q-bn-line: rgba(255, 255, 255, .15);
     --q-bn-tag-bg: rgba(255, 255, 255, .12);
     --q-soft: rgba(255, 255, 255, .055);
     --q-ring-track: #303038;
@@ -58,7 +56,6 @@
   --q-attn-soft: rgba(235, 173, 76, .13);
   --q-attn-line: rgba(235, 173, 76, .34);
   --q-bn-bg: rgba(255, 255, 255, .05);
-  --q-bn-line: rgba(255, 255, 255, .15);
   --q-bn-tag-bg: rgba(255, 255, 255, .12);
   --q-soft: rgba(255, 255, 255, .055);
   --q-ring-track: #303038;
@@ -574,9 +571,9 @@ progress.q-ring.is-unavailable {
 }
 .qp-title {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -.01em;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
   color: var(--fg);
 }
 .qp-head-right {
@@ -635,8 +632,18 @@ progress.q-ring.is-unavailable {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* A symmetric double arrow, turning counterclockwise. */
+.qp-refresh {
+  width: 29px;
+  height: 29px;
+}
+.qp-refresh svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
 .qp-refresh.is-spinning svg {
-  animation: q-spin .75s linear infinite;
+  animation: q-spin .75s linear infinite reverse;
 }
 @media (prefers-reduced-motion: reduce) {
   .qp-refresh.is-spinning svg {
@@ -655,18 +662,13 @@ progress.q-ring.is-unavailable {
 #quota-popover.is-sheet .qp-close {
   display: inline-grid;
 }
-/* Desktop chrome: light header rule, no tinted footer. The mobile sheet keeps
-   its own layout. Help text lives in the refresh button's title, so the footer
-   only carries usage and cooldown and disappears when both are empty. */
+/* Desktop chrome: light header rule, no tinted footer. Help text lives in the
+   refresh button's title, so the footer only carries usage and cooldown and
+   disappears when both are empty. A phone cannot hover: the sheet's footer
+   keeps the help text. */
 #quota-popover:not(.is-sheet) .qp-head {
   gap: 4px;
   padding: 12px 16px 12px 19px;
-}
-#quota-popover:not(.is-sheet) .qp-title {
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.3;
-  letter-spacing: normal;
 }
 #quota-popover:not(.is-sheet) .qp-head-right {
   gap: 1px;
@@ -674,29 +676,7 @@ progress.q-ring.is-unavailable {
 #quota-popover:not(.is-sheet) #qp-updated {
   margin-right: 3px;
 }
-#quota-popover:not(.is-sheet) .qp-refresh {
-  width: 29px;
-  height: 29px;
-}
-#quota-popover:not(.is-sheet) .qp-refresh svg {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.6;
-}
-/* Desktop refresh: symmetric double arrow turning counterclockwise; the sheet
-   keeps the single arrow. */
-#quota-popover:not(.is-sheet) .qp-refresh svg {
-  stroke-width: 1.75;
-}
-#quota-popover:not(.is-sheet) .qp-refresh.is-spinning svg {
-  animation-direction: reverse;
-}
-#quota-popover:not(.is-sheet) .qp-refresh-sheet,
-#quota-popover.is-sheet .qp-refresh-desk {
-  display: none;
-}
 #quota-popover:not(.is-sheet) .qp-body {
-  padding: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
 }
@@ -715,7 +695,6 @@ progress.q-ring.is-unavailable {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 0;
 }
 
 .qp-empty {
@@ -725,44 +704,6 @@ progress.q-ring.is-unavailable {
   color: var(--fg-3);
 }
 
-.qa-sec {
-  padding: 11px 14px;
-}
-.qa-sec + .qa-sec {
-  border-top: 1px solid var(--line);
-}
-
-.qa-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  min-width: 0;
-}
-.qa-id {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-}
-.qa-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-.qa-updated {
-  font-size: 10.5px;
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.qa-updated.is-stale {
-  color: var(--attn);
-}
 .qa-stale {
   display: inline-flex;
   align-items: center;
@@ -856,43 +797,7 @@ progress.q-ring.is-unavailable {
   color: var(--q-muted-fg);
 }
 
-/* ─── Multi-Machine Grouping ─── */
-.qm-machine-group + .qm-machine-group {
-  border-top: 1px solid var(--line);
-}
-.qm-machine-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 14px 5px;
-  background: color-mix(in srgb, var(--bg-2) 72%, var(--float-panel, var(--pin-list-bg)));
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg-2);
-}
-.qm-machine-id {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.qm-machine-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.qm-machine-tag {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--q-bn-tag-bg);
-  color: var(--fg-2);
-  font-size: 9.5px;
-  font-weight: 500;
-  line-height: 1.5;
-}
+/* ─── Machine Messages ─── */
 .qm-machine-status {
   font-size: 10.5px;
   font-weight: 450;
@@ -904,9 +809,6 @@ progress.q-ring.is-unavailable {
 }
 
 /* ─── Magpie gateway sources (display-only, own upstream refresh) ─── */
-.qp-body > .qa-sec + .qm-magpie {
-  border-top: 1px solid var(--line);
-}
 .qm-magpie-refresh {
   flex: none;
   display: inline-flex;
@@ -942,88 +844,6 @@ progress.q-ring.is-unavailable {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.qm-magpie-refresh:where(:not(.cq-cloud)).is-spinning svg {
-  animation: q-spin .75s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .qm-magpie-refresh.is-spinning svg {
-    animation: none;
-  }
-}
-.qa-name {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--fg);
-  white-space: nowrap;
-}
-.qa-plan {
-  font-size: 11.5px;
-  color: var(--fg-3);
-  white-space: nowrap;
-  flex: none;
-}
-.qa-model {
-  font-size: 11px;
-  font-family: var(--mono);
-  color: var(--fg-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.qa-model::before {
-  content: "·";
-  margin-right: 5px;
-  opacity: .7;
-}
-.qa-state {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--fg-3);
-  white-space: nowrap;
-  flex: none;
-}
-.qa-state.is-low {
-  color: var(--attn);
-}
-.qa-state.is-exhausted {
-  color: var(--q-danger);
-}
-
-.qa-meters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
-}
-.qm-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  gap: 4.5px;
-}
-.qm-row.is-expired {
-  opacity: .56;
-}
-.qm-row.is-bottleneck {
-  margin: -1px -8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--q-bn-bg);
-  box-shadow: inset 0 0 0 1px var(--q-bn-line);
-}
-.qm-row.is-bottleneck.is-low {
-  background: var(--q-attn-soft);
-  box-shadow: inset 0 0 0 1px var(--q-attn-line);
-}
-.qm-row.is-bottleneck.is-exhausted {
-  background: var(--q-danger-soft);
-  box-shadow: inset 0 0 0 1px var(--q-danger-line);
-}
-.qm-row.is-bottleneck .qm-lbl {
-  color: var(--fg);
-  font-weight: 550;
-}
 .qm-tag {
   flex: none;
   display: inline-flex;
@@ -1037,135 +857,11 @@ progress.q-ring.is-unavailable {
   line-height: 1.45;
   white-space: nowrap;
 }
-.qm-tag.is-low {
-  background: color-mix(in srgb, var(--attn) 18%, transparent);
-  color: var(--attn);
-}
 .qm-tag.is-exhausted {
   background: var(--q-danger-soft);
   color: var(--q-danger);
 }
-.qm-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  min-width: 0;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.35;
-}
-.qm-left {
-  display: flex;
-  align-items: baseline;
-  flex: 1 1 auto;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-.qm-lbl {
-  color: var(--fg-2);
-  white-space: nowrap;
-}
-.qm-reset {
-  font-size: 11px;
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.qm-meter {
-  position: relative;
-}
-.qm-pace-mark {
-  position: absolute;
-  inset-block: -2px;
-  margin-inline-start: -1px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--fg);
-  box-shadow: 0 0 0 1px var(--bg);
-  pointer-events: none;
-}
-.qm-pct {
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
-.qm-pct.is-low {
-  color: var(--attn);
-}
-.qm-pct.is-exhausted {
-  color: var(--q-danger);
-}
-
-/* Native semantic <progress> bar (separate -webkit / -moz rules per modern-web-guidance) */
-progress.q-bar {
-  appearance: none;
-  -webkit-appearance: none;
-  display: block;
-  width: 100%;
-  height: 4px;
-  border: 0 solid;
-  border-radius: 999px;
-  overflow: clip;
-  background: var(--q-bar-track);
-  --bar-c: var(--q-bar-fill);
-}
-progress.q-bar.is-low {
-  --bar-c: var(--attn);
-}
-progress.q-bar.is-exhausted {
-  --bar-c: var(--q-danger);
-}
-progress.q-bar::-webkit-progress-bar {
-  background: transparent;
-}
-progress.q-bar::-webkit-progress-value {
-  background: var(--bar-c);
-  border-radius: 999px;
-  transition: inline-size .3s ease-out;
-}
-progress.q-bar::-moz-progress-bar {
-  background: var(--bar-c);
-  border-radius: 999px;
-  transition: inline-size .3s ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  progress.q-bar::-webkit-progress-value { transition: none; }
-  progress.q-bar::-moz-progress-bar { transition: none; }
-}
-
-.qm-compact {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
-  font-size: 11.5px;
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-}
-.qm-compact.is-bottleneck {
-  margin: -1px -8px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: var(--q-bn-bg);
-  box-shadow: inset 0 0 0 1px var(--q-bn-line);
-  color: var(--fg);
-}
-.qm-compact.is-bottleneck .qm-lbl {
-  color: var(--fg);
-  font-weight: 550;
-}
 @media (forced-colors: active) {
-  .qm-row.is-bottleneck,
-  .qm-compact.is-bottleneck {
-    outline: 1px solid Highlight;
-    box-shadow: none;
-  }
   .qm-tag,
   .qa-stale,
   .qp-alert {
@@ -1182,14 +878,6 @@ progress.q-bar::-moz-progress-bar {
   font-size: 12px;
   line-height: 1.45;
   color: var(--fg-2);
-}
-.qa-sec.is-unavailable .qa-name {
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.qa-sec.is-unavailable .qa-plan,
-.qa-sec.is-unavailable .qa-updated {
-  color: var(--q-muted-sub);
 }
 .qa-note.is-unavailable {
   color: var(--q-muted-fg);
@@ -1552,17 +1240,19 @@ progress.q-bar::-moz-progress-bar {
   background: var(--q-bar-low);
 }
 
-/* One grid spans the desktop body and every block and entry subgrids it: the
-   agent, then per window its label, bar, percentage and reset time. Each column
-   fits its widest cell across all sources (up to a cap), so windows line up and
-   stay whole in any language or reading font. */
-#quota-popover:not(.is-sheet) .qp-body {
+/* One grid spans the body and every block and entry subgrids it: the agent,
+   then per window its label, bar, percentage and reset time. Each column fits
+   its widest cell across all sources (up to a cap), so windows line up and stay
+   whole in any language or reading font. */
+.qp-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(128px) minmax(64px, 120px) auto fit-content(164px);
+  /* Not auto: that squeezes the overflow-hidden alert once the body scrolls. */
+  grid-auto-rows: max-content;
   column-gap: 12px;
   align-content: start;
 }
-#quota-popover:not(.is-sheet) .qp-body > *,
+.qp-body > *,
 .qp-body .cq-block > * {
   grid-column: 1 / -1;
 }
@@ -1750,6 +1440,38 @@ progress.q-bar::-moz-progress-bar {
 }
 .qp-body .cq-mutedrow small.cq-bad {
   color: var(--attn);
+}
+/* The sheet is too narrow for a column beside the agent: the agent takes a line
+   of its own and its window rows line up under the name. Nothing hovers on a
+   phone, so text that would be cut on the desktop wraps instead. */
+#quota-popover.is-sheet .qp-body {
+  --q-gutter: max(14px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  grid-template-columns: calc(var(--q-gutter) + 20px) fit-content(116px) minmax(48px, 1fr) auto fit-content(calc(var(--q-gutter) + 112px));
+  column-gap: 10px;
+}
+#quota-popover.is-sheet .cq-block {
+  margin-inline: var(--q-gutter);
+}
+#quota-popover.is-sheet .cq-ent:not(.cq-stat) > .cq-id {
+  grid-column: 1 / -1;
+  grid-row: auto !important; /* over the inline row span */
+}
+#quota-popover.is-sheet .cq-lbl {
+  grid-column: 2;
+}
+#quota-popover.is-sheet :is(.cq-lbl, .cq-time, .cq-status > span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#quota-popover.is-sheet .qa-err-detail {
+  display: block; /* no two-line clamp */
+}
+#quota-popover.is-sheet .cq-ent.cq-stat {
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+}
+/* The cooldown label takes the sample age's place, so the name keeps its width. */
+#quota-popover.is-sheet .cq-cloud:disabled:not(.is-spinning) + .cq-ago {
+  display: none;
 }
 @media (pointer: coarse) {
   .qp-body .cq-heading,

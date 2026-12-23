@@ -1614,7 +1614,7 @@ assert.ok(cssSrc.includes("background-clip: border-area") && cssSrc.includes("@s
 assert.ok(cssSrc.includes("forced-colors: active") && cssSrc.includes("forced-color-adjust: none"), "ring must support forced-colors mode");
 assert.ok(cssSrc.includes("@supports (position-area: block-start)"), "anchor positioning inset:auto must be gated inside @supports");
 assert.ok(cssSrc.includes("transition-behavior: allow-discrete") && cssSrc.includes("overlay") && cssSrc.includes("@starting-style"), "top-layer popover must use allow-discrete + overlay + @starting-style");
-assert.ok(cssSrc.includes("progress.q-bar::-webkit-progress-value") && cssSrc.includes("progress.q-bar::-moz-progress-bar"), "progress bar pseudo-elements must be styled separately");
+assert.ok(cssSrc.includes("progress.q-ring::-webkit-progress-value") && cssSrc.includes("progress.q-ring::-moz-progress-bar"), "progress ring pseudo-elements must be styled separately");
 assert.ok(!cssSrc.includes("::-webkit-progress-value,") && !cssSrc.includes("::-moz-progress-bar,"), "never group -webkit- and -moz- progress pseudo-elements");
 assert.ok(!htmlSrc.includes('role="menu"') && !htmlSrc.includes('aria-haspopup="menu"'), "popover trigger/panel must not falsely claim ARIA menu semantics");
 
@@ -1628,7 +1628,6 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 for (const k of [
   "quota.activeMinTag",
   "quota.minTag",
-  "quota.progressBottleneck",
   "quota.unavailableHeadline",
   "quota.unavailableShort",
   "quota.activeUnavailable",
@@ -2631,7 +2630,7 @@ assert.strictEqual(navBtn.getAttribute("aria-expanded"), "false");
 
   // 6e. quota.js / quota.css carry the freshness, over-quota alert and machine-group helpers
   assert.ok(jsSrc.includes("summarizeFreshness") && jsSrc.includes("collectOverAlerts") && jsSrc.includes("/api/quota?machine=all"), "web/quota.js must carry freshness, over-alert and all-machine helpers");
-  assert.ok(cssSrc.includes(".qa-stale") && cssSrc.includes(".qp-alert") && cssSrc.includes(".qm-machine-group"), "web/quota.css must style stale, alert and machine-group states");
+  assert.ok(cssSrc.includes(".qa-stale") && cssSrc.includes(".qp-alert") && cssSrc.includes(".cq-block"), "web/quota.css must style stale, alert and source-block states");
 }
 
 // ─── 7. Three-State UX Distinction: API Error/503 vs No Rolling Quota vs True 0% Exhausted ───
@@ -2648,7 +2647,7 @@ assert.strictEqual(navBtn.getAttribute("aria-expanded"), "false");
   assert.ok(fallbackRingBlock && !/danger|attn/i.test(fallbackRingBlock[0]), "fallback ring must use calm neutral tokens, never red/amber");
   assert.ok(cssSrc.includes("progress.q-ring.is-unavailable"), "muted dashed ring style must exist");
   assert.ok(cssSrc.includes(".qp-ctx-hint.is-unavailable"), "frameless muted active hint style must exist");
-  assert.ok(cssSrc.includes(".qa-sec.is-unavailable") && cssSrc.includes(".qa-err-detail"), "muted error section and secondary detail styles must exist");
+  assert.ok(cssSrc.includes(".cq-ent.is-unavailable") && cssSrc.includes(".qa-err-detail"), "muted error section and secondary detail styles must exist");
   assert.ok(cssSrc.includes("prefers-contrast: more"), "muted styles must reinforce contrast for prefers-contrast: more");
   const unavailBlock = cssSrc.match(/progress\.q-ring\.is-unavailable\s*\{[^}]*\}/);
   assert.ok(unavailBlock && !/danger|attn/i.test(unavailBlock[0]), "unavailable ring must use neutral gray, never red/amber");

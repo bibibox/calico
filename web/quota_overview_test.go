@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The desktop grouped overview: block order and default folds, one row per
+// The grouped overview: block order and default folds, one row per
 // window in shared columns, status rows for agents without a reading, the
 // Magpie secondary fold, and view state that survives SSE, renames and
 // reloads without ever fetching.
@@ -283,7 +283,7 @@ const DEV = 'data-quota-magpie="s:|devbox"';
   html = e.html();
   assert.ok(folded("gone") && html.indexOf('"s:|pair"') < html.indexOf('"s:|gone"'));
 
-  // 9. Local machine first even when listed later; the narrow sheet keeps the flat list.
+  // 9. Local machine first even when listed later; the phone sheet shows the same overview.
   const mm = createHarness({ lang: "en" });
   await mm.load({ updated_at: at(0), agents: local, magpies: [devbox], machines: [
     { machine: "mac", name: "MacBook", online: true, updated_at: at(0), agents: [local[0]] },
@@ -292,9 +292,13 @@ const DEV = 'data-quota-magpie="s:|devbox"';
   html = mm.html();
   assert.ok(html.indexOf(LOCAL) < html.indexOf('data-quota-machine-group="mac"') && html.includes('hub<span class="cq-origin">Local</span>'));
   assert.ok(html.includes(">Resets in 6d 11h</span>") && block(html, DEV).includes("7 accounts <span class=\"cq-issue\">2 issues</span>"));
+  const desk = createHarness();
+  await desk.load(snap());
+  const deskHtml = desk.html();
   const sheet = createHarness({ narrow: true });
   await sheet.load(snap());
-  assert.ok(sheet.html().includes('class="qm-machine-group qm-magpie"') && !sheet.html().includes("cq-block"));
+  assert.ok(sheet.getEl("#quota-popover").classList.contains("is-sheet"));
+  assert.equal(sheet.html(), deskHtml, "the sheet and the desktop panel share one markup");
 })().then(() => console.log("web quota overview tests ok")).catch((err) => {
   console.error(err);
   process.exitCode = 1;

@@ -510,21 +510,6 @@
     return k;
   }
 
-  function stripProviderPrefix(raw) {
-    const s = String(raw || "").trim();
-    if (!s) return "";
-    if (s.includes("/") && !/\s\/\s/.test(s)) {
-      const parts = s.split("/").filter(Boolean);
-      if (parts.length >= 2) return parts[parts.length - 1];
-    }
-    return s;
-  }
-
-  function shortModelLabel(raw) {
-    const s = stripProviderPrefix(raw);
-    return s.length > 32 ? s.slice(0, 31) + "…" : s;
-  }
-
   function quotaDisplayEntry(ag, ref, nowMs) {
     const pool = ag.pools?.[ref.pool];
     const win = pool?.windows?.[ref.window];
@@ -876,7 +861,6 @@
           summary,
           scope: sel.matchMode,
           activeKind: ctx.kind,
-          activeModel: ctx.model,
           activeMachine: ctx.machine,
           hasGlobalAlert: overAlerts.length > 0,
           bottleneck: {
@@ -952,7 +936,6 @@
           summary: `${activeInfo.reason} · ${fallbackPart}`,
           scope: "fallback",
           activeKind: ctx.kind,
-          activeModel: ctx.model,
           activeMachine: ctx.machine,
           hasGlobalAlert: overAlerts.length > 0,
           bottleneck: {
@@ -993,7 +976,6 @@
         summary: activeInfo.reason,
         scope: "unavailable",
         activeKind: ctx.kind,
-        activeModel: ctx.model,
         activeMachine: ctx.machine,
         hasGlobalAlert: overAlerts.length > 0,
         bottleneck: null,
@@ -1022,7 +1004,6 @@
           summary: headline,
           scope: "unavailable",
           activeKind: ctx.kind,
-          activeModel: ctx.model,
           activeMachine: ctx.machine,
           hasGlobalAlert: overAlerts.length > 0,
           bottleneck: null,
@@ -1043,7 +1024,6 @@
         summary: tr("common.view", "查看"),
         scope: "unknown",
         activeKind: ctx.kind,
-        activeModel: ctx.model,
         activeMachine: ctx.machine,
         hasGlobalAlert: overAlerts.length > 0,
         bottleneck: null,
@@ -1084,7 +1064,6 @@
       summary,
       scope: "all",
       activeKind: ctx.kind,
-      activeModel: ctx.model,
       activeMachine: ctx.machine,
       hasGlobalAlert: overAlerts.length > 0,
       bottleneck: {
@@ -1460,8 +1439,7 @@
 
   const windowPct = (w) => (Number.isFinite(w?.remaining_pct) ? Math.max(0, Math.min(100, Math.round(w.remaining_pct))) : 0);
 
-  // windowView is what the narrow list and the desktop rows both show for one
-  // window: its percentage, level, pacing, reset and over-limit tag.
+  // windowView is what a row shows for one window: its percentage, level, pacing, reset and over-limit tag.
   function windowView(w, nowMs, canShowPacing) {
     const over = isWindowOver(w);
     const pct = windowPct(w);
@@ -1488,202 +1466,7 @@
     ? `<div class="${cls}">${esc(getClaudeOptinGuide()).replace("~/.claude/settings.json", "<code>~/.claude/settings.json</code>")}</div>`
     : "");
 
-  function renderAgentSection(ag, mg, { nowMs, sum, bn, isScopedActive, bnTagText }) {
-    let agMin = Infinity;
-    let anyExpired = false;
-    let anyOver = false;
-    let activeWin = 0;
-    if (ag.status === "ok" && Array.isArray(ag.pools)) {
-      for (const p of ag.pools) {
-        for (const w of (p.windows || [])) {
-          if (isWindowExpired(w, nowMs)) {
-            anyExpired = true;
-            continue;
-          }
-          const over = isWindowOver(w);
-          if (over) anyOver = true;
-          if (typeof w.remaining_pct === "number" || over) {
-            activeWin++;
-            const val = over ? 0 : w.remaining_pct;
-            if (val < agMin) agMin = val;
-          }
-        }
-      }
-    }
-    const agLevel = activeWin > 0
-      ? ((anyOver || agMin === 0) ? "exhausted" : agMin < LOW_THRESHOLD ? "low" : "normal")
-      : (anyExpired ? "expired" : "normal");
-
-    let stateHtml = "";
-    if (agLevel === "exhausted") stateHtml = `<span class="qa-state is-exhausted">${esc(tr("quota.stateExhausted", "已触限"))}</span>`;
-    else if (agLevel === "low") stateHtml = `<span class="qa-state is-low">${esc(tr("quota.stateLow", "余量偏低"))}</span>`;
-    else if (agLevel === "expired") stateHtml = `<span class="qa-state">${esc(tr("quota.stateExpired", "已到重置点"))}</span>`;
-
-    const sameMachine = !bn || (bn.machine || "") === (mg.machine || "");
-    const isActiveAg = !!(bn && sameMachine && ag.kind === bn.kind && isScopedActive);
-    const activeModelBadge = isActiveAg && sum.activeModel
-      ? `<span class="qa-model" title="${esc(sum.activeModel)}">${esc(shortModelLabel(sum.activeModel))}</span>`
-      : "";
-
-    // Magpie accounts only ever show their own sample time, never the panel's.
-    const fallbackTs = mg.magpie ? "" : (mg.updated_at || snapshot?.updated_at || "");
-    const agUpdatedAt = ag.updated_at || fallbackTs;
-    const canShowPacing = mg.online !== false && !isAgentStale(ag, nowMs, agUpdatedAt);
-    const idPrefix = mg.idPrefix ?? (mg.machine ? `${mg.machine}-` : "");
-    const linkHtml = consoleLink(ag);
-
-    let innerHtml = "";
-    let hasMeters = false;
-    if (ag.status === "ok" && Array.isArray(ag.pools) && ag.pools.length) {
-      const rows = [];
-      let wIdx = 0;
-      for (let poolIdx = 0; poolIdx < ag.pools.length; poolIdx++) {
-        const pool = ag.pools[poolIdx];
-        if (pool.compact_full) {
-          const label = pool.group
-            ? tr("quota.poolFullGroup", "{group} 池 · 100% 满额", { group: pool.group })
-            : tr("quota.poolFullOther", "其余模型池 · 100% 满额");
-          const isBnPool = !!(bn && sameMachine && bn.kind === ag.kind && bn.poolIndex === poolIdx);
-          if (isBnPool) {
-            rows.push(`
-              <div class="qm-compact is-bottleneck" data-quota-bottleneck="true">
-                <span class="qm-left">
-                  <span class="qm-lbl">${esc(label)}</span>
-                  <span class="qm-tag">${esc(bnTagText)}</span>
-                </span>
-              </div>
-            `);
-          } else {
-            rows.push(`<div class="qm-compact"><span>${esc(label)}</span></div>`);
-          }
-          continue;
-        }
-        const wins = pool.windows || [];
-        for (let winIdx = 0; winIdx < wins.length; winIdx++) {
-          const w = wins[winIdx];
-          wIdx++;
-          const { over, pct, expired, cls, pace, paceTitle, resetTxt, overTag } = windowView(w, nowMs, canShowPacing);
-          const paceMarkHtml = pace
-            ? `<span class="qm-pace-mark" aria-hidden="true" style="inset-inline-start:${Number(pace.expected.toFixed(2))}%"></span>`
-            : "";
-          const isBnWin = !expired && !!(bn && sameMachine && bn.kind === ag.kind && bn.poolIndex === poolIdx && bn.winIndex === winIdx);
-          const winLbl = locQ(w.label || w.id);
-          const title = pool.group ? `${pool.group} · ${winLbl}` : winLbl;
-          const lblId = `qm-${esc(idPrefix + ag.kind)}-${wIdx}`;
-          const baseValText = tr("quota.progressAria", "剩余 {pct}%{reset}", {
-            pct,
-            reset: resetTxt ? tr("quota.progressComma", "，{reset}", { reset: resetTxt }) : "",
-          });
-          const valText = [
-            baseValText,
-            isBnWin ? tr("quota.progressBottleneck", "，{tag}", { tag: bnTagText }) : "",
-            paceTitle ? tr("quota.progressComma", "，{reset}", { reset: paceTitle }) : "",
-          ].join("");
-          const rowCls = [
-            "qm-row",
-            expired ? "is-expired" : "",
-            !expired && over ? "is-over" : "",
-            isBnWin ? "is-bottleneck" : "",
-            (isBnWin || (!expired && over)) && cls ? cls : "",
-          ].filter(Boolean).join(" ");
-          const overTagHtml = overTag ? `<span class="qm-tag is-exhausted">${esc(overTag)}</span>` : "";
-          rows.push(`
-            <div class="${rowCls}"${isBnWin ? ' data-quota-bottleneck="true"' : ""}${!expired && over ? ' data-quota-over="true"' : ""}${paceTitle ? ` title="${esc(paceTitle)}"` : ""}>
-              <div class="qm-top">
-                <span class="qm-left">
-                  <span class="qm-lbl" id="${lblId}">${esc(title)}</span>
-                  ${overTagHtml}
-                  ${isBnWin ? `<span class="qm-tag${cls ? " " + cls : ""}">${esc(bnTagText)}</span>` : ""}
-                  ${resetTxt ? `<span class="qm-reset">${esc(resetTxt)}</span>` : ""}
-                </span>
-                <span class="qm-pct ${cls}">${pct}%</span>
-              </div>
-              <div class="qm-meter">
-                <progress class="q-bar ${cls}" value="${pct}" max="100" aria-labelledby="${lblId}" aria-valuetext="${esc(valText)}"></progress>
-                ${paceMarkHtml}
-              </div>
-            </div>
-          `);
-        }
-      }
-      if (rows.length > 0) {
-        hasMeters = true;
-        innerHtml = `<div class="qa-meters">${rows.join("")}</div>`;
-        if (ag.note) {
-          innerHtml += `<div class="qa-note is-sub"><span>${esc(locQ(ag.note))}</span></div>`;
-        }
-      }
-    }
-
-    const unavailKind = hasMeters ? "" : classifyUnavailableAgent(ag, nowMs);
-    const isUnavailableSec = !hasMeters && unavailKind === "error";
-
-    if (!hasMeters) {
-      if (ag.status === "optin") {
-        innerHtml = `
-          <div class="qa-note">
-            <span>${esc(ag.note ? locQ(ag.note) : tr("quota.optinFallback", "按对话被动同步 · 未开启状态行采集"))}</span>
-            ${claudeGuideToggle()}
-          </div>
-          ${claudeGuide()}
-        `;
-      } else if (ag.status === "external") {
-        innerHtml = `
-          <div class="qa-note">
-            <span>${esc(ag.note ? locQ(ag.note) : tr("quota.externalFallback", "CLI 未开放实时额度接口"))}</span>
-            ${linkHtml}
-          </div>
-        `;
-      } else if (isUnavailableSec) {
-        const headline = tr("quota.unavailableHeadline", "暂未获取到额度");
-        const rawDetail = ag.note ? locQ(ag.note).trim() : "";
-        const showDetail = rawDetail && rawDetail !== headline && rawDetail !== tr("quota.unavailFallback", "暂不可用");
-        innerHtml = `
-          <div class="qa-note is-unavailable" data-quota-unavailable="true">
-            <span class="qa-unavail-msg">${esc(headline)}</span>
-            ${linkHtml}
-          </div>
-          ${showDetail ? `<div class="qa-err-detail" data-quota-err-detail="true" title="${esc(rawDetail)}">${esc(rawDetail)}</div>` : ""}
-        `;
-      } else {
-        innerHtml = `
-          <div class="qa-note">
-            <span>${esc(ag.note ? locQ(ag.note) : tr("quota.noRollingFallback", "当前无周期额度"))}</span>
-            ${linkHtml}
-          </div>
-        `;
-      }
-    }
-
-    const agStale = !isUnavailableSec && isAgentStale(ag, nowMs, fallbackTs);
-    const updatedHtml = agUpdatedAt
-      ? `<time class="qa-updated${agStale ? " is-stale" : ""}" datetime="${esc(agUpdatedAt)}" title="${esc(agUpdatedAt)}">${esc(formatUpdatedAgo(agUpdatedAt, nowMs))}</time>`
-      : (mg.magpie ? `<span class="qa-updated is-stale">${esc(tr("quota.sampledUnknown", "采样时间未知"))}</span>` : "");
-    const staleHtml = agStale
-      ? `<span class="qa-stale" data-quota-stale="true">${esc(tr("quota.staleBadge", "滞后"))}</span>`
-      : "";
-    const statusAttr = isUnavailableSec ? "unavailable" : (ag.status || "");
-
-    return `
-      <section class="qa-sec${isActiveAg ? " is-active-agent" : ""}${agStale ? " is-stale" : ""}${isUnavailableSec ? " is-unavailable" : ""}" data-quota-kind="${esc(ag.kind)}" data-quota-status="${esc(statusAttr)}"${mg.machine ? ` data-quota-machine="${esc(mg.machine)}"` : ""}>
-        <div class="qa-head">
-          <div class="qa-id">
-            <h3 class="qa-name">${esc(ag.name || ag.kind)}</h3>
-            ${ag.plan ? `<span class="qa-plan">${esc(locQ(ag.plan))}</span>` : ""}
-            ${activeModelBadge}
-          </div>
-          <div class="qa-meta">
-            ${updatedHtml}
-            ${staleHtml}
-            ${stateHtml}
-          </div>
-        </div>
-        ${innerHtml}
-      </section>
-    `;
-  }
-
-  // The desktop success tick holds 1.5s, then crossfades 150ms back into the cloud (quota.css).
+  // The success tick holds 1.5s, then crossfades 150ms back into the cloud (quota.css).
   const MAGPIE_OK_MS = 1650;
 
   function magpieButtonState(id, nowMs) {
@@ -1740,32 +1523,6 @@
       : tr("quota.magpieEmpty", "Magpie 暂无可见账号");
     const empty = mp.accounts.length || errText ? "" : `<div class="qa-note qm-machine-msg"><span>${esc(msg)}</span></div>`;
     return { head, empty };
-  }
-
-  function renderMagpieGroup(mp, idx, { nowMs, groups, multiMach }) {
-    const id = magpieId(mp);
-    const btn = magpieButtonState(id, nowMs);
-    const name = mp.name || "Magpie";
-    const machName = multiMach && mp.machine
-      ? (groups.find((g) => g.machine === mp.machine)?.name || mp.machine)
-      : "";
-    const notes = magpieNotes(mp, btn);
-    const mg = { machine: mp.machine || "", online: true, updated_at: "", magpie: true, idPrefix: `mp${idx}-` };
-    const ctx = { nowMs, sum: {}, bn: null, isScopedActive: false, bnTagText: "" };
-    const list = mp.accounts.length ? mp.accounts.map((ag) => renderAgentSection(ag, mg, ctx)).join("") : notes.empty;
-    return `
-      <div class="qm-machine-group qm-magpie" data-quota-magpie="${esc(id)}">
-        <div class="qm-machine-head">
-          <span class="qm-machine-id">
-            <span class="qm-machine-name" title="${esc(mp.fetched_at || "")}">${esc(name)}</span>
-            ${machName ? `<span class="qm-machine-tag">${esc(machName)}</span>` : ""}
-            ${mp.stale ? `<span class="qa-stale" data-quota-stale="true">${esc(tr("quota.staleBadge", "滞后"))}</span>` : ""}
-          </span>
-          ${magpieRefreshButton(id, btn, name, "qm-magpie-refresh", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg>')}
-        </div>
-        ${notes.head}${list}
-      </div>
-    `;
   }
 
   // Refreshes one source upstream; paintMagpieButtons repaints it in place.
@@ -1829,7 +1586,7 @@
     }
   }
 
-  // ─── Desktop grouped overview (the narrow sheet keeps the flat list) ───
+  // ─── Grouped overview (quota.css lays it out for the panel and the sheet) ───
   // One collapsible block per machine and per Magpie source. Every window of
   // an agent with a reading is one row in the same columns: window, bar,
   // percentage and reset. Machine agents without a reading say why; Magpie
@@ -1987,7 +1744,7 @@
 
   // A machine agent without a reading keeps its row and says why, beside its
   // console link or the Claude opt-in guide. An error reads as unknown, not as
-  // an alarm: a muted headline over its reason, as in the narrow list.
+  // an alarm: a muted headline over its reason.
   function overviewStatusEntry(ag, nowMs) {
     const { kind, text } = agentStatus(ag, nowMs);
     const error = kind === "error";
@@ -2087,8 +1844,8 @@
       // Accounts carry the upstream sample time; the newest one dates the source.
       const sampleMs = magpieSampleMs(mp);
       const sampled = Number.isFinite(sampleMs) ? new Date(sampleMs).toISOString() : "";
-      const mg = { machine: mp.machine || "", online: true, updated_at: "", magpie: true, sampled, idPrefix: `mp${idx}-` };
-      const mctx = { nowMs, sum: {}, bn: null, isScopedActive: false, bnTagText: "" };
+      const mg = { machine: mp.machine || "", online: true, updated_at: "", magpie: true, sampled };
+      const mctx = { nowMs, bn: null, bnTagText: "" };
       const label = qualifier ? `${name} · ${qualifier}` : name;
       // A name that already reads "Magpie" (the default, with or without a
       // qualifier) says where it comes from; the source tag would just repeat it.
@@ -2256,41 +2013,8 @@
       `);
     }
 
-    if (!isNarrow()) {
-      parts.push(renderQuotaOverview(groups, magpies, { nowMs, sum, bn, isScopedActive, bnTagText }));
-      paintOverview(body, parts.join(""));
-      return;
-    }
-
-    // 3. Machine groups (grouped cleanly when >1 machine; flat when single machine)
-    for (const mg of groups) {
-      const agents = visibleAgents(mg);
-      const secHtml = agents.map((ag) => renderAgentSection(ag, mg, { nowMs, sum, bn, isScopedActive, bnTagText })).join("");
-      if (!multiMach) {
-        parts.push(secHtml);
-        continue;
-      }
-      // A machine whose only quota source is Magpie is shown by its Magpie group.
-      if (!agents.length && !mg.error && mg.magpies.length) continue;
-      const mName = mg.name || (mg.local ? tr("quota.localMachine", "本机") : mg.machine);
-      const mBody = agents.length ? secHtml : machineNote(mg);
-      parts.push(`
-        <div class="qm-machine-group" data-quota-machine-group="${esc(mg.machine || "local")}">
-          <div class="qm-machine-head">
-            <span class="qm-machine-id">
-              <span class="qm-machine-name">${esc(mName)}</span>
-              ${mg.local ? `<span class="qm-machine-tag">${esc(tr("quota.localTag", "本机"))}</span>` : ""}
-            </span>
-            ${mg.refreshing ? `<span class="qm-machine-status">${esc(tr("quota.syncing", "同步中…"))}</span>` : ""}
-          </div>
-          ${mBody}
-        </div>
-      `);
-    }
-
-    // 4. Magpie gateway sources: display-only, each with its own upstream refresh.
-    magpies.forEach((mp, idx) => parts.push(renderMagpieGroup(mp, idx, { nowMs, groups, multiMach })));
-    body.innerHTML = parts.join("");
+    parts.push(renderQuotaOverview(groups, magpies, { nowMs, bn, bnTagText }));
+    paintOverview(body, parts.join(""));
   }
 
   function clearPopoverPosition(pop) {
@@ -3565,14 +3289,6 @@
         lastTrigger = resolveTrigger(lastTrigger);
         positionPopover(pop, lastTrigger);
         const nowSheet = pop.classList.contains("is-sheet");
-        if (nowSheet !== wasSheet) {
-          // The body markup is built for one of the two layouts, so crossing the
-          // narrow threshold while open has to redraw it — otherwise the desktop
-          // panel keeps the sheet's rows and vice versa. Re-place afterwards
-          // since the swap changes the panel's height.
-          renderPopoverBody();
-          positionPopover(pop, lastTrigger);
-        }
         if (nowSheet && !wasSheet) ensureSheetStacking(pop);
         else if (!nowSheet && wasSheet) hideScrim();
         setExpandedAria(true);
