@@ -2334,6 +2334,8 @@ html.is-idle .inplace-receipt .rr-ico {
 .td-text .md-code {
   margin: 6px 0 10px;
 }
+/* Labels and buttons are no part of what is copied or quoted. */
+.md-code-bar, .md-code-fold-btn, .md-float-acts { user-select: none; -webkit-user-select: none; }
 .md-code-bar {
   display: flex;
   align-items: center;

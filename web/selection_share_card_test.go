@@ -542,7 +542,7 @@ function runSelectionRuntime(label, appSrc) {
   const tdNode2 = makeEl("div", { cls: "td-node", dataset: { entryId: "e2" }, children: [tdNode2Text] });
   tdList.appendChild(tdNode2);
 
-  const start = appSrc.indexOf("function initSelectionQuoteReply()");
+  const start = appSrc.indexOf("function quoteIntoDraft(");
   const end = appSrc.indexOf("// ───────────────────────────── Inline cite input", start);
   assert.equal(start >= 0 && end > start, true, label + ": found selection module slice");
 
@@ -683,6 +683,62 @@ function runSelectionRuntime(label, appSrc) {
   };
   docObj.dispatch("pointerup");
   assert.equal(pop.classList.contains("is-open"), false, label + ": 1-char selection stays closed");
+
+  // 4c2) A session's page: the bar quotes into its draft (below what is there, layout kept) and offers no share card
+  const draft = { value: "note", focused: 0, setSelectionRange(a, b) { this.at = [a, b]; }, focus() { this.focused++; } };
+  const paneForm = makeWidget("composer", "FORM"), extForm = makeWidget("x-composer", "FORM"), extDraft = { ...draft, value: "" };
+  paneForm.offsetParent = {};
+  byId["#composer"] = paneForm;
+  byId["#x-composer"] = extForm;
+  byId["#x-input"] = extDraft;
+  sandbox.paneInput = draft;
+  sandbox.viewScroller = () => chatBg;
+  sandbox.location = { hash: "#/p/w1:p1" };
+  sandbox.insertPastedText = (el, text) => { el.value += text; };
+  const thread = makeWidget("thread", "DIV");
+  const reply = makeEl("div", { cls: "msg assistant", children: [makeEl("pre", { children: ["server:\n  port: 8080"] })] });
+  const reply2 = makeEl("div", { cls: "msg assistant", children: ["later"] });
+  thread.appendChild(reply);
+  thread.appendChild(reply2);
+  const rect = { top: 240, bottom: 264, left: 300, right: 560, width: 260, height: 24 };
+  const pickIn = (a, b, text) => {
+    const r = makeRange(a, b, null, rect);
+    activeSel = { isCollapsed: false, rangeCount: 1, toString: () => text, getRangeAt: () => r, removeAllRanges() { this.isCollapsed = true; this.rangeCount = 0; } };
+    docObj.dispatch("pointerup");
+    return pop.classList.contains("is-open");
+  };
+  const code = "server: \r\n  port: 8080\n\n\n\nend\n";
+  assert.equal(pickIn(reply.firstChild, reply.firstChild, code), false, label + ": no session bar outside its page");
+  sandbox.view = "pane";
+  assert.equal(pickIn(reply.firstChild, reply2.firstChild, code), false, label + ": no bar across two session messages");
+  paneForm.offsetParent = null;
+  assert.equal(pickIn(reply.firstChild, reply.firstChild, code), false, label + ": no bar where the session takes no message");
+  paneForm.offsetParent = {};
+  assert.equal(pickIn(reply.firstChild, reply.firstChild, code) && popShareBtn.hidden, true, label + ": a session's bar has Quote alone");
+  const top = parseInt(pop.style.top, 10);
+  rect.top -= 60; rect.bottom -= 60;
+  docObj.dispatch("scroll");
+  assert.deepEqual([pop.classList.contains("is-open"), parseInt(pop.style.top, 10)], [true, top - 60], label + ": the session's bar goes along as the page scrolls itself");
+  popBtn.dispatch("pointerdown");
+  popBtn.dispatch("click");
+  assert.equal(draft.value, "note\n\n> server:\n>   port: 8080\n>\n> end\n\n", label + ": quoted below the draft, line by line");
+  assert.deepEqual([draft.at, draft.focused, quoteCalls.length, pop.classList.contains("is-open")], [[4, 4], 1, 0, false], label + ": added at the end, ready to type");
+  const xThread = makeWidget("x-thread", "DIV"), xReply = makeEl("div", { cls: "msg assistant", children: ["outside"] });
+  xThread.appendChild(xReply);
+  sandbox.view = "ext";
+  assert.equal(pickIn(xReply.firstChild, xReply.firstChild, "outside"), false, label + ": no bar on an outside session that takes no message");
+  extForm.offsetParent = {};
+  assert.equal(pickIn(xReply.firstChild, xReply.firstChild, "outside"), true, label + ": an outside session has it too");
+  sandbox.closeSelectionBar();
+  assert.equal(pop.classList.contains("is-open"), false, label + ": a page changed in place closes it");
+  pickIn(xReply.firstChild, xReply.firstChild, "outside");
+  popBtn.dispatch("pointerdown");
+  popBtn.dispatch("click");
+  assert.deepEqual([extDraft.value, draft.focused], ["> outside\n\n", 1], label + ": quoted into its own draft");
+  sandbox.view = "calico";
+  activeSel = { isCollapsed: false, rangeCount: 1, toString: () => "Reuse the floating bar", getRangeAt: () => rDesktop, removeAllRanges() {} };
+  docObj.dispatch("pointerup");
+  assert.equal(pop.classList.contains("is-open") && !popShareBtn.hidden, true, label + ": the main chat keeps Share");
 
   // 4d) Mobile touch: iOS WebKit selection collapse between touchstart and touchend on #sel-quote-bar-share
   touchMode = true;

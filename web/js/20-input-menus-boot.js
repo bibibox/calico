@@ -4878,6 +4878,18 @@
       _armScrolling(el); // measures el, a forced layout: last
     }, { capture: true, passive: true });
   }
+  // Text selected in a session joins its draft as a Markdown quote, on lines of its own at the end, the caret below it
+  // for what to say about it; nothing is sent.
+  function quoteIntoDraft(el, raw) {
+    const text = String(raw || "").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+    if (!el || !text) return;
+    const v = String(el.value || ""), gap = !v || v.endsWith("\n\n") ? "" : v.endsWith("\n") ? "\n" : "\n\n";
+    el.setSelectionRange(v.length, v.length);
+    // Each on its own: the editor folds a long quote, never the lines around it.
+    for (const t of [gap, text.replace(/^(?=.)/gm, "> ").replace(/^$/gm, ">"), "\n\n"]) if (t) insertPastedText(el, t);
+    el.focus({ preventScroll: true });
+  }
+  var closeSelectionBar; // a page changed in place (no hashchange) closes it (route)
   function initSelectionQuoteReply() {
     if (typeof document === "undefined" || typeof window === "undefined" || typeof document.addEventListener !== "function") return;
     const pop = $("#sel-quote-pop");
@@ -4893,6 +4905,7 @@
     const tdBarShareBtn = $("#td-sel-quote-bar-share");
     if (!pop && !mainBar && !tdBar) return;
 
+    const popSep = pop?.querySelector?.(".sel-quote-sep");
     const popBtns = [popBtn, popShareBtn].filter(Boolean);
     const mainBarBtns = [mainBarBtn, mainBarShareBtn].filter(Boolean);
     const tdBarBtns = [tdBarBtn, tdBarShareBtn].filter(Boolean);
@@ -4966,6 +4979,7 @@
     const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); setOpenState(tdBar, tdBarBtns, false); };
     const hideAll = () => { clearTouchCollapseTimer(); activeTarget = null; hideDesktopPop(); hideTouchBars(); };
     hideAll();
+    closeSelectionBar = () => { clearPendingTarget(); hideAll(); };
 
     if (pop && popBtns.length > 1 && noFG) {
       const setPopTab = (k) => popBtns.forEach((b, i) => b.setAttribute?.("tabindex", i === k ? "0" : "-1"));
@@ -5109,6 +5123,14 @@
         return buildTarget("drawer", String(sTd.closest?.(".td-node[data-entry-id]")?.dataset?.entryId || "").trim(), $("#td-body"));
       }
 
+      // 3) A session's own page, while its composer is there to quote into: no chat entry behind it, so no share card
+      const own = startEl.closest?.("#thread .msg, #x-thread .msg");
+      if (own && own === endEl.closest?.("#thread .msg, #x-thread .msg")) {
+        const ext = !!own.closest("#x-thread"), form = ext ? $("#x-composer") : $("#composer");
+        if (view !== (ext ? "ext" : "pane") || !form?.offsetParent) return null;
+        return { scope: "session", input: ext ? $("#x-input") : paneInput, rawText, range: stableRange, scrollEl: viewScroller(), key: `session|${location.hash}|${excerpt}` };
+      }
+
       return null;
     };
 
@@ -5127,7 +5149,9 @@
       lastAppliedAt = 0;
       lastAppliedKey = "";
       activeTarget = target;
+      const inSession = target.scope === "session";
       if (isTouchMode()) {
+        if (inSession) return hideAll();
         hideDesktopPop();
         if (target.scope === "drawer" && tdBar) {
           setOpenState(mainBar, mainBarBtns, false);
@@ -5142,6 +5166,7 @@
       }
       hideTouchBars();
       if (!pop) return;
+      for (const el of [popSep, popShareBtn]) if (el) el.hidden = inSession;
       const rect = getSelectionRect(target.range);
       if (!rect) {
         hideAll();
@@ -5216,6 +5241,12 @@
       clearPendingTarget();
       hideAll();
       try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+      if (t?.scope === "session") {
+        lastAppliedAt = now;
+        lastAppliedKey = applyKey;
+        quoteIntoDraft(t.input, t.rawText);
+        return true;
+      }
       if (!t || !t.entry) return false;
       if (isShare) {
         if (!snap || (!snap.frag && !snap.rawText.trim())) return false;
@@ -5394,10 +5425,11 @@
       scheduleEval();
     });
     document.addEventListener("scroll", () => {
-      if (pop?.classList?.contains("is-open")) {
-        hideDesktopPop();
-        activeTarget = null;
-      }
+      if (!pop?.classList?.contains("is-open")) return;
+      // A session at work scrolls itself as it writes: its bar goes along with the selection.
+      if (activeTarget?.scope === "session") return scheduleEval();
+      hideDesktopPop();
+      activeTarget = null;
     }, { capture: true, passive: true });
     window.addEventListener("resize", () => {
       if (pop?.classList?.contains("is-open")) {
@@ -5405,10 +5437,7 @@
         activeTarget = null;
       }
     }, { passive: true });
-    window.addEventListener("hashchange", () => {
-      clearPendingTarget();
-      hideAll();
-    });
+    window.addEventListener("hashchange", closeSelectionBar);
   }
 
   // ───────────────────────────── Inline cite input & # quick autocomplete

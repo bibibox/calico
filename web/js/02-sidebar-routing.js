@@ -2194,6 +2194,7 @@
     if (activeWorkerKey && (next !== prevView || id !== prevId) && !(next === "calico" && pendingOpenWorker)) {
       closeWorkerDrawer({ immediate: true });
     }
+    if (typeof closeSelectionBar === "function" && (view !== next || prevId !== id)) closeSelectionBar();
     if (prevView === "pane" || prevView === "ext") dropSessJumps(); // not boot's re-route
     if (view === "ext" && (next !== "ext" || id !== extCur)) closeExt();
     if (view === "pane" && (next !== "pane" || id !== current)) { detailPeekMode = ""; closeStream(); }
