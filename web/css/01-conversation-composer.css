@@ -4114,7 +4114,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 #super-composer:has(.sel-quote-bar.is-open) .super-jump,
 #super-composer:has(.chat-undo-bar.is-open) .super-jump,
 #super-composer:has(.cite-suggest:not([hidden])) .super-jump { opacity: 0; pointer-events: none; }
-#v-calico:is(.is-inline-focus, :has(#super-thread form.reply-inline[data-inline-box]:not([hidden]):focus-within)) #super-jump {
+#v-calico.is-inline-focus #super-jump {
   opacity: 0;
   translate: -50% 7px;
   scale: .92;
@@ -4122,7 +4122,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   visibility: hidden;
   transition-duration: 140ms;
 }
-#v-calico:is(.is-inline-focus, :has(#super-thread form.reply-inline[data-inline-box]:not([hidden]):focus-within)) #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
+#v-calico.is-inline-focus #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
   opacity: 1;
   translate: -50% 0;
   scale: 1;
@@ -4141,12 +4141,12 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   @starting-style { .super-jump, .super-jump.stage-return { translate: -50% 0; scale: 1; } }
   .super-jump:where([hidden], [data-closing]),
   .super-jump.stage-return:where([hidden], [data-closing]) { translate: -50% 0; scale: 1; transition-duration: 90ms; }
-  #v-calico:is(.is-inline-focus, :has(#super-thread form.reply-inline[data-inline-box]:not([hidden]):focus-within)) #super-jump {
+  #v-calico.is-inline-focus #super-jump {
     translate: -50% 0;
     scale: 1;
     transition-duration: 90ms;
   }
-  #v-calico:is(.is-inline-focus, :has(#super-thread form.reply-inline[data-inline-box]:not([hidden]):focus-within)) #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
+  #v-calico.is-inline-focus #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
     opacity: 1;
     translate: -50% 0;
     scale: 1;

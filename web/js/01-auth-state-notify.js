@@ -737,6 +737,7 @@
   let sheetAnimCapTimer = 0;
   let liveUpdateMask = 0;
   let liveUpdateRAF = 0;
+  const LIVE_COMPOSE_FALLBACK_MS = 1200; // how long an unfinished IME composition holds redraws back
   let liveComposeTimer = 0;
   const LIVE_SIDE = 1, LIVE_PENDING_BARS = 2, LIVE_SUPER = 4, LIVE_UPDATE_ENTRY = 8, LIVE_HEAD = 16;
   function isAnyMobileSheetAnimating() {
@@ -891,6 +892,10 @@
     if ((mask & LIVE_SUPER) && view === "calico") renderSuper();
   }
   function scheduleLiveUpdates(mask) {
+    if (!mask) { // what a composition held back goes through the same waits as anything new
+      mask = liveUpdateMask;
+      liveUpdateMask = 0;
+    }
     if (calicoScrolling && view === "calico" && !superComposing && !document.hidden && typeof requestAnimationFrame === "function") {
       const deferBits = LIVE_SUPER | (narrow() ? LIVE_SIDE : 0);
       const toDefer = mask & deferBits;
@@ -960,7 +965,7 @@
         liveComposeTimer = setTimeout(() => {
           liveComposeTimer = 0;
           if (liveUpdateMask) flushLiveUpdates();
-        }, 450);
+        }, LIVE_COMPOSE_FALLBACK_MS);
       }
       return;
     }
@@ -987,13 +992,13 @@
       liveComposeTimer = setTimeout(() => {
         liveComposeTimer = 0;
         if (liveUpdateMask) flushLiveUpdates();
-      }, 450);
+      }, LIVE_COMPOSE_FALLBACK_MS);
     };
     const onEnd = () => {
       if (!superComposing) return;
       superComposing = false;
       if (liveComposeTimer) { clearTimeout(liveComposeTimer); liveComposeTimer = 0; }
-      if (liveUpdateMask) flushLiveUpdates();
+      if (liveUpdateMask) scheduleLiveUpdates(0); // the typed text paints first
     };
     el.addEventListener("compositionstart", onStart);
     el.addEventListener("compositionupdate", onUpdate);

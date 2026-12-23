@@ -45,7 +45,7 @@ const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
 // ─── 1. Static CSS contracts ───
-const INLINE_SEL = "#v-calico:is(.is-inline-focus, :has(#super-thread form.reply-inline[data-inline-box]:not([hidden]):focus-within))";
+const INLINE_SEL = "#v-calico.is-inline-focus";
 for (const [label, css] of [["web/app.css", cssSrc]]) {
   const jumpRuleIdx = css.indexOf(INLINE_SEL + " #super-jump {");
   assert.ok(jumpRuleIdx >= 0, label + ": hides #super-jump during inline focus");

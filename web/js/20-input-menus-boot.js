@@ -4862,20 +4862,20 @@
     document.addEventListener("pointerup", () => { _scrollPointerDown = false; }, { capture: true, passive: true });
     document.addEventListener("pointercancel", () => { _scrollPointerDown = false; }, { capture: true, passive: true });
     document.addEventListener("keydown", (ev) => {
-      if (ev && _scrollKeys.has(ev.key)) _markScrollIntent();
+      const t = ev?.target;
+      if (ev && _scrollKeys.has(ev.key) && !(t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || t?.isContentEditable)) _markScrollIntent();
     }, { capture: true, passive: true });
     document.addEventListener("scroll", (ev) => {
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
       const el = ev && ev.target;
       if (!el || el.nodeType !== 1 || !el.classList) return;
-      if (el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1) return;
       const isCalicoViewer = _resolveCalicoViewer(el) === el;
       const isProg = now < programmaticScrollUntil;
       if (isProg && !isCalicoViewer) return;
       const active = el.classList.contains("is-scrolling");
       if (!active && !isProg && !_scrollPointerDown && (now - _userScrollIntentAt) > 1400) return;
-      _armScrolling(el);
+      _armScrolling(el); // measures el, a forced layout: last
     }, { capture: true, passive: true });
   }
   function initSelectionQuoteReply() {
