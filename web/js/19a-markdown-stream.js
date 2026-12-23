@@ -50,7 +50,26 @@
       const trimmed = line.trim();
 
       if (fence) {
-        if (isFenceClosingLine(line, fence.ch, fence.len, Math.max(3, fence.indent))) {
+        const maxCloseIndent = Math.max(3, fence.indent);
+        if (fence.isMarkdown) {
+          const top = fence.nestedStack.length ? fence.nestedStack[fence.nestedStack.length - 1] : null;
+          if (!top || top.isMd) {
+            const nestedOpen = matchNestedFenceOpen(line, fence.ch, top ? top.len : fence.len, maxCloseIndent);
+            if (nestedOpen) {
+              fence.nestedStack.push(nestedOpen);
+              pos = nextPos;
+              continue;
+            }
+          }
+          if (fence.nestedStack.length > 0) {
+            if (isFenceClosingLine(line, fence.ch, fence.nestedStack[fence.nestedStack.length - 1].len, maxCloseIndent)) {
+              fence.nestedStack.pop();
+            }
+            pos = nextPos;
+            continue;
+          }
+        }
+        if (isFenceClosingLine(line, fence.ch, fence.len, maxCloseIndent)) {
           fence = null;
           prevBlockImageOnly = false;
           seenNonBlank = true;
@@ -101,6 +120,8 @@
             len: fm[2].length,
             indent: fCols,
             info: fm[3],
+            isMarkdown: isMarkdownFenceInfo(fm[3]),
+            nestedStack: [],
             openLineOffset: pos,
             bodyStartOffset: nextPos,
           };
