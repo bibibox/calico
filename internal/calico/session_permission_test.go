@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -182,6 +183,83 @@ func TestOwnPerm(t *testing.T) {
 		cfg = c.cfg
 		if got := s.ownPerm(t.Context(), "codex", work); got != c.want || !reflect.DeepEqual(asked, map[string]any{"cwd": work, "includeLayers": false}) {
 			t.Errorf("with %v: %q, want %q (asked %v)", c.cfg, got, c.want, asked)
+		}
+	}
+}
+
+// Claude Code goes to another permission mode as it runs, a key at a time by what its screen shows: no new run, no key more
+// than it takes, none on a dialog, which it would answer, and the first only at rest.
+func TestModelCommandCyclesPerm(t *testing.T) {
+	r := newPaneRig(t)
+	s := r.h.srv
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(r.h.dir, ".claude"))
+	log := filepath.Join(r.h.dir, ".claude", "projects", "p", paneRigNative+".jsonl")
+	os.MkdirAll(filepath.Dir(log), 0o755)
+	os.WriteFile(log, []byte(fmt.Sprintf(`{"type":"user","uuid":"u1","sessionId":%q,"cwd":%q,"message":{"role":"user","content":"hi"}}`+"\n", paneRigNative, r.h.dir)), 0o600)
+	wait := permKeyWait
+	permKeyWait = 300 * time.Millisecond
+	t.Cleanup(func() { permKeyWait = wait })
+	const manual, edits, plan, auto = "  ⏸ manual mode on · ? for shortcuts", "  ⏵⏵ accept edits on (shift+tab to cycle)", "  ⏸ plan mode on (shift+tab to cycle)", "  ⏵⏵ auto mode on (shift+tab to cycle)"
+	dialog := "Ready to code?\n\n❯ 1. Yes, and use auto mode\n  2. No, keep planning\n\nEnter to confirm · Esc to cancel\n"
+	r.mu.Lock()
+	r.cwd = r.h.dir
+	r.mu.Unlock()
+	for _, c := range []struct {
+		why    string
+		round  []string // the screens a key steps through, from the first
+		busy   bool
+		draw   time.Duration // how long a key takes to show
+		turn   bool          // the first key finds a turn just started
+		want   string
+		code   int
+		says   string
+		keys   int
+		ends   string // the mode the state tells right after keys, "" not looked at
+		record string
+	}{
+		{why: "two on", round: []string{manual, edits, plan, auto}, draw: 120 * time.Millisecond, want: "plan", code: 200, keys: 2, ends: "plan", record: "plan"},
+		{why: "round the end", round: []string{auto, manual, edits, plan}, want: "default", code: 200, keys: 1, ends: "default", record: "default"},
+		{why: "in it already", round: []string{plan, auto}, want: "plan", code: 200, record: "plan"},
+		{why: "a turn starts on the way", round: []string{plan, auto, manual}, turn: true, want: "default", code: 200, keys: 2, ends: "default", record: "default"},
+		{why: "not in this one's round", round: []string{manual, edits, plan}, want: "auto", code: 409, says: "perm_restart", keys: 3, ends: "default", record: "bypassPermissions"},
+		{why: "from a mode no key leads back to", round: []string{"  ⏵⏵ don't ask on", manual, edits, plan}, want: "plan", code: 409, says: "perm_restart", record: "bypassPermissions"},
+		{why: "no mode on screen", round: []string{"  ? for shortcuts", plan}, want: "plan", code: 409, says: "perm_restart", record: "bypassPermissions"},
+		{why: "a key that does nothing", round: []string{manual}, want: "plan", code: 409, says: "没能确认", keys: 1, ends: "default", record: "bypassPermissions"},
+		{why: "a dialog after a key", round: []string{manual, dialog, plan}, want: "plan", code: 409, says: "没能确认", keys: 1, record: "bypassPermissions"},
+		{why: "on a dialog", round: []string{dialog, plan}, want: "plan", code: 409, says: "对话框", record: "bypassPermissions"},
+		{why: "at work", round: []string{manual, edits, plan}, busy: true, want: "plan", code: 409, says: "这一轮还没结束", record: "bypassPermissions"},
+	} {
+		at := 0
+		show := func() {
+			if r.screen = c.round[at]; r.screen != dialog {
+				r.screen = askRule + "\n❯\u00a0半句话\n" + askRule + "\n" + c.round[at] + "\n"
+			}
+		}
+		r.mu.Lock()
+		show()
+		r.busy = c.busy
+		r.onKeys = func(string) {
+			at, r.busy = (at+1)%len(c.round), c.turn
+			if c.draw == 0 {
+				show()
+				return
+			}
+			time.AfterFunc(c.draw, func() { r.mu.Lock(); defer r.mu.Unlock(); show() })
+		}
+		r.mu.Unlock()
+		s.herdr.dropProbe("w1:p1")
+		s.herdr.RememberPerm("w1:p1", "bypassPermissions")
+		code, says, sent := r.do("model", r.mine, map[string]any{"permission": c.want, "live": true})
+		if code != c.code || !strings.Contains(says, c.says) || !slices.Equal(sent, slices.Repeat([]string{"keys w1:p1 [shift+tab]"}, c.keys)) {
+			t.Errorf("%s: %d %q, sent %q", c.why, code, says, sent)
+		}
+		if got, rec := s.herdr.lastProbe("w1:p1").perm, s.herdr.Perm("w1:p1"); c.ends != "" && got != c.ends || rec != c.record {
+			t.Errorf("%s: the state tells %q, recorded %q", c.why, got, rec)
+		}
+	}
+	for _, in := range []map[string]any{{"live": true}, {"live": true, "permission": "full-access"}} {
+		if code, says, sent := r.do("model", r.mine, in); code != 400 || len(sent) != 0 {
+			t.Errorf("%v: %d %q, sent %q", in, code, says, sent)
 		}
 	}
 }

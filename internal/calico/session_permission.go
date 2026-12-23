@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -46,6 +47,78 @@ func claudeScreenPerm(screen string) string {
 		}
 	}
 	return ""
+}
+
+var (
+	errPermRestart = errors.New("这个会话运行中切不到这个权限模式，要重启才行")
+	errPermUnsure  = errors.New("没能确认权限模式已经换好，可能停在了中途的模式上，请到终端核对")
+	permKeyWait    = 2 * time.Second // for the screen to show what a key did
+)
+
+// cyclePerm has the Claude Code in pane, at rest, go on in permission mode
+// want by the key that steps through its modes. Which ones those are is up to
+// how it was started, so each press waits to see the mode it led to;
+// errPermRestart when they went round without want, or the key would not lead
+// back to the mode it is in (don't ask, or none on screen). A dialog takes the
+// key for an answer (a plan's approves it), so none is pressed on one; a turn
+// that starts meanwhile does not stop it at a mode nobody picked. It runs on
+// though the page goes, no other send into the pane meanwhile.
+func (s *Server) cyclePerm(ctx context.Context, pane, want string) error {
+	done, ok := s.holdPane(pane, false)
+	if !ok {
+		return errors.New("这个会话正在关闭，没有切换")
+	}
+	defer done()
+	turn := s.sendTurn(pane)
+	turn.Lock()
+	defer turn.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	read := func() (perm, status string, err error) {
+		a, screen, err := s.queueAgent(ctx, pane)
+		if err == nil && (a.Status == workerStatusBlocked || screenAsks(screen)) {
+			err = errors.New("终端停在一个对话框上，先处理它再换")
+		}
+		return claudeScreenPerm(screen), a.Status, err
+	}
+	first, status, err := read()
+	switch {
+	case err != nil:
+		return err
+	case status == workerStatusWorking:
+		return errors.New("这一轮还没结束，结束后再换")
+	case first == want:
+		return nil
+	case first == "" || first == "dontAsk":
+		return errPermRestart
+	}
+	defer func() { // the state tells the mode it is in now, not the one before
+		s.herdr.forgetProbe(pane)
+		s.herdr.probeScreenStatus(ctx, pane)
+	}()
+	now := first
+	for range claudePerms {
+		if s.paneKeys(ctx, pane, "shift+tab") != nil {
+			return errPermUnsure
+		}
+		was := now
+		for end := time.Now().Add(permKeyWait); now == was || now == ""; {
+			if time.Now().After(end) {
+				return errPermUnsure
+			}
+			time.Sleep(50 * time.Millisecond)
+			if now, _, err = read(); err != nil {
+				return errPermUnsure
+			}
+		}
+		switch now {
+		case want:
+			return nil
+		case first:
+			return errPermRestart
+		}
+	}
+	return errPermUnsure
 }
 
 var codexPermMark = []byte(`"permission_profile":{`)

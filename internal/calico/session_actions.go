@@ -46,7 +46,8 @@ type sessionActions struct {
 	// Model: its model and thinking effort change (changeModel); modelReopen
 	// ends its run and reopens it with them, so the page asks before.
 	Model string `json:"model,omitempty"`
-	// Permissions: the permission modes it changes to, as its model does (launchPermissions).
+	// Permissions: the permission modes it changes to, as its model does, or
+	// a Claude Code's alone as it runs (launchPermissions, cyclePerm).
 	Permissions []string `json:"permissions,omitempty"`
 	// Resume: the launch args that reopen it in a pane (resumeArgs).
 	Resume []string `json:"resume,omitempty"`

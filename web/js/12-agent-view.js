@@ -303,8 +303,9 @@
 
   // ───────────────────────────── one agent: its model, thinking effort and permission mode
   // Where the pane's actions say so (changeModel on the hub): "live" from its next turn on, any time; "reopen" once it
-  // rests, on a new run of the same conversation, asked first. The agent's own default is a choice only while it runs it,
-  // as is a permission mode that is none of those on offer.
+  // rests, on a new run of the same conversation, asked first; Claude Code's permission mode alone needs no new run
+  // (cyclePerm). The agent's own default is a choice only while it runs it, as is a permission mode that is none of those
+  // on offer.
   const RUN_REST = ["idle", "done", "error"];
   var runSwitch = ""; // the pane being reopened (11a leaves its page be)
   function syncRunPicks(v, force = false) {
@@ -338,6 +339,25 @@
     pSel.title = off ? mSel.title : tx("detail.runPermTitle", "权限模式");
     for (const sel of [mSel, eSel, pSel]) syncPick(sel);
   }
+  // The Claude Code v in pane src goes to another permission mode as it runs; false when that takes a new run, to be asked
+  // for on its page.
+  async function cyclePerm(v, src, perm) {
+    runSwitch = src;
+    syncRunPicks(v, true);
+    try {
+      await api("/api/session/model", { body: { target: paneCmd(v).target, input: { permission: perm, live: true } }, local: true });
+      const now = find(src);
+      if (now) now.perm = perm; // until the Hub's next word
+      toast(tx("detail.runPermSwitched", "已换成「{name}」", { name: launchPermLabel(perm) }));
+    } catch (err) {
+      if (err.code === "perm_restart" && view === "pane" && current === src) return false;
+      toast(err.message, "attn");
+    } finally {
+      if (runSwitch === src) runSwitch = "";
+      syncRunPicks(find(current), true);
+    }
+    return true;
+  }
   async function switchRun(model, effort, perm) {
     const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind), info = modelInfoResolved[kind + "@"] || {};
     const was = resolveWorkerRunTuple(v, null, null) || ["", ""], effs = effortsFor(info, kind, model);
@@ -348,6 +368,8 @@
     const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
       tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm) : run;
     const risky = moved && ["bypassPermissions", "full-access"].includes(perm);
+    if (how === "reopen" && kind === "claude" && moved && !risky && model === was[0] && effort === was[1]
+      && await cyclePerm(v, src, perm)) return;
     if ((how === "reopen" || risky) && !confirm([
       how === "reopen" ? tx("detail.runConfirm", "换成「{name}」？\n\n这个会话会重启几秒，对话保留。", { name }) : tx("detail.runConfirmLive", "换成「{name}」？\n\n下一轮生效。", { name }),
       risky ? tx("detail.runPermRisky", "之后它改文件、执行命令都不再问你，风险高。") : "",

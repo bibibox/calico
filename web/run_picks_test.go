@@ -3,7 +3,8 @@ package web
 import "testing"
 
 // A session's model, effort and permission mode, picked on its page: a restart is asked first, saying what it changes and
-// which mode it keeps; a live one is told only what changed, and asked first when nothing would be asked any more.
+// which mode it keeps; a live one is told only what changed, and asked first when nothing would be asked any more. A Claude
+// Code's mode alone changes as it runs, and takes a restart only when its session has no such mode.
 func TestSwitchRun(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const projLaunchDlg") +
@@ -12,31 +13,45 @@ func TestSwitchRun(t *testing.T) {
 	out, err := runNodeScript(t, "", `
 const assert = require("node:assert/strict"), vm = require("node:vm");
 const els = {}, el = (id) => (els[id] ||= { value: "", innerHTML: "", on: {}, addEventListener(t, f) { this.on[t] = f; } });
-const c = { view: "pane", current: "w1:p1", SIDE_PAGE: false, pickOpen: null, location: { hash: "#/p/w1" }, said: [], sent: [], yes: true,
+const c = { view: "pane", current: "w1:p1", SIDE_PAGE: false, pickOpen: null, location: { hash: "#/p/w1" }, said: [], sent: [], toasts: [], yes: true, fail: null,
   $: el, actsOf: (v) => v?.actions || {}, find: () => c.v, normModelKind: (k) => k, modelInfoResolved: { "claude@": { default: "opus" }, "codex@": {} },
-  resolveWorkerRunTuple: (v) => v.run, effectiveAgentStatus: (v) => v.status, copyLang: () => "zh", closePick() {}, syncPick() {}, toast() {}, noteLaunch() {}, paneCmd: () => ({ target: "T" }),
+  resolveWorkerRunTuple: (v) => v.run, effectiveAgentStatus: (v) => v.status, copyLang: () => "zh", closePick() {}, syncPick() {}, toast: (m) => c.toasts.push(m), noteLaunch() {}, paneCmd: () => ({ target: "T" }),
   launchEffortOptions: () => ({ effs: ["high"], html: "" }), launchModelOptions: () => "", friendlyModelDisplay: (m) => ({ name: m }), EFFORT_LABEL: {}, effortsFor: () => ["high"], esc: String,
   tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]), confirm: (m) => (c.said.push(m), c.yes),
-  api: async (_, o) => { c.sent.push(o.body.input); }, launchEarly: async (b) => (c.sent.push(b), { pane_id: "w2:p1" }) };
+  api: async (_, o) => { c.sent.push(o.body.input); if (c.leave) c.current = "w3:p1"; if (c.fail) throw c.fail; }, launchEarly: async (b) => (c.sent.push(b), { pane_id: "w2:p1" }) };
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 const claude = (perm) => ({ kind: "claude", status: "idle", run: ["opus", "high"], perm, actions: { model: "reopen", permissions: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"] } });
 const codex = (perm) => ({ kind: "codex", status: "working", run: ["gpt", "high"], perm, actions: { model: "live", permissions: ["read-only", "auto", "full-access"] } });
 async function pick(v, what) {
-  Object.assign(c, { v, said: [], sent: [], view: "pane", current: "w1:p1" });
+  Object.assign(c, { v, said: [], sent: [], toasts: [], view: "pane", current: "w1:p1" });
   vm.runInContext("syncRunPicks(find(), true)", c);
   Object.assign(el("#d-run-" + what[0]), { value: what[1] }).on.change();
   await new Promise((r) => setImmediate(r));
   return [c.said.join(), JSON.stringify(c.sent)];
 }
 (async () => {
+  const live = '{"permission":"plan","live":true}';
   let [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
+  assert.deepEqual([said, sent, c.v.perm, el("#d-run-perm").value], ["", "[" + live + "]", "plan", "plan"], "as it runs, nothing to ask");
+  assert.deepEqual([c.toasts, el("#d-run-perm").disabled], [["已换成「计划模式」"], false]);
+  c.fail = new Error("终端停在一个对话框上");
+  [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
+  assert.deepEqual([said, sent, c.v.perm, el("#d-run-perm").value], ["", "[" + live + "]", "auto", "auto"], "refused: no restart instead");
+  assert.deepEqual([c.toasts, el("#d-run-perm").disabled], [["终端停在一个对话框上"], false]);
+  c.fail = Object.assign(new Error("要重启才行"), { code: "perm_restart" });
+  c.leave = true;
+  assert.deepEqual([await pick(claude("auto"), ["perm", "plan"]), c.toasts], [["", "[" + live + "]"], ["要重启才行"]], "on another page by then: told, not asked");
+  c.leave = false;
+  [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
   assert.match(said, /换成「计划模式」？[^]*重启[^]*模型保持「opus · 思考 · high」/);
   assert.doesNotMatch(said, /重新读|权限|风险/);
-  assert.equal(sent, '[{"model":"opus","effort":"high","permission":"plan"}]');
+  const restart = '[' + live + ',{"model":"opus","effort":"high","permission":"plan"}]';
+  assert.equal(sent, restart);
   c.effortsFor = () => [];
-  assert.equal((await pick(claude("auto"), ["perm", "plan"]))[1], sent, "its models not read yet: the effort stays");
+  assert.equal((await pick(claude("auto"), ["perm", "plan"]))[1], restart, "its models not read yet: the effort stays");
   c.effortsFor = () => ["high"];
+  c.fail = null;
   [said, sent] = await pick(claude("auto"), ["model", "sonnet"]);
   assert.match(said, /换成「sonnet[^]*权限保持「自动」/);
   assert.equal(sent, '[{"model":"sonnet","effort":"high","permission":"auto"}]');
@@ -44,7 +59,9 @@ async function pick(v, what) {
   assert.match(el("#d-run-perm").innerHTML, /^<option value="dontAsk">不询问</, "a mode not on offer shows while it is in it");
   assert.match(said, /权限回到启动时的设置/);
   assert.equal(sent, '[{"model":"sonnet","effort":"high","permission":""}]');
-  assert.match((await pick(claude("auto"), ["perm", "bypassPermissions"]))[0], /都不再问你/);
+  [said, sent] = await pick(claude("auto"), ["perm", "bypassPermissions"]);
+  assert.match(said, /重启[^]*都不再问你/);
+  assert.equal(sent, '[{"model":"opus","effort":"high","permission":"bypassPermissions"}]');
 
   assert.deepEqual(await pick(codex("auto"), ["perm", "read-only"]), ["", '[{"model":"","effort":"","permission":"read-only"}]']);
   assert.equal(c.v.perm, "read-only");

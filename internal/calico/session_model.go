@@ -12,18 +12,19 @@ import (
 	"time"
 )
 
-// changeModel is the page's model command {model, effort, permission, early}:
+// changeModel is the page's model command {model, effort, permission, early, live}:
 // the personal session here in t's pane (forkSource) goes on under another
 // model and thinking effort, "" the agent's own default, and in another
 // permission mode (launchPermissions), "" the one it was started in; a side
 // chat's stays (sideChatArgs). A Codex the shared daemon runs takes them from
 // its next turn on (thread/settings/update), "" as it has it.
 // Claude Code, whose own /model would also set the default of every new
-// session, and a Codex run on its own are reopened with them (reopenWith).
+// session, and a Codex run on its own are reopened with them (reopenWith);
+// live, a Claude Code goes to permission alone as it runs (cyclePerm).
 func (s *Server) changeModel(w http.ResponseWriter, r *http.Request, t commandTarget, input json.RawMessage) {
 	var in struct {
 		Model, Effort, Permission string
-		Early                     bool
+		Early, Live               bool
 	}
 	if json.Unmarshal(input, &in) != nil || !launchModelOK(in.Model, in.Effort) {
 		badCommand(w, "invalid model or effort")
@@ -38,7 +39,22 @@ func (s *Server) changeModel(w http.ResponseWriter, r *http.Request, t commandTa
 		badCommand(w, "unsupported permission mode")
 		return
 	}
+	if in.Live && (src.kind != "claude" || in.Permission == "") {
+		badCommand(w, "only a permission mode of Claude Code changes live")
+		return
+	}
 	switch {
+	case in.Live:
+		if err := s.cyclePerm(r.Context(), t.PaneID, in.Permission); err != nil {
+			code := ""
+			if err == errPermRestart {
+				code = "perm_restart"
+			}
+			writeJSON(w, http.StatusConflict, map[string]any{"code": code, "error": err.Error()})
+			return
+		}
+		s.herdr.RememberPerm(t.PaneID, in.Permission)
+		writeJSON(w, 200, map[string]any{"ok": true})
 	case src.kind == "codex" && s.onCodexDaemon(t.PaneID, src.session):
 		if err := s.setCodexRun(r.Context(), src, in.Model, in.Effort, in.Permission); err != nil {
 			fail(w, err)
