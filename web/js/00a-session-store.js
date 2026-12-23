@@ -109,12 +109,12 @@
   function composeSessionRows(field) {
     const resume = localSessions.hist.fact?.peer_resume || null, own = localSessions[field].fact?.sessions || [];
     if (field === "hist") sideRows.hist = own.filter(isSideRow);
-    return own.filter((e) => !isSideRow(e)).concat(...hubs.map((h) => {
+    return own.concat(...hubs.map((h) => {
       const r = remote.get(h.key);
       if (!r) return [];
       const l = hubList(r, field);
       return (r[field] = l.rows.map((e) => ({ ...e, actions: peerActions(field, l.stale ? { ...e, stale: true } : e, resume) })));
-    }));
+    })).filter((e) => !isSideRow(e));
   }
   // Signed out, or another account: no list stays, nor any link to another Hub, nor what the lists showed, timed or
   // taught (11a's resetSessionListViews); what is still on its way lands nowhere (its sign-in or its entry gone).

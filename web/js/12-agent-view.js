@@ -17,6 +17,7 @@
           th._redraw();
         }
       }
+      if (typeof syncSidePanel === "function") syncSidePanel();
       return;
     }
     markSeen(v);
@@ -346,6 +347,7 @@
         : tx("detail.runPermOwn", "权限用 agent 自己的设置；之后在终端里改过的不保留。"),
     ].filter(Boolean).join("\n"))) { syncRunPicks(v, true); return; }
     const c = paneCmd(v);
+    let failed = false;
     if (how === "reopen") runSwitch = src;
     syncRunPicks(v, true);
     try {
@@ -356,12 +358,12 @@
         return;
       }
       const r = await launchEarly({ model, effort }, "/api/session/model", { stub: { kind: v.kind, cwd: v.cwd || "" }, echo: !!actsOf(v).echo, target: c.target, local: true,
-        onLast: (last, pane) => !!last?.error && launchAside(last, pane) });
+        onLast: (last, pane) => (failed = !!last?.error) && launchAside(last, current === src ? src : pane) });
       if (!r.starting) { // a plain answer: the launch is over
         if (r.warning) toast(r.warning, "attn");
         noteLaunch(r);
       }
-      if (view === "pane" && current === src) location.hash = "#/p/" + encodeURIComponent(r.pane_id);
+      if (!failed && view === "pane" && current === src) location.hash = "#/p/" + encodeURIComponent(r.pane_id);
     } catch (err) {
       await loadHistory({ force: true }).catch(() => {}); // closed already: it waits there
       launchAside({ history_id: getHistIndex().bySid.get(sidOf(v))?.id, error: err.message }, src);

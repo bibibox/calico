@@ -198,8 +198,13 @@ func (s *Server) record(e *Ended, undo bool) error {
 		e.ID = randomToken()[:10]
 	}
 	history.list = append([]*Ended{e}, kept...)
-	if len(history.list) > maxEnded {
-		history.list = history.list[:maxEnded]
+	if len(history.list) > maxEnded { // side chats have a cap of their own: none pushes a listed session out
+		n := map[bool]int{}
+		history.list = slices.DeleteFunc(history.list, func(x *Ended) bool {
+			side := s.sideChatOrigin(x.Kind, x.Session, x.Machine) != nil
+			n[side]++
+			return n[side] > maxEnded
+		})
 	}
 	if err := s.saveHistory(); err != nil && undo {
 		history.list = old

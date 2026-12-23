@@ -1,6 +1,9 @@
 package web
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A side chat's rows leave every list of the page for the panel beside their source; there each chat has its own frame,
 // which stays while its session moves between pane and history and goes with the panel, and hands text back to its source
@@ -11,7 +14,7 @@ func TestSideChatPanel(t *testing.T) {
 		cutJS(t, "00a-session-store.js", "  function composeSessionRows(field) {", "  // Signed out, or another account") +
 		cutJS(t, "01-auth-state-notify.js", "  function mergedState() {", "  // This Hub's state, full:") +
 		cutJS(t, "12e-side-chat.js", "  const sideChat = {", "  $(\"#d-side\")?.addEventListener")
-	out, err := runNodeScriptOutput(t, "", `
+	out, err := runNodeScript(t, "", `
 const assert = require("node:assert/strict"), vm = require("node:vm");
 const code = "var localState, state, hubs = [], remote = new Map(), localSessions = { hist: { fact: null }, ext: { fact: null } };\n" + process.argv[1];
 function page(sidePage) {
@@ -23,6 +26,7 @@ function page(sidePage) {
     document: { createElement: () => ({ dataset: {}, contentWindow: {} }), addEventListener() {} },
     addEventListener: (t, f) => { listeners[t] = f; }, find: (id) => c.state.agents.find((a) => a.pane_id === id), actsOf: (v) => v?.actions || {}, tx: (k, zh) => zh, esc: String, sepTime: String, syncPick() {},
     transcriptKey: (s) => s.kind + "/" + s.session, effectiveAgentStatus: (a) => a.status, quoteIntoDraft: (_, t) => c.quoted.push(t), paneInput: {}, peerActions: () => null, hubList: () => null };
+  c.window = c;
   vm.createContext(c);
   vm.runInContext(code, c);
   c.land = (agents, hist) => { c.localState = { ok: true, agents, todo: agents.map((a) => ({ kind: "ask", pane_id: a.pane_id })) }; c.localSessions.hist.fact = { sessions: hist }; c.hist = c.composeSessionRows("hist"); c.state = c.mergedState(); };
@@ -59,8 +63,20 @@ run("sideChat.open.set('claude/S', ''); syncSidePanel()");
 assert.deepEqual([frame(), c.el("#sdc-form").hidden], [undefined, false], "a new one starts at its question");
 run("sideChat.open.set('claude/S', 'a'); syncSidePanel(); closeSideChat()");
 assert.deepEqual([c.el("#side-chat").hidden, frame()], [true, undefined], "put away, nothing keeps watching it");
+run("sideChat.open.set('claude/S', 'a'); syncSidePanel()");
+frame().contentWindow.calicoSideDraft = () => "half a thought";
+c.state.agents[0].actions = { read: true };
+c.state.agents[0].stale = true;
+run("syncSidePanel()");
+assert.equal(c.el("#side-chat").hidden, false, "a row stale for a moment closes nothing");
+c.view = "calico";
+run("syncSidePanel()");
+assert.deepEqual([c.el("#side-chat").hidden, frame(), run("sideChat.drafts.get('a')")], [true, undefined, "half a thought"], "gone with its page, what was typed kept");
 `, code)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(cutJS(t, "02-sidebar-routing.js", "  function route(", "\n  }\n"), "syncSidePanel()") {
+		t.Error("route() leaves the panel up on another page")
 	}
 }

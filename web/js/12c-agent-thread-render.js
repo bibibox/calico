@@ -2362,7 +2362,7 @@
     const selfChat = !!(curPaneObj && view === "pane" && !isShell() && !isCalicoOwned(curPaneObj));
     // Forks: where the pane's actions say fork (a personal local Codex / Claude Code session this Hub started), with
     // its session known; the fork names the session these messages were drawn from.
-    const forkActs = selfChat && !!actsOf(curPaneObj).fork && !!curPaneObj.session;
+    const forkActs = selfChat && !SIDE_PAGE && !!actsOf(curPaneObj).fork && !!curPaneObj.session;
     el._copyMsgs = selfChat ? msgs : null;
     el._forkSession = forkActs ? curPaneObj.session : "";
     // Messages can arrive before the pane's actions say fork: the session seen so far, for renderHead to draw again once they do.

@@ -4,9 +4,12 @@
   // composeSessionRows) for the panel beside their source. The panel shows one as Calico's own page of it, in a frame
   // (/?side=1, SIDE_PAGE): its stream, approvals, sends and resuming are that page's. A new one starts at its first
   // question, with all its source holds so far. What the frame hands back (sideToMain) joins the source's draft.
-  const sideChat = { src: "", open: new Map(), busy: "" }; // open: source session → the chat its panel shows, by sid ("" a new one); busy: the source one is being opened for
+  // open: source session → the chat its panel shows, by sid ("" a new one); busy: the source one is being opened for;
+  // drafts: what is typed in a chat's frame, by its sid, while no frame shows it.
+  const sideChat = { src: "", open: new Map(), busy: "", drafts: new Map() };
   var sideComposer = null; // the first question's box (20 binds it)
-  const sideSrcKey = (v) => (v && actsOf(v).fork && v.session && !SIDE_PAGE ? transcriptKey(v) : "");
+  // A row gone stale for a moment (its actions with it) keeps an open panel.
+  const sideSrcKey = (v) => (v?.session && !SIDE_PAGE && (actsOf(v).fork || (v.stale && sideChat.open.has(transcriptKey(v)))) ? transcriptKey(v) : "");
   // The source's side chats, newest first: { sid, title, at, hash, status }.
   function sideChatsOf(key) {
     const out = new Map();
@@ -34,7 +37,7 @@
     $("#app")?.classList.toggle("has-sidechat", show);
     sideChat.src = show ? key : "";
     sideComposer?.syncScope();
-    if (!show) { $("iframe", box)?.remove(); return; } // a frame out of sight would still count as watching it (viewing)
+    if (!show) { dropSideFrame(); return; } // out of sight it would still count as watching its chat (viewing)
     const sid = sideChat.open.get(key), cur = list.find((c) => c.sid === sid), busy = sideChat.busy === key, sel = $("#sdc-pick");
     const html = `<option value="">${esc(tx("sidechat.new", "新的侧边对话"))}</option>` + list.map((c) => `<option value="${esc(c.sid)}" data-sub="${esc(sepTime(c.at))}">${esc(c.title)}</option>`).join("");
     if (sel._html !== html) sel.innerHTML = sel._html = html;
@@ -46,14 +49,20 @@
     note.hidden = !!sid;
     note.textContent = busy ? tx("sidechat.opening", "正在打开侧边对话…") : tx("sidechat.hint", "它知道这个会话到目前为止的全部内容，只回答问题，默认不改文件。这里聊的不会进入主会话。");
     let frame = $("iframe", box);
-    if (!sid) { frame?.remove(); return; }
+    if (!sid) { dropSideFrame(); return; }
     if (frame?.dataset.sid === sid || !cur) return; // it follows its own session from there on, pane or history
-    frame?.remove();
+    dropSideFrame();
     frame = document.createElement("iframe");
     frame.dataset.sid = sid;
     frame.title = tx("sidechat.title", "侧边对话");
     frame.src = "/?side=1" + cur.hash;
     $("#sdc-body").append(frame);
+  }
+  // What is typed in the frame waits here for its next one.
+  function dropSideFrame() {
+    const f = $("#side-chat iframe"), text = f?.contentWindow?.calicoSideDraft?.();
+    if (text) sideChat.drafts.set(f.dataset.sid, text);
+    f?.remove?.();
   }
   // Opens the panel beside the open pane: on a new chat with quote in its draft, else on the latest one, ended ones as
   // history lists them now.
@@ -76,6 +85,7 @@
     syncSidePanel();
     try {
       const r = await api("/api/session/side", { body: { target, input: { text } }, local: true });
+      if (r.sent === false) sideChat.drafts.set(r.sid, text); // on a dialog at its start, say: asked again from its frame
       if (r.warning) toast(r.warning, "attn");
       if (sideChat.open.get(key) === "") sideChat.open.set(key, r.sid);
       // Until the state lists it, the reply says where it is.
@@ -93,6 +103,17 @@
     if (SIDE_PAGE && text) parent.postMessage({ calicoSide: String(text) }, location.origin);
   }
   if (SIDE_PAGE) {
+    const drafts = parent.calicoSideDrafts, sid = window.frameElement?.dataset.sid;
+    let text = drafts?.get(sid) || "";
+    drafts?.delete(sid);
+    window.calicoSideDraft = () => text || String((view === "ext" ? $("#x-input") : paneInput)?.value || "");
+    const put = text && setInterval(() => { // once the page knows whose draft it is
+      const key = view === "pane" ? paneSid(current) : view === "ext" && extCur ? extDraftScope(extCur) : "";
+      if (!key || key.startsWith("x:")) return;
+      clearInterval(put);
+      paneComposer.putBack(key, text);
+      text = "";
+    }, 200);
     document.addEventListener("click", (e) => {
       const a = e.target.closest?.('a[href^="#/"]');
       if (!a || /^#\/file/.test(a.getAttribute("href"))) return;
@@ -101,6 +122,7 @@
       parent.location.hash = a.getAttribute("href");
     }, true);
   } else {
+    window.calicoSideDrafts = sideChat.drafts;
     addEventListener("message", (e) => {
       const text = e.data?.calicoSide;
       if (e.origin !== location.origin || typeof text !== "string" || e.source !== $("#side-chat iframe")?.contentWindow || view !== "pane") return;

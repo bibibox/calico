@@ -110,7 +110,7 @@ func TestModelCommandReopensClaude(t *testing.T) {
 		says string
 	}{
 		{"a start that fails", func() { r.startErr = &HerdrError{Code: "agent_name_taken", Message: "no start"} }, 409, "no start"},
-		{"gone at once", func() { r.startErr, r.onRun = nil, func(bool) { runs("") } }, 409, "没能确认"},
+		{"gone at once", func() { r.startErr, r.exited, r.onRun = nil, true, func(bool) { runs("") } }, 409, "没能确认"},
 	} {
 		mine := runAgain()
 		set(c.on)
@@ -129,8 +129,22 @@ func TestModelCommandReopensClaude(t *testing.T) {
 		}
 	}
 
+	// On a dialog at its start, which registers nothing yet, whether herdr says so or not: the pane stays for the person
+	// to answer it.
+	var mine map[string]any
+	for _, says := range []*HerdrError{{Code: "agent_not_ready", Message: "asks"}, nil} {
+		mine = runAgain()
+		set(func() { r.startErr, r.exited = says, false })
+		code, body := postSessionCommand(r.h, "model", mine, map[string]any{"model": "sonnet"})
+		set(func() {
+			if _, open := r.panes["w9:p1"]; code != 202 || body["pane_id"] != "w9:p1" || body["warning"] == nil || !open {
+				t.Fatalf("on a dialog (%v): %d %v, panes %v", says, code, body, r.panes)
+			}
+		})
+	}
+
 	// Its old process still there: nothing starts beside it.
-	mine := runAgain()
+	mine = runAgain()
 	set(func() { r.onRun = nil })
 	runs(paneRigNative)
 	wait := runGoneWait

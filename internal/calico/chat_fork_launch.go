@@ -149,6 +149,12 @@ func (s *Server) forkLaunchState(ctx context.Context, kind, pane, session string
 	return errForkOther
 }
 
+// agentRunsIn: an agent process of kind is in pane's foreground.
+func (s *Server) agentRunsIn(ctx context.Context, kind, pane string) bool {
+	pi, err := s.herdr.ProcessInfo(ctx, pane)
+	return err == nil && slices.ContainsFunc(pi.ForegroundProcesses, func(p PaneProcess) bool { return matchesNativeAgentProcess(kind, p) })
+}
+
 // codexLoadedNow is which threads the shared daemon runs this moment
 // (codexLoaded's cache can predate a thread just resumed).
 func (s *Server) codexLoadedNow(ctx context.Context) (map[string]bool, error) {

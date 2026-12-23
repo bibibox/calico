@@ -42,7 +42,8 @@ type ForkOrigin struct {
 	Cwd     string    `json:"cwd,omitempty"`
 	Title   string    `json:"title,omitempty"`
 	At      time.Time `json:"at"`
-	Side    string    `json:"side,omitempty"` // a side chat (session_side.go): the question it opened with
+	Side    string    `json:"side,omitempty"`  // a side chat (session_side.go): the question it opened with
+	Start   int64     `json:"start,omitempty"` // and where its own part starts in its log (sideChatStart)
 }
 
 const maxForkOrigins = 500
@@ -916,7 +917,14 @@ func (s *Server) saveForkOriginsLocked() {
 		for k := range m {
 			keys = append(keys, k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return m[keys[i]].At.Before(m[keys[j]].At) })
+		// Side chats last: one forgotten would be an ordinary session, listed and in its agent's own permission mode.
+		sort.Slice(keys, func(i, j int) bool {
+			a, b := m[keys[i]], m[keys[j]]
+			if (a.Side == "") != (b.Side == "") {
+				return a.Side == ""
+			}
+			return a.At.Before(b.At)
+		})
 		for _, k := range keys[:extra] {
 			delete(m, k)
 		}

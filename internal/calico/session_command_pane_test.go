@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,12 +30,14 @@ type paneRig struct {
 	mu          sync.Mutex
 	panes       map[string][2]string // pane → workspace, terminal
 	claude      string               // the pane the Claude Code runs in, "" none
+	native      string               // on this session, "" paneRigNative
 	sent        []string
 	gets, lists int
 
 	screen    string // what every pane shows
 	cwd       string // where the Claude Code runs, at rest unless busy
 	busy      bool
+	exited    bool // no agent process is left in a pane
 	startErr  *HerdrError
 	onRun     func(starts bool) // an agent started, or its workspace closed, under mu
 	onKeys    func(keys string) // a pane took keys, under mu
@@ -74,7 +77,7 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 	view := func(id string, at [2]string) map[string]any {
 		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1]}
 		if id == r.claude {
-			v["agent"], v["agent_session"] = "claude", map[string]any{"kind": "id", "value": paneRigNative}
+			v["agent"], v["agent_session"] = "claude", map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
 			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
 		}
 		return v
@@ -123,16 +126,21 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 			r.onRun(false)
 		}
 	case "pane.process_info":
+		if r.exited {
+			return map[string]any{"process_info": map[string]any{"pane_id": id}}, nil, false
+		}
 		return map[string]any{"process_info": map[string]any{"pane_id": id,
 			"foreground_processes": []map[string]any{{"pid": os.Getpid(), "name": "claude", "argv": []string{"claude"}}}}}, nil, false
 	case "workspace.create":
 		r.panes["w9:p1"] = [2]string{"w9", "t9"}
 		return map[string]any{"workspace": map[string]any{"workspace_id": "w9"}, "root_pane": map[string]any{"pane_id": "w9:p1"}}, nil, false
 	case "agent.start":
-		if r.startErr != nil {
+		if r.startErr != nil && r.startErr.Code != "agent_not_ready" {
 			return nil, r.startErr, false
 		}
-		r.claude = id
+		if r.claude = id; r.startErr != nil { // up, on a dialog
+			return nil, r.startErr, false
+		}
 		r.sent = append(r.sent, fmt.Sprintf("start %s %v", id, p["args"]))
 		if r.onRun != nil {
 			r.onRun(true)

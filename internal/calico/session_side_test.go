@@ -2,6 +2,8 @@ package calico
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // sideLog writes Claude Code log lines, each "uuid parent block": block a
@@ -145,9 +148,25 @@ func TestSideChat(t *testing.T) {
 	if got := shown(); len(got) != 0 {
 		t.Fatalf("before its question it shows %q", got)
 	}
+	own := map[string]any{"sid": s.bindings.m["w9:p1"].sid, "binding": s.bindings.m["w9:p1"].binding, "machine": "", "pane_id": "w9:p1", "workspace_id": "w9", "terminal_id": "t9"}
+	say := func() string {
+		t.Helper()
+		r.mu.Lock()
+		r.native = fork
+		r.mu.Unlock()
+		code, says, sent := r.do("prompt", own, map[string]any{"text": "again"})
+		if code != 200 || len(sent) != 1 {
+			t.Fatalf("a message to it: %d %q, sent %q", code, says, sent)
+		}
+		return sent[0]
+	}
+	if got := say(); got != "prompt w9:p1 "+sideChatRules+"again" { // its first never went in, as on a dialog at its start
+		t.Fatalf("its first message went in as %q", got)
+	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	for _, m := range []map[string]any{
-		{"type": "user", "uuid": "q1", "parentUuid": "u2", "message": map[string]any{"role": "user", "content": sideChatRules + ask}},
+		{"type": "assistant", "uuid": "q0", "parentUuid": "u2", "message": map[string]any{"id": "m0", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "No response requested."}}}}, // Claude Code's own, resuming a cut turn
+		{"type": "user", "uuid": "q1", "parentUuid": "q0", "message": map[string]any{"role": "user", "content": sideChatRules + ask}},
 		{"type": "assistant", "uuid": "q2", "parentUuid": "q1", "message": map[string]any{"id": "mq", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Because."}}}},
 	} {
 		line, _ := json.Marshal(m)
@@ -156,6 +175,9 @@ func TestSideChat(t *testing.T) {
 	f.Close()
 	if got := shown(); !slices.Equal(got, []string{"user " + ask, "assistant Because."}) {
 		t.Fatalf("it shows %q", got)
+	}
+	if got := say(); got != "prompt w9:p1 again" {
+		t.Fatalf("a later message went in as %q", got)
 	}
 
 	// Ended, history tells the page whose it is; no list of personal sessions has it.
@@ -166,6 +188,48 @@ func TestSideChat(t *testing.T) {
 	}
 	if rows := s.personalRows([]AgentView{{PaneID: "w9:p1", Kind: "claude", Session: fork, IsAgent: true, Duty: "on"}}, nil, s.endedSessions()); len(rows) != 0 {
 		t.Fatalf("listed as a session: %+v", rows)
+	}
+}
+
+// Codex forks the thread as it stands, a turn under way too, read-only from the start: the daemon that has it loaded
+// takes no such setting from the resume that follows.
+func TestSideChatForksCodexReadOnly(t *testing.T) {
+	const fork = "0b6f3c2e-3333-4222-8333-777788889999"
+	var got map[string]any
+	fakeCodexDaemon(t, func(method string, p map[string]any) any {
+		if method != "thread/fork" {
+			return map[string]any{}
+		}
+		got = p
+		return map[string]any{"thread": map[string]any{"id": fork, "forkedFromId": actionsTestSession}}
+	})
+	home := t.TempDir()
+	stubCodexBin(t, home)
+	id, err := (&Server{home: home}).forkNow(t.Context(), &forkSrc{kind: "codex", session: actionsTestSession, cwd: home, status: "working"})
+	want := map[string]any{"threadId": actionsTestSession, "cwd": home, "excludeTurns": true, "sandbox": "read-only", "approvalPolicy": "on-request"}
+	if err != nil || id != fork || !maps.Equal(got, want) {
+		t.Fatalf("forked %q %v with %v, want %v", id, err, got, want)
+	}
+}
+
+// Side chats fill no place of the sessions history lists.
+func TestSideChatsKeepOutOfHistoryCap(t *testing.T) {
+	historyForTest(t)
+	s := newTestAPIHub(t, "hub").srv
+	s.remember(&Ended{Kind: "claude", Session: "mine"})
+	for i := range maxEnded + 5 {
+		id := fmt.Sprintf("side-%d", i)
+		s.recordForkOrigin("claude", id, "", &ForkOrigin{Kind: "claude", Session: "mine", Side: "?", At: time.Unix(int64(i), 0)})
+		s.remember(&Ended{Kind: "claude", Session: id})
+	}
+	n := 0
+	for _, e := range s.endedSessions() {
+		if e.Session == "mine" {
+			n++
+		}
+	}
+	if n != 1 || len(s.endedSessions()) != maxEnded+1 {
+		t.Fatalf("%d of %d entries is the listed session", n, len(s.endedSessions()))
 	}
 }
 

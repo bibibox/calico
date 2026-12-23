@@ -103,6 +103,7 @@ type transcript struct {
 	limit              int64    // stop reading here (0: at the end)
 	sidechain          bool     // a Claude sub-agent's own log (subagents.go): its lines are all sidechain
 	top                int64    // a Codex child's or a side chat's own part starts here, past its parent's history: its log's top (-1: not written yet)
+	side               bool     // a side chat's log: from top, it shows from its first question on
 	// Offsets above are in the history the log continues (codex_history.go)
 	// and its own lines after it; base is nil for a log of its own.
 	base     codexBase
@@ -206,7 +207,7 @@ func newTranscript(path, format string) *transcript {
 		}
 	}
 	if start, ok := sideChatStart(path, format); ok {
-		t.top = start
+		t.top, t.side = start, true
 	}
 	return t
 }
@@ -267,12 +268,8 @@ func (t *transcript) update() bool {
 	if !ok {
 		return false
 	}
-	if t.top < 0 { // a child or side chat whose own part is not written yet: nothing of its own to read
-		if start, _ := sideChatStart(t.path, t.format); start > 0 {
-			t.top = start
-		} else {
-			return false
-		}
+	if t.top < 0 { // a child whose own part is not written yet: nothing of its own to read
+		return false
 	}
 	if t.offset < t.top { // a read reaching back past a child's own part starts with it, as at the top of a log
 		t.offset, t.partial = t.top, false
@@ -1202,6 +1199,9 @@ func (t *transcript) turnBefore(before int64) string {
 }
 
 func (t *transcript) add(m *Message) {
+	if t.side && t.began == 0 && t.userCount == 0 && m.Kind != "user" {
+		return // what its agent notes of the turn it was cut from
+	}
 	m.at = t.lineAt
 	if m.Kind == "user" && isSystemRetryPrompt(m.Text) {
 		m.Kind = "retry"

@@ -1,7 +1,6 @@
 package calico
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -21,7 +19,7 @@ import (
 // so far, the finished steps of a turn under way included, whose first message
 // says that history is reference only. It is kept with its source (ForkOrigin.Side,
 // the question it opened with), out of every list; the page shows it in the
-// source's side panel. It never takes over the source's permission mode: Claude
+// source's side panel, from its first question on. It never takes over the source's permission mode: Claude
 // Code asks before each change, Codex starts read-only (sideChatArgs).
 
 const (
@@ -66,7 +64,12 @@ func (s *Server) startSideChat(w http.ResponseWriter, r *http.Request, t command
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 		return
 	}
-	s.recordForkOrigin(src.kind, id, "", &ForkOrigin{Kind: src.kind, Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now(), Side: sideChatTitle(in.Text)})
+	o := &ForkOrigin{Kind: src.kind, Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now(), Side: sideChatTitle(in.Text)}
+	for end := time.Now().Add(2 * time.Second); o.Start == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		path, format := s.findTranscript(src.kind, "id", id, "", src.cwd)
+		o.Start, _ = newTranscript(path, format).size()
+	}
+	s.recordForkOrigin(src.kind, id, "", o)
 	e := &Ended{Kind: src.kind, Cwd: src.cwd, Title: sideChatTitle(in.Text), Reason: "fork", CalicoBorn: true, Session: id, Draft: in.Text, Ended: time.Now()}
 	if src.run != nil {
 		e.Model, e.Effort = src.run[0], src.run[1]
@@ -74,7 +77,7 @@ func (s *Server) startSideChat(w http.ResponseWriter, r *http.Request, t command
 	s.remember(e)
 	log.Printf("side chat on %s %s: %s", src.kind, src.session, id)
 	body, _ := json.Marshal(map[string]any{"kind": src.kind, "cwd": src.cwd, "args": resumeArgs(src.kind, id),
-		"model": e.Model, "effort": e.Effort, "prompt": sideChatRules + strings.TrimSpace(in.Text)})
+		"model": e.Model, "effort": e.Effort, "prompt": strings.TrimSpace(in.Text)})
 	r = r.Clone(ctx)
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	s.launchAgent(w, r)
@@ -99,6 +102,36 @@ func sideChatTitle(text string) string {
 	return first
 }
 
+// sideChatText is text as a message to session: a side chat's first question,
+// whenever and however it goes in, comes with the rules.
+func (s *Server) sideChatText(kind, session, text string) string {
+	o := s.sideChatOrigin(kind, session, "")
+	if o == nil {
+		return text
+	}
+	path, format := s.findTranscript(kind, "id", session, "", o.Cwd)
+	tr := newTranscript(path, format)
+	if tr.openTail(); tr.userCount > 0 || tr.began > 0 {
+		return text
+	}
+	return sideChatRules + text
+}
+
+// paneSession is the session pane's binding names, "" for none.
+func (s *Server) paneSession(pane string) (kind, native string) {
+	b := &s.bindings
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if e := b.m[pane]; e != nil {
+		return e.kind, e.native
+	}
+	return "", ""
+}
+
+func sideAsideMsg(why error) string {
+	return strings.ReplaceAll(why.Error(), "分叉出的会话", "侧边对话") + "。它已经留在侧边对话里，可以再打开"
+}
+
 // sideChatOrigin is where session, on machine, is a side chat, nil for any other.
 func (s *Server) sideChatOrigin(kind, session, machine string) *ForkOrigin {
 	if machine == "" {
@@ -109,11 +142,9 @@ func (s *Server) sideChatOrigin(kind, session, machine string) *ForkOrigin {
 	return nil
 }
 
-var sideChatStarts sync.Map // a side chat's log → where its own part starts, once written
-
-// sideChatStart is where a side chat's own part starts in its log, at its first
-// question: what it was forked with is for its agent, never shown. -1 until
-// that is written; ok is false for any other session's log.
+// sideChatStart is where a side chat's own part starts in its log: what it was
+// forked with is for its agent, never shown. ok is false for any other
+// session's log.
 func sideChatStart(path, format string) (start int64, ok bool) {
 	id := ""
 	switch format {
@@ -123,41 +154,11 @@ func sideChatStart(path, format string) (start int64, ok bool) {
 		id = codexSessionID(path)
 	}
 	forkOrigins.Lock()
-	o := forkOrigins.bySession[sessionExcludeKey(format, id)]
-	forkOrigins.Unlock()
-	if o == nil || o.Side == "" {
-		return 0, false
+	defer forkOrigins.Unlock()
+	if o := forkOrigins.bySession[sessionExcludeKey(format, id)]; o != nil && o.Side != "" {
+		return o.Start, true
 	}
-	if v, ok := sideChatStarts.Load(path); ok {
-		return v.(int64), true
-	}
-	f, _, err := openLog(path)
-	if err != nil {
-		return -1, true
-	}
-	defer f.Close()
-	// The first message that opens as one: not a word of it in what was handed over, which Claude Code's log marks.
-	opens := []byte(sideChatOpen + `\n`)
-	if format == "codex" {
-		opens = slices.Concat([]byte(`"`), opens)
-	}
-	for r := bufio.NewReaderSize(f, 1<<20); ; {
-		line, err := r.ReadBytes('\n')
-		if err != nil {
-			return -1, true
-		}
-		if bytes.Contains(line, opens) && !bytes.Contains(line, []byte(`"forkedFrom":`)) {
-			break
-		}
-		start += int64(len(line))
-	}
-	if format == "codex" { // offsets count the history it continues
-		if b, err := codexHistoryBase(path); err == nil {
-			start += b.size()
-		}
-	}
-	sideChatStarts.Store(path, start)
-	return start, true
+	return 0, false
 }
 
 // forkNow forks src as it stands, a turn under way cut after its last finished

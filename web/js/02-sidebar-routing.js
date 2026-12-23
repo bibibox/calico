@@ -2160,7 +2160,7 @@
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
     }
-    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : h);
+    if (next && next !== "file" && !SIDE_PAGE) store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
@@ -2286,6 +2286,7 @@
     paneComposer?.syncScope();
     xComposer?.syncScope();
     if (typeof ncSyncScope === "function") ncSyncScope();
+    if (typeof syncSidePanel === "function") syncSidePanel();
     $("#v-file").hidden = next !== "file";
     resetWideKeyboardInsetsOnRoute();
     if (prevView === "calico" && next !== "calico") syncNotebookVisibility({ immediate: true });

@@ -1497,6 +1497,9 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 		writeJSON(w, 409, map[string]any{"code": "input_pending", "error": "终端输入框里已经有还没发送的文字：「" + clip(pending, 200) + "」"})
 		return
 	}
+	if kind, native := s.paneSession(target); native != "" {
+		body.Text = s.sideChatText(kind, native, body.Text)
+	}
 	opSending(r.Context())
 	if err = s.herdr.Prompt(r.Context(), target, body.Text); err != nil {
 		var he *HerdrError
@@ -1623,8 +1626,12 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		body.Permission = again.perm
 		perm, _ = launchPermissionArgs(kind, again.perm)
 	}
-	if resume && s.sideChatOrigin(kind, native, "") != nil {
+	side := resume && s.sideChatOrigin(kind, native, "") != nil
+	if side {
 		perm = sideChatArgs(kind)
+		if strings.TrimSpace(body.Prompt) != "" {
+			body.Prompt = s.sideChatText(kind, native, body.Prompt)
+		}
 	}
 	launch.flags = slices.Insert(launch.flags, len(launch.flags)-len(body.Args), perm...) // a resume's args stay last
 	fresh := len(body.Args) == 0 && !s.node
@@ -1635,6 +1642,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if !fresh && plugin == nil {
 		run.fork = s.forkBranchOf(kind, body.Args, cwd, launch.model, launch.effort)
+	}
+	if side {
+		run.aside = sideAsideMsg
 	}
 	if again != nil {
 		run.fork, run.aside = again.entry, reopenAsideMsg // checked as a fork's branch is: it runs and writes this session, or goes back to history
@@ -1657,7 +1667,7 @@ type agentRun struct {
 	launch           agentLaunchPlan
 	fresh, born      bool
 	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
-	aside            func(why error) string // tells why fork went back to history, forkAsideMsg by default
+	aside            func(why error) string // set where nothing else can run fork: tells why it went back to history (forkAsideMsg)
 	id               *launchSID             // its sid, reserved by the caller, which settles it
 	resumed          string                 // the session resume-send reopens: its first task waits for resumedOn
 }
@@ -1700,6 +1710,11 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 		why := err
 		if err == nil || stuck {
 			why = s.forkLaunchCheck(ctx, a.canon, paneID, a.fork.Session)
+			if why == errForkUnsure && a.aside != nil && s.agentRunsIn(ctx, a.canon, paneID) {
+				// Calico's own to reopen, nothing else runs it: up but not on it yet, it asks
+				// something at its start (herdr may not say so), for the person to answer.
+				why, stuck = nil, true
+			}
 		}
 		if why != nil {
 			if rebound {
