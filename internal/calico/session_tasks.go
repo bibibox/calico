@@ -22,7 +22,7 @@ import (
 
 // Tasks a personal Claude Code session here puts to the human as sessions of
 // their own (its start_session and dismiss_task, claude_tools.go). A proposal
-// is a card above the session's composer, open till it is answered, withdrawn
+// is a card in the session's chat, open till it is answered, withdrawn
 // or a week old; an offer, or a start the user is said to have asked for, is a
 // question on the pane's desk (agent_asks.go) the call waits on. The Hub keeps
 // them: a card is never read off a log, and a session starts only on a click

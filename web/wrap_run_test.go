@@ -7,9 +7,9 @@ import "testing"
 // before its stream's first patch is drawn, nor once the pane is listed under
 // another run and the stream has yet to follow; it can still be closed. The
 // next conversation's box answers, whichever of the list and the stream moved
-// first. A worker's and an outside session's answer as ever. The list above the
-// composer goes with the turn's end, last told by the pane's status, and the
-// proposals with their transcript.
+// first. A worker's and an outside session's answer as ever. The turn's list
+// goes with its end, last told by the pane's status, and the proposals, drawn
+// with the messages of the stream that brought them, with their transcript.
 func TestWrapUpAnswersItsOwnRun(t *testing.T) {
 	t.Parallel()
 	code := projJSCut(t, "11-chat-feed.js", "  const chatFeeds = ", "") +
@@ -36,18 +36,20 @@ const c = { console, setTimeout, clearTimeout, view: "pane", current: PANE, wdPa
   openES: (url) => { const es = { url, on: {}, readyState: 1, addEventListener(t, f) { this.on[t] = f; }, close() { this.readyState = 2; } }; streams.push(es); return es; },
   esc: (x) => String(x ?? ""), tx: (k, zh) => zh, tlHash32: String, actsOf: () => ({}), curMode: () => "chat", find: (id) => (id === PANE ? pane : { pane_id: id }), asSent: (v) => ({ ...v }), title: () => "",
   isShell: () => false, isCalicoOwned: () => false, resolveThreadLiveContext: () => live, liveTurnOpen: (l) => !!l.isLiveWorking, paneURL: (id, rest) => id + "/" + rest,
-  parseWorkerTodoMsg: () => ({ done: 1, total: 1 }), store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } },
+  parseWorkerTodoMsg: () => ({ done: 1, total: 1, items: [{ title: "a", status: "done" }] }), curLang: () => "zh", hashField: String, turnMemo: () => ({}), store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } },
   paneSuggester: () => Object.assign(() => {}, { turn() {} }), earlierCursor: () => 0,
   toast: (m) => did.push(m), askUser: async () => { did.push("ask"); return false; }, closeLiveSession: (o) => did.push("close " + o.pane.binding),
   sendMessageToPane: async (id, text) => { did.push(id + " " + text); }, wdRun: () => null,
   drawThread(msgs, box) {
     box._sig = "drawn";
+    box._grp = { list: msgs };
+    box.beside = c.turnCards(box, [{ id: "all", rawItems: msgs.map((msg) => ({ msg })) }], msgs, live);
     box._tlTurns = msgs.flatMap((m, index) => (m.name === "wrap_up" ? [{ id: m.turn_id, wrap: { msg: m, index } }] : []));
     box.cards = box._tlTurns.map(({ id, wrap }) => ({ id, html: c.wrapClosed(wrap.msg) ? "" : c.renderTurnAsk(wrap.msg, msgs, wrap.index, box, live) }));
   } };
 for (const f of ["clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCollapse", "clearDetailLive", "clearSessCard", "sessCardOf", "openSessCard", "cancelThreadStreamPacer", "stopStreamBottomFollow",
   "cancelThreadScrollPin", "clearEarlierLoadTimers", "resetEarlier", "drawPaneEcho", "syncPaneEcho", "clearCtxUsage", "drawCtxUsage", "paneInputEl", "drawLive", "setEchoStatus", "setEchoCan",
-  "syncStartupStatus", "renderSide", "paintTodos", "setText"]) c[f] = () => {};
+  "syncStartupStatus", "renderSide", "setText"]) c[f] = () => {};
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 
@@ -139,23 +141,39 @@ clickOn({ act: "ask-reply", text: "继续" }, { ".thread": { id: "wd-thread" }, 
 assert.deepEqual(did.splice(0), ["send 继续", "w5:p1 继续"], "an outside session's, a worker's");
 
 // The turn's list: the stream says idle before the pane does.
-const plan = el("#turn-plan"), tasks = el("#turn-tasks");
+const planned = [user("t6"), { kind: "tool", name: "mcp__ccd_turn__update_plan", turn_id: "t6", detail: "[x] a" }];
+const beside = () => [!!th.beside.plan, th.beside.tasks.size];
 reopen();
 live = { isEnded: false, isLiveWorking: true };
-patch([user("t6"), { kind: "tool", name: "mcp__ccd_turn__update_plan", turn_id: "t6", detail: "[x] a" }]);
+patch(planned);
 send("live", { status: "idle" });
-assert.equal(plan.hidden, false, "the pane still works");
+assert.deepEqual(beside(), [true, 0], "the pane still works");
 live = { isEnded: false };
 th._redraw(); // as the header does once the pane's status moves (redrawOnLiveChange)
-assert.equal(plan.hidden, true, "over");
+assert.deepEqual(beside(), [false, 0], "over");
 
-// Another transcript before any patch: its messages stay for now, its proposals go.
-patch(turn("t6"));
+// The proposals: with the messages on their way, at once when none are, and gone as told.
+live = { isEnded: false, isLiveWorking: true };
+const task = [{ id: "a", title: "修测试", state: "open" }];
 reopen();
-send("tasks", [{ id: "a", title: "修测试", state: "open" }]);
-assert.equal(tasks.hidden, false);
+send("tasks", task);
+assert.deepEqual(beside(), [false, 0], "kept messages, maybe another run's, get neither");
+arrive(planned);
+frame();
+assert.deepEqual(beside(), [true, 1]);
+send("tasks", []);
+assert.deepEqual(beside(), [true, 0]);
+send("tasks", task);
+assert.deepEqual(beside(), [true, 1]);
+
+// Another transcript before any patch: its messages stay for now, its list and proposals go.
+patch([...planned, ...turn("t7")]);
+c.leaveChatFeed(th);
+c.openChat(PANE);
+assert.deepEqual(beside(), [false, 1], "back on the same chat, drawn as it was");
 send("reset");
-assert.deepEqual([tasks.hidden, th.cards.length], [true, 1]);
+assert.deepEqual([beside(), th.cards.length], [[false, 0], 1]);
+live = { isEnded: false };
 assert.deepEqual(all(), [WAIT, WAIT, WAIT]);
 `, code); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)

@@ -7,9 +7,10 @@ import (
 )
 
 // The end of a personal Claude Code turn: its box sits under the closing reply
-// though the call came before it, replies in order with the agent's pick first,
-// app actions only in a live pane's chat, what the work waits on apart from a
-// next step.
+// though the call came before it: its recap with the close button beside it, its
+// question, replies in order with the agent's pick first, app actions only in a
+// live pane's chat. What the work waits on is marked, no heading over it. An
+// agent's own question looks as ever.
 func TestWrapUpBox(t *testing.T) {
 	t.Parallel()
 	tmpJS := filepath.Join(t.TempDir(), "app.js")
@@ -53,26 +54,35 @@ assert.match(html, /<button[^>]*class="btn small primary" data-act="ask-reply" d
 assert.match(html, /data-act="wrap-app" data-app="archive"/);
 assert.doesNotMatch(html, /data-app="merge"/, "no button for what Calico can't do");
 assert.match(html, /<span class="opt">merge<\/span>/, "it is only said");
-assert.match(html, /data-act="wrap-close"/);
-assert.match(draw(box({ blocked: true }), "thread", idle), /data-next="blocked"[\s\S]*等你回答后才能继续/);
+const words = (h) => h.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+assert.match(html, /<div class="wrap-top"><div class="recap">改好了，没提交<\/div><button[^>]*data-act="wrap-close"[^>]*>×<\/button><\/div><div class="q">提交吗？<\/div><div class="opts">/, "recap and close button, question, buttons");
+assert.equal(words(html), "|改好了，没提交|×|提交吗？|提交|关闭并归档会话|merge|", "no heading, nothing else");
+const waits = draw(box({ blocked: true }), "thread", idle);
+assert.match(waits, /data-next="blocked" role="group" aria-label="等你回答后才能继续"/);
+assert.equal(words(waits), words(html), "told apart, not drawn apart");
+assert.match(draw(box({ input: "" }), "thread", idle), /<div class="wrap-top"><div class="q">提交吗？<\/div><button[^>]*>×<\/button><\/div><div class="opts">/, "no recap: beside the question");
 assert.doesNotMatch(draw(box(), "x-thread", idle), /wrap-app/, "an outside session's has no action here");
 for (const [why, old] of [["ended", draw(box(), "thread", { isEnded: true })], ["answered", draw(box(), "thread", idle, [user, box(), { kind: "user", text: "提交" }])]]) {
   assert.doesNotMatch(old, /<button/, why + ": nothing left to press");
-  assert.match(old, /提交吗？/);
+  assert.match(old, /改好了，没提交[\s\S]*提交吗？/);
 }
+assert.match(draw({ kind: "ask", name: "AskUserQuestion", text: "哪个？", options: ["A"] }, "thread", idle), /^<div class="ask-card open"><div class="q"><span class="dot blocked"><\/span>哪个？<\/div>/, "an agent's own question as ever");
 assert.equal(draw({ kind: "ask", name: "recap", input: "都好了" }, "thread", idle), '<div class="recap-note">都好了</div>', "a recap alone asks nothing");
 `, tmpJS); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 }
 
-// Above the composer: the list of the turn under way, gone with a new message
-// or once it is done and over; the Hub's proposals, each answered there once,
-// started as picked or sent to this chat over whatever is being written. The
-// box's app actions lead to Calico's own dialogs, and one closed stays closed.
+// What a personal chat's turns show beside their messages: the list of the one
+// under way, gone with a new message, once wrapped up or once it is done and
+// over; the Hub's proposals, each under the turn it came from, answered there
+// once, started as picked or sent to this chat over whatever is being written.
+// The box's app actions lead to Calico's own dialogs, and one closed stays
+// closed.
 func TestTurnDock(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "13-worker-timeline.js", "  function tlIsPlanToolName(", "  function tlActiveLiveHeadline(") +
+		projJSCut(t, "12b-agent-chat-stream.js", "  function paneRun(", "") +
 		cutJS(t, "18-worker-drawer.js", "  function parseWorkerTodoMsg(", "  function extractWorkerTodos(") + projJSCut(t, "12f-turn-dock.js", "  const TURN_PLAN_TOOL", "")
 	if out, err := runNodeScript(t, "", `
 const assert = require("node:assert/strict"), vm = require("node:vm");
@@ -84,7 +94,7 @@ const th = el("#thread");
 el("#composer")._sendText = (t) => sent.push(t);
 const c = { console, view: "pane", current: "w1:p1", location: { hash: "" }, $: el, esc: String, tx: (k, zh, p) => zh.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? ""), curMode: () => "chat",
   find: (id) => Object.assign(row, { pane_id: id }), asSent: (o) => (o ? { ...o } : null), sidOf: (o) => (o.sid ? "k:" + o.sid : ""), newOpId: () => "op", isShell: () => false, isCalicoOwned: () => false, resolveThreadLiveContext: () => live, liveTurnOpen: (l) => !!l.isLiveWorking,
-  threadMsgs: (e) => e._msgs, setText: (e, t) => { e.textContent = t; }, paintTodos: (t, going) => { c.painted = [t.done, t.total, going]; }, tlHash32: String,
+  threadMsgs: (e) => e._msgs, setText: (e, t) => { e.textContent = t; }, curLang: () => "zh", hashField: String, turnMemo: (t) => (t.memo ||= {}), tlHash32: String,
   store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } }, api: (url, o) => { calls.push([url, JSON.parse(JSON.stringify(o.body))]); return answer(); }, paneURL: (id, rest) => id + "/" + rest,
   sendMessageToPane: (...a) => direct(...a), noteLaunch: (r) => "s:" + r.pane_id, paneComposer: { putBack: (key, text) => did.push("draft " + key + "|" + text) }, loadSessions() {}, toast: (m, kind, o) => { said.push(m); c.jump = o?.action; }, closeLiveSession: (o) => did.push("close " + o.pane.pane_id),
   projLaunchOpen: () => did.push("new"), ncStart: (...a) => did.push(a.join("|")), ncDraft: () => c.draft, ncComposer: { hasDraft: () => false }, nc: { key: "k" }, draft: {} };
@@ -92,28 +102,77 @@ vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 
 const plan = (detail) => ({ kind: "tool", name: "mcp__ccd_turn__update_plan", text: "先看一眼", detail });
-const user = { kind: "user", text: "go" }, box = el("#turn-plan");
-const shown = (msgs, l, held) => { th._msgs = msgs; th._serverPlan = held; live = l; c.painted = null; c.drawTurnDock(); return [!box.hidden, c.painted && [...c.painted]]; };
-const on = { isLiveWorking: true }, off = { isLiveWorking: false };
-assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b")], on), [true, [1, 2, true]], "as the last call left it");
-assert.equal(box.parts[".turn-plan-intro"].textContent, "先看一眼");
-assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), [true, [2, 2, true]]);
-assert.deepEqual(shown([user, plan("[x] a\n[x] b")], off), [false, null], "done and over");
-assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), user], on), [false, null], "a new message leaves the old list");
-assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, { ...plan("[>] a"), turn_id: "t1" }), [true, [0, 1, true]], "a turn longer than the messages here");
-assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, plan("[>] a")), [false, null], "a list of an older turn");
-assert.deepEqual(shown([user, plan("[>] a")], { isEnded: true }), [false, null]);
+const user = { kind: "user", text: "go" };
+// One turn a message of mine, as drawThread groups them.
+const grouped = (msgs) => msgs.reduce((out, msg) => {
+  if (msg.kind === "user" || !out.length) out.push({ id: "t" + out.length, user: msg.kind === "user" ? { msg } : null, rawItems: [] });
+  if (msg.kind !== "user") out.at(-1).rawItems.push({ msg });
+  return out;
+}, []);
+const cards = (msgs, l) => { live = l; return c.turnCards(th, grouped(msgs), msgs, live); };
+// The list's card: whether its step in hand turns, its intro, its steps.
+const shown = (msgs, l, held) => {
+  th._msgs = msgs;
+  th._serverPlan = held;
+  const { plan: html } = cards(msgs, l);
+  assert.ok(!html || html.startsWith('<section class="turn-plan'));
+  return html && [html.includes(" is-going"), html.match(/<p>(.*?)<\/p>/)?.[1], ...[...html.matchAll(/<li class="is-(\w+)">.*?<span>([^<]*)<\/span><\/li>/g)].map((m) => m[1] + " " + m[2])];
+};
+const on = { isLiveWorking: true }, off = { isLiveWorking: false }, wrapped = (name) => ({ kind: "ask", name, text: "提交吗？" });
+assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b\n[ ] c")], on), [true, "先看一眼", "done a", "active b", "pending c"], "as the last call left it");
+assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), [true, "先看一眼", "done a", "done b"]);
+assert.equal(shown([user, plan("[x] a\n[x] b")], off), "", "done and over");
+assert.deepEqual(shown([user, plan("[x] a\n[>] b")], off), [false, "先看一眼", "done a", "active b"], "stopped half way: it stands still");
+for (const name of ["wrap_up", "recap"]) {
+  assert.equal(shown([user, plan("[x] a\n[x] b"), wrapped(name)], on), "", name + ": over with, though the closing message is yet to come");
+  assert.deepEqual(shown([user, plan("[x] a"), wrapped(name), plan("[>] c")], on), [true, "先看一眼", "active c"], "a new list after it");
+}
+assert.equal(shown([user, plan("[>] a\n[ ] b"), user], on), "", "a new message leaves the old list");
+assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, { ...plan("[>] a"), turn_id: "t1" }), [true, "先看一眼", "active a"], "a turn longer than the messages here");
+assert.equal(shown([{ kind: "tool", name: "Bash" }], on, plan("[>] a")), "", "a list of an older turn");
+assert.equal(shown([user, { ...plan("[>] a"), name: "update_plan" }], on), "", "Codex's own");
+assert.equal(shown([user, plan("[>] a")], { isEnded: true }), "");
+th._msgs = null;
+assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages kept from before may be another run's");
 
 (async () => {
   const card = (id, more) => ({ id, title: "修测试 " + id, prompt: "修 parser_test", background: "背景", context: "fresh", state: "open", ...more });
-  const list = (...cards) => { live = off; th._tasks = { pane: "w1:p1", list: cards }; c.drawTurnDock(); return el("#turn-tasks"); };
+  // Whose turn each comes under: that of the call whose result names it, wherever the chat went since; else the one
+  // under way when it was made; else the last. The log's word places a card and never makes one.
+  const at = (s) => new Date(s * 1000).toISOString(), ask = (s) => ({ ...user, started_at: s * 1000 });
+  const call = (id, more) => ({ kind: "tool", name: "mcp__ccd_session__start_session", output: "Proposed as a card; task_id: " + id + ". Nothing runs until the user starts it.", ...more });
+  const under = (msgs, ...cards) => {
+    th._tasks = { run: c.paneRun(c.current), list: cards };
+    return [...c.turnCards(th, grouped(msgs), msgs, off).tasks].map(([turn, html]) => turn.id + ":" + [...html.matchAll(/data-task="(\w+)"/g)].map((m) => m[1]));
+  };
+  const chat = [ask(10), call("task_a"), ask(20), { kind: "tool", name: "Bash", output: "task_id: task_b" }, call("task_a", { error: true }), ask(30)];
+  assert.deepEqual(under(chat, card("task_a", { at: at(99) })), ["t0:task_a"], "its own call, not one refused for it");
+  assert.deepEqual(under(chat, card("task_b", { at: at(12) }), card("task_c", { at: at(25) }), card("task_d", { at: at(26) })), ["t0:task_b", "t1:task_c,task_d"], "its call not here: when it was made");
+  assert.deepEqual(under(chat, card("task_e", { at: at(5) }), card("task_f")), ["t2:task_e,task_f"], "from before these messages: still in sight");
+  assert.deepEqual(under(chat), [], "none but the Hub's");
+
+  // The chat drawn again as drawThread does; tasks: what of them shows.
+  const tasks = { innerHTML: "" };
+  th._msgs = [user];
+  th._redraw = () => { tasks.innerHTML = [...c.turnCards(th, grouped(th._msgs), th._msgs, live).tasks.values()].join(""); };
+  const list = (...cards) => {
+    live = off;
+    th._chatView = { run: c.paneRun(c.current) };
+    th._tasks = { run: th._chatView.run, list: cards };
+    c.redrawTasks();
+  };
   const press = (id, act) => c.answerTask(id, act);
-  const tasks = list(card("a"), card("b"), card("d", { state: "starting" }));
-  assert.equal(tasks.hidden, false);
+  list(card("a"), card("b"), card("d", { state: "starting" }));
+  assert.equal(tasks.innerHTML.match(/<section /g).length, 3);
   assert.equal(tasks.innerHTML.match(/data-task-act="start" disabled/g).length, 1, "one on its way takes no answer");
   // Started as picked, once.
   const start = { textContent: "" };
-  const pick = (id, way) => tasks.on.change({ target: { value: way, matches: () => true, closest: () => ({ dataset: { task: id }, querySelector: () => start }) } });
+  const pick = (id, way) => {
+    const picked = { dataset: { task: id }, querySelector: () => start };
+    th.on.change({ target: { value: way, matches: () => true, closest: () => picked } });
+    return picked.dataset.sig;
+  };
+  const sigOf = (id) => c.taskSig(th._tasks.list.find((x) => x.id === id));
   pick("a", "fork");
   assert.equal(start.textContent, "开启新会话");
   let go;
@@ -167,12 +226,11 @@ assert.deepEqual(shown([user, plan("[>] a")], { isEnded: true }), [false, null])
   // To edit first: a draft on the new-session page, in this folder; nothing starts.
   calls.length = 0;
   answer = async () => ({ ok: true });
-  const drawnAs = tasks.innerHTML;
-  pick("g", "edit");
+  const drawnAs = sigOf("g"), nowAs = pick("g", "edit");
   assert.equal(start.textContent, "去编辑", "the button says it leads to a draft");
-  c.drawTurnDock();
-  assert.equal(tasks.innerHTML, drawnAs, "changed in place: a redraw keeps the picker and an open brief");
-  assert.match(tasks._html, /data-task="g"[\s\S]*data-task-act="start">去编辑</);
+  assert.ok(nowAs !== drawnAs && nowAs === sigOf("g"), "changed in place: a redraw finds it as it is, and keeps the picker and an open brief");
+  c.redrawTasks();
+  assert.match(tasks.innerHTML, /data-task="g"[\s\S]*data-task-act="start">去编辑</);
   await press("g", "start");
   assert.deepEqual([calls.splice(0), did.splice(0), c.draft.cwd], [[["w1:p1/tasks/g", { action: "edit", context: "" }]], ["|claude||修测试 g\n\n修 parser_test\n\n背景"], "/w"]);
   // Up, its brief not in: that waits in the new session's composer, one click away, and nothing says it runs.
@@ -186,10 +244,29 @@ assert.deepEqual(shown([user, plan("[>] a")], { isEnded: true }), [false, null])
   assert.deepEqual(said.splice(0), ["停在对话框上", "新会话已打开，任务还没发出，说明在它的输入框里：修测试 h"]);
   c.jump.run();
   assert.equal(c.location.hash, "#/p/w9%3Ap1");
+  c.redrawTasks();
+  assert.notEqual(tasks.innerHTML, "");
   c.current = "w2:p1";
-  c.drawTurnDock();
-  assert.equal(tasks.hidden, true, "another pane's own only");
+  c.redrawTasks();
+  assert.equal(tasks.innerHTML, "", "another pane's own only");
   c.current = "w1:p1";
+  // A click on a card in the chat answers it.
+  const pressed = { dataset: { taskAct: "dismiss" }, closest: (s) => (s === ".thread" ? th : s === "[data-task]" ? { dataset: { task: "a" } } : pressed) };
+  answer = async () => ({ ok: true });
+  th._chatView.run = null;
+  th.on.click({ target: pressed });
+  assert.equal(calls.length, 0, "no answer before the chat's first patch");
+  row.binding = "b2";
+  th._chatView.run = c.paneRun(c.current);
+  th.on.click({ target: pressed });
+  c.redrawTasks();
+  assert.deepEqual([calls.length, tasks.innerHTML], [0, ""], "new run on the same pane gets neither old tasks nor clicks");
+  row.binding = "b1";
+  th._chatView.run = c.paneRun(c.current);
+  c.redrawTasks();
+  th.on.click({ target: pressed });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([calls.splice(0), tasks.innerHTML.includes('data-task="a"')], [[["w1:p1/tasks/a", { action: "dismiss", context: "" }]], false]);
 
   // The box's own buttons.
   const m = { turn_id: "t1", started_at: 5, text: "归档吗？" };

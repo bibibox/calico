@@ -1940,6 +1940,12 @@
         } else if ((k.startsWith("rep:") || k.startsWith("int:")) && curChild.classList?.contains?.("assistant") && nextChild.classList?.contains?.("assistant")) {
           curChild.classList.toggle("is-interim", nextChild.classList.contains("is-interim"));
           patchAssistantContentInPlace(curChild, nextChild, dirtyNodes, !!animateNew);
+        } else if (k.startsWith("task:")) { // the same proposal stands as it is: its brief open, its picker in use (taskSig)
+          if (curChild.dataset.sig !== nextChild.dataset.sig) {
+            curChild.dataset.sig = nextChild.dataset.sig;
+            curChild.innerHTML = nextChild.innerHTML;
+            dirtyNodes?.push(curChild);
+          }
         } else if (curChild.className === nextChild.className) {
           if (curChild.innerHTML !== nextChild.innerHTML) {
             curChild.innerHTML = nextChild.innerHTML;
@@ -2125,9 +2131,10 @@
     const setKey = (s) => (s?.size ? Array.from(s).join("\u001f") : "");
     const epoch = [renderCtxSig, tlState?.pickN || 0, setKey(openStepIds),
       setKey(openGroupIds), setKey(el?._openCompactKeys), setKey(expPrompts), el?._taskBriefManualState || "",
-      canAutoExpandBrief ? 1 : 0, fullTaskSig, firstUserTurnId, lastRealUserIdx].join("\u001e");
+      canAutoExpandBrief ? 1 : 0, fullTaskSig, firstUserTurnId, lastRealUserIdx, opts.cards?.key || ""].join("\u001e");
     return {
       epoch,
+      cards: opts.cards,
       renderCtxSig,
       tlState,
       liveCtx,
@@ -2152,6 +2159,7 @@
     const memo = turn.isLastTurn || offDraw ? null : turnMemo(turn);
     if (memo && memo.epoch === sigCtx.epoch) return memo.sig;
     const {
+      cards,
       renderCtxSig,
       tlState,
       liveCtx,
@@ -2197,6 +2205,7 @@
     if (turn.wrap?.msg?.name === "wrap_up") {
       parts.push(`wu:${turn.wrap.index < lastRealUserIdx ? "1" : "0"}${wrapClosed(turn.wrap.msg) ? "c" : ""}`);
     }
+    if (cards) parts.push("cd:" + hashField((turn.isLastTurn ? cards.plan : "") + (cards.tasks.get(turn) || "")));
     if (turn.isLastTurn) {
       parts.push(
         awaitingFirstProgress ? "B1" : "B0",
@@ -2403,6 +2412,7 @@
     el._lastLiveRetrying = !!liveCtx.isRetrying;
     el._isEnded = !!liveCtx.isEnded;
     const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, selfChat, workSteps: el._workSteps }, from);
+    const cards = selfChat ? turnCards(el, groups, msgs, liveCtx) : null;
     const hasProgress = hasTurnRealProgress(groups);
     el._hasInitialTaskAtTop = !!(groups[0]?.user?.isFirstUser);
     if (el.id === "wd-thread") el._renderedWorkerKey = activeWorkerKey || "";
@@ -2440,7 +2450,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd: workerCwd, home: workerHome, tlState, foldEnabled, liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, forkActs, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd: workerCwd, home: workerHome, tlState, foldEnabled, liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {

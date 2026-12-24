@@ -390,7 +390,7 @@
     const lg = target.turn;
     const segs = lg.segments || [];
     parts.push(lg.id, lg.status, lg.user ? `${lg.user.index}:${String(lg.user.msg.text || "").length}` : "");
-    parts.push(String(segs.length), target.segKey, target.msg.phase || "");
+    parts.push(String(segs.length), target.segKey, target.msg.phase || "", lg.cardSig || ""); // cardSig: turnCards (12f)
     for (let i = 0; i < segs.length - 1; i++) {
       const s = segs[i];
       parts.push(`${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.steps ? s.steps.length : 1}`);

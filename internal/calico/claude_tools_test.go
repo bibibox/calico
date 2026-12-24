@@ -115,7 +115,7 @@ func TestTurnTools(t *testing.T) {
 		{"wrap_up", `{"recap":"` + strings.Repeat("长", 301) + `"}`, true, "301 characters"},
 		{"update_plan", `{"start":2}`, false, "1 of 3 steps done; now: Build."}, // a refused wrap_up checked nothing off
 		{"wrap_up", `{"recap":"r","ask":"Commit?","actions":"[{\"label\":\"Commit it\"},{\"action\":\"archive\"}]"}`, false, "The update_plan list is checked off."},
-		{"wrap_up", `{"recap":"r"}`, false, "Nothing is pending"},
+		{"wrap_up", `{"recap":"r"}`, false, "Nothing is pending, so no question shows; the recap goes to the session list."},
 	}
 	var msgs []string
 	for i, c := range calls {

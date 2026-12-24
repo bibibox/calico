@@ -64,11 +64,9 @@ join();
 es.on.reset({ data: "{}" });
 join();
 assert.deepEqual(got, [1, 1], "a view joining after a reset gets no old cards");
-let drawn;
-c.drawTurnDock = () => { drawn = th._tasks; };
-th._tasks = { pane: "w1:p1", list: [{ id: "a" }] };
+th._tasks = { run: "w1:p1|b1", list: [{ id: "a" }] };
 c.resetChat();
-assert.equal(drawn, null, "nor does the dock draw them");
+assert.equal(th._tasks, null, "nor does a chat emptied for another");
 `, code); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

@@ -51,7 +51,6 @@
     th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
     th._tasks = null;
     drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
-    drawTurnDock(); // and its own task list and proposals
   }
   // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)
   // and whose newest turn has a final reply (doneTurn) and is idle. Asked once per turn while its chat is open, kept per pane
@@ -565,6 +564,7 @@
     // Remember the run before reading. The list can change even between a patch and its first paint.
     let reading = paneRun(id);
     chat.run = null; // only messages drawn from this read can answer (wrapCurrent)
+    th._tasks = null; // a new feed supplies its own proposals, even when the pane is reused without a reset
     const stampRun = () => {
       if (!got || chat.run != null) return;
       chat.run = reading;
@@ -575,7 +575,6 @@
       if (!receivedPatch && !th._msgs && th._renderedCacheKey === cacheKey) primeThread(th, cacheKey); // still the kept messages
       else drawThread(threadMsgs(th), th, undefined, { cacheKey });
       stampRun();
-      drawTurnDock(); // the list may have ended the turn after the stream did
     };
     clearStartupFallback(th);
     resetEarlier(th, (c) => paneURL(id, "earlier") + "?before=" + c, cacheKey);
@@ -591,7 +590,6 @@
       drawThread(msgs, th, undefined, { cacheKey });
       if (!th._chunking) th._renderedCacheKey = cacheKey;
       stampRun();
-      drawTurnDock();
       syncPaneEcho(id, msgs, th._queued || []);
       suggest.turn(msgs);
     };
@@ -618,7 +616,7 @@
       if (!receivedPatch && ((th._renderedCacheKey === cacheKey && !!(th._blocks || th._sig)) || (th._tailCacheKey === cacheKey && !!th._chunking))) {
         th._msgs = null;
         th._base = undefined;
-        drawTurnDock(); // the kept messages stay till the first patch, its list and proposals go
+        if (th._grp) drawThread(th._grp.list, th, undefined, { cacheKey }); // the kept messages stay till the first patch, their list and proposals go
         return;
       }
       if (receivedPatch) clearThreadEarlierCache(cacheKey);
@@ -689,15 +687,14 @@
         if (!th._msgs?.length) syncStartupStatus(th, lv.status, lv);
       }
       drawLive(lv);
-      drawTurnDock();
     };
     chat.usage = (u) => {
       if (alive()) drawCtxUsage(u, id);
     };
     chat.tasks = (list) => {
       if (!alive()) return;
-      th._tasks = { pane: id, list: Array.isArray(list) ? list : [] };
-      drawTurnDock();
+      th._tasks = { run: reading, list: Array.isArray(list) ? list : [] };
+      if (!chat.pending) redrawTasks(); // else with the draw on its way
     };
     chat.gone = () => {
       if (!alive()) return;
@@ -2179,7 +2176,7 @@
     const v = find(id);
     return v ? id + "|" + (v.binding || v.session || "") : null;
   }
-  // Whether end-of-turn button b is of the conversation its view is on. The open pane's chat may still show another's:
+  // Whether card button b is of the conversation its view is on. The open pane's chat may still show another's:
   // kept messages before the stream's first patch, or a session the pane is listed off already (/new). Those answer
   // nothing and say so. A Worker drawer's and an outside session's stand as they are.
   function wrapCurrent(b) {

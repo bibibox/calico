@@ -956,16 +956,17 @@
       }
       return live ? `<button type="button" class="${cls}" data-act="ask-reply" data-text="${esc(a.label)}">${esc(a.label)}</button>` : `<span class="opt">${esc(a.label)}</span>`;
     }).join("");
-    // What the work waits on reads apart from a next step I may pass over; either can be closed.
-    const head = live
-      ? `<div class="wrap-head"><span>${esc(m.blocked ? tx("wrap.blocked", "等你回答后才能继续") : tx("wrap.next", "下一步"))}</span><button type="button" class="wrap-close" data-act="wrap-close" title="${esc(tx("wrap.close", "关闭"))}" aria-label="${esc(tx("wrap.close", "关闭"))}">×</button></div>`
-      : "";
+    const recap = m.input ? `<div class="recap">${esc(m.input)}</div>` : "";
+    const q = `<div class="q">${box ? "" : `<span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>`}${esc(m.text)}</div>`;
+    // The box is its recap, its question and its buttons, the close button beside its first line. That the work waits on
+    // the answer (blocked) is told to a screen reader here, and in the sidebar.
+    const said = live
+      ? `<div class="wrap-top">${recap || q}<button type="button" class="wrap-close" data-act="wrap-close" title="${esc(tx("wrap.close", "关闭"))}" aria-label="${esc(tx("wrap.close", "关闭"))}">×</button></div>${recap && q}`
+      : recap + q;
     // An outside session whose actions say reveal (the Claude desktop app's) answers in that app.
     const reveal = el.id === "x-thread" && !!actsOf(shownExt()).reveal;
-    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}>`
-      + head
-      + (m.input ? `<div class="recap">${esc(m.input)}</div>` : "")
-      + `<div class="q"><span class="dot ${isAskOpen && (!box || m.blocked) ? "blocked" : "unknown"}"></span>${esc(m.text)}</div>`
+    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}${live && m.blocked ? ` role="group" aria-label="${esc(tx("wrap.blocked", "等你回答后才能继续"))}"` : ""}>`
+      + said
       + (opts ? `<div class="opts">${opts}</div>` : "")
       + (m.output ? `<div class="answer">${esc(m.output)}</div>`
         : isAskOpen && !box ? (reveal
@@ -993,7 +994,7 @@
     return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + fork : copy + toMain + fork + time}</div>`;
   }
   function renderTurnBlock(turn, msgs, el, renderOpts) {
-    const { fullTask, tlState, foldEnabled, liveCtx } = renderOpts;
+    const { fullTask, tlState, foldEnabled, liveCtx, cards } = renderOpts;
     const partsHtml = [];
     const seenAnchors = new Map();
     const allocAnchorKey = (prefix, seed) => {
@@ -1022,6 +1023,7 @@
         partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs));
       }
     }
+    let planAt = partsHtml.length; // where the turn's list goes: under the agent's last words, else under mine
 
     let stepSeq = 0;
     let stepSegCount = 0;
@@ -1042,16 +1044,20 @@
         const isLastStepSeg = si === lastStepSegIdx;
         const segStatus = seg.status || turn.status;
         const segActive = segStatus === "active";
-        const built = seg.steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === seg.steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
+        // A personal chat's plan calls show as its list alone; what the hub summed up of their run is reckoned without them.
+        const steps = renderOpts.msgActs ? seg.steps.filter((s) => s.msg.name !== TURN_PLAN_TOOL) : seg.steps;
+        const cut = steps.length < seg.steps.length;
+        if (cut && !steps.length) continue;
+        const built = steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
         const segKey = seg.segKey || (stepSegCount === 0 ? turn.id : `${turn.id}:seg${stepSegCount}`);
         stepSegCount++;
-        const rawRef = segActive ? seg.steps[0]?.msg : seg.steps[seg.steps.length - 1]?.msg;
+        const rawRef = segActive ? steps[0]?.msg : steps[steps.length - 1]?.msg;
         const refStep = segActive ? built[0] : built[built.length - 1];
         const capSeed = refStep
           ? `${rawRef?.step_id || ""}|${refStep.kind || ""}|${refStep.startedAt || Number(rawRef?.started_at) || 0}|${refStep.rawName || rawRef?.name || ""}|${String(refStep.target || refStep.text || rawRef?.text || "").slice(0, 64)}`
           : segKey;
         const capAnchor = allocAnchorKey("cap", capSeed);
-        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, seg.worked ? seg.workedMs : 0, seg.work || null, seg.lazyWork || null, tlRowPick(tlState, seg)));
+        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, seg.worked ? seg.workedMs : 0, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg)));
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
@@ -1112,18 +1118,21 @@
           && turn.segments.slice(si + 1).every((s) => s.kind === "compaction")
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
         if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork));
+        planAt = partsHtml.length;
       }
     }
+    if (turn.isLastTurn && cards?.plan) partsHtml.splice(planAt, 0, cards.plan);
 
-    // The end-of-turn box, or its recap alone, under the closing reply: once a personal chat's turn is over, its question
-    // and buttons gone when I closed it.
-    const wm = turn.wrap?.msg;
-    if (wm && !(renderOpts.msgActs && turn.isLastTurn && liveCtx?.isLiveWorking)) {
-      const said = wm.name === "wrap_up" && wrapClosed(wm) ? { ...wm, name: "recap" } : wm;
+    // The end-of-turn box, or its recap alone, under the closing reply. A personal chat shows it once the turn is over,
+    // and only while it asks: not a recap alone (its sidebar row says that), nor one I closed.
+    const wm = turn.wrap?.msg, shut = wm?.name === "wrap_up" && wrapClosed(wm);
+    if (wm && !(renderOpts.msgActs && (shut || wm.name === "recap" || (turn.isLastTurn && liveCtx?.isLiveWorking)))) {
+      const said = shut ? { ...wm, name: "recap" } : wm;
       const wrapHtml = said.name === "wrap_up" || said.input ? renderTurnAsk(said, msgs, turn.wrap.index, el, liveCtx) : "";
       const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
       if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<div /, `<div data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}" `));
     }
+    partsHtml.push(cards?.tasks.get(turn) || "");
 
     if (renderOpts.awaitingFirstProgress && turn.isLastTurn && turn.segments.length === 0) {
       partsHtml.push(renderStartupRailHtml(tx("worker.startingOutput", "正在启动，等待首条输出…"), { solo: false, segKey: "startup-rail" }));

@@ -79,7 +79,8 @@ function createHarness() {
       const attrStr = hm[3] || "";
       const isSelfClose = hm[4] === "/" || tag === "IMG" || tag === "INPUT" || tag === "BR" || tag === "HR" || tag === "PATH" || tag === "CIRCLE";
       if (isClose) {
-        if (stack.length > 1) stack.pop();
+        // outerHTML writes </path> too. A self-closing element never pushed a frame for it.
+        if (!isSelfClose && stack.length > 1) stack.pop();
         continue;
       }
       const node = makeEl("", tag);
@@ -450,7 +451,7 @@ function createHarness() {
     "    getChatPatchRAF: () => chatDrawRAF,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
-    "    applyPatch, threadMsgs, workerMsgsRawSig, getTodos: () => wdTodosState,",
+    "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
     "    getDrawCalls: () => __drawCalls.slice(),",
@@ -1680,6 +1681,133 @@ async function paneWorkedFoldTest() {
   assert.deepEqual([inlineProse(), turn().querySelectorAll(".tl-capsule").length], [[], 1], "idle: the same run's notes fold back");
 }
 
+// ─── 6b. What a personal Claude Code turn shows beside its messages: its task list under its last words, its end-of-turn box, the tasks it proposed ───
+async function paneTurnCardsTest() {
+  const H = createHarness();
+  const setStatus = (status, kind = "claude") => H.T.setState({ agents: ["p1", "p2"].map((id) => ({ pane_id: id, name: kind + "-" + id, kind, status, is_agent: true, cwd: "/tmp/" + id })) });
+  H.T.setView("pane", "p1");
+  setStatus("working");
+  const th = H.getEl("#thread"), wd = H.getEl("#wd-thread");
+  H.T.openChat("p1");
+  let es = H.openedES[H.openedES.length - 1];
+  const patch = (...msgs) => { es.emit("patch", { base: 0, from: 0, msgs }); H.flushRAF(2); };
+  const status = (s) => { setStatus(s); es.emit("live", { status: s }); H.flushRAF(2); };
+  const keys = (i = -1) => H.getTurnNodes(th).at(i).children.map((c) => c.dataset.segKey).filter((k) => !k.startsWith("acts:"));
+  const lists = () => th.querySelectorAll(".turn-plan");
+  const steps = () => lists().flatMap((c) => c.querySelectorAll("li").map((li) => li.className + " " + li.textContent));
+
+  const u = { kind: "user", turn_id: "c-1", text: "改解析器", started_at: 10000 };
+  const plan = (detail) => ({ kind: "tool", turn_id: "c-1", step_id: "plan:1", name: "mcp__ccd_turn__update_plan", category: "plan", summary: "PLAN_STEP", text: "先看一眼", detail, output: "ok", status: "done", started_at: 11000 });
+  const run = (n, more) => ({ kind: "tool", turn_id: "c-1", step_id: "tool:" + n, name: "Bash", category: "command", input: "go test ./" + n, output: "ok", status: "done", started_at: 12000 + n, duration_ms: 1000, ...more });
+  const going = { status: "running", output: "" };
+  const say = (n, text, phase = "interim") => ({ kind: "assistant", turn_id: "c-1", phase, text, started_at: 13000 + n });
+  const first = plan("[>] 读代码\n[ ] 修好它"), said = say(1, "第一处改好了");
+
+  // Nothing said yet: under my message, before the work. The calls that keep it are no step of the work.
+  patch(u, first, run(1, going));
+  assert.deepEqual([keys(), steps()], [["u", "plan", "cap:c-1"], ["is-active 读代码", "is-pending 修好它"]]);
+  assert.equal(lists()[0].textContent, "先看一眼读代码修好它", "its intro and steps alone: no count, no heading");
+  assert.ok(lists()[0].classList.contains("is-going"));
+  assert.deepEqual([th.querySelectorAll(".tl-step").length, th.textContent.includes("PLAN_STEP")], [1, false]);
+  // More work leaves it where it is; words take it down with them, the list itself untouched, no copy left behind.
+  const list = lists()[0];
+  const same = (why) => assert.ok(lists().length === 1 && lists()[0] === list, why + ": the one list");
+  patch(u, first, run(1), run(2, going));
+  assert.deepEqual(keys(), ["u", "plan", "cap:c-1"]);
+  same("more work");
+  patch(u, first, run(1), run(2), said);
+  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "plan"]);
+  same("words");
+  assert.ok(th.querySelector(".tl-capsule").classList.contains("is-done") && !th.querySelector(".tl-capsule").classList.contains("is-expanded"), "the work before them folds as ever");
+  patch(u, first, run(1), run(2), said, run(3, going));
+  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "plan", "cap:c-1:seg1"], "before the work now going");
+  same("work after words");
+  const upTo = (text, detail = first.detail) => [u, plan(detail), run(1), run(2), said, run(3), say(2, text)];
+  patch(...upTo("第二处也好了"));
+  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "cap:c-1:seg1", "int:1", "plan"]);
+  same("words again, in the same step");
+  // Words that stream on draw nothing anew, unless the list moved on meanwhile.
+  H.T.resetRenderCalls();
+  patch(...upTo("第二处也好了，再核对"));
+  assert.deepEqual(H.getRenderCalls(), []);
+  patch(...upTo("第二处也好了，再核对输出", "[x] 读代码\n[>] 修好它"));
+  assert.deepEqual([keys().at(-1), steps()], ["plan", ["is-done 读代码", "is-active 修好它"]]);
+  assert.ok(th.textContent.includes("再核对输出"));
+
+  // Stopped half way it stands still; begun before these messages, it comes from the Hub.
+  status("idle");
+  assert.deepEqual([lists().length, lists()[0].classList.contains("is-going")], [1, false]);
+  status("working");
+  es.emit("patch", { base: 5, from: 5, msgs: [run(1), run(2, going)], plan: first });
+  H.flushRAF(2);
+  assert.deepEqual([keys(), steps().length], [["plan", "cap:c-1"], 2]);
+  es.emit("patch", { base: 250, from: 250, msgs: [run(250, { ...going, turn_id: "c-2" })], plan: first });
+  H.flushRAF(2);
+  assert.deepEqual(keys(), ["cap:c-2"], "a long turn without its own plan never inherits a previous turn's");
+
+  // Wrapped up: the list goes at once; the box comes once the turn is over, under its last words.
+  const wrap = { kind: "ask", turn_id: "c-1", name: "wrap_up", text: "提交吗？", input: "两处都改好了。", options: ["先不用"], actions: [{ label: "先不用" }], started_at: 14000 };
+  const work = [u, plan("[x] 读代码\n[x] 修好它"), run(1), run(2), said, run(3)], end = say(9, "都好了。", "final");
+  patch(...work, wrap);
+  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "cap:c-1:seg1"]);
+  status("idle");
+  patch(...work, wrap, end);
+  const over = ["u", "cap:c-1:worked", "rep:0"];
+  assert.deepEqual(keys(), [...over, "ask:wrap"]);
+  assert.equal(th.querySelector(".ask-card").textContent, "两处都改好了。×提交吗？先不用");
+  H.T.store.set("closedWraps", [H.T.wrapKey(wrap)]);
+  th._redraw();
+  assert.deepEqual(keys(), over, "closed: nothing in its place");
+  H.T.store.set("closedWraps", []);
+  const recap = [...work, { ...wrap, name: "recap", text: "" }, end];
+  patch(...recap);
+  assert.deepEqual([keys(), th.querySelectorAll(".recap-note").length], [over, 0], "a recap alone: nothing either");
+  H.T.drawThread(recap, wd, "empty", { noBirthPace: true });
+  assert.deepEqual([wd.querySelectorAll(".recap-note").length, wd.querySelectorAll(".turn-plan").length], [1, 0], "other chats as ever");
+
+  // A proposal goes under the turn it came from and stays there as the chat goes on, its brief left open.
+  const task = (id, at) => ({ id, title: "修文档 " + id, prompt: "改 README", context: "fresh", state: "open", at: new Date(at).toISOString() });
+  const proposed = { ...run(4), step_id: "tool:t", name: "mcp__ccd_session__start_session", output: "Proposed as a card; task_id: task_a. Nothing runs until the user starts it." };
+  const one = [...work, proposed, wrap, end], next = [{ ...u, turn_id: "c-2", text: "再看看", started_at: 20000 }, { ...run(7, going), turn_id: "c-2", started_at: 21000 }];
+  const tasks = (...list) => { H.T.resetRenderCalls(); es.emit("tasks", list); H.flushRAF(2); return H.getRenderCalls(); };
+  patch(...one);
+  assert.deepEqual(tasks(task("task_a", 12900)), ["c-1"]);
+  assert.deepEqual(keys(), [...over, "ask:wrap", "task:task_a"]);
+  const card = th.querySelector(".task-card");
+  card.querySelector("details").open = true;
+  assert.deepEqual(tasks(task("task_a", 12900)), [], "told again: nothing drawn");
+  status("working");
+  patch(...one, ...next);
+  assert.deepEqual([keys(0).at(-1), keys(1)], ["task:task_a", ["u", "cap:c-2"]]);
+  assert.ok(th.querySelectorAll(".task-card").length === 1 && th.querySelector(".task-card") === card && card.querySelector("details").open, "the same card, as I left it");
+  // One whose call has no result yet, and one from before these messages: under the turn it was made in, and in sight.
+  assert.deepEqual(tasks(task("task_a", 12900), task("task_b", 21500), task("task_c", 1)), ["c-2"], "only the turn that got some");
+  assert.deepEqual([keys(0).at(-1), keys(1)], ["task:task_a", ["u", "cap:c-2", "task:task_b", "task:task_c"]]);
+  assert.deepEqual(tasks(task("task_b", 21500)), ["c-1", "c-2"]);
+  assert.deepEqual([keys(0).at(-1), keys(1)], ["ask:wrap", ["u", "cap:c-2", "task:task_b"]]);
+
+  // Returning from another view, the same pane may have switched to an engine that never sends tasks.
+  setStatus("working", "codex");
+  H.T.openChat("p1");
+  es = H.openedES.at(-1);
+  patch(...next);
+  assert.equal(th.querySelectorAll(".task-card").length, 0, "old proposals gone without a reset or another tasks event");
+  setStatus("working");
+
+  // Another pane has none of it; nor does an engine without these tools get any: its plan stays a step.
+  patch(u, first, run(1, going));
+  assert.equal(lists().length, 1);
+  H.T.setView("pane", "p2");
+  H.T.resetChat();
+  H.T.openChat("p2");
+  es = H.openedES[H.openedES.length - 1];
+  patch({ ...u, turn_id: "d-1" }, { ...run(8, going), turn_id: "d-1" });
+  assert.deepEqual(keys(), ["u", "cap:d-1"]);
+  setStatus("working", "codex");
+  patch(u, { ...first, name: "update_plan" }, run(1, going));
+  assert.deepEqual([keys(), th.querySelectorAll(".tl-step").length], [["u", "cap:c-1"], 2]);
+}
+
 // ─── 7. A grouped read (chat_turns.go): the hub's turns as they are; a collapsed run says what it did, read when it opens ───
 async function groupedReadTest() {
   const H = createHarness();
@@ -1890,7 +2018,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(paneWorkedFoldTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(paneWorkedFoldTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)
