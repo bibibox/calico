@@ -500,15 +500,15 @@ fi
 printf '{"state":"stopped","summary":"stopped"}\n'
 exit 3
 `, stateFile, stateFile, upstream.URL)
-	if err := os.WriteFile(statusScript, []byte(scriptBody), 0o755); err != nil {
+	if err := writeExecFile(statusScript, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stopScript := filepath.Join(pluginDir, "stop.sh")
-	if err := os.WriteFile(stopScript, []byte("#!/bin/sh\nrm -f \""+stateFile+"\"\n"), 0o755); err != nil {
+	if err := writeExecFile(stopScript, []byte("#!/bin/sh\nrm -f \""+stateFile+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	startScript := filepath.Join(pluginDir, "start.sh")
-	if err := os.WriteFile(startScript, []byte("#!/bin/sh\necho running > \""+stateFile+"\"\n"), 0o755); err != nil {
+	if err := writeExecFile(startScript, []byte("#!/bin/sh\necho running > \""+stateFile+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeTestPluginManifest(t, calicoDir, "dyn-web", `{
@@ -607,7 +607,7 @@ func TestDefaultWebPluginSettingsValidationAndCLI(t *testing.T) {
 		"web_url": "`+addr+`",
 		"start_cmd": ["${PLUGIN_DIR}/start.sh"]
 	}`, 0o644)
-	_ = os.WriteFile(startScript, []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	_ = writeExecFile(startScript, []byte("#!/bin/sh\nexit 0\n"), 0o755)
 
 	writeTestPluginManifest(t, calicoDir, "ext-web", `{
 		"id": "ext-web",
@@ -631,7 +631,7 @@ func TestDefaultWebPluginSettingsValidationAndCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemonStatus := filepath.Join(daemonDir, "status.sh")
-	_ = os.WriteFile(daemonStatus, []byte("#!/bin/sh\nprintf '{\"state\":\"running\",\"summary\":\"daemon up\"}\\n'\n"), 0o755)
+	_ = writeExecFile(daemonStatus, []byte("#!/bin/sh\nprintf '{\"state\":\"running\",\"summary\":\"daemon up\"}\\n'\n"), 0o755)
 	writeTestPluginManifest(t, calicoDir, "daemon-only", `{
 		"id": "daemon-only",
 		"name": "Daemon Only",
@@ -758,7 +758,7 @@ func TestLocalPluginServiceAutoStartOptInAndNonBlocking(t *testing.T) {
 			_ = os.WriteFile(runFlag, []byte("1"), 0o644)
 		}
 		statusSh := filepath.Join(dir, "status.sh")
-		_ = os.WriteFile(statusSh, []byte(fmt.Sprintf(`#!/bin/sh
+		_ = writeExecFile(statusSh, []byte(fmt.Sprintf(`#!/bin/sh
 if [ -f "%s" ]; then
   printf '{"state":"running","summary":"up"}\n'
   exit 0
@@ -775,8 +775,8 @@ exit 3
 		} else {
 			startBody += fmt.Sprintf("echo 1 > \"%s\"\nexit 0\n", runFlag)
 		}
-		_ = os.WriteFile(filepath.Join(dir, "start.sh"), []byte(startBody), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(fmt.Sprintf("#!/bin/sh\nrm -f \"%s\"\n", runFlag)), 0o755)
+		_ = writeExecFile(filepath.Join(dir, "start.sh"), []byte(startBody), 0o755)
+		_ = writeExecFile(filepath.Join(dir, "stop.sh"), []byte(fmt.Sprintf("#!/bin/sh\nrm -f \"%s\"\n", runFlag)), 0o755)
 
 		writeTestPluginManifest(t, calicoDir, id, `{
 			"id": "`+id+`",
@@ -877,8 +877,8 @@ exit 3
 	slowMgr := newLocalPluginManager(slowCalicoDir, filepath.Dir(slowCalicoDir), nil, nil, nil)
 	slowDir := filepath.Join(slowCalicoDir, "plugins", "slow-svc")
 	_ = os.MkdirAll(slowDir, 0o755)
-	_ = os.WriteFile(filepath.Join(slowDir, "status.sh"), []byte("#!/bin/sh\nexit 3\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(slowDir, "start.sh"), []byte("#!/bin/sh\nsleep 15\n"), 0o755)
+	_ = writeExecFile(filepath.Join(slowDir, "status.sh"), []byte("#!/bin/sh\nexit 3\n"), 0o755)
+	_ = writeExecFile(filepath.Join(slowDir, "start.sh"), []byte("#!/bin/sh\nsleep 15\n"), 0o755)
 	writeTestPluginManifest(t, slowCalicoDir, "slow-svc", `{
 		"id": "slow-svc",
 		"name": "Slow Svc",

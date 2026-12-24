@@ -94,7 +94,7 @@ func TestLocalPluginMetadataSelfHealOnIdenticalContent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(installedDir, name), data, fi.Mode().Perm()); err != nil {
+			if err := writeExecFile(filepath.Join(installedDir, name), data, fi.Mode().Perm()); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -182,7 +182,7 @@ func TestLocalPluginMetadataSelfHealOnIdenticalContent(t *testing.T) {
 		for _, name := range []string{"plugin.json", "run.sh"} {
 			b, _ := os.ReadFile(filepath.Join(workDir, name))
 			fi, _ := os.Stat(filepath.Join(workDir, name))
-			if err := os.WriteFile(filepath.Join(installedDir, name), b, fi.Mode().Perm()); err != nil {
+			if err := writeExecFile(filepath.Join(installedDir, name), b, fi.Mode().Perm()); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -22,7 +22,7 @@ import (
 func writeExecutable(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+	if err := writeExecFile(p, []byte(body), 0o755); err != nil {
 		t.Fatalf("write executable %s: %v", p, err)
 	}
 	return p

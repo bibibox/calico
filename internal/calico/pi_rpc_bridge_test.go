@@ -212,7 +212,7 @@ for raw in sys.stdin:
         send({"type": "agent_end", "messages": [], "willRetry": False})
         send({"type": "agent_settled"})
 `
-	if err := os.WriteFile(fakePi, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -505,7 +505,7 @@ for raw in sys.stdin:
         abort_ev.set()
         send({"id": mid, "type": "response", "command": "abort", "success": True})
 `
-	if err := os.WriteFile(fakePi, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -947,7 +947,7 @@ for raw in sys.stdin:
         send({"type": "agent_end", "messages": [], "willRetry": False})
         send({"type": "agent_settled"})
 `
-	if err := os.WriteFile(fakePi, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

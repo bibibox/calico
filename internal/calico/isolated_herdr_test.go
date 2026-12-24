@@ -410,7 +410,7 @@ signal.signal(signal.SIGTERM, on_term)
 while True:
     time.sleep(0.5)
 `
-	if err := os.WriteFile(fakeHerdrScript, []byte(fakeHerdrCode), 0o755); err != nil {
+	if err := writeExecFile(fakeHerdrScript, []byte(fakeHerdrCode), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -448,7 +448,7 @@ with open(pid_file + ".guard", "w") as f:
 while True:
     time.sleep(0.5)
 `
-	if err := os.WriteFile(parentScript, []byte(parentCode), 0o755); err != nil {
+	if err := writeExecFile(parentScript, []byte(parentCode), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -533,7 +533,7 @@ while True:
     time.sleep(0.5)
 `
 	childScript := filepath.Join(tmp, "child.py")
-	if err := os.WriteFile(childScript, []byte(childCode), 0o755); err != nil {
+	if err := writeExecFile(childScript, []byte(childCode), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -599,7 +599,7 @@ with open(sys.argv[1], "w") as f:
 while True:
     time.sleep(0.5)
 `
-	if err := os.WriteFile(script, []byte(code), 0o755); err != nil {
+	if err := writeExecFile(script, []byte(code), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1274,7 +1274,7 @@ while True:
     finally:
         conn.close()
 `, py, herdrLog, pidFile)
-	if err := os.WriteFile(fakeHerdr, []byte(fakeHerdrBody), 0o755); err != nil {
+	if err := writeExecFile(fakeHerdr, []byte(fakeHerdrBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1422,7 +1422,7 @@ while True:
     finally:
         conn.close()
 `, py, herdrPIDFile, rpcLogFile)
-	if err := os.WriteFile(fakeHerdr, []byte(fakeHerdrBody), 0o755); err != nil {
+	if err := writeExecFile(fakeHerdr, []byte(fakeHerdrBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1444,7 +1444,7 @@ with open(%q, "w") as f:
 while True:
     time.sleep(0.5)
 `, hubLogFile, calicoBin, hubPIDFile)
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
+	if err := writeExecFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

@@ -742,7 +742,7 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": "ACK_OK"}}}})
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
 `
-	if err := os.WriteFile(fakeACP, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeACP, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

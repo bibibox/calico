@@ -77,7 +77,7 @@ for line in sys.stdin:
     else: raise AssertionError(method)
     print(json.dumps(res),flush=True)
 `, tc.caps, tc.resumeCode, tc.loadCode)
-			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			if err := writeExecFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
 			txDir := filepath.Join(dir, "tx")
@@ -141,7 +141,7 @@ for line in sys.stdin:
     else: raise AssertionError(method)
     print(json.dumps(res),flush=True)
 `
-	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+	if err := writeExecFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	p := &pluginProvider{spec: &AgentPluginSpec{ID: "mock-flat", Label: "Mock Flat", Efforts: []string{"low", "high"}}}
@@ -279,7 +279,7 @@ evidence("EOF flushed")
 func TestACP14ExternalPluginEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "mock-acp14")
-	if err := os.WriteFile(bin, []byte(mockACP14), 0700); err != nil {
+	if err := writeExecFile(bin, []byte(mockACP14), 0700); err != nil {
 		t.Fatal(err)
 	}
 	// Exercise the real registry rather than a special built-in provider.

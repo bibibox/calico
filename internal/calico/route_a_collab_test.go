@@ -519,7 +519,7 @@ if [ "$1" = "comment" ]; then
 fi
 echo '[]'
 `
-	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(scriptPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write mock cli: %v", err)
 	}
 	manifest := map[string]any{

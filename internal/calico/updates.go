@@ -1640,6 +1640,12 @@ func (e *updateExecVerifyError) Unwrap() error { return errExecVerifyFailed }
 func verifyBinaryVersion(ctx context.Context, binPath, tag string) error {
 	verifyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	out, rerr := exec.CommandContext(verifyCtx, binPath, "version").Output()
+	// A process forked while binPath was being written holds it open until its
+	// own exec, an instant later (golang/go#22315).
+	for wait := 10 * time.Millisecond; errors.Is(rerr, syscall.ETXTBSY) && wait < time.Second; wait *= 2 {
+		time.Sleep(wait)
+		out, rerr = exec.CommandContext(verifyCtx, binPath, "version").Output()
+	}
 	cancel()
 	if rerr != nil || strings.TrimSpace(string(out)) != "calico "+tag {
 		return &updateExecVerifyError{

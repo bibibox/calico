@@ -202,7 +202,7 @@ func TestWorkerLabelSpawnResumeStateListShowAndRouterDoc(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubClaude := filepath.Join(localBin, "claude")
-	if err := os.WriteFile(stubClaude, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFile(stubClaude, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

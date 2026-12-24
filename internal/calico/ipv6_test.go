@@ -433,11 +433,11 @@ func TestInstallScriptIPv6(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(filepath.Join(herdrMockDir, "herdr"), []byte("#!/bin/sh\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(herdrMockDir, "herdr"), []byte("#!/bin/sh\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		stub := "#!/bin/sh\nif [ \"${1:-}\" = \"version\" ]; then echo 'calico v0.2.68-test'; exit 0; fi\nprintf '%s\\n' \"$*\" >> \"" + pairLog + "\"\n"
-		if err := os.WriteFile(stubBin, []byte(stub), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte(stub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command("sh", append([]string{scriptPath}, args...)...)
@@ -514,10 +514,10 @@ func TestInstallScriptIPv6(t *testing.T) {
 		writeMockTools := func(t *testing.T, ipScript, hostnameScript string) string {
 			t.Helper()
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "ip"), []byte("#!/bin/sh\n"+ipScript+"\n"), 0o755); err != nil {
+			if err := writeExecFile(filepath.Join(dir, "ip"), []byte("#!/bin/sh\n"+ipScript+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "hostname"), []byte("#!/bin/sh\n"+hostnameScript+"\n"), 0o755); err != nil {
+			if err := writeExecFile(filepath.Join(dir, "hostname"), []byte("#!/bin/sh\n"+hostnameScript+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			return dir
@@ -639,11 +639,11 @@ func TestInstallScriptHubAutoLoginBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.2.82-test'\n"), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.2.82-test'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeMock := func(name, body string) {
-			if err := os.WriteFile(filepath.Join(mockDir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			if err := writeExecFile(filepath.Join(mockDir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}

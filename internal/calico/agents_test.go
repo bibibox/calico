@@ -64,7 +64,7 @@ func TestCursorAgentBinMapping(t *testing.T) {
 	if err := os.MkdirAll(localBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(localBin, "agent"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(localBin, "agent"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -84,7 +84,7 @@ func TestCursorAgentBinMapping(t *testing.T) {
 	}
 
 	cursorBin := filepath.Join(localBin, "cursor-agent")
-	if err := os.WriteFile(cursorBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := writeExecFile(cursorBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	binCache.Delete("cursor-agent")
@@ -106,7 +106,7 @@ func TestDetectAgentsPiAndOmp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"pi", "omp"} {
-		if err := os.WriteFile(filepath.Join(localBin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(localBin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		prev, hadPrev := binCache.Load(name)

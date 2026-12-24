@@ -137,7 +137,7 @@ func TestDevBuildRefusesReleaseUpdates(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	devScript := "#!/bin/sh\necho calico dev-2b9fb71\n"
-	if err := os.WriteFile(exe, []byte(devScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(devScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -222,7 +222,7 @@ func TestSelfUpdateConcurrencyMutexAndTempCleanup(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.2.41\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -517,7 +517,7 @@ func TestDownloadReleaseRetryEOFIdleTimeoutAndPermissions(t *testing.T) {
 		saveUpdateHooks(t)
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -581,7 +581,7 @@ func TestDownloadReleaseRetryEOFIdleTimeoutAndPermissions(t *testing.T) {
 
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		tag := "v0.2.58"
@@ -652,7 +652,7 @@ func TestDownloadReleaseRetryEOFIdleTimeoutAndPermissions(t *testing.T) {
 		saveUpdateHooks(t)
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(dir, 0o555); err != nil {
@@ -687,7 +687,7 @@ func TestSelfUpdateContextShieldAndLogs(t *testing.T) {
 
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.2.55\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1002,12 +1002,12 @@ func TestHubRelayRemoteUpdateFallbackAndCache(t *testing.T) {
 	dirA := t.TempDir()
 	exeA := filepath.Join(dirA, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.2.72\n"
-	if err := os.WriteFile(exeA, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exeA, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dirB := t.TempDir()
 	exeB := filepath.Join(dirB, "calico")
-	if err := os.WriteFile(exeB, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exeB, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1208,7 +1208,7 @@ func TestHubRelayChecksumRejectionAndOldNodeDegradation(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	origScript := "#!/bin/sh\necho calico v0.2.72\n"
-	if err := os.WriteFile(exe, []byte(origScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(origScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -1309,7 +1309,7 @@ func TestSelfUpdateHubIdleGuard(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.2.86\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1432,7 +1432,7 @@ func TestSelfUpdateDeferWhileDreaming(t *testing.T) {
 
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.4.0\n"), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.4.0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		newTag := "v0.4.1"
@@ -1598,7 +1598,7 @@ func TestSelfUpdateDeferWhileDreaming(t *testing.T) {
 
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
-		_ = os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.4.0\n"), 0o755)
+		_ = writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.4.0\n"), 0o755)
 		newTag := "v0.4.1"
 		newScript := "#!/bin/sh\necho calico " + newTag + "\n"
 		sum := sha256.Sum256([]byte(newScript))
@@ -1881,7 +1881,7 @@ func newTestReleaseFixture(t *testing.T, curVer, targetTag string, failDownload 
 	dir = t.TempDir()
 	exe = filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico " + curVer + "\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	newScript = "#!/bin/sh\necho calico " + targetTag + "\n"
@@ -2311,4 +2311,22 @@ func TestAutoUpdateGuardrailsBackoffAndToggle(t *testing.T) {
 			t.Fatalf("auto-update must add zero chat entries (zero noise), got %d", len(sp.st.Entries))
 		}
 	})
+}
+
+// A new version still held open for writing, as by a process forked while it
+// was downloaded, is tried again.
+func TestVerifyBinaryVersionWaitsOutBusyFile(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "calico")
+	if err := writeExecFile(bin, []byte("#!/bin/sh\necho calico v9.9.9\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(bin, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { f.Close() })
+	if err := verifyBinaryVersion(t.Context(), bin, "v9.9.9"); err != nil {
+		t.Fatal(err)
+	}
 }

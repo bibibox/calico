@@ -187,7 +187,7 @@ for raw in sys.stdin:
             "error": {"code": int(os.environ["MOCK_ERR_CODE"]), "message": os.environ["MOCK_ERR_MSG"], "data": {"message": os.environ["MOCK_ERR_DATA"]}},
         })
 `
-			if err := os.WriteFile(fakeCursor, []byte(script), 0o755); err != nil {
+			if err := writeExecFile(fakeCursor, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("MOCK_ERR_CODE", itoa(tc.code))
@@ -398,7 +398,7 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": {"type": "text", "text": reply}}}})
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
 `
-	if err := os.WriteFile(fakeCursor, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeCursor, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -910,7 +910,7 @@ for raw in sys.stdin:
             # contextUsage carries forward the 200k window from Turn 1.
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 120000, "cachedReadTokens": 10000, "outputTokens": 2000}}})
 `
-	if err := os.WriteFile(fakeCursor, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeCursor, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

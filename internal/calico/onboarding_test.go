@@ -78,7 +78,7 @@ func TestOnbFastBin(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPath := binDir + "/" + binName
-	if err := os.WriteFile(wantPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := writeExecFile(wantPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := onbFastBin(binName, dir); got != wantPath {

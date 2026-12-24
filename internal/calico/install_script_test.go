@@ -217,21 +217,21 @@ func TestInstallScriptContainerFallback(t *testing.T) {
 	writeStub := func(t *testing.T, path string) {
 		t.Helper()
 		body := fmt.Sprintf("#!/bin/sh\nif [ \"${1:-}\" = \"version\" ]; then echo 'calico v0.2.82-test'; exit 0; fi\nexec %q -test.run=^TestInstallScriptPortHelper$\n", testBin)
-		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		if err := writeExecFile(path, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeMockHerdr := func(t *testing.T, dir string) {
 		t.Helper()
 		body := "#!/bin/sh\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(body), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(dir, "herdr"), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeShortSleep := func(t *testing.T, dir string) {
 		t.Helper()
 		body := fmt.Sprintf("#!/bin/sh\nexec %q 0.05\n", realSleep)
-		if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte(body), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(dir, "sleep"), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -309,7 +309,7 @@ func TestInstallScriptContainerFallback(t *testing.T) {
 		writeShortSleep(t, mockDir)
 		// Simulate a container where `systemctl --user show-environment` hangs on D-Bus
 		// using the real sleep binary so `timeout 3` is genuinely exercised.
-		if err := os.WriteFile(filepath.Join(mockDir, "systemctl"), []byte(fmt.Sprintf("#!/bin/sh\nexec %q 30\n", realSleep)), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "systemctl"), []byte(fmt.Sprintf("#!/bin/sh\nexec %q 30\n", realSleep)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -360,7 +360,7 @@ func TestInstallScriptContainerFallback(t *testing.T) {
 		writeStub(t, stubBin)
 		writeMockHerdr(t, mockDir)
 		writeShortSleep(t, mockDir)
-		if err := os.WriteFile(filepath.Join(mockDir, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -533,12 +533,12 @@ func TestInstallScriptDarwinLaunchdProcessTypeAndBootoutRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho calico v0.2.87-test\n"), 0o755); err != nil {
+	if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho calico v0.2.87-test\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// Mock uname to report Darwin/arm64 so docs/install.sh exercises the macOS launchd branch.
 	unameStub := "#!/bin/sh\ncase \"${1:-}\" in\n  -s) echo Darwin ;;\n  -m) echo arm64 ;;\n  *) echo Darwin ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// Mock launchctl: print reports job still present twice after bootout (async teardown),
@@ -578,13 +578,13 @@ case "${sub}" in
     ;;
 esac
 `, stateDir)
-	if err := os.WriteFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlStub), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mockDir, "herdr"), []byte("#!/bin/sh\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "herdr"), []byte("#!/bin/sh\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mockDir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -673,7 +673,7 @@ func TestInstallScriptProxyEnvironmentCapture(t *testing.T) {
 
 	writeProxyStub := func(t *testing.T, path string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte("#!/bin/sh\necho calico v0.0-proxy-test\n"), 0o755); err != nil {
+		if err := writeExecFile(path, []byte("#!/bin/sh\necho calico v0.0-proxy-test\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -776,7 +776,7 @@ func TestInstallScriptProxyEnvironmentCapture(t *testing.T) {
 		}
 		writeProxyStub(t, stubBin)
 		unameStub := "#!/bin/sh\ncase \"${1:-}\" in\n  -s) echo Darwin ;;\n  -m) echo arm64 ;;\n  *) echo Darwin ;;\nesac\n"
-		if err := os.WriteFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -860,14 +860,14 @@ func TestInstallScriptNoHerdrOptOut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.0-noherdr-test'\n"), 0o755); err != nil {
+			if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.0-noherdr-test'\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			// Plant canary herdr scripts in both PATH and ~/.local/bin/herdr:
 			// any invocation under CALICO_NO_HERDR=1 must fail this test.
 			canaryHerdr := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nexit 99\n", herdrLog)
 			for _, p := range []string{filepath.Join(mockDir, "herdr"), filepath.Join(homeLocalBin, "herdr")} {
-				if err := os.WriteFile(p, []byte(canaryHerdr), 0o755); err != nil {
+				if err := writeExecFile(p, []byte(canaryHerdr), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -915,11 +915,11 @@ func TestInstallScriptNoHerdrOptOut(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.0-herdr-on-test'\n"), 0o755); err != nil {
+			if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.0-herdr-on-test'\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			stubHerdr := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\nif [ \"${1:-}\" = \"status\" ]; then echo 'status: running'; fi\nexit 0\n", herdrLog)
-			if err := os.WriteFile(filepath.Join(mockDir, "herdr"), []byte(stubHerdr), 0o755); err != nil {
+			if err := writeExecFile(filepath.Join(mockDir, "herdr"), []byte(stubHerdr), 0o755); err != nil {
 				t.Fatal(err)
 			}
 
@@ -987,17 +987,17 @@ func TestInstallScriptHerdrSystemdScopeGuard(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.3-test'\n"), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.3-test'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		systemctlExit := "1"
 		if systemdOK {
 			systemctlExit = "0"
 		}
-		if err := os.WriteFile(filepath.Join(mockDir, "systemctl"), []byte("#!/bin/sh\nexit "+systemctlExit+"\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "systemctl"), []byte("#!/bin/sh\nexit "+systemctlExit+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(mockDir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		stubHerdr := fmt.Sprintf(`#!/bin/sh
@@ -1008,7 +1008,7 @@ case "${1:-}" in
 esac
 exit 0
 `, herdrLog)
-		if err := os.WriteFile(filepath.Join(mockDir, "herdr"), []byte(stubHerdr), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "herdr"), []byte(stubHerdr), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1069,7 +1069,7 @@ func TestInstallScriptDarwinWorkingDirectoryAndCodeSign(t *testing.T) {
 	writeDarwinUname := func(t *testing.T, mockDir string) {
 		t.Helper()
 		unameStub := "#!/bin/sh\ncase \"${1:-}\" in\n  -s) echo Darwin ;;\n  -m) echo arm64 ;;\n  *) echo Darwin ;;\nesac\n"
-		if err := os.WriteFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "uname"), []byte(unameStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1087,13 +1087,13 @@ func TestInstallScriptDarwinWorkingDirectoryAndCodeSign(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.8-test'\n"), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.8-test'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeDarwinUname(t, mockDir)
 		// Mock launchctl so non-dry `install.sh node` writes plist & creates WorkingDirectory.
 		launchctlStub := "#!/bin/sh\nif [ \"${1:-}\" = \"print\" ]; then exit 113; fi\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1176,10 +1176,10 @@ func TestInstallScriptDarwinWorkingDirectoryAndCodeSign(t *testing.T) {
 		oldContent := "#!/bin/sh\necho 'calico v0.4.6-old'\n"
 		newContent := "#!/bin/sh\necho 'calico v0.4.8-new'\n"
 		targetBin := filepath.Join(binDir, "calico")
-		if err := os.WriteFile(targetBin, []byte(oldContent), 0o755); err != nil {
+		if err := writeExecFile(targetBin, []byte(oldContent), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(stubBin, []byte(newContent), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte(newContent), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeDarwinUname(t, mockDir)
@@ -1206,7 +1206,7 @@ if ! grep -q 'v0.4.6-old' %q; then
 fi
 exit 0
 `, csLog, csLog, targetBin, targetBin)
-		if err := os.WriteFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1265,10 +1265,10 @@ exit 0
 		}
 		targetBin := filepath.Join(binDir, "calico")
 		newContent := "#!/bin/sh\necho 'calico v0.4.8-adhoc'\n"
-		if err := os.WriteFile(targetBin, []byte("#!/bin/sh\necho 'calico v0.4.6-old'\n"), 0o755); err != nil {
+		if err := writeExecFile(targetBin, []byte("#!/bin/sh\necho 'calico v0.4.6-old'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(stubBin, []byte(newContent), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte(newContent), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeDarwinUname(t, mockDir)
@@ -1283,7 +1283,7 @@ fi
 echo "must not re-sign adhoc binary" >&2
 exit 99
 `, csLog)
-		if err := os.WriteFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1331,10 +1331,10 @@ exit 99
 		}
 		oldContent := "#!/bin/sh\necho 'calico v0.4.6-signed'\n"
 		targetBin := filepath.Join(binDir, "calico")
-		if err := os.WriteFile(targetBin, []byte(oldContent), 0o755); err != nil {
+		if err := writeExecFile(targetBin, []byte(oldContent), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.8-new'\n"), 0o755); err != nil {
+		if err := writeExecFile(stubBin, []byte("#!/bin/sh\necho 'calico v0.4.8-new'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeDarwinUname(t, mockDir)
@@ -1347,7 +1347,7 @@ fi
 echo "errSecInternalComponent: User interaction is not allowed." >&2
 exit 1
 `
-		if err := os.WriteFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(mockDir, "codesign"), []byte(codesignStub), 0o755); err != nil {
 			t.Fatal(err)
 		}
 

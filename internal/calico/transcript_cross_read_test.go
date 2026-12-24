@@ -577,7 +577,7 @@ func TestClaudeFreshLaunchInjectsExplicitSessionID(t *testing.T) {
 		t.Fatal(err)
 	}
 	claudeBin := filepath.Join(binDir, "claude")
-	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFile(claudeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))

@@ -311,7 +311,7 @@ while IFS= read -r line; do
   esac
 done
 `
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

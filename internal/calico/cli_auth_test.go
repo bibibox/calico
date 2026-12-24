@@ -467,7 +467,7 @@ func newCLIAuthTestSuper(t *testing.T, mock *cliAuthMockHerdr, kind string) (*Se
 		t.Fatalf("mkdir fake bin: %v", err)
 	}
 	for _, b := range []string{"agy", "claude", "codex"} {
-		if err := os.WriteFile(filepath.Join(binDir, b), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		if err := writeExecFile(filepath.Join(binDir, b), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatalf("write fake %s: %v", b, err)
 		}
 	}

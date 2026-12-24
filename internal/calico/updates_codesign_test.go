@@ -109,10 +109,10 @@ func TestReplaceExecutableDarwinCodeSign(t *testing.T) {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "calico")
 		staged := filepath.Join(dir, ".calico.new.1")
-		if err := os.WriteFile(target, []byte("old-bin"), 0o755); err != nil {
+		if err := writeExecFile(target, []byte("old-bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(staged, []byte("new-bin"), 0o755); err != nil {
+		if err := writeExecFile(staged, []byte("new-bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -135,10 +135,10 @@ func TestReplaceExecutableDarwinCodeSign(t *testing.T) {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "calico")
 		staged := filepath.Join(dir, ".calico.new.1")
-		if err := os.WriteFile(target, []byte("old-signed-bin"), 0o755); err != nil {
+		if err := writeExecFile(target, []byte("old-signed-bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(staged, []byte("new-unsigned-bin"), 0o755); err != nil {
+		if err := writeExecFile(staged, []byte("new-unsigned-bin"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 
@@ -186,8 +186,8 @@ func TestReplaceExecutableDarwinCodeSign(t *testing.T) {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "calico")
 		staged := filepath.Join(dir, ".calico.new.2")
-		_ = os.WriteFile(target, []byte("old"), 0o755)
-		_ = os.WriteFile(staged, []byte("new"), 0o755)
+		_ = writeExecFile(target, []byte("old"), 0o755)
+		_ = writeExecFile(staged, []byte("new"), 0o755)
 
 		var calls [][]string
 		codesignRunCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -241,8 +241,8 @@ func TestReplaceExecutableDarwinCodeSign(t *testing.T) {
 				dir := t.TempDir()
 				target := filepath.Join(dir, "calico")
 				staged := filepath.Join(dir, ".calico.new.3")
-				_ = os.WriteFile(target, []byte("old"), 0o755)
-				_ = os.WriteFile(staged, []byte("new"), 0o755)
+				_ = writeExecFile(target, []byte("old"), 0o755)
+				_ = writeExecFile(staged, []byte("new"), 0o755)
 
 				var calls [][]string
 				codesignRunCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -271,8 +271,8 @@ func TestReplaceExecutableDarwinCodeSign(t *testing.T) {
 		dir := t.TempDir()
 		target := filepath.Join(dir, "calico")
 		staged := filepath.Join(dir, ".calico.new.4")
-		_ = os.WriteFile(target, []byte("original-signed-binary"), 0o755)
-		_ = os.WriteFile(staged, []byte("new-binary"), 0o755)
+		_ = writeExecFile(target, []byte("original-signed-binary"), 0o755)
+		_ = writeExecFile(staged, []byte("new-binary"), 0o755)
 
 		codesignRunCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if len(args) >= 1 && args[0] == "-dvv" {
@@ -537,7 +537,7 @@ func TestAllThreeUpdatePathsPreserveDarwinCodeSign(t *testing.T) {
 		exe := filepath.Join(dir, "calico")
 		oldScript := "#!/bin/sh\necho calico v0.4.6\n"
 		newScript := "#!/bin/sh\necho calico v0.4.7\n"
-		if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256([]byte(newScript))

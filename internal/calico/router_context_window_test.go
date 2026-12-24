@@ -153,7 +153,7 @@ func TestRouterContextWindowNativeEnginesAndValidation(t *testing.T) {
 
 	// 5) EngineLaunchOverride explicit context_window and env fallback override native claude settings.
 	wrapper := filepath.Join(sp.dir, "custom-claude-launcher")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := writeExecFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	sp.st.Settings.EngineOverrides = map[string]EngineLaunchOverride{
@@ -233,7 +233,7 @@ func TestRouterContextWindowDeclaredPluginManifestPerModelAndStatus(t *testing.T
 	}
 
 	wrapper := filepath.Join(sp.dir, "proxy-bin")
-	if err := os.WriteFile(wrapper, []byte(`#!/bin/sh
+	if err := writeExecFile(wrapper, []byte(`#!/bin/sh
 if [ "$1" = "--models" ]; then
   echo '{"models":[{"id":"dyn-small","context_window":128000},{"id":"dyn-large","contextWindow":512000,"autoCompactWindow":409600}],"default_model":"dyn-large","context_window":256000}'
   exit 0
@@ -282,7 +282,7 @@ exit 0
 
 	// Plugin C: status_cmd reporting launch.env CLAUDE_CODE_MAX_CONTEXT_TOKENS.
 	statusScript := filepath.Join(sp.dir, "status-proxy.sh")
-	if err := os.WriteFile(statusScript, []byte(`#!/bin/sh
+	if err := writeExecFile(statusScript, []byte(`#!/bin/sh
 echo '{"state":"ready","summary":"ok","launch":{"env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"384000","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"307200"}}}'
 `), 0o700); err != nil {
 		t.Fatal(err)
@@ -430,7 +430,7 @@ func TestRouterContextWindowLiveProxyProcessEnvAndSettings(t *testing.T) {
 	srv.dataDir = sp.dir
 
 	wrapper := filepath.Join(sp.dir, "launch-proxy")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := writeExecFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeTestBridgePluginManifest(t, sp.dir, "proxy-claude", map[string]any{
@@ -764,7 +764,7 @@ func TestRouterContextWindowHandoverThresholds(t *testing.T) {
 	srv, sp := newHandoverTestSuper(t)
 	srv.dataDir = sp.dir
 	wrapper := filepath.Join(sp.dir, "launch-512k")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := writeExecFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeTestBridgePluginManifest(t, sp.dir, "proxy-512k", map[string]any{
@@ -1022,7 +1022,7 @@ model_auto_compact_token_limit = 999999
 
 	// 4) Standalone bridge plugin with detect_as="codex" must NOT bleed ~/.codex/config.toml.
 	wrapper := filepath.Join(sp.dir, "codex-proxy-bin")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := writeExecFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeTestBridgePluginManifest(t, sp.dir, "bare-codex-proxy", map[string]any{
@@ -1087,7 +1087,7 @@ func TestRouterContextWindowRestartAndHotSwapRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrapper := filepath.Join(calicoDir, "proxy-launch")
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	if err := writeExecFile(wrapper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeTestBridgePluginManifest(t, calicoDir, "proxy-claude", map[string]any{

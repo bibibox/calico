@@ -167,7 +167,7 @@ func newUpdateScriptEnvOn(t *testing.T, mac bool) *updateScriptEnv {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+		if err := writeExecFile(p, []byte(body), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -254,7 +254,7 @@ const (
 func (e *updateScriptEnv) certSign() error {
 	sig := "#cs Identifier=" + updateScriptID + "\n#cs Signature size=9000\n#cs Authority=\n#cs Authority=" + updateScriptLeaf +
 		"\n#cs Authority=Developer ID Certification Authority\n#cs Authority=Apple Root CA\n#cs TeamIdentifier=TEAM12345\n"
-	return os.WriteFile(e.bin, []byte(readUpdateFile(e.bin)+sig), 0o700)
+	return writeExecFile(e.bin, []byte(readUpdateFile(e.bin)+sig), 0o700)
 }
 
 func TestUpdateScriptFirstLaunch(t *testing.T) {
@@ -359,7 +359,7 @@ func TestUpdateScriptPreflightKeepsService(t *testing.T) {
 			return os.WriteFile(e.plist, []byte(updateScriptPlist(e.bin, "0.0.0.0:7788", filepath.Join(e.home, ".calico", "herdr.sock"))), 0o600)
 		}},
 		{"release_install", "calico v0.1.0 是正式版", func(e *updateScriptEnv) error {
-			return os.WriteFile(e.bin, []byte(strings.Replace(readUpdateFile(e.bin), "v0.0.1", "v0.1.0", 1)), 0o700)
+			return writeExecFile(e.bin, []byte(strings.Replace(readUpdateFile(e.bin), "v0.0.1", "v0.1.0", 1)), 0o700)
 		}},
 		{"modified_build", "vcs.modified", func(e *updateScriptEnv) error {
 			return os.WriteFile(filepath.Join(e.state, "modified"), []byte("true"), 0o600)

@@ -18,7 +18,7 @@ func fakeLark(t *testing.T) string {
 if [ "$1" = auth ]; then echo '{"identities":{"bot":{"available":true},"user":{"openId":"ou_test","userName":"T"}}}'; exit 0; fi
 printf '%s\n' "$@" >> "` + sent + `"
 `
-	if err := os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(dir, "lark-cli"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -71,7 +71,7 @@ for a in "$@"; do
 done
 printf '%s\n' "$@" >> "` + sent + `"
 `
-	if err := os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(dir, "lark-cli"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))

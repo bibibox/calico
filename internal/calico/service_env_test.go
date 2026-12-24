@@ -310,7 +310,7 @@ func writeMockSystemctl(t *testing.T, mockDir, logPath string) {
 		"echo \"$*\" >> " + shellQuote(logPath) + "\n" +
 		`if [ "$1" = "--user" ] && [ "$2" = "show" ]; then echo loaded; fi` + "\n" +
 		"exit 0\n"
-	if err := os.WriteFile(filepath.Join(mockDir, "systemctl"), []byte(body), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "systemctl"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -584,7 +584,7 @@ func TestCLIServiceSyncEnvDarwin(t *testing.T) {
 		`  bootstrap) rm -f "$state/gone" ;;` + "\n" +
 		`esac` + "\n" +
 		"exit 0\n"
-	if err := os.WriteFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlMock), 0o755); err != nil {
+	if err := writeExecFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlMock), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)

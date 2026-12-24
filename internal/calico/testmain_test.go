@@ -3,12 +3,57 @@ package calico
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// writeExecFile is os.WriteFile for a file a test runs. A process another test
+// forks while it is open for writing holds it open too, until that one's own
+// exec, and running it meanwhile fails with "text file busy"
+// (golang/go#22315): so none forks until it is closed.
+func writeExecFile(path string, data []byte, perm os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, data, perm)
+}
+
+func TestExecutablesAreWrittenWithNoFork(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no test files: %v", err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 3 {
+				return true
+			}
+			fn, ok := call.Fun.(*ast.SelectorExpr)
+			perm, lit := call.Args[2].(*ast.BasicLit)
+			if !ok || !lit || fn.Sel.Name != "WriteFile" {
+				return true
+			}
+			if mode, err := strconv.ParseUint(perm.Value, 0, 32); err == nil && mode&0o111 != 0 {
+				t.Errorf("%s: write an executable with writeExecFile", fset.Position(call.Pos()))
+			}
+			return true
+		})
+	}
+}
 
 func TestMain(m *testing.M) {
 	// Allow isolated-herdr tests to re-exec the test binary directly as
@@ -53,7 +98,7 @@ func TestMain(m *testing.M) {
 	bins, err := os.MkdirTemp("", "calico-test-bin-")
 	if err == nil {
 		for _, name := range []string{"claude", "codex", "agy"} {
-			err = errors.Join(err, os.WriteFile(filepath.Join(bins, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+			err = errors.Join(err, writeExecFile(filepath.Join(bins, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 		}
 		err = errors.Join(err, os.Setenv("PATH", bins+string(os.PathListSeparator)+os.Getenv("PATH")))
 	}

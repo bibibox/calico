@@ -487,7 +487,7 @@ while IFS= read -r line; do
   esac
 done
 `
-		if err := os.WriteFile(fakeCodex, []byte(script), 0o755); err != nil {
+		if err := writeExecFile(fakeCodex, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		rollout := `{"timestamp":"2026-12-12T03:00:00Z","payload":{"type":"token_count","rate_limits":{"plan_type":"free","primary":{"used_percent":0,"window_duration_mins":43200,"resets_at":1799600000}}}}` + "\n"
@@ -989,7 +989,7 @@ func TestCollectAgyCredentialPrecheckHeadlessEnvAndBackoff(t *testing.T) {
 		"    printf '{\"status\":\"OK\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini\",\"buckets\":[{\"id\":\"5h\",\"name\":\"5h\",\"window\":\"5h\",\"remaining_fraction\":0.88}]}]}}}\\n'\n" +
 		"    ;;\n" +
 		"esac\n"
-	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeAgy, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// macOS checks a fresh executable on its first run; run it once so step 5
@@ -1223,7 +1223,7 @@ cat <<'JSON'
 }
 JSON
 `
-	if err := os.WriteFile(statusScript, []byte(scriptBody), 0o700); err != nil {
+	if err := writeExecFile(statusScript, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	manifestJSON := `{
@@ -1244,7 +1244,7 @@ JSON
 		t.Fatal(err)
 	}
 	disScript := filepath.Join(disDir, "status.sh")
-	if err := os.WriteFile(disScript, []byte("#!/bin/sh\necho '{\"state\":\"ready\",\"quota\":{\"windows\":[{\"id\":\"d\",\"remaining_pct\":10}]}}'\n"), 0o700); err != nil {
+	if err := writeExecFile(disScript, []byte("#!/bin/sh\necho '{\"state\":\"ready\",\"quota\":{\"windows\":[{\"id\":\"d\",\"remaining_pct\":10}]}}'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(disDir, "plugin.json"), []byte(`{"id":"disabled-gw","name":"Disabled GW","description":"disabled","kind":"service","version":"1.0.0","status_cmd":["${PLUGIN_DIR}/status.sh"]}`), 0o600); err != nil {
@@ -1260,7 +1260,7 @@ JSON
 		t.Fatal(err)
 	}
 	plainScript := filepath.Join(plainDir, "status.sh")
-	if err := os.WriteFile(plainScript, []byte("#!/bin/sh\necho '{\"state\":\"ready\",\"summary\":\"running\"}'\n"), 0o700); err != nil {
+	if err := writeExecFile(plainScript, []byte("#!/bin/sh\necho '{\"state\":\"ready\",\"summary\":\"running\"}'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(plainDir, "plugin.json"), []byte(`{"id":"plain-svc","name":"Plain Svc","description":"plain","kind":"service","version":"1.0.0","status_cmd":["${PLUGIN_DIR}/status.sh"]}`), 0o600); err != nil {
@@ -1329,7 +1329,7 @@ cat <<'JSON'
 }
 JSON
 `
-	if err := os.WriteFile(errScript, []byte(errScriptBody), 0o700); err != nil {
+	if err := writeExecFile(errScript, []byte(errScriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(errDir, "plugin.json"), []byte(`{"id":"err-gw","name":"Error Gateway","description":"503 test","kind":"service","version":"1.0.0","status_cmd":["${PLUGIN_DIR}/status.sh"]}`), 0o600); err != nil {

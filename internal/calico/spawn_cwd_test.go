@@ -94,7 +94,7 @@ func newSpawnCwdTestEnv(t *testing.T, onCreateWS func(machine, cwd string) (stri
 		t.Fatal(err)
 	}
 	fakeBin := filepath.Join(binDir, "codex")
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))

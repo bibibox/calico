@@ -395,7 +395,7 @@ func TestParseAndFetchDoubaoModels(t *testing.T) {
 	dir := t.TempDir()
 	fakeBin := filepath.Join(dir, "doubao")
 	script := "#!/bin/sh\necho '正在拉取必要资源，请稍后...' >&2\necho '[cli-chat] {\"level\":\"info\"}' >&2\nprintf '%s\\n' '" + sample + "'\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	prev, hadPrev := binCache.Load("doubao")
@@ -518,7 +518,7 @@ func TestParseAndFetchCursorModels(t *testing.T) {
 		"if [ \"$1\" != \"--list-models\" ]; then exit 2; fi\n" +
 		"printf '\\033[33m⚠ stderr notice\\033[0m\\n' >&2\n" +
 		"printf 'Available models\\n\\n\\033[32mauto\\033[0m - Auto (default)\\ncomposer-2.5 - Composer 2.5\\n\\nTip: use --model <id>\\n'\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	prev, hadPrev := binCache.Load("cursor-agent")
@@ -585,7 +585,7 @@ func TestParseAndFetchPiModels(t *testing.T) {
 		"printf 'provider   model              context  max-out  thinking  images\\n" +
 		"anthropic  claude-sonnet-4-5  200K     64K      yes       yes\\n" +
 		"deepseek   deepseek-chat      128K     8K       no        no\\n'\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	prev, hadPrev := binCache.Load("pi")
@@ -652,7 +652,7 @@ func TestParseAndFetchOmpModels(t *testing.T) {
 
 	fakeBin := filepath.Join(dir, "omp")
 	script := "#!/bin/sh\nif [ \"$1\" != \"models\" ] || [ \"$2\" != \"--json\" ]; then exit 2; fi\ncat <<'EOF'\n" + rawJSON + "\nEOF\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	prev, hadPrev := binCache.Load("omp")
@@ -711,7 +711,7 @@ func TestFetchAgyModelsWaitDelayKeepsValidOutput(t *testing.T) {
 	// Print models, fork a child that briefly holds stdout open beyond WaitDelay
 	// (500ms), and exit 0 immediately so exec.ErrWaitDelay triggers on clean exit.
 	script := "#!/bin/sh\nprintf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\nclaude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)\\n'\n(sleep 1) &\nexit 0\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -745,7 +745,7 @@ func TestFetchAgyModelsCredentialPrecheckAndHeadlessEnv(t *testing.T) {
 		"touch \"" + marker + "\"\n" +
 		"printf 'NO_OPEN_BROWSER=%s\\nBROWSER=%s\\nSSH_CONNECTION=%s\\nDISPLAY=%s\\n' \"$NO_OPEN_BROWSER\" \"$BROWSER\" \"$SSH_CONNECTION\" \"$DISPLAY\" > \"" + envDump + "\"\n" +
 		"printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -796,7 +796,7 @@ func TestFetchAgyModelsCredentialPrecheckAndHeadlessEnv(t *testing.T) {
 	// 3. Interactive auth prompt on stderr cancels promptly without waiting full timeout.
 	authHangBin := filepath.Join(home, "agy-auth-hang")
 	hangScript := "#!/bin/sh\necho 'Authentication required. Please visit the URL to log in:' >&2\nsleep 5\n"
-	if err := os.WriteFile(authHangBin, []byte(hangScript), 0o755); err != nil {
+	if err := writeExecFile(authHangBin, []byte(hangScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -838,7 +838,7 @@ func TestListModelsCacheResilienceAndSingleflight(t *testing.T) {
 		"  slow) sleep 0.25; printf 'gemini-4-carbon-high\\tGemini 4 Carbon (High)\\nclaude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)\\n' ;;\n" +
 		"  ok)   printf 'gemini-4-carbon-high\\tGemini 4 Carbon (High)\\nclaude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)\\n' ;;\n" +
 		"esac\n"
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

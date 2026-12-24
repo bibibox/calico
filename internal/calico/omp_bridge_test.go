@@ -229,7 +229,7 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": 152000, "size": 200000}}})
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
 `
-	if err := os.WriteFile(fakeOmp, []byte(script), 0o755); err != nil {
+	if err := writeExecFile(fakeOmp, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

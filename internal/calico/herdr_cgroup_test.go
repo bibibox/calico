@@ -590,7 +590,7 @@ func TestProbeHerdrSystemdUserSession(t *testing.T) {
 	writeStub := func(t *testing.T, body string) string {
 		t.Helper()
 		p := filepath.Join(t.TempDir(), "systemctl")
-		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		if err := writeExecFile(p, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -1011,7 +1011,7 @@ func TestProbeHerdrSystemdScopeOOMPolicy(t *testing.T) {
 	writeStub := func(t *testing.T, body string) string {
 		t.Helper()
 		p := filepath.Join(t.TempDir(), "systemctl")
-		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		if err := writeExecFile(p, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p

@@ -166,7 +166,7 @@ func TestCLIUpdateCheckReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.3.2\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -219,7 +219,7 @@ func TestCLIUpdateLocalAtomicChecksumAndForce(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.3.2\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -319,7 +319,7 @@ func TestCLIUpdateBrokenBinaryVerificationBlocked(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
 	oldScript := "#!/bin/sh\necho calico v0.3.2\n"
-	if err := os.WriteFile(exe, []byte(oldScript), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte(oldScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -348,7 +348,7 @@ func TestCLIUpdateProxyFailureFallsBackToDirectIPv4(t *testing.T) {
 
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "calico")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\necho calico v0.3.2\n"), 0o755); err != nil {
+	if err := writeExecFile(exe, []byte("#!/bin/sh\necho calico v0.3.2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return exe, nil }
@@ -412,8 +412,8 @@ func TestCLIUpdateServiceRestartLinuxAndDarwin(t *testing.T) {
 		dir := t.TempDir()
 		exe := filepath.Join(dir, "calico")
 		otherExe := filepath.Join(dir, "other-calico")
-		_ = os.WriteFile(exe, []byte("x"), 0o755)
-		_ = os.WriteFile(otherExe, []byte("x"), 0o755)
+		_ = writeExecFile(exe, []byte("x"), 0o755)
+		_ = writeExecFile(otherExe, []byte("x"), 0o755)
 
 		var calls []string
 		updateRunCmd = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -567,8 +567,8 @@ func TestCLIUpdateServiceRestartLinuxAndDarwin(t *testing.T) {
 		plistBin := filepath.Join(home, "alt", "bin", "calico")
 		_ = os.MkdirAll(filepath.Dir(exe), 0o755)
 		_ = os.MkdirAll(filepath.Dir(plistBin), 0o755)
-		_ = os.WriteFile(exe, []byte("x"), 0o755)
-		_ = os.WriteFile(plistBin, []byte("x"), 0o755)
+		_ = writeExecFile(exe, []byte("x"), 0o755)
+		_ = writeExecFile(plistBin, []byte("x"), 0o755)
 
 		plistDir := filepath.Join(home, "Library", "LaunchAgents")
 		_ = os.MkdirAll(plistDir, 0o755)
@@ -1003,7 +1003,7 @@ func TestDarwinPlistWorkingDirectoryMigration(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := writeExecFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		executablePath = func() (string, error) { return exe, nil }

@@ -422,7 +422,7 @@ for raw in sys.stdin:
             print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid-over","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"recovered-after-oversize"}}}}), flush=True)
             print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}}), flush=True)
 `
-		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		if err := writeExecFile(bin, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
@@ -506,7 +506,7 @@ for raw in sys.stdin:
         print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sid-mm","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png","data":"%s"}}}}), flush=True)
         print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}}), flush=True)
 `, b64PNG)
-		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		if err := writeExecFile(bin, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
@@ -631,7 +631,7 @@ for raw in sys.stdin:
         effort = "high"
         print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"configOptions":[{"id":"reasoning_effort","category":"thought_level","currentValue":"high"}]}}), flush=True)
 `
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+	if err := writeExecFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

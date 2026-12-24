@@ -25,7 +25,7 @@ func TestInstallScriptVerifiesReleaseBeforeReplacing(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(data), 0o755); err != nil {
+		if err := writeExecFile(path, []byte(data), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

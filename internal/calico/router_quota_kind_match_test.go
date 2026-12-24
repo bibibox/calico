@@ -42,7 +42,7 @@ func writeTestQuotaBridgePlugin(t *testing.T, calicoDir, id, binPath, detectAs, 
 	if statusJSON != "" {
 		statusScript := filepath.Join(plugDir, "status.sh")
 		scriptBody := "#!/bin/sh\ncat <<'JSON'\n" + statusJSON + "\nJSON\n"
-		if err := os.WriteFile(statusScript, []byte(scriptBody), 0o700); err != nil {
+		if err := writeExecFile(statusScript, []byte(scriptBody), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		manifest["status_cmd"] = []string{"${PLUGIN_DIR}/status.sh"}
@@ -64,7 +64,7 @@ func writeTestQuotaServicePlugin(t *testing.T, calicoDir, id, name, statusJSON s
 	}
 	statusScript := filepath.Join(plugDir, "status.sh")
 	scriptBody := "#!/bin/sh\ncat <<'JSON'\n" + statusJSON + "\nJSON\n"
-	if err := os.WriteFile(statusScript, []byte(scriptBody), 0o700); err != nil {
+	if err := writeExecFile(statusScript, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	manifest := map[string]any{
