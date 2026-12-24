@@ -8,7 +8,7 @@
   // joins the text once it shows (ncCarry). cwd: as sent, which the Hub reads as written for that computer ("~" its home), "" a new folder of its own; picked: the person
   // chose it, else it follows the project (autoFor: the project it was filled in for). A draft's own
   // catalog (info), modes (perms) and start model / effort come once, when ready settles (ncPrepare);
-  // the permission mode starts at the agent's own each time, named where known (own, ncOwnPerm). busy: a send holds its settings.
+  // the permission mode starts at the agent's own each time, named where known (own, ncOwnPerm), Codex's at ncPermStart. busy: a send holds its settings.
   const NC_API = "/api/super/project-sessions/new";
   const NC_KINDS = { claude: "claude", codex: "codex", agy: "agy", "windows-codex": "codex.exe", doubao: "doubao", cursor: "cursor-agent", pi: "pi", omp: "omp" };
   // Each agent's permission modes, worded as in its own desktop app: [name, what it does, short name].
@@ -217,6 +217,7 @@
     const acts = d.acts = prefs?.actions?.[d.machine]?.[d.kind] || NO_ACTS;
     d.info = info && typeof info === "object" ? info : {};
     d.perms = Array.isArray(acts.permissions) ? acts.permissions : [];
+    d.perm = ncPermStart(d);
     d.model = acts.model && last && (d.info.models || []).some((x) => x.id === last.model) ? last.model : "";
     d.effort = acts.effort && last && effortsFor(d.info, d.kind, d.model).includes(last.effort) ? last.effort : "";
     d.inited = true;
@@ -381,6 +382,8 @@
     syncPick(mSel);
     syncPick(eSel);
   }
+  // The mode a new draft has picked: Codex's reviewer answers for the person, where it can be told to.
+  const ncPermStart = (d) => (d.kind === "codex" && d.perms.includes("auto-review") ? "auto-review" : "");
   // Modes the agent starts in there, as its actions list them (none on a computer whose Calico would ignore them).
   function ncFillPerm() {
     const d = ncDraft(), sel = $("#nc-perm");
@@ -395,7 +398,7 @@
     sel.hidden = !ids.length;
     sel.disabled = sel.hidden || d.busy;
     syncPick(sel);
-    sel._pick?.classList.toggle("changed", !!d.perm);
+    sel._pick?.classList.toggle("changed", d.perm !== ncPermStart(d));
   }
   // The mode it starts in there when none is picked, as its own settings say; the Hub reads this computer's alone.
   async function ncOwnPerm(d) {

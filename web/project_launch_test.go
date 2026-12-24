@@ -340,7 +340,9 @@ assert(location.hash === "#/p/w3%3Ap1" && starts() === before + 1, "a pane came 
 // with and goes once with what lands; another draft opened meanwhile keeps its own catalog and values.
 pickOn("", "codex");
 await enter();
-assert($("#nc-perm").value === "" && $("#nc-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" ") === 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限< value="" >自定义 (config.toml)<', "Codex's as its app has them, its own setting the last and picked");
+assert($("#nc-perm").value === "auto-review" && $("#nc-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" ") === 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限< value="" >自定义 (config.toml)<', "Codex's as its app has them, its own setting the last, its reviewer picked");
+change("nc-perm", "");
+assert($("#nc-perm").value === "", "its own setting can be picked");
 change("nc-model", "gpt-6-mini");
 change("nc-effort", "low");
 change("nc-perm", "full-access");
@@ -369,7 +371,7 @@ gate.resolve();
 prefsGate = null;
 await tick();
 assert(starts() === n0 + 1 && JSON.stringify([calls.early.at(-1).body.kind, calls.early.at(-1).body.model, calls.early.at(-1).body.effort, calls.early.at(-1).body.permission])
-  === JSON.stringify(["codex", "gpt-6-mini", "low", ""]), "goes once, with the Hub's last pick, never a remembered mode");
+  === JSON.stringify(["codex", "gpt-6-mini", "low", "auto-review"]), "goes once, with the Hub's last pick, in the mode it starts at, never a remembered one");
 assert($("#nc-model").value === "opus" && $("#nc-effort").value === "high" && bound.opts.scope() === "\nclaude", "the open draft stays its own");
 pending.pop().res({ pane_id: "w6:p1", starting: true });
 await p;

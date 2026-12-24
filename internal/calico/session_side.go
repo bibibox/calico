@@ -21,7 +21,7 @@ import (
 // says that history is reference only. It is kept with its source (ForkOrigin.Side,
 // the question it opened with), out of every list; the page shows it in the
 // source's side panel, from its first question on. It never takes over the source's permission mode: Claude
-// Code asks before each change, Codex starts read-only (sideChatArgs).
+// Code asks before each change, Codex has its reviewer answer what it asks (sideChatArgs).
 
 const (
 	sideChatOpen  = "[Calico side chat]" // no tag: the parsers drop a message that opens with one (noise)
@@ -37,10 +37,12 @@ const (
 
 // sideChatArgs are the permission flags a side chat always starts with, however it is reopened.
 func sideChatArgs(kind string) []string {
+	mode := "default"
 	if kind == "codex" {
-		return []string{"--sandbox", "read-only", "--ask-for-approval", "on-request"}
+		mode = "auto-review"
 	}
-	return []string{"--permission-mode", "default"}
+	args, _ := launchPermissionArgs(kind, mode)
+	return args
 }
 
 // leavesAskingRe: an answer to one request, or to a plan, that also takes
@@ -174,7 +176,8 @@ func (s *Server) forkNow(ctx context.Context, src *forkSrc) (string, error) {
 	if src.kind == "codex" {
 		// No turn named: Codex keeps what the running one has written and marks it interrupted, in the fork alone.
 		// A thread the daemon has loaded takes no settings from the resume that follows, so they go here too.
-		return s.forkCodex(ctx, map[string]any{"threadId": src.session, "cwd": src.cwd, "excludeTurns": true, "sandbox": "read-only", "approvalPolicy": "on-request"})
+		return s.forkCodex(ctx, map[string]any{"threadId": src.session, "cwd": src.cwd, "excludeTurns": true,
+			"sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review"})
 	}
 	chain, err := claudeForkTip(src.path)
 	if err != nil {

@@ -209,9 +209,9 @@ func TestSideChat(t *testing.T) {
 	}
 }
 
-// Codex forks the thread as it stands, a turn under way too, read-only from the start: the daemon that has it loaded
-// takes no such setting from the resume that follows.
-func TestSideChatForksCodexReadOnly(t *testing.T) {
+// Codex forks the thread as it stands, a turn under way too, in a side chat's own mode from the start: the daemon that has
+// it loaded takes no such setting from the resume that follows.
+func TestSideChatForksCodex(t *testing.T) {
 	const fork = "0b6f3c2e-3333-4222-8333-777788889999"
 	var got map[string]any
 	fakeCodexDaemon(t, func(method string, p map[string]any) any {
@@ -224,9 +224,12 @@ func TestSideChatForksCodexReadOnly(t *testing.T) {
 	home := t.TempDir()
 	stubCodexBin(t, home)
 	id, err := (&Server{home: home}).forkNow(t.Context(), &forkSrc{kind: "codex", session: actionsTestSession, cwd: home, status: "working"})
-	want := map[string]any{"threadId": actionsTestSession, "cwd": home, "excludeTurns": true, "sandbox": "read-only", "approvalPolicy": "on-request"}
+	want := map[string]any{"threadId": actionsTestSession, "cwd": home, "excludeTurns": true, "sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review"}
 	if err != nil || id != fork || !maps.Equal(got, want) {
 		t.Fatalf("forked %q %v with %v, want %v", id, err, got, want)
+	}
+	if args := strings.Join(sideChatArgs("codex"), " "); args != "--sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review" {
+		t.Fatalf("resumed with %s", args)
 	}
 }
 
