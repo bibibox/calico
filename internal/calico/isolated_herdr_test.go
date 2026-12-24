@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,6 +317,27 @@ func waitForPIDsFile(t *testing.T, path string, wantCount int, timeout time.Dura
 	raw, _ := os.ReadFile(path)
 	t.Fatalf("timed out waiting for %d PIDs in %s (got %q)", wantCount, path, string(raw))
 	return nil
+}
+
+// The guard waits for every process below it to end, so listing them leaves out
+// what it runs to list them, gone by the time it answers.
+func TestListDescendantProcsLeavesItselfOut(t *testing.T) {
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { child.Process.Kill(); child.Wait() })
+	var procs []procTreeEntry
+	for range 20 { // a list may also catch some other test's process as it ends
+		procs = listDescendantProcs(os.Getpid())
+		if !slices.ContainsFunc(procs, func(p procTreeEntry) bool { return p.PID == child.Process.Pid }) {
+			t.Fatalf("the child %d isn't listed: %+v", child.Process.Pid, procs)
+		}
+		if !slices.ContainsFunc(procs, func(p procTreeEntry) bool { return !processAlive(p.PID) }) {
+			return
+		}
+	}
+	t.Fatalf("every list has a process that is gone: %+v", procs)
 }
 
 func waitProcessDead(t *testing.T, label string, pid int, timeout time.Duration) {
