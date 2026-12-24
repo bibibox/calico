@@ -462,7 +462,7 @@
     if (groups.length > 1) return true;
     const g0 = groups[0];
     if (!g0) return false;
-    return (Array.isArray(g0.segments) && g0.segments.length > 0) || !g0.user?.isFirstUser;
+    return (Array.isArray(g0.segments) && g0.segments.length > 0) || !!g0.wrap || !g0.user?.isFirstUser;
   }
 
   function shouldAutoExpandStartupBrief(el, ctx = null) {
@@ -984,6 +984,8 @@
         else if (Array.isArray(opts.workSteps?.get?.(block))) seg.steps = opts.workSteps.get(block).map((s) => ({ msg: s, index: -1, asNote: s.kind === "assistant" }));
         else seg.lazyWork = { block, from: m.work?.from || 0, to: m.work?.to || 0 };
         cur.segments.push(seg);
+      } else if (m.kind === "ask" && (m.name === "wrap_up" || m.name === "recap")) {
+        cur.wrap = item; // called before the closing reply, shown under all the turn says: its last word alone
       } else if (m.kind === "ask") {
         cur.asks.push(item);
         cur.segments.push({ kind: "ask", item });
@@ -2050,15 +2052,7 @@
     ].join("\u001e");
 
     let lastRealUserIdx = -1;
-    let hasWrapUpAsk = false;
-    for (let i = 0; i < groups.length; i++) {
-      const asks = groups[i]?.asks;
-      if (!asks || !asks.length) continue;
-      for (let j = 0; j < asks.length; j++) {
-        if (asks[j]?.msg?.name === "wrap_up") { hasWrapUpAsk = true; break; }
-      }
-      if (hasWrapUpAsk) break;
-    }
+    const hasWrapUpAsk = groups.some((g) => g?.wrap?.msg?.name === "wrap_up");
     if (hasWrapUpAsk && Array.isArray(msgs)) {
       for (let i = msgs.length - 1; i >= 0; i--) {
         const m = msgs[i];
@@ -2198,9 +2192,10 @@
       } else if (seg.kind === "api-error") {
         const ek = `${turn.id}:err:${apiErrSeq++}`;
         if (openCompactKeys?.has?.(ek)) parts.push(`em:${ek}`);
-      } else if (seg.kind === "ask" && seg.item?.msg?.name === "wrap_up") {
-        parts.push(`wu:${seg.item.index < lastRealUserIdx ? "1" : "0"}`);
       }
+    }
+    if (turn.wrap?.msg?.name === "wrap_up") {
+      parts.push(`wu:${turn.wrap.index < lastRealUserIdx ? "1" : "0"}${wrapClosed(turn.wrap.msg) ? "c" : ""}`);
     }
     if (turn.isLastTurn) {
       parts.push(

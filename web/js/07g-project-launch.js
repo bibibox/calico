@@ -153,10 +153,15 @@
   // The draft machine + kind opens under project (null: the plain ＋, the computer + agent's own, else any
   // left): the one filed there (one per project, ncTaken), else the computer + agent's own, which the pick
   // refiles. A quote (carry) never refiles one holding something for another project: null, it takes a
-  // draft of its own beside it, which that project's ＋ finds again.
+  // draft of its own beside it, which that project's ＋ finds again. Nor does a task's brief (12f's editTask, no
+  // project) join one being sent, which is gone once it starts: one not being sent, else its own the same way.
   function ncFind(machine, kind, project, carry) {
     const key = ncKey(machine, kind), d = ncDrafts.get(key);
-    if (project === null) return d ? key : ncFiled(machine, kind, null) || key;
+    if (project === null) {
+      const k = d ? key : ncFiled(machine, kind, null) || key;
+      if (!carry || !ncDrafts.get(k)?.busy) return k;
+      return [...ncDrafts].find(([, x]) => x.machine === machine && x.kind === kind && !x.busy)?.[0] || (d ? null : key);
+    }
     return ncFiled(machine, kind, project) || (!carry || !d || (!d.busy && !ncComposer?.hasDraft(key)) ? key : null);
   }
   // Why draft k keeps its place under project ("" if it can give it up): it is being sent or holds something.

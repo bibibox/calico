@@ -70,6 +70,7 @@ var AppJSFiles = []string{
 	"js/12c-agent-thread-render.js",
 	"js/12d-session-card.js",
 	"js/12e-side-chat.js",
+	"js/12f-turn-dock.js",
 	"js/12a-stream-pacer.js",
 	"js/13-worker-timeline.js",
 	"js/14-files-lightbox.js",

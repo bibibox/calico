@@ -42,7 +42,11 @@ type Message struct {
 	// ask: the agent's question to the human (Claude's AskUserQuestion, or
 	// the Claude app's end-of-turn box); Options are its answers' labels,
 	// Output the answer once given, Input a recap that came with it.
-	Options    []string      `json:"options,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// The end-of-turn box's buttons in order, its replies (Options) and app
+	// actions; Blocked: the work waits on the answer.
+	Actions    []wrapAction  `json:"actions,omitempty"`
+	Blocked    bool          `json:"blocked,omitempty"`
 	Input      string        `json:"input,omitempty"`
 	Detail     string        `json:"detail,omitempty"`
 	Output     string        `json:"output,omitempty"`
@@ -70,6 +74,8 @@ type Message struct {
 	outAt      int64        // a tool: where the line that last brought its output or status starts
 	background bool         // Claude task-notification response, for worker settlement
 	goesOn     bool         // the last of a page of the log, its turn going on past it
+	plan       []planStep   // an update_plan call: the list as it stands after it (takePlan), its intro in Text
+	planWas    *Message     // and the plan before it, till its result says the call was taken
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -120,6 +126,9 @@ type transcript struct {
 	enqueued map[string][]int64 // task notices taken in as enqueued, not delivered yet: their text, when
 	queued   []queuedMsg        // my messages Claude Code holds till its agent takes them, oldest first (queueLine)
 	popped   []queuedMsg        // those taken back into its input box since last cleared (withdrawQueued)
+
+	wraps      map[string]*Message // wrap_up calls waiting on their results: one shows once it was taken
+	planSought bool                // the plan before this read was looked for (takePlan)
 }
 
 // history is what the log continues. ok is false while a Codex rollout's
@@ -361,9 +370,7 @@ func (t *transcript) openTail() {
 			if i, _ := turnStart(t.msgs, t.tailStart()); i < 0 && len(t.msgs) < maxTailTurnMessages && t.dropped == 0 && win < maxTailTurnBytes {
 				continue
 			}
-			if t.lastPlan == nil && t.began > 0 {
-				t.lastPlan = t.latestPlanBefore(t.began)
-			}
+			t.seekPlan()
 			return
 		}
 	}
@@ -423,7 +430,78 @@ func isPlanMessage(m *Message) bool {
 	if m == nil || m.Kind != "tool" || !isPlanToolName(m.Name) {
 		return false
 	}
+	if m.Name == planTool { // may be a change to a list this read does not know
+		return m.plan != nil
+	}
 	return strings.TrimSpace(m.Detail) != "" || strings.TrimSpace(m.Input) != ""
+}
+
+// takePlan reads an update_plan call into m, the list as it stands after it.
+// A read that began after the list was made looks back for it. One that says
+// nothing of a list known here stays a plain step.
+func (t *transcript) takePlan(m *Message, raw json.RawMessage) {
+	var c planCall
+	if !toolArgs(raw, &c) {
+		return
+	}
+	var was []planStep
+	intro := clip(c.Intro, maxInput)
+	if c.Items == nil {
+		t.seekPlan()
+		if t.lastPlan != nil {
+			was, intro = t.lastPlan.plan, t.lastPlan.Text
+		}
+	}
+	if steps, ok := c.apply(was); ok {
+		m.setPlan(steps)
+		m.Text, m.planWas = intro, t.lastPlan
+	}
+}
+
+// seekPlan looks, once, for the plan made before this read began.
+func (t *transcript) seekPlan() {
+	if t.lastPlan == nil && t.began > 0 && !t.planSought {
+		t.planSought = true
+		t.lastPlan = t.latestPlanBefore(t.began)
+	}
+}
+
+func (m *Message) setPlan(steps []planStep) {
+	items := make([]any, len(steps))
+	for i, s := range steps {
+		items[i] = map[string]any{"content": s.Content, "status": s.Status}
+	}
+	m.plan = steps
+	m.Input, m.Detail = formatStepsSummary(map[string]any{"items": items})
+	m.Summary = m.Input
+}
+
+// planTaken settles m, an update_plan call, by its result: a refused one
+// changed nothing.
+func (t *transcript) planTaken(m *Message, refused bool) {
+	if refused {
+		if t.lastPlan == m {
+			t.lastPlan = m.planWas
+		}
+		m.plan, m.Text, m.Input, m.Summary, m.Detail = nil, "", "", "", ""
+	}
+	m.planWas = nil
+}
+
+// wrapUp shows m, a wrap_up its result says was taken, and checks off this
+// turn's plan.
+func (t *transcript) wrapUp(m *Message) {
+	if t.limit == 0 { // a page of the log shows no plan from before it
+		t.seekPlan()
+	}
+	if p := t.lastPlan; p != nil && p.plan != nil && p.TurnID == t.curTurnID() {
+		steps := slices.Clone(p.plan)
+		for i := range steps {
+			steps[i].Status = "completed"
+		}
+		p.setPlan(steps)
+	}
+	t.add(m)
 }
 
 const (
@@ -431,6 +509,7 @@ const (
 	planScanMaxLineChunk = 16 << 20
 	planScanMaxBackScan  = 64 << 20
 	planScanACPOverlap   = 64 << 10
+	planScanMarkerLen    = 16
 )
 
 func isACPFormat(format string) bool {
@@ -577,6 +656,7 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 		}
 		var aligned []byte
 		var nextEnd int64
+		alignedAt := start // where aligned starts
 		if start > minStart || !minStartAligned {
 			nl := bytes.IndexByte(buf[:coreLen], '\n')
 			if nl < 0 || nl == coreLen-1 || start+int64(nl)+1 >= end {
@@ -586,7 +666,7 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 				chunkSize *= 2
 				continue
 			}
-			aligned = buf[nl+1:]
+			aligned, alignedAt = buf[nl+1:], start+int64(nl)+1
 			if start == minStart {
 				nextEnd = minStart
 			} else {
@@ -615,15 +695,21 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 					return tmp.lastPlan
 				}
 			} else {
+				at := alignedAt + int64(len(aligned)) + 1
 				for i := len(lines) - 1; i >= 0; i-- {
 					ln := lines[i]
+					at -= int64(len(ln)) + 1 // where ln starts
 					if len(ln) == 0 || !chunkHasPlanMarker(ln) {
 						continue
 					}
 					tmp := &transcript{format: format, tools: map[string]*Message{}}
 					tmp.line(ln)
-					if tmp.lastPlan != nil {
-						return tmp.lastPlan
+					p := tmp.lastPlan
+					if p != nil && p.plan != nil {
+						p = replayPlan(f, format, at, before) // with the changes to it since; nil: it was refused
+					}
+					if p != nil {
+						return p
 					}
 				}
 			}
@@ -631,6 +717,30 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 		end = nextEnd
 	}
 	return nil
+}
+
+// replayPlan is the plan the update_plan list on the line at from has become by
+// before: the calls since only say what changed. It stands in the turn before
+// is in only if that is the turn it was last changed in.
+func replayPlan(f io.ReaderAt, format string, from, before int64) *Message {
+	t := &transcript{format: format, tools: map[string]*Message{}, offset: from}
+	for r := bufio.NewReaderSize(io.NewSectionReader(f, from, before-from), 1<<20); ; {
+		line, err := r.ReadBytes('\n')
+		t.lineAt = t.offset
+		t.offset += int64(len(line))
+		t.line(line) // a last line cut short reads as nothing
+		if err != nil {
+			break
+		}
+	}
+	if p := t.lastPlan; p != nil {
+		if p.TurnID != t.curTurnID() {
+			p.TurnID = ""
+		} else {
+			p.TurnID = headTurnID
+		}
+	}
+	return t.lastPlan
 }
 
 // findLatestPlanBefore scans backwards from `before` for the most recent
@@ -815,6 +925,23 @@ func parseTodoProgressFromPlan(m *Message) *TodoProgress {
 	return &TodoProgress{Done: done, Total: total, Step: step, Current: current}
 }
 
+// planTouched: the log's part [from, to) names the Claude app's plan tools: a
+// call, or a result Calico's own tools gave one (each names update_plan).
+func planTouched(path string, from, to int64) bool {
+	from = max(0, from-planScanMarkerLen) // one cut in two there
+	if to-from > planScanMaxLineChunk {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	b := make([]byte, to-from)
+	n, _ := f.ReadAt(b, from)
+	return bytes.Contains(b[:n], []byte("update_plan")) || bytes.Contains(b[:n], []byte("__wrap_up"))
+}
+
 // transcriptTodoProgress returns the latest structured todo/plan progress from
 // a transcript file, reusing chat.go's reverse plan scanner with a stat-keyed
 // cache so unchanged logs incur zero file reads and pure-append active logs
@@ -840,7 +967,11 @@ func transcriptTodoProgress(path, format string) *TodoProgress {
 	}
 
 	var todo *TodoProgress
-	if hasEnt && ent.format == format && ent.size > 0 && ent.size < size {
+	grew := hasEnt && ent.format == format && ent.size > 0 && ent.size < size
+	if grew && format == "claude" && planTouched(path, ent.size, size) {
+		grew = false // a call that only changes the list reads from the list on
+	}
+	if grew {
 		plan, ok := findLatestPlanIncremental(path, format, ent.size, size)
 		if !ok {
 			return nil
@@ -894,6 +1025,8 @@ type msgSnapshot struct {
 	startedAt, durationMs, at                                                                       int64
 	repeats                                                                                         int
 	options                                                                                         []string
+	actions                                                                                         []wrapAction
+	blocked                                                                                         bool
 	hasSubagent                                                                                     bool
 	subagent                                                                                        SubagentCall
 	hasDiffStat                                                                                     bool
@@ -929,6 +1062,8 @@ func snapshotMessage(m *Message) msgSnapshot {
 		durationMs: m.DurationMs,
 		at:         m.at,
 		repeats:    m.Repeats,
+		actions:    slices.Clone(m.Actions),
+		blocked:    m.Blocked,
 	}
 	if len(m.Options) > 0 {
 		s.options = append([]string(nil), m.Options...)
@@ -967,13 +1102,8 @@ func msgSnapshotMetaEqual(s *msgSnapshot, m *Message) bool {
 	if s.hasWork != (m.Work != nil) || (s.hasWork && s.work != *m.Work) {
 		return false
 	}
-	if len(s.options) != len(m.Options) {
+	if s.blocked != m.Blocked || !slices.Equal(s.actions, m.Actions) || !slices.Equal(s.options, m.Options) {
 		return false
-	}
-	for i := range s.options {
-		if s.options[i] != m.Options[i] {
-			return false
-		}
 	}
 	if s.hasSubagent != (m.Subagent != nil) || (s.hasSubagent && s.subagent != *m.Subagent) {
 		return false
@@ -1178,6 +1308,9 @@ func (t *transcript) fillHeadTurn() {
 			m.TurnID = t.headTurn
 		}
 	}
+	if p := t.lastPlan; p != nil && p.TurnID == headTurnID { // from before the read, of this turn (replayPlan)
+		p.TurnID = t.headTurn
+	}
 }
 
 // turnBefore is the turn a read from the top is in at `before`, read back a chunk at a time; "" when no
@@ -1218,6 +1351,7 @@ func (t *transcript) add(m *Message) {
 	}
 	m.background = t.backgroundTurn
 	if m.Kind == "user" {
+		t.wraps = nil // a late wrap_up result cannot ask or check off a later turn's list
 		if rules, text, ok := strings.Cut(m.Text, sideChatClose); ok && strings.HasPrefix(rules, sideChatOpen) {
 			m.Text = strings.TrimSpace(text)
 		}

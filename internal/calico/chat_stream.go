@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -448,6 +449,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		lastMeta              string
 		lastKind              string
 		lastCtx               ctxReport
+		lastTasks             string // the tasks its session proposes, as last sent
 		lastTranscriptWriteAt time.Time
 		kind, status          = "", "shell"
 		beat                  = time.Now()
@@ -580,6 +582,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						sl = s.statusLineFor(id, tr)
 					}
 					lastCtx = ctxReport{} // the viewer drops its usage on reset
+					lastTasks = ""        // it drops the previous list of proposals too
 					lastTranscriptWriteAt = time.Time{}
 					if hadPrev && !send("reset", map[string]any{}) {
 						cancel()
@@ -729,6 +732,22 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				beat = time.Now()
+			}
+			if kind == "claude" && s.herdr.Born(id) {
+				session := "" // as herdr names it, its log there yet or not, else the open log's
+				if a := info.Agent.Session; a != nil {
+					session = sessionID(a.Kind, a.Value)
+				}
+				if session == "" && tr != nil && tr.format == "claude" {
+					session = claudeSessionID(tr.path)
+				}
+				if b, _ := json.Marshal(s.tasksShown(id, session)); string(b) != lastTasks {
+					lastTasks = string(b)
+					if sse.send("tasks", b) != nil {
+						return
+					}
+					beat = time.Now()
+				}
 			}
 			nextPoll = time.Now().Add(streamChatSlowInterval)
 		}
@@ -958,24 +977,23 @@ func askOf(name string, raw json.RawMessage) *Message {
 		}
 		return m
 	case strings.HasSuffix(name, "__wrap_up"):
-		var in struct {
-			Recap   string `json:"recap"`
-			Ask     string `json:"ask"`
-			Actions []struct {
-				Label  string `json:"label"`
-				Action string `json:"action"`
-			} `json:"actions"`
-		}
-		if json.Unmarshal(raw, &in) != nil || (in.Ask == "" && in.Recap == "") {
+		var in wrapCall
+		if !toolArgs(raw, &in) || (in.Ask == "" && in.Recap == "") {
 			return nil
 		}
 		if in.Ask == "" {
 			return &Message{Kind: "ask", Name: "recap", Input: in.Recap} // where the turn left things
 		}
-		m := &Message{Kind: "ask", Name: "wrap_up", Text: in.Ask, Input: in.Recap}
+		m := &Message{Kind: "ask", Name: "wrap_up", Text: in.Ask, Input: in.Recap, Blocked: in.Blocked}
 		for _, a := range in.Actions {
-			if a.Action == "" && a.Label != "" {
-				m.Options = append(m.Options, a.Label)
+			switch label := strings.TrimSpace(a.Label); {
+			case slices.Contains(wrapApps, a.Action):
+				m.Actions = append(m.Actions, wrapAction{Action: a.Action})
+			case a.Action != "": // the Claude app's alone: it keeps its place, and the page only says it
+				m.Actions = append(m.Actions, wrapAction{Label: label, Action: a.Action})
+			case label != "" && !runsAsCommand(label): // a log's word sends words, never a command
+				m.Options = append(m.Options, label)
+				m.Actions = append(m.Actions, wrapAction{Label: label})
 			}
 		}
 		return m

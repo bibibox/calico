@@ -461,9 +461,20 @@ func (t *transcript) claudeLine(line []byte) bool {
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_result":
+				if m := t.wraps[b.ToolUseID]; m != nil { // the end-of-turn box, once the app took it: a refused one leaves nothing
+					delete(t.wraps, b.ToolUseID)
+					if !b.IsError && !strings.HasPrefix(strings.TrimSpace(textOf(b.Content)), wrapRefused) {
+						t.wrapUp(m)
+						changed = true
+					}
+					continue
+				}
 				if m := t.tools[b.ToolUseID]; m != nil {
 					attachToolOutput(m, textOf(b.Content), b.IsError)
 					m.outAt = t.lineAt
+					if m.plan != nil {
+						t.planTaken(m, b.IsError)
+					}
 					launched, id, resumed := claudeAgentResult(e.ToolUseResult)
 					if t.onTask != nil && !b.IsError && (launched && id != "" || resumed != "") {
 						t.onTask(taskEvent{id: orStr(resumed, id), status: "running", at: tsMs, run: b.ToolUseID})
@@ -586,16 +597,26 @@ func (t *transcript) claudeLine(line []byte) bool {
 			case "tool_use":
 				t.finishRunningThoughts(tsMs)
 				if m := askOf(b.Name, b.Input); m != nil {
-					if m.Name == "AskUserQuestion" {
-						t.tools[b.ID] = m // its result is the answer
-					}
 					m.StartedAt = tsMs
+					switch m.Name {
+					case "AskUserQuestion":
+						t.tools[b.ID] = m // its result is the answer
+					case "wrap_up", "recap":
+						if t.wraps == nil {
+							t.wraps = map[string]*Message{}
+						}
+						t.wraps[b.ID] = m
+						continue
+					}
 					t.add(m)
 					changed = true
 					continue
 				}
 				t.markTurnAssistantsInterim()
 				m := buildToolMessage(b.Name, b.Input)
+				if b.Name == planTool {
+					t.takePlan(m, b.Input)
+				}
 				if b.ID != "" {
 					m.StepID = "tool:" + b.ID
 				}

@@ -341,6 +341,10 @@ func paneMCPServerArgv(argv []string) bool {
 	if server(argv[0]) || (isScriptRuntime(cmd) && slices.ContainsFunc(argv[1:], server)) {
 		return true
 	}
+	// Calico's own, beside each session it gives them (runTools).
+	if cmd == "calico" && (slices.Equal(argv[1:], []string{"_tools", "turn"}) || len(argv) == 4 && slices.Equal(argv[1:3], []string{"_tools", "session"})) {
+		return true
+	}
 	if isNonServerUtility(cmd) || len(argv) < 2 {
 		return false
 	}

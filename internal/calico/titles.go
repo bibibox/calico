@@ -226,6 +226,7 @@ type paneSession struct {
 	Bridge  *[2]string    `json:"bridge,omitempty"`  // kind, terminal: Session is what the pane's live bridge wrote in its pane meta (server.go)
 	rollout string        // a local Codex pane's rollout: how its last turn ended (server.go)
 	hold    bool          // its bridge's meta could not be read: what was read of its run before stands (machineTitles)
+	wrap    *wrapNote     // a local personal Claude Code's at rest: the box its last turn ended on (session_wrap.go)
 }
 
 // localSessions maps this machine's agent panes (local ids) to their sessions;
@@ -345,6 +346,13 @@ func (s *Server) localSessions(ctx context.Context) map[string]paneSession {
 		if working && txPath != "" {
 			todo = transcriptTodoProgress(txPath, txFormat)
 		}
+		var wrap *wrapNote
+		if kind == "claude" && (a.AgentStatus == workerStatusIdle || a.AgentStatus == workerStatusDone) && s.herdr.Born(local) {
+			if txPath == "" && sess != "" {
+				txPath, _ = s.findTranscript(kind, "id", sess, "", deref(a.Cwd))
+			}
+			wrap = lastWrap(txPath)
+		}
 		var rollout string
 		if kind == "codex" {
 			rollout = txPath
@@ -358,7 +366,7 @@ func (s *Server) localSessions(ctx context.Context) map[string]paneSession {
 			bridge = &[2]string{canonicalSessionKind(kind), terms[local]} // the run whose meta was read before
 		}
 		if t != "" || sess != "" || run != nil || perm != "" || todo != nil || hold {
-			out[local] = paneSession{Title: t, Session: sess, Run: run, Perm: perm, Todo: todo, Bridge: bridge, rollout: rollout, hold: hold}
+			out[local] = paneSession{Title: t, Session: sess, Run: run, Perm: perm, Todo: todo, Bridge: bridge, rollout: rollout, hold: hold, wrap: wrap}
 		}
 	}
 	return out

@@ -2,6 +2,7 @@ package calico
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -14,6 +15,14 @@ func TestAskOf(t *testing.T) {
 	m = askOf("mcp__ccd_turn__wrap_up", json.RawMessage(`{"recap":"R","ask":"Go?","actions":[{"label":"Yes"},{"action":"commit","label":"x"}]}`))
 	if m == nil || m.Name != "wrap_up" || m.Text != "Go?" || m.Input != "R" || len(m.Options) != 1 || m.Options[0] != "Yes" {
 		t.Fatalf("wrap_up: %+v", m)
+	}
+	if !slices.Equal(m.Actions, []wrapAction{{Label: "Yes"}, {Action: "commit"}}) {
+		t.Fatalf("its commit: %+v", m.Actions)
+	}
+	// One only the Claude app has keeps its place, so what comes second stays second.
+	m = askOf("mcp__ccd_turn__wrap_up", json.RawMessage(`{"recap":"R","ask":"Go?","actions":[{"action":"create_pr"},{"label":"Not now"}]}`))
+	if m == nil || !slices.Equal(m.Options, []string{"Not now"}) || !slices.Equal(m.Actions, []wrapAction{{Action: "create_pr"}, {Label: "Not now"}}) {
+		t.Fatalf("the app's own action: %+v", m)
 	}
 	if m := askOf("mcp__ccd_turn__wrap_up", json.RawMessage(`{"recap":"R"}`)); m == nil || m.Name != "recap" || m.Input != "R" {
 		t.Fatalf("recap only: %+v", m)

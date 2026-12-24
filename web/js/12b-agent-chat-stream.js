@@ -49,7 +49,9 @@
     th._tailCacheKey = "";
     th._tailRawSig = "";
     th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
+    th._tasks = null;
     drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
+    drawTurnDock(); // and its own task list and proposals
   }
   // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)
   // and whose newest turn has a final reply (doneTurn) and is idle. Asked once per turn while its chat is open, kept per pane
@@ -68,7 +70,11 @@
       const m = msgs[i];
       if (m.kind === "assistant" && (m.error || m.err_kind)) return ""; // a turn that failed has no reply to follow
       if (m.kind === "tool" || m.kind === "thought") return ""; // nor one that went on past its reply, or never came to it
-      if (m.kind === "assistant" && m.phase !== "interim" && m.text) return tid + "@" + (m.started_at || 0);
+      if (m.kind === "assistant" && m.phase !== "interim" && m.text) {
+        // Its end-of-turn box (the last one shows) asks what comes next already: nothing more to suggest.
+        const box = msgs.findLast((x) => x?.turn_id === tid && x.kind === "ask" && (x.name === "wrap_up" || x.name === "recap"));
+        return box?.name === "wrap_up" ? "" : tid + "@" + (m.started_at || 0);
+      }
     }
     return "";
   }
@@ -555,11 +561,27 @@
     if (paneQueues.get(id)?.bind !== find(id)?.binding) paneQueues.delete(id); // another run's
     drawPaneEcho();
     let receivedPatch = false;
+    let got = false; // a patch since this connection, or the transcript it reads, began
+    // Remember the run before reading. The list can change even between a patch and its first paint.
+    let reading = paneRun(id);
+    chat.run = null; // only messages drawn from this read can answer (wrapCurrent)
+    const stampRun = () => {
+      if (!got || chat.run != null) return;
+      chat.run = reading;
+      chat.recheck();
+    };
+    const redraw = () => {
+      if (!alive()) return;
+      if (!receivedPatch && !th._msgs && th._renderedCacheKey === cacheKey) primeThread(th, cacheKey); // still the kept messages
+      else drawThread(threadMsgs(th), th, undefined, { cacheKey });
+      stampRun();
+      drawTurnDock(); // the list may have ended the turn after the stream did
+    };
     clearStartupFallback(th);
     resetEarlier(th, (c) => paneURL(id, "earlier") + "?before=" + c, cacheKey);
     openSessCard(sessCardOf(th), paneURL(id, "overview"));
     th._restore = restore && !restore.atBottom ? restore : null;
-    th._redraw = () => alive() && drawThread(threadMsgs(th), th, undefined, { cacheKey });
+    th._redraw = redraw;
     if (!th._msgs && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
     const suggest = paneSuggester(paneInputEl(), id, alive);
     const showPane = (msgs) => {
@@ -568,6 +590,8 @@
       if (th._older && th._older.length) keepThreadEarlier(cacheKey, msgs, earlierCursor(th));
       drawThread(msgs, th, undefined, { cacheKey });
       if (!th._chunking) th._renderedCacheKey = cacheKey;
+      stampRun();
+      drawTurnDock();
       syncPaneEcho(id, msgs, th._queued || []);
       suggest.turn(msgs);
     };
@@ -579,8 +603,12 @@
     chat.reset = () => {
       if (!alive()) return;
       clearCtxUsage();
+      reading = paneRun(id);
+      chat.run = null;
+      got = false;
       echoSeen = ""; // another transcript: its offsets start over
       th._queued = []; // and its queue
+      th._tasks = null; // and what it proposed
       paneQueues.delete(id);
       drawPaneEcho();
       suggest.turn([]); // and the old one's turn, with any answer on its way, is past
@@ -590,6 +618,7 @@
       if (!receivedPatch && ((th._renderedCacheKey === cacheKey && !!(th._blocks || th._sig)) || (th._tailCacheKey === cacheKey && !!th._chunking))) {
         th._msgs = null;
         th._base = undefined;
+        drawTurnDock(); // the kept messages stay till the first patch, its list and proposals go
         return;
       }
       if (receivedPatch) clearThreadEarlierCache(cacheKey);
@@ -625,8 +654,18 @@
     };
     // The feed applied a patch (or an older computer's whole list) to th.
     chat.applied = () => {
-      receivedPatch = true;
+      receivedPatch = got = true;
       if (th._msgs?.length) clearStartupFallback(th);
+      chat.recheck();
+    };
+    // The pane is listed under another run than these messages were drawn under: the list was behind them, or they are
+    // the run's it left. Only a new connection tells, reading what the pane runs as it opens.
+    chat.recheck = () => {
+      if (!got || reading === paneRun(id)) return;
+      reading = paneRun(id);
+      chat.run = null;
+      got = false;
+      if (chat.feed && !chat.feed.dead) openChatFeedES(chat.feed);
     };
     chat.log = (d) => {
       if (!alive()) return;
@@ -650,9 +689,15 @@
         if (!th._msgs?.length) syncStartupStatus(th, lv.status, lv);
       }
       drawLive(lv);
+      drawTurnDock();
     };
     chat.usage = (u) => {
       if (alive()) drawCtxUsage(u, id);
+    };
+    chat.tasks = (list) => {
+      if (!alive()) return;
+      th._tasks = { pane: id, list: Array.isArray(list) ? list : [] };
+      drawTurnDock();
     };
     chat.gone = () => {
       if (!alive()) return;
@@ -2107,15 +2152,41 @@
       if (expanded && threadEl) scrollExpandedFoldIntoView(threadEl, msg, msg);
       return;
     }
+    const wrapBtn = ev.target.closest?.("[data-act=wrap-close], [data-act=wrap-app]");
+    if (wrapBtn) {
+      const closes = wrapBtn.dataset.act === "wrap-close";
+      if (closes || wrapCurrent(wrapBtn)) onWrapAct(wrapBtn);
+      if (closes) renderSide(); // its row waits on no answer now
+      return;
+    }
     const b = ev.target.closest("[data-act=ask-reply]");
     // One drawn before its run ended (history, an ended worker) answers nothing: its redraw shows it read only.
-    if (!b || resolveThreadLiveContext(b.closest(".thread")).isEnded) return;
+    if (!b || resolveThreadLiveContext(b.closest(".thread")).isEnded || !wrapCurrent(b)) return;
+    // One answer: the box takes no more till it is drawn again (its message in, or refused and back in the draft).
+    const btns = [...(b.closest(".ask-card")?.querySelectorAll?.("button") || [])], hold = (on) => { for (const x of btns) x.disabled = on; };
+    hold(true);
     if (b.closest("#worker-drawer") && wdPaneId) {
-      sendMessageToPane(wdPaneId, b.dataset.text || "", undefined, find(wdPaneId), wdRun()).catch((err) => toast(err.message, "attn"));
+      sendMessageToPane(wdPaneId, b.dataset.text || "", undefined, find(wdPaneId), wdRun()).catch((err) => { hold(false); toast(err.message, "attn"); });
       return;
     }
     // Through the view's composer (its editor, if it has one), leaving what is being written there as it is.
     const form = b.closest("section.view")?.querySelector("form.composer:not([hidden])");
-    if (!form?._sendText) { toast(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答"), "attn"); return; }
+    if (!form?._sendText) { hold(false); toast(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答"), "attn"); return; }
     form._sendText(b.dataset.text);
   });
+  // Pane id's run as listed now, null while it is not: its binding, or its session where a Hub lists none.
+  function paneRun(id) {
+    const v = find(id);
+    return v ? id + "|" + (v.binding || v.session || "") : null;
+  }
+  // Whether end-of-turn button b is of the conversation its view is on. The open pane's chat may still show another's:
+  // kept messages before the stream's first patch, or a session the pane is listed off already (/new). Those answer
+  // nothing and say so. A Worker drawer's and an outside session's stand as they are.
+  function wrapCurrent(b) {
+    const th = b.closest(".thread"), chat = th?._chatView;
+    if (th?.id !== "thread") return true;
+    if (chat?.run != null && chat.run === paneRun(current)) return true;
+    toast(chat?.run != null ? tx("wrap.commitGone", "会话已经变了，这条消息没有发送") : tx("ext.waitingStream", "暂时读不到会话记录，正在等待实时连接…"), "attn");
+    chat?.recheck?.();
+    return false;
+  }

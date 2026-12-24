@@ -467,6 +467,13 @@ func TestClaudeStatusLineLaunch(t *testing.T) {
 	if args := routerLaunch(); !strings.HasSuffix(statusLine(args), ours) {
 		t.Fatalf("router args = %q", args)
 	}
+	// The end-of-turn tools (claude_tools.go) are a personal session's of Calico's own, new or continued: never the router's.
+	tools := func(args []string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--mcp-config=") })
+	}
+	if a, b, c, d := tools(launch(fresh)), tools(launch(resume(statusLineSess))), tools(launch(resume("1b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f"))), tools(routerLaunch()); !a || !b || c || d {
+		t.Fatalf("tools: new %t, continued %t, another's %t, the router's %t", a, b, c, d)
+	}
 	// Through a wrapper too, after its own args, unless those bring settings.
 	wrapper := writeExecutable(t, home, "launcher", "#!/bin/sh\nexit 0\n")
 	router.st, s.sup = defaultState(home), router

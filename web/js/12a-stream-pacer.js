@@ -74,7 +74,8 @@
   }
 
   function computeMsgMetaSig(m) {
-    const optsSig = Array.isArray(m.options) && m.options.length ? hashField(m.options.join("\u001f")) : "";
+    const optsSig = m.name === "wrap_up" ? hashField(JSON.stringify([m.options, m.actions, m.blocked]))
+      : Array.isArray(m.options) && m.options.length ? hashField(m.options.join("\u001f")) : "";
     const sub = m.subagent;
     const subSig = sub ? `${sub.type || ""}:${sub.role || ""}:${sub.model || ""}:${sub.id || ""}:${hashField(sub.prompt || "")}` : "";
     const ds = m.diff_stat;

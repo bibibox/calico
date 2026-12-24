@@ -613,6 +613,27 @@ assert(!dlg.open && view === "projects" && ncDrafts.size === nd && calls.toasts.
 pickOn("", "claude");
 await enter();
 
+// A task's brief to edit first (12f's editTask: no project): the agent's draft takes it, unless that one is being
+// sent and goes once it starts. Then it has one of its own, which the next brief finds, and the one sent stays as it was.
+const brief = "修测试\n\n修 parser_test", sentOff = ncDraft(), n3 = starts();
+assert(ncFind("", "claude", null, true) === "\nclaude", "the agent's own draft while it is not being sent");
+p = submit("先发这个");
+await tick();
+leave();
+ncStart("", "claude", null, brief);
+await enter();
+const briefKey = nc.key;
+assert(briefKey !== "\nclaude" && !ncDraft().busy && $("#nc-input").value === brief + "\n", "a draft of its own, the brief in it");
+assert(ncDrafts.get("\nclaude") === sentOff && sentOff.busy && !sentOff.carry && starts() === n3 + 1, "the one being sent as it was");
+leave();
+ncStart("", "claude", null, "第二个任务");
+await enter();
+assert(nc.key === briefKey && $("#nc-input").value === brief + "\n第二个任务", "the next brief joins the one not being sent");
+assert(ncFind("", "claude", null, false) === "\nclaude", "the plain ＋ still goes back to the one being sent");
+pending.pop().res({ pane_id: "w7:p1", starting: true });
+await p;
+assert(!ncDrafts.has("\nclaude") && nc.key === briefKey && $("#nc-input").value === brief + "\n第二个任务", "started: the brief is still there to edit");
+
 // Sign-out: the picker closes and every draft goes.
 projUI.gen++;
 projLaunchReset();

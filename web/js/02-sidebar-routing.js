@@ -14,6 +14,13 @@
     const html = cur ? `<span class="sub-todo-ratio">${esc(ratio)}</span> · ${esc(cur)}` : `<span class="sub-todo-ratio">${esc(ratio)}</span>`;
     return { text, html };
   }
+  // How the last turn of a personal Claude Code session here, at rest since, left things (the Hub's wrap,
+  // session_wrap.go): its recap's first sentence; asks while its box, not closed here, says the work waits on me.
+  function wrapLine(v, herd) {
+    const w = !v.hub && (herd === "unread" || herd === "read-done") ? v.wrap : null;
+    if (!w?.recap) return null;
+    return { text: /^[\s\S]*?(?:[。！？\n]|[.!?](?=\s|$)|$)/.exec(w.recap)[0].trim(), full: w.recap, asks: !!w.blocked && !wrapClosed(w) };
+  }
   function itemSpec(v, workerThreadMap = null, allEntries = null, opts = null) {
     const isRealAgent = v.is_agent && v.name !== ROUTER;
     const supW = isRealAgent ? findWorkerForAgent(v) : null;
@@ -54,6 +61,7 @@
     const todoInfo = (isRealAgent && (effStatus === "working" || isAutoRetrying)) ? formatSidebarTodo(v.todo) : null;
     const tipMeta = isRealAgent ? [engBadge.tip, locTail].filter(Boolean).join(" · ") : sub;
     const herd = herdStateOf(v);
+    const wrap = v.wrap ? wrapLine(v, herd) : null;
     // 下班喵: when it went, to the minute. 上班喵: an idle one's last send only ("38 分钟前"), never its creation, and
     // none while the Hub counts it down to 下班喵 (11a's dutyOf), whose clock takes its dot's place; work, a question
     // or news shows in its dot and line, never as its age or its round's time.
@@ -99,7 +107,7 @@
       dotCls = "dot unread-done";
       statusTitle = tx("side.herdDoneUnreadTip", "刚完工未读");
       const cue = esc(tx("side.herdDoneUnreadCue", "刚完工"));
-      subHtml = `<span class="sub-done-cue">${cue}</span> · ${esc(sumText || sub)}`;
+      subHtml = `<span class="sub-done-cue">${cue}</span> · ${esc(wrap?.text || sumText || sub)}`;
       subCls = "sub item-sum";
     } else if (herd === "read-done") {
       dotCls = "dot read-done";
@@ -110,6 +118,12 @@
       subTitle = todoInfo.text;
     } else if (isRealAgent && !sumText && engBadge.html) {
       subHtml = engBadge.html;
+    }
+    if (wrap) { // this line alone says it: the dot, the status and what counts as waiting stay as they are
+      if (wrap.asks) subHtml = `<span class="sub-attn">${esc(tx("wrap.blocked", "等你回答后才能继续"))}</span> · ${esc(wrap.text)}`;
+      else if (herd === "read-done") subHtml = esc(wrap.text);
+      subCls = "sub item-sum";
+      subTitle = wrap.full;
     }
     const line2Html = subHtml != null
       ? `<div class="${subCls}"${subTitle ? ` title="${esc(subTitle)}"` : ""}>${subHtml}</div>`

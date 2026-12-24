@@ -3299,6 +3299,35 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .recap-note { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--fg-2); font-size: 13px; }
 .ask-card .where { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+/* the end of a turn (12f-turn-dock.js): a next step to pass over reads quieter than a question the work waits on */
+.ask-card.open[data-next="suggest"] { border-color: var(--line-2); }
+.wrap-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--fg-3); }
+.ask-card[data-next="blocked"] > .wrap-head { color: var(--attn); }
+.wrap-close { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.wrap-close:hover { background: var(--bg-3); color: var(--fg); }
+.wrap-close:disabled { opacity: .45; cursor: default; }
+
+/* above a personal chat's composer: its task list, and the tasks it proposes; last in the form, drawn first */
+#composer:has(> :is(.turn-plan, .turn-tasks):not([hidden])) { display: flex; flex-direction: column; }
+.turn-plan, .turn-tasks { order: -1; }
+.turn-plan, .task-card { margin-bottom: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); font-size: 13px; line-height: 1.45; color: var(--fg); }
+.turn-plan > summary { display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.turn-plan > summary::-webkit-details-marker { display: none; }
+.turn-plan-intro { margin: 6px 0 0; color: var(--fg-2); }
+.turn-plan-intro:empty { display: none; }
+.turn-plan .wd-todo-list { max-height: min(30vh, 200px); padding: 6px 0 0; }
+.turn-tasks { max-height: 40vh; overflow-y: auto; }
+.task-head { display: flex; align-items: center; gap: 8px; }
+.task-head > b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.task-tag { flex: none; font-size: 12px; color: var(--fg-3); }
+.task-brief { margin-top: 4px; color: var(--fg-2); }
+.task-brief > summary { width: fit-content; font-size: 12px; cursor: pointer; }
+.task-brief > pre { max-height: 180px; margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.task-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.task-way { height: 32px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg-2); font: inherit; }
+.task-acts > :is(.task-way, .pick) { width: auto; } /* .pick stands in for the select, a full row wide by default */
+#detail:not(.chat-mode) :is(.turn-plan, .turn-tasks) { display: none; }
+
 @media (pointer: coarse) {
   /* Below 16px, iOS zooms the page in on focus. */
   input:where(:not([type=checkbox], [type=radio])), .mem-search-wrap .mem-search-input, .policy input[data-f=source], textarea, select, .composer textarea { font-size: 16px; }

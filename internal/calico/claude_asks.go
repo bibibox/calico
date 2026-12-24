@@ -70,6 +70,7 @@ type claudeRequest struct {
 	Tool        string          `json:"tool_name"`
 	Input       json.RawMessage `json:"tool_input"`
 	Suggestions []claudeUpdate  `json:"permission_suggestions"`
+	Call        *toolRequest    `json:"calico_call,omitempty"` // no hook's: a call of Calico's own session tools (claude_tools.go)
 }
 
 // claudeUpdate is a change to Claude's permissions, sent back as it came.
@@ -290,6 +291,10 @@ func (s *Server) takeClaudeAsk(ctx context.Context, conn net.Conn) {
 	line, err := r.ReadBytes('\n')
 	var in claudeRequest
 	if err != nil || json.Unmarshal(line, &in) != nil || in.Pane == "" {
+		return
+	}
+	if in.Call != nil {
+		s.takeToolCall(ctx, conn, r, in.Pane, *in.Call)
 		return
 	}
 	if in.Tool == "" {

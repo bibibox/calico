@@ -338,6 +338,8 @@ func TestPaneWorkDescendantsPersistentHelpersAndFalsePositives(t *testing.T) {
 			{"custom stdio server flag", "claude", []string{"node", "/opt/custom-plugin/index.js", "--stdio"}},
 			{"custom transport stdio flag", "codex", []string{"/usr/local/bin/custom-bridge", "--transport", "stdio"}},
 			{"zsh gitstatusd helper", "claude", []string{"/home/u/.cache/gitstatus/gitstatusd-linux-x86_64", "-G", "v1.5.4"}},
+			{"calico turn tools", "claude", []string{"/home/u/.local/bin/calico", "_tools", "turn"}},
+			{"calico session tools", "claude", []string{"calico", "_tools", "session", "/home/u/.calico/asks.sock"}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -375,6 +377,12 @@ func TestPaneWorkDescendantsPersistentHelpersAndFalsePositives(t *testing.T) {
 			{"git log mentioning mcp", []string{"git", "log", "--grep", "mcp"}},
 			{"background sleep job", []string{"sleep", "60"}},
 			{"plain server without stdio", []string{"node", "./server.mjs"}},
+			{"calico itself", []string{"/home/u/.local/bin/calico", "serve"}},
+			{"calico tools of no such kind", []string{"calico", "_tools", "run"}},
+			{"calico turn tools with more", []string{"calico", "_tools", "turn", "x"}},
+			{"calico session tools with no socket", []string{"calico", "_tools", "session"}},
+			{"another program's _tools", []string{"/opt/calico/build", "_tools", "turn"}},
+			{"a shell naming them", []string{"sh", "-c", "calico _tools turn"}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

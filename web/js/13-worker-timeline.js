@@ -147,7 +147,7 @@
     if (category === "command") return tx("tl.verbExec", "执行");
     if (category === "subagent") return tx("tl.verbSubagent", "子代理");
     if (category === "web") return tx("tl.verbWeb", "检索");
-    return rawName || tx("tl.verbTool", "调用");
+    return String(rawName || "").replace(/^mcp__ccd_(?:turn|session)__/, "") || tx("tl.verbTool", "调用"); // Calico's own tools, by their names
   }
   function tlFormatDurMs(ms) {
     const n = Number(ms);
@@ -820,7 +820,7 @@
     if (segStatus === "done") {
       const isInterrupted = !!(segInterrupted || w.interrupted);
       const hasAnyProse = turn.replies.length > 0 || (turn.segments || []).some((s) => s.kind === "interim") || w.notes > 0;
-      const isOpen = pick ?? (!foldEnabled || (!isInterrupted && turn.status === "done" && !hasAnyProse && turn.asks.length === 0 && turn.isLastTurn));
+      const isOpen = pick ?? (!foldEnabled || (!isInterrupted && turn.status === "done" && !hasAnyProse && turn.asks.length === 0 && !turn.wrap && turn.isLastTurn));
 
       const summaryText = tlWorkLabel(isInterrupted ? { ...w, interrupted: true } : w, workedMs);
       const diffHtml = (w.added || w.removed)
@@ -942,14 +942,30 @@
     const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
     const isAskOpen = box ? !later : (isAsyncAsk ? (!m.output && !later) : !m.output);
     // History, an ended run or a read-only preview shows its options; only a live one answers them.
-    const opts = (m.options || []).map((o) => box && isAskOpen && !liveCtx?.isEnded
-      ? `<button type="button" class="btn small" data-act="ask-reply" data-text="${esc(o)}">${esc(o)}</button>`
-      : `<span class="opt">${esc(o)}</span>`).join("");
+    const live = box && isAskOpen && !liveCtx?.isEnded;
+    // The box's buttons, the agent's own pick first: a reply sends its label; an app action opens Calico's own dialog or
+    // page (onWrapAct), so only a live pane's chat has one.
+    const btns = box && m.actions ? m.actions : (m.options || []).map((label) => ({ label }));
+    const opts = btns.map((a, i) => {
+      const cls = `btn small${i ? "" : " primary"}`;
+      if (a.action) {
+        const label = { __proto__: null, archive: tx("wrap.archive", "关闭并归档会话"), new_session: tx("wrap.newSession", "新建会话"), commit: tx("wrap.commit", "提交改动") }[a.action];
+        if (label && live && el.id === "thread") return `<button type="button" class="${cls}" data-act="wrap-app" data-app="${esc(a.action)}">${esc(label)}</button>`;
+        // A commit that can't be asked for here, and what only the Claude app can do, are said and no more.
+        return a.action === "archive" || a.action === "new_session" ? "" : `<span class="opt">${esc(label || a.label || a.action.replace(/_/g, " "))}</span>`;
+      }
+      return live ? `<button type="button" class="${cls}" data-act="ask-reply" data-text="${esc(a.label)}">${esc(a.label)}</button>` : `<span class="opt">${esc(a.label)}</span>`;
+    }).join("");
+    // What the work waits on reads apart from a next step I may pass over; either can be closed.
+    const head = live
+      ? `<div class="wrap-head"><span>${esc(m.blocked ? tx("wrap.blocked", "等你回答后才能继续") : tx("wrap.next", "下一步"))}</span><button type="button" class="wrap-close" data-act="wrap-close" title="${esc(tx("wrap.close", "关闭"))}" aria-label="${esc(tx("wrap.close", "关闭"))}">×</button></div>`
+      : "";
     // An outside session whose actions say reveal (the Claude desktop app's) answers in that app.
     const reveal = el.id === "x-thread" && !!actsOf(shownExt()).reveal;
-    return `<div class="ask-card ${isAskOpen ? "open" : ""}">`
+    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}>`
+      + head
       + (m.input ? `<div class="recap">${esc(m.input)}</div>` : "")
-      + `<div class="q"><span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>${esc(m.text)}</div>`
+      + `<div class="q"><span class="dot ${isAskOpen && (!box || m.blocked) ? "blocked" : "unknown"}"></span>${esc(m.text)}</div>`
       + (opts ? `<div class="opts">${opts}</div>` : "")
       + (m.output ? `<div class="answer">${esc(m.output)}</div>`
         : isAskOpen && !box ? (reveal
@@ -1097,6 +1113,16 @@
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
         if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork));
       }
+    }
+
+    // The end-of-turn box, or its recap alone, under the closing reply: once a personal chat's turn is over, its question
+    // and buttons gone when I closed it.
+    const wm = turn.wrap?.msg;
+    if (wm && !(renderOpts.msgActs && turn.isLastTurn && liveCtx?.isLiveWorking)) {
+      const said = wm.name === "wrap_up" && wrapClosed(wm) ? { ...wm, name: "recap" } : wm;
+      const wrapHtml = said.name === "wrap_up" || said.input ? renderTurnAsk(said, msgs, turn.wrap.index, el, liveCtx) : "";
+      const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
+      if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<div /, `<div data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}" `));
     }
 
     if (renderOpts.awaitingFirstProgress && turn.isLastTurn && turn.segments.length === 0) {
@@ -1989,6 +2015,7 @@
   // could not tell that of shows its terminal's own words.
   function askTitle(call) {
     const what = call.what || "";
+    if (call.kind === "session") return tx("task.ask", "为「{what}」开启新会话吗？", { what });
     if (call.reason) return call.reason;
     if (call.kind === "command") return tx("calico.askRunIt", "允许运行这个命令吗？");
     if (call.kind === "tool") return tx("calico.askUse", "允许使用 {what} 吗？", { what });
@@ -2012,6 +2039,8 @@
   function askChoiceSaid(c) {
     if (c.act === "allow") return tx("calico.askYes", "允许");
     if (c.act === "refuse") return tx("calico.askNo", "拒绝");
+    if (c.act === "session") return tx("task.start", "开启新会话");
+    if (c.act === "here") return tx("task.here", "在此处理");
     const always = c.act === "always" && ASK_ALWAYS[c.for];
     return always ? tx(always[0], always[1], { what: c.what || "" }) : c.label;
   }
@@ -2037,6 +2066,7 @@
   function readDialog(text, call) {
     if (call) {
       const blocks = [{ code: true, text: call.detail }, ...askCallNotes(call).map((text) => ({ code: false, text }))];
+      if (call.kind === "session" && !call.detail) blocks.shift(); // an offer: its title is all there is
       return { q: askTitle(call), blocks };
     }
     let raw = (text || "").split("\n").map((l) => (isBlockArtLine(l) ? "" : l));

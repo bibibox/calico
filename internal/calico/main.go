@@ -33,6 +33,7 @@ const (
 	mainActionHerdrGuard
 	mainActionStatusLine
 	mainActionAsk
+	mainActionTools
 	mainActionService
 	mainActionCLI
 	mainActionUnknown
@@ -50,6 +51,8 @@ func classifyMainArg(arg string) mainAction {
 		return mainActionHerdrGuard
 	case "_ask":
 		return mainActionAsk
+	case "_tools":
+		return mainActionTools
 	case "_statusline":
 		return mainActionStatusLine
 	case "service":
@@ -90,6 +93,9 @@ func Main(v string) {
 			return
 		case mainActionAsk:
 			runAsk(os.Args[2:], os.Stdin, os.Stdout)
+			return
+		case mainActionTools:
+			runTools(os.Args[2:], os.Stdin, os.Stdout)
 			return
 		case mainActionStatusLine:
 			runStatusLine(os.Args[2:], os.Stdin)

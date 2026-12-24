@@ -39,6 +39,7 @@
     }
     if (f.usage) v.usage?.(f.usage);
     if (f.live) chatViewLive(v, f.live);
+    if (f.tasks) v.tasks?.(f.tasks);
     if (f.log && !f.hold._msgs?.length) v.log?.(f.log);
     return v;
   }
@@ -106,8 +107,9 @@
     on("log", (d) => { f.log = d; each((v) => v.log?.(d)); });
     on("live", (lv) => { f.live = lv; each((v) => chatViewLive(v, lv)); });
     on("usage", (u) => { f.usage = u; each((v) => v.usage?.(u)); });
+    on("tasks", (t) => { f.tasks = t; each((v) => v.tasks?.(t)); }); // all it proposes now, sent on every connection
     on("reset", () => { // another transcript
-      Object.assign(f, { hold: {}, sync: 0, seq: 0, legacy: false, usage: null, log: null });
+      Object.assign(f, { hold: {}, sync: 0, seq: 0, legacy: false, usage: null, log: null, tasks: null });
       each((v) => { cancelChatDraw(v.el); v.synced = null; v.reset?.(); });
     });
     on("gone", () => {

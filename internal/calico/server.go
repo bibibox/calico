@@ -82,6 +82,7 @@ type Server struct {
 	ops      opStore      // their operations, run once each (session_command_op.go)
 	asks     askLedger    // each request to the human as shown, and what came of it (interactions.go)
 	desk     askDesk      // the requests for leave agents hold open to Calico (agent_asks.go)
+	tasks    taskDesk     // the tasks sessions proposed for sessions of their own (session_tasks.go)
 	threads  codexThreads // the thread each Codex pane is known to be on (codex_asks.go)
 	imgDims  imageDimCache
 
@@ -413,6 +414,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) h
 	mux.Handle("GET /api/panes/{id}/overview", wrap(s.paneOverview))
 	mux.Handle("GET /api/panes/{id}/subagent", wrap(s.paneSubagent))
 	mux.Handle("POST /api/panes/{id}/fork", wrap(s.forkPane))
+	mux.Handle("POST /api/panes/{id}/tasks/{task}", wrap(s.paneTask))
 	mux.Handle("GET /api/panes/{id}/last", wrap(s.lastMessage))
 	mux.Handle("GET /api/panes/{id}/ask", wrap(s.paneAsk))
 	mux.Handle("POST /api/panes/{id}/questions", wrap(s.answerCodexQuestions))
@@ -674,6 +676,7 @@ type AgentView struct {
 	Run            *[2]string    `json:"run,omitempty"`    // model, effort Calico started it with
 	Perm           string        `json:"perm,omitempty"`   // permission mode picked for its launch (launchPermissions)
 	Todo           *TodoProgress `json:"todo,omitempty"`   // latest structured todo progress while working
+	Wrap           *wrapNote     `json:"wrap,omitempty"`   // local personal Claude Code at rest: how its last turn left things; its status is as ever
 	ForkedFrom     *ForkOrigin   `json:"forked_from,omitempty"`
 	Transition     string        `json:"transition,omitempty"`
 	TransitionID   string        `json:"transition_id,omitempty"`
@@ -932,6 +935,9 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 					v.Background = (v.Status == workerStatusDone || v.Status == workerStatusIdle) && s.herdr.lastProbe(p.ID).bg
 				} else {
 					v.Background = s.herdr.background(p.ID, v.Status)
+				}
+				if v.Machine == "" && !bornAt.IsZero() && (v.Status == workerStatusDone || v.Status == workerStatusIdle) {
+					v.Wrap = topics[""][local].wrap
 				}
 			}
 			life.failed, v.life = v.Status == workerStatusError, life
@@ -1987,9 +1993,15 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		}
 		if ov, _, ok := s.effectiveEngineOverride(herdrKind); ok {
 			if herdrKind == "claude" { // a wrapper hands Claude Code its args: Calico's settings (claudeSettingsArgs) go along
-				if args, err = s.claudeSettingsArgs(ctx, args, cwd, anchor.statusLine && !s.node, append([]string{ov.Command}, ov.Args...)...); err != nil {
+				own := append([]string{ov.Command}, ov.Args...)
+				var tools []string
+				if anchor.born { // no session is started from a wrapper's (forkSource)
+					tools = s.claudeToolArgs(args, false, own...)
+				}
+				if args, err = s.claudeSettingsArgs(ctx, args, cwd, anchor.statusLine && !s.node, own...); err != nil {
 					return "", "", false, err
 				}
+				args = append(args, tools...)
 			}
 			paneID, wsID, err = s.startCustomCommandAgentWithPrompt(ctx, "", herdrKind, ov, name, cwd, label, args, initialPrompt)
 			return paneID, wsID, false, err
@@ -2020,9 +2032,14 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		}
 	}
 	if machine == "" && herdrKind == "claude" {
+		var tools []string
+		if anchor.born { // a personal session: no router, worker or takeover
+			tools = s.claudeToolArgs(launchArgs, true)
+		}
 		if launchArgs, err = s.claudeSettingsArgs(ctx, launchArgs, cwd, (anchor.born || anchor.statusLine) && !s.node); err != nil {
 			return "", "", false, err
 		}
+		launchArgs = append(launchArgs, tools...)
 	}
 	if herdrKind == "codex" {
 		launchArgs = withCodexNoUpdateCheck(launchArgs)
