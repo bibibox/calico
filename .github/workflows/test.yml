@@ -13,9 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # GitHub often has no macOS machine to spare, so a push waits for Linux only. macOS runs every night and by
-        # hand, and scripts/release.sh wants both passed on the commit it publishes.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+        # A push waits for Linux only. macOS runs every night and by hand, on Intel: GitHub often has no arm64 machine to
+        # spare, and a job it finds none for fails after 15 minutes. scripts/release.sh wants both passed on the commit
+        # it publishes.
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-26-intel"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

@@ -55,7 +55,7 @@ if [ -z "${dry}" ]; then
     *) echo "${rev} is not on ${repo} main (${pushed}); push it first" >&2; exit 1 ;;
   esac
   passed=$(gh api "repos/${repo}/commits/${rev}/check-runs?per_page=100" --paginate --jq '.check_runs[] | select(.conclusion == "success") | .name')
-  for os in ubuntu-latest macos-latest; do
+  for os in ubuntu-latest macos-26-intel; do
     if ! echo "${passed}" | grep -Fqx "test (${os})"; then
       echo "test (${os}) has not passed on ${rev}; test the head of main with: gh workflow run test.yml --repo ${repo} --ref main" >&2
       exit 1
