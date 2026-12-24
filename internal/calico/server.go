@@ -1996,7 +1996,9 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 				own := append([]string{ov.Command}, ov.Args...)
 				var tools []string
 				if anchor.born { // no session is started from a wrapper's (forkSource)
-					tools = s.claudeToolArgs(args, false, own...)
+					if tools, err = s.claudeToolArgs(args, false, own...); err != nil {
+						return "", "", false, err
+					}
 				}
 				if args, err = s.claudeSettingsArgs(ctx, args, cwd, anchor.statusLine && !s.node, own...); err != nil {
 					return "", "", false, err
@@ -2034,7 +2036,9 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 	if machine == "" && herdrKind == "claude" {
 		var tools []string
 		if anchor.born { // a personal session: no router, worker or takeover
-			tools = s.claudeToolArgs(launchArgs, true)
+			if tools, err = s.claudeToolArgs(launchArgs, true); err != nil {
+				return "", "", false, err
+			}
 		}
 		if launchArgs, err = s.claudeSettingsArgs(ctx, launchArgs, cwd, (anchor.born || anchor.statusLine) && !s.node); err != nil {
 			return "", "", false, err

@@ -3,6 +3,7 @@ package calico
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,31 +61,28 @@ const (
 // button here, and none is made up.
 var wrapApps = []string{"archive", "new_session", commitApp}
 
-// A launch may be typed into a shell, which can cut a line past 4 KB: the
-// prompt is one line and short, and how to split tasks off comes with the
-// server that does it (claudeTaskAbout, its MCP instructions).
-const (
-	claudeTurnPrompt = "# Task list and wrap-up (Calico) The user reads this session in Calico, which draws what these tools say. " +
-		"Plan: for a request that edits files or runs more than one command, send mcp__ccd_turn__update_plan in the same message as your first tool call, with intro, scope and the whole plan as items; then {advance:true} along with the call that begins each next step. Use it in place of TaskCreate, TaskUpdate and TodoWrite, and do not repeat the plan in prose. " +
-		"Wrap-up: in every turn that kept a plan, changed files or ran commands, call mcp__ccd_turn__wrap_up once the work is done and before your closing message, then write that message in full as the last thing you say. recap tells what is now true and what is not done or not verified. Add ask with 1-2 actions only when the next move is the user's, and blocked only when you cannot go on without the answer. " +
-		"The app action commit works only while this folder has changes to commit. Calico has no pull request, merge or CI button: ask for such a go-ahead with a reply button in words. A click is the user's answer in those words, never leave for more than they say. When a call is refused, do as its result says and call again. " +
-		"Follow-ups: look for one before you wrap up, but most turns have none; then offer none. Work left undone or unverified is no follow-up: finish it or say so plainly. One that rests on what you just found stays here, as ask. Never repeat an offer the user passed over. " +
-		"Write these in the user's language. If a tool is listed as deferred, load it with ToolSearch first."
-	claudeTaskPrompt = " A task unrelated to this session, or a follow-up of real value that lands apart from this change, goes to mcp__ccd_session__start_session, never only named in prose; one whose brief would mostly retell this conversation stays here."
-	claudeTaskAbout  = "Separate tasks in Calico. Work that stands on its own apart from this request goes through start_session: offer (a title only, alone in its message) when the user's latest message names a task unrelated to this session; own_initiative with a full brief for a separate follow-up you found yourself; user_asked only when the user told you to start it in its own session. " +
-		"Look for a follow-up before each wrap-up, but most turns have none. Work of this request left undone or unverified is never a task: finish it, or say so plainly. " +
-		"What acts on something you just found, or needs a brief that mostly retells this conversation, stays here: put it to the user with wrap_up. When unsure, it is a continuation and stays here. " +
-		"A card is for separate work of real value to the user, never again for what they passed over. At most three proposals wait at a time, none twice; withdraw one gone stale with dismiss_task. " +
-		"Nothing starts before the user clicks, and Calico brings no report back from a session it starts."
+// A shell can truncate input past 4 KB. Pass the prompts by file, including
+// the separate-session rules only when the session tools are available.
+var (
+	//go:embed claude_turn.md
+	claudeTurnPrompt string
+
+	//go:embed claude_task.md
+	claudeTaskPrompt string
 )
 
-// claudeToolArgs are the flags that give a launch those tools, their prompt and
-// leave to use just them; nil for a launch they are not for. tasks: with
-// start_session too. A launch that brings settings of its own is left as it is
-// (claudeSettingsArgs), one with a prompt of its own keeps that. fixed: a
-// wrapper's own command and args ahead of args. The flags take "=": two of them
-// would else take what follows as theirs.
-func (s *Server) claudeToolArgs(args []string, tasks bool, fixed ...string) []string {
+// Keep the core choice in the MCP instructions too. A launch with its own
+// appended prompt gets the tools without our prompt files.
+const claudeTaskAbout = "Quick things (a question, a read, one edit, a handful of tool calls) stay here. So do a correction, the next iteration, acting on what you just suggested, and testing, checking, reviewing or demoing what you built. When unsure, it is a continuation. " +
+	"Unrelated work the user named in their latest message, or work they asked you to suggest or split off, opens with start_session (offer, title only, alone in its message). Use user_asked when they told you to start it in its own session. " +
+	"Look for a follow-up before each wrap-up, but most turns leave none. A piece you left or could not verify is still this task. Finish or check it now, or name it in the recap. " +
+	"One piece of work that acts on what this session just found stays here while this session has nothing else in flight (no unfinished change or open PR for other work). Ask with wrap_up. When unsure, a brief that would mostly retell what you found here means the work stays here. " +
+	"A follow-up of real value that stands on its own gets a start_session card (own_initiative, complete brief), even after a question. After ExitPlanMode, independent steps of an accepted plan may also get cards as described in the session instructions. Three per turn at most, at most three open, none twice. Withdraw one gone stale with dismiss_task. Nothing starts before the user clicks. Calico brings no report back."
+
+// claudeToolArgs adds the turn tools and, for native launches, the session
+// tools. Respect settings and appended prompts in both the wrapper's fixed
+// command and the launch arguments. Use '=' so flags consume one argument.
+func (s *Server) claudeToolArgs(args []string, tasks bool, fixed ...string) ([]string, error) {
 	all := append(slices.Clone(unwrapEnvArgv(fixed)), args...)
 	brings := func(flags ...string) bool {
 		return slices.ContainsFunc(all, func(a string) bool {
@@ -93,28 +91,48 @@ func (s *Server) claudeToolArgs(args []string, tasks bool, fixed ...string) []st
 		})
 	}
 	if s.node || brings("--settings", "--strict-mcp-config") {
-		return nil
+		return nil, nil
 	}
 	if i := slices.Index(args, "--resume"); i >= 0 && i+1 < len(args) && s.sideChatOrigin("claude", args[i+1], "") != nil {
-		return nil // a side chat only answers
+		return nil, nil // a side chat only answers
 	}
 	server := func(args ...string) map[string]any {
 		return map[string]any{"type": "stdio", "command": s.calicoBinFor(""), "args": append([]string{"_tools"}, args...)}
 	}
 	servers := map[string]any{turnServer: server("turn")}
-	allowed, prompt := []string{planTool, "mcp__" + turnServer + "__wrap_up"}, claudeTurnPrompt
+	allowed := []string{planTool, "mcp__" + turnServer + "__wrap_up"}
+	file, prompt := "turn.md", claudeTurnPrompt
 	if tasks {
 		own := server("session", s.claudeAskSock())
 		own["env"] = map[string]string{"HERDR_PANE_ID": "${HERDR_PANE_ID:-}"} // the pane is made after these flags
 		servers[taskServer] = own
 		allowed = append(allowed, "mcp__"+taskServer+"__start_session", "mcp__"+taskServer+"__dismiss_task")
-		prompt += claudeTaskPrompt
+		file, prompt = "turn-task.md", claudeTurnPrompt+claudeTaskPrompt
 	}
 	flags := []string{"--mcp-config=" + string(jsonNoEscape(map[string]any{"mcpServers": servers})), "--allowedTools=" + strings.Join(allowed, ",")}
 	if !brings("--append-system-prompt", "--append-system-prompt-file") {
-		flags = append(flags, "--append-system-prompt="+prompt)
+		path, err := s.claudePromptFile(file, prompt)
+		if err != nil {
+			return nil, err
+		}
+		flags = append(flags, "--append-system-prompt-file="+path)
 	}
-	return flags
+	return flags, nil
+}
+
+// Launches of a kind share one prompt file across working directories.
+func (s *Server) claudePromptFile(name, prompt string) (string, error) {
+	path, err := filepath.Abs(filepath.Join(s.calicoDataDir(), "claude-prompts", name))
+	if err != nil {
+		return "", fmt.Errorf("无法确定 Claude 提示词文件路径：%w", err)
+	}
+	if b, err := os.ReadFile(path); err == nil && string(b) == prompt {
+		return path, nil
+	}
+	if err := writeFileAtomic0600(path, []byte(prompt)); err != nil {
+		return "", fmt.Errorf("无法写入 Claude 提示词文件：%w", err)
+	}
+	return path, nil
 }
 
 // ---------------------------------------------------------------- the calls
@@ -523,42 +541,42 @@ func serveTools(in io.Reader, out io.Writer, name, about string, tools json.RawM
 // not behind a tool search. Claude Code cuts a description at 2 KB.
 var turnToolDefs = json.RawMessage(`[
 {"name":"update_plan",
- "description":"Keep the task list Calico shows in the conversation, under your latest words, while you work. Use it for every request that edits files or runs more than one command; skip it for a one-command answer or plain conversation.\n\nNever spend a message on it alone: send it together with the tool call it goes with.\n- Start: with the turn's first tool call, {\"intro\":\"...\",\"scope\":\"...\",\"items\":[...]}: the whole plan in order, short imperative steps, the one you begin \"in_progress\" and the rest \"pending\".\n- Next step: {\"advance\":true} with the call that begins it; it completes the current step and starts the next one waiting.\n- Out of order: {\"done\":[2],\"start\":4}, steps counted from 1.\n- The plan changed, or the user sent something new mid-task: intro, scope and items again, the whole new list.\nscope is what the request is to this session: \"first_task\" until a task was wrapped up here; then \"continuation\" for anything that builds on this conversation, and when unsure; \"new_task\" for unrelated work, which start_session offers a session of its own first.\nOne step at a time is in_progress. wrap_up checks off the rest at the end. Do not also write the plan as a list in your message.",
+ "description":"Keep the task list the app shows under your latest message while you work. Every request that edits files or runs more than one command gets one (implement-and-test, investigate-then-fix, anything the user listed); only a single-command answer or pure conversation does not.\n\nNever spend a message on this tool alone: send it IN THE SAME MESSAGE as another tool call (in parallel), so it costs no extra round trip.\n- First call: with the VERY FIRST tool call of the turn, even one that only reads or lists files: {\"intro\": \"...\", \"scope\": \"...\", \"items\": [...]}, the whole plan in order, short imperative phrases (at most ~7 words, no numbering), the step you are starting \"in_progress\", the rest \"pending\". If you must look around first, make \"Look at how X is set up\" step one and refine the list once you know.\n- Next step: {\"advance\": true} alongside the call that begins it (completes the in_progress step, starts the next pending one); wrap_up checks off the last step.\n- Out of order: {\"done\": [2], \"start\": 4} (1-based).\n- Plan changed, including right after the user interrupts or sends a new instruction mid-task: intro, scope and {\"items\": [...]} again, the new whole list, so the pinned list never shows an abandoned plan.\n- Every {\"items\"} call says in \"scope\" what this request is to the session: \"first_task\" (nothing finished here yet); after that, \"new_task\" (unrelated work: it builds on nothing done, found or decided here) or \"continuation\" (everything else: anything a few tool calls settle, the next iteration, acting on what you just investigated or suggested, even if that work gets its own commit or PR; when unsure, this one).\nKeep exactly one step in_progress while working and none when everything is done. Do not also write the plan as a numbered list in your message: the pinned list is the plan.",
  "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-  "intro":{"type":"string","description":"With items: one short sentence to the user on what you are about to do, shown above the list."},
-  "scope":{"type":"string","enum":["first_task","continuation","new_task"],"description":"With items: what this request is to the session."},
-  "items":{"type":"array","minItems":1,"maxItems":12,"description":"The whole plan in order; it replaces the list before it.","items":{"type":"object","additionalProperties":false,"required":["content","status"],"properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}}}},
+  "intro":{"type":"string","description":"Required with items: one short sentence telling the user what you are about to do. The app shows it above the list."},
+  "scope":{"type":"string","enum":["first_task","continuation","new_task"],"description":"Required with items: \"first_task\", \"continuation\" or \"new_task\" (see the tool description). Omit on advance / done / start updates."},
+  "items":{"type":"array","minItems":1,"maxItems":12,"description":"The whole plan, in order (1–12 steps); replaces the previous list.","items":{"type":"object","additionalProperties":false,"required":["content","status"],"properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}}}},
   "advance":{"type":"boolean"},
   "done":{"type":"array","items":{"type":"number"},"description":"Steps now completed, counted from 1."},
   "start":{"type":"number","description":"The step now in progress, counted from 1."}}},
  "annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true}},
 {"name":"wrap_up",
- "description":"Give a short recap for the user's session list and, only when the next move is the user's, one question with buttons that answer it: a box under your closing message, recap on top. Call it once in every turn that kept a task list, changed files or ran commands: when the work is done, before your closing message. It checks off the task list. Skip it for short answers and plain conversation.\n\nYour closing message is ordinary text right after this call, the last thing you say this turn: the whole answer, which the recap never replaces. The result says whether the question shows; then do not ask it again in the message. A refused call shows nothing: do as the result says and call again.\n\n- recap: what is now true, then where it stands, with what is not done or not verified (nothing committed, not tried in the app). Two or three short sentences that stand on their own. No recommendation here.\n- ask with actions: that one decision, in one short question, without reasons and without listing the options; your recommendation is actions[0]. Leave both out when nothing waits on the user.\n- blocked: only when you cannot go on until the user answers.\n\nA reply button sends its label as the user's message. It gives you those words and nothing more: a go-ahead to push is not one to merge. App actions, each confirmed by the user in Calico: archive (close this session, kept in history), new_session (open the new-session page), commit (sends you the user's go-ahead to commit this task's changes, not to push; refused when git shows none). Calico has no pull request, merge, CI or verify button; ask for those with a reply label such as \"Open a PR\". Work left undone or unverified is no offer: finish it or say so. Do not repeat an offer the user passed over.",
+ "description":"Fill the \"next step\" box the app shows at the end of your turn: a two-or-three-sentence recap and, when this turn leaves the user a decision to make or a step to take, one question and buttons that answer it; a turn with nothing pending ends with the recap alone, and the app then draws no box. Call it once in EVERY turn in which you kept a task list, changed files, ran commands, or completed multi-step work: when this turn's work is done, before any closing message (it also checks off the task list; no closing update_plan is needed). Skip it for short answers, pure conversation, or a brief read-and-explain turn — a reply that names a follow-up is not brief: ask or propose it, and call this.\n\nYour closing message is ordinary text right after this call, the last thing you say this turn: your answer to the user in full, which the recap never replaces. Never write it before this call, where it can reach the user cut to a short summary. The result says whether the box shows your question: ask in the message only a question it does not show.\n\nFields (write recap last) — ask and recap are said to the user, in the second person; a reply button's label is the user's words back to you:\n- ask (with actions, only when the next move is the user's call — a choice of approach, a go-ahead to fix, commit, push, post or send, an approval): just that ONE decision in one short sentence, never two joined by \"and\" (\"Which fix first?\"), with no reason or recommendation and without listing the options the buttons give: your pick, actions[0], is drawn as the primary button. At most 100 characters.\n- recap: what is now true or changed, then where it stands, including what is not done or not verified (for example: nothing committed, or not checked in the app). Two or three short sentences, about 40 words / 300 characters, in the project's own words. No recommendation here.\nEvery field is a top-level parameter holding plain prose (actions: a JSON array); none contains markup or another field.",
  "inputSchema":{"type":"object","additionalProperties":false,"required":["recap"],"properties":{
-  "ask":{"type":"string","description":"The one question, at most 100 characters, when the next move is the user's."},
-  "blocked":{"type":"boolean","description":"true when the work stops here until the user answers."},
-  "actions":{"type":"array","minItems":1,"maxItems":2,"description":"1-2 buttons that answer ask, your recommendation first; a second only when the user might really pick it.","items":{"type":"object","additionalProperties":false,"properties":{
-   "label":{"type":"string","description":"A reply's button text: 1-3 words, at most 24 characters, in the user's words. No leading / ! # & or @."},
-   "action":{"type":"string","enum":["archive","new_session","commit"],"description":"An app action, in place of a label."}}}},
-  "recap":{"type":"string","description":"At most 300 characters to the user: what is now true, then what is not done or not verified."}}},
+  "ask":{"type":"string","description":"The one question (≤100 chars) when the next move is the user's call — a choice, a go-ahead (to act here on what this turn found, say), an approval: the decision alone, with no reason or recommendation and without listing the options the buttons give (actions[0] is your pick). Like the recap, never point at anything else in the conversation. Omit it, and actions, when nothing waits on the user."},
+  "blocked":{"type":"boolean","description":"true when your work stops here until the user answers (the app marks the session as waiting on them); omit when the answer can wait."},
+  "actions":{"type":"array","minItems":1,"maxItems":2,"description":"1–2 buttons, recommendation first. They are answers to your ask: the first accepts your recommendation, and another is there only when it is a realistic alternative the user might pick instead — not a menu of everything you mentioned. When blocked is true, they are the most likely answers to your question. Never repeat an offer the user passed over, as an app action, a reply or a question in your closing message, unless what it acts on has changed since or they bring it up.","items":{"type":"object","additionalProperties":false,"properties":{
+   "label":{"type":"string","description":"For a reply: the button text, 1–3 words (4 only when three cannot say it) / 24 characters — \"Yes, fix 1\", \"Not now\": a button, not a sentence. A click sends it to you as the user's answer. Never a go-ahead to commit: that is the commit app action. No leading / ! # & or @. Ignored for an app action."},
+   "action":{"type":"string","enum":["archive","new_session","commit"],"description":"An app action update_plan’s result listed as available, or one your own work this turn made available. Others are refused, so do not guess. Offer commit only once the work the user asked for is done and there are changes to commit. Omit for a reply. Calico confirms each action with the user. archive closes this session and keeps its history, new_session opens the new-session page, commit asks you to commit this task’s changes without pushing. For a go-ahead to open a PR, merge, fix CI or verify, use a reply label."}}}},
+  "recap":{"type":"string","description":"Two or three short sentences to the user (≤300 chars): what is now true or changed, then where it stands, including what is not done or not verified. Its first sentence is the sidebar status. It must stand on its own, since it is also read away from the transcript and the box draws under anything you write after this call: never point at anything else in the conversation (\"listed below\", \"see above\", \"in my message\")."}}},
  "annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true}}
 ]`)
 
 var taskToolDefs = json.RawMessage(`[
 {"name":"start_session",
- "description":"Put a task of its own to the user as a separate Claude Code session in this folder. Nothing starts before the user clicks in Calico, whoever asked.\n\ninitiation says whose task it is:\n- \"offer\": the user's latest message names a task unrelated to this session, or asks you to suggest or split one off. Send title alone, as the only call in the message. It WAITS for \"new session\" or \"do it here\"; for a new session, call again with proposal_id and the brief, and it starts.\n- \"own_initiative\": separate work you noticed or a follow-up that lands apart from this change, of real value to the user; most turns have none. It needs the brief; a card shows and you carry on. Never for a task the user told you to do or work you left undone or unverified, nor for what acts on something you just found here or takes a brief that mostly retells this conversation: ask that with wrap_up.\n- \"user_asked\": the user told you to start this in its own session. It needs the brief and WAITS for the user's click.\nproposal_id alone starts a card the user told you to start; it waits for the click too.\n\nThe brief is prompt (the task, the files or area, what done looks like) and, with context \"fresh\", background: the goal, decisions and constraints for someone who has not seen this conversation. context \"fork\" gives the new session this whole conversation; use it only for a task that leans on it.\n\nThe new session works in this same folder, on this computer, with this session's model; it gets no worktree, so do not give it files you are changing. No other folder, computer, cloud, model or permission mode can be picked. Calico reports nothing back from it: do not wait for it or guess its result.",
+ "description":"Start a separate Claude Code session for a task while you stay with the user (when: see \"Starting other sessions\"). initiation says who wants it: \"user_asked\" waits for the user’s click to start it; \"offer\" is for a task the user named in their latest message (unrelated work here, or \"suggest / split off / make a task or session for X\"): called with a title alone, it shows a \"New session\" / \"Do it here\" card and WAITS for their answer, so it must be the only call in that message (no update_plan, no other tool); the result then tells you to carry on here, or to send the brief with proposal_id so the session starts; \"own_initiative\" is for work you propose yourself that the user has not told you to do — something you noticed, or the follow-up your own answer or work turned up (when your reply calls work a follow-up or a separate PR, propose it here rather than only saying so, unless it acts on what this session just found with nothing else in flight), never what \"Starting other sessions\" keeps here or gives to a subagent; the user sees a card and nothing runs until they start it, by clicking it or by telling you (then call this again with just proposal_id, which also waits for their click).\n\"user_asked\" and \"own_initiative\" both need a prompt — the brief: the task, the files or area, what done looks like — and the call is refused without it; background does not stand in for it. Only an \"offer\" is a title alone.\ncontext: \"fork\" = this whole conversation + your prompt. \"fresh\" (default) = your prompt + background only, so background is required too, at least 80 characters.\nThe new session shares this folder, computer and model. Two writers never touch the same files. Calico brings no report back. Do not wait for it or guess its result. For the exception for independent steps after ExitPlanMode, see \"Starting other sessions\".",
  "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-  "initiation":{"type":"string","enum":["user_asked","own_initiative","offer"],"description":"Required unless proposal_id is set."},
-  "proposal_id":{"type":"string","description":"The task_id of a proposal the user chose or told you to start."},
-  "title":{"type":"string","description":"Names the task, at most 60 characters. Required unless proposal_id is set."},
-  "prompt":{"type":"string","description":"The brief: the task, the files or area, what done looks like."},
-  "context":{"type":"string","enum":["fresh","fork"],"description":"\"fresh\" (default): prompt and background only. \"fork\": this whole conversation and prompt."},
-  "background":{"type":"string","description":"Required with \"fresh\", at least 80 characters: goal, decisions and constraints so far."}}},
+  "initiation":{"type":"string","enum":["user_asked","own_initiative","offer"],"description":"\"user_asked\": the user asked in words for separate, parallel or background work, or told you to start this piece — Calico asks for confirmation (not for a piece \"Starting other sessions\" gives to a subagent). \"offer\": a task the user named in their latest message (unrelated work for this session, or one they asked you to suggest, split off or make a session for) — the user is asked first and the call waits for their answer; send only title with it (the brief follows, with proposal_id, if they choose New session). \"own_initiative\": work you propose yourself that the user has not told you to do — something you noticed, or the follow-up your own answer or work turned up; it waits as a proposal card until the user starts it; never for a task the user's message tells you to do, nor for the one piece of work \"Starting other sessions\" keeps here, nor for what it gives to a subagent. The independent steps after ExitPlanMode are the one exception. Required unless proposal_id is set."},
+  "proposal_id":{"type":"string","description":"For an offer where the user chose New session, send the returned proposal_id with the brief. To start a proposal the user told you to start, exactly as proposed, send only proposal_id set to its task_id. To start it with changes, dismiss_task it first and read the result. If withdrawn, start a new session with the revised brief."},
+  "title":{"type":"string","description":"Name the task on one line, starting with a word, at most 60 characters. Required unless proposal_id is set."},
+  "prompt":{"type":"string","description":"The brief: the task, the files or area, what done looks like. Required for \"user_asked\" and \"own_initiative\" — the call is refused without it, and background does not stand in for it; an \"offer\" leaves it out and you send it with proposal_id once they choose New session. Here and in background, put file paths and code identifiers in backticks."},
+  "context":{"type":"string","enum":["fresh","fork"],"description":"\"fresh\" (default) for a self-contained task or once this conversation is long. \"fork\" for a task that leans on this conversation while it is short."},
+  "background":{"type":"string","description":"Required with \"fresh\", besides prompt: at least 80 characters of overall goal, decisions and constraints so far, how this piece fits — for someone who has not seen this conversation. Ignored for \"fork\"."}}},
  "annotations":{"destructiveHint":false,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true}},
 {"name":"dismiss_task",
- "description":"Withdraw a proposal you made with start_session that the user has not started: the work was done here after all, it turned out unnecessary, or a better proposal replaces it (propose that one first). A card the user answered has left already. Read the result: after \"Not withdrawn\", neither start the task anew nor do it here.",
+ "description":"Withdraw a proposal you made with start_session (initiation \"own_initiative\" or \"offer\") that the user has not started.\n\nCall this when it went stale: the work was done here after all (by you or the user), it turned out unnecessary, or you proposed a better-scoped replacement (propose the new one first, then dismiss the old task_id). A card the user answered has already left, \"Do it here\" included, so it needs no call.\n\nRead the result before you start the task anew or do it here: after \"Not withdrawn\", do neither.",
  "inputSchema":{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{
-  "task_id":{"type":"string","description":"The task_id start_session returned."},
-  "reason":{"type":"string","description":"Optional, one line: why it is no longer needed."}}},
+  "task_id":{"type":"string","description":"The task_id the start_session proposal returned."},
+  "reason":{"type":"string","description":"Optional one-line reason the suggestion is no longer needed, e.g. \"fixed in this session\" or \"superseded by task_ab12cd34\"."}}},
  "annotations":{"destructiveHint":false,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true}}
 ]`)

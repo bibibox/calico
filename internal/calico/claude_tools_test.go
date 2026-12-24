@@ -232,15 +232,12 @@ func TestSessionToolsWithNoPane(t *testing.T) {
 	}
 }
 
-// A personal session's launch gets the tools, leave for just them, and their
-// prompt, short enough for a shell to take; a wrapper's gets no sessions; one
-// that brings settings or a prompt of its own keeps its own; a side chat and a
-// node's get none.
+// The launch line must fit in a shell even when the prompt does not.
 func TestClaudeToolArgs(t *testing.T) {
 	isolateForkOrigins(t)
-	dir := t.TempDir()
-	s := &Server{home: dir, dataDir: dir}
-	read := func(args []string) (servers []string, allowed, prompt string) {
+	dir := filepath.Join(t.TempDir(), "calico data")
+	s := &Server{home: dir, dataDir: dir, sup: &Super{bin: filepath.Join(dir, "calico")}}
+	read := func(args []string) (servers []string, allowed, file string) {
 		t.Helper()
 		for _, a := range args {
 			flag, v, ok := strings.Cut(a, "=")
@@ -267,33 +264,74 @@ func TestClaudeToolArgs(t *testing.T) {
 				slices.Sort(servers)
 			case flag == "--allowedTools":
 				allowed = v
-			case flag == "--append-system-prompt":
-				prompt = v
+			case flag == "--append-system-prompt-file":
+				file = v
 			default:
 				t.Fatalf("flag %q", a)
 			}
 		}
-		return servers, allowed, prompt
+		return servers, allowed, file
 	}
-	args := s.claudeToolArgs([]string{"--session-id", "x"}, true)
-	servers, allowed, prompt := read(args)
-	if !slices.Equal(servers, []string{taskServer, turnServer}) || prompt == "" || strings.ContainsAny(prompt, "\n") || len(strings.Join(args, " ")) > 2900 ||
+	holds := func(file, want string) {
+		t.Helper()
+		if got := string(must(os.ReadFile(file))); got != want {
+			t.Fatalf("%s holds %q, want %q", file, got, want)
+		}
+	}
+	args := must(s.claudeToolArgs([]string{"--session-id", "x"}, true))
+	line := strings.Join(args, " ")
+	servers, allowed, file := read(args)
+	if !slices.Equal(servers, []string{taskServer, turnServer}) || strings.Contains(line, "\n") || len(line) > 2900 ||
 		allowed != "mcp__ccd_turn__update_plan,mcp__ccd_turn__wrap_up,mcp__ccd_session__start_session,mcp__ccd_session__dismiss_task" {
-		t.Fatalf("%d bytes: %q", len(strings.Join(args, " ")), args)
+		t.Fatalf("%d bytes: %q", len(line), args)
 	}
-	servers, allowed, _ = read(s.claudeToolArgs(nil, false, "my-claude", "--verbose"))
+	servers, allowed, turnFile := read(must(s.claudeToolArgs(nil, false, "my-claude", "--verbose")))
 	if !slices.Equal(servers, []string{turnServer}) || strings.Contains(allowed, taskServer) {
 		t.Fatalf("a wrapper's: %q %q", servers, allowed)
 	}
-	if servers, _, prompt = read(s.claudeToolArgs(nil, true, "env", "-S", `claude --append-system-prompt "Be brief"`)); len(servers) != 2 || prompt != "" {
-		t.Fatalf("over a prompt of its own: %q", prompt)
+	if !strings.Contains(claudeTurnPrompt, planTool) || strings.Contains(claudeTurnPrompt, taskServer) ||
+		!strings.Contains(claudeTaskPrompt, "mcp__"+taskServer+"__start_session") {
+		t.Fatal("each prompt must refer only to tools available for its launch")
+	}
+	holds(turnFile, claudeTurnPrompt)
+	holds(file, claudeTurnPrompt+claudeTaskPrompt) // the wrapper's left it alone
+	t.Chdir(dir)
+	s.dataDir = "."
+	if _, _, got := read(must(s.claudeToolArgs(nil, false))); got != turnFile {
+		t.Errorf("from a relative data directory: %q, want %q", got, turnFile)
+	}
+	s.dataDir = dir
+
+	was := must(os.Stat(file))
+	must(s.claudeToolArgs(nil, true))
+	if !os.SameFile(was, must(os.Stat(file))) {
+		t.Error("the same prompt was written again")
+	}
+	if err := os.WriteFile(file, []byte("an older one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(s.claudeToolArgs(nil, true))
+	holds(file, claudeTurnPrompt+claudeTaskPrompt)
+	s.dataDir = file
+	if got, err := s.claudeToolArgs(nil, true); err == nil || got != nil {
+		t.Errorf("with no place for the file: %q %v", got, err)
+	}
+	s.dataDir = dir
+
+	for _, got := range [][]string{
+		must(s.claudeToolArgs(nil, true, "env", "-S", `claude --append-system-prompt "Be brief"`)),
+		must(s.claudeToolArgs([]string{"--append-system-prompt-file=mine.md"}, true)),
+	} {
+		if servers, _, file := read(got); len(servers) != 2 || file != "" {
+			t.Errorf("over a prompt of its own: %q", got)
+		}
 	}
 	s.recordForkOrigin("claude", paneRigNative, "", &ForkOrigin{Kind: "claude", Session: "src", Side: "why?"})
 	for why, got := range map[string][]string{
-		"its own settings": s.claudeToolArgs([]string{"--settings", "team.json"}, true),
-		"a wrapper's":      s.claudeToolArgs(nil, true, "claude", "--settings=team.json"),
-		"a side chat":      s.claudeToolArgs([]string{"--resume", paneRigNative}, true),
-		"a node's":         (&Server{node: true, home: dir, dataDir: dir}).claudeToolArgs(nil, true),
+		"its own settings": must(s.claudeToolArgs([]string{"--settings", "team.json"}, true)),
+		"a wrapper's":      must(s.claudeToolArgs(nil, true, "claude", "--settings=team.json")),
+		"a side chat":      must(s.claudeToolArgs([]string{"--resume", paneRigNative}, true)),
+		"a node's":         must((&Server{node: true, home: dir, dataDir: dir}).claudeToolArgs(nil, true)),
 	} {
 		if got != nil {
 			t.Errorf("%s: %q", why, got)
