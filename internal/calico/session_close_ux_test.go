@@ -273,7 +273,7 @@ const ctx = {
 ctx.window = ctx;
 ctx.globalThis = ctx;
 vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
-const expose = "  globalThis.__T = { setLocalState, getLocalState: () => localState, getState: () => state, setSup: (s) => { sup = normSup(s); }, getSup: () => sup, setView: (v, cur) => { view = v; if (cur !== undefined) current = cur; }, getView: () => view, getCurrent: () => current, getActiveWorkerKey: () => activeWorkerKey, route, renderSide, herdStateOf, openWorkerDrawer, closeWorkerDrawer, closeLiveSession };\n})();";
+const expose = "  askUser = async (q) => confirm(q.title); globalThis.__T = { setLocalState, getLocalState: () => localState, getState: () => state, setSup: (s) => { sup = normSup(s); }, getSup: () => sup, setView: (v, cur) => { view = v; if (cur !== undefined) current = cur; }, getView: () => view, getCurrent: () => current, getActiveWorkerKey: () => activeWorkerKey, route, renderSide, herdStateOf, openWorkerDrawer, closeWorkerDrawer, closeLiveSession };\n})();";
 vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
 const T = ctx.__T;
 

@@ -57,7 +57,7 @@ const paneURL = (id, rest) => "/api/panes/" + encodeURIComponent(id) + "/" + res
 const heads = [];
 let apiReply = () => ({});
 const api = async (url, o = {}) => { calls.push([url, JSON.parse(JSON.stringify(o.body))]); heads.push(o.headers); return apiReply(url, o); };
-const confirm = () => true;
+const askUser = async () => true;
 `
 
 const paneViewChecks = `

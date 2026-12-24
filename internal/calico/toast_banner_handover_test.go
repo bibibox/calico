@@ -489,7 +489,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { toast, syncToastTopOffset, renderRouterPendingBars, renderCalicoHead, chpPickModel, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setChpModels: (m) => { chpModelsInfo = m; }, setChpSettings: (s) => { chpSettingsBase = s; chpSettingsLoaded = true; }, clearOptimistic: () => chpClearOptimisticHandover() };\n})();"
+  "  askUser = async (q) => confirm(q.title); globalThis.__test = { toast, syncToastTopOffset, renderRouterPendingBars, renderCalicoHead, chpPickModel, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setChpModels: (m) => { chpModelsInfo = m; }, setChpSettings: (s) => { chpSettingsBase = s; chpSettingsLoaded = true; }, clearOptimistic: () => chpClearOptimisticHandover() };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 const T = ctx.__test;

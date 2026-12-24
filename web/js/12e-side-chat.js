@@ -106,7 +106,7 @@
     const drafts = parent.calicoSideDrafts, sid = window.frameElement?.dataset.sid;
     let text = drafts?.get(sid) || "";
     drafts?.delete(sid);
-    window.calicoSideDraft = () => text || String((view === "ext" ? $("#x-input") : paneInput)?.value || "");
+    window.calicoSideDraft = () => [text || askedKeep(), String((view === "ext" ? $("#x-input") : paneInput)?.value || "")].filter(Boolean).join("\n");
     const put = text && setInterval(() => { // once the page knows whose draft it is
       const key = view === "pane" ? paneSid(current) : view === "ext" && extCur ? extDraftScope(extCur) : "";
       if (!key || key.startsWith("x:")) return;

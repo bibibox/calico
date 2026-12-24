@@ -2350,7 +2350,7 @@
   async function confirmChatDelete(id) {
     if (document.querySelector(".chat-delete")) return;
     const dialog = document.createElement("dialog");
-    dialog.className = "chat-delete";
+    dialog.className = "ask-user is-danger chat-delete";
     dialog.setAttribute("aria-labelledby", "chat-delete-title");
     dialog.innerHTML = `<h2 id="chat-delete-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg>${esc(tx("calico.deleteTitle", "从主对话删除"))}</h2>
       <label><input type="radio" name="scope" value="message" checked> ${esc(tx("calico.deleteMessage", "删除此消息"))}</label>

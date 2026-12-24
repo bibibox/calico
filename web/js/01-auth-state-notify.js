@@ -216,6 +216,7 @@
     if (tip) tip.hidden = !(isStandaloneMode() || loginPairFailed);
   }
   function showLogin(opts = {}) {
+    dropAsks();
     if (opts.pairFailed) loginPairFailed = true;
     loginSeq++;
     offlineBootPending = false;
@@ -374,7 +375,7 @@
     }
   });
   async function doLogout() {
-    if (!confirm(tx("login.logoutConfirm", "确定退出当前浏览器的登录状态吗？"))) return;
+    if (!await askUser({ icon: "out", title: tx("login.logoutConfirm", "退出当前浏览器的登录状态？"), ok: tx("prefs.logout", "退出登录") })) return;
     clearSnapCache();
     authBackup.clear();
     resetSessionRestoreInFlight();

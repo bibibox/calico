@@ -267,9 +267,11 @@
   // Confirmed first; done, a toast offers undo for a while. Its toasts are tagged "po" so a reset takes them away, and
   // an offer only acts while its project's list is still the one shown (gen). True once removed.
   async function poRemove(x) {
-    const title = x && poLabel(x);
-    if (!x || po.saving || !confirm(tx("projects.outRemoveConfirm", "从项目资料中移除「{title}」？只移除这条记录，不会删除原文件。", { title }))) return false;
-    const gen = po.gen, { fail, gone } = await poWrite({ id: x.id, remove: true });
+    if (!x || po.saving) return false;
+    const title = poLabel(x), gen = po.gen;
+    if (!await askUser({ icon: "close", title: tx("projects.outRemoveConfirm", "从项目资料中移除「{title}」？", { title }),
+      text: [tx("projects.outRemoveNote", "只移除这条记录，不会删除原文件。")], ok: tx("common.remove", "移除") }) || gen !== po.gen) return false;
+    const { fail, gone } = await poWrite({ id: x.id, remove: true });
     if (gone || fail?.authRevoked) return false;
     if (fail) { toast(tx("projects.linkRemoveFailed", "移除失败：{msg}", { msg: plkErrText(fail) }), "attn"); return false; }
     toast(tx("projects.outRemoved", "已移除「{title}」", { title }), "", { ttl: 7000, tag: "po", key: "po:" + x.id,

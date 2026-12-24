@@ -1059,13 +1059,24 @@
       syncPick(effSel);
     };
     fillEffort();
-    modelSel.onchange = () => {
+    let chosen = modelSel.value;
+    modelSel.onchange = async () => {
       if (modelSel.value === "__custom") {
-        const v = (prompt(tx("set.customModelPrompt", "模型名（照 agent 的 --model 参数写）")) || "").trim();
-        if (v) modelSel.add(new Option(v, v, true, true), 1);
-        else modelSel.value = "";
+        // The choice before stays while the name is asked for: the autosave may read the form any time.
+        modelSel.value = chosen;
         syncPick(modelSel);
+        const kind = kindSel.value, v = await askUser({ icon: "edit", title: tx("set.customModelPrompt", "输入模型名"), text: [tx("set.customModelNote", "照 agent 的 --model 参数写。")],
+          input: { placeholder: info.models?.[0]?.id }, ok: tx("set.customModelOk", "使用") });
+        // The page may have drawn the form anew meanwhile: the name goes to the one it shows.
+        const now = form.isConnected ? form : $("#" + form.id), sel = now?.[who + "_model"];
+        if (!v || !sel || now[who + "_kind"].value !== kind) return;
+        sel.dataset.value = v; // drawn again with it, as a saved one the list lacks; a list still on its way lands with it too
+        await fillModels(now, who);
+        now._autoSave?.flush();
+        if (who === "router") fillRouterFallback(now);
+        return;
       }
+      chosen = modelSel.value;
       fillEffort();
       form._autoSave?.flush();
       if (who === "router") fillRouterFallback(form);

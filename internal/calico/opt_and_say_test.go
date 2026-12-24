@@ -414,7 +414,8 @@ ctx.globalThis = ctx;
 
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
-const instrumented = appSrc.replace(marker, "  globalThis.__test = { sup, state, setReply, getReplyTo: () => replyTo, sendSuper, pendingSays, renderSuper, route, paneComposer: () => paneComposer, syncPaneEcho, setEchoStatus, setEchoCan, sendQueuedNow, withdrawQueued, setHubs: (h) => { hubs = h; }, setView: (v) => { view = v; }, setCurrent: (c) => { current = c; } };\n})();");
+ctx.ctx_drop = null;
+const instrumented = appSrc.replace(marker, "  askUser = async (q) => ctx_ask(q); dropAsks = () => ctx_drop?.(); globalThis.__test = { sup, state, setReply, getReplyTo: () => replyTo, sendSuper, pendingSays, renderSuper, route, paneComposer: () => paneComposer, syncPaneEcho, setEchoStatus, setEchoCan, sendQueuedNow, withdrawQueued, setHubs: (h) => { hubs = h; }, setView: (v) => { view = v; }, setCurrent: (c) => { current = c; } };\n})();");
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -709,7 +710,7 @@ func TestPaneComposerKeepsDraftPerPane(t *testing.T) {
   // 4. input_pending once A is left: B gets no confirm, no clear and none of A's terminal
   //    text, only a short note; the draft is back in A, where a retry still asks first.
   const confirms = [];
-  ctx.confirm = (m) => { confirms.push(m); return false; };
+  ctx.ctx_ask = (q) => { confirms.push(q.text.join()); return false; };
   replyA = pending;
   holdA = deferred();
   input.value = "A 待发";
@@ -729,6 +730,21 @@ func TestPaneComposerKeepsDraftPerPane(t *testing.T) {
   assert.equal(confirms.length, 1, "on A the confirm still guards the send");
   assert.ok(confirms[0].includes("A 的秘密"));
   assert.equal(input.value, "A 待发", "declined: draft stays in A");
+  // Left while it was asked: the route is the no (dropAsks), and it goes as in B from the start.
+  ctx.ctx_ask = () => new Promise((r) => { ctx.ctx_drop = () => r(false); });
+  toasts.length = 0;
+  form.requestSubmit();
+  await settle();
+  T.setView(undefined);
+  T.route();
+  await settle();
+  assert.equal(toasts.length, 0, "still asked, boot's drawing the same page again (view undefined) included");
+  toB();
+  await settle();
+  assert.equal(input.value, "", "B's composer untouched");
+  assert.ok(toasts.length === 1 && /草稿|draft/.test(toasts[0]) && !toasts[0].includes("A 的秘密"), "short note without A's text: " + toasts);
+  toA();
+  assert.equal(input.value, "A 待发", "draft back in A");
   assert.ok(!fetchCalls.some((c) => String(c.body).includes('"clear":true')), "A's terminal input never cleared");
   replyA = null;
 

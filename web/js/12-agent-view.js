@@ -372,23 +372,23 @@
     const risky = moved && ["bypassPermissions", "full-access"].includes(perm);
     if (how === "reopen" && kind === "claude" && moved && !risky && model === was[0] && effort === was[1]
       && await cyclePerm(v, src, perm)) return;
-    if ((how === "reopen" || risky) && !confirm([
-      how === "reopen" ? tx("detail.runConfirm", "换成「{name}」？\n\n这个会话会重启几秒，对话保留。", { name }) : tx("detail.runConfirmLive", "换成「{name}」？\n\n下一轮生效。", { name }),
-      risky ? tx("detail.runPermRisky", "之后它改文件、执行命令都不再问你，风险高。") : "",
+    const c = paneCmd(v);
+    if ((how === "reopen" || risky) && !await askUser({ icon: risky ? "shield" : "swap", danger: risky, title: tx("detail.runConfirm", "换成「{name}」？", { name }),
+      warn: risky ? tx("detail.runPermRisky", "之后它改文件、执行命令都不再问你，风险高。") : "", text: [
+      how === "reopen" ? tx("detail.runRestart", "这个会话会重启几秒，对话保留。") : tx("detail.runLive", "下一轮生效。"),
       how === "reopen" && moved ? tx("detail.runKeep", "模型保持「{name}」。", { name: run }) : "",
       model !== was[0] ? tx("detail.runReread", "换模型后的第一轮要重新读整段对话，会慢一些，也更费额度。") : "",
       how === "reopen" && v.background ? tx("detail.runBackground", "它还有后台任务在运行，重启会中断它们。") : "",
       moved || !offered.length ? "" : kept ? tx("detail.runPerm", "权限保持「{mode}」。", { mode: launchPermLabel(kept) })
         : tx("detail.runPermOwn", "权限回到启动时的设置；之后在终端里改过的不保留。"),
-    ].filter(Boolean).join("\n"))) { syncRunPicks(v, true); return; }
-    const c = paneCmd(v);
+    ].filter(Boolean), ok: risky ? tx("detail.runOkRisky", "仍要切换") : tx("detail.runOk", "切换并重启") })) { syncRunPicks(find(current), true); return; }
     let failed = false;
     if (how === "reopen") runSwitch = src;
     syncRunPicks(v, true);
     try {
       if (how === "live") { // what changes alone: the rest stays as the session has it now
         await api("/api/session/model", { body: { target: c.target, input: { model: model === was[0] ? "" : model, effort: effort === was[1] ? "" : effort, permission: moved ? perm : "" } }, local: true });
-        Object.assign(v, { run: [model, effort], perm }); // until the Hub's next word
+        Object.assign(find(src) || {}, { run: [model, effort], perm }); // until the Hub's next word
         toast(tx("detail.runSwitched", "已换成 {name}，下一轮生效", { name }));
         return;
       }

@@ -2102,6 +2102,7 @@
   }
 
   function route() {
+    if (view !== undefined) dropAsks(); // undefined: boot (20) draws the same page again
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCalicoHeadPop();

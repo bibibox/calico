@@ -1758,7 +1758,8 @@
         }
       }
       else if (b.dataset.delHub) {
-        if (!confirm(tx("dev.rmHubConfirm", "不再显示「{name}」的会话？那个 hub 本身不受影响。", { name: b.dataset.name }))) return;
+        if (!await askUser({ icon: "close", title: tx("dev.rmHubConfirm", "不再显示「{name}」的会话？", { name: b.dataset.name }),
+          text: [tx("dev.rmHubNote", "那个 hub 本身不受影响。")], ok: tx("common.remove", "移除") })) return;
         hubs = (await api("/api/hubs", { body: { hubs: hubs.filter((h) => h.key !== b.dataset.delHub) } })).hubs;
         await loadHubs(); loadExternal(); loadHistory(); loadDevices();
       }
@@ -1771,7 +1772,8 @@
           devRename.draft = "";
           devRename.busy = false;
         }
-        if (!confirm(tx("dev.rmDevConfirm", "移除「{name}」？它需要重新配对才能再连进来。", { name: b.dataset.name }))) return;
+        if (!await askUser({ icon: "trash", danger: true, title: tx("dev.rmDevConfirm", "移除「{name}」？", { name: b.dataset.name }),
+          text: [tx("dev.rmDevNote", "它需要重新配对才能再连进来。")], ok: tx("dev.rmDevOk", "移除设备") })) return;
         devAgentsExpanded.delete("machine:" + b.dataset.delDev);
         await api(`/api/devices/${encodeURIComponent(b.dataset.delDev)}/delete`, { body: {} });
         loadDevices();

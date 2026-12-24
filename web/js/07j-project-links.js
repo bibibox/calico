@@ -119,7 +119,9 @@
 
   async function plkRemove(id) {
     const x = plk.links?.find((l) => l.id === id);
-    if (!x || plk.saving || !confirm(tx("projects.linkRemoveConfirm", "从常用中移除「{title}」？", { title: x.title }))) return;
+    if (!x || plk.saving) return;
+    const gen = plk.gen; // another project's list by then: not its link
+    if (!await askUser({ icon: "close", title: tx("projects.linkRemoveConfirm", "从常用中移除「{title}」？", { title: x.title }), ok: tx("common.remove", "移除") }) || gen !== plk.gen) return;
     const { fail } = await plkWrite({ id, remove: true });
     if (fail && !fail.authRevoked) toast(tx("projects.linkRemoveFailed", "移除失败：{msg}", { msg: plkErrText(fail) }), "attn");
   }

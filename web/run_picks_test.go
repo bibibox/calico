@@ -17,7 +17,7 @@ const c = { view: "pane", current: "w1:p1", SIDE_PAGE: false, pickOpen: null, lo
   $: el, actsOf: (v) => v?.actions || {}, find: () => c.v, normModelKind: (k) => k, modelInfoResolved: { "claude@": { default: "opus" }, "codex@": {} },
   resolveWorkerRunTuple: (v) => v.run, effectiveAgentStatus: (v) => v.status, copyLang: () => "zh", closePick() {}, syncPick() {}, toast: (m) => c.toasts.push(m), noteLaunch() {}, paneCmd: () => ({ target: "T" }),
   launchEffortOptions: () => ({ effs: ["high"], html: "" }), launchModelOptions: () => "", friendlyModelDisplay: (m) => ({ name: m }), EFFORT_LABEL: {}, effortsFor: () => ["high"], esc: String,
-  tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]), confirm: (m) => (c.said.push(m), c.yes),
+  tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]), askUser: async (q) => (c.said.push([q.title, q.warn, ...q.text].join("\n")), c.asked?.(), c.yes),
   api: async (_, o) => { c.sent.push(o.body.input); if (c.leave) c.current = "w3:p1"; if (c.fail) throw c.fail; }, launchEarly: async (b) => (c.sent.push(b), { pane_id: "w2:p1" }) };
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
@@ -60,15 +60,24 @@ async function pick(v, what) {
   assert.match(said, /权限回到启动时的设置/);
   assert.equal(sent, '[{"model":"sonnet","effort":"high","permission":""}]');
   [said, sent] = await pick(claude("auto"), ["perm", "bypassPermissions"]);
-  assert.match(said, /重启[^]*都不再问你/);
+  assert.match(said, /都不再问你[^]*重启/);
   assert.equal(sent, '[{"model":"opus","effort":"high","permission":"bypassPermissions"}]');
 
   assert.deepEqual(await pick(codex("auto"), ["perm", "read-only"]), ["", '[{"model":"","effort":"","permission":"read-only"}]']);
   assert.equal(c.v.perm, "read-only");
+  // Its row came anew while it was asked: the new one shows what was picked.
+  c.asked = () => { c.v = codex("auto"); };
+  await pick(codex("auto"), ["perm", "full-access"]);
+  assert.deepEqual([c.v.perm, el("#d-run-perm").value], ["full-access", "full-access"]);
+  c.asked = null;
   c.yes = false;
   [said, sent] = await pick(codex("auto"), ["perm", "full-access"]);
-  assert.match(said, /换成「完全访问」[^]*下一轮生效[^]*都不再问你/);
+  assert.match(said, /换成「完全访问」[^]*都不再问你[^]*下一轮生效/);
   assert.deepEqual([sent, el("#d-run-perm").value], ["[]", "auto"], "declined: nothing sent, the pick goes back");
+  // Another session's page by the time it is declined (leaving is a no): its picks are what shows there.
+  c.asked = () => { c.current = "w3:p1"; c.v = codex("read-only"); };
+  await pick(claude("auto"), ["model", "sonnet"]);
+  assert.deepEqual([JSON.stringify(c.sent), el("#d-run-model").value, el("#d-run-perm").value], ["[]", "gpt", "read-only"]);
 })().catch((e) => { console.error(e); process.exit(1); });
 `, code)
 	if err != nil {

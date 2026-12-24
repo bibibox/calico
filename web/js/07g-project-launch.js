@@ -520,10 +520,12 @@
     syncPick(e.target);
     if (item) ncCite(item);
   });
-  $("#nc-discard")?.addEventListener("click", () => {
+  $("#nc-discard")?.addEventListener("click", async () => {
     const d = ncDraft();
     if (!d || d.busy) return;
-    if (ncComposer?.hasDraft(nc.key) && !confirm(tx("nc.discardConfirm", "放弃这个新对话？写好的内容和附件都会丢掉。"))) return;
+    if (ncComposer?.hasDraft(nc.key) && !await askUser({ icon: "trash", danger: true, title: tx("nc.discardConfirm", "放弃这个新对话？"),
+      text: [tx("nc.discardNote", "写好的内容和附件都会丢掉。")], ok: tx("nc.discard", "放弃") })) return;
+    if (ncDraft() !== d) return;
     const taken = ncComposer?.take(nc.key);
     $("#nc-composer")?._revokeFiles?.(taken?.files);
     ncDrafts.delete(nc.key);

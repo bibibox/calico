@@ -1378,7 +1378,7 @@ async function runSuite(label, appSrc, panelsSrc) {
   const marker = "  boot();\n})();";
   const instrumented = appSrc.replace(
     marker,
-    "  globalThis.__test = { effortsFor, formatRunModelDisplay, launchModelOptions, launchEffortOptions, renderModelChips, onbLaunchEngine, onbLaunchSettled, mountAppPanelsIfRegistered, setTargetDefault: (d) => { targetDefault = d; target = null; } };\n})();",
+    "  askUser = (q) => globalThis.asking(q); globalThis.__test = { effortsFor, formatRunModelDisplay, launchModelOptions, launchEffortOptions, renderModelChips, onbLaunchEngine, onbLaunchSettled, mountAppPanelsIfRegistered, setTargetDefault: (d) => { targetDefault = d; target = null; } };\n})();",
   );
   vm.runInNewContext(instrumented, ctx, { filename: label });
   vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { fillModels });\n  return __panelsExport;\n};"), ctx, { filename: label.replace(/app\.js$/, "app-panels.js") });
@@ -1492,6 +1492,29 @@ async function runSuite(label, appSrc, panelsSrc) {
     await T.fillModels(form, who);
     assert.deepEqual(optionValues(effSel.innerHTML), ["", "low", "medium", "high", "xhigh"], label + ": settings " + who + " without info.default falls back to top-level efforts");
     assert.equal(effSel.value, "xhigh", label + ": settings " + who + " keeps xhigh when top-level efforts allow it");
+
+    // 其他…: a model by its name. The choice before stays while it is asked for (the autosave may read the form then),
+    // and when it is not given; a form drawn anew meanwhile takes the name, one for another agent by then does not.
+    Object.assign(form, { isConnected: true, id: who + "-form" });
+    modelSel.value = "mock-model-a";
+    modelSel.onchange();
+    const other = async (name, meanwhile) => {
+      flushCount = 0;
+      modelSel.value = "__custom";
+      ctx.asking = async () => { assert.equal(modelSel.value, "mock-model-a", label + ": the choice before stays"); meanwhile?.(); return name; };
+      await modelSel.onchange();
+      return [modelSel.value, flushCount];
+    };
+    assert.deepEqual(await other(false), ["mock-model-a", 0], label + ": settings " + who + " no name, nothing saved");
+    // Its own list still on its way (nothing bound to its picker yet).
+    const anew = getEl("#" + form.id), anewSel = makeEl("anew_model", "SELECT"), anewEff = makeEl("anew_effort", "SELECT"), saved = [];
+    anewEff._closest = { label: makeEl("anew_effort_label", "LABEL") };
+    Object.assign(anew, { [who + "_kind"]: { value: "mock-agent" }, [who + "_model"]: anewSel, [who + "_effort"]: anewEff, _autoSave: { flush: () => saved.push(anewSel.value) } });
+    assert.deepEqual([await other("mine", () => { form.isConnected = false; }), saved], [["mock-model-a", 0], []], label + ": another agent's form by then");
+    anew[who + "_kind"].value = kindSel.value;
+    assert.deepEqual([await other("mine"), saved], [["mock-model-a", 0], ["mine"]], label + ": the form on the page takes it");
+    form.isConnected = true;
+    assert.deepEqual(await other("mine"), ["mine", 1], label + ": settings " + who + " takes the name and saves once");
   }
 
   // ── 4) Dispatch chips (renderModelChips) & run display (formatRunModelDisplay) ──

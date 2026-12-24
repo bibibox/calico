@@ -404,7 +404,7 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "boot marker present");
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__authTest = { authBackup, restoreSession, api, pair, login, doLogout, showLogin, isStandaloneMode, syncLoginTip, getLoginPairFailed: () => loginPairFailed };\n})();"
+  "  askUser = async (q) => confirm(q.title); dropAsks = () => { globalThis.dropped++; }; globalThis.__authTest = { authBackup, restoreSession, api, pair, login, doLogout, showLogin, isStandaloneMode, syncLoginTip, getLoginPairFailed: () => loginPairFailed };\n})();"
 );
 
 const storage = new Map();
@@ -606,8 +606,10 @@ const T = sandbox.__authTest;
   standaloneMedia = false;
 
   // 5. Pair failure also reveals #login-tip even outside standalone mode.
+  sandbox.dropped = 0;
   T.showLogin({ pairFailed: true });
   assert.equal(getEl("#login-tip").hidden, false, "tip shown after pair failure");
+  assert.equal(sandbox.dropped, 1, "signed out is a no to an open question");
 
   // 6. If cookies are disabled (login returns 200 but retry still gets 401), stop after 1 retry (no loop).
   T.authBackup.set("dev-tok-blocked-cookie");

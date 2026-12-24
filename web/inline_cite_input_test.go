@@ -581,6 +581,7 @@ function createEnv(opts = {}) {
   vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
   const marker = "  boot();\n})();";
   const expose = [
+    "  askUser = async (q) => confirm(q.title);",
     "  globalThis.__T = {",
     "    setView: (v) => { view = v; },",
     "    applyLiveSuper: (s, o) => applyLiveSuper(s, o),",

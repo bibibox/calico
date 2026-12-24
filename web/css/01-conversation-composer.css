@@ -4946,24 +4946,31 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   }
 }
 .msg-acts .delete-chat-btn:hover { color: var(--danger); background: var(--danger-soft); }
-dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height: 90dvh; overflow: auto; margin: auto; padding: 20px 23px; border: 1px solid var(--float-edge, var(--line)); border-radius: 17px; color: var(--float-fg, var(--fg)); background: var(--float-panel, var(--bg)); box-shadow: var(--float-shadow, 0 16px 60px #0002); font-size: 14px; }
-.chat-delete::backdrop { background: #0005; }
-.chat-delete h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 15px; font-weight: 600; }
-.chat-delete h2 svg { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--float-trash, var(--danger)); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* A question of the page's own (00c), and the main chat's delete with its choices. */
+dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 90dvh; overflow: auto; margin: auto; padding: 20px 23px; border: 1px solid var(--float-edge, var(--line)); border-radius: 17px; color: var(--float-fg, var(--fg)); background: var(--float-panel, var(--bg)); box-shadow: var(--float-shadow, 0 16px 60px #0002); font-size: 14px; }
+.ask-user::backdrop { background: #0005; }
+.ask-user h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.ask-user h2 svg { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--fg-2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ask-user.is-danger h2 svg { stroke: var(--float-trash, var(--danger)); }
+.ask-user p { margin: 0; font-size: 13px; color: var(--float-muted, var(--fg-2)); line-height: 1.7; overflow-wrap: anywhere; }
+.ask-user p + p { margin-top: 6px; }
+.ask-user p.warn { color: var(--float-trash, var(--danger)); }
+.ask-user input[type=text] { width: 100%; margin-top: 12px; }
+.ask-user footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.ask-user button {
+  height: 34px; padding: 7px 15px; border: 1px solid var(--float-rule, var(--line-2)); border-radius: 9px;
+  background: transparent; color: inherit; font: 520 13px/18px var(--sans); cursor: pointer;
+}
+.ask-user button:not(.confirm):hover:not(:disabled) { background: var(--bg-2); }
+.ask-user .confirm { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+.ask-user.is-danger .confirm { background: var(--float-danger, var(--danger-solid-bg)); color: var(--float-danger-ink, var(--danger-solid-fg)); }
+.ask-user .confirm:disabled { opacity: .5; cursor: wait; }
 .chat-delete label:not([hidden]) { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
 .chat-delete input { margin: 0; accent-color: var(--fg); }
 .chat-delete ul { overflow: auto; max-height: 28dvh; padding: 10px 12px; margin: 8px 0; border-radius: 10px; background: var(--bg-2); list-style: none; overflow-wrap: anywhere; }
 .chat-delete ul:empty { display: none; }
 .chat-delete li + li { margin-top: 8px; }
-.chat-delete p { font-size: 13px; color: var(--float-muted, var(--fg-2)); line-height: 1.7; }
-.chat-delete footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-.chat-delete button {
-  height: 34px; padding: 7px 15px; border: 1px solid var(--float-rule, var(--line-2)); border-radius: 9px;
-  background: transparent; color: inherit; font: 520 13px/18px var(--sans); cursor: pointer;
-}
-.chat-delete button:not(.confirm):hover:not(:disabled) { background: var(--bg-2); }
-.chat-delete .confirm { border-color: transparent; background: var(--float-danger, var(--danger-solid-bg)); color: var(--float-danger-ink, var(--danger-solid-fg)); }
-.chat-delete .confirm:disabled { opacity: .5; cursor: wait; }
+.chat-delete p { margin-top: 13px; }
 
 /* Single-line 5-second undo bar for main-chat message deletion (opacity-only motion). It wears the toast's
    floating pill: 13px text, then 撤销 past a hairline rule; the shared float shadow replaces the old flat look. */

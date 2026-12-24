@@ -39,7 +39,8 @@ const document = { get activeElement() { return focused; }, body: {} };
 const calls = [], toasts = [], win = {};
 const api = (path, opts) => new Promise((res, rej) => calls.push({ path, opts, res, rej }));
 const toast = (m) => toasts.push(m);
-const confirm = () => okConfirm;
+let asking = () => {};
+const askUser = async () => { asking(); return okConfirm; };
 const projPageClick = () => true;
 const addEventListener = (t, f) => { (win[t] = win[t] || []).push(f); };
 const field = () => ({ value: "", readOnly: false, attrs: {}, focus() { focused = this; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, addEventListener(t, f) { this["on" + t] = f; } });
@@ -124,14 +125,18 @@ assert(!dlg.open && block().includes(">Team wiki</span>"), "edited");
 
 okConfirm = false;
 click("data-plk-rm", "a");
+await tick();
 okConfirm = true;
 click("data-plk-rm", "a");
+await tick();
 click("data-plk-rm", "w");
+await tick();
 assert(posts().length === 4 && JSON.stringify(posts()[3].opts.body) === '{"id":"a","remove":true}', "declined removal asks nothing; one write at a time");
 posts()[3].rej(new Error("down"));
 await tick();
 assert(toasts.at(-1) === "移除失败：down" && block().includes(">Repo</span>"), "a failed removal says so and keeps the row");
 click("data-plk-rm", "a");
+await tick();
 posts()[4].res({ links: [] });
 await tick();
 assert(block().includes("把代码仓库、文档、看板等网址添加到这里"), "empty resources page");
@@ -168,4 +173,16 @@ projLinksReset();
 gets().at(-1).res({ links: [L("z", "Late", "https://z.example.com")] });
 await tick();
 assert(plk.links === null && plk.pid === "", "a reset (sign-out) drops answers in flight");
+
+// A removal is of the project it was asked in, never of the one shown once it is answered.
+projUI.at = "p1";
+location.hash = "#/projects/p1";
+show(P1, true);
+gets().at(-1).res({ links: two });
+await tick();
+const sent = posts().length;
+asking = () => { projUI.at = "p2"; location.hash = "#/projects/p2"; show(P2, true); };
+click("data-plk-rm", "a");
+await tick();
+assert(posts().length === sent, "another project by then: nothing removed");
 `

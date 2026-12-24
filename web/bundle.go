@@ -32,6 +32,7 @@ var AppJSFiles = []string{
 	"js/00-core-api-pickers.js",
 	"js/00a-session-store.js",
 	"js/00b-session-commands.js",
+	"js/00c-ask-user.js",
 	"js/01-auth-state-notify.js",
 	"js/01b-notify-triage.js",
 	"js/02-sidebar-routing.js",

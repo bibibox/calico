@@ -123,7 +123,7 @@ const route = () => { calls.route++; if (location.hash.startsWith("#/p/")) view 
 const goBack = () => { calls.back++; };
 const recordRecentDir = (m, d) => calls.recent.push([m, d]);
 let confirmAnswer = true, confirms = 0;
-const confirm = () => { confirms++; return confirmAnswer; };
+const askUser = async () => { confirms++; return confirmAnswer; };
 const shouldAutoFocusInput = () => true;
 const grow = () => {};
 // 11a / 20: the person's sessions to cite, the link format, and typing at the caret.
@@ -462,10 +462,10 @@ pickOn("", "claude");
 await enter();
 drafts.set("\nclaude", "草稿");
 confirmAnswer = false;
-$("#nc-discard").on.click();
+await $("#nc-discard").on.click();
 assert(confirms === 1 && calls.back === 1 && $("#nc-who").innerHTML.includes("Claude Code"), "kept when declined");
 confirmAnswer = true;
-$("#nc-discard").on.click();
+await $("#nc-discard").on.click();
 assert(calls.back === 2 && !drafts.has("\nclaude"), "dropped");
 await enter();
 assert($("#nc-main").cls.has("is-empty"), "gone");
@@ -600,7 +600,7 @@ projLaunchOpen();
 pickKind("claude");
 await enter();
 assert(bound.opts.scope() === "\nclaude\n1", "the plain ＋ finds it");
-$("#nc-discard").on.click();
+await $("#nc-discard").on.click();
 assert(!ncDrafts.has("\nclaude\n1") && ncDrafts.has("studio\ncodex"), "discarded alone");
 // The project gone while picking: refused, no draft.
 leave();

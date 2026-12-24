@@ -1,7 +1,7 @@
   const __S = __H.s;
   const {
     $, ago, agyRejectsEffort, allKnownWorkers, api, applyComposerDispatchBarPref, applyDelegateDecisionPref,
-    applyLook, archiveForWorker, authFetch, autoCache, base, bindDrawerSheetDrag, builtinFileOverrideFor,
+    applyLook, archiveForWorker, askUser, authFetch, autoCache, base, bindDrawerSheetDrag, builtinFileOverrideFor,
     cacheSettingsData, calicoAvatarImgHTML, canTransitionDisplay, chpCancelSettingsRefresh, chpHandleLiveRouter,
     chpSyncSettingsBase, closeDirPick, closePick, COATS, composerDispatchBarEnabled, computeSettingsPlgSig,
     computeSettingsSig, computeTimersSig, copy, copyText, curLang, defaultModelName, DELEGATE_DECISION_MAX_RUNES,

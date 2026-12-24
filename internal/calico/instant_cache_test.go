@@ -715,7 +715,7 @@ function createDomHarness({ origin = "http://127.0.0.1:7788", hash = "#/calico",
   vm.runInNewContext(cacheSrc, sandbox);
   const instrumented = appSrc.replace(
     marker,
-    "  globalThis.__T = { boot, api, login, pair, doLogout, showLogin, renderSuper, noteCalicoUserScroll, authBackup, getSup: () => sup, getState: () => state, getView: () => view, isHydrated: () => hydratedFromCache, isLiveSynced: () => liveSuperSynced, clearSnapCache, flushSnapCacheWrite };\n})();"
+    "  askUser = async (q) => confirm(q.title); globalThis.__T = { boot, api, login, pair, doLogout, showLogin, renderSuper, noteCalicoUserScroll, authBackup, getSup: () => sup, getState: () => state, getView: () => view, isHydrated: () => hydratedFromCache, isLiveSynced: () => liveSuperSynced, clearSnapCache, flushSnapCacheWrite };\n})();"
   );
   vm.runInNewContext(instrumented, sandbox);
 

@@ -2643,7 +2643,9 @@
     if (!how || c.hub === false) return;
     // "stop": something runs it, which the takeover ends first, so ask.
     const stop = how === "stop", app = e.app || tx("ext.otherTerm", "另一个终端");
-    if (stop && !confirm(tx("ext.takeoverConfirm", "接管「{name}」？\n\n会先结束 {app} 里的这个 {kind} 进程（相当于按 Ctrl-C），然后在 herdr 里用同一个会话继续。{app} 那边会回到命令行。", { name: extName(e), app, kind: KIND_LABEL[e.kind] || e.kind }))) return;
+    if (stop && !await askUser({ icon: "term", danger: true, title: tx("ext.takeoverConfirm", "接管「{name}」？", { name: extName(e) }),
+      text: [tx("ext.takeoverNote", "会先结束 {app} 里的这个 {kind} 进程（相当于按 Ctrl-C），然后在 herdr 里用同一个会话继续。{app} 那边会回到命令行。", { app, kind: KIND_LABEL[e.kind] || e.kind })],
+      ok: tx("ext.takeoverOk", "结束并接管") })) return;
     const b = $("#x-takeover");
     const prevLabel = b.textContent;
     b.disabled = true; b.textContent = stop ? tx("ext.takingOver", "接管中…") : tx("common.starting", "启动中…");

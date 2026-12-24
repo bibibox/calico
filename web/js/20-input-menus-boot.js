@@ -81,8 +81,10 @@
       return await sessionCommand(c, "prompt", { text }, opId);
     } catch (err) {
       if (err.code !== "input_pending") throw err;
+      const yes = here() && await askUser({ icon: "term", danger: true, title: tx("detail.inputPendingClear", "清空终端里的文字，再发送这条消息？"),
+        text: [err.message], ok: tx("detail.inputPendingOk", "清空并发送"), keep: text });
       if (!here()) throw new Error(tx("detail.inputPendingAway", "原会话的终端输入框里有还没发送的文字，这条消息已退回它的草稿"));
-      if (!confirm(`${err.message}\n\n${tx("detail.inputPendingClear", "清空它，再发送这条消息？")}`)) throw err;
+      if (!yes) throw err;
       return await sessionCommand(c, "prompt", { text, clear: true }, opId && newOpId());
     }
   }
@@ -2408,10 +2410,9 @@
     const displayName = v
       ? (v.is_agent ? title(v) : (v.workspace_label || wsId || base(tilde(v.cwd))))
       : (workerDisplayName(supW) || workerName || wsId);
-    const confirmMsg = managedWorker
-      ? tx("worker.stopSessionConfirm", "停止任务「{name}」并关闭会话？里面的后台进程会被结束。", { name: displayName })
-      : tx("detail.closeWsConfirm", "关闭会话「{name}」？里面的后台进程会被结束。", { name: displayName });
-    if (!confirm(confirmMsg)) return false;
+    if (!await askUser({ icon: "close", danger: true, text: [tx("detail.closeWsNote", "里面的后台进程会被结束。")], ...(managedWorker
+      ? { title: tx("worker.stopSessionConfirm", "停止任务「{name}」并关闭会话？", { name: displayName }), ok: tx("worker.stopSessionOk", "停止并关闭") }
+      : { title: tx("detail.closeWsConfirm", "关闭会话「{name}」？", { name: displayName }), ok: tx("detail.closeWsOk", "关闭会话") }) })) return false;
 
     closingSessionKeys.add(key);
     try {
@@ -2505,11 +2506,7 @@
         const p = paneOf(ROUTER);
         if (p) location.hash = "#/p/" + encodeURIComponent(p); else toast(tx("calico.asleepHint", "Calico 还在休眠；发一条消息就会唤醒它"));
       }
-      if (act === "router-restart") {
-        if (!confirm(tx("calico.restartConfirm", "重启 Calico？它会读自己的记忆恢复上下文，排队的消息不会丢。"))) return;
-        await api("/api/super/router/restart", { method: "POST", body: {} });
-        toast(tx("calico.restarting", "Calico 正在重启"));
-      }
+      if (act === "router-restart") await restartCalico();
       if (act === "router-restart-apply") {
         if (btn.disabled || sup.router?.handover || chpOptimisticHandover) return;
         btn.disabled = true;
@@ -4409,7 +4406,7 @@
     return {
       fn: {
         $, ago, agyRejectsEffort, allKnownWorkers, api, applyComposerDispatchBarPref, applyDelegateDecisionPref,
-        applyLook, archiveForWorker, authFetch, autoCache, base, bindDrawerSheetDrag, builtinFileOverrideFor,
+        applyLook, archiveForWorker, askUser, authFetch, autoCache, base, bindDrawerSheetDrag, builtinFileOverrideFor,
         cacheSettingsData, calicoAvatarImgHTML, canTransitionDisplay, chpCancelSettingsRefresh, chpHandleLiveRouter,
         chpSyncSettingsBase, closeDirPick, closePick, COATS, composerDispatchBarEnabled, computeSettingsPlgSig,
         computeSettingsSig, computeTimersSig, copy, copyText, curLang, defaultModelName, DELEGATE_DECISION_MAX_RUNES,

@@ -76,6 +76,24 @@ assert.deepEqual([c.el("#side-chat").hidden, frame(), run("sideChat.drafts.get('
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	// What its frame hands over: a message a question there holds back, ahead of what is typed since.
+	out, err = runNodeScript(t, "", `
+const assert = require("node:assert/strict"), window = {}, paneInput = { value: "" }, view = "pane";
+let text = "", kept = "";
+const askedKeep = () => kept;
+`+cutJS(t, "12e-side-chat.js", "    window.calicoSideDraft = ", "\n")+`
+const is = (want) => assert.equal(window.calicoSideDraft(), want);
+is("");
+paneInput.value = "typed";
+is("typed");
+kept = "held";
+is("held\ntyped");
+paneInput.value = "";
+is("held");
+`)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	if !strings.Contains(cutJS(t, "02-sidebar-routing.js", "  function route(", "\n  }\n"), "syncSidePanel()") {
 		t.Error("route() leaves the panel up on another page")
 	}

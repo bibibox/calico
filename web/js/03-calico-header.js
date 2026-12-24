@@ -1652,6 +1652,16 @@
     api("/api/super").then((d) => applyLiveSuper(d)).catch(() => {});
   }
 
+  // The head's menu and the settings' button (data-act, 20) alike.
+  async function restartCalico() {
+    if (!await askUser({ icon: "restart", title: tx("calico.restartConfirm", "重启 Calico？"),
+      text: [tx("calico.restartNote", "它会读自己的记忆恢复上下文，排队的消息不会丢。")], ok: tx("calico.restartOk", "重启") })) return;
+    try {
+      await api("/api/super/router/restart", { method: "POST", body: {} });
+      toast(tx("calico.restarting", "Calico 正在重启"));
+    } catch (err) { toast(err.message, "attn"); }
+  }
+
   async function chpConfirmEngineSwitch(opts = {}) {
     if (chpEngineSaving || chpEngineCanceling || !chpEnginePreview) return;
     const kind = chpEnginePreview;
@@ -2026,13 +2036,7 @@
           if (p) location.hash = "#/p/" + encodeURIComponent(p); else toast(tx("calico.asleepHint", "Calico 还在休眠；发一条消息就会唤醒它"));
           return;
         }
-        if (mAct === "router-restart") {
-          if (!confirm(tx("calico.restartConfirm", "重启 Calico？它会读自己的记忆恢复上下文，排队的消息不会丢。"))) return;
-          api("/api/super/router/restart", { method: "POST", body: {} })
-            .then(() => toast(tx("calico.restarting", "Calico 正在重启")))
-            .catch((err) => toast(err.message, "attn"));
-          return;
-        }
+        if (mAct === "router-restart") { restartCalico(); return; }
         if (mAct === "pause") {
           fetchSettingsCached().then((data) => {
             const cur = (data || {}).settings || {};
