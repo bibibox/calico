@@ -659,13 +659,12 @@ func (sp *Super) dreamAtLocked() (h, m int, ok bool) {
 // nextDream is when the nightly dream is due next (zero when off).
 func (sp *Super) nextDream(now time.Time) time.Time {
 	sp.mu.Lock()
-	h, m, ok := sp.dreamAtLocked()
+	t, end, ok := sp.nightlyDreamWindowLocked(now)
 	sp.mu.Unlock()
 	if !ok {
 		return time.Time{}
 	}
-	t := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
-	if !sp.lastDream().Before(t) || now.After(t.Add(dreamNightlyWindow)) {
+	if !sp.lastDream().Before(t) || now.After(end) {
 		t = t.AddDate(0, 0, 1)
 	}
 	return t
@@ -686,13 +685,17 @@ func (sp *Super) somethingHappenedLocked(t time.Time) bool {
 }
 
 // nightlyDreamWindowLocked returns today's 3-hour nightly dream window
-// [start, end] (ok=false when dreaming is disabled).
+// [start, end], or yesterday's while it still runs past midnight (ok=false
+// when dreaming is disabled).
 func (sp *Super) nightlyDreamWindowLocked(now time.Time) (start, end time.Time, ok bool) {
 	h, m, enabled := sp.dreamAtLocked()
 	if !enabled {
 		return time.Time{}, time.Time{}, false
 	}
 	start = time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
+	if last := start.AddDate(0, 0, -1); !now.After(last.Add(dreamNightlyWindow)) {
+		start = last
+	}
 	return start, start.Add(dreamNightlyWindow), true
 }
 

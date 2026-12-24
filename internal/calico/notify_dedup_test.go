@@ -329,6 +329,17 @@ async function waitFor(pred, timeoutMs) {
   assert.deepEqual([od.h.cur, od.m.cur, od.m.all], [2, 15, [0, 15, 30, 45]]);
   od = offDuty(1440);
   assert.deepEqual([od.h.cur, od.m.cur, od.m.all], [24, 0, [0]], "24 hours at most");
+  // ── (e) 每天做梦: any whole hour or off, and a time set elsewhere stays picked ──
+  const dream = (at) => {
+    const sel = T.settingsHTML({ settings: { ...baseSettings, dream_at: at }, router_dir: "/tmp/r" }).split('<select name="dream_at"')[1].split("</select>")[0];
+    const opts = [...sel.matchAll(/<option value="([^"]+)" (selected)?/g)];
+    return { all: opts.map((o) => o[1]), cur: opts.filter((o) => o[2]).map((o) => o[1]) };
+  };
+  const wholeHours = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0") + ":00");
+  assert.deepEqual(dream(undefined), { all: [...wholeHours, "off"], cur: ["04:00"] });
+  assert.deepEqual(dream("23:00").cur, ["23:00"]);
+  assert.deepEqual(dream("off"), { all: [...wholeHours, "off"], cur: ["off"] });
+  assert.deepEqual([dream("03:30").cur, dream("03:30").all.length, dream("03:30").all[4]], [["03:30"], 26, "03:30"]);
   const form3 = fakeForm({ off_duty_h: ctrl("0"), off_duty_m: ctrl("30") });
   const saver3 = T.createSettingsAutoSaver(form3, baseSettings);
   form3.off_duty_h.value = "2";

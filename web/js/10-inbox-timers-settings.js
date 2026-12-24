@@ -1877,10 +1877,10 @@
       ${engineOverridesSectionHTML(s)}
 
       <section class="card set-sec">
-        <header><h4>${esc(tx("set.memSecTitle", "记忆与会话"))}</h4><p>${esc(tx("set.memSecDesc", "对话超限时自动交接新会话，夜间自动整理记忆。"))}</p></header>
+        <header><h4>${esc(tx("set.memSecTitle", "记忆与会话"))}</h4><p>${esc(tx("set.memSecDesc", "对话超限时自动交接新会话，每天自动整理记忆。"))}</p></header>
         <div class="set-grid">
           <label>${esc(tx("set.rotateLabel", "上下文用到多少时换新会话"))}<select name="rotate_pct" data-pick="compact" data-title="${esc(tx("set.rotateLabel", "上下文用到多少时换新会话"))}">${(() => { const cur = s.rotate_pct || 75; const opts = [50, 60, 70, 75, 80]; if (cur > 0 && !opts.includes(cur)) { opts.push(cur); opts.sort((a, b) => a - b); } opts.push(-1); return opts.map((p) => `<option value="${p}" ${cur === p ? "selected" : ""}>${p < 0 ? esc(tx("common.never", "从不")) : p + "%"}</option>`).join(""); })()}</select><small>${esc(tx("set.rotateHelp", "按当前模型的窗口计算，默认最多用到 272K"))}</small></label>
-          <label>${esc(tx("set.dreamLabel", "每晚做梦"))}<select name="dream_at" data-pick="compact" data-title="${esc(tx("set.dreamLabel", "每晚做梦"))}">${["02:00", "04:00", "06:00", "off"].map((t) => `<option value="${t}" ${(s.dream_at || "04:00") === t ? "selected" : ""}>${t === "off" ? esc(tx("common.off", "不做")) : t}</option>`).join("")}</select><small>${esc(tx("set.dreamHelp", "当天没有新对话就跳过"))}</small></label>
+          <label>${esc(tx("set.dreamLabel", "每天做梦"))}<select name="dream_at" data-pick="compact" data-title="${esc(tx("set.dreamLabel", "每天做梦"))}">${(() => { const cur = s.dream_at || "04:00"; const opts = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0") + ":00"); if (cur !== "off" && !opts.includes(cur)) { opts.push(cur); opts.sort(); } opts.push("off"); return opts.map((t) => `<option value="${esc(t)}" ${cur === t ? "selected" : ""}>${t === "off" ? esc(tx("common.off", "不做")) : esc(t)}</option>`).join(""); })()}</select><small>${esc(tx("set.dreamHelp", "当天没有新对话就跳过"))}</small></label>
         </div>
         <p class="int-set-note set-routines-moved">${tx("set.routinesMovedNoteHtml", '每日晨报、每周复盘、滞留事项轻提醒、主动参谋已统一到 <button type="button" data-go-tab="timers">自动化 → 定时</button> 的「推荐定时」分区。')}</p>
         <div class="set-mem-io">

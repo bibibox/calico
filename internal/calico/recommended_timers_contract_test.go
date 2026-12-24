@@ -68,8 +68,8 @@ func TestRecommendedTimersMoveContracts(t *testing.T) {
 	contains(i18n, `"set.routinesMovedNoteHtml": "每日晨报、每周复盘、滞留事项轻提醒、主动参谋已统一到 <button type=\"button\" data-go-tab=\"timers\">自动化 → 定时</button> 的「推荐定时」分区。"`, "zh moved-location note with timers jump button")
 	contains(i18n, `"set.routinesMovedNoteHtml": "Morning brief, weekly review, stale-item nudge, and proactive check-in now live in <button type=\"button\" data-go-tab=\"timers\">Automation → Timers</button> under “Recommended”."`, "en moved-location note with timers jump button")
 	// The memory section description no longer advertises the routines that moved.
-	contains(i18n, `"set.memSecDesc": "对话超限时自动交接新会话，夜间自动整理记忆。"`, "zh memory section desc drops routine clause")
-	contains(i18n, `"set.memSecDesc": "Auto-rotates sessions near context limits and organizes memory nightly."`, "en memory section desc drops routine clause")
+	contains(i18n, `"set.memSecDesc": "对话超限时自动交接新会话，每天自动整理记忆。"`, "zh memory section desc drops routine clause")
+	contains(i18n, `"set.memSecDesc": "Auto-rotates sessions near context limits and organizes memory daily."`, "en memory section desc drops routine clause")
 	notContains(i18n, "按需开启官方定时", "old zh memory desc routine clause removed")
 	notContains(i18n, "and runs optional routines", "old en memory desc routine clause removed")
 
@@ -123,7 +123,7 @@ func TestRecommendedTimersMoveContracts(t *testing.T) {
 	// The Settings memory card keeps a single jump note into the Timers tab.
 	contains(app, `class="int-set-note set-routines-moved">${tx("set.routinesMovedNoteHtml"`, "settings memory card renders the moved note")
 	contains(app, `data-go-tab="timers"`, "moved note button switches to the Timers tab via the existing delegation")
-	contains(app, `tx("set.memSecDesc", "对话超限时自动交接新会话，夜间自动整理记忆。")`, "settings header fallback copy updated")
+	contains(app, `tx("set.memSecDesc", "对话超限时自动交接新会话，每天自动整理记忆。")`, "settings header fallback copy updated")
 	notContains(app, "夜间自动整理记忆，按需开启官方定时", "old settings header fallback routine clause removed")
 
 	// ── app.css: partition styling + compact collapsible disclosure rules ────

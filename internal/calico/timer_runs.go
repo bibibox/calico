@@ -567,9 +567,8 @@ func (sp *Super) builtinTimersSnapshotLocked(now time.Time) []BuiltinTimerView {
 
 func (sp *Super) nextBuiltinRunLocked(def *builtinTimerDef, cfg *RoutineConfig, tm *Timer, now time.Time) time.Time {
 	if def.Kind == routineDream {
-		if h, m, ok := sp.dreamAtLocked(); ok {
-			t := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
-			if (tm != nil && tm.LastRun != nil && !tm.LastRun.Before(t)) || now.After(t.Add(routineCatchupWindow)) {
+		if t, end, ok := sp.nightlyDreamWindowLocked(now); ok {
+			if (tm != nil && tm.LastRun != nil && !tm.LastRun.Before(t)) || now.After(end) {
 				t = t.AddDate(0, 0, 1)
 			}
 			return t

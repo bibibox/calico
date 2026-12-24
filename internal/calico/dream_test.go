@@ -335,6 +335,45 @@ func TestNightlyDreamFailureAdvancesWatermarkAndManualDoesNot(t *testing.T) {
 	}
 }
 
+// A dream set for late evening has its 3-hour window run past midnight: till
+// that ends it is still due, or retried, as last night's.
+func TestNightlyDreamWindowPastMidnight(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	at := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		dreamAt         string
+		last, now, want time.Time
+	}{
+		{"23:00", at(17, 4, 0), at(17, 23, 30), at(17, 23, 0)},
+		{"23:00", at(17, 4, 0), at(18, 0, 30), at(17, 23, 0)},
+		{"23:00", at(17, 23, 5), at(18, 0, 30), at(18, 23, 0)},
+		{"23:00", at(18, 0, 20), at(18, 0, 30), at(18, 23, 0)},
+		{"23:00", at(17, 4, 0), at(18, 2, 1), at(18, 23, 0)},
+		{"00:00", at(17, 0, 5), at(17, 23, 30), at(18, 0, 0)},
+		{"00:00", at(17, 0, 5), at(18, 0, 30), at(18, 0, 0)},
+		{"04:00", at(17, 4, 5), at(18, 0, 30), at(18, 4, 0)},
+	} {
+		sp.mu.Lock()
+		sp.st.Settings.DreamAt = c.dreamAt
+		builtin := sp.nextBuiltinRunLocked(&builtinTimerDef{Kind: routineDream}, nil, &Timer{LastRun: &c.last}, c.now)
+		sp.mu.Unlock()
+		sp.setLastDream(c.last)
+		if got := sp.nextDream(c.now); !got.Equal(c.want) || !builtin.Equal(c.want) {
+			t.Errorf("%s, last %v, now %v: next %v (timers page %v), want %v", c.dreamAt, c.last, c.now, got, builtin, c.want)
+		}
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	sp.st.Settings.DreamAt = "23:00"
+	if ok, _, _, _ := sp.scheduleNightlyDreamRetryLocked(at(18, 0, 30)); !ok {
+		t.Error("a dream of 23:00 that fails at 00:30 isn't retried")
+	}
+	if ok, _, _, _ := sp.scheduleNightlyDreamRetryLocked(at(18, 1, 58)); ok {
+		t.Error("a retry past the window's end is scheduled")
+	}
+}
+
 func TestRecoverActiveDreamClosesOrphanWorkspaceOnHubRestart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
