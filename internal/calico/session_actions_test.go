@@ -32,8 +32,8 @@ func TestPaneActions(t *testing.T) {
 		{"shell", paneFacts{kind: "", machine: "mac"}, `{"terminal":true,"interrupt":true}`},
 		{"stale shell", paneFacts{stale: true}, `null`},
 		{"stale agent only reads", with(func(f *paneFacts) { f.stale = true }), `{"read":true}`},
-		{"own local Codex", mine, `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"reopen","permissions":["read-only","auto","full-access"]}`},
-		{"on the shared daemon", with(func(f *paneFacts) { f.daemon = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"live","permissions":["read-only","auto","full-access"]}`},
+		{"own local Codex", mine, `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"reopen","permissions":["auto","auto-review","full-access"]}`},
+		{"on the shared daemon", with(func(f *paneFacts) { f.daemon = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"live","permissions":["auto","auto-review","full-access"]}`},
 		{"a side chat keeps its permission mode", with(func(f *paneFacts) { f.side = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"remind":true,"send":"prompt","model":"reopen"}`},
 		{"custom command never forks", with(func(f *paneFacts) { f.custom = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"suggest":true,"echo":true,"remind":true,"send":"prompt"}`},
 		{"not started here", with(func(f *paneFacts) { f.born = false }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"suggest":true,"echo":true,"remind":true,"send":"prompt"}`},
@@ -42,7 +42,7 @@ func TestPaneActions(t *testing.T) {
 		{"Dream", with(func(f *paneFacts) { f.system, f.born = true, false }), `{"read":true,"terminal":true,"interrupt":true,"approve":true,"echo":true,"send":"prompt"}`},
 		{"another computer's Claude Code", paneFacts{kind: "claude", session: id, machine: "mac", agent: true, readable: true}, `{"read":true,"terminal":true,"interrupt":true,"approve":true,"echo":true,"remind":true,"send":"prompt"}`},
 		{"on a node", with(func(f *paneFacts) { f.node = true }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"echo":true,"remind":true,"send":"prompt"}`},
-		{"short Codex id names no reminder", with(func(f *paneFacts) { f.session = "0193f0a2" }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"send":"prompt","model":"reopen","permissions":["read-only","auto","full-access"]}`},
+		{"short Codex id names no reminder", with(func(f *paneFacts) { f.session = "0193f0a2" }), `{"read":true,"terminal":true,"interrupt":true,"answer":true,"approve":true,"fork":true,"suggest":true,"echo":true,"send":"prompt","model":"reopen","permissions":["auto","auto-review","full-access"]}`},
 		{"Pi bridge", paneFacts{kind: "pi", session: "s1", agent: true, readable: true}, `{"read":true,"terminal":true,"interrupt":true,"approve":true,"remind":true,"send":"prompt"}`},
 		{"unread agent: terminal only", paneFacts{kind: "gemini", agent: true}, `{"terminal":true,"interrupt":true,"approve":true,"send":"prompt"}`},
 	} {
@@ -247,9 +247,9 @@ func TestLaunchActions(t *testing.T) {
 		local, perm bool
 		want        string
 	}{
-		{"local Codex", "codex", nil, true, true, `{"early":true,"echo":true,"model":true,"effort":true,"permissions":["read-only","auto","full-access"]}`},
+		{"local Codex", "codex", nil, true, true, `{"early":true,"echo":true,"model":true,"effort":true,"permissions":["auto","auto-review","full-access"]}`},
 		{"Codex on an older node", "codex", nil, false, false, `{"model":true,"effort":true}`},
-		{"Claude Code on a node", "claude", nil, false, true, `{"model":true,"effort":true,"permissions":["plan","default","acceptEdits","auto","bypassPermissions"]}`},
+		{"Claude Code on a node", "claude", nil, false, true, `{"model":true,"effort":true,"permissions":["default","acceptEdits","plan","auto","bypassPermissions"]}`},
 		{"Cursor takes an effort (ACP session/set_config_option)", "cursor", nil, true, true, `{"model":true,"effort":true}`},
 		{"ACP plugin", "foo", acp, true, true, `{"model":true}`},
 		{"TUI plugin with an effort flag", "bar", tui, true, true, `{"effort":true}`},
@@ -272,7 +272,7 @@ func TestLaunchActions(t *testing.T) {
 		t.Fatalf("launch-prefs = %d %s", rec.Code, rec.Body.String())
 	}
 	for _, c := range []struct{ machine, kind, want string }{
-		{"", "claude", `{"early":true,"echo":true,"model":true,"effort":true,"permissions":["plan","default","acceptEdits","auto","bypassPermissions"]}`},
+		{"", "claude", `{"early":true,"echo":true,"model":true,"effort":true,"permissions":["default","acceptEdits","plan","auto","bypassPermissions"]}`},
 		{"mac", "codex", `{"model":true,"effort":true}`},
 		{"mac", "baz", `{"model":true,"effort":true}`},
 	} {

@@ -182,14 +182,15 @@ func TestSetCodexRun(t *testing.T) {
 		return map[string]any{}
 	})
 	s := &Server{home: t.TempDir()}
-	for _, in := range [][3]string{{"gpt-x", "high"}, {"", "low"}, {"", "", "read-only"}, {"", "", "auto"}, {"", "", "full-access"}} {
+	for _, in := range [][3]string{{"gpt-x", "high"}, {"", "low"}, {"", "", "read-only"}, {"", "", "auto"}, {"", "", "auto-review"}, {"", "", "full-access"}} {
 		if err := s.setCodexRun(context.Background(), &forkSrc{session: "th1", cwd: "/w"}, in[0], in[1], in[2]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if want := []string{"map[effort:high model:gpt-x threadId:th1]", "map[effort:low threadId:th1]",
-		"map[approvalPolicy:on-request sandboxPolicy:map[type:readOnly] threadId:th1]",
-		"map[approvalPolicy:on-request sandboxPolicy:map[excludeSlashTmp:false excludeTmpdirEnvVar:false networkAccess:true type:workspaceWrite writableRoots:[/w/x]] threadId:th1]",
+		"map[approvalPolicy:on-request approvalsReviewer:user sandboxPolicy:map[type:readOnly] threadId:th1]",
+		"map[approvalPolicy:on-request approvalsReviewer:user sandboxPolicy:map[excludeSlashTmp:false excludeTmpdirEnvVar:false networkAccess:true type:workspaceWrite writableRoots:[/w/x]] threadId:th1]",
+		"map[approvalPolicy:on-request approvalsReviewer:auto_review sandboxPolicy:map[excludeSlashTmp:false excludeTmpdirEnvVar:false networkAccess:true type:workspaceWrite writableRoots:[/w/x]] threadId:th1]",
 		"map[approvalPolicy:never sandboxPolicy:map[type:dangerFullAccess] threadId:th1]"}; !slices.Equal(got, want) {
 		t.Fatalf("told %q, want %q", got, want)
 	}
@@ -232,7 +233,7 @@ func TestModelCommandTellsCodex(t *testing.T) {
 	s.herdr.RememberRun("w1:p1", "gpt-x", "high")
 	w := httptest.NewRecorder()
 	s.changeModel(w, httptest.NewRequest("POST", "/", nil), commandTarget{PaneID: "w1:p1"}, []byte(`{"permission":"read-only"}`))
-	want := map[string]any{"threadId": actionsTestSession, "approvalPolicy": "on-request", "sandboxPolicy": map[string]any{"type": "readOnly"}}
+	want := map[string]any{"threadId": actionsTestSession, "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandboxPolicy": map[string]any{"type": "readOnly"}}
 	if w.Code != 200 || !reflect.DeepEqual(got, want) || s.herdr.Perm("w1:p1") != "read-only" {
 		t.Fatalf("%d %s, told %v, recorded %q", w.Code, w.Body, got, s.herdr.Perm("w1:p1"))
 	}

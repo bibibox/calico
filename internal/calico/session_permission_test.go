@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -114,9 +113,11 @@ func TestCodexLinePerm(t *testing.T) {
 	sc := codexQuestionScan{}
 	for _, c := range [][2]string{
 		{turn(`"on-request"`, write, ""), "auto"},
-		{applied(`"on-request"`, read, ""), "read-only"},
+		{applied(`"on-request"`, write, `,"approvals_reviewer":"auto_review"`), "auto-review"},
+		{turn(`"on-request"`, write, `,"approvals_reviewer":"user"`), "auto"},
+		{applied(`"on-request"`, read, `,"approvals_reviewer":"auto_review"`), "read-only"},
 		{`{"type":"event_msg","payload":{"type":"agent_message","message":"\"permission_profile\":{"}}`, "read-only"},
-		{applied(`"never"`, off, ""), "full-access"},
+		{applied(`"never"`, off, `,"approvals_reviewer":"auto_review"`), "full-access"},
 		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":":read-only"}`), "read-only"},
 		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":"mine"}`), codexCustom},
 		{turn(`{"granular":{"rules":true}}`, write, ""), codexCustom},
@@ -129,7 +130,7 @@ func TestCodexLinePerm(t *testing.T) {
 }
 
 // What an agent starts in with no mode picked: Claude Code's settings, the project's over the user's but for the modes a
-// project can't set; Codex's as its daemon reads them there, when they say both what it may touch and when it asks.
+// project can't set.
 func TestOwnPerm(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
@@ -150,40 +151,15 @@ func TestOwnPerm(t *testing.T) {
 		{work, "settings.json", "{}", "default"},
 	} {
 		write(c.dir, c.name, c.body)
-		if got := s.ownPerm(t.Context(), "claude", work); got != c.want {
+		if got := s.ownPerm("claude", work); got != c.want {
 			t.Errorf("with %s in %s: %q, want %q", c.body, c.name, got, c.want)
 		}
 	}
 
 	write(home, "settings.json", mode("plan"))
 	write(home, "settings.local.json", mode("acceptEdits"))
-	if got := s.ownPerm(t.Context(), "claude", ""); got != "plan" {
+	if got := s.ownPerm("claude", ""); got != "plan" {
 		t.Errorf("a new folder of its own: %q", got)
-	}
-
-	if got := s.ownPerm(t.Context(), "codex", work); got != "" {
-		t.Errorf("no daemon to ask: %q", got)
-	}
-	var cfg, asked map[string]any
-	fakeCodexDaemon(t, func(method string, p map[string]any) any {
-		if method == "config/read" {
-			asked = p
-		}
-		return map[string]any{"config": cfg}
-	})
-	for _, c := range []struct {
-		cfg  map[string]any
-		want string
-	}{
-		{map[string]any{"approval_policy": "on-request", "sandbox_mode": "workspace-write"}, "auto"},
-		{map[string]any{"approval_policy": "never", "sandbox_mode": "read-only"}, codexCustom},
-		{map[string]any{"approval_policy": "on-request", "sandbox_mode": nil}, ""},
-		{map[string]any{"default_permissions": "mine"}, codexCustom},
-	} {
-		cfg = c.cfg
-		if got := s.ownPerm(t.Context(), "codex", work); got != c.want || !reflect.DeepEqual(asked, map[string]any{"cwd": work, "includeLayers": false}) {
-			t.Errorf("with %v: %q, want %q (asked %v)", c.cfg, got, c.want, asked)
-		}
 	}
 }
 

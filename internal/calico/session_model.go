@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -105,9 +106,11 @@ func (s *Server) setCodexRun(ctx context.Context, src *forkSrc, model, effort, p
 		params["effort"] = effort
 	}
 	if perm != "" {
-		if params["approvalPolicy"], params["sandboxPolicy"], err = codexPermParams(c, src.cwd, perm); err != nil {
+		set, err := codexPermParams(c, src.cwd, perm)
+		if err != nil {
 			return err
 		}
+		maps.Copy(params, set)
 	}
 	return c.call("thread/settings/update", params, nil)
 }

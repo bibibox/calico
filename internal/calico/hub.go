@@ -1429,7 +1429,7 @@ func (s *Server) nodeConnect(w http.ResponseWriter, r *http.Request) {
 		Bin: r.Header.Get("X-Calico-Bin"), Version: r.Header.Get("X-Calico-Version"),
 		HerdrVersion: parseHerdrVersion(r.Header.Get("X-Calico-Herdr-Version")),
 		Agents:       parseAgentsHeader(r.Header.Get("X-Calico-Agents")), PluginAgents: parsePluginAgentsHeader(r.Header.Get("X-Calico-Agent-Plugins")),
-		LaunchPerm: r.Header.Get("X-Calico-Launch-Permission") == "1",
+		LaunchPerm: r.Header.Get("X-Calico-Launch-Permission") == launchPermsVersion,
 		Online:     true, Since: time.Now(),
 		relayUpdate: r.Header.Get("X-Calico-Relay-Update") == "1",
 		conn:        &herdrConn{dial: streamDialer(open, "herdr")},

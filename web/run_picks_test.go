@@ -8,7 +8,7 @@ import "testing"
 func TestSwitchRun(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const projLaunchDlg") +
-		cutJS(t, "07g-project-launch.js", "  const launchPermLabel", "\n\n") +
+		cutJS(t, "07g-project-launch.js", "  const launchPermText", "\n\n") +
 		"\n" + cutJS(t, "12-agent-view.js", "  const RUN_REST = [", "  // ───────────────────────────── one agent: streams")
 	out, err := runNodeScript(t, "", `
 const assert = require("node:assert/strict"), vm = require("node:vm");
@@ -21,8 +21,8 @@ const c = { view: "pane", current: "w1:p1", SIDE_PAGE: false, pickOpen: null, lo
   api: async (_, o) => { c.sent.push(o.body.input); if (c.leave) c.current = "w3:p1"; if (c.fail) throw c.fail; }, launchEarly: async (b) => (c.sent.push(b), { pane_id: "w2:p1" }) };
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
-const claude = (perm) => ({ kind: "claude", status: "idle", run: ["opus", "high"], perm, actions: { model: "reopen", permissions: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"] } });
-const codex = (perm) => ({ kind: "codex", status: "working", run: ["gpt", "high"], perm, actions: { model: "live", permissions: ["read-only", "auto", "full-access"] } });
+const claude = (perm) => ({ kind: "claude", status: "idle", run: ["opus", "high"], perm, actions: { model: "reopen", permissions: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] } });
+const codex = (perm) => ({ kind: "codex", status: "working", run: ["gpt", "high"], perm, actions: { model: "live", permissions: ["auto", "auto-review", "full-access"] } });
 async function pick(v, what) {
   Object.assign(c, { v, said: [], sent: [], toasts: [], view: "pane", current: "w1:p1" });
   vm.runInContext("syncRunPicks(find(), true)", c);
@@ -34,7 +34,7 @@ async function pick(v, what) {
   const live = '{"permission":"plan","live":true}';
   let [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
   assert.deepEqual([said, sent, c.v.perm, el("#d-run-perm").value], ["", "[" + live + "]", "plan", "plan"], "as it runs, nothing to ask");
-  assert.deepEqual([c.toasts, el("#d-run-perm").disabled], [["已换成「计划模式」"], false]);
+  assert.deepEqual([c.toasts, el("#d-run-perm").disabled], [["已换成「Plan」"], false]);
   c.fail = new Error("终端停在一个对话框上");
   [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
   assert.deepEqual([said, sent, c.v.perm, el("#d-run-perm").value], ["", "[" + live + "]", "auto", "auto"], "refused: no restart instead");
@@ -44,7 +44,7 @@ async function pick(v, what) {
   assert.deepEqual([await pick(claude("auto"), ["perm", "plan"]), c.toasts], [["", "[" + live + "]"], ["要重启才行"]], "on another page by then: told, not asked");
   c.leave = false;
   [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
-  assert.match(said, /换成「计划模式」？[^]*重启[^]*模型保持「opus · 思考 · high」/);
+  assert.match(said, /换成「Plan」？[^]*重启[^]*模型保持「opus · 思考 · high」/);
   assert.doesNotMatch(said, /重新读|权限|风险/);
   const restart = '[' + live + ',{"model":"opus","effort":"high","permission":"plan"}]';
   assert.equal(sent, restart);
@@ -53,18 +53,18 @@ async function pick(v, what) {
   c.effortsFor = () => ["high"];
   c.fail = null;
   [said, sent] = await pick(claude("auto"), ["model", "sonnet"]);
-  assert.match(said, /换成「sonnet[^]*权限保持「自动」/);
+  assert.match(said, /换成「sonnet[^]*权限保持「Auto」/);
   assert.equal(sent, '[{"model":"sonnet","effort":"high","permission":"auto"}]');
   [said, sent] = await pick(claude("dontAsk"), ["model", "sonnet"]);
-  assert.match(el("#d-run-perm").innerHTML, /^<option value="dontAsk">不询问</, "a mode not on offer shows while it is in it");
+  assert.match(el("#d-run-perm").innerHTML, /^<option value="dontAsk">Don't ask</, "a mode not on offer shows while it is in it");
   assert.match(said, /权限回到启动时的设置/);
   assert.equal(sent, '[{"model":"sonnet","effort":"high","permission":""}]');
   [said, sent] = await pick(claude("auto"), ["perm", "bypassPermissions"]);
   assert.match(said, /都不再问你[^]*重启/);
   assert.equal(sent, '[{"model":"opus","effort":"high","permission":"bypassPermissions"}]');
 
-  assert.deepEqual(await pick(codex("auto"), ["perm", "read-only"]), ["", '[{"model":"","effort":"","permission":"read-only"}]']);
-  assert.equal(c.v.perm, "read-only");
+  assert.deepEqual(await pick(codex("auto"), ["perm", "auto-review"]), ["", '[{"model":"","effort":"","permission":"auto-review"}]']);
+  assert.equal(c.v.perm, "auto-review");
   // Its row came anew while it was asked: the new one shows what was picked.
   c.asked = () => { c.v = codex("auto"); };
   await pick(codex("auto"), ["perm", "full-access"]);
@@ -72,8 +72,16 @@ async function pick(v, what) {
   c.asked = null;
   c.yes = false;
   [said, sent] = await pick(codex("auto"), ["perm", "full-access"]);
-  assert.match(said, /换成「完全访问」[^]*都不再问你[^]*下一轮生效/);
+  assert.match(said, /换成「完全访问权限」[^]*都不再问你[^]*下一轮生效/);
   assert.deepEqual([sent, el("#d-run-perm").value], ["[]", "auto"], "declined: nothing sent, the pick goes back");
+  assert.equal(el("#d-run-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" "), 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限<', "Codex's own words, not Claude Code's");
+  // One in a mode no longer offered shows it, and a restart for another model keeps it: its own setting may let it write.
+  c.yes = true;
+  [said, sent] = await pick({ ...codex("read-only"), status: "idle", actions: { ...codex("").actions, model: "reopen" } }, ["model", "gpt-x"]);
+  assert.match(el("#d-run-perm").innerHTML, /^<option value="read-only">只读</);
+  assert.match(said, /权限保持「只读」/);
+  assert.equal(sent, '[{"model":"gpt-x","effort":"high","permission":"read-only"}]');
+  c.yes = false;
   // Another session's page by the time it is declined (leaving is a no): its picks are what shows there.
   c.asked = () => { c.current = "w3:p1"; c.v = codex("read-only"); };
   await pick(claude("auto"), ["model", "sonnet"]);

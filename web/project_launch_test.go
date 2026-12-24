@@ -93,11 +93,11 @@ let pickOpen = null;
 const closePick = () => {};
 const calls = { api: [], early: [], putBack: [], toasts: [], route: 0, sessions: 0, back: 0, recent: [], pasted: [], ranked: [] };
 const prefsReply = { models: [{ machine: "", kind: "claude", model: "opus", effort: "high" }, { machine: "studio", kind: "codex", model: "retired", effort: "max" }],
-  permissions: { claude: ["plan", "acceptEdits", "bypassPermissions"], codex: ["read-only", "auto", "full-access"], agy: ["plan", "acceptEdits", "bypass"] },
+  permissions: { claude: ["acceptEdits", "plan", "bypassPermissions"], codex: ["auto", "auto-review", "full-access"], agy: ["request-review", "auto", "bypass"] },
   // What each agent starts with, by computer (launchActionsFor): early and echo for this one's Claude Code and Codex, modes where its Calico takes them.
-  actions: { "": { claude: { early: true, echo: true, model: true, effort: true, permissions: ["plan", "acceptEdits", "bypassPermissions"] },
-      codex: { early: true, echo: true, model: true, effort: true, permissions: ["read-only", "auto", "full-access"] },
-      agy: { model: true, permissions: ["plan", "acceptEdits", "bypass"] } },
+  actions: { "": { claude: { early: true, echo: true, model: true, effort: true, permissions: ["acceptEdits", "plan", "bypassPermissions"] },
+      codex: { early: true, echo: true, model: true, effort: true, permissions: ["auto", "auto-review", "full-access"] },
+      agy: { model: true, permissions: ["request-review", "auto", "bypass"] } },
     studio: { codex: { model: true, effort: true }, "my-acp": { model: true } } } };
 let prefsGate = null; // a slow answer: resolve it to land
 const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
@@ -226,7 +226,7 @@ assert(bound.opts.scope() === "\nclaude" && bound.machine() === "" && $("#nc-inp
 assert(!$("#nc-main").cls.has("is-empty") && $("#nc-who").innerHTML.includes("<b>Claude Code</b><span>· mbp</span>") && focused === "nc-input", "who it is, cursor in the box");
 assert($("#nc-model").value === "opus" && $("#nc-effort").value === "high" && !$("#nc-model").disabled, "last model and effort here");
 assert(!$("#nc-perm").hidden && $("#nc-perm").value === "" && $("#nc-perm").innerHTML.includes('value="bypassPermissions"'), "modes offered, the agent's own first");
-assert($("#nc-perm").innerHTML.includes(">默认（自动）</option>"), "and named, as its settings there say");
+assert($("#nc-perm").innerHTML.includes(">默认（Auto）</option>"), "and named, as its settings there say");
 
 // Settings hold when the page is left and found again.
 change("nc-model", "sonnet");
@@ -340,6 +340,7 @@ assert(location.hash === "#/p/w3%3Ap1" && starts() === before + 1, "a pane came 
 // with and goes once with what lands; another draft opened meanwhile keeps its own catalog and values.
 pickOn("", "codex");
 await enter();
+assert($("#nc-perm").value === "" && $("#nc-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" ") === 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限< value="" >自定义 (config.toml)<', "Codex's as its app has them, its own setting the last and picked");
 change("nc-model", "gpt-6-mini");
 change("nc-effort", "low");
 change("nc-perm", "full-access");

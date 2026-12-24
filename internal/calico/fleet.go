@@ -61,7 +61,7 @@ type Machine struct {
 	// PluginAgents are installed standalone local plugin IDs (~/.calico/agents/*.json).
 	PluginAgents []string `json:"plugin_agents,omitempty"`
 	// LaunchPerm: a node that starts an agent in a permission mode picked for
-	// that launch (launchPermissions); an older one would ignore the mode.
+	// that launch, of the same ones as this Hub (launchPermsVersion).
 	LaunchPerm bool      `json:"launch_perm,omitempty"`
 	Home       string    `json:"home,omitempty"`
 	Bin        string    `json:"-"`

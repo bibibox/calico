@@ -82,8 +82,8 @@
     const dPerm = $("#d-perm");
     if (dPerm) {
       dPerm.hidden = !v.perm || !!actsOf(v).permissions;
-      dPerm.textContent = v.perm ? launchPermLabel(v.perm) : "";
-      dPerm.title = v.perm ? tx("nc.permLaunchTitle", "启动时选的权限：{mode}（只对这次启动有效，之后在 agent 里改过不会更新）", { mode: launchPermLabel(v.perm) }) : "";
+      dPerm.textContent = v.perm ? launchPermLabel(v.perm, normModelKind(v.kind)) : "";
+      dPerm.title = v.perm ? tx("nc.permLaunchTitle", "启动时选的权限：{mode}（只对这次启动有效，之后在 agent 里改过不会更新）", { mode: launchPermLabel(v.perm, normModelKind(v.kind)) }) : "";
     }
     // A forked session links back to where it came from: its live pane, history entry, or read-only log (sessionCiteRoute).
     const dFork = $("#d-fork"), ff = v.forked_from;
@@ -327,7 +327,7 @@
     const models = info ? launchModelOptions(info) : "";
     mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model);
     eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort);
-    pSel.innerHTML = (perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(perm ? launchPermLabel(perm) : tx("nc.permDefault", "默认权限"))}</option>`)
+    pSel.innerHTML = (perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : tx("nc.permDefault", "默认权限"))}</option>`)
       + launchPermOptions(perms, kind);
     mSel.value = model;
     eSel.value = effort;
@@ -350,7 +350,7 @@
       await api("/api/session/model", { body: { target: paneCmd(v).target, input: { permission: perm, live: true } }, local: true });
       const now = find(src);
       if (now) now.perm = perm; // until the Hub's next word
-      toast(tx("detail.runPermSwitched", "已换成「{name}」", { name: launchPermLabel(perm) }));
+      toast(tx("detail.runPermSwitched", "已换成「{name}」", { name: launchPermLabel(perm, normModelKind(v?.kind)) }));
     } catch (err) {
       if (err.code === "perm_restart" && view === "pane" && current === src) return false;
       toast(err.message, "attn");
@@ -365,10 +365,10 @@
     const was = resolveWorkerRunTuple(v, null, null) || ["", ""], effs = effortsFor(info, kind, model);
     // One the new model doesn't take: a new run starts on its own default, a live one needs it named.
     if (model !== was[0] && effort && !effs.includes(effort)) effort = how === "live" ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
-    const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) ? perm : "";
+    const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) || perm === "read-only" ? perm : ""; // read-only: a Codex's, not offered but still taken
     // All of it, whichever was picked: the terminal may have moved on from what this page shows.
     const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
-      tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm) : run;
+      tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm, kind) : run;
     const risky = moved && ["bypassPermissions", "full-access"].includes(perm);
     if (how === "reopen" && kind === "claude" && moved && !risky && model === was[0] && effort === was[1]
       && await cyclePerm(v, src, perm)) return;
@@ -379,7 +379,7 @@
       how === "reopen" && moved ? tx("detail.runKeep", "模型保持「{name}」。", { name: run }) : "",
       model !== was[0] ? tx("detail.runReread", "换模型后的第一轮要重新读整段对话，会慢一些，也更费额度。") : "",
       how === "reopen" && v.background ? tx("detail.runBackground", "它还有后台任务在运行，重启会中断它们。") : "",
-      moved || !offered.length ? "" : kept ? tx("detail.runPerm", "权限保持「{mode}」。", { mode: launchPermLabel(kept) })
+      moved || !offered.length ? "" : kept ? tx("detail.runPerm", "权限保持「{mode}」。", { mode: launchPermLabel(kept, kind) })
         : tx("detail.runPermOwn", "权限回到启动时的设置；之后在终端里改过的不保留。"),
     ].filter(Boolean), ok: risky ? tx("detail.runOkRisky", "仍要切换") : tx("detail.runOk", "切换并重启") })) { syncRunPicks(find(current), true); return; }
     let failed = false;

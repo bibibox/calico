@@ -245,35 +245,46 @@ func manualLaunch(kind, canon string, plugin *AgentPluginSpec, model, effort str
 // ---------------------------------------------------------------- permissions a person picks
 
 // launchPermissions are the permission modes a person may start a fresh
-// agent in, or change a session here to (changeModel), by canonical kind, each
-// as its CLI's own mode and the flags that set it; "" (no flags, the agent's
-// own setting) is always allowed and the default. Nothing else is passed
-// through, and the mode holds for that run only. Claude Code's bypass goes by
+// agent in, or change a session here to (changeModel), by canonical kind: the
+// ones its own desktop app offers, in its order, each as the flags that set
+// it. "" (no flags, the agent's own setting) is always allowed and the
+// default. Nothing else is passed through, and the mode holds for that run
+// only. An old one is no longer offered, but a session in it reopens in it.
+// Codex's that ask say whom (approvals_reviewer) too: left out, the user's
+// config.toml would. Claude Code's bypass goes by
 // --permission-mode, which leaves folder trust alone; agy's only flag for it
 // is --dangerously-skip-permissions, so a launch with a mode skips
-// trustForStart (withoutFolderTrust).
+// trustForStart (withoutFolderTrust), and its --mode has no name for the one
+// that asks.
 var launchPermissions = map[string][]struct {
 	id   string
 	args []string
+	old  bool
 }{
 	"claude": {
-		{"plan", []string{"--permission-mode", "plan"}},
-		{"default", []string{"--permission-mode", "default"}},
-		{"acceptEdits", []string{"--permission-mode", "acceptEdits"}},
-		{"auto", []string{"--permission-mode", "auto"}},
-		{"bypassPermissions", []string{"--permission-mode", "bypassPermissions"}},
+		{id: "default", args: []string{"--permission-mode", "default"}},
+		{id: "acceptEdits", args: []string{"--permission-mode", "acceptEdits"}},
+		{id: "plan", args: []string{"--permission-mode", "plan"}},
+		{id: "auto", args: []string{"--permission-mode", "auto"}},
+		{id: "bypassPermissions", args: []string{"--permission-mode", "bypassPermissions"}},
 	},
 	"codex": {
-		{"read-only", []string{"--sandbox", "read-only", "--ask-for-approval", "on-request"}},
-		{"auto", []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request"}},
-		{"full-access", []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}},
+		{id: "auto", args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},
+		{id: "auto-review", args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=auto_review"}},
+		{id: "full-access", args: []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}},
+		{id: "read-only", args: []string{"--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}, old: true},
 	},
-	"agy": { // its --mode under Claude Code's ids
-		{"plan", []string{"--mode", "plan"}},
-		{"acceptEdits", []string{"--mode", "accept-edits"}},
-		{"bypass", []string{"--dangerously-skip-permissions"}},
+	"agy": {
+		{id: "request-review", args: []string{"--settings", `{"agentMode":"","toolPermission":"request-review"}`}},
+		{id: "auto", args: []string{"--mode", "auto"}},
+		{id: "bypass", args: []string{"--dangerously-skip-permissions"}},
 	},
 }
+
+// launchPermsVersion is what a node says to be offered launchPermissions
+// (X-Calico-Launch-Permission): raised when a mode is added, goes or changes,
+// as an older node would refuse it or start another.
+const launchPermsVersion = "2"
 
 // launchPermissionArgs: the flags for mode on canon, or false when canon has
 // no such mode.
@@ -297,12 +308,14 @@ func launchModelOK(model, effort string) bool {
 		!strings.HasPrefix(model, "-") && !strings.HasPrefix(effort, "-")
 }
 
-// launchPermissionIDs lists each kind's modes for the page.
+// launchPermissionIDs lists the modes each kind offers on the page.
 func launchPermissionIDs() map[string][]string {
 	out := map[string][]string{}
 	for k, ps := range launchPermissions {
 		for _, p := range ps {
-			out[k] = append(out[k], p.id)
+			if !p.old {
+				out[k] = append(out[k], p.id)
+			}
 		}
 	}
 	return out

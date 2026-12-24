@@ -130,7 +130,8 @@ func codexLinePerm(line []byte) string {
 		return ""
 	}
 	type settings struct {
-		Approval any `json:"approval_policy"`
+		Approval any    `json:"approval_policy"`
+		Reviewer string `json:"approvals_reviewer"`
 		Profile  struct {
 			Type string `json:"type"`
 			FS   struct {
@@ -174,60 +175,59 @@ func codexLinePerm(line []byte) string {
 			}
 		}
 	}
-	return codexPerm(sandbox, in.Approval)
+	return codexPerm(sandbox, in.Approval, in.Reviewer)
 }
 
-// codexPerm is the mode whose flags say sandbox and approval.
-func codexPerm(sandbox string, approval any) string {
+// codexPerm is the mode whose flags say sandbox and approval; reviewer, who
+// answers what it asks, tells the two that write in the workspace apart.
+func codexPerm(sandbox string, approval any, reviewer string) string {
 	for _, p := range launchPermissions["codex"] {
 		if p.args[1] == sandbox && p.args[3] == approval {
+			if p.id == "auto" && reviewer != "" && reviewer != "user" { // auto_review, or its old name
+				return "auto-review"
+			}
 			return p.id
 		}
 	}
 	return codexCustom
 }
 
-// codexConfig is the part of Codex's settings, as it reads them in a
-// directory (config/read), that says what a thread there may do.
-type codexConfig struct {
-	Approval  any    `json:"approval_policy"`
-	Sandbox   string `json:"sandbox_mode"`
-	Profile   string `json:"default_permissions"`
-	Workspace struct {
-		Roots     []string `json:"writable_roots"`
-		Network   bool     `json:"network_access"`
-		NoTmpdir  bool     `json:"exclude_tmpdir_env_var"`
-		NoSlashTP bool     `json:"exclude_slash_tmp"`
-	} `json:"sandbox_workspace_write"`
-}
-
-func readCodexConfig(c *codexRPC, cwd string) (cfg codexConfig, err error) {
-	var r struct {
-		Config codexConfig `json:"config"`
-	}
-	params := map[string]any{"includeLayers": false}
-	if cwd != "" {
-		params["cwd"] = cwd
-	}
-	err = c.call("config/read", params, &r)
-	return r.Config, err
-}
-
 // codexPermParams is mode perm as thread/settings/update takes it. The flags
-// leave what else a writable workspace takes in to the user's settings; the
-// call needs it spelled out.
-func codexPermParams(c *codexRPC, cwd, perm string) (approval string, sandbox map[string]any, err error) {
+// leave what else a writable workspace takes in to the user's settings, as
+// Codex reads them in cwd (config/read); the call needs it spelled out.
+func codexPermParams(c *codexRPC, cwd, perm string) (map[string]any, error) {
 	args, _ := launchPermissionArgs("codex", perm)
-	switch approval = args[3]; args[1] {
-	case "read-only":
-		return approval, map[string]any{"type": "readOnly"}, nil
-	case "danger-full-access":
-		return approval, map[string]any{"type": "dangerFullAccess"}, nil
+	params := map[string]any{"approvalPolicy": args[3]}
+	if len(args) > 5 {
+		params["approvalsReviewer"] = strings.TrimPrefix(args[5], "approvals_reviewer=")
 	}
-	cfg, err := readCodexConfig(c, cwd)
-	ws := cfg.Workspace
-	return approval, map[string]any{"type": "workspaceWrite", "writableRoots": append([]string{}, ws.Roots...), "networkAccess": ws.Network,
-		"excludeTmpdirEnvVar": ws.NoTmpdir, "excludeSlashTmp": ws.NoSlashTP}, err
+	switch args[1] {
+	case "read-only":
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
+		return params, nil
+	case "danger-full-access":
+		params["sandboxPolicy"] = map[string]any{"type": "dangerFullAccess"}
+		return params, nil
+	}
+	var r struct {
+		Config struct {
+			Workspace struct {
+				Roots     []string `json:"writable_roots"`
+				Network   bool     `json:"network_access"`
+				NoTmpdir  bool     `json:"exclude_tmpdir_env_var"`
+				NoSlashTP bool     `json:"exclude_slash_tmp"`
+			} `json:"sandbox_workspace_write"`
+		} `json:"config"`
+	}
+	in := map[string]any{"includeLayers": false}
+	if cwd != "" {
+		in["cwd"] = cwd
+	}
+	err := c.call("config/read", in, &r)
+	ws := r.Config.Workspace
+	params["sandboxPolicy"] = map[string]any{"type": "workspaceWrite", "writableRoots": append([]string{}, ws.Roots...), "networkAccess": ws.Network,
+		"excludeTmpdirEnvVar": ws.NoTmpdir, "excludeSlashTmp": ws.NoSlashTP}
+	return params, err
 }
 
 // superLaunchPerm is GET /api/super/launch-perm?kind=&cwd=: {mode}, the
@@ -238,51 +238,33 @@ func (s *Server) superLaunchPerm(w http.ResponseWriter, r *http.Request) {
 	if cwd != "" { // else a new folder of its own
 		cwd = s.expand(cwd)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": s.ownPerm(r.Context(), kind, cwd)})
+	writeJSON(w, http.StatusOK, map[string]any{"mode": s.ownPerm(kind, cwd)})
 }
 
-// ownPerm is the mode kind's own settings start it in at cwd, "" when they
-// don't say or can't be read, or a launch override's flags may say otherwise.
+// ownPerm is the mode Claude Code's own settings start it in at cwd, "" when
+// they don't say, for another kind, or when a launch override's flags may say
+// otherwise.
 // ponytail: Claude Code's managed settings, and an account or model without
 // auto mode, which starts in manual, are not looked at; its page shows the
 // mode it is in once it runs.
-func (s *Server) ownPerm(ctx context.Context, kind, cwd string) string {
-	if _, _, over := s.effectiveEngineOverride(kind); over {
+func (s *Server) ownPerm(kind, cwd string) string {
+	if _, _, over := s.effectiveEngineOverride(kind); over || kind != "claude" {
 		return ""
 	}
-	switch kind {
-	case "claude":
-		own := s.readClaudeSettings().Permissions
-		mode, noAuto := own.DefaultMode, own.DisableAutoMode == "disable"
-		for _, name := range []string{"settings.json", "settings.local.json"} {
-			if cwd == "" {
-				break
-			}
-			p := readClaudeSettingsValue(filepath.Join(cwd, ".claude", name), cwd, s.home).Permissions
-			if p.DefaultMode != "" && p.DefaultMode != "auto" && p.DefaultMode != "bypassPermissions" { // a project can't set these
-				mode = p.DefaultMode
-			}
-			noAuto = noAuto || p.DisableAutoMode == "disable"
+	own := s.readClaudeSettings().Permissions
+	mode, noAuto := own.DefaultMode, own.DisableAutoMode == "disable"
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		if cwd == "" {
+			break
 		}
-		if mode == "manual" || mode == "auto" && noAuto { // manual: its other name
-			mode = "default"
+		p := readClaudeSettingsValue(filepath.Join(cwd, ".claude", name), cwd, s.home).Permissions
+		if p.DefaultMode != "" && p.DefaultMode != "auto" && p.DefaultMode != "bypassPermissions" { // a project can't set these
+			mode = p.DefaultMode
 		}
-		return mode
-	case "codex":
-		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		c, err := dialCodex(ctx, s.codexDaemonSock())
-		if err != nil {
-			return ""
-		}
-		defer c.close()
-		switch cfg, err := readCodexConfig(c, cwd); {
-		case err != nil:
-		case cfg.Profile != "":
-			return codexCustom
-		case cfg.Approval != nil && cfg.Sandbox != "": // else it goes by whether the folder is trusted
-			return codexPerm(cfg.Sandbox, cfg.Approval)
-		}
+		noAuto = noAuto || p.DisableAutoMode == "disable"
 	}
-	return ""
+	if mode == "manual" || mode == "auto" && noAuto { // manual: its other name
+		mode = "default"
+	}
+	return mode
 }

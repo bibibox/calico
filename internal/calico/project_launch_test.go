@@ -315,8 +315,8 @@ func TestProjectLaunchLocal(t *testing.T) {
 	if err := json.Unmarshal(raw, &prefs); err != nil || resp.StatusCode != http.StatusOK || len(prefs.Models) != 3 ||
 		!slices.Contains(prefs.Models, launchModel{"", "claude", "", ""}) || !slices.Contains(prefs.Models, launchModel{"", "agy", "", ""}) ||
 		!slices.Contains(prefs.Models, launchModel{"", "codex", "gpt-5.2", "high"}) || prefs.Permissions != nil ||
-		!slices.Equal(prefs.Actions[""]["claude"].Permissions, []string{"plan", "default", "acceptEdits", "auto", "bypassPermissions"}) ||
-		!slices.Equal(prefs.Actions[""]["agy"].Permissions, []string{"plan", "acceptEdits", "bypass"}) {
+		!slices.Equal(prefs.Actions[""]["claude"].Permissions, []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"}) ||
+		!slices.Equal(prefs.Actions[""]["agy"].Permissions, []string{"request-review", "auto", "bypass"}) {
 		t.Fatalf("launch prefs = %d %s", resp.StatusCode, raw)
 	}
 }
@@ -372,7 +372,7 @@ func TestLaunchAgentPermission(t *testing.T) {
 	if _, err := os.Stat(agySettings(home)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("trusted the folder: %v", err)
 	}
-	for mode, want := range map[string]string{"plan": "--mode plan", "acceptEdits": "--mode accept-edits"} {
+	for mode, want := range map[string]string{"request-review": `--settings {"agentMode":"","toolPermission":"request-review"}`, "auto": "--mode auto"} {
 		if code := launch(`{"kind":"agy","cwd":"~","permission":"` + mode + `"}`); code != http.StatusOK || !strings.Contains(strings.Join(args, " "), want) ||
 			slices.Contains(args, "--dangerously-skip-permissions") || s.herdr.Perm("w1:p1") != mode {
 			t.Fatalf("%s launch = %d, args %q, perm %q", mode, code, args, s.herdr.Perm("w1:p1"))

@@ -11,11 +11,24 @@
   // the permission mode starts at the agent's own each time, named where known (own, ncOwnPerm). busy: a send holds its settings.
   const NC_API = "/api/super/project-sessions/new";
   const NC_KINDS = { claude: "claude", codex: "codex", agy: "agy", "windows-codex": "codex.exe", doubao: "doubao", cursor: "cursor-agent", pi: "pi", omp: "omp" };
+  // Each agent's permission modes, worded as in its own desktop app: [name, what it does, short name].
   const NC_PERM = {
-    plan: ["计划模式", "只出方案，不改文件"], default: ["逐条询问", "改文件、执行命令前先问你"], acceptEdits: ["自动接受编辑", "改文件不再逐个确认"],
-    bypassPermissions: ["跳过所有确认", "bypassPermissions · 风险高"], "read-only": ["只读", "沙箱只读，需要时询问"],
-    auto: ["自动", "可写工作区，越界时询问"], autoClaude: ["", "由 Claude 判断，有风险的才拦下"], "full-access": ["完全访问", "不限沙箱也不询问 · 风险高"], bypass: ["跳过权限确认", "风险高"],
-    dontAsk: ["不询问"], custom: ["自定义"], // these only shown, never offered
+    claude: {
+      default: ["Manual", "改文件、执行命令前先问你"], acceptEdits: ["Accept edits", "改文件和常见文件命令不再确认，其他命令仍会问"],
+      plan: ["Plan", "先了解情况、给出方案，再动手"], auto: ["Auto", "不逐条确认，由分类器拦下有风险的操作"],
+      bypassPermissions: ["Bypass permissions", "跳过几乎所有确认 · 风险高"],
+      dontAsk: ["Don't ask"], // shown, not offered
+    },
+    codex: {
+      auto: ["请求批准", "编辑外部文件和使用互联网时始终询问"], "auto-review": ["帮我批准", "仅对检测到的风险操作请求批准"],
+      "full-access": ["完全访问权限", "可不受限制地访问互联网和你电脑上的任何文件", "完全访问"],
+      custom: ["自定义 (config.toml)", "使用 config.toml 中定义的权限"], // its own setting, or one that is none of these
+      "read-only": ["只读"], // shown, not offered
+    },
+    agy: {
+      "request-review": ["Request Review", "每条命令都要你批准"], auto: ["Auto", "自动判断命令能否执行"], bypass: ["Turbo", "不受限制地执行所有命令"],
+      acceptEdits: ["Accept edits"], plan: ["Plan"], // shown, not offered
+    },
   };
   const projLaunchDlg = $("#proj-launch");
   const projLn = { seq: 0, machine: "", project: null, hash: "", t: null, carry: "", only: null };
@@ -32,11 +45,13 @@
   const ncEngine = (machine, kind) => (machine ? null : ncEngines.find((e) => e.id === kind));
   const ncLabel = (kind, machine) => AGENT_LABEL[kind] || ncPlugin(machine, kind)?.label || ncEngine(machine, kind)?.label || kind;
   const ncGlyph = (kind, machine) => (kind in NC_KINDS ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph("claude") : pluginGlyph(ncPlugin(machine, kind) || { id: kind }));
-  // A permission mode's name (a session's page shows it too, 12) and what it does; Codex's "auto" is a sandbox, Claude Code's is not.
-  const launchPermLabel = (id) => (NC_PERM[id] ? tx("nc.perm." + id, NC_PERM[id][0]) : id);
-  const launchPermSub = (id) => (NC_PERM[id] ? tx("nc.perm." + id + "Sub", NC_PERM[id][1]) : "");
-  const launchPermOptions = (ids, kind) => ids.map((id) =>
-    `<option value="${esc(id)}" data-sub="${esc(launchPermSub(id === "auto" && kind !== "codex" ? "autoClaude" : id))}">${esc(launchPermLabel(id))}</option>`).join("");
+  // A permission mode's name (a session's page shows it too, 12), and the choices of it. Codex's own setting is one of its
+  // app's, the last.
+  const launchPermText = (id, kind, i, key) => (NC_PERM[kind]?.[id]?.[i] ? tx(`nc.perm.${kind}.${id}${key}`, NC_PERM[kind][id][i]) : "");
+  const launchPermLabel = (id, kind) => launchPermText(id, kind, 0, "") || id;
+  const launchPermOption = (id, kind, value = id) =>
+    `<option value="${esc(value)}" data-short="${esc(launchPermText(id, kind, 2, "Short"))}" data-sub="${esc(launchPermText(id, kind, 1, "Sub"))}">${esc(launchPermLabel(id, kind))}</option>`;
+  const launchPermOptions = (ids, kind) => ids.map((id) => launchPermOption(id, kind)).join("");
 
   // A project by its tree id (PROJ_INBOX = uncategorized; by default the open project page's) as
   // { id ("" = uncategorized), name, ico }, or null.
@@ -372,8 +387,10 @@
     if (!d) return;
     const ids = d.inited ? d.perms : [];
     if (!ids.includes(d.perm)) d.perm = "";
-    const own = d.own ? tx("nc.permDefaultAs", "默认（{mode}）", { mode: launchPermLabel(d.own) }) : tx("nc.permDefault", "默认权限");
-    sel.innerHTML = `<option value="" data-sub="${esc(tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(own)}</option>` + launchPermOptions(ids, d.kind);
+    const kind = ncEngine(d.machine, d.kind) ? "claude" : d.kind, modes = launchPermOptions(ids, kind);
+    const own = d.own ? tx("nc.permDefaultAs", "默认（{mode}）", { mode: launchPermLabel(d.own, kind) }) : tx("nc.permDefault", "默认权限");
+    sel.innerHTML = kind === "codex" ? modes + launchPermOption("custom", kind, "")
+      : `<option value="" data-sub="${esc(tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(own)}</option>` + modes;
     sel.value = d.perm;
     sel.hidden = !ids.length;
     sel.disabled = sel.hidden || d.busy;

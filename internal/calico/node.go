@@ -254,7 +254,7 @@ func nodeSession(ctx context.Context, cfg nodeConfig, name, home, bin string, he
 		req.Header.Set("X-Calico-Herdr-Version", hv)
 	}
 	req.Header.Set("X-Calico-Relay-Update", "1")
-	req.Header.Set("X-Calico-Launch-Permission", "1")
+	req.Header.Set("X-Calico-Launch-Permission", launchPermsVersion)
 	req.Header.Set("X-Calico-Agents", agentsHeader(localAgents(home, true)))
 	req.Header.Set("X-Calico-Agent-Plugins", pluginAgentsHeader(DiscoverAgentPlugins(calicoDir()).Plugins, home))
 	if nodeUI != "" {
