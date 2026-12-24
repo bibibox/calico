@@ -685,8 +685,9 @@ func (sp *Super) somethingHappenedLocked(t time.Time) bool {
 }
 
 // nightlyDreamWindowLocked returns today's 3-hour nightly dream window
-// [start, end], or yesterday's while it still runs past midnight (ok=false
-// when dreaming is disabled).
+// [start, end], or yesterday's while it still runs past midnight; one that had
+// begun when its time was set is the next day's (ok=false when dreaming is
+// disabled).
 func (sp *Super) nightlyDreamWindowLocked(now time.Time) (start, end time.Time, ok bool) {
 	h, m, enabled := sp.dreamAtLocked()
 	if !enabled {
@@ -695,6 +696,9 @@ func (sp *Super) nightlyDreamWindowLocked(now time.Time) (start, end time.Time, 
 	start = time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
 	if last := start.AddDate(0, 0, -1); !now.After(last.Add(dreamNightlyWindow)) {
 		start = last
+	}
+	if !start.After(sp.st.Settings.DreamSetAt) {
+		start = start.AddDate(0, 0, 1)
 	}
 	return start, start.Add(dreamNightlyWindow), true
 }

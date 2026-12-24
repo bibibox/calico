@@ -983,6 +983,9 @@ type Settings struct {
 	// When Calico dreams (reviews recent sessions and tidies its memory):
 	// "HH:MM" each night, "" for 04:00, "off" never.
 	DreamAt string `json:"dream_at,omitempty"`
+	// When DreamAt last changed, kept by the Hub: a time gone by then waits for
+	// the next day.
+	DreamSetAt time.Time `json:"dream_set_at,omitzero"`
 	// Official routines (default-enabled for fresh installs; zero-token gated before waking Router).
 	MorningBrief     *RoutineConfig `json:"morning_brief,omitempty"`
 	WeeklyReview     *RoutineConfig `json:"weekly_review,omitempty"`

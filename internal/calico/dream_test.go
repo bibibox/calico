@@ -374,6 +374,59 @@ func TestNightlyDreamWindowPastMidnight(t *testing.T) {
 	}
 }
 
+// Setting a time already gone by starts no dream to catch up on it: the first
+// is the next day's, across a Hub restart too. One missed later is caught up on.
+func TestDreamTimeSetLateWaitsForNextDay(t *testing.T) {
+	t.Parallel()
+	sp, db, call := newPendingTestEnv(t)
+	at := func(day, h, m int) time.Time { return time.Date(2026, 12, day, h, m, 0, 0, time.UTC) }
+	var now time.Time
+	sp.nowFn = func() time.Time { return now }
+	sp.setLastDream(at(16, 4, 5))
+	next := func(when string, at, want time.Time) {
+		t.Helper()
+		if got := sp.nextDream(at); !got.Equal(want) {
+			t.Errorf("%s: at %v the next dream is %v, want %v", when, at, got, want)
+		}
+	}
+	set := func(body map[string]any) {
+		t.Helper()
+		if rec := call("PATCH", "/api/super/settings", body); rec.Code != 200 {
+			t.Fatalf("PATCH %v = %d: %s", body, rec.Code, rec.Body)
+		}
+	}
+
+	now = at(17, 10, 30)
+	next("the default, missed", at(17, 6, 0), at(17, 4, 0))
+	set(map[string]any{"dream_at": "09:00"})
+	next("set to an hour gone by", now, at(18, 9, 0))
+	next("missed the day after", at(18, 11, 0), at(18, 9, 0))
+	set(map[string]any{"dream_at": "11:00"})
+	next("set to an hour to come", at(17, 11, 20), at(17, 11, 0))
+
+	now = at(17, 11, 30) // the same time saved again, or sent by the page, sets nothing
+	set(map[string]any{"dream_at": "11:00", "stall_minutes": 25, "dream_set_at": now})
+	next("another setting saved", now, at(17, 11, 0))
+
+	now = at(18, 0, 30)
+	set(map[string]any{"dream_at": "23:00"})
+	next("set past midnight to last night's", now, at(18, 23, 0))
+	if err := sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := loadState(db, sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.st = st
+	next("after a restart", now, at(18, 23, 0))
+
+	set(map[string]any{"dream_at": "off"})
+	now = at(18, 5, 0)
+	set(map[string]any{"dream_at": "04:00"})
+	next("on again after its hour", now, at(19, 4, 0))
+}
+
 func TestRecoverActiveDreamClosesOrphanWorkspaceOnHubRestart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

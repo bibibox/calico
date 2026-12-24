@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -477,6 +478,10 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 		} else {
 			ns.DreamAt = fmt.Sprintf("%02d:%02d", h, m)
 		}
+	}
+	ns.DreamSetAt = prev.DreamSetAt
+	if cmp.Or(ns.DreamAt, "04:00") != cmp.Or(prev.DreamAt, "04:00") {
+		ns.DreamSetAt = s.sup.now()
 	}
 	ns.normalizeRoutines(prev)
 	if ns.RotatePct > 95 || (ns.RotatePct > 0 && ns.RotatePct < 20) {
