@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "37 19 * * *" # 03:37 in China
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -10,7 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # GitHub often has no macOS machine to spare, so a push waits for Linux only. macOS runs every night and by
+        # hand, and scripts/release.sh wants both passed on the commit it publishes.
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

@@ -74,7 +74,7 @@ go test ./...
 
 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提 Issue。
 
-维护者发布时，先运行 `scripts/release.sh v0.1.0 --dry`（换成新版本号）核对 `dist/`，再在已推送到 main 的干净 checkout 上去掉 `--dry`。脚本会创建草稿、核对附件，发布后把版本标签打在对应的源码提交上。
+维护者发布时，先运行 `scripts/release.sh v0.1.0 --dry`（换成新版本号）核对 `dist/`，再在已推送到 main 的干净 checkout 上去掉 `--dry`。要发布的提交须先通过 Linux 和 macOS 测试。推送只跑 Linux，macOS 每晚跑一次，发版前用 `gh workflow run test.yml --ref main` 手动触发。脚本会创建草稿、核对附件，发布后把版本标签打在对应的源码提交上。
 
 ## 命令行与集成
 
