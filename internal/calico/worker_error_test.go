@@ -491,6 +491,7 @@ func TestWorkerAutoRetryRecoversAfterTwoRetries(t *testing.T) {
 	s, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
 		{name: "wk-recover", paneID: "w1:p1", wsID: "w1", kind: "claude", status: "working", cwd: "/tmp", screen: "Working..."},
 	})
+	sp.workerRetryWaits = []time.Duration{time.Hour, 40 * time.Millisecond} // the test itself fires retry #1
 	sp.st.Workers["wk-recover"] = &Worker{
 		Name: "wk-recover", Kind: "claude", Cwd: "/tmp", Task: "fix parser",
 		Thread: mainThread, PaneID: "w1:p1", WorkspaceID: "w1",
@@ -518,7 +519,10 @@ func TestWorkerAutoRetryRecoversAfterTwoRetries(t *testing.T) {
 		t.Fatalf("/api/state during retry = %+v, want status=retrying with 502 last_error", st.Agents)
 	}
 
-	// Wait for retry #1 prompt.
+	// Fire retry #1 and wait for its prompt.
+	sp.mu.Lock()
+	sp.workerRetryTimers["wk-recover"].Reset(0)
+	sp.mu.Unlock()
 	waitUntil(t, 2*time.Second, "retry #1 prompt", func() bool { return mock.promptCount() == 1 })
 	tgt, promptTxt := mock.lastPrompt()
 	if (tgt != "wk-recover" && tgt != "w1:p1") || !strings.Contains(promptTxt, workerRetryMark) {

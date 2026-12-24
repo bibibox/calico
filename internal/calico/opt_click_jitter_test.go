@@ -63,7 +63,7 @@ assert.ok(appSrc.includes('class="reply-opt-txt"'), "B2: option template must wr
 const optRowBlock = cssSrc.match(/\.reply-opts\s*\{[^}]*\}/)[0];
 assert.ok(/display:\s*flex/.test(optRowBlock) && /flex-wrap:\s*wrap/.test(optRowBlock) && /align-items:\s*center/.test(optRowBlock),
   "B2: .reply-opts must be a flex-wrap row with align-items:center");
-const optBaseBlock = cssSrc.match(/\.reply-opt\s*\{[\s\S]*?\}/)[0];
+const optBaseBlock = cssSrc.match(/^\.reply-opt(?=[\s,{])[^{}]*\{[^}]*\}/m)[0]; // other buttons may share it
 assert.ok(/white-space:\s*normal/.test(optBaseBlock) && /overflow-wrap:\s*anywhere/.test(optBaseBlock)
   && /text-align:\s*left/.test(optBaseBlock) && /line-height:\s*1\.35/.test(optBaseBlock) && /border-radius:\s*18px/.test(optBaseBlock),
   "B2: base .reply-opt must wrap naturally with 1.35 line-height, left alignment, and 18px radius");

@@ -86,7 +86,7 @@ assert.ok(/const inMultiGal = !!e\.target\.closest\?\.\("\.file-gallery:not\(\.i
   "2B: pre-sized multi-image justified gallery image load must skip redundant stick-bottom snap while allowing pending-ar relayout");
 
 // ─── 3. Static CSS contracts: --opt capsule completeness & natural wrapping ───
-const optBase = cssSrc.match(/\.reply-opt\s*\{[\s\S]*?\}/)[0];
+const optBase = cssSrc.match(/^\.reply-opt(?=[\s,{])[^{}]*\{[^}]*\}/m)[0]; // other buttons may share it
 assert.ok(/border-radius:\s*18px/.test(optBase), "3A: base .reply-opt must use border-radius:18px for 1-line capsule & 2-line soft corners");
 assert.ok(/-webkit-appearance:\s*none;\s*appearance:\s*none/.test(optBase), "3A: .reply-opt must reset native button appearance");
 assert.ok(/margin:\s*0;/.test(optBase), "3A: .reply-opt must zero default margin");
