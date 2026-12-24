@@ -2369,7 +2369,8 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 .reply-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 6px; min-width: 0; max-width: 100%; overflow: visible; }
 .thumbs + .reply-opts { margin-top: 8px; }
-.reply-opt {
+.reply-opt,
+:is(.ask-card[data-next], .task-acts) .btn {
   flex: 0 1 auto;
   display: inline-flex; align-items: center; justify-content: center;
   min-block-size: 32px; min-inline-size: 32px; max-inline-size: 100%; min-width: 0; height: auto;
@@ -2386,25 +2387,19 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .reply-opt:first-child {
   background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500;
 }
-.reply-opt:not(:first-child):hover { background: var(--bg-2); border-color: var(--fg-3); color: var(--fg); }
+.reply-opt:not(:first-child):hover,
+:is(.ask-card[data-next], .task-acts) .btn:not(.primary):hover { background: var(--bg-2); border-color: var(--fg-3); color: var(--fg); }
 .reply-opt:first-child:not(:disabled):hover { opacity: .9; }
-/* Only the first option on a pending decision uses pine green. */
-.decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child {
-  --lead-bg: #24704d; --lead-fg: #fff;
+/* The primary choice on a pending decision or a turn card. */
+.decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child,
+:is(.ask-card[data-next], .task-acts) .btn.primary {
   background: var(--lead-bg); border-color: var(--lead-bg); color: var(--lead-fg);
 }
-.decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child:not(:disabled):hover {
+.decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child:not(:disabled):hover,
+:is(.ask-card[data-next], .task-acts) .btn.primary:not(:disabled):hover {
   opacity: 1;
   background: color-mix(in srgb, var(--lead-fg) 10%, var(--lead-bg));
   border-color: color-mix(in srgb, var(--lead-fg) 32%, var(--lead-bg));
-}
-:root[data-theme="dark"] .decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child {
-  --lead-bg: #80cf9f; --lead-fg: #0d3220;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .decision-wrap:not(.is-receded, .is-switch-card) > .reply-opts > .reply-opt:first-child {
-    --lead-bg: #80cf9f; --lead-fg: #0d3220;
-  }
 }
 .reply-opt:active { transform: scale(.965); }
 .reply-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

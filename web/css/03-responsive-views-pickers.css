@@ -3299,49 +3299,68 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .recap-note { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--fg-2); font-size: 13px; }
 .ask-card .where { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-/* the end of a turn (12f-turn-dock.js): its recap, the question, the buttons that answer it */
-.ask-card[data-next] { gap: 16px; padding: 15px; border-color: var(--line); }
-.ask-card[data-next] :is(.recap, .q) { font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-.ask-card[data-next] .q { font-weight: 400; color: var(--fg); }
-.ask-card[data-next] .opts { gap: 12px; }
-.ask-card[data-next] .btn { height: 28px; padding: 0 9px; font-size: 14px; border: 0; }
-.ask-card[data-next] .btn:not(.primary) { background: var(--bg-3); }
-.ask-card[data-next] .btn:not(.primary):hover { background: var(--line-2); }
-.wrap-top { display: flex; align-items: flex-start; gap: 12px; }
-.wrap-top > :first-child { flex: 1; min-width: 0; }
-.wrap-top > .wrap-close { margin: -2px -2px -2px 0; font-size: 24px; color: var(--fg-2); }
-.wrap-close { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
-.wrap-close:hover { background: var(--bg-3); color: var(--fg); }
-.wrap-close:disabled { opacity: .45; cursor: default; }
-
-/* in a personal chat's turns: the task list of the one under way, and the tasks it proposes */
-.turn-plan, .task-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
-/* It moves down as the agent speaks: never what a chat scrolled up holds its place by. */
-.turn-plan { overflow-anchor: none; padding: 11px; font-size: 14px; line-height: 20px; color: color-mix(in srgb, var(--fg-2) 70%, var(--fg-3)); }
-.turn-plan :is(p, .is-active) { color: var(--fg); }
-.turn-plan p { margin: 4px 0 12px; }
-.turn-plan ol { margin: 0; padding: 0; list-style: none; }
-.turn-plan li { display: flex; gap: 10px; padding: 4px 0; overflow-wrap: anywhere; }
-.tp-ico { flex: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: 3px; border: 1.5px dashed; border-radius: 50%; }
-.is-active > .tp-ico { border: 2px solid var(--line-2); border-top-color: var(--fg-2); }
-.is-done > .tp-ico { border: 0; background: currentColor; }
-.tp-ico svg { display: block; width: 100%; height: 100%; fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-@media (prefers-reduced-motion: no-preference) {
-  .turn-plan.is-going .is-active > .tp-ico { animation: spin 1.2s linear infinite; }
+/* Claude Code turn cards (12f-turn-dock.js). Actions share the conversation's reply buttons. */
+.turn-plan, .ask-card[data-next], .task-card {
+  padding: 15px 17px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+  color: var(--fg); font-size: 14px; line-height: 1.55; transition: border-color .15s;
 }
-.task-card { padding: 12px 15px; font-size: 13px; line-height: 1.45; color: var(--fg); }
-.task-head { display: flex; align-items: center; gap: 8px; }
-.task-head > b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.task-tag { flex: none; font-size: 12px; color: var(--fg-3); }
-.task-brief { margin-top: 4px; color: var(--fg-2); }
-.task-brief > summary { width: fit-content; font-size: 12px; cursor: pointer; }
-.task-brief > pre { max-height: 180px; margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.task-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.task-way { height: 32px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg-2); font: inherit; }
-.task-acts > :is(.task-way, .pick) { width: auto; } /* .pick stands in for the select, a full row wide by default */
+:is(.turn-plan, .ask-card[data-next], .task-card):hover { border-color: var(--line-2); }
+.wrap-top, .task-head { display: flex; gap: 6px; }
+.wrap-top > :first-child, .task-head > b { flex: 1; min-width: 0; }
+.wrap-close {
+  flex: none; width: 26px; height: 26px; margin: -5px -8px 0 0; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--fg-3); font: 22px/1 Arial, sans-serif; cursor: pointer;
+}
+.wrap-close:not(:disabled):hover { background: var(--bg-3); color: var(--fg); }
+.wrap-close:disabled { opacity: .45; cursor: default; }
+.ask-card[data-next] { gap: 10px; overflow-wrap: anywhere; }
+.ask-card[data-next] .recap { line-height: 1.65; text-wrap: pretty; }
+.ask-card[data-next] .opts { gap: 8px; margin-top: 2px; }
+:is(.ask-card[data-next], .task-acts) .btn:not(.primary) { font-weight: 400; }
+
+/* The list follows the latest message. Don't anchor the scroll position to it. */
+.turn-plan { overflow-anchor: none; }
+.turn-plan p { margin: 0 0 9px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; }
+.turn-plan ol { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--fg-2); }
+.turn-plan li { display: flex; align-items: center; gap: 9px; min-height: 27px; overflow-wrap: anywhere; }
+.turn-plan .is-done { color: var(--fg-3); }
+.turn-plan .is-active { color: var(--fg); font-weight: 500; }
+.tp-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.tp-ico svg, .task-tag svg, .task-brief summary svg {
+  width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
+}
+.tp-ico svg { stroke-width: 2.2; }
+.tp-ico:empty::before {
+  content: ""; box-sizing: border-box; width: 7px; height: 7px; border: 1.3px solid var(--line-2); border-radius: 50%;
+}
+.is-active > .tp-ico::before {
+  width: 13px; height: 13px; border-width: 1.8px; border-top-color: var(--lead-bg); border-left-color: var(--lead-bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .turn-plan.is-going .is-active > .tp-ico::before { animation: spin 1.15s linear infinite; }
+  .task-brief summary svg { transition: transform .14s; }
+}
+.task-head { align-items: center; gap: 9px; }
+.task-head > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.task-tag { display: flex; align-items: center; flex: none; gap: 6px; font-size: 12px; color: var(--fg-3); }
+.task-tag svg { width: 15px; height: 15px; }
+.task-tag::after { content: ""; width: 1px; height: 12px; margin: 0 2px 0 4px; background: var(--line-2); }
+.task-brief { margin-top: 8px; font-size: 13px; color: var(--fg-2); }
+.task-brief > summary { display: inline-flex; align-items: center; gap: 3px; list-style: none; cursor: pointer; }
+.task-brief > summary::-webkit-details-marker { display: none; }
+.task-brief[open] summary svg { transform: rotate(90deg); }
+.task-brief > pre { max-height: 180px; margin: 6px 0 0; padding-left: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.task-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.task-acts > :is(.task-way, .pick) {
+  width: auto; height: 32px; padding: 0 10px 0 13px; border: 1px solid var(--line-2); border-radius: 18px;
+  gap: 6px; background: var(--bg); color: var(--fg-2); font-size: 13px;
+}
+.task-acts .pick .pv { min-width: 6em; } /* Keep the next button still when switching context. */
+.task-acts .pick .pc { color: inherit; }
+.task-acts > :is(.task-way, .pick):not(:disabled):hover { background: var(--bg-2); border-color: var(--fg-3); color: var(--fg); }
 
 @media (pointer: coarse) {
-  .ask-card[data-next] .btn { height: 36px; }
+  :is(.ask-card[data-next], .task-acts) :is(.btn, .task-way, .pick) { min-height: 36px; }
   /* Below 16px, iOS zooms the page in on focus. */
   input:where(:not([type=checkbox], [type=radio])), .mem-search-wrap .mem-search-input, .policy input[data-f=source], textarea, select, .composer textarea { font-size: 16px; }
   .mem-search-wrap { height: 42px; }

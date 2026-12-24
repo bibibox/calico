@@ -29,7 +29,7 @@
     const says = { done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中") }, todo = tx("md.stepTodo", "待办");
     return `<section class="turn-plan${going ? " is-going" : ""}" data-seg-key="plan">${intro ? `<p>${esc(intro)}</p>` : ""}<ol>`
       + todos.items.map((it) => `<li class="is-${esc(it.status)}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status] || todo)}">`
-        + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.8 8.3 7 10.5l4.3-4.8"/></svg>` : "")
+        + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : "")
         + `</span><span>${esc(it.title)}</span></li>`).join("") + `</ol></section>`;
   }
   // The turn proposal t came from: its call's result names it. That call not in yet, or folded away in an older page:
@@ -78,9 +78,9 @@
     const ways = [["fresh", tx("task.fresh", "全新上下文")], ["fork", tx("task.fork", "带上当前对话")], ["edit", tx("task.edit", "先编辑再开启")]];
     const brief = [t.prompt, t.background].filter(Boolean).join("\n\n");
     return `<section class="task-card" data-seg-key="task:${esc(t.id)}" data-task="${esc(t.id)}" data-sig="${esc(taskSig(t))}">`
-      + `<div class="task-head"><span class="task-tag">${esc(tx("task.tag", "建议的新任务"))}</span><b title="${esc(t.title)}">${esc(t.title)}</b>`
+      + `<div class="task-head"><span class="task-tag"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="17" height="17" rx="5"/><path d="M8 11.5h7m-3.5-3.5v7"/></svg>${esc(tx("task.tag", "建议的新任务"))}</span><b title="${esc(t.title)}">${esc(t.title)}</b>`
       + `<button type="button" class="wrap-close" data-task-act="dismiss" title="${dismiss}" aria-label="${dismiss}"${off}>×</button></div>`
-      + (brief ? `<details class="task-brief"><summary>${esc(tx("task.brief", "任务说明"))}</summary><pre>${esc(brief)}</pre></details>` : "")
+      + (brief ? `<details class="task-brief"><summary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>${esc(tx("task.brief", "任务说明"))}</summary><pre>${esc(brief)}</pre></details>` : "")
       + `<div class="task-acts"><button type="button" class="btn small primary" data-task-act="start"${off}>${esc(going ? tx("task.starting", "正在处理…") : taskStartLabel(way))}</button>`
       + `<select class="task-way" aria-label="${esc(tx("task.way", "新会话的开启方式"))}"${off}>`
       + ways.map(([k, label]) => `<option value="${k}"${k === way ? " selected" : ""}>${esc(label)}</option>`).join("") + `</select>`
