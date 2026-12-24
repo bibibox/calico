@@ -309,7 +309,7 @@
     return out;
   }
   function renderPinsUI() {
-    if (typeof renderNotebookPins === "function") renderNotebookPins();
+    if (typeof renderNotebookSaved === "function") renderNotebookSaved();
   }
   // `entry` lets callers pin a message the main view hasn't loaded (turn nav pages past it).
   async function togglePin(id, forceVal, entry) {

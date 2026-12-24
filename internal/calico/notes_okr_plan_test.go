@@ -253,7 +253,7 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   const tabsBlock = src.match(/<div class="np-slash-tabs" id="np-tabs"[\s\S]*?<\/div>/);
   assert.ok(tabsBlock, label + ": #np-tabs exists");
   const tabMatches = tabsBlock[0].match(/role="tab"/g) || [];
-  assert.equal(tabMatches.length, 2, label + ": #np-tabs has 2 upper tabs (话题 / 书签)");
+  assert.equal(tabMatches.length, 3, label + ": #np-tabs has 3 upper tabs (话题 / 书签 / 链接)");
   assert.ok(!tabsBlock[0].includes("np-tab-plans"), label + ": rejected Scheme B plans tab must not exist");
   assert.ok(src.includes('id="np-tab-threads" role="tab" aria-selected="true"'), label + ": 话题 remains default selected tab");
 

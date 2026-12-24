@@ -1,27 +1,27 @@
   // ───────────────────────────── Unified Minimalist Right Floating Side Card（「小本本」）
   const NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3;
-  const NOTES_TABS = ["threads", "pins"], NOTES_REF_KEYS = ["plans", "files", "timers"];
+  const NOTES_TABS = ["threads", "pins", "links"], NOTES_REF_KEYS = ["plans", "files", "timers"];
   const NP_ICON_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
   const NP_ICON_SHRINK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l6.5-6.5M10 14l-6.5 6.5"/></svg>';
   const notesPane = $("#notes-pane"), notesScrim = $("#notes-scrim"), notesBtn = $("#open-notes-btn");
-  const npTabsEl = $("#np-tabs"), npTabThreadsBtn = $("#np-tab-threads"), npTabPinsBtn = $("#np-tab-pins");
-  const npSecTasksEl = $("#np-sec-tasks"), npPanelThreadsEl = $("#np-panel-threads"), npPanelPinsEl = $("#np-panel-pins");
-  const npThreadsMoreEl = $("#np-threads-more"), npPinsMoreEl = $("#np-pins-more");
+  const npTabsEl = $("#np-tabs"), npTabThreadsBtn = $("#np-tab-threads"), npTabPinsBtn = $("#np-tab-pins"), npTabLinksBtn = $("#np-tab-links");
+  const npSecTasksEl = $("#np-sec-tasks"), npPanelThreadsEl = $("#np-panel-threads"), npPanelPinsEl = $("#np-panel-pins"), npPanelLinksEl = $("#np-panel-links");
+  const npThreadsMoreEl = $("#np-threads-more"), npPinsMoreEl = $("#np-pins-more"), npLinksMoreEl = $("#np-links-more");
   const npExpBtn = $("#np-exp-btn");
   const npSecPlansEl = $("#np-sec-plans"), npPlansCountEl = $("#np-plans-count"), npPlansMoreEl = $("#np-plans-more");
   const npPlansListEl = $("#np-plans-list"), npPlansTreeEl = $("#np-plans-tree"), npPlansGroupsEl = $("#np-plans-groups"), npPlansFootEl = $("#np-plans-foot");
   const npDateEl = $("#np-date"), npHeadEl = $("#np-head"), npBodyEl = $("#np-body"), npRefEl = $("#np-ref");
   const thPopList = $("#calico-threads-list");
 
-  function normalizeNotesTab(v) { return v === "pins" ? "pins" : "threads"; }
-  const normalizeSidePanePref = (v) => (v === "pins") ? "pins" : (v === "threads" || v === "notes") ? "threads" : v === "none" ? "none" : "";
+  function normalizeNotesTab(v) { return NOTES_TABS.includes(v) ? v : "threads"; }
+  const normalizeSidePanePref = (v) => (v === "none" || NOTES_TABS.includes(v)) ? v : v === "notes" ? "threads" : "";
   let sidePanePref = normalizeSidePanePref(store.get("sidePane", "")) || (store.get("notesClosed", false) ? "none" : "threads");
-  var sidePaneActiveMode = sidePanePref === "pins" ? "pins" : "threads";
+  var sidePaneActiveMode = normalizeNotesTab(sidePanePref);
   let notebookData = null, notebookFetching = false, notebookRefreshTimer = 0, notebookLastRefreshSig = "";
   let notebookRefreshPendingSigChanged = false;
   let _nbLoadSettled = false, _nbInitialLoadArmed = false, _nbFetchSeq = 0, _nbFetchPromise = null, _nbFetchStartedAt = 0, _nbLastFetchedAt = 0;
   let threadsExpanded = false, _npHasExtraThreads = false, _npHasExtraPlans = false;
-  var notesExpanded = false, _npHasExtraPins = false, _lastNotesDrawerMode = null;
+  var notesExpanded = false, _npHasExtraPins = false, _npHasExtraLinks = false, _lastNotesDrawerMode = null;
   let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npPlansMoreDoneOnly = false, _lastCalicoTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npScrollEdgeRAF = 0;
@@ -247,9 +247,18 @@
     if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
   }
   function syncSection1MorePills() {
-    const m = sidePaneActiveMode, exp = isNotebookExpanded();
-    if (npThreadsMoreEl) npThreadsMoreEl.hidden = m !== "threads" || exp || !_npHasExtraThreads;
-    if (npPinsMoreEl) npPinsMoreEl.hidden = m !== "pins" || exp || !_npHasExtraPins;
+    const exp = isNotebookExpanded();
+    for (const [mode, pill, extra] of [["threads", npThreadsMoreEl, _npHasExtraThreads], ["pins", npPinsMoreEl, _npHasExtraPins], ["links", npLinksMoreEl, _npHasExtraLinks]]) {
+      if (!pill) continue;
+      const off = mode !== sidePaneActiveMode || exp || !extra;
+      pill.hidden = off;
+      pill.tabIndex = off ? -1 : 0;
+      pill.setAttribute("aria-hidden", off ? "true" : "false");
+    }
+  }
+  function renderNotebookSaved() {
+    if (typeof renderNotebookPins === "function") renderNotebookPins();
+    if (typeof renderNotebookLinks === "function") renderNotebookLinks();
   }
   function formatNotebookDate(isoDate) {
     const d = isoDate ? new Date(isoDate + "T00:00:00") : new Date();
@@ -457,19 +466,12 @@
       if (el.getAttribute?.("aria-hidden") !== (exp ? "false" : "true")) el.setAttribute?.("aria-hidden", exp ? "false" : "true");
     }
     syncSection1MorePills();
-    for (const [id, active] of [["#np-threads-more", sidePaneActiveMode === "threads"], ["#np-pins-more", sidePaneActiveMode === "pins"]]) {
-      const pill = $(id);
-      if (!pill) continue;
-      const hiddenState = !active || exp || pill.hidden;
-      pill.tabIndex = hiddenState ? -1 : 0;
-      pill.setAttribute("aria-hidden", hiddenState ? "true" : "false");
-    }
     syncNotebookRefSections();
   }
   function setNotesExpanded(next) {
     if (isNotesDrawerMode()) {
       syncNotebookExpanded();
-      if (typeof renderNotebookPins === "function") renderNotebookPins();
+      renderNotebookSaved();
       return;
     }
     const want = !!next;
@@ -478,7 +480,7 @@
     notesExpanded = want;
     if (!changed) {
       syncNotebookExpanded();
-      if (typeof renderNotebookPins === "function") renderNotebookPins();
+      renderNotebookSaved();
       return;
     }
     if (!want) {
@@ -486,7 +488,7 @@
     }
     runNotebookTransition(() => {
       syncNotebookExpanded();
-      if (typeof renderNotebookPins === "function") renderNotebookPins();
+      renderNotebookSaved();
     }, { isCollapse: !want, resetScrollTop: true });
   }
   function toggleNotebookRefFold(key) {
@@ -881,7 +883,7 @@
       notesPane._slideSettleAt = 0; clearNotesPendingTimers(); clearNotebookColdHydrating(false); notesPane.classList.remove("is-handoff-in", "is-return-in");
     }
     notesPane.setAttribute("data-side-mode", mode);
-    notesPane.setAttribute("aria-label", mode === "pins" ? tx("notes.titlePins", "小本本 · 书签") : tx("notes.titleThreads", "小本本 · 话题"));
+    notesPane.setAttribute("aria-label", mode === "pins" ? tx("notes.titlePins", "小本本 · 书签") : mode === "links" ? tx("notes.titleLinks", "小本本 · 链接") : tx("notes.titleThreads", "小本本 · 话题"));
     if (!wantOpen) {
       const ae = document.activeElement;
       if (ae && notesPane.contains?.(ae) && typeof ae.blur === "function") ae.blur();
@@ -895,7 +897,7 @@
       notesPane.removeAttribute?.("role");
       notesPane.removeAttribute?.("aria-modal");
     }
-    const tabMap = { threads: ["np-tab-threads", npTabThreadsBtn, npPanelThreadsEl], pins: ["np-tab-pins", npTabPinsBtn, npPanelPinsEl] };
+    const tabMap = { threads: ["np-tab-threads", npTabThreadsBtn, npPanelThreadsEl], pins: ["np-tab-pins", npTabPinsBtn, npPanelPinsEl], links: ["np-tab-links", npTabLinksBtn, npPanelLinksEl] };
     npSecTasksEl?.setAttribute("aria-labelledby", tabMap[mode][0]);
     for (const k of NOTES_TABS) {
       const [, btn, panel] = tabMap[k];
@@ -923,7 +925,7 @@
       if (wideNotes && !col.hidden && !col.classList.contains("is-parked") && (_lastCalicoTopH <= 0 || drawerChanged)) scheduleCalicoLayoutBatch({ topHeight: true });
       renderNotebook({ noMorph: true, skipSyncExpanded: true });
       if (mode === "threads") renderCalicoThreadsMenu();
-      if (typeof renderNotebookPins === "function") renderNotebookPins();
+      renderNotebookSaved();
       if (opts.animateModeSwap && modeChanged && !wasHidden && !immediate) {
         const incoming = tabMap[mode][2];
         for (const k of NOTES_TABS) if (k !== mode) tabMap[k][2]?.classList?.remove("is-mode-entering");
@@ -934,7 +936,7 @@
         }
         if (swapDone) swapDone();
       }
-    } else if (drawerChanged && typeof renderNotebookPins === "function") renderNotebookPins();
+    } else if (drawerChanged) renderNotebookSaved();
     syncNotebookExpanded();
     syncNotebookScrollEdge();
     if (!wantOpen && !wasHidden) flushPendingUnreadAnchor();
@@ -977,7 +979,7 @@
       if (!notesOpen && notebookData && view === "calico") {
         renderNotebook({ noMorph: true });
         if (typeof renderCalicoThreadsMenu === "function") renderCalicoThreadsMenu();
-        if (typeof renderNotebookPins === "function") renderNotebookPins();
+        renderNotebookSaved();
       }
     };
     if (typeof requestIdleCallback === "function") _notesIdlePreRenderIdle = requestIdleCallback(run, { timeout: 220 });
@@ -995,6 +997,7 @@
     _nbInitialLoadArmed = false;
     _nbFetchStartedAt = performance.now();
     if (!notebookData) apiEtags.delete("notebook");
+    if (typeof loadSavedLinks === "function") loadSavedLinks();
     const pinSeqBefore = _topicPinSeq;
     const p = (async () => {
       try {
@@ -1102,6 +1105,7 @@
     _nbFetchStartedAt = 0;
     _nbLastFetchedAt = 0;
     apiEtags.delete("notebook");
+    if (typeof resetSavedLinks === "function") resetSavedLinks();
   }
   function scheduleNotebookRefresh(sig = "") {
     if (!notesOpen) return;
@@ -1166,7 +1170,7 @@
     () => { fileNavStack = []; clearDrawerReturnStack({ syncHistory: true }); hideNotebookFromCard(); },
     { scrollAreas: [$("#np-body")] },
   );
-  for (const [k, btn] of [["threads", npTabThreadsBtn], ["pins", npTabPinsBtn]]) {
+  for (const [k, btn] of [["threads", npTabThreadsBtn], ["pins", npTabPinsBtn], ["links", npTabLinksBtn]]) {
     btn?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(k); });
   }
   npTabsEl?.addEventListener("keydown", (ev) => {
@@ -1175,11 +1179,11 @@
     const cur = NOTES_TABS.indexOf(normalizeNotesTab(sidePaneActiveMode));
     const nextTab = NOTES_TABS[ev.key === "Home" ? 0 : ev.key === "End" ? NOTES_TABS.length - 1 : (cur + (ev.key === "ArrowRight" ? 1 : -1) + NOTES_TABS.length) % NOTES_TABS.length];
     switchNotebookTab(nextTab);
-    ({ threads: npTabThreadsBtn, pins: npTabPinsBtn })[nextTab]?.focus?.();
+    ({ threads: npTabThreadsBtn, pins: npTabPinsBtn, links: npTabLinksBtn })[nextTab]?.focus?.();
   });
   notesPane?.addEventListener("keydown", (ev) => {
     if ((ev.key !== "ArrowDown" && ev.key !== "ArrowUp") || ev.target?.matches?.("[role=tab], input, textarea")) return;
-    const rowSel = ".th-pop-item, .np-pin-row, .np-plan-row, .np-file, .np-timer-btn";
+    const rowSel = ".th-pop-item, .np-pin-row, a.np-link-a, .np-plan-row, .np-file, .np-timer-btn";
     const rows = [...(notesPane.querySelectorAll?.(rowSel) || [])].filter((el) => el.offsetParent !== null);
     if (!rows.length) return;
     const i = rows.indexOf(ev.target?.closest?.(rowSel));
@@ -1239,7 +1243,7 @@
     }
     if (ev.target.closest("[data-np-expand]")) { ev.preventDefault(); ev.stopPropagation(); setNotesExpanded(true); return; }
     if (!isWideNotesViewport()) return;
-    if (ev.target.closest("button, a, input, textarea, select, [role='button'], [role='tab'], .th-row-wrap, .np-pin-row")) return;
+    if (ev.target.closest("button, a, input, textarea, select, [role='button'], [role='tab'], .th-row-wrap, .np-pin-row, .np-link-row")) return;
     const sel = window.getSelection?.();
     if (sel && !sel.isCollapsed && typeof notesPane.contains === "function" && notesPane.contains(sel.anchorNode)) return;
     ev.preventDefault();

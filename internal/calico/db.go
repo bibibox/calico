@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS project_directories (project TEXT NOT NULL, machine T
 CREATE INDEX IF NOT EXISTS project_directories_project ON project_directories(project);
 CREATE TABLE IF NOT EXISTS project_links (n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, project TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS project_links_project ON project_links(project, n);
+CREATE TABLE IF NOT EXISTS saved_links (n INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT NOT NULL, entry TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS project_session_overrides (kind TEXT NOT NULL, machine TEXT NOT NULL, session TEXT NOT NULL,
                                      project TEXT NOT NULL, PRIMARY KEY (kind, machine, session));
 CREATE TABLE IF NOT EXISTS project_launches (name TEXT PRIMARY KEY NOT NULL, pane TEXT NOT NULL, kind TEXT NOT NULL, machine TEXT NOT NULL,

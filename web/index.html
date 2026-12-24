@@ -395,14 +395,17 @@
           <div class="np-body" id="np-body">
             <section class="np-sec np-sec-primary" id="np-sec-tasks" aria-labelledby="np-tab-threads">
               <div class="np-sec-head">
-                <div class="np-slash-tabs" id="np-tabs" role="tablist" data-i18n-aria="notes.tabsAria" aria-label="话题与书签">
+                <div class="np-slash-tabs" id="np-tabs" role="tablist" data-i18n-aria="notes.tabsAria" aria-label="话题、书签与链接">
                   <button type="button" class="np-slash-tab on" id="np-tab-threads" role="tab" aria-selected="true" tabindex="0" data-np-tab="threads"><span data-i18n="notes.tabThreads">话题</span><span class="np-tab-dot" id="calico-threads-dot" aria-hidden="true" hidden></span><span class="np-tab-cnt" id="np-threads-cnt" aria-hidden="true"></span></button>
                   <span class="np-slash-sep" aria-hidden="true">/</span>
                   <button type="button" class="np-slash-tab" id="np-tab-pins" role="tab" aria-selected="false" tabindex="-1" data-np-tab="pins"><span data-i18n="notes.tabPins">书签</span><span class="np-tab-cnt" id="np-pins-cnt" aria-hidden="true"></span></button>
+                  <span class="np-slash-sep" aria-hidden="true">/</span>
+                  <button type="button" class="np-slash-tab" id="np-tab-links" role="tab" aria-selected="false" tabindex="-1" data-np-tab="links"><span data-i18n="notes.tabLinks">链接</span><span class="np-tab-cnt" id="np-links-cnt" aria-hidden="true"></span></button>
                 </div>
                 <div class="np-sec-acts">
                   <button type="button" class="np-more-pill" id="np-threads-more" data-np-expand hidden></button>
                   <button type="button" class="np-more-pill" id="np-pins-more" data-np-expand hidden></button>
+                  <button type="button" class="np-more-pill" id="np-links-more" data-np-expand hidden></button>
                 </div>
               </div>
               <div class="np-sec-panel" id="np-panel-threads" role="tabpanel" aria-labelledby="np-tab-threads">
@@ -410,6 +413,9 @@
               </div>
               <div class="np-sec-panel" id="np-panel-pins" role="tabpanel" aria-labelledby="np-tab-pins" hidden>
                 <div class="np-pins-list" id="np-pins-list" role="list"></div>
+              </div>
+              <div class="np-sec-panel" id="np-panel-links" role="tabpanel" aria-labelledby="np-tab-links" hidden>
+                <div class="np-pins-list" id="np-links-list" role="list"></div>
               </div>
             </section>
             <div class="np-ref" id="np-ref">

@@ -19,6 +19,18 @@
     const md = `${d.getMonth() + 1}/${d.getDate()}`;
     return { grp: "earlier", when: d.getFullYear() === y ? md : `${d.getFullYear()}/${md}` };
   }
+  // Rows, as [key, html], under 今天 / 昨天 / 本周 / 更早 by when each was saved (at); also the 链接 tab's (16b).
+  function pinGroupRows(all, rowHTML) {
+    const buckets = { today: [], yday: [], week: [], earlier: [] };
+    for (const p of all) (buckets[pinTimeInfo(p.at, true).grp] || buckets.earlier).push(p);
+    const out = [];
+    for (const [key, label] of [["today", tx("notes.pinToday", "今天")], ["yday", tx("notes.pinYesterday", "昨天")], ["week", tx("notes.pinWeek", "本周")], ["earlier", tx("notes.pinEarlier", "更早")]]) {
+      const rows = buckets[key];
+      if (!rows.length) continue;
+      out.push([key, `<div class="np-pin-grp"><span>${esc(label)}</span></div>`], ...rows.map((p) => [p.id || p.url, rowHTML(p, key === "today" || key === "yday")]));
+    }
+    return out;
+  }
   function notebookPinRowHTML(p, grouped) {
     const rawSum = typeof stripNotebookInternalPrefix === "function" ? stripNotebookInternalPrefix(p.summary) : String(p.summary || "").trim();
     const sum = rawSum || p.summary || tx("calico.pinnedMsg", "书签消息");
@@ -70,16 +82,7 @@
       listEl.innerHTML = all.slice(0, NOTES_COMPACT_PINS).map((p) => notebookPinRowHTML(p, false)).join("");
       return;
     }
-    const buckets = { today: [], yday: [], week: [], earlier: [] };
-    for (const p of all) (buckets[pinTimeInfo(p.at, true).grp] || buckets.earlier).push(p);
-    let html = "";
-    for (const [key, label] of [["today", tx("notes.pinToday", "今天")], ["yday", tx("notes.pinYesterday", "昨天")], ["week", tx("notes.pinWeek", "本周")], ["earlier", tx("notes.pinEarlier", "更早")]]) {
-      const rows = buckets[key];
-      if (!rows.length) continue;
-      html += `<div class="np-pin-grp"><span>${esc(label)}</span></div>` +
-        rows.map((p) => notebookPinRowHTML(p, key === "today" || key === "yday")).join("");
-    }
-    listEl.innerHTML = html;
+    listEl.innerHTML = pinGroupRows(all, notebookPinRowHTML).map(([, html]) => html).join("");
   }
   function jumpToPinnedMessage(id) {
     if (!id) return;
