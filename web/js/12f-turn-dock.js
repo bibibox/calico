@@ -1,68 +1,101 @@
   // ───────────────────────────── a personal Claude Code chat's own word on its work
-  // Drawn in its chat with the turns (renderTurnBlock): under what the agent last said in the turn under way, its task
-  // list (its update_plan calls, as the Hub reads them); under the turn each came from, the tasks the session proposes
-  // for sessions of their own. Those come from the Hub (session_tasks.go), the chat saying only where they go, and are
-  // answered there, each once. Under the closing reply: the end-of-turn box (renderTurnAsk); its close button and app
-  // actions act here.
+  // Drawn in its chat with the turns (renderTurnBlock): at the end of the turn under way, its task list (its update_plan
+  // calls, as the Hub reads them); under a finished reply, what still runs behind it; under the turn each came from, the
+  // tasks the session proposes for sessions of their own. Those come from the Hub (session_tasks.go), the chat saying
+  // only where they go, and are answered there, each once. Last, the end-of-turn box (renderTurnAsk); its close button,
+  // its app actions and its key act here.
   const TURN_PLAN_TOOL = "mcp__ccd_turn__update_plan";
   const TURN_TASK_TOOL = "mcp__ccd_session__start_session";
   const taskBusy = new Set(); // cards with an answer on its way
   const taskWay = new Map(); // how a card is to start, once picked: fresh, fork, or edit (as a draft on the new-session page)
 
-  // The list as the turn under way last left it, none once it is wrapped up; held: the Hub's latest, for a turn longer
-  // than the messages here.
+  // The list as the turn under way last left it, all done once wrapped up; stale: from before the message I sent into
+  // that turn. held: the Hub's latest, for a turn longer than the messages here.
   function turnPlan(msgs, held) {
     const read = (m) => {
       const todos = m?.name === TURN_PLAN_TOOL ? parseWorkerTodoMsg(m) : null;
       return todos && { todos, intro: m.text || "" };
     };
     // Claude Code logs my interrupting it as a message of mine: the list it cut short is still that turn's.
-    const mine = (m) => m?.kind === "user" && !/^\[Request interrupted by user/.test(m.text || "");
-    let i = msgs.length - 1;
-    for (; i >= 0 && !mine(msgs[i]); i--) {
-      if (msgs[i]?.kind === "ask" && (msgs[i].name === "wrap_up" || msgs[i].name === "recap")) return null;
-      const plan = read(msgs[i]);
-      if (plan) return plan;
+    const cut = (m) => m?.kind === "user" && /^\[Request interrupted by user/.test(m.text || "");
+    let i = msgs.length - 1, stale = false;
+    for (; i >= 0; i--) {
+      const m = msgs[i];
+      if (m?.kind === "user" && !cut(m)) {
+        let was = i - 1;
+        while (msgs[was]?.kind === "compaction") was--;
+        // ponytail: whether a message the page starts at was one into a turn goes untold: its list leaves with what is before it
+        if (was < 0 || msgs[was].phase === "final" || msgs[was].err_kind || cut(msgs[was])) return null; // it opened a turn of its own
+        stale = true;
+      }
+      const plan = read(m);
+      if (plan) return { ...plan, stale };
     }
-    const id = msgs[0]?.turn_id;
-    return i < 0 && held?.turn_id && (!id || held.turn_id === id) ? read(held) : null;
+    const id = msgs[0]?.turn_id, plan = held?.turn_id && (!id || held.turn_id === id) ? read(held) : null;
+    return plan && { ...plan, stale };
   }
-  function planCardHTML({ todos, intro }, going) {
+  const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
+  const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
+  // agents: how many sub-agents its step in hand, or else its last, waits for.
+  function planCardHTML({ todos, intro, stale }, going, agents) {
     const says = { done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中") }, todo = tx("md.stepTodo", "待办");
-    return `<section class="turn-plan${going ? " is-going" : ""}" data-seg-key="plan">${intro ? `<p>${esc(intro)}</p>` : ""}<ol>`
-      + todos.items.map((it) => `<li class="is-${esc(it.status)}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status] || todo)}">`
+    const active = todos.items.findIndex((it) => it.status === "active"), at = active < 0 ? todos.items.length - 1 : active;
+    return `<section class="turn-plan${going ? " is-going" : ""}" data-seg-key="plan">${intro ? `<p>${esc(intro)}</p>` : ""}`
+      + (stale ? `<small>${esc(tx("run.planBefore", "你上一条消息之前的计划"))}</small>` : "") + "<ol>"
+      + todos.items.map((it, i) => `<li class="is-${esc(it.status)}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status] || todo)}">`
         + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : "")
-        + `</span><span>${esc(it.title)}</span></li>`).join("") + `</ol></section>`;
+        + `</span><span>${esc(it.title)}${agents && i === at ? `<button type="button" data-running>${esc(agentsRunning(agents))}</button>` : ""}</span></li>`).join("") + `</ol></section>`;
+  }
+  // What still runs behind this chat, as the card beside it lists it; nothing once its terminal tells of none.
+  function runningBehind(el) {
+    const ov = find(current)?.background ? sessCardOf(el)?.ov : null, live = (list) => (list || []).filter((x) => x.status === "running").length;
+    return { cmds: live(ov?.commands), agents: live(ov?.subagents) };
+  }
+  // All the turns' cards show that no message tells: once it is not what they were drawn with, they are drawn again (liveRedrawDue).
+  function cardsSig(el) {
+    return JSON.stringify([runningBehind(el), currentTasks(el).map(taskSig)]);
   }
   // The turn proposal t came from: its call's result names it. That call not in yet, or folded away in an older page:
-  // the turn under way when it was made. One from before these messages: the last, never out of sight.
+  // the turn under way when it was made. None: it is from before these messages.
   function taskTurn(turns, t) {
     const made = new Date(t.at).getTime() || 0;
     const named = (turn) => (turnMemo(turn).tasks ||= turn.rawItems.map(({ msg: m }) =>
       (m.name === TURN_TASK_TOOL && !m.error && /\btask_id: (task_\w+)/.exec(m.output || "")?.[1]) || "")).includes(t.id);
     const startedBy = (turn) => { const at = Number((turn.user || turn.rawItems[0])?.msg.started_at) || 0; return at > 0 && at <= made; };
-    return turns.find(named) || turns.findLast(startedBy) || turns[turns.length - 1];
+    return turns.find(named) || turns.findLast(startedBy);
   }
   // Whether the turn's list still stands: till its final reply, for good if it was cut short of one; past it only while
   // sub-agents it left running will wake it. A background command alone keeps no list up: the header says one runs.
   // ponytail: a sub-agent launched too early in a long turn to be among the messages here goes unseen
-  function planStands(turn) {
-    const last = turn.rawItems.findLast(({ msg: m }) => m.kind !== "compaction")?.msg;
-    return last?.phase !== "final" || turn.rawItems.some(({ msg: m }) => m.subagent?.background && m.status === "running");
+  function planStands(turn, agents) {
+    return !!agents || turn.rawItems.findLast(({ msg: m }) => m.kind !== "compaction")?.msg.phase !== "final";
   }
-  // What a personal chat's turns show beside their messages: plan, in the last; tasks, by turn, key telling which and
-  // where. The last turn is marked with all of it: its reply streams on as it is only while this stands (12a).
+  // What a personal chat's turns show beside their messages: running and plan, in the last; tasks, by turn, key telling
+  // which and where; asks: one of the last turn's waits for me, its box till then only if the work does (blocked). One
+  // that waits from before these messages is in the last, never out of sight. The last turn is marked with all of it: its
+  // reply streams on as it is only while this stands (12a).
   function turnCards(el, turns, msgs, live) {
-    const cards = { plan: "", tasks: new Map(), key: "" }, tail = turns[turns.length - 1];
+    const cards = { running: "", plan: "", tasks: new Map(), key: "", asks: false }, tail = turns[turns.length - 1];
+    el._cardsSig = cardsSig(el);
     if (!tail || live.isEnded) return cards;
     const going = liveTurnOpen(live), plan = el._msgs ? turnPlan(msgs, el._serverPlan) : null; // not kept messages', maybe another run's
-    if (plan && planStands(tail) && (going || plan.todos.done < plan.todos.total)) cards.plan = planCardHTML(plan, going && !live.isBlocked);
+    const agents = tail.rawItems.filter(({ msg: m }) => m.subagent?.background && m.status === "running").length;
+    const todo = !!plan && plan.todos.done < plan.todos.total;
+    if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
+      cards.plan = planCardHTML(plan, going && !live.isBlocked && !plan.stale, going ? 0 : agents);
+    }
+    if (!going) {
+      const run = runningBehind(el), says = [countRunning("run.cmd", "1 个后台命令运行中", "{n} 个后台命令运行中", run.cmds), agentsRunning(Math.max(0, run.agents - (cards.plan ? agents : 0)))];
+      if (says.some(Boolean)) cards.running = `<button type="button" class="turn-running d-bg" data-seg-key="running" data-running>${esc(says.filter(Boolean).join(" · "))}</button>`;
+    }
     for (const t of currentTasks(el)) {
-      const turn = taskTurn(turns, t);
+      const own = taskTurn(turns, t), waits = t.state === "open" || t.state === "starting", turn = own || tail;
+      if (!own && !waits) continue;
       cards.tasks.set(turn, (cards.tasks.get(turn) || "") + taskCardHTML(t));
       cards.key += `${turn.id}:${t.id}:${taskSig(t)}|`;
+      if (own === tail && waits) cards.asks = true;
     }
-    tail.cardSig = hashField(cards.plan + cards.key);
+    tail.cardSig = hashField(cards.running + cards.plan + cards.key);
     return cards;
   }
   // The same pane can start another session before the stream or the list of panes catches up.
@@ -77,16 +110,30 @@
   }
 
   const taskStartLabel = (way) => (way === "edit" ? tx("task.toEdit", "去编辑") : tx("task.start", "开启新会话"));
+  // What became of a task that waits no more: the way to its session and how that stands, or what else I said; null
+  // while it waits.
+  function taskNow(t) {
+    const said = { started: ["task.isStarted", "已开启"], unsent: ["task.isUnsent", "已打开，说明未自动发出"], here: ["task.isHere", "转到这里处理"], dismissed: ["task.isDismissed", "已忽略"] }[t.state];
+    if (!said) return null;
+    const of = { hub: find(current)?.hub, sid: t.sid }, k = sidOf(of), v = t.state === "started" && k && (state.agents || []).find((a) => sidOf(a) === k);
+    const st = v ? effectiveAgentStatus(v) : "";
+    return { href: k ? sidRoute(of) : "", st, says: STATUS_LABEL[st] || tx(...said) };
+  }
   // All a card shows: the same, it stands as it is through a redraw (patchTurnInPlace).
   function taskSig(t) {
-    return tlHash32(JSON.stringify([t, taskBusy.has(t.id), taskWay.get(t.id), curLang()]));
+    return tlHash32(JSON.stringify([t, taskNow(t), taskBusy.has(t.id), taskWay.get(t.id), curLang()]));
   }
   function taskCardHTML(t) {
+    const attrs = ` data-seg-key="task:${esc(t.id)}" data-task="${esc(t.id)}" data-sig="${esc(taskSig(t))}"`, now = taskNow(t);
+    if (now) {
+      const name = now.href ? `<a href="${esc(now.href)}">${esc(t.title)}</a>` : `<span>${esc(t.title)}</span>`;
+      return `<section class="task-row"${attrs}>${name}<small>${now.st ? `<span class="dot ${esc(now.st)}" aria-hidden="true"></span>` : ""}${esc(now.says)}</small></section>`;
+    }
     const going = t.state === "starting" || taskBusy.has(t.id), off = going ? " disabled" : "";
     const way = taskWay.get(t.id) || t.context || "fresh", dismiss = esc(tx("task.dismiss", "忽略这个建议"));
     const ways = [["fresh", tx("task.fresh", "全新上下文")], ["fork", tx("task.fork", "带上当前对话")], ["edit", tx("task.edit", "先编辑再开启")]];
     const brief = [t.prompt, t.background].filter(Boolean).join("\n\n");
-    return `<section class="task-card" data-seg-key="task:${esc(t.id)}" data-task="${esc(t.id)}" data-sig="${esc(taskSig(t))}">`
+    return `<section class="task-card"${attrs}>`
       + `<div class="task-head"><span class="task-tag"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="17" height="17" rx="5"/><path d="M8 11.5h7m-3.5-3.5v7"/></svg>${esc(tx("task.tag", "建议的新任务"))}</span><b title="${esc(t.title)}">${esc(t.title)}</b>`
       + `<button type="button" class="wrap-close" data-task-act="dismiss" title="${dismiss}" aria-label="${dismiss}"${off}>×</button></div>`
       + (brief ? `<details class="task-brief"><summary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>${esc(tx("task.brief", "任务说明"))}</summary><pre>${esc(brief)}</pre></details>` : "")
@@ -96,21 +143,22 @@
       + `<button type="button" class="btn small" data-task-act="here"${off}>${esc(tx("task.here", "在此处理"))}</button></div></section>`;
   }
 
-  // My answer to card id: the Hub takes the first one only. A start answers once the session runs; I stay here.
+  // My answer to card id: the Hub takes the first one only. A start answers once the session runs; I stay here. The card
+  // says what became of it, as the Hub will; one gone to a draft, or answered elsewhere, leaves.
   async function answerTask(id, act) {
     const th = $("#thread"), pane = current, v = asSent(find(pane)), t = currentTasks(th).find((x) => x.id === id);
     if (!t || !v || taskBusy.has(id)) return;
     const run = th._tasks.run;
     const way = taskWay.get(id) || t.context || "fresh", edit = act === "start" && way === "edit";
-    const leave = () => {
+    const settle = (now) => {
       taskWay.delete(id);
-      if (th._tasks?.run === run) th._tasks = { run, list: th._tasks.list.filter((x) => x.id !== id) };
+      if (th._tasks?.run === run) th._tasks = { run, list: th._tasks.list.flatMap((x) => (x.id !== id ? x : now ? { ...x, ...now } : [])) };
     };
     taskBusy.add(id);
     redrawTasks();
     try {
       const r = await api(paneURL(pane, "tasks/" + encodeURIComponent(id)), { body: { action: edit ? "edit" : act, context: act === "start" && !edit ? way : "" } });
-      leave();
+      settle(edit ? null : act === "start" ? { state: r.sent === false ? "unsent" : "started", sid: r.sid } : { state: act === "here" ? "here" : "dismissed" });
       if (edit) editTask(v, t);
       else if (act === "here") {
         await sendToRun(pane, v, tx("task.hereMsg", "在这里处理这个任务：{title}", { title: t.title }) + "\n\n" + (t.prompt || ""));
@@ -124,7 +172,7 @@
           { key: "task:" + id, action: { label: tx("projects.launchOpen", "打开会话"), run: () => { location.hash = "#/p/" + encodeURIComponent(r.pane_id); } } });
       }
     } catch (err) {
-      if (err.code === "task_gone") leave();
+      if (err.code === "task_gone") settle(null);
       toast(err.message, "attn");
     } finally {
       taskBusy.delete(id);
@@ -168,11 +216,26 @@
     if (t) card.dataset.sig = taskSig(t);
   });
 
-  // The end-of-turn boxes I closed, in this browser: each stays closed.
+  // The box's first answer, on ⌘ or Ctrl+Enter from the chat or its empty composer, which else takes it for a new line.
+  const wrapKeyHint = () => (/Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘↵" : "Ctrl ↵");
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.repeat || e.isComposing || view !== "pane") return;
+    const b = $("#thread .ask-card .btn[data-key]"), form = $("#composer");
+    if (!b || b.disabled || !b.getClientRects().length || paneInputEl().value || form._files?.length) return;
+    if (document.querySelector("dialog[open]") || drawerShell().isWorkerOpen()) return;
+    // The focus falls to the page when a redraw takes what had it (a card just answered): with no drawer open, the chat's.
+    const at = e.target === document.body && !drawerShell().isAnyRightOpen() ? $("#thread") : e.target;
+    if (!$("#detail").contains(at) || (!form.contains(at) && at.closest("a, button, input, textarea, select, [contenteditable]"))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    b.click();
+  }, true);
+
+  // The end-of-turn boxes I closed, in this browser: each stays closed. One the work waits on has no close button.
   const wrapKey = (m) => tlHash32([m.turn_id || "", m.started_at || 0, m.text || ""].join("|"));
   function wrapClosed(m) {
     const closed = store.get("closedWraps", []);
-    return Array.isArray(closed) && closed.includes(wrapKey(m));
+    return !m.blocked && Array.isArray(closed) && closed.includes(wrapKey(m));
   }
   // An app action does what Calico's own button does, its confirmation and all: the box only leads there.
   function onWrapAct(b) {

@@ -1945,6 +1945,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 #worker-drawer .dot.working, #worker-drawer .dot.starting,
 .td-worker .dot.working, .td-worker .dot.starting,
 .live-working .dot.working, .live-working .dot.starting,
+.task-row .dot.working, .task-row .dot.starting,
 .wd-startup-note .dot.working, .wd-startup-note .dot.starting,
 #detail .d-meta .dot.working, #detail .d-meta .dot.starting,
 #v-calico .d-meta .dot.working, #v-calico .d-meta .dot.starting {
@@ -1959,6 +1960,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   #worker-drawer .dot.working::after, #worker-drawer .dot.starting::after,
   .td-worker .dot.working::after, .td-worker .dot.starting::after,
   .live-working .dot.working::after, .live-working .dot.starting::after,
+  .task-row .dot.working::after, .task-row .dot.starting::after,
   .wd-startup-note .dot.working::after, .wd-startup-note .dot.starting::after,
   #detail .d-meta .dot.working::after, #detail .d-meta .dot.starting::after,
   #v-calico .d-meta .dot.working::after, #v-calico .d-meta .dot.starting::after {

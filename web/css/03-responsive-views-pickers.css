@@ -3317,6 +3317,8 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .ask-card[data-next] .recap { line-height: 1.65; text-wrap: pretty; }
 .ask-card[data-next] .opts { gap: 8px; margin-top: 2px; }
 :is(.ask-card[data-next], .task-acts) .btn:not(.primary) { font-weight: 400; }
+.ask-card[data-next] .btn[data-key]::after { content: attr(data-key); margin-left: 7px; font-size: 11.5px; opacity: .72; }
+#detail:has(> .composer.has-text) .btn[data-key]::after { content: none; }
 /* My answer is on its way (drawPaneEcho): the open box steps aside, and is back if it was not sent. */
 .thread:has(+ .pane-echo:not([hidden])) .ask-card[data-next].open { display: none; }
 .wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -3325,11 +3327,16 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 /* The list follows the latest message. Don't anchor the scroll position to it. */
 .turn-plan { overflow-anchor: none; }
 .turn-plan p { margin: 0 0 9px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; }
+.turn-plan small { display: block; margin: -5px 0 7px; font-size: 12px; color: var(--fg-3); }
+.turn-plan li button { display: block; font-size: 12px; font-weight: 400; }
+:is(.turn-running, .turn-plan li button) { padding: 0; border: 0; background: none; color: var(--fg-3); font-family: inherit; text-align: left; cursor: pointer; }
+.turn-running { align-self: flex-start; font-size: 13px; line-height: 20px; }
+:is(.turn-running, .turn-plan li button):hover { color: var(--fg); }
 .turn-plan ol { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--fg-2); }
-.turn-plan li { display: flex; align-items: center; gap: 9px; min-height: 27px; overflow-wrap: anywhere; }
+.turn-plan li { display: flex; align-items: flex-start; gap: 9px; padding: 3.5px 0; overflow-wrap: anywhere; }
 .turn-plan .is-done { color: var(--fg-3); }
 .turn-plan .is-active { color: var(--fg); font-weight: 500; }
-.tp-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
+.tp-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; }
 .tp-ico svg, .task-tag svg, :is(.task-brief, .wrap-done) > summary svg {
   width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
@@ -3348,6 +3355,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   .turn-plan.is-going .is-active > .tp-ico::before { animation: spin 1.15s linear infinite; }
   :is(.task-brief, .wrap-done) > summary svg { transition: transform .14s; }
 }
+/* A task answered: its name, the way to its session, and what became of it. */
+.task-row { display: flex; align-items: baseline; gap: 10px; font-size: 14px; line-height: 1.55; color: var(--fg-2); }
+.task-row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-row > a { color: var(--fg); text-decoration: none; }
+.task-row > a:hover { text-decoration: underline; }
+.task-row > small { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-3); }
 .task-head { align-items: center; gap: 9px; }
 .task-head > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .task-tag { display: flex; align-items: center; flex: none; gap: 6px; font-size: 12px; color: var(--fg-3); }
@@ -3371,6 +3384,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 
 @media (pointer: coarse) {
   :is(.ask-card[data-next], .task-acts) :is(.btn, .task-way, .pick) { min-height: 36px; }
+  .ask-card[data-next] .btn[data-key]::after { content: none; }
   /* Below 16px, iOS zooms the page in on focus. */
   input:where(:not([type=checkbox], [type=radio])), .mem-search-wrap .mem-search-input, .policy input[data-f=source], textarea, select, .composer textarea { font-size: 16px; }
   .mem-search-wrap { height: 42px; }

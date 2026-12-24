@@ -937,7 +937,7 @@
     if (m.name === "recap") {
       return `<div class="recap-note">${esc(m.input)}</div>`;
     }
-    const later = msgs.slice(idx + 1).some((x) => x?.kind === "user");
+    const after = msgs.slice(idx + 1), next = after.findIndex((x) => x?.kind === "user"), later = next >= 0;
     const box = m.name === "wrap_up";
     const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
     const isAskOpen = box ? !later : (isAsyncAsk ? (!m.output && !later) : !m.output);
@@ -954,23 +954,27 @@
         // A commit that can't be asked for here, and what only the Claude app can do, are said and no more.
         return a.action === "archive" || a.action === "new_session" ? "" : `<span class="opt">${esc(label || a.label || a.action.replace(/_/g, " "))}</span>`;
       }
-      return live ? `<button type="button" class="${cls}" data-act="ask-reply" data-text="${esc(a.label)}">${esc(a.label)}</button>` : `<span class="opt">${esc(a.label)}</span>`;
+      return live ? `<button type="button" class="${cls}" data-act="ask-reply" data-text="${esc(a.label)}"${!i && el.id === "thread" ? ` data-key="${wrapKeyHint()}" aria-keyshortcuts="Meta+Enter Control+Enter"` : ""}>${esc(a.label)}</button>` : `<span class="opt">${esc(a.label)}</span>`;
     }).join("");
     const recap = m.input ? `<div class="recap">${esc(m.input)}</div>` : "";
+    // The closing message may end on the box's question already: it is not asked twice.
+    const end = box && recap && String((later ? after.slice(0, next) : after).findLast((x) => x?.kind === "assistant" && x.text)?.text || "").replaceAll("**", "").trimEnd();
+    const asked = !!end && end.endsWith(m.text) && /(^|[\s。！？.!?])$/.test(end.slice(0, -m.text.length));
     // Answered, the box is its question in one line; opened, what it said and offered.
     if (box && later) {
+      if (asked) return "";
       return `<details class="wrap-done"><summary>${esc(m.text)}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></summary>`
         + recap + (opts ? `<div class="opts">${opts}</div>` : "") + `</details>`;
     }
-    const q = `<div class="q">${box ? "" : `<span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>`}${esc(m.text)}</div>`;
-    // The box is its recap, its question and its buttons, the close button beside its first line. That the work waits on
-    // the answer (blocked) is told to a screen reader here, and in the sidebar.
-    const said = live
+    const q = asked ? "" : `<div class="q">${box ? "" : `<span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>`}${esc(m.text)}</div>`;
+    // The box is its recap, its question and its buttons, the close button beside its first line. One the work waits on
+    // (blocked) has none; that is told to a screen reader here, and in the sidebar.
+    const said = live && !m.blocked
       ? `<div class="wrap-top">${recap || q}<button type="button" class="wrap-close" data-act="wrap-close" title="${esc(tx("wrap.close", "关闭"))}" aria-label="${esc(tx("wrap.close", "关闭"))}">×</button></div>${recap && q}`
       : recap + q;
     // An outside session whose actions say reveal (the Claude desktop app's) answers in that app.
     const reveal = el.id === "x-thread" && !!actsOf(shownExt()).reveal;
-    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}${live && m.blocked ? ` role="group" aria-label="${esc(tx("wrap.blocked", "等你回答后才能继续"))}"` : ""}>`
+    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}${live && (m.blocked || asked) ? ` role="group" aria-label="${esc(m.blocked ? tx("wrap.blocked", "等你回答后才能继续") : m.text)}"` : ""}>`
       + said
       + (opts ? `<div class="opts">${opts}</div>` : "")
       + (m.output ? `<div class="answer">${esc(m.output)}</div>`
@@ -1028,7 +1032,6 @@
         partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs));
       }
     }
-    let planAt = partsHtml.length; // where the turn's list goes: under the agent's last words, else under mine
 
     let stepSeq = 0;
     let stepSegCount = 0;
@@ -1123,21 +1126,21 @@
           && turn.segments.slice(si + 1).every((s) => s.kind === "compaction")
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
         if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork));
-        planAt = partsHtml.length;
       }
     }
-    if (turn.isLastTurn && cards?.plan) partsHtml.splice(planAt, 0, cards.plan);
+    if (turn.isLastTurn && cards) partsHtml.push(cards.running, cards.plan);
+    partsHtml.push(cards?.tasks.get(turn) || "");
 
     // The end-of-turn box, or its recap alone, under the closing reply. A personal chat shows it once the turn is over,
-    // and only while it asks: not a recap alone (its sidebar row says that), nor one I closed.
+    // and only while it asks: not a recap alone (its sidebar row says that), nor one I closed, nor beside a task that
+    // waits for me, unless the work waits on it.
     const wm = turn.wrap?.msg, shut = wm?.name === "wrap_up" && wrapClosed(wm);
-    if (wm && !(renderOpts.msgActs && (shut || wm.name === "recap" || (turn.isLastTurn && liveCtx?.isLiveWorking)))) {
+    if (wm && !(renderOpts.msgActs && (shut || wm.name === "recap" || (turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))))) {
       const said = shut ? { ...wm, name: "recap" } : wm;
       const wrapHtml = said.name === "wrap_up" || said.input ? renderTurnAsk(said, msgs, turn.wrap.index, el, liveCtx) : "";
       const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
       if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<\w+/, `$& data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}"`));
     }
-    partsHtml.push(cards?.tasks.get(turn) || "");
 
     if (renderOpts.awaitingFirstProgress && turn.isLastTurn && turn.segments.length === 0) {
       partsHtml.push(renderStartupRailHtml(tx("worker.startingOutput", "正在启动，等待首条输出…"), { solo: false, segKey: "startup-rail" }));
@@ -1659,7 +1662,8 @@
     if (drawnSession && drawnSession !== find(current)?.session) return false;
     const c = resolveThreadLiveContext(th);
     return !!th._lastLiveWorking !== !!c.isLiveWorking || !!th._lastLiveWaiting !== !!c.isWaiting
-      || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying;
+      || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying
+      || (th._cardsSig !== undefined && th._cardsSig !== cardsSig(th));
   }
   // A live card's answers (its choices and dialog keys) open only while its pane takes dialog answers, as listed
   // now; its terminal view stays. Run on each draw and refresh, since the card's HTML may stay as it was.

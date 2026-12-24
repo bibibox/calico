@@ -4,13 +4,12 @@ import "testing"
 
 // How a personal Claude Code turn ended, away from its chat: its sidebar row
 // says the recap's first sentence at rest, and that it waits on me while its box
-// does and is not closed, all else in the row as before; the composer suggests
+// does, all else in the row as before; the composer suggests
 // nothing beside a box that asks; another transcript leaves no old proposals.
 func TestWrapUpBeyondItsChat(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "02-sidebar-routing.js", "  function formatSidebarTodo(", "  // Custom alias first") +
 		cutJS(t, "02-sidebar-routing.js", "  function herdStateOf(", "  let sideRenderedOnce") +
-		cutJS(t, "12f-turn-dock.js", "  const wrapKey = ", "  function onWrapAct(") +
 		cutJS(t, "12b-agent-chat-stream.js", "  function resetChat(", "  // Next-line suggestion") +
 		cutJS(t, "12b-agent-chat-stream.js", "  function doneTurn(", "  function paneSuggester(") +
 		cutJS(t, "11-chat-feed.js", "  const chatFeeds = ", "  function chatFeedPatch(")
@@ -30,7 +29,7 @@ vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 
 // The sidebar row.
-const wrap = { recap: "已改好 v1.2。还没推送。", blocked: true, turn_id: "turn-9", started_at: 5, text: "推送吗？" };
+const wrap = { recap: "已改好 v1.2。还没推送。", blocked: true };
 const row = (status, w, more) => c.itemSpec({ is_agent: true, name: "mine", pane_id: "w1:p1", status, wrap: w, ...more }).patch;
 const line = (...a) => { const p = row(...a); return (p.subHtml ?? p.subText).replace(/<[^>]+>/g, ""); };
 assert.equal(line("done", { recap: wrap.recap }), "刚完工 · 已改好 v1.2。", "a next step only offered waits on nothing");
@@ -44,8 +43,6 @@ assert.equal(row("idle", wrap).subTitle, wrap.recap, "all of it in the hover");
 for (const [status, more] of [["working"], ["blocked"], ["error"], ["idle", { hub: "mac" }]]) {
   assert.equal(line(status, wrap, more), line(status, undefined, more), status + ": its own line stands");
 }
-saved.closedWraps = [vm.runInContext("wrapKey", c)({ kind: "ask", name: "wrap_up", input: wrap.recap, turn_id: "turn-9", started_at: 5, text: "推送吗？" })];
-assert.deepEqual([line("done", wrap), line("idle", wrap)], ["刚完工 · 已改好 v1.2。", "已改好 v1.2。"], "closed in the chat: its recap alone");
 
 // The composer's suggestion.
 const u = (n) => ({ kind: "user", turn_id: "t" + n, text: "q" }), a = (n) => ({ kind: "assistant", turn_id: "t" + n, text: "a", started_at: n });
@@ -64,9 +61,9 @@ join();
 es.on.reset({ data: "{}" });
 join();
 assert.deepEqual(got, [1, 1], "a view joining after a reset gets no old cards");
-th._tasks = { run: "w1:p1|b1", list: [{ id: "a" }] };
+Object.assign(th, { _tasks: { run: "w1:p1|b1", list: [{ id: "a" }] }, _cardsSig: "x" });
 c.resetChat();
-assert.equal(th._tasks, null, "nor does a chat emptied for another");
+assert.deepEqual([th._tasks, th._cardsSig], [null, undefined], "nor does a chat emptied for another, or it would draw on every event");
 `, code); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

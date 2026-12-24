@@ -45,7 +45,8 @@ func answerDesk(t *testing.T, s *Server, pick string) {
 }
 
 // A proposal is a card of its session's, once each and a few at a time, till it
-// is answered or withdrawn; nothing starts for it, and it outlives the Hub.
+// is answered, then a line without its brief, or withdrawn; nothing starts for
+// it, and it outlives the Hub.
 func TestSessionTaskCards(t *testing.T) {
 	r := newPaneRig(t)
 	s := r.h.srv
@@ -92,7 +93,9 @@ func TestSessionTaskCards(t *testing.T) {
 		t.Errorf("withdrawn from under the user: %v", err)
 	}
 	s.tasks.loaded, s.tasks.list = false, nil // the Hub starts again
-	if left := s.tasksOn("w1:p1"); len(left) != 1 || left[0].ID != ids[2] || left[0].State != taskOpen {
+	left := s.tasksOn("w1:p1")
+	if len(left) != 2 || left[0].ID != ids[1] || left[0].State != taskHere || left[0].Prompt+left[0].Background != "" ||
+		left[1].ID != ids[2] || left[1].State != taskOpen || left[1].Prompt == "" {
 		t.Errorf("left: %+v", left)
 	}
 	if other := s.tasksOn("w2:p1"); len(other) != 0 {
@@ -165,6 +168,9 @@ func TestSessionTaskStartsOnAClick(t *testing.T) {
 	}
 	if resp, _ = r.h.doOwner(http.MethodPost, "/api/panes/w1:p1/tasks/"+id, map[string]any{"action": "start"}); resp.StatusCode != 409 || len(r.sentNow()) != 2 {
 		t.Fatalf("a second click: %d, sent %q", resp.StatusCode, r.sentNow())
+	}
+	if on := s.tasksOn("w1:p1"); len(on) != 1 || on[0].State != taskStarted || on[0].SID != res.SID {
+		t.Fatalf("what became of it: %+v", on)
 	}
 	if _, err := taskTool(t, s, "w1:p1", "start_session", map[string]any{"proposal_id": id}); err == nil || !strings.Contains(err.Error(), "the user started it") {
 		t.Fatalf("started again by the model: %v", err)

@@ -1879,6 +1879,7 @@
       const sending = isBusy();
       if (opts.syncSendBtn) opts.syncSendBtn(sending);
       else if (btn) btn.disabled = sending || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1";
+      form.classList?.toggle?.("has-text", !!(input.value || form._files?.length));
       if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !String(input.value || "").trim() && hasUploading());
     };
     const syncAfterTextChange = () => {

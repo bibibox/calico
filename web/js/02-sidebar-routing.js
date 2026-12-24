@@ -15,11 +15,11 @@
     return { text, html };
   }
   // How the last turn of a personal Claude Code session here, at rest since, left things (the Hub's wrap,
-  // session_wrap.go): its recap's first sentence; asks while its box, not closed here, says the work waits on me.
+  // session_wrap.go): its recap's first sentence; asks while its box says the work waits on me.
   function wrapLine(v, herd) {
     const w = !v.hub && (herd === "unread" || herd === "read-done") ? v.wrap : null;
     if (!w?.recap) return null;
-    return { text: /^[\s\S]*?(?:[。！？\n]|[.!?](?=\s|$)|$)/.exec(w.recap)[0].trim(), full: w.recap, asks: !!w.blocked && !wrapClosed(w) };
+    return { text: /^[\s\S]*?(?:[。！？\n]|[.!?](?=\s|$)|$)/.exec(w.recap)[0].trim(), full: w.recap, asks: !!w.blocked };
   }
   function itemSpec(v, workerThreadMap = null, allEntries = null, opts = null) {
     const isRealAgent = v.is_agent && v.name !== ROUTER;

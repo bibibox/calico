@@ -50,6 +50,7 @@
     th._tailRawSig = "";
     th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
     th._tasks = null;
+    th._cardsSig = undefined;
     drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
   }
   // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)

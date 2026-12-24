@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +11,9 @@ import (
 
 const wrapTool = "mcp__ccd_turn__wrap_up"
 
-// The box a log ends on: shown once taken, named as the chat names it even when
-// its turn began before what is read, over a background notice, gone with my
-// next message; one that only offers a next step is its recap alone.
+// The box a log ends on: shown once taken, even when its turn began before what
+// is read, over a background notice, gone with my next message; one that only
+// offers a next step is its recap alone.
 func TestLastWrap(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.jsonl")
 	check := func(why string, want *wrapNote) {
@@ -31,15 +30,9 @@ func TestLastWrap(t *testing.T) {
 	check("not taken yet", nil)
 	appendLines(t, p, claudeSaid("w1", wrapRefused+": say it shorter. Call wrap_up again.", true))
 	check("refused", nil)
-	appendLines(t, p, strings.Replace(claudeToolUse("w2", wrapTool, blocked), `{`, `{"timestamp":"2026-12-24T01:00:00Z",`, 1), claudeSaid("w2", "Shown.", false),
+	appendLines(t, p, claudeToolUse("w2", wrapTool, blocked), claudeSaid("w2", "Shown.", false),
 		`{"type":"assistant","message":{"id":"end","stop_reason":"end_turn","content":[{"type":"text","text":"Built."}]}}`)
-	tr := newTranscript(p, "claude")
-	tr.openView()
-	i := slices.IndexFunc(tr.msgs, func(m *Message) bool { return m.Kind == "ask" })
-	if i < 0 || tr.msgs[i].TurnID == headTurnID || tr.msgs[i].StartedAt == 0 {
-		t.Fatalf("the chat's box: %d of %+v", i, tr.msgs)
-	}
-	box := &wrapNote{Recap: "Built. Not pushed.", Blocked: true, TurnID: tr.msgs[i].TurnID, StartedAt: tr.msgs[i].StartedAt, Text: "Push it?"}
+	box := &wrapNote{Recap: "Built. Not pushed.", Blocked: true}
 	check("taken", box)
 	if lastWrap(p) != lastWrap(p) {
 		t.Fatal("a log that did not change is read again")

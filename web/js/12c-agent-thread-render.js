@@ -1943,6 +1943,7 @@
         } else if (k.startsWith("task:")) { // the same proposal stands as it is: its brief open, its picker in use (taskSig)
           if (curChild.dataset.sig !== nextChild.dataset.sig) {
             curChild.dataset.sig = nextChild.dataset.sig;
+            curChild.className = nextChild.className; // answered, it is a line
             curChild.innerHTML = nextChild.innerHTML;
             dirtyNodes?.push(curChild);
           }
@@ -2205,7 +2206,7 @@
     if (turn.wrap?.msg?.name === "wrap_up") {
       parts.push(`wu:${turn.wrap.index < lastRealUserIdx ? "1" : "0"}${wrapClosed(turn.wrap.msg) ? "c" : ""}`);
     }
-    if (cards) parts.push("cd:" + hashField((turn.isLastTurn ? cards.plan : "") + (cards.tasks.get(turn) || "")));
+    if (cards) parts.push("cd:" + hashField((turn.isLastTurn ? cards.running + cards.plan + cards.asks : "") + (cards.tasks.get(turn) || "")));
     if (turn.isLastTurn) {
       parts.push(
         awaitingFirstProgress ? "B1" : "B0",

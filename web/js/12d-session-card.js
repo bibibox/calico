@@ -34,6 +34,7 @@
     // A sub-agent's card in the chat opens it too (the button shows where the card lists sub-agents), as does a
     // message sent to one (data-open-sub-id).
     thread.addEventListener?.("click", (e) => {
+      if (e.target.closest?.("[data-running]")) return openSessRunning(card);
       const b = e.target.closest?.("[data-open-sub], [data-open-sub-id]");
       if (!b) return;
       e.preventDefault();
@@ -196,6 +197,7 @@
     settleSessCalls(card, subs); // on every draw: the messages it brought may hold a call finished meanwhile
     if (sig === card.listSig) return;
     card.listSig = sig;
+    if (th.id === "thread") redrawOnLiveChange(th); // what runs behind the chat shows in it too
     const listed = (ov?.turns || []).map((t) => ({ ...t, label: sessTurnLabel(t.text) })).filter((t) => t.label);
     const turns = ready === 2 ? listed : [];
     card.list.innerHTML = turns.map((t) => {
@@ -312,6 +314,15 @@
       url: url + (url.includes("?") ? "&" : "?") + (what === "cmd" ? "task=" : "sub=") + encodeURIComponent(id),
     });
     openWorkerDrawer({ histId: key, archiveOnly: true, title });
+  }
+  // What the chat says still runs behind it (12f's data-running): the one that does, opened; of several, their list here,
+  // where the card shows.
+  function openSessRunning(card) {
+    const live = (list) => (list || []).filter((s) => s.status === "running"), subs = live(card.ov?.subagents), cmds = live(card.ov?.commands);
+    if (subs.length + cmds.length > 1 && card.root.getClientRects().length) {
+      card.tab = "subs";
+      renderSessOverview(card);
+    } else openSessSub(card, (subs[0] || cmds[0])?.id, subs.length ? "sub" : "cmd");
   }
   // Back to where it was called: the turn of its call, read in as a jump to my message reads it, then its card.
   function jumpToSessCall(t) {

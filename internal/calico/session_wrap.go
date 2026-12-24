@@ -8,14 +8,10 @@ import (
 
 // wrapNote is the end-of-turn box (askOf) a personal Claude Code session at
 // rest was left with, for its sidebar row: where things stand, and whether the
-// work waits on my answer. Only then does it name the box, as the chat's
-// Message has it: the page knows one I closed by that (wrapClosed).
+// work waits on my answer.
 type wrapNote struct {
-	Recap     string `json:"recap"`
-	Blocked   bool   `json:"blocked,omitempty"`
-	TurnID    string `json:"turn_id,omitempty"`
-	StartedAt int64  `json:"started_at,omitempty"`
-	Text      string `json:"text,omitempty"`
+	Recap   string `json:"recap"`
+	Blocked bool   `json:"blocked,omitempty"`
 }
 
 // wrapTail is how much of a log's end is read for its box, which comes right
@@ -61,12 +57,7 @@ func lastWrap(path string) *wrapNote {
 			continue
 		}
 		if recap := clip(m.Input, maxOutput); recap != "" {
-			now.wrap = &wrapNote{Recap: recap}
-			if m.Blocked {
-				// ponytail: a blocked turn longer than the tail is read back to its start, once per change, as its chat is
-				t.fillHeadTurn()
-				now.wrap.Blocked, now.wrap.TurnID, now.wrap.StartedAt, now.wrap.Text = true, m.TurnID, m.StartedAt, m.Text
-			}
+			now.wrap = &wrapNote{Recap: recap, Blocked: m.Blocked}
 		}
 		break
 	}

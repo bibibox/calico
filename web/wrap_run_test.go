@@ -30,7 +30,7 @@ Object.defineProperty(th, "innerHTML", { set() { th.cards = []; } });
 Object.assign(composer, { hidden: false, _sendText: (t) => did.push("send " + t) });
 const pane = { pane_id: PANE, sid: "s1", binding: "b1" };
 let live = { isEnded: false }, click;
-const c = { console, setTimeout, clearTimeout, view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
+const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: () => "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
   document: { hidden: false, addEventListener: (t, f) => { if (t === "click") click = f; } },
   requestAnimationFrame: (f) => frames.push(f), cancelAnimationFrame: () => { frames.length = 0; }, routeReq: () => ({}), esClosedState: () => 2,
   openES: (url) => { const es = { url, on: {}, readyState: 1, addEventListener(t, f) { this.on[t] = f; }, close() { this.readyState = 2; } }; streams.push(es); return es; },

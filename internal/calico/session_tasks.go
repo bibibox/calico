@@ -23,7 +23,7 @@ import (
 // Tasks a personal Claude Code session here puts to the human as sessions of
 // their own (its start_session and dismiss_task, claude_tools.go). A proposal
 // is a card in the session's chat, open till it is answered, withdrawn
-// or a week old; an offer, or a start the user is said to have asked for, is a
+// or a week old, then a line saying what became of it; an offer, or a start the user is said to have asked for, is a
 // question on the pane's desk (agent_asks.go) the call waits on. The Hub keeps
 // them: a card is never read off a log, and a session starts only on a click
 // here, once, whatever the model says it was told.
@@ -40,7 +40,8 @@ const (
 	taskUnsent   = "unsent"    // its session is up, the brief left for the user to send there
 	taskEditing  = "editing"   // a draft on the new-session page, no session yet
 	taskHere     = "here"      // to be done in the session that proposed it
-	taskGone     = "dismissed" // passed over, or withdrawn
+	taskGone     = "dismissed" // passed over
+	taskBack     = "withdrawn" // by the session that proposed it
 
 	taskKeep     = 7 * 24 * time.Hour
 	chosenKeep   = time.Hour
@@ -65,6 +66,7 @@ type sessionTask struct {
 	Born       time.Time `json:"born"`              // the run of Pane that proposed it (Herdr.BornAt)
 	Session    string    `json:"session,omitempty"` // its Claude session, whichever pane reopens that
 	Started    string    `json:"started,omitempty"` // the pane it runs in
+	SID        string    `json:"sid,omitempty"`     // and this Hub's record of the session there, whichever pane has it later
 }
 
 type taskDesk struct {
@@ -123,14 +125,22 @@ func (t *sessionTask) of(pane string, born time.Time, session string) bool {
 	return t.Pane == pane && !born.IsZero() && t.Born.Equal(born)
 }
 
-// tasksOn are the cards the session in pane shows, those starting among them.
+// tasksOn are the tasks the session in pane shows: the cards, those starting
+// among them, and what became of the others, their briefs left out.
 func (s *Server) tasksOn(pane string) []sessionTask {
 	born, session := s.taskOwner(pane)
 	out := []sessionTask{}
 	s.withTasks(func(d *taskDesk) bool {
 		for _, t := range d.list {
-			if (t.State == taskOpen || t.State == taskStarting) && t.of(pane, born, session) {
-				out = append(out, *t)
+			if !t.of(pane, born, session) {
+				continue
+			}
+			switch o := *t; t.State {
+			case taskStarted, taskUnsent, taskHere, taskGone:
+				o.Prompt, o.Background = "", ""
+				out = append(out, o)
+			case taskOpen, taskStarting:
+				out = append(out, o)
 			}
 		}
 		return false
@@ -416,13 +426,13 @@ func (s *Server) startProposal(ctx context.Context, pane string, a taskArgs) (st
 }
 
 func (s *Server) withdrawTask(pane, id string) (string, error) {
-	t, found, ok := s.moveTask(pane, id, []string{taskOpen, taskChosen}, taskGone, nil)
+	t, found, ok := s.moveTask(pane, id, []string{taskOpen, taskChosen}, taskBack, nil)
 	switch {
 	case !found:
 		return "", errors.New("Not withdrawn: this session has no such proposal; one goes a week after it was made.")
 	case ok:
 		return "Withdrawn: its card is gone.", nil
-	case t.State == taskGone:
+	case t.State == taskGone || t.State == taskBack:
 		return "It has left already: " + t.stands() + ".", nil
 	}
 	return "", errors.New("Not withdrawn: " + t.stands() + ".")
@@ -559,6 +569,7 @@ func (s *Server) runTask(ctx context.Context, pane string, t sessionTask) (map[s
 		}
 		d.list[i].State = to
 		d.list[i].Started, _ = res["pane_id"].(string)
+		d.list[i].SID, _ = res["sid"].(string)
 		return true
 	})
 	return res, err

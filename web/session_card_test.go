@@ -60,10 +60,10 @@ const ctx = vm.createContext({
 });
 vm.runInContext(["clearSessCard", "setSessCardRaw", "openSessCard", "pokeSessOverview", "fetchSessOverview",
   "sessTurnLabel", "renderSessOverview", "jumpToSessTurn", "sessTurnNode", "dropSessJumps", "syncSessTurnCur",
-  "renderSessSubs", "sessSubStatus", "openSessSub", "syncSessSubDrawer", "refreshSessSubDrawer", "settleSessCalls", "jumpToSessCall",
+  "renderSessSubs", "sessSubStatus", "openSessSub", "openSessRunning", "syncSessSubDrawer", "refreshSessSubDrawer", "settleSessCalls", "jumpToSessCall",
   "workerLiveCtx", "idleLiveCtx", "endedLiveCtx", "sessEnded", "syncSessCardEnded", "buildTlStep", "renderTlStep",
   "sessHold", "sessPollIn", "sessStopped", "sessRunning", "sessCmdStatus", "sessCmdTook", "loadSessCmd"].map(extractFn).join("\n")
-  + "\n;globalThis.__t = { clearSessCard, setSessCardRaw, openSessCard, pokeSessOverview, fetchSessOverview, renderSessOverview, jumpToSessTurn, dropSessJumps, syncSessTurnCur, openSessSub, jumpToSessCall, syncSessSubDrawer, workerLiveCtx, refreshSessSubDrawer, syncSessCardEnded, buildTlStep, renderTlStep, loadSessCmd };", ctx);
+  + "\n;globalThis.__t = { clearSessCard, setSessCardRaw, openSessCard, pokeSessOverview, fetchSessOverview, renderSessOverview, jumpToSessTurn, dropSessJumps, syncSessTurnCur, openSessSub, openSessRunning, jumpToSessCall, syncSessSubDrawer, workerLiveCtx, refreshSessSubDrawer, syncSessCardEnded, buildTlStep, renderTlStep, loadSessCmd };", ctx);
 // syncSessTurnCur reads the page; until the test sets one up there is none to read.
 ctx.scroller = () => ({ getBoundingClientRect: () => ({ height: 0 }) });
 const T = ctx.__t;
@@ -719,11 +719,13 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     // Its click opens it.
     const on = {};
     const box = vm.createContext({ $: () => null, scroller: () => ({ addEventListener() {} }), syncSessTurnCurSoon() {}, ResizeObserver: undefined,
-      jumpToSessTurn() {}, openSessSub: (card, id) => box.opened.push(id), opened: [] });
+      jumpToSessTurn() {}, openSessSub: (card, id) => box.opened.push(id), openSessRunning: () => box.opened.push("running"), opened: [] });
     vm.runInContext(extractFn("mountSessCard") + ";globalThis.__mount = mountSessCard;", box);
     box.__mount({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: null }, { closest() {}, addEventListener: (t, fn) => { on[t] = fn; } });
-    on.click({ target: { closest: () => ({ dataset: { openSubId: "ab1" } }) }, preventDefault() {} });
-    assert.deepEqual(box.opened, ["ab1"]);
+    const click = (sel, dataset) => on.click({ target: { closest: (s) => (s.includes(sel) ? { dataset } : null) }, preventDefault() {} });
+    click("[data-open-sub-id]", { openSubId: "ab1" });
+    click("[data-running]", {});
+    assert.deepEqual(box.opened, ["ab1", "running"]);
   }
 
   // Background commands beside sub-agents: the tab "子任务 N" counts both, each kind its own group while it
@@ -752,6 +754,18 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     T.openSessSub(s, "bfail1", "cmd");
     const ck = opened.pop().histId, ct = sub(ck);
     assert.ok(ck.startsWith("cmd:") && ct.cmd.id === "bfail1" && !ct.sub && ct.url === "/api/panes/w1%3Ap1/subagent?task=bfail1");
+    // What the chat says still runs: several, their list here; where the card is not shown, or for one alone, that one.
+    s.tab = "turns";
+    s.root.getClientRects = () => [1];
+    T.openSessRunning(s);
+    assert.deepEqual([s.tab, opened.length], ["subs", 0]);
+    s.root.getClientRects = () => [];
+    T.openSessRunning(s);
+    assert.ok(opened.pop().histId.startsWith("sub:"));
+    s.ov = { ...s.ov, v: "c5", subagents: [] }; s.ovV = "c5";
+    s.root.getClientRects = () => [1];
+    T.openSessRunning(s);
+    assert.ok(opened.pop().histId.includes(":brun12:"));
     const shown = { innerHTML: "", _cmdShown: "", scrollTop: 0 };
     Object.assign(ctx, { activeWorkerKey: ck, wdHistId: ck, wdThreadEl: shown, resetWdChatStateOnly() {},
       scroller: () => ({ scrollHeight: 100, scrollTop: 0, clientHeight: 50 }),
