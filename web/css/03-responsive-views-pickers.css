@@ -3277,11 +3277,11 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 /* a question to you inside a session's thread */
 .ask-card { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 8px; }
 .ask-card.open { border-color: color-mix(in srgb, var(--attn) 45%, var(--line)); }
-.ask-card .recap { color: var(--fg-2); font-size: 13px; }
+:is(.ask-card, .wrap-done) .recap { color: var(--fg-2); font-size: 13px; }
 .ask-card .q { display: flex; align-items: baseline; gap: 8px; font-weight: 500; }
 .ask-card .q .dot { transform: translateY(-1px); }
-.ask-card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ask-card .opt { font-size: 12.5px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--fg-2); }
+:is(.ask-card, .wrap-done) .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+:is(.ask-card, .wrap-done) .opt { font-size: 12.5px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--fg-2); }
 .ask-card .answer { font-size: 13px; color: var(--fg-2); white-space: pre-wrap; }
 .ask-card .where { font-size: 12px; color: var(--fg-3); }
 
@@ -3317,6 +3317,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .ask-card[data-next] .recap { line-height: 1.65; text-wrap: pretty; }
 .ask-card[data-next] .opts { gap: 8px; margin-top: 2px; }
 :is(.ask-card[data-next], .task-acts) .btn:not(.primary) { font-weight: 400; }
+/* My answer is on its way (drawPaneEcho): the open box steps aside, and is back if it was not sent. */
+.thread:has(+ .pane-echo:not([hidden])) .ask-card[data-next].open { display: none; }
+.wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.wrap-done > :is(.recap, .opts) { margin-top: 6px; }
 
 /* The list follows the latest message. Don't anchor the scroll position to it. */
 .turn-plan { overflow-anchor: none; }
@@ -3326,19 +3330,23 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .turn-plan .is-done { color: var(--fg-3); }
 .turn-plan .is-active { color: var(--fg); font-weight: 500; }
 .tp-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
-.tp-ico svg, .task-tag svg, .task-brief summary svg {
+.tp-ico svg, .task-tag svg, :is(.task-brief, .wrap-done) > summary svg {
   width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
 .tp-ico svg { stroke-width: 2.2; }
 .tp-ico:empty::before {
   content: ""; box-sizing: border-box; width: 7px; height: 7px; border: 1.3px solid var(--line-2); border-radius: 50%;
 }
+/* The step in hand: a dot in a ring while nothing runs, a turning arc while the turn goes on. */
 .is-active > .tp-ico::before {
-  width: 13px; height: 13px; border-width: 1.8px; border-top-color: var(--lead-bg); border-left-color: var(--lead-bg);
+  width: 13px; height: 13px; border: 1.5px solid var(--fg-3); background: radial-gradient(circle, var(--fg-3) 2px, transparent 2.5px);
+}
+.is-going .is-active > .tp-ico::before {
+  border: 1.8px solid var(--line-2); border-top-color: var(--lead-bg); border-left-color: var(--lead-bg); background: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .turn-plan.is-going .is-active > .tp-ico::before { animation: spin 1.15s linear infinite; }
-  .task-brief summary svg { transition: transform .14s; }
+  :is(.task-brief, .wrap-done) > summary svg { transition: transform .14s; }
 }
 .task-head { align-items: center; gap: 9px; }
 .task-head > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
@@ -3346,9 +3354,11 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .task-tag svg { width: 15px; height: 15px; }
 .task-tag::after { content: ""; width: 1px; height: 12px; margin: 0 2px 0 4px; background: var(--line-2); }
 .task-brief { margin-top: 8px; font-size: 13px; color: var(--fg-2); }
-.task-brief > summary { display: inline-flex; align-items: center; gap: 3px; list-style: none; cursor: pointer; }
-.task-brief > summary::-webkit-details-marker { display: none; }
-.task-brief[open] summary svg { transform: rotate(90deg); }
+.task-brief > summary { display: inline-flex; align-items: center; gap: 3px; }
+:is(.task-brief, .wrap-done) > summary { list-style: none; cursor: pointer; }
+:is(.task-brief, .wrap-done) > summary::-webkit-details-marker { display: none; }
+:is(.task-brief, .wrap-done)[open] > summary svg { transform: rotate(90deg); }
+.wrap-done > summary svg { margin-left: 4px; vertical-align: -2px; color: var(--fg-3); }
 .task-brief > pre { max-height: 180px; margin: 6px 0 0; padding-left: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .task-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .task-acts > :is(.task-way, .pick) {

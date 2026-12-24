@@ -957,6 +957,11 @@
       return live ? `<button type="button" class="${cls}" data-act="ask-reply" data-text="${esc(a.label)}">${esc(a.label)}</button>` : `<span class="opt">${esc(a.label)}</span>`;
     }).join("");
     const recap = m.input ? `<div class="recap">${esc(m.input)}</div>` : "";
+    // Answered, the box is its question in one line; opened, what it said and offered.
+    if (box && later) {
+      return `<details class="wrap-done"><summary>${esc(m.text)}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></summary>`
+        + recap + (opts ? `<div class="opts">${opts}</div>` : "") + `</details>`;
+    }
     const q = `<div class="q">${box ? "" : `<span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>`}${esc(m.text)}</div>`;
     // The box is its recap, its question and its buttons, the close button beside its first line. That the work waits on
     // the answer (blocked) is told to a screen reader here, and in the sidebar.
@@ -1130,7 +1135,7 @@
       const said = shut ? { ...wm, name: "recap" } : wm;
       const wrapHtml = said.name === "wrap_up" || said.input ? renderTurnAsk(said, msgs, turn.wrap.index, el, liveCtx) : "";
       const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
-      if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<div /, `<div data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}" `));
+      if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<\w+/, `$& data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}"`));
     }
     partsHtml.push(cards?.tasks.get(turn) || "");
 

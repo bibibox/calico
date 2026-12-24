@@ -16,13 +16,15 @@
       const todos = m?.name === TURN_PLAN_TOOL ? parseWorkerTodoMsg(m) : null;
       return todos && { todos, intro: m.text || "" };
     };
+    // Claude Code logs my interrupting it as a message of mine: the list it cut short is still that turn's.
+    const mine = (m) => m?.kind === "user" && !/^\[Request interrupted by user/.test(m.text || "");
     let i = msgs.length - 1;
-    for (; i >= 0 && msgs[i]?.kind !== "user"; i--) {
+    for (; i >= 0 && !mine(msgs[i]); i--) {
       if (msgs[i]?.kind === "ask" && (msgs[i].name === "wrap_up" || msgs[i].name === "recap")) return null;
       const plan = read(msgs[i]);
       if (plan) return plan;
     }
-    const id = msgs.at(-1)?.turn_id;
+    const id = msgs[0]?.turn_id;
     return i < 0 && held?.turn_id && (!id || held.turn_id === id) ? read(held) : null;
   }
   function planCardHTML({ todos, intro }, going) {
@@ -41,13 +43,20 @@
     const startedBy = (turn) => { const at = Number((turn.user || turn.rawItems[0])?.msg.started_at) || 0; return at > 0 && at <= made; };
     return turns.find(named) || turns.findLast(startedBy) || turns[turns.length - 1];
   }
+  // Whether the turn's list still stands: till its final reply, for good if it was cut short of one; past it only while
+  // sub-agents it left running will wake it. A background command alone keeps no list up: the header says one runs.
+  // ponytail: a sub-agent launched too early in a long turn to be among the messages here goes unseen
+  function planStands(turn) {
+    const last = turn.rawItems.findLast(({ msg: m }) => m.kind !== "compaction")?.msg;
+    return last?.phase !== "final" || turn.rawItems.some(({ msg: m }) => m.subagent?.background && m.status === "running");
+  }
   // What a personal chat's turns show beside their messages: plan, in the last; tasks, by turn, key telling which and
   // where. The last turn is marked with all of it: its reply streams on as it is only while this stands (12a).
   function turnCards(el, turns, msgs, live) {
     const cards = { plan: "", tasks: new Map(), key: "" }, tail = turns[turns.length - 1];
     if (!tail || live.isEnded) return cards;
     const going = liveTurnOpen(live), plan = el._msgs ? turnPlan(msgs, el._serverPlan) : null; // not kept messages', maybe another run's
-    if (plan && (going || plan.todos.done < plan.todos.total)) cards.plan = planCardHTML(plan, going);
+    if (plan && planStands(tail) && (going || plan.todos.done < plan.todos.total)) cards.plan = planCardHTML(plan, going && !live.isBlocked);
     for (const t of currentTasks(el)) {
       const turn = taskTurn(turns, t);
       cards.tasks.set(turn, (cards.tasks.get(turn) || "") + taskCardHTML(t));

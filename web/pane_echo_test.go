@@ -27,11 +27,11 @@ const th = { childElementCount: 3, _restore: { scrollTop: 40 }, near: false };
 const box = { _echoBound: true, querySelectorAll: () => [] };
 const sticks = [];
 const ctx = { $: (s) => (s === "#thread" ? th : box), view: "pane", current: "p1", curMode: () => "chat", find: () => ({}), actsOf: () => ({ echo: true }),
-  paneEchoes: new Map(), echoSeen: "", threadMsgs: () => [], turnAt: () => -1, setTimeout: () => 0, PANE_ECHO_TTL_MS: 0, tx, esc,
+  paneEchoes: new Map(), echoSeen: "", threadMsgs: () => [], turnAt: () => -1, setTimeout: () => 0, clearTimeout() {}, PANE_ECHO_TTL_MS: 0, tx, esc,
   nearBottom: (el) => el.near, stick: (el, was) => { sticks.push(was); if (was) el.near = true; }, pruneEchoes() {},
   paneEchoItems: () => (ctx.paneEchoes.get(ctx.current)?.items || []).map((it) => ({ text: it.text, item: it, st: "sending" })),
   parseUserParts: (text) => ({ text, hasBubbleContent: true }), renderUserAttachments: () => "", renderWorkerUserBubble: (p) => p.text, echoStateHTML: () => "" };
-const F = load(ctx, ["echoPaneSend", "drawPaneEcho"]);
+const F = load(ctx, ["echoPaneSend", "drawPaneEcho", "dropPaneEcho"]);
 const send = () => new Promise(() => {});
 F.echoPaneSend("p1", "hi", send);
 assert.deepEqual([th.near, th._restore, box.hidden], [true, null, false], "sent while reading up: the chat goes to its end, its place to return to dropped");
@@ -51,6 +51,13 @@ th.near = false;
 th._restore = null;
 F.echoPaneSend("p2", "first task", send, true);
 assert.equal(th.near, false, "a launch's first task moves no other chat");
+// The box answered steps aside while its answer shows here (CSS); that refused, it is back and answers again.
+const held = [{ disabled: true }, { disabled: true }];
+th.querySelectorAll = (s) => (s === ".ask-card[data-next].open button" ? held : []);
+F.echoPaneSend("p1", "提交", () => Promise.reject(new Error("refused"))).then(() => assert.fail("sent"), (err) => {
+  assert.equal(err.message, "refused");
+  assert.ok(held.every((b) => !b.disabled) && ctx.paneEchoes.get("p1").items.length === 1);
+});
 
 // What a waiting message says and offers: both agents take it once their step ends; Codex's send-now ends the turn, and says so.
 const st = { tx, esc, current: "p1", find: () => ({ kind: st.kind }), echoBusy: new Set(), paneQueues: new Map(), echoCan: {} };

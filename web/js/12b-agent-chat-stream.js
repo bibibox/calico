@@ -323,6 +323,8 @@
     clearTimeout(item.timer);
     q.items.splice(i, 1);
     if (!q.items.length) paneEchoes.delete(paneId);
+    // An end-of-turn box it answered is back with it gone, and takes an answer again.
+    for (const b of $("#thread").querySelectorAll(".ask-card[data-next].open button")) b.disabled = false;
     drawPaneEcho();
   }
   const queueKey = (e) => e.at + "\n" + e.text;
@@ -2159,7 +2161,7 @@
     const b = ev.target.closest("[data-act=ask-reply]");
     // One drawn before its run ended (history, an ended worker) answers nothing: its redraw shows it read only.
     if (!b || resolveThreadLiveContext(b.closest(".thread")).isEnded || !wrapCurrent(b)) return;
-    // One answer: the box takes no more till it is drawn again (its message in, or refused and back in the draft).
+    // One answer: the box takes no more till it is drawn again, its message in, or that was not sent (dropPaneEcho).
     const btns = [...(b.closest(".ask-card")?.querySelectorAll?.("button") || [])], hold = (on) => { for (const x of btns) x.disabled = on; };
     hold(true);
     if (b.closest("#worker-drawer") && wdPaneId) {

@@ -9,8 +9,8 @@ import (
 // The end of a personal Claude Code turn: its box sits under the closing reply
 // though the call came before it: its recap with the close button beside it, its
 // question, replies in order with the agent's pick first, app actions only in a
-// live pane's chat. What the work waits on is marked, no heading over it. An
-// agent's own question looks as ever.
+// live pane's chat. What the work waits on is marked, no heading over it.
+// Answered, it folds to its question. An agent's own question looks as ever.
 func TestWrapUpBox(t *testing.T) {
 	t.Parallel()
 	tmpJS := filepath.Join(t.TempDir(), "app.js")
@@ -62,10 +62,13 @@ assert.match(waits, /data-next="blocked" role="group" aria-label="等你回答�
 assert.equal(words(waits), words(html), "told apart, not drawn apart");
 assert.match(draw(box({ input: "" }), "thread", idle), /<div class="wrap-top"><div class="q">提交吗？<\/div><button[^>]*>×<\/button><\/div><div class="opts">/, "no recap: beside the question");
 assert.doesNotMatch(draw(box(), "x-thread", idle), /wrap-app/, "an outside session's has no action here");
-for (const [why, old] of [["ended", draw(box(), "thread", { isEnded: true })], ["answered", draw(box(), "thread", idle, [user, box(), { kind: "user", text: "提交" }])]]) {
-  assert.doesNotMatch(old, /<button/, why + ": nothing left to press");
-  assert.match(old, /改好了，没提交[\s\S]*提交吗？/);
-}
+const ended = draw(box(), "thread", { isEnded: true });
+assert.doesNotMatch(ended, /<button/, "ended: nothing left to press");
+assert.match(ended, /^<div class="ask-card open"[\s\S]*改好了，没提交[\s\S]*提交吗？/);
+const answered = draw(box(), "thread", idle, [user, box(), { kind: "user", text: "提交" }]);
+assert.match(answered, /^<details class="wrap-done"><summary>提交吗？<svg/, "answered: its question alone, folded");
+assert.equal(words(answered), "|提交吗？|改好了，没提交|提交|merge|", "opened, what it said and offered");
+assert.doesNotMatch(answered, /<button|ask-card/);
 assert.match(draw({ kind: "ask", name: "AskUserQuestion", text: "哪个？", options: ["A"] }, "thread", idle), /^<div class="ask-card open"><div class="q"><span class="dot blocked"><\/span>哪个？<\/div>/, "an agent's own question as ever");
 assert.equal(draw({ kind: "ask", name: "recap", input: "都好了" }, "thread", idle), '<div class="recap-note">都好了</div>', "a recap alone asks nothing");
 `, tmpJS); err != nil {
@@ -74,11 +77,11 @@ assert.equal(draw({ kind: "ask", name: "recap", input: "都好了" }, "thread", 
 }
 
 // What a personal chat's turns show beside their messages: the list of the one
-// under way, gone with a new message, once wrapped up or once it is done and
-// over; the Hub's proposals, each under the turn it came from, answered there
-// once, started as picked or sent to this chat over whatever is being written.
-// The box's app actions lead to Calico's own dialogs, and one closed stays
-// closed.
+// under way, gone with a new message, once wrapped up or once the turn is over,
+// unless it was cut short or sub-agents still run; the Hub's proposals, each
+// under the turn it came from, answered there once, started as picked or sent to
+// this chat over whatever is being written. The box's app actions lead to
+// Calico's own dialogs, and one closed stays closed.
 func TestTurnDock(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "13-worker-timeline.js", "  function tlIsPlanToolName(", "  function tlActiveLiveHeadline(") +
@@ -93,7 +96,7 @@ let answer = async () => ({ ok: true }), live = { isLiveWorking: true }, direct 
 const th = el("#thread");
 el("#composer")._sendText = (t) => sent.push(t);
 const c = { console, view: "pane", current: "w1:p1", location: { hash: "" }, $: el, esc: String, tx: (k, zh, p) => zh.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? ""), curMode: () => "chat",
-  find: (id) => Object.assign(row, { pane_id: id }), asSent: (o) => (o ? { ...o } : null), sidOf: (o) => (o.sid ? "k:" + o.sid : ""), newOpId: () => "op", isShell: () => false, isCalicoOwned: () => false, resolveThreadLiveContext: () => live, liveTurnOpen: (l) => !!l.isLiveWorking,
+  find: (id) => Object.assign(row, { pane_id: id }), asSent: (o) => (o ? { ...o } : null), sidOf: (o) => (o.sid ? "k:" + o.sid : ""), newOpId: () => "op", isShell: () => false, isCalicoOwned: () => false, resolveThreadLiveContext: () => live, liveTurnOpen: (l) => !!(l.isLiveWorking || l.isBlocked),
   threadMsgs: (e) => e._msgs, setText: (e, t) => { e.textContent = t; }, curLang: () => "zh", hashField: String, turnMemo: (t) => (t.memo ||= {}), tlHash32: String,
   store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } }, api: (url, o) => { calls.push([url, JSON.parse(JSON.stringify(o.body))]); return answer(); }, paneURL: (id, rest) => id + "/" + rest,
   sendMessageToPane: (...a) => direct(...a), noteLaunch: (r) => "s:" + r.pane_id, paneComposer: { putBack: (key, text) => did.push("draft " + key + "|" + text) }, loadSessions() {}, toast: (m, kind, o) => { said.push(m); c.jump = o?.action; }, closeLiveSession: (o) => did.push("close " + o.pane.pane_id),
@@ -122,7 +125,23 @@ const on = { isLiveWorking: true }, off = { isLiveWorking: false }, wrapped = (n
 assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b\n[ ] c")], on), [true, "先看一眼", "done a", "active b", "pending c"], "as the last call left it");
 assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), [true, "先看一眼", "done a", "done b"]);
 assert.equal(shown([user, plan("[x] a\n[x] b")], off), "", "done and over");
-assert.deepEqual(shown([user, plan("[x] a\n[>] b")], off), [false, "先看一眼", "done a", "active b"], "stopped half way: it stands still");
+const half = plan("[x] a\n[>] b"), still = [false, "先看一眼", "done a", "active b"];
+const words = (phase) => ({ kind: "assistant", text: "还在等", phase }), agent = (status) => ({ kind: "tool", name: "Agent", status, subagent: { background: true } });
+assert.deepEqual(shown([user, half], off), still, "stopped half way: it stands still");
+assert.deepEqual(shown([user, half, words()], off), still, "cut short in its words too");
+for (const by of ["", " for tool use"]) {
+  const cut = { kind: "user", text: "[Request interrupted by user" + by + "]" };
+  assert.deepEqual(shown([user, half, cut], off), still, "interrupted" + by);
+  assert.equal(shown([user, half, cut, user], off), "", "till my next message");
+}
+assert.deepEqual(shown([user, half], { isBlocked: true }), still, "still while it waits for my leave");
+const shell = { kind: "tool", name: "Bash", status: "done", output: "Command running in background with ID: b1" };
+assert.equal(shown([user, half, shell, words("final")], off), "", "the turn over, a background command or not");
+assert.equal(shown([user, half, shell, words("final")], on), "", "nor back while my next message is on its way");
+assert.deepEqual(shown([user, half, shell, words("final"), shell], on), [true, ...still.slice(1)], "back as the turn is woken and works on");
+assert.equal(shown([user, half, words("final"), { kind: "compaction" }], off), "");
+assert.deepEqual(shown([user, half, agent("running"), words("final")], off), still, "sub-agents it waits for");
+assert.equal(shown([user, half, agent("done"), words("final")], off), "");
 for (const name of ["wrap_up", "recap"]) {
   assert.equal(shown([user, plan("[x] a\n[x] b"), wrapped(name)], on), "", name + ": over with, though the closing message is yet to come");
   assert.deepEqual(shown([user, plan("[x] a"), wrapped(name), plan("[>] c")], on), [true, "先看一眼", "active c"], "a new list after it");
@@ -130,6 +149,9 @@ for (const name of ["wrap_up", "recap"]) {
 assert.equal(shown([user, plan("[>] a\n[ ] b"), user], on), "", "a new message leaves the old list");
 assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, { ...plan("[>] a"), turn_id: "t1" }), [true, "先看一眼", "active a"], "a turn longer than the messages here");
 assert.equal(shown([{ kind: "tool", name: "Bash" }], on, plan("[>] a")), "", "a list of an older turn");
+const long = [{ kind: "tool", name: "Bash", turn_id: "t1" }, { kind: "user", text: "[Request interrupted by user]", turn_id: "t2" }];
+assert.deepEqual(shown(long, off, { ...half, turn_id: "t1" }), still, "a long turn interrupted");
+assert.equal(shown(long, off, { ...half, turn_id: "t0" }), "", "not an older turn's");
 assert.equal(shown([user, { ...plan("[>] a"), name: "update_plan" }], on), "", "Codex's own");
 assert.equal(shown([user, plan("[>] a")], { isEnded: true }), "");
 th._msgs = null;

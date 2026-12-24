@@ -1745,6 +1745,25 @@ async function paneTurnCardsTest() {
   H.flushRAF(2);
   assert.deepEqual(keys(), ["cap:c-2"], "a long turn without its own plan never inherits a previous turn's");
 
+  // The turn over with steps to go (it waits for a background command): the list goes, no wrap-up needed.
+  patch(...upTo("第二处也好了", "[x] 读代码\n[>] 修好它"));
+  assert.equal(lists().length, 1);
+  status("idle");
+  const waits = [u, plan("[x] 读代码\n[>] 修好它"), run(1), say(3, "还在等测试跑完", "final")];
+  patch(...waits);
+  assert.equal(lists().length, 0);
+  // My next message on its way, the session at work on it before its line is in: the old list stays gone.
+  status("working");
+  assert.equal(lists().length, 0);
+  // Woken by that command's notice, it works on in the same turn: the list is back.
+  patch(...waits, run(4, going));
+  assert.ok(lists()[0].classList.contains("is-going"));
+  // Interrupted, which its log puts down as a message of mine: the list stands still under it.
+  status("idle");
+  patch(...waits, run(4), { ...u, turn_id: "c-2", text: "[Request interrupted by user for tool use]", started_at: 15000 });
+  assert.deepEqual([keys(), lists().length, lists()[0].classList.contains("is-going")], [["u", "plan"], 1, false]);
+  status("working");
+
   // Wrapped up: the list goes at once; the box comes once the turn is over, under its last words.
   const wrap = { kind: "ask", turn_id: "c-1", name: "wrap_up", text: "提交吗？", input: "两处都改好了。", options: ["先不用"], actions: [{ label: "先不用" }], started_at: 14000 };
   const work = [u, plan("[x] 读代码\n[x] 修好它"), run(1), run(2), said, run(3)], end = say(9, "都好了。", "final");
@@ -1755,6 +1774,16 @@ async function paneTurnCardsTest() {
   const over = ["u", "cap:c-1:worked", "rep:0"];
   assert.deepEqual(keys(), [...over, "ask:wrap"]);
   assert.equal(th.querySelector(".ask-card").textContent, "两处都改好了。×提交吗？先不用");
+  // Answered, it folds to its question in place; one I opened stays open as the chat goes on.
+  const reply = { ...u, turn_id: "c-2", text: "先不用", started_at: 20000 };
+  patch(...work, wrap, end, reply);
+  assert.deepEqual([keys(0), th.querySelectorAll(".ask-card").length], [[...over, "ask:wrap"], 0]);
+  const done = th.querySelector(".wrap-done");
+  assert.ok(done && done.querySelector("summary"));
+  done.open = true;
+  patch(...work, wrap, end, reply, { ...say(20, "好"), turn_id: "c-2" });
+  assert.ok(th.querySelector(".wrap-done") === done && done.open);
+  patch(...work, wrap, end);
   H.T.store.set("closedWraps", [H.T.wrapKey(wrap)]);
   th._redraw();
   assert.deepEqual(keys(), over, "closed: nothing in its place");
