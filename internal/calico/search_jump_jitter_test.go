@@ -298,7 +298,9 @@ function createHarness(label, appSrc) {
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   }
 
-  function parseSimpleToken(tok) {
+  // Every node is asked about the same few selectors: each is read once.
+  const once = (read) => { const seen = new Map(); return (s) => { if (!seen.has(s)) seen.set(s, read(s)); return seen.get(s); }; };
+  const parseSimpleToken = once((tok) => {
     const res = { tag: "", id: "", classes: [], attrs: [], nots: [] };
     let s = tok.trim();
     s = s.replace(/:not\(([^)]+)\)/g, (_, inner) => { res.nots.push(inner.trim()); return ""; });
@@ -312,7 +314,8 @@ function createHarness(label, appSrc) {
     for (const m of s.matchAll(/#([a-zA-Z0-9_-]+)/g)) res.id = m[1];
     for (const m of s.matchAll(/\.([a-zA-Z0-9_-]+)/g)) res.classes.push(m[1]);
     return res;
-  }
+  });
+  const selectorParts = once((sel) => sel.split(",").map((part) => part.trim().replace(/\s*>\s*/g, " > ").split(/\s+/).filter(Boolean)).filter((parts) => parts.length));
   function matchesSimple(el, tok) {
     if (!el || el.nodeType !== 1) return false;
     const p = parseSimpleToken(tok);
@@ -328,9 +331,7 @@ function createHarness(label, appSrc) {
     for (const n of p.nots) if (matchesSimple(el, n)) return false;
     return true;
   }
-  function matchesComplex(el, sel) {
-    const parts = sel.trim().replace(/\s*>\s*/g, " > ").split(/\s+/).filter(Boolean);
-    if (!parts.length) return false;
+  function matchesComplex(el, parts) {
     if (!matchesSimple(el, parts[parts.length - 1])) return false;
     let cur = el;
     let i = parts.length - 2;
@@ -353,7 +354,7 @@ function createHarness(label, appSrc) {
     return true;
   }
   function matchesSelector(el, sel) {
-    return String(sel || "").split(",").some((part) => part.trim() && matchesComplex(el, part));
+    return selectorParts(String(sel || "")).some((parts) => matchesComplex(el, parts));
   }
   function parseHTMLInto(parent, html) {
     const stack = [parent];
