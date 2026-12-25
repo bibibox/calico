@@ -591,6 +591,21 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
         T.pokeSessOverview(c); await tick(60000);
         assert.ok(c.ovState === "gone" && pend() === "" && reads === before);
       }],
+      ["no agent in the pane yet, as one just launched starts: a draw reads again, one meanwhile too", async () => {
+        const starting = () => Object.assign(fail(404), { code: "pane_agent_gone" });
+        c = fresh();
+        await open(c, "/api/panes/q6b/overview", false, starting());
+        assert.ok(c.ovState === "idle" && pend() === "" && c.root.hidden, "no poll of its own");
+        T.pokeSessOverview(c);
+        answers = [starting()];
+        const reading = tick(2000);
+        T.pokeSessOverview(c); // drawn with that read on its way
+        await reading;
+        assert.equal(pend(), "2000");
+        answers = [ok()];
+        await tick(2000);
+        assert.ok(c.ov && !c.root.hidden && c.ovState === "polling", "listed once it is up");
+      }],
       ["(3) another log starts its own backoff", async () => {
         c = fresh();
         await open(c, "/api/panes/q7a/overview", false, fail(503, true));

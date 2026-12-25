@@ -118,7 +118,8 @@
   //     whose draw reads again;
   //   one that fails (err.transient, a gateway's 401 among them, or any failure but these): again in 4, 8,
   //     16, then 30 s, the one asked meanwhile riding on it; logged out (a 401 no gateway's): paused; the log
-  //     gone (404/410): gone; nothing pending either way;
+  //     gone (404/410): gone; nothing pending either way; no agent in the pane (pane_agent_gone), as while one
+  //     just launched starts: idle, read again as the chat draws, in 2 s if it drew meanwhile;
   //   another log (openSessCard), the chat no longer shown (clearSessCard, leaving it) or the session ended
   //     (syncSessCardEnded): nothing pending; another log reads anew, its own backoff and generation.
   function sessHold(card) {
@@ -164,7 +165,12 @@
       if (r && !r.same) { card.ov = r; card.ovV = r.v || ""; }
       renderSessOverview(card);
     }
-    if (err?.status === 404 || err?.status === 410) { card.ovState = "gone"; card.ovBackoff = 0; return; }
+    if (err?.status === 404 || err?.status === 410) {
+      const noAgent = err.code === "pane_agent_gone";
+      card.ovState = noAgent ? "idle" : "gone"; card.ovBackoff = 0;
+      if (noAgent && again) sessPollIn(card, SESS_OVERVIEW_EVERY_MS);
+      return;
+    }
     const ended = sessEnded(card); // a read landing once its session ended starts nothing more, its list in or not
     if (!r) {
       card.ovBackoff = Math.min(Math.max(card.ovBackoff * 2, 2 * SESS_OVERVIEW_EVERY_MS), 30000);
