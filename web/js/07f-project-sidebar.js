@@ -152,7 +152,7 @@
       rows.push(["g" + id, `<div class="ps-kids" role="group" aria-label="${esc(name)}"></div>`]);
       kids.push(projSideKids(id, k, shown, on));
     };
-    list.forEach((p, i) => add(p.id, String(p.name || p.id), `<span class="proj-ico proj-c${i % 6}">${PROJ_FOLDER_SVG}</span>`));
+    list.forEach((p) => add(p.id, String(p.name || p.id), projIco(p)));
     add(PROJ_INBOX, tx("projects.inbox", "未归类"), `<span class="proj-ico">${PROJ_INBOX_SVG}</span>`);
     projPatch(tree, rows);
     const boxes = tree.querySelectorAll(".ps-kids");
@@ -360,7 +360,7 @@
     const s = (projUI.sessions || []).find((x) => projSessKey(x) === k);
     if (s) projEnterSession(s);
   }
-  // … (kind o: view all, new session, then a real project's activity and settings) or the list's filter (f),
+  // … (kind o: view all, new session, then a real project's activity, settings and deletion) or the list's filter (f),
   // under its button b.
   function projSideMenu(b, kind, id) {
     const m = projSide.pop, shut = projSide.shut;
@@ -374,7 +374,8 @@
     m.setAttribute("aria-label", kind === "f" ? tx("projects.sideFilter", "筛选会话") : projSideName(id));
     m.innerHTML = kind === "f" ? PROJ_SIDE_STS.map((v) => item(v, projSideFilterName(v), v === f)).join("")
       : item("all", tx("projects.sideAllMenu", "查看全部会话")) + item("new", tx("projects.launch", "新建会话")) + (id === PROJ_INBOX ? ""
-        : item("activity", tx("projects.paActivity", "活动")) + item("settings", tx("projects.sideSettings", "项目设置")));
+        : item("activity", tx("projects.paActivity", "活动")) + item("settings", tx("projects.sideSettings", "项目设置"))
+          + `<hr role="separator">` + item("delete", tx("projects.del", "删除项目")));
     m.showPopover();
     b.setAttribute("aria-expanded", "true");
     const r = b.getBoundingClientRect(), w = m.offsetWidth || 0, h = m.offsetHeight || 0, vh = innerHeight;
@@ -390,6 +391,7 @@
     else if (v === "all") projSideScope(at.id);
     else if (v === "new") projSideNew(at.id);
     else if (v === "settings") { projSideUnpeek(); openProjectModal(at.id); }
+    else if (v === "delete") { projSideUnpeek(); deleteProject(at.id); }
     else projSideTab(at.id, v);
   }
   // A list's one filter, from its menu or a segment (s: the list shown).

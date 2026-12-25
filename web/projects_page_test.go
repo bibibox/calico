@@ -119,7 +119,7 @@ const calls = [], sCalls = [];
 const api = (path, opts = {}) => new Promise((resolve, reject) => (path === "/api/super/project-sessions" ? sCalls : calls).push({ path, opts, resolve, reject }));
 // The session drawer and owner menu live in another module; record how the page calls them.
 const opened = [], entered = [], owners = [], hooks = { closes: 0 };
-const toasts = [];
+const toasts = [], asked = [], went = [];
 // Manual timers: flush() runs whatever debounce is still pending.
 const timers = new Map();
 let timerId = 0;
@@ -134,6 +134,8 @@ const ctx = vm.createContext({
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]),
   tx: (k, fb, vars) => String(fb).replace(/\{(\w+)\}/g, (_, n) => (vars && n in vars ? String(vars[n]) : "")),
   toast: (msg, kind) => toasts.push((kind || "") + ":" + msg),
+  askUser: (q) => new Promise((answer) => asked.push({ ...q, answer })),
+  location: { replace: (h) => went.push(h) },
   document: doc,
   engineDisplayName: (k) => ({ claude: "Claude", codex: "Codex" })[k] || k,
   engineGlyph: (k) => '<svg class="eng-' + k + '"></svg>',
@@ -142,7 +144,7 @@ const ctx = vm.createContext({
   projChooseOwner: (s, b) => owners.push({ s, b }),
   projCloseSession: () => { hooks.closes++; },
 });
-vm.runInContext(src + "\n;globalThis.__p = { openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projStatusLabel, projUI };", ctx);
+vm.runInContext(src + "\n;globalThis.__p = { openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projStatusLabel, deleteProject, projUI };", ctx);
 const P = ctx.__p;
 const tick = () => new Promise((r) => setImmediate(r));
 const last = () => calls[calls.length - 1];
@@ -259,7 +261,7 @@ const submit = () => form.fire("submit");
   assert.equal(errBox.textContent, "这个项目已不存在");
   assert.equal(last().path, "/api/super/projects");
   assert.equal(last().opts.body, undefined);
-  last().resolve({ projects: [{ id: "a", name: "Alpha", description: "" }, { id: "b<", name: "<i>x</i>", description: "d & e" }, { id: "c", name: cats, description: "猫" }] });
+  last().resolve({ projects: [{ id: "a", n: 1, name: "Alpha", description: "" }, { id: "b<", n: 2, name: "<i>x</i>", description: "d & e" }, { id: "c", n: 3, name: cats, description: "猫" }] });
   await tick();
   $("#proj-close").fire("click");
   assert.equal(modal.open, false);
@@ -289,6 +291,83 @@ const submit = () => form.fire("submit");
   assert.equal(modal.open, false);
   assert.ok(toasts.includes("attn:disk full"));
 
+  // Delete, from the dialog of a project there is: the question tells where its sessions go (back to the project whose
+  // folder holds them, else uncategorized); a no asks nothing of the hub.
+  const del = $("#proj-del"), S = (session, project, automatic, cwd, machine) => ({ kind: "claude", session, project, automatic, cwd, machine });
+  const three = [{ id: "a", n: 1, name: "Alpha", description: "" }, { id: "b<", n: 2, name: "Renamed", description: "" }, { id: "c", n: 3, name: cats, description: "猫" }];
+  P.loadProjects();
+  last().resolve({ projects: three });
+  click(body, {});
+  assert.equal(del.hidden, true);
+  modal.close();
+  P.deleteProject("a");
+  assert.equal(asked.at(-1).text[0], "里面的会话会重新归类，对话和电脑上的文件都保留。", "sessions not listed yet");
+  asked.at(-1).answer(false);
+  P.loadSessions();
+  sCalls.at(-1).resolve({ roots: [{ project: "a", machine: "", display: "~/w/a" }, { project: "c", machine: "", display: "~/w" }],
+    sessions: [S("1", "a", "a", "~/w/a/x"), S("2", "a", "c", "~/w"), S("3", "a", "", "~/w2"), S("4", "a", "a", "~/w/a", "pc"), S("5", "c", "c", "~/w")] });
+  await tick();
+  click(body, { projEdit: "a" });
+  assert.equal(del.hidden, false);
+  const nDel = calls.length;
+  del.fire("click");
+  assert.equal(asked.at(-1).title, "删除项目「Alpha」？");
+  assert.equal(asked.at(-1).danger, true);
+  assert.equal(asked.at(-1).text.join("|"), "2 个会话移到「未归类」，2 个会话按目录归到其他项目，对话和电脑上的文件都保留。|常用链接和产物记录会一起删除，不能恢复。");
+  asked.at(-1).answer(false);
+  await tick();
+  assert.equal(calls.length, nDel);
+  assert.equal(modal.open, true);
+  // A yes locks the dialog till the hub answers; a failure is said there.
+  del.fire("click"); asked.at(-1).answer(true);
+  await tick();
+  assert.equal(last().path, "/api/super/projects/a/delete");
+  assert.equal(JSON.stringify(last().opts.body), "{}");
+  assert.equal(last().opts.local, true);
+  assert.ok(del.disabled && save.disabled && nameIn.readOnly, "locked");
+  const nQ = asked.length;
+  submit(); del.fire("click");
+  assert.ok(calls.length === nDel + 1 && asked.length === nQ, "one at a time");
+  last().reject(Object.assign(new Error("disk full"), { status: 500 }));
+  await tick();
+  assert.equal(modal.open, true);
+  assert.equal(errBox.textContent, "disk full");
+  assert.ok(!del.disabled && !save.disabled && !nameIn.readOnly, "unlocked");
+  // Done: the dialog closes, the row goes, the others keep their colors and the sessions are read anew; a list asked
+  // for before can't bring it back.
+  del.fire("click"); asked.at(-1).answer(true);
+  await tick();
+  const gone = last(), nSess = sCalls.length;
+  P.loadProjects();
+  const before = last();
+  gone.resolve({ ok: true });
+  await tick();
+  before.resolve({ projects: three });
+  await tick();
+  assert.equal(modal.open, false);
+  assert.doesNotMatch(body.innerHTML, /data-proj-edit="a"/);
+  assert.match(body.innerHTML, /proj-c1"[^]*data-proj-edit="b&lt;"[^]*proj-c2"[^]*data-proj-edit="c"/);
+  assert.equal(sCalls.length, nSess + 1);
+  assert.equal(P.projUI.sessions.map((s) => s.project).join(), "c,c,,,c", "each where it goes, before the hub tells");
+  assert.equal(P.projUI.sessions.map((s) => s.automatic).join() + "|" + P.projUI.roots.map((r) => r.project).join(), "c,c,,,c|c", "nor is the deleted one left to go to");
+  assert.ok(toasts.includes(":已删除「Alpha」"));
+  assert.equal(went.length, 0, "the list stays");
+  // From its own page, and gone by then: the list takes its place. One with no session tells of none.
+  P.projRoute("#/projects/b%3C");
+  click(body, { projEdit: "b<" });
+  del.fire("click");
+  assert.equal(asked.at(-1).text[0], "对话和电脑上的文件都保留。");
+  asked.at(-1).answer(true);
+  await tick();
+  last().reject(Object.assign(new Error("project not found"), { status: 404 }));
+  await tick();
+  assert.equal(went.join(), "#/projects");
+  assert.equal(modal.open, false);
+  P.projRoute("#/projects");
+  P.loadProjects();
+  last().resolve({ projects: three });
+  await tick();
+
   // Sidebar "+" works from another view; the overview later paints it from memory.
   ctx.view = "calico";
   const painted = body.innerHTML;
@@ -306,6 +385,10 @@ const submit = () => form.fire("submit");
 
   // Sign-out: the dialog closes, the list is forgotten, and late answers from the old session are dropped.
   const oldLoad = last();
+  P.deleteProject("a"); asked.at(-1).answer(true);
+  await tick();
+  const oldDel = last();
+  assert.equal(oldDel.path, "/api/super/projects/a/delete");
   click(body, { projEdit: "a" });
   submit();
   const oldSave = last();
@@ -313,11 +396,14 @@ const submit = () => form.fire("submit");
   const nCalls = calls.length, nToasts = toasts.length;
   P.resetProjects();
   assert.equal(modal.open, false);
+  const nSess1 = sCalls.length;
+  oldDel.resolve({ ok: true });
   oldSave.resolve({ id: "a", name: "Late", description: "" });
   oldLoad.resolve({ projects: [{ id: "z", name: "Zombie", description: "" }] });
   await tick();
   assert.doesNotMatch(body.innerHTML, /Zombie|Late/);
   assert.equal(calls.length, nCalls);
+  assert.equal(sCalls.length, nSess1);
   assert.equal(toasts.length, nToasts);
   P.openProjects();
   assert.match(body.innerHTML, /正在加载/);

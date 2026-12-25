@@ -3,6 +3,7 @@ package calico
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,7 +85,7 @@ func TestProjectsAPICreateUpdateList(t *testing.T) {
 	e := save(create, body("équipe", ""), http.StatusOK)
 
 	renamed := save(create+"/"+a.ID, body("Gamma", ""), http.StatusOK)
-	if !reflect.DeepEqual(renamed, hubProject{ID: a.ID, Name: "Gamma"}) {
+	if !reflect.DeepEqual(renamed, hubProject{ID: a.ID, N: 1, Name: "Gamma"}) {
 		t.Fatalf("renamed %+v, want id kept and full replace", renamed)
 	}
 	f := save(create, body("alpha", "freed by rename"), http.StatusOK)
@@ -94,12 +95,12 @@ func TestProjectsAPICreateUpdateList(t *testing.T) {
 	save(create+"/nope", body("Nope", ""), http.StatusNotFound)
 
 	want := []hubProject{
-		{ID: a.ID, Name: "GAMMA", Description: "own name, new case"},
-		{ID: b.ID, Name: "测试项目"},
-		{ID: c.ID, Name: strings.Repeat("项", 16), Description: strings.Repeat("述", 60)},
-		{ID: d.ID, Name: "Équipe"},
-		{ID: e.ID, Name: "équipe"},
-		{ID: f.ID, Name: "alpha", Description: "freed by rename"},
+		{ID: a.ID, N: 1, Name: "GAMMA", Description: "own name, new case"},
+		{ID: b.ID, N: 2, Name: "测试项目"},
+		{ID: c.ID, N: 3, Name: strings.Repeat("项", 16), Description: strings.Repeat("述", 60)},
+		{ID: d.ID, N: 4, Name: "Équipe"},
+		{ID: e.ID, N: 5, Name: "équipe"},
+		{ID: f.ID, N: 6, Name: "alpha", Description: "freed by rename"},
 	}
 	rec := do(http.MethodGet, create, "", s.token)
 	var got struct{ Projects []hubProject }
@@ -128,7 +129,7 @@ func TestHubProjectsPersistAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	want := []hubProject{{ID: a.ID, Name: "Renamed", Description: "two", Directories: dirs}, {ID: b.ID, Name: "Beta"}}
+	want := []hubProject{{ID: a.ID, N: 1, Name: "Renamed", Description: "two", Directories: dirs}, {ID: b.ID, N: 2, Name: "Beta"}}
 	if got, err := listHubProjects(db); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("after reopen = %+v, %v; want %+v", got, err, want)
 	}
@@ -344,7 +345,7 @@ func TestProjectDirectoriesAPI(t *testing.T) {
 		t.Fatalf("unlinked directory: %v", err)
 	}
 	save(create+"/"+one.ID, projectBody("One", dirs{}), http.StatusOK, "")
-	list(hubProject{ID: one.ID, Name: "One"}, hubProject{ID: two.ID, Name: "Two", Directories: dirs{{"", c}, {"mac", "/srv/app"}, {"", b}}})
+	list(hubProject{ID: one.ID, N: 1, Name: "One"}, hubProject{ID: two.ID, N: 2, Name: "Two", Directories: dirs{{"", c}, {"mac", "/srv/app"}, {"", b}}})
 }
 
 func TestProjectDirectoriesGitWorktrees(t *testing.T) {
@@ -390,4 +391,95 @@ func TestProjectDirectoriesGitWorktrees(t *testing.T) {
 		t.Fatalf("swapped roots to %+v, want %+v", r.Directories, local(repo))
 	}
 	postHubProject(t, h, create+"/"+two.ID, projectBody("Two", local(sub)), http.StatusOK, "")
+}
+
+// Deleting a project takes all that is its own, leaves the others alone, and
+// files its sessions by their directories again.
+func TestDeleteHubProject(t *testing.T) {
+	s, _, h := newMemoryTestServer(t)
+	db := s.sup.db
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(projectDirShortPath(dir), "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outer, err1 := createHubProject(db, hubProjectRequest{Name: "Outer", Directories: []projectDirectory{{"", filepath.Dir(sub)}}})
+	inner, err2 := createHubProject(db, hubProjectRequest{Name: "Inner", Directories: []projectDirectory{{"", sub}}})
+	last, err3 := createHubProject(db, hubProjectRequest{Name: "Last"})
+	if err := errors.Join(err1, err2, err3); err != nil {
+		t.Fatal(err)
+	}
+	ref := func(id string) SessionRef { return SessionRef{Kind: "claude", Session: id} }
+	own := []string{"project_directories", "project_links", "project_artifacts", "project_artifact_groups", "project_session_overrides", "project_launches"}
+	for _, p := range []string{inner.ID, last.ID} {
+		_, err1 := db.Exec(`INSERT INTO project_links (id, project, title, url) VALUES (?1, ?1, 'x', 'https://x.dev')`, p)
+		_, err2 := db.Exec(`INSERT INTO project_artifacts (project, machine, path, url, title, at, manual, pinned, removed) VALUES (?, '', '/a', '', 'a', 1, 0, 0, 0)`, p)
+		_, err3 := db.Exec(`INSERT INTO project_artifact_groups (project, artifact, grp, auto) VALUES (?, 'a', '', 0)`, p)
+		err4 := recordProjectLaunch(db, reserveTestSession(t, db, newSessionKey("claude", "", "")), "ps-"+p, "p1", "claude", "", "/tmp", "", p, true)
+		if err := errors.Join(err1, err2, err3, err4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(saveSessionProjectOverride(db, ref("moved"), &inner.ID), saveSessionProjectOverride(db, ref("kept"), &last.ID)); err != nil {
+		t.Fatal(err)
+	}
+	filed := func() string {
+		t.Helper()
+		roots, err1 := s.listProjectRoots(t.Context())
+		manual, err2 := loadSessionProjectOverrides(db)
+		if err := errors.Join(err1, err2); err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{outer.ID: "Outer", inner.ID: "Inner", last.ID: "Last"}
+		var out []string
+		for _, c := range [][2]string{{"in", sub}, {"moved", "/elsewhere"}, {"kept", sub}} {
+			r := ref(c[0])
+			r.Cwd = c[1]
+			row := s.assignSessionProjects(roots, manual, []projectCandidate{{SessionRef: r}})[0]
+			out = append(out, fmt.Sprintf("%s=%s,%v", c[0], names[row.Project], row.Manual))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := filed(); got != "in=Inner,false moved=Inner,true kept=Last,true" {
+		t.Fatalf("filed before: %s", got)
+	}
+
+	del := func(tok string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/super/projects/"+inner.ID+"/delete", strings.NewReader("{}"))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if a, b, c := del(""), del(s.token), del(s.token); a != http.StatusUnauthorized || b != http.StatusOK || c != http.StatusNotFound {
+		t.Fatalf("delete signed out, once, twice = %d %d %d, want 401 200 404", a, b, c)
+	}
+	for _, table := range own {
+		var gone, kept int
+		if err := db.QueryRow(`SELECT count(*) FILTER (WHERE project = ?), count(*) FILTER (WHERE project = ?) FROM `+table, inner.ID, last.ID).Scan(&gone, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if gone != 0 || kept == 0 && table != "project_directories" {
+			t.Errorf("%s: %d rows of the deleted project, %d of another", table, gone, kept)
+		}
+	}
+	if got := filed(); got != "in=Outer,false moved=,false kept=Last,true" {
+		t.Fatalf("filed after: %s", got)
+	}
+	if launches, err := loadProjectLaunches(db); err != nil || slices.ContainsFunc(launches, func(l projectLaunch) bool { return l.manual != (l.project == last.ID) }) {
+		t.Fatalf("launches = %+v, %v; want only the other project's still filed by hand", launches, err)
+	}
+	// Its name and directory are free again; the others keep their numbers.
+	again, err := createHubProject(db, hubProjectRequest{Name: "Inner", Directories: inner.Directories})
+	if err != nil || again.N != 4 {
+		t.Fatalf("made again = %+v, %v; want number 4", again, err)
+	}
+	if left, err := listHubProjects(db); err != nil || len(left) != 3 || left[0].N != 1 || left[1].N != 3 {
+		t.Fatalf("left = %+v, %v", left, err)
+	}
 }

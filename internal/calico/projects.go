@@ -46,6 +46,7 @@ type projectDirectory struct {
 
 type hubProject struct {
 	ID          string             `json:"id"`
+	N           int                `json:"n"` // from 1, by creation; its color, kept when others go
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	Directories []projectDirectory `json:"directories,omitempty"`
@@ -107,7 +108,7 @@ func listHubProjects(db *sql.DB) ([]hubProject, error) {
 func queryHubProjects(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, id string) ([]hubProject, error) {
-	rows, err := q.Query(`SELECT p.id, p.name, p.description, d.machine, d.path FROM projects p
+	rows, err := q.Query(`SELECT p.id, p.n, p.name, p.description, d.machine, d.path FROM projects p
 		LEFT JOIN project_directories d ON d.project = p.id WHERE ? = '' OR p.id = ? ORDER BY p.n, d.rowid`, id, id)
 	if err != nil {
 		return nil, err
@@ -117,7 +118,7 @@ func queryHubProjects(q interface {
 	for rows.Next() {
 		var p hubProject
 		var machine, path sql.NullString
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &machine, &path); err != nil {
+		if err := rows.Scan(&p.ID, &p.N, &p.Name, &p.Description, &machine, &path); err != nil {
 			return nil, err
 		}
 		if n := len(projects); n == 0 || projects[n-1].ID != p.ID {
@@ -172,6 +173,36 @@ func writeHubProject(db *sql.DB, id string, req hubProjectRequest, query string,
 		return hubProject{}, errHubProjectNotFound
 	}
 	return saved[0], tx.Commit()
+}
+
+// deleteHubProject removes project id with its directories, links and outputs.
+// Its sessions are filed by their directories again, those moved there by hand
+// or started there with none too; what they did stays recorded.
+func deleteHubProject(db *sql.DB, id string) error {
+	return inTx(db, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM projects WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return errHubProjectNotFound
+		}
+		for _, q := range []string{
+			`DELETE FROM project_directories WHERE project = ?`,
+			`DELETE FROM project_links WHERE project = ?`,
+			`DELETE FROM project_artifacts WHERE project = ?`,
+			`DELETE FROM project_artifact_groups WHERE project = ?`,
+			`DELETE FROM project_session_overrides WHERE project = ?`,
+			`UPDATE project_launches SET project = '', manual = 0 WHERE project = ?`,
+		} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // replaceProjectDirs makes dirs the directories of project id. It fails if
@@ -345,5 +376,16 @@ func (s *Server) superSaveProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 	default:
 		writeJSON(w, http.StatusOK, p)
+	}
+}
+
+func (s *Server) superDeleteProject(w http.ResponseWriter, r *http.Request) {
+	switch err := deleteHubProject(s.sup.db, r.PathValue("id")); {
+	case errors.Is(err, errHubProjectNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
 }

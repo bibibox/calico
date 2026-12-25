@@ -63,6 +63,7 @@ let view = "calico", focused = null;
 const location = { hash: "#/calico" };
 const document = { activeElement: null };
 const PROJ_INBOX = "inbox", PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_X_SVG = "<svg>X</svg>";
+const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
 const AGENT_LABEL = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", "windows-codex": "Windows Codex", doubao: "Doubao", cursor: "Cursor", pi: "Pi", omp: "Oh My Pi" };
 const engineGlyph = (k) => "<g>" + k + "</g>";
 const pluginGlyph = (p) => "<p>" + p.id + "</p>";
@@ -74,8 +75,8 @@ const state = { machines: [{ id: "", local: true, agents: ["claude", "codex", "a
 const projMachines = () => [{ id: "", name: "mbp", online: true }, { id: "studio", name: "Studio", online: true }, { id: "old", name: "Old", online: false }];
 const builtinAgentOn = (k, m) => (state.machines.find((x) => x.id === m)?.agents || []).includes(k);
 const projUI = { at: "", gen: 0, pBusy: 0, roots: [{ project: "p0", machine: "", path: "/u/me/gone", status: "missing" }],
-  list: [{ id: "p1", name: "Alpha", directories: [{ machine: "", path: "/u/me/app" }, { machine: "studio", path: "/w/app" }] },
-    { id: "p0", name: "Zero", directories: [{ machine: "", path: "/u/me/a" }, { machine: "", path: "/u/me/b" }, { machine: "", path: "/u/me/gone" }] }] };
+  list: [{ id: "p1", n: 1, name: "Alpha", directories: [{ machine: "", path: "/u/me/app" }, { machine: "studio", path: "/w/app" }] },
+    { id: "p0", n: 2, name: "Zero", directories: [{ machine: "", path: "/u/me/a" }, { machine: "", path: "/u/me/b" }, { machine: "", path: "/u/me/gone" }] }] };
 const projDirKey = (m, p) => (m || "") + "\n" + p;
 const tildeForMachine = (p) => String(p).replace(/^\/u\/me(?=\/|$)/, "~");
 const projWts = (v) => (v?.status === "git" && Array.isArray(v.worktrees) ? v.worktrees : []);
@@ -381,8 +382,13 @@ assert(calls.toasts.at(-1).msg === "已创建 Codex 会话" && view === "new", "
 projUI.list.push({ id: "p2", name: "Beta", directories: [] });
 projUI.onRepaint();
 assert(projUI.onRepaint === ncProjectsSync && $("#nc-project").innerHTML.includes(">Beta</option>"), "a new project shows up in the choices");
+const [own0, cwd0] = [ncDraft().project, ncDraft().cwd];
+change("nc-project", "p2");
 projUI.list.pop();
 projUI.onRepaint();
+assert(ncDraft().project === "" && $("#nc-project").value === "" && !$("#nc-project").innerHTML.includes("正在加载"), "its project deleted: the draft is uncategorized");
+change("nc-project", own0);
+assert(ncDraft().cwd === cwd0, "and as it was");
 
 // @: a picked session goes into this draft at the caret as its link, as typing @ puts it; sent, it goes by ID and read command.
 assert(!calls.ranked.length, "the list waits until the chip opens");

@@ -217,6 +217,7 @@ const PROJ_DOT = { work: "working", confirm: "blocked", error: "error", done: "u
 const PROJ_INBOX = "inbox", PROJ_STATUSES = Object.keys(PROJ_DOT);
 const projDotHTML = (st, a11y = ' aria-hidden="true"') => (PROJ_STATUSES.includes(st) ? '<span class="dot ' + PROJ_DOT[st] + '"' + a11y + '></span>' : "");
 const PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_CHEV_SVG = "<svg>C</svg>", PROJ_BACK_SVG = "<svg>B</svg>", PROJ_SEARCH_SVG = "<svg>S</svg>";
+const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
 const PROJ_FILTER_SVG = "<svg>Y</svg>", PROJ_MORE_SVG = "<svg>M</svg>", PROJ_EYE_SVG = "<svg>E</svg>", INT_ICONS = { plus: "<svg>P</svg>" };
 const projUI = { list: null, err: "", sessions: null, sErr: "", at: "", gen: 0 };
 const projSessKey = (s) => [String(s?.kind || "").toLowerCase(), s?.machine || "", s?.session || (s?.sid ? "sid:" + s.sid : "")].join("\n");
@@ -259,11 +260,12 @@ const syncNavAct = (el, on) => { if (el === nav) { nav.on = on; nav.n++; } };
 // The V3 directory renderer shares the scope: 07f must not redeclare it.
 function projSideHTML(p) { return p; }
 // What the tree asks of 07d / 07e (lists), 07g (new session), 07h (tabs) and 11a (the preview).
-const calls = { enter: 0, open: [], launch: [], tab: [], edit: [], unpeek: 0 };
+const calls = { enter: 0, open: [], launch: [], tab: [], edit: [], del: [], unpeek: 0 };
 const projSideEnter = () => calls.enter++;
 const projLaunchOpen = (from, at) => calls.launch.push([from, at]);
 const paTab = (t) => calls.tab.push(t);
 const openProjectModal = (id) => calls.edit.push(id);
+const deleteProject = (id) => calls.del.push(id);
 const projCloseSidePreview = () => calls.unpeek++;
 function projOpenSession(s, rows, side) { calls.open.push([s.session, rows.map((x) => x.session).join(), side]); }
 // The tree, a connected box; while it lists one project in full, its rows' box, count and search box as they are now.
@@ -327,7 +329,7 @@ assert(mem.projSideMode === '"project"' && box.cls.has("is-by-project") && !tree
 assert(calls.enter === 1 && tree.innerHTML.includes("ps-note") && box.scrollTop === 0, "loading note, data asked once, separate scroll");
 
 const mk = (n, project, x) => ({ kind: "Codex", machine: "", sid: "sid-" + n, session: "s" + n, title: "T" + n, status: "work", project, ...x });
-projUI.list = [{ id: "p1", name: "<b>Alpha</b>" }, { id: "p2", name: "Beta" }];
+projUI.list = [{ id: "p1", n: 1, name: "<b>Alpha</b>" }, { id: "p2", n: 2, name: "Beta" }];
 projUI.sessions = [mk(1, "p1", { title: "<img src=x onerror=1>", status: "bogus" }), mk(2, "p1", { status: "done" }), mk(3, "p1", { title: "", status: "read" }), mk(4, "p1", { status: "error" }), mk(5, "p1"), mk(6, "p1"), mk(7, ""),
   mk(8, "", { kind: "claude", session: "", pane_id: "w10" })];
 const S = projUI.sessions;
@@ -557,7 +559,7 @@ assert(input.value === "t" && count.textContent === "1" && rows.scrollTop === 12
 
 // …: a project's options; uncategorized has view all and new session only, and a list of its own.
 openMenu("o", "p1");
-assert(items() === "all:查看全部会话,new:新建会话,activity:活动,settings:项目设置" && menu.attrs["aria-label"] === "<b>Alpha</b>", "a project's options");
+assert(items() === "all:查看全部会话,new:新建会话,activity:活动,settings:项目设置,delete:删除项目" && menu.attrs["aria-label"] === "<b>Alpha</b>", "a project's options");
 menu.hidePopover();
 clickTree("b", "p1");
 openMenu("o", "inbox");
@@ -571,6 +573,8 @@ u = calls.unpeek;
 clickTree("n", "inbox");
 openMenu("o", "p2"); pick("new");
 assert(calls.launch.map((x) => x.join("|")).join() === "|inbox,|p2" && calls.unpeek === u + 2, "new session for the row's project");
+openMenu("o", "p2"); pick("delete");
+assert(calls.del.join() === "p2" && calls.unpeek === u + 3, "delete the row's project");
 // The other mode and back: the same list where it was.
 rows.scrollTop = 33;
 let e0 = calls.enter;

@@ -75,13 +75,14 @@
     const n = counts?.get(id) || 0;
     return counts ? projNumHTML(PROJ_CHAT_SVG, n, tx("projects.sessCount", "{n} 个会话", { n })) : "";
   };
-  // The hub lists projects in creation order and never deletes, so the index is a stable color.
+  // Colored by n, the order it was made in, so it keeps its color when another is deleted.
+  const projIco = (p) => `<span class="proj-ico proj-c${(p.n - 1) % 6}">${PROJ_FOLDER_SVG}</span>`;
   // The row links to the project page; editing stays its own button on the right.
-  function projRowHTML(p, i, counts) {
+  function projRowHTML(p, counts) {
     const desc = p.description || "", edit = tx("projects.edit", "编辑项目");
     const n = Array.isArray(p.directories) ? p.directories.length : 0;
     return `<div class="proj-item"><a class="proj-row" href="#/projects/${esc(encodeURIComponent(p.id))}">`
-      + `<span class="proj-ico proj-c${i % 6}">${PROJ_FOLDER_SVG}</span>`
+      + projIco(p)
       + `<span class="proj-nm"><b>${esc(p.name)}</b><small${desc ? "" : ' class="is-empty"'}>${esc(desc || tx("projects.noDesc", "还没有简介"))}</small></span>`
       + `<span class="proj-nums">${projSessNum(counts, p.id)}${projNumHTML(PROJ_FOLDER_SVG, n, tx("projects.dirCount", "{n} 个工作目录", { n }))}</span></a>`
       + `<button type="button" class="icon-btn proj-edit" data-proj-edit="${esc(p.id)}" title="${esc(edit)}" aria-label="${esc(edit + " · " + p.name)}">${PROJ_EDIT_SVG}</button></div>`;
@@ -116,7 +117,7 @@
   // The overview's rows by project, with their counts (07e projSessPaint does a page's sessions).
   function projOverviewPaint() {
     const counts = projCounts();
-    projPatch($("#proj-rows"), (projUI.list || []).map((p, i) => [p.id, projRowHTML(p, i, counts)]));
+    projPatch($("#proj-rows"), (projUI.list || []).map((p) => [p.id, projRowHTML(p, counts)]));
     projPatch($("#proj-inbox"), [["inbox", projInboxHTML(counts)]]);
   }
   // Paints the overview or a project page (07e): the page only when it changed (a home always: 07h–07k repaint its
@@ -223,7 +224,7 @@
       const el = $(sel);
       if (el) el.readOnly = on;
     }
-    for (const sel of ["#proj-save", "#proj-dir-add", "#proj-dir-machine"]) {
+    for (const sel of ["#proj-save", "#proj-del", "#proj-dir-add", "#proj-dir-machine"]) {
       const el = $(sel);
       if (el) el.disabled = on;
     }
@@ -423,6 +424,7 @@
     title.textContent = p ? tx("projects.edit", "编辑项目") : tx("projects.new", "新建项目");
     save.dataset.i18n = p ? "common.save" : "projects.create";
     save.textContent = p ? tx("common.save", "保存") : tx("projects.create", "创建");
+    $("#proj-del").hidden = !p;
     projDirsReset(p);
     projLock(false);
     projSetError(null);
@@ -480,6 +482,57 @@
     else if (!id) toast(tx("projects.created", "已创建项目「{name}」", { name: saved?.name || draft.name }));
   }
 
+  // The project session s of project id goes to without it, "" for none: one moved here by hand, back by its directory; the
+  // rest, the one that links the nearest folder around theirs, as shown (the hub follows links too, and has the last word).
+  function projNext(s, id) {
+    if (s.automatic !== id) return s.automatic || "";
+    let best = "", to = "";
+    for (const r of projUI.roots) {
+      if (r.project === id || (r.machine || "") !== (s.machine || "")) continue;
+      for (const { display: d } of [r, ...(r.worktrees || [])]) {
+        if (d && d.length > best.length && ((s.cwd || "") + "/").startsWith(d.replace(/\/$/, "") + "/")) { best = d; to = r.project; }
+      }
+    }
+    return to;
+  }
+  // Asks, then deletes project id, from the dialog or the sidebar's menu (07f); its own page gives way to the list.
+  async function deleteProject(id) {
+    const p = (projUI.list || []).find((x) => x.id === id), gen = projUI.gen, seq = projUI.dlgSeq;
+    if (!p || projUI.busy === seq) return;
+    const own = (projUI.sessions || []).filter((s) => s.project === id), other = own.filter((s) => projNext(s, id)).length, inbox = own.length - other;
+    const go = !projUI.sessions ? tx("projects.delSome", "里面的会话会重新归类，") : (inbox ? tx("projects.delInbox", "{n} 个会话移到「未归类」，", { n: inbox }) : "") + (other ? tx("projects.delOther", "{n} 个会话按目录归到其他项目，", { n: other }) : "");
+    if (!await askUser({ icon: "trash", danger: true, title: tx("projects.delConfirm", "删除项目「{name}」？", { name: p.name }), ok: tx("projects.del", "删除项目"),
+      text: [go + tx("projects.delKeeps", "对话和电脑上的文件都保留。"), tx("projects.delLoses", "常用链接和产物记录会一起删除，不能恢复。")] }) || gen !== projUI.gen) return;
+    projUI.busy = seq;
+    projLock(true);
+    let fail = null;
+    try { await projApi("/api/super/projects/" + encodeURIComponent(id) + "/delete", {}); } catch (err) { fail = err; }
+    if (gen !== projUI.gen) return;
+    if (projUI.busy === seq) projUI.busy = 0;
+    const live = seq === projUI.dlgSeq;
+    if (fail && fail.status !== 404) { // 404: gone already, by another page
+      if (live) projLock(false);
+      if (fail.authRevoked) { closeProjectModal(); return; }
+      const msg = fail.message || tx("projects.delFailed", "删除失败，请重试");
+      if (live && projModal?.open) projSetError({ msg }); else toast(msg, "attn");
+      return;
+    }
+    projUI.seq++; // a list asked for before still has it
+    projUI.list = (projUI.list || []).filter((x) => x.id !== id);
+    // Its sessions show where they go at once, those under a live one too (07e's over); the hub's answer follows.
+    for (const s of [...(projUI.sessions || []), ...[...projUI.over.values()].map((x) => x.base)]) {
+      const to = projNext(s, id);
+      if (s.project === id) { s.project = to; s.manual = false; }
+      if (s.automatic === id) s.automatic = to;
+    }
+    projUI.roots = projUI.roots.filter((r) => r.project !== id);
+    if (live) closeProjectModal();
+    loadSessions();
+    if (view === "projects" && projUI.at === id) location.replace("#/projects"); // its route paints the list
+    else projRepaint();
+    toast(tx("projects.deleted", "已删除「{name}」", { name: p.name }));
+  }
+
   $("#projects-body")?.addEventListener("click", (e) => {
     if (projPageClick(e)) return;
     const b = e.target?.closest?.("[data-proj-new], [data-proj-edit], [data-proj-retry]");
@@ -490,6 +543,7 @@
   $("#nav-projects-add")?.addEventListener("click", () => openProjectModal());
   $("#proj-close")?.addEventListener("click", closeProjectModal);
   $("#proj-cancel")?.addEventListener("click", closeProjectModal);
+  $("#proj-del")?.addEventListener("click", () => deleteProject(projUI.editId));
   projForm?.addEventListener("submit", (e) => { e.preventDefault(); submitProject(); });
   projForm?.addEventListener("input", () => {
     if (projUI.busy !== projUI.dlgSeq) projSetError(projCheck($("#proj-name").value.trim(), $("#proj-desc").value.trim(), true));

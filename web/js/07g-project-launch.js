@@ -58,8 +58,8 @@
   function projLaunchTarget(at = view === "projects" ? projUI.at : "") {
     if (!at) return null;
     if (at === PROJ_INBOX) return { id: "", name: tx("projects.inbox", "未归类"), ico: `<span class="proj-ico">${PROJ_INBOX_SVG}</span>` };
-    const list = projUI.list || [], i = list.findIndex((p) => p.id === at);
-    return i < 0 ? null : { id: list[i].id, name: String(list[i].name || list[i].id), ico: `<span class="proj-ico proj-c${i % 6}">${PROJ_FOLDER_SVG}</span>` };
+    const p = (projUI.list || []).find((x) => x.id === at);
+    return p ? { id: p.id, name: String(p.name || p.id), ico: projIco(p) } : null;
   }
   // This hub's computers that are on now ("" is the hub's own), and the agents one can start.
   const ncMachines = () => projMachines().filter((m) => m.online);
@@ -339,9 +339,11 @@
     ncShowCwd(d);
     ncBranch();
   }
-  // The project choices as 07d has them; a directory not picked follows the project (ncAutoCwd).
+  // The project choices as 07d has them; a directory not picked follows the project (ncAutoCwd). A project deleted
+  // meanwhile leaves the draft uncategorized.
   function ncFillProjects(d) {
     const sel = $("#nc-project"), list = projUI.list || [];
+    if (!d.busy && projUI.list && !list.some((p) => p.id === d.project)) d.project = "";
     ncAutoCwd(d);
     sel.innerHTML = `<option value="" data-sub="${esc(tx("nc.projectAuto", "按工作目录归类"))}">${esc(tx("projects.inbox", "未归类"))}</option>`
       + list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")

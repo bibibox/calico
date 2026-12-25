@@ -456,6 +456,8 @@ div.pa-item:hover, div.pa-item:hover .pa-node { background: var(--bg); }
 /* Settings dialog: label | control rows with light separators; only the body scrolls, so
    the header and Cancel / Save stay put however many directories there are. */
 #proj-modal { width: min(620px, calc(100vw - 32px)); }
+#proj-del { margin-right: auto; margin-left: -12px; }
+#proj-del:is(:hover, :focus-visible), #proj-side-menu [data-psm="delete"]:is(:hover, :focus-visible) { color: var(--danger-fg); background: var(--danger-tint); }
 #proj-modal .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 761px) {
   #proj-modal .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 20px; align-items: start; margin: 0; padding: 14px 0; }

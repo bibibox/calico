@@ -384,7 +384,7 @@
     const home = !inbox && typeof paDetail === "function" ? paDetail(p, all) : null;
     if (home) {
       return `<div class="proj-page proj-detail proj-home">${back}<header class="topline"><div class="lineup">`
-        + `<span class="proj-ico proj-c${list.indexOf(p) % 6}">${PROJ_FOLDER_SVG}</span><h1 title="${esc(p.name)}">${esc(p.name)}</h1></div>`
+        + `${projIco(p)}<h1 title="${esc(p.name)}">${esc(p.name)}</h1></div>`
         + `<div class="actions"><button type="button" class="btn" data-proj-edit="${esc(p.id)}">${esc(tx("projects.sideSettings", "项目设置"))}</button>${projLaunchBtn()}</div></header>`
         + home.tabs + home.body + `</div>`;
     }

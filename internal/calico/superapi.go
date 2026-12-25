@@ -64,6 +64,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/projects", s.superProjects)
 	api("POST /api/super/projects", s.superSaveProject)
 	api("POST /api/super/projects/{id}", s.superSaveProject)
+	api("POST /api/super/projects/{id}/delete", s.superDeleteProject)
 	api("GET /api/super/projects/{id}/links", s.superProjectLinks)
 	api("POST /api/super/projects/{id}/links", s.superProjectLinks)
 	api("GET /api/super/projects/{id}/artifacts", s.superProjectArtifacts)

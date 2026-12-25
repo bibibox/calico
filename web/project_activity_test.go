@@ -96,7 +96,7 @@ const projActivityChecks = `
 const now = new Date().toISOString(), y = new Date();
 y.setDate(y.getDate() - 1);
 y.setHours(12, 0, 0, 0);
-projUI.list = [{ id: "p1", name: "Alpha", directories: [{ machine: "", path: "/r/app" }, { machine: "studio", path: "/r/lib" }] }];
+projUI.list = [{ id: "p1", n: 1, name: "Alpha", directories: [{ machine: "", path: "/r/app" }, { machine: "studio", path: "/r/lib" }] }];
 projUI.sessions = [
   { kind: "claude", session: "s1", project: "p1", title: "Fix <x>", status: "work", cwd: "/r/app", updated: now },
   { kind: "claude", session: "s2", project: "p1", title: "Old", status: "done", updated: "2020-01-01T12:00:00Z" },
@@ -283,7 +283,7 @@ renderProjects();
 assert(body.html.includes('data-pa-tab="overview" aria-pressed="true"'), "query reset");
 
 // No directories: nothing asked, the overview leads to the settings, the timeline says why.
-projUI.list.push({ id: "p2", name: "B", directories: [] });
+projUI.list.push({ id: "p2", n: 2, name: "B", directories: [] });
 projUI.at = "p2";
 location.hash = "#/projects/p2";
 renderProjects();
