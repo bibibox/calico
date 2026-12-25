@@ -287,6 +287,13 @@ func TestClaudeTellHooks(t *testing.T) {
 			t.Fatal("the Hub never heard of the prompt")
 		}
 	}
+	run(map[string]any{"hook_event_name": "MessageDisplay", "session_id": "s1", "turn_id": "t1", "message_id": "m1", "index": 0, "final": false, "delta": "one\n"})
+	run(map[string]any{"hook_event_name": "MessageDisplay", "session_id": "s1", "turn_id": "t1", "message_id": "m1", "index": 1, "final": true, "delta": "two"})
+	run(map[string]any{"hook_event_name": "MessageDisplay", "session_id": "s1", "agent_id": "a1", "message_id": "m2", "index": 0, "final": true, "delta": "a sub-agent's"})
+	until(t, "what it writes", func() bool {
+		text, _ := s.writings.of("w1:p1", "s1.jsonl", true, time.Now())
+		return text == "one\ntwo"
+	})
 	if b, _ := json.Marshal(claudeRequest{}); strings.Contains(string(b), `"prompt"`) {
 		t.Fatalf("a request carries the prompt: %s", b)
 	}

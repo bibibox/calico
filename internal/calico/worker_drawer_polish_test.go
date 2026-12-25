@@ -253,7 +253,7 @@ const htmlWait = wd.innerHTML;
 
 // While worker is waiting on background tasks (#t23640), latest CoT stays active & expanded — NEVER stamped is-done / 已完成
 assert.ok(htmlWait.includes('class="tl-capsule is-live is-waiting is-expanded"'), "waiting state keeps latest CoT active and expanded: " + htmlWait);
-assert.ok(htmlWait.includes("等待后台任务") && htmlWait.includes("用时 35 分 46 秒 · 改 2 个文件"), "waiting state displays calm waiting headline with rich progress summary: " + htmlWait);
+assert.ok(htmlWait.includes("等待后台任务") && htmlWait.includes("· 改 2 个文件"), "waiting state displays calm waiting headline with rich progress summary: " + htmlWait);
 assert.ok(!htmlWait.includes("已完成"), "waiting state must NOT falsely stamp 已完成");
 assert.ok(!htmlWait.includes('class="tl-capsule is-done"'), "waiting state must NOT collapse CoT as is-done");
 
@@ -270,7 +270,7 @@ T.setWorkerEnv({ status: "idle", cwd: "/home/dev/agent-workspace/open-release/ca
 T.drawThread(waitingMsgs, wd);
 const htmlIdle = wd.innerHTML;
 assert.ok(htmlIdle.includes('class="tl-capsule is-done"') && !htmlIdle.includes("is-expanded"), "settled idle turn folds CoT automatically: " + htmlIdle);
-assert.ok(htmlIdle.includes("用时 35 分 46 秒 · 改 2 个文件") && !htmlIdle.includes("已完成 ·"), "collapsed done capsule preserves concise rich CoT thought duration and tool counts: " + htmlIdle);
+assert.ok(htmlIdle.includes(">改 2 个文件<") && !htmlIdle.includes("已完成 ·"), "collapsed done capsule says what it did: " + htmlIdle);
 assert.ok(!htmlIdle.includes("已完成前置步骤"), "collapsed done capsule must not erase CoT/tool summary into generic prior-steps copy");
 assert.ok(!htmlIdle.includes('class="turn-foot-meta"') && htmlIdle.includes("改 2 个文件"), "a settled turn's folded line says the files changed, no footer repeating it");
 
@@ -287,10 +287,10 @@ ctx.CalicoI18n.setLang("en", { persist: false, notify: false });
 resetWd();
 T.setWorkerEnv({ status: "waiting", cwd: "/home/dev/agent-workspace/open-release/calico-cli" });
 T.drawThread(waitingMsgs, wd);
-assert.ok(wd.innerHTML.includes('class="tl-capsule is-live is-waiting is-expanded"') && wd.innerHTML.includes("Waiting on task") && wd.innerHTML.includes("Worked for 35m 46s · edited 2 files"), "EN waiting state stays active/expanded without Done stamp: " + wd.innerHTML);
+assert.ok(wd.innerHTML.includes('class="tl-capsule is-live is-waiting is-expanded"') && wd.innerHTML.includes("Waiting on task") && wd.innerHTML.includes("· edited 2 files"), "EN waiting state stays active/expanded without Done stamp: " + wd.innerHTML);
 T.setWorkerEnv({ status: "idle", cwd: "/home/dev/agent-workspace/open-release/calico-cli" });
 T.drawThread(waitingMsgs, wd);
-assert.ok(wd.innerHTML.includes('class="tl-capsule is-done"') && wd.innerHTML.includes("Worked for 35m 46s · edited 2 files") && !wd.innerHTML.includes("Done ·"), "EN collapsed summary preserves concise rich CoT thought duration and tool counts: " + wd.innerHTML);
+assert.ok(wd.innerHTML.includes('class="tl-capsule is-done"') && wd.innerHTML.includes(">edited 2 files<") && !wd.innerHTML.includes("Done ·"), "EN collapsed summary says what it did: " + wd.innerHTML);
 
 console.log("ALL_WORKER_DRAWER_PAPER_POLISH_TESTS_OK");
 `

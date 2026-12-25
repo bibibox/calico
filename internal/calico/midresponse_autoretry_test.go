@@ -942,8 +942,10 @@ assert.equal(M.wdShortErrText(errText), "Stream interrupted");
 // error cut off says so (work.interrupted), the error its err_kind.
 const baseMsgs = [
   { kind: "user", turn_id: "turn-1", text: "Check worker status", first: true },
-  { kind: "thought", turn_id: "turn-1", block: "th-1", step_id: "th-1", status: "interrupted", duration_ms: 4200, summary: "分析状态机", text: "检查状态流转。",
-    work: { items: 1, thoughts: 1, duration_ms: 4200, interrupted: true, from: 0 } },
+  { kind: "tool", turn_id: "turn-1", block: "s-1", step_id: "s-1", name: "Bash", category: "command", status: "done", input: "git log", output: "ok",
+    work: { items: 3, command: 2, thoughts: 1, duration_ms: 4200, interrupted: true, from: 0 } },
+  { kind: "tool", turn_id: "turn-1", block: "s-1", step_id: "s-2", name: "Bash", category: "command", status: "done", input: "git diff", output: "ok" },
+  { kind: "thought", turn_id: "turn-1", block: "s-1", step_id: "th-1", status: "interrupted", duration_ms: 4200, summary: "分析状态机", text: "检查状态流转。" },
   { kind: "assistant", turn_id: "turn-1", text: errText, error: true, err_kind: "stream", started_at: 1000 },
 ];
 const doneCheckPath = "M5.6 8.2l1.6 1.6 3.4-3.6";
@@ -957,7 +959,7 @@ assert.equal(gRetrying[0].segments[0].interrupted, true);
 assert.equal(gRetrying[0].segments[1].kind, "api-error");
 const htmlRetryingZh = M.renderTurnBlock(gRetrying[0], baseMsgs, el1, { fullTask: "", tlState: M.ensureTlState(el1), foldEnabled: true, liveCtx: { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: true, isEnded: false } });
 assert.ok(htmlRetryingZh.includes('class="tl-capsule is-done is-interrupted"'), "interrupted capsule class missing: " + htmlRetryingZh);
-assert.ok(htmlRetryingZh.includes("用时 4 秒 · 分析上下文 · 已中断"), "interrupted capsule summary missing: " + htmlRetryingZh);
+assert.ok(htmlRetryingZh.includes("运行 2 条命令 · 已中断"), "interrupted capsule summary missing: " + htmlRetryingZh);
 assert.ok(!htmlRetryingZh.includes(doneCheckPath), "interrupted capsule must NOT render done checkmark");
 assert.ok(htmlRetryingZh.includes('class="tl-sys-note is-api-err is-retrying"'), "retrying notice class missing");
 assert.ok(htmlRetryingZh.includes('data-api-err-state="retrying"'), "retrying data attr missing");
@@ -967,7 +969,7 @@ assert.ok(!htmlRetryingZh.includes('class="msg assistant"'), "API error must not
 // State 1 (English)
 ctx.CalicoI18n.setLang("en", { persist: false, notify: false });
 const htmlRetryingEn = M.renderTurnBlock(gRetrying[0], baseMsgs, el1, { fullTask: "", tlState: M.ensureTlState(el1), foldEnabled: true, liveCtx: { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: true, isEnded: false } });
-assert.ok(htmlRetryingEn.includes("Worked for 4s · analyzed context · Interrupted"), "interrupted capsule en summary missing: " + htmlRetryingEn);
+assert.ok(htmlRetryingEn.includes("ran 2 commands · Interrupted"), "interrupted capsule en summary missing: " + htmlRetryingEn);
 assert.ok(htmlRetryingEn.includes(">Stream interrupted · auto-retrying…<"), "retrying en text missing");
 
 // State 2: Already retried (followed by retry + new run + final reply; the first run keeps its interrupted flag)
@@ -975,8 +977,8 @@ ctx.CalicoI18n.setLang("zh", { persist: false, notify: false });
 const retriedMsgs = [
   ...baseMsgs,
   { kind: "retry", turn_id: "turn-1", text: retryText, started_at: 2000 },
-  { kind: "thought", turn_id: "turn-1", block: "th-2", step_id: "th-2", status: "done", duration_ms: 1500, summary: "续跑验证", text: "验证完成。",
-    work: { items: 1, thoughts: 1, duration_ms: 1500, from: 0 } },
+  { kind: "tool", turn_id: "turn-1", block: "s-3", step_id: "s-3", name: "Bash", category: "command", status: "done", input: "go test", output: "ok",
+    work: { items: 1, command: 1, duration_ms: 1500, from: 0 } },
   { kind: "assistant", turn_id: "turn-1", phase: "final", text: "全部检查通过。", started_at: 3000 },
 ];
 const gRetried = M.groupThreadMsgs(retriedMsgs, { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: false });

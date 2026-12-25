@@ -313,6 +313,7 @@ assert.equal(liveDom.cap.classList.contains("is-expanded"), true, "clicking with
 const doneMsgs = [
   { kind: "user", turn_id: "t2", text: "检查 doc.md" },
   { kind: "tool", turn_id: "t2", step_id: "s2", name: "read_file", category: "read", input: "doc.md", output: "hello", status: "done", duration_ms: 800 },
+  { kind: "tool", turn_id: "t2", step_id: "s2b", name: "read_file", category: "read", input: "doc2.md", output: "hello", status: "done", duration_ms: 800 },
   { kind: "assistant", turn_id: "t2", phase: "final", text: "已读取完成。" },
 ];
 es.emit("meta", { kind: "claude", status: "idle", structured: true });

@@ -3296,7 +3296,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .thread-skel .sk:nth-child(2n) { animation-delay: .15s; }
 @keyframes sk { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .thread-skel .sk { animation: none; } }
-.recap-note { margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--fg-2); font-size: 13px; }
 .ask-card .where { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* Claude Code turn cards (12f-turn-dock.js). Actions share the conversation's reply buttons. */

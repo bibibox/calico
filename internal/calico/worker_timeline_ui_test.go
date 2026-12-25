@@ -198,17 +198,17 @@ const T = ctx.__tlTest;
 
 const wdThread = getEl("#wd-thread");
 T.setWorkerLive(true, "running 142/200 iterations");
+T.prefs.thinking = () => true; // the thoughts among the steps, as asked for
 
-// As the hub sends them (chat_turns.go): a finished turn's steps and notes up to its final reply one run (block),
-// an open turn's run of steps its own block.
+// As the hub sends them (chat_turns.go): each run of steps between two pieces of prose its own block.
 const msgsTurn1And2Active = [
-  // Turn 1 (done): 5 steps (thought, error bash, interim note, edit with diff, pass bash) in one run + final reply
+  // Turn 1 (done): a thought and a failing command, a note, an edit with its diff and a passing command, the reply
   { kind: "user", turn_id: "turn-1", text: "修复分页缓存键冲突并补单测", first: true },
   { kind: "thought", turn_id: "turn-1", block: "t1-th1", step_id: "t1-th1", summary: "检查 buildPageKey 键拼接逻辑", duration_ms: 2400, text: "先看 \x60buildPageKey\x60 是否遗漏了 \x60cursor\x60 参数。" },
   { kind: "tool", turn_id: "turn-1", block: "t1-th1", step_id: "t1-err", name: "Bash", category: "command", input: "go test ./internal/cache", output: "FAIL: duplicate key", error: true, status: "error", duration_ms: 1900 },
-  { kind: "assistant", turn_id: "turn-1", block: "t1-th1", phase: "interim", text: "定位到 \x60buildPageKey\x60 缺少游标指纹，开始修改。" },
-  { kind: "tool", turn_id: "turn-1", block: "t1-th1", step_id: "t1-edit", name: "edit_file", category: "edit", input: "internal/cache/pager.go", output: "ok", duration_ms: 600, diff_stat: { added: 2, removed: 1 }, diff: "@@ -64,2 +64,3 @@\n-oldKey()\n+newKey()\n+cloneResp()" },
-  { kind: "tool", turn_id: "turn-1", block: "t1-th1", step_id: "t1-pass", name: "Bash", category: "command", input: "go test ./internal/cache", output: "PASS\nok kv-store/internal/cache 0.41s", duration_ms: 3100 },
+  { kind: "assistant", turn_id: "turn-1", phase: "interim", text: "定位到 \x60buildPageKey\x60 缺少游标指纹，开始修改。" },
+  { kind: "tool", turn_id: "turn-1", block: "t1-edit", step_id: "t1-edit", name: "edit_file", category: "edit", input: "internal/cache/pager.go", output: "ok", duration_ms: 600, diff_stat: { added: 2, removed: 1 }, diff: "@@ -64,2 +64,3 @@\n-oldKey()\n+newKey()\n+cloneResp()" },
+  { kind: "tool", turn_id: "turn-1", block: "t1-edit", step_id: "t1-pass", name: "Bash", category: "command", input: "go test ./internal/cache", output: "PASS\nok kv-store/internal/cache 0.41s", duration_ms: 3100 },
   { kind: "assistant", turn_id: "turn-1", phase: "final", text: "已修复分页游标缓存键冲突，单测全部通过。" },
 
   // Turn 2 (active): 5 steps -> first 2 fold into .tl-earlier, tail 3 visible, last running
@@ -228,7 +228,7 @@ assert.ok(html1.includes('data-turn-id="turn-1" data-turn-status="done"'), "turn
 assert.ok(html1.includes('class="msg user is-md is-task-fold"'), "first task brief defaults collapsed (.is-task-fold)");
 assert.ok(html1.includes('class="tl-capsule is-done" data-capsule="turn-1"'), "historical turn-1 defaults collapsed as cardless .tl-capsule.is-done");
 assert.ok(html1.includes('aria-expanded="false"'), "collapsed turn-1 button declares aria-expanded=false");
-assert.ok(html1.includes("思考") && html1.includes("读") && html1.includes("改"), "historical turn-1 shows semantic counts summary");
+assert.ok(html1.includes(">运行 1 条命令<") && html1.includes(">运行 1 条命令、改 1 个文件<"), "historical turn-1 shows what each run did");
 assert.ok(html1.includes("1 处异常"), "historical turn-1 surfaces amber error count");
 assert.ok(html1.includes('data-lazy-turn="turn-1"'), "collapsed historical turn-1 uses lazy hydration");
 assert.ok(html1.includes("已修复分页游标缓存键冲突，单测全部通过。"), "L1 conclusion prose visible");
@@ -247,14 +247,11 @@ assert.ok(html1.includes('class="diff-lines"') && html1.includes('class="diff-ro
 assert.ok(html1.includes('data-copy-step="t2-edit"'), "Tool panel includes copy button");
 assert.ok(html1.includes('class="tl-node-live"') && html1.includes("running 142/200 iterations"), "Running step shows concentric breathing node & live whisper");
 
-// Verify completed Turn 1 unifies pre-reply thoughts, tools, AND interim narration into ONE
-// collapsed capsule (turn-1) with zero exposed .is-interim on the paper stream, while clicking
-// once lazy-hydrates all steps + interim note in chronological order!
-assert.ok(!html1.includes('data-capsule="turn-1:seg1"'), "completed turn-1 must unify all pre-reply steps + interim into a single capsule (no turn-1:seg1)");
-assert.ok(!html1.includes('class="msg assistant is-interim"'), "completed turn-1 must fold interim narration into the unified capsule instead of leaving it on paper stream");
+// Turn 1 is over: its note stays on the paper stream between its two runs.
+assert.ok(html1.includes('class="msg assistant is-interim"') && html1.indexOf('data-capsule="turn-1"') < html1.indexOf("缺少游标指纹") && html1.indexOf("缺少游标指纹") < html1.indexOf('data-capsule="turn-1:seg1"'), "the note keeps its place");
 assert.ok(html1.includes('class="shimmer-phrase">运行</span>') && html1.includes("go test -race -count=200 ./internal/cache"), "active turn collapsed row surfaces concrete running command instead of generic phrase");
 
-// Verify lazy hydration of collapsed Turn 1 unified capsule restores thoughts, interim note, and edit/test steps in order
+// Verify lazy hydration of a collapsed run restores its steps in order
 const lazyBodyEl1 = makeEl("lazy-body-1");
 lazyBodyEl1.dataset.lazyTurn = "turn-1";
 const capHeadBtn1 = makeEl("cap-head-1", "BUTTON");
@@ -268,13 +265,7 @@ capEl1.querySelector = (sel) => (sel.includes("data-lazy-turn") ? lazyBodyEl1 : 
 capHeadBtn1.closest = (sel) => (sel.includes("data-toggle-capsule") ? capHeadBtn1 : sel.includes("tl-capsule") ? capEl1 : null);
 wdThread.dispatch("click", { target: capHeadBtn1 });
 assert.ok(lazyBodyEl1.innerHTML.includes("检查 buildPageKey 键拼接逻辑"), "expanding Turn 1 capsule lazy-hydrates thought steps");
-assert.ok(lazyBodyEl1.innerHTML.includes("tl-note-text") && lazyBodyEl1.innerHTML.includes("定位到 <code>buildPageKey</code> 缺少游标指纹，开始修改。"), "expanding Turn 1 capsule lazy-hydrates interim narration in chronological rail");
-assert.ok(lazyBodyEl1.innerHTML.includes("internal/cache/pager.go"), "expanding Turn 1 capsule lazy-hydrates post-narration edit/test steps");
-assert.ok(
-  lazyBodyEl1.innerHTML.indexOf("检查 buildPageKey 键拼接逻辑") < lazyBodyEl1.innerHTML.indexOf("缺少游标指纹")
-    && lazyBodyEl1.innerHTML.indexOf("缺少游标指纹") < lazyBodyEl1.innerHTML.indexOf("internal/cache/pager.go"),
-  "hydrated steps preserve chronological order: thought -> interim note -> edit"
-);
+assert.ok(lazyBodyEl1.innerHTML.indexOf("检查 buildPageKey 键拼接逻辑") < lazyBodyEl1.innerHTML.indexOf("go test ./internal/cache") && !lazyBodyEl1.innerHTML.includes("internal/cache/pager.go"), "its own steps in order, none of the next run's");
 assert.equal(railShellEl1.inert, false, "expanding capsule clears inert on .tl-rail-shell");
 assert.equal(lazyBodyEl1.dataset.lazyTurn, undefined, "data-lazy-turn cleared after capsule hydration");
 
@@ -320,7 +311,7 @@ assert.ok(!htmlPinned.includes("已固定"), "silent userPinned must not render 
 wdThread._tlState = null; wdThread._sig = ""; wdThread._dataSigAll = ""; wdThread._blocks = null;
 const hubMsgs = [
   { kind: "user", turn_id: "turn-9", text: "check tests", first: true },
-  { kind: "assistant", turn_id: "turn-9", block: "b-1", phase: "interim", text: "Checking now." },
+  { kind: "assistant", turn_id: "turn-9", phase: "interim", text: "Checking now." },
   { kind: "tool", turn_id: "turn-9", block: "b-1", step_id: "b-1", name: "Bash", input: "go test ./...", output: "ok" },
   { kind: "assistant", turn_id: "turn-9", phase: "final", text: "All tests passed." },
 ];
@@ -328,16 +319,12 @@ const hubGroups = T.groupThreadMsgs(hubMsgs, { isLiveWorking: false });
 assert.equal(hubGroups.length, 1, "messages group into 1 turn");
 assert.equal(hubGroups[0].id, "turn-9", "the turn keeps the hub's turn id");
 assert.equal(hubGroups[0].replies.length, 1, "only final deliverable stays in turn.replies");
-assert.equal(hubGroups[0].segments.map((s) => s.kind).join(","), "steps,reply", "the hub's run holds its note and tool");
-assert.equal(hubGroups[0].segments[0].steps.length, 2, "the run keeps its note + tool call in order");
-assert.equal(hubGroups[0].segments[0].steps[0].asNote, true, "first item in the run is the interim note");
-assert.equal(hubGroups[0].segments[0].steps[1].msg.kind, "tool", "second item in the run is the tool call");
-// While it works, the run's note shows as interim prose before its step, the trailing run is live and the turn active.
+assert.equal(hubGroups[0].segments.map((s) => s.kind).join(","), "interim,steps,reply", "the note stays before its run");
+// While it works the same, the trailing run live and the turn active.
 const hubActiveGroups = T.groupThreadMsgs(hubMsgs.slice(0, 3), { isLiveWorking: true });
 assert.equal(hubActiveGroups[0].status, "active");
-assert.equal(hubActiveGroups[0].segments.map((s) => s.kind).join(","), "interim,steps", "the working run's note shows before its step");
-assert.equal(hubActiveGroups[0].segments[0].item.msg.text, "Checking now.", "the interim prose is the run's note");
-assert.equal(hubActiveGroups[0].segments[1].steps.map((s) => s.msg.kind).join(","), "tool", "the run after the note holds the tool call");
+assert.equal(hubActiveGroups[0].segments.map((s) => s.kind).join(","), "interim,steps");
+assert.equal(hubActiveGroups[0].segments[0].item.msg.text, "Checking now.");
 assert.equal(hubActiveGroups[0].segments[1].status, "active", "the run still going is live");
 // An older computer's plain messages (no turn_id / phase / block): neighbouring steps one run, prose a reply, no guessing.
 const legacyMsgs = [

@@ -563,8 +563,12 @@ function createHarness() {
   H.T.setState({ agents: [{ pane_id: "w1:p1", name: "wk-1", kind: "codex", status: "idle", is_agent: true, cwd: "/tmp/proj" }] });
   H.T.setSup({ workers: [{ name: "wk-1", pane_id: "w1:p1", kind: "codex", status: "idle", task: "Task 1", cwd: "/tmp/proj", ended: false }] });
   H.T.resetRenderCalls();
-  H.T.drawThread(msgs2Paced, wd, "empty", { noBirthPace: true });
+  wd._redraw = () => H.T.drawThread(msgs2Paced, wd, "empty", { noBirthPace: true });
+  wd._redraw();
+  assert.deepEqual(H.getRenderCalls(), [], "the turn's end waits till its reply is typed out");
+  for (let i = 0; i < 60 && H.getRAFCount(); i++) H.flushRAF();
   assert.deepEqual(H.getRenderCalls(), ["t-5"], "post-pacer settle reconciles only t-5 while skipping t-0..t-4");
+  wd._redraw = null;
   assert.ok(H.getTurnNodes(wd)[5].textContent.includes("alpha stream chunk"));
 
   // Same-length content replacement on last turn must NOT falsely short-circuit!
@@ -672,6 +676,7 @@ function createHarness() {
     { kind: "assistant", turn_id: "e-1", text: "Inspected." },
     { kind: "user", turn_id: "e-2", text: "Another turn" },
     { kind: "tool", turn_id: "e-2", step_id: "s-2", name: "Bash", status: "done", input: "echo hi", output: "hi" },
+    { kind: "tool", turn_id: "e-2", step_id: "s-2b", name: "Bash", status: "done", input: "echo ho", output: "ho" },
     { kind: "assistant", turn_id: "e-2", text: "Done." },
   ];
 
@@ -1147,19 +1152,18 @@ async function paneMsgActsTest() {
   assert.equal(redraws, 1, "another session: no redraw");
   assert.equal(th._forkSession, "");
   th._msgs = null; th._redraw = null;
-  // As the hub tags a Claude Code turn: prose that work follows is an interim note in that run (block), the last the
-  // final reply. While it works, a note work follows copies but does not fork; the reply only a compaction notice
-  // follows does.
+  // As the hub tags a Claude Code turn: prose that work follows is an interim note, the last the final reply. A note
+  // copies but does not fork; the reply only a compaction notice follows does, once the work is over.
   forkState("working", "claude");
   const compacted = [
     { kind: "user", turn_id: "k-1", text: "look", started_at: 1000, first: true },
-    { kind: "assistant", turn_id: "k-1", phase: "interim", block: "k-t", text: "LOOKING", started_at: 2000, work: { items: 2, command: 1, notes: 1, from: 0 } },
+    { kind: "assistant", turn_id: "k-1", phase: "interim", text: "LOOKING", started_at: 2000 },
     { kind: "tool", turn_id: "k-1", block: "k-t", step_id: "k-t", name: "Bash", category: "command", status: "done", input: "ls", output: "ok" },
     { kind: "assistant", turn_id: "k-1", text: "FOUND", started_at: 3000 },
     { kind: "compaction", turn_id: "k-1", text: "Compacted summary" },
   ];
   draw(compacted);
-  assert.deepEqual(H.getTurnNodes(th)[0].children.map((c) => c.dataset.segKey).slice(0, 7), ["u", "acts:u", "int:0", "acts:int:0", "cap:k-1", "rep:0", "acts:rep:0"]);
+  assert.deepEqual(H.getTurnNodes(th)[0].children.map((c) => c.dataset.segKey).slice(0, 7), ["u", "acts:u", "rep:0", "acts:rep:0", "cap:k-1", "rep:1", "acts:rep:1"]);
   assert.ok(H.getTurnNodes(th)[0].children[2].textContent.includes("LOOKING"), "the note stays prose, out of its run");
   const lookBar = bars()[0][1];
   assert.deepEqual(acts(lookBar), ["copy-btn", "t"], "the note: copy, time");
@@ -1167,8 +1171,8 @@ async function paneMsgActsTest() {
   assert.equal(copied[copied.length - 1], "LOOKING");
   forkState("idle", "claude");
   draw(compacted);
-  assert.deepEqual(H.getTurnNodes(th)[0].children.map((c) => c.dataset.segKey), ["u", "acts:u", "cap:k-1:worked", "rep:0", "acts:rep:0", "cmp:k-1:cmp:0"], "work over: folded, the compaction still after the reply");
-  assert.deepEqual(bars()[0].map(forkOf), [["u:0"], ["a:3"]], "the final reply before a compaction forks");
+  assert.deepEqual(H.getTurnNodes(th)[0].children.map((c) => c.dataset.segKey), ["u", "acts:u", "rep:0", "acts:rep:0", "cap:k-1", "rep:1", "acts:rep:1", "cmp:k-1:cmp:0"], "work over: all where it was, the compaction still after the reply");
+  assert.deepEqual(bars()[0].map(forkOf), [["u:0"], [], ["a:3"]], "the final reply before a compaction forks");
   forkState("idle", "codex");
   draw([
     { kind: "user", turn_id: "k-2", text: "look", started_at: 1000, first: true },
@@ -1293,392 +1297,143 @@ async function paneForkOnStatusTest() {
   }
 }
 
-// ─── 6. Pane chat process: prose inline while working, "Worked for" fold once a final reply lands ───
-async function paneWorkedFoldTest() {
+// ─── 6. A turn's process: prose where it was said, one row for each run of steps between, in every chat alike ───
+async function turnRunsTest() {
   const H = createHarness();
   H.T.setView("pane", "p1");
   const setStatus = (status, kind = "codex") => H.T.setState({ agents: [{ pane_id: "p1", name: kind + "-1", kind, status, is_agent: true, cwd: "/tmp/p1" }] });
   setStatus("working");
-  const th = H.getEl("#thread");
-  const clickFns = [], toggleFns = [];
+  const th = H.getEl("#thread"), wd = H.getEl("#wd-thread");
+  const clickFns = [];
   const addListener = th.addEventListener;
-  th.addEventListener = (type, fn, opt) => { if (type === "click") clickFns.push(fn); if (type === "toggle") toggleFns.push(fn); return addListener.call(th, type, fn, opt); };
-  const click = (btn) => { for (const fn of clickFns) fn({ target: btn, detail: 1, preventDefault() {}, stopPropagation() {} }); };
+  th.addEventListener = (type, fn, opt) => { if (type === "click") clickFns.push(fn); return addListener.call(th, type, fn, opt); };
   const draw = (msgs, el = th) => { H.T.drawThread(msgs, el, "empty", { noBirthPace: true }); H.flushRAF(2); };
   const turn = (el = th) => { const ts = H.getTurnNodes(el); return ts[ts.length - 1]; };
-  const keys = () => turn().children.map((c) => c.dataset.segKey);
-  const inlineProse = (el = th) => turn(el).children.filter((c) => c.classList.contains("is-interim")).map((c) => c.textContent.trim());
-  const worked = (el = th) => turn(el).querySelectorAll(".tl-capsule").filter((c) => c.dataset.capsule.endsWith(":worked"));
-  const workedLabel = () => worked()[0].querySelector(".tl-cap-summary").textContent;
+  const keys = (el = th) => turn(el).children.map((c) => c.dataset.segKey).filter((k) => !k.startsWith("acts:"));
+  const caps = (el = th) => turn(el).querySelectorAll(".tl-capsule");
+  const sums = (el = th) => caps(el).map((c) => (c.classList.contains("is-solo") ? "1:" + c.querySelector(".tl-target").textContent : c.querySelector(".tl-cap-summary").textContent));
+  const openCaps = () => caps().filter((c) => c.classList.contains("is-expanded") && !c.classList.contains("is-solo")).map((c) => c.dataset.segKey);
+  const toggle = (key) => { const btn = caps().find((c) => c.dataset.segKey === key).querySelector(".tl-cap-head"); for (const fn of clickFns) fn({ target: btn, detail: 1, preventDefault() {}, stopPropagation() {} }); };
 
   const u = { kind: "user", turn_id: "w-1", text: "查一下缓存", started_at: 10000 };
-  const n1 = { kind: "assistant", turn_id: "w-1", phase: "interim", text: "NOTE_ONE 先看缓存实现。", started_at: 12000 };
-  const t1 = { kind: "tool", turn_id: "w-1", step_id: "tool:a", name: "shell", category: "command", input: "cat lru.go", output: "ok", status: "done", started_at: 13000, duration_ms: 1000 };
-  const n2 = { kind: "assistant", turn_id: "w-1", phase: "interim", text: "NOTE_TWO 再跑测试。", started_at: 20000 };
-  const t2run = { kind: "tool", turn_id: "w-1", step_id: "tool:b", name: "shell", category: "command", input: "go test", status: "running", started_at: 21000 };
-  const t2 = { ...t2run, output: "PASS", status: "done", duration_ms: 5000 };
-  const fin = { kind: "assistant", turn_id: "w-1", phase: "final", text: "FINAL_ANSWER 全部通过。", started_at: 33000 };
-  // As the hub tags them (chat_turns.go): a run's steps and the notes between them carry its block (its first step's
-  // id), its first item the whole run's work (summarizeWork: its steps' times).
-  const run = (work, ...items) => items.map((m, i) => ({ ...m, block: items.find((x) => x.step_id).step_id, ...(i ? {} : { work: { ...work, from: 0 } }) }));
-  const working = [u, ...run({ items: 4, command: 2, notes: 2, started_at: 13000, duration_ms: 8000 }, n1, t1, n2, t2run)];
-  const done = [u, ...run({ items: 4, command: 2, notes: 2, started_at: 13000, duration_ms: 13000 }, n1, t1, n2, t2), fin];
-  const runA = run({ items: 2, command: 1, notes: 1, started_at: 13000, duration_ms: 1000 }, n1, t1);
-  const noFinal = [u, ...run({ items: 3, command: 1, notes: 2, started_at: 13000, duration_ms: 1000 }, n1, t1, n2)];
+  const say = (text, phase = "interim") => ({ kind: "assistant", turn_id: "w-1", phase, text, started_at: 12000 });
+  const cmd = (id, more) => ({ kind: "tool", turn_id: "w-1", step_id: "tool:" + id, name: "shell", category: "command", input: "run " + id, output: "ok", status: "done", started_at: 13000, duration_ms: 1000, ...more });
+  const think = (id) => ({ kind: "thought", turn_id: "w-1", step_id: "th:" + id, summary: "THOUGHT_" + id, text: "THOUGHT_" + id, status: "done", started_at: 12500 });
+  // As the hub tags them (chat_turns.go): a run's steps carry its block (its first step's id), the first what it did.
+  const run = (...items) => items.map((m, i) => ({ ...m, block: items[0].step_id, ...(i ? {} : { work: { items: items.length, command: items.filter((x) => x.kind === "tool").length, thoughts: items.filter((x) => x.kind === "thought").length, from: 0 } }) }));
+  const going = { status: "running", output: "" };
+  const n1 = say("NOTE_ONE 先看缓存实现。"), n2 = say("NOTE_TWO 再跑测试。"), fin = say("FINAL_ANSWER 全部通过。", "final");
+  const runA = run(think("a"), cmd("a1"), cmd("a2")), runB = run(cmd("b1", { label: "Run the tests" }));
 
-  // Working: every process sentence is inline prose, interleaved with the compact tool capsules.
-  draw(working);
-  assert.deepEqual(keys(), ["u", "acts:u", "int:0", "acts:int:0", "cap:w-1", "int:1", "acts:int:1", "cap:w-1:seg1"]);
-  assert.equal(worked().length, 0);
-  assert.equal(turn().querySelectorAll(".tl-capsule")[0].querySelector(".tl-cap-summary").textContent, "用时 1 秒 · 运行 1 条命令", "a run its notes cut says what its part did, not the whole run's work");
-
-  // An explicit final folds right away, even while the pane still reports working.
-  draw(done);
-  assert.deepEqual(keys(), ["u", "acts:u", "cap:w-1:worked", "rep:0", "acts:rep:0"], "one Worked row, final reply stays outside with its bar");
-  assert.equal(workedLabel(), "用时 23 秒 · 运行 2 条命令", "user message → final message, not summed step durations, then what it did");
-  const cap = worked()[0];
-  assert.ok(!cap.classList.contains("is-expanded"), "Worked row starts folded");
-  assert.ok(!turn().textContent.includes("NOTE_ONE"));
-  click(cap.querySelector(".tl-cap-head"));
-  const rail = cap.querySelector(".tl-rail-inner").textContent;
-  assert.ok(rail.indexOf("NOTE_ONE") >= 0 && rail.indexOf("NOTE_ONE") < rail.indexOf("NOTE_TWO"), "expanded row keeps the real prose in order");
-  assert.ok(cap.querySelectorAll(".tl-step.is-note").length === 2 && cap.querySelectorAll(".tl-step.is-tool").length === 2);
-  setStatus("idle");
-  draw(done);
-  assert.ok(worked()[0].classList.contains("is-expanded"), "manual expand survives the work-end redraw");
-
-  // Untagged engines: the live tail's trailing sentence has no phase, not a final while working; fold only after work stops.
-  const plain = [u, ...runA, { ...fin, phase: undefined, text: "LAST_SAY" }];
-  setStatus("working");
-  draw(plain);
-  assert.equal(worked().length, 0, "untagged trailing prose never folds early");
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。"]);
-  setStatus("idle");
-  draw(plain);
-  assert.equal(worked().length, 1);
-  assert.equal(workedLabel(), "用时 23 秒 · 运行 1 条命令");
-
-  // Cut on the way (an error it went on from, a compaction): what cut it stays in view, the work on each side one row.
-  const runB = run({ items: 2, command: 1, notes: 1, started_at: 21000, duration_ms: 5000 }, { ...n2, started_at: 20000 }, t2);
-  const cut = [u, ...runA, { kind: "assistant", turn_id: "w-1", text: "API Error: Server error mid-response", err_kind: "stream", started_at: 15000 }, ...runB, fin];
-  draw(cut);
-  const cutKeys = keys().filter((k) => !k.startsWith("acts:"));
-  assert.ok(cutKeys.length === 5 && cutKeys[1] === "cap:w-1:worked" && cutKeys[3] === "cap:w-1:worked1" && cutKeys[4] === "rep:0", cutKeys.join());
-  assert.deepEqual(turn().querySelectorAll(".tl-capsule").map((c) => c.querySelector(".tl-cap-summary").textContent), ["用时 5 秒 · 运行 1 条命令", "用时 13 秒 · 运行 1 条命令"], "each timed to what ended it");
-  assert.deepEqual(inlineProse(), []);
-
-  // Woken by a background task after its reply: the reply and the row before it stay as they were, opened or not, while
-  // the new work shows live after them, then folds into a row of its own before the next reply.
-  const woke = [u, ...runA, { ...fin, text: "FIRST_REPLY", started_at: 15000 }];
-  const wokeRun = run({ items: 1, command: 1 }, t2run);
-  const segKeys = () => keys().filter((k) => !k.startsWith("acts:"));
-  const row1 = "cap:w-1:worked", row2 = "cap:w-1:worked1", run1 = "cap:w-1", run2 = "cap:w-1:seg1";
-  const openCaps = () => turn().querySelectorAll(".tl-capsule").filter((c) => c.classList.contains("is-expanded")).map((c) => c.dataset.segKey);
-  const toggle = (key) => click(turn().querySelectorAll(".tl-capsule").find((c) => c.dataset.segKey === key).querySelector(".tl-cap-head"));
-  const fresh = (status) => { th._tlState = null; setStatus(status, "claude"); };
-  fresh("working");
-  draw([u, ...run({ items: 1, command: 1 }, { ...t1, status: "running", output: "" })]);
-  toggle(run1);
-  draw(woke);
-  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0"], [row1]], "a run opened while it works stays so as it folds");
-  draw([...woke, { ...n2, started_at: 20000 }, ...wokeRun]);
-  assert.deepEqual(segKeys(), ["u", row1, "rep:0", "int:0", run1], "at work again: only the new work is out");
-  assert.deepEqual([inlineProse(), openCaps()], [["NOTE_TWO 再跑测试。"], [row1]], "the new run is not the one opened before");
-  setStatus("idle", "claude");
-  draw([...woke, ...runB, fin]);
-  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0", row2, "rep:1"], [row1]], "still the one I opened");
-  assert.ok(turn().textContent.includes("FIRST_REPLY") && turn().textContent.includes("FINAL_ANSWER"));
-  // What I opened by hand goes with its steps, whatever row they are drawn in. The turn's earlier part read later, or out
-  // of view as the tail moves on, done or at work:
-  toggle(row1);
-  draw([...runB, fin]);
-  toggle(row1);
-  draw([...woke, ...runB, fin]);
-  assert.deepEqual(openCaps(), [row2]);
-  fresh("working");
-  draw(wokeRun);
-  toggle(run1);
-  draw([...woke, ...wokeRun]);
-  assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0", run1], [run1]], "earlier pages in: still the run at work");
-  toggle(run1);
-  toggle(row1);
-  draw(wokeRun);
-  assert.deepEqual([segKeys(), openCaps()], [[run1], []], "the opened row out of view");
-  draw([...woke, ...wokeRun]);
-  assert.deepEqual(openCaps(), [row1], "back in view as it was");
-  // cut by a compaction, the next closed by hand meanwhile:
-  fresh("working");
-  const cmp = { kind: "compaction", turn_id: "w-1", text: "summary", started_at: 18000 };
-  const twoRuns = [u, ...run({ items: 1, command: 1 }, t1), cmp, ...wokeRun];
-  draw(twoRuns);
-  toggle(run1);
-  toggle(run2);
-  toggle(run2);
-  draw(twoRuns.slice(2));
-  assert.deepEqual(openCaps(), []);
-  draw(twoRuns);
-  assert.deepEqual(openCaps(), [run1]);
-  // folded into one row and parted again (its end told before it says it left something running, a card come and gone):
-  fresh("working");
-  const cutRun = run({ items: 4, command: 2, notes: 2 }, n1, t1, n2, t2);
-  for (const [mine, folded] of [[[run1], [row1]], [[run2], [row1]], [[run1, run2, run2], []]]) {
-    th._tlState = null;
-    draw([u, ...cutRun]);
-    mine.forEach(toggle);
-    const was = openCaps();
-    draw([u, ...cutRun, fin]);
-    assert.deepEqual([segKeys(), openCaps()], [["u", row1, "rep:0"], folded], mine.join());
-    draw([u, ...cutRun]);
-    assert.deepEqual(openCaps(), was, mine.join());
+  // At work, over, a worker's or a history's: the same rows in the same places, the thoughts out of view.
+  const process = ["u", "rep:0", "cap:w-1", "rep:1", "cap:w-1:seg1"];
+  draw([u, n1, ...runA, n2, ...run(cmd("b1", going))]);
+  assert.deepEqual(keys(), process);
+  assert.equal(caps()[1].querySelector(".shimmer-phrase").textContent, "运行");
+  const done = [u, n1, ...runA, n2, ...runB, fin];
+  for (const [status, el] of [["working", th], ["idle", th], ["idle", wd]]) {
+    setStatus(status);
+    draw(done.map((m) => ({ ...m })), el);
+    assert.deepEqual([keys(el), sums(el)], [[...process, "rep:2"], ["运行 2 条命令", "1:Run the tests"]], status + " " + el.id);
+    assert.ok(!turn(el).textContent.includes("THOUGHT_"));
   }
-  // (opened as one row, every part of it is, whatever goes out of view)
-  th._tlState = null;
-  draw([u, ...cutRun, fin]);
-  toggle(row1);
-  draw([u, ...cutRun]);
-  assert.deepEqual(openCaps(), [run1, run2]);
-  // a collapsed run of words alone, its text read as it opens; the same words in another turn are not it.
-  fresh("idle");
-  const said = { kind: "work", turn_id: "w-1", step_id: "work:7", block: "work:7", work: { items: 1, notes: 1, from: 0, to: 0 } };
-  const lazy = [u, said, fin];
-  const hadSteps = th._workSteps;
-  th._workSteps = new Map();
-  draw(lazy);
-  toggle(row1);
-  th._workSteps.set("work:7", [{ ...n1, block: "work:7" }]);
-  th._grp = null;
-  draw(lazy.map((m) => ({ ...m })));
-  assert.deepEqual(openCaps(), [row1]);
-  assert.ok(turn().textContent.includes("NOTE_ONE"));
-  draw([u, { ...n1, block: "work:9" }, fin]);
-  assert.deepEqual(openCaps(), []);
-  th._workSteps = hadSteps;
-  th._grp = null;
-  // while its run grows, the steps it was opened by gone from view:
-  fresh("working");
-  const grown = (...ids) => run({ items: ids.length, command: ids.length }, ...ids.map((id) => ({ ...t1, step_id: "tool:" + id })));
-  draw([u, ...grown("g1", "g2")]);
-  toggle(run1);
-  draw([u, ...grown("g1", "g2", "g3", "g4")]);
-  draw(grown("g3", "g4"));
-  assert.deepEqual(openCaps(), [run1]);
-  // before the chat groups its messages anew (a sub-agent's word came in):
-  fresh("idle");
-  draw(done);
-  th._grp = null;
-  toggle(row1);
-  draw([...done.slice(0, -1), { ...fin, text: "FINAL_ANSWER 又补了一句。" }]);
-  assert.deepEqual(openCaps(), [row1]);
-  // and by a step of it opened by hand, not one put back open as the row is drawn again.
-  fresh("working");
-  draw([u, ...cutRun]);
-  toggle(run1);
-  toggle(run2);
-  toggle(run2);
-  const det = (restored) => {
-    const cap = turn().querySelectorAll(".tl-capsule").at(-1);
-    const classes = new Set(["tl-step-det", ...(restored ? ["is-restored-open"] : [])]);
-    return { open: true, dataset: { detStep: "tool:b", stepTurn: "w-1" }, classList: { contains: (c) => classes.has(c), add() {}, remove() {} }, querySelector: () => null,
-      closest: (sel) => (sel.includes("tl-capsule") ? cap : null), getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0 }) };
-  };
-  for (const fn of toggleFns) fn({ target: det(true) });
-  draw([u, ...cutRun]);
-  assert.deepEqual(openCaps(), [run1]);
-  for (const fn of toggleFns) fn({ target: det(false) });
-  draw([u, ...cutRun]);
-  assert.deepEqual(openCaps(), [run1, run2]);
-  // Left running: its run says so, unfolded, till that is done; the row before keeps folded.
-  fresh("idle");
-  H.T.resetChat();
-  H.T.openChat("p1");
-  const waitES = H.openedES[H.openedES.length - 1];
-  waitES.emit("patch", { base: 0, from: 0, msgs: [...woke, ...runB, { ...fin, text: "SECOND_REPLY" }] });
-  waitES.emit("live", { status: "waiting" });
-  H.flushRAF(2);
-  const liveCaps = () => turn().querySelectorAll(".tl-capsule").filter((c) => c.classList.contains("is-live")).map((c) => c.dataset.segKey);
-  assert.deepEqual([segKeys(), liveCaps()], [["u", row1, "rep:0", "int:0", run1, "rep:1"], [run1]]);
-  // (a word more after its reply: nothing before the reply waits for it)
-  const answered = { kind: "ask", turn_id: "w-1", name: "AskUserQuestion", text: "哪个？", options: ["是"], output: "是", started_at: 14000 };
-  waitES.emit("patch", { base: 0, from: 0, msgs: [u, ...runA, answered, ...runB, fin, { ...n1, text: "ONE_MORE", started_at: 34000 }] });
-  H.flushRAF(2);
-  assert.deepEqual([segKeys(), liveCaps()], [["u", "int:0", run1, "ask:0", row1, "rep:0", "int:1"], []]);
-  waitES.emit("patch", { base: 0, from: 0, msgs: [...woke, ...runB, { ...fin, text: "SECOND_REPLY" }] });
-  waitES.emit("live", { status: "idle" });
-  H.flushRAF(2);
-  assert.deepEqual([segKeys(), liveCaps()], [["u", row1, "rep:0", row2, "rep:1"], []]);
-  // Woken, it asks: what led to the reply before stays folded, what led to the question alone inline.
-  const wokeAsk = { kind: "ask", turn_id: "w-1", name: "AskUserQuestion", text: "继续吗？", options: ["是"], started_at: 27000 };
-  setStatus("working", "claude");
-  draw([...woke, ...runB, wokeAsk]);
-  assert.deepEqual([segKeys().slice(0, 3), inlineProse()], [["u", row1, "rep:0"], ["NOTE_TWO 再跑测试。"]]);
-  setStatus("idle", "claude");
-  draw([...woke, ...runB, { ...wokeAsk, output: "是" }, fin]);
-  assert.deepEqual([segKeys().slice(0, 3), inlineProse()], [["u", row1, "rep:0"], ["NOTE_TWO 再跑测试。"]]);
+  assert.equal(caps()[1].querySelector(".tl-target").getAttribute("title"), "run b1", "the command itself in its tooltip");
 
-  // Claude Code folds as they do: its note inline while it works, one Worked row before the reply once idle.
-  const claude = [u, ...runA, { ...fin, phase: undefined }];
-  setStatus("working", "claude");
-  draw(claude);
-  assert.deepEqual(keys(), ["u", "acts:u", "int:0", "acts:int:0", "cap:w-1", "rep:0", "acts:rep:0"]);
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。"], "while work runs the note stays inline");
-  setStatus("idle");
-  draw(claude);
-  assert.deepEqual(keys(), ["u", "acts:u", "cap:w-1:worked", "rep:0", "acts:rep:0"]);
-  assert.equal(worked().length, 1);
-  assert.equal(workedLabel(), "用时 23 秒 · 运行 1 条命令");
+  // It thinks between its steps: the live row says so, whether its thought is in the log yet or not; a run of nothing
+  // but thoughts shows only while it goes on.
   setStatus("working");
-  draw(claude);
-  assert.deepEqual(keys(), ["u", "acts:u", "int:0", "acts:int:0", "cap:w-1", "rep:0", "acts:rep:0"], "a run that starts again keeps the note inline");
-  // A later question makes the first turn history: folded, whatever the pane does now.
-  draw([...claude, { ...u, turn_id: "w-2" }]);
-  const firstWorked = H.getTurnNodes(th)[0].querySelectorAll(".tl-capsule").filter((c) => (c.dataset.capsule || "").endsWith(":worked"));
-  assert.equal(firstWorked.length, 1);
+  for (const steps of [run(cmd("a1")), run(cmd("a1"), think("b"))]) {
+    draw([u, n1, ...steps]);
+    assert.equal(caps()[0].querySelector(".tl-cap-main").textContent, "正在思考· 运行 1 条命令");
+  }
+  draw([u, n1, ...run(think("a"))]);
+  assert.equal(caps()[0].querySelector(".tl-cap-main").textContent, "正在思考");
+  draw([u, n1, ...run(think("a")), fin]);
+  assert.deepEqual(keys(), ["u", "rep:0", "rep:1"]);
+  // Asked for, they are steps like any other.
+  H.T.store.set("thinking", true);
+  draw([u, n1, ...run(think("a")), n2, ...run(think("b"), cmd("b1")), fin]);
+  assert.ok(sums()[0] === "1:THOUGHT_a" && sums()[1] === "运行 1 条命令", sums().join());
+  H.T.store.set("thinking", false);
+
+  // What cuts a run stays in view between its parts: an error, a compaction, a question.
   setStatus("idle");
-
-  // A turn over a page long comes back in pieces, each its run's own block and work (chat_turns.go): pieces right next
-  // to each other are one run however it draws, what it did reckoned from all its steps, in order; a note between, or
-  // a collapsed run (read when it opens), keeps its own.
-  const wd = H.getEl("#wd-thread");
-  const rd = (id, file) => ({ kind: "tool", turn_id: "w-1", step_id: id, name: "Read", category: "read", summary: "/src/" + file, output: "ok", status: "done" });
-  const pieceA = run({ items: 2, read: 2 }, rd("r:1", "a.go"), rd("r:2", "b.go")), pieceB = run({ items: 1, read: 1 }, rd("r:3", "c.go"));
-  const sums = (el) => turn(el).querySelectorAll(".tl-capsule").map((c) => c.querySelector(".tl-cap-summary").textContent);
-  setStatus("idle", "claude");
-  draw([u, ...pieceA, ...pieceB, fin]);
-  assert.deepEqual(sums(th), ["用时 23 秒 · 读 3 个文件"], "Claude: one Worked row with the turn's timing, not each piece's work");
-  click(turn().querySelector(".tl-cap-head"));
-  const pieceRail = turn().querySelector(".tl-rail-inner").textContent;
-  assert.ok(pieceRail.indexOf("a.go") < pieceRail.indexOf("b.go") && pieceRail.indexOf("b.go") < pieceRail.indexOf("c.go"), "its steps in order: " + pieceRail);
-  assert.equal(turn().querySelectorAll(".read-group-item").length, 3);
-  setStatus("idle");
-  draw([u, { kind: "work", turn_id: "w-1", step_id: "r:1", block: "r:1", work: { items: 2, read: 2, from: 0, to: 0 } }, ...pieceB, fin], wd);
-  assert.deepEqual(sums(wd), ["读 2 个文件", "读 1 个文件"], "a collapsed run keeps its own");
-  assert.equal(turn(wd).querySelectorAll(".tl-rail-inner")[0].getAttribute("data-lazy-work"), "r:1");
-  draw([u, ...pieceA, ...pieceB, fin], wd);
-  assert.deepEqual(sums(wd), ["读 3 个文件"], "a worker's: one run");
-  draw([u, ...pieceA, n2, ...pieceB, fin], wd);
-  assert.deepEqual(sums(wd), ["读 2 个文件", "读 1 个文件"], "a note between: two runs");
-
-  // No final reply (interrupted / progress only): prose stays, nothing is folded as success.
-  draw(noFinal);
-  assert.equal(worked().length, 0);
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。", "NOTE_TWO 再跑测试。"]);
-  // Tools only: plain capsule without a final; with a final it becomes the Worked row; no process, no row.
-  const toolRun = run({ items: 1, command: 1, started_at: 13000, duration_ms: 1000 }, t1);
-  draw([u, ...toolRun]);
-  assert.equal(worked().length, 0);
-  assert.equal(turn().querySelectorAll(".tl-capsule").length, 1);
-  draw([u, ...toolRun, fin]);
-  assert.equal(turn().querySelectorAll(".tl-capsule").length, 1);
-  assert.equal(worked().length, 1);
-  draw([u, fin]);
-  assert.equal(turn().querySelectorAll(".tl-capsule").length, 0, "no process, no extra row");
-
-  // Timing fallbacks.
-  draw([{ ...u, started_at: 0 }, ...runA, fin]);
-  assert.equal(workedLabel(), "用时 21 秒 · 运行 1 条命令", "no user time: from the first process item");
-  draw([u, ...runA, { ...fin, started_at: 0 }]);
-  assert.equal(workedLabel(), "用时 1 秒 · 运行 1 条命令", "no time for the reply: the steps' own, first start to last end");
-  draw([u, ...runA, { ...fin, started_at: 93000 }]);
-  assert.equal(workedLabel(), "用时 1 分 23 秒 · 运行 1 条命令");
-
-  // Ask boundary: only the run after the answered question folds; earlier prose stays inline.
+  const err = { kind: "assistant", turn_id: "w-1", text: "API Error: Server error mid-response", err_kind: "stream", started_at: 15000 };
+  const cmp = { kind: "compaction", turn_id: "w-1", text: "summary", idle: true, pre_tokens: 265078, started_at: 18000 };
   const ask = { kind: "ask", turn_id: "w-1", name: "AskUserQuestion", text: "继续吗？", options: ["是"], output: "是", started_at: 15000 };
-  draw([u, ...runA, ask, ...run({ items: 2, command: 1, notes: 1, started_at: 21000, duration_ms: 5000 }, n2, t2), fin]);
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。"]);
-  assert.equal(worked().length, 1);
-  assert.equal(workedLabel(), "用时 13 秒 · 运行 1 条命令", "after a boundary: from the run's own first item");
+  draw([u, ...runA, err, ...runB, cmp, ...run(cmd("c1")), ask, ...run(cmd("d1")), fin]);
+  assert.deepEqual(keys().map((k) => k.replace(/^cmp:.*/, "cmp")), ["u", "cap:w-1", "err:0", "cap:w-1:seg1", "cmp", "cap:w-1:seg2", "ask:0", "cap:w-1:seg3", "rep:0"]);
+  assert.equal(turn().querySelector(".compact-sep-label").textContent, "离开期间压缩了上下文 · 原 265k tokens");
 
-  // Blocked on a live approval card (no transcript ask) is not the end of an untagged turn,
-  // whether blocked comes from state or the live stream; a status-only change redraws.
-  setStatus("blocked");
-  draw(plain);
-  assert.equal(worked().length, 0, "state blocked holds the fold");
+  // A row I opened stays so as its run grows, ends, goes out of view and comes back; the next one is not it.
+  setStatus("working");
+  th._tlState = null;
+  draw([u, n1, ...run(cmd("a1"), cmd("a2", going))]);
+  toggle("cap:w-1");
+  draw([u, n1, ...run(cmd("a1"), cmd("a2"), cmd("a3", going))]);
+  assert.deepEqual(openCaps(), ["cap:w-1"]);
+  const grown = [n1, ...run(cmd("a1"), cmd("a2"), cmd("a3")), n2, ...run(cmd("b1"), cmd("b2"))];
+  draw([u, ...grown, fin]);
+  assert.deepEqual([keys(), openCaps()], [[...process, "rep:2"], ["cap:w-1"]]);
+  draw([...grown.slice(5), fin]);
+  assert.deepEqual(openCaps(), []);
+  draw([u, ...grown, fin]);
+  assert.deepEqual(openCaps(), ["cap:w-1"]);
+
+  // Woken after its reply, it works on under it; left running, its last run says so.
+  draw([u, ...runA, fin, n2, ...run(cmd("b1", going))]);
+  assert.deepEqual(keys(), ["u", "cap:w-1", "rep:0", "rep:1", "cap:w-1:seg1"]);
   setStatus("idle");
   H.T.resetChat();
   H.T.openChat("p1");
   const es = H.openedES[H.openedES.length - 1];
-  es.emit("patch", { base: 0, from: 0, msgs: plain });
-  es.emit("live", { status: "working" });
-  H.flushRAF(2);
-  es.emit("live", { status: "blocked", asking: true, approval: { id: "a1", question: "Allow go test?", choices: [{ text: "Yes" }] } });
-  H.flushRAF(2);
-  assert.equal(worked().length, 0, "live blocked keeps progress and tools unfolded");
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。"]);
-  es.emit("live", { status: "idle" });
-  H.flushRAF(2);
-  assert.equal(worked().length, 1, "blocked → idle redraws and folds");
-  es.emit("live", { status: "working", tail: "" });
-  H.flushRAF(2);
-  assert.equal(worked().length, 0, "working without a tail redraws and unfolds");
-
-  // Other threads keep the hub's runs: no Worked row. A Calico-owned pane reads as a worker's: a final reply folds
-  // its notes back into their run even while it still works; without one, working shows them, idle folds them back.
-  draw(done, wd);
-  assert.equal(worked(wd).length, 0, "#wd-thread unchanged");
-  H.T.setSup({ workers: [{ name: "codex-1", pane_id: "p1", kind: "codex", status: "idle", task: "", cwd: "/tmp/p1", ended: false }] });
-  draw(done.map((m) => ({ ...m })));
-  assert.equal(worked().length, 0, "Calico-owned pane unchanged");
-  assert.deepEqual([inlineProse(), turn().querySelectorAll(".tl-capsule").length], [[], 1], "a final while working: notes in their run");
-  draw(noFinal);
-  assert.deepEqual(inlineProse(), ["NOTE_ONE 先看缓存实现。", "NOTE_TWO 再跑测试。"], "working: its notes show");
-  draw([...woke, { ...n2, started_at: 20000 }, ...wokeRun]);
-  assert.deepEqual([inlineProse(), segKeys()], [["NOTE_TWO 再跑测试。"], ["u", "cap:w-1", "rep:0", "int:0", "cap:w-1:seg1"]], "woken after a reply: the notes before it stay in their run");
-  // Each of its runs opens and closes alone, however the work goes on.
-  th._tlState = null;
-  draw([...woke, ...wokeRun]);
-  toggle("cap:w-1:seg1");
-  draw([...woke, ...run({ items: 1, command: 1 }, { ...t2run, output: "PA" })]);
-  assert.deepEqual(openCaps(), ["cap:w-1:seg1"], "the run at work opened: not the one before it");
-  toggle("cap:w-1:seg1");
-  toggle("cap:w-1");
-  draw([...woke, ...run({ items: 1, command: 1 }, { ...t2run, output: "PASS" })]);
-  assert.deepEqual(openCaps(), ["cap:w-1"], "the one before it opened: the work leaves it open");
-  // Left running, its last runs stay parted, the one that waits saying so whatever I did to the one before.
-  th._tlState = null;
-  draw([u, ...cutRun]);
-  toggle("cap:w-1");
-  toggle("cap:w-1");
+  es.emit("patch", { base: 0, from: 0, msgs: [u, ...runA, fin, n2, ...runB, { ...fin, text: "SECOND_REPLY" }] });
   es.emit("live", { status: "waiting" });
   H.flushRAF(2);
-  draw([u, ...cutRun, fin]);
-  assert.deepEqual([segKeys(), openCaps()], [["u", "int:0", "cap:w-1", "int:1", "cap:w-1:seg1", "rep:0"], ["cap:w-1:seg1"]]);
-  es.emit("live", { status: "working", tail: "x" });
-  H.flushRAF(2);
-  // Held on a card or retrying its runs fold into one, then part again: each as I left it.
-  for (const status of ["blocked", "retrying"]) {
-    th._tlState = null;
-    draw([u, ...cutRun]);
-    toggle("cap:w-1:seg1");
-    es.emit("live", { status });
-    H.flushRAF(2);
-    draw([u, ...cutRun]);
-    es.emit("live", { status: "working", tail: "x" });
-    H.flushRAF(2);
-    draw([u, ...cutRun]);
-    assert.deepEqual([segKeys().filter((k) => k.startsWith("cap:")), openCaps()], [["cap:w-1", "cap:w-1:seg1"], ["cap:w-1:seg1"]], status);
-  }
-  // Its notes move out of a run as the work goes on: opened or closed, it stays so, as I left it last.
-  th._tlState = null;
-  const wrapped = run({ items: 3, command: 1, notes: 2 }, n1, t1, n2), asks = { ...ask, output: "" };
+  const liveCaps = () => caps().filter((c) => c.classList.contains("is-live")).map((c) => c.dataset.segKey);
+  assert.deepEqual([keys(), liveCaps()], [["u", "cap:w-1", "rep:0", "rep:1", "cap:w-1:seg1", "rep:2"], ["cap:w-1:seg1"]]);
   es.emit("live", { status: "idle" });
   H.flushRAF(2);
-  draw([u, ...wrapped, asks]);
-  toggle("cap:w-1");
-  es.emit("live", { status: "working", tail: "x" });
+  assert.deepEqual(liveCaps(), []);
+
+  // A paragraph typed out keeps its place, never sliding in again, as its log's own takes over (another time on it)
+  // and the next step makes a note of it.
+  setStatus("working");
+  H.T.resetChat();
+  H.T.openChat("p1");
+  const live = H.openedES[H.openedES.length - 1], long = "先把失败的日志看完，再改工作流，" + "然后跑一遍完整测试。".repeat(6);
+  live.emit("live", { status: "working" });
+  live.emit("patch", { base: 0, from: 0, msgs: [u, { kind: "assistant", turn_id: "w-1", text: long.slice(0, 20), status: "running", started_at: 13000 }] });
   H.flushRAF(2);
-  draw([u, ...wrapped, { ...asks, output: "是" }, ...wokeRun]);
-  assert.deepEqual([inlineProse().length, openCaps()], [2, ["cap:w-1"]]);
-  toggle("cap:w-1");
-  es.emit("live", { status: "idle" });
+  const node = turn().querySelector(".msg.assistant");
+  const own = { kind: "assistant", turn_id: "w-1", phase: "interim", text: long, started_at: 13900 };
+  live.emit("patch", { base: 0, from: 1, msgs: [{ ...own, phase: "" }] });
   H.flushRAF(2);
-  draw([u, ...wrapped, { ...asks, output: "是" }, ...run({ items: 1, command: 1 }, t2), fin]);
-  assert.deepEqual(openCaps(), []);
-  es.emit("live", { status: "working" });
-  H.flushRAF(2);
-  es.emit("live", { status: "idle" });
-  H.flushRAF(2);
-  draw(noFinal);
-  assert.deepEqual([inlineProse(), turn().querySelectorAll(".tl-capsule").length], [[], 1], "idle: the same run's notes fold back");
+  live.emit("patch", { base: 0, from: 1, msgs: [own, ...run(cmd("b1", going))] });
+  H.flushRAF(400);
+  assert.deepEqual(keys(), ["u", "rep:0", "cap:w-1"]);
+  assert.ok(node && turn().querySelector(".msg.assistant") === node && node.textContent === long, "the same paragraph, whole");
+  // The front of a long turn goes out of view: a reply shown is not typed anew for its new number.
+  const reply = { kind: "assistant", turn_id: "w-1", text: "REPLY_" + long, status: "running", started_at: 14000 };
+  live.emit("patch", { base: 0, from: 2, msgs: [...run(cmd("b1")), reply] });
+  H.flushRAF(400);
+  assert.deepEqual(keys(), ["u", "rep:0", "cap:w-1", "rep:1"]);
+  live.emit("patch", { base: 2, from: 3, msgs: [{ ...reply, status: "", started_at: 14500 }] });
+  H.flushRAF(1);
+  assert.deepEqual(keys(), ["cap:w-1", "rep:0"]);
+  assert.equal(turn().querySelector(".msg.assistant").textContent, "REPLY_" + long);
+
+  // A turn over a page long comes back in pieces, each its run's own block and work (chat_turns.go): pieces right next
+  // to each other are one run; a collapsed one (read when it opens) keeps its own.
+  const rd = (id) => ({ ...cmd(id), name: "Read", category: "read", summary: "/src/" + id });
+  const pieces = [...run(rd("a.go"), rd("b.go")), ...run(rd("c.go"))].map((m) => (m.work ? { ...m, work: { items: m.work.items, read: m.work.items, from: 0 } } : m));
+  draw([u, ...pieces, fin], wd);
+  assert.deepEqual(sums(wd), ["读 3 个文件"]);
+  draw([u, { kind: "work", turn_id: "w-1", step_id: "r:1", block: "r:1", work: { items: 2, read: 2, from: 0, to: 0 } }, ...pieces.slice(2), fin], wd);
+  assert.deepEqual(sums(wd), ["读 2 个文件", "1:/src/c.go"]);
+  assert.equal(caps(wd)[0].querySelector(".tl-rail-inner").getAttribute("data-lazy-work"), "r:1");
+  draw([u, { kind: "work", turn_id: "w-1", step_id: "t:1", block: "t:1", work: { items: 2, thoughts: 2, from: 0, to: 0 } }, fin], wd);
+  assert.deepEqual(keys(wd), ["u", "rep:0"], "thoughts alone, not read either: no row");
 }
 
 // ─── 6b. What a personal Claude Code turn shows beside its messages: its task list under its last words, its end-of-turn box, the tasks it proposed ───
@@ -1716,21 +1471,22 @@ async function paneTurnCardsTest() {
   assert.deepEqual(keys(), ["u", "cap:c-1", "plan"]);
   same("more work");
   patch(u, first, run(1), run(2), said);
-  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "plan"]);
+  assert.deepEqual(keys(), ["u", "cap:c-1", "rep:0", "plan"]);
   same("words");
   assert.ok(th.querySelector(".tl-capsule").classList.contains("is-done") && !th.querySelector(".tl-capsule").classList.contains("is-expanded"), "the work before them folds as ever");
   patch(u, first, run(1), run(2), said, run(3, going));
-  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "cap:c-1:seg1", "plan"], "after the work now going");
+  assert.deepEqual(keys(), ["u", "cap:c-1", "rep:0", "cap:c-1:seg1", "plan"], "after the work now going");
   same("work after words");
   const upTo = (text, detail = first.detail) => [u, plan(detail), run(1), run(2), said, run(3), say(2, text)];
   patch(...upTo("第二处也好了"));
-  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "cap:c-1:seg1", "int:1", "plan"]);
+  assert.deepEqual(keys(), ["u", "cap:c-1", "rep:0", "cap:c-1:seg1", "rep:1", "plan"]);
   same("words again, in the same step");
-  // Words that stream on draw nothing anew, unless the list moved on meanwhile.
+  // Words that stream on draw nothing anew, unless the list moved on meanwhile: then once they are typed out.
   H.T.resetRenderCalls();
   patch(...upTo("第二处也好了，再核对"));
   assert.deepEqual(H.getRenderCalls(), []);
   patch(...upTo("第二处也好了，再核对输出", "[x] 读代码\n[>] 修好它"));
+  H.flushRAF(60);
   assert.deepEqual([keys().at(-1), steps()], ["plan", ["is-done 读代码", "is-active 修好它"]]);
   assert.ok(th.textContent.includes("再核对输出"));
 
@@ -1768,12 +1524,12 @@ async function paneTurnCardsTest() {
   const wrap = { kind: "ask", turn_id: "c-1", name: "wrap_up", text: "提交吗？", input: "两处都改好了。", options: ["先不用"], actions: [{ label: "先不用" }], started_at: 14000 };
   const work = [u, plan("[x] 读代码\n[x] 修好它"), run(1), run(2), said, run(3)], end = say(9, "都好了。", "final");
   patch(...work, wrap);
-  assert.deepEqual(keys(), ["u", "cap:c-1", "int:0", "cap:c-1:seg1", "plan"]);
+  assert.deepEqual(keys(), ["u", "cap:c-1", "rep:0", "cap:c-1:seg1", "plan"]);
   patch(...work, wrap, end);
   assert.equal(lists().length, 0);
   status("idle");
   patch(...work, wrap, end);
-  const over = ["u", "cap:c-1:worked", "rep:0"];
+  const over = ["u", "cap:c-1", "rep:0", "cap:c-1:seg1", "rep:1"];
   assert.deepEqual(keys(), [...over, "ask:wrap"]);
   assert.equal(th.querySelector(".ask-card").textContent, "两处都改好了。×提交吗？先不用");
   // Answered, it folds to its question in place; one I opened stays open as the chat goes on.
@@ -1792,9 +1548,9 @@ async function paneTurnCardsTest() {
   H.T.store.set("closedWraps", []);
   const recap = [...work, { ...wrap, name: "recap", text: "" }, end];
   patch(...recap);
-  assert.deepEqual([keys(), th.querySelectorAll(".recap-note").length], [over, 0], "a recap alone: nothing either");
+  assert.deepEqual(keys(), over, "a recap alone: nothing either");
   H.T.drawThread(recap, wd, "empty", { noBirthPace: true });
-  assert.deepEqual([wd.querySelectorAll(".recap-note").length, wd.querySelectorAll(".turn-plan").length], [1, 0], "other chats as ever");
+  assert.ok(!wd.textContent.includes("两处都改好了") && !wd.querySelectorAll(".turn-plan").length, "nor in other chats");
 
   // A proposal goes under the turn it came from and stays there as the chat goes on, its brief left open.
   const task = (id, at) => ({ id, title: "修文档 " + id, prompt: "改 README", context: "fresh", state: "open", at: new Date(at).toISOString() });
@@ -1851,8 +1607,9 @@ async function groupedReadTest() {
   const addListener = x.addEventListener;
   x.addEventListener = (type, fn, opt) => { if (type === "click") clickFns.push(fn); return addListener.call(x, type, fn, opt); };
   const steps = [
-    { kind: "assistant", turn_id: "turn-5", phase: "interim", block: "tool:a", text: "NOTE_IN_RUN" },
-    { kind: "tool", turn_id: "turn-5", block: "tool:a", step_id: "tool:a", name: "exec", category: "command", input: "go test", output: "ok", status: "done" },
+    { kind: "tool", turn_id: "turn-5", block: "tool:a", step_id: "tool:a", name: "exec", category: "command", input: "go test", output: "ok", status: "done",
+      work: { items: 2, command: 2, files: 1, added: 3, removed: 1, from: 0 } },
+    { kind: "tool", turn_id: "turn-5", block: "tool:a", step_id: "tool:a2", name: "exec", category: "command", input: "go vet", output: "ok", status: "done" },
   ];
   const asked = [];
   H.ctx.fetch = async (url) => {
@@ -1862,7 +1619,7 @@ async function groupedReadTest() {
   };
   const msgs = [
     { kind: "user", turn_id: "turn-5", text: "go", first: true },
-    { kind: "work", turn_id: "turn-5", step_id: "tool:a", block: "tool:a", work: { items: 2, command: 1, notes: 1, files: 1, added: 3, removed: 1, duration_ms: 61000, from: 5, to: 0 } },
+    { kind: "work", turn_id: "turn-5", step_id: "tool:a", block: "tool:a", work: { items: 2, command: 2, files: 1, added: 3, removed: 1, duration_ms: 61000, from: 5, to: 0 } },
     { kind: "assistant", turn_id: "turn-5", phase: "final", text: "FINAL_SAY" },
   ];
   Object.assign(x, { _live: H.T.endedLiveCtx, _workSteps: new Map(), _workURL: (w) => "/api/transcript/work?from=" + w.from + "&to=" + w.to + "&block=" + w.block });
@@ -1870,9 +1627,9 @@ async function groupedReadTest() {
   x._redraw();
   const cap = () => x.querySelectorAll(".tl-capsule")[0];
   assert.equal(x.querySelectorAll(".tl-capsule").length, 1, "the run is one folded line");
-  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "用时 1 分 1 秒 · 运行 1 条命令、改 1 个文件", "its line is the hub's summary");
+  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "运行 2 条命令、改 1 个文件", "its line is the hub's summary");
   assert.ok(cap().innerHTML.includes('<span class="diff-add">+3</span><span class="diff-del">−1</span>'));
-  assert.ok(x.textContent.includes("FINAL_SAY") && !x.textContent.includes("NOTE_IN_RUN"), "the reply stays out, the run's note in it");
+  assert.ok(x.textContent.includes("FINAL_SAY") && !x.textContent.includes("go vet"), "the reply in view, the run's steps not read");
   const rail = cap().querySelector(".tl-rail-inner");
   assert.equal(rail.getAttribute("data-lazy-work"), "tool:a");
   assert.equal(asked.length, 0, "nothing read till it opens");
@@ -1883,15 +1640,15 @@ async function groupedReadTest() {
   assert.ok(!cap().classList.contains("is-expanded"), "still folded");
   reread({ ...msgs[1].work });
   assert.equal(cap().querySelector(".tl-done-warn"), null, "gone once the hub has none");
-  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "用时 1 分 1 秒 · 运行 1 条命令、改 1 个文件");
+  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "运行 2 条命令、改 1 个文件");
   for (const fn of clickFns) fn({ target: cap().querySelector(".tl-cap-head"), detail: 1, preventDefault() {}, stopPropagation() {} });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(asked, ["/api/transcript/work?from=5&to=0&block=tool:a"]);
   H.flushRAF(2);
-  assert.ok(cap().classList.contains("is-expanded") && cap().textContent.includes("NOTE_IN_RUN"), "opened, its steps drawn: " + cap().textContent);
-  assert.equal(cap().querySelectorAll(".tl-step.is-tool").length, 1);
-  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "用时 1 分 1 秒 · 运行 1 条命令、改 1 个文件", "the hub's summary still says it");
+  assert.ok(cap().classList.contains("is-expanded") && cap().textContent.includes("go vet"), "opened, its steps drawn: " + cap().textContent);
+  assert.equal(cap().querySelectorAll(".tl-step.is-tool").length, 2);
+  assert.equal(cap().querySelector(".tl-cap-summary").textContent, "运行 2 条命令、改 1 个文件", "the hub's summary still says it");
 
   // A run that reads back nothing (its log changed since): folded back, read again when it opens next.
   msgs.push({ kind: "user", turn_id: "turn-9", text: "again" },
@@ -2052,7 +1809,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(paneWorkedFoldTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

@@ -22,13 +22,11 @@
     return `${m.kind || ""}|${m.started_at || 0}|${m.name || ""}|${m.started_at ? "" : String(m.text || m.input || "").slice(0, 48)}`; // its text may still grow
   }
   // The rows I opened or closed by hand, kept by their steps (st.picks, by step: open, and n, which pick it was) and in
-  // this page alone: whatever rows the steps are drawn in next (folded together, parted, paged in, out of view and
-  // back), a row stands as I last left any of its steps; undefined, one I never touched, is the chat's to say.
-  // Notes move in and out of rows, so they count for none; a row of nothing else goes by its block. Steps with no note
-  // between are in one row always, so those that come later stand as the ones they came after (shareTlPicks).
+  // this page alone: whatever rows the steps are drawn in next (paged in, out of view and back), a row stands as I last
+  // left any of its steps, those that came later too (shareTlPicks); undefined, one I never touched, is the chat's to
+  // say. A row whose steps are not read yet goes by its block.
   function tlRowSteps(seg) {
-    const steps = (seg.steps || []).filter((s) => !s.asNote);
-    return steps.length ? steps.map(tlRawStepSig) : ["sid:" + (seg.block || seg.segKey)];
+    return seg.steps?.length ? seg.steps.map(tlRawStepSig) : ["sid:" + (seg.block || seg.segKey)];
   }
   function tlRowPick(st, seg) {
     let last = null;
@@ -43,12 +41,10 @@
   function shareTlPicks(st, turns, keep = 0) {
     if (!st.picks.size) return;
     for (let i = keep; i < turns.length; i++) for (const seg of turns[i].segments) {
-      for (let a = 0, b; seg.kind === "steps" && a < seg.steps.length; a = b + 1) {
-        for (b = a; b < seg.steps.length && !seg.steps[b].asNote;) b++;
-        const keys = seg.steps.slice(a, b).map(tlRawStepSig);
-        const pick = keys.map((k) => st.picks.get(k)).reduce((x, p) => (p && !(x?.n > p.n) ? p : x), null);
-        if (pick) for (const k of keys) if (!st.picks.has(k)) st.picks.set(k, pick);
-      }
+      if (seg.kind !== "steps" || !seg.steps.length) continue;
+      const keys = seg.steps.map(tlRawStepSig);
+      const pick = keys.map((k) => st.picks.get(k)).reduce((x, p) => (p && !(x?.n > p.n) ? p : x), null);
+      if (pick) for (const k of keys) if (!st.picks.has(k)) st.picks.set(k, pick);
     }
   }
   // The tail turn still going (streaming, waiting, held on an approval, retrying): its reply is not final yet.
@@ -117,7 +113,7 @@
   }
   function tlTurnDataSig(turn) {
     try {
-      const segSig = (turn.segments || []).map((s) => `${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.waiting ? "w" : ""}:${s.interrupted ? "i" : ""}${s.worked ? "w" + s.workedMs : ""}:${s.steps ? s.steps.length : 1}`).join(",");
+      const segSig = (turn.segments || []).map((s) => `${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.waiting ? "w" : ""}:${s.interrupted ? "i" : ""}:${s.steps ? s.steps.length : 1}`).join(",");
       const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.msg.text || ""}` : ""];
       for (const it of turn.rawItems) {
         const m = it.msg;
@@ -161,14 +157,6 @@
     return `${m}m ${s < 10 ? "0" : ""}${s}s`;
   }
   function tlFormatCompactDurMs(ms) { return tlFormatDurMs(ms); }
-  // "Worked for" capsule label; ms < 0 means no usable turn timing.
-  function tlWorkedLabel(ms) {
-    if (!(ms >= 0)) return tx("tl.workedProcess", "工作过程");
-    const sec = Math.max(1, Math.round(ms / 1000));
-    const m = Math.floor(sec / 60), s = sec % 60;
-    const dur = m ? tx("common.minSec", "{m} 分 {s} 秒", { m, s }) : tx("common.sec", "{n} 秒", { n: s });
-    return tx("tl.workedFor", "用时 {dur}", { dur });
-  }
   function tlFormatRunningMs(ms) {
     const sec = Math.max(0.1, Number(ms) / 1000);
     if (sec < 60) return sec.toFixed(1) + "s";
@@ -406,7 +394,7 @@
       if (pick.category === "command") {
         const cmd = compact(pick.target || pick.cmd || pick.whisper || "", 96);
         if (!cmd) return null;
-        return { verb: tx("tl.liveRun", "运行"), target: cmd, fullTitle: pick.fullTarget || pick.cmd || cmd, mono: true };
+        return { verb: tx("tl.liveRun", "运行"), target: cmd, fullTitle: pick.fullTarget || pick.cmd || cmd, mono: !pick.label };
       }
       if (pick.category === "read") {
         const lbl = compact(tlShortenFileLabel(pick.target || pick.cmd || ""), 72);
@@ -443,17 +431,6 @@
   function buildTlStep(rawItem, turn, stepIdx, isLastInTurn, liveCtx, renderOpts, segActive = turn.status === "active", segWaiting = false) {
     const m = rawItem.msg;
     const stepId = m.step_id || `${turn.id}:s${stepIdx}:${m.kind}:${tlHash32((m.name || "") + "|" + (m.input || m.text || "").slice(0, 64))}`;
-    if (rawItem.asNote) {
-      const text = String(m.text || "");
-      return {
-        id: stepId,
-        turnId: turn.id,
-        kind: "note",
-        verb: tx("tl.verbNote", "说明"),
-        target: tlSummaryFromText(text),
-        text,
-      };
-    }
     const isEnded = !!(liveCtx?.isEnded ?? renderOpts?.isEnded);
     if (m.kind === "thought") {
       const interrupted = m.status === "interrupted";
@@ -510,11 +487,12 @@
     const rawTarget = to ? toName : v.isSubagent
       ? [v.title, v.brief].filter(Boolean).join(" · ")
       : String(m.summary || v.summary || tlSummaryFromText(v.detail) || "").trim();
-    const target = (category === "read" || category === "edit" || category === "search")
+    const label = category === "command" ? String(m.label || "") : ""; // what the agent says the command does
+    const target = label || ((category === "read" || category === "edit" || category === "search")
       ? tlShortenPath(rawTarget, renderOpts?.cwd, renderOpts?.home)
       : category === "command"
         ? tlShortenCommand(rawTarget, renderOpts?.cwd, renderOpts?.home)
-        : rawTarget;
+        : rawTarget);
     let badge = null;
     if (error) {
       const isRace = /DATA RACE/i.test(v.output || "");
@@ -526,7 +504,7 @@
     } else if (v.isSubagent && v.typeTag) {
       badge = { tone: "neutral", text: v.typeTag };
     }
-    const hasDetail = !!(diff || v.output || v.detail || (v.isSubagent && v.prompt));
+    const hasDetail = !!(diff || v.output || v.detail || label || (v.isSubagent && v.prompt));
     const whisper = running && segActive && isLastInTurn ? String(liveCtx?.liveTail || "").replace(/\s*\n+\s*/g, " · ").trim() : "";
     return {
       id: stepId,
@@ -535,6 +513,7 @@
       category,
       verb,
       target,
+      label,
       fullTarget: rawTarget,
       rawName: v.name || m.name || "",
       cmd: v.isSubagent ? v.title : (v.summary || rawTarget),
@@ -556,7 +535,6 @@
   }
   function tlStepIconSvg(step) {
     if (step.kind === "thought") return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2L9.5 6.5 13.8 8 9.5 9.5 8 13.8 6.5 9.5 2.2 8 6.5 6.5z"/></svg>`;
-    if (step.kind === "note") return `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/></svg>`;
     if (step.category === "read" || step.kind === "read-group") return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8h-8.5z"/><path d="M9.5 2.5v3h3"/></svg>`;
     if (step.category === "search" || step.category === "web") return `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2L13.5 13.5"/></svg>`;
     if (step.category === "edit") return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.8l2 2L6 12H4v-2z"/></svg>`;
@@ -575,17 +553,10 @@
   // What a run of work did (the hub's workSummary's shape, chat_turns.go): a grouped read brings it,
   // a live chat reckons it from its steps here.
   function tlWorkOf(steps, interrupted = false) {
-    const w = { items: steps.length, read: 0, search: 0, edit: 0, command: 0, web: 0, subagent: 0, other: 0, thoughts: 0, notes: 0, errors: 0, files: 0, added: 0, removed: 0, started_at: 0, duration_ms: 0, interrupted: !!interrupted };
+    const w = { items: steps.length, read: 0, search: 0, edit: 0, command: 0, web: 0, subagent: 0, other: 0, thoughts: 0, errors: 0, files: 0, added: 0, removed: 0, interrupted: !!interrupted };
     const files = new Set();
-    let end = 0, sum = 0;
     for (const s of steps) {
-      sum += s.durationMs > 0 ? s.durationMs : 0;
-      if (s.startedAt > 0) {
-        if (!w.started_at || s.startedAt < w.started_at) w.started_at = s.startedAt;
-        end = Math.max(end, s.startedAt + (s.durationMs > 0 ? s.durationMs : 0));
-      }
       if (s.kind === "thought") w.thoughts++;
-      else if (s.kind === "note") w.notes++;
       else if (s.kind === "tool") {
         if (s.error) w.errors++;
         if (["read", "search", "edit", "command", "web", "subagent"].includes(s.category)) w[s.category]++;
@@ -599,11 +570,9 @@
       }
     }
     w.files = files.size;
-    if (w.started_at && end > w.started_at) w.duration_ms = end - w.started_at;
-    else if (!w.started_at) w.duration_ms = sum; // untimed: what its steps say they took
     return w;
   }
-  // What it read, searched, ran and changed; for a run of nothing but thought, that.
+  // What it read, searched, ran and changed; of a run of nothing but thought, that.
   function tlWorkCountsText(w) {
     const n = (key, one, many, v) => (v === 1 ? tx(key + "One", one) : tx(key, many, { n: v }));
     const parts = [];
@@ -615,25 +584,20 @@
     else if (w.edit) parts.push(n("tl.countEdit", "改 1 处", "改 {n} 处", w.edit));
     if (w.subagent) parts.push(n("tl.countSubagent", "1 个子任务", "{n} 个子任务", w.subagent));
     if (!parts.length && w.other) parts.push(n("tl.countTool", "调用 1 次工具", "调用 {n} 次工具", w.other));
-    if (!parts.length) {
-      if (w.thoughts) parts.push(tx("tl.countThoughtFallback", "分析上下文"));
-      if (w.notes) parts.push(n("tl.countNote", "1 条过程说明", "{n} 条过程说明", w.notes));
-    }
+    if (!parts.length && w.items === w.thoughts) parts.push(tx("tl.countThoughtFallback", "分析上下文"));
     return parts.join(curLang() === "en" ? ", " : "、");
   }
   function tlWorkLoadingHtml() {
     return `<div class="tl-step is-static is-loading"><div class="tl-step-row"><span class="tl-node" aria-hidden="true"></span>`
       + `<div class="tl-main"><div class="tl-line"><span class="tl-verb">${esc(tx("tl.loadingSteps", "正在读取步骤…"))}</span></div></div></div></div>`;
   }
-  // A finished run's folded line: how long it took (workedMs, a whole turn's, when given), then what it did.
-  function tlWorkLabel(w, workedMs = 0) {
-    const dur = workedMs > 0 ? workedMs : (w.duration_ms || 0);
-    const parts = [];
-    if (dur >= 1000) parts.push(tlWorkedLabel(dur));
+  // A finished run's folded line: what it did.
+  function tlWorkLabel(w) {
+    const steps = w.items - w.thoughts, parts = [];
     const counts = tlWorkCountsText(w);
     if (counts) parts.push(counts);
     if (w.interrupted) parts.push(tx("tl.doneInterrupted", "已中断"));
-    if (!parts.length) parts.push(w.items === 1 ? tx("tl.doneStepOne", "执行 1 步") : tx("tl.doneStepsOnly", "执行 {n} 步", { n: w.items }));
+    if (!parts.length) parts.push(steps === 1 ? tx("tl.doneStepOne", "执行 1 步") : tx("tl.doneStepsOnly", "执行 {n} 步", { n: steps }));
     return parts.join(" · ");
   }
   function tlGroupConsecutiveSteps(steps) {
@@ -685,7 +649,8 @@
     flush();
     return out;
   }
-  function renderTlStep(step, tlState) {
+  // icon: the step stands for its whole run, and looks like a run's folded row with this one.
+  function renderTlStep(step, tlState, icon = "") {
     if (step.kind === "read-group") {
       const isOpen = tlState.openGroupIds?.has?.(step.id);
       const durStr = step.durationMs > 0 ? tlFormatDurMs(step.durationMs) : "";
@@ -701,13 +666,6 @@
         + `<div class="tl-det-shell"><div class="tl-det-clip"><div class="tl-detail"><div class="read-group-list">${rowsHtml}</div></div></div></div>`
         + `</div>`;
     }
-    if (step.kind === "note") {
-      return `<div class="tl-step is-static is-note" data-step-id="${esc(step.id)}">`
-        + `<div class="tl-step-row">`
-        + `<span class="tl-node" aria-hidden="true"><span class="tl-dot"></span></span>`
-        + `<div class="tl-main"><div class="tl-note-text">${md(step.text)}</div></div>`
-        + `</div></div>`;
-    }
     const isThought = step.kind === "thought";
     const isRunning = !!step.running;
     const kindCls = isThought ? " is-thought" : " is-tool";
@@ -719,9 +677,11 @@
       nodeHtml = `<span class="tl-node-live"><span class="tl-node-core"></span></span>`;
     } else if (isThought) {
       nodeHtml = `<span class="tl-thought-ico">${tlThoughtIconSvg()}</span>`;
+    } else if (icon && !step.error) {
+      nodeHtml = `<span class="tl-cap-ico">${icon}</span>`;
     }
 
-    const targetCls = isThought || step.category === "subagent" || step.openSubId ? "tl-target" : "tl-target is-mono"; // a sub-agent's name, no code
+    const targetCls = isThought || step.label || step.category === "subagent" || step.openSubId ? "tl-target" : "tl-target is-mono"; // words or a sub-agent's name, no code
     let badgeHtml = "";
     if (step.diffStat) {
       const parts = [];
@@ -775,13 +735,13 @@
         const sub = step.subagent;
         bodyHtml = (sub.prompt ? `<div class="tool-panel-sec"><div class="tool-panel-sec-h"><span>${esc(tx("detail.toolPrompt", "任务指令"))}</span></div><pre class="tl-pre is-prose">${esc(sub.prompt)}</pre></div>` : "")
           + (sub.output ? `<div class="tool-panel-sec"><div class="tool-panel-sec-h"><span>${esc(tx("detail.toolResult", "返回结果"))}</span>${sub.subId ? `<span>${esc(sub.subId.slice(0, 8))}</span>` : ""}</div><pre class="tl-pre is-wrap">${esc(sub.output)}</pre></div>` : "");
-      } else if (step.detail) {
-        bodyHtml = `<div class="tool-panel-sec"><div class="tool-panel-sec-h"><span>${esc(tx("detail.toolArgs", "参数"))}</span></div><pre class="tl-pre is-wrap">${esc(step.detail)}</pre></div>`
+      } else if (step.detail || step.label) {
+        bodyHtml = `<div class="tool-panel-sec"><div class="tool-panel-sec-h"><span>${esc(step.label ? tx("detail.toolCmd", "命令") : tx("detail.toolArgs", "参数"))}</span></div><pre class="tl-pre is-wrap">${esc(step.detail || step.cmd)}</pre></div>`
           + (step.output ? `<div class="tool-panel-sec"><div class="tool-panel-sec-h"><span>${esc(tx("detail.toolOutput", "输出"))}</span></div><pre class="tl-pre is-wrap">${esc(step.output)}</pre></div>` : "");
       } else if (step.output) {
         bodyHtml = `<pre class="tl-pre is-wrap">${esc(step.output)}</pre>`;
       }
-      const headCmd = step.cmd || step.target || step.rawName;
+      const headCmd = step.label || step.cmd || step.target || step.rawName;
       detailHtml = `<div class="tl-detail"><div class="tool-panel${step.error ? " is-err" : ""}">`
         + `<div class="tool-panel-head">`
         + `<span class="tool-panel-cmd" title="${esc(headCmd)}">${esc(headCmd)}</span>`
@@ -804,11 +764,18 @@
       + `</div>${whisperHtml}</div>`
       + `</summary><div class="tl-det-shell"><div class="tl-det-clip">${detailHtml}</div></div></details></div>`;
   }
-  // workedMs: a "Worked for" row's turn time; work: what the run did, the hub's on a grouped read; lazy: a collapsed
-  // run of one, its steps not read yet ({block, from, to}, read when it opens: loadWorkSteps); pick: as I left it by
-  // hand (tlRowPick).
-  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, workedMs = 0, work = null, lazy = null, pick = undefined) {
-    if (!steps.length && !lazy) return "";
+  // work: what the run did, the hub's on a grouped read; lazy: a collapsed run, its steps not read yet ({block, from,
+  // to}, read when it opens: loadWorkSteps); pick: as I left it by hand (tlRowPick); thinking: the agent thinks now, and
+  // its thoughts are not shown.
+  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, work = null, lazy = null, pick = undefined, thinking = false) {
+    if (!steps.length && !lazy && !thinking) return "";
+    const anchorAttr = anchorKey ? ` data-anchor-key="${esc(anchorKey)}"` : "";
+    if (segStatus === "done" && steps.length === 1) { // a run of one step is that step
+      tlState.lazyTurns.delete(segKey);
+      tlState.prevStepCounts?.delete?.(segKey);
+      const cutShort = segInterrupted || steps[0].interrupted;
+      return `<div class="tl-capsule is-done is-solo${cutShort ? " is-interrupted" : ""} is-expanded" data-capsule="${esc(segKey)}" data-seg-key="cap:${esc(segKey)}"${anchorAttr}>${renderTlStep(steps[0], tlState, cutShort ? tlInterruptIconSvg() : tlDoneCheckSvg())}</div>`;
+    }
     const w = work || tlWorkOf(steps, segInterrupted);
     const errCount = w.errors || 0;
     const sumDurMs = steps.reduce((acc, s) => acc + (s.durationMs > 0 ? s.durationMs : 0), 0);
@@ -819,10 +786,10 @@
 
     if (segStatus === "done") {
       const isInterrupted = !!(segInterrupted || w.interrupted);
-      const hasAnyProse = turn.replies.length > 0 || (turn.segments || []).some((s) => s.kind === "interim") || w.notes > 0;
+      const hasAnyProse = (turn.segments || []).some((s) => s.kind === "interim" || s.kind === "reply");
       const isOpen = pick ?? (!foldEnabled || (!isInterrupted && turn.status === "done" && !hasAnyProse && turn.asks.length === 0 && !turn.wrap && turn.isLastTurn));
 
-      const summaryText = tlWorkLabel(isInterrupted ? { ...w, interrupted: true } : w, workedMs);
+      const summaryText = tlWorkLabel(isInterrupted ? { ...w, interrupted: true } : w);
       const diffHtml = (w.added || w.removed)
         ? `<span class="diff-stat tl-cap-diff">${w.added ? `<span class="diff-add">+${w.added}</span>` : ""}${w.removed ? `<span class="diff-del">−${w.removed}</span>` : ""}</span>`
         : "";
@@ -844,7 +811,6 @@
       tlState.prevStepCounts?.delete?.(segKey);
 
       const capIconHtml = isInterrupted ? tlInterruptIconSvg() : tlDoneCheckSvg();
-      const anchorAttr = anchorKey ? ` data-anchor-key="${esc(anchorKey)}"` : "";
       return `<div class="tl-capsule is-done${isInterrupted ? " is-interrupted" : ""}${isOpen ? " is-expanded" : ""}" data-capsule="${esc(segKey)}" data-seg-key="cap:${esc(segKey)}"${anchorAttr}>`
         + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isOpen ? "true" : "false"}" title="${esc(capTitle)}">`
         + `<span class="tl-cap-ico" aria-hidden="true">${capIconHtml}</span>`
@@ -859,17 +825,14 @@
     const isExpanded = pick ?? (segWaiting || !foldEnabled);
     const latest = steps[steps.length - 1];
     const hasRunning = steps.some((s) => s.running);
-    const liveHead = (!segWaiting || hasRunning) ? tlActiveLiveHeadline(steps) : null;
+    const liveHead = !thinking && (!segWaiting || hasRunning) ? tlActiveLiveHeadline(steps) : null;
     const phasePhrase = liveHead
       ? liveHead.verb
-      : (segWaiting ? tx("tl.phaseWaiting", "等待后台任务") : tlPhasePhrase(latest));
+      : (segWaiting ? tx("tl.phaseWaiting", "等待后台任务") : tlPhasePhrase(thinking ? null : latest));
     let liveSummaryHtml = "";
     if (liveHead) {
       liveSummaryHtml = `<span class="tl-cap-summary is-live-target${liveHead.mono ? " is-mono" : ""}"${liveHead.fullTitle ? ` title="${esc(liveHead.fullTitle)}"` : ""}>${esc(liveHead.target)}</span>`;
-    } else if (segWaiting) {
-      const waitMeta = [w.duration_ms >= 1000 ? tlWorkedLabel(w.duration_ms) : "", countsText].filter(Boolean).join(" · ");
-      liveSummaryHtml = waitMeta ? `<span class="tl-cap-summary" title="${esc(waitMeta)}">· ${esc(waitMeta)}</span>` : "";
-    } else if (countsText) {
+    } else if (countsText && steps.length) {
       liveSummaryHtml = `<span class="tl-cap-summary">· ${esc(countsText)}</span>`;
     }
     const prevCount = tlState.prevStepCounts?.get?.(segKey) || 0;
@@ -903,14 +866,13 @@
         tkTarget = String(s.rawName).trim();
       }
       if (!tkVerb && !tkTarget) continue;
-      if (s.kind === "note" && !tkTarget) continue;
       tickerCandidates.push({ s, tkVerb, tkTarget });
     }
     const recent3 = tickerCandidates.slice(-3);
     const tickerRows = recent3.map(({ s, tkVerb, tkTarget }, idx) => {
       const age = recent3.length - 1 - idx;
       const enterCls = enteringNew && age === 0 ? " is-entering" : "";
-      const monoCls = (s.kind === "thought" || s.kind === "note") ? "" : " is-mono";
+      const monoCls = s.kind === "thought" || s.label ? "" : " is-mono";
       return `<div class="tl-ticker-row age-${age}${enterCls}" data-step-id="${esc(s.id)}">`
         + `<span class="tk-ico" aria-hidden="true">${tlStepIconSvg(s)}</span>`
         + (tkVerb ? `<span class="tk-verb">${esc(tkVerb)}</span>` : "")
@@ -922,7 +884,6 @@
     const railInnerHtml = grouped.map((s) => renderTlStep(s, tlState)).join("");
 
     const headTitle = liveHead?.fullTitle || liveHead?.target || phasePhrase;
-    const anchorAttr = anchorKey ? ` data-anchor-key="${esc(anchorKey)}"` : "";
     return `<div class="tl-capsule is-live${segWaiting ? " is-waiting" : ""}${isExpanded ? " is-expanded" : ""}" data-capsule="${esc(segKey)}" data-seg-key="cap:${esc(segKey)}"${anchorAttr}>`
       + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isExpanded ? "true" : "false"}"${headTitle ? ` title="${esc(headTitle)}"` : ""}>`
       + `<span class="tl-cap-ico" aria-hidden="true"><span class="tl-spin"></span></span>`
@@ -934,9 +895,6 @@
       + `</div>`;
   }
   function renderTurnAsk(m, msgs, idx, el, liveCtx) {
-    if (m.name === "recap") {
-      return `<div class="recap-note">${esc(m.input)}</div>`;
-    }
     const after = msgs.slice(idx + 1), next = after.findIndex((x) => x?.kind === "user"), later = next >= 0;
     const box = m.name === "wrap_up";
     const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
@@ -1036,8 +994,7 @@
     let stepSeq = 0;
     let stepSegCount = 0;
     let askSeq = 0;
-    let interimSeq = 0;
-    let replySeq = 0;
+    let proseSeq = 0; // one series: a reply the next step makes a note of keeps its key, and so its node
     let compactSeq = 0;
     let retrySeq = 0;
     let apiErrSeq = 0;
@@ -1052,10 +1009,11 @@
         const isLastStepSeg = si === lastStepSegIdx;
         const segStatus = seg.status || turn.status;
         const segActive = segStatus === "active";
-        // A personal chat's plan calls show as its list alone; what the hub summed up of their run is reckoned without them.
-        const steps = renderOpts.msgActs ? seg.steps.filter((s) => s.msg.name !== TURN_PLAN_TOOL) : seg.steps;
+        // A personal chat's plan calls show as its list alone, and thoughts only where asked for; what the hub summed up
+        // of their run is reckoned without them. While nothing else runs, the live row says the agent thinks.
+        const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.msgActs && s.msg.name === TURN_PLAN_TOOL));
         const cut = steps.length < seg.steps.length;
-        if (cut && !steps.length) continue;
+        if (seg.lazyWork ? !renderOpts.showThinking && seg.work?.items === seg.work?.thoughts : !steps.length && (renderOpts.showThinking || !segActive || seg.waiting)) continue;
         const built = steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
         const segKey = seg.segKey || (stepSegCount === 0 ? turn.id : `${turn.id}:seg${stepSegCount}`);
         stepSegCount++;
@@ -1065,7 +1023,8 @@
           ? `${rawRef?.step_id || ""}|${refStep.kind || ""}|${refStep.startedAt || Number(rawRef?.started_at) || 0}|${refStep.rawName || rawRef?.name || ""}|${String(refStep.target || refStep.text || rawRef?.text || "").slice(0, 64)}`
           : segKey;
         const capAnchor = allocAnchorKey("cap", capSeed);
-        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, seg.worked ? seg.workedMs : 0, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg)));
+        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg),
+          segActive && !seg.waiting && !renderOpts.showThinking && !built.some((s) => s.running)));
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
@@ -1076,7 +1035,8 @@
         const compactKey = `${turn.id}:cmp:${compactSeq++}`;
         const cmpAnchor = allocAnchorKey("cmp", `${cm.started_at || 0}|${(cm.text || "").length}|${String(cm.text || "").slice(0, 96)}`);
         const isOpen = !!el?._openCompactKeys?.has?.(compactKey);
-        const label = tx("thread.compactContinuation", "上下文已自动压缩续接");
+        const label = [cm.idle ? tx("thread.compactIdle", "离开期间压缩了上下文") : tx("thread.compactContinuation", "上下文已自动压缩续接"),
+          cm.pre_tokens > 0 ? tx("thread.compactFrom", "原 {n} tokens", { n: chpCompactTokens(cm.pre_tokens) }) : ""].filter(Boolean).join(" · ");
         const action = tx("thread.compactViewSummary", "查看摘要");
         partsHtml.push(
           `<details class="compact-sep" data-seg-key="cmp:${esc(compactKey)}" data-anchor-key="${esc(cmpAnchor)}" data-compact-key="${esc(compactKey)}"${isOpen ? " open" : ""}>`
@@ -1114,7 +1074,7 @@
       } else if (seg.kind === "interim" || seg.kind === "reply") {
         const isInterim = seg.kind === "interim";
         const rm = seg.item.msg;
-        const segKey = isInterim ? `int:${interimSeq++}` : `rep:${replySeq++}`;
+        const segKey = `rep:${proseSeq++}`;
         const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`);
         const isStreamingReply = !isInterim && turn.isLastTurn && si === turn.segments.length - 1 && !!liveCtx?.isLiveWorking;
         const bodyHtml = isStreamingReply
@@ -1131,13 +1091,12 @@
     if (turn.isLastTurn && cards) partsHtml.push(cards.running, cards.plan);
     partsHtml.push(cards?.tasks.get(turn) || "");
 
-    // The end-of-turn box, or its recap alone, under the closing reply. A personal chat shows it once the turn is over,
-    // and only while it asks: not a recap alone (its sidebar row says that), nor one I closed, nor beside a task that
-    // waits for me, unless the work waits on it.
-    const wm = turn.wrap?.msg, shut = wm?.name === "wrap_up" && wrapClosed(wm);
-    if (wm && !(renderOpts.msgActs && (shut || wm.name === "recap" || (turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))))) {
-      const said = shut ? { ...wm, name: "recap" } : wm;
-      const wrapHtml = said.name === "wrap_up" || said.input ? renderTurnAsk(said, msgs, turn.wrap.index, el, liveCtx) : "";
+    // The end-of-turn box under the closing reply, while it asks: not a recap alone (the reply says that, and a personal
+    // session's sidebar row), nor one I closed. A personal chat shows it once the turn is over, and not beside a task
+    // that waits for me, unless the work waits on it.
+    const wm = turn.wrap?.msg;
+    if (wm?.name === "wrap_up" && !wrapClosed(wm) && !(renderOpts.msgActs && turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))) {
+      const wrapHtml = renderTurnAsk(wm, msgs, turn.wrap.index, el, liveCtx);
       const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
       if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<\w+/, `$& data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}"`));
     }
@@ -1730,7 +1689,7 @@
       redrawOnLiveChange(th);
       return;
     }
-    if (l.status !== "working") flushThreadStreamPacer(th);
+    if (l.status !== "working") settleOnceTyped(th);
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);

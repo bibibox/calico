@@ -303,13 +303,6 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 .tl-step.is-error .tl-dot {
   background: var(--danger-fg);
 }
-.tl-step.is-note .tl-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--bg);
-  border: 1.4px solid var(--line-2);
-  box-shadow: 0 0 0 2.5px var(--bg);
-}
 .tl-thought-ico {
   width: 14px;
   height: 14px;
@@ -473,39 +466,6 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 .tl-whisper.is-mono {
   font-family: var(--mono);
   font-size: 11.25px;
-}
-
-/* Interim Commentary Node Text */
-.tl-note-text {
-  min-width: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--fg-2);
-  overflow-wrap: anywhere;
-}
-.tl-note-text > :first-child { margin-top: 0; }
-.tl-note-text > :last-child { margin-bottom: 0; }
-.tl-note-text p { margin: 0 0 .45em; }
-.tl-note-text p:last-child { margin-bottom: 0; }
-.tl-note-text ul,
-.tl-note-text ol { margin: .35em 0 .45em; padding-left: 1.35em; }
-.tl-note-text strong { color: var(--fg); font-weight: 560; }
-.tl-note-text code {
-  font: .86em var(--mono);
-  background: var(--code-link-bg);
-  padding: .06em .3em;
-  border-radius: 4px;
-}
-.tl-note-text pre {
-  margin: .45em 0;
-  max-width: 100%;
-  overflow-x: auto;
-  font-size: 11.5px;
-}
-.tl-note-text table {
-  max-width: 100%;
-  display: block;
-  overflow-x: auto;
 }
 
 /* Layer 3: On-Demand CoT & Tool Inspection Panel */
@@ -1438,6 +1398,14 @@ a.msg-worker-row:focus-visible {
 }
 .tl-capsule.is-done.is-expanded .tl-cap-summary { color: var(--fg-2); }
 .tl-cap-diff { flex: none; } /* a run's lines changed, after what it did */
+/* A run of one step is that step, looking like the other folded rows. */
+.tl-capsule.is-solo :is(.tl-verb, .tl-target:not(.is-mono)) { font-size: 12.5px; }
+.tl-capsule.is-solo .tl-target { color: var(--fg-3); font-weight: 400; }
+.tl-capsule.is-solo .tl-step-det[open] > .tl-step-sum .tl-target { color: var(--fg-2); }
+@media (hover: hover) {
+  .tl-capsule.is-solo .tl-step-sum:hover { background: none; }
+  .tl-capsule.is-solo .tl-step-sum:hover :is(.tl-verb, .tl-target) { color: var(--fg-2); }
+}
 .tl-step.is-loading .tl-verb { color: var(--fg-3); } /* a collapsed run's steps on their way */
 @media (hover: hover) {
   .tl-cap-head:hover .tl-cap-summary { color: var(--fg-2); }

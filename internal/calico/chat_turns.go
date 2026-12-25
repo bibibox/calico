@@ -10,16 +10,16 @@ import (
 
 // How a conversation reads, decided here once rather than guessed by each
 // client, live or finished: a turn is my message and all the agent did and said
-// till my next one; within it each run of work (thoughts, tool calls, the notes
-// between them) is one block, and the prose that ends the turn its reply, as is
-// any the agent called final before it was woken to work on in the same turn. Every
-// read a chat shows (its live view and patches, pages back, a finished one's
-// pages) is whole turns grouped so: Block on a run's steps and notes, Phase
-// final or interim on prose, ErrKind on an API error. A collapsed block is one
-// "work" message standing in for its steps, with what they did (workSummary); a
-// client reads the steps by its range when the block is opened
-// (/api/transcript/work). A turn still being written keeps its steps as the log
-// has them, and its last run, still going, is not summed up yet.
+// till my next one; within it each run of work (the thoughts and tool calls
+// between two pieces of prose) is one block, and prose stays where it was said:
+// a note on the way, or the reply that ends the turn, as is any the agent called
+// final before it was woken to work on in the same turn. Every read a chat shows
+// (its live view and patches, pages back, a finished one's pages) is whole turns
+// grouped so: Block on a run's steps, Phase final or interim on prose, ErrKind on
+// an API error. A collapsed block is one "work" message standing in for its steps,
+// with what they did (workSummary); a client reads the steps by its range when the
+// block is opened (/api/transcript/work). A turn still being written keeps its
+// steps as the log has them, and its last run, still going, is not summed up yet.
 
 // workSummary is what a run of work did, for its folded line.
 type workSummary struct {
@@ -32,7 +32,6 @@ type workSummary struct {
 	Subagent    int   `json:"subagent,omitempty"`
 	Other       int   `json:"other,omitempty"`
 	Thoughts    int   `json:"thoughts,omitempty"`
-	Notes       int   `json:"notes,omitempty"`
 	Errors      int   `json:"errors,omitempty"`
 	Files       int   `json:"files,omitempty"` // edited, with lines changed
 	Added       int   `json:"added,omitempty"`
@@ -53,7 +52,7 @@ func summarizeWork(items []*Message, interrupted bool) *workSummary {
 	var end, sum int64
 	for _, m := range items {
 		sum += max(m.DurationMs, 0)
-		if m.StartedAt > 0 && m.Kind != "assistant" { // its steps' times, as a live chat reckons them (tlWorkOf)
+		if m.StartedAt > 0 { // as a live chat reckons it (tlWorkOf)
 			if s.StartedAt == 0 || m.StartedAt < s.StartedAt {
 				s.StartedAt = m.StartedAt
 			}
@@ -62,8 +61,6 @@ func summarizeWork(items []*Message, interrupted bool) *workSummary {
 		switch m.Kind {
 		case "thought":
 			s.Thoughts++
-		case "assistant":
-			s.Notes++
 		case "tool":
 			if m.Error || m.Status == "error" {
 				s.Errors++
@@ -146,6 +143,11 @@ func answers(m *Message) bool {
 	return false
 }
 
+// turnBox: m is the box a turn ends with, its question or its recap alone (askOf).
+func turnBox(m *Message) bool {
+	return m.Kind == "ask" && (m.Name == "wrap_up" || m.Name == "recap")
+}
+
 // turnStart is where the turn msgs[i] is in starts, as turnIndex reads msgs: the message of mine at or
 // before i, or back at the first of mine it sends again before an answer; -1 when msgs hold none.
 // sure is false when msgs begin before that is known: no answer between their start and that message.
@@ -186,13 +188,13 @@ func groupMsgs(msgs []*Message, sawUser, live bool) []*Message {
 }
 
 // groupTurn reads one turn as the chat shows it: user is my message (nil for
-// the messages before the log's first), body the rest. The steps and notes up
-// to its last reply fold into runs, cut by questions, compactions, retries and
-// errors; a run after the reply, or a turn with a single run and no prose,
-// keeps its run as it is. answered: the agent did or said something. An open
-// turn is one still being written: its steps are as the log has them, not
-// settled as an ended one's, its last run, still going, has no summary yet,
-// and its reply is final only where the agent said so. Works on copies.
+// the messages before the log's first), body the rest. Prose, questions,
+// compactions, retries and errors cut its steps into runs; the end-of-turn box,
+// drawn under all the turn says, cuts none and comes after the run it was called
+// in. answered: the agent did or said something. An open turn is one still being
+// written: its steps are as the log has them, not settled as an ended one's, its
+// last run, still going, has no summary yet, and its reply is final only where
+// the agent said so. Works on copies.
 func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Message, answered bool) {
 	items := make([]*Message, 0, len(body))
 	for _, m := range body {
@@ -204,20 +206,48 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 	if !open {
 		settleEndedTranscriptMessages(items)
 	}
-
-	type seg struct {
-		kind        string // steps | interim | reply | ask | compaction | retry | error
-		msgs        []*Message
-		interrupted bool
+	turnID := ""
+	if user != nil {
+		u := *user
+		turnID = u.TurnID
+		shown = append(shown, &u)
+	} else if len(items) > 0 {
+		turnID = items[0].TurnID
 	}
-	var segs []seg
-	var steps []*Message
-	flush := func() {
-		if len(steps) > 0 {
-			last := steps[len(steps)-1]
-			segs = append(segs, seg{kind: "steps", msgs: steps, interrupted: last.Kind == "thought" && last.Status == "interrupted"})
-			steps = nil
+	show := func(m *Message) {
+		m.TurnID = orStr(turnID, m.TurnID)
+		shown = append(shown, m)
+	}
+
+	var run, boxes []*Message
+	emit := func(interrupted bool) {
+		if len(run) > 0 {
+			key, tools := "", 0
+			for _, m := range run {
+				key = orStr(key, m.StepID)
+				if m.Kind == "tool" {
+					tools++
+				}
+			}
+			if key == "" {
+				key = fmt.Sprintf("work:%d", run[0].at)
+			}
+			last := run[len(run)-1]
+			sum := summarizeWork(run, interrupted || last.Kind == "thought" && last.Status == "interrupted")
+			if collapse && tools != 1 { // a single step shows as itself, so it comes whole
+				show(&Message{Kind: "work", TurnID: run[0].TurnID, StepID: key, Block: key, StartedAt: sum.StartedAt, Work: sum, at: run[0].at})
+			} else {
+				for _, m := range run {
+					m.Block = key
+					show(m)
+				}
+				run[0].Work = sum
+			}
 		}
+		for _, m := range boxes {
+			show(m)
+		}
+		run, boxes = nil, nil
 	}
 	// Prose is a note on the way when more work follows it before anything that ends a run;
 	// the agent's own word decides when it gave one.
@@ -229,6 +259,9 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 			return false
 		}
 		for _, n := range items[j+1:] {
+			if turnBox(n) {
+				continue
+			}
 			switch n.Kind {
 			case "ask", "compaction", "retry":
 				return false
@@ -243,119 +276,47 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 		}
 		return false
 	}
+	var reply *Message // the prose the turn ends on so far
 	for j, m := range items {
 		answered = answered || answers(m)
+		if turnBox(m) {
+			boxes = append(boxes, m)
+			continue
+		}
 		switch m.Kind {
 		case "thought", "tool":
-			steps = append(steps, m)
-		case "ask", "compaction", "retry":
-			flush()
-			segs = append(segs, seg{kind: m.Kind, msgs: []*Message{m}})
+			run, reply = append(run, m), nil
+		case "ask":
+			emit(false)
+			show(m)
+			reply = nil
+		case "compaction", "retry":
+			emit(false)
+			show(m)
+			if m.Kind == "retry" {
+				reply = nil
+			}
 		case "assistant":
 			if strings.TrimSpace(m.Text) == "" {
 				continue
 			}
-			flush()
-			if k := apiErrorKind(m); k != "" {
-				if n := len(segs); n > 0 && segs[n-1].kind == "steps" {
-					segs[n-1].interrupted = true
+			m.ErrKind = apiErrorKind(m)
+			emit(m.ErrKind != "")
+			reply = nil
+			if m.ErrKind == "" {
+				if interim(j) {
+					m.Phase = "interim"
+				} else {
+					reply = m
 				}
-				m.ErrKind = k
-				segs = append(segs, seg{kind: "error", msgs: []*Message{m}})
-			} else if interim(j) {
-				m.Phase = "interim"
-				segs = append(segs, seg{kind: "interim", msgs: []*Message{m}})
-			} else {
-				segs = append(segs, seg{kind: "reply", msgs: []*Message{m}})
 			}
+			show(m)
 		}
 	}
-	flush()
-	if !open { // ended on it, a reply is final; still being written, or before more, only by the agent's own word
-		last := len(segs) - 1
-		for last >= 0 && segs[last].kind == "compaction" {
-			last--
-		}
-		if last >= 0 && segs[last].kind == "reply" && !segs[last].msgs[0].goesOn {
-			segs[last].msgs[0].Phase = "final"
-		}
+	emit(false)
+	if !open && reply != nil && !reply.goesOn { // ended on it, a reply is final; still being written, or before more, only by the agent's own word
+		reply.Phase = "final"
 	}
-
-	limit := -1 // runs fold up to here
-	steps2, notes := 0, false
-	for i, s := range segs {
-		switch s.kind {
-		case "reply":
-			limit = i
-		case "steps":
-			steps2++
-		case "interim":
-			notes = true
-		}
-	}
-	if limit < 0 && (notes || steps2 > 1) {
-		limit = len(segs)
-	}
-
-	turnID := ""
-	if user != nil {
-		u := *user
-		turnID = u.TurnID
-		shown = append(shown, &u)
-	} else if len(items) > 0 {
-		turnID = items[0].TurnID
-	}
-	var run []*Message
-	runInterrupted := false
-	emit := func() {
-		if len(run) == 0 {
-			return
-		}
-		key := ""
-		for _, m := range run {
-			if m.StepID != "" {
-				key = m.StepID
-				break
-			}
-		}
-		if key == "" {
-			key = fmt.Sprintf("work:%d", run[0].at)
-		}
-		sum := summarizeWork(run, runInterrupted)
-		for _, m := range run {
-			m.Block, m.TurnID = key, orStr(turnID, m.TurnID)
-			if m.Kind == "assistant" {
-				m.Phase = "interim"
-			}
-		}
-		if collapse {
-			shown = append(shown, &Message{Kind: "work", TurnID: orStr(turnID, run[0].TurnID), StepID: key, Block: key, StartedAt: sum.StartedAt, Work: sum, at: run[0].at})
-		} else {
-			run[0].Work = sum
-			shown = append(shown, run...)
-		}
-		run, runInterrupted = nil, false
-	}
-	for i, s := range segs {
-		switch {
-		case s.kind == "steps":
-			run = append(run, s.msgs...)
-			runInterrupted = s.interrupted
-			if i >= limit {
-				emit() // a run of its own: nothing folds into it
-			}
-		case s.kind == "interim" && i < limit:
-			run = append(run, s.msgs...)
-			runInterrupted = false
-		default:
-			emit()
-			for _, m := range s.msgs {
-				m.TurnID = orStr(turnID, m.TurnID)
-			}
-			shown = append(shown, s.msgs...)
-		}
-	}
-	emit()
 	if n := len(shown); open && !collapse && n > 0 && shown[n-1].Block != "" {
 		for _, m := range shown {
 			if m.Block == shown[n-1].Block {

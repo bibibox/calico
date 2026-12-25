@@ -1655,7 +1655,7 @@
     }
 
     const was = nearBottom(wdThreadEl);
-    flushThreadStreamPacer(wdThreadEl);
+    settleOnceTyped(wdThreadEl);
     wdLiveEl.classList?.remove("is-working");
     wdLiveEl._lastTail = "";
     wdWorkingNoteActive = false;

@@ -449,6 +449,7 @@ function createEnv(opts = {}) {
     // Previous settled turn
     { kind: "user", turn_id: "t0", text: "第一轮任务" },
     { kind: "tool", turn_id: "t0", step_id: "p0", name: "read_file", category: "read", input: "main.go", output: "ok" },
+    { kind: "tool", turn_id: "t0", step_id: "p1", name: "read_file", category: "read", input: "go.mod", output: "ok" },
     { kind: "assistant", turn_id: "t0", text: "第一轮已完成。" },
     // Latest active turn waiting on background go test
     { kind: "user", turn_id: "t1", text: "跑全套 go test" },
@@ -482,7 +483,7 @@ function createEnv(opts = {}) {
   const htmlDone = wd.innerHTML;
   const t1Done = htmlDone.slice(htmlDone.indexOf('data-turn-id="t1"'));
   assert.ok(t1Done.includes('class="tl-capsule is-done" data-capsule="t1"') && !t1Done.includes("is-expanded"), "waiting -> idle auto-folds CoT cleanly");
-  assert.ok(t1Done.includes("用时 18 分 21 秒 · 读 35 个文件、运行 8 条命令、改 4 个文件") && !t1Done.includes("已完成 ·"), "concise summary drops redundant 已完成 prefix and fits 390px cleanly: " + t1Done);
+  assert.ok(t1Done.includes(">读 35 个文件、运行 8 条命令、改 4 个文件<") && !t1Done.includes("已完成 ·"), "concise summary drops redundant 已完成 prefix and fits 390px cleanly: " + t1Done);
 }
 
 console.log("ALL_IOS_WD_FLUID_LOAD_AND_FOLLOWUP_CONTRACTS_OK");

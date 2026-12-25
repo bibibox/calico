@@ -477,6 +477,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			ms = msgSync{}
 		}
 		updated := tr.update()
+		if tr.setWriting(s.writings.of(id, tr.path, isStreamChatFastStatus(status), time.Now())) {
+			updated = true
+		}
 		if updated && !isInitial {
 			lastTranscriptWriteAt = time.Now()
 		}
@@ -499,9 +502,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	for {
-		now := time.Now()
+		now, news := time.Now(), s.writings.next()
 		fullPoll := nextPoll.IsZero() || !now.Before(nextPoll)
-		if !fullPoll && isStreamChatFast(status, tr, lastTranscriptWriteAt, now) {
+		if !fullPoll { // another pane's news too: no poll for that
 			if !flushTranscript() {
 				return
 			}
@@ -782,6 +785,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-news:
 		case <-timer.C:
 		}
 	}

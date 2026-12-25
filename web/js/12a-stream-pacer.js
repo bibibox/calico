@@ -2,18 +2,21 @@
   const STREAM_PACER_MIN_CPS = 45;
   const STREAM_PACER_MAX_CPS = 650;
   const STREAM_PACER_CATCHUP_SEC = 0.24;
+  const STREAM_PACER_WRITING_SEC = 0.7; // of a reply still being written, which comes a line at a time: typed on till the next
   const STREAM_PACER_FAST_BACKLOG = 1200;
   const STREAM_PACER_FAST_CATCHUP_SEC = 1.2;
   const STREAM_PACER_FAST_MIN_CPS = 1400;
   const STREAM_PACER_FAST_MAX_CPS = 3200;
   const STREAM_PACER_SNAP_BACKLOG = 6000;
   const STREAM_PACER_BIRTH_THRESHOLD = 120;
+  const STREAM_PACER_BIRTH_LINE = 24; // a line past this is typed out from its first few words, a shorter one shown whole
   const STREAM_PACER_BIRTH_SEED_MIN = 80;
   const STREAM_PACER_BIRTH_SEED_MAX = 120;
   const STREAM_PACER_BIRTH_BLOCK_MIN = 36;
   const STREAM_PACER_BIRTH_BLOCK_MAX = 140;
   const STREAM_PACER_MAX_DT_SEC = 0.05;
   const STREAM_SCROLL_DAMPING = 0.35;
+  const STREAM_WHOLE_RE = /^[ \t]*(?:(?:[-*+>]|#{1,6}|\d{1,3}[.)])[ \t]+|(?:```|~~~|\|)[^\n]*\n?)|\[[^\]\n]*\]\([^)\s]*\)/g;
   const activeStreamPacers = new Set();
   const _msgSigCache = typeof WeakMap === "function" ? new WeakMap() : null;
   let _streamVisBound = false;
@@ -81,7 +84,7 @@
     const ds = m.diff_stat;
     const dsSig = ds ? `${ds.added || 0}/${ds.removed || 0}` : "";
     // The hub's read metadata (chat_turns.go); work whole, so a summary field it gains is never missed.
-    const hubSig = `${m.block || ""}|${m.err_kind || ""}|${m.repeats || 0}|${m.first ? 1 : 0}|${m.work ? hashField(JSON.stringify(m.work)) : ""}`;
+    const hubSig = `${m.block || ""}|${m.err_kind || ""}|${m.repeats || 0}|${m.first ? 1 : 0}|${m.idle ? 1 : 0}|${m.pre_tokens || 0}|${hashField(m.label)}|${m.work ? hashField(JSON.stringify(m.work)) : ""}`;
     return `${m.kind || ""}|${m.phase || ""}|${m.turn_id || ""}|${m.step_id || ""}|${m.name || ""}|${m.category || ""}|${m.status || ""}|${m.error ? 1 : 0}|${m.truncated ? 1 : 0}|${m.started_at || 0}|${m.duration_ms || 0}|i:${hashField(m.input)}|d:${hashField(m.detail)}|o:${hashField(m.output)}|s:${hashField(m.summary)}|df:${hashField(m.diff)}|op:${optsSig}|sb:${subSig}|ds:${dsSig}|h:${hubSig}`;
   }
 
@@ -176,7 +179,7 @@
     return h;
   }
 
-  function computeStreamPacerCps(backlog, fastCatchup = false) {
+  function computeStreamPacerCps(backlog, fastCatchup = false, catchupSec = STREAM_PACER_CATCHUP_SEC) {
     if (backlog <= 0) return STREAM_PACER_MIN_CPS;
     if (backlog > STREAM_PACER_FAST_BACKLOG) {
       return Math.min(
@@ -185,7 +188,7 @@
       );
     }
     const maxCps = fastCatchup ? STREAM_PACER_FAST_MIN_CPS : STREAM_PACER_MAX_CPS;
-    return Math.max(STREAM_PACER_MIN_CPS, Math.min(maxCps, backlog / STREAM_PACER_CATCHUP_SEC));
+    return Math.max(STREAM_PACER_MIN_CPS, Math.min(maxCps, backlog / catchupSec));
   }
 
   function advanceStreamPosSafely(text, curPos, step) {
@@ -202,6 +205,13 @@
       if (nextPos < len && text.charCodeAt(nextPos) === 0xFE0F) {
         nextPos++;
       }
+      // Half of a line's mark (a list's, a heading's, a quote's, a fence, a table's row) or of a link shows as text: it
+      // comes whole.
+      const at = text.lastIndexOf("\n", nextPos - 1) + 1, end = text.indexOf("\n", nextPos - 1);
+      const line = text.slice(at, end < 0 ? len : end + 1);
+      for (const m of line.matchAll(STREAM_WHOLE_RE)) {
+        if (at + m.index < nextPos) nextPos = Math.max(nextPos, at + m.index + m[0].length);
+      }
     }
     return nextPos;
   }
@@ -209,7 +219,8 @@
   function computeStreamBirthSeedPos(rawText) {
     const text = String(rawText || "");
     const len = text.length;
-    if (len <= STREAM_PACER_BIRTH_THRESHOLD) return len;
+    if (len <= STREAM_PACER_BIRTH_LINE) return len;
+    if (len <= STREAM_PACER_BIRTH_THRESHOLD) return advanceStreamPosSafely(text, 0, STREAM_PACER_BIRTH_LINE / 3);
 
     const scanLen = Math.min(len, STREAM_PACER_BIRTH_BLOCK_MAX + 2);
     let split = splitSafeMarkdownStream(text.slice(0, scanLen));
@@ -368,13 +379,7 @@
     if (!lastSeg || (lastSeg.kind !== "reply" && lastSeg.kind !== "interim")) return null;
     const msg = lastSeg.item?.msg;
     if (!msg || msg.kind !== "assistant") return null;
-    let replySeq = 0;
-    let interimSeq = 0;
-    for (let i = 0; i < segs.length - 1; i++) {
-      if (segs[i].kind === "reply") replySeq++;
-      else if (segs[i].kind === "interim") interimSeq++;
-    }
-    const segKey = lastSeg.kind === "interim" ? `int:${interimSeq}` : `rep:${replySeq}`;
+    const segKey = `rep:${segs.filter((s) => s.kind === "reply" || s.kind === "interim").length - 1}`;
     return {
       turn: lastGroup,
       turnId: lastGroup.id,
@@ -430,9 +435,10 @@
       prevMeta.assistantEl.classList?.remove?.("is-stream-pacing");
     }
     if (!el._streamSeenSegs) el._streamSeenSegs = new Map();
-    const slotKey = `${target.turnId}|${target.segKey}|${target.msg.step_id || ""}|${target.msg.started_at || 0}`;
+    const slotKey = `${target.turnId}|${target.segKey}`; // not its time: the log's own word of a reply shown as it was written has another
     const prevPrefix = el._streamSeenSegs.get(slotKey);
-    const sameAsSeen = !!(prevPrefix && (target.text.startsWith(prevPrefix) || prevPrefix.startsWith(target.text)));
+    // Under any number: a long turn's front goes out of view, and what is left is numbered anew.
+    const sameAsSeen = [...el._streamSeenSegs].some(([k, seen]) => k.startsWith(target.turnId + "|") && (target.text.startsWith(seen) || seen.startsWith(target.text)));
     const isFirstSeen = !sameAsSeen;
     if (isFirstSeen || target.text.length > (prevPrefix?.length || 0)) {
       el._streamSeenSegs.set(slotKey, target.text.slice(0, 48));
@@ -450,6 +456,7 @@
       text: target.text,
       basePath,
       isFirstSeen,
+      writing: target.msg.status === "running", // the hub's word: not in the log yet
     };
     el._streamMeta = meta;
     return meta;
@@ -466,6 +473,28 @@
     pacer.carry = 0;
     pacer.assistantEl?.classList?.remove?.("is-stream-pacing");
     activeStreamPacers.delete(el);
+  }
+
+  // A draw that would cut a reply short as it is typed out (a step after it, its phase, the turn's end) waits till it is
+  // typed, a second at most, and is then drawn as things stand (settleStreamPacer).
+  function holdDrawForStreamPacer(el, groups, liveCtx) {
+    const pacer = el._streamPacer, tail = groups[groups.length - 1];
+    if (!pacer?.active || liveCtx?.isEnded || tail?.id !== pacer.turnId) return false;
+    const seg = tail.segments.findLast((s) => (s.kind === "reply" || s.kind === "interim") && String(s.item.msg.text || "").startsWith(pacer.targetText));
+    if (!seg) return false;
+    pacer.targetText = String(seg.item.msg.text);
+    settleOnceTyped(el);
+    return true;
+  }
+  function settleOnceTyped(el) {
+    const pacer = el?._streamPacer;
+    if (pacer?.active) Object.assign(pacer, { settle: true, writing: false });
+  }
+  function settleStreamPacer(el, pacer) {
+    if (!pacer.settle || el._streamPacer !== pacer) return;
+    pacer.settle = false;
+    el._rawMsgsSig = el._tailRawSig = "";
+    el._redraw?.();
   }
 
   function cancelThreadStreamPacer(el, opts = null) {
@@ -524,7 +553,9 @@
 
   function flushAllThreadStreamPacers() {
     for (const el of [...activeStreamPacers]) {
+      const pacer = el._streamPacer;
       flushThreadStreamPacer(el, { keepStreaming: true });
+      if (pacer) settleStreamPacer(el, pacer);
     }
   }
 
@@ -557,6 +588,7 @@
         if (el._streamFollowBottom && stepStreamBottomFollow(el)) {
           scheduleStreamBottomFollowRAF(el);
         }
+        settleStreamPacer(el, pacer);
         return;
       }
 
@@ -571,7 +603,7 @@
         const dtSec = pacer.lastTs > 0
           ? Math.min(STREAM_PACER_MAX_DT_SEC, Math.max(0.004, (now - pacer.lastTs) / 1000))
           : (1 / 60);
-        const cps = computeStreamPacerCps(backlog, !!pacer.fastCatchup);
+        const cps = computeStreamPacerCps(backlog, !!pacer.fastCatchup, pacer.writing ? STREAM_PACER_WRITING_SEC : undefined);
         pacer.carry += cps * dtSec;
         const step = Math.floor(pacer.carry);
         pacer.carry -= step;
@@ -603,6 +635,7 @@
         if (moreScroll && el._streamFollowBottom) {
           scheduleStreamBottomFollowRAF(el);
         }
+        settleStreamPacer(el, pacer);
       }
     });
   }
@@ -634,6 +667,7 @@
       nextPacer.active = true;
       if (backlog > STREAM_PACER_FAST_BACKLOG) nextPacer.fastCatchup = true;
     }
+    nextPacer.writing = !!meta.writing;
     assistantEl.classList?.add?.("is-stream-pacing");
     activeStreamPacers.add(el);
     if (shouldFollow) startStreamBottomFollow(el);
@@ -679,6 +713,7 @@
     }
 
     meta.text = targetText;
+    meta.writing = target.msg.status === "running";
     el._sig = "";
     el._dataSigAll = "";
 
@@ -720,13 +755,11 @@
     if ((typeof document !== "undefined" && !!document.hidden) || prefersReducedMotion() || typeof requestAnimationFrame !== "function") return false;
 
     const meta = el._streamMeta;
-    if (!meta || !meta.isFirstSeen || meta.segKind !== "reply") return false;
+    if (!meta || !meta.isFirstSeen) return false;
     const assistantEl = meta.assistantEl;
     if (!assistantEl || assistantEl.isConnected === false) return false;
 
     const targetText = meta.text;
-    if (!targetText || targetText.length <= STREAM_PACER_BIRTH_THRESHOLD) return false;
-
     const seedPos = computeStreamBirthSeedPos(targetText);
     if (seedPos <= 0 || seedPos >= targetText.length) return false;
     const backlog = targetText.length - seedPos;

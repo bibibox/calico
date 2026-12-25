@@ -320,7 +320,7 @@ func (t *transcript) readLate(late []int64, size int64) {
 	}
 }
 
-// workSteps reads the steps and notes of the run of work block in the turn(s) whose lines are
+// workSteps reads the steps of the run of work block in the turn(s) whose lines are
 // [from, to) (to 0: to the log's end), grouped as the reader that collapsed it grouped them, with the
 // outputs its calls got after the turn.
 func workSteps(path, format string, from, to int64, block string) []*Message {

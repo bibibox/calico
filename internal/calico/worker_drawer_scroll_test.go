@@ -587,7 +587,7 @@ function makeTurnMsgs(start, count) {
   // ─── Test 3: Single coarse .turn prepend patches in place via data-anchor-key (0px drift on inner block) ───
   T.resetEarlier(wd, (c) => "/api/panes/w-coarse:p1/earlier?before=" + c, "p:w-coarse:p1");
   wd._sig = ""; wd._blocks = null; wd._turnIds = null; wd._turnDataSigs = null; wd._turnContentKeys = null;
-  // A finished turn as the hub pages it: its whole run up to the reply one block, the same on every page.
+  // A finished turn as an older hub pages it: its whole run up to the reply one block, the same on every page.
   wd._msgs = [
     { kind: "tool", block: "s-01", step_id: "s-10", name: "read", input: "a.go", output: "ok", started_at: 10000 },
     { kind: "assistant", block: "s-01", phase: "interim", started_at: 10100, text: "Inspecting layout engine A" },
@@ -637,7 +637,7 @@ function makeTurnMsgs(start, count) {
   T.resetEarlier(wd, (c) => "/api/panes/w-coarse2:p1/earlier?before=" + c, "p:w-coarse2:p1");
   wd._sig = ""; wd._blocks = null; wd._turnIds = null; wd._turnDataSigs = null; wd._turnContentKeys = null;
   wd._msgs = [
-    { kind: "assistant", block: "work:20100", phase: "interim", started_at: 20100, text: "Coarse tail interim X" },
+    { kind: "assistant", phase: "interim", started_at: 20100, text: "Coarse tail interim X" },
     { kind: "assistant", phase: "final", started_at: 20200, text: "Coarse tail reply Y" },
   ];
   wd._liveEarlier = 0; // render without .earlier-row first
@@ -645,9 +645,9 @@ function makeTurnMsgs(start, count) {
   wd._liveEarlier = 400; // now earlier becomes available while user sits at scrollTop = 0 without .earlier-row
   wd.scrollTop = 0;
   const coarse2Before = T.getThreadTurnNodes(wd)[0];
-  const capX = coarse2Before.children.find((c) => c.classList.contains("tl-capsule"));
+  const noteX = coarse2Before.children.find((c) => c.classList.contains("is-interim"));
   const replyY = coarse2Before.children.find((c) => c.classList.contains("assistant") && !c.classList.contains("is-interim"));
-  assert.ok(capX && replyY, "folded interim note capsule X and reply Y exist");
+  assert.ok(noteX && replyY, "interim note X and reply Y exist");
   let resolveCoarse2;
   nextApiResp = () => new Promise((res) => { resolveCoarse2 = res; });
   const pCoarse2 = T.loadEarlier(wd);
@@ -664,7 +664,7 @@ function makeTurnMsgs(start, count) {
   const coarse2After = T.getThreadTurnNodes(wd);
   assert.equal(coarse2After.length, 3, "2 prepended turns + 1 reused merged coarse turn");
   assert.equal(coarse2After[2], coarse2Before, "single coarse turn reused in place when older turns also prepend");
-  assert.equal(capX.isConnected, true, "folded interim capsule X survives across multi-turn single-coarse prepend");
+  assert.equal(noteX.isConnected, true, "interim note X survives across multi-turn single-coarse prepend");
   assert.equal(replyY.isConnected, true, "inner reply block Y survives across multi-turn single-coarse prepend");
   assert.equal(coarse2After[0].classList.contains("is-earlier-entering"), true, "newly prepended preceding turn gets .is-earlier-entering");
   advanceTimers(1200);

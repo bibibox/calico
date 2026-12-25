@@ -304,8 +304,12 @@ func forkDirective(s string) string {
 
 func (t *transcript) claudeLine(line []byte) bool {
 	var e struct {
-		Type              string          `json:"type"`
-		Timestamp         string          `json:"timestamp"`
+		Type            string `json:"type"`
+		Timestamp       string `json:"timestamp"`
+		Tag             string `json:"tag"`
+		CompactMetadata *struct {
+			PreTokens int `json:"preTokens"`
+		} `json:"compactMetadata"`
 		IsMeta            bool            `json:"isMeta"`
 		IsCompactSummary  bool            `json:"isCompactSummary"`
 		IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
@@ -393,6 +397,16 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if e.Type == "user" && ((e.Origin != nil && isClaudeBackgroundOrigin(e.Origin.Kind)) ||
 		(e.IsMeta && isClaudeBackgroundEnvelope(textOf(e.Message.Content)))) {
 		return t.startClaudeBackgroundTurn(tsMs, textOf(e.Message.Content), e.SentAtMs)
+	}
+	if e.Type == "system" { // around a compaction's summary: its size before, and after it that no one was there
+		if e.CompactMetadata != nil {
+			t.preTokens = e.CompactMetadata.PreTokens
+		}
+		if n := len(t.msgs); e.Tag == "compacted_while_away" && n > 0 && t.msgs[n-1].Kind == "compaction" {
+			t.msgs[n-1].Idle = true
+			return true
+		}
+		return false
 	}
 	if len(e.Message.Content) == 0 {
 		if e.Type == "assistant" {

@@ -266,7 +266,7 @@
     const machines = (__S.state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: __S.state.ok }]);
     const machSig = machines.map((m) => `${m.id}:${m.alias || m.name}:${m.online ? 1 : 0}`).join(",");
     return [
-      curLang(), __S.prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), __S.mode, prefs.sendKey(), prefs.fold(), devOn ? 1 : 0,
+      curLang(), __S.prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), __S.mode, prefs.sendKey(), prefs.fold(), prefs.thinking(), devOn ? 1 : 0,
       `del:${delegateDecisionPrefSig()}`,
       `dbar:${composerDispatchBarEnabled() ? 1 : 0}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
@@ -413,7 +413,8 @@
       </div>
       <div class="card"><div class="card-h">${esc(tx("prefs.chat", "对话"))}</div>
         ${row(esc(tx("prefs.sendKey", "发送消息")), esc(tx("prefs.sendKeySub", "另一种按法用来换行；Shift+Enter 总是换行")), seg("sendKey", prefs.sendKey(), [["enter", "Enter"], ["mod", mac ? "⌘ Enter" : "Ctrl Enter"]]))}
-        ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "超过 3 步时收成一行，只露出最后一步")), sw("fold", prefs.fold()))}
+        ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "两段文字之间的步骤收成一行，点开看每一步")), sw("fold", prefs.fold()))}
+        ${row(esc(tx("prefs.thinking", "显示思考过程")), esc(tx("prefs.thinkingSub", "在步骤里列出模型的思考；关掉时只在思考那会儿提示一下")), sw("thinking", prefs.thinking()))}
         ${row(esc(tx("prefs.delegateDecision", "决策条委托键")), esc(tx("prefs.delegateDecisionSub", "在多选项决策条末尾显示 1 个快捷委托键，一键把决定权交回 Calico")), `<button type="button" class="switch" role="switch" aria-checked="${delEnabled}" data-delegate-pref="enabled" aria-label="${esc(tx("prefs.delegateDecision", "决策条委托键"))}"></button>`)}
         ${delLabelRowHtml}
         ${row(esc(tx("prefs.composerDispatchBar", "输入框临时派活栏")), esc(tx("prefs.composerDispatchBarSub", "在输入框底部显示可折叠的临时派活覆盖胶囊与当前派活模型额度，跨设备同步（默认关闭）")), `<button type="button" class="switch" role="switch" aria-checked="${dispatchBarOn}" data-dispatch-bar-pref="enabled" aria-label="${esc(tx("prefs.composerDispatchBar", "输入框临时派活栏"))}"></button>`)}

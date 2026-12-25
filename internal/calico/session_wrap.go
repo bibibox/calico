@@ -53,7 +53,7 @@ func lastWrap(path string) *wrapNote {
 		if m.Kind == "user" {
 			break
 		}
-		if m.Kind != "ask" || m.Name != "wrap_up" && m.Name != "recap" {
+		if !turnBox(m) {
 			continue
 		}
 		if recap := clip(m.Input, maxOutput); recap != "" {

@@ -1208,43 +1208,25 @@ for (const [idx, [label, engineKind, logPayload, wantCls, wantCopy]] of [
   assert.equal(subEl.textContent, "Fallback summary task");
 }
 
-// ─── Case E: Interrupted / replyless done turn folds interim notes into collapsed steps capsule (#t26887) ───
-// As the hub sends it: Turn 1, closed by the next message, one run (block) with its notes; Turn 2's run its own.
-{
+// ─── Case E: an interrupted / replyless done turn keeps its notes where they were said (#t26887) ───
+// As the hub sends it: Turn 1, closed by the next message, a run between its notes; an older computer's notes carry
+// their run's block and draw the same.
+for (const block of [{}, { block: "s1" }]) {
   const interruptedMsgs = [
     { kind: "user", turn_id: "t1", text: "排查构建耗时问题", first: true },
     { kind: "thought", turn_id: "t1", block: "s1", step_id: "s1", summary: "读取构建配置", duration_ms: 900, text: "Inspecting Makefile" },
-    { kind: "assistant", turn_id: "t1", block: "s1", phase: "interim", text: "已读取配置，下一步检查缓存命中率。" },
-    { kind: "tool", turn_id: "t1", block: "s1", step_id: "s2", name: "read_file", category: "read", input: "scripts/build.sh", output: "ok", status: "done" },
-    { kind: "assistant", turn_id: "t1", block: "s1", phase: "interim", text: "定位到缓存目录未挂载，准备修改脚本。" },
+    { kind: "assistant", turn_id: "t1", ...block, phase: "interim", text: "已读取配置，下一步检查缓存命中率。" },
+    { kind: "tool", turn_id: "t1", block: "s2", step_id: "s2", name: "read_file", category: "read", input: "scripts/build.sh", output: "ok", status: "done" },
+    { kind: "assistant", turn_id: "t1", ...block, phase: "interim", text: "定位到缓存目录未挂载，准备修改脚本。" },
     { kind: "user", turn_id: "t2", text: "顺手把多余临时目录清理也加上" },
     { kind: "thought", turn_id: "t2", block: "s3", step_id: "s3", summary: "合并新要求", status: "running", text: "Incorporating follow-up" },
   ];
-
   const turns = T.groupThreadMsgs(interruptedMsgs, { isLiveWorking: true, isWaiting: false, isEnded: false });
   assert.equal(turns.length, 2, "two turns built");
   assert.equal(turns[0].status, "done", "interrupted Turn 1 without final reply settles to done");
-  assert.equal(turns[0].replies.length, 0, "Turn 1 has no final reply");
-  assert.equal(turns[0].segments.length, 1, "Turn 1 steps and interim notes merge into a single done steps segment");
-  assert.equal(turns[0].segments[0].kind, "steps");
-  assert.equal(turns[0].segments[0].status, "done");
-  assert.equal(turns[0].segments[0].steps.filter((x) => x.asNote).length, 2, "both interim broadcasts converted to asNote inside folded steps");
+  assert.equal(turns[0].segments.map((s) => s.kind).join(","), "steps,interim,steps,interim");
   assert.equal(turns[1].status, "active", "active Turn 2 remains live");
 
-  // Also verify ask boundary preservation when an ended/interrupted replyless turn contains an ask
-  const withAskMsgs = [
-    { kind: "user", turn_id: "ta", text: "执行迁移", first: true },
-    { kind: "assistant", turn_id: "ta", block: "ta1", phase: "interim", text: "准备检查迁移脚本。" },
-    { kind: "tool", turn_id: "ta", block: "ta1", step_id: "ta1", name: "read_file", category: "read", input: "migrate.sql", output: "ok", status: "done" },
-    { kind: "ask", turn_id: "ta", text: "确认执行？", options: ["确认", "取消"], output: "确认" },
-    { kind: "assistant", turn_id: "ta", block: "ta2", phase: "interim", text: "已收到确认，正在收尾。" },
-    { kind: "tool", turn_id: "ta", block: "ta2", step_id: "ta2", name: "run_command", category: "command", input: "echo ok", output: "ok", status: "done" },
-  ];
-  const endedTurns = T.groupThreadMsgs(withAskMsgs, { isLiveWorking: false, isWaiting: false, isEnded: true });
-  assert.equal(endedTurns.length, 1);
-  assert.equal(endedTurns[0].segments.map((s) => s.kind).join(","), "steps,ask,steps", "ask boundary preserved while folding surrounding interim+steps");
-
-  // Full DOM render check: Turn 1 interim broadcasts are folded into collapsed .tl-capsule.is-done and NOT exposed as .msg.assistant.is-interim
   T.setState({
     ok: true,
     agents: [{ pane_id: "w8:p1", name: "wk-int", label: "追发打断测试", kind: "claude", status: "working", is_agent: true, cwd: "/tmp/repo" }],
@@ -1260,9 +1242,10 @@ for (const [idx, [label, engineKind, logPayload, wantCls, wantCopy]] of [
   const esInt = openedES[openedES.length - 1];
   esInt.emit("patch", { base: 0, from: 0, msgs: interruptedMsgs });
   const renderedHtml = wdThread.innerHTML;
-  assert.equal(renderedHtml.includes("msg assistant is-interim"), false, "interrupted Turn 1 interim broadcasts must NOT stay exposed in thread body");
-  assert.equal((renderedHtml.match(/class="tl-capsule is-done"/g) || []).length, 1, "interrupted Turn 1 renders single collapsed .tl-capsule.is-done");
-  assert.equal(renderedHtml.includes('class="tl-capsule is-live"'), true, "active Turn 2 renders live capsule");
+  assert.equal((renderedHtml.match(/class="msg assistant is-interim"/g) || []).length, 2, "both notes stay in view");
+  assert.equal((renderedHtml.match(/class="tl-capsule is-done/g) || []).length, 1, "a run of thoughts alone has no row");
+  assert.equal(renderedHtml.includes('class="tl-capsule is-live"') && renderedHtml.includes("正在思考"), true, "active Turn 2 says it thinks");
+  assert.equal(renderedHtml.includes("读取构建配置") || renderedHtml.includes("合并新要求"), false, "no thoughts in view");
   T.closeWorkerDrawer({ immediate: true });
 }
 

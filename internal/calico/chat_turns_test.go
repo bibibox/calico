@@ -35,8 +35,8 @@ func shownKinds(msgs []*Message) string {
 	return strings.Join(b, " ")
 }
 
-// A finished turn: the steps and notes up to its last reply are one run, cut by a question;
-// the agent's own word on its prose decides; an API error cuts the run before it short.
+// A finished turn: the steps between two pieces of prose are one run, cut by a question too, but not by the
+// box the turn ends with; the agent's own word on its prose decides; an API error cuts the run before it short.
 func TestGroupTurn(t *testing.T) {
 	t.Parallel()
 	tool := func(id, cat string, start, dur int64) *Message {
@@ -46,15 +46,15 @@ func TestGroupTurn(t *testing.T) {
 	user := &Message{Kind: "user", Text: "go", TurnID: "turn-7"}
 
 	shown, answered := groupTurn(user, []*Message{
-		say("looking", ""), tool("a", "read", 1000, 10), say("now edit", ""),
+		say("looking", ""), tool("a", "read", 1000, 10), say("now edit", ""), {Kind: "thought", StepID: "t", Status: "done"},
 		{Kind: "tool", StepID: "b", Category: "edit", Status: "done", Summary: "/w/x.go", DiffStat: &DiffStat{Added: 3, Removed: 1}, StartedAt: 2000, DurationMs: 500},
-		tool("c", "command", 2600, 400), say("done", ""),
+		{Kind: "ask", Name: "recap", Input: "done it"}, tool("c", "command", 2600, 400), say("done", ""),
 	}, false, false)
-	if got := shownKinds(shown); !answered || got != "user interim@a tool@a interim@a tool@a tool@a final" {
-		t.Fatalf("one run then the reply: %s", got)
+	if got := shownKinds(shown); !answered || got != "user interim tool@a interim thought@t tool@t tool@t ask final" {
+		t.Fatalf("prose between its runs: %s", got)
 	}
-	if w := shown[1].Work; w == nil || w.Items != 5 || w.Read != 1 || w.Edit != 1 || w.Command != 1 || w.Notes != 2 || w.Files != 1 || w.Added != 3 || w.Removed != 1 || w.StartedAt != 1000 || w.DurationMs != 2000 {
-		t.Fatalf("summary on the run's first message: %+v", shown[1].Work)
+	if w := shown[4].Work; w == nil || w.Items != 3 || w.Thoughts != 1 || w.Edit != 1 || w.Command != 1 || w.Files != 1 || w.Added != 3 || w.Removed != 1 || w.StartedAt != 2000 || w.DurationMs != 1000 {
+		t.Fatalf("summary on the run's first message: %+v", shown[4].Work)
 	}
 	for _, m := range shown {
 		if m.TurnID != "turn-7" {
@@ -62,16 +62,16 @@ func TestGroupTurn(t *testing.T) {
 		}
 	}
 
-	// Collapsed, the run is one "work" message; a question cuts runs; prose the agent called final is
-	// its reply though work follows, and that work is a run of its own.
+	// Collapsed, a run is one "work" message, but for a single step, which shows as itself; prose the
+	// agent called final is its reply though work follows.
 	shown, _ = groupTurn(user, []*Message{
-		tool("a", "read", 0, 0), {Kind: "ask", Text: "which?"}, tool("b", "read", 0, 0),
-		say("here it is", "final"), tool("c", "command", 0, 0),
+		tool("a", "read", 0, 0), tool("a2", "read", 0, 0), {Kind: "ask", Text: "which?"}, tool("b", "read", 0, 0),
+		say("here it is", "final"), {Kind: "thought", StepID: "c", Status: "done"},
 	}, true, false)
-	if got := shownKinds(shown); got != "user work@a ask work@b final work@c" {
+	if got := shownKinds(shown); got != "user work@a ask tool@b final work@c" {
 		t.Fatalf("collapsed runs: %s", got)
 	}
-	if w := shown[1]; w.StepID != "a" || w.Work == nil || w.Work.Items != 1 {
+	if w := shown[1]; w.StepID != "a" || w.Work == nil || w.Work.Items != 2 {
 		t.Fatalf("stand-in %+v", w)
 	}
 
@@ -81,11 +81,6 @@ func TestGroupTurn(t *testing.T) {
 	}, false, false)
 	if got := shownKinds(shown); got != "user tool@a error:rate-limit retry tool@b final" || !shown[1].Work.Interrupted || shown[4].Work.Interrupted {
 		t.Fatalf("error and retry: %s %+v", got, shown[1].Work)
-	}
-	// A note's own time is not its run's: its steps' are, as a live chat reckons them (tlWorkOf).
-	shown, _ = groupTurn(user, []*Message{{Kind: "assistant", Text: "first, a look", StartedAt: 500}, tool("a", "read", 1000, 10), say("done", "")}, false, false)
-	if w := shown[1].Work; w == nil || w.StartedAt != 1000 || w.DurationMs != 10 {
-		t.Fatalf("a run led by a note: %+v", w)
 	}
 	if _, answered := groupTurn(user, []*Message{{Kind: "thought", Text: "hmm", Status: "done"}}, false, false); answered {
 		t.Fatal("a thought alone answers nothing")
@@ -102,9 +97,9 @@ func TestGroupTurn(t *testing.T) {
 		t.Fatalf("live turn: %s %+v", got, shown[3])
 	}
 	// Its reply ends its run, but is final only where the agent said so; work after it makes it a note.
-	for phase, want := range map[string]string{"": "user tool@a interim@a tool@a ", "final": "user tool@a interim@a tool@a final"} {
+	for phase, want := range map[string]string{"": "user tool@a interim tool@b ", "final": "user tool@a interim tool@b final"} {
 		shown, _ = groupTurn(user, []*Message{tool("a", "read", 0, 0), say("so far", ""), tool("b", "read", 0, 0), say("now", phase)}, false, true)
-		if got := shownKinds(shown); got != want || shown[1].Work == nil || shown[1].Work.Items != 3 {
+		if got := shownKinds(shown); got != want || shown[1].Work == nil || shown[3].Work == nil {
 			t.Fatalf("live reply %q: %s", phase, got)
 		}
 	}
@@ -217,7 +212,7 @@ func TestTurnIndexPagesAndWork(t *testing.T) {
 func TestTurnIndexLateOutput(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), "s.jsonl")
-	appendLines(t, p, clUser("one"), clCall("a1"), clUser("two"))
+	appendLines(t, p, clUser("one"), clCall("a0"), clResult("a0", "ok"), clCall("a1"), clUser("two"))
 	first := func(rd *overviewReader, errors int) *Message {
 		t.Helper()
 		page, _, _ := rd.page(-1, 0)
@@ -229,7 +224,7 @@ func TestTurnIndexLateOutput(t *testing.T) {
 	opens := func(w *Message, status, output string) {
 		t.Helper()
 		s := workSteps(p, "claude", w.Work.From, w.Work.To, w.Block)
-		if len(s) != 1 || s[0].StepID != "tool:a1" || s[0].Status != status || s[0].Error != (status == "error") || s[0].Output != output {
+		if len(s) != 2 || s[1].StepID != "tool:a1" || s[1].Status != status || s[1].Error != (status == "error") || s[1].Output != output {
 			t.Fatalf("the run opened: %d steps, %+v", len(s), s)
 		}
 	}
@@ -251,7 +246,7 @@ func TestTurnIndexLateOutput(t *testing.T) {
 	}
 	tail := newTranscript(p, "claude")
 	tail.openView()
-	if page, _ := earlierMessages(p, "claude", 0, tail.earlierCursor(), earlierPage); len(page) != 2 || page[1].StepID != "tool:a1" || page[1].Status != "error" || page[1].Output != "ok" {
+	if page, _ := earlierMessages(p, "claude", 0, tail.earlierCursor(), earlierPage); len(page) != 3 || page[2].StepID != "tool:a1" || page[2].Status != "error" || page[2].Output != "ok" {
 		t.Fatalf("the page before the view: %s", shownKinds(page))
 	}
 }
@@ -410,7 +405,7 @@ func TestClaudeReplyStaysWhenWokenAgain(t *testing.T) {
 		text, _, _, _ := selectAssistantAfterBaseline(tr.view(), workerTurnBaseline{lastTurnID: "turn-before"})
 		return text
 	}
-	const first = "user interim@tool:a tool@tool:a final "
+	const first = "user interim tool@tool:a final "
 	if got := view(true); got != first+"tool@tool:b interim tool@tool:c" || outcome() != "" {
 		t.Fatalf("woken, at work: %s, outcome %q", got, outcome())
 	}
@@ -456,12 +451,12 @@ func TestClaudeReplyStaysWhenWokenAgain(t *testing.T) {
 	}
 	p = whole
 	for _, live := range []bool{true, false} {
-		if got := view(live); got != first+"tool@tool:b interim@tool:b tool@tool:b final" {
+		if got := view(live); got != first+"tool@tool:b interim tool@tool:c final" {
 			t.Fatalf("live %v: %s", live, got)
 		}
 	}
 	page, _, _ := overviewReaderOf(p, "claude").page(-1, 0)
-	if got := shownKinds(page); got != "user work@tool:a final work@tool:b final" {
+	if got := shownKinds(page); got != first+"tool@tool:b interim tool@tool:c final" { // single steps show as themselves
 		t.Fatalf("collapsed: %s", got)
 	}
 	// A page that ends before a question, a compaction before it or not, holds what led up to it, no final reply;

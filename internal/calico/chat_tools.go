@@ -811,6 +811,9 @@ func buildToolMessage(name string, raw json.RawMessage) *Message {
 		return msg
 	}
 	msg.Category = toolCategory(name, nil)
+	if msg.Category == "command" {
+		msg.Label = clip(firstMeaningfulLine(orStr(argString(m, "description"), argString(m, "toolSummary"))), maxInput) // Claude's, agy's
+	}
 	if strings.EqualFold(name, "SendMessage") {
 		msg.To = argString(m, "to", "recipient")
 	}

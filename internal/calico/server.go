@@ -86,6 +86,8 @@ type Server struct {
 	threads  codexThreads // the thread each Codex pane is known to be on (codex_asks.go)
 	imgDims  imageDimCache
 
+	writings claudeWritings // what each pane's Claude Code is writing now (claude_writing.go)
+
 	quotaOnce sync.Once
 	quota     *quotaManager
 	quotaDir  string // optional override for tests; defaults to sup.dir

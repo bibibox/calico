@@ -31,7 +31,7 @@ function extractFn(name) {
   }
   throw new Error("unterminated " + name);
 }
-const fns = ["groupThreadMsgs", "markLiveTail", "placeTurnProse", "foldWorkedRun", "inlineRunNotes", "hasTurnRealProgress", "renderTurnAsk"];
+const fns = ["groupThreadMsgs", "markLiveTail", "hasTurnRealProgress", "renderTurnAsk"];
 const c = { esc: (x) => String(x ?? "").replace(/[&<>"']/g, (ch) => "&#" + ch.charCodeAt(0) + ";"), tx: (k, zh) => zh, tlHash32: (s) => String(s).length, actsOf: () => ({}), shownExt: () => null, wrapKeyHint: () => "⌘↵",
   isExplicitTaskBriefText: () => false, isSameBriefText: () => false, parseUserParts: (t) => ({ bodyRaw: t }) };
 vm.createContext(c);
@@ -42,8 +42,15 @@ const step = { kind: "tool", turn_id: "t1", step_id: "s1", block: "s1", name: "B
 const box = (more) => ({ kind: "ask", turn_id: "t1", name: "wrap_up", text: "提交吗？", input: "改好了，没提交", options: ["提交"], actions: [{ label: "提交" }, { action: "archive" }, { action: "merge" }], ...more });
 const end = { kind: "assistant", turn_id: "t1", text: "都改好了。", phase: "final", started_at: 9000 };
 const idle = { isEnded: false, isLiveWorking: false };
-const [turn] = c.T.groupThreadMsgs([user, step, box({ text: "旧的" }), box(), end], { ...idle, selfChat: true });
-assert.deepEqual([...turn.segments.map((s) => s.kind + (s.worked ? ":worked" : ""))], ["steps:worked", "reply"], "the reply folds its work, the box stands apart");
+const note = { kind: "assistant", turn_id: "t1", text: "先看看", phase: "interim" }, later = { ...step, step_id: "s2", block: "s2" };
+const [turn] = c.T.groupThreadMsgs([user, note, step, box({ text: "旧的" }), later, box(), end], idle);
+assert.deepEqual([...turn.segments.map((s) => s.kind + (s.steps?.length || ""))], ["interim", "steps2", "reply"], "prose stays where it was said; the box cuts no run and stands apart");
+// An older computer keeps a run's notes inside it, a collapsed one's too, once its steps are read: they show the same.
+const inner = { ...note, block: "s1" }, work = { kind: "work", turn_id: "t1", step_id: "s1", block: "s1", work: { items: 3 } };
+for (const [msgs, opts] of [[[user, step, inner, { ...step, step_id: "s2" }, end], idle], [[user, work, end], { ...idle, workSteps: new Map([["s1", [step, inner, { ...step, step_id: "s2" }]]]) }]]) {
+  assert.deepEqual([...c.T.groupThreadMsgs(msgs, opts)[0].segments.map((s) => s.kind + (s.steps?.length || ""))], ["steps1", "interim", "steps1", "reply"]);
+}
+assert.equal(c.T.groupThreadMsgs([user, work, end], idle)[0].segments[0].lazyWork.block, "s1", "not read yet: one row");
 assert.equal(turn.wrap.msg.text, "提交吗？", "the last box of the turn alone");
 assert.equal(c.T.hasTurnRealProgress(c.T.groupThreadMsgs([user, box()], idle)), true, "a box is a turn's word too");
 
@@ -79,7 +86,6 @@ for (const text of ["都改好了。**提交吗？**", "都改好了。\n\n提�
 }
 for (const text of ["都改好了。", "现在提交吗？", "提交吗？还是先看看。"]) assert.equal(words(says(text)), words(html), text);
 assert.match(draw({ kind: "ask", name: "AskUserQuestion", text: "哪个？", options: ["A"] }, "thread", idle), /^<div class="ask-card open"><div class="q"><span class="dot blocked"><\/span>哪个？<\/div>/, "an agent's own question as ever");
-assert.equal(draw({ kind: "ask", name: "recap", input: "都好了" }, "thread", idle), '<div class="recap-note">都好了</div>', "a recap alone asks nothing");
 `, tmpJS); err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

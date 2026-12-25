@@ -84,10 +84,10 @@ func TestMsgSyncIncrementalAppendDelta(t *testing.T) {
 	}
 
 	// Non-assistant trailing message append does not emit assistant append delta. The view shows whole
-	// turns, so it stays put; the note before the call joins its run.
+	// turns, so it stays put.
 	tr.add(&Message{Kind: "tool", Name: "run_command", Input: "go test"})
 	p5 := ms.patch(tr)
-	if p5 == nil || p5.Pos != nil || p5.Base != 0 || p5.From != 59 || len(p5.Msgs) != 2 || p5.Msgs[1].Kind != "tool" || p5.Msgs[0].Block != p5.Msgs[1].Block {
+	if p5 == nil || p5.Pos != nil || p5.Base != 0 || p5.From != 60 || len(p5.Msgs) != 1 || p5.Msgs[0].Kind != "tool" {
 		t.Fatalf("new trailing tool msg patch unexpected: %+v", p5)
 	}
 	tr.msgs[len(tr.msgs)-1].Output = "PASS"
@@ -798,8 +798,16 @@ function createDomEnv(opts = {}) {
   assert.equal(E.T.advanceStreamPosSafely(emojiStr, 0, 2), 3, "never split UTF-16 surrogate pair");
   assert.equal(emojiStr.slice(0, 3), "A\uD83D\uDE80");
 
-  // Birth seed boundary checks: short stays full, safe block splits cleanly, surrogate pair never split.
+  // Marks and links come whole: half of one shows as text.
+  const marked = "标题\n## 小节\n- [链接](https://example.com/a)后\n| a | b |\n完";
+  for (const [from, want] of [[2, "标题\n## "], [9, "标题\n## 小节\n- [链接](https://example.com/a)"], [marked.indexOf("|") - 1, "标题\n## 小节\n- [链接](https://example.com/a)后\n| a | b |\n"]]) {
+    assert.equal(marked.slice(0, E.T.advanceStreamPosSafely(marked, from, 4)), want);
+  }
+
+  // Birth seed boundary checks: a word or two stays full, a line starts with its first few characters, safe block
+  // splits cleanly, surrogate pair never split.
   assert.equal(E.T.computeStreamBirthSeedPos("短文本不触发出生平滑"), "短文本不触发出生平滑".length);
+  assert.equal(E.T.computeStreamBirthSeedPos("一行话".repeat(20)), 8);
   const blockText = "## 排查结论\n\n本次排查共核验了三个核心模块，所有指标均已恢复正常且稳定性达标。\n\n### 详细说明\n\n" + "后续正文内容".repeat(40);
   const blockSeed = E.T.computeStreamBirthSeedPos(blockText);
   assert.equal(blockText.slice(0, blockSeed), "## 排查结论\n\n本次排查共核验了三个核心模块，所有指标均已恢复正常且稳定性达标。\n\n", "prefers first safe block boundary in [48..140]");
@@ -852,7 +860,7 @@ function createDomEnv(opts = {}) {
   E.stepRAF(30, 16);
   assert.ok(asst.innerHTML.includes("<strong>关键指标</strong>"), "inline Markdown syntax renders cleanly on boundary");
 
-  // Trigger A: status working -> idle flushes backlog immediately with ZERO trailing tail!
+  // Trigger A: status working -> idle lets the last words be typed out, then draws the settled turn.
   const beforeIdle = msgGrow[1].text + " **关键指标**";
   E.T.drawThread([
     { kind: "user", turn_id: "t1", text: "report" },
@@ -860,7 +868,9 @@ function createDomEnv(opts = {}) {
   ], th);
   assert.equal(asst.classList.contains("is-stream-pacing"), true);
   E.T.drawWdLive({ status: "idle" });
-  assert.equal(asst.classList.contains("is-stream-pacing"), false, "idle flushes pacer immediately");
+  assert.equal(asst.classList.contains("is-stream-pacing"), true, "idle cuts no words short");
+  E.stepRAF(40, 16);
+  assert.equal(asst.classList.contains("is-stream-pacing"), false);
   assert.ok(asst.textContent.includes("这是末尾未吐完的总结文字。"), "zero trailing tail on idle transition");
 
   // Trigger B: document.hidden -> visibilitychange flushes immediately!
@@ -1278,11 +1288,13 @@ function createDomEnv(opts = {}) {
   E.stepRAF(1, 16);
   assert.equal(E.getDrawCalls(), 2, "4 same-frame delta patches coalesce into strictly 1 drawThread call");
 
-  // Gate fallback 1: live idle arrives while a patch rAF is still pending -> flushes pending patch + pacer immediately!
+  // Gate fallback 1: live idle arrives while a patch rAF is still pending -> its draw does not wait for it, and the
+  // last words are typed out before the turn settles.
   es.emit("patch", { base: 0, from: 1, pos: 1, append_text: " 终稿收尾！", earlier: 0 });
   assert.equal(E.getDrawCalls(), 2, "pending patch queued before live idle");
   es.emit("live", { status: "idle" });
   assert.ok(E.getDrawCalls() >= 3, "live idle flushes pending patch draw immediately");
+  E.stepRAF(40, 16);
   assert.ok(th.textContent.includes("终稿收尾！"), "zero trailing tail lost when live idle precedes rAF");
   const callsAfterIdle = E.getDrawCalls();
 

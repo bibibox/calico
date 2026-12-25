@@ -20,7 +20,6 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 // ─── 1. Static CSS & i18n Contracts ───
 {
   const name = "web/app.css", src = cssSrc;
-  assert.ok(src.includes(".tl-note-text pre") && src.includes("overflow-x: auto"), name + " must contain wide pre/table overflow inside .tl-note-text");
   assert.ok(/@media \(pointer: coarse\)[\s\S]*?\.tl-cap-head,/.test(src), name + " must include .tl-cap-head touch target sizing under pointer: coarse");
   assert.ok(!/\.tl-[^{]*\{[^}]*transition:[^;]*(?:max-height|height|block-size)/i.test(src), name + " must never animate height/max-height/block-size on .tl-*");
   assert.ok(!/\.tl-[^{]*:has\(/.test(src) && !/\.turn[^{]*:has\(/.test(src), name + " must not use :has() on timeline selectors");
@@ -33,7 +32,7 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   for (const key of [
     "tl.donePriorSteps", "tl.doneChangedFiles", "tl.doneChangedOneFile",
     "tl.doneStepOne", "tl.countSubagentOne", "tl.countToolOne", "tl.countTool",
-    "tl.countNoteOne", "tl.countNote", "tl.countFiles", "tl.countSearch",
+    "tl.countFiles", "tl.countSearch",
   ]) {
     assert.ok(D.zh[key], name + " missing zh key " + key);
     assert.ok(D.en[key], name + " missing en key " + key);
@@ -171,7 +170,7 @@ vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
 const marker = "  boot();\n})();";
 const expose = [
   "  globalThis.__foldTest = {",
-  "    drawThread, groupThreadMsgs, ensureTlState, syncWorkerDrawerMeta, refreshAllForLang,",
+  "    drawThread, groupThreadMsgs, ensureTlState, prefs, syncWorkerDrawerMeta, refreshAllForLang,",
   "    setWorkerLive: (working, tail) => {",
   "      activeWorkerKey = 'wk-fold'; wdWorkerName = 'wk-fold'; wdPaneId = 'w9:p1';",
   "      wdWasLive = true; wdStream = { close() {} };",
@@ -223,10 +222,6 @@ function clickCapsule(segKey, { isLive = false, isExpanded = false, turnId = "" 
   return { capEl, headBtn, railShell, lazyInner };
 }
 
-// ─── 3. Active Turn Keeps Live Stream; Completed Turn Unifies Into 1 Row ───
-// As the hub sends them (chat_turns.go): a turn still going as it goes, each run of steps its own block and the
-// notes between them on the paper; a finished one with its steps and notes up to the final reply one run.
-const inRun = (block, msgs) => msgs.map((m) => (m.kind === "user" || (m.kind === "assistant" && m.phase !== "interim") ? m : { ...m, block }));
 resetThread();
 T.setWorkerLive(true, "checking tests");
 const activeInterleaved = [
@@ -243,7 +238,7 @@ const htmlLive = wd.innerHTML;
 assert.equal((htmlLive.match(/class="msg assistant is-interim"/g) || []).length, 2, "active running turn keeps both interim narrations visible on paper stream");
 assert.ok(htmlLive.includes('data-capsule="t-run"') && htmlLive.includes('data-capsule="t-run:seg2"'), "active running turn keeps split capsules around live narrations");
 assert.ok(htmlLive.includes('class="tl-capsule is-live" data-capsule="t-run:seg2"'), "trailing step stays live while running");
-assert.ok(htmlLive.includes('data-seg-key="int:0"') && htmlLive.includes('data-seg-key="int:1"'), "interim narrations use distinct int:* seg keys");
+assert.ok(htmlLive.includes('data-seg-key="rep:0"') && htmlLive.includes('data-seg-key="rep:1"'), "each narration has a key of its own");
 
 // Transient live-working state where assistant text arrived without phase="final" yet (before next tool): must NOT prematurely collapse!
 const transientLive = activeInterleaved.slice(0, 5).concat([
@@ -252,52 +247,51 @@ const transientLive = activeInterleaved.slice(0, 5).concat([
 T.drawThread(transientLive, wd);
 assert.ok(wd.innerHTML.includes('class="msg assistant is-interim"'), "live-working turn with non-final trailing assistant text must not prematurely collapse");
 
-// Stopped / interrupted turn WITHOUT any final reply folds steps + interim narrations into 1 expandable done capsule (#t26887)
+// Stopped without a final reply, or done with one: the narrations stay where they were said, each run between them one
+// row, a single step as itself, and the thoughts out of view.
 resetThread();
 T.setWorkerLive(false, "");
-const stoppedNoFinal = inRun("s1", activeInterleaved.slice(0, 6));
-T.drawThread(stoppedNoFinal, wd);
-assert.equal((wd.innerHTML.match(/class="tl-capsule is-done"/g) || []).length, 1, "done turn without final reply unifies steps + interim narrations into 1 collapsed capsule");
-assert.equal((wd.innerHTML.match(/class="msg assistant is-interim"/g) || []).length, 0, "done turn without final reply folds interim narrations into capsule instead of leaving them exposed");
-const clickNoFinal = clickCapsule("t-run", { turnId: "t-run" });
-assert.ok(clickNoFinal.lazyInner.innerHTML.includes("已定位到渲染入口，开始修改。") && clickNoFinal.lazyInner.innerHTML.includes("改完核心代码，准备跑单测。"), "expanding replyless done capsule reveals preserved interim narrations");
+T.drawThread(activeInterleaved.slice(0, 6), wd);
+assert.equal((wd.innerHTML.match(/class="msg assistant is-interim"/g) || []).length, 2, "a stopped turn keeps its narrations in view");
 
-// Now complete the turn with final reply -> ALL thoughts + tools + BOTH interims collapse into EXACTLY 1 row!
 resetThread();
-T.setWorkerLive(false, "");
-const completedTurn = inRun("s1", activeInterleaved.map((m) =>
-  m.step_id === "s4" ? { ...m, status: "done", output: "PASS", duration_ms: 1500 } : m
-)).concat([
-  { kind: "assistant", turn_id: "t-run", phase: "final", text: "全部优化已完成，测试全绿。" },
-]);
+const s4b = { kind: "tool", turn_id: "t-run", block: "s4", step_id: "s4b", name: "Bash", category: "command", input: "go vet ./...", output: "ok", status: "done", duration_ms: 300 };
+const completedTurn = activeInterleaved.map((m) =>
+  m.step_id === "s4" ? { ...m, status: "done", output: "PASS", duration_ms: 1500, label: "Run the unit tests" } : m
+).concat([s4b, { kind: "assistant", turn_id: "t-run", phase: "final", text: "全部优化已完成，测试全绿。" }]);
 T.drawThread(completedTurn, wd);
 const htmlDone = wd.innerHTML;
-assert.equal((htmlDone.match(/class="tl-capsule /g) || []).length, 1, "completed turn with final reply collapses ALL pre-reply process into EXACTLY 1 capsule");
-assert.ok(htmlDone.includes('class="tl-capsule is-done" data-capsule="t-run"'), "single collapsed capsule uses turn id");
+assert.equal((htmlDone.match(/class="msg assistant is-interim"/g) || []).length, 2, "the final reply folds no narration away");
+assert.equal((htmlDone.match(/class="tl-capsule is-done is-solo is-expanded"/g) || []).length, 2, "a run of one step is that step");
+assert.ok(htmlDone.includes('class="tl-capsule is-done" data-capsule="t-run:seg2"') && htmlDone.includes(">运行 2 条命令<"), "a run of more is one row that says what it did, not how long: " + htmlDone);
 assert.ok(htmlDone.includes('<div class="tl-rail-shell" inert>'), "collapsed rail shell carries inert to prevent hidden tab focus");
-assert.ok(!htmlDone.includes('class="msg assistant is-interim"'), "no interim narration left exposed outside capsule after completion");
-assert.ok(htmlDone.includes("全部优化已完成，测试全绿。"), "clean final reply stays visible directly below");
-assert.ok(htmlDone.includes("读 1 个文件") && htmlDone.includes("改 1 个文件") && htmlDone.includes("运行 1 条命令") && !htmlDone.includes("已完成 ·"), "unified concise summary aggregates counts across all pre-reply steps without redundant prefix: " + htmlDone);
+assert.ok(!htmlDone.includes("检查渲染逻辑"), "thoughts stay out of view");
+assert.ok(htmlDone.indexOf("已定位到渲染入口") < htmlDone.indexOf('data-capsule="t-run:seg1"') && htmlDone.indexOf('data-capsule="t-run:seg1"') < htmlDone.indexOf("改完核心代码")
+  && htmlDone.indexOf("改完核心代码") < htmlDone.indexOf('data-capsule="t-run:seg2"') && htmlDone.indexOf('data-capsule="t-run:seg2"') < htmlDone.indexOf("全部优化已完成"), "in the order they came");
+// Asked for, the thoughts are steps like any other.
+T.prefs.thinking = () => true;
+T.drawThread(completedTurn, wd);
+assert.ok(wd.innerHTML.includes('class="tl-capsule is-done" data-capsule="t-run"') && clickCapsule("t-run", { turnId: "t-run" }).lazyInner.innerHTML.includes("检查渲染逻辑"), "thoughts shown on request");
+T.prefs.thinking = () => false;
+resetThread();
+T.drawThread(completedTurn, wd);
 
 // ─── 4. Click Expand / Collapse & Chronological Order + SSE Anti-Bounce ───
-const click1 = clickCapsule("t-run", { turnId: "t-run" });
+const click1 = clickCapsule("t-run:seg2", { turnId: "t-run" });
 assert.equal(click1.capEl.classList.contains("is-expanded"), true, "first click expands capsule");
 assert.equal(click1.headBtn.getAttribute("aria-expanded"), "true", "aria-expanded becomes true");
 assert.equal(click1.railShell.inert, false, "inert removed when expanded");
 const hydrated = click1.lazyInner.innerHTML;
-const idxTh = hydrated.indexOf("检查渲染逻辑");
-const idxRead = hydrated.indexOf("web/app.js");
-const idxInt1 = hydrated.indexOf("已定位到渲染入口，开始修改。");
-const idxInt2 = hydrated.indexOf("改完核心代码，准备跑单测。");
-const idxCmd = hydrated.indexOf("go test ./...");
-assert.ok(idxTh >= 0 && idxRead > idxTh && idxInt1 > idxRead && idxInt2 > idxInt1 && idxCmd > idxInt2, "expanded rail preserves exact chronological order: thought -> read -> interim1 -> edit -> interim2 -> bash");
+assert.ok(hydrated.indexOf("Run the unit tests") >= 0 && hydrated.indexOf("Run the unit tests") < hydrated.indexOf("go vet ./..."), "its steps in order, a command by what the agent says it does");
+assert.ok(hydrated.includes('title="go test ./..."') && hydrated.includes(">go test ./...</pre>"), "the command itself in the tooltip and the opened step");
 
-// Open inner thought details too
+// Open an inner step's details too
 const innerDet = makeEl("inner-det", "DETAILS");
 innerDet.open = true;
 innerDet.classList.add("tl-step-det");
-innerDet.dataset.detStep = "s1";
+innerDet.dataset.detStep = "s4b";
 innerDet.dataset.stepTurn = "t-run";
+innerDet.closest = (sel) => (sel.includes("tl-capsule") ? click1.capEl : null);
 wd.dispatch("toggle", { target: innerDet });
 
 // Subsequent SSE/poll refresh (same data + new Turn 2 arriving + metadata update) MUST NOT re-collapse t-run!
@@ -305,12 +299,13 @@ const withTurn2 = completedTurn.concat([
   { kind: "user", turn_id: "t-2", text: "再补个边界单测" },
   { kind: "thought", turn_id: "t-2", block: "t2-s1", step_id: "t2-s1", summary: "检查边界", duration_ms: 800, text: "覆盖空过程和 ask 节点。" },
   { kind: "tool", turn_id: "t-2", block: "t2-s1", step_id: "t2-s2", name: "Bash", category: "command", input: "go test ./internal/calico", output: "ok", duration_ms: 900 },
+  { kind: "tool", turn_id: "t-2", block: "t2-s1", step_id: "t2-s3", name: "Bash", category: "command", input: "go vet ./internal/calico", output: "ok", duration_ms: 900 },
   { kind: "assistant", turn_id: "t-2", phase: "final", text: "边界单测已补齐。" },
 ]);
 T.drawThread(withTurn2, wd);
 const htmlAfterSse = wd.innerHTML;
-assert.ok(htmlAfterSse.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run"'), "SSE refresh must NOT bounce manually expanded t-run back to collapsed");
-assert.ok(htmlAfterSse.includes('data-det-step="s1" data-step-turn="t-run" open>'), "manually opened inner step stays open across SSE refresh");
+assert.ok(htmlAfterSse.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run:seg2"'), "SSE refresh must NOT bounce manually expanded t-run back to collapsed");
+assert.ok(htmlAfterSse.includes('data-det-step="s4b" data-step-turn="t-run" open>'), "manually opened inner step stays open across SSE refresh");
 assert.ok(htmlAfterSse.includes('class="tl-capsule is-done" data-capsule="t-2"'), "multi-turn independence: t-2 remains collapsed while t-run is expanded");
 assert.ok(!htmlAfterSse.includes('class="tl-capsule is-done is-expanded" data-capsule="t-2"'), "expanding t-run never leaks expanded state to t-2");
 
@@ -320,17 +315,17 @@ wd._msgs = withTurn2;
 wd._redraw = () => T.drawThread(wd._msgs, wd);
 T.refreshAllForLang();
 const htmlEnAfterSwitch = wd.innerHTML;
-assert.ok(htmlEnAfterSwitch.includes("read 1 file") && htmlEnAfterSwitch.includes("edited 1 file") && htmlEnAfterSwitch.includes("ran 1 command") && !htmlEnAfterSwitch.includes("Done ·"), "language switch updates collapsed/expanded capsule summaries to concise English: " + htmlEnAfterSwitch);
-assert.ok(htmlEnAfterSwitch.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run"'), "language switch preserves manually expanded state of t-run");
+assert.ok(htmlEnAfterSwitch.includes("ran 2 commands") && !htmlEnAfterSwitch.includes("Done ·"), "language switch updates collapsed/expanded capsule summaries to concise English: " + htmlEnAfterSwitch);
+assert.ok(htmlEnAfterSwitch.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run:seg2"'), "language switch preserves manually expanded state of t-run");
 ctx.CalicoI18n.setLang("zh", { persist: false, notify: false });
 
 // Click again to collapse -> subsequent SSE stays collapsed
-const click2 = clickCapsule("t-run", { isExpanded: true, turnId: "t-run" });
+const click2 = clickCapsule("t-run:seg2", { isExpanded: true, turnId: "t-run" });
 assert.equal(click2.capEl.classList.contains("is-expanded"), false, "second click collapses capsule");
 assert.equal(click2.headBtn.getAttribute("aria-expanded"), "false", "aria-expanded returns to false");
 assert.equal(click2.railShell.inert, true, "inert restored when collapsed");
 T.drawThread(withTurn2.concat([{ kind: "user", turn_id: "t-3", text: "好的收到" }, { kind: "assistant", turn_id: "t-3", text: "随时叫我。" }]), wd);
-assert.ok(wd.innerHTML.includes('class="tl-capsule is-done" data-capsule="t-run"') && !wd.innerHTML.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run"'), "manually collapsed turn stays collapsed across subsequent SSE updates");
+assert.ok(wd.innerHTML.includes('class="tl-capsule is-done" data-capsule="t-run:seg2"') && !wd.innerHTML.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run:seg2"'), "manually collapsed turn stays collapsed across subsequent SSE updates");
 
 // ─── 5. Active -> Done Transition With Pinned Sub-Capsule & syncWorkerDrawerMeta ───
 resetThread();
@@ -338,10 +333,10 @@ T.setWorkerLive(true, "running tests");
 T.drawThread(activeInterleaved, wd);
 // User expands trailing live sub-capsule t-run:seg2 while active!
 clickCapsule("t-run:seg2", { isLive: true, turnId: "t-run" });
-// Worker completes -> unifies into t-run AND stays silently expanded because user was inspecting it!
+// Worker completes -> it stays silently expanded because user was inspecting it!
 T.setWorkerLive(false, "");
 T.drawThread(completedTurn, wd);
-assert.ok(wd.innerHTML.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run"'), "pinned sub-capsule carries expanded state across unification on completion");
+assert.ok(wd.innerHTML.includes('class="tl-capsule is-done is-expanded" data-capsule="t-run:seg2"'), "an opened live row stays open on completion");
 assert.ok(!wd.innerHTML.includes("已固定"), "never renders redundant pin badge");
 
 // syncWorkerDrawerMeta queues redraw when worker flips working -> idle without new messages
@@ -357,7 +352,6 @@ microtasks.length = 0;
 T.syncWorkerDrawerMeta();
 while (microtasks.length) microtasks.shift()();
 assert.equal(redrawCount, 1, "syncWorkerDrawerMeta queues _redraw when liveWorking flips true -> false");
-assert.equal((wd.innerHTML.match(/class="tl-capsule /g) || []).length, 1, "status-flip redraw unifies completed turn into 1 capsule");
 
 // ─── 6. Edge Cases: Empty Process, Interim-Only, Other-Tool, Ask, Compaction ───
 resetThread();
@@ -368,32 +362,33 @@ const edgeMsgs = [
   { kind: "user", turn_id: "t-pure", text: "你好", first: true },
   { kind: "assistant", turn_id: "t-pure", phase: "final", text: "你好，有什么可以帮你？" },
 
-  // Turn B: interim-only before final reply -> 1 capsule with note count
+  // Turn B: interim-only before final reply -> prose, no capsule
   { kind: "user", turn_id: "t-note-only", text: "确认一下结论" },
-  { kind: "assistant", turn_id: "t-note-only", block: "work:b", phase: "interim", text: "先核对一遍上下文。" },
+  { kind: "assistant", turn_id: "t-note-only", phase: "interim", text: "先核对一遍上下文。" },
   { kind: "assistant", turn_id: "t-note-only", phase: "final", text: "核对完毕，结论无误。" },
 
-  // Turn C: custom/other tool only -> 1 capsule with tool count
+  // Turn C: custom/other tools only -> 1 capsule with tool count
   { kind: "user", turn_id: "t-other-tool", text: "查下外部接口" },
   { kind: "tool", turn_id: "t-other-tool", block: "ot-1", step_id: "ot-1", name: "mcp_lookup", category: "other", input: "id=42", output: "ok" },
+  { kind: "tool", turn_id: "t-other-tool", block: "ot-1", step_id: "ot-2", name: "mcp_lookup", category: "other", input: "id=43", output: "ok" },
   { kind: "assistant", turn_id: "t-other-tool", phase: "final", text: "查到了结果。" },
 
-  // Turn D: ask in the middle -> ask NOT swallowed, pre-ask & post-ask folded chronologically
+  // Turn D: ask in the middle -> ask NOT swallowed, everything where it came
   { kind: "user", turn_id: "t-ask", text: "部署到测试环境" },
-  { kind: "thought", turn_id: "t-ask", block: "a-th1", step_id: "a-th1", summary: "检查分支", text: "确认当前分支。" },
-  { kind: "assistant", turn_id: "t-ask", block: "a-th1", phase: "interim", text: "准备好了，需要你确认目标集群。" },
+  { kind: "tool", turn_id: "t-ask", block: "a-t1", step_id: "a-t1", name: "Bash", category: "command", input: "git branch", output: "ok" },
+  { kind: "assistant", turn_id: "t-ask", phase: "interim", text: "准备好了，需要你确认目标集群。" },
   { kind: "ask", turn_id: "t-ask", name: "confirm", text: "要发布到 staging-a 吗？", options: ["确认", "取消"], output: "确认" },
   { kind: "tool", turn_id: "t-ask", block: "a-t2", step_id: "a-t2", name: "Bash", category: "command", input: "deploy staging-a", output: "ok", duration_ms: 1200 },
-  { kind: "assistant", turn_id: "t-ask", block: "a-t2", phase: "interim", text: "已触发发布，等待健康检查。" },
+  { kind: "assistant", turn_id: "t-ask", phase: "interim", text: "已触发发布，等待健康检查。" },
   { kind: "assistant", turn_id: "t-ask", phase: "final", text: "已成功发布到 staging-a。" },
 
   // Turn E: compaction in the middle -> compaction NOT swallowed
   { kind: "user", turn_id: "t-cmp", text: "长任务续跑" },
-  { kind: "thought", turn_id: "t-cmp", block: "c-th1", step_id: "c-th1", summary: "阶段一分析", text: "第一段推理。" },
-  { kind: "assistant", turn_id: "t-cmp", block: "c-th1", phase: "interim", text: "阶段一进度播报。" },
+  { kind: "tool", turn_id: "t-cmp", block: "c-t1", step_id: "c-t1", name: "read_file", category: "read", input: "main.go", output: "ok" },
+  { kind: "assistant", turn_id: "t-cmp", phase: "interim", text: "阶段一进度播报。" },
   { kind: "compaction", turn_id: "t-cmp", text: "This session is being continued from a previous conversation. Summary." },
   { kind: "tool", turn_id: "t-cmp", block: "c-t2", step_id: "c-t2", name: "read_file", category: "read", input: "README.md", output: "ok" },
-  { kind: "assistant", turn_id: "t-cmp", block: "c-t2", phase: "interim", text: "续接后继续推进。" },
+  { kind: "assistant", turn_id: "t-cmp", phase: "interim", text: "续接后继续推进。" },
   { kind: "assistant", turn_id: "t-cmp", phase: "final", text: "长任务全部完成。" },
 ];
 T.drawThread(edgeMsgs, wd);
@@ -404,20 +399,18 @@ const pureChunk = htmlEdge.slice(htmlEdge.indexOf('data-turn-id="t-pure"'), html
 assert.ok(!pureChunk.includes("tl-capsule"), "pure reply turn with no thought/tool/interim must not render empty fold row");
 assert.ok(pureChunk.includes("你好，有什么可以帮你？"), "pure reply renders cleanly");
 
-// Turn B: interim-only -> 1 capsule with "1 条过程说明"
+// Turn B: interim-only -> its prose, no capsule
 const noteChunk = htmlEdge.slice(htmlEdge.indexOf('data-turn-id="t-note-only"'), htmlEdge.indexOf('data-turn-id="t-other-tool"'));
-assert.equal((noteChunk.match(/class="tl-capsule /g) || []).length, 1, "interim-only turn folds into 1 capsule");
-assert.ok(noteChunk.includes(">1 条过程说明<") && !noteChunk.includes("已完成 ·"), "interim-only turn shows concise natural Chinese progress note summary: " + noteChunk);
-assert.ok(!noteChunk.includes('class="msg assistant is-interim"'), "interim-only note is folded inside capsule");
+assert.ok(!noteChunk.includes("tl-capsule") && noteChunk.includes('class="msg assistant is-interim"'), "interim-only turn stays prose: " + noteChunk);
 
-// Turn C: other tool -> "调用 1 次工具"
+// Turn C: other tools -> "调用 2 次工具"
 const otherChunk = htmlEdge.slice(htmlEdge.indexOf('data-turn-id="t-other-tool"'), htmlEdge.indexOf('data-turn-id="t-ask"'));
-assert.ok(otherChunk.includes(">调用 1 次工具<") && !otherChunk.includes("已完成 ·"), "other-category tool shows concise natural Chinese tool count: " + otherChunk);
+assert.ok(otherChunk.includes(">调用 2 次工具<") && !otherChunk.includes("已完成 ·"), "other-category tool shows concise natural Chinese tool count: " + otherChunk);
 
 // Turn D: ask preserved in exact chronological position between pre-ask and post-ask capsules
 const askChunk = htmlEdge.slice(htmlEdge.indexOf('data-turn-id="t-ask"'), htmlEdge.indexOf('data-turn-id="t-cmp"'));
 assert.ok(askChunk.includes('class="ask-card ') && askChunk.includes("要发布到 staging-a 吗？"), "ask card is never swallowed");
-assert.ok(!askChunk.includes('class="msg assistant is-interim"'), "pre-ask and post-ask interims fold into their respective capsules");
+assert.equal((askChunk.match(/class="msg assistant is-interim"/g) || []).length, 2, "pre-ask and post-ask interims stay in view");
 assert.ok(
   askChunk.indexOf('data-capsule="t-ask"') < askChunk.indexOf('class="ask-card ')
     && askChunk.indexOf('class="ask-card ') < askChunk.indexOf('data-capsule="t-ask:seg1"')
@@ -428,7 +421,7 @@ assert.ok(
 // Turn E: compaction preserved in exact chronological position
 const cmpChunk = htmlEdge.slice(htmlEdge.indexOf('data-turn-id="t-cmp"'));
 assert.ok(cmpChunk.includes('<details class="compact-sep"'), "compaction divider is never swallowed");
-assert.ok(!cmpChunk.includes('class="msg assistant is-interim"'), "interims before final reply around compaction fold into capsules");
+assert.equal((cmpChunk.match(/class="msg assistant is-interim"/g) || []).length, 2, "interims around a compaction stay in view");
 assert.ok(
   cmpChunk.indexOf('data-capsule="t-cmp"') < cmpChunk.indexOf('<details class="compact-sep"')
     && cmpChunk.indexOf('<details class="compact-sep"') < cmpChunk.indexOf('data-capsule="t-cmp:seg1"')
@@ -448,12 +441,11 @@ const postCompactNoReply = [
 const pcGroups = T.groupThreadMsgs(postCompactNoReply, { isLiveWorking: false });
 assert.equal(pcGroups[0].segments.map((s) => s.kind).join(","), "reply,compaction,steps,interim", "post-compaction interim without subsequent reply must remain visible");
 
-// English locale check for note-only and other-tool summaries
+// English locale check for other-tool summaries
 ctx.CalicoI18n.setLang("en", { persist: false, notify: false });
 resetThread();
 T.drawThread(edgeMsgs, wd);
-assert.ok(wd.innerHTML.includes(">1 progress note<") && !wd.innerHTML.includes("Done ·"), "EN locale renders concise singular progress note summary");
-assert.ok(wd.innerHTML.includes(">1 tool call<") && !wd.innerHTML.includes("Done ·"), "EN locale renders concise singular tool call summary");
+assert.ok(wd.innerHTML.includes(">2 tool calls<") && !wd.innerHTML.includes("Done ·"), "EN locale renders concise tool call summary");
 `
 	if out, err := runNodeTest(t, filepath.Join("..", ".."), script); err != nil {
 		t.Fatalf("worker done-turn CoT folding contract test failed: %v\n%s", err, out)

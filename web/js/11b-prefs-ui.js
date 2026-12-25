@@ -33,6 +33,7 @@
     sendKey: () => store.get("sendKey", "enter"),
     notify: () => store.get("notify", true),
     fold: () => store.get("fold", true),
+    thinking: () => store.get("thinking", false),
     devMode: () => !!store.get("devMode", false),
     delegateDecisionEnabled: () => delegateDecisionEnabled(),
     delegateDecisionLabel: () => delegateDecisionCustomLabel(),

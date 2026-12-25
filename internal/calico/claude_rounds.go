@@ -69,8 +69,10 @@ func tellClaudeRound(sock string, in claudeRequest) {
 	json.NewEncoder(conn).Encode(in)
 }
 
-// claudeTold takes what tellClaudeRound says of a personal session's pane.
+// claudeTold takes what tellClaudeRound says: what a pane's session writes, and
+// of a personal one its rounds.
 func (s *Server) claudeTold(in claudeRequest) {
+	s.writings.told(in, time.Now())
 	if s.herdr != nil && s.herdr.Born(in.Pane) && s.seen.told(in.Pane, in.Event, s.dutyNow()) {
 		s.wakeState()
 	}

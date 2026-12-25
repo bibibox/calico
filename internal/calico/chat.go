@@ -58,18 +58,21 @@ type Message struct {
 	Category   string        `json:"category,omitempty"`    // tool semantic category: read | search | edit | command | subagent | web
 	Status     string        `json:"status,omitempty"`      // running | done | error | interrupted | canceled
 	Summary    string        `json:"summary,omitempty"`     // thought first-line summary / tool single-line target
+	Label      string        `json:"label,omitempty"`       // a command: what the agent says it does, for its row
 	Diff       string        `json:"diff,omitempty"`        // optional unified diff for edit tools
 	DiffStat   *DiffStat     `json:"diff_stat,omitempty"`   // {added, removed}
 	StartedAt  int64         `json:"started_at,omitempty"`  // Unix ms
 	DurationMs int64         `json:"duration_ms,omitempty"` // elapsed ms
 	Truncated  bool          `json:"truncated,omitempty"`   // thought body clipped at maxThought
 	// The hub's word on how the chat reads (chat_turns.go), on the reads a chat shows.
-	Block      string       `json:"block,omitempty"`    // the run of work it is a step or note of
-	ErrKind    string       `json:"err_kind,omitempty"` // an API error the agent ran into: api | stream | rate-limit | failed
-	Repeats    int          `json:"repeats,omitempty"`  // mine: sent again that many times before an answer
-	First      bool         `json:"first,omitempty"`    // mine: the log's first
-	Work       *workSummary `json:"work,omitempty"`     // what a run of work did: on its first step, or its "work" stand-in
-	To         string       `json:"to,omitempty"`       // a message to a sub-agent (Claude Code's SendMessage): who it is for
+	Block      string       `json:"block,omitempty"`      // the run of work it is a step or note of
+	ErrKind    string       `json:"err_kind,omitempty"`   // an API error the agent ran into: api | stream | rate-limit | failed
+	Repeats    int          `json:"repeats,omitempty"`    // mine: sent again that many times before an answer
+	First      bool         `json:"first,omitempty"`      // mine: the log's first
+	Work       *workSummary `json:"work,omitempty"`       // what a run of work did: on its first step, or its "work" stand-in
+	To         string       `json:"to,omitempty"`         // a message to a sub-agent (Claude Code's SendMessage): who it is for
+	Idle       bool         `json:"idle,omitempty"`       // compaction: Claude Code's own, of a conversation at rest
+	PreTokens  int          `json:"pre_tokens,omitempty"` // compaction: the context's size before it
 	at         int64        // where in the log its line starts
 	outAt      int64        // a tool: where the line that last brought its output or status starts
 	background bool         // Claude task-notification response, for worker settlement
@@ -103,6 +106,7 @@ type transcript struct {
 	backgroundTurn     bool     // current Claude input came from a background task notification
 	usage              ctxUsage // latest context usage the read range reported; a compaction clears it
 	compactedAt        int64    // Unix ms of the latest context compaction in the read range
+	preTokens          int      // what Claude's next compaction summary replaces (its compact_boundary)
 	partial            bool     // offset may be mid-line: skip to the next line first
 	began              int64    // where reading started (0: the top of the log)
 	lineAt             int64    // where the line being parsed starts
@@ -127,6 +131,7 @@ type transcript struct {
 	queued   []queuedMsg        // my messages Claude Code holds till its agent takes them, oldest first (queueLine)
 	popped   []queuedMsg        // those taken back into its input box since last cleared (withdrawQueued)
 
+	writing    *Message            // what Claude Code is writing now, not in the log yet (claude_writing.go)
 	wraps      map[string]*Message // wrap_up calls waiting on their results: one shows once it was taken
 	planSought bool                // the plan before this read was looked for (takePlan)
 }
@@ -1020,10 +1025,10 @@ var msgSyncIDs atomic.Uint64
 // json.Marshal allocations per tick.
 type msgSnapshot struct {
 	kind, text, name, input, detail, output, phase, turnID, stepID, category, status, summary, diff string
-	block, errKind                                                                                  string
-	errFlag, truncated, first                                                                       bool
+	block, errKind, label                                                                           string
+	errFlag, truncated, first, idle                                                                 bool
 	startedAt, durationMs, at                                                                       int64
-	repeats                                                                                         int
+	repeats, preTokens                                                                              int
 	options                                                                                         []string
 	actions                                                                                         []wrapAction
 	blocked                                                                                         bool
@@ -1062,6 +1067,9 @@ func snapshotMessage(m *Message) msgSnapshot {
 		durationMs: m.DurationMs,
 		at:         m.at,
 		repeats:    m.Repeats,
+		label:      m.Label,
+		idle:       m.Idle,
+		preTokens:  m.PreTokens,
 		actions:    slices.Clone(m.Actions),
 		blocked:    m.Blocked,
 	}
@@ -1096,7 +1104,8 @@ func msgSnapshotMetaEqual(s *msgSnapshot, m *Message) bool {
 		s.output != m.Output || s.phase != m.Phase || s.turnID != m.TurnID || s.stepID != m.StepID ||
 		s.category != m.Category || s.status != m.Status || s.summary != m.Summary || s.diff != m.Diff ||
 		s.errFlag != m.Error || s.truncated != m.Truncated || s.startedAt != m.StartedAt || s.durationMs != m.DurationMs ||
-		s.block != m.Block || s.errKind != m.ErrKind || s.first != m.First || s.repeats != m.Repeats || s.at != m.at {
+		s.block != m.Block || s.errKind != m.ErrKind || s.first != m.First || s.repeats != m.Repeats || s.at != m.at ||
+		s.label != m.Label || s.idle != m.Idle || s.preTokens != m.PreTokens {
 		return false
 	}
 	if s.hasWork != (m.Work != nil) || (s.hasWork && s.work != *m.Work) {
@@ -1348,6 +1357,7 @@ func (t *transcript) add(m *Message) {
 	}
 	if m.Kind == "compaction" {
 		t.noteCompaction(m.StartedAt)
+		m.PreTokens, t.preTokens = t.preTokens, 0
 	}
 	m.background = t.backgroundTurn
 	if m.Kind == "user" {
@@ -1384,9 +1394,8 @@ func (t *transcript) add(m *Message) {
 }
 
 // markTurnAssistantsInterim marks any earlier non-error assistant prose in the
-// current turn as Phase="interim" once a tool call follows it, so short mid-turn
-// commentary collapses onto the vertical execution rail while the final reply
-// stays at L1.
+// current turn as Phase="interim" once a tool call follows it: a note, not the
+// final reply.
 func (t *transcript) markTurnAssistantsInterim() {
 	tid := t.curTurnID()
 	for i := len(t.msgs) - 1; i >= 0; i-- {
@@ -1490,7 +1499,11 @@ func (t *transcript) turnView(live bool) []*Message {
 		}
 	}
 	mine = mine || t.dropped > 0 && t.userCount > n // one was trimmed off the front
-	return groupMsgs(t.msgs[s:], mine, live)
+	msgs := t.msgs[s:]
+	if t.writing != nil {
+		msgs = append(slices.Clip(msgs), t.writing)
+	}
+	return groupMsgs(msgs, mine, live)
 }
 
 // pageStart is where a page of msgs, a read's messages up to a page's end (whole: from where the page

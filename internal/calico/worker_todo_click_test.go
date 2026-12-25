@@ -456,13 +456,13 @@ assert.equal(dockWrap.classList.contains("is-todo-open"), true, "waiting state b
 trigger.dispatch("click");
 // Waiting state must NOT prematurely stamp 已完成 or collapse CoT
 assert.ok(wd.innerHTML.includes('class="tl-capsule is-live is-waiting is-expanded"'), "waiting state keeps CoT live and uncollapsed: " + wd.innerHTML);
-assert.ok(wd.innerHTML.includes("等待后台任务") && wd.innerHTML.includes("用时 2 秒 · 改 1 个文件"), "waiting state displays calm waiting headline with rich progress summary: " + wd.innerHTML);
+assert.ok(wd.innerHTML.includes("等待后台任务") && wd.innerHTML.includes("· 改 1 个文件"), "waiting state displays calm waiting headline with rich progress summary: " + wd.innerHTML);
 assert.ok(!wd.innerHTML.includes("已完成"), "waiting state must NOT falsely stamp 已完成");
 // Once worker settles to idle, CoT folds into concise rich summary (never generic 已完成前置步骤)
 T.setWorkerEnv({ status: "idle" });
 T.drawThread(waitingMsgs, wd);
 assert.ok(wd.innerHTML.includes('class="tl-capsule is-done"') && !wd.innerHTML.includes("is-expanded"), "settling waiting -> idle auto-folds CoT cleanly: " + wd.innerHTML);
-assert.ok(wd.innerHTML.includes("用时 2 秒 · 改 1 个文件") && !wd.innerHTML.includes("已完成 ·"), "CoT collapsed capsule restores concise rich thought/tool summary: " + wd.innerHTML);
+assert.ok(wd.innerHTML.includes(">改 1 个文件<") && !wd.innerHTML.includes("已完成 ·"), "CoT collapsed capsule restores concise tool summary: " + wd.innerHTML);
 assert.ok(!wd.innerHTML.includes("已完成前置步骤"), "generic 已完成前置步骤 copy must not replace CoT summary");
 
 // ─── 6. Ended Worker With Unfinished Steps Keeps #wd-todo-trigger Clickable ───

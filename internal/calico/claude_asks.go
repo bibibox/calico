@@ -40,8 +40,9 @@ const (
 func (s *Server) claudeAskSock() string { return filepath.Join(s.calicoDataDir(), "asks.sock") }
 
 // claudeHubHooks are the hooks that run _ask, for a session's launch: those
-// that tell this Hub of its rounds and compactions (claude_rounds.go), which
-// Claude waits for, and with asks the one that puts its requests to it.
+// that tell this Hub of its rounds and compactions (claude_rounds.go) and of
+// what it writes (claude_writing.go), which Claude waits for, and with asks the
+// one that puts its requests to it.
 func (s *Server) claudeHubHooks(asks bool) map[string]any {
 	command := "exec " + shellQuote(s.calicoBinFor("")) + " _ask " + shellQuote(s.claudeAskSock())
 	hook := func(matcher string, limit time.Duration) []any {
@@ -52,7 +53,8 @@ func (s *Server) claudeHubHooks(asks bool) map[string]any {
 		return []any{h}
 	}
 	const tell = 5 * time.Second
-	hooks := map[string]any{"UserPromptSubmit": hook("", tell), "PreCompact": hook("auto", tell), "PostCompact": hook("auto", tell)}
+	hooks := map[string]any{"UserPromptSubmit": hook("", tell), "PreCompact": hook("auto", tell), "PostCompact": hook("auto", tell),
+		"MessageDisplay": hook("", 2*time.Second)} // the terminal shows no line before its hook is done
 	if asks {
 		hooks["PermissionRequest"] = hook("", claudeAskHold)
 	}
@@ -70,6 +72,10 @@ type claudeRequest struct {
 	Tool        string          `json:"tool_name"`
 	Input       json.RawMessage `json:"tool_input"`
 	Suggestions []claudeUpdate  `json:"permission_suggestions"`
+	Message     string          `json:"message_id,omitempty"` // MessageDisplay's, with the next three
+	Index       int             `json:"index,omitempty"`
+	Final       bool            `json:"final,omitempty"`
+	Delta       string          `json:"delta,omitempty"`
 	Call        *toolRequest    `json:"calico_call,omitempty"` // no hook's: a call of Calico's own session tools (claude_tools.go)
 }
 

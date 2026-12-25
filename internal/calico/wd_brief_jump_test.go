@@ -1295,7 +1295,7 @@ function mkSteps(from, to, tid, prefix) {
 
     // Page 1 (turn-0 -> turn-0)
     th.scrollTop = 10;
-    const step25 = th.querySelector('.tl-step[data-step-id="l1-th-25"]');
+    const step25 = th.querySelector('.tl-step[data-step-id="l1-tl-25"]');
     assert.ok(step25, "L1: step 25 exists inside expanded capsule");
     const step25TopBefore = step25.getBoundingClientRect().top;
     await H.T.loadEarlier(th);
@@ -1305,7 +1305,7 @@ function mkSteps(from, to, tid, prefix) {
 
     // Page 2 (turn-0 -> turn-128 + msgs[0] initial brief!)
     th.scrollTop = 10;
-    const step13 = th.querySelector('.tl-step[data-step-id="l1-th-13"]');
+    const step13 = th.querySelector('.tl-step[data-step-id="l1-tl-13"]');
     assert.ok(step13, "L1: step 13 exists inside expanded capsule");
     const step13TopBefore = step13.getBoundingClientRect().top;
     await H.T.loadEarlier(th);
@@ -1350,7 +1350,7 @@ function mkSteps(from, to, tid, prefix) {
     assert.equal(th.querySelector(".tl-capsule").classList.contains("is-expanded"), true, "L2: live capsule expanded");
 
     th.scrollTop = 10;
-    const step11 = th.querySelector('.tl-step[data-step-id="l2-th-11"]');
+    const step11 = th.querySelector('.tl-step[data-step-id="l2-tl-11"]');
     const step11TopBefore = step11.getBoundingClientRect().top;
     await H.T.loadEarlier(th);
     assert.equal(step11.getBoundingClientRect().top, step11TopBefore, "L2: exact 0.0px drift when same-turn_id active capsule shifts capAnchor");
