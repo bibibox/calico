@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,16 +31,23 @@ import (
 //	          began without an answer
 //
 // The tool call's own output ({"accepted":true}) is no answer.
+//
+// It can also ask and wait: the daemon puts such questions to Calico as it
+// does its requests for leave (codex_asks.go), and takes their answers the
+// same way (codexAsk). They show as the others do, ahead of them.
 
 type codexQuestion struct {
 	Call    string   `json:"call"`
 	Index   int      `json:"index"`
 	Title   string   `json:"title"`
 	Options []string `json:"options,omitempty"`
+	Details []string `json:"details,omitempty"` // what each option means, if told
+	Secret  bool     `json:"secret,omitempty"`  // its answer is not to be shown
 	// Interaction is its call's showing (interactions.go): a call's questions
 	// are one request, answered together.
 	Interaction *Interaction `json:"interaction,omitempty"`
 	turn        string
+	at          time.Time // of one a turn waits on: when it came
 }
 
 const (
@@ -48,6 +55,147 @@ const (
 	codexReplyClose = "</send_user_message_question_reply>"
 	codexAskKind    = "request_user_input_async"
 )
+
+// codexAskMethod is the daemon's request that carries questions a turn waits on.
+const codexAskMethod = "item/tool/requestUserInput"
+
+type askedID struct {
+	ID     string `json:"id"`
+	Secret bool   `json:"isSecret"`
+}
+
+type codexAskedQuestion struct {
+	askedID
+	Question string `json:"question"`
+	Options  []struct {
+		Label       string `json:"label"`
+		Description string `json:"description"`
+	} `json:"options"`
+}
+
+// codexAsk is one such request, open till the daemon says it is over.
+type codexAsk struct {
+	pane, call string // call: as pages name it, never one of the rollout's
+	ids        []string
+	qs         []codexQuestion
+	answer     func(ctx context.Context, answers []string) error // one for each of qs
+	listed     atomic.Bool                                       // its card is out: its terminal's menu need not show
+}
+
+const (
+	codexWaitMark = "wait:"
+	codexNoteMark = "user_note: "
+)
+
+func newCodexAsk(pane, item string, asked []codexAskedQuestion) *codexAsk {
+	a, now := &codexAsk{pane: pane, call: codexWaitMark + item}, time.Now()
+	for i, q := range asked {
+		it := codexQuestion{Call: a.call, Index: i, Title: strings.TrimSpace(q.Question), Secret: q.Secret, at: now}
+		for _, o := range q.Options {
+			it.Options, it.Details = append(it.Options, o.Label), append(it.Details, o.Description)
+		}
+		a.ids, a.qs = append(a.ids, q.ID), append(a.qs, it)
+	}
+	return a
+}
+
+// reply is answers as Codex takes them: an option's label, or the human's own
+// words the way its terminal sends them.
+func (a *codexAsk) reply(answers []string) any {
+	by := map[string]any{}
+	for i, s := range answers {
+		if !slices.Contains(a.qs[i].Options, s) {
+			s = codexNoteMark + s
+		}
+		by[a.ids[i]] = map[string]any{"answers": []string{s}}
+	}
+	return map[string]any{"answers": by}
+}
+
+// codexAnswersDisplay is out, the answers m's questions got (reply's shape), as
+// the chat shows them; anything else as it is.
+func codexAnswersDisplay(m *Message, out string) string {
+	var r struct {
+		Answers map[string]struct {
+			Answers []string `json:"answers"`
+		} `json:"answers"`
+	}
+	if json.Unmarshal([]byte(out), &r) != nil || len(r.Answers) == 0 {
+		return out
+	}
+	var lines []string
+	qs := strings.Split(m.Text, "\n")
+	for i, q := range m.asked {
+		said := slices.Clone(r.Answers[q.ID].Answers)
+		for j := range said {
+			if said[j] = strings.TrimPrefix(said[j], codexNoteMark); q.Secret {
+				said[j] = "••••••"
+			}
+		}
+		line := strings.Join(said, "、")
+		if len(qs) == len(m.asked) { // else one takes several lines: the answers alone
+			line = qs[i] + " → " + line
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+type codexWaits struct {
+	mu sync.Mutex
+	by map[string][]*codexAsk // local pane → oldest first
+}
+
+func (h *codexWaits) of(pane string) []*codexAsk {
+	local, machine := split(pane)
+	if machine != "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.by[local])
+}
+
+// listed: a card shows what pane's turn waits on.
+func (h *codexWaits) listed(pane string) bool {
+	return slices.ContainsFunc(h.of(pane), func(a *codexAsk) bool { return a.listed.Load() })
+}
+
+// waitingDialog is the first question v's turn waits on, as a dialog the to-do
+// queue, the notifications and the reminders know one by: its card, in the
+// session, takes the answer.
+func waitingDialog(v *AgentView) *Approval {
+	for _, q := range v.Questions {
+		if strings.HasPrefix(q.Call, codexWaitMark) {
+			return &Approval{ID: q.Call, Question: q.Title, Interaction: q.Interaction, InSession: true, question: true, asked: q.at}
+		}
+	}
+	return nil
+}
+
+func (s *Server) putCodexAsk(a *codexAsk) {
+	s.waits.mu.Lock()
+	if s.waits.by == nil {
+		s.waits.by = map[string][]*codexAsk{}
+	}
+	s.waits.by[a.pane] = append(s.waits.by[a.pane], a)
+	s.waits.mu.Unlock()
+	s.desk.tell()
+}
+
+// dropCodexAsk takes a, which is over, off; one gone already is let be.
+func (s *Server) dropCodexAsk(a *codexAsk) {
+	s.waits.mu.Lock()
+	had := s.waits.by[a.pane]
+	left := slices.DeleteFunc(slices.Clone(had), func(o *codexAsk) bool { return o == a })
+	if s.waits.by[a.pane] = left; len(left) == 0 {
+		delete(s.waits.by, a.pane)
+	}
+	s.waits.mu.Unlock()
+	if len(left) < len(had) {
+		s.desk.redraw(s, a.pane)
+	}
+}
 
 type codexAnswer struct {
 	QuestionItemID string `json:"questionItemId"`
@@ -178,7 +326,12 @@ func codexQuestionScanned(path string, f func(*codexQuestionScan)) {
 func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 	codexQuestionScanned(path, func(sc *codexQuestionScan) {
 		var seen []askSeen
-		for _, q := range sc.open {
+		for _, a := range s.waits.of(pane) {
+			qs = append(qs, a.qs...)
+			a.listed.Store(true)
+		}
+		qs = append(qs, sc.open...)
+		for _, q := range qs {
 			if !slices.ContainsFunc(seen, func(x askSeen) bool { return x.native == q.Call }) {
 				seen = append(seen, askSeen{native: q.Call, version: 1})
 			}
@@ -189,7 +342,6 @@ func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 			}
 		}
 		its := s.showAsks(pane, askNative, seen, true, sc.ended)
-		qs = slices.Clone(sc.open)
 		for i := range qs {
 			it := its[slices.IndexFunc(seen, func(x askSeen) bool { return x.native == qs[i].Call })]
 			qs[i].Interaction = &it
@@ -202,6 +354,9 @@ func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 // records it: answered with the reply Calico sent it (its record's answer),
 // answered otherwise, in whole or part, or dropped unanswered.
 func (sc *codexQuestionScan) ended(r *askRec) string {
+	if strings.HasPrefix(r.Native, codexWaitMark) { // the daemon tells that it is over, not how
+		return askGone
+	}
 	if r.answer != "" && sc.recorded(r.answer) {
 		return askAnswered
 	}
@@ -339,7 +494,11 @@ func (s *Server) codexPaneRollout(local string, titles map[string]paneSession) s
 // (maybe clipped) names it, nothing names another, and a thread confirmed for
 // the pane is the same one.
 func (s *Server) codexPaneOn(pane string, a agentDetail, rollout string) bool {
-	thread := sessionID("path", rollout)
+	return s.codexPaneRuns(pane, a, sessionID("path", rollout))
+}
+
+// codexPaneRuns is codexPaneOn for a thread by its id.
+func (s *Server) codexPaneRuns(pane string, a agentDetail, thread string) bool {
 	if canonicalSessionKind(deref(a.Agent)) != "codex" || thread == "" {
 		return false
 	}
@@ -363,16 +522,17 @@ var (
 	codexReplyPoll    = 300 * time.Millisecond
 )
 
-// answerCodexQuestions types the answers to one call's open questions into
-// the Codex pane that asked them, as Codex's own reply message, and waits for
-// the rollout to record that reply: 200 once it has, 202 when the terminal
-// took it but no such record shows yet. It refuses unless, as things are just
-// before the keys go, the pane's actions take answers (paneActions), it runs
+// answerCodexQuestions sends the answers to one call's open questions to the
+// Codex that asked them, as Codex's own reply message (typed into its pane,
+// unless the shared daemon runs it), and waits for the rollout to record that
+// reply: 200 once it has, 202 when it went but no such record shows yet. A
+// turn that waits on them (codexAsk) takes them itself. It refuses unless, as
+// things are just before, the pane's actions take answers (paneActions), it runs
 // the thread that asked, the answers are for exactly the questions of that
 // call still open, on the showing the page saw (interaction, if it names
-// one), none was already sent (claim), and the screen shows an empty input
-// box (no dialog, no draft to glue it to). Commands on its session wait
-// their turn.
+// one), none was already sent (claim), and, to type it, the screen shows an
+// empty input box (no dialog, no draft to glue it to). Commands on its session
+// wait their turn.
 func (s *Server) answerCodexQuestions(w http.ResponseWriter, r *http.Request) {
 	type pick struct {
 		Index  int    `json:"index"`
@@ -457,23 +617,33 @@ func (s *Server) answerCodexQuestions(w http.ResponseWriter, r *http.Request) {
 		refused(why)
 		return
 	}
-	// The answer is pasted, so only into an input box seen empty: a dialog, a
-	// draft, or a box not seen at all (one it can't read) is left alone.
-	rr, err := s.herdr.Read(ctx, id, "visible", "ansi", 0)
-	if err != nil {
-		fail(w, err)
-		return
+	var wait *codexAsk
+	for _, a := range s.waits.of(id) {
+		if a.call == body.Call {
+			wait = a
+		}
 	}
-	switch typed, _, box := promptBox(rr.Text); {
-	case !box && screenAsks(stripANSI(rr.Text)):
-		refuse(409, "agent_blocked", "终端正在显示审批或菜单，先处理它再回答", "")
-		return
-	case !box:
-		refuse(409, "input_unready", "终端里没看到 Codex 的输入框，回答没有发送", "")
-		return
-	case typed != "":
-		refuse(409, "input_pending", "终端输入框里有还没发送的文字：「"+clip(typed, 200)+"」，为免改动它，回答没有发送", "")
-		return
+	drv := s.driverOf(ctx, id)
+	_, pasted := drv.(terminalDriver)
+	if pasted && wait == nil {
+		// Only into an input box seen empty: a dialog, a draft, or a box not
+		// seen at all (one it can't read) is left alone.
+		rr, err := s.herdr.Read(ctx, id, "visible", "ansi", 0)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		switch typed, _, box := promptBox(rr.Text); {
+		case !box && screenAsks(stripANSI(rr.Text)):
+			refuse(409, "agent_blocked", "终端正在显示审批或菜单，先处理它再回答", "")
+			return
+		case !box:
+			refuse(409, "input_unready", "终端里没看到 Codex 的输入框，回答没有发送", "")
+			return
+		case typed != "":
+			refuse(409, "input_pending", "终端输入框里有还没发送的文字：「"+clip(typed, 200)+"」，为免改动它，回答没有发送", "")
+			return
+		}
 	}
 	// The human may have answered in the terminal while its screen was read:
 	// as the rollout tells right before the keys go, on the showing seen above.
@@ -488,25 +658,45 @@ func (s *Server) answerCodexQuestions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	asked := time.Now()
+	went := func() {
+		unlock()
+		s.seen.noteSent(id, asked)
+		if s.sup != nil {
+			s.sup.touchPaneActivity(id)
+		}
+	}
+	if wait != nil {
+		if wait.answer(ctx, answers) != nil { // no one took it
+			s.asks.settle(it.ID, "", askAgain, time.Now())
+			s.dropCodexAsk(wait)
+			refused(askGone)
+			return
+		}
+		s.asks.settle(it.ID, "", askAnswered, time.Now())
+		s.dropCodexAsk(wait)
+		went()
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
 	if noteOf(ctx) == nil { // to tell a paste refused from one that went in before its Enter failed
 		ctx = context.WithValue(ctx, opNoteKey{}, &opNote{})
 	}
-	opSending(ctx)
 	reply := codexReplyText(qs, answers)
-	if err := s.herdr.sendBracketedPrompt(ctx, id, reply); err != nil {
-		var he *HerdrError
-		if errors.As(err, &he) && !opWrote(ctx) {
+	if pasted {
+		opSending(ctx)
+		err = s.herdr.sendBracketedPrompt(ctx, id, reply)
+	} else {
+		err = drv.Send(ctx, reply)
+	}
+	if err != nil {
+		if sendRefused(err) && !opWrote(ctx) || noteOf(ctx).get() == "" {
 			s.asks.settle(it.ID, "", askAgain, time.Now())
 		}
 		fail(w, err)
 		return
 	}
 	s.asks.settle(it.ID, reply, "", time.Now())
-	unlock()
-	s.seen.noteSent(id, asked)
-	if s.sup != nil {
-		s.sup.touchPaneActivity(id)
-	}
+	went()
 	// Delivered only once the rollout records this very reply.
 	recorded := func() (ok bool) {
 		codexQuestionScanned(rollout, func(sc *codexQuestionScan) { ok = sc.recorded(reply) })
@@ -525,7 +715,7 @@ func (s *Server) answerCodexQuestions(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(codexReplyPoll):
 		}
 	}
-	writeJSON(w, 202, map[string]any{"ok": false, "code": "unconfirmed", "error": "回答已输入终端，Codex 还没记录它；记录后问题会自动消失"})
+	writeJSON(w, 202, map[string]any{"ok": false, "code": "unconfirmed", "error": "回答已送出，Codex 还没记录它；记录后问题会自动消失"})
 }
 
 // answersHere: pane's actions, as the Codex herdr tells there runs now,

@@ -103,17 +103,24 @@ func (s *Server) dropAsk(a *agentAsk) {
 	if d.open[a.pane] = left; len(left) == 0 {
 		delete(d.open, a.pane)
 	}
+	d.mu.Unlock()
+	d.redraw(s, a.pane)
+}
+
+// redraw gives pane's terminal a moment to take what ended off its screen.
+func (d *askDesk) redraw(s *Server, pane string) {
+	d.mu.Lock()
 	if d.redraws == nil {
 		d.redraws = map[string]int{}
 	}
-	d.redraws[a.pane]++
+	d.redraws[pane]++
 	d.mu.Unlock()
 	d.tell()
 	time.AfterFunc(askRedraw, func() {
-		s.herdr.forgetProbe(a.pane)
+		s.herdr.forgetProbe(pane)
 		d.mu.Lock()
-		if d.redraws[a.pane]--; d.redraws[a.pane] == 0 {
-			delete(d.redraws, a.pane)
+		if d.redraws[pane]--; d.redraws[pane] == 0 {
+			delete(d.redraws, pane)
 		}
 		d.mu.Unlock()
 		d.tell()

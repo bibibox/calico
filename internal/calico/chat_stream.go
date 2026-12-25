@@ -717,7 +717,11 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						live["approval"] = a
 					}
 				}
-			} else if status == "working" && err == nil && info.Agent.Agent != nil {
+			}
+			if status != "shell" && s.threads.waits(id) {
+				live["send_now"] = true
+			}
+			if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
 					live["tail"], live["meta"] = activityLine(dt)
 					if sendNowKeys(kind, dt) != nil {
@@ -938,6 +942,7 @@ func askOf(name string, raw json.RawMessage) *Message {
 		name == "message_user:request_user_input_async":
 		var in struct {
 			Questions []struct {
+				askedID
 				Question string            `json:"question"`
 				Title    string            `json:"title"`
 				Header   string            `json:"header"`
@@ -948,16 +953,17 @@ func askOf(name string, raw json.RawMessage) *Message {
 			return nil
 		}
 		var qs []string
+		var ids []askedID
 		for _, q := range in.Questions {
 			txt := orStr(strings.TrimSpace(q.Question), strings.TrimSpace(q.Title))
 			if txt != "" {
-				qs = append(qs, txt)
+				qs, ids = append(qs, txt), append(ids, q.askedID)
 			}
 		}
 		if len(qs) == 0 {
 			return nil
 		}
-		m := &Message{Kind: "ask", Name: name, Text: strings.Join(qs, "\n")}
+		m := &Message{Kind: "ask", Name: name, Text: strings.Join(qs, "\n"), asked: ids}
 		if len(in.Questions) == 1 {
 			for _, rawOpt := range in.Questions[0].Options {
 				var s string

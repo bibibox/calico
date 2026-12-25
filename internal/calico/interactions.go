@@ -404,7 +404,7 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 		return nil, false
 	}
 	s.asks.leave(pane, askBridge, askExpired, time.Now())
-	if local, machine := split(pane); machine == "" && s.desk.redrawing(local) {
+	if local, machine := split(pane); machine == "" && (s.desk.redrawing(local) || s.waits.listed(pane)) { // its terminal's menu is that question
 		s.showAsks(pane, askScreen, nil, true, nil)
 		return nil, true
 	}

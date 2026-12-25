@@ -431,6 +431,15 @@
     echoCan = { now, back };
     if (paneEchoes.has(current) || paneQueues.has(current)) drawPaneEcho();
   }
+  // Messages of pane id's the Hub gave back (r: a stop's or a send-now's answer), which its agent had not taken:
+  // into its composer again.
+  function takeBackUnsent(id, r) {
+    const unsent = r?.unsent || [];
+    if (!unsent.length) return;
+    for (const t of unsent) dropPaneEcho(id, (paneEchoes.get(id)?.items || []).find((it) => it.text === t));
+    paneComposer.putBack(paneSid(id) || "p:" + id, unsent.join("\n\n"));
+    toast([tx("detail.unsentBack", "还没被取走的消息已放回输入框"), r.warning].filter(Boolean).join("\n"), "attn");
+  }
   // Has the open pane's waiting messages taken now (all of them: neither agent takes one alone).
   async function sendQueuedNow() {
     const id = current, c = paneCmd(find(id));
@@ -438,7 +447,7 @@
     echoBusy.add(id);
     drawPaneEcho();
     try {
-      await sessionCommand(c, "send-now");
+      takeBackUnsent(id, await sessionCommand(c, "send-now"));
     } catch (err) {
       toast(err.message, "attn");
     } finally {

@@ -434,6 +434,7 @@
     const body = (p.summary && p.summary !== p.who ? `<div class="pq-ask-q">${esc(p.summary)}</div>` : "")
       + (call ? `<div class="ctx">${askBodyHTML(readDialog("", call).blocks)}</div>` : "");
     const opts = !a ? `<div class="pq-opts"><span class="pq-loading">${esc(tx("calico.askLoading", "读取确认项…"))}</span>${open(goTo)}</div>`
+      : a.in_session ? `<div class="pq-opts">${open(goTo, "is-primary")}</div>`
       : a.freeform && !p.choices.length ? askOptsHTML(a, { off, more: open(goTo, "is-primary") })
         : askOptsHTML(a, { off, more: p.isRouterLogin || p.loginHint || call ? open(viewTerm) : p.choices.length ? "" : open(goTo) });
     return `<div class="pq-row-body" data-ask-pane="${esc(p.paneId)}" data-ask-id="${esc(a?.key || a?.id || "")}" data-ask-interaction="${esc(askShowing(a))}">${body}${opts}${p.loginHint || ""}</div>`;

@@ -41,7 +41,7 @@ func (s *Server) claudeAskSock() string { return filepath.Join(s.calicoDataDir()
 
 // claudeHubHooks are the hooks that run _ask, for a session's launch: those
 // that tell this Hub of its rounds and compactions (claude_rounds.go) and of
-// what it writes (claude_writing.go), which Claude waits for, and with asks the
+// what it writes (agent_writing.go), which Claude waits for, and with asks the
 // one that puts its requests to it.
 func (s *Server) claudeHubHooks(asks bool) map[string]any {
 	command := "exec " + shellQuote(s.calicoBinFor("")) + " _ask " + shellQuote(s.claudeAskSock())

@@ -146,8 +146,8 @@ func externalObs(e *External) sessionObs {
 }
 
 // questionDialog: the dialog is Claude's question box (AskUserQuestion), known
-// by its tab bar, or its title ("Ask · Format") with one question; any other
-// dialog counts as an approval.
+// by its tab bar, or its title ("Ask · Format") with one question, or a question
+// a Codex turn waits on (waitingDialog); any other dialog counts as an approval.
 func questionDialog(a *Approval) bool { return a != nil && a.question }
 
 // watchSessionReminders advances the reminders of sessions in a herdr pane on
@@ -193,7 +193,7 @@ func (s *Server) watchSessionReminders(st PaneState, worked map[string]bool) {
 				case !ok:
 					o.phase = "" // the menu is gone: no rest yet, still armed
 				case questionDialog(ask):
-					o.phase = sessionPhaseAsk
+					o.phase, o.end = sessionPhaseAsk, ask.asked // told as it comes, maybe ahead of any work seen
 				}
 			}
 			obs[k] = o

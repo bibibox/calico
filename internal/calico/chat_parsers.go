@@ -841,6 +841,9 @@ func (t *transcript) codexLine(line []byte) bool {
 			if m.Kind == "ask" && isCodexAsyncAskName(m.Name) && isAsyncAskAcceptedAck(out) {
 				return false
 			}
+			if m.Kind == "ask" {
+				out = codexAnswersDisplay(m, out)
+			}
 			isErr := strings.Contains(out, "Process exited with code ") && !strings.Contains(out, "Process exited with code 0")
 			attachToolOutput(m, out, isErr)
 			m.outAt = t.lineAt

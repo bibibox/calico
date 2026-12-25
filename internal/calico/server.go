@@ -82,11 +82,12 @@ type Server struct {
 	ops      opStore      // their operations, run once each (session_command_op.go)
 	asks     askLedger    // each request to the human as shown, and what came of it (interactions.go)
 	desk     askDesk      // the requests for leave agents hold open to Calico (agent_asks.go)
+	waits    codexWaits   // the questions Codex turns wait on (codex_questions.go)
 	tasks    taskDesk     // the tasks sessions proposed for sessions of their own (session_tasks.go)
 	threads  codexThreads // the thread each Codex pane is known to be on (codex_asks.go)
 	imgDims  imageDimCache
 
-	writings claudeWritings // what each pane's Claude Code is writing now (claude_writing.go)
+	writings agentWritings // what each pane's agent is writing now (agent_writing.go)
 
 	quotaOnce sync.Once
 	quota     *quotaManager
@@ -1066,7 +1067,9 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 			ask, read = s.dialogOf(a.PaneID, a.Kind, func() (*Approval, bool) { return s.herdr.PendingAsk(ctx, a.PaneID) })
 		}
 		if read && ask == nil {
-			continue // herdr still says blocked, but the menu is gone
+			if ask = waitingDialog(&a); ask == nil {
+				continue // herdr still says blocked, but the menu is gone
+			}
 		}
 		it := PendingItem{ID: "ask:" + a.PaneID, Kind: "ask", PaneID: a.PaneID, Name: a.Name, Ask: ask}
 		if a.CreatedAt != nil {
@@ -1500,34 +1503,42 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 		return
 	}
 	defer done()
-	// The prompt would be appended to whatever is already typed into the
-	// agent's input box (a suggestion taken into it), which the chat view never
-	// shows: send only once the user has seen it and asked to clear it. A
-	// dialog in its place is refused either way.
-	var pending string
-	var err error
-	if body.Clear {
-		err = s.clearInput(r.Context(), target)
-	} else {
-		pending, err = s.paneInput(r.Context(), target)
-	}
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if pending != "" {
-		writeJSON(w, 409, map[string]any{"code": "input_pending", "error": "终端输入框里已经有还没发送的文字：「" + clip(pending, 200) + "」"})
-		return
-	}
+	text := body.Text
 	if kind, native := s.paneSession(target); native != "" {
-		body.Text = s.sideChatText(kind, native, body.Text)
+		text = s.sideChatText(kind, native, text)
 	}
-	opSending(r.Context())
-	if err = s.herdr.Prompt(r.Context(), target, body.Text); err != nil {
+	var err error
+	drv := s.driverFor(r.Context(), target, body.Text)
+	if d, ok := drv.(codexDriver); ok {
+		if err = d.Send(r.Context(), text); notSteerable(err) {
+			opSent(r.Context(), err)
+			drv = d.terminal
+		}
+	}
+	if _, ok := drv.(terminalDriver); ok {
+		// The prompt would be appended to whatever is already typed into the
+		// agent's input box (a suggestion taken into it), which the chat view
+		// never shows: send only once the user has seen it and asked to clear
+		// it. A dialog in its place is refused either way.
+		var pending string
+		if body.Clear {
+			err = s.clearInput(r.Context(), target)
+		} else {
+			pending, err = s.paneInput(r.Context(), target)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if pending != "" {
+			writeJSON(w, 409, map[string]any{"code": "input_pending", "error": "终端输入框里已经有还没发送的文字：「" + clip(pending, 200) + "」"})
+			return
+		}
+		err = drv.Send(r.Context(), text)
 		var he *HerdrError
 		if s.sup != nil && errors.As(err, &he) && (isAgentBlockedWorkingErr(he) || he.Code == "agent_not_ready") && !opWrote(r.Context()) {
 			if pane, stale := s.sup.workerStalePane(target); stale && pane != "" && (current == nil || pane == target && current()) {
-				err = s.herdr.PromptPaneDirect(r.Context(), pane, body.Text)
+				err = s.herdr.PromptPaneDirect(r.Context(), pane, text)
 			}
 		}
 	}

@@ -4448,6 +4448,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .q-item { display: flex; flex-direction: column; gap: 6px; }
 .q-title { overflow-wrap: break-word; white-space: pre-wrap; }
 .q-card .pq-opt[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.q-card .pq-opt[aria-pressed="true"] .d { color: inherit; opacity: .7; }
 .q-other { width: 100%; min-height: 30px; padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); font: inherit; color: var(--fg); }
 .q-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .q-card .pq-opt.is-primary:disabled { cursor: default; }

@@ -62,6 +62,10 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 	case "keys":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/keys", t.PaneID, input, s.sendKeys)
 	case "interrupt":
+		if t.Machine == "" {
+			s.stopTurn(w, r, t.PaneID)
+			return
+		}
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/keys", t.PaneID, json.RawMessage(`{"keys":["ctrl+c"]}`), s.sendKeys)
 	case "send-now":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/send-now", t.PaneID, input, s.sendQueuedNow)

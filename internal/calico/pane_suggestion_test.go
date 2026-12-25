@@ -41,6 +41,9 @@ type codexReplayed struct {
 	after  []map[string]any
 }
 
+// codexRefusal is an error for an answer.
+type codexRefusal string
+
 // fakeCodexDaemon serves the shared daemon's socket under a fresh CODEX_HOME,
 // answering each request from reply (called under a lock) and recording the
 // methods called ("" for an answer to one of its own requests).
@@ -87,7 +90,11 @@ func fakeCodexDaemon(t *testing.T, reply func(method string, params map[string]a
 			if more.after != nil {
 				res = more.result
 			}
-			for _, msg := range append([]map[string]any{{"id": *m.ID, "result": res}}, more.after...) {
+			answer := map[string]any{"id": *m.ID, "result": res}
+			if why, ok := res.(codexRefusal); ok {
+				answer = map[string]any{"id": *m.ID, "error": map[string]any{"code": -32603, "message": string(why)}}
+			}
+			for _, msg := range append([]map[string]any{answer}, more.after...) {
 				out, _ := json.Marshal(msg)
 				ws.Write(r.Context(), websocket.MessageText, out)
 			}

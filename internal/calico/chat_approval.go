@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ---------------------------------------------------------------- locating
@@ -205,17 +206,20 @@ type Approval struct {
 	Question string   `json:"question"`
 	Choices  []Choice `json:"choices"`
 	// Freeform: the prompt takes typed text (POST /api/panes/{id}/text, enter).
-	Freeform bool   `json:"freeform,omitempty"`
-	SignIn   bool   `json:"sign_in,omitempty"` // it is the CLI's own sign-in page (signInMenu)
-	Hint     string `json:"hint,omitempty"`
-	Screen   string `json:"screen"`
+	Freeform bool `json:"freeform,omitempty"`
+	SignIn   bool `json:"sign_in,omitempty"` // it is the CLI's own sign-in page (signInMenu)
+	// InSession: only the card in its session answers it (waitingDialog).
+	InSession bool   `json:"in_session,omitempty"`
+	Hint      string `json:"hint,omitempty"`
+	Screen    string `json:"screen"`
 	// Call is the command or edit it asks leave for, laid out (ask_call.go);
 	// nil for any other dialog. The rest above stays the screen's word.
 	Call *askCall `json:"call,omitempty"`
 	// Interaction is its showing (interactions.go): an answer carries its ID
 	// so it lands on this one, once, never on another alike that came after.
 	Interaction *Interaction `json:"interaction,omitempty"`
-	question    bool         // Claude's question box (questionDialog)
+	question    bool         // a question to answer: Claude's box, or one a Codex turn waits on (questionDialog)
+	asked       time.Time    // when it came, if told
 	after       int          // lines of other text below the menu
 	cursors     int          // choices marked with a selection cursor glyph
 	idleBelow   bool         // an idle input prompt or shortcut footer appears below the menu

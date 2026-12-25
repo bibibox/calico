@@ -120,7 +120,7 @@
   $("#d-remind")?.addEventListener("click", (e) => openRemindMenu(e.currentTarget, paneRemindSrc(find(current))));
 
   // ───────────────────────────── one agent: questions it asked while working on
-  // A Codex session's open questions (v.questions, read by the Hub from its log) wait in the composer, right above
+  // A Codex session's open questions (v.questions, told by its log or its daemon) wait in the composer, right above
   // its input box, until they are answered here, in its terminal, or dropped. Picks are kept by each question's own
   // index; only the submit button sends, once every question of the call has an answer, and they go back together.
   // A terminal dialog the chat shows comes first: the card steps aside until it is gone.
@@ -171,9 +171,9 @@
     const items = g.group.map((q) => {
       const opts = Array.isArray(q.options) ? q.options : [];
       const p = picks[q.index], other = !opts.length || p?.opt === -1;
-      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${dis}>${esc(o)}</button>`).join("")
+      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${dis}>${esc(o)}${q.details?.[j] ? `<span class="d">${esc(q.details[j])}</span>` : ""}</button>`).join("")
         + (opts.length ? `<button type="button" class="pq-opt is-ghost" data-q="${q.index}" data-q-opt="-1" aria-pressed="${other}"${dis}>${esc(tx("detail.qOther", "其他…"))}</button>` : "");
-      const input = other ? `<input type="text" class="q-other" data-q="${q.index}" placeholder="${esc(tx("detail.qOtherPh", "写下你的回答"))}"${dis}>` : "";
+      const input = other ? `<input type="${q.secret ? "password" : "text"}" class="q-other" data-q="${q.index}" placeholder="${esc(tx("detail.qOtherPh", "写下你的回答"))}"${dis}>` : "";
       return `<div class="q-item"><div class="q-title">${esc(q.title)}</div>${btns ? `<div class="pq-opts">${btns}</div>` : ""}${input}</div>`;
     }).join("");
     const n = g.group.length > 1 ? `<span class="q-n">${esc(tx("detail.qCount", "{n} 个问题", { n: g.group.length }))}</span>` : "";

@@ -81,21 +81,20 @@ func nothingQueued(w http.ResponseWriter) {
 
 // queueAgent is the agent in pane and its screen.
 func (s *Server) queueAgent(ctx context.Context, pane string) (agentDetail, string, error) {
-	var info struct {
-		Agent agentDetail `json:"agent"`
-	}
-	if err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": pane}, &info); err != nil {
-		return info.Agent, "", err
+	a, err := s.agentIn(ctx, pane)
+	if err != nil {
+		return a, "", err
 	}
 	res, err := s.herdr.Read(ctx, pane, "detection", "text", 0)
-	return info.Agent, res.Text, err
+	return a, res.Text, err
 }
 
 func (s *Server) paneKeys(ctx context.Context, pane string, keys ...string) error {
 	return s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": keys}, nil)
 }
 
-// sendQueuedNow: POST /api/panes/{id}/send-now {}.
+// sendQueuedNow: POST /api/panes/{id}/send-now {}. unsent: what it took back
+// from the agent and could not send again.
 func (s *Server) sendQueuedNow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	done, ok := s.holdSend(w, id)
@@ -103,24 +102,20 @@ func (s *Server) sendQueuedNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	a, screen, err := s.queueAgent(r.Context(), id)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	keys := sendNowKeys(deref(a.Agent), screen)
-	if keys == nil {
+	ctx := context.WithoutCancel(r.Context()) // what it takes back is nowhere else, even if the page goes
+	unsent, err := s.driverOf(ctx, id).SendNow(ctx)
+	switch {
+	case err == errNoneQueued:
 		nothingQueued(w)
 		return
-	}
-	if err := s.paneKeys(r.Context(), id, keys...); err != nil {
+	case err != nil && len(unsent) == 0:
 		fail(w, err)
 		return
 	}
 	if s.sup != nil {
 		s.sup.touchPaneActivity(id)
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, sentBack(unsent, err))
 }
 
 var withdrawWait = 3 * time.Second

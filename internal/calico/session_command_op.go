@@ -203,9 +203,16 @@ func opSending(ctx context.Context) {
 	}
 }
 
-// opSent notes how a send ended: done, written; herdr refusing it (a
-// HerdrError) while nothing had gone, nothing went; any other failure once
-// something may have left, unsure.
+// sendRefused: herdr or Codex said no to a send, so it did not take it.
+func sendRefused(err error) bool {
+	var he *HerdrError
+	var ce *codexError
+	return errors.As(err, &he) || errors.As(err, &ce)
+}
+
+// opSent notes how a send ended: done, written; refused (sendRefused) while
+// nothing had gone, nothing went; any other failure once something may have
+// left, unsure.
 func opSent(ctx context.Context, err error) {
 	n := noteOf(ctx)
 	if n == nil {
@@ -213,13 +220,12 @@ func opSent(ctx context.Context, err error) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	var he *HerdrError
 	switch {
 	case err == nil:
 		if n.at != "unsure" {
 			n.at = "written"
 		}
-	case n.at == "sending" && errors.As(err, &he):
+	case n.at == "sending" && sendRefused(err):
 		n.at = ""
 	case n.at != "":
 		n.at = "unsure"

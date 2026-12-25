@@ -236,3 +236,34 @@ func TestSessionReminderBlockedTodo(t *testing.T) {
 		t.Fatalf("still armed, the queued dialogs must speak: %q", got)
 	}
 }
+
+// A question a Codex turn waits on comes by its daemon, maybe before any list
+// saw the session at work: it speaks all the same, once.
+func TestSessionReminderCodexWaits(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+	sp.loadSessionReminders()
+	if rec := call("POST", "/api/super/session-reminder", map[string]any{"kind": "codex", "session": codexTestThread, "title": "cx", "mode": "always"}); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	v := AgentView{PaneID: "w1:p1", Kind: "codex", Session: codexTestThread, IsAgent: true, Status: workerStatusDone}
+	sp.s.watchSessionReminders(PaneState{Agents: []AgentView{v}}, nil)
+	sp.mu.Lock()
+	sp.reminders.list[0].Since = time.Now().Add(-time.Second)
+	sp.mu.Unlock()
+	v.Status, v.Questions = workerStatusBlocked, newCodexAsk("w1:p1", "call_1", []codexAskedQuestion{{Question: "继续？"}}).qs
+	for range 3 {
+		sp.s.watchSessionReminders(PaneState{Agents: []AgentView{v}, Todo: []PendingItem{{Kind: "ask", PaneID: "w1:p1", Ask: waitingDialog(&v)}}}, nil)
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	n := 0
+	for _, e := range sp.st.Entries {
+		if e.Kind == entryKindReminder && strings.Contains(e.Text, "等你回复 [cx]") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d reminders", n)
+	}
+}

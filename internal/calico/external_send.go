@@ -287,6 +287,14 @@ type codexRPC struct {
 	heard   func(id json.RawMessage, method string, params json.RawMessage) // hear
 }
 
+// codexError is the daemon's own no: what it was asked was not done.
+type codexError struct {
+	Code    int
+	Message string
+}
+
+func (e *codexError) Error() string { return fmt.Sprintf("Codex：%s (%d)", e.Message, e.Code) }
+
 type codexReply struct {
 	Result json.RawMessage
 	Err    *struct {
@@ -398,7 +406,7 @@ func (c *codexRPC) call(method string, params, out any) error {
 			return errors.New("Codex 后台断开了")
 		}
 		if r.Err != nil {
-			return fmt.Errorf("Codex：%s (%d)", r.Err.Message, r.Err.Code)
+			return &codexError{r.Err.Code, r.Err.Message}
 		}
 		if out != nil && len(r.Result) > 0 {
 			return json.Unmarshal(r.Result, out)
@@ -471,7 +479,8 @@ func (s *Server) codexLoaded() (map[string]bool, error) {
 }
 
 func (s *Server) codexSend(ctx context.Context, thread, text string) error {
-	return s.codexDaemonSend(ctx, thread, text, false)
+	_, err := s.codexDaemonSend(ctx, thread, text, "", false)
+	return err
 }
 
 // codexBgSend continues a Codex App thread in the shared daemon when nothing
@@ -481,62 +490,58 @@ func (s *Server) codexSend(ctx context.Context, thread, text string) error {
 // to approve, so the turn asks for none: what its sandbox won't allow fails,
 // and Codex says so.
 func (s *Server) codexBgSend(ctx context.Context, thread, text string) error {
-	return s.codexDaemonSend(ctx, thread, text, true)
+	_, err := s.codexDaemonSend(ctx, thread, text, "", true)
+	return err
 }
 
-func (s *Server) codexDaemonSend(ctx context.Context, thread, text string, idle bool) error {
+// codexDaemonSend says text in thread, into turn; id, if any, comes back as
+// that takes it.
+func (s *Server) codexDaemonSend(ctx context.Context, thread, text, id string, idle bool) (turn string, err error) {
 	sock := s.codexDaemonSock()
 	if sock == "" {
-		return errors.New("这台电脑上没有运行 Codex 后台")
+		return "", errors.New("这台电脑上没有运行 Codex 后台")
 	}
 	c, err := dialCodex(ctx, sock)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer c.close()
 	ids, err := c.loaded()
 	if err != nil {
-		return err
+		return "", err
 	}
 	headless := idle && !ids[thread]
 	if !ids[thread] && !headless {
-		return errors.New("这个 Codex 会话没有在共享后台里运行，只能看")
+		return "", errors.New("这个 Codex 会话没有在共享后台里运行，只能看")
+	}
+	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
+	if !headless { // a turn it runs takes the text in, else this starts one; a thread nothing was said in yet has nothing to resume
+		params := map[string]any{"threadId": thread, "input": input}
+		if id != "" {
+			params["clientUserMessageId"] = id
+		}
+		opSending(ctx)
+		var got struct {
+			Turn struct {
+				ID string `json:"id"`
+			} `json:"turn"`
+		}
+		err = c.call("turn/start", params, &got)
+		return got.Turn.ID, err
 	}
 	if err := c.call("thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, nil); err != nil {
 		if strings.Contains(err.Error(), "active writer") || strings.Contains(err.Error(), "live local writer") {
-			return errors.New("这个对话正在 Codex 里打开着：在 Codex 里切到别的对话再发，或直接在 Codex 里说")
+			return "", errors.New("这个对话正在 Codex 里打开着：在 Codex 里切到别的对话再发，或直接在 Codex 里说")
 		}
-		return err
+		return "", err
 	}
-	var read struct {
-		Thread struct {
-			Turns []struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-			} `json:"turns"`
-		} `json:"thread"`
-	}
-	c.call("thread/read", map[string]any{"threadId": thread, "includeTurns": true}, &read)
-	running := ""
-	for _, t := range read.Thread.Turns {
-		if t.Status == "inProgress" {
-			running = t.ID
-		}
-	}
-	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
 	opSending(ctx)
-	if running != "" {
-		return c.call("turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": running}, nil)
-	}
-	if !headless {
-		return c.call("turn/start", map[string]any{"threadId": thread, "input": input}, nil)
-	}
 	if err := c.call("turn/start", map[string]any{"threadId": thread, "input": input, "approvalPolicy": "never"}, nil); err != nil {
-		return err
+		return "", err
 	}
 	// Let go, so the daemon closes the thread (and its lock) once it is idle.
 	c.call("thread/unsubscribe", map[string]any{"threadId": thread}, nil)
-	return nil
+	return "", nil
 }
 
 // codexInterrupt stops the turn a Codex thread is running in the shared
@@ -555,23 +560,26 @@ func (s *Server) codexInterrupt(ctx context.Context, thread string) error {
 	if ids, err := c.loaded(); err != nil || !ids[thread] {
 		return err
 	}
-	var read struct {
-		Thread struct {
-			Turns []struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-			} `json:"turns"`
-		} `json:"thread"`
+	var last struct {
+		Data []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"data"`
 	}
-	if err := c.call("thread/read", map[string]any{"threadId": thread, "includeTurns": true}, &read); err != nil {
+	if err := c.call("thread/turns/list", map[string]any{"threadId": thread, "limit": 1, "itemsView": "notLoaded"}, &last); err != nil {
+		if strings.Contains(err.Error(), "not materialized") { // nothing was said in it yet
+			return nil
+		}
 		return err
 	}
-	for _, t := range read.Thread.Turns {
-		if t.Status == "inProgress" {
-			return c.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": t.ID}, nil)
-		}
+	if len(last.Data) == 0 || last.Data[0].Status != "inProgress" {
+		return nil
 	}
-	return nil
+	err = c.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": last.Data[0].ID}, nil)
+	if err != nil && strings.Contains(err.Error(), "no active turn") { // it just ended
+		return nil
+	}
+	return err
 }
 
 // interruptCodex: POST /api/codex/interrupt {thread}, on the computer the

@@ -8,14 +8,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
-// Codex's shared daemon puts each request for leave to every client that has
-// joined its thread, and takes the first answer: the terminal's own Codex is
-// one of them, Calico another. Calico keeps one connection and joins the
-// threads its panes run. The daemon says "…/requestApproval" as a request
+// Codex's shared daemon puts each request for leave, and each question a turn
+// waits on, to every client that has joined its thread, and takes the first
+// answer: the terminal's own Codex is one of them, Calico another. Calico keeps
+// one connection and joins the threads its panes run, whose replies it hears
+// as they are written too. The daemon says "…/requestApproval" as a request
 // opens, again for one open already as Calico joins, and
 // "serverRequest/resolved" as it is answered by whoever; with the connection
 // gone, so are the requests it brought, till the next one brings them again.
@@ -30,6 +30,9 @@ var (
 )
 
 func (s *Server) serveCodexAsks(ctx context.Context) error {
+	s.threads.mu.Lock()
+	s.threads.said = make(chan struct{}, 1)
+	s.threads.mu.Unlock()
 	go s.watchCodexAsks(ctx)
 	return nil
 }
@@ -48,20 +51,6 @@ func (s *Server) watchCodexAsks(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
-}
-
-// codexThreads is the thread each of this computer's Codex panes was last
-// listed on, as its title, herdr or its launch names it: never one paired by
-// folder or time, which a worker's own record of its session may be.
-type codexThreads struct {
-	mu sync.Mutex
-	on map[string]string // thread → pane
-}
-
-func (t *codexThreads) set(on map[string]string) {
-	t.mu.Lock()
-	t.on = on
-	t.mu.Unlock()
 }
 
 // codexThreadKnown is the thread local pane is on, told by its title, herdr
@@ -110,18 +99,21 @@ func (s *Server) followCodexAsks(ctx context.Context, sock string, tick <-chan t
 			cancel()
 		}
 	})
-	f := codexFollow{s: s, conn: conn, over: cancel, joined: map[string]string{}, open: map[string]*agentAsk{}, edits: map[string]string{}}
+	f := codexFollow{s: s, conn: conn, over: cancel, joined: map[string]string{}, open: map[string]*agentAsk{}, asked: map[string]*codexAsk{}, edits: map[string]string{}, writing: map[string]int{}}
 	f.unsubscribe = func(thread string) {
 		defer time.AfterFunc(codexAsksCall, cancel).Stop()
 		conn.notify("thread/unsubscribe", map[string]any{"threadId": thread})
 	}
 	defer f.leave(func(string) bool { return true })
+	said := s.threads.news()
 	for f.join() {
 		for again := false; !again; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick:
+				again = true
+			case <-said:
 				again = true
 			case m := <-heard:
 				if !f.take(m) {
@@ -139,7 +131,9 @@ type codexFollow struct {
 	unsubscribe func(thread string)
 	joined      map[string]string    // thread → its pane
 	open        map[string]*agentAsk // codexAskKey → the request
+	asked       map[string]*codexAsk // codexAskKey → the questions a turn waits on
 	edits       map[string]string    // codexAskKey of an item → the change it makes
+	writing     map[string]int       // codexAskKey of a message heard from its start → its pieces so far
 }
 
 func codexAskKey(thread, id string) string { return thread + "\x00" + id }
@@ -167,6 +161,13 @@ func (f *codexFollow) join() bool {
 			f.joined[thread] = pane // first: its open requests come before the reply
 			if f.conn.call("thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, nil) != nil {
 				delete(f.joined, thread)
+				continue
+			}
+			// Taken before it was joined, that would not be heard.
+			if sent := f.s.threads.waiting(thread); len(sent) > 0 {
+				if left, err := f.conn.untaken(thread, sent); err == nil {
+					f.s.threads.settled(thread, slices.DeleteFunc(sent, func(m codexSent) bool { return slices.Contains(left, m) })...)
+				}
 			}
 		}
 	}
@@ -185,7 +186,14 @@ func (f *codexFollow) leave(which func(thread string) bool) {
 				f.s.dropAsk(a)
 			}
 		}
+		for key, q := range f.asked {
+			if strings.HasPrefix(key, codexAskKey(thread, "")) {
+				delete(f.asked, key)
+				f.s.dropCodexAsk(q)
+			}
+		}
 		maps.DeleteFunc(f.edits, func(key, _ string) bool { return strings.HasPrefix(key, codexAskKey(thread, "")) })
+		maps.DeleteFunc(f.writing, func(key string, _ int) bool { return strings.HasPrefix(key, codexAskKey(thread, "")) })
 		delete(f.joined, thread)
 		f.unsubscribe(thread)
 	}
@@ -200,10 +208,17 @@ func (f *codexFollow) take(m codexHeard) bool {
 		Thread  string          `json:"threadId"`
 		Request json.RawMessage `json:"requestId"`
 		codexAskParams
+		Questions []codexAskedQuestion `json:"questions"`
+		Delta     string               `json:"delta"`
+		Turn      struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"turn"`
 		Item struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Changes []struct {
+			ID       string `json:"id"`
+			Type     string `json:"type"`
+			ClientID string `json:"clientId"` // of a message of mine: sending's
+			Changes  []struct {
 				Path string `json:"path"`
 				Diff string `json:"diff"`
 				Kind struct {
@@ -213,7 +228,7 @@ func (f *codexFollow) take(m codexHeard) bool {
 		} `json:"item"`
 	}
 	if json.Unmarshal(m.params, &p) != nil {
-		return !strings.HasSuffix(m.method, "/requestApproval")
+		return !strings.HasSuffix(m.method, "/requestApproval") && m.method != codexAskMethod
 	}
 	pane := f.joined[p.Thread]
 	if pane == "" {
@@ -222,7 +237,12 @@ func (f *codexFollow) take(m codexHeard) bool {
 	here := func() bool { return f.s.codexPaneThreads()[p.Thread] == pane }
 	switch m.method {
 	case "item/started":
-		if p.Item.Type == "fileChange" {
+		switch p.Item.Type {
+		case "userMessage":
+			f.s.threads.settled(p.Thread, codexSent{id: p.Item.ClientID})
+		case "agentMessage":
+			f.writing[codexAskKey(p.Thread, p.Item.ID)] = 0
+		case "fileChange":
 			var text []string
 			for _, ch := range p.Item.Changes {
 				path := ch.Path
@@ -233,8 +253,26 @@ func (f *codexFollow) take(m codexHeard) bool {
 			}
 			f.edits[codexAskKey(p.Thread, p.Item.ID)] = strings.Join(text, "\n\n")
 		}
+	case "item/agentMessage/delta":
+		key := codexAskKey(p.Thread, p.ItemID)
+		if n, ok := f.writing[key]; ok {
+			f.writing[key]++ // one not shown leaves a gap, never a join
+			if here() {
+				f.s.writings.wrote(pane, p.Thread, p.ItemID, n, p.Delta, false, time.Now())
+			}
+		}
 	case "item/completed":
-		delete(f.edits, codexAskKey(p.Thread, p.Item.ID))
+		key := codexAskKey(p.Thread, p.Item.ID)
+		delete(f.edits, key)
+		if n := f.writing[key]; n > 0 {
+			f.s.writings.wrote(pane, p.Thread, p.Item.ID, n, "", true, time.Now())
+		}
+		delete(f.writing, key)
+	case "turn/completed":
+		f.s.threads.ended(p.Thread, p.Turn.ID)
+		if p.Turn.Status != "completed" { // stopped: its log has none of what it was writing
+			f.s.writings.over(pane, p.Thread)
+		}
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		key := codexAskKey(p.Thread, string(m.id))
 		if f.open[key] != nil {
@@ -263,8 +301,32 @@ func (f *codexFollow) take(m codexHeard) bool {
 		}
 		f.open[key] = a
 		f.s.desk.put(a)
+	case codexAskMethod:
+		key := codexAskKey(p.Thread, string(m.id))
+		if f.asked[key] != nil || !f.s.herdr.Born(pane) { // a worker's or the router's is answered off its screen
+			return true
+		}
+		if !here() {
+			f.leave(func(thread string) bool { return thread == p.Thread })
+			return true
+		}
+		q := newCodexAsk(pane, p.ItemID, p.Questions)
+		q.answer = func(ctx context.Context, answers []string) error {
+			if !here() {
+				return errAskLeft
+			}
+			ctx, cancel := context.WithTimeout(ctx, codexAsksCall)
+			defer cancel()
+			return f.conn.reply(ctx, m.id, q.reply(answers))
+		}
+		f.asked[key] = q
+		f.s.putCodexAsk(q)
 	case "serverRequest/resolved":
 		key := codexAskKey(p.Thread, string(p.Request))
+		if q := f.asked[key]; q != nil {
+			delete(f.asked, key)
+			f.s.dropCodexAsk(q)
+		}
 		if a := f.open[key]; a != nil {
 			delete(f.open, key)
 			f.s.dropAsk(a)

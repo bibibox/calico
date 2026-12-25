@@ -10,14 +10,14 @@ import (
 
 // What Claude Code writes shows line by line as the chat's last message, its batches in their order whatever order
 // they come in, till the log brings the message, which then takes its place; what the log never brings goes.
-func TestClaudeWritingShowsTillLogged(t *testing.T) {
+func TestWritingShowsTillLogged(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), "s-1.jsonl")
 	appendLines(t, p, clUser("go"), clSay("m1", "looking"), clCall("a"), clResult("a", "ok"))
-	var ws claudeWritings
+	var ws agentWritings
 	now := time.Now()
 	batch := func(id string, i int, delta string) {
-		ws.told(claudeRequest{Pane: "w1:p1", Event: "MessageDisplay", Session: "s-1", Message: id, Index: i, Delta: delta}, now)
+		ws.wrote("w1:p1", "s-1", id, i, delta, false, now)
 	}
 	tr := newTranscript(p, "claude")
 	tr.openView()
@@ -36,7 +36,7 @@ func TestClaudeWritingShowsTillLogged(t *testing.T) {
 	batch("u1", 1, "- two\n")
 	select {
 	case <-news:
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("a batch wakes the chats that wait")
 	}
 	if show(); tail() != "interim tool@tool:a|" {
@@ -94,7 +94,7 @@ func TestClaudeWritingShowsTillLogged(t *testing.T) {
 	if failed.setWriting(ws.of("w1:p1", failed.path, true, now)) {
 		t.Fatalf("shown under the step after it: %+v", failed.writing)
 	}
-	ws.told(claudeRequest{Pane: "w1:p1", Event: "UserPromptSubmit"}, now)
+	ws.over("w1:p1", "s-1")
 	if show(); tail() != "interim tool@tool:a |one\n\n- two\n- three\n- four\n- five" {
 		t.Fatalf("my next message ends it: %q", tail())
 	}

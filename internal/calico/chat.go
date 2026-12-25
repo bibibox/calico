@@ -76,6 +76,7 @@ type Message struct {
 	at         int64        // where in the log its line starts
 	outAt      int64        // a tool: where the line that last brought its output or status starts
 	background bool         // Claude task-notification response, for worker settlement
+	asked      []askedID    // a Codex ask's questions, as its answers name them
 	goesOn     bool         // the last of a page of the log, its turn going on past it
 	plan       []planStep   // an update_plan call: the list as it stands after it (takePlan), its intro in Text
 	planWas    *Message     // and the plan before it, till its result says the call was taken
@@ -131,7 +132,7 @@ type transcript struct {
 	queued   []queuedMsg        // my messages Claude Code holds till its agent takes them, oldest first (queueLine)
 	popped   []queuedMsg        // those taken back into its input box since last cleared (withdrawQueued)
 
-	writing    *Message            // what Claude Code is writing now, not in the log yet (claude_writing.go)
+	writing    *Message            // what its agent is writing now, not in the log yet (agent_writing.go)
 	wraps      map[string]*Message // wrap_up calls waiting on their results: one shows once it was taken
 	planSought bool                // the plan before this read was looked for (takePlan)
 }

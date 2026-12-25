@@ -2488,7 +2488,7 @@
       if (act === "interrupt") {
         if (!actsOf(v).interrupt) return; // Ctrl-C only into a pane whose actions say interrupt
         const c = paneCmd(v); // the second click confirms this very run's
-        const sent = triggerArmedInterrupt("detail", btn, cmdKey(c), () => sendToTargetPane(c, "interrupt", {}), { replaceText: true });
+        const sent = triggerArmedInterrupt("detail", btn, cmdKey(c), () => sendToTargetPane(c, "interrupt", {}).then((r) => takeBackUnsent(v.pane_id, r)), { replaceText: true });
         if (!sent) {
           const m = btn.closest?.(".menu");
           if (m) m.hidden = false;
