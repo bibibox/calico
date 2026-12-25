@@ -850,8 +850,18 @@
       ? tx("thread.autoRetryWatchdog", "长时间无响应，已自动打断并续跑")
       : tx("thread.autoRetryResume", "模型临时中断，已自动续跑");
     const titleAttr = full ? ` title="${esc(full)}"` : "";
-    return `<div class="tl-sys-note is-retry" role="note" data-sys-note="retry"${extraAttrs}${titleAttr}>`
-      + `<span class="tl-sys-ico" aria-hidden="true">${tlRetryResumeIconSvg()}</span>`
+    return sysNoteHtml("retry", tlRetryResumeIconSvg(), label, extraAttrs + titleAttr);
+  }
+  // A safety classifier stopped the agent's reply (kind "refusal"): it tried again, or model went on instead.
+  function renderRefusalNoticeHtml(model, extraAttrs = "") {
+    const label = model
+      ? tx("thread.refusalSwitched", "被安全分类器拦截，改由 {model} 继续", { model: friendlyModelDisplay(model).name || model })
+      : tx("thread.refusalRetried", "被安全分类器拦截，已重试");
+    return sysNoteHtml("refusal", tlInterruptIconSvg(), label, extraAttrs);
+  }
+  function sysNoteHtml(kind, icon, label, attrs) {
+    return `<div class="tl-sys-note is-${kind}" role="note" data-sys-note="${kind}"${attrs}>`
+      + `<span class="tl-sys-ico" aria-hidden="true">${icon}</span>`
       + `<span class="tl-sys-text">${esc(label)}</span>`
       + `</div>`;
   }
@@ -980,7 +990,7 @@
       } else if (m.kind === "ask") {
         cur.asks.push(item);
         segs.push({ kind: "ask", item });
-      } else if (m.kind === "compaction" || m.kind === "retry") {
+      } else if (m.kind === "compaction" || m.kind === "retry" || m.kind === "refusal") {
         segs.push({ kind: m.kind, item });
       } else if (m.kind === "assistant" && String(m.text || "").trim()) {
         if (m.err_kind) segs.push({ kind: "api-error", item, errKind: m.err_kind });

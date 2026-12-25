@@ -135,7 +135,7 @@ func repeatKey(m *Message) string { return strings.Join(strings.Fields(m.Text), 
 // answers: m is the agent doing or saying something, so a message of mine before it was answered.
 func answers(m *Message) bool {
 	switch m.Kind {
-	case "tool", "ask", "compaction", "retry":
+	case "tool", "ask", "compaction", "retry", "refusal":
 		return true
 	case "assistant":
 		return strings.TrimSpace(m.Text) != ""
@@ -188,8 +188,8 @@ func groupMsgs(msgs []*Message, sawUser, live bool) []*Message {
 }
 
 // groupTurn reads one turn as the chat shows it: user is my message (nil for
-// the messages before the log's first), body the rest. Prose, questions,
-// compactions, retries and errors cut its steps into runs; the end-of-turn box,
+// the messages before the log's first), body the rest. Prose, questions, compactions,
+// retries, refusals and errors cut its steps into runs; the end-of-turn box,
 // drawn under all the turn says, cuts none and comes after the run it was called
 // in. answered: the agent did or said something. An open turn is one still being
 // written: its steps are as the log has them, not settled as an ended one's, its
@@ -265,7 +265,7 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 			switch n.Kind {
 			case "ask", "compaction", "retry":
 				return false
-			case "thought", "tool":
+			case "thought", "tool", "refusal":
 				return true
 			case "assistant":
 				if strings.TrimSpace(n.Text) == "" {
@@ -290,10 +290,10 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 			emit(false)
 			show(m)
 			reply = nil
-		case "compaction", "retry":
+		case "compaction", "retry", "refusal":
 			emit(false)
 			show(m)
-			if m.Kind == "retry" {
+			if m.Kind != "compaction" {
 				reply = nil
 			}
 		case "assistant":

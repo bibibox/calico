@@ -36,9 +36,9 @@ type DiffStat struct {
 
 // Message is one entry of the conversation view that wraps an agent terminal.
 type Message struct {
-	Kind string `json:"kind"` // user | assistant | thought | tool | ask | compaction | retry | work (a grouped read's collapsed run)
+	Kind string `json:"kind"` // user | assistant | thought | tool | ask | compaction | retry | refusal | work (a grouped read's collapsed run)
 	Text string `json:"text,omitempty"`
-	Name string `json:"name,omitempty"`
+	Name string `json:"name,omitempty"` // refusal: the model it went on with, when another
 	// ask: the agent's question to the human (Claude's AskUserQuestion, or
 	// the Claude app's end-of-turn box); Options are its answers' labels,
 	// Output the answer once given, Input a recap that came with it.

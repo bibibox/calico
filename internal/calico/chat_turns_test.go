@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func logSize(t *testing.T, p string) int64 {
@@ -306,6 +308,63 @@ func TestEditLinesFromPatches(t *testing.T) {
 	)
 	if got := fmt.Sprint(lines(cl, "claude")); got != fmt.Sprint(map[string][2]int{"/w/a.go": {3, 3}, "/w/new.md": {2, 0}, "run": {2, 503}}) {
 		t.Fatalf("claude: %s", got)
+	}
+}
+
+// A reply a safety classifier stopped is told of in one row, cutting the run it fell in: tried again by the same
+// model, or handed to another, which the row then names even where the retry was noted first. What the agent had said
+// stays a note on the way, never the reply, and what it was still writing goes; its stopped call keeps its result.
+func TestRefusalRow(t *testing.T) {
+	t.Parallel()
+	at := func(sec int, line string) string {
+		return fmt.Sprintf(`{"timestamp":"2026-12-25T06:00:%02dZ",`, sec) + line[1:]
+	}
+	since := func(sec int) time.Time { return time.Date(2026, 12, 25, 6, 0, sec, 0, time.UTC) }
+	notice := `{"type":"system","subtype":"informational","level":"notice","content":"Opus 5.6's safeguards stopped the response above · continuing once with that noted"}`
+	stopped := `{"refusalRetry":true,` + clResult("s", "Not run")[1:]
+	retry := `{"type":"user","isMeta":true,"refusalRetry":true,"message":{"role":"user","content":"Your response above was stopped by a safety classifier"}}`
+	handed := func(direction, model string) string {
+		return `{"type":"system","subtype":"model_refusal_fallback","direction":"` + direction + `","originalModel":"claude/claude-opus-5-6","fallbackModel":"` + model + `","content":"flagged"}`
+	}
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	tr := newTranscript(p, "claude")
+	step := func(want, model string, lines ...string) {
+		t.Helper()
+		appendLines(t, p, lines...)
+		tr.update()
+		shown := tr.turnView(false)
+		if got := shownKinds(shown); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+		if i := slices.IndexFunc(shown, func(m *Message) bool { return m.Kind == "refusal" }); i >= 0 && shown[i].Name != model {
+			t.Fatalf("went on with %q, want %q", shown[i].Name, model)
+		}
+	}
+	writes := func(text string, sec int, want bool) {
+		t.Helper()
+		tr.setWriting(text, since(sec))
+		if got := tr.writing != nil; got != want {
+			t.Fatalf("%q, begun at %d, shows: %v", text, sec, got)
+		}
+		tr.writing = nil
+	}
+	const row = "user interim tool@tool:s refusal"
+	step("user interim tool@tool:s", "", at(1, clUser("go")), at(2, clSay("m1", "reading")), at(3, clCall("s")))
+	writes("cut sho", 5, true)
+	step(row, "", at(10, stopped), at(10, notice), at(10, retry))
+	if m := tr.msgs[2]; m.Output != "Not run" {
+		t.Fatalf("the stopped call's result: %+v", m)
+	}
+	writes("cut sho", 5, false)
+	writes("once more", 15, true)
+	step(row, "claude-opus-5-5", at(25, handed("retry", "claude-opus-5-5")))
+	writes("once more", 15, false)
+	step(row, "claude-opus-5-5", at(26, handed("revert", "claude-opus-5-6")))
+	step(row+" tool@tool:b", "claude-opus-5-5", at(30, clCall("b")), at(31, clResult("b", "ok")))
+	step(row+" tool@tool:b interim refusal", "claude-opus-5-5", at(33, clSay("m2", "so far")), at(35, handed("retry", "claude-opus-5")))
+	step(row+" tool@tool:b interim refusal final", "claude-opus-5-5", at(40, clSay("m3", "done")))
+	if m := tr.msgs[len(tr.msgs)-2]; m.Name != "claude-opus-5" {
+		t.Fatalf("the later one went on with %q", m.Name)
 	}
 }
 

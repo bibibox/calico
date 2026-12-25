@@ -997,6 +997,7 @@
     let proseSeq = 0; // one series: a reply the next step makes a note of keeps its key, and so its node
     let compactSeq = 0;
     let retrySeq = 0;
+    let refusalSeq = 0;
     let apiErrSeq = 0;
     let lastStepSegIdx = -1;
     for (let si = 0; si < turn.segments.length; si++) {
@@ -1056,6 +1057,9 @@
         const rtyKey = `rty:${retrySeq++}`;
         const rtyAnchor = allocAnchorKey("rty", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 96)}`);
         partsHtml.push(renderSystemRetryNoticeHtml(rm.text || "", ` data-seg-key="${rtyKey}" data-anchor-key="${esc(rtyAnchor)}"`));
+      } else if (seg.kind === "refusal") {
+        const fm = seg.item.msg;
+        partsHtml.push(renderRefusalNoticeHtml(fm.name, ` data-seg-key="rfs:${refusalSeq++}" data-anchor-key="${esc(allocAnchorKey("rfs", String(fm.started_at || 0)))}"`));
       } else if (seg.kind === "api-error") {
         const em = seg.item.msg;
         const errKey = `err:${apiErrSeq++}`;

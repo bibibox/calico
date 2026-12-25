@@ -302,11 +302,27 @@ func forkDirective(s string) string {
 	return strings.TrimSpace(strings.TrimPrefix(rest, "Your directive:"))
 }
 
+// refused notes that a safety classifier stopped the agent's reply, which goes on: by the same model, or by the one
+// named. Claude Code may try the same one, then hand over: one note, of the last.
+func (t *transcript) refused(tsMs int64, model string) bool {
+	t.finishRunningThoughts(tsMs)
+	if n := len(t.msgs); model != "" && n > 0 && t.msgs[n-1].Kind == "refusal" {
+		t.msgs[n-1].Name, t.msgs[n-1].StartedAt = model, tsMs // what the first try was writing is over too (said)
+	} else {
+		t.add(&Message{Kind: "refusal", Name: model, StartedAt: tsMs})
+	}
+	return true
+}
+
 func (t *transcript) claudeLine(line []byte) bool {
 	var e struct {
 		Type            string `json:"type"`
 		Timestamp       string `json:"timestamp"`
 		Tag             string `json:"tag"`
+		Subtype         string `json:"subtype"`
+		Direction       string `json:"direction"` // system model_refusal_fallback: "retry" hands over to FallbackModel
+		FallbackModel   string `json:"fallbackModel"`
+		RefusalRetry    bool   `json:"refusalRetry"` // a meta line: the model is told its reply was stopped, and tries again
 		CompactMetadata *struct {
 			PreTokens int `json:"preTokens"`
 		} `json:"compactMetadata"`
@@ -397,6 +413,12 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if e.Type == "user" && ((e.Origin != nil && isClaudeBackgroundOrigin(e.Origin.Kind)) ||
 		(e.IsMeta && isClaudeBackgroundEnvelope(textOf(e.Message.Content)))) {
 		return t.startClaudeBackgroundTurn(tsMs, textOf(e.Message.Content), e.SentAtMs)
+	}
+	if e.IsMeta && e.RefusalRetry {
+		return t.refused(tsMs, "")
+	}
+	if e.Subtype == "model_refusal_fallback" && e.Direction == "retry" {
+		return t.refused(tsMs, e.FallbackModel)
 	}
 	if e.Type == "system" { // around a compaction's summary: its size before, and after it that no one was there
 		if e.CompactMetadata != nil {

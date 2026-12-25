@@ -1364,6 +1364,13 @@ async function turnRunsTest() {
   draw([u, ...runA, err, ...runB, cmp, ...run(cmd("c1")), ask, ...run(cmd("d1")), fin]);
   assert.deepEqual(keys().map((k) => k.replace(/^cmp:.*/, "cmp")), ["u", "cap:w-1", "err:0", "cap:w-1:seg1", "cmp", "cap:w-1:seg2", "ask:0", "cap:w-1:seg3", "rep:0"]);
   assert.equal(turn().querySelector(".compact-sep-label").textContent, "离开期间压缩了上下文 · 原 265k tokens");
+  // So does a reply a safety classifier stopped: tried again, then handed to another model, in the same row.
+  const refused = (name) => ({ kind: "refusal", turn_id: "w-1", name, started_at: 16000 });
+  for (const [name, label] of [["", "被安全分类器拦截，已重试"], ["claude/claude-opus-5-5", "被安全分类器拦截，改由 Opus 5.5 继续"]]) {
+    draw([u, ...runA, refused(name), ...runB, fin]);
+    assert.deepEqual(keys(), ["u", "cap:w-1", "rfs:0", "cap:w-1:seg1", "rep:0"]);
+    assert.equal(turn().querySelector(".tl-sys-text").textContent, label);
+  }
 
   // A row I opened stays so as its run grows, ends, goes out of view and comes back; the next one is not it.
   setStatus("working");
