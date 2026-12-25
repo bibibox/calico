@@ -144,7 +144,7 @@ const ctx = vm.createContext({
   projChooseOwner: (s, b) => owners.push({ s, b }),
   projCloseSession: () => { hooks.closes++; },
 });
-vm.runInContext(src + "\n;globalThis.__p = { openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projStatusLabel, deleteProject, projUI };", ctx);
+vm.runInContext(src + "\n;globalThis.__p = { openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projSessionArchived, projArchiveCheck, projStatusLabel, deleteProject, projUI };", ctx);
 const P = ctx.__p;
 const tick = () => new Promise((r) => setImmediate(r));
 const last = () => calls[calls.length - 1];
@@ -761,6 +761,15 @@ const submit = () => form.fire("submit");
   await tick();
   assert.deepEqual([srow("Bulk 3") === b3, srow("Bulk 5") === b5, srow("Bulk 4") !== b4, doc.activeElement === srow("Bulk 4").children[1], $("#proj-q") === q],
     [true, true, true, true, true], "a reload: its changed row only, the search box kept; focus on its new peek");
+  // One archived from its … leaves at once and is asked for anew, the keyboard on the row now in its place.
+  srow("Bulk 5").children[2].focus();
+  const [ix] = at("Bulk 5"), nBefore = sCalls.length;
+  P.projSessionArchived(bulk[5]);
+  assert.deepEqual([srow("Bulk 5"), doc.activeElement === srow("Bulk 6").children[2], at("Bulk 6")[0], sCalls.length], [undefined, true, ix, nBefore + 1]);
+  // The status lists have one archived, or back, otherwise than the rows: ask again; agreeing, or another Hub's, not.
+  P.projUI.archived = [{ ...bulk[5], archived: true }];
+  const asks = (x) => { const n = sCalls.length; P.projArchiveCheck([x]); return sCalls.length - n; };
+  assert.deepEqual([asks({ ...bulk[5], archived: true }), asks({ ...bulk[6] }), asks({ ...bulk[5], hub: "peer" }), asks({ ...bulk[5] }), asks({ ...bulk[6], archived: true })], [0, 0, 0, 1, 1]);
 
   // Uncategorized explains itself; stale and signed-out answers are dropped.
   P.projRoute("#/projects/inbox");

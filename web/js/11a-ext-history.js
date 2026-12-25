@@ -7,7 +7,7 @@
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       if (!e) continue;
-      out += `|${e.id || ""}:${e.sid || ""}:${e.live ? 1 : 0}:${e.status || ""}:${e.label || ""}:${e.title || ""}:${e.updated || e.ended || e.started || ""}:${e.sent_at || ""}:${e.duty || ""}:${e.away || ""}:${e.off_at || ""}`;
+      out += `|${e.id || ""}:${e.sid || ""}:${e.live ? 1 : 0}:${e.status || ""}:${e.label || ""}:${e.title || ""}:${e.updated || e.ended || e.started || ""}:${e.sent_at || ""}:${e.duty || ""}:${e.away || ""}:${e.off_at || ""}:${e.archived ? 1 : 0}`;
     }
     return out;
   }
@@ -98,6 +98,7 @@
         _lastExtSig = sig;
         _lastExtRenderAt = now;
         renderExt();
+        if (typeof projArchiveCheck === "function") projArchiveCheck(ext);
       }
       if (view === "ext") renderExtHead();
       if (view === "ext") syncSessCardEnded(sessCardOf($("#x-thread"))); // its listing may only now say it goes on, or ended
@@ -113,6 +114,7 @@
     }
     if (changed && view === "calico") renderSuper();
     if (changed && typeof projSideDraw === "function") projSideDraw();
+    if (changed && typeof projArchiveCheck === "function") projArchiveCheck(hist);
     if (changed && superSearchOpen) window.__calicoRefreshSearchResults?.();
     if (changed && drawerShell().isWorkerOpen() && !drawerShell().workerPaneId) {
       syncWorkerDrawerMeta();
@@ -312,7 +314,7 @@
     const acts = actsOf(h), offDuty = acts.send === "resume";
     // A branch a fork made but could not open (forkPane put it aside): read here, continued as itself.
     const forked = !!h && h.reason === "fork" && !shownMachine(h.machine);
-    $("#x-tag").textContent = ref ? tx("ext.readonly", "只读") : offDuty ? tx("ext.offDuty", "已下班") : forked ? tx("ext.forkAside", "未打开的分支") : tx("st.ended", "已结束");
+    $("#x-tag").textContent = ref ? tx("ext.readonly", "只读") : offDuty ? tx("ext.offDuty", "已下班") : forked ? tx("ext.forkAside", "未打开的分支") : h?.archived ? tx("st.archived", "已归档") : tx("st.ended", "已结束");
     $("#x-status").className = "status ended";
     $("#x-status").textContent = h ? tx("ext.endedAt", "结束于 {ago}", { ago: ago(h.ended) }) : "";
     $("#x-cwd").textContent = h ? (shownMachine(h.machine) ? machineName(h.machine) + " · " : "") + tilde(h.cwd) : ref?.machine ? machineName(ref.machine) : "";
@@ -326,6 +328,7 @@
     b.hidden = !!ref || offDuty || (!!h && !acts.resume);
     b.disabled = !on;
     syncRemindBell($("#x-remind"), extRemindSrc());
+    syncExtArchive();
     $("#x-composer").hidden = !offDuty;
     if (offDuty) {
       $("#x-input").placeholder = tx("ext.resumePh", "发消息继续…");
@@ -568,7 +571,7 @@
   // else, for a row of none, its full native session (transcriptKey): two sids are two conversations whatever session
   // they name. A Hub whose state fails keeps its last panes there (00a, stale), so what they run never passes for
   // ended. Calico's own (its router and dreams, its workers' conversations) stay apart; system panes stay in state for
-  // dialogs and direct links.
+  // dialogs and direct links. One archived (archiveSession) lists only as a pane.
   // One selection for every list that shows them (the status sidebar, 07e's project rows, search, the @-picker), made
   // once per projection: anew only when state's panes, ext, hist or what keys them (workerIds: the workers, sid
   // aliases, plugin catalogs) changed.
@@ -631,7 +634,7 @@
     // An outside row of a conversation a pane runs is that pane (/api/external, polled apart, may list it from before).
     const visibleExt = [];
     for (const e of ext) {
-      if (!e?.id || isCalicoExternal(e) || picked(e)) continue;
+      if (!e?.id || e.archived || isCalicoExternal(e) || picked(e)) continue;
       visibleExt.push(e);
       pick(e);
     }
@@ -640,7 +643,7 @@
     const { bySid } = getHistIndex();
     const rows = [], newest = new Map(), endedMs = (h) => +new Date(h.ended) || 0;
     for (const h of hist) {
-      if (!h?.id || isCalicoHist(h) || (h.sid && bySid.get(sidOf(h)) !== h)) continue;
+      if (!h?.id || h.archived || isCalicoHist(h) || (h.sid && bySid.get(sidOf(h)) !== h)) continue;
       const k = nativeKey(h);
       if (picked(h, k)) continue;
       rows.push([h, k]);
@@ -1183,16 +1186,21 @@
     if (projOwnMenu?.matches?.(":popover-open")) projOwnMenu.hidePopover();
     projPv.menuS = null;
   }
-  // Every real project, then Unsorted (manual) and back to automatic (naming where that lands).
+  // Archive, then every real project, Unsorted (manual) and back to automatic (naming where that lands); an archived one
+  // only comes back.
   function projMenuHTML(s) {
     const cur = s.manual ? s.project || "" : null;
+    const busy = !s.archived && (s.status === "work" || s.status === "confirm") && !paneOfSession(s);
+    const away = `<button type="button" role="menuitem" data-archive${busy ? " disabled" : ""}><span>${esc(s.archived ? tx("side.unarchive", "取消归档") : tx("side.archive", "归档会话"))}</span>`
+      + (busy ? `<small>${esc(tx("side.archiveBusy", "正在别处运行，结束后才能归档"))}</small>` : "") + `</button>`;
+    if (s.archived) return `<div role="menu">${away}</div>`;
     const item = (attr, label, on, hint = "") => `<button type="button" role="menuitemradio" aria-checked="${on}" ${attr}><span>${esc(label)}</span>${hint ? `<small>${esc(hint)}</small>` : ""}</button>`;
-    return '<div role="menu">' + (projUI.list || []).map((p) => item(`data-own="${esc(p.id)}"`, p.name, cur === p.id)).join("")
+    return `<div role="menu">${away}<hr role="separator"><p>${esc(tx("projects.pvProject", "所属项目"))}</p>` + (projUI.list || []).map((p) => item(`data-own="${esc(p.id)}"`, p.name, cur === p.id)).join("")
       + (projUI.list?.length ? '<hr role="separator">' : "")
       + item('data-own=""', tx("projects.ownerUnsorted", "移出到未归类"), cur === "")
       + item("data-own-auto", tx("projects.ownerAuto", "恢复自动归属"), cur === null, projNameOf(s.automatic || "")) + "</div>";
   }
-  // From a list row's More button or the drawer's Change button; a second click on it closes.
+  // From a row's More button (the list's, the sidebar's) or the drawer's Change button; a second click on it closes.
   function projChooseOwner(s, button) {
     if (!projOwnMenu || !s?.session) return;
     const shut = projPv.menuShut;
@@ -1210,16 +1218,16 @@
       const top = r.bottom + 4 + h > vh && r.top - 4 - h > 0 ? r.top - 4 - h : r.bottom + 4;
       projOwnMenu.style.top = Math.max(8, Math.min(top, vh - h - 8)) + "px";
     }
-    (projOwnMenu.querySelector?.('[aria-checked="true"]') || projOwnMenu.querySelector?.("button"))?.focus?.();
+    (projOwnMenu.querySelector?.('[aria-checked="true"]') || projOwnMenu.querySelector?.("button:not([disabled])"))?.focus?.();
   }
   // POST one session's owner: a project ID, "" for Unsorted, null for automatic again. One write
   // per session at a time; a failure keeps the old value; answers after sign-out are dropped.
-  // undo: the change being undone. One made from the sidebar's preview offers its undo on any page,
-  // else only while the projects page is open.
-  async function projSetOwner(s, project, undo = null) {
+  // undo: the change being undone. One made from the sidebar (its rows, tree, or the preview it opened) offers its undo
+  // on any page, else only while the projects page is open.
+  async function projSetOwner(s, project, undo = null, tree = false) {
     s = projSessNow(s);
     const k = projSessKey(s), gen = projUI.gen, was = s.manual ? s.project || "" : null;
-    const side = undo ? undo.side : projPv.side && projSessKey(projPv.s) === k;
+    const side = undo ? undo.side : tree || (projPv.side && projSessKey(projPv.s) === k);
     if (projPv.busy.has(k)) return false;
     if (was === project) return true;
     projPv.busy.add(k);
@@ -1279,15 +1287,16 @@
   // close is queued: a drawer reopened before it fires is open again and stays.
   projPvDlg?.addEventListener("close", () => { if (projPv.s && !projPvDlg.open) projCloseSession(true); });
   projOwnMenu?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-own], [data-own-auto]"), s = projPv.menuS;
+    const b = e.target?.closest?.("[data-own], [data-own-auto], [data-archive]"), s = projPv.menuS;
     if (!b || !s) return;
     const own = b.dataset.ownAuto !== undefined ? null : b.dataset.own;
     projMenuClose();
-    projSetOwner(s, own);
+    if (b.dataset.archive !== undefined) { void archiveSession(s, !s.archived, projTitle(s)); return; }
+    projSetOwner(s, own, null, !!projPv.menuBtn?.closest?.("#proj-side-tree"));
   });
   projOwnMenu?.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const items = [...projOwnMenu.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+    const items = [...projOwnMenu.querySelectorAll("button:not([disabled])")], i = items.indexOf(document.activeElement);
     e.preventDefault();
     items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length]?.focus();
   });
@@ -1300,6 +1309,35 @@
     if (inside && b?.isConnected) b.focus?.();
   });
   projUndoBar?.addEventListener("click", (e) => { if (e.target?.closest?.("[data-undo]")) projUndo(); });
+
+  // ── archive: a session put out of this page's lists until it is restored or goes on (session_archive.go); nothing of
+  // it is touched. s is any of this Hub's rows for it. One in a pane is closed too, asked first (20's closeLiveSession).
+  const paneOfSession = (s) => (state?.agents || []).find((a) => a?.pane_id && !a.hub && a.session === s.session
+    && normTranscriptKind(a.kind) === normTranscriptKind(s.kind) && (a.machine || "") === (s.machine || ""));
+  const archiving = new Set();
+  async function archiveSession(s, on, name) {
+    const pane = on && paneOfSession(s), k = projSessKey(s);
+    if (pane) return closeLiveSession({ pane, archive: true });
+    if (archiving.has(k)) return false;
+    archiving.add(k);
+    try {
+      await api("/api/super/session-archive", { local: true, body: { kind: s.kind, machine: s.machine || "", session: s.session, archived: on } });
+    } catch (err) {
+      if (!err?.authRevoked) toast(err?.message || tx("side.archiveFailed", "归档失败，请重试"), "attn");
+      return false;
+    } finally { archiving.delete(k); }
+    sessionArchived(s, on, name);
+    return true;
+  }
+  // Done: the drawer showing it closes, the lists are read anew, and archiving offers its undo.
+  function sessionArchived(s, on, name) {
+    if (projPv.s && projSessKey(projPv.s) === projSessKey(s)) projCloseSession(true);
+    projSessionArchived(s);
+    void refreshLocalList("ext");
+    void refreshLocalList("hist");
+    if (on) toast(tx("side.archived", "已归档「{name}」", { name }), "", { action: { label: tx("common.undo", "撤销"), run: () => archiveSession(s, false, name) } });
+    else toast(tx("side.unarchived", "已取消归档「{name}」", { name }));
+  }
   function taskMatchesStatus(task, filter) {
     if (filter === "archived") return !!task.isCalicoEnded;
     return !filter || task.stateBucket === filter;
@@ -2089,6 +2127,24 @@
     const e = ext.find((x) => x.id === extCur);
     return actsOf(e).remind ? { src: e, title: extName(e) } : null;
   }
+  // Its archive button (#x-archive): for the sessions a reminder can name, not one at work, and one only its reference
+  // opens (#/s/, no list has it any more) while archived.
+  function extArchiveSrc() {
+    const at = sessionRefOf(extCur), s = at ? projUI.archived.find((x) => projSessKey(x) === projSessKey(at)) : extRemindSrc()?.src;
+    return s && !s.hub ? { s, name: at ? projTitle(s) : extRemindSrc().title } : null;
+  }
+  function syncExtArchive() {
+    const b = $("#x-archive"), a = extArchiveSrc();
+    if (!b) return;
+    b.hidden = !a || (!a.s.archived && extGoing(a.s));
+    b.title = a?.s.archived ? tx("side.unarchive", "取消归档") : tx("side.archive", "归档会话");
+    b.setAttribute("aria-label", b.title);
+    b.classList.toggle("on", !!a?.s.archived);
+  }
+  $("#x-archive")?.addEventListener("click", () => {
+    const a = extArchiveSrc();
+    if (a) void archiveSession(a.s, !a.s.archived, a.name);
+  });
   // ── session reminders: 好了叫我 (once) / 每次好了都叫我 (always) per session, kept by the Hub, plus 定时提醒….
   // A session is its kind + session + machine; the Hub takes the /api/super/ref fields (remindRefOf).
   const remindMenu = $("#remind-menu");
@@ -2263,6 +2319,7 @@
     $("#x-takeover").className = "btn ghost small";
     $("#x-composer").hidden = true;
     syncRemindBell($("#x-remind"), extRemindSrc());
+    syncExtArchive();
     const e = ext.find((x) => x.id === extCur);
     if (!e) {
       $("#x-status").textContent = gone ? tx("st.gone", "已退出") : tx("ext.connectingMachine", "正在连接那台电脑…");

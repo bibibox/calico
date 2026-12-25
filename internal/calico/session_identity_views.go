@@ -49,15 +49,18 @@ func (s *Server) readSessionIDs(keys []sessionKey, readOnly map[sessionKey]bool)
 }
 
 // withExternalSIDs gives the hub's list of sessions outside herdr, copies,
-// its records and bindings; whatever a node's list said goes. A session only
-// stale copies list has its record if it has one: none is made for it.
+// its records and bindings, and which are archived; whatever a node's list said
+// goes. A session only stale copies list has its record if it has one: none is
+// made for it.
 func (s *Server) withExternalSIDs(list []*External) {
 	keys, stale := make([]sessionKey, len(list)), make([]bool, len(list))
 	for i, e := range list {
 		keys[i], stale[i] = newSessionKey(e.Kind, e.Session, e.Machine), e.Stale
 	}
 	ids, aliases := s.readSessionIDs(keys, staleOnly(keys, stale))
+	away := s.archivedNow()
 	for i, e := range list {
+		_, e.Archived = away[keys[i]]
 		e.SID = ids[keys[i]]
 		e.SIDAliases = aliases[e.SID]
 		e.ForkedFrom = s.sideChatOrigin(e.Kind, e.Session, e.Machine)
@@ -82,7 +85,8 @@ func externalBinding(e *External) string {
 }
 
 // endedViews are copies of list, history entries shared with the history
-// itself, each with its session's record and actions.
+// itself, each with its session's record, whether it is archived, and its
+// actions.
 func (s *Server) endedViews(list []*Ended) []*Ended {
 	out := make([]*Ended, len(list))
 	keys := make([]sessionKey, len(list))
@@ -91,7 +95,9 @@ func (s *Server) endedViews(list []*Ended) []*Ended {
 		out[i], keys[i] = &cp, cp.key()
 	}
 	ids, aliases := s.sessionIDsOf(keys)
+	away := s.archivedNow()
 	for i, e := range out {
+		_, e.Archived = away[keys[i]]
 		e.SID = ids[keys[i]]
 		e.SIDAliases = aliases[e.SID]
 		e.ForkedFrom = s.sideChatOrigin(e.Kind, e.Session, e.Machine)

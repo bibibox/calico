@@ -1,11 +1,13 @@
 package calico
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -34,9 +36,11 @@ type projectSessionRow struct {
 	// stored; a session without one has no Updated. talk is the one read now,
 	// Unix ms, 0 for none.
 	Talked bool `json:"talked,omitempty"`
-	talk   int64
-	bound  string // the linked directory that gave Automatic
-	stale  bool   // its candidate's: its record is read, never made
+	// Archived: put away by hand (session_archive.go).
+	Archived bool `json:"archived,omitempty"`
+	talk     int64
+	bound    string // the linked directory that gave Automatic
+	stale    bool   // its candidate's: its record is read, never made
 }
 
 const projectTalkWait = time.Second // how long a list waits for talk times not read yet
@@ -54,15 +58,24 @@ func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": rows, "roots": roots, "recorded": recorded, "pending": pending})
+	shown, archived := []projectSessionRow{}, []projectSessionRow{}
+	for _, r := range rows {
+		if r.Archived {
+			archived = append(archived, r)
+		} else {
+			shown = append(shown, r)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": shown, "archived": archived, "roots": roots, "recorded": recorded, "pending": pending})
 }
 
 // projectSessionRows files every session as of now and records the project
 // activity: the listed rows, newest first by their talk times, those with
 // none last, the linked roots, and the recorded rows that listing no longer
-// shows but a project still claims, less those archived in their apps. A list
-// waits projectTalkWait for talk times not read yet (pending: some still were
-// then, so asking again soon gets more).
+// shows but a project still claims, less those archived in their apps. The
+// rows archived by hand are marked, and there whether a source still lists them
+// or not. A list waits projectTalkWait for talk times not read yet (pending:
+// some still were then, so asking again soon gets more).
 func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
 	pending bool, err error) {
 	seen := time.Now()
@@ -85,10 +98,24 @@ func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionR
 	if err == nil {
 		manual, err = loadSessionProjectOverrides(s.sup.db)
 	}
+	var away map[sessionKey]archivedSession
+	if err == nil {
+		away, err = archivedSessions(s.sup.db)
+	}
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
+	unlisted := maps.Clone(away)
+	for _, c := range got.cands {
+		delete(unlisted, c.key())
+	}
+	for _, a := range slices.SortedFunc(maps.Values(unlisted), func(a, b archivedSession) int { return cmp.Compare(b.at, a.at) }) {
+		got.cands = append(got.cands, projectCandidate{SessionRef: a.SessionRef, Status: candidateRead})
+	}
 	rows = s.assignSessionProjects(roots, manual, got.cands)
+	for i := range rows {
+		_, rows[i].Archived = away[rows[i].key()]
+	}
 	stored, serr := loadProjectActivity(s.sup.db)
 	if serr != nil {
 		log.Printf("project activity: %v", serr)

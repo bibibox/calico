@@ -50,7 +50,7 @@ func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, 
 			r.Updated, r.Talked = o.Updated, true
 		}
 		w := *r
-		w.Status, w.PaneID, w.talk = "", "", 0
+		w.Status, w.PaneID, w.talk, w.Archived = "", "", 0, false
 		if !ok || o != w {
 			changed = append(changed, w)
 		}

@@ -37,6 +37,9 @@ func (s *Server) reserveLaunch(k sessionKey, name string) (*launchSID, error) {
 	if s.partialCodexRef(SessionRef{Kind: k[0], Session: k[2]}) {
 		k[2] = ""
 	}
+	if _, ok := s.archivedNow()[k]; ok {
+		s.endedFirst(k) // its pane takes it out of the archive, even one that then fails to start
+	}
 	sid, err := reserveSession(s.sup.db, k)
 	if err != nil {
 		return l, err

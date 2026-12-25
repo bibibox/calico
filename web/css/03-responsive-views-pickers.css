@@ -3164,7 +3164,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .item .name .item-bg:last-child { margin-right: 6px; }
 @media (forced-colors: active) { .item .name .item-bg::before, .d-bg::before { forced-color-adjust: none; background: CanvasText; } }
 /* The session header's reminder menu button, filled while one is set. */
-.head-bell svg { width: 16px; height: 16px; }
+.head-bell svg, .head-archive svg { width: 16px; height: 16px; }
 .head-bell.on svg { fill: currentColor; }
 .item .name .nm { flex: 0 1 auto; min-width: 0; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .name:has(.item-time) .nm,

@@ -11,20 +11,30 @@ import (
 
 // paneCommand runs a command on a herdr pane: prompt (its agent's chat),
 // text and keys (typed into its terminal), interrupt (Ctrl-C there), close
-// (its workspace), fork, side (startSideChat) and model (changeModel). It acts only on the run t names as the pane's
-// herdr tells it right then (livePane), never as a list showed it: t's
+// (its workspace; with archive, its session archived too: closeArchived),
+// fork, side (startSideChat) and model (changeModel). It acts only on the run
+// t names as the pane's herdr tells it right then (livePane), never as a list
+// showed it: t's
 // workspace and terminal, under the binding the pane has once herdr answered
 // (none for a shell or the Hub's own), running no other agent or session
 // (ranOff), and the worker run t names, if any (checkCommandWorker); and only
 // as paneActions judges what runs there now (paneAllows).
 func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action string, t commandTarget, input json.RawMessage) {
-	var extra map[string]json.RawMessage
+	bad, away := false, false
+	if action == "interrupt" || action == "close" {
+		var extra map[string]json.RawMessage
+		bad = json.Unmarshal(input, &extra) != nil
+		if away = action == "close" && string(extra["archive"]) == "true"; away {
+			delete(extra, "archive")
+		}
+		bad = bad || len(extra) > 0
+	}
 	switch {
 	case t.PaneID == "" || t.WorkspaceID == "" || (t.SID == "") != (t.Binding == "") || t.ID+t.Kind+t.Session+t.Via+t.Takeover != "":
 		badCommand(w, "not a pane's target")
 		return
-	case (action == "interrupt" || action == "close") && (json.Unmarshal(input, &extra) != nil || len(extra) > 0):
-		badCommand(w, action+" takes no input")
+	case bad:
+		badCommand(w, action+" takes no such input")
 		return
 	}
 	if s.samples.stale(t.Machine) {
@@ -72,6 +82,16 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 	case "withdraw":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/withdraw", t.PaneID, input, s.withdrawQueued)
 	case "close":
+		if away {
+			var k sessionKey
+			if e != nil {
+				k = e.key()
+				k[2] = cmp.Or(k[2], p.told)
+			}
+			s.closeArchived(w, r, t.WorkspaceID, k)
+			s.samples.dirty()
+			return
+		}
 		s.commandOnMachine(w, r, "POST /api/workspaces/{id}/close", t.WorkspaceID, input, s.closeWorkspace)
 		s.samples.dirty() // no list begun before shows it gone: a command after asks its herdr
 	case "fork":

@@ -2391,6 +2391,7 @@
     if (agents.length === (s.agents || []).length && shells.length === (s.shells || []).length) return s;
     return { ...s, agents, shells };
   }
+  // archive: a personal session of this Hub is archived as its pane closes (11a's archiveSession), in one command.
   async function closeLiveSession(opts = {}) {
     const paneHint = String(opts.paneId || opts.pane?.pane_id || "").trim();
     const v = opts.pane || (paneHint ? find(paneHint) : null) || null;
@@ -2411,13 +2412,15 @@
     const displayName = v
       ? (v.is_agent ? title(v) : (v.workspace_label || wsId || base(tilde(v.cwd))))
       : (workerDisplayName(supW) || workerName || wsId);
-    if (!await askUser({ icon: "close", danger: true, text: [tx("detail.closeWsNote", "里面的后台进程会被结束。")], ...(managedWorker
+    const away = opts.archive && !managedWorker && v?.session && !v.hub ? { kind: v.kind, machine: v.machine || "", session: v.session } : null;
+    if (!await askUser({ icon: "close", danger: true, text: [tx("detail.closeWsNote", "里面的后台进程会被结束。") + (away ? tx("detail.archiveKeeps", "对话会保留，可以在「按项目」的会话筛选里找到「已归档」来恢复。") : "")], ...(managedWorker
       ? { title: tx("worker.stopSessionConfirm", "停止任务「{name}」并关闭会话？", { name: displayName }), ok: tx("worker.stopSessionOk", "停止并关闭") }
+      : away ? { title: tx("detail.archiveWsConfirm", "关闭并归档会话「{name}」？", { name: displayName }), ok: tx("detail.archiveWsOk", "关闭并归档") }
       : { title: tx("detail.closeWsConfirm", "关闭会话「{name}」？", { name: displayName }), ok: tx("detail.closeWsOk", "关闭会话") }) })) return false;
 
     closingSessionKeys.add(key);
     try {
-      await sessionCommand(cmd, managedWorker ? "stop" : "close");
+      await sessionCommand(cmd, managedWorker ? "stop" : "close", away ? { archive: true } : {});
       const targetPaneId = v?.pane_id || paneHint || supW?.pane_id || "";
       const matchClosed = (a) => {
         if (!a) return false;
@@ -2467,7 +2470,8 @@
         if (store.get("last") === location.hash) store.set("last", "#/calico");
         goBack(true);
       }
-      toast(managedWorker
+      if (away) sessionArchived(away, true, displayName);
+      else toast(managedWorker
         ? tx("worker.stoppedToast", "已停止任务「{name}」", { name: displayName })
         : tx("detail.closedToast", "已关闭会话「{name}」", { name: displayName }));
       return true;
@@ -2500,8 +2504,8 @@
         const r = await sessionCommand(c, "launch", { kind: "shell", cwd: v.cwd, machine: c.target.machine });
         location.hash = "#/p/" + encodeURIComponent(r.pane_id);
       }
-      if (act === "close" && v) {
-        await closeLiveSession({ pane: v });
+      if ((act === "close" || act === "archive") && v) {
+        await closeLiveSession({ pane: v, archive: act === "archive" });
       }
       if (act === "router-open") {
         const p = paneOf(ROUTER);

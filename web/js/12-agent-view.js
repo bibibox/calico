@@ -95,6 +95,8 @@
       dFork.title = ffTarget ? tx("fork.openSource", "打开原会话") : "";
     }
     syncRemindBell($("#d-remind"), paneRemindSrc(v));
+    const archive = $("#d-archive"); // for the same sessions, this Hub's (11a's archiveSession)
+    if (archive) archive.hidden = v.hub || !paneRemindSrc(v);
     renderWorkerModel(v);
     syncRunPicks(v);
     if (typeof syncSidePanel === "function") syncSidePanel();

@@ -92,7 +92,7 @@ function fakeEl() {
 }
 const els = { "#proj-preview": fakeEl(), "#proj-owner-menu": fakeEl(), "#proj-undo": fakeEl() };
 const $ = (sel) => els[sel] || null;
-const projUI = { list: [{ id: "p1", name: "Alpha" }, { id: "p2", name: "<b>Beta</b>" }], sessions: null, gen: 0 };
+const projUI = { list: [{ id: "p1", name: "Alpha" }, { id: "p2", name: "<b>Beta</b>" }], sessions: null, archived: [], gen: 0 };
 const projSessKey = (x) => [String(x?.kind || "").toLowerCase(), x?.machine || "", x?.session || (x?.sid ? "sid:" + x.sid : "")].join("\n");
 // 07e's projRowOf: the listed row as it is now, by its conversation first, else its native session.
 const projRowOf = (x) => (projUI.sessions || []).find((y) => (x?.sid && y.sid === x.sid) || (x?.session && projSessKey(y) === projSessKey(x))) || null;
@@ -106,7 +106,13 @@ const engineDisplayName = (k) => String(k || "");
 const projTitle = (x) => x?.title || "新会话";
 const ago = () => "now";
 const toasts = [], calls = [], changed = [];
-const toast = (msg, tone) => toasts.push([msg, tone]);
+const toast = (msg, tone, opts) => toasts.push([msg, tone, opts]);
+// What archiving asks of 01 / 20 / 07e and of 11a's list loads: the panes, their close, and each list read anew.
+const state = { agents: [] }, closes = [], relists = [];
+const normTranscriptKind = (k) => (k === "antigravity" ? "agy" : String(k || "").toLowerCase());
+const closeLiveSession = (o) => { closes.push(o); return true; };
+const refreshLocalList = (f) => relists.push(f);
+const projSessionArchived = (x) => relists.push(x.session);
 let reply = () => Promise.resolve({});
 const api = (path, opts = {}) => { calls.push({ path, body: opts.body, local: opts.local, signal: opts.signal }); return reply(path, opts.body); };
 const projApi = (path, body) => api(path, { body, local: true }); // 07d's
@@ -220,6 +226,35 @@ d.res({ ok: true });
 assert(await w === false && changed.length === n, "an answer after sign-out is dropped");
 projCloseSession();
 assert(!menu.pop && !undoBar.pop, "close clears menu and undo");
+
+// Archive, first in the menu: one POST, the lists read anew and an undo that restores it; an archived one only comes
+// back; one in a pane is closed too, one at work anywhere else is not archived.
+const s7 = { kind: "agy", machine: "", session: "g7", title: "Seven", project: "p1", automatic: "p1", status: "read" };
+const archivePick = async (x) => { projChooseOwner(x, { ...btn }); menu.fire("click", { target: { closest: () => ({ dataset: { archive: "" } }) } }); await tick(); };
+projUI.sessions = [s7];
+calls.length = toasts.length = 0;
+reply = () => Promise.resolve({ ok: true });
+await archivePick(s7);
+assert(menu.innerHTML.startsWith('<div role="menu"><button type="button" role="menuitem" data-archive><span>归档会话</span></button><hr') && !menu.pop, "archive leads the menu");
+assert(calls.length === 1 && calls[0].path === "/api/super/session-archive" && calls[0].local && JSON.stringify(calls[0].body) === '{"kind":"agy","machine":"","session":"g7","archived":true}', "one POST on this Hub");
+assert(relists.splice(0).join() === "g7,ext,hist" && toasts[0][0] === "已归档「Seven」" && toasts[0][2].action.label === "撤销", "lists read anew, an undo offered");
+await toasts[0][2].action.run();
+assert(calls.length === 2 && calls[1].body.archived === false && toasts[1][0] === "已取消归档「Seven」" && !toasts[1][2], "the undo restores it");
+projUI.sessions = [];
+await archivePick({ ...s7, archived: true });
+assert(calls.length === 3 && calls[2].body.archived === false && menu.innerHTML.includes("取消归档") && !menu.innerHTML.includes("data-own"), "an archived one only comes back");
+relists.length = toasts.length = 0;
+reply = () => Promise.reject(new Error("nope"));
+await archivePick(s7);
+assert(!relists.length && toasts.length === 1 && toasts[0][1] === "attn", "a failed one changes nothing and is said");
+projChooseOwner({ ...s7, status: "work" }, { ...btn });
+assert(menu.innerHTML.includes("data-archive disabled") && menu.innerHTML.includes("正在别处运行"), "one at work elsewhere waits");
+state.agents = [{ pane_id: "w1:p1", kind: "antigravity", session: "g7" }];
+calls.length = 0;
+await archivePick({ ...s7, status: "work" });
+assert(!calls.length && closes.length === 1 && closes[0].pane === state.agents[0] && closes[0].archive === true, "one in a pane is closed too");
+state.agents = [];
+location.hash = "#/projects/p1";
 
 // A row's own session (the drawer's link, and a row's click): where its conversation (sid) shows until it has its native
 // ID, never by the pane it started in, else its exact #/s/ reference; a click resolves that first and opens it in place,

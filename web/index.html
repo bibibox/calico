@@ -599,6 +599,7 @@
         </div>
         <div class="d-head-acts">
           <button type="button" class="icon-btn head-bell" id="x-remind" aria-controls="remind-menu" aria-expanded="false" data-i18n-aria="remind.aria" aria-label="这个会话的提醒" title="提醒我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
+          <button type="button" class="icon-btn head-archive" id="x-archive" aria-label="归档会话" title="归档会话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/></svg></button>
         </div>
       </header>
       <div class="viewer chatbg" tabindex="-1">
@@ -664,6 +665,7 @@
             <button data-act="shell-here" data-i18n="detail.shellHere">在这个目录开个终端</button>
             <button data-act="copy" data-i18n="detail.copyPaneId">复制 pane ID</button>
             <hr>
+            <button data-act="archive" id="d-archive" data-i18n="wrap.archive" hidden>关闭并归档会话</button>
             <button data-act="close" class="danger" data-i18n="detail.closeWs">关闭会话（结束后台进程）</button>
           </div>
         </div>
@@ -1490,7 +1492,7 @@
 
 <!-- ───────────── project session preview (read-only, non-modal) + owner menu + undo ───────────── -->
 <dialog class="proj-preview" id="proj-preview" aria-labelledby="proj-pv-title"></dialog>
-<div class="proj-owner-menu" id="proj-owner-menu" popover="auto" data-i18n-aria="projects.ownerMenuAria" aria-label="更改会话归属"></div>
+<div class="proj-owner-menu" id="proj-owner-menu" popover="auto" data-i18n-aria="projects.ownerMenuAria" aria-label="会话操作"></div>
 <div class="proj-owner-menu" id="proj-side-menu" popover="auto"></div>
 <div class="proj-owner-menu" id="remind-menu" popover="auto" role="group" data-i18n-aria="remind.aria" aria-label="这个会话的提醒"></div>
 <div class="proj-undo" id="proj-undo" popover="manual" role="status" aria-live="polite"></div>

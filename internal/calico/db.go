@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS session_ids (n INTEGER PRIMARY KEY AUTOINCREMENT, kin
 CREATE TABLE IF NOT EXISTS worker_runs (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, machine TEXT NOT NULL, session TEXT NOT NULL, cwd TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, machine TEXT NOT NULL, native TEXT,
                                      title TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '', launched INTEGER NOT NULL DEFAULT 0,
+                                     archived INTEGER NOT NULL DEFAULT 0,
                                      UNIQUE (kind, machine, native));
 CREATE TABLE IF NOT EXISTS session_aliases (alias TEXT PRIMARY KEY NOT NULL, sid TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS session_aliases_sid ON session_aliases(sid);
@@ -339,6 +340,15 @@ func migrateDB(db *sql.DB) error {
 	}
 	if !hasTalked {
 		if _, err := db.Exec(`ALTER TABLE project_activity_sessions ADD COLUMN talked INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	hasArchived, err := tableHasColumn(db, "sessions", "archived")
+	if err != nil {
+		return err
+	}
+	if !hasArchived {
+		if _, err := db.Exec(`ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}

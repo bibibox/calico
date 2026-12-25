@@ -450,6 +450,19 @@ async function flush() {
   assert.equal(getEl("#live-list").innerHTML.includes("w6%3Ap1"), false, "#detail close must call renderSide() immediately");
   assert.equal(ctx.location.hash, "#/calico", "#detail close navigates back to #/calico");
 
+  // [data-act="archive"] closes a personal session's pane and archives it, in one command.
+  T.setLocalState({ ok: true, agents: [{ ...detailPane, session: "native-6" }], shells: [], machines: oneMachine });
+  ctx.location.hash = "#/p/w6%3Ap1";
+  T.setView("pane", "w6:p1");
+  T.renderSide();
+  fetchCalls.length = confirmCalls.length = 0;
+  doc.dispatch("click", { target: { dataset: { act: "archive" }, closest(sel) { return sel === "[data-act]" ? this : null; } }, button: 0 });
+  await flush();
+  assert.equal(closeCalls().length, 1);
+  assert.deepEqual(cmdOf(closeCalls()[0]), [closeOf(detailPane)[0], { ...closeOf(detailPane)[1], input: { archive: true } }]);
+  assert.ok(confirmCalls[0].includes("关闭并归档会话"), confirmCalls[0]);
+  assert.equal(T.getLocalState().agents.length, 0);
+
   // Fullscreen #detail [data-act="close"] on a managed worker stops its run
   const detailWorker = { pane_id: "w8:p1", workspace_id: "w8", terminal_id: "t8", sid: "s8", binding: "b8", name: "wk-detail", kind: "codex", status: "done", is_agent: true, cwd: "/tmp/d8", created_at: ts };
   const detailRun = { id: "wid-detail", worker_run: "6.2.1764748800000000", name: "wk-detail", kind: "codex", pane_id: "w8:p1", workspace_id: "w8", status: "done", created_at: ts, ended: false };

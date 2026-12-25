@@ -72,6 +72,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/project-sessions", s.superProjectSessions)
 	api("POST /api/super/project-sessions", s.superSetProjectSession)
 	api("POST /api/super/project-sessions/new", s.superNewProjectSession)
+	api("POST /api/super/session-archive", s.superArchiveSession)
 	api("GET /api/super/launch-prefs", s.superLaunchPrefs)
 	api("GET /api/super/launch-perm", s.superLaunchPerm)
 	api("GET /api/super/project-activity", s.superProjectActivity)

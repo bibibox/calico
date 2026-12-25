@@ -252,7 +252,7 @@
     }
     const v = view === "pane" && th.id === "thread" ? find(current) : null;
     if (!v || resolveThreadLiveContext(th).isEnded) return;
-    if (b.dataset.app === "archive") void closeLiveSession({ pane: v });
+    if (b.dataset.app === "archive") void closeLiveSession({ pane: v, archive: true });
     else if (b.dataset.app === "new_session") projLaunchOpen();
     else if (b.dataset.app === "commit") void askCommit(b, th, asSent(v));
   }

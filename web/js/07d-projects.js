@@ -16,8 +16,8 @@
   // Dialog draft: dirs [{ machine, path, removed }] (a removal stays undoable until saved), dirs0 the
   // saved list as JSON. info caches GET /api/project-dir for this dialog by machine + path (as typed
   // and canonical) as { p: promise, v: answer once landed }; wtOpen holds rows showing their worktrees.
-  // Page (07e): at is the route ("" overview, "inbox", or a project id); sessions (null until loaded) and
-  // roots (and recorded, 07h's history rows) come from GET /api/super/project-sessions (sSeq drops stale answers, sBusy while in flight;
+  // Page (07e): at is the route ("" overview, "inbox", or a project id); sessions (null until loaded),
+  // archived (put away by hand, 11a's archiveSession) and roots (and recorded, 07h's history rows) come from GET /api/super/project-sessions (sSeq drops stale answers, sBusy while in flight;
   // sPend counts answers in a row whose talk times were still being read, sTimer asks again for them);
   // sessions are the hub's rows as shown now (07e projLiveRows: a live one's status and title on a copy);
   // q / kinds / sts / fOpen / limit are the list's search, filters and batch; rows the filtered order
@@ -34,7 +34,7 @@
   // module has run, so a repaint during boot never reaches its state.
   const projUI = {
     list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), peekTimer: 0,
-    at: "", sessions: null, roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
+    at: "", sessions: null, archived: [], roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
     idx: null, indexed: null, over: new Map(), facts: [], seen: null,
     onRepaint: null,
   };
@@ -159,6 +159,7 @@
     if (view === "projects") renderProjects();
     else projSideSync();
     if (typeof projSideTags === "function") projSideTags();
+    if (typeof syncExtArchive === "function" && view === "ext") syncExtArchive();
     projUI.onRepaint?.();
   }
   async function loadProjects() {
@@ -204,7 +205,7 @@
     projUI.busy = projUI.pBusy = projUI.sPend = 0;
     projUI.list = null;
     projUI.err = "";
-    Object.assign(projUI, { sessions: null, roots: [], recorded: [], sErr: "", sBusy: false, sDirty: false, rows: [], fresh: "", idx: null, indexed: null, over: new Map(), facts: [], seen: null });
+    Object.assign(projUI, { sessions: null, archived: [], roots: [], recorded: [], sErr: "", sBusy: false, sDirty: false, rows: [], fresh: "", idx: null, indexed: null, over: new Map(), facts: [], seen: null });
     projLiveRows(false);
     projUI.rootOpen.clear();
     projQueryReset();

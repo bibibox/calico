@@ -158,9 +158,14 @@ type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// saveBinding binds pane to e's session, which goes on there: archived, it is
+// no longer (session_archive.go).
 func saveBinding(x execer, pane string, e *paneBinding) error {
-	_, err := x.Exec(`INSERT OR REPLACE INTO session_bindings (pane, sid, binding, terminal, at, made) VALUES (?, ?, ?, ?, ?, ?)`,
-		pane, e.sid, e.binding, e.terminal, e.at.UnixNano(), e.made)
+	if _, err := x.Exec(`INSERT OR REPLACE INTO session_bindings (pane, sid, binding, terminal, at, made) VALUES (?, ?, ?, ?, ?, ?)`,
+		pane, e.sid, e.binding, e.terminal, e.at.UnixNano(), e.made); err != nil {
+		return err
+	}
+	_, err := x.Exec(`UPDATE sessions SET archived = 0 WHERE id = ? AND archived > 0`, e.sid)
 	return err
 }
 

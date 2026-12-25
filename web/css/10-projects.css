@@ -80,6 +80,12 @@
 .ps-kids time { flex: none; min-width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: right; }
 .ps-kids .ps-sort { visibility: hidden; }
 .ps-kids:is(:hover, :focus-within) .ps-sort { visibility: visible; }
+/* A session row's … shows over its time, as the full list's eye does beside it. */
+#proj-side-tree .entry { position: relative; }
+#proj-side-tree .entry > .square { position: absolute; top: 2px; right: 38px; width: 25px; height: 24px; opacity: 0; }
+#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) > .square { opacity: 1; }
+#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) time { visibility: hidden; }
+#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) .ps-kid:not(.is-current) { background: var(--st-tint); }
 /* In the full list, one off duty and read: a small moon in its status slot. */
 .ps-moon { display: grid; place-items: center; color: var(--fg-3); }
 .ps-moon svg { width: 12px; height: 12px; }
@@ -131,13 +137,11 @@
 #all-rows { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 12px; scrollbar-width: thin; }
 #all-rows .rail-title { padding: 12px 11px 4px; font-size: 11.5px; font-weight: 500; color: var(--fg-3); }
 #all-rows .rail-title:first-child { padding-top: 6px; }
-/* A row's time sits before its status; hovered or focused, its eye (the read-only preview) shows over it. */
-#all-rows .entry { position: relative; }
+/* A row's time sits before its status; hovered or focused, its eye (the read-only preview) and … show over it. */
 #all-rows .entry time { flex: none; width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: center; }
-#all-rows .mini-eye { position: absolute; top: 2px; right: 38px; width: 25px; height: 24px; opacity: 0; }
-#all-rows .entry:is(:hover, :focus-within) .mini-eye { opacity: 1; }
-#all-rows .entry:is(:hover, :focus-within) time { visibility: hidden; }
-#all-rows .entry:is(:hover, :focus-within) .ps-kid:not(.is-current) { background: var(--st-tint); }
+#proj-side-tree #all-rows .entry > .more { right: 34px; }
+#proj-side-tree #all-rows .entry > .mini-eye { right: 59px; }
+#all-rows .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) time { width: 50px; }
 
 /* A countdown to 下班喵 on a tree row: 03's button over the empty status slot. */
 .ps-duty { position: relative; }

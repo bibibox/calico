@@ -75,6 +75,8 @@ type External struct {
 	SIDAliases []string `json:"sid_aliases,omitempty"`
 	// ForkedFrom: where a side chat belongs; the hub's list alone tells.
 	ForkedFrom *ForkOrigin `json:"forked_from,omitempty"`
+	// Archived: put away by hand (session_archive.go); the hub's list alone tells.
+	Archived bool `json:"archived,omitempty"`
 	// Binding: which run of it the hub lists (externalBinding); a command on
 	// it acts only while it is still that run.
 	Binding string `json:"binding,omitempty"`

@@ -219,7 +219,7 @@ const projDotHTML = (st, a11y = ' aria-hidden="true"') => (PROJ_STATUSES.include
 const PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_CHEV_SVG = "<svg>C</svg>", PROJ_BACK_SVG = "<svg>B</svg>", PROJ_SEARCH_SVG = "<svg>S</svg>";
 const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
 const PROJ_FILTER_SVG = "<svg>Y</svg>", PROJ_MORE_SVG = "<svg>M</svg>", PROJ_EYE_SVG = "<svg>E</svg>", INT_ICONS = { plus: "<svg>P</svg>" };
-const projUI = { list: null, err: "", sessions: null, sErr: "", at: "", gen: 0 };
+const projUI = { list: null, err: "", sessions: null, archived: [], sErr: "", at: "", gen: 0 };
 const projSessKey = (s) => [String(s?.kind || "").toLowerCase(), s?.machine || "", s?.session || (s?.sid ? "sid:" + s.sid : "")].join("\n");
 // 01: a conversation by its Hub and sid.
 const sidOf = (o) => (o?.sid ? JSON.stringify([o.hub || "", o.sid]) : "");
@@ -260,13 +260,14 @@ const syncNavAct = (el, on) => { if (el === nav) { nav.on = on; nav.n++; } };
 // The V3 directory renderer shares the scope: 07f must not redeclare it.
 function projSideHTML(p) { return p; }
 // What the tree asks of 07d / 07e (lists), 07g (new session), 07h (tabs) and 11a (the preview).
-const calls = { enter: 0, open: [], launch: [], tab: [], edit: [], del: [], unpeek: 0 };
+const calls = { enter: 0, open: [], launch: [], tab: [], edit: [], del: [], owner: [], unpeek: 0 };
 const projSideEnter = () => calls.enter++;
 const projLaunchOpen = (from, at) => calls.launch.push([from, at]);
 const paTab = (t) => calls.tab.push(t);
 const openProjectModal = (id) => calls.edit.push(id);
 const deleteProject = (id) => calls.del.push(id);
 const projCloseSidePreview = () => calls.unpeek++;
+const projChooseOwner = (s, b) => calls.owner.push([s.session, b.dataset.ps]);
 function projOpenSession(s, rows, side) { calls.open.push([s.session, rows.map((x) => x.session).join(), side]); }
 // The tree, a connected box; while it lists one project in full, its rows' box, count and search box as they are now.
 const tree = Object.assign(dom.root(), { hidden: true });
@@ -491,7 +492,9 @@ const titles = () => [...rows.innerHTML.matchAll(/<div class="rail-title">([^<]*
 assert(titles() === ["今天", "昨天", d3s, "2020 年 1 月 2 日", "更早"].join(), "by day: today, yesterday, then dates; no time last");
 assert(rows.innerHTML.includes('</span><time datetime="' + S[0].updated + '">00:05</time><span class="ps-st"></span></button>') && rows.innerHTML.includes(">23:59</time>")
   && rows.innerHTML.includes(">07:04</time>") && rows.innerHTML.includes("<time></time>"), "each row's time before its status");
-assert(rows.innerHTML.includes('<button type="button" class="square mini-eye" data-ps-a="v" data-ps="codex\n\ns1" title="只读预览" aria-label="只读预览 · &lt;img src=x onerror=1&gt;"><svg>E</svg></button></div>'), "and its eye");
+assert(rows.innerHTML.includes('<button type="button" class="square mini-eye" data-ps-a="v" data-ps="codex\n\ns1" title="只读预览" aria-label="只读预览 · &lt;img src=x onerror=1&gt;"><svg>E</svg></button><button type="button" class="square more" data-ps-a="c" data-ps="codex\n\ns1" aria-haspopup="menu"'), "and its eye, then its options");
+clickTree("c", "codex\n\ns2");
+assert(calls.owner.length === 1 && calls.owner[0][0] === "s2", "a row's … opens its options");
 assert(rows.innerHTML.includes('<span class="ps-st"></span></button><button class="duty" data-duty-pane="w3"'), "on duty and counting down: its clock-out button");
 const p3 = A.shift();
 lists();
@@ -535,7 +538,7 @@ assert(count.textContent === "4", "T2, T4, T5, T6 (the untitled one goes by 新�
 
 // Filter: all, working, a question, unread, an error, read (on and off duty are segments).
 const fb = openMenu("f", "p1");
-assert(menu.open && fb.getAttribute("aria-expanded") === "true" && menu.attrs["aria-label"] === "筛选会话" && items() === "*:全部,work:st:work,confirm:st:confirm,done:未读,error:st:error,read:st:read", "the filter's choices");
+assert(menu.open && fb.getAttribute("aria-expanded") === "true" && menu.attrs["aria-label"] === "筛选会话" && items() === "*:全部,work:st:work,confirm:st:confirm,done:未读,error:st:error,read:st:read,archived:已归档", "the filter's choices");
 pick("error");
 h = tree.innerHTML;
 assert(!menu.open && fb.getAttribute("aria-expanded") === "false" && count.textContent === "1" && rows.innerHTML.includes('data-ps="codex\n\ns4"') && !rows.innerHTML.includes('data-ps="codex\n\ns2"')
@@ -546,6 +549,37 @@ assert(focused?.psA === "f" && document.activeElement === fb && tree.querySelect
 u = calls.unpeek;
 clickTree("v", projSessKey(S[3]));
 assert(calls.open.length === 1 && calls.open[0].join("|") === "s4|s4|true" && calls.unpeek === u && location.hash === "#/projects/p1", "the eye previews from the sidebar");
+
+// A row gone from under its own … (archived) gives the keyboard to the next row's.
+search("");
+openMenu("f", "p1"); pick("");
+const c0 = tree.querySelectorAll("[data-ps-a]").filter((x) => x.dataset.psA === "c").map((x) => x.dataset.ps), all0 = projUI.sessions;
+btn("c", c0[1]).focus();
+projUI.sessions = all0.filter((s) => projSessKey(s) !== c0[1]);
+projSidePaint();
+assert(document.activeElement === btn("c", c0[2]), "the next row's options");
+projUI.sessions = all0;
+document.activeElement = null;
+projSidePaint();
+search("t");
+openMenu("f", "p1"); pick("error");
+// Archived: this project's alone, which no other choice lists; each opens and has its options.
+const z = (session, project) => ({ kind: "codex", machine: "", session, title: "T " + session, project, status: "read", archived: true });
+projUI.archived = [z("z1", "p1"), z("z2", "p2")];
+projSidePaint();
+assert(!rows.innerHTML.includes("z1"), "not among the others");
+openMenu("f", "p1"); pick("archived");
+assert(count.textContent === "1" && rows.innerHTML.includes('data-ps="codex\n\nz1"') && tree.innerHTML.includes('title="筛选会话 · 已归档"'), "the archived ones");
+const nEnter = entered.length;
+clickTree("k", "codex\n\nz1");
+clickTree("c", "codex\n\nz1");
+assert(entered.length === nEnter + 1 && entered.at(-1).session === "z1" && calls.owner.at(-1)[0] === "z1", "opened, and its options");
+projUI.archived = [];
+search("");
+assert(rows.innerHTML === '<p class="ps-note">没有已归档的会话</p>', "none archived");
+search("t");
+openMenu("f", "p1"); pick("error");
+u = calls.unpeek;
 
 // Back: the tree where it was; again: the list as it was left.
 rows.scrollTop = 120;
@@ -676,7 +710,7 @@ clickTree("d", "p1");
 view = "ext"; extCur = "h:h6";
 projSideFollow();
 h = tree.innerHTML;
-assert(order() === "s4,s3,s6" && h.includes('<div class="ps-off" role="group" aria-label="下班喵"><button type="button" class="ps-kid is-current" data-ps-a="k" data-ps="codex\n\ns6" aria-current="page">'), "the open one off duty: under 下班喵's line");
+assert(order() === "s4,s3,s6" && h.includes('<div class="ps-off" role="group" aria-label="下班喵"><div class="entry"><button type="button" class="ps-kid is-current" data-ps-a="k" data-ps="codex\n\ns6" aria-current="page">'), "the open one off duty: under 下班喵's line");
 clickTree("d", "p1");
 assert(order() === "s4,s3,s1,s2,s6,s5" && currents().length === 1, "opened: in its place, once");
 clickTree("d", "p1");

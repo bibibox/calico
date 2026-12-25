@@ -47,6 +47,8 @@ type Ended struct {
 	SIDAliases []string `json:"sid_aliases,omitempty"`
 	// ForkedFrom: on those copies too, where a side chat belongs.
 	ForkedFrom *ForkOrigin `json:"forked_from,omitempty"`
+	// Archived: on those copies too, put away by hand (session_archive.go).
+	Archived bool `json:"archived,omitempty"`
 	// Actions: on those copies too, what the page can do with it (session_actions.go).
 	Actions *sessionActions `json:"actions,omitempty"`
 }
@@ -198,9 +200,12 @@ func (s *Server) record(e *Ended, undo bool) error {
 		e.ID = randomToken()[:10]
 	}
 	history.list = append([]*Ended{e}, kept...)
-	if len(history.list) > maxEnded { // side chats have a cap of their own: none pushes a listed session out
-		n := map[bool]int{}
+	if len(history.list) > maxEnded { // side chats have a cap of their own: none pushes a listed session out; the archived have none
+		n, away := map[bool]int{}, s.archivedNow()
 		history.list = slices.DeleteFunc(history.list, func(x *Ended) bool {
+			if _, ok := away[x.key()]; ok {
+				return false
+			}
 			side := s.sideChatOrigin(x.Kind, x.Session, x.Machine) != nil
 			n[side]++
 			return n[side] > maxEnded
@@ -342,12 +347,13 @@ type endingSeen struct {
 // go, on each state the broadcaster builds from a fresh herdr list (never on
 // one built again from an older list); beside it, until ctx ends, its own loop
 // follows the sessions outside herdr, their clocks and reminders
-// (watchExternalLoop).
+// (watchExternalLoop), and another the archived ones (watchArchivedLoop).
 func (s *Server) watchEndings(ctx context.Context) {
 	b := s.broadcaster()
 	prev := map[string]*endingSeen{}
 	retry := map[string]time.Time{} // an own pane's time off (releaseKey) → no try to put it in history before then
 	go s.watchExternalLoop(ctx)
+	go s.watchArchivedLoop(ctx)
 	for {
 		select {
 		case <-ctx.Done():

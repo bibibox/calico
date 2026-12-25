@@ -29,7 +29,7 @@
   const projSideHash = (id) => "#/projects/" + encodeURIComponent(id);
   const projSideCut = (t) => { const c = [...t]; return c.length > PROJ_SIDE_CUT ? c.slice(0, PROJ_SIDE_CUT).join("") + "…" : t; };
   // Actionable elements: data-ps-a + data-ps (id or session key): m project page, t toggle, a view all, b back, k session,
-  // v its preview, n new session, o options, f filter, q the list's search, r retry, e 展开其余 (on duty), d 下班喵,
+  // v its preview, c its options (11a's projChooseOwner), n new session, o options, f filter, q the list's search, r retry, e 展开其余 (on duty), d 下班喵,
   // s a segment of the list's filter (data-ps: its value).
   const projSideAct = (a, v) => `data-ps-a="${a}" data-ps="${esc(v)}"`;
   const projSideSig = (cur) => (cur ? cur.k + "\n" + cur.sid : "");
@@ -96,6 +96,12 @@
         : projDotHTML(s.status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
     return duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
   }
+  // A session row's …, over its time while the row is hovered or focused; none before it has its native session.
+  function projSideKidMore(s) {
+    const more = tx("projects.more", "更多操作");
+    return s.session ? `<button type="button" class="square more" ${projSideAct("c", projSessKey(s))} aria-haspopup="menu" aria-expanded="false" title="${esc(more)}" aria-label="${esc(more + " · " + projTitle(s))}">${PROJ_MORE_SVG}</button>` : "";
+  }
+  const projSideEntry = (s, kid) => `<div class="entry">${kid}${projSideKidMore(s)}</div>`;
   // What an open project shows of g: the first few on duty (all once expanded), those off duty once 下班喵 is opened,
   // and the open one (on) in its own group where that hides it.
   function projSideShown(id, g, on) {
@@ -109,7 +115,7 @@
     if (!g) return { rows: [["_n", projSideNote(projUI.sErr, id)]], off: [] };
     const n = g.on.length + g.off.length, all = projSide.more.has(id), rest = g.on.length - shown.on.length;
     if (!n) return { rows: [["_n", `<span class="ps-note">${esc(tx("projects.sideEmpty", "暂无会话"))}</span>`]], off: [] };
-    const rows = shown.on.map((s) => ["k" + projSessKey(s), projSideKidHTML(s, on(s), projSideSortWhen(g.x.get(s)), g.x.get(s))]);
+    const rows = shown.on.map((s) => ["k" + projSessKey(s), projSideEntry(s, projSideKidHTML(s, on(s), projSideSortWhen(g.x.get(s)), g.x.get(s)))]);
     if (all ? g.on.length > PROJ_SIDE_KIDS : rest > 0) {
       rows.push(["_e", `<button type="button" class="ps-all ps-rest" ${projSideAct("e", id)} aria-expanded="${all}">${esc(all ? tx("common.collapse", "收起") : tx("side.liveMore", "展开其余 {n} 个", { n: rest }))} ${PROJ_CHEV_SVG}</button>`]);
     }
@@ -118,7 +124,7 @@
     const every = n > PROJ_SIDE_KIDS ? `<button type="button" class="ps-all" ${projSideAct("a", id)}>${esc(tx("projects.sideAll", "查看全部 {n} 个", { n }))} ${PROJ_CHEV_SVG}</button>` : "";
     if (off || every) rows.push(["_f", `<div class="ps-foot">${off}${every}</div>`]);
     if (shown.off.length) rows.push(["_o", `<div class="ps-off" role="group" aria-label="${esc(tx("side.recent", "下班喵"))}"></div>`]);
-    return { rows, off: shown.off.map((s) => ["k" + projSessKey(s), projSideKidHTML(s, on(s), projSideWhen(g.x.get(s)))]) };
+    return { rows, off: shown.off.map((s) => ["k" + projSessKey(s), projSideEntry(s, projSideKidHTML(s, on(s), projSideWhen(g.x.get(s))))]) };
   }
   // A project's ＋ and …, which take the count's place while its row is hovered or focused (and stay in the list's header).
   function projSideToolsHTML(id, name) {
@@ -179,11 +185,11 @@
     return id === PROJ_INBOX ? tx("projects.inbox", "未归类") : String(projUI.list?.find((p) => p.id === id)?.name || id);
   }
   // The filter's one choice: all, on or off duty (as the tree has them), or a status (done is finished and unread). The
-  // segments under the search offer the first four, the menu all but duty.
-  const PROJ_SIDE_SEGS = ["", "on", "off", "done"], PROJ_SIDE_STS = ["", "work", "confirm", "done", "error", "read"];
+  // segments under the search offer the first four, the menu all but duty; or the archived ones, which no other choice has.
+  const PROJ_SIDE_SEGS = ["", "on", "off", "done"], PROJ_SIDE_STS = ["", "work", "confirm", "done", "error", "read", "archived"];
   function projSideFilterName(f) {
     return !f ? tx("projects.sideFAll", "全部") : f === "on" ? tx("projects.sideOn", "上班") : f === "off" ? tx("projects.sideOff", "下班")
-      : f === "done" ? tx("projects.sideUnread", "未读") : projStatusLabel(f);
+      : f === "done" ? tx("projects.sideUnread", "未读") : f === "archived" ? tx("st.archived", "已归档") : projStatusLabel(f);
   }
   function projSideState(id) {
     if (!projSide.scoped.has(id)) projSide.scoped.set(id, { q: "", f: "", top: 0 });
@@ -194,14 +200,14 @@
   // filtered by) only once 11a's lists landed.
   function projSideScopeRows(id, st, cur) {
     projSide.list = null;
-    const D = projDuty, duty = st.f === "on" || st.f === "off";
+    const D = projDuty, duty = st.f === "on" || st.f === "off", away = st.f === "archived";
     if (!projUI.sessions || (duty && !D.ready)) return [["_n", projSideNote(projUI.sessions ? "" : projUI.sErr, id)]];
-    const all = projUI.sessions.filter((s) => (s.project || PROJ_INBOX) === id);
+    const all = (away ? projUI.archived : projUI.sessions).filter((s) => (s.project || PROJ_INBOX) === id);
     const words = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean), ms = words.length ? projMachines() : null;
     const hit = (s) => { const h = projHay(s, ms); return words.every((w) => h.includes(w)); };
-    const pass = (s) => !st.f || (duty ? D.on.has(projSessKey(s)) === (st.f === "on") : s.status === st.f);
+    const pass = (s) => !st.f || away || (duty ? D.on.has(projSessKey(s)) === (st.f === "on") : s.status === st.f);
     const rows = projSide.list = all.filter((s) => pass(s) && (!words.length || hit(s)));
-    if (!rows.length) return [["_n", `<p class="ps-note">${esc(all.length ? tx("projects.noMatch", "没有匹配的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]];
+    if (!rows.length) return [["_n", `<p class="ps-note">${esc(all.length ? tx("projects.noMatch", "没有匹配的会话") : away ? tx("projects.sideNoArchived", "没有已归档的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]];
     const on = projSideMatches(cur), peek = tx("projects.peek", "只读预览");
     const now = new Date(), y = now.getFullYear(), d0 = new Date(y, now.getMonth(), now.getDate()).getTime(), d1 = new Date(y, now.getMonth(), now.getDate() - 1).getTime();
     const p2 = (n) => String(n).padStart(2, "0"), out = [];
@@ -214,7 +220,7 @@
       if (day !== last) out.push(["d" + k, `<div class="rail-title">${esc(day)}</div>`]);
       last = day;
       out.push(["e" + k, `<div class="entry">${projSideKidHTML(s, on(s), d ? `<time datetime="${esc(s.updated)}">${p2(d.getHours())}:${p2(d.getMinutes())}</time>` : "<time></time>", o, D.ready && !o)}`
-        + `<button type="button" class="square mini-eye" ${projSideAct("v", k)} title="${esc(peek)}" aria-label="${esc(peek + " · " + projTitle(s))}">${PROJ_EYE_SVG}</button></div>`]);
+        + `<button type="button" class="square mini-eye" ${projSideAct("v", k)} title="${esc(peek)}" aria-label="${esc(peek + " · " + projTitle(s))}">${PROJ_EYE_SVG}</button>${projSideKidMore(s)}</div>`]);
     }
     return out;
   }
@@ -300,6 +306,7 @@
     const tree = $("#proj-side-tree");
     if (tree && projSide.mode === "project") {
       const a = document.activeElement, f = a && tree.contains(a) ? a.dataset?.psA : "", v = f && a.dataset.ps, sel = f === "q" && [a.selectionStart, a.selectionEnd];
+      const mores = () => [...tree.querySelectorAll('[data-ps-a="c"]')], at = f === "c" ? mores().indexOf(a) : -1;
       const cur = projSideCur(), sig = projSideSig(cur);
       if (projSide.scope !== null && projUI.list && !projSideHas(projSide.scope)) projSide.scope = null;
       // A session just opened from the full list (its row, or its preview's 打开原会话) is in the tree on back: its
@@ -308,8 +315,9 @@
       projSide.cur = sig;
       if (projSide.scope !== null && projUI.list) projSideScopeDraw(tree, cur);
       else projSideTreeDraw(tree, cur);
-      // A rewritten row gives the keyboard back to the same control.
-      const el = f && document.activeElement !== a && [...tree.querySelectorAll("[data-ps-a]")].find((x) => x.dataset.psA === f && x.dataset.ps === v);
+      // A rewritten row gives the keyboard back to the same control; one gone (archived) from its …, to the next row's.
+      const el = f && document.activeElement !== a && ([...tree.querySelectorAll("[data-ps-a]")].find((x) => x.dataset.psA === f && x.dataset.ps === v)
+        || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]"))));
       if (el) { el.focus({ preventScroll: true }); if (sel) el.setSelectionRange?.(...sel); }
     }
     // Only the shown list keeps its rows (so a session opened elsewhere meanwhile isn't taken for one chosen there).
@@ -356,8 +364,9 @@
     projSideSave(open);
     projSidePaint();
   }
+  const projSideRow = (k) => [...(projUI.sessions || []), ...projUI.archived].find((x) => projSessKey(x) === k);
   function projSideKid(k) {
-    const s = (projUI.sessions || []).find((x) => projSessKey(x) === k);
+    const s = projSideRow(k);
     if (s) projEnterSession(s);
   }
   // … (kind o: view all, new session, then a real project's activity, settings and deletion) or the list's filter (f),
@@ -414,6 +423,7 @@
     else if (act === "b") projSideScope(null);
     else if (act === "k") { projSideUnpeek(); projSideKid(id); }
     else if (act === "v") projSidePeek(id);
+    else if (act === "c") projChooseOwner(projSideRow(id), el);
     else if (act === "n") projSideNew(id);
     else if (act === "o" || act === "f") projSideMenu(el, act, id);
   }

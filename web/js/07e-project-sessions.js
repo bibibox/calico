@@ -1,7 +1,8 @@
   // ───────────────────────────── project pages (#/projects/<id>, #/projects/inbox)
   // GET /api/super/project-sessions: this hub's personal sessions (newest first) with the project each
   // belongs to, plus every bound directory's Git facts (roots) and recorded: the last facts of sessions a
-  // project once had but can't list now (07h's Activity only). Its own scope, deeper than the status lists:
+  // project once had but can't list now (07h's Activity only), and archived, those put away by hand (07f lists them on
+  // request, nothing else does). Its own scope, deeper than the status lists:
   // loaded with the project list on page entry, after a directory change is saved, on retry, and when the
   // session store lists a session the rows can't place or a launched row's native ID (projAsk); never polled. The hub's rows are never
   // written to: projUI.sessions shows each with what the session store lists live of it now (projLiveRows).
@@ -79,6 +80,7 @@
       projLiveRows();
       projUI.roots = Array.isArray(r?.roots) ? r.roots.filter(Boolean) : [];
       projUI.recorded = own(r?.recorded);
+      projUI.archived = own(r?.archived);
       projUI.sErr = "";
       projUI.sPend = r?.pending ? projUI.sPend + 1 : 0;
       if (projUI.sPend && projUI.sPend <= PROJ_PEND_MAX) projUI.sTimer = setTimeout(() => { if (seq === projUI.sSeq) loadSessions(); }, PROJ_PEND_WAIT);
@@ -255,6 +257,24 @@
     projRepaint();
   }
 
+  // o was archived or restored (11a): it leaves the list it was in at once, and shows in the other with the hub's answer.
+  function projSessionArchived(o) {
+    if (!projUI.sessions) return;
+    const k = projSessKey(o), row = projRowOf(o);
+    if (row) projUI.sessions = projUI.sessions.filter((s) => s !== row);
+    projUI.archived = projUI.archived.filter((s) => projSessKey(s) !== k);
+    loadSessions();
+    projRepaint();
+  }
+
+  // 11a's lists landed: a session of this Hub's they have archived, or not, otherwise than the rows here (the Hub brought
+  // it back, another page's choice) asks for these anew.
+  function projArchiveCheck(list) {
+    if (!projUI.sessions) return;
+    const away = new Set(projUI.archived.map(projSessKey));
+    if (list.some((x) => x?.session && !x.hub && (x.archived ? projAt(x) >= 0 : away.has(projSessKey(x))))) loadSessions();
+  }
+
   // What a search word may hit: the title, agent, session ID, directory, branch or computer (ms: projMachines()).
   // Also the sidebar's full list (07f).
   function projHay(s, ms) {
@@ -406,7 +426,7 @@
   function projSessPaint(focus) {
     const box = $("#proj-sbody");
     if (!box) return;
-    const a = document.activeElement, at = box.contains?.(a) && PROJ_ROW_AT.find((n) => a.hasAttribute?.(n)), was = at && projUI.rows[+a.getAttribute(at)];
+    const a = document.activeElement, at = box.contains?.(a) && PROJ_ROW_AT.find((n) => a.hasAttribute?.(n)), ix = at ? +a.getAttribute(at) : -1, was = projUI.rows[ix];
     const { top, days } = projSessBody(projScope());
     projPatch(box, top);
     const lists = box.querySelectorAll?.(".proj-srows") || [];
@@ -426,7 +446,9 @@
       if (b) b.textContent = n || "";
     }
     if (document.activeElement === a) return;
-    const k = was && projSessKey(was), to = k ? [at, String(projUI.rows.findIndex((s) => projSessKey(s) === k))] : focus;
+    // Its row gone (archived, moved away): the one now in its place.
+    const k = was && projSessKey(was), now = k ? projUI.rows.findIndex((s) => projSessKey(s) === k) : -1;
+    const to = k ? [at, String(now < 0 ? Math.min(ix, projUI.rows.length - 1) : now)] : focus;
     if (to) [...(box.querySelectorAll?.(`[${to[0]}]`) || [])].find((el) => el.getAttribute(to[0]) === to[1])?.focus?.();
   }
   // Clicks on the project page; false leaves the rest (create / edit / retry) to 07d.
