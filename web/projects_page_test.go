@@ -195,6 +195,12 @@ const submit = () => form.fire("submit");
   assert.doesNotMatch(body.innerHTML, /<i>x/);
   assert.match(body.innerHTML, /d &amp; e/);
 
+  // Deleting from the sidebar's menu asks on a page where no dialog was opened yet.
+  P.deleteProject("a");
+  assert.equal(asked.at(-1)?.title, "删除项目「Alpha」？");
+  asked.at(-1).answer(false);
+  await tick();
+
   // New dialog: validation never reaches the hub.
   click(body, {});
   assert.equal(modal.open, true);

@@ -11,7 +11,7 @@
   const PROJ_INBOX_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5l2.3-7.1A2 2 0 0 1 8.2 5h7.6a2 2 0 0 1 1.9 1.4l2.3 7.1v4.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20"/></svg>`;
   const PROJ_EDIT_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l.9-4.1L15.6 5.2a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.6 18.6z"/><path d="M13.8 7l3.2 3.2"/></svg>`;
   // list: null until the first load lands. seq drops stale loads. dlgSeq bumps on every
-  // dialog open/close so a late save answer never touches a newer dialog; busy = dlgSeq in flight.
+  // dialog open/close so a late save answer never touches a newer dialog; busy = dlgSeq in flight, 0 for none, so dlgSeq starts at 1.
   // gen bumps on sign-out so answers from the old session are dropped.
   // Dialog draft: dirs [{ machine, path, removed }] (a removal stays undoable until saved), dirs0 the
   // saved list as JSON. info caches GET /api/project-dir for this dialog by machine + path (as typed
@@ -33,7 +33,7 @@
   // onRepaint: what a later module does after the lists change (07g's new-session page), set once that
   // module has run, so a repaint during boot never reaches its state.
   const projUI = {
-    list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 0, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), peekTimer: 0,
+    list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), peekTimer: 0,
     at: "", sessions: null, roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
     idx: null, indexed: null, over: new Map(), facts: [], seen: null,
     onRepaint: null,
