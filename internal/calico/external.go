@@ -554,8 +554,12 @@ func (s *Server) locateExternal(e *External, p *proc) {
 			}
 		}
 		if e.Cwd != "" {
-			slug := strings.NewReplacer("/", "-", ".", "-", "_", "-").Replace(e.Cwd)
-			if f := newestSince(filepath.Join(root, "projects", slug, "*.jsonl"), since); f != "" {
+			// Folders whose names differ in Chinese alone share a slug.
+			here := func(f string) bool {
+				cwd := claudeTranscriptMeta(f, nil).cwd
+				return cwd == "" || sameDirForHome(s.home, cwd, e.Cwd)
+			}
+			if f := newestSince(filepath.Join(root, "projects", claudeProjectSlug(e.Cwd), "*.jsonl"), since, here); f != "" {
 				e.path, e.format = f, "claude"
 				e.Session = strings.TrimSuffix(filepath.Base(f), ".jsonl")
 			}
@@ -638,12 +642,12 @@ func (s *Server) locateExternalCodex(sessions []*External, taken map[string]bool
 	}
 }
 
-func newestSince(glob string, since time.Time) string {
+func newestSince(glob string, since time.Time, ok func(string) bool) string {
 	files, _ := tccPermGuard.glob(glob)
 	var best string
 	var at time.Time
 	for _, f := range files {
-		if fi, err := tccPermGuard.stat(f); err == nil && !fi.ModTime().Before(since) && fi.ModTime().After(at) {
+		if fi, err := tccPermGuard.stat(f); err == nil && !fi.ModTime().Before(since) && fi.ModTime().After(at) && ok(f) {
 			best, at = f, fi.ModTime()
 		}
 	}

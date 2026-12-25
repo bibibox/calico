@@ -170,3 +170,31 @@ func TestLocateExternalCodex(t *testing.T) {
 		t.Errorf("a pane's rollout went to a terminal process: got %q, want %q", e.Session, "old")
 	}
 }
+
+// A Claude Code that registered no session is found by its folder, not by
+// another whose Chinese name Claude Code logs under the same slug.
+func TestLocateExternalClaudeByFolder(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", root)
+	now := time.Now()
+	write := func(id, cwd string, mod time.Time) string {
+		p := filepath.Join(root, "projects", claudeProjectSlug(cwd), id+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"type":"user","cwd":"`+cwd+`","message":{"content":"hi"}}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	want := write("mine", "/w/项目甲", now)
+	write("other", "/w/资料乙", now.Add(time.Second))
+	e := &External{Kind: "claude", Cwd: "/w/项目甲", Started: now}
+	(&Server{home: t.TempDir()}).locateExternal(e, &proc{pid: 1})
+	if e.path != want || e.Session != "mine" {
+		t.Fatalf("got %q, session %q; want %q", e.path, e.Session, want)
+	}
+}

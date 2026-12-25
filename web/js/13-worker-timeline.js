@@ -2293,8 +2293,11 @@
     $("#kbd-toggle").classList.toggle("on", on);
   });
 
+  // What a path's names are made of. Prose may follow a file's name with no space (/tmp/a.png和/tmp/b.png), so no Chinese
+  // goes on right after an extension.
+  const PATH_CH = String.raw`(?:[\w.\-+@%~]|(?<!\.[A-Za-z0-9]{1,8})[\u4e00-\u9fff])`;
   // Escaped file path token (~/... or /... with extension).
-  const FILE_RE = /(^|[\s`(（：，、；>;])((?:~|\/)[\w.\-+@%~\/]*\/[\w.\-+@%~]+\.[A-Za-z0-9]{1,8})(?![\w\/])/g;
+  const FILE_RE = new RegExp(String.raw`(^|[\s\x60(（：，、；>;])((?:~|\/)(?:${PATH_CH}|\/)*\/${PATH_CH}+\.[A-Za-z0-9]{1,8})(?![\w\/])`, "g");
   const NON_LINK_LOCAL_EXT_RE = /\.(?:plist|service|socket|timer|target|mount|path|slice|scope|sock|pid|lock|lck|dylib|so|dll|exe|dmg|pkg|deb|rpm|app|bin|o|a|class|pyc|pyo|wasm|mobileconfig|provisionprofile|xcodeproj|xcworkspace|pbxproj|icns|ttf|otf|woff2?|eot|pem|key|crt|cer|der|p12|pfx|keystore|jks|sqlite|sqlite3|db|db-shm|db-wal|swp|swo|bak|tmp)$/i;
   const NON_URL_HOST_EXT_RE = /\.(?:plist|service|socket|timer|target|mount|slice|scope|sock|pid|lock|lck|dylib|dll|exe|dmg|pkg|deb|rpm|bin|pyc|pyo|wasm|mobileconfig|xcodeproj|xcworkspace|pbxproj|icns|ttf|otf|woff2?|eot|pem|crt|cer|der|p12|pfx|keystore|jks|sqlite|sqlite3|swp|swo|bak|tmp|jsonl|yaml|yml|toml|conf|cfg|ini|env|txt|pdf|docx?|xlsx?|pptx?|csv|tsv|xml|html?|css|scss|less|tsx|jsx|mjs|cjs|cpp|hpp|java|swift|kt|vue|svelte|diff|patch|log|png|jpe?g|gif|webp|svg|bmp|ico|mp4|webm|m4v|tar|gz|tgz|bz2|xz|7z|rar)$/i;
   function isNonLinkLocalPath(rawPath) {

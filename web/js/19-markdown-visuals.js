@@ -347,7 +347,9 @@
       suffix: esc(tail + rest),
     };
   };
-  const FILE_LINE_RE = /(?<![A-Za-z0-9_/.~:\\-])((?:~\/|\/|\.\/)?(?:[\w.\-+@%~]+\/)+[\w.\-+@%~]+\.[A-Za-z][A-Za-z0-9]{0,9}(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?))(?![A-Za-z0-9_\/])/g;
+  // A file with its line. A bare relative path is ASCII alone: Chinese before it is prose (定位到web/app.js:3). So may it be
+  // before "/" (在/home/u/a.go:3), or a folder's name (项目/src/a.go:3): only a usual root's is a path of its own there.
+  const FILE_LINE_RE = new RegExp(String.raw`(?<![A-Za-z0-9_/.~:\\-])((?:(?:~\/|\.\/|(?<![\u4e00-\u9fff])\/|\/(?=(?:home|Users|root|data\d*|tmp|var|opt|etc|usr|mnt|srv|private|Volumes|workspace)\/))(?:${PATH_CH}+\/)*${PATH_CH}+|(?:[\w.\-+@%~]+\/)+[\w.\-+@%~]+)\.[A-Za-z][A-Za-z0-9]{0,9}(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)?))(?![A-Za-z0-9_\/])`, "g");
   const REL_FILE_RE = /(^|[\s(（：，、；>;])((?:\.\.?\/)(?:[\w.\-+@%~\u4e00-\u9fff]+\/)*[\w.\-+@%~\u4e00-\u9fff]+\.[A-Za-z][A-Za-z0-9]{0,9}(?:#L\d+(?:-L?\d+)?|#[\w.\-]+|:\d+(?:[-:]\d+)?)?)(?![\w\/])/g;
   const KNOWN_INLINE_EXT_RE = /\.(?:md|markdown|mdx|html?|csv|tsv|txt|pdf|json|ya?ml|toml|xml|js|mjs|cjs|ts|tsx|jsx|go|py|rs|java|kt|c|cc|cpp|h|hpp|sh|bash|zsh|sql|css|scss|ini|env|rb|php|swift|dart|vue|svelte|diff|patch|log|png|jpe?g|webp|gif|svg|avif|mp4|mov|webm|m4v)$/i;
   function parseFileLineRef(raw, basePath = "") {

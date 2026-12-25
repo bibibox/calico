@@ -263,6 +263,23 @@ const bt4 = bt.repeat(4);
   const nonRefs = R.mdRender("版本 v0.3.14:123，时间 12:30，日期 12/31.2026:10，以及 ../secret/a.txt:1 和 " + bt + "../secret/a.txt:1" + bt + "。");
   assert.ok(!nonRefs.includes("is-fref") && !nonRefs.includes("data-path="), "false positives and .. traversal must NOT turn into file links: " + nonRefs);
 
+  // Chinese in a path's names links the whole path; Chinese prose around one stays out of it, and "/" after a Chinese
+  // folder is no root
+  const linked = (html) => [...html.matchAll(/data-path="([^"]*)"/g)].map((m) => m[1]);
+  for (const [text, want] of [
+    ["见 /home/u/项目/src/main.go:12 这行", ["/home/u/项目/src/main.go"]],
+    ["见~/crm-项目甲/报告.md:3，以及 ./文档/说明.md:4", ["~/crm-项目甲/报告.md", "./文档/说明.md"]],
+    ["见 /home/u/项目/src/main.go 和 ~/项目/报告.md。", ["/home/u/项目/src/main.go", "~/项目/报告.md"]],
+    ["在/home/u/a.go:3附近", ["/home/u/a.go"]],
+    ["/tmp/a.go:1和/tmp/b.go:2", ["/tmp/a.go", "/tmp/b.go"]],
+    ["/tmp/a.png和/tmp/b.png", ["/tmp/a.png"]],
+    ["/tmp/a.go和/tmp/b.go:2", ["/tmp/a.go", "/tmp/b.go"]],
+    ["见 项目/src/main.go:12 这行", []],
+  ]) {
+    assert.deepEqual(linked(R.mdRender(text)), want, text);
+    assert.deepEqual(linked(R.parseUserParts(text).textHtml), want, "user bubble: " + text);
+  }
+
   // User bubble also supports entity pills & file:line pills
   const up = R.parseUserParts("帮忙看 https://github.com/org/repo/pull/7 和 web/app.js:42");
   assert.ok(up.textHtml.includes('class="url entity-pill is-pr"') && up.textHtml.includes('data-path="web/app.js"') && up.textHtml.includes('data-line="42"'), "user bubble renders entity and file:line pills");
