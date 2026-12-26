@@ -752,6 +752,7 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 
 	rawPending := sp.pendingWithin7Days(now)
 	var pending []PendingItem
+	seenPendingIDs := map[string]bool{}
 	stalePendingTopics := map[string]bool{}
 	staleCount := 0
 	for _, p := range rawPending {
@@ -765,6 +766,7 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 			}
 		}
 		pending = append(pending, p)
+		seenPendingIDs[p.ID] = true
 		if now.Sub(p.At) >= 24*time.Hour {
 			staleCount++
 			if p.ID != "" {
@@ -777,6 +779,31 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 	}
 	if staleCount > 0 {
 		summary = append(summary, fmt.Sprintf("超 24h 待拍板/待确认（%d 项）", staleCount))
+	}
+	sp.mu.Lock()
+	_, openTodos := sp.pendingAndTodosLocked(now)
+	sp.mu.Unlock()
+	staleTodoCount := 0
+	remindedTopics := map[string]bool{} // their todo has a reminder of its own
+	for _, td := range openTodos {
+		if td.RemindAt != nil {
+			remindedTopics[cleanClosedTopicKey(td.Topic)] = true
+		}
+		if td.ID == "" || td.RemindAt != nil || seenPendingIDs[td.ID] {
+			continue
+		}
+		if td.At.IsZero() || now.Sub(td.At) < 72*time.Hour {
+			continue
+		}
+		tk := cleanClosedTopicKey(td.Topic)
+		if closedByEntry[td.ID] || (tk != "" && closedByTopic[tk]) {
+			continue
+		}
+		staleTodoCount++
+		standingKeys = append(standingKeys, "todo:"+td.ID)
+	}
+	if staleTodoCount > 0 {
+		summary = append(summary, fmt.Sprintf("超 72h 未设提醒待办（%d 项）", staleTodoCount))
 	}
 
 	type silentTopicCand struct {
@@ -797,6 +824,9 @@ func (sp *Super) evalStaleFollowGate(now time.Time) routineSignal {
 			if tk != "" {
 				standingKeys = append(standingKeys, "topic:"+tk)
 			}
+			continue
+		}
+		if tk != "" && remindedTopics[tk] {
 			continue
 		}
 		silentTopics = append(silentTopics, silentTopicCand{g: g, age: age})

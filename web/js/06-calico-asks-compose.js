@@ -62,6 +62,13 @@
   }
 
   $("#super-thread").addEventListener("click", async (e) => {
+    const msgSgBtn = e.target.closest?.(".msg-suggest");
+    if (msgSgBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      acceptComposerSuggest(msgSgBtn.dataset?.msgSuggest || "");
+      return;
+    }
     const dismissNudge = e.target.closest?.('[data-act="dismiss-mobile-nudge"]');
     if (dismissNudge) {
       e.preventDefault();
@@ -801,7 +808,10 @@
         }
       }
       if (opts.focus !== false) superInputEl()?.focus?.({ preventScroll: true });
+    } else if (sg.pend && !sg.items.find((x) => x.entryId === sg.pend)?.isTail) {
+      sg.pend = "";
     }
+    syncComposerSuggest({ ui: 1 });
   };
   function syncReplyDraftWho() {
     const box = $("#re-draft");
@@ -2479,6 +2489,235 @@
     closeInlineDecision(openInlineDecisionId, { inDrawer: !!openBox.closest?.("#thread-drawer"), restoreFocus: false });
   });
 
+  const sg = { a: null, items: [], sup: new Set(), pend: "", list: [], known: null, onb: false, dom: 0, desc: "", before: "" };
+  const SG_POPS = ["#quota-popover", "#hub-switch-pop", "#side-plugins-pop", "#pending-more-menu"];
+
+  const sgText = (v) => String(v || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim();
+
+  function hasSuggestBlock() {
+    return !!(isLoginVisible() || isMainOverlayBlocked() || superSearchOpen || ($("#super-search") && !$("#super-search").hidden)
+      || pickOpen || dirCtx || calicoMenuOpen || chpOpen || openInlineDecisionId || drawerShell()?.sidebarOverlayOpen
+      || $("#lightbox")?.open || document.querySelector?.("dialog[open]")
+      || SG_POPS.some((s) => { const el = $(s); return el && !el.hidden && (isPopoverOpen(el) || el.classList?.contains?.("is-open")); }));
+  }
+
+  function isSuggestVisible(it) {
+    const el = it?.el || it?.msg, sc = $("#super-thread")?.parentElement;
+    if (!el || !sc || typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
+    if (el.isConnected === false || el.closest?.(".is-layout-parked")) return false;
+    const sr = sc.getBoundingClientRect(), br = el.getBoundingClientRect();
+    return !sr || !br || sr.bottom <= sr.top || br.bottom <= br.top || (br.bottom > sr.top + 4 && br.top < sr.bottom - 4);
+  }
+
+  function resolveTabSuggest() {
+    const it = sg.items[sg.items.length - 1] || null, inp = superInputEl();
+    return it && view === "calico" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() && isSuggestVisible(it) ? it : null;
+  }
+
+  function paintSgBtn(b, it, isTab, pk, lang) {
+    const key = `${it.text}\0${+it.isLatest}\0${+isTab}\0${lang}`;
+    if (b._sgK !== key) {
+      b.className = `msg-suggest${it.isLatest ? " is-latest" : ""}${isTab ? " is-tab" : ""}${pk ? " is-picked" : ""}`;
+      b.dataset.msgSuggest = it.entryId;
+      b.title = it.text;
+      b.setAttribute("aria-label", `${tx("calico.suggestFillAria", "填入建议")}：${it.text}`);
+      b.innerHTML = `<svg class="ms-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.5a2 2 0 0 0 2 2h6.5M9.5 7.5L12 10l-2.5 2.5"/></svg><span class="ms-text">${esc(it.text)}</span>${isTab ? '<kbd class="ms-kbd" aria-hidden="true">Tab</kbd>' : ""}`;
+      b._sgK = key;
+    } else b.classList.toggle("is-picked", pk);
+  }
+
+  function syncComposerSuggest(ctx = null) {
+    const inp = superInputEl(), box = $("#super-thread");
+    let changed = false;
+    if (ctx?.ui) {
+      sg.a = resolveTabSuggest();
+      const tabId = sg.a?.entryId || "";
+      if (sg.dom) {
+        const lang = curLang();
+        for (const it of sg.items) if (it.el) paintSgBtn(it.el, it, it.entryId === tabId, sg.pend === it.entryId, lang);
+      }
+    } else {
+      if (ctx) {
+        if (ctx.entries) sg.list = ctx.entries;
+        if (ctx.knownEntries) sg.known = ctx.knownEntries;
+        if (typeof ctx.onbActiveNow === "boolean") sg.onb = ctx.onbActiveNow;
+      }
+      const out = [];
+      if (!cachePreAuth && !sg.onb && !anchorWin) {
+        const alive = (e) => e && (e.id || e._localId) && !(e.id && isPendingChatDelete(e.id));
+        const talk = sg.list.filter((e) => alive(e) && (e.role === "calico" || e.role === "user") && !isHiddenSuperEntry(e));
+        const lo = Math.max(0, talk.length - 12);
+        if (talk.some((e, i) => i >= lo && e.suggest)) {
+          const srcK = sg.known?.length ? sg.known : allKnownEntries(), known = (srcK?.length ? srcK : talk).filter(alive);
+          for (const e of pendingSays) if (alive(e) && !known.includes(e)) known.push(e);
+          const ti = computeReplyThreads(known), rootOf = (id) => ti.allMsgToRoot?.get(id) || id, topOf = (e) => effectiveEntryTopic(e, known);
+          const pend = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) !== "ask") : [];
+          const seenT = new Set(), tail = talk[talk.length - 1];
+          // Suggestions sent as they were, each message counting for the nearest one before it: sg.sup forgets them on a reload.
+          const used = new Set(), offer = new Map();
+          for (const x of known) {
+            if (x.role === "calico" && x.suggest) offer.set(sgText(x.suggest), x.id);
+            else if (offer.size && x.role === "user" && !x.re?.entry && String(x.text || "").length < 400) {
+              const t = sgText(x.text);
+              if (offer.has(t)) { used.add(offer.get(t)); offer.delete(t); }
+            }
+          }
+          outer: for (let i = talk.length - 1; i >= lo; i--) {
+            const e = talk[i];
+            if (e.role !== "calico" || !e.id) continue;
+            const tTop = topOf(e);
+            if (tTop && seenT.has(tTop)) continue;
+            if (tTop) seenT.add(tTop);
+            const text = !e.check && !entryConfirmOptions(e).length ? sgText(e.suggest) : "";
+            if (!text || sg.sup.has(e.id) || used.has(e.id)) continue;
+            const tRoot = rootOf(e.id);
+            if (pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop))) continue;
+            const kIdx = known.findIndex((x) => x === e || x.id === e.id), eNum = entryIdNum(e.id);
+            for (let k = 0; k < known.length; k++) {
+              const u = known[k];
+              if (u.role !== "user" || (kIdx >= 0 && k <= kIdx)) continue;
+              const uNum = entryIdNum(u.id);
+              if (eNum > 0 && uNum > 0 && uNum < eNum) continue;
+              if (u.re?.entry && (u.re.entry === e.id || userReplyResolvesEntry(u, e, known, ti.byId))) continue outer;
+              const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
+              if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) continue outer;
+              if (!u.in_place && !u.re?.entry && !uTop && !tTop) {
+                for (let p = talk.findIndex((x) => x === u || (u.id && x.id === u.id)) - 1; p >= i; p--) {
+                  if (talk[p].role !== "calico") continue;
+                  const pt = topOf(talk[p]);
+                  if (talk[p] === e || talk[p].id === e.id || !pt) continue outer;
+                  break;
+                }
+              }
+            }
+            out.push({ entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id });
+          }
+          out.reverse();
+        }
+      }
+      const mounted = [];
+      if (box) {
+        for (const it of out) {
+          const msg = box.querySelector?.(`.msg.assistant[data-id="${CSS.escape(it.entryId)}"]`);
+          if (msg) { it.msg = msg; mounted.push([it, msg]); }
+        }
+      } else for (const it of out) mounted.push([it, null]);
+      sg.items = mounted.map(([it]) => it);
+      if (sg.items.length) sg.items[sg.items.length - 1].isLatest = true;
+      if (sg.pend && !sg.items.some((x) => x.entryId === sg.pend)) sg.pend = "";
+      let dom = 0;
+      if (box) {
+        const want = new Map(sg.items.map((it) => [it.entryId, it]));
+        if (sg.dom || sg.items.length) {
+          for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) {
+            if (!want.has(r.firstElementChild?.dataset?.msgSuggest)) { r.remove(); changed = true; }
+          }
+        }
+        for (const [it, msg] of mounted) {
+          dom++;
+          let row = msg.querySelector?.(":scope > .msg-suggest-row"), b = row?.parentNode === msg ? row.firstElementChild : null;
+          if (!b) {
+            row = document.createElement("div"); row.className = "msg-suggest-row";
+            b = document.createElement("button"); b.type = "button"; b.className = "msg-suggest";
+            row.appendChild(b);
+            const foot = msg.querySelector?.(":scope > .msg-acts");
+            foot?.parentNode === msg ? msg.insertBefore(row, foot) : msg.appendChild(row);
+            changed = true;
+          }
+          it.el = b;
+        }
+      }
+      sg.dom = dom;
+      sg.a = resolveTabSuggest();
+      const tabId = sg.a?.entryId || "";
+      if (dom) {
+        const lang = curLang();
+        for (const [it] of mounted) paintSgBtn(it.el, it, it.entryId === tabId, sg.pend === it.entryId, lang);
+      }
+    }
+    const desc = sg.a ? `${tx("calico.suggestHintSr", "按 Tab 填入建议：")}${sg.a.text}` : "";
+    if (desc !== sg.desc) { sg.desc = desc; desc ? inp?.setAttribute?.("aria-description", desc) : inp?.removeAttribute?.("aria-description"); }
+    return changed;
+  }
+
+  function acceptComposerSuggest(entryId = "") {
+    const it = entryId ? sg.items.find((x) => x.entryId === entryId) : resolveTabSuggest(), inp = superInputEl();
+    if (!it || !inp || inp.disabled || inp.dataset?.onbGated === "1") return false;
+    if (replyTo?.mode === "supplement") cancelComposerReplyTarget(); // that text is a note for its card, kept there
+    // The human's own draft stays, with its quote: the suggestion goes on a new line. Another suggestion is replaced.
+    const cur = String(inp.value || ""), own = !!cur.trim() && !sg.items.some((x) => x.text === cur.trim());
+    if (own && cur.split("\n").some((l) => l.trim() === it.text)) { inp.focus?.({ preventScroll: true }); return true; } // already in the draft
+    sg.pend = it.entryId;
+    sg.before = cur.trim() === it.text ? "" : cur;
+    if (!own || !replyTo) {
+      if (!it.isTail && it.entry) setReply(findChatEntryById(it.entryId) || it.entry, { mode: "quote", focus: false });
+      else if (replyTo) setReply(null);
+    }
+    const from = own ? cur.length : 0, ins = (own && !cur.endsWith("\n") ? "\n" : "") + it.text;
+    if (inp.replaceRange) inp.replaceRange(from, cur.length, ins); // keeps the editor's undo
+    else inp.value = cur.slice(0, from) + ins;
+    grow(inp);
+    $("#super-composer")?._syncComposerUI?.();
+    syncComposerSuggest({ ui: 1 });
+    inp.focus?.({ preventScroll: true });
+    try { inp.setSelectionRange?.(inp.value.length, inp.value.length); } catch {}
+    if (!inp.replaceRange) inp.scrollTop = inp.scrollHeight; // a long draft: show the line just added
+    return true;
+  }
+
+  function handleSuperSuggestKeydown(e, ime) {
+    const a = resolveTabSuggest(), inp = superInputEl();
+    if (!a || !inp || inp.value !== "" || isIMEComposing(e, ime) || e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); return acceptComposerSuggest(a.entryId); }
+    if (e.key === "Escape") { e.preventDefault(); sg.sup.add(a.entryId); syncComposerSuggest(); return true; }
+    return false;
+  }
+
+  // The side pane last clicked or focused in. Its text takes no focus, so focus on the body can still mean that pane.
+  let sgPane = null;
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, (e) => {
+    sgPane = e.target?.closest?.("#file-view,#worker-drawer,#notes-pane,#thread-drawer") || null;
+  }, true);
+
+  function canGlobalSuggestTab(t, inp, allowPill = true) {
+    if ((!t || t === document.body) && sgPane && !sgPane.hidden && !sgPane.inert) return false;
+    if (!t || t === document || t === document.body || t === document.documentElement || t === $("#app") || t === $("#v-calico")) return true;
+    if (t === inp || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName || "") || t.isContentEditable) return false;
+    if (t.closest?.("input,textarea,select,dialog,[role=dialog],[role=menu],[role=listbox],#super-composer,#thread-drawer,#worker-drawer,#file-view,#notes-pane,#side-full,#pending-wrap,#super-search,#calico-head-pop,#quota-popover,#calico-menu")) return false;
+    const sc = $("#super-thread")?.parentElement;
+    if (t === sc || sc?.contains?.(t) || t.closest?.("#super-thread")) {
+      const inter = t.closest?.("a[href],button,summary,[tabindex],video,audio");
+      return !inter || !!inter.matches?.(allowPill ? ".msg-suggest,#super-thread,.viewer" : "#super-thread,.viewer");
+    }
+    return false;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.key !== "Tab" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    const inp = superInputEl(), t = e.target && e.target !== document ? e.target : document.activeElement;
+    if (isIMEComposing(e, trackIME(inp))) return;
+    const a = resolveTabSuggest();
+    if (a && canGlobalSuggestTab(t, inp, true)) { e.preventDefault(); acceptComposerSuggest(a.entryId); return; }
+    if (!a && view === "calico" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && !hasSuggestBlock() && canGlobalSuggestTab(t, inp, false)) {
+      e.preventDefault();
+      inp.focus?.({ preventScroll: true });
+    }
+  });
+
+  let sgVisRAF = 0;
+  function bumpSgVis() {
+    if (!sg.dom || sgVisRAF) return;
+    let ran = 0;
+    const id = requestAnimationFrame(() => { ran = 1; sgVisRAF = 0; if (sg.dom) syncComposerSuggest({ ui: 1 }); });
+    if (!ran) sgVisRAF = id;
+  }
+  $("#super-thread")?.parentElement?.addEventListener?.("scroll", bumpSgVis, { passive: true });
+  window.addEventListener?.("resize", bumpSgVis, { passive: true });
+
+  superInput?.addEventListener("compositionstart", () => syncComposerSuggest({ ui: 1 }));
+  superInput?.addEventListener("compositionend", () => syncComposerSuggest({ ui: 1 }));
+  superInput?.addEventListener("blur", () => { if (sg.dom && !sg.a) syncComposerSuggest({ ui: 1 }); });
+
   bindComposer($("#super-composer"), superInput, async (text, ctx) => {
     const re = ctx?.re || null;
     const isInPlace = !!(re?.entry && !ctx?.nearBot);
@@ -2517,9 +2756,15 @@
     onDraftChange: (val) => {
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, val);
       else setMainComposerDraft(val);
+      if (!String(val || "").trim() || val === sg.before) sg.pend = ""; // cleared or undone
+      syncComposerSuggest({ ui: 1 });
     },
+    onFilesChange: () => syncComposerSuggest({ ui: 1 }),
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
+      const sgId = sg.pend;
+      sg.pend = "";
+      if (sgId) sg.sup.add(sgId);
       const re = replyTo;
       const sc = view === "calico" ? viewScroller("calico") : null;
       const nearBot = !re?.entry || (!anchorWin && isCalicoNearBottom(sc));
@@ -2531,9 +2776,11 @@
         }
       }
       setReply(null);
-      return { re, nearBot, restore: keepSnap };
+      syncComposerSuggest();
+      return { re, nearBot, restore: keepSnap, sgId };
     },
     onError: (ctx) => {
+      if (ctx?.sgId) { sg.sup.delete(ctx.sgId); sg.pend = ctx.sgId; }
       const re = ctx?.re;
       if (re && !replyTo) {
         setReply(findChatEntryById(re.entry), {
@@ -2543,6 +2790,7 @@
           ...(re.topic ? { topic: re.topic } : {}),
         });
       }
+      syncComposerSuggest();
     },
   });
 

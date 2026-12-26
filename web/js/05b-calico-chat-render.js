@@ -1125,8 +1125,9 @@
       el._calicoQuoteSig = item.quoteSig;
     }
     const oldFoot = findCalicoFootEl(msgEl);
+    const beforeFoot = msgEl.querySelector?.(":scope > .msg-suggest-row") || oldFoot;
     if (workersChanged) {
-      const beforeWorkersEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+      const beforeWorkersEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || beforeFoot;
       const wkRes = patchMsgWorkersInPlace(msgEl, item.attachedWorkers, beforeWorkersEl);
       if (wkRes.layoutChanged) layoutChanged = true;
       el._calicoWorkersSig = item.workersSig;
@@ -1154,7 +1155,7 @@
             if (oldMeta && oldMeta.parentNode === msgEl) {
               msgEl.replaceChild(nextMetaEl, oldMeta);
             } else {
-              const beforeMetaEl = msgEl.querySelector?.(":scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+              const beforeMetaEl = msgEl.querySelector?.(":scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || beforeFoot;
               if (beforeMetaEl && beforeMetaEl.parentNode === msgEl) msgEl.insertBefore(nextMetaEl, beforeMetaEl);
               else msgEl.appendChild(nextMetaEl);
               layoutChanged = true;

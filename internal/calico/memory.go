@@ -582,11 +582,64 @@ func (sp *Super) unflushedConversationSnapshotLocked(maxTurns, maxBytes int) str
 	return b.String()
 }
 
+const (
+	maxOpenTodosInMessages  = 8
+	openTodoSummaryMaxRunes = 24
+)
+
+func formatOpenTodosSummaryLine(pending, todos []PendingItem) string {
+	openTodos := make([]PendingItem, 0, len(todos)+len(pending))
+	seen := make(map[string]bool, len(todos)+len(pending))
+	for _, p := range todos {
+		if p.ID != "" && !seen[p.ID] {
+			seen[p.ID] = true
+			openTodos = append(openTodos, p)
+		}
+	}
+	for _, p := range pending {
+		if p.ID != "" && !seen[p.ID] && (p.Kind == "check" || (p.Check && len(p.Options) == 0)) {
+			seen[p.ID] = true
+			openTodos = append(openTodos, p)
+		}
+	}
+	if len(openTodos) == 0 {
+		return ""
+	}
+	sort.SliceStable(openTodos, func(i, j int) bool {
+		if !openTodos[i].At.Equal(openTodos[j].At) {
+			return openTodos[i].At.Before(openTodos[j].At)
+		}
+		ni, nj := idNum(openTodos[i].ID), idNum(openTodos[j].ID)
+		if ni != nj {
+			return ni < nj
+		}
+		return openTodos[i].ID < openTodos[j].ID
+	})
+	if len(openTodos) > maxOpenTodosInMessages {
+		openTodos = openTodos[:maxOpenTodosInMessages]
+	}
+	parts := make([]string, 0, len(openTodos))
+	for _, td := range openTodos {
+		sum := clipTaskIndexCol(td.Summary, openTodoSummaryMaxRunes)
+		if sum == "" {
+			sum = td.ID
+		}
+		part := td.ID + " " + sum
+		if td.RemindAt != nil && !td.RemindAt.IsZero() {
+			part += " · remind " + td.RemindAt.Format("01-02 15:04")
+		}
+		parts = append(parts, part)
+	}
+	return "Open todos, oldest first, dismiss when done: " + strings.Join(parts, " | ")
+}
+
 // writeMessages records recent Human + Calico conversation turns and appends a
-// compact deduplicated list of active topics from the last 24 hours.
+// compact deduplicated list of active topics from the last 24 hours plus open
+// human todos (--check cards) so the Router can close them when completed.
 func (sp *Super) writeMessages() error {
 	sp.msgWriteMu.Lock()
 	defer sp.msgWriteMu.Unlock()
+	now := sp.now()
 	sp.mu.Lock()
 	if sp.dir == "" {
 		sp.mu.Unlock()
@@ -600,7 +653,9 @@ func (sp *Super) writeMessages() error {
 			lines = append(lines, bullet)
 		}
 	}
-	activeTopics := sp.recentActiveTopicsLocked(time.Now())
+	activeTopics := sp.recentActiveTopicsLocked(now)
+	pending, todos := sp.pendingAndTodosLocked(now)
+	openTodosLine := formatOpenTodosSummaryLine(pending, todos)
 	sp.mu.Unlock()
 	var b strings.Builder
 	b.WriteString("# Recent conversation between the human and Calico (written by the hub, oldest first)\n")
@@ -614,7 +669,12 @@ func (sp *Super) writeMessages() error {
 		b.WriteString(strings.Join(activeTopics, " | "))
 		b.WriteString("\n")
 	}
-	if len(lines) == 0 && len(activeTopics) == 0 {
+	if openTodosLine != "" {
+		b.WriteString("\n")
+		b.WriteString(openTodosLine)
+		b.WriteString("\n")
+	}
+	if len(lines) == 0 && len(activeTopics) == 0 && openTodosLine == "" {
 		b.WriteString("\n")
 	}
 	if err := os.MkdirAll(memDir, 0o700); err != nil {

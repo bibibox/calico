@@ -2124,7 +2124,7 @@
   const SEL_SHARE_STRIP_SEL = [
     "button", "script", "style", "noscript", "[hidden]", ".katex-mathml",
     ".md-code-bar", ".md-code-fold-btn", ".md-float-acts", ".md-table-acts", ".md-task-box",
-    ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
+    ".msg-acts", ".msg-suggest-row", ".re", ".re-draft", ".src-badge", ".pin-ind",
     ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn", ".td-grounding-btn",
     ".decision-wrap", ".reply-opts", ".reply-receipt", ".reply-receipt-wrap", ".reply-inline",
     ".inplace-receipts", ".mine-state-bar", ".mine-reply-row", ".silent-ack-slot",

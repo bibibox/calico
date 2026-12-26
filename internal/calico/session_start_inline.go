@@ -98,14 +98,22 @@ func sliceMessagesTailByEntry(raw []byte, disp string, budget int) (string, bool
 		lines = lines[:len(lines)-1]
 	}
 
-	var activeTopicsLine string
-	if len(lines) > 0 && strings.HasPrefix(lines[len(lines)-1], "Active topics ") {
-		activeTopicsLine = lines[len(lines)-1]
+	var footerLines []string
+	for len(lines) > 0 {
+		last := lines[len(lines)-1]
+		if !strings.HasPrefix(last, "Open todos, ") && !strings.HasPrefix(last, "Active topics ") {
+			break
+		}
+		footerLines = append(footerLines, last)
 		lines = lines[:len(lines)-1]
 		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 			lines = lines[:len(lines)-1]
 		}
 	}
+	for i, j := 0, len(footerLines)-1; i < j; i, j = i+1, j-1 {
+		footerLines[i], footerLines[j] = footerLines[j], footerLines[i]
+	}
+	activeTopicsLine := strings.Join(footerLines, "\n\n")
 
 	// Group complete "- " conversation entries. Leading title lines (e.g. "# Recent ...")
 	// are skipped when slicing so the full budget goes to the newest entries.

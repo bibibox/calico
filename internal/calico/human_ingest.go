@@ -20,6 +20,7 @@ type humanWrite struct {
 	entries   map[string]*Entry
 	approvals map[string]*approvalToken
 	threads   map[string]*Thread
+	timers    map[string]*Timer
 	triggers  []*Trigger
 	origin    *FeishuOriginRecord
 	cardID    string
@@ -48,6 +49,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Triggers: sp.st.Triggers,
 		Entries:  make([]*Entry, len(sp.st.Entries), len(sp.st.Entries)+1),
 		Threads:  maps.Clone(sp.st.Threads), Workers: sp.st.Workers,
+		Timers: make([]*Timer, len(sp.st.Timers)),
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
 		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID, readAhead: sp.st.readAhead,
 		offWindowAcks: maps.Clone(sp.st.offWindowAcks), routerKV: maps.Clone(sp.st.routerKV),
@@ -56,6 +58,11 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		if e != nil {
 			cp := *e
 			st.Entries[i] = &cp // the decision rules replace Pick instead of editing it in place
+		}
+	}
+	for i, t := range sp.st.Timers {
+		if t != nil {
+			st.Timers[i] = cloneTimer(t)
 		}
 	}
 	next := &Super{
@@ -71,7 +78,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 			entryCache:     make(map[string]*Entry, len(sp.entryCache)),
 			approvalLoaded: sp.approvalLoaded, approvalTokens: make(map[string]*approvalToken, len(sp.approvalTokens)),
 			notifyBuf:  slices.Clone(sp.notifyBuf),
-			humanWrite: &humanWrite{entries: map[string]*Entry{}, approvals: map[string]*approvalToken{}, threads: map[string]*Thread{}},
+			humanWrite: &humanWrite{entries: map[string]*Entry{}, approvals: map[string]*approvalToken{}, threads: map[string]*Thread{}, timers: map[string]*Timer{}},
 		},
 	}
 	for id, e := range sp.entryCache {
@@ -217,6 +224,15 @@ func (sp *Super) writeHumanReceipt(tx sqlExecer, next *Super, key humanKey) (boo
 			return false, fmt.Errorf("update human approval: %w", err)
 		}
 	}
+	for _, tm := range h.timers {
+		raw, err := json.Marshal(tm)
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(`INSERT INTO timers(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`, tm.ID, string(raw)); err != nil {
+			return false, fmt.Errorf("update linked timer: %w", err)
+		}
+	}
 	if len(h.triggers) > 0 {
 		if err := execOneChangedRow(tx, upsertKVSQL, "seq", strconv.Itoa(next.st.Seq)); err != nil {
 			return false, err
@@ -304,6 +320,18 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 	sp.st.Entries = append(sp.st.Entries, next.st.Entries[len(sp.st.Entries):]...)
 	sp.st.Triggers = append(sp.st.Triggers, h.triggers...)
 	maps.Copy(sp.st.Threads, h.threads)
+	if len(h.timers) > 0 {
+		for _, t := range sp.st.Timers {
+			if t == nil {
+				continue
+			}
+			if upd := h.timers[t.ID]; upd != nil {
+				t.Enabled = upd.Enabled
+				t.For = upd.For
+				t.Runs = cloneTimerRuns(upd.Runs)
+			}
+		}
+	}
 	sp.st.PendingIDs, sp.st.Dismissed = next.st.PendingIDs, next.st.Dismissed
 	sp.st.ClosedTopics = next.st.ClosedTopics
 	sp.st.Seq, sp.st.LastReadEntryID, sp.st.readAhead = next.st.Seq, next.st.LastReadEntryID, next.st.readAhead
@@ -322,6 +350,9 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 		for id := range h.threads {
 			delete(sp.saved.threads, id)
 			delete(sp.saved.search, "thread:"+id)
+		}
+		for id := range h.timers {
+			delete(sp.saved.timers, id)
 		}
 		for _, key := range []string{"seq", "pending_ids", "dismissed", "closed_topics", "last_read_entry_id", kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, dreamSkillSuggestionsKVKey} {
 			delete(sp.saved.kv, key)

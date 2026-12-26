@@ -90,7 +90,7 @@ func (sp *Super) snapshotMessagesLocked() (*State, map[string]*Entry) {
 	}
 	for i, t := range sp.st.Timers {
 		if t != nil {
-			st.Timers[i] = &Timer{Enabled: t.Enabled, Thread: t.Thread, Spec: t.Spec, Topic: t.Topic, NextRun: t.NextRun}
+			st.Timers[i] = &Timer{Enabled: t.Enabled, Thread: t.Thread, Spec: t.Spec, Topic: t.Topic, For: t.For, NextRun: t.NextRun}
 		}
 	}
 	cached := make(map[string]*Entry, len(sp.entryCache))
@@ -227,6 +227,10 @@ func (h historySnapshot) loadEntryLinks(ctx context.Context, db *sql.DB, st *Sta
 			if e.InPlace && e.Re != nil {
 				next = append(next, e.Re.Entry)
 			}
+			// Follow superseded By chains so timer anchors resolve off-window cards.
+			if e.Pick != nil && e.Pick.State == PickStateSuperseded && e.Pick.By != "" {
+				next = append(next, e.Pick.By)
+			}
 			if cleanTopic(e.Topic) != "" {
 				continue
 			}
@@ -282,6 +286,13 @@ func pendingHistoryRoots(st *State) []string {
 	for _, e := range st.Entries {
 		if e != nil && e.Role == "calico" && (e.Check || len(e.Options) > 0) && e.Pick == nil && !st.Dismissed[e.ID] {
 			roots = append(roots, e.ID)
+		}
+	}
+	for _, t := range st.Timers {
+		if t != nil && t.Enabled {
+			if fid := normalizeEntryIDToken(t.For); fid != "" {
+				roots = append(roots, fid)
+			}
 		}
 	}
 	return roots

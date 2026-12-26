@@ -1163,11 +1163,12 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		artifacts = []notebookArtifact{}
 	}
 
-	// 3. Upcoming enabled timers (sorted by NextRun asc).
+	// 3. Upcoming enabled timers (sorted by NextRun asc), excluding card-linked
+	//    reminders: a todo's shows on its row, an option card's in the timer list.
 	var timerItems []notebookTimer
 	const maxNotebookTimers = 20
 	for _, tm := range timers {
-		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() {
+		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() || strings.TrimSpace(tm.For) != "" {
 			continue
 		}
 		timerItems = append(timerItems, notebookTimer{

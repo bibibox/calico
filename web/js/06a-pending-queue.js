@@ -198,18 +198,19 @@
     return _activeTodoCache.val;
   }
 
+  function activeTodoIdSet(entries = null) {
+    const ids = new Set(), list = sup.todos || [];
+    if (!list.length) return ids;
+    entries ||= pendingSays.length ? chatEntries() : sup.entries;
+    for (const td of list) if (td?.id && !isPendingChatDelete(td.id) && !optimisticallyResolved(td, entries)) ids.add(td.id);
+    return ids;
+  }
   function activeCardPendingIdSet() {
-    const ids = new Set();
+    const entries = pendingSays.length ? chatEntries() : sup.entries, ids = activeTodoIdSet(entries);
     for (const p of activePending()) if (p?.id) ids.add(p.id);
-    const topics = sup.topics || [];
-    if (topics.length) {
-      const entries = pendingSays.length ? chatEntries() : sup.entries;
-      for (const t of topics) {
-        if (!t || t.closed || !t.pending_ids?.length) continue;
-        for (const id of t.pending_ids) {
-          if (id && !ids.has(id) && !isPendingChatDelete(id) && !optimisticallyResolved(id, entries)) ids.add(id);
-        }
-      }
+    for (const t of sup.topics || []) {
+      if (!t || t.closed || !t.pending_ids?.length) continue;
+      for (const id of t.pending_ids) if (id && !ids.has(id) && !isPendingChatDelete(id) && !optimisticallyResolved(id, entries)) ids.add(id);
     }
     return ids;
   }
@@ -442,6 +443,7 @@
 
   function renderPendingBar(opts = {}) {
     renderPinsUI();
+    if (typeof renderNbTodos === "function") renderNbTodos();
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap || !bar || !listEl) return;
     const pend = unifiedPendingQueue(), total = pend.length;
@@ -454,7 +456,7 @@
       if (pendingListSig !== "") listEl.innerHTML = "";
       pendingBarSig = pendingListSig = "";
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
     const activeItem = pend[0];
     const canExpand = total >= 2 || activeItem.kind === "ask";
@@ -470,7 +472,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
       if (!opts.skipJump) updateSuperJump();
-      return;
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
 
     const entries = opts.entries || chatEntries();
@@ -559,7 +561,7 @@
       listEl.hidden = true;
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
     }
-    if (!opts.skipJump) updateSuperJump();
+    if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   async function dismissPending(id, opts = null) {
@@ -570,6 +572,7 @@
       if (view === "calico") renderSuper(snap ? { restore: snap } : undefined);
       else {
         renderCalicoThreadsMenu();
+        if (typeof renderNbTodos === "function") renderNbTodos();
         if (activeThreadRoot) syncThreadDrawer();
       }
     };

@@ -151,6 +151,7 @@
     const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const supPendingIds = new Set((sup.pending || []).map((p) => p?.id).filter(Boolean));
     const entriesForPending = pendingSays.length ? chatEntries() : sup.entries;
+    const todoIds = activeTodoIdSet(entriesForPending);
     const isTopicPendingIdOpen = (id) => {
       if (!id || isPendingChatDelete(id)) return false;
       if (supPendingIds.has(id)) return pendingById.has(id);
@@ -161,7 +162,7 @@
       pickedReplyOpts.size ? [...pickedReplyOpts.keys()].join(",") : "",
       pendingSays.length ? String(pendingSays[pendingSays.length - 1]?._localId || pendingSays.length) : "",
     ].join(";");
-    const pendingKey = [...pendingById].map(([id, kind]) => id + ":" + kind).join(",") + "|" + localPendingResKey;
+    const pendingKey = [...pendingById].map(([id, kind]) => id + ":" + kind).join(",") + "|" + [...todoIds].join(",") + "|" + localPendingResKey;
     const activeWorkersKey = topics.map((t) => (t?.active_workers || []).map((n) => {
       const w = workerByName.get(n);
       const a = agentByName.get(n);
@@ -185,16 +186,25 @@
       const th = topicThread(topic, empty);
       const isClosed = !!topic.closed;
       const unread = !isClosed && isTopicVisuallyUnread(th, topic);
-      let pendingKind = isClosed ? "" : (topic.pending_kind || ""), pendingTargetId = isClosed ? "" : (topic.focus_id || "");
-      if (!isClosed && (topic.stuck || !pendingTargetId || !isTopicPendingIdOpen(pendingTargetId))) {
-        // Select the next published decision if this one was just resolved locally.
-        pendingKind = pendingTargetId = "";
-        for (const id of topic.pending_ids || []) {
-          if (!isTopicPendingIdOpen(id)) continue;
-          const kind = pendingById.get(id) || topic.pending_kind || "check";
-          if (pendingKind === "opt" && kind !== "opt") continue;
-          pendingKind = kind;
-          pendingTargetId = id;
+      let pendingKind = "", pendingTargetId = "", hadTodoPending = false;
+      if (!isClosed) {
+        const rawPendIds = Array.isArray(topic.pending_ids) ? topic.pending_ids : [];
+        if (rawPendIds.length) {
+          for (const id of rawPendIds) {
+            if (!isTopicPendingIdOpen(id)) continue;
+            if (todoIds.has(id)) { hadTodoPending = true; continue; }
+            const kind = pendingById.get(id) || topic.pending_kind || "check";
+            if (pendingKind === "opt" && kind !== "opt") continue;
+            pendingKind = kind; pendingTargetId = id;
+          }
+        } else if (topic.pending_kind) {
+          const fid = topic.focus_id || "";
+          if (fid && todoIds.has(fid)) {
+            hadTodoPending = true;
+          } else if (!topic.stuck && fid && isTopicPendingIdOpen(fid)) {
+            pendingKind = topic.pending_kind;
+            pendingTargetId = fid;
+          }
         }
       }
       const pending = !!pendingKind;
@@ -209,6 +219,10 @@
       const inProgress = hasActiveWorker || pending || (hasCalicoBusy && hasTopic) || hasWaitingTimer;
       const progress = topic.progress;
       const isStub = th.totalCount < 3 && !inProgress && !progress;
+      const hasTodoRef = hadTodoPending || todoIds.has(topic.root_id) || todoIds.has(topic.latest_id);
+      const hasTopicContext = !!th.topic || isPinned || hasActiveWorker || hasBlockedWorker || hasWaitingTimer || !!progress;
+      if (!hasTopicContext && th.totalCount < 3 && (pendingKind === "check" || hasTodoRef)) continue;
+      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCalicoBusy && !pending && th.totalCount <= 1 && hasTodoRef) continue;
       if (isStub && !unread && !th.topic && !isPinned) continue;
       const latestAt = toValidTs(th.latest?.at);
       const recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;

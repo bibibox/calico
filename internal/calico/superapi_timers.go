@@ -143,6 +143,8 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		SessionLink string `json:"session_link"`
 		// CheckCmd: a local pre-check run before waking Calico (timer_check.go).
 		CheckCmd string `json:"check_cmd"`
+		// For: the open --check/--opt card this timer reminds about.
+		For string `json:"for"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -166,12 +168,18 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	rawFor := strings.TrimSpace(body.For)
+	if rawFor != "" && body.Kind == timerKindReminder {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": errReminderFor})
+		return
+	}
 	topic, err := normalizeTopicInput(body.Topic)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	next, err := parseSpec(body.Spec, time.Now())
+	sp := s.sup
+	next, err := parseSpec(body.Spec, sp.now())
 	if err != nil || strings.TrimSpace(body.Text) == "" {
 		msg := "text is required"
 		if err != nil {
@@ -186,7 +194,6 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	if body.Kind == timerKindReminder {
 		body.Owner = "you" // a reminder is the human's: never captures Calico's active topic
 	}
-	sp := s.sup
 	sp.mu.Lock()
 	target, targetID, err := sp.timerTargetLocked(body.Target)
 	if err != nil {
@@ -194,11 +201,19 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
+	var forAnchor string
+	if rawFor != "" {
+		if forAnchor = sp.liveAnchorLocked(rawFor); forAnchor == "" {
+			sp.mu.Unlock()
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": errTimerForClosed})
+			return
+		}
+	}
 	if topic == "" && (body.Owner == "" || isRouterCreatedBy(body.Owner)) {
 		topic = sp.captureActiveTurnTopicLocked(body.Thread)
 	}
 	t := &Timer{ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: target, TargetID: targetID,
-		Topic: topic, Text: body.Text, SessionLink: link, CheckCmd: checkCmd, NextRun: next, Enabled: true, Owner: body.Owner, Kind: body.Kind}
+		Topic: topic, Text: body.Text, SessionLink: link, CheckCmd: checkCmd, For: forAnchor, NextRun: next, Enabled: true, Owner: body.Owner, Kind: body.Kind}
 	sp.st.Timers = append(sp.st.Timers, t)
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
@@ -209,7 +224,11 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, view)
 }
 
-const errReminderCheckCmd = "check_cmd is for timers that wake Calico, not reminders"
+const (
+	errReminderCheckCmd = "check_cmd is for timers that wake Calico, not reminders"
+	errReminderFor      = "for is for timers that wake Calico, not reminders"
+	errTimerForClosed   = "for must reference an open --check or --opt card"
+)
 
 // checkTimerCheckCmd reports whether r may set check_cmd, a shell command the
 // Hub runs: only its own computer's CLI may. It answers the request if not.
@@ -255,7 +274,7 @@ func (s *Server) superUpdateTimer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg}) }
-	for _, f := range []*string{body.Spec, body.Text, body.Thread, body.Target, body.CheckCmd} {
+	for _, f := range []*string{body.Spec, body.Text, body.Thread, body.Target, body.CheckCmd, body.For} {
 		if f != nil {
 			*f = strings.TrimSpace(*f)
 		}
@@ -298,6 +317,7 @@ type timerUpdate struct {
 	Target   *string `json:"target"`
 	Topic    *string `json:"topic"`
 	CheckCmd *string `json:"check_cmd"`
+	For      *string `json:"for"`
 }
 
 // updateTimer applies u, whose spec next runs at next, and returns the answer.
@@ -316,6 +336,23 @@ func (sp *Super) updateTimer(id string, u timerUpdate, next time.Time, localCLI 
 		return fail(http.StatusConflict, "timer "+id+" is running its check_cmd; retry in a moment")
 	case t.Kind == timerKindReminder && (u.CheckCmd != nil && *u.CheckCmd != "" || u.Target != nil && *u.Target != ""):
 		return fail(http.StatusBadRequest, "a reminder is for you: it takes no check_cmd or target")
+	case t.Kind == timerKindReminder && u.For != nil && *u.For != "":
+		return fail(http.StatusBadRequest, errReminderFor)
+	}
+	forID := t.For
+	if u.For != nil {
+		forID = *u.For
+	}
+	if forID != "" && (u.For != nil || u.Spec != nil) {
+		// A closed card voids its reminder, so rescheduling one would never fire.
+		anchor := sp.liveAnchorLocked(forID)
+		switch {
+		case anchor == "" && u.For != nil:
+			return fail(http.StatusBadRequest, errTimerForClosed)
+		case anchor == "":
+			return fail(http.StatusConflict, "timer "+id+" is linked to "+forID+", which is closed; add a new timer instead")
+		}
+		forID = anchor
 	}
 	if u.Target != nil {
 		name, runID, err := sp.timerTargetLocked(*u.Target)
@@ -339,6 +376,7 @@ func (sp *Super) updateTimer(id string, u timerUpdate, next time.Time, localCLI 
 	if u.CheckCmd != nil {
 		t.CheckCmd = *u.CheckCmd
 	}
+	t.For = forID
 	if isActiveOneShotTimer(t) && normalizeThreadID(t.Thread) == mainThread && t.Topic != "" {
 		sp.reviveClosedTopicLocked(t.Topic, "", "", true)
 	}

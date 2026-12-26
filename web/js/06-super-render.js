@@ -2408,7 +2408,7 @@
         patchAddedCount = patched.added || 0;
         patchWasFullRebuild = !!patched.patchFullRebuild;
         if (patched.patchFullRebuild || patched.added > 0) wkEnterSkipped = true;
-        if (patched.earlyReturn) return;
+        if (!syncComposerSuggest({ entries: allEntries, knownEntries, onbActiveNow }) && patched.earlyReturn) return;
       }
       reconcileSuperScroll(scroller, box, {
         opts, allEntries, forceBottom, holdRestore, atBottom, suppressAutoBottom,
@@ -2432,5 +2432,6 @@
       }
       renderCalicoThreadsMenu(knownThreadInfo, knownEntries);
       syncTurnNav();
+      syncComposerSuggest({ entries: allEntries, knownEntries, onbActiveNow });
     }
   }

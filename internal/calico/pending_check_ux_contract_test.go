@@ -51,9 +51,9 @@ func TestPendingCheckUXContracts(t *testing.T) {
 	contains(i18n, `"calico.handledBtn": "Done"`, "en settled label")
 	notContains(i18n, `"calico.markHandled": "Mark done"`, "old ambiguous EN action copy removed")
 
-	// ── app.js: hollow-box icon constant (outline rect, never a filled check) ─
-	contains(app, "const ICON_CHECK_BOX", "hollow box icon constant exists")
-	contains(app, `<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>`, "hollow rounded-square glyph")
+	// ── app.js: hollow-ring icon constant (outline circle, never a filled check) ─
+	contains(app, "const ICON_CHECK_BOX", "hollow ring icon constant exists")
+	contains(app, `<circle cx="12" cy="12" r="8"/>`, "hollow circle glyph")
 	contains(app, "const ICON_ACK_DONE", "settled check icon constant exists")
 
 	// ── app.js: the --check branch splits pending action vs settled receipt ──

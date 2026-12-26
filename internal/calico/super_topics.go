@@ -1077,7 +1077,7 @@ func activeWaitingTimersByTopic(st *State) map[string]WaitingTimerView {
 	}
 	var byTopic map[string]WaitingTimerView
 	for _, t := range st.Timers {
-		if !isActiveOneShotTimer(t) || normalizeThreadID(t.Thread) != mainThread {
+		if !isActiveOneShotTimer(t) || normalizeThreadID(t.Thread) != mainThread || strings.TrimSpace(t.For) != "" {
 			continue
 		}
 		tp := cleanTopic(t.Topic)
@@ -2803,6 +2803,9 @@ func projectTopicsWithBusy(groups []SuperTopicView, now time.Time, st *State, pe
 			g.Unread = false
 			g.FocusID = g.LatestID
 			g.Preview, g.PreviewRole = origPreview, origPreviewRole
+		}
+		if g.Topic == "" && g.TotalCount <= 1 && g.PendingKind == "check" && !g.Pinned && len(g.Workers) == 0 && len(g.ActiveWorkers) == 0 && !g.HasWaitingTimer && g.Progress == nil && !g.Stuck && !g.RouterBusy {
+			continue
 		}
 		conversation := g.TotalCount > 1 || g.Topic != ""
 		active := !g.Closed && (g.Pinned || (g.RouterBusy && conversation) || g.HasWaitingTimer || len(g.ActiveWorkers) > 0 || g.PendingKind != "" || g.Progress != nil)

@@ -586,8 +586,8 @@ async function runSuite(label, appSrc) {
   const order = rows.map((h) => (h.match(/data-th-pick="([^"]+)"/) || [])[1]);
   assert.deepEqual(
     order,
-    ["chk1", "ut1", "opt1", "mix1", "run3", "run1", "his1"],
-    label + ": sidebar must sort Tier 0 (pending DESC: chk1 -5m, ut1 -6m, opt1 -8m, mix1 -9m) > Tier 1 (running DESC: run3 -2m, run1 -4m) > Tier 2 (history: his1 -1m); got " + JSON.stringify(order)
+    ["chk1", "opt1", "mix1", "run3", "run1", "his1"],
+    label + ": sidebar must sort Tier 0 (named pending DESC: chk1 -5m, opt1 -8m, mix1 -9m; standalone untagged --check ut1 stays in pending bar only) > Tier 1 (running DESC: run3 -2m, run1 -4m) > Tier 2 (history: his1 -1m); got " + JSON.stringify(order)
   );
 
   const rowOf = (id) => rows.find((h) => h.includes('data-th-pick="' + id + '"')) || "";

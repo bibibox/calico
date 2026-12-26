@@ -227,6 +227,18 @@ func (sp *Super) runDueTimerCheck(parent context.Context, chk dueTimerCheck) {
 	if tm == nil {
 		return
 	}
+	if forID := normalizeEntryIDToken(tm.For); forID != "" && sp.liveAnchorLocked(forID) == "" {
+		end := now
+		tm.Enabled = false
+		tm.Runs = prependTimerRun(tm.Runs, TimerRun{
+			FiredAt: chk.firedAt,
+			EndedAt: &end,
+			Status:  timerRunStatusSilent,
+			Summary: "linked card closed",
+		})
+		sp.changedLocked()
+		return
+	}
 	if silent {
 		end := now
 		tm.FireCount++

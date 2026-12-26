@@ -1058,7 +1058,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
   const p0ThreadHtml = threadBox.innerHTML;
   assert.ok(p0ThreadHtml.includes('data-ack="e2"'), "pending check button keeps data-ack hook");
   assert.ok(p0ThreadHtml.includes('class="reply-ack"'), "pending check button uses .reply-ack");
-  assert.ok(p0ThreadHtml.includes('class="reply-ack-box"') && p0ThreadHtml.includes('<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>'), "pending check button uses hollow rounded-square icon");
+  assert.ok(p0ThreadHtml.includes('class="reply-ack-box"') && p0ThreadHtml.includes('<circle cx="12" cy="12" r="8"/>'), "pending check button uses hollow circle icon");
   assert.ok(p0ThreadHtml.includes("标为已处理"), "pending check button reads 标为已处理");
   assert.ok(!p0ThreadHtml.includes("reply-ack-done"), "unclicked card must not render the settled receipt");
   assert.ok(!p0ThreadHtml.includes("M5 12.5l4.5 4.5L19 7.5"), "unclicked card must not use the completed check glyph");
@@ -1069,7 +1069,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.ok(!pendingBarHtml.includes("待你确认"), "pending bar must not read 待你确认");
   // Single-item collapsed bar now exposes the same hollow-check one-click done.
   assert.ok(pendingBarHtml.includes('class="pending-done" data-dismiss="e2"'), "single bar uses .pending-done data-dismiss");
-  assert.ok(pendingBarHtml.includes('<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>'), "single bar done button uses hollow box icon");
+  assert.ok(pendingBarHtml.includes('<circle cx="12" cy="12" r="8"/>'), "single bar done button uses hollow circle icon");
   assert.ok(pendingBarHtml.includes('title="标为已处理"') && pendingBarHtml.includes('aria-label="标为已处理"'), "pending done control must use 标为已处理 title/aria");
   assert.ok(!pendingBarHtml.includes('class="pending-x" data-dismiss'), "dismiss control no longer uses the X button class");
 
@@ -1087,7 +1087,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.setSup({ router: { status: "idle" }, entries: legacyEntries, workers: [], pinned: [] });
   T.renderSuper({ force: true });
   const legacyHtml = threadBox.innerHTML;
-  assert.ok(legacyHtml.includes('data-ack="e1"') && legacyHtml.includes("标为已处理") && legacyHtml.includes('class="reply-ack-box"') && legacyHtml.includes('<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>'), "legacy fallback keeps pure --check actionable with hollow icon + 标为已处理");
+  assert.ok(legacyHtml.includes('data-ack="e1"') && legacyHtml.includes("标为已处理") && legacyHtml.includes('class="reply-ack-box"') && legacyHtml.includes('<circle cx="12" cy="12" r="8"/>'), "legacy fallback keeps pure --check actionable with hollow circle icon + 标为已处理");
   assert.ok(!legacyHtml.includes("已处理</button>"), "legacy fallback must not render the old done-label button");
 
   // 12b) #t16866 end-to-end state sync: expanded bar rows each carry a light
@@ -1127,7 +1127,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
     assert.ok(uxList.indexOf('aria-label="标为已处理"') !== -1, "row " + uxId + " done control labelled");
   }
   assert.equal((uxList.match(/data-dismiss="/g) || []).length, 3, "exactly 3 row dismiss buttons");
-  assert.ok(uxList.includes('<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/>'), "row done buttons use hollow box icon");
+  assert.ok(uxList.includes('<circle cx="12" cy="12" r="8"/>'), "row done buttons use hollow circle icon");
   await T.dismissPending("e2");
   await wait(0);
   const dismissCalls = fetchCalls.filter((c) => c.url === "/api/super/dismiss");

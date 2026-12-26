@@ -1952,6 +1952,7 @@
     if (!col) return;
     if (parked) {
       if (typeof finishDrawerGlide === "function") finishDrawerGlide(true);
+      if (typeof syncComposerSuggest === "function") syncComposerSuggest({ ui: 1 });
       clearSuperEnterMarks($("#super-thread"));
       clearSuperFlipMarks($("#super-thread"));
       gmIn(col, "");
@@ -2346,6 +2347,7 @@
         }
         syncCalicoResizeBaseline();
         updateSuperJump();
+        if (typeof syncComposerSuggest === "function") syncComposerSuggest({ ui: 1 });
       } else if (!preferUnreadAnchor) {
         unreadAnchorApplied = true;
         renderSuper({ force: needRebuild, restore: saved });

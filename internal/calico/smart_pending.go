@@ -124,11 +124,207 @@ func entryTopicWithHistory(e *Entry, byID map[string]*Entry, workers map[string]
 	return ""
 }
 
-// pendingForThreadLocked computes active unanswered --opt and --check Calico
+// pendingAndTodosForThreadLocked computes hot composer-bar pending items and
+// notebook todos for thread (empty defaults to chat:main).
+func (sp *Super) pendingAndTodosLocked(now time.Time) ([]PendingItem, []PendingItem) {
+	p, td, _ := pendingAndTodosForThread(sp.st, mainThread, now, pendingMaxAge, sp.entryByIDCachedLocked)
+	return p, td
+}
+
+// allOpenPendingLocked returns both hot pending items and notebook todos in
+// chat:main so resolution hooks (e.g. external card sync) see all open cards.
+func (sp *Super) allOpenPendingLocked(now time.Time) []PendingItem {
+	p, td := sp.pendingAndTodosLocked(now)
+	if len(td) == 0 {
+		return p
+	}
+	out := make([]PendingItem, 0, len(p)+len(td))
+	out = append(out, p...)
+	out = append(out, td...)
+	return out
+}
+
+// liveAnchor follows Pick.State=="superseded" By pointers (up to 8 hops,
+// cycle-safe) and returns the currently open --check/--opt entry ID, or "" if
+// the chain ends at a closed, dismissed, picked, replied-to, or non-action card.
+func liveAnchor(st *State, id string, lookup func(string) *Entry, resolvedByReply func(*Entry) bool) string {
+	curID := normalizeEntryIDToken(id)
+	if st == nil || curID == "" || lookup == nil {
+		return ""
+	}
+	visited := make(map[string]bool, 8)
+	for hop := 0; hop <= 8 && curID != ""; hop++ {
+		if visited[curID] {
+			return ""
+		}
+		visited[curID] = true
+		e := lookup(curID)
+		if e == nil || e.Role != "calico" {
+			return ""
+		}
+		// Follow superseded chains before checking st.Dismissed because
+		// markCardSupersededLocked records both Pick.State=superseded and Dismissed[id]=true.
+		if e.Pick != nil && e.Pick.State == PickStateSuperseded {
+			nextID := normalizeEntryIDToken(e.Pick.By)
+			if nextID == "" || nextID == curID {
+				return ""
+			}
+			curID = nextID
+			continue
+		}
+		if len(cleanOptions(e.Options)) == 0 && !e.Check {
+			return ""
+		}
+		// A receded card is still open: it left the pending bar, but nobody answered it.
+		if st.Dismissed[curID] || (e.Pick != nil && e.Pick.State != PickStateReceded) {
+			return ""
+		}
+		if resolvedByReply != nil && resolvedByReply(e) {
+			return ""
+		}
+		return curID
+	}
+	return ""
+}
+
+// liveAnchorLocked resolves id along superseded By chains under sp.mu, taking
+// in-memory user reply closures into account.
+func (sp *Super) liveAnchorLocked(id string) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	curID := normalizeEntryIDToken(id)
+	if curID == "" {
+		return ""
+	}
+	st := sp.st
+	es := st.Entries
+	byID := make(map[string]*Entry, len(es))
+	idxByID := make(map[string]int, len(es))
+	parentOf := make(map[string]string, len(es))
+	type userReplyRef struct {
+		idx int
+		ent *Entry
+	}
+	var userReplies []userReplyRef
+	for i, x := range es {
+		if x == nil || x.ID == "" {
+			continue
+		}
+		byID[x.ID] = x
+		idxByID[x.ID] = i
+		if x.Re != nil && x.Re.Entry != "" {
+			parentOf[x.ID] = x.Re.Entry
+			if x.Role == "user" {
+				userReplies = append(userReplies, userReplyRef{idx: i, ent: x})
+			}
+		}
+	}
+	lookup := func(eid string) *Entry {
+		if found := byID[eid]; found != nil {
+			return found
+		}
+		return sp.entryByIDCachedLocked(eid)
+	}
+	resolvedByReply := func(e *Entry) bool {
+		if e == nil || len(userReplies) == 0 {
+			return false
+		}
+		th := normalizeThreadID(e.Thread)
+		startIdx, ok := idxByID[e.ID]
+		if !ok {
+			startIdx = -1
+			if e.Re != nil && e.Re.Entry != "" {
+				if _, has := parentOf[e.ID]; !has {
+					parentOf[e.ID] = e.Re.Entry
+				}
+			}
+		}
+		eNum := idNum(e.ID)
+		eTopic := normalizeTopicKey(entryTopicWithHistory(e, byID, st.Workers, lookup))
+		for _, ur := range userReplies {
+			if normalizeThreadID(ur.ent.Thread) != th {
+				continue
+			}
+			if startIdx >= 0 && ur.idx <= startIdx {
+				continue
+			}
+			if startIdx < 0 && eNum > 0 && idNum(ur.ent.ID) > 0 && idNum(ur.ent.ID) <= eNum {
+				continue
+			}
+			reID := ur.ent.Re.Entry
+			if reID == e.ID {
+				return true
+			}
+			if inReplyChain(reID, e.ID, parentOf) {
+				nextTopic := effectiveEntryTopicInMap(ur.ent, byID, st.Workers)
+				if topicsConflict(eTopic, nextTopic) {
+					continue
+				}
+				return true
+			}
+		}
+		return false
+	}
+	return liveAnchor(st, curID, lookup, resolvedByReply)
+}
+
+// relinkTimersLocked moves the reminders of card from to the card that replaced
+// it, so deleting the old message can't lose them. Caller holds sp.mu.
+func (sp *Super) relinkTimersLocked(from, to string) {
+	for _, t := range sp.st.Timers {
+		if t != nil && t.Enabled && normalizeEntryIDToken(t.For) == from {
+			t.For = to
+			if sp.humanWrite != nil {
+				sp.humanWrite.timers[t.ID] = cloneTimer(t)
+			}
+		}
+	}
+}
+
+// cancelOrphanedLinkedTimersLocked disables any enabled timer whose linked card
+// (t.For) is no longer open, recording a silent run so closing a todo/card
+// immediately voids its scheduled reminder with zero ghost wakes. Caller holds sp.mu.
+func (sp *Super) cancelOrphanedLinkedTimersLocked(now time.Time) bool {
+	if sp == nil || sp.st == nil || len(sp.st.Timers) == 0 {
+		return false
+	}
+	if now.IsZero() {
+		now = sp.now()
+	}
+	changed := false
+	for _, t := range sp.st.Timers {
+		if t == nil || !t.Enabled {
+			continue
+		}
+		forID := normalizeEntryIDToken(t.For)
+		if forID == "" {
+			continue
+		}
+		if sp.liveAnchorLocked(forID) != "" {
+			continue
+		}
+		end := now
+		t.Enabled = false
+		t.Runs = prependTimerRun(t.Runs, TimerRun{
+			FiredAt: now,
+			EndedAt: &end,
+			Status:  timerRunStatusSilent,
+			Summary: "linked card closed",
+		})
+		if sp.humanWrite != nil {
+			sp.humanWrite.timers[t.ID] = cloneTimer(t)
+		}
+		changed = true
+	}
+	return changed
+}
+
+// pendingForThreadLocked computes active unanswered --opt and hot --check Calico
 // messages in thread (empty defaults to chat:main) within pendingMaxAge (24h).
 //
 // Tracked --opt/--check IDs (st.PendingIDs) fall back to SQLite when an entry
-// has rolled off the 600-entry in-memory window within 24h. Pinned messages are
+// has rolled off the 600-entry in-memory window. Pinned messages are
 // completely separate and never included here.
 // Output is sorted by priority: opt > check, newest first within each kind.
 func (sp *Super) pendingForThreadLocked(thread string, now time.Time) []PendingItem {
@@ -150,6 +346,11 @@ func (sp *Super) pendingForThreadWithIndexLocked(thread string, now time.Time, o
 }
 
 func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Duration, entry func(string) *Entry) ([]PendingItem, superEntryIndex) {
+	pending, _, idx := pendingAndTodosForThread(st, thread, now, optMaxAge, entry)
+	return pending, idx
+}
+
+func pendingAndTodosForThread(st *State, thread string, now time.Time, optMaxAge time.Duration, entry func(string) *Entry) ([]PendingItem, []PendingItem, superEntryIndex) {
 	th := normalizeThreadID(thread)
 	es := st.Entries
 	parentOf := make(map[string]string, len(es))
@@ -172,6 +373,13 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 				userReplies = append(userReplies, userReplyRef{idx: i, ent: x})
 			}
 		}
+	}
+
+	lookup := func(id string) *Entry {
+		if found := byID[id]; found != nil || entry == nil {
+			return found
+		}
+		return entry(id)
 	}
 
 	resolvedByReply := func(e *Entry, startIdx int, eTopic string) bool {
@@ -205,7 +413,54 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		return false
 	}
 
+	resolvedByReplyEntry := func(e *Entry) bool {
+		if e == nil || normalizeThreadID(e.Thread) != th {
+			return false
+		}
+		startIdx, ok := idxByID[e.ID]
+		if !ok {
+			startIdx = -1
+			if e.Re != nil && e.Re.Entry != "" {
+				if _, has := parentOf[e.ID]; !has {
+					parentOf[e.ID] = e.Re.Entry
+				}
+			}
+		}
+		return resolvedByReply(e, startIdx, normalizeTopicKey(entryTopicWithHistory(e, byID, st.Workers, entry)))
+	}
+
+	// Map each open card anchor to the earliest future enabled timer linked via Timer.For.
+	var anchorNextRun map[string]time.Time
+	for _, t := range st.Timers {
+		if t == nil || !t.Enabled || t.NextRun.IsZero() {
+			continue
+		}
+		if normalizeThreadID(t.Thread) != th {
+			continue
+		}
+		forID := normalizeEntryIDToken(t.For)
+		if forID == "" {
+			continue
+		}
+		if !now.IsZero() && !t.NextRun.After(now) {
+			continue
+		}
+		anchor := liveAnchor(st, forID, lookup, resolvedByReplyEntry)
+		if anchor == "" {
+			continue
+		}
+		if anchorNextRun == nil {
+			anchorNextRun = make(map[string]time.Time)
+		}
+		if prev, ok := anchorNextRun[anchor]; !ok || t.NextRun.Before(prev) {
+			anchorNextRun[anchor] = t.NextRun
+		}
+	}
+
+	unboundedAll := now.IsZero() && optMaxAge <= 0
+
 	var out []PendingItem
+	var todos []PendingItem
 	seen := map[string]bool{}
 	considerAction := func(e *Entry, idx int) {
 		if e == nil || e.Role != "calico" || normalizeThreadID(e.Thread) != th || e.ID == "" || seen[e.ID] {
@@ -221,7 +476,9 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		if len(opts) == 0 && !e.Check {
 			return
 		}
-		if !now.IsZero() && !e.At.IsZero() && optMaxAge > 0 && now.Sub(e.At) > optMaxAge {
+		isOpt := len(opts) > 0
+		// Age gate applies only to --opt cards; open --check cards never expire.
+		if isOpt && !now.IsZero() && !e.At.IsZero() && optMaxAge > 0 && now.Sub(e.At) > optMaxAge {
 			return
 		}
 		if idx < 0 && e.Re != nil && e.Re.Entry != "" {
@@ -234,11 +491,11 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 			return
 		}
 		kind := "check"
-		if len(opts) > 0 {
+		if isOpt {
 			kind = "opt"
 		}
 		seen[e.ID] = true
-		out = append(out, PendingItem{
+		item := PendingItem{
 			ID:      e.ID,
 			At:      e.At,
 			Summary: pendingEntrySummary(e, opts),
@@ -246,7 +503,24 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 			Options: opts,
 			Check:   e.Check,
 			Kind:    kind,
-		})
+		}
+		if remAt, ok := anchorNextRun[e.ID]; ok {
+			cp := remAt
+			item.RemindAt = &cp
+		}
+		if isOpt || unboundedAll {
+			out = append(out, item)
+			return
+		}
+		// Single-surface rule for --check cards:
+		//   hot composer bar = no future reminder AND age <= optMaxAge (24h)
+		//   notebook todos   = everything else (aged > 24h OR scheduled reminder)
+		isHot := item.RemindAt == nil && (now.IsZero() || e.At.IsZero() || optMaxAge <= 0 || now.Sub(e.At) <= optMaxAge)
+		if isHot {
+			out = append(out, item)
+		} else {
+			todos = append(todos, item)
+		}
 	}
 
 	for _, id := range st.PendingIDs {
@@ -257,7 +531,7 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		idx := -1
 		if e != nil {
 			idx = idxByID[id]
-		} else {
+		} else if entry != nil {
 			e = entry(id)
 		}
 		considerAction(e, idx)
@@ -280,7 +554,37 @@ func pendingForThread(st *State, thread string, now time.Time, optMaxAge time.Du
 		}
 		return out[i].ID > out[j].ID
 	})
-	return out, superEntryIndex{byID: byID, idxByID: idxByID}
+	sort.SliceStable(todos, func(i, j int) bool {
+		a, b := todos[i], todos[j]
+		ar, br := a.RemindAt != nil, b.RemindAt != nil
+		if ar != br {
+			return !ar // unscheduled todos first (easiest to forget)
+		}
+		if !ar {
+			// Unscheduled: oldest first
+			if !a.At.Equal(b.At) {
+				return a.At.Before(b.At)
+			}
+			ni, nj := idNum(a.ID), idNum(b.ID)
+			if ni != nj {
+				return ni < nj
+			}
+			return a.ID < b.ID
+		}
+		// Scheduled: earliest RemindAt first
+		if !a.RemindAt.Equal(*b.RemindAt) {
+			return a.RemindAt.Before(*b.RemindAt)
+		}
+		if !a.At.Equal(b.At) {
+			return a.At.Before(b.At)
+		}
+		ni, nj := idNum(a.ID), idNum(b.ID)
+		if ni != nj {
+			return ni < nj
+		}
+		return a.ID < b.ID
+	})
+	return out, todos, superEntryIndex{byID: byID, idxByID: idxByID}
 }
 
 // pendingWithin7Days reads the full seven-day history (SQLite + in-memory
@@ -328,7 +632,7 @@ func (sp *Super) pendingWithin7Days(now time.Time) []PendingItem {
 		}
 		return a < b
 	})
-	snapshot := State{Entries: entries, Dismissed: sp.st.Dismissed, Workers: sp.st.Workers}
+	snapshot := State{Entries: entries, Dismissed: sp.st.Dismissed, Workers: sp.st.Workers, Timers: sp.st.Timers}
 	items, _ := pendingForThread(&snapshot, mainThread, now, maxAge, sp.entryByIDCachedLocked)
 	return items
 }
@@ -424,6 +728,7 @@ func (sp *Super) resolvePendingChainForUserReplyLocked(userEntry *Entry, thread 
 		for _, id := range closed {
 			sp.pruneEntryCacheIfUnusedLocked(id)
 		}
+		sp.cancelOrphanedLinkedTimersLocked(sp.now())
 		sp.changedLocked()
 	}
 	return closed
@@ -467,6 +772,7 @@ func (sp *Super) resolveQuotedPendingLocked(target *Entry, thread, text string, 
 	sp.revokeApprovalForEntryLocked(target.ID)
 	sp.persistEntryMutationLocked(target)
 	sp.resolveDreamSkillsForEntryLocked(target.ID, classifyDreamSkillDecisionReason("custom", text), now)
+	sp.cancelOrphanedLinkedTimersLocked(now)
 	sp.dropNotifyBufLocked(map[string]bool{target.ID: true})
 	sp.changedLocked()
 	return true
@@ -1028,6 +1334,9 @@ func (sp *Super) DismissAll(thread string, ids []string) []string {
 			}
 		}
 	}
+	if sp.cancelOrphanedLinkedTimersLocked(now) {
+		dirtyPending = true
+	}
 	if len(dismissed) > 0 {
 		sp.dropNotifyBufLocked(dismissedSet)
 		sp.changedLocked()
@@ -1035,11 +1344,15 @@ func (sp *Super) DismissAll(thread string, ids []string) []string {
 		sp.changedLocked()
 	}
 	hasDB := sp.db != nil
+	dir := sp.dir
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
 	if (len(dismissed) > 0 || dirtyPending) && hasDB {
 		sp.flush()
+	}
+	if (len(dismissed) > 0 || dirtyPending) && dir != "" {
+		sp.writeMessages()
 	}
 	if len(syncIDs) > 0 && mgr != nil {
 		idsCopy := append([]string(nil), syncIDs...)

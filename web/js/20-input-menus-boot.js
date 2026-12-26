@@ -1966,6 +1966,7 @@
     input.addEventListener("keydown", (e) => {
       if (e.defaultPrevented) return;
       if (typeof handleSuperCiteSuggestKeydown === "function" && handleSuperCiteSuggestKeydown(e, ime, input)) return;
+      if (input.id === "super-input" && typeof handleSuperSuggestKeydown === "function" && handleSuperSuggestKeydown(e, ime)) return;
       if (e.key !== "Enter") return;
       if (isIMEComposing(e, ime)) return;
       if (isPostCompositionSafariEnter(e, ime)) {
@@ -2252,7 +2253,7 @@
       set value(v) { if (on) cm.swap(cm.createState(String(v ?? ""))); else ta.value = v; },
       get selectionStart() { return on ? cm.view.state.selection.main.from : ta.selectionStart; },
       get selectionEnd() { return on ? cm.view.state.selection.main.to : ta.selectionEnd; },
-      setSelectionRange(a, b) { if (on) cm.view.dispatch({ selection: { anchor: a, head: b } }); else ta.setSelectionRange(a, b); },
+      setSelectionRange(a, b) { if (on) cm.view.dispatch({ selection: { anchor: a, head: b }, scrollIntoView: true }); else ta.setSelectionRange(a, b); },
       // An edit of [from, to), unlike setting value: undo, folds, pills and the selection go along.
       replaceRange(from, to, text) {
         if (on) cm.view.dispatch({ changes: { from, to, insert: text } });
@@ -5857,6 +5858,7 @@
       inp.setAttribute?.("aria-expanded", "false");
       inp.removeAttribute?.("aria-activedescendant");
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest({ ui: 1 });
     return wasOpen;
   }
 
@@ -5913,6 +5915,7 @@
       inp.setAttribute?.("aria-expanded", "true");
       inp.setAttribute?.("aria-activedescendant", `cite-suggest-opt-${citeSuggestState.activeIdx}`);
     }
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   // The new chat's box sits in a scrolling page: there the list opens where more of it shows, above the box or below

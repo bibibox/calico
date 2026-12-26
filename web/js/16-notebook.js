@@ -1,6 +1,6 @@
   // ───────────────────────────── Unified Minimalist Right Floating Side Card（「小本本」）
-  const NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3;
-  const NOTES_TABS = ["threads", "pins", "links"], NOTES_REF_KEYS = ["plans", "files", "timers"];
+  const NOTES_COMPACT_TODOS = 3, NOTES_COMPACT_PLANS = 2, NOTES_COMPACT_FILES = 2, NOTES_COMPACT_TIMERS = 1, THREADS_COMPACT_ACTIVE = 3;
+  const NOTES_TABS = ["threads", "pins", "links"], NOTES_REF_KEYS = ["todos", "plans", "files", "timers"];
   const NP_ICON_EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg>';
   const NP_ICON_SHRINK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l6.5-6.5M10 14l-6.5 6.5"/></svg>';
   const notesPane = $("#notes-pane"), notesScrim = $("#notes-scrim"), notesBtn = $("#open-notes-btn");
@@ -8,6 +8,7 @@
   const npSecTasksEl = $("#np-sec-tasks"), npPanelThreadsEl = $("#np-panel-threads"), npPanelPinsEl = $("#np-panel-pins"), npPanelLinksEl = $("#np-panel-links");
   const npThreadsMoreEl = $("#np-threads-more"), npPinsMoreEl = $("#np-pins-more"), npLinksMoreEl = $("#np-links-more");
   const npExpBtn = $("#np-exp-btn");
+  const npTodosSecEl = $("#np-sec-todos"), npTodosListEl = $("#np-todos-list"), npTodosMoreEl = $("#np-todos-more");
   const npSecPlansEl = $("#np-sec-plans"), npPlansCountEl = $("#np-plans-count"), npPlansMoreEl = $("#np-plans-more");
   const npPlansListEl = $("#np-plans-list"), npPlansTreeEl = $("#np-plans-tree"), npPlansGroupsEl = $("#np-plans-groups"), npPlansFootEl = $("#np-plans-foot");
   const npDateEl = $("#np-date"), npHeadEl = $("#np-head"), npBodyEl = $("#np-body"), npRefEl = $("#np-ref");
@@ -22,7 +23,8 @@
   let _nbLoadSettled = false, _nbInitialLoadArmed = false, _nbFetchSeq = 0, _nbFetchPromise = null, _nbFetchStartedAt = 0, _nbLastFetchedAt = 0;
   let threadsExpanded = false, _npHasExtraThreads = false, _npHasExtraPlans = false;
   var notesExpanded = false, _npHasExtraPins = false, _npHasExtraLinks = false, _lastNotesDrawerMode = null;
-  let _npRefExtras = { plans: 0, files: 0, timers: 0 }, _npPlansMoreDoneOnly = false, _lastCalicoTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  let _npRefExtras = { todos: 0, plans: 0, files: 0, timers: 0 }, _npPlansMoreDoneOnly = false, _lastCalicoTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  let _npTodosSig = "", _npTodosTotal = 0;
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npScrollEdgeRAF = 0;
   function isNotebookColdLoading() {
@@ -153,7 +155,7 @@
       notebookTimersFingerprint(data),
     ].join("\x1f");
   }
-  const notesFolded = new Set((Array.isArray(store.get("notesFold", [])) ? store.get("notesFold", []) : []).filter((k) => NOTES_REF_KEYS.includes(k)));
+  const notesFolded = new Set((Array.isArray(store.get("notesFold", [])) ? store.get("notesFold", []) : []).filter((k) => k !== "todos" && NOTES_REF_KEYS.includes(k)));
   const notesRefExpanded = new Set();
   let _calicoShiftMode = null, _calicoShiftCur = 0, _calicoShiftTarget = 0, _npModeAnimTimer = 0;
   var _calicoShiftTimer = 0, _calicoShiftEndCleanup = null;
@@ -323,7 +325,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [npRefEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [npRefEl, npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -377,7 +379,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function syncNotebookScrollEdge() {
@@ -403,12 +405,13 @@
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded();
     for (const [key, sec, moreBtn, total, titleKey, titleDef] of [
+      ["todos", npTodosSecEl, npTodosMoreEl, _npTodosTotal, "calico.todoCue", "待处理"],
       ["plans", npSecPlansEl, npPlansMoreEl, (notebookData?.plans || []).length, "notes.morePlansTitle", "展开查看全部 {n} 项目标"],
       ["files", $("#np-sec-files"), $("#np-files-more"), (notebookData?.artifacts || []).length, "notes.moreFilesTitle", "展开查看全部 {n} 个产物"],
       ["timers", $("#np-sec-timers"), $("#np-timers-more"), (notebookData?.timers || []).length, "notes.moreTimersTitle", "展开查看全部 {n} 条定时"],
     ]) {
       if (!sec) continue;
-      const folded = notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key);
+      const folded = key !== "todos" && notesFolded.has(key), refOpen = allOpen || notesRefExpanded.has(key);
       sec.classList.toggle("is-folded", folded);
       sec.classList.toggle("is-ref-open", refOpen && !folded);
       sec.querySelector?.(`[data-np-fold="${key}"]`)?.setAttribute("aria-expanded", folded ? "false" : "true");
@@ -466,6 +469,7 @@
       if (el.getAttribute?.("aria-hidden") !== (exp ? "false" : "true")) el.setAttribute?.("aria-hidden", exp ? "false" : "true");
     }
     syncSection1MorePills();
+    renderNbTodos({ skipRefSync: true });
     syncNotebookRefSections();
   }
   function setNotesExpanded(next) {
@@ -492,7 +496,7 @@
     }, { isCollapse: !want, resetScrollTop: true });
   }
   function toggleNotebookRefFold(key) {
-    if (!NOTES_REF_KEYS.includes(key)) return;
+    if (key === "todos" || !NOTES_REF_KEYS.includes(key)) return;
     const bodyEl = $(`#np-body-${key}`);
     const willFold = !notesFolded.has(key);
     runNotebookTransition(() => {
@@ -505,14 +509,39 @@
     if (!NOTES_REF_KEYS.includes(key) || isNotebookExpanded()) return;
     const willOpen = !notesRefExpanded.has(key);
     runNotebookTransition(() => {
-      notesFolded.delete(key);
+      if (key !== "todos") notesFolded.delete(key);
       willOpen ? notesRefExpanded.add(key) : notesRefExpanded.delete(key);
+      if (key === "todos") renderNbTodos({ skipRefSync: true });
       syncNotebookRefSections();
     }, {
       isCollapse: !willOpen,
-      revealEl: key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : null,
+      revealEl: key === "plans" ? (willOpen ? npPlansTreeEl : npPlansListEl) : key === "todos" ? npTodosListEl : null,
       revealCls: key === "plans" ? (willOpen ? "is-np-reveal" : "is-gm-swap") : "is-np-reveal",
     });
+  }
+  function renderNbTodos(opts = {}) {
+    if (!npTodosSecEl || !npTodosListEl) return;
+    const list = (sup.todos || []).filter((t) => t?.id && !optimisticallyResolved(t) && !(typeof isPendingChatDelete === "function" && isPendingChatDelete(t.id)));
+    const open = isNotebookExpanded() || notesRefExpanded.has("todos");
+    const shown = open ? list : list.slice(0, NOTES_COMPACT_TODOS);
+    const extra = Math.max(0, list.length - NOTES_COMPACT_TODOS);
+    const prevExtra = _npRefExtras.todos, prevHidden = !!npTodosSecEl.hidden;
+    _npTodosTotal = list.length;
+    _npRefExtras.todos = extra;
+    const nextHidden = !list.length;
+    if (npTodosSecEl.hidden !== nextHidden) npTodosSecEl.hidden = nextHidden;
+    const sig = `${curLang()}|${dayBounds()}|${open ? 1 : 0}|${extra}|` + shown.map((t) => `${t.id}:${t.remind_at || ""}:${t.at || ""}:${t.summary || ""}`).join("|");
+    if (sig !== _npTodosSig) {
+      _npTodosSig = sig;
+      const mark = esc(tx("calico.markHandled", "标为已处理"));
+      npTodosListEl.innerHTML = shown.map((t) => {
+        const cue = t.remind_at ? formatNotebookTimerClock(t.remind_at) : sepTime(t.at);
+        return `<li class="np-todo"><button type="button" class="np-todo-ck" data-dismiss="${esc(t.id)}" title="${mark}" aria-label="${mark}"><svg class="np-ring" viewBox="0 0 12 12" aria-hidden="true"><circle class="np-ring-tr" cx="6" cy="6" r="4.75"/><path class="np-todo-tick" d="M3.8 6.1l1.5 1.5 2.9-3"/></svg></button><button type="button" class="np-plan-row" data-goto-pending="${esc(t.id)}" title="${esc(t.summary)}"><span class="np-plan-main"><span class="np-plan-title">${esc(t.summary)}</span><span class="np-plan-cue${t.remind_at ? " is-at" : ""}">${esc(cue)}</span></span></button></li>`;
+      }).join("");
+    }
+    if (!opts.skipRefSync && (prevHidden !== nextHidden || prevExtra !== extra || !nextHidden)) {
+      syncNotebookRefSections();
+    }
   }
   function pickCompactGoals(allPlans, limit = NOTES_COMPACT_PLANS) {
     const doing = [], ready = [], confirm = [], waiting = [];
@@ -1190,8 +1219,27 @@
     const next = rows[ev.key === "ArrowDown" ? Math.min(rows.length - 1, i + 1) : Math.max(0, i < 0 ? 0 : i - 1)];
     if (next) { ev.preventDefault(); next.focus?.(); }
   });
+  npTodosListEl?.addEventListener("click", (ev) => {
+    const go = ev.target.closest("[data-goto-pending]");
+    if (go && !isWideNotesViewport()) {
+      ev.preventDefault(); ev.stopPropagation();
+      DrawerShell.clearNotesOverlay({ force: true, sync: true });
+      const id = go.dataset.gotoPending;
+      const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
+      if (delay > 0) setTimeout(() => jumpToEntry(id), delay);
+      else jumpToEntry(id);
+      return;
+    }
+    // Marking one done by keyboard redraws the list: stay on the ring that takes its place.
+    const at = ev.detail === 0 ? [...npTodosListEl.querySelectorAll(".np-todo-ck")].indexOf(ev.target.closest(".np-todo-ck")) : -1;
+    pqWrapClick(ev);
+    if (at >= 0) {
+      const rings = npTodosListEl.querySelectorAll(".np-todo-ck");
+      rings[Math.min(at, rings.length - 1)]?.focus();
+    }
+  });
   notesPane?.addEventListener("click", (ev) => {
-    if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, [data-unpin], [data-goto-pin]")) return;
+    if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, .np-todo, [data-unpin], [data-goto-pin]")) return;
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
     if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;

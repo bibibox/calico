@@ -227,7 +227,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := sp.stageHumanWriteLocked()
-	beforePending := next.pendingLocked(now)
+	beforePending := next.allOpenPendingLocked(now)
 	re := next.sayQuoteLocked(reRef)
 	if re != nil && quoteExcerpt != "" {
 		re.Text = quoteExcerpt
@@ -307,6 +307,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		next.untrackPendingLocked(pickTarget.ID)
 		next.persistEntryMutationLocked(pickTarget)
 		next.resolveDreamSkillsForEntryLocked(pickTarget.ID, "picked", now)
+		next.cancelOrphanedLinkedTimersLocked(now)
 		entryID = pickTarget.ID
 		next.changedLocked()
 		resolvedPickTarget = true
@@ -365,6 +366,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	var sweptPeerIDs []string
 	if resolvedPickTarget && pickTarget != nil && len(pickTarget.Options) > 0 {
 		sweptPeerIDs = next.supersedeExactPeersOnPickLocked(pickTarget, now)
+		next.cancelOrphanedLinkedTimersLocked(now) // the swept copies' reminders too
 	}
 	if hint := s.buildComposerSpawnHints(body, next.st.Settings); len(hint) > 0 {
 		text += "\n\n[The human picked where this runs: spawn with " + strings.Join(hint, " ") + "]"
@@ -398,7 +400,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		origin.EntryID = entryID
 		next.humanWrite.origin = origin
 	}
-	afterPending := next.pendingLocked(now)
+	afterPending := next.allOpenPendingLocked(now)
 	_, err := sp.commitHumanWriteLocked(writeCtx, next, humanKey{})
 	if err != nil {
 		unlock()
@@ -457,6 +459,8 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Files                 []string `json:"files"`
 		Supersedes            []string `json:"supersedes"`
 		Check                 bool     `json:"check"`
+		Suggest               string   `json:"suggest"`
+		Remind                string   `json:"remind"`
 		SourceLabel           string   `json:"source_label"`
 		SourceURL             string   `json:"source_url"`
 		SourceHandoff         bool     `json:"source_handoff"`
@@ -487,6 +491,17 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := cleanOptions(body.Options)
+	remindSpec := strings.TrimSpace(body.Remind)
+	if remindSpec != "" {
+		if !body.Check && len(opts) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "--remind requires --check or --opt"})
+			return
+		}
+		if _, err := parseSpec(remindSpec, s.sup.now()); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	}
 	supersedes := cleanEntryIDList(body.Supersedes)
 	scope, err := normalizeApprovalScope(body.ApprovalAction, body.ApprovalTarget, body.ApprovalPayloadSHA256, body.ApprovalOptions, opts)
 	if err != nil {
@@ -498,11 +513,11 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scan := s.sup.scanRouterTurnGrounding(r.Context())
-	e, explicitSuperseded, warn, err := s.sup.postReplyWithGroundingAndSupersedes(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
+	e, explicitSuperseded, timerID, warn, err := s.sup.postReplyWithRemind(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,
-	}, body.NoCopyOpen, topic, supersedes, scan, scope)
+	}, body.NoCopyOpen, topic, supersedes, remindSpec, body.Suggest, scan, scope)
 	if err != nil {
 		log.Printf("super reply: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -516,6 +531,9 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.Topic != "" {
 		res["topic"] = e.Topic
+	}
+	if timerID != "" {
+		res["timer_id"] = timerID
 	}
 	if len(explicitSuperseded) > 0 {
 		res["superseded"] = explicitSuperseded

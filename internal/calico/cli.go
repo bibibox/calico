@@ -450,6 +450,7 @@ EOF
 
 Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --calico-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
 Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|plugin:<id>:<verb>) and --approval-target <id> (optional --approval-payload-sha256); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
+Follow-up prediction: --suggest "short follow-up" offers one optional next message, shown below the reply on the Web (plain replies only; ignored with --opt or --check).
 
 Flags:
 `
@@ -480,6 +481,8 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	var supersedes flagList
 	fs.Var(&supersedes, "supersedes", "old pending entry ID(s) superseded by this reply (comma-separated or repeatable, e.g. e123,e456)")
 	check := fs.Bool("check", false, "mark as an external human todo (no --opt; silently checkable)")
+	suggest := fs.String("suggest", "", "optional single brief follow-up prediction shown below the reply on the Web (plain replies only; ignored with --opt/--check)")
+	remind := fs.String("remind", "", "follow-up for a --check/--opt card (in 2h | at YYYY-MM-DD HH:MM | daily 09:00 …); auto-voids once the card closes")
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
 	sourceURL := fs.String("source-url", "", "optional http(s):// or native app scheme:// link to the original external message")
 	sourceHandoff := fs.Bool("source-handoff", false, "hint that --source-url hands off to an external app so temporary browser stub tabs auto-close")
@@ -491,7 +494,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
-			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true,
+			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true, "suggest": true, "remind": true,
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
 		},
@@ -502,6 +505,10 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if err := validateReplyCheckOptExclusion(*check, opts); err != nil {
 		return nil, "", err
+	}
+	remindSpec := strings.TrimSpace(*remind)
+	if remindSpec != "" && !*check && len(opts) == 0 {
+		return nil, "", fmt.Errorf("--remind requires --check or --opt")
 	}
 	if err := validateReplyPositionalGuard(fs.Args(), reorderMeta, in, tty); err != nil {
 		return nil, "", err
@@ -540,6 +547,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	if *check {
 		body["check"] = true
 	}
+	if remindSpec != "" {
+		body["remind"] = remindSpec
+	}
 	if sl := cleanSourceLabel(*sourceLabel); sl != "" {
 		body["source_label"] = sl
 	}
@@ -568,10 +578,18 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	if apSHA != "" {
 		body["approval_payload_sha256"] = apSHA
 	}
+	var warn string
+	if sg := cleanSuggest(*suggest); sg != "" {
+		if len(opts) > 0 || *check {
+			warn = "--suggest ignored when --opt or --check is set"
+		} else {
+			body["suggest"] = sg
+		}
+	}
 	if len(approveOpts) > 0 {
 		body["approval_options"] = []string(approveOpts)
 	}
-	return body, "", nil
+	return body, warn, nil
 }
 
 func cliReply(args []string) error {
@@ -1686,11 +1704,15 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 			if tp := cleanTopic(t.Topic); tp != "" {
 				topicTag = " [" + tp + "]"
 			}
+			forTag := ""
+			if fid := strings.TrimSpace(t.For); fid != "" {
+				forTag = " for " + fid
+			}
 			to := orStr(t.Target, "router")
 			if t.Kind == timerKindReminder {
 				to = "human (reminder)"
 			}
-			fmt.Fprintf(out, "%-5s %-18s %-18s → %s%s  %s\n", t.ID, t.Spec, state, to, topicTag, clip(t.Text, 70))
+			fmt.Fprintf(out, "%-5s %-18s %-18s → %s%s%s  %s\n", t.ID, t.Spec, state, to, topicTag, forTag, clip(t.Text, 70))
 		}
 		return nil
 	case "rm", "delete":
@@ -2548,9 +2570,9 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - Skip ` + "`tasks/`" + ` for one-off jobs via ` + "`list`" + `, plans in ` + "`notes/`" + ` or ` + "`okr.md`" + `. Move to ` + "`tasks/done/`" + ` only when done, keeping open for sign-off, read-only proposals, pending cards, or timers.
 
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
-- ` + "`reply [--re ID --topic \"t\" --opt \"c\"] [--check] - <<'EOF'`" + `
+- ` + "`reply [--re ID --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint a 4-12 char title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `.
-  - Updates, done reports, and FYIs omit ` + "`--opt`" + ` and ` + "`--check`" + `, ` + "`--no-copy-open`" + ` on receipts. Use ` + "`--check`" + ` alone for human-only offline todos. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` only if none). Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
+  - Updates, done reports, and FYIs omit ` + "`--opt`" + ` and ` + "`--check`" + `, ` + "`--no-copy-open`" + ` on receipts. Use ` + "`--check`" + ` alone for human todos or waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` only if none). Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `. On plain results, findings, or answers where a next ask stands out, add ` + "`--suggest`" + `: a few casual words humans type.
 - ` + "`spawn [--cwd D] [--topic \"t\"] [--origin ID] [--name N] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Pass ` + "`--topic`" + `, ` + "`--origin t123`" + ` in multi-topic batches, ASCII ` + "`--name`" + `, short ` + "`--label`" + `. Self-contained briefs with pointers, inline remote ` + "`--machine`" + ` facts, omit ` + "`--kind`" + `, ` + "`--model`" + `, ` + "`--effort`" + ` unless needed. Footer sets local-only scope; deploy, release, or external steps only when asked.
   - For follow-ups on the same PR, fix, or investigation, prefer ` + "`send`" + ` or ` + "`spawn --resume`" + ` to reuse the worker's context and cache; spawn a fresh worker for independent review, verification, or unrelated work.

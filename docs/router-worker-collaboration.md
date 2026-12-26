@@ -31,7 +31,7 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 
 三个文件都是指向 `ROUTER.md` 的软链接，利用不同 Agent 原生加载项目指令的能力。文件系统不支持软链接时，Calico 会写入同样内容的副本。
 
-[`routerDoc` 模板](../internal/calico/cli.go#L2397)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1011) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.25 KB（5376 字节）。
+[`routerDoc` 模板](../internal/calico/cli.go#L2552)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1197) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
 
 常驻指令只保留每一轮都用得上的规则。富文本语法、外发审批参数等细节放在 `calico <命令> --help` 里，用到时再查。
 
@@ -79,7 +79,11 @@ only what is pending.
 ```text
 ## Tools (`/Users/dev/.local/bin/calico <cmd> --help`)
 
-- reply [--re ID --topic "t" --opt "c"] [--check] - <<'EOF'
+- reply [--re ID --topic "t" --opt "c" --suggest "s"] [--check] - <<'EOF'
+
+  Use `--check` alone for human todos or waits, `--remind` for dates.
+  On plain results, findings, or answers where a next ask stands out, add
+  `--suggest`: a few casual words humans type.
 
 - spawn [--cwd D] [--topic "t"] [--origin ID] [--name N] [--label L]
   [--oneshot] [--resume W] - <<'EOF'
@@ -102,7 +106,10 @@ only what is pending.
 | 命令 | 作用 |
 |---|---|
 | `calico reply` | 回复用户 |
-| `calico reply --opt` | 向用户提供选项 |
+| `calico reply --opt` | 向用户提供选项，24 小时没选就从输入框上方移出 |
+| `calico reply --check` | 留一条待用户处理的事项，处理完之前一直保留。前 24 小时显示在输入框上方，之后移到小本本的「待处理」 |
+| `calico reply --check --remind "in 2h"` | 同时设好提醒，直接进小本本的「待处理」。到点会叫醒主助手跟进，事项处理后提醒自动作废。`--opt` 也能带 `--remind` |
+| `calico reply --suggest "跑一下回归"` | 在回复下方给出一句可能的追问，点击或按 Tab 填进输入框，由用户自己发送。不能和 `--opt`、`--check` 同用 |
 | `calico spawn` | 创建 Worker |
 | `calico spawn --resume` | 恢复已停止的 Worker |
 | `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话。`--interrupt` 先打断正在进行的一轮，再立即送达 |
@@ -186,7 +193,7 @@ files only on demand. Then handle the events below.
 | `instructions.md` | 用户习惯和长期指令 |
 | `notes/index.md` | 已有知识索引 |
 | `tasks/index.md` | 未完成任务索引，具体任务文件按需打开 |
-| `messages.md` | 最近的对话记录 |
+| `messages.md` | 最近的对话记录，末尾附近期话题和未处理的待办 |
 
 这些是 Calico 已有的主助手记忆。这里举例用的项目记忆是另一份设计方案，后来没有采用，原因见[项目](projects.md)第二节。
 

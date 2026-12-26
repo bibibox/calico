@@ -209,6 +209,7 @@ func (f *flushSigHasher) timer(t *Timer) flushSig {
 	f.writeString(t.Text)
 	f.writeString(t.SessionLink)
 	f.writeString(t.CheckCmd)
+	f.writeString(t.For)
 	f.writeTime(t.NextRun)
 	f.writeTimePtr(t.LastRun)
 	f.writeBool(t.Enabled)

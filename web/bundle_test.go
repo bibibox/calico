@@ -575,7 +575,7 @@ process.stdout.write("OK:" + a.length);
 // lazy app-thread.js / app-panels.js chunks and never count here, nor does i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "quota.js", "app.js"}
 
-const firstScreenGzipBudgetKiB = 930
+const firstScreenGzipBudgetKiB = 940
 
 func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 	t.Parallel()

@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-// routerPromptMaxBytes is the size ceiling (5.25 KiB) for a rendered ROUTER.md,
+// routerPromptMaxBytes is the size ceiling (5.5 KiB) for a rendered ROUTER.md,
 // including one with an absolute binary path and every worker default set.
-const routerPromptMaxBytes = 5376
+const routerPromptMaxBytes = 5632
 
 // routerPromptMaxSymPerKB enforces clear natural prose over dense telegraph
 // notation (counting `/`, `;`, `->`, `|`, and `(` per KiB of rendered output).
@@ -53,7 +53,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	inlineCodeRe := regexp.MustCompile("`[^`\n]+`")
 	quotedArgRe := regexp.MustCompile(`"[^"\n]+"`)
 
-	// 1. Default short-bin rendering: <= 5,376 B, < 15 sym/KB, zero `->`, zero nested parens.
+	// 1. Default short-bin rendering: <= 5,632 B, < 15 sym/KB, zero `->`, zero nested parens.
 	sp, _, _ := newPendingTestEnv(t)
 	sp.bin = "calico"
 	if err := sp.writeRouterFiles(); err != nil {
@@ -156,7 +156,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	}
 
 	// 2. Absolute binary path + full defaults + AskPermissions + ReplyChars:
-	//    must also stay <= 5,376 B and < 15 sym/KB.
+	//    must also stay <= 5,632 B and < 15 sym/KB.
 	sp.bin = "/usr/local/bin/calico"
 	sp.mu.Lock()
 	sp.st.Settings.AskPermissions = true
@@ -286,7 +286,10 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`topic ls --live`",
 		"`--no-copy-open`",
 		"`--check`",
+		"alone for human todos or waits, `--remind` for dates",
 		"`--opt`",
+		"`--suggest`",
+		"On plain results, findings, or answers where a next ask stands out, add `--suggest`: a few casual words humans type.",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
 		"`--supersedes`",
@@ -363,6 +366,7 @@ func TestReplyHelpHoldsRichSyntaxAndApprovals(t *testing.T) {
 		"--approval-payload-sha256",
 		"--approve-opt <label|1-based-index>",
 		"--confirm=TOKEN",
+		`--suggest "short follow-up"`,
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("reply --help missing SSOT guidance %q:\n%s", want, help)

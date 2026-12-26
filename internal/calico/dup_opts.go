@@ -207,6 +207,7 @@ func (sp *Super) markCardSupersededLocked(e *Entry, newerID string, at time.Time
 	sp.untrackPendingLocked(e.ID)
 	sp.revokeApprovalForEntryLocked(e.ID)
 	sp.persistEntryMutationLocked(e)
+	sp.relinkTimersLocked(e.ID, newerID)
 	if newer != nil && newer.Pick != nil &&
 		(newer.Pick.State == "picked" || newer.Pick.State == "custom" || newer.Pick.State == "dismissed") {
 		sp.resolveDreamSkillsForEntryLocked(e.ID, newer.Pick.State, at)

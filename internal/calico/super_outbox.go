@@ -423,9 +423,11 @@ func (sp *Super) sendNotifications() {
 	}
 }
 
-// pendingMaxAge bounds unanswered quick-option prompts and standalone --check
-// cards in the main-chat pending bar to 24 hours so stale cards fade out of
-// the composer bar while topic views and stale_follow keep them visible for
+// pendingMaxAge bounds unanswered quick-option prompts (--opt) and the hot
+// composer-bar window for unscheduled --check cards to 24 hours. Open --check
+// cards never expire: once past 24h (or immediately when a future reminder
+// timer is linked), they move to the notebook's todos list until explicitly
+// closed. Topic views and stale_follow keep --opt cards visible for
 // topicPendingMaxAge (7 days).
 const (
 	pendingMaxAge      = 24 * time.Hour
@@ -433,7 +435,7 @@ const (
 )
 
 // PendingItem is one active Calico message in chat:main (--opt or --check)
-// within pendingMaxAge that still awaits the human's answer or acknowledgement.
+// awaiting the human's answer or acknowledgement.
 // In the state's to-do queue it can also be a terminal dialog (Kind "ask").
 type PendingItem struct {
 	ID      string    `json:"id"`
@@ -443,6 +445,8 @@ type PendingItem struct {
 	Options []string  `json:"options,omitempty"`
 	Check   bool      `json:"check,omitempty"`
 	Kind    string    `json:"kind,omitempty"` // "opt" | "check" | "ask"
+	// RemindAt is the next run of a timer linked to the card (Timer.For).
+	RemindAt *time.Time `json:"remind_at,omitempty"`
 	// An ask's pane and agent name, and its dialog (nil while unreadable).
 	PaneID string    `json:"pane_id,omitempty"`
 	Name   string    `json:"name,omitempty"`
@@ -470,6 +474,12 @@ func (sp *Super) entryByIDCachedLocked(id string) *Entry {
 	}
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		if e := sp.st.Entries[i]; e != nil && e.ID == id {
+			return e
+		}
+	}
+	// A staged human write has this row's new version; SQLite still has the old one.
+	if sp.humanWrite != nil {
+		if e := sp.humanWrite.entries[id]; e != nil {
 			return e
 		}
 	}
@@ -535,9 +545,23 @@ func (sp *Super) trackPendingLocked(id string) {
 		return
 	}
 	sp.st.PendingIDs = append(sp.st.PendingIDs, id)
+	if len(sp.st.PendingIDs) > maxTrackedPending {
+		// Expired --opt cards go first: a todo stays until the human closes it.
+		cutoff := sp.now().Add(-pendingMaxAge)
+		var expired []string
+		for _, x := range sp.st.PendingIDs {
+			if e := sp.entryByIDCachedLocked(x); e != nil && len(cleanOptions(e.Options)) > 0 && !e.At.IsZero() && e.At.Before(cutoff) {
+				expired = append(expired, x)
+			}
+		}
+		for _, x := range expired {
+			sp.untrackPendingLocked(x)
+		}
+	}
 	if n := len(sp.st.PendingIDs); n > maxTrackedPending {
 		dropped := append([]string(nil), sp.st.PendingIDs[:n-maxTrackedPending]...)
 		sp.st.PendingIDs = append([]string(nil), sp.st.PendingIDs[n-maxTrackedPending:]...)
+		log.Printf("pending_ids reached cap (%d); dropping %d oldest: %v", maxTrackedPending, len(dropped), dropped)
 		for _, drop := range dropped {
 			sp.pruneEntryCacheIfUnusedLocked(drop)
 		}
@@ -868,14 +892,19 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 	alreadyResolved := e != nil && e.Pick != nil && e.Pick.State != PickStateReceded
 	untracked := sp.untrackPendingLocked(id)
 	if alreadyResolved {
-		if untracked {
+		canceledTimers := sp.cancelOrphanedLinkedTimersLocked(now)
+		if untracked || canceledTimers {
 			sp.changedLocked()
 		}
 		sp.pruneEntryCacheIfUnusedLocked(id)
 		hasDB := sp.db != nil
+		dir := sp.dir
 		sp.mu.Unlock()
-		if untracked && hasDB {
+		if (untracked || canceledTimers) && hasDB {
 			sp.flush()
+		}
+		if (untracked || canceledTimers) && dir != "" {
+			sp.writeMessages()
 		}
 		return
 	}
@@ -893,16 +922,23 @@ func (sp *Super) dismiss(id string, syncExternal bool) {
 		changed = sp.resolveDreamSkillsForEntryLocked(id, "dismissed", now) > 0 || changed
 		sp.revokeApprovalForEntryLocked(id)
 	}
+	if sp.cancelOrphanedLinkedTimersLocked(now) {
+		changed = true
+	}
 	sp.pruneEntryCacheIfUnusedLocked(id)
 	if changed {
 		sp.dropNotifyBufLocked(map[string]bool{id: true})
 		sp.changedLocked()
 	}
 	hasDB := sp.db != nil
+	dir := sp.dir
 	mgr := sp.integrations
 	sp.mu.Unlock()
 	if changed && hasDB {
 		sp.flush()
+	}
+	if changed && dir != "" {
+		sp.writeMessages()
 	}
 	if changed && syncExternal && isAction && mgr != nil {
 		go mgr.SyncResolved(context.Background(), id, "已在网页端标记已处理", "")

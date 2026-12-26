@@ -317,6 +317,9 @@ type Entry struct {
 	FileMeta []FileMeta `json:"file_meta,omitempty"`
 	// Marked by Calico (--check) when a reply without options still awaits the human's review or action.
 	Check bool `json:"check,omitempty"`
+	// Optional single brief follow-up prediction shown below the reply on the
+	// Web (plain replies only; never enters pending, messages.md, or external channels).
+	Suggest string `json:"suggest,omitempty"`
 	// ApprovalAction records an explicit external-write approval scope bound via
 	// --approval-action / SetApprovalScope ("feishu_reply", "forge_comment",
 	// "plugin:<id>:<verb>", or "external" when target/payload/options
@@ -909,6 +912,7 @@ type Timer struct {
 	Topic     string     `json:"topic,omitempty"`
 	Text      string     `json:"text"`
 	CheckCmd  string     `json:"check_cmd,omitempty"` // optional local shell pre-filter: exit 0 + empty stdout => silent run (no router wake)
+	For       string     `json:"for,omitempty"`       // linked open --check/--opt entry ID; auto-voids once the card closes
 	NextRun   time.Time  `json:"next_run"`
 	LastRun   *time.Time `json:"last_run,omitempty"`
 	Enabled   bool       `json:"enabled"`

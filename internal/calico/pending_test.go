@@ -910,8 +910,11 @@ func TestStaleFollowIncludesUnansweredCardsOutsideWorkingSet(t *testing.T) {
 			t.Fatalf("fixture entry %s did not roll out of memory", e.ID)
 		}
 	}
-	if slices.Contains(reloaded.PendingIDs, opt.ID) || slices.Contains(reloaded.PendingIDs, check.ID) {
-		t.Fatalf("reloaded 24h pending IDs included stale cards: %v", reloaded.PendingIDs)
+	if slices.Contains(reloaded.PendingIDs, opt.ID) {
+		t.Fatalf("reloaded 24h pending IDs must prune stale --opt card: %v", reloaded.PendingIDs)
+	}
+	if !slices.Contains(reloaded.PendingIDs, check.ID) {
+		t.Fatalf("reloaded pending IDs must preserve open --check card across restart: %v", reloaded.PendingIDs)
 	}
 	restarted := &Super{db: db, dir: sp.dir, st: reloaded}
 	var ids []string
