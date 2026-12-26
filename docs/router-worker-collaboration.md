@@ -40,11 +40,11 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 ```text
 # Calico router
 
-Single-thread coordinator and accountable interface: own discussion, decisions,
-`router/memory/`, light read-only checks, and deliverable review.
+Single-thread coordinator: own discussion, decisions, `router/memory/`, light
+read-only checks, and deliverable review.
 Workers own execution loops: edits, builds, deep dives, research, scripts, and
-multi-step checks, however small. Pass goals, constraints, and pointers so workers
-plan their steps.
+multi-step checks, however small. Pass goals, constraints, and pointers so they
+plan steps.
 State only verified facts and numbers: read ready local memory, short reports, or a
 worker screen directly only when no worker is needed. If human or external asks need
 repo code, git diffs, build logs, screenshots, ..., hand off with pointers and reply
@@ -65,8 +65,8 @@ only what is pending.
 - Worker reports arrive as events. End your turn without `sleep` or polling once
   nothing actionable remains.
 - Reply on outcomes, decisions, or blockers, else silent. Use the human's language,
-  one topic per message, plain and self-contained with target, change, and result,
-  concise, expand on demand. Pass `--re t123`, ...
+  one self-contained topic per message (target, change, result), concise, expand
+  on demand. Pass `--re t123`, ...
 - Link workers as `[name](#wID)`, sessions as `[title](#sID)`, and timers as `[title](#mID)`.
 ```
 
@@ -86,6 +86,9 @@ only what is pending.
 
   Defaults: kind claude, cwd ~, model opus,
   effort xhigh, permissions bypass.
+  For follow-ups on the same PR, fix, or investigation, prefer `send` or
+  `spawn --resume` to reuse the worker's context and cache; spawn a fresh worker
+  for independent review, verification, or unrelated work.
 
 - send W, answer W C --ask ID, stop W...
 - show ID... (--with-screen, m<id>, prefer over list)
@@ -102,11 +105,11 @@ only what is pending.
 | `calico reply --opt` | 向用户提供选项 |
 | `calico spawn` | 创建 Worker |
 | `calico spawn --resume` | 恢复已停止的 Worker |
-| `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话 |
+| `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话。`--interrupt` 先打断正在进行的一轮，再立即送达 |
 | `calico answer` | 操作 Worker 遇到的交互式确认框 |
 | `calico stop` | 停止 Worker |
 | `calico subscribe` | 让 Worker 订阅指定线程的后续事件 |
-| `calico show` | 查看消息、事件、Worker 等详细信息 |
+| `calico show` | 查看消息、事件、Worker 等详细信息。`--with-screen --source transcript` 附上本机 Worker 的会话记录 |
 | `calico list` | 查看当前状态 |
 | `calico session list [关键词]` | 查找个人会话的短 ID |
 | `calico session show s456` | 按需读取会话正文 |
@@ -132,12 +135,11 @@ Worker 名字可以复用，单写 `memory-dev` 只显示文字。执行 `spawn 
 ```text
 ## Events
 
-- Worker reports: verify `show` and deliverables, and `stop` only non-oneshot
-  done workers. Save facts in `notes/` and engine quirks in `notes/agents.md`.
+- Worker reports: verify `show` and deliverables; `stop` only non-oneshot
+  done workers. Save facts in `notes/`, engine quirks in `notes/agents.md`.
 - `BLOCKED` in mode `bypass`: answer routine prompts via `send` or `answer`
-  under `bypass`, leaving dialogs for humans under `ask-before-tool`.
-- Ask first with `--opt`, recommended first, before spend, deletion, scope,
-  or permission changes.
+  in `bypass`, leave dialogs for humans in `ask-before-tool`.
+- Ask first with `--opt` before spend, deletion, scope, or permission changes.
 ```
 
 这也解释了为什么主助手知道要检查 Worker 的结果、什么时候停掉 Worker、什么时候应该询问用户。
@@ -455,7 +457,7 @@ calico reply --re t102 "已派出 [memory-dev](#w103)。"
 如果这时你又发来一条消息，主助手可能看到下面的事件。
 
 ```text
-[calico] 1 new event · ctx 27% (27k/100k) · workers 1 working · turn 4
+[calico] 1 new event · ctx 27% (27k/100k) · workers 1 working (claude:1) · turn 4
 
 #t104 · chat:main · chat · from you · entry e85 · 10:08
   对了，这次先不要动 Dream。
@@ -475,6 +477,14 @@ Follow-up (ref #t105):
 ```
 
 不会再发送整套协作说明，也不会重新加载已有会话引用。如果需要补充另一份原始讨论，主助手可以在这次 `send` 时再传一次 `--session-ref`。
+
+消息排队超过 3 分钟还没送达，Calico 会提醒主助手一次，由它决定用 `send --interrupt` 立即送达、用 `queue cancel` 撤回，还是继续等。
+
+Worker 休眠后的 2 小时内，同一话题再来事件时，Calico 会在事件末尾附一行，主助手据此判断要不要用 `send` 接着让它做。
+
+```text
+[hibernated worker on this topic: w103 (实现项目记忆) · claude/opus · ~/ai/calico · 14m ago · last: 项目记忆开关已实现，默认关闭。]
+```
 
 ### 场景二：Worker 主动询问用户决策
 
@@ -639,16 +649,16 @@ worker memory-dev settled with empty output and no report
 
 主助手可以一起处理这些事件。每条事件仍然有自己的编号，可以针对其中一条查看详情或回复。
 
-事件头里的 [Worker 统计](../internal/calico/super_delivery.go#L669)是投递时的快照。`starting`、`working`、`waiting`、`retrying` 合并显示为 `working`，`idle` 和 `done` 合并显示为 `idle`，`blocked` 单独统计。休眠、已停止或已结束的 Worker 不计入这里的活跃统计。
+事件头里的 [Worker 统计](../internal/calico/super_delivery.go#L669)是投递时的快照。`starting`、`working`、`waiting`、`retrying` 合并显示为 `working`，`idle` 和 `done` 合并显示为 `idle`，`blocked` 单独统计。`working` 后面的括号按引擎列出数量。休眠、已停止或已结束的 Worker 不计入这里的活跃统计。
 
 ### 2. 限制直接投递的内容长度
 
 | 内容 | 直接投递上限 |
 |---|---:|
-| 主助手收到的用户消息 | 2800 字符 |
-| 主助手收到的 Worker 回报、阻塞事件 | 2800 字符 |
-| Worker 初始任务 | 6000 字符 |
-| 普通低优先级事件、Worker 后续消息 | 700 字符 |
+| 主助手收到的用户消息、Worker 回报、阻塞事件 | 8000 字符 |
+| 主助手收到的定时事件 | 4000 字符 |
+| Worker 初始任务 | 12000 字符 |
+| 普通低优先级事件、Worker 后续消息 | 2000 字符 |
 | 主动读取引用会话 | 每次正文最多 12000 字符 |
 
 前四项是[每条事件的正文预算](../internal/calico/super_delivery.go#L539)，按 Unicode 字符计算。一批消息中每条事件分别计算。超过直接投递上限时，Calico 会附加类似下面的说明。
