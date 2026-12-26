@@ -103,6 +103,12 @@ func (sp *Super) setWorkerIdleSinceLocked(w *Worker, at *time.Time) {
 	}
 }
 
+func (sp *Super) setWorkerNoteLocked(w *Worker, note string) {
+	if sp.ownsWorkerLocked(w) {
+		w.Note = note
+	}
+}
+
 func (w *Worker) markEnded(at time.Time) {
 	if !w.Ended || w.EndedAt.IsZero() {
 		w.EndedAt = at
@@ -193,7 +199,7 @@ func (sp *Super) transitionWorkerSettledLocked(w *Worker, status string, now tim
 	}
 	delete(sp.workerWatchdog, w.Name)
 	if status == workerStatusWaiting {
-		sp.markWorkerPostReportWorkLocked(w.Name)
+		sp.markWorkerWaitingBgLocked(w.Name)
 		delete(sp.lastScreen, w.Name)
 		sp.initWorkerRetryMapsLocked()
 		sp.workerBgCheckAt[w.Name] = now
@@ -259,14 +265,14 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 	}
 	name := w.Name
 	if !sp.workerAcceptsLiveEventLocked(w) {
-		w.LastReport, w.ReportAt = text, now
+		w.LastReport, w.ReportAt, w.ReportDoneAt = text, now, time.Time{}
 		if w.Hibernating {
 			sp.recordWorkerActivityLocked(name, now)
 		}
 		return true
 	}
 	next := *w
-	next.LastReport, next.ReportAt = text, now
+	next.LastReport, next.ReportAt, next.ReportDoneAt = text, now, time.Time{}
 	next.LastError, next.RetryCount = "", 0
 	if next.IdleSince != nil {
 		next.IdleSince = &now
@@ -278,7 +284,7 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 			return false
 		}
 	default:
-		w.LastReport, w.ReportAt = next.LastReport, next.ReportAt
+		w.LastReport, w.ReportAt, w.ReportDoneAt = next.LastReport, next.ReportAt, next.ReportDoneAt
 		w.LastError, w.RetryCount = next.LastError, next.RetryCount
 		w.IdleSince = next.IdleSince
 	}
@@ -289,6 +295,17 @@ func (sp *Super) recordWorkerReportLocked(w *Worker, text string, now time.Time)
 	sp.initWorkerRetryMapsLocked()
 	sp.workerReportState[name] = workerReportTrack{reportAt: now, turnAt: sp.workerTurnAt[name], paneID: w.PaneID}
 	return true
+}
+
+func (sp *Super) markWorkerReportDoneLocked(w *Worker, reportAt time.Time) {
+	if w == nil || reportAt.IsZero() || !w.ReportAt.Equal(reportAt) {
+		return
+	}
+	w.ReportDoneAt = reportAt
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(reportAt) {
+		rt.oneShotDone = true
+		sp.workerReportState[w.Name] = rt
+	}
 }
 
 func (sp *Super) transitionWorkerAPIErrorLocked(w *Worker, message string, retry bool, wait time.Duration) bool {
@@ -549,7 +566,8 @@ func canFinishWorkerHibernation(w *Worker, fault bool) bool {
 		return isStartupEmptyShell(w)
 	}
 	return w.Hibernating && !w.Ended && w.PaneID != "" && w.WorkspaceID != "" &&
-		(w.Status == workerStatusIdle || w.Status == workerStatusDone)
+		(w.Status == workerStatusIdle || w.Status == workerStatusDone ||
+			(w.Status == workerStatusWaiting && !w.ReportAt.IsZero()))
 }
 
 func (sp *Super) completeWorkerHibernationLocked(ref workerRef, fault bool, lastActive, now time.Time) bool {

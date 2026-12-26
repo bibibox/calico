@@ -553,7 +553,7 @@ func TestDeliverRouterMeterEndToEnd(t *testing.T) {
 		if len(prompts) != 1 {
 			t.Fatalf("prompts = %d, want 1", len(prompts))
 		}
-		if !strings.Contains(prompts[0], "\n[calico] 1 new event · workers 1 working, 1 idle, 1 blocked · turn 1\n") {
+		if !strings.Contains(prompts[0], "\n[calico] 1 new event · workers 1 working (claude:1), 1 idle, 1 blocked · turn 1\n") {
 			t.Fatalf("fresh turn 1 meter mismatch:\n%s", prompts[0])
 		}
 		if strings.Contains(prompts[0], "ctx ") {
@@ -580,7 +580,7 @@ func TestDeliverRouterMeterEndToEnd(t *testing.T) {
 		if len(prompts) != 2 {
 			t.Fatalf("prompts = %d, want 2", len(prompts))
 		}
-		wantLine := "[calico] 1 new event · ctx 56% (84k/150k) · workers 2 working, 1 idle, 1 blocked · turn 4\n"
+		wantLine := "[calico] 1 new event · ctx 56% (84k/150k) · workers 2 working (claude:1 codex:1), 1 idle, 1 blocked · turn 4\n"
 		if !strings.HasPrefix(prompts[1], wantLine) {
 			t.Fatalf("turn 4 meter mismatch:\nwant prefix: %q\ngot:\n%s", wantLine, prompts[1])
 		}

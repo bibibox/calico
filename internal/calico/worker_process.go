@@ -2,6 +2,8 @@ package calico
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,49 +11,119 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
-// paneHasLocalWork checks the process tree rooted at the pane's own PTY
-// shell. It is a best-effort probe for settlement and automatic hibernation.
-// Remote process IDs belong to the node and cannot be inspected here.
-func (s *Server) paneHasLocalWork(ctx context.Context, paneID, kind string) bool {
-	if s == nil || s.herdr == nil || !isHubLocalPane(paneID) {
-		return false
+type localPaneWorkState int
+
+const (
+	// localPaneWorkQuiet means the local process tree was probed cleanly and
+	// confirmed idle, or the pane is remote (where hub-local PID inspection
+	// does not apply).
+	localPaneWorkQuiet localPaneWorkState = iota
+	// localPaneWorkActive means an active descendant job was detected.
+	localPaneWorkActive
+	// localPaneWorkUncertain means the pane is hub-local, but process
+	// inspection failed (RPC error, invalid ShellPID, process-table error, or
+	// timeout/cancellation) so shutdown paths must fail closed and not assume
+	// quietness.
+	localPaneWorkUncertain
+)
+
+// probeLocalPaneWork inspects the hub-local PTY shell process tree and returns
+// a tri-state result so shutdown paths can refuse to close when local process
+// inspection fails or times out, while remote panes retain their existing
+// non-applicable semantics.
+func (s *Server) probeLocalPaneWork(ctx context.Context, paneID, kind string) localPaneWorkState {
+	if !isHubLocalPane(paneID) {
+		return localPaneWorkQuiet
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	if s == nil || s.herdr == nil {
+		return localPaneWorkUncertain
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Long enough for a machine short of memory, where hibernating matters most.
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	info, err := s.herdr.ProcessInfo(ctx, paneID)
-	if err != nil || info.ShellPID <= 1 {
-		return false
+	info, err := s.herdr.ProcessInfo(probeCtx, paneID)
+	if err != nil || info.ShellPID <= 1 || probeCtx.Err() != nil {
+		return localPaneWorkUncertain
 	}
-	descendants := listDescendantProcs(info.ShellPID)
-	if len(descendants) == 0 || ctx.Err() != nil {
-		return false
+	descendants, err := listDescendantProcsErr(probeCtx, info.ShellPID)
+	if err != nil || probeCtx.Err() != nil {
+		return localPaneWorkUncertain
 	}
-	return s.paneHasWorkDescendant(info, kind, descendants, paneProcessArgs(ctx, descendants))
+	if len(descendants) == 0 {
+		return localPaneWorkQuiet
+	}
+	args, err := paneProcessArgsErr(probeCtx, descendants)
+	if err != nil || probeCtx.Err() != nil {
+		return localPaneWorkUncertain
+	}
+	if s.paneHasWorkDescendantWithMode(info, kind, descendants, args, true) {
+		return localPaneWorkActive
+	}
+	return localPaneWorkQuiet
+}
+
+// paneHasLocalWork checks the process tree rooted at the pane's own PTY
+// shell. It is a best-effort probe for settlement and watchdog checks.
+// Shutdown paths must use probeLocalPaneWork so probe failures are never
+// treated as confirmed quietness.
+func (s *Server) paneHasLocalWork(ctx context.Context, paneID, kind string) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	return s.probeLocalPaneWork(ctx, paneID, kind) == localPaneWorkActive
 }
 
 func paneProcessArgs(ctx context.Context, descendants []procTreeEntry) map[int][]string {
+	args, _ := paneProcessArgsErr(ctx, descendants)
+	return args
+}
+
+// procCmdlineReader reads /proc/<pid>/cmdline on Linux. It is a seam so tests
+// can simulate non-ENOENT read failures without spawning special processes.
+var procCmdlineReader = func(pid int) ([]byte, error) {
+	return os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+}
+
+func paneProcessArgsErr(ctx context.Context, descendants []procTreeEntry) (map[int][]string, error) {
 	args := make(map[int][]string, len(descendants))
 	if runtime.GOOS == "linux" {
 		for _, proc := range descendants {
-			if ctx.Err() != nil {
-				break
+			if ctx != nil && ctx.Err() != nil {
+				return args, ctx.Err()
 			}
-			raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(proc.PID), "cmdline"))
-			if err == nil && len(raw) > 0 {
+			raw, err := procCmdlineReader(proc.PID)
+			if err != nil {
+				// ENOENT, or ESRCH once open, means the process exited between the
+				// process-table scan and the cmdline read. Any other failure (EACCES/EPERM,
+				// hidepid, ...) must surface so probeLocalPaneWork fails
+				// closed as uncertain instead of treating a missing argv as
+				// an idle tree.
+				if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+					continue
+				}
+				return args, err
+			}
+			if len(raw) > 0 {
 				args[proc.PID] = strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
 			}
 		}
-		return args
+		return args, nil
 	}
 	pids := make([]string, 0, len(descendants))
 	for _, proc := range descendants {
 		pids = append(pids, strconv.Itoa(proc.PID))
 	}
-	out, _ := exec.CommandContext(ctx, "ps", "-ww", "-p", strings.Join(pids, ","), "-o", "pid=,command=").Output()
+	out, err := exec.CommandContext(ctx, "ps", "-ww", "-p", strings.Join(pids, ","), "-o", "pid=,command=").Output()
+	if err != nil {
+		return args, err
+	}
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 {
@@ -60,10 +132,14 @@ func paneProcessArgs(ctx context.Context, descendants []procTreeEntry) map[int][
 			}
 		}
 	}
-	return args
+	return args, nil
 }
 
 func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descendants []procTreeEntry, args map[int][]string) bool {
+	return s.paneHasWorkDescendantWithMode(info, kind, descendants, args, false)
+}
+
+func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string, descendants []procTreeEntry, args map[int][]string, liveFS bool) bool {
 	parents := make(map[int]int, len(descendants))
 	hasChild := make(map[int]bool, len(descendants))
 	for _, proc := range descendants {
@@ -102,13 +178,37 @@ func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descen
 	// listDescendantProcs visits parents before their children. The launcher
 	// chain and idle shells can contain jobs, so keep examining their children.
 	codexHelpers := map[int]bool{}
+	allowedShells := map[int]bool{}
 	ignored := map[int]bool{}
 	for _, proc := range descendants {
 		argv := args[proc.PID]
 		if launchers[proc.PID] || len(argv) == 0 {
 			continue
 		}
-		if ignored[proc.PPID] || panePersistentHelper(argv) {
+		if isAgyRelayCmd(argv) {
+			if detectKind == "agy" && isAgyRelayArg(argv) && paneAgyRelayUnderAgent(proc.PID, proc.PPID, info.ShellPID, parents, launchers, agents, args) {
+				// The agy TUI spawns its built-in bare `agy-relay` protocol sidecar
+				// directly beneath itself. Exempt only the relay process itself on
+				// that agent-owned chain (stopping at any user shell) and never mark
+				// its subtree ignored so child jobs remain visible.
+				continue
+			}
+			// Rejected agy-relay form (extra flags, non-agy kind, user shell,
+			// or unrecognized/ignored parent): never fall through to generic
+			// helper or ignored-parent exemption.
+			return true
+		}
+		if paneAgentMemorySidecarArgvWithMode(argv, liveFS) {
+			if proc.PPID == info.ShellPID || launchers[proc.PPID] || codexHelpers[proc.PPID] || allowedShells[proc.PPID] || ignored[proc.PPID] {
+				// Agent-owned persistent MCP bundle (agentmemory/dist/standalone.*).
+				// Skip ONLY the sidecar process itself — never add it to ignored
+				// even when its parent is ignored — so real background jobs spawned
+				// beneath it always remain detected as active work.
+				continue
+			}
+			return true
+		}
+		if ignored[proc.PPID] || panePersistentHelperWithMode(argv, liveFS) {
 			ignored[proc.PID] = true
 			continue
 		}
@@ -119,6 +219,7 @@ func (s *Server) paneHasWorkDescendant(info PaneProcessInfo, kind string, descen
 			continue
 		}
 		if shellNamesSet[paneCommandName(argv[0])] && (hasChild[proc.PID] || !paneShellRunsCommand(argv[1:])) {
+			allowedShells[proc.PID] = true
 			continue
 		}
 		return true
@@ -312,11 +413,30 @@ func paneMCPServer(argv []string) bool {
 }
 
 func paneMCPServerArgv(argv []string) bool {
+	return paneMCPServerArgvWithMode(argv, false)
+}
+
+// serverFlagArgs is the arguments of argv that may tell it is a server. Those
+// after `--` are data, but a package launcher hands them to what it runs.
+func serverFlagArgs(argv []string) []string {
+	args := argv[1:]
+	if i := slices.Index(args, "--"); i >= 0 && !slices.ContainsFunc(argv[:2], isPackageLauncher) {
+		return args[:i]
+	}
+	return args
+}
+
+func isPackageLauncher(arg string) bool {
+	stem, _, _ := strings.Cut(paneCommandName(arg), ".")
+	return slices.Contains([]string{"npm", "npx", "pnpm", "pnpx", "yarn", "bunx", "corepack"}, strings.TrimSuffix(stem, "-cli"))
+}
+
+func paneMCPServerArgvWithMode(argv []string, liveFS bool) bool {
 	if len(argv) == 0 {
 		return false
 	}
 	cmd := paneCommandName(argv[0])
-	if cmd == "codex-code-mode-host" {
+	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
 		return false
 	}
 	server := func(arg string) bool {
@@ -338,7 +458,36 @@ func paneMCPServerArgv(argv []string) bool {
 		}
 		return isMCPName(normalizedToolToken(arg))
 	}
-	if server(argv[0]) || (isScriptRuntime(cmd) && slices.ContainsFunc(argv[1:], server)) {
+	if isJSRuntimeCmd(cmd) {
+		// Non-script JS execution modes (stdin `-`, `-e`/`--eval`, `-p`/`--print`,
+		// `-c`/`--check`, `--test`, `--run`, REPL, etc.) never qualify as a
+		// persistent MCP server regardless of any trailing data arguments.
+		script := nodeScriptArg(argv[1:])
+		if script == "" {
+			return false
+		}
+		// The agentmemory standalone bundle is the only helper exempted on a
+		// parent-sensitive basis. A lexically bundle-shaped argument, including a
+		// relative one, must never fall through to generic name or protocol-flag
+		// matching, which would ignore the bundle's subtree.
+		if isAgentMemoryStandalonePath(filepath.Clean(script)) {
+			return paneAgentMemorySidecarArgvWithMode(argv, liveFS)
+		}
+		// A bin shim (npm/Homebrew/nvm/fnm) can name the server only where it leads.
+		if resolved, ok := resolveJSEntrypointPath(script, liveFS); ok && server(resolved) {
+			return true
+		}
+	} else if paneAgentMemorySidecarArgvWithMode(argv, liveFS) {
+		return true
+	}
+	// Any argument, not the script alone: launchers (tsx, pnpm dlx, bun x) take the
+	// server as theirs. Nor need it still exist: an update may have removed it.
+	// A flag after `--` is data.
+	args := argv[1:]
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = append(slices.Clone(args[:i]), slices.DeleteFunc(slices.Clone(args[i+1:]), func(a string) bool { return strings.HasPrefix(a, "-") })...)
+	}
+	if server(argv[0]) || (isScriptRuntime(cmd) && slices.ContainsFunc(args, server)) {
 		return true
 	}
 	// Calico's own, beside each session it gives them (runTools).
@@ -348,14 +497,18 @@ func paneMCPServerArgv(argv []string) bool {
 	if isNonServerUtility(cmd) || len(argv) < 2 {
 		return false
 	}
-	switch strings.ToLower(argv[1]) {
+	flagArgs := serverFlagArgs(argv)
+	if len(flagArgs) == 0 {
+		return false
+	}
+	switch strings.ToLower(flagArgs[0]) {
 	case "mcp-server", "mcp_server", "serve-mcp", "start-mcp-server", "run-mcp-server":
 		return true
 	}
-	if matchesServerSubcommand(argv[1:], "mcp", "serve", "start", "run", "stdio", "server", "gateway") {
+	if matchesServerSubcommand(flagArgs, "mcp", "serve", "start", "run", "stdio", "server", "gateway") {
 		return true
 	}
-	return slices.Contains(argv[1:], "--mcp") || slices.Contains(argv[1:], "--mcp-server")
+	return slices.Contains(flagArgs, "--mcp") || slices.Contains(flagArgs, "--mcp-server")
 }
 
 func isLSPName(arg string) bool {
@@ -373,6 +526,244 @@ func isLSPName(arg string) bool {
 // Claude Code runs its Git file watcher, `git … fsmonitor--daemon run`, under
 // this parent-death watchdog. The stopper subshell keeps the same argv.
 const claudeGitWatchScript = `exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; kill $stopper`
+
+func isJSRuntimeCmd(cmd string) bool {
+	return cmd == "node" || cmd == "nodejs" || cmd == "bun" || isVersionedCommand(cmd, "node")
+}
+
+// isAgentMemoryStandalonePath reports whether arg ends with the exact three
+// path segments "agentmemory/dist/standalone.{mjs,js,cjs}". It preserves exact
+// path bytes (no whitespace trimming) so trailing-space filenames never alias.
+func isAgentMemoryStandalonePath(arg string) bool {
+	if arg == "" || strings.HasSuffix(filepath.ToSlash(arg), "/") {
+		return false
+	}
+	clean := filepath.ToSlash(filepath.Clean(arg))
+	if clean == "" || clean == "." || clean == "/" {
+		return false
+	}
+	parts := strings.Split(strings.TrimSuffix(clean, "/"), "/")
+	if len(parts) < 3 {
+		return false
+	}
+	n := len(parts)
+	base := strings.ToLower(parts[n-1])
+	if base != "standalone.mjs" && base != "standalone.js" && base != "standalone.cjs" {
+		return false
+	}
+	return strings.EqualFold(parts[n-3], "agentmemory") && strings.EqualFold(parts[n-2], "dist")
+}
+
+func pathHasParentTraversal(p string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveExistingRegularFile resolves absPath via EvalSymlinks and verifies
+// that the resolved target currently exists and is a regular file (rejecting
+// directories such as folder/index.js packages, deleted/dangling symlinks,
+// symlink loops, and non-regular files).
+func resolveExistingRegularFile(absPath string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", false
+	}
+	fi, err := os.Stat(resolved)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	return resolved, true
+}
+
+// resolveAbsolutePathNoDangling resolves an absolute path and verifies it is
+// an existing regular file. In live process inspection ordinary symlinks
+// (macOS /tmp -> /private/tmp, Homebrew/nvm/fnm shims, a symlinked home
+// directory) are normal and resolve through EvalSymlinks rather than rejecting
+// the path; the resolved target must still be an existing regular file, and
+// callers additionally compare raw vs cleaned ".." resolution and exact
+// agentmemory path segments. Offline classifier tests may use nonexistent
+// synthetic paths, so their deepest existing ancestor is resolved to prevent
+// parent-symlink spoofing.
+func resolveAbsolutePathNoDangling(absPath string, liveFS bool) (string, bool) {
+	if liveFS {
+		return resolveExistingRegularFile(absPath)
+	}
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err == nil {
+		fi, serr := os.Stat(resolved)
+		if serr != nil || !fi.Mode().IsRegular() {
+			return "", false
+		}
+		return resolved, true
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	if _, lerr := os.Lstat(absPath); lerr == nil {
+		// Dangling symlink at target itself.
+		return "", false
+	}
+	if pathHasParentTraversal(absPath) {
+		return "", false
+	}
+	cur := absPath
+	var tail []string
+	for {
+		_, lerr := os.Lstat(cur)
+		if lerr == nil {
+			break
+		}
+		if !errors.Is(lerr, fs.ErrNotExist) {
+			return "", false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+	resolvedPrefix, perr := filepath.EvalSymlinks(cur)
+	if perr != nil {
+		return "", false
+	}
+	slices.Reverse(tail)
+	return filepath.Join(append([]string{resolvedPrefix}, tail...)...), true
+}
+
+// resolveJSEntrypointPath resolves a JS runtime entrypoint while preserving
+// exact script argument bytes (never trimming whitespace). When liveFS is true
+// (live process probe), absolute paths must resolve to a verified existing
+// regular file with lexical/OS agreement on any ".." segments. Relative paths
+// are returned lexically without FS verification: /proc/<pid>/cwd reflects the
+// current cwd rather than launch-time cwd (a job can call process.chdir), so
+// generic helper callers rely on lexical names and explicit protocol flags,
+// while the parent-sensitive agentmemory standalone classifier rejects relative
+// paths itself via isAgentMemoryStandaloneArgWithMode.
+func resolveJSEntrypointPath(script string, liveFS bool) (string, bool) {
+	if script == "" || strings.HasSuffix(filepath.ToSlash(script), "/") {
+		return "", false
+	}
+	if filepath.IsAbs(script) {
+		if pathHasParentTraversal(script) {
+			evalRaw, okRaw := resolveAbsolutePathNoDangling(script, liveFS)
+			evalClean, okClean := resolveAbsolutePathNoDangling(filepath.Clean(script), liveFS)
+			if !okRaw || !okClean || evalRaw != evalClean {
+				return "", false
+			}
+			return evalClean, true
+		}
+		return resolveAbsolutePathNoDangling(script, liveFS)
+	}
+	// Relative entrypoints are returned lexically without FS verification:
+	// the live cwd may differ from launch cwd after process.chdir, and the
+	// generic helper classifiers match the lexical name/protocol flags. The
+	// standalone bundle classifier rejects relative paths before calling this.
+	return filepath.Clean(script), true
+}
+
+// isAgentMemoryStandaloneArg reports whether arg is the agentmemory standalone
+// MCP bundle ("<prefix>/agentmemory/dist/standalone.{mjs,js,cjs}").
+func isAgentMemoryStandaloneArg(arg string) bool {
+	return isAgentMemoryStandaloneArgWithMode(arg, false)
+}
+
+func isAgentMemoryStandaloneArgWithMode(arg string, liveFS bool) bool {
+	if !filepath.IsAbs(arg) {
+		return false
+	}
+	resolved, ok := resolveJSEntrypointPath(arg, liveFS)
+	if !ok || !filepath.IsAbs(resolved) {
+		return false
+	}
+	if liveFS && !isAgentMemoryStandalonePath(filepath.Clean(arg)) {
+		// Post-launch EvalSymlinks alone cannot prove what a non-bundle alias
+		// pointed to when the process loaded its script.
+		return false
+	}
+	return isAgentMemoryStandalonePath(resolved)
+}
+
+// isAgyRelayCmd reports whether argv invokes the agy-relay binary (with or
+// without arguments).
+func isAgyRelayCmd(argv []string) bool {
+	norm := normalizePaneArgv(argv)
+	return len(norm) > 0 && paneCommandName(norm[0]) == "agy-relay"
+}
+
+// isAgyRelayArg reports the bare native agy sidecar relay binary (argv0 is
+// "agy-relay" or a path ending in it, with no extra command flags/arguments).
+// It is a persistent protocol helper spawned by the agy TUI across idle turns.
+func isAgyRelayArg(argv []string) bool {
+	norm := normalizePaneArgv(argv)
+	return len(norm) == 1 && paneCommandName(norm[0]) == "agy-relay"
+}
+
+// paneAgyRelayUnderAgent reports whether the agy-relay process at relayPID is
+// directly owned by a recognized agy/Antigravity agent on its launcher chain.
+// Walking stops immediately at the pane shell, any user shell (e.g. bash -c),
+// missing argv, or any non-launcher process so user-launched relay commands
+// remain classified as active work. `agents` contains foreground processes
+// recognized through the worker kind's agent titles (including custom
+// detect_as: agy plugin names), aligning this check with the codex path.
+func paneAgyRelayUnderAgent(relayPID, ppid, shellPID int, parents map[int]int, launchers, agents map[int]bool, args map[int][]string) bool {
+	pid := ppid
+	seen := map[int]bool{relayPID: true}
+	for depth := 0; pid > 0 && pid != shellPID && depth < 12; depth++ {
+		if seen[pid] {
+			break
+		}
+		seen[pid] = true
+		pnorm := normalizePaneArgv(args[pid])
+		if len(pnorm) == 0 {
+			return false
+		}
+		if shellNamesSet[paneCommandName(pnorm[0])] {
+			return false
+		}
+		if matchesNativeAgentProcess("agy", PaneProcess{Argv: pnorm}) || agents[pid] {
+			return true
+		}
+		if !launchers[pid] {
+			return false
+		}
+		next, ok := parents[pid]
+		if !ok {
+			break
+		}
+		pid = next
+	}
+	return false
+}
+
+// paneAgentMemorySidecarArgv reports an agentmemory standalone stdio MCP bundle
+// ("<prefix>/agentmemory/dist/standalone.{mjs,js,cjs}"), either as argv0 or as
+// the resolved JS entry point of a Node/Bun runtime (skipping leading runtime
+// flags via nodeScriptArg, and never matching data arguments to other scripts
+// or syntax checks such as `node --check`).
+func paneAgentMemorySidecarArgv(argv []string) bool {
+	return paneAgentMemorySidecarArgvWithMode(argv, false)
+}
+
+func paneAgentMemorySidecarArgvWithMode(argv []string, liveFS bool) bool {
+	norm := normalizePaneArgv(argv)
+	if len(norm) == 0 {
+		return false
+	}
+	if isAgentMemoryStandaloneArgWithMode(norm[0], liveFS) {
+		return true
+	}
+	if isJSRuntimeCmd(paneCommandName(norm[0])) {
+		if script, sure := nodeScript(norm[1:]); sure && script != "" {
+			return isAgentMemoryStandaloneArgWithMode(script, liveFS)
+		}
+	}
+	return false
+}
 
 // claudeGitWatcher compares whitespace fields because macOS ps joins argv with
 // spaces, which also splits Claude's -c values. Claude ends its global options
@@ -395,31 +786,55 @@ func claudeGitWatcher(argv []string) bool {
 // infrastructure subtree (MCP server, LSP server, stdio protocol server, shell
 // prompt daemon, or Claude's Git file watcher) that stays alive across idle turns.
 func panePersistentHelper(argv []string) bool {
+	return panePersistentHelperWithMode(argv, false)
+}
+
+func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 	norm := normalizePaneArgv(argv)
 	if len(norm) == 0 {
 		return false
 	}
 	cmd := paneCommandName(norm[0])
-	if cmd == "codex-code-mode-host" {
+	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
 		return false
 	}
-	if cmd == "gitstatusd" || strings.HasPrefix(cmd, "gitstatusd-") || paneMCPServerArgv(norm) || claudeGitWatcher(norm) {
+	if isJSRuntimeCmd(cmd) {
+		script := nodeScriptArg(norm[1:])
+		if script == "" {
+			return false
+		}
+		if isAgentMemoryStandalonePath(filepath.Clean(script)) {
+			return paneAgentMemorySidecarArgvWithMode(norm, liveFS)
+		}
+		if resolved, ok := resolveJSEntrypointPath(script, liveFS); ok && isLSPName(resolved) {
+			return true
+		}
+	}
+	if cmd == "gitstatusd" || strings.HasPrefix(cmd, "gitstatusd-") || paneMCPServerArgvWithMode(norm, liveFS) || claudeGitWatcher(norm) {
 		return true
 	}
+	// Note: the bare `agy-relay` sidecar is deliberately NOT matched here by
+	// argv alone; paneHasWorkDescendant exempts it only beneath an agy agent
+	// parent (see paneAgyRelayUnderAgent), mirroring the parent-restricted codex
+	// helper handling so a plain shell running `agy-relay` stays real work.
 	if isLSPName(norm[0]) || ((isScriptRuntime(cmd) || cmd == "java") && slices.ContainsFunc(norm[1:], isLSPName)) {
 		return true
 	}
 	if isNonServerUtility(cmd) || len(norm) < 2 {
 		return false
 	}
-	sub := strings.ToLower(norm[1])
+	flagArgs := serverFlagArgs(norm)
+	if len(flagArgs) == 0 {
+		return false
+	}
+	sub := strings.ToLower(flagArgs[0])
 	if sub == "lsp-proxy" || ((cmd == "ruff" || cmd == "ty") && sub == "server") ||
-		matchesServerSubcommand(norm[1:], "lsp", "stdio", "serve", "start", "run") {
+		matchesServerSubcommand(flagArgs, "lsp", "stdio", "serve", "start", "run") {
 		return true
 	}
-	for i := 1; i < len(norm); i++ {
-		if norm[i] == "--stdio" || norm[i] == "--transport=stdio" ||
-			(norm[i] == "--transport" && i+1 < len(norm) && norm[i+1] == "stdio") {
+	for i := 0; i < len(flagArgs); i++ {
+		if flagArgs[i] == "--stdio" || flagArgs[i] == "--transport=stdio" ||
+			(flagArgs[i] == "--transport" && i+1 < len(flagArgs) && flagArgs[i+1] == "stdio") {
 			return true
 		}
 	}

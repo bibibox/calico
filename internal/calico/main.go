@@ -185,8 +185,19 @@ func serve() {
 		os.Exit(2)
 	}
 
-	if *isolated && !isolatedHubPathsSafe(home, dir, *sock) {
-		log.Fatal("--isolated requires CALICO_HOME, herd.db and a herdr socket separate from the default installations")
+	sockFlagExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "socket" {
+			sockFlagExplicit = true
+		}
+	})
+	*sock = resolveIsolatedSocket(dir, *isolated, sockFlagExplicit, *sock)
+	if *isolated {
+		if !isolatedHubPathsSafe(home, dir, *sock) {
+			log.Fatal("--isolated requires CALICO_HOME, herd.db and a herdr socket separate from the default installations")
+		}
+		_ = os.Setenv("HERDR_SOCKET_PATH", *sock)
+		applyIsolatedTmuxEnv(dir)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {

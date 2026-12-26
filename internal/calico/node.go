@@ -71,14 +71,19 @@ func runNode(args []string) {
 	}
 	fs.Parse(args)
 	dir := calicoDir()
-	sockExplicit := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")) != ""
+	sockFlagExplicit := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "socket" {
-			sockExplicit = true
+			sockFlagExplicit = true
 		}
 	})
-	if *isolated && !sockExplicit {
-		*sock = filepath.Join(dir, "herdr.sock")
+	*sock = resolveIsolatedSocket(dir, *isolated, sockFlagExplicit, *sock)
+	if *isolated {
+		if !isolatedHubPathsSafe(home, dir, *sock) {
+			log.Fatal("--isolated requires CALICO_HOME, herd.db and a herdr socket separate from the default installations")
+		}
+		_ = os.Setenv("HERDR_SOCKET_PATH", *sock)
+		applyIsolatedTmuxEnv(dir)
 	}
 	os.MkdirAll(dir, 0o700)
 	ensureDarwinDaemonWorkdir(home, dir, "", *isolated) // cwd only: Calico installs no launchd plist to rewrite

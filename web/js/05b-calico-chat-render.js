@@ -138,6 +138,11 @@
     return true;
   }
   function parseSuperNode(html) {
+    if (!_superPatchTpl && typeof document?.createElement === "function") {
+      const tpl = document.createElement("template");
+      if (tpl && tpl.content) _superPatchTpl = tpl;
+    }
+    if (!_superPatchTpl) return null;
     _superPatchTpl.innerHTML = html;
     return _superPatchTpl.content.firstElementChild;
   }

@@ -94,6 +94,7 @@ func (m *routerAckMockHerdr) handle(method string, params map[string]any) (any, 
 			"interactive_ready": ready,
 		}
 		if sess != "" {
+			ag["agent_session"] = map[string]any{"kind": "id", "value": sess}
 			ag["session"] = map[string]any{"kind": "id", "value": sess}
 		}
 		return map[string]any{"agents": []map[string]any{ag}}, nil
@@ -224,11 +225,18 @@ func newRouterAckTestEnv(t *testing.T, kind, status, screen string, withClaudeTr
 	logPath := ""
 	if withClaudeTranscript {
 		sessID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-		projDir := filepath.Join(claudeDir, "projects", claudeProjectSlug(routerDir))
-		if err := os.MkdirAll(projDir, 0o755); err != nil {
-			t.Fatalf("mkdir projDir: %v", err)
+		if kinds[strings.ToLower(strings.TrimSpace(kind))] == "agy" {
+			logPath = filepath.Join(home, ".gemini", "antigravity-cli", "brain", sessID, ".system_generated", "logs", "transcript.jsonl")
+			if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+				t.Fatalf("mkdir agy log dir: %v", err)
+			}
+		} else {
+			projDir := filepath.Join(claudeDir, "projects", claudeProjectSlug(routerDir))
+			if err := os.MkdirAll(projDir, 0o755); err != nil {
+				t.Fatalf("mkdir projDir: %v", err)
+			}
+			logPath = filepath.Join(projDir, sessID+".jsonl")
 		}
-		logPath = filepath.Join(projDir, sessID+".jsonl")
 	}
 
 	mock := &routerAckMockHerdr{
@@ -275,11 +283,22 @@ func newRouterAckTestEnv(t *testing.T, kind, status, screen string, withClaudeTr
 
 func appendRouterUserLog(t *testing.T, logPath, text string, ts time.Time) {
 	t.Helper()
-	line, err := json.Marshal(map[string]any{
-		"type":      "user",
-		"timestamp": ts.Format(time.RFC3339Nano),
-		"message":   map[string]any{"role": "user", "content": text},
-	})
+	var payload map[string]any
+	if strings.HasSuffix(logPath, "transcript.jsonl") {
+		payload = map[string]any{
+			"type":       "USER_INPUT",
+			"source":     "USER_EXPLICIT",
+			"created_at": ts.Format(time.RFC3339Nano),
+			"content":    text,
+		}
+	} else {
+		payload = map[string]any{
+			"type":      "user",
+			"timestamp": ts.Format(time.RFC3339Nano),
+			"message":   map[string]any{"role": "user", "content": text},
+		}
+	}
+	line, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal user line: %v", err)
 	}
@@ -880,9 +899,9 @@ func TestRouterDeliveryAck_NormalConsumptionAndMidTurnConsecutiveSends(t *testin
 		}
 	})
 
-	t.Run("screen actively working clears ack and auth wall hands off", func(t *testing.T) {
-		_, sp, mock, logPath := newRouterAckTestEnv(t, "claude", "idle", "✻ Thinking… (esc to interrupt)", true)
-		appendRouterUserLog(t, logPath, "[calico] 1 new event\n\n#t0 · chat:main · chat · 10:00\n  prior", time.Now().Add(-time.Minute))
+	t.Run("non-transcript backend clears on actively working screen but never on dialog", func(t *testing.T) {
+		_, sp, mock, _ := newRouterAckTestEnv(t, "custom-tui", "idle", "✻ Thinking… (esc to interrupt)", false)
+		sp.st.Settings.AskPermissions = true
 
 		sp.Ingest("chat", mainThread, "you", "active screen check", "", "", "")
 		sp.tick(ctx)
@@ -893,11 +912,149 @@ func TestRouterDeliveryAck_NormalConsumptionAndMidTurnConsecutiveSends(t *testin
 		remActive := len(sp.routerPendingAck)
 		sp.mu.Unlock()
 		if remActive != 0 || mock.promptCount() != 1 || mock.enterCount() != 0 {
-			t.Fatalf("actively working screen must clear ack without retrying: rem=%d prompts=%d enters=%d", remActive, mock.promptCount(), mock.enterCount())
+			t.Fatalf("non-transcript actively working screen must clear ack without retrying: rem=%d prompts=%d enters=%d", remActive, mock.promptCount(), mock.enterCount())
 		}
 
-		// CLI auth wall hands off to handleRouterAuthWall via routerSettled.
-		mock.setStatusScreen("idle", "Select login method:\n1. Claude account with subscription\n2. Anthropic Console account")
+		// Active confirmation dialog (screenAsks) must NEVER ACK even without a transcript.
+		dialogScreen := strings.Join([]string{
+			"Allow access to this file?",
+			"  /tmp/outside.txt",
+			"  Reason: outside workspace",
+			"",
+			"  1. Yes, allow access",
+			"  2. Yes, and always allow non-workspace access",
+			"  3. No, deny access",
+			"",
+			"  ↑/↓ Navigate · enter Confirm",
+		}, "\n")
+		mock.setStatusScreen("idle", "❯ \n")
+		sp.s.herdr.invalidateScreenProbe(mock.pane.paneID)
+		sp.Ingest("chat", mainThread, "you", "dialog no-ack check", "", "", "")
+		sp.tick(ctx)
+		if mock.promptCount() != 2 {
+			t.Fatalf("expected initial delivery prompt #2, got %d", mock.promptCount())
+		}
+		mock.setStatusScreen("idle", dialogScreen)
+		// Keep probe cache warm from the prior tick so verifyRouterPendingAck directly hits screenAsks.
+		time.Sleep(35 * time.Millisecond)
+		sp.tick(ctx)
+
+		sp.mu.Lock()
+		remDialog := len(sp.routerPendingAck)
+		attempts := -1
+		if remDialog > 0 {
+			attempts = sp.routerPendingAck[0].Attempts
+		}
+		sp.mu.Unlock()
+		if remDialog != 1 || attempts != 0 || mock.promptCount() != 2 || mock.enterCount() != 0 {
+			t.Fatalf("screenAsks must never ACK, retry, or send Enter: rem=%d attempts=%d prompts=%d enters=%d",
+				remDialog, attempts, mock.promptCount(), mock.enterCount())
+		}
+	})
+
+	for _, backend := range []string{"agy", "claude"} {
+		t.Run("transcript-backed "+backend+" never false-ACKs on spinner or dialog and recovers", func(t *testing.T) {
+			_, sp, mock, logPath := newRouterAckTestEnv(t, backend, "idle", "❯ \n  ? for shortcuts", true)
+			sp.st.Settings.AskPermissions = true
+			appendRouterUserLog(t, logPath, "[calico] 1 new event\n\n#t0 · chat:main · chat · 10:00\n  prior", time.Now().Add(-time.Minute))
+
+			t1 := sp.Ingest("chat", mainThread, "you", "spinner and dialog safety", "", "", "")
+			sp.tick(ctx)
+			if mock.promptCount() != 1 {
+				t.Fatalf("expected prompt #1, got %d", mock.promptCount())
+			}
+
+			// 1) Active working spinner with frozen transcript must NOT clear ACK or duplicate-prompt.
+			mock.setStatusScreen("idle", "✻ Thinking… (esc to interrupt)")
+			time.Sleep(35 * time.Millisecond)
+			sp.tick(ctx)
+			sp.mu.Lock()
+			remSpinner := len(sp.routerPendingAck)
+			sp.mu.Unlock()
+			if remSpinner != 1 || mock.promptCount() != 1 || mock.enterCount() != 0 {
+				t.Fatalf("%s transcript-backed spinner must keep ACK pending without duplicate prompt: rem=%d prompts=%d enters=%d",
+					backend, remSpinner, mock.promptCount(), mock.enterCount())
+			}
+
+			// 2) Active confirmation dialog with frozen transcript must NOT clear ACK or send Enter.
+			dialogScreen := strings.Join([]string{
+				"Allow access to this file?",
+				"  /tmp/outside.txt",
+				"  Reason: outside workspace",
+				"",
+				"  1. Yes, allow access",
+				"  2. Yes, and always allow non-workspace access",
+				"  3. No, deny access",
+				"",
+				"  ↑/↓ Navigate · enter Confirm",
+			}, "\n")
+			mock.setStatusScreen("idle", dialogScreen)
+			time.Sleep(35 * time.Millisecond)
+			sp.tick(ctx)
+			sp.mu.Lock()
+			remDialog := len(sp.routerPendingAck)
+			attempts := -1
+			if remDialog > 0 {
+				attempts = sp.routerPendingAck[0].Attempts
+			}
+			sp.mu.Unlock()
+			if remDialog != 1 || attempts != 0 || mock.promptCount() != 1 || mock.enterCount() != 0 {
+				t.Fatalf("%s transcript-backed dialog must keep ACK pending without burning attempts: rem=%d attempts=%d prompts=%d enters=%d",
+					backend, remDialog, attempts, mock.promptCount(), mock.enterCount())
+			}
+
+			// 3) Once screen returns to idle with frozen transcript, delivery retries and requeues if unconsumed.
+			mock.setStatusScreen("idle", "❯ \n  ? for shortcuts")
+			sp.s.herdr.invalidateScreenProbe(mock.pane.paneID)
+			sp.tick(ctx) // retry 1/2
+			if mock.promptCount() != 2 {
+				t.Fatalf("%s expected retry 1/2 after returning idle, got prompts=%d", backend, mock.promptCount())
+			}
+			time.Sleep(35 * time.Millisecond)
+			sp.tick(ctx) // retry 2/2
+			if mock.promptCount() != 3 {
+				t.Fatalf("%s expected retry 2/2, got prompts=%d", backend, mock.promptCount())
+			}
+			time.Sleep(35 * time.Millisecond)
+			sp.tick(ctx) // retries exhausted -> requeued
+			sp.mu.Lock()
+			remAfterRequeue := len(sp.routerPendingAck)
+			t1Status := t1.Status
+			sp.mu.Unlock()
+			if remAfterRequeue != 0 || t1Status != "queued" {
+				t.Fatalf("%s unconsumed trigger must requeue after retries: rem=%d status=%q", backend, remAfterRequeue, t1Status)
+			}
+
+			// 4) Companion check: once transcript records #<triggerID>, ACK clears cleanly without duplicate prompt.
+			mock.onPrompt = func(_ int, _, text string) {
+				// Simulate delayed consumption while spinner is visible, then flushed to transcript.
+				mock.setStatusScreen("idle", "✻ Thinking… (esc to interrupt)")
+			}
+			sp.tick(ctx) // re-delivers requeued t1 as prompt #4
+			if mock.promptCount() != 4 {
+				t.Fatalf("%s expected re-delivery of requeued trigger as prompt #4, got %d", backend, mock.promptCount())
+			}
+			time.Sleep(35 * time.Millisecond)
+			sp.tick(ctx) // spinner defers without duplicate prompt
+			if mock.promptCount() != 4 {
+				t.Fatalf("%s spinner must not duplicate prompt, got %d", backend, mock.promptCount())
+			}
+			appendRouterUserLog(t, logPath, mock.promptTexts()[3], time.Now())
+			sp.tick(ctx)
+			sp.mu.Lock()
+			finalRem := len(sp.routerPendingAck)
+			sp.mu.Unlock()
+			if finalRem != 0 || mock.promptCount() != 4 {
+				t.Fatalf("%s transcript confirmation must clear ACK cleanly without duplicate prompt: rem=%d prompts=%d",
+					backend, finalRem, mock.promptCount())
+			}
+		})
+	}
+
+	t.Run("auth wall hands off to router error path", func(t *testing.T) {
+		_, sp, _, logPath := newRouterAckTestEnv(t, "claude", "idle", "Select login method:\n1. Claude account with subscription\n2. Anthropic Console account", true)
+		appendRouterUserLog(t, logPath, "[calico] 1 new event\n\n#t0 · chat:main · chat · 10:00\n  prior", time.Now().Add(-time.Minute))
+
 		sp.Ingest("chat", mainThread, "you", "auth wall check", "", "", "")
 		sp.tick(ctx)
 		sp.mu.Lock()
@@ -921,6 +1078,238 @@ func TestRouterDeliveryAck_NormalConsumptionAndMidTurnConsecutiveSends(t *testin
 		}
 		if !hasTriggerIDMarker("[calico] 1 new event\n\n#t10 · chat:main\n#t1 · chat:main", "t1") {
 			t.Fatal("#t1 must match exact #t1 token")
+		}
+	})
+}
+
+func TestRouterDeliveryAck_TranscriptBackedIgnoresPriorTurnCalicoReply(t *testing.T) {
+	ctx := context.Background()
+	_, sp, mock, logPath := newRouterAckTestEnv(t, "agy", "idle", "❯ \n", true)
+	sp.st.Settings.AskPermissions = true
+
+	baseAt := time.Now().Add(-2 * time.Minute)
+	for i := 1; i <= 49; i++ {
+		appendRouterUserLog(t, logPath, fmt.Sprintf("[calico] 1 new event\n\n#p%d · chat:main · chat · 10:00\n  prior %d", i, i), baseAt.Add(time.Duration(i)*time.Second))
+	}
+
+	t1 := sp.Ingest("chat", mainThread, "you", "urgent follow-up", "", "", "")
+	sp.tick(ctx)
+	if mock.promptCount() != 1 {
+		t.Fatalf("expected prompt #1, got %d", mock.promptCount())
+	}
+	sp.mu.Lock()
+	if len(sp.routerPendingAck) != 1 || sp.routerPendingAck[0].PreUserCnt != 49 || sp.routerPendingAck[0].WasMidTurn {
+		t.Fatalf("unexpected initial pending ack: %+v", sp.routerPendingAck)
+	}
+	sp.mu.Unlock()
+
+	// Delayed calico reply from the prior turn arrives AFTER DeliveredAt while
+	// transcript stays frozen at 49 user messages.
+	sp.Reply(mainThread, "prior turn answer", "", nil)
+	sp.tick(ctx)
+
+	sp.mu.Lock()
+	remAfterReply := len(sp.routerPendingAck)
+	sp.mu.Unlock()
+	if remAfterReply != 1 {
+		t.Fatalf("prior-turn calico reply must NOT ACK transcript-backed trigger, got rem=%d", remAfterReply)
+	}
+
+	// Handover must stay blocked while the trigger awaits consumption.
+	if _, err := sp.RequestHandover(ctx); !errors.Is(err, ErrHandoverRouterBusy) {
+		t.Fatalf("RequestHandover with unconsumed trigger = %v, want ErrHandoverRouterBusy", err)
+	}
+
+	// Exhaust retries -> trigger requeues safely instead of silently dropping.
+	for attempt := 1; attempt <= maxRouterDeliveryRetries; attempt++ {
+		time.Sleep(35 * time.Millisecond)
+		sp.tick(ctx)
+		if mock.promptCount() != 1+attempt {
+			t.Fatalf("expected retry %d (prompts=%d), got %d", attempt, 1+attempt, mock.promptCount())
+		}
+	}
+	time.Sleep(35 * time.Millisecond)
+	sp.tick(ctx)
+
+	sp.mu.Lock()
+	remFinal := len(sp.routerPendingAck)
+	t1Status := t1.Status
+	sp.mu.Unlock()
+	if remFinal != 0 || t1Status != "queued" {
+		t.Fatalf("expected trigger requeued after retries exhausted: rem=%d status=%q", remFinal, t1Status)
+	}
+}
+
+func TestRouterDeliveryAck_BoundedReadTimeoutDoesNotFallbackWhenPreUserPositive(t *testing.T) {
+	ctx := context.Background()
+	_, sp, mock, logPath := newRouterAckTestEnv(t, "agy", "idle", "❯ \n", true)
+	sp.st.Settings.AskPermissions = true
+
+	appendRouterUserLog(t, logPath, "[calico] 1 new event\n\n#p1 · chat:main · chat · 10:00\n  prior", time.Now().Add(-time.Minute))
+	sp.Ingest("chat", mainThread, "you", "bounded timeout test", "", "", "")
+	sp.tick(ctx)
+	sp.mu.Lock()
+	if len(sp.routerPendingAck) != 1 || sp.routerPendingAck[0].PreUserCnt != 1 {
+		t.Fatalf("unexpected pending ack: %+v", sp.routerPendingAck)
+	}
+	sp.routerPendingAck[0].PreUserCnt = 49
+	sp.mu.Unlock()
+
+	// Hold the baseline-read slot so readRouterTranscriptSnapBounded immediately
+	// degrades to empty routerTranscriptSnap{hasTranscript: false} as on timeout.
+	key := "router:" + mock.pane.paneID
+	if !sp.tryStartBaselineRead(key) {
+		t.Fatalf("expected to lock baseline read key %s", key)
+	}
+	defer sp.finishBaselineRead(key)
+
+	// 1) Delayed calico-reply must NOT fallback-ACK when PreUserCnt > 0.
+	sp.Reply(mainThread, "prior turn reply during timeout", "", nil)
+	sp.tick(ctx)
+	sp.mu.Lock()
+	rem1 := len(sp.routerPendingAck)
+	sp.mu.Unlock()
+	if rem1 != 1 {
+		t.Fatalf("bounded read timeout must not allow calico-reply fallback when PreUserCnt>0: rem=%d", rem1)
+	}
+
+	// 2) Working status must NOT fallback-ACK when PreUserCnt > 0.
+	mock.setStatusScreen("working", "✻ Thinking…")
+	sp.tick(ctx)
+	sp.mu.Lock()
+	rem2 := len(sp.routerPendingAck)
+	sp.mu.Unlock()
+	if rem2 != 1 {
+		t.Fatalf("bounded read timeout must not allow working fallback when PreUserCnt>0: rem=%d", rem2)
+	}
+
+	// 3) Idle status + actively working screen must NOT fallback-ACK via screen-active when PreUserCnt > 0.
+	mock.setStatusScreen("idle", "✻ Thinking… (esc to interrupt)")
+	time.Sleep(35 * time.Millisecond)
+	sp.tick(ctx)
+	sp.mu.Lock()
+	rem3 := len(sp.routerPendingAck)
+	sp.mu.Unlock()
+	if rem3 != 1 || mock.promptCount() != 1 {
+		t.Fatalf("bounded read timeout must not allow screen-active fallback when PreUserCnt>0: rem=%d prompts=%d", rem3, mock.promptCount())
+	}
+}
+
+func TestWorkerPendingAck_TranscriptBackedDoesNotClearOnDialogOrSpinner(t *testing.T) {
+	ctx := context.Background()
+
+	dialogScreen := strings.Join([]string{
+		"Allow access to this file?",
+		"  /tmp/outside.txt",
+		"  Reason: outside workspace",
+		"",
+		"  1. Yes, allow access",
+		"  2. Yes, and always allow non-workspace access",
+		"  3. No, deny access",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+	}, "\n")
+
+	t.Run("local transcript-backed worker defers on dialog and spinner until transcript confirms", func(t *testing.T) {
+		_, sp, mock, logPath := newRouterAckTestEnv(t, "agy", "idle", dialogScreen, true)
+		appendRouterUserLog(t, logPath, "initial brief", time.Now().Add(-time.Minute))
+
+		w := &Worker{
+			Name:    "wk-agy",
+			Kind:    "agy",
+			Cwd:     mock.pane.cwd,
+			Thread:  mainThread,
+			PaneID:  mock.pane.paneID,
+			Session: mock.session,
+			Status:  workerStatusIdle,
+		}
+		deliveredAt := time.Now().Add(-10 * time.Second)
+		ack := pendingWorkerDelivery{
+			deliveredAt: deliveredAt,
+			prompt:      "follow-up ref #t42",
+			paneID:      w.PaneID,
+			preUserCnt:  1,
+			triggerIDs:  []string{"t42"},
+		}
+		sp.mu.Lock()
+		sp.st.Workers[w.Name] = w
+		sp.workerPendingAck = map[string]pendingWorkerDelivery{w.Name: ack}
+		sp.mu.Unlock()
+
+		obs := sp.testWorkerObservation(w)
+		la := liveAgent{Name: w.Name, Pane: w.PaneID, Kind: w.Kind, Session: w.Session, Status: "idle", Ready: true}
+
+		// 1) Active dialog must NOT clear workerPendingAck or retry/send Enter.
+		sp.verifyWorkerPendingAck(ctx, obs, ack, la)
+		sp.mu.Lock()
+		_, stillDialog := sp.workerPendingAck[w.Name]
+		sp.mu.Unlock()
+		if !stillDialog || mock.promptCount() != 0 || mock.enterCount() != 0 {
+			t.Fatalf("dialog must keep workerPendingAck intact: still=%v prompts=%d enters=%d", stillDialog, mock.promptCount(), mock.enterCount())
+		}
+
+		// 2) Active spinner with frozen transcript must NOT clear workerPendingAck.
+		mock.setStatusScreen("idle", "✻ Thinking… (esc to interrupt)")
+		sp.verifyWorkerPendingAck(ctx, obs, ack, la)
+		sp.mu.Lock()
+		_, stillSpinner := sp.workerPendingAck[w.Name]
+		sp.mu.Unlock()
+		if !stillSpinner || mock.promptCount() != 0 || mock.enterCount() != 0 {
+			t.Fatalf("spinner with frozen transcript must keep workerPendingAck intact: still=%v prompts=%d enters=%d",
+				stillSpinner, mock.promptCount(), mock.enterCount())
+		}
+
+		// 3) Once transcript records #t42, ACK clears cleanly.
+		appendRouterUserLog(t, logPath, "follow-up ref #t42", time.Now())
+		sp.verifyWorkerPendingAck(ctx, obs, ack, la)
+		sp.mu.Lock()
+		_, afterConfirm := sp.workerPendingAck[w.Name]
+		sp.mu.Unlock()
+		if afterConfirm || mock.promptCount() != 0 {
+			t.Fatalf("transcript confirmation must clear workerPendingAck without retrying: still=%v prompts=%d", afterConfirm, mock.promptCount())
+		}
+	})
+
+	t.Run("non-transcript local worker clears on spinner but never on dialog", func(t *testing.T) {
+		_, sp, mock, _ := newRouterAckTestEnv(t, "custom-tui", "idle", dialogScreen, false)
+		w := &Worker{
+			Name:   "wk-custom",
+			Kind:   "custom-tui",
+			Cwd:    mock.pane.cwd,
+			Thread: mainThread,
+			PaneID: mock.pane.paneID,
+			Status: workerStatusIdle,
+		}
+		ack := pendingWorkerDelivery{
+			deliveredAt: time.Now().Add(-10 * time.Second),
+			prompt:      "follow-up ref #t99",
+			paneID:      w.PaneID,
+			preUserCnt:  0,
+			triggerIDs:  []string{"t99"},
+		}
+		sp.mu.Lock()
+		sp.st.Workers[w.Name] = w
+		sp.workerPendingAck = map[string]pendingWorkerDelivery{w.Name: ack}
+		sp.mu.Unlock()
+
+		obs := sp.testWorkerObservation(w)
+		la := liveAgent{Name: w.Name, Pane: w.PaneID, Kind: w.Kind, Status: "idle", Ready: true}
+
+		sp.verifyWorkerPendingAck(ctx, obs, ack, la)
+		sp.mu.Lock()
+		_, stillDialog := sp.workerPendingAck[w.Name]
+		sp.mu.Unlock()
+		if !stillDialog {
+			t.Fatal("non-transcript worker must NEVER clear workerPendingAck on screenAsks dialog")
+		}
+
+		mock.setStatusScreen("idle", "✻ Thinking… (esc to interrupt)")
+		sp.verifyWorkerPendingAck(ctx, obs, ack, la)
+		sp.mu.Lock()
+		_, stillSpinner := sp.workerPendingAck[w.Name]
+		sp.mu.Unlock()
+		if stillSpinner {
+			t.Fatal("non-transcript worker should still clear workerPendingAck on actively working spinner")
 		}
 	})
 }

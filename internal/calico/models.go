@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -132,6 +134,33 @@ func normalizeAndValidateEngineDefaultEfforts(in map[string]string) (map[string]
 	return out, nil
 }
 
+// normalizeAndValidateEngineMaxConcurrent canonicalizes and validates optional
+// per-engine worker concurrency caps. Zero entries are omitted (unlimited);
+// negative entries are rejected.
+func normalizeAndValidateEngineMaxConcurrent(in map[string]int) (map[string]int, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]int, len(in))
+	for rawK, limit := range in {
+		canon := canonicalEngineKind(rawK)
+		if canon == "" || !modelNameRe.MatchString(canon) {
+			return nil, fmt.Errorf("invalid engine key %q in engine_max_concurrent", rawK)
+		}
+		if limit < 0 {
+			return nil, fmt.Errorf("invalid max concurrent %d for engine %q: must be >= 0", limit, canon)
+		}
+		if limit == 0 {
+			continue
+		}
+		out[canon] = limit
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 // defaultEngineEffort returns the configured or built-in default thinking
 // effort for kind/model when no explicit effort was chosen.
 func defaultEngineEffort(kind, model string, configured map[string]string) string {
@@ -181,6 +210,21 @@ func resolveEngineEffort(kind, model, explicitEffort string, configured map[stri
 		return e
 	}
 	return defaultEngineEffort(kind, model, configured)
+}
+
+// resolvePluginEffort resolves the effective thinking effort for a standalone
+// engine plugin using the unified precedence:
+// explicitEffort > Settings.EngineDefaultEfforts[kind] > manifestDefault.
+// When supportsEffort is false, it always returns "" so unsupported CLIs never
+// receive effort flags or environment variables.
+func resolvePluginEffort(kind, model, explicitEffort string, supportsEffort bool, manifestDefault string, configured map[string]string) string {
+	if !supportsEffort {
+		return ""
+	}
+	if e := resolveEngineEffort(kind, model, explicitEffort, configured); e != "" {
+		return e
+	}
+	return effectiveEffort(kind, model, manifestDefault)
 }
 
 // splitAgyModelEffort splits an agy model ID that bakes the thinking effort
@@ -513,28 +557,177 @@ func matchesNativeAgentProcess(kind string, proc PaneProcess) bool {
 }
 
 func nodeScriptArg(args []string) string {
+	script, _ := nodeScript(args)
+	return script
+}
+
+// nodeScript is the script args (after node or bun) run, "" for none. sure is
+// false when an option ahead of it is not a known one: it might take the next
+// argument, or change what runs.
+func nodeScript(args []string) (script string, sure bool) {
+	sure = true
 	for i := 0; i < len(args); i++ {
-		arg := strings.TrimSpace(args[i])
-		switch arg {
-		case "":
-			continue
-		case "--":
+		arg := args[i]
+		if arg == "" {
+			// An empty first positional argument is never skipped by Node to
+			// execute a following data argument as the entrypoint script.
+			return "", sure
+		}
+		switch {
+		case arg == "--":
 			if i+1 < len(args) {
-				return args[i+1]
+				return args[i+1], sure
 			}
-			return ""
-		case "-e", "--eval", "-p", "--print", "-c", "--check":
-			return ""
-		case "-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--env-file-if-exists":
+			return "", sure
+		case arg == "-":
+			// Node reads script source from stdin; following args are script argv.
+			return "", sure
+		case arg == "-e" || arg == "--eval" ||
+			arg == "-p" || arg == "--print" ||
+			arg == "-c" || arg == "--check" ||
+			arg == "-i" || arg == "--interactive" ||
+			arg == "-v" || arg == "--version" ||
+			arg == "-h" || arg == "--help" ||
+			arg == "--test" || arg == "--run" ||
+			arg == "--build-snapshot" || arg == "--build-snapshot-config" ||
+			arg == "--snapshot-blob" ||
+			arg == "--completion-bash" || arg == "--prof-process" || arg == "--v8-options" ||
+			strings.HasPrefix(arg, "--eval=") ||
+			strings.HasPrefix(arg, "--print=") ||
+			strings.HasPrefix(arg, "--check=") ||
+			strings.HasPrefix(arg, "--test=") ||
+			strings.HasPrefix(arg, "--run=") ||
+			strings.HasPrefix(arg, "--build-snapshot-config=") ||
+			strings.HasPrefix(arg, "--snapshot-blob=") ||
+			strings.HasPrefix(arg, "-e=") ||
+			strings.HasPrefix(arg, "-p="):
+			// Non-script execution modes (stdin, inline eval/print, syntax check,
+			// package script runner, test runner, snapshot build, REPL/info).
+			return "", sure
+		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 &&
+			strings.ContainsAny(arg[1:], "epcivh"):
+			// Combined short flags like -pe, -ep, -ic.
+			return "", sure
+		case isNodeValueFlag(arg):
+			if i+1 >= len(args) {
+				return "", sure
+			}
 			i++
 			continue
-		}
-		if strings.HasPrefix(arg, "-") {
+		case strings.HasPrefix(arg, "--") && strings.Contains(arg, "="):
+			flagName, _, _ := strings.Cut(arg, "=")
+			if isNodeEqFlag(flagName) {
+				continue
+			}
+			sure = false
+			continue
+		case isNodeKnownBoolFlag(arg):
+			continue
+		case strings.HasPrefix(arg, "-"):
+			sure = false
 			continue
 		}
-		return arg
+		return arg, sure
 	}
-	return ""
+	return "", sure
+}
+
+func isNodeEqFlag(flag string) bool {
+	if isNodeValueFlag(flag) {
+		return true
+	}
+	switch flag {
+	case "--inspect", "--inspect-brk", "--inspect-wait",
+		"--allow-fs-read", "--allow-fs-write",
+		"--experimental-specifier-resolution":
+		return true
+	}
+	return false
+}
+
+func isNodeValueFlag(arg string) bool {
+	switch arg {
+	case "-r", "--require", "--import", "--loader", "--experimental-loader",
+		"-C", "--conditions",
+		"--env-file", "--env-file-if-exists",
+		"--input-type", "--title", "--inspect-port",
+		"--diagnostic-dir", "--redirect-warnings",
+		"--report-dir", "--report-directory", "--report-filename", "--report-signal",
+		"--heapsnapshot-signal", "--heapsnapshot-near-heap-limit", "--openssl-config",
+		"--cpu-prof-dir", "--cpu-prof-name", "--cpu-prof-interval",
+		"--heap-prof-dir", "--heap-prof-name", "--heap-prof-interval",
+		"--max-http-header-size", "--max-old-space-size", "--max-semi-space-size",
+		"--trace-event-categories", "--trace-event-file-pattern",
+		"--es-module-specifier-resolution", "--experimental-default-type",
+		"--experimental-policy", "--policy-integrity",
+		"--dns-result-order", "--network-family-autoselection-attempt-timeout",
+		"--icu-data-dir", "--secure-heap", "--secure-heap-min",
+		"--v8-pool-size", "--stack-size",
+		"--disable-proto", "--unhandled-rejections",
+		"--tls-cipher-list", "--tls-keylog",
+		"--watch-path",
+		"--test-name-pattern", "--test-reporter", "--test-reporter-destination",
+		"--test-shard", "--test-concurrency", "--test-timeout",
+		"--config", "--cwd", "--preload", "--define", "--target", "--port",
+		"--disable-warning",
+		"--experimental-config-file", "--experimental-sea-config",
+		"--inspect-publish-uid", "--localstorage-file",
+		"--max-old-space-size-percentage", "--trace-require-module",
+		"--use-largepages", "--watch-kill-signal",
+		"--test-isolation", "--experimental-test-isolation":
+		return true
+	}
+	return false
+}
+
+func isNodeKnownBoolFlag(arg string) bool {
+	switch arg {
+	case "--no-warnings", "--no-deprecation", "--no-addons",
+		"--no-extra-info-on-fatal-exception", "--no-force-async-hooks-checks",
+		"--no-global-search-paths", "--no-network-family-autoselection",
+		"--no-experimental-fetch", "--no-experimental-detect-module",
+		"--no-experimental-require-module", "--no-experimental-sqlite",
+		"--no-experimental-strip-types", "--no-experimental-websocket",
+		"--no-experimental-global-navigator", "--no-experimental-global-webcrypto",
+		"--no-experimental-repl-await", "--no-experimental-webstorage",
+		"--no-experimental-default-type",
+		"--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--trace-uncaught",
+		"--pending-deprecation", "--enable-source-maps",
+		"--preserve-symlinks", "--preserve-symlinks-main",
+		"--expose-gc", "--inspect", "--inspect-brk", "--inspect-wait",
+		"--zero-fill-buffers", "--frozen-intrinsics",
+		"--prof", "--cpu-prof", "--heap-prof",
+		"--report-on-fatalerror", "--report-uncaught-exception", "--report-on-signal",
+		"--watch", "--watch-preserve-output",
+		"--use-bundled-ca", "--use-openssl-ca", "--use-system-ca",
+		"--tls-min-v1.0", "--tls-min-v1.1", "--tls-min-v1.2", "--tls-min-v1.3",
+		"--tls-max-v1.2", "--tls-max-v1.3",
+		"--abort-on-uncaught-exception", "--disallow-code-generation-from-strings",
+		"--force-fips", "--enable-fips", "--permission", "--experimental-permission",
+		"--allow-child-process", "--allow-worker", "--allow-addons", "--allow-wasi",
+		"--experimental-vm-modules", "--experimental-fetch", "--experimental-strip-types",
+		"--experimental-transform-types", "--experimental-sqlite", "--experimental-webstorage",
+		"--experimental-require-module", "--experimental-detect-module",
+		"--experimental-network-imports", "--experimental-websocket",
+		"--experimental-wasm-modules", "--experimental-import-meta-resolve",
+		"--smol", "--bun", "--hot", "--silent", "--prefer-offline", "--prefer-latest",
+		"--use-env-proxy",
+		"--disable-sigusr1", "--disable-wasm-trap-handler",
+		"--enable-network-family-autoselection", "--entry-url",
+		"--experimental-addon-modules", "--experimental-default-config-file",
+		"--experimental-eventsource", "--experimental-network-inspection",
+		"--experimental-storage-inspection", "--experimental-test-module-mocks",
+		"--experimental-worker-inspection", "--jitless",
+		"--no-require-module", "--require-module",
+		"--openssl-legacy-provider", "--openssl-shared-config",
+		"--report-compact", "--report-exclude-env", "--report-exclude-network",
+		"--trace-exit", "--trace-promises", "--trace-sigint",
+		"--trace-sync-io", "--trace-tls", "--track-heap-objects",
+		"--node-memory-debug", "--insecure-http-parser",
+		"--force-context-aware", "--allow-inspector":
+		return true
+	}
+	return false
 }
 
 // processArgv extracts argv from a PaneProcess, falling back to whitespace
@@ -710,19 +903,37 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") != ""
 
 	applyConfiguredDefaultEffort := func(info *ModelInfo) *ModelInfo {
-		if info == nil || s.sup == nil {
+		if info == nil {
+			return info
+		}
+		if plugin != nil && !plugin.supportsEffort() {
+			if info.DefaultEffort == "" && len(info.Efforts) == 0 {
+				return info
+			}
+			cp := *info
+			cp.DefaultEffort = ""
+			cp.Efforts = []string{}
+			return &cp
+		}
+		if s.sup == nil {
 			return info
 		}
 		s.sup.mu.Lock()
 		var configured map[string]string
 		if s.sup.st != nil {
-			configured = s.sup.st.Settings.EngineDefaultEfforts
+			configured = cloneStringMap(s.sup.st.Settings.EngineDefaultEfforts)
 		}
 		s.sup.mu.Unlock()
 		if len(configured) == 0 {
 			return info
 		}
-		if def := defaultEngineEffort(kind, info.Default, configured); def != "" {
+		def := ""
+		if plugin != nil {
+			def = resolvePluginEffort(kind, info.Default, "", plugin.supportsEffort(), info.DefaultEffort, configured)
+		} else {
+			def = defaultEngineEffort(kind, info.Default, configured)
+		}
+		if def != "" {
 			cp := *info
 			cp.DefaultEffort = def
 			return &cp
@@ -1486,6 +1697,54 @@ func (s *Server) cursorModels(ctx context.Context, info *ModelInfo) {
 	info.Default = defID
 }
 
+// parseContextWindowSize parses compact token-count strings emitted by CLI
+// model tables (e.g. "200K", "1M", "1.5M", "1048576", "200,000") into a
+// validated token count, returning 0 for empty, placeholder, or invalid values.
+func parseContextWindowSize(raw string) int {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "-" {
+		return 0
+	}
+	s = strings.ReplaceAll(s, ",", "")
+	s = strings.ReplaceAll(s, "_", "")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	mult := 1.0
+	switch s[len(s)-1] {
+	case 'k', 'K':
+		mult = 1_000
+		s = strings.TrimSpace(s[:len(s)-1])
+	case 'm', 'M':
+		mult = 1_000_000
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	if s == "" {
+		return 0
+	}
+	if mult == 1.0 {
+		n, err := strconv.Atoi(s)
+		if err != nil || !validContextWindowTokens(n) {
+			return 0
+		}
+		return n
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return 0
+	}
+	val := f * mult
+	if val < float64(minContextWindowTokens) || val > float64(maxContextWindowTokens) {
+		return 0
+	}
+	n := int(math.Round(val))
+	if !validContextWindowTokens(n) {
+		return 0
+	}
+	return n
+}
+
 // parsePiModels parses `pi --list-models --offline` table output:
 // `provider  model  context  max-out  thinking  images`
 func parsePiModels(raw string) []ModelOpt {
@@ -1524,10 +1783,11 @@ func parsePiModels(raw string) []ModelOpt {
 			effs = append([]string(nil), piEfforts...)
 		}
 		out = append(out, ModelOpt{
-			ID:      id,
-			Label:   model,
-			Note:    note,
-			Efforts: effs,
+			ID:            id,
+			Label:         model,
+			Note:          note,
+			Efforts:       effs,
+			ContextWindow: parseContextWindowSize(ctxCol),
 		})
 	}
 	return out
@@ -1593,6 +1853,9 @@ func (s *Server) piModels(ctx context.Context, info *ModelInfo) {
 		for _, m := range models {
 			if m.ID == info.Default {
 				info.Efforts = append([]string{}, m.Efforts...)
+				if info.ContextWindow == 0 && m.ContextWindow > 0 {
+					info.ContextWindow = m.ContextWindow
+				}
 				break
 			}
 		}

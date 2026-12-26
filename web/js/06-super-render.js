@@ -38,6 +38,7 @@
         } else {
           const meta = formatSlowTypingMeta(hi);
           if (meta) extraHtml = `<span class="wk-health-meta is-slow">${esc(meta)}</span>`;
+          if (hi.isRetrying || hi.silentMs >= 120000) extraHtml += renderRouterStuckActionsHTML(hi.paneId || "");
         }
       }
       const curExtra = wrapEl.querySelector?.(":scope > .wk-health-extra") || wrapEl.querySelector?.(".wk-health-extra");

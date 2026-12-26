@@ -27,8 +27,25 @@ import (
 // {"id","result"} or {"id","error":{"code","message"}}. dial reaches the socket
 // either directly (this machine) or through a node tunnel (another machine).
 type herdrConn struct {
-	dial func(ctx context.Context) (net.Conn, error)
-	seq  atomic.Uint64
+	dial           func(ctx context.Context) (net.Conn, error)
+	seq            atomic.Uint64
+	reconnectEpoch atomic.Uint64
+}
+
+var herdrReconnectEpoch atomic.Uint64
+
+func noteHerdrReconnect(cfg herdrDialConfig) {
+	herdrReconnectEpoch.Add(1)
+	if cfg.ReconnectEpoch != nil {
+		cfg.ReconnectEpoch.Add(1)
+	}
+}
+
+func newUnixHerdrConn(cfg herdrDialConfig) *herdrConn {
+	hc := &herdrConn{}
+	cfg.ReconnectEpoch = &hc.reconnectEpoch
+	hc.dial = unixDialerWithConfig(cfg)
+	return hc
 }
 
 var (
@@ -110,6 +127,7 @@ func dialHerdrWithConfig(ctx context.Context, cfg herdrDialConfig, everConnected
 			// anti-thrash guard instead of waiting out the full 30s failure cooldown.
 			relaxHerdrStartCooldown()
 			cfg.Tracker.relaxCooldown(herdrStartCooldown, herdrRecoveredGuard)
+			noteHerdrReconnect(cfg)
 		}
 		return c, nil
 	}
@@ -161,6 +179,7 @@ func dialHerdrWithConfig(ctx context.Context, cfg herdrDialConfig, everConnected
 				relaxHerdrStartCooldown()
 				cfg.Tracker.relaxCooldown(herdrStartCooldown, herdrRecoveredGuard)
 			}
+			noteHerdrReconnect(cfg)
 			return c, nil
 		} else {
 			err = err2
@@ -905,7 +924,12 @@ func (h *herdrConn) call(ctx context.Context, method string, params any) (json.R
 		case <-time.After(delay):
 		}
 	}
-	return h.callOnce(ctx, method, params)
+	res, err = h.callOnce(ctx, method, params)
+	if err == nil {
+		herdrReconnectEpoch.Add(1)
+		h.reconnectEpoch.Add(1)
+	}
+	return res, err
 }
 
 func (h *herdrConn) callOnce(ctx context.Context, method string, params any) (json.RawMessage, error) {

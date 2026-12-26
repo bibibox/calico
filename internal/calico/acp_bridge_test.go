@@ -427,3 +427,179 @@ func TestACP14ExternalPluginEndToEnd(t *testing.T) {
 		t.Fatalf("wire:\n%s\nwant:\n%s", wire, want)
 	}
 }
+
+func TestACPBridgeCancelTimeoutExitsForRebuild(t *testing.T) {
+	if defaultBridgeCancelTimeout != 10*time.Second {
+		t.Fatalf("defaultBridgeCancelTimeout = %v, want 10s", defaultBridgeCancelTimeout)
+	}
+	dir := t.TempDir()
+	mockBin := filepath.Join(dir, "mock-acp-stuck-cancel")
+	const stuckScript = `#!/usr/bin/env python3
+import json, sys, time
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": mid, "result": {"sessionId": "sid-stuck-1"}})
+    elif method == "session/prompt":
+        # Deliberately never respond, even after session/cancel arrives.
+        send({"method": "session/update", "params": {"sessionId": "sid-stuck-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hanging..."}}}})
+    elif method == "session/cancel":
+        # Ignore cancel to simulate a stuck network socket inside the child.
+        pass
+`
+	if err := writeExecFile(mockBin, []byte(stuckScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	b := &acpBridge{
+		provider: &pluginProvider{spec: &AgentPluginSpec{
+			ID:       "mock-acp",
+			Label:    "Mock ACP",
+			Protocol: "acp",
+		}},
+		cfg:           acpBridgeConfig{Cwd: dir, CalicoHome: dir, Bin: mockBin, Bypass: true},
+		transcriptDir: filepath.Join(dir, "tx"),
+		stdin:         pr,
+		stdout:        &out,
+		stderr:        &out,
+		cancelTimeout: 120 * time.Millisecond,
+	}
+	readOut := func() string {
+		b.outMu.Lock()
+		defer b.outMu.Unlock()
+		return out.String()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- b.run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(readOut(), "❯ ") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := io.WriteString(pw, "hang please\r"); err != nil {
+		t.Fatal(err)
+	}
+	for time.Now().Before(deadline) {
+		if strings.Contains(readOut(), "hanging...") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	sentEscAt := time.Now()
+	if _, err := pw.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "cancel timed out") {
+			t.Fatalf("expected cancel timed out exit error, got err=%v\noutput:\n%s", err, readOut())
+		}
+		if elapsed := time.Since(sentEscAt); elapsed < 100*time.Millisecond || elapsed > 4*time.Second {
+			t.Fatalf("bridge exited in %v after Esc, want shortly after 120ms cancelTimeout", elapsed)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatalf("acp bridge hung after Esc instead of exiting on cancel timeout\noutput:\n%s", readOut())
+	}
+	_ = pw.Close()
+}
+
+func TestACPBridgeCancelWatchdogResetsOnProgress(t *testing.T) {
+	dir := t.TempDir()
+	mockBin := filepath.Join(dir, "mock-acp-slow-wrap")
+	const script = `#!/usr/bin/env python3
+import json, sys, threading, time
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+prompt_id = None
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "initialize":
+        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": mid, "result": {"sessionId": "sid-wrap-1"}})
+    elif method == "session/prompt":
+        prompt_id = mid
+        send({"method": "session/update", "params": {"sessionId": "sid-wrap-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "start"}}}})
+    elif method == "session/cancel":
+        # Emit progress every 60ms across 240ms (> 150ms watchdog), then finish cleanly.
+        pid = prompt_id
+        def finish():
+            for i in range(4):
+                time.sleep(0.06)
+                send({"method": "session/update", "params": {"sessionId": "sid-wrap-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"-p{i}"}}}})
+            send({"id": pid, "result": {"stopReason": "cancelled"}})
+        threading.Thread(target=finish, daemon=True).start()
+`
+	if err := writeExecFile(mockBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	var out bytes.Buffer
+	b := &acpBridge{
+		provider:      &pluginProvider{spec: &AgentPluginSpec{ID: "mock-acp", Label: "Mock ACP", Protocol: "acp"}},
+		cfg:           acpBridgeConfig{Cwd: dir, CalicoHome: dir, Bin: mockBin, Bypass: true},
+		transcriptDir: filepath.Join(dir, "tx"),
+		stdin:         pr,
+		stdout:        &out,
+		stderr:        &out,
+		cancelTimeout: 150 * time.Millisecond,
+	}
+	readOut := func() string {
+		b.outMu.Lock()
+		defer b.outMu.Unlock()
+		return out.String()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- b.run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(readOut(), "❯ ") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	_, _ = io.WriteString(pw, "wrap cleanly\r")
+	for time.Now().Before(deadline) && !strings.Contains(readOut(), "start") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	_, _ = pw.Write([]byte{0x1b})
+	for time.Now().Before(deadline) && !strings.Contains(readOut(), "-p3") {
+		time.Sleep(15 * time.Millisecond)
+	}
+	_ = pw.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("bridge must not kill active wrap-up while progress streams, got err=%v\noutput:\n%s", err, readOut())
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("bridge did not exit cleanly on EOF after wrap-up")
+	}
+}

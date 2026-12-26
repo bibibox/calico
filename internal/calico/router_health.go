@@ -14,8 +14,13 @@ const (
 
 	routerSlowSilencePct  = 30
 	routerStuckSilencePct = 60
-	// routerMinScreenSamples requires at least two progressHash samples before
-	// escalating screen silence to slow/stuck, preventing false positives right
+	// When no local child process is active, cap slow/stuck thresholds so
+	// upstream silence surfaces at <=2m / <=5m without changing the conservative
+	// automatic Esc interrupt threshold (StallMinutes).
+	routerUpstreamSlowCap  = 2 * time.Minute
+	routerUpstreamStuckCap = 5 * time.Minute
+	// routerMinScreenSamples requires at least two progress samples before
+	// escalating silence to slow/stuck, preventing false positives right
 	// after a Hub restart or fresh turn start.
 	routerMinScreenSamples = 2
 )
@@ -45,15 +50,51 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
+func routerSilenceThresholds(stallMinutes int, localWork bool) (slowSilent, stuckSilent time.Duration) {
+	if stallMinutes <= 0 {
+		return 0, 0
+	}
+	stall := time.Duration(stallMinutes) * time.Minute
+	slowSilent = stall * routerSlowSilencePct / 100
+	stuckSilent = stall * routerStuckSilencePct / 100
+	if !localWork {
+		if slowSilent > routerUpstreamSlowCap {
+			slowSilent = routerUpstreamSlowCap
+		}
+		if stuckSilent > routerUpstreamStuckCap {
+			stuckSilent = routerUpstreamStuckCap
+		}
+	}
+	return slowSilent, stuckSilent
+}
+
 // computeRouterHealth derives the discrete 3-tier health state ("active" | "slow" | "stuck")
-// from the router's turn start time and watchRouter's progressHash screen heartbeat.
-// Healthy turns whose terminal keeps advancing remain calm monochrome "active";
-// only genuine silence (>= 30% / >= 60% of StallMinutes) or retrying escalates.
-// After a Hub restart, silence is bounded by max(hubStartAt, turnStart) and
-// requires >= routerMinScreenSamples before escalating.
+// from the router's turn start time and watchRouter's progress heartbeat,
+// assuming no local child process is active.
 func computeRouterHealth(
 	status string,
 	alive, dreaming, handover, retrying, staleWorking, nudged, stallFlag bool,
+	askedAt, workingSince, lastScreenAt, hubStartAt time.Time,
+	screenSamples, stallMinutes int,
+	now time.Time,
+) routerHealthSnap {
+	return computeRouterHealthWithLocalWork(
+		status,
+		alive, dreaming, handover, retrying, staleWorking, nudged, stallFlag,
+		false,
+		askedAt, workingSince, lastScreenAt, hubStartAt,
+		screenSamples, stallMinutes,
+		now,
+	)
+}
+
+// computeRouterHealthWithLocalWork derives the discrete 3-tier health state
+// ("active" | "slow" | "stuck"). When localWork is false and StallMinutes > 0,
+// slow/stuck silence thresholds are capped at min(30% stall, 2m) and
+// min(60% stall, 5m); when localWork is true, full 30%/60% thresholds apply.
+func computeRouterHealthWithLocalWork(
+	status string,
+	alive, dreaming, handover, retrying, staleWorking, nudged, stallFlag, localWork bool,
 	askedAt, workingSince, lastScreenAt, hubStartAt time.Time,
 	screenSamples, stallMinutes int,
 	now time.Time,
@@ -97,15 +138,13 @@ func computeRouterHealth(
 		silent = now.Sub(silentBase)
 	}
 
-	stall := time.Duration(stallMinutes) * time.Minute
-	slowSilent := stall * routerSlowSilencePct / 100
-	stuckSilent := stall * routerStuckSilencePct / 100
+	slowSilent, stuckSilent := routerSilenceThresholds(stallMinutes, localWork)
 
 	out.Nudged = nudged
 	switch {
-	case stallFlag || (sampled && stall > 0 && silent >= stuckSilent) || (nudged && sampled && stall > 0 && silent >= slowSilent):
+	case stallFlag || (sampled && stuckSilent > 0 && silent >= stuckSilent) || (nudged && sampled && slowSilent > 0 && silent >= slowSilent):
 		out.Health = routerHealthStuck
-	case retrying || (sampled && stall > 0 && silent >= slowSilent):
+	case retrying || (sampled && slowSilent > 0 && silent >= slowSilent):
 		out.Health = routerHealthSlow
 	default:
 		out.Health = routerHealthActive
@@ -125,7 +164,7 @@ func (sp *Super) routerHealthLocked(routerAlive bool, routerStatus string, retry
 	if hubStart.IsZero() {
 		hubStart = sp.gc.startedAt
 	}
-	return computeRouterHealth(
+	return computeRouterHealthWithLocalWork(
 		routerStatus,
 		routerAlive,
 		sp.dream != nil,
@@ -134,6 +173,7 @@ func (sp *Super) routerHealthLocked(routerAlive bool, routerStatus string, retry
 		sp.routerStaleWorking,
 		sp.routerNudged,
 		m.flag,
+		sp.routerLocalWork,
 		sp.routerAskedAt,
 		sp.routerWorkingSince,
 		m.since,

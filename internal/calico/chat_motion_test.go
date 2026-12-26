@@ -1036,14 +1036,30 @@ const mkEntry = (n, role, text, extra = {}) => ({
   mockLang = "en";
   M.renderSuper({ immediate: true });
   assert.ok(enQuips.has(wkEl.textContent), "English working copy must match bilingual quip set, got: " + wkEl.textContent);
-  // Genuine retrying activity overrides playful copy in both languages
-  M.setSup({ router: { status: "working", alive: true, turn_kind: "chat", activity: "retrying" }, entries: entries17, workers: [], pending: [], pinned: [], earlier: true });
+  // Genuine retrying activity overrides playful copy in both languages, keeps is-health-slow,
+  // and exposes the interrupt & resume action without degrading back to active.
+  M.setSup({ router: { status: "working", alive: true, turn_kind: "chat", activity: "retrying", pane_id: "w1:p1" }, entries: entries17, workers: [], pending: [], pinned: [], earlier: true });
   M.renderSuper({ immediate: true });
-  assert.equal(wkEl.textContent, "Calico is retrying…", "English retrying status must remain explicit");
+  assert.equal(wkEl.querySelector(".wk-t").textContent, "Calico is retrying…", "English retrying status must remain explicit");
+  assert.ok(wkEl.classList.contains("is-health-slow"), "retrying row must use is-health-slow instead of degrading to active");
+  assert.ok(wkEl.querySelector("[data-router-nudge]"), "retrying row must expose interrupt & resume button");
+  assert.ok(wkEl.querySelector("[data-router-term]"), "retrying row must expose view terminal link when pane_id present");
   mockLang = "zh";
   M.renderSuper({ immediate: true });
-  assert.equal(wkEl.textContent, "Calico 正在重试…", "Chinese retrying status must remain explicit");
+  assert.equal(wkEl.querySelector(".wk-t").textContent, "Calico 正在重试…", "Chinese retrying status must remain explicit");
+  assert.ok(wkEl.classList.contains("is-health-slow"), "Chinese retrying row must keep is-health-slow");
   assert.ok(wkWrapEl && wkWrapEl.classList.contains("is-swap"), "immediate swap must animate outer .wk-wrap with pure opacity .is-swap");
+  // Main timeline slow state omits actions <2m silent and exposes view terminal + interrupt & resume >=2m silent
+  const isoAgo = (ms) => new Date(Date.now() - ms).toISOString();
+  M.setSup({ router: { status: "working", alive: true, turn_kind: "chat", health: "slow", pane_id: "w1:p1", turn_started_at: isoAgo(90000), last_progress_at: isoAgo(90000) }, entries: entries17, workers: [], pending: [], pinned: [], earlier: true });
+  M.renderSuper({ immediate: true });
+  assert.ok(wkEl.classList.contains("is-health-slow"), "slow <2m row keeps is-health-slow");
+  assert.equal(wkEl.querySelector("[data-router-nudge]"), null, "slow <2m row must not expose actions yet");
+  M.setSup({ router: { status: "working", alive: true, turn_kind: "chat", health: "slow", pane_id: "w1:p1", turn_started_at: isoAgo(150000), last_progress_at: isoAgo(150000) }, entries: entries17, workers: [], pending: [], pinned: [], earlier: true });
+  M.renderSuper({ immediate: true });
+  assert.ok(wkEl.classList.contains("is-health-slow"), "slow >=2m row keeps is-health-slow");
+  assert.ok(wkEl.querySelector("[data-router-nudge]"), "slow >=2m row must expose interrupt & resume button");
+  assert.ok(wkEl.querySelector("[data-router-term]"), "slow >=2m row must expose view terminal link");
   // Background turn stays completely silent
   M.setSup({ router: { status: "working", alive: true, turn_kind: "background" }, entries: entries17, workers: [], pending: [], pinned: [], earlier: true });
   M.renderSuper({ immediate: true });

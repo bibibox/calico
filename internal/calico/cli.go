@@ -42,8 +42,11 @@ var cliCommands = map[string]func([]string) error{
 }
 
 func calicoDir() string {
-	if d := os.Getenv("CALICO_HOME"); d != "" {
-		return d
+	if d := strings.TrimSpace(os.Getenv("CALICO_HOME")); d != "" {
+		if abs, err := filepath.Abs(d); err == nil {
+			return abs
+		}
+		return filepath.Clean(d)
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".calico")
@@ -388,6 +391,49 @@ type flagList []string
 func (l *flagList) String() string     { return strings.Join(*l, ", ") }
 func (l *flagList) Set(v string) error { *l = append(*l, v); return nil }
 
+type cliFlagErrGuard struct {
+	errOut  io.Writer
+	errored bool
+}
+
+func (g *cliFlagErrGuard) Write(p []byte) (int, error) {
+	g.errored = true
+	return g.errOut.Write(p)
+}
+
+// newCLIFlagSet creates a ContinueOnError FlagSet that routes -h/--help output
+// to helpOut (default os.Stdout) so pipelines like `calico reply --help | grep`
+// succeed with exit 0, while keeping flag-parse errors on errOut (os.Stderr).
+func newCLIFlagSet(name string, helpOut, errOut io.Writer, header string) *flag.FlagSet {
+	if helpOut == nil {
+		helpOut = os.Stdout
+	}
+	if errOut == nil {
+		errOut = os.Stderr
+	}
+	guard := &cliFlagErrGuard{errOut: errOut}
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(guard)
+	fs.Usage = func() {
+		dst := helpOut
+		if guard.errored {
+			dst = errOut
+		}
+		if header != "" {
+			fmt.Fprint(dst, header)
+			if !strings.HasSuffix(header, "\n") {
+				fmt.Fprintln(dst)
+			}
+		} else {
+			fmt.Fprintf(dst, "Usage of %s:\n", name)
+		}
+		fs.SetOutput(dst)
+		fs.PrintDefaults()
+		fs.SetOutput(guard)
+	}
+	return fs
+}
+
 const replyUsageText = `usage: calico reply [flags] - <<'EOF'
 <reply body>
 EOF
@@ -418,14 +464,11 @@ func parseReplyWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 }
 
 func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.Writer) (map[string]any, string, error) {
-	fs := flag.NewFlagSet("reply", flag.ContinueOnError)
-	if out != nil {
-		fs.SetOutput(out)
+	helpOut, errOut := out, out
+	if out == nil {
+		helpOut, errOut = os.Stdout, os.Stderr
 	}
-	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), replyUsageText)
-		fs.PrintDefaults()
-	}
+	fs := newCLIFlagSet("reply", helpOut, errOut, replyUsageText)
 	thread := fs.String("thread", mainThread, "thread to reply in")
 	re := fs.String("re", "", "the event (t123) this answers, shown to the human as a quote")
 	worker := fs.String("worker", "", "optional worker (ID like w59, or name) this reply reports on when --re is omitted")
@@ -552,16 +595,12 @@ func cliReply(args []string) error {
 const reactUsageLine = "usage: calico react [--re ID] <ack|watching|approved> [note] [--note \"...\"] [--by calico|you] [--toggle] [--off]"
 
 func parseReact(args []string) (map[string]any, error) {
-	fs := flag.NewFlagSet("react", flag.ContinueOnError)
+	fs := newCLIFlagSet("react", os.Stdout, os.Stderr, reactUsageLine)
 	re := fs.String("re", "", "target message or trigger ID (e.g. t123 or e45)")
 	note := fs.String("note", "", "optional short hover note (<= 80 chars)")
 	by := fs.String("by", "", "reaction actor: calico (default) | you")
 	toggle := fs.Bool("toggle", false, "toggle reaction on/off (or switch to a new kind)")
 	off := fs.Bool("off", false, "remove the reaction")
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), reactUsageLine)
-		fs.PrintDefaults()
-	}
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{"re": true, "note": true, "by": true},
 		map[string]bool{"toggle": true, "off": true, "h": true, "help": true},
@@ -643,7 +682,7 @@ func cliReact(args []string) error {
 }
 
 func parseSay(args []string, in io.Reader, tty bool) (map[string]any, error) {
-	fs := flag.NewFlagSet("say", flag.ContinueOnError)
+	fs := newCLIFlagSet("say", os.Stdout, os.Stderr, "")
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
 	sourceURL := fs.String("source-url", "", "optional http(s):// or native app scheme:// link to the original external message")
 	sourceHandoff := fs.Bool("source-handoff", false, "hint that --source-url hands off to an external app so temporary browser stub tabs auto-close")
@@ -746,7 +785,7 @@ func parseSpawn(args []string, in io.Reader, tty bool) (map[string]any, error) {
 }
 
 func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, string, error) {
-	fs := flag.NewFlagSet("spawn", flag.ContinueOnError)
+	fs := newCLIFlagSet("spawn", os.Stdout, os.Stderr, "")
 	kind := fs.String("kind", "", "claude | codex | windows-codex | antigravity | doubao | cursor | pi | omp | <plugin-id> (default from settings)")
 	cwd := fs.String("cwd", "", "working directory (default from settings)")
 	thread := fs.String("thread", mainThread, "thread this work belongs to")
@@ -857,15 +896,16 @@ func by() string {
 }
 
 func parseSend(args []string, in io.Reader, tty bool) (map[string]any, error) {
-	const usage = "usage: calico send <worker ID like w59 | name> <text> [--if-busy fail|warn|queue]"
-	fs := flag.NewFlagSet("send", flag.ContinueOnError)
+	const usage = "usage: calico send <worker ID like w59 | name> <text> [--if-busy fail|warn|queue] [--interrupt]"
+	fs := newCLIFlagSet("send", os.Stdout, os.Stderr, usage)
 	thread := fs.String("thread", "", "thread (default: the worker's)")
 	var refs flagList
 	fs.Var(&refs, "session-ref", sessionRefFlagUsage)
 	ifBusy := fs.String("if-busy", "warn", "when the worker is busy: fail, warn, or queue")
+	interrupt := fs.Bool("interrupt", false, "interrupt a busy worker (ACP session/cancel or soft Esc) before delivering immediately")
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{"thread": true, "session-ref": true, "if-busy": true},
-		map[string]bool{"h": true, "help": true},
+		map[string]bool{"interrupt": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
@@ -895,6 +935,9 @@ func parseSend(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	if len(refs) > 0 {
 		body["session_refs"] = []string(refs)
 	}
+	if *interrupt {
+		body["interrupt"] = true
+	}
 	return body, nil
 }
 
@@ -919,7 +962,7 @@ func cliQueue(args []string) error {
 	var err error
 	switch {
 	case len(args) > 0 && args[0] == "list":
-		fs := flag.NewFlagSet("queue list", flag.ContinueOnError)
+		fs := newCLIFlagSet("queue list", os.Stdout, os.Stderr, "usage: calico queue list [--before <id>]")
 		before := fs.String("before", "", "list before this trigger ID (next_before from the previous page)")
 		if err = fs.Parse(args[1:]); err == flag.ErrHelp {
 			return nil
@@ -936,12 +979,12 @@ func cliQueue(args []string) error {
 		result, err = cliCall("GET", path, nil)
 	case len(args) == 2 && args[0] == "cancel":
 		if args[1] == "-h" || args[1] == "--help" {
-			fmt.Fprintln(os.Stderr, "usage: calico queue cancel <id>")
+			fmt.Fprintln(os.Stdout, "usage: calico queue cancel <id>")
 			return nil
 		}
 		result, err = cliCall("POST", "/api/super/queue/cancel", map[string]string{"id": args[1]})
 	case len(args) > 0 && (args[0] == "--help" || args[0] == "-h"):
-		fmt.Fprintln(os.Stderr, usage)
+		fmt.Fprintln(os.Stdout, usage)
 		return nil
 	default:
 		return errors.New(usage)
@@ -952,11 +995,38 @@ func cliQueue(args []string) error {
 	return err
 }
 
+var reportProbePlaceholders = map[string]bool{
+	"test":      true,
+	"testing":   true,
+	"ping":      true,
+	"pong":      true,
+	"hello":     true,
+	"hi":        true,
+	"ok":        true,
+	"okay":      true,
+	"check":     true,
+	"probe":     true,
+	"heartbeat": true,
+}
+
+func isReportProbePlaceholder(text string) bool {
+	cleaned := strings.TrimSpace(text)
+	if cleaned == "" {
+		return false
+	}
+	cleaned = strings.TrimSpace(strings.TrimRight(cleaned, "!.。！？?"))
+	if cleaned == "" {
+		return false
+	}
+	return reportProbePlaceholders[strings.ToLower(cleaned)]
+}
+
 func parseReport(args []string, in io.Reader, tty bool) (map[string]any, error) {
-	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs := newCLIFlagSet("report", os.Stdout, os.Stderr, "")
 	worker := fs.String("worker", "", "worker ID like w59, or name (default: detected from the herdr pane)")
 	done := fs.Bool("done", false, "signal completion and auto-hibernate losslessly after a brief grace window")
-	reordered := reorderKnownFlagsFirst(args, map[string]bool{"worker": true}, map[string]bool{"done": true, "h": true, "help": true})
+	force := fs.Bool("force", false, "allow sending short probe-like placeholder text")
+	reordered := reorderKnownFlagsFirst(args, map[string]bool{"worker": true}, map[string]bool{"done": true, "force": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
 	}
@@ -970,6 +1040,9 @@ func parseReport(args []string, in io.Reader, tty bool) (map[string]any, error) 
 	}
 	if strings.TrimSpace(t) == "" {
 		return nil, fmt.Errorf("text is required")
+	}
+	if !*force && isReportProbePlaceholder(t) {
+		return nil, fmt.Errorf("refusing to send probe placeholder %q via `calico report`: do not use `calico report` for connectivity checks; pass --force if you really meant to send this message", strings.TrimSpace(t))
 	}
 	body := map[string]any{"worker": *worker, "pane": os.Getenv("HERDR_PANE_ID"), "text": t}
 	if *done {
@@ -994,11 +1067,16 @@ func cliReport(args []string) error {
 }
 
 func cliSubscribe(args []string) error {
-	fs := flag.NewFlagSet("subscribe", flag.ExitOnError)
+	const usage = "usage: calico subscribe [--off] <worker ID like w59 | name> <thread>"
+	fs := newCLIFlagSet("subscribe", os.Stdout, os.Stderr, usage)
 	off := fs.Bool("off", false, "unsubscribe")
-	fs.Parse(args)
+	if err := fs.Parse(args); err == flag.ErrHelp {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: calico subscribe [--off] <worker ID like w59 | name> <thread>")
+		return errors.New(usage)
 	}
 	b, err := cliCall("POST", "/api/super/subscribe", map[string]any{"worker": fs.Arg(0), "thread": fs.Arg(1), "off": *off})
 	if err == nil {
@@ -1010,14 +1088,11 @@ func cliSubscribe(args []string) error {
 const stopUsageLine = "usage: calico stop [--force] <worker ID like w59 | name> [worker ...]"
 
 func parseStopTargets(args []string, helpOut io.Writer) ([]string, bool, error) {
-	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
-	if helpOut != nil {
-		fs.SetOutput(helpOut)
-	}
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), stopUsageLine)
-		fs.PrintDefaults()
-	}
+	return parseStopTargetsWithOutputs(args, helpOut, helpOut)
+}
+
+func parseStopTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]string, bool, error) {
+	fs := newCLIFlagSet("stop", helpOut, errOut, stopUsageLine)
 	force := fs.Bool("force", false, "interrupt immediately without waiting for a post-report reply to finish")
 	reordered := reorderKnownFlagsFirst(args, nil, map[string]bool{"force": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
@@ -1066,7 +1141,7 @@ func runStopCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
 	if errOut == nil {
 		errOut = os.Stderr
 	}
-	workers, force, err := parseStopTargets(args, errOut)
+	workers, force, err := parseStopTargetsWithOutputs(args, out, errOut)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	}
@@ -1163,7 +1238,7 @@ func cliAnswer(args []string) error {
 	return err
 }
 
-const showUsageLine = "usage: calico show [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|recent|detection] <trigger-id | entry-id | timer-id | thread | worker ID like w59 | name> [id ...]"
+const showUsageLine = "usage: calico show [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|recent|detection|transcript] <trigger-id | entry-id | timer-id | thread | worker ID like w59 | name> [id ...]"
 
 type showCLIRequest struct {
 	ID   string
@@ -1171,18 +1246,15 @@ type showCLIRequest struct {
 }
 
 func parseShowTargets(args []string, helpOut io.Writer) ([]showCLIRequest, error) {
-	fs := flag.NewFlagSet("show", flag.ContinueOnError)
-	if helpOut != nil {
-		fs.SetOutput(helpOut)
-	}
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), showUsageLine)
-		fs.PrintDefaults()
-	}
+	return parseShowTargetsWithOutputs(args, helpOut, helpOut)
+}
+
+func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]showCLIRequest, error) {
+	fs := newCLIFlagSet("show", helpOut, errOut, showUsageLine)
 	screen := fs.Bool("screen", false, "read live terminal screen of a worker (works for both hub and remote node workers)")
 	withScreen := fs.Bool("with-screen", false, "include live terminal tail screen alongside worker summary")
 	lines := fs.Int("lines", 0, "max lines to read with --screen or --with-screen (default: 80 for --screen, 40 for --with-screen)")
-	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | recent | detection)")
+	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | recent | detection | transcript)")
 	reordered := reorderKnownFlagsFirst(
 		args,
 		map[string]bool{"lines": true, "source": true},
@@ -1202,7 +1274,7 @@ func parseShowTargets(args []string, helpOut io.Writer) ([]showCLIRequest, error
 	}
 	normSource, ok := normalizeShowScreenSource(*source)
 	if !ok {
-		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | recent | detection)", *source)
+		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | recent | detection | transcript)", *source)
 	}
 	wantScreenOnly := !*withScreen && (*screen || *lines > 0 || normSource != "")
 	var queryStr string
@@ -1253,7 +1325,7 @@ func runShowCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
 	if errOut == nil {
 		errOut = os.Stderr
 	}
-	reqs, err := parseShowTargets(args, errOut)
+	reqs, err := parseShowTargetsWithOutputs(args, out, errOut)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	}
@@ -1348,16 +1420,12 @@ func normalizeCLISearchScope(raw string) (string, bool) {
 }
 
 func parseSearch(args []string) (searchCLIOpts, error) {
-	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	fs := newCLIFlagSet("search", os.Stdout, os.Stderr, searchUsageLine)
 	scopeFlag := fs.String("scope", searchScopeAll, "search scope: all | chat | worker | topic | memory | file (defaults to chat when --thread is set)")
 	limitFlag := fs.Int("limit", defaultCLISearchLimit, fmt.Sprintf("max results to return (1-%d)", maxSearchLimit))
 	threadFlag := fs.String("thread", "", "filter chat results to a specific thread id (e.g. chat:main)")
 	cursorFlag := fs.String("cursor", "", "pagination cursor from a previous search")
 	jsonFlag := fs.Bool("json", false, "output raw JSON response")
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), searchUsageLine)
-		fs.PrintDefaults()
-	}
 	reordered := reorderKnownFlagsFirst(
 		args,
 		map[string]bool{"scope": true, "limit": true, "thread": true, "cursor": true},
@@ -1572,7 +1640,7 @@ const timerUsageText = `usage: calico timer <command> [args]
 
 Commands:
   ls | list                                    list scheduled timers
-  add [--thread T] [--to worker] [--topic "t"] [--check-cmd "cmd"] "<spec>" <text>
+  add [--thread T] [--to worker] [--topic "t"] [--check-cmd "cmd"] [--in 30m | --every 2h | "<spec>"] <text>
                                                create a scheduled timer (e.g. "in 30m", "every 2h", "daily 09:00", "weekdays 09:00", "weekly mon,thu 09:00", "at 2026-11-18 09:00")
   update <id> [--spec "<spec>"] [--text "<text>"] [--topic "t"] [--to worker] [--thread T] [--check-cmd "cmd"]
                                                change a user timer in place, keeping its ID and history (--check-cmd "" removes the check; a new --spec restarts an ended timer)
@@ -1639,8 +1707,8 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		}
 		return err
 	case "add":
-		body, err := parseTimerAdd(args[1:])
-		if err == flag.ErrHelp {
+		body, err := parseTimerAddWithOutputs(args[1:], out, errOut)
+		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		if err != nil {
@@ -1665,7 +1733,7 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		}
 		return err
 	case "run":
-		kind, force, err := parseTimerRun(args[1:], errOut)
+		kind, force, err := parseTimerRunWithOutputs(args[1:], out, errOut)
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -1686,10 +1754,12 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 }
 
 func parseTimerRun(args []string, errOut io.Writer) (string, bool, error) {
+	return parseTimerRunWithOutputs(args, errOut, errOut)
+}
+
+func parseTimerRunWithOutputs(args []string, helpOut, errOut io.Writer) (string, bool, error) {
 	const usage = "usage: calico timer run [--force] <morning_brief|weekly_review|stale_follow|proactive_checkin>"
-	fs := flag.NewFlagSet("timer run", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	fs.Usage = func() { fmt.Fprintln(errOut, usage) }
+	fs := newCLIFlagSet("timer run", helpOut, errOut, usage)
 	force := fs.Bool("force", false, "enqueue even when the pure-Go gate has no current signals")
 	reordered := reorderKnownFlagsFirst(args, nil, map[string]bool{"force": true, "h": true, "help": true})
 	if err := fs.Parse(reordered); err != nil {
@@ -1701,16 +1771,59 @@ func parseTimerRun(args []string, errOut io.Writer) (string, bool, error) {
 	return strings.TrimSpace(fs.Arg(0)), *force, nil
 }
 
+func normalizeTimerSpecAlias(prefix, raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(v), prefix+" ") {
+		return v
+	}
+	return prefix + " " + v
+}
+
 func parseTimerAdd(args []string) (map[string]any, error) {
-	fs := flag.NewFlagSet("timer add", flag.ContinueOnError)
+	return parseTimerAddWithOutputs(args, os.Stdout, os.Stderr)
+}
+
+func flagParseConsumedTerminator(reordered []string, takesVal, boolFlags map[string]bool) bool {
+	for i := 0; i < len(reordered); i++ {
+		arg := reordered[i]
+		if arg == "--" {
+			return true
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return false
+		}
+		name := strings.TrimLeft(arg, "-")
+		if strings.IndexByte(name, '=') >= 0 {
+			continue
+		}
+		if boolFlags[name] {
+			continue
+		}
+		if takesVal[name] {
+			i++
+			continue
+		}
+		return false
+	}
+	return false
+}
+
+func parseTimerAddWithOutputs(args []string, helpOut, errOut io.Writer) (map[string]any, error) {
+	const usage = `usage: calico timer add [--thread T] [--to worker] [--topic "title"] [--check-cmd "cmd"] [--in 30m | --every 2h | "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>"] <text>`
+	fs := newCLIFlagSet("timer add", helpOut, errOut, usage)
 	thread := fs.String("thread", mainThread, "thread the timer fires into")
 	to := fs.String("to", "", "worker to wake: ID like w59 (that run only) or name (default: router)")
 	topic := fs.String("topic", "", "short fixed topic title for thread grouping")
 	checkCmd := fs.String("check-cmd", "", "optional local shell pre-check (15s timeout): exit 0 with empty stdout records a silent run without waking router")
-	reordered := reorderKnownFlagsFirst(args,
-		map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true},
-		map[string]bool{"h": true, "help": true},
-	)
+	inSpec := fs.String("in", "", "one-shot relative delay alias (e.g. --in 30m => spec \"in 30m\")")
+	everySpec := fs.String("every", "", "recurring interval alias (e.g. --every 2h => spec \"every 2h\")")
+	takesVal := map[string]bool{"thread": true, "to": true, "topic": true, "check-cmd": true, "in": true, "every": true}
+	boolFlags := map[string]bool{"h": true, "help": true}
+	reordered := reorderKnownFlagsFirst(args, takesVal, boolFlags)
+	consumedTerminator := flagParseConsumedTerminator(reordered, takesVal, boolFlags)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
 	}
@@ -1718,12 +1831,37 @@ func parseTimerAdd(args []string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fs.NArg() < 2 {
-		return nil, fmt.Errorf(`usage: calico timer add [--thread T] [--to worker] [--topic "title"] [--check-cmd "cmd"] "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>" <text>`)
+	inVal := strings.TrimSpace(*inSpec)
+	everyVal := strings.TrimSpace(*everySpec)
+	if inVal != "" && everyVal != "" {
+		return nil, errors.New("--in and --every are mutually exclusive")
+	}
+	var spec, text string
+	switch {
+	case inVal != "":
+		spec = normalizeTimerSpecAlias("in", inVal)
+		text = strings.Join(fs.Args(), " ")
+	case everyVal != "":
+		spec = normalizeTimerSpecAlias("every", everyVal)
+		text = strings.Join(fs.Args(), " ")
+	default:
+		pos := fs.Args()
+		if len(pos) < 2 {
+			return nil, errors.New(usage)
+		}
+		spec = pos[0]
+		rest := pos[1:]
+		if !consumedTerminator && len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		text = strings.Join(rest, " ")
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil, errors.New(usage)
 	}
 	body := map[string]any{
-		"spec":   fs.Arg(0),
-		"text":   strings.Join(fs.Args()[1:], " "),
+		"spec":   spec,
+		"text":   text,
 		"thread": *thread,
 		"target": *to,
 		"owner":  by(),
@@ -1795,10 +1933,11 @@ func parseFeishuReply(args []string, in io.Reader, tty bool) (map[string]any, er
 }
 
 func parseFeishuReplyWithOutput(args []string, in io.Reader, tty bool, helpOut io.Writer) (map[string]any, error) {
-	fs := flag.NewFlagSet("feishu reply", flag.ContinueOnError)
-	if helpOut != nil {
-		fs.SetOutput(helpOut)
-	}
+	return parseFeishuReplyWithOutputs(args, in, tty, helpOut, helpOut)
+}
+
+func parseFeishuReplyWithOutputs(args []string, in io.Reader, tty bool, helpOut, errOut io.Writer) (map[string]any, error) {
+	fs := newCLIFlagSet("feishu reply", helpOut, errOut, "")
 	chatID := fs.String("chat", "", "target Feishu feedback group chat_id (must be in feedback_chat_ids)")
 	replyTo := fs.String("reply-to", "", "original Feishu message_id to quote-reply")
 	var confirm confirmFlag
@@ -1866,7 +2005,7 @@ func runFeishuCLI(args []string, in io.Reader, tty bool, call cliAPICaller, out,
 		fmt.Fprint(out, feishuUsageText)
 		return nil
 	case "reply":
-		body, err := parseFeishuReplyWithOutput(args[1:], in, tty, errOut)
+		body, err := parseFeishuReplyWithOutputs(args[1:], in, tty, out, errOut)
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -1892,10 +2031,11 @@ func parseForgeComment(args []string, in io.Reader, tty bool) (provider string, 
 }
 
 func parseForgeCommentWithOutput(args []string, in io.Reader, tty bool, helpOut io.Writer) (provider string, body map[string]any, err error) {
-	fs := flag.NewFlagSet("forge comment", flag.ContinueOnError)
-	if helpOut != nil {
-		fs.SetOutput(helpOut)
-	}
+	return parseForgeCommentWithOutputs(args, in, tty, helpOut, helpOut)
+}
+
+func parseForgeCommentWithOutputs(args []string, in io.Reader, tty bool, helpOut, errOut io.Writer) (provider string, body map[string]any, err error) {
+	fs := newCLIFlagSet("forge comment", helpOut, errOut, "")
 	thread := fs.String("thread", "", "tracked code-hosting thread (<provider>:<owner>/<repo>#<number>)")
 	prov := fs.String("provider", "", "integration kind (e.g. github or local CLI provider kind)")
 	repo := fs.String("repo", "", "repository path (<owner>/<repo>)")
@@ -1988,7 +2128,7 @@ func runForgeCLI(args []string, in io.Reader, tty bool, call cliAPICaller, out, 
 		fmt.Fprint(out, forgeUsageText)
 		return nil
 	case "comment":
-		provider, body, err := parseForgeCommentWithOutput(args[1:], in, tty, errOut)
+		provider, body, err := parseForgeCommentWithOutputs(args[1:], in, tty, out, errOut)
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -2290,23 +2430,16 @@ Commands:
 const approvalConsumeUsageLine = "usage: calico approval consume --token <token> --action <action> [--target <target>] [--payload-sha256 <64-hex>]"
 
 func parseApprovalConsume(args []string, helpOut io.Writer) (approvalConsumeRequest, error) {
-	fs := flag.NewFlagSet("approval consume", flag.ContinueOnError)
-	if helpOut != nil {
-		fs.SetOutput(helpOut)
+	const header = approvalConsumeUsageLine + "\n\nVerify and atomically consume a single-use human approval token via the Hub API\n(POST /api/super/approvals/consume). External plugins and scripts can call this\ncommand right before executing an approved action.\n\n"
+	errOut := helpOut
+	if helpOut == nil {
+		helpOut, errOut = os.Stdout, os.Stderr
 	}
+	fs := newCLIFlagSet("approval consume", helpOut, errOut, header)
 	token := fs.String("token", "", "required approval token (apv_...) to verify and consume")
 	action := fs.String("action", "", "required approval action scope (e.g. feishu_reply, forge_comment, plugin:<id>:<verb>)")
 	target := fs.String("target", "", "optional target bound to the approval token")
 	payloadSHA256 := fs.String("payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), approvalConsumeUsageLine)
-		fmt.Fprintln(fs.Output(), "")
-		fmt.Fprintln(fs.Output(), "Verify and atomically consume a single-use human approval token via the Hub API")
-		fmt.Fprintln(fs.Output(), "(POST /api/super/approvals/consume). External plugins and scripts can call this")
-		fmt.Fprintln(fs.Output(), "command right before executing an approved action.")
-		fmt.Fprintln(fs.Output(), "")
-		fs.PrintDefaults()
-	}
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{"token": true, "action": true, "target": true, "payload-sha256": true},
 		map[string]bool{"h": true, "help": true},

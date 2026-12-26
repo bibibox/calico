@@ -27,7 +27,10 @@ import (
 // local .panes metadata, incremental JSONL transcripts, Herdr socket lifecycle
 // reporting, and numbered approval menus matching Calico's parseApproval().
 
-const bridgePromptPreviewBytes = 120
+const (
+	bridgePromptPreviewBytes   = 120
+	defaultBridgeCancelTimeout = 10 * time.Second
+)
 
 // isBridgeKind reports whether a canonical herdr kind runs via `calico _bridge`.
 func isBridgeKind(kind string) bool {
@@ -837,20 +840,108 @@ func callHerdrSocket(sock, kind string, seq int64, method string, params map[str
 
 // ---------------------------------------------------------------- process & shell helpers
 
-func terminateChildProcess(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil {
+// bridgeCancelWatchdog exits a wedged bridge if no streaming progress arrives
+// for timeout after a cancel request; any streaming progress resets the timer.
+type bridgeCancelWatchdog struct {
+	mu       sync.Mutex
+	active   bool
+	turnSeq  int64
+	timeout  time.Duration
+	timer    *time.Timer
+	onExpire func(time.Duration)
+	timedOut atomic.Bool
+}
+
+func (w *bridgeCancelWatchdog) timeoutOrDefault(override time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	return defaultBridgeCancelTimeout
+}
+
+func (w *bridgeCancelWatchdog) arm(turnSeq int64, override time.Duration, onExpire func(time.Duration)) {
+	timeout := w.timeoutOrDefault(override)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.active && w.turnSeq == turnSeq {
 		return
 	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() {
-		_, _ = cmd.Process.Wait()
-		close(done)
-	}()
+	w.active, w.turnSeq, w.timeout, w.onExpire = true, turnSeq, timeout, onExpire
+	w.resetLocked()
+}
+
+func (w *bridgeCancelWatchdog) resetLocked() {
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	seq, timeout := w.turnSeq, w.timeout
+	var t *time.Timer
+	t = time.AfterFunc(timeout, func() {
+		w.mu.Lock()
+		if !w.active || w.turnSeq != seq || w.timer != t {
+			w.mu.Unlock()
+			return
+		}
+		w.active, w.timer = false, nil
+		cb := w.onExpire
+		w.mu.Unlock()
+		w.timedOut.Store(true)
+		if cb != nil {
+			cb(timeout)
+		}
+	})
+	w.timer = t
+}
+
+func (w *bridgeCancelWatchdog) noteProgress() {
+	w.mu.Lock()
+	if w.active {
+		w.resetLocked()
+	}
+	w.mu.Unlock()
+}
+
+func (w *bridgeCancelWatchdog) disarm() {
+	w.mu.Lock()
+	w.active = false
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	w.mu.Unlock()
+}
+
+func (w *bridgeCancelWatchdog) expired() bool { return w.timedOut.Load() }
+
+// stopBridgeChildProcess closes stdin for graceful session flush on EOF, then
+// escalates to SIGTERM and SIGKILL with single-owner Wait via childDone.
+func stopBridgeChildProcess(cmd *exec.Cmd, stdin, stdout, stderr io.Closer, childDone <-chan struct{}, fastEOF bool) {
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if cmd == nil || cmd.Process == nil || childDone == nil {
+		return
+	}
+	eofWait := 2 * time.Second
+	if fastEOF {
+		eofWait = 500 * time.Millisecond
+	}
 	select {
-	case <-done:
-	case <-time.After(1500 * time.Millisecond):
-		_ = cmd.Process.Kill()
+	case <-childDone:
+	case <-time.After(eofWait):
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-childDone:
+		case <-time.After(2 * time.Second):
+			_ = cmd.Process.Kill()
+			if stdout != nil {
+				_ = stdout.Close()
+			}
+			if stderr != nil {
+				_ = stderr.Close()
+			}
+			<-childDone
+		}
 	}
 }
 

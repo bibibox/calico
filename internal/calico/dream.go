@@ -1015,7 +1015,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 			}
 		}
 		sp.mu.Lock()
-		if sp.routerHeldLocked() { // before a tick finds it gone
+		if sp.routerHeldLocked() || sp.routerRetrying { // before a tick finds it gone
 			sp.clearRouterErrLocked()
 			sp.requeueBlockedLocked()
 		}
@@ -1023,6 +1023,9 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.closeRouterWorkspaces(bg, routerPane)
 		sp.closeDreamWorkspaces(bg)
 		sp.mu.Lock()
+		// Capture any pending pure-external guard BEFORE resetRouterTurnStateLocked()
+		// clears it, and enforce with ignoreDreaming=true because sp.dream is already set.
+		preDreamGuard := sp.takeInstructionsGuardLocked()
 		sp.resetRouterTurnStateLocked()
 		sp.resetRouterBaselineLocked(true)
 		sp.retireRouterResumeLocked()
@@ -1030,6 +1033,8 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
+		sp.enforceInstructionsGuardWithOptions(preDreamGuard, true)
+		sp.snapshotMemoryHistory(bg, "dream: pre")
 		if err := sp.writeDreamInput(); err != nil {
 			fail(err)
 			return
@@ -1052,7 +1057,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.mu.Lock()
 		askPerms := sp.st.Settings.AskPermissions
 		sp.mu.Unlock()
-		prompt := renderDreamPrompt(journalName(at), sp.cliBin(), upFrontBudget>>10, migrate, askPerms)
+		prompt := sp.buildDreamPrompt(journalName(at), sp.cliBin(), upFrontBudget>>10, migrate, askPerms)
 		paneID, err := sp.launchAndPromptDream(bg, sp.personalDreamSession(dreamKind, args), prompt)
 		if err != nil {
 			fail(err)
@@ -1327,6 +1332,11 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	sp.closeDreamWorkspaces(ctx)
 	sp.clearActiveDream()
 	sp.refreshTasksIndex()
+	snapLabel := "dream: post"
+	if !ok {
+		snapLabel = "dream: post (failed)"
+	}
+	sp.snapshotMemoryHistory(ctx, snapLabel)
 	audit := sp.auditMemoryBudget()
 	statsLine := audit.dreamStatsLine()
 	log.Printf("dream memory audit (ok=%v): %s", ok, statsLine)

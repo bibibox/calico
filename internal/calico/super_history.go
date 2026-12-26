@@ -301,7 +301,7 @@ func (sp *Super) reconcileRouterPresence(ctx context.Context, live map[string]li
 		sp.mu.Unlock()
 		return
 	}
-	if restored == nil && (alive || sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil ||
+	if restored == nil && (alive || sp.routerNetRebuildPendingLocked() || sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil ||
 		sp.hubUpdating || len(sp.routerDelivering) > 0 ||
 		(sp.routerAskedAt.IsZero() && !sp.routerRetrying && len(sp.routerPendingAck) == 0)) {
 		sp.mu.Unlock()
@@ -335,10 +335,17 @@ func (sp *Super) reconcileRouterPresence(ctx context.Context, live map[string]li
 	}
 	history := sp.mergeTurnHistoryLocked(known)
 	before := sp.dirtyGen
+	var crashGuard *instructionsGuardSnapshot
+	if localOK && !alive && sp.routerRestoredTurn == nil && !sp.routerNetRebuildPendingLocked() &&
+		!sp.routerLaunching && !sp.handoverBusyLocked() && sp.dream == nil && !sp.hubUpdating && len(sp.routerDelivering) == 0 &&
+		(!sp.routerAskedAt.IsZero() || sp.routerRetrying || len(sp.routerPendingAck) > 0) {
+		crashGuard = sp.takeInstructionsGuardLocked()
+	}
 	sp.reconcileRestoredRouterTurnWithHistoryLocked(live, localOK, now, history)
 	sp.reconcileCrashedRouterTurnWithHistoryLocked(alive, localOK, now, history)
 	changed := sp.dirtyGen != before
 	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(crashGuard)
 	if changed {
 		sp.flush()
 	}

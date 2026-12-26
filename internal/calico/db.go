@@ -1777,15 +1777,17 @@ func (c *flushCache) prune(st *State) {
 			for _, fd := range searchDocsForEntryFiles(e) {
 				keepDoc(fd.DocID)
 			}
-			if key := strings.ToLower(cleanTopic(e.Topic)); key != "" {
-				keepDoc("topic:" + key)
+			if isTopicAggEntry(e) {
+				if key := topicDocID(e.Topic); key != "" {
+					keepDoc(key)
+				}
 			}
 		}
 		for name, w := range st.Workers {
 			keepDoc("worker:" + name)
-			if w != nil {
-				if key := strings.ToLower(cleanTopic(w.Topic)); key != "" {
-					keepDoc("topic:" + key)
+			if isTopicAggWorker(w) {
+				if key := topicDocID(w.Topic); key != "" {
+					keepDoc(key)
 				}
 			}
 		}

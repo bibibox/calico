@@ -203,7 +203,7 @@ func (sp *Super) clearBlockedTriggersLocked() {
 // it survives Hub restarts). An engine switch then restarts directly instead
 // of asking the broken engine for a memory handover.
 func (sp *Super) routerEngineFailedLocked() bool {
-	if e := sp.routerErr; e != nil && (e.Code == "quota" || e.Code == "auth" || e.Code == "region") {
+	if e := sp.routerErr; e != nil && (e.Code == "quota" || e.Code == "auth" || e.Code == "region" || e.Code == "network") {
 		return true
 	}
 	return len(sp.routerBlockedTriggersLocked()) > 0

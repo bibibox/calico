@@ -201,7 +201,7 @@ func xmlEscapePlist(s string) string {
 var (
 	plistEnvKeyRe        = regexp.MustCompile(`<key>\s*EnvironmentVariables\s*</key>`)
 	plistDictTokenRe     = regexp.MustCompile(`<dict>|</dict>`)
-	plistPairRe          = regexp.MustCompile(`<key>([^<]+)</key>\s*<string>(.*?)</string>`)
+	plistPairRe          = regexp.MustCompile(`(?s)<!--.*?-->|[ \t]*<key>\s*([^<]+?)\s*</key>\s*(?:<string>.*?</string>|<string\s*/>)[ \t]*\r?\n?`)
 	plistWorkingDirKeyRe = regexp.MustCompile(`(?s)(<key>\s*WorkingDirectory\s*</key>\s*<string>)(.*?)(</string>)`)
 )
 
@@ -360,9 +360,10 @@ func matchPlistDictEnd(plist string, openStart int) (closeStart, closeEnd int, o
 // kvs are re-appended in canonical order, so a rerun with a different terminal
 // environment both refreshes changed values and drops proxy keys that have
 // disappeared (the plist equivalent of re-rendering the systemd drop-in).
-// Every other key (PATH, custom variables) and the rest of the plist are
-// preserved. If the dict is absent, a new EnvironmentVariables dict is inserted
-// before the top-level dict's closing tag.
+// Every other key (PATH, custom variables), non-string values, comments, and
+// the rest of the plist are preserved. If the dict is absent, a new
+// EnvironmentVariables dict is inserted before the top-level closing tag
+// (unless kvs is empty).
 func mergePlistEnvironment(plist string, kvs []envKV) (string, error) {
 	managed := map[string]bool{}
 	for _, name := range proxyEnvNames {
@@ -379,6 +380,9 @@ func mergePlistEnvironment(plist string, kvs []envKV) (string, error) {
 
 	loc := plistEnvKeyRe.FindStringIndex(plist)
 	if loc == nil {
+		if len(kvs) == 0 {
+			return plist, nil
+		}
 		closeIdx := strings.LastIndex(plist, "</dict>")
 		if closeIdx < 0 {
 			return "", errors.New("plist does not contain a top-level <dict>")
@@ -399,16 +403,28 @@ func mergePlistEnvironment(plist string, kvs []envKV) (string, error) {
 	}
 	inner := plist[dictStart+len("<dict>") : closeStart]
 	var preserved strings.Builder
+	last := 0
+	removed := 0
 	for _, m := range plistPairRe.FindAllStringSubmatchIndex(inner, -1) {
-		key := inner[m[2]:m[3]]
-		if managed[key] {
+		if m[2] < 0 {
+			continue // XML comment: preserve verbatim
+		}
+		key := strings.TrimSpace(inner[m[2]:m[3]])
+		if !managed[key] {
 			continue
 		}
-		preserved.WriteString(inner[m[0]:m[1]])
+		preserved.WriteString(inner[last:m[0]])
+		last = m[1]
+		removed++
 	}
-	// Preserved pairs keep their original markup; managed pairs are refreshed
-	// in canonical order. The dict stays valid plist XML either way.
-	body := preserved.String() + newPairs + "\n  "
+	preserved.WriteString(inner[last:])
+	if len(kvs) == 0 {
+		if removed == 0 {
+			return plist, nil
+		}
+		return plist[:dictStart+len("<dict>")] + preserved.String() + plist[closeStart:], nil
+	}
+	body := strings.TrimRight(preserved.String(), " \t\r\n") + newPairs + "\n  "
 	return plist[:dictStart+len("<dict>")] + body + plist[closeStart:], nil
 }
 
@@ -459,6 +475,7 @@ type serviceTarget struct {
 // serviceSyncOptions are the flags for `calico service sync-env`.
 type serviceSyncOptions struct {
 	Target    string // auto | hub | node | all
+	Clear     bool
 	DryRun    bool
 	NoRestart bool
 }
@@ -476,14 +493,14 @@ var (
 )
 
 func printServiceUsage(out io.Writer) {
-	fmt.Fprintln(out, "usage: calico service sync-env [--service auto|hub|node|all] [--dry-run] [--no-restart]")
+	fmt.Fprintln(out, "usage: calico service sync-env [--service auto|hub|node|all] [--clear] [--dry-run] [--no-restart]")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Capture this terminal's proxy environment (http_proxy/https_proxy/all_proxy")
 	fmt.Fprintln(out, "and uppercase variants) into the background calico service, and ensure")
 	fmt.Fprintln(out, "127.0.0.1, localhost and ::1 stay in no_proxy for loopback traffic.")
 	fmt.Fprintln(out, "Linux writes a non-destructive systemd drop-in; macOS merges the launchd")
-	fmt.Fprintln(out, "plist EnvironmentVariables dict. The service is reloaded/restarted unless")
-	fmt.Fprintln(out, "--no-restart is given.")
+	fmt.Fprintln(out, "plist EnvironmentVariables dict (pass --clear to remove managed proxy keys).")
+	fmt.Fprintln(out, "The service is reloaded/restarted unless --no-restart is given.")
 }
 
 // cliService implements `calico service ...`. The only action today is
@@ -508,6 +525,7 @@ func cliService(args []string) error {
 	fs := flag.NewFlagSet("service sync-env", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	target := fs.String("service", "auto", "target service: auto|hub|node|all")
+	clearProxy := fs.Bool("clear", false, "explicitly clear managed proxy environment variables from the service")
 	dryRun := fs.Bool("dry-run", false, "print the configuration that would be written without changing files or restarting")
 	noRestart := fs.Bool("no-restart", false, "write the configuration but do not reload/restart the service")
 	if err := fs.Parse(rest); err != nil {
@@ -522,6 +540,7 @@ func cliService(args []string) error {
 	}
 	return runServiceSyncEnv(serviceSyncOptions{
 		Target:    *target,
+		Clear:     *clearProxy,
 		DryRun:    *dryRun,
 		NoRestart: *noRestart,
 	}, serviceEnviron(), os.Stdout)
@@ -587,9 +606,13 @@ func resolveServiceTargets(sel, home, xdgConfig string, out io.Writer) ([]servic
 }
 
 // linuxUnitPresent reports whether the systemd user unit exists as a managed
-// file or is currently loaded (covers transient units from systemd-run).
+// file, has a managed proxy drop-in, or is currently loaded (covers transient
+// units from systemd-run).
 func linuxUnitPresent(t serviceTarget) bool {
 	if _, err := os.Stat(t.UnitFile); err == nil {
+		return true
+	}
+	if _, err := os.Stat(t.DropinFile); err == nil {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -612,11 +635,14 @@ func darwinPlistPresent(t serviceTarget) bool {
 }
 
 func runServiceSyncEnv(opts serviceSyncOptions, env []string, out io.Writer) error {
-	kvs := buildServiceProxyKVs(env)
-	if len(kvs) == 0 {
-		fmt.Fprintln(out, "当前终端没有检测到 http_proxy / https_proxy / all_proxy（含大写变体），未修改任何服务配置。")
-		fmt.Fprintln(out, "请在已配置代理环境变量的终端里重新运行：calico service sync-env")
-		return nil
+	var kvs []envKV
+	if !opts.Clear {
+		kvs = buildServiceProxyKVs(env)
+		if len(kvs) == 0 {
+			fmt.Fprintln(out, "当前终端没有检测到 http_proxy / https_proxy / all_proxy（含大写变体），未修改任何服务配置。")
+			fmt.Fprintln(out, "请在已配置代理环境变量的终端里重新运行：calico service sync-env（如需清理旧代理请显式加 --clear）")
+			return nil
+		}
 	}
 	home, err := serviceHomeDir()
 	if err != nil {
@@ -629,12 +655,14 @@ func runServiceSyncEnv(opts serviceSyncOptions, env []string, out io.Writer) err
 	if len(targets) == 0 {
 		return fmt.Errorf("no calico service target resolved for --service %q", opts.Target)
 	}
-	keyNames := make([]string, 0, len(kvs))
-	for _, kv := range kvs {
-		keyNames = append(keyNames, kv.Key)
+	if !opts.Clear {
+		keyNames := make([]string, 0, len(kvs))
+		for _, kv := range kvs {
+			keyNames = append(keyNames, kv.Key)
+		}
+		// Real runs print key NAMES and paths only — never proxy values.
+		fmt.Fprintf(out, "检测到代理环境变量，将同步 %d 项：%s\n", len(kvs), strings.Join(keyNames, " "))
 	}
-	// Real runs print key NAMES and paths only — never proxy values.
-	fmt.Fprintf(out, "检测到代理环境变量，将同步 %d 项：%s\n", len(kvs), strings.Join(keyNames, " "))
 	for _, t := range targets {
 		if serviceGOOS == "darwin" {
 			if err := syncDarwinTarget(t, kvs, opts, out); err != nil {
@@ -650,17 +678,35 @@ func runServiceSyncEnv(opts serviceSyncOptions, env []string, out io.Writer) err
 }
 
 func syncLinuxTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out io.Writer) error {
-	rendered := renderSystemdProxyDropin(kvs)
-	if opts.DryRun {
-		fmt.Fprintf(out, "[dry-run] 将写入 %s：\n%s\n", t.DropinFile, rendered)
-		return nil
+	if opts.Clear {
+		if _, err := os.Stat(t.DropinFile); errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(out, "✓ %s 无需清理（未发现代理 drop-in：%s）\n", t.Unit, t.DropinFile)
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("stat drop-in %s: %w", t.DropinFile, err)
+		}
+		if opts.DryRun {
+			fmt.Fprintf(out, "[dry-run] 将删除代理 drop-in：%s\n", t.DropinFile)
+			return nil
+		}
+		if err := os.Remove(t.DropinFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove drop-in %s: %w", t.DropinFile, err)
+		}
+		fmt.Fprintf(out, "✓ 已移除 systemd 代理 drop-in：%s\n", t.DropinFile)
 	}
-	if err := writeFileAtomic(t.DropinFile, []byte(rendered), filePermOr(t.DropinFile, 0o644)); err != nil {
-		return fmt.Errorf("write drop-in %s: %w", t.DropinFile, err)
+	if !opts.Clear {
+		rendered := renderSystemdProxyDropin(kvs)
+		if opts.DryRun {
+			fmt.Fprintf(out, "[dry-run] 将写入 %s：\n%s\n", t.DropinFile, rendered)
+			return nil
+		}
+		if err := writeFileAtomic(t.DropinFile, []byte(rendered), filePermOr(t.DropinFile, 0o644)); err != nil {
+			return fmt.Errorf("write drop-in %s: %w", t.DropinFile, err)
+		}
+		fmt.Fprintf(out, "✓ 已写入 systemd drop-in：%s\n", t.DropinFile)
 	}
-	fmt.Fprintf(out, "✓ 已写入 systemd drop-in：%s\n", t.DropinFile)
 	if opts.NoRestart {
-		fmt.Fprintf(out, "  （--no-restart 未重载；执行 systemctl --user restart %s 后生效）\n", t.Unit)
+		fmt.Fprintf(out, "  （--no-restart 未重载；执行 systemctl --user daemon-reload && systemctl --user restart %s 后生效）\n", t.Unit)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -675,7 +721,11 @@ func syncLinuxTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out 
 	if err != nil {
 		return fmt.Errorf("systemctl --user restart %s failed: %w: %s", t.Unit, err, strings.TrimSpace(string(out2)))
 	}
-	fmt.Fprintf(out, "✓ 已 daemon-reload 并重启 %s，代理环境已注入\n", t.Unit)
+	verb := "注入"
+	if opts.Clear {
+		verb = "清理"
+	}
+	fmt.Fprintf(out, "✓ 已 daemon-reload 并重启 %s，代理环境已%s\n", t.Unit, verb)
 	return nil
 }
 
@@ -688,10 +738,14 @@ func syncDarwinTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out
 	if err != nil {
 		return fmt.Errorf("merge proxy environment into %s: %w", t.PlistFile, err)
 	}
+	if opts.Clear && merged == string(raw) {
+		fmt.Fprintf(out, "✓ %s 无需清理（%s 未包含代理环境变量）\n", t.Label, t.PlistFile)
+		return nil
+	}
 	home, _ := serviceHomeDir()
 	narrowedWorkDir := false
 	targetWorkDir := ""
-	if home != "" {
+	if !opts.Clear && home != "" {
 		targetWorkDir = filepath.Join(home, ".calico")
 		if narrowed, changed := narrowDarwinPlistWorkingDirectory(merged, home, targetWorkDir); changed {
 			merged = narrowed
@@ -699,6 +753,10 @@ func syncDarwinTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out
 		}
 	}
 	if opts.DryRun {
+		if opts.Clear {
+			fmt.Fprintf(out, "[dry-run] 将从 %s 清理 EnvironmentVariables 中的代理变量\n", t.PlistFile)
+			return nil
+		}
 		fmt.Fprintf(out, "[dry-run] 将更新 %s 的 EnvironmentVariables：\n", t.PlistFile)
 		for _, kv := range kvs {
 			fmt.Fprintf(out, "  %s=%s\n", kv.Key, kv.Value)
@@ -716,7 +774,9 @@ func syncDarwinTarget(t serviceTarget, kvs []envKV, opts serviceSyncOptions, out
 	if err := writeFileAtomic(t.PlistFile, []byte(merged), filePermOr(t.PlistFile, 0o644)); err != nil {
 		return fmt.Errorf("write plist %s: %w", t.PlistFile, err)
 	}
-	if narrowedWorkDir {
+	if opts.Clear {
+		fmt.Fprintf(out, "✓ 已从 launchd plist 清理代理变量：%s（其余配置保留）\n", t.PlistFile)
+	} else if narrowedWorkDir {
 		fmt.Fprintf(out, "✓ 已更新 launchd plist：%s（EnvironmentVariables 已合并，WorkingDirectory 已收窄至 %s，其余配置保留）\n", t.PlistFile, targetWorkDir)
 	} else {
 		fmt.Fprintf(out, "✓ 已更新 launchd plist：%s（EnvironmentVariables 已合并，其余配置保留）\n", t.PlistFile)

@@ -61,6 +61,7 @@ type Super struct {
 	hubStartAt                time.Time                                                                                         // process startup time; bounds post-restart screen-silence detection
 	flushSaveFn               func(db *sql.DB, st *State, deletedTimers []string, cache *flushCache) (map[string]string, error) // optional test hook; defaults to saveStateCachedWithSearchDelta
 	herdrWasDown              bool                                                                                              // local herdr was unreachable on a prior tick
+	lastHerdrReconnectEpoch   uint64                                                                                            // last observed local herdr reconnect/boot epoch
 	hubBinding                hubDBBinding
 	workerRecoveryBlocked     bool
 	workerRecoveryBlockReason string
@@ -88,33 +89,39 @@ type Super struct {
 // turn/retry state, stale-working & idle/cache-TTL tracking, context-window
 // probes, quota fallback, and bypass self-heal flags. Guarded by Super.mu.
 type routerRuntime struct {
-	routerLaunching        bool
-	rereadTrig             *Trigger // the pending "re-read ROUTER.md", if any
-	routerLaunchAt         time.Time
-	routerFresh            bool
-	routerWasAlive         bool                        // router was observed alive; guides immediate recovery after herdr restart
-	routerAskedAt          time.Time                   // last delivery to the router not yet followed by a reply or check
-	routerAskedChat        bool                        // whether the active router turn includes a human chat trigger
-	routerTurnTriggers     []string                    // trigger IDs delivered to the router in the active/latest turn
-	routerTurnDeliverAfter map[string]int64            // trigger ID → max Entry idNum right before prompt delivery (immune to st.Entries head trimming)
-	routerSilentAckSeq     uint64                      // monotonic counter for live silent-ack flashes
-	routerSilentAck        *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
-	routerMissed           map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
-	routerMissedLoaded     bool
-	routerRestoredTurn     *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
-	routerTurnPane         string                      // pane ID of the active router turn (for restart-drop detection)
-	routerTurnSession      string                      // session ID of the active router turn (for restart-drop detection)
-	routerTurnPreUserCnt   int                         // router transcript user message count before active turn delivery
-	routerRetries          int                         // turns in a row that ended on a retryable error
-	routerRetryGen         uint64                      // monotonic token guarding scheduled router retry timers
-	routerRetryTimer       *time.Timer                 // pending automatic retry timer for the router
-	routerRetrying         bool                        // true while waiting on a silent automatic router retry
-	routerRetryWasChat     bool                        // whether the turn being retried was a human chat turn
-	routerRetryNextAt      time.Time                   // scheduled fire time of the active router retry timer
-	routerRetryWaits       []time.Duration             // optional test override for router server-backoff waits
-	routerQuickRetryWaits  []time.Duration             // optional test override for router quick-retry waits
-	routerRegionRetryWaits []time.Duration             // optional test override for router region-restricted retry waits
-	routerLastPrompts      []string                    // recent prompts delivered to router (for auth-wall self-trigger exclusion)
+	routerLaunching         bool
+	rereadTrig              *Trigger // the pending "re-read ROUTER.md", if any
+	routerLaunchAt          time.Time
+	routerFresh             bool
+	routerWasAlive          bool                        // router was observed alive; guides immediate recovery after herdr restart
+	routerAskedAt           time.Time                   // last delivery to the router not yet followed by a reply or check
+	routerAskedChat         bool                        // whether the active router turn includes a human chat trigger
+	routerTurnTriggers      []string                    // trigger IDs delivered to the router in the active/latest turn
+	routerTurnDeliverAfter  map[string]int64            // trigger ID → max Entry idNum right before prompt delivery (immune to st.Entries head trimming)
+	routerInstructionsGuard *instructionsGuardSnapshot  // pre-turn instructions.md snapshot for pure external untrusted turns
+	instructionsGuardGen    uint64                      // monotonic generation bumped on human save/import/chat disarm to prevent stale in-flight arming
+	routerSilentAckSeq      uint64                      // monotonic counter for live silent-ack flashes
+	routerSilentAck         *routerSilentAckState       // ephemeral silent-ack signal emitted when a human chat turn finishes cleanly without a reply
+	routerMissed            map[string]missedHumanEntry // persisted unclosed human entries whose turn errored, crashed, or dropped on restart
+	routerMissedLoaded      bool
+	routerRestoredTurn      *routerActiveTurnCheckpoint // active turn restored from SQLite across a Hub restart, awaiting reconciliation
+	routerTurnPane          string                      // pane ID of the active router turn (for restart-drop detection)
+	routerTurnSession       string                      // session ID of the active router turn (for restart-drop detection)
+	routerTurnPreUserCnt    int                         // router transcript user message count before active turn delivery
+	routerRetries           int                         // turns in a row that ended on a retryable error
+	routerRetryGen          uint64                      // monotonic token guarding scheduled router retry timers
+	routerRetryTimer        *time.Timer                 // pending automatic retry timer for the router
+	routerRetrying          bool                        // true while waiting on a silent automatic router retry
+	routerRetryWasChat      bool                        // whether the turn being retried was a human chat turn
+	routerRetryNextAt       time.Time                   // scheduled fire time of the active router retry timer
+	routerRetryWaits        []time.Duration             // optional test override for router server-backoff waits
+	routerQuickRetryWaits   []time.Duration             // optional test override for router quick-retry waits
+	routerRegionRetryWaits  []time.Duration             // optional test override for router region-restricted retry waits
+	routerLastPrompts       []string                    // recent prompts delivered to router (for auth-wall self-trigger exclusion)
+
+	// Network-switch recovery overrides/state (<= 2 fields).
+	routerNetworkRetryWaits []time.Duration // optional test override for router network-error retry waits
+	routerNeedsNetRebuild   bool            // rebuild router pane losslessly on next network retry or human delivery
 	// routerErr is the classified last hard router failure (launch failure or
 	// exhausted API-error retries), surfaced as router.error for the Style A
 	// onboarding fail state. Cleared on successful launch, recovery, restart
@@ -136,20 +143,24 @@ type routerRuntime struct {
 	routerCanonical           *routerCanonicalState
 	routerCanonicalLoaded     bool
 	routerWindowProbe         *routerWindowProbeCache
-	routerWorkingSince        time.Time            // when router was first seen continuously "working"
-	routerWorkingPane         string               // pane id tied to routerWorkingSince
-	routerIdleScreen          screenMark           // static idle-looking screen observed while router reports "working"
-	routerIdleCheckedAt       time.Time            // throttle pane.read checks during stale-working detection
-	routerStaleWorking        bool                 // router is verified idle despite herdr reporting "working"
-	routerScreenSamples       int                  // watchRouter progressHash samples collected in the current working turn
-	routerIdleSince           time.Time            // when alive router entered continuous idle/done state (long-absence idle rotation)
-	routerBaselineTokens      int                  // first non-zero context usage observed in a freshly started router session (0 when adopted/unsampled)
-	routerBaselineKey         string               // session or pane identity bound to routerBaselineTokens
-	routerBaselineArmed       bool                 // true after Hub launches/rotates a fresh router session until its first non-zero usage is sampled
-	routerPrevUnflushed       *routerUnflushedPrev // one-shot pointer to the session rotated lightly without a memory flush
-	routerNeedsBypassRelaunch bool                 // router pane missing bypass/model flags; heal once idle
-	routerBypassPane          string               // pane ID tied to routerNeedsBypassRelaunch
-	routerBypassSession       string               // session ID tied to routerNeedsBypassRelaunch
+	routerWorkingSince        time.Time             // when router was first seen continuously "working"
+	routerWorkingPane         string                // pane id tied to routerWorkingSince
+	routerIdleScreen          screenMark            // static idle-looking screen observed while router reports "working"
+	routerIdleCheckedAt       time.Time             // throttle pane.read checks during stale-working detection
+	routerStaleWorking        bool                  // router is verified idle despite herdr reporting "working"
+	routerScreenSamples       int                   // watchRouter progress samples collected in the current working turn
+	routerTxStamp             routerTranscriptStamp // last observed bound transcript/.db stamp during current working turn
+	routerTxBound             bool                  // true while watchRouter tracks a bound transcript source
+	routerLocalWork           bool                  // cached paneHasLocalWork result from lazy >=2m probe
+	routerLocalWorkAt         time.Time             // when routerLocalWork was last probed for the current silent period
+	routerIdleSince           time.Time             // when alive router entered continuous idle/done state (long-absence idle rotation)
+	routerBaselineTokens      int                   // first non-zero context usage observed in a freshly started router session (0 when adopted/unsampled)
+	routerBaselineKey         string                // session or pane identity bound to routerBaselineTokens
+	routerBaselineArmed       bool                  // true after Hub launches/rotates a fresh router session until its first non-zero usage is sampled
+	routerPrevUnflushed       *routerUnflushedPrev  // one-shot pointer to the session rotated lightly without a memory flush
+	routerNeedsBypassRelaunch bool                  // router pane missing bypass/model flags; heal once idle
+	routerBypassPane          string                // pane ID tied to routerNeedsBypassRelaunch
+	routerBypassSession       string                // session ID tied to routerNeedsBypassRelaunch
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
@@ -162,6 +173,9 @@ type workerRuntime struct {
 	lastTrust                  map[string]time.Time // pane → when its trust dialog was last answered
 	lastAnswer                 map[string]time.Time // pane → when a dialog there was just answered
 	bypassVerified             map[string]bool      // pane → live process argv verified to have bypass/model flags
+	bypassVerifiedPID          map[string]int       // pane → live native process PID observed when verified
+	bypassCheckedAt            map[string]time.Time // pane → last pane.process_info verification timestamp
+	bypassRecheckInterval      time.Duration        // optional test override for periodic PID/flag re-check (default 30s)
 	bypassRelaunchAt           map[string]time.Time // target (router or worker name) → last bypass self-heal relaunch
 	bypassRelaunching          map[string]bool      // worker name → in-flight lossless bypass relaunch (shields missing-pane check)
 	workerNeedsBypassRelaunch  map[string]bool      // worker name → pane missing bypass flags; heal once idle
@@ -175,6 +189,7 @@ type workerRuntime struct {
 	workerMissed               map[string]int                    // worker → consecutive ticks absent from live snapshot
 	workerRetryWaits           []time.Duration                   // optional test override for worker API error retry backoff
 	workerRateLimitRetryWaits  []time.Duration                   // optional test override for worker 429/rate-limit retry backoff
+	workerJitterFloat64        func() float64                    // optional deterministic test hook returning [0,1] for 429 backoff jitter
 	workerFastSettleDelay      time.Duration                     // optional test override for fast-settle detection delay
 	workerBgRecheckInterval    time.Duration                     // optional test override for waiting-worker background recheck interval
 	workerAckDelay             time.Duration                     // optional test override for post-delivery consumption check delay
@@ -199,7 +214,11 @@ type workerRuntime struct {
 	workerPendingAck           map[string]pendingWorkerDelivery  // worker → post-delivery consumption verification state
 	workerReportState          map[string]workerReportTrack      // worker → post-report activity tracker for automatic mid-turn vs closing detection
 	workerStaleWorking         map[string]workerStaleWorkingMark // worker → stale herdr "working" status override after mid-response API error
+	workerInterruptPollBudget  time.Duration                     // optional test override for send --interrupt idle settle wait
 	workerSpawnCancels         map[string]workerSpawnHandle      // worker → in-flight SpawnWithTopic cancellation handle
+	engineSlotWaiters          map[string][]*engineSlotWaiter    // canonical engine kind → FIFO queue of spawns waiting for a slot
+	workerSlotWaiting          map[string]uint64                 // worker name → generation currently waiting for an engine slot
+	workerSlotAcquiredAt       map[string]time.Time              // worker name → when engine slot was acquired (startup timeout clock start)
 	workerStartupWarned        map[string]time.Time              // worker → when startup watchdog warning was emitted (dedup)
 	workerStartupSoftTimeout   time.Duration                     // optional test override for startup watchdog soft threshold
 	workerStartupHardTimeout   time.Duration                     // optional test override for startup watchdog hard threshold
@@ -209,6 +228,8 @@ type workerRuntime struct {
 	workerOneShotGen           map[string]uint64             // worker → monotonic generation for pending oneshot auto-hibernate
 	workerOneShotTimers        map[string]*time.Timer        // worker → grace timer before oneshot auto-hibernate
 	workerOneShotCancels       map[string]context.CancelFunc // worker → cancels in-flight oneshot drain/hibernation
+	workerOneShotReportAt      map[string]time.Time          // worker → reportAt bound to pending/in-flight oneshot retire
+	workerOneShotRef           map[string]workerRef          // worker → workerRef bound to pending/in-flight oneshot retire
 	workerOneShotGrace         time.Duration                 // optional test override for oneshot post-report grace window
 	workerOneShotWG            sync.WaitGroup                // tracks active oneshot auto-hibernate goroutines
 	gc                         workerGCState
@@ -309,6 +330,8 @@ type dreamHandover struct {
 // and browser presence. Guarded by Super.mu.
 type deliveryQueue struct {
 	queueTimedOut                map[queueTarget]bool    // overdue targets logged on the previous worker tick
+	queueStalledNotified         map[string]bool         // "<triggerID>\x00<target>" already emitted a one-time queue_stalled alert
+	queueStallThreshold          time.Duration           // optional test override for queue_stalled threshold (default 3m)
 	workerQueueDelivering        map[queueTarget]int     // prompt reservations per worker and trigger
 	routerInterruptedDelivery    *routerDeliveryAttempt  // durable attempt awaiting a prompt result or recovery
 	routerDelivering             map[string]bool         // trigger IDs currently mid-flight in deliverWithLive for router
@@ -350,6 +373,7 @@ type deliveryQueue struct {
 // heavy I/O never contends with Super.mu.
 type searchSync struct {
 	memIOMu             sync.Mutex
+	memSnapshotLookPath func(string) (string, error) // optional test override for git lookup in memory history snapshots
 	memMetaMu           sync.Mutex
 	memMeta             map[string]memMetaEntry
 	memGen              atomic.Uint64
@@ -419,7 +443,8 @@ type workerReportTrack struct {
 	turnAt            time.Time // sp.workerTurnAt[name] at the time of Report()
 	paneID            string    // worker's pane ID when tracked
 	oneShotDone       bool      // true when `report --done` requested oneshot auto-hibernate for this report
-	lifecycleWorked   bool      // authoritative post-report lifecycle activity (blocked dialog, waiting bg work)
+	lifecycleWorked   bool      // confirmed post-report work (new turn, blocked dialog, prompt, retry, tool activity)
+	waitingBg         bool      // transiently settled into waiting due to detected background work (clears dedup, does not veto oneshot retire)
 	screenWorked      bool      // screen-level post-report work observed while no local transcript is available
 	screenInitialized bool      // true once first post-report working screen was sampled
 	sawReportOnScreen bool      // true if a `calico report` command line was observed on screen
@@ -1059,7 +1084,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 	if cache.workerTopics == nil || len(cp.Workers) > 0 || cache.workerTopicsCount != len(st.Workers) {
 		wt := make(map[string]*topicAgg)
 		for _, w := range st.Workers {
-			if w != nil {
+			if isTopicAggWorker(w) {
 				addTopicAgg(wt, w.Topic, w.CreatedAt, w.Thread, w.Name)
 			}
 		}
@@ -1076,7 +1101,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		aggs[k] = &cpAgg
 	}
 	for _, e := range st.Entries {
-		if e != nil {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
@@ -1357,7 +1382,7 @@ func (sp *Super) flushLocked(force bool, mutateSnap func(*State), applyOnSuccess
 	for k, v := range searchDelta {
 		sp.saved.search[k] = v
 	}
-	if workCache.topicAggs != nil {
+	if workCache.topicAggs != nil && sp.saved.topicAggs != nil {
 		sp.saved.topicAggs = workCache.topicAggs
 	}
 	for id, ack := range snap.offWindowAcks {
@@ -2095,10 +2120,17 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 	if len(sp.routerTurnTriggers) > 0 {
 		answeredNow, _ := sp.classifyChatTriggersLocked(sp.routerTurnTriggers, sp.routerAskedAt, sp.routerTurnDeliverAfter)
 		if len(answeredNow) > 0 {
-			answeredIDs := triggerIDSlice(answeredNow)
-			sp.clearMissedForTriggersLocked(answeredIDs)
-			if explicitReTrig == nil || explicitReTrig.Source == "chat" {
-				sp.markRouterTriggersHandledLocked(answeredIDs, now)
+			answeredIDs := make([]string, 0, len(answeredNow))
+			for _, t := range answeredNow {
+				if t != nil && t.ID != "" && !sp.isTriggerPendingRouterAckLocked(t.ID) {
+					answeredIDs = append(answeredIDs, t.ID)
+				}
+			}
+			if len(answeredIDs) > 0 {
+				sp.clearMissedForTriggersLocked(answeredIDs)
+				if explicitReTrig == nil || explicitReTrig.Source == "chat" {
+					sp.markRouterTriggersHandledLocked(answeredIDs, now)
+				}
 			}
 		}
 	}

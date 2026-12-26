@@ -775,9 +775,18 @@ func (s *Server) superSaveMemory(w http.ResponseWriter, r *http.Request) {
 	p := filepath.Join(s.sup.memDir(), rel)
 	os.MkdirAll(filepath.Dir(p), 0o700)
 	text := strings.TrimRight(body.Text, "\n") + "\n"
+	if relSlash == "instructions.md" {
+		// Settle the guard first, should this save fail; again below, as one armed
+		// meanwhile has the old text.
+		s.sup.verifyInstructionsGuard(true)
+		s.sup.disarmInstructionsGuard()
+	}
 	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 		fail(w, err)
 		return
+	}
+	if relSlash == "instructions.md" {
+		s.sup.disarmInstructionsGuard()
 	}
 	if strings.HasPrefix(relSlash, "tasks/") && !strings.HasPrefix(relSlash, "tasks/done/") {
 		s.sup.refreshTasksIndex()

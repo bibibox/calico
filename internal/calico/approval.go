@@ -440,10 +440,11 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 		if idx, err := strconv.Atoi(label); err == nil && idx >= 1 && idx <= len(options) {
 			label = options[idx-1]
 		}
-		if !containsApprovalOption(options, label) {
+		matched, ok := matchApprovalOption(options, label)
+		if !ok {
 			return approvalScope{}, fmt.Errorf("approval option %q does not match a reply option", raw)
 		}
-		scope.approveOpts = append(scope.approveOpts, label)
+		scope.approveOpts = append(scope.approveOpts, matched)
 	}
 	return scope, nil
 }
@@ -594,11 +595,54 @@ func isDeclineApprovalOption(label string) bool {
 	return false
 }
 
+var approvalRecommendedSuffixRe = regexp.MustCompile(`(?i)\s*[（(]\s*(?:推荐|recommended)\s*[）)]\s*$`)
+
+// stripApprovalRecommendedSuffix strips a common trailing "(Recommended)" or
+// "（推荐）" annotation from an option label so `--approve-opt "确认发送"`
+// matches `--opt "确认发送（推荐）"` (and vice versa) without weakening scope.
+func stripApprovalRecommendedSuffix(s string) string {
+	return strings.TrimSpace(approvalRecommendedSuffixRe.ReplaceAllString(strings.TrimSpace(s), ""))
+}
+
+// matchApprovalOption resolves raw against declared options, preferring an
+// exact case-insensitive match and falling back to an unambiguous match after
+// stripping trailing "（推荐）" / "(Recommended)" suffixes.
+func matchApprovalOption(options []string, raw string) (string, bool) {
+	label := strings.TrimSpace(raw)
+	if label == "" {
+		return "", false
+	}
+	for _, opt := range options {
+		trimmed := strings.TrimSpace(opt)
+		if trimmed != "" && strings.EqualFold(label, trimmed) {
+			return trimmed, true
+		}
+	}
+	base := stripApprovalRecommendedSuffix(label)
+	if base == "" {
+		return "", false
+	}
+	var matched string
+	hits := 0
+	for _, opt := range options {
+		trimmed := strings.TrimSpace(opt)
+		if trimmed == "" {
+			continue
+		}
+		if optBase := stripApprovalRecommendedSuffix(trimmed); optBase != "" && strings.EqualFold(base, optBase) {
+			matched = trimmed
+			hits++
+		}
+	}
+	if hits == 1 {
+		return matched, true
+	}
+	return "", false
+}
+
 func containsApprovalOption(options []string, label string) bool {
-	label = strings.TrimSpace(label)
-	return label != "" && slices.ContainsFunc(options, func(opt string) bool {
-		return strings.EqualFold(label, strings.TrimSpace(opt))
-	})
+	_, ok := matchApprovalOption(options, label)
+	return ok
 }
 
 // activateApprovalOnPickLocked activates the pending approval token bound to

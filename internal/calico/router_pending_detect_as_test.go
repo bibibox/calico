@@ -29,6 +29,7 @@ func writeTestBridgeTUIPlugin(t *testing.T, calicoDir, id, binPath, detectAs str
 			"protocol":  "tui",
 			"command":   binPath,
 			"detect_as": detectAs,
+			"efforts":   []string{"low", "medium", "high"},
 		},
 	}
 	b, err := json.Marshal(manifest)

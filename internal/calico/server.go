@@ -2184,8 +2184,8 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 				}
 			}
 			var he *HerdrError
-			if callErr == nil || !errors.As(callErr, &he) || he.Code == "agent_not_ready" ||
-				he.Code == "agent_name_taken" || time.Now().After(deadline) || loopCtx.Err() != nil {
+			if callErr == nil || !errors.As(callErr, &he) || isNonRetryableAgentStartErrCode(he.Code) ||
+				time.Now().After(deadline) || loopCtx.Err() != nil {
 				return callErr
 			}
 			select {
@@ -2271,6 +2271,19 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		}
 	}
 	return paneID, wsID, false, err
+}
+
+// isNonRetryableAgentStartErrCode reports whether a HerdrError code from
+// `agent.start` is terminal (state handoff or deterministic argument/config
+// error) and must fail fast instead of burning the 10s readiness retry loop.
+func isNonRetryableAgentStartErrCode(code string) bool {
+	switch code {
+	case "agent_not_ready", "agent_name_taken",
+		"invalid_agent_name", "unsupported_agent_kind", "invalid_agent_argument":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) calicoBinFor(machine string) string {

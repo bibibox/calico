@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -156,7 +155,9 @@ type acpBridge struct {
 	childErr      error
 	caps          acpAgentCapabilities
 	sessionOpened bool
-	maxFrameBytes int // optional test override (0 = acpMaxFrameBytes)
+	maxFrameBytes int           // optional test override (0 = acpMaxFrameBytes)
+	cancelTimeout time.Duration // optional test override (0 = defaultBridgeCancelTimeout)
+	cancelWD      bridgeCancelWatchdog
 
 	stateMu         sync.Mutex
 	sessionID       string
@@ -314,6 +315,9 @@ func (b *acpBridge) run(ctx context.Context) error {
 	select {
 	case <-promptDone:
 	case <-time.After(2 * time.Second):
+	}
+	if runErr == nil && b.cancelWD.expired() {
+		runErr = fmt.Errorf("%s cancel timed out after %s", b.provider.Kind(), b.cancelWD.timeoutOrDefault(b.cancelTimeout))
 	}
 	return runErr
 }
@@ -605,8 +609,10 @@ func (b *acpBridge) printBanner() {
 }
 
 func (b *acpBridge) cleanup() {
+	b.cancelWD.disarm()
 	if b.cmd != nil {
-		if b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
+		timedOut := b.cancelWD.expired()
+		if !timedOut && b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			closed := make(chan struct{})
 			go func() {
@@ -623,25 +629,7 @@ func (b *acpBridge) cleanup() {
 			}
 			cancel()
 		}
-		if b.acpIn != nil {
-			_ = b.acpIn.Close()
-		}
-		// Let the agent persist its session on EOF before escalating. Only the
-		// reader goroutine calls Wait, keeping process reaping single-owner.
-		select {
-		case <-b.childDone:
-		case <-time.After(2 * time.Second):
-			_ = b.cmd.Process.Signal(syscall.SIGTERM)
-			select {
-			case <-b.childDone:
-			case <-time.After(2 * time.Second):
-				_ = b.cmd.Process.Kill()
-				// Descendants may have inherited stdout/stderr.
-				_ = b.acpOut.Close()
-				_ = b.acpErr.Close()
-				<-b.childDone
-			}
-		}
+		stopBridgeChildProcess(b.cmd, b.acpIn, b.acpOut, b.acpErr, b.childDone, timedOut)
 	}
 	b.loopWG.Wait()
 	b.requestWG.Wait()
@@ -934,6 +922,12 @@ func (b *acpBridge) handleOversizeFrame(head []byte, totalBytes, maxBytes int) {
 func (b *acpBridge) dispatchACP(f rpcFrame) {
 	hasID := len(f.ID) > 0 && string(f.ID) != "null"
 	if f.Method != "" && hasID {
+		b.stateMu.Lock()
+		working := b.working
+		b.stateMu.Unlock()
+		if working {
+			b.cancelWD.noteProgress()
+		}
 		b.requestWG.Add(1)
 		go func() {
 			defer b.requestWG.Done()
@@ -989,6 +983,12 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 	replaying := b.replaying
 	skipLog := b.skipReplayLog
 	b.stateMu.Unlock()
+	if !replaying {
+		switch head.SessionUpdate {
+		case "agent_message_chunk", "agent_thought_chunk", "usage_update", "tool_call", "tool_call_update":
+			b.cancelWD.noteProgress()
+		}
+	}
 
 	placeholder := b.provider.PlaceholderToolTitle()
 
@@ -1644,6 +1644,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 		"prompt":    b.buildPromptBlocks(text),
 	})
 
+	b.cancelWD.disarm()
 	b.stateMu.Lock()
 	hadStream := b.streamedText
 	sawUsage := b.turnUsageSeen
@@ -1676,6 +1677,21 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	}
 	b.printRaw("\n❯ ")
 	b.reportAgent("idle", "")
+}
+
+func (b *acpBridge) armCancelWatchdog(turnSeq int64, cancel context.CancelFunc) {
+	b.cancelWD.arm(turnSeq, b.cancelTimeout, func(timeout time.Duration) {
+		b.printf("\n\x1b[33m%s cancel timed out after %s; exiting bridge for clean restart\x1b[0m\n", b.provider.LogPrefix(), timeout.Round(time.Millisecond))
+		cancel()
+	})
+}
+
+func (b *acpBridge) sendCancelAsync(sid string) {
+	b.requestWG.Add(1)
+	go func() {
+		defer b.requestWG.Done()
+		b.notifyACP("session/cancel", map[string]any{"sessionId": sid})
+	}()
 }
 
 func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, ready chan<- struct{}) {
@@ -1717,6 +1733,7 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 				hasPerm := b.activePerm != nil
 				working := b.working
 				sid := b.sessionID
+				turnSeq := b.turnSeq
 				b.stateMu.Unlock()
 				if hasPerm {
 					select {
@@ -1724,13 +1741,15 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 					default:
 					}
 				} else if working && sid != "" {
-					b.notifyACP("session/cancel", map[string]any{"sessionId": sid})
+					b.armCancelWatchdog(turnSeq, cancel)
+					b.sendCancelAsync(sid)
 				}
 			case "ctrl_c":
 				b.stateMu.Lock()
 				hasPerm := b.activePerm != nil
 				working := b.working
 				sid := b.sessionID
+				turnSeq := b.turnSeq
 				prev := b.lastCtrlC
 				b.lastCtrlC = time.Now()
 				b.stateMu.Unlock()
@@ -1741,7 +1760,8 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 					}
 				} else if working && time.Since(prev) > 2*time.Second && sid != "" {
 					b.printf("\n\x1b[33m[Interrupting… press Ctrl-C again to exit]\x1b[0m\n")
-					b.notifyACP("session/cancel", map[string]any{"sessionId": sid})
+					b.armCancelWatchdog(turnSeq, cancel)
+					b.sendCancelAsync(sid)
 				} else {
 					cancel()
 					return

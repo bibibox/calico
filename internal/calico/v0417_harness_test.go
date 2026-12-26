@@ -180,8 +180,8 @@ func TestV0417OneShotSettleTimingAndTranscriptIdle(t *testing.T) {
 		sp.installWorkerGenerationLocked(w)
 		sp.mu.Unlock()
 
-		if err := sp.Report("wk-idle-tx", "all green"); err != nil {
-			t.Fatalf("Report: %v", err)
+		if err := sp.reportWorkerWithOpts("wk-idle-tx", "", "all green", true); err != nil {
+			t.Fatalf("reportWorkerWithOpts: %v", err)
 		}
 		// Inject screenWorked=true on the active tracker; local structured transcript must prevent veto.
 		sp.mu.Lock()
@@ -229,11 +229,11 @@ func TestV0417OneShotSettleTimingAndTranscriptIdle(t *testing.T) {
 		})
 		sp.mu.Unlock()
 
-		if err := sp.Report("wk-notx", "mid report"); err != nil {
-			t.Fatalf("Report wk-notx: %v", err)
+		if err := sp.reportWorkerWithOpts("wk-notx", "", "mid report", true); err != nil {
+			t.Fatalf("reportWorkerWithOpts wk-notx: %v", err)
 		}
-		if err := sp.Report("wk-moretool", "step 1 done"); err != nil {
-			t.Fatalf("Report wk-moretool: %v", err)
+		if err := sp.reportWorkerWithOpts("wk-moretool", "", "step 1 done", true); err != nil {
+			t.Fatalf("reportWorkerWithOpts wk-moretool: %v", err)
 		}
 		sp.mu.Lock()
 		rt1 := sp.workerReportState["wk-notx"]

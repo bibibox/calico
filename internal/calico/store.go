@@ -52,6 +52,7 @@ const (
 	triggerMetaToWorker   = "to_worker" // the worker run a send or timer was addressed to
 	triggerMetaQuoteWho   = "quote_who"
 	triggerMetaQuoteText  = "quote_text"
+	triggerMetaReportDone = "report_done"
 )
 
 type Thread struct {
@@ -99,6 +100,7 @@ type Worker struct {
 	AskSilenced       bool      `json:"ask_silenced,omitempty"`
 	DisplayStatus     string    `json:"display_status,omitempty"`
 	ReportAt          time.Time `json:"report_at,omitempty"`
+	ReportDoneAt      time.Time `json:"report_done_at,omitempty"`
 	Ended             bool      `json:"ended,omitempty"`
 	EndedAt           time.Time `json:"ended_at,omitzero"`
 	// Stopped records an explicit `calico stop` so herdr pane-recovery polling
@@ -958,7 +960,11 @@ type Settings struct {
 	// (e.g. "claude", "codex", "cursor", "doubao"). Empty/omitted defers
 	// to each engine's built-in default.
 	EngineDefaultEfforts map[string]string `json:"engine_default_efforts,omitempty"`
-	NotifyWebhook        string            `json:"notify_webhook,omitempty"`
+	// Optional per-engine maximum concurrent active workers keyed by canonical
+	// kind (e.g. "claude", "codex", "agy", or a plugin id). 0 or omitted means
+	// unlimited (default); excess spawns wait in FIFO order for a free slot.
+	EngineMaxConcurrent map[string]int `json:"engine_max_concurrent,omitempty"`
+	NotifyWebhook       string         `json:"notify_webhook,omitempty"`
 	// Send notifications via the hub's local lark-cli fallback (as bot, to
 	// whoever is logged in) when no Feishu bot WebSocket is connected.
 	NotifyLark bool `json:"notify_lark,omitempty"`

@@ -27,8 +27,8 @@ type routerLaunchPlan struct {
 func (sp *Super) routerLaunchPlanFor(st Settings) routerLaunchPlan {
 	return routerLaunchPlan{
 		args:   sp.routerArgsFor(st),
-		run:    [2]string{st.RouterModel, resolveEngineEffort(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)},
-		config: routerLaunchOf(st),
+		run:    [2]string{st.RouterModel, sp.resolveEffortForEngine(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)},
+		config: sp.routerLaunchConfigFor(st),
 	}
 }
 
@@ -42,13 +42,12 @@ func (p routerLaunchPlan) argv(kind, session string) []string {
 // bypass flag of st's router, through a local standalone plugin's own flags
 // when the router is one.
 func (sp *Super) routerArgsFor(st Settings) []string {
-	if sp.s != nil {
-		if p := sp.s.localStandalonePlugin(st.RouterKind); p != nil {
-			args := append(append([]string{}, st.RouterArgs...), modelArgsForPlugin(p, st.RouterModel, st.RouterEffort)...)
-			return withBypassPlugin(args, p, st.AskPermissions)
-		}
+	effort := sp.resolveEffortForEngine(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)
+	if p := sp.localStandalonePluginFor(st.RouterKind); p != nil {
+		args := append(append([]string{}, st.RouterArgs...), modelArgsForPlugin(p, st.RouterModel, effort)...)
+		return withBypassPlugin(args, p, st.AskPermissions)
 	}
-	return builtinLaunchArgs(st.RouterArgs, st.RouterKind, st.RouterModel, resolveEngineEffort(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts), st.AskPermissions)
+	return builtinLaunchArgs(st.RouterArgs, st.RouterKind, st.RouterModel, effort, st.AskPermissions)
 }
 
 // builtinLaunchArgs: extra (copied, never appended to), then a built-in
@@ -150,8 +149,8 @@ func (p agentLaunchPlan) tuiOverride(spec *AgentPluginSpec) EngineLaunchOverride
 // spawnLaunch plans a spawn, new or resumed by `spawn --resume`, of kind
 // (canonical canon; local or remote when a plugin). The default model and
 // effort apply to the default kind of worker only, each filling its own empty
-// field; the effort is then kept only where the agent takes one, a built-in
-// agent falling back to its engine default (Settings.EngineDefaultEfforts). A
+// field; the effort is then kept only where the agent takes one, falling back
+// to its engine default (Settings.EngineDefaultEfforts), then a plugin's own. A
 // remote TUI plugin gets no flags: its node expands model, effort and
 // permissions.
 func spawnLaunch(st Settings, kind, canon string, local *AgentPluginSpec, remote *AgentPluginView, model, effort string) agentLaunchPlan {
@@ -169,13 +168,9 @@ func spawnLaunch(st Settings, kind, canon string, local *AgentPluginSpec, remote
 	}
 	switch {
 	case local != nil:
-		if !local.supportsEffort() {
-			effort = ""
-		}
+		effort = resolvePluginEffort(kind, model, effort, local.supportsEffort(), local.DefaultEffort, st.EngineDefaultEfforts)
 	case remote != nil:
-		if len(remote.Efforts) == 0 {
-			effort = ""
-		}
+		effort = resolvePluginEffort(kind, model, effort, remote.supportsEffort(), remote.DefaultEffort, st.EngineDefaultEfforts)
 	default:
 		effort = resolveEngineEffort(kind, model, effort, st.EngineDefaultEfforts)
 	}
@@ -203,10 +198,13 @@ func spawnLaunch(st Settings, kind, canon string, local *AgentPluginSpec, remote
 }
 
 // selfHealLaunch plans relaunching live worker w, which lost its bypass flag:
-// its recorded model/effort as they were, no defaults, and the bypass flag
-// restored regardless of the permission setting.
+// the model/effort it runs with, no defaults, and the bypass flag restored
+// regardless of the permission setting.
 func selfHealLaunch(w *Worker, canon string) agentLaunchPlan {
-	model, effort := recordedRun(w.Model, w.Effort, w.Run)
+	model, effort := w.Model, w.Effort
+	if w.Run != nil {
+		model, effort = w.Run[0], w.Run[1]
+	}
 	return agentLaunchPlan{canon: canon, model: model, effort: effort, flags: withBypass(modelArgs(w.Kind, model, effort), w.Kind, false)}
 }
 
@@ -218,8 +216,8 @@ func selfHealLaunch(w *Worker, canon string) agentLaunchPlan {
 // model flags, keeping the session's own; a built-in bridge counts any
 // requested effort as a choice, an ACP plugin only one it takes. No
 // permission flags or bypass env: whoever is at the launcher answers the
-// prompts. A built-in agent with no effort chosen takes its engine default
-// (defaults: Settings.EngineDefaultEfforts) on a fresh launch.
+// prompts. With no effort chosen a fresh launch takes the engine default
+// (defaults: Settings.EngineDefaultEfforts), then a plugin's own.
 func manualLaunch(kind, canon string, plugin *AgentPluginSpec, model, effort string, extra []string, defaults map[string]string) agentLaunchPlan {
 	p := agentLaunchPlan{canon: canon, model: model}
 	if plugin != nil {
@@ -227,6 +225,7 @@ func manualLaunch(kind, canon string, plugin *AgentPluginSpec, model, effort str
 			p.effort = strings.TrimSpace(effort)
 		}
 		if !(plugin.Protocol == "acp" && model == "" && p.effort == "" && contains(extra, "--resume")) {
+			p.effort = resolvePluginEffort(kind, model, effort, plugin.supportsEffort(), plugin.DefaultEffort, defaults)
 			p.flags = modelArgsForPlugin(plugin, model, p.effort)
 		}
 	} else {

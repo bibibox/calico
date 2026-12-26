@@ -16,6 +16,7 @@ const (
 	defaultWorkerGCInterval         = 2 * time.Minute
 	defaultWorkerGCGracePeriod      = 2 * time.Minute
 	defaultWorkerGCActivityCooldown = 2 * time.Minute
+	defaultWorkerGCOneShotIdle      = 2 * time.Minute
 	defaultWorkerGCFaultIdle        = 30 * time.Minute
 	defaultWorkerGCIdle             = 120 * time.Minute
 	// Relaxed anti-thrash backstop; mem_guard.go physical RAM watermarks
@@ -114,6 +115,14 @@ func isRouterCreatedBy(by string) bool {
 // for lossless hibernation GC. Manual, adopted, system, legacy, and Keep workers are exempt.
 func isManagedWorker(w *Worker) bool {
 	return w != nil && !isHubSystemName(w.Name) && !w.Keep && isRouterCreatedBy(w.CreatedBy)
+}
+
+// isReportedOneShotWorker reports whether w is a oneshot worker that has
+// already submitted a normal (non-BLOCKED) report and is therefore eligible
+// for the shorter 2m backstop hibernation threshold during routine GC sweeps.
+func isReportedOneShotWorker(w *Worker) bool {
+	return w != nil && (w.OneShot || (!w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt))) &&
+		!w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport)
 }
 
 func workerMachineID(w *Worker) string {
@@ -452,14 +461,24 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 		if sess == "" || !hasIdle {
 			continue
 		}
+		effectiveIdleLimit := idleLimit
+		oneShotFallback := !opts.emergency && isReportedOneShotWorker(w) && !sp.workerUsedAfterLocked(w.Name, w.ReportAt) && defaultWorkerGCOneShotIdle < effectiveIdleLimit
+		if oneShotFallback {
+			effectiveIdleLimit = defaultWorkerGCOneShotIdle
+		}
 		cand := workerGCCandidate{
 			workerRef:   sp.workerRefLocked(w),
 			kind:        w.Kind,
-			liveSession: sess, emergency: opts.emergency, idleLimit: idleLimit, lastAct: lastAct,
+			liveSession: sess, emergency: opts.emergency, idleLimit: effectiveIdleLimit, lastAct: lastAct,
 		}
-		if idleDur >= idleLimit {
-			cand.rule = "idle"
-			cand.reason = "长时间闲置"
+		if idleDur >= effectiveIdleLimit {
+			if oneShotFallback {
+				cand.rule = "oneshot_idle"
+				cand.reason = "一次性任务已完成"
+			} else {
+				cand.rule = "idle"
+				cand.reason = "长时间闲置"
+			}
 			if opts.reason != "" {
 				cand.reason = opts.reason
 			}
@@ -625,8 +644,29 @@ func (sp *Super) reverifyCandidateLocked(cand workerGCCandidate, now time.Time) 
 		return nil, false
 	}
 	idleDur, _, hasIdle := sp.workerIdleLocked(w, now)
-	if !hasIdle || (cand.rule == "idle" && idleDur < idleLimit) || (cand.rule == "lru" && idleDur < defaultWorkerGCCapIdle) {
+	if !hasIdle {
 		return nil, false
+	}
+	switch cand.rule {
+	case "oneshot_idle":
+		if !isReportedOneShotWorker(w) || sp.workerUsedAfterLocked(w.Name, w.ReportAt) {
+			return nil, false
+		}
+		effectiveLimit := idleLimit
+		if defaultWorkerGCOneShotIdle < effectiveLimit {
+			effectiveLimit = defaultWorkerGCOneShotIdle
+		}
+		if idleDur < effectiveLimit {
+			return nil, false
+		}
+	case "idle":
+		if idleDur < idleLimit {
+			return nil, false
+		}
+	case "lru":
+		if idleDur < defaultWorkerGCCapIdle {
+			return nil, false
+		}
 	}
 	return w, true
 }
@@ -750,9 +790,15 @@ func (sp *Super) workerGCQuiet(ctx context.Context, cand workerGCCandidate) bool
 		log.Printf("worker gc: keeping %s awake (active terminal footer)", cand.name)
 		return false
 	}
-	if firstNonEmpty(cand.machine, machineOf(cand.paneID)) == "" && sp.s.paneHasLocalWork(ctx, cand.paneID, cand.kind) {
-		log.Printf("worker gc: keeping %s awake (active child process)", cand.name)
-		return false
+	if firstNonEmpty(cand.machine, machineOf(cand.paneID)) == "" {
+		switch sp.s.probeLocalPaneWork(ctx, cand.paneID, cand.kind) {
+		case localPaneWorkActive:
+			log.Printf("worker gc: keeping %s awake (active child process)", cand.name)
+			return false
+		case localPaneWorkUncertain:
+			log.Printf("worker gc: keeping %s awake (local process probe uncertain)", cand.name)
+			return false
+		}
 	}
 	return ctx.Err() == nil
 }

@@ -40,6 +40,8 @@ func (sp *Super) cancelWorkerOneShotRetireLocked(name string) {
 		cancel()
 		delete(sp.workerOneShotCancels, name)
 	}
+	delete(sp.workerOneShotReportAt, name)
+	delete(sp.workerOneShotRef, name)
 }
 
 func (sp *Super) cancelAllWorkerOneShotRetires() {
@@ -66,6 +68,7 @@ func (sp *Super) cancelAllWorkerOneShotRetires() {
 // turn settles. BLOCKED reports and non-opted-in workers never call this.
 func (sp *Super) scheduleWorkerOneShotRetireLocked(w *Worker, reportAt time.Time) {
 	if sp == nil || w == nil || w.Name == "" || isHubSystemName(w.Name) ||
+		reportAt.IsZero() ||
 		w.Ended || w.Stopped || w.Hibernating || w.Keep ||
 		w.PaneID == "" || w.WorkspaceID == "" ||
 		sp.workerStopLocked(w) != nil || sp.isWorkerSpawningLocked(w) {
@@ -76,17 +79,44 @@ func (sp *Super) scheduleWorkerOneShotRetireLocked(w *Worker, reportAt time.Time
 		sp.workerOneShotTimers = map[string]*time.Timer{}
 		sp.workerOneShotCancels = map[string]context.CancelFunc{}
 	}
+	if sp.workerOneShotReportAt == nil {
+		sp.workerOneShotReportAt = map[string]time.Time{}
+	}
+	if sp.workerOneShotRef == nil {
+		sp.workerOneShotRef = map[string]workerRef{}
+	}
 	name := w.Name
+	ref := sp.workerRefLocked(w)
+	// Idempotent re-entry for the same worker generation/binding and report:
+	// frequent waiting rechecks must not postpone or reset an armed grace timer.
+	if (sp.workerOneShotTimers[name] != nil || sp.workerOneShotCancels[name] != nil) &&
+		sp.workerOneShotRef[name] == ref && sp.workerOneShotReportAt[name].Equal(reportAt) {
+		return
+	}
 	sp.cancelWorkerOneShotRetireLocked(name)
 	sp.workerOneShotGen[name]++
 	gen := sp.workerOneShotGen[name]
-	ref := sp.workerRefLocked(w)
+	sp.workerOneShotReportAt[name] = reportAt
+	sp.workerOneShotRef[name] = ref
 	grace := sp.workerOneShotGraceLocked()
 	sp.workerOneShotWG.Add(1)
 	sp.workerOneShotTimers[name] = time.AfterFunc(grace, func() {
 		defer sp.workerOneShotWG.Done()
 		sp.runWorkerOneShotRetire(ref, gen, reportAt)
 	})
+}
+
+// workerWentOnAfterLocked: worker name began a turn, or was used, after its
+// report at. A turn first seen working after its own report counts as well.
+func (sp *Super) workerWentOnAfterLocked(name string, at time.Time) bool {
+	return sp.workerTurnAt[name].After(at) || sp.workerUsedAfterLocked(name, at)
+}
+
+// workerUsedAfterLocked: worker name got a prompt or message, or its page was
+// typed into, after at.
+func (sp *Super) workerUsedAfterLocked(name string, at time.Time) bool {
+	return sp.workerPromptAt[name].After(at) || sp.gc.activity[name].After(at) ||
+		hasTriggerForWorkerAfterLocked(sp.st.Triggers, name, at)
 }
 
 func (sp *Super) verifyOneShotRetireLocked(ref workerRef, gen uint64, reportAt time.Time, allowOwnClosing, ignoreScreenWorked bool) (*Worker, bool) {
@@ -106,14 +136,26 @@ func (sp *Super) verifyOneShotRetireLocked(ref workerRef, gen uint64, reportAt t
 	if w.ReportAt.IsZero() || !w.ReportAt.Equal(reportAt) || isBlockedWorkerReport(w.LastReport) {
 		return nil, false
 	}
+	// `waiting` is allowed for opted-in oneshots: it means settlement observed
+	// background activity, which can clear or be a false positive. The retire run
+	// re-validates with waitForPostReportDrain, live pane status, workerGCQuiet
+	// (footer + tri-state local process probe), and local transcript before closing.
 	switch w.Status {
-	case workerStatusStarting, workerStatusBlocked, workerStatusWaiting, workerStatusError, workerStatusRetrying:
+	case workerStatusStarting, workerStatusBlocked, workerStatusError, workerStatusRetrying:
 		return nil, false
 	}
-	if sp.workerTurnAt[ref.name].After(reportAt) ||
-		sp.workerPromptAt[ref.name].After(reportAt) ||
-		sp.gc.activity[ref.name].After(reportAt) ||
-		hasTriggerForWorkerAfterLocked(sp.st.Triggers, ref.name, reportAt) {
+	if w.Status == workerStatusWaiting {
+		// Ordinary waiting workers are reusable session pools and must not be
+		// retired through the oneshot path. Only spawn --oneshot workers or a
+		// non-oneshot worker that explicitly submitted `report --done` may pass.
+		if !w.OneShot {
+			rt, ok := sp.workerReportState[ref.name]
+			if !ok || !rt.reportAt.Equal(reportAt) || !rt.oneShotDone {
+				return nil, false
+			}
+		}
+	}
+	if sp.workerWentOnAfterLocked(ref.name, reportAt) {
 		return nil, false
 	}
 	if rt, ok := sp.workerReportState[ref.name]; ok && rt.reportAt.Equal(reportAt) {
@@ -191,6 +233,8 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 	localPane := isHubLocalPane(ref.paneID)
 	w, ok := sp.verifyOneShotRetireLocked(ref, gen, reportAt, false, localPane)
 	if !ok || sp.s == nil || sp.s.herdr == nil {
+		delete(sp.workerOneShotReportAt, name)
+		delete(sp.workerOneShotRef, name)
 		sp.mu.Unlock()
 		return
 	}
@@ -216,6 +260,8 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 		sp.mu.Lock()
 		if sp.workerOneShotGen[name] == gen {
 			delete(sp.workerOneShotCancels, name)
+			delete(sp.workerOneShotReportAt, name)
+			delete(sp.workerOneShotRef, name)
 		}
 		if cur := sp.gc.closing[name]; cur != nil && cur.generation == ref.generation {
 			delete(sp.gc.closing, name)
@@ -312,8 +358,11 @@ func (sp *Super) runWorkerOneShotRetire(ref workerRef, gen uint64, reportAt time
 	}
 	sp.mu.Lock()
 	cur := sp.workerForRefLocked(ref)
-	stillReady := cur != nil && cur.Hibernating && !cur.Stopped && !cur.Ended &&
+	stillReady := cur != nil && cur.Hibernating && !cur.Stopped && !cur.Ended && !cur.Keep &&
 		sp.workerOneShotGen[name] == gen &&
+		cur.ReportAt.Equal(reportAt) && !isBlockedWorkerReport(cur.LastReport) &&
+		!sp.workerTurnAt[name].After(reportAt) &&
+		!sp.workerPromptAt[name].After(reportAt) &&
 		!sp.gc.activity[name].After(reportAt) &&
 		!hasTriggerForWorkerAfterLocked(sp.st.Triggers, name, reportAt)
 	sp.mu.Unlock()

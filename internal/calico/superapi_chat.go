@@ -407,6 +407,9 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sp.freshMessageForAuthLocked()
+	if sp.routerErr != nil && sp.routerErr.Code == "network" {
+		sp.routerNeedsNetRebuild = true
+	}
 	if trigChannel == "" {
 		sp.webTypingUntil = time.Time{}
 	}

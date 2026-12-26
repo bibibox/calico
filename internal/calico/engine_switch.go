@@ -494,7 +494,7 @@ func (s *Server) superSwitchRouterEngine(w http.ResponseWriter, r *http.Request)
 		"kind":     webKind,
 		"current":  webKind,
 	}
-	if res.prevKind == webKind && !res.wasFallback && !forceBusy {
+	if res.prevKind == webKind && !res.wasFallback && !forceBusy && !res.tookOver {
 		resp["switched"] = false
 		resp["mode"] = "model"
 		writeJSON(w, http.StatusOK, resp)
@@ -616,6 +616,7 @@ func (sp *Super) maybeExecutePendingEngineSwitch(ctx context.Context, live map[s
 }
 
 type routerEngineSwitchResult struct {
+	tookOver          bool // messages of a turn that waited to be tried again
 	prevKind          string
 	model             string
 	wasFallback       bool
@@ -665,8 +666,8 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	}
 	// Keep the launch-snapshot bookkeeping in sync with superSaveSettings so
 	// router.pending is accurate for a pre-upgrade running router.
-	if sp.routerLaunchLocked() == nil && !routerLaunchEqual(routerLaunchOf(effPrev), routerLaunchOf(ns)) {
-		prevLaunch := routerLaunchOf(effPrev)
+	if sp.routerLaunchLocked() == nil && !routerLaunchEqual(sp.routerLaunchConfigFor(effPrev), sp.routerLaunchConfigFor(ns)) {
+		prevLaunch := sp.routerLaunchConfigFor(effPrev)
 		if run := sp.routerRunLocked(); run != nil {
 			prevLaunch.Model, prevLaunch.Effort = run[0], run[1]
 		}
@@ -678,13 +679,17 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	// while the new engine launches, resolve any open quota-switch cards, and
 	// re-queue any triggers stalled on the exhausted model, or in the turn of a
 	// router held at a sign-in page.
+	retrying := sp.routerRetrying
 	if curKind != webKind || !sp.routerHeldLocked() { // one held stays so on the same engine, till new settings start it again (routerHeld)
 		sp.clearRouterErrLocked()
 	}
+	sp.routerNeedsNetRebuild = false
 	sp.routerRetries = 0
 	sp.cancelRouterRetryLocked()
 	resolvedSwitchIDs := sp.resolveOpenSwitchCardsLocked("已切至 "+sp.formatRouterTargetLabel(webKind, model), now)
-	if blocked := slices.Clone(sp.routerBlockedTriggersLocked()); len(blocked) > 0 {
+	blocked := slices.Clone(sp.routerBlockedTriggersLocked())
+	tookOver := retrying && len(blocked) > 0 // the restart that follows queues them, not ahead of it for the old router
+	if len(blocked) > 0 && !tookOver {
 		sp.requeueTriggersForRouterLocked(blocked)
 		sp.clearBlockedTriggersLocked()
 	}
@@ -694,6 +699,7 @@ func (sp *Super) applyRouterEngineSwitchWithOptions(webKind, rawModel, rawEffort
 	respSettings.MorningBrief, respSettings.WeeklyReview, respSettings.StaleFollow, respSettings.ProactiveCheckin = respSettings.effectiveRoutines()
 	sp.changedLocked()
 	return routerEngineSwitchResult{
+		tookOver:          tookOver,
 		prevKind:          curKind,
 		model:             model,
 		wasFallback:       wasFallback,

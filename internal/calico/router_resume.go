@@ -82,17 +82,17 @@ func (sp *Super) planRouterWake(ctx context.Context, lost *routerCanonicalState,
 	return "", false
 }
 
-// tryResumeRouter launches the router on lost's session with argv. failed
+// tryResumeRouter launches the router as planned on lost's session. failed
 // reports that the CLI quit back to the shell, unable to reopen it: only its
 // pane is closed and the attempt is spent, so the caller plans the wake again
 // (a router that showed up meanwhile wins, else lost is archived for a fresh
 // launch). Anything else goes to the usual launch handling. A start that
 // failed before the CLI ran (sign-in, herdr down, no pane) leaves the session
 // resumable; one that failed after spends the attempt too.
-func (sp *Super) tryResumeRouter(lost *routerCanonicalState, rkind string, argv []string) (paneID string, failed bool, err error) {
+func (sp *Super) tryResumeRouter(lost *routerCanonicalState, rkind string, plan routerLaunchPlan, session string) (paneID string, failed bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	paneID, err = sp.startRouterAgent(ctx, rkind, argv)
+	paneID, _, err = sp.startRouterAgent(ctx, rkind, plan, session)
 	var authErr *CLIAuthRequiredError
 	if paneID == "" || errors.As(err, &authErr) || isHerdrUnavailableErr(err) {
 		return paneID, false, err

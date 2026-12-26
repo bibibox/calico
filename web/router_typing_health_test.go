@@ -174,9 +174,16 @@ function makeEl(id = "", tag = "DIV") {
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
     removeAttribute(k) { delete this.attrs[k]; },
     addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-    append() {}, prepend() {}, appendChild(c) { return c; }, removeChild(c) { return c; }, insertBefore(c) { return c; }, remove() {}, replaceWith() {},
+    append() {}, prepend() {},
+    appendChild(c) { if (c) { c.parentNode = this; this.children.push(c); } return c; },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); if (c) c.parentNode = null; return c; },
+    replaceChild(n, o) { const i = this.children.indexOf(o); if (n) n.parentNode = this; if (o) o.parentNode = null; if (i >= 0) this.children[i] = n; else if (n) this.children.push(n); return o; },
+    insertBefore(c) { return this.appendChild(c); }, remove() {}, replaceWith() {},
     focus() {}, blur() {}, scrollTo() {}, scrollIntoView() {},
     querySelector(sel) {
+      if (sel === ":scope > .wk-health-extra" || sel === ".wk-health-extra") {
+        return this.children.find((c) => c._html && c._html.includes("wk-health-extra")) || null;
+      }
       if (!subBySel.has(sel)) subBySel.set(sel, makeEl("", "DIV"));
       return subBySel.get(sel);
     },
@@ -230,6 +237,15 @@ function makeEl(id = "", tag = "DIV") {
     },
   };
   el.classList = makeClassList(el);
+  if (tag === "TEMPLATE") {
+    el.content = {
+      get firstElementChild() {
+        const n = makeEl("", "SPAN");
+        n.innerHTML = el._html;
+        return n;
+      },
+    };
+  }
   return el;
 }
 
@@ -331,6 +347,13 @@ const hookCode = "\n  window.__testHook = {\n" +
   "    stuckActions(paneId) { return renderRouterStuckActionsHTML(paneId); },\n" +
   "    setView(v) { view = v; },\n" +
   "    mountThread: () => mountAppThreadIfRegistered(),\n" +
+  "    scheduleHealthTick() { scheduleRouterHealthTick(); },\n" +
+  "    syncMainWorking(r, es) {\n" +
+  "      const wk = document.getElementById(\"super-working\"), st = document.getElementById(\"super-status\");\n" +
+  "      const prevBusy = wk.hidden ? \"\" : (wk.querySelector(\".wk-t\")?.textContent || \"\");\n" +
+  "      syncSuperWorkingRow(wk, st, r, es, { immediate: true }, { prevBusy, wasWorking: false, ensureLiveAnchor() {} });\n" +
+  "      return wk;\n" +
+  "    },\n" +
   "  };\n})();";
 const patched = appSrc.replace(/\}\)\(\);\s*$/, hookCode);
 assert.ok(patched.includes("__testHook"), "failed to inject test hook");
@@ -518,6 +541,71 @@ assert.equal(tdWorkingEl.querySelector(".td-wk-paw"), slowPawRef, "slow tick mus
 assert.equal(slowMetaRef.textContent, "已 5m", "slow tick must show single calm duration without dual stopwatch: " + slowMetaRef.textContent);
 currentNow = Date.parse("2026-12-16T14:30:00.000Z");
 
+const wkSlow = H.syncMainWorking(slowRouter, baseEntries);
+const wkSlowExtra = wkSlow.querySelector(".wk-wrap").querySelector(":scope > .wk-health-extra");
+assert.ok(wkSlowExtra && wkSlowExtra.innerHTML.includes('data-router-term="w1:p1"') && wkSlowExtra.innerHTML.includes('data-router-nudge="1"'), "main timeline slow >=2m silent must expose view terminal + interrupt & resume actions: " + wkSlowExtra?.innerHTML);
+assert.equal(activeTimers.get(H.healthTimerId())?.ms, 5000, "slow stage must use calm 5000ms timer");
+
+// 3b) Slow < 2m silent omits actions initially, then mounts actions once silence crosses 2m
+const slowEarlyRouter = {
+  alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat",
+  health: "slow", stall_minutes: 4,
+  turn_started_at: "2026-12-16T14:28:30Z",
+  last_progress_at: "2026-12-16T14:28:30Z",
+};
+H.setSup({
+  router: slowEarlyRouter,
+  entries: baseEntries, pending: [], pinned: [], workers: [],
+  msg_states: { e3: { state: "processing", since: "2026-12-16T14:28:30Z" } },
+  topics: [
+    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:28:30Z" },
+  ],
+  threads: [],
+});
+const wkEarly = H.syncMainWorking(slowEarlyRouter, baseEntries);
+const wkEarlyExtra = wkEarly.querySelector(".wk-wrap").querySelector(":scope > .wk-health-extra");
+assert.equal(!!(wkEarlyExtra && wkEarlyExtra.innerHTML.includes("data-router-nudge")), false, "slow <2m silent must not mount actions yet: " + wkEarlyExtra?.innerHTML);
+currentNow += 35000; // 1m30s -> 2m05s silent
+const wkCrossed = H.syncMainWorking(slowEarlyRouter, baseEntries);
+const wkCrossedExtra = wkCrossed.querySelector(".wk-wrap").querySelector(":scope > .wk-health-extra");
+assert.ok(wkCrossedExtra && wkCrossedExtra.innerHTML.includes('data-router-term="w1:p1"') && wkCrossedExtra.innerHTML.includes('data-router-nudge="1"'), "slow crossing 2m silent must mount actions: " + wkCrossedExtra?.innerHTML);
+currentNow = Date.parse("2026-12-16T14:30:00.000Z");
+
+// 3c) Retrying state keeps is-health-slow (never degrades back to active) and immediately exposes actions
+const retryRouter = {
+  alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat",
+  activity: "retrying", health: "active", stall_minutes: 12,
+  turn_started_at: "2026-12-16T14:29:30Z",
+  last_progress_at: "2026-12-16T14:29:30Z",
+};
+const supRetry = H.resolveSuper(retryRouter, baseEntries);
+assert.equal(supRetry.health, "slow", "main timeline retrying must stay slow (never degrade to active)");
+assert.equal(supRetry.cls, "working-row say is-health-slow", "main timeline retrying must use is-health-slow class");
+assert.equal(supRetry.healthInfo?.isRetrying, true, "main timeline retrying must preserve healthInfo.isRetrying");
+H.setSup({
+  router: retryRouter,
+  entries: baseEntries, pending: [], pinned: [], workers: [],
+  msg_states: { e3: { state: "processing", since: "2026-12-16T14:29:30Z", reason: "retrying" } },
+  topics: [
+    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:29:30Z" },
+  ],
+  threads: [],
+});
+const wkRetry = H.syncMainWorking(retryRouter, baseEntries);
+const wkRetryExtra = wkRetry.querySelector(".wk-wrap").querySelector(":scope > .wk-health-extra");
+assert.ok(wkRetryExtra && wkRetryExtra.innerHTML.includes('data-router-term="w1:p1"') && wkRetryExtra.innerHTML.includes('data-router-nudge="1"'), "main timeline retrying must immediately expose actions even <2m silent: " + wkRetryExtra?.innerHTML);
+
+// Restore slowRouter before checking topic list slow cue
+H.setSup({
+  router: slowRouter,
+  entries: baseEntries, pending: [], pinned: [], workers: [],
+  msg_states: { e3: { state: "processing", since: "2026-12-16T14:26:00Z" } },
+  topics: [
+    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:26:00Z" },
+    { root_id: "e4", latest_id: "e5", latest_role: "calico", latest_at: "2026-12-16T14:21:00Z", topic: "Deploy Watch", total_count: 2, entry_ids: ["e4", "e5"], router_busy: true, router_busy_since: "2026-12-16T14:26:00Z" },
+  ],
+  threads: [],
+});
 assert.equal(H.headState({ status: "working", health: "slow" }).dot, "warn");
 H.renderMenu();
 assert.ok(thPopList.innerHTML.includes('<span class="th-pop-cue is-calico-slow" aria-hidden="true">耗时较久</span>'), "topic list slow cue must drop redundant nickname prefix: " + thPopList.innerHTML);

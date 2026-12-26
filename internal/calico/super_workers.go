@@ -85,8 +85,225 @@ const (
 	workerTriggerRestored     = "restored"
 	workerTriggerHibernated   = "hibernated"
 	workerTriggerWatchdog     = "watchdog"
+	workerTriggerQueueStalled = "queue_stalled"
 	workerTriggerBrief        = "brief"
 )
+
+// ponytail: the queue is in memory only. After a Hub restart a queued spawn is
+// reported to the main assistant as failed to start, for it to spawn again; keep
+// the queue in the database should limits see much use.
+type engineSlotWaiter struct {
+	ref   workerRef
+	canon string
+	ch    chan struct{}
+}
+
+func (sp *Super) engineMaxConcurrentLocked(kind string) int {
+	if sp == nil || sp.st == nil || len(sp.st.Settings.EngineMaxConcurrent) == 0 {
+		return 0
+	}
+	canon := canonicalEngineKind(kind)
+	if canon == "" {
+		return 0
+	}
+	if n := sp.st.Settings.EngineMaxConcurrent[canon]; n > 0 {
+		return n
+	}
+	if raw := strings.ToLower(strings.TrimSpace(kind)); raw != "" && raw != canon {
+		if n := sp.st.Settings.EngineMaxConcurrent[raw]; n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+func (sp *Super) isWorkerSlotWaitingLocked(w *Worker) bool {
+	if sp == nil || w == nil || w.Name == "" {
+		return false
+	}
+	gen, ok := sp.workerSlotWaiting[w.Name]
+	return ok && gen == w.generation
+}
+
+func (sp *Super) isWorkerSlotWaiting(name string) bool {
+	if sp == nil || name == "" {
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.isWorkerSlotWaitingLocked(sp.st.Workers[name])
+}
+
+func (sp *Super) hasQueuedTriggerForWorkerLocked(name string) bool {
+	if sp == nil || sp.st == nil || name == "" {
+		return false
+	}
+	for _, t := range sp.st.Triggers {
+		if t != nil && t.Status == "queued" && !sp.isQuarantinedTriggerLocked(t) && contains(t.Targets, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (sp *Super) activeEngineWorkersLocked(canon, excludeName string) int {
+	if sp == nil || sp.st == nil || canon == "" {
+		return 0
+	}
+	n := 0
+	for _, w := range sp.st.Workers {
+		if w == nil || w.Name == routerName || w.Name == excludeName || w.Ended || w.Stopped || w.Hibernating || sp.isQuarantinedWorkerLocked(w) {
+			continue
+		}
+		if canonicalEngineKind(w.Kind) != canon {
+			continue
+		}
+		if sp.isWorkerSlotWaitingLocked(w) {
+			continue
+		}
+		if isActiveWorkingWorker(w) || ((w.Status == workerStatusIdle || w.Status == workerStatusDone) && sp.hasQueuedTriggerForWorkerLocked(w.Name)) {
+			n++
+		}
+	}
+	return n
+}
+
+func (sp *Super) enqueueEngineSlotWaiterLocked(w *Worker, ref workerRef, canon string, limit int) *engineSlotWaiter {
+	if sp.workerSlotWaiting == nil {
+		sp.workerSlotWaiting = map[string]uint64{}
+	}
+	if sp.engineSlotWaiters == nil {
+		sp.engineSlotWaiters = map[string][]*engineSlotWaiter{}
+	}
+	sp.workerSlotWaiting[ref.name] = ref.generation
+	if w != nil {
+		sp.setWorkerNoteLocked(w, fmt.Sprintf("waiting for %s slot (limit %d)", canon, limit))
+	}
+	waiter := &engineSlotWaiter{
+		ref:   ref,
+		canon: canon,
+		ch:    make(chan struct{}, 1),
+	}
+	sp.engineSlotWaiters[canon] = append(sp.engineSlotWaiters[canon], waiter)
+	return waiter
+}
+
+func (sp *Super) removeEngineSlotWaiterLocked(waiter *engineSlotWaiter) {
+	if sp == nil || waiter == nil {
+		return
+	}
+	if gen, ok := sp.workerSlotWaiting[waiter.ref.name]; ok && gen == waiter.ref.generation {
+		delete(sp.workerSlotWaiting, waiter.ref.name)
+	}
+	list := sp.engineSlotWaiters[waiter.canon]
+	if len(list) == 0 {
+		return
+	}
+	out := slices.DeleteFunc(list, func(x *engineSlotWaiter) bool { return x == waiter })
+	if len(out) == 0 {
+		delete(sp.engineSlotWaiters, waiter.canon)
+	} else {
+		sp.engineSlotWaiters[waiter.canon] = out
+	}
+}
+
+func (sp *Super) notifyEngineSlotLocked() {
+	if sp == nil || len(sp.engineSlotWaiters) == 0 {
+		return
+	}
+	for canon, list := range sp.engineSlotWaiters {
+		for len(list) > 0 && sp.spawningWorkerLocked(list[0].ref) == nil {
+			head := list[0]
+			if gen, ok := sp.workerSlotWaiting[head.ref.name]; ok && gen == head.ref.generation {
+				delete(sp.workerSlotWaiting, head.ref.name)
+			}
+			list = list[1:]
+		}
+		if len(list) == 0 {
+			delete(sp.engineSlotWaiters, canon)
+			continue
+		}
+		sp.engineSlotWaiters[canon] = list
+		select {
+		case list[0].ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// cancelWaitingWorkerSpawns ends the spawns still queued for an engine slot when
+// the Hub stops. One already launching goes on: the next Hub finds its pane
+// (recoverStartingWorkers).
+func (sp *Super) cancelWaitingWorkerSpawns() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	for name := range sp.workerSpawnCancels {
+		if sp.isWorkerSlotWaitingLocked(sp.st.Workers[name]) {
+			sp.cancelWorkerSpawnLocked(name)
+		}
+	}
+	sp.mu.Unlock()
+}
+
+func (sp *Super) waitForEngineSlot(ctx context.Context, waiter *engineSlotWaiter) error {
+	if waiter == nil {
+		return nil
+	}
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		sp.mu.Lock()
+		w := sp.spawningWorkerLocked(waiter.ref)
+		if w == nil || ctx.Err() != nil {
+			sp.removeEngineSlotWaiterLocked(waiter)
+			sp.notifyEngineSlotLocked()
+			sp.mu.Unlock()
+			return errors.New("worker stopped")
+		}
+		if !sp.st.Settings.Paused {
+			// Prune cancelled/stale entries ahead of this waiter.
+			list := sp.engineSlotWaiters[waiter.canon]
+			for len(list) > 0 && list[0] != waiter && sp.spawningWorkerLocked(list[0].ref) == nil {
+				head := list[0]
+				if gen, ok := sp.workerSlotWaiting[head.ref.name]; ok && gen == head.ref.generation {
+					delete(sp.workerSlotWaiting, head.ref.name)
+				}
+				list = list[1:]
+			}
+			sp.engineSlotWaiters[waiter.canon] = list
+			isHead := len(list) > 0 && list[0] == waiter
+			limit := sp.engineMaxConcurrentLocked(waiter.canon)
+			if isHead && (limit <= 0 || sp.activeEngineWorkersLocked(waiter.canon, waiter.ref.name) < limit) {
+				sp.removeEngineSlotWaiterLocked(waiter)
+				if sp.workerSlotAcquiredAt == nil {
+					sp.workerSlotAcquiredAt = map[string]time.Time{}
+				}
+				sp.workerSlotAcquiredAt[w.Name] = sp.now()
+				if strings.HasPrefix(w.Note, "waiting for ") && strings.Contains(w.Note, " slot (limit ") {
+					sp.setWorkerNoteLocked(w, "")
+				}
+				sp.changedLocked()
+				sp.notifyEngineSlotLocked()
+				sp.mu.Unlock()
+				return nil
+			}
+		}
+		sp.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			sp.mu.Lock()
+			sp.removeEngineSlotWaiterLocked(waiter)
+			sp.notifyEngineSlotLocked()
+			sp.mu.Unlock()
+			return errors.New("worker stopped")
+		case <-waiter.ch:
+		case <-ticker.C:
+		}
+	}
+}
 
 func workerTriggerMeta(w *Worker, kind, summary string) map[string]string {
 	return map[string]string{
@@ -401,6 +618,13 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.reviveClosedTopicLocked(topic, originEntry, "", true)
 	}
 	spawnRef := sp.installWorkerGenerationLocked(w)
+	slotCanon := canonicalEngineKind(kind)
+	var slotWaiter *engineSlotWaiter
+	if slotLimit := sp.engineMaxConcurrentLocked(slotCanon); slotLimit > 0 {
+		if len(sp.engineSlotWaiters[slotCanon]) > 0 || sp.activeEngineWorkersLocked(slotCanon, name) >= slotLimit {
+			slotWaiter = sp.enqueueEngineSlotWaiterLocked(w, spawnRef, slotCanon, slotLimit)
+		}
+	}
 	if explicitOrigin == "" && (by == "" || isRouterCreatedBy(by)) {
 		if trig := sp.uniqueRunningTimerTurnTriggerLocked(); trig != nil {
 			sp.markTimerRunDispatchedLocked(trig, name, cleanIntentSummary(task), sp.now())
@@ -459,11 +683,14 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			return false
 		}
 	}
-	spawnCtx, spawnCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	spawnBaseCtx, spawnCancel := context.WithCancel(context.Background())
 	sp.mu.Lock()
 	if sp.spawningWorkerLocked(spawnRef) != nil {
 		sp.registerWorkerSpawnLocked(spawnRef, spawnCancel)
 	} else {
+		if slotWaiter != nil {
+			sp.removeEngineSlotWaiterLocked(slotWaiter)
+		}
 		spawnCancel()
 	}
 	sp.mu.Unlock()
@@ -471,9 +698,26 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		defer func() {
 			spawnCancel()
 			sp.mu.Lock()
+			if slotWaiter != nil {
+				sp.removeEngineSlotWaiterLocked(slotWaiter)
+			}
 			sp.clearWorkerSpawnLocked(name, spawnRef.generation)
+			sp.notifyEngineSlotLocked()
 			sp.mu.Unlock()
 		}()
+		if spawnBaseCtx.Err() != nil {
+			tell(errors.New("worker stopped"))
+			return
+		}
+		if slotWaiter != nil {
+			if err := sp.waitForEngineSlot(spawnBaseCtx, slotWaiter); err != nil {
+				tell(err)
+				return
+			}
+			slotWaiter = nil
+		}
+		spawnCtx, launchCancel := context.WithTimeout(spawnBaseCtx, 2*time.Minute)
+		defer launchCancel()
 		if spawnCtx.Err() != nil {
 			tell(errors.New("worker stopped"))
 			return
@@ -544,28 +788,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			resume:    resume != "",
 		}
 		launchIn := func(launchDir string) (string, string, bool, error) {
-			switch {
-			case remotePlugin != nil && remotePlugin.Protocol == "acp":
-				p, wsID, e := sp.s.startBridgeAgent(ctx, m.ID, canon, name, launchDir, name, launch.argv(resume))
-				return p, wsID, false, e
-			case remotePlugin != nil && remotePlugin.Protocol == "tui":
-				// The node expands model, effort and permissions for its own
-				// plugin; the plan has no flags for it, so argv is just the resume args.
-				rargs := launch.argv(resume)
-				if strings.EqualFold(strings.TrimSpace(remotePlugin.DetectAs), "codex") {
-					rargs = withCodexNoUpdateCheck(rargs) // no update prompt on an unattended start
-				}
-				p, wsID, e := sp.s.launchRemoteNodeAgent(ctx, m.ID, canon, name, launchDir, name, rargs, launch.model, launch.effort)
-				if p != "" {
-					sp.s.markCustomCommandPane(p)
-				}
-				return p, wsID, false, e
-			case localPlugin != nil && localPlugin.Protocol == "tui":
-				p, wsID, e := sp.s.startCustomCommandAgentWithPrompt(ctx, "", canon, launch.tuiOverride(localPlugin), name, launchDir, name, launch.argv(resume), initialPrompt)
-				return p, wsID, false, e
-			default:
-				return sp.s.startAgentWithAnchor(ctx, m.ID, canon, name, launchDir, name, launch.nativeArgv(resume, bin), initialPrompt, anchor)
-			}
+			return sp.startWorkerAgent(ctx, m.ID, launch, localPlugin, remotePlugin, name, launchDir, resume, bin, initialPrompt, anchor)
 		}
 		pane, ws, rebound, err = launchIn(dir)
 		createdMu.Lock()
@@ -990,66 +1213,116 @@ func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error 
 	if !sp.recordWorkerReportLocked(w, text, now) {
 		return fmt.Errorf("worker %s changed before report", name)
 	}
-	sp.ingestWorkerEventLocked(w, workerTriggerReport, fmt.Sprintf("report from %s:\n%s", name, text),
+	tr := sp.ingestWorkerEventLocked(w, workerTriggerReport, fmt.Sprintf("report from %s:\n%s", name, text),
 		text, name+" 回报："+clip(text, 160), "done")
 	if isBlockedWorkerReport(text) {
 		sp.cancelWorkerOneShotRetireLocked(w.Name)
-	} else if w.OneShot || done {
-		if done {
-			if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(now) {
-				rt.oneShotDone = true
-				sp.workerReportState[w.Name] = rt
+	} else if done {
+		if tr != nil {
+			if tr.Meta == nil {
+				tr.Meta = map[string]string{}
 			}
+			tr.Meta[triggerMetaReportDone] = "1"
 		}
-		// Arm immediately only when the worker is already idle/done at report
-		// time; while still working, defer until workerSettled confirms
-		// suppressSettled==true so closing replies >6s are not raced or vetoed.
+		sp.markWorkerReportDoneLocked(w, now)
+		// Arm immediately only when the worker is already idle/done at explicit
+		// `--done` report time; while still working, defer until workerSettled
+		// confirms suppressSettled==true so closing replies >6s are not raced.
 		if w.Status == workerStatusIdle || w.Status == workerStatusDone {
 			sp.scheduleWorkerOneShotRetireLocked(w, now)
 		}
+	} else {
+		sp.cancelWorkerOneShotRetireLocked(w.Name)
 	}
+	// When w.OneShot && !done, do not arm hibernation here: intermediate
+	// progress reports may be followed by further work, while models that finish without `--done` still auto-hibernate
+	// once workerSettled confirms the turn truly settled with no post-report work.
 	return nil
 }
 
 var errWorkerReportUnknownPane = errors.New("could not tell which worker you are; pass --worker <name>")
+
+// startWorkerAgent starts a worker's agent as launch plans it, on session if
+// any, through its plugin's own launcher when it is one.
+func (sp *Super) startWorkerAgent(ctx context.Context, machine string, launch agentLaunchPlan, local *AgentPluginSpec, remote *AgentPluginView, name, cwd, session, bin, prompt string, anchor startAgentAnchor) (paneID, wsID string, rebound bool, err error) {
+	switch {
+	case remote != nil && remote.Protocol == "acp":
+		paneID, wsID, err = sp.s.startBridgeAgent(ctx, machine, launch.canon, name, cwd, name, launch.argv(session))
+	case remote != nil && remote.Protocol == "tui":
+		// The node expands model, effort and permissions for its own
+		// plugin; the plan has no flags for it, so argv is just the resume args.
+		args := launch.argv(session)
+		if strings.EqualFold(strings.TrimSpace(remote.DetectAs), "codex") {
+			args = withCodexNoUpdateCheck(args) // no update prompt on an unattended start
+		}
+		paneID, wsID, err = sp.s.launchRemoteNodeAgent(ctx, machine, launch.canon, name, cwd, name, args, launch.model, launch.effort)
+		if paneID != "" {
+			sp.s.markCustomCommandPane(paneID)
+		}
+	case local != nil && local.Protocol == "tui":
+		paneID, wsID, err = sp.s.startCustomCommandAgentWithPrompt(ctx, "", launch.canon, launch.tuiOverride(local), name, cwd, name, launch.argv(session), prompt)
+	default:
+		return sp.s.startAgentWithAnchor(ctx, machine, launch.canon, name, cwd, name, launch.nativeArgv(session, bin), prompt, anchor)
+	}
+	return paneID, wsID, false, err
+}
 
 // relaunchWorkerWithBypass losslessly relaunches an idle/done native CLI
 // worker whose live process argv lost its bypass flag (for example after herdr
 // restarts and restores a bare `agy --conversation <id>` pane). Requires a
 // known sessionID so conversation history is never lost.
 func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, canon, sessionID string) bool {
+	_, ok := sp.relaunchWorkerLossless(ctx, ref, canon, sessionID, false)
+	return ok
+}
+
+// relaunchWorkerLossless closes a worker's pane and relaunches it via
+// resumeArgs(canon, sessionID) without losing conversation history. When
+// network is true, it targets retrying workers for 2nd+ network-error retries.
+func (sp *Super) relaunchWorkerLossless(ctx context.Context, ref workerRef, canon, sessionID string, network bool) (workerRef, bool) {
 	name, oldPane := ref.name, ref.paneID
 	sessionID = strings.TrimSpace(sessionID)
-	if sp == nil || sp.s == nil || sp.s.herdr == nil || name == "" || oldPane == "" || sessionID == "" || !isNativeBypassCheckedKind(canon) {
-		return false
+	reason := "bypass"
+	if network {
+		reason = "network-retry"
+	}
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || name == "" || oldPane == "" || sessionID == "" ||
+		(!network && !isNativeBypassCheckedKind(canon)) || len(resumeArgs(canon, sessionID)) == 0 {
+		return ref, false
 	}
 	now := sp.now()
 	sp.mu.Lock()
 	w := sp.activeWorkerForRefLocked(ref)
-	if w == nil || (w.Status != workerStatusIdle && w.Status != workerStatusDone) || sp.isQuarantinedWorkerLocked(w) {
+	statusOK := w != nil && ((network && w.Status == workerStatusRetrying) ||
+		(!network && (w.Status == workerStatusIdle || w.Status == workerStatusDone)))
+	if !statusOK || sp.isQuarantinedWorkerLocked(w) {
 		sp.mu.Unlock()
-		return false
+		return ref, false
 	}
 	if sp.bypassRelaunching[name] {
 		sp.mu.Unlock()
-		return false
+		return ref, false
 	}
-	if sp.bypassRelaunchAt == nil {
-		sp.bypassRelaunchAt = map[string]time.Time{}
-	}
-	if last := sp.bypassRelaunchAt[name]; !last.IsZero() && now.Sub(last) < 45*time.Second {
-		sp.mu.Unlock()
-		return false
+	if !network {
+		if sp.bypassRelaunchAt == nil {
+			sp.bypassRelaunchAt = map[string]time.Time{}
+		}
+		if last := sp.bypassRelaunchAt[name]; !last.IsZero() && now.Sub(last) < 45*time.Second {
+			sp.mu.Unlock()
+			return ref, false
+		}
+		sp.bypassRelaunchAt[name] = now
+		delete(sp.workerNeedsBypassRelaunch, name)
 	}
 	if sp.bypassRelaunching == nil {
 		sp.bypassRelaunching = map[string]bool{}
 	}
 	sp.bypassRelaunching[name] = true
-	sp.bypassRelaunchAt[name] = now
-	delete(sp.workerNeedsBypassRelaunch, name)
 	obs := sp.observeWorkerLocked(w)
 	wsID, cwd, machine := w.WorkspaceID, w.Cwd, workerMachineID(w)
 	launch := selfHealLaunch(w, canon)
+	askPerms := network && sp.st.Settings.AskPermissions
+	kind, ran := w.Kind, w.Run != nil
 	sp.mu.Unlock()
 	bin := sp.binForTarget(name)
 
@@ -1059,6 +1332,45 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		sp.mu.Unlock()
 	}()
 
+	if err := sp.s.agentMissing(machine, canon); err != nil {
+		log.Printf("worker %s %s relaunch skipped (kind=%s): %v", name, reason, canon, err)
+		return ref, false
+	}
+	normCanon := strings.ToLower(strings.TrimSpace(canon))
+	_, isBuiltin := kinds[normCanon]
+	var localPlugin *AgentPluginSpec
+	var remotePlugin *AgentPluginView
+	if !isBuiltin && sp.s != nil {
+		if machine == "" {
+			localPlugin = sp.s.localStandalonePlugin(normCanon)
+		} else {
+			pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+			rlist, rerr := sp.s.remoteAgentPlugins(pctx, machine)
+			pcancel()
+			if rerr == nil {
+				for i := range rlist {
+					if !rlist[i].BuiltinOverride && rlist[i].ID == normCanon {
+						cp := rlist[i]
+						remotePlugin = &cp
+						break
+					}
+				}
+			}
+			if remotePlugin == nil || !remotePlugin.Installed {
+				log.Printf("worker %s %s relaunch skipped (kind=%s machine=%s): remote plugin unavailable (err=%v)", name, reason, canon, machine, rerr)
+				return ref, false
+			}
+		}
+	}
+	if network { // as it was spawned, permission setting included
+		sp.mu.Lock()
+		st := sp.st.Settings
+		if ran { // on the model and effort it has, not on defaults set since
+			st.WorkerModel, st.WorkerEffort, st.EngineDefaultEfforts = "", "", nil
+		}
+		launch = spawnLaunch(st, kind, canon, localPlugin, remotePlugin, launch.model, launch.effort)
+		sp.mu.Unlock()
+	}
 	if wsID == "" {
 		var p Pane
 		if sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": oldPane}, &struct {
@@ -1068,37 +1380,53 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		}
 	}
 	if !sp.workerObservationCurrent(obs) {
-		return false
+		return ref, false
 	}
 	if wsID != "" {
 		closeCtx, closeCancel := context.WithTimeout(ctx, 8*time.Second)
 		_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
 		closeCancel()
 	}
+	sp.s.herdr.ForgetPane(oldPane)
 	if !sp.workerObservationCurrent(obs) {
-		return false
+		return ref, false
 	}
 
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
-	newPane, newWS, err := sp.s.startAgent(lctx, machine, canon, name, cwd, name, launch.nativeArgv(sessionID, bin))
+	newPane, newWS, _, err := sp.startWorkerAgent(lctx, machine, launch, localPlugin, remotePlugin, name, cwd, sessionID, bin, "", startAgentAnchor{})
 	lcancel()
 
 	var he *HerdrError
 	if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
-		log.Printf("worker %s bypass relaunch failed (kind=%s session=%s): %v", name, canon, sessionID, err)
-		sp.mu.Lock()
-		if sp.observedWorkerLocked(obs) != nil {
-			if sp.workerNeedsBypassRelaunch == nil {
-				sp.workerNeedsBypassRelaunch = map[string]bool{}
-			}
-			sp.workerNeedsBypassRelaunch[name] = true
+		if newWS != "" {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": newWS}, nil)
+			closeCancel()
 		}
-		sp.mu.Unlock()
-		return false
+		if newPane != "" {
+			sp.s.herdr.ForgetPane(newPane)
+		}
+		log.Printf("worker %s %s relaunch failed (kind=%s session=%s): %v", name, reason, canon, sessionID, err)
+		if !network {
+			sp.mu.Lock()
+			if sp.observedWorkerLocked(obs) != nil {
+				if sp.workerNeedsBypassRelaunch == nil {
+					sp.workerNeedsBypassRelaunch = map[string]bool{}
+				}
+				sp.workerNeedsBypassRelaunch[name] = true
+			}
+			sp.mu.Unlock()
+		}
+		return ref, false
 	}
 
+	var newRef workerRef
+	if newPane != "" {
+		sp.s.herdr.RememberRun(newPane, launch.model, launch.effort)
+	}
 	sp.mu.Lock()
 	if cur := sp.observedWorkerLocked(obs); cur != nil {
+		cur.Run = &[2]string{launch.model, launch.effort}
 		sp.bindWorkerLocked(cur, newPane, newWS, sessionID)
 		if sp.workerReadyAt == nil {
 			sp.workerReadyAt = map[string]time.Time{}
@@ -1106,6 +1434,7 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 		sp.workerReadyAt[name] = time.Now()
 		delete(sp.workerMissed, name)
 		sp.clearWorkerBlockedLocked(name)
+		newRef = sp.workerRefLocked(cur)
 		sp.changedLocked()
 	} else {
 		sp.mu.Unlock()
@@ -1114,22 +1443,29 @@ func (sp *Super) relaunchWorkerWithBypass(ctx context.Context, ref workerRef, ca
 			_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": newWS}, nil)
 			cancel()
 		}
-		return false
+		return ref, false
 	}
 	if sp.bypassVerified == nil {
 		sp.bypassVerified = map[string]bool{}
 	}
 	delete(sp.bypassVerified, oldPane)
-	if newPane != "" {
+	delete(sp.bypassVerifiedPID, oldPane)
+	delete(sp.bypassCheckedAt, oldPane)
+	if !askPerms && newPane != "" {
 		sp.bypassVerified[newPane] = true
+		delete(sp.bypassVerifiedPID, newPane)
+		if sp.bypassCheckedAt == nil {
+			sp.bypassCheckedAt = map[string]time.Time{}
+		}
+		sp.bypassCheckedAt[newPane] = sp.now()
 	}
 	hasDB := sp.db != nil
 	sp.mu.Unlock()
 	if hasDB {
 		sp.flush()
 	}
-	log.Printf("worker %s bypass relaunch succeeded: kind=%s pane=%s->%s session=%s", name, canon, oldPane, newPane, sessionID)
-	return true
+	log.Printf("worker %s %s relaunch succeeded: kind=%s pane=%s->%s session=%s", name, reason, canon, oldPane, newPane, sessionID)
+	return newRef, true
 }
 
 // workerLabels returns the display labels of active workers, keyed by pane_id

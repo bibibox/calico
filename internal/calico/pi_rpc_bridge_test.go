@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -1039,5 +1040,187 @@ for raw in sys.stdin:
 	uResumed := contextUsage(logPath, "pi", 200000)
 	if uResumed.Used != 101500 || uResumed.Window != 256000 || uResumed.Pct() != 39 {
 		t.Fatalf("resumed pi contextUsage = %+v, want Used=101500 Window=256000 Pct=39", uResumed)
+	}
+}
+
+func TestPiRPCBridgeCancelTimeoutExitsForRebuild(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	fakePi := filepath.Join(tmp, "fake-pi-stuck")
+	script := `#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    t = msg.get("type")
+    mid = msg.get("id")
+    if t == "get_state":
+        send({"id": mid, "type": "response", "command": "get_state", "success": True, "data": {"sessionId": "pi-stuck-1"}})
+    elif t == "prompt":
+        send({"id": mid, "type": "response", "command": "prompt", "success": True})
+        send({"type": "agent_start"})
+        send({"type": "message_start", "message": {"role": "assistant"}})
+        send({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pi-hanging"}})
+    elif t in ("clear_queue", "abort"):
+        # Acknowledge RPC but deliberately never emit agent_end / agent_settled.
+        send({"id": mid, "type": "response", "command": t, "success": True})
+`
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	var outBuf bytes.Buffer
+	b := &piRPCBridge{
+		cfg: acpBridgeConfig{
+			Cwd:        tmp,
+			CalicoHome: filepath.Join(tmp, "calico"),
+			Bin:        fakePi,
+			Bypass:     true,
+		},
+		transcriptDir: filepath.Join(tmp, "tx"),
+		stdin:         pr,
+		stdout:        &outBuf,
+		stderr:        &outBuf,
+		cancelTimeout: 120 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- b.run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	waitOut := func(sub string) {
+		for time.Now().Before(deadline) {
+			b.outMu.Lock()
+			ok := strings.Contains(outBuf.String(), sub)
+			b.outMu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q", sub)
+	}
+	waitOut("❯ ")
+	if _, err := pw.Write([]byte("hang\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitOut("pi-hanging")
+
+	sentEscAt := time.Now()
+	if _, err := pw.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "cancel timed out") {
+			t.Fatalf("expected pi cancel timed out error, got err=%v", err)
+		}
+		if elapsed := time.Since(sentEscAt); elapsed < 100*time.Millisecond || elapsed > 4*time.Second {
+			t.Fatalf("pi bridge exited in %v after Esc, want shortly after 120ms cancelTimeout", elapsed)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("pi bridge hung after Esc instead of exiting on cancel timeout")
+	}
+	_ = pw.Close()
+}
+
+func TestPiRPCBridgeCancelProgressResetAndGracefulEOFFlush(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	flushMarker := filepath.Join(tmp, "flushed.txt")
+	fakePi := filepath.Join(tmp, "fake-pi-wrap")
+	script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, sys, threading, time
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    t = msg.get("type")
+    mid = msg.get("id")
+    if t == "get_state":
+        send({"id": mid, "type": "response", "command": "get_state", "success": True, "data": {"sessionId": "pi-wrap-1"}})
+    elif t == "prompt":
+        send({"id": mid, "type": "response", "command": "prompt", "success": True})
+        send({"type": "agent_start"})
+        send({"type": "message_start", "message": {"role": "assistant"}})
+        send({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": "pi-start"}})
+    elif t == "clear_queue":
+        send({"id": mid, "type": "response", "command": t, "success": True})
+    elif t == "abort":
+        send({"id": mid, "type": "response", "command": t, "success": True})
+        def wrap():
+            for i in range(4):
+                time.sleep(0.06)
+                send({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": f"-w{i}"}})
+            send({"type": "agent_settled"})
+        threading.Thread(target=wrap, daemon=True).start()
+
+# Clean EOF reached (not SIGKILL): flush session marker.
+with open(%q, "w") as f:
+    f.write("flushed")
+`, flushMarker)
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	var outBuf bytes.Buffer
+	b := &piRPCBridge{
+		cfg:           acpBridgeConfig{Cwd: tmp, CalicoHome: filepath.Join(tmp, "calico"), Bin: fakePi, Bypass: true},
+		transcriptDir: filepath.Join(tmp, "tx"),
+		stdin:         pr,
+		stdout:        &outBuf,
+		stderr:        &outBuf,
+		cancelTimeout: 150 * time.Millisecond,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- b.run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	waitOut := func(sub string) {
+		for time.Now().Before(deadline) {
+			b.outMu.Lock()
+			ok := strings.Contains(outBuf.String(), sub)
+			b.outMu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q", sub)
+	}
+	waitOut("❯ ")
+	_, _ = pw.Write([]byte("wrap\r"))
+	waitOut("pi-start")
+	_, _ = pw.Write([]byte{0x1b})
+	waitOut("-w3")
+	_ = pw.Close()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("pi bridge must allow active wrap-up progress without cancel timeout, got err=%v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("pi bridge did not exit cleanly after wrap-up")
+	}
+	if raw, err := os.ReadFile(flushMarker); err != nil || string(raw) != "flushed" {
+		t.Fatalf("pi child did not receive graceful EOF to flush session: err=%v raw=%q", err, string(raw))
 	}
 }

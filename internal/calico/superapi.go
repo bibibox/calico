@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -190,6 +191,8 @@ func (sp *Super) settingsSnapshotLocked() Settings {
 	st := sp.st.Settings
 	st.RouterArgs = slices.Clone(st.RouterArgs)
 	st.EngineOverrides = cloneEngineOverrides(st.EngineOverrides)
+	st.EngineDefaultEfforts = maps.Clone(st.EngineDefaultEfforts)
+	st.EngineMaxConcurrent = maps.Clone(st.EngineMaxConcurrent)
 	st.MorningBrief, st.WeeklyReview, st.StaleFollow, st.ProactiveCheckin = st.effectiveRoutines()
 	st.AutoUpdate = newBool(st.autoUpdateEnabled())
 	st.PluginSafeAutoUpdate = newBool(st.pluginSafeAutoUpdateEnabled())
@@ -538,7 +541,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		}
 	}
 	v.Router.Dreaming = sp.dream != nil
-	routerEff := effectiveEffort(eff.RouterKind, eff.RouterModel, eff.RouterEffort)
+	routerEff := sp.resolveEffortForEngine(eff.RouterKind, eff.RouterModel, eff.RouterEffort, eff.EngineDefaultEfforts)
 	v.Router.Model, v.Router.Effort = eff.RouterModel, routerEff
 	v.Router.Error = sp.routerErr
 	if fb := sp.routerFallbackLocked(); fb != nil && fb.Active {

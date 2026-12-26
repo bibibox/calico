@@ -109,6 +109,26 @@ func (sp *Super) agentReadyForAckLocked(target string, a liveAgent) bool {
 	return false
 }
 
+// nativePaneShowingDialog performs an uncached live detection-screen check so
+// neither the 3s status-probe cache nor a mid-turn dialog allows prompt text +
+// Enter to be pasted into an interactive confirmation prompt.
+func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || strings.TrimSpace(pane) == "" {
+		return false
+	}
+	rctx, rcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	rr, err := sp.s.herdr.Read(rctx, pane, "detection", "text", 0)
+	rcancel()
+	if err != nil || strings.TrimSpace(rr.Text) == "" {
+		return false
+	}
+	if screenAsks(rr.Text) {
+		sp.s.herdr.invalidateScreenProbe(pane)
+		return true
+	}
+	return false
+}
+
 // agentReadyForDelivery reports whether a live agent pane can safely receive a
 // queued prompt on this tick. For custom Codex TUI plugins / overrides launched
 // via shell input (HERDR_AGENT=codex), Herdr reports launch_pending=false and
@@ -120,12 +140,18 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		return false
 	}
 	if a.Ready {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+			return false
+		}
 		return true
 	}
 	if a.Status == "unknown" || a.Status == "starting" || a.Status == "" {
 		return false
 	}
 	if a.Kind != "codex" {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+			return false
+		}
 		return true
 	}
 	isCustom := sp.isCustomCodexTarget(target, a)
@@ -137,7 +163,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	if target != routerName && a.Status == "working" {
 		if _, stale := sp.workerStalePane(target); stale {
-			return true
+			return !sp.nativePaneShowingDialog(ctx, a.Pane)
 		}
 	}
 	if !routerAtIdleBoundary(a.Status, stale) {
@@ -158,6 +184,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	if hasScreen {
 		if screenAsks(screen) {
+			sp.s.herdr.invalidateScreenProbe(a.Pane)
 			return false
 		}
 		var authOpts cliAuthDetectOptions
@@ -538,6 +565,7 @@ func replace(list []string, from, to string) []string {
 
 const (
 	defaultDeliverSpillRunes      = 2000
+	timerDeliverSpillRunes        = 4000
 	routerInlineDeliverSpillRunes = 8000
 	workerBriefDeliverSpillRunes  = 12000
 	// workerBriefFooterHeading is the plain heading that starts the local
@@ -557,9 +585,11 @@ const (
 //     and worker BLOCKED dialogs — never candidate webhooks): 8000 runes so
 //     detailed requirements, plans, and worker summaries arrive inline in one
 //     shot without forcing an extra `calico show` round-trip.
+//   - Scheduled timer events (non-candidate): 4000 runes so routine check
+//     digests arrive complete without premature truncation.
 //   - Low-locality / noisy events (candidate webhooks, external webhooks,
-//     timers, routine system pings, worker follow-ups): 2000 runes to keep
-//     router context compact while avoiding premature truncation of normal alerts.
+//     routine system pings, worker follow-ups): 2000 runes to keep router
+//     context compact while avoiding premature truncation of normal alerts.
 func deliverSpillLimit(target string, t *Trigger) int {
 	if t == nil {
 		return defaultDeliverSpillRunes
@@ -568,10 +598,12 @@ func deliverSpillLimit(target string, t *Trigger) int {
 		return workerBriefDeliverSpillRunes
 	}
 	if target == routerName && t.Action != "candidate" {
-		switch t.Source {
-		case "chat", "worker":
+		switch {
+		case t.Source == "chat", t.Source == "worker":
 			return routerInlineDeliverSpillRunes
-		case "system":
+		case t.Source == "timer":
+			return timerDeliverSpillRunes
+		case t.Source == "system":
 			if t.Meta[triggerMetaKind] == workerTriggerBlocked || (len(t.Meta) == 0 && strings.Contains(t.Text, "is BLOCKED")) {
 				return routerInlineDeliverSpillRunes
 			}
@@ -657,15 +689,37 @@ type routerWorkerCounts struct {
 	Unknown int
 }
 
+func isActiveWorkingWorker(w *Worker) bool {
+	if w == nil || w.Name == routerName || w.Ended || w.Stopped || w.Hibernating {
+		return false
+	}
+	switch w.Status {
+	case workerStatusGone, workerStatusFailed:
+		return false
+	case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
+		return true
+	case workerStatusIdle, workerStatusDone, workerStatusBlocked, workerStatusError:
+		return false
+	default:
+		return (w.Status == "" || w.Status == "shell") && isWorkerAgentKind(w.Kind)
+	}
+}
+
+type routerEngineWorkerCount struct {
+	Kind    string
+	Working int
+}
+
 // routerMeter holds live per-turn telemetry attached as cold numbers to the
 // Router's dynamic "[calico] ..." event batch header (never the static prompt
 // prefix, so prompt caching stays intact). Missing or unsampled fields are
 // omitted rather than fabricated.
 type routerMeter struct {
-	Usage     ctxUsage
-	RotateCap int // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
-	Workers   routerWorkerCounts
-	Turn      int // 1-based turn in the current router session; 0 = unknown/omitted
+	Usage         ctxUsage
+	RotateCap     int // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
+	Workers       routerWorkerCounts
+	WorkersByKind []routerEngineWorkerCount // sorted active-working counts per engine kind
+	Turn          int                       // 1-based turn in the current router session; 0 = unknown/omitted
 }
 
 func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
@@ -681,6 +735,13 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 	}
 	if sp.st != nil {
 		m.Workers.Known = true
+		byKind := map[string]int{}
+		countWorking := func(w *Worker) {
+			m.Workers.Working++
+			if k := canonicalEngineKind(w.Kind); k != "" {
+				byKind[k]++
+			}
+		}
 		for _, w := range sp.st.Workers {
 			if w == nil || w.Name == routerName || w.Ended || w.Stopped || w.Hibernating || sp.isQuarantinedWorkerLocked(w) {
 				continue
@@ -689,7 +750,7 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 			case workerStatusGone, workerStatusFailed:
 				continue
 			case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
-				m.Workers.Working++
+				countWorking(w)
 			case workerStatusIdle, workerStatusDone:
 				m.Workers.Idle++
 			case workerStatusBlocked:
@@ -698,11 +759,23 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 				m.Workers.Errored++
 			default:
 				if (w.Status == "" || w.Status == "shell") && isWorkerAgentKind(w.Kind) {
-					m.Workers.Working++
+					countWorking(w)
 				} else {
 					m.Workers.Unknown++
 				}
 			}
+		}
+		if len(byKind) > 0 {
+			m.WorkersByKind = make([]routerEngineWorkerCount, 0, len(byKind))
+			for k, n := range byKind {
+				m.WorkersByKind = append(m.WorkersByKind, routerEngineWorkerCount{Kind: k, Working: n})
+			}
+			sort.Slice(m.WorkersByKind, func(i, j int) bool {
+				if m.WorkersByKind[i].Working != m.WorkersByKind[j].Working {
+					return m.WorkersByKind[i].Working > m.WorkersByKind[j].Working
+				}
+				return m.WorkersByKind[i].Kind < m.WorkersByKind[j].Kind
+			})
 		}
 	}
 	return m
@@ -732,7 +805,19 @@ func formatRouterMeter(m routerMeter) string {
 	if m.Workers.Known {
 		var ws []string
 		if m.Workers.Working > 0 {
-			ws = append(ws, fmt.Sprintf("%d working", m.Workers.Working))
+			workingStr := fmt.Sprintf("%d working", m.Workers.Working)
+			if len(m.WorkersByKind) > 0 {
+				var kindParts []string
+				for _, ek := range m.WorkersByKind {
+					if ek.Kind != "" && ek.Working > 0 {
+						kindParts = append(kindParts, fmt.Sprintf("%s:%d", ek.Kind, ek.Working))
+					}
+				}
+				if len(kindParts) > 0 {
+					workingStr += " (" + strings.Join(kindParts, " ") + ")"
+				}
+			}
+			ws = append(ws, workingStr)
 		}
 		if m.Workers.Idle > 0 {
 			ws = append(ws, fmt.Sprintf("%d idle", m.Workers.Idle))
@@ -767,6 +852,10 @@ func formatDeliverPromptWithMeter(target string, fresh bool, sessionPreamble str
 }
 
 func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble string, words int, bin string, list []*Trigger, meter routerMeter, midTurn bool) string {
+	return formatDeliverPromptWithHints(target, fresh, sessionPreamble, words, bin, list, meter, midTurn, nil)
+}
+
+func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble string, words int, bin string, list []*Trigger, meter routerMeter, midTurn bool, reuseHints map[int]routerReuseCandidate) string {
 	bin = orStr(strings.TrimSpace(bin), "calico")
 	// Worker agents receive a plain, task-first prompt: the spawn brief is
 	// the task itself followed by local collaboration notes, and later
@@ -798,7 +887,7 @@ func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble stri
 		b.WriteString(line)
 	}
 	b.WriteByte('\n')
-	for _, t := range list {
+	for i, t := range list {
 		fmt.Fprintf(&b, "\n#%s · %s · %s", t.ID, t.Thread, t.Source)
 		if t.From != "" {
 			fmt.Fprintf(&b, " · from %s", t.From)
@@ -828,8 +917,31 @@ func formatDeliverPromptWithMode(target string, fresh bool, sessionPreamble stri
 		text := formatTriggerBody(target, t, bin)
 		b.WriteString(indent(text, "  "))
 		b.WriteString("\n")
+		if cand, ok := reuseHints[i]; ok {
+			if line := formatRouterReuseCandidate(cand); line != "" {
+				b.WriteString("  ")
+				b.WriteString(line)
+				b.WriteByte('\n')
+			}
+		}
 	}
 	return b.String()
+}
+
+func isBlockedWorkerReportTrigger(t *Trigger) bool {
+	if t == nil {
+		return false
+	}
+	if summary := strings.TrimSpace(t.Meta[triggerMetaSummary]); summary != "" && isBlockedWorkerReport(summary) {
+		return true
+	}
+	body := strings.TrimSpace(t.Text)
+	if strings.HasPrefix(body, "report from ") {
+		if idx := strings.IndexByte(body, '\n'); idx >= 0 {
+			body = body[idx+1:]
+		}
+	}
+	return isBlockedWorkerReport(body)
 }
 
 // isWorkerInitialBrief reports whether a worker-directed trigger is the
@@ -1111,8 +1223,8 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		if len(t.Targets) > 0 && !contains(t.Targets, target) {
 			continue
 		}
-		if target != routerName && !workerTargetMatches(t, targetWorker) {
-			continue
+		if target != routerName && (!workerTargetMatches(t, targetWorker) || sp.workerQueueDelivering[queueTarget{t, target}] > 0) {
+			continue // another run's, or on its way from the tick or from send --interrupt
 		}
 		if target == routerName && sp.isChatDeleteHeldLocked(t, sp.now()) {
 			continue
@@ -1140,6 +1252,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 	var deliverAfterEntryNum int64
 	var reservedRouterIDs []string
 	var meter routerMeter
+	var reuseHints map[int]routerReuseCandidate
 	if target == routerName {
 		if n := len(sp.st.Entries); n > 0 && sp.st.Entries[n-1] != nil {
 			deliverAfterEntryNum = idNum(sp.st.Entries[n-1].ID)
@@ -1177,6 +1290,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 		routerKind = normalizeRouterLiveKind(routerKind)
 		meter = sp.snapshotRouterMeterLocked(fresh)
+		reuseHints = sp.snapshotRouterReuseCandidatesLocked(promptList, sp.now())
 	} else {
 		if sp.workerQueueDelivering == nil {
 			sp.workerQueueDelivering = make(map[queueTarget]int)
@@ -1216,6 +1330,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 
 	preRouterUserCnt := 0
 	if target == routerName {
+		sp.resolveRouterReuseCandidateMachines(reuseHints)
 		snap := sp.readRouterTranscriptSnapBounded(ctx, sp.s, routerKind, routerSession, routerPane, routerDir)
 		preRouterUserCnt = snap.userCount
 		if fresh {
@@ -1249,7 +1364,27 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		preamble = sp.sessionStart()
 	}
 	bin := sp.binForTarget(target)
-	prompt := formatDeliverPromptWithMode(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn)
+	prompt := formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, wasMidTurn, reuseHints)
+
+	var (
+		preInstructionsGuard    *instructionsGuardSnapshot
+		preInstructionsGuardGen uint64
+	)
+	if target == routerName {
+		// Before starting a fresh turn or letting a mid-turn human message disarm
+		// an active pure-external guard, verify & restore any prior external tamper.
+		var prevGuard *instructionsGuardSnapshot
+		sp.mu.Lock()
+		preInstructionsGuardGen = sp.instructionsGuardGen
+		if (sp.routerAskedAt.IsZero() || (freshRouterTurnBoundary && len(sp.routerPendingAck) == 0) || !isPureExternalUntrustedBatch(list)) && sp.routerInstructionsGuard != nil {
+			prevGuard = sp.takeInstructionsGuardLocked()
+		}
+		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(prevGuard)
+		if isPureExternalUntrustedBatch(list) {
+			preInstructionsGuard = sp.captureInstructionsGuardSnapshot(list, sp.now())
+		}
+	}
 
 	routerDelivery := routerDeliveryAttempt{
 		PaneID: strings.TrimSpace(routerPane), Kind: routerKind, Session: strings.TrimSpace(routerSession),
@@ -1290,7 +1425,25 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 		promptTarget = firstNonEmpty(ref.paneID, promptTarget)
 	}
-	err := sp.s.herdr.Prompt(pctx, promptTarget, prompt)
+	dialogPane := routerPane
+	dialogKind := routerKind
+	if target != routerName {
+		dialogPane = ref.paneID
+		if dialogPane == "" && live != nil {
+			dialogPane = live.Pane
+		}
+		if live != nil && live.Kind != "" {
+			dialogKind = live.Kind
+		} else if targetWorker != nil {
+			dialogKind = targetWorker.Kind
+		}
+	}
+	var err error
+	if isNativeBypassCheckedKind(dialogKind) && dialogPane != "" && sp.nativePaneShowingDialog(pctx, dialogPane) {
+		err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+	} else {
+		err = sp.s.herdr.Prompt(pctx, promptTarget, prompt)
+	}
 	var he *HerdrError
 	directRouterPrompt := false
 	if err != nil && target == routerName && errors.As(err, &he) && isAgentBlockedWorkingErr(he) {
@@ -1298,7 +1451,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			directRouterPrompt = true
 			directPrompt := prompt
 			if wasMidTurn {
-				directPrompt = formatDeliverPromptWithMode(target, fresh, preamble, words, bin, promptList, meter, false)
+				directPrompt = formatDeliverPromptWithHints(target, fresh, preamble, words, bin, promptList, meter, false, reuseHints)
 			}
 			if err2 := sp.s.herdr.PromptPaneDirect(pctx, pane, directPrompt); err2 == nil {
 				log.Printf("deliver to %s: recovered from stale working status on %s via direct dispatch", target, pane)
@@ -1356,7 +1509,8 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		if fresh {
 			sp.clearRouterFreshLocked()
 		}
-		sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
+		startNewTurn := sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
+		sp.updateInstructionsGuardLocked(list, startNewTurn, preInstructionsGuard, preInstructionsGuardGen)
 		deliveredIDs := routerDelivery.Triggers
 		sp.recordRouterPromptLocked(prompt)
 		sp.routerAckSeq++
@@ -1465,7 +1619,7 @@ func (sp *Super) clearRouterFreshLocked() {
 	}
 }
 
-func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) {
+func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDeliveryAttempt, history messageHistory) bool {
 	sp.cancelRouterRetryLocked()
 	sp.routerStaleWorking = false
 	sp.routerIdleScreen = screenMark{}
@@ -1493,8 +1647,7 @@ func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDel
 		sp.routerTurnPane = delivery.PaneID
 		sp.routerTurnSession = delivery.Session
 		sp.routerTurnPreUserCnt = delivery.PreUserCnt
-		delete(sp.lastScreen, routerName)
-		sp.routerScreenSamples = 0
+		sp.resetRouterWatchdogLocked()
 	} else {
 		sp.routerAskedChat = sp.routerAskedChat || hasChat
 		sp.routerTurnPane = firstNonEmpty(delivery.PaneID, sp.routerTurnPane)
@@ -1510,6 +1663,7 @@ func (sp *Super) recordRouterDeliveryLocked(list []*Trigger, delivery *routerDel
 	for _, id := range deliveredIDs {
 		sp.routerTurnDeliverAfter[id] = delivery.DeliverAfter
 	}
+	return startNewTurn
 }
 
 func removeTriggerTarget(t *Trigger, target string) {

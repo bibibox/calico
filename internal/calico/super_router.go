@@ -19,12 +19,20 @@ import (
 
 func (sp *Super) routerDir() string { return filepath.Join(sp.dir, "router") }
 
-// startRouterAgent starts the router's agent in a new pane. Claude Code gets
-// Calico's status line: its report of the window is what resolveRouterWindow
-// goes by.
-func (sp *Super) startRouterAgent(ctx context.Context, rkind string, argv []string) (string, error) {
-	paneID, _, _, err := sp.s.startAgentWithAnchor(ctx, "", rkind, routerName, sp.routerDir(), routerLabel, argv, "", startAgentAnchor{statusLine: true})
-	return paneID, err
+// startRouterAgent starts the router's agent as plan has it in a new pane, on
+// session if any. Claude Code gets Calico's status line: its report of the
+// window is what resolveRouterWindow goes by.
+func (sp *Super) startRouterAgent(ctx context.Context, rkind string, plan routerLaunchPlan, session string) (paneID, wsID string, err error) {
+	argv := plan.argv(rkind, session)
+	if p := sp.s.localStandalonePlugin(rkind); p != nil && p.Protocol == "tui" {
+		if err := sp.s.agentMissing("", p.ID); err != nil {
+			return "", "", err
+		}
+		ov := applyTUIPluginEnv(p.toLaunchOverride(), p, plan.run[0], plan.run[1], !plan.config.AskPermissions)
+		return sp.s.startCustomCommandAgentWithPrompt(ctx, "", p.ID, ov, routerName, sp.routerDir(), routerLabel, argv, "")
+	}
+	paneID, wsID, _, err = sp.s.startAgentWithAnchor(ctx, "", rkind, routerName, sp.routerDir(), routerLabel, argv, "", startAgentAnchor{statusLine: true})
+	return paneID, wsID, err
 }
 
 func (sp *Super) ensureRouter(ctx context.Context) {
@@ -36,7 +44,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		return
 	}
 	sp.mu.Lock()
-	if sp.routerLaunching || sp.hubUpdating || time.Since(sp.routerLaunchAt) < 45*time.Second {
+	if sp.routerLaunching || sp.hubUpdating || sp.routerNetRebuildPendingLocked() || time.Since(sp.routerLaunchAt) < 45*time.Second {
 		sp.mu.Unlock()
 		return
 	}
@@ -75,7 +83,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		var err error
 		if resume != "" {
 			var failed bool
-			if paneID, failed, err = sp.tryResumeRouter(lost, rkind, plan.argv(rkind, resume)); failed {
+			if paneID, failed, err = sp.tryResumeRouter(lost, rkind, plan, resume); failed {
 				// Spent: a router that showed up meanwhile wins, else start fresh.
 				if resume, abort = sp.planRouterWake(context.Background(), lost, rkind); abort {
 					return
@@ -86,7 +94,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		defer cancel()
 		if resume == "" {
 			sp.routerReadsFresh()
-			paneID, err = sp.startRouterAgent(lctx, rkind, plan.args)
+			paneID, _, err = sp.startRouterAgent(lctx, rkind, plan, "")
 		}
 		var authErr *CLIAuthRequiredError
 		var he *HerdrError
@@ -159,6 +167,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		// A resumed session keeps its context: no Session start, no startup baseline.
 		sp.resetRouterBaselineLocked(resume == "")
 		sp.routerErr = nil
+		sp.routerNeedsNetRebuild = false
 		sp.routerFresh = resume == ""
 		if !routerAuthPending {
 			delete(sp.authWallPending, routerName)
@@ -188,6 +197,11 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 					sp.bypassVerified = map[string]bool{}
 				}
 				sp.bypassVerified[paneID] = true
+				delete(sp.bypassVerifiedPID, paneID)
+				if sp.bypassCheckedAt == nil {
+					sp.bypassCheckedAt = map[string]time.Time{}
+				}
+				sp.bypassCheckedAt[paneID] = now
 			}
 		}
 		if resume != "" {
@@ -265,10 +279,24 @@ func (sp *Super) noteRouterCLIAuthLocked() {
 }
 
 // clearRouterErrLocked: the router's process gives way to another. One held
-// leaves it its turn.
+// leaves it its turn; one waiting to try its turn again, the human's messages
+// not answered yet and workers' reports, but no timer to run twice.
 func (sp *Super) clearRouterErrLocked() {
-	if sp.routerHeldLocked() {
+	switch {
+	case sp.routerHeldLocked():
 		sp.blockRouterTurnLocked("")
+	case sp.routerRetrying:
+		ids := slices.Clone(sp.routerTurnTriggers)
+		_, unanswered := sp.classifyChatTriggersLocked(ids, time.Time{}, sp.routerTurnDeliverAfter)
+		keep := triggerIDSlice(unanswered)
+		for _, id := range ids {
+			if t := sp.st.trigger(id); t != nil && t.Source == "worker" {
+				keep = append(keep, id)
+			}
+		}
+		sp.recordBlockedTriggersLocked(keep)
+		sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, "", sp.now())
+		sp.resetRouterTurnStateLocked()
 	}
 	sp.routerErr = nil
 }
@@ -417,6 +445,7 @@ func (sp *Super) clearRouterActiveTurnLocked() {
 	sp.routerTurnPane = ""
 	sp.routerTurnSession = ""
 	sp.routerTurnPreUserCnt = 0
+	sp.routerInstructionsGuard = nil
 }
 
 // resetRouterTurnStateLocked clears ephemeral per-session turn and stale-working
@@ -439,8 +468,7 @@ func (sp *Super) resetRouterTurnStateLocked() {
 	sp.routerBypassPane = ""
 	sp.routerBypassSession = ""
 	delete(sp.authWallPending, routerName)
-	delete(sp.lastScreen, routerName)
-	sp.routerScreenSamples = 0
+	sp.resetRouterWatchdogLocked()
 }
 
 const routerCanonicalKVKey = "router_canonical"
@@ -730,8 +758,10 @@ func (sp *Super) clearRouterBypassState(paneID string) {
 	}
 	paneID = strings.TrimSpace(paneID)
 	sp.mu.Lock()
-	if paneID != "" && sp.bypassVerified != nil {
+	if paneID != "" {
 		delete(sp.bypassVerified, paneID)
+		delete(sp.bypassVerifiedPID, paneID)
+		delete(sp.bypassCheckedAt, paneID)
 	}
 	if paneID == "" || sp.routerBypassPane == "" || sp.routerBypassPane == paneID {
 		sp.routerNeedsBypassRelaunch = false
@@ -959,6 +989,7 @@ func (sp *Super) RetryRouter(ctx context.Context) error {
 }
 
 func (sp *Super) restartRouter(ctx context.Context, silent, resume bool) error {
+	sp.verifyInstructionsGuard(true)
 	var routerPane string
 	if live, _, ok := sp.routerTickSnapshot(ctx); ok {
 		if a, ok := live[routerName]; ok {
@@ -1011,6 +1042,7 @@ func (sp *Super) resetRouterForRestartLocked(resume bool) {
 	}
 	sp.routerLaunchAt = time.Time{}
 	sp.routerErr = nil
+	sp.routerNeedsNetRebuild = false
 	sp.routerWindowProbe = nil
 	if len(blocked) > 0 {
 		sp.requeueTriggersForRouterLocked(blocked)
@@ -1188,7 +1220,7 @@ func (sp *Super) writeRouterFiles() error {
 	if m := strings.TrimSpace(st.WorkerModel); m != "" {
 		defaultsParts = append(defaultsParts, "model "+m)
 	}
-	if e := resolveEngineEffort(st.WorkerKind, st.WorkerModel, st.WorkerEffort, st.EngineDefaultEfforts); e != "" {
+	if e := sp.resolveEffortForEngine(st.WorkerKind, st.WorkerModel, st.WorkerEffort, st.EngineDefaultEfforts); e != "" {
 		defaultsParts = append(defaultsParts, "effort "+e)
 	}
 	defaultsParts = append(defaultsParts, "permissions "+permsMode)
@@ -1638,6 +1670,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerRetries = 0
 		sp.cancelRouterRetryLocked()
 		sp.routerErr = nil // a real reply means the router recovered
+		sp.routerNeedsNetRebuild = false
 		sp.routerIdleSince = now
 		sp.routerTurnTriggers = nil
 		sp.routerTurnDeliverAfter = nil
@@ -1646,8 +1679,10 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerTurnPreUserCnt = 0
 		sp.clearBlockedTriggersLocked()
 		sp.clearActiveTurnCheckpointLocked()
+		guard := sp.takeInstructionsGuardLocked()
 		sp.notifyPendingUpdateWakeLocked()
 		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(guard)
 		return
 	}
 	if hadAnyReply && len(unansweredIDs) > 0 {
@@ -1681,6 +1716,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 				if restoredTurn != nil {
 					reason = "restart"
 				}
+				var guard *instructionsGuardSnapshot
 				sp.mu.Lock()
 				if sp.routerAskedAt.IsZero() {
 					now := sp.now()
@@ -1690,16 +1726,21 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 					sp.settleRunningTimerTriggersLocked(turnTriggers, timerRunStatusFailed, "", now)
 					sp.routerTurnTriggers = nil
 					sp.routerTurnDeliverAfter = nil
+					guard = sp.takeInstructionsGuardLocked()
 					sp.clearActiveTurnCheckpointLocked()
 					sp.notifyPendingUpdateWakeLocked()
 				}
 				sp.mu.Unlock()
+				sp.enforceInstructionsGuard(guard)
+			} else {
+				sp.verifyInstructionsGuard(true)
 			}
 			return
 		}
 		wall, hasWall, msg = sp.inspectRouterScreen(ctx, pane, rr.Text)
 	}
 	if hasWall {
+		sp.verifyInstructionsGuard(true)
 		sp.mu.Lock()
 		curKind := sp.effectiveRouterSettingsLocked().RouterKind
 		sp.mu.Unlock()
@@ -1717,6 +1758,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 			curKind, curModel := sp.activeRouterTargetLocked()
 			sp.mu.Unlock()
 			if sp.confirmRouterQuotaErrorMatchesActivePool(curKind, curModel, msg) {
+				sp.verifyInstructionsGuard(true)
 				sp.handleRouterQuotaExhausted(ctx, pane, msg, reset)
 				return
 			}
@@ -1727,16 +1769,25 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		if quotaMismatch && class == routerErrPermanent {
 			class = routerErrServerTransient
 		}
+		errCode := classifyRouterErrorCode(msg)
 		sp.mu.Lock()
 		if class != routerErrPermanent {
-			waits := sp.routerRetryScheduleLocked(class)
+			waits := sp.routerRetryScheduleForLocked(class, errCode)
 			if n := sp.routerRetries; n < len(waits) {
 				sp.routerRetries++
 				wait := waits[n]
-				log.Printf("router %s error (%d/%d), retrying silently in %s: %s", class.logLabel(), sp.routerRetries, len(waits), wait, msg)
+				needsRebuild := class == routerErrServerTransient && errCode == "network" && sp.routerRetries >= 2
+				if needsRebuild {
+					sp.routerNeedsNetRebuild = true
+					sp.routerTurnPane = firstNonEmpty(sp.routerTurnPane, pane)
+					sp.routerTurnSession = firstNonEmpty(sp.routerTurnSession, strings.TrimSpace(turnSession))
+				}
+				log.Printf("router %s error (%d/%d, rebuild=%v), retrying silently in %s: %s", class.logLabel(), sp.routerRetries, len(waits), needsRebuild, wait, msg)
 				retryChat := len(unansweredIDs) > 0 || (wasChat && len(turnTriggers) == 0)
 				sp.scheduleRouterRetryLocked(wait, retryChat)
+				guard := sp.peekInstructionsGuardLocked()
 				sp.mu.Unlock()
+				sp.enforceInstructionsGuard(guard)
 				return
 			}
 		}
@@ -1749,7 +1800,11 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		log.Printf("router %s error surfaced (retries=%d): %s", class.logLabel(), attempts, msg)
 		classifiedErr := classifyRouterError(sp.effectiveRouterSettingsLocked().RouterKind, msg, attempts)
 		isRegion := class == routerErrRegionTransient || isRegionRestrictedError(msg)
-		if isRegion && len(sp.routerTurnTriggers) > 0 {
+		isNetErr := classifiedErr != nil && classifiedErr.Code == "network"
+		if isNetErr {
+			sp.routerNeedsNetRebuild = true
+		}
+		if (isRegion || isNetErr) && len(sp.routerTurnTriggers) > 0 {
 			sp.recordBlockedTriggersLocked(sp.routerTurnTriggers)
 		}
 		if classifiedErr != nil && classifiedErr.Code == "auth" && len(sp.routerTurnTriggers) > 0 {
@@ -1775,21 +1830,12 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		sp.routerTurnPane = ""
 		sp.routerTurnSession = ""
 		sp.routerTurnPreUserCnt = 0
+		guard := sp.takeInstructionsGuardLocked()
 		sp.clearActiveTurnCheckpointLocked()
 		text := formatRouterErrorNotice(msg, class, attempts)
-		for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
-			if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == routerName && e.Tone == "error" && e.Text == text && time.Since(e.At) < 10*time.Minute {
-				sp.routerErr = classifiedErr
-				sp.changedLocked()
-				sp.notifyPendingUpdateWakeLocked()
-				sp.mu.Unlock()
-				return // same failure again; one notice is enough
-			}
-		}
-		sp.addEntryLocked("event", mainThread, text, routerName, "error")
-		sp.routerErr = classifiedErr
-		sp.notifyPendingUpdateWakeLocked()
+		sp.recordRouterErrorNoticeLocked(text, classifiedErr)
 		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(guard)
 		return
 	}
 	restoredDropped := false
@@ -1813,9 +1859,12 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	sp.routerRetries = 0 // a quiet turn, no error: it is working again
 	sp.cancelRouterRetryLocked()
 	sp.routerErr = nil
+	sp.routerNeedsNetRebuild = false
 	sp.routerIdleSince = now
 	sp.clearBlockedTriggersLocked()
+	var guard *instructionsGuardSnapshot
 	if sp.routerAskedAt.IsZero() {
+		guard = sp.takeInstructionsGuardLocked()
 		sp.routerTurnTriggers = nil
 		sp.routerTurnDeliverAfter = nil
 		sp.routerTurnPane = ""
@@ -1851,6 +1900,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 	}
 	sp.notifyPendingUpdateWakeLocked()
 	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(guard)
 }
 
 type routerErrorClass int
@@ -1908,10 +1958,9 @@ var (
 		`\b(?:429\s+too\s+many\s+requests|500\s+internal\s+server\s+error|502\s+bad\s+gateway|503\s+service\s+unavailable|504\s+gateway\s+timeout|529\s+overloaded)\b|` +
 		`rate.?limit(?:ed|_error|\s+exceeded|\s+reached)?\b|too\s+many\s+requests|retry-after|` +
 		`overloaded(?:_error)?\b|service[\s_-]+unavailable|\btemporarily\s+unavailable\b|bad[\s_-]+gateway|gateway[\s_-]+timeout|internal\s+server\s+error|` +
-		`connection\s+reset(?:\s+by\s+peer)?|\beconnreset\b|connection\s+refused|dial\s+tcp|no\s+such\s+host|network\s+is\s+unreachable|` +
-		`broken\s+pipe|unexpected\s+eof|tls\s+handshake\s+timeout|deadline[_\s]+exceeded|request\s+timed?\s*out|\btimed?\s*out\b|` +
+		networkTransportErrPattern + `|\btimed?\s*out\b|` +
 		`upstream\s+stream\s+error|stream\s+error|server\s+error\s+mid-response|the\s+response\s+above\s+may\s+be\s+incomplete|api\s+error:\s*server\s+error\b|` +
-		`请求频率过高|触发限流|频率限制|网络连接|连接超时` +
+		`请求频率过高|触发限流|频率限制` +
 		`)`)
 
 	// routerQuickTransientErrRe matches local cancellation / executor state
@@ -1999,8 +2048,13 @@ func formatRouterErrorNotice(rawMsg string, class routerErrorClass, retries int)
 }
 
 // routerRetryWait: how long to wait before each retry of a turn that ended
-// on an upstream API / network / rate-limit transient error.
+// on an upstream API / rate-limit transient error.
 var routerRetryWait = []time.Duration{20 * time.Second, time.Minute, 3 * time.Minute}
+
+// routerNetworkRetryWait: faster network-switch-friendly backoff delays
+// (10s -> 25s -> 60s) for code == "network" failures, covering VPN/Wi-Fi
+// transitions without a 4m20s stall.
+var routerNetworkRetryWait = []time.Duration{10 * time.Second, 25 * time.Second, 60 * time.Second}
 
 // routerQuickRetryWait: short retry delays for transient local cancellation or
 // executor state glitches that are not upstream rate-limits or outages.
@@ -2019,6 +2073,10 @@ const (
 )
 
 func (sp *Super) routerRetryScheduleLocked(class routerErrorClass) []time.Duration {
+	return sp.routerRetryScheduleForLocked(class, "")
+}
+
+func (sp *Super) routerRetryScheduleForLocked(class routerErrorClass, errCode string) []time.Duration {
 	switch class {
 	case routerErrQuickTransient:
 		if sp != nil && len(sp.routerQuickRetryWaits) > 0 {
@@ -2030,6 +2088,15 @@ func (sp *Super) routerRetryScheduleLocked(class routerErrorClass) []time.Durati
 			return sp.routerRegionRetryWaits
 		}
 		return routerRegionRetryWait
+	}
+	if errCode == "network" {
+		if sp != nil && len(sp.routerNetworkRetryWaits) > 0 {
+			return sp.routerNetworkRetryWaits
+		}
+		if sp != nil && len(sp.routerRetryWaits) > 0 {
+			return sp.routerRetryWaits
+		}
+		return routerNetworkRetryWait
 	}
 	if sp != nil && len(sp.routerRetryWaits) > 0 {
 		return sp.routerRetryWaits
@@ -2082,6 +2149,52 @@ func (sp *Super) scheduleRouterRetryLocked(wait time.Duration, wasChat bool) {
 	sp.broadcastSSELocked()
 }
 
+func (sp *Super) recordRouterErrorNoticeLocked(text string, errView *RouterErrorView) {
+	sp.routerErr = errView
+	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
+		if e := sp.st.Entries[i]; e.Role == "event" && e.Ref == routerName && e.Tone == "error" && e.Text == text && time.Since(e.At) < 10*time.Minute {
+			sp.changedLocked()
+			sp.notifyPendingUpdateWakeLocked()
+			return
+		}
+	}
+	sp.addEntryLocked("event", mainThread, text, routerName, "error")
+	sp.notifyPendingUpdateWakeLocked()
+}
+
+// routerNetRebuildPendingLocked: the router may be gone because rebuilding it
+// after a network error failed, and a retry is due to do so again and carry its
+// turn on. A message from the human does not wait for that.
+func (sp *Super) routerNetRebuildPendingLocked() bool {
+	return sp.routerRetrying && sp.routerNeedsNetRebuild && sp.routerRetries >= 2 && !sp.hasQueuedRouterChatLocked()
+}
+
+func (sp *Super) surfaceRouterNetRebuildExhaustedLocked(rebuildErr error) {
+	attempts := sp.routerRetries
+	sp.routerRetries = 0
+	sp.cancelRouterRetryLocked()
+	sp.routerNeedsNetRebuild = true
+	detail := "network rebuild failed"
+	if rebuildErr != nil && strings.TrimSpace(rebuildErr.Error()) != "" {
+		detail = strings.TrimSpace(rebuildErr.Error())
+	}
+	classifiedErr := classifyRouterError(sp.effectiveRouterSettingsLocked().RouterKind, detail, attempts)
+	classifiedErr.Code = "network"
+	if len(sp.routerTurnTriggers) > 0 {
+		ids := append([]string(nil), sp.routerTurnTriggers...)
+		da := cloneDeliverAfter(sp.routerTurnDeliverAfter)
+		sp.recordBlockedTriggersLocked(ids)
+		now := sp.now()
+		sp.markMissedChatTriggersLocked(ids, time.Time{}, da, "error", now)
+		sp.settleRunningTimerTriggersLocked(ids, timerRunStatusFailed, firstLine(detail), now)
+	}
+	sp.routerTurnTriggers = nil
+	sp.routerTurnDeliverAfter = nil
+	sp.routerTurnPreUserCnt = 0
+	sp.clearActiveTurnCheckpointLocked()
+	sp.recordRouterErrorNoticeLocked(formatRouterErrorNotice("network error: "+detail, routerErrServerTransient, attempts), classifiedErr)
+}
+
 // runRouterRetry nudges Calico to carry on after a transient error, unless
 // another turn, reply, restart, or switch has already superseded it.
 func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
@@ -2096,6 +2209,9 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 		return // cutover snapshots this retry, or re-arms it if cutover fails
 	}
 	sp.routerRetryNextAt = time.Time{}
+	needsRebuild := sp.routerNeedsNetRebuild && sp.routerRetries >= 2
+	rebuildPane := sp.routerTurnPane
+	rebuildSession := sp.routerTurnSession
 	busy := !sp.routerAskedAt.IsZero() || sp.routerLaunching || sp.hasQueuedRouterChatLocked()
 	if busy {
 		sp.routerRetrying = false
@@ -2132,9 +2248,63 @@ func (sp *Super) runRouterRetry(gen uint64, wasChat bool) {
 		sp.flush()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	timeout := 30 * time.Second
+	if needsRebuild {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := srv.herdr.Prompt(ctx, routerName, routerRetryPrompt); err != nil {
+	promptTarget := routerName
+	if needsRebuild {
+		rebuilt, retired, keepPane, rebuildErr := sp.relaunchRouterLossless(ctx, rebuildPane, "", rebuildSession, "network-retry", true)
+		sp.mu.Lock()
+		superseded := sp.routerRetryGen != gen || !sp.routerAskedAt.IsZero()
+		if !superseded && sp.hubUpdating && !(rebuilt && sp.routerFresh) {
+			sp.routerRetryNextAt = time.Now() // for the cutover, as above
+			sp.mu.Unlock()
+			return
+		}
+		var authErr *CLIAuthRequiredError
+		if superseded || (!rebuilt && (retired || keepPane != "" || errors.As(rebuildErr, &authErr) || sp.handover != nil || sp.dream != nil)) {
+			if sp.routerRetryGen == gen {
+				sp.cancelRouterRetryLocked()
+				if !superseded && (retired || keepPane != "") {
+					sp.routerNeedsNetRebuild = false
+				}
+				sp.notifyPendingUpdateWakeLocked()
+			}
+			sp.mu.Unlock()
+			return
+		}
+		if !rebuilt {
+			waits := sp.routerRetryScheduleForLocked(routerErrServerTransient, "network")
+			if n := sp.routerRetries; n < len(waits) {
+				sp.routerRetries++
+				sp.routerNeedsNetRebuild = true
+				log.Printf("router network-retry lossless rebuild failed (%d/%d), retrying silently in %s: %v", sp.routerRetries, len(waits), waits[n], rebuildErr)
+				sp.scheduleRouterRetryLocked(waits[n], wasChat)
+				sp.mu.Unlock()
+				return
+			}
+			sp.surfaceRouterNetRebuildExhaustedLocked(rebuildErr)
+			sp.mu.Unlock()
+			sp.flush()
+			return
+		}
+		if sp.routerFresh { // no session to resume: the turn goes to the new one again
+			sp.blockRouterTurnLocked("")
+			sp.requeueBlockedLocked()
+			sp.notifyPendingUpdateWakeLocked()
+			sp.mu.Unlock()
+			sp.flush()
+			return
+		}
+		sp.mu.Unlock()
+		if keepPane != "" {
+			promptTarget = keepPane
+		}
+	}
+	if err := srv.herdr.Prompt(ctx, promptTarget, routerRetryPrompt); err != nil {
 		log.Printf("router retry: %v", err)
 		sp.mu.Lock()
 		if sp.routerRetryGen == gen {
@@ -2185,6 +2355,43 @@ func calicoAllow(bin string, extra ...string) []string {
 	return append(rules, extra...)
 }
 
+// localStandalonePluginFor resolves a local standalone engine plugin manifest
+// for kind when kind is not a built-in engine.
+func (sp *Super) localStandalonePluginFor(kind string) *AgentPluginSpec {
+	if sp == nil || strings.TrimSpace(kind) == "" {
+		return nil
+	}
+	norm := normalizeKindToken(kind)
+	if norm == "" {
+		return nil
+	}
+	if _, isBuiltin := kinds[norm]; isBuiltin {
+		return nil
+	}
+	if sp.s != nil {
+		return sp.s.localStandalonePlugin(norm)
+	}
+	if sp.dir != "" {
+		for _, p := range DiscoverAgentPlugins(sp.dir).Plugins {
+			if !p.BuiltinOverride && p.ID == norm {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+// resolveEffortForEngine resolves the effective thinking effort across both
+// built-in engines and local standalone plugins using:
+// explicitEffort > Settings.EngineDefaultEfforts[kind] > manifest default,
+// strictly returning "" when a plugin declares supports_effort=false.
+func (sp *Super) resolveEffortForEngine(kind, model, explicitEffort string, configured map[string]string) string {
+	if p := sp.localStandalonePluginFor(kind); p != nil {
+		return resolvePluginEffort(kind, model, explicitEffort, p.supportsEffort(), p.DefaultEffort, configured)
+	}
+	return resolveEngineEffort(kind, model, explicitEffort, configured)
+}
+
 // routerArgsLocked: the router's launch flags under the settings in effect,
 // quota fallback included. All router engines share the same clean launch
 // model without engine-layer tool/directory hard-locks.
@@ -2203,49 +2410,81 @@ func (sp *Super) relaunchRouterWithFlags(ctx context.Context, oldPane, canonKind
 }
 
 func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, canonKind, sessionID string) (relaunched bool, retired bool, keepPane string) {
-	if sp == nil || sp.s == nil || sp.s.herdr == nil || oldPane == "" {
-		return false, false, ""
+	relaunched, retired, keepPane, _ = sp.relaunchRouterLossless(ctx, oldPane, canonKind, sessionID, "bypass", false)
+	return relaunched, retired, keepPane
+}
+
+func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind, sessionID, logTag string, network bool) (relaunched bool, retired bool, keepPane string, retErr error) {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || (!network && oldPane == "") {
+		return false, false, "", nil
+	}
+	oldPane, sessionID = strings.TrimSpace(oldPane), strings.TrimSpace(sessionID)
+	if network {
+		snapCtx, snapCancel := context.WithTimeout(ctx, 3*time.Second)
+		if live, _, ok := sp.routerTickSnapshot(snapCtx); ok {
+			if ra, alive := live[routerName]; alive {
+				oldPane = firstNonEmpty(strings.TrimSpace(ra.Pane), oldPane)
+				sessionID = firstNonEmpty(strings.TrimSpace(ra.Session), sessionID)
+			}
+		}
+		snapCancel()
 	}
 	now := sp.now()
 	sp.mu.Lock()
 	if sp.routerLaunching || sp.handover != nil || sp.dream != nil || sp.isHubUpdatingLocked() {
 		sp.mu.Unlock()
-		return false, false, ""
+		return false, false, "", nil
 	}
 	if sp.bypassRelaunchAt == nil {
 		sp.bypassRelaunchAt = map[string]time.Time{}
 	}
 	prevRelaunchAt := sp.bypassRelaunchAt[routerName]
-	if !prevRelaunchAt.IsZero() && now.Sub(prevRelaunchAt) < 45*time.Second {
+	if !network && !prevRelaunchAt.IsZero() && now.Sub(prevRelaunchAt) < 45*time.Second {
 		sp.mu.Unlock()
-		return false, false, ""
+		return false, false, "", nil
 	}
 	eff := sp.effectiveRouterSettingsLocked()
 	rkind := kinds[eff.RouterKind]
 	if rkind == "" {
-		rkind = canonKind
+		rkind = firstNonEmpty(canonKind, eff.RouterKind)
 	}
-	if !isNativeBypassCheckedKind(rkind) {
+	if !network && !isNativeBypassCheckedKind(rkind) {
 		sp.mu.Unlock()
-		return false, false, ""
+		return false, false, "", nil
+	}
+	if network {
+		c := sp.routerCanonicalLocked()
+		if c != nil && c.Kind != "" && c.Kind != canonicalSessionKind(rkind) {
+			sessionID = "" // another engine's, chosen meanwhile
+		} else if sessionID == "" {
+			if c != nil {
+				sessionID = strings.TrimSpace(c.Session)
+			}
+			if sessionID == "" {
+				sessionID = strings.TrimSpace(sp.routerTurnSession)
+			}
+		}
 	}
 	sp.routerLaunching = true
-	sp.bypassRelaunchAt[routerName] = now
-	sp.routerNeedsBypassRelaunch = false
-	sp.routerBypassPane = ""
-	sp.routerBypassSession = ""
+	if !network {
+		sp.bypassRelaunchAt[routerName] = now
+		sp.routerNeedsBypassRelaunch = false
+		sp.routerBypassPane = ""
+		sp.routerBypassSession = ""
+	}
 	plan := sp.routerLaunchPlanFor(eff)
 	sp.mu.Unlock()
 
 	defer sp.finishRouterLaunch()
 
-	sessionID = strings.TrimSpace(sessionID)
-	if obsolete, reason, keep := sp.checkRouterSessionObsolete(ctx, oldPane, rkind, sessionID); obsolete {
-		log.Printf("router bypass self-heal skipped (obsolete=%s): pane=%s kind=%s session=%s keep=%s", reason, oldPane, rkind, sessionID, keep)
+	obsolete, reason, keep := sp.checkRouterSessionObsolete(ctx, oldPane, rkind, sessionID)
+	skipCloseOld := obsolete && network && reason == "pane_no_longer_live" && keep == ""
+	if obsolete && !skipCloseOld {
+		log.Printf("router %s self-heal skipped (obsolete=%s): pane=%s kind=%s session=%s keep=%s", logTag, reason, oldPane, rkind, sessionID, keep)
 		retiredOld := false
 		switch reason {
 		case "pane_no_longer_live":
-			if oldPane != keep {
+			if oldPane != "" && oldPane != keep {
 				sp.s.herdr.ForgetPane(oldPane)
 			}
 			sp.clearRouterBypassState(oldPane)
@@ -2263,7 +2502,7 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 				sp.clearRouterBypassState(oldPane)
 			}
 		default:
-			if oldPane != keep {
+			if oldPane != "" && oldPane != keep {
 				sp.closeRouterPaneOnly(ctx, oldPane, keep)
 				retiredOld = true
 			} else {
@@ -2273,45 +2512,80 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 		if keep != "" {
 			sp.s.herdr.Remember(keep, routerName)
 		}
-		sp.mu.Lock()
-		if sp.bypassRelaunchAt != nil && sp.bypassRelaunchAt[routerName].Equal(now) {
-			if prevRelaunchAt.IsZero() {
-				delete(sp.bypassRelaunchAt, routerName)
-			} else {
-				sp.bypassRelaunchAt[routerName] = prevRelaunchAt
+		if !network {
+			sp.mu.Lock()
+			if sp.bypassRelaunchAt != nil && sp.bypassRelaunchAt[routerName].Equal(now) {
+				if prevRelaunchAt.IsZero() {
+					delete(sp.bypassRelaunchAt, routerName)
+				} else {
+					sp.bypassRelaunchAt[routerName] = prevRelaunchAt
+				}
 			}
+			sp.mu.Unlock()
 		}
-		sp.mu.Unlock()
-		return false, retiredOld, keep
+		return false, retiredOld, keep, nil
 	}
 
 	sp.mu.Lock()
 	if sp.handover != nil || sp.dream != nil || sp.isHubUpdatingLocked() {
 		sp.mu.Unlock()
-		return false, false, ""
+		return false, false, "", nil
 	}
 	sp.mu.Unlock()
 
-	if err := sp.writeRouterFiles(); err != nil {
-		log.Printf("router bypass relaunch: writeRouterFiles: %v", err)
+	if err := sp.s.agentMissing("", rkind); err != nil {
+		log.Printf("router %s relaunch skipped (kind=%s): %v", logTag, rkind, err)
+		return false, false, "", err
 	}
-	closeCtx, closeCancel := context.WithTimeout(ctx, 8*time.Second)
-	sp.closeRouterPaneOnly(closeCtx, oldPane, "")
-	closeCancel()
+	if err := sp.writeRouterFiles(); err != nil {
+		log.Printf("router %s relaunch: writeRouterFiles: %v", logTag, err)
+	}
+	if !skipCloseOld {
+		closeCtx, closeCancel := context.WithTimeout(ctx, 8*time.Second)
+		if oldPane != "" {
+			sp.closeRouterPaneOnly(closeCtx, oldPane, "")
+			if network {
+				sp.s.herdr.ForgetName(routerName)
+			}
+		} else {
+			sp.closeRouterWorkspaces(closeCtx, "")
+		}
+		closeCancel()
+	}
 
+	resumed := sessionID != ""
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
-	paneID, err := sp.startRouterAgent(lctx, rkind, plan.argv(rkind, sessionID))
+	paneID, wsID, err := sp.startRouterAgent(lctx, rkind, plan, sessionID)
 	lcancel()
 
 	var he *HerdrError
 	if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
-		log.Printf("router bypass relaunch failed (kind=%s session=%s): %v", rkind, sessionID, err)
-		sp.mu.Lock()
-		sp.routerNeedsBypassRelaunch = true
-		sp.routerBypassPane = oldPane
-		sp.routerBypassSession = sessionID
-		sp.mu.Unlock()
-		return false, false, ""
+		var authErr *CLIAuthRequiredError
+		if network && errors.As(err, &authErr) {
+			sp.closeRouterWorkspaces(context.Background(), paneID)
+			sp.mu.Lock()
+			sp.recordRouterCLIAuthLocked(eff.RouterKind, authErr.Reason)
+			sp.mu.Unlock()
+			log.Printf("router %s lossless rebuild paused on CLI auth wall (%s)", logTag, eff.RouterKind)
+			return false, false, "", err
+		}
+		if wsID != "" {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
+			closeCancel()
+		}
+		if paneID != "" {
+			sp.s.herdr.ForgetPane(paneID)
+		}
+		log.Printf("router %s relaunch failed (kind=%s session=%s): %v", logTag, rkind, sessionID, err)
+		if !network {
+			sp.mu.Lock()
+			sp.routerNeedsBypassRelaunch = true
+			sp.routerBypassPane = oldPane
+			sp.routerBypassSession = sessionID
+			sp.mu.Unlock()
+		}
+		return false, false, "", err
 	}
 
 	var launchWin contextWindowSpec
@@ -2319,6 +2593,9 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 	var started time.Time
 	if paneID != "" {
 		started, _ = sp.s.startedAt(paneID) // not under sp.mu: it may take it
+		if sessionID == "" {
+			sessionID = strings.TrimSpace(sp.s.boundSessionFor(rkind, paneID))
+		}
 		launchWin, launchWinFromProc = sp.resolveLaunchedRouterWindow(ctx, paneID, rkind, eff)
 	}
 
@@ -2326,7 +2603,12 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 	sp.setRouterRun(plan.run)
 	sp.setRouterLaunch(plan.config)
 	sp.routerWasAlive = true
-	if sessionID == "" {
+	if network {
+		sp.routerStaleWorking = false
+		sp.routerIdleScreen = screenMark{}
+		sp.routerNeedsNetRebuild = false
+	}
+	if !resumed {
 		sp.routerFresh = true
 		sp.resetRouterBaselineLocked(true)
 	}
@@ -2334,9 +2616,20 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 		sp.bypassVerified = map[string]bool{}
 	}
 	delete(sp.bypassVerified, oldPane)
+	delete(sp.bypassVerifiedPID, oldPane)
+	delete(sp.bypassCheckedAt, oldPane)
 	if paneID != "" {
 		sp.bypassVerified[paneID] = true
+		delete(sp.bypassVerifiedPID, paneID)
 		nowLaunch := sp.now()
+		if sp.bypassCheckedAt == nil {
+			sp.bypassCheckedAt = map[string]time.Time{}
+		}
+		sp.bypassCheckedAt[paneID] = nowLaunch
+		if network && eff.AskPermissions {
+			delete(sp.bypassVerified, paneID)
+			delete(sp.bypassCheckedAt, paneID)
+		}
 		sp.recordCanonicalRouterLaunchWithWindowLocked(paneID, rkind, sessionID, launchWin, started, nowLaunch)
 		if launchWinFromProc && launchWin.effectiveWindow() > 0 {
 			sp.routerWindowProbe = &routerWindowProbeCache{
@@ -2347,10 +2640,21 @@ func (sp *Super) relaunchRouterWithFlagsResult(ctx context.Context, oldPane, can
 				spec:    launchWin,
 			}
 		}
+		if network {
+			if sp.routerTurnPane == "" || sp.routerTurnPane == oldPane {
+				sp.routerTurnPane = paneID
+			}
+			if sessionID != "" {
+				sp.routerTurnSession = sessionID
+			}
+		}
+	}
+	if network {
+		sp.changedLocked()
 	}
 	sp.mu.Unlock()
-	log.Printf("router bypass relaunch succeeded: kind=%s pane=%s->%s resumed=%v", rkind, oldPane, paneID, sessionID != "")
-	return true, false, paneID
+	log.Printf("router %s relaunch succeeded: kind=%s pane=%s->%s resumed=%v", logTag, rkind, oldPane, paneID, resumed)
+	return true, false, paneID, nil
 }
 
 // The model and effort the router was launched with, kept across hub restarts.
@@ -2408,6 +2712,14 @@ func routerLaunchOf(st Settings) routerLaunchConfig {
 		AskPermissions: st.AskPermissions,
 		OverrideCmd:    ovCmd,
 	}
+}
+
+func (sp *Super) routerLaunchConfigFor(st Settings) routerLaunchConfig {
+	cfg := routerLaunchOf(st)
+	if sp != nil {
+		cfg.Effort = sp.resolveEffortForEngine(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)
+	}
+	return cfg
 }
 
 func routerLaunchEqual(a, b routerLaunchConfig) bool {
@@ -2490,7 +2802,7 @@ func (sp *Super) routerExpectedLiveKindLocked(wantKind string, st Settings) stri
 }
 
 func (sp *Super) routerPendingLocked(liveKind string, st Settings) bool {
-	want := routerLaunchOf(st)
+	want := sp.routerLaunchConfigFor(st)
 	if launch := sp.routerLaunchLocked(); launch != nil {
 		if !routerLaunchEqual(*launch, want) {
 			return true
@@ -2886,13 +3198,15 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 
 	var due *pendingRouterDelivery
 	sp.mu.Lock()
+	askPermissions := sp.st.Settings.AskPermissions
 	confirmedBySeq := map[uint64]string{}
 	for i, ack := range pending {
 		reason := confirmed[i]
+		txBacked := snap.hasTranscript || ack.PreUserCnt > 0
 		if reason == "" {
-			if (!ack.WasMidTurn || !snap.hasTranscript) && sp.routerHasCalicoReplySinceLocked(ack.DeliveredAt) {
+			if !txBacked && sp.routerHasCalicoReplySinceLocked(ack.DeliveredAt) {
 				reason = "calico-reply"
-			} else if !snap.hasTranscript && routerWorking && (!ack.WasMidTurn || ack.MidTurnSettled) {
+			} else if !txBacked && routerWorking && (!ack.WasMidTurn || ack.MidTurnSettled) {
 				reason = "working"
 			}
 		}
@@ -2969,13 +3283,28 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		sp.mu.Unlock()
 		return true
 	}
-	if screenLooksActivelyWorking(rr.Text) || screenAsks(rr.Text) {
-		log.Printf("router delivery acked (screen-active): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+	if screenAsks(rr.Text) {
+		log.Printf("router delivery ack deferred (dialog): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
 			due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
-		sp.mu.Lock()
-		sp.removeRouterPendingAckLocked(due.Seq)
-		sp.mu.Unlock()
-		return false
+		sp.s.herdr.invalidateScreenProbe(checkPane)
+		if !askPermissions {
+			sp.trustOwnDir(ctx, checkPane)
+		}
+		return true
+	}
+	if screenLooksActivelyWorking(rr.Text) {
+		dueTxBacked := snap.hasTranscript || due.PreUserCnt > 0
+		if !dueTxBacked {
+			log.Printf("router delivery acked (screen-active): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+				due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
+			sp.mu.Lock()
+			sp.removeRouterPendingAckLocked(due.Seq)
+			sp.mu.Unlock()
+			return false
+		}
+		log.Printf("router delivery ack deferred (screen-active, awaiting transcript): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
+			due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
+		return true
 	}
 	if screenHasUnsentPrompt(rr.Text, due.Prompt) && !due.EnterSent {
 		if e := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": checkPane, "keys": []string{"enter"}}, nil); e == nil {
@@ -3101,6 +3430,21 @@ func (sp *Super) findRouterPendingAckLocked(seq uint64) int {
 		}
 	}
 	return -1
+}
+
+func (sp *Super) isTriggerPendingRouterAckLocked(tid string) bool {
+	tid = strings.TrimPrefix(strings.TrimSpace(tid), "#")
+	if sp == nil || tid == "" {
+		return false
+	}
+	for _, ack := range sp.routerPendingAck {
+		for _, id := range ack.TriggerIDs {
+			if strings.TrimPrefix(strings.TrimSpace(id), "#") == tid {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (sp *Super) removeRouterPendingAckLocked(seq uint64) bool {

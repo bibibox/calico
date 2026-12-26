@@ -28,6 +28,8 @@ const (
 	localPluginBatchUpdateTimeout   = 5 * time.Minute
 	localPluginProbeCacheTTL        = 45 * time.Second
 	localPluginPreviewTTL           = 5 * time.Minute
+	localPluginPreviewStaleTTL      = 30 * time.Minute
+	localPluginPreviewDirPrefix     = "calico-plugin-preview-"
 	localPluginProbeConcurrency     = 8
 	localPluginSWRProbeConcurrency  = 2
 	localPluginSelfHealMaxAttempts  = 6
@@ -685,6 +687,7 @@ type LocalPluginManager struct {
 	bgCtx               context.Context
 	bgCancel            context.CancelFunc
 	bgWG                sync.WaitGroup
+	stopped             bool
 	previews            map[string]*pendingPluginPreview
 	batchPreviews       map[string]*pendingBatchUpdatePreview
 	lastSummary         LocalPluginsSummary
@@ -830,6 +833,7 @@ func (m *LocalPluginManager) StartWarmup(ctx context.Context) {
 	m.bgWG.Add(1)
 	go func() {
 		defer m.bgWG.Done()
+		cleanupStalePluginPreviewDirs(os.TempDir(), localPluginPreviewStaleTTL, time.Now())
 		warmCtx, warmCancel := context.WithTimeout(bgCtx, localPluginStatusMaxTimeout+10*time.Second)
 		resp := m.List(warmCtx, false)
 		warmCancel()
@@ -981,7 +985,9 @@ func (m *LocalPluginManager) Stop(timeout time.Duration) {
 		return
 	}
 	m.mu.Lock()
+	m.stopped = true
 	m.cancelAllSelfHealsLocked()
+	m.cleanupAllPreviewsLocked()
 	cancel := m.bgCancel
 	m.mu.Unlock()
 	if cancel != nil {

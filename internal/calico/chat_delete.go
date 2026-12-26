@@ -497,6 +497,9 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 		sp.lastChatDelete = nil
 	}
 	sp.clearChatDeleteHoldLocked(ids)
+	if sp.saved != nil {
+		sp.saved.topicAggs = nil
+	}
 	for _, id := range ids {
 		delete(sp.entryCache, id)
 		if sp.saved != nil {
@@ -570,7 +573,7 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State, nextSearch map[string]s
 	replacements := map[string]searchDoc{}
 	topics := map[string]*topicAgg{}
 	for _, w := range st.Workers {
-		if w != nil && stale[topicDocID(w.Topic)] {
+		if isTopicAggWorker(w) && stale[topicDocID(w.Topic)] {
 			addTopicAgg(topics, w.Topic, w.CreatedAt, w.Thread, w.Name)
 		}
 	}
@@ -599,7 +602,7 @@ func deleteChatRows(tx *sql.Tx, ids []string, st *State, nextSearch map[string]s
 		if json.Unmarshal([]byte(data), &e) != nil {
 			continue
 		}
-		if stale[topicDocID(e.Topic)] {
+		if stale[topicDocID(e.Topic)] && isTopicAggEntry(&e) {
 			addTopicAgg(topics, e.Topic, e.At, e.Thread, e.ID)
 		}
 		for _, d := range searchDocsForEntryFiles(&e) {

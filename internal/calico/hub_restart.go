@@ -31,6 +31,7 @@ type hubRestartCheckpoint struct {
 	Retries      int                                 `json:"retries,omitempty"`
 	RetryAt      time.Time                           `json:"retry_at,omitempty"`
 	RetryWasChat bool                                `json:"retry_was_chat,omitempty"`
+	NetRebuild   bool                                `json:"net_rebuild,omitempty"`
 	EngineSwitch *pendingEngineSwitch                `json:"engine_switch,omitempty"`
 	WorkerAcks   map[string]workerDeliveryCheckpoint `json:"worker_acks,omitempty"`
 }
@@ -79,6 +80,7 @@ func (sp *Super) hubRestartCheckpointLocked(target string) *hubRestartCheckpoint
 		Retries:      sp.routerRetries,
 		RetryAt:      sp.routerRetryNextAt,
 		RetryWasChat: sp.routerRetryWasChat,
+		NetRebuild:   sp.routerNeedsNetRebuild,
 		EngineSwitch: sp.pendingEngineSwitch,
 	}
 	if len(sp.workerPendingAck) > 0 {
@@ -135,6 +137,7 @@ func (sp *Super) loadHubRestartCheckpointLocked() bool {
 	sp.routerRetryNextAt = cp.RetryAt
 	sp.routerRetrying = !cp.RetryAt.IsZero()
 	sp.routerRetryWasChat = cp.RetryWasChat
+	sp.routerNeedsNetRebuild = cp.NetRebuild
 	if !cp.Turn.AskedAt.IsZero() || len(cp.PendingAck) > 0 {
 		cp.Turn.hotRestart = true
 		sp.routerRestoredTurn = &cp.Turn

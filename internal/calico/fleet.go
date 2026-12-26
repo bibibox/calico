@@ -154,7 +154,7 @@ func newHerdrWithOptions(socket, hostname, home string, opts herdrOptions) *Herd
 		Tracker:    tracker,
 	}
 	return &Herdr{
-		local:        &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialerWithConfig(dialCfg)}},
+		local:        &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: newUnixHerdrConn(dialCfg)},
 		remote:       map[string]*Machine{},
 		names:        map[string]string{},
 		named:        map[string]string{},
@@ -505,6 +505,22 @@ func (h *Herdr) lastProbe(pane string) askCheck {
 // question (herdr 0.8 misses some dialogs, like claude's folder trust).
 func (h *Herdr) idleButAsking(ctx context.Context, pane string) bool {
 	return h.probeScreenStatus(ctx, pane).asks
+}
+
+func (h *Herdr) localReconnectEpoch() uint64 {
+	if h == nil || h.local == nil || h.local.conn == nil {
+		return 0
+	}
+	return h.local.conn.reconnectEpoch.Load()
+}
+
+func (h *Herdr) invalidateScreenProbe(pane string) {
+	if h == nil || pane == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.asks, pane)
+	h.mu.Unlock()
 }
 
 // PendingAsk is the dialog pane shows, from the screen probe the status fix

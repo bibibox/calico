@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"os"
 	"regexp"
 	"strings"
@@ -40,6 +41,7 @@ type workerAPIError struct {
 	Message        string
 	Retryable      bool
 	RateLimit      bool
+	Network        bool
 	ContentBlocked bool
 	MaxRetries     int
 }
@@ -120,17 +122,37 @@ func hardQuotaLineMatches(s string) bool {
 	return true
 }
 
-// workerQuotaRe matches explicit model API, auth, quota, network, and HTTP
-// status errors emitted by agent CLIs. Kept generic and open-source neutral.
-// Note: generic "<Service> API error: ..." lines from tool output must NOT
-// match; only standalone "API Error: ..." prefixes or HTTP-coded "API Error: 502"
-// model CLI lines qualify.
-var workerQuotaRe = regexp.MustCompile(`(?i)(usage limit|spending limit|billing limit|free trial|limit reached|hit your( \w+)? limit|reached your( \w+)? limit|quota (?:exceeded|reached|exhausted|limit)|exceeded your( current)? quota|insufficient[_\s-]+quota|resource.?exhausted|daily limit|weekly limit|monthly limit|rate[_\s-]*limit(?:ed|_error|exceeded)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|too many requests|exceeded\s+retry\s+limit\b|exceeds?\s+(?:the\s+)?context\s+window\b|context[_\s-]+(?:length|window)[_\s-]+exceeded\b|maximum\s+context\s+length\b|(?:input|prompt)\s+is\s+too\s+long\b|credit balance|insufficient (?:balance|credits?)|out of credits?|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|authentication\s+timed?\s*out\b|(?:oauth\s+)?token(?:\s+has)?\s+expired\b|(?:your\s+)?(?:login|session|credentials?)\s+(?:have\s+|has\s+)?(?:expired|timed?\s*out|reached\s+its\s+time\s+limit)\b|failed\s+to\s+authenticate\b|could\s+not\s+authenticate\b|run ['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login|pi\s+auth\s+login)['"]?|cursor login|not logged in|not signed in|please sign in|select login method|launch the cli without arguments to sign in|not authenticated|authentication required|authentication failed|unauthori[sz]ed|\bunauthenticated\b|\bpermission_denied\b|invalid api key|no api key|missing api key|api key is invalid|credentials or api key are invalid|failed to initialize session services|invalid model|unsupported model|unknown model|model not found|no models? (?:available|configured)|has no llm config\b|no provider is configured\b|rpc error\s+-32000\b|(?:\bapi error:\s*\d{3}\b|^api error\s*[:：])|server\s+error\s+mid-response|upstream stream error|stream error:\s*(?:unexpected status|.+)|failed_precondition|user\s+location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|service[\s_-]+unavailable|bad[\s_-]+gateway|gateway[\s_-]+timeout|temporarily unavailable|overloaded(?:_error)?\b|connection reset(?:\s+by\s+peer)?|\beconnreset\b|unexpected status \d{3}|(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:401|403|404|429|500|502|503|504|529)\b|\bnot_found\s*\(\s*code\s+404\s*\)|\bagent\s+execution\s+terminated\s+due\s+to\s+error\b|\b(?:401\s+unauthorized|403\s+forbidden|429\s+too many requests|500\s+internal server error|502\s+bad gateway|503\s+service unavailable|504\s+gateway timeout|529\s+overloaded)\b|try again (?:at|in) |auth_unavailable|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|账号被禁用|账号异常|` + workerContentBlockPattern + `|` + workerHardQuotaZh + `|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足|登录二维码已过期|请求频率过高|触发限流|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持)`)
+// networkTransportErrPattern is the single source of truth for transient
+// transport, DNS, proxy, and socket disconnect errors across Router and Worker.
+const networkTransportErrPattern = `connection\s+reset(?:\s+by\s+peer)?|\beconnreset\b|connection\s+refused|\beconnrefused\b|\berrno\s*111\b|` +
+	`\bdial\s+tcp\b|no\s+such\s+host|\benotfound\b|temporary\s+failure\s+in\s+name\s+resolution|network\s+is\s+unreachable|\benetunreach\b|\behostunreach\b|` +
+	`broken\s+pipe|unexpected\s+eof|tls\s+handshake\s+timeout|i/o\s+timeout|deadline[_\s]+exceeded|context\s+deadline\s+exceeded|(?:request|connect(?:ion)?|upstream)\s+timed?\s*out|\betimedout\b|` +
+	`socket\s+hang\s+up|fetch\s+failed|connection\s+closed|网络连接|连接超时|连接失败|连接被拒绝|无法连接|断网|域名解析`
+
+var networkTransportErrRe = regexp.MustCompile(`(?i)(?:` + networkTransportErrPattern + `)`)
+
+// workerQuotaRe matches explicit model API, auth, quota, and HTTP status
+// errors emitted by agent CLIs. Kept generic and open-source neutral.
+// Broad network phrases stay out of workerQuotaRe so normal assistant prose
+// never pollutes workerSummaryError; transport errors require an explicit CLI
+// error banner (⚠/■) or structured error lead (workerSummaryLeadRe).
+var workerQuotaRe = regexp.MustCompile(`(?i)(usage limit|spending limit|billing limit|free trial|limit reached|hit your( \w+)? limit|reached your( \w+)? limit|quota (?:exceeded|reached|exhausted|limit)|exceeded your( current)? quota|insufficient[_\s-]+quota|resource.?exhausted|daily limit|weekly limit|monthly limit|rate[_\s-]*limit(?:ed|_error|exceeded)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|too many (?:active )?requests|\(\s*429\s*\)|exceeded\s+retry\s+limit\b|exceeds?\s+(?:the\s+)?context\s+window\b|context[_\s-]+(?:length|window)[_\s-]+exceeded\b|maximum\s+context\s+length\b|(?:input|prompt)\s+is\s+too\s+long\b|credit balance|insufficient (?:balance|credits?)|out of credits?|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|authentication\s+timed?\s*out\b|(?:oauth\s+)?token(?:\s+has)?\s+expired\b|(?:your\s+)?(?:login|session|credentials?)\s+(?:have\s+|has\s+)?(?:expired|timed?\s*out|reached\s+its\s+time\s+limit)\b|failed\s+to\s+authenticate\b|could\s+not\s+authenticate\b|run ['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login|pi\s+auth\s+login)['"]?|cursor login|not logged in|not signed in|please sign in|select login method|launch the cli without arguments to sign in|not authenticated|authentication required|authentication failed|unauthori[sz]ed|\bunauthenticated\b|\bpermission_denied\b|invalid api key|no api key|missing api key|api key is invalid|credentials or api key are invalid|failed to initialize session services|invalid model|unsupported model|unknown model|model not found|no models? (?:available|configured)|has no llm config\b|no provider is configured\b|rpc error\s+-32000\b|(?:\bapi error:\s*\d{3}\b|^api error\s*[:：])|server\s+error\s+mid-response|upstream stream error|stream error:\s*(?:unexpected status|.+)|failed_precondition|user\s+location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|service[\s_-]+unavailable|bad[\s_-]+gateway|gateway[\s_-]+timeout|temporarily unavailable|overloaded(?:_error)?\b|connection reset(?:\s+by\s+peer)?|\beconnreset\b|unexpected status \d{3}|(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:401|403|404|429|500|502|503|504|529)\b|\bnot_found\s*\(\s*code\s+404\s*\)|\bagent\s+execution\s+terminated\s+due\s+to\s+error\b|\b(?:401\s+unauthorized|403\s+forbidden|429\s+too many (?:active )?requests|500\s+internal server error|502\s+bad gateway|503\s+service unavailable|504\s+gateway timeout|529\s+overloaded)\b|try again (?:at|in) |auth_unavailable|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|账号被禁用|账号异常|` + workerContentBlockPattern + `|` + workerHardQuotaZh + `|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足|登录二维码已过期|请求频率过高|触发限流|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持)`)
+
+// matchesWorkerErrorLine reports whether clean is a recognized CLI/API error, or
+// a network transport failure framed by an explicit CLI error banner (⚠/■) or
+// structured error lead (Error:/API Error:/Request failed...).
+func matchesWorkerErrorLine(raw, clean string) bool {
+	if workerQuotaRe.MatchString(clean) {
+		return true
+	}
+	return (hasExplicitErrorPrefix(raw) || workerSummaryLeadRe.MatchString(clean)) &&
+		networkTransportErrRe.MatchString(clean)
+}
 
 // workerSummaryLeadRe identifies lines in a worker's assistant transcript or
 // terminal stop area that are structured CLI/API error outputs rather than
 // normal prose or tool stdout discussing status codes or rate limits.
-var workerSummaryLeadRe = regexp.MustCompile(`(?i)^(?:api error\b|error(?:\s+from\b|\s*[:：])|fatal\s*[:：]|rpc error\b|grpc error\b|request failed\b|api request failed\b|request\s+blocked\s+due\s+to\b|output\s+blocked\s+by\s+content\s+filtering\s+policy\b|prohibited_content\b|an error occurred\b|agent\s+execution\s+terminated\s+due\s+to\s+error\b|upstream stream error\b|stream error\b|server\s+error\s+mid-response\b|exceeded\s+retry\s+limit\b|your\s+input\s+exceeds\b|exceeds?\s+(?:the\s+)?context\s+window\b|context[_\s-]+(?:length|window)[_\s-]+exceeded\b|maximum\s+context\s+length\b|(?:input|prompt)\s+is\s+too\s+long\b|invalidparameter\b|failed_precondition\b|not_found\s*\(\s*code\s+404\s*\)|user\s+location\s+is\s+not\s+supported\b|region\s+is\s+not\s+supported\b|unsupported\s+region\b|resource_exhausted\b|unauthenticated\b|permission_denied\b|unavailable\b|service[\s_-]+unavailable\b|bad[\s_-]+gateway\b|gateway[\s_-]+timeout\b|too many requests\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|endpoint[_\s-]*rpm[_\s-]*exceeded\b|overloaded(?:_error)?\b|connection reset\b|unexpected status\s+\d{3}\b|http(?:\s+error)?\s+(?:400|401|403|404|422|429|500|502|503|504|529)\b|status(?:\s+code)?[\s:=]+(?:400|401|403|404|422|429|500|502|503|504|529)\b|(?:401|403|429|500|502|503|504|529)\s+(?:unauthorized|forbidden|too many requests|internal server error|bad gateway|service unavailable|gateway timeout|overloaded)\b|invalid api key\b|no api key\b|missing api key\b|invalid model\b|unsupported model\b|unknown model\b|model not found\b|has no llm config\b|no provider is configured\b|authentication\s+(?:failed|required|timed?\s*out)\b|not authenticated\b|failed\s+to\s+authenticate\b|could\s+not\s+authenticate\b|not logged in\b|not signed in\b|please sign in\b|welcome to the antigravity cli\b|select login method\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|your\s+(?:login|session|token|oauth\s+token)\s+(?:has\s+)?(?:expired|timed?\s*out|reached\s+its\s+time\s+limit)\b|(?:oauth\s+)?token(?:\s+has)?\s+expired\b|(?:session|credentials?)\s+(?:have\s+|has\s+)?expired\b|(?:oauth|login)\s+error\b|unauthori[sz]ed\b|(?:third[\s-]*party\s+)?quota\s+(?:exceeded|reached|exhausted|limit)\b|insufficient[_\s-]+quota\b|exceeded your\b|usage limit\b|spending limit\b|billing limit\b|rate\s*/\s*usage\s+limit\b|you'?ve hit your\b|you have reached your\b|credit balance\b|insufficient (?:balance|credits?)\b|out of credits?\b|(?:please\s+)?(?:run|type|use)\s+/login\b|/login\s+(?:required|to\s+(?:sign\s+in|log\s*in|authenticate|continue))\b|run\s+['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login|pi\s+auth\s+login)['"]?|auth_unavailable\b|failed to (?:call|connect|initialize|stream|send|complete)\b|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|账号被禁用|账号异常|触发风控|内容审核|敏感内容|` + workerHardQuotaZh + `|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足|登录二维码已过期|请求频率过高|触发限流|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持)`)
+var workerSummaryLeadRe = regexp.MustCompile(`(?i)^(?:api error\b|error(?:\s+from\b|\s*[:：])|fatal\s*[:：]|rpc error\b|grpc error\b|request failed\b|api request failed\b|request\s+blocked\s+due\s+to\b|output\s+blocked\s+by\s+content\s+filtering\s+policy\b|prohibited_content\b|an error occurred\b|agent\s+execution\s+terminated\s+due\s+to\s+error\b|upstream stream error\b|stream error\b|server\s+error\s+mid-response\b|exceeded\s+retry\s+limit\b|your\s+input\s+exceeds\b|exceeds?\s+(?:the\s+)?context\s+window\b|context[_\s-]+(?:length|window)[_\s-]+exceeded\b|maximum\s+context\s+length\b|(?:input|prompt)\s+is\s+too\s+long\b|invalidparameter\b|failed_precondition\b|not_found\s*\(\s*code\s+404\s*\)|user\s+location\s+is\s+not\s+supported\b|region\s+is\s+not\s+supported\b|unsupported\s+region\b|resource_exhausted\b|unauthenticated\b|permission_denied\b|unavailable\b|service[\s_-]+unavailable\b|bad[\s_-]+gateway\b|gateway[\s_-]+timeout\b|too many (?:active )?requests\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|endpoint[_\s-]*rpm[_\s-]*exceeded\b|overloaded(?:_error)?\b|connection reset\b|unexpected status\s+\d{3}\b|http(?:\s+error)?\s+(?:400|401|403|404|422|429|500|502|503|504|529)\b|status(?:\s+code)?[\s:=]+(?:400|401|403|404|422|429|500|502|503|504|529)\b|(?:401|403|429|500|502|503|504|529)\s+(?:unauthorized|forbidden|too many (?:active )?requests|internal server error|bad gateway|service unavailable|gateway timeout|overloaded)\b|invalid api key\b|no api key\b|missing api key\b|invalid model\b|unsupported model\b|unknown model\b|model not found\b|has no llm config\b|no provider is configured\b|authentication\s+(?:failed|required|timed?\s*out)\b|not authenticated\b|failed\s+to\s+authenticate\b|could\s+not\s+authenticate\b|not logged in\b|not signed in\b|please sign in\b|welcome to the antigravity cli\b|select login method\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|your\s+(?:login|session|token|oauth\s+token)\s+(?:has\s+)?(?:expired|timed?\s*out|reached\s+its\s+time\s+limit)\b|(?:oauth\s+)?token(?:\s+has)?\s+expired\b|(?:session|credentials?)\s+(?:have\s+|has\s+)?expired\b|(?:oauth|login)\s+error\b|unauthori[sz]ed\b|(?:third[\s-]*party\s+)?quota\s+(?:exceeded|reached|exhausted|limit)\b|insufficient[_\s-]+quota\b|exceeded your\b|usage limit\b|spending limit\b|billing limit\b|rate\s*/\s*usage\s+limit\b|you'?ve hit your\b|you have reached your\b|credit balance\b|insufficient (?:balance|credits?)\b|out of credits?\b|(?:please\s+)?(?:run|type|use)\s+/login\b|/login\s+(?:required|to\s+(?:sign\s+in|log\s*in|authenticate|continue))\b|run\s+['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login|pi\s+auth\s+login)['"]?|auth_unavailable\b|failed to (?:call|connect|initialize|stream|send|complete)\b|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|账号被禁用|账号异常|触发风控|内容审核|敏感内容|` + workerHardQuotaZh + `|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足|登录二维码已过期|请求频率过高|触发限流|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持)`)
 
 // workerNonRetryableRe matches permanent auth, permission, model, precondition,
 // context-window, or quota errors that should fail immediately without backoff
@@ -140,9 +162,10 @@ var workerSummaryLeadRe = regexp.MustCompile(`(?i)^(?:api error\b|error(?:\s+fro
 var workerNonRetryableRe = regexp.MustCompile(`(?i)(api error:\s*(?:400|401|403|404|422)\b|unexpected status\s*(?:400|401|403|404|422)\b|(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:400|401|403|404|422)\b|\bnot_found\s*\(\s*code\s+404\s*\)|\b(?:401\s+unauthorized|403\s+forbidden)\b|exceeds?\s+(?:the\s+)?context\s+window\b|context[_\s-]+(?:length|window)[_\s-]+exceeded\b|maximum\s+context\s+length\b|(?:input|prompt)\s+is\s+too\s+long\b|\binvalidparameter\b|invalid api key|no api key|missing api key|api key is invalid|credentials or api key are invalid|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|authentication\s+timed?\s*out\b|(?:oauth\s+)?token(?:\s+has)?\s+expired\b|(?:your\s+)?(?:login|session|credentials?)\s+(?:have\s+|has\s+)?(?:expired|timed?\s*out|reached\s+its\s+time\s+limit)\b|failed\s+to\s+authenticate\b|could\s+not\s+authenticate\b|run ['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login|pi\s+auth\s+login)['"]?|cursor login|not logged in|not signed in|please sign in|select login method|launch the cli without arguments to sign in|not authenticated|authentication required|authentication failed|\bunauthori[sz]ed\b|\bunauthenticated\b|\bpermission_denied\b|auth_unavailable|invalid model|unsupported model|unknown model|model not found|no models? (?:available|configured)|has no llm config\b|no provider is configured\b|invalid_request_error|usage limit|spending limit|billing limit|free trial|hit your( \w+)? limit|reached your( \w+)? limit|quota (?:exceeded|reached|exhausted|limit)|exceeded your( current)? quota|insufficient[_\s-]+quota|daily limit|weekly limit|monthly limit|credit balance|insufficient (?:balance|credits?)|out of credits?|failed to initialize session services|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|账号被禁用|账号异常|触发风控|内容审核|` + workerHardQuotaZh + `|额度已?(?:用完|耗尽|满)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足|登录二维码已过期)`)
 
 // workerRateLimitRe matches transient HTTP 429 / RPM / rate-limit errors
-// (including RateLimitExceeded and EndpointRPMExceeded) that benefit from
-// longer RPM-window backoff retries instead of failing immediately.
-var workerRateLimitRe = regexp.MustCompile(`(?i)(?:(?:api error:\s*|unexpected status\s*|http(?:\s+error)?\s+|(?:last\s+)?status(?:\s+code)?[\s:=]+|code[\s:=]+)429\b|\b429\s+too\s+many\s+requests\b|\btoo\s+many\s+requests\b|\brate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|请求频率过高|触发限流)`)
+// (including parenthesized "(429)", "too many active requests", RateLimitExceeded,
+// and EndpointRPMExceeded) that benefit from longer jittered RPM-window backoff
+// retries instead of failing immediately.
+var workerRateLimitRe = regexp.MustCompile(`(?i)(?:(?:api error:\s*|unexpected status\s*|http(?:\s+error)?\s+|(?:last\s+)?status(?:\s+code)?[\s:=]+|code[\s:=]+)429\b|\(\s*429\s*\)|\b429\s+too\s+many\s+(?:active\s+)?requests\b|\btoo\s+many\s+(?:active\s+)?requests\b|\brate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|请求频率过高|触发限流)`)
 
 func isWorkerRateLimitError(msg string) bool {
 	return workerRateLimitRe.MatchString(strings.TrimSpace(msg))
@@ -168,7 +191,7 @@ func isWorkerCLIAuthError(msg string) bool {
 
 // workerRetryableRe matches transient upstream, overload, rate-limit, and
 // transport errors eligible for bounded exponential-backoff retry.
-var workerRetryableRe = regexp.MustCompile(`(?i)(api error:\s*(?:429|500|502|503|504|529)\b|unexpected status\s*(?:429|500|502|503|504|529)\b|(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:429|500|502|503|504|529)\b|\b(?:429|500|502|503|504|529)\b(?:\s*(?:too many requests|internal server error|bad gateway|service unavailable|gateway timeout|overloaded))?|upstream stream error|stream error|server\s+error\s+mid-response|the\s+response\s+above\s+may\s+be\s+incomplete|api\s+error:\s*server\s+error\b|internal\s+server\s+error|overloaded(?:_error)?\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|too many requests|service[\s_-]+unavailable|\btemporarily unavailable\b|bad[\s_-]+gateway|gateway[\s_-]+timeout|connection reset(?:\s+by\s+peer)?|\beconnreset\b|broken pipe|unexpected eof|tls handshake timeout|deadline_exceeded|context deadline exceeded|request timed out|请求频率过高|触发限流)`)
+var workerRetryableRe = regexp.MustCompile(`(?i)(api error:\s*(?:429|500|502|503|504|529)\b|unexpected status\s*(?:429|500|502|503|504|529)\b|(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:429|500|502|503|504|529)\b|\(\s*429\s*\)|\b(?:429|500|502|503|504|529)\b(?:\s*(?:too many (?:active )?requests|internal server error|bad gateway|service unavailable|gateway timeout|overloaded))?|upstream stream error|stream error|server\s+error\s+mid-response|the\s+response\s+above\s+may\s+be\s+incomplete|api\s+error:\s*server\s+error\b|internal\s+server\s+error|overloaded(?:_error)?\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\bendpoint[_\s-]*rpm[_\s-]*exceeded\b|too many (?:active )?requests|service[\s_-]+unavailable|\btemporarily unavailable\b|bad[\s_-]+gateway|gateway[\s_-]+timeout|` + networkTransportErrPattern + `|请求频率过高|触发限流)`)
 
 // quotaResetHint captures an extracted quota reset duration or clock time from
 // a provider error message (e.g. "Resets in 4h 12m" or "Resets at 15:00 UTC").
@@ -859,9 +882,13 @@ func classifyWorkerAPIError(msg string) workerAPIError {
 	if isWorkerRateLimitError(clean) {
 		return workerAPIError{Message: clean, Retryable: true, RateLimit: true}
 	}
-	// Explicit transient HTTP 5xx, overload, stream, or connection resets.
+	// Explicit transient HTTP 5xx, overload, stream, or network/transport errors.
 	if workerRetryableRe.MatchString(clean) {
-		return workerAPIError{Message: clean, Retryable: true}
+		return workerAPIError{
+			Message:   clean,
+			Retryable: true,
+			Network:   networkTransportErrRe.MatchString(clean),
+		}
 	}
 	// Other matched API errors (e.g. generic FAILED_PRECONDITION, bare
 	// "exceeded retry limit" without 429/5xx context, RESOURCE_EXHAUSTED
@@ -928,8 +955,8 @@ func workerSummaryError(summary string) string {
 				}
 			}
 			joined := trimWorkerErrorLine(strings.Join(parts, " "))
-			if workerQuotaRe.MatchString(joined) {
-				if !workerQuotaRe.MatchString(headTrim) || (isTransientNotFoundError(joined) && !isTransientNotFoundError(headTrim)) {
+			if matchesWorkerErrorLine(tail[0].trimmed, joined) {
+				if !matchesWorkerErrorLine(tail[0].trimmed, headTrim) || (isTransientNotFoundError(joined) && !isTransientNotFoundError(headTrim)) {
 					return clip(joined, 200)
 				}
 				return clip(headTrim, 200)
@@ -952,7 +979,7 @@ func workerSummaryError(summary string) string {
 		if trimmed == "" {
 			continue
 		}
-		if !fromExplicitJSON && !workerQuotaRe.MatchString(trimmed) {
+		if !fromExplicitJSON && !matchesWorkerErrorLine(line.trimmed, trimmed) {
 			continue
 		}
 		if fromExplicitJSON || hasExplicitErrorPrefix(line.trimmed) || workerSummaryLeadRe.MatchString(trimmed) {
@@ -1036,7 +1063,7 @@ func workerStopLine(tail []screenLineInfo, summary string, summaryIsErr bool) st
 		if clean == "" {
 			continue
 		}
-		if !fromExplicitJSON && !workerQuotaRe.MatchString(clean) {
+		if !fromExplicitJSON && !matchesWorkerErrorLine(l.trimmed, clean) {
 			continue
 		}
 		if !fromExplicitJSON && !hasExplicitErrorPrefix(l.trimmed) && !workerSummaryLeadRe.MatchString(clean) {
@@ -1352,6 +1379,28 @@ func (sp *Super) workerRetryWaitsFor(errInfo workerAPIError) []time.Duration {
 	return waits
 }
 
+// jitterRateLimitWait spreads HTTP 429 retry delays by ±25% so concurrent
+// workers throttled by the same upstream endpoint do not retry in lockstep.
+func (sp *Super) jitterRateLimitWait(base time.Duration) time.Duration {
+	if base <= 0 {
+		return base
+	}
+	u := rand.Float64()
+	if sp != nil && sp.workerJitterFloat64 != nil {
+		u = sp.workerJitterFloat64()
+	}
+	if u < 0 {
+		u = 0
+	} else if u > 1 {
+		u = 1
+	}
+	wait := time.Duration(float64(base) * (0.75 + 0.5*u))
+	if wait <= 0 {
+		return 1
+	}
+	return wait
+}
+
 func (sp *Super) handleWorkerAPIErrorLocked(w *Worker, errInfo workerAPIError, summary string) bool {
 	if !sp.workerAcceptsLiveEventLocked(w) || sp.isQuarantinedWorkerLocked(w) || errInfo.Message == "" {
 		return false
@@ -1360,6 +1409,9 @@ func (sp *Super) handleWorkerAPIErrorLocked(w *Worker, errInfo workerAPIError, s
 	if errInfo.Retryable && !sp.st.Settings.Paused && w.RetryCount >= 0 && w.RetryCount < len(waits) &&
 		isAllowedWorkerStatusTransition(w.Status, workerStatusRetrying, workerTransitionAPIErrorRetry) {
 		wait := waits[w.RetryCount]
+		if errInfo.RateLimit {
+			wait = sp.jitterRateLimitWait(wait)
+		}
 		if !sp.transitionWorkerAPIErrorLocked(w, errInfo.Message, true, wait) {
 			return false
 		}
@@ -1510,6 +1562,9 @@ func (sp *Super) runWorkerRetry(ref workerRef, gen uint64, errMsg string) {
 	}
 	ref = sp.workerRefLocked(w)
 	retryAttempt := w.RetryCount
+	sessionID := strings.TrimSpace(w.Session)
+	wKind := w.Kind
+	needsRebuild := retryAttempt >= 2 && sessionID != "" && classifyWorkerAPIError(errMsg).Network
 	staleMark, hasStale := sp.workerStaleWorking[name]
 	stalePane := ""
 	if hasStale && (staleMark.paneID == "" || w.PaneID == "" || staleMark.paneID == w.PaneID) {
@@ -1517,6 +1572,31 @@ func (sp *Super) runWorkerRetry(ref workerRef, gen uint64, errMsg string) {
 	}
 	sp.workerRetryInFlight[name] = true
 	sp.mu.Unlock()
+
+	if needsRebuild {
+		canon := firstNonEmpty(kinds[wKind], wKind)
+		if len(resumeArgs(canon, sessionID)) > 0 {
+			rctx, rcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			newRef, rebuilt := sp.relaunchWorkerLossless(rctx, ref, canon, sessionID, true)
+			rcancel()
+			if !rebuilt {
+				sp.handleWorkerRebuildFailure(ref, gen, errMsg, retryAttempt)
+				return
+			}
+			ref, stalePane = newRef, ""
+			if !sp.workerRetryCurrent(ref, gen) {
+				sp.mu.Lock()
+				if sp.workerRetryGen[name] == gen {
+					delete(sp.workerRetryInFlight, name)
+				}
+				sp.mu.Unlock()
+				return
+			}
+			// Refresh prompt timeout after a lossless rebuild so Prompt has a full 30s.
+			ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+		}
+	}
 
 	err := sp.s.herdr.Prompt(ctx, firstNonEmpty(ref.paneID, stalePane, name), workerRetryPrompt)
 	var directHash string
@@ -1579,6 +1659,31 @@ func (sp *Super) runWorkerRetry(ref workerRef, gen uint64, errMsg string) {
 	}
 	sp.recordWorkerRetrySentLocked(w, directHash, sp.now())
 	sp.changedLocked()
+}
+
+func (sp *Super) handleWorkerRebuildFailure(ref workerRef, gen uint64, errMsg string, retryAttempt int) {
+	name := ref.name
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.workerRetryGen[name] != gen {
+		return
+	}
+	delete(sp.workerRetryInFlight, name)
+	w := sp.workerForBindingLocked(ref)
+	if w == nil || w.Ended || w.Stopped || w.Hibernating || w.Status != workerStatusRetrying {
+		return
+	}
+	waits := sp.workerRetryWaitsFor(classifyWorkerAPIError(errMsg))
+	if !sp.st.Settings.Paused && w.RetryCount >= 0 && w.RetryCount < len(waits) {
+		wait := waits[w.RetryCount]
+		w.RetryCount++
+		sp.scheduleWorkerRetryLocked(w.Name, wait, errMsg)
+		sp.changedLocked()
+		log.Printf("worker %s: network-retry lossless rebuild failed; scheduling retry %d/%d in %s", name, w.RetryCount, len(waits), wait)
+		return
+	}
+	log.Printf("worker %s: auto-retry #%d lossless rebuild failed; retries exhausted", name, retryAttempt)
+	sp.failWorkerAPIErrorLocked(w, errMsg, "", retryAttempt)
 }
 
 func (sp *Super) workerRetryCurrent(ref workerRef, gen uint64) bool {

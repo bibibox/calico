@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -341,4 +342,90 @@ func TestChatDeleteTopicAndFileHashes(t *testing.T) {
 	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: older.ID, Scope: "message"}, 200)
 	check(topic, "")
 	check(file, "")
+}
+
+func TestDeleteChatLastRealMessageAndOrganizeResidualEventTopic(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	sp.mu.Lock()
+	realMsg := sp.addSilentEntryLocked("user", mainThread, "only real message in topic", "", "")
+	realMsg.Topic = "EphemeralTopic"
+	// Peer event IS indexed in search_docs, stressing deleteChatRows SQL recovery.
+	residualEv := sp.addSilentEntryLocked("event", mainThread, "pal receipt on same topic", "peer:pal-1:ephem", "done")
+	residualEv.At = realMsg.At.Add(time.Second)
+	residualEv.Topic = "EphemeralTopic"
+	// Non-main-thread entry and worker sharing the same topic name must not resurrect it.
+	sideUser := sp.addSilentEntryLocked("user", "chat:side", "side thread note", "", "")
+	sideUser.At = realMsg.At.Add(2 * time.Second)
+	sideUser.Topic = "EphemeralTopic"
+	sp.st.Workers["w-side-ephem"] = &Worker{
+		Name:      "w-side-ephem",
+		Thread:    "chat:side",
+		Topic:     "EphemeralTopic",
+		Task:      "side work",
+		Status:    "done",
+		CreatedAt: realMsg.At.Add(3 * time.Second),
+	}
+
+	// Positive control: a topic with two real main-thread entries plus a newer event.
+	keepOlder := sp.addSilentEntryLocked("user", mainThread, "first real keep", "", "")
+	keepOlder.Topic = "SurvivingTopic"
+	keepNewer := sp.addSilentEntryLocked("calico", mainThread, "second real keep", "", "")
+	keepNewer.At = keepOlder.At.Add(time.Second)
+	keepNewer.Topic = "SurvivingTopic"
+	keepEv := sp.addSilentEntryLocked("event", mainThread, "newer event keep", "peer:pal-1:keep", "done")
+	keepEv.At = keepOlder.At.Add(2 * time.Second)
+	keepEv.Topic = "SurvivingTopic"
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Delete the sole real message of EphemeralTopic.
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: realMsg.ID, Scope: "message"}, 200)
+
+	var ephemCnt int
+	if err := sp.db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:ephemeraltopic'`).Scan(&ephemCnt); err != nil || ephemCnt != 0 {
+		t.Fatalf("residual event/non-main items must not resurrect topic:ephemeraltopic, count=%d err=%v", ephemCnt, err)
+	}
+	sp.mu.Lock()
+	_, ephemCached := sp.saved.search["topic:ephemeraltopic"]
+	aggsCleared := sp.saved.topicAggs == nil
+	sp.mu.Unlock()
+	if ephemCached || !aggsCleared {
+		t.Fatalf("expected evicted cache and cleared topicAggs after delete, cached=%v aggsCleared=%v", ephemCached, aggsCleared)
+	}
+	if res := sp.SearchScoped(mainThread, "EphemeralTopic", 10, searchScopeTopic, ""); res.Total != 0 {
+		t.Fatalf("scope=topic search for deleted EphemeralTopic = %+v, want 0", res)
+	}
+
+	// Renaming the residual event/non-main topic via organizeTopics must stay consistent:
+	// rows move to the new label, but NO 404 topic:* search doc is created.
+	if _, err := sp.organizeTopics(context.Background(), topicOrganizeRequest{From: "EphemeralTopic", To: "RenamedResidual"}); err != nil {
+		t.Fatalf("organizeTopics residual event topic: %v", err)
+	}
+	for _, id := range []string{"topic:ephemeraltopic", "topic:renamedresidual"} {
+		var cnt int
+		if err := sp.db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id=?`, id).Scan(&cnt); err != nil || cnt != 0 {
+			t.Fatalf("%s must not exist after organizeTopics on residual event topic, count=%d err=%v", id, cnt, err)
+		}
+	}
+	if got := loadEntryByID(sp.db, residualEv.ID); got == nil || got.Topic != "RenamedResidual" {
+		t.Fatalf("residual event entry topic = %+v, want RenamedResidual", got)
+	}
+	if res := sp.SearchScoped(mainThread, "RenamedResidual", 10, searchScopeTopic, ""); res.Total != 0 {
+		t.Fatalf("scope=topic search for RenamedResidual = %+v, want 0", res)
+	}
+
+	// Positive control: deleting keepNewer falls back to surviving real message keepOlder (not keepEv),
+	// and organizeTopics preserves that valid route under the renamed topic.
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: keepNewer.ID, Scope: "message"}, 200)
+	var survivingRoute string
+	if err := sp.db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id='topic:survivingtopic'`).Scan(&survivingRoute); err != nil || survivingRoute != keepOlder.ID {
+		t.Fatalf("topic:survivingtopic route = %q err=%v, want %s", survivingRoute, err, keepOlder.ID)
+	}
+	if _, err := sp.organizeTopics(context.Background(), topicOrganizeRequest{From: "SurvivingTopic", To: "SurvivingRenamed"}); err != nil {
+		t.Fatalf("organizeTopics surviving topic: %v", err)
+	}
+	var renamedRoute string
+	if err := sp.db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id='topic:survivingrenamed'`).Scan(&renamedRoute); err != nil || renamedRoute != keepOlder.ID {
+		t.Fatalf("topic:survivingrenamed route = %q err=%v, want %s", renamedRoute, err, keepOlder.ID)
+	}
 }

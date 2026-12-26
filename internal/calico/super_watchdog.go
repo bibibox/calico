@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -25,12 +26,29 @@ type queueTimeoutCounts struct {
 	MainChat int            `json:"main_chat"`
 }
 
+const defaultQueueStallNotifyThreshold = 3 * time.Minute
+
 func queueTimeoutThreshold() time.Duration {
 	seconds := envInt("CALICO_QUEUE_TIMEOUT_SEC", 45)
 	if seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
 		return 45 * time.Second
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+func (sp *Super) queueStallNotifyThresholdLocked() time.Duration {
+	if sp != nil && sp.queueStallThreshold > 0 {
+		return sp.queueStallThreshold
+	}
+	seconds := envInt("CALICO_QUEUE_STALL_NOTIFY_SEC", int(defaultQueueStallNotifyThreshold/time.Second))
+	if seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
+		return defaultQueueStallNotifyThreshold
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func queueStallNotifyKey(triggerID, target string) string {
+	return triggerID + "\x00" + target
 }
 
 func (sp *Super) scanQueueTimeouts() {
@@ -40,16 +58,37 @@ func (sp *Super) scanQueueTimeouts() {
 }
 
 // Count only outstanding targets. A scan also remembers which waits have
-// already been logged. Reading the queue never schedules work or writes state.
+// already been logged and injects a one-time lightweight `queue_stalled` notice
+// to the Router when a queued worker message waits past the stall threshold
+// (default 3m). Reading the queue never schedules work or writes state.
 func (sp *Super) queueTimeoutsLocked(scan bool) queueTimeoutCounts {
 	now, threshold := sp.now(), queueTimeoutThreshold()
+	stallThreshold := sp.queueStallNotifyThresholdLocked()
 	stats := queueTimeoutCounts{Worker: make(map[string]int)}
 	due := make(map[queueTarget]bool)
+	activeQueued := make(map[string]bool)
+	type stalledNotice struct {
+		trigger *Trigger
+		worker  *Worker
+		waited  time.Duration
+	}
+	var stalled []stalledNotice
 	for _, t := range sp.st.Triggers {
 		if t == nil || t.Status != "queued" || sp.isQuarantinedTriggerLocked(t) {
 			continue
 		}
-		if sp.st.Settings.Paused || t.At.IsZero() || now.Sub(t.At) < threshold {
+		if sp.st.Settings.Paused || t.At.IsZero() {
+			continue
+		}
+		waited := now.Sub(t.At)
+		if scan && t.ID != "" {
+			for _, target := range t.Targets {
+				if target != "" && target != routerName {
+					activeQueued[queueStallNotifyKey(t.ID, target)] = true
+				}
+			}
+		}
+		if waited < threshold {
 			continue
 		}
 		if routerTriggerPriority(t) == routerTriggerPrioHumanMain &&
@@ -67,6 +106,13 @@ func (sp *Super) queueTimeoutsLocked(scan bool) queueTimeoutCounts {
 			}
 			due[key] = true
 			stats.Worker[target]++
+			if scan && stallThreshold > 0 && waited >= stallThreshold && t.ID != "" &&
+				w != nil && !w.Ended && !w.Hibernating && !sp.isWorkerSlotWaitingLocked(w) {
+				nkey := queueStallNotifyKey(t.ID, target)
+				if !sp.queueStalledNotified[nkey] {
+					stalled = append(stalled, stalledNotice{trigger: t, worker: w, waited: waited})
+				}
+			}
 		}
 	}
 	if scan && !sp.st.Settings.Paused {
@@ -76,6 +122,31 @@ func (sp *Super) queueTimeoutsLocked(scan bool) queueTimeoutCounts {
 			}
 		}
 		sp.queueTimedOut = due
+		for k := range sp.queueStalledNotified {
+			if !activeQueued[k] {
+				delete(sp.queueStalledNotified, k)
+			}
+		}
+		if len(stalled) > 0 {
+			if sp.queueStalledNotified == nil {
+				sp.queueStalledNotified = map[string]bool{}
+			}
+			bin := sp.cliBin()
+			for _, st := range stalled {
+				nkey := queueStallNotifyKey(st.trigger.ID, st.worker.Name)
+				if sp.queueStalledNotified[nkey] {
+					continue
+				}
+				sp.queueStalledNotified[nkey] = true
+				summary := fmt.Sprintf("queued message %s for worker %s waited %s (%s).", st.trigger.ID, st.worker.Name, st.waited.Round(time.Second), orStr(st.worker.Status, workerStatusUnknown))
+				preview := clip(oneLine(st.trigger.Text), 120)
+				text := fmt.Sprintf("queue_stalled: %s Preview: %q. Use `%s send --interrupt %s ...` to steer immediately, `%s queue cancel %s` to drop, or wait.",
+					summary, preview, bin, workerCmdRef(st.worker), bin, st.trigger.ID)
+				meta := workerTriggerMeta(st.worker, workerTriggerQueueStalled, summary)
+				meta["queued_trigger_id"] = st.trigger.ID
+				sp.ingestLocked("system", orStr(st.worker.Thread, st.trigger.Thread), "watchdog", text, "", "", st.worker.Name, meta)
+			}
+		}
 	}
 	return stats
 }
@@ -121,6 +192,103 @@ func (sp *Super) workerHasLocalProcessWork(ctx context.Context, paneID, kind str
 		return false
 	}
 	return sp.s.paneHasLocalWork(ctx, paneID, kind)
+}
+
+// workerTranscriptHasActiveTool reports whether parsed transcript messages for
+// the latest turn show an in-flight tool call without a subsequent terminal error.
+func workerTranscriptHasActiveTool(msgs []*Message) bool {
+	if len(msgs) == 0 {
+		return false
+	}
+	turnStart := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i] != nil && (msgs[i].Kind == "user" || msgs[i].Kind == "retry") {
+			turnStart = i + 1
+			break
+		}
+	}
+	hasRunningTool := false
+	for _, m := range msgs[turnStart:] {
+		if m == nil {
+			continue
+		}
+		switch m.Kind {
+		case "tool":
+			switch strings.ToLower(strings.TrimSpace(m.Status)) {
+			case "running", "in_progress", "pending":
+				hasRunningTool = true
+			}
+		case "assistant":
+			if m.Error {
+				hasRunningTool = false
+			}
+		}
+	}
+	return hasRunningTool
+}
+
+// screenHasActiveACPTool checks an ACP bridge pane screen for an in-flight
+// `● <tool>` indicator when no local transcript file is available.
+func screenHasActiveACPTool(screen string) bool {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	start := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(t, "> ") {
+			start = i + 1
+			break
+		}
+	}
+	openTools := 0
+	for _, raw := range lines[start:] {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if t == "❯" || strings.HasPrefix(t, "⚠ Error:") {
+			return false
+		}
+		switch {
+		case strings.HasPrefix(t, "● "):
+			openTools++
+		case strings.HasPrefix(t, "✓ "), strings.HasPrefix(t, "✗ "):
+			if openTools > 0 {
+				openTools--
+			}
+		}
+	}
+	return openTools > 0
+}
+
+// workerHasActiveACPTool reports whether an ACP/bridge worker is currently
+// executing an in-flight tool call (e.g. a long-running remote/sandboxed tool
+// whose process does not appear under the local PTY shell).
+func (sp *Super) workerHasActiveACPTool(w *Worker, sess, paneID, screen string) bool {
+	if sp == nil || sp.s == nil || w == nil {
+		return false
+	}
+	if !isBridgeOrACPWorkerKind(sp.s, w.Kind) {
+		return false
+	}
+	if workerMachineID(w) == "" && isHubLocalPane(paneID) {
+		txKind := sp.s.resolveTranscriptKind(w.Kind)
+		localPane, _ := split(paneID)
+		var txPath, txFormat string
+		if sess != "" {
+			txPath, txFormat = sp.s.findTranscript(txKind, "id", sess, localPane, w.Cwd)
+		}
+		if txPath == "" && localPane != "" {
+			txPath, txFormat = sp.s.findTranscript(txKind, "", "", localPane, w.Cwd)
+		}
+		if txPath != "" {
+			tr := newTranscript(txPath, txFormat)
+			tr.openTail()
+			if msgs := tr.view(); len(msgs) > 0 {
+				return workerTranscriptHasActiveTool(msgs)
+			}
+		}
+	}
+	return screenHasActiveACPTool(screen)
 }
 
 // watchdog is the external control loop: it restarts the router when work is
@@ -247,30 +415,46 @@ func (sp *Super) watchWorker(ctx context.Context, obs workerObservation, a liveA
 	activeReason := ""
 	if hasBackground(res.Text) {
 		activeReason = "active background shell/monitor"
-	} else if workerMachineID(&snapshot) == "" {
-		sp.mu.Unlock()
-		hasChild := sp.workerHasLocalProcessWork(ctx, a.Pane, snapshot.Kind)
-		sp.mu.Lock()
-		w = sp.observedWorkerLocked(obs)
-		if w == nil {
+	} else {
+		isLocal := workerMachineID(&snapshot) == ""
+		isBridgeACP := isBridgeOrACPWorkerKind(sp.s, firstNonEmpty(a.Kind, snapshot.Kind))
+		if isLocal || isBridgeACP {
+			acpSess := firstNonEmpty(snapshot.Session, a.Session)
+			acpSnap := snapshot
+			acpSnap.Kind = firstNonEmpty(a.Kind, snapshot.Kind)
 			sp.mu.Unlock()
-			return
-		}
-		turnAt = sp.workerTurnAt[obs.name]
-		ws = sp.workerWatchdog[obs.name]
-		if (!turnAt.IsZero() && !ws.turnAt.Equal(turnAt)) || (!w.ReportAt.IsZero() && !ws.lastAlertAt.IsZero() && w.ReportAt.After(ws.lastAlertAt)) {
-			ws = workerWatchdogState{turnAt: turnAt}
-		} else if ws.turnAt.IsZero() && !turnAt.IsZero() {
-			ws.turnAt = turnAt
-		}
-		m = sp.lastScreen[obs.name]
-		if m.hash != h {
-			sp.workerWatchdog[obs.name] = ws
-			sp.mu.Unlock()
-			return
-		}
-		if hasChild {
-			activeReason = "active child process"
+			hasChild := false
+			if isLocal {
+				hasChild = sp.workerHasLocalProcessWork(ctx, a.Pane, snapshot.Kind)
+			}
+			hasACPTool := false
+			if !hasChild && isBridgeACP {
+				hasACPTool = sp.workerHasActiveACPTool(&acpSnap, acpSess, a.Pane, res.Text)
+			}
+			sp.mu.Lock()
+			w = sp.observedWorkerLocked(obs)
+			if w == nil {
+				sp.mu.Unlock()
+				return
+			}
+			turnAt = sp.workerTurnAt[obs.name]
+			ws = sp.workerWatchdog[obs.name]
+			if (!turnAt.IsZero() && !ws.turnAt.Equal(turnAt)) || (!w.ReportAt.IsZero() && !ws.lastAlertAt.IsZero() && w.ReportAt.After(ws.lastAlertAt)) {
+				ws = workerWatchdogState{turnAt: turnAt}
+			} else if ws.turnAt.IsZero() && !turnAt.IsZero() {
+				ws.turnAt = turnAt
+			}
+			m = sp.lastScreen[obs.name]
+			if m.hash != h {
+				sp.workerWatchdog[obs.name] = ws
+				sp.mu.Unlock()
+				return
+			}
+			if hasChild {
+				activeReason = "active child process"
+			} else if hasACPTool {
+				activeReason = "active ACP tool call"
+			}
 		}
 	}
 	threshold := baseThreshold
@@ -753,7 +937,7 @@ func (sp *Super) watchStartingWorkersAt(ctx context.Context, live map[string]liv
 	sp.mu.Lock()
 	var starting []workerRef
 	for _, w := range sp.st.Workers {
-		if w != nil && !w.Ended && !w.Stopped && w.Status == "starting" && !sp.isQuarantinedWorkerLocked(w) {
+		if w != nil && !w.Ended && !w.Stopped && w.Status == "starting" && !sp.isWorkerSlotWaitingLocked(w) && !sp.isQuarantinedWorkerLocked(w) {
 			starting = append(starting, sp.workerRefLocked(w))
 		}
 	}
@@ -777,7 +961,7 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 	}
 	sp.mu.Lock()
 	w := sp.startingWorkerLocked(ref)
-	if w == nil {
+	if w == nil || sp.isWorkerSlotWaitingLocked(w) {
 		sp.mu.Unlock()
 		return
 	}
@@ -787,6 +971,9 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 		hard = soft
 	}
 	createdAt := w.CreatedAt
+	if acq := sp.workerSlotAcquiredAt[w.Name]; !acq.IsZero() && acq.After(createdAt) {
+		createdAt = acq
+	}
 	if createdAt.IsZero() || now.Sub(createdAt) < soft {
 		sp.mu.Unlock()
 		return
@@ -987,10 +1174,109 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 	sp.ingestLocked("system", w.Thread, "watchdog", msg, "", "", name, workerTriggerMeta(w, workerTriggerWatchdog, summary))
 }
 
+const (
+	routerLocalWorkRecheckPeriod = 30 * time.Second
+)
+
+type routerTranscriptStamp struct {
+	path    string
+	primary fileStamp
+	full    fileStamp
+	db      fileStamp
+	wal     fileStamp
+}
+
+func (a routerTranscriptStamp) valid() bool {
+	return a.primary.exists() || a.full.exists() || a.db.exists() || a.wal.exists()
+}
+
+func (a routerTranscriptStamp) equal(b routerTranscriptStamp) bool {
+	return a.path == b.path &&
+		a.primary.equal(b.primary) &&
+		a.full.equal(b.full) &&
+		a.db.equal(b.db) &&
+		a.wal.equal(b.wal)
+}
+
+func (sp *Super) resetRouterWatchdogLocked() {
+	delete(sp.lastScreen, routerName)
+	sp.routerScreenSamples = 0
+	sp.routerTxStamp = routerTranscriptStamp{}
+	sp.routerTxBound = false
+	sp.routerLocalWork = false
+	sp.routerLocalWorkAt = time.Time{}
+}
+
+// routerBoundTranscriptStamp inspects the local router's explicitly bound
+// transcript source (by session ID, pane claim, or ACP pane metadata — never
+// guessing an unrelated session). For agy it also tracks conversations/<id>.db
+// and .db-wal so WAL commits advance the progress clock cleanly.
+func (sp *Super) routerBoundTranscriptStamp(a liveAgent, turnSession string) (routerTranscriptStamp, bool) {
+	if sp == nil || sp.s == nil || a.Pane == "" || !isHubLocalPane(a.Pane) {
+		return routerTranscriptStamp{}, false
+	}
+	localPane, _ := split(a.Pane)
+	kind := normalizeRouterLiveKind(a.Kind)
+	canon := sp.s.resolveTranscriptKind(kind)
+	sess := firstNonEmpty(strings.TrimSpace(a.Session), strings.TrimSpace(turnSession))
+	var path string
+	if sess != "" {
+		path, _ = sp.s.findTranscriptByExplicitID(canon, sess)
+		if path == "" && canon != "" && canon != "claude" && canon != "codex" && canon != "agy" {
+			path, _ = sp.s.findTranscript(canon, "id", sess, localPane, sp.routerDir())
+		}
+	}
+	if path == "" && localPane != "" {
+		path = claimedTranscriptForPane(localPane)
+		if path == "" && canon != "" && canon != "claude" && canon != "codex" && canon != "agy" {
+			path, _ = sp.s.findTranscript(canon, "id", "", localPane, sp.routerDir())
+		}
+	}
+	if path != "" {
+		st := routerTranscriptStamp{
+			path:    path,
+			primary: statFileStamp(path),
+			full:    fileStamp{size: -1},
+			db:      fileStamp{size: -1},
+			wal:     fileStamp{size: -1},
+		}
+		switch {
+		case strings.HasSuffix(path, "transcript.jsonl"):
+			st.full = statFileStamp(strings.TrimSuffix(path, "transcript.jsonl") + "transcript_full.jsonl")
+		case strings.HasSuffix(path, "transcript_full.jsonl"):
+			st.full = statFileStamp(strings.TrimSuffix(path, "transcript_full.jsonl") + "transcript.jsonl")
+		}
+		if canon == "agy" {
+			if db := agyConversationDBPath(path); db != "" {
+				st.db = statFileStamp(db)
+				st.wal = statFileStamp(db + "-wal")
+			}
+		}
+		return st, st.valid()
+	}
+	if canon == "agy" && sess != "" && !strings.ContainsAny(sess, "/*?[") {
+		db := filepath.Join(sp.s.agyCLIHome(), "conversations", sess+".db")
+		st := routerTranscriptStamp{
+			path:    db,
+			primary: fileStamp{size: -1},
+			full:    fileStamp{size: -1},
+			db:      statFileStamp(db),
+			wal:     statFileStamp(db + "-wal"),
+		}
+		if st.valid() {
+			return st, true
+		}
+	}
+	return routerTranscriptStamp{}, false
+}
+
 // watchRouter catches Calico itself hanging mid-turn (a stream that never
-// ends, a tool that never returns): nothing but the timer moves on its screen.
-// The first time it interrupts and tells Calico to carry on; if that turn
-// hangs again, it tells the human instead of looping.
+// ends, a tool that never returns). When a bound transcript source exists,
+// real disk writes to that transcript (incl. agy .db/.db-wal) advance the
+// progress clock so terminal reconnect logs, spinners, or follow-up echoes
+// cannot whitewash silence; without a bound transcript it falls back to screen
+// hash. Once silent >= 2m it lazily probes paneHasLocalWork to distinguish
+// local child commands from upstream silence.
 func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, stall time.Duration, routerStale bool, now time.Time) {
 	a, ok := live[routerName]
 	sp.mu.Lock()
@@ -1001,12 +1287,10 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 			return
 		}
 		sp.routerNudgeInFlight = nil
-		delete(sp.lastScreen, routerName)
-		sp.routerScreenSamples = 0
+		sp.resetRouterWatchdogLocked()
 	}
 	if !ok || a.Pane == "" || a.Status != "working" || routerStale {
-		delete(sp.lastScreen, routerName)
-		sp.routerScreenSamples = 0
+		sp.resetRouterWatchdogLocked()
 		if !ok || (a.Status != "working" && a.Status != "blocked") {
 			delete(sp.authWallPending, routerName)
 		}
@@ -1015,6 +1299,10 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		}
 		sp.mu.Unlock()
 		return
+	}
+	turnSession := sp.routerTurnSession
+	if turnSession == "" && sp.routerCanonical != nil && sp.routerCanonical.PaneID == a.Pane {
+		turnSession = sp.routerCanonical.Session
 	}
 	sp.mu.Unlock()
 	res, err := sp.s.herdr.Read(ctx, a.Pane, "detection", "text", 0)
@@ -1033,16 +1321,63 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	}
 	sp.clearAuthWallPending(routerName)
 	h := progressHash(res.Text)
+	txStamp, hasTx := sp.routerBoundTranscriptStamp(a, turnSession)
 	sp.mu.Lock()
 	if sp.lastScreen == nil {
 		sp.lastScreen = map[string]screenMark{}
 	}
 	m := sp.lastScreen[routerName]
 	sp.routerScreenSamples++
-	if m.since.IsZero() || m.hash != h {
+	if m.since.IsZero() {
 		sp.lastScreen[routerName] = screenMark{hash: h, since: now}
+		sp.routerTxBound = hasTx
+		sp.routerTxStamp = txStamp
+		sp.routerLocalWork = false
+		sp.routerLocalWorkAt = time.Time{}
 		sp.mu.Unlock()
 		return
+	}
+	progressed := false
+	if hasTx {
+		if !sp.routerTxBound || !txStamp.equal(sp.routerTxStamp) {
+			progressed = true
+		}
+		sp.routerTxBound = true
+		sp.routerTxStamp = txStamp
+	} else {
+		if sp.routerTxBound {
+			sp.routerTxBound = false
+			sp.routerTxStamp = routerTranscriptStamp{}
+		}
+		if m.hash != h {
+			progressed = true
+		}
+	}
+	if progressed {
+		sp.lastScreen[routerName] = screenMark{hash: h, since: now}
+		sp.routerLocalWork = false
+		sp.routerLocalWorkAt = time.Time{}
+		sp.mu.Unlock()
+		return
+	}
+	if hasTx && m.hash != h {
+		m.hash = h
+		sp.lastScreen[routerName] = m
+	}
+	if stall > 0 && now.Sub(m.since) >= routerUpstreamSlowCap &&
+		(sp.routerLocalWorkAt.IsZero() || (sp.routerLocalWork && now.Sub(sp.routerLocalWorkAt) >= routerLocalWorkRecheckPeriod)) {
+		probeSince := m.since
+		sp.mu.Unlock()
+		hasLocal := sp.workerHasLocalProcessWork(ctx, a.Pane, a.Kind)
+		sp.mu.Lock()
+		cur, exists := sp.lastScreen[routerName]
+		if !exists || !cur.since.Equal(probeSince) {
+			sp.mu.Unlock()
+			return
+		}
+		sp.routerLocalWork = hasLocal
+		sp.routerLocalWorkAt = now
+		m = cur
 	}
 	if stall <= 0 || m.flag || sp.routerNudgeInFlight != nil || sp.hubUpdating || now.Sub(m.since) < stall {
 		sp.mu.Unlock()
@@ -1126,6 +1461,8 @@ func (sp *Super) runRouterNudge(parent context.Context, attempt *liveAgent, mins
 	m.since = now
 	sp.lastScreen[routerName] = m
 	sp.routerScreenSamples = 1
+	sp.routerLocalWork = false
+	sp.routerLocalWorkAt = time.Time{}
 	// Refresh routerAskedAt to grant a 4s settle grace window while herdr
 	// transitions from the brief post-Escape idle back to working.
 	sp.routerAskedAt = now

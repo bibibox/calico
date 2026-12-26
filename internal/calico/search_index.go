@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -324,6 +325,22 @@ type topicAgg struct {
 	ts, entryTS          int64
 }
 
+func isTopicAggThread(thread string) bool {
+	return thread == "" || thread == mainThread
+}
+
+func isTopicAggRole(role string) bool {
+	return role == "user" || role == "calico"
+}
+
+func isTopicAggEntry(e *Entry) bool {
+	return e != nil && e.ID != "" && isTopicAggThread(e.Thread) && isTopicAggRole(e.Role)
+}
+
+func isTopicAggWorker(w *Worker) bool {
+	return w != nil && isTopicAggThread(w.Thread)
+}
+
 func addTopicAgg(aggs map[string]*topicAgg, topic string, at time.Time, thread, entry string) {
 	topic = cleanTopic(topic)
 	if topic == "" {
@@ -383,12 +400,12 @@ func searchDocsForTopics(st *State) []searchDoc {
 	}
 	aggs := map[string]*topicAgg{}
 	for _, e := range st.Entries {
-		if e != nil {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
 	for _, w := range st.Workers {
-		if w != nil {
+		if isTopicAggWorker(w) {
 			addTopicAgg(aggs, w.Topic, w.CreatedAt, w.Thread, w.Name)
 		}
 	}
@@ -520,15 +537,20 @@ func (sp *Super) pinnedSetLocked() map[string]bool {
 // indexer builds documents from. It is copied under sp.mu; all text cleaning,
 // hashing and SQLite writes then happen without holding the lock.
 type searchStateSnapshot struct {
-	entries []Entry
-	workers []Worker
-	threads []Thread
-	pinned  map[string]bool
-	dirty   bool
+	entries      []Entry
+	workers      []Worker
+	threads      []Thread
+	pinned       map[string]bool
+	pinnedTopics []string
+	dirty        bool
 }
 
 func snapshotSearchStateLocked(sp *Super) searchStateSnapshot {
-	snap := searchStateSnapshot{pinned: sp.pinnedSetLocked(), dirty: sp.dirty}
+	snap := searchStateSnapshot{
+		pinned:       sp.pinnedSetLocked(),
+		pinnedTopics: slices.Clone(sp.st.PinnedTopics),
+		dirty:        sp.dirty,
+	}
 	snap.entries = make([]Entry, 0, len(sp.st.Entries))
 	for _, e := range sp.st.Entries {
 		if e != nil {
@@ -564,12 +586,16 @@ func (snap searchStateSnapshot) candidateDocIDs() []string {
 	for i := range snap.entries {
 		e := &snap.entries[i]
 		add("entry:" + e.ID)
-		add(topicDocID(e.Topic))
+		if isTopicAggEntry(e) {
+			add(topicDocID(e.Topic))
+		}
 	}
 	for i := range snap.workers {
 		w := &snap.workers[i]
 		add("worker:" + w.Name)
-		add(topicDocID(w.Topic))
+		if isTopicAggWorker(w) {
+			add(topicDocID(w.Topic))
+		}
 	}
 	for i := range snap.threads {
 		add("topic:thread:" + snap.threads[i].ID)
@@ -729,13 +755,15 @@ func (sp *Super) syncPendingSearchDocs() {
 	aggs := map[string]*topicAgg{}
 	for i := range snap.entries {
 		e := &snap.entries[i]
-		if e.ID != "" {
+		if isTopicAggEntry(e) {
 			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
 		}
 	}
 	for i := range snap.workers {
 		w := &snap.workers[i]
-		addTopicAgg(aggs, w.Topic, w.CreatedAt, w.Thread, w.Name)
+		if isTopicAggWorker(w) {
+			addTopicAgg(aggs, w.Topic, w.CreatedAt, w.Thread, w.Name)
+		}
 	}
 	needed := make(map[string]*topicAgg, len(aggs))
 	for key, a := range aggs {
@@ -1046,7 +1074,10 @@ type searchFileWatermark struct {
 
 // ---------------------------------------------------------------- backfill
 
-const searchBackfillMarker = "search_index_v2"
+const (
+	searchBackfillPrevMarker = "search_index_v2"
+	searchBackfillMarker     = "search_index_v3"
+)
 
 func (sp *Super) startSearchBackfill() {
 	if sp == nil || sp.db == nil {
@@ -1162,21 +1193,41 @@ func (sp *Super) runSearchBackfill() {
 	if marker == "done" {
 		return
 	}
-	log.Printf("search: starting background index backfill")
-	sp.mu.Lock()
-	pinned := sp.pinnedSetLocked()
-	sp.mu.Unlock()
-	aggs := map[string]*topicAgg{}
-	if !sp.searchBackfillStep("entries", func() error { return sp.backfillEntries(aggs, pinned) }) {
-		return
+	var prevMarker string
+	_ = sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, searchBackfillPrevMarker).Scan(&prevMarker)
+	if prevMarker == "done" {
+		log.Printf("search: starting lightweight topic-only index upgrade")
+		var aggs map[string]*topicAgg
+		if !sp.searchBackfillStep("topics/collect", func() error {
+			collected, err := sp.collectTopicAggsFromDB()
+			if err != nil {
+				return err
+			}
+			aggs = collected
+			return nil
+		}) {
+			return
+		}
+		if !sp.searchBackfillStep("topics", func() error { return sp.backfillTopicDocs(aggs) }) {
+			return
+		}
+	} else {
+		log.Printf("search: starting background index backfill")
+		sp.mu.Lock()
+		pinned := sp.pinnedSetLocked()
+		sp.mu.Unlock()
+		aggs := map[string]*topicAgg{}
+		if !sp.searchBackfillStep("entries", func() error { return sp.backfillEntries(aggs, pinned) }) {
+			return
+		}
+		if !sp.searchBackfillStep("workers/topics", func() error { return sp.backfillWorkersAndTopics(aggs) }) {
+			return
+		}
+		if !sp.searchBackfillStep("topics", func() error { return sp.backfillTopicDocs(aggs) }) {
+			return
+		}
+		sp.syncMemorySearchDocs()
 	}
-	if !sp.searchBackfillStep("workers/topics", func() error { return sp.backfillWorkersAndTopics(aggs) }) {
-		return
-	}
-	if !sp.searchBackfillStep("topics", func() error { return sp.backfillTopicDocs(aggs) }) {
-		return
-	}
-	sp.syncMemorySearchDocs()
 	if sp.searchStopped() {
 		return
 	}
@@ -1189,7 +1240,101 @@ func (sp *Super) runSearchBackfill() {
 	log.Printf("search: background index backfill complete")
 }
 
+// collectTopicAggsFromDB aggregates valid main-thread topic metadata directly
+// from SQLite indexes and lightweight columns without full JSON unmarshaling.
+// Used by the v2->v3 topic-only upgrade path so existing entry/file/worker/
+// thread/memory FTS docs are never rewritten.
+func (sp *Super) collectTopicAggsFromDB() (map[string]*topicAgg, error) {
+	if sp.searchStopped() {
+		return nil, errSearchBackfillStopped
+	}
+	aggs := map[string]*topicAgg{}
+	scanEntries := func(query string, args ...any) error {
+		rows, err := sp.db.Query(query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if sp.searchStopped() {
+				return errSearchBackfillStopped
+			}
+			var id, topic, thread, rawAt string
+			var sec int64
+			if err := rows.Scan(&id, &topic, &thread, &sec, &rawAt); err != nil {
+				return err
+			}
+			if id == "" || !isTopicAggThread(thread) {
+				continue
+			}
+			at, perr := time.Parse(time.RFC3339Nano, rawAt)
+			if perr != nil && sec != 0 {
+				at = time.Unix(sec, 0).UTC()
+			}
+			addTopicAgg(aggs, topic, at, thread, id)
+		}
+		return rows.Err()
+	}
+	if err := scanEntries(`SELECT id, topic, thread, at, COALESCE(json_extract(data,'$.at'),'')
+		FROM entries INDEXED BY entries_topic_at
+		WHERE topic IS NOT NULL AND topic > ''
+		  AND thread IN ('', ?)
+		  AND json_valid(data)
+		  AND COALESCE(json_extract(data,'$.thread'),'') IN ('', ?)
+		  AND json_extract(data,'$.role') IN ('user','calico')`, mainThread, mainThread); err != nil {
+		return nil, err
+	}
+	if err := scanEntries(`SELECT id, COALESCE(json_extract(data,'$.topic'),''), thread, at, COALESCE(json_extract(data,'$.at'),'')
+		FROM entries INDEXED BY entries_topic_null
+		WHERE topic IS NULL
+		  AND thread IN ('', ?)
+		  AND json_valid(data)
+		  AND COALESCE(json_extract(data,'$.thread'),'') IN ('', ?)
+		  AND COALESCE(json_extract(data,'$.topic'),'') != ''
+		  AND json_extract(data,'$.role') IN ('user','calico')`, mainThread, mainThread); err != nil {
+		return nil, err
+	}
+	if sp.searchStopped() {
+		return nil, errSearchBackfillStopped
+	}
+	wrows, err := sp.db.Query(`SELECT name, created_at,
+		COALESCE(json_extract(data,'$.topic'),''),
+		COALESCE(json_extract(data,'$.thread'),''),
+		COALESCE(json_extract(data,'$.created_at'),'')
+		FROM workers
+		WHERE json_valid(data)
+		  AND COALESCE(json_extract(data,'$.topic'),'') != ''
+		  AND COALESCE(json_extract(data,'$.thread'),'') IN ('', ?)`, mainThread)
+	if err != nil {
+		return nil, err
+	}
+	defer wrows.Close()
+	for wrows.Next() {
+		if sp.searchStopped() {
+			return nil, errSearchBackfillStopped
+		}
+		var name, topic, thread, rawAt string
+		var sec int64
+		if err := wrows.Scan(&name, &sec, &topic, &thread, &rawAt); err != nil {
+			return nil, err
+		}
+		if !isTopicAggThread(thread) {
+			continue
+		}
+		at, perr := time.Parse(time.RFC3339Nano, rawAt)
+		if perr != nil && sec != 0 {
+			at = time.Unix(sec, 0).UTC()
+		}
+		addTopicAgg(aggs, topic, at, thread, name)
+	}
+	if err := wrows.Err(); err != nil {
+		return nil, err
+	}
+	return aggs, nil
+}
+
 func (sp *Super) backfillEntries(aggs map[string]*topicAgg, pinned map[string]bool) error {
+	clear(aggs)
 	last := int64(0)
 	for {
 		if sp.searchStopped() {
@@ -1216,7 +1361,11 @@ func (sp *Super) backfillEntries(aggs map[string]*topicAgg, pinned map[string]bo
 			}
 			batch = append(batch, r)
 		}
+		err = rows.Err()
 		rows.Close()
+		if err != nil {
+			return err
+		}
 		if len(batch) == 0 {
 			return nil
 		}
@@ -1228,7 +1377,9 @@ func (sp *Super) backfillEntries(aggs map[string]*topicAgg, pinned map[string]bo
 			if !ok {
 				continue
 			}
-			addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
+			if isTopicAggEntry(e) {
+				addTopicAgg(aggs, e.Topic, e.At, e.Thread, e.ID)
+			}
 			if !searchEntryIndexable(e) {
 				continue
 			}
@@ -1298,7 +1449,11 @@ func (sp *Super) backfillWorkersAndTopics(aggs map[string]*topicAgg) error {
 			workers = append(workers, w)
 		}
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return err
+	}
 	// Read every topic before opening the write transaction: the pool has a
 	// single connection, so a query inside the tx would wait forever.
 	rows, err = sp.db.Query(`SELECT data FROM threads`)
@@ -1317,10 +1472,16 @@ func (sp *Super) backfillWorkersAndTopics(aggs map[string]*topicAgg) error {
 			threads = append(threads, th)
 		}
 	}
+	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return err
+	}
 	docs := make([]searchDoc, 0, len(workers)+len(threads))
 	for _, w := range workers {
-		addTopicAgg(aggs, w.Topic, w.CreatedAt, w.Thread, w.Name)
+		if isTopicAggWorker(w) {
+			addTopicAgg(aggs, w.Topic, w.CreatedAt, w.Thread, w.Name)
+		}
 		docs = append(docs, searchDocForWorker(w))
 	}
 	for _, th := range threads {
@@ -1343,21 +1504,179 @@ func (sp *Super) backfillWorkersAndTopics(aggs map[string]*topicAgg) error {
 	return nil
 }
 
-// backfillTopicDocs indexes the aggregated historical topic vocabulary.
+func topicRouteEqual(a, b string) bool {
+	if a == b {
+		return true
+	}
+	var ra, rb struct {
+		Scope  string `json:"scope"`
+		Topic  string `json:"topic"`
+		Entry  string `json:"entry"`
+		Thread string `json:"thread"`
+	}
+	if json.Unmarshal([]byte(a), &ra) != nil || json.Unmarshal([]byte(b), &rb) != nil {
+		return false
+	}
+	return ra == rb
+}
+
+// backfillTopicDocs reconciles aggregated topic:* docs with search_docs:
+// it holds searchSyncMu (preserving global lock order searchSyncMu -> mu),
+// merges live in-memory entries/workers/pinned topics before computing the
+// keep set, upserts only changed topic:* docs, deletes stale topic:* docs
+// (preserving topic:thread:*), and syncs the in-memory flush cache.
 func (sp *Super) backfillTopicDocs(aggs map[string]*topicAgg) error {
-	docs := topicDocsFromAggs(aggs)
-	for start := 0; start < len(docs); start += 500 {
+	if sp.searchStopped() {
+		return errSearchBackfillStopped
+	}
+	sp.searchSyncMu.Lock()
+	defer sp.searchSyncMu.Unlock()
+
+	merged := make(map[string]*topicAgg, len(aggs))
+	for key, a := range aggs {
+		if a != nil {
+			cp := *a
+			merged[key] = &cp
+		}
+	}
+	var pinnedTopics []string
+	sp.mu.Lock()
+	if sp.st != nil {
+		snap := snapshotSearchStateLocked(sp)
+		pinnedTopics = snap.pinnedTopics
+		sp.mu.Unlock()
+		for i := range snap.entries {
+			e := &snap.entries[i]
+			if isTopicAggEntry(e) {
+				addTopicAgg(merged, e.Topic, e.At, e.Thread, e.ID)
+			}
+		}
+		for i := range snap.workers {
+			w := &snap.workers[i]
+			if isTopicAggWorker(w) {
+				addTopicAgg(merged, w.Topic, w.CreatedAt, w.Thread, w.Name)
+			}
+		}
+	} else {
+		sp.mu.Unlock()
+	}
+
+	docs := topicDocsFromAggs(merged)
+	keep := make(map[string]bool, len(merged)+len(pinnedTopics))
+	docIDs := make([]string, 0, len(docs))
+	for key := range merged {
+		keep["topic:"+key] = true
+	}
+	for _, pin := range normalizePinnedTopics(pinnedTopics) {
+		if id := topicDocID(pin); id != "" {
+			keep[id] = true
+		}
+	}
+	for _, d := range docs {
+		docIDs = append(docIDs, d.DocID)
+	}
+
+	existingHashes, err := loadSearchDocHashes(sp.db, docIDs)
+	if err != nil {
+		return err
+	}
+
+	rows, err := sp.db.Query(`SELECT doc_id, route_json FROM search_docs WHERE kind=? AND doc_id LIKE 'topic:%' AND doc_id NOT LIKE 'topic:thread:%'`, searchKindTopic)
+	if err != nil {
+		return err
+	}
+	existingRoutes := make(map[string]string, len(docs))
+	var stale []string
+	for rows.Next() {
+		var id, routeJSON string
+		if err := rows.Scan(&id, &routeJSON); err != nil {
+			rows.Close()
+			return err
+		}
+		if keep[id] {
+			existingRoutes[id] = routeJSON
+		} else {
+			stale = append(stale, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+
+	toWrite := make([]searchDoc, 0, len(docs))
+	for _, d := range docs {
+		if existingHashes[d.DocID] == d.Hash && topicRouteEqual(existingRoutes[d.DocID], d.RouteJSON) {
+			continue
+		}
+		toWrite = append(toWrite, d)
+	}
+
+	var upserted []searchDoc
+	var deleted []string
+	// Runs before searchSyncMu unlocks (LIFO), preserving lock order searchSyncMu -> mu.
+	defer func() {
+		if len(upserted) == 0 && len(deleted) == 0 {
+			return
+		}
+		sp.mu.Lock()
+		if sp.saved != nil {
+			if sp.saved.search != nil {
+				for _, d := range upserted {
+					sp.saved.search[d.DocID] = d.Hash
+				}
+				for _, id := range deleted {
+					delete(sp.saved.search, id)
+				}
+			}
+			sp.saved.topicAggs = nil
+		}
+		sp.mu.Unlock()
+	}()
+
+	for start := 0; start < len(toWrite); start += 500 {
 		if sp.searchStopped() {
 			return errSearchBackfillStopped
 		}
 		end := start + 500
-		if end > len(docs) {
-			end = len(docs)
+		if end > len(toWrite) {
+			end = len(toWrite)
 		}
-		if err := indexSearchDocs(sp.db, docs[start:end]); err != nil {
+		batch := toWrite[start:end]
+		if err := indexSearchDocs(sp.db, batch); err != nil {
 			return err
 		}
-		time.Sleep(10 * time.Millisecond)
+		upserted = append(upserted, batch...)
+		if end < len(toWrite) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for start := 0; start < len(stale); start += 200 {
+		if sp.searchStopped() {
+			return errSearchBackfillStopped
+		}
+		end := start + 200
+		if end > len(stale) {
+			end = len(stale)
+		}
+		tx, err := sp.db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, id := range stale[start:end] {
+			if err := deleteSearchDoc(tx, id); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		deleted = append(deleted, stale[start:end]...)
+		if end < len(stale) {
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	return nil
 }

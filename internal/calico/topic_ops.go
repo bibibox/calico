@@ -1017,13 +1017,13 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			recordMergeTarget(it.topic)
 		}
 		if toKey != "" && normalizeTopicKey(topic) == toKey &&
-			(it.thread == "" || it.thread == mainThread) &&
-			(it.role == "user" || it.role == "calico") &&
+			isTopicAggThread(it.thread) &&
+			isTopicAggRole(it.role) &&
 			isEarlierTopicRoot(it.id, it.at, p.rootID, p.rootAt) {
 			p.rootID = it.id
 			p.rootAt = it.at
 		}
-		if !req.DryRun {
+		if !req.DryRun && isTopicAggThread(it.thread) && isTopicAggRole(it.role) {
 			addTopicAgg(p.aggs, topic, it.at, it.thread, it.id)
 		}
 	}); err != nil {
@@ -1035,7 +1035,7 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			p.targetWorkers++
 			recordMergeTarget(it.topic)
 		}
-		if !req.DryRun {
+		if !req.DryRun && isTopicAggThread(it.thread) {
 			addTopicAgg(p.aggs, topic, it.at, it.thread, it.id)
 		}
 	}

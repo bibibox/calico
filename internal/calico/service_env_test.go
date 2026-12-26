@@ -712,3 +712,206 @@ func TestCLIServiceSyncEnvDarwinNarrowsLegacyWorkingDirectory(t *testing.T) {
 		t.Fatalf("expected %s to exist, err=%v", wantDir, err)
 	}
 }
+
+func TestCLIServiceSyncEnvClearFlagDarwin(t *testing.T) {
+	oldGOOS := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = oldGOOS })
+
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	mockDir := filepath.Join(tmp, "mockbin")
+	stateDir := filepath.Join(tmp, "launchd-state")
+	agentDir := filepath.Join(home, "Library", "LaunchAgents")
+	for _, d := range []string{home, mockDir, stateDir, agentDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launchctlMock := "#!/bin/sh\n" +
+		"state=" + shellQuote(stateDir) + "\n" +
+		`echo "$*" >> "$state/calls.log"` + "\n" +
+		`case "$1" in` + "\n" +
+		`  bootout) touch "$state/gone" ;;` + "\n" +
+		`  print) [ -f "$state/gone" ] && exit 1 || exit 0 ;;` + "\n" +
+		`  bootstrap) rm -f "$state/gone" ;;` + "\n" +
+		`esac` + "\n" +
+		"exit 0\n"
+	if err := writeExecFile(filepath.Join(mockDir, "launchctl"), []byte(launchctlMock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", mockDir+":"+os.Getenv("PATH"))
+
+	plistPath := filepath.Join(agentDir, "com.calico.hub.plist")
+	stalePlist := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.calico.hub</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- keep comment even if it mentions HTTP_PROXY -->
+    <key>PATH</key><string>/usr/local/bin:/usr/bin:/bin</string>
+    <key>CALICO_CUSTOM</key><string>keep-me</string>
+    <key>DEBUG_FLAG</key><true/>
+    <key>http_proxy</key><string>http://127.0.0.1:7890</string>
+    <key>HTTP_PROXY</key><string>http://127.0.0.1:7890</string>
+    <key>https_proxy</key><string>http://127.0.0.1:7890</string>
+    <key>HTTPS_PROXY</key><string>http://127.0.0.1:7890</string>
+    <key>all_proxy</key><string>socks5://127.0.0.1:7891</string>
+    <key>ALL_PROXY</key><string>socks5://127.0.0.1:7891</string>
+    <key>no_proxy</key><string>127.0.0.1,localhost,::1</string>
+    <key>NO_PROXY</key><string>127.0.0.1,localhost,::1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>`
+	if err := os.WriteFile(plistPath, []byte(stalePlist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Without --clear and empty shell proxy -> conservative no-op (never deletes proxy or restarts without consent).
+	outNoop := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub"}, []string{"PATH=/usr/bin"}, outNoop); err != nil {
+		t.Fatalf("no-clear empty env failed: %v", err)
+	}
+	if !strings.Contains(outNoop.String(), "未修改任何服务配置") || !strings.Contains(outNoop.String(), "--clear") {
+		t.Fatalf("expected conservative no-op message with --clear hint, got:\n%s", outNoop.String())
+	}
+	if got, _ := os.ReadFile(plistPath); string(got) != stalePlist {
+		t.Fatalf("without --clear, plist must remain byte-identical")
+	}
+	if calls := readMockLog(t, filepath.Join(stateDir, "calls.log")); calls != "" {
+		t.Fatalf("without --clear, launchctl must not be called, got:\n%s", calls)
+	}
+
+	// 2) Explicit --clear --dry-run reports cleanup without mutating plist or calling launchctl.
+	dry := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub", Clear: true, DryRun: true}, []string{"PATH=/usr/bin"}, dry); err != nil {
+		t.Fatalf("--clear --dry-run failed: %v", err)
+	}
+	if !strings.Contains(dry.String(), "[dry-run]") {
+		t.Fatalf("expected [dry-run] output, got:\n%s", dry.String())
+	}
+	if afterDry, _ := os.ReadFile(plistPath); string(afterDry) != stalePlist {
+		t.Fatalf("--clear --dry-run must not mutate plist")
+	}
+
+	// 3) Explicit --clear removes all 8 managed proxy keys, preserves comments + non-string + custom keys, and reloads launchd.
+	outClear := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub", Clear: true}, []string{"PATH=/usr/bin"}, outClear); err != nil {
+		t.Fatalf("darwin --clear failed: %v\n%s", err, outClear.String())
+	}
+	gotClean, _ := os.ReadFile(plistPath)
+	sClean := string(gotClean)
+	for _, k := range proxyEnvNames {
+		if strings.Contains(sClean, "<key>"+k+"</key>") {
+			t.Errorf("managed proxy key %q survived --clear:\n%s", k, sClean)
+		}
+	}
+	for _, keep := range []string{
+		`<!-- keep comment even if it mentions HTTP_PROXY -->`,
+		`<key>PATH</key><string>/usr/local/bin:/usr/bin:/bin</string>`,
+		`<key>CALICO_CUSTOM</key><string>keep-me</string>`,
+		`<key>DEBUG_FLAG</key><true/>`,
+	} {
+		if !strings.Contains(sClean, keep) {
+			t.Errorf("non-proxy item %q lost during --clear:\n%s", keep, sClean)
+		}
+	}
+	calls := readMockLog(t, filepath.Join(stateDir, "calls.log"))
+	if !strings.Contains(calls, "bootout gui/") || !strings.Contains(calls, "bootstrap gui/") {
+		t.Fatalf("expected launchctl bootout+bootstrap reload after --clear, got:\n%s", calls)
+	}
+
+	// 4) Second --clear on clean plist is idempotent with 0 launchctl calls.
+	_ = os.Remove(filepath.Join(stateDir, "calls.log"))
+	outIdem := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub", Clear: true}, []string{"PATH=/usr/bin"}, outIdem); err != nil {
+		t.Fatalf("idempotent --clear failed: %v", err)
+	}
+	if !strings.Contains(outIdem.String(), "无需清理") {
+		t.Fatalf("expected idempotent no-op on clean plist, got:\n%s", outIdem.String())
+	}
+	if calls2 := readMockLog(t, filepath.Join(stateDir, "calls.log")); calls2 != "" {
+		t.Fatalf("idempotent --clear must not invoke launchctl, got:\n%s", calls2)
+	}
+}
+
+func TestCLIServiceSyncEnvClearFlagLinux(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	config := filepath.Join(tmp, "config")
+	mockDir := filepath.Join(tmp, "mockbin")
+	logPath := filepath.Join(tmp, "systemctl-calls.log")
+	unitDir := filepath.Join(config, "systemd", "user")
+	dropinDir := filepath.Join(unitDir, "calico-hub.service.d")
+	for _, d := range []string{home, config, mockDir, unitDir, dropinDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMockSystemctl(t, mockDir, logPath)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("PATH", mockDir+":"+os.Getenv("PATH"))
+
+	unitFile := filepath.Join(unitDir, "calico-hub.service")
+	dropinFile := filepath.Join(dropinDir, proxyDropinName)
+	mainUnit := `[Unit]
+Description=Calico hub
+
+[Service]
+ExecStart="/usr/local/bin/calico" "serve"
+Environment="CALICO_CUSTOM=keep-me"
+Restart=always
+`
+	dropinBody := renderSystemdProxyDropin([]envKV{{Key: "HTTPS_PROXY", Value: "http://127.0.0.1:7890"}})
+	if err := os.WriteFile(unitFile, []byte(mainUnit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropinFile, []byte(dropinBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Without --clear and empty proxy env -> conservative no-op (drop-in untouched, 0 systemctl calls).
+	outNoop := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub"}, []string{"PATH=/usr/bin"}, outNoop); err != nil {
+		t.Fatalf("no-clear empty env failed: %v", err)
+	}
+	if _, err := os.Stat(dropinFile); err != nil {
+		t.Fatalf("without --clear, drop-in must remain intact: %v", err)
+	}
+	if calls := readMockLog(t, logPath); calls != "" {
+		t.Fatalf("without --clear, systemctl must not be invoked, got:\n%s", calls)
+	}
+
+	// 2) Explicit --clear removes ONLY the managed drop-in, never modifies main .service unit, and reloads systemctl.
+	outClear := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "auto", Clear: true}, []string{"PATH=/usr/bin"}, outClear); err != nil {
+		t.Fatalf("linux --clear failed: %v\n%s", err, outClear.String())
+	}
+	if _, err := os.Stat(dropinFile); !os.IsNotExist(err) {
+		t.Fatalf("drop-in must be removed by --clear, stat err=%v", err)
+	}
+	if gotUnit, _ := os.ReadFile(unitFile); string(gotUnit) != mainUnit {
+		t.Fatalf("main .service unit must NEVER be modified by sync-env --clear")
+	}
+	calls := readMockLog(t, logPath)
+	if !strings.Contains(calls, "--user daemon-reload") || !strings.Contains(calls, "--user restart calico-hub") {
+		t.Fatalf("expected daemon-reload and restart after --clear, got:\n%s", calls)
+	}
+
+	// 3) Second --clear with no drop-in is idempotent with 0 systemctl restart calls.
+	_ = os.Remove(logPath)
+	outIdem := &strings.Builder{}
+	if err := runServiceSyncEnv(serviceSyncOptions{Target: "hub", Clear: true}, []string{"PATH=/usr/bin"}, outIdem); err != nil {
+		t.Fatalf("idempotent linux --clear failed: %v", err)
+	}
+	if !strings.Contains(outIdem.String(), "无需清理") {
+		t.Fatalf("expected idempotent no-op, got:\n%s", outIdem.String())
+	}
+	if calls2 := readMockLog(t, logPath); calls2 != "" {
+		t.Fatalf("idempotent --clear must not invoke systemctl, got:\n%s", calls2)
+	}
+}

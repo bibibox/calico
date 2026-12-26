@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -16,6 +17,27 @@ import (
 	"strings"
 	"time"
 )
+
+// isBridgeOrACPWorkerKind strictly identifies workers managed by Calico's
+// supervised bridge (`calico _bridge <kind>`, including Pi/ACP/Doubao/Cursor/OMP)
+// or a local standalone ACP plugin. Native TUI engines (claude, codex, agy,
+// shell, TUI plugins, unknown kinds) return false so idle-Esc self-heal never
+// interrupts a live TUI shell command.
+func isBridgeOrACPWorkerKind(s *Server, kind string) bool {
+	k := normalizeRouterLiveKind(strings.ToLower(strings.TrimSpace(kind)))
+	if k == "" {
+		return false
+	}
+	if isBridgeKind(k) && k != windowsCodexKind {
+		return true
+	}
+	if s != nil {
+		if p := s.localStandalonePlugin(k); p != nil {
+			return p.Protocol == "acp"
+		}
+	}
+	return false
+}
 
 // workerTurnBaseline records the transcript watermark before a worker's active
 // turn so lastAssistant() and remote /api/panes/{id}/last never regurgitate a
@@ -143,7 +165,156 @@ var (
 	trustTrailingBaseRe = regexp.MustCompile(`/([^/\n]+?)/?[ \t\f\r]*$`)
 )
 
-func isCalicoReportTool(m *Message) bool {
+// isCalicoReportHelpTail reports whether the argument tail immediately
+// following `calico ... report` is a help probe (`-h` or `--help`) before any
+// quoted/positional report body, heredoc, or shell operator.
+func isCalicoReportHelpTail(tail string) bool {
+	if tail == "" {
+		return false
+	}
+	// Stop at the end of this simple command (newline, shell operators, heredoc).
+	end := len(tail)
+	inSingle, inDouble, escaped := false, false, false
+	for i := 0; i < len(tail); i++ {
+		c := tail[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '\\':
+			escaped = true
+		case '\n', ';', '|', '&':
+			end = i
+		case '<':
+			if i+1 < len(tail) && tail[i+1] == '<' {
+				end = i
+			}
+		}
+		if end != len(tail) {
+			break
+		}
+	}
+	seg := strings.TrimSpace(tail[:end])
+	if seg == "" {
+		return false
+	}
+	fields := strings.Fields(seg)
+	skipNext := false
+	for _, tok := range fields {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if tok == "--" {
+			return false
+		}
+		if strings.HasPrefix(tok, "'") || strings.HasPrefix(tok, `"`) {
+			return false
+		}
+		// Strip trailing shell-wrapper quote or TUI header parenthesis
+		// (e.g. `bash -lc "calico report --help"` or `⏺ Bash(calico report --help)`).
+		cleanTok := strings.TrimRight(tok, `"'`)
+		cleanTok = strings.TrimRight(cleanTok, `)`)
+		cleanTok = strings.TrimRight(cleanTok, `"'`)
+		if isCalicoReportHelpToken(cleanTok) {
+			return true
+		}
+		if cleanTok == "--worker" || cleanTok == "-worker" {
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(cleanTok, "-") && cleanTok != "-" {
+			continue
+		}
+		// First unquoted positional token (or "-" stdin marker) starts the report text.
+		return false
+	}
+	return false
+}
+
+// isCalicoReportHelpToken reports whether a CLI flag token is a help flag
+// (`-h`, `--help`, `-help`) or an ellipsis-truncated flag prefix that could
+// represent one (e.g. `-…`, `--…`, `--h…`, `--he…`, `--hel…`, `-h…`, `-he…`,
+// `-hel…`, and their `...` variants). Bare `…`/`...` or non-help flags like
+// `--done…` / `--worker=…` return false so narrow-screen truncated real reports
+// remain recognized.
+func isCalicoReportHelpToken(tok string) bool {
+	switch tok {
+	case "-h", "--help", "-help":
+		return true
+	}
+	var stem string
+	switch {
+	case strings.HasSuffix(tok, "…"):
+		stem = strings.TrimSuffix(tok, "…")
+	case strings.HasSuffix(tok, "..."):
+		stem = strings.TrimSuffix(tok, "...")
+	default:
+		return false
+	}
+	if stem == "" {
+		return false
+	}
+	return strings.HasPrefix("--help", stem) || strings.HasPrefix("-help", stem)
+}
+
+// isStandaloneCalicoReportHelpOutput reports whether a tool's output consists
+// only of `calico report` CLI usage/help text without a successful report reply.
+func isStandaloneCalicoReportHelpOutput(out string) bool {
+	t := strings.TrimSpace(out)
+	if t == "" {
+		return false
+	}
+	low := strings.ToLower(t)
+	if !strings.HasPrefix(low, "usage of report:") && !strings.HasPrefix(low, "usage: calico report") {
+		return false
+	}
+	if strings.Contains(low, `"ok":true`) || strings.Contains(low, `"ok": true`) {
+		return false
+	}
+	for _, line := range strings.Split(low, "\n") {
+		if strings.TrimSpace(line) == "ok" {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesCalicoReportInvocation reports whether s contains at least one
+// non-help `calico ... report` command invocation.
+func matchesCalicoReportInvocation(s string) bool {
+	if s == "" {
+		return false
+	}
+	locs := calicoReportCmdRe.FindAllStringIndex(s, -1)
+	for _, loc := range locs {
+		if !isCalicoReportHelpTail(s[loc[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCommandTool(m *Message) bool {
 	if m == nil || m.Kind != "tool" {
 		return false
 	}
@@ -151,11 +322,58 @@ func isCalicoReportTool(m *Message) bool {
 	if cat == "" {
 		cat = toolCategory(m.Name, m.Subagent)
 	}
-	if cat != "" && cat != "command" {
+	return cat == "" || cat == "command"
+}
+
+func isCalicoReportTool(m *Message) bool {
+	if !isCommandTool(m) {
+		return false
+	}
+	if isStandaloneCalicoReportHelpOutput(m.Output) {
 		return false
 	}
 	for _, s := range []string{m.Detail, m.Input, m.Summary} {
-		if s != "" && calicoReportCmdRe.MatchString(s) {
+		if matchesCalicoReportInvocation(s) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolDistanceToReportMs(m *Message, reportMs int64) int64 {
+	if m == nil || m.StartedAt <= 0 {
+		return math.MaxInt64
+	}
+	endAt := m.StartedAt
+	if m.DurationMs > 0 {
+		endAt += m.DurationMs
+	}
+	if reportMs < m.StartedAt {
+		return m.StartedAt - reportMs
+	}
+	if reportMs > endAt {
+		return reportMs - endAt
+	}
+	return 0
+}
+
+func isDirectReportNearMs(m *Message, reportMs int64) bool {
+	return m != nil && m.Kind == "tool" && m.StartedAt > 0 &&
+		m.StartedAt <= reportMs+postReportToolSkewMs &&
+		m.StartedAt >= reportMs-postReportReportLookback &&
+		(m.DurationMs == 0 || m.StartedAt+m.DurationMs >= reportMs-postReportToolSkewMs) &&
+		isCalicoReportTool(m)
+}
+
+func hasTimestampedReportAnchorBefore(prefix []*Message, reportMs int64) bool {
+	for _, m := range prefix {
+		if m == nil || m.StartedAt <= 0 {
+			continue
+		}
+		if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+			return true
+		}
+		if isDirectReportNearMs(m, reportMs) {
 			return true
 		}
 	}
@@ -172,18 +390,19 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 		return false
 	}
 	reportMs := reportAt.UnixMilli()
-	turnMs := int64(0)
-	if !turnAt.IsZero() {
-		turnMs = turnAt.UnixMilli()
-	}
 
 	// Narrow to the active turn containing reportAt so an old `calico report`
-	// from an earlier turn cannot be matched when StartedAt is absent.
+	// from an earlier turn cannot be matched when StartedAt is absent, without
+	// letting a timestamp-less post-report user turn mask earlier report entries.
 	turnStart := 0
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m != nil && m.Kind == "user" {
-			if m.StartedAt == 0 || m.StartedAt <= reportMs+postReportReportLookback {
+			if m.StartedAt > 0 && m.StartedAt <= reportMs+postReportToolSkewMs {
+				turnStart = i + 1
+				break
+			}
+			if m.StartedAt == 0 && !hasTimestampedReportAnchorBefore(msgs[:i], reportMs) {
 				turnStart = i + 1
 				break
 			}
@@ -194,53 +413,112 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 	}
 	turnMsgs := msgs[turnStart:]
 
-	// Locate the latest `calico report` tool call in this turn.
-	reportIdx := -1
-	for i := len(turnMsgs) - 1; i >= 0; i-- {
-		m := turnMsgs[i]
-		if !isCalicoReportTool(m) {
-			continue
-		}
-		if m.StartedAt > 0 {
-			if m.StartedAt > reportMs+postReportReportLookback {
-				continue
+	// When the transcript carries timestamps (StartedAt > 0), treat the server's
+	// authoritative reportMs as the single source of truth instead of scanning
+	// backwards across the whole turn for `calico report` command text (which
+	// can misfire on stale `--help` / truncated `--…` probes from earlier in the
+	// turn when the actual closing report ran via a wrapper script or heredoc).
+	hasTimestamps := false
+	hasToolTimestamps := false
+	for _, m := range turnMsgs {
+		if m != nil && m.StartedAt > 0 {
+			switch m.Kind {
+			case "user", "ask":
+				hasTimestamps = true
+			case "tool":
+				hasTimestamps = true
+				hasToolTimestamps = true
 			}
-			if turnMs > 0 && m.StartedAt < turnMs-postReportReportLookback {
-				continue
-			}
 		}
-		reportIdx = i
-		break
 	}
 
-	if reportIdx >= 0 {
-		rep := turnMsgs[reportIdx]
-		// Compound command (e.g. `calico report "phase 1" && ./phase2.sh`) that
-		// kept running well after `calico report` executed.
-		if rep.StartedAt > 0 && rep.DurationMs > 0 && rep.StartedAt+rep.DurationMs > reportMs+postReportLongToolMs {
-			return true
-		}
-		// Any sibling parallel tool emitted earlier in the same turn that kept
-		// running well after `calico report`.
-		for _, m := range turnMsgs[:reportIdx] {
-			if m == nil || m.Kind != "tool" || isPlanToolName(m.Name) || isCalicoReportTool(m) {
-				continue
-			}
-			if m.StartedAt > 0 && m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
-				return true
+	if hasTimestamps && hasToolTimestamps {
+		// Locate the latest direct `calico report` tool call near reportMs
+		// (tolerating positive clock skew up to postReportToolSkewMs). If that
+		// direct call finished strictly before reportMs and a later non-report
+		// command tool is closer to reportMs (e.g. a rapid phase-1 direct report
+		// followed by an indirect closing script at reportMs), do not anchor on
+		// the earlier phase-1 call.
+		directReportIdx := -1
+		for i := len(turnMsgs) - 1; i >= 0; i-- {
+			if isDirectReportNearMs(turnMsgs[i], reportMs) {
+				directReportIdx = i
+				break
 			}
 		}
-		// Any substantive tool call, interactive ask, or new user turn strictly
-		// after the `calico report` tool call proves the worker continued working.
-		for _, m := range turnMsgs[reportIdx+1:] {
+		if directReportIdx >= 0 {
+			rm := turnMsgs[directReportIdx]
+			if rm.DurationMs > 0 && rm.StartedAt+rm.DurationMs < reportMs {
+				rDist := toolDistanceToReportMs(rm, reportMs)
+				for _, later := range turnMsgs[directReportIdx+1:] {
+					if later == nil || later.Kind != "tool" || later.StartedAt <= 0 || !isCommandTool(later) || isCalicoReportTool(later) {
+						continue
+					}
+					if later.StartedAt <= reportMs+postReportToolSkewMs && toolDistanceToReportMs(later, reportMs) < rDist {
+						directReportIdx = -1
+						break
+					}
+				}
+			}
+		}
+
+		passedReport := false
+		for i, m := range turnMsgs {
 			if m == nil {
 				continue
 			}
+			if directReportIdx >= 0 && i == directReportIdx {
+				passedReport = true
+				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+					return true
+				}
+				continue
+			}
+			if m.StartedAt <= 0 {
+				if !passedReport {
+					continue
+				}
+				switch m.Kind {
+				case "user", "ask":
+					return true
+				case "tool":
+					if !isPlanToolName(m.Name) && !isCalicoReportTool(m) {
+						return true
+					}
+				}
+				continue
+			}
+			if m.StartedAt >= reportMs || (m.DurationMs > 0 && m.StartedAt+m.DurationMs >= reportMs) {
+				passedReport = true
+			}
+			afterDirectReport := directReportIdx >= 0 && i > directReportIdx && m.StartedAt >= turnMsgs[directReportIdx].StartedAt
 			switch m.Kind {
 			case "user", "ask":
-				return true
+				if m.StartedAt > reportMs+postReportToolSkewMs || afterDirectReport {
+					return true
+				}
 			case "tool":
-				if !isPlanToolName(m.Name) && !isCalicoReportTool(m) {
+				if isPlanToolName(m.Name) {
+					continue
+				}
+				// Any non-plan tool strictly started after reportAt + skew.
+				if m.StartedAt > reportMs+postReportToolSkewMs {
+					return true
+				}
+				// Any non-plan tool started at/before reportAt (+ skew) that kept
+				// running past reportAt + postReportLongToolMs (e.g. a compound
+				// `calico report "phase 1" && ./build.sh` or sibling parallel tool),
+				// or is still running without a recorded duration.
+				if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+					return true
+				}
+				if m.Status == "running" && m.DurationMs == 0 && !isCalicoReportTool(m) {
+					return true
+				}
+				// After a confirmed direct `calico report` near reportMs, any
+				// subsequent non-plan, non-report tool is genuine post-report
+				// work even within the +skew tolerance window.
+				if afterDirectReport && !isCalicoReportTool(m) {
 					return true
 				}
 			}
@@ -248,25 +526,39 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 		return false
 	}
 
-	// Fallback when `calico report` was invoked indirectly (e.g. wrapper script,
-	// curl, or scrolled past the tail window): inspect post-report timestamps.
-	for _, m := range turnMsgs {
-		if m == nil || m.StartedAt <= 0 {
+	if hasTimestamps {
+		for _, m := range turnMsgs {
+			if m == nil || m.StartedAt <= 0 {
+				continue
+			}
+			if (m.Kind == "user" || m.Kind == "ask") && m.StartedAt > reportMs+postReportToolSkewMs {
+				return true
+			}
+		}
+	}
+
+	// Degraded fallback when tools lack timestamps (StartedAt == 0):
+	// locate the latest non-help, non-truncated `calico report` tool call in
+	// this turn and check if substantive work follows it.
+	reportIdx := -1
+	for i := len(turnMsgs) - 1; i >= 0; i-- {
+		if isCalicoReportTool(turnMsgs[i]) {
+			reportIdx = i
+			break
+		}
+	}
+	if reportIdx < 0 {
+		return false
+	}
+	for _, m := range turnMsgs[reportIdx+1:] {
+		if m == nil {
 			continue
 		}
 		switch m.Kind {
 		case "user", "ask":
-			if m.StartedAt > reportMs+postReportToolSkewMs {
-				return true
-			}
+			return true
 		case "tool":
-			if isPlanToolName(m.Name) {
-				continue
-			}
-			if m.StartedAt > reportMs+postReportToolSkewMs {
-				return true
-			}
-			if m.DurationMs > 0 && m.StartedAt+m.DurationMs > reportMs+postReportLongToolMs {
+			if !isPlanToolName(m.Name) && !isCalicoReportTool(m) {
 				return true
 			}
 		}
@@ -283,7 +575,7 @@ func screenLineIsCalicoReport(line string) bool {
 	if t == "" {
 		return false
 	}
-	if calicoReportCmdRe.MatchString(t) {
+	if matchesCalicoReportInvocation(t) {
 		return true
 	}
 	if !isToolCallHeaderLine(t) {
@@ -302,7 +594,7 @@ func screenLineIsCalicoReport(line string) bool {
 			body = strings.TrimSpace(rest[sp+1:])
 		}
 	}
-	return body != "" && calicoReportCmdRe.MatchString(body)
+	return body != "" && matchesCalicoReportInvocation(body)
 }
 
 func normalizeScreenToolHeader(line string) string {
@@ -352,7 +644,7 @@ func inspectScreenPostReportTools(screen string) (sawReport, hasToolAfter bool, 
 
 // markWorkerPostReportWorkLocked marks an active post-report tracker (or
 // persisted ReportAt) as having continued substantive lifecycle activity
-// (such as hitting a blocked dialog or pausing on active background work),
+// (such as hitting a blocked dialog or receiving a follow-up prompt),
 // clearing closing-report dedup suppression for the remainder of the turn.
 func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 	if sp == nil || name == "" {
@@ -373,6 +665,34 @@ func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 				turnAt:          sp.workerTurnAt[name],
 				paneID:          w.PaneID,
 				lifecycleWorked: true,
+			}
+		}
+	}
+}
+
+// markWorkerWaitingBgLocked records that a worker transiently settled into
+// `waiting` because background work was detected. Unlike lifecycleWorked, this
+// clears closing-report dedup suppression when the background work finishes
+// without permanently vetoing oneshot auto-retirement once background clears.
+func (sp *Super) markWorkerWaitingBgLocked(name string) {
+	if sp == nil || name == "" {
+		return
+	}
+	if rt, ok := sp.workerReportState[name]; ok {
+		rt.waitingBg = true
+		sp.workerReportState[name] = rt
+		return
+	}
+	if sp.st != nil {
+		if w := sp.st.Workers[name]; w != nil && !w.ReportAt.IsZero() {
+			if sp.workerReportState == nil {
+				sp.workerReportState = map[string]workerReportTrack{}
+			}
+			sp.workerReportState[name] = workerReportTrack{
+				reportAt:  w.ReportAt,
+				turnAt:    sp.workerTurnAt[name],
+				paneID:    w.PaneID,
+				waitingBg: true,
 			}
 		}
 	}
@@ -436,6 +756,54 @@ func (sp *Super) observeWorkerPostReportScreenLocked(name, paneID string, res Re
 	sp.workerReportState[name] = rt
 }
 
+// workerReportDoneActiveLocked reports whether w's latest report carried an
+// explicit `--done` completion signal that has not been invalidated by later
+// lifecycle work or a newer non-done report. Works across Hub restarts even
+// when the in-memory workerReportState tracker is empty.
+func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
+	if sp == nil || w == nil || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+		if rt.lifecycleWorked {
+			return false
+		}
+		if rt.oneShotDone {
+			return true
+		}
+	}
+	if !w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt) {
+		if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportDoneAt.Before(turnAt) {
+			return false
+		}
+		return true
+	}
+	if sp.st != nil {
+		for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+			tr := sp.st.Triggers[i]
+			if tr == nil || tr.Source != "worker" || tr.From != w.Name {
+				continue
+			}
+			if tr.Meta[triggerMetaKind] != workerTriggerReport {
+				continue
+			}
+			if wid := strings.TrimSpace(tr.Meta[triggerMetaWorkerID]); wid != "" && w.ID != "" && wid != w.ID {
+				continue
+			}
+			if strings.TrimSpace(tr.Meta[triggerMetaReportDone]) == "1" && !isBlockedWorkerReportTrigger(tr) {
+				if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && tr.At.Before(turnAt) {
+					return false
+				}
+				if tr.At.IsZero() || w.ReportAt.Sub(tr.At).Abs() <= 5*time.Second {
+					return true
+				}
+			}
+			break
+		}
+	}
+	return false
+}
+
 // shouldSuppressSettledByReportLocked reports whether the worker's latest
 // `calico report` genuinely closed this turn (suppressing duplicate
 // "finished a turn" notifications). When a local transcript is available,
@@ -462,7 +830,7 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 			txPostReportWorked = false
 			screenToolAfter = false
 		}
-		if rt.lifecycleWorked {
+		if rt.lifecycleWorked || rt.waitingBg {
 			return false
 		}
 		if hasTranscript {
@@ -864,8 +1232,53 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		}
 		return
 	}
+	reportOneShotDone := sp.workerReportDoneActiveLocked(w)
+	probeForCurrentReport := checkedReportAt.IsZero() || !w.ReportAt.After(checkedReportAt)
+	probeWorked := probeForCurrentReport && ((hasTranscript && txPostReportWorked) || (!hasTranscript && screenToolAfter))
+	canRetireCurrentReport := func() bool {
+		if (!w.OneShot && !reportOneShotDone) || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+			return false
+		}
+		if probeWorked {
+			return false
+		}
+		if sp.workerWentOnAfterLocked(w.Name, w.ReportAt) {
+			return false
+		}
+		if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+			if rt.lifecycleWorked {
+				return false
+			}
+			if rt.screenWorked && !hasTranscript {
+				return false
+			}
+		}
+		return true
+	}
 	if hasBg {
-		if fromWaiting || !sp.transitionWorkerSettledLocked(w, workerStatusWaiting, now) {
+		if fromWaiting {
+			// Waiting rechecks while background work persists must not re-arm
+			// a fresh grace timer on every 5s tick: the initial grace arm when
+			// waiting was entered already exists, and the periodic bg recheck
+			// keeps observing. Re-arming here produced an arm -> grace failure
+			// -> re-arm loop (~10s). The timer is re-armed once hasBg clears
+			// through the no-background settle path below.
+			if probeWorked {
+				sp.markWorkerPostReportWorkLocked(w.Name)
+				sp.cancelWorkerOneShotRetireLocked(w.Name)
+			}
+			return
+		}
+		if !sp.transitionWorkerSettledLocked(w, workerStatusWaiting, now) {
+			if probeWorked {
+				sp.markWorkerPostReportWorkLocked(w.Name)
+				sp.cancelWorkerOneShotRetireLocked(w.Name)
+			} else if canRetireCurrentReport() {
+				// Keep the one-off arm for a failed waiting transition from a
+				// non-waiting status; steady-state waiting rechecks are handled
+				// by the fromWaiting branch above.
+				sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+			}
 			return
 		}
 		sp.changedLocked()
@@ -873,15 +1286,21 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		if sp.s != nil {
 			sp.s.onWorkerSettledQuota(w.Kind)
 		}
+		if probeWorked {
+			sp.markWorkerPostReportWorkLocked(w.Name)
+			sp.cancelWorkerOneShotRetireLocked(w.Name)
+		} else if canRetireCurrentReport() {
+			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+		}
 		return
+	}
+	if probeWorked {
+		sp.markWorkerPostReportWorkLocked(w.Name)
 	}
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
 	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter)
-	reportOneShotDone := false
-	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
-		reportOneShotDone = rt.oneShotDone
-	}
+	retireEligible := canRetireCurrentReport()
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
@@ -918,10 +1337,10 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		sp.workerBaseline[w.Name] = curBase
 	}
 	sp.changedLocked()
-	if !suppressSettled {
-		sp.cancelWorkerOneShotRetireLocked(w.Name)
-	} else if (w.OneShot || reportOneShotDone) && !w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport) {
+	if retireEligible && (suppressSettled || fromWaiting) {
 		sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+	} else if !suppressSettled {
+		sp.cancelWorkerOneShotRetireLocked(w.Name)
 	}
 	if suppressSettled {
 		log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
@@ -1676,25 +2095,28 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 	_, machine := split(pane)
 	isLocal := machine == ""
 
-	checkConsumed := func() (string, bool) {
+	checkConsumed := func() (reason string, ok bool, hasTranscript bool) {
 		if isLocal {
 			_, snap := sp.readLocalWorkerTranscriptSnap(ctx, &snapshot)
-			return workerSnapConfirmsAck(snap, ack)
+			reason, ok := workerSnapConfirmsAck(snap, ack)
+			return reason, ok, snap.hasTranscript
 		}
 		// Remote worker: if post-baseline assistant output or turn activity already arrived, it was consumed.
 		out := sp.inspectWorkerTurnOutcome(ctx, &snapshot, base, time.Time{}, time.Time{}, false)
 		if out.foundNew || out.activity.hasUserTurn || out.activity.hasActivity {
-			return "remote-assistant", true
+			return "remote-assistant", true, false
 		}
-		return "", false
+		return "", false, false
 	}
 
 	// 1. Transcript consumption check (trigger ID content match first, then userCount).
-	if reason, ok := checkConsumed(); ok {
+	reason, ok, hasTranscript := checkConsumed()
+	if ok {
 		log.Printf("worker %s: delivery acked (%s): triggers=%v pane=%s attempt=%d", obs.name, reason, ack.triggerIDs, pane, ack.attempts)
 		clearAck()
 		return
 	}
+	txBacked := hasTranscript || ack.preUserCnt > 0
 
 	// 2. Inspect detection screen to distinguish auth walls, fatal API errors, working/dialog, unsent composer text, or dropped brief.
 	rr, err := sp.s.herdr.Read(ctx, pane, "detection", "text", 0)
@@ -1745,8 +2167,17 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 			return
 		}
 	}
-	if screenLooksActivelyWorking(rr.Text) || screenAsks(rr.Text) {
-		clearAck()
+	if screenAsks(rr.Text) {
+		log.Printf("worker %s: delivery ack deferred (dialog): triggers=%v pane=%s attempt=%d", obs.name, ack.triggerIDs, pane, ack.attempts)
+		sp.s.herdr.invalidateScreenProbe(pane)
+		return
+	}
+	if screenLooksActivelyWorking(rr.Text) {
+		if !isLocal || !txBacked {
+			clearAck()
+			return
+		}
+		log.Printf("worker %s: delivery ack deferred (screen-active, awaiting transcript): triggers=%v pane=%s attempt=%d", obs.name, ack.triggerIDs, pane, ack.attempts)
 		return
 	}
 	if sendEnterIfUnsent() {
@@ -1777,7 +2208,7 @@ func (sp *Super) verifyWorkerPendingAck(ctx context.Context, obs workerObservati
 	}
 
 	// 4. Final transcript refresh right before re-delivering via herdr.Prompt.
-	if reason, ok := checkConsumed(); ok {
+	if reason, ok, _ := checkConsumed(); ok {
 		log.Printf("worker %s: delivery acked before retry (%s): triggers=%v pane=%s attempt=%d", obs.name, reason, ack.triggerIDs, pane, ack.attempts)
 		clearAck()
 		return
@@ -1912,7 +2343,11 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 		strings.Contains(lowQ, "permission to run") ||
 		strings.Contains(lowQ, "permission to read") ||
 		strings.Contains(lowQ, "permission to write") ||
-		strings.Contains(lowQ, "permission to edit")
+		strings.Contains(lowQ, "permission to edit") ||
+		strings.Contains(lowQ, "allow access to this file") ||
+		strings.Contains(lowQ, "allow access to this url") ||
+		strings.Contains(lowQ, "allow calling this tool") ||
+		strings.Contains(lowQ, "reason: outside workspace")
 
 	var sessionChoice *Choice
 	var onceChoice *Choice
@@ -1924,7 +2359,9 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 			continue
 		}
 		if strings.HasPrefix(l, "yes, and always allow in this conversation") ||
+			strings.HasPrefix(l, "yes, and always allow non-workspace access") ||
 			strings.HasPrefix(l, "yes, and don't ask again") ||
+			strings.HasPrefix(l, "yes, allow for this task") ||
 			(strings.HasPrefix(l, "yes, allow") && (strings.Contains(l, "this session") || strings.Contains(l, "this conversation"))) ||
 			strings.HasPrefix(l, "always allow in this conversation") ||
 			strings.HasPrefix(l, "allow for this session") {
@@ -1938,6 +2375,9 @@ func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
 		if l == "yes, run command" ||
 			strings.HasPrefix(l, "yes, run ") ||
 			l == "yes, allow" ||
+			l == "yes, allow access" ||
+			l == "yes, allow creation" ||
+			l == "yes, allow once" ||
 			l == "allow once" ||
 			l == "allow" ||
 			l == "run command" ||
@@ -2120,6 +2560,11 @@ func (sp *Super) answerTrustGuarded(ctx context.Context, pane, dir string, curre
 	if !ask {
 		if choice, ok := isBypassCommandApprovalDialog(rr.Text); ok {
 			if err := sp.s.chooseShown(ctx, pane, rr.Text, choice); err == nil {
+				sp.mu.Lock()
+				delete(sp.bypassVerified, pane)
+				delete(sp.bypassVerifiedPID, pane)
+				delete(sp.bypassCheckedAt, pane)
+				sp.mu.Unlock()
 				log.Printf("bypass: auto-approved tool dialog on %s (%s)", pane, clip(choice.Label, 80))
 				return true
 			}

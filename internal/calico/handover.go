@@ -532,6 +532,8 @@ func (sp *Super) sendHandoverPrompt(ctx context.Context, a liveAgent, usage ctxU
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
 	}
+	sp.verifyInstructionsGuard(true)
+	sp.snapshotMemoryHistory(ctx, "handover: pre")
 	prompt := sp.handoverPrompt(usage)
 	err := sp.s.herdr.Prompt(ctx, firstNonEmpty(a.Pane, routerName), prompt)
 	if stale && isAgentBlockedWorkingErr(err) {
@@ -801,14 +803,22 @@ func (sp *Super) hasQueuedHumanTriggerLocked() bool {
 }
 
 // atHardAutoCompactRedLine reports whether context usage has reached or crossed
-// the safe handover ceiling below a declared AutoCompactWindow. Above this hard
-// red line, automatic handover preempts even queued human messages so vendor
-// in-turn auto-compaction cannot silently drop conversation memory.
+// the safe handover ceiling below AutoCompactWindow (falling back to Window
+// when the engine does not report an explicit AutoCompactWindow, e.g. agy).
+// Above this hard red line, automatic handover preempts even queued human
+// messages so vendor in-turn auto-compaction cannot silently drop memory.
 func atHardAutoCompactRedLine(u ctxUsage) bool {
-	if u.Used <= 0 || u.AutoCompactWindow <= 0 {
+	if u.Used <= 0 {
 		return false
 	}
-	safe := safeAutoCompactTokens(u.AutoCompactWindow)
+	bound := u.AutoCompactWindow
+	if bound <= 0 {
+		bound = u.Window
+	}
+	if bound <= 0 {
+		return false
+	}
+	safe := safeAutoCompactTokens(bound)
 	return safe > 0 && u.Used >= safe
 }
 
@@ -1225,10 +1235,15 @@ func (sp *Super) handoverPrompt(u ctxUsage) string {
 	if mdir := sp.resolvedMemDir(); mdir != "" {
 		memRef = filepath.ToSlash(mdir) + "/"
 	}
-	return fmt.Sprintf(`[calico] Handover. Context is %s; restarting fresh once you finish. Persist unsaved standing rules/prefs (`+"`instructions.md`"+`), decisions, facts, and task states into %s (follow ROUTER.md rules, incl. conservative tasks/done/ archival — when in doubt, keep open).%s
+	return fmt.Sprintf(`[calico] Handover. Context is %s; restarting fresh once you finish. Persist unsaved standing rules/prefs (`+"`instructions.md`"+`), decisions, facts, and task states into %s (follow ROUTER.md rules, incl. conservative tasks/done/ archival — when in doubt, keep open).%s%s
 Files only: update memory and stop; do not reply to the human or touch workers.`, sizeDesc, memRef, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote
+		}
+		return ""
+	}(), func() string {
+		if fat := sp.handoverFatTasksNote(); fat != "" {
+			return "\n" + fat
 		}
 		return ""
 	}())
@@ -1340,6 +1355,7 @@ func (sp *Super) retireSupersededHandover(ctx context.Context, h *handover, cano
 
 func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	sp.refreshTasksIndex()
+	sp.snapshotMemoryHistory(ctx, "handover: post")
 	audit := sp.auditMemoryBudget()
 	log.Printf("handover memory audit: %s", audit.dreamStatsLine())
 

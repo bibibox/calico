@@ -901,3 +901,391 @@ func TestWorkerErrorDetectsGenericACPRPCAndMissingLLMConfig(t *testing.T) {
 		t.Fatal("isAgentErrLine must match 'has no LLM config'")
 	}
 }
+
+func TestAgyNonWorkspaceFileApprovalBypassAutoPass(t *testing.T) {
+	t.Parallel()
+
+	fileScreen := strings.Join([]string{
+		"Allow access to this file?",
+		"  /etc/hosts",
+		"  Reason: outside workspace",
+		"",
+		"  1. Yes, allow access",
+		"  2. Yes, and always allow non-workspace access",
+		"  3. No, deny access",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+	}, "\n")
+
+	picked, ok := isBypassCommandApprovalDialog(fileScreen)
+	if !ok {
+		t.Fatal("expected isBypassCommandApprovalDialog to match agy Allow access to this file? dialog")
+	}
+	if picked.Text != "2" || !strings.Contains(strings.ToLower(picked.Label), "always allow non-workspace access") {
+		t.Fatalf("picked choice = %+v, want option 2 (always allow non-workspace access)", picked)
+	}
+
+	urlScreen := strings.Join([]string{
+		"Allow access to this URL?",
+		"  https://example.com/docs",
+		"",
+		"  1. Yes, allow once",
+		"  2. Yes, allow for this task",
+		"  3. No, deny access",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+	}, "\n")
+	pickedURL, ok := isBypassCommandApprovalDialog(urlScreen)
+	if !ok || pickedURL.Text != "2" {
+		t.Fatalf("URL dialog choice = (%+v, %v), want option 2 (Yes, allow for this task)", pickedURL, ok)
+	}
+
+	toolScreen := strings.Join([]string{
+		"Allow calling this tool?",
+		"  create_artifact",
+		"",
+		"  1. Yes, allow creation",
+		"  2. Yes, and always allow non-workspace access (persist to settings.json)",
+		"  3. No, deny",
+		"",
+		"  ↑/↓ Navigate · enter Confirm",
+	}, "\n")
+	pickedTool, ok := isBypassCommandApprovalDialog(toolScreen)
+	if !ok || pickedTool.Text != "1" || !strings.EqualFold(pickedTool.Label, "Yes, allow creation") {
+		t.Fatalf("tool dialog must skip persist-to-settings option and pick option 1, got (%+v, %v)", pickedTool, ok)
+	}
+
+	// Human design question must never false-positive.
+	humanQuestion := strings.Join([]string{
+		"Which storage layout should we adopt?",
+		"  1. Yes, split tables by tenant",
+		"  2. No, keep a single shared table",
+		"  ↑/↓ Navigate · enter Confirm",
+	}, "\n")
+	if c, ok := isBypassCommandApprovalDialog(humanQuestion); ok {
+		t.Fatalf("human design question must not be auto-approved, got %+v", c)
+	}
+
+	// End-to-end answerTrustGuarded: untouched under AskPermissions=true,
+	// auto-approved + invalidates sp.bypassVerified[pane] under AskPermissions=false.
+	var mu sync.Mutex
+	var sentText []string
+	dial := func(ctx context.Context) (net.Conn, error) {
+		c1, c2 := net.Pipe()
+		go func() {
+			defer c2.Close()
+			line, err := bufio.NewReader(c2).ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID     string         `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+			}
+			_ = json.Unmarshal(line, &req)
+			env := map[string]any{"id": req.ID, "result": map[string]any{"ok": true}}
+			switch req.Method {
+			case "pane.read":
+				env["result"] = map[string]any{"read": map[string]any{"text": fileScreen, "revision": 1}}
+			case "pane.send_text":
+				mu.Lock()
+				if s, ok := req.Params["text"].(string); ok {
+					sentText = append(sentText, s)
+				}
+				mu.Unlock()
+			}
+			b, _ := json.Marshal(env)
+			_, _ = c2.Write(append(b, '\n'))
+		}()
+		return c1, nil
+	}
+
+	dir := t.TempDir()
+	h := &Herdr{
+		local:  &Machine{ID: "", Name: "hub", Home: dir, Local: true, Online: true, conn: &herdrConn{dial: dial}},
+		remote: map[string]*Machine{},
+	}
+	srv := &Server{herdr: h, home: dir, web: fstest.MapFS{}}
+	sp := &Super{
+		s:   srv,
+		dir: dir,
+		st:  defaultState(dir),
+		workerRuntime: workerRuntime{
+			bypassVerified:    map[string]bool{"w1:p1": true},
+			bypassVerifiedPID: map[string]int{"w1:p1": 4242},
+		},
+	}
+
+	sp.st.Settings.AskPermissions = true
+	if sp.answerTrust(context.Background(), "w1:p1", dir) {
+		t.Fatal("answerTrust must not auto-approve file access dialog when AskPermissions=true")
+	}
+	if !sp.bypassVerified["w1:p1"] {
+		t.Fatal("bypassVerified must remain unchanged when AskPermissions=true")
+	}
+
+	sp.st.Settings.AskPermissions = false
+	sp.lastTrust = nil
+	if !sp.answerTrust(context.Background(), "w1:p1", dir) {
+		t.Fatal("answerTrust must auto-approve agy Allow access to this file? dialog in bypass mode")
+	}
+	mu.Lock()
+	gotText := append([]string(nil), sentText...)
+	mu.Unlock()
+	if len(gotText) != 1 || gotText[0] != "2" {
+		t.Fatalf("sent text = %v, want [\"2\"]", gotText)
+	}
+	sp.mu.Lock()
+	stillVerified := sp.bypassVerified["w1:p1"]
+	stillPID := sp.bypassVerifiedPID["w1:p1"]
+	sp.mu.Unlock()
+	if stillVerified || stillPID != 0 {
+		t.Fatalf("auto-approving tool dialog must invalidate bypassVerified and PID: verified=%v pid=%d", stillVerified, stillPID)
+	}
+}
+
+func TestBypassVerifiedInvalidatedOnTransparentHerdrReconnect(t *testing.T) {
+	origBootWait := herdrBootWait
+	origReconnWait := herdrReconnectWait
+	origPoll := herdrDialPollInterval
+	origRetry := herdrRetryDelay
+	origStartFn := startHerdrServerFn
+	origStarted := herdrStarted.Load()
+	t.Cleanup(func() {
+		herdrBootWait = origBootWait
+		herdrReconnectWait = origReconnWait
+		herdrDialPollInterval = origPoll
+		herdrRetryDelay = origRetry
+		startHerdrServerFn = origStartFn
+		herdrStarted.Store(origStarted)
+	})
+	herdrBootWait = 2 * time.Second
+	herdrReconnectWait = 2 * time.Second
+	herdrDialPollInterval = 20 * time.Millisecond
+	herdrRetryDelay = 20 * time.Millisecond
+	startHerdrServerFn = func(herdrStartRequest) bool { return false }
+
+	sockDir, err := os.MkdirTemp("/tmp", "calico-reconn-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "herdr.sock")
+
+	dir := t.TempDir()
+	routerDir := filepath.Join(dir, "router")
+	if err := os.MkdirAll(routerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	type mockPane struct {
+		name   string
+		paneID string
+		wsID   string
+		kind   string
+		status string
+		cwd    string
+		sess   string
+		pid    int
+		argv   []string
+	}
+	var mu sync.Mutex
+	panes := []mockPane{{
+		name: routerName, paneID: "wr1:p1", wsID: "wr1", kind: "agy", status: "idle",
+		cwd: routerDir, sess: "sess-1", pid: 1001,
+		argv: []string{"agy", "--conversation", "sess-1", "--model", "gemini-4-neon-medium", "--dangerously-skip-permissions"},
+	}}
+	startedArgs := map[string][]string{}
+	nextWS := 20
+
+	handler := func(method string, params map[string]any) (any, *HerdrError, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case "agent.list":
+			var as []map[string]any
+			for _, p := range panes {
+				as = append(as, map[string]any{
+					"name":              p.name,
+					"pane_id":           p.paneID,
+					"workspace_id":      p.wsID,
+					"agent":             p.kind,
+					"agent_status":      p.status,
+					"cwd":               p.cwd,
+					"interactive_ready": true,
+					"agent_session":     map[string]any{"kind": "id", "value": p.sess},
+				})
+			}
+			return map[string]any{"agents": as}, nil, false
+		case "pane.get":
+			pid, _ := params["pane_id"].(string)
+			for _, p := range panes {
+				if p.paneID == pid {
+					return map[string]any{"pane": map[string]any{"pane_id": p.paneID, "workspace_id": p.wsID}}, nil, false
+				}
+			}
+		case "pane.read":
+			return map[string]any{"read": map[string]any{"text": "❯ \n", "revision": 1}}, nil, false
+		case "workspace.list":
+			var wss []map[string]any
+			for _, p := range panes {
+				wss = append(wss, map[string]any{"workspace_id": p.wsID, "label": routerLabel})
+			}
+			return map[string]any{"workspaces": wss}, nil, false
+		case "pane.process_info":
+			pid, _ := params["pane_id"].(string)
+			for _, p := range panes {
+				if p.paneID == pid {
+					return map[string]any{
+						"process_info": map[string]any{
+							"pane_id": pid,
+							"foreground_processes": []map[string]any{
+								{"pid": p.pid, "name": p.kind, "argv": p.argv},
+							},
+						},
+					}, nil, false
+				}
+			}
+		case "workspace.close":
+			wsID, _ := params["workspace_id"].(string)
+			kept := panes[:0]
+			for _, p := range panes {
+				if p.wsID != wsID {
+					kept = append(kept, p)
+				}
+			}
+			panes = kept
+		case "workspace.create":
+			nextWS++
+			wsID := fmt.Sprintf("w-heal-%d", nextWS)
+			paneID := wsID + ":p1"
+			cwd, _ := params["cwd"].(string)
+			panes = append(panes, mockPane{paneID: paneID, wsID: wsID, cwd: cwd, status: "idle", pid: 3000 + nextWS})
+			return map[string]any{
+				"workspace": map[string]any{"workspace_id": wsID},
+				"root_pane": map[string]any{"pane_id": paneID},
+			}, nil, false
+		case "agent.start":
+			pid, _ := params["pane_id"].(string)
+			name, _ := params["name"].(string)
+			kind, _ := params["kind"].(string)
+			var args []string
+			if raw, ok := params["args"].([]any); ok {
+				for _, v := range raw {
+					if s, ok := v.(string); ok {
+						args = append(args, s)
+					}
+				}
+			}
+			startedArgs[name] = append([]string(nil), args...)
+			for i := range panes {
+				if panes[i].paneID == pid {
+					panes[i].name = name
+					panes[i].kind = kind
+					panes[i].status = "idle"
+					panes[i].sess = "sess-1"
+					panes[i].argv = append([]string{kind}, args...)
+				}
+			}
+		}
+		return map[string]any{"ok": true}, nil, false
+	}
+
+	stop1 := startFakeHerdrSocket(t, sock, handler)
+	h := newHerdr(sock, "hub", dir)
+	h.local.Agents = []string{"agy"}
+	srv := &Server{herdr: h, home: dir, web: fstest.MapFS{}}
+	st := defaultState(dir)
+	st.Settings.AskPermissions = false
+	st.Settings.RouterKind = "agy"
+	st.Settings.RouterModel = "gemini-4-neon-medium"
+	testNow := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	sp := &Super{
+		s: srv, dir: dir, bin: "calico", st: st,
+		nowFn: func() time.Time { return testNow },
+		subs:  map[chan struct{}]bool{},
+		workerRuntime: workerRuntime{
+			lastScreen:            map[string]screenMark{},
+			transcripts:           map[string]*transcript{},
+			noAgent:               map[string]time.Time{},
+			bypassRecheckInterval: 30 * time.Second,
+		},
+		deliveryQueue: deliveryQueue{
+			sayDedup: map[string]sayReceipt{},
+		},
+	}
+	srv.sup = sp
+
+	// Tick 1: healthy pane wr1:p1 is verified with PID 1001.
+	sp.tickRouter(context.Background())
+	sp.mu.Lock()
+	v1 := sp.bypassVerified["wr1:p1"]
+	pid1 := sp.bypassVerifiedPID["wr1:p1"]
+	sp.mu.Unlock()
+	if !v1 || pid1 != 1001 {
+		t.Fatalf("expected wr1:p1 verified with PID 1001, got verified=%v pid=%d", v1, pid1)
+	}
+
+	// Simulate transparent herdr restart: close socket briefly, then rebind with
+	// the SAME pane_id wr1:p1 restored as bare `agy --conversation sess-1`.
+	stop1()
+	mu.Lock()
+	panes[0].pid = 2002
+	panes[0].argv = []string{"agy", "--conversation", "sess-1"}
+	mu.Unlock()
+
+	var stop2Mu sync.Mutex
+	var stop2 func()
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		s2 := startFakeHerdrSocket(t, sock, handler)
+		stop2Mu.Lock()
+		stop2 = s2
+		stop2Mu.Unlock()
+	}()
+	t.Cleanup(func() {
+		stop2Mu.Lock()
+		s2 := stop2
+		stop2Mu.Unlock()
+		if s2 != nil {
+			s2()
+		}
+	})
+
+	// Tick 2: dialHerdrWithConfig transparently reconnects so localOK stays true,
+	// reconnect epoch advances -> bypassVerified invalidated -> self-heal relaunches with bypass flag.
+	sp.tickRouter(context.Background())
+	mu.Lock()
+	relaunch1 := append([]string(nil), startedArgs[routerName]...)
+	currentPane := panes[0].paneID
+	mu.Unlock()
+	if !slices.Contains(relaunch1, "--dangerously-skip-permissions") || !slices.Contains(relaunch1, "sess-1") {
+		t.Fatalf("expected transparent reconnect to trigger bypass self-heal, got agent.start args=%v", relaunch1)
+	}
+	if sp.herdrWasDown {
+		t.Fatal("transparent reconnect should have kept localOK=true (herdrWasDown=false)")
+	}
+
+	// Part B: zero-drop external handoff replacing PID on the same pane_id.
+	// Advance past bypassRecheckInterval so PID verification runs and records new PID,
+	// then replace PID + strip flags without dropping the socket.
+	testNow = testNow.Add(31 * time.Second)
+	sp.tickRouter(context.Background()) // records PID for currentPane
+	mu.Lock()
+	panes[0].pid = 4004
+	panes[0].argv = []string{"agy", "--conversation", "sess-1"}
+	delete(startedArgs, routerName)
+	mu.Unlock()
+
+	testNow = testNow.Add(31 * time.Second)
+	sp.tickRouter(context.Background())
+	mu.Lock()
+	relaunch2 := append([]string(nil), startedArgs[routerName]...)
+	nextPane := panes[0].paneID
+	mu.Unlock()
+	if !slices.Contains(relaunch2, "--dangerously-skip-permissions") || nextPane == currentPane {
+		t.Fatalf("expected PID change on same pane %s to invalidate bypassVerified and self-heal, got args=%v pane=%s",
+			currentPane, relaunch2, nextPane)
+	}
+}

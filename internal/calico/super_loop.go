@@ -83,6 +83,7 @@ func (sp *Super) Run(ctx context.Context) {
 			}
 			sp.cancelPendingUpdate(false, false)
 			sp.stopRouterDebounceTimer()
+			sp.cancelWaitingWorkerSpawns()
 			sp.cancelAllWorkerRetries()
 			sp.cancelAllWorkerOneShotRetires()
 			sp.waitTimerChecks()
@@ -779,7 +780,18 @@ func (sp *Super) tickRouter(parent context.Context) bool {
 		sp.herdrWasDown = false
 		sp.routerLaunchAt = time.Time{}
 		sp.bypassVerified = nil
+		sp.bypassVerifiedPID = nil
+		sp.bypassCheckedAt = nil
 		log.Printf("super: local herdr reconnected")
+	}
+	if sp.s != nil && sp.s.herdr != nil {
+		if epoch := sp.s.herdr.localReconnectEpoch(); epoch != sp.lastHerdrReconnectEpoch {
+			sp.lastHerdrReconnectEpoch = epoch
+			sp.bypassVerified = nil
+			sp.bypassVerifiedPID = nil
+			sp.bypassCheckedAt = nil
+			log.Printf("super: local herdr reconnect epoch advanced (%d); re-verifying bypass flags", epoch)
+		}
 	}
 	dueChecks := sp.fireDueTimersLocked(now)
 	sp.routeQueuedTriggersLocked(&plan)
@@ -957,8 +969,14 @@ func (sp *Super) tickWorker(parent, ctx context.Context, name string, live, byPa
 	// Starting workers with a pane also need the startup watchdog if herdr
 	// still sees an empty shell or a CLI that has not become interactive.
 	ref = sp.workerRefLocked(w)
-	if !plan.paused && w != nil && w.Status == workerStatusStarting && len(plan.startingChecks) == 0 && !w.CreatedAt.IsZero() && now.Sub(w.CreatedAt) >= sp.startupSoftTimeout() {
-		plan.startingChecks = append(plan.startingChecks, ref)
+	if !plan.paused && w != nil && w.Status == workerStatusStarting && !sp.isWorkerSlotWaitingLocked(w) && len(plan.startingChecks) == 0 && !w.CreatedAt.IsZero() {
+		startAt := w.CreatedAt
+		if acq := sp.workerSlotAcquiredAt[w.Name]; !acq.IsZero() && acq.After(startAt) {
+			startAt = acq
+		}
+		if now.Sub(startAt) >= sp.startupSoftTimeout() {
+			plan.startingChecks = append(plan.startingChecks, ref)
+		}
 	}
 	sp.mu.Unlock()
 
@@ -1306,7 +1324,7 @@ func (sp *Super) reconcileWorkerTickLocked(w *Worker, live, liveByPane map[strin
 }
 
 func (sp *Super) reconcileMissingWorkerLocked(w *Worker, snapAt, now time.Time, plan *tickPlan) {
-	if sp.bypassRelaunching[w.Name] {
+	if sp.bypassRelaunching[w.Name] || (w.Status == workerStatusRetrying && sp.workerRetryTimers[w.Name] != nil) {
 		return
 	}
 	if w.Status == "starting" {
@@ -1836,6 +1854,9 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 	sp.mu.Lock()
 	held := sp.routerHeldLocked() // since this very tick (routerSettled)
 	retrying := sp.routerRetrying || sp.routerNudgeGraceActiveLocked()
+	// Not one with a turn on: the network may be back, and closing it would drop that turn.
+	needNetRebuild := (sp.routerNeedsNetRebuild || (sp.routerErr != nil && sp.routerErr.Code == "network")) &&
+		(a.Status != "working" || stale) && sp.routerAskedAt.IsZero() && len(sp.routerPendingAck) == 0
 	sp.mu.Unlock()
 	if held {
 		return
@@ -1853,7 +1874,41 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 		sp.mu.Unlock()
 		return
 	}
-	if !busy && sp.shouldDeferDeliveryForHandover(len(fromHuman(list)) > 0, now) {
+	hasHuman := len(fromHuman(list)) > 0
+	if needNetRebuild && hasHuman && a.Status != "starting" {
+		rctx, rcancel := context.WithTimeout(parent, 90*time.Second)
+		rebuilt, _, newPane, _ := sp.relaunchRouterLossless(rctx, a.Pane, a.Kind, a.Session, "network-recover", true)
+		rcancel()
+		if !rebuilt {
+			sp.mu.Lock()
+			sp.routerLaunchAt = sp.now()
+			sp.mu.Unlock()
+			return
+		}
+		sp.mu.Lock()
+		sp.routerNeedsNetRebuild = false
+		if sp.routerErr != nil && sp.routerErr.Code == "network" {
+			sp.routerErr = nil
+		}
+		sp.routerRetries = 0
+		sp.cancelRouterRetryLocked()
+		if sp.routerFresh { // no session to resume: a new one never saw them
+			sp.requeueBlockedLocked()
+		} else {
+			sp.clearBlockedTriggersLocked()
+		}
+		sp.changedLocked()
+		sp.mu.Unlock()
+		if newPane != "" {
+			a.Pane = newPane
+		}
+		a.Status = "idle"
+		a.Ready = true
+		stale = false
+		busy = false
+		live[routerName] = a
+	}
+	if !busy && sp.shouldDeferDeliveryForHandover(hasHuman, now) {
 		return
 	}
 	if !busy && sp.maybeRotateIdleColdRouter(ctx, live, stale, now) {
@@ -1904,6 +1959,26 @@ func (sp *Super) reconcileLiveBypassFlags(ctx context.Context, live map[string]l
 	return sp.reconcileBypassFlags(ctx, ctx, live, localOK, now)
 }
 
+const defaultBypassRecheckInterval = 30 * time.Second
+
+func (sp *Super) bypassRecheckEvery() time.Duration {
+	if sp != nil && sp.bypassRecheckInterval > 0 {
+		return sp.bypassRecheckInterval
+	}
+	return defaultBypassRecheckInterval
+}
+
+func (sp *Super) bypassNeedsCheckLocked(pane string, now time.Time) bool {
+	if !sp.bypassVerified[pane] {
+		return true
+	}
+	lastCheck := sp.bypassCheckedAt[pane]
+	if sp.bypassVerifiedPID[pane] == 0 {
+		return !lastCheck.IsZero() && !now.IsZero() && now.Sub(lastCheck) >= sp.bypassRecheckEvery()
+	}
+	return lastCheck.IsZero() || (!now.IsZero() && now.Sub(lastCheck) >= sp.bypassRecheckEvery())
+}
+
 func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[string]liveAgent, localOK bool, now time.Time) bool {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil {
 		return false
@@ -1917,6 +1992,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 		status      string
 		session     string
 		wantModel   string
+		prevPID     int
 		needsHeal   bool
 		canRelaunch bool
 	}
@@ -1942,7 +2018,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 		needsHeal := sp.routerNeedsBypassRelaunch && (sp.routerBypassPane == "" || sp.routerBypassPane == ra.Pane)
 		if isStandaloneCustomKind(eff.RouterKind) {
 			// Standalone plugin router is managed by its plugin manifest rather than native CLI relaunch.
-		} else if isNativeBypassCheckedKind(rk) && (needsHeal || !sp.bypassVerified[ra.Pane]) {
+		} else if isNativeBypassCheckedKind(rk) && (needsHeal || sp.bypassNeedsCheckLocked(ra.Pane, now)) {
 			idle := (ra.Status == "idle" || ra.Status == "done") && sp.routerAskedAt.IsZero() && !sp.routerRetrying && sp.routerNudgeInFlight == nil
 			sess := strings.TrimSpace(ra.Session)
 			if sess == "" && needsHeal && sp.routerBypassSession != "" {
@@ -1956,6 +2032,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 				status:      ra.Status,
 				session:     sess,
 				wantModel:   strings.TrimSpace(eff.RouterModel),
+				prevPID:     sp.bypassVerifiedPID[ra.Pane],
 				needsHeal:   needsHeal,
 				canRelaunch: idle,
 			})
@@ -1980,7 +2057,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			continue
 		}
 		needs := sp.workerNeedsBypassRelaunch[w.Name]
-		if !needs && sp.bypassVerified[a.Pane] {
+		if !needs && !sp.bypassNeedsCheckLocked(a.Pane, now) {
 			continue
 		}
 		sess := strings.TrimSpace(a.Session)
@@ -1995,6 +2072,7 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			kind:        wk,
 			status:      a.Status,
 			session:     sess,
+			prevPID:     sp.bypassVerifiedPID[a.Pane],
 			needsHeal:   needs,
 			canRelaunch: idle,
 		})
@@ -2021,6 +2099,15 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 			if matched == nil {
 				continue
 			}
+			if c.prevPID > 0 && matched.PID > 0 && matched.PID != c.prevPID {
+				sp.mu.Lock()
+				delete(sp.bypassVerified, c.pane)
+				delete(sp.bypassVerifiedPID, c.pane)
+				delete(sp.bypassCheckedAt, c.pane)
+				sp.mu.Unlock()
+				log.Printf("bypass self-heal: native process PID changed on %s (%s, pane=%s, pid=%d->%d); re-verifying launch flags",
+					c.name, c.kind, c.pane, c.prevPID, matched.PID)
+			}
 			argv := processArgv(*matched)
 			if len(argv) == 0 {
 				continue
@@ -2039,6 +2126,18 @@ func (sp *Super) reconcileBypassFlags(ctx, parent context.Context, live map[stri
 						sp.bypassVerified = map[string]bool{}
 					}
 					sp.bypassVerified[c.pane] = true
+					if matched.PID > 0 {
+						if sp.bypassVerifiedPID == nil {
+							sp.bypassVerifiedPID = map[string]int{}
+						}
+						sp.bypassVerifiedPID[c.pane] = matched.PID
+					}
+					if !now.IsZero() {
+						if sp.bypassCheckedAt == nil {
+							sp.bypassCheckedAt = map[string]time.Time{}
+						}
+						sp.bypassCheckedAt[c.pane] = now
+					}
 				}
 				sp.mu.Unlock()
 				continue

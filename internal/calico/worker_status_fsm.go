@@ -219,7 +219,8 @@ func isAllowedWorkerStatusTransition(from, to, reason string) bool {
 	case workerTransitionGCStarted, workerTransitionGCAborted:
 		return from == to
 	case workerTransitionGCHibernated:
-		return (from == workerStatusIdle || from == workerStatusDone) && (to == workerStatusIdle || to == workerStatusDone)
+		return (from == workerStatusIdle || from == workerStatusDone || (from == workerStatusWaiting && to == workerStatusDone)) &&
+			(to == workerStatusIdle || to == workerStatusDone)
 	case workerTransitionGCReapFault:
 		return to == workerStatusFailed && workerStatusTransitions[from][to]
 	}
@@ -287,6 +288,9 @@ func (sp *Super) clearWorkerEndedRuntimeLocked(name string) {
 	delete(sp.workerReportState, name)
 	delete(sp.workerStaleWorking, name)
 	delete(sp.authWallPending, name)
+	delete(sp.workerSlotWaiting, name)
+	delete(sp.workerSlotAcquiredAt, name)
+	sp.notifyEngineSlotLocked()
 }
 
 // commitWorkerTransitionLocked validates the proposed lifecycle fields before
@@ -321,7 +325,7 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 	}
 	w.Session, w.stopEpoch = candidate.Session, candidate.stopEpoch
 	w.LastError, w.Note, w.RetryCount = candidate.LastError, candidate.Note, candidate.RetryCount
-	w.LastReport, w.ReportAt = candidate.LastReport, candidate.ReportAt
+	w.LastReport, w.ReportAt, w.ReportDoneAt = candidate.LastReport, candidate.ReportAt, candidate.ReportDoneAt
 	if sp == nil || reason == workerTransitionStopRequested || reason == workerTransitionStopRollback {
 		return true
 	}
@@ -353,6 +357,9 @@ func (sp *Super) commitWorkerTransitionLocked(w *Worker, candidate Worker, next,
 	}
 	if next != workerStatusError && next != workerStatusRetrying {
 		delete(sp.workerStaleWorking, name)
+	}
+	if !isActiveWorkingWorker(w) {
+		sp.notifyEngineSlotLocked()
 	}
 	return true
 }

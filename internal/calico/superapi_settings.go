@@ -265,6 +265,14 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "自动下班时间只能是 30 分钟到 24 小时，每 15 分钟一档", "code": "invalid_off_duty_minutes"})
 		return
 	}
+	if patch.fields["engine_max_concurrent"] {
+		caps, err := normalizeAndValidateEngineMaxConcurrent(patch.values.EngineMaxConcurrent)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "invalid_engine_max_concurrent"})
+			return
+		}
+		patch.values.EngineMaxConcurrent = caps
+	}
 	if patch.fields["default_web_plugin"] {
 		id := strings.ToLower(strings.TrimSpace(patch.values.DefaultWebPlugin))
 		patch.values.DefaultWebPlugin = id
@@ -280,7 +288,7 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 	var resolvedSwitchIDs []string
 	var resolvedSwitchSummary string
 	var syncMgr *IntegrationManager
-	var wakeRouter bool
+	var wakeRouter, restartRouter bool
 	sp.mu.Lock()
 	prev := sp.st.Settings
 	ns := patch.merge(prev)
@@ -301,12 +309,21 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		if routerPrimaryChanged || patch.clearFallback {
 			sp.clearRouterFallbackLocked()
-			if !sp.routerHeldLocked() { // else they start it again (routerHeld)
-				sp.routerErr = nil
+			// A retry being sent goes on: the new settings follow its turn.
+			if !sp.routerRetrying || !sp.routerRetryNextAt.IsZero() {
+				if sp.routerRetrying {
+					sp.clearRouterErrLocked()
+					if restartRouter = len(sp.routerBlockedTriggersLocked()) > 0; restartRouter {
+						sp.hubDeliveries++ // a Hub update waits for it
+					}
+				} else if !sp.routerHeldLocked() { // else they start it again (routerHeld)
+					sp.routerErr = nil
+				}
+				sp.routerNeedsNetRebuild = false
+				sp.routerLaunchAt = time.Time{}
+				sp.routerRetries = 0
+				sp.cancelRouterRetryLocked()
 			}
-			sp.routerLaunchAt = time.Time{}
-			sp.routerRetries = 0
-			sp.cancelRouterRetryLocked()
 			resolvedSwitchSummary = "已切至 " + sp.formatRouterTargetLabel(ns.RouterKind, ns.RouterModel)
 			resolvedSwitchIDs = sp.resolveOpenSwitchCardsLocked(resolvedSwitchSummary, time.Now())
 			syncMgr = sp.integrations
@@ -317,11 +334,11 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		sp.st.Settings = ns
 		s.seen.setOffDutyWait(ns.offDutyWait())
 		effNext := sp.effectiveRouterSettingsLocked()
-		if !routerLaunchEqual(routerLaunchOf(effPrev), routerLaunchOf(effNext)) {
+		if !routerLaunchEqual(sp.routerLaunchConfigFor(effPrev), sp.routerLaunchConfigFor(effNext)) {
 			sp.pendingHandoverRetryAfter = time.Time{}
 			wakeRouter = true
 			if sp.routerLaunchLocked() == nil {
-				prevLaunch := routerLaunchOf(effPrev)
+				prevLaunch := sp.routerLaunchConfigFor(effPrev)
 				if run := sp.routerRunLocked(); run != nil {
 					prevLaunch.Model, prevLaunch.Effort = run[0], run[1]
 				}
@@ -330,6 +347,9 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 		}
 		if prev.Paused && !ns.Paused {
 			wakeRouter = true
+		}
+		if patch.fields["engine_max_concurrent"] || (prev.Paused && !ns.Paused) {
+			sp.notifyEngineSlotLocked()
 		}
 		sp.changedLocked()
 	}
@@ -360,7 +380,14 @@ func (s *Server) writeSettings(w http.ResponseWriter, patch settingsPatch, mode 
 			log.Printf("router files: %v", err)
 		}
 	}
-	if wakeRouter {
+	if restartRouter { // with the new settings, and what it had not answered
+		go func() {
+			defer sp.finishHubDelivery()
+			if err := sp.RestartRouter(context.Background()); err != nil {
+				log.Printf("settings: restart router: %v", err)
+			}
+		}()
+	} else if wakeRouter {
 		sp.wakeRouterLoop()
 	}
 	if prevAutoUpdate && !nextAutoUpdate {
@@ -468,6 +495,11 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 	if len(ns.EngineDefaultEfforts) > 0 {
 		if norm, err := normalizeAndValidateEngineDefaultEfforts(ns.EngineDefaultEfforts); err == nil {
 			ns.EngineDefaultEfforts = norm
+		}
+	}
+	if len(ns.EngineMaxConcurrent) > 0 {
+		if norm, err := normalizeAndValidateEngineMaxConcurrent(ns.EngineMaxConcurrent); err == nil {
+			ns.EngineMaxConcurrent = norm
 		}
 	}
 	ns.migrateReply()

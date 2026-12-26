@@ -2,6 +2,7 @@ package calico
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -351,6 +352,11 @@ func (m *LocalPluginManager) previewUpdateAll(ctx context.Context) (LocalPluginB
 			stagedByID:    stagedByID,
 		}
 		m.mu.Lock()
+		if m.stopped {
+			m.mu.Unlock()
+			bpv.cleanupTempDirs()
+			return LocalPluginBatchUpdateResponse{}, errors.New("plugin manager stopped")
+		}
 		m.pruneExpiredPreviewsLocked(time.Now())
 		m.batchPreviews[tok] = bpv
 		m.mu.Unlock()

@@ -851,6 +851,51 @@ func (m *LocalPluginManager) pruneExpiredPreviewsLocked(now time.Time) {
 	}
 }
 
+func (m *LocalPluginManager) cleanupAllPreviewsLocked() {
+	for tok, pv := range m.previews {
+		if pv.tempDir != "" {
+			_ = os.RemoveAll(pv.tempDir)
+		}
+		delete(m.previews, tok)
+	}
+	for tok, bpv := range m.batchPreviews {
+		bpv.cleanupTempDirs()
+		delete(m.batchPreviews, tok)
+	}
+}
+
+// cleanupStalePluginPreviewDirs removes orphaned calico-plugin-preview-*
+// directories under baseDir whose modification time is older than ttl.
+// Fresh/active directories and non-directory entries (including symlinks)
+// are left untouched.
+func cleanupStalePluginPreviewDirs(baseDir string, ttl time.Duration, now time.Time) int {
+	if strings.TrimSpace(baseDir) == "" || ttl <= 0 {
+		return 0
+	}
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, localPluginPreviewDirPrefix) || !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if now.Sub(info.ModTime()) <= ttl {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(baseDir, name)); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
 func (m *LocalPluginManager) collectPreviewCommands(mf *LocalPluginManifest) map[string][]string {
 	status, start, stop, restart, logs := m.effectiveCommands(mf)
 	cmds := map[string][]string{}
@@ -950,7 +995,7 @@ func (m *LocalPluginManager) stageSourceReadOnly(ctx context.Context, source, re
 	}
 
 	// Git URL: shallow clone into isolated temp dir with strict protocol restrictions.
-	tmp, err := os.MkdirTemp("", "calico-plugin-preview-*")
+	tmp, err := os.MkdirTemp("", localPluginPreviewDirPrefix+"*")
 	if err != nil {
 		return stagedSourceResult{}, err
 	}
@@ -1198,6 +1243,12 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 	if err != nil {
 		return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, err
 	}
+	keepTemp := false
+	defer func() {
+		if !keepTemp && stagedSrc.tempDir != "" {
+			_ = os.RemoveAll(stagedSrc.tempDir)
+		}
+	}()
 	staged, scanErr := m.scanStagedManifests(stagedSrc.resolvedDir)
 	if scanErr != nil {
 		if forPlugin != "" {
@@ -1207,9 +1258,6 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 			}
 		}
 		if scanErr != nil {
-			if stagedSrc.tempDir != "" {
-				_ = os.RemoveAll(stagedSrc.tempDir)
-			}
 			return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, scanErr
 		}
 	} else if forPlugin != "" {
@@ -1243,9 +1291,6 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 
 	tok, err := randomHexToken(24)
 	if err != nil {
-		if stagedSrc.tempDir != "" {
-			_ = os.RemoveAll(stagedSrc.tempDir)
-		}
 		return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, err
 	}
 
@@ -1276,15 +1321,18 @@ func (m *LocalPluginManager) createPreviewDetailed(ctx context.Context, source, 
 		respPlugins = append(respPlugins, m.buildPreviewManifest(st, existingByID[st.id]))
 	}
 	if len(respPlugins) == 0 {
-		if stagedSrc.tempDir != "" {
-			_ = os.RemoveAll(stagedSrc.tempDir)
-		}
 		return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, &localPluginNotFoundError{fmt.Sprintf("plugin %q not found in source", forPlugin)}
 	}
 
+	cleanupStalePluginPreviewDirs(os.TempDir(), localPluginPreviewStaleTTL, time.Now())
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return LocalPluginPreviewResponse{}, nil, stagedSourceResult{}, errors.New("plugin manager stopped")
+	}
 	m.pruneExpiredPreviewsLocked(time.Now())
 	m.previews[tok] = pv
+	keepTemp = true
 	m.mu.Unlock()
 
 	return LocalPluginPreviewResponse{

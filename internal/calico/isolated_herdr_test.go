@@ -1185,21 +1185,23 @@ func TestCalicoServeIsolatedRejectsDefaultHome(t *testing.T) {
 	scratch := filepath.Join(tmp, "scratch")
 	for _, tc := range []struct {
 		name string
-		env  []string
+		env  string
+		args []string
 	}{
-		{"legacy variable only", []string{strings.ToUpper(legacyName) + "_HOME=" + scratch}},
-		{"explicit default", []string{"CALICO_HOME=" + live}},
-		{"symlink", []string{"CALICO_HOME=" + alias}},
-		{"database symlink", []string{"CALICO_HOME=" + soft}},
-		{"database hard link", []string{"CALICO_HOME=" + hard}},
-		{"inherited socket", []string{"CALICO_HOME=" + scratch, "HERDR_SOCKET_PATH=" + filepath.Join(live, "herdr.sock")}},
-		{"default herdr socket", []string{"CALICO_HOME=" + scratch, "HERDR_SOCKET_PATH=" + defaultHerdrSocket(tmp)}},
+		{"legacy variable only", strings.ToUpper(legacyName) + "_HOME=" + scratch, nil},
+		{"explicit default", "CALICO_HOME=" + live, nil},
+		{"symlink", "CALICO_HOME=" + alias, nil},
+		{"database symlink", "CALICO_HOME=" + soft, nil},
+		{"database hard link", "CALICO_HOME=" + hard, nil},
+		// An inherited HERDR_SOCKET_PATH is ignored (TestIsolatedSocketAndTmuxEnv).
+		{"live socket", "CALICO_HOME=" + scratch, []string{"-socket", filepath.Join(live, "herdr.sock")}},
+		{"default herdr socket", "CALICO_HOME=" + scratch, []string{"-socket", defaultHerdrSocket(tmp)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// An invalid address also bounds the test if the early guard regresses.
-			cmd := exec.Command(bin, "serve", "--isolated", "-addr", "invalid", "-token", "test")
+			cmd := exec.Command(bin, append([]string{"serve", "--isolated", "-addr", "invalid", "-token", "test"}, tc.args...)...)
 			cmd.Dir = tmp
-			cmd.Env = append([]string{"HOME=" + tmp, "PATH=/usr/bin:/bin"}, tc.env...)
+			cmd.Env = []string{"HOME=" + tmp, "PATH=/usr/bin:/bin", tc.env}
 			if out, err := cmd.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("--isolated requires CALICO_HOME")) {
 				t.Fatalf("isolated startup: %v, %s", err, out)
 			}

@@ -36,10 +36,33 @@ var usageCache = struct {
 	m map[string]usageMark
 }{m: map[string]usageMark{}}
 
-type usageMark struct {
+type fileStamp struct {
 	mod  time.Time
 	size int64
-	u    ctxUsage
+}
+
+func statFileStamp(path string) fileStamp {
+	if path == "" {
+		return fileStamp{size: -1}
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return fileStamp{size: -1}
+	}
+	return fileStamp{mod: fi.ModTime(), size: fi.Size()}
+}
+
+func (a fileStamp) exists() bool { return a.size >= 0 }
+
+func (a fileStamp) equal(b fileStamp) bool {
+	return a.size == b.size && a.mod.Equal(b.mod)
+}
+
+type usageMark struct {
+	tr  fileStamp
+	db  fileStamp
+	wal fileStamp
+	u   ctxUsage
 }
 
 // isACPUsageFormat reports whether a transcript format uses Calico's JSONL
@@ -120,15 +143,23 @@ func parseACPUsagePayload(raw []byte) (used, window, inTok, outTok int) {
 // window to assume when the log format omits it (Claude, or ACP usage lines
 // that report token counts without a context window size).
 func contextUsage(path, format string, fallbackWindow int) ctxUsage {
-	fi, err := os.Stat(path)
-	if err != nil {
+	tr := statFileStamp(path)
+	if !tr.exists() {
 		return ctxUsage{}
+	}
+	db := fileStamp{size: -1}
+	wal := fileStamp{size: -1}
+	if format == "agy" {
+		if dbPath := agyConversationDBPath(path); dbPath != "" {
+			db = statFileStamp(dbPath)
+			wal = statFileStamp(dbPath + "-wal")
+		}
 	}
 	usageCache.Lock()
 	m, ok := usageCache.m[path]
 	usageCache.Unlock()
-	if !ok || !m.mod.Equal(fi.ModTime()) || m.size != fi.Size() {
-		m = usageMark{mod: fi.ModTime(), size: fi.Size(), u: readUsage(path, format, fi.Size())}
+	if !ok || !m.tr.equal(tr) || !m.db.equal(db) || !m.wal.equal(wal) {
+		m = usageMark{tr: tr, db: db, wal: wal, u: readUsage(path, format, tr.size)}
 		usageCache.Lock()
 		usageCache.m[path] = m
 		usageCache.Unlock()
@@ -266,16 +297,25 @@ func (mu *claudeUsage) applyTo(u *ctxUsage) {
 	}
 }
 
+// agyConversationDBPath derives <home>/conversations/<id>.db from an
+// Antigravity transcript path (<home>/brain/<id>/.system_generated/logs/transcript.jsonl).
+func agyConversationDBPath(path string) string {
+	logs := filepath.Dir(path)
+	id := filepath.Base(filepath.Dir(filepath.Dir(logs)))
+	home := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(logs))))
+	if id == "" || id == "." || id == string(filepath.Separator) {
+		return ""
+	}
+	return filepath.Join(home, "conversations", id+".db")
+}
+
 // agyUsage: Antigravity keeps no usage in its transcript; its conversation
 // database does. Each model call's metadata (protobuf) carries a context
 // meter at field 1.9.10: 1 = tokens in the window now, 4 = the window.
 // path is <home>/brain/<id>/.system_generated/logs/transcript.jsonl.
 func agyUsage(path string) ctxUsage {
-	logs := filepath.Dir(path)
-	id := filepath.Base(filepath.Dir(filepath.Dir(logs)))
-	home := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(logs))))
-	db := filepath.Join(home, "conversations", id+".db")
-	if !isFile(db) {
+	db := agyConversationDBPath(path)
+	if db == "" || !isFile(db) {
 		return ctxUsage{}
 	}
 	conn, err := sql.Open("sqlite", "file:"+db+"?mode=ro&_pragma=busy_timeout(2000)")

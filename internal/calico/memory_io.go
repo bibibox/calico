@@ -720,6 +720,8 @@ func (s *Server) memoryImport(w http.ResponseWriter, r *http.Request) {
 		writeMemoryIOErr(w, err)
 		return
 	}
+	sp.verifyInstructionsGuard(true) // as superSaveMemory
+	sp.disarmInstructionsGuard()
 	sp.memIOMu.Lock()
 	res, err := importMemoryZip(sp.routerDir(), zipBytes, mode, time.Now())
 	sp.memIOMu.Unlock()
@@ -727,6 +729,7 @@ func (s *Server) memoryImport(w http.ResponseWriter, r *http.Request) {
 		writeMemoryIOErr(w, err)
 		return
 	}
+	sp.disarmInstructionsGuard()
 	if isFile(filepath.Join(sp.memDir(), "tasks", tasksIndexFile)) {
 		sp.refreshTasksIndex()
 	}

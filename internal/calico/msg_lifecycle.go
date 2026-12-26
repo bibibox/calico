@@ -780,7 +780,7 @@ func (sp *Super) reconcileCrashedRouterTurnWithHistoryLocked(routerAlive, localO
 	if sp == nil || !localOK || routerAlive || sp.routerRestoredTurn != nil {
 		return
 	}
-	if sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
+	if sp.routerNetRebuildPendingLocked() || sp.routerLaunching || sp.handoverBusyLocked() || sp.dream != nil || sp.hubUpdating || len(sp.routerDelivering) > 0 {
 		return
 	}
 	if sp.routerAskedAt.IsZero() && !sp.routerRetrying && len(sp.routerPendingAck) == 0 {
@@ -1212,8 +1212,12 @@ func (sp *Super) commitHumanRetryLocked(next *Super, primary, paired *Entry) err
 		sp.routerSilentAck = nil
 	}
 	if sp.freshMessageForAuthLocked(); sp.routerErr != nil && sp.routerErr.Code != "auth" {
-		sp.routerErr = nil
-		sp.routerLaunchAt = time.Time{}
+		if sp.routerErr.Code == "network" {
+			sp.routerNeedsNetRebuild = true
+		} else {
+			sp.routerErr = nil
+			sp.routerLaunchAt = time.Time{}
+		}
 	}
 	sp.webTypingUntil = time.Time{}
 	return nil

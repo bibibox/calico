@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1452,5 +1454,725 @@ func TestSearchFTSTopicColdRecallAndTopicViewIndex(t *testing.T) {
 	}
 	if !strings.Contains(plan.String(), "entries_topic_at") {
 		t.Fatalf("fast-path superTopicView query plan did not use entries_topic_at:\n%s", plan.String())
+	}
+}
+
+func TestSearchTopicExcludesEventsAndCleansLegacyPseudoTopics(t *testing.T) {
+	t.Parallel()
+	sp, db, call := newPendingTestEnv(t)
+	base := time.Now().UTC().Add(-2 * time.Hour)
+
+	sp.mu.Lock()
+	sp.st.Entries = []*Entry{
+		{
+			ID:     "e1",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "event-only-pseudo",
+			Ref:    "peer:pal-1:event-only-pseudo",
+			Text:   "sent receipt only",
+			At:     base,
+		},
+		{
+			ID:     "e2",
+			Role:   "user",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Text:   "real user question",
+			At:     base.Add(1 * time.Minute),
+		},
+		{
+			ID:     "e3",
+			Role:   "calico",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Text:   "real calico reply",
+			At:     base.Add(2 * time.Minute),
+		},
+		{
+			ID:     "e4",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "mixed-real-topic",
+			Ref:    "peer:pal-1:mixed-real-topic",
+			Text:   "newer system receipt",
+			At:     base.Add(10 * time.Minute),
+		},
+	}
+	sp.st.Threads = map[string]*Thread{
+		"peer:pal-1:sync": {ID: "peer:pal-1:sync", Title: "Peer Sync Thread", LastAt: base},
+	}
+	docs := searchDocsForTopics(sp.st)
+	sp.mu.Unlock()
+
+	foundMixed := false
+	for _, d := range docs {
+		if d.DocID == "topic:event-only-pseudo" {
+			t.Fatalf("searchDocsForTopics must exclude event-only pseudo-topic: %+v", d)
+		}
+		if d.DocID == "topic:mixed-real-topic" {
+			foundMixed = true
+			var route struct {
+				Entry string `json:"entry"`
+			}
+			if err := json.Unmarshal([]byte(d.RouteJSON), &route); err != nil {
+				t.Fatalf("decode route_json: %v", err)
+			}
+			if route.Entry != "e3" {
+				t.Fatalf("mixed topic route entry = %q, want e3 (not newer event e4)", route.Entry)
+			}
+		}
+	}
+	if !foundMixed {
+		t.Fatalf("expected mixed-real-topic in searchDocsForTopics")
+	}
+
+	// Simulate an upgraded legacy DB: mark previous v2 complete, clear v3 marker,
+	// and seed a stale event-only pseudo-topic + a valid peer thread doc.
+	sp.mu.Lock()
+	sp.dirty = true
+	sp.mu.Unlock()
+	sp.flush()
+
+	if err := indexSearchDocs(db, []searchDoc{
+		(searchDoc{
+			DocID:     "topic:event-only-pseudo",
+			Kind:      searchKindTopic,
+			Title:     "event-only-pseudo",
+			Body:      "event-only-pseudo",
+			RouteJSON: `{"scope":"topic","topic":"event-only-pseudo","entry":"e1","thread":"chat:main"}`,
+			TS:        base.UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+		searchDocForThread(&Thread{ID: "peer:pal-1:sync", Title: "Peer Sync Thread"}),
+	}); err != nil {
+		t.Fatalf("seed legacy search docs: %v", err)
+	}
+	_, _ = db.Exec(`DELETE FROM kv WHERE k=?`, searchBackfillMarker)
+	_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES('search_index_v2','done') ON CONFLICT(k) DO UPDATE SET v=excluded.v`)
+
+	sp.runSearchBackfill()
+
+	var marker string
+	if err := db.QueryRow(`SELECT v FROM kv WHERE k=?`, searchBackfillMarker).Scan(&marker); err != nil || marker != "done" {
+		t.Fatalf("expected %s=done after backfill, got %q err=%v", searchBackfillMarker, marker, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:event-only-pseudo'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("legacy event-only pseudo-topic should be deleted, count=%d err=%v", count, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:thread:peer:pal-1:sync'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("peer thread topic doc must be preserved, count=%d err=%v", count, err)
+	}
+
+	var mixedRoute string
+	if err := db.QueryRow(`SELECT route_json FROM search_docs WHERE doc_id='topic:mixed-real-topic'`).Scan(&mixedRoute); err != nil {
+		t.Fatalf("query mixed topic route: %v", err)
+	}
+	var route struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.Unmarshal([]byte(mixedRoute), &route); err != nil {
+		t.Fatalf("unmarshal mixedRoute: %v", err)
+	}
+	if route.Entry != "e3" {
+		t.Fatalf("backfilled mixed topic route entry = %q, want e3", route.Entry)
+	}
+
+	// Opening the mixed topic via the route entry succeeds directly with HTTP 200 (no 404).
+	rec := call("GET", "/api/super/topics/view?entry="+url.QueryEscape(route.Entry), nil)
+	if rec.Code != 200 {
+		t.Fatalf("open topic via route entry %s = %d, want 200: %s", route.Entry, rec.Code, rec.Body.String())
+	}
+}
+
+func TestSearchV2ToV3UpgradeFastPathSkipsFullRewriteAndPrunesEventTopics(t *testing.T) {
+	t.Parallel()
+	sp, db, _ := newPendingTestEnv(t)
+	base := time.Date(2026, 12, 24, 10, 0, 0, 123000000, time.UTC)
+
+	sp.mu.Lock()
+	sp.st.Entries = []*Entry{
+		{
+			ID:     "e1",
+			Role:   "user",
+			Thread: mainThread,
+			Topic:  "UnchangedReal",
+			Text:   "stable topic message",
+			Files:  []string{"/tmp/v2-spec.pdf"},
+			At:     base,
+		},
+		{
+			ID:     "e2",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "LegacyEventOnly",
+			Ref:    "peer:pal-1:legacy",
+			Text:   "legacy event receipt",
+			At:     base.Add(time.Minute),
+		},
+		{
+			ID:     "e3",
+			Role:   "calico",
+			Thread: mainThread,
+			Topic:  "MixedSameTS",
+			Text:   "real calico answer",
+			At:     base.Add(2 * time.Minute),
+		},
+		{
+			ID:     "e4",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "MixedSameTS",
+			Ref:    "peer:pal-1:mixed",
+			Text:   "same-millisecond event receipt",
+			At:     base.Add(2 * time.Minute),
+		},
+	}
+	sp.st.Workers = map[string]*Worker{
+		"w-fast": {
+			Name:      "w-fast",
+			Thread:    mainThread,
+			Topic:     "WorkerFastTopic",
+			Task:      "check fast upgrade",
+			Status:    "done",
+			CreatedAt: base.Add(3 * time.Minute),
+		},
+	}
+	sp.st.Threads = map[string]*Thread{
+		"peer:pal-1:sync": {ID: "peer:pal-1:sync", Title: "Peer Sync Thread", LastAt: base},
+	}
+	sp.dirty = true
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Insert a raw-SQL entry with topic IS NULL so entries_topic_null path is exercised too.
+	nullEntry := Entry{
+		ID:     "e5",
+		Role:   "user",
+		Thread: mainThread,
+		Topic:  "NullColTopic",
+		Text:   "raw sql entry without materialized topic column",
+		At:     base.Add(4 * time.Minute),
+	}
+	rawNull, _ := json.Marshal(&nullEntry)
+	if _, err := db.Exec(`INSERT INTO entries(id,n,at,thread,data) VALUES(?,?,?,?,?)`,
+		nullEntry.ID, 5, nullEntry.At.Unix(), nullEntry.Thread, string(rawNull)); err != nil {
+		t.Fatalf("insert null-topic entry: %v", err)
+	}
+
+	// Place an unindexed memory file on disk to prove v2->v3 skips syncMemorySearchDocs.
+	notesDir := filepath.Join(sp.memDir(), "notes")
+	if err := os.MkdirAll(notesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notesDir, "skip-v3.md"), []byte("# Skip V3\n\nshould not be indexed by v2->v3 topic-only upgrade\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify query plans use entries_topic_at and entries_topic_null indexes.
+	for _, tc := range []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{
+			name: "entries_topic_at",
+			sql: `EXPLAIN QUERY PLAN SELECT id, topic, thread, at, COALESCE(json_extract(data,'$.at'),'')
+				FROM entries INDEXED BY entries_topic_at
+				WHERE topic IS NOT NULL AND topic > ''
+				  AND thread IN ('', ?) AND json_valid(data)
+				  AND COALESCE(json_extract(data,'$.thread'),'') IN ('', ?)
+				  AND json_extract(data,'$.role') IN ('user','calico')`,
+			want: "entries_topic_at",
+		},
+		{
+			name: "entries_topic_null",
+			sql: `EXPLAIN QUERY PLAN SELECT id, COALESCE(json_extract(data,'$.topic'),''), thread, at, COALESCE(json_extract(data,'$.at'),'')
+				FROM entries INDEXED BY entries_topic_null
+				WHERE topic IS NULL AND thread IN ('', ?) AND json_valid(data)
+				  AND COALESCE(json_extract(data,'$.thread'),'') IN ('', ?)
+				  AND COALESCE(json_extract(data,'$.topic'),'') != ''
+				  AND json_extract(data,'$.role') IN ('user','calico')`,
+			want: "entries_topic_null",
+		},
+	} {
+		rows, err := db.Query(tc.sql, mainThread, mainThread)
+		if err != nil {
+			t.Fatalf("%s explain: %v", tc.name, err)
+		}
+		var plan strings.Builder
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			plan.WriteString(detail)
+			plan.WriteByte('\n')
+		}
+		rows.Close()
+		if !strings.Contains(plan.String(), tc.want) {
+			t.Fatalf("%s query plan missing %s:\n%s", tc.name, tc.want, plan.String())
+		}
+	}
+
+	// Seed legacy v2 state:
+	// - sentinel hashes on entry/file/worker/thread docs (would be overwritten by a full backfill)
+	// - stale event-only pseudo-topic in both DB and in-memory flush cache
+	// - same-TS corrupted route on topic:mixedsamets pointing to event e4 instead of calico e3
+	if err := indexSearchDocs(db, []searchDoc{
+		(searchDoc{
+			DocID:     "topic:legacyeventonly",
+			Kind:      searchKindTopic,
+			Title:     "LegacyEventOnly",
+			Body:      "LegacyEventOnly",
+			RouteJSON: `{"entry":"e2","scope":"topic","thread":"chat:main","topic":"LegacyEventOnly"}`,
+			TS:        base.Add(time.Minute).UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+		(searchDoc{
+			DocID:     "topic:mixedsamets",
+			Kind:      searchKindTopic,
+			Title:     "MixedSameTS",
+			Body:      "MixedSameTS",
+			RouteJSON: `{"entry":"e4","scope":"topic","thread":"chat:main","topic":"MixedSameTS"}`,
+			TS:        base.Add(2 * time.Minute).UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+	}); err != nil {
+		t.Fatalf("seed legacy topic docs: %v", err)
+	}
+	sentinels := []string{"entry:e1", "file:/tmp/v2-spec.pdf", "worker:w-fast", "topic:thread:peer:pal-1:sync"}
+	for _, id := range sentinels {
+		res, err := db.Exec(`UPDATE search_docs SET hash='v2-sentinel' WHERE doc_id=?`, id)
+		if err != nil {
+			t.Fatalf("set sentinel on %s: %v", id, err)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			t.Fatalf("expected existing doc %s before v2->v3 upgrade, rows=%d", id, n)
+		}
+	}
+
+	sp.mu.Lock()
+	if sp.saved == nil {
+		sp.saved = newFlushCache()
+	}
+	sp.saved.ensureMaps()
+	sp.saved.search["topic:legacyeventonly"] = "stale-cache-hash"
+	sp.saved.topicAggs["legacyeventonly"] = topicAgg{label: "LegacyEventOnly", thread: mainThread, entry: "e2"}
+	sp.mu.Unlock()
+
+	// Audit every write to search_docs during v2->v3 upgrade.
+	for _, stmt := range []string{
+		`CREATE TABLE search_write_audit (op TEXT, doc_id TEXT)`,
+		`CREATE TRIGGER audit_sd_ins AFTER INSERT ON search_docs BEGIN INSERT INTO search_write_audit VALUES('insert', NEW.doc_id); END`,
+		`CREATE TRIGGER audit_sd_upd AFTER UPDATE ON search_docs BEGIN INSERT INTO search_write_audit VALUES('update', NEW.doc_id); END`,
+		`CREATE TRIGGER audit_sd_del AFTER DELETE ON search_docs BEGIN INSERT INTO search_write_audit VALUES('delete', OLD.doc_id); END`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("setup audit %q: %v", stmt, err)
+		}
+	}
+
+	_, _ = db.Exec(`DELETE FROM kv WHERE k=?`, searchBackfillMarker)
+	_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES(?, 'done') ON CONFLICT(k) DO UPDATE SET v=excluded.v`, searchBackfillPrevMarker)
+
+	sp.runSearchBackfill()
+
+	var marker string
+	if err := db.QueryRow(`SELECT v FROM kv WHERE k=?`, searchBackfillMarker).Scan(&marker); err != nil || marker != "done" {
+		t.Fatalf("expected %s=done, got %q err=%v", searchBackfillMarker, marker, err)
+	}
+
+	// Verify ZERO writes to entry/file/worker/thread/memory docs and unchanged topic:unchangedreal.
+	arows, err := db.Query(`SELECT op, doc_id FROM search_write_audit`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arows.Close()
+	for arows.Next() {
+		var op, id string
+		if err := arows.Scan(&op, &id); err != nil {
+			t.Fatal(err)
+		}
+		if id == "topic:unchangedreal" {
+			t.Fatalf("unchanged topic doc should not be rewritten during v2->v3 upgrade (op=%s)", op)
+		}
+		if !strings.HasPrefix(id, "topic:") || strings.HasPrefix(id, "topic:thread:") {
+			t.Fatalf("v2->v3 topic-only upgrade must not rewrite non-topic doc %s (op=%s)", id, op)
+		}
+	}
+	if err := arows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range sentinels {
+		var h string
+		if err := db.QueryRow(`SELECT hash FROM search_docs WHERE doc_id=?`, id).Scan(&h); err != nil || h != "v2-sentinel" {
+			t.Fatalf("sentinel doc %s hash = %q err=%v, want v2-sentinel", id, h, err)
+		}
+	}
+
+	var memCnt int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id LIKE 'memory:%skip-v3.md'`).Scan(&memCnt); err != nil || memCnt != 0 {
+		t.Fatalf("v2->v3 fast path should skip syncMemorySearchDocs, got memCnt=%d err=%v", memCnt, err)
+	}
+
+	// Legacy event-only pseudo-topic deleted from DB and evicted from memory cache.
+	var staleCnt int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:legacyeventonly'`).Scan(&staleCnt); err != nil || staleCnt != 0 {
+		t.Fatalf("topic:legacyeventonly should be deleted, count=%d err=%v", staleCnt, err)
+	}
+	sp.mu.Lock()
+	_, stillCached := sp.saved.search["topic:legacyeventonly"]
+	aggsCleared := sp.saved.topicAggs == nil
+	sp.mu.Unlock()
+	if stillCached {
+		t.Fatal("stale topic:legacyeventonly was not evicted from sp.saved.search")
+	}
+	if !aggsCleared {
+		t.Fatal("sp.saved.topicAggs should be reset to nil after pruning stale topic docs")
+	}
+
+	// Same-TS mixed topic route repaired to real calico entry e3, and null-col + worker topics preserved.
+	var mixedEntry, nullEntryRoute, workerRoute string
+	if err := db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id='topic:mixedsamets'`).Scan(&mixedEntry); err != nil || mixedEntry != "e3" {
+		t.Fatalf("topic:mixedsamets route entry = %q err=%v, want e3", mixedEntry, err)
+	}
+	if err := db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id='topic:nullcoltopic'`).Scan(&nullEntryRoute); err != nil || nullEntryRoute != "e5" {
+		t.Fatalf("topic:nullcoltopic route entry = %q err=%v, want e5", nullEntryRoute, err)
+	}
+	if err := db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id='topic:workerfasttopic'`).Scan(&workerRoute); err != nil || workerRoute != "w-fast" {
+		t.Fatalf("topic:workerfasttopic route entry = %q err=%v, want w-fast", workerRoute, err)
+	}
+}
+
+func TestSearchBackfillTopicDocsPreservesConcurrentInMemoryAndMediaTopics(t *testing.T) {
+	t.Parallel()
+	sp, db, _ := newPendingTestEnv(t)
+	base := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)
+
+	// Flush baseline DB rows: one event-only stale topic, two empty-text attachment
+	// messages (user + calico), and one main-thread worker topic.
+	sp.mu.Lock()
+	sp.st.Entries = []*Entry{
+		{
+			ID:     "e1",
+			Role:   "event",
+			Thread: mainThread,
+			Topic:  "StaleEventOnly",
+			Ref:    "peer:pal-1:stale",
+			Text:   "stale event receipt",
+			At:     base,
+		},
+		{
+			ID:     "e2",
+			Role:   "user",
+			Thread: mainThread,
+			Topic:  "ImageOnlyUser",
+			Text:   "",
+			Files:  []string{"/tmp/upload-photo.png"},
+			At:     base.Add(time.Minute),
+		},
+		{
+			ID:     "e3",
+			Role:   "calico",
+			Thread: mainThread,
+			Topic:  "PdfOnlyCalico",
+			Text:   "",
+			Files:  []string{"/tmp/deliverable.pdf"},
+			At:     base.Add(2 * time.Minute),
+		},
+	}
+	sp.st.Workers = map[string]*Worker{
+		"w-db": {
+			Name:      "w-db",
+			Thread:    mainThread,
+			Topic:     "WorkerOnlyTopic",
+			Task:      "background analysis",
+			Status:    "working",
+			CreatedAt: base.Add(3 * time.Minute),
+		},
+	}
+	sp.dirty = true
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Seed legacy stale topic + an existing doc for a topic that will be newly pinned during backfill.
+	if err := indexSearchDocs(db, []searchDoc{
+		(searchDoc{
+			DocID:     "topic:staleeventonly",
+			Kind:      searchKindTopic,
+			Title:     "StaleEventOnly",
+			Body:      "StaleEventOnly",
+			RouteJSON: `{"entry":"e1","scope":"topic","thread":"chat:main","topic":"StaleEventOnly"}`,
+			TS:        base.UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+		(searchDoc{
+			DocID:     "topic:freshpinnedtopic",
+			Kind:      searchKindTopic,
+			Title:     "FreshPinnedTopic",
+			Body:      "FreshPinnedTopic",
+			RouteJSON: `{"entry":"e77","scope":"topic","thread":"chat:main","topic":"FreshPinnedTopic"}`,
+			TS:        base.UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 1: Collect DB-only topic aggs BEFORE new in-memory topics arrive (simulating backfill window).
+	aggs, err := sp.collectTopicAggsFromDB()
+	if err != nil {
+		t.Fatalf("collectTopicAggsFromDB: %v", err)
+	}
+
+	// Step 2: Create unflushed in-memory entry, unflushed worker, and newly pinned topic
+	// during the backfill window, and sync pending search docs without flushing to SQLite.
+	sp.mu.Lock()
+	sp.st.Entries = append(sp.st.Entries, &Entry{
+		ID:     "e99",
+		Role:   "user",
+		Thread: mainThread,
+		Topic:  "UnflushedLiveTopic",
+		Text:   "created during backfill window",
+		At:     base.Add(10 * time.Minute),
+	})
+	sp.st.Workers["w-live"] = &Worker{
+		Name:      "w-live",
+		Thread:    mainThread,
+		Topic:     "UnflushedWorkerTopic",
+		Task:      "live worker topic",
+		Status:    "working",
+		CreatedAt: base.Add(11 * time.Minute),
+	}
+	sp.st.PinnedTopics = append(sp.st.PinnedTopics, "FreshPinnedTopic")
+	sp.saved.ensureMaps()
+	sp.saved.search["topic:staleeventonly"] = "stale-hash"
+	sp.dirty = true
+	sp.dirtyGen++
+	sp.mu.Unlock()
+	sp.syncPendingSearchDocs()
+
+	// Step 3: Run backfillTopicDocs concurrently with live search syncs and flushes under -race.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 4)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 4; i++ {
+			if err := sp.backfillTopicDocs(aggs); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 6; i++ {
+			sp.syncPendingSearchDocs()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 4; i++ {
+			sp.mu.Lock()
+			sp.dirty = true
+			sp.dirtyGen++
+			sp.mu.Unlock()
+			_ = sp.flushErr()
+		}
+	}()
+	wg.Wait()
+	close(errCh)
+	for berr := range errCh {
+		t.Fatalf("concurrent backfillTopicDocs error: %v", berr)
+	}
+
+	// Verify stale event-only doc is removed, while unflushed/pinned/worker/media topics survive.
+	var staleCnt int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='topic:staleeventonly'`).Scan(&staleCnt); err != nil || staleCnt != 0 {
+		t.Fatalf("topic:staleeventonly should be deleted, count=%d err=%v", staleCnt, err)
+	}
+	sp.mu.Lock()
+	_, cachedStale := sp.saved.search["topic:staleeventonly"]
+	sp.mu.Unlock()
+	if cachedStale {
+		t.Fatal("stale topic:staleeventonly still present in sp.saved.search")
+	}
+
+	for id, wantEntry := range map[string]string{
+		"topic:unflushedlivetopic":   "e99",
+		"topic:unflushedworkertopic": "w-live",
+		"topic:freshpinnedtopic":     "e77",
+		"topic:workeronlytopic":      "w-db",
+		"topic:imageonlyuser":        "e2",
+		"topic:pdfonlycalico":        "e3",
+	} {
+		var gotEntry string
+		if err := db.QueryRow(`SELECT json_extract(route_json,'$.entry') FROM search_docs WHERE doc_id=?`, id).Scan(&gotEntry); err != nil || gotEntry != wantEntry {
+			t.Fatalf("%s route entry = %q err=%v, want %q", id, gotEntry, err, wantEntry)
+		}
+	}
+}
+
+func TestTopicIndexExcludesNonMainThreadEntriesAndWorkers(t *testing.T) {
+	t.Parallel()
+	sp, db, call := newPendingTestEnv(t)
+	base := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+
+	sp.mu.Lock()
+	sp.st.Entries = []*Entry{
+		{
+			ID:     "e1",
+			Role:   "user",
+			Thread: "peer:pal-1:sync",
+			Topic:  "PeerThreadOnly",
+			Text:   "non-main user entry",
+			At:     base.Add(5 * time.Minute),
+		},
+		{
+			ID:     "e2",
+			Role:   "calico",
+			Thread: "chat:side",
+			Topic:  "SideThreadOnly",
+			Text:   "non-main calico entry",
+			At:     base.Add(6 * time.Minute),
+		},
+		{
+			ID:     "e3",
+			Role:   "user",
+			Thread: mainThread,
+			Topic:  "SharedTopic",
+			Text:   "main thread anchor message",
+			At:     base.Add(time.Minute),
+		},
+		{
+			ID:     "e4",
+			Role:   "calico",
+			Thread: "peer:pal-1:sync",
+			Topic:  "SharedTopic",
+			Text:   "newer non-main entry sharing topic name",
+			At:     base.Add(20 * time.Minute),
+		},
+	}
+	sp.st.Workers = map[string]*Worker{
+		"w-side-only": {
+			Name:      "w-side-only",
+			Thread:    "chat:side",
+			Topic:     "SideWorkerOnly",
+			Task:      "side thread worker",
+			Status:    "working",
+			CreatedAt: base.Add(7 * time.Minute),
+		},
+		"w-side-shared": {
+			Name:      "w-side-shared",
+			Thread:    "chat:side",
+			Topic:     "SharedTopic",
+			Task:      "newer side worker sharing topic name",
+			Status:    "working",
+			CreatedAt: base.Add(30 * time.Minute),
+		},
+	}
+	docs := searchDocsForTopics(sp.st)
+	sp.dirty = true
+	sp.mu.Unlock()
+
+	if len(docs) != 1 || docs[0].DocID != "topic:sharedtopic" {
+		t.Fatalf("searchDocsForTopics = %+v, want only topic:sharedtopic", docs)
+	}
+	if !strings.Contains(docs[0].RouteJSON, `"entry":"e3"`) {
+		t.Fatalf("topic:sharedtopic route = %s, want entry e3", docs[0].RouteJSON)
+	}
+
+	// Verify syncPendingSearchDocs, flush, and flushCache.prune all enforce main-thread constraint.
+	sp.syncPendingSearchDocs()
+	sp.flush()
+
+	assertTopicAbsent := func(stage string, ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			var cnt int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id=?`, id).Scan(&cnt); err != nil || cnt != 0 {
+				t.Fatalf("%s: %s must not exist in search_docs, count=%d err=%v", stage, id, cnt, err)
+			}
+		}
+	}
+	assertSharedRoutesMain := func(stage, docID, wantEntry string) {
+		t.Helper()
+		var gotEntry, gotThread string
+		if err := db.QueryRow(`SELECT json_extract(route_json,'$.entry'), json_extract(route_json,'$.thread') FROM search_docs WHERE doc_id=?`, docID).Scan(&gotEntry, &gotThread); err != nil {
+			t.Fatalf("%s: query %s: %v", stage, docID, err)
+		}
+		if gotEntry != wantEntry || !isTopicAggThread(gotThread) {
+			t.Fatalf("%s: %s routed to entry=%q thread=%q, want entry=%q main thread", stage, docID, gotEntry, gotThread, wantEntry)
+		}
+	}
+
+	assertTopicAbsent("after flush", "topic:peerthreadonly", "topic:sidethreadonly", "topic:sideworkeronly")
+	assertSharedRoutesMain("after flush", "topic:sharedtopic", "e3")
+
+	// Worker docs for non-main-thread workers remain searchable under scope=worker.
+	var sideWorkerCnt int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM search_docs WHERE doc_id='worker:w-side-only'`).Scan(&sideWorkerCnt); err != nil || sideWorkerCnt != 1 {
+		t.Fatalf("non-main worker doc should still exist in search_docs, count=%d err=%v", sideWorkerCnt, err)
+	}
+
+	// Exercise flushCache.prune: non-main topics must not be retained when pruning oversized search cache.
+	sp.mu.Lock()
+	sp.saved.ensureMaps()
+	sp.saved.search["topic:peerthreadonly"] = "stale-peer"
+	sp.saved.search["topic:sideworkeronly"] = "stale-worker"
+	for i := 0; i < 600; i++ {
+		sp.saved.search[fmt.Sprintf("entry:e_pad_%d", i)] = "pad"
+	}
+	sp.saved.prune(sp.st)
+	_, keptPeer := sp.saved.search["topic:peerthreadonly"]
+	_, keptSideW := sp.saved.search["topic:sideworkeronly"]
+	_, keptShared := sp.saved.search["topic:sharedtopic"]
+	sp.mu.Unlock()
+	if keptPeer || keptSideW || !keptShared {
+		t.Fatalf("flushCache.prune keptPeer=%v keptSideW=%v keptShared=%v, want false/false/true", keptPeer, keptSideW, keptShared)
+	}
+
+	// v2 -> v3 upgrade purges any legacy non-main topic docs and keeps main-thread shared topic intact.
+	if err := indexSearchDocs(db, []searchDoc{
+		(searchDoc{
+			DocID:     "topic:peerthreadonly",
+			Kind:      searchKindTopic,
+			Title:     "PeerThreadOnly",
+			Body:      "PeerThreadOnly",
+			RouteJSON: `{"entry":"e1","scope":"topic","thread":"peer:pal-1:sync","topic":"PeerThreadOnly"}`,
+			TS:        base.Add(5 * time.Minute).UnixMilli(),
+			Boost:     0.08,
+		}).withHash(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = db.Exec(`DELETE FROM kv WHERE k=?`, searchBackfillMarker)
+	_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES(?, 'done') ON CONFLICT(k) DO UPDATE SET v=excluded.v`, searchBackfillPrevMarker)
+	sp.runSearchBackfill()
+	assertTopicAbsent("after v2->v3", "topic:peerthreadonly", "topic:sidethreadonly", "topic:sideworkeronly")
+	assertSharedRoutesMain("after v2->v3", "topic:sharedtopic", "e3")
+
+	// organizeTopics renaming a non-main-only topic must not create a 404 topic doc;
+	// renaming SharedTopic must keep routing to main-thread e3 (HTTP 200 on topic view).
+	if _, err := sp.organizeTopics(context.Background(), topicOrganizeRequest{From: "PeerThreadOnly", To: "PeerThreadRenamed"}); err != nil {
+		t.Fatalf("organizeTopics non-main: %v", err)
+	}
+	assertTopicAbsent("after organize non-main", "topic:peerthreadonly", "topic:peerthreadrenamed")
+
+	if _, err := sp.organizeTopics(context.Background(), topicOrganizeRequest{From: "SharedTopic", To: "SharedRenamed"}); err != nil {
+		t.Fatalf("organizeTopics shared: %v", err)
+	}
+	assertTopicAbsent("after organize shared old", "topic:sharedtopic")
+	assertSharedRoutesMain("after organize shared new", "topic:sharedrenamed", "e3")
+
+	rec := call("GET", "/api/super/topics/view?entry=e3", nil)
+	if rec.Code != 200 {
+		t.Fatalf("GET /api/super/topics/view?entry=e3 = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 }

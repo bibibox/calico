@@ -126,30 +126,39 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 	}
 	// Most failures (the computer's herdr down, a bad directory) show in the
 	// first seconds: say them now, so nobody hears "started" first.
+	// When queued for an engine concurrency slot, return 202 immediately so the
+	// caller is not stalled waiting 8s per excess spawn.
 	status := "starting"
-	select {
-	case err := <-started:
-		if err != nil {
-			var he *HerdrError
-			if errors.As(err, &he) && he.Code == "agent_name_taken" {
-				res := map[string]any{
-					"error": "worker " + wk.Name + " failed to start: " + err.Error(),
-					"code":  he.Code,
+	waitingSlot := s.sup.isWorkerSlotWaiting(wk.Name)
+	if !waitingSlot {
+		select {
+		case err := <-started:
+			if err != nil {
+				var he *HerdrError
+				if errors.As(err, &he) && he.Code == "agent_name_taken" {
+					res := map[string]any{
+						"error": "worker " + wk.Name + " failed to start: " + err.Error(),
+						"code":  he.Code,
+					}
+					if cands := parseNameTakenCandidates(he.Message, machine); len(cands) > 0 {
+						res["candidates"] = cands
+					}
+					return 409, res
 				}
-				if cands := parseNameTakenCandidates(he.Message, machine); len(cands) > 0 {
-					res["candidates"] = cands
-				}
-				return 409, res
+				return 502, map[string]any{"error": "worker " + wk.Name + " failed to start: " + err.Error()}
 			}
-			return 502, map[string]any{"error": "worker " + wk.Name + " failed to start: " + err.Error()}
+			status = "started"
+		case <-time.After(8 * time.Second):
 		}
-		status = "started"
-	case <-time.After(8 * time.Second):
 	}
 	s.sup.mu.Lock()
 	wkCwd, cwdFallback, wkTopic, wkTopicWarn, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.Topic, wk.topicLockWarning, wk.OriginEntry
+	waitingSlot = s.sup.isWorkerSlotWaitingLocked(wk)
 	s.sup.mu.Unlock()
 	res := map[string]any{"id": workerShortID(wk.ID), "name": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
+	if waitingSlot {
+		res["waiting_slot"] = true
+	}
 	if cwdFallback != "" {
 		res["cwd_fallback"] = cwdFallback
 	}
@@ -182,6 +191,7 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 		Thread      string   `json:"thread"`
 		SessionRefs []string `json:"session_refs"`
 		IfBusy      string   `json:"if_busy"` // warn (default), fail or queue
+		Interrupt   bool     `json:"interrupt"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -256,7 +266,7 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{"worker_status": status, "busy": busy, "busy_for_sec": busySec, "queued": queued}
 	if status == "stopping" {
 		result["error"] = "worker is stopping, message not queued"
-	} else if busy && body.IfBusy != "queue" {
+	} else if !body.Interrupt && busy && body.IfBusy != "queue" {
 		hint := fmt.Sprintf("worker %s is %s (busy for %ds, %d queued)", body.To, status, busySec, queued)
 		if body.IfBusy == "fail" {
 			result["error"] = hint + ", message not queued"
@@ -278,6 +288,117 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 		}
 		body.Text += refs
 	}
+
+	if body.Interrupt && !wk.Hibernating && wk.PaneID != "" && s.herdr != nil {
+		sp.cancelWorkerRetryLocked(wk.Name)
+		sp.cancelWorkerOneShotRetireLocked(wk.Name)
+		obs := sp.observeWorkerLocked(wk)
+		paneID := wk.PaneID
+		kind := firstNonEmpty(live.Kind, wk.Kind)
+		needInterrupt := status == workerStatusWorking || status == workerStatusWaiting || status == workerStatusRetrying ||
+			live.Status == "working" || live.Status == "waiting"
+		interruptMode := "soft_esc"
+		if isBridgeOrACPWorkerKind(s, kind) {
+			interruptMode = "acp_cancel"
+		}
+		pollBudget := sp.workerInterruptPollBudget
+		if pollBudget <= 0 {
+			pollBudget = 2500 * time.Millisecond
+		}
+		sp.mu.Unlock()
+
+		interrupted := false
+		var interruptErr error
+		liveAfter := live
+		settledIdle := !needInterrupt
+		if needInterrupt {
+			ictx, icancel := context.WithTimeout(r.Context(), 5*time.Second)
+			// Both ACP/Pi bridges and native TUIs handle Esc safely:
+			// ACP bridge translates Esc -> JSON-RPC session/cancel, Pi bridge -> abort,
+			// and native TUIs perform a soft Esc turn interrupt.
+			interruptErr = s.herdr.Call(ictx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"esc"}}, nil)
+			icancel()
+			if interruptErr == nil {
+				interrupted = true
+				step := 150 * time.Millisecond
+				if pollBudget < 500*time.Millisecond {
+					step = 20 * time.Millisecond
+				}
+				deadline := time.Now().Add(pollBudget)
+				for {
+					pctx, pcancel := context.WithTimeout(r.Context(), workerSendProbeBudget)
+					var info struct{ Agent Agent }
+					perr := s.herdr.Call(pctx, "agent.get", map[string]any{"target": paneID}, &info)
+					pcancel()
+					if perr == nil && info.Agent.PaneID != "" {
+						_, panes, _ := indexLiveAgents([]Agent{info.Agent}, nil)
+						if la, ok := panes[info.Agent.PaneID]; ok {
+							liveAfter = la
+							if la.Status == workerStatusIdle || la.Status == workerStatusDone {
+								settledIdle = true
+								break
+							}
+						}
+					}
+					if time.Now().After(deadline) || r.Context().Err() != nil {
+						break
+					}
+					timer := time.NewTimer(step)
+					select {
+					case <-timer.C:
+					case <-r.Context().Done():
+						timer.Stop()
+					}
+				}
+			}
+		}
+
+		sp.mu.Lock()
+		wk = sp.workerForRefLocked(obs.workerRef)
+		if wk == nil || wk.Ended || wk.Stopped || sp.isQuarantinedWorkerLocked(wk) || sp.workerStopLocked(wk) != nil {
+			sp.mu.Unlock()
+			writeJSON(w, 409, map[string]any{"error": "worker changed, retry send"})
+			return
+		}
+		now = sp.now()
+		sp.cancelWorkerOneShotRetireLocked(wk.Name)
+		sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
+		t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", wk.Name, "", map[string]string{triggerMetaToWorker: wk.ID})
+		ref := sp.workerRefLocked(wk)
+		sp.mu.Unlock()
+
+		if interruptErr == nil && settledIdle {
+			dctx, dcancel := context.WithTimeout(r.Context(), 5*time.Second)
+			var livePtr *liveAgent
+			if liveAfter.Pane != "" {
+				cp := liveAfter
+				livePtr = &cp
+			}
+			sp.deliverToSnapshot(dctx, ref.name, []*Trigger{t}, livePtr, false, ref)
+			dcancel()
+		}
+		sp.mu.Lock()
+		trigStatus := t.Status
+		sp.mu.Unlock()
+
+		result["trigger"] = t.ID
+		result["interrupted"] = interrupted
+		if interrupted {
+			result["interrupt_mode"] = interruptMode
+		}
+		if interruptErr != nil {
+			result["interrupt_error"] = interruptErr.Error()
+		}
+		if trigStatus == "delivered" {
+			result["status"] = "delivered"
+		} else {
+			result["status"] = "queued"
+			result["queued"] = queued + 1
+		}
+		writeJSON(w, 202, result)
+		return
+	}
+
 	sp.cancelWorkerOneShotRetireLocked(wk.Name)
 	if wk.Hibernating {
 		sp.recordWorkerActivityLocked(wk.Name, now)
@@ -652,7 +773,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.ReplaceAll(s, "-", "_")
 	switch s {
-	case "", "visible", "recent_unwrapped", "recent", "detection":
+	case "", "visible", "recent_unwrapped", "recent", "detection", "transcript":
 		return s, true
 	default:
 		return "", false
@@ -662,7 +783,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 func parseShowScreenQuery(q url.Values) (src string, lines int, errMsg string) {
 	src, ok := normalizeShowScreenSource(q.Get("source"))
 	if !ok {
-		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | recent | detection)"
+		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | recent | detection | transcript)"
 	}
 	lines = -1
 	if rawLines := strings.TrimSpace(q.Get("lines")); rawLines != "" {
@@ -684,6 +805,146 @@ func queryBoolTrue(raw string) bool {
 	}
 }
 
+func (s *Server) readWorkerTranscriptFallback(wk *Worker, lines, defaultLines int) (string, int) {
+	return s.readWorkerTranscriptTail(wk, lines, defaultLines, true)
+}
+
+func (s *Server) readWorkerTranscriptTail(wk *Worker, lines, defaultLines int, fallback bool) (string, int) {
+	if s == nil || wk == nil || workerMachineID(wk) != "" || wk.Kind == "" {
+		return "", 0
+	}
+	sess := strings.TrimSpace(wk.Session)
+	if sess == "" {
+		if ended := s.findEndedForWorker(wk); ended != nil && ended.Session != "" {
+			sess = strings.TrimSpace(ended.Session)
+		}
+	}
+	localPane, _ := split(wk.PaneID)
+	txKind := s.resolveTranscriptKind(wk.Kind)
+	isNative := txKind == "claude" || txKind == "codex" || txKind == "agy" || txKind == windowsCodexKind
+	var txPath, txFormat string
+	if sess != "" {
+		// Avoid claiming a dead pane on native CLIs when reading an ended worker.
+		lookupPane := localPane
+		if isNative && fallback {
+			lookupPane = ""
+		}
+		txPath, txFormat = s.findTranscript(txKind, "id", sess, lookupPane, wk.Cwd)
+	} else if localPane != "" && !isNative {
+		// Bridge/ACP kinds resolve by exact per-pane meta without heuristic cwd
+		// guessing; never guess across cwd for ended native CLIs without a session.
+		txPath, txFormat = s.findTranscript(txKind, "", "", localPane, wk.Cwd)
+	} else if localPane != "" && !fallback {
+		if claimedPath := claimedTranscriptForPane(localPane); claimedPath != "" {
+			txPath, txFormat = claimedPath, txKind
+		}
+	}
+	if txPath == "" {
+		return "", 0
+	}
+	tr := newTranscript(txPath, txFormat)
+	tr.openTail()
+	msgs := tr.view()
+	if len(msgs) == 0 {
+		return "", 0
+	}
+	maxLines := lines
+	if maxLines <= 0 {
+		maxLines = defaultLines
+	}
+	if maxLines <= 0 {
+		maxLines = defaultShowScreenLines
+	}
+	text := formatWorkerTranscriptTail(wk, sess, msgs, maxLines, fallback)
+	if text == "" {
+		return "", 0
+	}
+	return text, maxLines
+}
+
+func formatWorkerTranscriptFallback(wk *Worker, sess string, msgs []*Message, maxLines int) string {
+	return formatWorkerTranscriptTail(wk, sess, msgs, maxLines, true)
+}
+
+func formatWorkerTranscriptTail(wk *Worker, sess string, msgs []*Message, maxLines int, fallback bool) string {
+	if wk == nil || len(msgs) == 0 {
+		return ""
+	}
+	if maxLines <= 0 {
+		maxLines = defaultShowScreenLines
+	}
+	var bodyLines []string
+	appendEntry := func(prefix, text string) {
+		text = strings.TrimSpace(strings.ToValidUTF8(text, "\ufffd"))
+		if text == "" {
+			return
+		}
+		parts := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+		for i, l := range parts {
+			if i == 0 {
+				bodyLines = append(bodyLines, prefix+l)
+			} else {
+				bodyLines = append(bodyLines, "  "+l)
+			}
+		}
+	}
+	for _, m := range msgs {
+		if m == nil {
+			continue
+		}
+		switch m.Kind {
+		case "user":
+			appendEntry("[user] ", clip(oneLine(m.Text), 240))
+		case "assistant":
+			tag := "[assistant] "
+			if m.Error {
+				tag = "[assistant error] "
+			} else if m.Phase == "interim" {
+				tag = "[assistant interim] "
+			}
+			appendEntry(tag, m.Text)
+		case "tool":
+			name := firstNonEmpty(strings.TrimSpace(m.Name), "tool")
+			detail := firstNonEmpty(strings.TrimSpace(m.Summary), clip(oneLine(m.Input), 160))
+			status := ""
+			if m.Error {
+				status = " [error]"
+			}
+			line := name + status
+			if detail != "" {
+				line += ": " + detail
+			}
+			appendEntry("[tool] ", line)
+		case "ask":
+			appendEntry("[ask] ", firstNonEmpty(m.Text, m.Input))
+		}
+	}
+	if len(bodyLines) == 0 {
+		return ""
+	}
+	if len(bodyLines) > maxLines {
+		bodyLines = bodyLines[len(bodyLines)-maxLines:]
+	}
+	body := strings.Join(bodyLines, "\n")
+	const maxWorkerTranscriptFallbackBytes = 128 << 10
+	if len(body) > maxWorkerTranscriptFallbackBytes {
+		cut := len(body) - maxWorkerTranscriptFallbackBytes
+		for cut < len(body) && (body[cut]&0xC0) == 0x80 {
+			cut++
+		}
+		body = "... (truncated)\n" + body[cut:]
+	}
+	var header string
+	if fallback {
+		header = fmt.Sprintf("[transcript fallback] worker %s has no live terminal pane (status=%s, session=%s)\n",
+			wk.Name, workerDisplayStatusText(wk), orStr(sess, "-"))
+	} else {
+		header = fmt.Sprintf("[transcript] worker %s (status=%s, session=%s)\n",
+			wk.Name, workerDisplayStatusText(wk), orStr(sess, "-"))
+	}
+	return header + body + "\n"
+}
+
 func (s *Server) readWorkerScreen(ctx context.Context, name, src string, lines, defaultLines int) (text, usedSrc string, usedLines, errStatus int, errMsg string, readErr error) {
 	sp := s.sup
 	sp.mu.Lock()
@@ -692,11 +953,21 @@ func (s *Server) readWorkerScreen(ctx context.Context, name, src string, lines, 
 		sp.mu.Unlock()
 		return "", "", 0, http.StatusNotFound, "unknown worker " + name, nil
 	}
+	wkCopy := *cloneWorker(wk)
 	ended := wk.Ended || wk.Stopped || wk.Hibernating
 	paneID := wk.PaneID
 	status := wk.Status
 	sp.mu.Unlock()
 
+	if src == "transcript" {
+		if workerMachineID(&wkCopy) != "" {
+			return "", "transcript", 0, http.StatusConflict, fmt.Sprintf("transcript source is only available for local workers (%s runs on %s)", name, wkCopy.Machine), nil
+		}
+		if txText, txLines := s.readWorkerTranscriptTail(&wkCopy, lines, defaultLines, ended || paneID == ""); txText != "" {
+			return txText, "transcript", txLines, 0, "", nil
+		}
+		return "", "transcript", 0, http.StatusConflict, fmt.Sprintf("worker %s has no local transcript available (status=%s)", name, status), nil
+	}
 	if ended || paneID == "" {
 		return "", "", 0, http.StatusConflict, fmt.Sprintf("worker %s has no live terminal pane (status=%s)", name, status), nil
 	}
