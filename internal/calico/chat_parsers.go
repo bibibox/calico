@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -314,6 +315,22 @@ func (t *transcript) refused(tsMs int64, model string) bool {
 	return true
 }
 
+// isNarration tells a thinking block that sums up what the agent said between its calls from one of what it thought:
+// the server tags the first "narration" in the signature's header. A signature it cannot read, or an older one, is a thought's.
+func isNarration(signature string) bool {
+	sig, _ := base64.StdEncoding.DecodeString(signature)
+	for _, envelope := range pbBytes(sig, 2) {
+		for _, header := range pbBytes(envelope, 1) {
+			for _, kind := range pbBytes(header, 8) {
+				if string(kind) == "narration" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (t *transcript) claudeLine(line []byte) bool {
 	var e struct {
 		Type            string `json:"type"`
@@ -567,12 +584,13 @@ func (t *transcript) claudeLine(line []byte) bool {
 	case "assistant":
 		t.noteRawAssistant(tsMs)
 		var blocks []struct {
-			Type     string          `json:"type"`
-			Text     string          `json:"text"`
-			Thinking string          `json:"thinking"`
-			ID       string          `json:"id"`
-			Name     string          `json:"name"`
-			Input    json.RawMessage `json:"input"`
+			Type      string          `json:"type"`
+			Text      string          `json:"text"`
+			Thinking  string          `json:"thinking"`
+			Signature string          `json:"signature"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Input     json.RawMessage `json:"input"`
 		}
 		json.Unmarshal(e.Message.Content, &blocks)
 		changed := false
@@ -581,6 +599,11 @@ func (t *transcript) claudeLine(line []byte) bool {
 			case "thinking":
 				th := strings.TrimSpace(orStr(b.Thinking, b.Text))
 				if th == "" {
+					continue
+				}
+				if isNarration(b.Signature) {
+					t.add(&Message{Kind: "assistant", Text: th, Phase: "interim", StartedAt: tsMs})
+					changed = true
 					continue
 				}
 				if n := len(t.msgs); n > 0 && e.Message.ID != "" && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "thought" {
@@ -618,8 +641,8 @@ func (t *transcript) claudeLine(line []byte) bool {
 				} else {
 					t.finishRunningThoughts(tsMs)
 				}
-				// Claude Code streams one API message as several entries; merge them.
-				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == e.IsAPIErrorMessage {
+				// Claude Code streams one API message as several entries; merge them, but no reply into a narration.
+				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == e.IsAPIErrorMessage && t.msgs[n-1].Phase != "interim" {
 					t.msgs[n-1].Text += "\n\n" + b.Text
 				} else {
 					t.add(&Message{Kind: "assistant", Text: b.Text, Error: e.IsAPIErrorMessage, StartedAt: tsMs})

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,34 @@ func TestWorkerTimelineCrossEngineParsing(t *testing.T) {
 		}
 		if msgs[4].Kind != "assistant" || msgs[4].Phase != "" {
 			t.Fatalf("msg[4] = %+v", msgs[4])
+		}
+	})
+
+	t.Run("claude_narration", func(t *testing.T) {
+		// What the agent said between its calls comes as a thinking block signed "narration": prose on the way, apart
+		// from its thoughts and from the reply. Without words it is nothing.
+		const thinking, narration = "CAQSEgoQCCQYAjgBQgh0aGlua2luZw==", "CAQSEwoRCCQYAjgBQgluYXJyYXRpb24="
+		block := func(sig, text string) string {
+			return `{"type":"assistant","timestamp":"2026-12-02T02:15:01Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"thinking","signature":"` + sig + `","thinking":"` + text + `"}]}}`
+		}
+		msgs := parse(t, "claude", strings.Join([]string{
+			`{"type":"user","timestamp":"2026-12-02T02:15:00Z","message":{"content":"will they come along?"}}`,
+			block(thinking, "They ask about the flags."),
+			block(narration, "They come with the web part.\\n\\n"),
+			block(narration, ""),
+			`{"type":"assistant","timestamp":"2026-12-02T02:15:02Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"git status"}}]}}`,
+			`{"type":"user","timestamp":"2026-12-02T02:15:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`,
+			strings.ReplaceAll(block(narration, "Wrapping up."), "m1", "m2"),
+			`{"type":"assistant","timestamp":"2026-12-02T02:15:04Z","message":{"id":"m2","content":[{"type":"text","text":"Ported."}]}}`,
+		}, "\n")+"\n")
+		var got []string
+		for _, m := range msgs {
+			got = append(got, m.Kind+" "+m.Phase+" "+m.Text)
+		}
+		want := []string{"user  will they come along?", "thought  They ask about the flags.", "assistant interim They come with the web part.",
+			"tool  ", "assistant interim Wrapping up.", "assistant  Ported."}
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %q\nwant %q", got, want)
 		}
 	})
 
