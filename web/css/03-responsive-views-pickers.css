@@ -2696,7 +2696,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 #v-calico .working-row.say > .avatar { margin-top: 0; }
 .working-row.say .wk-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; justify-self: start; width: fit-content; max-width: 100%; transition: opacity 160ms ease; }
 .working-row.say .wk-t { display: inline-block; justify-self: start; width: fit-content; }
-.working-row.say.working .wk-t { position: relative; overflow: clip; color: var(--fg-2); }
+/* One line, so a longer phrase does not change the row's height. */
+.working-row.say:is(.working, .starting, .is-ack-flash) .wk-wrap { flex-wrap: nowrap; min-width: 0; }
+.working-row.say:is(.working, .starting, .is-ack-flash) .wk-t { min-width: 0; max-width: 100%; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+.working-row.say.working .wk-t { position: relative; color: var(--fg-2); }
 .working-row.say.is-health-slow .wk-t { color: var(--attn); font-weight: 500; }
 .working-row.say.is-health-stuck .wk-t { color: var(--danger); font-weight: 550; }
 .working-row.say.is-offline .wk-t { color: var(--fg-3); }

@@ -164,19 +164,11 @@
   }
   function appendWorkingFlipTargets(active, wk, dy) {
     if (!wk || wk.hidden || !dy || Math.abs(dy) < 2) return;
-    if (dy > 0) {
-      // Positive translateY on #super-working itself extends past .viewer.chatbg's
-      // bottom overflow edge and inflates scrollHeight (bouncing superScrollRAF).
-      // Clip #super-working and translate its inner children in lockstep instead.
-      const kids = wk.children ? [...wk.children].filter((c) => c && c.style) : [];
-      if (kids.length) {
-        for (let i = 0; i < kids.length; i++) {
-          active.push({ el: kids[i], dy, clipHost: wk });
-        }
-        return;
-      }
-    }
-    if (wk.style) active.push({ el: wk, dy, clipHost: null });
+    // Its children move, not #super-working itself: its own transform is the notes' shift (.has-notes), and moved down
+    // it would extend past .viewer.chatbg's bottom edge and inflate scrollHeight, so then it clips them too.
+    const kids = [...(wk.children || [])].filter((c) => c?.style);
+    for (const el of kids) active.push({ el, dy, clipHost: dy > 0 ? wk : null });
+    if (!kids.length && wk.style) active.push({ el: wk, dy, clipHost: null });
   }
   function runSuperGpuFlip(box, active) {
     if (!active || !active.length) return 0;
@@ -422,7 +414,7 @@
     const wkRect = typeof wk.getBoundingClientRect === "function" ? wk.getBoundingClientRect() : null;
     const wkH = (wkRect && wkRect.height > 0) ? wkRect.height : (wk.offsetHeight || 0);
     if (wkH < 2) return 0;
-    const maxShift = wkH + 16;
+    const maxUp = wkH + AT_BOTTOM_PX + 24, maxDown = wkH + 16; // up: also what was left to the bottom
     const active = [];
     let leadDy = 0;
     for (let i = 0; i < snap.rows.length; i++) {
@@ -433,8 +425,8 @@
       const r = el.getBoundingClientRect();
       if (r.bottom < sr.top - 40 || r.top > sr.bottom + 40) continue;
       const rawDy = info.beforeTop - r.top;
-      if (rawDy < 2) continue;
-      const dy = Math.min(rawDy, maxShift);
+      if (Math.abs(rawDy) < 2) continue;
+      const dy = Math.max(-maxDown, Math.min(rawDy, maxUp));
       if (!leadDy) leadDy = dy;
       active.push({ el, dy, clipHost: null });
     }
@@ -989,6 +981,7 @@
   const SUPER_WK_ROTATE_MS = 3500;
   const SUPER_WK_FADE_MS = 160;
   var SUPER_LOCAL_SEND_TTL_MS = 5000;
+  const SUPER_LOCAL_SEND_HANDOFF_MS = 1200;
   let superBusyShown = null;
   let superBusyShowTimer = 0;
   let superBusyHideTimer = 0;
@@ -1032,45 +1025,64 @@
     if (superLocalSend?.timer) clearTimeout(superLocalSend.timer);
     superLocalSend = null;
   }
+  // A timer of the row's ran out. Away from the chat nothing is drawn, so coming back must draw it (route skips a
+  // page whose signature is unchanged).
+  function superBusyTimerDue(opts = null) {
+    if (view === "calico") renderSuper({ busyTimer: true, ...opts });
+    else lastSuperFastSig = "";
+  }
+  function armSuperLocalSend(ms) {
+    const ls = superLocalSend;
+    clearTimeout(ls.timer);
+    ls.timer = setTimeout(() => {
+      if (superLocalSend !== ls) return;
+      superLocalSend = null;
+      if (typeof syncAnimPowerState === "function") syncAnimPowerState();
+      superBusyTimerDue();
+    }, ms);
+  }
+  // The Hub shows the message a moment before its queue or turn: the row holds over that gap, no longer.
+  function handOffSuperLocalSend(entries) {
+    const ls = superLocalSend;
+    if (ls.handoff || !ls.entryId || ls.isPick || !entries?.some((e) => e?.id === ls.entryId)) return;
+    ls.handoff = true;
+    armSuperLocalSend(SUPER_LOCAL_SEND_HANDOFF_MS);
+  }
   function beginSuperLocalSend(opts = {}) {
     clearSuperLocalSend();
     if (sup.paused) return 0;
     const token = ++superLocalSendSeq;
-    const timer = setTimeout(() => {
-      if (superLocalSend && superLocalSend.token === token) {
-        superLocalSend = null;
-        if (typeof syncAnimPowerState === "function") syncAnimPowerState();
-        if (view === "calico") renderSuper({ busyTimer: true });
-      }
-    }, SUPER_LOCAL_SEND_TTL_MS);
     superLocalSend = {
       token,
       at: Date.now(),
       entryId: "",
       isPick: !!opts.isPick,
-      baseCalicoId: latestCalicoEntryId(chatEntries()),
-      timer,
+      baseCalicoId: latestCalicoEntryId(liveChatEntries()), // the tail's, though an old window is open
+      timer: 0,
     };
+    armSuperLocalSend(SUPER_LOCAL_SEND_TTL_MS);
     return token;
   }
   function ackSuperLocalSend(token, entryId = "") {
     if (!superLocalSend || superLocalSend.token !== token) return;
     if (entryId) superLocalSend.entryId = String(entryId);
     superLocalSend.ackedAt = Date.now();
+    handOffSuperLocalSend(sup.entries); // the live state can be faster than the answer to the send
   }
   function cancelSuperLocalSend(token) {
     if (!superLocalSend) return;
     if (token && superLocalSend.token !== token) return;
     clearSuperLocalSend();
+    if (superBusyShown?.phase === "queued" || superBusyShown?.phase === "waking") superBusyShown = null; // gone at the next render, unless the Hub has one waiting
   }
-  function hasLocalPendingSend(allEntries = null) {
+  function hasLocalPendingSend() {
     if (sup.paused || !superLocalSend) return false;
     if (Date.now() - superLocalSend.at > SUPER_LOCAL_SEND_TTL_MS) {
       clearSuperLocalSend();
       return false;
     }
-    const curCalico = latestCalicoEntryId(allEntries || chatEntries());
-    if (curCalico && superLocalSend.baseCalicoId && curCalico !== superLocalSend.baseCalicoId) {
+    const curCalico = latestCalicoEntryId(liveChatEntries());
+    if (curCalico && curCalico !== superLocalSend.baseCalicoId) {
       clearSuperLocalSend();
       return false;
     }
@@ -1086,13 +1098,8 @@
     }
     const entries = Array.isArray(nextSup?.entries) ? nextSup.entries : [];
     const curCalico = latestCalicoEntryId(entries);
-    if (curCalico && superLocalSend.baseCalicoId && curCalico !== superLocalSend.baseCalicoId) {
-      clearSuperLocalSend();
-      return;
-    }
-    if (superLocalSend.entryId && !superLocalSend.isPick && entries.some((e) => e && e.id === superLocalSend.entryId)) {
-      clearSuperLocalSend();
-    }
+    if (curCalico && curCalico !== superLocalSend.baseCalicoId) clearSuperLocalSend(); // answered, a first message too
+    else handOffSuperLocalSend(entries);
   }
   function isWaitingCalicoReply(r) {
     return !!(r && !r.replied && r.turn_kind === "chat");
@@ -1442,14 +1449,14 @@
   function resolveSuperBusy(r, allEntries, opts = {}) {
     if (hydratedFromCache && !liveSuperSynced) return null;
     const calicoId = latestCalicoEntryId(allEntries);
-    const gotNewCalicoReply = !!(calicoId && superLastCalicoId && calicoId !== superLastCalicoId);
+    const gotNewCalicoReply = !!(calicoId && calicoId !== superLastCalicoId && (superLastCalicoId || superBusyShown)); // the row up: a first message's too
     if (calicoId) superLastCalicoId = calicoId;
     const authBlocked = routerAuthBlocked(r);
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
     const errBlocked = authBlocked || regionBlocked;
     const persistentState = r.status === "blocked" || r.status === "dreaming";
     const chatTurn = isWaitingCalicoReply(r);
-    const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend(allEntries));
+    const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend());
     const serverQueuedChat = !sup.paused && !errBlocked && !!r.queued_chat;
     const activeWorking = !errBlocked && !r.replied && r.status === "working" && chatTurn;
     const queuedWaiting = !persistentState && !activeWorking && (serverQueuedChat || localSendActive);
@@ -1472,7 +1479,7 @@
         superSilentAckTimer = setTimeout(() => {
           superSilentAckTimer = 0;
           superSilentAckUntil = 0;
-          if (view === "calico") renderSuper({ busyTimer: true, silentAckDone: true });
+          superBusyTimerDue({ silentAckDone: true });
         }, SUPER_SILENT_ACK_MS);
       }
     }
@@ -1548,7 +1555,7 @@
       } else if (!superBusyShowTimer) {
         superBusyShowTimer = setTimeout(() => {
           superBusyShowTimer = 0;
-          if (view === "calico") renderSuper({ busyTimer: true });
+          superBusyTimerDue();
         }, SUPER_BUSY_SHOW_MS);
       }
       return superBusyShown;
@@ -1632,7 +1639,9 @@
       stopSuperWorkingRotate();
       return null;
     }
-    const wasWorking = superBusyShown.phase === "working";
+    // A queued message its turn has yet to show for: held like a turn between two states.
+    const wasWorking = superBusyShown.phase === "working"
+      || ((superBusyShown.phase === "queued" || superBusyShown.phase === "waking") && ["working", "starting", "waiting"].includes(r.status));
     const unknownTurnKind = !r.turn_kind || (r.turn_kind !== "chat" && r.turn_kind !== "background");
     const terminalStatus = r.status === "asleep" || r.status === "failed";
     const hideNow = !!r.replied
@@ -1655,7 +1664,8 @@
     if (!superBusyHideTimer) {
       superBusyHideTimer = setTimeout(() => {
         superBusyHideTimer = 0;
-        if (view === "calico") renderSuper({ busyTimer: true });
+        if (view !== "calico") superBusyShown = null;
+        superBusyTimerDue();
       }, SUPER_BUSY_HIDE_MS);
     }
     return superBusyShown;

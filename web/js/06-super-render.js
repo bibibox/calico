@@ -17,9 +17,9 @@
         }
       });
     }
-    const prevCalicoId = superLastCalicoId;
+    const prevCalicoId = superLastCalicoId, wasBusy = !!superBusyShown;
     const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {});
-    const gotNewCalicoReply = !!(superLastCalicoId && prevCalicoId && superLastCalicoId !== prevCalicoId);
+    const gotNewCalicoReply = superLastCalicoId !== prevCalicoId && !!(prevCalicoId || wasBusy);
     const busyInfo = anchorWin ? null : rawBusyInfo;
     const busy = busyInfo?.text || null;
     const wasWkHidden = !!wk.hidden;
@@ -2100,7 +2100,7 @@
       const sh = scroller.scrollHeight;
       const dist = sh - scroller.scrollTop - scroller.clientHeight;
       let finalDist = dist;
-      if (dist > 1 && ScrollController.stickBottom && !isCalicoAutoScrollLocked($("#super-thread"))
+      if (dist > 1 && ScrollController.stickBottom && !isCalicoAutoScrollLocked($("#super-thread")) && !isSuperRowFlipActive()
         && (ScrollController.initialAnchor?.mode === "bottom" || ScrollController.isForceBottomActive() || scroller.scrollTop === set)) {
         ScrollController.restoreGeometry(scroller, { atBottom: true });
         finalDist = 0;
@@ -2389,14 +2389,13 @@
         renderPendingBar({ skipJump: true, entries: knownEntries, threadInfo: knownThreadInfo });
         syncActiveFileMarks(box, openFilePathNow);
         syncCitePillMarks(box);
-        if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
-          syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-          if (activeThreadRoot) syncThreadDrawer();
+        syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
+        if (activeThreadRoot) syncThreadDrawer();
+        const resized = syncComposerSuggest({ entries: allEntries, knownEntries, onbActiveNow }); // before the scroll and the row's motion measure
+        if (!resized && !busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           updateSuperJump();
           return;
         }
-        syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-        if (activeThreadRoot) syncThreadDrawer();
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
@@ -2440,6 +2439,5 @@
       }
       renderCalicoThreadsMenu(knownThreadInfo, knownEntries);
       syncTurnNav();
-      syncComposerSuggest({ entries: allEntries, knownEntries, onbActiveNow });
     }
   }

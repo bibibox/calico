@@ -658,6 +658,12 @@ const hook = [
   "    setReadCursor: (id) => { readCursorId = id; serverReadCursorId = id; },",
   "    getAnimatedKeysSize: () => superAnimatedKeys.size,",
   "    getStickBottom: () => calicoStickBottom,",
+  "    live: (s) => { sup = normSup(s); reconcileSuperLocalSend(sup); if (view === 'calico') renderSuper(); },",
+  "    freshChat: () => { clearSuperLocalSend(); superBusyShown = null; superLastCalicoId = ''; liveSuperSynced = true; },",
+  "    cancelLocalSend: () => cancelSuperLocalSend(),",
+  "    openOldWindow: (entries) => { anchorWin = { entries }; }, inOldWindow: () => !!anchorWin,",
+  "    localSend: () => superLocalSend, busyShown: () => superBusyShown, fastSig: () => lastSuperFastSig,",
+  "    workingFlipTargets: (wk, dy) => { const out = []; appendWorkingFlipTargets(out, wk, dy); return out; },",
   "    isRevealScrollActive: () => calicoRevealScrollActive,",
   "  };",
 ].join("\n");
@@ -1525,6 +1531,82 @@ const mkEntry = (n, role, text, extra = {}) => ({
   if (origWkHiddenDesc) Object.defineProperty(wkEl, "hidden", origWkHiddenDesc);
   if (origSTDesc) Object.defineProperty(scroller, "scrollTop", origSTDesc);
   mockRectOverride = null;
+
+  // The thinking row from a send to its turn: the Hub shows the message before its queue or turn, and the row holds over
+  // that gap instead of dropping out and coming back.
+  {
+    const wk = getEl("#super-working");
+    const fire = (ms) => { const t = timerQueue.findLast((x) => x.ms === ms && !x.cancelled); assert.ok(t, "a " + ms + "ms timer is due"); t.cancelled = true; clearTimeout(t.raw); t.fn(); };
+    const base = { workers: [], pending: [], pinned: [] };
+    const live = (router, entries) => M.live({ ...base, router: { alive: true, status: "idle", ...router }, entries });
+    const hello = [mkEntry(9001, "user", "你好"), mkEntry(9002, "calico", "在。")];
+    const sent = async (text) => { await M.sendSuper(text, null, false); return { id: "e" + saySeq, role: "user", text, at: new Date().toISOString(), client_msg_id: sayCalls.at(-1).client_msg_id }; };
+    saySeq = 9100;
+    M.setView("calico");
+    M.freshChat();
+    M.openOldWindow([mkEntry(8001, "calico", "很久以前")]); // sending from there goes back to the tail
+    live({}, hello);
+    assert.equal(wk.hidden, true);
+
+    const mine = await sent("衔接");
+    assert.equal(M.inOldWindow(), false);
+    live({}, [...hello, mine]);
+    assert.equal(wk.hidden, false, "held once the message shows, before the turn does");
+    live({ status: "waiting" }, [...hello, mine]);
+    assert.equal(wk.hidden, false);
+    live({ status: "working", turn_kind: "chat" }, [...hello, mine]);
+    assert.equal(wk.hidden, false, "and into the turn");
+    const answered = [...hello, mine, mkEntry(9200, "calico", "好了。")];
+    live({ replied: true }, answered);
+    assert.equal(wk.hidden, true, "the answer takes it down at once");
+
+    // Held 1.2 seconds, no longer, whichever of the state and the answer to the send came first.
+    saySeq = 9300;
+    const quiet = await sent("没人接");
+    live({}, [...answered, quiet]);
+    fire(1200);
+    assert.deepEqual([wk.hidden, M.localSend()], [true, null], "no turn came");
+    const sending = M.sendSuper("状态先到", null, false);
+    const early = { id: "e" + (saySeq + 1), role: "user", text: "状态先到", at: new Date().toISOString() };
+    live({}, [...answered, quiet, early]);
+    await sending;
+    assert.equal(M.localSend().handoff, true);
+
+    // A send that failed: nothing lingers, though the assistant happens to be starting.
+    assert.equal(wk.hidden, false);
+    M.cancelLocalSend();
+    live({ status: "starting" }, [...answered, quiet, early]);
+    assert.equal(wk.hidden, true);
+
+    // The first message of all, answered at once, by a state that still says working.
+    M.freshChat();
+    live({}, []);
+    saySeq = 9400;
+    const first = await sent("第一句");
+    assert.equal(wk.hidden, false);
+    live({ status: "working" }, [first, mkEntry(9500, "calico", "在。")]);
+    assert.deepEqual([wk.hidden, M.localSend()], [true, null]);
+
+    // A timer that runs out on another page: coming back draws the chat anew (its signature is dropped), the row gone.
+    live({ queued_chat: true }, answered);
+    live({ status: "waiting" }, answered);
+    assert.equal(wk.hidden, false);
+    assert.notEqual(M.fastSig(), "");
+    M.setView("auto");
+    fire(350);
+    assert.deepEqual([M.fastSig(), M.busyShown()], ["", null]);
+    M.setView("calico");
+    M.renderSuper();
+    assert.equal(wk.hidden, true);
+
+    // Its parts move, never the row itself, whose transform is the notes' shift; only moving down clips them.
+    live({ queued_chat: true }, answered);
+    assert.equal(wk.hidden, false);
+    for (const dy of [-24, 36]) {
+      const moved = M.workingFlipTargets(wk, dy);
+      assert.ok(moved.length === wk.children.length && moved.every((x) => x.el !== wk && x.dy === dy && x.clipHost === (dy > 0 ? wk : null)), "dy " + dy);
+    }
+  }
 
   console.log("OK: all chat motion contracts & runtime tests passed");
   process.exit(0);
