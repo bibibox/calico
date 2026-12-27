@@ -1454,8 +1454,21 @@
   <div class="qp-body" id="qp-body"></div>
   <footer class="qp-foot">
     <div class="qp-usage-row" id="qp-usage-row" hidden>
-      <span class="qp-usage-summary" id="qp-usage-summary" hidden></span>
+      <button type="button" class="qp-usage-toggle" id="qp-usage-toggle" aria-expanded="false" hidden>
+        <span class="qp-usage-summary" id="qp-usage-summary" hidden></span>
+        <svg class="qp-usage-caret" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
+      </button>
       <a class="qp-usage-link" id="qp-usage-link" target="_blank" rel="noopener noreferrer" hidden><span class="qp-usage-link-name" id="qp-usage-link-name"></span><span class="qp-usage-chev" aria-hidden="true">›</span></a>
+    </div>
+    <div class="qp-usage-detail" id="qp-usage-detail" hidden>
+      <div class="qp-usage-detail-head">
+        <div class="qp-usage-tabs" id="qp-usage-tabs" role="tablist" data-i18n-aria="quota.usagePeriodAria" aria-label="统计时段">
+          <button type="button" class="qp-usage-tab" id="qp-usage-tab-today" role="tab" aria-selected="true" data-i18n="quota.usagePeriodToday">今天</button>
+          <button type="button" class="qp-usage-tab" id="qp-usage-tab-week" role="tab" aria-selected="false" tabindex="-1" data-i18n="quota.usagePeriodWeek">近 7 天</button>
+        </div>
+        <span class="qp-usage-detail-total" id="qp-usage-detail-total"></span>
+      </div>
+      <div class="qp-usage-models" id="qp-usage-models" role="tabpanel" aria-labelledby="qp-usage-tab-today"></div>
     </div>
     <div class="qp-foot-meta">
       <span data-i18n="quota.foot">仅读取本机官方状态，不消耗模型额度</span>

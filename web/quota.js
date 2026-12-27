@@ -65,6 +65,9 @@
     return fmt(n / 1e9, "B");
   }
 
+  const TOKEN_MODEL_TOP_N = 5;
+
+  // The Hub's token usage: the totals and the models (most used first) that add up to them.
   function normalizeTokenUsage(raw) {
     if (!raw || typeof raw !== "object") return null;
     const today = Number(raw.today_tokens);
@@ -72,22 +75,47 @@
     const t = Number.isFinite(today) && today > 0 ? Math.round(today) : 0;
     const w = Number.isFinite(week) && week > 0 ? Math.round(week) : 0;
     if (t <= 0 && w <= 0) return null;
-    return { today_tokens: t, week_tokens: w };
+    return { today_tokens: t, week_tokens: w, models: raw.models || [{ model: "unknown", today_tokens: t, week_tokens: w }] };
   }
 
   function mergeMachineTokenUsage(machines) {
     if (!Array.isArray(machines) || !machines.length) return null;
     let today = 0;
     let week = 0;
+    const byModel = new Map();
     for (const m of machines) {
       if (!m || m.online === false || !m.token_usage) continue;
       const u = normalizeTokenUsage(m.token_usage);
       if (!u) continue;
       today += u.today_tokens;
       week += u.week_tokens;
+      for (const x of u.models) {
+        const sum = byModel.get(x.model) || { model: x.model, today_tokens: 0, week_tokens: 0 };
+        sum.today_tokens += x.today_tokens || 0;
+        sum.week_tokens += x.week_tokens || 0;
+        byModel.set(x.model, sum);
+      }
     }
     if (today <= 0 && week <= 0) return null;
-    return { today_tokens: today, week_tokens: week };
+    return { today_tokens: today, week_tokens: week, models: [...byModel.values()] };
+  }
+
+  // One period's rows, most used first; past the top ones the rest is one row, unless it is a single model.
+  function buildTokenModelBreakdown(usage, period = "today") {
+    const field = period === "week" ? "week_tokens" : "today_tokens";
+    const rows = (usage?.models || []).filter((m) => m[field] > 0)
+      .map((m) => ({ model: m.model, tokens: m[field] }))
+      .sort((a, b) => b.tokens - a.tokens);
+    const total = rows.reduce((n, r) => n + r.tokens, 0);
+    if (rows.length > TOKEN_MODEL_TOP_N + 1) {
+      const rest = rows.splice(TOKEN_MODEL_TOP_N);
+      rows.push({ other: true, tokens: rest.reduce((n, r) => n + r.tokens, 0) });
+    }
+    for (const r of rows) {
+      const pct = Math.round((r.tokens / total) * 100);
+      r.pct = pct ? `${pct}%` : "<1%";
+    }
+    return { total, rows };
   }
 
   function formatTokenUsageSummary(usage) {
@@ -1100,6 +1128,8 @@
   let lastTrigger = null;
   let pendingCloseTrigger = null;
   let claudeGuideOpen = false;
+  let usageDetailOpen = false;
+  let usageDetailPeriod = ""; // the picked one; none: today, or the week on a day without usage yet
   let cooldownUntil = 0;
   let cooldownTimer = null;
   let openTickTimer = null;
@@ -1542,13 +1572,48 @@
     }
   }
 
+  function resetUsageDetailState() {
+    usageDetailOpen = false;
+    usageDetailPeriod = "";
+    renderUsageDetail(null);
+  }
+
+  function renderUsageDetail(usage) {
+    const detailEl = $("#qp-usage-detail");
+    const toggleEl = $("#qp-usage-toggle");
+    if (!detailEl || !toggleEl) return;
+    const open = usageDetailOpen && !!usage;
+    toggleEl.setAttribute("aria-expanded", String(open));
+    toggleEl.title = open ? tr("quota.usageCollapseHint", "收起各模型用量") : tr("quota.usageExpandHint", "展开各模型用量");
+    detailEl.hidden = !open;
+    if (!open) return;
+    const period = usageDetailPeriod || (usage.today_tokens > 0 ? "today" : "week");
+    for (const p of ["today", "week"]) {
+      const tab = $(`#qp-usage-tab-${p}`);
+      tab.setAttribute("aria-selected", String(p === period));
+      tab.tabIndex = p === period ? 0 : -1;
+    }
+    $("#qp-usage-models").setAttribute("aria-labelledby", `qp-usage-tab-${period}`);
+    const { total, rows } = buildTokenModelBreakdown(usage, period);
+    $("#qp-usage-detail-total").textContent = total ? `${formatCompactTokens(total)} tok` : "";
+    $("#qp-usage-models").innerHTML = rows.map((r) => {
+      const known = !r.other && r.model !== "unknown";
+      const label = r.other ? tr("quota.usageOtherModels", "其余") : known ? r.model : tr("quota.usageUnknownModel", "未知模型");
+      return `<div class="qp-usage-model-row${known ? "" : " is-rest"}"><span class="qp-usage-model-name" title="${esc(label)}">${esc(label)}</span><span class="qp-usage-model-tok">${esc(formatCompactTokens(r.tokens))}</span><span class="qp-usage-model-pct">${esc(r.pct)}</span></div>`;
+    }).join("") || `<div class="qp-usage-empty">${esc(period === "week" ? tr("quota.usageEmptyWeek", "近 7 天还没有用量") : tr("quota.usageEmptyToday", "今天还没有用量"))}</div>`;
+  }
+
   function renderFooterUsage() {
     const row = $("#qp-usage-row");
     if (!row) return;
     const summaryEl = $("#qp-usage-summary");
     const linkEl = $("#qp-usage-link");
     const linkNameEl = $("#qp-usage-link-name");
-    const summaryText = formatTokenUsageSummary(snapshot?.token_usage);
+    const usage = normalizeTokenUsage(snapshot?.token_usage);
+    const summaryText = formatTokenUsageSummary(usage);
+    const toggleEl = $("#qp-usage-toggle");
+    if (toggleEl) toggleEl.hidden = !summaryText;
+    renderUsageDetail(usage);
     const link = resolveUsageLink(snapshot);
     if (!summaryText && !link) {
       row.hidden = true;
@@ -2239,6 +2304,7 @@
       if (!scrimHold) hideScrim();
     } else {
       pop.classList.remove(":popover-open");
+      resetUsageDetailState();
       if (!scrimHold) hideScrim();
       setExpandedAria(false);
       stopOpenTicker();
@@ -2860,6 +2926,22 @@
       claudeGuideOpen = !claudeGuideOpen;
       renderPopoverBody();
     });
+    $("#qp-usage-toggle")?.addEventListener("click", () => {
+      usageDetailOpen = !usageDetailOpen;
+      renderFooterUsage();
+    });
+    const pickUsagePeriod = (period) => {
+      usageDetailPeriod = period;
+      renderFooterUsage();
+      $(`#qp-usage-tab-${period}`).focus();
+    };
+    for (const p of ["today", "week"]) $(`#qp-usage-tab-${p}`)?.addEventListener("click", () => pickUsagePeriod(p));
+    $("#qp-usage-tabs")?.addEventListener("keydown", (e) => {
+      const to = { ArrowLeft: "today", Home: "today", ArrowRight: "week", End: "week" }[e.key];
+      if (!to) return;
+      e.preventDefault();
+      pickUsagePeriod(to);
+    });
 
     pop?.addEventListener("toggle", (e) => {
       if (restackingSheet) return;
@@ -2870,6 +2952,7 @@
         startOpenTicker();
       } else {
         stopOpenTicker();
+        resetUsageDetailState();
         if (pop.style) {
           pop.style.transform = "";
           pop.style.willChange = "";
@@ -3371,6 +3454,7 @@
     formatUpdatedAgo,
     formatCompactTokens,
     formatTokenUsageSummary,
+    buildTokenModelBreakdown,
     isSafeUsageLinkURL,
     resolveUsageLink,
     isVisibleTrigger,

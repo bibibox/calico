@@ -1099,10 +1099,12 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 		if used > 0 {
 			b.stateMu.Lock()
 			b.turnUsageSeen = true
+			model := b.modelLabel
 			b.stateMu.Unlock()
 			if !skipLog {
 				b.appendLog(acpLogEntry{
 					Type:         "usage",
+					Model:        model,
 					Used:         used,
 					Window:       win,
 					InputTokens:  inTok,
@@ -1674,6 +1676,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	b.stateMu.Lock()
 	hadStream := b.streamedText
 	sawUsage := b.turnUsageSeen
+	turnModel := b.modelLabel
 	b.streamedText = false
 	b.turnHadOutput = false
 	b.working = false
@@ -1686,6 +1689,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 		if used, win, inTok, outTok := parseACPUsagePayload(resRaw); used > 0 {
 			b.appendLog(acpLogEntry{
 				Type:         "usage",
+				Model:        turnModel,
 				Used:         used,
 				Window:       win,
 				InputTokens:  inTok,

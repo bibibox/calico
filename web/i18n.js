@@ -3092,6 +3092,15 @@
       "quota.accountCount": "{n} 个账号",
       "quota.issueCount": "{n} 个异常",
       "quota.otherAccounts": "其他 {n} 个账号",
+      "quota.usageExpandHint": "展开各模型用量",
+      "quota.usageCollapseHint": "收起各模型用量",
+      "quota.usagePeriodAria": "统计时段",
+      "quota.usagePeriodToday": "今天",
+      "quota.usagePeriodWeek": "近 7 天",
+      "quota.usageOtherModels": "其余",
+      "quota.usageUnknownModel": "未知模型",
+      "quota.usageEmptyToday": "今天还没有用量",
+      "quota.usageEmptyWeek": "近 7 天还没有用量",
 
       // ── Worker execution timeline & CoT
       "tl.verbThought": "思考",
@@ -6576,6 +6585,15 @@
       "quota.accountCount": "{n} accounts",
       "quota.issueCount": "{n} issues",
       "quota.otherAccounts": "{n} other accounts",
+      "quota.usageExpandHint": "Show token usage by model",
+      "quota.usageCollapseHint": "Hide token usage by model",
+      "quota.usagePeriodAria": "Period",
+      "quota.usagePeriodToday": "Today",
+      "quota.usagePeriodWeek": "7d",
+      "quota.usageOtherModels": "Other",
+      "quota.usageUnknownModel": "Unknown model",
+      "quota.usageEmptyToday": "No usage yet today",
+      "quota.usageEmptyWeek": "No usage in 7d",
 
       // ── Worker execution timeline & CoT
       "tl.verbThought": "Thought",

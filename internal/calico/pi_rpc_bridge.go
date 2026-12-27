@@ -522,8 +522,12 @@ func (b *piRPCBridge) backfillHistory(ctx context.Context) {
 			if m.StopReason != "error" && m.StopReason != "aborted" && m.Usage != nil {
 				winHint := firstPositive(m.ContextWindow, m.ContextWindowSnake, defaultCtxWin)
 				if used, win, inTok, outTok := m.Usage.extract(winHint); used > 0 {
+					b.stateMu.Lock()
+					replayModel := b.modelLabel
+					b.stateMu.Unlock()
 					b.appendLog(acpLogEntry{
 						Type:         "usage",
+						Model:        replayModel,
 						Used:         used,
 						Window:       win,
 						InputTokens:  inTok,
@@ -868,11 +872,13 @@ func (b *piRPCBridge) handleEvent(evType string, raw []byte) {
 				b.contextWindow = evWin
 			}
 			ctxWin := firstPositive(evWin, b.contextWindow)
+			curModel := b.modelLabel
 			b.stateMu.Unlock()
 			if ev.Message.StopReason != "error" && ev.Message.StopReason != "aborted" && ev.Message.Usage != nil {
 				if used, win, inTok, outTok := ev.Message.Usage.extract(ctxWin); used > 0 {
 					b.appendLog(acpLogEntry{
 						Type:         "usage",
+						Model:        curModel,
 						Used:         used,
 						Window:       win,
 						InputTokens:  inTok,

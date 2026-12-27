@@ -420,6 +420,7 @@ type acpLogEntry struct {
 	Output       string   `json:"output,omitempty"`
 	Diff         string   `json:"diff,omitempty"`
 	Error        bool     `json:"error,omitempty"`
+	Model        string   `json:"model,omitempty"`
 	Used         int      `json:"used,omitempty"`
 	Window       int      `json:"window,omitempty"`
 	InputTokens  int      `json:"input_tokens,omitempty"`

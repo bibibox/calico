@@ -545,7 +545,7 @@ func (s *Server) collectAllMachinesQuota(ctx context.Context, refresh, syncMode 
 			Refreshing:         localSnap.Refreshing,
 			RefreshCooldownSec: localSnap.RefreshCooldownSec,
 			Agents:             nonNilAgentQuotas(localSnap.Agents),
-			TokenUsage:         cloneQuotaTokenUsage(localSnap.TokenUsage),
+			TokenUsage:         mergeQuotaTokenUsage(localSnap.TokenUsage),
 			Magpies:            localSnap.Magpies,
 		}
 	}()
@@ -664,7 +664,7 @@ func (s *Server) fetchRemoteMachineQuota(ctx context.Context, m Machine, refresh
 	base.Refreshing = snap.Refreshing
 	base.RefreshCooldownSec = snap.RefreshCooldownSec
 	base.Agents = nonNilAgentQuotas(snap.Agents)
-	base.TokenUsage = cloneQuotaTokenUsage(snap.TokenUsage)
+	base.TokenUsage = mergeQuotaTokenUsage(snap.TokenUsage)
 	base.Magpies = stampMagpieMachine(snap.Magpies, m.ID)
 	return base
 }

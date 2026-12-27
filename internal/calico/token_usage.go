@@ -3,21 +3,27 @@ package calico
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Local token usage aggregation & generic usage-plugin discovery for the
@@ -30,7 +36,7 @@ import (
 //   - Zero blocking on panel open: serves cached totals immediately from memory
 //     or disk cache and refreshes changed files asynchronously via singleflight.
 //   - Zero PII or path leakage: persisted file cache keys are truncated SHA-256
-//     hashes of file paths; only numeric per-day totals are stored or emitted.
+//     hashes of file paths; only per-day, per-model totals are stored or emitted.
 //   - Pure generic plugin discovery: discovers installed usage/analytics web
 //     pages from standard plugin manifest metadata and capabilities without
 //     hardcoding any specific plugin name, ID, or URL.
@@ -42,14 +48,23 @@ const (
 	tokenUsageWindowDays     = 7
 	tokenUsageMaxFilesPerSrc = 2000
 	tokenUsageMaxLineBytes   = 4 << 20
-	tokenUsageDiskVersion    = 1
+	tokenUsageDiskVersion    = 2 // 2: each day's tokens by model
+	tokenModelUnknown        = "unknown"
 )
 
 // QuotaTokenUsage holds a restrained local token usage overview for the
 // subscription quota panel footer (omitted when zero / unavailable).
 type QuotaTokenUsage struct {
-	TodayTokens int64 `json:"today_tokens,omitempty"`
-	WeekTokens  int64 `json:"week_tokens,omitempty"`
+	TodayTokens int64                  `json:"today_tokens,omitempty"`
+	WeekTokens  int64                  `json:"week_tokens,omitempty"`
+	Models      []QuotaModelTokenUsage `json:"models,omitempty"` // they add up to the totals, most used first
+}
+
+// QuotaModelTokenUsage is one model's share, by its normalizeTokenModelName.
+type QuotaModelTokenUsage struct {
+	Model       string `json:"model"`
+	TodayTokens int64  `json:"today_tokens,omitempty"`
+	WeekTokens  int64  `json:"week_tokens,omitempty"`
 }
 
 // QuotaUsageLink describes a dynamically discovered local plugin web entry that
@@ -60,43 +75,83 @@ type QuotaUsageLink struct {
 	URL      string `json:"url"`
 }
 
-func cloneQuotaTokenUsage(u *QuotaTokenUsage) *QuotaTokenUsage {
-	if u == nil || (u.TodayTokens <= 0 && u.WeekTokens <= 0) {
-		return nil
+var (
+	tokenModelTagRe       = regexp.MustCompile(`(?i)\[[^\]]*\]|[\s:]*\((?:minimal|low|medium|high|xhigh|max|auto|thinking)\)\s*$|:(?:minimal|low|medium|high|xhigh|max|auto|thinking)\s*$`)
+	tokenModelSepRe       = regexp.MustCompile(`[\s_-]+`)
+	tokenModelClaudeDotRe = regexp.MustCompile(`^(claude-(?:[a-z]+-)?\d+)\.(\d)`)
+	tokenModelDateRe      = regexp.MustCompile(`[-@](?:20\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])|latest)$`)
+)
+
+// normalizeTokenModelName is the one name a model counts under, however the
+// engine and the route to it (a gateway's "claude/claude-opus-5-5") spell it:
+// without provider, [1m] or effort tags, or snapshot date.
+func normalizeTokenModelName(raw string) string {
+	s := strings.TrimSpace(raw)
+	var path []string // a selector: ["vendor","model"]
+	if json.Unmarshal([]byte(s), &path) == nil && len(path) > 0 {
+		s = path[len(path)-1]
 	}
-	cp := *u
-	if cp.TodayTokens < 0 {
-		cp.TodayTokens = 0
+	if strings.HasPrefix(s, "<") || strings.EqualFold(s, "n/a") { // Claude Code's "<synthetic>"
+		return tokenModelUnknown
 	}
-	if cp.WeekTokens < 0 {
-		cp.WeekTokens = 0
+	s = strings.TrimSpace(tokenModelTagRe.ReplaceAllString(stripQuotaProviderPrefix(s), ""))
+	s = strings.Trim(tokenModelSepRe.ReplaceAllString(strings.ToLower(s), "-"), "-.")
+	s = strings.TrimPrefix(s, "model-") // Antigravity's MODEL_ enum
+	s = tokenModelClaudeDotRe.ReplaceAllString(s, "$1-$2")
+	s = tokenModelDateRe.ReplaceAllString(s, "")
+	if strings.HasPrefix(s, "placeholder") {
+		return tokenModelUnknown
 	}
-	if cp.TodayTokens == 0 && cp.WeekTokens == 0 {
-		return nil
+	switch s {
+	case "", "unknown", "other", "none", "null", "default", "auto":
+		return tokenModelUnknown
 	}
-	return &cp
+	return s
 }
 
+// tokenTally adds up tokens by model.
+type tokenTally map[string]QuotaModelTokenUsage
+
+func (t tokenTally) add(model string, today, week int64) {
+	if today, week = max(0, today), max(0, week); today == 0 && week == 0 {
+		return
+	}
+	m := t[model]
+	t[model] = QuotaModelTokenUsage{Model: model, TodayTokens: m.TodayTokens + today, WeekTokens: m.WeekTokens + week}
+}
+
+func (t tokenTally) usage() *QuotaTokenUsage {
+	if len(t) == 0 {
+		return nil
+	}
+	u := &QuotaTokenUsage{Models: slices.SortedFunc(maps.Values(t), func(a, b QuotaModelTokenUsage) int {
+		return cmp.Or(cmp.Compare(b.WeekTokens, a.WeekTokens), cmp.Compare(b.TodayTokens, a.TodayTokens), cmp.Compare(a.Model, b.Model))
+	})}
+	for _, m := range u.Models {
+		u.TodayTokens += m.TodayTokens
+		u.WeekTokens += m.WeekTokens
+	}
+	return u
+}
+
+// mergeQuotaTokenUsage adds up several machines' usage. What a machine's
+// models leave out of its totals, all of it for an older node that sends no
+// models, counts as unknown.
 func mergeQuotaTokenUsage(list ...*QuotaTokenUsage) *QuotaTokenUsage {
-	var today, week int64
+	tally := tokenTally{}
 	for _, u := range list {
 		if u == nil {
 			continue
 		}
-		if u.TodayTokens > 0 {
-			today += u.TodayTokens
+		today, week := u.TodayTokens, u.WeekTokens
+		for _, m := range u.Models {
+			tally.add(m.Model, m.TodayTokens, m.WeekTokens)
+			today -= m.TodayTokens
+			week -= m.WeekTokens
 		}
-		if u.WeekTokens > 0 {
-			week += u.WeekTokens
-		}
+		tally.add(tokenModelUnknown, today, week)
 	}
-	if today <= 0 && week <= 0 {
-		return nil
-	}
-	return &QuotaTokenUsage{
-		TodayTokens: today,
-		WeekTokens:  week,
-	}
+	return tally.usage()
 }
 
 func cloneQuotaUsageLink(l *QuotaUsageLink) *QuotaUsageLink {
@@ -110,9 +165,9 @@ func cloneQuotaUsageLink(l *QuotaUsageLink) *QuotaUsageLink {
 // ---------------------------------------------------------------- local token usage collector
 
 type tokenFileCacheEntry struct {
-	Size        int64            `json:"size"`
-	ModUnixNano int64            `json:"mod"`
-	Days        map[string]int64 `json:"days,omitempty"`
+	Size        int64                       `json:"size"`
+	ModUnixNano int64                       `json:"mod"`
+	Days        map[string]map[string]int64 `json:"days,omitempty"` // day -> normalized model -> tokens
 }
 
 type tokenUsageDiskCache struct {
@@ -273,29 +328,23 @@ func tokenUsageDayBounds(now time.Time) (loc *time.Location, todayStart time.Tim
 }
 
 func (c *tokenUsageCollector) summarizeLocked(now time.Time) *QuotaTokenUsage {
-	if len(c.files) == 0 {
-		return nil
-	}
 	_, _, _, todayKey, weekStartKey := tokenUsageDayBounds(now)
-	var today, week int64
+	tally := tokenTally{}
 	for _, ent := range c.files {
-		for day, tok := range ent.Days {
-			if tok <= 0 || day < weekStartKey || day > todayKey {
+		for day, models := range ent.Days {
+			if day < weekStartKey || day > todayKey {
 				continue
 			}
-			week += tok
-			if day == todayKey {
-				today += tok
+			for model, tok := range models {
+				if day == todayKey {
+					tally.add(model, tok, tok)
+				} else {
+					tally.add(model, 0, tok)
+				}
 			}
 		}
 	}
-	if today <= 0 && week <= 0 {
-		return nil
-	}
-	return &QuotaTokenUsage{
-		TodayTokens: today,
-		WeekTokens:  week,
-	}
+	return tally.usage()
 }
 
 // Cached returns the currently cached token summary without spawning any scan.
@@ -405,13 +454,17 @@ func tokenFileCacheKey(source, path string) string {
 }
 
 func sameTokenUsage(a, b *QuotaTokenUsage) bool {
-	if a == nil && b == nil {
-		return true
-	}
 	if a == nil || b == nil {
-		return false
+		return a == b
 	}
-	return a.TodayTokens == b.TodayTokens && a.WeekTokens == b.WeekTokens
+	return slices.Equal(a.Models, b.Models) // the totals are their sums
+}
+
+func addDayModelTokens(days map[string]map[string]int64, day, rawModel string, tok int64) {
+	if days[day] == nil {
+		days[day] = map[string]int64{}
+	}
+	days[day][normalizeTokenModelName(rawModel)] += tok
 }
 
 type tokenCandidateFile struct {
@@ -445,6 +498,8 @@ func (c *tokenUsageCollector) executeScan(ctx context.Context, fl *tokenScanFlig
 	c.mu.Unlock()
 
 	candidates := collectRecentTokenFiles(ctx, roots, weekStart)
+	// Smallest first: one too big to read before the timeout can't keep the rest from ever being counted.
+	slices.SortFunc(candidates, func(a, b tokenCandidateFile) int { return cmp.Compare(a.size, b.size) })
 	nextFiles := make(map[string]tokenFileCacheEntry, len(candidates))
 
 	for _, cand := range candidates {
@@ -458,6 +513,9 @@ func (c *tokenUsageCollector) executeScan(ctx context.Context, fl *tokenScanFlig
 			continue
 		}
 		days := scanTokenCandidate(ctx, cand, loc, weekStartKey, todayKey)
+		if ctx.Err() != nil {
+			break // read in part: read again next time
+		}
 		nextFiles[key] = tokenFileCacheEntry{
 			Size:        cand.size,
 			ModUnixNano: modNano,
@@ -489,24 +547,9 @@ func (c *tokenUsageCollector) executeScan(ctx context.Context, fl *tokenScanFlig
 }
 
 func pruneDaysEntry(ent tokenFileCacheEntry, minDay, maxDay string) tokenFileCacheEntry {
-	if len(ent.Days) == 0 {
-		return tokenFileCacheEntry{Size: ent.Size, ModUnixNano: ent.ModUnixNano}
-	}
-	var kept map[string]int64
-	for day, tok := range ent.Days {
-		if tok <= 0 || day < minDay || day > maxDay {
-			continue
-		}
-		if kept == nil {
-			kept = make(map[string]int64, len(ent.Days))
-		}
-		kept[day] = tok
-	}
-	return tokenFileCacheEntry{
-		Size:        ent.Size,
-		ModUnixNano: ent.ModUnixNano,
-		Days:        kept,
-	}
+	ent.Days = maps.Clone(ent.Days)
+	maps.DeleteFunc(ent.Days, func(day string, _ map[string]int64) bool { return day < minDay || day > maxDay })
+	return ent
 }
 
 func collectRecentTokenFiles(ctx context.Context, roots tokenUsageRoots, cutoff time.Time) []tokenCandidateFile {
@@ -616,7 +659,7 @@ func collectRecentTokenFiles(ctx context.Context, roots tokenUsageRoots, cutoff 
 	return all
 }
 
-func scanTokenCandidate(ctx context.Context, cand tokenCandidateFile, loc *time.Location, minDay, maxDay string) map[string]int64 {
+func scanTokenCandidate(ctx context.Context, cand tokenCandidateFile, loc *time.Location, minDay, maxDay string) map[string]map[string]int64 {
 	switch cand.source {
 	case "claude":
 		return scanClaudeTokenFile(ctx, cand.path, cand.mod, loc, minDay, maxDay)
@@ -697,7 +740,7 @@ func parseTokenDay(rawTS string, fallback time.Time, loc *time.Location) string 
 	return fallback.In(loc).Format("2006-01-02")
 }
 
-func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]int64 {
+func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]map[string]int64 {
 	f, err := tccPermGuard.open(path)
 	if err != nil {
 		return nil
@@ -706,10 +749,11 @@ func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 
 	type dedupUsage struct {
 		day   string
+		model string
 		total int64
 	}
 	deduped := map[string]dedupUsage{}
-	days := map[string]int64{}
+	byDay := map[string]map[string]int64{}
 
 	forEachBoundedJSONLLine(ctx, f, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"usage"`)) {
@@ -719,8 +763,11 @@ func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 			Type      string `json:"type"`
 			Timestamp string `json:"timestamp"`
 			RequestID string `json:"requestId"`
-			Message   struct {
+			// A fork's copy of a message (chat_fork.go, Claude Code's own too): the original counts it.
+			ForkedFrom json.RawMessage `json:"forkedFrom"`
+			Message    struct {
 				ID    string `json:"id"`
+				Model string `json:"model"`
 				Usage *struct {
 					In          int64 `json:"input_tokens"`
 					CacheCreate int64 `json:"cache_creation_input_tokens"`
@@ -729,7 +776,7 @@ func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 				} `json:"usage"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Type != "assistant" || ev.Message.Usage == nil {
+		if json.Unmarshal(line, &ev) != nil || ev.Type != "assistant" || ev.ForkedFrom != nil || ev.Message.Usage == nil {
 			return
 		}
 		u := ev.Message.Usage
@@ -745,46 +792,50 @@ func scanClaudeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 		if key != "" {
 			prev, exists := deduped[key]
 			if !exists || total >= prev.total {
-				deduped[key] = dedupUsage{day: day, total: total}
+				deduped[key] = dedupUsage{day: day, model: ev.Message.Model, total: total}
 			}
 			return
 		}
 		if day >= minDay && day <= maxDay {
-			days[day] += total
+			addDayModelTokens(byDay, day, ev.Message.Model, total)
 		}
 	})
 
 	for _, du := range deduped {
 		if du.total > 0 && du.day >= minDay && du.day <= maxDay {
-			days[du.day] += du.total
+			addDayModelTokens(byDay, du.day, du.model, du.total)
 		}
 	}
-	if len(days) == 0 {
+	if len(byDay) == 0 {
 		return nil
 	}
-	return days
+	return byDay
 }
 
-func scanCodexTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]int64 {
+func scanCodexTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]map[string]int64 {
 	f, err := tccPermGuard.open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
 
-	days := map[string]int64{}
+	byDay := map[string]map[string]int64{}
 	var hasPrev bool
 	var prevTotal int64
+	var model string
 
 	forEachBoundedJSONLLine(ctx, f, func(line []byte) {
-		if !bytes.Contains(line, []byte(`"token_count"`)) {
+		if !bytes.Contains(line, []byte(`"token_count"`)) && !bytes.Contains(line, []byte(`"turn_context"`)) &&
+			!bytes.Contains(line, []byte(`"token_usage_record"`)) {
 			return
 		}
 		var ev struct {
+			Type      string `json:"type"`
 			Timestamp string `json:"timestamp"`
 			Payload   struct {
-				Type string `json:"type"`
-				Info *struct {
+				Type  string `json:"type"`
+				Model string `json:"model"`
+				Info  *struct {
 					Total *struct {
 						TotalTokens int64 `json:"total_tokens"`
 						Input       int64 `json:"input_tokens"`
@@ -798,7 +849,14 @@ func scanCodexTokenFile(ctx context.Context, path string, mod time.Time, loc *ti
 				} `json:"info"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Payload.Type != "token_count" || ev.Payload.Info == nil {
+		if json.Unmarshal(line, &ev) != nil {
+			return
+		}
+		if ev.Type == "turn_context" || ev.Type == "token_usage_record" { // the counts that follow are this model's
+			model = cmp.Or(ev.Payload.Model, model)
+			return
+		}
+		if ev.Payload.Type != "token_count" || ev.Payload.Info == nil {
 			return
 		}
 		info := ev.Payload.Info
@@ -818,8 +876,8 @@ func scanCodexTokenFile(ctx context.Context, path string, mod time.Time, loc *ti
 
 		var delta int64
 		if curTotal > 0 {
-			if !hasPrev {
-				delta = curTotal
+			if !hasPrev { // a fork's total starts at its parent's
+				delta = cmp.Or(max(0, lastTok), curTotal)
 			} else if curTotal > prevTotal {
 				delta = curTotal - prevTotal
 			} else if curTotal < prevTotal {
@@ -836,24 +894,24 @@ func scanCodexTokenFile(ctx context.Context, path string, mod time.Time, loc *ti
 		}
 		day := parseTokenDay(ev.Timestamp, mod, loc)
 		if day >= minDay && day <= maxDay {
-			days[day] += delta
+			addDayModelTokens(byDay, day, model, delta)
 		}
 	})
 
-	if len(days) == 0 {
+	if len(byDay) == 0 {
 		return nil
 	}
-	return days
+	return byDay
 }
 
-func scanBridgeTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]int64 {
+func scanBridgeTokenFile(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]map[string]int64 {
 	f, err := tccPermGuard.open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
 
-	days := map[string]int64{}
+	byDay := map[string]map[string]int64{}
 	forEachBoundedJSONLLine(ctx, f, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"usage"`)) && !bytes.Contains(line, []byte(`"usage_update"`)) {
 			return
@@ -862,6 +920,7 @@ func scanBridgeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 			Type      string          `json:"type"`
 			TS        json.RawMessage `json:"ts"`
 			Timestamp string          `json:"timestamp"`
+			Model     string          `json:"model"` // none in a transcript from before bridges wrote it
 		}
 		if json.Unmarshal(line, &head) != nil || (head.Type != "usage" && head.Type != "usage_update") {
 			return
@@ -876,14 +935,14 @@ func scanBridgeTokenFile(ctx context.Context, path string, mod time.Time, loc *t
 		}
 		day := parseBridgeDay(head.TS, head.Timestamp, mod, loc)
 		if day >= minDay && day <= maxDay {
-			days[day] += total
+			addDayModelTokens(byDay, day, head.Model, total)
 		}
 	})
 
-	if len(days) == 0 {
+	if len(byDay) == 0 {
 		return nil
 	}
-	return days
+	return byDay
 }
 
 func parseBridgeDay(rawTS json.RawMessage, isoTS string, fallback time.Time, loc *time.Location) string {
@@ -912,9 +971,10 @@ func parseBridgeDay(rawTS json.RawMessage, isoTS string, fallback time.Time, loc
 
 // scanAgyTokenDB reads read-only per-generation token usage from an Antigravity
 // conversation SQLite DB (gen_metadata protobuf field 1.4: 2=input, 3=output,
-// 5=cached_input). For single-day conversations it only touches the first and
-// last step metadata rows to confirm the calendar day.
-func scanAgyTokenDB(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]int64 {
+// 5=cached_input; model slug/display at field 1.19 / 1.21 / 1.20). For
+// single-day conversations it only touches the first and last step metadata
+// rows to confirm the calendar day.
+func scanAgyTokenDB(ctx context.Context, path string, mod time.Time, loc *time.Location, minDay, maxDay string) map[string]map[string]int64 {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -954,7 +1014,7 @@ func scanAgyTokenDB(ctx context.Context, path string, mod time.Time, loc *time.L
 	}
 	defer rows.Close()
 
-	days := map[string]int64{}
+	byDay := map[string]map[string]int64{}
 	seenReq := map[string]bool{}
 	for rows.Next() {
 		if ctx.Err() != nil {
@@ -964,7 +1024,7 @@ func scanAgyTokenDB(ctx context.Context, path string, mod time.Time, loc *time.L
 		if rows.Scan(&blob) != nil || len(blob) == 0 {
 			continue
 		}
-		tok, reqID, stepIdx := parseAgyGenMetadataTokens(blob)
+		tok, reqID, stepIdx, model := parseAgyGenMetadataTokens(blob)
 		if tok <= 0 {
 			continue
 		}
@@ -979,13 +1039,13 @@ func scanAgyTokenDB(ctx context.Context, path string, mod time.Time, loc *time.L
 			day = resolveAgyStepDay(stepDays, stepIdx, fallbackDay)
 		}
 		if day >= minDay && day <= maxDay {
-			days[day] += tok
+			addDayModelTokens(byDay, day, model, tok)
 		}
 	}
-	if len(days) == 0 {
+	if len(byDay) == 0 {
 		return nil
 	}
-	return days
+	return byDay
 }
 
 type agyStepDayEntry struct {
@@ -1063,21 +1123,37 @@ func parseAgyStepTimestamp(b []byte) int64 {
 }
 
 // parseAgyGenMetadataTokens extracts total tokens (input + output + cached),
-// deduplication ID, and last_step_index from a gen_metadata protobuf blob.
-func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx int) {
+// deduplication ID, last_step_index, and normalized model name from a
+// gen_metadata protobuf blob.
+func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx int, model string) {
 	stepIdx = -1
 	for _, f1 := range pbBytes(b, 1) {
+		var names [4]string // slug, display name, kv model, kv enum: the first that names one counts
+		named := func(i int, v string) {
+			if names[i] == "" && len(v) <= 160 && utf8.ValidString(v) {
+				names[i] = v
+			}
+		}
+		pbFields(f1, func(n, w int, _ uint64, sub []byte) {
+			switch {
+			case n == 19 && w == 2:
+				named(0, string(sub))
+			case n == 21 && w == 2:
+				named(1, string(sub))
+			}
+		})
 		for _, f4 := range pbBytes(f1, 4) {
+			const maxSaneFieldTokens = uint64(math.MaxInt64 / 4)
 			var inTok, outTok, cachedTok int64
 			pbFields(f4, func(n, w int, v uint64, sub []byte) {
 				switch {
-				case n == 2 && w == 0:
+				case n == 2 && w == 0 && v <= maxSaneFieldTokens:
 					inTok = int64(v)
-				case n == 3 && w == 0:
+				case n == 3 && w == 0 && v <= maxSaneFieldTokens:
 					outTok = int64(v)
-				case n == 5 && w == 0:
+				case n == 5 && w == 0 && v <= maxSaneFieldTokens:
 					cachedTok = int64(v)
-				case n == 7 && w == 2 && reqID == "" && len(sub) > 0 && len(sub) <= 128:
+				case n == 7 && w == 2 && reqID == "" && len(sub) > 0 && len(sub) <= 128 && utf8.Valid(sub):
 					reqID = string(sub)
 				}
 			})
@@ -1106,13 +1182,22 @@ func parseAgyGenMetadataTokens(b []byte) (tokens int64, reqID string, stepIdx in
 				if reqID == "" && v != "" && len(v) <= 128 {
 					reqID = v
 				}
+			case "model", "model_id", "model_name":
+				named(2, v)
+			case "model_enum":
+				named(3, v)
+			}
+		}
+		for _, name := range names {
+			if model = normalizeTokenModelName(name); model != tokenModelUnknown {
+				break
 			}
 		}
 		if tokens > 0 {
 			break
 		}
 	}
-	return tokens, reqID, stepIdx
+	return tokens, reqID, stepIdx, model
 }
 
 func maxInt64(a, b int64) int64 {
