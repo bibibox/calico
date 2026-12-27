@@ -168,10 +168,22 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 			(len(proc.Argv) > 0 && slices.Contains(agentNames, paneCommandName(proc.Argv[0])))
 	}
 	agents := map[int]bool{}
+	// bridged is the provider of each `calico _bridge` and of the agent server
+	// it runs, by pid.
+	bridged := map[int]string{}
 	for _, proc := range info.ForegroundProcesses {
 		if isAgent(proc) {
 			agents[proc.PID] = true
 			addLauncher(proc.PID)
+		}
+	}
+
+	for _, proc := range descendants {
+		// The pane's own bridge comes first; one a job of its agent runs is work.
+		if provider := calicoBridgeProvider(args[proc.PID]); provider != "" && provider == detectKind {
+			bridged[proc.PID] = provider
+			addLauncher(proc.PID)
+			break
 		}
 	}
 
@@ -182,6 +194,14 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 	ignored := map[int]bool{}
 	for _, proc := range descendants {
 		argv := args[proc.PID]
+		// The server a bridge runs stays between turns, as do its wrappers and
+		// helper hosts; only what else runs under them is work.
+		if provider := bridged[proc.PPID]; provider != "" && len(argv) > 0 &&
+			(calicoBridgeProvider(args[proc.PPID]) == provider || bridgedServer(argv, provider, args[proc.PPID])) {
+			launchers[proc.PID], bridged[proc.PID] = true, provider
+		} else if launchers[proc.PPID] && agentServiceHost(argv) {
+			launchers[proc.PID] = true
+		}
 		if launchers[proc.PID] || len(argv) == 0 {
 			continue
 		}
@@ -225,6 +245,54 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 		return true
 	}
 	return false
+}
+
+// calicoBridgeProvider is the provider argv, a `calico _bridge <provider>`, runs, or "".
+func calicoBridgeProvider(argv []string) string {
+	argv = normalizePaneArgv(argv)
+	if len(argv) < 3 || strings.TrimSuffix(paneCommandName(argv[0]), ".exe") != "calico" || argv[1] != "_bridge" ||
+		strings.HasPrefix(argv[2], "-") {
+		return ""
+	}
+	return strings.ToLower(argv[2])
+}
+
+// bridgedServer reports whether argv, run by the shell or script wrapper a
+// bridge started, is the agent server itself: by its ACP or RPC mode, or by
+// the provider's name.
+func bridgedServer(argv []string, provider string, parent []string) bool {
+	argv, parent = normalizePaneArgv(argv), normalizePaneArgv(parent)
+	if len(argv) == 0 || isNonServerUtility(paneCommandName(argv[0])) ||
+		len(parent) == 0 || !shellNamesSet[paneCommandName(parent[0])] && !isScriptRuntime(paneCommandName(parent[0])) {
+		return false
+	}
+	for i, arg := range argv[1:] {
+		switch strings.ToLower(arg) {
+		case "acp", "--acp", "--mode=rpc":
+			return true
+		case "--mode":
+			if i+2 < len(argv) && strings.EqualFold(argv[i+2], "rpc") {
+				return true
+			}
+		}
+	}
+	name, want := normalizedToolToken(argv[0]), normalizedToolToken(provider)
+	return name == want || name == want+"-agent" || name == want+"-cli"
+}
+
+// agentServiceHost reports whether argv is a helper host an agent keeps
+// between turns: file_utils_host, or its own binary with --type=service.
+func agentServiceHost(argv []string) bool {
+	argv = normalizePaneArgv(argv)
+	if len(argv) == 0 || isNonServerUtility(paneCommandName(argv[0])) {
+		return false
+	}
+	host := func(arg string) bool { return normalizedToolToken(arg) == "file-utils-host" }
+	if host(argv[0]) || isScriptRuntime(paneCommandName(argv[0])) && slices.ContainsFunc(argv[1:], host) {
+		return true
+	}
+	i := slices.Index(argv, "--type")
+	return slices.Contains(argv, "--type=service") || i >= 0 && i+1 < len(argv) && argv[i+1] == "service"
 }
 
 // Codex keeps its stdio Code Mode Host and app-server daemon alive between

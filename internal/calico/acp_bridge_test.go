@@ -603,3 +603,190 @@ for line in sys.stdin:
 		t.Fatal("bridge did not exit cleanly on EOF after wrap-up")
 	}
 }
+
+func TestACPBridgeStripsHerdrHookEnv(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", "/tmp/test.sock")
+	t.Setenv("HERDR_PANE_ID", "p42")
+
+	const mockEnvACP = `#!/usr/bin/env python3
+import json, os, sys
+with open("child_env.json", "w") as f:
+    json.dump(dict(os.environ), f)
+for raw in sys.stdin:
+    m = json.loads(raw)
+    method = m.get("method")
+    mid = m.get("id")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {}}}), flush=True)
+    elif method == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sid-env"}}), flush=True)
+    elif method == "session/close":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+`
+	providers := []struct {
+		name     string
+		provider acpProvider
+	}{
+		{
+			name: "pluginProvider",
+			provider: &pluginProvider{spec: &AgentPluginSpec{
+				ID:       "agy-acp",
+				Label:    "Agy ACP",
+				Protocol: "acp",
+			}},
+		},
+		{name: "cursorProvider", provider: cursorProvider{}},
+		{name: "ompProvider", provider: ompProvider{}},
+		{name: "doubaoProvider", provider: doubaoProvider{}},
+	}
+
+	for _, tc := range providers {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "mock-acp")
+			if err := writeExecFile(bin, []byte(mockEnvACP), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			b := &acpBridge{
+				provider:      tc.provider,
+				cfg:           acpBridgeConfig{Bin: bin, Cwd: dir, CalicoHome: filepath.Join(dir, "calico")},
+				transcriptDir: filepath.Join(dir, "tx"),
+				stdin:         strings.NewReader(""),
+				stdout:        &out,
+				stderr:        &out,
+			}
+			if err := b.run(ctx); err != nil {
+				t.Fatalf("run: %v\n%s", err, out.String())
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "child_env.json"))
+			if err != nil {
+				t.Fatalf("read child_env.json: %v", err)
+			}
+			var env map[string]string
+			if err := json.Unmarshal(raw, &env); err != nil {
+				t.Fatalf("unmarshal child_env.json: %v", err)
+			}
+			if v, ok := env["HERDR_ENV"]; ok {
+				t.Fatalf("child env leaked HERDR_ENV=%q", v)
+			}
+			if v, ok := env["HERDR_SOCKET_PATH"]; ok {
+				t.Fatalf("child env leaked HERDR_SOCKET_PATH=%q", v)
+			}
+			if got := env["HERDR_PANE_ID"]; got != "p42" {
+				t.Fatalf("child env HERDR_PANE_ID = %q, want %q", got, "p42")
+			}
+		})
+	}
+}
+
+func TestACPBridgeIdleEscReReportsIdle(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mock-acp")
+	const script = `#!/usr/bin/env python3
+import json, sys
+for raw in sys.stdin:
+    m = json.loads(raw)
+    method = m.get("method")
+    mid = m.get("id")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {}}}), flush=True)
+    elif method == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "sid-esc"}}), flush=True)
+    elif method == "session/close":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+`
+	if err := writeExecFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	sock := filepath.Join(dir, "h.sock")
+	var mu sync.Mutex
+	var idleReports int
+	idleCh := make(chan int, 8)
+	startFakeHerdrSocket(t, sock, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		if method == "pane.report_agent" {
+			if st, _ := params["state"].(string); st == "idle" {
+				mu.Lock()
+				idleReports++
+				n := idleReports
+				mu.Unlock()
+				select {
+				case idleCh <- n:
+				default:
+				}
+			}
+		}
+		return map[string]any{"type": "ok"}, nil, false
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+
+	var out bytes.Buffer
+	b := &acpBridge{
+		provider: &pluginProvider{spec: &AgentPluginSpec{
+			ID:       "agy-acp",
+			Label:    "Agy ACP",
+			Protocol: "acp",
+		}},
+		cfg:           acpBridgeConfig{Bin: bin, Cwd: dir, CalicoHome: filepath.Join(dir, "calico")},
+		herdrSock:     sock,
+		paneID:        "w1:p1",
+		transcriptDir: filepath.Join(dir, "tx"),
+		stdin:         r,
+		stdout:        &out,
+		stderr:        &out,
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.run(ctx) }()
+
+	waitIdleCount := func(want int) {
+		t.Helper()
+		deadline := time.After(4 * time.Second)
+		for {
+			mu.Lock()
+			got := idleReports
+			mu.Unlock()
+			if got >= want {
+				return
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("bridge exited early while waiting for %d idle reports: %v\n%s", want, err, out.String())
+			case <-idleCh:
+			case <-deadline:
+				mu.Lock()
+				got = idleReports
+				mu.Unlock()
+				t.Fatalf("timed out waiting for %d idle reports, got %d", want, got)
+			}
+		}
+	}
+
+	// Wait for initial startup idle report.
+	waitIdleCount(1)
+
+	// Send bare Esc while idle (!working); bridge must re-report pane.report_agent(state="idle").
+	if _, err := io.WriteString(w, "\x1b"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdleCount(2)
+
+	_ = w.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("bridge failed: %v\n%s", err, out.String())
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

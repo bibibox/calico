@@ -393,6 +393,8 @@ type stwMockHerdr struct {
 	renamed      [][2]string
 	sentKeys     []string
 	sentTexts    []string
+	promptCalls  int
+	promptErr    error
 	closeErr     map[string]error
 	onCreateWS   func(m *stwMockHerdr, wsID, paneID, label string)
 	onAgentStart func(ctx context.Context, m *stwMockHerdr, params map[string]any) (any, error)
@@ -642,6 +644,15 @@ func (m *stwMockHerdr) handle(ctx context.Context, method string, params map[str
 			}
 		}
 		m.mu.Unlock()
+		return map[string]any{"ok": true}, nil
+
+	case "agent.prompt":
+		m.promptCalls++
+		err := m.promptErr
+		m.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true}, nil
 
 	case "pane.read":
@@ -1716,4 +1727,102 @@ func TestReconcileMissingStartingWorkerConvergesOnTick(t *testing.T) {
 	if w.Status != "failed" || !w.Ended || !w.StartupFailed {
 		t.Fatalf("missing starting worker past soft threshold should converge to failed on tick: %+v", w)
 	}
+}
+
+func TestRunRouterNudgeFallsBackToPromptPaneDirectOnBlockedIdleScreen(t *testing.T) {
+	t.Parallel()
+
+	t.Run("idle_screen_falls_back_to_direct_dispatch", func(t *testing.T) {
+		t.Parallel()
+		mock := &stwMockHerdr{
+			panes: []stwMockPane{{
+				name:   routerName,
+				paneID: "w1:p1",
+				wsID:   "w1",
+				kind:   "agy-acp",
+				status: "working",
+				screen: "已完成排查：\n* 耗时 (12s)\n❯ \n",
+			}},
+			promptErr: &HerdrError{Code: "agent_not_ready", Message: "pane busy"},
+		}
+		_, sp, _ := newStartupTrustWatchdogEnv(t, mock, nil)
+		attempt := &liveAgent{Pane: "w1:p1", Kind: "agy-acp", Status: "working"}
+		sp.mu.Lock()
+		sp.routerNudgeInFlight = attempt
+		sp.hubDeliveries++
+		sp.mu.Unlock()
+
+		if err := sp.runRouterNudge(context.Background(), attempt, 12, false, false); err != nil {
+			t.Fatalf("runRouterNudge returned unexpected error on idle screen: %v", err)
+		}
+
+		mock.mu.Lock()
+		promptCalls := mock.promptCalls
+		sentTexts := append([]string(nil), mock.sentTexts...)
+		sentKeys := append([]string(nil), mock.sentKeys...)
+		mock.mu.Unlock()
+
+		if promptCalls != 1 {
+			t.Fatalf("agent.prompt calls = %d, want 1", promptCalls)
+		}
+		if len(sentTexts) != 1 || !strings.Contains(sentTexts[0], routerRetryMark) {
+			t.Fatalf("expected direct bracketed paste containing %q, got %v", routerRetryMark, sentTexts)
+		}
+		if !slices.Contains(sentKeys, "enter") {
+			t.Fatalf("expected direct dispatch enter key, got %v", sentKeys)
+		}
+		sp.mu.Lock()
+		nudged := sp.routerNudged
+		inFlight := sp.routerNudgeInFlight
+		sp.mu.Unlock()
+		if !nudged || inFlight != nil {
+			t.Fatalf("routerNudged=%v routerNudgeInFlight=%v, want true/nil", nudged, inFlight)
+		}
+	})
+
+	t.Run("actively_working_screen_does_not_fall_back", func(t *testing.T) {
+		t.Parallel()
+		mock := &stwMockHerdr{
+			panes: []stwMockPane{{
+				name:   routerName,
+				paneID: "w1:p1",
+				wsID:   "w1",
+				kind:   "agy-acp",
+				status: "working",
+				screen: "✻ Thinking… (12s · esc to interrupt)\n❯ \n",
+			}},
+			promptErr: &HerdrError{Code: "agent_not_ready", Message: "pane busy"},
+		}
+		_, sp, _ := newStartupTrustWatchdogEnv(t, mock, nil)
+		attempt := &liveAgent{Pane: "w1:p1", Kind: "agy-acp", Status: "working"}
+		sp.mu.Lock()
+		sp.routerNudgeInFlight = attempt
+		sp.hubDeliveries++
+		sp.mu.Unlock()
+
+		err := sp.runRouterNudge(context.Background(), attempt, 12, false, false)
+		if !isAgentBlockedWorkingErr(err) {
+			t.Fatalf("runRouterNudge err = %v, want agent_blocked working error", err)
+		}
+
+		mock.mu.Lock()
+		promptCalls := mock.promptCalls
+		sentTexts := append([]string(nil), mock.sentTexts...)
+		sentKeys := append([]string(nil), mock.sentKeys...)
+		mock.mu.Unlock()
+
+		if promptCalls != 1 {
+			t.Fatalf("agent.prompt calls = %d, want 1", promptCalls)
+		}
+		if len(sentTexts) != 0 || len(sentKeys) != 0 {
+			t.Fatalf("must not direct-paste while screen is actively working: texts=%v keys=%v", sentTexts, sentKeys)
+		}
+		sp.mu.Lock()
+		nudged := sp.routerNudged
+		inFlight := sp.routerNudgeInFlight
+		sp.mu.Unlock()
+		if nudged || inFlight != nil {
+			t.Fatalf("routerNudged=%v routerNudgeInFlight=%v, want false/nil", nudged, inFlight)
+		}
+	})
 }

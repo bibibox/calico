@@ -696,6 +696,23 @@ func parseBridgeInput(byteCh <-chan byte, isPermActive func() bool, out chan<- b
 
 // ---------------------------------------------------------------- Herdr socket reporting
 
+// stripHerdrHookEnv removes HERDR_ENV and HERDR_SOCKET_PATH from a bridged
+// child agent's environment so any CLI-level herdr integration hooks (such as
+// antigravity_cli, cursor, pi, omp, kilo, opencode, hermes, codex) stay inert
+// and cannot hijack the pane's herdr HookAuthority / reported_session owned by
+// calico _bridge. HERDR_PANE_ID is intentionally preserved for `calico report`.
+func stripHerdrHookEnv(base []string) []string {
+	out := make([]string, 0, len(base))
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && (k == "HERDR_ENV" || k == "HERDR_SOCKET_PATH") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func buildBridgeResumeArgv(kind, bypassFlag string, supportsEffort bool, cfg acpBridgeConfig, sid string) []string {
 	// Herdr requires resume_argv[0] to be a plain command name (no path separators).
 	argv := []string{"calico", "_bridge", kind}
@@ -909,6 +926,13 @@ func (w *bridgeCancelWatchdog) disarm() {
 		w.timer = nil
 	}
 	w.mu.Unlock()
+}
+
+// armed reports whether a cancel was sent for the turn still running.
+func (w *bridgeCancelWatchdog) armed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.active
 }
 
 func (w *bridgeCancelWatchdog) expired() bool { return w.timedOut.Load() }

@@ -100,6 +100,10 @@ func hasWorkingSpinnerTitle(title string) bool {
 // a static completed-turn summary such as "✻ Worked for 12s", or an active
 // interactive approval/question dialog whose footer says "Esc to cancel").
 func screenLooksActivelyWorking(screen string) bool {
+	lines := bottomNonEmptyLines(screen, 12)
+	// A bridge prints its reply right above a bare prompt, with no footer, so
+	// a bullet up there is the reply's own ("* took (12s)"), not a status line.
+	bareBottom := len(lines) > 0 && (lines[0] == "❯" || lines[0] == "›" || lines[0] == ">")
 	matched := false
 	for _, l := range bottomNonEmptyLines(screen, 12) {
 		if activeInterruptRe.MatchString(l) || brailleSpinnerRe.MatchString(l) {
@@ -116,7 +120,7 @@ func screenLooksActivelyWorking(screen string) bool {
 			matched = true
 			break
 		}
-		if strings.HasPrefix(l, "•") || strings.HasPrefix(l, "·") || strings.HasPrefix(l, "*") {
+		if !bareBottom && (strings.HasPrefix(l, "•") || strings.HasPrefix(l, "·") || strings.HasPrefix(l, "*")) {
 			if _, meta := splitCounters(l); meta != "" {
 				matched = true
 				break

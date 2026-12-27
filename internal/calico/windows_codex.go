@@ -591,7 +591,7 @@ func runWindowsCodex(ctx context.Context, cfg acpBridgeConfig, install windowsCo
 		defer ws.CloseNow()
 		cmd := exec.Command(install.bin, "app-server", "--listen", "stdio://")
 		cmd.Dir = cwd
-		cmd.Env = windowsCodexBackendEnv(os.Environ(), distro, cfg.CalicoHome)
+		cmd.Env = stripHerdrHookEnv(windowsCodexBackendEnv(os.Environ(), distro, cfg.CalicoHome))
 		// Redirect backend stderr to a per-pane log file so upstream app-server
 		// warnings never corrupt the shared Linux Codex TUI PTY.
 		var logPath string
@@ -622,6 +622,7 @@ func runWindowsCodex(ctx context.Context, cfg acpBridgeConfig, install windowsCo
 	fmt.Fprintf(os.Stderr, "[windows-codex-bridge] Windows backend: %s (%s)\n", install.bin, install.version)
 	tui := exec.CommandContext(ctx, install.tui, windowsCodexTUIArgs(cfg, socket, winCwd)...)
 	tui.Dir = cwd
+	tui.Env = stripHerdrHookEnv(os.Environ())
 	tui.Stdin = os.Stdin
 	tui.Stdout = os.Stdout
 	tui.Stderr = os.Stderr

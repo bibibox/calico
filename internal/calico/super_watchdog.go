@@ -270,25 +270,115 @@ func (sp *Super) workerHasActiveACPTool(w *Worker, sess, paneID, screen string) 
 	if !isBridgeOrACPWorkerKind(sp.s, w.Kind) {
 		return false
 	}
-	if workerMachineID(w) == "" && isHubLocalPane(paneID) {
-		txKind := sp.s.resolveTranscriptKind(w.Kind)
-		localPane, _ := split(paneID)
-		var txPath, txFormat string
-		if sess != "" {
-			txPath, txFormat = sp.s.findTranscript(txKind, "id", sess, localPane, w.Cwd)
-		}
-		if txPath == "" && localPane != "" {
-			txPath, txFormat = sp.s.findTranscript(txKind, "", "", localPane, w.Cwd)
-		}
-		if txPath != "" {
-			tr := newTranscript(txPath, txFormat)
-			tr.openTail()
-			if msgs := tr.view(); len(msgs) > 0 {
-				return workerTranscriptHasActiveTool(msgs)
-			}
-		}
+	if msgs := sp.workerLocalMessages(w, sess, paneID); len(msgs) > 0 {
+		return workerTranscriptHasActiveTool(msgs)
 	}
 	return screenHasActiveACPTool(screen)
+}
+
+// workerLocalMessages is the tail of a hub-local worker's transcript.
+func (sp *Super) workerLocalMessages(w *Worker, sess, paneID string) []*Message {
+	if workerMachineID(w) != "" || !isHubLocalPane(paneID) {
+		return nil
+	}
+	kind := sp.s.resolveTranscriptKind(w.Kind)
+	pane, _ := split(paneID)
+	var path, format string
+	if sess != "" {
+		path, format = sp.s.findTranscript(kind, "id", sess, pane, w.Cwd)
+	}
+	if path == "" && pane != "" {
+		path, format = sp.s.findTranscript(kind, "", "", pane, w.Cwd)
+	}
+	if path == "" {
+		return nil
+	}
+	tr := newTranscript(path, format)
+	tr.openTail()
+	return tr.view()
+}
+
+// bridgeStaleAfter is how long a bridge worker's screen may rest on its prompt
+// while herdr still says "working", and how long until Esc is tried again.
+const bridgeStaleAfter = 30 * time.Second
+
+// bridgeStaleWorking reports whether the last turn of bridge worker w ended,
+// though herdr never heard: its screen rests on a bare ❯ and its transcript
+// ends in the answer to the prompt after base. A native TUI never counts, for
+// Esc would interrupt it; an idle bridge only reports idle again.
+func (sp *Super) bridgeStaleWorking(w *Worker, a liveAgent, screen string, base workerTurnBaseline) bool {
+	if bottom := bottomNonEmptyLines(screen, 1); len(bottom) == 0 || bottom[0] != "❯" || !screenLooksIdle(screen) {
+		return false
+	}
+	msgs := sp.workerLocalMessages(w, firstNonEmpty(w.Session, a.Session), a.Pane)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		switch m := msgs[i]; {
+		case m == nil:
+		case m.Kind == "user" || m.Kind == "retry":
+			last := msgs[len(msgs)-1]
+			if last == nil || last.Kind != "assistant" || last.Phase == "interim" || strings.EqualFold(last.Status, "running") || strings.TrimSpace(last.Text) == "" {
+				return false
+			}
+			if base.active() {
+				_, _, _, ok := selectAssistantAfterBaseline(msgs, base)
+				return ok
+			}
+			return true
+		case m.Kind == "tool" && strings.EqualFold(m.Status, "running"), m.Kind == "ask" && strings.TrimSpace(m.Output) == "":
+			return false
+		}
+	}
+	return false
+}
+
+// wakeStaleBridge sends Esc to a bridge worker that finished but still reads
+// working (bridgeStaleWorking), so that it reports idle again. Never while a
+// message is on its way: Esc would cancel the turn it starts.
+func (sp *Super) wakeStaleBridge(ctx context.Context, obs workerObservation, w *Worker, a liveAgent, screen, hash string, now time.Time) {
+	if a.Status != workerStatusWorking || !isBridgeOrACPWorkerKind(sp.s, firstNonEmpty(a.Kind, w.Kind)) {
+		return
+	}
+	restingLocked := func() bool {
+		cur := sp.observedWorkerLocked(obs)
+		_, pending := sp.workerPendingAck[obs.name]
+		for q := range sp.workerQueueDelivering {
+			pending = pending || q.target == obs.name
+		}
+		return cur != nil && cur.Status == workerStatusWorking && !pending && !sp.st.Settings.Paused
+	}
+	sp.mu.Lock()
+	base := sp.workerBaseline[obs.name]
+	mark := sp.lastScreen[obs.name]
+	ws, seen := sp.workerWatchdog[obs.name]
+	due := seen && mark.hash == hash && now.Sub(mark.since) >= bridgeStaleAfter && now.Sub(ws.escAt) >= bridgeStaleAfter && restingLocked()
+	if due {
+		ws.escAt = now
+		sp.workerWatchdog[obs.name] = ws
+	}
+	sp.mu.Unlock()
+	if !due || !sp.bridgeStaleWorking(w, a, screen, base) {
+		return
+	}
+	// Someone may have typed into its pane meanwhile.
+	if rr, err := sp.s.herdr.Read(ctx, a.Pane, "detection", "text", 0); err != nil || progressHash(rr.Text) != hash {
+		return
+	}
+	sp.mu.Lock()
+	due = restingLocked() && sp.workerBaseline[obs.name] == base
+	ws = sp.workerWatchdog[obs.name]
+	first := !ws.escSent
+	if due {
+		ws.escSent = true
+		sp.workerWatchdog[obs.name] = ws
+	}
+	sp.mu.Unlock()
+	if !due {
+		return
+	}
+	err := sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": a.Pane, "keys": []string{"esc"}}, nil)
+	if first { // a bridge from before an update never answers
+		log.Printf("worker %s: %s finished but still reads working; sent Esc to have it report idle (err=%v)", obs.name, a.Pane, err)
+	}
 }
 
 // watchdog is the external control loop: it restarts the router when work is
@@ -360,6 +450,7 @@ func (sp *Super) watchWorker(ctx context.Context, obs workerObservation, a liveA
 		return
 	}
 	h := progressHash(res.Text)
+	sp.wakeStaleBridge(ctx, obs, &snapshot, a, res.Text, h, now)
 	txMod, hasTxMod := sp.s.workerTranscriptModTime(snapshot.Kind, firstNonEmpty(snapshot.Session, a.Session), a.Pane, workerMachineID(&snapshot), snapshot.Cwd)
 	sp.mu.Lock()
 	w = sp.observedWorkerLocked(obs)
@@ -1441,6 +1532,11 @@ func (sp *Super) runRouterNudge(parent context.Context, attempt *liveAgent, mins
 			nudgePrompt = fmt.Sprintf("%s: screen unchanged for %dm; interrupted. Resume your pending events.", routerRetryMark, mins)
 		}
 		err = sp.s.herdr.Prompt(ctx, attempt.Pane, nudgePrompt)
+		if isAgentBlockedWorkingErr(err) { // herdr missed that the turn ended
+			if rr, e := sp.s.herdr.Read(ctx, attempt.Pane, "detection", "text", 0); e == nil && screenLooksIdle(rr.Text) {
+				err = sp.s.herdr.PromptPaneDirect(ctx, attempt.Pane, nudgePrompt)
+			}
+		}
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()

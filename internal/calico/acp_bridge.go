@@ -170,6 +170,7 @@ type acpBridge struct {
 	skipReplayLog   bool
 	working         bool
 	streamedText    bool
+	turnHadOutput   bool
 	turnUsageSeen   bool
 	turnSeq         int64
 	msgSeq          int64
@@ -331,7 +332,7 @@ func (b *acpBridge) startACP(ctx context.Context) error {
 	// soon as the input loop cancels ctx, before close/EOF can flush sessions.
 	cmd := exec.Command(b.cfg.Bin, acpArgs...)
 	cmd.Dir = b.cfg.Cwd
-	cmd.Env = b.provider.BuildEnv(os.Environ(), b.cfg)
+	cmd.Env = stripHerdrHookEnv(b.provider.BuildEnv(os.Environ(), b.cfg))
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -924,6 +925,9 @@ func (b *acpBridge) dispatchACP(f rpcFrame) {
 	if f.Method != "" && hasID {
 		b.stateMu.Lock()
 		working := b.working
+		if working {
+			b.turnHadOutput = true
+		}
 		b.stateMu.Unlock()
 		if working {
 			b.cancelWD.noteProgress()
@@ -1042,6 +1046,7 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 				if !replaying {
 					b.stateMu.Lock()
 					b.streamedText = true
+					b.turnHadOutput = true
 					b.stateMu.Unlock()
 					b.printRaw(rendered)
 				}
@@ -1062,6 +1067,9 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 		if json.Unmarshal(params.Update, &u) == nil && u.Content.Text != "" {
 			rawID := strings.TrimSpace(u.MessageID)
 			b.stateMu.Lock()
+			if !replaying {
+				b.turnHadOutput = true
+			}
 			b.curMsgID = ""
 			var tid string
 			if !skipLog {
@@ -1147,6 +1155,9 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 		isErr := strings.EqualFold(u.Status, "failed") || strings.EqualFold(u.Status, "error")
 
 		b.stateMu.Lock()
+		if !replaying {
+			b.turnHadOutput = true
+		}
 		b.curMsgID = ""
 		b.curThoughtID = ""
 		b.curThoughtRawID = ""
@@ -1625,6 +1636,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	sid := b.sessionID
 	b.working = true
 	b.streamedText = false
+	b.turnHadOutput = false
 	b.turnUsageSeen = false
 	b.turnSeq++
 	clear(b.toolTitles)
@@ -1639,16 +1651,31 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), bridgePromptPreviewBytes))
 	b.reportAgent("working", "Thinking…")
 
+	blocks := b.buildPromptBlocks(text)
+	hasImages := len(blocks) > 1
 	resRaw, err := b.callACP(ctx, "session/prompt", map[string]any{
 		"sessionId": sid,
-		"prompt":    b.buildPromptBlocks(text),
+		"prompt":    blocks,
 	})
+	if err != nil && hasImages && ctx.Err() == nil && acpInternalError(err) {
+		b.stateMu.Lock()
+		hadOutput := b.turnHadOutput || b.streamedText || b.turnUsageSeen
+		b.stateMu.Unlock()
+		if !hadOutput && !b.cancelWD.armed() { // an Esc sent meanwhile ends the turn
+			b.printf("\x1b[33m%s warning: multimodal prompt returned -32603 before output; retrying text-only once\x1b[0m\n", b.provider.LogPrefix())
+			resRaw, err = b.callACP(ctx, "session/prompt", map[string]any{
+				"sessionId": sid,
+				"prompt":    []map[string]any{{"type": "text", "text": text}},
+			})
+		}
+	}
 
 	b.cancelWD.disarm()
 	b.stateMu.Lock()
 	hadStream := b.streamedText
 	sawUsage := b.turnUsageSeen
 	b.streamedText = false
+	b.turnHadOutput = false
 	b.working = false
 	b.curMsgID = ""
 	b.curThoughtID = ""
@@ -1771,6 +1798,8 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 				} else if working && sid != "" {
 					b.armCancelWatchdog(turnSeq, cancel)
 					b.sendCancelAsync(sid)
+				} else if !working {
+					b.reportAgent("idle", "")
 				}
 			case "ctrl_c":
 				b.stateMu.Lock()
@@ -1886,10 +1915,18 @@ func (b *acpBridge) reportAgent(state, msg string) {
 		argv = b.resumeArgv()
 	}
 	var allow func() bool
-	if state == "working" {
+	switch state {
+	case "working":
 		allow = func() bool {
 			b.stateMu.Lock()
 			ok := b.working && b.activePerm == nil
+			b.stateMu.Unlock()
+			return ok
+		}
+	case "idle":
+		allow = func() bool {
+			b.stateMu.Lock()
+			ok := !b.working && b.activePerm == nil
 			b.stateMu.Unlock()
 			return ok
 		}
@@ -1930,10 +1967,13 @@ type acpAgentCapabilities struct {
 }
 
 var (
-	acpPromptImgTokenRe   = regexp.MustCompile(`(?i)\[image:([^\[\]\r\n]+)\]`)
-	acpPromptMdImgRe      = regexp.MustCompile(`!\[[^\]\r\n]*\]\(([^()\r\n]+)\)`)
-	acpPromptQuoteAttRe   = regexp.MustCompile(`\[引用前文附件：([^\[\]\r\n]+)\]`)
-	acpPromptAttachHdrs   = []string{"附件：\n", "附件:\n", "Attached files:\n", "Attached file:\n"}
+	acpPromptImgTokenRe    = regexp.MustCompile(`(?i)\[image:([^\[\]\r\n]+)\]`)
+	acpPromptMdImgRe       = regexp.MustCompile(`!\[[^\]\r\n]*\]\(([^()\r\n]+)\)`)
+	acpPromptQuoteAttRe    = regexp.MustCompile(`\[引用前文附件：([^\[\]\r\n]+)\]`)
+	acpPromptBacktickImgRe = regexp.MustCompile("(?i)`((?:/|~/)[^`\\r\\n]+?\\.(?:png|jpe?g|gif|webp))`")
+	// An attachment header: ending its line, or at a word's start with paths after it.
+	acpPromptAttachLineRe = regexp.MustCompile(`(?i)(?:^|[\s，,；;（(])(?:附件\s*[：:]|attached\s+files?\s*:)\s*(\S.*)$|(?:附件\s*[：:]|attached\s+files?\s*:)\s*$`)
+	acpPromptImgExtRe     = regexp.MustCompile(`(?i)\.(?:png|jpe?g|gif|webp)$`)
 	acpSupportedImageMIME = map[string]bool{
 		"image/png":  true,
 		"image/jpeg": true,
@@ -1947,7 +1987,7 @@ func extractACPPromptImagePaths(text string) []string {
 	seen := map[string]bool{}
 	add := func(raw string) {
 		p := strings.TrimSpace(raw)
-		p = strings.Trim(p, `"'<>`)
+		p = strings.Trim(p, "\"'<>`")
 		if p == "" || seen[p] {
 			return
 		}
@@ -1975,30 +2015,50 @@ func extractACPPromptImagePaths(text string) []string {
 			}
 		}
 	}
+	for _, m := range acpPromptBacktickImgRe.FindAllStringSubmatch(text, -1) {
+		if len(m) > 1 {
+			add(m[1])
+		}
+	}
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	for _, hdr := range acpPromptAttachHdrs {
-		rest := norm
-		for {
-			idx := strings.Index(rest, hdr)
-			if idx < 0 {
+	lines := strings.Split(norm, "\n")
+	for i := 0; i < len(lines); i++ {
+		m := acpPromptAttachLineRe.FindStringSubmatch(lines[i])
+		if len(m) < 2 {
+			continue
+		}
+		if inline := strings.TrimSpace(m[1]); inline != "" {
+			for _, part := range strings.FieldsFunc(inline, func(r rune) bool {
+				return r == ',' || r == '，' || r == '、'
+			}) {
+				cand := strings.TrimSpace(part)
+				cand = strings.TrimRight(cand, "。；;）)")
+				cand = strings.Trim(cand, "\"'<>`")
+				if fields := strings.Fields(cand); len(fields) > 1 {
+					first := strings.TrimRight(strings.Trim(fields[0], "\"'<>`"), "。；;）)")
+					if (strings.HasPrefix(first, "/") || strings.HasPrefix(first, "~/")) && acpPromptImgExtRe.MatchString(first) {
+						cand = first
+					}
+				}
+				if strings.HasPrefix(cand, "/") || strings.HasPrefix(cand, "~/") {
+					add(cand)
+				}
+			}
+		}
+		for j := i + 1; j < len(lines); j++ {
+			trimmed := strings.TrimSpace(lines[j])
+			if trimmed == "" {
 				break
 			}
-			after := rest[idx+len(hdr):]
-			for _, line := range strings.Split(after, "\n") {
-				trimmed := strings.TrimSpace(line)
-				if trimmed == "" {
-					break
-				}
-				trimmed = strings.TrimPrefix(trimmed, "- ")
-				trimmed = strings.TrimPrefix(trimmed, "• ")
-				trimmed = strings.TrimSpace(trimmed)
-				if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") {
-					add(trimmed)
-				} else {
-					break
-				}
+			trimmed = strings.TrimPrefix(trimmed, "- ")
+			trimmed = strings.TrimPrefix(trimmed, "• ")
+			trimmed = strings.TrimSpace(trimmed)
+			trimmed = strings.Trim(trimmed, "\"'<>`")
+			if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") {
+				add(trimmed)
+			} else {
+				break
 			}
-			rest = after
 		}
 	}
 	return out
@@ -2030,17 +2090,12 @@ func resolveACPLocalPath(raw, cwd, home, calicoHome string) string {
 	return ""
 }
 
-func buildACPPromptBlocks(text, cwd, home, calicoHome string, supportsImage bool) []map[string]any {
-	blocks := []map[string]any{
-		{"type": "text", "text": text},
-	}
-	if !supportsImage {
-		return blocks
-	}
+func buildPromptImageBlocks(text, cwd, home, calicoHome string) []map[string]any {
 	paths := extractACPPromptImagePaths(text)
 	if len(paths) == 0 {
-		return blocks
+		return nil
 	}
+	var images []map[string]any
 	seenResolved := map[string]bool{}
 	totalBytes := 0
 	added := 0
@@ -2070,13 +2125,23 @@ func buildACPPromptBlocks(text, cwd, home, calicoHome string, supportsImage bool
 		}
 		totalBytes += len(data)
 		added++
-		blocks = append(blocks, map[string]any{
+		images = append(images, map[string]any{
 			"type":     "image",
 			"mimeType": mimeType,
 			"data":     base64.StdEncoding.EncodeToString(data),
 		})
 	}
-	return blocks
+	return images
+}
+
+func buildACPPromptBlocks(text, cwd, home, calicoHome string, supportsImage bool) []map[string]any {
+	blocks := []map[string]any{
+		{"type": "text", "text": text},
+	}
+	if !supportsImage {
+		return blocks
+	}
+	return append(blocks, buildPromptImageBlocks(text, cwd, home, calicoHome)...)
 }
 
 func (b *acpBridge) buildPromptBlocks(text string) []map[string]any {
@@ -2180,6 +2245,11 @@ func resolveACPConfigValue(want string, opt acpConfigOption) string {
 func acpMethodMissing(err error) bool {
 	var rpcErr *rpcError
 	return errors.As(err, &rpcErr) && rpcErr.Code == -32601
+}
+
+func acpInternalError(err error) bool {
+	var rpcErr *rpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32603
 }
 
 func (b *acpBridge) setACPConfig(ctx context.Context, sid, id, value string) ([]acpConfigOption, error) {

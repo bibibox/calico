@@ -897,3 +897,159 @@ func main() {
 	defer sp.mu.Unlock()
 	t.Fatalf("codex --oneshot worker did not auto-hibernate: %+v", sp.st.Workers[w.Name])
 }
+
+func TestHarness1221PaneHasLocalWorkACPBridge(t *testing.T) {
+	t.Parallel()
+	srv := &Server{}
+
+	t.Run("idle ACP bridge panes with managed server and service hosts settle cleanly", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			kind string
+			info PaneProcessInfo
+			tree []procTreeEntry
+			args map[int][]string
+		}{
+			{
+				name: "doubao bridge with acp serve, file_utils_host, --type=service, and MCP",
+				kind: "doubao",
+				info: PaneProcessInfo{
+					ShellPID: 10, ForegroundGroupID: 20,
+					ForegroundProcesses: []PaneProcess{{PID: 20, Name: "calico", Argv: []string{"/home/u/.local/bin/calico", "_bridge", "doubao", "--name", "wk-db", "-y"}}},
+				},
+				tree: []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 30}, // doubao acp serve (separate PGID)
+					{PID: 31, PPID: 30, PGID: 30}, // file_utils_host
+					{PID: 32, PPID: 30, PGID: 30}, // doubao --type=service
+					{PID: 33, PPID: 30, PGID: 33}, // persistent MCP helper
+				},
+				args: map[int][]string{
+					20: {"/home/u/.local/bin/calico", "_bridge", "doubao", "--name", "wk-db", "-y"},
+					30: {"/usr/local/bin/doubao", "acp", "serve", "-y", "--model", "auto"},
+					31: {"/opt/doubao/file_utils_host"},
+					32: {"/usr/local/bin/doubao", "--type=service"},
+					33: {"node", "/opt/plugins/mcp/server.mjs", "--stdio"},
+				},
+			},
+			{
+				name: "cursor bridge with wrapper shell -> node cursor-agent acp -> node file_utils_host",
+				kind: "cursor",
+				info: PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20},
+				tree: []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 30},
+					{PID: 31, PPID: 30, PGID: 30},
+					{PID: 32, PPID: 31, PGID: 30},
+				},
+				args: map[int][]string{
+					20: {"calico", "_bridge", "cursor", "--name", "wk-cur", "--force"},
+					30: {"/bin/sh", "/usr/local/bin/cursor-agent", "--force", "acp"},
+					31: {"node", "/opt/cursor/index.js", "--force", "acp"},
+					32: {"node", "/opt/cursor/dist/file_utils_host.js", "--type", "service"},
+				},
+			},
+			{
+				name: "pi bridge with pi --mode rpc",
+				kind: "pi",
+				info: PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20},
+				tree: []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 30},
+					{PID: 31, PPID: 30, PGID: 30},
+				},
+				args: map[int][]string{
+					20: {"calico", "_bridge", "pi", "--approve"},
+					30: {"/bin/sh", "/usr/local/bin/pi", "--mode", "rpc"},
+					31: {"node", "/opt/pi/cli.js", "--mode", "rpc", "--approve"},
+				},
+			},
+			{
+				name: "env-wrapped custom ACP plugin bridge",
+				kind: "custom-acp",
+				info: PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20},
+				tree: []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 30},
+					{PID: 31, PPID: 30, PGID: 30},
+				},
+				args: map[int][]string{
+					20: {"env", "FOO=1", "calico", "_bridge", "custom-acp", "--name", "wk-x"},
+					30: {"/bin/sh", "/opt/custom/launcher.sh"},
+					31: {"/opt/custom/custom-acp", "--acp"},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if srv.paneHasWorkDescendant(tc.info, tc.kind, tc.tree, tc.args) {
+					t.Fatalf("idle ACP bridge pane %q falsely reported active work", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("real user background jobs under ACP bridge or service host still count as active work", func(t *testing.T) {
+		t.Parallel()
+		baseInfo := PaneProcessInfo{
+			ShellPID: 10, ForegroundGroupID: 20,
+			ForegroundProcesses: []PaneProcess{{PID: 20, Name: "calico", Argv: []string{"calico", "_bridge", "doubao", "-y"}}},
+		}
+		baseTree := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30}, // doubao acp serve
+			{PID: 31, PPID: 30, PGID: 30}, // file_utils_host
+		}
+		baseArgs := map[int][]string{
+			20: {"calico", "_bridge", "doubao", "-y"},
+			30: {"doubao", "acp", "serve", "-y"},
+			31: {"/opt/doubao/file_utils_host"},
+		}
+		jobs := []struct {
+			name string
+			ppid int
+			argv []string
+		}{
+			{"shell sleep under acp server", 30, []string{"sh", "-c", "sleep 60"}},
+			{"go test under acp server", 30, []string{"go", "test", "./..."}},
+			{"grep --type=service under acp server", 30, []string{"grep", "--type=service", "app.log"}},
+			{"cat file_utils_host under acp server", 30, []string{"cat", "./file_utils_host"}},
+			{"real command spawned beneath file_utils_host", 31, []string{"sleep", "30"}},
+		}
+		for _, tc := range jobs {
+			t.Run(tc.name, func(t *testing.T) {
+				tree := append(slices.Clone(baseTree), procTreeEntry{PID: 40, PPID: tc.ppid, PGID: 40})
+				args := make(map[int][]string, len(baseArgs)+1)
+				for k, v := range baseArgs {
+					args[k] = slices.Clone(v)
+				}
+				args[40] = tc.argv
+				if !srv.paneHasWorkDescendant(baseInfo, "doubao", tree, args) {
+					t.Fatalf("real background job %q under ACP bridge was missed", tc.argv)
+				}
+			})
+		}
+	})
+}
+
+// A bridge that a job of the pane's agent runs must not make the job read as idle.
+func TestPaneWorkBridgeUnderAJob(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"claude", "pi"} {
+		agent := []string{"claude"}
+		tree := []procTreeEntry{{PID: 20, PPID: 10}, {PID: 30, PPID: 20}, {PID: 40, PPID: 30}, {PID: 50, PPID: 40}, {PID: 60, PPID: 50}}
+		if kind == "pi" {
+			agent = []string{"calico", "_bridge", "pi"}
+		}
+		args := map[int][]string{
+			20: agent, 30: {"pi", "--mode", "rpc"}, 40: {"bash", "-c", "go test ./..."}, 50: {"go", "test", "./..."}, 60: {"calico", "_bridge", "pi"},
+		}
+		if kind == "claude" {
+			args[30] = []string{"bash", "-c", "make check"}
+		}
+		if !(&Server{}).paneHasWorkDescendant(PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20}, kind, tree, args) {
+			t.Errorf("%s: a running job that starts a bridge reads as idle", kind)
+		}
+	}
+}

@@ -2105,3 +2105,35 @@ func TestDreamJournalVerificationAndBoundedNightlyRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestScreenLooksIdleACPProseAbovePrompt(t *testing.T) {
+	t.Parallel()
+
+	acpIdleScreens := []string{
+		"排查结论如下：\n* 正在 running ...\n❯ ",
+		"本轮结果：\n* 耗时 (12s)\n❯ ",
+		"状态汇总：\n• build finished (4s)\n· reading logs…\n\n❯ \n",
+	}
+	for _, s := range acpIdleScreens {
+		if screenLooksActivelyWorking(s) {
+			t.Errorf("screenLooksActivelyWorking(%q) = true, want false", s)
+		}
+		if !screenLooksIdle(s) {
+			t.Errorf("screenLooksIdle(%q) = false, want true", s)
+		}
+	}
+
+	stillWorkingScreens := []string{
+		"• Working (5s • esc to interrupt)\n❯ ",
+		"✻ Thinking… (8s)\n❯ ",
+		"• Working (5s)\n› Ask Codex to do anything",
+	}
+	for _, s := range stillWorkingScreens {
+		if !screenLooksActivelyWorking(s) {
+			t.Errorf("screenLooksActivelyWorking(%q) = false, want true", s)
+		}
+		if screenLooksIdle(s) {
+			t.Errorf("screenLooksIdle(%q) = true, want false", s)
+		}
+	}
+}

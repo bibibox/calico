@@ -1271,7 +1271,7 @@ func (sp *Super) startWorkerAgent(ctx context.Context, machine string, launch ag
 		if strings.EqualFold(strings.TrimSpace(remote.DetectAs), "codex") {
 			args = withCodexNoUpdateCheck(args) // no update prompt on an unattended start
 		}
-		paneID, wsID, err = sp.s.launchRemoteNodeAgent(ctx, machine, launch.canon, name, cwd, name, args, launch.model, launch.effort)
+		paneID, wsID, err = sp.s.launchRemoteNodeAgent(ctx, machine, launch.canon, name, cwd, name, args, launch.model, launch.effort, launch.bypass)
 		if paneID != "" {
 			sp.s.markCustomCommandPane(paneID)
 		}

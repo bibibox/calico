@@ -1224,3 +1224,76 @@ with open(%q, "w") as f:
 		t.Fatalf("pi child did not receive graceful EOF to flush session: err=%v raw=%q", err, string(raw))
 	}
 }
+
+func TestPiRPCBridgeStripsHerdrHookEnv(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", "/tmp/test-pi.sock")
+	t.Setenv("HERDR_PANE_ID", "p77")
+
+	tmp := t.TempDir()
+	fakePi := filepath.Join(tmp, "fake-pi")
+	const script = `#!/usr/bin/env python3
+import json, os, sys
+with open("child_env.json", "w") as f:
+    json.dump(dict(os.environ), f)
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    if msg.get("type") == "get_state":
+        sys.stdout.write(json.dumps({
+            "id": msg.get("id"),
+            "type": "response",
+            "command": "get_state",
+            "success": True,
+            "data": {
+                "sessionId": "pi-env-001",
+                "sessionName": "Env Check",
+                "thinkingLevel": "high",
+                "model": {"id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5", "provider": "anthropic"},
+            },
+        }) + "\n")
+        sys.stdout.flush()
+`
+	if err := writeExecFile(fakePi, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	b := &piRPCBridge{
+		cfg: acpBridgeConfig{
+			Cwd:        tmp,
+			CalicoHome: filepath.Join(tmp, "calico"),
+			Bin:        fakePi,
+			Bypass:     true,
+		},
+		transcriptDir: filepath.Join(tmp, "tx"),
+		stdin:         strings.NewReader(""),
+		stdout:        &out,
+		stderr:        &out,
+	}
+	if err := b.run(ctx); err != nil {
+		t.Fatalf("pi bridge run failed: %v\n%s", err, out.String())
+	}
+
+	raw, err := os.ReadFile(filepath.Join(tmp, "child_env.json"))
+	if err != nil {
+		t.Fatalf("read child_env.json: %v", err)
+	}
+	var env map[string]string
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal child_env.json: %v", err)
+	}
+	if v, ok := env["HERDR_ENV"]; ok {
+		t.Fatalf("pi child env leaked HERDR_ENV=%q", v)
+	}
+	if v, ok := env["HERDR_SOCKET_PATH"]; ok {
+		t.Fatalf("pi child env leaked HERDR_SOCKET_PATH=%q", v)
+	}
+	if got := env["HERDR_PANE_ID"]; got != "p77" {
+		t.Fatalf("pi child env HERDR_PANE_ID = %q, want %q", got, "p77")
+	}
+}

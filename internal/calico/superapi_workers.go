@@ -997,6 +997,11 @@ func (s *Server) readWorkerScreen(ctx context.Context, name, src string, lines, 
 		return "", "transcript", 0, http.StatusConflict, fmt.Sprintf("worker %s has no local transcript available (status=%s)", name, status), nil
 	}
 	if ended || paneID == "" {
+		if status == workerStatusDone || status == workerStatusGone || wkCopy.Ended && status == workerStatusIdle {
+			if txText, txLines := s.readWorkerTranscriptFallback(&wkCopy, lines, defaultLines); txText != "" {
+				return txText, "transcript", txLines, 0, "", nil
+			}
+		}
 		return "", "", 0, http.StatusConflict, fmt.Sprintf("worker %s has no live terminal pane (status=%s)", name, status), nil
 	}
 	if s.herdr == nil {

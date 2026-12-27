@@ -1572,6 +1572,7 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		Early      bool   `json:"early"`     // local Codex / Claude Code: the pane first (earlyLaunchReply)
 		Scratch    bool   `json:"scratch"`   // no cwd: a new folder of its own (newScratchDir)
 		NoMemory   bool   `json:"no_memory"` // a hub's worker (withoutAutoMemory)
+		Bypass     bool   `json:"bypass"`    // a hub's plugin worker: nobody is there to answer its prompts
 	}
 	if !decode(w, r, &body) {
 		return
@@ -1670,6 +1671,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(body.Prompt) != "" {
 			body.Prompt = s.sideChatText(kind, native, body.Prompt)
 		}
+	}
+	if body.Bypass && plugin != nil {
+		launch.bypass, perm = true, withBypassPlugin(nil, plugin, false)
 	}
 	launch.flags = slices.Insert(launch.flags, len(launch.flags)-len(body.Args), perm...) // a resume's args stay last
 	fresh := len(body.Args) == 0 && !s.node

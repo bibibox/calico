@@ -1443,8 +1443,8 @@ func (s *Server) remoteAgentPlugins(ctx context.Context, machine string) ([]Agen
 
 // launchRemoteNodeAgent calls POST /api/agents on a remote node via yamux so a
 // remote TUI plugin executes with that node's local ~/.calico/agents/*.json env.
-func (s *Server) launchRemoteNodeAgent(ctx context.Context, machine, kind, name, cwd, label string, args []string, model, effort string) (paneID, wsID string, err error) {
-	paneID, wsID, _, err = s.launchOnNode(ctx, machine, nodeLaunch{Kind: kind, Name: name, Cwd: cwd, Label: label, Args: args, Model: model, Effort: effort})
+func (s *Server) launchRemoteNodeAgent(ctx context.Context, machine, kind, name, cwd, label string, args []string, model, effort string, bypass bool) (paneID, wsID string, err error) {
+	paneID, wsID, _, err = s.launchOnNode(ctx, machine, nodeLaunch{Kind: kind, Name: name, Cwd: cwd, Label: label, Args: args, Model: model, Effort: effort, Bypass: bypass})
 	return paneID, wsID, err
 }
 
@@ -1458,6 +1458,7 @@ type nodeLaunch struct {
 	Model      string   `json:"model"`
 	Effort     string   `json:"effort"`
 	Prompt     string   `json:"prompt,omitempty"`
+	Bypass     bool     `json:"bypass,omitempty"`     // a plugin's bypass flags and env (older nodes: left out)
 	Permission string   `json:"permission,omitempty"` // only to a node with Machine.LaunchPerm
 	Scratch    bool     `json:"scratch,omitempty"`    // no Cwd: the node makes a new folder of its own (older nodes: home)
 	NoMemory   bool     `json:"no_memory,omitempty"`  // withoutAutoMemory, set by launchOnNode (older nodes: left on)

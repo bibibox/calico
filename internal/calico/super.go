@@ -442,6 +442,8 @@ type workerWatchdogState struct {
 	turnAt      time.Time
 	alerts      int
 	lastAlertAt time.Time
+	escAt       time.Time // wakeStaleBridge's last try
+	escSent     bool      // one of them sent Esc
 }
 
 type workerBlockedActivity struct {

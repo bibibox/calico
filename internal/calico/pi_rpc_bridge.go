@@ -338,7 +338,7 @@ func (b *piRPCBridge) startPi(ctx context.Context) error {
 	// before EOF/SIGTERM gives it a chance to flush session state.
 	cmd := exec.Command(b.cfg.Bin, rpcArgs...)
 	cmd.Dir = b.cfg.Cwd
-	cmd.Env = piEnv(os.Environ())
+	cmd.Env = stripHerdrHookEnv(piEnv(os.Environ()))
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -1261,7 +1261,11 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), bridgePromptPreviewBytes))
 	b.reportAgent("working", "Thinking…")
 
-	_, err := b.callRPC(ctx, "prompt", map[string]any{"message": text})
+	params := map[string]any{"message": text}
+	if imgs := b.buildPromptImages(text); len(imgs) > 0 {
+		params["images"] = imgs
+	}
+	_, err := b.callRPC(ctx, "prompt", params)
 	if err != nil {
 		b.cancelWD.disarm()
 		b.stateMu.Lock()
@@ -1368,6 +1372,8 @@ func (b *piRPCBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, 
 				} else if working {
 					b.armCancelWatchdog(turnSeq, cancel)
 					b.interruptTurnAsync(ctx)
+				} else {
+					b.reportAgent("idle", "")
 				}
 			case "ctrl_c":
 				b.stateMu.Lock()
@@ -1472,6 +1478,11 @@ func (b *piRPCBridge) endAsk(seq int64, by string) (working bool) {
 	return working
 }
 
+func (b *piRPCBridge) buildPromptImages(text string) []map[string]any {
+	home, _ := os.UserHomeDir()
+	return buildPromptImageBlocks(text, b.cfg.Cwd, home, b.cfg.CalicoHome)
+}
+
 func (b *piRPCBridge) reportAgent(state, msg string) {
 	b.stateMu.Lock()
 	sid, lp := b.sessionID, b.logPath
@@ -1481,10 +1492,18 @@ func (b *piRPCBridge) reportAgent(state, msg string) {
 		argv = b.resumeArgv()
 	}
 	var allow func() bool
-	if state == "working" {
+	switch state {
+	case "working":
 		allow = func() bool {
 			b.stateMu.Lock()
 			ok := b.working && b.activeDialog == nil
+			b.stateMu.Unlock()
+			return ok
+		}
+	case "idle":
+		allow = func() bool {
+			b.stateMu.Lock()
+			ok := !b.working && b.activeDialog == nil
 			b.stateMu.Unlock()
 			return ok
 		}
