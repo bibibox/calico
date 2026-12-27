@@ -30,6 +30,9 @@ func writeTestClaudeTranscriptUsage(t *testing.T, home, routerDir, sessionID str
 	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
 		t.Fatalf("write claude transcript: %v", err)
 	}
+	usageCache.Lock() // rewritten at the same size within one tick of the file clock, it would read as unchanged
+	delete(usageCache.m, path)
+	usageCache.Unlock()
 	return path
 }
 
