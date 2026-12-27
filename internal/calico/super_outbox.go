@@ -452,6 +452,23 @@ type PendingItem struct {
 	PaneID string    `json:"pane_id,omitempty"`
 	Name   string    `json:"name,omitempty"`
 	Ask    *Approval `json:"ask,omitempty"`
+	// BlockedKind is whom an ask waits for, as AgentView's.
+	BlockedKind string `json:"blocked_kind,omitempty"`
+}
+
+// todoQueue puts the to-do queue in order: dialogs that wait for the human,
+// open cards, then the dialogs the main assistant may answer.
+func todoQueue(asks, open []PendingItem) []PendingItem {
+	out := make([]PendingItem, 0, len(asks)+len(open))
+	var routers []PendingItem
+	for _, p := range asks {
+		if p.BlockedKind == blockedKindRouter {
+			routers = append(routers, p)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return append(append(out, open...), routers...)
 }
 
 // PinnedItem is one message in chat:main manually pinned by the human for

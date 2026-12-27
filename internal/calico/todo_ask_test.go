@@ -47,6 +47,7 @@ func TestStateTodoQueueAndAskAnswer(t *testing.T) {
 		{name: "asker", paneID: "w1:p1", kind: "claude", status: "blocked", screen: menu},
 		{name: "menu-gone", paneID: "w2:p1", kind: "claude", status: "blocked", screen: "plain output"},
 		{name: "unreadable", paneID: "w3:p1", kind: "claude", status: "blocked", readErr: errors.New("boom")},
+		{name: "helped", paneID: "w6:p1", kind: "claude", status: "blocked", screen: menu},
 	}, time.Now())
 	t1, t2 := time.Unix(100, 0), time.Unix(200, 0)
 	st := PaneState{Agents: []AgentView{
@@ -55,14 +56,15 @@ func TestStateTodoQueueAndAskAnswer(t *testing.T) {
 		{PaneID: "w3:p1", Name: "unreadable", Status: "blocked", CreatedAt: &t2},
 		{PaneID: "w4:p1", Name: "silenced", Status: "blocked", AskSilenced: true},
 		{PaneID: "w5:p1", Name: "busy", Status: "working"},
+		{PaneID: "w6:p1", Name: "helped", Status: "blocked", CreatedAt: &t2, BlockedKind: blockedKindRouter},
 	}}
 	srv.withTodo(context.Background(), &st, []PendingItem{{ID: "e1", Kind: "opt"}})
 	var ids []string
 	for _, it := range st.Todo {
 		ids = append(ids, it.ID)
 	}
-	// Newest dialog first; an unreadable one stays listed, a closed menu does not.
-	if want := []string{"ask:w3:p1", "ask:w1:p1", "e1"}; !slices.Equal(ids, want) || st.TodoCount != len(want) {
+	// Newest dialog first; an unreadable one stays listed, a closed menu does not. What the assistant may answer goes last.
+	if want := []string{"ask:w3:p1", "ask:w1:p1", "e1", "ask:w6:p1"}; !slices.Equal(ids, want) || st.TodoCount != len(want) {
 		t.Fatalf("todo = %v (count %d), want %v", ids, st.TodoCount, want)
 	}
 	ask := st.Todo[1].Ask

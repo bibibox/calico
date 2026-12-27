@@ -222,7 +222,7 @@ async function runSuite(label, appSrc) {
     "  setDrawers: (th, wk) => { activeThreadRoot = th; activeWorkerKey = wk; },",
     "  getDrawers: () => ({ activeThreadRoot, activeWorkerKey }),",
     "  setPendingOpen: (v) => { pendingOpen = !!v; renderPendingBar(); },",
-    "  getPendingOpen: () => pendingOpen,",
+    "  getPendingOpen: () => pendingOpen, getState: () => state,",
     "  unifiedPendingQueue, unifiedPendingCount,",
     "  renderSuper, renderSide, renderPendingBar, syncNavPendingBadge,",
     "  answerPendingAsk,",
@@ -301,6 +301,10 @@ async function runSuite(label, appSrc) {
   const q = T.unifiedPendingQueue();
   assert.deepEqual(q.map((x) => x.id), ["ask:w8:p1", "e3", "e2", "e1", "e4"], label + ": priority order ask > opt (newest first) > check");
   assert.equal(T.unifiedPendingCount(), 5, label + ": unified count is 5 (pinned excluded)");
+  const hubState = T.getState(), hubTodo = hubState.todo;
+  T.setState({ ...hubState, todo: [...hubTodo.slice(1), { ...hubTodo[0], blocked_kind: "router" }] });
+  assert.deepEqual(T.unifiedPendingQueue().map((x) => x.id), ["e3", "e2", "e1", "e4", "ask:w8:p1"], label + ": the queue keeps the Hub's order, a dialog the assistant may answer last");
+  T.setState(hubState);
   assert.equal(sandbox.document.title, "(5) Calico", label + ": title shows unified 5");
   assert.deepEqual(badgeCalls[badgeCalls.length - 1], ["set", 5], label + ": PWA app badge shows unified 5");
   assert.equal(getEl("#nav-pending").textContent, "5", label + ": sidebar Calico capsule shows unified 5");

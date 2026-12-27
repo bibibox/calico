@@ -244,7 +244,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`[title](#mID)`",
 		"concise, expand on demand",
 		// Hot-path anchor #1: high-frequency metrics, status tags & steps syntax + reply --help pointer
-		"`metrics` (`Label|Val[|Sub[|ok|warn|danger]]`, neutral blank)",
+		"`metrics` (`Label|Val[|Sub[|ok|warn|danger|info]]`, neutral blank)",
 		"short `[!ok|warn|danger|info:label]` tags",
 		"`steps` (`[x]/[~]/[!]/[ ] Title|Note`)",
 		"`--file PATH`",

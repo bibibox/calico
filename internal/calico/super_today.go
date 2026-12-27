@@ -420,11 +420,12 @@ func (h historySnapshot) withOrigins(ctx context.Context, db *sql.DB, st *State,
 	return out, nil
 }
 
-// todayNeeds is what waits on the human: the pending bar's queue, terminal
-// dialogs (asks) then open cards, bar of them in all, and the older decisions
-// the notebook still marks on their topics; apart, the notebook's to-dos.
+// todayNeeds is what waits on the human: the pending bar's queue (todoQueue),
+// bar of them in all, and the older decisions the notebook still marks on
+// their topics; apart, the notebook's to-dos.
 func (s *Server) todayNeeds(ctx context.Context, st *State, cached map[string]*Entry, revision topicRevision, asks []PendingItem, onPane, activity map[string]string, now time.Time) (needs, todos []PendingItem, bar int) {
 	sp := s.sup
+	asks = slices.Clone(asks) // the state snapshot's
 	h := indexHistory(st, cached)
 	roots := pendingHistoryRoots(st)
 	for _, p := range asks {
@@ -435,18 +436,18 @@ func (s *Server) todayNeeds(ctx context.Context, st *State, cached map[string]*E
 	// As in GET /api/super, a failed read leaves the working set to go by.
 	_ = h.loadEntryLinks(ctx, sp.readDB(), st, roots)
 	history := h.reader(st.Workers)
-	for _, p := range asks {
+	for i, p := range asks {
 		if p.Ask != nil { // the page has the dialog itself in its state
 			p.Summary, p.Ask = clipRunes(oneLine(cmp.Or(p.Ask.Question, p.Ask.Title)), todaySummaryRunes), nil
 		}
 		if w := st.Workers[onPane[p.PaneID]]; w != nil {
 			p.Topic = cmp.Or(cleanTopic(w.Topic), history.topic(h.entries[w.OriginEntry]))
 		}
-		needs = append(needs, p)
+		asks[i] = p
 	}
 	var open []PendingItem
 	open, todos, _ = pendingAndTodosForThread(st, mainThread, now, pendingMaxAge, history.entry)
-	needs = append(needs, open...)
+	needs = todoQueue(asks, open)
 	bar = len(needs)
 	sig := memoryTasksDirSig(sp.memDir())
 	groups, week := sp.topicGroupsAndPending7d(ctx, st, revision, h, now, sp.topicTaskRefs(sig), sig)

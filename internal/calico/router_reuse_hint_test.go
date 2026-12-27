@@ -477,3 +477,58 @@ func TestRouterReuseCandidateDeliveryIntegrationAndScreenDetectors(t *testing.T)
 		t.Fatalf("inspectRouterScreen false-positived on candidate prompt: hasWall=%v wall=%+v err=%q", hasWall, wall, errMsg)
 	}
 }
+
+// A worker's report tells the assistant when that worker needs no stop: it
+// hibernates by itself, or has. One that stays, or reports trouble, has no tag.
+func TestWorkerReportHeaderSaysOneShotState(t *testing.T) {
+	_, sp, mock, _ := newRouterAckTestEnv(t, "claude", "idle", "❯ ", false)
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	live := liveAgent{Name: routerName, Pane: mock.pane.paneID, Kind: "claude", Status: "idle", Ready: true}
+	for _, tc := range []struct {
+		name, text string
+		done       bool
+		set        func(*Worker)
+		want       string
+	}{
+		{"plain", "all good", false, func(*Worker) {}, ""},
+		{"done", "all good", true, func(*Worker) {}, " · oneshot(auto-hibernating) · 12:00\n"},
+		{"done-kept", "all good", true, func(w *Worker) { w.Keep = true }, ""},
+		{"done-stopped", "all good", true, func(w *Worker) { w.Stopped = true }, ""},
+		{"done-failed", "all good", true, func(w *Worker) { w.Status = workerStatusError }, ""},
+		{"done-again", "all good", true, func(w *Worker) { w.ReportAt = now.Add(time.Minute) }, ""},
+		{"oneshot-at-work", "halfway", false, func(w *Worker) { w.OneShot = true }, ""},
+		{"oneshot-going", "all good", false, func(w *Worker) { w.OneShot, w.Hibernating = true, true }, " · oneshot(auto-hibernating) · 12:00\n"},
+		{"oneshot-gone", "all good", false, func(w *Worker) { w.OneShot, w.Ended = true, true }, " · oneshot(hibernated) · 12:00\n"},
+		{"blocked", "BLOCKED: no access", true, func(w *Worker) { w.OneShot = true }, ""},
+	} {
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return now }
+		sp.installWorkerGenerationLocked(&Worker{Name: tc.name, Kind: "claude", Cwd: sp.dir, Thread: mainThread, Session: "s-" + tc.name,
+			Status: workerStatusWorking, CreatedAt: now.Add(-time.Minute)})
+		sp.mu.Unlock()
+		if err := sp.reportWorkerWithOpts(tc.name, "", tc.text, tc.done); err != nil {
+			t.Fatal(err)
+		}
+		sp.mu.Lock()
+		tc.set(sp.st.Workers[tc.name])
+		report := sp.st.Triggers[len(sp.st.Triggers)-1]
+		sp.routerPendingAck = nil
+		sp.mu.Unlock()
+		sent := len(mock.promptTexts())
+		sp.deliverWithLive(context.Background(), routerName, []*Trigger{report}, &live, false)
+		prompts := mock.promptTexts()
+		if len(prompts) != sent+1 {
+			t.Fatalf("%s: %d prompts, want %d", tc.name, len(prompts), sent+1)
+		}
+		got := prompts[sent]
+		if tc.want == "" && strings.Contains(got, "oneshot(") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: header of\n%s\nwant %q", tc.name, got, tc.want)
+		}
+		if !routerUserHasDeliveryHeaders(got, []string{report.ID}) {
+			t.Errorf("%s: the delivery is not recognised:\n%s", tc.name, got)
+		}
+		if report.Meta[triggerMetaOneShotState] != "" {
+			t.Errorf("%s: the state was kept on the report", tc.name)
+		}
+	}
+}

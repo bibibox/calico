@@ -14,7 +14,7 @@
   // Open panes' live cards since the Hub's last snapshot (ref, its todo):
   // pane -> null (menu closed) or the dialog now on screen.
   var _liveAsks = { ref: null, map: new Map() };
-  var _activeTodoCache = { ref: null, key: "", live: null, val: [], rest: [] };
+  var _activeTodoCache = { ref: null, key: "", live: null, val: [] };
   var _activePinnedCache = { ref: null, len: -1, locKey: "", val: [] };
 
   function pqKeepSnap(anchorEntryId = "") {
@@ -30,7 +30,7 @@
     const pid = String(a?.pane_id || "").trim();
     return !pid || todoAskPanes().has(pid);
   }
-  // The Hub's terminal dialogs, which lead its to-do queue (state.todo).
+  // The terminal dialogs in the Hub's to-do queue (state.todo).
   function todoAsks() {
     const list = state.todo || [];
     const live = _liveAsks.ref === list ? _liveAsks.map : null;
@@ -196,7 +196,7 @@
     _activePendingCache = { ref: list, key, val: out };
     return out;
   }
-  // The Hub's to-do queue (dialogs, then --opt/--check, in its order) minus
+  // The Hub's to-do queue (dialogs and --opt/--check, in its order) minus
   // the messages this page already settled. A restored state has no todo yet,
   // so sup.pending stands in until the Hub sends one; a sent [] or null is final.
   function activeTodo() {
@@ -204,7 +204,8 @@
     const key = pendingLocalKey(), c = _activeTodoCache, { asks, live } = todoAsks();
     if (c.ref === list && c.key === key && c.live === live) return c.val;
     const rest = withoutLocallyResolved(list.filter((p) => p?.kind !== "ask"));
-    _activeTodoCache = { ref: list, key, live, val: asks.length ? [...asks, ...rest] : rest, rest };
+    const byId = new Map([...asks, ...rest].map((p) => [p.id, p]));
+    _activeTodoCache = { ref: list, key, live, val: asks.length ? list.map((p) => byId.get(p?.id)).filter(Boolean) : rest };
     return _activeTodoCache.val;
   }
 
@@ -278,9 +279,8 @@
     return out;
   }
   function unifiedPendingQueue() {
-    activeTodo();
-    const asks = blockedAskPendingItems(), rest = _activeTodoCache.rest;
-    return asks.length ? [...asks, ...rest] : rest;
+    const todo = activeTodo(), asks = new Map(blockedAskPendingItems().map((p) => [p.id, p]));
+    return asks.size ? todo.map((p) => asks.get(p.id) || p) : todo;
   }
   function unifiedPendingCount() {
     return activeTodo().length;

@@ -930,6 +930,9 @@ func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble str
 		if t.Action == "candidate" {
 			b.WriteString(" · candidate")
 		}
+		if state := t.Meta[triggerMetaOneShotState]; state != "" {
+			fmt.Fprintf(&b, " · oneshot(%s)", state)
+		}
 		fmt.Fprintf(&b, " · %s\n", t.At.Format("15:04"))
 		if tok := strings.TrimSpace(t.ApprovalToken); tok != "" {
 			if scope := formatApprovalScopeSummary(t.Meta[triggerMetaApprovalAction], t.Meta[triggerMetaApprovalTarget], t.Meta[triggerMetaApprovalPayload]); scope != "" {
@@ -953,6 +956,32 @@ func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble str
 		}
 	}
 	return b.String()
+}
+
+// oneShotReportStateLocked says what became of the worker whose report t is,
+// when it needs no stop: "auto-hibernating" (about to, by itself), "hibernated",
+// or "" for one that stays.
+func (sp *Super) oneShotReportStateLocked(t *Trigger) string {
+	if t.Source != "worker" || t.Meta[triggerMetaKind] != workerTriggerReport || isBlockedWorkerReportTrigger(t) {
+		return ""
+	}
+	w, done := sp.workerForTriggerLocked(t), t.Meta[triggerMetaReportDone] == "1"
+	if w == nil || !done && !w.OneShot || w.Stopped || w.Keep {
+		return ""
+	}
+	switch w.Status {
+	case workerStatusBlocked, workerStatusError, workerStatusFailed:
+		return ""
+	}
+	switch {
+	case w.Ended && !w.Hibernating:
+		return "hibernated"
+	case w.Hibernating || sp.workerOneShotRetireArmedLocked(w.Name):
+		return "auto-hibernating"
+	case done && sp.workerReportDoneActiveLocked(w) && (t.At.IsZero() || w.ReportAt.Sub(t.At).Abs() <= 5*time.Second):
+		return "auto-hibernating" // still writing its closing words
+	}
+	return ""
 }
 
 func isBlockedWorkerReportTrigger(t *Trigger) bool {
@@ -1298,6 +1327,10 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 				if tp := sp.workerTopicForTriggerLocked(&cp); tp != "" {
 					cp.Topic = tp
 				}
+			}
+			if state := sp.oneShotReportStateLocked(&cp); state != "" {
+				cp.Meta = cloneStringMap(cp.Meta)
+				cp.Meta[triggerMetaOneShotState] = state
 			}
 			if tok := strings.TrimSpace(cp.ApprovalToken); tok != "" && (cp.Meta == nil || cp.Meta[triggerMetaApprovalAction] == "") {
 				if rec := sp.lookupApprovalTokenLocked(tok); rec != nil {

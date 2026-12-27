@@ -54,6 +54,7 @@ const (
 	triggerMetaQuoteWho        = "quote_who"
 	triggerMetaQuoteText       = "quote_text"
 	triggerMetaReportDone      = "report_done"
+	triggerMetaOneShotState    = "oneshot_state" // on the copy being delivered only (oneShotReportStateLocked)
 	triggerMetaApprovalAction  = "approval_action"
 	triggerMetaApprovalTarget  = "approval_target"
 	triggerMetaApprovalPayload = "approval_payload_sha256"

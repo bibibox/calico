@@ -464,7 +464,7 @@ console.log("ALL_RICH_BLOCKS_TESTS_PASSED");
 		t.Fatalf("unexpected test output:\n%s", string(out))
 	}
 	for _, want := range []string{
-		"Label|Val[|Sub[|ok|warn|danger]]",
+		"Label|Val[|Sub[|ok|warn|danger|info]]",
 		"[!ok|warn|danger|info:label]",
 		"==highlight==",
 	} {

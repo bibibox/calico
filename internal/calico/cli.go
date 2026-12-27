@@ -448,7 +448,7 @@ calico reply --re t123 --topic "Bug fix" --opt "Ship it" --opt "Hold" - <<'EOF'
 Fixed ` + "`parseReply`" + ` and verified ` + "`go test ./...`" + ` ($HOME untouched).
 EOF
 
-Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --calico-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
+Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger|info]]), steps ([x]/[~]/[!]/[ ] Title|Note), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --calico-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
 Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|plugin:<id>:<verb>) and --approval-target <id> (optional --approval-payload-sha256); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
 Follow-up prediction: --suggest "short follow-up" shows one optional inline suggestion below an unreplied message (click or press Tab to fill the composer; plain replies only, ignored with --opt or --check).
 
@@ -481,6 +481,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	var supersedes flagList
 	fs.Var(&supersedes, "supersedes", "old pending entry ID(s) superseded by this reply (comma-separated or repeatable, e.g. e123,e456)")
 	check := fs.Bool("check", false, "mark as an external human todo (no --opt; silently checkable)")
+	summary := fs.String("summary", "", "optional 1-line progress summary recorded on topic metadata for Today view")
 	suggest := fs.String("suggest", "", "optional single brief follow-up prediction shown inline below an unreplied message (click or Tab to fill composer; plain replies only, ignored with --opt/--check)")
 	remind := fs.String("remind", "", "follow-up for a --check/--opt card (in 2h | at YYYY-MM-DD HH:MM | daily 09:00 …); auto-voids once the card closes")
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
@@ -495,7 +496,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
-			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true, "suggest": true, "remind": true,
+			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true, "summary": true, "suggest": true, "remind": true,
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
 		},
@@ -547,6 +548,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if *check {
 		body["check"] = true
+	}
+	if s := cleanTopicSummary(*summary); s != "" {
+		body["summary"] = s
 	}
 	if remindSpec != "" {
 		body["remind"] = remindSpec
@@ -2678,7 +2682,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - Reply on outcomes, decisions, or blockers, else silent. Match human language, one self-contained topic per reply (target, change, result), {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `, send attachments (` + "`附件`" + `) to workers, keep standalone ` + "`via …`" + ` drafts ready-to-paste with ` + "`--check --copy-open`" + `.
 - On external intakes, delayed updates, topic switches, timers: anchor who, where, why first, cite <=2 ` + "`[label](#eID)`" + ` from ` + "`messages.md`" + `, name linked workers in prose. Adjacent replies lead with the conclusion.
 - Link workers as ` + "`[name](#wID)`" + `, sessions as ` + "`[title](#sID)`" + `, and timers as ` + "`[title](#mID)`" + `.
-- Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep chat & Q&As plain; ` + "`reply --help`" + `.
+- Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger|info]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep chat & Q&As plain; ` + "`reply --help`" + `.
 
 ## Memory under ` + "`{{MEMDIR}}/`" + ` and ` + "`dreams/`" + `
 {{LAYOUT}}

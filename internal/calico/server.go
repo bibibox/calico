@@ -1049,8 +1049,8 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 }
 
 // withTodo fills st's to-do queue: each agent's dialog as the source that
-// tells it says (dialogOf), newest first, ahead of pending (already in queue
-// order). A pane at work, or at rest with no menu its probe saw, shows none.
+// tells it says (dialogOf), newest first, around pending (already in queue
+// order; todoQueue). A pane at work, or at rest with no menu its probe saw, shows none.
 func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingItem) {
 	todo := make([]PendingItem, 0, len(pending)+1)
 	for i, a := range st.Agents {
@@ -1078,7 +1078,7 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 		if ask != nil && ask.Kind != "" {
 			st.Agents[i].BlockedKind = ask.Kind
 		}
-		it := PendingItem{ID: "ask:" + a.PaneID, Kind: "ask", PaneID: a.PaneID, Name: a.Name, Ask: ask}
+		it := PendingItem{ID: "ask:" + a.PaneID, Kind: "ask", PaneID: a.PaneID, Name: a.Name, Ask: ask, BlockedKind: st.Agents[i].BlockedKind}
 		if a.CreatedAt != nil {
 			it.At = *a.CreatedAt
 		}
@@ -1090,7 +1090,7 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 		}
 		return todo[i].PaneID < todo[j].PaneID
 	})
-	st.Todo = append(todo, pending...)
+	st.Todo = todoQueue(todo, pending)
 	st.TodoCount = len(st.Todo)
 }
 

@@ -552,6 +552,21 @@ func TestTopicCLI(t *testing.T) {
 	if err := run("ls", "--limit=0"); err == nil {
 		t.Fatal("invalid limit was accepted")
 	}
+	if err := run("update", "Release"); err == nil || !strings.Contains(err.Error(), "--summary") {
+		t.Fatalf("topic update of nothing: %v", err)
+	}
+	if err := run("update", "Release", "--summary", "Two checks left"); err != nil || !strings.Contains(out.String(), "Two checks left") {
+		t.Fatalf("topic update: %q, err = %v", out.String(), err)
+	}
+	if err := run("close", "Release", "--summary=Shipped"); err != nil || !strings.Contains(out.String(), "Closed topic") || env.sp.st.TopicMeta["release"].Summary != "Shipped" {
+		t.Fatalf("topic close: %q, %+v, err = %v", out.String(), env.sp.st.TopicMeta, err)
+	}
+	if err := run("reopen", "Release", "--summary", "x"); err == nil {
+		t.Fatal("reopen took a summary")
+	}
+	if err := run("update", "Release", "--summary", ""); err != nil || env.sp.st.TopicMeta["release"].Summary != "" {
+		t.Fatalf("topic update to nothing: %+v, err = %v", env.sp.st.TopicMeta, err)
+	}
 }
 
 func TestTopicOrganizeRejectMergeConflictAndColdHistory(t *testing.T) {

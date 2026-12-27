@@ -579,6 +579,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Files                 []string `json:"files"`
 		Supersedes            []string `json:"supersedes"`
 		Check                 bool     `json:"check"`
+		Summary               string   `json:"summary"`
 		Suggest               string   `json:"suggest"`
 		Remind                string   `json:"remind"`
 		SourceLabel           string   `json:"source_label"`
@@ -670,6 +671,13 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(explicitSuperseded) > 0 {
 		res["superseded"] = explicitSuperseded
+	}
+	if summary := cleanTopicSummary(body.Summary); summary != "" {
+		// The message is out by now: what keeps its topic from taking the line is only a warning.
+		if _, err := s.sup.UpdateTopicSummary(s.sup.effectiveEntryTopicDisplay(e), summary); err != nil {
+			log.Printf("reply summary: %v", err)
+			warn = strings.TrimPrefix(warn+"; --summary not saved: "+err.Error(), "; ")
+		}
 	}
 	if warn != "" {
 		res["warning"] = warn

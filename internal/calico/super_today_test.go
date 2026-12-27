@@ -607,6 +607,19 @@ func TestTopicMetaSavedMovedAndCleared(t *testing.T) {
 	if m := saved(); len(m) != 0 {
 		t.Errorf("cleared = %+v", m)
 	}
+	// A reply's goes to its topic, named or quoted; one of no topic is sent all the same, and says so.
+	res := post("/api/super/reply", map[string]any{"text": "Rolled out.", "topic": "Rollout", "summary": "Live everywhere"})
+	if m := saved()["rollout"]; m.Summary != "Live everywhere" || res["warning"] != nil {
+		t.Errorf("reply summary = %+v, %v", m, res)
+	}
+	res = post("/api/super/reply", map[string]any{"text": "Watching it.", "re": res["entry"], "summary": "Watching"})
+	if m := saved(); len(m) != 1 || m["rollout"].Summary != "Watching" {
+		t.Errorf("quoted reply summary = %+v, %v", m, res)
+	}
+	if res = post("/api/super/reply", map[string]any{"text": "Good morning.", "summary": "Hello"}); res["entry"] == "" || !strings.Contains(fmt.Sprint(res["warning"]), "--summary") || len(saved()) != 1 {
+		t.Errorf("reply summary without a topic = %v", res)
+	}
+	post(topicUpdatePath, map[string]any{"topic": "Rollout", "summary": ""})
 
 	var wg sync.WaitGroup
 	for i := range 12 {
