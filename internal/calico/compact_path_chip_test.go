@@ -142,7 +142,7 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__cpc = { mdRender, parseUserParts, userText, compactFilePathParts, openFile };\n})();"
+  "  globalThis.__cpc = { mdRender, parseUserParts, compactFilePathParts, openFile };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 const T = ctx.__cpc;
@@ -225,7 +225,7 @@ const preMatch = rendered.match(/<pre[\s\S]*?<\/pre>/);
 const prePlain = preMatch ? preMatch[0].replace(/<[^>]+>/g, "") : "";
 assert.ok(preMatch && prePlain.includes(designPath) && prePlain.includes(appPath) && !preMatch[0].includes("is-compact-path") && !preMatch[0].includes("data-path="), "fenced code blocks must NEVER compact paths: " + (preMatch ? preMatch[0] : "no pre"));
 
-// 2c) User bubble & thread userText also compact long bare paths while keeping full data-path & title
+// 2c) User bubbles also compact long bare paths while keeping full data-path & title
 const up = T.parseUserParts("帮忙看 " + designPath + " 和 " + pdfPath + "，以及裸文件名 ROUTER.md、cli.go、peer.go:42");
 assert.ok(up.textHtml.includes('data-path="' + designPath + '"') && up.textHtml.includes('<span class="fpath-name">DESIGN.md</span><span class="fpath-sep" aria-hidden="true">·</span><span class="fpath-dir">design-calico-pals-v2-20261129</span>'), "user bubble compacts long DESIGN.md path");
 assert.ok(up.textHtml.includes('data-path="' + pdfPath + '"') && up.textHtml.includes('<span class="fpath-name">report.pdf</span>'), "user bubble compacts long report.pdf path");

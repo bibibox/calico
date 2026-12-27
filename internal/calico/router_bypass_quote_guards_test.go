@@ -630,241 +630,30 @@ func TestWorkerGCAutoSleepHumanCopy(t *testing.T) {
 	}
 }
 
-func TestThreadDrawerNotesHandoffColorAndZeroMidGlideReflowJS(t *testing.T) {
+func TestStickyTableSurfaceParityCSS(t *testing.T) {
 	t.Parallel()
 	requireNode(t)
 	root := filepath.Join("..", "..")
 	script := `
-const fs = require("fs");
 const path = require("path");
-const vm = require("vm");
-const topicFixture = require(process.env.CALICO_TOPIC_TEST_HELPER);
 const assert = require("assert");
-const { readWebAppJS, readWebAppThreadJS, readWebAppCSS } = require(path.resolve("scripts/web-bundle.cjs"));
+const { readWebAppCSS } = require(path.resolve("scripts/web-bundle.cjs"));
 
 const css = readWebAppCSS(path.resolve("."));
-// 1) Color block & sticky table surface parity CSS contracts
+// Color block & sticky table surface parity CSS contracts
 assert.ok(css.includes("linear-gradient(to right, var(--md-table-bg, var(--bg)), transparent)"), "table left fade must honor --md-table-bg");
 assert.ok(css.includes("linear-gradient(to left, var(--md-table-bg, var(--bg)) 22%, transparent)"), "table right fade must honor --md-table-bg");
-assert.ok(css.includes(".td-node:not(.is-branch):hover {\n  --md-table-bg: color-mix(in oklab, var(--bg-2) 65%, var(--bg));"), "drawer node hover must pass --md-table-bg");
-assert.ok(css.includes(".td-node.is-branch:hover { --md-table-bg: color-mix(in oklab, var(--bg-2) 65%, var(--bg)); }"), "branch node hover must pass --md-table-bg");
-const focusIdx = css.indexOf(".td-node.is-focused::after {");
-assert.ok(focusIdx >= 0, ".td-node.is-focused::after must exist");
-const focusBlock = css.slice(focusIdx, css.indexOf("}", focusIdx));
-assert.ok(!focusBlock.includes("var(--attn)"), ".td-node.is-focused::after must not flood warm peach --attn");
-assert.ok(focusBlock.includes("z-index: 3"), ".td-node.is-focused::after must paint cleanly over table surfaces");
-assert.ok(css.includes(".app.has-thread #v-calico .viewer"), "thread drawer dims main viewer cleanly");
 const scrollIdx = css.indexOf(".md-table-vp.is-scrollable thead th:first-child");
 const scrollBlock = css.slice(scrollIdx, css.indexOf("}", scrollIdx));
 assert.ok(scrollBlock.includes("background: transparent;"), "unscrolled sticky th:first-child must stay transparent");
 const canLIdx = css.indexOf(".md-table-vp.can-scroll-l thead th:first-child");
 const canLBlock = css.slice(canLIdx, css.indexOf("}", canLIdx));
 assert.ok(canLBlock.includes("background: var(--md-table-bg, var(--bg));"), "horizontally scrolled sticky th:first-child must inherit --md-table-bg");
-
-// 2) Runtime VM check: opening a 45-msg table-heavy topic directly from wide #notes-pane
-//    must clear #notes-pane immediately (.no-notes-anim), cold-slice Frame 0 to <= 4 rows,
-//    trigger 0 mid-glide focus layout reads, apply .is-focused after glide settles, and hydrate all 45 rows.
-let src = readWebAppJS(path.resolve("."));
-const threadSrc = readWebAppThreadJS(path.resolve("."));
-const i18nSrc = fs.readFileSync(path.resolve("web/i18n.js"), "utf8");
-const hook = '\n;window.__T = { setSup(v){ sup = Object.assign(sup, v); }, setState(v){ state = Object.assign(state, v); }, setView(v){ view = v; }, setUnifiedDrawerWide, openThreadDrawer, syncNotebookVisibility, isLayoutGliding, getTdLastCount(){ return tdLastCount; }, getNotesOpen(){ return notesOpen; } };\n';
-src = src.replace(/boot\(\);\s*\n\}\)\(\);\s*$/, hook + "})();\n");
-
-let mockNow = 1000;
-let nextRaf = 1;
-const rafQueue = [];
-let nextTimer = 1;
-const timers = [];
-const els = new Map();
-let midGlideRectReads = 0;
-
-function makeClassList(el) {
-  const s = new Set();
-  return {
-    add(...xs) { xs.forEach((x) => x && s.add(x)); },
-    remove(...xs) { xs.forEach((x) => s.delete(x)); },
-    toggle(x, f) { if (f === undefined) { if (s.has(x)) { s.delete(x); return false; } s.add(x); return true; } if (f) s.add(x); else s.delete(x); return !!f; },
-    contains(x) { return s.has(x); },
-  };
-}
-function makeEl(id, tag = "DIV") {
-  const el = {
-    id, tagName: tag, hidden: false, style: { setProperty(k,v){ this[k]=v; }, removeProperty(k){ delete this[k]; } },
-    dataset: {}, children: [], attrs: {},
-    scrollTop: 0, scrollHeight: 1600, clientHeight: 800, clientWidth: 680, offsetWidth: 680,
-    classList: null,
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, focus() {}, blur() {},
-    setAttribute(k, v) { this.attrs[k] = String(v); },
-    getAttribute(k) { return this.attrs[k] ?? null; },
-    removeAttribute(k) { delete this.attrs[k]; },
-    appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
-    append(...xs) { xs.forEach((x) => { if (x && typeof x === "object") this.appendChild(x); }); },
-    prepend(...xs) { xs.reverse().forEach((x) => { if (x && typeof x === "object") { x.parentNode = this; this.children.unshift(x); } }); },
-    insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; },
-    remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); } },
-    replaceChildren(...xs) { this.children = []; xs.forEach((x) => this.appendChild(x)); },
-    contains(o) { return o === this || this.children.some((c) => c.contains?.(o)); },
-    get childElementCount() { return this.children.length; },
-    get firstChild() { return this.children[0] || null; },
-    get firstElementChild() { return this.children[0] || null; },
-    set innerHTML(html) {
-      this._html = String(html || "");
-      this.children = [];
-      const re = /data-td-id="([^"]+)"/g;
-      let m;
-      while ((m = re.exec(this._html))) {
-        const n = makeEl("", "ARTICLE");
-        n.classList.add("td-node");
-        n.dataset.tdId = m[1];
-        this.appendChild(n);
-      }
-    },
-    get innerHTML() { return this._html || ""; },
-    querySelector(sel) {
-      const m = sel.match(/data-td-id="([^"]+)"/);
-      if (m) return this.children.find((c) => c.dataset?.tdId === m[1]) || null;
-      return getEl(this.id + " " + sel);
-    },
-    querySelectorAll(sel) {
-      if (sel.includes(".is-focused")) return this.children.filter((c) => c.classList.contains("is-focused"));
-      if (sel.includes(".td-node")) return this.children.filter((c) => c.classList.contains("td-node"));
-      return [];
-    },
-    getBoundingClientRect() {
-      if (ctx.__T && ctx.__T.isLayoutGliding() && (this.id === "td-body" || this.classList.contains("td-node"))) {
-        midGlideRectReads++;
-      }
-      return { left: 0, top: 0, right: 680, bottom: 800, width: 680, height: 800 };
-    },
-  };
-  el.classList = makeClassList(el);
-  if (id) els.set("#" + id, el);
-  for (const _k of ["parentNode", "parentElement"]) Object.defineProperty(el, _k, Object.prototype.hasOwnProperty.call(el, _k) ? { enumerable: false } : { value: null, writable: true, enumerable: false, configurable: true });
-  Object.defineProperty(el, Symbol.for("nodejs.util.inspect.custom"), { value: () => "<DomNode " + (el.tagName || "") + (el.id ? "#" + el.id : "") + ">", enumerable: false, configurable: true });
-  return el;
-}
-function getEl(sel) {
-  if (els.has(sel)) return els.get(sel);
-  const id = sel.startsWith("#") ? sel.slice(1) : "";
-  const el = makeEl(id);
-  els.set(sel, el);
-  return el;
-}
-const appEl = getEl("#app");
-const vCalico = getEl("#v-calico");
-const notesPane = getEl("#notes-pane");
-notesPane.classList.add("is-hidden");
-const tdDrawer = getEl("#thread-drawer");
-tdDrawer.hidden = true;
-const tdBody = getEl("#td-body");
-const tdList = getEl("#td-list");
-
-const ctx = {
-  console, Math, Date, JSON, Set, Map, WeakMap, WeakSet, Array, Object, String, Number, Boolean, RegExp, Promise, Error, TypeError, URL, URLSearchParams, Intl,
-  performance: { now: () => mockNow },
-  innerWidth: 1920, innerHeight: 1000,
-  visualViewport: { height: 1000, offsetTop: 0, addEventListener() {} },
-  CSS: { escape: (s) => String(s), supports: () => true },
-  HTMLDialogElement: { prototype: {} },
-  Blob, Uint8Array, TextEncoder, TextDecoder, atob, AbortController, DOMException,
-  crypto: { randomUUID: () => "drawer-handoff-uuid" },
-  Event: class Event { constructor(t) { this.type = t; } },
-  CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
-  matchMedia: (q) => ({
-    matches: q.includes("min-width: 1281px") || q.includes("min-width: 1360px") || q.includes("hover: hover") || q.includes("pointer: fine"),
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-  }),
-  getComputedStyle: () => ({ paddingLeft: "0px", paddingRight: "0px", width: "280px", getPropertyValue: (k) => (k === "--col" ? "840px" : "") }),
-  localStorage: { _m: new Map(), getItem(k){ return this._m.has(k) ? this._m.get(k) : null; }, setItem(k,v){ this._m.set(k, String(v)); }, removeItem(k){ this._m.delete(k); } },
-  sessionStorage: { getItem(){ return null; }, setItem(){}, removeItem(){} },
-  history: { replaceState(){}, pushState(){} },
-  location: { hash: "#/calico", pathname: "/", search: "", origin: "http://127.0.0.1:7788", href: "http://127.0.0.1:7788/#/calico" },
-  navigator: { clipboard: { writeText: async () => {} } },
-  fetch: async () => ({ ok: true, json: async () => ({}) }),
-  requestAnimationFrame(fn) { const id = nextRaf++; rafQueue.push({ id, fn }); return id; },
-  cancelAnimationFrame(id) { const i = rafQueue.findIndex((r) => r.id === id); if (i >= 0) rafQueue.splice(i, 1); },
-  setTimeout(fn, ms = 0) { const id = nextTimer++; timers.push({ id, fn, at: mockNow + Math.max(0, ms) }); return id; },
-  clearTimeout(id) { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
-  setInterval: () => 1, clearInterval() {},
-  addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-  document: {
-    hidden: false, activeElement: null,
-    documentElement: makeEl("html", "HTML"),
-    body: makeEl("body", "BODY"),
-    head: makeEl("head", "HEAD"),
-    querySelector: (s) => getEl(s),
-    querySelectorAll: () => [],
-    getElementById: (id) => getEl("#" + id),
-    createElement: (tag) => makeEl("", tag.toUpperCase()),
-    createDocumentFragment: () => makeEl("", "FRAG"),
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-  },
-  EventSource: class { close(){} addEventListener(){} },
-  MutationObserver: class { observe(){} disconnect(){} },
-  IntersectionObserver: class { observe(){} unobserve(){} disconnect(){} },
-  ResizeObserver: class { observe(){} unobserve(){} disconnect(){} },
-};
-ctx.window = ctx;
-ctx.globalThis = ctx;
-ctx.self = ctx;
-vm.createContext(ctx);
-vm.runInContext(i18nSrc, ctx);
-topicFixture.install(ctx);
-vm.runInContext(topicFixture.instrument(src), ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
-ctx.__T.setState({ agents: [], shells: [], machines: [] });
-
-const T = ctx.__T;
-T.setView("calico");
-T.setUnifiedDrawerWide(true);
-
-// Seed a 45-message topic with wide Markdown tables.
-const entries = [];
-const tableMd = "Summary:\n\n| Service | Region | Latency | Status | Owner | Notes | Updated |\n| --- | --- | --- | --- | --- | --- | --- |\n| api-gw | us-east | 14ms | ok | core | healthy | today |\n";
-entries.push({ id: "e1", role: "calico", topic: "性能与色块复盘", text: tableMd, at: "2026-12-04T10:00:00Z" });
-for (let i = 2; i <= 45; i++) {
-  entries.push({
-    id: "e" + i,
-    role: i % 2 === 0 ? "user" : "calico",
-    topic: "性能与色块复盘",
-    text: i % 2 === 0 ? ("跟进第 " + i + " 条") : (tableMd + "详情 #" + i),
-    at: "2026-12-04T10:" + String(i % 60).padStart(2, "0") + ":00Z",
-    re: { entry: "e" + (i - 1), who: "Calico", text: "prev" },
-  });
-}
-T.setSup({ entries, workers: [] });
-
-// Open wide #notes-pane first, then click directly into the 45-msg topic drawer.
-T.syncNotebookVisibility({ immediate: true });
-assert.equal(T.getNotesOpen(), true, "wide #notes-pane must start open");
-
-T.openThreadDrawer("e1", "e1", "e1");
-assert.equal(T.isLayoutGliding(), true, "desktop open from #notes-pane must run synchronized desktop drawer glide");
-assert.equal(vCalico.classList.contains("no-notes-anim"), true, "switching from wide #notes-pane to thread drawer must clear #notes-pane immediately without transition collision");
-assert.ok(T.getTdLastCount() <= 4, "45-msg table-heavy topic must cold-slice Frame 0 to <= 4 rows, got " + T.getTdLastCount());
-
-// Pump rAF + timers to verify glide settles and chunked 45-msg backfill mounts all rows.
-for (let k = 0; k < 60; k++) {
-  mockNow += 20;
-  const batch = rafQueue.splice(0);
-  for (const r of batch) r.fn(mockNow);
-  if (!timers.length && !rafQueue.length) break;
-  if (timers.length) {
-    timers.sort((a, b) => a.at - b.at);
-    if (timers[0].at <= mockNow || !rafQueue.length) {
-      const t = timers.shift();
-      if (t.at > mockNow) mockNow = t.at;
-      t.fn();
-    }
-  }
-}
-assert.equal(T.isLayoutGliding(), false, "desktop drawer glide clears cleanly after settle");
-assert.equal(T.getTdLastCount(), 45, "chunked backfill must mount all 45 messages, got " + T.getTdLastCount());
-console.log("OK: drawer color parity, #notes-pane immediate handoff, <=4 cold slice, synchronized glide, 45/45 backfill");
+console.log("OK: sticky table surface parity CSS");
 `
-	out, err := runTopicNodeScript(t, root, script)
+	out, err := runNodeTest(t, root, script)
 	if err != nil {
-		t.Fatalf("drawer JS/CSS regression test failed: %v\n%s", err, string(out))
+		t.Fatalf("sticky table CSS regression test failed: %v\n%s", err, string(out))
 	}
 }
 

@@ -139,7 +139,7 @@ const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebI
     name + " .side-scrim must be hard-disabled outside 761-1000px",
   );
   assert.ok(
-    src.includes("@media (min-width: 1281px) and (hover: hover) and (pointer: fine) {\n  .app { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px; }\n  .drawer-scrim, .file-scrim, .thread-scrim, .worker-scrim { display: none !important; pointer-events: none !important; }"),
+    src.includes("@media (min-width: 1281px) and (hover: hover) and (pointer: fine) {\n  .app { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px; }\n  .drawer-scrim, .file-scrim, .worker-scrim { display: none !important; pointer-events: none !important; }"),
     name + " wide fine-pointer desktop >=1281px must hard-disable drawer scrims",
   );
 }
@@ -488,7 +488,7 @@ function assertViewportSafety(label, expectedSideH) {
   assert.equal(colR.height, visH, label + ": #v-calico height matches visible height " + visH);
   assert.ok(compR.top >= vvTop, label + ": #super-composer top (" + compR.top + ") >= vvTop (" + vvTop + ")");
   assert.ok(compR.bottom <= vvBot, label + ": #super-composer bottom (" + compR.bottom + ") <= vvBot (" + vvBot + ")");
-  for (const [dName, dEl] of [["#thread-drawer", tdEl], ["#worker-drawer", wdEl], ["#notes-pane", notesEl]]) {
+  for (const [dName, dEl] of [["#worker-drawer", wdEl], ["#notes-pane", notesEl]]) {
     const dr = drawerInnerRect(dEl);
     assert.ok(dr.top >= vvTop && dr.bottom <= vvBot && dr.height === visH, label + ": " + dName + " content box matches visible viewport [" + vvTop + "," + vvBot + "], got [" + dr.top + "," + dr.bottom + "]");
   }

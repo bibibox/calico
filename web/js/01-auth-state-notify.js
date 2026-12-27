@@ -649,10 +649,6 @@
     }
     return parts.join(",");
   }
-  function isEntryCalicoProcessing(entryId) {
-    if (!entryId) return false;
-    return sup.msg_states?.[entryId]?.state === "processing";
-  }
   function hasAnyProcessingMsgState() {
     const ms = sup.msg_states;
     if (!ms || typeof ms !== "object") return false;
@@ -705,7 +701,7 @@
         msgStateRevealTimer = 0;
         syncMsgStateTracking(sup, true);
         if (view === "calico") renderSuper({ busyTimer: true });
-        if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer();
+        if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI();
       }, soonestDelay);
     }
   }
@@ -723,6 +719,10 @@
   const paneInputEl = () => paneInput || $("#input");
   let superInput = null; // #super-composer's input: the #super-input textarea, or its CodeMirror stand-in
   const superInputEl = () => superInput || $("#super-input");
+  let superComposerCtrl = null; // its bindComposer
+  // Whose draft it shows: the main chat's, or a topic's (17-topic-view.js).
+  const MAIN_DRAFT = "main";
+  let superDraftKey = MAIN_DRAFT;
 
   let superComposing = false;
   let calicoScrolling = false;
@@ -755,7 +755,7 @@
   let liveComposeTimer = 0;
   const LIVE_SIDE = 1, LIVE_PENDING_BARS = 2, LIVE_SUPER = 4, LIVE_UPDATE_ENTRY = 8, LIVE_HEAD = 16;
   function isAnyMobileSheetAnimating() {
-    for (const id of ["#worker-drawer", "#thread-drawer", "#file-view"]) {
+    for (const id of ["#worker-drawer", "#file-view"]) {
       const el = $(id);
       if (el && (el.classList?.contains("is-sheet-opening") || el.classList?.contains("is-sheet-prep") || el.classList?.contains("is-sheet-closing") || el.classList?.contains("is-drag-dismissing") || (el._slideSettleAt && el._slideSettleAt > performance.now() + 16))) {
         return true;
@@ -1025,7 +1025,6 @@
     if (liveComposeTimer) { clearTimeout(liveComposeTimer); liveComposeTimer = 0; }
     if (liveUpdateMask) scheduleLiveUpdates(0);
   }
-  bindCompositionGuard($("#td-input")); // #super-input's is bound where its editor mounts (06)
 
   var sseStreamOffline = false;
   function setSseStreamOffline(offline) {
@@ -1034,7 +1033,7 @@
     sseStreamOffline = next;
     if (booted && !cachePreAuth) {
       try { if (view === "calico") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot) syncThreadDrawer(); } catch {}
+      try { if (activeThreadRoot && typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
       try { renderCalicoThreadsMenu?.(); } catch {}
     }
   }
@@ -1740,7 +1739,11 @@
         icon: ICON_SRC,
         tag: hit.meta.tag,
       });
-      n.onclick = () => { try { focus(); } catch {} location.hash = "#/calico"; };
+      n.onclick = () => {
+        try { focus(); } catch {}
+        const here = view === "calico" && activeThreadRoot && resolveTargetInActiveTopicSync(hit.entry.id).status === "mounted"; // in the topic shown
+        if (!here) location.hash = "#/calico";
+      };
     } catch {}
   }
   function sendTestNotification() {
@@ -2041,6 +2044,25 @@
     if (pinned && rec) next.unshift(rec);
     _pinnedTopicsCommittedFallback = dedupPinnedFallbackList(next).slice(0, 120);
   }
+  // The pins in the order given, the others after them; the order as titles, for the Hub.
+  function applyPinnedTopicsOrderLocal(orderedTopics) {
+    const desired = Array.isArray(orderedTopics) ? orderedTopics.map(cleanTopicText).filter(Boolean) : [];
+    if (desired.length < 2) return null;
+    const reorder = (cur) => {
+      if (!Array.isArray(cur) || cur.length < 2) return Array.isArray(cur) ? cur.slice() : [];
+      const used = new Set(), next = [];
+      for (const dk of desired.map(normalizePinnedTopicKey).filter(Boolean)) {
+        const i = cur.findIndex((it, idx) => !used.has(idx) && extractPinnedTopicKeys(it).includes(dk));
+        if (i >= 0) { used.add(i); next.push(cur[i]); }
+      }
+      return next.concat(cur.filter((_, i) => !used.has(i)));
+    };
+    const list = (serverHasPinnedTopics && Array.isArray(sup?.pinned_topics))
+      ? (sup.pinned_topics = reorder(sup.pinned_topics))
+      : (_pinnedTopicsCommittedFallback = dedupPinnedFallbackList(reorder(loadCommittedPinnedTopicsFallback())).slice(0, 120));
+    syncPinnedTopicsFallbackFromState();
+    return list.map((x) => cleanTopicText(extractPinnedTopicDisplay(x))).filter(Boolean);
+  }
   function resolveLegacyMigratableTopics(legacyList, supPayload = null) {
     const out = [];
     const seen = new Set();
@@ -2187,16 +2209,6 @@
     const pk = typeof th?._pinKey === "string" ? th._pinKey.trim() : "";
     if (pk) push(pk);
     return keys;
-  }
-  function topicPrimaryPinKey(th) {
-    const rawTopic = typeof th?.topic === "string" ? th.topic : "";
-    const lowTopic = normalizePinnedTopicKey(rawTopic);
-    if (lowTopic) return lowTopic;
-    const tk = th?.topicKey || normalizePinnedTopicToken(rawTopic);
-    if (tk) return tk;
-    const rid = typeof th?.rootId === "string" ? th.rootId.trim() : "";
-    if (rid) return rid.toLowerCase();
-    return typeof th?._pinKey === "string" ? th._pinKey.trim().toLowerCase() : "";
   }
   function serverPinnedTopicKeySet(list = sup?.pinned_topics) {
     const set = new Set();
@@ -2500,8 +2512,6 @@
     if (numEl) rollCounterSlot(numEl, c > 0 ? String(c) : "", !!opts?.animate);
     const sayEl = btn.closest?.(".say");
     if (sayEl) sayEl.classList?.toggle?.("has-claps", c > 0);
-    const tdEl = btn.closest?.(".td-node");
-    if (tdEl) tdEl.classList?.toggle?.("has-claps", c > 0);
   }
   function applyClapDomInPlace(id, count, opts = null) {
     if (!id || typeof document?.querySelectorAll !== "function") return;
@@ -3039,6 +3049,7 @@
   let pendingReadSyncId = "";
   let pendingReadDeferCursor = false;
   let pendingReadAllowVisibleTail = false;
+  let pendingReadTimelineOnly = false;
   let scrollReadTimer = 0;
   let lastUserActiveAt = 0;
   function isWindowUnfocused() {
@@ -3133,6 +3144,8 @@
   // How far the timeline and every topic are read, here and as the Hub knows it.
   const readAllId = () => (topicFloorId && entryIdNum(topicFloorId) < entryIdNum(readCursorId) ? topicFloorId : readCursorId);
   const serverReadAllNum = () => Math.min(entryIdNum(serverReadCursorId), serverTopicFloorId ? entryIdNum(serverTopicFloorId) : Infinity);
+  const readId = (timelineOnly) => (timelineOnly ? readCursorId : readAllId());
+  const serverReadNum = (timelineOnly) => (timelineOnly ? entryIdNum(serverReadCursorId) : serverReadAllNum());
   const topicFloorNum = () => (topicFloorId ? entryIdNum(topicFloorId) : effectiveReadCursorNum());
   function syncReadCursorFromServer(rawId, entries = sup.entries, floorId = "") {
     const srvId = typeof rawId === "string" ? rawId.trim() : "";
@@ -3176,22 +3189,25 @@
     }
     pruneTopicDwellTimers(topicFloorNum());
   }
-  function sendChatReadNow(entryId, keepalive = false) {
+  // timelineOnly: the end of the main chat was seen, which leaves the topics'
+  // own dots; else all of the chat, topics included ("mark all read").
+  function sendChatReadNow(entryId, keepalive = false, timelineOnly = false) {
     const id = String(entryId || "").trim();
-    if (!id || entryIdNum(id) <= serverReadAllNum()) return;
+    if (!id || entryIdNum(id) <= serverReadNum(timelineOnly)) return;
+    const report = timelineOnly ? { entry_id: id, timeline_only: true } : { entry_id: id };
     if (keepalive && typeof fetch === "function") {
       try {
         fetch("/api/chat/read", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ entry_id: id }),
+          body: JSON.stringify(report),
           keepalive: true,
         }).catch(() => {});
       } catch {}
       return;
     }
-    api("/api/chat/read", { body: { entry_id: id } })
+    api("/api/chat/read", { body: report })
       .then((r) => {
         const ack = r?.last_read_entry_id || id;
         if (entryIdNum(ack) > entryIdNum(serverReadCursorId)) serverReadCursorId = ack;
@@ -3199,16 +3215,20 @@
       })
       .catch(() => {});
   }
-  function applyPendingReadCursor(entryId, skipThreadsRender = false) {
+  function applyPendingReadCursor(entryId, skipThreadsRender = false, timelineOnly = false) {
     const id = String(entryId || "").trim();
     const n = entryIdNum(id);
-    if (n > entryIdNum(readAllId())) {
+    if (n > entryIdNum(readId(timelineOnly))) {
+      // The topics stay read as far as they were: a floor of their own, as on the Hub.
+      if (timelineOnly && !topicFloorId) topicFloorId = entryIdNum(serverReadCursorId) > entryIdNum(readCursorId) ? serverReadCursorId : readCursorId;
       if (n > entryIdNum(readCursorId)) {
         readCursorId = id;
         store.set(CHAT_READ_KEY, id);
       }
-      if (topicFloorId && n > entryIdNum(topicFloorId)) topicFloorId = id;
-      pruneTopicDwellTimers(n);
+      if (!timelineOnly) {
+        if (topicFloorId && n > entryIdNum(topicFloorId)) topicFloorId = id;
+        pruneTopicDwellTimers(n);
+      }
       if (typeof syncUnreadSepReadState === "function") syncUnreadSepReadState();
       syncDocTitleAndBadge();
       if (!skipThreadsRender && thPopList) renderCalicoThreadsMenu();
@@ -3217,8 +3237,7 @@
   function cancelPendingChatRead() {
     if (readSyncTimer) { clearTimeout(readSyncTimer); readSyncTimer = 0; }
     pendingReadSyncId = "";
-    pendingReadDeferCursor = false;
-    pendingReadAllowVisibleTail = false;
+    pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTimelineOnly = false;
   }
   function clearScrollReadTimer() {
     if (scrollReadTimer) { clearTimeout(scrollReadTimer); scrollReadTimer = 0; }
@@ -3228,12 +3247,11 @@
     clearTimeout(readSyncTimer);
     readSyncTimer = 0;
     const sendId = pendingReadSyncId;
-    const deferCursor = pendingReadDeferCursor;
+    const deferCursor = pendingReadDeferCursor, timelineOnly = pendingReadTimelineOnly;
     pendingReadSyncId = "";
-    pendingReadDeferCursor = false;
-    pendingReadAllowVisibleTail = false;
-    if (deferCursor) applyPendingReadCursor(sendId);
-    sendChatReadNow(sendId, keepalive);
+    pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTimelineOnly = false;
+    if (deferCursor) applyPendingReadCursor(sendId, false, timelineOnly);
+    sendChatReadNow(sendId, keepalive, timelineOnly);
   }
   function commitChatRead(entryId, opts = {}) {
     if (hydratedFromCache && !liveSuperSynced) return;
@@ -3242,20 +3260,22 @@
     if (n <= 0) return;
     const deferCursor = !!opts.deferCursor && !opts.immediate;
     const allowVisibleTail = !!opts.allowVisibleTail;
-    if (!deferCursor) applyPendingReadCursor(id, !!opts.skipThreadsRender);
-    const targetId = deferCursor && n > entryIdNum(readAllId()) ? id : readAllId();
+    const timelineOnly = !!opts.timelineOnly; // else immediate: a mark on everything never waits behind one on the timeline
+    if (!deferCursor) applyPendingReadCursor(id, !!opts.skipThreadsRender, timelineOnly);
+    const readTo = readId(timelineOnly), sentN = serverReadNum(timelineOnly);
+    const targetId = deferCursor && n > entryIdNum(readTo) ? id : readTo;
     if (!targetId) return;
-    if (!deferCursor && entryIdNum(targetId) <= serverReadAllNum()) return;
-    if (deferCursor && entryIdNum(targetId) <= entryIdNum(readAllId()) && entryIdNum(targetId) <= serverReadAllNum()) return;
+    if (!deferCursor && entryIdNum(targetId) <= sentN) return;
+    if (deferCursor && entryIdNum(targetId) <= entryIdNum(readTo) && entryIdNum(targetId) <= sentN) return;
     if (entryIdNum(targetId) > entryIdNum(pendingReadSyncId)) {
       pendingReadSyncId = targetId;
       pendingReadDeferCursor = deferCursor;
       pendingReadAllowVisibleTail = deferCursor && allowVisibleTail;
-    } else if (!deferCursor) {
-      pendingReadDeferCursor = false;
-      pendingReadAllowVisibleTail = false;
-    } else if (allowVisibleTail) {
-      pendingReadAllowVisibleTail = true;
+      pendingReadTimelineOnly = timelineOnly;
+    } else {
+      if (!deferCursor) pendingReadDeferCursor = pendingReadAllowVisibleTail = false;
+      else if (allowVisibleTail) pendingReadAllowVisibleTail = true;
+      if (!timelineOnly) pendingReadTimelineOnly = false;
     }
     if (opts.immediate) {
       flushPendingChatRead(!!opts.keepalive);
@@ -3266,25 +3286,24 @@
       readSyncTimer = 0;
       const sendId = pendingReadSyncId;
       const shouldApply = pendingReadDeferCursor;
-      const allowTail = pendingReadAllowVisibleTail;
+      const allowTail = pendingReadAllowVisibleTail, timelineOnly = pendingReadTimelineOnly;
       pendingReadSyncId = "";
-      pendingReadDeferCursor = false;
-      pendingReadAllowVisibleTail = false;
+      pendingReadDeferCursor = pendingReadAllowVisibleTail = pendingReadTimelineOnly = false;
       if (!sendId) return;
       if (shouldApply) {
         const sc = $("#super-thread")?.parentElement;
         const inReadZone = !sc || sc.clientHeight <= 0
           || (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX
           || (allowTail && isCalicoInVisibleTailReadZone(sc));
-        if (isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !inReadZone) {
+        if (activeThreadRoot || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || !isUserRecentlyActive() || skippedUnreadReturn || !inReadZone) {
           return;
         }
-        applyPendingReadCursor(sendId, true);
+        applyPendingReadCursor(sendId, true, timelineOnly);
         updateSuperJump();
         renderSide();
         if (thPopList) renderCalicoThreadsMenu();
       }
-      sendChatReadNow(sendId, false);
+      sendChatReadNow(sendId, false, timelineOnly);
     }, opts.delay ?? CHAT_READ_DEBOUNCE_MS);
   }
 
@@ -3324,6 +3343,15 @@
       _serverReadSet = new Set(Array.isArray(arr) ? arr : []);
     }
     return _serverReadSet;
+  }
+  // Changes when what is read of any topic does.
+  let _topicCursorsRef = null, _topicCursorsSig = "";
+  function topicReadsSig() {
+    if (sup.topic_read_cursors !== _topicCursorsRef) {
+      _topicCursorsRef = sup.topic_read_cursors;
+      _topicCursorsSig = JSON.stringify(_topicCursorsRef || "");
+    }
+    return `${_sessionReadGen}|${topicFloorId}|${_topicCursorsSig}`;
   }
   function isTopicEntryRead(id) {
     return _sessionReadEntryIds.has(id) || serverReadIds().has(id);
@@ -3396,12 +3424,12 @@
     const readN = topicFloorNum(), candN = entryIdNum(cand.id);
     if (topic) return !!topic.unread && !(readN > 0 && candN <= readN);
     if (!(readN > 0 && candN > readN)) return false;
+    if (!th.topic && th.rootId === cand.id && entryIdNum(readCursorId) >= candN) return false; // a single untitled message: the main chat's alone
     return ![normalizeTopicKey(th.topic), th.rootId, cand.id].some((key) => entryIdNum(sup.topic_read_cursors?.[key]) >= candN);
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    if (activeThreadRoot && th?.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) return false;
-    return true;
+    return !(isTopicShown(th) && view === "calico" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
   }
   // Reports a topic read up to entry (else the topic's newest row) to the Hub,
   // which reads the topic's earlier rows too. Passive reads
@@ -3424,8 +3452,9 @@
     sendTopicRead(targetId, advance);
     if (!hid) return false;
     _sessionReadGen++;
-    if (!opts.skipRender && thPopList) {
-      renderCalicoThreadsMenu(opts.threadInfo || null, opts.entries || allKnownEntries());
+    if (!opts.skipRender) {
+      if (thPopList) renderCalicoThreadsMenu(opts.threadInfo || null, opts.entries || allKnownEntries());
+      if (view === "calico" && $("#super-thread")?.querySelector?.(".mine-reply-jump.is-unread")) renderSuper();
     }
     return true;
   }
@@ -3539,12 +3568,11 @@
       _lastTopicScanKey = scanKey;
       return false;
     }
-    const fromUserScroll = !!opts.fromUserScroll;
     if (isMainChatObscuredForRead(true)) {
       clearAllTopicDwellTimers();
       return false;
     }
-    const allowPassiveArm = !!opts.allowDwellArm && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
+    const allowPassiveArm = !!(opts.allowDwellArm || opts.fromUserScroll) && !updateReloadPassiveReadPaused && !isMainChatObscuredForRead(false) && isUserRecentlyActive();
     const box = $("#super-thread");
     const sc = box?.parentElement;
     if (!box || !sc || sc.clientHeight <= 0 || typeof sc.getBoundingClientRect !== "function") {
@@ -3561,7 +3589,7 @@
     const checkItems = [];
     for (let i = 0; i < unreadItems.length; i++) {
       const item = unreadItems[i];
-      if (activeThreadRoot && item.th.rootId === activeThreadRoot && !tdDrawer?.hidden && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
+      if (isTopicShown(item.th) && view === "calico" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
         if (markTopicRead(item.th, item.cand, { entries, threadInfo: info, skipRender: true })) changed = true;
         continue;
       }
@@ -3612,10 +3640,6 @@
       const { th, cand } = checkItems[i];
       const vis = visibleIds.has(cand.id);
       if (vis) {
-        if (fromUserScroll) {
-          if (markTopicRead(th, cand, { entries, threadInfo: info, skipRender: true, skipWatermarkAdvance: true })) changed = true;
-          continue;
-        }
         remainingUnread++;
         if (allowPassiveArm && !_topicDwellTimers.has(cand.id)) {
           const targetId = cand.id;

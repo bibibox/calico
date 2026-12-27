@@ -56,13 +56,13 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
   // P1-2: terminal horizontal scrolling + overflow fade reuse
   assert.equal(css.includes("scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent;"), true, label + ": .screen exposes clean thin horizontal scrollbar");
-  assert.equal(css.includes(".td-workers.is-overflow, .screen.is-overflow {"), true, label + ": .screen shares horizontal overflow edge fade");
+  assert.equal(css.includes(".screen.is-overflow {"), true, label + ": .screen keeps horizontal overflow edge fade");
 
-  // P1-4: concentric spinner with border-box & transform-origin center for .td-worker and base .dot
+  // P1-4: concentric spinner with border-box & transform-origin center for #worker-drawer and base .dot
   assert.equal(css.includes(".dot.working::after, .dot.starting::after {\n    content: \"\"; position: absolute; inset: -4px; box-sizing: border-box;"), true, label + ": base .dot.working::after uses border-box");
-  assert.equal(css.includes(".td-worker .dot.working, .td-worker .dot.starting,"), true, label + ": .td-worker included in concentric 10px spinner rules");
-  assert.equal(css.includes(".td-worker .dot.working::after, .td-worker .dot.starting::after,"), true, label + ": .td-worker spinner ::after included in concentric rules");
-  assert.equal(css.includes(".td-worker .dot.retrying::after,"), true, label + ": .td-worker retrying spinner included in concentric rules");
+  assert.equal(css.includes("#worker-drawer .dot.working, #worker-drawer .dot.starting,"), true, label + ": #worker-drawer included in concentric 10px spinner rules");
+  assert.equal(css.includes("#worker-drawer .dot.working::after, #worker-drawer .dot.starting::after,"), true, label + ": #worker-drawer spinner ::after included in concentric rules");
+  assert.equal(css.includes("#worker-drawer .dot.retrying::after,"), true, label + ": #worker-drawer retrying spinner included in concentric rules");
 
   // P1-7: .btn strips native link underline
   assert.equal(/\.btn\s*\{[^}]*text-decoration:\s*none;/.test(css), true, label + ": .btn disables link underline");

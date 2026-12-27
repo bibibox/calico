@@ -1632,7 +1632,6 @@ for (const token of [
   ".item .name .item-st-badge.is-error {",
   ".wd-err-banner.is-retrying {",
   ".wd-err-banner.is-error {",
-  ".td-worker.is-error {",
   'a.worker-link[data-worker-status="error"]',
 ]) {
   assert.ok(cssSrc.includes(token), "web/app.css missing " + token);

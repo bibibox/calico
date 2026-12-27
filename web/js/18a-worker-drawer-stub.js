@@ -248,7 +248,7 @@
       return;
     }
     pendingOpenWorker = { ...opts, worker, paneId, histId };
-    if (location.hash === "#/calico") {
+    if (location.hash === "#/calico" || location.hash.startsWith("#/calico?")) {
       route();
     } else {
       location.hash = "#/calico";
@@ -259,7 +259,6 @@
   // The drawer's own (18-worker-drawer.js). Until it loads no drawer is open: these answer as for none.
   function _wdCall(m, a, d) { return _workerApi ? _workerApi[m](...a) : d; }
   function openWorkerDrawer(...a) {
-    cancelPendingLazyThreadOpen();
     cancelPendingLazyFileOpen();
     return runLazyWorkerAction("openWorkerDrawer", a, { guarded: true });
   }

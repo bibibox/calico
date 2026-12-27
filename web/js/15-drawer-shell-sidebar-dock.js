@@ -1,10 +1,9 @@
-  // ───────────────────────────── Unified Three-in-One Right Drawer Shell (File / Thread / Dispatched Worker)
+  // ───────────────────────────── Unified Right Drawer Shell (File / Dispatched Worker)
   const pane = $("#file-view");
   const fileScrim = $("#file-scrim");
   const fvWidenBtn = $("#fv-widen");
   let drawerWide = !!store.get("drawerWide", store.get("threadWide", false));
   let fileWide = drawerWide;
-  let threadWide = drawerWide;
   let sidePaneOverlay = "";
   let notesOpen = false;
   let _lastFileW = 0;
@@ -55,10 +54,9 @@
   const isAnyRightDrawerOpen = () => {
     const appEl = $("#app");
     return !!(
-      activeThreadRoot || activeWorkerKey ||
+      activeWorkerKey ||
       appEl?.classList?.contains("has-drawer") ||
       appEl?.classList?.contains("has-file") ||
-      appEl?.classList?.contains("has-thread") ||
       appEl?.classList?.contains("has-worker")
     );
   };
@@ -96,14 +94,12 @@
   const setUnifiedDrawerWide = (next, opts = null) => {
     drawerWide = !!next;
     fileWide = drawerWide;
-    threadWide = drawerWide;
     workerWide = drawerWide;
     if (!drawerWide && opts?.fromToggle) {
       const saved = Number(store.get("drawerW", 0)) || 0;
       if (saved > drawerDefaultW() + 60) store.del("drawerW");
     }
     store.set("drawerWide", drawerWide);
-    store.set("threadWide", drawerWide);
   };
   const setAppDrawerW = (px) => {
     const w = Math.round(px);
@@ -115,12 +111,9 @@
     const appEl = $("#app");
     if (!appEl) return;
     const hasF = appEl.classList.contains("has-file");
-    const hasT = appEl.classList.contains("has-thread");
     const hasW = appEl.classList.contains("has-worker");
-    appEl.classList.toggle("has-drawer", hasF || hasT || hasW);
-    const wide = isDesktopDrawerViewport() && (
-      (hasT && threadWide) || (hasF && fileWide) || (hasW && workerWide)
-    );
+    appEl.classList.toggle("has-drawer", hasF || hasW);
+    const wide = isDesktopDrawerViewport() && ((hasF && fileWide) || (hasW && workerWide));
     appEl.classList.toggle("drawer-wide", wide);
   };
   let _drawerGlideRAF = 0;
@@ -160,98 +153,131 @@
     _parkedSuperScroller = null;
     _parkedSuperOnScroll = null;
   }
-  function unparkSuperRowBatch(sc, rows) {
+  let _inUnparkSuperRows = false;
+  function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
-    let shBefore = 0;
-    let stBefore = 0;
-    let anchorEl = null;
-    let anchorTopBefore = 0;
-    if (sc && sc.clientHeight > 0 && view === "calico") {
-      shBefore = sc.scrollHeight;
-      stBefore = sc.scrollTop;
+    const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "calico";
+    _inUnparkSuperRows = true;
+    try {
       const superThread = $("#super-thread");
-      const sr = sc.getBoundingClientRect?.();
-      const readingPos = ScrollController.readingPosition;
-      const readingId = readingPos?.anchorId || "";
-      if (readingId && superThread && sr) {
-        const cand = superThread.querySelector?.(`.msg[data-id="${CSS.escape(readingId)}"], .event[data-id="${CSS.escape(readingId)}"]`);
-        const row = cand?.closest?.(".say, .mine") || cand;
-        if (cand && (!row || !row.classList?.contains?.("is-layout-parked")) && typeof cand.getBoundingClientRect === "function") {
-          const cr = cand.getBoundingClientRect();
-          if (cr.height > 0 && cr.bottom > sr.top && cr.top < sr.bottom) {
-            anchorEl = cand;
-            anchorTopBefore = (typeof readingPos.anchorOffset === "number" && typeof readingPos.blockOffset !== "number")
-              ? (sr.top + readingPos.anchorOffset)
-              : cr.top;
+      const wasAtBottom = adjustScroll && !anchorWin && (
+        ScrollController.readingPosition?.atBottom
+        || (!ScrollController.readingPosition && ScrollController.isStickyBottom() && isCalicoNearBottom(sc))
+      );
+      let shBefore = 0;
+      let stBefore = 0;
+      let anchorEl = null;
+      let anchorTopBefore = 0;
+      if (adjustScroll && !wasAtBottom) {
+        shBefore = sc.scrollHeight;
+        stBefore = sc.scrollTop;
+        const sr = sc.getBoundingClientRect?.();
+        const readingPos = ScrollController.readingPosition;
+        const readingId = readingPos?.anchorId || "";
+        if (readingId && superThread && sr) {
+          const cand = superThread.querySelector?.(`.msg[data-id="${CSS.escape(readingId)}"], .event[data-id="${CSS.escape(readingId)}"]`);
+          const row = cand?.closest?.(".say, .mine") || cand;
+          if (cand && (!row || !row.classList?.contains?.("is-layout-parked")) && typeof cand.getBoundingClientRect === "function") {
+            const blk = typeof resolveCalicoAnchorBlock === "function" ? resolveCalicoAnchorBlock(cand, readingPos) : null;
+            const probe = (blk && typeof blk.getBoundingClientRect === "function") ? blk : cand;
+            const pr = probe.getBoundingClientRect();
+            if (pr && pr.height > 0 && pr.bottom > sr.top && pr.top < sr.bottom) {
+              anchorEl = probe;
+              anchorTopBefore = pr.top;
+            }
           }
         }
-      }
-      const kids = !anchorEl ? superThread?.children : null;
-      if (kids && kids.length && sr) {
-        let lo = 0, hi = kids.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          const r = kids[mid]?.getBoundingClientRect?.();
-          if (r && r.bottom < sr.top) lo = mid + 1;
-          else hi = mid;
-        }
-        for (let i = lo; i < Math.min(kids.length, lo + 12); i++) {
-          const c = kids[i];
-          if (c && !c.classList?.contains?.("is-layout-parked") && typeof c.getBoundingClientRect === "function") {
-            const r = c.getBoundingClientRect();
-            if (r.height > 0 && r.bottom > sr.top && r.top < sr.bottom) {
-              anchorEl = c;
-              anchorTopBefore = r.top;
-              break;
+        const kids = !anchorEl ? superThread?.children : null;
+        if (kids && kids.length && sr) {
+          let lo = 0, hi = kids.length - 1;
+          while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            const r = kids[mid]?.getBoundingClientRect?.();
+            if (r && r.bottom < sr.top) lo = mid + 1;
+            else hi = mid;
+          }
+          for (let i = lo; i < Math.min(kids.length, lo + 12); i++) {
+            const c = kids[i];
+            if (c && !c.classList?.contains?.("is-layout-parked") && typeof c.getBoundingClientRect === "function") {
+              const r = c.getBoundingClientRect();
+              if (r.height > 0 && r.bottom > sr.top && r.top < sr.bottom) {
+                anchorEl = c;
+                anchorTopBefore = r.top;
+                break;
+              }
             }
           }
         }
       }
-    }
-    if (sc && sc.clientHeight > 0 && view === "calico") markProgrammaticScroll(120);
-    const settleTheme = _parkedThemeDirty;
-    for (let i = 0; i < valid.length; i++) {
-      const el = valid[i];
-      if (settleTheme) el.classList.add("is-theme-settle");
-      el.classList.remove("is-layout-parked");
-      if (el.style) el.style.containIntrinsicBlockSize = "";
-    }
-    if (settleTheme && valid.length) {
-      void valid[0].offsetHeight;
-      const clearSettle = () => {
-        for (let i = 0; i < valid.length; i++) valid[i].classList?.remove?.("is-theme-settle");
-      };
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
-      else clearSettle();
-    }
-    if (sc && sc.clientHeight > 0 && view === "calico") {
-      if (anchorEl && anchorEl.isConnected !== false) {
-        const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
-        if (Math.abs(delta) > 0.5) {
-          markProgrammaticScroll(80);
-          sc.scrollTop = Math.max(0, Math.round(sc.scrollTop + delta));
-        }
-      } else {
-        const delta = sc.scrollHeight - shBefore;
-        if (Math.abs(delta) > 0.5) {
-          const target = Math.max(0, Math.round(stBefore + delta));
-          if (Math.abs(sc.scrollTop - target) > 0.5) {
-            markProgrammaticScroll(80);
-            sc.scrollTop = target;
+      if (adjustScroll) markProgrammaticScroll(120);
+      const settleTheme = _parkedThemeDirty && !skipScrollAdjust;
+      for (let i = 0; i < valid.length; i++) {
+        const el = valid[i];
+        if (settleTheme) el.classList.add("is-theme-settle");
+        el.classList.remove("is-layout-parked");
+        if (el.style) el.style.containIntrinsicBlockSize = "";
+      }
+      if (settleTheme && valid.length) {
+        void valid[0].offsetHeight;
+        const clearSettle = () => {
+          for (let i = 0; i < valid.length; i++) valid[i].classList?.remove?.("is-theme-settle");
+        };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
+        else clearSettle();
+      }
+      if (adjustScroll) {
+        let scrollChanged = false;
+        if (wasAtBottom) {
+          const shAfter = sc.scrollHeight;
+          const chAfter = sc.clientHeight;
+          const maxTop = Math.max(0, shAfter - chAfter);
+          if (Math.abs(sc.scrollTop - maxTop) > 0.05) {
+            ScrollController.snapToBottom(sc, 120, shAfter, chAfter);
+            scrollChanged = true;
+          }
+          if (ScrollController.readingPosition || scrollChanged) {
+            ScrollController.readingPosition = { atBottom: true, scrollTop: sc.scrollTop };
+          }
+        } else if (anchorEl && anchorEl.isConnected !== false) {
+          const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
+          if (Math.abs(delta) > 0.05) {
+            const want = Math.max(0, sc.scrollTop + delta);
+            ScrollController.writeTop(sc, want, { markMs: 120 });
+            const residual = anchorEl.getBoundingClientRect().top - anchorTopBefore;
+            if (Math.abs(residual) > 0.5) {
+              const adj = Math.max(0, Math.round(sc.scrollTop + residual));
+              if (adj !== sc.scrollTop) ScrollController.writeTop(sc, adj, { markMs: 120 });
+            }
+            scrollChanged = true;
+          }
+          if (scrollChanged && ScrollController.readingPosition) {
+            ScrollController.rememberReadingPosition(sc);
+          }
+        } else {
+          const delta = sc.scrollHeight - shBefore;
+          if (Math.abs(delta) > 0.05) {
+            const target = Math.max(0, stBefore + delta);
+            if (Math.abs(sc.scrollTop - target) > 0.05) {
+              ScrollController.writeTop(sc, target, { markMs: 120 });
+              scrollChanged = true;
+            }
+          }
+          if (scrollChanged && ScrollController.readingPosition) {
+            ScrollController.rememberReadingPosition(sc);
           }
         }
       }
-      if (ScrollController.readingPosition) {
-        ScrollController.readingPosition.scrollTop = sc.scrollTop;
-      }
+    } finally {
+      _inUnparkSuperRows = false;
     }
   }
   let _parkedScrollKeep = false;
   let _parkedThemeDirty = false;
+  let _parkedAboveSettled = false;
   function unparkNearViewportRows(sc) {
-    if (!_parkedSuperRows.length || !sc?.getBoundingClientRect) return;
+    if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "calico" || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
     if (!sr || sr.height <= 0) return;
     const buf = Math.max(600, Math.round(sr.height * 1.35));
@@ -266,27 +292,35 @@
     }
     _parkedSuperRows = rest;
     if (near.length) unparkSuperRowBatch(sc, near);
-    if (!_parkedSuperRows.length) { _parkedScrollKeep = false; _parkedThemeDirty = false; unbindParkedSuperScroll(); }
+    if (!_parkedSuperRows.length) {
+      _parkedScrollKeep = false; _parkedThemeDirty = false; _parkedAboveSettled = false; unbindParkedSuperScroll();
+    } else if (!_parkedSuperTimer && !intModal?.open && !calicoScrolling && !calicoTouchActive) {
+      scheduleUnparkSuperRows(sc);
+    }
   }
   function scheduleScrollParkedUnpark(sc) {
     if (_parkedScrollKeep && _parkedSuperRows.length) {
       scheduleUnparkSuperRows(sc || _parkedSuperScroller || viewScroller("calico"));
     }
   }
-  function flushParkedSuperRows() {
+  function flushParkedSuperRows(skipScrollAdjust) {
     _parkedSuperGen++;
     _parkedScrollKeep = false;
+    _parkedAboveSettled = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "calico" ? viewScroller("calico") : null);
     unbindParkedSuperScroll();
-    if (!_parkedSuperRows.length) return;
     const rows = _parkedSuperRows;
     _parkedSuperRows = [];
-    unparkSuperRowBatch(sc, rows);
+    for (const ch of $("#super-thread")?.children || []) {
+      if (ch?.classList?.contains?.("is-layout-parked") && !rows.includes(ch)) rows.push(ch);
+    }
+    if (rows.length) unparkSuperRowBatch(sc, rows, skipScrollAdjust);
     _parkedThemeDirty = false;
   }
   function parkOffscreenSuperRows(sc, opts = null) {
-    if (!sc || view !== "calico" || superSearchOpen || !supportsCvHiddenParking()) return false;
+    const colEl = $("#v-calico");
+    if (!sc || view !== "calico" || superSearchOpen || colEl?.hidden || colEl?.classList?.contains?.("is-parked") || !supportsCvHiddenParking()) return false;
     const superThread = $("#super-thread");
     const kids = superThread?.children;
     const minRows = Math.max(4, Number(opts?.minRows) || 24);
@@ -339,7 +373,8 @@
           : (realDom
             ? (el.classList.contains("say") && el.classList.contains("cont") ? 23 : 0)
             : (el.classList.contains("mine") && !el.classList.contains("is-media-only") ? 20 : 0));
-        const h = Math.max(1, Math.round((el.offsetHeight || 0) - padY));
+        const rawH = (typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0) || el.offsetHeight || 0;
+        const h = rawH > 0 ? Math.max(1, Math.round((rawH - padY) * 100) / 100) : 0;
         if (h > 0) toPark.push({ el, h, idx: i });
       }
     }
@@ -366,6 +401,7 @@
     }
     nextParked.sort((a, b) => a.dist - b.dist);
     _parkedSuperRows = nextParked.map((x) => x.el);
+    _parkedAboveSettled = false;
     if (_parkedSuperRows.length) {
       if (keepDuringScroll) _parkedScrollKeep = true;
       if (_parkedSuperScroller !== sc) {
@@ -373,11 +409,9 @@
         _parkedSuperScroller = sc;
         _parkedSuperOnScroll = (ev) => {
           if (ev?.type !== "wheel" && (isLayoutGliding() || performance.now() < programmaticScrollUntil)) return;
-          if (!_parkedSuperRows.length) return;
+          if (!_parkedSuperRows.length || _inUnparkSuperRows) return;
           if (_parkedScrollKeep) {
-            if (ev?.type === "wheel" ? (ev.deltaY > 0) : (calicoScrollDir >= 0)) {
-              unparkNearViewportRows(sc);
-            }
+            unparkNearViewportRows(sc);
             return;
           }
           flushParkedSuperRows();
@@ -401,19 +435,46 @@
         if (!_parkedSuperRows.length) unbindParkedSuperScroll();
         return;
       }
-      if (isLayoutGliding() || intModal?.open) return;
+      if (isLayoutGliding()) {
+        _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
+        return;
+      }
+      if (intModal?.open) return;
       if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 8) {
         queueNext();
         return;
       }
-      // Unpark one small bounded batch per idle frame to avoid long-task collisions.
-      const chunk = _parkedSuperRows.splice(0, 6);
+      // After width-changing glides (drawer/sidebar), unpark all rows above or intersecting
+      // the viewport in one atomic pass so visible prose never suffers multi-frame vertical
+      // sawtooth jitter, while strictly below-viewport rows still drain incrementally.
+      let chunk = null;
+      if (!_parkedAboveSettled && !_parkedThemeDirty && !_parkedScrollKeep && sc && typeof sc.getBoundingClientRect === "function") {
+        const sr = sc.getBoundingClientRect();
+        if (sr && sr.height > 0) {
+          const above = [];
+          const below = [];
+          for (let i = 0; i < _parkedSuperRows.length; i++) {
+            const el = _parkedSuperRows[i];
+            if (!el || el.isConnected === false || !el.classList?.contains?.("is-layout-parked")) continue;
+            const r = el.getBoundingClientRect?.();
+            if (r && r.top < sr.bottom) above.push(el);
+            else below.push(el);
+          }
+          _parkedAboveSettled = true;
+          if (above.length) {
+            _parkedSuperRows = below;
+            chunk = above;
+          }
+        }
+      }
+      if (!chunk) chunk = _parkedSuperRows.splice(0, 6);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
         queueNext();
       } else {
         _parkedScrollKeep = false;
         _parkedThemeDirty = false;
+        _parkedAboveSettled = false;
         unbindParkedSuperScroll();
       }
     };
@@ -476,8 +537,8 @@
     const gutter = sc ? scrollerGutterW(sc) : 0;
     let lockSnap = null;
     if (sc && !opts?.skipLockSnap) {
-      if (opts?.anchorEntryId) {
-        const entrySnap = captureEntryAnchor(sc, opts.anchorEntryId);
+      if (opts?.anchorEntryId && (anchorWin || !isCalicoNearBottom(sc))) {
+        const entrySnap = captureEntryAnchor(sc, opts.anchorEntryId, { pinScreen: true });
         if (entrySnap && entrySnap.anchorOffset >= -8) lockSnap = entrySnap;
       }
       if (!lockSnap) lockSnap = calicoLayoutLock?.snap || captureCalicoPos(sc);
@@ -612,12 +673,7 @@
     const sideW = currentSideW();
     const sc = view === "calico" ? viewScroller("calico") : null;
     const gutter = scrollerGutterW(sc);
-    const pinSnap = (sc && drawerEl === tdDrawer && _threadMainPin?.entryId)
-      ? captureEntryAnchor(sc, _threadMainPin.entryId)
-      : null;
-    const lockSnap = (pinSnap && pinSnap.anchorOffset >= -8)
-      ? pinSnap
-      : (sc ? (calicoLayoutLock?.snap || captureCalicoPos(sc)) : null);
+    const lockSnap = sc ? (calicoLayoutLock?.snap || captureCalicoPos(sc)) : null;
     const mineEls = captureVisibleSuperMineEls(sc);
     if (sc && view === "calico") parkOffscreenSuperRows(sc);
     let drawerScroller = null;
@@ -625,12 +681,6 @@
     if (drawerEl === wdDrawer && wdThreadEl && curWdMode() === "chat") {
       drawerScroller = wdThreadEl;
       drawerAtBottom = (wdThreadEl.scrollHeight - wdThreadEl.scrollTop - wdThreadEl.clientHeight) <= 24;
-    } else if (drawerEl === tdDrawer) {
-      const tb = $("#td-body");
-      if (tb) {
-        drawerScroller = tb;
-        drawerAtBottom = (tb.scrollHeight - tb.scrollTop - tb.clientHeight) <= 24;
-      }
     }
     return { sideW, gutter, lockSnap, mineEls, drawerScroller, drawerAtBottom };
   }
@@ -1150,10 +1200,9 @@
   const isDrawerHistorySyncEnabled = () => innerWidth <= DRAWER_HISTORY_MAX_W;
   const DRAWER_RETURN_LABELS = {
     notes: "小本本",
-    thread: "话题",
     worker: "任务",
   };
-  const DRAWER_KIND_RANK = { notes: 0, thread: 1, worker: 2 };
+  const DRAWER_KIND_RANK = { notes: 0, worker: 1 };
   let drawerReturnStack = [];
   let drawerHistoryGen = 0;
   let drawerHistorySyncActive = isDrawerHistorySyncEnabled();
@@ -1161,38 +1210,11 @@
   let _pendingDrawerUnwindTimer = 0;
   let _notesReturnAnimTimer = 0;
 
-  function isGenericThreadTitle(raw) {
-    const s = cleanTopicText(raw);
-    return !s || s === "话题线" || s === "Thread" || s === tx("drawer.threadTitle", "话题线");
-  }
-  function resolveReturnThreadTitle(entry) {
-    if (!entry || entry.kind !== "thread") return "";
-    const explicit = cleanTopicText(entry.title);
-    if (explicit && !isGenericThreadTitle(explicit)) return explicit;
-    const eid = String(entry.entryId || "").trim();
-    const aid = String(entry.anchorId || eid).trim();
-    if (!eid && !aid) return "";
-    const entries = allKnownEntries();
-    const info = entries.length ? computeReplyThreads(entries) : null;
-    const th = info ? resolveThread(info, eid, aid) : null;
-    if (th) {
-      const liveTitle = cleanTopicText(th.title) || cleanTopicText(th.topic);
-      if (liveTitle && !isGenericThreadTitle(liveTitle)) return liveTitle;
-    }
-    const srvHit = Array.isArray(sup?.topics)
-      ? sup.topics.find((x) => x && (x.root_id === eid || x.latest_id === eid || (aid && (x.root_id === aid || x.latest_id === aid))))
-      : null;
-    const srvTitle = cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title);
-    if (srvTitle && !isGenericThreadTitle(srvTitle)) return srvTitle;
-    return "";
-  }
   function drawerReturnMeta(entry) {
     const kind = DRAWER_KIND_RANK[entry?.kind] !== undefined ? entry.kind : "notes";
-    const label = kind === "thread"
-      ? (resolveReturnThreadTitle(entry) || tx("drawer.returnThread", DRAWER_RETURN_LABELS.thread))
-      : kind === "worker"
-        ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
-        : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
+    const label = kind === "worker"
+      ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
+      : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
     const ariaLabel = tx("drawer.returnTo", "返回{label}", { label });
     return { kind, label, ariaLabel, title: ariaLabel };
   }
@@ -1205,24 +1227,6 @@
       kind: "notes",
       tab: normalizeNotesTab(sidePaneActiveMode),
       scrollTop: npBodyEl ? Math.max(0, Math.round(npBodyEl.scrollTop || 0)) : 0,
-    };
-  }
-  function captureThreadReturnTo() {
-    if (!activeThreadRoot) return null;
-    const anchorId = activeThreadAnchor || activeThreadRoot;
-    const page = captureThreadPage();
-    let title = resolveReturnThreadTitle({ kind: "thread", entryId: activeThreadRoot, anchorId });
-    if (!title) {
-      const domTitle = cleanTopicText($("#td-title")?.textContent);
-      if (domTitle && !isGenericThreadTitle(domTitle)) title = domTitle;
-    }
-    return {
-      kind: "thread",
-      entryId: activeThreadRoot,
-      anchorId,
-      ...(page ? { page } : {}),
-      scrollTop: tdBodyEl ? Math.max(0, Math.round(tdBodyEl.scrollTop || 0)) : 0,
-      ...(title ? { title } : {}),
     };
   }
   function captureWorkerReturnTo() {
@@ -1271,12 +1275,10 @@
   function syncDrawerBackButtons() {
     const top = peekDrawerReturn();
     const meta = top ? drawerReturnMeta(top) : null;
-    const activeKind = activeThreadRoot ? "thread"
-      : activeWorkerKey ? "worker"
+    const activeKind = activeWorkerKey ? "worker"
       : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     for (const [kind, btnId, lblId] of [
       ["file", "#fv-return", "#fv-return-label"],
-      ["thread", "#td-return", "#td-return-label"],
       ["worker", "#wd-return", "#wd-return-label"],
     ]) {
       const btn = $(btnId);
@@ -1442,14 +1444,6 @@
       syncDrawerBackButtons();
       return true;
     }
-    if (entry.kind === "thread" && entry.entryId) {
-      openThreadDrawer(entry.entryId, "", entry.anchorId || entry.entryId, {
-        restoring: true,
-        restorePage: entry.page,
-        restoreScrollTop: Math.max(0, Number(entry.scrollTop) || 0),
-      });
-      return !!activeThreadRoot;
-    }
     if (entry.kind === "worker") {
       openWorkerDrawer({
         worker: entry.worker || "",
@@ -1486,11 +1480,9 @@
         renderCalicoThreadsMenu(computeReplyThreads(entries), entries);
       }
       const hadFile = !!appEl?.classList?.contains("has-file");
-      const hadThread = !!activeThreadRoot;
       const hadWorker = !!activeWorkerKey;
       if (!fromHistory && isDrawerHistorySyncEnabled()) unwindDrawerHistoryTo(drawerReturnStack.length);
       if (hadWorker) closeWorkerDrawer({ skipReturnPop: true });
-      else if (hadThread) closeThreadDrawer({ skipReturnPop: true });
       else if (hadFile) closeFilePane({ skipReturnPop: true });
       else syncNotebookVisibility({ immediate: false });
       const targetScrollTop = Math.max(0, Number(entry.scrollTop) || 0);
@@ -1548,7 +1540,7 @@
     }
     return false;
   }
-  for (const id of ["#fv-return", "#td-return", "#wd-return"]) {
+  for (const id of ["#fv-return", "#wd-return"]) {
     $(id)?.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -1938,7 +1930,7 @@
     }
     setAppDrawerW(px);
   };
-  // The widest the panel may be: unified with #thread-drawer and #worker-drawer (#t12811).
+  // The widest the panel may be: unified with #worker-drawer (#t12811).
   const fileMax = () => drawerDragMaxW();
   let paneTimer = 0;
   function syncFileWidenUI() {
@@ -1968,7 +1960,6 @@
       parkOffscreenSuperRows(sc);
     }
     applyDrawerReturnOnOpen(opts);
-    if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     if (closingNotesOverlay) {
       DrawerShell.clearNotesOverlay({ force: true, sync: true, immediate: true });
@@ -3137,7 +3128,7 @@
     const crossed760 = _lastScrimNarrow !== null && _lastScrimNarrow !== isNowNarrow;
     _lastScrimNarrow = isNowNarrow;
     if (crossed760) {
-      for (const el of [pane, $("#thread-drawer"), $("#worker-drawer"), $("#notes-pane")]) {
+      for (const el of [pane, $("#worker-drawer"), $("#notes-pane")]) {
         if (el && typeof el._cancelSheetDrag === "function") el._cancelSheetDrag();
       }
     }
@@ -3145,7 +3136,6 @@
     const forceHeal = !!opts.force;
     const pairs = [
       [fileScrim, pane, "has-file", false],
-      [$("#thread-scrim"), $("#thread-drawer"), "has-thread", !!activeThreadRoot],
       [$("#worker-scrim"), $("#worker-drawer"), "has-worker", !!activeWorkerKey],
     ];
     for (const [sc, dr, cls, isActive] of pairs) {
@@ -3308,16 +3298,20 @@
     const sc = view === "calico" ? viewScroller("calico") : null;
     const gutter = scrollerGutterW(sc);
     const colW = currentColW();
-    const lockSnap = canGlide && sc
-      ? (calicoLayoutLock?.snap || captureCalicoPos(sc, { pinScreen: true }))
-      : null;
+    // Only the very end counts as the end here: a few pixels above it, the text in view stays put.
+    const captureSnap = () => {
+      const snap = calicoLayoutLock?.snap || captureCalicoPos(sc, { pinScreen: true, exactBottom: true });
+      if (snap && !snap.atBottom) ScrollController.releaseBottomStick();
+      return snap;
+    };
+    const lockSnap = canGlide && sc ? captureSnap() : null;
     // Compute pre/post notes shift mathematically from known sideW / SIDE_RAIL_W (zero offsetWidth reflow).
     const prevNotesShift = hasNotes ? computeCalicoShiftPx(280, want ? sideW : SIDE_RAIL_W) : 0;
     const nextNotesShift = hasNotes ? computeCalicoShiftPx(280, want ? SIDE_RAIL_W : sideW) : 0;
 
     if (!canGlide) {
       const noGlideSnap = !opts.immediate && view === "calico" && sc && sc.clientHeight > 0
-        ? (calicoLayoutLock?.snap || captureCalicoPos(sc, { pinScreen: true }))
+        ? captureSnap()
         : null;
       appEl.classList.toggle("side-collapsed", want);
       document.body?.classList?.toggle("side-collapsed", want);
@@ -3329,7 +3323,6 @@
         }
       }
       if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-      if (activeThreadRoot) applyThreadWidth();
       if (activeWorkerKey) applyWorkerWidth();
       if (hasNotes) _calicoShiftCur = nextNotesShift;
       if (_parkedSuperRows.length) flushParkedSuperRows();
@@ -3354,6 +3347,11 @@
     ].filter((e) => e?.style);
     const sideFullEl = sideEl.querySelector?.(".side-full");
     const sideRailEl = sideEl.querySelector?.(".side-rail");
+    const deltaW = Math.max(0, sideW - SIDE_RAIL_W);
+    const calicoTopEl = stageCalicoClose ? $("#v-calico > .calico-top") : null;
+    const headStaged = !!(stageCalicoClose && calicoTopEl?.style);
+    const tcEl = view === "calico" ? $("#topic-crumb") : null;
+    const tcBefore = (tcEl && !tcEl.hidden && tcEl.style && typeof tcEl.getBoundingClientRect === "function") ? tcEl.getBoundingClientRect() : null;
     clearCalicoShiftInline();
 
     let isOpening = false;
@@ -3363,6 +3361,7 @@
       if (stageCalicoClose) {
         appEl.style.setProperty("--side-anim-w", sideW + "px");
         appEl.classList.add("is-side-closing");
+        if (headStaged) calicoTopEl.style.marginLeft = (-deltaW) + "px";
       }
     } else {
       isOpening = true;
@@ -3372,11 +3371,14 @@
     document.body?.classList?.toggle("side-collapsed", want);
     if (!want && rightDrawerOpen && Math.abs(toDrawerW - fromDrawerW) >= 1) {
       if (pane && !pane.hidden) setFileW(toDrawerW);
-      if (activeThreadRoot) setThreadW(toDrawerW);
       if (activeWorkerKey) setWorkerW(toDrawerW);
     }
 
-    const deltaW = Math.max(0, sideW - SIDE_RAIL_W);
+    const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
+    const tcFrom = tcAfter?.width > 0 ? tcBefore.left - tcAfter.left : 0;
+    const tcGlide = Math.abs(tcFrom) >= 0.5;
+    const actsL = tcGlide ? $("#v-calico .d-head-acts")?.getBoundingClientRect?.()?.left : 0;
+    const tcClipMax = tcGlide ? Math.min(actsL > 0 ? actsL - 12 : Infinity, Math.max(tcBefore.right, tcAfter.right)) : 0;
     let sideFrom = 0, sideTo = 0, chatFrom = 0, chatTo = 0, compFrom = 0, compTo = 0;
     if (want) {
       sideFrom = 0;
@@ -3410,10 +3412,10 @@
 
     const dur = 240;
     let t0 = 0;
-    const formatNotesCompTr = (dx) => {
-      if (Math.abs(dx) < 0.005) return "translate3d(var(--notes-shift, 0px), 0, 0)";
+    const formatVarTr = (v, dx) => {
+      if (Math.abs(dx) < 0.005) return `translate3d(${v}, 0, 0)`;
       const sign = dx >= 0 ? "+" : "-";
-      return `translate3d(calc(var(--notes-shift, 0px) ${sign} ${Math.abs(dx).toFixed(2)}px), 0, 0)`;
+      return `translate3d(calc(${v} ${sign} ${Math.abs(dx).toFixed(2)}px), 0, 0)`;
     };
     const applyFrame = (sx, cx, cpx, prog) => {
       const counterX = (-sx).toFixed(2);
@@ -3428,10 +3430,16 @@
         const railOp = want ? Math.min(1, 0.38 + prog * 1.35) : Math.max(0, 1 - prog * 2.2);
         sideRailEl.style.opacity = railOp.toFixed(3);
       }
-      const headOffset = (stageCalicoClose || !want) ? sx : Math.max(0, deltaW + sx);
+      const headOffset = (!want || (stageCalicoClose && !headStaged)) ? sx : Math.max(0, deltaW + sx);
       if (headPushEls.length) {
         const htr = `translate3d(${headOffset.toFixed(2)}px, 0, 0)`;
         for (const el of headPushEls) el.style.transform = htr;
+      }
+      if (tcGlide) {
+        const tx = tcFrom * (1 - prog);
+        tcEl.style.transform = formatVarTr("var(--tc-s, 0px)", tx);
+        const cr = tcAfter.right + tx - tcClipMax;
+        tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
       }
       if (threadEls.length) {
         const ctr = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
@@ -3439,7 +3447,7 @@
       }
       if (compEl) {
         compEl.style.transform = (planAExpand && hasNotes)
-          ? formatNotesCompTr(cpx)
+          ? formatVarTr("var(--notes-shift, 0px)", cpx)
           : `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
       }
     };
@@ -3451,10 +3459,12 @@
       if (stageCalicoClose) {
         appEl.classList.remove("is-side-closing");
         appEl.style.removeProperty("--side-anim-w");
+        if (headStaged) calicoTopEl.style.marginLeft = "";
       }
       if (sideFullEl?.style) { sideFullEl.style.transform = ""; sideFullEl.style.opacity = ""; }
       if (sideRailEl?.style) { sideRailEl.style.transform = ""; sideRailEl.style.opacity = ""; }
       for (const el of headPushEls) el.style.transform = "";
+      if (tcGlide) { tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
       if (isOpening) appEl.classList.remove("is-side-opening");
       for (const el of threadEls) el.style.transform = "";
       if (compEl) compEl.style.transform = "";
@@ -3479,7 +3489,6 @@
           flushPostGlideRichSync();
         }
         if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
-        if (activeThreadRoot) applyThreadWidth();
         if (activeWorkerKey) { applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
       };
       if (typeof requestAnimationFrame === "function") {
@@ -3530,8 +3539,7 @@
     isGliding() { return isLayoutGliding(); },
     isAnyRightOpen() { return isAnyRightDrawerOpen(); },
     activeRightKind() {
-      return activeThreadRoot ? "thread"
-        : activeWorkerKey ? "worker"
+      return activeWorkerKey ? "worker"
         : ($("#app")?.classList?.contains("has-file") ? "file" : "");
     },
     get sidebarOverlayOpen() { return sideOverlayOpen; },
@@ -3618,19 +3626,16 @@
       if (view !== "calico") return false;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "calico" || !!calicoLayoutLock || this.isMainOverlayBlocked()
         || (typeof document.hasFocus === "function" && !document.hasFocus())
-        || (!allowSide && !!(activeThreadRoot || activeWorkerKey || !$("#file-view")?.hidden));
+        || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
       if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
         closeWorkerDrawer({ immediate: true });
-      }
-      if (activeThreadRoot && !isDesktopDrawerViewport() && typeof closeThreadDrawer === "function") {
-        closeThreadDrawer({ dismissAll: true, immediate: true });
       }
       if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
         closeFilePane({ immediate: true });
@@ -3642,16 +3647,14 @@
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
       if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
-      cancelPendingLazyThreadOpen();
       cancelPendingLazyWorkerOpen();
-      if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
-      cancelPendingLazyThreadOpen();
       cancelPendingLazyWorkerOpen();
-      if (activeThreadRoot) closeThreadDrawer({ rerender: false, immediate: true });
+      clearPendingTopicSwitch({ cancel: true, rerender: false }); // drawn, what came meanwhile would count as read
+      if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true, immediate: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },
     syncBackButtons() { syncDrawerBackButtons(); },
@@ -3670,7 +3673,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
+      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tc-ctx-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       DrawerShell.setSidebarOverlay(false, { restoreFocus: true });

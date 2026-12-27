@@ -11,12 +11,8 @@ func TestRichHydrateSkipAndIncrementalPatch(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -26,7 +22,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -534,7 +529,7 @@ function createHarness() {
     " hydrateTables, hydrateCodeBlocks, hydrateRichContent, hydrateRichNodes," +
     " syncTablesBatch, syncCodeBlocksBatch, isWrappedCodeBlock, isMobileWrappedTable," +
     " renderSuper, applySuperThreadDomPatch, patchSuperThread," +
-    " renderThreadDrawer, syncThreadDrawer, openThreadDrawer, mountAppThreadIfRegistered," +
+    " openThreadDrawer," +
     " armThreadBottomPin, cancelThreadScrollPin, activeThreadScrollPins," +
     " setSup: (s) => { sup = normSup(s); }," +
     " setView: (v) => { view = v; }," +
@@ -542,8 +537,7 @@ function createHarness() {
     " getCodePendingSize: () => _codePending.size," +
     " getTableRO: () => tableRO," +
     " getCodeRO: () => codeRO," +
-    " setActiveThreadRoot: (r) => { activeThreadRoot = r; activeThreadAnchor = r; }," +
-    " resetTdSig: () => { tdLastSig = ''; tdLastCount = 0; }" +
+    " setActiveThreadRoot: (r) => { activeThreadRoot = r; activeThreadAnchor = r; }" +
     " };\n})();";
   const patchedApp = appSrc.replace(/\}\)\(\);\s*$/, exportTail);
 
@@ -551,12 +545,6 @@ function createHarness() {
   vm.runInContext(i18nSrc, ctx, { filename: "i18n.js" });
   vm.runInContext(cacheSrc, ctx, { filename: "cache.js" });
   vm.runInContext(patchedApp, ctx, { filename: "app.js" });
-  const patchedThread = threadSrc.replace(
-    "  return __threadExport;\n};",
-    "  Object.assign(globalThis.__T, { patchThreadDrawerList });\n  return __threadExport;\n};"
-  );
-  vm.runInContext(patchedThread, ctx, { filename: "app-thread.js" });
-  ctx.__T.mountAppThreadIfRegistered();
 
   function flushRAF() {
     let ran = 0;
@@ -888,96 +876,10 @@ function createHarness() {
   H.T.cancelThreadScrollPin(H.superThread);
 }
 
-// ─── 5. Thread drawer (patchThreadDrawerList / syncThreadDrawer) incremental hydrate + reconcileThreadScrollPin ───
-{
-  const H = createHarness();
-  H.T.setView("calico");
-  const now = Date.parse("2026-12-06T12:00:00.000Z");
-  const m1 = {
-    id: "m1",
-    role: "calico",
-    text: "| Col1 | Col2 | Col3 | Col4 |\n|---|---|---|---|\n| a | b | c | d |",
-    at: new Date(now - 60000).toISOString(),
-  };
-  const m2 = {
-    id: "m2",
-    role: "user",
-    text: "追问一下",
-    re: { entry: "m1", who: "Calico", text: "table" },
-    at: new Date(now - 30000).toISOString(),
-  };
-  H.T.setSup({ router: { status: "idle", alive: true }, entries: [m1, m2], workers: [],
-    threads: [{ root_id: "m1", latest_id: "m2", latest_at: m2.at, latest_role: m2.role,
-      total_count: 2, entry_ids: ["m1", "m2"], parent_ids: { m2: "m1" } }] });
-  H.T.setActiveThreadRoot("m1");
-  H.T.resetTdSig();
-  H.T.syncThreadDrawer();
-  H.flushRAF();
-
-  const tdNode1 = H.tdList.children.find((c) => c._tdKey === "m1");
-  assert.ok(tdNode1, "initial thread drawer render creates tdNode1");
-  const tdT1Sc = tdNode1.querySelector(".md-table");
-  assert.ok(tdT1Sc, "tdNode1 contains rendered .md-table");
-  const tdNode1QsaInit = tdNode1._qsaCalls;
-  const tdT1ReadsInit = tdT1Sc._layoutReads;
-
-  // Arm bottom pin on tdList to verify reconcileThreadScrollPinFor(tdListEl) stays intact.
-  H.tdBody.scrollHeight = 1200;
-  H.tdBody.clientHeight = 500;
-  H.tdBody.scrollTop = 100;
-  H.T.armThreadBottomPin(H.tdList, { ms: 5000 });
-
-  // Append reply m3 and syncThreadDrawer -> historical tdNode1 untouched, only m3 hydrated!
-  const m3 = {
-    id: "m3",
-    role: "calico",
-    text: "| P | Q | R | S |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |",
-    re: { entry: "m2", who: "Me", text: "追问一下" },
-    at: new Date(now).toISOString(),
-  };
-  H.T.setSup({ router: { status: "idle", alive: true }, entries: [m1, m2, m3], workers: [],
-    threads: [{ root_id: "m1", latest_id: "m3", latest_at: m3.at, latest_role: m3.role,
-      total_count: 3, entry_ids: ["m1", "m2", "m3"], parent_ids: { m2: "m1", m3: "m2" } }] });
-  H.T.syncThreadDrawer();
-  H.flushRAF();
-
-  assert.strictEqual(H.tdList.children.find((c) => c._tdKey === "m1"), tdNode1, "tdNode1 DOM node reused");
-  assert.equal(tdNode1._qsaCalls, tdNode1QsaInit, "syncThreadDrawer incremental append must not re-scan historical tdNode1");
-  assert.equal(tdT1Sc._layoutReads, tdT1ReadsInit, "syncThreadDrawer incremental append must trigger 0 layout reads on historical tdNode1 table");
-  assert.equal(H.tdBody.scrollTop, 700, "syncThreadDrawer incremental append preserves reconcileThreadScrollPin");
-
-  const tdNode3 = H.tdList.children.find((c) => c._tdKey === "m3");
-  assert.ok(tdNode3, "tdNode3 appended");
-  const tdT3Sc = tdNode3.querySelector(".md-table");
-  assert.ok(tdT3Sc && tdT3Sc._layoutReads > 0, "newly added tdNode3 table gets hydrated and measured once");
-  H.T.cancelThreadScrollPin(H.tdList);
-
-  // Direct patchThreadDrawerList contract: fullRebuild -> changedNodes:null; clap-only -> []; replacement -> [fresh].
-  const box = H.makeEl("", "DIV");
-  const rInit = H.T.patchThreadDrawerList(box, "rootA", [
-    { key: "k1", sig: "s1", msgSig: "ms1", render: () => '<article class="td-node" data-td-id="k1"><button class="clap-btn" data-clap="1"></button></article>' },
-  ]);
-  assert.equal(rInit.fullRebuild, true);
-  assert.equal(rInit.changedNodes, null);
-
-  const rClap = H.T.patchThreadDrawerList(box, "rootA", [
-    { key: "k1", sig: "s2", msgSig: "ms1", canPatchClapInPlace: true, claps: 2, render: () => '<article class="td-node" data-td-id="k1"><button class="clap-btn" data-clap="2"></button></article>' },
-  ]);
-  assert.equal(rClap.fullRebuild, false);
-  assert.equal(rClap.changedNodes.length, 0, "clap-only in-place update does not queue rich re-hydration");
-
-  const rReplace = H.T.patchThreadDrawerList(box, "rootA", [
-    { key: "k1", sig: "s3", msgSig: "ms2", render: () => '<article class="td-node" data-td-id="k1"><div class="td-text">new</div></article>' },
-  ]);
-  assert.equal(rReplace.fullRebuild, false);
-  assert.equal(rReplace.changedNodes.length, 1, "full node replacement queues replacement node in changedNodes");
-  assert.strictEqual(rReplace.changedNodes[0], box.children[0]);
-}
-
 console.log("ALL_RICH_HYDRATE_SKIP_TESTS_OK");
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath)
 	if err != nil {
 		t.Fatalf("rich hydrate skip JS test failed: %v\n%s", err, string(out))
 	}

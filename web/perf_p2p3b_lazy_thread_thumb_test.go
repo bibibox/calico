@@ -22,12 +22,8 @@ func TestPerfP2P3BLazyThreadAndThumbnailContracts(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -37,7 +33,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -126,6 +121,7 @@ function buildEnv(opts = {}) {
         for (const fn of [...(listeners.get(e.type) || [])]) fn(e);
         return e;
       },
+      insertBefore(child) { return el.appendChild(child); },
       appendChild(child) {
         Object.defineProperty(child, "parentElement", { value: el, writable: true, configurable: true, enumerable: false });
         Object.defineProperty(child, "parentNode", { value: el, writable: true, configurable: true, enumerable: false });
@@ -214,6 +210,10 @@ function buildEnv(opts = {}) {
   const thPopList = makeEl("calico-threads-list", "DIV");
   const superThread = makeEl("super-thread", "DIV");
   const superScroll = makeEl("super-scroll", "DIV");
+  superScroll.scrollTop = 0;
+  superScroll.scrollHeight = 0;
+  superScroll.clientHeight = 600;
+  superScroll.appendChild(superThread);
   const lb = makeEl("lightbox", "DIALOG");
   const lbImg = makeEl("lb-img", "IMG");
   const lbSvg = makeEl("lb-svg", "DIV");
@@ -364,8 +364,6 @@ function buildEnv(opts = {}) {
     "  globalThis.__T = {",
     "    setView: (v) => { view = v; },",
     "    setSup: (s) => { sup = normSup(s); liveSuperSynced = true; hydratedFromCache = false; },",
-    "    isAppThreadLoaded,",
-    "    ensureAppThreadLoaded,",
     "    openThreadDrawer,",
     "    openThreadFromAnywhere,",
     "    openTopicFromSearch,",
@@ -410,43 +408,18 @@ function buildEnv(opts = {}) {
     threads: [], workers: [], pending: [], pinned: [], pinned_topics: [],
   };
 
-  // ── P2-1: Cold boot does NOT load app-thread.js; offline failure shows retryable toast and recovers ──
+  // ── P2: In-place topic filter runs synchronously in app.js with ZERO /app-thread.js lazy script loads ──
   {
-    let failFirst = true;
-    const E = buildEnv({
-      onScriptAppend(scriptEl, ctx) {
-        Promise.resolve().then(() => {
-          if (failFirst) {
-            failFirst = false;
-            scriptEl.dispatchEvent({ type: "error" });
-            return;
-          }
-          vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
-          scriptEl.dispatchEvent({ type: "load" });
-        });
-      },
-    });
+    const E = buildEnv({});
     E.T.setView("calico");
     E.T.setSup(sampleSup);
 
-    // Cold boot: zero app-thread.js loads; theme + lang switches before load stay clean
-    assert.equal(E.T.isAppThreadLoaded(), false, "cold boot must not eagerly load app-thread.js");
     assert.equal(E.injectedScripts.length, 0, "cold boot injects zero lazy scripts");
     E.T.setTheme("dark");
     E.ctx.CalicoI18n.setLang("en", { persist: false });
     E.ctx.CalicoI18n.setLang("zh", { persist: false });
-    assert.equal(E.consoleErrors.length, 0, "theme/lang switch before lazy load produces 0 console errors");
+    assert.equal(E.consoleErrors.length, 0, "theme/lang switch produces 0 console errors");
 
-    // First attempt offline -> retryable toast, drawer stays closed
-    E.T.openThreadDrawer("e1", "e2", "e2");
-    await E.flushMicrotasks();
-    assert.equal(E.injectedScripts.length, 1, "first open injects app-thread.js script tag");
-    assert.equal(E.injectedScripts[0].src, "/app-thread.js?v=abc12345", "app-thread.js inherits ?v= cache-buster from app.js");
-    assert.equal(E.T.isAppThreadLoaded(), false, "failed load does not mark thread bundle loaded");
-    assert.equal(E.tdDrawer.hidden, true, "drawer stays cleanly closed on load failure");
-    assert.equal(E.toastLog.some((m) => m.includes("话题抽屉加载失败，请重试")), true, "failed load surfaces retryable toast");
-
-    // Retry succeeds via notebook topic click -> opens drawer smoothly
     const item = E.makeEl("", "BUTTON");
     item.dataset.thPick = "e1";
     item.dataset.thFocus = "e2";
@@ -454,59 +427,16 @@ function buildEnv(opts = {}) {
     item.dataset.thTopic = "Topic Alpha";
     E.thPopList.dispatchEvent({ type: "click", target: item });
     await E.flushMicrotasks();
-    assert.equal(E.injectedScripts.length, 2, "retry injects a fresh script tag after failure reset");
-    assert.equal(E.T.isAppThreadLoaded(), true, "retry mounts app-thread.js cleanly");
-    assert.equal(E.T.getActiveThreadRoot(), "e1", "notebook topic click opens Topic Alpha");
-    assert.equal(E.tdDrawer.hidden, false, "drawer is visible after lazy load");
+    assert.equal(E.injectedScripts.length, 0, "entering topic filter injects zero app-thread.js script tags");
+    assert.equal(E.T.getActiveThreadRoot(), "e1", "notebook topic click enters Topic Alpha in-place");
 
-    // Subsequent open via Ctrl+K search jump & theme/lang switch uses cached bundle (zero extra script tags)
     E.T.openTopicFromSearch({ local: true, rootId: "e3", focusId: "e4", topic: "Topic Beta" });
     await E.flushMicrotasks();
-    assert.equal(E.injectedScripts.length, 2, "loaded app-thread.js is reused without duplicate script tags");
-    assert.equal(E.T.getActiveThreadRoot(), "e3", "Ctrl+K openTopicFromSearch switches drawer to Topic Beta");
-    E.T.setTheme("light");
-    E.ctx.CalicoI18n.setLang("en", { persist: false });
-    assert.equal(E.consoleErrors.length, 0, "theme/lang switch after lazy load produces 0 console errors");
-  }
-
-  // ── P2-2: Concurrent load dedupe + sequence guard cancels stale open on close / rapid switch ──
-  {
-    const pendingScripts = [];
-    const E = buildEnv({
-      onScriptAppend(scriptEl) { pendingScripts.push(scriptEl); },
-    });
-    E.T.setView("calico");
-    E.T.setSup(sampleSup);
-
-    // Rapid open A -> open B while script is still in flight -> only 1 script tag, final open is B!
-    E.T.openThreadDrawer("e1", "e2", "e2");
-    E.T.openThreadFromAnywhere("e3", "e4");
-    assert.equal(pendingScripts.length, 1, "concurrent lazy thread triggers dedupe into 1 script load");
-
-    vm.runInContext(threadSrc, E.ctx, { filename: "app-thread.js" });
-    pendingScripts[0].dispatchEvent({ type: "load" });
-    await E.flushMicrotasks();
-    assert.equal(E.T.getActiveThreadRoot(), "e3", "sequence guard cancels stale open A and opens latest target B");
-    assert.equal(E.tdDrawer.hidden, false, "drawer opens to Topic Beta");
-  }
-
-  // ── P2-3: Close while app-thread.js is in flight cancels pending open (no ghost drawer) ──
-  {
-    const pendingScripts = [];
-    const E = buildEnv({
-      onScriptAppend(scriptEl) { pendingScripts.push(scriptEl); },
-    });
-    E.T.setView("calico");
-    E.T.setSup(sampleSup);
-
-    E.T.openThreadDrawer("e1", "e2", "e2");
+    assert.equal(E.injectedScripts.length, 0, "Ctrl+K openTopicFromSearch injects zero app-thread.js script tags");
+    assert.equal(E.T.getActiveThreadRoot(), "e3", "Ctrl+K openTopicFromSearch switches filter to Topic Beta");
     E.T.closeThreadDrawer({ immediate: true });
-    assert.equal(pendingScripts.length, 1, "script load started");
-    vm.runInContext(threadSrc, E.ctx, { filename: "app-thread.js" });
-    pendingScripts[0].dispatchEvent({ type: "load" });
-    await E.flushMicrotasks();
-    assert.equal(E.T.getActiveThreadRoot(), null, "closeThreadDrawer during load cancels stale lazy open");
-    assert.equal(E.tdDrawer.hidden, true, "drawer does not ghost-open after user closed/navigated away");
+    assert.equal(E.T.getActiveThreadRoot(), null, "closeThreadDrawer exits topic filter cleanly");
+    assert.equal(E.consoleErrors.length, 0, "topic filter open/switch/exit produces 0 console errors");
   }
 
   // ── P3b: Chat thumbnail requests ?as=image&w=720 (DPR>=1.5 desktop) + preserves orig dims + Lightbox upgrades to full original ──
@@ -590,7 +520,7 @@ function buildEnv(opts = {}) {
 });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath)
 	if err != nil {
 		t.Fatalf("P2/P3b lazy thread & thumbnail tests failed: %v\n%s", err, string(out))
 	}

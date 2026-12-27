@@ -25,8 +25,10 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
     name + " desktop .side-drawer.is-closing must declare backface-visibility: hidden and pure-GPU will-change",
   );
   assert.ok(
-    src.includes(".side-drawer.is-closing .thread-skel .sk")
-      && src.includes(".side-drawer.is-closing .tl-step.is-running .tl-line::after")
+    (src.includes(".side-drawer.is-closing .thread-skel .sk")
+      || /\.side-drawer\.is-closing\s*:is\([^)]*\.thread-skel \.sk[^)]*\.tl-step\.is-running \.tl-line::after[^)]*\)\s*\{\s*animation-play-state:\s*paused !important;/.test(src))
+      && (src.includes(".side-drawer.is-closing .tl-step.is-running .tl-line::after")
+        || /\.side-drawer\.is-closing\s*:is\([^)]*\.tl-step\.is-running \.tl-line::after[^)]*\)/.test(src))
       && src.includes("animation-play-state: paused !important;"),
     name + " desktop .side-drawer.is-closing must pause ambient animations during glide",
   );

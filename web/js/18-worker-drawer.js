@@ -623,7 +623,7 @@
       step();
     }).catch(() => {});
   }
-  const WD_PREFETCH_SEL = 'a[data-open-worker], a.item[data-side-worker], a.item[data-archive-only], a.sr-agent[data-rail-worker], a.chip[data-worker], a.td-worker[data-td-worker], button.np-item[data-np-worker], button.np-adhoc-link[data-np-worker], a.event[href], a.need[href], .ask-head a[href], a[href^="#/w/"], a[href^="#/p/"], a[href^="#/h/"]';
+  const WD_PREFETCH_SEL = 'a[data-open-worker], a.item[data-side-worker], a.item[data-archive-only], a.sr-agent[data-rail-worker], a.chip[data-worker], button.np-item[data-np-worker], button.np-adhoc-link[data-np-worker], a.event[href], a.need[href], .ask-head a[href], a[href^="#/w/"], a[href^="#/p/"], a[href^="#/h/"]';
   function prefetchWdFromTarget(targetEl) {
     if (!targetEl?.closest) return;
     const link = targetEl.closest(WD_PREFETCH_SEL);
@@ -699,24 +699,12 @@
   const isWdTopicMenuOpen = () => isWdPopOpen(wdTopicMenu);
   const clearWdTopicInlinePos = () => clearWdPopInlinePos(wdTopicMenu);
   const positionWdTopicMenuFallback = () => positionWdPopFallback(wdTopicMenu, wdTopicBtn, 180);
-  function activeWorkerSourceThread(tInfo = null) {
-    const top = peekDrawerReturn();
-    if (top?.kind !== "thread" || !top.entryId) return { rootId: "", title: "" };
-    const info = tInfo || (() => {
-      const entries = allKnownEntries();
-      return entries.length ? computeReplyThreads(entries) : null;
-    })();
-    const resolved = info ? resolveThread(info, top.entryId, top.anchorId || top.entryId) : null;
-    const rootId = resolved?.rootId || top.entryId;
-    const title = resolveReturnThreadTitle(top) || cleanTopicText(resolved?.title) || cleanTopicText(resolved?.topic) || "";
-    return { rootId, title };
-  }
   function closeWdTopicMenu(opts = {}) {
     closeWdPop(wdTopicMenu, opts);
     if (wdTopicMode === "menu") wdTopicBtn?.setAttribute("aria-expanded", "false");
     else wdTopicBtn?.removeAttribute("aria-expanded");
   }
-  function syncWdLinkedTopics(threads, opts = {}) {
+  function syncWdLinkedTopics(threads) {
     const seen = new Set();
     const list = [];
     for (const t of Array.isArray(threads) ? threads : []) {
@@ -725,23 +713,13 @@
       list.push(t);
     }
     wdLinkedThreads = list;
-    const sourceRoot = String(opts?.sourceRoot || "").trim();
-    const sourceTitleHint = cleanTopicText(opts?.sourceTitle);
     const fallbackLbl = tx("worker.linkedThread", "关联话题");
-    const wdHeadEl = wdDrawer?.querySelector?.(".wd-head");
-    const otherList = sourceRoot ? list.filter((t) => t.rootId !== sourceRoot) : list;
-    const sourceItem = sourceRoot ? (list.find((t) => t.rootId === sourceRoot) || null) : null;
-
-    // Hide the right topic capsule when there are no topics, or when drilled down
-    // from a topic drawer and the worker only belongs to that source topic.
-    if (!list.length || (sourceRoot && !otherList.length)) {
+    if (!list.length) { // no topic, no capsule
       wdTopicMode = "none";
       wdTopicDirectRoot = "";
       if (isWdTopicMenuOpen()) closeWdTopicMenu({ immediate: true });
-      wdHeadEl?.classList?.toggle("has-other-topics", false);
       if (wdTopicBtn) {
         wdTopicBtn.hidden = true;
-        wdTopicBtn.classList?.remove("is-other-topics");
         wdTopicBtn.dataset.wdThread = "";
         wdTopicBtn.removeAttribute("popovertarget");
         wdTopicBtn.removeAttribute("aria-expanded");
@@ -756,57 +734,15 @@
       return;
     }
 
-    if (sourceRoot) {
-      wdTopicMode = "menu";
-      wdTopicDirectRoot = "";
-      const otherCount = otherList.length;
-      const pillLabel = otherCount === 1
-        ? tx("worker.otherTopicsOne", "+1 话题")
-        : tx("worker.otherTopicsMany", "+{n} 话题", { n: otherCount });
-      const btnTip = tx("worker.otherTopicsTitle", "其他关联话题（{label}）", { label: pillLabel });
-      const srcTitle = String(sourceItem?.title || sourceTitleHint || "").trim() || fallbackLbl;
-      const sig = `${curLang()}|src:${sourceRoot}:${srcTitle}|` + otherList.map((t) => `${t.rootId}:${t.title || ""}:${t.latestAt || 0}:${t.topicMatch ? 1 : 0}`).join("\n");
-      wdHeadEl?.classList?.toggle("has-other-topics", true);
-      if (wdTopicBtn) {
-        wdTopicBtn.hidden = false;
-        wdTopicBtn.classList?.add("is-other-topics");
-        wdTopicBtn.dataset.wdThread = "";
-        if (wdTopicBtn.getAttribute("popovertarget") !== "wd-topic-menu") wdTopicBtn.setAttribute("popovertarget", "wd-topic-menu");
-        if (wdTopicBtn.getAttribute("aria-controls") !== "wd-topic-menu") wdTopicBtn.setAttribute("aria-controls", "wd-topic-menu");
-        wdTopicBtn.setAttribute("aria-expanded", isWdTopicMenuOpen() ? "true" : "false");
-        if (wdTopicBtn.title !== btnTip) wdTopicBtn.title = btnTip;
-        if (wdTopicBtn.getAttribute("aria-label") !== btnTip) wdTopicBtn.setAttribute("aria-label", btnTip);
-      }
-      if (wdTopicLabel) setText(wdTopicLabel, pillLabel);
-      if (wdTopicCount) { setText(wdTopicCount, ""); wdTopicCount.hidden = true; }
-      if (wdTopicList && sig !== wdLinkedTopicsSig) {
-        wdLinkedTopicsSig = sig;
-        const primaryRoot = list[0]?.rootId || "";
-        const itemsHtml = otherList.map((t) => {
-          const ttl = String(t.title || "").trim() || fallbackLbl;
-          const timeTxt = t.latestAt ? when(t.latestAt) : "";
-          const isPrimary = t.rootId === primaryRoot;
-          return `<button type="button" class="wd-topic-item${isPrimary ? " is-primary" : ""}" data-wd-thread-root="${esc(t.rootId)}" title="${esc(ttl)}"><span class="wd-topic-item-title">${esc(ttl)}</span>${timeTxt ? `<span class="wd-topic-item-meta">${esc(timeTxt)}</span>` : ""}</button>`;
-        }).join("");
-        const srcTag = tx("worker.sourceTopicTag", "来源话题");
-        const srcFullTip = tx("worker.sourceTopicTitle", "当前来源话题：{title}", { title: srcTitle });
-        const sourceHtml = `<hr class="wd-topic-sep" aria-hidden="true"><div class="wd-topic-source" data-wd-source-root="${esc(sourceRoot)}" title="${esc(srcFullTip)}"><span class="wd-topic-source-tag">${esc(srcTag)}</span><span class="wd-topic-source-title">${esc(srcTitle)}</span></div>`;
-        setHTML(wdTopicList, itemsHtml + sourceHtml);
-      }
-      return;
-    }
-
     const primary = list[0];
     const primaryTitle = String(primary.title || "").trim() || fallbackLbl;
     const multi = list.length >= 2;
     wdTopicMode = multi ? "menu" : "direct";
     wdTopicDirectRoot = multi ? "" : primary.rootId;
     const sig = `${curLang()}|direct|` + list.map((t) => `${t.rootId}:${t.title || ""}:${t.latestAt || 0}:${t.topicMatch ? 1 : 0}`).join("\n");
-    wdHeadEl?.classList?.toggle("has-other-topics", false);
     if (!multi && isWdTopicMenuOpen()) closeWdTopicMenu({ immediate: true });
     if (wdTopicBtn) {
       wdTopicBtn.hidden = false;
-      wdTopicBtn.classList?.remove("is-other-topics");
       wdTopicBtn.dataset.wdThread = multi ? "" : primary.rootId;
       if (multi) {
         if (wdTopicBtn.getAttribute("popovertarget") !== "wd-topic-menu") wdTopicBtn.setAttribute("popovertarget", "wd-topic-menu");
@@ -1810,18 +1746,15 @@
     const wtMap = computeWorkerThreadMap();
     const mapped = (!__S.wdArchiveOnly || supW) && name ? wtMap.get(name) : null;
     const linkedThreads = Array.isArray(mapped?.threads) ? [...mapped.threads] : (mapped?.rootId ? [mapped] : []);
-    const topReturn = peekDrawerReturn();
-    const needThreadInfo = !!(__S.wdFromThread || (topReturn?.kind === "thread" && topReturn.entryId));
-    const entries = needThreadInfo ? allKnownEntries() : null;
+    const entries = __S.wdFromThread ? allKnownEntries() : null;
     const tInfo = entries?.length ? computeReplyThreads(entries) : null;
-    const source = activeWorkerSourceThread(tInfo);
-    const ensureThreadInLinked = (rawId, titleHint = "") => {
+    const ensureThreadInLinked = (rawId) => {
       if (!rawId) return;
       const resolved = tInfo ? resolveThread(tInfo, rawId, rawId) : null;
       const rootId = resolved?.rootId || rawId;
       if (linkedThreads.some((t) => t.rootId === rootId)) return;
       const srvHit = Array.isArray(__S.sup?.topics) ? __S.sup.topics.find((x) => x && (x.root_id === rootId || x.latest_id === rootId)) : null;
-      const title = cleanTopicText(titleHint) || resolved?.title || cleanTopicText(resolved?.topic) || cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title) || tx("worker.linkedThread", "关联话题");
+      const title = resolved?.title || cleanTopicText(resolved?.topic) || cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title) || tx("worker.linkedThread", "关联话题");
       const latestAt = (+new Date(resolved?.latest?.at || srvHit?.latest_at || 0)) || 0;
       linkedThreads.unshift({
         rootId,
@@ -1836,15 +1769,13 @@
         latestAt,
       });
     };
-    if (__S.wdFromThread) ensureThreadInLinked(__S.wdFromThread, source.rootId ? source.title : "");
-    if (source.rootId) ensureThreadInLinked(source.rootId, source.title);
+    if (__S.wdFromThread) ensureThreadInLinked(__S.wdFromThread);
     const primaryRoot = linkedThreads[0]?.rootId || "";
     if (wdThreadBtn) {
-      const showLegacyThreadBtn = !!primaryRoot && (!source.rootId || linkedThreads.some((t) => t.rootId !== source.rootId));
-      if (wdThreadBtn.hidden !== !showLegacyThreadBtn) wdThreadBtn.hidden = !showLegacyThreadBtn;
+      if (wdThreadBtn.hidden !== !primaryRoot) wdThreadBtn.hidden = !primaryRoot;
       if (wdThreadBtn.dataset.wdThread !== primaryRoot) wdThreadBtn.dataset.wdThread = primaryRoot;
     }
-    syncWdLinkedTopics(linkedThreads, source.rootId ? { sourceRoot: source.rootId, sourceTitle: source.title } : {});
+    syncWdLinkedTopics(linkedThreads);
     wdMoreState.cwdText = cwdTxt;
     wdMoreState.rawCwd = rawCwd;
     syncWdSummaryBar();
@@ -2783,7 +2714,7 @@
     const prevOpenW = wasAnyDrawer ? (__S._drawerGlideState ? __S._drawerGlideState.targetW : __S._lastDrawerW) : 0;
     const desktopMode = isDesktopDrawerViewport();
     const sc = desktopMode && __S.view === "calico" ? viewScroller("calico") : null;
-    const preM = desktopMode ? captureDesktopDrawerMetrics(sc, { skipLockSnap: hadWorker }) : null;
+    const preM = desktopMode ? captureDesktopDrawerMetrics(sc, { skipLockSnap: hadWorker, anchorEntryId: opts.anchorEntryId || "" }) : null;
     const preSideW = preM ? preM.sideW : -1;
     const preGutter = preM ? preM.gutter : -1;
     const lockSnap = preM ? preM.lockSnap : null;
@@ -2799,8 +2730,6 @@
     if (__S.pendingOpen) { __S.pendingOpen = false; renderPendingBar(); }
     if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
     if (appEl.classList.contains("has-file")) closeFilePane({ immediate: true, switching: true });
-    cancelPendingLazyThreadOpen();
-    if (__S.activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (!desktopMode) {
       const ae = document.activeElement;
       if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && __S.wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {
@@ -3240,18 +3169,14 @@
     const openLinkedWorkerThread = (rootId) => {
       if (!rootId) return;
       if (__S.view === "calico") {
-        const top = peekDrawerReturn();
-        if (top?.kind === "thread") {
-          const info = computeReplyThreads(allKnownEntries());
-          const wantRoot = resolveThread(info, rootId, rootId)?.rootId || rootId;
-          const topRoot = resolveThread(info, top.entryId, top.anchorId || top.entryId)?.rootId || top.entryId;
-          if (wantRoot === topRoot) {
-            popDrawerReturnStack();
-            return;
-          }
+        const info = computeReplyThreads(allKnownEntries());
+        const linkedTh = resolveThread(info, rootId, rootId);
+        const latestAnchor = linkedTh?.latest?.id || "";
+        if (!isDesktopDrawerViewport()) {
+          trimDrawerReturnToKind("notes");
+          closeWorkerDrawer({ immediate: true });
         }
-        trimDrawerReturnToKind("notes");
-        openThreadDrawer(rootId, "", rootId, { preserveReturnStack: true });
+        openThreadDrawer(rootId, "", latestAnchor, { defaultBottom: true });
         return;
       }
       openThreadFromAnywhere(rootId, "");

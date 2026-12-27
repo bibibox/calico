@@ -141,19 +141,10 @@ const assert = require("assert/strict");
 
 const webBundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAppJS(process.argv[1]);
-const threadSrc = webBundle.readWebAppThreadJS(process.argv[1]);
 const cssSrc = webBundle.readWebAppCSS(process.argv[1]);
 const htmlSrc = fs.readFileSync(path.join(process.argv[1], "web", "index.html"), "utf8");
 
 // Contract checks for HTML/CSS layout & responsive constraints.
-const locatePos = htmlSrc.indexOf('id="td-locate-root"');
-const widenPos = htmlSrc.indexOf('id="td-widen"');
-const closePos = htmlSrc.indexOf('id="td-close"');
-assert.ok(locatePos > 0 && widenPos > locatePos && closePos > widenPos, "#td-widen sits immediately left of #td-close");
-// #td-widen is the desktop side-by-side widen toggle. It must be hidden in
-// the iPad-overlay-and-narrower regime (<=1280px or touch), the same threshold the
-// runtime widen cases below use (1194/1024 exit wide mode; 1300/1440 keep it).
-assert.ok(/@media\s*\(max-width:\s*1280px\),\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)[\s\S]*?\.td-widen\s*\{\s*display:\s*none;\s*\}/.test(cssSrc), ".td-widen hidden at <=1280px or touch");
 assert.ok(cssSrc.includes("#super-thread > .say, #super-thread > .mine, #super-thread > .event { contain: layout style; }"), "main chat rows isolate layout and style containment");
 assert.ok(!/#super-thread\s*>\s*\.say:nth-last-child[\s\S]*?content-visibility:\s*auto/.test(cssSrc), "main chat rows must NOT use content-visibility: auto above the viewport");
 assert.ok(/\.viewer\.chatbg\s*\{[^}]*overscroll-behavior-y:\s*contain/.test(cssSrc), "main chat scroller contains vertical overscroll");
@@ -750,19 +741,15 @@ const hook = [
   "    setReply: (e) => setReply(e),",
   "    openThreadDrawer: (...a) => openThreadDrawer(...a),",
   "    closeThreadDrawer: (...a) => closeThreadDrawer(...a),",
-  "    setThreadWide: (...a) => setThreadWide(...a),",
   "    getPendingSays: () => pendingSays,",
   "    setView: (v) => { view = v; },",
   "    getSuperComposing: () => superComposing,",
-  "    mountAppThreadIfRegistered,",
   "  };",
 ].join("\n");
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "boot marker present");
 topicFixture.install(ctx);
 vm.runInContext(topicFixture.instrument(appSrc.replace(marker, hook + "\n" + marker)), ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
-ctx.__T.mountAppThreadIfRegistered();
 
 const mkEntry = (n, role, text, extra = {}) => ({
   id: "e" + n,
@@ -972,83 +959,6 @@ const mkEntry = (n, role, text, extra = {}) => ({
   liveES.emit("super", { router: { status: "working", alive: true, replied: true }, entries: with309Reply, workers: [], pending: [], pinned: [] });
   assert.equal(wk.hidden, true, "#super-working hides immediately (0ms) when Calico replies");
 
-  // ── 5) Desktop topic drawer widen / restore toggle (#td-widen) with --thread-w sunk onto #thread-drawer (never <html>) ──
-  const tdWiden = getEl("#td-widen");
-  const tdDrawerEl = getEl("#thread-drawer");
-  const appEl = getEl("#app");
-  T.openThreadDrawer("e290", "e290", "e290");
-  assert.equal(tdDrawerEl.style.getPropertyValue("--thread-w"), "490px", "default drawer width is unified golden 490px on #thread-drawer");
-  assert.equal(doc.documentElement.style.getPropertyValue("--thread-w"), "", "P0-1: --thread-w must NEVER be written to <html>");
-  assert.equal(tdWiden.getAttribute("aria-pressed"), "false");
-  assert.equal(tdWiden.title, "拓宽抽屉");
-  assert.equal(appEl.classList.contains("thread-wide"), false);
-
-  // Click widen -> splits remaining desktop space 50:50 ((1440 - 260) * 0.50 = 590px), keeping symmetric 50:50 main chat column, persists to localStorage.
-  tdWiden.dispatch("click");
-  const wideW = parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10);
-  assert.equal(wideW, 590, "widened drawer splits remaining space 50:50 ((1440 - 260) * 0.50 = 590, got " + wideW + ")");
-  assert.equal(1440 - 260 - wideW, 590, "main chat keeps symmetric 50:50 left column width");
-  assert.equal(doc.documentElement.style.getPropertyValue("--thread-w"), "", "widening must NOT touch <html> style");
-  assert.equal(tdWiden.getAttribute("aria-pressed"), "true");
-  assert.equal(tdWiden.title, "还原宽度");
-  assert.equal(appEl.classList.contains("thread-wide"), true);
-  assert.equal(storage.get("calico.threadWide"), "true", "wide preference persisted in localStorage");
-
-  // Narrow desktop (>1280px) keeps comfortable >=480px lower bound while leaving >= 200px main strip; <=1280px enters iPad overlay.
-  ctx.innerWidth = 1300;
-  getEl(".side").offsetWidth = 268;
-  for (const fn of (winListeners.get("resize") || [])) fn();
-  const narrowWideW = parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10);
-  assert.ok(narrowWideW >= 480, "narrow desktop (>1280px) keeps >=480px lower bound (got " + narrowWideW + ")");
-  assert.ok(1300 - 268 - narrowWideW >= 200, "narrow desktop leaves >= 200px main strip");
-  ctx.innerWidth = 1194;
-  for (const fn of (winListeners.get("resize") || [])) fn();
-  assert.equal(appEl.classList.contains("thread-wide"), false, "iPad 1194px (<=1280px) exits desktop side-by-side wide mode");
-  ctx.innerWidth = 1024;
-  for (const fn of (winListeners.get("resize") || [])) fn();
-  assert.equal(appEl.classList.contains("thread-wide"), false, "iPad <=1280px exits desktop side-by-side wide mode");
-  ctx.innerWidth = 1440;
-  getEl(".side").offsetWidth = 260;
-  for (const fn of (winListeners.get("resize") || [])) fn();
-  assert.equal(parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10), 590, "resizing back restores 50:50 remaining-space wide width");
-
-  // Dragging .td-grip in wide mode stays wide smoothly without jumping, and dragging narrower cleanly restores normal mode.
-  const tdGrip = getEl("#td-grip");
-  tdGrip.setPointerCapture = () => {};
-  tdGrip.dispatch("pointerdown", { pointerId: 1, clientX: 1440 - 590 });
-  tdGrip.dispatch("pointermove", { pointerId: 1, clientX: 1440 - 640 });
-  tdGrip.dispatch("pointerup", { pointerId: 1 });
-  assert.equal(parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10), 640, "dragging wider keeps exact width without jumping");
-  assert.equal(appEl.classList.contains("thread-wide"), true, "dragging wider keeps wide state active");
-  assert.equal(storage.get("calico.threadWide"), "true");
-
-  tdGrip.dispatch("pointerdown", { pointerId: 2, clientX: 1440 - 640 });
-  tdGrip.dispatch("pointermove", { pointerId: 2, clientX: 1440 - 440 });
-  tdGrip.dispatch("pointerup", { pointerId: 2 });
-  assert.equal(parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10), 440, "dragging narrower keeps exact width without jumping");
-  assert.equal(appEl.classList.contains("thread-wide"), false, "dragging below wide threshold exits wide mode");
-  assert.equal(storage.get("calico.threadWide"), "false");
-  assert.equal(storage.get("calico.drawerW"), "440");
-
-  // Re-enter wide mode via button; close & reopen remembers widened preference.
-  storage.delete("calico.drawerW");
-  storage.delete("calico.threadW");
-  tdWiden.dispatch("click");
-  assert.equal(parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10), wideW);
-  T.closeThreadDrawer({ immediate: true });
-  assert.equal(appEl.classList.contains("thread-wide"), false, "closing drawer clears active wide class");
-  T.openThreadDrawer("e290", "e290", "e290");
-  assert.equal(parseInt(tdDrawerEl.style.getPropertyValue("--thread-w"), 10), wideW, "reopen restores widened preference");
-  assert.equal(tdWiden.getAttribute("aria-pressed"), "true");
-
-  // Clicking blank area of exposed main-stream (#v-calico) collapses back to unified default width.
-  const blankTarget = new DomNode("DIV");
-  getEl("#v-calico").dispatch("click", { target: blankTarget });
-  assert.equal(tdDrawerEl.style.getPropertyValue("--thread-w"), "490px", "clicking blank main area restores unified default width");
-  assert.equal(tdWiden.getAttribute("aria-pressed"), "false");
-  assert.equal(storage.get("calico.threadWide"), "false", "restored preference persisted");
-
-  T.closeThreadDrawer({ immediate: true });
   assert.equal(threadInnerWrites, 0, "entire session had ZERO #super-thread.innerHTML rebuilds");
   // A slow session list must not block a cold external-chat link.
   let listRequests = 0;

@@ -85,15 +85,11 @@ func TestPerfP1P2FrontendContracts(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	panelsJSPath := filepath.Join(tmpDir, "app-panels.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(panelsJSPath, AppPanelsJS(), 0o600); err != nil {
 		t.Fatalf("write app-panels.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -104,7 +100,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const panelsSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 const marker = "  boot();\n})();";
@@ -382,9 +377,6 @@ function buildSandbox(opts = {}) {
   if (!opts.skipPanelsMount) {
     vm.runInContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__T, { getCrewIndex });\n  return __panelsExport;\n};"), ctx, { filename: "app-panels.js" });
     ctx.__T.mountAppPanelsIfRegistered();
-  }
-  if (!opts.skipThreadMount) {
-    vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
   }
 
   const flushMicrotasks = async (n = 8) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
@@ -971,14 +963,13 @@ function buildSandbox(opts = {}) {
       }],
       workers: [], pending: [], pinned: [],
     });
-    // Opening a trimmed topic fetches full worker_links silently in background and expands #td-workers
+    // Opening a trimmed topic fetches full worker_links silently in background and updates topic metadata
     env.T.openThreadDrawer("e1", "e2", "e2");
     await env.flushMicrotasks(12);
     assert.equal(topicViewCalls, 1, "P4-3: opening trimmed topic triggers 1 background /api/super/topics/view fetch");
-    const tdWorkers = env.ctx.document.getElementById("td-workers");
-    assert.equal(tdWorkers.innerHTML.includes("hist-w1"), true, "P4-3: hydrated Topic Drawer displays earliest historical worker hist-w1");
-    assert.equal(tdWorkers.innerHTML.includes("hist-w12"), true, "P4-3: hydrated Topic Drawer displays latest worker hist-w12");
     const thAfter = env.T.computeReplyThreads().allThreads.get("e1");
+    assert.equal(thAfter?.workers?.includes("hist-w1"), true, "P4-3: hydrated topic includes earliest historical worker hist-w1");
+    assert.equal(thAfter?.workers?.includes("hist-w12"), true, "P4-3: hydrated topic includes latest worker hist-w12");
     assert.equal(Object.keys(thAfter?.workerLinks || {}).length, 12, "P4-3: hydrated thread preserves all 12 worker_links");
     assert.equal(thAfter?.workerLinksTrimmed, false, "P4-3: workerLinksTrimmed clears after hydration");
     // Reopening the same topic in the same snapshot reuses hydrated links with zero redundant fetch
@@ -995,7 +986,7 @@ function buildSandbox(opts = {}) {
 });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, panelsJSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, panelsJSPath)
 	if err != nil {
 		t.Fatalf("perf P1/P2 frontend node test failed: %v\n%s", err, string(out))
 	}

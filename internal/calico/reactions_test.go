@@ -562,7 +562,6 @@ const assert = require("assert/strict");
 
 const bundle = require("./scripts/web-bundle.cjs");
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 const cssSrc = bundle.readWebAppCSS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
@@ -602,7 +601,7 @@ assert.equal(i18nSrc.includes('"calico.react.noted'), false, "i18n must not expo
   assert.ok(!reactSlotBlk.includes("border:") && !reactSlotBlk.includes("background:") && !reactSlotBlk.includes("box-shadow:"), label + " reaction stamp must remain frameless bare stamp");
   assert.ok(!reactSlotBlk.includes("transform") && !reactSlotBlk.includes("translateY"), label + " reaction slot must use zero transform/vertical slide");
 
-  const svgIdx = css.indexOf(".silent-ack-slot:is(.is-corner-paw, .is-td-inline) .silent-ack .react-svg {");
+  const svgIdx = css.indexOf(".silent-ack-slot.is-corner-paw .silent-ack .react-svg {");
   assert.ok(svgIdx >= 0, label + " must define .react-svg size/stroke rule");
   const svgBlk = css.slice(svgIdx, css.indexOf("}", svgIdx) + 1);
   assert.ok(svgBlk.includes("width: 14px;") && svgBlk.includes("height: 14px;") && svgBlk.includes("stroke: currentColor;") && !svgBlk.includes("transform"), label + " .react-svg must be 14px monochrome currentColor with zero transform");
@@ -613,8 +612,8 @@ assert.equal(i18nSrc.includes('"calico.react.noted'), false, "i18n must not expo
   assert.ok(css.includes(".silent-ack .react-svg { color: CanvasText; stroke: CanvasText; opacity: 1; }"), label + " forced-colors must keep .react-svg stroke and fill dots visible in CanvasText");
 
   // Inline-left light-surface 1px-bordered tooltip (zero vertical collision, click-through pointer-events: none, all 6 coats + light/dark).
-  const popIdx = css.indexOf(".silent-ack-slot:is(.is-corner-paw, .is-td-inline) .mine-ack-pop,\n.silent-ack-slot.is-receipt-react .mine-ack-pop {");
-  assert.ok(popIdx >= 0, label + " must style unified inline .mine-ack-pop across corner, drawer, and receipt slots");
+  const popIdx = css.indexOf(".silent-ack-slot.is-corner-paw .mine-ack-pop,\n.silent-ack-slot.is-receipt-react .mine-ack-pop {");
+  assert.ok(popIdx >= 0, label + " must style unified inline .mine-ack-pop across corner and receipt slots");
   const popBlk = css.slice(popIdx, css.indexOf("}", popIdx) + 1);
   assert.ok(
     popBlk.includes("top: 50%;") && popBlk.includes("right: calc(100% + 6px);") && popBlk.includes("transform: translateY(-50%);"),
@@ -629,18 +628,20 @@ assert.equal(i18nSrc.includes('"calico.react.noted'), false, "i18n must not expo
     label + " .mine-ack-pop must stay single-line and click-through (pointer-events: none)",
   );
   assert.ok(
-    css.includes(":root[data-theme=\"dark\"] .silent-ack-slot:is(.is-corner-paw, .is-td-inline) .mine-ack-pop,\n:root[data-theme=\"dark\"] .silent-ack-slot.is-receipt-react .mine-ack-pop {\n  background: var(--bg-3);\n  border-color: var(--line-2);\n  color: var(--fg);\n  box-shadow: none;"),
+    css.includes(":root[data-theme=\"dark\"] .silent-ack-slot.is-corner-paw .mine-ack-pop,\n:root[data-theme=\"dark\"] .silent-ack-slot.is-receipt-react .mine-ack-pop {\n  background: var(--bg-3);\n  border-color: var(--line-2);\n  color: var(--fg);\n  box-shadow: none;")
+      || css.includes(":root[data-theme=\"dark\"] .silent-ack-slot.is-corner-paw .mine-ack-pop,\n:root[data-theme=\"dark\"] .silent-ack-slot.is-receipt-react .mine-ack-pop {\n  background: var(--bg-3);\n  border-color: var(--line-2);\n  color: var(--fg);\n  box-shadow: none;"),
     label + " dark mode .mine-ack-pop must use elevated graphite surface var(--bg-3) + 1px var(--line-2) border + var(--fg) text",
   );
   assert.ok(
-    css.includes(".silent-ack-slot.is-td-inline .mine-ack-pop,\n.silent-ack-slot.is-receipt-react .mine-ack-pop {\n  left: calc(100% + 6px);\n  right: auto;"),
-    label + " left-aligned inline/receipt slots must symmetrically expand inline to the right",
+    css.includes(".silent-ack-slot.is-receipt-react .mine-ack-pop {\n  left: calc(100% + 6px);\n  right: auto;"),
+    label + " left-aligned receipt slots must symmetrically expand inline to the right",
   );
+  const hoverSel = ".silent-ack-slot:is(.is-corner-paw, .is-receipt-react):not(.is-dismissed-hover) > button.silent-ack:hover ~ .mine-ack-pop {";
   assert.ok(
-    css.includes(".silent-ack-slot:is(.is-corner-paw, .is-td-inline, .is-receipt-react):not(.is-dismissed-hover) > button.silent-ack:hover ~ .mine-ack-pop {"),
+    css.includes(hoverSel),
     label + " tooltip hover trigger must bind strictly to button.silent-ack itself (not row or action bar)",
   );
-  const hoverIdx = css.indexOf(".silent-ack-slot:is(.is-corner-paw, .is-td-inline, .is-receipt-react):not(.is-dismissed-hover) > button.silent-ack:hover ~ .mine-ack-pop {");
+  const hoverIdx = css.indexOf(hoverSel);
   const hoverBlk = css.slice(hoverIdx, css.indexOf("}", hoverIdx) + 1);
   assert.ok(!hoverBlk.includes("pointer-events: auto"), label + " hover state must keep .mine-ack-pop pointer-events: none for click-through");
   assert.ok(!css.includes(".mine-ack-pop.is-pop-above"), label + " inline-row tooltip must not rely on obsolete downward/upward pop-above flipping");
@@ -657,7 +658,7 @@ assert.equal(i18nSrc.includes('"calico.react.noted'), false, "i18n must not expo
       && css.includes("#v-calico .mine > .mine-reply-row:has(> .silent-ack-slot.is-receipt-react.is-revealed > .mine-ack-pop:not(.is-align-left)) > .mine-reply-jump {\n  pointer-events: none;"),
     label + " .mine-reply-row reaction hover/reveal must cross-fade overlapped .mine-reply-jump and .msg-acts cleanly without accidental tap-through jumps",
   );
-  assert.ok(css.includes(".silent-ack-slot:is(.is-corner-paw, .is-td-inline).has-reaction .silent-ack.is-react-approved,\n.silent-ack-slot.is-receipt-react.has-reaction .silent-ack.is-react-approved {\n  color: var(--ok-muted);"), label + " approved reaction must use distinct semantic accent color");
+  assert.ok(css.includes(".silent-ack-slot.is-corner-paw.has-reaction .silent-ack.is-react-approved,\n.silent-ack-slot.is-receipt-react.has-reaction .silent-ack.is-react-approved {\n  color: var(--ok-muted);"), label + " approved reaction must use distinct semantic accent color");
 }
 
 // ─── 2. Behavioral Node VM Regression Suite ───
@@ -1019,13 +1020,12 @@ function createEnv() {
   const marker = "  boot();\n})();";
   const expose = [
     "  globalThis.__rx = {",
-    "    applyLiveSuper, renderSuper, openThreadDrawer, syncThreadDrawer,",
+    "    applyLiveSuper, renderSuper, openThreadDrawer,",
     "    setView: (v) => { view = v; },",
     "  };",
     "})();",
   ].join("\n");
   vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
-  vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
   const advance = (ms) => {
     const target = fakeNow + ms;
@@ -1216,7 +1216,7 @@ function createEnv() {
   assert.equal(saved.reactions[1].by, "you");
 }
 
-// Case 5: Topic drawer (.td-node) renders unified .is-td-inline.has-reaction slot and patches in-place.
+// Case 5: In-place topic filter renders unified .silent-ack-slot.has-reaction slot inside #super-thread.
 {
   const E = createEnv();
   E.T.setView("calico");
@@ -1229,12 +1229,12 @@ function createEnv() {
   const c1 = { id: "e2", role: "calico", text: "补充进展", topic: "轻表态", re: { entry: "e1", who: "你", text: "整理一下需求" }, at: "2026-12-07T10:01:00Z" };
   E.T.applyLiveSuper({ router: { alive: true, status: "idle" }, entries: [u1, c1], workers: [], pending: [], pinned: [] });
   E.T.openThreadDrawer("e1");
-  const tdList = E.getEl("#td-list");
-  const tdSlot = tdList.querySelector(".td-node[data-entry-id='e1'] .td-node-top .silent-ack-slot.is-td-inline.has-reaction");
-  assert.ok(tdSlot, "topic drawer renders unified .is-td-inline.has-reaction slot");
-  assert.equal(tdSlot.getAttribute("data-reaction"), "watching");
-  assert.equal(tdSlot.querySelectorAll("button.silent-ack").length, 1, "topic drawer renders single unified stamp");
-  assert.equal(tdSlot.querySelector(".ack-reveal-txt").textContent, "正在排查");
+  const box = E.getEl("#super-thread");
+  const slot = box.querySelector(".mine .silent-ack-slot.has-reaction");
+  assert.ok(slot, "in-place topic stage renders unified .silent-ack-slot.has-reaction slot");
+  assert.equal(slot.getAttribute("data-reaction"), "watching");
+  assert.equal(slot.querySelectorAll("button.silent-ack").length, 1, "in-place topic stage renders single unified stamp");
+  assert.equal(slot.querySelector(".ack-reveal-txt").textContent, "正在排查");
 }
 
 // Case 6: Collapsed receipts ("已选：..." decision pick, in-place custom decision reply, and "已回复：..." quoted reply) render trailing .is-receipt-react stamps with tap/Escape popover and live in-place patching.

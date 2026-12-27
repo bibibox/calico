@@ -23,15 +23,12 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   assert.ok(
     src.includes(".app.has-drawer.is-drawer-opening")
       && src.includes(".app.has-worker.is-drawer-opening")
-      && src.includes(".app.has-file.is-drawer-opening")
-      && src.includes(".app.has-thread.is-drawer-opening"),
+      && src.includes(".app.has-file.is-drawer-opening"),
     name + " must stage grid-template-columns for every drawer class before .has-drawer toggles",
   );
   assert.ok(
-    src.includes(".app.drawer-wide .head-text-btn:not(.notes-head-btn)")
-      && src.includes(".app.has-thread.thread-wide .head-text-btn:not(.notes-head-btn)")
-      && src.includes(".app.has-thread .head-text-btn:not(.notes-head-btn)"),
-    name + " must exclude .notes-head-btn from wide/thread padding shrink to prevent Frame-0 headActs reversal",
+    src.includes(".app.drawer-wide .head-text-btn:not(.notes-head-btn)"),
+    name + " must exclude .notes-head-btn from wide padding shrink to prevent Frame-0 headActs reversal",
   );
   assert.ok(
     src.includes("@container calico-top (inline-size < 340px)")

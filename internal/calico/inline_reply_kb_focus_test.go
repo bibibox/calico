@@ -18,17 +18,12 @@ const assert = require("assert/strict");
 
 const webBundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAppJS(process.argv[1]);
-const threadSrc = webBundle.readWebAppThreadJS(process.argv[1]);
 const cssSrc = webBundle.readWebAppCSS(process.argv[1]);
 
 // Static CSS sanity: scrollers provide scroll-padding-block so focused inline inputs clear edges.
 assert.ok(
   /\.viewer\.chatbg\s*\{[^}]*scroll-padding-block:\s*16px 24px/.test(cssSrc),
   ".viewer.chatbg must define scroll-padding-block for inline keyboard visibility",
-);
-assert.ok(
-  /\.td-body\s*\{[^}]*scroll-padding-block:\s*16px 24px/.test(cssSrc),
-  ".td-body must define scroll-padding-block for drawer inline keyboard visibility",
 );
 
 // ─── Minimal DOM + Forced-Reflow + Selection VM Harness ───
@@ -190,6 +185,7 @@ class DomNode {
     while (cur) { if (cur === this) return true; cur = cur.parentNode; }
     return false;
   }
+  scrollIntoView() {}
   setAttribute(k, v) {
     k = String(k); v = String(v);
     if (k === "class") { this.className = v; return; }
@@ -637,7 +633,6 @@ const hook = [
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "boot marker present");
 vm.runInContext(appSrc.replace(marker, hook + "\n" + marker), ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const mkEntry = (n, role, text, extra = {}) => ({
@@ -833,11 +828,11 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(mdEv.defaultPrevented, true, "mousedown on .reply-inline padding calls preventDefault to protect focus");
   assert.equal(doc.activeElement, rebuiltTa);
 
-  // ─── 4. Thread Drawer (#thread-drawer) on iPad portrait (820x1180): sync focus + tap textarea doesn't close drawer ───
+  // ─── 4. In-place Topic Stage Filter on iPad portrait (820x1180): sync focus + tap textarea keeps filter open ───
   mockWidth = 820;
   fakeVV.width = 820;
   fakeVV.height = 1180;
-  // Add a reply on e5 so e5 has a thread
+  // Add a reply on e5 so e5 has a topic thread
   const threadEntries = [
     ...mutatedEntries,
     mkEntry(9, "calico", "补充说明：单测耗时 4.2s。", { re: { entry: "e5", who: "Calico", text: mutatedEntries[4].text } }),
@@ -849,32 +844,30 @@ const mkEntry = (n, role, text, extra = {}) => ({
     pending: [{ id: "e5", summary: "PR #142", options: ["直接合入", "先补用例"] }],
     pinned: [],
   });
-  // Close main inline first, then open thread drawer
+  // Close main inline first, then enter in-place topic filter
   doc.dispatch("keydown", { target: rebuiltTa, key: "Escape", isComposing: false });
   assert.equal(T.getOpenInline(), null);
   T.openThreadDrawer("e5", "e5", "e5", { immediate: true });
   flushRAF();
   assert.equal(T.getActiveThreadRoot(), "e5");
-  assert.equal(tdDrawer.hidden, false);
 
-  const tdTog = tdList.querySelector('[data-toggle-inline="e5"]');
-  assert.ok(tdTog, "drawer renders 补充一句 button on pending decision");
-  tdList.dispatch("click", { target: tdTog }); // DO NOT flush rAF yet!
-  const tdTa = tdList.querySelector('[data-inline-input="e5"]');
-  assert.ok(tdTa, "drawer renders inline textarea");
-  assert.equal(doc.activeElement, tdTa, "drawer 补充一句 focuses [data-inline-input] synchronously before rAF");
+  const topicTog = superThread.querySelector('[data-toggle-inline="e5"]');
+  assert.ok(topicTog, "topic filter renders 补充一句 button on pending decision");
+  superThread.dispatch("click", { target: topicTog }); // DO NOT flush rAF yet!
+  const topicTa = superThread.querySelector('[data-inline-input="e5"]');
+  assert.ok(topicTa, "topic filter renders inline textarea");
+  assert.equal(doc.activeElement, topicTa, "topic filter 补充一句 focuses [data-inline-input] synchronously before rAF");
 
-  // Tapping inside the inline textarea in drawer MUST NOT invoke locateFromDrawer / closeThreadDrawer!
-  tdList.dispatch("click", { target: tdTa });
-  assert.equal(T.getActiveThreadRoot(), "e5", "tapping drawer inline textarea must keep drawer open");
-  assert.equal(tdDrawer.hidden, false, "drawer must remain visible when tapping inline textarea");
-  assert.equal(doc.activeElement, tdTa, "drawer inline textarea keeps focus on tap");
+  // Tapping inside the inline textarea while topic-filtered MUST keep topic filter active and keep focus!
+  superThread.dispatch("click", { target: topicTa });
+  assert.equal(T.getActiveThreadRoot(), "e5", "tapping topic-filtered inline textarea keeps topic filter active");
+  assert.equal(doc.activeElement, topicTa, "topic-filtered inline textarea keeps focus on tap");
 
-  // SSE update while editing inside drawer keeps exact textarea instance & focus
-  const tdEntriesNext = [...threadEntries, mkEntry(10, "calico", "抽屉内编辑中途到达的新回复", { re: { entry: "e5", who: "Calico", text: mutatedEntries[4].text } })];
-  tdTa.value = "抽屉补充一句草稿";
-  tdTa.setSelectionRange(2, 5);
-  doc.dispatch("input", { target: tdTa });
+  // SSE update while editing inside topic filter keeps exact textarea instance & focus
+  const tdEntriesNext = [...threadEntries, mkEntry(10, "calico", "话题筛选内编辑中途到达的新回复", { re: { entry: "e5", who: "Calico", text: mutatedEntries[4].text } })];
+  topicTa.value = "话题筛选补充一句草稿";
+  topicTa.setSelectionRange(2, 5);
+  doc.dispatch("input", { target: topicTa });
   liveES.emit("super", {
     router: { status: "idle", alive: true },
     entries: tdEntriesNext,
@@ -883,13 +876,13 @@ const mkEntry = (n, role, text, extra = {}) => ({
     pinned: [],
   });
   flushRAF();
-  assert.equal(tdList.querySelector('[data-inline-input="e5"]'), tdTa, "drawer SSE keeps same <textarea> DOM node in place");
-  assert.equal(doc.activeElement, tdTa, "drawer SSE preserves focus on [data-inline-input]");
-  assert.equal(tdTa.selectionStart, 2);
-  assert.equal(tdTa.selectionEnd, 5);
+  assert.equal(superThread.querySelector('[data-inline-input="e5"]'), topicTa, "topic filter SSE keeps same <textarea> DOM node in place");
+  assert.equal(doc.activeElement, topicTa, "topic filter SSE preserves focus on [data-inline-input]");
+  assert.equal(topicTa.selectionStart, 2);
+  assert.equal(topicTa.selectionEnd, 5);
 
   T.closeThreadDrawer({ immediate: true });
-  doc.dispatch("keydown", { target: tdTa, key: "Escape", isComposing: false });
+  doc.dispatch("keydown", { target: topicTa, key: "Escape", isComposing: false });
   flushRAF();
 
   // ─── 5. Mobile (<=760px, 390x844) Plan B: synchronous focus on #super-input & stays focused across keyboard shrink ───

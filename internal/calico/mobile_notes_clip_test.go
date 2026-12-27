@@ -95,7 +95,7 @@ const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
     name + " <=1359px .th-pop-title must share 13px 2-line clamp styling with active tasks",
   );
 
-  // 4) Mobile (<= 760px) drawer reading typography calibration (#file-view, #thread-drawer, #worker-drawer)
+  // 4) Mobile (<= 760px) drawer reading typography calibration (#file-view, #worker-drawer)
   assert.match(
     src,
     /\.filepane \.fv-body:not\(\.is-code\):not\(\.is-html\):not\(\.is-csv\)\s*\{[\s\S]*?overflow-x:\s*hidden;/,
@@ -104,10 +104,6 @@ const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
   assert.ok(
     src.includes(".filepane .fv-md { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }"),
     name + " mobile file preview markdown must use calibrated drawer prose size relative to --msg-fs-m",
-  );
-  assert.ok(
-    src.includes(".threadpane .td-text,\n  .threadpane .td-text.msg { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.66; }"),
-    name + " mobile thread drawer must keep user and assistant text aligned and prevent .msg cascade override",
   );
   assert.ok(
     src.includes(".workerpane .wd-thread .msg.assistant { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }"),

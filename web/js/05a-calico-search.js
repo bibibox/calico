@@ -363,7 +363,6 @@
     };
     const revealSearchOverlay = (wasHidden) => {
       cancelPendingSearchClose();
-      closeCalicoThreadsPop({ sync: false });
       closeCalicoMenus();
       clearDrawerReturnStack({ syncHistory: false });
       superSearchOpen = true;

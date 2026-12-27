@@ -887,7 +887,6 @@
   // The viewer itself is /app-viewer.js (14p-file-lightbox.js), loaded as the first file or image opens.
   function openFile(...a) {
     cancelPendingLazyWorkerOpen();
-    cancelPendingLazyThreadOpen();
     cancelPendingLazyLightbox();
     return runLazyViewerAction("openFile", a, "file");
   }
@@ -1080,7 +1079,16 @@
       if (sig === gal.dataset?.galLayout) { if (gal.dataset) gal.dataset.galW = String(Math.round(w)); continue; }
       updates.push({ gal, info, aspects, rows, sig, w });
     }
-    for (const u of updates) applyJustifiedRowsToDom(u.gal, u.info, u.aspects, u.rows, u.sig, u.w);
+    if (!updates.length) return;
+    const applyAll = () => {
+      for (const u of updates) applyJustifiedRowsToDom(u.gal, u.info, u.aspects, u.rows, u.sig, u.w);
+    };
+    const superThread = $("#super-thread");
+    if (superThread && updates.some((u) => u.gal.closest?.("#super-thread"))) {
+      withCalicoStreamScrollAnchor(superThread, applyAll);
+    } else {
+      applyAll();
+    }
   }
   function observeJustifiedGallery(gal) {
     if (!gal || gal.dataset?.justified !== "1") return;
@@ -1389,8 +1397,8 @@
   };
   // A deleted message may still be in an earlier page, a quoted reply or a
   // pending touch-scroll batch. Never spill it back into the new live window.
-  // Non-deletion chat_revision bumps (e.g. topic rename / merge) keep the open
-  // thread drawer alive and re-anchor to the surviving root_id when merged.
+  // Other chat_revision bumps (a topic renamed or merged) keep the topic shown
+  // and follow it (reconcileTopicView).
   var pendingTopicRenameAnchor = null;
   function reconcileChatDeletion(s) {
     pendingOlderCommit = null;
@@ -1406,6 +1414,7 @@
         committingChatDeleteIds.clear();
       }
     }
+    const topicRows = tdEntries;
     if (!contiguous) {
       tdEntries = [];
       exitAnchorWindowToTail();
@@ -1428,76 +1437,15 @@
     } else if (replyTo && !hasDeletes && typeof syncReplyDraftTopic === "function") {
       syncReplyDraftTopic(s);
     }
-    const rawHint = typeof pendingTopicRenameAnchor !== "undefined" ? pendingTopicRenameAnchor : null;
-    const renameHint = rawHint && (Date.now() - (rawHint.at || 0) < 15000) ? rawHint : null;
-    if (rawHint && !renameHint && typeof pendingTopicRenameAnchor !== "undefined") {
-      pendingTopicRenameAnchor = null;
-    }
-    if (activeThreadRoot) {
-      if (hasDeletes) {
-        if (!contiguous || gone.has(activeThreadRoot)) closeThreadDrawer({ dismissAll: true });
-      } else {
-        const groups = [...(Array.isArray(s.topics) ? s.topics : []), ...(Array.isArray(s.threads) ? s.threads : [])];
-        const normKey = (v) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(v) : String(v || "").trim().toLowerCase());
-        const curAnchor = typeof activeThreadAnchor !== "undefined" ? activeThreadAnchor : "";
-        const hintMatchesActive = !!(renameHint && (
-          !renameHint.oldRootId ||
-          renameHint.oldRootId === activeThreadRoot ||
-          renameHint.oldRootId === curAnchor ||
-          (renameHint.newRootId && renameHint.newRootId === activeThreadRoot)
-        ));
-        const activeRenameHint = hintMatchesActive ? renameHint : null;
-        const hintRoot = activeRenameHint?.newRootId || "";
-        const hintTopicKey = activeRenameHint?.to ? normKey(activeRenameHint.to) : "";
-        let nextRoot = "";
-        if (hintRoot) {
-          const hit = groups.find((g) => g && g.root_id === hintRoot);
-          if (hit?.root_id) nextRoot = hit.root_id;
-        }
-        if (!nextRoot && hintTopicKey) {
-          const hit = groups.find((g) => g && normKey(g.topic || "") === hintTopicKey);
-          if (hit?.root_id) nextRoot = hit.root_id;
-        }
-        if (!nextRoot && activeThreadRoot) {
-          const hit = groups.find((g) => g && (g.root_id === activeThreadRoot || (Array.isArray(g.entry_ids) && g.entry_ids.includes(activeThreadRoot))));
-          if (hit?.root_id) nextRoot = hit.root_id;
-        }
-        if (!nextRoot && curAnchor) {
-          const hit = groups.find((g) => g && (g.root_id === curAnchor || (Array.isArray(g.entry_ids) && g.entry_ids.includes(curAnchor))));
-          if (hit?.root_id) nextRoot = hit.root_id;
-        }
-        if (!nextRoot && Array.isArray(s.entries) && s.entries.some((e) => e && e.id === activeThreadRoot)) {
-          nextRoot = activeThreadRoot;
-        }
-        if (nextRoot) {
-          if (activeRenameHint && typeof pendingTopicRenameAnchor !== "undefined") pendingTopicRenameAnchor = null;
-          if (typeof reconcileThreadDrawerAfterTopicRevision === "function") {
-            reconcileThreadDrawerAfterTopicRevision(nextRoot, "", s.chat_revision || 0);
-          } else {
-            activeThreadRoot = nextRoot;
-          }
-        } else if (activeRenameHint && (activeRenameHint.newRootId || activeRenameHint.to)) {
-          const reloadTopic = activeRenameHint.to || "";
-          const reloadRoot = activeRenameHint.newRootId || activeThreadRoot;
-          if (typeof pendingTopicRenameAnchor !== "undefined") pendingTopicRenameAnchor = null;
-          if (typeof reconcileThreadDrawerAfterTopicRevision === "function") {
-            reconcileThreadDrawerAfterTopicRevision(reloadRoot, reloadTopic, s.chat_revision || 0);
-          } else {
-            activeThreadRoot = reloadRoot;
-          }
-        } else {
-          closeThreadDrawer({ dismissAll: true });
-        }
-      }
-    } else if (rawHint && typeof pendingTopicRenameAnchor !== "undefined") {
-      pendingTopicRenameAnchor = null;
-    }
     closeSuperSearchFn?.(false);
     hideSearchPanel();
     searchQuery = "";
     searchHits = [];
     searchFlat = [];
     $("#super-search-list")?.replaceChildren();
+    // Last: closing the search draws the notebook and the bar, which go by the old snapshot until s is in place.
+    const renameHint = pendingTopicRenameAnchor && Date.now() - pendingTopicRenameAnchor.at < 15000 ? pendingTopicRenameAnchor : null;
+    reconcileTopicView(s, { hasDeletes, contiguous, gone, hint: renameHint, rows: topicRows });
   }
   function deleteChatBtn(e) {
     if (!/^e\d+$/.test(e.id) || (e.thread && e.thread !== "chat:main")) return "";
@@ -1661,7 +1609,6 @@
     renderSuper({ force: true, noEnterAnim: true });
     renderPendingBar();
     if (typeof renderPinsUI === "function") renderPinsUI();
-    if (activeThreadRoot) renderThreadDrawer();
     if (foldSnap) restoreChatDeleteFoldStates(foldSnap);
   }
   function chatDeletePayload(item) {
@@ -2192,13 +2139,8 @@
     }
     return "";
   }
-  function refreshGroundingVerifyUi(inDrawer = false) {
+  function refreshGroundingVerifyUi() {
     if (typeof renderSuper === "function") renderSuper();
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
-    if (inDrawer) {
-      const tb = $("#td-body");
-      if (tb) requestAnimationFrame(() => { tb.scrollTop = tb.scrollHeight; });
-    }
   }
   function clearGroundingVerifyConfirm(onlyEntryId = "") {
     const prevId = groundingVerifyConfirmId;
@@ -2265,7 +2207,6 @@
       groundingVerifyConfirmFallbackEl = null;
       groundingVerifyConfirmId = "";
     }
-    const inDrawer = !!triggerEl.closest?.("#thread-drawer");
     const promptText = tx("grounding.verifyPrompt", "请调工具核对一下上面这条回复里的关键信息，与实况一致就确认，有出入再说明");
     const entryTopic = resolveEntryTopicForVerify(entry);
     const reObj = { entry: entry.id, who: "Calico", text: entry.text || "" };
@@ -2273,25 +2214,25 @@
     const commitRead = (!anchorWin && isCalicoNearBottom(mainSc)) || computeUnreadInfo().count === 0;
     groundingVerifyState.set(entryId, "sending");
     if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-    if (typeof renderThreadDrawer === "function" && activeThreadRoot) renderThreadDrawer();
     try {
       await sendSuper(promptText, reObj, false, undefined, {
         replyTo: entry.id,
         topic: entryTopic,
-        scrollBottom: !inDrawer,
+        scrollBottom: true,
         commitRead,
       });
       groundingVerifyState.set(entryId, "sent");
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(inDrawer);
+      refreshGroundingVerifyUi();
     } catch (err) {
       groundingVerifyState.delete(entryId);
       if (typeof syncGroundingVerifyButtons === "function") syncGroundingVerifyButtons(entryId, entry, triggerEl);
-      refreshGroundingVerifyUi(false);
+      refreshGroundingVerifyUi();
       toast(err?.message || tx("grounding.verifyFailed", "核查请求发送失败"), "attn");
     }
   }
-  // A reply's quote: open the reply-thread drawer when part of a chain (or locate in main chat when already open / standalone).
+  // A reply's quote: opens its topic when it is in one, else goes to the message. In a topic it goes to the message,
+  // opening that one's own topic if it is in another.
   document.addEventListener("click", (e) => {
     const agentTh = e.target.closest(".item-th-btn[data-agent-thread]");
     if (agentTh) {
@@ -2302,16 +2243,15 @@
     const openTh = e.target.closest("[data-open-thread]");
     if (openTh) {
       e.preventDefault();
-      const mainRow = openTh.closest?.("#super-thread .say, #super-thread .mine");
-      const mainAnchorId = mainRow
-        ? (mainRow.querySelector?.(".msg[data-id]")?.dataset?.id || openTh.dataset.focusMsg || "")
-        : "";
-      openThreadDrawer(
-        openTh.dataset.openThread,
-        openTh.dataset.focusMsg || "",
-        openTh.dataset.focusMsg || "",
-        mainAnchorId ? { mainAnchorId } : undefined,
-      );
+      if (activeThreadRoot && openTh.matches(".re")) {
+        if (openTh.dataset.goto) {
+          const from = openTh.closest(".say, .mine")?.querySelector(".msg[data-id]")?.dataset.id;
+          jumpToEntry(openTh.dataset.goto, { recordReturn: from || true, fromTopicQuote: true, ...(e.detail === 0 ? { focus: true } : {}) });
+          return;
+        }
+        if (isSameActiveTopicTarget(openTh.dataset.openThread)) return;
+      }
+      openThreadDrawer(openTh.dataset.openThread, openTh.dataset.focusMsg || "", openTh.dataset.focusMsg || "");
       return;
     }
     const ref = e.target.closest("a.cite-pill[data-ref], a.worker-link[data-ref]");
@@ -2333,7 +2273,9 @@
       const opts = {};
       if (focus) opts.focus = true;
       if (isCite || isInPlaceReply || originId) opts.recordReturn = originId || true;
-      jumpToEntry(a.dataset.goto, Object.keys(opts).length ? opts : undefined);
+      if (activeThreadRoot && a.classList.contains("re")) opts.fromTopicQuote = true;
+      if (isCite) followCite(a.querySelector(".cite-lbl")?.textContent || "", a.dataset.goto, opts);
+      else jumpToEntry(a.dataset.goto, Object.keys(opts).length ? opts : undefined);
     } else if (a.dataset.gotoWorker) {
       jumpToWorkerEvent(a.dataset.gotoWorker, a.dataset.before || "", focus ? { focus: true } : undefined);
     }
@@ -2418,7 +2360,7 @@
     if (typeof IntersectionObserver === "function") {
       const target = btn?.classList?.contains("thumb") ? btn : img;
       if (observedThumbImgs.has(target)) return;
-      const scrollRoot = target.closest?.(".viewer, .scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+      const scrollRoot = target.closest?.(".viewer, .scroller, #fv-body, #rv-scroller, .wd-body") || null;
       const io = getThumbObserver(scrollRoot);
       if (io) {
         observedThumbImgs.add(target);
@@ -2576,7 +2518,7 @@
       const card = vid.closest?.(".att-video-card") || vid;
       if (typeof IntersectionObserver === "function") {
         if (observedVideos.has(card)) continue;
-        const scrollRoot = card.closest?.(".scroller, #td-body, #fv-body, #rv-scroller, .wd-body") || null;
+        const scrollRoot = card.closest?.(".scroller, #fv-body, #rv-scroller, .wd-body") || null;
         const io = getVideoObserver(scrollRoot);
         if (io) {
           observedVideos.add(card);
@@ -2648,8 +2590,6 @@
   function getRichHostId(el) {
     const msg = el?.closest?.(".msg[data-id]");
     if (msg?.dataset?.id) return msg.dataset.id;
-    const td = el?.closest?.(".td-node[data-entry-id]");
-    if (td?.dataset?.entryId) return td.dataset.entryId;
     const fv = el?.closest?.("#fv-code-src, #rv-code-src");
     if (fv?.id) return fv.id;
     return "";
@@ -2657,7 +2597,7 @@
   function getRichBlockKey(el, kind, selector) {
     if (!el) return "";
     if (el._richKey) return el._richKey;
-    const host = el.closest?.(".msg[data-id], .td-node[data-entry-id], #fv-code-src, #rv-code-src");
+    const host = el.closest?.(".msg[data-id], #fv-code-src, #rv-code-src");
     if (!host) return "";
     const id = getRichHostId(el);
     if (!id) return "";
@@ -3455,9 +3395,6 @@
     if (resolved.inFv) {
       return { ...extra, fromFileNav: true, preserveReturnStack: true };
     }
-    if (el.closest?.("#thread-drawer") && activeThreadRoot) {
-      return { ...extra, returnTo: captureThreadReturnTo() };
-    }
     if (el.closest?.("#notes-pane") && drawerShell().isNotesOpen()) {
       const ret = captureNotesReturnTo();
       drawerShell().clearNotesOverlay();
@@ -3558,8 +3495,8 @@
       openLightbox([{ path: wideImg.dataset.wideImg, alt: wideImg.getAttribute("alt") || "" }], 0);
       return;
     }
-    const rawImg = e.target.closest(".msg img, .td-text img, .mem-body img, .fv-md img, .rv-md img");
-    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, .td-av, a[href], [data-draft-img]")) {
+    const rawImg = e.target.closest(".msg img, .mem-body img, .fv-md img, .rv-md img");
+    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, a[href], [data-draft-img]")) {
       const u = rawImg.currentSrc || rawImg.getAttribute("src") || "";
       if (u) {
         e.preventDefault();

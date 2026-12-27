@@ -202,6 +202,14 @@ func TestTopicReadsUpgrade(t *testing.T) {
 		t.Fatalf("timeline read = %+v, want the floor kept at e1", view)
 	}
 	env.wantDots(t, "timeline read after the upgrade", "[A]")
+	// A single untitled message is the timeline's alone.
+	env.sp.mu.Lock()
+	lone := env.sp.addEntryLocked("calico", mainThread, "by the way", "", "")
+	env.sp.mu.Unlock()
+	env.sp.flush()
+	env.wantDots(t, "an untitled message", "[A by the way]")
+	env.read(t, map[string]any{"entry_id": lone.ID, "timeline_only": true})
+	env.wantDots(t, "the timeline read past it", "[A]")
 	env.read(t, map[string]any{"entry_id": "e2", "topic": true, "advance": true})
 	env.wantDots(t, "A read", "[]")
 }

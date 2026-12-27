@@ -65,9 +65,6 @@ func TestRouterTypingHealthUIAndNicknameBinding(t *testing.T) {
 			t.Fatalf("web/i18n.js must not retain removed typing copy %q", forbiddenI18n)
 		}
 	}
-	if !strings.Contains(htmlSrc, `id="td-working" role="status" aria-live="polite" aria-atomic="true" hidden`) {
-		t.Fatal("web/index.html must mount #td-working with role=status and aria-live=polite inside #td-body")
-	}
 	for _, cssTarget := range []struct {
 		name string
 		body string
@@ -75,22 +72,7 @@ func TestRouterTypingHealthUIAndNicknameBinding(t *testing.T) {
 		{"web/app.css", appCSS},
 	} {
 		for _, cssMarker := range []string{
-			"html.is-bg .td-wk-paw",
-			"html.is-idle .td-wk-paw",
-			"html.is-bg .td-wk-phrase",
-			"html.is-idle .td-wk-phrase",
-			".td-working.is-inline",
-			".td-wk-paw.is-active",
-			".td-wk-paw.is-slow",
-			".td-wk-paw.is-stuck",
-			".td-wk-paw.is-offline",
-			".td-wk-inline.is-slow",
-			".td-wk-inline.is-stuck",
-			".td-wk-inline.is-offline",
 			".wk-act-sep",
-			"@keyframes td-wk-paw-step",
-			"@keyframes td-wk-paw-breathe",
-			"@keyframes td-wk-phrase-breathe",
 			"@media (prefers-reduced-motion: reduce)",
 			"@media (forced-colors: active)",
 			".th-pop-cue.is-calico-slow",
@@ -106,16 +88,11 @@ func TestRouterTypingHealthUIAndNicknameBinding(t *testing.T) {
 			"@keyframes im-dot-bounce",
 			"border-radius: 15px 15px 15px 5px",
 			"border-radius: 14px 14px 14px 5px",
-			".td-working[hidden]",
-			".td-wk-inline[data-tip]",
-			"data-tip-dismissed",
-			"container-name: td-wk-content",
-			".td-wk-inline:focus-visible",
+			".td-working",
 			".td-wk-bar",
 			".td-wk-note",
 			".td-wk-alert-ico",
 			".td-wk-static-dot",
-			".td-wk-meta.is-stuck",
 			".wk-health-meta.is-stuck",
 		} {
 			if strings.Contains(cssTarget.body, forbidden) {
@@ -126,12 +103,8 @@ func TestRouterTypingHealthUIAndNicknameBinding(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -141,7 +114,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -346,7 +318,6 @@ const hookCode = "\n  window.__testHook = {\n" +
   "    healthTimerId() { return routerHealthTickTimer; },\n" +
   "    stuckActions(paneId) { return renderRouterStuckActionsHTML(paneId); },\n" +
   "    setView(v) { view = v; },\n" +
-  "    mountThread: () => mountAppThreadIfRegistered(),\n" +
   "    scheduleHealthTick() { scheduleRouterHealthTick(); },\n" +
   "    syncMainWorking(r, es) {\n" +
   "      const wk = document.getElementById(\"super-working\"), st = document.getElementById(\"super-status\");\n" +
@@ -358,12 +329,6 @@ const hookCode = "\n  window.__testHook = {\n" +
 const patched = appSrc.replace(/\}\)\(\);\s*$/, hookCode);
 assert.ok(patched.includes("__testHook"), "failed to inject test hook");
 vm.runInContext(patched, ctx);
-const patchedThread = threadSrc.replace(
-  "  return __threadExport;\n};",
-  "  Object.assign(window.__testHook, { syncDrawerWorking(th, opts) { return syncThreadWorkingRow(th, opts); } });\n  return __threadExport;\n};"
-);
-vm.runInContext(patchedThread, ctx, { filename: "app-thread.js" });
-win.__testHook.mountThread();
 
 const H = win.__testHook;
 H.setState({ machines: [], agents: [] });
@@ -377,7 +342,7 @@ const baseEntries = [
   { id: "e5", role: "calico", thread: "chat:main", topic: "Deploy Watch", text: "timer set", at: "2026-12-16T14:21:00Z", re: { entry: "e4" } },
 ];
 
-// 1) Stage 1 active + default nickname "Calico" (zh)
+// 1) Active + notebook topic menu cues + custom nickname propagation
 H.setSup({
   router: {
     alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat",
@@ -394,111 +359,17 @@ H.setSup({
   ],
   threads: [],
 });
-H.setActiveRoot("e1");
-const info1 = H.threads(baseEntries);
-const thA = info1.allThreads.get("e1");
-const thTimer = info1.allThreads.get("e4");
-
-assert.equal(H.syncDrawerWorking(thA, { allowAutoScroll: true }), true);
-assert.equal(tdWorkingEl.hidden, false);
-assert.ok(tdWorkingEl.className.includes("is-inline"), "active stage must use frameless inline layout");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-active"), "active stage must render frameless inline paw row");
-assert.ok(tdWorkingEl.innerHTML.includes('<svg class="td-wk-paw is-active" viewBox="0 0 24 24" aria-hidden="true">'), "active stage must render monochrome SVG paw");
-const expectedPhrase = H.currentThinkingPhrase();
-assert.ok(expectedPhrase && tdWorkingEl.innerHTML.includes('<span class="td-wk-phrase">' + expectedPhrase + "</span>"), "active stage must render thinking phrase aligned with #super-working, got: " + tdWorkingEl.innerHTML);
-assert.equal(tdWorkingEl.innerHTML.includes("im-bubble"), false, "active stage must NOT render iMessage bubble");
-assert.equal(tdWorkingEl.innerHTML.includes("im-dots"), false, "active stage must NOT render iMessage 3 dots");
-assert.equal(tdWorkingEl.innerHTML.includes("🐾"), false, "active stage must NOT use native color emoji");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-top"), false, "active stage must omit redundant sender name row");
-assert.equal(tdWorkingEl.innerHTML.includes("data-tip"), false, "frameless row must NOT emit custom data-tip hover overlay");
-assert.equal(tdWorkingEl.innerHTML.includes("tabindex"), false, "frameless non-interactive row must NOT emit tabindex");
-assert.ok(tdWorkingEl.innerHTML.includes('title="Calico 正在处理…"'), "active stage native title must stay calm without per-second stopwatch, got: " + tdWorkingEl.innerHTML);
-assert.ok(tdWorkingEl.innerHTML.includes('aria-label="Calico 正在处理…"'), "active stage aria-label must stay calm without per-second stopwatch, got: " + tdWorkingEl.innerHTML);
-assert.equal(tdWorkingEl.innerHTML.includes("24s"), false, "active stage must NOT stamp per-second stopwatch into invisible title");
-assert.equal(tdWorkingEl.innerHTML.includes("主 Agent"), false);
-assert.equal(activeTimers.get(H.healthTimerId())?.ms, 3500, "active drawer must schedule calm 3500ms phrase rotation, never 1000ms empty ticks");
-
-// 1b) Consecutive sync ticks MUST NOT rewrite innerHTML or mutate invisible title/aria-label!
-const setsBeforeTicks = tdWorkingEl._innerHTMLSets;
-const inlineRefBefore = tdWorkingEl.querySelector(".td-wk-inline");
-const pawRefBefore = tdWorkingEl.querySelector(".td-wk-paw");
-const phraseRefBefore = tdWorkingEl.querySelector(".td-wk-phrase");
-assert.ok(inlineRefBefore, "frameless inline element must exist");
-assert.ok(pawRefBefore, "monochrome paw element must exist");
-assert.ok(phraseRefBefore, "thinking phrase element must exist");
-currentNow += 1000;
-H.syncDrawerWorking(thA, { allowAutoScroll: false });
-assert.equal(tdWorkingEl._innerHTMLSets, setsBeforeTicks, "tick must NOT rewrite innerHTML");
-assert.equal(tdWorkingEl.querySelector(".td-wk-inline"), inlineRefBefore, "tick must keep exact inline DOM node reference");
-assert.equal(tdWorkingEl.querySelector(".td-wk-paw"), pawRefBefore, "tick must keep exact paw DOM node reference");
-assert.equal(tdWorkingEl.querySelector(".td-wk-phrase"), phraseRefBefore, "tick must keep exact phrase DOM node reference");
-assert.equal(inlineRefBefore.getAttribute("data-tip"), null, "tick must NOT set custom data-tip attribute");
-assert.equal(inlineRefBefore.getAttribute("title"), "Calico 正在处理…", "native title must stay static without 1s stopwatch churn");
-assert.equal(inlineRefBefore.getAttribute("aria-label"), "Calico 正在处理…");
-currentNow = Date.parse("2026-12-16T14:30:00.000Z");
-
-// 1c) Queued state renders frameless paw + queued status phrase and arms ZERO polling timer!
-H.setSup({
-  router: { alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat", health: "active" },
-  entries: baseEntries, pending: [], pinned: [], workers: [],
-  msg_states: { e3: { state: "queued", since: "2026-12-16T14:29:48Z" } },
-  topics: [
-    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: false },
-  ],
-  threads: [],
-});
-const thQueued = H.threads(baseEntries).allThreads.get("e1");
-H.syncDrawerWorking(thQueued, { allowAutoScroll: false });
-assert.ok(tdWorkingEl.className.includes("is-inline"), "queued stage must use frameless inline layout");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-queued"), "queued stage must render frameless queued row");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-paw is-queued"), "queued stage must render monochrome queued paw");
-assert.ok(tdWorkingEl.innerHTML.includes('<span class="td-wk-phrase">排队等待 Calico 接手…</span>'), "queued stage must display queued phrase: " + tdWorkingEl.innerHTML);
-assert.equal(tdWorkingEl.innerHTML.includes("data-tip"), false, "queued stage must NOT emit custom data-tip hover overlay");
-assert.equal(tdWorkingEl.innerHTML.includes("tabindex"), false, "queued stage must NOT emit tabindex");
-assert.ok(tdWorkingEl.innerHTML.includes('title="排队等待 Calico 接手…"'), "queued native title must stay calm without stopwatch: " + tdWorkingEl.innerHTML);
-assert.equal(H.healthTimerId(), 0, "queued stage must NOT arm an empty polling timer");
-assert.equal(tdWorkingEl.innerHTML.includes("im-bubble"), false, "queued stage must NOT render iMessage bubble");
-assert.equal(tdWorkingEl.innerHTML.includes("im-dots"), false, "queued stage must NOT render iMessage 3 dots");
-currentNow = Date.parse("2026-12-16T14:30:00.000Z");
-
-// Restore active state for subsequent checks
-H.setSup({
-  router: {
-    alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat",
-    health: "active", stall_minutes: 12,
-    turn_started_at: "2026-12-16T14:29:36Z",
-    last_progress_at: "2026-12-16T14:29:50Z",
-  },
-  entries: baseEntries, pending: [], pinned: [], workers: [],
-  msg_states: { e3: { state: "processing", since: "2026-12-16T14:29:36Z" } },
-  topics: [
-    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:29:36Z" },
-    { root_id: "e4", latest_id: "e5", latest_role: "calico", latest_at: "2026-12-16T14:21:00Z", topic: "Deploy Watch", total_count: 2, entry_ids: ["e4", "e5"], router_busy: false, has_waiting_timer: true, waiting_timer_next_run: "2026-12-16T15:00:00Z" },
-  ],
-  threads: [],
-});
-H.syncDrawerWorking(thA, { allowAutoScroll: false });
-
-// Waiting-timer topic without router_busy must NOT show #td-working
-assert.equal(H.syncDrawerWorking(thTimer, { allowAutoScroll: true }), false);
-assert.equal(tdWorkingEl.hidden, true);
-
-// Notebook topic menu keeps calm breathing dot + accessible nickname prefix when active, and waiting cue on Deploy Watch
 H.renderMenu();
 assert.ok(thPopList.innerHTML.includes("is-calico-busy"), "topic list must mark calico-busy dot class");
 assert.ok(thPopList.innerHTML.includes("Calico 处理中，"), "topic list must include accessible Calico prefix, got: " + thPopList.innerHTML);
 assert.ok(thPopList.innerHTML.includes("is-waiting"), "waiting timer topic must remain distinct");
 
-// 2) Custom nickname ("小牧") dynamically propagates across drawer title/aria-label and accessible topic prefix!
+// 2) Custom nickname ("小牧") propagates to topic list sr prefix
 H.setNickname("小牧");
-H.syncDrawerWorking(thA, { allowAutoScroll: true });
-assert.ok(tdWorkingEl.innerHTML.includes('title="小牧 正在处理…"'), "custom nickname must update compact #td-working native title: " + tdWorkingEl.innerHTML);
-assert.ok(tdWorkingEl.innerHTML.includes('aria-label="小牧 正在处理…"'), "custom nickname must update compact #td-working aria-label: " + tdWorkingEl.innerHTML);
-assert.equal(tdWorkingEl.innerHTML.includes("Calico 正在处理"), false);
 H.renderMenu();
 assert.ok(thPopList.innerHTML.includes("小牧 处理中，"), "custom nickname must update topic list sr prefix: " + thPopList.innerHTML);
 
-// 3) Stage 2 slow stays 100% frameless (paw + amber text + single calm duration, ZERO .td-wk-bar / .td-wk-note / dual stopwatch)
+// 3) Stage 2 slow: main timeline omits .working shimmer class, topbar dot is warn, topic list shows 耗时较久
 const slowRouter = {
   alive: true, status: "working", pane_id: "w1:p1", turn_kind: "chat",
   health: "slow", stall_minutes: 12,
@@ -511,36 +382,12 @@ H.setSup({
   msg_states: { e3: { state: "processing", since: "2026-12-16T14:26:00Z" } },
   topics: [
     { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:26:00Z" },
-    { root_id: "e4", latest_id: "e5", latest_role: "calico", latest_at: "2026-12-16T14:21:00Z", topic: "Deploy Watch", total_count: 2, entry_ids: ["e4", "e5"], router_busy: true, router_busy_since: "2026-12-16T14:26:00Z" },
   ],
   threads: [],
 });
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: true });
-assert.ok(tdWorkingEl.className.includes("is-inline"), "slow stage must stay frameless inline aligned with #super-working");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-slow"), "slow stage must render frameless is-slow row");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-bar"), false, "slow stage must NOT render boxed .td-wk-bar");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-note"), false, "slow stage must NOT render redundant .td-wk-note");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-paw is-slow"), "slow stage must render monochrome slow paw");
-assert.equal(tdWorkingEl.innerHTML.includes("im-dots"), false, "slow stage must NOT render iMessage 3 dots");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-top"), false, "slow stage must omit redundant sender name row");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-text"), "slow stage must reveal visible text");
-assert.ok(tdWorkingEl.innerHTML.includes("小牧 处理较久 · 暂无新输出"), "slow silent copy must use custom nickname: " + tdWorkingEl.innerHTML);
-assert.equal(activeTimers.get(H.healthTimerId())?.ms, 5000, "slow stage must use calm 5000ms timer");
-// Main timeline slow state must NOT carry .working class (which would trigger shimmer color:transparent override)
 const supSlow = H.resolveSuper(slowRouter, baseEntries);
 assert.equal(supSlow.health, "slow");
 assert.equal(supSlow.cls, "working-row say is-health-slow", "main timeline slow must omit .working class so amber color renders cleanly");
-// Slow live tick updates .td-wk-meta in place with single calm minute duration (NO dual stopwatch)
-const slowSets = tdWorkingEl._innerHTMLSets;
-const slowPawRef = tdWorkingEl.querySelector(".td-wk-paw");
-const slowMetaRef = tdWorkingEl.querySelector(".td-wk-meta.is-slow");
-currentNow += 65000;
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: false });
-assert.equal(tdWorkingEl._innerHTMLSets, slowSets, "slow tick must NOT rewrite innerHTML");
-assert.equal(tdWorkingEl.querySelector(".td-wk-paw"), slowPawRef, "slow tick must preserve .td-wk-paw DOM node");
-assert.equal(slowMetaRef.textContent, "已 5m", "slow tick must show single calm duration without dual stopwatch: " + slowMetaRef.textContent);
-currentNow = Date.parse("2026-12-16T14:30:00.000Z");
-
 const wkSlow = H.syncMainWorking(slowRouter, baseEntries);
 const wkSlowExtra = wkSlow.querySelector(".wk-wrap").querySelector(":scope > .wk-health-extra");
 assert.ok(wkSlowExtra && wkSlowExtra.innerHTML.includes('data-router-term="w1:p1"') && wkSlowExtra.innerHTML.includes('data-router-nudge="1"'), "main timeline slow >=2m silent must expose view terminal + interrupt & resume actions: " + wkSlowExtra?.innerHTML);
@@ -610,7 +457,7 @@ assert.equal(H.headState({ status: "working", health: "slow" }).dot, "warn");
 H.renderMenu();
 assert.ok(thPopList.innerHTML.includes('<span class="th-pop-cue is-calico-slow" aria-hidden="true">耗时较久</span>'), "topic list slow cue must drop redundant nickname prefix: " + thPopList.innerHTML);
 
-// 4) Stage 3 stuck -> frameless paw + danger text + inline text links (ZERO .td-wk-bar, ZERO 动效已暂停/Paused, ZERO solid red button)
+// 4) Stage 3 stuck: en copy, inline actions, visibilitychange pauses/resumes health tick timer
 win.CalicoI18n.setLang("en", { persist: false, notify: false });
 H.setNickname("Nova");
 const stuckRouter = {
@@ -628,30 +475,8 @@ H.setSup({
   ],
   threads: [],
 });
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: true });
-assert.ok(tdWorkingEl.className.includes("is-inline"), "stuck stage must stay frameless inline aligned with #super-working");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-stuck"), "stuck stage must render frameless is-stuck row");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-bar"), false, "stuck stage must NOT render boxed .td-wk-bar");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-paw is-stuck"), "stuck stage must render static monochrome danger paw");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-alert-ico"), false, "stuck stage must NOT render alert circle box icon");
-assert.equal(tdWorkingEl.innerHTML.includes("Paused"), false, "stuck stage must NOT render Paused/动效已暂停 label");
-assert.ok(tdWorkingEl.innerHTML.includes("Nova may be stuck"), "en stuck copy must use custom nickname: " + tdWorkingEl.innerHTML);
-assert.ok(tdWorkingEl.innerHTML.includes("#/p/w1%3Ap9") && tdWorkingEl.innerHTML.includes("wk-act-chev") && tdWorkingEl.innerHTML.includes("wk-act-sep"), "stuck stage must render inline frameless text links with chevron & dot separator");
-assert.ok(tdWorkingEl.innerHTML.includes('data-router-nudge="1"'), "stuck stage must include interrupt & resume link");
-// Stuck live ticks MUST NOT rebuild innerHTML or replace View terminal / Interrupt & resume DOM nodes
-const stuckSets = tdWorkingEl._innerHTMLSets;
-const termBtnRef = tdWorkingEl.querySelector("[data-router-term]");
-const nudgeBtnRef = tdWorkingEl.querySelector("[data-router-nudge]");
-const stuckTxtRef = tdWorkingEl.querySelector(".td-wk-text");
-currentNow += 60000;
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: false });
-assert.equal(tdWorkingEl._innerHTMLSets, stuckSets, "stuck tick must NOT rewrite innerHTML");
-assert.equal(tdWorkingEl.querySelector("[data-router-term]"), termBtnRef, "stuck tick must preserve View terminal link DOM ref");
-assert.equal(tdWorkingEl.querySelector("[data-router-nudge]"), nudgeBtnRef, "stuck tick must preserve Interrupt & resume link DOM ref");
-assert.ok(stuckTxtRef.textContent.includes("8m without output"), "stuck tick must update silent minutes in place: " + stuckTxtRef.textContent);
-currentNow = Date.parse("2026-12-16T14:30:00.000Z");
-
-// Neutral nudged wording (does not say "auto-resumed" after a manual nudge)
+const stuckActions = H.stuckActions("w1:p9");
+assert.ok(stuckActions.includes("#/p/w1%3Ap9") && stuckActions.includes("wk-act-chev") && stuckActions.includes("wk-act-sep") && stuckActions.includes('data-router-nudge="1"'), "stuck actions render inline links with chevron & dot separator");
 const nudgedRouter = { ...stuckRouter, nudged: true };
 const supNudged = H.resolveSuper(nudgedRouter, baseEntries);
 assert.ok(supNudged.text.includes("still no output after resume"), "neutral en nudged copy expected: " + supNudged.text);
@@ -659,8 +484,8 @@ assert.equal(H.headState(stuckRouter).dot, "error", "topbar stuck dot must use e
 H.renderMenu();
 assert.ok(thPopList.innerHTML.includes('<span class="th-pop-cue is-calico-stuck" aria-hidden="true">Stuck</span>'), "topic list stuck cue must drop redundant nickname prefix: " + thPopList.innerHTML);
 
-// 4b) visibilitychange pauses routerHealthTickTimer when hidden and resumes on foreground return
-assert.ok(H.healthTimerId() > 0, "health tick timer should be armed while drawer is open and visible");
+H.scheduleHealthTick();
+assert.ok(H.healthTimerId() > 0, "health tick timer should be armed when superBusyShown is stuck");
 doc.hidden = true;
 doc.dispatchEvent({ type: "visibilitychange" });
 assert.equal(H.healthTimerId(), 0, "visibilitychange(hidden) must stop routerHealthTickTimer");
@@ -668,53 +493,14 @@ doc.hidden = false;
 doc.dispatchEvent({ type: "visibilitychange" });
 assert.ok(H.healthTimerId() > 0, "visibilitychange(visible) must resume routerHealthTickTimer while active");
 
-// 5) Background worker turn on topic keeps frameless paw + thinking phrase with static dynamic nickname in native title
-win.CalicoI18n.setLang("zh", { persist: false, notify: false });
-H.setSup({
-  router: {
-    alive: true, status: "working", pane_id: "w1:p9", turn_kind: "background",
-    health: "active", stall_minutes: 12,
-    turn_started_at: "2026-12-16T14:29:45Z",
-    last_progress_at: "2026-12-16T14:29:55Z",
-  },
-  entries: baseEntries, pending: [], pinned: [], workers: [],
-  msg_states: {},
-  topics: [
-    { root_id: "e1", latest_id: "e3", latest_role: "user", latest_at: "2026-12-16T14:29:36Z", topic: "Order Pagination", total_count: 3, entry_ids: ["e1", "e2", "e3"], router_busy: true, router_busy_since: "2026-12-16T14:29:45Z" },
-  ],
-  threads: [],
-});
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: true });
-assert.equal(tdWorkingEl.innerHTML.includes("data-tip"), false, "background active stage must NOT emit custom data-tip hover overlay");
-assert.equal(tdWorkingEl.innerHTML.includes("tabindex"), false, "background active stage must NOT emit tabindex");
-assert.ok(tdWorkingEl.innerHTML.includes('title="Nova 正在处理…"'), "background topic turn frameless row keeps clean static nickname in native title: " + tdWorkingEl.innerHTML);
-assert.ok(tdWorkingEl.innerHTML.includes('aria-label="Nova 正在处理…"'), "background topic turn frameless row keeps clean static nickname in aria-label: " + tdWorkingEl.innerHTML);
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-active"), "background active stage must use frameless paw row");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-bar"), false, "background active stage must stay frameless (no alert bar)");
-
-// 6) atBottom scroll guard: when user scrolled up reading history, mounting #td-working must NOT hijack scrollTop
-tdWorkingEl.hidden = true;
-tdWorkingEl._tdWkSig = "";
-tdBodyEl.scrollHeight = 1200;
-tdBodyEl.clientHeight = 400;
-tdBodyEl.scrollTop = 100; // far above bottom!
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: true });
-assert.equal(tdBodyEl.scrollTop, 100, "mounting #td-working while scrolled up must NOT hijack scrollTop");
-
-// 7) SSE disconnect freezes into calm frameless static gray paw + offline text (ZERO .td-wk-bar, ZERO timer)
 H.setOffline(true);
-H.syncDrawerWorking(H.threads(baseEntries).allThreads.get("e1"), { allowAutoScroll: false });
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-inline is-offline"), "SSE disconnect must render frameless offline row");
-assert.equal(tdWorkingEl.innerHTML.includes("td-wk-bar"), false, "offline state must NOT render boxed .td-wk-bar");
-assert.ok(tdWorkingEl.innerHTML.includes("连接已断开，重连后同步 Nova 状态"), "offline copy must use custom nickname");
-assert.ok(tdWorkingEl.innerHTML.includes("td-wk-paw is-offline"), "offline state must render static muted paw");
-assert.equal(tdWorkingEl.innerHTML.includes("im-dots"), false, "offline state must have zero IM dots");
-assert.equal(H.healthTimerId(), 0, "offline state must NOT arm polling timer");
+H.scheduleHealthTick();
+assert.equal(H.healthTimerId(), 0, "offline state must stop/skip health tick timer");
 
 console.log("router typing health UI & nickname tests passed!");
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath)
 	if err != nil {
 		t.Fatalf("router typing health UI test failed: %v\n%s", err, out)
 	}

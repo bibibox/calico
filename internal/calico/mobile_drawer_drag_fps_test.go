@@ -16,7 +16,6 @@ const assert = require("assert/strict");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebInlinedAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 const quotaCssSrc = fs.readFileSync("web/quota.css", "utf8");
 const quotaJsSrc = fs.readFileSync("web/quota.js", "utf8");
 
@@ -295,7 +294,6 @@ const instrumented = appSrc.replace(
   "  function renderSuper(opts = {}) {\n    __superRenders++;\n",
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 T.setState({
@@ -322,14 +320,6 @@ const drawers = [
     drawer: getEl("#notes-pane"),
     scrim: getEl("#notes-scrim"),
     handle: getEl("#np-handle"),
-  },
-  {
-    name: "thread",
-    open: () => T.openThreadDrawer("e1", "e2", ""),
-    isClosed: () => getEl("#thread-drawer").hidden && !getEl("#app").classList.contains("has-thread"),
-    drawer: getEl("#thread-drawer"),
-    scrim: getEl("#thread-scrim"),
-    handle: getEl("#td-handle"),
   },
   {
     name: "worker",

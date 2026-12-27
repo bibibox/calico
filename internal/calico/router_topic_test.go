@@ -539,7 +539,6 @@ const assert = require("assert/strict");
 
 const rootDir = process.argv[1];
 const webBundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
-const webThreadSrc = webBundle.readWebAppThreadJS(rootDir);
 
 // Minimal real-child-tree DomNode so patchThreadDrawerList exercises its real keyed DOM patcher (not innerHTML fallback).
 const VOID_TAGS = new Set(["IMG", "INPUT", "BR", "HR", "META", "LINK", "PATH", "CIRCLE", "RECT", "ELLIPSE"]);
@@ -826,7 +825,7 @@ function runSuite(label, appSrc) {
     document: doc,
     window: null,
     location: { hash: "#/calico", search: "", pathname: "/", origin: "http://127.0.0.1:7788", hostname: "127.0.0.1" },
-    history: { state: {}, replaceState() {}, back() {} },
+    history: { state: {}, pushState() {}, replaceState() {}, back() {} },
     navigator: { userAgent: "NodeTest", platform: "Linux" },
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -888,13 +887,12 @@ function runSuite(label, appSrc) {
   ctx.globalThis = ctx;
   vm.createContext(ctx);
 
-  const hook = "\n  globalThis.__topicTest = { setSup: (s) => { sup = normSup(s); }, setState: (st) => { localState = st; state = mergedState(); }, setView: (v) => { view = v; }, resetChat: () => { older = []; pendingSays.length = 0; dismissedLocal.clear(); stickyRenderedQuotes.clear(); superBodyKey = ''; superSig = ''; }, computeReplyThreads, extractThreadWorkers, computeWorkerThreadMap, renderCalicoThreadsMenu, renderSuper, openThreadDrawer, syncThreadDrawer, closeThreadDrawer, getActiveThreadRoot: () => activeThreadRoot };\n})();";
+  const hook = "\n  globalThis.__topicTest = { setSup: (s) => { sup = normSup(s); }, setState: (st) => { localState = st; state = mergedState(); }, setView: (v) => { view = v; }, resetChat: () => { older = []; pendingSays.length = 0; dismissedLocal.clear(); stickyRenderedQuotes.clear(); superBodyKey = ''; superSig = ''; }, computeReplyThreads, computeWorkerThreadMap, renderCalicoThreadsMenu, renderSuper, openThreadDrawer, closeThreadDrawer, getActiveThreadRoot: () => activeThreadRoot };\n})();";
   const lastIife = appSrc.lastIndexOf("})();");
   assert.ok(lastIife > 0, label + " should end with IIFE");
   const patched = appSrc.slice(0, lastIife) + hook;
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(patched), ctx, { filename: label });
-  vm.runInContext(webThreadSrc, ctx, { filename: label + ":thread" });
 
   const T = ctx.__topicTest;
   const now = Date.now();
@@ -933,7 +931,7 @@ function runSuite(label, appSrc) {
     label + ": unquoted topic-return m5 renders pure topic bar without fabricating a quote to m2, and consecutive m6 omits duplicate bar"
   );
 
-  // ── 2) Vague root message upgrades naturally via later tagged reply + zero-rebuild drawer update ──
+  // ── 2) Vague root message upgrades naturally via later tagged reply + in-place topic stage title update ──
   const upInitEntries = [
     { id: "u1", role: "user", text: "处理下", at: ts(12) },
   ];
@@ -941,12 +939,9 @@ function runSuite(label, appSrc) {
   T.setSup({ router: { status: "idle", alive: true }, entries: upInitEntries, workers: [] });
   T.renderSuper({ force: true });
   T.openThreadDrawer("u1", "u1", "u1");
-  const tdList = getEl("#td-list");
-  const tdTitle = getEl("#td-title");
-  assert.equal(tdTitle.textContent, "处理下", label + ": initial drawer title falls back to vague root text");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, label + ": initial drawer mount = 1 fullRebuild");
-  const u1NodeBefore = tdList.querySelector('.td-node[data-td-id="u1"]');
-  assert.ok(u1NodeBefore, label + ": u1 DOM node mounted");
+  const composerSays = () => getEl("#super-input").placeholder;
+  assert.equal(composerSays(), "在此话题里说…", label + ": a thread without a title");
+  assert.ok(getEl("#super-thread").querySelector('.msg[data-id="u1"]'), label + ": u1 DOM node mounted in topic stage");
 
   // Later in the quote chain, u4 introduces topic (u1/u2/u3 still have NO topic field!).
   const upAfterEntries = [
@@ -962,12 +957,10 @@ function runSuite(label, appSrc) {
   assert.ok(upTh, label + ": upgraded chain exists at root u1");
   assert.equal(upTh.title, "构建依赖冲突排查", label + ": vague root upgrades to chain's topic");
   assert.deepEqual(Array.from(upTh.list, (e) => e.id), ["u1", "u2", "u3", "u4"], label + ": entire quote chain upgrades together");
-  assert.equal(tdTitle.textContent, "构建依赖冲突排查", label + ": open drawer title updates in-place");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, label + ": drawer topic upgrade must NOT trigger fullRebuild");
-  assert.equal(tdList.querySelector('.td-node[data-td-id="u1"]') === u1NodeBefore, true, label + ": existing u1 DOM node identity preserved without flicker");
+  assert.ok(composerSays().includes("构建依赖冲突排查"), label + ": open topic stage title updates in-place");
   assert.ok(getEl("#calico-threads-list").innerHTML.includes("构建依赖冲突排查"), label + ": sidebar displays upgraded topic title");
 
-  // 2b) Anchor migration: open focus drawer on unquoted follow-up u5 BEFORE it merges into u1's topic -> zero fullRebuild!
+  // 2b) Anchor migration: open topic filter on unquoted follow-up u5 BEFORE it merges into u1's topic
   const beforeMergeEntries = [
     ...upAfterEntries,
     { id: "u5", role: "user", text: "顺便把缓存脚本也查一下", at: ts(6) },
@@ -975,9 +968,7 @@ function runSuite(label, appSrc) {
   T.setSup({ router: { status: "idle", alive: true }, entries: beforeMergeEntries, workers: [] });
   T.renderSuper({ force: true });
   T.openThreadDrawer("u5", "u5", "u5");
-  const rebuildsBeforeAnchorMerge = tdList._tdPatchStats.fullRebuilds;
-  const u5NodeBefore = tdList.querySelector('.td-node[data-td-id="u5"]');
-  assert.ok(u5NodeBefore, label + ": u5 DOM node mounted");
+  assert.ok(getEl("#super-thread").querySelector('.msg[data-id="u5"]'), label + ": u5 DOM node mounted");
 
   const afterMergeEntries = [
     ...upAfterEntries,
@@ -987,13 +978,9 @@ function runSuite(label, appSrc) {
   T.setSup({ router: { status: "idle", alive: true }, entries: afterMergeEntries, workers: [] });
   T.renderSuper({ force: true });
   assert.equal(T.getActiveThreadRoot(), "u1", label + ": activeThreadRoot migrates smoothly from u5 to u1");
-  assert.equal(tdTitle.textContent, "构建依赖冲突排查", label + ": migrated drawer title updates in-place");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, rebuildsBeforeAnchorMerge, label + ": anchor merge upgrade reuses incremental patch without fullRebuild");
-  assert.equal(tdList._tdPatchStats.lastRemoved, 0, label + ": anchor merge removes 0 existing drawer nodes");
-  assert.equal(tdList._tdPatchStats.lastAdded, 5, label + ": anchor merge prepends u1..u4 and appends u6");
-  assert.equal(tdList._tdPatchStats.lastUpdated, 1, label + ": only u5 updates to drop its former 起点 badge");
-  assert.ok(tdList.querySelector('.td-node[data-td-id="u1"]')?.innerHTML.includes("起点"), label + ": merged root u1 carries 起点 badge");
-  assert.ok(!tdList.querySelector('.td-node[data-td-id="u5"]')?.innerHTML.includes("起点"), label + ": merged follow-up u5 drops 起点 badge");
+  assert.ok(composerSays().includes("构建依赖冲突排查"), label + ": migrated topic stage title updates in-place");
+  assert.ok(getEl("#super-thread").querySelector('.msg[data-id="u1"]'), label + ": merged root u1 rendered in topic stage");
+  assert.ok(getEl("#super-thread").querySelector('.msg[data-id="u6"]'), label + ": merged follow-up u6 rendered in topic stage");
   T.closeThreadDrawer({ immediate: true });
 
   // ── 3) Omitted topic 100% fallback to quote chain + worker report + peer thread ──
@@ -1051,8 +1038,6 @@ function runSuite(label, appSrc) {
   const wkTh = wkInfo.threads.get("w1");
   assert.ok(wkTh, label + ": worker topic thread exists at w1");
   assert.deepEqual(Array.from(wkTh.list, (e) => e.id), ["w1", "w2", "w3"], label + ": untagged report from worker with Worker.Topic folds into topic thread");
-  const extracted = T.extractThreadWorkers(wkTh, wkInfo, wkEntries);
-  assert.deepEqual(Array.from(extracted, (x) => x.name).sort(), ["wk-alpha", "wk-beta"], label + ": extractThreadWorkers picks both Worker.Topic workers and ignores unrelated/standalone agents");
 
   const sideHtml = getEl("#calico-threads-list").innerHTML;
   const sideItems = sideHtml.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
@@ -1226,8 +1211,8 @@ function runSuite(label, appSrc) {
     label + ": single-msg named topic interjection uses lightweight pure topic bar: " + smHtml1
   );
   T.openThreadDrawer("sm3", "sm3", "sm3");
-  assert.equal(T.getActiveThreadRoot(), "sm3", label + ": clicking 1-msg named topic header opens focus drawer");
-  assert.equal(tdTitle.textContent, "夜间构建巡检", label + ": 1-msg named topic drawer displays topic title");
+  assert.equal(T.getActiveThreadRoot(), "sm3", label + ": clicking 1-msg named topic header enters topic filter");
+  assert.ok(composerSays().includes("夜间构建巡检"), label + ": 1-msg named topic stage displays topic title");
   T.closeThreadDrawer({ immediate: true });
 
   // Consecutive same-topic Calico reply omits duplicate bar and tightens into .is-same-topic.

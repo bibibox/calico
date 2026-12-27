@@ -39,12 +39,6 @@
     if (/^[ \t]{0,3}(?:`{3,}|~{3,})/m.test(rawText)) return tx("calico.codeSnippet", "代码片段");
     return stripThreadMarkdownLine(plainLine(rawText));
   }
-  function threadCleanText(e) {
-    const t = threadEntryPlainText(e);
-    const line = firstCleanThreadLine(t);
-    if (line) return line.length > 120 ? line.slice(0, 120) + "…" : line;
-    return calicoNotifySummary(t);
-  }
   function inPlaceReplySummaryText(e) {
     const raw = threadEntryPlainText(e);
     if (!raw) return "";
@@ -274,10 +268,6 @@
     const uTopic = effectiveEntryTopic(userEntry, entries);
     if (topicsConflict(tTopic, uTopic)) return false;
     return true;
-  }
-  function threadSnippet(text, max = 24) {
-    const clean = String(text || "").replace(/\s+/g, " ").trim();
-    return clean.length > max ? clean.slice(0, max) + "…" : clean;
   }
   const _entriesFpWeak = new WeakMap();
   function fnvHashStr(h, s) {
@@ -646,10 +636,22 @@
       const existing = allThreads.get(detail.root_id)
         || (detail.entry_ids?.reduce((found, id) => found || allThreads.get(allMsgToRoot.get(id)), null))
         || (detail.topic ? [...allThreads.values()].find((th) => th.topicKey && th.topicKey === normalizeTopicKey(detail.topic)) : null);
-      if (detail.has_older != null) {
+      const isSyntheticEmptyDetail = !!(detail.root_id && !/^e\d+$/.test(detail.root_id) && !(detail.entry_ids?.length));
+      if (detail.has_older != null && !(isSyntheticEmptyDetail && existing && /^e\d+$/.test(existing.rootId || ""))) {
         add(detail);
         const paged = allThreads.get(detail.root_id);
         if (paged && existing) {
+          if (existing.rootId && existing.rootId !== detail.root_id) {
+            allThreads.delete(existing.rootId);
+            grouped.delete(existing.rootId);
+            allMsgToRoot.set(existing.rootId, detail.root_id);
+            if (grouped.has(detail.root_id)) msgToRoot.set(existing.rootId, detail.root_id);
+            for (const eid of existing.entryIDs || []) {
+              if (!eid) continue;
+              allMsgToRoot.set(eid, detail.root_id);
+              if (grouped.has(detail.root_id)) msgToRoot.set(eid, detail.root_id);
+            }
+          }
           if (existing.routerBusy) paged.routerBusy = true;
           if (existing.routerBusySince && (!paged.routerBusySince || existing.routerBusySince < paged.routerBusySince)) {
             paged.routerBusySince = existing.routerBusySince;
@@ -663,6 +665,9 @@
           paged.workerLinksTrimmed = false;
         }
       } else if (existing) {
+        if (isSyntheticEmptyDetail && detail.root_id && existing.rootId) {
+          allMsgToRoot.set(detail.root_id, existing.rootId);
+        }
         if (detail.worker_links && typeof detail.worker_links === "object") {
           existing.workerLinks = { ...detail.worker_links, ...(existing.workerLinks || {}) };
         }
@@ -678,14 +683,18 @@
       if (entry.role !== "user" && entry.role !== "calico") continue;
       if (allMsgToRoot.has(id)) continue;
       const target = entry._localId && entry.re?.entry;
-      const th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      let th = target ? allThreads.get(allMsgToRoot.get(target)) : null;
+      if (!th && entry._localId && entry.topic) {
+        const tk = normalizeTopicKey(entry.topic);
+        if (tk) th = [...allThreads.values()].find((cand) => cand.topicKey && cand.topicKey === tk) || null;
+      }
       if (th && !th.hasNewer && !topicsConflict(entry.topic, th.topic)) {
         th.list.push(entry);
         th.hasInPlace ||= !!entry.in_place;
         th.totalCount++;
         th.replyCount++;
         allMsgToRoot.set(id, th.rootId);
-        parents.set(id, target);
+        if (target) parents.set(id, target);
         continue;
       }
       const raw = threadEntryPlainText(entry);

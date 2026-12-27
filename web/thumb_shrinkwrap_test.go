@@ -174,7 +174,7 @@ assert.ok(appSrc.includes(marker));
 const expose = [
   "  globalThis.__T = {",
   "    ingestEntryFileMeta, renderEntryArtifacts, degradeFileGalleryTile, renderMdGallery, md,",
-  "    userText, syncThumbAspect, observeThumbs, thumbDims,",
+  "    syncThumbAspect, observeThumbs, thumbDims,",
   "  };",
   "})();",
 ].join("\n");
@@ -295,11 +295,6 @@ const mdInline = T.md("看图 ![p](" + portPath + ") 与 ![r](" + extUrl + ") �
 assert.ok(mdInline.includes('class="thumb md-thumb"') && mdInline.includes('style="--thumb-ar:0.5625;--thumb-nat-w:900px"'), "inline local .thumb.md-thumb emits portrait --thumb-ar");
 assert.ok(mdInline.includes('class="md-img-btn"') && mdInline.includes('style="--thumb-ar:1.15942;--thumb-nat-w:2400px"'), "inline remote .md-img-btn emits cached --thumb-ar");
 assert.ok(mdInline.includes('style="--thumb-ar:1.333333;--thumb-nat-w:120px"'), "inline tiny image emits --thumb-nat-w:120px");
-
-// 7. Thread drawer userText multi-image thumbs emit --thumb-ar cleanly for each image.
-const tdUserHtml = T.userText("双图测试\n\n附件：\n" + chartPath + "\n" + portPath);
-assert.ok(tdUserHtml.includes('style="--thumb-ar:1.15942;--thumb-nat-w:2400px"'), "userText first thumb emits --thumb-ar");
-assert.ok(tdUserHtml.includes('style="--thumb-ar:0.5625;--thumb-nat-w:900px"'), "userText second thumb emits --thumb-ar");
 
 console.log("ALL_THUMB_SHRINKWRAP_CONTRACTS_OK");
 `

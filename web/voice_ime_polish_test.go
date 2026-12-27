@@ -28,10 +28,6 @@ func TestVoiceIMEPolishContracts(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -41,19 +37,16 @@ const vm = require("node:vm");
 
 const webAppSrc = fs.readFileSync(process.argv[1], "utf8");
 const webCssSrc = fs.readFileSync(process.argv[2], "utf8");
-const webThreadSrc = fs.readFileSync(process.argv[3], "utf8");
 const rootDir = path.resolve(process.cwd(), "..");
 const webHtmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
-// ─── 1. Static CSS & HTML guardrails (no extra mic button / ASR modal; mobile multiline caps; --kb-inset intact) ───
+// ─── 1. Static CSS & HTML guardrails (no extra mic button / ASR modal; --kb-inset intact) ───
 assert.equal(/id="[^"]*mic[^"]*"|data-voice-btn|voice-confirm-modal/i.test(webHtmlSrc), false, "HTML must not add mic buttons or ASR confirm modals");
 for (const [label, css] of [["web/app.css", webCssSrc]]) {
   assert.ok(css.includes("@property --kb-inset"), label + ": preserves --kb-inset token contract");
   assert.ok(css.includes(".app > .main, .side-drawer { padding-top: var(--kb-top, 0px); padding-bottom: var(--kb-inset, 0px); }"), label + ": preserves --kb-inset layout rule");
-  assert.ok(css.includes(".app.is-kb-open .td-ta { max-block-size: min(104px, 24dvh); }"), label + ": caps iPad keyboard-open thread drawer textarea height");
-  assert.ok(css.includes(".app.is-kb-open .td-ta { max-block-size: min(56px, 22dvh); }"), label + ": caps ultra-short landscape thread drawer textarea height");
   assert.ok(css.includes("align-self: flex-end;"), label + ": anchors capsule send/attach buttons to bottom edge on multiline voice input");
 }
 
@@ -402,6 +395,7 @@ function createHarness(appSrc, opts = {}) {
       querySelector(s) { return walk(el, (n) => matchesSimple(n, s)); },
       querySelectorAll(s) { return collect(el, (n) => matchesSimple(n, s)); },
       matches(s) { return matchesSimple(el, s); },
+      scrollIntoView() {},
       closest(s) {
         let cur = el;
         while (cur) { if (matchesSimple(cur, s)) return cur; cur = cur.parentElement; }
@@ -678,8 +672,6 @@ function createHarness(appSrc, opts = {}) {
     "    getActiveThreadRoot: () => activeThreadRoot,\n" +
     "    getInlineDraft,\n" +
     "    setInlineDraft,\n" +
-    "    setThreadDraft,\n" +
-    "    mountAppThreadIfRegistered,\n" +
     "    getMainComposerDraft,\n" +
     "    setMainComposerDraft,\n" +
     "    setSuperSearchOpen: (v) => { superSearchOpen = !!v; const s = $(\"#super-search\"); if (s) s.hidden = !v; },\n" +
@@ -687,12 +679,6 @@ function createHarness(appSrc, opts = {}) {
     "})();"
   );
   vm.runInContext(instrumented, ctx, { filename: "app.js" });
-  const tSrc = webThreadSrc.replace(
-    "  return __threadExport;\n};",
-    "  Object.assign(globalThis.__test, { getThreadDraft: () => getThreadDraftMap().get(_tdDraftKey) || \"\" });\n  return __threadExport;\n};"
-  );
-  vm.runInContext(tSrc, ctx, { filename: "app-thread.js" });
-  ctx.__test.mountAppThreadIfRegistered();
 
   const T = ctx.__test;
   const entries = [
@@ -755,20 +741,16 @@ async function runSuite(label, appSrc) {
       label + ": second unfocused paste appends cleanly at end"
     );
 
-    // Priority 2: thread drawer open (inline closed) -> routes to #td-input
+    // In-place topic filter shares single #super-composer: unfocused paste still lands in #super-input
     H.T.openThreadDrawer("e1", "e2", "e2");
-    assert.equal(H.doc.activeElement, H.tdInput, label + ": openThreadDrawer synchronously focuses #td-input");
-    H.tdInput.blur();
-    assert.equal(H.tdSend.disabled, true, label + ": empty #td-send starts disabled");
-    const evDrawer = H.doc.dispatchEvent(H.makePasteEvent({ plain: "桌面语音输入法落入话题抽屉\n多行内容验证高度与发送键" }));
-    assert.equal(evDrawer.defaultPrevented, true, label + ": Priority 2 intercepts unfocused paste for thread drawer");
-    assert.equal(H.doc.activeElement, H.tdInput, label + ": Priority 2 focuses #td-input");
-    assert.equal(H.tdInput.value, "桌面语音输入法落入话题抽屉\n多行内容验证高度与发送键", label + ": Priority 2 inserts text into #td-input");
-    assert.equal(H.tdSend.disabled, false, label + ": Priority 2 immediately enables #td-send");
-    assert.ok(parseInt(H.tdInput.style.height, 10) > 36, label + ": Priority 2 recalculates #td-input height immediately");
-    assert.equal(H.T.getThreadDraft("e1"), H.tdInput.value, label + ": Priority 2 persists thread draft");
+    H.superInput.blur();
+    const evTopic = H.doc.dispatchEvent(H.makePasteEvent({ plain: "\n话题滤镜态也落入唯一主输入框" }));
+    assert.equal(evTopic.defaultPrevented, true, label + ": topic filter routes unfocused paste to single #super-input");
+    assert.equal(H.doc.activeElement, H.superInput, label + ": topic filter focuses #super-input");
+    assert.equal(H.superInput.value.endsWith("\n话题滤镜态也落入唯一主输入框"), true, label + ": topic filter appends text into #super-input");
+    H.T.closeThreadDrawer({ immediate: true });
 
-    // Priority 1: in-place comment box open EVEN WHILE thread drawer is also open -> routes to inline input
+    // Priority 1: in-place comment box open -> routes to inline input
     H.T.toggleInlineComment("e3");
     const inlineTa = H.superThread.querySelector('[data-inline-input="e3"]');
     const inlineBox = H.superThread.querySelector('[data-inline-box="e3"]');
@@ -807,18 +789,6 @@ async function runSuite(label, appSrc) {
     assert.equal(evCE.defaultPrevented, false, label + ": focused contentEditable is never hijacked");
     assert.equal(H.superInput.value, "", label + ": #super-input untouched when contentEditable is focused");
     ceDiv.blur();
-
-    // B2b: Focused #td-input while inline comment is also open must NOT be hijacked to inline box
-    H.T.openThreadDrawer("e1", "e2", "e2");
-    H.T.toggleInlineComment("e3");
-    const inlineWhileTd = H.superThread.querySelector('[data-inline-input="e3"]');
-    H.tdInput.focus();
-    const evTdFocused = H.doc.dispatchEvent(H.makePasteEvent({ plain: "抽屉框已有焦点时不劫持给原地框", target: H.tdInput }));
-    assert.equal(evTdFocused.defaultPrevented, false, label + ": focused #td-input is never hijacked to inline box");
-    assert.equal(inlineWhileTd.value, "", label + ": inline box untouched when #td-input is focused");
-    H.T.closeInlineDecision("e3");
-    H.T.closeThreadDrawer({ immediate: true });
-    H.doc.activeElement = H.bodyEl;
 
     // B3: Open <dialog open>
     H.intModal.open = true;
@@ -876,17 +846,6 @@ async function runSuite(label, appSrc) {
     assert.equal(evFocusedImg.defaultPrevented, true, label + ": focused #super-input image paste handled by existing attachment handler");
     assert.equal(H.superForm._files.length, 1, label + ": focused image paste adds exactly 1 attachment");
 
-    // Focused thread drawer & inline comment image paste also work cleanly without text-route conflict
-    H.T.openThreadDrawer("e1", "e2", "e2");
-    H.tdInput.focus();
-    const evTdImg = H.tdInput.dispatchEvent({
-      ...H.makePasteEvent({ plain: "", files: [pngFile], target: H.tdInput }),
-      bubbles: true,
-    });
-    assert.equal(evTdImg.defaultPrevented, true, label + ": focused #td-input image paste handled by attachment handler");
-    assert.equal(H.tdForm._files.length, 1, label + ": focused #td-input image paste adds exactly 1 attachment");
-    H.T.closeThreadDrawer({ immediate: true });
-
     H.T.toggleInlineComment("e3");
     const inlineImgTa = H.superThread.querySelector('[data-inline-input="e3"]');
     inlineImgTa.focus();
@@ -941,34 +900,6 @@ async function runSuite(label, appSrc) {
     assert.equal(mainSubmits, 1, label + ": main >=80ms Enter submits once");
     assert.equal(H.T.getMainComposerDraft(), "", label + ": main submit clears persisted draft");
 
-    // D2: Thread drawer composer (#td-input)
-    H.T.openThreadDrawer("e1", "e2", "e2");
-    let tdSubmits = 0;
-    H.tdForm.addEventListener("submit", () => { tdSubmits++; });
-    H.tdInput.value = "抽屉语音半句";
-    ev = H.tdInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: true, keyCode: 13 });
-    assert.equal(tdSubmits, 0, label + ": drawer isComposing must not submit");
-    ev = H.tdInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: false, keyCode: 229 });
-    assert.equal(tdSubmits, 0, label + ": drawer keyCode=229 must not submit");
-    H.tdInput.dispatchEvent({ type: "compositionstart" });
-    H.tdInput.dispatchEvent({ type: "compositionupdate" });
-    ev = H.tdInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: false, keyCode: 13 });
-    assert.equal(tdSubmits, 0, label + ": drawer composingFlag must not submit");
-    H.tdInput.value = "抽屉语音整段\n第二行确认\n第三行高度撑开";
-    H.tdInput.dispatchEvent({ type: "compositionend" });
-    assert.equal(H.tdSend.disabled, false, label + ": drawer compositionend immediately enables #td-send");
-    assert.ok(parseInt(H.tdInput.style.height, 10) > 36, label + ": drawer compositionend recalculates height");
-    assert.equal(H.T.getThreadDraft("e1"), H.tdInput.value, label + ": drawer compositionend persists thread draft");
-    H.advanceNow(60);
-    ev = H.tdInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: false, keyCode: 13 });
-    assert.equal(ev.defaultPrevented, true, label + ": drawer 60ms post-compositionend Enter prevented");
-    assert.equal(tdSubmits, 0, label + ": drawer 60ms post-compositionend must not submit");
-    H.advanceNow(25);
-    ev = H.tdInput.dispatchEvent({ type: "keydown", key: "Enter", isComposing: false, keyCode: 13 });
-    assert.equal(tdSubmits, 1, label + ": drawer >=80ms Enter submits once");
-    assert.equal(H.T.getThreadDraft("e1"), "", label + ": drawer submit clears thread draft");
-    H.T.closeThreadDrawer({ immediate: true });
-
     // D3: In-place comment box ([data-inline-input]) — even if compositionstart arrives before focusin!
     H.T.toggleInlineComment("e3");
     const inlineTa = H.superThread.querySelector('[data-inline-input="e3"]');
@@ -1015,33 +946,18 @@ async function runSuite(label, appSrc) {
     H1.superInput.value = "刷新前主框语音长草稿\n第二行";
     H1.superInput.dispatchEvent({ type: "input", bubbles: true });
 
-    // 2) Mobile PWA openThreadDrawer must NOT force-pop keyboard (shouldAutoFocusInput() guard),
-    //    while desktop openThreadDrawer still focuses #td-input synchronously inside user gesture stack.
+    // 2) Mobile PWA openThreadDrawer must NOT force-pop keyboard and preserves single main draft across topic switches
     H1.T.openThreadDrawer("e1", "e2", "e2");
-    assert.notEqual(H1.doc.activeElement, H1.tdInput, label + ": mobile PWA openThreadDrawer must not force-pop #td-input keyboard");
-    H1.tdInput.value = "话题一未发送语音草稿";
-    H1.tdInput.dispatchEvent({ type: "input", bubbles: true });
-    // Switch to topic e3 -> saves e1 draft, clears e3 input, still does not force-pop mobile keyboard
+    assert.notEqual(H1.doc.activeElement, H1.superInput, label + ": mobile PWA openThreadDrawer must not force-pop keyboard");
+    assert.equal(H1.superInput.value, "", label + ": the main chat's draft stays there when a topic opens");
+    H1.superInput.value = "话题里的半句";
+    H1.superInput.dispatchEvent({ type: "input", bubbles: true });
     H1.T.openThreadDrawer("e3", "e4", "e4");
-    assert.notEqual(H1.doc.activeElement, H1.tdInput, label + ": mobile switching thread drawer does not force-pop #td-input keyboard");
-    assert.equal(H1.tdInput.value, "", label + ": switching to fresh topic clears previous topic draft from view");
-    assert.equal(H1.tdSend.disabled, true, label + ": fresh topic send button disabled");
-    H1.tdInput.value = "话题二语音草稿";
-    H1.tdInput.dispatchEvent({ type: "input", bubbles: true });
-    // Passive restore (focusInput: false) must NOT force-focus keyboard
-    H1.tdInput.blur();
-    H1.T.openThreadDrawer("e1", "e2", "e2", { focusInput: false });
-    assert.notEqual(H1.doc.activeElement, H1.tdInput, label + ": passive route restore (focusInput:false) does not force-focus keyboard");
-    assert.equal(H1.tdInput.value, "话题一未发送语音草稿", label + ": switching back restores topic e1 draft");
-    assert.equal(H1.tdSend.disabled, false, label + ": restored topic draft enables #td-send");
+    assert.equal(H1.superInput.value, "", label + ": another topic starts with a draft of its own");
+    H1.T.openThreadDrawer("e1", "e2", "e2");
+    assert.equal(H1.superInput.value, "话题里的半句", label + ": the topic's draft is back with it");
     H1.T.closeThreadDrawer({ immediate: true });
-
-    // 2b) Desktop (non-narrow, fine pointer) openThreadDrawer focuses #td-input synchronously
-    const HDesk = createHarness(appSrc, { storage: makeStorage(), narrow: false, coarse: false });
-    HDesk.T.openThreadDrawer("e1", "e2", "e2");
-    assert.equal(HDesk.doc.activeElement, HDesk.tdInput, label + ": desktop openThreadDrawer focuses #td-input synchronously inside user gesture stack");
-    assert.equal(HDesk.tdInput._focusCount >= 1, true, label + ": desktop #td-input focus count incremented synchronously");
-    HDesk.T.closeThreadDrawer({ immediate: true });
+    assert.equal(H1.superInput.value, "刷新前主框语音长草稿\n第二行", label + ": the main chat's draft is back");
 
     // 3) Mobile narrow (<=760px) toggleInlineComment routes to bottom #re-draft and synchronously focuses #super-input (no mid-stream inline box)
     H1.T.toggleInlineComment("e3");
@@ -1066,13 +982,6 @@ async function runSuite(label, appSrc) {
     assert.equal(H2.superInput.value, "刷新前主框语音长草稿\n第二行", label + ": reload restores main composer draft verbatim");
     assert.ok(parseInt(H2.superInput.style.height, 10) > 36, label + ": reload restores main composer multiline height");
 
-    H2.T.openThreadDrawer("e1", "e2", "e2");
-    assert.equal(H2.tdInput.value, "话题一未发送语音草稿", label + ": reload restores thread e1 draft verbatim");
-    assert.equal(H2.tdSend.disabled, false, label + ": reload enables #td-send for restored thread draft");
-    H2.T.openThreadDrawer("e3", "e4", "e4");
-    assert.equal(H2.tdInput.value, "话题二语音草稿", label + ": reload restores thread e3 draft verbatim");
-    H2.T.closeThreadDrawer({ immediate: true });
-
     const HW2 = createHarness(appSrc, { storage: makeStorage(wideStorage.snapshot()), narrow: false, coarse: true });
     assert.equal(HW2.T.getInlineDraft("e3"), "原地评论刷新零丢字草稿\n第二行", label + ": reload hydrates inline draft map");
     HW2.T.toggleInlineComment("e3");
@@ -1093,7 +1002,7 @@ async function runSuite(label, appSrc) {
   process.exit(1);
 });
 `
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("voice IME polish tests failed: %v\n%s", err, string(out))
 	}

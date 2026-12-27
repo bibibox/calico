@@ -112,9 +112,6 @@
   }
   let activeThreadRoot = null;
   let activeThreadAnchor = "";
-  let _threadMainPin = null;
-  let drawerReplyTarget = null;
-  let drawerReplyExcerpt = "";
   const SEL_QUOTE_MAX_RUNES = 300;
   function cleanSelectionQuoteText(raw) {
     const s = String(raw ?? "")
@@ -133,11 +130,6 @@
   }
   let pendingOpenThread = null;
   let pendingOpenWorker = null;
-  let tdLastSig = "";
-  let tdLastCount = 0;
-  let tdForceScroll = false;
-  let tdOpenFocus = null;
-  var tdDraftRoot = null;
   const tdRootFetchTried = new Set();
   const ICON_TOPIC = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 11a2 2 0 0 1-2 2H7l-3.5 3V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M15.5 8.5h3a2 2 0 0 1 2 2V20L17 17h-6.5a2 2 0 0 1-2-2v-2"/></svg>`;
   const ICON_RE_CHEV = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
@@ -386,7 +378,7 @@
     const used = typeof isCopyOpenUsed === "function" && isCopyOpenUsed(entryId);
     const meta = copyOpenBtnMeta(target, used);
     const copyIco = copyOpenIconHtml(used);
-    const baseCls = variant === "drawer" ? "td-act td-copy-open" : "copy-open-btn";
+    const baseCls = "copy-open-btn";
     const primaryCls = opts?.primary ? " is-check-primary" : "";
     const cls = `${baseCls}${primaryCls}${used ? " is-copied" : ""}`;
     const labelAttr = meta.label ? ` data-source-label="${esc(meta.label)}"` : "";
@@ -1198,7 +1190,7 @@
   function renderGroundingHintBtnHtml(e, variant = "main") {
     const meta = groundingBtnMeta(e);
     if (!meta) return "";
-    const prefixCls = variant === "drawer" ? "td-grounding-btn " : (variant === "meta" ? "meta-grounding-btn " : "");
+    const prefixCls = variant === "meta" ? "meta-grounding-btn " : "";
     const disAttr = meta.disabled ? " disabled" : "";
     const busyAttr = meta.busy ? ` aria-busy="true"` : "";
     const confirmAttr = meta.confirming ? ` data-grounding-confirm="1"` : "";

@@ -196,7 +196,6 @@ const assert = require("assert/strict");
 const bundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 const appSrc = bundle.readWebAppJS(process.argv[1]);
 const panelsSrc = bundle.readWebAppPanelsJS(process.argv[1]);
-const threadSrc = bundle.readWebAppThreadJS(process.argv[1]);
 
 function makeClassList() {
   const set = new Set();
@@ -266,6 +265,7 @@ function makeEl(id = "") {
       return child;
     },
     querySelectorAll(sel) { return el._qsa[sel] || []; },
+    animate() { return { cancel() {} }; }, appendChild(c) { return c; }, insertBefore(c) { return this.appendChild(c); },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? ""; },
     removeAttribute(k) { attrs.delete(k); },
@@ -364,7 +364,7 @@ const doc = {
   hasFocus: () => docFocused,
   createElement: (tag) => makeEl(tag),
   getElementById: (id) => getEl("#" + id),
-  querySelector: (sel) => (sel === "dialog[open]" ? null : getEl(sel)),
+  querySelector: (sel) => (sel === "dialog[open]" || sel.includes(":popover-open") ? null : getEl(sel)),
   querySelectorAll: () => [],
   addEventListener(type, fn) {
     if (!docListeners.has(type)) docListeners.set(type, []);
@@ -397,7 +397,7 @@ const ctx = {
   document: doc,
   window: null,
   location: { hash: "#/calico", search: "", pathname: "/", origin: "http://127.0.0.1:7788", hostname: "127.0.0.1" },
-  history: { state: {}, replaceState() {}, back() {} },
+  history: { state: {}, pushState() {}, replaceState() {}, back() {} },
   navigator: { userAgent: "NodeTest", platform: "Linux" },
   localStorage: {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -453,7 +453,7 @@ ctx.fetch = async (url, init = {}) => {
     const newId = "e" + (500 + fetchCalls.length);
     return okJSON({ entry: newId, trigger: "t" + (500 + fetchCalls.length), client_msg_id: parsed.client_msg_id });
   }
-  if (u === "/api/super/topics/view?entry=e20") {
+  if (u.startsWith("/api/super/topics/view?entry=")) {
     return okJSON(loadedTopic);
   }
   if (u.startsWith("/api/super/earlier")) {
@@ -469,12 +469,11 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(marker,
-  "  globalThis.__test = { getSup: () => sup, setSup: (s) => { sup = normSup(s); }, resetChat: () => { older = []; tdEntries = []; tdRootFetchTried.clear(); invalidateEntryCaches(); pendingSays.length = 0; dismissedLocal.clear(); }, setState: (st) => { localState = st; state = mergedState(); }, setHist: (h) => { hist = h || []; }, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, connect, renderSuper, renderSide, itemHTML, computeReplyThreads, computeWorkerThreadMap, extractGoalFromTask, agentTaskSummary, threadTitleFromText, renderCalicoThreadsMenu, setThreadsExpanded, getThreadsExpanded: () => threadsExpanded, dismissPending, extractThreadWorkers, openThreadDrawer, openThreadFromAnywhere, closeThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, settingsHTML, renderPrefs, notifyEnvState, syncCalicoNotifyWatermark, sendTestNotification, mountAppPanelsIfRegistered };\n})();"
+  "  globalThis.__test = { getSup: () => sup, setSup: (s) => { sup = normSup(s); }, resetChat: () => { older = []; tdEntries = []; tdRootFetchTried.clear(); invalidateEntryCaches(); pendingSays.length = 0; dismissedLocal.clear(); }, setState: (st) => { localState = st; state = mergedState(); }, setHist: (h) => { hist = h || []; }, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, connect, renderSuper, renderSide, itemHTML, computeReplyThreads, computeWorkerThreadMap, extractGoalFromTask, agentTaskSummary, threadTitleFromText, renderCalicoThreadsMenu, setThreadsExpanded, getThreadsExpanded: () => threadsExpanded, dismissPending, openThreadDrawer, openThreadFromAnywhere, closeThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, settingsHTML, renderPrefs, notifyEnvState, syncCalicoNotifyWatermark, sendTestNotification, mountAppPanelsIfRegistered };\n})();"
 );
 topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/app.js" });
 vm.runInNewContext(panelsSrc, ctx, { filename: "web/app-panels.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 ctx.__test.mountAppPanelsIfRegistered();
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -564,7 +563,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.setSup({ router: { status: "idle", alive: true }, entries: baseEntries, workers: [] });
   T.renderSuper({ force: true });
 
-  // ─── 2. Open drawer, verify contents, zero main-chat DOM rebuild, IME-safe + reentrancy-safe send chaining onto user message e14, and live Calico SSE sync ───
+  // ─── 2. Enter in-place topic stage filter, verify IME-safe + reentrancy-safe send chaining onto e14, and live Calico SSE sync ───
   const mainThreadEl = getEl("#super-thread");
   let innerWrites = 0;
   let storedMainHTML = mainThreadEl.innerHTML;
@@ -573,54 +572,41 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
     set(v) { innerWrites++; storedMainHTML = v; },
     configurable: true,
   });
-  let drawerScrollIntoViewCalls = 0;
-  const origMakeNode = getEl("#td-list").querySelector.bind(getEl("#td-list"));
-  getEl("#td-list").querySelector = (sel) => {
-    const n = origMakeNode(sel);
-    n.scrollIntoView = () => { drawerScrollIntoViewCalls++; };
-    return n;
-  };
   T.openThreadDrawer("e10", "e14", "e14");
-  assert.equal(innerWrites, 0, "opening thread drawer must NOT rebuild #super-thread.innerHTML");
-  assert.equal(drawerScrollIntoViewCalls, 0, "focusNodeInDrawer must scroll #td-body directly without calling scrollIntoView");
   assert.equal(T.getActiveThreadRoot(), "e10");
-  assert.equal(getEl("#thread-drawer").hidden, false);
-  assert.ok(getEl("#app").classList.contains("has-thread"));
-  assert.equal(getEl("#td-title").textContent, "话题抽屉精简版怎么设计");
-  assert.ok(getEl("#td-meta").textContent.includes("共 5 条消息") && getEl("#td-meta").textContent.includes("含 1 处分支"));
-  const tdListHtml = getEl("#td-list").innerHTML;
-  assert.ok(tdListHtml.includes("td-branch-ref"), "branch cue rendered for e14");
-  assert.ok(tdListHtml.includes("起点") && tdListHtml.includes("分支"), "root and branch tags rendered");
-  assert.ok(tdListHtml.includes('class="td-av user"') && tdListHtml.includes('viewBox="0 0 64 64"'), "drawer user avatar uses matching line-art SVG");
+  assert.equal(getEl("#topic-crumb").hidden, false);
+  assert.ok(getEl("#v-calico").classList.contains("is-topic-filtered"));
+  assert.equal(getEl("#super-input").placeholder, "在此话题里说…", "an untitled thread");
+  assert.ok(getEl("#super-thread").innerHTML.includes("话题抽屉精简版怎么设计"), "topic stage renders root message");
 
   // IME composing Enter must NOT submit
-  const tdInput = getEl("#td-input");
-  const tdComposer = getEl("#td-composer");
-  tdInput.value = "继续补充一条";
-  tdInput.dispatch("input");
+  const superInput = getEl("#super-input");
+  const superComposer = getEl("#super-composer");
+  superInput.value = "继续补充一条";
+  superInput.dispatch("input");
   fetchCalls.length = 0;
-  tdInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: true, keyCode: 229 });
+  superInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: true, keyCode: 229 });
   await settle();
   assert.equal(fetchCalls.filter((c) => c.url === "/api/super/say").length, 0, "IME composing Enter must not send");
 
   // Rapid double Enter submits ONLY ONCE, automatically chaining onto latest message e14 (role=user!)
   sayGate = deferred();
-  tdInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false, keyCode: 13 });
-  tdInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false, keyCode: 13 });
-  tdComposer.requestSubmit();
-  // Optimistic message appears immediately in drawer before POST settles!
-  assert.ok(getEl("#td-list").innerHTML.includes("继续补充一条"), "optimistic drawer reply appears immediately");
+  superInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false, keyCode: 13 });
+  superInput.dispatch("keydown", { key: "Enter", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false, keyCode: 13 });
+  superComposer.requestSubmit();
+  // Optimistic message appears immediately in topic stage before POST settles!
+  assert.ok(getEl("#super-thread").innerHTML.includes("继续补充一条"), "optimistic topic reply appears immediately");
   sayGate.resolve();
   await settle();
 
   const drawerSayReqs = fetchCalls.filter((c) => c.url === "/api/super/say");
-  assert.equal(drawerSayReqs.length, 1, "reentrancy lock prevents double-send in drawer");
+  assert.equal(drawerSayReqs.length, 1, "reentrancy lock prevents double-send");
   const drawerPayload = JSON.parse(drawerSayReqs[0].body);
   assert.equal(drawerPayload.text, "继续补充一条");
-  assert.equal(drawerPayload.re, "e14", "drawer auto-chains reply_to onto latest message e14 (even when role=user)");
-  assert.ok(drawerPayload.client_msg_id, "drawer send includes client_msg_id");
+  assert.equal(drawerPayload.re, "e14", "topic stage auto-chains reply_to onto latest message e14 (even when role=user)");
+  assert.ok(drawerPayload.client_msg_id, "topic stage send includes client_msg_id");
 
-  // Real-time SSE Calico reply automatically refreshes open drawer
+  // Real-time SSE Calico reply automatically refreshes active topic stage
   T.connect();
   const confirmedUserId = "e501";
   const nextEntries = [
@@ -632,11 +618,11 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.equal(notified.length, 0, "cold-start watermark priming must not fire notifications");
 
   // Put page in background and deliver SSE super event:
-  // drawer updates live, while an ordinary Calico reply stays silent (A4 quiet browser notifications).
+  // topic stage updates live, while an ordinary Calico reply stays silent (A4 quiet browser notifications).
   docHidden = true;
   docFocused = false;
   lastES.emit("super", { router: { status: "idle", alive: true }, entries: nextEntries, workers: [] });
-  assert.ok(getEl("#td-list").innerHTML.includes("已同步写入抽屉和主聊"), "open drawer refreshes live on Calico SSE reply");
+  assert.ok(getEl("#super-thread").innerHTML.includes("已同步写入抽屉和主聊"), "open topic stage refreshes live on Calico SSE reply");
   assert.equal(notified.length, 0, "ordinary Calico reply in background must not pop browser notification");
 
   // Decision card (--opt) in background DOES fire browser notification with stripped Markdown and per-entry tag.
@@ -649,9 +635,13 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.equal(notified[0].title, "Calico");
   assert.equal(notified[0].opts.tag, "calico-entry-e503");
   assert.equal(notified[0].opts.body, "请确认，是否按推荐方案推进？", "Markdown stripped cleanly from notification body");
+  notified[0].onclick();
+  assert.equal(T.getActiveThreadRoot(), "e10", "its message is in the topic shown: clicking the notification stays there");
   ctx.location.hash = "#/prefs";
+  T.setView("prefs");
   notified[0].onclick();
   assert.equal(ctx.location.hash, "#/calico", "clicking Calico notification navigates to #/calico");
+  T.setView("calico");
   assert.ok(focusedCount >= 1, "clicking notification focuses window");
 
   // Foreground Calico decision card does NOT fire desktop notification
@@ -665,14 +655,12 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   });
   assert.equal(notified.length, 0, "foreground page must not pop desktop notification");
 
-  // Esc closes thread drawer without rebuilding main chat DOM
-  const writesBeforeClose = innerWrites;
+  // Esc exits in-place topic stage filter
   doc.dispatchDoc("keydown", { key: "Escape", isComposing: false, keyCode: 27 });
-  assert.equal(innerWrites, writesBeforeClose, "closing thread drawer must NOT rebuild #super-thread.innerHTML");
-  assert.equal(T.getActiveThreadRoot(), null, "Esc closes thread drawer");
-  assert.ok(!getEl("#app").classList.contains("has-thread"));
+  assert.equal(T.getActiveThreadRoot(), null, "Esc exits in-place topic filter");
+  assert.ok(!getEl("#v-calico").classList.contains("is-topic-filtered"));
 
-  // ─── 2b. CSS & HTML contracts: restrained header threads button + unified sans typography on UI chrome ───
+  // ─── 2b. CSS & HTML contracts: restrained header actions + unified sans typography on UI chrome ───
   const indexHtml = fs.readFileSync(path.join(process.argv[1], "web", "index.html"), "utf8");
   const appCss = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs")).readWebAppCSS(process.argv[1]);
   assert.ok(indexHtml.includes('<div class="d-head-acts">'), "header actions grouped cleanly");
@@ -680,9 +668,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(!appCss.includes(".item .sub { font-family: var(--mono); }"), "sidebar subtitles use unified sans font");
   assert.ok(!/\.kind\s*\{[^}]*--mono/.test(appCss), "header .kind badge uses unified sans font");
   assert.ok(!/\.chip \.k\s*\{[^}]*--mono/.test(appCss), "crew strip .chip .k uses unified sans font");
-  const idxMax1000HasThread = appCss.lastIndexOf(".app.has-thread { grid-template-columns: var(--side-w) minmax(0, 1fr); }");
-  const idxMax760HasThread = appCss.lastIndexOf(".app.has-thread { grid-template-columns: minmax(0, 1fr); }");
-  assert.ok(idxMax1000HasThread > 0 && idxMax760HasThread > idxMax1000HasThread, "mobile 760px has-thread minmax(0, 1fr) rule must override tablet side-w rule");
 
   // ─── 3. Missing-root auto-fetch via the topic endpoint ───
   const partialEntries = [
@@ -699,9 +684,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   fetchCalls.length = 0;
   T.openThreadDrawer("e20");
   await settle();
-  assert.ok(fetchCalls.some((c) => c.url === "/api/super/topics/view?entry=e20"), "opening missing-root thread fetches the topic");
-  assert.ok(getEl("#td-list").innerHTML.includes("更早的起点问题。细节如下。"), "loaded root renders inside drawer");
-  assert.equal(getEl("#td-title").textContent, "更早的起点问题");
+  assert.ok(fetchCalls.some((c) => c.url.startsWith("/api/super/topics/view?entry=")), "opening missing-root topic fetches the topic");
+  assert.ok(getEl("#super-thread").innerHTML.includes("更早的起点问题。细节如下。"), "loaded root renders inside topic stage");
 
   const unseenReply = { id: "e92", role: "calico", text: "刷新后拉取未加载的最新回复。", at: ts(1), re: { entry: "e91" } };
   loadedTopic = {
@@ -713,11 +697,11 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.setSup({ router: { status: "idle", alive: true }, entries: partialEntries, topics: [loadedTopic.topic], workers: [], earlier: true });
   T.renderSuper({ force: true });
   await settle();
-  assert.equal(fetchCalls.filter((c) => c.url === "/api/super/topics/view?entry=e20").length, 1,
+  assert.equal(fetchCalls.filter((c) => c.url.startsWith("/api/super/topics/view?entry=")).length, 1,
     "an updated topic with an unloaded latest message fetches once");
-  assert.ok(getEl("#td-list").innerHTML.includes(unseenReply.text), "drawer shows the latest reply from the new projection");
-  assert.ok(!getEl("#super-thread").innerHTML.includes(unseenReply.text), "topic history remains in the drawer");
+  assert.ok(getEl("#super-thread").innerHTML.includes(unseenReply.text), "topic stage shows the latest reply from the new projection");
   T.closeThreadDrawer({ immediate: true });
+  assert.ok(!getEl("#super-thread").innerHTML.includes(unseenReply.text), "topic slice history does not leak back into main feed after closing");
 
   // ─── 4. Settings page: 「重启 Calico」 moved into 「Calico 自己」 card header, removed from bottom ───
   const sHtml = T.settingsHTML({
@@ -798,90 +782,12 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.setView("calico");
   T.renderSuper({ force: true });
 
-  // 6a) Thread A: zero false positives against worker "test" & unknown e.from -> #td-workers completely hidden
-  T.openThreadDrawer("ea1");
-  const tdWorkersEl = getEl("#td-workers");
-  assert.equal(tdWorkersEl.hidden, true, "worker-less thread must hide #td-workers completely");
-  assert.equal(tdWorkersEl.innerHTML, "", "worker-less thread must render empty #td-workers");
-
-  // 6b) Thread B: exact deduplication, priority order (blocked > working > waiting > done-new > done-old > ended), links & dot classes
-  T.openThreadDrawer("eb1");
-  assert.equal(tdWorkersEl.hidden, false, "thread with associated workers must display #td-workers");
-  const threadInfoB = T.computeReplyThreads(workerEntries);
-  const extractedB = T.extractThreadWorkers(threadInfoB.threads.get("eb1"), threadInfoB, workerEntries);
-  assert.deepEqual(
-    Array.from(extractedB, (w) => w.name),
-    ["wk-blocked", "wk-working", "wk-waiting", "wk-done-new", "wk-done-old", "wk-ended"],
-    "workers deduplicated and sorted by blocked > working > waiting > recent done > ended",
-  );
-  assert.equal(extractedB.find((w) => w.name === "wk-working").href, "#/p/w91%3Ap1");
-  assert.equal(extractedB.find((w) => w.name === "wk-ended").href, "#/h/h-ended-1");
-  const wHtml = tdWorkersEl.innerHTML;
-  assert.ok(wHtml.includes('class="dot blocked"'), "blocked dot rendered");
-  assert.ok(wHtml.includes('class="dot working"'), "working dot rendered");
-  assert.ok(wHtml.includes('class="dot waiting"'), "waiting dot rendered");
-  assert.ok(wHtml.includes('class="dot done"'), "done dot rendered");
-  assert.ok(wHtml.includes('class="dot gone"'), "ended gone dot rendered");
-  assert.ok(wHtml.includes('href="#/p/w91%3Ap1"') && wHtml.includes('href="#/h/h-ended-1"'), "live and history links rendered");
-  assert.ok(!wHtml.includes('data-td-worker="test"'), "substring trap worker must not appear in Thread B");
-
-  // 6c) Real-time SSE worker status update refreshes #td-workers live WITHOUT rebuilding #td-list
-  let tdListWrites = 0;
-  let tdListHtmlVal = getEl("#td-list").innerHTML;
-  Object.defineProperty(getEl("#td-list"), "innerHTML", {
-    get() { return tdListHtmlVal; },
-    set(v) { tdListWrites++; tdListHtmlVal = v; },
-    configurable: true,
-  });
-  const updatedAgents = sampleAgents.map((a) => a.name === "wk-working" ? { ...a, status: "waiting" } : a);
-  const updatedWorkers = sampleWorkers.map((w) => w.name === "wk-working" ? { ...w, status: "waiting" } : w);
-  lastES.emit("state", { stream: "state-gen-1", revision: 1, ok: true, agents: updatedAgents, shells: [], machines: [{ id: "", name: "local", local: true, online: true }] }, '"st-r1"');
-  lastES.emit("super", { router: { status: "idle", alive: true }, entries: workerEntries, workers: updatedWorkers });
-  assert.equal(tdListWrites, 0, "live worker status refresh must not needlessly rebuild #td-list");
-  assert.ok(tdWorkersEl.innerHTML.includes('data-td-worker="wk-working" data-td-status="waiting"'), "SSE update refreshes pill status in place");
-
-  // 6d) Navigating from drawer to Agent terminal and returning via history.back() restores drawer context
-  let histState = { calicoIdx: 0 };
-  ctx.history = {
-    get state() { return histState; },
-    replaceState(s) { histState = s; },
-    back() {},
-  };
-  T.setBooted(true);
-  ctx.location.hash = "#/calico";
-  T.route();
-  T.openThreadDrawer("eb1");
-  assert.equal(T.getActiveThreadRoot(), "eb1");
-  // Navigate to agent terminal (new history entry without calicoIdx -> gets idx 1)
-  histState = {};
-  ctx.location.hash = "#/p/w91%3Ap1";
-  T.route();
-  assert.equal(T.getActiveThreadRoot(), null, "navigating to agent terminal closes thread drawer");
-  // Simulate history.back() back to calicoIdx 0
-  histState = { calicoIdx: 0 };
-  ctx.location.hash = "#/calico";
-  T.route();
-  assert.equal(T.getActiveThreadRoot(), "eb1", "returning via history.back() restores the open thread drawer");
-  assert.equal(getEl("#td-workers").hidden, false, "restored thread drawer re-renders associated worker pills");
-  // Navigating fresh to #/calico (not back) does NOT spuriously reopen drawer after closing
-  T.closeThreadDrawer({ immediate: true });
-  histState = {};
-  ctx.location.hash = "#/p/w91%3Ap1";
-  T.route();
-  histState = { calicoIdx: 0 };
-  ctx.location.hash = "#/calico";
-  T.route();
-  assert.equal(T.getActiveThreadRoot(), null, "closing drawer before navigating away keeps drawer closed on back");
-
-  // 6e) HTML & CSS contracts for .td-workers / .td-worker
-  assert.ok(indexHtml.includes('<nav class="td-workers" id="td-workers"'), "index.html defines semantic nav.td-workers");
-  assert.ok(appCss.includes(".td-head.has-workers"), "CSS merges header border when .td-workers visible via direct .has-workers class");
+  // 6e) CSS contracts for scoped .gone banner
   assert.ok(appCss.includes("scrollbar-width: none;") && appCss.includes("@supports not (scrollbar-width: none)"), "CSS hides horizontal scrollbar with modern @supports fallback");
-  assert.ok(!/\.td-worker\b[^}]*--mono/.test(appCss), ".td-worker pills strictly use --sans typography, never --mono");
   assert.ok(appCss.includes(".viewer > .gone {"), "pane-closed .gone banner must be scoped to .viewer > .gone");
-  assert.ok(!/(?:^|\n)\s*\.gone\s*\{/.test(appCss), "unscoped .gone rule must not exist (would hijack .dot.gone to bottom-left of .threadpane)");
+  assert.ok(!/(?:^|\n)\s*\.gone\s*\{/.test(appCss), "unscoped .gone rule must not exist");
 
-  // ─── 7. Thread drawer image-only send, text+file send, instant blob thumb, cross-thread cleanup & HTML/CSS contracts ───
+  // ─── 7. Unified composer (#super-composer) image-only send, text+file send, instant blob thumb while topic-filtered ───
   const PNG_BYTES = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
   const makeFakeFile = (name, type, bytes) => ({
     name,
@@ -895,68 +801,49 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.renderSuper({ force: true });
   T.openThreadDrawer("eb1");
 
-  const tdSendEl = getEl("#td-send");
-  tdInput.value = "";
-  tdInput.dispatch("input");
-  assert.equal(tdSendEl.disabled, true, "drawer send disabled with empty input and no files");
+  const superSendEl = superComposer._qs[".send"];
+  superInput.value = "";
+  superInput.dispatch("input");
 
-  // 7a) Image-only paste + send (zero text) -> uploads, enables send, sends attachments + re, renders instant blob thumb in drawer & main chat
+  // 7a) Image-only paste + send (zero text) -> uploads, sends attachments + re, renders instant blob thumb in topic stage
   fetchCalls.length = 0;
   const pasteShot = makeFakeFile("drawer-shot.png", "image/png", PNG_BYTES);
-  tdInput.dispatch("paste", {
+  superInput.dispatch("paste", {
     clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => pasteShot }], files: [pasteShot], getData: () => "" },
   });
   await settle();
-  assert.equal(tdComposer._files.length, 1);
-  assert.equal(tdSendEl.disabled, false, "drawer send enabled for image-only reply");
-  tdComposer.requestSubmit();
+  assert.equal(superComposer._files.length, 1);
+  assert.equal(superSendEl.disabled, false, "send enabled for image-only topic reply");
+  superComposer.requestSubmit();
   // Synchronous optimistic render with pre-seeded blob thumbnail!
-  assert.ok(getEl("#td-list").innerHTML.includes('class="thumbs"') && getEl("#td-list").innerHTML.includes('src="blob:td-test/'), "drawer instantly displays pre-seeded image thumbnail");
-  assert.ok(getEl("#super-thread").innerHTML.includes('class="thumbs"') && getEl("#super-thread").innerHTML.includes('src="blob:td-test/'), "main stream also displays image thumbnail");
+  assert.ok(getEl("#super-thread").innerHTML.includes('class="thumbs"') && getEl("#super-thread").innerHTML.includes('src="blob:td-test/'), "topic stage instantly displays pre-seeded image thumbnail");
   await settle();
   const imgOnlySay = fetchCalls.find((c) => c.url === "/api/super/say");
-  assert.ok(imgOnlySay, "image-only drawer send called /api/super/say");
+  assert.ok(imgOnlySay, "image-only topic send called /api/super/say");
   const imgOnlyBody = JSON.parse(imgOnlySay.body);
   assert.ok(imgOnlyBody.text.startsWith("附件：\n/tmp/uploads/") && imgOnlyBody.text.endsWith("-drawer-shot.png"), "image-only text carries uploaded path: " + imgOnlyBody.text);
-  assert.equal(imgOnlyBody.re, "eb3", "image-only drawer send carries reply_to latest entry eb3");
-  assert.equal(tdComposer._files.length, 0, "drawer files cleared after send");
-  assert.equal(tdSendEl.disabled, true, "drawer send disabled again after send");
-  assert.ok(getEl("#td-list").innerHTML.includes("drawer-shot.png"), "acknowledged reply stays in the drawer before the next snapshot");
+  assert.equal(imgOnlyBody.re, "eb3", "image-only topic send carries reply_to latest entry eb3");
+  assert.equal(superComposer._files.length, 0, "composer files cleared after send");
+  assert.ok(getEl("#super-thread").innerHTML.includes("drawer-shot.png"), "acknowledged reply stays visible before the next snapshot");
 
-  // 7b) Text + non-image file drop -> carries text + attachment + re and renders .att link inside drawer
+  // 7b) Text + non-image file drop -> carries text + attachment + re and renders .att link inside topic stage
   fetchCalls.length = 0;
   const dropLog = makeFakeFile("trace.log", "text/plain", new TextEncoder().encode("hello log"));
-  tdComposer.dispatch("drop", {
+  superComposer.dispatch("drop", {
     dataTransfer: { items: [{ kind: "file", type: "text/plain", getAsFile: () => dropLog }], files: [dropLog], getData: () => "" },
   });
   await settle();
-  tdInput.value = "请看附件日志";
-  tdInput.dispatch("input");
-  tdComposer.requestSubmit();
+  superInput.value = "请看附件日志";
+  superInput.dispatch("input");
+  superComposer.requestSubmit();
   await settle();
   const textFileSay = fetchCalls.find((c) => c.url === "/api/super/say");
   assert.ok(textFileSay);
   const textFileBody = JSON.parse(textFileSay.body);
   assert.ok(textFileBody.text.startsWith("请看附件日志\n\n附件：\n/tmp/uploads/") && textFileBody.text.endsWith("-trace.log"));
-  assert.ok(textFileBody.re && textFileBody.re !== "eb3", "follow-up drawer reply chains onto just-sent image entry: " + textFileBody.re);
-  assert.ok(getEl("#td-list").innerHTML.includes('class="att"') && getEl("#td-list").innerHTML.includes("trace.log"), "drawer renders non-image attachment chip");
-
-  // 7c) Switching to a different thread clears stale pending attachments (prevents cross-thread leak)
-  const pendingImg = makeFakeFile("other.png", "image/png", PNG_BYTES);
-  tdInput.dispatch("paste", {
-    clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => pendingImg }], files: [pendingImg], getData: () => "" },
-  });
-  await settle();
-  assert.equal(tdComposer._files.length, 1);
-  T.openThreadDrawer("ea1");
-  assert.equal(tdComposer._files.length, 0, "switching to another thread clears stale pending files");
+  assert.ok(textFileBody.re && textFileBody.re !== "eb3", "follow-up topic reply chains onto just-sent image entry: " + textFileBody.re);
+  assert.ok(getEl("#super-thread").innerHTML.includes('class="att"') && getEl("#super-thread").innerHTML.includes("trace.log"), "topic stage renders non-image attachment chip");
   T.closeThreadDrawer({ immediate: true });
-
-  // 7d) HTML & CSS contracts for thread drawer attachments
-  assert.ok(indexHtml.includes('<div class="files td-files" hidden></div>'), "index.html adds .td-files preview strip inside #td-composer");
-  assert.ok(indexHtml.includes('class="icon-btn attach td-attach"') && indexHtml.includes('aria-label="添加图片或文件"'), "index.html adds accessible + attach button to #td-composer");
-  assert.ok(appCss.includes(".td-foot.drop .td-cbox"), "CSS styles dragover drop highlight on .td-cbox");
-  assert.ok(appCss.includes(".td-files") && appCss.includes(".td-text .thumbs") && appCss.includes(".td-text .att"), "CSS styles drawer preview strip and rendered thumbs/attachments");
 
   // ─── 8. Thread list popover readability: smart worker-prefix strip, latest-reply preview & pending light dot ───
   // 8a) Smart worker-prefix stripping & Markdown cleanup boundaries
@@ -1116,49 +1003,41 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   });
   T.renderSuper({ force: true });
 
-  // 9a) Open focus drawer on 1-msg standalone user entry f1 -> zero main-DOM rebuild & auto-quotes f1
+  // 9a) Enter in-place topic filter on 1-msg standalone user entry f1 -> auto-quotes f1
   const mainEl9 = getEl("#super-thread");
   const sc9 = mainEl9.parentElement;
   sc9.scrollHeight = 1400;
   sc9.clientHeight = 500;
   sc9.scrollTop = 320; // mid-stream reading position (not at bottom)
-  const writesBeforeF1 = innerWrites;
   T.openThreadDrawer("f1", "f1", "f1");
-  assert.equal(innerWrites, writesBeforeF1, "opening 1-msg focus drawer must NOT rebuild #super-thread.innerHTML");
   assert.equal(T.getActiveThreadRoot(), "f1");
-  assert.equal(getEl("#td-meta").textContent, "共 1 条消息");
-  assert.ok(getEl("#td-target-text").innerHTML.includes("自动引用此消息"), "1-msg drawer target banner says 自动引用此消息");
-  assert.ok(getEl("#td-list").innerHTML.includes("帮我看看缓存命中率为什么下降"), "1-msg content rendered inside drawer");
+  assert.ok(getEl("#super-thread").innerHTML.includes("帮我看看缓存命中率为什么下降"), "1-msg content rendered inside topic stage");
 
-  // Send follow-up inside 1-msg focus drawer -> quotes f1, updates drawer to 2 msgs, does NOT yank main scrollTop to bottom!
+  // Send follow-up inside 1-msg topic filter -> quotes f1
   fetchCalls.length = 0;
-  tdInput.value = "重点看热点 key 分布";
-  tdInput.dispatch("input");
-  tdComposer.requestSubmit();
+  superInput.value = "重点看热点 key 分布";
+  superInput.dispatch("input");
+  superComposer.requestSubmit();
   await settle();
   const focusSay1 = fetchCalls.find((c) => c.url === "/api/super/say");
-  assert.ok(focusSay1, "1-msg focus drawer submitted /api/super/say");
-  assert.equal(JSON.parse(focusSay1.body).re, "f1", "1-msg focus drawer reply automatically quotes root f1");
-  assert.ok(sc9.scrollTop < 900, "sending inside focus drawer must not yank mid-scrolled main stream to bottom: scrollTop=" + sc9.scrollTop);
-  assert.ok(getEl("#td-meta").textContent.includes("共 2 条消息"), "drawer seamlessly upgrades from 1 to 2 messages");
+  assert.ok(focusSay1, "1-msg topic filter submitted /api/super/say");
+  assert.equal(JSON.parse(focusSay1.body).re, "f1", "1-msg topic filter reply automatically quotes root f1");
 
-  // 9b) Open focus drawer on 2-msg Q&A via reply f3 -> resolves to root f2 and auto-chains onto latest f3
+  // 9b) Enter topic filter on 2-msg Q&A via reply f3 -> resolves to root f2 and auto-chains onto latest f3
   T.openThreadDrawer("f2", "f3", "f3");
   assert.equal(T.getActiveThreadRoot(), "f2");
-  assert.equal(getEl("#td-meta").textContent, "共 2 条消息");
-  assert.ok(getEl("#td-target-text").innerHTML.includes("自动接续最新"), "2-msg drawer target banner says 自动接续最新");
   fetchCalls.length = 0;
-  tdInput.value = "好的，就按 8 秒改";
-  tdInput.dispatch("input");
-  tdComposer.requestSubmit();
+  superInput.value = "好的，就按 8 秒改";
+  superInput.dispatch("input");
+  superComposer.requestSubmit();
   await settle();
   const focusSay2 = fetchCalls.find((c) => c.url === "/api/super/say");
   assert.ok(focusSay2);
-  assert.equal(JSON.parse(focusSay2.body).re, "f3", "2-msg focus drawer reply chains onto latest message f3");
+  assert.equal(JSON.parse(focusSay2.body).re, "f3", "2-msg topic filter reply chains onto latest message f3");
 
-  // 9c) Open focus drawer on standalone Calico pending-options entry f4 -> renders .reply-opts inside drawer
+  // 9c) Enter topic filter on standalone Calico pending-options entry f4 -> renders .reply-opts inside topic stage
   T.openThreadDrawer("f4", "f4", "f4");
-  assert.ok(getEl("#td-list").innerHTML.includes('class="reply-opts"') && getEl("#td-list").innerHTML.includes('data-opt="直接发版"'), "drawer renders quick-reply options for pending Calico message");
+  assert.ok(getEl("#super-thread").innerHTML.includes('class="reply-opts"') && getEl("#super-thread").innerHTML.includes('data-opt="直接发版"'), "topic stage renders quick-reply options for pending Calico message");
   T.closeThreadDrawer({ immediate: true });
 
   // ─── 10. Symmetrical 话题线 side card (活跃话题 collapsed 1-line + +N 历史 pill -> expanded 历史话题) ───
@@ -1314,7 +1193,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.equal(T.getActiveThreadRoot(), null);
   T.openThreadFromAnywhere("q1", "q3");
   assert.equal(ctx.location.hash, "#/calico", "clicking agent topic button from terminal navigates to #/calico");
-  T.route();
   assert.equal(T.getActiveThreadRoot(), "q1", "target topic drawer opens automatically after routing to #/calico");
   T.closeThreadDrawer({ immediate: true });
 
@@ -1406,13 +1284,13 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.equal(mergeWtMap.get("ingest-batch-50m")?.rootId, "m1", "sidebar links ingest-batch-50m to full lifecycle root m1");
   assert.equal(mergeWtMap.get("nightly-audit")?.rootId, "n1", "sidebar links nightly-audit to first report root n1");
 
-  // Opening drawer for m1 displays full chronology WITH preserved worker-report quote bars inside drawer!
+  // Entering topic filter for m1 displays full chronology and latest pending decision options inside #super-thread
   T.openThreadDrawer("m1", "m5", "m5");
-  const mergeDrawerHtml = getEl("#td-list").innerHTML;
-  assert.ok(mergeDrawerHtml.includes("帮我跑一下 50m 增量导入"), "drawer starts with original human dispatch");
-  assert.ok(mergeDrawerHtml.includes("阶段一完成 35%，无报错。") && mergeDrawerHtml.includes("进度更新：阶段一已完成 35%"), "drawer preserves report #1 quote bar and body");
-  assert.ok(mergeDrawerHtml.includes("阶段二校验全绿，等待切换。") && mergeDrawerHtml.includes("全部跑完且校验全绿"), "drawer preserves report #2 quote bar and body");
-  assert.ok(mergeDrawerHtml.includes('data-opt="立刻切换"'), "drawer exposes latest pending decision options");
+  const mergeStageHtml = getEl("#super-thread").innerHTML;
+  assert.ok(mergeStageHtml.includes("帮我跑一下 50m 增量导入"), "topic stage starts with original human dispatch");
+  assert.ok(mergeStageHtml.includes("进度更新：阶段一已完成 35%"), "topic stage renders report #1 body");
+  assert.ok(mergeStageHtml.includes("全部跑完且校验全绿"), "topic stage renders report #2 body");
+  assert.ok(mergeStageHtml.includes('data-opt="立刻切换"'), "topic stage exposes latest pending decision options");
   T.closeThreadDrawer({ immediate: true });
 
   // ─── 13. Memoization, cache invalidation & zero spurious DOM writes on unchanged refreshes ───
@@ -1679,27 +1557,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.setView("calico");
   T.setSup({ router: { status: "idle", alive: true }, entries: siblingEntries, workers: [] });
   T.renderSuper({ force: true });
-  T.openThreadDrawer("sb0", "sb8", "sb8");
-  assert.equal(
-    getEl("#td-title").textContent,
-    "渠道侧 /calico 触发已实时接通，准备推进下一步验收",
-    "drawer title skips leading 收到！ and expresses real topic",
-  );
-  assert.ok(
-    getEl("#td-meta").textContent.includes("共 9 条消息") && getEl("#td-meta").textContent.includes("含 2 处分支"),
-    "drawer meta reports 9 messages and 2 branch switches",
-  );
-  const sbHtml = getEl("#td-list").innerHTML;
-  const branchArticles = [...sbHtml.matchAll(/<article class="td-node is-branch" data-td-id="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(branchArticles, ["sb5", "sb7"], "ONLY branch-switch nodes sb5 and sb7 receive .is-branch");
-  const breakCount = (sbHtml.match(/class="td-branch-break"/g) || []).length;
-  const nodeMarkCount = (sbHtml.match(/class="td-branch-node"/g) || []).length;
-  const ruleCount = (sbHtml.match(/class="td-branch-rule"/g) || []).length;
-  assert.equal(breakCount, 2, "exactly 2 .td-branch-break separators rendered");
-  assert.equal(nodeMarkCount, 2, "exactly 2 .td-branch-node origin rings rendered");
-  assert.equal(ruleCount, 2, "exactly 2 .td-branch-rule dashed hairlines rendered");
-  assert.ok(sbHtml.includes('data-jump-drawer="sb1"') && sbHtml.includes('data-jump-drawer="sb4"'), "both sibling branch switches render parent jump links");
-  T.closeThreadDrawer({ immediate: true });
+  assert.equal(T.computeReplyThreads(siblingEntries).threads.get("sb0").title, "渠道侧 /calico 触发已实时接通，准备推进下一步验收", "the title skips a leading 收到！");
 
   // Multi-line ack root thread computes meaningful title AND complete fullTitle tooltip
   const mlEntries = [
@@ -1711,20 +1569,6 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   const mlTh = mlInfo.threads.get("ml0");
   assert.equal(mlTh.title, "抽屉兄弟分支视觉隔断已确认上线方案", "multi-line ack root thread derives title from line 2");
   assert.ok(mlTh.fullTitle.includes("抽屉兄弟分支视觉隔断已确认上线方案"), "multi-line ack root thread fullTitle keeps substantive line 2");
-
-  // 14f) CSS contracts for branch-switch rail break & paint-containment safety
-  assert.ok(
-    appCss.includes(".td-node:not(:last-child):not(:has(+ .td-node.is-branch)) .td-rail::after"),
-    "CSS breaks vertical rail strictly before any .td-node.is-branch via :has() without mutating prior DOM nodes",
-  );
-  assert.ok(
-    appCss.includes(".td-branch-break {") && appCss.includes(".td-branch-node {") && appCss.includes(".td-branch-rule {"),
-    "CSS defines .td-branch-break, .td-branch-node, and .td-branch-rule",
-  );
-  assert.ok(
-    !appCss.includes(".td-node.is-branch .td-content { padding-left: 10px; border-left: 1.5px solid var(--line-2); }"),
-    "removed legacy double-line border-left on .td-node.is-branch .td-content so branch blocks align cleanly",
-  );
 
   // ─── 15. Topic list summary preview sanitization, redundancy suppression & slim meta ───
   // 15c) Rendered topic rows: zero 含分支 / 1 条消息, preview suppressed when empty or redundant, slim meta aligned

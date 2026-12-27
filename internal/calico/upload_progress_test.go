@@ -27,7 +27,6 @@ const assert = require("assert");
 const webBundleRoot = path.resolve(path.dirname(process.argv[1]), "..");
 const webBundle = require(path.resolve(webBundleRoot, "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebInlinedAppJS(webBundleRoot);
-const threadSrc = webBundle.readWebAppThreadJS(webBundleRoot);
 const i18nSrc = fs.readFileSync(process.argv[2], "utf8");
 const cssSrc = webBundle.readWebAsset(process.argv[3]);
 
@@ -366,10 +365,8 @@ vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
 
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker));
-const instrumented = appSrc.replace(marker, "  globalThis.__test = { setHubs(h){ hubs = h; }, setWdPane(id){ wdPaneId = id; }, mountAppThreadIfRegistered };\n})();");
+const instrumented = appSrc.replace(marker, "  globalThis.__test = { setHubs(h){ hubs = h; }, setWdPane(id){ wdPaneId = id; } };\n})();");
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
-ctx.__test.mountAppThreadIfRegistered();
 
 const flush = () => new Promise((r) => setImmediate(r));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
@@ -576,27 +573,26 @@ function makeFile(name, sizeBytes = 4096, type = "video/mp4") {
   form._clearFiles();
   assert.equal(xhrInstances[1].aborted, true, "_clearFiles aborts remaining in-flight XHR");
 
-  // ─── 7. Thread drawer (#td-composer) & English bilingual i18n keys ───
+  // ─── 7. Unified main composer (#super-composer) English bilingual i18n keys ───
   ctx.CalicoI18n.setLang("en");
-  const tdForm = getEl("#td-composer");
-  const tdBox = tdForm._qs[".files"];
-  const tdPicker = tdForm._qs['input[type="file"]'];
+  const enBox = form._qs[".files"];
+  const enPicker = form._qs['input[type="file"]'];
   xhrInstances.length = 0;
   toastLog.length = 0;
-  tdPicker.files = [makeFile("clip-en.mp4", 4096, "video/mp4")];
-  tdPicker.dispatch("change");
+  enPicker.files = [makeFile("clip-en.mp4", 4096, "video/mp4")];
+  enPicker.dispatch("change");
   await settle(4);
-  assert.equal(xhrInstances.length, 1, "thread drawer uploads via XHR");
-  assert.ok(tdBox.innerHTML.includes('title="Cancel upload"'), "EN cancel title rendered");
-  const tdChip = tdBox._chipNodes.get(tdForm._files[0].id);
+  assert.equal(xhrInstances.length, 1, "main composer uploads via XHR in EN mode");
+  assert.ok(enBox.innerHTML.includes('title="Cancel upload"'), "EN cancel title rendered");
+  const enChip = enBox._chipNodes.get(form._files[0].id);
   xhrInstances[0].emitProgress(400, 1000);
-  assert.equal(tdChip._qs[".fs"].textContent, "40%");
+  assert.equal(enChip._qs[".fs"].textContent, "40%");
   xhrInstances[0].emitUploadLoad();
-  assert.equal(tdChip._qs[".fs"].textContent, "Processing…", "EN processing label rendered");
-  tdForm.requestSubmit();
+  assert.equal(enChip._qs[".fs"].textContent, "Processing…", "EN processing label rendered");
+  form.requestSubmit();
   await settle(2);
   assert.ok(toastLog.some((t) => t.msg.includes("still uploading")), "EN wait toast rendered: " + JSON.stringify(toastLog));
-  tdForm._clearFiles();
+  form._clearFiles();
 
   // ─── 8. Worker drawer (#wd-composer) preserves machine query & remote hub Bearer auth + withCredentials=false ───
   // "la" (a short prefix of "lab") is listed first: the machine's "!lab" must still pick "lab" exactly.

@@ -18,7 +18,6 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebInlinedAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static HTML / CSS Contracts ───
 
@@ -285,7 +284,6 @@ const instrumented = appSrc.replace(
 );
 topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 // As session_actions.go judges them: a worker's own local Claude Code / Codex pane (paneActions) and its run
 // live there (workerActions); an ended run without a session gets none.
@@ -475,21 +473,6 @@ assert.equal(getEl("#open-notes-btn").tabIndex, 0);
   assert.equal(openedWins[1]._iframe.srcdoc, "<!doctype html><h1>Hello</h1>");
   assert.equal(openedWins[1].opener, null);
   ctx.navigator.standalone = false;
-
-  // 2i) Thread drawer omits clap button even when Calico message has claps=6 (#t13166)
-  T.setSup({
-    router: { status: "idle", alive: true },
-    workers: [],
-    entries: [
-      { id: "c1", role: "user", text: "测试话题起点", at: "2026-11-28T02:11:00Z" },
-      { id: "c2", role: "calico", text: "简洁回复内容", at: "2026-11-28T02:12:00Z", claps: 6, re: { entry: "c1", who: "你", text: "测试话题起点" } },
-    ],
-  });
-  T.openThreadDrawer("c1", "c2", "", { immediate: true });
-  const tdHtml = getEl("#td-list").innerHTML;
-  assert.ok(tdHtml.includes("简洁回复内容"), "thread drawer renders reply content");
-  assert.ok(!tdHtml.includes("clap-btn") && !tdHtml.includes("data-clap") && !tdHtml.includes("has-claps"), "thread drawer omits clap button and has-claps class");
-  T.closeThreadDrawer({ immediate: true });
 
   // 2j) External links after Chinese punctuation & macOS Chrome PWA standalone click handling (#t13280)
   const extUrl = "https://git.example.com/org/repo/merge_requests/8";

@@ -31,7 +31,7 @@
 
       const restore = ScrollController.activeRestore();
       const focus = viewportChanged && !restore && getActiveInlineFocus();
-      if (focus && !focus.inDrawer && focus.scroller === sc) {
+      if (focus && focus.scroller === sc) {
         ensureInlineCardVisible(sc, focus.entryId, { instant: true });
         ScrollController.rememberReadingPosition(sc);
         updateSuperJump();
@@ -226,6 +226,7 @@
     );
     const maybePrefetchOlder = (opts = null) => {
       if (view !== "calico" || activeJump || !sc || sc.scrollTop < 0 || performance.now() < programmaticScrollUntil) return;
+      if (activeThreadRoot) { maybeAutoLoadTopicPage({ direction: "before" }); return; }
       if (pendingOlderCommit) return;
       if (olderBusy) {
         if (!olderShowRow && !olderBgFetch && !calicoTouchActive && !(calicoTouchMomentum && calicoScrolling) && sc.scrollTop <= 60) {
@@ -245,7 +246,9 @@
       if (maxRange > 100 && sc.scrollTop < edgePx) loadOlder();
     };
     const maybePrefetchNewer = () => {
-      if (view !== "calico" || activeJump || !sc || !anchorWin || performance.now() < programmaticScrollUntil) return;
+      if (view !== "calico" || activeJump || !sc || performance.now() < programmaticScrollUntil) return;
+      if (activeThreadRoot) { maybeAutoLoadTopicPage({ direction: "after" }); return; }
+      if (!anchorWin) return;
       const maxRange = sc.scrollHeight - sc.clientHeight;
       const dist = Math.max(0, maxRange - sc.scrollTop);
       if (newerBusy) {
@@ -267,7 +270,6 @@
       const nearBottom = !isProg && !anchorWin && (curCH <= 0 || distNow <= AT_BOTTOM_PX);
       if (!isProg) {
         calicoResizeGraceUntil = 0;
-        _threadMainPin = null;
         ScrollController.readingPosition = null;
         abortJumpOnUserScroll();
         ScrollController.setBottomStick(nearBottom && !lockActive);
@@ -295,7 +297,7 @@
         const sawUser = superJumpScrollSawUser;
         superJumpScrollSawUser = false;
         superJumpScrollRAF = 0;
-        if (sawUser && skippedUnreadReturn && !skippedUnreadReturn.returning && !anchorWin
+        if (sawUser && skippedUnreadReturn && !skippedUnreadReturn.returning && !anchorWin && !activeThreadRoot
           && performance.now() >= programmaticScrollUntil
           && hasReachedSkippedUnreadAnchor(sc, $("#super-thread"))) {
           skippedUnreadReturn = null;
@@ -360,47 +362,6 @@
     if (typeof ResizeObserver !== "function") {
       addEventListener("resize", () => updateSuperJump(), { passive: true });
     }
-
-    const supportsScrollFade = typeof CSS !== "undefined"
-      && CSS.supports?.("animation-timeline", "scroll(self inline)")
-      && CSS.supports?.("mask-composite", "subtract")
-      && CSS.supports?.("mask-clip", "no-clip");
-    const bindHorizontalStrip = (el) => {
-      if (!el || el._hStripBound) return;
-      el._hStripBound = true;
-      el.addEventListener("wheel", (e) => {
-        if (e.ctrlKey) return;
-        const maxScroll = el.scrollWidth - el.clientWidth;
-        if (maxScroll <= 1) return;
-        if (!e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-        let delta = e.deltaY;
-        if (e.deltaMode === 1) delta *= 24;
-        else if (e.deltaMode === 2) delta *= Math.max(120, el.clientWidth * 0.8);
-        e.preventDefault();
-        el.scrollLeft += delta;
-      }, { passive: false });
-      const syncFade = () => {
-        const maxScroll = (el.scrollWidth || 0) - (el.clientWidth || 0);
-        const overflow = maxScroll > 1;
-        el.classList.toggle("is-overflow", overflow);
-        if (supportsScrollFade) return;
-        el.classList.toggle("more-start", overflow && el.scrollLeft > 1);
-        el.classList.toggle("more-end", overflow && el.scrollLeft < maxScroll - 1);
-      };
-      el._syncScrollFade = syncFade;
-      {
-        let raf = 0;
-        const schedule = () => {
-          if (raf) return;
-          raf = requestAnimationFrame(() => { raf = 0; syncFade(); });
-        };
-        if (!supportsScrollFade) el.addEventListener("scroll", schedule, { passive: true });
-        if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(el);
-        else addEventListener("resize", schedule, { passive: true });
-        syncFade();
-      }
-    };
-    bindHorizontalStrip($("#td-workers"));
     const resumePassiveReadOnUserInteract = () => {
       if (document.hidden || cachePreAuth || isLoginVisible() || isMainChatObscuredForRead(true)) return;
       if (flushPendingUnreadAnchor()) return;
@@ -474,8 +435,8 @@
       ScrollController.snapToBottom(sc);
       captureViewScroll("calico", null, navCur);
       syncCalicoResizeBaseline();
-      const afterId = latestPersistedEntryId();
-      if (afterId) commitChatRead(afterId, { immediate: true });
+      const afterId = !activeThreadRoot && latestPersistedEntryId(); // a topic says nothing of the rest of the chat
+      if (afterId) commitChatRead(afterId, { immediate: true, timelineOnly: true });
     };
     $("#super-jump")?.addEventListener("mousedown", (ev) => {
       if (isMainInlineFocused()) ev.preventDefault();
@@ -493,7 +454,7 @@
       clearScrollReadTimer();
       pendingUnreadAnchorOnVisible = false;
 
-      const isUnreadReturnNow = !anchorWin && !!skippedUnreadReturn && !skippedUnreadReturn.returning && computeUnreadInfo().count > 0;
+      const isUnreadReturnNow = !anchorWin && !activeThreadRoot && !!skippedUnreadReturn && !skippedUnreadReturn.returning && computeUnreadInfo().count > 0;
       if (!isUnreadReturnNow && jumpReturnOrigin && !jumpReturnOrigin.returning) {
         const origin = jumpReturnOrigin;
         origin.returning = true;
@@ -550,7 +511,7 @@
             if (origin.anchor) applyCalicoAnchor(sc, origin.anchor);
             captureViewScroll("calico", null, navCur);
             syncCalicoResizeBaseline();
-          } else if (origin.entryId && origin.fromAnchorWin) {
+          } else if (origin.entryId && (origin.fromAnchorWin || origin.fromTopicWindow)) {
             if (jumpReturnOrigin === origin) jumpReturnOrigin = null;
             superJumpHiding = false;
             await jumpToEntry(origin.entryId, { soft: true });
@@ -597,7 +558,9 @@
         return;
       }
 
-      if (skippedUnreadReturn && !anchorWin) {
+      if (activeThreadRoot && showTopicTail()) return;
+
+      if (skippedUnreadReturn && !anchorWin && !activeThreadRoot) {
         const ret = skippedUnreadReturn;
         const unreadNow = computeUnreadInfo();
         if (unreadNow.count <= 0) {

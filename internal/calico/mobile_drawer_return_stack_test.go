@@ -19,12 +19,11 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebInlinedAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static HTML / CSS Contracts ───
 {
   const name = "web/index.html", src = htmlSrc;
-  for (const id of ["fv-return", "td-return", "wd-return"]) {
+  for (const id of ["fv-return", "wd-return"]) {
     assert.ok(src.includes('id="' + id + '"') && src.includes('id="' + id + '-label"'), name + " must declare #" + id + " and #" + id + "-label");
   }
   assert.ok(!src.includes("np-back"), name + " must keep #notes-pane free of np-back");
@@ -38,7 +37,7 @@ const threadSrc = bundle.readWebAppThreadJS();
   assert.ok(!src.includes("@media (min-width: 1001px) {\n  .sd-back { display: none !important; }\n}"), name + " must not blanket-hide .sd-back on desktop (>1000px)");
   assert.ok(src.includes("@media (min-width: 1001px) {\n  .sd-back {") && src.includes("max-width: 132px"), name + " must ship a polished wide-viewport .sd-back treatment");
   assert.ok(src.includes("@keyframes sd-drill-in") && src.includes("@keyframes sd-return-in"), name + " must define pure-GPU sd-drill-in / sd-return-in keyframes");
-  const sdBackBlock = src.slice(src.indexOf(".sd-back {"), src.indexOf(".sd-title-wrap, .td-title-wrap"));
+  const sdBackBlock = src.slice(src.indexOf(".sd-back {"), src.indexOf(".sd-title-wrap {"));
   assert.ok(!sdBackBlock.includes("backdrop-filter"), name + " drawer return UI/animations must not use backdrop-filter");
   assert.ok(sdBackBlock.includes("@media (prefers-reduced-motion: no-preference)"), name + " swap animations must respect prefers-reduced-motion");
 }
@@ -414,7 +413,6 @@ const instrumented = appSrc.replace(
 );
 topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 T.setState({
@@ -518,41 +516,6 @@ assert.equal(T.getNotesOpen(), true, "browser back restores notes drawer");
 assert.equal(npBody.scrollTop, 166);
 assert.equal(T.getReturnStack().length, 0);
 
-// ── Case 2: 小本本 (话题 Tab + scrollTop=210) -> 话题抽屉 -> ← 返回小本本 / × 一键关闭回主聊天 ──
-openMobileNotes("threads", 210);
-const thItem = makeEl("th-pick-e1", "BUTTON");
-thItem.dataset.thPick = "e1";
-thItem.dataset.thLatest = "e3";
-thItem.closest = (sel) => (sel === "[data-th-pick]" ? thItem : null);
-
-const histBefore2 = histIdx;
-getEl("#calico-threads-list").dispatch("click", { target: thItem, button: 0 });
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(visibleDrawerCount(), 1, "zero stacked drawers: notes hidden immediately when thread opens");
-assert.equal(tdBack.hidden, false, "#td-back visible");
-assert.equal(getEl("#td-return-label").textContent, "小本本");
-assert.deepEqual(T.getReturnStack(), [{ kind: "notes", tab: "threads", scrollTop: 210 }]);
-
-// Top-left ← (#td-return) returns to notes with 话题 tab & scrollTop preserved
-tdBack.dispatch("click");
-assert.equal(T.getActiveThreadRoot(), null);
-assert.equal(T.getNotesOpen(), true);
-assert.equal(T.getSidePaneActiveMode(), "threads", "preserves 话题 tab on return");
-assert.equal(npBody.scrollTop, 210, "preserves notes scrollTop on return");
-assert.equal(visibleDrawerCount(), 1);
-assert.equal(histIdx, histBefore2);
-
-// Re-enter thread drawer from notes, then click × (#td-close) -> directly closes straight to main chat & clears stack/history
-getEl("#calico-threads-list").dispatch("click", { target: thItem, button: 0 });
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(T.getReturnStack().length, 1);
-tdClose.dispatch("click");
-assert.equal(T.getActiveThreadRoot(), null);
-assert.equal(T.getNotesOpen(), false, "clicking #td-close dismisses straight to main chat without reopening notes");
-assert.equal(T.getReturnStack().length, 0, "clicking #td-close clears drawerReturnStack");
-assert.equal(tdBack.hidden, true);
-assert.equal(histIdx, histBefore2, "clicking #td-close unwinds synthetic drawer history");
-
 // ── Case 3: 小本本 (进行中 Tab + scrollTop=92) -> 文件预览抽屉 -> < 小本本 返回 / × 一键关闭 ──
 openMobileNotes("threads", 92);
 const npFile = makeEl("np-f1", "BUTTON");
@@ -621,127 +584,14 @@ notesPane.dispatch("click", { target: npEmptyPlan, button: 0 });
 assert.equal(fetchedFileUrls.length, 0, "must never fetch /api/file when file_path is empty");
 assert.equal(ctx.location.hash, "#/calico");
 
-// ── Case 4: 话题抽屉 (scrollTop=180) -> 文件预览抽屉 (both [data-open-file] and a.fpath) -> returns to 话题 ──
+// Opening a brand-new top-level drawer from main chat has zero ghost stack
 T.closeFilePane({ immediate: true });
 T.setSidePaneOverlay("");
 T.syncNotebookVisibility({ immediate: true });
-T.openThreadDrawer("e1", "e3", "e3");
-assert.equal(tdBack.hidden, true, "top-level thread opened from main chat has no back button");
-tdBody.scrollTop = 180;
-
-const tdFileBtn = makeEl("td-file-btn", "BUTTON");
-tdFileBtn.dataset.openFile = "/tmp/demo/plan.md";
-tdFileBtn.closest = (sel) => {
-  if (sel.includes("[data-open-file]")) return tdFileBtn;
-  if (sel === "#thread-drawer") return tdDrawer;
-  return null;
-};
-getEl("#td-list").dispatch("click", { target: tdFileBtn, button: 0 });
-assert.equal(getEl("#app").classList.contains("has-file"), true);
-assert.equal(T.getActiveThreadRoot(), null);
-assert.equal(visibleDrawerCount(), 1);
-assert.equal(fvBack.hidden, false);
-assert.equal(getEl("#fv-return-label").textContent, "帮忙修分页");
-assert.equal(fvBack.getAttribute("aria-label"), "返回帮忙修分页");
-assert.equal(T.getReturnStack()[0].kind, "thread");
-assert.equal(T.getReturnStack()[0].entryId, "e1");
-assert.equal(T.getReturnStack()[0].scrollTop, 180);
-
-// Click < 话题 -> restores thread drawer & scrollTop=180
-fvBack.dispatch("click");
-assert.equal(getEl("#app").classList.contains("has-file"), false);
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(tdBody.scrollTop, 180, "restores thread scrollTop");
-assert.equal(tdBack.hidden, true, "top-level thread still has no back button");
-
-// Also verify a.fpath link inside #thread-drawer records thread origin,
-// and swiping down #file-view dismisses straight to main chat without reopening thread (#t23932)
-tdBody.scrollTop = 205;
-const fpathLink = makeEl("td-fpath", "A");
-fpathLink.dataset.path = "/tmp/demo/plan.md";
-fpathLink.closest = (sel) => {
-  if (sel === "a.fpath") return fpathLink;
-  if (sel === "#thread-drawer") return tdDrawer;
-  return null;
-};
-doc.dispatch("click", { target: fpathLink, button: 0 });
-assert.equal(getEl("#app").classList.contains("has-file"), true);
-assert.equal(getEl("#fv-return-label").textContent, "帮忙修分页");
-dragDownDrawer(fvHandle, fvDrawer);
-assert.equal(getEl("#app").classList.contains("has-file"), false, "swiping down file drawer closes it");
-assert.equal(T.getActiveThreadRoot(), null, "swiping down file drawer returns straight to main chat without reopening thread");
-assert.equal(T.getReturnStack().length, 0, "swiping down file drawer clears return stack");
-assert.equal(fvBack.hidden, true, "swiping down file drawer hides #fv-return");
-T.openThreadDrawer("e1", "e3", "e3");
-
-// ── Case 5: 话题 -> Worker -> 点 #wd-thread-btn 退栈回原话题无死循环 ──
-const tdWorkerLink = makeEl("td-wk-a", "A");
-tdWorkerLink.dataset.tdWorker = "fix-alpha";
-tdWorkerLink.href = "#/p/p-live-1";
-tdWorkerLink.closest = (sel) => (sel === "a.td-worker[data-td-worker]" ? tdWorkerLink : null);
-getEl("#td-workers").dispatch("click", { target: tdWorkerLink, button: 0 });
-assert.equal(T.getActiveWorkerKey(), "fix-alpha");
-assert.equal(wdBack.hidden, false);
-assert.equal(getEl("#wd-return-label").textContent, "帮忙修分页");
-assert.equal(wdBack.getAttribute("aria-label"), "返回帮忙修分页");
-assert.equal(T.getReturnStack().length, 1);
-
-getEl("#wd-thread-btn").dataset.wdThread = "e1";
-getEl("#wd-thread-btn").dispatch("click");
-assert.equal(T.getActiveWorkerKey(), null);
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(T.getReturnStack().length, 0, "clicking linked same thread pops instead of creating thread<->worker cycle");
-assert.equal(tdBack.hidden, true);
-T.closeThreadDrawer({ immediate: true });
-
-// ── Case 6: 2-level stack 小本本(话题 Tab, 130) -> 话题(240) -> 文件 -> 逐层返回 & 点遮罩全清 ──
-openMobileNotes("threads", 130);
-getEl("#calico-threads-list").dispatch("click", { target: thItem, button: 0 });
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(getEl("#td-return-label").textContent, "小本本");
-tdBody.scrollTop = 240;
-getEl("#td-list").dispatch("click", { target: tdFileBtn, button: 0 });
-assert.equal(getEl("#app").classList.contains("has-file"), true);
-assert.equal(getEl("#fv-return-label").textContent, "帮忙修分页");
-assert.equal(T.getReturnStack().length, 2, "2-level stack: [notes, thread]");
-
-// Step back 1: file -> thread (retains < 小本本!)
-fvBack.dispatch("click");
-assert.equal(T.getActiveThreadRoot(), "e1");
-assert.equal(tdBody.scrollTop, 240);
-assert.equal(tdBack.hidden, false, "thread still knows it came from 小本本");
-assert.equal(getEl("#td-return-label").textContent, "小本本");
-assert.equal(T.getReturnStack().length, 1);
-
-// Re-enter file (depth 2), then tap outer scrim -> clears ALL stack & returns straight to main chat!
-const histBeforeScrim = histIdx;
-getEl("#td-list").dispatch("click", { target: tdFileBtn, button: 0 });
-assert.equal(T.getReturnStack().length, 2);
-getEl("#file-scrim").dispatch("click");
-assert.equal(T.getReturnStack().length, 0, "scrim tap clears entire return stack");
-assert.equal(getEl("#app").classList.contains("has-file"), false);
-assert.equal(T.getActiveThreadRoot(), null, "scrim tap does NOT reopen thread");
-assert.equal(T.getNotesOpen(), false, "scrim tap does NOT reopen notes");
-assert.equal(fvBack.hidden, true);
-assert.equal(tdBack.hidden, true);
-assert.equal(wdBack.hidden, true);
-assert.ok(histIdx <= histBeforeScrim, "scrim dismiss unwinds pushed drawer history entries");
-
-// Opening a brand-new top-level drawer from main chat has zero ghost stack
 T.openWorkerDrawer({ worker: "fix-alpha" });
 assert.equal(T.getReturnStack().length, 0);
 assert.equal(wdBack.hidden, true, "new top-level drawer has no ghost back button");
 T.closeWorkerDrawer({ immediate: true });
-
-// Opening a new top-level entry while a return stack exists wipes the old stack cleanly
-openMobileNotes("threads", 77);
-openNotebookWorker();
-assert.equal(T.getReturnStack().length, 1);
-// Simulate top-level main chat opening a thread directly (no returnTo)
-T.openThreadDrawer("e1", "e3", "e3");
-assert.equal(T.getReturnStack().length, 0, "new top-level entry clears stale returnTo stack");
-assert.equal(tdBack.hidden, true);
-T.closeThreadDrawer({ immediate: true });
 
 // ── Case 7: All-width return stack — Desktop 1440x900 + iPad landscape 1194x834 ──
 // The in-memory stack and the ← chrome are enabled at every width (the right
@@ -824,34 +674,6 @@ T.closeWorkerDrawer({ immediate: true });
 //     the exact Worker with scroll, at BOTH 1440x900 and 1194x834 (iPad landscape).
 wideWorkerFileRoundTrip(1440, 900, 402);
 wideWorkerFileRoundTrip(1194, 834, 318);
-
-// 7C) iPad landscape 1194x834: 话题(scroll 246) -> .md -> ← 话题 restores thread.
-setWideViewport(1194, 834);
-resetWideDrawers();
-T.openThreadDrawer("e1", "e3", "e3");
-assert.equal(T.getActiveThreadRoot(), "e1", "1194 top-level thread opens");
-assert.equal(tdBack.hidden, true, "top-level thread at 1194 has no back button");
-tdBody.scrollTop = 246;
-const hist7C = histIdx;
-getEl("#td-list").dispatch("click", { target: tdFileBtn, button: 0 });
-assert.equal(getEl("#app").classList.contains("has-file"), true, "1194 话题->.md opens file");
-assert.equal(T.getActiveThreadRoot(), null);
-assert.equal(fvBack.hidden, false, "1194 thread->file shows #fv-return");
-assert.equal(getEl("#fv-return-label").textContent, "帮忙修分页");
-assert.equal(fvBack.getAttribute("aria-label"), "返回帮忙修分页");
-assert.equal(fvBack.dataset.returnKind, "thread");
-assert.equal(T.getReturnStack()[0].kind, "thread");
-assert.equal(T.getReturnStack()[0].entryId, "e1");
-assert.equal(T.getReturnStack()[0].scrollTop, 246);
-assert.equal(histIdx, hist7C, "1194 thread->file pushes no drawer history");
-fvBack.dispatch("click");
-assert.equal(getEl("#app").classList.contains("has-file"), false);
-assert.equal(T.getActiveThreadRoot(), "e1", "1194 ← restores 话题 drawer");
-assert.equal(tdBody.scrollTop, 246, "1194 话题 scroll preserved");
-assert.equal(tdBack.hidden, true, "restored top-level thread hides #td-return");
-assert.equal(T.getReturnStack().length, 0);
-assert.equal(histIdx, hist7C, "1194 in-app ← touches no history");
-T.closeThreadDrawer({ immediate: true });
 
 // 7D) Desktop 1440: a 小本本 plan item opens #file-viewer with ← 小本本
 openNotesAtWidth(1440, 900, "threads", 271);
@@ -1066,60 +888,6 @@ function assertFvBackToWorker() {
   assert.ok(appSrc.includes("const DRAWER_KIND_RANK"), "web/app.js must define DRAWER_KIND_RANK");
   assert.ok(appSrc.includes("X-Calico-Resolved-Path"), "web/app.js must read X-Calico-Resolved-Path");
 
-  // Notes -> paged topic -> worker. A single Back must stop at the topic,
-  // including when only local rows are available in the main anchor window.
-  T.closeWorkerDrawer({ immediate: true });
-  const originalFetch = ctx.fetch;
-  for (const anchored of [false, true]) {
-    const entries = Array.from({ length: anchored ? 3 : 65 }, (_, i) => ({
-      id: "e" + (i + 1), role: "calico", topic: "Sketches", text: "Sketch " + (i + 1),
-    }));
-    const target = entries.at(-1).id;
-    const topic = { root_id: "e1", latest_id: target, topic: "Sketches", total_count: entries.length,
-      entry_ids: entries.map(e => e.id) };
-    const page = { topic: { ...topic, entry_ids: topic.entry_ids.slice(-60) },
-      entries: entries.slice(-60), has_older: !anchored, has_newer: false };
-    let calls = 0, finish;
-    ctx.fetch = url => {
-      if (!String(url).includes("/api/super/topics/view")) return originalFetch(url);
-      calls++;
-      if (!anchored) return navJsonResponse(200, page);
-      if (calls === 1) return navJsonResponse(503, { error: "offline" });
-      return new Promise(resolve => { finish = resolve; });
-    };
-    T.setSup({ entries, topics: [topic] });
-    openMobileNotes("threads", 130);
-    ctx.setAnchorWindow(anchored ? entries : null);
-    const startDepth = histIdx;
-    T.openFromNotebook(ret => T.openThreadDrawer("e1", target, target, { returnTo: ret }));
-    await new Promise(setImmediate);
-    assert.equal(T.getActiveThreadRoot(), "e1");
-    tdBody.scrollTop = 190;
-    getEl("#td-workers").dispatch("click", { target: tdWorkerLink, button: 0 });
-    assert.equal(T.getActiveWorkerKey(), "fix-alpha");
-    assert.equal(T.getReturnStack().length, 2);
-    if (anchored) ctx.history.back();
-    else wdBack.dispatch("click");
-    assert.equal(T.getActiveWorkerKey(), null);
-    assert.equal(T.getActiveThreadRoot(), "e1", "Back restores local messages synchronously");
-    assert.equal(tdBody.scrollTop, 190);
-    assert.equal(T.getReturnStack().length, 1);
-    assert.equal(T.getReturnStack()[0].kind, "notes");
-    assert.equal(histIdx, startDepth + 1);
-    assert.equal(calls, anchored ? 2 : 1, "reuse an intact page or refresh the local fallback");
-    if (!anchored) {
-      const listHtml = getEl("#td-list").innerHTML;
-      assert.ok(!listHtml.includes("td-page"), "normal paged topic drawer must not render manual .td-page buttons");
-      assert.ok(listHtml.includes('data-td-id="e6"') && !listHtml.includes('data-td-id="e1"'), "restored paged slice preserves the 60-message tail window");
-    }
-    tdBack.dispatch("click");
-    if (finish) finish(navJsonResponse(200, page));
-    await new Promise(setImmediate);
-    assert.equal(T.getActiveThreadRoot(), null, "a late page cannot reopen the topic");
-    assert.equal(T.getNotesOpen(), true);
-    assert.equal(T.getReturnStack().length, 0);
-    assert.equal(histIdx, startDepth);
-  }
   console.log("ALL_WORKER_FILE_NAV_TESTS_OK");
 })().catch((e) => {
   console.error("WORKER_FILE_NAV_CASE_FAILED:", e && e.stack ? e.stack : e);

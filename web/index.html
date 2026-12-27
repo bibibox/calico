@@ -343,6 +343,17 @@
             <span class="status" id="router-status"></span><span class="muted" id="router-model"></span><span class="muted" id="router-queue"></span><span class="muted ctx" id="router-ctx"></span>
           </div>
         </div>
+        <div class="topic-crumb" id="topic-crumb" role="region" data-i18n-aria="topic.pinnedStripAria" aria-label="主对话和话题" hidden>
+          <div class="tc-track" id="tc-track">
+            <span class="tc-thumb" id="tc-thumb" aria-hidden="true" hidden></span>
+            <button type="button" class="tc-seg-item tc-main-item is-selected" id="tc-main-btn" aria-pressed="true"><span class="tc-pin-lbl" data-lbl="主对话"><span class="tc-pin-txt" data-i18n="topic.mainAnchor">主对话</span></span></button>
+            <!-- other fixed tabs go here (.tc-seg-item), ahead of the separator and the topics 17-topic-view.js adds -->
+            <span class="tc-sep" id="tc-main-sep" aria-hidden="true"></span>
+          </div>
+          <form class="tsb-rename-form" id="tsb-rename-form" hidden>
+            <input type="text" class="tsb-title-input" id="tsb-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
+          </form>
+        </div>
         <div class="d-head-acts">
           <button type="button" class="head-text-btn notes-head-btn" id="open-notes-btn" data-i18n-aria="calico.notes" data-i18n-title="calico.notes" aria-label="小本本" aria-pressed="false" aria-controls="notes-pane" title="小本本">
             <span>小本本</span>
@@ -354,7 +365,15 @@
           </button>
         </div>
       </header>
-
+      <div class="tc-ctx-pop" id="tc-ctx-menu" popover="manual">
+        <div class="tsb-more-list" id="tc-ctx-list" role="menu" data-i18n-aria="topic.moreActionsAria" aria-label="话题操作">
+          <button type="button" class="tsb-more-item" id="tc-ctx-pin" role="menuitem"></button>
+          <button type="button" class="tsb-more-item" id="tc-ctx-rename" role="menuitem"></button>
+          <hr class="tsb-more-sep" id="tc-ctx-sep">
+          <button type="button" class="tsb-more-item" id="tc-ctx-close" role="menuitem"></button>
+        </div>
+      </div>
+      <div class="tsb-rename-err" id="tsb-rename-err" role="alert" aria-live="polite" hidden></div>
       </div>
 
       <div class="viewer chatbg" tabindex="-1">
@@ -843,82 +862,6 @@
         </header>
       </div>
       <div class="fv-body" id="fv-body"></div>
-    </div>
-  </aside>
-  <!-- natural reply-chain thread drawer, unified right drawer mode -->
-  <div class="thread-scrim drawer-scrim" id="thread-scrim" hidden aria-hidden="true"></div>
-  <aside class="threadpane side-drawer" id="thread-drawer" data-drawer-kind="thread" hidden data-i18n-aria="drawer.threadAria" aria-label="话题抽屉" aria-hidden="true">
-    <div class="td-grip sd-grip" id="td-grip" data-i18n-title="drawer.gripTitle" title="拖动调整宽度"></div>
-    <div class="td-inner sd-inner">
-      <button type="button" class="td-handle sd-handle" id="td-handle" data-i18n-aria="drawer.threadHandleAria" data-i18n-title="drawer.threadHandleTitle" aria-label="下滑或轻点收起话题抽屉" title="收起话题抽屉">
-        <span class="td-handle-pill sd-handle-pill" aria-hidden="true"></span>
-      </button>
-      <div class="sd-top td-top">
-        <header class="td-head sd-head">
-          <button type="button" class="sd-back" id="td-return" data-sd-back hidden data-i18n-aria="drawer.returnNotesAria" data-i18n-title="drawer.returnNotesAria" aria-label="返回小本本" title="返回小本本">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
-            <span class="sd-back-label" id="td-return-label" data-i18n="drawer.returnNotes">小本本</span>
-          </button>
-          <div class="td-title-wrap sd-title-wrap">
-            <div class="sd-title-row" id="td-title-row">
-              <h2 class="td-title sd-title" id="td-title" data-i18n="drawer.threadTitle">话题线</h2>
-              <button type="button" class="icon-btn td-rename-btn" id="td-rename-btn" data-no-sheet-pull data-i18n-aria="topic.renameAria" data-i18n-title="topic.renameTitle" aria-label="重命名话题" title="重命名话题" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-              </button>
-              <form class="td-rename-form" id="td-rename-form" data-no-sheet-pull hidden>
-                <input type="text" class="td-title-input" id="td-title-input" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-aria="topic.renameInputAria" aria-label="话题名称">
-              </form>
-            </div>
-            <div class="td-meta sd-meta" id="td-meta"></div>
-          </div>
-          <div class="td-head-acts sd-head-acts">
-            <button type="button" class="icon-btn sd-act-btn" id="td-locate-root" data-i18n-aria="drawer.locateRootAria" data-i18n-title="drawer.locateRootTitle" aria-label="定位到主聊天" title="定位到主聊天流">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
-            </button>
-            <button type="button" class="icon-btn sd-act-btn sd-widen td-widen" id="td-widen" data-i18n-aria="drawer.widen" data-i18n-title="drawer.widen" aria-label="拓宽抽屉" aria-pressed="false" title="拓宽抽屉">
-              <svg class="ic-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h6M15 12h6"/></svg>
-              <svg class="ic-restore" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5 5-5 5M20 7l-5 5 5 5M9 12H3M15 12h6"/></svg>
-            </button>
-            <button type="button" class="icon-btn sd-act-btn" id="td-close" data-i18n-aria="drawer.closeAria" data-i18n-title="common.closeEsc" aria-label="关闭抽屉" title="关闭 (Esc)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-            </button>
-          </div>
-        </header>
-        <nav class="td-workers" id="td-workers" data-i18n-aria="drawer.threadWorkersAria" aria-label="话题关联的 Agent" hidden></nav>
-      </div>
-      <div class="td-body" id="td-body" tabindex="-1">
-        <div class="td-list" id="td-list"></div>
-        <div class="td-working" id="td-working" role="status" aria-live="polite" aria-atomic="true" hidden></div>
-      </div>
-      <form class="td-foot" id="td-composer">
-        <div class="sel-quote-bar" id="td-sel-quote-bar" role="region" data-i18n-aria="calico.selQuoteBarAria" aria-label="选区操作" aria-hidden="true">
-          <span class="sqb-preview"><span class="sqb-lbl" data-i18n="calico.selQuoteSelected">已选：</span><span class="sqb-text" id="td-sel-quote-bar-text"></span></span>
-          <span class="sqb-acts">
-            <button type="button" class="sqb-act" id="td-sel-quote-bar-btn" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg><span class="sqb-lbl-full" data-i18n="calico.quoteReply">引用回复</span></button>
-            <button type="button" class="sqb-act sqb-act-share" id="td-sel-quote-bar-share" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span class="sqb-lbl-full" data-i18n="share.btn">分享图</span></button>
-          </span>
-        </div>
-        <div class="td-cbox">
-          <div class="td-target" id="td-target">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v8a3 3 0 0 0 3 3h9"/><path d="M15 13l3 3-3 3"/></svg>
-            <span class="td-target-text" id="td-target-text" data-i18n="drawer.threadTargetDefault">接续最新消息</span>
-            <button type="button" class="td-target-reset" id="td-target-reset" data-i18n="drawer.threadTargetReset" hidden>回到最新</button>
-          </div>
-          <div class="files td-files" hidden></div>
-          <label for="td-input" class="visually-hidden" data-i18n="drawer.threadInputAria">在这条话题线继续回复</label>
-          <textarea class="td-ta" id="td-input" rows="1" data-i18n-placeholder="drawer.threadInputPlaceholder" placeholder="在这条线里继续回复…" enterkeyhint="send"></textarea>
-          <div class="td-cbar">
-            <button type="button" class="icon-btn attach td-attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-            <span class="td-hint" id="td-hint">Enter 发送 · 同步写入主聊天流</span>
-            <button class="send" id="td-send" type="submit" title="发送回复 (Enter)" data-i18n-aria="drawer.threadSendAria" aria-label="发送回复" disabled>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-            </button>
-          </div>
-        </div>
-        <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
-      </form>
     </div>
   </aside>
   <!-- Calico-dispatched worker live task drawer, unified right drawer mode -->

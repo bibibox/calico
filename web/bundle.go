@@ -24,8 +24,6 @@ const (
 	AppJSFooter       = "})();\n"
 	AppPanelsJSHeader = "/* Calico — lazy automation/memory/settings panels. No build step, no framework. */\nwindow.__calicoRegisterPanels = function(__H) {\n  \"use strict\";\n"
 	AppPanelsJSFooter = "  return __panelsExport;\n};\n"
-	AppThreadJSHeader = "/* Calico — lazy reply-chain thread drawer. No build step, no framework. */\nwindow.__calicoRegisterThread = function(__H) {\n  \"use strict\";\n"
-	AppThreadJSFooter = "  return __threadExport;\n};\n"
 	AppWorkerJSHeader = "/* Calico — lazy worker live task drawer. No build step, no framework. */\nwindow.__calicoRegisterWorker = function(__H) {\n  \"use strict\";\n"
 	AppWorkerJSFooter = "  return __workerExport;\n};\n"
 	AppViewerJSHeader = "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n"
@@ -85,6 +83,7 @@ var AppJSFiles = []string{
 	"js/16a-notebook-pins.js",
 	"js/16b-notebook-links.js",
 	"js/17a-notebook-threads.js",
+	"js/17-topic-view.js",
 	"js/18a-worker-drawer-stub.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
@@ -103,15 +102,6 @@ var AppPanelsJSFiles = []string{
 	"js/11p-prefs-panel.js",
 	"js/11p-devices-panel.js",
 	"js/10p-panels-export.js",
-}
-
-// AppThreadJSFiles is the deterministic load order for the on-demand lazy
-// thread-drawer bundle assembled into /app-thread.js (reply-chain topic drawer
-// and inline topic rename/merge). Excluded from first-screen /app.js.
-var AppThreadJSFiles = []string{
-	"js/17p-thread-bridge.js",
-	"js/17-thread-drawer.js",
-	"js/17p-thread-export.js",
 }
 
 // AppWorkerJSFiles is the deterministic load order for the on-demand lazy
@@ -146,6 +136,7 @@ var AppCSSFiles = []string{
 	"css/09-calico.css",
 	"css/10-projects.css",
 	"css/11-side-chat.css",
+	"css/12-topic-view.css",
 }
 
 // assembleJS concatenates files from fsys between header and footer, each as each makes it (nil: verbatim).
@@ -173,10 +164,6 @@ func AssembleAppJS(fsys fs.FS) ([]byte, error) {
 
 func AssembleAppPanelsJS(fsys fs.FS) ([]byte, error) {
 	return assembleJS(fsys, AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter, nil)
-}
-
-func AssembleAppThreadJS(fsys fs.FS) ([]byte, error) {
-	return assembleJS(fsys, AppThreadJSHeader, AppThreadJSFiles, AppThreadJSFooter, nil)
 }
 
 func AssembleAppWorkerJS(fsys fs.FS) ([]byte, error) {
@@ -1299,15 +1286,6 @@ func AppPanelsJS() []byte {
 	return b
 }
 
-// AppThreadJS returns the assembled embedded /app-thread.js bytes.
-func AppThreadJS() []byte {
-	b, err := AssembleAppThreadJS(rawFS)
-	if err != nil {
-		panic("web: assemble embedded app-thread.js: " + err.Error())
-	}
-	return b
-}
-
 // AppWorkerJS returns the assembled embedded /app-worker.js bytes.
 func AppWorkerJS() []byte {
 	b, err := AssembleAppWorkerJS(rawFS)
@@ -1357,7 +1335,6 @@ var versionedIndexAssets = []string{
 	"vendor/katex/katex.min.css",
 	"vendor/katex/katex.min.js",
 	"app-panels.js",
-	"app-thread.js",
 	"app-worker.js",
 	"app-viewer.js",
 	"app.js",
@@ -1412,10 +1389,6 @@ type BundleFS struct {
 	panelsOnce  sync.Once
 	panelsBytes []byte
 	panelsErr   error
-
-	threadOnce  sync.Once
-	threadBytes []byte
-	threadErr   error
 
 	workerOnce  sync.Once
 	workerBytes []byte
@@ -1516,11 +1489,6 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 			b.panelsBytes, b.panelsErr = assembleServedJS(b.raw, AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter)
 		})
 		return b.panelsBytes, true, b.panelsErr
-	case "app-thread.js":
-		b.threadOnce.Do(func() {
-			b.threadBytes, b.threadErr = assembleServedJS(b.raw, AppThreadJSHeader, AppThreadJSFiles, AppThreadJSFooter)
-		})
-		return b.threadBytes, true, b.threadErr
 	case "app-worker.js":
 		b.workerOnce.Do(func() {
 			b.workerBytes, b.workerErr = assembleServedJS(b.raw, AppWorkerJSHeader, AppWorkerJSFiles, AppWorkerJSFooter)
@@ -1647,7 +1615,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "i18n-en.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "i18n-en.js"} {
 		if has[virt] {
 			continue
 		}

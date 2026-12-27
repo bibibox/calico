@@ -370,6 +370,7 @@
     }
     // The project tree's row follows the session this tab shows (07f), then a countdown's face does (11a).
     if (typeof projSideFollow === "function") projSideFollow();
+    syncSideTopic();
     syncSideClock();
     if (!opts.skipBadge) syncNavPendingBadge(opts.allEntries || null);
     syncAnimPowerState();
@@ -839,6 +840,7 @@
       top: typeof knownTop === "number" ? knownTop : (typeof sc.scrollTop === "number" ? sc.scrollTop : 0),
       atBottom: !!atBottom,
     };
+    unparkNearViewportRows(sc);
   };
   const isMatchingCalicoProgScroll = (sc) => {
     if (!sc || !calicoProgScrollExpect) return false;
@@ -1089,6 +1091,7 @@
         const onScroll = () => {
           if (isCanceled()) { done(); return; }
           if (keepProgrammatic) markProgrammaticScroll(180);
+          unparkNearViewportRows(sc);
           if (!res?.then) {
             clearTimeout(tid);
             tid = setTimeout(done, 110);
@@ -1140,6 +1143,7 @@
         const top = Math.max(0, sh - ch);
         if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch);
         if (view === "calico") this.readingPosition = { atBottom: true, scrollTop: preRead ? top : sc.scrollTop };
+        unparkNearViewportRows(sc);
       } else {
         const placed = applyCalicoAnchor(sc, snap);
         this.rememberReadingPosition(sc, placed ? snap : null);
@@ -1149,7 +1153,6 @@
     },
     canFollowContentBottom() {
       if (anchorWin || !this.isStickyBottom() || isMainOverlayBlocked()
-        || (isDesktopThreadSideBySide() && !isDesktopMainFocused())
         || flashEntry.until > Date.now()) return false;
       return !isCalicoAutoScrollLocked();
     },
@@ -1669,7 +1672,7 @@
   function captureCalicoPos(sc = viewScroller("calico"), opts = null) {
     if (!sc || sc.clientHeight <= 0) return null;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    const atBottom = !anchorWin && dist <= AT_BOTTOM_PX;
+    const atBottom = !anchorWin && dist <= (opts?.exactBottom ? 2 : AT_BOTTOM_PX);
     const anc = !atBottom ? captureCalicoAnchor(sc) : null;
     return {
       atBottom,
@@ -1874,6 +1877,11 @@
       if (routeKey) scrollByRoute.set(routeKey, snap);
       return snap;
     }
+    if (v === "calico" && activeThreadRoot) { // a topic is up: the main chat's place is where it was left
+      const main = _topicFilterSavedMainPos && { ..._topicFilterSavedMainPos, routeKey: "calico", readCursorId: readCursorId || "" };
+      if (main) scrollByRoute.set("calico", main);
+      return main;
+    }
     const sc = viewScroller(v);
     if (!sc || sc.clientHeight <= 0) return null;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
@@ -1956,6 +1964,10 @@
   function replaceHash(hash) {
     history.replaceState({ ...(history.state || {}), calicoIdx: navCur }, "", hash);
   }
+  // A new step in the history without route(): the caller has already shown what hash names.
+  function pushHash(hash) {
+    history.pushState({ calicoIdx: ++navCur }, "", hash);
+  }
   function fallbackHash() {
     if (!narrow()) return "#/calico";
     if (view === "pane") {
@@ -2001,21 +2013,22 @@
       gmIn(col, "");
       if (calicoMounted || (!col.hidden && superBodyKey)) {
         calicoMounted = true;
-        if (!col.hidden && col.classList.contains("is-parked")) return;
-        col.hidden = false;
-        col.classList.add("is-parked");
-        col.setAttribute("aria-hidden", "true");
-      } else {
-        if (col.hidden && !col.classList.contains("is-parked")) return;
+        if (col.hidden || !col.classList.contains("is-parked")) {
+          col.hidden = false;
+          col.classList.add("is-parked");
+          col.setAttribute("aria-hidden", "true");
+        }
+      } else if (!col.hidden || col.classList.contains("is-parked")) {
         col.hidden = true;
         col.classList.remove("is-parked");
         col.removeAttribute("aria-hidden");
       }
+      flushParkedSuperRows(true);
     } else {
       const wasParked = col.classList.contains("is-parked");
       calicoMounted = true;
       if ("inert" in col && col.inert) col.inert = false;
-      if (!col.hidden && !wasParked) return;
+      if (!col.hidden && !wasParked) return unparkNearViewportRows(viewScroller("calico"));
       col.hidden = false;
       col.classList.remove("is-parked");
       col.removeAttribute("aria-hidden");
@@ -2025,6 +2038,7 @@
         void col.offsetHeight;
         reconcileMobileViewportAfterReturn();
       }
+      unparkNearViewportRows(viewScroller("calico"));
     }
   }
   function computeSuperFastSig(allEntries = null) {
@@ -2059,16 +2073,18 @@
       delegateDecisionPrefSig(),
       thinkingPhrasePrefSig(),
       readCursorId || "",
+      topicReadsSig(),
       sessionUnreadMarkerId || "",
       olderShowRow ? 1 : 0,
       dismissedLocal.size ? [...dismissedLocal].join(",") : "",
       pickedReplyOpts.size ? [...pickedReplyOpts.entries()].map(([k, v]) => `${k}:${v.sending ? 1 : 0}:${v.state || "picked"}:${v.text}`).join(",") : "",
       openInlineDecisionId || "",
+      activeThreadRoot || "",
       dayBounds(),
     ].join("|");
   }
 
-  let pendingJumpEntry = null;
+  let pendingJumpEntry = null, pendingJumpOpts = null;
 
   var _calicoLayoutRAF = 0;
   var _calicoLayoutPending = { topHeight: false, unreadAnchor: null, focusInput: false };
@@ -2170,7 +2186,7 @@
     const wasExistingIdx = typeof history.state?.calicoIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", calicoHashTopic = "";
     const fromCite = h.startsWith("#/s/");
     if (fromCite) {
       h = sessionCiteRoute(h);
@@ -2200,7 +2216,12 @@
     else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
     else if (h.startsWith("#/s/")) { next = "ext"; id = "s:" + h.slice(4); }
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
-    else if (h === "#/calico") next = "calico";
+    else if (h === "#/calico" || h.startsWith("#/calico?")) {
+      next = "calico";
+      if (h.startsWith("#/calico?")) {
+        try { calicoHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+      }
+    }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
     else if (h === "#/new") next = "new"; // 07g: a new session's blank chat
@@ -2219,7 +2240,7 @@
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
     }
-    if (next && next !== "file" && !SIDE_PAGE) store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : h);
+    if (next && next !== "file" && !SIDE_PAGE) store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "calico" ? "#/calico" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
@@ -2231,15 +2252,28 @@
       } else if (next === "calico" && pendingOpenWorker) {
         const wantWorker = pendingOpenWorker;
         pendingOpenWorker = null;
+        if (activeThreadRoot) syncTopicFilterHash(activeThreadRoot); // beside the topic shown
         openWorkerDrawer(wantWorker);
       } else if (next === "calico" && pendingOpenThread?.rootId) {
         const wantThread = pendingOpenThread;
         pendingOpenThread = null;
-        openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || wantThread.rootId);
+        openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread);
+      } else if (next === "calico" && pendingOpenThread?.topic) {
+        const wantTopic = pendingOpenThread.topic;
+        pendingOpenThread = null;
+        openTopicByTitle(wantTopic);
       } else if (next === "calico" && pendingJumpEntry) {
         const wantEntry = pendingJumpEntry;
+        const wantOpts = pendingJumpOpts;
         pendingJumpEntry = null;
-        jumpToEntry(wantEntry);
+        pendingJumpOpts = null;
+        jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "calico" && calicoHashTopic && !isSameActiveTopicTarget(calicoHashTopic, calicoHashTopic) && !cachePreAuth) {
+        openHashTopic(calicoHashTopic);
+      } else if (next === "calico" && calicoHashTopic) {
+        clearPendingTopicSwitch({ cancel: true }); // back at the topic shown, another was on its way
+      } else if (next === "calico" && (_topicFilterHashSynced || pendingTopicSwitch)) {
+        exitTopicFilter({ skipHash: true });
       }
       if (fromCite) revealSideRow(h);
       resetWideKeyboardInsetsOnRoute();
@@ -2270,7 +2304,8 @@
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
-          scrollTop: $("#td-body")?.scrollTop || 0,
+          fallbackTopic: _topicFilterFallbackTopic,
+          snap: saveViewScrollPos(viewScroller("calico")),
         });
       } else {
         threadByIdx.delete(prevIdx);
@@ -2294,7 +2329,6 @@
       if (superSearchOpen) closeSuperSearchFn?.(false);
       else hideSearchPanel();
       closeCalicoMenus();
-      closeCalicoThreadsPop({ sync: false });
       stopRouterHealthTick();
       drawerShell().closeAllForRouteLeave();
     }
@@ -2363,8 +2397,16 @@
       const wantThread = pendingOpenThread;
       pendingOpenThread = null;
       const wantEntry = pendingJumpEntry;
+      const wantEntryOpts = pendingJumpOpts;
       pendingJumpEntry = null;
-      const savedThread = !wantThread && !wantEntry && wasExistingIdx ? threadByIdx.get(navCur) : null;
+      pendingJumpOpts = null;
+      const savedThread = !wantThread && !wantEntry && !wantWorker && wasExistingIdx ? threadByIdx.get(navCur) : null;
+      // A topic to show is drawn at once, the main chat not before it is gone back to.
+      if (wantThread?.rootId) openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", { ...wantThread, immediate: true });
+      else if (wantThread?.topic) openTopicByTitle(wantThread.topic, { immediate: true });
+      else if (savedThread?.rootId) openThreadDrawer(savedThread.rootId, "", savedThread.anchorId, { fallbackTopic: savedThread.fallbackTopic, immediate: true, focusInput: false, ...(savedThread.snap?.atBottom ? { ignoreSavedPos: true } : { restoreSnap: savedThread.snap }) });
+      else if (calicoHashTopic && !wantEntry && !wantWorker) openHashTopic(calicoHashTopic, true);
+      if (activeThreadRoot && saved && !saved.atBottom) _topicFilterSavedMainPos = saved;
       const superEl = $("#super-thread");
       const sc = superEl?.parentElement || null;
       const needRebuild = !superBodyKey || (canPatchSuperDom(superEl) && !superEl?.firstElementChild);
@@ -2383,7 +2425,8 @@
         !preferUnreadAnchor
         || (unreadNow.count === 0 && (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX)
       );
-      if (canSkipSuperRender) {
+      if (activeThreadRoot) syncCalicoResizeBaseline();
+      else if (canSkipSuperRender) {
         unreadAnchorApplied = true;
         if (preferUnreadAnchor) {
           ScrollController.setBottomStick(true);
@@ -2424,20 +2467,12 @@
       }
       if (wantWorker) {
         openWorkerDrawer(wantWorker);
-      } else if (wantThread?.rootId) {
-        openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || wantThread.rootId);
       } else if (wantEntry) {
         if (typeof requestAnimationFrame === "function") {
-          ScrollController.scheduleFrame(() => jumpToEntry(wantEntry));
+          ScrollController.scheduleFrame(() => jumpToEntry(wantEntry, wantEntryOpts || undefined));
         } else {
-          jumpToEntry(wantEntry);
+          jumpToEntry(wantEntry, wantEntryOpts || undefined);
         }
-      } else if (savedThread?.rootId) {
-        openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
-          restoreScrollTop: savedThread.scrollTop,
-          immediate: true,
-          focusInput: false,
-        });
       }
       if (shouldAutoFocusInput() && ($("#super-search")?.hidden ?? true) && !activeThreadRoot && !activeWorkerKey && !openInlineDecisionId && !wantEntry) {
         scheduleCalicoLayoutBatch({ focusInput: true });

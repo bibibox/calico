@@ -986,6 +986,7 @@
   let superBusyShowTimer = 0;
   let superBusyHideTimer = 0;
   let superLastCalicoId = "";
+  let superBusyLastScopeKey = "";
   const SUPER_SILENT_ACK_MS = 1200;
   const SUPER_SILENT_ACK_LEAVE_MS = 240;
   // Smooth row-box collapse after the silent-ack fade (see .is-ack-collapsing).
@@ -993,6 +994,7 @@
   let superSilentAckSeeded = false;
   let superSilentAckSeq = 0;
   let superSilentAckUntil = 0;
+  let superSilentAckEntries = [];
   let superSilentAckTimer = 0;
   let superSilentAckLeaveTimer = 0;
   let superSilentAckCollapseTimer = 0;
@@ -1002,6 +1004,7 @@
     if (superSilentAckTimer) { clearTimeout(superSilentAckTimer); superSilentAckTimer = 0; }
     if (superSilentAckLeaveTimer) { clearTimeout(superSilentAckLeaveTimer); superSilentAckLeaveTimer = 0; }
     superSilentAckUntil = 0;
+    superSilentAckEntries = [];
   }
   // Abort an in-flight silent-ack collapse (the row is about to be shown again).
   function cancelSuperSilentAckCollapse(wk) {
@@ -1052,14 +1055,21 @@
     clearSuperLocalSend();
     if (sup.paused) return 0;
     const token = ++superLocalSendSeq;
-    superLocalSend = {
+    const live = liveChatEntries(), ls = superLocalSend = { // the tail's, though an old window is open
       token,
       at: Date.now(),
       entryId: "",
       isPick: !!opts.isPick,
-      baseCalicoId: latestCalicoEntryId(liveChatEntries()), // the tail's, though an old window is open
+      fromTopicView: !!opts.rootId,
+      topicKey: normalizeTopicKey(opts.topic || ""),
+      rootId: String(opts.rootId || "").trim(),
+      reEntry: String(opts.reEntry || "").trim(),
+      afterNum: entryIdNum(latestPersistedEntryId()),
+      baseCalicoId: latestCalicoEntryId(live),
+      baseTopicCalicoId: "",
       timer: 0,
     };
+    if (ls.fromTopicView) ls.baseTopicCalicoId = live.findLast((e) => e?.role === "calico" && e.id && entryMatchesLocalSend(e, ls))?.id || "";
     armSuperLocalSend(SUPER_LOCAL_SEND_TTL_MS);
     return token;
   }
@@ -1070,14 +1080,36 @@
     handOffSuperLocalSend(sup.entries); // the live state can be faster than the answer to the send
   }
   function cancelSuperLocalSend(token) {
-    if (!superLocalSend) return;
-    if (token && superLocalSend.token !== token) return;
+    if (!superLocalSend || (token && superLocalSend.token !== token)) return;
     clearSuperLocalSend();
     if (superBusyShown?.phase === "queued" || superBusyShown?.phase === "waking") superBusyShown = null; // gone at the next render, unless the Hub has one waiting
+  }
+  function entryMatchesLocalSend(e, ls = superLocalSend) {
+    if (!e || !ls) return false;
+    if (ls.topicKey && normalizeTopicKey(e.topic || "") === ls.topicKey) return true;
+    const reId = String(e.re?.entry || "").trim();
+    return !!(reId && (reId === ls.entryId || reId === ls.reEntry || reId === ls.rootId));
+  }
+  function hasScopedCalicoReply(entries, ls = superLocalSend) {
+    const afterNum = ls?.afterNum || 0;
+    for (let i = (entries?.length || 0) - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (!e || e.role !== "calico" || !e.id) continue;
+      if (ls.baseTopicCalicoId && e.id === ls.baseTopicCalicoId) break;
+      const n = entryIdNum(e.id);
+      if (afterNum > 0 && n > 0 && n <= afterNum) break;
+      if (entryMatchesLocalSend(e, ls)) return true;
+    }
+    return false;
   }
   function hasLocalPendingSend() {
     if (sup.paused || !superLocalSend) return false;
     if (Date.now() - superLocalSend.at > SUPER_LOCAL_SEND_TTL_MS) {
+      clearSuperLocalSend();
+      return false;
+    }
+    if (superLocalSend.fromTopicView) {
+      if (!hasScopedCalicoReply(liveChatEntries())) return true;
       clearSuperLocalSend();
       return false;
     }
@@ -1088,17 +1120,67 @@
     }
     return true;
   }
+  function resolveActiveTopicScope(activeTopicTh = null, allEntries = null) {
+    if (!activeThreadRoot) return null;
+    const th = activeTopicTh || (typeof resolveActiveTopicThread === "function" ? resolveActiveTopicThread() : null);
+    const ids = new Set([th?.rootId, activeThreadRoot].map((x) => String(x || "").trim()).filter(Boolean));
+    for (const id of th?.entryIDs || []) if (id) ids.add(String(id));
+    for (const e of allEntries || []) if (e?.id) ids.add(String(e.id));
+    const tk = normalizeTopicKey(cleanTopicText(th?.topic || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") || ""));
+    return { th, tk, ids, key: String(activeThreadRoot || th?.rootId || tk || "topic") };
+  }
+  function thinkingTopicsMatchScope(list, scope) {
+    if (!Array.isArray(list) || !list.length || !scope) return false;
+    for (let i = 0; i < list.length; i++) {
+      const raw = String(list[i] || "").trim(), k = normalizeTopicKey(raw);
+      if (raw && (scope.ids.has(raw) || (k && (scope.ids.has(k) || (scope.tk && k === scope.tk))))) return true;
+    }
+    return false;
+  }
+  function localSendMatchesScope(scope) {
+    if (!scope) return pendingSays.length > 0 || hasLocalPendingSend();
+    for (const ps of pendingSays) {
+      if (ps && ((scope.tk && normalizeTopicKey(ps.topic) === scope.tk) || (ps.re?.entry && scope.ids.has(String(ps.re.entry))) || (ps.id && scope.ids.has(String(ps.id))))) return true;
+    }
+    const ls = superLocalSend;
+    if (!ls) return false;
+    if (!((scope.tk && ls.topicKey === scope.tk) || (ls.rootId && scope.ids.has(ls.rootId)) || (ls.reEntry && scope.ids.has(ls.reEntry)) || (ls.entryId && scope.ids.has(ls.entryId)))) return false;
+    return hasLocalPendingSend();
+  }
+  function resolveTopicScopedBusyFlags(r, scope, rawActive, rawQueued) {
+    if (!scope || (!rawActive && !rawQueued)) return { activeWorking: rawActive, serverQueuedChat: rawQueued, scopedOut: false };
+    const ms = sup?.msg_states && typeof sup.msg_states === "object" ? sup.msg_states : null;
+    let topicProc = false, topicQueued = false;
+    if (ms) for (const id of scope.ids) { const s = ms[id]?.state; if (s === "processing") topicProc = true; else if (s === "queued") topicQueued = true; }
+    const thBusy = !!scope.th?.routerBusy;
+    if (Array.isArray(r?.thinking_topics)) {
+      if (!thinkingTopicsMatchScope(r.thinking_topics, scope)) return { activeWorking: false, serverQueuedChat: false, scopedOut: true };
+      if (rawActive && topicQueued && !topicProc && !thBusy) return { activeWorking: false, serverQueuedChat: true, scopedOut: false };
+      return { activeWorking: rawActive, serverQueuedChat: rawQueued, scopedOut: false };
+    }
+    let anyAttr = (sup?.topics || []).some((t) => !!t?.router_busy) || (sup?.threads || []).some((t) => !!t?.router_busy);
+    if (!anyAttr && ms) for (const k in ms) { const s = ms[k]?.state; if (s === "processing" || s === "queued") { anyAttr = true; break; } }
+    if (!anyAttr) return { activeWorking: rawActive, serverQueuedChat: rawQueued, scopedOut: false };
+    const nextActive = rawActive && (topicProc || thBusy);
+    const nextQueued = (rawQueued && topicQueued) || (rawActive && !nextActive && topicQueued);
+    return { activeWorking: nextActive, serverQueuedChat: nextQueued, scopedOut: !nextActive && !nextQueued };
+  }
   function reconcileSuperLocalSend(nextSup) {
     if (!superLocalSend) return;
     if (nextSup?.paused) { clearSuperLocalSend(); return; }
     const r = nextSup?.router || {};
-    if (r.queued_chat || (r.status === "working" && r.turn_kind === "chat" && !r.replied) || r.status === "blocked" || r.status === "dreaming" || (Number(r.silent_ack?.seq) > 0 && Number(r.silent_ack?.seq) !== superSilentAckSeq)) {
-      clearSuperLocalSend();
-      return;
+    if (r.status === "blocked" || r.status === "dreaming") { clearSuperLocalSend(); return; }
+    const ls = superLocalSend, scoped = !!ls.fromTopicView;
+    const lsScope = scoped ? { tk: ls.topicKey, ids: new Set([ls.rootId, ls.reEntry, ls.entryId].filter(Boolean)) } : null;
+    const serverBusy = !!(r.queued_chat || (r.status === "working" && r.turn_kind === "chat" && !r.replied));
+    if (serverBusy && (!scoped || !Array.isArray(r.thinking_topics) || thinkingTopicsMatchScope(r.thinking_topics, lsScope))) { clearSuperLocalSend(); return; }
+    if (Number(r.silent_ack?.seq) > 0 && Number(r.silent_ack?.seq) !== superSilentAckSeq) {
+      const saIds = Array.isArray(r.silent_ack?.entries) ? r.silent_ack.entries : [];
+      if (!scoped || !saIds.length || saIds.some((id) => id && lsScope.ids.has(String(id)))) { clearSuperLocalSend(); return; }
     }
     const entries = Array.isArray(nextSup?.entries) ? nextSup.entries : [];
     const curCalico = latestCalicoEntryId(entries);
-    if (curCalico && curCalico !== superLocalSend.baseCalicoId) clearSuperLocalSend(); // answered, a first message too
+    if (scoped ? hasScopedCalicoReply(entries, ls) : curCalico && curCalico !== ls.baseCalicoId) clearSuperLocalSend(); // answered, a first message too
     else handOffSuperLocalSend(entries);
   }
   function isWaitingCalicoReply(r) {
@@ -1245,12 +1327,12 @@
     if (superWorkingRotateTimer) { clearTimeout(superWorkingRotateTimer); superWorkingRotateTimer = 0; }
   }
   function scheduleSuperWorkingRotate(delayMs = SUPER_WK_ROTATE_MS) {
-    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "calico" || document.hidden || isDesktopThreadSideBySide()) return;
+    if (superWorkingRotateTimer || !superWorkingTurnActive || view !== "calico" || document.hidden) return;
     const pool = resolveThinkingPhrasePool();
     if (!hasDistinctThinkingPhrases(pool.items)) return;
     superWorkingRotateTimer = setTimeout(() => {
       superWorkingRotateTimer = 0;
-      if (!superWorkingTurnActive || view !== "calico" || document.hidden || isDesktopThreadSideBySide()) return;
+      if (!superWorkingTurnActive || view !== "calico" || document.hidden) return;
       if (calicoScrolling || calicoTouchActive) {
         scheduleSuperWorkingRotate(320);
         return;
@@ -1316,45 +1398,21 @@
   }
   function resumeRouterHealthTickIfActive() {
     if (document.hidden || view !== "calico" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    if (activeThreadRoot && tdWk && !tdWk.hidden) {
-      refreshThreadWorkingLive?.();
-      return;
-    }
     if (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck") {
       scheduleRouterHealthTick();
     }
   }
-  function advanceDrawerThinkingPhrase(curTdWk) {
-    if (!curTdWk || !curTdWk.classList?.contains?.("is-active")) return false;
-    if (superWorkingRotateTimer || prefersReducedMotion()) return false;
-    const pool = syncSuperWorkingDeckForPool(resolveThinkingPhrasePool());
-    if (!hasDistinctThinkingPhrases(pool.items)) return false;
-    const prevText = pool.items[superWorkingQuipIdx];
-    let nextIdx = pickNextSuperWorkingIdx(superWorkingQuipIdx, pool);
-    if (pool.items[nextIdx] === prevText) {
-      for (let tries = 0; tries < pool.items.length; tries++) {
-        const cand = pickNextSuperWorkingIdx(nextIdx, pool);
-        if (pool.items[cand] !== prevText) { nextIdx = cand; break; }
-      }
-    }
-    superWorkingQuipIdx = nextIdx;
-    return true;
-  }
   function scheduleRouterHealthTick() {
-    if (document.hidden || view !== "calico" || isHubDisconnected()) return;
-    const tdWk = $("#td-working");
-    const hasTd = !!(activeThreadRoot && tdWk && !tdWk.hidden);
-    const tdRotate = hasTd && tdWk.classList?.contains?.("is-active")
-      && !superWorkingRotateTimer && !prefersReducedMotion()
-      && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-    const tdHealth = hasTd && (tdWk.classList?.contains?.("is-slow") || tdWk.classList?.contains?.("is-stuck"));
-    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
-    if (!tdRotate && !tdHealth && !supHealth) {
+    if (document.hidden || view !== "calico" || isHubDisconnected()) {
       stopRouterHealthTick();
       return;
     }
-    const delayMs = tdRotate ? SUPER_WK_ROTATE_MS : 5000;
+    const supHealth = !!(superBusyShown?.health === "slow" || superBusyShown?.health === "stuck");
+    if (!supHealth) {
+      stopRouterHealthTick();
+      return;
+    }
+    const delayMs = 5000;
     if (routerHealthTickTimer) {
       if (routerHealthTickDelayMs === delayMs) return;
       clearTimeout(routerHealthTickTimer);
@@ -1365,27 +1423,16 @@
       routerHealthTickTimer = 0;
       routerHealthTickDelayMs = 0;
       if (document.hidden || view !== "calico" || isHubDisconnected()) return;
-      const curTdWk = $("#td-working");
       const curSupWk = $("#super-working");
-      const curHasTd = !!(activeThreadRoot && curTdWk && !curTdWk.hidden);
-      const curTdRotate = curHasTd && curTdWk.classList?.contains?.("is-active")
-        && !superWorkingRotateTimer && !prefersReducedMotion()
-        && hasDistinctThinkingPhrases(resolveThinkingPhrasePool().items);
-      const curTdHealth = curHasTd && (curTdWk.classList?.contains?.("is-slow") || curTdWk.classList?.contains?.("is-stuck"));
       const curSupHealth = !!(curSupWk && !curSupWk.hidden && (superBusyShown?.health === "slow" || superBusyShown?.health === "stuck"));
-      const rotated = curTdRotate ? advanceDrawerThinkingPhrase(curTdWk) : false;
-      if ((curTdRotate || curTdHealth) && typeof refreshThreadWorkingLive === "function") {
-        refreshThreadWorkingLive(rotated ? { fadePhrase: true } : null);
-      }
       if (curSupHealth) renderSuper({ busyTimer: true });
-      if (curTdRotate || curTdHealth || curSupHealth) scheduleRouterHealthTick();
+      if (curSupHealth) scheduleRouterHealthTick();
     }, delayMs);
   }
   async function triggerRouterNudge() {
     if (routerNudgeInFlight) return;
     routerNudgeInFlight = true;
     try { if (view === "calico") renderSuper({ busyTimer: true }); } catch {}
-    try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     try {
       await api("/api/super/router/nudge", { method: "POST", body: {} });
       toast(tx("calico.typing.nudgeSent", "已向 {name} 发送打断并续跑指令", { name: identityDisplayName() }));
@@ -1394,7 +1441,6 @@
     } finally {
       routerNudgeInFlight = false;
       try { if (view === "calico") renderSuper({ busyTimer: true }); } catch {}
-      try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     }
   }
   function routerTermLinkHTML(paneId) {
@@ -1446,34 +1492,38 @@
   function routerUncardedPane(r) {
     return r.status === "blocked" && r.pane_id && state.todo !== undefined && !todoAskPanes().has(r.pane_id) ? r.pane_id : "";
   }
-  function resolveSuperBusy(r, allEntries, opts = {}) {
+  function resolveSuperBusy(r, allEntries, opts = {}, scopeCtx = null) {
     if (hydratedFromCache && !liveSuperSynced) return null;
+    const topicScope = resolveActiveTopicScope(scopeCtx?.activeTopicTh || null, allEntries);
+    const scopeKey = topicScope ? topicScope.key : "";
+    const scopeChanged = scopeKey !== superBusyLastScopeKey;
+    superBusyLastScopeKey = scopeKey;
     const calicoId = latestCalicoEntryId(allEntries);
-    const gotNewCalicoReply = !!(calicoId && calicoId !== superLastCalicoId && (superLastCalicoId || superBusyShown)); // the row up: a first message's too
-    if (calicoId) superLastCalicoId = calicoId;
+    const gotNewCalicoReply = !scopeChanged && !!(calicoId && calicoId !== superLastCalicoId && (superLastCalicoId || superBusyShown)); // the row up: a first message's too
+    if (calicoId || scopeChanged) superLastCalicoId = calicoId || "";
     const authBlocked = routerAuthBlocked(r);
     const errBlocked = authBlocked || !!routerOutageError(r);
     const persistentState = r.status === "blocked" || r.status === "dreaming";
     const chatTurn = isWaitingCalicoReply(r);
-    const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend());
-    const serverQueuedChat = !sup.paused && !errBlocked && !!r.queued_chat;
-    const activeWorking = !errBlocked && !r.replied && r.status === "working" && chatTurn;
+    const localSendActive = !sup.paused && !errBlocked && localSendMatchesScope(topicScope);
+    const rawServerQueuedChat = !sup.paused && !errBlocked && !!r.queued_chat;
+    const rawActiveWorking = !errBlocked && !r.replied && r.status === "working" && chatTurn;
+    const { activeWorking, serverQueuedChat, scopedOut } = resolveTopicScopedBusyFlags(r, topicScope, rawActiveWorking, rawServerQueuedChat);
     const queuedWaiting = !persistentState && !activeWorking && (serverQueuedChat || localSendActive);
     const retrying = activeWorking && isSuperWorkingRetrying(r);
 
     const saSeq = Number(r?.silent_ack?.seq) || 0;
+    const saIdsNow = Array.isArray(r?.silent_ack?.entries) ? r.silent_ack.entries.map((x) => String(x || "")).filter(Boolean) : [];
+    const saMatchesScope = (ids) => !topicScope || !ids.length || ids.some((eid) => topicScope.ids.has(eid));
     if (!superSilentAckSeeded) {
       superSilentAckSeeded = true;
       superSilentAckSeq = saSeq;
     } else if (saSeq > 0 && saSeq !== superSilentAckSeq) {
       superSilentAckSeq = saSeq;
-      if (!gotNewCalicoReply && !r.replied && !errBlocked && !sup.paused && !persistentState && !activeWorking && !queuedWaiting) {
+      if (!gotNewCalicoReply && !r.replied && !errBlocked && !sup.paused && !persistentState && !activeWorking && !queuedWaiting && saMatchesScope(saIdsNow)) {
         clearSuperSilentAck();
-        if (Array.isArray(r.silent_ack?.entries)) {
-          for (const eid of r.silent_ack.entries) {
-            if (eid) superSilentAckFreshEntries.add(String(eid));
-          }
-        }
+        superSilentAckEntries = saIdsNow;
+        for (const eid of saIdsNow) superSilentAckFreshEntries.add(eid);
         superSilentAckUntil = performance.now() + SUPER_SILENT_ACK_MS;
         superSilentAckTimer = setTimeout(() => {
           superSilentAckTimer = 0;
@@ -1505,7 +1555,7 @@
       const offline = isHubDisconnected();
       const hInfo = resolveRouterHealthInfo(r, { retrying });
       const nonNormalHealth = offline || hInfo.health === "stuck" || hInfo.health === "slow";
-      if (opts.immediate || opts.busyTimer || alreadyWorkingPhase || retrying || nonNormalHealth) {
+      if (opts.immediate || opts.busyTimer || scopeChanged || alreadyWorkingPhase || retrying || nonNormalHealth) {
         if (superBusyShowTimer) { clearTimeout(superBusyShowTimer); superBusyShowTimer = 0; }
         const name = identityDisplayName();
         if (offline) {
@@ -1602,7 +1652,7 @@
     if (gotNewCalicoReply || r.replied || errBlocked || sup.paused) {
       clearSuperSilentAck();
     }
-    if (superSilentAckUntil > 0 && performance.now() < superSilentAckUntil && !opts.silentAckDone) {
+    if (superSilentAckUntil > 0 && performance.now() < superSilentAckUntil && !opts.silentAckDone && saMatchesScope(superSilentAckEntries)) {
       if (superBusyShowTimer) { clearTimeout(superBusyShowTimer); superBusyShowTimer = 0; }
       if (superBusyHideTimer) { clearTimeout(superBusyHideTimer); superBusyHideTimer = 0; }
       superWorkingTurnActive = false;
@@ -1645,6 +1695,8 @@
     const terminalStatus = r.status === "asleep" || r.status === "failed";
     const hideNow = !!r.replied
       || gotNewCalicoReply
+      || scopeChanged
+      || scopedOut
       || r.turn_kind === "background"
       || !wasWorking
       || !unknownTurnKind
@@ -1672,24 +1724,16 @@
 
   const THREAD_DESKTOP_MIN = 1280;
   const DESKTOP_DRAWER_MQ = "(min-width: 1281px) and (hover: hover) and (pointer: fine)";
-  const isDesktopThreadSideBySide = () => !!(activeThreadRoot && drawerShell().isDesktopViewport() && $("#app")?.classList?.contains("has-thread"));
-  function isDesktopMainFocused() {
-    return isDesktopThreadSideBySide() && !!$("#v-calico")?.classList?.contains("is-main-focused");
-  }
-  function isDesktopDrawerFreezingMain() {
-    return isDesktopThreadSideBySide() && (!isDesktopMainFocused() || !ScrollController.isStickyBottom());
-  }
   function snapCalicoStickBottom(sc = viewScroller("calico")) {
     if (view !== "calico" || !sc || isMainOverlayBlocked() || ScrollController.initialAnchor || ScrollController.restore || olderBusy || ScrollController.activeJump) return;
-    if (isDesktopDrawerFreezingMain()) return;
     const af = getActiveInlineFocus();
-    if (af && !af.inDrawer) return;
+    if (af) return;
     if (isCalicoAutoScrollLocked()) return;
     if (flashEntry.until > Date.now()) return;
     if (!ScrollController.isStickyBottom() || ScrollController.smoothScrolling) return;
     ScrollController.snapToBottom(sc, 140);
     if (!ScrollController.scheduleSuperRAF(() => {
-      if (view !== "calico" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isDesktopDrawerFreezingMain() || isCalicoAutoScrollLocked()) return;
+      if (view !== "calico" || ScrollController.initialAnchor || ScrollController.restore || ScrollController.activeJump || isCalicoAutoScrollLocked()) return;
       if (!ScrollController.isStickyBottom()) return;
       ScrollController.snapToBottom(sc, 120);
       captureViewScroll("calico", null, navCur);

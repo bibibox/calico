@@ -1969,6 +1969,7 @@
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && chpOpen) {
+          e.preventDefault();
           closeCalicoHeadPop();
           try { btn.focus(); } catch {}
         }

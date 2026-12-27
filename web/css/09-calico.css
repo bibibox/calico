@@ -30,7 +30,7 @@
     --composer-bg: var(--bg);
   }
 }
-.msg.user:not(.is-media-only), .td-text.td-user-text {
+.msg.user:not(.is-media-only) {
   position: relative;
   padding: 8px 24px 8px 16px;
   border-radius: 13px 4px 13px 13px;
@@ -38,7 +38,7 @@
   color: var(--user-bubble-fg);
   clip-path: polygon(0 0, calc(100% - 13px) 0, 100% 13px, 100% 100%, 0 100%);
 }
-.msg.user:not(.is-media-only)::after, .td-text.td-user-text::after {
+.msg.user:not(.is-media-only)::after {
   content: "";
   position: absolute;
   top: 0; right: 0;
@@ -49,16 +49,16 @@
   transform: rotate3d(1, 1, 0, 0deg);
   pointer-events: none;
 }
-:is(.msg.user:not(.is-media-only), .td-text.td-user-text):is(:hover, :active, :focus-visible) {
+.msg.user:not(.is-media-only):is(:hover, :active, :focus-visible) {
   clip-path: polygon(0 0, 100% 0, 100% 0, 100% 100%, 0 100%);
 }
-:is(.msg.user:not(.is-media-only), .td-text.td-user-text):is(:hover, :active, :focus-visible)::after {
+.msg.user:not(.is-media-only):is(:hover, :active, :focus-visible)::after {
   transform: rotate3d(1, 1, 0, 180deg);
   background-color: var(--user-bubble-bg);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .msg.user:not(.is-media-only), .td-text.td-user-text { transition: clip-path .42s ease-in-out; }
-  .msg.user:not(.is-media-only)::after, .td-text.td-user-text::after {
+  .msg.user:not(.is-media-only) { transition: clip-path .42s ease-in-out; }
+  .msg.user:not(.is-media-only)::after {
     transition: transform .42s ease-in-out, background-color .42s ease-in-out;
   }
 }

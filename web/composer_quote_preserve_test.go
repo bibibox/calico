@@ -13,9 +13,8 @@ func TestComposerQuoteReplyPreservation(t *testing.T) {
 const vm = require("vm");
 const assert = require("node:assert/strict");
 const path = require("path");
-const { readWebAppJS, readWebAppThreadJS } = require(path.resolve("scripts/web-bundle.cjs"));
+const { readWebAppJS } = require(path.resolve("scripts/web-bundle.cjs"));
 const appSrc = readWebAppJS(process.cwd());
-const threadSrc = readWebAppThreadJS(process.cwd());
 
 function makeClassList() {
   const set = new Set();
@@ -114,6 +113,8 @@ function makeEl(id = "", tagName = "DIV") {
     closest() { return null; },
     contains() { return false; },
     append() {},
+    appendChild(c) { return c; },
+    insertBefore(c) { return c; },
     replaceChildren() {},
     remove() {},
     after() {},
@@ -292,14 +293,11 @@ const hook = [
 assert.ok(appSrc.includes(marker), "boot marker present");
 vm.createContext(ctx);
 vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const superInput = getEl("#super-input");
 const superComposer = getEl("#super-composer");
-const tdInput = getEl("#td-input");
-const tdComposer = getEl("#td-composer");
 
 function makeOptBtn(entryId, optText) {
   const grp = makeEl("grp-" + entryId);
@@ -384,42 +382,21 @@ function makeOptBtn(entryId, optText) {
   assert.equal(T.getReplyTo()?.entry, "e2", "leaving calico with typed draft must preserve supplement mode");
   go("#/calico");
 
-  // 2) Opening thread drawer & sending inside thread drawer preserves quote & excerpt, while keeping supplement rules
+  // 2) A quote chosen in the main chat stays there while a topic is shown, and is back after it
   resetBase();
   T.setReply(T.getSup().entries[0], { mode: "quote", excerptText: "缓存淘汰阈值建议设为 256MB", focus: false });
   superInput.value = "";
   T.openThreadDrawer("e1", "e4", "e4");
-  assert.equal(T.getReplyTo()?.entry, "e1", "opening thread drawer with empty composer must preserve excerpt quote");
-  assert.equal(T.getReplyTo()?.excerpt, true);
-
-  // Sending a reply inside thread drawer (targeting same thread / entry) must NOT clear main composer quote
-  tdInput.value = "在抽屉里顺手跟进一条";
-  tdComposer.requestSubmit();
-  await wait(20);
-  assert.equal(T.getReplyTo()?.entry, "e1", "sending in thread drawer must preserve main composer excerpt quote");
-  assert.equal(T.getReplyTo()?.excerpt, true);
+  assert.equal(T.getReplyTo(), null, "a topic has a draft of its own");
   T.closeThreadDrawer({ dismissAll: true });
-
-  // Supplement mode in thread drawer: empty clears on open; typed draft preserved on open; same-target drawer send clears
-  T.setReply(T.getSup().entries[0], { mode: "supplement", focus: false });
-  superInput.value = "";
-  T.openThreadDrawer("e1", "e4", "e4");
-  assert.equal(T.getReplyTo(), null, "opening thread drawer with empty composer still clears supplement mode");
-  T.closeThreadDrawer({ dismissAll: true });
+  assert.equal(T.getReplyTo()?.entry, "e1", "the main chat's quote is back");
+  assert.equal(T.getReplyTo()?.excerpt, true);
+  assert.equal(T.getReplyTo()?.text, "缓存淘汰阈值建议设为 256MB");
 
   T.setReply(T.getSup().entries[0], { mode: "supplement", focus: false });
   superInput.value = "主输入框补充草稿";
   T.openThreadDrawer("e1", "e4", "e4");
-  assert.equal(T.getReplyTo()?.entry, "e1", "opening thread drawer preserves non-empty supplement");
-  T.closeThreadDrawer({ dismissAll: true });
-
-  T.setReply(T.getSup().entries[1], { mode: "supplement", focus: false });
-  superInput.value = "主输入框针对 e2 的补充";
-  T.openThreadDrawer("e2", "e2", "e2");
-  tdInput.value = "在抽屉里回复 e2";
-  tdComposer.requestSubmit();
-  await wait(20);
-  assert.equal(T.getReplyTo(), null, "thread drawer send targeting same entry still clears supplement mode");
+  assert.equal(T.getReplyTo(), null, "a note for a card stays with the card");
   T.closeThreadDrawer({ dismissAll: true });
 
   // 3) Clicking decision buttons (other entry OR same entry) & submitting inline decision preserves quote/excerpt

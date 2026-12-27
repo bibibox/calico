@@ -87,10 +87,10 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   // new centered capsules are label-only and the arrow constant must be gone.
   assert.ok(!appSrc.includes("ONB_ARROW_SVG") && !appSrc.includes("idea-btn-arrow"),
     "ready ideas must not render the legacy trailing arrow");
-  // Activation gate: real calico view, past pre-auth cache boot, history-free.
-  assert.ok(appSrc.includes('const onbHistoryFreeNow = onbHistoryFree(allEntries);'), "must compute history-free gate");
-  assert.ok(appSrc.includes('const onbActiveNow = view === "calico" && !cachePreAuth && onbActive(onbHistoryFreeNow);'),
-    "activation must require view=calico, !cachePreAuth and history-free");
+  // Activation gate: real calico view, past pre-auth cache boot, history-free, not topic-filtered.
+  assert.ok(appSrc.includes('const onbHistoryFreeNow = onbHistoryFree(rawEntries);'), "must compute history-free gate");
+  assert.ok(appSrc.includes('const onbActiveNow = !topicFiltered && view === "calico" && !cachePreAuth && onbActive(onbHistoryFreeNow);'),
+    "activation must require !topicFiltered, view=calico, !cachePreAuth and history-free");
   assert.ok(appSrc.includes("if (onbActiveNow && onb.loadState === \"\") loadOnboarding();"),
     "must lazy-load the aggregate on first active render");
   assert.ok(appSrc.includes("applyOnbComposer(onbActiveNow ? onbPhase() : \"inactive\");"),

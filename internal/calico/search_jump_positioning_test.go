@@ -840,13 +840,7 @@ const bundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
   assert.ok(css.includes("#v-calico .say { isolation: isolate; }"), label + ": #v-calico .say must isolate stacking context");
   assert.ok(css.includes("#v-calico .say > .avatar { position: relative; z-index: 1; }"), label + ": Calico avatar must sit above z-index:-1 flash backdrop");
 
-  // 3) Avoid double-bar collision with active-thread indicator during flash
-  assert.ok(
-    css.includes("#v-calico .say.in-active-thread:has(> .msg.flash)::before { opacity: 0; }"),
-    label + ": active-thread indicator must yield while row flash is active",
-  );
-
-  // 4) Bounded #super-thread rows never apply content-visibility: auto (nor paint containment on .say/.mine) so flash halo/left bar never clips or collapses
+  // 3) Bounded #super-thread rows never apply content-visibility: auto (nor paint containment on .say/.mine) so flash halo/left bar never clips or collapses
   assert.ok(
     !/#super-thread[^{]*\{[^}]*content-visibility:\s*auto/s.test(css)
       && css.includes("#super-thread > .say, #super-thread > .mine, #super-thread > .event { contain: layout style; }"),

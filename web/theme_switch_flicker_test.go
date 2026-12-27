@@ -183,7 +183,6 @@ const ctx = {
   computePrefsSig: () => "sig-" + (++sigSeq),
   renderPrefs: () => { renderPrefsCalls++; },
   syncUIPrefsPatch: (patch) => { syncCalls.push(patch); return Promise.resolve(); },
-  syncThreadComposerHint: () => {},
   setMode: () => {},
   window: {},
   CSS: { escape: (s) => s },

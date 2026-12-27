@@ -270,14 +270,13 @@
       if (navIco) navIco.innerHTML = calicoAvatarImgHTML();
     } catch {}
     try { syncNavCalicoLabel(); } catch {}
-    for (const sel of ["#super-thread", "#td-list"]) {
+    for (const sel of ["#super-thread"]) {
       const el = $(sel);
       if (el) { el._html = ""; el._sig = ""; }
     }
     try { renderSide(); } catch {}
     try { renderSuper({ force: true }); } catch {}
     try { invalidateCalicoThreadsMenu?.(); renderCalicoThreadsMenu?.(); } catch {}
-    try { renderThreadDrawer(); } catch {}
     try { window.__calicoRefreshSearchResults?.(); } catch {}
     try { syncReplyDraftWho(); } catch {}
     try { if (typeof view !== "undefined" && view === "prefs") renderPrefs(); } catch {}
@@ -2178,7 +2177,7 @@
     positionPick();
   }, { capture: true, passive: true });
   document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") syncPick(e.target); });
-  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "td-list", "worker-list", "live-list", "recent-list", "shells", "rail-live", "calico-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "np-links-list", "screen", "log"]);
+  const NO_SELECT_IDS = new Set(["super-thread", "wd-thread", "wd-screen", "wd-log", "worker-list", "live-list", "recent-list", "shells", "rail-live", "calico-threads-list", "np-tasks-list", "np-files-list", "np-timers-list", "np-plans-list", "np-plans-groups", "np-pins-list", "np-links-list", "screen", "log"]);
   const NO_SELECT_ANCESTOR_SEL = [...NO_SELECT_IDS].map((id) => "#" + id).join(",");
   let _screenSkipHost = null;
   let _wdScreenSkipHost = null;

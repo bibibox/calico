@@ -357,8 +357,6 @@ func TestPWAFrontendRecoveryAndAvatarContract(t *testing.T) {
 		"--human-line: #f7f7f5;",
 		"--human-bg: #25252a;",
 		"--human-line: #ededeb;",
-		".td-av.user { background: var(--human-bg); border: 1px solid var(--human-bg); color: var(--human-line); }",
-		".td-av.user svg { width: 21px; height: 21px; display: block; }",
 		".login-tip {",
 		"wait-halo 2.8s ease-in-out infinite",
 		"-webkit-box-decoration-break: clone;",
@@ -378,8 +376,6 @@ func TestPWAFrontendRecoveryAndAvatarContract(t *testing.T) {
 	}
 	js := string(jsBytes)
 	for _, want := range []string{
-		`M18.2 24.4c9.2-3.2 22.2-4.2 35-2.4`,
-		`<circle cx="39.4" cy="27.2" r="1.45" fill="currentColor" stroke="none"/>`,
 		`const AUTH_TOKEN_KEY = "calico.authToken";`,
 		`async function restoreSession()`,
 		`window.navigator.standalone === true`,

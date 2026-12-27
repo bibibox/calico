@@ -614,13 +614,9 @@ function createEnv() {
 		"#v-calico .re.is-ext-quote:not(.is-expanded) .re-ext-txt",
 		"word-break: break-all;",
 		"#v-calico .re.is-ext-quote.is-expanded .re-ext-txt",
-		".td-text .re.is-ext-quote:not(.is-expanded) .re-ext-txt",
 		"#v-calico .msg.user.is-quote-only",
-		"#v-calico .mine.in-active-thread .msg.user:not(.is-media-only, .is-quote-only)",
 		"padding: 0 2px; border-radius: 0;",
 		"background: transparent; box-shadow: none;",
-		".td-text .re.is-ext-quote",
-		"margin: 0 0 6px; padding: 1px 0 1px 9px;",
 		"interpolate-size: allow-keywords",
 		"@media (prefers-reduced-motion: no-preference)",
 	} {

@@ -36,10 +36,6 @@ func TestFeedRollback8GemsContractsAndRuntime(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -49,7 +45,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const cssSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -666,7 +661,6 @@ function createEnv(opts = {}) {
     "})();",
   ].join("\n");
   vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
   ctx.__T.setView("calico");
 
   function flushRAF() {
@@ -887,7 +881,7 @@ function mkEntry(id, role, text, extra = {}) {
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("feed rollback 8gems test failed: %v\n%s", err, string(out))
 	}

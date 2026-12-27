@@ -1155,7 +1155,7 @@
       openInlineDecisionId = id;
       renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
       if (wasComposerFocused) {
-        focusInlineDecisionInput(id, { inDrawer: false });
+        focusInlineDecisionInput(id);
       }
     }
   });

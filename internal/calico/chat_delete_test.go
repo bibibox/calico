@@ -369,6 +369,7 @@ const c = {
  replyTo:{entry:"e1"}, activeThreadRoot:"e1", searchHits:page, searchFlat:page, searchQuery:"old",
  setReply:r=>c.replyTo=r, closeThreadDrawer:()=>c.activeThreadRoot="", closeSuperSearchFn:null,
  invalidateEntryCaches:()=>{}, hideSearchPanel:()=>{}, $:()=>null, exitAnchorWindowToTail:()=>c.reset=true,
+ pendingTopicRenameAnchor:null, reconcileTopicView:(s,o)=>{ if(o.hasDeletes&&o.gone.has(c.activeThreadRoot)) c.activeThreadRoot=""; },
  tx:(_,fallback)=>fallback, esc:s=>s
 };
 vm.runInNewContext(src.slice(start,end),c);

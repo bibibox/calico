@@ -222,13 +222,6 @@ func TestDraftImagePreview(t *testing.T) {
 	if err := os.WriteFile(js, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	thread, err := os.ReadFile("js/17-thread-drawer.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(thread), "[data-inline-file-rm], [data-draft-img], [data-open-file]") {
-		t.Error("the thread drawer must route an inline draft image click to handleQuickOptionClick")
-	}
 	script := askFoldPrelude + `
 const opened = [], closeFns = [];
 const body = {};
@@ -332,7 +325,7 @@ let prevented = false;
     getAttribute: () => "", closest: (s) => (inDraft && s.includes("[data-draft-img]") ? {} : null) });
   assert.equal(G.extractGalleryMediaEl(img(true)), null);
   assert.equal(plain(G.extractGalleryMediaEl(img(false))).item.url, "blob:x");
-  assert.ok(src.includes('rawImg.closest(".thumb, .md-img-btn, .avatar, .td-av, a[href], [data-draft-img]")'));
+  assert.ok(src.includes('rawImg.closest(".thumb, .md-img-btn, .avatar, a[href], [data-draft-img]")'));
   // Closing the preview is no click outside an open inline reply.
   assert.ok(src.includes('#super-jump.has-lock-new, #lightbox")) return;'));
 

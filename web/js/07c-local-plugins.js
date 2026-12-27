@@ -157,11 +157,6 @@
     _sidePluginsCacheLoaded = true;
     try { store.set("sidePlugins", null); } catch {}
   }
-  function hasCachedSidePlugins() {
-    if ((sup?.plugins_summary?.total || 0) <= 0) return false;
-    const cached = readSidePluginsCache();
-    return Array.isArray(cached) && cached.length > 0;
-  }
   function sidebarWebPlugins(plg = pluginsPayload) {
     let list = Array.isArray(plg?.plugins) ? plg.plugins : null;
     if (!list && plg == null && (sup?.plugins_summary?.total || 0) > 0) {

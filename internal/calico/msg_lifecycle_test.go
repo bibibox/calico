@@ -667,7 +667,6 @@ const assert = require("assert/strict");
 
 const webBundle = require("./scripts/web-bundle.cjs");
 const appSrc = webBundle.readWebAppJS();
-const threadSrc = webBundle.readWebAppThreadJS();
 const cssSrc = webBundle.readWebAppCSS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
@@ -1101,11 +1100,10 @@ function createEnv() {
   vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
   const marker = "  boot();\n})();";
-  const expose = "  globalThis.__T = { setView: (v) => { view = v; }, setActiveThread: (r) => { activeThreadRoot = r; }, applyLiveSuper: (s, o) => applyLiveSuper(s, o), renderSuper: (o) => renderSuper(o), renderThreadDrawer: (o) => renderThreadDrawer(o), renderCalicoThreadsMenu: (i, e) => renderCalicoThreadsMenu(i, e), noteCalicoUserScroll: (sc) => noteCalicoUserScroll(sc, { checkedProg: true }), getSup: () => sup };\n})();";
+  const expose = "  globalThis.__T = { setView: (v) => { view = v; }, setActiveThread: (r) => { activeThreadRoot = r; }, openThreadDrawer: (...a) => openThreadDrawer(...a), closeThreadDrawer: (...a) => closeThreadDrawer(...a), applyLiveSuper: (s, o) => applyLiveSuper(s, o), renderSuper: (o) => renderSuper(o), renderCalicoThreadsMenu: (i, e) => renderCalicoThreadsMenu(i, e), noteCalicoUserScroll: (sc) => noteCalicoUserScroll(sc, { checkedProg: true }), getSup: () => sup };\n})();";
   assert.ok(appSrc.includes(marker), "failed to locate final boot() marker");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.replace(marker, expose)), ctx, { filename: "app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
 
   function flushRAF() {
     let guard = 0;
@@ -1397,11 +1395,10 @@ function createEnv() {
   assert.equal(box.querySelector(".msg-state.is-missed"), null, "missed indicator cleared optimistically after resend");
 }
 
-// ─── 6. Silent ack synced into topic drawer + 让它回一句 + drawer active states + EN i18n ───
+// ─── 6. Silent ack synced into in-place topic stage + 让它回一句 + active states + EN i18n ───
 {
   const E = createEnv();
   E.T.setView("calico");
-  const tdList = E.getEl("#td-list");
   const thPopList = E.getEl("#calico-threads-list");
   const box = E.getEl("#super-thread");
 
@@ -1425,23 +1422,23 @@ function createEnv() {
   });
   E.flushRAF();
 
-  // Open topic drawer for e1 -> verify silent_ack paw + 让它回一句 AND processing dot on e3 inside drawer!
-  E.T.setActiveThread("e1");
-  E.T.renderThreadDrawer({ force: true });
-  const tdNodes = tdList.querySelectorAll(".td-node");
-  assert.equal(tdNodes.length, 3, "drawer renders all 3 messages in topic");
-  const tdAckSlot = tdNodes[0].querySelector(".silent-ack-slot.has-ask-reply");
-  assert.ok(tdAckSlot, "silent_ack paw synced into topic drawer");
-  const tdAckBtn = tdAckSlot.querySelector("button.silent-ack");
-  const tdAskBtn = tdAckSlot.querySelector("button[data-msg-ask-reply='e1']");
-  assert.ok(tdAckBtn && tdAskBtn && tdAskBtn.textContent === "让它回一句", "让它回一句 attached inside silent-ack slot");
-  assert.equal(tdAskBtn.getAttribute("tabindex"), "-1", "让它回一句 non-focusable at rest");
-  E.clickEl(tdAckBtn);
-  assert.equal(tdAckSlot.classList.contains("is-revealed"), true, "tap on paw reveals slot");
-  assert.equal(tdAskBtn.getAttribute("tabindex"), "0", "tap on paw makes 让它回一句 focusable");
+  // Enter in-place topic filter for e1 -> verify silent_ack paw + 让它回一句 AND processing dot on e3 inside filtered stage!
+  E.T.openThreadDrawer("e1", "", "", { immediate: true });
+  E.flushRAF();
+  const topicNodes = box.querySelectorAll(".mine, .say");
+  assert.equal(topicNodes.length, 3, "topic filter renders all 3 messages in topic");
+  const topicAckSlot = topicNodes[0].querySelector(".silent-ack-slot.has-ask-reply");
+  assert.ok(topicAckSlot, "silent_ack paw synced into in-place topic stage");
+  const topicAckBtn = topicAckSlot.querySelector("button.silent-ack");
+  const topicAskBtn = topicAckSlot.querySelector("button[data-msg-ask-reply='e1']");
+  assert.ok(topicAckBtn && topicAskBtn && topicAskBtn.textContent === "让它回一句", "让它回一句 attached inside silent-ack slot");
+  assert.equal(topicAskBtn.getAttribute("tabindex"), "-1", "让它回一句 non-focusable at rest");
+  E.clickEl(topicAckBtn);
+  assert.equal(topicAckSlot.classList.contains("is-revealed"), true, "tap on paw reveals slot");
+  assert.equal(topicAskBtn.getAttribute("tabindex"), "0", "tap on paw makes 让它回一句 focusable");
 
-  // e3 inside topic drawer shows processing breathing paw immediately
-  assert.ok(tdNodes[2].querySelector(".silent-ack-slot[data-msg-state='processing'] svg.ms-paw.is-breathing"), "drawer user message shows breathing paw while processing");
+  // e3 inside topic filter shows processing breathing paw immediately
+  assert.ok(topicNodes[2].querySelector(".silent-ack-slot[data-msg-state='processing'] svg.ms-paw.is-breathing"), "topic-filtered user message shows breathing paw while processing");
 
   // Notebook/Topics list shows soft breathing dot for BOTH in-window and off-window busy topics, NOT solo non-topic message
   const topicRows = thPopList.querySelectorAll(".th-pop-item");
@@ -1454,16 +1451,18 @@ function createEnv() {
 
   // EN i18n check before clicking ask-reply
   E.ctx.CalicoI18n.setLang("en");
-  E.T.renderThreadDrawer({ force: true });
-  assert.equal(tdList.querySelector("button[data-msg-ask-reply='e1']").textContent, "Ask for reply", "EN ask-reply label");
+  E.T.renderSuper({ force: true });
+  assert.equal(box.querySelector("button[data-msg-ask-reply='e1']").textContent, "Ask for reply", "EN ask-reply label");
   E.ctx.CalicoI18n.setLang("zh");
-  E.T.renderThreadDrawer({ force: true });
+  E.T.renderSuper({ force: true });
 
   // Click 让它回一句 -> POST /api/super/ask-reply, clears paw, zero duplicate bubbles
-  E.clickEl(tdList.querySelector("button[data-msg-ask-reply='e1']"));
+  E.clickEl(box.querySelector("button[data-msg-ask-reply='e1']"));
   await E.flushMicrotasks();
   const askCall = E.apiCalls.find((c) => c.url === "/api/super/ask-reply");
   assert.ok(askCall && askCall.body?.entry_id === "e1", "clicking 让它回一句 calls POST /api/super/ask-reply");
+  E.T.closeThreadDrawer({ immediate: true });
+  E.flushRAF();
   assert.equal(box.querySelectorAll(".mine").length, 3, "ask-reply creates zero duplicate bubbles in main chat");
 
   // Replied messages have 100% zero indicators & topic breathing dot clears

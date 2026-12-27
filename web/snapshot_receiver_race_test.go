@@ -835,7 +835,7 @@ async function runSuite(label, src) {
     assert.deepEqual(view(), ["a=working,b=blocked", "e1,e2", "", "e1=T,e2=V", "idle"], at + "what it brought stands");
 
     // A row edited here before the Hub tells of it leaves the stream's list as it was.
-    new Function("__S", "cleanTopicText", "invalidateCalicoThreadsMenu", process.argv[2] + "applyOptimisticTopicRenameLocal({ rootId: 'e1' }, 'U');")({ sup: H.T.getSup() }, String, () => {});
+    new Function("sup", "cleanTopicText", process.argv[2] + "const none = () => {}, stickyRenderedQuotes = new Map(), _topicScrollPos = new Map(), normalizeTopicKey = String, invalidateEntryCaches = none, tsLRUDel = none, syncReplyDraftTopic = none, invalidateCalicoThreadsMenu = none; let _topicInfoCache, _topicRenderKeyCache, _tsbUiSig; applyOptimisticTopicRenameLocal({ rootId: 'e1' }, 'U');")(H.T.getSup(), String);
     assert.equal(view()[3], "e1=U,e2=V", at + "renamed here");
     es.emit("super", slim("working"), '"v6"');
     assert.equal(view()[3], "e1=T,e2=V", at + "the Hub has not renamed it");
@@ -971,7 +971,7 @@ async function runSuite(label, src) {
   process.exit(1);
 });
 `
-	out, err := runNodeScript(t, "", script, appJSPath, cutJS(t, "17-thread-drawer.js", "  function applyOptimisticTopicRenameLocal(", "  function updateDrawerRenameFeedback("))
+	out, err := runNodeScript(t, "", script, appJSPath, cutJS(t, "17-topic-view.js", "  function applyOptimisticTopicRenameLocal(", "  function updateStageRenameFeedback("))
 	if err != nil {
 		t.Fatalf("snapshot receiver race node test failed: %v\n%s", err, string(out))
 	}

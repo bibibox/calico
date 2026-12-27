@@ -26,8 +26,8 @@ const codeLinkSection = cssSrc.slice(
 assert.ok(codeLinkSection.length > 200, "inline prose link CSS section must exist");
 assert.ok(!codeLinkSection.includes("var(--hl-ty)"), "code.code-link must NOT use syntax-highlight blue (--hl-ty)");
 assert.ok(
-  /:is\(\.msg,\s*\.td-text,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
-  "code.code-link must cover all 5 prose containers with border:0, box-decoration-break:clone, and text-decoration:none",
+  /:is\(\.msg,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
+  "code.code-link must cover all 4 prose containers with border:0, box-decoration-break:clone, and text-decoration:none",
 );
 
 // 1b) Light (classic B&W) and Dark (Linear deep graphite) tokens + user bubble contrast overrides
@@ -62,7 +62,7 @@ assert.ok(codeLinkSection.includes("a.url > code.code-link::after") && codeLinkS
 // 1e) Plain-text external links: offset 3px + restrained arrow excluding buttons/cards/images/code-link wrappers
 assert.ok(codeLinkSection.includes("text-underline-offset: 3px;"), "plain-text links must use 3px underline offset");
 assert.ok(
-  codeLinkSection.includes(':not(.btn, .re, .fpath, .worker-link, .td-worker, .snap-head, .snap-chip):not(:has(> code.code-link)):not(:has(img, svg, button, picture, video, canvas))::after'),
+  codeLinkSection.includes(':not(.btn, .re, .fpath, .worker-link, .snap-head, .snap-chip):not(:has(> code.code-link)):not(:has(img, svg, button, picture, video, canvas))::after'),
   "plain-text external arrow must strictly exclude buttons, cards, images, and code-link wrappers",
 );
 
@@ -114,7 +114,7 @@ ctx.globalThis = ctx;
 
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
-const hook = "  window.__inlineLinkTest = { md, parseUserParts, userText, setSup: (s) => { sup = s; }, setState: (s) => { state = s; } };\n})();";
+const hook = "  window.__inlineLinkTest = { md, parseUserParts, setSup: (s) => { sup = s; }, setState: (s) => { state = s; } };\n})();";
 const instrumented = appSrc.replace(marker, hook);
 assert.notEqual(instrumented, appSrc, "failed to instrument web/app.js");
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
@@ -146,8 +146,6 @@ assert.ok(!up.textHtml.includes('data-path="/guide/v1.md"'), "URL path segment m
 assert.ok(up.textHtml.includes('class="fpath" href="#" data-path="~/code/app/README.md"'), "user bubble linkifies file path");
 assert.ok(up.attHtml.includes('class="att"') && up.attHtml.includes("notes.txt"), "user bubble preserves attachment chip");
 
-const ut = T.userText("同步看 https://example.com/spec 和 /tmp/demo.go");
-assert.ok(ut.includes('class="url" href="https://example.com/spec"') && ut.includes('data-path="/tmp/demo.go"'), "thread drawer userText linkifies both URL and file path");
 assert.ok(appSrc.includes("isNonLinkLocalPath") && appSrc.includes("isNonUrlLocalHost"), "web/app.js must guard local non-link paths & URL hosts");
 
 // 2c) Local daemon/system filenames & paths (.plist, .service, .sock, etc.) must NEVER
@@ -167,10 +165,8 @@ for (const sample of [
 ]) {
   const mdOut = T.md(sample);
   const userOut = T.parseUserParts(sample).textHtml;
-  const drawerOut = T.userText(sample);
   assert.ok(!mdOut.includes("<a "), "md() must not wrap local/non-URL string in <a>: " + sample + " => " + mdOut);
   assert.ok(!userOut.includes("<a "), "parseUserParts() must not wrap local/non-URL string in <a>: " + sample + " => " + userOut);
-  assert.ok(!drawerOut.includes("<a "), "userText() must not wrap local/non-URL string in <a>: " + sample + " => " + drawerOut);
 }
 const codePlist = T.md("检查 ` + "`~/Library/LaunchAgents/com.calico.node.plist`" + ` 和 ` + "`com.calico.node.plist`" + ` 以及 ` + "`http://com.calico.node.plist`" + `。");
 assert.ok(!codePlist.includes("<a "), "inline code .plist paths/hosts must stay plain <code> without <a>: " + codePlist);

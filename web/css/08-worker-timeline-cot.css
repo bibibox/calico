@@ -889,8 +889,7 @@ button.event.is-dispatch:hover .dl-chev {
   min-width: 0;
   max-width: 100%;
 }
-.msg.assistant > :has(+ .msg-workers),
-.td-text > :has(+ .msg-workers) {
+.msg.assistant > :has(+ .msg-workers) {
   margin-bottom: 0;
 }
 .msg-workers + :is(.decision-wrap, .reply-opts) {
@@ -898,12 +897,6 @@ button.event.is-dispatch:hover .dl-chev {
 }
 .msg-workers + :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts) {
   margin-top: 8px;
-}
-.td-text .msg-workers {
-  margin-top: 8px;
-}
-.td-text .msg-workers + :is(.decision-wrap, .reply-opts) {
-  margin-top: 9px;
 }
 .msg-worker-row {
   display: inline-flex;
@@ -931,8 +924,7 @@ button.event.is-dispatch:hover .dl-chev {
 div.msg-worker-row {
   cursor: default;
 }
-.msg.assistant a.msg-worker-row,
-.td-text a.msg-worker-row {
+.msg.assistant a.msg-worker-row {
   color: var(--fg-3);
   text-decoration: none;
 }
@@ -1993,7 +1985,6 @@ dialog::backdrop {
     padding-bottom: 6px;
   }
   .app.is-kb-open .detail:not(.chat-mode) .composer,
-  .app.is-kb-open .td-foot,
   .app.is-kb-open .wd-foot {
     padding-bottom: 6px;
   }
@@ -2104,7 +2095,6 @@ dialog::backdrop {
     width: 34px;
     height: 34px;
   }
-  .app.is-kb-open .td-ta { max-block-size: min(104px, 24dvh); }
   .app.is-kb-open .detail:not(.chat-mode) .composer textarea { min-height: 36px; padding: 7px 12px; }
   .app.is-kb-open .detail:not(.chat-mode) .composer .cbar { padding: 0 5px 0 0; }
   .app.is-kb-open .pending-bar { padding: 5px 12px; }
@@ -2214,8 +2204,6 @@ dialog::backdrop {
     width: 32px;
     height: 32px;
   }
-  .app.is-kb-open .td-ta { max-block-size: min(56px, 22dvh); }
-  .app.is-kb-open .td-foot,
   .app.is-kb-open .wd-foot {
     padding-top: 3px;
     padding-bottom: 3px;
@@ -2276,7 +2264,6 @@ dialog::backdrop {
   .notepane.is-expanded,
   .side-drawer,
   .filepane,
-  .threadpane,
   .workerpane {
     width: min(580px, calc(100vw - 32px));
     max-width: 580px;
@@ -2304,7 +2291,6 @@ dialog::backdrop {
 @media (min-width: 761px) and (max-width: 1000px) and (pointer: coarse) {
   .side-drawer.is-dragging,
   .filepane.is-dragging,
-  .threadpane.is-dragging,
   .workerpane.is-dragging,
   .notepane.is-dragging,
   .notepane.is-dragging:not(.is-hidden),

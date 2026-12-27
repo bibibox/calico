@@ -37,7 +37,7 @@ let entries = [], older = false, layout = null, answer = null;
 const calls = [], jumps = [], pinned = [], win = {};
 const ctx = {
   $: (s, root) => (root ? root.q[s] : dom[s]),
-  view: "calico", sup: { chat_revision: 1 }, console, setTimeout, clearTimeout,
+  view: "calico", activeThreadRoot: null, sup: { chat_revision: 1 }, console, setTimeout, clearTimeout,
   document: { hidden: false, elementsFromPoint: () => [] },
   performance: { now: () => 0 },
   getComputedStyle: () => ({ paddingLeft: "143px" }),
@@ -244,6 +244,22 @@ assert.equal(ctx.turnNavMerge(base, span([user(40)])).firstN, 40, "a disjoint wi
   win.blur();
   assert.equal(card.hidden, true, "the window losing focus closes it");
   assert.equal(calls.length, sent, "nothing fetched");
+
+  // A topic shown in place of the chat has ticks of its own, for what is loaded of it; the chat's come back after.
+  older = true;
+  ctx.activeThreadRoot = "e9001";
+  ctx.syncTurnNav({ list: [user(9001), said(9002), user(9005)], hasOlder: true, hasNewer: true });
+  await flush();
+  assert.deepEqual(ids(), ["e9001", "e9005"], "the topic's messages alone");
+  sc.scrollTop = 0; layout();
+  assert.equal(T.cur, -1, "its end is not the newest while later messages are missing");
+  assert.equal(calls.length, sent, "the chat's history is not paged for it");
+  ctx.syncTurnNav({ list: [user(8990), user(9001), said(9002), user(9005), user(9010)], hasNewer: false });
+  layout();
+  assert.deepEqual([ids(), T.cur], [["e8990", "e9001", "e9005", "e9010"], 3], "it grows as the topic pages");
+  ctx.activeThreadRoot = null; older = false;
+  ctx.syncTurnNav();
+  assert.equal(ids()[0], "e9000", "the chat's again");
   finished = true;
 })().catch((err) => { console.error(err); process.exit(1); });
 `

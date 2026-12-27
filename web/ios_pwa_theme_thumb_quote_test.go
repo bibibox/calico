@@ -460,8 +460,6 @@ function buildEnv(opts = {}) {
         "    clearSetReplyCalls: () => { __setReplyCalls = []; },",
         "    getInlineQuoteCalls: () => __inlineQuoteCalls,",
         "    clearInlineQuoteCalls: () => { __inlineQuoteCalls = []; },",
-        "    getDrawerReply: () => ({ target: drawerReplyTarget, excerpt: drawerReplyExcerpt }),",
-        "    resetDrawerReply: () => { drawerReplyTarget = ''; drawerReplyExcerpt = ''; },",
         "  };",
         "})();",
       ].join("\n"),
@@ -842,31 +840,6 @@ function buildEnv(opts = {}) {
   const callsBarTap = E.T.getSetReplyCalls();
   assert.equal(callsBarTap.length, 1, "3b2: tapping bar container applies quote exactly once");
   assert.equal(callsBarTap[0].excerptText, "点击整条引用栏");
-
-  // 3c) iOS touch in Thread Drawer: selectionchange(isCollapsed) during press still sets drawerReplyTarget/Excerpt once
-  E.T.resetDrawerReply();
-  E.T.setDrawerOpen("e1");
-  E.advanceTimers(600);
-  const tdInput = E.getEl("#td-input");
-  const beforeTdFocus = tdInput.focusedCount;
-  const selC = makeDrawerSelection("保留单图自然比例");
-  E.setSelection(selC);
-  E.doc.dispatch("selectionchange");
-  E.advanceTimers(120);
-  assert.equal(tdBar.classList.contains("is-open"), true, "3c: drawer touch selection opens #td-sel-quote-bar");
-
-  E.doc.dispatch("touchstart", { target: tdBarBtn });
-  tdBarBtn.dispatch("touchstart", { touches: [{ clientX: 300, clientY: 720 }] });
-  selC.isCollapsed = true;
-  selC.rangeCount = 0;
-  E.doc.dispatch("selectionchange");
-  tdBarBtn.dispatch("touchend", { changedTouches: [{ clientX: 300, clientY: 720 }] });
-  tdBarBtn.dispatch("click");
-  const dr = E.T.getDrawerReply();
-  assert.equal(dr.target, "e2", "3c: drawerReplyTarget updated");
-  assert.equal(dr.excerpt, "保留单图自然比例", "3c: drawerReplyExcerpt updated");
-  assert.equal(tdInput.focusedCount, beforeTdFocus + 1, "3c: drawer input focused exactly once");
-  E.T.setDrawerOpen("");
 
   // 3d) iOS touch tapping outside bar dismisses immediately on selectionchange(isCollapsed)
   E.advanceTimers(600);

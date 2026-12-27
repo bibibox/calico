@@ -25,7 +25,6 @@ const assert = require("assert");
 const webBundleRoot = path.resolve(path.dirname(process.argv[1]), "..");
 const webBundle = require(path.resolve(webBundleRoot, "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAsset(process.argv[1]);
-const threadSrc = webBundle.readWebAppThreadJS(webBundleRoot);
 
 function makeClassList() {
   const s = new Set();
@@ -243,10 +242,8 @@ ctx.globalThis = ctx;
 
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker));
-const instrumented = appSrc.replace(marker, "  globalThis.__test = { toast, mountAppThreadIfRegistered };\n})();");
+const instrumented = appSrc.replace(marker, "  globalThis.__test = { toast };\n})();");
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
-ctx.__test.mountAppThreadIfRegistered();
 
 const flush = () => new Promise((r) => setImmediate(r));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await flush(); };
@@ -547,84 +544,6 @@ function makeFakeFile({ name, type, bytes, failRead = false, readOnce = false, s
   assert.ok(form._files[0].err.includes("剪贴板里的图片已失效"), "keeps friendly Chinese error after clipboard.read() failure");
   form._clearFiles();
   delete ctx.navigator.clipboard;
-
-  // 13) Thread drawer composer (#td-composer) shares paste + clipboard.read() + drag/drop + picker + retry + delete
-  const tdForm = getEl("#td-composer");
-  const tdInput = getEl("#td-input");
-  const tdSend = getEl("#td-send");
-  const tdFilesBox = tdForm._qs[".files"];
-  const tdAttach = tdForm._qs[".attach"];
-  const tdPicker = tdForm._qs['input[type="file"]'];
-  let tdPickerClicked = 0;
-  tdPicker.click = () => { tdPickerClicked++; };
-  assert.equal(tdSend.disabled, true, "drawer send button disabled when empty");
-
-  // 13a) Click '+' attach button opens file picker & picker change uploads + enables send
-  toastLog.length = 0;
-  fetchCalls.length = 0;
-  nextUploadHandler = null;
-  tdAttach.dispatch("click");
-  assert.equal(tdPickerClicked, 1, "clicking drawer + button opens file picker");
-  const pickedImg = makeFakeFile({ name: "drawer-pick.png", type: "image/png", bytes: PNG_BYTES });
-  tdPicker.files = [pickedImg];
-  tdPicker.dispatch("change");
-  assert.equal(tdSend.disabled, false, "drawer send button enabled as soon as attachment added");
-  await settle();
-  assert.equal(tdForm._files.length, 1);
-  assert.equal(tdForm._files[0].path, "/tmp/uploads/abc123-file.png");
-  assert.ok(tdFilesBox.innerHTML.includes("drawer-pick.png"), "drawer preview strip renders picked image chip");
-
-  // Remove item -> disables send button again
-  const rmEl = { dataset: { rm: "0" }, closest: (s) => (s === "[data-rm]" ? rmEl : null) };
-  tdFilesBox.dispatch("click", { target: rmEl });
-  assert.equal(tdForm._files.length, 0, "clicking remove deletes drawer attachment");
-  assert.equal(tdSend.disabled, true, "drawer send button disabled after removing last attachment");
-
-  // 13b) Paste stale image into drawer textarea -> clipboard.read() fallback recovers bitmap
-  toastLog.length = 0;
-  fetchCalls.length = 0;
-  let tdClipReads = 0;
-  ctx.isSecureContext = true;
-  ctx.navigator.clipboard = {
-    async read() {
-      tdClipReads++;
-      return [{ types: ["image/png"], async getType() { return new Blob([PNG_BYTES], { type: "image/png" }); } }];
-    },
-  };
-  const tdBlocked = makeFakeFile({ name: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg", type: "image/jpeg", size: 12000, failRead: true });
-  const tdPasteEv = tdInput.dispatch("paste", {
-    clipboardData: { items: [{ kind: "file", type: "image/jpeg", getAsFile: () => tdBlocked }], files: [tdBlocked], getData: () => "" },
-  });
-  assert.equal(tdPasteEv.defaultPrevented, true, "drawer paste prevents default");
-  await settle();
-  assert.equal(tdClipReads, 1, "drawer paste uses clipboard.read() fallback");
-  assert.equal(tdForm._files.length, 1);
-  assert.equal(tdForm._files[0].path, "/tmp/uploads/abc123-file.png");
-  tdForm._clearFiles();
-  delete ctx.navigator.clipboard;
-
-  // 13c) Dragover + drop onto drawer composer + upload failure + retry
-  fetchCalls.length = 0;
-  toastLog.length = 0;
-  nextUploadHandler = async () => { throw new TypeError("Failed to fetch"); };
-  const tdDragOver = tdForm.dispatch("dragover", { dataTransfer: { types: ["Files"] } });
-  assert.equal(tdDragOver.defaultPrevented, true, "drawer dragover prevents default for Files");
-  assert.equal(tdForm.classList.contains("drop"), true, "drawer composer gets .drop highlight on dragover");
-  const tdDropped = makeFakeFile({ name: "drop-drawer.png", type: "image/png", bytes: PNG_BYTES, readOnce: true });
-  const tdDropEv = tdForm.dispatch("drop", {
-    dataTransfer: { items: [{ kind: "file", type: "image/png", getAsFile: () => tdDropped }], files: [tdDropped], getData: () => "" },
-  });
-  assert.equal(tdDropEv.defaultPrevented, true);
-  assert.equal(tdForm.classList.contains("drop"), false, ".drop cleared on drop");
-  await settle();
-  assert.ok(tdFilesBox.innerHTML.includes('data-retry="0"'), "drawer renders retry button on failed upload");
-  nextUploadHandler = async () => okJSON({ path: "/tmp/uploads/drawer-retry.png", name: "drop-drawer.png", size: PNG_BYTES.byteLength });
-  const tdRetryEl = { dataset: { retry: "0" }, closest: (s) => (s === "[data-retry]" ? tdRetryEl : null) };
-  tdFilesBox.dispatch("click", { target: tdRetryEl });
-  await settle();
-  assert.equal(tdForm._files[0].err, "", "drawer retry clears error");
-  assert.equal(tdForm._files[0].path, "/tmp/uploads/drawer-retry.png", "drawer retry uploads preserved memory Blob");
-  tdForm._clearFiles();
 
   // 14) #t11660: WeChat macOS delayed paste (>10s old) where stale 32-hex .jpg + generic image.png coexist
   toastLog.length = 0;

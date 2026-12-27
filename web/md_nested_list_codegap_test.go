@@ -39,7 +39,7 @@ func TestMarkdownNestedListsAndCodeBlockSpacing(t *testing.T) {
 		if !strings.Contains(pair.src, ".msg.assistant > :is(p, ul, ol) + .md-code {\n  margin-top: -.45em;\n}") {
 			t.Fatalf("%s missing tight top spacing for code blocks following prose or lists", pair.name)
 		}
-		if !strings.Contains(pair.src, ":is(.msg, .td-text, .mem-body, .fv-md, .rv-md) li > .md-code {\n  margin: 5px 0 8px;\n}") {
+		if !strings.Contains(pair.src, ":is(.msg, .mem-body, .fv-md, .rv-md) li > .md-code {\n  margin: 5px 0 8px;\n}") {
 			t.Fatalf("%s missing tight list-item code block margins", pair.name)
 		}
 		if strings.Contains(pair.src, ".md-code:has(") {
@@ -51,7 +51,7 @@ func TestMarkdownNestedListsAndCodeBlockSpacing(t *testing.T) {
 		if !strings.Contains(pair.src, ".msg.assistant li > p {\n  margin: .34em 0;\n}") {
 			t.Fatalf("%s missing compact list continuation paragraph spacing", pair.name)
 		}
-		if !strings.Contains(pair.src, ":is(.msg, .td-text, .mem-body, .fv-md, .rv-md) li > blockquote,") {
+		if !strings.Contains(pair.src, ":is(.msg, .mem-body, .fv-md, .rv-md) li > blockquote,") {
 			t.Fatalf("%s missing compact nested blockquote/callout/details list spacing", pair.name)
 		}
 		if !strings.Contains(pair.src, ".msg code {\n  font-family: var(--mono);\n  font-size: .85em;\n  line-height: inherit;") ||

@@ -398,9 +398,9 @@ function makeClassList(initial = []) {
     T.setVH();
   };
 
-  // 1) 5-viewport :root --vh synchronization + P2-3 consumers (#wd-topic-menu, #wd-more-menu, #td-input)
+  // 1) 5-viewport :root --vh synchronization + P2-3 consumers (#wd-topic-menu, #wd-more-menu, #tc-ctx-menu)
   assert.equal(rootEl.style.getPropertyValue("--vh"), "580px", "initial 382x580 sets :root --vh=580px");
-  for (const sel of ["#wd-topic-menu", "#wd-more-menu", "#td-input"]) {
+  for (const sel of ["#wd-topic-menu", "#wd-more-menu", "#tc-ctx-menu"]) {
     assert.equal(getEl(sel).style.getPropertyValue("--vh"), "580px", sel + " receives initial --vh");
   }
 
@@ -414,7 +414,7 @@ function makeClassList(initial = []) {
   assert.equal(rootEl.style.getPropertyValue("--vh"), "368px", "382x580 -> 594x368 immediately updates :root --vh=368px");
   assert.equal(getEl("#wd-topic-menu").style.getPropertyValue("--vh"), "368px", "#wd-topic-menu tracks 368px");
   assert.equal(getEl("#wd-more-menu").style.getPropertyValue("--vh"), "368px", "#wd-more-menu tracks 368px");
-  assert.equal(getEl("#td-input").style.getPropertyValue("--vh"), "368px", "#td-input tracks 368px");
+  assert.equal(getEl("#tc-ctx-menu").style.getPropertyValue("--vh"), "368px", "#tc-ctx-menu tracks 368px");
 
   setViewport(669, 951);
   assert.equal(rootEl.style.getPropertyValue("--vh"), "951px", "594x368 -> 669x951 immediately updates :root --vh=951px");
@@ -520,19 +520,18 @@ function makeClassList(initial = []) {
   flushRAF();
   assert.equal(mockDrawer.classList.contains("is-dragging"), false, "scrolled horizontal child rejects right-swipe");
 
-  // Crossing 760px cancels residual drag on [pane, tdDrawer, wdDrawer, npEl]
-  const cancelCounts = { pane: 0, td: 0, wd: 0, np: 0 };
+  // Crossing 760px cancels residual drag on [pane, wdDrawer, npEl]
+  const cancelCounts = { pane: 0, wd: 0, np: 0 };
   const wrapCancel = (el, key) => {
     const orig = el._cancelSheetDrag;
     el._cancelSheetDrag = () => { cancelCounts[key]++; orig?.(); };
   };
   wrapCancel(paneEl, "pane");
-  wrapCancel(tdDrawerEl, "td");
   wrapCancel(wdDrawerEl, "wd");
   wrapCancel(notesPaneEl, "np");
   ctx.innerWidth = 669; ctx.innerHeight = 951;
   T.syncDrawerScrimsForViewport();
-  assert.deepEqual(cancelCounts, { pane: 1, td: 1, wd: 1, np: 1 }, "crossing 760px cancels drag state on all 4 drawers");
+  assert.deepEqual(cancelCounts, { pane: 1, wd: 1, np: 1 }, "crossing 760px cancels drag state on all 3 drawers");
 }
 
 // ─── Part B: quota.js VM (isVisibleTrigger off-screen/inert/hidden filtering, 761-1000px rail preference, resize refresh) ───

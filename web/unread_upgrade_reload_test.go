@@ -567,7 +567,7 @@ function createEnv(opts = {}) {
       const u = String(url);
       if (u.startsWith("/api/super")) return mkResp(supResp);
       if (u.startsWith("/api/state")) return mkResp(stateResp);
-      if (u.startsWith("/api/chat/read")) return mkResp({ ok: true, last_read_entry_id: body?.entry_id || "" });
+      if (u.startsWith("/api/chat/read")) return mkResp({ ok: true, changed: !!body?.topic, last_read_entry_id: body?.topic ? "" : body?.entry_id || "" });
       if (u.startsWith("/api/version")) {
         const next = versionResponses.length ? versionResponses.shift() : { ok: true, status: 200, body: { version: "0.9.9" }, headers: { "x-calico-web": "new-build" } };
         return mkResp(next.body || {}, next);
@@ -844,7 +844,7 @@ function makeEntry(id, role, text, extra = {}) {
     assert.equal(env.chatReadCalls().length, 0, "blur before 450ms must prevent /api/chat/read");
     assert.equal(env.T.isTopicUnread("e100").cursor, true, "blur before 450ms keeps topic unread");
 
-    // Refocus + real interaction and stay focused -> 450ms advances main read & clears topic unread in lockstep.
+    // Refocus + real interaction and stay focused -> 450ms advances main timeline divider; 1.4s viewport dwell clears topic unread.
     env.setFocused(true);
     env.dispatchWin("focus");
     assert.equal(env.T.getState().pendingReadDeferCursor, false, "refocus alone still waits for real interaction");
@@ -852,7 +852,8 @@ function makeEntry(id, role, text, extra = {}) {
     await env.advanceTimers(500);
     assert.equal(env.T.getState().readCursorId, "e102", "main readCursorId should advance 450ms after interaction");
     assert.equal(env.chatReadCalls().length, 1, "POST /api/chat/read should fire 450ms after interaction");
-    assert.equal(env.T.isTopicUnread("e100").cursor, false, "topic unread clears in lockstep with authoritative read watermark");
+    await env.advanceTimers(1500);
+    assert.equal(env.T.isTopicUnread("e100").cursor, false, "topic unread clears after 1.4s viewport dwell");
   }
 
   // ── 3a) #update-bar click & waitForHubRestartAndReload write sessionStorage markers and cancel deferCursor
@@ -957,7 +958,8 @@ function makeEntry(id, role, text, extra = {}) {
     assert.equal(env.T.getState().readCursorId, "e102", interactEv + " should allow 450ms main read to proceed");
     assert.equal(env.chatReadCalls().length, 1, interactEv + " should send /api/chat/read after 450ms");
     assert.ok(env.document.querySelector("#unread-sep"), "#unread-sep stays visible in session after read");
-    assert.equal(env.T.isTopicUnread("e100").cursor, false, interactEv + " clears topic unread in lockstep with server watermark");
+    await env.advanceTimers(1500);
+    assert.equal(env.T.isTopicUnread("e100").cursor, false, interactEv + " clears topic unread after 1.4s viewport dwell");
   }
 
   // ── 3c) Post-update-reload preserves #unread-sep even if readCursorId had already caught up before reload

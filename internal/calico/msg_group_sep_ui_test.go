@@ -127,10 +127,6 @@ assert.ok(
   !/:hover[^{]*\.say\.cont::after|:focus-within[^{]*\.say\.cont::after/.test(cssSrc),
   "hairline ::after must not flicker/hide on hover (24-26px gap clears .msg-acts natively)",
 );
-assert.ok(
-  cssSrc.indexOf("#v-calico .thread > .say:not(.working-row) + .say.cont.in-active-thread::before") !== -1,
-  "active-thread ::before indicator must compensate for .say.cont padding-top",
-);
 assert.ok(cssSrc.indexOf(".msg-meta-row") === -1 && appSrc.indexOf("msg-meta-row") === -1, "minimalist Plan A must omit .msg-meta-row");
 assert.ok(cssSrc.indexOf(".cont-anchor") === -1 && appSrc.indexOf("cont-anchor") === -1, "minimalist Plan A must omit .cont-anchor");
 // Unread and day separators are distinct affordances and must survive untouched.

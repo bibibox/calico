@@ -33,7 +33,7 @@ assert.ok(
   "kb-flip-open must clip top/sides via clip-path while leaving bottom open for GPU lift",
 );
 assert.ok(
-  /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.cbox,\s*\.td-cbox,\s*\.composer textarea,\s*\.td-ta\s*\{\s*transition:\s*none;\s*\}/.test(cssSrc),
+  /@media\s*\(max-width:\s*760px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.cbox,\s*\.composer textarea\s*\{\s*transition:\s*none;\s*\}/.test(cssSrc),
   "mobile/coarse composers must disable non-composited border-color/box-shadow focus transitions",
 );
 assert.ok(

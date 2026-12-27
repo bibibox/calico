@@ -283,7 +283,7 @@ assert.ok(cssSrc.includes(".viewer.chatbg") && !/\.viewer\.chatbg[^{]*\{[^}]*wil
     ".viewer.chatbg.is-scrolling must freeze .msg-acts transitions with transition: none !important",
   );
 }
-assert.ok(!cssSrc.includes(".crew.is-overflow") && cssSrc.includes(".td-workers.is-overflow"), "ScrollTimeline strip-fade mask must remain gated behind .td-workers.is-overflow (deprecated .crew removed)");
+assert.ok(!cssSrc.includes(".crew.is-overflow") && cssSrc.includes(".screen.is-overflow"), "ScrollTimeline strip-fade mask must remain gated behind .screen.is-overflow (deprecated .crew removed)");
 assert.ok(cssSrc.includes("html.is-bg .dot::after") && cssSrc.includes("html.is-idle .dot::after"), "idle/background animation power-saving gates must exist");
 assert.ok(!cssSrc.includes("is-scroll-paused") && !appSrc.includes("is-scroll-paused"), "main-chat scroll must NOT freeze sidebar/crew working spinners (#t13213)");
 assert.ok(!/\.dot\.idle\s*\{[^}]*animation:/.test(cssSrc), ".dot.idle must be calm static with zero infinite animation");
@@ -306,7 +306,6 @@ assert.ok(cssSrc.includes(".notepane.is-hidden") && cssSrc.includes("transform-o
 assert.ok(cssSrc.includes("transform: translate3d(var(--notes-shift), 0, 0)"), "main chat yield for notebook must use pure GPU transform translate3d without column-width rewrap");
 assert.ok(cssSrc.includes(".np-fold") && cssSrc.includes("grid-template-rows: 0fr") && cssSrc.includes("grid-template-rows: 1fr"), "notebook compact<->expand must use isolated 0fr->1fr grid-row disclosure");
 assert.ok(cssSrc.includes("#v-calico.is-parked") && cssSrc.includes("contain: strict"), "#v-calico must use parked layer with strict containment instead of display:none churn");
-assert.ok(cssSrc.includes(".app.has-thread #v-calico .viewer") && cssSrc.includes(".is-main-focused"), "desktop side-by-side thread drawer must gently dim left main stream and restore on hover/focus/click");
 assert.ok(cssSrc.includes(".mine-media") && cssSrc.includes(".msg.user.is-media-only"), "user image messages must render detached rounded media cards above compact text bubble or standalone without dark box");
 assert.ok(appSrc.includes("async function smartScrollCalico") && appSrc.includes("function syncSideActive") && appSrc.includes("function setCalicoParked"), "smartScrollCalico, O(1) syncSideActive, and parked #v-calico must exist");
 

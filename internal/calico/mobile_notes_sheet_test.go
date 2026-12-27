@@ -27,14 +27,14 @@ for (const [name, src] of [
   assert.ok(!src.includes("np-back"), name + " must not contain redundant np-back arrow");
 }
 
-// 1b) Mobile (<= 760px) notebook sheet geometry, shadow, scrim, handle, and header match the 3 unified drawers
-const mobileNotesIdx = cssSrc.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .threadpane / .workerpane */");
+// 1b) Mobile (<= 760px) notebook sheet geometry, shadow, scrim, handle, and header match the unified drawers
+const mobileNotesIdx = cssSrc.indexOf("/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */");
 assert.ok(mobileNotesIdx > 0, "mobile unified bottom sheet section for .notepane must exist");
 const mobileNotesCss = cssSrc.slice(mobileNotesIdx, cssSrc.indexOf("@media (prefers-reduced-motion: reduce)", mobileNotesIdx));
 
 assert.ok(
   mobileNotesCss.includes("height: min(calc(var(--vh) * 0.92), calc(var(--vh) - max(36px, env(safe-area-inset-top) + 10px)));"),
-  "mobile .notepane height must match .filepane / .threadpane / .workerpane"
+  "mobile .notepane height must match .filepane / .workerpane"
 );
 assert.ok(!mobileNotesCss.includes("var(--vh) * 0.80"), "legacy 0.80vh cap must be removed");
 assert.ok(mobileNotesCss.includes("border-radius: 20px 20px 0 0;"), "mobile .notepane border-radius must be 20px 20px 0 0");

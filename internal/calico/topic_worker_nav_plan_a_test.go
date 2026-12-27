@@ -95,10 +95,9 @@ const assert = require("assert/strict");
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const webAppSrc = bundle.readWebInlinedAppJS();
-const webThreadSrc = bundle.readWebAppThreadJS();
 const webCssSrc = bundle.readWebAppCSS();
 
-// ─── 1. Static CSS & i18n contracts in web/ ───
+// ─── 1. Static CSS contracts in web/ ───
 {
   const name = "web/app.css", css = webCssSrc;
   assert.ok(
@@ -111,30 +110,9 @@ const webCssSrc = bundle.readWebAppCSS();
   );
   assert.ok(
     css.includes(".wd-head > .sd-back {\n    max-width: 112px;") &&
-      css.includes(".wd-head > .sd-back { max-width: 96px; }") &&
-      css.includes(".wd-head.has-back.has-other-topics > .sd-back { max-width: 82px; }"),
+      css.includes(".wd-head > .sd-back { max-width: 96px; }"),
     name + " must constrain concrete mobile .wd-head > .sd-back widths cleanly",
   );
-  assert.ok(
-    css.includes(".wd-topic-sep") && css.includes(".wd-topic-source") && css.includes(".wd-topic-source-tag"),
-    name + " must style non-navigating source-topic footer inside popover",
-  );
-  assert.ok(
-    css.includes(':root[data-theme="dark"] .wd-topic-source-tag'),
-    name + " must theme .wd-topic-source-tag for dark mode",
-  );
-}
-{
-  const name = "web/i18n.js", src = i18nSrc;
-  for (const key of [
-    "worker.otherTopicsOne",
-    "worker.otherTopicsMany",
-    "worker.otherTopicsTitle",
-    "worker.sourceTopicTag",
-    "worker.sourceTopicTitle",
-  ]) {
-    assert.ok(src.includes('"' + key + '"'), name + " must declare i18n key " + key);
-  }
 }
 
 // ─── 2. Runtime VM harness in web/app.js ───
@@ -384,7 +362,7 @@ function createHarness(bundleName, src) {
   getEl("#re-draft")._qs[".re-t"] = makeEl("#re-draft .re-t");
   getEl("#re-draft")._qs["button"] = makeEl("#re-draft button");
 
-  // Wire drawer header parentage so .wd-head gets both .has-back and .has-other-topics accurately.
+  // Wire drawer header parentage so .wd-head gets .has-back.
   const wdDrawer = getEl("#worker-drawer");
   const wdHead = makeEl("wd-head", "HEADER");
   wdHead.classList.add("wd-head", "sd-head");
@@ -515,6 +493,7 @@ function createHarness(bundleName, src) {
         || (q.includes("max-width: 1180px") && ctx.innerWidth <= 1180)
         || (q.includes("min-width: 1px"))
         || (q.includes("min-width: 1181px") && ctx.innerWidth >= 1181)
+        || (q.includes("min-width: 1281px") && ctx.innerWidth >= 1281)
         || (q.includes("min-width: 1360px") && ctx.innerWidth >= 1360),
       addEventListener() {},
     }),
@@ -560,7 +539,6 @@ function createHarness(bundleName, src) {
   );
   topicFixture.install(ctx);
   vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: bundleName });
-  vm.runInNewContext(webThreadSrc, ctx, { filename: bundleName + ":thread" });
   return {
     ctx, T: ctx.__test, I: ctx.CalicoI18n, getEl, doc, wdHead, fvClose,
     getFocused: () => focusedEl,
@@ -608,118 +586,10 @@ function createHarness(bundleName, src) {
     ],
   });
 
-  function clickThreadWorker(workerName, paneId) {
-    const a = getEl("#td-workers").querySelector(".td-worker-" + workerName);
-    a.dataset.tdWorker = workerName;
-    a.href = "#/p/" + paneId;
-    a.closest = (sel) => (sel === "a.td-worker[data-td-worker]" ? a : null);
-    getEl("#td-workers").dispatch("click", { target: a, button: 0 });
-  }
-
   T.route();
   assert.equal(T.getActiveWorkerKey(), null);
 
-  // ── Case 1: 单话题钻取（话题 A -> Worker）隐藏右胶囊 + 左侧显示具体话题名 + ← 恢复滚动 ──
-  const hist1 = H.getHistIdx();
-  T.openThreadDrawer("r-solo", "r-solo-2", "r-solo-2");
-  getEl("#td-body").scrollTop = 188;
-  clickThreadWorker("wk-solo", "p-solo");
-
-  assert.equal(T.getActiveWorkerKey(), "wk-solo", bundleName + ": solo worker opens");
-  assert.equal(getEl("#wd-return").hidden, false, bundleName + ": left back button visible");
-  assert.equal(getEl("#wd-return-label").textContent, "单话题需求评审", bundleName + ": left back shows concrete topic name");
-  assert.equal(getEl("#wd-return").getAttribute("aria-label"), "返回单话题需求评审", bundleName + ": aria-label includes visible topic name");
-  assert.equal(getEl("#wd-topic-btn").hidden, true, bundleName + ": single-topic drill-down completely hides right topic capsule");
-  assert.equal(getEl("#wd-topic-btn").getAttribute("popovertarget"), null, bundleName + ": hidden capsule removes popovertarget");
-  assert.equal(wdHead.classList.contains("has-other-topics"), false);
-  assert.equal(H.getHistIdx(), hist1 + 1, bundleName + ": mobile drill-down pushes 1 history state");
-
-  getEl("#wd-return").dispatch("click");
-  assert.equal(T.getActiveWorkerKey(), null);
-  assert.equal(T.getActiveThreadRoot(), "r-solo", bundleName + ": ← returns to solo topic");
-  assert.equal(getEl("#td-body").scrollTop, 188, bundleName + ": ← restores topic scrollTop");
-  assert.equal(T.getReturnStack().length, 0);
-  assert.equal(H.getHistIdx(), hist1, bundleName + ": ← unwinds history state");
-  T.closeThreadDrawer({ immediate: true });
-
-  // ── Case 2: 次要话题 B 钻取进入双话题 Worker（A + B）：左回 B、右显 "+1 话题"、弹层内 A 可跳 & B 标来源不重复跳 ──
-  const hist2 = H.getHistIdx();
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2");
-  getEl("#td-body").scrollTop = 214;
-  clickThreadWorker("wk-pair", "p-pair");
-
-  assert.equal(T.getActiveWorkerKey(), "wk-pair");
-  assert.equal(getEl("#wd-return").hidden, false);
-  assert.equal(getEl("#wd-return-label").textContent, "次要话题B", bundleName + ": left back shows secondary source topic B");
-  assert.equal(getEl("#wd-topic-btn").hidden, false, bundleName + ": multi-topic drill-down keeps compact other-topics trigger");
-  assert.equal(getEl("#wd-topic-btn").classList.contains("is-other-topics"), true);
-  assert.equal(wdHead.classList.contains("has-other-topics"), true);
-  assert.equal(getEl("#wd-topic-label").textContent, "+1 话题", bundleName + ": 2-topic drill-down renders +1 话题 instead of primary topic title");
-  assert.equal(getEl("#wd-topic-count").hidden, true, bundleName + ": count pill hidden in +N 话题 mode");
-  assert.equal(getEl("#wd-topic-btn").getAttribute("popovertarget"), "wd-topic-menu");
-  assert.ok(getEl("#wd-topic-btn").getAttribute("aria-label").includes("+1 话题"), bundleName + ": aria-label contains visible label");
-
-  const pairNavItems = getEl("#wd-topic-list").querySelectorAll(".wd-topic-item[data-wd-thread-root]");
-  assert.equal(pairNavItems.length, 1, bundleName + ": popover lists only the 1 other topic as clickable");
-  assert.equal(pairNavItems[0].dataset.wdThreadRoot, "r-a", bundleName + ": clickable other topic is primary topic A");
-  assert.ok(pairNavItems[0].classList.contains("is-primary"), bundleName + ": primary topic retains .is-primary");
-
-  const pairSourceRow = getEl("#wd-topic-list").querySelector(".wd-topic-source");
-  assert.ok(pairSourceRow && pairSourceRow.dataset.wdSourceRoot === "r-b", bundleName + ": popover marks source topic B as .wd-topic-source");
-  assert.ok(pairSourceRow.textContent.includes("来源话题") && pairSourceRow.textContent.includes("次要话题B"), bundleName + ": source row displays 来源话题 + topic B name");
-
-  // Open popover -> ArrowDown focuses clickable topic A -> clicking source row does NOT jump -> Escape closes popover only
-  getEl("#wd-topic-btn").dispatch("keydown", { key: "ArrowDown" });
-  assert.equal(T.isWdTopicMenuOpen(), true);
-  assert.equal(H.getFocused(), pairNavItems[0], bundleName + ": ArrowDown focuses first clickable other topic");
-  getEl("#wd-topic-list").dispatch("click", { target: pairSourceRow });
-  assert.equal(T.getActiveWorkerKey(), "wk-pair", bundleName + ": clicking source topic row never jumps or closes worker");
-  assert.equal(T.getActiveThreadRoot(), null);
-
-  H.bumpTime(200);
-  doc.dispatch("keydown", { key: "Escape" });
-  assert.equal(T.isWdTopicMenuOpen(), false, bundleName + ": 1st Escape closes topic popover only");
-  assert.equal(T.getActiveWorkerKey(), "wk-pair", bundleName + ": worker drawer remains open after closing popover");
-  assert.equal(H.getFocused(), getEl("#wd-topic-btn"), bundleName + ": Escape restores focus to trigger");
-  assert.equal(T.getReturnStack().length, 1, bundleName + ": return stack untouched when closing popover");
-
-  // English i18n check on +1 thread / Source
-  I.setLang("en");
-  T.syncWorkerDrawerMeta({ skipThreadRedraw: true });
-  assert.equal(getEl("#wd-topic-label").textContent, "+1 thread", bundleName + ": EN renders +1 thread");
-  assert.ok(getEl("#wd-topic-list").querySelector(".wd-topic-source").textContent.includes("Source"), bundleName + ": EN renders Source tag");
-  I.setLang("zh");
-  T.syncWorkerDrawerMeta({ skipThreadRedraw: true });
-
-  // Clicking other topic A in popover switches cleanly to topic A without creating B<->Worker<->A cycle
-  getEl("#wd-topic-menu").showPopover();
-  getEl("#wd-topic-list").dispatch("click", { target: getEl("#wd-topic-list").querySelector(".wd-topic-item[data-wd-thread-root]") });
-  assert.equal(T.getActiveWorkerKey(), null);
-  assert.equal(T.getActiveThreadRoot(), "r-a", bundleName + ": clicking other topic A opens topic A");
-  assert.equal(T.getReturnStack().length, 0, bundleName + ": switching to other topic trims prior thread return entry (no cycle)");
-  assert.equal(getEl("#td-return").hidden, true);
-  assert.equal(H.getHistIdx(), hist2, bundleName + ": switching to other topic unwinds synthetic history cleanly");
-  T.closeThreadDrawer({ immediate: true });
-
-  // ── Case 2b: 次要话题 B 钻取进入三话题 Worker（A + B + C）显 "+2 话题"，点 ← 回 B 保留滚动 ──
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2");
-  getEl("#td-body").scrollTop = 260;
-  clickThreadWorker("wk-tri", "p-tri");
-  assert.equal(getEl("#wd-return-label").textContent, "次要话题B");
-  assert.equal(getEl("#wd-topic-label").textContent, "+2 话题", bundleName + ": 3-topic drill-down renders +2 话题");
-  const triItems = getEl("#wd-topic-list").querySelectorAll(".wd-topic-item[data-wd-thread-root]");
-  assert.deepEqual(triItems.map((x) => x.dataset.wdThreadRoot), ["r-a", "r-c"], bundleName + ": popover lists A and C only");
-  I.setLang("en");
-  T.syncWorkerDrawerMeta({ skipThreadRedraw: true });
-  assert.equal(getEl("#wd-topic-label").textContent, "+2 threads", bundleName + ": EN plural renders +2 threads");
-  I.setLang("zh");
-  T.syncWorkerDrawerMeta({ skipThreadRedraw: true });
-  getEl("#wd-return").dispatch("click");
-  assert.equal(T.getActiveThreadRoot(), "r-b", bundleName + ": ← returns to secondary topic B (not primary A)");
-  assert.equal(getEl("#td-body").scrollTop, 260);
-  T.closeThreadDrawer({ immediate: true });
-
-  // ── Case 3: 直进 Worker（主聊天流 / 左侧列表，无话题来源栈）左无返回键，右显清晰溯源胶囊 ──
+  // ── Case 3: 直进 Worker（主聊天流 / 左侧列表，无话题来源栈）左无返回键，右显清晰溯源胶囊；移动端切换话题关闭 Worker 抽屉 ──
   T.openWorkerDrawer({ worker: "wk-solo", paneId: "p-solo" });
   assert.equal(getEl("#wd-return").hidden, true, bundleName + ": direct open has no left back button");
   assert.equal(getEl("#wd-topic-btn").hidden, false, bundleName + ": direct open shows single provenance topic pill");
@@ -727,7 +597,8 @@ function createHarness(bundleName, src) {
   assert.equal(getEl("#wd-topic-label").textContent, "单话题需求评审");
   assert.equal(getEl("#wd-topic-count").hidden, true);
   getEl("#wd-topic-btn").dispatch("click");
-  assert.equal(T.getActiveThreadRoot(), "r-solo", bundleName + ": clicking direct provenance pill opens topic");
+  assert.equal(T.getActiveThreadRoot(), "r-solo", bundleName + ": clicking direct provenance pill opens topic filter");
+  assert.equal(T.getActiveWorkerKey(), null, bundleName + ": mobile linked-topic click closes worker drawer");
   T.closeThreadDrawer({ immediate: true });
 
   T.openWorkerDrawer({ worker: "wk-pair", paneId: "p-pair" });
@@ -737,9 +608,17 @@ function createHarness(bundleName, src) {
   assert.equal(getEl("#wd-topic-count").textContent, "+1");
   assert.equal(getEl("#wd-topic-list").querySelectorAll(".wd-topic-source").length, 0, bundleName + ": direct open popover has no source footer");
   assert.equal(getEl("#wd-topic-list").querySelectorAll(".wd-topic-item[data-wd-thread-root]").length, 2);
+  // Popover keyboard nav + Escape closes popover only
+  getEl("#wd-topic-btn").dispatch("keydown", { key: "ArrowDown" });
+  assert.equal(T.isWdTopicMenuOpen(), true);
+  H.bumpTime(200);
+  doc.dispatch("keydown", { key: "Escape" });
+  assert.equal(T.isWdTopicMenuOpen(), false, bundleName + ": 1st Escape closes topic popover only");
+  assert.equal(T.getActiveWorkerKey(), "wk-pair", bundleName + ": worker drawer remains open after closing popover");
+  assert.equal(H.getFocused(), getEl("#wd-topic-btn"), bundleName + ": Escape restores focus to trigger");
   T.closeWorkerDrawer({ immediate: true });
 
-  // From 小本本「进行中」(returnTo.kind === "notes", NOT "thread"): left shows ← 小本本, right STILL shows provenance topic
+  // From 小本本「进行中」(returnTo.kind === "notes"): left shows ← 小本本, right STILL shows provenance topic
   T.setSidePaneOverlay("notes");
   T.syncNotebookVisibility({ immediate: true });
   T.openWorkerDrawer({ worker: "wk-solo", paneId: "p-solo", returnTo: { kind: "notes", tab: "notes", scrollTop: 80 } });
@@ -754,16 +633,13 @@ function createHarness(bundleName, src) {
   T.setSidePaneOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
   getEl("#np-body").scrollTop = 130;
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2", { returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
-  getEl("#td-body").scrollTop = 210;
-  clickThreadWorker("wk-pair", "p-pair");
-  assert.equal(T.getReturnStack().length, 2, bundleName + ": 2-level stack [notes, thread B]");
-  assert.equal(H.getHistIdx(), hist4 + 2, bundleName + ": 2 synthetic mobile history entries pushed");
+  T.openWorkerDrawer({ worker: "wk-pair", paneId: "p-pair", returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
+  assert.equal(T.getReturnStack().length, 1, bundleName + ": return stack [notes] active");
+  assert.equal(H.getHistIdx(), hist4 + 1, bundleName + ": 1 synthetic mobile history entry pushed");
 
-  // 4a) Clicking #wd-close (×) closes entire right drawer straight to main chat, clears stack & unwinds ALL history
+  // 4a) Clicking #wd-close (×) closes right drawer straight to main chat, clears stack & unwinds ALL history
   getEl("#wd-close").dispatch("click");
   assert.equal(T.getActiveWorkerKey(), null, bundleName + ": × closes worker drawer");
-  assert.equal(T.getActiveThreadRoot(), null, bundleName + ": × does NOT reopen thread B");
   assert.equal(T.getNotesOpen(), false, bundleName + ": × does NOT reopen mobile notes");
   assert.equal(T.getReturnStack().length, 0, bundleName + ": × clears entire return stack");
   assert.equal(getEl("#wd-return").hidden, true);
@@ -772,10 +648,9 @@ function createHarness(bundleName, src) {
   // 4b) Esc inner-layer priority (todo sheet -> composer -> full close) & full close clears stack + history
   T.setSidePaneOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2", { returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
-  clickThreadWorker("wk-pair", "p-pair");
-  assert.equal(T.getReturnStack().length, 2);
-  assert.equal(H.getHistIdx(), hist4 + 2);
+  T.openWorkerDrawer({ worker: "wk-pair", paneId: "p-pair", returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
+  assert.equal(T.getReturnStack().length, 1);
+  assert.equal(H.getHistIdx(), hist4 + 1);
 
   T.setWdTodos([{ content: "Step 1", status: "in_progress" }]);
   H.bumpTime(200);
@@ -792,76 +667,62 @@ function createHarness(bundleName, src) {
   H.bumpTime(200);
   doc.dispatch("keydown", { key: "Escape" });
   assert.equal(T.getActiveWorkerKey(), null, bundleName + ": final Esc closes entire drawer straight to main chat");
-  assert.equal(T.getActiveThreadRoot(), null);
   assert.equal(T.getNotesOpen(), false);
   assert.equal(T.getReturnStack().length, 0);
   assert.equal(H.getHistIdx(), hist4, bundleName + ": final Esc unwinds all synthetic mobile history");
 
-  // 4c) File drawer × & Esc with nested drawerReturnStack + fileNavStack (depth 3!) unwind all 3 depths cleanly
+  // 4c) File drawer × with nested drawerReturnStack + fileNavStack (depth 2!) unwinds all depths cleanly
   T.setSidePaneOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2", { returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
-  T.showFilePane({ returnTo: { kind: "thread", entryId: "r-b", anchorId: "r-b-2", scrollTop: 210, title: "次要话题B" } });
+  T.showFilePane({ returnTo: { kind: "notes", tab: "threads", scrollTop: 130 } });
   T.pushFileNav("/tmp/a.md");
-  assert.equal(T.getReturnStack().length, 2);
+  assert.equal(T.getReturnStack().length, 1);
   assert.equal(T.getFileNavStack().length, 1);
-  assert.equal(H.getHistIdx(), hist4 + 3);
+  assert.equal(H.getHistIdx(), hist4 + 2);
   getEl("#file-view").dispatch("click", { target: fvClose });
   assert.equal(getEl("#app").classList.contains("has-file"), false);
-  assert.equal(T.getActiveThreadRoot(), null);
   assert.equal(T.getNotesOpen(), false);
   assert.equal(T.getReturnStack().length, 0);
   assert.equal(T.getFileNavStack().length, 0);
   assert.equal(H.getHistIdx(), hist4, bundleName + ": file × unwinds drawerReturnStack + fileNavStack history completely");
 
-  // 4d) Contrast: mobile system Back (history.back) steps back one level at a time
+  // 4d) Contrast: mobile system Back (history.back) returns to 小本本 with scrollTop preserved
   T.setSidePaneOverlay("threads");
   T.syncNotebookVisibility({ immediate: true });
   getEl("#np-body").scrollTop = 135;
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2", { returnTo: { kind: "notes", tab: "threads", scrollTop: 135 } });
-  getEl("#td-body").scrollTop = 222;
-  clickThreadWorker("wk-pair", "p-pair");
-  assert.equal(H.getHistIdx(), hist4 + 2);
+  T.openWorkerDrawer({ worker: "wk-pair", paneId: "p-pair", returnTo: { kind: "notes", tab: "threads", scrollTop: 135 } });
+  assert.equal(H.getHistIdx(), hist4 + 1);
   ctx.history.back();
   assert.equal(T.getActiveWorkerKey(), null);
-  assert.equal(T.getActiveThreadRoot(), "r-b", bundleName + ": 1st system back returns to topic B");
-  assert.equal(getEl("#td-body").scrollTop, 222);
-  assert.equal(T.getReturnStack().length, 1);
-  assert.equal(getEl("#td-return-label").textContent, "小本本");
-  ctx.history.back();
-  assert.equal(T.getActiveThreadRoot(), null);
-  assert.equal(T.getNotesOpen(), true, bundleName + ": 2nd system back returns to 小本本");
+  assert.equal(T.getNotesOpen(), true, bundleName + ": system back returns to 小本本");
   assert.equal(getEl("#np-body").scrollTop, 135);
   assert.equal(T.getReturnStack().length, 0);
   assert.equal(H.getHistIdx(), hist4);
 
-  // ── Case 5: Desktop 1440x900 — Topic B -> Worker -> × / Esc closes directly without popping Topic B or touching history ──
+  // ── Case 5: Desktop 1440x900 — Worker #wd-topic-btn switches center topic filter in-place while keeping Worker drawer open ──
   ctx.innerWidth = 1440; ctx.innerHeight = 900;
   ctx.dispatchEvent({ type: "resize" });
   T.setSidePanePref("none");
   T.syncNotebookVisibility({ immediate: true });
   const histDesktop = H.getHistIdx();
 
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2");
-  clickThreadWorker("wk-pair", "p-pair");
-  assert.equal(getEl("#wd-return-label").textContent, "次要话题B");
-  assert.equal(getEl("#wd-topic-label").textContent, "+1 话题");
-  assert.equal(H.getHistIdx(), histDesktop, bundleName + ": desktop drill-down touches zero browser history");
+  T.openWorkerDrawer({ worker: "wk-solo", paneId: "p-solo" });
+  getEl("#wd-topic-btn").dispatch("click");
+  assert.equal(T.getActiveThreadRoot(), "r-solo", bundleName + ": desktop #wd-topic-btn activates center topic filter");
+  assert.equal(T.getActiveWorkerKey(), "wk-solo", bundleName + ": desktop #wd-topic-btn keeps Worker drawer open");
+  assert.equal(H.getHistIdx(), histDesktop + 1, bundleName + ": Back leads out of the topic");
 
   getEl("#wd-close").dispatch("click");
-  assert.equal(T.getActiveWorkerKey(), null);
-  assert.equal(T.getActiveThreadRoot(), null, bundleName + ": desktop × closes directly to main chat without reopening topic B");
-  assert.equal(T.getReturnStack().length, 0);
-  assert.equal(H.getHistIdx(), histDesktop);
+  assert.equal(T.getActiveWorkerKey(), null, bundleName + ": desktop × closes Worker drawer");
+  assert.equal(T.getActiveThreadRoot(), "r-solo", bundleName + ": closing Worker drawer preserves active center topic filter");
+  T.closeThreadDrawer({ immediate: true });
 
-  T.openThreadDrawer("r-b", "r-b-2", "r-b-2");
-  clickThreadWorker("wk-pair", "p-pair");
+  T.openWorkerDrawer({ worker: "wk-pair", paneId: "p-pair" });
   H.bumpTime(200);
   doc.dispatch("keydown", { key: "Escape" });
-  assert.equal(T.getActiveWorkerKey(), null);
-  assert.equal(T.getActiveThreadRoot(), null, bundleName + ": desktop Esc closes directly to main chat without reopening topic B");
+  assert.equal(T.getActiveWorkerKey(), null, bundleName + ": desktop Esc closes Worker drawer cleanly");
   assert.equal(T.getReturnStack().length, 0);
-  assert.equal(H.getHistIdx(), histDesktop);
+  assert.equal(H.getHistIdx(), histDesktop + 2, "the topic opened and left: a step each");
 }
 
 console.log("ALL_TOPIC_WORKER_NAV_PLAN_A_TESTS_OK");

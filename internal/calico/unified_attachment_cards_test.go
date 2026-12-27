@@ -33,7 +33,7 @@ for (const k of ["file.videoAria", "file.videoTooBig", "file.videoCantPlay", "fi
   assert.equal(hits.length, 2, "zh & en i18n must both define " + k);
 }
 
-// 2. Minimal DOM harness for renderSuper, renderEntryArtifacts, parseUserParts, userText, hydrateVideoEl, openFile
+// 2. Minimal DOM harness for renderSuper, renderEntryArtifacts, parseUserParts, hydrateVideoEl, openFile
 let bootFinished = false;
 const docListeners = new Map();
 const winListeners = new Map();
@@ -379,7 +379,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__att = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, renderSuper, parseUserParts, renderUserAttachments, userText, renderEntryArtifacts, extractEntryArtifacts, hydrateVideoEl, observeVideos, degradeVideoCard, failedMediaVideos, clearMediaVideoFailed, videoDims, openFile, openWideFile, probeVideoFile, downloadCurFile, setHubs: (value) => { hubs = value; }, threadEntryPlainText, thumbs, setMachines: (ms) => { state.machines = ms; } };\n})();"
+  "  globalThis.__att = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, renderSuper, parseUserParts, renderUserAttachments, renderEntryArtifacts, extractEntryArtifacts, hydrateVideoEl, observeVideos, degradeVideoCard, failedMediaVideos, clearMediaVideoFailed, videoDims, openFile, openWideFile, probeVideoFile, downloadCurFile, setHubs: (value) => { hubs = value; }, threadEntryPlainText, thumbs, setMachines: (ms) => { state.machines = ms; } };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 bootFinished = true;
@@ -458,10 +458,6 @@ async function main() {
   assert.ok(asstFiles.includes('<span class="snap-chip-name">summary.md</span><span class="snap-chip-ext">MD</span>'), "assistant MD chip unified");
   assert.ok(asstFiles.includes('data-kind="archive"') && asstFiles.includes('>ZIP<'), "assistant ZIP chip unified");
   assert.ok(asstFiles.includes('data-kind="audio"') && asstFiles.includes('>MP3<'), "assistant MP3 chip unified");
-
-  // Topic drawer userText renders unified video & file cards cleanly
-  const tdUser = A.userText("同步录屏和附件\n\n附件：\n/tmp/ec2cd5-clip.mp4\n/tmp/a1b2c3-spec.pdf");
-  assert.ok(tdUser.includes("同步录屏和附件") && tdUser.includes("att-video-card") && tdUser.includes('class="snap-chip"') && !tdUser.includes("📎"), "thread drawer userText uses unified video & file cards");
 
   // ─── Case 3: Assistant video & mixed image + video + html + doc deduplication ───
   const asstVid = A.renderEntryArtifacts({

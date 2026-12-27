@@ -923,20 +923,7 @@ async function main() {
   assert.equal(G.getLbState().idx, 9, "10/10 ArrowRight stays at last slide without wrapping");
   await G.closeLightbox();
 
-  // ─── Case 11: Thread drawer (#td-list) & Worker drawer (#wd-thread) stay strictly isolated from #super-thread ───
-  const tdArt = G.renderEntryArtifacts({ id: "td-2", role: "calico", text: "抽屉双图", files: ["~/td/b1.png", "~/td/b2.png"] }, "");
-  parseHtmlInto(tdListEl, [
-    '<article class="td-node" data-td-id="td-1"><div class="td-rail"><span class="td-av user"></span></div><div class="td-content"><div class="td-text td-user-text"><span class="thumbs"><button type="button" class="thumb" data-img="~/td/a.png"><img alt=""></button></span></div></div></article>',
-    '<article class="td-node" data-td-id="td-2"><div class="td-rail"><span class="td-av calico"><img src="/icon.svg" alt=""></span></div><div class="td-content"><div class="td-text msg assistant">' + tdArt + '</div></div></article>',
-  ].join(""));
-  const tdFirst = tdListEl.querySelector('.thumb[data-img="~/td/a.png"]');
-  const tdLast = tdListEl.querySelector('.file-gal-tile[data-img="~/td/b2.png"]');
-  const tdStream = G.collectGallery(tdFirst, { path: "~/td/a.png", alt: "" });
-  assert.deepEqual(itemKeys(tdStream.items), ["p:~/td/a.png", "p:~/td/b1.png", "p:~/td/b2.png"], "#td-list collects its own 3-image stream, skipping .td-av icon and isolating from #super-thread");
-  assert.equal(tdStream.index, 0);
-  const tdStreamLast = G.collectGallery(tdLast, { path: "~/td/b2.png", alt: "b2.png" });
-  assert.equal(tdStreamLast.index, 2, "clicking last image in #td-list lands on 3 / 3");
-
+  // ─── Case 11: Worker drawer (#wd-thread) stays strictly isolated from #super-thread ───
   parseHtmlInto(wdThreadEl, [
     '<div class="mine-group"><div class="mine-media is-single" data-count="1"><span class="thumbs"><button type="button" class="thumb" data-img="~/wd/w1.png"><img alt=""></button></span></div><div class="msg user">看图</div></div>',
     '<div class="msg assistant"><button type="button" class="md-img-btn" data-img-url="https://example.com/w2.png" data-img-alt="w2"><img class="md-img" src="https://example.com/w2.png" alt="w2"></button><p>另有 <a class="fpath img-link" href="#" data-path="~/wd/w3.png">~/wd/w3.png</a></p></div>',
@@ -946,7 +933,7 @@ async function main() {
   assert.deepEqual(
     itemKeys(wdStream.items),
     ["p:~/wd/w1.png", "u:https://example.com/w2.png", "p:~/wd/w3.png"],
-    "#wd-thread collects its own 3-image stream independently from #super-thread and #td-list"
+    "#wd-thread collects its own 3-image stream independently from #super-thread"
   );
   assert.equal(wdStream.index, 1, "clicking 2nd image in #wd-thread lands on 2 / 3");
 

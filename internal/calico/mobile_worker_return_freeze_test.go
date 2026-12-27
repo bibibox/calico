@@ -29,7 +29,7 @@ const quotaJsSrc = fs.readFileSync("web/quota.js", "utf8");
   const name = "web/app.css", src = cssSrc;
   // 1a) Closed/closing overlay drawers must immediately drop pointer-events at <=1180px and <=760px
   const peNoneMatches = src.match(/overscroll-behavior:\s*contain;\s*\n\s*pointer-events:\s*none;/g) || [];
-  assert.ok(peNoneMatches.length >= 3, name + " must set pointer-events: none on closed/closing overlay drawers at <=1180px and <=760px");
+  assert.ok(peNoneMatches.length >= 2, name + " must set pointer-events: none on closed/closing overlay drawers at <=1180px and <=760px");
   const hasWorkerOpenMatches = src.match(/\.app\.has-worker\s+\.workerpane\s*\{\s*transform:\s*translate3d\(0,\s*0,\s*0\);\s*pointer-events:\s*auto;\s*\}/g) || [];
   assert.ok(hasWorkerOpenMatches.length >= 2, name + " must enable pointer-events: auto ONLY on open .app.has-worker .workerpane at <=1180px and <=760px");
 

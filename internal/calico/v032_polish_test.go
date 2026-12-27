@@ -17,7 +17,6 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 function makeClassList() {
   const set = new Set();
@@ -147,7 +146,6 @@ const instrumented = appSrc.replace(
   "  globalThis.__test = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, renderSuper, openThreadDrawer, closeThreadDrawer, parseUserParts, renderUserMedia, syncNotebookVisibility, hasRotateTimer: () => !!superWorkingRotateTimer };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 // 1) Detached user image cards: single + multi-image + pure image-only (no dark bubble)
@@ -180,61 +178,6 @@ assert.ok(threadHtml.includes('class="mine has-media"') && threadHtml.includes('
 const textBubbleMatch = threadHtml.match(/<div class="msg user" data-id="e1"[^>]*>([\s\S]*?)<\/div>/);
 assert.ok(textBubbleMatch && textBubbleMatch[1].includes("截图给你看") && !textBubbleMatch[1].includes("mine-media") && !textBubbleMatch[1].includes("thumb"), "text bubble must NOT wrap image thumbnails");
 assert.ok(threadHtml.includes('class="mine is-media-only"') && threadHtml.includes('<div class="msg user is-media-only" data-id="e2"'), "pure image-only message renders without dark text bubble");
-
-// 2) Desktop side-by-side thread drawer freezes left main chat scroll & keeps #super-working calmly mounted (#t52718)
-const sc = getEl("#super-thread").parentElement;
-sc.scrollHeight = 1400;
-sc.clientHeight = 600;
-sc.scrollTop = 800; // sitting at bottom before opening drawer
-T.openThreadDrawer("e1", "e3", "e3");
-assert.equal(getEl("#app").classList.contains("has-thread"), true);
-// Simulate a new drawer reply + Calico thinking arriving while desktop drawer is open
-sc.scrollHeight = 1680;
-T.setSup({
-  router: { status: "working", alive: true, turn_kind: "chat" },
-  threads: [{ root_id: "e1", latest_id: "e4", total_count: 3, entry_ids: ["e1", "e3", "e4"], parent_ids: { e3: "e1", e4: "e3" } }],
-  entries: [
-    { id: "e1", role: "user", text: "截图给你看\n\n附件：\n/tmp/a1b2c3-shot.png", at: nowIso },
-    { id: "e2", role: "user", text: "附件：\n/tmp/d4e5f6-only.png", at: nowIso },
-    { id: "e3", role: "calico", text: "收到，我来改。", at: nowIso, re: { entry: "e1", who: "你", text: "截图给你看" } },
-    { id: "e4", role: "user", text: "在抽屉里追加一句", at: nowIso, re: { entry: "e3", who: "Calico", text: "收到，我来改。" } },
-  ],
-  workers: [],
-});
-T.renderSuper({ immediate: true });
-assert.equal(sc.scrollTop, 800, "left main chat scrollTop must stay completely frozen while desktop thread drawer is open");
-const wkEl = getEl("#super-working");
-assert.equal(wkEl.hidden, false, "#super-working stays calmly mounted instead of display:none toggling while desktop thread drawer is open");
-assert.equal(wkEl.dataset.entering, undefined, "#super-working mounts calmly without entrance animation while side-by-side thread drawer has focus");
-assert.equal(T.hasRotateTimer(), false, "phrase rotation stays paused while side-by-side thread drawer has focus");
-
-// Clicking main chat restores focus highlight; clicking drawer clears it
-getEl("#v-calico").dispatch("pointerdown");
-assert.equal(getEl("#v-calico").classList.contains("is-main-focused"), true);
-getEl("#thread-drawer").dispatch("pointerdown");
-assert.equal(getEl("#v-calico").classList.contains("is-main-focused"), false);
-
-// Closing drawer clears is-main-focused, keeps #super-working mounted without re-entering animation, and resumes rotation
-const wkHtmlBeforeClose = wkEl.innerHTML;
-T.closeThreadDrawer({ immediate: true });
-assert.equal(getEl("#app").classList.contains("has-thread"), false);
-assert.equal(wkEl.hidden, false, "closing drawer keeps #super-working steadily visible when Calico is still actively thinking");
-assert.equal(wkEl.dataset.entering, undefined, "closing drawer must NOT replay entrance animation on already-mounted #super-working");
-assert.equal(wkEl.innerHTML, wkHtmlBeforeClose, "closing drawer must NOT rebuild #super-working innerHTML");
-assert.equal(T.hasRotateTimer(), true, "closing drawer resumes phrase rotation when Calico is still thinking");
-
-// Re-opening thread drawer while Calico is ALREADY thinking must NOT hide #super-working or flip #router-status (#t52718)
-const stEl = getEl("#router-status");
-assert.equal(stEl.hidden, true, "#router-status stays hidden while #super-working is visible");
-T.openThreadDrawer("e1", "e4", "e4");
-assert.equal(getEl("#app").classList.contains("has-thread"), true);
-assert.equal(wkEl.hidden, false, "opening desktop thread drawer while thinking must keep #super-working steadily visible");
-assert.equal(stEl.hidden, true, "opening desktop thread drawer while thinking must not flip #router-status visible");
-assert.equal(T.hasRotateTimer(), false, "opening desktop thread drawer pauses phrase rotation");
-T.closeThreadDrawer({ immediate: true });
-assert.equal(wkEl.hidden, false, "closing desktop thread drawer keeps #super-working steadily visible");
-assert.equal(wkEl.dataset.entering, undefined, "closing desktop thread drawer must not replay entrance animation");
-assert.equal(T.hasRotateTimer(), true, "closing desktop thread drawer resumes phrase rotation");
 assert.ok(cssSrc.includes("#v-calico.is-calico-gliding .working-row .wk-t::after { animation-play-state: paused; }"), "gliding state pauses shimmer repaint on .working-row .wk-t");
 
 console.log("OK: all v0.3.2 polish runtime contracts passed");

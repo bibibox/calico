@@ -802,7 +802,7 @@
     const col = $("#v-calico");
     if (!col || !notesPane) return;
     const immediate = !!opts.immediate, appEl = $("#app");
-    const blockedByDrawer = !!(activeThreadRoot || activeWorkerKey || appEl?.classList?.contains("has-drawer") || appEl?.classList?.contains("has-file") || appEl?.classList?.contains("has-thread") || appEl?.classList?.contains("has-worker"));
+    const blockedByDrawer = !!(activeWorkerKey || appEl?.classList?.contains("has-drawer") || appEl?.classList?.contains("has-file") || appEl?.classList?.contains("has-worker"));
     const blockedByPopover = hasTopRightOverlay();
     if (view !== "calico" && isWideNotesViewport()) {
       sidePaneOverlay = ""; notesOpen = false;
@@ -1173,10 +1173,9 @@
     if (isWideNotesViewport()) persistSidePanePref(targetMode);
     else sidePaneOverlay = targetMode;
     if (!notebookData) _nbInitialLoadArmed = true;
-    const hadThread = !!activeThreadRoot, hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
-    if (hadThread || hadWorker || hadFile) {
+    const hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
+    if (hadWorker || hadFile) {
       if (targetMode === "threads") { const entries = allKnownEntries(); renderCalicoThreadsMenu(computeReplyThreads(entries), entries); }
-      if (hadThread) closeThreadDrawer({ rerender: true, dismissAll: true });
       if (hadWorker) closeWorkerDrawer({ dismissAll: true });
       if (hadFile) closeFilePane({ dismissAll: true });
     } else syncNotebookVisibility();
@@ -1301,8 +1300,8 @@
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
-    if (!isWideNotesViewport()) { sidePaneOverlay = ""; syncNotebookVisibility(); }
-    else if (notesExpanded) setNotesExpanded(false);
+    if (!isWideNotesViewport()) { ev.preventDefault(); sidePaneOverlay = ""; syncNotebookVisibility(); }
+    else if (notesExpanded) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
@@ -1334,7 +1333,7 @@
       syncDrawerBackButtons();
     }
     const desktopMode = isDesktopDrawerViewport();
-    if (!desktopMode) for (const el of [pane, tdDrawer, wdDrawer]) if (el?.style) el.style.width = "";
+    if (!desktopMode) for (const el of [pane, wdDrawer]) if (el?.style) el.style.width = "";
     if (pane && !pane.hidden) { if (desktopMode) setFileW(unifiedDrawerW()); syncFileWidenUI(); }
     if (activeWorkerKey) { if (wChanged) applyWorkerWidth(); if (curWdMode() === "screen") fitWdTerm(); }
   }, { passive: true });

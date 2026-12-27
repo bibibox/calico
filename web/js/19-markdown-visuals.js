@@ -240,7 +240,12 @@
       _citeKnownLen = entries.length;
       _citeKnownMap = m;
     }
-    return _citeKnownMap.get(eid) || null;
+    const hit = _citeKnownMap.get(eid) || null;
+    if (hit && typeof isHiddenSuperEntry === "function" && isHiddenSuperEntry(hit) && typeof resolveVisibleEntryId === "function") {
+      const visId = resolveVisibleEntryId(eid, entries);
+      if (visId && visId !== eid) return _citeKnownMap.get(visId) || hit;
+    }
+    return hit;
   }
   function isCiteTargetOpenPending(target, eid) {
     if (!target || target.role !== "calico" || !eid) return false;
@@ -263,7 +268,7 @@
   }
   function buildCitePillMeta(labelRaw, eid) {
     const target = findCiteTargetEntry(eid);
-    const isPending = isCiteTargetOpenPending(target, eid);
+    const isPending = isCiteTargetOpenPending(target, target?.id || eid);
     const when = target?.at ? sepTime(target.at) : "";
     const sum = target?.text ? citeEntrySummary(target.text) : "";
     const fallback = tx("calico.citeJumpFallback", "跳转到历史消息");
@@ -1782,7 +1787,7 @@
   }
   function getSvgMotionObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const onEntries = (entries, io) => {
       for (const entry of entries) {
         const el = entry.target;
@@ -1818,7 +1823,7 @@
   const rvRevealCallbacks = typeof WeakMap === "function" ? new WeakMap() : null;
   function getRichRevealObserver(card) {
     if (typeof IntersectionObserver !== "function" || !rvRevealCallbacks) return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const onEntries = (entries, io) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -2034,7 +2039,7 @@
   }
   function isCompactHtmlCard(card) {
     if (typeof innerWidth === "number" && innerWidth <= 760) return true;
-    return !!card?.closest?.("#thread-drawer, .td-text, #file-view");
+    return !!card?.closest?.("#file-view");
   }
   function rvHeightMax(card) {
     return isCompactHtmlCard(card) ? 380 : 460;
@@ -3087,7 +3092,7 @@
   }
   function getHtmlFileObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     const st = getHtmlScrollState(scroller);
     const onEntries = (entries, io) => {
       rvIOSeen = true;
@@ -3125,7 +3130,7 @@
   }
   function getRichVisualObserver(card) {
     if (typeof IntersectionObserver !== "function") return null;
-    const scroller = card?.closest?.(".viewer, #td-body, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
+    const scroller = card?.closest?.(".viewer, #fv-body, #rv-scroller, .mem-scroll, #v-memory") || null;
     if (scroller && rvRootObservers) {
       let obs = rvRootObservers.get(scroller);
       if (!obs) {

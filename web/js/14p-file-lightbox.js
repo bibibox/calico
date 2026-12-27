@@ -1002,7 +1002,7 @@
     if (lbScale > 1.005) zoomLbTo(1);
     else zoomLbTo(targetLbZoomScale(), clientX, clientY);
   }
-  const STREAM_GALLERY_ROOT_SEL = "#super-thread, #td-list, #wd-thread, #thread, #x-thread";
+  const STREAM_GALLERY_ROOT_SEL = "#super-thread, #wd-thread, #thread, #x-thread";
   const GALLERY_MEDIA_SEL = ".thumb[data-img], .md-img-btn[data-img-url], .gal-hidden-item, a.fpath[data-path], img";
   const galleryItemKey = (it) => (it?.path ? "p:" + it.path : (it?.url ? "u:" + it.url : ""));
   const isSameOrDescendant = (ancestor, node) => {
@@ -1029,7 +1029,7 @@
       if (IMG_EXT.test(p)) return { item: { path: p, alt: "" }, key: "p:" + p, isLink: true };
       return null;
     }
-    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .avatar, .td-av, .hello, a[href], [data-draft-img]")) {
+    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .avatar, .hello, a[href], [data-draft-img]")) {
       const u = el.currentSrc || el.getAttribute?.("src") || "";
       if (u) return { item: { url: u, alt: el.getAttribute?.("alt") || "" }, key: "u:" + u, isLink: false };
     }
@@ -1129,7 +1129,7 @@
       }
       return { items, index: Math.max(0, index) };
     }
-    const scope = triggerEl?.closest?.(".rv-md") || triggerEl?.closest?.(".fv-md") || triggerEl?.closest?.(".mem-body") || triggerEl?.closest?.(".td-text") || triggerEl?.closest?.(".mine") || triggerEl?.closest?.(".mine-group") || triggerEl?.closest?.(".msg") || triggerEl?.closest?.(".thumbs");
+    const scope = triggerEl?.closest?.(".rv-md") || triggerEl?.closest?.(".fv-md") || triggerEl?.closest?.(".mem-body") || triggerEl?.closest?.(".mine") || triggerEl?.closest?.(".mine-group") || triggerEl?.closest?.(".msg") || triggerEl?.closest?.(".thumbs");
     if (!scope) return { items: [fallbackItem], index: 0 };
     const items = [];
     const state = { matchedIdx: -1 };

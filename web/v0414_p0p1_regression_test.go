@@ -18,7 +18,6 @@ const rootDir = process.argv[1];
 const webBundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const webCSS = webBundle.readWebAppCSS(rootDir);
 const webAppJS = webBundle.readWebInlinedAppJS(rootDir);
-const webThreadJS = webBundle.readWebAppThreadJS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 function extractRule(css, marker) {
@@ -55,7 +54,7 @@ for (const [label, css] of [["web/app.css", webCSS]]) {
     label + ": .md-table worker pill block missing overflow/ellipsis rules");
 
   // P1-7: iOS standalone PWA safe-area top headers (Calico has no Peers modal)
-  const sdHead = extractRule(css, ".sd-head, .fv-head, .td-head, .wd-head {");
+  const sdHead = extractRule(css, ".sd-head, .fv-head, .wd-head {");
   assert.ok(sdHead.includes("height: auto;") && sdHead.includes("min-height: calc(var(--head-h) + env(safe-area-inset-top));"),
     label + ": drawer headers must grow for safe-area-inset-top");
   const npHeadIdx = css.indexOf(".notepane .np-head {\n    height: auto;");
@@ -67,16 +66,7 @@ for (const [label, css] of [["web/app.css", webCSS]]) {
 }
 
 // ─── 2. JS Source Contracts across web/app.js ───
-for (const [label, src] of [["web/app.js", webAppJS + "\n" + webThreadJS]]) {
-  // P1-2: retry unlock, root-migration awaitingRootLoad reset, smooth scroll renewal
-  assert.ok(src.includes("if (!fetched || openSeq !== tdOpenSeq || loadSeq !== tdRootLoadSeq)"), label + ": P1-2 must unlock tdRootFetchTried on null/error");
-  assert.ok(src.includes("tdOpenFocus.rootId = migrated;\n            tdOpenFocus.awaitingRootLoad = false;"), label + ": P1-2 must clear awaitingRootLoad on root migration");
-  assert.ok(src.includes("if (tdSmoothScrolling || __S.tdOpenFocus?.scrolling)") || src.includes("if (tdSmoothScrolling || tdOpenFocus?.scrolling)"), label + ": P1-2 must renew tdProgScrollUntil during smooth scroll");
-
-  // P1-4: thread drawer click forwarding & exclusion
-  assert.ok(src.includes("[data-inline-attach], [data-inline-file-rm]"), label + ": P1-4 must forward inline attach/remove buttons");
-  assert.ok(src.includes("video, .att-video-card, .rv-card, .md-table-card, .mine-ack-pop"), label + ": P1-4 must exclude rich cards/video from locate fallback");
-
+for (const [label, src] of [["web/app.js", webAppJS]]) {
   // P1-6: wide kt > 40, capture pointerdown on pickPop/dirPop, visualViewport popovers
   assert.ok(src.includes("ki > 40 || kt > 40 || (nextBaseH > 0 && appH < nextBaseH - 80)"), label + ": P1-6 wide nextIsKbOpen must include kt > 40");
   assert.ok(src.includes('document.addEventListener("pointerdown", (e) => {\n    if (pickOpen && !pickPop.contains(e.target)'), label + ": P1-6 pickPop must use capture pointerdown");
@@ -354,8 +344,9 @@ function bootRuntime(appSrc) {
       "    setView: (v) => { view = v; },",
       "    computeReplyThreads,",
       "    closeThreadDrawer,",
-      "    mountAppThreadIfRegistered,",
       "    setActiveThreadRoot: (r) => { activeThreadRoot = r; },",
+      "    setThreadDetail: (d) => { _threadTopicDetail = d; _topicInfoCache = null; },",
+      "    getThreadDetail: () => _threadTopicDetail,",
       "    openLightbox,",
       "    getLbScale: () => lbScale,",
       "    getLbPtrsSize: () => ptrs.size,",
@@ -384,15 +375,6 @@ function bootRuntime(appSrc) {
     ].join("\n") + "\n})();\n";
   assert.ok(patched.includes("window.__T ="), "failed to instrument app.js");
   vm.runInContext(patched, ctx);
-  const patchedThread = webThreadJS.replace(
-    "  return __threadExport;\n};",
-    "  Object.assign(window.__T, {\n" +
-    "    setThreadDetail: (d) => { _threadTopicDetail = d; __S._topicInfoCache = null; },\n" +
-    "    getThreadDetail: () => _threadTopicDetail,\n" +
-    "  });\n  return __threadExport;\n};"
-  );
-  vm.runInContext(patchedThread, ctx, { filename: "web/app-thread.js" });
-  sandbox.__T.mountAppThreadIfRegistered();
   Object.assign(sandbox.__T, { citePop, searchList, searchPanel, searchInput, searchBtn: getEl("#super-search-btn"), lb, lbStage, lbImg, rvHtmlFrame, rvVideoEl, rvCsvStage, fvBody, rvBody, bodyEl });
   return { T: sandbox.__T, sandbox, advanceTimers, fetchCalls, makeEl };
 }

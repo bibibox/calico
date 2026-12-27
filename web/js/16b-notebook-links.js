@@ -134,7 +134,7 @@
 
   // ── the star: one button for the page, over the middle of the link the pointer rests on (or the keyboard is at)
   // in the main chat or its topic drawer. It holds what it saves, as a repaint may replace the link under it.
-  const STAR_LINKS = ':is(#super-thread .msg, #td-list .td-node) a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge)';
+  const STAR_LINKS = '#super-thread .msg a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge)';
   const linkStar = { el: null, a: null, link: null, showT: 0, hideT: 0 };
   function starLinkOf(t) {
     const a = t?.closest?.(STAR_LINKS);

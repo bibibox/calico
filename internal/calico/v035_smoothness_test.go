@@ -14,6 +14,7 @@ const vm = require("vm");
 const assert = require("assert");
 
 const htmlSrc = fs.readFileSync("web/index.html", "utf8");
+const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
 const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
 
@@ -53,14 +54,14 @@ assert.ok(!/dialog\.(?:lightbox|mem-io-sheet|tm-sheet|int-sheet)::backdrop\s*\{[
 assert.ok(cssSrc.includes("#v-calico .mine > .re") && cssSrc.includes("align-self: flex-end;"), "Item 7: external right-aligned user quote bar CSS must exist");
 assert.ok(!cssSrc.includes(".msg.user .re {"), "Item 7: legacy in-bubble .msg.user .re styles must be replaced");
 
-// 8) Deprecated #crew top strip CSS removed while preserving .td-workers and .mem-crew
+// 8) Deprecated #crew top strip CSS removed while preserving .screen.is-overflow and .mem-crew
 assert.ok(!cssSrc.includes(".crew {") && !cssSrc.includes(".crew.is-tight") && !cssSrc.includes("--crew-chip-max"), "Item 8: deprecated .crew / .is-tight / --crew-chip-max rules removed");
-assert.ok(cssSrc.includes(".td-workers.is-overflow") && cssSrc.includes(".mem-crew"), "Item 8: .td-workers and .mem-crew rules remain intact");
+assert.ok(cssSrc.includes(".screen.is-overflow") && cssSrc.includes(".mem-crew"), "Item 8: .screen.is-overflow and .mem-crew rules remain intact");
 
 // 10) De-colliding labels: left sidebar 上班喵 vs notebook section-1 进行中 / 话题 + folded 历史话题
 assert.ok(htmlSrc.includes('<h2 id="live-title">上班喵 <span class="count" id="live-count"></span></h2>'), "Item 10: left sidebar uses 上班喵");
 assert.ok(!htmlSrc.includes('<h2>进行中 <span class="count" id="live-count"></span></h2>'), "Item 10: left sidebar no longer uses 进行中");
-assert.ok(htmlSrc.includes('>话题</span>') && htmlSrc.includes('>书签</span>') && appSrc.includes('id="np-h-th-inactive"') && appSrc.includes('"历史话题"'), "Item 10: section 1 uses inline 话题/书签 switcher and folded 历史话题");
+assert.ok(htmlSrc.includes('>话题</span>') && htmlSrc.includes('>书签</span>') && appSrc.includes('id="np-h-th-inactive"') && (appSrc.includes('"历史话题"') || (appSrc.includes('"notes.historyThreads"') && i18nSrc.includes('"历史话题"'))), "Item 10: section 1 uses inline 话题/书签 switcher and folded 历史话题");
 // 11) Zero view-switch jitter on #notes-pane (#t12442): no always-replaying np-swap-in animation
 assert.ok(!cssSrc.includes("np-swap-in"), "Item 11: remove np-swap-in keyframe that replayed opacity/translateY jitter on route return");
 

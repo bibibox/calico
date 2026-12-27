@@ -77,12 +77,8 @@ func TestShareCardCoreRenderingRedactionAndSafariPipeline(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	// Strictly follows Node v22 assert/strict anti-OOM rules:
@@ -95,8 +91,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
-const allAppSrc = appSrc + "\n" + threadSrc;
+const allAppSrc = appSrc;
 const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
 const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
@@ -1280,7 +1275,6 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   assert.equal(appSrc.includes("window.__calicoShareCard?.init?.({ getContext: resolveShareCardContext, toast })"), true, "lazy loader initializes __calicoShareCard bridge on demand");
   assert.equal(appSrc.includes("window.__calicoShareCard?.onLangChange?.()"), true, "language switch notifies __calicoShareCard");
   assert.equal(appSrc.includes('.share-btn[data-share]'), true, "in-place action bar patchers manage .share-btn");
-  assert.equal(allAppSrc.includes('class="td-act" data-share="'), true, "thread drawer exposes restrained share action for Calico replies");
 
   // ─── 7a. Behavioral unit test: human messages NEVER render share button; Calico replies ALWAYS render & work ───
   {
@@ -1324,32 +1318,6 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     assert.equal(calicoHtml.includes('data-copy="c-202"'), true, "Calico reply keeps copy button");
     assert.equal(calicoHtml.includes('data-re="c-202"'), true, "Calico reply keeps quote button");
     assert.equal(calicoHtml.includes('data-pin="c-202"'), true, "Calico reply keeps pin button");
-
-    // Verify thread drawer renderActs hides share on user messages and keeps share on Calico messages
-    const tdActsSrc = extractBlock("const renderActs = () => m.id", "items.push({", threadSrc);
-    const evalTdActs = (mObj) => vm.runInNewContext(
-      tdActsSrc + "\n;renderActs();",
-      {
-        m: mObj,
-        copyOpenTarget: null,
-        hasCoCheck: false,
-        renderCopyOpenBtnHtml: () => "",
-        esc: (v) => String(v ?? ""),
-        tx: (_k, zh) => zh,
-        ICON_TD_REPLY: "<svg>re</svg>",
-        ICON_SHARE: "<svg>share</svg>",
-        ICON_TD_LOCATE: "<svg>loc</svg>",
-      }
-    );
-    const tdUserHtml = evalTdActs({ id: "u-301", role: "user", text: "抽屉里的用户消息" });
-    assert.equal(tdUserHtml.includes('data-td-reply="u-301"'), true, "thread drawer user message keeps reply button");
-    assert.equal(tdUserHtml.includes('data-td-locate="u-301"'), true, "thread drawer user message keeps locate button");
-    assert.equal(tdUserHtml.includes("data-share"), false, "thread drawer user message must NOT render share button");
-
-    const tdCalicoHtml = evalTdActs({ id: "c-302", role: "calico", text: "抽屉里的 Calico 回复" });
-    assert.equal(tdCalicoHtml.includes('class="td-act" data-share="c-302"'), true, "thread drawer Calico reply renders share button");
-    assert.equal(tdCalicoHtml.includes('data-td-reply="c-302"'), true, "thread drawer Calico reply keeps reply button");
-    assert.equal(tdCalicoHtml.includes('data-td-locate="c-302"'), true, "thread drawer Calico reply keeps locate button");
 
     // Verify promoteUserNodeInPlace strips any stale .share-btn from existing user DOM nodes
     const promoteSrc = extractBlock("function promoteUserNodeInPlace(", "function findCalicoFootEl(");
@@ -2294,7 +2262,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
 });
 `
 
-	if out, err := runNodeScript(t, "", script, appJSPath, threadJSPath); err != nil {
+	if out, err := runNodeScript(t, "", script, appJSPath); err != nil {
 		t.Fatalf("share card unit tests failed: %v\n%s", err, string(out))
 	}
 }

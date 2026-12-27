@@ -11,12 +11,8 @@ func TestRepliedPillCrossTopicJumpAndDrawerSupersededGoto(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -26,7 +22,6 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const threadSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -527,7 +522,6 @@ function createEnv(opts = {}) {
   ].join("\n");
   assert.ok(appSrc.includes(marker), "failed to locate final boot() marker");
   vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
 
   function flushRAF() {
     for (let guard = 0; guard < 12 && rafQueue.length; guard++) {
@@ -631,34 +625,34 @@ function createEnv(opts = {}) {
     assert.equal(pillAfter.dataset.openThread, "e5", "cross-topic in_place capsule resolves data-open-thread to reply's topic root e5");
     assert.equal(pillAfter.getAttribute("data-open-thread"), "e5", "data-open-thread attribute synced to e5");
 
-    // Step 1c: Open original topic A drawer (e10), then click .inplace-receipt -> must switch to e5 and focus e13
+    // Step 1c: Open original topic A filter (e10), then click .inplace-receipt -> must switch to e5 and focus e13 in #super-thread
     E.T.openThreadDrawer("e10");
     E.flushRAF();
-    assert.equal(E.T.getActiveThread(), "e10", "original topic A drawer is open");
-    assert.equal(Boolean(tdList.querySelector('.td-node[data-td-id="e13"]')), false, "topic A drawer does not contain cross-topic reply e13");
+    assert.equal(E.T.getActiveThread(), "e10", "original topic A filter is active");
+    assert.equal(Boolean(box.querySelector('.msg[data-id="e13"]')), false, "topic A filter does not contain cross-topic reply e13");
 
     const ev = E.clickOnElement(pillAfter);
     E.flushRAF();
     await E.flushMicrotasks();
     E.flushRAF();
     assert.equal(ev.defaultPrevented, true, "clicking .inplace-receipt prevents default");
-    assert.equal(E.T.getActiveThread(), "e5", "clicking cross-topic .inplace-receipt while original topic drawer is open switches to topic B (e5)");
-    const focusedE13 = tdList.querySelector('.td-node[data-td-id="e13"]');
-    assert.equal(Boolean(focusedE13), true, "topic B drawer renders target reply e13");
-    assert.equal(focusedE13.classList.contains("is-focused"), true, "target reply e13 receives is-focused highlight");
+    assert.equal(E.T.getActiveThread(), "e5", "clicking cross-topic .inplace-receipt while original topic filter is open switches to topic B (e5)");
+    const focusedE13 = box.querySelector('.msg[data-id="e13"]');
+    assert.equal(Boolean(focusedE13), true, "topic B filter renders target reply e13");
+    assert.equal(focusedE13.classList.contains("flash"), true, "target reply e13 receives flash highlight");
 
     // Step 1d: Even with a stale rootId hint (e10) passed to openThreadDrawer("e10", "e13", "e13"), focusMsgId redirects to e5
     E.T.openThreadDrawer("e10");
     E.flushRAF();
-    assert.equal(E.T.getActiveThread(), "e10", "re-opened original topic A drawer");
+    assert.equal(E.T.getActiveThread(), "e10", "re-opened original topic A filter");
     E.T.openThreadDrawer("e10", "e13", "e13");
     E.flushRAF();
     await E.flushMicrotasks();
     E.flushRAF();
     assert.equal(E.T.getActiveThread(), "e5", "openThreadDrawer redirects stale rootId to focusMsgId topic root e5");
-    const focusedStale = tdList.querySelector('.td-node[data-td-id="e13"]');
-    assert.equal(Boolean(focusedStale), true, "redirected drawer contains e13");
-    assert.equal(focusedStale.classList.contains("is-focused"), true, "redirected drawer focuses e13");
+    const focusedStale = box.querySelector('.msg[data-id="e13"]');
+    assert.equal(Boolean(focusedStale), true, "redirected topic filter contains e13");
+    assert.equal(focusedStale.classList.contains("flash"), true, "redirected topic filter flashes e13");
   }
 
   // ─── Case 2: Target reply fetched via the topic endpoint automatically switches topic and focuses ───
@@ -673,7 +667,7 @@ function createEnv(opts = {}) {
         e35: { entries: earlierBatch, topic: topicRow("历史告警", ["e30", "e35", "e36"], earlierBatch[2], { e35: "e50", e36: "e35" }, { has_in_place: true }) },
       },
     });
-    const tdList = E.getEl("#td-list");
+    const box = E.getEl("#super-thread");
 
     const curRoot = { id: "e50", role: "calico", topic: "主话题确认", text: "主话题确认，今天推进哪一步？", at: t2 };
     const curReply1 = { id: "e51", role: "user", topic: "主话题确认", text: "先跑完压测", re: { entry: "e50", who: "Calico", text: curRoot.text }, at: t2 };
@@ -688,9 +682,9 @@ function createEnv(opts = {}) {
     });
     E.flushRAF();
 
-    // Resolve the unloaded focus before opening the drawer.
+    // Resolve the unloaded focus before switching the filter.
     E.T.openThreadDrawer("e50", "e35", "e35");
-    assert.equal(E.T.getActiveThread(), null, "drawer waits for the requested topic");
+    assert.equal(E.T.getActiveThread(), null, "topic filter waits for the requested topic");
 
     await E.flushMicrotasks();
     E.flushRAF();
@@ -703,17 +697,16 @@ function createEnv(opts = {}) {
       "missing focusMsgId requests its topic from the server",
     );
     assert.equal(E.T.getActiveThread(), "e30", "the server maps the focus to topic e30");
-    const focusedE35 = tdList.querySelector('.td-node[data-td-id="e35"]');
-    assert.equal(Boolean(focusedE35), true, "switched drawer renders fetched target e35");
-    assert.equal(focusedE35.classList.contains("is-focused"), true, "switched drawer focuses fetched target e35");
-    assert.deepEqual(Array.from(E.T.getChatEntries()), ["e50", "e51", "e52"], "drawer history stays out of the main chat window");
+    const focusedE35 = box.querySelector('.msg[data-id="e35"]');
+    assert.equal(Boolean(focusedE35), true, "switched topic filter renders fetched target e35");
+    assert.equal(focusedE35.classList.contains("flash"), true, "switched topic filter flashes fetched target e35");
+    assert.deepEqual(Array.from(E.T.getChatEntries()), ["e50", "e51", "e52"], "cold topic history stays out of the main chat window");
   }
 
-  // ─── Case 3: Clicking [data-superseded-goto] inside thread drawer triggers jumpToEntry ───
+  // ─── Case 3: Clicking [data-superseded-goto] inside filtered #super-thread triggers jumpToEntry ───
   {
     const E = createEnv();
     const box = E.getEl("#super-thread");
-    const tdList = E.getEl("#td-list");
 
     const e70 = { id: "e70", role: "user", topic: "部署确认", text: "准备做灰度发布", at: t0 };
     const e71 = {
@@ -747,34 +740,33 @@ function createEnv(opts = {}) {
 
     E.T.openThreadDrawer("e70");
     E.flushRAF();
-    assert.equal(E.T.getActiveThread(), "e70", "topic drawer for e70 is open");
+    assert.equal(E.T.getActiveThread(), "e70", "topic filter for e70 is active");
 
-    const gotoBtn = tdList.querySelector('button[data-superseded-goto="e73"]');
-    assert.equal(Boolean(gotoBtn), true, "drawer renders superseded receipt [data-superseded-goto=\"e73\"] button");
+    const gotoBtn = box.querySelector('button[data-superseded-goto="e73"]');
+    assert.equal(Boolean(gotoBtn), true, "filtered stream renders superseded receipt [data-superseded-goto=\"e73\"] button");
     const arrowSpan = gotoBtn.querySelector(".rr-goto-arrow");
     assert.equal(Boolean(arrowSpan), true, "superseded goto button renders nested .rr-goto-arrow span");
 
     const seqBefore = E.T.getJumpSeq();
-    // Click on inner span to verify closest("[data-superseded-goto]") forwarding in #td-list
-    const ev = E.clickOnElement(arrowSpan, tdList);
+    const ev = E.clickOnElement(arrowSpan, box);
     await E.flushMicrotasks();
     E.flushRAF();
     await E.flushMicrotasks();
     E.flushRAF();
 
-    assert.equal(ev.defaultPrevented, true, "drawer click on [data-superseded-goto] prevents default");
-    assert.equal(E.T.getJumpSeq() > seqBefore, true, "drawer [data-superseded-goto] triggers jumpToEntry");
+    assert.equal(ev.defaultPrevented, true, "click on [data-superseded-goto] prevents default");
+    assert.equal(E.T.getJumpSeq() > seqBefore, true, "[data-superseded-goto] triggers jumpToEntry");
     assert.equal(E.T.getActiveJump()?.targetId, "e73", "jumpToEntry targets superseded replacement e73");
     const targetMsgEl = box.querySelector('.msg.assistant[data-id="e73"]');
-    assert.equal(Boolean(targetMsgEl), true, "target e73 exists in main stream");
-    assert.equal(targetMsgEl.classList.contains("flash"), true, "jumpToEntry flashes target e73 in main stream");
+    assert.equal(Boolean(targetMsgEl), true, "target e73 exists in stream");
+    assert.equal(targetMsgEl.classList.contains("flash"), true, "jumpToEntry flashes target e73");
   }
 
   console.log("ALL_REPLIED_PILL_CROSS_TOPIC_AND_SUPERSEDED_GOTO_TESTS_OK");
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath)
 	if err != nil {
 		t.Fatalf("replied pill cross-topic jump test failed: %v\n%s", err, string(out))
 	}

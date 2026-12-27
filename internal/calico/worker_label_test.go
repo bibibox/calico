@@ -532,7 +532,6 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // Static markup & CSS checks
 assert.ok(htmlSrc.includes('id="d-worker-id"'), "web/index.html must include #d-worker-id subtitle element");
@@ -655,11 +654,10 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { setView: (v) => { view = v; }, setCurrent: (p) => { current = p; }, setState: (s) => { state = s; }, setSup: (s) => { sup = normSup(s); }, renderSuper, renderSide, renderHead, renderThreadWorkers, computeReplyThreads, itemHTML, title };\n})();"
+  "  globalThis.__test = { setView: (v) => { view = v; }, setCurrent: (p) => { current = p; }, setState: (s) => { state = s; }, setSup: (s) => { sup = normSup(s); }, renderSuper, renderSide, renderHead, computeReplyThreads, itemHTML, title };\n})();"
 );
 topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 const nowIso = new Date().toISOString();
@@ -714,21 +712,6 @@ T.setCurrent("w3:p1");
 T.renderHead();
 assert.equal(getEl("#d-name").textContent, "plain-worker", "unlabeled detail #d-name must fall back to ASCII name");
 assert.equal(getEl("#d-worker-id").hidden, true, "unlabeled detail #d-worker-id must stay hidden");
-
-// 4) Thread drawer worker pill shows label while preserving ASCII data-td-worker and hover title
-const threadEntries = [
-  { id: "e1", role: "user", text: "修一下分页测试", at: nowIso },
-  { id: "e2", role: "calico", text: "已派 fix-pagination 去修", at: nowIso, re: { entry: "e1", who: "你", text: "修一下分页测试" } },
-  { id: "e3", role: "user", text: "好的，修完跑 200 轮压测", at: nowIso, re: { entry: "e2", who: "Calico", text: "已派 fix-pagination 去修" } },
-];
-const info = T.computeReplyThreads(threadEntries);
-const th = info.threads.get("e1");
-assert.ok(th, "3-message thread must exist");
-T.renderThreadWorkers(th, info, threadEntries, true);
-const tdHtml = getEl("#td-workers").innerHTML;
-assert.ok(tdHtml.includes('data-td-worker="fix-pagination"'), "thread drawer pill must preserve ASCII data-td-worker");
-assert.ok(tdHtml.includes('<span class="td-worker-name">修分页单测</span>'), "thread drawer pill must display label");
-assert.ok(tdHtml.includes('title="fix-pagination · Codex · 工作中 — 修复 TestOrdersPagination 偶发失败"'), "thread drawer pill title must expose ASCII name + engine + task summary, got: " + tdHtml);
 `
 	out, err := runTopicNodeScript(t, filepath.Join("..", ".."), script)
 	if err != nil {

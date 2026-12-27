@@ -435,12 +435,7 @@ html.is-idle .np-skel-bar { animation: none; }
 .np-adhoc-link:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent); outline-offset: 2px; color: var(--fg); }
 .np-adhoc-link.is-stuck { color: var(--danger); font-weight: 450; }
 .np-adhoc-link.is-stuck:hover { color: var(--danger); opacity: .82; }
-.td-node.is-focused.is-focus-attn::after { background: color-mix(in oklab, var(--attn) 9%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--attn) 68%, transparent); }
-.td-node.is-focused.is-focus-stuck::after { background: color-mix(in oklab, var(--danger) 9%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--danger) 68%, transparent); }
 #v-calico :is(.msg, .event).flash.is-flash-stuck::before { background: color-mix(in oklab, var(--danger) 13%, transparent); border-left-color: color-mix(in oklab, var(--danger) 72%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .td-node.is-focused:is(.is-focus-attn, .is-focus-stuck)::after { animation: cm-flash-breath 1350ms ease-in-out forwards; }
-}
 .np-item-note {
   min-width: 0;
   padding-left: 17px; padding-top: 2px;
@@ -694,6 +689,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 @media (min-width: 1001px) {
   .app:is(.is-side-opening, .is-side-closing) #v-calico .viewer.chatbg,
   .app:is(.is-side-opening, .is-side-closing) #v-calico .composer,
+  .app:is(.is-side-opening, .is-side-closing) #v-calico .topic-crumb,
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-calico .viewer.chatbg,
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-calico .composer,
   #v-calico.is-calico-gliding .thread,
@@ -1046,7 +1042,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   }
 }
 
-/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .threadpane / .workerpane */
+/* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
   .notes-scrim {

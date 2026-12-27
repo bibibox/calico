@@ -12,15 +12,11 @@ func TestLeftPawAndCrossFloorReplyJump(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	appCSSPath := filepath.Join(tmpDir, "app.css")
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
-	}
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
 	}
 
 	script := `
@@ -31,7 +27,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const cssSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -84,7 +79,7 @@ const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
   assert.ok(cssSrc.includes("opacity: .72;"), "hover/focus paw opacity must gently lift to 0.72");
 
   assert.ok(
-    cssSrc.includes(".silent-ack-slot:is(.is-corner-paw, .is-td-inline)[data-closing]")
+    cssSrc.includes(".silent-ack-slot.is-corner-paw[data-closing]")
       && cssSrc.includes("transition: opacity 220ms ease;")
       && cssSrc.includes("animation-play-state: paused;"),
     "corner paw fade-out must animate pure opacity smoothly without scaling or flash",
@@ -152,7 +147,7 @@ const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
     "app.js must render thin-line SVG downward arrow instead of raw Unicode arrow",
   );
   assert.ok(
-    cssSrc.includes(':root[data-theme="dark"] .silent-ack-slot:is(.is-corner-paw, .is-td-inline) .mine-ack-pop')
+    cssSrc.includes(':root[data-theme="dark"] .silent-ack-slot.is-corner-paw .mine-ack-pop')
       && cssSrc.includes("@media (prefers-color-scheme: dark)"),
     "silent-ack floating popover must style dark mode cleanly",
   );
@@ -190,10 +185,6 @@ const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
   assert.ok(
     cssSrc.includes(".msg.assistant > :not(.grounding-meta):has(+ :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts)) { margin-bottom: 0; }"),
     "assistant prose before receipts must zero margin-bottom without disturbing .grounding-meta",
-  );
-  assert.ok(
-    cssSrc.includes(".td-text > :not(.grounding-meta):has(+ :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts)) { margin-bottom: 0; }"),
-    "thread drawer prose before receipts must zero margin-bottom without disturbing .grounding-meta",
   );
   const extractPx = (blk, prop) => {
     const m = blk.match(new RegExp(prop + ":\\s*(\\d+(?:\\.\\d+)?)px"));
@@ -852,7 +843,6 @@ function createEnv(opts = {}) {
   ].join("\n");
   assert.ok(appSrc.includes(marker), "failed to locate final boot() marker");
   vm.runInContext(appSrc.replace(marker, expose), ctx, { filename: "app.js" });
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
 
   function flushRAF() {
     let guard = 0;
@@ -1015,7 +1005,9 @@ function createEnv(opts = {}) {
   assert.equal(pop.classList.contains("is-align-left"), false, "plenty of room on left keeps right-anchored popup");
 
   // Escape key dismisses revealed silent-ack popup
-  E.dispatchDoc("keydown", { key: "Escape", isComposing: false, keyCode: 27 });
+  let spent = false;
+  E.dispatchDoc("keydown", { key: "Escape", isComposing: false, keyCode: 27, preventDefault() { spent = true; } });
+  assert.equal(spent, true, "that Escape closes the popup alone, not the topic under it");
   assert.equal(ackSlot.classList.contains("is-revealed"), false, "Escape dismisses revealed silent-ack popup");
   assert.equal(ackBtn.getAttribute("aria-expanded"), "false", "Escape resets aria-expanded");
 
@@ -1050,11 +1042,11 @@ function createEnv(opts = {}) {
   const uOneGap2 = { id: "u1g2", role: "user", text: "顺便看下对齐", at: t0 };
   const cOneGap = { id: "c1g", role: "calico", text: "好，收到，马上改。", re: { entry: "u1g", who: "你", text: uOneGap.text }, at: t0 };
 
-  // Case 5.3: Burst 2 user messages + 2 replies in same/no topic (2 interspersed: u2 -> u3 -> c2 -> c3) -> ZERO jump
+  // Case 5.3: Burst 2 user messages + 2 replies in same/no topic (2 interspersed: u2 -> u3 -> c2 -> c3) -> SHOW jump under Plan B (CROSS_FLOOR_REPLY_GAP = 2)
   const uBurst1 = { id: "u2", role: "user", text: "连发问题 A", at: t0 };
   const uBurst2 = { id: "u3", role: "user", text: "连发问题 B", at: t0 };
   const cBurst2 = { id: "c2", role: "calico", text: "先回问题 B（紧跟 u3）。", topic: "日常打磨", re: { entry: "u3", who: "你", text: uBurst2.text }, at: t0 };
-  const cBurst1 = { id: "c3", role: "calico", text: "再回问题 A（只夹了 2 条同话题消息）。", topic: "日常打磨", re: { entry: "u2", who: "你", text: uBurst1.text }, at: t0 };
+  const cBurst1 = { id: "c3", role: "calico", text: "再回问题 A（夹了 2 条同话题消息）。", topic: "日常打磨", re: { entry: "u2", who: "你", text: uBurst1.text }, at: t0 };
 
   // Case 5.4: >=3 interspersed visible talk messages (uLong -> m1, m2, m3 -> cLong) -> SHOW jump
   const uLong = { id: "uLong", role: "user", text: "远楼层问题（中间穿插 3 条消息）", at: t0 };
@@ -1063,7 +1055,7 @@ function createEnv(opts = {}) {
   const m3 = { id: "m3", role: "calico", text: "穿插同步 3", at: t0 };
   const cLong = { id: "cLong", role: "calico", text: "远楼层问题回复来了。", re: { entry: "uLong", who: "你", text: uLong.text }, at: t0 };
 
-  // Case 5.5: 1 or 2 interspersed messages even from a clearly different explicit topic -> ZERO jump (reply is right nearby)
+  // Case 5.5: 1 interspersed message even from a different explicit topic -> ZERO jump; 2 interspersed messages -> SHOW jump
   const uTopicA = { id: "uTopA", role: "user", text: "发版节奏怎么定", at: t0 };
   const cTopicB = { id: "cTopB", role: "calico", text: "另一话题的进展同步。", topic: "监控告警", at: t0 };
   const cTopicA = { id: "cTopA", role: "calico", text: "发版走两段式灰度。", topic: "发版计划", re: { entry: "uTopA", who: "你", text: uTopicA.text }, at: t0 };
@@ -1102,9 +1094,9 @@ function createEnv(opts = {}) {
   assert.equal(mineOf("u1").querySelector(".mine-reply-jump") === null, true, "adjacent reply separated only by spawn event has ZERO jump");
   assert.equal(mineOf("u1g").querySelector(".mine-reply-jump") === null, true, "1 interspersed message (burst 2 msgs) has ZERO jump");
   assert.equal(mineOf("u3").querySelector(".mine-reply-jump") === null, true, "u3 immediately followed by c2 has ZERO jump");
-  assert.equal(mineOf("u2").querySelector(".mine-reply-jump") === null, true, "2 interspersed messages in same topic has ZERO jump");
+  assert.equal(mineOf("u2").querySelector("a.mine-reply-jump")?.getAttribute("data-goto"), "c3", "2 interspersed messages mounts jump targeting c3 (CROSS_FLOOR_REPLY_GAP=2)");
   assert.equal(mineOf("uTopA").querySelector(".mine-reply-jump") === null, true, "1 interspersed message from a different explicit topic must NOT trigger jump");
-  assert.equal(mineOf("uTop2A").querySelector(".mine-reply-jump") === null, true, "2 interspersed messages from a different explicit topic must NOT trigger jump");
+  assert.equal(mineOf("uTop2A").querySelector("a.mine-reply-jump")?.getAttribute("data-goto"), "cTop2A", "2 interspersed messages across topics mounts jump targeting cTop2A");
 
   const jumpLong = mineOf("uLong").querySelector("a.mine-reply-jump");
   assert.equal(Boolean(jumpLong), true, ">=3 interspersed visible talk messages mounts neutral a.mine-reply-jump capsule");
@@ -1134,7 +1126,7 @@ function createEnv(opts = {}) {
     const crossMap = E.T.computeCrossFloorReplyMap(renderedWin, knownAll);
     assert.equal(crossMap.get("wU1")?.replyId, "wC1", "cross-window reply outside rendered window triggers jump");
     assert.equal(crossMap.get("wU3")?.replyId, "wC3", "reply immediately outside rendered window edge triggers jump");
-    assert.equal(crossMap.has("wU2"), false, "user msg whose first reply is adjacent inside rendered window does NOT jump to later outside reply");
+    assert.equal(crossMap.get("wU2")?.replyId, "wC2b", "user msg with an adjacent transitional reply unlocks to jump to its later final reply outside rendered window");
 
     // Disjoint knownEntries (only reply present in newer slice)
     const disjointMap = E.T.computeCrossFloorReplyMap([uWinEdge], [cWinEdgeReply]);
@@ -1260,40 +1252,6 @@ function createEnv(opts = {}) {
   assert.equal(mineRJ.querySelector(".mine-reply-row > .silent-ack-slot"), null, "clearing reaction removes reaction slot from .mine-reply-row");
 }
 
-// ─── 6. Topic drawer inline paw alignment (zero below-body paw slot) ───
-{
-  const E = createEnv();
-  E.T.setView("calico");
-  const tdList = E.getEl("#td-list");
-  const t0 = E.isoNow();
-  const r1 = { id: "d1", role: "user", text: "抽屉话题起点", topic: "对齐检查", at: t0 };
-  const r2 = { id: "d2", role: "calico", text: "好的收到。", topic: "对齐检查", re: { entry: "d1", who: "你", text: r1.text }, at: t0 };
-  const r3 = { id: "d3", role: "user", text: "正在处理这条", topic: "对齐检查", re: { entry: "d2", who: "Calico", text: r2.text }, at: t0 };
-  const r4 = { id: "d4", role: "user", text: "中断了这条", topic: "对齐检查", re: { entry: "d2", who: "Calico", text: r2.text }, at: t0 };
-
-  E.T.applyLiveSuper({
-    router: { alive: true, status: "working", turn_kind: "chat" },
-    entries: [r1, r2, r3, r4],
-    msg_states: {
-      d3: { state: "processing", since: t0 },
-      d4: { state: "missed", reason: "interrupted", since: t0 },
-    },
-    topics: [{ root_id: "d1", latest_id: "d4", latest_role: "user", latest_at: t0, topic: "对齐检查", title: "对齐检查", total_count: 4, reply_count: 3, router_busy: true, entry_ids: ["d1", "d2", "d3", "d4"], parent_ids: { d2: "d1", d3: "d2", d4: "d2" } }],
-    workers: [], pending: [], pinned: [],
-  });
-  E.flushRAF();
-  E.T.setActiveThread("d1");
-  E.T.renderThreadDrawer({ force: true });
-
-  const tdNodes = tdList.querySelectorAll(".td-node");
-  assert.equal(tdNodes.length, 4);
-  const procTopPaw = tdNodes[2].querySelector(".td-node-top > .silent-ack-slot.is-td-inline[data-msg-state='processing']");
-  assert.equal(Boolean(procTopPaw && procTopPaw.querySelector("svg.ms-paw.is-breathing")), true, "drawer processing paw renders inline inside .td-node-top (zero vertical bounce)");
-  assert.equal(tdNodes[2].querySelector(".td-content > .silent-ack-slot") === null, true, "drawer processing adds zero below-body .silent-ack-slot");
-  const missedBar = tdNodes[3].querySelector(".td-content > .mine-state-bar");
-  assert.equal(Boolean(missedBar && missedBar.querySelector("button[data-msg-resend='d4']")), true, "drawer missed renders clickable 未处理 · 重送 below body");
-}
-
 // ─── 7. Stacked .reply-receipt + .inplace-receipt differentiation, trailing chevron, breathing paw preservation, & ZH/EN in-place patching ───
 {
   const E = createEnv();
@@ -1405,7 +1363,7 @@ console.log("ALL_LEFT_PAW_AND_CROSS_FLOOR_JUMP_TESTS_OK");
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("left paw & cross-floor jump test failed: %v\n%s", err, string(out))
 	}

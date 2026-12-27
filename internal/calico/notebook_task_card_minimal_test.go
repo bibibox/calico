@@ -44,7 +44,6 @@ const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const appSrc = bundle.readWebAppJS(rootDir);
-const threadSrc = bundle.readWebAppThreadJS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 // ─── 0. Collapsed Polish & Pure-Text Slash Tab Contracts ───
@@ -94,7 +93,7 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 for (const rel of [
   "web/js/16-notebook.js",
-  "web/js/17-thread-drawer.js",
+  "web/js/17a-notebook-threads.js",
   "web/css/03-responsive-views-pickers.css",
   "web/css/05-notebook-sidecard.css",
 ]) {
@@ -146,6 +145,7 @@ async function runSuite(label, src) {
       },
       querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
       querySelectorAll(sel) { return el._qsa[sel] || []; },
+      insertBefore(c) { return this.appendChild(c); },
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },
@@ -300,7 +300,6 @@ async function runSuite(label, src) {
   ctx.__jumpedEntries = jumpedEntries;
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(src.replace(marker, hook)), ctx, { filename: label });
-  vm.runInContext(threadSrc, ctx, { filename: label + ":thread" });
   const T = ctx.__T;
   ctx.window.CalicoI18n.setLang("zh");
   T.setView("calico");

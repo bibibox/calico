@@ -434,7 +434,6 @@ const bundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 
 const rootDir = process.argv[1];
 const i18nSrc = require("node:fs").readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
-const webThreadSrc = bundle.readWebAppThreadJS(rootDir);
 
 function createHarness(label, appSrc, opts = {}) {
   const withScrollend = opts.withScrollend !== false;
@@ -510,6 +509,7 @@ function createHarness(label, appSrc, opts = {}) {
       const maxTop = Math.max(0, this.scrollHeight - this.clientHeight);
       this._scrollTop = Math.max(0, Math.min(maxTop, Number(v) || 0));
     }
+    scrollIntoView() {}
     setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); }
     getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
     removeAttribute(k) { this.attrs.delete(k); }
@@ -856,7 +856,6 @@ function createHarness(label, appSrc, opts = {}) {
   assert.ok(appSrc.includes(marker), label + ": boot marker present");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.replace(marker, hook + "\n" + marker)), ctx);
-  vm.runInContext(webThreadSrc, ctx, { filename: label + ":thread" });
 
   const flushRAF = (rounds = 6) => {
     for (let r = 0; r < rounds; r++) {

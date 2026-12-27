@@ -20,7 +20,7 @@ func TestInlineChipBaselineAlignmentContracts(t *testing.T) {
 	// 1) File path chip icon ::before must be positioned out-of-flow and vertically centered via
 	//    inset-block: 0 + margin-block: auto (never transform, which prefers-reduced-motion clears,
 	//    and never an in-flow first flex item that hijacks flex container baseline).
-	iconBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link::before`)
+	iconBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link::before`)
 	for _, want := range []string{
 		`content: "\2060" / "";`,
 		`position: absolute;`,
@@ -42,7 +42,7 @@ func TestInlineChipBaselineAlignmentContracts(t *testing.T) {
 	}
 
 	// 2) File path chip anchor must align natively on baseline with zero negative-em drift hack.
-	anchorBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath.has-code-link`)
+	anchorBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath.has-code-link`)
 	for _, want := range []string{
 		`display: inline-flex;`,
 		`align-items: baseline;`,
@@ -60,7 +60,7 @@ func TestInlineChipBaselineAlignmentContracts(t *testing.T) {
 	// 3) File path inner code-link must match plain <code> / worker-link normal line-height,
 	//    reserve space for the out-of-flow icon, and pair overflow: hidden + overflow: clip
 	//    so modern engines (incl. Safari/WebKit) do not turn it into a scroll container.
-	codeBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link,`)
+	codeBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link,`)
 	for _, want := range []string{
 		`position: relative;`,
 		`display: block;`,
@@ -79,18 +79,18 @@ func TestInlineChipBaselineAlignmentContracts(t *testing.T) {
 	}
 
 	// 4) Compact path and file:line flex variants must align on baseline and clip without scroll containers.
-	compactFlexBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link:is(.is-compact-path, .is-fref),`)
+	compactFlexBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link:is(.is-compact-path, .is-fref),`)
 	if !strings.Contains(compactFlexBlock, `align-items: baseline;`) {
 		t.Errorf("%s: compact/fref code.code-link must use align-items: baseline\nblock:\n%s", rel, compactFlexBlock)
 	}
-	nestedFrefBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) code.code-link.is-fref.is-compact-path .fref-path`)
+	nestedFrefBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) code.code-link.is-fref.is-compact-path .fref-path`)
 	if !strings.Contains(nestedFrefBlock, `align-items: baseline;`) {
 		t.Errorf("%s: compact fref .fref-path must use align-items: baseline\nblock:\n%s", rel, nestedFrefBlock)
 	}
 	for _, sel := range []string{
-		`:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link .fpath-dir`,
-		`:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link .fpath-name`,
-		`:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) code.code-link.is-fref .fref-path`,
+		`:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link .fpath-dir`,
+		`:is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link .fpath-name`,
+		`:is(.msg, .mem-body, .fv-md, .rv-md) code.code-link.is-fref .fref-path`,
 	} {
 		blk := mustExtractCSSBlock(t, css, sel)
 		if !strings.Contains(blk, `overflow: hidden;`) || !strings.Contains(blk, `overflow: clip;`) {
@@ -100,7 +100,7 @@ func TestInlineChipBaselineAlignmentContracts(t *testing.T) {
 
 	// 5) Git entity pill must share the same baseline + normal line-height + 0.86em font-size
 	//    contract, with SVG icon centered independently via align-self: center.
-	entityBlock := mustExtractCSSBlock(t, css, `:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) a.url.entity-pill`)
+	entityBlock := mustExtractCSSBlock(t, css, `:is(.msg, .mem-body, .fv-md, .rv-md) a.url.entity-pill`)
 	for _, want := range []string{
 		`display: inline-flex;`,
 		`align-items: baseline;`,

@@ -26,7 +26,6 @@ const rootDir = process.argv[1];
 const webBundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 const cssSrc = webBundle.readWebAppCSS(rootDir);
-const webThreadSrc = webBundle.readWebAppThreadJS(rootDir);
 const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 
 // ── 1) Minimalist CSS & HTML contracts ──
@@ -138,6 +137,7 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
       _qs: {},
       get innerHTML() { return el._innerHTML; },
       set innerHTML(v) { el._innerHTML = String(v ?? ""); },
+      scrollIntoView() {},
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },
@@ -314,7 +314,7 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
     document: doc,
     window: null,
     location: { hash: "#/calico", search: "", pathname: "/", origin: "http://127.0.0.1:7788", hostname: "127.0.0.1" },
-    history: { state: {}, replaceState() {}, back() {} },
+    history: { state: {}, pushState() {}, replaceState() {}, back() {} },
     navigator: { language: "zh-CN", languages: ["zh-CN"], userAgent: "NodeTest", platform: "Linux" },
     localStorage: {
       getItem: (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null),
@@ -384,7 +384,6 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
   assert.ok(idx > 0, label + ": expected IIFE closing");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.slice(0, idx) + hook + appSrc.slice(idx)), ctx, { filename: label });
-  vm.runInContext(webThreadSrc, ctx, { filename: label + ":thread" });
 
   const advanceTime = (ms) => {
     const target = nowMs + ms;
@@ -653,7 +652,7 @@ async function runSuite(label, appSrc) {
   assert.equal(H2.getEl("#open-notes-btn").classList.contains("has-unread"), false);
   assert.equal(H2.getEl("#open-notes-btn").getAttribute("aria-label"), "小本本");
 
-  // ── 7b) The timeline read to e9 from Feishu, topics apart: only A was read; the end of the main chat reads the rest ──
+  // ── 7b) The timeline read to e9 from Feishu, topics apart: only A was read; the end of the main chat reads what shows there, not B ──
   const HF = createHarness(label + " (topic floor)", appSrc, new Map());
   const floorReads = [];
   HF.ctx.fetch = ((next) => (url, init = {}) => {
@@ -679,8 +678,7 @@ async function runSuite(label, appSrc) {
   HF.scroller.scrollTop = HF.scroller.scrollHeight;
   HF.scroller.dispatch("scroll");
   HF.advanceTime(1500);
-  assert.ok(floorReads.some((b) => b.entry_id === "e9" && !b.topic), label + " [floor]: the end of the main chat reports all read, " + JSON.stringify(floorReads));
-  assert.ok(!HF.rowOf("e3").includes('data-th-unread="1"') && !HF.rowOf("e5").includes('data-th-unread="1"'), label + " [floor]: every topic is read at the end of the main chat");
+  assert.ok(floorReads.length > 0 && floorReads.every((b) => b.topic), label + " [floor]: the end of the main chat reports only the topic seen there, " + JSON.stringify(floorReads));
   await new Promise((r) => setImmediate(r));
   floorReads.length = 0;
   HF.scroller.dispatch("scroll");

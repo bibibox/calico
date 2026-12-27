@@ -1,0 +1,162 @@
+/* A topic shown in place of the main chat, and the bar in the header that switches between them (js/17-topic-view.js). */
+#v-calico .d-head {
+  display: grid; align-items: center; gap: 12px;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+}
+#v-calico .d-head > .back { grid-area: 1 / 1; justify-self: start; }
+#v-calico .d-head > .chp-title { grid-area: 1 / 1; justify-self: start; max-width: 100%; }
+#v-calico .d-head > .topic-crumb { grid-area: 1 / 2; justify-self: center; }
+#v-calico .d-head > .d-head-acts { grid-area: 1 / 3; justify-self: end; }
+
+/* --tc-s moves the bar along with the conversation column; --tc-l and --tc-r keep it off what stands beside it. */
+.topic-crumb {
+  --tc-s: 0px; --tc-l: 224px; --tc-r: 174px;
+  --tc-pill: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  --tc-hover: color-mix(in srgb, var(--fg) 3.2%, transparent);
+  position: relative; z-index: 2; display: inline-flex; align-items: center; min-width: 0;
+  max-width: min(100%, var(--col)); height: 28px;
+  transform: translateX(var(--tc-s));
+  user-select: none; -webkit-user-select: none;
+}
+:root[data-theme="dark"] .topic-crumb { --tc-pill: color-mix(in srgb, var(--fg) 11.5%, transparent); --tc-hover: color-mix(in srgb, var(--fg) 5.5%, transparent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .topic-crumb { --tc-pill: color-mix(in srgb, var(--fg) 11.5%, transparent); --tc-hover: color-mix(in srgb, var(--fg) 5.5%, transparent); }
+}
+.topic-crumb[hidden], .tc-thumb[hidden], .tc-sep[hidden], .tc-seg-item[hidden], .tc-pin-dot[hidden],
+.tsb-rename-form[hidden], .tsb-rename-err[hidden], .tsb-more-item[hidden], .tsb-more-sep[hidden] { display: none; }
+@media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
+  #v-calico.has-notes .topic-crumb {
+    --side-w: clamp(268px, calc(108px + 16vw), 300px);
+    --notes-shift: calc(-1 * min(calc(var(--notes-reserve) / 2), max(0px, calc((100vw - var(--side-w) - var(--col)) / 2 - 20px))));
+    --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));
+    max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
+  }
+  .app.side-collapsed #v-calico.has-notes .topic-crumb { --side-w: 54px; }
+}
+
+.tc-track {
+  --fade-size: 12px;
+  position: relative; display: inline-flex; align-items: center; gap: 3px;
+  min-width: 0; max-width: 100%; height: 100%; padding-inline-end: 4px;
+  overflow: auto hidden; scrollbar-width: none; scroll-padding-inline: var(--fade-size);
+}
+@supports (animation-timeline: scroll(self inline)) and (mask-composite: subtract) and (mask-clip: no-clip) {
+  .tc-track {
+    mask:
+      linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to right, transparent, #000) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: strip-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: calc(100% - var(--fade-size)) 100%;
+  }
+}
+.tc-seg-item, .tc-thumb { border: 0; border-radius: 999px; }
+.tc-thumb { position: absolute; inset-block: 0; left: 0; background: var(--tc-pill); transform-origin: left center; pointer-events: none; }
+.tc-seg-item {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  flex: none; min-width: 0; height: 28px; padding: 0 11px; background: transparent; color: var(--fg-2);
+  font: 500 12.5px/1.35 var(--sans); letter-spacing: -.01em; white-space: nowrap; cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+/* The way back is there however far the topics scroll, they go under it. */
+.tc-main-item { position: sticky; left: 0; z-index: 3; background: var(--bg); box-shadow: 0 0 0 3px var(--bg); }
+.tc-main-item:is(.is-selected, :hover) { background: linear-gradient(var(--tc-pill) 0 0), var(--bg) !important; }
+.tc-track.is-gliding .tc-main-item.is-selected { box-shadow: none; }
+.tc-pin-item { max-width: 144px; }
+.tc-seg-item:not(.is-selected):hover { background: var(--tc-hover); color: var(--fg); }
+.tc-seg-item.is-selected, .tc-seg-item:not(.is-selected):active { background: var(--tc-pill); color: var(--fg); }
+.tc-track.is-gliding .tc-seg-item.is-selected { background: transparent; }
+.tc-seg-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 48%, transparent); outline-offset: -1.5px; }
+.tc-pin-lbl, .tc-pin-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-sep { flex: none; width: 1px; height: 12px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.tc-pin-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; transition: background-color 160ms ease; }
+.tc-pin-dot.is-running { background: var(--sem-ok-dot); }
+.tc-pin-dot.is-attn { background: var(--sem-warn-dot); }
+html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cubic-bezier(.22, 1, .36, 1); }
+.tc-pin-item.is-dragging { z-index: 5; opacity: .88; pointer-events: none; }
+
+/* The title being edited, in the place of its tab */
+.tsb-rename-form {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; flex: none;
+  height: 28px; min-width: 68px; max-width: min(260px, 100%); padding: 0 11px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--fg) 26%, transparent); border-radius: 999px; background: var(--tc-pill); cursor: text;
+}
+.tsb-rename-form:focus-within { border-color: color-mix(in srgb, var(--fg) 56%, transparent); background: var(--bg); }
+.tsb-rename-form.is-invalid { border-color: var(--danger); }
+.tsb-rename-form .tsb-title-input {
+  field-sizing: content; width: auto; min-inline-size: 4ch; max-inline-size: 224px; height: 100%;
+  padding: 0 1px; border: 0; border-radius: 0; background: transparent; color: var(--fg); box-shadow: none; outline: none;
+  font: 500 12.5px/1.2 var(--sans); letter-spacing: -.01em; user-select: text; -webkit-user-select: text;
+}
+@supports not (field-sizing: content) { .tsb-rename-form .tsb-title-input { width: 168px; } }
+.tsb-rename-form .tsb-title-input::placeholder { font-weight: 400; color: var(--fg-3); }
+.tsb-rename-err { padding: 0 16px 6px; font-size: 12px; line-height: 1.4; color: var(--danger); text-align: center; }
+.calico-top > .topic-merge-hint { justify-content: center; padding: 0 16px 7px; }
+
+.tc-ctx-pop[popover] {
+  position: fixed; inset: auto; margin: 0; padding: 5px; min-width: 132px; max-width: 236px; box-sizing: border-box;
+  border: 1px solid var(--line-2); border-radius: 12px; background: var(--pin-list-bg); color: var(--fg); box-shadow: var(--pin-list-shadow);
+}
+.tsb-more-list { display: flex; flex-direction: column; gap: 1px; }
+.tsb-more-item {
+  display: flex; align-items: center; width: 100%; min-block-size: 32px; padding: 5px 10px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--fg); font: 450 12.5px/1.35 var(--sans); text-align: left; white-space: nowrap; cursor: pointer;
+}
+.tsb-more-item:is(:hover, :focus-visible), .topic-slice-retry:hover { background: var(--bg-2); color: var(--fg); }
+.tsb-more-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent); outline-offset: -1.5px; }
+.tsb-more-item:disabled { opacity: .5; cursor: default; }
+.tsb-more-sep { width: auto; margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+
+/* The sidebar while a topic is shown: its workers stand out, the rest steps back. */
+.has-topic-focus :is(.item, .worker-link) { transition: opacity .14s ease, background .12s ease; }
+.has-topic-focus :is(.item, .worker-link):not(.is-topic-match, :hover, :focus-visible, .active) { opacity: .58; }
+#worker-list .worker-link.is-topic-match, #live-list .item.is-topic-match:not(.is-blocked, .is-error) {
+  position: relative; color: var(--fg); background: color-mix(in oklab, var(--topic-dot) var(--topic-pill-mix), transparent);
+}
+#worker-list .worker-link.is-topic-match:is(:hover, .active), #live-list .item.is-topic-match:not(.is-blocked, .is-error):is(:hover, .active) {
+  background: color-mix(in oklab, var(--topic-dot) var(--topic-pill-hover-mix), var(--st-tint));
+}
+:is(#worker-list .worker-link, #live-list .item:not(.is-blocked, .is-error)).is-topic-match::before {
+  content: ""; position: absolute; left: 3px; top: 6px; bottom: 6px; width: 2px; border-radius: 999px; background: var(--topic-dot);
+}
+:is(.nav-calico, .sr-btn).active.is-topic-sub { background: var(--st-tint); }
+:is(.nav-calico, .sr-btn).active.is-topic-sub:hover { background: var(--st-tint-strong); }
+
+#v-calico.is-topic-filtered .msg-acts .focus-btn.active { display: none; } /* leads to the topic shown */
+
+/* Loading at either end of a topic, and while one is fetched */
+.topic-slice-status {
+  display: flex; align-items: center; justify-content: center; min-block-size: 28px; margin: -10px 0 0; padding: 4px 0;
+  font-size: 12px; line-height: 1.4; color: var(--fg-3); user-select: none; -webkit-user-select: none;
+}
+.topic-slice-status.is-after { margin: 0 0 -10px; }
+.topic-slice-retry { min-block-size: 28px; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--fg-3); font: inherit; cursor: pointer; }
+.topic-slice-retry:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: 2px; }
+#super-thread.is-tf-pending { pointer-events: none; }
+#super-thread.is-tf-pending > :not(.tf-skel) { display: none; }
+.tf-skel { margin-top: 0; gap: 38px; }
+.tf-skel-g { display: grid; gap: 14px; }
+.tf-skel-g:nth-child(2) { opacity: .72; }
+.tf-skel-g:nth-child(3) { opacity: .44; }
+.tf-skel .sk { height: 13px; border-radius: 6.5px; opacity: .66; }
+.tf-skel .sk.user { height: 34px; margin-bottom: 14px; }
+@keyframes th-dot-pulse { 50% { opacity: .32; } }
+@media (prefers-reduced-motion: no-preference) {
+  .tf-skel { animation: cm-inline-open 120ms ease-out both; }
+  .th-pop-item.is-loading .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) { .tf-skel .sk, .tc-seg-item { animation: none; transition: none; } }
+
+@container calico-top (inline-size <= 840px) {
+  .tc-pin-item { max-width: 116px; }
+  .tc-seg-item, .tsb-rename-form { padding-inline: 9px; }
+}
+/* No room for all of them (a wide drawer beside the chat): the main chat and the topic shown. */
+@container calico-top (inline-size < 540px) {
+  .tc-pin-item:not(.is-selected) { display: none; }
+}
+@media (forced-colors: active) {
+  .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; }
+  .tc-pin-dot, .is-topic-match::before { background: Highlight; forced-color-adjust: none; }
+}

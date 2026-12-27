@@ -95,6 +95,7 @@
   }
   const UNREAD_STAGE1_TOLERANCE_PX = 42;
   function computeUnreadJumpTarget(sc = $("#super-thread")?.parentElement, box = $("#super-thread")) {
+    if (activeThreadRoot) return null; // the unread are the main chat's
     const { firstUnreadId, count } = computeUnreadInfo();
     if (!sc || !box || count <= 0 || !firstUnreadId) return null;
     let anchorEl = null;
@@ -162,9 +163,9 @@
     if (view === "calico" && !anchorWin && dist <= 2 && calicoDeferredNewCount > 0) {
       calicoDeferredNewCount = 0;
     }
-    const uInfo = view === "calico" ? computeUnreadInfo() : { count: 0 };
+    const uInfo = view === "calico" && !activeThreadRoot ? computeUnreadInfo() : { count: 0 };
     const unreadCount = uInfo.count;
-    if (skippedUnreadReturn && unreadCount <= 0) skippedUnreadReturn = null;
+    if (skippedUnreadReturn && unreadCount <= 0 && !activeThreadRoot) skippedUnreadReturn = null;
     const isUnreadReturn = view === "calico" && !pendingOpen && !superJumpHiding && !anchorWin
       && !!skippedUnreadReturn && !skippedUnreadReturn.returning && unreadCount > 0;
     const isJumpReturn = view === "calico" && !pendingOpen && !superJumpHiding && !isUnreadReturn
@@ -349,17 +350,17 @@
     return isLastUnreadBottomVisible(sc, unreadInfo, { box, pad: UNREAD_SCROLL_BOTTOM_PAD });
   }
   function maybeScheduleReadAtBottom(opts = {}) {
-    if (anchorWin || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
+    if (anchorWin || activeThreadRoot || isMainChatObscuredForRead(true) || updateReloadPassiveReadPaused || skippedUnreadReturn) return;
     if (!opts?.fromUserAction && !isUserRecentlyActive()) return;
     if ((!unreadAnchorApplied && computeUnreadInfo().count > 0) || calicoInitialAnchor?.mode === "unread") return;
     const latestId = latestPersistedEntryId();
     if (!latestId) return;
-    if (entryIdNum(latestId) <= entryIdNum(readAllId()) && entryIdNum(latestId) <= serverReadAllNum()) return;
+    if (entryIdNum(latestId) <= entryIdNum(readCursorId) && entryIdNum(latestId) <= entryIdNum(serverReadCursorId)) return;
     const sc = $("#super-thread")?.parentElement;
     if (!sc || sc.clientHeight <= 0) return;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
     if (dist > AT_BOTTOM_PX && (!opts?.allowVisibleTail || !isCalicoInVisibleTailReadZone(sc))) return;
-    commitChatRead(latestId, opts);
+    commitChatRead(latestId, { timelineOnly: true, ...opts });
     updateSuperJump();
   }
   let olderGuardUntil = 0, calicoScrollDir = 0;
@@ -425,7 +426,7 @@
       }
     }
     if (!advanceId) return;
-    commitChatRead(advanceId);
+    commitChatRead(advanceId, { timelineOnly: true });
     updateSuperJump();
     renderSide();
   }
@@ -538,6 +539,8 @@
     older = patchArr(older);
     if (anchorWin) anchorWin.entries = patchArr(anchorWin.entries);
     tdEntries = patchArr(tdEntries);
+    if (_topicSavedAnchorWin) _topicSavedAnchorWin.entries = patchArr(_topicSavedAnchorWin.entries);
+    patchTopicSliceLRUEntry(id, patch);
     if (changed) invalidateEntryCaches();
   }
   function mergeTdEntries(batch, pageIds = []) {
@@ -897,6 +900,7 @@
       // messages just above the viewport from opacity: 0.
       const earlierPrepend = added && !bgFetch && !!hadRow;
       renderSuper(finalSnap ? { restore: finalSnap, once: true, earlierPrepend } : { noEnterAnim: true, earlierPrepend });
+      if (added && scroller && !calicoScrolling && !calicoTouchActive) scheduleScrollParkedUnpark(scroller);
     }
     if (scroller) {
       calicoLastST = scroller.scrollTop;
@@ -1144,16 +1148,19 @@
         ingestEntryFileMeta(batch);
         ingestEntryFileMeta(inPlaceEntries);
       }
-      if (batch.length && batch.some((x) => x?.id === targetId)) {
+      const resolvedId = (typeof r.resolved_id === "string" && r.resolved_id) || "";
+      const landedId = resolvedId || targetId;
+      if (batch.length && (batch.some((x) => x?.id === landedId) || batch.some((x) => x?.id === targetId))) {
+        const keepId = batch.some((x) => x?.id === landedId) ? landedId : targetId;
         const hasOlder = !!(r.has_older ?? r.more);
         const hasNewer = !!r.has_newer;
-        if (!tryReattachAnchorEntries(batch, hasOlder, hasNewer, targetId)) {
-          anchorWin = { entries: batch, inPlaceEntries, hasOlder, hasNewer, anchorId: targetId };
+        if (!tryReattachAnchorEntries(batch, hasOlder, hasNewer, keepId)) {
+          anchorWin = { entries: batch, inPlaceEntries, hasOlder, hasNewer, anchorId: keepId };
           older = [];
           olderMore = hasOlder;
           invalidateEntryCaches();
         }
-        ok = true;
+        ok = keepId;
       }
     } catch (e) { if (!isCanceled?.()) toast(e.message, "attn"); }
     finally {
@@ -1510,20 +1517,100 @@
   }
   function resolveVisibleEntryId(id, allEntries = chatEntries()) {
     if (!id) return "";
+    const list = Array.isArray(allEntries) ? allEntries : [];
     const byId = new Map();
-    for (let i = 0; i < (allEntries?.length || 0); i++) {
-      const x = allEntries[i];
-      if (x?.id) byId.set(x.id, x);
+    const idxById = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i];
+      if (x?.id) {
+        byId.set(x.id, x);
+        idxById.set(x.id, i);
+      }
     }
     let cur = id;
     const seen = new Set();
     while (cur && !seen.has(cur)) {
       seen.add(cur);
+      if (isPendingChatDelete(cur)) return cur;
       const ent = byId.get(cur);
       if (!ent) return cur;
       if (ent.in_place && ent.re?.entry) {
         cur = ent.re.entry;
         continue;
+      }
+      const entIdx = idxById.get(cur) ?? -1;
+      if (ent.role === "event" && ent.tone === "spawn" && !isHiddenSuperEntry(ent)) {
+        const spRef = String(ent.ref || "").trim();
+        if (spRef) {
+          let latestSpawnId = "";
+          for (let i = list.length - 1; i > entIdx; i--) {
+            const x = list[i];
+            if (x && x.id && x.role === "event" && x.tone === "spawn" && !isHiddenSuperEntry(x) && String(x.ref || "").trim() === spRef) {
+              latestSpawnId = x.id;
+              break;
+            }
+          }
+          if (latestSpawnId && latestSpawnId !== cur) {
+            let directReplyId = "";
+            for (let i = Math.max(0, entIdx + 1); i < list.length; i++) {
+              const x = list[i];
+              if (x && x.id && x.role === "calico" && !isHiddenSuperEntry(x) && x.re?.entry === cur) {
+                directReplyId = x.id;
+                break;
+              }
+            }
+            cur = directReplyId || latestSpawnId;
+            continue;
+          }
+        }
+        return cur;
+      }
+      if (isHiddenSuperEntry(ent)) {
+        let replyId = "";
+        for (let i = Math.max(0, entIdx + 1); i < list.length; i++) {
+          const x = list[i];
+          if (x && x.id && !isHiddenSuperEntry(x) && x.re?.entry === cur) {
+            replyId = x.id;
+            if (x.role === "calico") break;
+          }
+        }
+        if (!replyId) {
+          for (let i = 0; i < Math.max(0, entIdx); i++) {
+            const x = list[i];
+            if (x && x.id && !isHiddenSuperEntry(x) && x.re?.entry === cur) {
+              replyId = x.id;
+              break;
+            }
+          }
+        }
+        if (!replyId && ent.role === "event" && ent.ref && ent.ref !== ROUTER && !isPeerEventRef(ent.ref)) {
+          for (let i = Math.max(0, entIdx + 1); i < list.length; i++) {
+            const x = list[i];
+            if (!x) continue;
+            if (x.role === "event" && x.ref === ent.ref && workerReportEvent(x)) break;
+            if (x.role === "calico" && x.id && !isHiddenSuperEntry(x) && (
+              (ent.worker_id && x.re?.worker_id === ent.worker_id) ||
+              x.re?.worker === ent.ref
+            )) {
+              replyId = x.id;
+              break;
+            }
+          }
+          if (!replyId) {
+            for (let i = list.length - 1; i >= 0; i--) {
+              const x = list[i];
+              if (x && x.id && x.role === "event" && x.tone === "spawn" && !isHiddenSuperEntry(x) &&
+                  x.ref === ent.ref && (!ent.worker_id || !x.worker_id || x.worker_id === ent.worker_id)) {
+                replyId = x.id;
+                break;
+              }
+            }
+          }
+        }
+        if (replyId && replyId !== cur) {
+          cur = replyId;
+          continue;
+        }
       }
       return cur;
     }
@@ -1536,10 +1623,23 @@
     return sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - origin.anchor.anchorOffset;
   }
   async function jumpToEntry(id, opts) {
-    const rawId = id || "";
+    const rawId = String(id || "").trim();
+    if (!rawId) return;
+    if (view !== "calico") {
+      pendingJumpEntry = rawId;
+      pendingJumpOpts = opts || null;
+      if (location.hash === "#/calico") {
+        route();
+      } else {
+        location.hash = "#/calico";
+        if (view !== "calico") route();
+      }
+      return;
+    }
     const sourceId = opts?.sourceId || rawId;
     let targetId = resolveVisibleEntryId(opts?.targetId || rawId, allKnownEntries());
     if (!targetId) return;
+    clearPendingTopicSwitch({ cancel: true }); // a topic on its way would take the place jumped to
     const originSc = $("#super-thread")?.parentElement;
     let originEntryId = typeof opts?.recordReturn === "string" ? opts.recordReturn : (opts?.originEntryId || "");
     const recordOrigin = !!opts?.recordReturn && !jumpReturnOrigin && !!originSc && view === "calico";
@@ -1547,7 +1647,7 @@
     // Implicit origins keep entry + viewport offset: loading history shifts the raw scrollTop.
     const originAnchor = recordOrigin && !fromBottom && !originEntryId ? captureCalicoAnchor(originSc) : null;
     if (originAnchor) originEntryId = originAnchor.anchorId;
-    const candidateOrigin = recordOrigin ? {
+    let candidateOrigin = recordOrigin ? {
       entryId: originEntryId,
       anchor: originAnchor,
       scrollTop: originSc.scrollTop,
@@ -1560,6 +1660,7 @@
     const isCanceled = () => seq !== ScrollController.progSeq || view !== "calico";
     pendingOpen = false;
     renderPendingBar();
+    closeAllCalicoPopovers();
     drawerShell().dismissOverlaysForJump();
     activeJump = {
       seq,
@@ -1591,43 +1692,116 @@
         if (activeJump?.seq === seq) activeJump.targetId = targetId;
       }
       const curSel = entrySelector(targetId);
-      return { el: document.querySelector(curSel), entries, sel: curSel };
+      const el = (isPendingChatDelete(rawId) || isPendingChatDelete(targetId)) ? null : document.querySelector(curSel);
+      return { el, entries, sel: curSel };
     };
 
-    let found = resolveAndFind();
+    let found = resolveAndFind(), switchedWindow = false;
+    if (!found.el && activeThreadRoot) { // within the topic shown if it is there; else its own topic from a quote, or the main chat
+      let res = resolveTargetInActiveTopicSync(targetId);
+      if (res.status === "probe") {
+        res = await probeTargetInActiveTopicServer(targetId, res.curTh, res.curKey, isCanceled);
+        if (isCanceled() || res.status === "canceled") return;
+      }
+      if (res.status === "mounted" || res.status === "switched") {
+        if (candidateOrigin) {
+          candidateOrigin.scrollTop = originSc.scrollTop;
+          if (res.status === "switched") { candidateOrigin.fromTopicWindow = true; candidateOrigin.fromBottom = false; } // on another page of the topic
+        }
+        switchedWindow = res.status === "switched";
+        found = resolveAndFind();
+      } else if (opts?.fromTopicQuote && res.otherTopic) {
+        const { rootId, topic, staged } = res.otherTopic;
+        cancelActiveJump(false);
+        if (staged) commitStagedTopic(staged, targetId, targetId, topic, {}, activeThreadRoot);
+        else openThreadDrawer(rootId, targetId, targetId, { fallbackTopic: topic });
+        return;
+      }
+      if (!found.el && activeThreadRoot) {
+        exitTopicFilter({ skipRestoreMain: true });
+        candidateOrigin = null; // its place is in the topic, Back goes there
+        found = resolveAndFind();
+      }
+    }
     let m = found.el;
     let sel = found.sel;
-    let switchedWindow = false;
-    if (!m && anchorWin && (sup.entries || []).some((x) => x?.id === targetId)) {
-      exitAnchorWindowToTail();
-      renderSuper({ noEnterAnim: true });
-      switchedWindow = true;
-      found = resolveAndFind();
-      m = found.el;
-      sel = found.sel;
+    const targetDeleted = () => isPendingChatDelete(rawId) || isPendingChatDelete(targetId);
+    const maybeExitAnchorToLiveTail = () => {
+      if (!m && anchorWin && (sup.entries || []).some((x) => x?.id === targetId)) {
+        exitAnchorWindowToTail();
+        renderSuper({ noEnterAnim: true });
+        switchedWindow = true;
+        found = resolveAndFind();
+        m = found.el;
+        sel = found.sel;
+      }
+    };
+    const maybeFlushLoadedDom = () => {
+      if (m) return;
+      const inLoaded = found.entries.find((x) => x?.id === targetId) || null;
+      if (inLoaded && !isHiddenSuperEntry(inLoaded)) {
+        renderSuper({ noEnterAnim: true });
+        found = resolveAndFind();
+        m = found.el;
+        sel = found.sel;
+      }
+    };
+    if (!targetDeleted()) {
+      maybeExitAnchorToLiveTail();
+      maybeFlushLoadedDom();
     }
+    const triedAnchors = new Set();
     let guards = 0;
-    while (!m && entryIdNum(targetId) > 0 && (anchorWin ? (anchorWin.hasOlder || anchorWin.hasNewer) : canLoadOlder()) && guards++ < 4) {
+    while (!m && !targetDeleted() && entryIdNum(targetId) > 0 && guards++ < 4) {
       if (isCanceled()) return;
       found = resolveAndFind();
       m = found.el;
       sel = found.sel;
       if (m) break;
-      if (found.entries.some((x) => x?.id === targetId)) break;
+      maybeExitAnchorToLiveTail();
+      if (m) break;
+      maybeFlushLoadedDom();
+      if (m) break;
+      const inLoaded = found.entries.find((x) => x?.id === targetId) || null;
+      if (inLoaded && !isHiddenSuperEntry(inLoaded)) break;
+      const firstEntryN = entryIdNum(found.entries[0]?.id);
+      const lastEntryN = entryIdNum(found.entries[found.entries.length - 1]?.id);
+      const targetN = entryIdNum(targetId);
+      const canProbe = anchorWin
+        ? ((anchorWin.hasOlder || anchorWin.hasNewer || !inLoaded) && anchorWin.anchorId !== targetId)
+        : (!inLoaded && !(firstEntryN > 0 && lastEntryN >= firstEntryN && targetN >= firstEntryN && targetN <= lastEntryN)
+          && (canLoadOlder() || (olderMore !== false && firstEntryN > 1 && targetN < firstEntryN)));
+      if (!canProbe || triedAnchors.has(targetId)) break;
+      triedAnchors.add(targetId);
       const prevTargetId = targetId;
-      const ok = await loadAnchorWindow(targetId, isCanceled);
+      const landed = await loadAnchorWindow(targetId, isCanceled);
       if (isCanceled()) return;
-      if (ok) switchedWindow = true;
+      if (landed) {
+        switchedWindow = true;
+        if (typeof landed === "string" && landed !== targetId) {
+          targetId = landed;
+          if (activeJump?.seq === seq) activeJump.targetId = targetId;
+        }
+      }
       found = resolveAndFind();
       m = found.el;
       sel = found.sel;
       if (m) break;
-      if (!ok && targetId === prevTargetId) break;
+      maybeExitAnchorToLiveTail();
+      if (m) break;
+      maybeFlushLoadedDom();
+      if (m) break;
+      if (!landed && targetId === prevTargetId) break;
     }
     if (isCanceled()) return;
     if (!m) {
       cancelActiveJump();
-      toast(tx("calico.msgTooOld", "这条消息太早了，已经不在这里"));
+      const rawEnt = !targetDeleted() ? (findChatEntryById(targetId) || findChatEntryById(sourceId)) : null;
+      if (rawEnt && rawEnt.role === "event" && rawEnt.ref && rawEnt.ref !== ROUTER && !isPeerEventRef(rawEnt.ref) && typeof openWorkerDrawer === "function") {
+        openWorkerDrawer({ worker: rawEnt.ref });
+        return;
+      }
+      toast(tx("calico.msgTooOld", "找不到这条消息，可能已被删除"));
       return;
     }
     ScrollController.releaseBottomStick({ cancelRAF: true });
@@ -1956,7 +2130,7 @@
       btn.setAttribute?.("title", tip);
       return false;
     }
-    const sc = btn.closest?.(".td-body, .viewer.chatbg") || (view === "calico" ? viewScroller("calico") : null);
+    const sc = btn.closest?.(".viewer.chatbg") || (view === "calico" ? viewScroller("calico") : null);
     const canAnchor = !opts.skipScrollAnchor && sc && sc.clientHeight > 0
       && typeof sc.getBoundingClientRect === "function"
       && typeof btn.getBoundingClientRect === "function";

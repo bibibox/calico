@@ -222,7 +222,6 @@ const rootDir = process.argv[1];
 const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const appSrc = bundle.readWebAppJS(rootDir);
-const threadSrc = bundle.readWebAppThreadJS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 // 1) CSS checks: restrained pinning (never hides left dot/ring, never grays out resting pinned row),
@@ -271,6 +270,7 @@ async function runSuite(label, src) {
       },
       querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
       querySelectorAll(sel) { return el._qsa[sel] || []; },
+      insertBefore(c) { return this.appendChild(c); },
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },
@@ -374,7 +374,6 @@ async function runSuite(label, src) {
   ].join("\n");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(src.replace(marker, hook)), ctx, { filename: label });
-  vm.runInContext(threadSrc, ctx, { filename: label + ":thread" });
   const T = ctx.__T;
   ctx.window.CalicoI18n.setLang("zh");
   T.setView("calico");

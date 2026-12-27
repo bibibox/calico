@@ -1863,7 +1863,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/01-auth-state-notify.js -> js/11c-devices-updates.js : devTimer":                         true,
 	"js/01-auth-state-notify.js -> js/12-agent-view.js : stream":                                 true,
 	"js/01-auth-state-notify.js -> js/16-notebook.js : thPopList":                                true,
-	"js/01-auth-state-notify.js -> js/17-thread-drawer.js : tdDrawer":                            true,
 	"js/01-auth-state-notify.js -> js/18a-worker-drawer-stub.js : wdStream":                      true,
 	"js/01-auth-state-notify.js -> js/20-input-menus-boot.js : plainLine":                        true,
 	"js/02-sidebar-routing.js -> js/03-calico-header.js : chpOpen":                               true,
@@ -1910,7 +1909,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/03-calico-header.js -> js/11c-devices-updates.js : updateFlow":                           true,
 	"js/03-calico-header.js -> js/11c-devices-updates.js : versionInfo":                          true,
 	"js/04-calico-chat.js -> js/04c-calico-chat-threads.js : WORKER_TOPIC_PREFIX_RE":             true,
-	"js/04-calico-chat.js -> js/17-thread-drawer.js : escRegex":                                  true,
 	"js/04b-calico-chat-receipts.js -> js/04d-calico-chat-paging.js : dismissedLocal":            true,
 	"js/04b-calico-chat-receipts.js -> js/04d-calico-chat-paging.js : pickedReplyOpts":           true,
 	"js/04b-calico-chat-receipts.js -> js/06-calico-asks-compose.js : replyTo":                   true,
@@ -1932,8 +1930,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/04b-calico-chat-receipts.js -> js/20-input-menus-boot.js : shortFileName":                true,
 	"js/04c-calico-chat-threads.js -> js/04d-calico-chat-paging.js : dismissedLocal":             true,
 	"js/04c-calico-chat-threads.js -> js/11a-ext-history.js : hist":                              true,
-	"js/04c-calico-chat-threads.js -> js/17-thread-drawer.js : THREAD_IGNORED_WORKERS":           true,
-	"js/04c-calico-chat-threads.js -> js/17-thread-drawer.js : escRegex":                         true,
 	"js/04c-calico-chat-threads.js -> js/20-input-menus-boot.js : plainLine":                     true,
 	"js/04d-calico-chat-paging.js -> js/05a-calico-search.js : superSearchOpen":                  true,
 	"js/05a-calico-search.js -> js/20-input-menus-boot.js : isTabletTouchLockEligible":           true,
@@ -1969,7 +1965,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/06-super-render.js -> js/14-files-lightbox.js : fvCur":                                   true,
 	"js/06-super-render.js -> js/14-files-lightbox.js : mineActs":                                true,
 	"js/06-super-render.js -> js/14-files-lightbox.js : msgActs":                                 true,
-	"js/06-super-render.js -> js/17-thread-drawer.js : tdDraftRoot":                              true,
 	"js/06-super-render.js -> js/20-input-menus-boot.js : plainLine":                             true,
 	"js/06-super-scroll.js -> js/14-files-lightbox.js : thumbDims":                               true,
 	"js/06-super-scroll.js -> js/15-drawer-shell-sidebar-dock.js : isLayoutGliding":              true,
@@ -2020,19 +2015,13 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : notesScrim":                       true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : npBodyEl":                         true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : sidePanePref":                     true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : setThreadW":                  true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : tdBodyEl":                    true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : tdDrawer":                    true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdDrawer":              true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdThreadEl":            true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _pendingHtmlCardHeights":  true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStagePending":          true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStageRAF":              true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/20-input-menus-boot.js : rootVHSyncTimer":          true,
-	"js/16-notebook.js -> js/17-thread-drawer.js : tdDrawer":                                     true,
 	"js/16-notebook.js -> js/18a-worker-drawer-stub.js : wdDrawer":                               true,
-	"js/17-thread-drawer.js -> js/20-input-menus-boot.js : plainLine":                            true,
-	"js/17-thread-drawer.js -> js/20-input-menus-boot.js : rootVHSyncTimer":                      true,
 }
 
 func TestAppJSStaticTDZGuard(t *testing.T) {
@@ -2150,7 +2139,7 @@ func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
 	}
 	names := regexp.MustCompile(`[\w$]+`)
 	for host, files := range map[string][]string{
-		"buildAppPanelsHost": AppPanelsJSFiles, "buildAppThreadHost": AppThreadJSFiles,
+		"buildAppPanelsHost": AppPanelsJSFiles,
 		"buildAppWorkerHost": AppWorkerJSFiles, "buildAppViewerHost": AppViewerJSFiles,
 	} {
 		_, body, _ := strings.Cut(string(boot), "  function "+host+"() {\n")

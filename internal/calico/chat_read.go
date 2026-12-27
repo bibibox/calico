@@ -185,6 +185,10 @@ func topicUnread(g *SuperTopicView, st *State) bool {
 	if g.LatestRole != "calico" || floor == "" || compareEntryID(g.LatestID, floor) <= 0 {
 		return false
 	}
+	// A single untitled message has no topic to open: reading the timeline past it reads it.
+	if g.Topic == "" && g.RootID == g.LatestID && compareEntryID(st.LastReadEntryID, g.LatestID) >= 0 {
+		return false
+	}
 	return !slices.ContainsFunc(append(topicReadKeys(g.Topic, g.RootID), g.LatestID), func(key string) bool {
 		return compareEntryID(st.topicReads.cursors[key], g.LatestID) >= 0
 	})

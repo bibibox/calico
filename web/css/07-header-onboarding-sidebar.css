@@ -1823,7 +1823,7 @@ img.av-bitmap { object-fit: cover; }
 }
 
 @media (max-width: 760px), (pointer: coarse) {
-  .cbox, .td-cbox, .composer textarea, .td-ta { transition: none; }
+  .cbox, .composer textarea { transition: none; }
 }
 
 /* Cold-start sidebar hydration: keep .side-scroll invisible until initial state settles, then reveal via pure opacity (0 CLS). */

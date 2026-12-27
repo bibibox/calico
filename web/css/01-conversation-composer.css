@@ -22,8 +22,12 @@
 .chatbg .thread { overflow: visible; min-height: 100%; }
 .chatbg .thread:has(+ :is(.working-row, .pane-echo):not([hidden])) { min-height: 0; }
 #v-calico > .viewer.chatbg {
+  display: flex;
+  flex-direction: column;
   overflow-anchor: none;
 }
+#super-thread { flex: 1 0 auto; }
+#super-working { flex: none; }
 /* Compact tail clearance kept independent of #super-jump so jump-button visibility never shifts scroll geometry. */
 #v-calico > .viewer.chatbg:has(> #super-thread > :is(.say, .mine, .event)) {
   --super-tail-clearance: 10px;
@@ -471,25 +475,25 @@
 .hl-del { color: var(--hl-del); background: color-mix(in srgb, var(--hl-del) 11%, transparent); }
 .msg.assistant blockquote { margin: 0 0 .7em; padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--fg-2); }
 
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .katex {
+:is(.msg, .mem-body, .fv-md, .rv-md) .katex {
   font-size: 1.18em; line-height: 1.25; overflow-wrap: normal; word-break: normal;
 }
-:is(.msg.assistant, .td-text, .mem-body, .fv-md, .rv-md) .katex { color: var(--fg); }
+:is(.msg.assistant, .mem-body, .fv-md, .rv-md) .katex { color: var(--fg); }
 .msg.user .katex { color: inherit; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .katex .mord.text,
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .katex .text { font-family: KaTeX_Main, var(--sans); }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .katex .mfrac .frac-line { border-bottom-width: max(0.055em, 1px); }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math { display: inline; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-block {
+:is(.msg, .mem-body, .fv-md, .rv-md) .katex .mord.text,
+:is(.msg, .mem-body, .fv-md, .rv-md) .katex .text { font-family: KaTeX_Main, var(--sans); }
+:is(.msg, .mem-body, .fv-md, .rv-md) .katex .mfrac .frac-line { border-bottom-width: max(0.055em, 1px); }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math { display: inline; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-block {
   display: block; max-width: 100%; margin: .75em 0 1em; padding: .2em 2px;
   overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain; text-align: center;
 }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-block .katex { font-size: 1.24em; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-block > .katex-display { margin: 0; width: max-content; min-width: 100%; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-block > .katex-display > .katex { text-align: center; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-block:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 28%, transparent); outline-offset: 2px; border-radius: 6px; }
-:is(.msg, .td-text, .mem-body, .fv-md, .rv-md) .md-math-fallback { text-align: left; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-block .katex { font-size: 1.24em; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-block > .katex-display { margin: 0; width: max-content; min-width: 100%; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-block > .katex-display > .katex { text-align: center; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-block:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 28%, transparent); outline-offset: 2px; border-radius: 6px; }
+:is(.msg, .mem-body, .fv-md, .rv-md) .md-math-fallback { text-align: left; }
 
 #v-calico .msg[data-time] { position: relative; }
 #v-calico .msg[data-time]::after {
@@ -1570,12 +1574,11 @@
 .src-badge-ext { opacity: .84; }
 a.src-badge.is-link:is(:hover, :focus-visible) { background: var(--bg-3); border-color: var(--line-2); color: var(--fg); text-decoration: none; }
 a.src-badge.is-link:hover :is(.src-badge-ico, .src-badge-ext) { color: var(--fg-2); opacity: 1; }
-:is(a.src-badge.is-link, .copy-open-btn, .td-copy-open):hover :is(.src-badge-ext, .co-ext) { transform: translate(1px, -1px); }
+:is(a.src-badge.is-link, .copy-open-btn):hover :is(.src-badge-ext, .co-ext) { transform: translate(1px, -1px); }
 :is(a.src-badge.is-link, .copy-open-btn):active { transform: scale(.98); }
 a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(--fg) 42%, transparent); outline-offset: 2px; }
 #v-calico .mine > .src-badge { align-self: flex-end; max-width: min(82%, 300px); margin: 0 2px 5px; }
 #v-calico .msg.assistant > .src-badge { display: flex; width: fit-content; max-width: min(100%, 340px); margin: 0 0 6px; }
-.td-content > .src-badge { display: flex; width: fit-content; max-width: 100%; margin: 1px 0 6px; }
 .msg-acts .copy-open-btn {
   position: relative; display: inline-flex; align-items: center; gap: 3.5px;
   width: auto; height: 24px; min-block-size: 24px; padding: 0 7.5px 0 6.5px; margin: 0 2px 0 6px;
@@ -1598,23 +1601,11 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .msg-acts .copy-open-btn.is-copied:is(:hover, :focus-visible) :is(.co-ico, .co-ext) { opacity: 1; color: var(--fg-2); }
 .msg-acts .copy-open-btn.is-just-copied :is(.co-ico, .co-ext) { opacity: 1; color: var(--ok-fg); }
 .msg-acts .copy-open-btn .co-ico { width: 13px; height: 13px; flex: none; transition: color .14s ease, opacity .14s ease; }
-.td-copy-open { gap: 3px; color: var(--fg-2); font-weight: 500; white-space: nowrap; }
-.td-copy-open .co-ico { width: 12.5px; height: 12.5px; flex: none; transition: color .14s ease, opacity .14s ease; }
-.td-copy-open .co-ext { width: 10.5px; height: 10.5px; }
-.td-copy-open.is-copied { color: color-mix(in oklab, var(--fg-3) 78%, transparent); font-weight: 450; }
-.td-copy-open.is-copied :is(.co-ico, .co-ext) { opacity: .72; }
-.td-copy-open:is(:hover, :focus-visible),
-.td-copy-open.is-copied:is(:hover, :focus-visible) { color: var(--fg); }
-.td-copy-open.is-just-copied { color: var(--ok-fg); background: var(--ok-tint); }
-.td-copy-open:is(:hover, :focus-visible) :is(.co-ico, .co-ext),
-.td-copy-open.is-copied:is(:hover, :focus-visible) :is(.co-ico, .co-ext) { opacity: 1; color: var(--fg); }
-.td-copy-open.is-just-copied :is(.co-ico, .co-ext) { opacity: 1; color: var(--ok-fg); }
 .reply-opts.reply-check-co {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   min-block-size: 30px; margin: -2px 0 4px;
 }
 #v-calico .say.has-copy-open .reply-opts.reply-check-co { margin-bottom: 4px; }
-.td-text .reply-opts.reply-check-co { margin: 8px 0 0; }
 .reply-check-co .copy-open-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-block-size: 26px; padding: 3px 9px 3px 8px; margin: 0;
@@ -1696,7 +1687,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 @media (max-width: 760px) {
   #v-calico .mine > .src-badge { max-width: min(86%, 260px); }
   #v-calico .msg.assistant > .src-badge { max-width: 100%; }
-  .td-copy-open .co-lbl { display: none; }
 }
 @media (max-width: 480px) { .msg-acts .copy-open-btn { padding: 0 7px 0 6px; font-size: 11px; } }
 @media (pointer: coarse) {
@@ -1719,8 +1709,8 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .pin-eyebrow,
   .pin-eyebrow.is-closing { transition: none; }
   :is(.src-badge.is-link, .src-badge-ico, .src-badge-ext, .copy-open-btn, .co-ico, .co-ext) { transition: none; }
-  :is(a.src-badge.is-link, .copy-open-btn, .td-copy-open):is(:hover, :active),
-  :is(a.src-badge.is-link, .copy-open-btn, .td-copy-open):hover :is(.src-badge-ext, .co-ext) { transform: none; }
+  :is(a.src-badge.is-link, .copy-open-btn):is(:hover, :active),
+  :is(a.src-badge.is-link, .copy-open-btn):hover :is(.src-badge-ext, .co-ext) { transform: none; }
   .reply-ack-inline {
     translate: none;
     transition: opacity .09s ease, display .09s;
@@ -1741,7 +1731,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .src-badge { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
   a.src-badge.is-link { border-color: LinkText; color: LinkText; }
   :is(.src-badge-ico, .src-badge-ext) { color: currentColor; opacity: 1; }
-  :is(.copy-open-btn, .td-copy-open, .copy-open-btn.is-copied, .td-copy-open.is-copied) { border: 1px solid ButtonBorder; color: ButtonText; }
+  :is(.copy-open-btn, .copy-open-btn.is-copied) { border: 1px solid ButtonBorder; color: ButtonText; }
   .reply-check-co .copy-open-btn.is-check-primary { border: 2px solid ButtonText; background: ButtonFace; color: ButtonText; box-shadow: none; }
   .reply-ack-inline { border: 1px solid transparent; color: ButtonText; }
   .reply-ack-inline:focus-visible { outline-color: Highlight; }
@@ -1756,7 +1746,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .msg-acts button.dv-note-btn { color: LinkText; }
   .msg-acts button.dv-note-btn:focus-visible,
   #v-calico :is(a.re[href], button.re):focus-visible { outline-color: Highlight; }
-  :is(.copy-open-btn.is-copied, .td-copy-open.is-copied) :is(.co-ico, .co-ext) { opacity: 1; }
+  .copy-open-btn.is-copied :is(.co-ico, .co-ext) { opacity: 1; }
 }
 @media (hover: none) {
   /* Keep touch .msg-acts strictly in the whitespace band below the message:
@@ -2002,22 +1992,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   #v-calico .viewer.chatbg.is-scrolling :is(a.re[href], button.re):hover:not(:focus-visible):not(.active) .re-tail { transform: translateX(0); }
   #v-calico .viewer.chatbg.is-scrolling .mine > :is(a.re[href], button.re):hover:not(:focus-visible):not(.active) .re-tail { transform: translateX(0); }
 }
-#v-calico .say.in-active-thread::before {
-  content: ""; position: absolute; left: -10px; top: 4px; bottom: 4px;
-  width: 2px; border-radius: 2px;
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
-}
-#v-calico .say.in-active-thread:has(> .msg.flash)::before { opacity: 0; }
-#v-calico .mine.in-active-thread .msg.user:not(.is-media-only, .is-quote-only) {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent);
-}
-#v-calico .mine.is-quote-only.in-active-thread > .re.is-ext-quote {
-  border-right-color: var(--fg-3);
-}
-#v-calico .mine.in-active-thread .mine-media .thumb,
-#v-calico .mine.in-active-thread .att-video-card {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent), 0 2px 8px rgba(0, 0, 0, .06);
-}
 #v-calico .msg.user.is-media-only.flash { border-radius: 14px; }
 .re-draft { display: flex; align-items: center; gap: 6px; margin: 10px 12px 0; padding-left: 8px; border-left: 2px solid var(--line-2); font-size: 12px; line-height: 18px; color: var(--fg-3); min-width: 0; }
 .re-draft[hidden] { display: none; }
@@ -2036,8 +2010,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 
 /* Restrained conversation text selection wash */
 #v-calico .msg ::selection,
-#v-calico .md ::selection,
-#td-list .td-text ::selection {
+#v-calico .md ::selection {
   background: color-mix(in oklab, var(--co-note) 18%, var(--bg));
   color: var(--fg);
 }
@@ -2252,7 +2225,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 @media (forced-colors: active) {
   #v-calico .msg ::selection,
   #v-calico .md ::selection,
-  #td-list .td-text ::selection,
   #v-calico .msg.user ::selection {
     background: Highlight;
     color: HighlightText;
@@ -2692,9 +2664,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   );
   pointer-events: none;
 }
-#v-calico .thread > .say:not(.working-row) + .say.cont.in-active-thread::before {
-  top: calc(var(--say-cont-pt, 23px) + 4px);
-}
 @media (forced-colors: active) {
   #v-calico .thread > .say:not(.working-row) + .say.cont::after {
     background: GrayText;
@@ -2716,9 +2685,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 #v-calico .thread > .say:not(.working-row) + .say.cont.is-same-topic::after {
   content: none;
-}
-#v-calico .thread > .say:not(.working-row) + .say.cont.is-same-topic.in-active-thread::before {
-  top: 4px;
 }
 /* Cross-topic switch between consecutive Calico messages: reuse half-width fading hairline with ~26px breathing */
 #v-calico .thread > .say:not(.working-row) + .say.cont.is-topic-switch {
@@ -2758,9 +2724,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   );
   pointer-events: none;
 }
-#v-calico .thread > :is(.mine, .say:not(.working-row)) + .say.is-topic-switch:not(.cont).in-active-thread::before {
-  top: calc(var(--say-cont-pt, 24px) + 4px);
-}
 /* Hide the following message's top hairline while this row's inline comment is open */
 #v-calico .thread > :is(.say, .mine):has(> .msg > form.reply-inline.is-comment:not([hidden]), > form.reply-inline.is-comment:not([hidden])) + .say:is(.cont, .is-topic-switch)::after {
   opacity: 0;
@@ -2784,9 +2747,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 #v-calico .thread > .say:not(.working-row) + .say.cont:not(.is-same-topic):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont))::after {
   content: none;
 }
-#v-calico .thread > .say:not(.working-row) + .say.cont:not(.is-same-topic):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont)).in-active-thread::before {
-  top: 4px;
-}
 #v-calico .thread > .mine + .say:not(.cont):not(.working-row):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont)) {
   --say-cont-pt: 0px;
   margin-top: calc(48px - var(--thread-gap));
@@ -2799,9 +2759,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 #v-calico .thread > :is(.mine, .say:not(.working-row)) + .say.is-topic-switch:not(.cont):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont))::after {
   content: none;
-}
-#v-calico .thread > :is(.mine, .say:not(.working-row)) + .say.is-topic-switch:not(.cont):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont)).in-active-thread::before {
-  top: 4px;
 }
 #v-calico .thread > .event + .say:not(.working-row):has(> .msg.assistant > .re.is-topic-bar:not(.is-topic-cont)) {
   margin-top: 13px;
@@ -3390,22 +3347,15 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .need .go { font-size: 12px; color: var(--fg-2); flex: none; margin-left: 8px; white-space: nowrap; }
 .need:hover .go { color: var(--fg); }
 
-.td-workers {
-  --fade-size: 28px;
-  --fade-dir: right;
-  --fade-start-pos: 0;
-  --fade-end-pos: 100%;
-  scroll-padding-inline: var(--fade-size);
-}
-.td-workers.is-overflow, .screen.is-overflow {
+.screen.is-overflow {
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent 100%);
   transition: --fade-start .16s ease, --fade-end .16s ease;
 }
-.td-workers.more-start, .screen.more-start { --fade-start: var(--fade-size); }
-.td-workers.more-end, .screen.more-end { --fade-end: var(--fade-size); }
+.screen.more-start { --fade-start: var(--fade-size); }
+.screen.more-end { --fade-end: var(--fade-size); }
 @supports (animation-timeline: scroll(self inline)) and (mask-composite: subtract) and (mask-clip: no-clip) {
-  .td-workers.is-overflow, .screen.is-overflow {
+  .screen.is-overflow {
     transition: none;
     mask:
       linear-gradient(#000, #000) no-clip subtract,
@@ -3415,7 +3365,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     animation-timeline: scroll(self inline);
     animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
   }
-  .td-workers.is-overflow:dir(rtl), .screen.is-overflow:dir(rtl) {
+  .screen.is-overflow:dir(rtl) {
     --fade-dir: left;
     --fade-start-pos: 100%;
     --fade-end-pos: 0;
@@ -5143,7 +5093,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
 /* Grounding Hint: restrained neutral source note for unverified Calico replies with
    in-place 3s double-tap confirmation (no popover, no modal, zero layout reflow).
    Sits at .msg-acts left edge (0px shift) on regular messages, in .grounding-meta
-   tightly above decision buttons/receipts, and inline in .td-node-top in drawer. */
+   tightly above decision buttons/receipts. */
 .grounding-meta {
   display: flex;
   align-items: center;
@@ -5161,8 +5111,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
   margin-top: 0;
 }
 .msg-acts button.grounding-btn,
-.grounding-meta > button.grounding-btn,
-.td-node-top > button.td-grounding-btn {
+.grounding-meta > button.grounding-btn {
   position: relative;
   display: inline-flex;
   flex-direction: row;
@@ -5194,49 +5143,39 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
   margin: 0 0 0 -4px;
   padding: 0 4px;
 }
-.td-node-top > button.td-grounding-btn {
-  margin: 0;
-  padding: 0 4px;
-}
 .msg-acts button.grounding-btn .gr-ico,
-.grounding-meta > button.grounding-btn .gr-ico,
-.td-node-top > button.td-grounding-btn .gr-ico {
+.grounding-meta > button.grounding-btn .gr-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
 .msg-acts button.grounding-btn .gr-ico svg,
-.grounding-meta > button.grounding-btn .gr-ico svg,
-.td-node-top > button.td-grounding-btn .gr-ico svg {
+.grounding-meta > button.grounding-btn .gr-ico svg {
   width: 11.5px;
   height: 11.5px;
   display: block;
 }
 .msg-acts button.grounding-btn.is-warn,
-.grounding-meta > button.grounding-btn.is-warn,
-.td-node-top > button.td-grounding-btn.is-warn {
+.grounding-meta > button.grounding-btn.is-warn {
   color: var(--fg-3);
   opacity: .86;
   background: transparent;
 }
 .msg-acts button.grounding-btn.is-warn:is(:hover, :focus-visible),
-.grounding-meta > button.grounding-btn.is-warn:is(:hover, :focus-visible),
-.td-node-top > button.td-grounding-btn.is-warn:is(:hover, :focus-visible) {
+.grounding-meta > button.grounding-btn.is-warn:is(:hover, :focus-visible) {
   color: var(--fg-2);
   opacity: 1;
   background: transparent;
 }
 .msg-acts button.grounding-btn.is-warn:active,
-.grounding-meta > button.grounding-btn.is-warn:active,
-.td-node-top > button.td-grounding-btn.is-warn:active {
+.grounding-meta > button.grounding-btn.is-warn:active {
   color: var(--fg-2);
   opacity: .72;
   background: transparent;
 }
 .msg-acts button.grounding-btn.is-confirming,
-.grounding-meta > button.grounding-btn.is-confirming,
-.td-node-top > button.td-grounding-btn.is-confirming {
+.grounding-meta > button.grounding-btn.is-confirming {
   color: var(--calico-attn, var(--attn));
   opacity: 1;
   background: var(--attn-soft);
@@ -5244,46 +5183,40 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
   font-weight: 500;
 }
 .msg-acts button.grounding-btn.is-confirming:is(:hover, :focus-visible),
-.grounding-meta > button.grounding-btn.is-confirming:is(:hover, :focus-visible),
-.td-node-top > button.td-grounding-btn.is-confirming:is(:hover, :focus-visible) {
+.grounding-meta > button.grounding-btn.is-confirming:is(:hover, :focus-visible) {
   color: var(--calico-attn, var(--attn));
   opacity: 1;
   background: color-mix(in oklab, var(--calico-attn, var(--attn)) 16%, var(--calico-bg, var(--bg)));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--calico-attn, var(--attn)) 52%, var(--calico-line-2, var(--line-2)));
 }
 .msg-acts button.grounding-btn.is-confirming:active,
-.grounding-meta > button.grounding-btn.is-confirming:active,
-.td-node-top > button.td-grounding-btn.is-confirming:active {
+.grounding-meta > button.grounding-btn.is-confirming:active {
   color: var(--calico-attn, var(--attn));
   opacity: .82;
   background: color-mix(in oklab, var(--calico-attn, var(--attn)) 18%, var(--calico-bg, var(--bg)));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--calico-attn, var(--attn)) 58%, var(--calico-line-2, var(--line-2)));
 }
 .msg-acts button.grounding-btn.is-verifying,
-.grounding-meta > button.grounding-btn.is-verifying,
-.td-node-top > button.td-grounding-btn.is-verifying {
+.grounding-meta > button.grounding-btn.is-verifying {
   color: var(--fg-3);
   opacity: .72;
   background: transparent;
   cursor: default;
 }
 .msg-acts button.grounding-btn.is-verified-req,
-.grounding-meta > button.grounding-btn.is-verified-req,
-.td-node-top > button.td-grounding-btn.is-verified-req {
+.grounding-meta > button.grounding-btn.is-verified-req {
   color: var(--fg-3);
   opacity: .66;
   background: transparent;
   cursor: default;
 }
 .msg-acts button.grounding-btn:disabled:is(:hover, :active),
-.grounding-meta > button.grounding-btn:disabled:is(:hover, :active),
-.td-node-top > button.td-grounding-btn:disabled:is(:hover, :active) {
+.grounding-meta > button.grounding-btn:disabled:is(:hover, :active) {
   background: transparent;
   color: var(--fg-3);
 }
 .msg-acts button.grounding-btn:focus-visible,
-.grounding-meta > button.grounding-btn:focus-visible,
-.td-node-top > button.td-grounding-btn:focus-visible {
+.grounding-meta > button.grounding-btn:focus-visible {
   outline: 2px solid color-mix(in oklab, var(--fg) 42%, transparent);
   outline-offset: 2px;
 }
@@ -5375,8 +5308,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
 }
 @media (pointer: coarse) {
   .msg-acts button.grounding-btn,
-  .grounding-meta > button.grounding-btn,
-  .td-node-top > button.td-grounding-btn {
+  .grounding-meta > button.grounding-btn {
     display: inline-flex;
     width: auto;
     min-inline-size: 0;
@@ -5393,8 +5325,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
     inset: -4px -2px;
   }
   .msg-acts button.grounding-btn svg,
-  .grounding-meta > button.grounding-btn svg,
-  .td-node-top > button.td-grounding-btn svg {
+  .grounding-meta > button.grounding-btn svg {
     width: 12px;
     height: 12px;
   }
@@ -5481,8 +5412,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
 }
 @media (prefers-reduced-motion: reduce) {
   .msg-acts button.grounding-btn,
-  .grounding-meta > button.grounding-btn,
-  .td-node-top > button.td-grounding-btn {
+  .grounding-meta > button.grounding-btn {
     transition: color 150ms ease, background-color 150ms ease;
   }
 }

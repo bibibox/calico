@@ -670,7 +670,7 @@ async function runSuite(label, appSrc, i18nSrc) {
   const escAux = thread.querySelector('.decision-wrap[data-decision="elive"] .reply-opts-aux');
   assert.equal(Boolean(escAux && !escAux.children[0].hidden && escAux.children[1].hidden && !escAux.children[2].hidden), true, label + ": Escape restores original Row 2 trigger + delegate order");
 
-  // E) Mobile narrow (390px) -> main stream activates bottom composer (.is-active-target inside .reply-opts-aux); thread drawer opens inline inside .reply-opts-aux.
+  // E) Mobile narrow (390px) -> activates bottom composer (.is-active-target inside .reply-opts-aux).
   sandbox.innerWidth = 390;
   const mobMore = thread.querySelector('.decision-wrap[data-decision="elive"] .reply-opts-aux [data-toggle-inline]');
   await T.handleQuickOptionClick({ target: mobMore, preventDefault() {} });
@@ -680,17 +680,6 @@ async function runSuite(label, appSrc, i18nSrc) {
   assert.equal(mobAux.querySelector("[data-toggle-inline]").classList.contains("is-active-target"), true, label + ": mobile active supplement marks trigger inside .reply-opts-aux");
   assert.equal(mobAux.querySelector("[data-inline-box]").hidden, true, label + ": mobile main stream keeps inline form hidden");
   assert.equal(Boolean(mobAux.querySelector(".reply-opt-delegate")), true, label + ": mobile main stream retains delegate chip on Row 2");
-
-  // Thread drawer on mobile narrow -> opens inline form inside .reply-opts-aux
-  const drawerMarkup = parseNode(T.replyOptsMarkup(liveCard, 0, [liveCard], new Set(["elive"]), { inDrawer: true }));
-  const drawerTog = drawerMarkup.querySelector("[data-toggle-inline]");
-  await T.handleQuickOptionClick({ target: drawerTog, preventDefault() {} }, { inDrawer: true });
-  assert.equal(T.getOpenInline(), "elive", label + ": narrow thread drawer opens inline box");
-  const drawerOpenWrap = parseNode(T.replyOptsMarkup(liveCard, 0, [liveCard], new Set(["elive"]), { inDrawer: true }));
-  assert.equal(drawerOpenWrap.classList.contains("is-inline-open") && !drawerOpenWrap.querySelector(".reply-opts-aux [data-inline-box]").hidden && drawerOpenWrap.querySelector(".reply-opts-aux .reply-opt-delegate").hidden, true, label + ": narrow thread drawer opens inline box and hides delegate button inside .reply-opts-aux");
-  T.closeInlineDecision("elive", { inDrawer: true });
-  const drawerClosedWrap = parseNode(T.replyOptsMarkup(liveCard, 0, [liveCard], new Set(["elive"]), { inDrawer: true }));
-  assert.equal(!drawerClosedWrap.classList.contains("is-inline-open") && !drawerClosedWrap.querySelector(".reply-opts-aux .reply-opt-delegate").hidden, true, label + ": narrow thread drawer restores delegate button when closed");
   sandbox.innerWidth = 1440;
 
   // F) Receded historical state keeps .reply-opts-aux intact under .is-receded wrapper.

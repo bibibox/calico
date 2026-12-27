@@ -17,7 +17,6 @@ const assert = require("assert/strict");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // ─── 1. Static CSS / JS Anti-Regression Contracts ───
 {
@@ -46,7 +45,6 @@ const threadSrc = bundle.readWebAppThreadJS();
   for (const required of [
     ".wd-top:not(.has-summary):not(.has-bar) .wd-head",
     ".wd-top.has-bar .wd-summary",
-    ".td-head.has-workers",
     ".wd-head.has-back",
     "a:is(.fpath, .url, .worker-link).has-code-link",
     ".md-table td.has-code",
@@ -76,9 +74,6 @@ const threadSrc = bundle.readWebAppThreadJS();
   assert.ok(src.includes(".side-drawer.is-sheet-prep") && src.includes(".side-drawer.is-sheet-opening:not(.is-sheet-prep)") && src.includes(".drawer-scrim.is-scrim-prep") && src.includes("@starting-style"), name + " mobile drawers must animate open via two-phase GPU prep + transition with @starting-style fallback and 0 offsetWidth reflow");
   assert.ok(src.includes("@supports (content-visibility: hidden)") && src.includes("content-visibility: hidden;"), name + " hidden mobile drawers must preserve layout/style cache via content-visibility: hidden");
 
-  // 1e) Topic drawer focus pulse uses GPU ::after opacity fade, not background repaint
-  assert.ok(src.includes(".td-node.is-focused::after") && src.includes("@keyframes td-focus-fade") && !src.includes("@keyframes td-focus {"), name + " .td-node.is-focused must fade ::after opacity instead of repainting background");
-
   // 1f) Worker overflow popover isolates layout & disables ::backdrop & gates anchor-name while sliding
   assert.ok(src.includes(".wd-more-pop[popover]::backdrop { display: none; }"), name + " #wd-more-menu must hide ::backdrop to avoid per-frame backdrop recalc");
   assert.ok(src.includes(".workerpane:not(.is-sheet-opening):not(.is-dragging):not(.is-closing) .wd-more-btn { anchor-name: --wd-more-anchor; }"), name + " anchor-name must be gated while worker sheet is moving");
@@ -89,17 +84,12 @@ const threadSrc = bundle.readWebAppThreadJS();
 
   // 1h) Bounded #super-thread sliding window must NEVER apply content-visibility: auto
   // (avoids intrinsic-size collapse/jitter during search jumps while retaining contain: layout style
-  // and drawer-glide .is-layout-parked); #td-list content-visibility: auto must still exclude Safari/WebKit.
+  // and drawer-glide .is-layout-parked).
   assert.ok(
     !/#super-thread[^{]*\{[^}]*content-visibility:\s*auto/s.test(src)
       && src.includes("#super-thread > .say, #super-thread > .mine, #super-thread > .event { contain: layout style; }")
       && src.includes("#super-thread > .is-layout-parked"),
     name + " bounded #super-thread must not use content-visibility: auto and must retain contain: layout style + .is-layout-parked",
-  );
-  assert.ok(
-    src.includes("@supports (content-visibility: auto) and (not (-webkit-touch-callout: none)) and (not (hanging-punctuation: first)) {\n  #td-list > .td-node:nth-last-child(n+31),")
-      && src.includes("@supports (content-visibility: auto) and (not (-webkit-touch-callout: none)) and (not (hanging-punctuation: first)) {\n    #td-list > .td-node:nth-last-child(n+6) {"),
-    name + " #td-list content-visibility: auto must explicitly exclude Safari/WebKit",
   );
 
   // 1i) Desktop / iPad landscape docked drawer zero-twitch contract (#t15047):
@@ -253,13 +243,11 @@ const expose = [
   "    mdRender, setSup: (s) => { sup = s; }, setView: (v) => { view = v; },",
   "    openThreadDrawer, closeThreadDrawer, showFilePane, closeFilePane, syncNotebookVisibility,",
   "    setNotebookData: (d) => { notebookData = d; },",
-  "    getTdLastCount: () => tdLastCount,",
   "  };",
   "})();",
 ].join("\n");
 topicFixture.install(ctx);
 vm.runInNewContext(topicFixture.instrument(appSrc.replace(marker, expose)), ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__perfTest;
 
 // 2a) Static render classes emitted by mdRender()
@@ -306,22 +294,6 @@ T.showFilePane();
 assert.equal(reflowReads.length, 0, "showFilePane() on mobile must trigger zero offsetWidth/offsetHeight reflows: " + reflowReads.join(","));
 assert.equal(getEl("#file-view").classList.contains("is-sheet-opening"), true, "showFilePane() uses CSS keyframe .is-sheet-opening");
 T.closeFilePane({ immediate: true });
-
-reflowReads = [];
-T.openThreadDrawer("e1", "e15");
-assert.equal(reflowReads.length, 0, "openThreadDrawer() on mobile cold open must trigger zero offsetWidth/offsetHeight reflows: " + reflowReads.join(","));
-assert.equal(getEl("#thread-drawer").classList.contains("is-sheet-opening"), true, "openThreadDrawer() uses CSS keyframe .is-sheet-opening");
-assert.equal(T.getTdLastCount(), 6, "mobile cold open of 15-msg thread renders initial 6-msg slice before progressive fill");
-
-// Flush progressive chunk timers -> mounts all 15 messages
-for (let step = 0; step < 6; step++) {
-  for (const [id, t] of [...timers.entries()]) {
-    timers.delete(id);
-    t.fn();
-  }
-}
-assert.equal(T.getTdLastCount(), 15, "progressive post-slide chunks mount full 15-msg thread");
-T.closeThreadDrawer({ immediate: true });
 
 // 2c) Mobile notebook open triggers zero forced reflow and avoids document.body class churn
 T.setNotebookData({ date: "2026-11-28", tasks: [{ id: "t1", title: "Task 1" }], artifacts: [], timers: [] });

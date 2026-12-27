@@ -28,7 +28,6 @@ const assert = require("assert/strict");
 const rootDir = process.argv[1];
 const webBundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAppJS(rootDir);
-const threadSrc = webBundle.readWebAppThreadJS(rootDir);
 const allAppSrc = webBundle.readWebAllAppJS(rootDir);
 const cssSrc = webBundle.readWebAppCSS(rootDir);
 
@@ -45,8 +44,7 @@ assert.ok(/--ri-fs:\s*13\.5px/.test(riBlock) && /--ri-min-h:\s*24px/.test(riBloc
 assert.ok(/\.decision-wrap\.is-inline-open\s*>\s*\.reply-opts/.test(cssSrc)
   && /align-items:\s*flex-start/.test(cssSrc),
   "1B: open inline row must switch to align-items:flex-start so sibling capsules do not bounce vertically");
-assert.ok(/\.viewer\.chatbg:has\(\.reply-inline:not\(\[hidden\]\)\)/.test(cssSrc)
-  && /#td-body:has\(\.reply-inline:not\(\[hidden\]\)\)/.test(cssSrc),
+assert.ok(/\.viewer\.chatbg:has\(\.reply-inline:not\(\[hidden\]\)\)/.test(cssSrc),
   "1B: scroll containers must disable overflow-anchor while inline box is open");
 assert.ok(!/@keyframes\s+reply-inline-in/.test(cssSrc), "1B: conflicting scaleX reply-inline-in keyframe must be removed");
 const cmInlineOpen = cssSrc.match(/@keyframes\s+cm-inline-open\s*\{[\s\S]*?\}\s*\}/);
@@ -59,12 +57,10 @@ assert.ok(!appSrc.includes('style="--ri-w:'), "1C: inline template must not emit
 assert.ok(/function replyOptsSig\(/.test(appSrc), "1C: pure replyOptsSig helper must exist");
 assert.ok(/function applyNoCollapseTextareaHeight\(el, maxH\)/.test(appSrc), "1C: offscreen no-collapse mirror helper must exist");
 assert.ok(/contain:\s*"layout style"/.test(appSrc), "1C: textarea mirror must use contain: layout style (never strict)");
-assert.ok(/const af = getActiveInlineFocus\(\);\s*if \(af && !af\.inDrawer\) return;/.test(appSrc),
+assert.ok(/const af = getActiveInlineFocus\(\);\s*if \(af\) return;/.test(appSrc),
   "1C: snapCalicoStickBottom must stay idle while main inline input is focused");
 assert.ok(/captureEntryAnchor\(scroller, activeInlineMain\.entryId, \{ pinScreen: true \}\)/.test(appSrc),
   "1C: live anchor must pin active inline entry by screen coordinate");
-assert.ok(/const activeInlineDrawer = \(\(\) => \{/.test(allAppSrc),
-  "1C: renderThreadDrawer must guard auto scrollBottom and anchor active drawer inline box");
 
 // ─── 2. Static CSS + JS contracts: 5 PNG + 1 HTML + --opt zero-flash ───
 assert.ok(/\.file-gallery:not\(\.is-1\)\s*\.gal-tile\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3[^}]*min-block-size:\s*0/.test(cssSrc),
@@ -79,7 +75,7 @@ assert.ok(/function entryArtifactsSig\(e\)/.test(appSrc), "2B: hydration-invaria
 assert.ok(/data-gallery-sig=/.test(appSrc), "2B: file gallery wrapper must stamp data-gallery-sig for live preservation");
 assert.ok(/const liveAnchorKey = \(node, isLive\) =>/.test(appSrc),
   "2B: patchCalicoContentInPlace must preserve live galleries, mounted HTML cards, and open decision boxes");
-assert.ok(/target\.closest\?\.\("\.viewer, \.scroller, #td-body/.test(appSrc),
+assert.ok(/target\.closest\?\.\("\.viewer, \.scroller, #fv-body/.test(appSrc),
   "2B: observeThumbImg must include .viewer in scrollRoot so top-row thumbnails pre-fetch inside .viewer.chatbg");
 assert.ok(/const inMultiGal = !!e\.target\.closest\?\.\("\.file-gallery:not\(\.is-1\), \.md-gallery:not\(\.is-1\), \.mine-media:not\(\.is-single\)"\)/.test(appSrc)
   && /const inFixedGrid = inMultiGal && !wasPendingAr;/.test(appSrc),
@@ -586,7 +582,6 @@ const hook = [
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "boot marker present");
 vm.runInContext(appSrc.replace(marker, hook + "\n" + marker), ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const mkEntry = (n, role, text, extra = {}) => ({

@@ -326,6 +326,7 @@ async function runSuite(label, src) {
       },
       querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
       querySelectorAll(sel) { return el._qsa[sel] || []; },
+      insertBefore(c) { return this.appendChild(c); },
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },

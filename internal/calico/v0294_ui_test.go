@@ -17,7 +17,6 @@ const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
-const threadSrc = bundle.readWebAppThreadJS();
 
 // 1) Static HTML & CSS contracts for v0.2.94
 // 1a) #super-working aligns identically with #super-thread in wide notebook mode and mobile
@@ -32,9 +31,9 @@ assert.ok(cssSrc.includes(".working-row { padding: 0 16px 18px; }"), "mobile wor
 assert.ok(cssSrc.includes(".calico-top::after") && cssSrc.includes("height: 10px;"), ".calico-top::after must provide a lightweight 10px bottom fade");
 assert.ok(!cssSrc.includes(".calico-top.is-scrolled"), ".calico-top.is-scrolled hairline must be removed");
 
-// 1c) Deprecated #crew top strip removed cleanly from HTML/CSS/JS while preserving .td-workers and .mem-crew
+// 1c) Deprecated #crew top strip removed cleanly from HTML/CSS/JS while preserving .mem-crew
 assert.ok(!htmlSrc.includes('id="crew"') && !cssSrc.includes("#crew") && !cssSrc.includes(".crew "), "deprecated #crew strip must be removed from HTML and CSS");
-assert.ok(cssSrc.includes(".td-workers") && cssSrc.includes(".mem-crew"), "shared .td-workers and valid .mem-crew styles must remain intact");
+assert.ok(cssSrc.includes(".mem-crew"), "valid .mem-crew styles must remain intact");
 assert.ok(!appSrc.includes("function syncCrewCompact") && !appSrc.includes("function patchCrewStrip"), "deprecated syncCrewCompact/patchCrewStrip dead code must be removed");
 
 // 1d) Whole-card clickable .snap-card without redundant .snap-open-btn box
@@ -187,7 +186,6 @@ const instrumented = appSrc.replace(
   "  globalThis.__test = { sup, syncNotebookVisibility, renderNotebook, setNotesExpanded, getNotesExpanded: () => notesExpanded, setNotebookData: (d) => { notebookData = d; }, setView: (v) => { view = v; }, renderEntryArtifacts, replyOptsMarkup, setReply, getReplyTo: () => replyTo, reconcileStaleReplyTo, openThreadDrawer, route };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__test;
 
 // 2a) Mutual exclusion: opening threads popover, search, or more menu yields floating notebook while keeping slot stable; closing restores it
@@ -285,25 +283,6 @@ T.setReply(e103, { mode: "supplement" });
 e103.pick = { state: "picked", text: "发版", at: "2026-11-27T16:06:00Z" };
 T.reconcileStaleReplyTo(T.sup.entries);
 assert.equal(T.getReplyTo(), null, "SSE pick resolving decision entry must clear stale supplement replyTo");
-
-// Opening thread drawer: preserves user quote even with empty composer; clears empty supplement; preserves supplement with typed draft
-T.sup.entries.push({ id: "e104", role: "calico", text: "另一条消息" });
-const e104 = T.sup.entries[T.sup.entries.length - 1];
-T.sup.entries.push({ id: "e105", role: "user", text: "跟进", re: { entry: "e104", who: "Calico", text: "另一条消息" } });
-T.setReply(e104, { mode: "quote" });
-getEl("#super-input").value = "";
-T.openThreadDrawer("e104", "e105", "e105");
-assert.equal(T.getReplyTo()?.entry, "e104", "opening thread drawer with empty main composer must preserve user quote");
-
-T.setReply(e104, { mode: "supplement" });
-getEl("#super-input").value = "";
-T.openThreadDrawer("e104", "e105", "e105");
-assert.equal(T.getReplyTo(), null, "opening thread drawer with empty main composer must clear stale supplement replyTo");
-
-T.setReply(e104, { mode: "supplement" });
-getEl("#super-input").value = "我正在打字";
-T.openThreadDrawer("e104", "e105", "e105");
-assert.equal(T.getReplyTo()?.entry, "e104", "opening thread drawer must preserve supplement replyTo when main composer has typed draft");
 
 console.log("OK: all v0.2.94 UI & replyTo guard checks passed");
 `

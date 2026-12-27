@@ -792,7 +792,7 @@ function createEnv(opts = {}) {
   E.T.updateSuperJump({ dist: 0 });
   const pill99Live = E.superThread.querySelector('.msg[data-id="e1053"] a.cite-pill[data-goto="e99"]');
   E.clickOn(pill99Live);
-  await E.flushMicrotasks();
+  await E.flushMicrotasks(30); // asks for its topic first
   E.flushRAF();
   assert.equal(E.T.getAnchorWin()?.anchorId, "e99", "clicking unloaded cite pill loads anchorWin for e99");
   assert.equal(E.T.getJumpReturnOrigin()?.entryId, "e1053", "cross-page jump preserves tail origin e1053");

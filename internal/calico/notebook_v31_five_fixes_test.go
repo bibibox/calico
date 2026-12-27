@@ -42,7 +42,6 @@ const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const appSrc = bundle.readWebAppJS(rootDir);
-const threadSrc = bundle.readWebAppThreadJS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 // ─── 1. Static CSS & HTML Contracts for Fixes 1, 2, 3, and 5 ───
@@ -190,6 +189,7 @@ function createHarness(label, src) {
       },
       querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
       querySelectorAll(sel) { return el._qsa[sel] || []; },
+      insertBefore(c) { return this.appendChild(c); },
       setAttribute(k, v) { attrs.set(k, String(v)); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       removeAttribute(k) { attrs.delete(k); },
@@ -304,7 +304,7 @@ function createHarness(label, src) {
     "    getSuperSearchOpen: () => superSearchOpen,",
     "    openSuperSearchWithQuery: (q, data) => openSuperSearchWithQueryFn?.(q, data),",
     "    setSidePaneOverlay: (m) => { sidePaneOverlay = m; },",
-    "    clearTdCache: () => { tdEntries = []; invalidateEntryCaches(); },",
+    "    clearTdCache: () => { tdEntries = []; clearTopicSliceLRU(); invalidateEntryCaches(); },",
     "  };",
     "})();",
   ].join("\n");
@@ -313,7 +313,6 @@ function createHarness(label, src) {
   ctx.__openedFiles = openedFiles;
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(src.replace(marker, hook)), ctx, { filename: label });
-  vm.runInContext(threadSrc, ctx, { filename: label + ":thread" });
   ctx.window.CalicoI18n.setLang("zh");
   ctx.__T.setView("calico");
 
@@ -503,7 +502,8 @@ async function runSuite(label, src) {
     const topic = { root_id: "e10", latest_id: "e12", topic: "超窗旧话题", total_count: 3,
       entry_ids: ["e10", "e11", "e12"], parent_ids: { e11: "e10", e12: "e11" } };
     H.setFetchHandler(async ({ url }) => {
-      if (url === "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic)) return makeJSONResponse({ topic, entries });
+      const baseTopicUrl = "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic);
+      if (url === baseTopicUrl || url === baseTopicUrl + "&tail=1") return makeJSONResponse({ topic, entries });
       return makeJSONResponse({ error: "topic not found" }, 404);
     });
 
@@ -512,7 +512,8 @@ async function runSuite(label, src) {
       T.clearTdCache();
       clickFallback(key);
       await flushMicrotasks(12);
-      assert.ok(H.fetchCalls.some((c) => c.url === "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic)), label + ": resolves the normalized pin with one topic lookup");
+      const baseTopicUrl = "/api/super/topics/view?topic=" + encodeURIComponent(topic.topic);
+      assert.ok(H.fetchCalls.some((c) => c.url === baseTopicUrl || c.url === baseTopicUrl + "&tail=1"), label + ": resolves the normalized pin with one topic lookup");
       assert.equal(H.fetchCalls.some((c) => c.url.startsWith("/api/super/search") || c.url.startsWith("/api/super/earlier")), false, label + ": historical topic requires no browser search or anchor window");
       assert.equal(T.getActiveThreadRoot(), "e10", label + ": opens the server's historical topic root");
       T.closeThreadDrawer({ immediate: true });

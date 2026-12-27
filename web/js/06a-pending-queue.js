@@ -590,7 +590,7 @@
       else {
         renderCalicoThreadsMenu();
         if (typeof renderNbTodos === "function") renderNbTodos();
-        if (activeThreadRoot) syncThreadDrawer();
+        if (activeThreadRoot) syncTopicStageUI();
       }
     };
     dismissedLocal.add(id);
@@ -739,10 +739,12 @@
       if (ev.key !== "Escape") return;
       const menu = $("#pending-more-menu");
       if (menu && (menu.classList.contains("is-fallback-open") || menu.matches?.(":popover-open"))) {
+        ev.preventDefault(); // this Escape is spent: a topic shown stays (17)
         closePendingMoreMenu();
         return;
       }
       if (!pendingOpen) return;
+      ev.preventDefault();
       const returnFocus = $("#pending-list")?.contains?.(document.activeElement);
       pendingOpen = false;
       renderPendingBar();

@@ -310,21 +310,20 @@ const allAppSrc = bundle.readWebAllAppJS();
   assert.ok(dragAfter[1].includes("position: fixed;") && dragAfter[1].includes("inset: 0;") && dragAfter[1].includes("cursor: col-resize;"), label + " body.dragging::after must cover viewport with col-resize");
   assert.ok(!dragAfter[1].includes("!important"), label + " body.dragging::after must not use !important");
 
-  const gripBlock = src.match(/\.sd-grip,\s*\.fv-grip,\s*\.td-grip,\s*\.wd-grip\s*\{([^}]*)\}/);
+  const gripBlock = src.match(/\.sd-grip,\s*\.fv-grip,\s*\.wd-grip\s*\{([^}]*)\}/);
   assert.ok(gripBlock && gripBlock[1].includes("left: 0;") && gripBlock[1].includes("cursor: col-resize;"), label + " drawer grips must anchor at left: 0 so overflow: hidden never clips half the handle");
-  assert.ok(src.includes(".sd-grip::after, .fv-grip::after, .td-grip::after, .wd-grip::after"), label + " drawer grips must highlight all four drawer handles cleanly");
+  assert.ok(src.includes(".sd-grip::after, .fv-grip::after, .wd-grip::after"), label + " drawer grips must highlight all drawer handles cleanly");
 
   const iconBtnBlock = src.match(/\.icon-btn\s*\{([^}]*)\}/);
   assert.ok(iconBtnBlock && iconBtnBlock[1].includes("cursor: pointer;") && iconBtnBlock[1].includes("transition:"), label + " .icon-btn must include cursor: pointer and smooth hover transition");
   assert.ok(src.includes(".icon-btn svg { pointer-events: none; }"), label + " .icon-btn svg must disable pointer-events to avoid hover jitter");
   assert.ok(src.includes(".router-auth-note .ra-copy[data-copied]:hover"), label + " .ra-copy[data-copied]:hover must stay locked to sage confirmation state");
-  assert.ok(src.includes(".td-act:hover { background: var(--st-tint); color: var(--fg); }"), label + " .td-act:hover must use unified --st-tint hover background");
   assert.ok(src.includes(".md-code-bar .md-copy-btn.is-done,\n.md-code-bar .md-copy-btn.is-done:hover,\n.md-code-bar .md-copy-btn.is-done:focus-visible {\n  opacity: 1;"), label + " .md-copy-btn.is-done must remain visible (opacity: 1)");
 }
 
 for (const [label, src] of [["web/app.js", allAppSrc]]) {
   const lostCaptureMatches = src.match(/addEventListener\("lostpointercapture",\s*up/g) || [];
-  assert.ok(lostCaptureMatches.length >= 3, label + " must attach lostpointercapture cleanup on all three drawer resize grips");
+  assert.ok(lostCaptureMatches.length >= 2, label + " must attach lostpointercapture cleanup on all drawer resize grips");
 }
 
 // 2) Runtime JS behavior: worker exit clears lingering "Compacting..." in both worker drawer and full-screen pane view

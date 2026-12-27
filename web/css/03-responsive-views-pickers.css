@@ -1038,14 +1038,6 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
   .filepane .fv-md { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }
   .filepane .fv-md h2 { font-size: 1.07em; line-height: 1.42; margin: 1.25em 0 .45em; }
   .filepane .fv-md h3, .filepane .fv-md h4 { font-size: 1em; line-height: 1.45; margin: 1.15em 0 .4em; }
-  .threadpane .td-body {
-    padding: 14px max(14px, env(safe-area-inset-right, 0px)) 20px max(14px, env(safe-area-inset-left, 0px));
-  }
-  .threadpane .td-text,
-  .threadpane .td-text.msg { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.66; }
-  .threadpane .td-text h2,
-  .threadpane .td-text h3,
-  .threadpane .td-text h4 { font-size: 1em; line-height: 1.45; }
   .workerpane .wd-thread .msg.assistant { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }
   .dev-row { grid-template-columns: auto 1fr auto !important; }
   #v-calico {
@@ -1058,7 +1050,6 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
   }
   #v-calico .say > .avatar img { width: 16px; height: 16px; }
   #v-calico .working-row.say > .avatar { margin-top: 0; }
-  #v-calico .say.in-active-thread::before { left: -9px; }
   #v-calico .thread > .say:not(.working-row) + .say.cont {
     --say-cont-pt: 22px;
     margin-top: calc(24px - var(--thread-gap));
@@ -3232,7 +3223,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   transition: scrollbar-color .22s ease;
 }
 .is-scrolling { scrollbar-color: var(--scroll-thumb) transparent; }
-:is(.fv-body, .td-body, .sheet-body, .dp-body, .mc-body, .mem-io-body, .tm-sheet-body, .int-sheet-body, .chp-pop, .model-list, .chp-eng-menu):is(:hover, .is-scrolling) {
+:is(.fv-body, .sheet-body, .dp-body, .mc-body, .mem-io-body, .tm-sheet-body, .int-sheet-body, .chp-pop, .model-list, .chp-eng-menu):is(:hover, .is-scrolling) {
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 @media (prefers-contrast: more) {
@@ -3245,7 +3236,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   ::-webkit-scrollbar-corner { background: transparent; }
   ::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
   .is-scrolling::-webkit-scrollbar-thumb,
-  :is(.fv-body, .td-body, .sheet-body, .dp-body, .mc-body, .mem-io-body, .tm-sheet-body, .int-sheet-body, .chp-pop, .model-list, .chp-eng-menu):hover::-webkit-scrollbar-thumb {
+  :is(.fv-body, .sheet-body, .dp-body, .mc-body, .mem-io-body, .tm-sheet-body, .int-sheet-body, .chp-pop, .model-list, .chp-eng-menu):hover::-webkit-scrollbar-thumb {
     background: var(--scroll-thumb);
   }
 }
@@ -3399,8 +3390,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 @media (any-pointer: coarse) {
   /* Prevent iOS/iPadOS Safari focus auto-zoom (<16px) even when a trackpad or keyboard switches primary pointer to fine. */
   .composer textarea,
-  .detail:not(.chat-mode) .composer textarea,
-  textarea.td-ta { font-size: 16px; }
+  .detail:not(.chat-mode) .composer textarea { font-size: 16px; }
 }
 /* Takes the shown next-line suggestion (12b's paneSuggester) where there is a touchscreen, whose keyboard may have no →.
    No height of its own: over the first line's right end, which the box leaves free for it. */
@@ -3499,12 +3489,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 .head-text-btn:hover:not(.is-card-open) { background: var(--bg-2); color: var(--fg-2); }
 .head-text-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; }
-.head-text-btn.on,
-.th-head-btn.has-active {
+.head-text-btn.on {
   background: var(--bg-2); color: var(--fg);
 }
-.head-text-btn.on:hover:not(.is-card-open),
-.th-head-btn.has-active:hover {
+.head-text-btn.on:hover:not(.is-card-open) {
   background: var(--bg-3); color: var(--fg);
 }
 .notes-head-btn {
@@ -3534,7 +3522,6 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   user-select: none;
 }
 #v-calico.no-notes-anim .notes-head-btn { transition: none; }
-.th-head-btn.has-pending:not(.has-active):not(.on) { color: var(--fg-2); }
 .th-head-dot {
   width: 5.5px; height: 5.5px; border-radius: 50%; flex: none;
   background: var(--attn);
@@ -3955,9 +3942,6 @@ html.is-idle .th-pop-dot.is-worker::after {
   color: var(--fg-3);
   color: color-mix(in oklab, var(--fg-2) 55%, var(--fg-3));
 }
-@media (min-width: 1281px) and (max-width: 1340px) and (hover: hover) and (pointer: fine) {
-  .app.has-thread .head-text-btn:not(.notes-head-btn) { padding: 0 7px; gap: 3.5px; }
-}
 @media (max-width: 900px) {
   #v-calico .d-head { gap: 8px; }
   .head-text-btn { padding: 0 7px; gap: 3.5px; }
@@ -4015,7 +3999,6 @@ html.is-idle .th-pop-dot.is-worker::after {
   .np-pin-row.is-cur::before { background: Highlight; forced-color-adjust: none; }
   .th-pop-cue, .th-pop-date, .np-item-cue, .np-item-stat { border: 0; color: CanvasText; background: transparent; }
   .th-pop-cue.is-stuck, .th-pop-cue.is-opt, .th-pop-cue.is-calico-stuck, .th-pop-cue.is-calico-slow, .np-item-cue.is-stuck, .np-item-cue.is-opt, .np-adhoc-link.is-stuck { color: Highlight; }
-  .td-node.is-focused:is(.is-focus-attn, .is-focus-stuck)::after { border-left: 2px solid Highlight; box-shadow: none; background: transparent; }
   .np-slash-tab[aria-selected="true"] { text-decoration: underline; text-underline-offset: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {

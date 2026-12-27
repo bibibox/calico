@@ -25,7 +25,6 @@ func TestConsecutiveCalicoMsgBoundaryPlanA(t *testing.T) {
 	mobileContRe := regexp.MustCompile(`(?s)@media\s*\(max-width:\s*760px\)\s*\{[^@]*?#v-calico \.thread > \.say:not\(\.working-row\) \+ \.say\.cont\s*\{\s*--say-cont-pt:\s*(\d+)px;\s*margin-top:\s*calc\((\d+)px - var\(--thread-gap\)\);\s*\}`)
 	hairlineRe := regexp.MustCompile(`(?m)^#v-calico \.thread > \.say:not\(\.working-row\) \+ \.say\.cont::after\s*\{([^}]*)\}`)
 	fadeEndRe := regexp.MustCompile(`transparent\s+(\d+)%`)
-	activeThreadCompRe := regexp.MustCompile(`(?s)#v-calico \.thread > \.say:not\(\.working-row\) \+ \.say\.cont\.in-active-thread::before\s*\{([^}]*)\}`)
 	forcedColorsRe := regexp.MustCompile(`(?s)@media\s*\(forced-colors:\s*active\)\s*\{[^@]*?#v-calico \.thread > \.say:not\(\.working-row\) \+ \.say\.cont::after\s*\{([^}]*)\}`)
 	hoverFlickerRe := regexp.MustCompile(`(?s)(?::hover|:focus-within)[^{]*\.say\.cont::after`)
 	leakedContRe := regexp.MustCompile(`(?m)^(?:\.thread\s*>\s*)?\.say\.cont\s*\{`)
@@ -157,13 +156,7 @@ func TestConsecutiveCalicoMsgBoundaryPlanA(t *testing.T) {
 				t.Fatalf("%s hairline ::after must not toggle on hover/focus", tc.name)
 			}
 
-			// 4. Active-thread ::before rail indicator must coexist without collision and offset by padding-top.
-			am := activeThreadCompRe.FindStringSubmatch(noComments)
-			if len(am) < 2 || !strings.Contains(am[1], "top: calc(var(--say-cont-pt, 23px) + 4px);") {
-				t.Fatalf("%s missing active-thread ::before top compensation for .say.cont padding-top", tc.name)
-			}
-
-			// 5. High-contrast forced-colors fallback and theme token coverage across light/dark + 6 coats.
+			// 4. High-contrast forced-colors fallback and theme token coverage across light/dark + 6 coats.
 			if !forcedColorsRe.MatchString(noComments) {
 				t.Fatalf("%s missing @media (forced-colors: active) fallback for consecutive hairline", tc.name)
 			}

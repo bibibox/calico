@@ -17,7 +17,7 @@ const assert = require("node:assert/strict");
 const calls = [], toasts = []; let api = null, load;
 const viewer = Object.fromEntries(["openFile", "openWideFile", "openLightbox"].map((n) => [n, (x) => { calls.push(n + " " + x); }]));
 const mountAppViewerIfRegistered = () => api, ensureAppViewerLoaded = () => new Promise((ok, no) => { load = { ok: () => { api = viewer; ok(api); }, no }; });
-const yieldLazyOpenFrame = async () => {}, cancelPendingLazyWorkerOpen = () => {}, cancelPendingLazyThreadOpen = () => {};
+const yieldLazyOpenFrame = async () => {}, cancelPendingLazyWorkerOpen = () => {};
 const tx = (k, zh) => zh, esc = (s) => s, toast = (m) => toasts.push(m), lazyFailText = (e, other) => other;
 const body = { innerHTML: "", querySelector: () => (/<button/.test(body.innerHTML) ? { addEventListener: (t, f) => { body.click = f; } } : null) }, $ = () => body;
 ` + src + `

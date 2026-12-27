@@ -639,8 +639,8 @@ function fireDocEscape(btn) {
   {
     const name = "web/app.css", src = cssSrc;
     assert.ok(!src.includes("color-mix(in oklab, var(--attn) 84%, var(--fg-2))"), name + " must not keep harsh 84% orange .is-warn resting color");
-    assert.ok(src.includes(".td-node-top > button.td-grounding-btn.is-warn {\n  color: var(--fg-3);"), name + " resting .is-warn must use neutral --fg-3");
-    assert.ok(src.includes(".td-node-top > button.td-grounding-btn.is-warn:is(:hover, :focus-visible) {\n  color: var(--fg-2);"), name + " hover/focus-visible .is-warn must brighten softly to --fg-2");
+    assert.ok(src.includes(".grounding-meta > button.grounding-btn.is-warn {\n  color: var(--fg-3);"), name + " resting .is-warn must use neutral --fg-3");
+    assert.ok(src.includes(".grounding-meta > button.grounding-btn.is-warn:is(:hover, :focus-visible) {\n  color: var(--fg-2);"), name + " hover/focus-visible .is-warn must brighten softly to --fg-2");
     assert.ok(src.includes(".has-copy-open.has-co-check:not(.has-claps, .has-downvote)):not(.has-grounding):hover .msg:not(.show-time):not(:has(> .reply-inline.is-comment)) .msg-acts:not(:focus-within)"), name + " scroll-freeze hover rule must not hide .has-grounding .msg-acts");
     assert.ok(src.includes(".grounding-btn.is-confirming"), name + " missing .is-confirming styles");
     assert.ok(src.includes("var(--calico-attn, var(--attn))"), name + " must use theme token for confirming color");

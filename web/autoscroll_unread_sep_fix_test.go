@@ -18,10 +18,6 @@ func TestAutoScrollAndUnreadSeparatorFixes(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -31,7 +27,6 @@ const vm = require("node:vm");
 
 const webAppSrc = fs.readFileSync(process.argv[1], "utf8");
 const webCssSrc = fs.readFileSync(process.argv[2], "utf8");
-const webThreadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -645,16 +640,13 @@ function createEnv(appSrc, opts = {}) {
     "      pendingUnreadAnchorOnVisible,",
     "      stickBottom: ScrollController.stickBottom,",
     "      progSeq: ScrollController.progSeq,",
-    "      canFollowBottom: ScrollController.canFollowContentBottom(),",
-    "      isMainFocused: isDesktopMainFocused(),",
-    "      isDrawerFreezingMain: isDesktopDrawerFreezingMain(),",
+      "      canFollowBottom: ScrollController.canFollowContentBottom(),",
     "    }),",
     "  };",
     "})();",
   ].join("\n");
   assert.ok(appSrc.includes(marker), "app.js must contain boot() marker");
   vm.runInContext(appSrc.replace(marker, hook), ctx, { filename: "app.js" });
-  vm.runInContext(webThreadSrc, ctx, { filename: "app-thread.js" });
 
   const flushMicrotasks = async (n = 8) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
   const flushRAF = (limit = 16) => {
@@ -806,7 +798,7 @@ async function runSuite(label, appSrc) {
     assert.equal(T.ScrollController.revealActive, false, label + " [1c]: revealActive cleared on cancel");
   }
 
-  // ── 2) Desktop side-by-side topic drawer open + main chat send -> SSE reply still auto-scrolls to bottom ──
+  // ── 2) In-place topic filter + send -> SSE reply auto-scrolls to bottom when sticky, freezes when scrolled up ──
   {
     const entries = [];
     for (let i = 1; i <= 14; i++) {
@@ -825,7 +817,7 @@ async function runSuite(label, appSrc) {
       rowHeight: 70,
       rowStep: 90,
     });
-    const { T, scroller, vCalico, tdDrawer } = env;
+    const { T, scroller } = env;
     T.setBooted(true);
     T.setView("calico");
     T.setReadCursor("e14");
@@ -839,15 +831,6 @@ async function runSuite(label, appSrc) {
     T.renderSuper({ force: true, unreadAnchor: true });
     env.flushRAF();
 
-    // Open desktop side-by-side topic drawer -> initially drawer is focused, main chat is frozen.
-    T.openThreadDrawer("e1", "e2", "e2", { immediate: true });
-    assert.equal(env.getEl("#app").classList.contains("has-thread"), true, label + " [2]: thread drawer open");
-    assert.equal(T.getState().isDrawerFreezingMain, true, label + " [2]: unfocused main chat stays frozen while drawer has focus");
-    assert.equal(T.getState().canFollowBottom, false, label + " [2]: canFollowContentBottom is false while drawer has focus");
-
-    // User clicks main chat and sends a query in main chat while drawer stays open.
-    vCalico.dispatchEvent({ type: "pointerdown" });
-    assert.equal(vCalico.classList.contains("is-main-focused"), true, label + " [2]: clicking main chat sets is-main-focused");
     await T.sendSuper("主对话里发的新问题", null, false);
     env.flushRAF();
     const sentId = "e501";
@@ -864,10 +847,9 @@ async function runSuite(label, appSrc) {
     });
     T.renderSuper();
     env.flushRAF();
-    assert.equal(T.getState().stickBottom, true, label + " [2]: stickBottom remains true after send while drawer is open");
-    assert.equal(T.getState().canFollowBottom, true, label + " [2]: canFollowContentBottom is true when main chat is focused & sticky");
+    assert.equal(T.getState().stickBottom, true, label + " [2]: stickBottom remains true after send");
+    assert.equal(T.getState().canFollowBottom, true, label + " [2]: canFollowContentBottom is true when sticky");
 
-    // Advance past 4000ms forceBottomUntil so we verify sustained bottom stick, not just the 4s window!
     await env.advanceTime(8000);
     const withReply = [
       ...afterSendEntries,
@@ -883,17 +865,15 @@ async function runSuite(label, appSrc) {
     T.renderSuper();
     env.flushRAF();
     const distAfterReply = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    assert.ok(distAfterReply <= 2, label + " [2]: SSE reply must auto-scroll main chat to bottom with drawer open, dist=" + distAfterReply);
+    assert.ok(distAfterReply <= 2, label + " [2]: SSE reply must auto-scroll main chat to bottom, dist=" + distAfterReply);
     assert.equal(env.document.querySelector("#unread-sep"), null,
-      label + " [2]: SSE reply while focused at bottom with drawer open must NOT insert #unread-sep");
+      label + " [2]: SSE reply while focused at bottom must NOT insert #unread-sep");
 
-    // Contrast: if user scrolls UP in main chat (not sticky), main chat freezes and SSE reply does not yank scrollTop.
     scroller.scrollTop = 100;
     scroller.dispatchEvent({ type: "wheel", deltaY: -120 });
     scroller.dispatchEvent({ type: "scroll" });
     env.flushRAF();
     assert.equal(T.getState().stickBottom, false, label + " [2c]: scrolling up releases stickBottom");
-    assert.equal(T.getState().isDrawerFreezingMain, true, label + " [2c]: non-sticky main chat freezes with drawer open");
     const scrolledUpTop = scroller.scrollTop;
     const withReply2 = [
       ...withReply,
@@ -909,10 +889,6 @@ async function runSuite(label, appSrc) {
     T.renderSuper();
     env.flushRAF();
     assert.ok(scroller.scrollTop <= scrolledUpTop + 5, label + " [2c]: scrolled-up main chat must NOT be yanked to bottom");
-
-    // Clicking back into drawer clears is-main-focused.
-    tdDrawer.dispatchEvent({ type: "pointerdown" });
-    assert.equal(vCalico.classList.contains("is-main-focused"), false, label + " [2d]: drawer click clears is-main-focused");
   }
 
   // ── 3) 45s+ silent wait for active chat turn reply while visible at bottom must NOT falsely insert #unread-sep ──
@@ -1181,7 +1157,7 @@ async function runSuite(label, appSrc) {
 });
 `
 
-	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("autoscroll/unread-sep fix test failed: %v\noutput:\n%s", err, string(out))
 	}

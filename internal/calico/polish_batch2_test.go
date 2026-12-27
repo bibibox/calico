@@ -380,7 +380,7 @@ const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebI
   assert.ok(src.includes("@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse)"), name + " must include compact chrome media query for wide-short touchscreens (iPhone Duo)");
   assert.ok(src.includes("dialog:modal { overscroll-behavior: contain; }"), name + " must contain overscroll on modal dialogs");
   assert.ok(src.includes("var(--vh, 100dvh)"), name + " top-layer overlays must use var(--vh, 100dvh)");
-  assert.ok(/\.sd-head,\s*\.fv-head,\s*\.td-head,\s*\.wd-head\s*\{[^}]*touch-action:\s*none;/s.test(src), name + " drawer headers must declare touch-action: none for CriOS pull-to-refresh");
+  assert.ok(/\.sd-head,\s*\.fv-head,\s*\.wd-head\s*\{[^}]*touch-action:\s*none;/s.test(src), name + " drawer headers must declare touch-action: none for CriOS pull-to-refresh");
 }
 assert.ok(quotaCssSrc.includes("var(--vh, 100dvh)"), "web/quota.css mobile sheet must use var(--vh, 100dvh)");
 

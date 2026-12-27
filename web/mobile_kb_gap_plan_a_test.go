@@ -46,7 +46,6 @@ func TestMobileKeyboardGapPlanACSS(t *testing.T) {
 				"padding-top: 4px;",
 				"padding-bottom: 6px;",
 				".app.is-kb-open .detail:not(.chat-mode) .composer,",
-				".app.is-kb-open .td-foot,",
 				".app.is-kb-open .wd-foot {",
 				".app.is-kb-open #super-composer:has(.cbox :focus) #pending-wrap:not(.open) {",
 				"display: none;",

@@ -31,10 +31,6 @@ func TestSurgicalUXPolishContractsAndRuntime(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
-	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {
-		t.Fatalf("write app-thread.js: %v", err)
-	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -44,7 +40,6 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const cssSrc = fs.readFileSync(process.argv[2], "utf8");
-const threadSrc = fs.readFileSync(process.argv[3], "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
 
@@ -583,7 +578,6 @@ function createEnv(opts = {}) {
     "})();",
   ].join("\n"));
   vm.runInContext(patchedApp, ctx);
-  vm.runInContext(threadSrc, ctx, { filename: "app-thread.js" });
 
   function flushRAF(limit = 16) {
     let n = 0;
@@ -716,12 +710,12 @@ function mkEntry(id, role, text, extra = {}) {
     assert.ok(html.includes('<span class="re-topic">每日晨报</span><span class="re-snip">定时巡检</span>'), "redundant topic+title falls back to topic · 定时巡检");
     assert.ok(html.includes('<span class="re-who">定时巡检</span>'), "untagged raw command collapses to 定时巡检");
 
-    // Thread Drawer root quote also denoises timer prompt
+    // In-place topic filter also denoises timer root quote cleanly inside #super-thread
     E.T.openThreadDrawer(t1Re.dataset.openThread, "t1");
     E.flushRAF();
-    const tdHtml = E.tdList.innerHTML;
-    assert.equal(tdHtml.includes("worker:run-batch-v2"), false, "Thread Drawer never leaks raw worker prompt");
-    assert.ok(tdHtml.includes('<span class="re-who">定时巡检</span><span class="re-snip">夜间构建批次</span>'), "Thread Drawer renders denoised timer root quote");
+    const filteredHtml = E.superThread.innerHTML;
+    assert.equal(filteredHtml.includes("worker:run-batch-v2"), false, "in-place topic filter never leaks raw worker prompt");
+    assert.ok(filteredHtml.includes('<span class="re-topic">数据入库批次</span><span class="re-snip">夜间构建批次</span>'), "in-place topic filter renders denoised timer root quote");
   }
 
   // ─── 3. Historical message text-selection in-place quote (Calico + pending decision + User + bottom-most fallback) ───
@@ -833,7 +827,7 @@ function mkEntry(id, role, text, extra = {}) {
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath, threadJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
 	if err != nil {
 		t.Fatalf("surgical ux polish test failed: %v\n%s", err, string(out))
 	}

@@ -1616,7 +1616,12 @@ assert.ok(cssSrc.includes("@supports (position-area: block-start)"), "anchor pos
 assert.ok(cssSrc.includes("transition-behavior: allow-discrete") && cssSrc.includes("overlay") && cssSrc.includes("@starting-style"), "top-layer popover must use allow-discrete + overlay + @starting-style");
 assert.ok(cssSrc.includes("progress.q-ring::-webkit-progress-value") && cssSrc.includes("progress.q-ring::-moz-progress-bar"), "progress ring pseudo-elements must be styled separately");
 assert.ok(!cssSrc.includes("::-webkit-progress-value,") && !cssSrc.includes("::-moz-progress-bar,"), "never group -webkit- and -moz- progress pseudo-elements");
-assert.ok(!htmlSrc.includes('role="menu"') && !htmlSrc.includes('aria-haspopup="menu"'), "popover trigger/panel must not falsely claim ARIA menu semantics");
+const quotaPopTag = (htmlSrc.match(/<div[^>]*id="quota-popover"[^>]*>/) || [""])[0];
+const navQuotaTag = (htmlSrc.match(/<button[^>]*id="nav-quota"[^>]*>/) || [""])[0];
+const railQuotaTag = (htmlSrc.match(/<button[^>]*id="rail-quota"[^>]*>/) || [""])[0];
+for (const tag of [quotaPopTag, navQuotaTag, railQuotaTag]) {
+  assert.ok(tag && !tag.includes('role="menu"') && !tag.includes('aria-haspopup="menu"'), "quota popover trigger/panel must not falsely claim ARIA menu semantics: " + tag);
+}
 
 // Minimal bridge in app.js
 assert.ok(appSrc.includes('ev.addEventListener("quota"'), "app.js must bridge SSE quota event");

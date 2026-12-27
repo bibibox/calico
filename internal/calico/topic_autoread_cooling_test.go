@@ -323,8 +323,8 @@ function createHarness(label, appSrc, opts = {}) {
         return {
           ok: true, status: 200,
           headers: { get: () => "application/json" },
-          json: async () => ({ ok: true, last_read_entry_id: body.entry_id || "" }),
-          text: async () => JSON.stringify({ ok: true, last_read_entry_id: body.entry_id || "" }),
+          json: async () => ({ ok: true, changed: !!body.topic, last_read_entry_id: body.topic ? "" : body.entry_id || "" }),
+          text: async () => JSON.stringify({ ok: true, changed: !!body.topic, last_read_entry_id: body.topic ? "" : body.entry_id || "" }),
         };
       }
       return { ok: false, status: 401, headers: { get: () => "application/json" }, json: async () => ({}), text: async () => "{}" };
@@ -487,6 +487,7 @@ async function runSuite(label, appSrc) {
     H.advanceTime(500);
     assert.equal(H.T.getState().readCursorId, "e7", label + " [1b]: pointerdown resumes 450ms main cursor advancement");
     assert.equal(H.readCalls.length, 1, label + " [1b]: pointerdown triggers /api/chat/read after 450ms");
+    H.advanceTime(1500); // its topic is read by dwelling on it
     assert.equal(H.T.isTopicUnread("e1")?.cursor, false, label + " [1b]: topic clears cursor-unread in lockstep with read watermark");
     assert.equal(H.T.isTopicUnread("e1")?.visual, false, label + " [1b]: topic clears visually-unread in lockstep with read watermark");
     const afterRead = H.splitSections();
@@ -526,6 +527,7 @@ async function runSuite(label, appSrc) {
     H.advanceTime(600);
     assert.equal(H.T.getState().readCursorId, "e13", label + " [2]: main readCursorId advances after 450ms while user is active");
     assert.equal(H.readCalls.length, 1, label + " [2]: /api/chat/read called once after 450ms");
+    H.advanceTime(1500); // its topic is read by dwelling on it
     assert.equal(H.T.isTopicUnread("e10")?.cursor, false, label + " [2]: topic clears cursor-unread with server watermark");
     assert.equal(H.T.isTopicUnread("e10")?.visual, false, label + " [2]: topic clears visually-unread with server watermark");
     assert.equal(H.storage.get("calico.topicRead"), undefined, label + " [2]: legacy local calico.topicRead is never written");
@@ -592,6 +594,7 @@ async function runSuite(label, appSrc) {
     H.advanceTime(500);
     assert.equal(H.T.getState().readCursorId, "e23", label + " [3/" + interactEv + "]: main readCursorId advances 450ms after " + interactEv);
     assert.equal(H.readCalls.length, 1, label + " [3/" + interactEv + "]: /api/chat/read fires once after " + interactEv);
+    H.advanceTime(1500); // its topic is read by dwelling on it
     assert.equal(H.T.isTopicUnread("e20")?.cursor, false, label + " [3/" + interactEv + "]: topic clears cursor-unread with read watermark");
     assert.equal(H.T.isTopicUnread("e20")?.visual, false, label + " [3/" + interactEv + "]: topic clears visually-unread with read watermark");
     assert.ok(H.splitSections().activeHtml.includes('data-th-pick="e20"'), label + " [3/" + interactEv + "]: read topic stays in active section during cooling buffer");

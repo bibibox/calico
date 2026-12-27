@@ -68,9 +68,9 @@ func TestAssistantIdentityFrontendContract(t *testing.T) {
 		// must repaint with the custom identity; the top brand marks stay fixed.
 		`$("#nav-calico .nav-ico")`,
 		`navIco.innerHTML = calicoAvatarImgHTML()`,
-		// Drawer replies keep the canonical quote author on the wire: the hub
+		// Messages typed in a topic keep the canonical quote author on the wire: the hub
 		// resolves pending cards on re.who === "Calico" (superapi_chat.go).
-		`who: targetMsg.role === "user" ? tx("common.you", "你") : "Calico",`,
+		`who: target.role === "user" ? tx("common.you", "你") : "Calico",`,
 		// Boot loaders (fire-and-forget with repaint on arrival).
 		"loadIdentity();",
 		// Avatar src is always HTML-escaped before injection.
@@ -165,11 +165,10 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { readWebAppJS, readWebAppThreadJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
+const { readWebAppJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
 
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "web/i18n.js"), "utf8");
 const appSrc = readWebAppJS(process.cwd());
-const threadSrc = readWebAppThreadJS(process.cwd());
 
 function makeEl(attrs = {}) {
   const map = new Map(Object.entries(attrs));
@@ -405,12 +404,11 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { readWebAppJS, readWebAppPanelsJS, readWebAppThreadJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
+const { readWebAppJS, readWebAppPanelsJS } = require(path.join(process.cwd(), "scripts/web-bundle.cjs"));
 
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "web/i18n.js"), "utf8");
 const appSrc = readWebAppJS(process.cwd());
 const panelsSrc = readWebAppPanelsJS(process.cwd());
-const threadSrc = readWebAppThreadJS(process.cwd());
 
 function makeClassList() {
   const s = new Set();
@@ -567,10 +565,9 @@ assert.equal(appSrc.includes(bootMarker), true, "boot marker present in web/app.
 const expose = [
   "  window.__ID_TEST = {",
   "    saveIdentityPatch, computeReplyThreads, setReply, getReplyTo: () => replyTo, renderSuper, renderCalicoThreadsMenu,",
-  "    renderThreadDrawer, renderSuperQuoteHtml, buildSuperQuoteInfo, indexInPlaceCalicoReplies, confirmChatDelete, renderSide,",
+  "    renderSuperQuoteHtml, buildSuperQuoteInfo, indexInPlaceCalicoReplies, confirmChatDelete, renderSide,",
   "    applyOnbComposer, title, histName, mountAppPanelsIfRegistered,",
   "    setSup: (s) => { sup = normSup(s); },",
-  "    openDrawerOn: (rootId) => { activeThreadRoot = rootId; activeThreadAnchor = rootId; $('#thread-drawer').hidden = false; renderThreadDrawer(); },",
   "    openSearchWithHits: (q, hits) => {",
   "      $('#super-search-input').value = q;",
   "      searchQuery = q; searchHits = hits; searchTotal = hits.length; searchHasMore = false;",
@@ -583,7 +580,6 @@ vm.runInContext(appSrc.replace(bootMarker, expose + "\n})();"), ctx, { filename:
 const panelsMarker = "  return __panelsExport;\n};";
 assert.equal(panelsSrc.includes(panelsMarker), true, "export marker present in web/app-panels.js");
 vm.runInContext(panelsSrc.replace(panelsMarker, "  Object.assign(window.__ID_TEST, { formatEventFromLabel, renderTimerRowHTML });\n" + panelsMarker), ctx, { filename: "web/app-panels.js" });
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 const T = ctx.__ID_TEST;
 assert.ok(T.mountAppPanelsIfRegistered(), "app-panels.js mounts");
 // renderSuper reads scroll metrics from the thread's scroller.
@@ -624,12 +620,9 @@ const searchHits = [
 (async () => {
   I.setLang("zh", { persist: false, notify: false });
   T.renderSuper({ force: true });
-  T.openDrawerOn("e0");
   T.openSearchWithHits("cache", searchHits);
   T.setReply(entries[1], { focus: false });
 
-  const tdList = getEl("#td-list");
-  const tdTargetText = getEl("#td-target-text");
   const ssList = getEl("#super-search-list");
   const reDraftWho = getEl("#re-draft").querySelector(".re-who");
   const preview = () => T.computeReplyThreads(entries).allThreads.get("e0").preview;
@@ -637,10 +630,6 @@ const searchHits = [
   const mainChat = getEl("#super-thread");
   const topicList = () => { T.renderCalicoThreadsMenu(); return getEl("#calico-threads-list").innerHTML; };
 
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Calico</span>'), "drawer shows default Calico");
-  assert.ok(tdList.innerHTML.includes("<b>Calico</b>Older root summary"), "missing root shows default Calico");
-  assert.ok(tdList.innerHTML.includes('<span class="re-who">Calico</span>'), "root quote shows default Calico");
-  assert.ok(tdTargetText.innerHTML.includes("Calico"), "drawer banner shows default Calico");
   assert.equal(preview(), "Calico：p99 is 14ms");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Calico</span>'), "search hit shows default Calico");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who user">你</span>'));
@@ -649,14 +638,8 @@ const searchHits = [
   assert.ok(mainChat.innerHTML.includes(mainQuote("Calico")), "main chat quote shows default Calico");
   assert.ok(topicList().includes("Calico：p99 is 14ms"), "topic list preview shows default Calico");
 
-  // Save while drawer, search and quote draft are all open.
+  // Save while search and quote draft are both open.
   await T.saveIdentityPatch({ assistant_name: "Nexus" });
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Nexus</span>'), "open drawer repaints rows");
-  assert.ok(!tdList.innerHTML.includes('<span class="td-who">Calico</span>'), "open drawer drops stale Calico rows");
-  assert.ok(tdList.innerHTML.includes("Nexus「Hit rate is 96.4%」"), "branch ref follows nickname");
-  assert.ok(tdList.innerHTML.includes("<b>Nexus</b>Older root summary"), "missing root follows nickname");
-  assert.ok(tdList.innerHTML.includes('<span class="re-who">Nexus</span>'), "root quote follows nickname");
-  assert.ok(tdTargetText.innerHTML.includes("Nexus"), "drawer banner follows nickname");
   assert.equal(preview(), "Nexus：p99 is 14ms", "topic preview cache invalidates");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Nexus</span>'), "open search repaints");
   assert.ok(!ssList.innerHTML.includes('<span class="ss-who calico">Calico</span>'));
@@ -699,23 +682,17 @@ const searchHits = [
 
   I.setLang("en", { persist: false, notify: false });
   ctx.window.__calicoRefreshSearchLang();
-  T.renderThreadDrawer();
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Nexus</span>'), "en search keeps Nexus");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who user">You</span>'));
   assert.ok(ssList.innerHTML.includes('<span class="ss-who task">Event</span>'));
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Nexus</span>'), "en drawer keeps Nexus");
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">You</span>'));
   I.setLang("zh", { persist: false, notify: false });
 
   const payload = '<img src=x onerror="alert(1)">';
   const escaped = "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;";
   await T.saveIdentityPatch({ assistant_name: payload });
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">' + escaped + "</span>") && !ssList.innerHTML.includes(payload), "search escapes nickname");
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">' + escaped + "</span>") && !tdList.innerHTML.includes(payload), "drawer escapes nickname");
-  assert.ok(tdTargetText.innerHTML.includes(escaped) && !tdTargetText.innerHTML.includes(payload), "banner escapes nickname");
 
   await T.saveIdentityPatch({ assistant_name: "" });
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Calico</span>'), "clear reverts drawer");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Calico</span>'), "clear reverts search");
   assert.equal(reDraftWho.textContent, "Calico", "clear reverts quote draft");
   assert.ok(mainChat.innerHTML.includes(mainQuote("Calico")), "clear reverts main chat quote");
@@ -736,7 +713,6 @@ const searchHits = [
   const timerRow = T.renderTimerRowHTML({ id: "m1", spec: "daily 09:00", enabled: true, next_run: entries[0].at, owner: "calico", target: "", text: "check", runs: [] });
   assert.ok(timerRow.includes("→ 小可能") && timerRow.includes("小可能 设的"), "timer target/owner follow the nickname");
   await T.saveIdentityPatch({ reset: true });
-  assert.ok(tdList.innerHTML.includes('<span class="td-who">Calico</span>'), "reset reverts drawer");
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Calico</span>'), "reset reverts search");
   assert.equal(preview(), "Calico：p99 is 14ms");
   assert.ok(topicList().includes("Calico：p99 is 14ms"), "reset reverts topic list preview");

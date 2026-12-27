@@ -275,7 +275,6 @@ const topicFixture = require(process.env.CALICO_TOPIC_TEST_HELPER);
 const rootDir = process.argv[1];
 const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
-const webThreadSrc = bundle.readWebAppThreadJS(rootDir);
 const appTargets = [
   { label: "web/app.js", src: bundle.readWebAppJS(rootDir) },
 ];
@@ -466,7 +465,6 @@ function createHarness(label, appSrc) {
   assert.ok(idx > 0, label + ": expected IIFE closing");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.slice(0, idx) + hook + appSrc.slice(idx)), ctx, { filename: label });
-  vm.runInContext(webThreadSrc, ctx, { filename: label + ":thread" });
 
   return { T: ctx.window.__coldTest, ctx, getEl, apiCalls };
 }

@@ -325,6 +325,7 @@ function createHarness(opts = {}) {
     "    extractImagePaths, loadThumb, retryLostThumbs, deliveryOf, openPrefs, launchEarly, qPicks, qSends, lostThumbs, failedGallery: failedFileGalleryImgs,",
     "    getLiveEv: () => liveEv,",
     "    draft: (key, text) => sessionDrafts.map.set(key, { text, start: 0, end: 0, files: [] }),",
+    "    showDraft: (th) => showSuperDraft(th, computeReplyThreads([])), storeSuperDraft: (text) => storeSuperDraft(superDraftKey, text), setReplyTo: (re) => { replyTo = re; },",
     "    set: (v) => { if ('booted' in v) booted = v.booted; if ('synced' in v) liveSuperSynced = v.synced; if ('view' in v) view = v.view; if ('agents' in v) state = { ...state, agents: v.agents }; if ('router' in v) { sup = normSup({ router: v.router }); renderSide(); } },",
     "    offlineBoot: () => offlineBootPending,",
     "  };",
@@ -490,6 +491,21 @@ const running = (opts) => {
     assert.equal(h.T.passGatewayAuth(), true, "stored as it is typed");
     h.fields.length = 0; h.advanceNow(60000);
     assert.equal(h.T.passGatewayAuth(), true);
+    // What is unsent in a topic holds the reload back, the topic shown or not.
+    const box = h.getEl("#super-input"), form = box.form = h.getEl("#super-composer"), alpha = { rootId: "e1", topic: "Alpha" }, beta = { rootId: "e9", topic: "Beta" };
+    const write = (text) => { box.value = text; h.T.storeSuperDraft(text); };
+    h.T.showDraft(alpha); h.advanceNow(60000);
+    write("话题里的半句"); blocked("a topic's draft");
+    h.T.showDraft(null); blocked("a topic's draft, the main chat shown");
+    h.T.showDraft(beta); blocked("a topic's draft, another topic shown");
+    h.T.showDraft(alpha); write(""); form._files = [{ path: "/tmp/a" }]; blocked("a file attached in a topic");
+    h.T.showDraft(beta); assert.equal(form._files.length, 0); blocked("a file attached in a topic not shown");
+    h.T.showDraft(alpha); form._files = []; h.T.setReplyTo({ entry: "e1" }); blocked("a message picked to reply to in a topic");
+    h.T.showDraft(beta); blocked("one picked in a topic not shown");
+    h.T.showDraft(alpha); h.T.setReplyTo(null); done("nothing left unsent in any topic");
+    assert.equal(form._hasParkedDraft(), true, "the main chat's text waits meanwhile, in storage as well");
+    h.T.showDraft(null); box.form = null; h.advanceNow(60000);
+
     const { sessionStorage } = h.ctx;
     h.ctx.sessionStorage = undefined; blocked("can't tell when it last did"); h.ctx.sessionStorage = sessionStorage;
   }

@@ -320,9 +320,6 @@
       if (hasDelEn) delPatch.enabled = raw.delegate_decision_enabled !== false;
       if (hasDelLbl) delPatch.label = raw.delegate_decision_label;
       delChanged = applyDelegateDecisionPref(delPatch, { persist: true, rerender: !opts.deferSuperRender });
-      if (delChanged && opts.deferSuperRender && typeof renderThreadDrawer === "function" && typeof activeThreadRoot !== "undefined" && activeThreadRoot) {
-        renderThreadDrawer();
-      }
     }
 
     let dispatchBarChanged = false;

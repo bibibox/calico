@@ -1,17 +1,17 @@
-  // ───────────────────────────── natural reply-chain thread drawer
+  // ───────────────────────────── The notebook's list of topics
   var thPopSig = "";
   let inactiveThreadsOpen = false;
   function invalidateCalicoThreadsMenu(opts) {
     if (!opts?.keepDomSig) thPopSig = "";
     _thPopInputSig = "";
   }
-  function openThreadFromAnywhere(rootId, focusId = "") {
+  function openThreadFromAnywhere(rootId, focusId = "", opts = {}) {
     if (!rootId) return;
     if (view === "calico") {
-      openThreadDrawer(rootId, focusId, focusId);
+      openThreadDrawer(rootId, focusId, focusId, opts);
       return;
     }
-    pendingOpenThread = { rootId, focusId };
+    pendingOpenThread = { rootId, focusId, ...opts };
     if (location.hash === "#/calico") {
       route();
     } else {
@@ -29,9 +29,6 @@
       _lastMarkedGen = superDomGen;
       _lastMarkedRoot = curRoot;
       if (hadPrevRoot) {
-        for (const el of box.querySelectorAll(".in-active-thread")) {
-          if (!curRoot || el.dataset.threadRoot !== curRoot) el.classList.remove("in-active-thread");
-        }
         for (const btn of box.querySelectorAll(".re[data-open-thread].active, .focus-btn.active")) {
           if (!curRoot || btn.dataset.openThread !== curRoot) {
             btn.classList.remove("active");
@@ -41,9 +38,6 @@
       }
       if (curRoot) {
         const escRoot = CSS.escape(curRoot);
-        for (const el of box.querySelectorAll(`.say[data-thread-root="${escRoot}"], .mine[data-thread-root="${escRoot}"]`)) {
-          el.classList.add("in-active-thread");
-        }
         for (const btn of box.querySelectorAll(`.re[data-open-thread="${escRoot}"], .focus-btn[data-open-thread="${escRoot}"]`)) {
           btn.classList.add("active");
           btn.setAttribute("aria-expanded", "true");
@@ -71,9 +65,6 @@
       const entries = allKnownEntries();
       renderCalicoThreadsMenu(threadInfo || computeReplyThreads(entries), entries);
     }
-  }
-  function closeCalicoThreadsPop() {
-    // Threads now live inside #notes-pane's in-card 话题 tab; no standalone dropdown popover exists.
   }
   var _thPopInputSig = "";
   let _nextTopicRecentExpireAt = 0;
@@ -127,13 +118,13 @@
       }
     }
   }
-  function renderCalicoThreadsMenu(threadInfo, allEntries) {
-    if (!thPopList) return;
-    const now = Date.now();
+  // The topics as rows: what each is waiting for, sorted and split into active and past. For the list, and the bar above
+  // the chat (syncTopicStageUI). pre: what the caller has worked out already.
+  function collectNotebookTopicRows(now = Date.now(), pre = null) {
     const recentMs = 30 * 60 * 1000;
-    const topics = sup.topics || [];
-    const { byName: workerByName } = getWorkerLookup();
-    const agentByName = getAgentByName();
+    const topics = pre?.topics || sup.topics || [];
+    const workerByName = pre?.workerByName || getWorkerLookup().byName;
+    const agentByName = pre?.agentByName || getAgentByName();
     const resolveTopicActiveWorkers = (names) => {
       if (!Array.isArray(names) || !names.length) return [];
       const out = [];
@@ -148,39 +139,19 @@
       }
       return out;
     };
-    const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
+    const pendingById = pre?.pendingById || new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
     const supPendingIds = new Set((sup.pending || []).map((p) => p?.id).filter(Boolean));
     const entriesForPending = pendingSays.length ? chatEntries() : sup.entries;
-    const todoIds = activeTodoIdSet(entriesForPending);
+    const todoIds = pre?.todoIds || activeTodoIdSet(entriesForPending);
     const isTopicPendingIdOpen = (id) => {
       if (!id || isPendingChatDelete(id)) return false;
       if (supPendingIds.has(id)) return pendingById.has(id);
       return !optimisticallyResolved(id, entriesForPending);
     };
-    const localPendingResKey = [
-      dismissedLocal.size ? [...dismissedLocal].join(",") : "",
-      pickedReplyOpts.size ? [...pickedReplyOpts.keys()].join(",") : "",
-      pendingSays.length ? String(pendingSays[pendingSays.length - 1]?._localId || pendingSays.length) : "",
-    ].join(";");
-    const pendingKey = [...pendingById].map(([id, kind]) => id + ":" + kind).join(",") + "|" + [...todoIds].join(",") + "|" + localPendingResKey;
-    const activeWorkersKey = topics.map((t) => (t?.active_workers || []).map((n) => {
-      const w = workerByName.get(n);
-      const a = agentByName.get(n);
-      return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}`;
-    }).join(",")).join(";");
-    const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
-    const rowsKey = [topicRenderKey(), pendingKey, activeWorkersKey, pendingChatDeleteSig(), pinnedTopicsFingerprint(),
-      readCursorId, serverReadCursorId, topicFloorId, _sessionReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey].join("|");
-    if (_nextTopicRecentExpireAt && now > _nextTopicRecentExpireAt) invalidateCalicoThreadsMenu({ keepDomSig: true });
-    const nbColdLoading = isNotebookColdLoading();
-    const input = rowsKey + "|" + dayBounds() + "|" + nbColdLoading + "|" + (sup.earlier ? 1 : 0);
-    if (input === _thPopInputSig) return;
-    _thPopInputSig = input;
-
     const allRows = [];
     const pinSet = serverPinnedTopicKeySet();
     const empty = new Map();
-    _nextTopicRecentExpireAt = 0;
+    let nextExpireAt = 0;
     for (const topic of topics) {
       if (!topic?.root_id || isPendingChatDelete(topic.latest_id || topic.root_id)) continue;
       const th = topicThread(topic, empty);
@@ -228,7 +199,7 @@
       const recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
       if (recent) {
         const expiry = latestAt + recentMs;
-        _nextTopicRecentExpireAt = Math.min(_nextTopicRecentExpireAt || expiry, expiry);
+        nextExpireAt = Math.min(nextExpireAt || expiry, expiry);
       }
       const tier = hasBlockedWorker ? 0 : pending ? 1 : hasActiveWorker || hasCalicoBusy ? 2
         : unread && !isStub ? 3 : unread ? 3.5 : hasWaitingTimer ? 4
@@ -258,9 +229,45 @@
     const isActive = (r) => r.isPinned || r.inProgress || r.progress || r.unread || r.isRecentlyActive;
     const isActiveOpen = (r) => !r.isClosed && isActive(r);
     const activeRows = allRows.filter(isActiveOpen);
+    const inactiveRows = allRows.filter((r) => !isActiveOpen(r));
+    const pinnedActive = activeRows.filter((r) => r.isPinned);
+    const unpinnedActive = activeRows.filter((r) => !r.isPinned);
+    const shownActive = [...pinnedActive, ...unpinnedActive.slice(0, 20)];
+    const shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
+    return { allRows, activeRows, inactiveRows, shownActive, shownInactive, nextExpireAt };
+  }
+  function renderCalicoThreadsMenu(threadInfo, allEntries) {
+    if (!thPopList) return;
+    const now = Date.now();
+    const topics = sup.topics || [];
+    const { byName: workerByName } = getWorkerLookup();
+    const agentByName = getAgentByName();
+    const pendingById = new Map(activePending().map((p) => [p.id, pendingKindOf(p)]));
+    const todoIds = activeTodoIdSet(pendingSays.length ? chatEntries() : sup.entries);
+    const localPendingResKey = [
+      dismissedLocal.size ? [...dismissedLocal].join(",") : "",
+      pickedReplyOpts.size ? [...pickedReplyOpts.keys()].join(",") : "",
+      pendingSays.length ? String(pendingSays[pendingSays.length - 1]?._localId || pendingSays.length) : "",
+    ].join(";");
+    const pendingKey = [...pendingById].map(([id, kind]) => id + ":" + kind).join(",") + "|" + [...todoIds].join(",") + "|" + localPendingResKey;
+    const activeWorkersKey = topics.map((t) => (t?.active_workers || []).map((n) => {
+      const w = workerByName.get(n);
+      const a = agentByName.get(n);
+      return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}`;
+    }).join(",")).join(";");
+    const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
+    const rowsKey = [topicRenderKey(), pendingKey, activeWorkersKey, pendingChatDeleteSig(), pinnedTopicsFingerprint(),
+      readCursorId, serverReadCursorId, topicFloorId, _sessionReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey].join("|");
+    if (_nextTopicRecentExpireAt && now > _nextTopicRecentExpireAt) invalidateCalicoThreadsMenu({ keepDomSig: true });
+    const nbColdLoading = isNotebookColdLoading();
+    const input = rowsKey + "|" + dayBounds() + "|" + nbColdLoading + "|" + (sup.earlier ? 1 : 0);
+    if (input === _thPopInputSig) return;
+    _thPopInputSig = input;
+
+    const { allRows, activeRows, inactiveRows, shownActive, shownInactive, nextExpireAt } = collectNotebookTopicRows(now, { topics, workerByName, agentByName, pendingById, todoIds });
+    _nextTopicRecentExpireAt = nextExpireAt;
     const thCntEl = $("#np-threads-cnt");
     if (thCntEl) thCntEl.textContent = activeRows.length > 0 ? String(activeRows.length) : "";
-    const inactiveRows = allRows.filter((r) => !isActiveOpen(r));
     const stuckRowsCount = activeRows.filter((r) => r.hasBlockedWorker).length;
     const pendingRowsCount = activeRows.filter((r) => r.pending).length;
     const unreadRowsCount = activeRows.filter((r) => r.unread).length;
@@ -269,10 +276,7 @@
     _nbTopicPendingRows = pendingRowsCount;
     _nbTopicUnreadRows = unreadRowsCount;
     syncNotebookPendingIndicators();
-    const pinnedActive = activeRows.filter((r) => r.isPinned);
-    const unpinnedActive = activeRows.filter((r) => !r.isPinned);
-    const shownActive = [...pinnedActive, ...unpinnedActive.slice(0, 20)];
-    const shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
+    syncTopicStageUI(allRows);
     const rowSigOf = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
     // Stable DOM signature: intentionally excludes notesExpanded so CSS 0fr -> 1fr runs without DOM rebuild.
     const sig = JSON.stringify([
@@ -560,20 +564,13 @@
     const rootId = item.dataset.thPick;
     const rawRowTopic = item.dataset.thTopic || "";
     const rowTopic = cleanTopicText(typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(rawRowTopic) : rawRowTopic);
-    if (!rootId) {
-      openPinnedFallbackTopic(rowTopic);
-      return;
-    }
-    const focusId = item.dataset.thFocus || item.dataset.thLatest || rootId || "";
-    const urgentTone = item.dataset.thStuck === "1" ? "stuck" : (item.dataset.thPending === "1" ? "attn" : "");
-    const ret = captureNotesReturnTo();
-    DrawerShell.clearNotesOverlay();
-    openThreadDrawer(rootId, focusId, focusId, { ...(ret ? { returnTo: ret } : {}), ...(urgentTone ? { urgentTone } : {}), ...(rowTopic ? { fallbackTopic: rowTopic } : {}) });
+    if (activeThreadRoot && isSameActiveTopicTarget(rootId, rowTopic)) { exitTopicFilter(); return; }
+    if (!rootId) { openTopicByTitle(rowTopic); return; }
+    if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
+    enterTopicFilter(rootId, "", item.dataset.thLatest || "", { defaultBottom: true, fallbackTopic: rowTopic });
   });
 
 
-  var tdDrawer = $("#thread-drawer");
-  var tdBodyEl = $("#td-body");
   function escRegex(s) {
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
@@ -606,41 +603,3 @@
     _workerThreadMapCache = { key, map: out };
     return out;
   }
-
-  function _tdOpen(m, a, guarded = true) {
-    if (guarded) {
-      cancelPendingLazyWorkerOpen();
-      cancelPendingLazyFileOpen();
-    }
-    return runLazyThreadAction(m, a, { guarded });
-  }
-  function _tdCall(m, a, d) { const x = mountAppThreadIfRegistered(); return x ? x[m](...a) : d; }
-  function openThreadDrawer(...a) { return _tdOpen("openThreadDrawer", a); }
-  function openTopicByTitle(...a) { return _tdOpen("openTopicByTitle", a); }
-  function openPinnedFallbackTopic(...a) { return _tdOpen("openPinnedFallbackTopic", a); }
-  function openTopicFromSearch(...a) { return _tdOpen("openTopicFromSearch", a); }
-  function startNotesTopicRename(...a) { return _tdOpen("startNotesTopicRename", a); }
-  function toggleTopicPin(...a) { return _tdOpen("toggleTopicPin", a, false); }
-  function closeThreadDrawer(...a) { cancelPendingLazyThreadOpen(); return _tdCall("closeThreadDrawer", a); }
-  function renderThreadDrawer(...a) { return _tdCall("renderThreadDrawer", a); }
-  function syncThreadDrawer(...a) { return _tdCall("syncThreadDrawer", a); }
-  function refreshThreadWorkingLive(...a) { return _tdCall("refreshThreadWorkingLive", a); }
-  function reconcileThreadDrawerAfterTopicRevision(...a) { return _tdCall("reconcileThreadDrawerAfterTopicRevision", a); }
-  function isTopicRenameOrMergeActive() { return !!_tdCall("isTopicRenameOrMergeActive", [], false); }
-  function hideTopicMergeBar(...a) { return _tdCall("hideTopicMergeBar", a); }
-  function cancelNotesTopicRename(...a) { return _tdCall("cancelNotesTopicRename", a); }
-  function setThreadW(...a) { return _threadApi ? _threadApi.setThreadW(...a) : undefined; }
-  function applyThreadWidth(...a) { return _threadApi ? _threadApi.applyThreadWidth(...a) : undefined; }
-  function setThreadWide(...a) { return _tdCall("setThreadWide", a); }
-  function syncThreadComposerHint(...a) { return _tdCall("syncThreadComposerHint", a); }
-  function syncThreadSendBtn(...a) { return _tdCall("syncThreadSendBtn", a); }
-  function setThreadDraft(...a) { return _tdCall("setThreadDraft", a); }
-  function migrateThreadDraft(...a) { return _tdCall("migrateThreadDraft", a); }
-  function growThreadInput(...a) { return _tdCall("growThreadInput", a); }
-  function updateThreadTargetBanner(...a) { return _tdCall("updateThreadTargetBanner", a); }
-  function activeThreadTopic() { return _tdCall("activeThreadTopic", [], null); }
-  function captureThreadPage() { return _tdCall("captureThreadPage", [], null); }
-  function extractThreadWorkers(...a) { return _tdCall("extractThreadWorkers", a, []); }
-  function renderThreadWorkers(...a) { return _tdCall("renderThreadWorkers", a); }
-  function focusNodeInDrawer(...a) { return _tdCall("focusNodeInDrawer", a); }
-  function locateFromDrawer(...a) { return _tdCall("locateFromDrawer", a); }

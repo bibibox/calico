@@ -19,12 +19,10 @@ const assert = require("assert/strict");
 
 const webBundle = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs"));
 const appSrc = webBundle.readWebAppJS(process.argv[1]);
-const threadSrc = webBundle.readWebAppThreadJS(process.argv[1]);
 const cssSrc = webBundle.readWebAppCSS(process.argv[1]);
 
-// CSS contract checks for terminal viewport scrollback & drawer content-visibility.
+// CSS contract checks for terminal viewport scrollback.
 assert.ok(cssSrc.includes(".screen .xterm-viewport") && cssSrc.includes("overflow-y: auto !important"), "terminal viewport enables native vertical scrollback");
-assert.ok(cssSrc.includes("#td-list > .td-node:nth-last-child(n+31)") && cssSrc.includes("contain-intrinsic-size: auto none auto 5.5rem"), "off-screen drawer nodes use content-visibility: auto with contain-intrinsic-size");
 
 const VOID_TAGS = new Set(["IMG", "INPUT", "BR", "HR", "META", "LINK", "PATH", "CIRCLE", "RECT", "ELLIPSE"]);
 
@@ -675,7 +673,6 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "boot marker present");
 topicFixture.install(ctx);
 vm.runInContext(topicFixture.instrument(appSrc.replace(marker, hook + "\n" + marker)), ctx);
-vm.runInContext(threadSrc, ctx, { filename: "web/app-thread.js" });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const mkEntry = (n, role, text, extra = {}) => ({
@@ -785,83 +782,9 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(addedSpan._qsaCalls, 0, "global MutationObservers must skip #screen/.xterm-rows without scanning children");
 
   // ═══════════════════════════════════════════════════════════════════════
-  // 2) P1: Big Topic Focus Drawer (#td-list) Keyed Incremental DOM Patch
-  // ═══════════════════════════════════════════════════════════════════════
-  T.setView("calico");
-  const tdList = getEl("#td-list");
-  let tdInnerWrites = 0;
-  tdList._onInnerWrite = () => { tdInnerWrites++; };
-
-  // Seed a 100-message reply chain rooted at e1.
-  const entries100 = [mkEntry(1, "user", "话题起点：性能回归压测讨论")];
-  for (let i = 2; i <= 100; i++) {
-    entries100.push(mkEntry(i, i % 2 === 0 ? "calico" : "user", "抽屉第 " + i + " 条回复内容", {
-      re: { entry: "e" + (i - 1), who: i % 2 === 0 ? "你" : "Calico", text: "prev" },
-    }));
-  }
-  T.setSup({ router: { status: "idle", alive: true }, entries: entries100, workers: [], pending: [], pinned: [] });
-  T.renderSuper({ force: true });
-  T.openThreadDrawer("e1", "e100", "e100", { immediate: true });
-  assert.equal(tdInnerWrites, 0, "real DOM path must NEVER write #td-list.innerHTML");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, "initial 100-msg drawer mount is 1 bulk mount");
-
-  const snapTd100 = [...tdList.querySelectorAll(".td-node")];
-  assert.equal(snapTd100.length, 100, "100 .td-node items mounted");
-
-  // Send optimistic user reply in drawer -> 100/100 existing .td-node refs preserved!
-  const pSend = T.sendSuper("抽屉内增量发送测试", { entry: "e100", who: "Calico", text: "prev" }, false, "cid-td-1", { scrollBottom: false });
-  await wait(10);
-  const nodesAfterOpt = [...tdList.querySelectorAll(".td-node")];
-  assert.equal(nodesAfterOpt.length, 101, "optimistic drawer node appended");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, "optimistic send must NOT full-rebuild #td-list");
-  assert.equal(tdList._tdPatchStats.lastAdded, 1, "only 1 node added");
-  assert.equal(tdList._tdPatchStats.lastReused, 100, "all 100 prior drawer nodes reused");
-  for (let i = 0; i < 100; i++) {
-    assert.strictEqual(nodesAfterOpt[i], snapTd100[i], "drawer DOM node identity preserved at " + i);
-  }
-  const optTdNode = nodesAfterOpt[100];
-  await pSend;
-
-  // SSE promotes optimistic reply to persisted e501 AND delivers Calico reply e502!
-  const entries102 = [
-    ...entries100,
-    mkEntry(501, "user", "抽屉内增量发送测试", { client_msg_id: "cid-td-1", re: { entry: "e100", who: "Calico", text: "prev" } }),
-    mkEntry(502, "calico", "抽屉 SSE 实时回推，验证旧节点 100% 复用", { re: { entry: "e501", who: "你", text: "抽屉内增量发送测试" } }),
-  ];
-  liveES.emit("super", { router: { status: "idle", alive: true }, entries: entries102, workers: [], pending: [], pinned: [] });
-  const nodesAfterSse = [...tdList.querySelectorAll(".td-node")];
-  assert.equal(nodesAfterSse.length, 102, "Calico reply appended in drawer");
-  assert.equal(tdInnerWrites, 0, "SSE drawer updates must NEVER write #td-list.innerHTML");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, "SSE drawer updates must NEVER full-rebuild");
-  for (let i = 0; i < 100; i++) {
-    assert.strictEqual(nodesAfterSse[i], snapTd100[i], "all 100 initial drawer nodes remain strictly identical after SSE");
-  }
-  assert.strictEqual(nodesAfterSse[100], optTdNode, "optimistic user drawer node promoted in-place via promotedPendingKeys");
-  assert.equal(nodesAfterSse[100].dataset.entryId, "e501", "promoted drawer node received server entry id");
-  assert.ok(nodesAfterSse[100].querySelector(".td-node-acts"), "promoted drawer node gained reply/locate actions");
-
-  // Appending a sibling branch (replying to e50 instead of e502) adds ONLY the new branch node
-  // with .is-branch + .td-branch-break while reusing ALL 102 prior DOM nodes untouched!
-  const entries103 = [
-    ...entries102,
-    mkEntry(503, "user", "从 e50 另起兄弟分支，验证旧节点 100% 复用", { re: { entry: "e50", who: "Calico", text: "prev" } }),
-  ];
-  liveES.emit("super", { router: { status: "idle", alive: true }, entries: entries103, workers: [], pending: [], pinned: [] });
-  const nodesAfterBranch = [...tdList.querySelectorAll(".td-node")];
-  assert.equal(nodesAfterBranch.length, 103, "sibling branch node appended");
-  assert.equal(tdList._tdPatchStats.fullRebuilds, 1, "branch append must NEVER full-rebuild #td-list");
-  assert.equal(tdList._tdPatchStats.lastAdded, 1, "branch append adds exactly 1 node");
-  assert.equal(tdList._tdPatchStats.lastReused, 102, "all 102 prior drawer nodes reused untouched (rail break handled purely via CSS :has)");
-  for (let i = 0; i < 102; i++) {
-    assert.strictEqual(nodesAfterBranch[i], nodesAfterSse[i], "prior drawer node identity preserved on branch append at " + i);
-  }
-  assert.ok(nodesAfterBranch[102].classList.contains("is-branch"), "appended sibling branch node marked .is-branch");
-  assert.ok(nodesAfterBranch[102].querySelector(".td-branch-break"), "appended sibling branch node renders .td-branch-break");
-  T.closeThreadDrawer({ immediate: true });
-
-  // ═══════════════════════════════════════════════════════════════════════
   // 3) P1: captureCalicoAnchor O(1) elementsFromPoint + scroll-settle
   // ═══════════════════════════════════════════════════════════════════════
+  T.setView("calico");
   const threadBox = getEl("#super-thread");
   const scroller = threadBox.parentElement;
   // Seed 200 messages with synthetic geometry for anchor verification.

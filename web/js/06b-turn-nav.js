@@ -17,7 +17,10 @@
     seq: 0, fetching: false, retryAt: 0, fills: 0,
     leaveTimer: 0, aimTimer: 0, raf: 0,
     pinsRef: null, pins: new Set(),
+    th: null, scope: "", // the topic shown in place of the chat: its ticks cover what is loaded of it, and grow as it pages
   };
+  const turnNavEntries = () => (turnNav.th ? turnNav.th.list || [] : chatEntries());
+  const turnNavNewer = () => (turnNav.th ? !!turnNav.th.hasNewer : canLoadNewer());
 
   // My messages and Calico replies over a contiguous run of entries, plus the entry numbers the run
   // covers whatever their role. The timeline folds an in-place reply under what it answers; it is still mine.
@@ -94,11 +97,11 @@
     turnNavMore();
   }
   // The main view's loaded range is authoritative over whatever the nav paged in.
-  function turnNavLocal(entries = chatEntries()) {
-    const local = turnNavRecords(entries);
-    local.hasOlder = canLoadOlder();
-    local.hasNewer = canLoadNewer();
-    const k = turnNavMerge(turnNav.k, local);
+  function turnNavLocal(entries = turnNavEntries()) {
+    const local = turnNavRecords(entries), topic = !!turnNav.th;
+    local.hasOlder = !topic && canLoadOlder();
+    local.hasNewer = !topic && canLoadNewer();
+    const k = topic ? local : turnNavMerge(turnNav.k, local);
     if (k === local) turnNav.fills = 0; // a fresh stretch may fill afresh
     turnNavSet(k);
   }
@@ -162,18 +165,22 @@
     turnNavSet(next);
   }
 
-  function syncTurnNav() {
+  function syncTurnNav(th = null) { // th: the topic shown
     if (!turnNav.ready || view !== "calico") return;
-    if (sup.chat_revision !== turnNav.rev) {
+    const scope = activeThreadRoot || "";
+    turnNav.th = scope ? th || {} : null;
+    if (sup.chat_revision !== turnNav.rev || scope !== turnNav.scope) {
       turnNav.rev = sup.chat_revision;
+      turnNav.scope = scope;
+      turnNav.readN = 0;
       turnNav.k = null;
       turnNav.free = false;
       turnNav.localKey = "";
       turnNav.seq++;
       turnNavHide();
     }
-    const entries = chatEntries(), last = entries.length - 1;
-    const key = `${entries.length}|${entries[0]?.id}|${entries[last]?.id}|${canLoadOlder()}|${canLoadNewer()}`;
+    const entries = turnNavEntries(), last = entries.length - 1;
+    const key = `${entries.length}|${entries[0]?.id}|${entries[last]?.id}|${canLoadOlder()}|${turnNavNewer()}`;
     const pinned = activePinned();
     const pinsChanged = pinned !== turnNav.pinsRef;
     if (pinsChanged) {
@@ -192,7 +199,7 @@
 
   // Entry number at the reading line (Infinity at the live bottom), hit-tested rather than scanned.
   function turnNavReadN(sc) {
-    if (!canLoadNewer() && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 4) return Infinity;
+    if (!turnNavNewer() && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 4) return Infinity;
     const box = $("#super-thread"), r = sc.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + Math.min(sc.clientHeight * 0.28, 132);
     for (const dy of [0, 24, -24, 48]) {

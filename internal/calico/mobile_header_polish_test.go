@@ -54,10 +54,10 @@ assert.ok(
   "mobile <=760px hides kind pill and router model so status and context stay clean",
 );
 
-// 1d) Deprecated #crew top strip CSS removed while keeping mobile .td-workers padding
+// 1d) Deprecated #crew top strip CSS removed
 assert.ok(
-  !cssSrc.includes(".crew .chip") && !cssSrc.includes(".crew.is-no-kind") && cssSrc.includes(".td-workers { padding: 4px 14px 10px 16px; }"),
-  "deprecated mobile .crew chip rules removed while .td-workers mobile spacing stays intact",
+  !cssSrc.includes(".crew .chip") && !cssSrc.includes(".crew.is-no-kind"),
+  "deprecated mobile .crew chip rules removed",
 );
 
 // 1e) On 390px the option row wraps whole capsules via flex-wrap and allows

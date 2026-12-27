@@ -57,7 +57,7 @@ for (const [label, html] of [["web/index.html", webHtml]]) {
   assert.equal(html.includes('id="sel-quote-btn"') && html.includes('id="sel-share-btn"'), true, label + ": desktop pop has both quote and share buttons");
   assert.equal(html.includes('class="sel-quote-sep" role="separator" aria-orientation="vertical"'), true, label + ": desktop pop separates actions with vertical hairline");
   assert.equal(html.includes('id="sel-quote-bar-btn"') && html.includes('id="sel-quote-bar-share"'), true, label + ": main touch bar has both quote and share buttons");
-  assert.equal(html.includes('id="td-sel-quote-bar-btn"') && html.includes('id="td-sel-quote-bar-share"'), true, label + ": drawer touch bar has both quote and share buttons");
+  assert.equal(html.includes('id="td-sel-quote-bar-btn"'), false, label + ": retired drawer touch bar is absent");
   assert.equal(html.includes("sqb-lbl-short"), false, label + ": no phone-only short labels (Calico has no narrow layout)");
   assert.equal(html.includes('id="share-card-modal"'), false, label + ": first screen keeps share-card modal lazy");
 }
@@ -784,28 +784,6 @@ function runSelectionRuntime(label, appSrc) {
   assert.equal(shareCalls.length, 2, label + ": mobile share triggers once (synthetic click deduped)");
   assert.equal(extractMdFromShareCard(shareCalls[1].opts.selectionSnapshot), "Keep **formatting**", label + ": mobile share keeps captured Markdown across WebKit collapse");
   assert.equal(quoteCalls.length, 0, label + ": tapping share button inside bar never leaks to bar container quote handler");
-
-  // 4e) Thread drawer touch bar share button
-  drawerOpen = true;
-  tdDrawer.hidden = false;
-  advance(600);
-  const fragTd = makeEl("#fragment", { children: [makeEl("p", { children: ["Drawer ", makeEl("code", { children: ["excerpt"] })] })] });
-  const rTd = makeRange(tdNode2Text.firstChild, tdNode2Text.firstChild, fragTd);
-  activeSel = {
-    isCollapsed: false, rangeCount: 1,
-    toString: () => "Drawer excerpt",
-    getRangeAt: () => rTd,
-    removeAllRanges() { this.isCollapsed = true; this.rangeCount = 0; },
-  };
-  docObj.dispatch("selectionchange");
-  advance(120);
-  assert.equal(tdBar.classList.contains("is-open"), true, label + ": drawer selection opens #td-sel-quote-bar");
-  tdBarShareBtn.dispatch("touchstart", { target: tdBarShareBtn, touches: [{ clientX: 320, clientY: 720 }] });
-  tdBarShareBtn.dispatch("touchend", { target: tdBarShareBtn, changedTouches: [{ clientX: 320, clientY: 720 }] });
-  tdBarShareBtn.dispatch("click", { target: tdBarShareBtn });
-  assert.equal(shareCalls.length, 3, label + ": drawer share triggers once");
-  assert.equal(shareCalls[2].entryId, "e2", label + ": drawer share targets drawer entry");
-  assert.equal(extractMdFromShareCard(shareCalls[2].opts.selectionSnapshot), "Drawer \x60excerpt\x60", label + ": drawer share preserves inline code");
 }
 
 runSelectionRuntime("web/app.js", webAppJS);

@@ -18,7 +18,7 @@
       });
     }
     const prevCalicoId = superLastCalicoId, wasBusy = !!superBusyShown;
-    const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {});
+    const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {}, ctx);
     const gotNewCalicoReply = superLastCalicoId !== prevCalicoId && !!(prevCalicoId || wasBusy);
     const busyInfo = anchorWin ? null : rawBusyInfo;
     const busy = busyInfo?.text || null;
@@ -157,7 +157,7 @@
       if (wrapAfter) syncWorkingHealthExtra(wrapAfter);
       if (busyInfo.health === "slow" || busyInfo.health === "stuck") scheduleRouterHealthTick();
       if (!ctx.wasWorking) {
-        if (view === "calico" && !ctx.drawerSideBySide && !document.hidden && !prefersReducedMotion()) {
+        if (view === "calico" && !document.hidden && !prefersReducedMotion()) {
           const enterDelay = busyInfo.enterDelay || "";
           wk._enterDelayUntil = enterDelay === "pick" ? performance.now() + 140 : 0;
           if (wk.dataset) {
@@ -182,11 +182,11 @@
           }
         }
       }
-      if (busyInfo.rotating && !ctx.drawerSideBySide) scheduleSuperWorkingRotate();
+      if (busyInfo.rotating) scheduleSuperWorkingRotate();
       else stopSuperWorkingRotate();
     } else {
       stopSuperWorkingRotate();
-      if (!activeThreadRoot || $("#td-working")?.hidden) stopRouterHealthTick();
+      stopRouterHealthTick();
       syncWorkingHealthExtra(wk.querySelector?.(".wk-wrap"));
       if (wk._enterTimer) { clearTimeout(wk._enterTimer); wk._enterTimer = 0; }
       wk._enterDelayUntil = 0;
@@ -282,7 +282,7 @@
   function resolveSuperLiveVisibility(calicoEl, scroller, {
     atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
   }) {
-    const liveVisibleMain = view === "calico"
+    const liveVisibleMain = view === "calico" && !activeThreadRoot // a topic is up in its place
       && !cachePreAuth
       && !isLoginVisible()
       && !document.hidden
@@ -335,7 +335,7 @@
         && prevMarkerStale && (!hydratedFromCache || liveSuperSynced)) {
         const latestLiveId = latestPersistedEntryId(liveEntries);
         if (latestLiveId && entryIdNum(latestLiveId) > prevCurN) {
-          commitChatRead(latestLiveId, { immediate: false, skipThreadsRender: true });
+          commitChatRead(latestLiveId, { immediate: false, timelineOnly: true, skipThreadsRender: true });
         }
       }
       const unreadNow = computeUnreadInfo(liveEntries, readCursorId);
@@ -364,25 +364,19 @@
       if (activeThreadRoot && !knownThreadInfo.allThreads.has(activeThreadRoot) && activeThreadAnchor) {
         const migrated = knownThreadInfo.allMsgToRoot.get(activeThreadAnchor);
         if (migrated && knownThreadInfo.allThreads.has(migrated)) {
-          if (tdDraftRoot === activeThreadRoot) {
-            migrateThreadDraft(activeThreadRoot, migrated);
-            tdDraftRoot = migrated;
-          }
-          if (tdOpenFocus && tdOpenFocus.rootId === activeThreadRoot) {
-            tdOpenFocus.rootId = migrated;
-            tdOpenFocus.awaitingRootLoad = false;
-          }
           activeThreadRoot = migrated;
+          syncTopicFilterHash(migrated);
         }
       }
     }
     return { curThreadInfo, knownThreadInfo };
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr, topicFilterKey = "" }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
+      topicFilterKey,
       entriesFingerprint(allEntries),
       msgCtx.sig,
       sessionUnreadMarkerId
@@ -408,6 +402,7 @@
       delegateDecisionPrefSig(),
       superThreadWorkerFingerprint(),
       pendingAskSig(),
+      topicReadsSig(),
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
       routerOutageErr ? `${routerOutageErr.code}:${routerOutageErr.kind || ""}:${routerOutageErr.at || ""}` : "",
@@ -911,13 +906,14 @@
       const timerLabel = cleanTimerQuotePreview(q.text || "");
       const hasTopic = !!(hasExplicitTopic && topicTitle);
       const timerRedundant = !!(hasTopic && timerLabel && isThreadPreviewRedundant(timerLabel, topicTitle, fullTitle));
-      const subLabel = hasTopic ? (timerLabel && !timerRedundant ? timerLabel : timerTag) : timerLabel;
-      const body = hasTopic
+      const showTopic = hasTopic && !opts?.hideTopicTitle, tipSub = hasTopic ? (timerLabel && !timerRedundant ? timerLabel : timerTag) : timerLabel;
+      const subLabel = showTopic ? tipSub : timerLabel;
+      const body = showTopic
         ? `<span class="re-topic">${esc(topicTitle)}</span><span class="re-snip">${esc(subLabel)}</span>`
         : (subLabel
           ? `<span class="re-who">${esc(timerTag)}</span><span class="re-snip">${esc(subLabel)}</span>`
           : `<span class="re-who">${esc(timerTag)}</span>`);
-      const tip = hasTopic ? `${topicTitle} · ${subLabel}` : (subLabel ? `${timerTag} · ${subLabel}` : timerTag);
+      const tip = hasTopic ? `${topicTitle} · ${tipSub}` : (subLabel ? `${timerTag} · ${subLabel}` : timerTag);
       const timerCls = "re is-timer-quote";
       if (openRoot) {
         return `<button type="button" class="${timerCls}" data-open-thread="${esc(openRoot)}" data-focus-msg="${esc(eKey)}" aria-expanded="false" title="${esc(tip)}">${body}${chevTail}</button>`;
@@ -1019,9 +1015,9 @@
     return `<div class="${reCls}${linkTopicBarCls}"${linkToneAttr} title="${esc(tip)}">${body}</div>`;
   }
 
-  function buildSuperUserItem(e, eKey, at, eRoot, qi, st) {
+  function buildSuperUserItem(e, eKey, at, eRoot, qi, st, hideTopicTitle = false) {
     // qi may be a sticky reuse; the shown author is resolved per render.
-    const qSig = qi ? `${qi.sig}|${quoteWhoLabel(qi.q?.who)}` : "";
+    const qSig = qi ? `${qi.sig}|${quoteWhoLabel(qi.q?.who)}${hideTopicTitle ? "|ht:1" : ""}` : "";
     const srcSig = `${e.source_label || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, st.inPlaceByTarget, st.threadInfo, st.knownThreadInfo, st.inPlaceCalicoReplies, st.nextVisibleId);
     const vidVerSig = VIDEO_EXT.test(e.text || "") ? `|vf:${failedMediaVideosVer}` : "";
@@ -1031,7 +1027,12 @@
     const isSilentAck = ms?.kind === "silent_ack";
     const hasReaction = !!(ms && (ms.kind === "reaction" || (ms.kind === "silent_ack" && Array.isArray(ms.reactions) && ms.reactions.some((r) => !r.implicitSilentAck))));
     const isMsgState = !!ms && ms.kind !== "silent_ack" && ms.kind !== "reaction";
-    const replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    let replyJump = (!ms || ms.kind === "reaction") && e.id && st.crossFloorReplies ? (st.crossFloorReplies.get(e.id) || null) : null;
+    if (replyJump) {
+      const infos = [st.knownThreadInfo, st.threadInfo], jr = infos.map((i) => i?.allMsgToRoot.get(replyJump.replyId)).find(Boolean) || eRoot;
+      const jTh = jr && infos.map((i) => i?.allThreads.get(jr)).find(Boolean), jTp = st.topicByRoot.get(jr);
+      if (jTh && !jTp?.closed && isTopicVisuallyUnread(jTh, jTp)) replyJump = { ...replyJump, unread: true };
+    }
     const rjSig = replyJumpSig(replyJump);
     const cmtQuote = e.id ? getInlineCommentQuote(e.id) : "";
     const cmtHasBody = !!(e.id && (getInlineDraft(e.id).trim() || getInlineFiles(e.id).length));
@@ -1041,7 +1042,7 @@
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
     const msgSig = `u:${curLang()}:${srcSig}${vidVerSig}|${e.text || ""}`;
     const sig = `u|${e.id || ""}|${at}|${isPinned ? 1 : 0}|ms:${msSig}|rj:${rjSig}|ip:${inPlaceHtml}|cm:${cmtSig}|${eRoot}|${st.curDayStamp}|q:${qSig}|${msgSig}`;
-    const renderQuote = () => renderSuperQuoteHtml(qi, e, st.entryById, st.threadInfo, st.knownThreadInfo);
+    const renderQuote = () => renderSuperQuoteHtml(qi, e, st.entryById, st.threadInfo, st.knownThreadInfo, { hideTopicTitle });
     const renderFoot = () => mineActs(e, at, isPinned, eRoot);
     return {
       key: eKey,
@@ -1582,7 +1583,11 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr, topicFiltered = false, topicAfterItems = null }) {
+    if (topicFiltered) {
+      items.push(...topicAfterItems);
+      return;
+    }
     if (!anchorWin && !onbActiveNow && !isEmptyChat && shouldShowMobileNudge()) {
       let userTurns = 0, calicoReplies = 0, lastRole = "";
       for (let i = 0; i < allEntries.length; i++) {
@@ -1619,13 +1624,21 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerOutageErr } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerOutageErr, topicFiltered = false, activeTopicTh = null } = ctx;
     const items = [];
-    if (olderShowRow) {
+    const topicPages = topicFiltered ? getTopicSlicePageItems(activeTopicTh) : null;
+    if (topicFiltered) {
+      items.push(...topicPages.beforeItems);
+    } else if (olderShowRow) {
       items.push({ key: "__earlier__", sig: "earlier|" + curLang(), render: () => earlierRowHTML("loading") });
     }
-    if (isEmptyChat) stickyRenderedQuotes.clear();
-    if (onbActiveNow || isEmptyChat) {
+    if (isEmptyChat && !topicFiltered) stickyRenderedQuotes.clear();
+    if (topicFiltered && !allEntries.length) {
+      if (!topicPages.beforeItems.length) {
+        const emptyLbl = tx("topic.emptySlice", "这个话题下暂无消息");
+        items.push({ key: "__topic_empty__", sig: `te|${curLang()}|${emptyLbl}`, render: () => `<div class="thread-empty">${esc(emptyLbl)}</div>` });
+      }
+    } else if (!topicFiltered && (onbActiveNow || isEmptyChat)) {
       if (onbActiveNow) {
         items.push({
           key: "__onboarding__",
@@ -1655,6 +1668,7 @@
         inPlaceByTarget: indexSuperInPlaceReceipts(allEntries, [knownEntries, anchorWin?.inPlaceEntries]),
         inPlaceCalicoReplies: indexInPlaceCalicoReplies(allEntries, knownEntries),
         crossFloorReplies: computeCrossFloorReplyMap(allEntries, knownEntries || allEntries),
+        topicByRoot: new Map((sup.topics || []).map((t) => [t?.root_id, t])),
         actionPendIds: actionPendIds || activeCardPendingIdSet(),
         pinIds: new Set(pinList.map((p) => p.id)),
         renderedVisibleKeys: new Set(),
@@ -1679,6 +1693,7 @@
       const attachedSpawns = computeSuperAttachedSpawns(allEntries, curThreadInfo, workerByNameMap, latestSpawns);
       st.workerByNameMap = workerByNameMap;
       st.attachedSpawnsByCalico = attachedSpawns.byCalicoKey;
+      const fRoot = topicFiltered ? activeTopicTh?.rootId || activeThreadRoot : "", fKey = topicFiltered ? activeTopicKey(activeTopicTh) : "";
       const seenDayKeys = new Set();
       let lastAt = 0;
       let unreadSepBefore = false;
@@ -1688,7 +1703,9 @@
       const shownIdx = [];
       for (let ei = 0; ei < allEntries.length; ei++) {
         const e = allEntries[ei];
-        if (isHiddenSuperEntry(e)) continue;
+        // In a topic, an answer given in place whose own message is off this page shows as a message.
+        const isOrphanInPlace = topicFiltered && e?.role === "user" && e.in_place && e.re?.entry && !entryById.has(e.re.entry);
+        if (isHiddenSuperEntry(e) && !isOrphanInPlace) continue;
         if (e.role === "event" && e.tone === "spawn") {
           const spRef = String(e.ref || "").trim();
           if (attachedSpawns.attachedSpawnKeys.has(entryKey(e) || ("__idx:" + ei)) || (spRef && latestSpawns.get(spRef) !== (entryKey(e) || e))) continue;
@@ -1701,7 +1718,7 @@
         const e = allEntries[ei];
         const eKey = entryKey(e) || ("__idx:" + ei);
         st.nextVisibleId = allEntries[shownIdx[si + 1]]?.id || "";
-        if (sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
+        if (!topicFiltered && sessionUnreadMarkerId && e.id === sessionUnreadMarkerId) {
           const uId = e.id;
           const uCnt = countEntriesFromMarker(allEntries, uId);
           const uRead = computeUnreadInfo(liveChatEntries(), readCursorId).count === 0;
@@ -1762,13 +1779,25 @@
         const curTopicId = explicitTopicKey
           ? ("t:" + explicitTopicKey)
           : (eRoot && curThObj && curThObj.totalCount >= 2 ? ("r:" + eRoot) : "");
-        const qi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        const rawQi = talk ? analyzeSuperQuote(e, ei, sepSinceTalk, st) : null;
+        // In topic-filtered stage, the bar above the chat already names the current topic; suppress redundant synthesized topic-only bars.
+        const qi = (topicFiltered && rawQi?.synthesizedTopic && !rawQi.isExcerpt && !rawQi.isExternalQuote && !rawQi.isWorkerQuote)
+          ? null
+          : rawQi;
         const qiTopicKey = qi ? normalizeTopicKey(qi.topicTitle || explicitTopic) : "";
+        let sameFilterQuote = false; // it quotes the topic shown, whose name the bar has
+        if (topicFiltered && qi && !qi.synthesizedTopic && !qi.isExternalQuote) {
+          const tid = qi.targetId, infos = [knownThreadInfo, curThreadInfo], pick = (f) => infos.map(f).find(Boolean);
+          const tr = tid ? pick((i) => i.allMsgToRoot.get(tid)) || "" : "";
+          const tk = normalizeTopicKey((tid && (entryById.get(tid) || pick((i) => i.byId.get(tid)))?.topic) || (tr && pick((i) => i.allThreads.get(tr))?.topic) || "");
+          const qk = normalizeTopicKey(qi.topicTitle);
+          sameFilterQuote = tk && fKey ? tk === fKey : tr && fRoot ? tr === fRoot : (!!fKey && qk === fKey) || (!!fRoot && qi.openRoot === fRoot && (!fKey || !qk));
+        }
         const shownTopicId = qiTopicKey ? ("t:" + qiTopicKey) : curTopicId;
         const isSameShownTopic = !!(shownTopicId && st.lastDayShownTopicId && st.lastDayShownTopicId === shownTopicId);
         const topicBarCont = !!(e.role === "calico" && qi?.synthesizedTopic && isSameShownTopic);
-        const topicPillSwitch = !!(e.role === "calico" && qi && !qi.synthesizedTopic && !qi.isExcerpt && !qi.isExternalQuote && !qi.isWorkerQuote && qi.hasExplicitTopic && qi.topicTitle && !isSameShownTopic);
-        const hideSameTopicTitle = !!(e.role === "calico" && qi && !qi.synthesizedTopic && !qi.isExternalQuote && !qi.isWorkerQuote && isSameShownTopic);
+        const topicPillSwitch = !!(e.role === "calico" && qi && !qi.synthesizedTopic && !qi.isExcerpt && !qi.isExternalQuote && !qi.isWorkerQuote && qi.hasExplicitTopic && qi.topicTitle && !isSameShownTopic && !sameFilterQuote);
+        const hideSameTopicTitle = !!(qi && !qi.synthesizedTopic && !qi.isExternalQuote && (sameFilterQuote || (e.role === "calico" && !qi.isWorkerQuote && isSameShownTopic)));
         const hasDecisionCard = e.role === "calico" && ((Array.isArray(e.options) && e.options.length > 0) || !!e.check);
         const hasSourceBadge = !!cleanSourceBadgeLabel(e.source_label);
         const curSenderKey = e.role === "calico" ? calicoSenderKey(e) : "";
@@ -1795,7 +1824,7 @@
           : null;
 
         if (e.role === "user") {
-          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st));
+          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st, hideSameTopicTitle));
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.lastUser = eKey; st.sinceUser = 0; st.lastEvent = ""; st.lastEventId = ""; st.sinceCalico++; st.lastTalkRoot = eRoot; st.lastTalkTopicId = curTopicId;
@@ -1823,7 +1852,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr, topicFiltered, topicAfterItems: topicPages?.afterItems });
     return items;
   }
 
@@ -1910,7 +1939,6 @@
           if (sub && !sub.classList.contains("flash")) sub.classList.add("flash");
         }
       }
-      if (activeThreadRoot) syncThreadDrawer();
       if (!domLayoutChanged && !needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCalicoEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -1920,7 +1948,6 @@
       syncActiveFileMarks(box, ctx.openFilePathNow);
       syncCitePillMarks(box);
       syncActiveThreadMarks(ctx.knownThreadInfo, { skipMenu: true });
-      if (activeThreadRoot) syncThreadDrawer();
       if (!needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCalicoEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
@@ -2228,8 +2255,22 @@
     return null;
   }
 
+  // What the list shows: the whole chat, or the topic shown in place (17-topic-view.js).
+  function resolveSuperEntriesForRender() {
+    const rawEntries = chatEntries(), topicFiltered = !!activeThreadRoot;
+    if (topicFiltered) syncThreadTopicTail();
+    const knownEntries = allKnownEntries();
+    const slice = topicFiltered ? resolveFilteredSuperEntries(knownEntries, computeReplyThreads(knownEntries)) : null;
+    const allEntries = slice ? slice.entries : rawEntries, activeTopicTh = slice?.th || null;
+    const topicFilterKey = topicFiltered
+      ? `tf:${activeThreadRoot}:${tdLoadingRoot ? 1 : 0}:${tdPageBusy}:${tdPageError}:${activeTopicTh?.hasOlder ? 1 : 0}:${activeTopicTh?.hasNewer ? 1 : 0}:${slice.memOlderCount}`
+      : "";
+    return { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey };
+  }
+
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
+    if (pendingTopicSwitch?.skelEl) { pendingTopicSwitch.dirty = true; return; }
     const force = opts === true || !!opts?.force;
     const forceBottom = !!opts?.scrollBottom;
     if (forceBottom && opts?.scrollSeq !== ScrollController.progSeq) {
@@ -2242,18 +2283,14 @@
     const restore = opts?.restore || null;
     const box = $("#super-thread"), wk = $("#super-working");
     const scroller = box.parentElement;
-    const drawerSideBySide = isDesktopThreadSideBySide();
-    const activeInlineMain = (() => {
-      const f = getActiveInlineFocus();
-      return f && !f.inDrawer ? f : null;
-    })();
-    const scrollLock = !forceBottom ? getCalicoScrollLock(box) : null;
-    const drawerFreezeMain = !forceBottom && (isDesktopDrawerFreezingMain() || (!restore && (!!activeInlineMain || !!scrollLock)));
+    const activeInlineMain = getActiveInlineFocus();
+    const scrollLock = !forceBottom && !opts?.opened ? getCalicoScrollLock(box) : null; // a view just opened has no place to hold yet
+    const drawerFreezeMain = !forceBottom && (!restore && (!!activeInlineMain || !!scrollLock));
     const holdRestore = !forceBottom && (restore || ScrollController.layoutLock?.snap || ScrollController.activeRestore());
     const scrolling = ScrollController.smoothScrolling || calicoTouchActive || calicoScrolling;
     const initialBottomLock = !forceBottom && !holdRestore && !activeThreadRoot && !anchorWin && !scrollLock
       && ScrollController.isBottomInitialAnchor();
-    const stickBottomLock = !forceBottom && !holdRestore && (!activeThreadRoot || isDesktopMainFocused()) && !anchorWin && !scrollLock
+    const stickBottomLock = !forceBottom && !holdRestore && !anchorWin && !scrollLock
       && ScrollController.isForceBottomActive();
     const activeJumping = !!activeJump;
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
@@ -2293,7 +2330,7 @@
     const wasSilentAck = !wk.hidden && !!wk.classList?.contains?.("is-ack-flash");
     const prevBusy = wasWorking ? (wk.querySelector?.(".wk-t")?.textContent ?? wk.textContent) : "";
     const r = sup.router || {};
-    const allEntries = chatEntries();
+    const { rawEntries, knownEntries, topicFiltered, allEntries, activeTopicTh, topicFilterKey } = resolveSuperEntriesForRender();
     reconcileStaleReplyTo(allEntries);
     for (const e of allEntries) {
       const local = e.id && e.pick && pickedReplyOpts.get(e.id);
@@ -2323,14 +2360,13 @@
       : null;
 
     const { busy, busyChanged, topBarChanged } = syncSuperChrome(r, allEntries, wk, opts, {
-      drawerSideBySide, wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide,
+      wasWorking, wasSilentAck, prevBusy, ensureLiveAnchor, onBeforeWorkingShow, onBeforeWorkingHide, activeTopicTh,
     });
     const wkMountedNow = (wasWkHidden || wasWkCollapsing) && !wk.hidden && !superSilentAckCollapsing;
     const wkHiddenNow = !wasWkHidden && !!wk.hidden;
-    const isEmptyChat = !allEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
-    const knownEntries = allKnownEntries();
-    const onbHistoryFreeNow = onbHistoryFree(allEntries);
-    const onbActiveNow = view === "calico" && !cachePreAuth && onbActive(onbHistoryFreeNow);
+    const isEmptyChat = !rawEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
+    const onbHistoryFreeNow = onbHistoryFree(rawEntries);
+    const onbActiveNow = !topicFiltered && view === "calico" && !cachePreAuth && onbActive(onbHistoryFreeNow);
     if (onbActiveNow && onb.loadState === "") loadOnboarding();
     applyOnbComposer(onbActiveNow ? onbPhase() : "inactive");
     const pendList = activePending();
@@ -2358,14 +2394,12 @@
     lastMsgNearBottom = mainAtBottomForMsg;
     const retryingInBanner = !!(busy && isSuperWorkingRetrying(r) && !anchorWin);
     const msgCtx = computeMsgStateContext(allEntries, {
-      inDrawer: false,
       atBottom: mainAtBottomForMsg,
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr, topicFilterKey,
     });
-
     lastSuperFastSig = computeSuperFastSig(allEntries);
     if (view === "calico" && !cachePreAuth) {
       const nbSig = [
@@ -2395,7 +2429,6 @@
         syncActiveFileMarks(box, openFilePathNow);
         syncCitePillMarks(box);
         syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
-        if (activeThreadRoot) syncThreadDrawer();
         const resized = syncComposerSuggest({ entries: allEntries, knownEntries, onbActiveNow }); // before the scroll and the row's motion measure
         if (!resized && !busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
           updateSuperJump();
@@ -2405,6 +2438,7 @@
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
           pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerOutageErr,
+          topicFiltered, activeTopicTh,
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();
@@ -2438,11 +2472,15 @@
       }
       _inRenderSuper = prevInRenderSuper;
       syncWorkerRefMarks();
-      if (!prevInRenderSuper) syncCalicoInlineFocus();
+      if (!prevInRenderSuper) {
+        unparkNearViewportRows(scroller);
+        syncCalicoInlineFocus();
+      }
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied)) {
         syncTopicReadFromMainViewport({ threadInfo: knownThreadInfo, entries: knownEntries, allowDwellArm: true, skipRender: true });
       }
-      renderCalicoThreadsMenu(knownThreadInfo, knownEntries);
-      syncTurnNav();
+      if (opts?.deferMenu) scheduleDeferredThreadsMenuRender();
+      else renderCalicoThreadsMenu(knownThreadInfo, knownEntries);
+      syncTurnNav(activeTopicTh);
     }
   }

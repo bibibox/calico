@@ -26,7 +26,6 @@ const rootDir = process.argv[1];
 const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 const webCss = bundle.readWebAppCSS(rootDir);
-const webThreadSrc = bundle.readWebAppThreadJS(rootDir);
 
 // ── 1) CSS frameless aesthetic, restrained red/amber dots, colorless active/idle, forced-colors & pulse ──
 {
@@ -63,9 +62,7 @@ const webThreadSrc = bundle.readWebAppThreadJS(rootDir);
   assert.ok(ruleOf(".np-item-cue.is-stuck").includes("var(--danger)"), label + ": .np-item-cue.is-stuck uses --danger");
   assert.ok(ruleOf(".np-item-cue.is-opt").includes("var(--attn)"), label + ": .np-item-cue.is-opt uses --attn");
 
-  // Restrained highlight pulses for thread drawer & main chat stuck fallback
-  assert.ok(css.includes(".td-node.is-focused.is-focus-attn::after"), label + ": thread drawer amber focus pulse");
-  assert.ok(css.includes(".td-node.is-focused.is-focus-stuck::after"), label + ": thread drawer red focus pulse");
+  // Restrained highlight pulses for main chat stuck fallback
   assert.ok(css.includes("#v-calico :is(.msg, .event).flash.is-flash-stuck::before"), label + ": main chat red stuck pulse");
   assert.ok(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.th-pop-dot\.is-stuck[\s\S]*?\.np-dot\.is-idle/.test(css),
     label + ": forced-colors must handle stuck dots and hollow idle rings");
@@ -241,6 +238,11 @@ function createHarness(label, appSrc) {
     get() { return superThreadEl._innerHTML; },
     set(v) { superThreadEl._innerHTML = String(v ?? ""); rebuildMsgNodes(superThreadEl._innerHTML); },
   });
+  superThreadEl.querySelector = (sel) => {
+    const dm = /data-id="([^"]+)"/.exec(sel || "");
+    if (dm) return msgNodes.get(dm[1].replace(/\\/g, "")) || null;
+    return null;
+  };
 
   const doc = {
     documentElement: makeEl("HTML"),
@@ -337,7 +339,6 @@ function createHarness(label, appSrc) {
   assert.ok(idx > 0, label + ": expected IIFE closing");
   topicFixture.install(ctx);
   vm.runInContext(topicFixture.instrument(appSrc.slice(0, idx) + hook + appSrc.slice(idx)), ctx, { filename: label });
-  vm.runInContext(webThreadSrc, ctx, { filename: label + ":thread" });
 
   const parseBtnAttrs = (html) => {
     const ds = {};
@@ -525,33 +526,28 @@ async function runSuite(label, appSrc) {
   assert.equal(getEl("#calico-threads-dot").classList.contains("is-stuck"), true, label + ": 话题 tab dot turns red when stuck > 0");
   assert.ok(getEl("#open-notes-btn").getAttribute("aria-label").includes("卡住"), label + ": collapsed button aria-label surfaces stuck state");
 
-  // ── 4) Topic rows open the drawer and highlight the actionable message ──
-  // 4a) Pending topic -> opens thread drawer at exact --opt entry e31 with amber focus pulse
+  // ── 4) Topic rows open in-place topic filter and mount the actionable message ──
+  // 4a) Pending topic -> enters topic filter e30 with --opt entry e31 visible
   H.clickThreadRow("e30");
-  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking pending topic opens its thread drawer");
-  const tdE31 = H.getTdNode("e31");
-  assert.ok(tdE31 && tdE31.classList.contains("is-focused") && tdE31.classList.contains("is-focus-attn"),
-    label + ": thread drawer focuses & amber-pulses exact --opt entry e31");
+  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking pending topic enters its topic filter");
+  assert.ok(H.getMsgNode("e31"), label + ": in-place topic stage renders exact --opt entry e31");
   T.closeThreadDrawer({ immediate: true });
 
-  // 4b) Stuck topic -> opens thread drawer at stuck worker message e11 with red focus pulse
+  // 4b) Stuck topic -> enters topic filter e10 with stuck worker message e11 visible
   H.clickThreadRow("e10");
-  assert.equal(T.getActiveThreadRoot(), "e10", label + ": clicking stuck topic opens its thread drawer");
-  const tdE11 = H.getTdNode("e11");
-  assert.ok(tdE11 && tdE11.classList.contains("is-focused") && tdE11.classList.contains("is-focus-stuck"),
-    label + ": thread drawer focuses & red-pulses stuck worker message e11");
+  assert.equal(T.getActiveThreadRoot(), "e10", label + ": clicking stuck topic enters its topic filter");
+  assert.ok(H.getMsgNode("e11"), label + ": in-place topic stage renders stuck worker message e11");
   T.closeThreadDrawer({ immediate: true });
 
-  // 4c) Standalone pending item opens the same drawer on mobile.
+  // 4c) Standalone pending item enters in-place topic filter and closes mobile notebook sheet.
   ctx.innerWidth = 390;
   T.openNotesOverlay("threads");
   assert.equal(T.getNotesOpen(), true, label + ": mobile notebook sheet opened");
   H.clickThreadRow("e40");
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(T.getActiveThreadRoot(), "e40", label + ": standalone pending row opens its one-message conversation");
+  assert.equal(T.getActiveThreadRoot(), "e40", label + ": standalone pending row enters its one-message topic filter");
   assert.equal(T.getNotesOpen(), false, label + ": mobile notebook sheet closes when its conversation opens");
-  const tdE40 = H.getTdNode("e40");
-  assert.ok(tdE40?.classList.contains("is-focus-attn"), label + ": drawer focuses the standalone decision");
+  assert.ok(H.getMsgNode("e40"), label + ": in-place topic stage renders the standalone decision");
   T.closeThreadDrawer({ immediate: true });
 
   // ── 5) Cross-day tasks fused into 话题: Red stuck > Amber pending > Colorless active > Colorless idle + click routing ──
@@ -604,26 +600,25 @@ async function runSuite(label, appSrc) {
   assert.equal(tkRowOf("tk-stuck-solo"), "", label + ": unlinked standalone task file without topic is omitted from Topics");
   assert.equal(getEl("#calico-threads-list").innerHTML.includes("th-task-toggle") || getEl("#calico-threads-list").innerHTML.includes("np-task-exp"), false, label + ": Topics list emits zero inline accordion or toggle buttons");
 
-  // 5a) Clicking fused pending topic row opens thread drawer directly at e31 (NOT hijacked by worker drawer)
+  // 5a) Clicking fused pending topic row enters topic filter directly at e30 (NOT hijacked by worker drawer)
   H.clickTaskRow("tk-opt-topic");
-  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking fused pending topic row directly opens thread drawer e30");
+  assert.equal(T.getActiveThreadRoot(), "e30", label + ": clicking fused pending topic row directly opens topic filter e30");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking fused pending topic must NOT hijack into worker drawer");
-  const tdTaskE31Direct = H.getTdNode("e31");
-  assert.ok(Boolean(tdTaskE31Direct && tdTaskE31Direct.classList.contains("is-focused") && tdTaskE31Direct.classList.contains("is-focus-attn")),
-    label + ": clicking fused pending topic focuses & amber-pulses e31 inside topic");
+  assert.ok(H.getMsgNode("e31"), label + ": clicking fused pending topic renders e31 inside topic stage");
   T.closeThreadDrawer({ immediate: true });
 
-  // 5b) Normal non-urgent active fused topic opens thread drawer on whole-row click
+  // 5b) Normal non-urgent active fused topic enters topic filter on whole-row click
   ctx.innerWidth = 1440;
   T.syncNotebookVisibility({ immediate: true });
   H.clickTaskRow("tk-run");
-  assert.equal(T.getActiveThreadRoot(), "e50", label + ": clicking normal active fused topic row directly opens thread drawer e50");
+  assert.equal(T.getActiveThreadRoot(), "e50", label + ": clicking normal active fused topic row directly opens topic filter e50");
   assert.equal(Boolean(T.getActiveWorkerKey()), false, label + ": clicking normal active fused topic must NOT hijack into worker drawer");
   T.closeThreadDrawer({ immediate: true });
 
-  // ── 6) Far off-window pending entry in split-boundary topic fetches the topic into the drawer ──
+  // ── 6) Far off-window pending entry in split-boundary topic fetches tail slice and mounts e901 into topic stage ──
   H.setFetchHandler(async (url) => {
-    if (String(url) === "/api/super/topics/view?entry=e901") {
+    const u = String(url);
+    if (u.startsWith("/api/super/topics/view?entry=e950") || u.startsWith("/api/super/topics/view?entry=e901")) {
       const payload = {
         topic: { root_id: "e900", latest_id: "e950", topic: "远端待拍板话题", total_count: 3, entry_ids: ["e900", "e901", "e950"], parent_ids: { e901: "e900", e950: "e900" } },
         entries: [
@@ -654,11 +649,10 @@ async function runSuite(label, appSrc) {
   T.renderSuper({ force: true });
   H.clickThreadRow("e900");
   await new Promise((r) => setTimeout(r, 0));
-  assert.ok(H.fetchCalls.some((u) => u === "/api/super/topics/view?entry=e901"),
-    label + ": split-boundary topic targets e901; requests: " + JSON.stringify(H.fetchCalls));
-  const tdFar = H.getTdNode("e901");
-  assert.ok(tdFar && tdFar.classList.contains("is-focused") && tdFar.classList.contains("is-focus-attn"),
-    label + ": far off-window pending entry e901 mounts into thread drawer and receives amber focus pulse");
+  assert.ok(H.fetchCalls.some((u) => String(u).startsWith("/api/super/topics/view?entry=e950")),
+    label + ": split-boundary topic opens latest tail e950 first; requests: " + JSON.stringify(H.fetchCalls));
+  assert.equal(T.getActiveThreadRoot(), "e900", label + ": split-boundary topic filter opens e900");
+  assert.ok(H.getMsgNode("e901"), label + ": near-tail pending entry e901 mounts into in-place topic stage");
 }
 
 (async () => {

@@ -25,20 +25,15 @@ const webAppSrc = webBundle.readWebAppJS();
 // ─── Part 1: CSS >=16px floor under @media (any-pointer: coarse) + specificity & desktop/large preservation ───
 {
   const label = "web/app.css", css = webCSS;
-  const tdBaseIdx = css.indexOf(".td-ta {");
   const nonChatInputIdx = css.indexOf(".detail:not(.chat-mode) .composer textarea {");
   const largeTextIdx = css.indexOf(':root[data-text="large"] .composer textarea { font-size: 16px; }');
   const anyCoarseIdx = css.indexOf("@media (any-pointer: coarse) {");
 
-  assert.ok(tdBaseIdx >= 0, label + ": base .td-ta rule present");
   assert.ok(nonChatInputIdx >= 0, label + ": base non-chat-mode #input rule present");
   assert.ok(largeTextIdx >= 0, label + ": :root[data-text=large] .composer textarea preserved");
-  assert.ok(anyCoarseIdx > tdBaseIdx, label + ": @media (any-pointer: coarse) comes after base .td-ta");
   assert.ok(anyCoarseIdx > nonChatInputIdx, label + ": @media (any-pointer: coarse) comes after .detail:not(.chat-mode) .composer textarea");
 
-  // Desktop base sizes remain unchanged (13.5px for .td-ta, 13px mono for non-chat-mode #input).
-  const tdBlock = css.slice(tdBaseIdx, css.indexOf("}", tdBaseIdx) + 1);
-  assert.ok(tdBlock.includes("font-size: 13.5px"), label + ": desktop .td-ta keeps 13.5px baseline");
+  // Desktop base size remains unchanged (13px mono for non-chat-mode #input).
   const nonChatBlock = css.slice(nonChatInputIdx, css.indexOf("}", nonChatInputIdx) + 1);
   assert.ok(nonChatBlock.includes("font: 13px/1.5 var(--mono)"), label + ": desktop non-chat-mode #input keeps 13px mono baseline");
 
@@ -48,9 +43,8 @@ const webAppSrc = webBundle.readWebAppJS();
   const block = css.slice(anyCoarseIdx, anyCoarseEnd + 2);
   assert.ok(block.includes(".composer textarea"), label + ": covers .composer textarea (#super-input/#input/#x-input)");
   assert.ok(block.includes(".detail:not(.chat-mode) .composer textarea"), label + ": beats (0,3,1) non-chat-mode #input rule");
-  assert.ok(block.includes("textarea.td-ta"), label + ": beats (0,1,0) .td-ta rule (#td-input/#wd-input) without ID specificity");
   assert.ok(block.includes("font-size: 16px"), label + ": enforces >= 16px floor to prevent iOS Safari focus zoom");
-  assert.equal(/#(?:super-input|td-input|wd-input|input)\b/.test(block), false, label + ": avoids ID selectors so :root[data-text=large] stays overridable");
+  assert.equal(/#(?:super-input|wd-input|input)\b/.test(block), false, label + ": avoids ID selectors so :root[data-text=large] stays overridable");
 
   // Wide-short coarse-pointer media query must NOT change --head-h, .calico-top, or .d-head (keeps header aligned with .side-head across keyboard open/close).
   const shortTouchMarker = "@media (min-width: 761px) and (max-height: 700px) and (pointer: coarse) {";

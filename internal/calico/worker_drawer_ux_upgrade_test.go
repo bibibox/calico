@@ -178,7 +178,6 @@ const assert = require("assert/strict");
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const webAppSrc = bundle.readWebInlinedAppJS();
-const webThreadSrc = bundle.readWebAppThreadJS();
 const webCssSrc = bundle.readWebAppCSS();
 const webHtmlSrc = fs.readFileSync("web/index.html", "utf8");
 
@@ -586,7 +585,6 @@ function createHarness(bundlePath, src) {
   );
   topicFixture.install(ctx);
   vm.runInNewContext(topicFixture.instrument(instrumented), ctx, { filename: bundlePath });
-  vm.runInNewContext(webThreadSrc, ctx, { filename: bundlePath + ":thread" });
   return { T: ctx.__test, I: ctx.CalicoI18n, getEl, doc, copiedTexts, getFocused: () => focusedEl };
 }
 
@@ -867,8 +865,8 @@ function createHarness(bundlePath, src) {
   assert.equal(getEl("#wd-topic-count").hidden, true, bundleName + ": 1 topic hides +N count");
   assert.equal(getEl("#wd-topic-btn").getAttribute("popovertarget"), null, bundleName + ": 1 topic does not bind popovertarget");
   getEl("#wd-topic-btn").dispatch("click");
-  assert.equal(T.getActiveThreadRoot(), "r-single", bundleName + ": clicking 1-topic button directly opens linked thread");
-  assert.equal(T.getActiveWorkerKey(), null, bundleName + ": opening linked thread closes worker drawer");
+  assert.equal(T.getActiveThreadRoot(), "r-single", bundleName + ": clicking 1-topic button directly opens linked topic filter");
+  assert.equal(T.getActiveWorkerKey(), "wk-single", bundleName + ": desktop linked-topic switch keeps worker drawer open");
 
   // 5c) 2+ linked topics -> primary title + "+5" count + popover list + keyboard nav + Esc closes popover only
   T.openWorkerDrawer({ worker: "wk-multi" });
