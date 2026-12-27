@@ -131,6 +131,24 @@ func (s *Server) setHubs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"hubs": out})
 }
 
+// isSelfHubURL reports whether u leads here. Hubs behind one proxy may share its host, each under its own path: ours as
+// a public URL has it, or as the proxy says (X-Forwarded-Prefix).
+func (s *Server) isSelfHubURL(r *http.Request, u *url.URL) bool {
+	path := strings.Trim(u.Path, "/")
+	known := false
+	for _, raw := range s.publicURLs {
+		if own, ok := parseHTTPBaseURL(raw, true); ok && strings.EqualFold(own.Host, u.Host) {
+			if strings.Trim(own.Path, "/") == path {
+				return true
+			}
+			known = true
+		}
+	}
+	prefix, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Prefix"), ",")
+	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
+	return strings.EqualFold(r.Host, u.Host) && (prefix != "" || !known) && prefix == path
+}
+
 // registerHub atomically upserts a single peer hub entry without exposing any stored token.
 func (s *Server) registerHub(w http.ResponseWriter, r *http.Request) {
 	var body remoteHub
@@ -143,7 +161,7 @@ func (s *Server) registerHub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "invalid hub url"})
 		return
 	}
-	if r.Host != "" && strings.EqualFold(u.Host, r.Host) {
+	if s.isSelfHubURL(r, u) {
 		writeJSON(w, 400, map[string]any{"error": "cannot register hub to itself"})
 		return
 	}

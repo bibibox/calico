@@ -311,6 +311,7 @@ appleTitleMeta.setAttribute("content", "Calico");
 
 const docListeners = new Map();
 const winListeners = new Map();
+const session = new Map();
 const storage = new Map();
 const toasts = [];
 const navHistory = [];
@@ -404,13 +405,18 @@ const ctx = {
   IntersectionObserver: class { observe() {} disconnect() {} },
   Notification: class { static permission = "default"; static async requestPermission() { return "default"; } },
   location: locObj,
-  history: { state: null, replaceState() {}, pushState() {}, back() {} },
+  history: { state: null, replaceState(_s, _t, u) { locObj.search = new URL(u, "https://devbox.example.com").search; }, pushState() {}, back() {} },
   document: doc,
   CalicoI18n: i18nCtx.CalicoI18n,
   localStorage: {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
     setItem: (k, v) => storage.set(k, String(v)),
     removeItem: (k) => storage.delete(k),
+  },
+  sessionStorage: {
+    getItem: (k) => (session.has(k) ? session.get(k) : null),
+    setItem: (k, v) => session.set(k, String(v)),
+    removeItem: (k) => session.delete(k),
   },
   matchMedia: (q) => ({
     matches: (String(q).includes("max-width: 760px") && narrowMode) || (String(q).includes("display-mode: standalone") && standaloneMode),
@@ -503,7 +509,8 @@ const hook = [
   '    parseSafeHubUrl, currentHubDisplayName, formatHubPwaShortName,',
   '    resolveLocalHubUrlForPeer, registerLocalHubOnPeer,',
   '    renderHubSwitcher, openHubSwitchPop, closeHubSwitchPop, isHubSwitchPopOpen,',
-  '    switchToHub, handleHubSwitchClick,',
+  '    switchToHub, handleHubSwitchClick, takeReturnHub, returnHub,',
+    '    loadHubs, connectHub, remoteOf: (k) => remote.get(k),',
   '  };',
   '})();',
 ].join("\n");
@@ -511,6 +518,14 @@ const hook = [
 ctx.__toasts = toasts;
 vm.runInNewContext(appSrc.replace(marker, hook), ctx, { filename: "web/app.js" });
 const T = ctx.__hubTest;
+
+// Where a switch in this tab goes: the address, saying which Hub it came from.
+const fromHere = (url) => {
+  const u = new URL(url);
+  u.searchParams.set("from_hub", "https://devbox.example.com");
+  u.searchParams.set("from_name", "云端开发机");
+  return u.href;
+};
 
 (async () => {
   // ── 1. URL safety validation ──────────────────────────────────────────────
@@ -620,7 +635,7 @@ const T = ctx.__hubTest;
   assert.equal(fetchLog[0].url, "https://home.example.com/api/pair/new");
   assert.equal(fetchLog[0].headers.Authorization, "Bearer tok-home");
   assert.equal(fetchLog[0].credentials, "omit");
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, fromHere("https://home.example.com/?pair=PAIR7788"));
   assert.equal(storage.has("hubPairedOrigins"), false, "must never persist fake hubPairedOrigins auth cache");
 
   // Second visit on desktop ALSO mints fresh one-time ?pair= (never gets stuck after cleared cookies / incognito / revoked token).
@@ -629,7 +644,7 @@ const T = ctx.__hubTest;
   const rSecond = await T.switchToHub(hubHome, { newTab: false });
   assert.equal(rSecond.mode, "pair", "subsequent cross-hub visits always mint fresh pair code");
   assert.equal(fetchLog.length, 1);
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, fromHere("https://home.example.com/?pair=PAIR7788"));
 
   // Same-origin switch navigates directly without calling /api/pair/new.
   navHistory.length = 0;
@@ -656,7 +671,7 @@ const T = ctx.__hubTest;
   toasts.length = 0;
   const rBlocked = await T.switchToHub(hubHome, { newTab: true });
   assert.equal(rBlocked.mode, "popup-blocked-fallback");
-  assert.equal(navHistory[0].url, "https://home.example.com/?pair=PAIR7788");
+  assert.equal(navHistory[0].url, fromHere("https://home.example.com/?pair=PAIR7788"));
   assert.equal(toasts.some((t) => t.kind === "attn"), true, "popup-blocked fallback emits warning toast");
   blockPopup = false;
 
@@ -666,7 +681,7 @@ const T = ctx.__hubTest;
   toasts.length = 0;
   const rFail = await T.switchToHub(hubHome, { newTab: false });
   assert.equal(rFail.mode, "fallback", "401 pair failure degrades smoothly to direct h.url");
-  assert.equal(navHistory[0].url, "https://home.example.com");
+  assert.equal(navHistory[0].url, fromHere("https://home.example.com"));
   assert.equal(toasts.some((t) => t.msg.includes("home-mini") && t.kind === "attn"), true);
   pairNewBehavior = { ok: true, status: 200, body: { code: "PAIR7788" } };
 
@@ -674,7 +689,7 @@ const T = ctx.__hubTest;
   toasts.length = 0;
   const rNoTok = await T.switchToHub({ key: "h4", name: "plain-hub", url: "https://plain.example.com", token: "" }, { newTab: false });
   assert.equal(rNoTok.mode, "no-token-fallback");
-  assert.equal(navHistory[0].url, "https://plain.example.com");
+  assert.equal(navHistory[0].url, fromHere("https://plain.example.com"));
   assert.equal(toasts.some((t) => t.msg.includes("plain-hub") && t.kind === "attn"), true);
 
   // HTTPS -> HTTP skips doomed mixed-content fetch (0 console errors) and smoothly falls back.
@@ -683,7 +698,7 @@ const T = ctx.__hubTest;
   const rMixed = await T.switchToHub({ key: "h5", name: "lan-hub", url: "http://192.168.1.20:7788", token: "tok-lan" }, { newTab: false });
   assert.equal(rMixed.mode, "fallback");
   assert.equal(fetchLog.length, 0, "https page must not issue mixed-content fetch to http hub");
-  assert.equal(navHistory[0].url, "http://192.168.1.20:7788");
+  assert.equal(navHistory[0].url, fromHere("http://192.168.1.20:7788"));
 
   // ── 7. Bidirectional local URL resolution & registerLocalHubOnPeer ───────
   // Loopback-only local hub cannot auto-register onto a remote HTTPS/HTTP peer.
@@ -747,6 +762,65 @@ const T = ctx.__hubTest;
   assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Current</span>'), false, "English popover omits redundant Current tag on active row");
   assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Invalid URL</span>'), true, "English popover keeps Invalid URL status tag");
   T.closeHubSwitchPop();
+
+  // ── 8. The Hub this tab came from: offered by its address, never trusted ───
+  const arrive = (query) => {
+    session.clear();
+    locObj.search = query;
+    T.takeReturnHub();
+    return T.returnHub();
+  };
+  T.setHubs([]);
+  assert.equal(arrive("?x=1&from_hub=" + encodeURIComponent("https://home.example.com/calico/") + "&from_name=" + encodeURIComponent("家里\u202e Mac")).url, "https://home.example.com/calico");
+  assert.equal(locObj.search, "?x=1", "the hand-off leaves the address at once, the rest of it stays");
+  assert.equal(T.returnHub().name, "家里 Mac", "no control or direction marks in a name anyone could write");
+  T.renderHubSwitcher();
+  assert.equal(btn.hidden, false, "no Hub linked here, and still a way back");
+  T.openHubSwitchPop(btn);
+  assert.equal(pop.innerHTML.includes("https://home.example.com/calico"), true, "its row shows where it leads");
+  assert.equal(pop.innerHTML.includes('<span class="hsp-tag">Previous</span>'), true);
+  T.closeHubSwitchPop();
+  navHistory.length = fetchLog.length = toasts.length = 0;
+  const rBack = await T.switchToHub(T.returnHub(), { newTab: false });
+  assert.equal(rBack.mode, "return");
+  assert.equal(navHistory[0].url, fromHere("https://home.example.com/calico"));
+  assert.equal(fetchLog.length + toasts.length, 0, "nothing asked of it, nothing to warn of");
+  T.setHubs([{ key: "h9", name: "Home", url: "https://home.example.com/calico/", token: "t" }]);
+  assert.equal(T.returnHub(), null, "linked here, it has its own row");
+  T.setHubs([]);
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "//evil.example.com", "/api/logout", "https://u:p@evil.example.com", "https://evil.example.com/?next=1", "https://evil.example.com/#t=1", "ftp://evil.example.com", "https://devbox.example.com", "https://evil.example.com/" + "a".repeat(600)]) {
+    assert.equal(arrive("?from_hub=" + encodeURIComponent(bad)), null, bad.slice(0, 60));
+  }
+  assert.equal(navHistory.length, 1, "arriving opens nothing");
+  T.renderHubSwitcher();
+  assert.equal(btn.hidden, true);
+
+  // Left for another page while the code is being fetched: the answer moves nothing, and the next switch is free to go.
+  navHistory.length = 0;
+  const pending = T.switchToHub(hubHome, { newTab: false });
+  for (const fn of winListeners.get("pagehide") || []) fn({});
+  assert.equal((await pending).reason, "left");
+  assert.equal(navHistory.length, 0);
+  assert.equal((await T.switchToHub(hubHome, { newTab: false })).mode, "pair");
+
+  // Two picked one after the other: the page goes to the last, and a tab opened for the first still gets there.
+  navHistory.length = openedTabs.length = 0;
+  const other = { key: "h2", name: "gpu", url: "https://gpu.example.com:7788", token: "tok-gpu" };
+  const picks = await Promise.all([T.switchToHub(hubHome, { newTab: true }), T.switchToHub(hubHome, { newTab: false }), T.switchToHub(other, { newTab: false })]);
+  assert.deepEqual(picks.map((r) => r.mode || r.reason), ["pair-newtab", "left", "pair"]);
+  assert.deepEqual(navHistory.map((n) => new URL(n.url).host), ["gpu.example.com:7788"]);
+  assert.equal(openedTabs[0].navs.length, 1);
+  navHistory.length = 0;
+  const plain = await Promise.all([T.switchToHub(hubHome, { newTab: false }), T.switchToHub({ key: "h4", name: "plain-hub", url: "https://plain.example.com", token: "" }, { newTab: false })]);
+  assert.equal(plain[0].reason, "left", "the last one needs no code: it still is the last one");
+  assert.equal(navHistory.length, 1);
+  assert.equal((await T.switchToHub(hubHome, { newTab: false })).mode, "pair", "stopped there, the first can be picked again");
+
+  // An https page never opens a stream to an http Hub, which a browser refuses over and over; this computer's own it may.
+  T.connectHub({ key: "m1", name: "lan", url: "http://192.168.1.20:7788", token: "t" });
+  assert.equal(!!T.remoteOf("m1").es, false);
+  T.connectHub({ key: "m2", name: "here", url: "http://127.0.0.1:7788", token: "t" });
+  assert.equal(!!T.remoteOf("m2").es, true);
 
   console.log("ALL_QUICK_HUB_SWITCH_TESTS_OK");
 })().catch((err) => { console.error(err); process.exit(1); });

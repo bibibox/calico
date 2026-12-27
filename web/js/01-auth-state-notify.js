@@ -550,6 +550,8 @@
     let r = remote.get(h.key);
     if (!r) remote.set(h.key, (r = { hub: h, online: false, raw: null, trusted: null, gone: 0, state: tagState({}, h, false) }));
     r.es?.close();
+    // A browser lets no https page near an http address but this computer's: it stays offline, not asked over and over.
+    if (location.protocol === "https:" && /^http:/i.test(h.url) && !isLoopbackHostname(new URL(h.url).hostname)) return;
     const es = r.es = openES("/api/events", h);
     const mine = () => remote.get(h.key) === r && r.es === es;
     es.addEventListener("state", (e) => {
@@ -1079,6 +1081,7 @@
     armResumeAnchor();
     connect();
     reconnectActiveAuxStreams(true);
+    if (reason === "pageshow") loadHubs(); // back from another Hub, which may have linked itself here
     silentRevalidateOnResume(reason);
   }
   // A super view's slices: the long lists a "super" event leaves out while they stand (<field>_unchanged),

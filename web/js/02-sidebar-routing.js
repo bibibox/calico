@@ -376,7 +376,7 @@
     return foundTarget;
   }
   // ───────────────────────────── quick hub switcher
-  let _hubSwitchSig = "", _hubSwitchPopTrigger = null, _hubSwitchPendingClose = null, _hubSwitchInFlight = null;
+  let _hubSwitchSig = "", _hubSwitchPopTrigger = null, _hubSwitchPendingClose = null, _hubSwitchInFlight = null, _hubSwitchGen = 0;
   let _hubSwitchPopWired = false, _hubSwitchTriggersWired = false;
 
   function parseSafeHubUrl(raw) {
@@ -387,6 +387,38 @@
     if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password) return "";
     const p = (u.pathname || "").replace(/\/+$/, "");
     return u.origin + (p && p !== "/" ? p : "");
+  }
+  // This page's own Hub, under its path when a proxy serves it under one.
+  function currentHubBaseUrl() {
+    return parseSafeHubUrl(location.origin + String(location.pathname || "").replace(/\/index\.html$/, ""));
+  }
+  // The Hub this tab was switched from, which this one may know nothing of: it says so itself (?from_hub=&from_name=,
+  // withFromHub), and the switcher offers it for as long as the tab lives. Anyone can write such a link, so it only
+  // ever adds a row that shows its address: a bare http(s) one, nothing goes there by itself, and no token comes along.
+  const RETURN_HUB_KEY = "calico.returnHub";
+  function withFromHub(url) {
+    const from = currentHubBaseUrl(), u = new URL(url);
+    if (!from || from === parseSafeHubUrl(url)) return url;
+    u.searchParams.set("from_hub", from);
+    u.searchParams.set("from_name", currentHubDisplayName());
+    return u.href;
+  }
+  function takeReturnHub() {
+    const q = new URLSearchParams(location.search), url = q.get("from_hub"), name = q.get("from_name");
+    dropParams("from_hub", "from_name");
+    if (url) try { sessionStorage.setItem(RETURN_HUB_KEY, JSON.stringify({ url, name })); } catch {}
+  }
+  function returnHub() {
+    let d = null;
+    try { d = JSON.parse(sessionStorage.getItem(RETURN_HUB_KEY)); } catch {}
+    const url = parseSafeHubUrl(d?.url);
+    if (!url || url.length > 512 || /[?#]/.test(d.url) || url === currentHubBaseUrl() || hubs.some((h) => parseSafeHubUrl(h.url) === url)) return null;
+    const name = [...String(d.name || "").replace(/[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim()].slice(0, 30).join("");
+    return { key: "__return__", name: name || new URL(url).host, url, token: "", isReturn: true };
+  }
+  function switchableHubs() {
+    const back = returnHub();
+    return back ? [back, ...hubs] : hubs;
   }
   function localHubMachine() {
     const ms = Array.isArray(localState?.machines) ? localState.machines : [];
@@ -436,17 +468,18 @@
     const pop = $("#hub-switch-pop");
     if (!pop) return;
     const curName = currentHubDisplayName(), curOn = currentHubOnline();
-    const curUrl = parseSafeHubUrl(location?.origin) || String(location?.host || "");
+    const list = switchableHubs(), curUrl = currentHubBaseUrl() || String(location?.host || "");
     const extSvg = hubSwitchExtSVG(), chkSvg = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>`;
     const curRow = `<li class="hsp-item is-cur"><button type="button" class="hsp-row" data-hub-current="1" aria-current="true"><span class="dot ${curOn ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(curName)}</span></span>${curUrl ? `<span class="hsp-url">${esc(curUrl)}</span>` : ""}</span><span class="hsp-chk" aria-hidden="true">${chkSvg}</span></button></li>`;
-    const otherRows = hubs.map((h) => {
-      const on = !!remote.get(h.key)?.online, safeUrl = parseSafeHubUrl(h.url);
+    const otherRows = list.map((h) => {
+      const on = !!remote.get(h.key)?.online, isRet = !!h.isReturn, safeUrl = parseSafeHubUrl(h.url);
       const dispName = String(h.name || "").trim() || safeUrl || String(h.url || "");
       if (!safeUrl) return `<li class="hsp-item is-off"><button type="button" class="hsp-row" disabled><span class="dot offline" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span><span class="hsp-tag">${esc(tx("hub.invalidUrl", "链接无效"))}</span></span></span></button></li>`;
-      const openTip = tx("hub.openAria", "切换到 {name}", { name: dispName }), newTabTip = tx("hub.openNewTabAria", "新标签打开 {name}", { name: dispName });
-      return `<li class="hsp-item${on ? "" : " is-off"}"><a class="hsp-row" href="${esc(safeUrl)}" data-hub-switch="${esc(h.key)}" title="${esc(openTip)}" aria-label="${esc(openTip)}"><span class="dot ${on ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span>${on ? "" : `<span class="hsp-tag">${esc(tx("dev.offline", "离线"))}</span>`}</span><span class="hsp-url">${esc(safeUrl)}</span></span></a><a class="hsp-ext" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-hub-switch="${esc(h.key)}" data-hub-newtab="1" title="${esc(newTabTip)}" aria-label="${esc(newTabTip)}">${extSvg}</a></li>`;
+      const openTip = isRet ? tx("hub.returnAria", "返回 {name}", { name: dispName }) : tx("hub.openAria", "切换到 {name}", { name: dispName }), newTabTip = tx("hub.openNewTabAria", "新标签打开 {name}", { name: dispName });
+      const tag = isRet ? tx("hub.returnTag", "原 Hub") : on ? "" : tx("dev.offline", "离线");
+      return `<li class="hsp-item${isRet || on ? "" : " is-off"}"><a class="hsp-row" href="${esc(safeUrl)}" data-hub-switch="${esc(h.key)}" title="${esc(openTip)}" aria-label="${esc(openTip)}"><span class="dot ${isRet ? "unknown" : on ? "online" : "offline"}" aria-hidden="true"></span><span class="hsp-meta"><span class="hsp-name-line"><span class="hsp-name">${esc(dispName)}</span>${tag ? `<span class="hsp-tag">${esc(tag)}</span>` : ""}</span><span class="hsp-url">${esc(safeUrl)}</span></span></a><a class="hsp-ext" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" data-hub-switch="${esc(h.key)}" data-hub-newtab="1" title="${esc(newTabTip)}" aria-label="${esc(newTabTip)}">${extSvg}</a></li>`;
     }).join("");
-    pop.innerHTML = `<div class="hsp-head"><span>${esc(tx("hub.switchTitle", "切换 Hub"))}</span><span class="hsp-count">${esc(tx("hub.count", "{n} 台", { n: 1 + hubs.length }))}</span></div><ul class="hsp-list" role="list">${curRow}${otherRows}</ul><div class="hsp-foot"><a class="hsp-manage" id="hsp-manage-link" href="#/devices"><span>${esc(tx("hub.manage", "管理 Hub"))}</span><span class="hsp-manage-chev" aria-hidden="true">›</span></a></div>`;
+    pop.innerHTML = `<div class="hsp-head"><span>${esc(tx("hub.switchTitle", "切换 Hub"))}</span><span class="hsp-count">${esc(tx("hub.count", "{n} 台", { n: 1 + list.length }))}</span></div><ul class="hsp-list" role="list">${curRow}${otherRows}</ul><div class="hsp-foot"><a class="hsp-manage" id="hsp-manage-link" href="#/devices"><span>${esc(tx("hub.manage", "管理 Hub"))}</span><span class="hsp-manage-chev" aria-hidden="true">›</span></a></div>`;
   }
   function positionHubSwitchPop(pop, trig) {
     if (!pop?.style) return;
@@ -516,16 +549,15 @@
     const safeUrl = parseSafeHubUrl(hub?.url);
     if (!safeUrl) { event?.preventDefault?.(); toast(tx("hub.invalidUrl", "链接无效"), "attn"); return { ok: false, reason: "invalid-url", url: "" }; }
     const dispName = String(hub?.name || "").trim() || safeUrl, tok = String(hub?.token || "").trim();
-    let sameOrigin = false;
-    try { sameOrigin = new URL(safeUrl).origin === location?.origin; } catch {}
+    const isSelf = safeUrl === currentHubBaseUrl(), isReturn = !!hub?.isReturn;
     closeHubSwitchPop();
     try { drawerShell().closeSidebarOverlay(); } catch {}
-    if (sameOrigin || !tok) {
-      if (!sameOrigin) toast(tx("hub.noTokenFallback", "未保存自动免登凭据，已直接打开 {name}", { name: dispName }), "attn");
-      const mode = sameOrigin ? (nativeLink && newTab ? "native-direct" : "direct") : (nativeLink && newTab ? "no-token-native" : "no-token-fallback");
+    if (isSelf || !tok) {
+      if (!isSelf && !isReturn) toast(tx("hub.noTokenFallback", "未保存自动免登凭据，已直接打开 {name}", { name: dispName }), "attn");
+      const mode = isSelf ? (nativeLink && newTab ? "native-direct" : "direct") : isReturn ? "return" : (nativeLink && newTab ? "no-token-native" : "no-token-fallback");
       if (nativeLink && newTab) return { ok: true, mode, url: safeUrl };
       event?.preventDefault?.();
-      if (newTab) { try { window.open(safeUrl, "_blank", "noopener,noreferrer"); } catch {} } else navHub(window, safeUrl);
+      if (newTab) { try { window.open(safeUrl, "_blank", "noopener,noreferrer"); } catch {} } else { _hubSwitchGen++; _hubSwitchInFlight = null; navHub(window, withFromHub(safeUrl)); }
       return { ok: true, mode, url: safeUrl };
     }
     event?.preventDefault?.();
@@ -538,8 +570,10 @@
       try { reservedWin = window.open("about:blank", "_blank"); } catch {}
       if (reservedWin) try { reservedWin.opener = null; } catch {}
     }
+    const gen = reservedWin ? 0 : ++_hubSwitchGen; // of the switches in this tab the last one counts
     try {
       const minted = await mintHubPairUrl(hub, safeUrl);
+      if (gen && gen !== _hubSwitchGen) return { ok: false, reason: "left", url: minted.url }; // another picked since, or the page left
       if (!minted.paired) toast(tx("hub.pairFallback", "未能自动免登，已直接打开 {name}", { name: dispName }), "attn");
       if (newTab) {
         if (reservedWin && !reservedWin.closed) {
@@ -549,14 +583,14 @@
         }
         if (!reservedWin) {
           toast(tx("hub.popupBlocked", "新标签页被拦截，正在当前页打开 {name}", { name: dispName }), "attn");
-          navHub(window, minted.url);
+          navHub(window, withFromHub(minted.url));
           return { ok: true, mode: "popup-blocked-fallback", url: minted.url };
         }
         return { ok: false, reason: "tab-closed", url: minted.url };
       }
-      navHub(window, minted.url);
+      navHub(window, withFromHub(minted.url));
       return { ok: true, mode: minted.paired ? "pair" : "fallback", url: minted.url };
-    } finally { if (_hubSwitchInFlight === key) _hubSwitchInFlight = null; }
+    } finally { if (_hubSwitchInFlight === key && (!gen || gen === _hubSwitchGen)) _hubSwitchInFlight = null; }
   }
   function handleHubSwitchClick(ev, linkEl) {
     if (!linkEl) return null;
@@ -564,7 +598,7 @@
       closeHubSwitchPop();
       return null;
     }
-    const hub = hubs.find((h) => h && h.key === (linkEl.dataset?.hubSwitch || "")) || null;
+    const hub = switchableHubs().find((h) => h && h.key === (linkEl.dataset?.hubSwitch || "")) || null;
     if (!hub) { ev?.preventDefault?.(); closeHubSwitchPop(); return null; }
     return switchToHub(hub, { newTab: linkEl.dataset?.hubNewtab === "1" || linkEl.getAttribute?.("target") === "_blank", event: ev, nativeLink: true });
   }
@@ -614,7 +648,7 @@
     window.visualViewport?.addEventListener("scroll", repositionHubSwitch);
   }
   function openHubSwitchPop(triggerEl, { fromPointer = false } = {}) {
-    if (!hubs.length) { closeHubSwitchPop(); return; }
+    if (!switchableHubs().length) { closeHubSwitchPop(); return; }
     const pop = $("#hub-switch-pop");
     if (!pop || !triggerEl) return;
     wireHubSwitchPop();
@@ -630,6 +664,8 @@
     if (_hubSwitchTriggersWired || !btns.length) return;
     _hubSwitchTriggersWired = true;
     window.addEventListener("calico:lang", () => { renderHubSwitcher(); });
+    // Left, the page may be put away and brought back as it was (bfcache): with no switch under way.
+    window.addEventListener("pagehide", () => { _hubSwitchGen++; _hubSwitchInFlight = null; closeHubSwitchPop(); });
     for (const btn of btns) {
       btn.addEventListener("pointerdown", (ev) => {
         if (ev.isPrimary === false || (ev.pointerType === "mouse" && ev.button !== 0)) return;
@@ -651,11 +687,11 @@
     if (!btn && !railBtn) return;
     wireHubSwitchTriggers();
     const lang = window.CalicoI18n?.getLang?.() || document.documentElement?.dataset?.lang || "";
-    const curName = currentHubDisplayName(), curOn = currentHubOnline();
-    const sig = `${lang}|${curName}|${curOn ? 1 : 0}|${hubs.map((h) => `${h.key}\0${h.name}\0${h.url}\0${remote.get(h.key)?.online ? 1 : 0}`).join("\x1f")}`;
+    const curName = currentHubDisplayName(), curOn = currentHubOnline(), list = switchableHubs();
+    const sig = `${lang}|${curName}|${curOn ? 1 : 0}|${list.map((h) => `${h.key}\0${h.name}\0${h.url}\0${remote.get(h.key)?.online ? 1 : 0}`).join("\x1f")}`;
     if (sig === _hubSwitchSig) return;
     _hubSwitchSig = sig;
-    if (!hubs.length) { if (btn) btn.hidden = true; if (railBtn) railBtn.hidden = true; closeHubSwitchPop(); return; }
+    if (!list.length) { if (btn) btn.hidden = true; if (railBtn) railBtn.hidden = true; closeHubSwitchPop(); return; }
     const tip = tx("hub.switchBtnTitle", "切换 Hub（当前：{name}）", { name: curName }), st = curOn ? "online" : "offline";
     for (const [el, dot, cls] of [[btn, $("#hub-switch-dot"), `dot ${st}`], [railBtn, $("#rail-hub-dot"), `sr-hub-dot ${st}`]]) {
       if (!el) continue;

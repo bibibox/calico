@@ -330,3 +330,40 @@ func TestRegisterHubEndpointSecurityAndUpsert(t *testing.T) {
 		}
 	}
 }
+
+// Hubs behind one proxy share its host, each under its own path: only this one's own address is itself.
+func TestRegisterHubUnderAPath(t *testing.T) {
+	reg := func(host, prefix, u string, public ...string) bool {
+		target, ok := validHTTPBaseURL(u)
+		if !ok {
+			t.Fatalf("bad url %s", u)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/hubs/register", nil)
+		r.Host = host
+		if prefix != "" {
+			r.Header.Set("X-Forwarded-Prefix", prefix)
+		}
+		return (&Server{publicURLs: public}).isSelfHubURL(r, target)
+	}
+	for _, tc := range []struct {
+		host, prefix, url string
+		public            []string
+		self              bool
+	}{
+		{"gw.example.com", "/hub-b", "https://gw.example.com/hub-b", nil, true},
+		{"gw.example.com", "/hub-b/, /x", "https://GW.example.com/hub-b/", nil, true},
+		{"gw.example.com", "/hub-b", "https://gw.example.com/hub-a", nil, false},
+		{"gw.example.com", "/hub-b", "https://gw.example.com", nil, false},
+		{"gw.example.com", "", "https://gw.example.com/hub-b", []string{"https://gw.example.com/hub-b"}, true},
+		{"127.0.0.1:7788", "", "https://gw.example.com/hub-b/", []string{"https://gw.example.com/hub-b"}, true},
+		{"gw.example.com", "", "https://gw.example.com/hub-a", []string{"https://gw.example.com/hub-b"}, false},
+		{"gw.example.com", "", "https://gw.example.com", []string{"https://gw.example.com/hub-b"}, false},
+		{"hub.example.com", "", "https://hub.example.com/", nil, true},
+		{"hub.example.com", "", "https://hub.example.com/hub-a", nil, false},
+		{"hub.example.com", "", "https://other.example.com", nil, false},
+	} {
+		if got := reg(tc.host, tc.prefix, tc.url, tc.public...); got != tc.self {
+			t.Errorf("host %s prefix %q public %v: %s is itself = %v", tc.host, tc.prefix, tc.public, tc.url, got)
+		}
+	}
+}

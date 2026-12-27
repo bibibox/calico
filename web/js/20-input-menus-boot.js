@@ -4046,6 +4046,13 @@
   setVH();
 
   // ───────────────────────────── boot
+  // Out of the address, so neither a reload, a copied link nor Back brings them again.
+  function dropParams(...names) {
+    const q = new URLSearchParams(location.search), had = names.filter((k) => q.has(k));
+    if (!had.length) return;
+    had.forEach((k) => q.delete(k));
+    history.replaceState(history.state, "", location.pathname + (q.size ? "?" + q : "") + location.hash);
+  }
   function stripLaunchParams() {
     // Never forward credentials from retired invite links to a default plugin.
     const dropHash = /^#\/?peer_invite=/i.test(location.hash);
@@ -4069,6 +4076,7 @@
     clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     stripLaunchParams();
+    takeReturnHub();
     const q = new URLSearchParams(location.search);
     const t = q.get("t"), code = q.get("pair");
     const hasAuthParam = !!(t || code);
@@ -4106,6 +4114,7 @@
       const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
       if (isAccountSwitch) clearSnapCache();
       let authRedirect = "";
+      dropParams("t", "pair");
       try { authRedirect = (code ? await pair(code) : await login(t)) || ""; }
       catch (err) {
         if (code) {
@@ -4113,9 +4122,6 @@
           $("#login-error").textContent = err.message;
         }
       }
-      q.delete("t"); q.delete("pair");
-      const rest = q.toString();
-      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
       if (maybeRedirectToDefaultPlugin(authRedirect)) return;
     }
 

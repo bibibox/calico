@@ -196,6 +196,7 @@
       loadDevices(restore);
     }
     if (!document.hidden) devTimer = setInterval(() => loadDevices(), 5000);
+    loadHubs();
     triggerDeviceVersionCheck({ force: false });
   }
   document.addEventListener("visibilitychange", () => {
@@ -1576,7 +1577,7 @@
       const pairRes = await fetch("/api/pair", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "omit",
+        credentials: "same-origin", // a gateway in front of this Hub wants its cookie
         body: JSON.stringify({ code, kind: "browser", name: "Hub · " + peerLabel, want_token: true }),
       });
       const pairData = await pairRes.json().catch(() => ({}));
@@ -1629,7 +1630,7 @@
     const code = u.searchParams.get("pair");
     if (!code) { failInvalid(tx("dev.errNoPair", "链接里没有配对码（?pair=…），在那个 hub 的「设备」页复制「连接手机或平板」下面的链接")); return; }
     const url = (u.origin + u.pathname).replace(/\/+$/, "");
-    if (url === location.origin) { failInvalid(tx("dev.errSameHub", "这就是当前这个 hub")); return; }
+    if (parseSafeHubUrl(url) === currentHubBaseUrl()) { failInvalid(tx("dev.errSameHub", "这就是当前这个 hub")); return; }
     if (location.protocol === "https:" && u.protocol === "http:") { failInvalid(tx("dev.errMixedProto", "这个页面是 https，浏览器不让它连 http 的 hub")); return; }
     linkEl?.removeAttribute?.("aria-invalid");
     if (btn) btn.disabled = true;
@@ -1650,7 +1651,7 @@
       setHubAddOpen(false, { reset: true, restoreFocus: false });
       if (wantMutual) {
         const mutRes = await registerLocalHubOnPeer(url, d.token, u.host, {
-          candidates: [devAddr, ...(devPayload?.addresses || []), location.origin],
+          candidates: [currentHubBaseUrl(), devAddr, ...(devPayload?.addresses || [])],
           localName: currentHubDisplayName(),
           peerName: name,
         });
