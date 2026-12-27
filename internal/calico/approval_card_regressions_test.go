@@ -245,7 +245,8 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		}
 		assertTokenStatus(t, sp, db, approvedID, approvalStatusActive)
 
-		// (d) Receded (non-terminal) card MUST still accept late silent pick and activate token.
+		// (d) An unquoted note leaves an open card alone; a card stored as receded by an older version
+		//     still accepts a late silent pick and activates its token.
 		recededID := mustPostReply(t, call, map[string]any{
 			"text":            "Draft D ready?",
 			"options":         []string{"Confirm send", "Cancel"},
@@ -255,14 +256,15 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"text": "quick unrelated note",
 		}); code != http.StatusOK {
-			t.Fatalf("unquoted note to recede D: HTTP %d %s", code, raw)
+			t.Fatalf("unquoted note after D: HTTP %d %s", code, raw)
 		}
 		sp.mu.Lock()
-		eRec := cloneEntry(sp.findEntryLocked(recededID))
+		pick := sp.findEntryLocked(recededID).Pick
 		sp.mu.Unlock()
-		if eRec.Pick == nil || eRec.Pick.State != PickStateReceded {
-			t.Fatalf("expected D receded, got %+v", eRec.Pick)
+		if pick != nil {
+			t.Fatalf("unquoted note must not touch D, got %+v", pick)
 		}
+		storeReceded(sp, recededID)
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"re":   recededID,
 			"pick": true,
@@ -357,11 +359,7 @@ func TestApprovalCardStateMachineRegressions(t *testing.T) {
 			"approval_action": approvalActionFeishuReply,
 			"approval_target": "chat:receded-quote",
 		})
-		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
-			"text": "side remark to recede card",
-		}); code != http.StatusOK {
-			t.Fatalf("recede card: HTTP %d %s", code, raw)
-		}
+		storeReceded(sp, recededID)
 		assertTokenStatus(t, sp, db, recededID, approvalStatusPending)
 		if code, raw := call(http.MethodPost, "/api/super/say", map[string]any{
 			"re":   recededID,

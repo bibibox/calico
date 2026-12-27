@@ -2240,10 +2240,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		}
 	}
 	if tp != "" && backbindID != "" {
-		// When this reply itself carries --opt, defer option-card closure to
-		// supersedeDuplicatesOnWriteLocked / supersedeTopicProgressedOptionsLocked
-		// so an unrelated same-topic card is not prematurely receded via Rule 2.
-		sp.bindEntryTopicWithRecedeLocked(backbindID, tp, len(opts) == 0)
+		sp.bindEntryTopicLocked(backbindID, tp)
 	}
 	effectiveTopic := tp
 	if effectiveTopic == "" {
@@ -2323,20 +2320,13 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	// #t17087: a new option card that duplicates an open card in the same
 	// thread auto-supersedes the older one(s) before the snapshot is served.
 	supersededIDs := sp.supersedeDuplicatesOnWriteLocked(e)
-	var topicSupersededIDs, progressedRecededIDs []string
+	var topicSupersededIDs []string
 	if len(opts) > 0 {
 		// Same-topic option iteration: when Calico posts a newer --opt card in
 		// a named topic after human progression (regular follow-up or a <=5m
 		// burst-inverted user turn), upgrade older open/receded --opt cards in
 		// that same topic to "superseded" pointing to this new card.
 		topicSupersededIDs = sp.supersedeTopicProgressedOptionsLocked(e, now)
-	} else {
-		// #t23607: once the human follows up in the same named topic and Calico
-		// replies substantively without --opt to progress it, older open --opt
-		// cards in that same topic recede automatically even past 5 minutes or
-		// across interleaved topics (cross-topic cards and pure --check items
-		// are never touched).
-		progressedRecededIDs = sp.recedeTopicProgressedOptionsLocked(e, now)
 	}
 	sp.cancelOrphanedLinkedTimersLocked(now) // a plain reply can close a card too (--supersedes)
 	var timerID string
@@ -2383,8 +2373,8 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		link := sp.resolveJumpLink(seenURL, "")
 		go sp.sendInstantReply(&eCopy, link, queuedInstant)
 	}
-	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0 || len(progressedRecededIDs) > 0) && sp.db != nil {
-		// Save scoped cards, linked reminders, and supersession/recede receipts promptly.
+	if (scope.label != "" || timerID != "" || len(explicitSupersededIDs) > 0 || len(supersededIDs) > 0 || len(topicSupersededIDs) > 0) && sp.db != nil {
+		// Save scoped cards, linked reminders, and supersession receipts promptly.
 		sp.flush()
 	}
 	if sp.integrations != nil {

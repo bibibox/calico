@@ -1406,7 +1406,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		unlockState()
 		return nil
 	}
-	var entryID, recededID string
+	var entryID string
 	resolvedPickTarget := false
 	promptText := strings.TrimSpace(ev.Prompt)
 	if promptText == "" {
@@ -1425,7 +1425,6 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		resolvedPickTarget = true
 		promptText = "[The human picked option \"" + clip(oneLine(text), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + promptText
 	} else {
-		beforeIdx := len(next.st.Entries)
 		e := &Entry{Role: "user", Thread: thread, Text: text, Re: re, Channel: src,
 			SourceLabel: sm.Label, SourceURL: sm.URL, SourceHandoff: sm.Handoff}
 		if isCardInlineReply && reTarget != nil {
@@ -1436,13 +1435,8 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		next.appendHumanLocked(e)
 		entryID = e.ID
 		if reTarget != nil {
-			// #t17337 Rule 1: quoted text reply settles the referenced --opt or --check card.
+			// Quoted text reply settles the referenced --opt or --check card.
 			resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, thread, text, now, false) && reTarget == pickTarget
-		} else if re == nil && strings.TrimSpace(ev.ReEntryID) == "" && ev.ChatType != "group" {
-			// #t17337 Rule 2: unquoted direct reply gently recedes ONLY an immediately
-			// preceding same-topic --opt card sent within 5 minutes (keeping buttons clickable).
-			// Group-chat forwards are isolated and never auto-recede main-chat cards.
-			recededID = next.recedeAdjacentOptionLocked(thread, beforeIdx, e, now)
 		}
 		if re != nil && re.Entry != "" {
 			next.resolvePendingChainForUserReplyLocked(e, thread)
@@ -1530,7 +1524,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		}
 		resolvedIDs := map[string]bool{}
 		for _, p := range beforePending {
-			if !stillPending[p.ID] && p.ID != recededID {
+			if !stillPending[p.ID] {
 				resolvedIDs[p.ID] = true
 			}
 		}

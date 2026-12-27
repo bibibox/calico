@@ -1956,7 +1956,7 @@
     if (optList.length) {
       const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
       const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
-        && (e.pick?.state === "receded" || optimisticallyReceded(e.id, allEntries));
+        && e.pick?.state === "receded";
       if (isPending || isReceded) {
         const isSwitchCard = Array.isArray(e.switch_options) && e.switch_options.length > 0;
         const showDelegate = !isSwitchCard && shouldShowDelegateDecisionBtn(e, optList, allEntries);
@@ -1994,7 +1994,7 @@
     if (optList.length) {
       const isPending = entryPendingNow(allEntries, idx, e.id, pendIds, true);
       const isReceded = !isPending && !dismissedLocal.has(e.id) && !pickedReplyOpts.has(e.id)
-        && (e.pick?.state === "receded" || optimisticallyReceded(e.id, allEntries));
+        && e.pick?.state === "receded";
       if (isPending || isReceded) {
         const switchOpts = Array.isArray(e.switch_options) && e.switch_options.length ? e.switch_options : null;
         if (switchOpts) {

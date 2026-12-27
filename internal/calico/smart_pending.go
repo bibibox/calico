@@ -8,33 +8,31 @@ import (
 	"time"
 )
 
-// Smart pending resolution rules (#t17337):
+// Smart pending resolution rules:
 //
 //  1. Quoted text reply closes the referenced pending --opt or --check card in
 //     the same thread immediately (Pick.State = "custom" + Dismissed).
-//  2. Unquoted plain-text reply checks ONLY the immediately preceding chat
-//     message (role user/calico, skipping system/worker events) in the same
-//     thread: if it is an open --opt card sent within adjacentRecedeMaxAge
-//     (5 minutes), ONLY that card recedes out of pending (Pick.State =
-//     "receded") while staying softly dimmed and clickable in the chat stream.
-//     Older cards, --check items, and async earlier pending cards are NEVER
-//     touched.
+//  2. Unanswered --opt cards NEVER auto-recede on unquoted same-topic or
+//     adjacent ordinary messages; they only close via explicit actions (human
+//     option/delegate pick, quoted reply, dismiss, or Router --supersedes /
+//     duplicate-option supersession). Historical entries persisted with
+//     Pick.State = "receded" remain deserializable, displayed dimmed, and
+//     clickable for backward compatibility.
 //  3. Batch DismissAll clears all currently pending items in a thread in one
 //     idempotent call and broadcasts immediately over SSE.
 //
 // Locking convention: helpers with the Locked suffix require sp.mu to be held.
 
 const (
-	// PickStateReceded marks an immediately-preceding --opt card that stepped
-	// back from the pending count/bar after an unquoted direct reply within
-	// adjacentRecedeMaxAge. Unlike dismissed/picked, its buttons remain
-	// clickable so the human can still tap one if the direct reply was another
-	// topic.
+	// PickStateReceded is retained for backward compatibility with historical
+	// persisted entries. New messages never transition cards into this state;
+	// historical receded cards stay softly dimmed and clickable so the human
+	// can still tap, quote, or dismiss them.
 	PickStateReceded = "receded"
 
-	// adjacentRecedeMaxAge bounds Rule 2 so stale --opt cards older than 5
-	// minutes are never auto-receded by an unquoted message.
-	adjacentRecedeMaxAge = 5 * time.Minute
+	// burstInversionMaxAge bounds same-topic burst-inversion option iteration
+	// supersession when a human sends two unquoted turns back-to-back within 5m.
+	burstInversionMaxAge = 5 * time.Minute
 )
 
 // effectiveEntryTopicInMap resolves an entry's canonical topic key by checking
@@ -821,115 +819,6 @@ func optionSetsSubstantiallyOverlap(a, b []string) bool {
 	return shared >= dupOptMinShared && (shared == len(sa) || shared == len(sb))
 }
 
-// recedeAdjacentOptionLocked implements Rule 2: when the human sends an
-// unquoted plain-text message in thread, inspect ONLY the immediately
-// preceding same-topic chat message (user or calico; system/worker events —
-// and, when userEntry has an explicit topic, entries from conflicting topics —
-// are skipped) before beforeIdx. If that single entry is an open --opt card
-// sharing the exact same effective topic (or both untagged) created within
-// adjacentRecedeMaxAge (5 minutes), mark it PickStateReceded so it leaves the
-// pending count/bar while staying softly dimmed and clickable in the stream.
-// Cross-topic cards, earlier pending cards, and --check cards are never
-// touched. Returns the receded entry ID, or "" if nothing changed.
-// Caller holds sp.mu.
-func (sp *Super) recedeAdjacentOptionLocked(thread string, beforeIdx int, userEntry *Entry, now time.Time) string {
-	th := normalizeThreadID(thread)
-	if beforeIdx > len(sp.st.Entries) {
-		beforeIdx = len(sp.st.Entries)
-	}
-	if beforeIdx <= 0 {
-		return ""
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	byID := make(map[string]*Entry, len(sp.st.Entries))
-	for _, x := range sp.st.Entries {
-		if x != nil && x.ID != "" {
-			byID[x.ID] = x
-		}
-	}
-	uTopic := effectiveEntryTopicInMap(userEntry, byID, sp.st.Workers)
-	// External forwards/channel messages must never auto-recede a named-topic
-	// card (including via topic backbind); bridged messages carrying external
-	// source badges/URLs/quotes never auto-recede even untagged cards. Direct
-	// unquoted Feishu P2P replies without external badges still keep Rule 2 for
-	// untagged chat:main cards.
-	if userEntry != nil && isExternalUserFollow(userEntry) {
-		if uTopic != "" || cleanSourceLabel(userEntry.SourceLabel) != "" || cleanSourceURL(userEntry.SourceURL) != "" || isExternalQuote(userEntry.Re) {
-			return ""
-		}
-	}
-	var prev *Entry
-	var prevTopic string
-	for i := beforeIdx - 1; i >= 0; i-- {
-		e := sp.st.Entries[i]
-		if e == nil || normalizeThreadID(e.Thread) != th {
-			continue
-		}
-		if e.Role == "event" {
-			continue
-		}
-		eTopic := effectiveEntryTopicInMap(e, byID, sp.st.Workers)
-		if uTopic != "" && eTopic != uTopic {
-			continue
-		}
-		prev = e
-		prevTopic = eTopic
-		break
-	}
-	if prev == nil || prev.Role != "calico" || prev.ID == "" {
-		return ""
-	}
-	// Cross-topic safety: require the exact same effective topic (or both
-	// untagged). An unquoted user message arriving before topic classification
-	// (uTopic == "") must never prematurely recede a named-topic --opt card;
-	// if the router later binds the same topic onto the user message,
-	// recedeAdjacentOptionForEntryLocked handles the recede then.
-	if prevTopic != uTopic {
-		return ""
-	}
-	// Strictly --opt cards only: pure --check todos never auto-recede.
-	if len(cleanOptions(prev.Options)) == 0 {
-		return ""
-	}
-	// Already settled, dismissed, or receded.
-	if prev.Pick != nil || sp.st.Dismissed[prev.ID] {
-		return ""
-	}
-	if prev.At.IsZero() {
-		return ""
-	}
-	age := now.Sub(prev.At)
-	if age < 0 {
-		age = 0
-	}
-	if age > adjacentRecedeMaxAge {
-		return ""
-	}
-	prev.Pick = &DecisionPick{State: PickStateReceded, At: now}
-	sp.untrackPendingLocked(prev.ID)
-	sp.persistEntryMutationLocked(prev)
-	sp.dropNotifyBufLocked(map[string]bool{prev.ID: true})
-	sp.changedLocked()
-	return prev.ID
-}
-
-// recedeAdjacentOptionForEntryLocked re-evaluates Rule 2 for an unquoted user
-// entry after a topic is backbound onto it (e.g. via reply/spawn --topic).
-// Caller holds sp.mu.
-func (sp *Super) recedeAdjacentOptionForEntryLocked(eid string) string {
-	idx := sp.entryIndexLocked(eid)
-	if idx <= 0 {
-		return ""
-	}
-	u := sp.st.Entries[idx]
-	if u == nil || u.Role != "user" || u.Re != nil {
-		return ""
-	}
-	return sp.recedeAdjacentOptionLocked(u.Thread, idx, u, u.At)
-}
-
 type topicUserFollow struct {
 	idx      int
 	reID     string
@@ -941,11 +830,10 @@ type topicUserFollow struct {
 
 // collectTopicUserFollowsLocked gathers all qualifying user messages before
 // beforeIdx in the same thread and canonical topic, along with metadata about
-// any entry they quote, so both recedeTopicProgressedOptionsLocked and
-// supersedeTopicProgressedOptionsLocked share the exact same Signal (a)
-// progression predicate. External channel/bridge messages that do not
-// explicitly quote an internal entry are excluded so forwarded chats never
-// recede or supersede unrelated same-topic decision cards. Caller holds sp.mu.
+// any entry they quote, for supersedeTopicProgressedOptionsLocked Signal (a).
+// External channel/bridge messages that do not explicitly quote an internal
+// entry are excluded so forwarded chats never supersede unrelated same-topic
+// decision cards. Caller holds sp.mu.
 func (sp *Super) collectTopicUserFollowsLocked(th, rTopic string, beforeIdx int, byID map[string]*Entry, idxByID map[string]int) []topicUserFollow {
 	var userFollows []topicUserFollow
 	for j := 0; j < beforeIdx; j++ {
@@ -977,9 +865,9 @@ func (sp *Super) collectTopicUserFollowsLocked(th, rTopic string, beforeIdx int,
 // hasTopicUserProgression reports whether userFollows contains at least one
 // qualifying same-topic user message strictly after candIdx. A user message
 // quoting an earlier upstream entry (reIdx < candIdx) or a different decision
-// card is a side-branch / targeted reply and must never recede or supersede a
-// later open --opt card. External messages only qualify when they explicitly
-// quote candID itself.
+// card is a side-branch / targeted reply and must never supersede a later open
+// --opt card. External messages only qualify when they explicitly quote candID
+// itself.
 func hasTopicUserProgression(candID string, candIdx int, userFollows []topicUserFollow) bool {
 	for k := len(userFollows) - 1; k >= 0; k-- {
 		uf := userFollows[k]
@@ -1032,92 +920,7 @@ func withinBurstWindow(a, b time.Time, max time.Duration) bool {
 	return d <= max
 }
 
-// recedeTopicProgressedOptionsLocked relaxes Rule 2 for named-topic threads:
-// when Calico posts a substantive progression reply in a named topic, any
-// earlier still-open --opt card in the exact same thread and canonical topic
-// that has at least one subsequent qualifying user message in the same topic
-// before this Calico reply is marked PickStateReceded — even if more than
-// adjacentRecedeMaxAge (5 minutes) has elapsed or other topics were
-// interleaved in between.
-//
-// Safety invariants:
-//   - Requires a non-empty canonical topic on calicoReply (untagged chat never
-//     triggers this rule).
-//   - Never touches --opt cards from a different topic or untagged cards.
-//   - Never touches pure --check items (only cards with options).
-//   - Requires a subsequent user message in the same topic between the old
-//     --opt card and calicoReply (a follow-up Calico note alone never recedes).
-//   - A user message explicitly targeting a DIFFERENT --opt/--check card does
-//     not count as answering a sibling --opt card.
-//
-// Caller holds sp.mu.
-func (sp *Super) recedeTopicProgressedOptionsLocked(calicoReply *Entry, now time.Time) []string {
-	if sp == nil || sp.st == nil || calicoReply == nil || calicoReply.Role != "calico" || calicoReply.ID == "" {
-		return nil
-	}
-	if len(calicoReply.SwitchOptions) > 0 || calicoReply.Tone == "peer-note" || strings.TrimSpace(calicoReply.Text) == "" {
-		return nil
-	}
-	rIdx := sp.entryIndexLocked(calicoReply.ID)
-	if rIdx <= 0 {
-		return nil
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	th := normalizeThreadID(calicoReply.Thread)
-	byID := make(map[string]*Entry, len(sp.st.Entries))
-	idxByID := make(map[string]int, len(sp.st.Entries))
-	for idx, x := range sp.st.Entries {
-		if x != nil && x.ID != "" {
-			byID[x.ID] = x
-			idxByID[x.ID] = idx
-		}
-	}
-	rTopic := effectiveEntryTopicInMap(calicoReply, byID, sp.st.Workers)
-	if rTopic == "" {
-		return nil
-	}
-
-	userFollows := sp.collectTopicUserFollowsLocked(th, rTopic, rIdx, byID, idxByID)
-	if len(userFollows) == 0 {
-		return nil
-	}
-
-	var receded []string
-	recededSet := map[string]bool{}
-	for i := 0; i < rIdx; i++ {
-		cand := sp.st.Entries[i]
-		if cand == nil || cand.Role != "calico" || cand.ID == "" || normalizeThreadID(cand.Thread) != th {
-			continue
-		}
-		// Strictly --opt cards only: pure --check todos never auto-recede.
-		if len(cleanOptions(cand.Options)) == 0 || len(cand.SwitchOptions) > 0 {
-			continue
-		}
-		if cand.Pick != nil || sp.st.Dismissed[cand.ID] {
-			continue
-		}
-		if effectiveEntryTopicInMap(cand, byID, sp.st.Workers) != rTopic {
-			continue
-		}
-		if !hasTopicUserProgression(cand.ID, i, userFollows) {
-			continue
-		}
-		cand.Pick = &DecisionPick{State: PickStateReceded, At: now}
-		sp.untrackPendingLocked(cand.ID)
-		sp.persistEntryMutationLocked(cand)
-		receded = append(receded, cand.ID)
-		recededSet[cand.ID] = true
-	}
-	if len(receded) > 0 {
-		sp.dropNotifyBufLocked(recededSet)
-		sp.changedLocked()
-	}
-	return receded
-}
-
-// supersedeTopicProgressedOptionsLocked upgrades earlier open or softly
+// supersedeTopicProgressedOptionsLocked upgrades earlier open or historical
 // receded --opt cards in the exact same thread and canonical named topic to
 // PickStateSuperseded (pointing at newE, with chain compression) when Calico
 // writes a newer --opt card strongly associated with cand:
@@ -1247,8 +1050,8 @@ func (sp *Super) supersedeTopicProgressedOptionsLocked(newE *Entry, now time.Tim
 				normalizeThreadID(candOrigin.Thread) == th &&
 				!topicsConflict(effectiveEntryTopicInMap(candOrigin, byID, sp.st.Workers), rTopic) {
 				if originIdx, ok := idxByID[candOrigin.ID]; ok && originIdx < uNewIdx &&
-					withinBurstWindow(candOrigin.At, uNew.At, adjacentRecedeMaxAge) &&
-					withinBurstWindow(uNew.At, cand.At, adjacentRecedeMaxAge) {
+					withinBurstWindow(candOrigin.At, uNew.At, burstInversionMaxAge) &&
+					withinBurstWindow(uNew.At, cand.At, burstInversionMaxAge) {
 					progressed = true
 				}
 			}

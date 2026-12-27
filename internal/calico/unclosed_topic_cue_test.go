@@ -79,13 +79,13 @@ func TestCrossTopicSmartPendingNeverFalselyDismisses(t *testing.T) {
 		}
 	})
 
-	t.Run("same-topic unquoted reply recedes recent opt on backbind but never check", func(t *testing.T) {
+	t.Run("same-topic unquoted reply keeps recent opt and check pending on backbind", func(t *testing.T) {
 		t.Parallel()
 		sp, _, call := newPendingTestEnv(t)
 
 		eOpt, _ := sp.ReplyWithTopic(mainThread, "灰度比例选 10% 还是 20%？", "", []string{"10%", "20%"}, false, nil, SourceMeta{}, false, "灰度发布")
 
-		rec := call(http.MethodPost, "/api/super/say", map[string]any{"text": "先 10% 观察半小时"})
+		rec := call(http.MethodPost, "/api/super/say", map[string]any{"text": "先看下 10% 观察半小时的回滚方案"})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("superSay status=%d", rec.Code)
 		}
@@ -94,7 +94,7 @@ func TestCrossTopicSmartPendingNeverFalselyDismisses(t *testing.T) {
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &sayResp)
 
-		// Before topic classification, eOpt stays open (zero premature recede).
+		// Before topic classification, eOpt stays open.
 		sp.mu.Lock()
 		if p := sp.findEntryLocked(eOpt.ID).Pick; p != nil {
 			sp.mu.Unlock()
@@ -102,21 +102,21 @@ func TestCrossTopicSmartPendingNeverFalselyDismisses(t *testing.T) {
 		}
 		sp.mu.Unlock()
 
-		// Router confirms the unquoted user message belongs to the SAME topic ("灰度发布").
-		sp.ReplyWithTopic(mainThread, "收到，按 10% 切灰度并观察 30 分钟。", sayResp.Entry, nil, false, nil, SourceMeta{}, false, "灰度发布")
+		// Even after Router confirms same topic ("灰度发布") and replies, eOpt stays open/pending!
+		sp.ReplyWithTopic(mainThread, "10% 灰度支持一键切回，耗时 30 秒。", sayResp.Entry, nil, false, nil, SourceMeta{}, false, "灰度发布")
 
 		sp.mu.Lock()
 		pAfter := sp.findEntryLocked(eOpt.ID).Pick
 		pendAfterOpt := sp.pendingLocked(time.Now())
 		sp.mu.Unlock()
-		if pAfter == nil || pAfter.State != PickStateReceded {
-			t.Fatalf("same-topic backbind should recede recent --opt, got Pick=%+v", pAfter)
+		if pAfter != nil {
+			t.Fatalf("same-topic backbind + reply must NOT auto-recede --opt, got Pick=%+v", pAfter)
 		}
-		if len(pendAfterOpt) != 0 {
-			t.Fatalf("expected 0 pending after same-topic recede, got %+v", pendAfterOpt)
+		if len(pendAfterOpt) != 1 || pendAfterOpt[0].ID != eOpt.ID {
+			t.Fatalf("expected eOpt %s still pending after same-topic reply, got %+v", eOpt.ID, pendAfterOpt)
 		}
 
-		// Pure --check card in same topic must NEVER auto-recede even on same-topic backbind.
+		// Pure --check card in same topic also stays pending.
 		eChk, _ := sp.ReplyWithTopic(mainThread, "回滚脚本链接已贴好，空了点一下确认。", "", nil, true, nil, SourceMeta{}, false, "上线核对")
 		rec2 := call(http.MethodPost, "/api/super/say", map[string]any{"text": "先记着，等会我看"})
 		var sayResp2 struct {
@@ -132,40 +132,40 @@ func TestCrossTopicSmartPendingNeverFalselyDismisses(t *testing.T) {
 		if chkPick != nil {
 			t.Fatalf("pure --check must NEVER auto-recede on same-topic unquoted message, got Pick=%+v", chkPick)
 		}
-		if len(pendChk) != 1 || pendChk[0].ID != eChk.ID {
-			t.Fatalf("expected --check %s still pending, got %+v", eChk.ID, pendChk)
+		if len(pendChk) != 2 {
+			t.Fatalf("expected both eOpt and eChk pending, got %+v", pendChk)
 		}
 	})
 
-	t.Run("interleaved topics: same-topic follow-up recedes only its own topic", func(t *testing.T) {
+	t.Run("interleaved topics: same-topic follow-up keeps both topics pending", func(t *testing.T) {
 		t.Parallel()
 		sp, _, call := newPendingTestEnv(t)
 
 		eOptB, _ := sp.ReplyWithTopic(mainThread, "接口字段用驼峰还是下划线？", "", []string{"驼峰", "下划线"}, false, nil, SourceMeta{}, false, "接口联调")
 		eOptA, _ := sp.ReplyWithTopic(mainThread, "今晚发版窗口确认 22:00 吗？", "", []string{"确认 22:00", "改期"}, false, nil, SourceMeta{}, false, "发版审批")
 
-		// User replies unquoted to Topic B ("接口联调") right after Topic A's card.
-		rec := call(http.MethodPost, "/api/super/say", map[string]any{"text": "统一用下划线"})
+		// User follows up unquoted on Topic B ("接口联调") right after Topic A's card.
+		rec := call(http.MethodPost, "/api/super/say", map[string]any{"text": "旧版 SDK 兼容下划线吗？"})
 		var sayResp struct {
 			Entry string `json:"entry"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &sayResp)
 
-		sp.ReplyWithTopic(mainThread, "明白，接口联调这边统一用下划线。", sayResp.Entry, nil, false, nil, SourceMeta{}, false, "接口联调")
+		sp.ReplyWithTopic(mainThread, "旧版 SDK 已做别名映射，两种风格都能兼容。", sayResp.Entry, nil, false, nil, SourceMeta{}, false, "接口联调")
 
 		sp.mu.Lock()
 		pickB := sp.findEntryLocked(eOptB.ID).Pick
 		pickA := sp.findEntryLocked(eOptA.ID).Pick
 		pend := sp.pendingLocked(time.Now())
 		sp.mu.Unlock()
-		if pickB == nil || pickB.State != PickStateReceded {
-			t.Fatalf("Topic B --opt should recede on same-topic follow-up, got Pick=%+v", pickB)
+		if pickB != nil {
+			t.Fatalf("Topic B --opt must remain open after same-topic follow-up, got Pick=%+v", pickB)
 		}
 		if pickA != nil {
 			t.Fatalf("Topic A --opt must remain completely untouched, got Pick=%+v", pickA)
 		}
-		if len(pend) != 1 || pend[0].ID != eOptA.ID {
-			t.Fatalf("pending = %+v, want only Topic A (%s)", pend, eOptA.ID)
+		if len(pend) != 2 {
+			t.Fatalf("pending = %+v, want both Topic A (%s) and Topic B (%s)", pend, eOptA.ID, eOptB.ID)
 		}
 	})
 
@@ -511,7 +511,7 @@ async function runSuite(label, appSrc) {
     "  renderSuper: (o) => renderSuper(o),",
     "  renderPendingBar: (o) => renderPendingBar(o),",
     "  dismissPending: (id) => dismissPending(id),",
-    "  findAdjacentRecedeTarget: (list, idx) => findAdjacentRecedeTarget(list, idx),",
+    "  optimisticallyResolved: (p, list) => optimisticallyResolved(p, list),",
     "  userReplyResolvesEntry: (u, t, list) => userReplyResolvesEntry(u, t, list),",
     "  threadPendingKind: (th, list) => threadPendingKind(th, list),",
     "  computeReplyThreads: (list) => computeReplyThreads(list),",
@@ -717,34 +717,9 @@ async function runSuite(label, appSrc) {
     label + ": dismissing last pending item clears cue and demotes topic to history: " + mixSettled
   );
 
-  // ── 4) Frontend cross-topic optimistic protection ──
-  // 4a) Unquoted user message (topic "") right after named-topic --opt must NOT recede
-  const listNamedVsUntagged = [
-    { id: "c1", role: "calico", text: "选哪个？", at: ts(1), topic: "灰度发布", options: ["A", "B"] },
-    { id: "u1", role: "user", text: "顺便问个问题", at: ts(0), _localId: "loc-1" },
-  ];
-  assert.equal(T.findAdjacentRecedeTarget(listNamedVsUntagged, 1), null, label + ": untagged unquoted send must NOT optimistically recede named-topic --opt");
-
-  // 4b) Different named topics must NOT recede
-  const listDiffTopics = [
-    { id: "c1", role: "calico", text: "选哪个？", at: ts(1), topic: "灰度发布", options: ["A", "B"] },
-    { id: "u1", role: "user", text: "日志查一下", at: ts(0), topic: "日志排查" },
-  ];
-  assert.equal(T.findAdjacentRecedeTarget(listDiffTopics, 1), null, label + ": different-topic send must NOT recede old topic --opt");
-
-  // 4c) Same named topic DOES recede
-  const listSameTopic = [
-    { id: "c1", role: "calico", text: "选哪个？", at: ts(1), topic: "灰度发布", options: ["A", "B"] },
-    { id: "u1", role: "user", text: "选 A", at: ts(0), topic: "灰度发布" },
-  ];
-  assert.equal(T.findAdjacentRecedeTarget(listSameTopic, 1)?.id, "c1", label + ": same-topic unquoted send recedes recent --opt");
-
-  // 4d) Legacy both-untagged <5m still recedes
-  const listLegacy = [
-    { id: "c1", role: "calico", text: "选哪个？", at: ts(1), options: ["A", "B"] },
-    { id: "u1", role: "user", text: "选 A", at: ts(0), _localId: "loc-2" },
-  ];
-  assert.equal(T.findAdjacentRecedeTarget(listLegacy, 1)?.id, "c1", label + ": legacy untagged <5m --opt still recedes");
+  // ── 4) Frontend optimistic auto-recede removed; only explicit quote resolves ──
+  assert.equal(appSrc.includes("optimisticallyReceded"), false, label + ": optimisticallyReceded blind-guess logic removed");
+  assert.equal(appSrc.includes("findAdjacentRecedeTarget"), false, label + ": findAdjacentRecedeTarget blind-guess logic removed");
 
   // 4e) Indirect reply across conflicting topics must NOT resolve; explicit quote DOES
   const chainEntries = [

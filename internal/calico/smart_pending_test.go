@@ -309,15 +309,14 @@ func TestSmartPendingQuoteUpstreamDoesNotClearDescendantPending(t *testing.T) {
 	}
 }
 
-func TestSmartPendingRule2AdjacentDirectReplyRecedesOnlyImmediateRecentOpt(t *testing.T) {
+func TestSmartPendingUnquotedMessagesNeverAutoRecedeAndHistoricalRecededCompat(t *testing.T) {
 	t.Parallel()
 	sp, db, call := newPendingTestEnv(t)
 
-	// Case A: Two async pending --opt cards -> unquoted direct reply recedes ONLY
-	// the immediately preceding one (within 5m); the earlier async card stays pending!
+	// Case A: Unquoted plain-text messages (even <5m right after an --opt card)
+	// and subsequent plain Calico replies NEVER auto-recede earlier --opt cards.
 	earlierAsync, _ := sp.Reply(mainThread, "异步待拍板 A：要升级依赖吗？", "", []string{"升级", "暂缓"})
 	recentAdj, _ := sp.Reply(mainThread, "紧邻提问 B：要直接跑全量单测吗？", "", []string{"跑全量", "先跑核心"})
-	// Invisible/background worker event in between must not block immediate detection.
 	sp.mu.Lock()
 	sp.addEntryLocked("event", mainThread, "worker-a 完成了一轮", "worker-a", "done")
 	sp.mu.Unlock()
@@ -329,116 +328,123 @@ func TestSmartPendingRule2AdjacentDirectReplyRecedesOnlyImmediateRecentOpt(t *te
 	if rec := call("POST", "/api/super/say", map[string]any{"text": "先跑核心就行，顺便加上 -race"}); rec.Code != 200 {
 		t.Fatalf("unquoted say status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{earlierAsync.ID}) {
-		t.Fatalf("pending after unquoted reply = %v, want ONLY earlierAsync [%s]", got, earlierAsync.ID)
-	}
-
-	sp.mu.Lock()
-	eAsync := sp.findEntryLocked(earlierAsync.ID)
-	eAdj := sp.findEntryLocked(recentAdj.ID)
-	adjDismissed := sp.st.Dismissed[recentAdj.ID]
-	sp.mu.Unlock()
-	if eAsync.Pick != nil {
-		t.Fatalf("earlierAsync must NOT be touched, got Pick=%+v", eAsync.Pick)
-	}
-	if eAdj.Pick == nil || eAdj.Pick.State != PickStateReceded {
-		t.Fatalf("recentAdj.Pick = %+v, want state=%q", eAdj.Pick, PickStateReceded)
-	}
-	if adjDismissed {
-		t.Fatal("receded card must NOT be marked hard-dismissed so it stays clickable")
-	}
-
-	// Second consecutive unquoted reply must NOT cascade into earlierAsync!
+	sp.Reply(mainThread, "收到，正在准备日志与上下文。", "", nil)
 	if rec := call("POST", "/api/super/say", map[string]any{"text": "对了，顺便看看日志"}); rec.Code != 200 {
 		t.Fatalf("second unquoted say status = %d", rec.Code)
 	}
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{earlierAsync.ID}) {
-		t.Fatalf("second unquoted reply must NEVER touch earlierAsync, got %v", got)
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{recentAdj.ID, earlierAsync.ID}) {
+		t.Fatalf("unquoted messages must NEVER auto-recede pending --opt cards, got %v", got)
 	}
+	sp.mu.Lock()
+	if p := sp.findEntryLocked(recentAdj.ID).Pick; p != nil {
+		sp.mu.Unlock()
+		t.Fatalf("recentAdj must stay open (Pick=nil), got %+v", p)
+	}
+	if p := sp.findEntryLocked(earlierAsync.ID).Pick; p != nil {
+		sp.mu.Unlock()
+		t.Fatalf("earlierAsync must stay open (Pick=nil), got %+v", p)
+	}
+	sp.mu.Unlock()
 
-	// A receded --opt card STILL allows late button click (upgrades receded -> picked).
+	// Explicit actions settle open cards cleanly:
+	// 1) Explicit pick (including custom delegate text)
 	if rec := call("POST", "/api/super/say", map[string]any{
-		"text": "跑全量",
+		"text": "原神，启动！",
 		"re":   recentAdj.ID,
 		"pick": true,
 	}); rec.Code != 200 {
-		t.Fatalf("late pick on receded card status = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("explicit delegate pick status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{earlierAsync.ID}) {
+		t.Fatalf("pending after explicit pick = %v, want [%s]", got, earlierAsync.ID)
+	}
+	// 2) Explicit --supersedes via /api/super/reply
+	supRec := call("POST", "/api/super/reply", map[string]any{
+		"text":       "新版依赖升级方案",
+		"options":    []string{"升级并回归", "本轮不升"},
+		"supersedes": []string{earlierAsync.ID},
+	})
+	if supRec.Code != 200 {
+		t.Fatalf("explicit supersedes reply status = %d: %s", supRec.Code, supRec.Body.String())
+	}
+	var supOut struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.Unmarshal(supRec.Body.Bytes(), &supOut); err != nil || supOut.Entry == "" {
+		t.Fatalf("decode supersedes reply: err=%v body=%s", err, supRec.Body.String())
 	}
 	sp.mu.Lock()
-	eAdjAfterPick := sp.findEntryLocked(recentAdj.ID)
+	eAsyncSup := sp.findEntryLocked(earlierAsync.ID)
 	sp.mu.Unlock()
-	if eAdjAfterPick.Pick == nil || eAdjAfterPick.Pick.State != "picked" || eAdjAfterPick.Pick.Text != "跑全量" {
-		t.Fatalf("late pick on receded card got %+v, want state=picked", eAdjAfterPick.Pick)
+	if eAsyncSup.Pick == nil || eAsyncSup.Pick.State != PickStateSuperseded || eAsyncSup.Pick.By != supOut.Entry {
+		t.Fatalf("earlierAsync after explicit --supersedes Pick = %+v, want superseded by %s", eAsyncSup.Pick, supOut.Entry)
+	}
+	// 3) Explicit dismiss clears the remaining card.
+	for _, id := range pendingIDs(t, call) {
+		if rec := call("POST", "/api/super/dismiss", map[string]any{"id": id}); rec.Code != 200 {
+			t.Fatalf("explicit dismiss %s status = %d", id, rec.Code)
+		}
+	}
+	if got := pendingIDs(t, call); len(got) != 0 {
+		t.Fatalf("pending after explicit dismiss = %v, want empty", got)
 	}
 
-	// Also verify a receded card accepts a later quoted text reply (receded -> custom).
-	recTarget, _ := sp.Reply(mainThread, "要切新镜像吗？", "", []string{"切换", "暂不"})
-	call("POST", "/api/super/say", map[string]any{"text": "先看下监控"})
-	sp.mu.Lock()
-	if sp.findEntryLocked(recTarget.ID).Pick == nil || sp.findEntryLocked(recTarget.ID).Pick.State != PickStateReceded {
-		sp.mu.Unlock()
-		t.Fatalf("expected recTarget to be receded")
+	// Case B: Backward compatibility with historical persisted Pick.State == "receded"
+	// (e.g. loaded from historical messages.jsonl / SQLite).
+	rawHist := `{"id":"e9001","role":"calico","thread":"chat:main","text":"历史退让卡片：选哪版？","at":"2026-12-20T08:00:00Z","options":["旧方案 A","旧方案 B"],"pick":{"state":"receded","at":"2026-12-20T08:01:00Z"}}`
+	var histEntry Entry
+	if err := json.Unmarshal([]byte(rawHist), &histEntry); err != nil {
+		t.Fatalf("unmarshal historical receded entry: %v", err)
 	}
-	sp.mu.Unlock()
-	call("POST", "/api/super/say", map[string]any{"text": "还是先切灰度吧", "re": recTarget.ID})
-	sp.mu.Lock()
-	if p := sp.findEntryLocked(recTarget.ID).Pick; p == nil || p.State != "custom" || p.Text != "还是先切灰度吧" {
-		sp.mu.Unlock()
-		t.Fatalf("quoting receded card got %+v, want state=custom", p)
+	if histEntry.Pick == nil || histEntry.Pick.State != PickStateReceded {
+		t.Fatalf("unmarshaled historical receded entry Pick = %+v, want receded", histEntry.Pick)
 	}
-	sp.mu.Unlock()
 
-	// Case B: Immediately preceding --opt OLDER than 5 minutes -> must NOT recede!
+	recPickCard, _ := sp.Reply(mainThread, "历史退让卡（再次点击）：要切吗？", "", []string{"切", "不切"})
+	recQuoteCard, _ := sp.Reply(mainThread, "历史退让卡（引用回复）：要发吗？", "", []string{"发", "不发"})
+	recPersist, _ := sp.Reply(mainThread, "历史退让卡（重启保留）：选哪一个？", "", []string{"A", "B"})
 	sp.mu.Lock()
-	oldOpt := &Entry{
-		ID: sp.st.nextID("e"), Role: "calico", Thread: mainThread,
-		Text:    "6 分钟前的待拍板：要开启归档吗？",
-		At:      time.Now().Add(-6 * time.Minute),
-		Options: []string{"开启", "关闭"},
+	for _, ce := range []*Entry{recPickCard, recQuoteCard, recPersist} {
+		ce.Pick = &DecisionPick{State: PickStateReceded, At: time.Now()}
+		sp.untrackPendingLocked(ce.ID)
+		sp.persistEntryMutationLocked(ce)
 	}
-	sp.st.Entries = append(sp.st.Entries, oldOpt)
 	sp.changedLocked()
 	sp.mu.Unlock()
 
-	call("POST", "/api/super/say", map[string]any{"text": "帮我查个新问题"})
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{earlierAsync.ID, oldOpt.ID}) {
-		t.Fatalf(">5m --opt must NOT recede on unquoted reply, got pending %v", got)
+	// Historical receded cards stay out of pending and STILL accept late click (receded -> picked)
+	// and late quoted reply (receded -> custom).
+	if got := pendingIDs(t, call); len(got) != 0 {
+		t.Fatalf("historical receded cards must stay out of pending, got %v", got)
+	}
+	if rec := call("POST", "/api/super/say", map[string]any{
+		"text": "切",
+		"re":   recPickCard.ID,
+		"pick": true,
+	}); rec.Code != 200 {
+		t.Fatalf("late pick on historical receded card status = %d: %s", rec.Code, rec.Body.String())
 	}
 	sp.mu.Lock()
-	if p := sp.findEntryLocked(oldOpt.ID).Pick; p != nil {
+	if p := sp.findEntryLocked(recPickCard.ID).Pick; p == nil || p.State != "picked" || p.Text != "切" {
 		sp.mu.Unlock()
-		t.Fatalf(">5m --opt Pick = %+v, want nil", p)
+		t.Fatalf("late pick on historical receded card got %+v, want state=picked", p)
 	}
 	sp.mu.Unlock()
 
-	// Case C: Immediately preceding pure --check (even 1s old) -> must NOT recede!
-	chkRecent, _ := sp.Reply(mainThread, "请手动批一下审批单。", "", nil, true)
-	call("POST", "/api/super/say", map[string]any{"text": "顺便帮我看看另一个任务"})
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{earlierAsync.ID, oldOpt.ID, chkRecent.ID}) {
-		t.Fatalf("pure --check must NOT recede on unquoted reply, got %v", got)
+	if rec := call("POST", "/api/super/say", map[string]any{
+		"text": "还是先切灰度吧",
+		"re":   recQuoteCard.ID,
+	}); rec.Code != 200 {
+		t.Fatalf("late quote on historical receded card status = %d: %s", rec.Code, rec.Body.String())
 	}
-
-	// Case D: Intervening plain Calico message blocks receding an earlier <5m --opt.
-	optBeforePlain, _ := sp.Reply(mainThread, "要重跑索引吗？", "", []string{"重跑", "跳过"})
-	sp.Reply(mainThread, "另外顺便汇报：备份完成了。", "", nil)
-	call("POST", "/api/super/say", map[string]any{"text": "备份收到"})
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{optBeforePlain.ID, earlierAsync.ID, oldOpt.ID, chkRecent.ID}) {
-		t.Fatalf("intervening plain Calico reply must protect optBeforePlain, got %v", got)
-	}
-
-	// Case E: Non-main thread isolation — another thread's recent --opt is untouched.
-	otherThreadOpt, _ := sp.Reply("github:org/repo#42", "要合入这个 PR 吗？", "", []string{"合入", "等等"})
-	call("POST", "/api/super/say", map[string]any{"text": "主会话随便聊一句"})
 	sp.mu.Lock()
-	otherPick := sp.findEntryLocked(otherThreadOpt.ID).Pick
-	sp.mu.Unlock()
-	if otherPick != nil {
-		t.Fatalf("other-thread --opt must never be touched by chat:main say, got %+v", otherPick)
+	if p := sp.findEntryLocked(recQuoteCard.ID).Pick; p == nil || p.State != "custom" || p.Text != "还是先切灰度吧" {
+		sp.mu.Unlock()
+		t.Fatalf("quoting historical receded card got %+v, want state=custom", p)
 	}
+	sp.mu.Unlock()
 
-	// Persistence: receded state survives SQLite reload.
-	recPersist, _ := sp.Reply(mainThread, "持久化测试：选哪一个？", "", []string{"A", "B"})
-	call("POST", "/api/super/say", map[string]any{"text": "先按默认走"})
+	// Historical receded state survives SQLite reload cleanly.
 	sp.flush()
 	reloaded, err := loadState(db, sp.dir)
 	if err != nil {
@@ -450,7 +456,7 @@ func TestSmartPendingRule2AdjacentDirectReplyRecedesOnlyImmediateRecentOpt(t *te
 	snap := srv2.superState(t.Context())
 	for _, p := range snap.Pending {
 		if p.ID == recPersist.ID {
-			t.Fatalf("receded entry %s resurfaced in pending after reload", recPersist.ID)
+			t.Fatalf("historical receded entry %s resurfaced in pending after reload", recPersist.ID)
 		}
 	}
 	var foundReceded bool
@@ -460,11 +466,11 @@ func TestSmartPendingRule2AdjacentDirectReplyRecedesOnlyImmediateRecentOpt(t *te
 		}
 	}
 	if !foundReceded {
-		t.Fatalf("receded state did not persist across SQLite reload for %s", recPersist.ID)
+		t.Fatalf("historical receded state did not persist across SQLite reload for %s", recPersist.ID)
 	}
 }
 
-func TestSmartPendingSameTopicProgressedOralReplyRecedesOldOpt(t *testing.T) {
+func TestSmartPendingSameTopicFollowUpAndReplyKeepEarlierOptActive(t *testing.T) {
 	t.Parallel()
 	sp, db, call := newPendingTestEnv(t)
 
@@ -486,13 +492,8 @@ func TestSmartPendingSameTopicProgressedOralReplyRecedesOldOpt(t *testing.T) {
 	call("POST", "/api/super/say", map[string]any{"text": "辛苦啦"})
 	sp.Reply(mainThread, "不客气！", "", nil)
 
-	// Both Topic A and Topic B remain open before Topic A progresses (newest opt first: optB > optA).
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{optB.ID, optA.ID}) {
-		t.Fatalf("pending before Topic A oral reply = %v, want [%s %s]", got, optB.ID, optA.ID)
-	}
-
-	// User sends unquoted oral follow-up for Topic A (>5m after optA, across interleaved topics).
-	recOral := call("POST", "/api/super/say", map[string]any{"text": "灰度那个就按 10% 推进吧"})
+	// User sends unquoted follow-up question in Topic A, and Calico replies in Topic A.
+	recOral := call("POST", "/api/super/say", map[string]any{"text": "灰度 10% 和 20% 的回滚耗时分别多久？"})
 	if recOral.Code != http.StatusOK {
 		t.Fatalf("oral say status = %d", recOral.Code)
 	}
@@ -500,31 +501,43 @@ func TestSmartPendingSameTopicProgressedOralReplyRecedesOldOpt(t *testing.T) {
 		Entry string `json:"entry"`
 	}
 	_ = json.Unmarshal(recOral.Body.Bytes(), &oralOut)
+	sp.ReplyWithTopic(mainThread, "10% 回滚约 30 秒，20% 回滚约 1 分钟。", oralOut.Entry, nil, false, nil, SourceMeta{}, false, "灰度发布")
 
-	// Before Calico classifies and progresses Topic A, neither optA nor optB is touched prematurely.
+	// BOTH optA and optB MUST stay active & pending (zero blind-guess auto-recede)!
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{optB.ID, optA.ID}) {
-		t.Fatalf("untagged oral say before classification must keep [%s %s], got %v", optB.ID, optA.ID, got)
-	}
-
-	// Calico replies substantively in Topic A -> optA (>5m, interleaved) automatically recedes,
-	// while Topic B's optB remains untouched!
-	sp.ReplyWithTopic(mainThread, "收到，已按 10% 切灰度并开启观察。", oralOut.Entry, nil, false, nil, SourceMeta{}, false, "灰度发布")
-
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{optB.ID}) {
-		t.Fatalf("pending after Topic A substantive progression = %v, want ONLY optB [%s]", got, optB.ID)
+		t.Fatalf("same-topic follow-up + Calico reply must keep optA active/pending, got %v, want [%s %s]", got, optB.ID, optA.ID)
 	}
 	sp.mu.Lock()
 	pickA := sp.findEntryLocked(optA.ID).Pick
 	pickB := sp.findEntryLocked(optB.ID).Pick
 	sp.mu.Unlock()
-	if pickA == nil || pickA.State != PickStateReceded {
-		t.Fatalf("optA.Pick = %+v, want state=%q", pickA, PickStateReceded)
+	if pickA != nil {
+		t.Fatalf("optA must NOT auto-recede on same-topic follow-up/reply, got Pick=%+v", pickA)
 	}
 	if pickB != nil {
 		t.Fatalf("different-topic optB must NOT be touched, got Pick=%+v", pickB)
 	}
 
-	// Verify immediate SQLite persistence across reload without an extra manual flush.
+	// Same-topic recent (<5m) --opt followed immediately by same-topic unquoted question + reply also stays active!
+	optRecent, _ := sp.ReplyWithTopic(mainThread, "容量扩容选 2 节点还是 4 节点？", "", []string{"2 节点", "4 节点"}, false, nil, SourceMeta{}, false, "容量评估")
+	recRecent := call("POST", "/api/super/say", map[string]any{"text": "2 节点的 QPS 余量够吗？"})
+	var recentOut struct {
+		Entry string `json:"entry"`
+	}
+	_ = json.Unmarshal(recRecent.Body.Bytes(), &recentOut)
+	sp.ReplyWithTopic(mainThread, "2 节点在峰值下仍有 35% 余量。", recentOut.Entry, nil, false, nil, SourceMeta{}, false, "容量评估")
+	sp.mu.Lock()
+	if p := sp.findEntryLocked(optRecent.ID).Pick; p != nil {
+		sp.mu.Unlock()
+		t.Fatalf("recent same-topic opt must stay open after follow-up + reply, got Pick=%+v", p)
+	}
+	sp.mu.Unlock()
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{optRecent.ID, optB.ID, optA.ID}) {
+		t.Fatalf("pending = %v, want [%s %s %s]", got, optRecent.ID, optB.ID, optA.ID)
+	}
+
+	// Verify active pending persists across SQLite reload.
+	sp.flush()
 	reloaded, err := loadState(db, sp.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -533,57 +546,33 @@ func TestSmartPendingSameTopicProgressedOralReplyRecedesOldOpt(t *testing.T) {
 	sp2 := &Super{s: srv2, db: db, dir: sp.dir, st: reloaded, subs: map[chan struct{}]bool{}}
 	srv2.sup = sp2
 	snap := srv2.superState(t.Context())
-	if len(snap.Pending) != 1 || snap.Pending[0].ID != optB.ID {
-		t.Fatalf("reloaded pending = %+v, want only optB %s", snap.Pending, optB.ID)
+	var relIDs []string
+	for _, p := range snap.Pending {
+		relIDs = append(relIDs, p.ID)
+	}
+	if !slices.Equal(relIDs, []string{optRecent.ID, optB.ID, optA.ID}) {
+		t.Fatalf("reloaded pending = %v, want [%s %s %s]", relIDs, optRecent.ID, optB.ID, optA.ID)
 	}
 
-	// 2) Calico follow-up in same topic WITHOUT any user message in between must NOT recede.
-	optNoUser, _ := sp.ReplyWithTopic(mainThread, "容量扩容选 2 节点还是 4 节点？", "", []string{"2 节点", "4 节点"}, false, nil, SourceMeta{}, false, "容量评估")
-	sp.ReplyWithTopic(mainThread, "补充：2 节点成本省一半。", "", nil, false, nil, SourceMeta{}, false, "容量评估")
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{optNoUser.ID, optB.ID}) {
-		t.Fatalf("Calico-only follow-up without user message must keep optNoUser pending, got %v", got)
+	// Explicit actions settle each card cleanly:
+	// - pick optA
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "10%", "re": optA.ID, "pick": true}); rec.Code != http.StatusOK {
+		t.Fatalf("pick optA status = %d", rec.Code)
 	}
-
-	// 3) Pure --check item in same topic NEVER auto-recedes even after user oral reply + Calico progression.
-	chkSame, _ := sp.ReplyWithTopic(mainThread, "测试证书明天到期，空了在控制台点一下续签。", "", nil, true, nil, SourceMeta{}, false, "证书续签")
-	sp.mu.Lock()
-	chkSame.At = time.Now().Add(-40 * time.Minute)
-	sp.mu.Unlock()
-	recChkOral := call("POST", "/api/super/say", map[string]any{"text": "知道了，下午抽空处理证书"})
-	var chkOralOut struct {
-		Entry string `json:"entry"`
+	// - dismiss optB
+	if rec := call("POST", "/api/super/dismiss", map[string]any{"id": optB.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("dismiss optB status = %d", rec.Code)
 	}
-	_ = json.Unmarshal(recChkOral.Body.Bytes(), &chkOralOut)
-	sp.ReplyWithTopic(mainThread, "好，待办留着提醒你。", chkOralOut.Entry, nil, false, nil, SourceMeta{}, false, "证书续签")
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{optNoUser.ID, optB.ID, chkSame.ID}) {
-		t.Fatalf("pure --check must NEVER auto-recede on same-topic progression, got %v", got)
+	// - --supersedes optRecent
+	if rec := call("POST", "/api/super/reply", map[string]any{
+		"text":       "已改为按需弹性扩容，不再需要选固定节点数。",
+		"topic":      "容量评估",
+		"supersedes": []string{optRecent.ID},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("supersedes optRecent status = %d: %s", rec.Code, rec.Body.String())
 	}
-
-	// 4) Sibling --opt cards in the same topic: user clicking/quoting sibA + Calico replying must NOT recede sibB.
-	sibA, _ := sp.ReplyWithTopic(mainThread, "第一件事：先合 PR 吗？", "", []string{"合 PR", "暂缓"}, false, nil, SourceMeta{}, false, "双项核对")
-	sibB, _ := sp.ReplyWithTopic(mainThread, "第二件事：顺手清理旧分支吗？", "", []string{"清理", "保留"}, false, nil, SourceMeta{}, false, "双项核对")
-	recSib := call("POST", "/api/super/say", map[string]any{"text": "合 PR", "re": sibA.ID, "pick": true})
-	if recSib.Code != http.StatusOK {
-		t.Fatalf("sibA pick status = %d", recSib.Code)
-	}
-	var sibOut struct {
-		Entry string `json:"entry"`
-	}
-	_ = json.Unmarshal(recSib.Body.Bytes(), &sibOut)
-	sp.ReplyWithTopic(mainThread, "好，正在合入 PR。", sibOut.Entry, nil, false, nil, SourceMeta{}, false, "双项核对")
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{sibB.ID, optNoUser.ID, optB.ID, chkSame.ID}) {
-		t.Fatalf("targeted pick on sibA must NOT recede sibling sibB, got %v", got)
-	}
-
-	// 5) Untagged >5m --opt + untagged user say + untagged Calico reply must NOT recede.
-	untaggedOld, _ := sp.Reply(mainThread, "无话题旧选项：选 X 还是 Y？", "", []string{"X", "Y"})
-	sp.mu.Lock()
-	untaggedOld.At = time.Now().Add(-15 * time.Minute)
-	sp.mu.Unlock()
-	call("POST", "/api/super/say", map[string]any{"text": "随便聊一句别的"})
-	sp.Reply(mainThread, "好的，了解。", "", nil)
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{sibB.ID, optNoUser.ID, untaggedOld.ID, optB.ID, chkSame.ID}) {
-		t.Fatalf("untagged exchange must NEVER auto-recede untagged >5m --opt, got %v", got)
+	if got := pendingIDs(t, call); len(got) != 0 {
+		t.Fatalf("pending after explicit pick/dismiss/supersedes = %v, want empty", got)
 	}
 }
 
@@ -756,24 +745,27 @@ func TestSmartPendingSameTopicOptionIterationSupersedesOldOpt(t *testing.T) {
 		}
 	})
 
-	t.Run("plain_reply_keeps_receded_then_newer_opt_upgrades_to_superseded", func(t *testing.T) {
+	t.Run("plain_reply_keeps_open_then_newer_opt_upgrades_to_superseded", func(t *testing.T) {
 		t.Parallel()
 		sp, _, call := newPendingTestEnv(t)
 
 		oldOpt, _ := sp.ReplyWithTopic(mainThread, "部署节奏选 10% 还是全量？", "", []string{"灰度 10%", "直接全量"}, false, nil, SourceMeta{}, false, "部署节奏")
 		u1 := sayPost(t, call, map[string]any{"text": "先等下，我想看看更保守的方案"})
-		// Plain text reply (no --opt): must preserve soft receded semantics.
+		// Plain text reply (no --opt): oldOpt stays open and pending (never auto-receded).
 		sp.ReplyWithTopic(mainThread, "好的，我先整理一版更保守的灰度梯度。", u1, nil, false, nil, SourceMeta{}, false, "部署节奏")
 
 		sp.mu.Lock()
 		pMid := sp.findEntryLocked(oldOpt.ID).Pick
 		dMid := sp.st.Dismissed[oldOpt.ID]
 		sp.mu.Unlock()
-		if pMid == nil || pMid.State != PickStateReceded || dMid {
-			t.Fatalf("after plain reply: Pick=%+v Dismissed=%v, want receded & not dismissed", pMid, dMid)
+		if pMid != nil || dMid {
+			t.Fatalf("after plain reply: Pick=%+v Dismissed=%v, want nil & not dismissed", pMid, dMid)
+		}
+		if got := pendingIDs(t, call); !slices.Equal(got, []string{oldOpt.ID}) {
+			t.Fatalf("pending after plain reply = %v, want [%s]", got, oldOpt.ID)
 		}
 
-		// Subsequent human turn + overlapping new --opt card (2 -> 3) upgrades the receded card to superseded.
+		// Subsequent human turn + overlapping new --opt card (2 -> 3) upgrades oldOpt to superseded.
 		u2 := sayPost(t, call, map[string]any{"text": "加上 1% 金丝雀选项给我选吧"})
 		newOpt, _ := sp.ReplyWithTopic(mainThread, "新版部署选项：", u2, []string{"1% 金丝雀", "灰度 10%", "直接全量"}, false, nil, SourceMeta{}, false, "部署节奏")
 
@@ -1081,7 +1073,7 @@ func TestSmartPendingSameTopicOptionIterationSupersedesOldOpt(t *testing.T) {
 		sp.mu.Unlock()
 
 		// Calico replies to the group message under the SAME topic ("产品设计"),
-		// triggering bindEntryTopicLocked + recedeTopicProgressedOptionsLocked.
+		// triggering bindEntryTopicLocked.
 		sp.ReplyWithTopic(mainThread, "收到，我先整理下这个架构方案的背景。", groupEntryID, nil, false, nil, SourceMeta{}, false, "产品设计")
 
 		sp.mu.Lock()
@@ -1333,9 +1325,14 @@ func TestSmartPendingRule3DismissAllBatchIdempotentAndPersisted(t *testing.T) {
 	ePinned, _ := sp.Reply(mainThread, "架构长文：钉住留档。", "", nil)
 	eOther, _ := sp.Reply("github:org/repo#77", "外部线程选项", "", []string{"同意", "拒绝"})
 
-	// Also seed a receded --opt card (by sending unquoted message right after eRec).
+	// Also seed a historical receded --opt card to verify DismissAll leaves it untouched.
 	eRec, _ := sp.Reply(mainThread, "已退居二线的卡片", "", []string{"继续", "算了"})
-	call("POST", "/api/super/say", map[string]any{"text": "先看别的"})
+	sp.mu.Lock()
+	eRec.Pick = &DecisionPick{State: PickStateReceded, At: time.Now()}
+	sp.untrackPendingLocked(eRec.ID)
+	sp.persistEntryMutationLocked(eRec)
+	sp.changedLocked()
+	sp.mu.Unlock()
 	// Pin ePinned so we confirm pinned stays separate from pending and untouched by DismissAll.
 	if err := sp.Pin(ePinned.ID, true); err != nil {
 		t.Fatalf("pin: %v", err)
@@ -1637,17 +1634,17 @@ const T = sandbox.__test;
   assert.ok(T.replyOptsMarkup(chkDismissed, 0, [chkDismissed], new Set()).includes("Done"), "en --check dismissed keeps Done");
   sandbox.CalicoI18n.setLang("zh");
 
-  // B) Rule 2: receded --opt renders dimmed clickable buttons + optimistic recede only hits immediate <5m --opt
+  // B) Historical receded --opt renders dimmed clickable buttons; new unquoted sends NEVER auto-recede
   const recededEntry = { id: "e20", role: "calico", text: "选哪个方案？", at: iso(-30000), options: ["方案 A", "方案 B"], pick: { state: "receded", at: iso(-5000) } };
   const recHtml = T.replyOptsMarkup(recededEntry, 0, [recededEntry], new Set());
-  assert.ok(recHtml.includes('class="decision-wrap is-receded"'), "receded card wears .is-receded wrapper");
-  assert.ok(recHtml.includes('class="reply-opts is-receded"'), "receded options row wears .is-receded");
-  assert.ok(recHtml.includes('<button type="button" class="reply-opt" data-opt="方案 A">'), "receded option buttons stay enabled and clickable");
+  assert.ok(recHtml.includes('class="decision-wrap is-receded"'), "historical receded card wears .is-receded wrapper");
+  assert.ok(recHtml.includes('class="reply-opts is-receded"'), "historical receded options row wears .is-receded");
+  assert.ok(recHtml.includes('<button type="button" class="reply-opt" data-opt="方案 A">'), "historical receded option buttons stay enabled and clickable");
 
-  // Optimistic Rule 2: two pending cards [e30 (2m ago), e31 (30s ago)] -> unquoted sendSuper recedes ONLY e31
+  // Unquoted sendSuper must NOT optimistically recede recent <5m or same-topic --opt cards
   T.clearLocal();
-  const e30 = { id: "e30", role: "calico", text: "旧异步待办", at: iso(-120000), options: ["A", "B"] };
-  const e31 = { id: "e31", role: "calico", text: "刚刚的提问", at: iso(-30000), options: ["C", "D"] };
+  const e30 = { id: "e30", role: "calico", text: "旧异步待办", at: iso(-120000), options: ["A", "B"], topic: "灰度发布" };
+  const e31 = { id: "e31", role: "calico", text: "刚刚的提问", at: iso(-30000), options: ["C", "D"], topic: "灰度发布" };
   T.setSup({
     router: { alive: true, status: "idle" },
     entries: [e30, e31],
@@ -1658,10 +1655,12 @@ const T = sandbox.__test;
     pinned: [],
     workers: [],
   });
-  await T.sendSuper("按 C 处理吧", null, false);
-  assert.deepEqual(T.activePending().map((p) => p.id), ["e30"], "optimistic unquoted send recedes ONLY immediate e31 and preserves earlier e30");
+  await T.sendSuper("追问一下灰度回滚耗时", null, false);
+  assert.deepEqual(T.activePending().map((p) => p.id), ["e30", "e31"], "unquoted send keeps BOTH e31 and e30 active in pending");
+  const e31Html = T.replyOptsMarkup(e31, 1, [e30, e31], new Set(T.activePending().map((p) => p.id)));
+  assert.ok(!e31Html.includes("is-receded") && e31Html.includes('data-opt="C"'), "recent --opt stays active and un-dimmed after unquoted send");
 
-  // Optimistic Rule 2 boundary: >5m old immediately-preceding --opt stays pending!
+  // >5m old immediately-preceding --opt also stays pending
   T.clearLocal();
   const eOld = { id: "e32", role: "calico", text: "6 分钟前的问题", at: iso(-6 * 60000), options: ["好", "不"] };
   T.setSup({

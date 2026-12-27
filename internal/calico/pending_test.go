@@ -145,28 +145,28 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 		t.Fatalf("e3 should stay pending when Calico spoke in between, got %v", got)
 	}
 
-	// Two consecutive option messages in the same turn (#t17337 Rule 2): an
-	// unquoted message recedes ONLY the immediately preceding <5m card (e5, still
-	// clickable/quotable) while keeping earlier async cards e3 and e4 pending!
+	// Two consecutive option messages in the same turn: an unquoted message
+	// NEVER auto-recedes e5; all unanswered cards e5, e4, e3 stay pending until
+	// explicitly answered, quoted, dismissed, or superseded.
 	e4, _ := sp.Reply(mainThread, "问题 A：要不要升级依赖？", "", []string{"升", "不升"})
 	e5, _ := sp.Reply(mainThread, "问题 B：要不要顺手发版？", "", []string{"发版", "先不发"})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e5.ID, e4.ID, e3.ID}) {
 		t.Fatalf("pending before plain reply to consecutive = %v, want [%s %s %s]", got, e5.ID, e4.ID, e3.ID)
 	}
 	call("POST", "/api/super/say", map[string]any{"text": "先看下另一个仓库的报错"})
-	if got := pendingIDs(t, call); !slices.Equal(got, []string{e4.ID, e3.ID}) {
-		t.Fatalf("unquoted message must recede only immediate e5 and keep e4, e3 pending, got %v", got)
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{e5.ID, e4.ID, e3.ID}) {
+		t.Fatalf("unquoted message must keep e5, e4, e3 all pending, got %v", got)
 	}
 	sp.mu.Lock()
-	if p := sp.findEntryLocked(e5.ID).Pick; p == nil || p.State != PickStateReceded {
+	if p := sp.findEntryLocked(e5.ID).Pick; p != nil {
 		sp.mu.Unlock()
-		t.Fatalf("e5.Pick = %+v, want receded", p)
+		t.Fatalf("e5.Pick = %+v, want nil (no auto-recede)", p)
 	}
 	sp.mu.Unlock()
-	// Explicitly clicking/quoting the receded e5 still settles e5 cleanly without touching e3/e4.
+	// Explicitly quoting e5 settles e5 cleanly without touching e3/e4.
 	call("POST", "/api/super/say", map[string]any{"text": "先不发", "re": e5.ID})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e4.ID, e3.ID}) {
-		t.Fatalf("quoting receded e5 should keep e4, e3 pending, got %v", got)
+		t.Fatalf("quoting e5 should keep e4, e3 pending, got %v", got)
 	}
 
 	// Quoting e3 many turns later resolves e3 (Rule ②).

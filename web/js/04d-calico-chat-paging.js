@@ -437,47 +437,6 @@
     }, delayMs);
   }
 
-  const ADJACENT_RECEDE_MAX_MS = 5 * 60 * 1000;
-  function findAdjacentRecedeTarget(list, userMsgIdx) {
-    if (!Array.isArray(list) || userMsgIdx <= 0) return null;
-    const u = list[userMsgIdx];
-    if (!u || u.role !== "user" || u.re?.entry) return null;
-    const byId = new Map();
-    for (let i = 0; i < list.length; i++) {
-      if (list[i]?.id) byId.set(list[i].id, list[i]);
-    }
-    const uTopic = effectiveEntryTopic(u, list, byId);
-    for (let j = userMsgIdx - 1; j >= 0; j--) {
-      const prev = list[j];
-      if (!prev || prev.role === "event") continue;
-      const prevTopic = effectiveEntryTopic(prev, list, byId);
-      if (uTopic && topicsConflict(prevTopic, uTopic)) continue;
-      if (prev.role !== "calico" || !prev.id) return null;
-      if (prevTopic !== uTopic) return null;
-      const hasOpts = Array.isArray(prev.options) && prev.options.some((o) => typeof o === "string" && o.trim());
-      if (!hasOpts) return null;
-      if (prev.pick && prev.pick.state) return null;
-      if (dismissedLocal.has(prev.id) || pickedReplyOpts.has(prev.id)) return null;
-      const prevAt = +new Date(prev.at) || 0;
-      const uAt = +new Date(u.at) || Date.now();
-      if (!prevAt) return null;
-      const age = Math.max(0, uAt - prevAt);
-      return age <= ADJACENT_RECEDE_MAX_MS ? prev : null;
-    }
-    return null;
-  }
-  function optimisticallyReceded(id, list = chatEntries()) {
-    if (!id || !pendingSays.length || !Array.isArray(list) || !list.length) return false;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const m = list[i];
-      if (!m || !m._localId) continue;
-      if (m.role !== "user" || m.re?.entry) continue;
-      const hit = findAdjacentRecedeTarget(list, i);
-      if (hit && hit.id === id) return true;
-    }
-    return false;
-  }
-
   let older = [], olderMore = null, olderBusy = false, olderBgFetch = false, olderShowRow = false, olderRowTimer = 0;
   let olderChunkBuf = [], olderChunkMore = false, olderChunkBeforeId = "";
   function clearOlderChunkBuf() {

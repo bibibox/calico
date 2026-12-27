@@ -123,7 +123,7 @@ func (s *Server) buildComposerSpawnHints(body superSayRequest, st Settings) []st
 	return hint
 }
 
-func syncResolvedPendingCards(mgr *IntegrationManager, beforePending, afterPending []PendingItem, recededID string, re *Quote, isSilentPick bool, rawText string, sweptPeerIDs []string) {
+func syncResolvedPendingCards(mgr *IntegrationManager, beforePending, afterPending []PendingItem, re *Quote, isSilentPick bool, rawText string, sweptPeerIDs []string) {
 	if mgr == nil {
 		return
 	}
@@ -133,7 +133,7 @@ func syncResolvedPendingCards(mgr *IntegrationManager, beforePending, afterPendi
 	}
 	resolvedIDs := map[string]bool{}
 	for _, p := range beforePending {
-		if !stillPending[p.ID] && p.ID != recededID {
+		if !stillPending[p.ID] {
 			resolvedIDs[p.ID] = true
 		}
 	}
@@ -301,7 +301,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if sayTopic == "" && reTarget != nil {
 		sayTopic = next.effectiveEntryTopicDisplayLocked(reTarget)
 	}
-	var entryID, recededID, pickedLabel string
+	var entryID, pickedLabel string
 	resolvedPickTarget := false
 	text := body.Text
 	if isSilentPick {
@@ -317,7 +317,6 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		resolvedPickTarget = !settled
 		text = "[The human picked option \"" + clip(oneLine(pickedLabel), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + pickedLabel
 	} else {
-		beforeIdx := len(next.st.Entries)
 		var refs []SessionRef
 		text, refs = next.sessionRefsIn(text)
 		e := &Entry{Role: "user", Thread: mainThread, Text: text, Re: re, SessionRefs: refs}
@@ -347,12 +346,8 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		}
 		entryID = e.ID
 		if reTarget != nil {
-			// #t17337 Rule 1: quoted text reply settles the referenced --opt or --check card.
+			// Quoted text reply settles the referenced --opt or --check card.
 			resolvedPickTarget = next.resolveQuotedPendingLocked(reTarget, mainThread, body.Text, now, isInPlace) && reTarget == pickTarget
-		} else if re == nil && reRef == "" {
-			// #t17337 Rule 2: unquoted reply gently recedes ONLY an immediately
-			// preceding same-topic --opt card sent within 5 minutes (keeping buttons clickable).
-			recededID = next.recedeAdjacentOptionLocked(mainThread, beforeIdx, e, now)
 		}
 		if re != nil && re.Entry != "" {
 			next.resolvePendingChainForUserReplyLocked(e, mainThread)
@@ -442,7 +437,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if hasFeishuOrigin && feishu != nil && entryID != "" {
 		feishu.rememberEntryOrigin(entryID, feishuOrigin, false)
 	}
-	syncResolvedPendingCards(mgr, beforePending, afterPending, recededID, re, isSilentPick, body.Text, sweptPeerIDs)
+	syncResolvedPendingCards(mgr, beforePending, afterPending, re, isSilentPick, body.Text, sweptPeerIDs)
 	resp := map[string]any{"entry": entryID, "trigger": t.ID}
 	if isSilentPick {
 		resp["picked"] = true

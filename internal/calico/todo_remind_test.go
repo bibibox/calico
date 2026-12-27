@@ -233,8 +233,18 @@ func TestStaleFollowSkipsTopicsWithAScheduledTodo(t *testing.T) {
 	}
 }
 
-// An unquoted reply recedes a decision card: it leaves the pending bar, but
-// nobody answered it, so its --remind still fires. Answering the card voids it.
+// storeReceded gives a card the state older versions stored when the human
+// typed something unquoted: out of the pending bar, never answered.
+func storeReceded(sp *Super, id string) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	e := sp.findEntryLocked(id)
+	e.Pick = &DecisionPick{State: PickStateReceded, At: time.Now()}
+	sp.untrackPendingLocked(id)
+	sp.persistEntryMutationLocked(e)
+}
+
+// Nobody answered a receded card, so its --remind still fires. Answering the card voids it.
 func TestRecededCardKeepsItsReminder(t *testing.T) {
 	t.Parallel()
 	sp, _, call := newPendingTestEnv(t)
@@ -262,9 +272,10 @@ func TestRecededCardKeepsItsReminder(t *testing.T) {
 	sp.mu.Lock()
 	pick := sp.findEntryLocked(made.Entry).Pick
 	sp.mu.Unlock()
-	if pick == nil || pick.State != PickStateReceded {
-		t.Fatalf("an unquoted reply should recede the card, got pick %+v", pick)
+	if pick != nil || !timer().Enabled {
+		t.Fatalf("an unquoted message touched the card or its reminder, got pick %+v", pick)
 	}
+	storeReceded(sp, made.Entry)
 	// Closing any other card voids the reminders of closed cards.
 	rec = call("POST", "/api/super/reply", map[string]any{"text": "Water the plants", "check": true})
 	var other struct {

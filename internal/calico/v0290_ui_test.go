@@ -170,8 +170,7 @@ ctx.__test.mountAppPanelsIfRegistered();
   await T.renderTarget(true);
   await new Promise((r) => setImmediate(r));
 
-  // 3) #t17337 Rule 2 guard: unquoted sendSuper recedes ONLY an immediately
-  //    preceding <5m --opt card; >5m --opt and earlier async cards stay pending.
+  // 3) Unquoted sendSuper keeps pending --opt cards active (no optimistic auto-recede).
   const nowIso = new Date().toISOString();
   const oldIso = new Date(Date.now() - 6 * 60 * 1000).toISOString();
   const entries = [

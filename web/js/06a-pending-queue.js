@@ -173,7 +173,6 @@
     if (!id) return false;
     if (dismissedLocal.has(id) || pickedReplyOpts.has(id)) return true;
     if (!pendingSays.length) return false;
-    if (optimisticallyReceded(id, list)) return true;
     return pendingSays.some((m) => userReplyResolvesEntry(m, typeof p === "object" && p ? p : id, list));
   }
   // What this page settled ahead of the Hub: dismissals, picks, replies in
