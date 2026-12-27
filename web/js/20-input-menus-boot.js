@@ -4246,6 +4246,7 @@
       booted = true;
     }
     scheduleAutoWarmup();
+    whenIdle(prefetchLazyFiles);
     if (typeof projSideBoot === "function") projSideBoot();
     loadSessionReminders();
     const extBootP = loadExternal();
@@ -4320,9 +4321,7 @@
   // On each sign-in.
   function startQuota() {
     if (quotaReady) { initQuota(); return; }
-    const load = () => { ensureQuotaLoaded().catch(() => {}); };
-    if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 1200 });
-    else setTimeout(load, 350);
+    whenIdle(() => { ensureQuotaLoaded().catch(() => {}); });
   }
   function onQuotaEvent(data) {
     if (quotaReady) { window.__calicoQuota.onEvent(data); return; }
@@ -4561,6 +4560,20 @@
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
     });
+  }
+  function whenIdle(fn) {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 1200 });
+    else setTimeout(fn, 350);
+  }
+  // The lazy files into the browser's cache, one after another: at hand as one is first wanted, and still this build's in
+  // a page left open while the Hub is updated. By fetch: Safari takes no prefetch links.
+  var lazyFilesPrefetched = false;
+  async function prefetchLazyFiles() {
+    if (lazyFilesPrefetched) return;
+    lazyFilesPrefetched = true;
+    for (const fileName of ["app-worker.js", "app-viewer.js", "app-thread.js", "app-panels.js"]) {
+      try { await (await fetch(assetUrl(fileName), { priority: "low" })).blob(); } catch {}
+    }
   }
   // Before the user's own stylesheet, whose rules win.
   function loadLazyStyle(fileName) {

@@ -6,8 +6,10 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"slices"
 	"sort"
 	"sync"
@@ -146,166 +148,111 @@ var AppCSSFiles = []string{
 	"css/11-side-chat.css",
 }
 
-// AssembleAppJS concatenates AppJSFiles from fsys inside AppJSHeader/AppJSFooter
-// verbatim, preserving comments and markers for source-level checks.
+// assembleJS concatenates files from fsys between header and footer, each as each makes it (nil: verbatim).
+func assembleJS(fsys fs.FS, header string, files []string, footer string, each func([]byte) []byte) ([]byte, error) {
+	if each == nil {
+		each = func(src []byte) []byte { return src }
+	}
+	var buf bytes.Buffer
+	buf.Write(each([]byte(header)))
+	for _, name := range files {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(each(part))
+	}
+	buf.WriteString(footer)
+	return buf.Bytes(), nil
+}
+
+// The bundles as written, comments and markers kept, for source-level checks.
 func AssembleAppJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppJSHeader)
-	for _, name := range AppJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppJSFooter)
-	return buf.Bytes(), nil
+	return assembleJS(fsys, AppJSHeader, AppJSFiles, AppJSFooter, nil)
 }
 
-// AssembleServedAppJS concatenates AppJSFiles from fsys inside AppJSHeader/AppJSFooter
-// while safely stripping comments, blank lines, leading/trailing indentation, and
-// unambiguous separator whitespace outside strings, regex literals, and template
-// bodies to cut HTTP transfer and JS parse cost.
-func AssembleServedAppJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppJSHeader)))
-	for _, name := range AppJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
-	}
-	buf.WriteString(AppJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleAppPanelsJS concatenates AppPanelsJSFiles from fsys verbatim inside
-// AppPanelsJSHeader/AppPanelsJSFooter for source checks, tests, and demo builds.
 func AssembleAppPanelsJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppPanelsJSHeader)
-	for _, name := range AppPanelsJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppPanelsJSFooter)
-	return buf.Bytes(), nil
+	return assembleJS(fsys, AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter, nil)
 }
 
-// AssembleServedAppPanelsJS concatenates AppPanelsJSFiles while stripping
-// comments and redundant whitespace for HTTP serving at /app-panels.js.
-func AssembleServedAppPanelsJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppPanelsJSHeader)))
-	for _, name := range AppPanelsJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
-	}
-	buf.WriteString(AppPanelsJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleAppThreadJS concatenates AppThreadJSFiles from fsys verbatim inside
-// AppThreadJSHeader/AppThreadJSFooter for source checks, tests, and demo builds.
 func AssembleAppThreadJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppThreadJSHeader)
-	for _, name := range AppThreadJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppThreadJSFooter)
-	return buf.Bytes(), nil
+	return assembleJS(fsys, AppThreadJSHeader, AppThreadJSFiles, AppThreadJSFooter, nil)
 }
 
-// AssembleServedAppThreadJS concatenates AppThreadJSFiles while stripping
-// comments and redundant whitespace for HTTP serving at /app-thread.js.
-func AssembleServedAppThreadJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppThreadJSHeader)))
-	for _, name := range AppThreadJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
-	}
-	buf.WriteString(AppThreadJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleAppWorkerJS concatenates AppWorkerJSFiles from fsys verbatim inside
-// AppWorkerJSHeader/AppWorkerJSFooter for source checks, tests, and demo builds.
 func AssembleAppWorkerJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppWorkerJSHeader)
-	for _, name := range AppWorkerJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppWorkerJSFooter)
-	return buf.Bytes(), nil
+	return assembleJS(fsys, AppWorkerJSHeader, AppWorkerJSFiles, AppWorkerJSFooter, nil)
 }
 
-// AssembleServedAppWorkerJS concatenates AppWorkerJSFiles while stripping
-// comments and redundant whitespace for HTTP serving at /app-worker.js.
-func AssembleServedAppWorkerJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppWorkerJSHeader)))
-	for _, name := range AppWorkerJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
-	}
-	buf.WriteString(AppWorkerJSFooter)
-	return buf.Bytes(), nil
-}
-
-// AssembleAppViewerJS concatenates AppViewerJSFiles from fsys verbatim inside
-// AppViewerJSHeader/AppViewerJSFooter for source checks, tests, and demo builds.
 func AssembleAppViewerJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.WriteString(AppViewerJSHeader)
-	for _, name := range AppViewerJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(part)
-	}
-	buf.WriteString(AppViewerJSFooter)
-	return buf.Bytes(), nil
+	return assembleJS(fsys, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter, nil)
 }
 
-// AssembleServedAppViewerJS concatenates AppViewerJSFiles while stripping
-// comments and redundant whitespace for HTTP serving at /app-viewer.js.
-func AssembleServedAppViewerJS(fsys fs.FS) ([]byte, error) {
-	var buf bytes.Buffer
-	buf.Write(stripJSCommentLines([]byte(AppViewerJSHeader)))
-	for _, name := range AppViewerJSFiles {
-		part, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(stripJSCommentLines(part))
+// assembleServedJS is a bundle as served: without its comments and redundant whitespace, and without the Chinese
+// that i18n.js, there before any of them, has as well.
+func assembleServedJS(fsys fs.FS, header string, files []string, footer string) ([]byte, error) {
+	dict, err := fs.ReadFile(fsys, "i18n.js")
+	if err != nil {
+		return nil, err
 	}
-	buf.WriteString(AppViewerJSFooter)
-	return buf.Bytes(), nil
+	zh := zhKeys(dict)
+	return assembleJS(fsys, header, files, footer, func(src []byte) []byte { return dropTxFallbacks(stripJSCommentLines(src), zh) })
+}
+
+var (
+	zhEntry = regexp.MustCompile(`(?m)^\s+"([^"\\]+)":\s*"`)
+	// tx("key", "中文") or tx("key", "中文", vars), stripped.
+	txFallback = regexp.MustCompile(`(^|[^\w$.])tx\("([^"\\]+)","(?:[^"\\\n]|\\.)*"([,)])`)
+	htmlTag    = regexp.MustCompile(`<[a-z](?:[^>"]|"[^"]*")*>`)
+	i18nAttr   = regexp.MustCompile(` data-i18n-(title|aria|placeholder)="([^"]*)"`)
+)
+
+// zhKeys are the keys of i18n.js's Chinese dictionary, which English falls back on too.
+func zhKeys(i18n []byte) map[string]bool {
+	dict, _, _ := bytes.Cut(i18n, []byte(i18nEnOpen))
+	keys := map[string]bool{}
+	for _, m := range zhEntry.FindAllSubmatch(dict, -1) {
+		keys[string(m[1])] = true
+	}
+	return keys
+}
+
+// dropTxFallbacks takes out of tx calls the text for a key the dictionary has: it is never used.
+func dropTxFallbacks(src []byte, zh map[string]bool) []byte {
+	return txFallback.ReplaceAllFunc(src, func(call []byte) []byte {
+		m := txFallback.FindSubmatch(call)
+		if !zh[string(m[2])] {
+			return call
+		}
+		out := fmt.Appendf(nil, `%stx("%s"`, m[1], m[2])
+		if m[3][0] == ',' {
+			out = append(out, `,"",`...)
+		} else {
+			out = append(out, ')')
+		}
+		return out
+	})
+}
+
+// dropI18nAttrs takes out of the page the titles, labels and placeholders that i18n.js sets before it shows.
+func dropI18nAttrs(html []byte, zh map[string]bool) []byte {
+	return htmlTag.ReplaceAllFunc(html, func(tag []byte) []byte {
+		for _, m := range i18nAttr.FindAllSubmatch(tag, -1) {
+			if !zh[string(m[2])] {
+				continue
+			}
+			name := string(m[1])
+			if name == "aria" {
+				name = "aria-label"
+			}
+			if i := bytes.Index(tag, []byte(" "+name+`="`)); i >= 0 {
+				value := i + len(name) + 3
+				if end := bytes.IndexByte(tag[value:], '"'); end >= 0 {
+					tag = slices.Concat(tag[:i], tag[value+end+1:])
+				}
+			}
+		}
+		return tag
+	})
 }
 
 // stripJSCommentLines removes JS line comments (standalone and trailing), safe
@@ -1511,7 +1458,11 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := migrateBrowserKeys(stripServedHTML(raw))
+	dict, err := b.raw.ReadFile("i18n.js")
+	if err != nil {
+		return nil, err
+	}
+	out := migrateBrowserKeys(dropI18nAttrs(stripServedHTML(raw), zhKeys(dict)))
 	h := AssetBuildHash(b)
 	if h == "" {
 		return out, nil
@@ -1526,16 +1477,19 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 	return out, nil
 }
 
+// i18nEnOpen is where i18n.js's Chinese dictionary ends and the English one begins.
+const i18nEnOpen = "\n    en: {\n"
+
 // splitI18n takes the English dictionary out of i18n.js: half of it, which only
 // pages in English load, as i18n-en.js. Chinese stays, English falls back on it.
 func splitI18n(src []byte) (core, en []byte) {
-	const open, end = "\n    en: {\n", "\n  };\n"
-	head, rest, ok := bytes.Cut(src, []byte(open))
+	const end = "\n  };\n"
+	head, rest, ok := bytes.Cut(src, []byte(i18nEnOpen))
 	dicts, tail, ok2 := bytes.Cut(rest, []byte(end))
 	if !ok || !ok2 {
 		return src, nil
 	}
-	return slices.Concat(head, []byte(end), tail), slices.Concat([]byte("CalicoI18n.addEn({"+open), dicts, []byte("\n});\n"))
+	return slices.Concat(head, []byte(end), tail), slices.Concat([]byte("CalicoI18n.addEn({"+i18nEnOpen), dicts, []byte("\n});\n"))
 }
 
 func (b *BundleFS) loadStrippedAsset(slot *strippedAsset, name string, strip func([]byte) []byte) ([]byte, bool, error) {
@@ -1554,27 +1508,27 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 	switch name {
 	case "app.js":
 		b.jsOnce.Do(func() {
-			b.jsBytes, b.jsErr = AssembleServedAppJS(b.raw)
+			b.jsBytes, b.jsErr = assembleServedJS(b.raw, AppJSHeader, AppJSFiles, AppJSFooter)
 		})
 		return b.jsBytes, true, b.jsErr
 	case "app-panels.js":
 		b.panelsOnce.Do(func() {
-			b.panelsBytes, b.panelsErr = AssembleServedAppPanelsJS(b.raw)
+			b.panelsBytes, b.panelsErr = assembleServedJS(b.raw, AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter)
 		})
 		return b.panelsBytes, true, b.panelsErr
 	case "app-thread.js":
 		b.threadOnce.Do(func() {
-			b.threadBytes, b.threadErr = AssembleServedAppThreadJS(b.raw)
+			b.threadBytes, b.threadErr = assembleServedJS(b.raw, AppThreadJSHeader, AppThreadJSFiles, AppThreadJSFooter)
 		})
 		return b.threadBytes, true, b.threadErr
 	case "app-worker.js":
 		b.workerOnce.Do(func() {
-			b.workerBytes, b.workerErr = AssembleServedAppWorkerJS(b.raw)
+			b.workerBytes, b.workerErr = assembleServedJS(b.raw, AppWorkerJSHeader, AppWorkerJSFiles, AppWorkerJSFooter)
 		})
 		return b.workerBytes, true, b.workerErr
 	case "app-viewer.js":
 		b.viewerOnce.Do(func() {
-			b.viewerBytes, b.viewerErr = AssembleServedAppViewerJS(b.raw)
+			b.viewerBytes, b.viewerErr = assembleServedJS(b.raw, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter)
 		})
 		return b.viewerBytes, true, b.viewerErr
 	case "app.css":

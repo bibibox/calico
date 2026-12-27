@@ -579,7 +579,7 @@ process.stdout.write("OK:" + a.length);
 // (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
-const firstScreenGzipBudgetKiB = 940
+const firstScreenGzipBudgetKiB = 850
 
 func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()
@@ -619,5 +619,82 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 		float64(totalBest)/1024, firstScreenGzipBudgetKiB, firstScreenGzipBudgetKiB-float64(totalBest)/1024, float64(totalDef)/1024)
 	if totalBest > firstScreenGzipBudgetKiB*1024 {
 		t.Fatalf("first-screen served gzip (BestCompression) = %.2f KiB, want <= %d KiB", float64(totalBest)/1024, firstScreenGzipBudgetKiB)
+	}
+}
+
+// The served scripts and page leave out Chinese that i18n.js has under the same key: what tx gives and what the page
+// shows stay the same in both languages. Anything else in quotes is left alone.
+func TestServedFilesLeaveTextToTheDictionary(t *testing.T) {
+	t.Parallel()
+	dict, err := rawFS.ReadFile("i18n.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zh := zhKeys(dict)
+	if len(zh) < 3000 || zh["Weekly"] || zh["周额度"] {
+		t.Fatalf("%d keys, the Chinese dictionary's alone wanted", len(zh))
+	}
+	src := `out.push(tx("common.retry", "重试"), tx("side.unreadCount", "{n} 条未读", { n: 6 }), tx("common.retry", "另一种写法"));
+out.push(tx("no.such.key", "自己的 \"文案\""), obj.tx("common.retry", "重试"), 'tx("no.such.key","重试")', tx("no.such.key", "{n} 个", { n: tx("common.retry", "重试") }));
+`
+	served := string(dropTxFallbacks(stripJSCommentLines([]byte(src)), zh))
+	want := `out.push(tx("common.retry"),tx("side.unreadCount","",{n:6}),tx("common.retry"));out.push(tx("no.such.key","自己的 \"文案\""),obj.tx("common.retry","重试"),'tx("no.such.key","重试")',tx("no.such.key","{n} 个",{n:tx("common.retry")}));` + "\n"
+	if served != want {
+		t.Fatalf("got  %swant %s", served, want)
+	}
+	raw, _ := rawFS.ReadFile("index.html")
+	page, _ := FS.ReadFile("index.html")
+	core, _ := FS.ReadFile("i18n.js")
+	en, _ := FS.ReadFile("i18n-en.js")
+	app, _ := FS.ReadFile("app.js")
+	if left := txFallback.FindAllSubmatch(app, -1); len(left) > 0 {
+		for _, m := range left {
+			if zh[string(m[2])] && string(m[3]) == ")" {
+				t.Fatalf("app.js still carries the text of %s", m[2])
+			}
+		}
+	}
+	dir := t.TempDir()
+	for name, b := range map[string][]byte{"i18n.js": slices.Concat(core, en), "raw.js": stripJSCommentLines([]byte(src)), "served.js": []byte(served), "raw.html": stripServedHTML(raw), "served.html": page} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `
+const assert = require("node:assert/strict"), fs = require("node:fs"), vm = require("node:vm"), path = require("node:path");
+const read = (f) => fs.readFileSync(path.join(process.argv[1], f), "utf8");
+// Every element of the page that names a key, with what it shows once the dictionary is applied.
+const elements = (html) => [...html.replace(/<(script|style)\b[^]*?<\/\1>/g, "").matchAll(/<([a-z][\w-]*)((?:[^>"]|"[^"]*")*)>/g)].filter((m) => m[2].includes(" data-i18n")).map((m) => {
+  const at = new Map([...m[2].matchAll(/ ([\w-]+)(?:="([^"]*)")?/g)].map((a) => [a[1], a[2] ?? ""]));
+  return { at, dataset: {}, tagName: m[1].toUpperCase(), getAttribute: (k) => at.get(k) ?? null, setAttribute: (k, v) => at.set(k, v), set title(v) { at.set("title", v); }, querySelector: () => null, childNodes: [], insertBefore() {}, prepend() {} };
+});
+for (const lang of ["zh", "en"]) {
+  const run = (file) => {
+    const ctx = vm.createContext({ document: { write() {}, documentElement: { lang: "", dataset: {}, setAttribute() {} }, querySelectorAll: () => [] }, localStorage: { getItem: () => null, setItem() {} }, navigator: { language: lang, languages: [lang] } });
+    ctx.window = ctx.globalThis = ctx;
+    vm.runInContext(read("i18n.js"), ctx);
+    ctx.CalicoI18n.setLang(lang, { persist: false });
+    ctx.out = [];
+    vm.runInContext('const tx=(k,zh,v)=>window.CalicoI18n.t(k,v,zh);const obj={tx:(k,zh)=>k+zh};' + read(file), ctx);
+    return { out: ctx.out, i18n: ctx.CalicoI18n };
+  };
+  const a = run("raw.js"), b = run("served.js");
+  assert.deepEqual([...b.out], [...a.out], lang);
+  const page = (file) => {
+    const all = elements(read(file)), attrs = (n) => ["title", "aria-label", "placeholder"].map((k) => n.at.get(k) ?? null);
+    for (const [d, k] of [["data-i18n-title", "title"], ["data-i18n-aria", "aria-label"], ["data-i18n-placeholder", "placeholder"]]) for (const n of all) if (n.at.has(d)) n.at.set(k, a.i18n.t(n.at.get(d)));
+    return all.map(attrs);
+  };
+  const before = page("raw.html"), after = page("served.html");
+  assert.ok(before.length > 200);
+  assert.deepEqual(after, before, "page in " + lang);
+}
+process.stdout.write("ok");
+`
+	if out, err := runNodeScript(t, "", script, dir); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("served text: %v\n%s", err, out)
+	}
+	if bytes.Contains(raw, []byte("<template")) {
+		t.Fatal("i18n.js does not reach into a <template>: keep its titles in dropI18nAttrs")
 	}
 }
