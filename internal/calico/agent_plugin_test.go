@@ -602,7 +602,8 @@ func TestCustomCommandOverrideHerdrE2E(t *testing.T) {
 	}
 	srv.sup = sp
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// For all the launches below together: they take about 8 s on an idle machine.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	paneID, wsID, err := srv.startAgent(ctx, "", "codex", "worker-1", workDir, "worker-1", []string{"-m", "demo-model"})
 	if err != nil {
