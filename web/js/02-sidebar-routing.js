@@ -2448,7 +2448,7 @@
       jumpReturnOrigin = null;
         unreadAnchorApplied = false;
         sessionUnreadMarkerId = preservedUpdateUnreadMarkerId || "";
-        renderSuper({ force: needRebuild, unreadAnchor: true });
+        renderSuper({ force: needRebuild, unreadAnchor: true, opened: true });
       }
       if (!cachePreAuth) {
         if (calicoBgHydrated && typeof requestAnimationFrame === "function") {

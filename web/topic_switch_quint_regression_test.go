@@ -104,6 +104,8 @@ function makeHarness() {
     _topicSliceLRU: new Map(),
     tdRootFetchTried: new Set(),
     pendingTopicSwitch: null,
+    ScrollController: { beginProgrammatic() {} },
+    markProgrammaticScroll() {},
     superDraftKey: "main",
     _tdReplies: new Map(),
     _tdDraftRoots: new Map(),

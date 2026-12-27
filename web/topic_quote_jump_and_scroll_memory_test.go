@@ -532,6 +532,7 @@ function createEnv(opts = {}) {
     "    setReply: (id) => setReply(id ? findChatEntryById(id) : null),",
     "    leavePage: () => { drawerShell().closeAllForRouteLeave(); view = 'prefs'; },",
     "    draftKey: () => superDraftKey,",
+    "    route: () => route(),",
     "    storeDraft: (key, text, root) => { writeDraftMapToStore('draft.threads', getThreadDraftMap().set(key, text)); writeDraftMapToStore('draft.threads.roots', readDraftMapFromStore('draft.threads.roots').set(key, root)); },",
     "    storedDraft: (key) => getThreadDraftMap().get(key),",
     "    isUnread: (root) => isTopicUnread(computeReplyThreads(allKnownEntries()).allThreads.get(root)),",
@@ -1260,6 +1261,10 @@ function isoAt(min) {
     E.T.exitTopicFilter(); await settle(E, 50);
     assert.ok(dist() <= 2, "with a message replied to in the main chat: " + dist());
     await enter();
+    E.T.leavePage();
+    E.T.route(); await settle(E, 50);
+    assert.ok(E.T.getActiveThread() === null && dist() <= 2, "the same by way of another page: " + dist());
+    await enter();
     E.T.exitTopicFilter();
     E.scroller.scrollTop -= 21; // the browser's, as the composer shrinks
     E.scroller.dispatchEvent({ type: "scroll" }); await settle(E, 50);
@@ -1312,6 +1317,13 @@ function isoAt(min) {
     while (answers.length) answers.shift()(page);
     await settle(E);
     assert.deepEqual([E.T.getActiveThread(), E.ctx.location.hash], ["e20", "#/calico?topic=e20"]);
+    // Called off instead: the address is that of what is shown.
+    E.T.exitTopicFilter(); await settle(E);
+    E.T.applyLiveSuper(live([...rename("话题丙"), ...rest], [topicRow("话题丙", ["e1", "e2"], rename("话题丙")[1], {}), slow()], { chat_revision: 6, state_revision: 6 })); await settle(E);
+    E.ctx.location.hash = "#/calico?topic=e20";
+    E.T.openThreadDrawer("e20", "", "e20", { defaultBottom: true, skipHash: true }); await settle(E);
+    E.pressEscape();
+    assert.deepEqual([E.T.getActiveThread(), E.ctx.location.hash], [null, "#/calico"]);
   }
 
   // ─── Case 17: Going to another view calls off a jump, still loading or not yet at rest ───
@@ -1375,6 +1387,11 @@ function isoAt(min) {
     assert.equal(typed(E), "主对话的", "nothing of them comes to the main chat");
     assert.deepEqual([await visit("e2", "话题甲"), await visit("e6", ""), await visit("topic:定位慢查询", "定位慢查询")], ["给甲的", "给未命名的", "给它们的"]);
     assert.equal(E.T.storedDraft("#别的窗口"), "另一个窗口的", "the other window sees to its own");
+    E.T.exitTopicFilter(); await settle(E);
+    const first = [msg(40, "定位慢查询")];
+    E.T.applyLiveSuper(at(3, [[a[1]], first], "定位慢查询", { state_revision: 4 })); await settle(E);
+    E.T.applyLiveSuper(at(5, [[a[1]], first], "话题甲")); await settle(E);
+    assert.equal(await visit("e40", "定位慢查询"), "给它们的", "its worker given another topic, it still has its draft");
   }
 
   console.log("ALL_TOPIC_QUOTE_JUMP_AND_SCROLL_MEMORY_TESTS_OK");

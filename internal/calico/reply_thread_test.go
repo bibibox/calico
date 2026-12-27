@@ -315,7 +315,7 @@ getEl("#thread-scrim").hidden = true;
 getEl("#file-view").hidden = true;
 
 const storage = new Map();
-const docListeners = new Map();
+const docListeners = new Map(), winKeydown = [];
 const toasts = [];
 getEl("#toasts").append = (t) => toasts.push(t.textContent);
 
@@ -380,7 +380,7 @@ const doc = {
       composedPath: () => [],
       ...ev,
     };
-    for (const fn of [...(docListeners.get(type) || [])]) fn(e);
+    for (const fn of [...(docListeners.get(type) || []), ...(type === "keydown" ? winKeydown : [])]) fn(e); // on to the window, as in a browser
     return e;
   },
 };
@@ -426,7 +426,7 @@ const ctx = {
   clearTimeout() {},
   setInterval: () => 0,
   clearInterval() {},
-  addEventListener() {},
+  addEventListener(type, fn) { if (type === "keydown") winKeydown.push(fn); },
   removeEventListener() {},
   dispatchEvent() {},
   Event,

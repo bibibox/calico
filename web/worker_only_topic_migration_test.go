@@ -141,6 +141,8 @@ function makeHarness() {
     _topicScrollPos: new Map(),
     tdRootFetchTried: new Set(),
     pendingTopicSwitch: null,
+    ScrollController: { beginProgrammatic() {} },
+    markProgrammaticScroll() {},
     superDraftKey: "main", MAIN_DRAFT: "main",
     readDraftMapFromStore: () => new Map(),
     writeDraftMapToStore: () => {},

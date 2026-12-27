@@ -2165,6 +2165,7 @@
         if (d) putBack(to, d.text, d.files);
       },
       hasParkedDraft: form._hasParkedDraft,
+      textOf(key) { key = canonSid(key); return key === shown ? String(input.value || "") : drafts.get(key)?.text || ""; },
       // Whether key's draft has unsent text or files, shown or parked.
       hasDraft(key) {
         key = canonSid(key);

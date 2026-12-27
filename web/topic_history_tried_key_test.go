@@ -42,7 +42,7 @@ const fns = [
 
 assert.ok(nbSrc.includes("!tdLoadingRoot && !tdPageBusy && !th?.hasNewer &&"), "resolveFilteredSuperEntries must guard missId with !th?.hasNewer");
 assert.equal(nbSrc.includes("keepTried"), false, "keepTried workaround must be removed");
-assert.ok(nbSrc.includes('armPendingTopicSwitch(seq, "", topic, prev, { skipHash: opts.skipHash })'), "openTopicByTitle must forward skipHash to armPendingTopicSwitch");
+assert.ok(nbSrc.includes('armPendingTopicSwitch(seq, "", topic, prev, { skipHash: opts.skipHash, '), "openTopicByTitle must forward skipHash to armPendingTopicSwitch");
 
 function makeHarness() {
   const apiCalls = [];
@@ -86,6 +86,8 @@ function makeHarness() {
     _topicHiddenHead: 0,
     tdRootFetchTried: new Set(),
     pendingTopicSwitch: null,
+    ScrollController: { beginProgrammatic() {} },
+    markProgrammaticScroll() {},
     superDraftKey: "main",
     _tdReplies: new Map(),
     _tdDraftRoots: new Map(),

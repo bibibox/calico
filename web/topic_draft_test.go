@@ -241,6 +241,12 @@ const topicDraftChecks = `
   close();
   type("");
   open("e1");
+  // Both windows held the draft, and the other has moved it to the new title before this one.
+  stored["draft.threads"].set("#zeta", "one more");
+  stored["draft.threads"].delete("#beta");
+  moveThreadDraft("#beta", "#zeta");
+  assert(superInput.value === "one more", "the same draft once: " + superInput.value);
+  moveThreadDraft("#zeta", "#beta");
 
   // A topic that only had workers gets its first message, then is renamed elsewhere.
   _tdDraftRoots.set("#beta", "topic:beta");

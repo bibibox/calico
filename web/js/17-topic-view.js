@@ -65,6 +65,7 @@
     const map = getThreadDraftMap(), text = map.has(from) || superComposerCtrl.hasDraft(from);
     for (const key of [to, from]) { // text in storage alone, since a reload
       const kept = key === MAIN_DRAFT ? getMainComposerDraft() : map.get(key);
+      if (key === to && kept === superComposerCtrl.textOf(from)) continue; // another window has moved the same one already
       if (kept && !superComposerCtrl.hasDraft(key)) superComposerCtrl.putBack(key, kept);
     }
     for (const m of [_tdReplies, _tdDraftRoots]) {
@@ -887,8 +888,12 @@
   // Back to the main chat, where it was left. opts: skipHash, rerender: false (leaving the page), immediate,
   // skipRestoreMain (a jump follows), replace (the topic is gone: no step in the history).
   function exitTopicFilter(opts = {}) {
+    const sw = pendingTopicSwitch;
     clearPendingTopicSwitch({ cancel: true });
-    if (!activeThreadRoot) return;
+    if (!activeThreadRoot) {
+      if (sw?.skipHash && !opts.skipHash) syncTopicFilterHash("");
+      return;
+    }
     saveViewScrollPos(view === "calico" ? viewScroller("calico") : null);
     tsLRUSaveActive();
     tdOpenSeq++;
@@ -1033,7 +1038,7 @@
     };
     for (const [key, id] of [..._tdDraftRoots]) { // the drafts this page holds; one in storage alone may be another window's
       if (key !== superDraftKey && !superComposerCtrl.hasDraft(key) && !_tdReplies.has(key)) continue;
-      const to = !isEntryId(id) && movedTo(key.slice(1));
+      const to = !isEntryId(id) && !titled(key.slice(1)) && movedTo(key.slice(1));
       if (to) moveThreadDraft(key, "#" + normalizeTopicKey(to));
       if (key === superDraftKey || !gone.has(id)) continue;
       const was = [...(sup.topics || []), ...(sup.threads || [])].find((g) => g?.root_id === id || g?.entry_ids?.includes(id));
@@ -1584,7 +1589,12 @@
     if (e.target.closest(".tc-main-item")) { exitTopicFilter(); return; }
     const b = e.target.closest(".tc-pin-item");
     if (!b) return;
-    if (b.classList.contains("is-selected")) { clearPendingTopicSwitch({ cancel: true }); return; } // another was on its way
+    if (b.classList.contains("is-selected")) { // another was on its way; come to by Back, it left its address
+      const sw = pendingTopicSwitch;
+      clearPendingTopicSwitch({ cancel: true });
+      if (sw?.skipHash) syncTopicFilterHash(activeThreadRoot);
+      return;
+    }
     const { tcRoot: root, tcTopic: topic, tcLatest: latest } = b.dataset;
     if (root) enterTopicFilter(root, "", latest || root, { defaultBottom: true, fallbackTopic: topic });
     else openTopicByTitle(topic);
