@@ -727,7 +727,30 @@ function createHarness(bundlePath, src) {
   assert.equal(bConn.effortLabel, "很高");
   assert.equal(bConn.text, "Gemini 4 Neon · 很高");
   assert.ok(!bConn.text.includes("Reasoning") && !bConn.html.includes("Reasoning"), bundleName + ": badge omits residual Reasoning");
-  assert.ok(bConn.tip.includes("gateway:9:gemini-4-neon_reasoning_xhigh") && bConn.html.includes('title="gateway:9:gemini-4-neon_reasoning_xhigh"'), bundleName + ": badge hover title preserves raw model ID");
+  assert.ok(bConn.tip.includes("Gemini") && bConn.tip.includes("Gemini 4 Neon") && bConn.tip.includes("gateway:9:gemini-4-neon_reasoning_xhigh"), bundleName + ": badge hover title preserves engine name, model name, and raw model ID: " + bConn.tip);
+  assert.ok(bConn.html.includes('title="Gemini · Gemini 4 Neon · gateway:9:gemini-4-neon_reasoning_xhigh · 很高"'), bundleName + ": outer .eng-meta title holds full tooltip");
+  assert.ok(bConn.html.includes('<span class="eng-model">Gemini 4 Neon</span>'), bundleName + ": .eng-model does not override outer tooltip with bare rawModelId");
+
+  // Leading bracketed prefix cleaning + graceful fallback + tooltip preserving raw catalog label
+  const prefInfo = {
+    default: "team-plan:1:gemini-4-neon-261118",
+    models: [
+      { id: "team-plan:1:gemini-4-neon-261118", label: "[Team Workspace] gemini-4-neon 261118" },
+      { id: "team-plan:2:gemini-4-neon-261118", label: "[Only Prefix]" },
+      { id: "team-plan:3:gemini-4-neon-latest-version", label: "[Team Workspace] gemini-4-neon latest-version" },
+    ],
+  };
+  const bPref = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:1:gemini-4-neon-261118", info: prefInfo });
+  assert.equal(bPref.modelName, "Gemini 4 Neon", bundleName + ": strips leading [Team Workspace] prefix and maps slug");
+  assert.equal(bPref.text, "Gemini 4 Neon", bundleName + ": compact badge omits leading org tag and date");
+  assert.ok(bPref.tip.includes("Gemini") && bPref.tip.includes("[Team Workspace] gemini-4-neon 261118") && bPref.tip.includes("team-plan:1:gemini-4-neon-261118"), bundleName + ": tooltip retains engine, original catalog label, and raw ID: " + bPref.tip);
+  assert.ok(bPref.html.includes('<span class="eng-model">Gemini 4 Neon</span>'), bundleName + ": .eng-model has no overriding title attribute");
+  const bFallback = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:2:gemini-4-neon-261118", info: prefInfo });
+  assert.equal(bFallback.modelName, "Gemini 4 Neon", bundleName + ": empty-after-strip label gracefully falls back to normalizeModelSlug + formatPublicModelSlug");
+  assert.ok(bFallback.tip.includes("Gemini") && bFallback.tip.includes("team-plan:2:gemini-4-neon-261118"), bundleName + ": fallback tooltip retains engine and raw ID");
+  const bLatestVer = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:3:gemini-4-neon-latest-version", info: prefInfo });
+  assert.equal(bLatestVer.modelName, "Gemini 4 Neon", bundleName + ": strips trailing latest-version without leaving Latest Version");
+  assert.ok(!bLatestVer.text.includes("Latest Version"), bundleName + ": compact badge omits residual Latest Version");
 
   // 3c) Rule 3: monochrome SVG icons + effort suppression + raw engine/model hover title
   for (const [kind, wantEng] of [
@@ -946,7 +969,7 @@ function createHarness(bundlePath, src) {
   assert.equal(getEl("#calico-head-model").title, "gateway:42:gemini-4-neon-261118", bundleName + ": loaded catalog still preserves raw ID in hover title");
   const bAfterCat = T.renderEngineModelBadge({ kind: "plug-edge", model: "gateway:42:gemini-4-neon-261118", effort: "high" });
   assert.equal(bAfterCat.modelName, "Gemini 4 Neon", bundleName + ": badge cleans loaded catalog display_name");
-  assert.ok(bAfterCat.tip.includes("gateway:42:gemini-4-neon-261118") && bAfterCat.html.includes('title="gateway:42:gemini-4-neon-261118"'), bundleName + ": badge after catalog load preserves raw ID in hover title");
+  assert.ok(bAfterCat.tip.includes("gateway:42:gemini-4-neon-261118") && bAfterCat.html.includes('title="' + bAfterCat.tip + '"'), bundleName + ": badge after catalog load preserves engine, full model, and raw ID in hover title");
 }
 
 console.log("worker drawer UX & friendly model mapping contracts ok (web)");

@@ -545,7 +545,7 @@ T.setSup({
 });
 T.openWorkerDrawer({ worker: "wk-run", immediate: true });
 assert.ok(getEl("#wd-status").innerHTML.includes('title="Claude"') && wdStatusTxt().includes("工作中") && wdStatusTxt().includes("Gemini 4 Neon"), "Item 4: second header line shows status · engine icon + friendly model: " + getEl("#wd-status").innerHTML);
-assert.equal(getEl("#wd-status").title, "工作中 · Claude · gemini-4-neon", "Item 4: header tooltip keeps full engine name and raw model ID");
+assert.equal(getEl("#wd-status").title, "工作中 · Claude · Gemini 4 Neon · gemini-4-neon", "Item 4: header tooltip keeps full engine name, model name, and raw model ID");
 T.closeWorkerDrawer({ immediate: true });
 
 // Item 4: error status keeps a short error hint on the second line

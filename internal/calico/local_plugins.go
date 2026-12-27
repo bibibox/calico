@@ -60,6 +60,16 @@ var (
 		"plug": true, "chat": true, "git": true, "cpu": true, "terminal": true,
 		"gauge": true, "chart": true, "activity": true,
 	}
+	localPluginAgentIcons = map[string]bool{
+		"claude": true, "codex": true, "windows-codex": true, "openai": true,
+		"agy": true, "antigravity": true,
+		"gemini": true, "gemini-cli": true,
+		"opencode": true, "open-code": true,
+		"doubao": true,
+		"cursor": true, "cursor-agent": true,
+		"pi": true, "omp": true, "oh-my-pi": true,
+		"code": true, "spark": true, "agent": true, "bot": true, "shell": true,
+	}
 	localPluginKinds = map[string]bool{
 		"service": true, "provider": true, "bridge": true,
 	}
@@ -285,6 +295,7 @@ type LocalPluginView struct {
 	Version          string                  `json:"version"`
 	MinCalicoVersion string                  `json:"min_calico_version,omitempty"`
 	Icon             string                  `json:"icon"`
+	DetectAs         string                  `json:"detect_as,omitempty"`
 	Author           string                  `json:"author,omitempty"`
 	License          string                  `json:"license,omitempty"`
 	Repository       string                  `json:"repository,omitempty"`

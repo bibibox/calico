@@ -407,7 +407,7 @@
     for (const k of kinds) {
       const raw = String(k || "").trim().toLowerCase();
       const alias = KIND_GLYPH_ALIAS[raw] || raw;
-      if ((alias && GLYPHS[alias]) || (raw && pluginById.has(raw))) return k;
+      if ((alias && GLYPHS[alias]) || (raw && pluginById.has(raw)) || inferBrandGlyphKey(raw)) return k;
     }
     return kinds[0];
   }

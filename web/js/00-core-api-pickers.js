@@ -454,12 +454,20 @@
     calico: '<img src="/icon.svg" alt="" style="width:20px;height:20px">',
   };
   const KIND_GLYPH_ALIAS = { antigravity: "agy", "gemini-cli": "gemini", "open-code": "opencode", "cursor-agent": "cursor", "oh-my-pi": "omp", openai: "codex" };
+  // Names of engines with a mark of their own, the longer ones and the likelier ones first.
+  const BRAND_TOKENS = ["windows-codex", "gemini-cli", "open-code", "cursor-agent", "oh-my-pi", "antigravity", "claude", "codex", "agy", "gemini", "opencode", "doubao", "cursor", "omp", "pi"];
+  // The engine a name stands for, by whole words ("my-codex", never "codexample"), else "".
+  function inferBrandGlyphKey(raw) {
+    const s = String(raw || "").trim().toLowerCase(), words = `-${s.replace(/[_./:\s]/g, "-")}-`;
+    const hit = s === "openai" ? s : BRAND_TOKENS.find((t) => words.includes(`-${t}-`));
+    return hit ? KIND_GLYPH_ALIAS[hit] || hit : "";
+  }
   function engineGlyph(kind) {
     const raw = String(kind || "").trim().toLowerCase();
     const k = KIND_GLYPH_ALIAS[raw] || raw;
     if (k && GLYPHS[k]) return GLYPHS[k];
     if (raw && pluginById.has(raw)) return pluginGlyph(pluginById.get(raw));
-    return GLYPHS.agent;
+    return GLYPHS[inferBrandGlyphKey(raw) || "agent"];
   }
   const KIND_LABEL = { claude: "claude", codex: "codex", "windows-codex": "windows-codex", agy: "antigravity", antigravity: "antigravity", gemini: "gemini", "gemini-cli": "gemini", opencode: "opencode", "open-code": "opencode", doubao: "doubao", cursor: "cursor", pi: "pi", omp: "omp", "oh-my-pi": "omp" };
   const ENGINE_DISPLAY_NAME = { agy: "Antigravity", opencode: "OpenCode", omp: "Oh My Pi", "windows-codex": "Windows Codex" };
@@ -474,7 +482,7 @@
   const SLUG_EFFORT_AFTER_RE = /^(.+?)-(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:-(?:reasoning|thinking|think|effort|tiered))+$/i;
   const CAT_PAREN_DATE_RE = /^(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
   const CAT_DATE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
-  const CAT_STAGE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:(?:preview|exp|experimental)[\s_-]+\d{2,8}(?:-\d{2})?|latest(?:[\s_-]+\d{2,8}(?:-\d{2})?)?)$/i;
+  const CAT_STAGE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:(?:preview|exp|experimental)[\s_-]+\d{2,8}(?:-\d{2})?|latest(?:[-_\s]version|[\s_-]+\d{2,8}(?:-\d{2})?)?)$/i;
   const CAT_EFFORT_MOD_TAIL_RE = /(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
   const CAT_EFFORT_BEFORE_RE = /^(.+?)((?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra|auto)$/i;
   const CAT_EFFORT_AFTER_RE = /^(.+?)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
@@ -712,7 +720,7 @@
     return { slug: s, embeddedEffort, strippedEffort };
   }
   function cleanCatalogModelLabel(catLbl, effort, keepEffortInName) {
-    let name = String(catLbl || "").trim();
+    let name = String(catLbl || "").trim().replace(/^(?:\[[^\]]+\]\s*)+/, "").trim();
     let extractedEff = "";
     let strippedEffort = false;
     for (let pass = 0; pass < 8; pass++) {
@@ -884,57 +892,44 @@
     }
     const fm = modelId
       ? friendlyModelDisplay(modelId, { info, kind, effort, keepEffortInName: false })
-      : { name: "", effort, rawId: "", fromCatalog: false };
+      : { name: "", effort, rawId: "" };
     const modelName = fm.name;
     if (!effort && fm.effort) effort = fm.effort;
     const engineName = engineDisplayName(kind);
     const effortLabel = compactEffortLabel(effort);
-    return { kind, engineName, modelId, rawModelId: fm.rawId || modelId, modelName, isDefaultModel, effort, effortLabel };
+    const label = modelId ? (opts.label || catalogModelLabelOf(modelId, info, kind)) : "";
+    return { kind, engineName, modelId, rawModelId: fm.rawId || modelId, label, modelName, isDefaultModel, effort, effortLabel };
   }
   function renderEngineModelBadge(opts = {}) {
     const info = resolveCompactModelAndEffort(opts);
-    const { kind, engineName, rawModelId, modelName, effortLabel } = info;
-    if (!kind && !modelName && !effortLabel) {
-      return { ...info, html: "", text: "", tip: "" };
-    }
+    const { kind, engineName, rawModelId, label, modelName, effortLabel } = info;
+    if (!kind && !modelName && !effortLabel) return { ...info, html: "", text: "", tip: "" };
     const cls = opts.className ? `eng-meta ${opts.className}` : "eng-meta";
     const parts = [];
     if (kind && !opts.omitIcon) {
-      const tipAttr = engineName ? ` title="${esc(engineName)}" aria-label="${esc(engineName)}"` : ' aria-hidden="true"';
-      const roleAttr = engineName ? ' role="img"' : "";
-      parts.push(`<span class="eng-ico"${roleAttr}${tipAttr}>${engineGlyph(kind)}</span>`);
+      parts.push(`<span class="eng-ico"${engineName ? ` role="img" title="${esc(engineName)}" aria-label="${esc(engineName)}"` : ' aria-hidden="true"'}>${engineGlyph(kind)}</span>`);
     }
-    if (modelName) {
-      const mTip = rawModelId && rawModelId !== modelName ? ` title="${esc(rawModelId)}"` : "";
-      parts.push(`<span class="eng-model"${mTip}>${esc(modelName)}</span>`);
-    }
-    if (effortLabel) {
-      const sep = modelName ? '<span class="eng-sep" aria-hidden="true">·</span>' : "";
-      parts.push(`${sep}<span class="eng-effort">${esc(effortLabel)}</span>`);
-    }
-    const tip = [engineName, rawModelId || modelName, effortLabel].filter(Boolean).join(" · ");
-    const tipAttr = tip ? ` title="${esc(tip)}"` : "";
-    const html = parts.length ? `<span class="${esc(cls)}" data-engine-kind="${esc(kind)}"${tipAttr}>${parts.join("")}</span>` : "";
-    const text = [modelName, effortLabel].filter(Boolean).join(" · ");
-    return { ...info, html, text, tip };
+    if (modelName) parts.push(`<span class="eng-model">${esc(modelName)}</span>`);
+    if (effortLabel) parts.push(`${modelName ? '<span class="eng-sep" aria-hidden="true">·</span>' : ""}<span class="eng-effort">${esc(effortLabel)}</span>`);
+    const full = label || modelName;
+    const tip = [engineName, full, rawModelId !== full && rawModelId !== modelName ? rawModelId : "", effortLabel].filter(Boolean).join(" · ");
+    const html = parts.length ? `<span class="${esc(cls)}" data-engine-kind="${esc(kind)}"${tip ? ` title="${esc(tip)}"` : ""}>${parts.join("")}</span>` : "";
+    return { ...info, html, text: [modelName, effortLabel].filter(Boolean).join(" · "), tip };
   }
   const pluginCatalogByMachine = new Map();
   const pluginById = new Map();
   const pluginInFlight = new Map();
-  function pluginGlyph(p) {
-    const ic = String(p?.icon || "").toLowerCase();
-    if (ic === "code") return GLYPHS.code;
-    if (ic === "terminal" || ic === "shell") return GLYPHS.shell;
-    if (ic === "spark") return GLYPHS.spark;
-    if (ic === "bot" || ic === "agent") return GLYPHS.agent;
-    return GLYPHS.plugin;
-  }
+  const pluginGlyph = (p) => GLYPHS[pluginGlyphKey(p)];
+  // A plugin's own mark: the one it names; for a mark that says nothing of its own, the engine it runs or is named for.
   function pluginGlyphKey(p) {
-    const ic = String(p?.icon || "").toLowerCase();
-    if (ic === "code" || ic === "spark" || ic === "shell") return ic;
-    if (ic === "terminal") return "shell";
+    const ic = String(p?.icon || "").trim().toLowerCase(), brand = inferBrandGlyphKey(ic);
+    if (brand || ic === "code" || ic === "spark") return brand || ic;
     if (ic === "bot" || ic === "agent") return "agent";
-    return "plugin";
+    if (["", "terminal", "shell", "cpu", "plug"].includes(ic)) {
+      const engine = inferBrandGlyphKey(p?.detect_as) || inferBrandGlyphKey(p?.id);
+      if (engine) return engine;
+    }
+    return ic === "terminal" || ic === "shell" ? "shell" : "plugin";
   }
   function standalonePluginsFor(machine = "") {
     const rec = pluginCatalogByMachine.get(machine || "");

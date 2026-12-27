@@ -1150,6 +1150,22 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		updateCheckErr = upd.errMsg
 	}
 
+	icon := orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind))
+	detectAs := ""
+	if it.manifest.Kind == "bridge" {
+		if it.legacyAgent != nil {
+			detectAs = strings.TrimSpace(it.legacyAgent.DetectAs)
+			if strings.TrimSpace(it.legacyAgent.Icon) != "" {
+				icon = strings.ToLower(strings.TrimSpace(it.legacyAgent.Icon))
+			}
+		} else if spec, err := m.loadAgentSpec(it); err == nil && spec != nil {
+			detectAs = strings.TrimSpace(spec.DetectAs)
+			if strings.TrimSpace(spec.Icon) != "" {
+				icon = strings.ToLower(strings.TrimSpace(spec.Icon))
+			}
+		}
+	}
+
 	return LocalPluginView{
 		SchemaVersion:    it.manifest.SchemaVersion,
 		ID:               it.id,
@@ -1159,7 +1175,8 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		Kind:             it.manifest.Kind,
 		Version:          ver,
 		MinCalicoVersion: it.manifest.MinCalicoVersion,
-		Icon:             orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind)),
+		Icon:             icon,
+		DetectAs:         detectAs,
 		Author:           it.manifest.Author,
 		License:          it.manifest.License,
 		Repository:       it.manifest.Repository,

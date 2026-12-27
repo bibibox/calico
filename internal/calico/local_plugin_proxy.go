@@ -313,7 +313,7 @@ func (m *LocalPluginManager) effectiveSidebarView(it *discoveredLocalPlugin, pro
 		icon = probe.sidebar.Icon
 	} else if it.manifest.Sidebar != nil && localPluginIcons[it.manifest.Sidebar.Icon] {
 		icon = it.manifest.Sidebar.Icon
-	} else {
+	} else if it.manifest.Kind != "bridge" {
 		icon = orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind))
 	}
 

@@ -47,6 +47,9 @@ func (m *LocalPluginManager) loadAgentSpec(it *discoveredLocalPlugin) (*AgentPlu
 		if spec.Label == "" && spec.Name == "" {
 			spec.Label = it.manifest.Name
 		}
+		if strings.TrimSpace(spec.Icon) == "" && strings.TrimSpace(it.manifest.Icon) != "" {
+			spec.Icon = strings.ToLower(strings.TrimSpace(it.manifest.Icon))
+		}
 		if strings.TrimSpace(spec.QuotaKind) == "" && it.manifest.QuotaKind != "" {
 			spec.QuotaKind = it.manifest.QuotaKind
 		}
@@ -73,6 +76,9 @@ func (m *LocalPluginManager) loadAgentSpec(it *discoveredLocalPlugin) (*AgentPlu
 		}
 		if spec.QuotaKind == "" && it.manifest.QuotaKind != "" {
 			spec.QuotaKind = it.manifest.QuotaKind
+		}
+		if strings.TrimSpace(spec.Icon) == "" && strings.TrimSpace(it.manifest.Icon) != "" {
+			spec.Icon = strings.ToLower(strings.TrimSpace(it.manifest.Icon))
 		}
 		if spec.ContextWindow == 0 && it.manifest.ContextWindow > 0 {
 			spec.ContextWindow = it.manifest.ContextWindow

@@ -10,7 +10,7 @@
     esc, fetchAutoPlugins, fetchSettingsCached, filteredInboxTriggers, flashCopyButtonOk, flushPhraseCustomHubSync,
     FONTS, friendlyCatalogModelName, friendlyModelDisplay, getAgentByName, gmIn, gmKeyed, gmLive, gmSw,
     hasDistinctThinkingPhrases, hydrateRichContent, identityDisplayName, identityErrorText, identityPreviewImgHTML,
-    identityProfile, inboxExpanded, inboxTextId, inspectCustomThinkingPhrases, INT_ICONS, intModal, isIMEComposing,
+    identityProfile, inboxExpanded, inboxTextId, inferBrandGlyphKey, inspectCustomThinkingPhrases, INT_ICONS, intModal, isIMEComposing,
     isPostCompositionSafariEnter, isWorkerAborted, jumpToEntry, kb, KIND_LABEL, loadAgentPlugins, loadAuto,
     loadLarkStatus, loadNotebook, loadUIPrefs, locInt, machineDisplay, markProgrammaticScroll, md, memDoneState,
     memFileCache, memImportFile, modelInfoResolved, modelsFor, narrow, normalizeAutoTab, normalizePrefsTab,

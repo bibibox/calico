@@ -463,7 +463,7 @@ func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) err
 	mf.Icon = strings.ToLower(strings.TrimSpace(mf.Icon))
 	if mf.Icon == "" {
 		mf.Icon = defaultIconForKind(mf.Kind)
-	} else if !localPluginIcons[mf.Icon] {
+	} else if !localPluginIcons[mf.Icon] && !localPluginAgentIcons[mf.Icon] {
 		mf.Icon = defaultIconForKind(mf.Kind)
 	}
 

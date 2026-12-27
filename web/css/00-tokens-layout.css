@@ -1587,6 +1587,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   .sr-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; color: var(--fg); }
   .sr-btn.active { background: var(--st-tint-strong); color: var(--fg); box-shadow: none; }
   .sr-btn svg { width: 16px; height: 16px; stroke-width: 1.7; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+  .sr-btn svg.eng-fill { fill: currentColor; stroke: none; }
   .sr-brand img { width: 24px; height: 24px; border-radius: 7px; display: block; }
   .sr-badge-dot {
     position: absolute; top: 5px; right: 5px;
