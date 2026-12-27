@@ -1443,6 +1443,51 @@ async function turnRunsTest() {
   assert.deepEqual(keys(wd), ["u", "rep:0"], "thoughts alone, not read either: no row");
 }
 
+// ─── 6a. The live row says and times one thing: the step running now, or that the agent thinks, since my message ───
+async function liveRowClockTest() {
+  const H = createHarness();
+  H.T.setView("pane", "p1");
+  const setStatus = (status) => H.T.setState({ agents: [{ pane_id: "p1", name: "codex-1", kind: "codex", status, is_agent: true, cwd: "/tmp/p1" }] });
+  setStatus("working");
+  const th = H.getEl("#thread");
+  const cap = () => th.querySelectorAll(".tl-capsule.is-live").at(-1);
+  const row = () => { const d = cap().querySelector(".tl-cap-dur"); return [cap().querySelector(".tl-cap-main").textContent, d ? d.dataset.startedAt : "", H.intervals.has(th._tlTicker)]; };
+  const draw = (msgs) => { H.T.drawThread(msgs, th, "empty", { noBirthPace: true }); H.flushRAF(2); };
+  const u = { kind: "user", turn_id: "c-1", text: "go", started_at: 1000 };
+  const step = (id, at, more) => ({ kind: "tool", turn_id: "c-1", step_id: id, name: "shell", category: "command", input: "run " + id, output: "ok", status: "done", started_at: at, duration_ms: 100, ...more });
+  const going = { status: "running", output: "" };
+  const thought = { kind: "thought", turn_id: "c-1", step_id: "th", summary: "PLAN", text: "PLAN", status: "done", started_at: 1500 };
+
+  for (const showThinking of [false, true]) {
+    H.T.store.set("thinking", showThinking);
+    draw([u, thought, step("a", 2000), step("b", 9000, going)]);
+    assert.deepEqual(row(), ["运行run b", "9000", true], "the running command, from its own start");
+    // Done, and nothing runs yet: the finished command is no headline, and the clock goes on between two draws.
+    draw([u, thought, step("a", 2000), step("b", 9000)]);
+    assert.deepEqual(row(), ["正在思考· 运行 2 条命令", "1000", true]);
+    const before = cap().querySelector(".tl-cap-dur").textContent;
+    H.flushRAF(125);
+    H.intervals.get(th._tlTicker).fn();
+    assert.notEqual(cap().querySelector(".tl-cap-dur").textContent, before);
+  }
+  H.T.store.set("thinking", false);
+  const { started_at, ...undated } = u;
+  draw([undated, step("a", 2000), step("b", 9000)]);
+  assert.equal(row()[1], "2000", "a message without a time: from the first step");
+
+  // Woken again after its reply: that run's own time, not the whole evening since my message.
+  const woken = [u, step("a", 2000), { kind: "assistant", turn_id: "c-1", phase: "final", text: "先这样。", started_at: 3000 }, step("b", 9000)];
+  draw(woken);
+  assert.deepEqual(row(), ["正在思考· 运行 1 条命令", "9000", true]);
+  setStatus("waiting");
+  draw(woken.slice(0, 2));
+  assert.deepEqual(row(), ["等待后台任务· 运行 1 条命令", "", false], "waiting for a task in the background counts nothing");
+  setStatus("idle");
+  draw(woken.slice(0, 3));
+  assert.equal(cap(), undefined);
+  assert.equal(th._tlTicker, 0);
+}
+
 // ─── 6b. What a personal Claude Code turn shows beside its messages: its task list under its last words, its end-of-turn box, the tasks it proposed ───
 async function paneTurnCardsTest() {
   const H = createHarness();
@@ -1816,7 +1861,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

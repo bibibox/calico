@@ -357,26 +357,7 @@
     return nm === "update_steps" || nm === "todowrite" || nm === "todo_write" || nm === "update_plan"
       || nm === "mcp__ccd_turn__update_plan"; // the Claude desktop app's plan
   }
-  function tlActiveLiveHeadline(steps) {
-    if (!Array.isArray(steps) || !steps.length) return null;
-    let pick = null;
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (steps[i].running && !tlIsPlanToolName(steps[i].rawName)) { pick = steps[i]; break; }
-    }
-    if (!pick) {
-      for (let i = steps.length - 1; i >= 0; i--) {
-        if (steps[i].running) { pick = steps[i]; break; }
-      }
-    }
-    if (!pick) {
-      for (let i = steps.length - 1; i >= 0; i--) {
-        if (!tlIsPlanToolName(steps[i].rawName) && (steps[i].target || steps[i].cmd || steps[i].whisper)) {
-          pick = steps[i];
-          break;
-        }
-      }
-    }
-    if (!pick) pick = steps[steps.length - 1];
+  function tlActiveLiveHeadline(pick) {
     const compact = (str, max = 96) => {
       const c = String(str || "").replace(/\s+/g, " ").trim();
       return c.length > max ? c.slice(0, max - 1) + "…" : c;
@@ -765,10 +746,10 @@
       + `</summary><div class="tl-det-shell"><div class="tl-det-clip">${detailHtml}</div></div></details></div>`;
   }
   // work: what the run did, the hub's on a grouped read; lazy: a collapsed run, its steps not read yet ({block, from,
-  // to}, read when it opens: loadWorkSteps); pick: as I left it by hand (tlRowPick); thinking: the agent thinks now, and
-  // its thoughts are not shown.
-  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, work = null, lazy = null, pick = undefined, thinking = false) {
-    if (!steps.length && !lazy && !thinking) return "";
+  // to}, read when it opens: loadWorkSteps); pick: as I left it by hand (tlRowPick). A live run of no steps: the agent
+  // thinks, and its thoughts are not shown.
+  function renderTurnTimelineSegment(turn, steps, segKey, tlState, foldEnabled, segStatus = turn.status, anchorKey = "", segWaiting = false, segInterrupted = false, work = null, lazy = null, pick = undefined, renderOpts = null) {
+    if (!steps.length && !lazy && segStatus === "done") return "";
     const anchorAttr = anchorKey ? ` data-anchor-key="${esc(anchorKey)}"` : "";
     if (segStatus === "done" && steps.length === 1) { // a run of one step is that step
       tlState.lazyTurns.delete(segKey);
@@ -823,12 +804,13 @@
     }
 
     const isExpanded = pick ?? (segWaiting || !foldEnabled);
-    const latest = steps[steps.length - 1];
-    const hasRunning = steps.some((s) => s.running);
-    const liveHead = !thinking && (!segWaiting || hasRunning) ? tlActiveLiveHeadline(steps) : null;
+    // The headline and its timer are of the step running now, a plan update only when nothing else is; none, the agent thinks.
+    const running = steps.filter((s) => s.running);
+    const liveStep = running.findLast((s) => !tlIsPlanToolName(s.rawName)) || running.at(-1);
+    const liveHead = liveStep ? tlActiveLiveHeadline(liveStep) : null;
     const phasePhrase = liveHead
       ? liveHead.verb
-      : (segWaiting ? tx("tl.phaseWaiting", "等待后台任务") : tlPhasePhrase(thinking ? null : latest));
+      : (segWaiting ? tx("tl.phaseWaiting", "等待后台任务") : tlPhasePhrase(liveStep));
     let liveSummaryHtml = "";
     if (liveHead) {
       liveSummaryHtml = `<span class="tl-cap-summary is-live-target${liveHead.mono ? " is-mono" : ""}"${liveHead.fullTitle ? ` title="${esc(liveHead.fullTitle)}"` : ""}>${esc(liveHead.target)}</span>`;
@@ -839,17 +821,15 @@
     const enteringNew = prevCount > 0 && steps.length > prevCount;
     tlState.prevStepCounts?.set?.(segKey, steps.length);
 
-    let turnStartedAt = 0;
-    for (let i = 0; i < steps.length; i++) {
-      if (steps[i].startedAt > 0 && (!turnStartedAt || steps[i].startedAt < turnStartedAt)) {
-        turnStartedAt = steps[i].startedAt;
-      }
-    }
+    // Thinking counts from my message; woken again after its reply, from the run's first step.
+    const startedAt = liveStep ? liveStep.startedAt : segWaiting ? 0
+      : (!turn.replies.length && Number(turn.user?.msg.started_at)) || steps.reduce((t, s) => (s.startedAt > 0 && !(t && t < s.startedAt) ? s.startedAt : t), 0);
     let durHtml = "";
-    if (turnStartedAt > 0 && (!segWaiting || hasRunning)) {
-      const elapsed = Math.max(100, Date.now() - turnStartedAt);
-      durHtml = `<span class="tl-cap-dur" data-dur-for="${esc(segKey)}" data-started-at="${turnStartedAt}">${esc(tlFormatRunningMs(elapsed))}</span>`;
-    } else if (sumDurMs > 0 && !(segWaiting && !hasRunning)) {
+    if (startedAt > 0) {
+      const elapsed = Math.max(100, Date.now() - startedAt);
+      durHtml = `<span class="tl-cap-dur" data-dur-for="${esc(segKey)}" data-started-at="${startedAt}">${esc(tlFormatRunningMs(elapsed))}</span>`;
+      if (renderOpts) renderOpts.hasTimedRunningStep = true;
+    } else if (sumDurMs > 0 && !liveStep && !segWaiting) {
       const ds = tlFormatDurMs(sumDurMs);
       if (ds) durHtml = `<span class="tl-cap-dur">${esc(ds)}</span>`;
     }
@@ -883,7 +863,7 @@
     const grouped = tlGroupConsecutiveSteps(steps);
     const railInnerHtml = grouped.map((s) => renderTlStep(s, tlState)).join("");
 
-    const headTitle = liveHead?.fullTitle || liveHead?.target || phasePhrase;
+    const headTitle = liveHead?.fullTitle || liveHead?.target || (countsText && steps.length ? `${phasePhrase} · ${countsText}` : phasePhrase);
     return `<div class="tl-capsule is-live${segWaiting ? " is-waiting" : ""}${isExpanded ? " is-expanded" : ""}" data-capsule="${esc(segKey)}" data-seg-key="cap:${esc(segKey)}"${anchorAttr}>`
       + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isExpanded ? "true" : "false"}"${headTitle ? ` title="${esc(headTitle)}"` : ""}>`
       + `<span class="tl-cap-ico" aria-hidden="true"><span class="tl-spin"></span></span>`
@@ -1024,8 +1004,7 @@
           ? `${rawRef?.step_id || ""}|${refStep.kind || ""}|${refStep.startedAt || Number(rawRef?.started_at) || 0}|${refStep.rawName || rawRef?.name || ""}|${String(refStep.target || refStep.text || rawRef?.text || "").slice(0, 64)}`
           : segKey;
         const capAnchor = allocAnchorKey("cap", capSeed);
-        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg),
-          segActive && !seg.waiting && !renderOpts.showThinking && !built.some((s) => s.running)));
+        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg), renderOpts));
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
@@ -1117,13 +1096,13 @@
     el._tlTicker = 0;
   }
   function syncTlLiveTicker(el) {
-    if (!el || document.hidden || el._isEnded || !el._hasRunningStep) {
+    if (!el || document.hidden || el._isEnded || !el._hasTimedLiveDur) {
       stopTlLiveTicker(el);
       return;
     }
     if (el._tlTicker) return;
     el._tlTicker = setInterval(() => {
-      if (document.hidden || el._isEnded || !el._hasRunningStep) {
+      if (document.hidden || el._isEnded || !el._hasTimedLiveDur) {
         stopTlLiveTicker(el);
         return;
       }

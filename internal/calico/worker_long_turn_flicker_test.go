@@ -649,9 +649,9 @@ async function run() {
     const cap0 = turn0.querySelector(".tl-capsule.is-live");
     assert.ok(cap0, "initial active .tl-capsule.is-live exists");
     const dur0 = cap0.querySelector(".tl-cap-dur");
-    assert.equal(dur0.dataset.startedAt, String(BASE_TS + 26 * 1000), "initial timer reflects truncated first step");
+    assert.equal(dur0.dataset.startedAt, String(BASE_TS + 40 * 1000), "the timer is the running step's");
 
-    // Load earlier prefix -> turn.id changes (user added) & first step changes (step 26 -> step 1)
+    // Load earlier prefix -> turn.id changes (user added) & first step changes (step 26 -> step 1); the running step does not
     await H.T.loadEarlier(th, { auto: true });
     H.flushRAF(2);
 
@@ -661,7 +661,7 @@ async function run() {
     assert.equal(capAfter, cap0, "active .tl-capsule.is-live MUST be reused in place (never destroyed/rebuilt)");
     assert.equal(capAfter.classList.contains("is-earlier-entering"), false, "reused live capsule MUST NOT receive is-earlier-entering (wd-enter-down 440ms)");
     const durAfter = capAfter.querySelector(".tl-cap-dur");
-    assert.equal(durAfter.dataset.startedAt, String(BASE_TS + 1 * 1000), "timer startedAt updated cleanly to earliest step");
+    assert.equal(durAfter.dataset.startedAt, String(BASE_TS + 40 * 1000), "timer stays with the running step");
     assert.ok(turnAfter.querySelector(".msg.user"), "prepended starting user brief is mounted");
     H.T.closeWorkerDrawer({ immediate: true });
   }
@@ -770,7 +770,7 @@ async function run() {
     assert.ok(turnPrimed && turnPrimed.querySelector(".msg.user"), "primed DOM keeps starting user brief");
     const capPrimed = turnPrimed.querySelector(".tl-capsule");
     assert.ok(capPrimed, "primed DOM renders capsule immediately");
-    assert.equal(capPrimed.querySelector(".tl-cap-dur")?.dataset?.startedAt, String(BASE_TS + 1000), "primed DOM keeps step 1 start timestamp (no timer jump)");
+    assert.equal(capPrimed.querySelector(".tl-cap-dur")?.dataset?.startedAt, String(BASE_TS), "primed DOM counts from the brief (no timer jump)");
 
     // Reconnect SSE delivers a slid 60-msg tail (steps 23..82, with 2 brand-new steps!)
     const esA2 = H.openedES[H.openedES.length - 1];

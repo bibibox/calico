@@ -2220,6 +2220,7 @@
       }
     }
     el._hasRunningStep = anyRunning;
+    el._hasTimedLiveDur = anyTimed;
     if (anyTimed) syncTlLiveTicker(el);
     else stopTlLiveTicker(el);
   }
@@ -2285,7 +2286,7 @@
       el._startupBriefAutoExpanded = false;
       el._hasInitialTaskAtTop = false;
       el.innerHTML = `<div class="thread-empty">${empty}</div>`;
-      el._sig = ""; el._dataSigAll = ""; el._rawMsgsSig = ""; el._tailRawSig = ""; el._tailCacheKey = ""; el._blocks = null; el._turnIds = null; el._turnDataSigs = null; el._turnRunFlags = null; el._turnContentKeys = null; el._lazyRuns = null; el._hasRunningStep = false; el._isEnded = false;
+      el._sig = ""; el._dataSigAll = ""; el._rawMsgsSig = ""; el._tailRawSig = ""; el._tailCacheKey = ""; el._blocks = null; el._turnIds = null; el._turnDataSigs = null; el._turnRunFlags = null; el._turnContentKeys = null; el._lazyRuns = null; el._hasRunningStep = false; el._hasTimedLiveDur = false; el._isEnded = false;
       if (el.id === "wd-thread") {
         el._awaitingLoad = false;
         el.classList?.remove?.("is-switching-load");

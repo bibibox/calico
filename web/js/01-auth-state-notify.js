@@ -1471,8 +1471,8 @@
       flushSnapCacheWrite();
       return;
     }
-    if (wdTh?._hasRunningStep && !$("#worker-drawer")?.hidden) syncTlLiveTicker(wdTh);
-    if (mainTh?._hasRunningStep && view === "pane") syncTlLiveTicker(mainTh);
+    if (wdTh?._hasTimedLiveDur && !$("#worker-drawer")?.hidden) syncTlLiveTicker(wdTh);
+    if (mainTh?._hasTimedLiveDur && view === "pane") syncTlLiveTicker(mainTh);
     if (superWorkingTurnActive && view === "calico") scheduleSuperWorkingRotate();
     resumeRouterHealthTickIfActive();
     syncPhrasePreviewForVisibility();
