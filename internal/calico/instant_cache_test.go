@@ -804,7 +804,7 @@ function makeEntries(from, to) {
       if (url === "/api/state") return stateDef.promise;
       if (url === "/api/hubs") return Promise.resolve(mkRes(200, { hubs: [] }));
       if (url === "/api/super/settings") return Promise.resolve(mkRes(200, { settings: { router_kind: "claude", worker_kind: "claude" } }));
-      if (url === "/api/super/notebook") return Promise.resolve(mkRes(200, { tasks: [] }));
+      if (url === "/api/super/notebook?artifacts=recent") return Promise.resolve(mkRes(200, { tasks: [] }));
       return Promise.resolve(mkRes(200, { ok: true }));
     });
 

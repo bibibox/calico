@@ -71,15 +71,23 @@
   max-height: min(calc(100% - var(--calico-top-h, var(--head-h, 60px)) - 16px), 760px);
   box-shadow: var(--np-shadow-exp);
 }
-/* Collapsed card polish: uniform leading dots and flush-right single status cues */
-.notepane:not(.is-expanded) .th-pop-dot.np-task-compact-dot { display: block; }
-.notepane:not(.is-expanded) .th-pop-main > .np-task-ring,
+/* Collapsed card polish: keep 12px task rings visible and flush-right single status cues */
 .notepane:not(.is-expanded) .th-pop-cue.is-stat,
 .notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-pop-cue.is-stat { display: inline; }
 .notepane:not(.is-expanded) .th-tail:not(:has(> .th-pop-cue:not(.is-stat), > .th-pop-date)) { display: none; }
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-tail { display: inline-flex; }
 .notepane:not(.is-expanded) .th-pop-main.has-cue:not(:has(.th-pop-cue:not(.is-stat), .th-pop-date)) {
   grid-template-columns: 10px minmax(0, 1fr);
   gap: 7px;
+}
+.notepane:not(.is-expanded) .th-row-wrap:not(:hover):not(:focus-within) .th-pop-main.has-cue:not(:has(.th-pop-cue:not(.is-stat), .th-pop-date)) > .th-end {
+  display: none;
+}
+.notepane:not(.is-expanded) .th-row-wrap:is(:hover, :focus-within) .th-pop-main.has-cue,
+.notepane:not(.is-expanded) .th-card.is-topic-focused .th-pop-main.has-cue {
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 6px;
 }
 .np-body {
   flex: 1; min-height: 0;
@@ -180,14 +188,14 @@
   position: relative; display: inline-flex; align-items: center; flex: none; gap: 3px;
   padding: 2px 0; margin: 0; border: 0; border-radius: 4px;
   background: transparent;
-  font-family: inherit; font-size: 11.5px; font-weight: 400; line-height: 1.3;
+  font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.3;
   letter-spacing: 0; color: var(--fg-3);
   color: color-mix(in oklab, var(--fg-2) 48%, var(--fg-3));
   cursor: pointer; white-space: nowrap;
   transition: color 130ms ease-out;
 }
 .np-slash-tab:hover { color: var(--fg-2); }
-.np-slash-tab[aria-selected="true"] { color: var(--fg); font-weight: 600; }
+.np-slash-tab[aria-selected="true"] { color: var(--fg); }
 .np-slash-tab:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: -1px; color: var(--fg); }
 .np-slash-sep {
   flex: none;
@@ -241,8 +249,7 @@
   grid-template-rows: 1fr;
   pointer-events: auto;
 }
-.notepane.is-expanded .np-sec-primary .np-fold > .np-fold-inner,
-.np-ref-sec.is-ref-open .np-fold > .np-fold-inner {
+:is(.notepane.is-expanded .np-sec-primary, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner {
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -250,13 +257,14 @@
   .np-adhoc-body > .np-adhoc-body-inner {
     transition: opacity 160ms var(--np-ease-close);
   }
-  .notepane.is-expanded .np-sec-primary .np-fold > .np-fold-inner,
-  .np-ref-sec.is-ref-open .np-fold > .np-fold-inner,
+  :is(.notepane.is-expanded .np-sec-primary, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner,
   .np-adhoc-row.is-open > .np-adhoc-body > .np-adhoc-body-inner {
     transition: opacity 210ms var(--np-ease-fade) var(--stagger, 36ms);
   }
   @starting-style {
-    .np-more-pill:not([hidden]) {
+    .np-more-pill:not([hidden]),
+    :is(.notepane.is-expanded .np-sec-primary, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner,
+    .np-th-sec-inactive.is-open .np-th-inactive-body-inner {
       opacity: 0;
     }
   }
@@ -330,9 +338,10 @@ html.is-idle .np-skel-bar { animation: none; }
   50% { opacity: .88; }
 }
 .np-item, .np-file {
+  position: relative;
   display: block;
   width: calc(100% + 12px); max-width: calc(100% + 12px); min-width: 0; margin: 0 -6px; padding: 4px 6px;
-  border: 0; border-radius: 7px; background: transparent; text-align: left;
+  border: 0; border-radius: 7px; background: transparent; text-align: left; text-decoration: none; color: inherit; box-sizing: border-box;
   transition: background .12s; cursor: pointer;
 }
 .np-item:hover, .np-file:hover { background: var(--bg-2); }
@@ -645,19 +654,27 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 .np-file-main {
   display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 6px; align-items: center; min-width: 0;
 }
-.np-file-ico { width: 12px; height: 12px; color: var(--fg-3); stroke-width: 1.75; }
+.np-file-ico { width: 12px; height: 12px; color: var(--fg-3); stroke-width: 1.75; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
 .np-file:hover .np-file-ico { color: var(--fg-2); }
 .np-file-title {
   min-width: 0;
   font-size: 12px; font-weight: 450; line-height: 1.42; color: var(--fg-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.np-file-ext { font: 500 9.5px/1.3 var(--sans); letter-spacing: .03em; color: var(--fg-3); text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.np-file-ext { font: 500 9.5px/1.3 var(--sans); letter-spacing: .03em; color: var(--fg-3); text-transform: uppercase; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .np-file-ext.is-html { color: var(--fg-3); }
+.th-pop-preview.is-progress {
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 1.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .np-file-sub {
   min-width: 0;
   padding-left: 18px; padding-top: 1.5px;
-  font: 10.5px/1.38 var(--mono); color: var(--fg-3);
+  font: 10.5px/1.38 var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .np-timer {
@@ -694,7 +711,8 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .app:is(.is-drawer-opening, .is-drawer-widening, .is-drawer-narrowing) #v-calico .composer,
   #v-calico.is-calico-gliding .thread,
   #v-calico.is-calico-gliding .working-row,
-  #v-calico.is-calico-gliding .composer { will-change: transform; }
+  #v-calico.is-calico-gliding .composer,
+  #v-calico.is-calico-gliding .topic-crumb { will-change: transform; }
   #v-calico.is-calico-gliding .working-row .wk-t::after { animation-play-state: paused; }
 }
 @supports (-webkit-touch-callout: none) {
@@ -705,6 +723,12 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
   #v-calico, #detail, #v-ext {
     --np-ease: cubic-bezier(.22, 1, .36, 1);
+    --notes-gutter-min: calc(56px / 3);
+    --notes-gutter-max: 64px;
+    --notes-left: 16px;
+    --notes-dock-w: calc(var(--notes-w) + var(--notes-left));
+    --notes-chat-col: var(--col);
+    --notes-chat-comp: calc(var(--col) + 24px);
     --notes-reserve: calc(var(--notes-w) + var(--notes-gap));
     /* Viewport-right anchor independent of --side-w so left-sidebar expand/collapse keeps #notes-pane rock-solid (dx=0, dy=0). */
     --np-ref-side: clamp(268px, calc(108px + 16vw), 300px);
@@ -723,6 +747,10 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
       )
     );
     --notes-safe-right: calc(var(--notes-w) + var(--notes-right) + 20px);
+  }
+  #v-calico.has-drawer-col-cap {
+    --notes-chat-col: var(--drawer-col-cap);
+    --notes-chat-comp: var(--drawer-comp-w);
   }
   #v-calico :is(#super-thread, #super-working, #super-composer),
   #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
@@ -789,6 +817,37 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   #v-calico.has-notes:not(.is-calico-gliding) .composer {
     transform: translateX(var(--notes-shift));
   }
+  /* When a right drawer opens on wide desktop, Notebook shifts to the left slot with 3-gutter equal breathing (A = B = C) */
+  #v-calico.notes-left {
+    --notes-left: clamp(
+      var(--notes-gutter-min),
+      calc((100% - var(--notes-stage-pr, 0px) - var(--notes-w) - var(--col)) / 3),
+      var(--notes-gutter-max)
+    );
+  }
+  #v-calico.notes-left .notepane {
+    left: var(--notes-left, 16px);
+    right: auto;
+    transform-origin: left top;
+  }
+  #v-calico.notes-left .notepane.is-hidden {
+    transform: translate3d(-10px, 0, 0) scale(.988);
+  }
+  .app #v-calico.has-notes.notes-left :is(#super-thread, #super-working) {
+    padding-left: calc(var(--notes-dock-w) + max(var(--notes-gutter-min), (100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
+    padding-right: max(var(--notes-gutter-min), calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
+  }
+  .app #v-calico.has-notes.notes-left #super-composer {
+    padding-left: calc(var(--notes-dock-w) + max(16px, (100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
+    padding-right: max(16px, calc((100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
+  }
+  .app #v-calico.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
+  .app #v-calico.has-notes.notes-left .topic-crumb {
+    --tc-s: calc(var(--notes-dock-w) / 2);
+    max-width: min(100%, var(--col), max(160px, calc(100cqi - 2 * var(--tc-s) - 2 * var(--tc-r))));
+  }
+  .app #v-calico.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
+  #v-calico.has-notes.notes-left > .turn-nav { left: var(--notes-dock-w); }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
      clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */
   .notepane > .np-inner {
@@ -819,12 +878,71 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .notepane.has-scroll-bottom:not(.is-hidden) > .np-inner::after {
     opacity: 1;
   }
+  /* What is folded away costs no style or layout. */
+  .notepane :is(.np-fold, .np-th-inactive-body) { content-visibility: hidden; }
+  .notepane.is-expanded .np-sec-primary .np-fold,
+  .notepane .np-ref-sec.is-ref-open .np-fold,
+  .notepane .np-th-sec-inactive.is-open .np-th-inactive-body { content-visibility: visible; }
+}
+@keyframes np-slot-exit-right {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(8px, 0, 0) scale(.988); }
+}
+@keyframes np-slot-exit-left {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(-8px, 0, 0) scale(.988); }
+}
+@keyframes np-slot-enter-left {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0) scale(.988); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes np-slot-enter-right {
+  from { opacity: 0; transform: translate3d(10px, 0, 0) scale(.988); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   #v-calico.is-notes-shifting:not(.no-notes-anim) .thread,
   #v-calico.is-notes-shifting:not(.no-notes-anim) .working-row,
   #v-calico.is-notes-shifting:not(.no-notes-anim) .composer {
     transition: transform 340ms var(--np-ease);
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-exit-right {
+    left: auto;
+    right: var(--notes-right, 24px);
+    transform-origin: right top;
+    pointer-events: none;
+    transition: none;
+    animation: np-slot-exit-right 95ms var(--np-ease-close) forwards;
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-exit-left {
+    --notes-left: 16px;
+    left: calc(var(--notes-left, 16px) + var(--np-exit-dx, 0px));
+    right: auto;
+    transform-origin: left top;
+    visibility: visible;
+    content-visibility: visible;
+    pointer-events: none;
+    transition: none;
+    animation: np-slot-exit-left 95ms var(--np-ease-close) forwards;
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-exit-left.is-hidden .np-body {
+    opacity: 1;
+    transition: none;
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-enter-left:not(.is-hidden) {
+    transition: none;
+    animation: np-slot-enter-left 260ms var(--np-ease) both;
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-enter-left.is-slot-delayed:not(.is-hidden) {
+    animation-delay: 85ms;
+  }
+  #v-calico:not(.no-notes-anim) .notepane.is-slot-enter-right:not(.is-hidden) {
+    transition: none;
+    animation: np-slot-enter-right 260ms var(--np-ease) both;
+  }
+  #v-calico:not(.no-notes-anim) .notepane:is(.is-slot-enter-left, .is-slot-enter-right):not(.is-hidden) .np-body {
+    opacity: 1;
+    transition: none;
   }
 }
 /* Instant steady-state snap when returning to #/calico from another route (zero replay flicker) */
@@ -878,7 +996,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     transform-origin: right center;
     opacity: 1; visibility: visible;
     transform: translate3d(0, 0, 0);
-    transition: transform 350ms var(--np-ease), visibility 0ms;
+    transition: transform 350ms var(--np-ease), visibility 0ms, content-visibility 0ms allow-discrete;
   }
   :root[data-theme="dark"] .notepane,
   :root[data-theme="dark"] .notepane.is-expanded {
@@ -893,7 +1011,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     opacity: 1; visibility: hidden;
     transform: translate3d(100%, 0, 0);
     pointer-events: none;
-    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms);
+    transition: transform var(--sheet-dismiss-dur, 240ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1)), visibility 0ms linear var(--sheet-dismiss-dur, 240ms), content-visibility 0ms linear var(--sheet-dismiss-dur, 240ms) allow-discrete;
   }
   .notepane.is-drag-dismissing {
     pointer-events: none;
@@ -922,31 +1040,25 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .notepane .np-sec-chev { opacity: .68; }
   .notepane .np-list { gap: 2px; }
   .notepane .np-sec-head { gap: 8px; }
-  .notepane .th-row-wrap { align-items: flex-start; }
-  .notepane .th-pop-item { padding: 6px 8px; }
-  .notepane .th-row-wrap > .th-pop-item { padding: 6px 8px; }
-  .notepane .th-pin-btn {
-    top: 15px; right: 6px;
-    width: 24px; height: 24px; border-radius: 6px;
-  }
-  .notepane .th-rename-btn {
-    top: 15px; right: 30px;
-    width: 24px; height: 24px; border-radius: 6px;
-  }
-  .notepane .th-row-wrap.no-pin .th-rename-btn { right: 6px; }
+  .notepane .th-row-wrap { padding: 6px 8px; }
+  .notepane .th-pin-btn { height: 22px; border-radius: 6px; }
+  .notepane .th-pin-btn.is-pinned { width: 22px; }
+  .notepane .th-rename-btn { height: 22px; border-radius: 6px; }
   .notepane .th-pin-btn svg,
   .notepane .th-rename-btn svg { width: 12px; height: 12px; stroke-width: 1.75; }
   @media (hover: hover) and (pointer: fine) {
-    .notepane .th-row-wrap:not(.is-renaming).has-rename:not(.no-pin):hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming).has-rename:not(.no-pin):focus-within .th-pop-main { padding-right: 48px; }
-    .notepane .th-row-wrap:not(.is-renaming).has-rename.no-pin:hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming).has-rename.no-pin:focus-within .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming):not(.has-rename):not(.no-pin):hover .th-pop-main,
-    .notepane .th-row-wrap:not(.is-renaming):not(.has-rename):not(.no-pin):focus-within .th-pop-main { padding-right: 24px; }
+    .notepane .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned),
+    .notepane .th-row-wrap:not(.no-pin):focus-within .th-pin-btn:not(.is-pinned),
+    .notepane .th-row-wrap.has-rename:hover .th-rename-btn,
+    .notepane .th-row-wrap.has-rename:focus-within .th-rename-btn { width: 22px; }
   }
   .notepane .th-inline-form { top: 6px; left: 25px; right: 8px; }
   .notepane .th-inline-form .th-inline-input { font-size: 13px; line-height: 1.45; }
+  .notepane .th-wk-list::before { left: 6.5px; }
   .notepane .th-wk-sub { padding-left: 25px; font-size: 12px; }
+  .notepane .th-wk-sub.is-exp { padding: 5px 8px 5px 25px; font-size: 12.5px; min-block-size: 30px; }
+  .notepane .th-wk-hint { font-size: 10.5px; }
+  .notepane .th-wk-toggle { padding: 5px 8px 5px 25px; font-size: 12px; min-block-size: 30px; }
   .notepane .th-wk-sub-more { font-size: 10.5px; }
   .notepane .np-th-calm-sep { margin: 8px 4px; }
   .notepane .th-pop-main { align-items: start; }
@@ -955,7 +1067,9 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .notepane .th-pop-main > .np-task-ring { margin-top: 3.5px; }
   .notepane .th-pop-cue { margin-top: 2px; font-size: 10.5px; }
   .notepane .th-pop-date { margin-top: 2px; font-size: 10.5px; }
-  .notepane .th-pop-main > .th-tail { margin-top: 2px; }
+  .notepane .th-pop-main > .th-end { margin-top: 2px; }
+  .notepane .th-end > .th-pop-cue,
+  .notepane .th-end > .th-pop-date,
   .notepane .th-tail > .th-pop-cue,
   .notepane .th-tail > .th-pop-date { margin-top: 0; }
   .notepane .th-pop-title {
@@ -1015,20 +1129,15 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
 }
 @media (hover: none), (pointer: coarse) {
-  /* Touch / non-hover devices: never line up hollow pin or rename icons on narrow rows;
-     keep only pinned rows' solid pin interactive at trailing right (rename lives in drawer header). */
-  .notepane .th-rename-btn { display: none; }
-  .notepane .th-row-wrap.is-pinned > .th-pop-item { padding: 6px 4px 6px 8px; }
+  /* Touch / non-hover devices: keep only pinned rows' solid pin interactive beside the title (unpinned rows stay clean; pin via active header capsule). */
+  .notepane .th-rename-btn,
+  .notepane .th-pin-btn:not(.is-pinned) { display: none; }
   .notepane .th-pin-btn.is-pinned {
-    position: static; top: auto; left: auto; right: auto; transform: none; flex: none;
-    align-self: flex-start;
-    min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;
-    margin: 0 2px 0 0; border-radius: 7px;
+    width: 24px; height: 24px; border-radius: 6px;
     background: transparent; color: var(--fg); opacity: 1; pointer-events: auto;
   }
-  .notepane .th-pin-btn.is-pinned svg { width: 13px; height: 13px; stroke-width: 1.75; }
+  .notepane .th-pin-btn.is-pinned svg { width: 12.5px; height: 12.5px; stroke-width: 1.75; }
   .notepane .th-pin-btn.is-pinned:active { background: var(--bg-3); }
-  .notepane .th-row-wrap.is-pinned .th-pin-mark { display: none; }
 }
 @media (max-width: 1279px) and (prefers-color-scheme: dark), (hover: none) and (prefers-color-scheme: dark), (pointer: coarse) and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .notepane,
@@ -1149,10 +1258,12 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 @media (pointer: coarse) {
   .notepane .np-act-btn { position: relative; min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; }
   .notepane .np-act-btn::after { content: ""; position: absolute; inset: -4px; }
-  .notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px; margin: -2px 0 0 0; position: relative; }
-  .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -4px; }
+  .notepane .th-pin-btn.is-pinned { width: 24px; height: 24px; position: relative; }
+  .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -6px; }
   .notepane .np-plan-src-link,
-  .notepane .np-adhoc-link { min-block-size: 32px; }
+  .notepane .np-adhoc-link,
+  .notepane .th-wk-sub.is-exp,
+  .notepane .th-wk-toggle { min-block-size: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .notepane, .notepane:not(.is-hidden), .notepane.is-hidden, .notepane.is-drag-dismissing, .notepane > .np-inner::after, .notepane .np-body, .notepane:not(.is-hidden) .np-body,
@@ -1162,7 +1273,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   .np-adhoc-body > .np-adhoc-body-inner, .np-adhoc-link, .np-adhoc-toggle,
   .np-more-pill, .np-sec-chev, .notes-scrim, .notes-scrim.is-drag-dismissing,
   .np-plan-row, .np-okr-obj-btn, .np-plan-src-link, .np-pin-row, .np-link-row, .np-pin-time, .np-pin-unpin,
-  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico {
+  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico, .th-wk-dot, .th-wk-toggle {
     transition: none !important;
     animation: none !important;
   }

@@ -397,22 +397,23 @@ assert.equal(eventEv.defaultPrevented, true, "clicking event worker link interce
 assert.equal(getEl("#app").classList.contains("has-worker"), true, "clicking event worker link opens right #worker-drawer");
 assert.equal(T.getActiveWorkerKey(), "fix-beta");
 
-// 2g) Graceful notebook handoff (#t13038) & top-bar 小本本 pill hides while card is open (#t13048)
+// 2g) Left-slot 3-col coexistence while right drawer open & return to right slot on close (#t13048)
 T.setNotebookData({ date: "2026-11-28", tasks: [{ id: "t1", title: "示例任务", note: "进行中", tone: "live" }], artifacts: [], timers: [] });
 T.syncNotebookVisibility({ immediate: true });
-// While worker drawer is open, #notes-pane is hidden -> top-bar 小本本 pill MUST be visible
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), true);
-assert.equal(getEl("#open-notes-btn").classList.contains("is-card-open"), false, "top-bar 小本本 pill stays visible while right drawer replaces notebook");
-assert.equal(getEl("#open-notes-btn").getAttribute("aria-hidden"), "false");
-assert.equal(getEl("#open-notes-btn").tabIndex, 0);
-
-// Close worker drawer -> notebook returns with baton-return .is-handoff-in AND top-bar 小本本 pill smoothly hides
-T.closeWorkerDrawer();
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "closing worker drawer reveals floating notebook");
-assert.equal(getEl("#notes-pane").classList.contains("is-handoff-in"), true, "closing right drawer adds .is-handoff-in baton-return class");
+// On wide desktop (>= 1280px), #notes-pane shifts to left slot and coexists with worker drawer (sidebar auto-collapses to 54px rail)
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "wide desktop notebook coexists with worker drawer");
+assert.equal(getEl("#v-calico").classList.contains("notes-left"), true, "wide desktop notebook shifts to left slot while worker drawer is open");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "left-slot notebook with right drawer auto-collapses sidebar to 54px rail");
 assert.equal(getEl("#open-notes-btn").classList.contains("is-card-open"), true, "top-bar 小本本 pill hides smoothly while notebook card is open");
 assert.equal(getEl("#open-notes-btn").getAttribute("aria-hidden"), "true");
 assert.equal(getEl("#open-notes-btn").tabIndex, -1);
+
+// Close worker drawer -> notebook returns to right slot & sidebar auto-restores expanded
+T.closeWorkerDrawer();
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "closing worker drawer keeps notebook open");
+assert.equal(getEl("#v-calico").classList.contains("notes-left"), false, "closing worker drawer moves notebook back to right slot");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "closing worker drawer auto-restores expanded sidebar");
+assert.equal(getEl("#open-notes-btn").classList.contains("is-card-open"), true);
 
 // Click #np-close -> hides notebook card -> top-bar 小本本 pill fades back in
 getEl("#np-close").dispatch("click");

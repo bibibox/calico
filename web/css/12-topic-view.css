@@ -144,7 +144,7 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 @keyframes th-dot-pulse { 50% { opacity: .32; } }
 @media (prefers-reduced-motion: no-preference) {
   .tf-skel { animation: cm-inline-open 120ms ease-out both; }
-  .th-pop-item.is-loading .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
+  .th-pop-main:has(.is-loading) .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
 }
 @media (prefers-reduced-motion: reduce) { .tf-skel .sk, .tc-seg-item { animation: none; transition: none; } }
 

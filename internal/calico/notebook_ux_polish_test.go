@@ -53,10 +53,10 @@ const ruleBody = (css, sel) => {
 {
   const label = "web/app.css", css = cssSrc;
   // Item 1: Quiet non-urgent states (zero --attn on check, OKR ready/confirm, HTML ext, timer focus)
-  const checkDot = ruleBody(css, ".th-pop-item.is-pending-check .th-pop-dot.is-attn");
+  const checkDot = ruleBody(css, ".th-pop-main.is-pending-check .th-pop-dot.is-attn");
   assert.ok(checkDot.includes("var(--fg-2)") && checkDot.includes("box-shadow: none"), label + ": --check dot retreats to monochrome --fg-2 without halo");
   assert.ok(!css.includes(".th-pop-item.is-pending .np-task-ring .np-ring-fl"), label + ": broad .is-pending amber ring removed");
-  assert.ok(css.includes(".th-pop-item .np-task-ring .np-ring-fl { stroke: var(--fg); opacity: .94;"), label + ": tracked task progress ring uses crisp high-contrast monochrome stroke");
+  assert.ok(css.includes(".th-pop-main .np-task-ring .np-ring-fl { stroke: var(--fg); opacity: .94;"), label + ": tracked task progress ring uses crisp high-contrast monochrome stroke");
 
   const readyRing = ruleBody(css, ".np-plan-row.is-ready .np-ring .np-ring-fl");
   assert.ok(!readyRing.includes("--attn") && readyRing.includes("var(--fg)"), label + ": OKR ready ring uses monochrome ink");
@@ -78,8 +78,8 @@ const ruleBody = (css, sel) => {
   assert.ok(ruleBody(css, ".np-plan-foot").includes("border-top: 0"), label + ": OKR footer removes extra border");
   assert.ok(css.includes('.np-slash-tab[aria-selected="true"] .np-tab-cnt { display: none; }'), label + ": active slash tab hides redundant count");
   assert.ok(css.includes(".np-ref-sec:not(.is-folded) .np-sec-count { display: none; }"), label + ": open reference sections hide redundant counts");
-  const focusRule = ruleBody(css, ".th-pop-item:focus-visible");
-  assert.ok(focusRule.includes("outline:") && focusRule.includes("box-shadow: none"), label + ": .th-pop-item:focus-visible uses outline instead of box-shadow");
+  const focusRule = ruleBody(css, ".th-row-wrap:has(.th-pop-item:focus-visible)");
+  assert.ok(focusRule.includes("outline:") && ruleBody(css, ".th-pop-item:focus-visible").includes("box-shadow: none"), label + ": .th-row-wrap / .th-pop-item focus uses outline instead of box-shadow");
 
   // Item 3: Single-action topic rows (zero inline task accordion, chevron, or dual hotzone)
   assert.ok(!css.includes(".th-task-toggle") && !css.includes(".th-task-chev") && !css.includes(".np-task-exp"), label + ": removes inline task accordion & toggle CSS cleanly");
@@ -407,7 +407,7 @@ async function runSuite(label, src) {
   // C) Single whole-row action = open topic + read-only 1/3 progress badge (zero accordion / toggle / chevron)
   const fusedMainBtn = (fusedCard.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/) || [""])[0];
   assert.ok(fusedMainBtn.includes('data-th-pick="e1"') && !fusedMainBtn.includes("data-np-task-toggle"), label + ": fused main button has data-th-pick and NO data-np-task-toggle");
-  assert.ok(fusedMainBtn.includes('class="th-pop-cue is-stat"') && fusedMainBtn.includes(">1/3<"), label + ": fused topic displays pure read-only 1/3 badge");
+  assert.ok(fusedCard.includes('class="th-pop-cue is-stat"') && fusedCard.includes(">1/3<"), label + ": fused topic displays pure read-only 1/3 badge");
   assert.ok(!fusedCard.includes("th-task-toggle") && !fusedCard.includes("th-task-chev") && !fusedCard.includes("np-task-exp"), label + ": fused topic renders zero accordion, toggle button, or chevron");
 
   // Click fused topic row -> directly opens right-side thread drawer on e1!

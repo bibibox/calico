@@ -628,7 +628,7 @@ async function runSuite(label, appSrc) {
   };
   const mainBtnOf = (taskId) => {
     const card = cardHtmlOf(taskId);
-    const m = card.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/);
+    const m = card.match(/<div class="th-row-wrap[\s\S]*$/);
     return m ? m[0] : "";
   };
 
@@ -815,7 +815,7 @@ async function runSuite(label, appSrc) {
   const sig1 = T.getNotebookRefreshSig();
   assert.equal(sig1.endsWith("|3:aaa111"), true, label + ": nbSig includes initial sup.tasks_sig");
   await flushNotebookRefreshTimers();
-  const fetchesAfterFirst = fetchUrls.filter((u) => u === "/api/super/notebook").length;
+  const fetchesAfterFirst = fetchUrls.filter((u) => u === "/api/super/notebook?artifacts=recent").length;
   assert.equal(fetchesAfterFirst >= 1, true, label + ": initial nbSig schedules /api/super/notebook fetch");
 
   // Same entries/workers/pending, ONLY tasks_sig changed -> nbSig MUST change and schedule refresh
@@ -824,7 +824,7 @@ async function runSuite(label, appSrc) {
   const sig2 = T.getNotebookRefreshSig();
   assert.equal(sig2.endsWith("|4:bbb222") && sig2 !== sig1, true, label + ": nbSig updates when only sup.tasks_sig changes");
   await flushNotebookRefreshTimers();
-  const fetchesAfterSigChange = fetchUrls.filter((u) => u === "/api/super/notebook").length;
+  const fetchesAfterSigChange = fetchUrls.filter((u) => u === "/api/super/notebook?artifacts=recent").length;
   assert.equal(fetchesAfterSigChange > fetchesAfterFirst, true, label + ": tasks_sig change triggers fresh /api/super/notebook fetch");
 
   // Standalone worker only: Topics remains empty

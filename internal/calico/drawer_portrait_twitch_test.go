@@ -426,7 +426,8 @@ assert.ok(drawerXs.length >= 10, "expected >=10 animation frames, got " + drawer
 for (let i = 1; i < drawerXs.length; i++) {
   assert.ok(drawerXs[i] <= drawerXs[i - 1] + 0.01, "drawer X must move monotonically left: " + drawerXs[i - 1] + " -> " + drawerXs[i]);
   assert.ok(headActsXs[i] <= headActsXs[i - 1] + 0.01, "headActs X must move monotonically left: " + headActsXs[i - 1] + " -> " + headActsXs[i]);
-  assert.ok(threadXs[i] <= threadXs[i - 1] + 0.01, "thread X must move monotonically left: " + threadXs[i - 1] + " -> " + threadXs[i]);
+  // The notebook goes to the left of it.
+  assert.ok(threadXs[i] >= threadXs[i - 1] - 0.01, "thread X must move monotonically right: " + threadXs[i - 1] + " -> " + threadXs[i]);
 }
 assert.equal(getEl("#app").classList.contains("is-drawer-opening"), false, "glide cleanup removes is-drawer-opening");
 assert.equal(toastTopRectReads, 1, "deferred syncToastTopOffset flushes exactly once after glide lands");

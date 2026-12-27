@@ -371,8 +371,7 @@ function seedLiveWorkers(T) {
   getEl("#wd-close").dispatch("click");
   assert.equal(wdDrawer.hidden, false, "wide desktop closing worker opened from notes must NOT snap hidden on Frame 0");
   assert.equal(wdDrawer.classList.contains("is-closing"), true, "wide desktop close must enter .is-closing glide");
-  assert.equal(T.getNotesOpen(), true, "floating notes restores alongside close glide");
-  assert.equal(notesPane.classList.contains("is-handoff-in"), true, "floating notes plays baton handoff");
+  assert.equal(T.getNotesOpen(), true, "left-docked floating notes stays open cleanly across close glide");
   assert.equal(T.getReturnStack().length, 0, "return stack popped cleanly");
 
   // Sample RAF frames: Frame 1 must not teleport off-screen, X increases monotonically, opacity fades smoothly 1 -> 0

@@ -180,7 +180,7 @@ const ctx = {
         text: async () => JSON.stringify(serverMemoryPayload),
       };
     }
-    if (u === "/api/super/notebook") {
+    if (u === "/api/super/notebook?artifacts=recent") {
       return {
         ok: true,
         status: 200,
@@ -293,7 +293,7 @@ ctx.CalicoI18n.setLang("zh");
   assert.equal(T.memDoneState.files.length, 0, "restoring last done item clears memDoneState.files");
   assert.equal(T.memDoneState.loaded, false, "restoring last done item resets memDoneState.loaded");
   assert.equal(fetchCalls.some((c) => c.url.startsWith("/api/super/memory?summary=1")), true, "restoring refreshes memory list via loadAuto");
-  assert.equal(fetchCalls.some((c) => c.url === "/api/super/notebook"), true, "restoring refreshes floating notebook data");
+  assert.equal(fetchCalls.some((c) => c.url === "/api/super/notebook?artifacts=recent"), true, "restoring refreshes floating notebook data");
 
   // 6c) Clicking 「归档」 with error re-enables button cleanly.
   nextTaskStateResponse = { status: 400, body: { error: "bad path" } };

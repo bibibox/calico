@@ -2403,6 +2403,7 @@
     lastSuperFastSig = computeSuperFastSig(allEntries);
     if (view === "calico" && !cachePreAuth) {
       const nbSig = [
+        sup.chat_revision || 0, // a message deleted from a full window changes neither the count nor the last one
         sup.entries.length,
         sup.entries[sup.entries.length - 1]?.id || "",
         workerStateFingerprint(),

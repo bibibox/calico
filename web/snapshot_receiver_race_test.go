@@ -615,7 +615,7 @@ async function runSuite(label, src) {
       if (url.startsWith("/api/agent-plugins")) return Promise.resolve(makeResponse({ plugins: [] }));
       if (url.startsWith("/api/external") || url.startsWith("/api/history")) return Promise.resolve(makeResponse({ stream: "ls-a", revision: 1, sessions: [] }));
       if (url === "/api/identity") return Promise.resolve(makeResponse({ name: "Calico" }));
-      if (url === "/api/super/notebook") return Promise.resolve(makeResponse({ tasks: [], files: [], timers: [] }));
+      if (url === "/api/super/notebook?artifacts=recent") return Promise.resolve(makeResponse({ tasks: [], files: [], timers: [] }));
       return Promise.resolve(makeResponse({ ok: true }));
     });
 

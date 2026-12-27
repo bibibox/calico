@@ -945,7 +945,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.renderSuper({ force: true });
 
   const popListHtml = getEl("#calico-threads-list").innerHTML;
-  const popItems = popListHtml.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const splitCards = (h) => h.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
+  const popItems = splitCards(popListHtml);
   assert.deepEqual(popItems.map((item) => item.match(/data-th-pick="([^"]*)"/)?.[1]).sort(),
     ["p1", "p10", "p20", "p30"], "each conversation has one row");
 
@@ -956,8 +957,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   const item4 = findPopItem("p30");
 
   // Thread 1: stripped worker prefix + Calico preview + pending amber dot
-  assert.ok(item1.includes('<div class="th-pop-title"'), "item1 has title");
-  assert.ok(item1.includes(">未读自动定位与分割线 · 已准备就绪，等待确认发版</div>"), "item1 stripped worker prefix cleanly: " + item1);
+  assert.ok(item1.includes('<span class="th-pop-title"'), "item1 has title");
+  assert.ok(item1.includes(">未读自动定位与分割线 · 已准备就绪，等待确认发版</span>"), "item1 stripped worker prefix cleanly: " + item1);
   assert.ok(item1.includes('<div class="th-pop-preview" title="Calico：都验完了：四象限全绿，要现在切 v0.2.71 发版吗？">Calico：都验完了：四象限全绿，要现在切 v0.2.71 发版吗？</div>'), "item1 renders cleaned Calico latest-reply preview: " + item1);
   assert.ok(item1.includes("is-pending") && item1.includes('data-th-pending="1"') && item1.includes('class="th-pop-dot is-attn"'), "item1 shows pending amber dot for unresolved options");
 
@@ -966,7 +967,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(item2.includes("Calico：顺带发现一处重试阈值偏高，你空了确认一眼。"), "item2 renders Calico check preview");
 
   // Thread 3: stripped worker prefix + settled non-urgent stays single-line (no 2nd-line preview) + idle dot (NO attn dot)
-  assert.ok(item3.includes(">夜间基准评测 · 跑出结果了，P99 下降 22%</div>"), "item3 stripped worker prefix cleanly: " + item3);
+  assert.ok(item3.includes(">夜间基准评测 · 跑出结果了，P99 下降 22%</span>"), "item3 stripped worker prefix cleanly: " + item3);
   assert.ok(!item3.includes("th-pop-preview"), "settled non-urgent thread stays single-line without .th-pop-preview");
   assert.ok(!item3.includes("is-pending") && !item3.includes("is-attn") && item3.includes('class="th-pop-dot is-idle"'), "settled user-ended thread has hollow idle dot and NO pending attn dot");
 
@@ -975,7 +976,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
 
   // 8c) Dismissing p12 immediately clears its pending amber dot in #calico-threads-list
   await T.dismissPending("p12");
-  const afterDismissItems = (getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []);
+  const afterDismissItems = splitCards(getEl("#calico-threads-list").innerHTML);
   const item2After = afterDismissItems.find((h) => h.includes('data-th-pick="p10"')) || "";
   assert.ok(!item2After.includes("is-pending") && !item2After.includes("is-attn"), "dismissing p12 immediately removes pending amber dot");
 
@@ -1622,7 +1623,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(!sumHtml.includes("含分支"), "branched thread list must never contain 含分支");
   assert.ok(!sumHtml.includes("1 条消息"), "single-message threads must never contain 1 条消息");
 
-  const getSumRow = (id) => (sumHtml.match(new RegExp('<button[^>]*data-th-pick="' + id + '"[\\s\\S]*?<\\/button>')) || [""])[0];
+  const getSumRow = (id) => splitCards(sumHtml).find((h) => h.includes('data-th-pick="' + id + '"')) || "";
   const rowS1 = getSumRow("sm1");
   const rowS2 = getSumRow("sd1");
   const rowS3 = getSumRow("sp1");

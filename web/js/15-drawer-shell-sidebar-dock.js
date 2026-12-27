@@ -6,6 +6,16 @@
   let fileWide = drawerWide;
   let sidePaneOverlay = "";
   let notesOpen = false;
+  const normalizeDrawerLeftSlot = (v) => (v === "sidebar" ? "sidebar" : "notes");
+  let drawerLeftSlot = normalizeDrawerLeftSlot(store.get("drawerLeftSlot", "notes"));
+  let sidebarAutoCollapsedByNotes = false;
+  var _onSideExpandCloseNotebook = null;
+  var _onSideCollapseRecallNotebook = null;
+  var _canRecallLeftNotes = null;
+  function setDrawerLeftSlot(next) {
+    drawerLeftSlot = normalizeDrawerLeftSlot(next);
+    store.set("drawerLeftSlot", drawerLeftSlot);
+  }
   let _lastFileW = 0;
   let activeWorkerKey = null; // "" | workerName | paneId when #worker-drawer is open
   let wdPaneId = "";
@@ -31,6 +41,15 @@
   const SIDE_RAIL_W = 54;
   const NOTES_WIDE_MIN = 1280;
   const NOTES_WIDE_MQ = "(min-width: 1280px) and (hover: hover) and (pointer: fine)";
+  const NOTES_CARD_W = 256;
+  const NOTES_GUTTER_MIN = 56 / 3;
+  const NOTES_GUTTER_MAX = 64;
+  function computeLeftNotesGutter(stageW, colW = currentColW()) {
+    return Math.max(NOTES_GUTTER_MIN, Math.min(NOTES_GUTTER_MAX, (stageW - NOTES_CARD_W - colW) / 3));
+  }
+  function leftNotesDockFootprint(stageW, colW = currentColW()) {
+    return NOTES_CARD_W + computeLeftNotesGutter(stageW, colW);
+  }
   const expandedSideW = () => Math.max(268, Math.min(300, 108 + innerWidth * 0.16));
   const isOverlaySidebarViewport = () => {
     if (typeof matchMedia === "function" && matchMedia("(min-width: 1px)").matches) {
@@ -51,6 +70,19 @@
     if (innerWidth > 1000 && $("#app")?.classList?.contains("side-collapsed")) return SIDE_RAIL_W;
     return $(".side")?.offsetWidth || expandedSideW();
   };
+  const resolvedPostSideW = (preSideW = -1) => {
+    if (innerWidth <= 760) return 0;
+    if (isOverlaySidebarViewport()) return SIDE_RAIL_W;
+    if (innerWidth > 1000 && $("#app")?.classList?.contains("side-collapsed")) return SIDE_RAIL_W;
+    if (typeof preSideW === "number" && preSideW > SIDE_RAIL_W + 1) return preSideW;
+    return expandedSideW();
+  };
+  const isLeftDockedNotesOpen = (colEl = $("#v-calico")) => !!(
+    view === "calico" &&
+    colEl?.classList?.contains("has-notes") &&
+    colEl?.classList?.contains("notes-left") &&
+    isWideNotesViewport()
+  );
   const isAnyRightDrawerOpen = () => {
     const appEl = $("#app");
     return !!(
@@ -60,6 +92,8 @@
       appEl?.classList?.contains("has-worker")
     );
   };
+  // Beside the chat, taking its room: at 1280px a drawer is laid over the page instead and leaves what is under it alone.
+  const isRightDrawerDocked = () => isAnyRightDrawerOpen() && isDesktopDrawerViewport();
   const drawerAvail = (overrideSideW) => {
     const sideW = (typeof overrideSideW === "number" && overrideSideW >= 0) ? overrideSideW : currentSideW();
     return Math.max(480, innerWidth - sideW);
@@ -548,19 +582,25 @@
   }
   function mainColWidthChangesForDrawer(drawerW, sideW, gutter = 0) {
     if (drawerW <= 0) return false;
-    const canvas = Math.max(480, innerWidth - sideW);
+    const wideNotesOpen = view === "calico" && $("#v-calico")?.classList?.contains("has-notes") && isWideNotesViewport() && (sideCollapsed || drawerLeftSlot !== "sidebar");
+    const openSideW = wideNotesOpen ? SIDE_RAIL_W : sideW;
+    const fullSideW = (wideNotesOpen && sidebarAutoCollapsedByNotes) ? expandedSideW() : sideW;
+    const fullCanvas = Math.max(480, innerWidth - fullSideW);
+    const openCanvas = Math.max(480, innerWidth - openSideW);
     const colW = currentColW();
-    const fullT = threadMetrics(canvas, colW, gutter);
-    const openT = threadMetrics(Math.max(320, canvas - drawerW), colW, gutter);
+    const openMainW = Math.max(320, openCanvas - drawerW);
+    const dock = wideNotesOpen ? leftNotesDockFootprint(openMainW, colW) : 0;
+    const fullT = threadMetrics(fullCanvas, colW, gutter);
+    const openT = threadMetrics(Math.max(240, openMainW - dock), colW, gutter, wideNotesOpen ? NOTES_GUTTER_MIN : 20);
     return openT.effColW < fullT.effColW - 0.5;
   }
-  function threadMetrics(mainW, colW, gutter = 0) {
+  function threadMetrics(mainW, colW, gutter = 0, minPad = 20) {
     const innerW = Math.max(240, mainW - gutter);
-    const effColW = Math.min(colW, Math.max(240, innerW - 40));
+    const effColW = Math.min(colW, Math.max(240, innerW - minPad * 2));
     return { innerW, effColW, padLeft: (mainW - effColW) / 2 };
   }
-  function composerMetrics(mainW, colW) {
-    const effCompW = Math.min(colW + 24, Math.max(240, mainW - 24));
+  function composerMetrics(mainW, colW, minPad = 12) {
+    const effCompW = Math.min(colW + 24, Math.max(240, mainW - minPad * 2));
     return { effCompW, padLeft: (mainW - effCompW) / 2 };
   }
 
@@ -651,19 +691,22 @@
       const gutter = typeof overrideGutter === "number" ? overrideGutter : scrollerGutterW(sc);
       const colW = currentColW();
       const openMainW = Math.max(320, canvas - (prevOpenW || _lastDrawerW || 0));
-      const fromM = threadMetrics(openMainW, colW, gutter);
+      const hasLeftDock = isLeftDockedNotesOpen();
+      const dock = hasLeftDock ? leftNotesDockFootprint(openMainW, colW) : 0;
+      const fromM = threadMetrics(Math.max(240, openMainW - dock), colW, gutter, hasLeftDock ? NOTES_GUTTER_MIN : 20);
       const fullM = threadMetrics(canvas, colW, gutter);
-      const fromC = composerMetrics(openMainW, colW);
+      const fromC = composerMetrics(Math.max(240, openMainW - dock), colW, hasLeftDock ? 16 : 12);
       const fullC = composerMetrics(canvas, colW);
       return {
-        thread: fromM.padLeft - fullM.padLeft,
-        comp: fromC.padLeft - fullC.padLeft,
-        compCenter: (openMainW - canvas) / 2,
+        thread: (dock + fromM.padLeft) - fullM.padLeft,
+        comp: (dock + fromC.padLeft) - fullC.padLeft,
+        compCenter: (dock + (openMainW - dock) / 2) - (canvas / 2),
+        dock,
         fromMidGlide: false,
       };
     }
     const cur = _calicoShiftCur || 0;
-    return { thread: cur, comp: cur, compCenter: cur, fromMidGlide: false };
+    return { thread: cur, comp: cur, compCenter: cur, dock: 0, fromMidGlide: false };
   }
   function canRunDesktopDrawerGlide(appEl = $("#app")) {
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -762,29 +805,37 @@
       appEl.classList.add(stageCls);
       const canvas = Math.max(480, innerWidth - sideW);
       const colW = currentColW();
+      const hasLeftDock = isLeftDockedNotesOpen(colEl);
       const fromMainW = Math.max(320, canvas - fromW);
       const toMainW = Math.max(320, canvas - toW);
+      const fromDock = hasLeftDock ? leftNotesDockFootprint(fromMainW, colW) : 0;
+      const toDock = hasLeftDock ? leftNotesDockFootprint(toMainW, colW) : 0;
+      const tPadMin = hasLeftDock ? NOTES_GUTTER_MIN : 20;
+      const cPadMin = hasLeftDock ? 16 : 12;
       const fullT = threadMetrics(canvas, colW, gutter);
-      const fromT = threadMetrics(fromMainW, colW, gutter);
-      const toT = threadMetrics(toMainW, colW, gutter);
+      const fromT = threadMetrics(Math.max(240, fromMainW - fromDock), colW, gutter, tPadMin);
+      const toT = threadMetrics(Math.max(240, toMainW - toDock), colW, gutter, tPadMin);
       const fullC = composerMetrics(canvas, colW);
-      const fromC = composerMetrics(fromMainW, colW);
-      const toC = composerMetrics(toMainW, colW);
-      const basePadLeft = toT.padLeft - fullT.padLeft;
-      const baseCompPadLeft = toC.padLeft - fullC.padLeft;
-      const chatFrom = fromT.padLeft - toT.padLeft;
+      const fromC = composerMetrics(Math.max(240, fromMainW - fromDock), colW, cPadMin);
+      const toC = composerMetrics(Math.max(240, toMainW - toDock), colW, cPadMin);
+      const basePadLeft = (toDock + toT.padLeft) - fullT.padLeft;
+      const baseCompPadLeft = (toDock + toC.padLeft) - fullC.padLeft;
+      const chatFrom = (fromDock + fromT.padLeft) - (toDock + toT.padLeft);
       const mineDeltaFrom = fromT.effColW - toT.effColW;
       const threadWidthChanged = Math.abs(mineDeltaFrom) >= 1;
-      const compFrom = (fromMainW - toMainW) / 2;
+      const compFrom = ((fromDock + fromMainW) - (toDock + toMainW)) / 2;
       const headFrom = fromMainW - toMainW;
+      const notesFrom = hasLeftDock ? (fromDock - toDock) : 0;
       const resizeThreadEl = view === "calico" && sc?.style ? sc : null;
       const resizeProseEl = threadWidthChanged && view === "calico" && $("#super-thread")?.style ? $("#super-thread") : null;
+      const resizeNotesEl = (Math.abs(notesFrom) >= 0.5 && view === "calico" && $("#notes-pane")?.style) ? $("#notes-pane") : null;
       const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
       const headActsEl = view === "calico" ? $("#v-calico .d-head-acts") : null;
       const compFromW = fromC.effCompW;
       const compToW = toC.effCompW;
       const compNeedsScale = !!compEl && Math.abs(compFromW - compToW) >= 0.5 && compToW > 0;
       if (compNeedsScale) compEl.style.transformOrigin = "50% 50%";
+      if (resizeNotesEl) resizeNotesEl.style.transition = "none";
 
       const dur = 300;
       let t0 = 0;
@@ -818,6 +869,9 @@
         if (resizeThreadEl && Math.abs(chatFrom) >= 0.25) {
           resizeThreadEl.style.transform = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
         }
+        if (resizeNotesEl) {
+          resizeNotesEl.style.transform = `translate3d(${(notesFrom * inv).toFixed(2)}px, 0, 0)`;
+        }
         if (threadWidthChanged && mineEls.length) {
           const mx = mineDeltaFrom * inv;
           const mtr = `translate3d(${mx.toFixed(2)}px, 0, 0)`;
@@ -846,6 +900,10 @@
         }
         if (headActsEl?.style) headActsEl.style.transform = "";
         if (resizeThreadEl) resizeThreadEl.style.transform = "";
+        if (resizeNotesEl) {
+          resizeNotesEl.style.transform = "";
+          resizeNotesEl.style.transition = "";
+        }
         for (const m of mineEls) m.style.transform = "";
         if (resizeProseEl) resizeProseEl.style.opacity = "";
         if (compEl) {
@@ -911,8 +969,10 @@
       appEl.style.setProperty("--drawer-stage-w", "0px");
       appEl.classList.add("is-drawer-opening");
     }
-    const sideW = passedSideW >= 0 ? passedSideW : currentSideW();
-    const canvas = Math.max(480, innerWidth - sideW);
+    const toSideW = resolvedPostSideW(passedSideW);
+    const fromSideW = passedSideW >= 0 ? passedSideW : toSideW;
+    const fromCanvas = Math.max(480, innerWidth - fromSideW);
+    const canvas = Math.max(480, innerWidth - toSideW);
     const sc = view === "calico" ? viewScroller("calico") : null;
     const gutter = passedGutter >= 0 ? passedGutter : scrollerGutterW(sc);
     const colW = currentColW();
@@ -924,6 +984,14 @@
       : [];
     const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "calico" ? $("#v-calico .d-head-acts") : null;
+    const sideEl = $(".side");
+    const canGlideSide = !!(sideEl && innerWidth > 1000 && !isOverlaySidebarViewport() && Math.abs(fromSideW - toSideW) > 1);
+    const sideGlideDir = canGlideSide ? (toSideW < fromSideW ? "close" : "open") : "";
+    const sideAnimW = sideGlideDir === "close" ? fromSideW : (sideGlideDir === "open" ? toSideW : 0);
+    const sideDeltaW = sideGlideDir ? Math.max(0, sideAnimW - SIDE_RAIL_W) : 0;
+    const sideFullEl = sideGlideDir ? sideEl.querySelector?.(".side-full") : null;
+    const sideRailEl = sideGlideDir ? sideEl.querySelector?.(".side-rail") : null;
+    const headTitleEl = (sideGlideDir && view === "calico") ? $("#v-calico .d-head .d-title") : null;
     const startThreadOff = (startOffset && typeof startOffset === "object") ? (startOffset.thread || 0) : (typeof startOffset === "number" ? startOffset : 0);
     const startCompOff = (startOffset && typeof startOffset === "object") ? (startOffset.comp ?? startThreadOff) : startThreadOff;
     const startCompCenter = (startOffset && typeof startOffset === "object" && typeof startOffset.compCenter === "number") ? startOffset.compCenter : null;
@@ -965,48 +1033,75 @@
     if (kind === "open") {
       stageCls = "is-drawer-opening";
       moveDrawer = true;
+      const effToW = (toSideW !== fromSideW && _lastDrawerW > 0) ? _lastDrawerW : toW;
       appEl.style.setProperty("--drawer-stage-w", "0px");
       appEl.classList.add(stageCls);
-      if (drawerEl?.style) drawerEl.style.width = Math.round(toW) + "px";
-      if (view === "calico" && typeof syncCalicoTopThreadClearance === "function") syncCalicoTopThreadClearance(toW);
-      const targetMainW = Math.max(320, canvas - toW);
+      if (drawerEl?.style) drawerEl.style.width = Math.round(effToW) + "px";
+      if (view === "calico" && typeof syncCalicoTopThreadClearance === "function") syncCalicoTopThreadClearance(effToW);
+      const targetMainW = Math.max(320, canvas - effToW);
+      const hasLeftDock = isLeftDockedNotesOpen(colEl);
+      const dock = hasLeftDock ? leftNotesDockFootprint(targetMainW, colW) : 0;
+      const tPadMin = hasLeftDock ? NOTES_GUTTER_MIN : 20;
+      const cPadMin = hasLeftDock ? 16 : 12;
+      const availCanvas = Math.max(240, canvas - dock);
+      const fromT = threadMetrics(fromCanvas, colW, gutter);
       const startT = threadMetrics(canvas, colW, gutter);
-      const targetT = threadMetrics(targetMainW, colW, gutter);
+      const targetT = threadMetrics(Math.max(240, targetMainW - dock), colW, gutter, tPadMin);
+      const fromC = composerMetrics(fromCanvas, colW);
       const startC = composerMetrics(canvas, colW);
-      const targetC = composerMetrics(targetMainW, colW);
-      const colWidthShrank = targetT.effColW < startT.effColW - 0.5;
-      const needCap = colWidthShrank || targetC.effCompW < startC.effCompW - 0.5;
+      const targetC = composerMetrics(Math.max(240, targetMainW - dock), colW, cPadMin);
+      const colWidthShrank = targetT.effColW < fromT.effColW - 0.5;
+      const needCap = colWidthShrank || targetC.effCompW < fromC.effCompW - 0.5;
       threadWidthChanged = colWidthShrank;
+      const startVisThreadX = fromSideW + fromT.padLeft + startThreadOff;
+      const startVisCompX = fromSideW + fromC.padLeft + startCompOff;
       if (needCap) {
         applyColCap(targetT.effColW, targetC.effCompW);
-        const capT = threadMetrics(canvas, targetT.effColW, gutter);
-        const capCPadLeft = (canvas - targetC.effCompW) / 2;
-        basePadLeft = capT.padLeft - startT.padLeft;
+        const capTPadLeft = dock + threadMetrics(availCanvas, targetT.effColW, gutter, tPadMin).padLeft;
+        const capCPadLeft = dock + Math.max(cPadMin, (availCanvas - targetC.effCompW) / 2);
+        basePadLeft = capTPadLeft - startT.padLeft;
         baseCompPadLeft = capCPadLeft - startC.padLeft;
-        chatFrom = (startT.padLeft + startThreadOff) - capT.padLeft;
-        chatTo = targetT.padLeft - capT.padLeft;
-        compFrom = (startC.padLeft + startCompOff) - capCPadLeft;
-        compTo = targetC.padLeft - capCPadLeft;
+        chatFrom = startVisThreadX - (toSideW + capTPadLeft);
+        chatTo = (dock + targetT.padLeft) - capTPadLeft;
+        compFrom = startVisCompX - (toSideW + capCPadLeft);
+        compTo = (dock + targetC.padLeft) - capCPadLeft;
       } else {
         basePadLeft = 0;
         baseCompPadLeft = 0;
-        chatFrom = startThreadOff;
-        chatTo = targetT.padLeft - startT.padLeft;
-        compFrom = startCompOff;
-        compTo = targetC.padLeft - startC.padLeft;
+        const baseTPadLeft = hasLeftDock ? (dock + threadMetrics(availCanvas, colW, gutter, tPadMin).padLeft) : startT.padLeft;
+        const baseCPadLeft = hasLeftDock ? (dock + composerMetrics(availCanvas, colW, cPadMin).padLeft) : startC.padLeft;
+        chatFrom = startVisThreadX - (toSideW + baseTPadLeft);
+        chatTo = (dock + targetT.padLeft) - baseTPadLeft;
+        compFrom = startVisCompX - (toSideW + baseCPadLeft);
+        compTo = (dock + targetC.padLeft) - baseCPadLeft;
       }
-      drawerFrom = toW;
+      drawerFrom = effToW;
       drawerTo = 0;
     } else if (kind === "close") {
       fadeDrawer = true;
       moveDrawer = true;
-      const startMainW = Math.max(320, canvas - fromW);
-      const startT = threadMetrics(startMainW, colW, gutter);
+      const startDock = (startOffset && typeof startOffset === "object" && typeof startOffset.dock === "number") ? startOffset.dock : 0;
+      const startMainW = Math.max(320, fromCanvas - fromW);
+      const startAvailW = Math.max(240, startMainW - startDock);
+      const startT = threadMetrics(startAvailW, colW, gutter, startDock > 0 ? NOTES_GUTTER_MIN : 20);
       const targetT = threadMetrics(canvas, colW, gutter);
-      const startC = composerMetrics(startMainW, colW);
+      const startC = composerMetrics(startAvailW, colW, startDock > 0 ? 16 : 12);
       const targetC = composerMetrics(canvas, colW);
-      const effStartT = hasExplicitStart ? startThreadOff : (startT.padLeft - targetT.padLeft);
-      const effStartC = hasExplicitStart ? startCompOff : (startC.padLeft - targetC.padLeft);
+      const sideDelta = fromSideW - toSideW;
+      let effStartT, effStartC, effStartCompCenter;
+      if (hasExplicitStart && sideDelta === 0) {
+        effStartT = startThreadOff;
+        effStartC = startCompOff;
+        effStartCompCenter = startCompCenter;
+      } else if (startFromMidGlide) {
+        effStartT = startThreadOff + sideDelta;
+        effStartC = startCompOff + sideDelta;
+        effStartCompCenter = startCompCenter != null ? (startCompCenter + sideDelta) : null;
+      } else {
+        effStartT = (fromSideW + startDock + startT.padLeft) - (toSideW + targetT.padLeft);
+        effStartC = (fromSideW + startDock + startC.padLeft) - (toSideW + targetC.padLeft);
+        effStartCompCenter = (fromSideW + startDock + startAvailW / 2) - (toSideW + canvas / 2);
+      }
       const widthGrew = startT.effColW < targetT.effColW - 0.5;
       threadWidthChanged = widthGrew;
       basePadLeft = 0;
@@ -1022,7 +1117,7 @@
         compFromW = startC.effCompW;
         compToW = targetC.effCompW;
         compEl.style.transformOrigin = "50% 50%";
-        compFrom = startCompCenter != null ? startCompCenter : ((startMainW - canvas) / 2);
+        compFrom = effStartCompCenter != null ? effStartCompCenter : ((startMainW - canvas) / 2);
         compTo = targetShift;
       } else {
         compFrom = effStartC;
@@ -1073,10 +1168,41 @@
         drawerEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0)`;
         if (fadeDrawer) drawerEl.style.opacity = op.toFixed(3);
       }
+      if (sideGlideDir) {
+        const sx = sideGlideDir === "close" ? (-sideDeltaW * eVal) : (-sideDeltaW * (1 - eVal));
+        const counterX = (-sx).toFixed(2);
+        sideEl.style.transform = `translate3d(${sx.toFixed(2)}px, 0, 0)`;
+        if (sideFullEl?.style) {
+          sideFullEl.style.transform = `translate3d(${counterX}px, 0, 0)`;
+          const fullOp = sideGlideDir === "close" ? Math.max(0, 1 - eVal * 2.15) : Math.min(1, 0.2 + eVal * 1.55);
+          sideFullEl.style.opacity = fullOp.toFixed(3);
+        }
+        if (sideRailEl?.style) {
+          sideRailEl.style.transform = `translate3d(${counterX}px, 0, 0)`;
+          const railOp = sideGlideDir === "close" ? Math.min(1, 0.38 + eVal * 1.35) : Math.max(0, 1 - eVal * 2.2);
+          sideRailEl.style.opacity = railOp.toFixed(3);
+        }
+        if (headTitleEl?.style) {
+          const hOff = sideGlideDir === "close" ? Math.max(0, sideDeltaW + sx) : sx;
+          headTitleEl.style.transform = `translate3d(${hOff.toFixed(2)}px, 0, 0)`;
+        }
+      }
     };
     _drawerGlideCleanup = (snap) => {
       colEl?.classList?.remove("is-calico-gliding");
       clearColCap();
+      if (sideGlideDir === "close") {
+        sideEl.classList.remove("is-side-closing");
+        sideEl.style.transform = "";
+        sideEl.style.removeProperty("--side-anim-w");
+      } else if (sideGlideDir === "open") {
+        appEl.classList.remove("is-side-opening");
+        sideEl.style.transform = "";
+        sideEl.style.removeProperty("--side-anim-w");
+      }
+      if (sideFullEl?.style) { sideFullEl.style.transform = ""; sideFullEl.style.opacity = ""; }
+      if (sideRailEl?.style) { sideRailEl.style.transform = ""; sideRailEl.style.opacity = ""; }
+      if (headTitleEl?.style) headTitleEl.style.transform = "";
       if (stageCls) {
         appEl.classList.remove(stageCls);
         appEl.style.removeProperty("--drawer-stage-w");
@@ -1122,6 +1248,13 @@
       }
     };
 
+    if (sideGlideDir === "close") {
+      sideEl.style.setProperty("--side-anim-w", sideAnimW + "px");
+      sideEl.classList.add("is-side-closing");
+    } else if (sideGlideDir === "open") {
+      sideEl.style.setProperty("--side-anim-w", sideAnimW + "px");
+      appEl.classList.add("is-side-opening");
+    }
     if (threadEls.length) colEl?.classList?.add("is-calico-gliding");
     applyFrame(chatFrom, compFrom, drawerFrom, 1, 0);
     if (threadWidthChanged && view === "calico" && sc && lockSnap) {
@@ -1222,7 +1355,7 @@
     return drawerReturnStack.length ? drawerReturnStack[drawerReturnStack.length - 1] : null;
   }
   function captureNotesReturnTo() {
-    if (!notesOpen) return null;
+    if (!notesOpen || isWideNotesViewport()) return null;
     return {
       kind: "notes",
       tab: normalizeNotesTab(sidePaneActiveMode),
@@ -1298,7 +1431,8 @@
         continue;
       }
       if (kind === "file") btn.classList?.remove("is-file-nav");
-      const show = !!(meta && activeKind === kind && meta.kind !== kind);
+      const redundantNotesBack = meta?.kind === "notes" && notesOpen && isWideNotesViewport();
+      const show = !!(meta && !redundantNotesBack && activeKind === kind && meta.kind !== kind);
       if (btn.hidden !== !show) btn.hidden = !show;
       btn.parentElement?.classList?.toggle("has-back", show);
       if (show) {
@@ -1996,10 +2130,10 @@
         fileScrim.hidden = false;
       }
     }
-    if (!desktopMode && !hadFile) {
-      if (wasHidden && !mobileSwap && !opts.immediate) {
+    if (!desktopMode && !hadFile && !opts.immediate) {
+      if (wasHidden && !mobileSwap) {
         playMobileSheetOpen(pane, closingSideOverlay ? null : fileScrim);
-      } else if (!wasHidden && !mobileSwap && !opts.immediate) {
+      } else if (!wasHidden && !mobileSwap) {
         playMobileSheetOpen(pane, closingSideOverlay ? null : fileScrim, { resume: true });
       } else {
         promoteSheetWillChange(pane, "transform", 340);
@@ -2017,10 +2151,10 @@
     syncFileWidenUI();
     syncDrawerBackButtons();
     if (!closingNotesOverlay) {
-      syncNotebookVisibility({ immediate: wasAnyDrawer || !!opts.immediate, deferShift: !hadFile && desktopMode, sideW: preSideW });
+      syncNotebookVisibility({ immediate: wasAnyDrawer || !!opts.immediate, deferShift: !hadFile && !opts.immediate && desktopMode, sideW: preSideW, fromDrawer: true });
     }
     let glided = false;
-    if (mobileSwap && !hadFile) {
+    if (mobileSwap && !hadFile && !opts.immediate) {
       playMobileSheetSwap(pane, opts.restoring ? "return" : "drill");
     } else if (!hadFile && desktopMode && !opts.immediate) {
       if (!wasAnyDrawer) {
@@ -2114,7 +2248,7 @@
     if (!switching) syncDrawerBackButtons();
     if (!switching) ensureDockedSidebarInteractive();
     pane?.setAttribute?.("aria-hidden", "true");
-    if (!switching) syncNotebookVisibility({ immediate: !!opts.immediate, deferShift: desktopCloseAnim, fromDrawerClose: desktopCloseAnim, sideW: preSideW });
+    if (!switching) syncNotebookVisibility({ immediate: !!opts.immediate, deferShift: desktopCloseAnim, fromDrawerClose: desktopCloseAnim, fromDrawer: true, sideW: preSideW });
     let userScrolled = false;
     const onUserScroll = () => { if (performance.now() >= programmaticScrollUntil) userScrolled = true; };
     if (sc && lockSnap) sc.addEventListener("scroll", onUserScroll, { passive: true });
@@ -2156,7 +2290,7 @@
       hideNow();
     } else if (desktopCloseAnim) {
       const targetShift = view === "calico" && $("#v-calico")?.classList?.contains("has-notes") && isWideNotesViewport()
-        ? computeCalicoShiftPx(280, preSideW) : 0;
+        ? computeCalicoShiftPx(280, resolvedPostSideW(preSideW)) : 0;
       glided = runDesktopDrawerGlide({
         kind: "close", drawerEl: pane, fromW: closingW, toW: 0, startOffset, targetShift, lockSnap,
         sideW: preSideW, gutter: preGutter, mineEls: preM?.mineEls || [],
@@ -3117,7 +3251,7 @@
       || sf?.hasAttribute?.("inert")
       || sf?.getAttribute?.("aria-hidden") === "true"
       || sf?.getAttribute?.("role") === "dialog"
-      || (!_sideGlideCleanup && (sideEl?.classList?.contains("is-side-closing") || appEl.classList.contains("is-side-closing") || appEl.classList.contains("is-side-opening")))
+      || (!_sideGlideCleanup && !_drawerGlideState && (sideEl?.classList?.contains("is-side-closing") || appEl.classList.contains("is-side-closing") || appEl.classList.contains("is-side-opening")))
     );
   }
   let _lastScrimNarrow = null;
@@ -3267,6 +3401,15 @@
       setSideOverlayOpen(!want, opts);
       return;
     }
+    const isManualDesktopSideToggle = !opts.fromNotebook && !opts.skipPersist && !isOverlaySidebarViewport();
+    const wideDrawerActive = view === "calico" && isRightDrawerDocked() && isWideNotesViewport();
+    const hadLeftDockedNotes = isLeftDockedNotesOpen(col);
+    if (!opts.fromNotebook && (!want || !opts.skipPersist)) {
+      sidebarAutoCollapsedByNotes = false;
+    }
+    if (isManualDesktopSideToggle && wideDrawerActive && !want) {
+      setDrawerLeftSlot("sidebar");
+    }
     const prevCollapsed = appEl.classList.contains("side-collapsed");
     sideCollapsed = want;
     if (!opts.skipPersist) store.set("sideCollapsed", want);
@@ -3282,63 +3425,83 @@
     const glideGen = ++_sideGlideGen;
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const canGlide = !opts.immediate && !reduced && innerWidth > 1000 && !isOverlaySidebarViewport() && typeof requestAnimationFrame === "function" && !!sideEl;
-    const measuredSideW = want ? sideEl?.getBoundingClientRect?.().width : 0;
+    const measuredSideW = (canGlide && want) ? sideEl?.getBoundingClientRect?.().width : 0;
     const sideW = (typeof measuredSideW === "number" && measuredSideW > SIDE_RAIL_W + 40 && measuredSideW <= 340)
       ? measuredSideW
       : expandedSideW();
-    const measuredAppW = appEl?.getBoundingClientRect?.().width;
-    const layoutW = (typeof measuredAppW === "number" && measuredAppW >= 320 && Math.abs(measuredAppW - innerWidth) <= 64)
-      ? measuredAppW
-      : innerWidth;
-    const rightDrawerOpen = isAnyRightDrawerOpen() && isDesktopDrawerViewport();
+    const sc = view === "calico" ? viewScroller("calico") : null;
+    const skipDrawerImmediateMeasure = !canGlide && !!opts.fromNotebook && !!opts.fromDrawer && !!opts.deferShift;
+    if (isManualDesktopSideToggle && calicoLayoutLock) cancelCalicoLayoutLock();
+    // Only the very end counts as the end here: a few pixels above it, the text in view stays put.
+    const lockSnap = !skipDrawerImmediateMeasure && sc && sc.clientHeight > 0 && !calicoInitialAnchor && !activeJump
+      ? ((!isManualDesktopSideToggle && calicoLayoutLock?.snap) || captureCalicoPos(sc, { pinScreen: true, exactBottom: true }))
+      : null;
+    if (lockSnap && !lockSnap.atBottom) ScrollController.releaseBottomStick();
+    const willHideLeftNotes = isManualDesktopSideToggle && wideDrawerActive && !want && (notesOpen || hadLeftDockedNotes) && typeof _onSideExpandCloseNotebook === "function";
+    const willRecallLeftNotes = isManualDesktopSideToggle && wideDrawerActive && want && typeof _canRecallLeftNotes === "function" && _canRecallLeftNotes() && typeof _onSideCollapseRecallNotebook === "function";
+    const nextLeftNotesDocked = !!(want && (willRecallLeftNotes || opts.leftNotesDock));
+    const rightDrawerOpen = isRightDrawerDocked();
     const fromDrawerW = rightDrawerOpen ? (_lastDrawerW || drawerDefaultW(want ? sideW : SIDE_RAIL_W)) : 0;
     const toDrawerW = rightDrawerOpen ? (want ? fromDrawerW : unifiedDrawerW(sideW)) : 0;
     const drawerW = fromDrawerW;
     const hasNotes = view === "calico" && !drawerW && isWideNotesViewport() && !!col?.classList?.contains("has-notes");
-    const sc = view === "calico" ? viewScroller("calico") : null;
-    const gutter = scrollerGutterW(sc);
-    const colW = currentColW();
-    // Only the very end counts as the end here: a few pixels above it, the text in view stays put.
-    const captureSnap = () => {
-      const snap = calicoLayoutLock?.snap || captureCalicoPos(sc, { pinScreen: true, exactBottom: true });
-      if (snap && !snap.atBottom) ScrollController.releaseBottomStick();
-      return snap;
-    };
-    const lockSnap = canGlide && sc ? captureSnap() : null;
     // Compute pre/post notes shift mathematically from known sideW / SIDE_RAIL_W (zero offsetWidth reflow).
     const prevNotesShift = hasNotes ? computeCalicoShiftPx(280, want ? sideW : SIDE_RAIL_W) : 0;
     const nextNotesShift = hasNotes ? computeCalicoShiftPx(280, want ? SIDE_RAIL_W : sideW) : 0;
 
     if (!canGlide) {
-      const noGlideSnap = !opts.immediate && view === "calico" && sc && sc.clientHeight > 0
-        ? captureSnap()
-        : null;
       appEl.classList.toggle("side-collapsed", want);
       document.body?.classList?.toggle("side-collapsed", want);
-      if (view === "calico") {
-        syncCalicoTopHeight();
-        if (noGlideSnap) {
-          applyCalicoPos(sc, noGlideSnap);
-          syncCalicoResizeBaseline();
-        }
+      if (willHideLeftNotes) {
+        _onSideExpandCloseNotebook({ immediate: true, exitDx: SIDE_RAIL_W - sideW, skipScrollAnchor: true });
+      } else if (willRecallLeftNotes) {
+        _onSideCollapseRecallNotebook({ immediate: true, skipScrollAnchor: true });
       }
       if (pane && !pane.hidden && isDesktopDrawerViewport()) { setFileW(unifiedDrawerW()); syncFileWidenUI(); }
       if (activeWorkerKey) applyWorkerWidth();
+      if (view === "calico") {
+        if (skipDrawerImmediateMeasure) {
+          if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
+        } else {
+          syncCalicoTopHeight();
+          if (lockSnap) {
+            applyCalicoPos(sc, lockSnap);
+            syncCalicoResizeBaseline();
+          }
+        }
+      }
       if (hasNotes) _calicoShiftCur = nextNotesShift;
-      if (_parkedSuperRows.length) flushParkedSuperRows();
+      if (_parkedSuperRows.length && !opts.fromNotebook) flushParkedSuperRows();
       return;
     }
 
+    const measuredAppW = appEl?.getBoundingClientRect?.().width;
+    const layoutW = (typeof measuredAppW === "number" && measuredAppW >= 320 && Math.abs(measuredAppW - innerWidth) <= 64)
+      ? measuredAppW
+      : innerWidth;
+    const gutter = scrollerGutterW(sc);
+    const colW = currentColW();
     const sideFromMainW = Math.max(320, layoutW - (want ? sideW : SIDE_RAIL_W) - fromDrawerW);
     const sideToMainW = Math.max(320, layoutW - (want ? SIDE_RAIL_W : sideW) - toDrawerW);
+    const prevDock = hadLeftDockedNotes ? leftNotesDockFootprint(sideFromMainW, colW) : 0;
+    const nextDock = nextLeftNotesDocked ? leftNotesDockFootprint(sideToMainW, colW) : 0;
+    const sideFromAvailW = Math.max(240, sideFromMainW - prevDock);
+    const sideToAvailW = Math.max(240, sideToMainW - nextDock);
+    const fromTPadMin = hadLeftDockedNotes ? NOTES_GUTTER_MIN : 20;
+    const toTPadMin = nextLeftNotesDocked ? NOTES_GUTTER_MIN : 20;
+    const fromCPadMin = hadLeftDockedNotes ? 16 : 12;
+    const toCPadMin = nextLeftNotesDocked ? 16 : 12;
     const sideColChanges = view === "calico" && !!sc && (
-      Math.abs(threadMetrics(sideFromMainW, colW, gutter).effColW - threadMetrics(sideToMainW, colW, gutter).effColW) >= 0.5
+      Math.abs(
+        threadMetrics(sideFromAvailW, colW, gutter, fromTPadMin).effColW -
+        threadMetrics(sideToAvailW, colW, gutter, toTPadMin).effColW
+      ) >= 0.5
     );
     if (sideColChanges) parkOffscreenSuperRows(sc);
-    const stageCalicoClose = want && view === "calico" && !!sc?.style;
+    const stageCalicoClose = want && view === "calico" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "calico" && !!sc?.style;
     const threadEls = view === "calico"
-      ? ((stageCalicoClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")].filter((e) => e?.style))
+      ? ((stageCalicoClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")]).filter((e) => e?.style)
       : [];
     const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;
@@ -3369,6 +3532,11 @@
     }
     appEl.classList.toggle("side-collapsed", want);
     document.body?.classList?.toggle("side-collapsed", want);
+    if (willHideLeftNotes) {
+      _onSideExpandCloseNotebook({ immediate: false, exitDx: SIDE_RAIL_W - sideW, skipScrollAnchor: true });
+    } else if (willRecallLeftNotes) {
+      _onSideCollapseRecallNotebook({ immediate: false, skipScrollAnchor: true });
+    }
     if (!want && rightDrawerOpen && Math.abs(toDrawerW - fromDrawerW) >= 1) {
       if (pane && !pane.hidden) setFileW(toDrawerW);
       if (activeWorkerKey) setWorkerW(toDrawerW);
@@ -3383,26 +3551,26 @@
     if (want) {
       sideFrom = 0;
       sideTo = -deltaW;
-      const fromM = threadMetrics(sideFromMainW, colW, gutter);
-      const toM = threadMetrics(sideToMainW, colW, gutter);
-      const fromC = composerMetrics(sideFromMainW, colW);
-      const toC = composerMetrics(sideToMainW, colW);
+      const fromM = threadMetrics(sideFromAvailW, colW, gutter, fromTPadMin);
+      const toM = threadMetrics(sideToAvailW, colW, gutter, toTPadMin);
+      const fromC = composerMetrics(sideFromAvailW, colW, fromCPadMin);
+      const toC = composerMetrics(sideToAvailW, colW, toCPadMin);
       if (stageCalicoClose) {
         chatFrom = 0;
         chatTo = (SIDE_RAIL_W + toM.padLeft + nextNotesShift) - (sideW + fromM.padLeft + prevNotesShift);
         compFrom = prevNotesShift;
         compTo = (SIDE_RAIL_W + toC.padLeft + nextNotesShift) - (sideW + fromC.padLeft);
       } else {
-        chatFrom = (sideW + fromM.padLeft + prevNotesShift) - (SIDE_RAIL_W + toM.padLeft);
+        chatFrom = (sideW + prevDock + fromM.padLeft + prevNotesShift) - (SIDE_RAIL_W + nextDock + toM.padLeft);
         chatTo = nextNotesShift;
-        compFrom = (sideW + fromC.padLeft + prevNotesShift) - (SIDE_RAIL_W + toC.padLeft);
+        compFrom = (sideW + prevDock + fromC.padLeft + prevNotesShift) - (SIDE_RAIL_W + nextDock + toC.padLeft);
         compTo = nextNotesShift;
       }
     } else {
       sideFrom = -deltaW;
       sideTo = 0;
-      const fromCenter = SIDE_RAIL_W + sideFromMainW / 2 + prevNotesShift;
-      const toCenter = sideW + sideToMainW / 2 + nextNotesShift;
+      const fromCenter = SIDE_RAIL_W + prevDock + sideFromAvailW / 2 + prevNotesShift;
+      const toCenter = sideW + sideToAvailW / 2 + nextNotesShift;
       const expandDelta = fromCenter - toCenter;
       chatFrom = planAExpand ? expandDelta : (nextNotesShift + expandDelta);
       chatTo = planAExpand ? 0 : nextNotesShift;
@@ -3469,7 +3637,7 @@
       for (const el of threadEls) el.style.transform = "";
       if (compEl) compEl.style.transform = "";
       _calicoShiftCur = hasNotes ? nextNotesShift : 0;
-      if (!planAExpand && view === "calico" && sc && lockSnap) {
+      if ((!planAExpand || sideColChanges) && view === "calico" && sc && lockSnap) {
         markProgrammaticScroll(120);
         applyCalicoPos(sc, lockSnap);
         syncCalicoResizeBaseline();
@@ -3504,7 +3672,7 @@
       }
     };
     applyFrame(sideFrom, chatFrom, compFrom, 0);
-    if ((planAExpand || stageCalicoClose) && sc && lockSnap) {
+    if ((planAExpand || stageCalicoClose || nextLeftNotesDocked || sideColChanges) && sc && lockSnap) {
       markProgrammaticScroll(120);
       applyCalicoPos(sc, lockSnap);
     }

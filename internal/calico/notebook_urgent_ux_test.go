@@ -421,8 +421,8 @@ function createHarness(label, appSrc) {
     getTdNode: (id) => tdNodes.get(id) || null,
     getMsgNode: (id) => msgNodes.get(id) || null,
     clickThreadRow, clickTaskRow, clickTaskToggle, clickTaskContinue, clickTaskJump, clickTaskWorker,
-    threadRows: () => getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [],
-    taskRows: () => (getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []).filter((h) => h.includes('data-np-task="')),
+    threadRows: () => getEl("#calico-threads-list").innerHTML.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c),
+    taskRows: () => getEl("#calico-threads-list").innerHTML.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c).filter((h) => h.includes('data-np-task="')),
   };
 }
 
@@ -624,6 +624,7 @@ async function runSuite(label, appSrc) {
         entries: [
           { id: "e900", role: "user", text: "远端历史话题起点", at: ts(120), topic: "远端待拍板话题" },
           { id: "e901", role: "calico", text: "远端待拍板方案 A 还是 B？", at: ts(115), re: { entry: "e900" }, topic: "远端待拍板话题", options: ["方案 A", "方案 B"] },
+          { id: "e950", role: "calico", text: "远端话题最新跟进说明。", at: ts(5), re: { entry: "e900" }, topic: "远端待拍板话题" },
         ],
       };
       return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => payload, text: async () => JSON.stringify(payload) };

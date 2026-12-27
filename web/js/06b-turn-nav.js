@@ -223,8 +223,9 @@
   function turnNavLayout() {
     const nav = $("#turn-nav"), box = $("#super-thread"), sc = box?.parentElement;
     if (!nav || !sc) return;
-    // The real gutter: with the notebook open the column slides left by a transform, down to 20px.
-    const gutter = box.getBoundingClientRect().left - sc.getBoundingClientRect().left + (parseFloat(getComputedStyle(box).paddingLeft) || 0);
+    // The real gutter: with the notebook open the column slides left by a transform, down to 20px. A notebook on the
+    // left has the nav on its other side (offsetLeft).
+    const gutter = box.getBoundingClientRect().left - sc.getBoundingClientRect().left + (parseFloat(getComputedStyle(box).paddingLeft) || 0) - (nav.offsetLeft || 0);
     nav.classList.toggle("is-snug", gutter >= 36 && gutter < 60);
     nav.classList.toggle("is-compact", gutter < 36);
     turnNav.cap = !narrow() && gutter >= 19.5 ? Math.max(0, Math.min(TURN_NAV_MAX, Math.floor((sc.clientHeight - 110) / TURN_NAV_STEP))) : 0;

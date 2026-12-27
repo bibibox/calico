@@ -232,7 +232,7 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.equal(css.includes(".th-row-wrap.is-pinned:not(.is-active) { background: transparent; }"), true, label + ": pinned rows stay background-free at rest");
   assert.equal(css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot"), false, label + ": hover never hides leading status dot");
   assert.equal(css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .np-task-ring"), false, label + ": hover never hides leading progress ring");
-  assert.equal(css.includes(".th-row-wrap:not(.no-pin):hover .th-pin-mark"), true, label + ": hover fades title-trailing pin mark while right-edge pin action button takes over (no duplicate pins)");
+  assert.equal(css.includes(".th-pin-mark"), false, label + ": consolidates dual pins into a single title-adjacent interactive .th-pin-btn (zero duplicate .th-pin-mark)");
 }
 
 async function runSuite(label, src) {
@@ -483,7 +483,7 @@ async function runSuite(label, src) {
     // Topic e40 (pinned calm tracked task): title-trailing pin mark + progress ring + read-only 1/2 + single line
     const c40 = extractCard(html, "e40");
     assert.ok(c40.includes("np-task-ring") && c40.includes(">1/2<"), label + " " + phase + ": calm tracked topic renders progress ring and read-only 1/2");
-    assert.ok(c40.indexOf('class="th-pin-mark"') > c40.indexOf('class="th-pop-title"'), label + " " + phase + ": pinned mark sits after title");
+    assert.ok(c40.indexOf('class="th-pin-btn is-pinned"') > c40.indexOf('class="th-pop-title"'), label + " " + phase + ": single interactive pin button sits after title");
     assert.equal(c40.includes("th-pop-preview"), false, label + " " + phase + ": calm pinned topic stays single line");
   };
 

@@ -77,7 +77,7 @@ const cacheSrc = fs.readFileSync(path.join(rootDir, "web", "cache.js"), "utf8");
   const npExpRule = (css.match(/^\.notepane\.is-expanded\s*\{[^}]*\}/m) || [""])[0];
   assert.ok(npExpRule.includes("width: var(--notes-w);"), label + ": expanded .notepane keeps exact var(--notes-w) width (0px horizontal change)");
   assert.ok(css.includes(".np-timer-btn {") && css.includes(".tm-row.is-timer-focus"), label + ": clickable timer button and timer-focus pulse styled");
-  assert.ok(css.includes(".th-pin-btn {") && css.includes(".th-pin-mark {"), label + ": topic pin button and title-trailing pin mark styled");
+  assert.ok(css.includes(".th-pin-btn {") && !css.includes(".th-pin-mark {"), label + ": single interactive topic pin button styled without duplicate static pin mark");
 }
 
 // Zero colored emoji in notebook UI source modules
@@ -415,13 +415,13 @@ async function runSuite(label, src) {
   assert.ok(JSON.parse(storage.get("calico.pinnedTopics") || "[]").some((x) => x === "h1" || x?.key === "h1" || x?.root_id === "h1"), label + ": 404 fallback persists pinned topic to localStorage");
 
   const afterPinHtml = getEl("#calico-threads-list").innerHTML;
-  const rowsAfterPin = afterPinHtml.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const rowsAfterPin = afterPinHtml.split('<div class="th-card').slice(1);
   assert.ok(rowsAfterPin.length >= 2 && rowsAfterPin[0].includes('data-th-pick="h1"') && rowsAfterPin[0].includes('data-th-pinned="1"'), label + ": pinned history topic h1 moves to #1 top of active zone above all others");
   assert.ok(!afterPinHtml.includes("np-th-inactive-fold"), label + ": pinned h1 leaves history fold cleanly");
-  // Alignment polish: .th-pin-mark MUST appear AFTER .th-pop-title inside .th-title-box so left title edge stays flush!
+  // Alignment polish: single interactive .th-pin-btn MUST appear AFTER .th-pop-title inside .th-title-box so left title edge stays flush!
   const titleIdx = rowsAfterPin[0].indexOf('class="th-pop-title"');
-  const markIdx = rowsAfterPin[0].indexOf('class="th-pin-mark"');
-  assert.ok(titleIdx > 0 && markIdx > titleIdx, label + ": .th-pin-mark sits AFTER .th-pop-title so all topic titles align on identical left edge");
+  const pinBtnIdx = rowsAfterPin[0].indexOf('class="th-pin-btn');
+  assert.ok(titleIdx > 0 && pinBtnIdx > titleIdx, label + ": single interactive .th-pin-btn sits AFTER .th-pop-title so all topic titles align on identical left edge");
   // Pinning a quiet topic MUST NOT turn attention dots on when no stuck/pending/unread exists
   T.setState({ agents: [] });
   T.setSup({ router: { status: "idle", alive: true }, entries: [entries[4], entries[5], entries[6]], workers: [], pending: [], pinned: [], pinned_topics: ["h1"] });

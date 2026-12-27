@@ -389,7 +389,7 @@ function createHarness(label, appSrc, opts = {}) {
     const parts = html.split("np-th-sec-inactive");
     return { activeHtml: parts[0] || "", historyHtml: parts[1] || "", fullHtml: html };
   };
-  const parseRows = (html = getEl("#calico-threads-list").innerHTML) => html.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const parseRows = (html = getEl("#calico-threads-list").innerHTML) => html.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
   const rowOf = (rootId) => parseRows().find((h) => h.includes('data-th-pick="' + rootId + '"')) || "";
   const rowOrder = () => parseRows().map((h) => (h.match(/data-th-pick="([^"]+)"/) || [])[1]);
 
@@ -481,7 +481,7 @@ async function runSuite(label, appSrc) {
     assert.equal(H.T.getState().readCursorId, "e5", label + " [1b]: wheel up must NOT schedule bottom read");
     assert.equal(H.readCalls.length, 0, label + " [1b]: wheel up must NOT POST /api/chat/read");
 
-    // Go idle again (>45s), then real pointerdown resumes passive read: 450ms advances server watermark & clears topic unread -> stays in active cooling area!
+    // Go idle again (>45s), then real pointerdown resumes passive read: 450ms advances timeline divider; 1.4s viewport dwell clears topic unread -> stays in active cooling area!
     H.advanceTime(46000);
     H.dispatchDoc("pointerdown");
     H.advanceTime(500);
@@ -495,7 +495,7 @@ async function runSuite(label, appSrc) {
     assert.ok(H.rowOf("e1").includes('class="th-pop-dot is-idle"') && !H.rowOf("e1").includes('data-th-unread="1"'), label + " [1b]: cooled topic renders quiet idle dot");
   }
 
-  // ── 2) Active user chatting: 450ms deferred read advances server watermark & clears topic unread while keeping topic in active zone ──
+  // ── 2) Active user chatting: 450ms deferred read advances timeline divider; 1.4s dwell clears topic unread while keeping topic in active zone ──
   {
     const H = createHarness(label + " [active-chat-dwell]", appSrc);
     const tsMinAgo = (m) => new Date(H.now() - m * 60000).toISOString();
@@ -523,7 +523,7 @@ async function runSuite(label, appSrc) {
     H.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e12", entries: withReply, workers: [], pending: [] });
     H.T.renderSuper();
 
-    // At 600ms (> 450ms main debounce): main cursor advances, /api/chat/read fires, and topic clears unread in lockstep while staying in active section!
+    // At 600ms (> 450ms main debounce): main timeline cursor advances; after 1.4s viewport dwell topic clears unread while staying in active section!
     H.advanceTime(600);
     assert.equal(H.T.getState().readCursorId, "e13", label + " [2]: main readCursorId advances after 450ms while user is active");
     assert.equal(H.readCalls.length, 1, label + " [2]: /api/chat/read called once after 450ms");
@@ -660,8 +660,8 @@ async function runSuite(label, appSrc) {
 
     assert.deepEqual(
       H.rowOrder(),
-      ["e1", "e10", "e20", "e70", "e30", "e40", "e50", "e60"],
-      label + " [4]: priority order must be stuck(e1) > pending(e10) > running(e20) > unread(e70) > waiting(e30) > recent-5m(e40) > history-35m(e50) > stub-2m(e60); got " + JSON.stringify(H.rowOrder())
+      ["e1", "e10", "e70", "e20", "e30", "e40", "e50", "e60"],
+      label + " [4]: priority order must be stuck(e1) > pending(e10) > unread(e70) > running(e20) > waiting(e30) > recent-5m(e40) > history-35m(e50) > stub-2m(e60); got " + JSON.stringify(H.rowOrder())
     );
     const sec = H.splitSections();
     assert.ok(sec.activeHtml.includes('data-th-pick="e40"'), label + " [4]: 5m formed topic stays in active section");

@@ -344,7 +344,7 @@ const thHtml = getEl("calico-threads-list").innerHTML;
 
 const cardByTitle = (title) => {
   const cards = thHtml.split('<div class="th-card');
-  const hit = cards.find((c) => c.includes('<div class="th-pop-title">' + title + "</div>"));
+  const hit = cards.find((c) => c.includes('class="th-pop-title">' + title + "</"));
   assert.ok(hit, "expected notebook card with exact pure title: " + title);
   return hit;
 };
@@ -384,9 +384,9 @@ I.setLang("zh", { notify: false, persist: false });
 nowMs = new Date(2026, 11, 11, 0, 1, 0).getTime();
 T.renderCalicoThreadsMenu();
 const afterMidnightHtml = getEl("calico-threads-list").innerHTML;
-const todayTopicFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('<div class="th-pop-title">当天话题</div>'));
+const todayTopicFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('class="th-pop-title">当天话题</'));
 assert.ok(todayTopicFlipped && todayTopicFlipped.includes(">昨天</time>"), "midnight rollover updates previous-day topic to 昨天");
-const todayTaskFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('<div class="th-pop-title">当天任务</div>'));
+const todayTaskFlipped = afterMidnightHtml.split('<div class="th-card').find((c) => c.includes('class="th-pop-title">当天任务</'));
 assert.ok(todayTaskFlipped && !todayTaskFlipped.includes("th-pop-date") && todayTaskFlipped.includes(T.fullTime(tsTodayNow)), "midnight rollover keeps visual date quiet on progress task while adding full datetime tooltip");
 nowMs = savedNow;
 

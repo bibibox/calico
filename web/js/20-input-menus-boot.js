@@ -4661,7 +4661,7 @@
         promoteSheetWillChange, readTranscript, reconcileMobileViewportAfterReturn, recordStartupLog,
         releasePopoverClosePin, renderEngineModelBadge, renderPendingBar, renderPlainShellFallback, renderSide,
         renderStartupPlaceholder, renderWorkerTaskBriefHtml, resetDrawerMotion, resetEarlier,
-        resolveEffectiveWorkerStatus, resolveStartupLogAlert, resolveThread,
+        resolvedPostSideW, resolveEffectiveWorkerStatus, resolveStartupLogAlert, resolveThread,
         resolveThreadLiveContext, resolveWorkerRunTuple, runDesktopDrawerGlide, sameAgentHost,
         scheduleAutoLoadEarlier, scheduleStartupFallback, scheduleUnparkSuperRows, scroller, sendMessageToPane,
         sendToTargetPane, sessCmdStatus, sessEnded, sessSubStatus, sessSubTargets, setAppDrawerW, setHTML,

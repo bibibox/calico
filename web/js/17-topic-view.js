@@ -1544,6 +1544,9 @@
     });
   }
 
+  // The room for the tabs changes with the drawers and the notebook beside them: the one shown stays in sight.
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => tcTrackEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" })).observe(tcTrackEl);
+
   // A tab's menu: right click, or the menu key or arrow down on it.
   let _tcCtxTarget = null;
   const isTcCtxOpen = () => !!_tcCtxTarget;

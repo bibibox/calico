@@ -402,7 +402,7 @@ function createHarness(label, appSrc, sharedStorage = new Map()) {
   };
   const parseRows = () => {
     const html = getEl("#calico-threads-list").innerHTML;
-    return html.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+    return html.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
   };
   const rowOf = (rootId) => parseRows().find((h) => h.includes('data-th-pick="' + rootId + '"')) || "";
   const rowOrder = () => parseRows().map((h) => (h.match(/data-th-pick="([^"]+)"/) || [])[1]);
@@ -511,13 +511,13 @@ async function runSuite(label, appSrc) {
     label + ": collapsed button aria-label preserves visible name + unread cue"
   );
 
-  // ── 4) 4-tier sort: Tier 0 pending > Tier 1 running worker > Tier 2 unread > Tier 3 history ──
+  // ── 4) 4-tier sort: Tier 0/1 stuck/pending > Tier 2 unread > Tier 3 running worker > Tier 4 history ──
   const tierEntries = [
     ...burstEntries,
-    // Older Tier 0 pending (--opt)
+    // Older Tier 1 pending (--opt)
     { id: "e10", role: "user", text: "准备灰度", at: atSec(70), topic: "灰度拍板" },
     { id: "e11", role: "calico", text: "选方案 1 还是方案 2？", at: atSec(75), re: { entry: "e10" }, topic: "灰度拍板", options: ["方案 1", "方案 2"] },
-    // Running worker topic (user spoke last -> read, Tier 1 above unread)
+    // Running worker topic (user spoke last -> read, Tier 3 below unread conclusions)
     { id: "e12", role: "user", text: "跑压测回归", at: atSec(140), topic: "在跑压测" },
   ];
   const tierWorkers = [
@@ -534,8 +534,8 @@ async function runSuite(label, appSrc) {
   T.renderSuper({ force: true });
   assert.deepEqual(
     rowOrder(),
-    ["e10", "e12", "e5", "e3", "e1"],
-    label + ": 4-tier sort must place pending (e10) > running (e12) > unread (e5, e3, e1); got " + JSON.stringify(rowOrder())
+    ["e10", "e5", "e3", "e1", "e12"],
+    label + ": 4-tier sort must place pending (e10) > unread (e5, e3, e1) > running (e12); got " + JSON.stringify(rowOrder())
   );
   assert.ok(
     rowOf("e10").includes('class="th-pop-cue is-opt"') && !rowOf("e10").includes("th-pop-cue is-unread"),

@@ -854,7 +854,7 @@ function buildSandbox(opts = {}) {
     let nbCalls = 0, nb200 = 0, nb304 = 0, sawIfNoneMatch = "";
     const env = buildSandbox({
       fetch: (url, init) => {
-        if (url === "/api/super/notebook") {
+        if (url === "/api/super/notebook?artifacts=recent") {
           nbCalls++;
           const inm = init?.headers?.["If-None-Match"] || "";
           if (inm) sawIfNoneMatch = inm;

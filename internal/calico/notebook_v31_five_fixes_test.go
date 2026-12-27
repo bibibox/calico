@@ -60,21 +60,20 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   // and pinned rows stay background-free at rest (not mistakable for active selection).
   const pinBtnMatch = css.match(/^\.th-pin-btn\s*\{[^}]*\}/m);
   assert.ok(pinBtnMatch, label + ": base .th-pin-btn rule exists");
-  assert.ok(pinBtnMatch[0].includes("top: 12px;") && pinBtnMatch[0].includes("right: 4px;"), label + ": P0-1 anchors desktop .th-pin-btn to line-1 trailing right (top: 12px; right: 4px)");
-  assert.ok(!pinBtnMatch[0].includes("top: 50%"), label + ": P0-1 removes two-line vertical midpoint top: 50%");
+  assert.ok(!pinBtnMatch[0].includes("position: absolute"), label + ": unified .th-pin-btn sits cleanly in inline flex flow beside title instead of right-edge absolute overlay");
   assert.ok(!pinBtnMatch[0].includes("left: 2px;"), label + ": P0-1 removes left-overlay pin position so leading dot/ring is never covered");
   assert.ok(
     !css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > .th-pop-dot") &&
       !css.includes(".th-row-wrap:not(.no-pin):focus-within .th-pop-main > .np-task-ring") &&
-      css.includes(".th-row-wrap:not(.no-pin):hover .th-pop-main > :is(.th-tail, .th-pop-cue, .th-pop-date)") &&
+      !css.includes(".th-pin-mark") &&
       css.includes(".th-row-wrap.is-pinned:not(.is-active) { background: transparent; }"),
-    label + ": P0-1 preserves leading dot/ring & title-trailing .th-pin-mark on hover/focus and keeps pinned rows transparent at rest",
+    label + ": P0-1 preserves leading dot/ring & right status badges on hover/focus and consolidates to one interactive pin",
   );
-  const fcPinIdx = css.indexOf(".th-pin-btn.is-pinned, .th-pin-mark { color: Highlight; }");
-  assert.ok(fcPinIdx >= 0, label + ": forced-colors highlights pinned icon & mark");
+  const fcPinIdx = css.indexOf(".th-pin-btn.is-pinned { color: Highlight; }");
+  assert.ok(fcPinIdx >= 0, label + ": forced-colors highlights pinned icon");
   assert.ok(
-    !css.slice(fcPinIdx, fcPinIdx + 120).includes(".th-pin-btn.is-pinned { opacity: 1; }"),
-    label + ": forced-colors must not force .th-pin-btn.is-pinned opaque when unhovered",
+    !css.slice(fcPinIdx, fcPinIdx + 120).includes(".th-pin-btn:not(.is-pinned) { opacity: 1; }"),
+    label + ": forced-colors must not force unpinned .th-pin-btn opaque when unhovered",
   );
 
   // P0-2: wide desktop .notepane cursor: pointer + default cursor on non-toggle text zones
@@ -88,31 +87,23 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   );
 
   // P0-3: drawer (<1280px / touch) line-1 alignment, zero resting unpinned pin fence on hover & touch,
-  // hover-capable drawer reveals pin button on hover/focus-within, touch shows ONLY pinned solid pin with >=32px / 36px coarse target.
+  // hover-capable drawer reveals pin button beside title on hover/focus-within, touch shows ONLY pinned solid pin with 36x36 extended hit area.
   const drawerIdx = css.lastIndexOf("@media (max-width: 1279px), (hover: none), (pointer: coarse)");
   assert.ok(drawerIdx >= 0, label + ": drawer media query exists");
   const drawerEnd = css.indexOf("@media (prefers-reduced-motion: reduce)", drawerIdx);
   const drawerBlock = drawerEnd > drawerIdx ? css.slice(drawerIdx, drawerEnd) : css.slice(drawerIdx);
-  const drawerPinRule = (drawerBlock.match(/\.notepane \.th-pin-btn\s*\{[^}]*\}/) || [""])[0];
-  assert.ok(drawerBlock.includes(".notepane .th-row-wrap { align-items: flex-start; }"), label + ": P0-3 aligns drawer .th-row-wrap to line 1");
-  assert.ok(
-    drawerPinRule.includes("top: 15px; right: 6px;") &&
-      drawerPinRule.includes("width: 24px; height: 24px;") &&
-      !drawerPinRule.includes("opacity: .72") &&
-      !drawerPinRule.includes("position: static"),
-    label + ": drawer .th-pin-btn stays hidden overlay at rest (zero unpinned pin fence)",
-  );
+  assert.ok(drawerBlock.includes(".notepane .th-pop-main { align-items: start; }"), label + ": P0-3 aligns drawer .th-pop-main to line 1");
   assert.ok(!drawerBlock.includes("opacity: .34") && !drawerBlock.includes("opacity: .78"), label + ": eliminates resting unpinned pin fence opacity rules");
   assert.ok(!drawerBlock.includes("padding-left: 28px"), label + ": P0-3 removes 28px left gutter hack on .no-pin rows");
   assert.ok(
     drawerBlock.includes("@media (hover: none), (pointer: coarse)") &&
-      drawerBlock.includes(".notepane .th-pin-btn.is-pinned {") &&
-      drawerBlock.includes("min-inline-size: 32px; min-block-size: 32px; width: 32px; height: 32px;"),
-    label + ": touch devices keep unpinned rows clean and size ONLY pinned solid pin to >=32px",
+      drawerBlock.includes(".notepane .th-pin-btn:not(.is-pinned) { display: none; }") &&
+      drawerBlock.includes(".notepane .th-pin-btn.is-pinned {"),
+    label + ": touch devices keep unpinned rows clean and display ONLY pinned solid pin beside title",
   );
   assert.ok(
-    drawerBlock.includes(".notepane .th-pin-btn.is-pinned { min-inline-size: 36px; min-block-size: 36px; width: 36px; height: 36px;"),
-    label + ": upgrades coarse mobile pinned pin hit target to 36x36 without adding unpinned fence",
+    drawerBlock.includes(".notepane .th-pin-btn.is-pinned::after { content: \"\"; position: absolute; inset: -6px; }"),
+    label + ": upgrades coarse mobile pinned pin hit target to 36x36 via pseudo-element without adding unpinned fence",
   );
 
   // KISS convergence: inline task accordion footer styles are removed completely
@@ -357,14 +348,13 @@ async function runSuite(label, src) {
     T.renderCalicoThreadsMenu();
 
     const html = getEl("#calico-threads-list").innerHTML;
-    // DOM order inside .th-row-wrap: .th-pop-item precedes .th-pin-btn (trailing right in drawer + logical Tab order)
+    // DOM order inside .th-title-box: .th-pop-item precedes single interactive .th-pin-btn (zero duplicate .th-pin-mark)
     const pinnedCard = (html.split('<div class="th-card').slice(1).find((c) => c.includes('data-th-pick="e1"')) || "");
     assert.ok(pinnedCard.length > 0, label + ": P0-1/P0-3 pinned card rendered");
     const itemPos = pinnedCard.indexOf('class="th-pop-item');
     const pinBtnPos = pinnedCard.indexOf('class="th-pin-btn');
-    const pinMarkPos = pinnedCard.indexOf('class="th-pin-mark"');
-    assert.ok(itemPos >= 0 && pinBtnPos > itemPos, label + ": P0-3 places .th-pin-btn after .th-pop-item for trailing right drawer alignment & Tab order");
-    assert.ok(pinMarkPos > itemPos && pinMarkPos < pinBtnPos, label + ": P0-1 retains .th-pin-mark inside .th-pop-item while .th-pin-btn sits as sibling");
+    assert.ok(itemPos >= 0 && pinBtnPos > itemPos, label + ": single interactive .th-pin-btn sits directly after .th-pop-item inside .th-title-box");
+    assert.equal(pinnedCard.includes('class="th-pin-mark"'), false, label + ": removes legacy static .th-pin-mark");
 
     // Unlinked standalone task files stay out of Topics list (zero accordion footers)
     assert.ok(!html.includes("np-task-foot") && !html.includes("np-task-exp"), label + ": Topics list renders zero inline task accordion/footer markup");

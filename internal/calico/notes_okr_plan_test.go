@@ -522,7 +522,7 @@ async function runSuite(label, appSrc) {
   rowTarget.closest = (sel) => (sel.includes("[data-np-plan]") ? rowTarget : null);
   getEl("#notes-pane").dispatch("click", { target: rowTarget });
   assert.equal(ctx.__openedFile?.path, okrFile, label + ": clicking KR opens memory/okr.md preview");
-  assert.equal(ctx.__openedFile?.opts?.returnTo?.tab, "threads", label + ": return stack preserves active threads tab");
+  assert.equal(ctx.__openedFile?.opts?.returnTo, undefined, label + ": wide 1440px left-docked Notes stays open without redundant returnTo");
   assert.deepEqual({ ...(ctx.__openedFile?.opts?.anchor || {}) }, { kind: "item", title: "重连退避 PR", objective: "O1 · 极简体验", line: 6 }, label + ": clicking KR passes item anchor metadata");
 
   // Click an Objective heading button -> opens memory/okr.md with heading anchor metadata

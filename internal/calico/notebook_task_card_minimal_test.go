@@ -61,11 +61,10 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.ok(css.includes(".th-pop-dot.np-task-compact-dot { display: block; }") || css.includes(".th-pop-dot.np-task-compact-dot { display: none; }"), label + ": defines compact task dot swap");
   assert.ok(css.includes(".th-pop-dot.np-task-compact-dot { display: none; }"), label + ": hides compact task dot by default (expanded/drawer)");
   assert.ok(
-    css.includes(".notepane:not(.is-expanded) .th-pop-dot.np-task-compact-dot { display: block; }") &&
-      css.includes(".notepane:not(.is-expanded) .th-pop-main > .np-task-ring,") &&
+    !css.includes(".notepane:not(.is-expanded) .th-pop-main > .np-task-ring,") &&
       css.includes(".notepane:not(.is-expanded) .th-pop-cue.is-stat,") &&
       css.includes(".notepane:not(.is-expanded) .th-tail > .th-pop-cue + .th-pop-date { display: none; }"),
-    label + ": collapsed .notepane:not(.is-expanded) swaps task ring for uniform dot and hides 2/3 stat + secondary date so status cues align flush right",
+    label + ": collapsed .notepane:not(.is-expanded) keeps 12px task ring visible and hides 2/3 stat + secondary date so status cues align flush right",
   );
   assert.equal(/:has\([^)]*:has\(/.test(css), false, label + ": forbids invalid nested :has() selectors");
   assert.ok(
@@ -453,7 +452,7 @@ async function runSuite(label, src) {
   assert.ok(cardHtmlOf("tk-done").includes(">3/3<"), label + ": completed topic shows read-only progress");
   assert.equal(activeMainBtn.includes("定义缓存键规范"), false, label + ": fused topic never leaks phase checklist text inline");
   assert.equal(activeCard.includes('class="th-pop-date"'), false, label + ": cross-day task topic with progress omits visual .th-pop-date to reclaim title width");
-  assert.ok(activeMainBtn.includes('<span class="th-pop-cue is-stat" aria-hidden="true">2/4</span>'), label + ": fused task topic renders pure read-only 2/4 progress badge without chevron");
+  assert.ok(activeCard.includes('<span class="th-pop-cue is-stat" aria-hidden="true">2/4</span>'), label + ": fused task topic renders pure read-only 2/4 progress badge without chevron");
 
   // B) Whole-row single click opens topic drawer directly (desktop & mobile)
   clickBtnFromCard("tk-active", /<button[^>]*class="th-pop-item[\s\S]*?<\/button>/, "[data-th-pick]");

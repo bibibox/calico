@@ -233,9 +233,9 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 {
   const label = "web/app.css", css = cssSrc;
   // Fix 1: hover reveal applies to ALL hover-capable fine-pointer viewports (both wide card and drawer),
-  //        zero resting unpinned pin fence in drawer or touch modes.
+  //        zero resting unpinned pin fence in drawer or touch modes; single interactive pin lives beside title.
   assert.ok(
-    css.includes("@media (hover: hover) and (pointer: fine) {\n  .th-row-wrap:not(.no-pin):hover .th-pin-btn,"),
+    css.includes("@media (hover: hover) and (pointer: fine) {\n  .th-row-wrap:not(.no-pin):hover .th-pin-btn:not(.is-pinned),"),
     label + ": Fix 1 enables hover/focus pin reveal across all hover-capable viewports (including drawer)",
   );
   assert.ok(
@@ -246,8 +246,8 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.ok(
     css.includes("@media (hover: none), (pointer: coarse)") &&
       css.includes(".notepane .th-pin-btn.is-pinned {") &&
-      css.includes(".notepane .th-row-wrap.is-pinned .th-pin-mark { display: none; }"),
-    label + ": Fix 1 touch mode displays ONLY pinned rows' solid pin without unpinned pin fence",
+      !css.includes(".th-pin-mark"),
+    label + ": Fix 1 touch mode displays ONLY pinned rows' solid pin beside title without duplicate pin mark or unpinned fence",
   );
 
   // Fix 2: worker sub-row +N tail badge styled
@@ -427,7 +427,7 @@ async function runSuite(label, src) {
     "    setNotebookData: (d) => { notebookData = d; },",
     "    setReadCursorId: (id) => { readCursorId = id; },",
     "    syncNotebookVisibility, setNotesExpanded, renderNotebook, renderCalicoThreadsMenu, markTopicReadByEntryId,",
-    "    syncNotebookScrollEdge,",
+    "    scheduleNotebookScrollEdge,",
     "  };",
     "})();",
   ].join("\n");
@@ -590,8 +590,8 @@ async function runSuite(label, src) {
   // Fix 5: Strict priority order + breathing divider strictly between dynamic/attention and quiet tracked rows
   assert.deepEqual(
     titles,
-    ["置顶主题", "主链路拍板", "纯在跑话题", "任务带在跑", "错挂目标话题B", "静态未完2/4", "静态已完成3/3"],
-    label + ": Fix 5 enforces pinned > pending > running workers > unread > quiet incomplete tasks > 100% done tasks; got " + JSON.stringify(titles),
+    ["置顶主题", "主链路拍板", "错挂目标话题B", "纯在跑话题", "任务带在跑", "静态未完2/4", "静态已完成3/3"],
+    label + ": Fix 5 enforces pinned > pending > unread > running workers > quiet incomplete tasks > 100% done tasks; got " + JSON.stringify(titles),
   );
   const sepIdx = html.indexOf('class="np-th-calm-sep"');
   const unreadIdx = html.indexOf(">错挂目标话题B<");
@@ -617,12 +617,12 @@ async function runSuite(label, src) {
 
   npBodyEl.scrollHeight = 360;
   npBodyEl.scrollTop = 0;
-  T.syncNotebookScrollEdge();
+  T.scheduleNotebookScrollEdge();
   assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), false, label + ": non-overflowing wide card never shows bottom fade");
 
   npBodyEl.scrollHeight = 820;
   ctx.innerWidth = 1200; // narrow drawer mode (< 1280px)
-  T.syncNotebookScrollEdge();
+  T.scheduleNotebookScrollEdge();
   assert.equal(notesPaneEl.classList.contains("has-scroll-bottom"), false, label + ": narrow drawer mode clears .has-scroll-bottom");
   ctx.innerWidth = 1440;
 }

@@ -2087,7 +2087,7 @@
   let pendingJumpEntry = null, pendingJumpOpts = null;
 
   var _calicoLayoutRAF = 0;
-  var _calicoLayoutPending = { topHeight: false, unreadAnchor: null, focusInput: false };
+  var _calicoLayoutPending = { topHeight: false, unreadAnchor: null, focusInput: false, notebookScrollEdge: false };
   function cancelCalicoLayoutBatch() {
     if (_calicoLayoutRAF && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(_calicoLayoutRAF);
@@ -2096,15 +2096,18 @@
     _calicoLayoutPending.topHeight = false;
     _calicoLayoutPending.unreadAnchor = null;
     _calicoLayoutPending.focusInput = false;
+    _calicoLayoutPending.notebookScrollEdge = false;
   }
   function flushCalicoLayoutBatch() {
     const needTopH = _calicoLayoutPending.topHeight;
     const pendingAnchor = _calicoLayoutPending.unreadAnchor;
     const anchorJob = pendingAnchor?.seq === ScrollController.progSeq ? pendingAnchor : null;
     const needFocus = _calicoLayoutPending.focusInput;
+    const needNotebookEdge = _calicoLayoutPending.notebookScrollEdge;
     _calicoLayoutPending.topHeight = false;
     _calicoLayoutPending.unreadAnchor = null;
     _calicoLayoutPending.focusInput = false;
+    _calicoLayoutPending.notebookScrollEdge = false;
 
     // ── READ PHASE: gather all layout metrics before any DOM write ──
     let topH = 0;
@@ -2129,7 +2132,10 @@
       };
     }
 
+    const notebookMore = needNotebookEdge ? readNotebookScrollEdge() : null;
+
     // ── WRITE PHASE: apply style & scroll updates without interleaved reads ──
+    writeNotebookScrollEdge(notebookMore);
     if (needTopH && topH > 0 && typeof syncCalicoTopHeight === "function") {
       syncCalicoTopHeight(topH);
     }
@@ -2160,6 +2166,7 @@
     if (job.topHeight) _calicoLayoutPending.topHeight = true;
     if (job.unreadAnchor) _calicoLayoutPending.unreadAnchor = { ...job.unreadAnchor, seq: ScrollController.progSeq };
     if (job.focusInput) _calicoLayoutPending.focusInput = true;
+    if (job.notebookScrollEdge) _calicoLayoutPending.notebookScrollEdge = true;
     if (typeof requestAnimationFrame === "function") {
       if (!_calicoLayoutRAF) {
         let fired = false;

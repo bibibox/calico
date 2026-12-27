@@ -325,7 +325,7 @@ for (const sel of [
   ".th-pop-cue",
   ".th-pop-cue.is-opt",
   ".th-pop-cue.is-check",
-  ".th-pop-item.is-pending-opt .th-pop-dot.is-attn",
+  ".th-pop-main.is-pending-opt .th-pop-dot.is-attn",
   ".pending-topic-group",
   ".pending-topic",
   ".pending-kind",
@@ -582,7 +582,8 @@ async function runSuite(label, appSrc) {
   T.renderSuper({ force: true });
 
   const listHtml = getEl("#calico-threads-list").innerHTML;
-  const rows = listHtml.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const splitCards = (h) => h.split('<div class="th-card').slice(1).map((c) => '<div class="th-card' + c);
+  const rows = splitCards(listHtml);
   const order = rows.map((h) => (h.match(/data-th-pick="([^"]+)"/) || [])[1]);
   assert.deepEqual(
     order,
@@ -623,7 +624,7 @@ async function runSuite(label, appSrc) {
   // Switch language to English -> Needs decision / To do
   ctx.window.CalicoI18n.setLang("en");
   T.renderSuper({ force: true });
-  const enRows = getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || [];
+  const enRows = splitCards(getEl("#calico-threads-list").innerHTML);
   const enRowOf = (id) => enRows.find((h) => h.includes('data-th-pick="' + id + '"')) || "";
   assert.ok(enRowOf("opt1").includes(">Needs decision<"), label + ": en --opt badge must be Needs decision");
   assert.ok(enRowOf("chk1").includes(">To do<"), label + ": en --check badge must be To do");
@@ -703,14 +704,14 @@ async function runSuite(label, appSrc) {
   T.setSup({ entries, workers, pending });
   T.renderSuper({ force: true });
   await T.dismissPending("mix2");
-  const afterMixOptDismiss = (getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []);
+  const afterMixOptDismiss = splitCards(getEl("#calico-threads-list").innerHTML);
   const mixAfter = afterMixOptDismiss.find((h) => h.includes('data-th-pick="mix1"')) || "";
   assert.ok(
     mixAfter.includes('data-th-pending-kind="check"') && mixAfter.includes(">待处理<"),
     label + ": dismissing --opt while --check stays open transitions cue to 待处理: " + mixAfter
   );
   await T.dismissPending("mix3");
-  const afterMixAllDismiss = (getEl("#calico-threads-list").innerHTML.match(/<button[^>]*class="th-pop-item[\s\S]*?<\/button>/g) || []);
+  const afterMixAllDismiss = splitCards(getEl("#calico-threads-list").innerHTML);
   const mixSettled = afterMixAllDismiss.find((h) => h.includes('data-th-pick="mix1"')) || "";
   assert.ok(
     mixSettled.includes("is-inactive") && !mixSettled.includes("is-pending") && !mixSettled.includes("th-pop-cue"),

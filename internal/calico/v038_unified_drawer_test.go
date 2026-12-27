@@ -375,13 +375,19 @@ railWorkerTarget.dataset.railPane = "p-w1";
 railWorkerTarget.closest = (sel) => (sel === "a.sr-agent[data-rail-pane]" ? railWorkerTarget : null);
 getEl("#rail-live").dispatch("click", { target: railWorkerTarget, button: 0 });
 assert.equal(getEl("#app").classList.contains("has-worker"), true, "clicking agent icon in collapsed 54px icon rail opens right 3-in-1 worker drawer");
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), true, "opening worker drawer hides floating notebook");
-
-// 2g) Smooth drawer <-> notebook handoff via top-bar 小本本 button (no immediate:true hard cut, #t12807)
+// 2g) The sidebar and the notebook share the left: expanding one puts the other away, and 小本本 brings it back there.
+assert.equal(getEl("#v-calico").classList.contains("notes-left"), true, "opening worker drawer moves the notebook to the left");
+T.setSideCollapsed(false);
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), true, "expanding the sidebar closes the notebook on the left");
 assert.ok(!appSrc.includes('closeWorkerDrawer({ immediate: true });\n      if ($("#app")?.classList?.contains("has-file")) closeFilePane({ immediate: true });'), "notesBtn must not hard-cut open right drawer with immediate:true");
 getEl("#open-notes-btn").dispatch("click");
-assert.equal(getEl("#app").classList.contains("has-worker"), false, "clicking 小本本 closes open right drawer cleanly");
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "clicking 小本本 smoothly reveals floating notebook");
+assert.equal(getEl("#app").classList.contains("has-worker"), true, "wide desktop keeps open right drawer alongside left-docked notebook");
+assert.equal(getEl("#v-calico").classList.contains("notes-left"), true, "reopening notebook while drawer open places it in left slot");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "clicking 小本本 while drawer open auto-collapses sidebar to 54px rail");
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "clicking 小本本 reveals left-docked notebook in 3-col layout");
+T.closeWorkerDrawer({ immediate: true });
+assert.equal(getEl("#v-calico").classList.contains("notes-left"), false, "closing worker drawer moves notebook back to right slot");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "closing worker drawer auto-restores expanded sidebar");
 
 // 2h) Developer Mode preference (localStorage default OFF): hides 对话/屏幕/日志 tabs across worker drawer & standalone detail, plain shell auto-screen, ON reveals frameless tabs (#t12833)
 assert.equal(T.prefs.devMode(), false, "developer mode defaults to false");

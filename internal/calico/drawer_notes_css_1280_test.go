@@ -297,6 +297,7 @@ function createEnv({ width, height, finePointer = true, reducedMotion = false })
       "    closeFilePane,\n" +
       "    openWorkerDrawer,\n" +
       "    closeWorkerDrawer,\n" +
+      "    setNotesExpanded,\n" +
       "  };\n})();\n",
   );
   vm.runInContext(patched, ctx, { filename: "web/app.js" });
@@ -320,7 +321,11 @@ function createEnv({ width, height, finePointer = true, reducedMotion = false })
     const batch = rafQueue.splice(0, rafQueue.length);
     for (const r of batch) r.fn(nowMs);
   }
-  return { ctx, T: ctx.__T, getEl, advanceTimers, stepRAF, getAnimateCalls: () => animateCalls };
+  function pressKey(key) {
+    const ev = { key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {}, target: ctx.document.body };
+    for (const fn of [...(docListeners.get("keydown") || [])]) fn(ev);
+  }
+  return { ctx, T: ctx.__T, getEl, advanceTimers, stepRAF, pressKey, getAnimateCalls: () => animateCalls };
 }
 
 function seedData(T) {
@@ -369,7 +374,7 @@ function seedData(T) {
 
 {
   // 1280x800 mainstream laptop: floating right Notes card is open by default (not fullscreen scrim overlay!)
-  const { T, getEl } = createEnv({ width: 1280, height: 800, finePointer: true });
+  const { T, getEl, pressKey } = createEnv({ width: 1280, height: 800, finePointer: true });
   seedData(T);
   assert.equal(T.isWideNotesViewport(), true, "1280x800 laptop restores floating right Notes card");
   assert.equal(T.isNotesDrawerMode(), false, "1280x800 laptop is NOT overlay Notes mode");
@@ -382,7 +387,12 @@ function seedData(T) {
   assert.equal(getEl("#worker-drawer").hidden, false);
   assert.equal(getEl("#worker-scrim").hidden, false, "1280x800 worker drawer shows overlay scrim");
   assert.equal(T.isLayoutGliding(), false);
+  assert.deepEqual([getEl("#v-calico").classList.contains("notes-left"), getEl("#app").classList.contains("side-collapsed")], [false, false], "laid over the page, it leaves the notebook and the sidebar alone");
   T.closeWorkerDrawer({ immediate: true });
+  T.setNotesExpanded(true);
+  T.openWorkerDrawer({ worker: "wk-1" });
+  pressKey("Escape");
+  assert.deepEqual([getEl("#worker-drawer").hidden || !getEl("#app").classList.contains("has-worker"), getEl("#notes-pane").classList.contains("is-expanded")], [true, true], "Escape closes the drawer, not the notebook under it");
 }
 
 // ─── 2b. 1281x800 & 1440x900 desktop -> floating right card + synchronized drawer glide ───
@@ -421,12 +431,18 @@ for (const [vw, vh] of [[1281, 800], [1440, 900]]) {
   T.switchNotebookTab("threads");
   T.setNotesExpanded(false);
 
-  // Docked drawer open/close runs synchronized runDesktopDrawerGlide and hands baton back to floating Notes
+  // Default wide desktop (no right drawer): Notebook stays on right slot without collapsing left sidebar
+  assert.equal(getEl("#v-calico").classList.contains("notes-left"), false, vw + "px default Notebook stays on right slot");
+  assert.equal(getEl("#app").classList.contains("side-collapsed"), false, vw + "px default Notebook never auto-collapses left sidebar");
+
+  // Docked drawer open/close runs synchronized runDesktopDrawerGlide, shifting Notes to left slot & auto-collapsing sidebar, then restoring both on close
   T.openWorkerDrawer({ worker: "wk-1" });
   const wd = getEl("#worker-drawer");
   assert.equal(wd.hidden, false);
   assert.equal(T.isLayoutGliding(), true, vw + "px desktop drawer runs synchronized drawer glide");
-  assert.equal(T.getNotesOpen(), false, vw + "px floating Notes yields while right drawer is open");
+  assert.equal(T.getNotesOpen(), true, vw + "px Notes stays open in 3-col coexistence while right drawer is open");
+  assert.equal(getEl("#v-calico").classList.contains("notes-left"), true, vw + "px opening right drawer moves Notes to left slot");
+  assert.equal(getEl("#app").classList.contains("side-collapsed"), true, vw + "px opening right drawer auto-collapses left sidebar to 54px rail");
   for (let i = 0; i < 20; i++) stepRAF(20);
   assert.equal(T.isLayoutGliding(), false, "drawer open glide settles cleanly");
 
@@ -434,8 +450,9 @@ for (const [vw, vh] of [[1281, 800], [1440, 900]]) {
   assert.equal(wd.hidden, false, vw + "px desktop close stays mounted during synchronized close glide");
   assert.equal(wd.classList.contains("is-closing"), true, vw + "px desktop close sets .is-closing");
   assert.equal(T.isLayoutGliding(), true, vw + "px desktop close runs synchronized close glide");
-  assert.equal(T.getNotesOpen(), true, vw + "px closing drawer restores floating Notes card");
-  assert.equal(notesPane.classList.contains("is-handoff-in"), true, vw + "px floating Notes plays baton handoff");
+  assert.equal(T.getNotesOpen(), true, vw + "px closing drawer keeps floating Notes open");
+  assert.equal(getEl("#v-calico").classList.contains("notes-left"), false, vw + "px closing drawer moves Notes back to right slot");
+  assert.equal(getEl("#app").classList.contains("side-collapsed"), false, vw + "px closing drawer auto-restores expanded left sidebar");
   for (let i = 0; i < 20; i++) stepRAF(20);
   assert.equal(wd.hidden, true, "drawer hides cleanly once close glide completes");
   assert.equal(wd.classList.contains("is-closing"), false);

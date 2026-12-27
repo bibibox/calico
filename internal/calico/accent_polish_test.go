@@ -43,7 +43,7 @@ for (const sel of [
   "#v-calico .re.active .re-tail",
   ".msg-acts button.focus-btn.active",
   ".item-th-btn.active",
-  ".th-pop-item.active",
+  ".th-row-wrap.is-active",
   ".th-pop-item.active .th-pop-title",
 ]) {
   assert.ok(!cssBlock(sel).includes("--attn"), sel + " must stay neutral monochrome without --attn");
