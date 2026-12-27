@@ -2057,6 +2057,7 @@ dialog::backdrop {
     padding: 4px 4px 2px;
   }
   .app.is-kb-open #super-composer .cbox > .cbar { display: contents; }
+  .app.is-kb-open #super-composer .cbox > .cbar > .cite-mark { display: none; }
   .app.is-kb-open #super-composer .cbox > .cbar > .attach {
     order: 1;
     flex: none;

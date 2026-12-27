@@ -2373,6 +2373,7 @@
     if (isInlineInputEl(t)) {
       trackIME(t);
       bindCompositionGuard(t);
+      bindInlineCiteSuggest(t);
       const box = t.closest?.("[data-inline-box]");
       if (box && !box._riLastH && typeof t.offsetHeight === "number" && t.offsetHeight > 0) box._riLastH = t.offsetHeight;
       lastInlineFocusMeta = { id: t.dataset.inlineInput, inDrawer: !!t.closest?.("#thread-drawer"), at: performance.now() };
@@ -2406,7 +2407,7 @@
     } else {
       clearCalicoInlineFocusHold();
     }
-    if (lastInlineFocusMeta && !ev.target?.closest?.("[data-inline-box], [data-toggle-inline]")) lastInlineFocusMeta = null;
+    if (lastInlineFocusMeta && !ev.target?.closest?.("[data-inline-box], [data-toggle-inline], #cite-suggest")) lastInlineFocusMeta = null;
   }, { capture: true, passive: true });
   document.addEventListener("pointerup", () => {
     if (calicoInlinePointerDown) {
@@ -2424,7 +2425,7 @@
     const box = ev.target?.closest?.("form.reply-inline[data-inline-box]");
     if (!box) {
       clearCalicoInlineFocusHold();
-      if (lastInlineFocusMeta && !ev.target?.closest?.("[data-toggle-inline]")) lastInlineFocusMeta = null;
+      if (lastInlineFocusMeta && !ev.target?.closest?.("[data-toggle-inline], #cite-suggest")) lastInlineFocusMeta = null;
       return;
     }
     const inlineBtn = ev.target.closest?.("button[data-inline-send], button[data-inline-attach], button[data-inline-quote-clear], button[data-inline-file-rm], button[data-draft-img]");
@@ -2447,6 +2448,7 @@
     if (!inp) return;
     const id = inp.dataset.inlineInput;
     const ime = trackIME(inp);
+    if (handleSuperCiteSuggestKeydown(ev, ime, inp)) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
       if (isIMEComposing(ev, ime)) return;
       if (isPostCompositionSafariEnter(ev, ime)) {
@@ -2475,7 +2477,7 @@
     if (window.getSelection?.()?.toString?.().trim()) return;
     const t = ev.target;
     if (t?.tagName === "INPUT" && t.type === "file") return;
-    if (t?.closest?.("form.reply-inline[data-inline-box], [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new, #lightbox")) return; // a preview of its images too
+    if (t?.closest?.("form.reply-inline[data-inline-box], #cite-suggest, [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new, #lightbox")) return; // a preview of its images too
     const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
     const sel = `form.reply-inline[data-inline-box="${escId}"]`;
     const boxes = [

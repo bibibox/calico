@@ -1115,6 +1115,7 @@
     if (!form || !input) return;
     const send = (typeof $(".send", form) === "object" && $(".send", form)) || (form.querySelector ? form.querySelector(".send") : null);
     const gated = phase === "pick" || phase === "none" || phase === "fail";
+    for (const b of form.querySelectorAll?.(".cite-mark") || []) b.disabled = gated;
     if (gated) {
       const ph = ONB_COMPOSER_PH[phase];
       input.disabled = true;

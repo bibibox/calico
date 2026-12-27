@@ -492,7 +492,7 @@
           <button type="button" class="cub-undo" id="chat-undo-btn" tabindex="-1" data-i18n="calico.deleteUndo">撤销</button>
         </div>
         <div class="cite-suggest-wrap" id="cite-suggest-wrap">
-          <div class="cite-suggest" id="cite-suggest" role="listbox" data-i18n-aria="calico.citeSuggestAria" aria-label="引用历史消息" hidden></div>
+          <div class="cite-suggest" id="cite-suggest" role="listbox" data-i18n-aria="calico.citeSuggestAria" aria-label="引用话题或消息" hidden></div>
         </div>
         <div class="cbox">
           <div class="re-draft" id="re-draft" hidden><span class="re-who">Calico</span><span class="re-topic" hidden></span><span class="re-t"></span><button type="button" data-i18n-title="calico.unquote" data-i18n-aria="calico.unquote" title="不引用了" aria-label="不引用了">×</button></div>
@@ -500,6 +500,8 @@
           <textarea id="super-input" rows="1" data-i18n-placeholder="calico.inputPlaceholder" placeholder="告诉 Calico 你要做什么…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button type="button" class="icon-btn cite-mark" data-mark="#" aria-controls="cite-suggest" aria-expanded="false" data-i18n-title="calico.refHashTip" data-i18n-aria="calico.refHashTip" title="引用话题或消息 (#)" aria-label="引用话题或消息 (#)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.75 4.7 13.25M11.3 2.75 9.8 13.25M2.75 6.1h10.5M2.25 9.9h10.5"/></svg></button>
+            <button type="button" class="icon-btn cite-mark" data-mark="@" aria-controls="cite-suggest" aria-expanded="false" data-i18n-title="calico.refAtTip" data-i18n-aria="calico.refAtTip" title="引用会话 (@)" aria-label="引用会话 (@)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.55"/><path d="M10.55 8v.6a1.8 1.8 0 0 0 3.6 0V8a6.15 6.15 0 1 0-2.5 4.96"/></svg></button>
             <div class="chips is-collapsed" id="t-bar" hidden>
               <button type="button" class="dispatch-pill" id="t-toggle" aria-expanded="false" aria-controls="t-controls" data-i18n-title="calico.dispatchTitle" title="按记忆偏好优先；点击可临时指定本次派活目标">
                 <span class="dp-lbl" id="t-toggle-lbl" data-i18n="calico.dispatchDefault">派活 · 默认</span>

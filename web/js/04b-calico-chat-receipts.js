@@ -135,6 +135,7 @@
         }
       }
     }
+    if (isSuperCiteSuggestOpen()) placeCiteSuggest(); // a comment's list keeps to its box, or shuts with it
     return active;
   }
   function focusInlineDecisionInput(id, opts = {}) {

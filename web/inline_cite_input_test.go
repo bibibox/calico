@@ -308,6 +308,7 @@ function createEnv(opts = {}) {
         while (cur) { if (cur === el) return true; cur = cur.parentElement; }
         return false;
       },
+      before(n) { el.parentElement.insertBefore(n, el); },
       insertBefore(child, ref) {
         if (!ref) return el.appendChild(child);
         if (child.parentElement) child.parentElement.removeChild(child);
@@ -451,6 +452,12 @@ function createEnv(opts = {}) {
   cbox.appendChild(reDraft);
   cbox.appendChild(superInput);
   cbox.appendChild(sendBtn);
+  const citeMarks = ["#", "@"].map((mark) => {
+    const b = makeEl("", "BUTTON");
+    b.className = "cite-mark";
+    b.dataset.mark = mark;
+    return cbox.appendChild(b), b;
+  });
   superComposer.appendChild(superJump);
   superComposer.appendChild(pendingWrap);
   superComposer.appendChild(citeSuggestWrap);
@@ -604,6 +611,9 @@ function createEnv(opts = {}) {
     "    composerMenus: () => window.__calicoComposerMenus,",
     "    setSessions: (o) => { state.agents = o.agents || []; ext = o.ext || []; hist = o.hist || []; },",
     "    renderSide: () => renderSide(),",
+    "    openInlineAt: (id, inp) => { openInlineDecisionId = id; if (inp) bindInlineCiteSuggest(inp); },",
+    "    scroller: () => viewScroller('calico'),",
+    "    applyOnbComposer: (p) => applyOnbComposer(p),",
     "    extractSessionCiteTrigger: (v, s, e) => extractSessionCiteTrigger(v, s, e),",
     "    extractCiteTrigger: (v, s, e, h) => extractCiteTrigger(v, s, e, h),",
     "    mainCite: () => superInputEl()._cite,",
@@ -698,6 +708,7 @@ function createEnv(opts = {}) {
     cmds: () => apiCalls.filter((c) => c.url.startsWith("/api/session/")).map((c) => { const b = JSON.parse(c.body); return [c.url.slice(13), b.target, b.input]; }),
     getSubmitCount: () => submitCount,
     getFocusCalls: () => focusCalls,
+    citeMarks,
     advanceNow: (ms) => { fakeNow += ms; },
     runDueTimers: () => {
       for (const [id, t] of [...timers]) {
@@ -1041,7 +1052,7 @@ function createEnv(opts = {}) {
   assert.equal(citeBtnEn.getAttribute("aria-label"), "Cite with #", "English switch updates .cite-act-btn aria-label in place");
   assert.equal(citeBtnEnUser.title, "Cite with #", "English switch updates user .cite-act-btn tooltip in place");
   assert.equal(citeBtnEnUser.getAttribute("aria-label"), "Cite with #", "English switch updates user .cite-act-btn aria-label in place");
-  assert.equal(E.citeSuggest.getAttribute("aria-label"), "Cite earlier message", "English switch updates listbox aria-label");
+  assert.equal(E.citeSuggest.getAttribute("aria-label"), "Cite a topic or message", "English switch updates listbox aria-label");
 
   // Zero network requests triggered by any cite/autocomplete operation!
   assert.equal(E.apiCalls.length, callsAtStart, "inline cite button and # autocomplete must fire zero network requests");
@@ -1207,6 +1218,82 @@ const section6 = (async () => {
   assert.deepEqual([...T.getCiteSuggestState().ids], ["p:w2:p1", "x:codex-run@mac2", "x:codex-out", "h:h13", "h:h14"], "each conversation once");
   E.typeInput("");
 })();
+
+// ─── 6b. # lists topics over messages, in a comment's box too; the # and @ buttons ───
+{
+  const E = createEnv({ lang: "zh" });
+  const { T } = E, at = (m) => "2026-12-14T03:" + m + ":00.000Z";
+  T.setView("calico");
+  const msg = (n, topic, text) => ({ id: "e" + n, role: "calico", topic, text, at: at(10 + n) });
+  T.applyLiveSuper({
+    router: { alive: true, status: "idle" }, workers: [], pending: [], pinned: [],
+    entries: [msg(1, "灰度发布", "放量到 10%"), msg(2, "灰度发布", "放量到 20%"), msg(3, "搜索性能", "P99 降了"), msg(4, "旧事", "做完了"), msg(5, "", "随口一说")],
+    topics: [{ root_id: "e3", latest_id: "e3", latest_at: at(13), topic: "搜索性能", preview: "P99 降了", total_count: 1 }],
+    threads: [
+      { root_id: "e3", latest_id: "e3", latest_at: at(13), topic: "搜索性能", total_count: 1 },
+      { root_id: "e1", latest_id: "e2", latest_at: at(12), topic: "灰度发布", preview: "放量到 20%", total_count: 2, pinned: true },
+      { root_id: "e4", latest_id: "e4", latest_at: at(14), topic: "旧事", total_count: 1, closed: true },
+      { root_id: "e5", latest_id: "e5", latest_at: at(15), title: "随口一说", total_count: 1 },
+    ],
+  });
+  const shown = () => ({ ids: [...T.getCiteSuggestState().ids], secs: [...E.citeSuggest.innerHTML.matchAll(/cite-suggest-sec"[^>]*>([^<]*)/g)].map((m) => m[1]) });
+  E.typeInput("#");
+  assert.deepEqual(shown(), { ids: ["topic:e3", "topic:e1", "e5", "e4", "e1"], secs: ["话题", "消息"] },
+    "active topics first; none closed, none that is one unnamed message; a topic's latest message is not listed again");
+  E.typeInput("#随口");
+  assert.deepEqual(shown(), { ids: ["e5"], secs: [] }, "messages alone need no heading");
+  E.typeInput("继续 #灰度");
+  E.keydownInput("Enter");
+  assert.equal(E.superInput.value, "继续 [灰度发布](#e2) ", "a topic is cited by its latest message");
+
+  const [hash, session] = E.citeMarks, press = (b) => { E.superInput.selectionStart = E.superInput.selectionEnd = E.superInput.value.length; b.dispatchEvent({ type: "click", target: b }); };
+  E.typeInput("看下");
+  press(hash);
+  assert.deepEqual([E.superInput.value, T.isSuperCiteSuggestOpen(), hash.getAttribute("aria-expanded")], ["看下 #", true, "true"]);
+  press(hash);
+  assert.deepEqual([E.superInput.value, T.isSuperCiteSuggestOpen(), hash.getAttribute("aria-expanded")], ["看下 #", false, "false"], "pressed again: shut, the draft as it is");
+  press(hash);
+  assert.deepEqual([E.superInput.value, T.isSuperCiteSuggestOpen()], ["看下 #", true], "and open again, no second #");
+  E.typeInput("看下");
+  press(session);
+  assert.deepEqual([E.superInput.value, T.isSuperCiteSuggestOpen()], ["看下", false], "@ with no session to cite types nothing");
+  T.setSessions({ hist: [{ id: "h7", kind: "claude", session: "c0ffee-ended", title: "缓存策略", ended: at(1) }] });
+  press(session);
+  assert.deepEqual([E.superInput.value, shown().ids], ["看下 @", ["h:h7"]]);
+  E.typeInput("");
+
+  T.applyOnbComposer("none"); // no engine yet: the composer is locked, and they with it
+  assert.deepEqual(E.citeMarks.map((b) => b.disabled), [true, true]);
+  T.applyOnbComposer("inactive");
+  assert.deepEqual(E.citeMarks.map((b) => b.disabled), [false, false]);
+
+  // A comment's box: topics and messages by #, over the page; @ stays as typed.
+  const box = E.makeEl("", "FORM"), inp = E.makeEl("", "TEXTAREA"), rect = (top, bottom) => () => ({ top, bottom, left: 200, right: 1000, width: 800, height: bottom - top });
+  box.dataset.inlineBox = inp.dataset.inlineInput = "e3";
+  box.appendChild(inp);
+  E.superThread.appendChild(box);
+  box.closest = (s) => (s === "#td-body" ? null : box);
+  inp.closest = () => box;
+  Object.defineProperty(inp, "isConnected", { value: true });
+  box.getBoundingClientRect = rect(300, 340);
+  T.scroller().getBoundingClientRect = rect(60, 700);
+  T.openInlineAt("e3", inp);
+  const type = (v) => { inp.value = v; inp.selectionStart = inp.selectionEnd = v.length; inp.dispatchEvent({ type: "input", target: inp }); };
+  type("参考 @");
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "@ is not for comments");
+  type("参考 #灰度");
+  const wrap = E.citeSuggest.parentElement;
+  assert.deepEqual([T.isSuperCiteSuggestOpen(), wrap.classList.contains("is-floating"), wrap.parentElement === E.body], [true, true, true]);
+  E.citeSuggest.dispatchEvent({ type: "click", target: E.citeSuggest.querySelector(".cite-suggest-item"), preventDefault() {}, stopPropagation() {} });
+  assert.equal(inp.value, "参考 [灰度发布](#e2) ");
+  type("参考 #灰度");
+  T.openInlineAt(null); // the card was settled elsewhere: its box goes with the next render
+  box.getBoundingClientRect = rect(0, 0);
+  T.renderSuper({});
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "the list goes with its box");
+  E.typeInput("#");
+  assert.deepEqual([wrap.classList.contains("is-floating"), wrap.parentElement === E.superComposer], [false, true], "back above the composer");
+}
 
 // ─── 7. Unlisted @ reference: read-only by exact kind, full id and machine; stale replies isolated ───
 section6.then(async () => {

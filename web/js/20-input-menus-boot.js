@@ -5680,6 +5680,7 @@
   const CITE_LABEL_MAX_UNITS = 1200;
   const CITE_LABEL_CLAUSE_MIN_UNITS = 600;
   const CITE_SUGGEST_MAX_ITEMS = 7;
+  const ICON_CITE_SUGGEST_TOPIC = `<svg class="cs-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8 4.8 13.2M11.2 2.8 9.8 13.2M2.8 6.1h10.4M2.3 9.9h10.4"/></svg>`;
   const ICON_CITE_SUGGEST_ARROW = `<svg class="cs-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 11.2 4.8 4.8"/><path d="M9.6 4.8H4.8v4.8"/></svg>`;
   const CITE_GENERIC_TOPICS = new Set(["话题线", "thread", "calico"]);
 
@@ -5898,7 +5899,7 @@
     return { start: start - query.length - 1, end: start, query, mark: "@" };
   }
   const extractCiteTrigger = (value, caretPos, selectionEnd, hash = false) =>
-    (hash && extractHashCiteTrigger(value, caretPos, selectionEnd)) || extractSessionCiteTrigger(value, caretPos, selectionEnd);
+    (hash && extractHashCiteTrigger(value, caretPos, selectionEnd)) || (hash === "only" ? null : extractSessionCiteTrigger(value, caretPos, selectionEnd));
 
   function sessionCiteTarget(src) {
     if (!src || src.hub) return "";
@@ -5935,6 +5936,50 @@
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  function citeSummaryAddsNothing(label, summary) {
+    const lbl = normalizeThreadCompareText(label), sum = normalizeThreadCompareText(summary);
+    return !summary || !!(lbl && sum && lbl.includes(sum));
+  }
+  // `#` lists topics too, each cited by its latest message: with no query the ones in motion first, else the best match.
+  function rankTopicCiteCandidates(query) {
+    const squash = (s) => s.replace(/[\s#\-_:/`*]+/g, "");
+    const q = String(query ?? "").trim().toLowerCase(), compactQ = squash(q);
+    const active = sup?.topics || [], seen = new Set(), scored = [];
+    [...active, ...(sup?.threads || [])].forEach((t, i) => {
+      const id = [t?.latest_id, t?.root_id].find((x) => /^e\d+$/.test(x || "") && !isPendingChatDelete(x));
+      const topic = isUsableCiteTopic(t?.topic || t?.title), key = normalizeTopicKey(topic);
+      if (!id || !topic || t.closed || seen.has(t.root_id) || seen.has(key)) return;
+      if (!t.topic && !(t.total_count > 1)) return; // a message on its own: it is under messages
+      seen.add(t.root_id).add(key);
+      const label = clipCiteLabel(topic), names = [label, topic, cleanTopicText(t.full_title || t.title || "")].map((s) => s.toLowerCase());
+      const isPending = !!(t.pending_kind || t.pending_ids?.length);
+      const moving = !!(t.router_busy || t.active_workers?.length || t.has_waiting_timer || t.stuck);
+      let score = 0;
+      if (!q) score = (moving ? 8 : 0) + (t.pinned ? 4 : 0) + (isPending ? 3 : 0) + (i < active.length ? 10 : 0);
+      else {
+        if (names[0] === q || names[1] === q) score = 120;
+        else if (names.some((s) => s.startsWith(q))) score = 100;
+        else if (names.some((s) => s.includes(q))) score = 80;
+        else if (compactQ.length >= 2 && names.some((s) => squash(s).includes(compactQ))) score = 65;
+        else return;
+        score += (isPending ? 6 : 0) + (moving ? 4 : 0) + (t.pinned ? 2 : 0) + (i < active.length ? 2 : 0);
+      }
+      const summary = citeEntrySummary(t.preview || "");
+      scored.push({
+        kind: "topic",
+        id: "topic:" + (t.root_id || id),
+        target: id,
+        label,
+        summary: citeSummaryAddsNothing(label, summary) ? "" : summary,
+        when: t.latest_at ? sepTime(t.latest_at) : "",
+        isPending,
+        score,
+        atMs: toValidTs(t.latest_at),
+      });
+    });
+    return scored.sort((a, b) => b.score - a.score || b.atMs - a.atMs).slice(0, q ? 5 : 4);
   }
 
   function rankCiteCandidates(entries, query, opts = null) {
@@ -5986,10 +6031,7 @@
         if (!score) continue;
         if (isPending) score += 6;
       }
-      const normLbl = typeof normalizeThreadCompareText === "function" ? normalizeThreadCompareText(label) : label.toLowerCase();
-      const normSum = typeof normalizeThreadCompareText === "function" ? normalizeThreadCompareText(summary) : summary.toLowerCase();
-      const redundant = !summary || (normLbl && normSum && (normSum === normLbl || (normLbl.includes(normSum) && normSum.length <= normLbl.length)));
-      const displaySummary = redundant
+      const displaySummary = citeSummaryAddsNothing(label, summary)
         ? (e.role === "user" ? tx("common.you", "你") : (typeof identityDisplayName === "function" ? identityDisplayName() : "Calico"))
         : summary;
       scored.push({
@@ -6008,7 +6050,14 @@
     return scored.slice(0, limit);
   }
 
-  const citeSuggestState = {
+  // Topics, then messages, less the ones the topics listed are cited by.
+  function rankHashCiteCandidates(query) {
+    const topics = rankTopicCiteCandidates(query), limit = !topics.length ? CITE_SUGGEST_MAX_ITEMS : query ? 5 : 4;
+    const msgs = rankCiteCandidates(typeof allKnownEntries === "function" ? allKnownEntries() : [], query, { limit: limit + topics.length });
+    return [...topics, ...msgs.filter((m) => !topics.some((t) => t.target === m.id)).slice(0, limit)];
+  }
+
+  var citeSuggestState = { // var: a render can ask before this line has run
     open: false,
     items: [],
     activeIdx: 0,
@@ -6051,7 +6100,7 @@
   }
 
   function isSuperCiteSuggestOpen() {
-    return !!citeSuggestState.open && citeSuggestState.items.length > 0;
+    return !!citeSuggestState?.open && citeSuggestState.items.length > 0;
   }
 
   function closeSuperCiteSuggest(opts = null) {
@@ -6074,8 +6123,34 @@
       inp.setAttribute?.("aria-expanded", "false");
       inp.removeAttribute?.("aria-activedescendant");
     }
+    syncCiteMarkButtons();
     if (typeof syncComposerSuggest === "function") syncComposerSuggest({ ui: 1 });
     return wasOpen;
+  }
+  function openCiteMark() {
+    return isSuperCiteSuggestOpen() && citeSuggestState.input === superInputEl() ? citeSuggestState.trigger.mark || "#" : "";
+  }
+  function syncCiteMarkButtons() {
+    for (const b of $("#super-composer")?.querySelectorAll?.(".cite-mark") || []) {
+      const on = b.dataset.mark === openCiteMark();
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-expanded", String(on));
+    }
+  }
+  // The # and @ buttons of Calico's composer: as if the mark was typed at the caret. Pressed again, the list shuts.
+  function pressCiteMark(mark) {
+    const inp = superInputEl(), start = inp.selectionStart, end = inp.selectionEnd, before = inp.value.slice(0, start);
+    const typed = extractCiteTrigger(inp.value, start, end, true);
+    if (openCiteMark() === mark) closeSuperCiteSuggest({ dismissAt: citeSuggestState.trigger.start });
+    else if (mark === "@" && !rankSessionCiteCandidates("", 1).length) toast(tx("calico.refAtNone", "还没有可以引用的会话"));
+    else if (typed && (typed.mark || "#") === mark) {
+      closeSuperCiteSuggest({ clearDismiss: true });
+      syncSuperCiteSuggest({ force: true }, inp);
+    } else {
+      const insert = (before && !/\s$/.test(before) ? " " : "") + mark;
+      applySuperInputCiteValue(inp, { value: before + insert + inp.value.slice(end), caret: start + insert.length, from: start, to: end, insert });
+    }
+    inp.focus({ preventScroll: true });
   }
 
   function updateCiteSuggestActiveDOM(opts = null) {
@@ -6108,21 +6183,23 @@
       closeSuperCiteSuggest();
       return;
     }
-    const ariaLbl = citeSuggestState.trigger?.mark === "@" ? tx("calico.citeSessionAria", "引用会话") : tx("calico.citeSuggestAria", "引用历史消息");
+    const ariaLbl = citeSuggestState.trigger?.mark === "@" ? tx("calico.citeSessionAria", "引用会话") : tx("calico.citeSuggestAria", "引用话题或消息");
     if (pop.getAttribute?.("aria-label") !== ariaLbl) pop.setAttribute?.("aria-label", ariaLbl);
-    const html = citeSuggestState.items.map((item, i) => {
+    const html = citeSuggestState.items.map((item, i, all) => {
+      const sec = all[0].kind !== "topic" || (i && all[i - 1].kind === item.kind) ? "" // headed only when topics lead the list
+        : `<div class="cite-suggest-sec" role="presentation">${esc(item.kind === "topic" ? tx("calico.citeSecTopics", "话题") : tx("calico.citeSecMessages", "消息"))}</div>`;
       const on = i === citeSuggestState.activeIdx;
       const optId = `cite-suggest-opt-${i}`;
       const dot = item.isPending ? `<span class="cite-pending-dot" aria-hidden="true"></span>` : "";
       const sum = item.summary ? `<span class="cs-sum">${esc(item.summary)}</span>` : "";
       const when = item.when ? `<span class="cs-time">${esc(item.when)}</span>` : "";
-      return `<button type="button" role="option" id="${optId}" class="cite-suggest-item${on ? " is-active" : ""}" data-cite-idx="${i}" data-cite-id="${esc(item.id)}" aria-selected="${on ? "true" : "false"}" tabindex="-1">${ICON_CITE_SUGGEST_ARROW}<span class="cs-lbl">${esc(item.label)}</span>${dot}${sum}${when}</button>`;
+      return `${sec}<button type="button" role="option" id="${optId}" class="cite-suggest-item${on ? " is-active" : ""}" data-cite-idx="${i}" data-cite-id="${esc(item.id)}" aria-selected="${on ? "true" : "false"}" tabindex="-1">${item.kind === "topic" ? ICON_CITE_SUGGEST_TOPIC : ICON_CITE_SUGGEST_ARROW}<span class="cs-lbl">${esc(item.label)}</span>${dot}${sum}${when}</button>`;
     }).join("");
     pop.innerHTML = html;
-    // One list, above the box of the composer it is for (placeCiteSuggest: the new chat's).
+    // One list, above the box of the composer it is for (placeCiteSuggest: the new chat's, a comment's).
     const form = inp?._cite?.form, wrap = $("#cite-suggest-wrap");
     if (form && wrap && wrap.parentElement !== form) form.querySelector(".cbox")?.before(wrap);
-    placeCiteSuggest(form);
+    if (!placeCiteSuggest()) return;
     syncElVH(pop);
     pop.hidden = false;
     if (inp) {
@@ -6131,18 +6208,26 @@
       inp.setAttribute?.("aria-expanded", "true");
       inp.setAttribute?.("aria-activedescendant", `cite-suggest-opt-${citeSuggestState.activeIdx}`);
     }
+    syncCiteMarkButtons();
     if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
   // The new chat's box sits in a scrolling page: there the list opens where more of it shows, above the box or below
-  // it (is-below), no taller than that, and follows the page as it scrolls or resizes. Elsewhere: above, as styled.
-  function placeCiteSuggest(form = citeSuggestState.input?._cite?.form) {
-    const pop = $("#cite-suggest"), wrap = $("#cite-suggest-wrap"), page = form?.closest?.(".nc-body"), cbox = form?.querySelector?.(".cbox");
-    if (!pop || !wrap) return;
+  // it (is-below), no taller than that, and follows the page as it scrolls or resizes. So it does for a comment on a
+  // message, over the page (is-floating): what scrolls would cut it off there. Its box gone or out of sight, it shuts
+  // (false). Elsewhere: above, as styled.
+  function placeCiteSuggest() {
+    const inp = citeSuggestState.input, form = inp?._cite?.form, comment = form ? null : inp?.closest?.("[data-inline-box]");
+    const pop = $("#cite-suggest"), wrap = $("#cite-suggest-wrap"), cbox = comment || form?.querySelector?.(".cbox");
+    const page = comment ? comment.closest("#td-body") || viewScroller("calico") : form?.closest?.(".nc-body");
+    if (!pop || !wrap) return false;
+    wrap.classList?.toggle?.("is-floating", !!comment);
+    if (!comment) wrap.style?.removeProperty?.("inset");
     if (!page || !cbox) {
+      if (!form) closeSuperCiteSuggest({ clearDismiss: true });
       wrap.classList?.remove?.("is-below");
       pop.style.removeProperty?.("--cite-room");
-      return;
+      return !!form;
     }
     if (!page._citeFollow) {
       page._citeFollow = () => { if (isSuperCiteSuggestOpen()) placeCiteSuggest(); };
@@ -6150,14 +6235,22 @@
       addEventListener("resize", page._citeFollow, { passive: true });
     }
     const p = page.getBoundingClientRect(), b = cbox.getBoundingClientRect(), above = b.top - p.top - 16, below = p.bottom - b.bottom - 16;
-    const down = above < 96 && below > above;
-    if (down !== (wrap.previousElementSibling === cbox)) (down ? cbox.after(wrap) : cbox.before(wrap));
+    const down = comment ? below > 240 || below > above : above < 96 && below > above; // a comment's: off the message it is on
+    if (comment) {
+      if (!b.height || b.bottom < p.top || b.top > p.bottom) {
+        closeSuperCiteSuggest({ clearDismiss: true });
+        return false;
+      }
+      if (wrap.parentElement !== document.body) document.body.append(wrap);
+      wrap.style.inset = `${down ? b.bottom : b.top}px ${document.documentElement.clientWidth - b.right}px auto ${b.left}px`;
+    } else if (down !== (wrap.previousElementSibling === cbox)) (down ? cbox.after(wrap) : cbox.before(wrap));
     wrap.classList.toggle("is-below", down);
     pop.style.setProperty("--cite-room", Math.max(44, down ? below : above) + "px"); // 44: one row, never none
     // Shrunk, the list keeps its active item in view (Enter takes that one); itself only, not the page.
     const act = pop.querySelector?.(".cite-suggest-item.is-active");
     if (act && act.offsetTop + act.offsetHeight > pop.scrollTop + pop.clientHeight) pop.scrollTop = act.offsetTop + act.offsetHeight - pop.clientHeight;
     else if (act && act.offsetTop < pop.scrollTop) pop.scrollTop = act.offsetTop;
+    return true;
   }
 
   // res: insertCiteTokenIntoValue's. In an editor it goes in as an edit (undo, folds and pills kept), else by value.
@@ -6177,7 +6270,7 @@
 
   // A cite edit tells the composer as typing does (bindComposer: size, draft, typing pulse; the list).
   function syncSuperInputCiteValue(inp) {
-    grow(inp);
+    if (!inp.dataset?.inlineInput) grow(inp);
     try {
       if (typeof Event === "function" && typeof inp.dispatchEvent === "function") {
         inp.dispatchEvent(new Event("input", { bubbles: true }));
@@ -6280,9 +6373,7 @@
       return false;
     }
     citeSuggestState.dismissedHashPos = -1;
-    const items = trig.mark === "@"
-      ? rankSessionCiteCandidates(trig.query)
-      : rankCiteCandidates(typeof allKnownEntries === "function" ? allKnownEntries() : [], trig.query, { limit: CITE_SUGGEST_MAX_ITEMS });
+    const items = trig.mark === "@" ? rankSessionCiteCandidates(trig.query) : rankHashCiteCandidates(trig.query);
     if (!items.length) {
       closeSuperCiteSuggest();
       return false;
@@ -6295,7 +6386,7 @@
     citeSuggestState.items = items;
     citeSuggestState.activeIdx = keepIdx >= 0 ? keepIdx : 0;
     citeSuggestState.activeMenuKind = "cite";
-    if (pendingOpen) {
+    if (pendingOpen && c.form) {
       pendingOpen = false;
       renderPendingBar({ skipJump: true });
     }
@@ -6305,7 +6396,7 @@
       }
     } catch {}
     renderSuperCiteSuggest();
-    return true;
+    return isSuperCiteSuggestOpen();
   }
 
   function syncSuperCiteSuggestLang() {
@@ -6360,8 +6451,9 @@
     return false;
   }
 
-  // `@` (and with hash `#`, for Calico's messages) opens the list in this composer; its keys go through bindComposer.
-  // c: { form, hash, choose (Enter and Tab pick only an item picked out first), active () }.
+  // `@` (and with hash `#`, for Calico's topics and messages) opens the list in this composer; its keys go through
+  // bindComposer. c: { form (none: a comment's box, over the page), hash ("only": no `@`), choose (Enter and Tab pick
+  // only an item picked out first), active () }.
   function bindCiteSuggest(inp, c) {
     const pop = $("#cite-suggest");
     if (!inp || !pop || inp._cite) return;
@@ -6397,6 +6489,10 @@
     });
   }
 
+  function bindInlineCiteSuggest(inp) {
+    bindCiteSuggest(inp, { hash: "only", active: () => inp.isConnected && openInlineDecisionId === inp.dataset.inlineInput });
+  }
+
   function initSuperCiteSuggest() {
     if (citeSuggestState.bound) return;
     citeSuggestState.bound = true;
@@ -6407,11 +6503,11 @@
     // An agent's pane of this Hub (in its editor; a shell's textarea takes `@` as typed, a linked Hub's IDs are its own).
     bindCiteSuggest(paneInputEl(), { form: $("#composer"), choose: true, active: () => view === "pane" && !!paneInputEl().editor && !find(current)?.hub });
 
-    pop.addEventListener("mousedown", (ev) => {
-      if (ev.target?.closest?.(".cite-suggest-item")) {
-        ev.preventDefault();
-      }
-    });
+    for (const b of $("#super-composer")?.querySelectorAll?.(".cite-mark") || []) {
+      b.addEventListener("mousedown", (ev) => ev.preventDefault()); // the caret stays
+      b.addEventListener("click", () => pressCiteMark(b.dataset.mark));
+    }
+    pop.addEventListener("mousedown", (ev) => ev.preventDefault());
     pop.addEventListener("pointerdown", () => {
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       citeSuggestState.pointerInside = true;
@@ -6454,7 +6550,7 @@
     document.addEventListener("pointerdown", (ev) => {
       if (!isSuperCiteSuggestOpen()) return;
       const t = ev.target, inp = citeSuggestState.input;
-      if (pop.contains?.(t) || t === inp || inp?.contains?.(t)) return;
+      if (pop.contains?.(t) || t === inp || inp?.contains?.(t) || t?.closest?.(".cite-mark")) return;
       citeSuggestState.pointerInside = false;
       citeSuggestState.pointerInsideUntil = 0;
       closeSuperCiteSuggest({ clearDismiss: true });

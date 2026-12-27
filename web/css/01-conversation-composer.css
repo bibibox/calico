@@ -4503,12 +4503,16 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   }
 }
 .cite-suggest-wrap.is-below .cite-suggest { top: 8px; bottom: auto; transform-origin: top center; } /* placeCiteSuggest */
+.cite-suggest-wrap.is-floating { position: fixed; z-index: var(--z-sel-quote); }
+.cite-suggest-wrap.is-floating .cite-suggest { box-shadow: var(--shadow); }
 @keyframes cite-suggest-up {
   from { opacity: 0; transform: translateY(4px); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .cite-suggest { animation: cite-suggest-up .12s var(--ease-out-expo); }
 }
+.cite-suggest-sec { padding: 4px 9px 2px; font: 500 11px/1.25 var(--sans); color: var(--fg-3); user-select: none; }
+.cite-suggest-sec:not(:first-child) { margin-top: 3px; padding-top: 6px; border-top: 1px solid var(--line); }
 .cite-suggest-item {
   display: flex;
   align-items: center;
@@ -4705,7 +4709,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cbar .chips > * { flex: none; }
 .cbar .chips > .dispatch-pill { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; }
 .cbar .chips:not(.is-collapsed) > .dispatch-pill { flex: none; }
-.cbar > .send, .cbar > .attach { flex: none; }
+.cbar > .send, .cbar > .attach, .cbar > .cite-mark { flex: none; }
+.cbar > .cite-mark { color: var(--fg-3); }
+.cbar > .cite-mark:disabled { opacity: .4; background: none; cursor: default; }
+.cbar > .cite-mark:not(:disabled):is(:hover, .is-active) { color: var(--fg); background: var(--st-tint); }
+.cbar > .cite-mark svg { width: 16px; height: 16px; stroke-width: 1.45; }
 .dispatch-pill {
   display: inline-flex; align-items: center; gap: 4px;
   min-block-size: 28px; max-inline-size: min(260px, 56vw); min-inline-size: 0;
