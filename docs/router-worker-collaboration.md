@@ -31,7 +31,7 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 
 三个文件都是指向 `ROUTER.md` 的软链接，利用不同 Agent 原生加载项目指令的能力。文件系统不支持软链接时，Calico 会写入同样内容的副本。
 
-[`routerDoc` 模板](../internal/calico/cli.go#L2669)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1582) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
+[`routerDoc` 模板](../internal/calico/cli.go#L2673)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1591) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
 
 常驻指令只保留每一轮都用得上的规则。富文本语法、外发审批参数等细节放在 `calico <命令> --help` 里，用到时再查。
 
@@ -114,7 +114,9 @@ only what is pending.
 | `calico reply --check --remind "in 2h"` | 同时设好提醒，直接进小本本的「待处理」。到点会叫醒主助手跟进，事项处理后提醒自动作废。`--opt` 也能带 `--remind` |
 | `calico reply --suggest "跑一下回归"` | 在回复下方给出一句可能的追问，点击或按 Tab 填进输入框，由用户自己发送。不能和 `--opt`、`--check` 同用 |
 | `calico reply --copy-open` | 回复是给外部聊天用的草稿时，显示「复制并打开」按钮，默认不显示 |
-| `calico spawn` | 创建 Worker |
+| `calico reply --topic "查询计划" --summary "等合入"` | 顺便给话题记一句当前进展，显示在「今日」页 |
+| `calico topic update <话题> --summary "..."` | 只更新这句进展，不发消息，传空字符串则清除。`topic close` 也能带 `--summary`，记下收尾时的结论 |
+| `calico spawn` | 创建 Worker。`--machine auto` 会选负载最低的机器，不写则按设置里的默认机器 |
 | `calico spawn --resume` | 恢复已停止的 Worker。加 `--or-send` 时，如果它还在运行，就把任务直接发给它 |
 | `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话。`--interrupt` 先打断正在进行的一轮，再立即送达 |
 | `calico answer` | 操作 Worker 遇到的交互式确认框 |
@@ -157,7 +159,7 @@ Worker 名字可以复用，单写 `memory-dev` 只显示文字。执行 `spawn 
 
 这也解释了为什么主助手知道要检查 Worker 的结果、什么时候停掉 Worker、什么时候应该询问用户。
 
-如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L1464)。
+如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L1473)。
 
 ```text
 ROUTER.md changed (a new Calico build or new settings). Re-read it now and work by it from here on. Nothing to tell the human.
@@ -165,7 +167,7 @@ ROUTER.md changed (a new Calico build or new settings). Re-read it now and work 
 
 ## 二、主助手第一次启动时会收到什么？
 
-除了常驻的 `ROUTER.md`，Calico 在一个全新主会话第一次投递消息时，还会加上一段[启动提示](../internal/calico/memory.go#L3143)。
+除了常驻的 `ROUTER.md`，Calico 在一个全新主会话第一次投递消息时，还会加上一段[启动提示](../internal/calico/memory.go#L3172)。
 
 假设你在主对话里问了这样一个问题。
 
@@ -218,7 +220,7 @@ files only on demand. Then handle the events below.
 
 主助手的上下文快满时，Calico 会让它先交接，再换一个新会话。空闲时会提前换：用到换会话上限的 78% 且空闲 5 分钟以上（提示词缓存有效期更长时等到缓存过期），或者用到 85% 且空闲 2 分钟以上。
 
-交接时主助手会收到[这样一段话](../internal/calico/handover.go#L1760)。
+交接时主助手会收到[这样一段话](../internal/calico/handover.go#L1767)。
 
 ```text
 [calico] Handover. 80% full (about 160K tokens); rotating. Save unsaved
@@ -274,7 +276,7 @@ calico reply --re t101 --topic "项目记忆" \
 
 这里有两个不同的编号。`e81` 标识聊天记录中的一条消息，`t101` 标识 Calico 把这件事交给模型处理的事件。回复时可以用 `--re t101` 指向事件。
 
-Go 程序把消息记成[待投递的事件](../internal/calico/super.go#L2221)，[拼好提示词](../internal/calico/super_delivery.go#L763)，再[通过 herdr 投递给对应的 Agent](../internal/calico/super_delivery.go#L1262)。Agent 在 Shell 里执行 `calico reply` 时，[CLI 会把回复发回 Hub](../internal/calico/cli.go#L523)。
+Go 程序把消息记成[待投递的事件](../internal/calico/super.go#L2656)，[拼好提示词](../internal/calico/super_delivery.go#L881)，再[通过 herdr 投递给对应的 Agent](../internal/calico/super_delivery.go#L1511)。Agent 在 Shell 里执行 `calico reply` 时，[CLI 会把回复发回 Hub](../internal/calico/cli.go#L621)。
 
 ## 四、引用其他会话时，提示词有什么变化？
 
@@ -292,13 +294,13 @@ Go 程序把消息记成[待投递的事件](../internal/calico/super.go#L2221)�
   按照 [项目记忆讨论](#s456) 的方案，开始第一轮开发。
 ```
 
-其中新增的英文提示词就是 [`formatSessionRefsHint`](../internal/calico/session_refs.go#L385) 生成的实际原文。它告诉主助手该如何使用引用。
+其中新增的英文提示词就是 [`formatSessionRefsHint`](../internal/calico/session_refs.go#L458) 生成的实际原文。它告诉主助手该如何使用引用。
 
 > 引用的会话为 s456 项目记忆讨论。只有需要时才使用 `calico session show <id>` 读取。对于执行类任务，通过 `--session-ref <id>` 将每个引用传给 spawn/send，不要提前阅读。提醒类任务无需阅读。
 
 同一个 Hub 上，Calico 按机器、Agent 类型和完整的原生会话 ID 确定会话。多次引用同一会话都用 `s456`。旧消息里的长链接和 `e82:1` 仍可用，后者指消息 `e82` 的第一个会话引用。
 
-[发送消息](../internal/calico/superapi_chat.go#L309)时只附上定位信息，不加载会话正文。提示放在前面，长需求不容易把它挤到截断区。[重发同一条消息](../internal/calico/msg_lifecycle.go#L1051)时也会重建提示。
+[发送消息](../internal/calico/superapi_chat.go#L358)时只附上定位信息，不加载会话正文。提示放在前面，长需求不容易把它挤到截断区。[重发同一条消息](../internal/calico/msg_lifecycle.go#L1065)时也会重建提示。
 
 ### 2. 主助手自己判断应该怎么处理
 
@@ -344,7 +346,7 @@ older: calico session show s456 --skip 10
 
 这时候原始会话内容才真正进入主助手上下文。如果最后的结论引用了前面的详细讨论，可以直接复制 `older` 后面的命令继续往前读。
 
-[读取逻辑](../internal/calico/session_refs.go#L440)会根据引用找到会话所在的机器。本机复用网页的 [`transcriptPage`](../internal/calico/history.go#L472)，远程调用对应机器的 `/api/transcript`。常规路径找不到时，会按会话类型和完整会话 ID 精确匹配网页发现的外部会话，复用它的文件位置和格式，例如 Cursor CLI 的 `store.db` 和 Cursor IDE 的会话记录。
+[读取逻辑](../internal/calico/session_refs.go#L476)会根据引用找到会话所在的机器。本机复用网页的 [`transcriptPage`](../internal/calico/history.go#L862)，远程调用对应机器的 `/api/transcript`。常规路径找不到时，会按会话类型和完整会话 ID 精确匹配网页发现的外部会话，复用它的文件位置和格式，例如 Cursor CLI 的 `store.db` 和 Cursor IDE 的会话记录。
 
 ### 4. 如果主助手决定交给 Worker
 
@@ -369,7 +371,7 @@ calico spawn \
 
 **Calico 不会把主助手那份 `ROUTER.md` 发给 Worker。**
 
-Worker 在实际工作目录里启动，比如 `~/ai/calico`，正常加载对应引擎支持的项目指令，例如 `AGENTS.md`、`CLAUDE.md`。Calico 对 Worker 的协作要求主要写在[第一条任务消息末尾](../internal/calico/super_workers.go#L852)。
+Worker 在实际工作目录里启动，比如 `~/ai/calico`，正常加载对应引擎支持的项目指令，例如 `AGENTS.md`、`CLAUDE.md`。Calico 对 Worker 的协作要求主要写在[第一条任务消息末尾](../internal/calico/super_workers.go#L1299)。
 
 ### Worker 首次收到的提示词
 
@@ -420,9 +422,9 @@ Local collaboration notes for worker "memory-dev" (thread chat:main):
 
 Worker 仍然可以自己通过 CLI 帮助发现其他命令。提示词没有介绍某条命令，并不代表权限上禁止调用它。
 
-这些命令都是普通的 Shell 命令。Calico 还会给[原生 Claude Worker](../internal/calico/agent_launch.go#L119) 添加对应的 `--allowedTools` 配置，预先允许它调用 Calico CLI。Hub 仍会校验登录或设备配对身份。
+这些命令都是普通的 Shell 命令。Calico 还会给[原生 Claude Worker](../internal/calico/agent_launch.go#L138) 添加对应的 `--allowedTools` 配置，预先允许它调用 Calico CLI。Hub 仍会校验登录或设备配对身份。
 
-Worker 直接执行 [`calico report`](../internal/calico/cli.go#L891) 时，CLI 会带上环境变量 `HERDR_PANE_ID`。[Hub 根据所在窗格识别 Worker](../internal/calico/super_workers.go#L878)，所以通常不用每次手动填写 `--worker w103`。
+Worker 直接执行 [`calico report`](../internal/calico/cli.go#L1087) 时，CLI 会带上环境变量 `HERDR_PANE_ID`。[Hub 根据所在窗格识别 Worker](../internal/calico/super_workers.go#L1329)，所以通常不用每次手动填写 `--worker w103`。
 
 ## 六、Worker 开始工作之后，状态怎么流转？
 
@@ -465,11 +467,11 @@ Worker 直接执行 [`calico report`](../internal/calico/cli.go#L891) 时，CLI 
                                   检查 / send / reply
 ```
 
-例如，你让主助手补一句「这次先不要动 Dream」。[`send` 返回 `queued`](../internal/calico/superapi_workers.go#L206) 表示这句话已经排队。等所有目标都收到消息，事件才会变成 [`delivered`](../internal/calico/super_delivery.go#L1478)。至于 Worker 有没有按这句话改完代码，还要看后续回报和实际交付结果。
+例如，你让主助手补一句「这次先不要动 Dream」。[`send` 返回 `queued`](../internal/calico/superapi_workers.go#L443) 表示这句话已经排队。等所有目标都收到消息，事件才会变成 [`delivered`](../internal/calico/super_delivery.go#L1746)。至于 Worker 有没有按这句话改完代码，还要看后续回报和实际交付结果。
 
 ### 场景一：Worker 正在开发
 
-主助手执行 `spawn` 后，[接口](../internal/calico/superapi_workers.go#L144)可能返回下面这样的结果。
+主助手执行 `spawn` 后，[接口](../internal/calico/superapi_workers.go#L44)可能返回下面这样的结果。
 
 ```json
 {
@@ -512,7 +514,7 @@ calico reply --re t102 "已派出 [memory-dev](#w103)。"
 calico send w103 "补充要求，这次先不要动 Dream。"
 ```
 
-Worker 接下来收到的[提示词](../internal/calico/super_delivery.go#L836)非常简单。
+Worker 接下来收到的[提示词](../internal/calico/super_delivery.go#L1017)非常简单。
 
 ```text
 Follow-up (ref #t105):
@@ -561,7 +563,7 @@ calico reply \
   "项目记忆开关准备怎么设置？建议第一轮先做全局开关。"
 ```
 
-这时候网页就会出现选择卡片。假设你点击「全局开关」，主助手又会收到[一条用户选择事件](../internal/calico/superapi_chat.go#L295)。
+这时候网页就会出现选择卡片。假设你点击「全局开关」，主助手又会收到[一条用户选择事件](../internal/calico/superapi_chat.go#L318)。
 
 ```text
 [calico] 1 new event · workers 1 idle · turn 6
@@ -581,11 +583,11 @@ calico send w103 "用户已确认，第一轮采用全局开关，继续开发�
 
 第一，用户点击选项后，主助手会同时看到用户选了什么、当时问的是什么。由主助手把决定交给 Worker 继续执行。
 
-第二，`report "BLOCKED: ..."` 中的 `BLOCKED:` 主要是给主助手理解的语义标记。[记录回报的代码](../internal/calico/worker_transitions.go#L249)没有根据这个字符串直接把 Worker 强制切换到 `blocked` 状态。所以这个例子里，正文可以写着 `BLOCKED:`，事件头里仍然显示 `workers 1 idle`。
+第二，`report "BLOCKED: ..."` 中的 `BLOCKED:` 主要是给主助手理解的语义标记。[记录回报的代码](../internal/calico/worker_transitions.go#L271)没有根据这个字符串直接把 Worker 强制切换到 `blocked` 状态。所以这个例子里，正文可以写着 `BLOCKED:`，事件头里仍然显示 `workers 1 idle`。
 
 ### 场景三：Worker 真的卡在了终端确认框
 
-例如 Claude Code 弹出了权限确认框，Worker 本身无法继续运行。这种情况下，Calico 会通过运行状态和终端画面检测到阻塞，主动[构造一条事件](../internal/calico/super_worker_runtime.go#L777)。
+例如 Claude Code 弹出了权限确认框，Worker 本身无法继续运行。这种情况下，Calico 会通过运行状态和终端画面检测到阻塞，主动[构造一条事件](../internal/calico/super_worker_runtime.go#L1243)。
 
 下面以确认卡片已展示给用户为例。
 
@@ -603,7 +605,7 @@ calico send w103 "用户已确认，第一轮采用全局开关，继续开发�
 
 主助手就知道使用 `calico answer` 可以操作这个确认框。编号让答复只对这一个确认框有效；如果它已经处理完、换成了别的，命令会拒绝并给出新的内容。具体由谁回答，还要看当前权限设置和确认框的内容。
 
-**一种是 Worker 主动汇报，另一种是 Calico 从运行环境检测出来。** 前者通常用 `send` 给 Worker 补充信息。后者需要通过 [`answer`](../internal/calico/superapi_workers.go#L281) 或用户在界面上的操作来处理实际的终端对话框。
+**一种是 Worker 主动汇报，另一种是 Calico 从运行环境检测出来。** 前者通常用 `send` 给 Worker 补充信息。后者需要通过 [`answer`](../internal/calico/superapi_workers.go#L679) 或用户在界面上的操作来处理实际的终端对话框。
 
 ### 场景四：Worker 正常完成任务
 
@@ -625,6 +627,14 @@ calico report \
   项目记忆开关已实现，默认关闭。
   本轮修改 4 个文件，相关测试通过，等待 Review。
 ```
+
+如果 Worker 是用 `--oneshot` 派出的，或者汇报时用了 `report --done`，事件头里还会多一个标记，说明它接下来的去向，主助手就知道不用再去 `stop`。
+
+```text
+#t110 · chat:main · worker · from memory-dev · w103 · [topic: 项目记忆] · entry e90 · oneshot(auto-hibernating) · 10:28
+```
+
+`auto-hibernating` 表示它会自动休眠，`hibernated` 表示已经休眠。汇报内容是阻塞，或者 Worker 出错、被停止、设为保留时，不带这个标记。
 
 然后主助手根据自己的职责决定下一步。它可以先查看 Worker 的情况。
 
@@ -666,7 +676,7 @@ worker memory-dev settled with empty output and no report
 (...). Inspect via `calico show w103`.
 ```
 
-[一轮结束时的判断](../internal/calico/super_worker_runtime.go#L878)还会区分有没有新输出、汇报后是否继续做了工作、空输出是否异常。正常没有新内容时，Calico 可以不再唤醒主助手。
+[一轮结束时的判断](../internal/calico/super_worker_runtime.go#L1467)还会区分有没有新输出、汇报后是否继续做了工作、空输出是否异常。正常没有新内容时，Calico 可以不再唤醒主助手。
 
 ## 七、这些提示词对上下文的影响有多大？
 
@@ -692,7 +702,7 @@ worker memory-dev settled with empty output and no report
 
 主助手可以一起处理这些事件。每条事件仍然有自己的编号，可以针对其中一条查看详情或回复。
 
-事件头里的 [Worker 统计](../internal/calico/super_delivery.go#L669)是投递时的快照。`starting`、`working`、`waiting`、`retrying` 合并显示为 `working`，`idle` 和 `done` 合并显示为 `idle`，`blocked` 单独统计。`working` 后面的括号按引擎列出数量。休眠、已停止或已结束的 Worker 不计入这里的活跃统计。
+事件头里的 [Worker 统计](../internal/calico/super_delivery.go#L740)是投递时的快照。`starting`、`working`、`waiting`、`retrying` 合并显示为 `working`，`idle` 和 `done` 合并显示为 `idle`，`blocked` 单独统计。`working` 后面的括号按引擎列出数量。休眠、已停止或已结束的 Worker 不计入这里的活跃统计。
 
 ### 2. 限制直接投递的内容长度
 
@@ -704,13 +714,13 @@ worker memory-dev settled with empty output and no report
 | 普通低优先级事件、Worker 后续消息 | 2000 字符 |
 | 主动读取引用会话 | 每次正文最多 12000 字符 |
 
-前四项是[每条事件的正文预算](../internal/calico/super_delivery.go#L539)，按 Unicode 字符计算。一批消息中每条事件分别计算。超过直接投递上限时，Calico 会附加类似下面的说明。
+前四项是[每条事件的正文预算](../internal/calico/super_delivery.go#L607)，按 Unicode 字符计算。一批消息中每条事件分别计算。超过直接投递上限时，Calico 会附加类似下面的说明。
 
 ```text
 … [spilled; run `calico show t123`]
 ```
 
-模型可以自行决定是否需要进一步读取。对于特别长的 Worker 初始任务，Calico 还会[保留末尾的协作说明](../internal/calico/super_delivery.go#L600)，避免把怎么汇报结果、怎么报告阻塞一起截掉。
+模型可以自行决定是否需要进一步读取。对于特别长的 Worker 初始任务，Calico 还会[保留末尾的协作说明](../internal/calico/super_delivery.go#L648)，避免把怎么汇报结果、怎么报告阻塞一起截掉。
 
 最后一项是 [`calico session show` 自己的输出预算](../internal/calico/session_refs.go)。默认返回最近 10 条可见的用户或助手文字消息，单次最多 40 条，省略工具调用和思考内容。这里数的是消息条数，一问一答通常算两条。需要更早的内容时，按输出末尾的 `older` 命令继续读。
 
