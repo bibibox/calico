@@ -38,19 +38,19 @@ func TestSubtleLayeredDatesUIAndBoundaries(t *testing.T) {
 	if appJSGz > 960*1024 {
 		t.Fatalf("served app.js gzip = %d B, exceeds 960 KB budget", appJSGz)
 	}
-	firstScreen5Gz := 0
-	for _, name := range []string{"index.html", "i18n.js", "cache.js", "quota.js", "app.js"} {
+	firstScreenGz := 0
+	for _, name := range firstScreenFiles {
 		b, rerr := FS.ReadFile(name)
 		if rerr != nil {
 			t.Fatalf("FS.ReadFile(%s): %v", name, rerr)
 		}
-		firstScreen5Gz += gzipLen(b)
+		firstScreenGz += gzipLen(b)
 	}
-	if firstScreen5Gz > firstScreenGzipBudgetKiB*1024 {
-		t.Fatalf("served first-screen 5-file gzip = %d B (%.2f KiB), exceeds %d KiB budget", firstScreen5Gz, float64(firstScreen5Gz)/1024.0, firstScreenGzipBudgetKiB)
+	if firstScreenGz > firstScreenGzipBudgetKiB*1024 {
+		t.Fatalf("served first-screen gzip = %d B (%.2f KiB), exceeds %d KiB budget", firstScreenGz, float64(firstScreenGz)/1024.0, firstScreenGzipBudgetKiB)
 	}
-	t.Logf("served gzip: app.js=%d B (%.2f KiB), app-panels.js=%d B (%.2f KiB), app.css=%d B (%.2f KiB), first5=%d B (%.2f KiB)",
-		appJSGz, float64(appJSGz)/1024.0, panelsJSGz, float64(panelsJSGz)/1024.0, appCSSGz, float64(appCSSGz)/1024.0, firstScreen5Gz, float64(firstScreen5Gz)/1024.0)
+	t.Logf("served gzip: app.js=%d B (%.2f KiB), app-panels.js=%d B (%.2f KiB), app.css=%d B (%.2f KiB), first screen=%d B (%.2f KiB)",
+		appJSGz, float64(appJSGz)/1024.0, panelsJSGz, float64(panelsJSGz)/1024.0, appCSSGz, float64(appCSSGz)/1024.0, firstScreenGz, float64(firstScreenGz)/1024.0)
 
 	script := `
 const assert = require("node:assert/strict");

@@ -1446,7 +1446,7 @@
     ev.addEventListener("quota", (e) => {
       if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
       touchSSE();
-      try { window.__calicoQuota?.onEvent?.(JSON.parse(e.data)); } catch {}
+      try { onQuotaEvent(JSON.parse(e.data)); } catch {}
     });
     ev.onopen = () => {
       if (liveEv !== ev) return;

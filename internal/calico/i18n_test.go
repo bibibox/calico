@@ -46,9 +46,8 @@ const panelsSrc = require("./scripts/web-bundle.cjs").readWebAppPanelsJS();
 // ─── 1. Pre-paint anti-flicker & script order contracts ───
 assert.ok(htmlSrc.includes('localStorage.getItem("calico.lang")'), "web/index.html <head> must initialize language before first paint");
 assert.ok(htmlSrc.indexOf('<script src="/i18n.js"></script>') > 0 &&
-  htmlSrc.indexOf('<script src="/i18n.js"></script>') < htmlSrc.indexOf('<script src="/quota.js"></script>') &&
-  htmlSrc.indexOf('<script src="/quota.js"></script>') < htmlSrc.indexOf('<script src="/app.js"></script>'),
-  "web/index.html must load i18n.js before quota.js and app.js");
+  htmlSrc.indexOf('<script src="/i18n.js"></script>') < htmlSrc.indexOf('<script src="/app.js"></script>'),
+  "web/index.html must load i18n.js before app.js");
 
 // ─── 2. Load CalicoI18n module & verify 100% dictionary completeness & parity ───
 // signals controls the three auto-detection sources: navigator.language (navLang),

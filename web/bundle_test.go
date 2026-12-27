@@ -575,13 +575,13 @@ process.stdout.write("OK:" + a.length);
 }
 
 // Calico's first-screen measure, the same as TestSubtleLayeredDatesUIAndBoundaries: the served gzip of the
-// page and the scripts it runs before first paint. The thread drawer, settings and plugin panels stay in the
-// lazy app-thread.js / app-panels.js chunks and never count here, nor does i18n-en.js, which pages in English add.
-var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "quota.js", "app.js"}
+// page and the scripts it runs before first paint. What loads later never counts here: the app-*.js bundles
+// (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
+var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
 const firstScreenGzipBudgetKiB = 940
 
-func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
+func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
@@ -606,18 +606,18 @@ func TestFirstScreenFiveFileGzipBudget(t *testing.T) {
 		best, def := gzLen(b, gzip.BestCompression), gzLen(b, gzip.DefaultCompression)
 		totalBest += best
 		totalDef += def
-		t.Logf("first5 %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
+		t.Logf("first %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
 	}
-	for _, lazy := range []string{"app-thread.js", "app-panels.js", "app-worker.js", "app-viewer.js"} {
+	for _, lazy := range []string{"app-thread.js", "app-panels.js", "app-worker.js", "app-viewer.js", "quota.js"} {
 		b, err := FS.ReadFile(lazy)
 		if err != nil {
 			t.Fatalf("FS.ReadFile(%s): %v", lazy, err)
 		}
 		t.Logf("lazy   %-22s raw=%7d B | gzBest=%7.2f KiB", lazy, len(b), float64(gzLen(b, gzip.BestCompression))/1024)
 	}
-	t.Logf("FIRST-5 TOTAL: gzBest=%.2f KiB (headroom vs %d: %.2f KiB) | gzDef=%.2f KiB",
+	t.Logf("FIRST SCREEN TOTAL: gzBest=%.2f KiB (headroom vs %d: %.2f KiB) | gzDef=%.2f KiB",
 		float64(totalBest)/1024, firstScreenGzipBudgetKiB, firstScreenGzipBudgetKiB-float64(totalBest)/1024, float64(totalDef)/1024)
 	if totalBest > firstScreenGzipBudgetKiB*1024 {
-		t.Fatalf("first-5 served gzip (BestCompression) = %.2f KiB, want <= %d KiB", float64(totalBest)/1024, firstScreenGzipBudgetKiB)
+		t.Fatalf("first-screen served gzip (BestCompression) = %.2f KiB, want <= %d KiB", float64(totalBest)/1024, firstScreenGzipBudgetKiB)
 	}
 }

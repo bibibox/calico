@@ -2042,7 +2042,7 @@
           if (typeof runUpdateAll === "function") runUpdateAll();
           return;
         }
-        if (mAct === "quota") { window.__calicoQuota?.open?.(); return; }
+        if (mAct === "quota") { openQuota(); return; }
         if (mAct === "router-open") {
           const p = paneOf(ROUTER);
           if (p) location.hash = "#/p/" + encodeURIComponent(p); else toast(tx("calico.asleepHint", "Calico 还在休眠；发一条消息就会唤醒它"));

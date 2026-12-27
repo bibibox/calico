@@ -31,7 +31,7 @@
       if (seq === devOpenSeq && view === "devices") loaded.openDevices(restore);
     }).catch((err) => {
       if (seq !== devOpenSeq || view !== "devices") return;
-      const msg = err?.message || tx("common.panelLoadFailed", "面板组件加载失败，请重试");
+      const msg = err?.hubLost ? err.message : tx("common.panelLoadFailed", "面板组件加载失败，请重试");
       toast(msg, "attn");
       renderDevicesStub(msg);
     });

@@ -2606,7 +2606,7 @@
       if (act === "auto") location.hash = "#/prefs";
       if (act === "open-prefs") location.hash = "#/prefs";
       if (act === "open-mobile-connect") openMobileConnectSheet?.();
-      if (act === "quota") window.__calicoQuota?.open?.();
+      if (act === "quota") openQuota();
     } catch (err) { toast(err.message, "attn"); }
   });
 
@@ -4201,7 +4201,7 @@
         });
       }
       connect();
-      window.__calicoQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
+      startQuota();
       loadHubs();
       checkUpdates();
       if (view === "calico") {
@@ -4239,7 +4239,7 @@
       $("#app").hidden = false;
       setMode(mode);
       connect();
-      window.__calicoQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
+      startQuota();
       booted = false;
       view = undefined;
       route();
@@ -4293,6 +4293,44 @@
     let tick = 0;
     extTimer = setInterval(() => { if (isLoginVisible() || document.hidden) return; loadExternal(); if (++tick % 3 === 0) loadHistory(); }, 3000);
     offerLocalApp();
+  }
+
+  // ───────────────────────────── account quota (quota.js, quota.css): its popover and the marks that open it, loaded
+  // once the page is up, or as it is first asked for
+  var quotaLoad = null;
+  var quotaReady = false;
+  var quotaEvent = null; // the latest pushed before quota.js could take it
+  function initQuota() {
+    const q = window.__calicoQuota;
+    q.init({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext });
+    quotaReady = true;
+    if (quotaEvent) q.onEvent(quotaEvent);
+    quotaEvent = null;
+    return q;
+  }
+  function ensureQuotaLoaded() {
+    if (!quotaLoad) {
+      quotaLoad = loadLazyStyle("quota.css")
+        .then(() => loadLazyScriptBundle("quota.js", () => window.__calicoQuota))
+        .then(initQuota)
+        .catch((err) => { quotaLoad = null; throw err; });
+    }
+    return quotaLoad;
+  }
+  // On each sign-in.
+  function startQuota() {
+    if (quotaReady) { initQuota(); return; }
+    const load = () => { ensureQuotaLoaded().catch(() => {}); };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 1200 });
+    else setTimeout(load, 350);
+  }
+  function onQuotaEvent(data) {
+    if (quotaReady) { window.__calicoQuota.onEvent(data); return; }
+    quotaEvent = data;
+    if (!quotaLoad) startQuota(); // also after a load that failed
+  }
+  function openQuota() {
+    return ensureQuotaLoaded().then((q) => q.open(), (err) => toast(err?.hubLost ? err.message : tx("common.quotaLoadFailed", "订阅额度面板加载失败，请重试"), "attn"));
   }
 
   var shareCardLoadPromise = null;
@@ -4522,6 +4560,19 @@
         reject(hubLostError()); // the Hub's own, like the page
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
+    });
+  }
+  // Before the user's own stylesheet, whose rules win.
+  function loadLazyStyle(fileName) {
+    return new Promise((resolve, reject) => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = assetUrl(fileName);
+      link.addEventListener("load", resolve, { once: true });
+      link.addEventListener("error", () => { link.remove?.(); reject(hubLostError()); }, { once: true });
+      const custom = document.querySelector?.('link[rel="stylesheet"][href*="custom.css"]');
+      if (custom?.parentNode) custom.parentNode.insertBefore(link, custom);
+      else document.head.appendChild(link);
     });
   }
   function ensureAppPanelsLoaded() {

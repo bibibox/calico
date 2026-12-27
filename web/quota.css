@@ -188,12 +188,14 @@ progress.q-ring::slider-fill {
   progress.q-ring {
     border: 0;
     -webkit-mask-image: radial-gradient(
-      transparent calc(50% - var(--thickness)),
-      #000 calc(50% - var(--thickness) + 0.5px)
+      closest-side,
+      transparent calc(100% - var(--thickness)),
+      #000 calc(100% - var(--thickness) + 0.5px)
     );
     mask-image: radial-gradient(
-      transparent calc(50% - var(--thickness)),
-      #000 calc(50% - var(--thickness) + 0.5px)
+      closest-side,
+      transparent calc(100% - var(--thickness)),
+      #000 calc(100% - var(--thickness) + 0.5px)
     );
   }
 }

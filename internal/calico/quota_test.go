@@ -1577,7 +1577,7 @@ assert.ok(jsSrc.includes("#chp-quota-sub"), "quota.js updates secondary quota la
 assert.ok(htmlSrc.includes('id="quota-scrim"') && htmlSrc.includes('popover="manual"'), "top-layer mobile quota scrim with popover=manual must exist");
 assert.ok(htmlSrc.indexOf('id="quota-scrim"') < htmlSrc.indexOf('id="quota-popover"'), "#quota-scrim must precede #quota-popover in web/index.html");
 assert.ok(htmlSrc.includes('id="quota-popover"') && htmlSrc.includes('popover="auto"'), "native popover=auto container must exist");
-assert.ok(htmlSrc.includes('<link rel="stylesheet" href="/quota.css">') && htmlSrc.includes('<script src="/quota.js"></script>'), "standalone quota.css and quota.js must be linked in web/index.html");
+assert.ok(!htmlSrc.includes("/quota.css") && !htmlSrc.includes("/quota.js"), "quota.css and quota.js load after the first screen (ensureQuotaLoaded)");
 
 // #t16489/#t16491: the two q-ring corner badge dots (#nav-quota-dot /
 // #rail-quota-dot) were redundant double encoding — the q-ring itself changes
@@ -1620,7 +1620,7 @@ assert.ok(!htmlSrc.includes('role="menu"') && !htmlSrc.includes('aria-haspopup="
 
 // Minimal bridge in app.js
 assert.ok(appSrc.includes('ev.addEventListener("quota"'), "app.js must bridge SSE quota event");
-assert.ok(appSrc.includes('window.__calicoQuota?.init?.'), "app.js must initialize quota module on boot");
+assert.ok((appSrc.match(/^      startQuota\(\);$/gm) || []).length === 2, "app.js must start the quota module on boot");
 assert.ok(appSrc.includes('getContext: resolveActiveQuotaContext') && appSrc.includes('window.__calicoQuota?.onContextChange?.()'), "app.js must bridge active agent/model context to quota module");
 
 // i18n bilingual parity for quota keys
