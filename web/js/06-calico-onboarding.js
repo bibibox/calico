@@ -318,7 +318,7 @@
       else location.hash = "#/auto?tab=integrations";
     }
   });
-  const ONB_MARK = `<img class="calico-mark" src="/icon.svg" alt="">`;
+  const ONB_MARK = `<img class="calico-mark" src="${ICON_SRC}" alt="">`;
   const ONB_CHEV_SVG = `<svg class="onb-chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4.5 6.25L8 9.75l3.5-3.5"/></svg>`;
 
   const onb = {

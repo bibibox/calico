@@ -567,7 +567,7 @@
     if (typeof window !== "undefined" && typeof window.Terminal === "function") return Promise.resolve(window.Terminal);
     if (typeof document === "undefined" || !document.head || typeof document.head.appendChild !== "function") return Promise.resolve(null);
     if (xtermPromise) return xtermPromise;
-    ensureLazyStylesheet("/vendor/xterm.css", "xterm");
+    ensureLazyStylesheet(assetUrl("vendor/xterm.css"), "xterm");
     xtermPromise = new Promise((resolve, reject) => {
       const existing = document.querySelector?.('script[data-lazy-js="xterm"]');
       if (existing) {
@@ -577,7 +577,7 @@
         return;
       }
       const s = document.createElement("script");
-      s.src = "/vendor/xterm.js";
+      s.src = assetUrl("vendor/xterm.js");
       s.async = true;
       if (s.dataset) s.dataset.lazyJs = "xterm";
       s.onload = () => {
@@ -595,7 +595,7 @@
     if (cur && typeof cur.renderToString === "function") return Promise.resolve(cur);
     if (typeof document === "undefined" || !document.head || typeof document.head.appendChild !== "function") return Promise.resolve(null);
     if (katexPromise) return katexPromise;
-    ensureLazyStylesheet("/vendor/katex/katex.min.css", "katex");
+    ensureLazyStylesheet(assetUrl("vendor/katex/katex.min.css"), "katex");
     katexPromise = new Promise((resolve, reject) => {
       const existing = document.querySelector?.('script[data-lazy-js="katex"]');
       if (existing) {
@@ -606,7 +606,7 @@
         return;
       }
       const s = document.createElement("script");
-      s.src = "/vendor/katex/katex.min.js";
+      s.src = assetUrl("vendor/katex/katex.min.js");
       s.async = true;
       if (s.dataset) s.dataset.lazyJs = "katex";
       s.onload = () => {

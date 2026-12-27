@@ -1388,7 +1388,7 @@ func AppCSS() []byte {
 }
 
 // versionedIndexAssets lists root-relative static assets referenced from
-// index.html that receive content-hash ?v=<hash> query tags in the embedded
+// index.html (or loaded later at the same version) that receive content-hash ?v=<hash> query tags in the embedded
 // BundleFS so browsers can cache them with Cache-Control: immutable across
 // revisits while picking up upgrades instantaneously via index.html.
 var versionedIndexAssets = []string{
@@ -1404,6 +1404,10 @@ var versionedIndexAssets = []string{
 	"sse-worker.js",
 	"share-card.js",
 	"vendor/cm-composer.js",
+	"vendor/xterm.css",
+	"vendor/xterm.js",
+	"vendor/katex/katex.min.css",
+	"vendor/katex/katex.min.js",
 	"app-panels.js",
 	"app-thread.js",
 	"app-worker.js",

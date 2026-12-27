@@ -499,7 +499,7 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 	srv := &Server{token: "tok", home: t.TempDir(), web: web.FS}
 	h := srv.Routes()
 
-	// 1) GET / serves index.html with ?v=<buildHash> on versioned assets (and not on /custom.css).
+	// 1) GET / serves index.html with ?v=<buildHash> on versioned assets.
 	buildHash := web.AssetBuildHash(web.FS)
 	if len(buildHash) != 8 {
 		t.Fatalf("AssetBuildHash = %q, want 8-hex string", buildHash)
@@ -518,7 +518,6 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 		`href="/icon.svg?v=` + buildHash + `"`,
 		`src="/app.js?v=` + buildHash + `"`,
 		`src="/i18n.js?v=` + buildHash + `"`,
-		`href="/custom.css"`,
 	} {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("GET / HTML missing %q", want)
@@ -526,7 +525,7 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 	}
 
 	// 2) Versioned ?v=<buildHash> returns immutable; unversioned or mismatched ?v= returns no-cache.
-	for _, p := range []string{"/app.js", "/app.css", "/icon.svg", "/i18n.js"} {
+	for _, p := range []string{"/app.js", "/app.css", "/icon.svg", "/i18n.js", "/vendor/xterm.js", "/vendor/katex/katex.min.css"} {
 		recImm := httptest.NewRecorder()
 		h.ServeHTTP(recImm, httptest.NewRequest(http.MethodGet, p+"?v="+buildHash, nil))
 		if cc := recImm.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {

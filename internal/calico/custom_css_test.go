@@ -2,6 +2,8 @@ package calico
 
 import (
 	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -260,21 +262,56 @@ func TestCustomCSSDataDirResolution(t *testing.T) {
 func TestCustomCSSFrontendContract(t *testing.T) {
 	t.Parallel()
 
-	// Live embedded index.html mounts /custom.css after /app.css and /quota.css.
-	srv := &Server{token: "secret-token", home: t.TempDir(), dataDir: t.TempDir(), web: web.FS}
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d, want 200", rec.Code)
+	// The page links /custom.css only while there is one, last in its head, and says so by another ETag: no restart.
+	dir := t.TempDir()
+	h := (&Server{token: "secret-token", home: t.TempDir(), dataDir: dir, web: web.FS}).Routes()
+	get := func(gz bool, etag string) (*httptest.ResponseRecorder, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if gz {
+			req.Header.Set("Accept-Encoding", "gzip")
+		}
+		req.Header.Set("If-None-Match", etag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		body := io.Reader(rec.Body)
+		if rec.Header().Get("Content-Encoding") == "gzip" {
+			zr, err := gzip.NewReader(rec.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = zr
+		}
+		b, err := io.ReadAll(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec, string(b)
 	}
-	html := rec.Body.String()
-	appIdx := strings.Index(html, `<link rel="stylesheet" href="/app.css`)
-	quotaIdx := strings.Index(html, `<link rel="stylesheet" href="/quota.css`)
-	customIdx := strings.Index(html, `<link rel="stylesheet" href="/custom.css">`)
-	if appIdx < 0 || quotaIdx < 0 || customIdx < 0 {
-		t.Fatalf("index.html missing expected stylesheet links (app=%d quota=%d custom=%d)", appIdx, quotaIdx, customIdx)
-	}
-	if !(appIdx < quotaIdx && quotaIdx < customIdx) {
-		t.Fatalf("stylesheet order invalid: want app.css < quota.css < custom.css, got (%d, %d, %d)", appIdx, quotaIdx, customIdx)
+	const link = `<link rel="stylesheet" href="/custom.css">`
+	for _, gz := range []bool{false, true} {
+		os.Remove(filepath.Join(dir, "custom.css"))
+		plain, html := get(gz, "")
+		if plain.Code != 200 || strings.Contains(html, "custom.css") || !strings.Contains(html, "</html>") {
+			t.Fatalf("gzip=%v without custom.css: %d, linked=%v", gz, plain.Code, strings.Contains(html, "custom.css"))
+		}
+		if err := os.WriteFile(filepath.Join(dir, "custom.css"), []byte("body{color:red}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tag := plain.Header().Get("ETag")
+		linked, html2 := get(gz, tag)
+		app, custom, head := strings.Index(html2, `href="/app.css`), strings.Index(html2, link), strings.Index(html2, "</head>")
+		if linked.Code != 200 || linked.Header().Get("ETag") == tag || app < 0 || custom < app || head != custom+len(link)+1 {
+			t.Fatalf("gzip=%v with custom.css: %d ETag %q (was %q), app.css at %d, custom.css at %d, </head> at %d", gz, linked.Code, linked.Header().Get("ETag"), tag, app, custom, head)
+		}
+		if strings.Replace(html2, link+"\n", "", 1) != html {
+			t.Fatalf("gzip=%v: the link is not the only difference", gz)
+		}
+		if ct := linked.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("gzip=%v Content-Type = %q", gz, ct)
+		}
+		if again, _ := get(gz, linked.Header().Get("ETag")); again.Code != http.StatusNotModified {
+			t.Fatalf("gzip=%v unchanged: %d, want 304", gz, again.Code)
+		}
 	}
 }

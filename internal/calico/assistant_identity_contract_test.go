@@ -35,9 +35,8 @@ func TestAssistantIdentityFrontendContract(t *testing.T) {
 	serverGo := read("internal/calico/server.go")
 	identityGo := read("internal/calico/identity.go")
 
-	// 1) Default mark contract. The exact legacy literal must survive in the
-	//    embedded source (msg_group_sep_ui_test pins the raw literal too).
-	if want := `const CALICO_DEFAULT_ICON_HTML = '<img src="/icon.svg" alt="">';`; !strings.Contains(app, want) {
+	// 1) Default mark contract.
+	if want := "const CALICO_DEFAULT_ICON_HTML = `<img src=\"${ICON_SRC}\" alt=\"\">`;"; !strings.Contains(app, want) {
 		t.Fatalf("web/app.js must keep the default calico literal %q", want)
 	}
 
@@ -231,6 +230,7 @@ const identityChrome = extractRange(appSrc, "function syncNavCalicoLabel()", "le
 let identity = { name: "Calico", assistant_name: "", assistant_avatar: "", default_name: "Calico", max_name_runes: 32, max_avatar_bytes: 65536 };
 const appCtx = {
   window: win,
+  ICON_SRC: "/icon.svg",
   document: doc,
   $: (sel) => bySelector[sel] || null,
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c])),

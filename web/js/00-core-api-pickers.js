@@ -27,6 +27,9 @@
     } catch {}
     return "/" + fileName;
   }
+  // A file of this build, at the version the page itself loaded: kept for good by the browser.
+  const assetUrl = (fileName) => lazyAssetUrl(fileName, 'script[src*="app.js"]', "app.js");
+  const ICON_SRC = assetUrl("icon.svg");
   const tilde = (p) => (p || "").replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
   const interp = (tpl, vars) => (!vars ? String(tpl ?? "") : String(tpl ?? "").replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m)));
   const tx = (key, zh, vars) => (window.CalicoI18n ? window.CalicoI18n.t(key, vars, zh) : interp(zh, vars));
@@ -54,7 +57,7 @@
   }
   rebuildTimeFormatters();
 
-  const CALICO_DEFAULT_ICON_HTML = '<img src="/icon.svg" alt="">';
+  const CALICO_DEFAULT_ICON_HTML = `<img src="${ICON_SRC}" alt="">`;
   const IDENTITY_AVATAR_PX = 128;
   const IDENTITY_AVATAR_MAX_BYTES = 48 * 1024;
   const IDENTITY_AVATAR_DATA_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -74,7 +77,7 @@
     return custom || identityProfile.default_name || "Calico";
   }
   function calicoAvatarSrc() {
-    return isSafeIdentityAvatar(identityProfile.assistant_avatar) ? identityProfile.assistant_avatar : "/icon.svg";
+    return isSafeIdentityAvatar(identityProfile.assistant_avatar) ? identityProfile.assistant_avatar : ICON_SRC;
   }
   function avatarIsRasterSrc(src) {
     return /^data:image\/(?:png|jpeg|webp);base64,/i.test(String(src || ""));
@@ -82,12 +85,12 @@
   // Calico avatar <img>; default keeps legacy markup.
   function calicoAvatarImgHTML() {
     const src = calicoAvatarSrc();
-    if (src === "/icon.svg") return CALICO_DEFAULT_ICON_HTML;
+    if (src === ICON_SRC) return CALICO_DEFAULT_ICON_HTML;
     return `<img src="${esc(src)}" alt=""${avatarIsRasterSrc(src) ? ' class="av-bitmap"' : ""}>`;
   }
   function identityPreviewImgHTML() {
     const src = calicoAvatarSrc();
-    if (src === "/icon.svg") return CALICO_DEFAULT_ICON_HTML;
+    if (src === ICON_SRC) return CALICO_DEFAULT_ICON_HTML;
     return `<img src="${esc(src)}" alt="${esc(tx("identity.avatarPreviewAlt", "当前 Calico 头像预览"))}"${avatarIsRasterSrc(src) ? ' class="av-bitmap"' : ""}>`;
   }
   function applyIdentityView(v) {
@@ -451,7 +454,7 @@
     code: svgS('<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5.5l-3 13"/>'),
     spark: svgS('<path d="M12 3.5l2.1 6.4L20.5 12l-6.4 2.1L12 20.5l-2.1-6.4L3.5 12l6.4-2.1z"/>'),
     shell: svgS('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7.5 10l3 2.2-3 2.2M12 14.5h4.5"/>'),
-    calico: '<img src="/icon.svg" alt="" style="width:20px;height:20px">',
+    calico: `<img src="${ICON_SRC}" alt="" style="width:20px;height:20px">`,
   };
   const KIND_GLYPH_ALIAS = { antigravity: "agy", "gemini-cli": "gemini", "open-code": "opencode", "cursor-agent": "cursor", "oh-my-pi": "omp", openai: "codex" };
   // Names of engines with a mark of their own, the longer ones and the likelier ones first.
@@ -994,7 +997,7 @@
   // Side-list router avatar follows the active custom nickname avatar.
   function calicoGlyphHTML() {
     const src = calicoAvatarSrc();
-    if (src === "/icon.svg") return GLYPHS.calico;
+    if (src === ICON_SRC) return GLYPHS.calico;
     return `<img src="${esc(src)}" alt="" style="width:20px;height:20px" class="av-bitmap">`;
   }
   const glyph = (v) => v.name === ROUTER ? calicoGlyphHTML() : !v.is_agent ? GLYPHS.shell : engineGlyph(v.kind);

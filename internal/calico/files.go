@@ -2,6 +2,9 @@ package calico
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,6 +27,12 @@ const (
 	fileDownloadMax = 100 << 20
 	htmlSandboxCSP  = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
 )
+
+// imageETag names what as=image answers for a file: its bytes, or a thumbnail made of them at that width.
+func imageETag(p string, fi os.FileInfo, thumbW int) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%d", p, fi.Size(), fi.ModTime().UnixNano(), thumbW))
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
+}
 
 func isHTMLPath(p string) bool {
 	ext := strings.ToLower(path.Ext(strings.TrimSpace(p)))
@@ -238,14 +247,24 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cacheControl := "no-store"
 	if as == "image" {
-		if thumbW := parseThumbWidth(q.Get("w")); thumbW > 0 {
+		// Kept by the browser, which asks each time whether the file is still the same: one drawn anew shows at once.
+		thumbW := parseThumbWidth(q.Get("w"))
+		etag := imageETag(p, fi, thumbW)
+		cacheControl = "private, no-cache"
+		w.Header().Set("Cache-Control", cacheControl)
+		w.Header().Set("ETag", etag)
+		if etagMatches(r, etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if thumbW > 0 {
 			if tr, ok := buildImageThumbnail(p, fi, f, thumbW); ok {
 				h := w.Header()
 				h.Set("Content-Type", "application/octet-stream")
 				h.Set("Content-Disposition", "attachment")
 				h.Set("Content-Security-Policy", "sandbox")
-				h.Set("Cache-Control", "no-store")
 				h.Set("X-File-Kind", "image")
 				h.Set("X-File-Size", strconv.FormatInt(fi.Size(), 10))
 				h.Set("X-File-Path", url.PathEscape(s.tilde(p)))
@@ -279,7 +298,7 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", "attachment")
 	h.Set("Content-Security-Policy", "sandbox")
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", cacheControl)
 	h.Set("X-File-Kind", kind)
 	h.Set("X-File-Size", strconv.FormatInt(fi.Size(), 10))
 	h.Set("X-File-Path", url.PathEscape(s.tilde(p)))

@@ -223,3 +223,53 @@ func TestThumbLRUCacheEvictsByBytesAndCount(t *testing.T) {
 		t.Fatal("expected key d present")
 	}
 }
+
+// A picture the browser kept is asked about each time: unchanged, it is not sent again; drawn anew, it is, and a
+// thumbnail and its original never stand for each other. Anything not read as a picture stays unkept.
+func TestReadFileImageRevalidation(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	srv := &Server{token: "tok", home: home}
+	pic := filepath.Join(home, "a.png")
+	write := func(w, h int, at time.Time) {
+		if err := os.WriteFile(pic, makeLargeTestPNG(t, w, h, false), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(pic, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(q, etag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/file?path="+url.QueryEscape(pic)+q, nil)
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		rec := httptest.NewRecorder()
+		srv.readFile(rec, req)
+		return rec
+	}
+	write(960, 540, time.Now().Add(-time.Hour))
+	tags := map[string]string{}
+	for _, q := range []string{"&as=image", "&as=image&w=640"} {
+		first := get(q, "")
+		tags[q] = first.Header().Get("ETag")
+		if first.Code != 200 || tags[q] == "" || first.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("%s: %d ETag=%q Cache-Control=%q", q, first.Code, tags[q], first.Header().Get("Cache-Control"))
+		}
+		if again := get(q, tags[q]); again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+			t.Fatalf("%s unchanged: %d with %d bytes, want an empty 304", q, again.Code, again.Body.Len())
+		}
+	}
+	if tags["&as=image"] == tags["&as=image&w=640"] {
+		t.Fatal("a thumbnail shares its original's ETag")
+	}
+	write(960, 541, time.Now())
+	for q, tag := range tags {
+		if again := get(q, tag); again.Code != 200 || again.Body.Len() == 0 || again.Header().Get("ETag") == tag {
+			t.Fatalf("%s drawn anew: %d with %d bytes", q, again.Code, again.Body.Len())
+		}
+	}
+	if rec := get("", tags["&as=image"]); rec.Code != 200 || rec.Header().Get("ETag") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("not read as a picture: %d ETag=%q Cache-Control=%q", rec.Code, rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"))
+	}
+}

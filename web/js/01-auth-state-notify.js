@@ -1736,7 +1736,7 @@
     try {
       const n = new Notification(identityDisplayName(), {
         body: calicoNotifySummary(rawBody),
-        icon: "/icon.svg",
+        icon: ICON_SRC,
         tag: hit.meta.tag,
       });
       n.onclick = () => { try { focus(); } catch {} location.hash = "#/calico"; };
@@ -1751,7 +1751,7 @@
     try {
       const n = new Notification("Calico", {
         body: tx("notify.testBody", "浏览器通知工作正常，需要你拍板、确认或出错时会这样提醒你。"),
-        icon: "/icon.svg",
+        icon: ICON_SRC,
         tag: "calico-test",
       });
       n.onclick = () => { try { focus(); } catch {} location.hash = "#/calico"; };
@@ -1821,7 +1821,7 @@
       toast(msg, kind, { ...toastOpts, action: { label: tx("common.view", "查看"), run: open } });
       if (browserNotify && pageInBackground() && canBrowserNotify()) {
         try {
-          const n = new Notification("Calico", { body: msg, icon: "/icon.svg", tag: browserNotify.tag || a.pane_id });
+          const n = new Notification("Calico", { body: msg, icon: ICON_SRC, tag: browserNotify.tag || a.pane_id });
           n.onclick = () => { try { focus(); } catch {} open(); };
         } catch {}
       }

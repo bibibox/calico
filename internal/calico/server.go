@@ -2821,6 +2821,7 @@ func init() {
 }
 
 type staticAsset struct {
+	body         []byte // set where it is not the embedded file as is
 	gz           []byte
 	hash         string
 	etag         string
@@ -2960,13 +2961,20 @@ func (s *Server) static() http.Handler {
 	// Content-Encoding with distinct ETags for compressed vs raw responses.
 	var cache sync.Map
 	buildHash := web.AssetBuildHash(s.web)
-	loadAsset := func(p string) *staticAsset {
-		if v, ok := cache.Load(p); ok {
+	loadAsset := func(p string, customCSS bool) *staticAsset {
+		key := p
+		if customCSS {
+			key += "+" + customCSSFileName
+		}
+		if v, ok := cache.Load(key); ok {
 			return v.(*staticAsset)
 		}
 		b, err := fs.ReadFile(s.web, p)
 		if err != nil {
 			return nil
+		}
+		if customCSS { // last in the head: the user's rules win
+			b = bytes.Replace(b, []byte("</head>"), []byte(`<link rel="stylesheet" href="/`+customCSSFileName+`">`+"\n</head>"), 1)
 		}
 		sum := sha256.Sum256(b)
 		base := hex.EncodeToString(sum[:8])
@@ -2981,6 +2989,9 @@ func (s *Server) static() http.Handler {
 			contentType:  ct,
 			compressible: isCompressibleStatic(p),
 		}
+		if customCSS {
+			a.body = b
+		}
 		if a.compressible && len(b) > 0 {
 			var buf bytes.Buffer
 			zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
@@ -2992,7 +3003,7 @@ func (s *Server) static() http.Handler {
 				}
 			}
 		}
-		actual, _ := cache.LoadOrStore(p, a)
+		actual, _ := cache.LoadOrStore(key, a)
 		return actual.(*staticAsset)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3003,7 +3014,7 @@ func (s *Server) static() http.Handler {
 		if p == "manifest.webmanifest" && s.serveDynamicManifest(w, r) {
 			return
 		}
-		if a := loadAsset(p); a != nil {
+		if a := loadAsset(p, p == "index.html" && s.hasCustomCSS()); a != nil {
 			if a.compressible {
 				w.Header().Add("Vary", "Accept-Encoding")
 			}
@@ -3034,6 +3045,10 @@ func (s *Server) static() http.Handler {
 				}
 				return
 			}
+			if a.body != nil {
+				http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(a.body))
+				return
+			}
 		}
 		files.ServeHTTP(w, r)
 	})
@@ -3061,7 +3076,7 @@ func cors(h http.Handler) http.Handler {
 			hd := w.Header()
 			hd.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 			hd.Add("Vary", "Origin")
-			hd.Set("Access-Control-Expose-Headers", "X-Calico-Web, X-Calico-Auth, X-File-Kind, X-File-Size, X-File-Path, X-Calico-Resolved-Path, Content-Disposition, Content-Range, Accept-Ranges")
+			hd.Set("Access-Control-Expose-Headers", "X-Calico-Web, X-Calico-Auth, X-File-Kind, X-File-Size, X-File-Path, X-File-Thumb, X-Thumb-Mime, X-Image-Width, X-Image-Height, X-Calico-Resolved-Path, Content-Disposition, Content-Range, Accept-Ranges")
 			if r.Method == http.MethodOptions {
 				hd.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, DELETE")
 				hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")

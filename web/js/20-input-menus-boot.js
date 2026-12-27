@@ -4487,10 +4487,9 @@
     return !!mountAppPanelsIfRegistered();
   }
   function loadLazyScriptBundle(fileName, mountFn) {
-    const jsUrl = lazyAssetUrl(fileName, 'script[src*="app.js"]', "app.js");
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = jsUrl;
+      script.src = assetUrl(fileName);
       script.async = true;
       script.addEventListener("load", () => {
         let apiObj = null;

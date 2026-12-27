@@ -14,6 +14,16 @@ const (
 	maxCustomCSSBytes = 1 << 20 // 1 MiB
 )
 
+// hasCustomCSS: whether there is a stylesheet for index.html to link, which the first paint then waits for.
+func (s *Server) hasCustomCSS() bool {
+	dir := s.calicoDataDir()
+	if dir == "" {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(dir, customCSSFileName))
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
+}
+
 // customCSS serves the optional user stylesheet from <dataDir>/custom.css
 // (default ~/.calico/custom.css). Missing files return 200 with an empty CSS
 // body so unconfigured browsers stay free of 404 console errors; Cache-Control
