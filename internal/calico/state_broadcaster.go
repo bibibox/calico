@@ -1011,10 +1011,11 @@ type stateSnapshot struct {
 	quotaJSON         []byte
 }
 
-// paneList is a state's agents, read only, and the turn of the herdr list
-// they show.
+// paneList is a state's agents and the terminal dialogs that lead its to-do
+// queue, read only, and the turn of the herdr list they show.
 type paneList struct {
 	agents []AgentView
+	asks   []PendingItem
 	turn   uint64
 }
 
@@ -1027,6 +1028,20 @@ func (s *Server) paneAgents(ctx context.Context) []AgentView {
 		return p.agents
 	}
 	return s.state(ctx).Agents
+}
+
+// paneAsks are the terminal dialogs that wait on the human, from the state
+// paneAgents reads.
+func (s *Server) paneAsks(ctx context.Context) []PendingItem {
+	if s.herdr == nil {
+		return nil
+	}
+	if p := s.broadcaster().snapshot().panes; p != nil && s.samples.current(p.turn) {
+		return p.asks
+	}
+	st := s.state(ctx)
+	s.withTodo(ctx, &st, nil)
+	return st.Todo
 }
 
 // stateBroadcaster fans out one shared periodic/event-driven snapshot across
@@ -1546,7 +1561,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 	b.commitSnapshotWithMeta(runGen, hasSuper, superPayload, superMeta, hasQuota, quotaJSON, rs.frame)
 	if hasState {
 		if st.OK {
-			b.keepPanes(runGen, &paneList{st.Agents, hsnap.turn})
+			b.keepPanes(runGen, &paneList{st.Agents, st.Todo[:len(st.Todo)-len(rs.lastPending)], hsnap.turn})
 		}
 		// The page and the reminders take the same change from the same state,
 		// worked as markPaneTransitions left it (no round of a run just begun).

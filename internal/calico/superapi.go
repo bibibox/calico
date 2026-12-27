@@ -91,6 +91,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/earlier", s.superEarlier)
 	api("GET /api/super/search", s.superSearch)
 	api("GET /api/super/notebook", s.superNotebook)
+	api("GET /api/super/today", s.superToday)
 	api("GET /api/super/memory", s.superMemory)
 	api("GET /api/super/memory/file", s.superMemoryFile)
 	api("GET /api/super/memory/done", s.superMemoryDone)
@@ -325,6 +326,8 @@ type superView struct {
 	// TasksSig is a lightweight signature (count + mtime hash) of memory/tasks/*.md
 	// so live clients refresh the notebook automatically on background task edits.
 	TasksSig string `json:"tasks_sig,omitempty"`
+	// TodaySig changes with what only GET /api/super/today shows (todaySigLocked).
+	TodaySig string `json:"today_sig,omitempty"`
 	// DelegateDecision carries cross-device preference for the single
 	// decision-bar delegate button (enabled flag + optional custom copy).
 	DelegateDecision *DelegateDecisionPrefView `json:"delegate_decision,omitempty"`
@@ -695,6 +698,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 		Enabled: sp.st.Settings.delegateDecisionEnabled(),
 		Label:   sp.st.Settings.delegateDecisionLabel(),
 	}
+	v.TodaySig = sp.todaySigLocked()
 	uiPrefs := sp.st.Settings.uiPrefsView()
 	v.UIPrefs = &uiPrefs
 	sp.mu.Unlock()
