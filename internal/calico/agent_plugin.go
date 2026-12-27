@@ -1264,8 +1264,8 @@ func (s *Server) localAgentPlugins() AgentPluginCatalog {
 
 func (s *Server) localStandalonePlugin(id string) *AgentPluginSpec {
 	norm := strings.ToLower(strings.TrimSpace(id))
-	if norm == "" {
-		return nil
+	if _, builtin := kinds[norm]; builtin || norm == "" {
+		return nil // a plugin under a built-in's name overrides it; nothing on disk to look for
 	}
 	for _, p := range s.localAgentPlugins().Plugins {
 		if !p.BuiltinOverride && p.ID == norm {

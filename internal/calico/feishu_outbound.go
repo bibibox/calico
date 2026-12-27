@@ -816,6 +816,15 @@ func (f *FeishuAdapter) db() *sql.DB {
 	return nil
 }
 
+// readDB is the read-only pool over the same file, which no write holds up
+// (db is one connection); db itself where there is none.
+func (f *FeishuAdapter) readDB() *sql.DB {
+	if db := f.db(); f == nil || f.sp == nil || f.sp.roDB == nil || db != f.sp.db {
+		return db
+	}
+	return f.sp.roDB
+}
+
 func (f *FeishuAdapter) savedAppID(db *sql.DB) string {
 	f.mu.RLock()
 	id := strings.TrimSpace(f.activeCfg.AppID)
@@ -936,20 +945,8 @@ func (f *FeishuAdapter) rememberEntryOrigin(entryID string, r feishuRoute, persi
 	if r.at.IsZero() {
 		r.at = time.Now()
 	}
-	memCap := f.memoryOriginCap()
+	f.cacheOrigin(entryID, r)
 	f.mu.Lock()
-	if f.origins == nil {
-		f.origins = map[string]feishuRoute{}
-	}
-	if _, exists := f.origins[entryID]; !exists {
-		f.originOrder = append(f.originOrder, entryID)
-		for len(f.originOrder) > memCap {
-			drop := f.originOrder[0]
-			f.originOrder = f.originOrder[1:]
-			delete(f.origins, drop)
-		}
-	}
-	f.origins[entryID] = r
 	cfg := f.activeCfg
 	appID := strings.TrimSpace(cfg.AppID)
 	f.originPersistCount++
@@ -995,7 +992,7 @@ func (f *FeishuAdapter) lookupFirstOrigin(candidates []string, appID string) (fe
 	}
 	f.mu.RUnlock()
 
-	db := f.db()
+	db := f.readDB()
 	if db == nil {
 		return feishuRoute{}, false
 	}
@@ -1005,24 +1002,60 @@ func (f *FeishuAdapter) lookupFirstOrigin(candidates []string, appID string) (fe
 			continue
 		}
 		r := feishuRouteFromRecord(*rec)
-		memCap := f.memoryOriginCap()
-		f.mu.Lock()
-		if f.origins == nil {
-			f.origins = map[string]feishuRoute{}
-		}
-		if _, exists := f.origins[eid]; !exists {
-			f.originOrder = append(f.originOrder, eid)
-			for len(f.originOrder) > memCap {
-				drop := f.originOrder[0]
-				f.originOrder = f.originOrder[1:]
-				delete(f.origins, drop)
-			}
-		}
-		f.origins[eid] = r
-		f.mu.Unlock()
+		f.cacheOrigin(eid, r)
 		return r, true
 	}
 	return feishuRoute{}, false
+}
+
+func (f *FeishuAdapter) cacheOrigin(eid string, r feishuRoute) {
+	memCap := f.memoryOriginCap()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.origins == nil {
+		f.origins = map[string]feishuRoute{}
+	}
+	if _, exists := f.origins[eid]; !exists {
+		f.originOrder = append(f.originOrder, eid)
+		for len(f.originOrder) > memCap {
+			drop := f.originOrder[0]
+			f.originOrder = f.originOrder[1:]
+			delete(f.origins, drop)
+		}
+	}
+	f.origins[eid] = r
+}
+
+// lookupOrigins finds the routes of several entries, those not in memory in
+// one read.
+func (f *FeishuAdapter) lookupOrigins(ids []string) map[string]feishuRoute {
+	out := make(map[string]feishuRoute, len(ids))
+	var missing []string
+	f.mu.RLock()
+	appID := strings.TrimSpace(f.activeCfg.AppID)
+	for _, id := range ids {
+		if r, ok := f.origins[id]; ok && r.chatID != "" {
+			out[id] = r
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	f.mu.RUnlock()
+	db := f.readDB()
+	if len(missing) == 0 || db == nil {
+		return out
+	}
+	recs, err := getFeishuOrigins(db, missing, appID)
+	if err != nil {
+		log.Printf("feishu: read origins: %v", err)
+	}
+	for id, rec := range recs {
+		if rec.ChatID != "" {
+			out[id] = feishuRouteFromRecord(rec)
+			f.cacheOrigin(id, out[id])
+		}
+	}
+	return out
 }
 
 func entryOriginCandidatesNoSuperLock(e *Entry) []string {

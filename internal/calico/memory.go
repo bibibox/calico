@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -264,8 +265,15 @@ func (it *activeTopicItem) isMainline() bool {
 // worker) are retained ahead of 1-2 message one-offs, bounded by
 // recentTopicsMaxBytes, and the selected topics are ordered newest-first.
 func (sp *Super) recentActiveTopicsLocked(now time.Time) []string {
+	return sp.scanActiveTopicsLocked(now)()
+}
+
+// scanActiveTopicsLocked is recentActiveTopicsLocked in two steps: this one
+// takes what memory holds, and the function it returns, best called without
+// sp.mu, adds the entries only SQLite still has.
+func (sp *Super) scanActiveTopicsLocked(now time.Time) func() []string {
 	if sp == nil || sp.st == nil {
-		return nil
+		return func() []string { return nil }
 	}
 	cutoff := now.Add(-recentTopicsWindow)
 	closedFilter := sp.buildClosedTopicFilterLocked()
@@ -317,33 +325,7 @@ func (sp *Super) recentActiveTopicsLocked(now time.Time) []string {
 		}
 		record(e.Topic, e.At, i, e.Role == "user" || e.Role == "calico", false)
 	}
-	if rdb := sp.readDB(); rdb != nil && len(sp.st.Entries) >= 600 {
-		if oldest := sp.st.Entries[0]; oldest != nil && !oldest.At.IsZero() && !oldest.At.Before(cutoff) {
-			rows, err := rdb.Query(`SELECT data FROM entries WHERE at >= ? ORDER BY n DESC LIMIT 2000`, cutoff.Unix())
-			if err == nil {
-				defer rows.Close()
-				dbSeq := -1
-				for rows.Next() {
-					var raw string
-					if rows.Scan(&raw) != nil {
-						continue
-					}
-					var e Entry
-					if json.Unmarshal([]byte(raw), &e) != nil || e.Topic == "" || e.At.IsZero() || e.At.Before(cutoff) || skipsAutoContext(e.Kind) {
-						continue
-					}
-					if e.ID != "" {
-						if _, dup := seenEntryIDs[e.ID]; dup {
-							continue
-						}
-						seenEntryIDs[e.ID] = struct{}{}
-					}
-					record(e.Topic, e.At, dbSeq, e.Role == "user" || e.Role == "calico", false)
-					dbSeq--
-				}
-			}
-		}
-	}
+	tail := sp.recentBeyondWindowLocked(cutoff)
 	for _, w := range sp.st.Workers {
 		if w == nil || w.Topic == "" {
 			continue
@@ -360,6 +342,52 @@ func (sp *Super) recentActiveTopicsLocked(now time.Time) []string {
 		}
 		record(w.Topic, ts, -1000000, false, !w.Ended)
 	}
+	return func() []string {
+		if tail == nil {
+			return pickActiveTopics(seen)
+		}
+		rows, err := tail.Query(`SELECT data FROM entries WHERE at >= ? ORDER BY n DESC LIMIT 2000`, cutoff.Unix())
+		if err != nil {
+			return pickActiveTopics(seen)
+		}
+		defer rows.Close()
+		dbSeq := -1
+		for rows.Next() {
+			var raw string
+			if rows.Scan(&raw) != nil {
+				continue
+			}
+			var e Entry
+			if json.Unmarshal([]byte(raw), &e) != nil || e.Topic == "" || e.At.IsZero() || e.At.Before(cutoff) || skipsAutoContext(e.Kind) {
+				continue
+			}
+			if e.ID != "" {
+				if _, dup := seenEntryIDs[e.ID]; dup {
+					continue
+				}
+				seenEntryIDs[e.ID] = struct{}{}
+			}
+			record(e.Topic, e.At, dbSeq, e.Role == "user" || e.Role == "calico", false)
+			dbSeq--
+		}
+		return pickActiveTopics(seen)
+	}
+}
+
+// recentBeyondWindowLocked is where to read the entries since cutoff that
+// memory no longer holds, nil when it holds them all.
+func (sp *Super) recentBeyondWindowLocked(cutoff time.Time) *sql.DB {
+	if len(sp.st.Entries) < 600 {
+		return nil
+	}
+	if oldest := sp.st.Entries[0]; oldest == nil || oldest.At.IsZero() || oldest.At.Before(cutoff) {
+		return nil
+	}
+	return sp.readDB()
+}
+
+// pickActiveTopics is recentActiveTopicsLocked's choice among those seen.
+func pickActiveTopics(seen map[string]*activeTopicItem) []string {
 	if len(seen) == 0 {
 		return nil
 	}
@@ -2310,10 +2338,11 @@ func (sp *Super) writeMessages() error {
 			lines = append(lines, bullet)
 		}
 	}
-	activeTopics := sp.recentActiveTopicsLocked(now)
+	activeTopicsOf := sp.scanActiveTopicsLocked(now)
 	pending, todos := sp.pendingAndTodosLocked(now)
 	openTodosLine := formatOpenTodosSummaryLine(pending, todos)
 	sp.mu.Unlock()
+	activeTopics := activeTopicsOf()
 	var b strings.Builder
 	b.WriteString("# Recent conversation between the human and Calico (written by the hub, oldest first)\n")
 	if len(lines) > 0 {

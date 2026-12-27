@@ -1238,7 +1238,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 	for _, key := range []string{
 		kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, kvRouterActiveTurnKey,
 		kvRouterFallbackKey, routerCanonicalKVKey, "router_run", "router_launch",
-		dreamSkillSuggestionsKVKey, lastHandoverSessionKVKey,
+		dreamSkillSuggestionsKVKey, lastHandoverSessionKVKey, activeHandoverKVKey,
 	} {
 		if raw, ok := kv[key]; ok {
 			st.routerKV[key] = raw
@@ -2910,6 +2910,37 @@ func getFeishuOrigin(db *sql.DB, entryID, appID string) (*FeishuOriginRecord, er
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// getFeishuOrigins is getFeishuOrigin for several entries at once, by entry id.
+func getFeishuOrigins(db *sql.DB, entryIDs []string, appID string) (map[string]FeishuOriginRecord, error) {
+	out := make(map[string]FeishuOriginRecord, len(entryIDs))
+	for batch := range slices.Chunk(entryIDs, 400) {
+		args := make([]any, 0, len(batch)+2)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := db.Query(`
+			SELECT entry_id, app_id, chat_id, chat_type, message_id, root_id, thread_id, open_id, created_at
+			FROM feishu_origins
+			WHERE entry_id IN (`+strings.Repeat("?,", len(batch)-1)+`?) AND (?='' OR app_id='' OR app_id=?)`,
+			append(args, appID, appID)...)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var rec FeishuOriginRecord
+			if rows.Scan(&rec.EntryID, &rec.AppID, &rec.ChatID, &rec.ChatType,
+				&rec.MessageID, &rec.RootID, &rec.ThreadID, &rec.OpenID, &rec.CreatedAt) == nil {
+				out[rec.EntryID] = rec
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // loadFeishuOrigins returns up to limit most recent persisted Feishu origins

@@ -393,6 +393,7 @@ func buildTopicsPatchJSON(cur []superTopicEntry, prev []superTopicKey) ([]byte, 
 
 type superMarshaledPayload struct {
 	fullJSON     []byte
+	etag         string // fullJSON's
 	baseJSON     []byte
 	slimJSON     []byte
 	topicsRaw    []byte
@@ -1492,6 +1493,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 			)
 			if err == nil {
 				hasSuper = true
+				superPayload.etag = jsonContentETag(superPayload.fullJSON)
 				rs.lastEndedIdx = nextIdx
 				rs.lastEndedIdxJSON = nextIdxJSON
 				rs.lastEndedIdxHash = endedIdxHash
@@ -1500,7 +1502,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 				superKeyAfter := s.stateCacheKey()
 				superMeta.hasTTL = hasTTL
 				if revAfter == revBefore {
-					s.storeSuperETagCache(false, revAfter, jsonContentETag(superPayload.fullJSON), hasTTL, now)
+					s.storeSuperETagCache(false, revAfter, superPayload.etag, hasTTL, now)
 					if !hasTTL && superHerdrOK && superKeyAfter == superKeyBefore && !superWallAt.IsZero() {
 						superMeta.at = superWallAt
 						superMeta.key = superKeyAfter
@@ -1585,7 +1587,7 @@ func (b *stateBroadcaster) keepPanes(runGen uint64, p *paneList) {
 // commitSnapshot publishes a plain super view with no slim parts or cache
 // metadata (see commitSnapshotWithMeta).
 func (b *stateBroadcaster) commitSnapshot(runGen uint64, hasSuper bool, superJSON []byte, hasQuota bool, quotaJSON []byte, state *stateFrame) {
-	b.commitSnapshotWithMeta(runGen, hasSuper, superMarshaledPayload{fullJSON: superJSON, baseJSON: superJSON, slimJSON: superJSON}, superSnapshotMeta{}, hasQuota, quotaJSON, state)
+	b.commitSnapshotWithMeta(runGen, hasSuper, superMarshaledPayload{fullJSON: superJSON, etag: jsonContentETag(superJSON), baseJSON: superJSON, slimJSON: superJSON}, superSnapshotMeta{}, hasQuota, quotaJSON, state)
 }
 
 // commitSnapshotWithMeta publishes what a pass built; state is the run's
@@ -1609,7 +1611,7 @@ func (b *stateBroadcaster) commitSnapshotWithMeta(runGen uint64, hasSuper bool, 
 			b.snap.superTopicEntries = superPayload.topicEntries
 			b.snap.superThreadsRaw = superPayload.threadsRaw
 			b.snap.superEndedRaw = superPayload.endedRaw
-			b.snap.superETag = jsonContentETag(superPayload.fullJSON)
+			b.snap.superETag = superPayload.etag
 			b.snap.superHashes = superPayload.hashes
 			changed = true
 		}

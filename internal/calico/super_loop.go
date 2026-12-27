@@ -271,8 +271,6 @@ func computeAllLiveDigest(live, byPane map[string]liveAgent) [16]byte {
 		} else {
 			h.Write([]byte{'0'})
 		}
-		h.Write([]byte{0})
-		h.Write([]byte(a.TerminalTitle))
 		h.Write([]byte{'\n'})
 	}
 	if len(live) > 0 {
@@ -590,7 +588,7 @@ func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live 
 	}
 	sp.mu.Unlock()
 
-	// Pick up a persisted active_handover marker if present in SQLite (e.g. after Hub restart).
+	// Pick up a persisted active_handover marker (e.g. after Hub restart).
 	if hCopy == nil {
 		if hm, ok := sp.loadActiveHandover(); ok {
 			restored := hm.toHandover()
@@ -1561,10 +1559,10 @@ func (sp *Super) reconcileWorkerSteadyStateLocked(w *Worker, a liveAgent, now ti
 	}
 	if (a.Status == "idle" || a.Status == "done") && w.IdleSince == nil {
 		sp.setWorkerIdleSinceLocked(w, &now)
-		sp.dirty = true
+		sp.markDirtyLocked()
 	} else if (a.Status == "working" || a.Status == "blocked" || a.Status == "starting") && w.IdleSince != nil {
 		sp.setWorkerIdleSinceLocked(w, nil)
-		sp.dirty = true
+		sp.markDirtyLocked()
 	}
 	if a.Status == "blocked" {
 		sp.planBlockedWorkerLocked(w, plan, now)

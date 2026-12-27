@@ -1243,7 +1243,7 @@ func timePtrEqual(a, b *time.Time) bool {
 
 // stateSilentlyChangedSinceSnapshot catches rare in-place mutations that set
 // sp.dirty = true directly without bumping sp.dirtyGen via sp.changedLocked()
-// (e.g. worker Session/IdleSince updates in super_loop.go or topic backbinding),
+// (e.g. worker Session updates in super_loop.go or topic backbinding),
 // ensuring flush never drops their dirty flag or trims unflushed state.
 func stateSilentlyChangedSinceSnapshot(snap, cur *State, saved *flushCache) bool {
 	if snap == nil || cur == nil {

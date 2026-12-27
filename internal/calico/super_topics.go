@@ -905,14 +905,30 @@ func (sp *Super) topicConflictsWithExternalEntryLocked(tp string, target *Entry)
 			cur = anc.Re.Entry
 		}
 	}
+	var inTopic []*Entry // newest first
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
-		if e == nil || e.ID == target.ID {
+		if e == nil || e.ID == target.ID || normalizeTopicKey(e.Topic) != tpKey {
 			continue
 		}
-		if normalizeTopicKey(e.Topic) == tpKey && sp.isLinkedToEntryLocked(e.ID, target.ID) {
+		if sp.isLinkedToEntryLocked(e.ID, target.ID) {
 			return false
 		}
+		inTopic = append(inTopic, e)
+	}
+	elsewhere := len(inTopic) > 0
+	for _, w := range sp.st.Workers {
+		if w == nil || normalizeTopicKey(w.Topic) != tpKey || w.OriginEntry != "" && sp.isLinkedToEntryLocked(w.OriginEntry, target.ID) {
+			continue
+		}
+		elsewhere = true
+		if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
+			inTopic = append(inTopic, orig)
+		}
+	}
+	if !elsewhere {
+		cutoff := sp.now().Add(-recentTopicsWindow)
+		return topicSince(sp.recentBeyondWindowLocked(cutoff), tpKey, cutoff)
 	}
 
 	targetLabel := cleanSourceLabel(target.SourceLabel)
@@ -920,8 +936,22 @@ func (sp *Super) topicConflictsWithExternalEntryLocked(tp string, target *Entry)
 	targetChannel := strings.TrimSpace(target.Channel)
 	var targetFeishuRoute feishuRoute
 	hasTargetFeishuRoute := false
+	var routes map[string]feishuRoute // of inTopic and what it replies to
 	if targetChannel == feishuKind && sp.feishu != nil {
 		targetFeishuRoute, hasTargetFeishuRoute = sp.feishu.lookupFirstOrigin([]string{target.ID}, "")
+	}
+	if hasTargetFeishuRoute {
+		var ids []string
+		for _, e := range inTopic {
+			if ch := strings.TrimSpace(e.Channel); ch != "" && ch != feishuKind {
+				continue
+			}
+			ids = append(ids, e.ID)
+			if e.Re != nil && e.Re.Entry != "" {
+				ids = append(ids, e.Re.Entry)
+			}
+		}
+		routes = sp.feishu.lookupOrigins(ids)
 	}
 
 	sharesExternalSource := func(e *Entry) bool {
@@ -945,15 +975,12 @@ func (sp *Super) topicConflictsWithExternalEntryLocked(tp string, target *Entry)
 		if targetChannel != "" && eChannel != "" && targetChannel != eChannel {
 			return false
 		}
-		if hasTargetFeishuRoute && sp.feishu != nil {
-			var cands []string
-			if e.ID != "" {
-				cands = append(cands, e.ID)
+		if hasTargetFeishuRoute {
+			er, ok := routes[e.ID]
+			if !ok && e.Re != nil {
+				er, ok = routes[e.Re.Entry]
 			}
-			if e.Re != nil && e.Re.Entry != "" {
-				cands = append(cands, e.Re.Entry)
-			}
-			if er, ok := sp.feishu.lookupFirstOrigin(cands, ""); ok {
+			if ok {
 				if er.chatID != targetFeishuRoute.chatID {
 					return false
 				}
@@ -975,51 +1002,31 @@ func (sp *Super) topicConflictsWithExternalEntryLocked(tp string, target *Entry)
 		return false
 	}
 
-	existsElsewhere := false
-	matchedSource := false
-	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-		e := sp.st.Entries[i]
-		if e == nil || e.ID == target.ID || sp.isLinkedToEntryLocked(e.ID, target.ID) {
-			continue
-		}
-		if normalizeTopicKey(e.Topic) != tpKey {
-			continue
-		}
-		existsElsewhere = true
-		if sharesExternalSource(e) {
-			matchedSource = true
-			break
+	return !slices.ContainsFunc(inTopic, sharesExternalSource)
+}
+
+// topicSince: some entry in db since cutoff carries the topic tpKey.
+func topicSince(db *sql.DB, tpKey string, cutoff time.Time) bool {
+	if db == nil {
+		return false
+	}
+	rows, err := db.Query(`
+		SELECT topic FROM entries INDEXED BY entries_topic_at WHERE topic IS NOT NULL AND topic > '' AND at >= ? GROUP BY topic
+		UNION ALL
+		SELECT json_extract(data,'$.topic') FROM entries INDEXED BY entries_topic_null
+		WHERE topic IS NULL AND at >= ? AND json_valid(data) AND COALESCE(json_extract(data,'$.topic'),'') > ''`,
+		cutoff.Unix(), cutoff.Unix())
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var topic string
+		if rows.Scan(&topic) == nil && normalizeTopicKey(topic) == tpKey {
+			return true
 		}
 	}
-	if !matchedSource {
-		for _, w := range sp.st.Workers {
-			if w == nil {
-				continue
-			}
-			if w.OriginEntry != "" && sp.isLinkedToEntryLocked(w.OriginEntry, target.ID) {
-				continue
-			}
-			if normalizeTopicKey(w.Topic) != tpKey {
-				continue
-			}
-			existsElsewhere = true
-			if w.OriginEntry != "" {
-				if orig := sp.findEntryLocked(w.OriginEntry); orig != nil && sharesExternalSource(orig) {
-					matchedSource = true
-					break
-				}
-			}
-		}
-	}
-	if !existsElsewhere && sp.db != nil && len(sp.st.Entries) >= 600 {
-		for _, activeTp := range sp.recentActiveTopicsLocked(time.Now()) {
-			if normalizeTopicKey(activeTp) == tpKey {
-				existsElsewhere = true
-				break
-			}
-		}
-	}
-	return existsElsewhere && !matchedSource
+	return false
 }
 
 // captureDeliveredReplyOriginLocked resolves the unambiguous origin entry of

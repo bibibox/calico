@@ -496,6 +496,33 @@ func slimEndedWorkerView(cp *Worker, now time.Time) {
 	cp.WorkspaceHistory = nil
 }
 
+// superSummaries is what a super view takes from stores with locks of their
+// own; read before Super.mu, never under it.
+type superSummaries struct {
+	integrations    IntegrationsSummary
+	hasIntegrations bool
+	plugins         LocalPluginsSummary
+	hasPlugins      bool
+	pairedBrowsers  int
+}
+
+func (s *Server) superSummaries() (x superSummaries) {
+	if sp := s.sup; sp.plugins != nil {
+		x.plugins, x.hasPlugins = sp.plugins.Summary(), true
+	}
+	if sp := s.sup; sp.integrations != nil {
+		x.integrations, x.hasIntegrations = sp.integrations.Summary(), true
+	}
+	if s.auths != nil {
+		for _, d := range s.auths.list() {
+			if d.Kind != "machine" {
+				x.pairedBrowsers++
+			}
+		}
+	}
+	return x
+}
+
 type superStateOpts struct {
 	allWorkers  bool
 	hasTasksSig bool
@@ -524,11 +551,7 @@ func (s *Server) superStateWithLive(live map[string]liveAgent) superView {
 
 func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAgent, workerLive workerLiveSnapshot, opts superStateOpts, state *workerStateSnap) superView {
 	sp := s.sup
-	var pluginsSum *LocalPluginsSummary
-	if sp.plugins != nil {
-		ps := sp.plugins.Summary()
-		pluginsSum = &ps
-	}
+	ext := s.superSummaries()
 	sp.mu.Lock()
 	st := sp.st.Settings
 	eff := sp.effectiveRouterSettingsLocked()
@@ -670,23 +693,16 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 			v.TimersCount++
 		}
 	}
-	if sp.integrations != nil {
-		sum := sp.integrations.Summary()
-		v.IntegrationsSummary = &sum
+	if ext.hasIntegrations {
+		v.IntegrationsSummary = &ext.integrations
 	}
-	if pluginsSum != nil {
-		v.PluginsSummary = pluginsSum
+	if ext.hasPlugins {
+		v.PluginsSummary = &ext.plugins
 	}
 	if st.NotifyLark || strings.TrimSpace(st.NotifyWebhook) != "" {
 		v.NotifyConfigured = true
 	}
-	if s.auths != nil {
-		for _, d := range s.auths.list() {
-			if d.Kind != "machine" {
-				v.PairedBrowsers++
-			}
-		}
-	}
+	v.PairedBrowsers = ext.pairedBrowsers
 	var silentAck *routerSilentAckState
 	if sp.routerSilentAck != nil {
 		cp := *sp.routerSilentAck
@@ -817,11 +833,13 @@ const (
 	superLiveFastMaxAge  = 3 * time.Second
 )
 
+// superStateRev is what a super view was built from: equal revisions, equal
+// views. State the view never shows stays out (whether SQLite has the newest
+// yet, screen sample counts, pane titles), or it would age every cached view.
 type superStateRev struct {
 	allWorkers           bool
 	sseGen               uint64
 	dirtyGen             uint64
-	dirty                bool
 	chatRev              int
 	seq                  int
 	topicsRev            topicRevision
@@ -851,7 +869,7 @@ type superStateRev struct {
 	routerWorkingSince   time.Time
 	routerScreenSince    time.Time
 	routerScreenFlag     bool
-	routerScreenSamples  int
+	routerScreenSampled  bool // enough samples to judge its health
 	stallMinutes         int
 	routerUsage          ctxUsage
 	routerErrPtr         *RouterErrorView
@@ -862,13 +880,9 @@ type superStateRev struct {
 	pendingUpdateVersion string
 	hasUpdateErr         bool
 	hasDeleteHold        bool
-	integrations         IntegrationsSummary
-	hasIntegrations      bool
-	plugins              LocalPluginsSummary
-	hasPlugins           bool
-	pairedBrowsers       int
-	tasksSig             string
-	liveDigest           [16]byte
+	superSummaries
+	tasksSig   string
+	liveDigest [16]byte
 }
 
 type superHTTPCacheSlot struct {
@@ -900,25 +914,10 @@ func (s *Server) computeSuperStateRev(allWorkers bool, tasksSig string, liveDige
 	if sp == nil {
 		return rev
 	}
-	if sp.plugins != nil {
-		rev.plugins = sp.plugins.Summary()
-		rev.hasPlugins = true
-	}
-	if sp.integrations != nil {
-		rev.integrations = sp.integrations.Summary()
-		rev.hasIntegrations = true
-	}
-	if s.auths != nil {
-		for _, d := range s.auths.list() {
-			if d.Kind != "machine" {
-				rev.pairedBrowsers++
-			}
-		}
-	}
+	rev.superSummaries = s.superSummaries()
 	sp.mu.Lock()
 	rev.sseGen = sp.sseGeneration()
 	rev.dirtyGen = sp.dirtyGen
-	rev.dirty = sp.dirty
 	rev.workerGen = sp.workerGeneration
 	rev.handover = sp.handover != nil
 	rev.dream = sp.dream != nil
@@ -928,7 +927,7 @@ func (s *Server) computeSuperStateRev(allWorkers bool, tasksSig string, liveDige
 	rev.routerStaleWorking = sp.routerStaleWorking
 	rev.routerAskedAt = sp.routerAskedAt
 	rev.routerWorkingSince = sp.routerWorkingSince
-	rev.routerScreenSamples = sp.routerScreenSamples
+	rev.routerScreenSampled = sp.routerScreenSamples >= routerMinScreenSamples
 	if sp.lastScreen != nil {
 		if m, ok := sp.lastScreen[routerName]; ok {
 			rev.routerScreenSince = m.since

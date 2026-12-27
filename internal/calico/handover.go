@@ -533,12 +533,19 @@ func (sp *Super) setActiveHandover(h *handover) {
 	sp.flush()
 }
 
+// loadActiveHandover is the persisted marker, held in memory with the other
+// Router records (loadState): every tick asks. Call it without sp.mu.
 func (sp *Super) loadActiveHandover() (activeHandoverMarker, bool) {
 	if sp == nil || sp.db == nil {
 		return activeHandoverMarker{}, false
 	}
-	var raw string
-	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, activeHandoverKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+	sp.mu.Lock()
+	raw := ""
+	if sp.st != nil {
+		raw = sp.st.routerKV[activeHandoverKVKey]
+	}
+	sp.mu.Unlock()
+	if strings.TrimSpace(raw) == "" {
 		return activeHandoverMarker{}, false
 	}
 	var m activeHandoverMarker
