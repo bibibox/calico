@@ -65,8 +65,10 @@ func TestWorkerReportQuoteUsesActualReportAndTimelineEntry(t *testing.T) {
 	if reply.Re == nil {
 		t.Fatalf("reply.Re is nil")
 	}
-	if reply.Re.Entry != eReport.ID {
-		t.Fatalf("reply.Re.Entry = %q, want %q", reply.Re.Entry, eReport.ID)
+	// Worker has no human OriginEntry (manual/routine worker): preserve worker
+	// provenance and report summary without anchoring Entry to a hidden report row.
+	if reply.Re.Entry != "" {
+		t.Fatalf("reply.Re.Entry = %q, want empty (report row is hidden, no human OriginEntry)", reply.Re.Entry)
 	}
 	if reply.Re.Worker != "data-sync" || reply.Re.Who != "data-sync" || reply.Re.WorkerID != worker.ID {
 		t.Fatalf("reply.Re worker/who = %q/%q, want data-sync", reply.Re.Worker, reply.Re.Who)
@@ -97,7 +99,7 @@ func TestWorkerReportQuoteUsesActualReportAndTimelineEntry(t *testing.T) {
 			break
 		}
 	}
-	if savedReply == nil || savedReply.Re == nil || savedReply.Re.Entry != eReport.ID || savedReply.Re.WorkerID != worker.ID || !strings.HasPrefix(savedReply.Re.Text, "BLOCKED:") {
+	if savedReply == nil || savedReply.Re == nil || savedReply.Re.Entry != "" || savedReply.Re.Worker != "data-sync" || savedReply.Re.WorkerID != worker.ID || !strings.HasPrefix(savedReply.Re.Text, "BLOCKED:") {
 		t.Fatalf("reloaded reply quote corrupted: %+v", savedReply)
 	}
 }
@@ -135,10 +137,10 @@ func TestLegacyWorkerReportTriggerAndOtherWorkerQuotes(t *testing.T) {
 		},
 	}
 
-	// 1. Legacy report trigger without Entry field still resolves report text & report entry e11.
+	// 1. Legacy report trigger without Entry field still resolves report text while avoiding hidden report entry e11.
 	q11 := sp.quoteLocked("t11")
-	if q11 == nil || q11.Entry != "e11" || q11.Text != "BLOCKED: 缺少发布权限" {
-		t.Fatalf("t11 quote = %+v, want Entry=e11 Text='BLOCKED: 缺少发布权限'", q11)
+	if q11 == nil || q11.Entry == "e11" || q11.Worker != "rn" || q11.Text != "BLOCKED: 缺少发布权限" {
+		t.Fatalf("t11 quote = %+v, want non-hidden Entry (not e11), Worker=rn, Text='BLOCKED: 缺少发布权限'", q11)
 	}
 
 	// 2. Finished turn trigger uses actual last message and never targets hidden chatter e12.
@@ -172,10 +174,10 @@ func TestLegacyWorkerReportTriggerAndOtherWorkerQuotes(t *testing.T) {
 		t.Fatalf("t16 quote = %+v, want clean watchdog summary & visible anchor", q16)
 	}
 
-	// 7. Quoting a visible timeline event directly by entry ID strips redundant "<name> 回报：" prefix.
+	// 7. Quoting a hidden worker report entry directly by entry ID strips redundant "<name> 回报：" prefix and anchors to prior visible row e10.
 	qe11 := sp.quoteLocked("e11")
-	if qe11 == nil || qe11.Entry != "e11" || qe11.Who != "rn" || qe11.Text != "BLOCKED: 缺少发布权限" {
-		t.Fatalf("e11 direct quote = %+v, want Entry=e11 Who=rn Text='BLOCKED: 缺少发布权限'", qe11)
+	if qe11 == nil || qe11.Entry != "e10" || qe11.Who != "rn" || qe11.Text != "BLOCKED: 缺少发布权限" {
+		t.Fatalf("e11 direct quote = %+v, want Entry=e10 Who=rn Text='BLOCKED: 缺少发布权限'", qe11)
 	}
 }
 
@@ -231,10 +233,10 @@ func TestReplyDereferencesHiddenWorkerEventsToHumanOrigin(t *testing.T) {
 		t.Fatalf("e21 quote = %+v warn = %q, want Entry=e20", q, warn)
 	}
 
-	// A visible worker report row keeps its own quote.
+	// A worker report trigger dereferences to the human origin while keeping worker provenance.
 	q, _, warn = sp.resolveReplyQuoteLocked("t22", "")
-	if q == nil || warn != "" || q.Entry != "e22" || q.Worker != "img-fix" {
-		t.Fatalf("t22 quote = %+v warn = %q, want visible report entry e22", q, warn)
+	if q == nil || warn != "" || q.Entry != "e20" || q.Who != "你" || q.Worker != "img-fix" {
+		t.Fatalf("t22 quote = %+v warn = %q, want deref Entry=e20 Who=你 Worker=img-fix", q, warn)
 	}
 
 	// A worker without a human origin yields no quote and an explanatory
@@ -291,10 +293,10 @@ func TestQuoteFallbackFromSQLiteAndEarlierTimelineJump(t *testing.T) {
 	}
 	sp.flush()
 
-	// quoteLocked must still find the trimmed trigger & entry in SQLite.
+	// quoteLocked must still find the trimmed trigger in SQLite (with empty Entry since report rows are hidden).
 	q := sp.quoteLocked(oldTrigID)
-	if q == nil || q.Entry != oldReportEntryID || q.Text != "旧回报摘要：归档校验完成 100%" {
-		t.Fatalf("SQLite fallback quoteLocked(%s) = %+v, want Entry=%s", oldTrigID, q, oldReportEntryID)
+	if q == nil || q.Entry != "" || q.Worker != "archiver" || q.Text != "旧回报摘要：归档校验完成 100%" {
+		t.Fatalf("SQLite fallback quoteLocked(%s) = %+v, want hidden-entry fallback Text='旧回报摘要：归档校验完成 100%%'", oldTrigID, q)
 	}
 
 	// /api/super/earlier?before=<first>&until=<oldReportEntryID> must return the timeline event in one hop.

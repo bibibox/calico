@@ -288,7 +288,7 @@ func (sp *Super) isRouterTriggerAlreadyRepliedLocked(t *Trigger) bool {
 		if e == nil || e.Role != "calico" || e.Re == nil {
 			continue
 		}
-		if strings.TrimSpace(e.Re.Entry) == wantEntry {
+		if strings.TrimSpace(e.Re.Entry) == wantEntry || e.Re.Report == wantEntry {
 			return true
 		}
 	}

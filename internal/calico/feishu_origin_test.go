@@ -152,9 +152,9 @@ func TestFeishuConcurrentTopicsWorkerReportAnchorsWithoutCrossTalk(t *testing.T)
 	sp.mu.Unlock()
 
 	replyA, _ := sp.Reply(mainThread, "任务 A 已完成，结果已整理好。", reportTrigA.ID, nil, false)
-	// Web UI quote must stay anchored to the worker report summary, NOT overwritten with entryA.
-	if replyA.Re == nil || replyA.Re.Entry != reportEntryA.ID || replyA.Re.Worker != "worker-a" || replyA.Re.Who != "worker-a" {
-		t.Fatalf("Web UI quote broken on worker report reply: %+v (want Entry=%s Worker=worker-a)", replyA.Re, reportEntryA.ID)
+	// Web UI quote dereferences hidden worker report trigger to human origin entryA while keeping Worker provenance.
+	if replyA.Re == nil || replyA.Re.Entry != entryA.ID || replyA.Re.Who != "你" || replyA.Re.Worker != "worker-a" || reportEntryA == nil {
+		t.Fatalf("Web UI quote broken on worker report reply: %+v (want Entry=%s Who=你 Worker=worker-a)", replyA.Re, entryA.ID)
 	}
 	if !fa.ShouldInstantSync(replyA, false) {
 		t.Fatal("ShouldInstantSync(replyA) must be true via worker-a OriginEntry even when lastInbound is Topic B and stale")

@@ -64,16 +64,20 @@ func (s *Server) superDeleteChat(w http.ResponseWriter, r *http.Request) {
 // message starts a new turn even when it quotes a previous answer. Concurrent
 // work can interleave, so neither proximity nor a shared topic is an edge.
 type chatLink struct {
-	role, parent, worker string
-	inline               bool
+	role, parent     string
+	worker, workerID string
+	report           string // hidden row of the worker's report it answers
+	inline           bool
 }
 
 func (sp *Super) chatLinks(ctx context.Context) (map[string]chatLink, error) {
 	// History can extend well beyond the in-memory window. Only project links,
 	// never load the whole transcript or its attachments into memory.
 	rows, err := sp.db.QueryContext(ctx, `SELECT id, json_extract(data,'$.role'),
-		coalesce(json_extract(data,'$.re.entry'),json_extract(data,'$.turn_origin'),''),
+		coalesce(json_extract(data,'$.re.entry'),json_extract(data,'$.re.report'),json_extract(data,'$.turn_origin'),''),
 		coalesce(json_extract(data,'$.re.worker'),json_extract(data,'$.ref'),''),
+		coalesce(json_extract(data,'$.re.worker_id'),json_extract(data,'$.worker_id'),''),
+		coalesce(json_extract(data,'$.re.report'),''),
 		coalesce(json_extract(data,'$.in_place'),0)
 		FROM entries WHERE thread IN ('',?) AND json_valid(data)`, mainThread)
 	if err != nil {
@@ -84,7 +88,7 @@ func (sp *Super) chatLinks(ctx context.Context) (map[string]chatLink, error) {
 	for rows.Next() {
 		var id string
 		var link chatLink
-		if err := rows.Scan(&id, &link.role, &link.parent, &link.worker, &link.inline); err != nil {
+		if err := rows.Scan(&id, &link.role, &link.parent, &link.worker, &link.workerID, &link.report, &link.inline); err != nil {
 			return nil, err
 		}
 		links[id] = link
@@ -97,16 +101,21 @@ func (sp *Super) turnIDsLocked(id string, links map[string]chatLink) []string {
 		if !entryInThread(e, mainThread) {
 			continue
 		}
-		l := chatLink{e.Role, e.TurnOrigin, e.Ref, e.InPlace}
+		l := chatLink{role: e.Role, parent: e.TurnOrigin, worker: e.Ref, workerID: e.WorkerID, inline: e.InPlace}
 		if e.Re != nil {
-			if e.Re.Entry != "" {
-				l.parent = e.Re.Entry
-			}
+			l.parent, l.report = cmp.Or(e.Re.Entry, e.Re.Report, e.TurnOrigin), e.Re.Report
+			l.workerID = cmp.Or(e.Re.WorkerID, e.WorkerID)
 			if e.Re.Worker != "" {
 				l.worker = e.Re.Worker
 			}
 		}
 		links[e.ID] = l
+	}
+	placed := map[string]bool{} // reports whose reply names their turn
+	for _, l := range links {
+		if l.parent != l.report {
+			placed[l.report] = true
+		}
 	}
 	adj := map[string][]string{}
 	for child, l := range links {
@@ -115,15 +124,20 @@ func (sp *Super) turnIDsLocked(id string, links map[string]chatLink) []string {
 		}
 		parent := l.parent
 		if parent == "" && l.worker != "" {
-			if w := sp.st.Workers[l.worker]; w != nil {
+			// A resumed worker has a new ID and the same origin, so its earlier rows
+			// go by name. A placed one must not: the name may have passed to another
+			// turn's worker, and would join the two.
+			if w := sp.st.Workers[l.worker]; w != nil && (!placed[child] || workerIDMatches(w, l.workerID)) {
 				parent = w.OriginEntry
 			}
 		}
-		if _, ok := links[parent]; !ok || idNum(parent) >= idNum(child) {
-			continue
+		for _, up := range []string{parent, l.report} {
+			if _, ok := links[up]; !ok || idNum(up) >= idNum(child) {
+				continue
+			}
+			adj[up] = append(adj[up], child)
+			adj[child] = append(adj[child], up)
 		}
-		adj[parent] = append(adj[parent], child)
-		adj[child] = append(adj[child], parent)
 	}
 	ids := []string{id}
 	seen := map[string]bool{id: true}
@@ -431,10 +445,15 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 		if gone[e.ID] {
 			return
 		}
-		if (e.Re != nil && gone[e.Re.Entry]) || gone[e.TurnOrigin] || (e.Pick != nil && gone[e.Pick.By]) {
+		quoted := e.Re != nil && gone[cmp.Or(e.Re.Entry, e.Re.Report)] // without an entry, the text is the report's
+		if quoted || gone[e.TurnOrigin] || (e.Pick != nil && gone[e.Pick.By]) {
 			e = cloneEntry(e)
-			if e.Re != nil && gone[e.Re.Entry] {
-				e.Re = nil
+			if quoted {
+				if re := e.Re; re.Report != "" && !gone[re.Report] { // it still answers the worker
+					e.Re = &Quote{Worker: re.Worker, WorkerID: re.WorkerID, Report: re.Report, Who: re.Worker}
+				} else {
+					e.Re = nil
+				}
 				e.InPlace = false
 			}
 			if gone[e.TurnOrigin] {
@@ -458,7 +477,7 @@ func (sp *Super) removeChatEntriesLocked(ids []string) error {
 	// Quoted text is copied into replies, including older pages outside st.Entries.
 	err := loadEntryRows(sp.db, `WITH gone AS (SELECT value FROM json_each(?))
 		SELECT data,source_label,source_url,source_handoff FROM entries
-		WHERE json_valid(data) AND (json_extract(data,'$.re.entry') IN gone
+		WHERE json_valid(data) AND (coalesce(json_extract(data,'$.re.entry'),json_extract(data,'$.re.report')) IN gone
 		OR json_extract(data,'$.turn_origin') IN gone OR json_extract(data,'$.pick.by') IN gone)`,
 		func(e *Entry) {
 			if current[e.ID] == nil {

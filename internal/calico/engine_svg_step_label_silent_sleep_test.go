@@ -161,9 +161,13 @@ func TestSilentAutoHibernationFrontendAndQuoteFilter(t *testing.T) {
 			t.Fatalf("isVisibleTimelineEvent(%q) = true, want false for legacy auto-hibernation chatter", e.Text)
 		}
 	}
-	// Non-sleep worker report or router/system events must remain visible.
+	// Raw worker report events are also hidden from main chat (aligned with frontend isHiddenSuperEntry).
+	if isVisibleTimelineEvent(&Entry{ID: "e4r", Role: "event", Ref: "wk-1", Tone: "done", Text: "wk-1 回报：修复完成"}) {
+		t.Fatalf("isVisibleTimelineEvent(worker report) = true, want false")
+	}
+	// Spawn bars and non-sleep router/system events must remain visible.
 	visibleEntries := []*Entry{
-		{ID: "e4", Role: "event", Ref: "wk-1", Tone: "done", Text: "wk-1 回报：修复完成"},
+		{ID: "e4", Role: "event", Ref: "wk-1", Tone: "spawn", Text: "派出 wk-1（codex）：修复完成"},
 		{ID: "e5", Role: "event", Ref: "", Tone: "info", Text: "已自动休眠 测试系统消息"},
 		{ID: "e6", Role: "event", Ref: routerName, Tone: "error", Text: "Calico 出错了：API Error"},
 	}

@@ -96,6 +96,9 @@ func calicoReplyAnswersChatTrigger(
 	}
 	if c.Re != nil {
 		reEntry := strings.TrimSpace(c.Re.Entry)
+		if c.Re.Report != "" { // it answers the worker, and so only whoever asked for that work
+			return eid != "" && reEntry == eid
+		}
 		if reEntry != "" {
 			if eid != "" {
 				if reEntry == eid {

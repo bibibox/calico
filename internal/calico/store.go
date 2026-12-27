@@ -639,6 +639,7 @@ type Quote struct {
 	Entry         string `json:"entry,omitempty"`          // main-chat entry (message or timeline event) to locate
 	WorkerID      string `json:"worker_id,omitempty"`      // worker incarnation associated with this quote
 	Worker        string `json:"worker,omitempty"`         // worker involved, if any
+	Report        string `json:"report,omitempty"`         // hidden report row a reply answers, while it quotes who asked for the work
 	Who           string `json:"who"`                      // 你 | Calico | the worker's name | 定时
 	Text          string `json:"text"`                     // quoted message text or user-selected excerpt
 	Excerpt       bool   `json:"excerpt,omitempty"`        // true when Text is a user-selected excerpt rather than the full message

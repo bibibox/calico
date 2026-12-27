@@ -721,6 +721,42 @@ func (sp *Super) searchLoadEntry(id string, mem map[string]*Entry) *Entry {
 	return loadEntryByID(sp.readDB(), id)
 }
 
+// reportReplyWindow is how many rows after a report its reply is looked for.
+const reportReplyWindow = 100
+
+// visibleReplyTo finds the first visible chat:main row that answers hidden, an
+// event such as a worker's report, or quotes it; a Calico reply comes before
+// any other.
+func (sp *Super) visibleReplyTo(hidden *Entry, mem map[string]*Entry) *Entry {
+	var best *Entry
+	consider := func(e *Entry) {
+		if e == nil || e.Re == nil || e.Re.Entry != hidden.ID && e.Re.Report != hidden.ID || !entryInThread(e, mainThread) || hiddenOnMainTimeline(e) {
+			return
+		}
+		if best == nil || e.Role == "calico" && best.Role != "calico" ||
+			(e.Role == "calico") == (best.Role == "calico") && compareEntryID(e.ID, best.ID) < 0 {
+			best = e
+		}
+	}
+	for _, e := range mem {
+		consider(e)
+	}
+	rdb := sp.readDB()
+	if rdb == nil {
+		return best
+	}
+	_ = loadEntryRowsWithN(rdb, `SELECT `+entryHistoryCols+` FROM entries INDEXED BY entries_reply_target
+		WHERE json_valid(data) AND json_extract(data,'$.re.entry') IS NOT NULL
+		AND json_extract(data,'$.re.entry') != '' AND json_extract(data,'$.re.entry') = ?`, consider, hidden.ID)
+	if best == nil && entryKind(hidden) == entryKindWorkerReport {
+		after, _ := entryHistoryAfter(rdb, mainThread, idNum(hidden.ID), reportReplyWindow)
+		for _, e := range after {
+			consider(e)
+		}
+	}
+	return best
+}
+
 // searchResolveTarget mirrors resolveSearchTarget but can walk parents that
 // only exist in SQLite (history trimmed from memory).
 func (sp *Super) searchResolveTarget(e *Entry, thread string, mem map[string]*Entry) (*Entry, bool) {
@@ -732,6 +768,10 @@ func (sp *Super) searchResolveTarget(e *Entry, thread string, mem map[string]*En
 	}
 	if !hiddenOnMainTimeline(e) {
 		return e, true
+	}
+	if e.Role == "event" {
+		reply := sp.visibleReplyTo(e, mem)
+		return reply, reply != nil
 	}
 	if e.Role != "user" || !e.InPlace || e.Re == nil || e.Re.Entry == "" {
 		return nil, false
@@ -892,8 +932,8 @@ func (sp *Super) hydrateEntrySearchHit(e *Entry, scope, thread string, terms [][
 		Thread:        e.Thread,
 		Score:         score,
 	}
-	if e.InPlace && target != nil && target.ID != e.ID {
-		hit.InPlace = true
+	if target.ID != e.ID {
+		hit.InPlace = e.InPlace
 		hit.TargetID = target.ID
 	}
 	if routeJSON != "" && json.Valid([]byte(routeJSON)) {

@@ -18,14 +18,10 @@ func (q *Quote) line() string {
 	return q.Who + "：" + clip(t, 60)
 }
 
-// isVisibleTimelineEvent reports event rows a quote may point at. Worker
-// reports stay quotable: the timeline folds them into the reply's header.
+// isVisibleTimelineEvent reports event rows a quote may point at. A quote of
+// a hidden one, a worker's report too, goes to the message that asked for it.
 func isVisibleTimelineEvent(e *Entry) bool {
-	if e == nil || e.ID == "" || e.Role != "event" {
-		return false
-	}
-	v := classifyMain(e)
-	return !v.Hidden || v.Kind == entryKindWorkerReport
+	return e != nil && e.ID != "" && e.Role == "event" && !hiddenOnMainTimeline(e)
 }
 
 func cutPrefixFold(s, prefix string) (string, bool) {
@@ -58,8 +54,11 @@ func (sp *Super) workerTriggerEntryLocked(t *Trigger, name string) (string, *Ent
 
 	if len(t.Meta) == 0 {
 		kind, _ := legacyWorkerTriggerDetails(t, name)
-		if kind == workerTriggerReport || kind == workerTriggerStartFailure {
-			if e := sp.legacyWorkerTimelineEntryLocked(t, name, kind); e != nil {
+		if kind == workerTriggerReport {
+			return "", linked
+		}
+		if kind == workerTriggerStartFailure {
+			if e := sp.legacyStartFailureEntryLocked(t, name); e != nil {
 				return e.ID, e
 			}
 		}
@@ -84,19 +83,13 @@ func workerEventOnThread(t *Trigger, e *Entry) bool {
 	return t.Thread == "" || e.Thread == "" || t.Thread == e.Thread
 }
 
-// Older reports and start failures could be written without an entry link.
-func (sp *Super) legacyWorkerTimelineEntryLocked(t *Trigger, name, kind string) *Entry {
+// Older start failures could be written without an entry link.
+func (sp *Super) legacyStartFailureEntryLocked(t *Trigger, name string) *Entry {
 	var best *Entry
 	bestDiff := 10 * time.Second
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
-		if !isVisibleTimelineEvent(e) || e.Ref != name || e.WorkerID != "" || !workerEventOnThread(t, e) {
-			continue
-		}
-		if kind == workerTriggerReport && (e.Tone != "done" || entryKind(e) != entryKindWorkerReport) {
-			continue
-		}
-		if kind == workerTriggerStartFailure && e.Tone != "error" {
+		if !isVisibleTimelineEvent(e) || e.Ref != name || e.WorkerID != "" || e.Tone != "error" || !workerEventOnThread(t, e) {
 			continue
 		}
 		if t.At.IsZero() || e.At.IsZero() {
@@ -413,7 +406,7 @@ func workerTriggerSemanticallyHidden(t *Trigger, name string) bool {
 		kind, _ = legacyWorkerTriggerDetails(t, name)
 	}
 	switch kind {
-	case workerTriggerTurn, workerTriggerBlocked, workerTriggerError, workerTriggerExited, workerTriggerRestored, workerTriggerHibernated:
+	case workerTriggerReport, workerTriggerTurn, workerTriggerBlocked, workerTriggerError, workerTriggerExited, workerTriggerRestored, workerTriggerHibernated:
 		return true
 	}
 	return false
@@ -469,7 +462,7 @@ func (sp *Super) hiddenWorkerEventNameLocked(id string) string {
 	// Other legacy triggers carry no entry link: treat them as hidden only when
 	// no visible timeline row anchors them AND the worker does have an invisible
 	// event row to dereference from. A bare trigger with no event rows at all
-	// (e.g. a synthetic unit-test report) keeps its own worker quote.
+	// keeps its own worker quote.
 	if eid, _ := sp.workerTriggerEntryLocked(t, name); eid == "" {
 		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 			e := sp.st.Entries[i]
@@ -683,21 +676,33 @@ func (sp *Super) replyOriginChainLocked(q *Quote, reID string, at time.Time) []s
 // When the worker name was reused by a newer generation or generation cannot be
 // confirmed, it preserves a non-jumpable failure/event summary instead of
 // cross-linking to the newer worker's origin. A same-generation worker with no
-// human origin (timer/routine/webhook) yields no quote.
+// human origin (timer/routine/webhook) yields no quote, or for its report one
+// of the worker alone.
 func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	q := sp.quoteLocked(id)
 	name := sp.hiddenWorkerEventNameLocked(id)
 	if name == "" {
 		return q, ""
 	}
-	var workerID string
+	var workerID, report string // report: its row
 	var w *Worker
+	isReport := false
 	if e := sp.findEntryLocked(id); e != nil {
 		workerID = e.WorkerID
 		w = sp.workerForIdentityLocked(name, workerID, e.At)
+		if isReport = entryKind(e) == entryKindWorkerReport; isReport {
+			report = e.ID
+		}
 	} else if t := sp.findTriggerLocked(id); t != nil {
 		workerID = t.Meta[triggerMetaWorkerID]
 		w = sp.workerForTriggerLocked(t)
+		kind := t.Meta[triggerMetaKind]
+		if len(t.Meta) == 0 {
+			kind, _ = legacyWorkerTriggerDetails(t, name)
+		}
+		if isReport = kind == workerTriggerReport; isReport {
+			report = t.Entry
+		}
 	}
 	hq, matched := sp.humanOriginQuoteForWorkerLocked(w)
 	if hq != nil {
@@ -713,10 +718,18 @@ func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 				hq.WorkerID = workerID
 			}
 		}
+		hq.Report = report
 		return hq, ""
 	}
+	if matched && isReport {
+		rq := &Quote{Worker: w.Name, WorkerID: orStr(w.ID, workerID), Report: report, Who: w.Name}
+		if q != nil {
+			rq.Who, rq.Text = orStr(strings.TrimSpace(q.Who), w.Name), q.Text
+		}
+		return rq, ""
+	}
 	if !matched && q != nil && strings.TrimSpace(q.Text) != "" {
-		return &Quote{WorkerID: workerID, Who: orStr(strings.TrimSpace(q.Who), name), Text: q.Text}, ""
+		return &Quote{WorkerID: workerID, Report: report, Who: orStr(strings.TrimSpace(q.Who), name), Text: q.Text}, ""
 	}
 	return nil, "--re " + raw + " points at a hidden worker event with no human original message; the reply went out without a quote"
 }

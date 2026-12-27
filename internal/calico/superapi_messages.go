@@ -3,6 +3,7 @@ package calico
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -380,6 +381,15 @@ func (s *Server) superEarlier(w http.ResponseWriter, r *http.Request) {
 		sp.flush() // what memory has but the DB not yet
 		rdb := sp.readDB()
 		es, hasOlder, hasNewer := entryHistoryWindow(rdb, mainThread, anchor, win)
+		// The timeline hides a worker's report: center on the reply to it
+		// instead, unless that one is in the window already.
+		resolvedID := ""
+		if i := slices.IndexFunc(es, func(e *Entry) bool { return idNum(e.ID) == anchor }); i >= 0 && es[i].Role == "event" && hiddenOnMainTimeline(es[i]) {
+			if reply := sp.visibleReplyTo(es[i], nil); reply != nil && !slices.ContainsFunc(es, func(e *Entry) bool { return e.ID == reply.ID }) {
+				resolvedID = reply.ID
+				es, hasOlder, hasNewer = entryHistoryWindow(rdb, mainThread, idNum(reply.ID), win)
+			}
+		}
 		if es == nil {
 			es = []*Entry{}
 		}
@@ -401,6 +411,7 @@ func (s *Server) superEarlier(w http.ResponseWriter, r *http.Request) {
 			"has_newer":       hasNewer,
 			"oldest_id":       oldestID,
 			"newest_id":       newestID,
+			"resolved_id":     resolvedID, // the row shown for a hidden anchor, if another
 		})
 		return
 	}

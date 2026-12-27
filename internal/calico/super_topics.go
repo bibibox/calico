@@ -2099,7 +2099,11 @@ func buildTopicGroups(es []*Entry, workers map[string]*Worker) []SuperTopicView 
 			return ""
 		}
 		if m.Re.Worker != "" {
-			return ""
+			// A reply to a worker's report quotes the human's message, or their pick, that asked for it.
+			who := strings.TrimSpace(m.Re.Who)
+			if who != "你" && who != "你选择了" && who != "You" && who != "You picked" {
+				return ""
+			}
 		}
 		if knownWorkers[strings.TrimSpace(m.Re.Who)] {
 			return ""

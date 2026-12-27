@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,6 +127,185 @@ func TestChatDeleteTurn(t *testing.T) {
 	}
 	if sp.findEntryLocked(b.ID) == nil || sp.findEntryLocked(peer.ID) == nil || sp.findEntryLocked(other.ID) == nil || sp.findEntryLocked(other.ID).Re != nil || sp.st.Workers["w1"] == nil {
 		t.Error("unrelated message, worker or quote corrupted")
+	}
+}
+
+// Deleting a turn takes the hidden report its reply answers, whatever became
+// of the worker: nothing else would tell that the text is still stored.
+func TestChatDeleteTurnTakesTheReport(t *testing.T) {
+	resume := func(sp *Super) { // a new ID, the same origin
+		sp.installWorkerGenerationLocked(&Worker{Name: "wk", Kind: "codex", Thread: mainThread, OriginEntry: sp.st.Workers["wk"].OriginEntry})
+	}
+	for _, tc := range []struct {
+		name          string
+		asked         bool // by the human, not a timer
+		before, after func(*Super)
+	}{
+		{name: "no human asked"},
+		{name: "name reused before the reply", before: func(sp *Super) {
+			sp.installWorkerGenerationLocked(&Worker{Name: "wk", Kind: "codex", Thread: mainThread})
+		}},
+		{name: "name reused after the reply", asked: true, after: func(sp *Super) {
+			sp.installWorkerGenerationLocked(&Worker{Name: "wk", Kind: "codex", Thread: mainThread})
+		}},
+		{name: "worker gone after the reply", asked: true, after: func(sp *Super) { delete(sp.st.Workers, "wk") }},
+		{name: "resumed before the reply", asked: true, before: resume},
+		{name: "resumed after the reply", asked: true, after: resume},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, sp, h := newMemoryTestServer(t)
+			do := func(f func(*Super)) {
+				if f != nil {
+					sp.mu.Lock()
+					defer sp.mu.Unlock()
+					f(sp)
+				}
+			}
+			var ask, report string
+			do(func(sp *Super) {
+				ask = sp.addSilentEntryLocked("user", mainThread, "question", "", "").ID
+				w := &Worker{Name: "wk", Kind: "codex", Thread: mainThread}
+				if tc.asked {
+					w.OriginEntry = ask
+				}
+				sp.installWorkerGenerationLocked(w)
+			})
+			if err := sp.Report("wk", "zebracorn secret"); err != nil {
+				t.Fatal(err)
+			}
+			var trigger string
+			do(func(sp *Super) {
+				tr := sp.st.Triggers[len(sp.st.Triggers)-1]
+				trigger, report = tr.ID, tr.Entry
+			})
+			do(tc.before)
+			reply, _ := sp.Reply(mainThread, "done", trigger, nil)
+			do(tc.after)
+			sp.flush()
+			want := []string{report, reply.ID}
+			if tc.asked {
+				want = []string{ask, report, reply.ID}
+			}
+			got := chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "preview"}, 200)
+			if !slices.Equal(got.IDs, want) {
+				t.Fatalf("preview %v, want %v", got.IDs, want)
+			}
+			chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "turn", IDs: got.IDs}, 200)
+			var left int
+			if err := sp.db.QueryRow("SELECT count(*) FROM entries WHERE data LIKE '%zebracorn%'").Scan(&left); err != nil || left != 0 {
+				t.Fatalf("%d rows still hold the report (%v)", left, err)
+			}
+		})
+	}
+}
+
+// The rows of a worker's first run go with its turn after it was resumed, and
+// the report still does when the message it was for is deleted before.
+func TestChatDeleteTurnOfResumedWorker(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	run := func(origin string) {
+		sp.installWorkerGenerationLocked(&Worker{Name: "fix", Kind: "codex", Thread: mainThread, OriginEntry: origin})
+	}
+	sp.mu.Lock()
+	ask := sp.addSilentEntryLocked("user", mainThread, "do A", "", "")
+	run(ask.ID)
+	spawn := sp.addEntryLocked("event", mainThread, "派出 fix（codex）：do A", "fix", "spawn")
+	sp.mu.Unlock()
+	report := func(text string) *Trigger {
+		t.Helper()
+		if err := sp.Report("fix", text); err != nil {
+			t.Fatal(err)
+		}
+		return sp.st.Triggers[len(sp.st.Triggers)-1]
+	}
+	unanswered := report("halfway")
+	sp.mu.Lock()
+	run(ask.ID)
+	sp.mu.Unlock()
+	answered := report("zebracorn secret")
+	reply, _ := sp.Reply(mainThread, "A finished", answered.ID, nil)
+	sp.flush()
+	preview := func(want ...string) []string {
+		t.Helper()
+		got := chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "preview"}, 200).IDs
+		if !slices.Equal(got, want) {
+			t.Fatalf("preview %v, want %v", got, want)
+		}
+		return got
+	}
+	preview(ask.ID, spawn.ID, unanswered.Entry, answered.Entry, reply.ID)
+
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: ask.ID, Scope: "message"}, 200)
+	if e := loadEntryByID(sp.db, reply.ID); e == nil || e.Re == nil || e.Re.Entry != "" || e.Re.Text != "" || e.Re.Report != answered.Entry {
+		t.Fatalf("reply = %+v, want it to keep the report and nothing of the message", e)
+	}
+	ids := preview(answered.Entry, reply.ID)
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "turn", IDs: ids}, 200)
+	var left int
+	if err := sp.db.QueryRow("SELECT count(*) FROM entries WHERE data LIKE '%zebracorn%'").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d rows still hold the report (%v)", left, err)
+	}
+}
+
+// Two requests stay two turns when the second one's worker takes over the
+// name of the first one's, though it was asked before the first report.
+func TestChatDeleteTurnOfReusedWorkerName(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	sp.mu.Lock()
+	a := sp.addSilentEntryLocked("user", mainThread, "do A", "", "")
+	sp.installWorkerGenerationLocked(&Worker{Name: "fix", Kind: "codex", Thread: mainThread, OriginEntry: a.ID})
+	b := sp.addSilentEntryLocked("user", mainThread, "do B", "", "")
+	answer := sp.addSilentEntryLocked("calico", mainThread, "on it", "", "")
+	answer.Re = &Quote{Entry: b.ID, Who: "你", Text: b.Text}
+	sp.mu.Unlock()
+	if err := sp.Report("fix", "A is done"); err != nil {
+		t.Fatal(err)
+	}
+	report := sp.st.Triggers[len(sp.st.Triggers)-1]
+	reply, _ := sp.Reply(mainThread, "A finished", report.ID, nil)
+	sp.mu.Lock()
+	sp.installWorkerGenerationLocked(&Worker{Name: "fix", Kind: "codex", Thread: mainThread, OriginEntry: b.ID})
+	sp.mu.Unlock()
+	sp.flush()
+	check := func(step string) {
+		t.Helper()
+		for id, want := range map[string][]string{reply.ID: {a.ID, report.Entry, reply.ID}, answer.ID: {b.ID, answer.ID}} {
+			if got := chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: id, Scope: "preview"}, 200); !slices.Equal(got.IDs, want) {
+				t.Errorf("%s: turn of %s = %v, want %v", step, id, got.IDs, want)
+			}
+		}
+	}
+	check("in memory")
+	sp.mu.Lock()
+	sp.st.Entries = nil // as for rows past the working set
+	sp.mu.Unlock()
+	check("from the database")
+}
+
+// A reply in another thread outlives the turn, not the report it quotes.
+func TestChatDeleteReportQuotedInAnotherThread(t *testing.T) {
+	s, sp, h := newMemoryTestServer(t)
+	sp.mu.Lock()
+	sp.installWorkerGenerationLocked(&Worker{Name: "cron", Kind: "codex", Thread: mainThread})
+	sp.mu.Unlock()
+	if err := sp.Report("cron", "zebracorn secret"); err != nil {
+		t.Fatal(err)
+	}
+	trigger := sp.st.Triggers[len(sp.st.Triggers)-1].ID
+	reply, _ := sp.Reply(mainThread, "done", trigger, nil)
+	other, _ := sp.Reply("chat:other", "also done", trigger, nil)
+	if other.Re == nil || other.Re.Entry != "" || !strings.Contains(other.Re.Text, "zebracorn") {
+		t.Fatalf("other thread's reply quotes %+v, want the report's text", other.Re)
+	}
+	sp.flush()
+	ids := chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "preview"}, 200).IDs
+	chatDeleteHTTP(t, s, h, chatDeleteRequest{ID: reply.ID, Scope: "turn", IDs: ids}, 200)
+	var left int
+	if err := sp.db.QueryRow("SELECT count(*) FROM entries WHERE data LIKE '%zebracorn%'").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d rows still hold the report (%v)", left, err)
+	}
+	if e := loadEntryByID(sp.db, other.ID); e == nil || e.Re != nil {
+		t.Fatalf("other thread's reply = %+v, want it kept without the quote", e)
 	}
 }
 
