@@ -91,11 +91,13 @@ function readWebAllAppJS(rootDir = ".") {
   );
 }
 
-// The page as one closure with its worker drawer and file viewer inside, in place of the stubs that load them: for
-// tests that reach into either.
+// The page as one closure with its worker drawer, file viewer and devices panel inside, in place of the stubs that load them: for
+// tests that reach into them.
 function readWebInlinedAppJS(rootDir = ".") {
   const read = (rel) => fs.readFileSync(path.join(rootDir, "web", rel), "utf8");
-  const lazyOf = { "js/14-files-lightbox.js": "js/14p-file-lightbox.js", "js/18a-worker-drawer-stub.js": "js/18-worker-drawer.js" };
+  const lazyOf = {
+    "js/11c-devices-updates.js": "js/11p-devices-panel.js", "js/14-files-lightbox.js": "js/14p-file-lightbox.js", "js/18a-worker-drawer-stub.js": "js/18-worker-drawer.js",
+  };
   const parts = readBundleManifest(rootDir, "AppJSFiles").map((rel) => {
     if (!lazyOf[rel]) return read(rel);
     const lazy = read(lazyOf[rel]).replace(/\b__S\./g, "");

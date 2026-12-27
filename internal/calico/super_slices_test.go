@@ -96,7 +96,7 @@ func TestSuperEventsAddUpToTheView(t *testing.T) {
 		"no topics": func() { v.Topics, v.Threads = nil, nil },
 		"thread":    func() { v.Threads = []SuperTopicView{{RootID: fmt.Sprint("e", r.IntN(9))}} },
 		"ended": func() {
-			v.EndedWorkerIndex = []EndedWorkerIndexEntry{{Name: fmt.Sprint("w", r.IntN(3)), CreatedAt: at}}
+			v.EndedWorkerIndex = []EndedWorkerIndexEntry{{Name: fmt.Sprint("w", r.IntN(3)), CreatedAt: at.Unix()}}
 		},
 	}
 	kinds := slices.Sorted(maps.Keys(change))

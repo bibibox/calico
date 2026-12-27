@@ -388,6 +388,10 @@
     const p = (u.pathname || "").replace(/\/+$/, "");
     return u.origin + (p && p !== "/" ? p : "");
   }
+  function isLoopbackHostname(host) {
+    const h = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+    return !h || h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".localhost") || /^127(?:\.\d{1,3}){3}$/.test(h);
+  }
   // This page's own Hub, under its path when a proxy serves it under one.
   function currentHubBaseUrl() {
     return parseSafeHubUrl(location.origin + String(location.pathname || "").replace(/\/index\.html$/, ""));

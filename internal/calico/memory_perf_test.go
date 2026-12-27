@@ -655,10 +655,10 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { buildRemoteSearchMemoryView, inboxHTML, timersHTML, syncInboxOverflow, setupInboxInfiniteScroll, selectInboxThread, openAuto, loadAuto, autoCache, mountAppPanelsIfRegistered, getInboxLimit: () => inboxRenderLimit, getRecommendedFoldOpen: () => recommendedFoldOpen, setRecommendedFoldOpen: (v) => { recommendedFoldOpen = !!v; }, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
+  "  globalThis.__test = { buildRemoteSearchMemoryView, inboxHTML, timersHTML, openAuto, loadAuto, autoCache, mountAppPanelsIfRegistered, getInboxLimit: () => inboxRenderLimit, getRecommendedFoldOpen: () => recommendedFoldOpen, setRecommendedFoldOpen: (v) => { recommendedFoldOpen = !!v; }, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { renderMemoryHTML, renderMemCrewHTML, recommendedRoutinesHTML, syncRecommendedSummaryMeta });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
+vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { syncInboxOverflow, setupInboxInfiniteScroll, selectInboxThread, renderMemoryHTML, renderMemCrewHTML, recommendedRoutinesHTML, syncRecommendedSummaryMeta });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
 ctx.__test.mountAppPanelsIfRegistered();
 const T = ctx.__test;
 

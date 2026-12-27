@@ -2140,7 +2140,7 @@ func TestAppJSStaticTDZGuard(t *testing.T) {
 
 // A lazy bundle reaches the page only through what its host gives it: every page name it uses has to be in its bridge
 // and its host (else a ReferenceError the day that path runs), and all it reads or sets of the page's changing state
-// (__S) in the host's getters and setters.
+// (__S) in the host's getters and setters. Nor does the page use a name that only a lazy file declares.
 func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
 	t.Parallel()
 	page := loadAppJSAnalysis(t)
@@ -2167,6 +2167,11 @@ func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
 		for name, at := range lazy.freeRefs {
 			if _, isPage := page.topLex[name]; isPage || page.topVar[name].name != "" || page.topCallables[name].name != "" {
 				t.Errorf("%s uses the page's %s without having it in %s and its host", at, name, files[0])
+			}
+		}
+		for name, at := range page.freeRefs {
+			if _, isLazy := lazy.topLex[name]; isLazy || lazy.topVar[name].name != "" || lazy.topCallables[name].name != "" {
+				t.Errorf("%s uses %s, which only %s's bundle has", at, name, files[0])
 			}
 		}
 		src, err := fs.ReadFile(rawFS, files[0])

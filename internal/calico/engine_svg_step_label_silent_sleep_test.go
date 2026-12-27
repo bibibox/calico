@@ -85,7 +85,7 @@ assert.ok(ddStart > 0 && ddEnd > ddStart, "chpEngineDropdownHtml slice found");
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const env = vm.runInNewContext(
-  "(function(esc){\n" +
+  "(function(esc){\nconst ICON_SRC = \"/icon.svg\";\n" +
     appSrc.slice(glyphStart, glyphEnd) + "\n" +
     appSrc.slice(ddStart, ddEnd) + "\n" +
     "return { GLYPHS, KIND_GLYPH_ALIAS, engineGlyph, pluginById, chpEngineDropdownHtml };\n" +

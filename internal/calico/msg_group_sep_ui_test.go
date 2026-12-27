@@ -45,7 +45,7 @@ assert.ok(appSrc.indexOf("prevCalicoHasEntry") === -1, "old prevCalicoHasEntry g
 // Avatar restoration contract: cont rows keep the empty quiet rail; every
 // split row renders the Calico avatar image.
 assert.ok(appSrc.indexOf("cont ? \"\" :") !== -1, "avatar must still be gated on cont");
-assert.ok(appSrc.indexOf("<img src=\"/icon.svg\" alt=\"\">") !== -1, "avatar img markup must remain");
+assert.ok(appSrc.indexOf("<img src=\"${ICON_SRC}\" alt=\"\">") !== -1, "avatar img markup must remain");
 
 // 2) Static CSS contracts: same-run cont rows stay frameless (no bubble, no
 //    .msg-meta-row, no .cont-anchor) and separate with balanced whitespace plus

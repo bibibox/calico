@@ -215,10 +215,10 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { buildInboxThreadFormatCtx, inboxHTML, inboxRowHTML, selectInboxThread, loadAuto, syncPick, openPick, closePick, pickPop, autoCache, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, setInboxThread: (t) => { inboxThread = t; }, getInboxThread: () => inboxThread, setIntPayload: (p) => { intPayload = p; }, getBody: () => $(\"#auto-body\") };\n})();"
+  "  globalThis.__test = { buildInboxThreadFormatCtx, inboxHTML, inboxRowHTML, loadAuto, syncPick, openPick, closePick, pickPop, autoCache, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, setInboxThread: (t) => { inboxThread = t; }, getInboxThread: () => inboxThread, setIntPayload: (p) => { intPayload = p; }, getBody: () => $(\"#auto-body\") };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { formatThreadSourceLabel, formatThreadSourceInfo, formatEventSourceLabel });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
+vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { selectInboxThread, formatThreadSourceLabel, formatThreadSourceInfo, formatEventSourceLabel });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
 ctx.__test.mountAppPanelsIfRegistered();
 const T = ctx.__test;
 

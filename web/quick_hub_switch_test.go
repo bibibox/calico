@@ -119,7 +119,7 @@ func TestQuickHubSwitcherContractsAndRuntime(t *testing.T) {
 	}
 
 	// Anti-TDZ & slim hygiene: hoisted functions present, removed stale cache/comment absent.
-	appJSStr := string(AppJS())
+	appJSStr := string(inlinedAppJS(t))
 	for _, hoisted := range []string{
 		"function parseSafeHubUrl(",
 		"function currentHubDisplayName(",
@@ -176,7 +176,7 @@ func TestQuickHubSwitcherContractsAndRuntime(t *testing.T) {
 	// 2. Runtime Node VM behavioral tests against assembled web/app.js.
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
-	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(appJSPath, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 

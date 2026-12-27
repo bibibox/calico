@@ -123,7 +123,7 @@ const vm = require("vm");
 const assert = require("assert");
 process.on("unhandledRejection", () => {});
 
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 

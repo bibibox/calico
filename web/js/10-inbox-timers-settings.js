@@ -2680,3 +2680,356 @@
     });
   }
 
+  // ───────────────────────────── the inbox list as it scrolls, folds and refreshes
+  let inboxObserver = null;
+  let inboxObserverGen = 0;
+  let inboxLoadingMore = false;
+  let inboxLoadMoreRAF = 0;
+  let inboxScrollFallbackCleanup = null;
+  function hasSelectionInside(root) {
+    try {
+      const sel = window.getSelection?.();
+      if (!sel || !sel.toString()) return false;
+      return !!(
+        (sel.anchorNode && root.contains(sel.anchorNode))
+        || (sel.focusNode && root.contains(sel.focusNode))
+      );
+    } catch { return false; }
+  }
+  function captureInboxScrollAnchor(body) {
+    if (!body || body.clientHeight <= 0) return null;
+    const scrollTop = body.scrollTop;
+    if (scrollTop <= 0) return { scrollTop: 0, id: "", offset: 0 };
+    const bodyTop = body.getBoundingClientRect().top;
+    for (const row of body.querySelectorAll(".inbox-row")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > bodyTop + 1) {
+        return { scrollTop, id: row.dataset.inboxId || "", offset: rect.top - bodyTop };
+      }
+    }
+    return { scrollTop, id: "", offset: 0 };
+  }
+  function restoreInboxScrollAnchor(body, anchor) {
+    if (!body || !anchor || body.clientHeight <= 0) return;
+    if (anchor.id) {
+      const row = [...body.querySelectorAll(".inbox-row")].find((el) => el.dataset.inboxId === anchor.id);
+      if (row) {
+        const bodyTop = body.getBoundingClientRect().top;
+        const rowTop = row.getBoundingClientRect().top;
+        const target = Math.max(0, body.scrollTop + (rowTop - bodyTop) - anchor.offset);
+        markProgrammaticScroll();
+        body.scrollTop = target;
+        return;
+      }
+    }
+    if (anchor.scrollTop > 0) {
+      markProgrammaticScroll();
+      body.scrollTop = anchor.scrollTop;
+    }
+  }
+  function syncInboxRow(row) {
+    if (!row) return false;
+    const id = String(row.dataset?.inboxId || "");
+    const textEl = row.querySelector(".inbox-text");
+    const btn = row.querySelector(".inbox-toggle");
+    if (!id || !textEl || !btn) return false;
+    const expanded = inboxExpanded.has(id);
+    row.classList.toggle("is-expanded", expanded);
+    const truncated = !expanded && textEl.clientHeight > 0 && textEl.scrollHeight > textEl.clientHeight + 1;
+    const expandable = expanded || truncated;
+    row.classList.toggle("is-expandable", expandable);
+    btn.hidden = !expandable;
+    btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    const togTxt = expanded ? tx("common.collapse", "收起") : tx("common.expand", "展开");
+    btn.setAttribute("aria-label", `${togTxt} #${id}`);
+    const lbl = btn.querySelector(".inbox-toggle-lbl");
+    if (lbl) lbl.textContent = togTxt;
+    return expandable;
+  }
+  function syncInboxRows(rows) {
+    if (!rows || !rows.length) return;
+    // Two-phase read-then-write batching prevents O(N) forced synchronous layout thrashing.
+    const measured = [];
+    for (const row of rows) {
+      const id = String(row.dataset?.inboxId || "");
+      const textEl = row.querySelector(".inbox-text");
+      const btn = row.querySelector(".inbox-toggle");
+      if (!id || !textEl || !btn) continue;
+      const expanded = inboxExpanded.has(id);
+      const truncated = !expanded && textEl.clientHeight > 0 && textEl.scrollHeight > textEl.clientHeight + 1;
+      measured.push({ row, id, btn, expanded, expandable: expanded || truncated });
+    }
+    for (const m of measured) {
+      m.row.classList.toggle("is-expanded", m.expanded);
+      m.row.classList.toggle("is-expandable", m.expandable);
+      m.btn.hidden = !m.expandable;
+      m.btn.setAttribute("aria-expanded", m.expanded ? "true" : "false");
+      const togTxt = m.expanded ? tx("common.collapse", "收起") : tx("common.expand", "展开");
+      m.btn.setAttribute("aria-label", `${togTxt} #${m.id}`);
+      const lbl = m.btn.querySelector(".inbox-toggle-lbl");
+      if (lbl) lbl.textContent = togTxt;
+    }
+  }
+  function syncInboxOverflow(root = $("#auto-body")) {
+    if (!root) return;
+    syncInboxRows([...root.querySelectorAll(".inbox-row")]);
+  }
+  let inboxOverflowRAF = 0;
+  function cancelInboxOverflowSync() {
+    if (inboxOverflowRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(inboxOverflowRAF);
+      inboxOverflowRAF = 0;
+    }
+  }
+  function scheduleInboxOverflowSync(root = $("#auto-body")) {
+    if (!root) return;
+    cancelInboxOverflowSync();
+    const run = () => {
+      inboxOverflowRAF = 0;
+      if (__S.view === "auto" && __S.autoTab === "inbox") syncInboxOverflow(root);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      inboxOverflowRAF = requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  }
+  function disconnectInboxObserver() {
+    inboxObserverGen++;
+    inboxLoadingMore = false;
+    cancelInboxOverflowSync();
+    if (inboxLoadMoreRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(inboxLoadMoreRAF);
+      inboxLoadMoreRAF = 0;
+    }
+    if (inboxObserver) {
+      try { inboxObserver.disconnect(); } catch {}
+      inboxObserver = null;
+    }
+    if (inboxScrollFallbackCleanup) {
+      try { inboxScrollFallbackCleanup(); } catch {}
+      inboxScrollFallbackCleanup = null;
+    }
+  }
+  function loadMoreInboxRows(body = $("#auto-body")) {
+    if (inboxLoadingMore) return false;
+    if (!body || __S.view !== "auto" || __S.autoTab !== "inbox" || !autoCache.inbox) return false;
+    const shown = filteredInboxTriggers(autoCache.inbox.triggers);
+    const gen = inboxObserverGen;
+    if (__S.inboxRenderLimit >= shown.length) {
+      if (autoCache.inbox.nextBefore) {
+        __S.inboxRenderLimit += INBOX_PAGE_SIZE;
+        inboxLoadingMore = true;
+        loadAuto().finally(() => {
+          if (gen === inboxObserverGen) inboxLoadingMore = false;
+        });
+        return true;
+      }
+      disconnectInboxObserver();
+      return false;
+    }
+    inboxLoadingMore = true;
+    const foot = body.querySelector?.("#inbox-feed-foot");
+    if (inboxObserver && foot && typeof inboxObserver.unobserve === "function") {
+      try { inboxObserver.unobserve(foot); } catch {}
+    }
+    const commit = () => {
+      inboxLoadMoreRAF = 0;
+      if (gen !== inboxObserverGen || __S.view !== "auto" || __S.autoTab !== "inbox" || !autoCache.inbox) {
+        inboxLoadingMore = false;
+        return;
+      }
+      const curShown = filteredInboxTriggers(autoCache.inbox.triggers);
+      const prevLimit = Math.min(__S.inboxRenderLimit, curShown.length);
+      const nextLimit = Math.min(curShown.length, prevLimit + INBOX_PAGE_SIZE);
+      if (nextLimit <= prevLimit) {
+        inboxLoadingMore = false;
+        disconnectInboxObserver();
+        return;
+      }
+      __S.inboxRenderLimit = nextLimit;
+      const batch = curShown.slice(prevLimit, nextLimit);
+      const ul = body.querySelector?.("#inbox-list");
+      if (ul && typeof ul.insertAdjacentHTML === "function" && batch.length) {
+        const beforeCount = ul.children ? ul.children.length : 0;
+        const fmtCtx = buildInboxThreadFormatCtx(autoCache.inbox.triggers, autoCache.inbox.threads);
+        ul.insertAdjacentHTML("beforeend", batch.map((t) => inboxRowHTML(t, fmtCtx)).join(""));
+        const added = ul.children ? [...ul.children].slice(beforeCount) : [];
+        if (added.length) syncInboxRows(added);
+        else syncInboxOverflow(body);
+      } else {
+        const prevTop = body.scrollTop;
+        body.innerHTML = inboxHTML(autoCache.inbox.triggers, autoCache.inbox.threads);
+        syncInboxOverflow(body);
+        markProgrammaticScroll();
+        body.scrollTop = prevTop;
+      }
+      body._inboxSig = computeInboxSig(autoCache.inbox.triggers, autoCache.inbox.threads);
+      const curFoot = body.querySelector?.("#inbox-feed-foot");
+      const hasMore = curShown.length > __S.inboxRenderLimit || !!autoCache.inbox.nextBefore;
+      if (curFoot) {
+        if (hasMore) {
+          curFoot.setAttribute?.("data-inbox-sentinel", "more");
+          curFoot.dataset.inboxSentinel = "more";
+          curFoot.classList.remove("is-done");
+          const st = curFoot.querySelector?.(".inbox-feed-status");
+          if (st) st.textContent = tx("inbox.loadingMore", "正在加载更多…");
+        } else {
+          curFoot.removeAttribute?.("data-inbox-sentinel");
+          delete curFoot.dataset.inboxSentinel;
+          curFoot.classList.add("is-done");
+          const st = curFoot.querySelector?.(".inbox-feed-status");
+          if (st) st.textContent = tx("inbox.allShown", "已显示全部 {n} 条", { n: curShown.length });
+        }
+      }
+      inboxLoadingMore = false;
+      if (hasMore) {
+        if (inboxObserver && curFoot && typeof inboxObserver.observe === "function") {
+          try { inboxObserver.observe(curFoot); } catch {}
+        } else {
+          setupInboxInfiniteScroll(body);
+        }
+      } else {
+        disconnectInboxObserver();
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      inboxLoadMoreRAF = requestAnimationFrame(commit);
+    } else {
+      commit();
+    }
+    return true;
+  }
+  function setupInboxInfiniteScroll(body = $("#auto-body")) {
+    disconnectInboxObserver();
+    if (!body || __S.view !== "auto" || __S.autoTab !== "inbox") return;
+    const sentinel = body.querySelector?.('[data-inbox-sentinel="more"]');
+    if (!sentinel) return;
+    const gen = inboxObserverGen;
+    if (typeof IntersectionObserver === "function") {
+      inboxObserver = new IntersectionObserver((entries) => {
+        if (gen !== inboxObserverGen) return;
+        if (entries.some((e) => e.isIntersecting)) {
+          loadMoreInboxRows(body);
+        }
+      }, {
+        root: body,
+        rootMargin: "0px 0px 240px 0px",
+        threshold: 0,
+      });
+      inboxObserver.observe(sentinel);
+    } else if (typeof body.addEventListener === "function") {
+      const onScroll = () => {
+        if (gen !== inboxObserverGen || inboxLoadingMore) return;
+        if (body.scrollHeight - body.scrollTop - body.clientHeight <= 240) {
+          loadMoreInboxRows(body);
+        }
+      };
+      body.addEventListener("scroll", onScroll, { passive: true });
+      inboxScrollFallbackCleanup = () => body.removeEventListener("scroll", onScroll);
+      onScroll();
+    }
+  }
+  function selectInboxThread(nextThread) {
+    __S.inboxLoadSeq++;
+    __S.inboxThread = String(nextThread || "");
+    __S.inboxRenderLimit = INBOX_PAGE_SIZE;
+    if (__S.inboxThread) __S.inboxRoutesOpen = false;
+    const body = $("#auto-body");
+    if (!body) return;
+    disconnectInboxObserver();
+    body._inboxRendered = false;
+    if (autoCache.inbox) {
+      if (body.scrollTop) {
+        markProgrammaticScroll();
+        body.scrollTop = 0;
+      }
+      body._inboxSig = computeInboxSig(autoCache.inbox.triggers, autoCache.inbox.threads);
+      body._inboxRendered = true;
+      body._renderedTab = "inbox";
+      body._tabRendered = true;
+      body.innerHTML = inboxHTML(autoCache.inbox.triggers, autoCache.inbox.threads);
+      scheduleInboxOverflowSync(body);
+      setupInboxInfiniteScroll(body);
+    } else {
+      loadAuto();
+    }
+  }
+  function toggleInboxRow(row, id, { animate = true } = {}) {
+    const key = String(id ?? row?.dataset?.inboxId ?? "");
+    if (!row || !key) return false;
+    const textEl = row.querySelector(".inbox-text");
+    const wasExpanded = inboxExpanded.has(key);
+    if (textEl?._inboxAnim) {
+      try { textEl._inboxAnim.cancel(); } catch {}
+      textEl._inboxAnim = null;
+      textEl.style.overflow = "";
+    }
+    row.classList.remove("is-collapsing");
+    const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const canAnim = animate && !reduceMotion && textEl && typeof textEl.animate === "function";
+    const startH = canAnim ? textEl.getBoundingClientRect().height : 0;
+    if (wasExpanded) {
+      inboxExpanded.delete(key);
+    } else {
+      inboxExpanded.add(key);
+      if (inboxExpanded.size > 200) inboxExpanded.delete(inboxExpanded.values().next().value);
+    }
+    syncInboxRow(row);
+    if (canAnim && startH > 0) {
+      const endH = textEl.getBoundingClientRect().height;
+      if (Math.abs(endH - startH) > 1) {
+        if (wasExpanded) row.classList.add("is-collapsing");
+        else textEl.style.overflow = "hidden";
+        const anim = textEl.animate(
+          [{ height: startH + "px" }, { height: endH + "px" }],
+          { duration: wasExpanded ? 160 : 190, easing: "cubic-bezier(.22, 1, .36, 1)" },
+        );
+        textEl._inboxAnim = anim;
+        const done = () => {
+          if (textEl._inboxAnim !== anim) return;
+          textEl._inboxAnim = null;
+          textEl.style.overflow = "";
+          row.classList.remove("is-collapsing");
+        };
+        anim.finished.then(done, done);
+      }
+    }
+    return !wasExpanded;
+  }
+  if (typeof ResizeObserver === "function" && $("#auto-body")) {
+    let lastAutoW = 0, autoResizeRAF = 0;
+    new ResizeObserver(() => {
+      const body = $("#auto-body");
+      if (!body || __S.view !== "auto" || __S.autoTab !== "inbox") return;
+      const w = Math.round(body.clientWidth);
+      if (w <= 0 || w === lastAutoW) return;
+      lastAutoW = w;
+      if (autoResizeRAF) return;
+      autoResizeRAF = requestAnimationFrame(() => {
+        autoResizeRAF = 0;
+        if (__S.view === "auto" && __S.autoTab === "inbox") syncInboxOverflow(body);
+      });
+    }).observe($("#auto-body"));
+  }
+
+  function refreshInboxIfStale() {
+    const body = $("#auto-body");
+    if (!body || !isAppPanelsLoaded() || __S.view !== "auto" || __S.autoTab !== "inbox" || !autoCache.inbox) return;
+    if (__S.pickOpen && body.contains(__S.pickOpen)) return;
+    const { triggers, threads } = autoCache.inbox;
+    const sig = computeInboxSig(triggers, threads);
+    if (sig === body._inboxSig && body._inboxRendered && body._renderedTab === "inbox") return;
+    if (hasSelectionInside(body)) return;
+    const anchor = body._inboxRendered ? captureInboxScrollAnchor(body) : null;
+    disconnectInboxObserver();
+    applyAutoBodyMode(body, "inbox");
+    body._inboxSig = sig;
+    body._inboxRendered = true;
+    body._renderedTab = "inbox";
+    body._tabRendered = true;
+    body.innerHTML = inboxHTML(triggers, threads);
+    scheduleInboxOverflowSync(body);
+    restoreInboxScrollAnchor(body, anchor);
+    setupInboxInfiniteScroll(body);
+  }

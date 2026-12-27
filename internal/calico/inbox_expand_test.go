@@ -304,10 +304,10 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(marker,
-  "  globalThis.__test = { inboxHTML, inboxExpanded, syncInboxRow, syncInboxOverflow, toggleInboxRow, loadAuto, loadMoreInboxRows, selectInboxThread, formatAutoNavSub, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
+  "  globalThis.__test = { inboxHTML, inboxExpanded, loadAuto, formatAutoNavSub, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
-vm.runInNewContext(panelsSrc, ctx, { filename: "web/app-panels.js" });
+vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { syncInboxRow, syncInboxOverflow, toggleInboxRow, loadMoreInboxRows, selectInboxThread });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
 ctx.__test.mountAppPanelsIfRegistered();
 
 (async () => {

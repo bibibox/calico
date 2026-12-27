@@ -91,7 +91,7 @@ var AppJSFiles = []string{
 
 // AppPanelsJSFiles is the deterministic load order for the on-demand lazy
 // panels bundle assembled into /app-panels.js (automation tabs, memory editor,
-// integrations & settings). Excluded from first-screen /app.js.
+// integrations, settings & devices). Excluded from first-screen /app.js.
 var AppPanelsJSFiles = []string{
 	"js/07p-panels-bridge.js",
 	"js/07b-integrations.js",
@@ -99,6 +99,7 @@ var AppPanelsJSFiles = []string{
 	"js/09-memory.js",
 	"js/10-inbox-timers-settings.js",
 	"js/11p-prefs-panel.js",
+	"js/11p-devices-panel.js",
 	"js/10p-panels-export.js",
 }
 

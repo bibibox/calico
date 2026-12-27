@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const i18nSrc = fs.readFileSync("i18n.js", "utf8");
-const src = fs.readFileSync("js/11c-devices-updates.js", "utf8");
+const src = fs.readFileSync("js/11c-devices-updates.js", "utf8") + fs.readFileSync("js/11p-devices-panel.js", "utf8").replaceAll("__S.", "");
 const RELEASE = "curl -fsSL https://bibibox.github.io/calico/install.sh | sh -s --";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const copyAttr = (cmd) => 'data-copy="' + esc(cmd) + '"';
