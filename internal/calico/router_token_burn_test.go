@@ -1849,8 +1849,10 @@ func TestWatchdogExponentialBackoff12m30m60m(t *testing.T) {
 		clockMu.Unlock()
 	}
 
+	// A pane of its own: transcripts are claimed by pane process-wide, and one
+	// another test writes for the same pane would count as this worker's progress.
 	_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
-		{name: "wk-long", paneID: "w1:p1", wsID: "w1", kind: "codex", status: "working", cwd: "/tmp", screen: "Running batch stage A..."},
+		{name: "wk-long", paneID: "w1260:p1", wsID: "w1260", kind: "codex", status: "working", cwd: "/tmp", screen: "Running batch stage A..."},
 	})
 	sp.nowFn = func() time.Time {
 		clockMu.Lock()
@@ -1860,7 +1862,7 @@ func TestWatchdogExponentialBackoff12m30m60m(t *testing.T) {
 	sp.st.Settings.StallMinutes = 12
 	sp.st.Workers["wk-long"] = &Worker{
 		Name: "wk-long", Kind: "codex", Cwd: "/tmp", Task: "ray batch",
-		Thread: mainThread, PaneID: "w1:p1", WorkspaceID: "w1",
+		Thread: mainThread, PaneID: "w1260:p1", WorkspaceID: "w1260",
 		CreatedBy: routerName, CreatedAt: t0, Status: "working",
 	}
 	sp.mu.Lock()
@@ -1868,7 +1870,7 @@ func TestWatchdogExponentialBackoff12m30m60m(t *testing.T) {
 	sp.workerTurnAt["wk-long"] = t0
 	sp.mu.Unlock()
 	live := map[string]liveAgent{
-		"wk-long": {Name: "wk-long", Pane: "w1:p1", Kind: "codex", Status: "working"},
+		"wk-long": {Name: "wk-long", Pane: "w1260:p1", Kind: "codex", Status: "working"},
 	}
 
 	watchdogCount := func() int {
