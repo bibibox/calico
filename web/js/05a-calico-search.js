@@ -723,8 +723,9 @@
       closeSuperSearch(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (view !== "calico" || document.querySelector("dialog[open]")) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openSuperSearch(true); return; }
+      const find = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+      if (view !== "calico" || !(find || e.key === "Escape") || document.querySelector("dialog[open]")) return;
+      if (find) { e.preventDefault(); openSuperSearch(true); return; }
       if (e.key === "Escape" && superSearchOpen && wrap && !wrap.hidden && !wrap.hasAttribute?.("data-closing") && !e.isComposing && e.keyCode !== 229) {
         if (pickOpen || pendingOpen) return;
         e.preventDefault();

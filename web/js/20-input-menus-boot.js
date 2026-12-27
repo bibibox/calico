@@ -4880,11 +4880,9 @@
       if (typeof isLayoutGliding === "function" && isLayoutGliding()) return;
       const el = ev && ev.target;
       if (!el || el.nodeType !== 1 || !el.classList) return;
-      const isCalicoViewer = _resolveCalicoViewer(el) === el;
-      const isProg = now < programmaticScrollUntil;
-      if (isProg && !isCalicoViewer) return;
+      if (now < programmaticScrollUntil) return; // the page's own scroll, as after a send: the class restyles the whole chat
       const active = el.classList.contains("is-scrolling");
-      if (!active && !isProg && !_scrollPointerDown && (now - _userScrollIntentAt) > 1400) return;
+      if (!active && !_scrollPointerDown && (now - _userScrollIntentAt) > 1400) return;
       _armScrolling(el); // measures el, a forced layout: last
     }, { capture: true, passive: true });
   }
@@ -5442,6 +5440,10 @@
         return;
       }
       if (isPointerDown) return;
+      if (!activeTarget && !isAnyOpen() && window.getSelection?.()?.isCollapsed) { // the caret moved, as with every key typed
+        dismissedKey = "";
+        return;
+      }
       scheduleEval();
     });
     document.addEventListener("scroll", () => {
@@ -6047,16 +6049,16 @@
     if (!opts?.force && (ime?.composing || superComposing)) {
       return isSuperCiteSuggestOpen();
     }
-    if (isCompetingSlashMenuOpen(inp)) {
-      closeSuperCiteSuggest();
-      return false;
-    }
     const val = String(inp.value || "");
     const caretStart = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
     const caretEnd = typeof inp.selectionEnd === "number" ? inp.selectionEnd : caretStart;
     const trig = extractCiteTrigger(val, caretStart, caretEnd, c.hash);
-    if (!trig) {
-      closeSuperCiteSuggest({ clearDismiss: true });
+    if (!trig) { // most keys typed: look no further
+      if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
+      return false;
+    }
+    if (isCompetingSlashMenuOpen(inp)) {
+      closeSuperCiteSuggest();
       return false;
     }
     if (citeSuggestState.dismissedHashPos === trig.start) {

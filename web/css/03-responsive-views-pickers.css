@@ -2696,9 +2696,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 #v-calico .working-row.say > .avatar { margin-top: 0; }
 .working-row.say .wk-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; justify-self: start; width: fit-content; max-width: 100%; transition: opacity 160ms ease; }
 .working-row.say .wk-t { display: inline-block; justify-self: start; width: fit-content; }
-.working-row.say.is-health-slow .wk-t { color: var(--attn); background: none; -webkit-background-clip: border-box; background-clip: border-box; animation: none; font-weight: 500; }
-.working-row.say.is-health-stuck .wk-t { color: var(--danger); background: none; -webkit-background-clip: border-box; background-clip: border-box; animation: none; font-weight: 550; }
-.working-row.say.is-offline .wk-t { color: var(--fg-3); background: none; -webkit-background-clip: border-box; background-clip: border-box; animation: none; }
+.working-row.say.working .wk-t { position: relative; overflow: clip; color: var(--fg-2); }
+.working-row.say.is-health-slow .wk-t { color: var(--attn); font-weight: 500; }
+.working-row.say.is-health-stuck .wk-t { color: var(--danger); font-weight: 550; }
+.working-row.say.is-offline .wk-t { color: var(--fg-3); }
 .working-row.say .wk-health-extra { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .working-row.say .wk-health-meta { font-size: 11.5px; font-weight: 450; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .working-row.say .wk-health-meta.is-slow { color: var(--attn); opacity: .78; }
@@ -2750,21 +2751,18 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   .working-row.say.working .wk-wrap.is-swap {
     animation: cm-wk-swap 240ms ease-out both;
   }
-  .working-row.say.working .wk-t {
-    color: transparent;
-    background: linear-gradient(
-      105deg,
-      var(--shimmer-base) 0%,
-      var(--shimmer-base) 38%,
-      var(--shimmer-peak) 50%,
-      var(--shimmer-base) 62%,
-      var(--shimmer-base) 100%
-    );
-    background-size: 260% 100%;
-    background-position: 115% 0;
-    -webkit-background-clip: text;
-    background-clip: text;
-    animation: cm-wk-shimmer 2100ms linear infinite;
+  /* A sheen the compositor moves: a text gradient in motion repaints the page 60 times a second. 2D: at rest it
+     leaves no layer in the main chat. */
+  .working-row.say.working .wk-t::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 36%;
+    min-width: 44px;
+    background: linear-gradient(105deg, transparent 0%, var(--sheen-text) 50%, transparent 100%);
+    transform: translateX(-115%);
+    pointer-events: none;
+    animation: cm-wk-shimmer 2400ms linear infinite;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2772,7 +2770,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   .working-row.say.working .wk-t { opacity: .72; }
 }
 @media (forced-colors: active) {
-  .working-row.say.working .wk-t { color: CanvasText; background: none; }
+  .working-row.say.working .wk-t::after { content: none; }
 }
 @keyframes cm-wk-in {
   0% { opacity: .12; -webkit-mask-position: 100% 100%; mask-position: 100% 100%; }
@@ -2789,9 +2787,8 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   to { opacity: 1; }
 }
 @keyframes cm-wk-shimmer {
-  0% { background-position: 115% 0; }
-  72% { background-position: -15% 0; }
-  100% { background-position: -15% 0; }
+  0% { transform: translateX(-115%); }
+  76%, 100% { transform: translateX(380%); }
 }
 @media (max-width: 760px) {
   .working-row { padding: 0 16px 18px; }

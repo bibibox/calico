@@ -32,7 +32,7 @@ const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
   }
   assert.doesNotMatch(rules('.working-row.say[data-entering="1"]'), /\b(?:animation|transform|translate)\s*:/,
     name + ": working-row entrance leaves the scroller's content box in place");
-  assert.match(rules(".working-row.say.working .wk-t"), /animation\s*:\s*cm-wk-shimmer\b/,
+  assert.match(rules(".working-row.say.working .wk-t::after"), /animation\s*:\s*cm-wk-shimmer\b/,
     name + ": the working label shimmers on its own element");
   const pendingText = rules("#v-calico .router-pending-bar .rp-text");
   assert.match(pendingText, /white-space\s*:\s*nowrap\b/, name + ": pending strip stays on one line");

@@ -72,10 +72,11 @@ assert.ok(!/@keyframes\s+cm-[a-z-]+\s*\{[^}]*(?:height|max-height|margin|padding
 assert.ok(!/#super-thread\s*>\s*\.(?:say|mine|event)[^{]*\{[^}]*content-visibility:\s*auto/.test(cssSrc), "must never apply content-visibility: auto to #super-thread direct rows");
 
 // 1c) Thinking shimmer + background/idle pause + reduced-motion fallback
-assert.ok(cssSrc.includes("animation: cm-wk-shimmer 2100ms linear infinite;"), "thinking shimmer must run 2.1s linear monochrome sweep");
-assert.ok(cssSrc.includes("--shimmer-base: #8e8e88;") && cssSrc.includes("--shimmer-peak: #111111;"), "light theme monochrome shimmer tokens");
-assert.ok(cssSrc.includes("--shimmer-base: #7a7a75;") && cssSrc.includes("--shimmer-peak: #f2f2ef;"), "dark theme monochrome shimmer tokens");
-assert.ok(cssSrc.includes("html.is-bg .working-row .wk-t") && cssSrc.includes("html.is-idle .working-row .wk-t"), "shimmer must remain paused in background/idle tabs");
+assert.ok(/@media \(prefers-reduced-motion: no-preference\) \{[^@]*\.working-row\.say\.working \.wk-t::after \{[^}]*animation: cm-wk-shimmer 2400ms linear infinite;/.test(cssSrc), "thinking shimmer must be a composited sheen, off with reduced motion");
+for (const [, name, body] of cssSrc.matchAll(/@keyframes ([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)/g)) {
+  if (new RegExp("animation:[^;]*\\b" + name + "\\b[^;]*infinite").test(cssSrc)) assert.ok(!/background-position/.test(body), name + ": an endless animation of background-position repaints the page at 60 Hz");
+}
+assert.ok(cssSrc.includes("html.is-bg .working-row .wk-t::after") && cssSrc.includes("html.is-idle .working-row .wk-t::after"), "shimmer must remain paused in background/idle tabs");
 
 // 1d) #super-jump bidirectional entry/exit with separate transition-behavior: allow-discrete + @starting-style + [data-closing]
 const jumpCssBlock = cssSrc.match(/\.super-jump\s*\{[\s\S]*?\}/)?.[0] || "";

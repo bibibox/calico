@@ -235,7 +235,7 @@ T.closeThreadDrawer({ immediate: true });
 assert.equal(wkEl.hidden, false, "closing desktop thread drawer keeps #super-working steadily visible");
 assert.equal(wkEl.dataset.entering, undefined, "closing desktop thread drawer must not replay entrance animation");
 assert.equal(T.hasRotateTimer(), true, "closing desktop thread drawer resumes phrase rotation");
-assert.ok(cssSrc.includes("#v-calico.is-calico-gliding .working-row .wk-t { animation-play-state: paused; }"), "gliding state pauses shimmer repaint on .working-row .wk-t");
+assert.ok(cssSrc.includes("#v-calico.is-calico-gliding .working-row .wk-t::after { animation-play-state: paused; }"), "gliding state pauses shimmer repaint on .working-row .wk-t");
 
 console.log("OK: all v0.3.2 polish runtime contracts passed");
 `

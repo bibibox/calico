@@ -1477,7 +1477,7 @@ body.dragging :is(.sd-grip, .fv-grip, .td-grip, .wd-grip)::after {
     opacity: 1;
   }
   .app.has-thread #super-working,
-  .app.has-thread #super-working .wk-t {
+  .app.has-thread #super-working .wk-t::after {
     animation: none !important;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -2045,7 +2045,7 @@ a.td-worker.is-ended:hover { color: var(--fg-2); }
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .dot,
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .dot::after,
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row,
-  :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row .wk-t,
+  :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row .wk-t::after,
   .side-drawer.is-sheet-opening .thread-skel .sk,
   .side-drawer.is-sheet-opening .dot,
   .side-drawer.is-sheet-opening .dot::after,
@@ -2200,7 +2200,7 @@ a.td-worker.is-ended:hover { color: var(--fg-2); }
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .dot,
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .dot::after,
   :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row,
-  :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row .wk-t,
+  :is(.app.has-worker, .app.has-thread, .app.has-file) #v-calico .working-row .wk-t::after,
   .side-drawer.is-sheet-opening .thread-skel .sk,
   .side-drawer.is-sheet-opening .dot,
   .side-drawer.is-sheet-opening .dot::after,

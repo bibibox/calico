@@ -699,7 +699,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   #v-calico.is-calico-gliding .thread,
   #v-calico.is-calico-gliding .working-row,
   #v-calico.is-calico-gliding .composer { will-change: transform; }
-  #v-calico.is-calico-gliding .working-row .wk-t { animation-play-state: paused; }
+  #v-calico.is-calico-gliding .working-row .wk-t::after { animation-play-state: paused; }
 }
 @supports (-webkit-touch-callout: none) {
   /* Prevent iPadOS/iOS WebKit stale composited scroll clip & flex height drift after composer/keyboard shrink. */

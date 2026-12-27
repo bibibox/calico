@@ -165,8 +165,6 @@
   --shadow-sm: 0 1px 2px rgba(0,0,0,.05);
   --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
   --shadow-lg: 0 2px 6px rgba(0,0,0,.05), 0 18px 48px rgba(0,0,0,.10);
-  --shimmer-base: #8e8e88;
-  --shimmer-peak: #111111;
   --ease-out-expo: cubic-bezier(.22, 1, .36, 1);
   --ease-ink: cubic-bezier(.24, .86, .34, 1);
   --ease-send: cubic-bezier(.2, .9, .3, 1.02);
@@ -352,8 +350,6 @@
     --shadow-sm: 0 1px 2px rgba(0,0,0,.28);
     --shadow: 0 2px 4px rgba(0,0,0,.26), 0 12px 30px rgba(0,0,0,.34);
     --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
-    --shimmer-base: #7a7a75;
-    --shimmer-peak: #f2f2ef;
     color-scheme: dark;
   }
 }
@@ -480,8 +476,6 @@
   --shadow-sm: 0 1px 2px rgba(0,0,0,.28);
   --shadow: 0 2px 4px rgba(0,0,0,.26), 0 12px 30px rgba(0,0,0,.34);
   --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
-  --shimmer-base: #7a7a75;
-  --shimmer-peak: #f2f2ef;
   color-scheme: dark;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -548,8 +542,6 @@
   --code-head: #e6dac4;
   --code-fg: #382a1f;
   --code-ln: #857462;
-  --shimmer-base: #705f4f;
-  --shimmer-peak: #281f17;
 }
 :root[data-coat="husky"] {
   --bg: #f4f7fa;
@@ -602,8 +594,6 @@
   --code-head: #e1e8f1;
   --code-fg: #1f2e40;
   --code-ln: #748499;
-  --shimmer-base: #5a6a7e;
-  --shimmer-peak: #151e29;
 }
 :root[data-coat="russian-blue"] {
   --bg: #f3f6f6;
@@ -656,8 +646,6 @@
   --code-head: #dfe7e7;
   --code-fg: #1e302e;
   --code-ln: #728584;
-  --shimmer-base: #586b6a;
-  --shimmer-peak: #15201f;
 }
 :root[data-coat="ragdoll"] {
   --bg: #f8f7fb;
@@ -710,8 +698,6 @@
   --code-head: #e4e0ef;
   --code-fg: #2b263b;
   --code-ln: #7d7792;
-  --shimmer-base: #66607a;
-  --shimmer-peak: #1c1926;
 }
 :root[data-coat="black-cat"] {
   --bg: #f7f7f8;
@@ -764,8 +750,6 @@
   --code-head: #e2e2e7;
   --code-fg: #202026;
   --code-ln: #787884;
-  --shimmer-base: #62626c;
-  --shimmer-peak: #121215;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"])[data-coat="shiba"] {
@@ -820,8 +804,6 @@
     --code-head: #29221c;
     --code-fg: #e9dfce;
     --code-ln: #7b6e60;
-    --shimmer-base: #8f8172;
-    --shimmer-peak: #f6efe4;
   }
   :root:not([data-theme="light"])[data-coat="husky"] {
     --bg: #11161d;
@@ -875,8 +857,6 @@
     --code-head: #1c2430;
     --code-fg: #dce6f2;
     --code-ln: #6a7b8f;
-    --shimmer-base: #7c8da1;
-    --shimmer-peak: #eff4fa;
   }
   :root:not([data-theme="light"])[data-coat="russian-blue"] {
     --bg: #111616;
@@ -930,8 +910,6 @@
     --code-head: #1c2525;
     --code-fg: #dae8e7;
     --code-ln: #697d7c;
-    --shimmer-base: #7a8e8d;
-    --shimmer-peak: #eff6f6;
   }
   :root:not([data-theme="light"])[data-coat="ragdoll"] {
     --bg: #14131b;
@@ -985,8 +963,6 @@
     --code-head: #221f2d;
     --code-fg: #e2ddf0;
     --code-ln: #736d89;
-    --shimmer-base: #847e9a;
-    --shimmer-peak: #f3f1f9;
   }
   :root:not([data-theme="light"])[data-coat="black-cat"] {
     --bg: #0d0d0f;
@@ -1040,8 +1016,6 @@
     --code-head: #1b1b20;
     --code-fg: #e6e6e2;
     --code-ln: #71717a;
-    --shimmer-base: #85858d;
-    --shimmer-peak: #f5f5f3;
   }
 }
 :root[data-theme="dark"][data-coat="shiba"] {
@@ -1096,8 +1070,6 @@
   --code-head: #29221c;
   --code-fg: #e9dfce;
   --code-ln: #7b6e60;
-  --shimmer-base: #8f8172;
-  --shimmer-peak: #f6efe4;
 }
 :root[data-theme="dark"][data-coat="husky"] {
   --bg: #11161d;
@@ -1151,8 +1123,6 @@
   --code-head: #1c2430;
   --code-fg: #dce6f2;
   --code-ln: #6a7b8f;
-  --shimmer-base: #7c8da1;
-  --shimmer-peak: #eff4fa;
 }
 :root[data-theme="dark"][data-coat="russian-blue"] {
   --bg: #111616;
@@ -1206,8 +1176,6 @@
   --code-head: #1c2525;
   --code-fg: #dae8e7;
   --code-ln: #697d7c;
-  --shimmer-base: #7a8e8d;
-  --shimmer-peak: #eff6f6;
 }
 :root[data-theme="dark"][data-coat="ragdoll"] {
   --bg: #14131b;
@@ -1261,8 +1229,6 @@
   --code-head: #221f2d;
   --code-fg: #e2ddf0;
   --code-ln: #736d89;
-  --shimmer-base: #847e9a;
-  --shimmer-peak: #f3f1f9;
 }
 :root[data-theme="dark"][data-coat="black-cat"] {
   --bg: #0d0d0f;
@@ -1316,8 +1282,6 @@
   --code-head: #1b1b20;
   --code-fg: #e6e6e2;
   --code-ln: #71717a;
-  --shimmer-base: #85858d;
-  --shimmer-peak: #f5f5f3;
 }
 
 /* 三花猫 (the default coat, no data-coat) warms its small floating feedback: tips, toasts and undo bars on cream /
@@ -1995,7 +1959,7 @@ html.is-bg .dot,
 html.is-bg .dot::after,
 html.is-bg .tl-node-live::after,
 html.is-bg .working-row,
-html.is-bg .working-row .wk-t,
+html.is-bg .working-row .wk-t::after,
 html.is-bg .sdot.connecting,
 html.is-bg .thread-skel .sk,
 html.is-bg .rv-mermaid-skeleton::after,
@@ -2011,7 +1975,7 @@ html.is-idle .dot,
 html.is-idle .dot::after,
 html.is-idle .tl-node-live::after,
 html.is-idle .working-row,
-html.is-idle .working-row .wk-t,
+html.is-idle .working-row .wk-t::after,
 html.is-bg .td-wk-paw,
 html.is-idle .td-wk-paw,
 html.is-bg .td-wk-phrase,
