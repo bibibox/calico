@@ -10,8 +10,9 @@ const streams = new Map(); // url -> { es, timer, ports: Map(port -> { tag, on, 
 function open(url, s) {
   s.es?.close();
   for (const tab of s.ports.values()) tab.on = true;
-  const only = s.ports.size === 1 ? [...s.ports.values()][0] : null; // super_etag vouches for one tab's copy
-  const es = s.es = new EventSource(only?.tag ? url + (url.includes("?") ? "&" : "?") + "super_etag=" + encodeURIComponent(only.tag) : url);
+  const tag = s.ports.size === 1 ? [...s.ports.values()][0].tag : ""; // super_etag vouches for one tab's copy
+  for (const tab of s.ports.values()) tab.tag = ""; // of when it joined: from here on it has the stream's
+  const es = s.es = new EventSource(tag ? url + (url.includes("?") ? "&" : "?") + "super_etag=" + encodeURIComponent(tag) : url);
   const tell = (m) => { for (const [port, tab] of s.ports) if (tab.on) port.postMessage(m); };
   es.onopen = () => {
     for (const [port, tab] of s.ports) if (tab.on && !tab.up) { tab.up = true; port.postMessage({ type: "open" }); }

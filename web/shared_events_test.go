@@ -64,6 +64,16 @@ const wait = () => new Promise((ok) => setTimeout(ok, 40));
   await wait();
   assert.deepEqual([a.take(), a.es.readyState], [["open", "state:whole:v1"], 1]);
 
+  const t0 = tab();
+  t0.join("e0");
+  await 0; await 0;
+  t0.leave(); // gone before it was let in
+  await wait();
+  assert.deepEqual(live().map((s) => s.url), ["/api/events?sessions=1"], "the first tab has moved on from the view it once vouched for");
+  live()[0].open();
+  await wait();
+  a.take();
+
   const t2 = tab(), t3 = tab(), b = t2.join("e2"), c = t3.join("");
   await 0; await 0;
   live()[0].send("super", "slim", "e2b"); // before the new stream opens

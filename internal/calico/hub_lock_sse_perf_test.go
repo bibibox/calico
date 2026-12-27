@@ -565,7 +565,7 @@ func TestSuperSnapshotETag304FastPathLatencyAndInvalidation(t *testing.T) {
 func TestSSESlimEndedWorkerIndexPayloadAndCoalescing(t *testing.T) {
 	t.Parallel()
 
-	// 1) Verify marshalSuperViewWithSlim produces fullJSON byte-for-byte identical to json.Marshal(sv).
+	// 1) Verify marshalSuperView produces fullJSON byte-for-byte identical to json.Marshal(sv).
 	srv, sp, _, _, ts := newBroadcasterTestServer(t, 2*time.Millisecond, 10*time.Second)
 	t.Cleanup(func() { sp.closeReadDB() })
 	seedHeavyPerfSuper(t, sp, 15, 220, 60)
@@ -578,16 +578,16 @@ func TestSSESlimEndedWorkerIndexPayloadAndCoalescing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("json.Marshal(sv): %v", err)
 	}
-	res, _, _, idxHash, err := marshalSuperViewWithSlim(sv, nil, nil, "")
+	res, err := marshalSuperView(&sv, nil, nil)
 	if err != nil {
-		t.Fatalf("marshalSuperViewWithSlim: %v", err)
+		t.Fatalf("marshalSuperView: %v", err)
 	}
-	fullJSON, slimJSON := res.fullJSON, res.slimJSON
+	fullJSON, slimJSON := res.fullJSON, appendSuperSlices(res.baseJSON, res.slices, res.slices, false)
 	if !bytes.Equal(fullJSON, wantFull) {
-		t.Fatalf("marshalSuperViewWithSlim fullJSON mismatch vs json.Marshal(sv): got %dB want %dB", len(fullJSON), len(wantFull))
+		t.Fatalf("marshalSuperView fullJSON mismatch vs json.Marshal(sv): got %dB want %dB", len(fullJSON), len(wantFull))
 	}
-	if idxHash == "" || res.hashes.topics == "" || len(slimJSON) >= len(fullJSON)-40*1024 {
-		t.Fatalf("expected >=40 KiB slimming: full=%dB slim=%dB hashes=%+v", len(fullJSON), len(slimJSON), res.hashes)
+	if len(slimJSON) >= len(fullJSON)-40*1024 {
+		t.Fatalf("expected >=40 KiB slimming: full=%dB slim=%dB", len(fullJSON), len(slimJSON))
 	}
 	t.Logf("SSE single-frame slimming: full=%d B (%.1f KiB) -> slim=%d B (%.1f KiB), saved=%d B (-%.1f%%)",
 		len(fullJSON), float64(len(fullJSON))/1024,
@@ -938,21 +938,23 @@ func TestSSESlimTopicsThreadsAndColdThreadCompaction(t *testing.T) {
 			len(detail.Topic.Workers), len(detail.Topic.WorkerLinks), detail.Topic.WorkerLinksTrimmed)
 	}
 
-	// 2) Verify marshalSuperViewWithSlim produces fullJSON byte-for-byte identical to json.Marshal(sv).
+	// 2) Verify marshalSuperView produces fullJSON byte-for-byte identical to json.Marshal(sv).
 	sv := srv.superStateWithLive(nil)
 	wantFull, err := json.Marshal(sv)
 	if err != nil {
 		t.Fatalf("json.Marshal(sv): %v", err)
 	}
-	marshaled, _, _, _, err := marshalSuperViewWithSlim(sv, nil, nil, "")
+	marshaled, err := marshalSuperView(&sv, nil, nil)
 	if err != nil {
-		t.Fatalf("marshalSuperViewWithSlim: %v", err)
+		t.Fatalf("marshalSuperView: %v", err)
 	}
 	if !bytes.Equal(marshaled.fullJSON, wantFull) {
 		t.Fatalf("fullJSON mismatch vs json.Marshal(sv): got %dB want %dB", len(marshaled.fullJSON), len(wantFull))
 	}
-	if marshaled.hashes.topics == "" || marshaled.hashes.threads == "" || marshaled.hashes.endedWorker == "" {
-		t.Fatalf("expected all 3 section hashes non-empty: %+v", marshaled.hashes)
+	for _, s := range marshaled.slices {
+		if s.raw == nil {
+			t.Fatalf("no %s in the fixture's view", s.field)
+		}
 	}
 
 	// 3) End-to-end SSE test covering:

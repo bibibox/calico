@@ -300,7 +300,7 @@ func TestSuperSnapshotReadsFreshBroadcasterCacheAndInvalidatesOnMutation(t *test
 //   - SSE incremental frames emit topics_unchanged:true + compact 1-topic topics_patch
 //     when an active worker flickers working <-> idle (instead of resending all topics);
 //   - new chat entries updating latest_id still emit full topics (preserving SSE contract);
-//   - frontend normSup() merges topics_patch by root_id with a fresh topics array reference.
+//   - the page (fillSuperSlices) merges topics_patch by root_id with a fresh topics array reference.
 func TestSSESuperTopicsTrimWorkersAndDeltaPatch(t *testing.T) {
 	t.Parallel()
 	requireNode(t)
@@ -521,7 +521,7 @@ func TestSSESuperTopicsTrimWorkersAndDeltaPatch(t *testing.T) {
 		100*float64(len(f1.data)-len(f2.data))/float64(len(f1.data)),
 		100*float64(gzBytes(f1.data)-gzBytes(f2.data))/float64(gzBytes(f1.data)))
 
-	// 3) Frontend normSup() VM test verifying topics_patch merge preserves untouched rows
+	// 3) Page VM test (fillSuperSlices) verifying topics_patch merge preserves untouched rows
 	//    and returns a fresh topics array reference so topicRenderKey() refreshes immediately.
 	script := `
 const vm = require("vm");
@@ -582,7 +582,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker));
 vm.runInNewContext(
-  appSrc.replace(marker, "  globalThis.__T = { setSup: (s) => { sup = normSup(s); return sup; }, getSup: () => sup };\n})();"),
+  appSrc.replace(marker, "  let slices = null; globalThis.__T = { setSup: (s) => { slices = fillSuperSlices(s, slices); sup = normSup(s); return sup; }, getSup: () => sup };\n})();"),
   ctx,
   { filename: "web/app.js" }
 );
@@ -596,8 +596,8 @@ assert.ok(untouchedRef, "sse-topic-05 present");
 const s2 = T.setSup(JSON.parse(f2JSON));
 assert.notEqual(s2.topics, prevTopicsRef, "topics_patch must produce new topics array ref for render cache invalidation");
 assert.equal(s2.topics.length, 12, "topics_patch keeps all 12 topics");
-assert.equal(s2.topics_patch, undefined, "normSup must delete topics_patch");
-assert.equal(s2.topics_unchanged, undefined, "normSup must delete topics_unchanged");
+assert.equal(s2.topics_patch, undefined, "the page must delete topics_patch");
+assert.equal(s2.topics_unchanged, undefined, "the page must delete topics_unchanged");
 assert.equal(s2.topics.find((x) => x.topic === "sse-topic-05"), untouchedRef, "untouched topic keeps object ref");
 assert.deepEqual(s2.topics.find((x) => x.topic === "sse-topic-00").active_workers || [], [], "f2 clears active_workers on sse-topic-00");
 

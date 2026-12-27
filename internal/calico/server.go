@@ -1121,7 +1121,9 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 // SSE connection using a shared snapshot broadcaster so N open tabs share a
 // single periodic fan-out and JSON marshal cycle. With sessions=1 (the local
 // page) the state comes versioned: a full one first on every connection, then
-// state_delta while each follows the last sent, a full one otherwise.
+// state_delta while each follows the last sent, a full one otherwise. The super
+// view comes whole first, then without the slices that stand (superCursor):
+// with slices=1 any of them, else those a page of any version knows.
 func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 	sse, ok := newSSE(w)
 	if !ok {
@@ -1139,16 +1141,13 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	sessions := q.Get("sessions") == "1"
-	skipSuperETag := strings.TrimSpace(q.Get("super_etag"))
+	cur := newSuperCursor(r)
 	skipStateETag := ""
 	if !sessions {
 		skipStateETag = strings.TrimSpace(q.Get("state_etag"))
 	}
-	var lastSuperETag, lastStateETag, lastQuota string
+	var lastStateETag, lastQuota string
 	var sent *stateFrame // sessions: the last state version sent
-	var lastHashes superSectionHashes
-	var lastTopics []superTopicKey
-	var hasSentSuper bool
 	var lastSeq uint64
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
@@ -1156,24 +1155,8 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 		snap := bc.snapshot()
 		if snap.seq > 0 && snap.seq != lastSeq {
 			lastSeq = snap.seq
-			if snap.hasSuper && snap.superETag != lastSuperETag {
-				if skipSuperETag != "" && matchesIfNoneMatch(skipSuperETag, snap.superETag) {
-					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					hasSentSuper = true
-					skipSuperETag = ""
-				} else {
-					skipSuperETag = ""
-					payload := selectSSESuperPayload(snap, hasSentSuper, lastHashes, lastTopics)
-					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					hasSentSuper = true
-					if sse.sendWithID(snap.superETag, "super", payload) != nil {
-						return
-					}
-				}
+			if ev := cur.next(snap); ev != nil && sse.sendWithID(snap.superETag, "super", ev) != nil {
+				return
 			}
 			if snap.hasQuota && string(snap.quotaJSON) != lastQuota {
 				lastQuota = string(snap.quotaJSON)

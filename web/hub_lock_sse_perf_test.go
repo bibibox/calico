@@ -30,8 +30,9 @@ function verifyBundle(label, appSrc, panelsSrc) {
   assert.ok(bootPos > 0, label + ": missing boot() call");
 
   const expose = [
+    "  let slices = null;",
     "  globalThis.__T = {",
-    "    normSup: (s, opts) => { sup = normSup(s, opts); return sup; },",
+    "    normSup: (s) => { slices = fillSuperSlices(s, slices); sup = normSup(s); return sup; },",
     "    getSup: () => sup,",
     "    setState: (s) => { state = s; localState = s; },",
     "    setExt: (x) => { ext = x; },",

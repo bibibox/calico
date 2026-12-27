@@ -730,7 +730,7 @@ ctx.globalThis = ctx;
 
 vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
 const marker = "  boot();\n})();";
-const expose = "  globalThis.__perfTest = { apiEtags, connect, loadHistory, setSynced: (v) => { liveSuperSynced = v; }, setLocalState: (v) => { localState = v; }, getHistLen: () => hist.length };\n})();";
+const expose = "  globalThis.__perfTest = { apiEtags, connect, loadHistory, setSynced: (v) => { liveSuperSynced = v; }, setLocalState: (v) => { localState = v; }, getHistLen: () => hist.length, setSuperView: (etag) => { lastSuperView = { etag, slices: {} }; } };\n})();";
 assert.ok(appSrc.includes(marker), "missing boot marker");
 vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: "web/app.js" });
 
@@ -763,8 +763,9 @@ const esQuery = (u) => {
   return new URLSearchParams(q);
 };
 T.connect();
-assert.deepEqual([...esQuery(openedESUrls[0])], [["sessions", "1"]], "cold connect only opts into sessions=1: " + openedESUrls[0]);
+assert.deepEqual([...esQuery(openedESUrls[0])], [["sessions", "1"], ["slices", "1"]], "cold connect vouches for nothing: " + openedESUrls[0]);
 T.apiEtags.set("super", 'W/"sup123"');
+T.setSuperView('W/"sup123"');
 T.apiEtags.set("state", 'W/"st456"');
 T.setSynced(true);
 T.setLocalState({ ok: true });

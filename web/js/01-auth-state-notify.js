@@ -1080,6 +1080,31 @@
     reconnectActiveAuxStreams(true);
     silentRevalidateOnResume(reason);
   }
+  // A super view's slices: the long lists a "super" event leaves out while they stand (<field>_unchanged),
+  // sending only the few changed rows of one, by id, in <field>_patch (superSlice in the Hub).
+  const SUPER_SLICES = { pinned: "", workers: "name", entries: "", topics: "root_id", threads: "", ended_worker_index: "" };
+  let lastSuperView = { etag: "", slices: null }; // the last view taken: its slices as they came
+  // Fills in what the event d leaves out, had being the slices of the one before it on its stream, and
+  // gives d's own; null when it builds on an event this stream never had. Lists and rows are shared: an edit in place lasts
+  // until the Hub changes that row (guessSuperRow for one that shouldn't).
+  function fillSuperSlices(d, had) {
+    const slices = {};
+    for (const [k, id] of Object.entries(SUPER_SLICES)) {
+      if (d[k + "_unchanged"]) {
+        if (!had) return null;
+        const rows = d[k + "_patch"] && new Map(d[k + "_patch"].map((r) => [r[id], r]));
+        d[k] = rows ? had[k].map((r) => rows.get(r[id]) || r) : had[k];
+        delete d[k + "_unchanged"];
+        delete d[k + "_patch"];
+      }
+      slices[k] = d[k] ||= [];
+    }
+    return slices;
+  }
+  // Shows what the Hub should make of a row soon; its next event says what it did.
+  function guessSuperRow(list, row, change) {
+    sup[list] = sup[list].map((r) => (r === row ? { ...r, ...change } : r));
+  }
   function receiveSuperSnapshot(rawSup, opts = {}) {
     if (!rawSup || typeof rawSup !== "object" || rawSup._notModified) return false;
     const isSSE = opts.source === "sse";
@@ -1176,6 +1201,7 @@
         if (!willAutoJumpBottom) skipSpill = false;
       }
     }
+    lastSuperView = { etag: (isSSE ? opts.etag : ticket?.etag) || "", slices: fillSuperSlices(rawSup, null) };
     sup = normSup(effectiveSup, { skipSpill, preserveAnchor: beforeAnchor, prevHadOlder, _fromSnapshotReceiver: true });
     commitSnapshotChannel("super", {
       source: isSSE ? "sse" : (ticket ? "rest" : "direct"),
@@ -1328,7 +1354,11 @@
     }
     const sseConnId = openSnapshotSseConnection();
     // sessions=1: this Hub's state versioned, a full one first on every connection, then deltas (00a).
-    const ev = openEvents("/api/events?sessions=1", (liveSuperSynced && apiEtags.get("super")) || "");
+    const tag = (liveSuperSynced && apiEtags.get("super")) || "";
+    // What an event leaves out is as this stream last sent it, whatever a GET brought the page meanwhile.
+    let slices = tag && lastSuperView.etag === tag ? lastSuperView.slices : null;
+    // slices=1: leave out any slice that stands, not only those a page before knew.
+    const ev = openEvents("/api/events?sessions=1&slices=1", slices ? tag : "");
     let lastSuperRaw = "", lastStateRaw = "", evHadError = false;
     const touchSSE = () => {
       if (liveEv === ev) {
@@ -1348,6 +1378,10 @@
       }
       let parsed;
       try { parsed = JSON.parse(e.data); } catch { return; }
+      const filled = fillSuperSlices(parsed, slices);
+      if (!filled) { apiEtags.delete("super"); connect(); return; } // start whole
+      slices = filled;
+      lastSuperRaw = "";
       const prevSum = JSON.stringify(sup.integrations_summary || null);
       const prevPlugSum = JSON.stringify(sup.plugins_summary || null);
       const prevInboxKey = `${sup.queued}:${(sup.entries || []).length}:${sup.entries?.[sup.entries.length - 1]?.id || ""}`;
@@ -1568,10 +1602,10 @@
     if (st === "error" && av.seen) return;
     if (st === "done") {
       // Only done flips to idle, so an ended worker keeps its Hub "gone".
-      for (const x of [av, findWorkerForAgent(av)]) {
-        if (x?.status === "done") x.status = "idle";
-        if (x?.display_status === "done") x.display_status = "idle";
-      }
+      const read = (x) => ({ ...(x.status === "done" && { status: "idle" }), ...(x.display_status === "done" && { display_status: "idle" }) });
+      const w = findWorkerForAgent(av);
+      Object.assign(av, read(av));
+      if (w) guessSuperRow("workers", w, read(w));
       // Its project row reads at once (11a).
       if (typeof projLive === "function") projLive();
     } else if (st === "error") {
@@ -3613,28 +3647,7 @@
     // revisions after the first live snapshot has established the baseline.
     const revision = s.chat_revision || 0, previous = sup.chat_revision || 0;
     if (liveSuperSynced && revision < previous) return sup;
-    if (!Array.isArray(s.topics)) {
-      s.topics = (s.topics_unchanged && Array.isArray(sup?.topics)) ? sup.topics : [];
-    }
-    if (Array.isArray(s.topics_patch) && s.topics_patch.length && Array.isArray(s.topics)) {
-      const byRoot = new Map();
-      for (const pt of s.topics_patch) {
-        if (pt?.root_id) byRoot.set(pt.root_id, pt);
-      }
-      if (byRoot.size) {
-        s.topics = s.topics.map((t) => (t && byRoot.has(t.root_id) ? byRoot.get(t.root_id) : t));
-      }
-    }
-    delete s.topics_patch;
-    delete s.topics_unchanged;
-    if (!Array.isArray(s.threads)) {
-      s.threads = (s.threads_unchanged && Array.isArray(sup?.threads)) ? sup.threads : [];
-    }
-    delete s.threads_unchanged;
-    if (!Array.isArray(s.ended_worker_index)) {
-      s.ended_worker_index = (s.ended_worker_index_unchanged && Array.isArray(sup?.ended_worker_index)) ? sup.ended_worker_index : [];
-    }
-    delete s.ended_worker_index_unchanged;
+    for (const k of ["topics", "threads", "ended_worker_index"]) if (!Array.isArray(s[k])) s[k] = [];
     if (!opts?.hydrating && (liveSuperSynced || hydratedFromCache) && revision !== previous) {
       reconcileChatDeletion(s);
       if (typeof pendingChatDelete !== "undefined" && pendingChatDelete && !pendingChatDelete.committed && Array.isArray(s.deleted_entries) && s.deleted_entries.length) {
@@ -3701,6 +3714,7 @@
     s.msg_states = (s.msg_states && typeof s.msg_states === "object" && !Array.isArray(s.msg_states)) ? s.msg_states : {};
     // Migrate legacy kind="later" pending items into pinned.
     if (s.pending.some((p) => p?.kind === "later")) {
+      s.pinned = s.pinned.slice();
       const pinIds = new Set(s.pinned.map((p) => p?.id).filter(Boolean));
       const cleanPending = [];
       for (let i = 0; i < s.pending.length; i++) {

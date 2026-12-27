@@ -466,6 +466,9 @@
     const entrySet = new Set(Array.isArray(ctx.entryIDs) ? ctx.entryIDs : []);
     const workerSet = new Set(Array.isArray(ctx.workers) ? ctx.workers : []);
     const matchesItem = (tp, id, idSet) => (from ? tp === from : idSet.has(id));
+    for (const k of ["entries", "workers", "topics", "threads"]) { // the event stream keeps these lists too
+      if (Array.isArray(__S.sup?.[k])) __S.sup[k] = __S.sup[k].slice();
+    }
     if (Array.isArray(__S.sup?.entries)) {
       for (let i = 0; i < __S.sup.entries.length; i++) {
         const e = __S.sup.entries[i];

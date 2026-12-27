@@ -33,6 +33,10 @@ import (
 //     older or overtaken ones (or ones begun before sign-out) land nowhere.
 //  11. A linked Hub away or failing keeps its rows read-only and is not asked;
 //     linked again elsewhere under its key, all it listed and its old stream go.
+//  12. What a super event leaves out is as its own stream last sent it: not as a
+//     GET, an event the page dropped or a local edit left the page; a stream
+//     opened anew starts from its whole event, one that vouched from that view.
+//  13. A row the page changes ahead of the Hub is the Hub's again with its next event.
 func TestSnapshotReceiverRaceRegressions(t *testing.T) {
 	t.Parallel()
 
@@ -288,6 +292,7 @@ function makeHarness(label, src) {
     "    getSup: () => sup,",
     "    getPendingResumeAnchor: () => pendingResumeAnchor,",
     "    setPendingResumeAnchor: (v) => { pendingResumeAnchor = !!v; },",
+    "    markPaneSeen, handleAskReplyEntry,",
     "    setBooted: (v) => { booted = !!v; cachePreAuth = false; },",
     "    setView: (v) => { view = v; },",
     "    loadHubs, loadExternal, loadHistory, getExt: () => ext, getHist: () => hist,",
@@ -787,6 +792,95 @@ async function runSuite(label, src) {
     assert.equal(H.T.apiEtags.get("state"), '"st-8"');
   }
 
+  // ─── 12. The slices a super event leaves out
+  {
+    const H = makeHarness(label + "#12", src);
+    const at = label + " [12]: ";
+    H.T.setBooted(true);
+    H.T.setView("calico");
+    H.T.connect();
+    const es = H.esInstances[0];
+    const url = (e) => new URLSearchParams(e.url.split("?")[1] || "");
+    assert.deepEqual([...url(es)], [["sessions", "1"], ["slices", "1"]], at + "the page asks for them");
+    const wk = (name, status) => ({ name, kind: "codex", pane_id: name + ":p1", status, ended: false });
+    const view = () => { const s = H.T.getSup(); return [s.workers.map((w) => w.name + "=" + w.status).join(), s.entries.map((e) => e.id).join(), s.pinned.map((p) => p.id).join(), s.topics.map((t) => t.root_id + "=" + (t.title || "")).join(), s.router.status]; };
+    const kept = { pinned_unchanged: true, workers_unchanged: true, entries_unchanged: true, topics_unchanged: true, threads_unchanged: true, ended_worker_index_unchanged: true };
+    const slim = (status, over = {}) => {
+      const d = { router: { alive: true, status, pane_id: "w1:p1" }, pending: [], queued: 0, chat_revision: 5, ...kept, ...over };
+      for (const k of Object.keys(over)) if (kept[k + "_unchanged"]) delete d[k + "_unchanged"];
+      return d;
+    };
+    const whole = {
+      router: { alive: true, status: "idle", pane_id: "w1:p1" }, pending: [], queued: 0, chat_revision: 5,
+      workers: [wk("a", "working"), wk("b", "working")], entries: [{ id: "e1", role: "user", text: "hi" }, { id: "e2", role: "calico", text: "yo" }],
+      pinned: [{ id: "e1" }], topics: [{ root_id: "e1", title: "T" }, { root_id: "e2", title: "U" }], threads: [], ended_worker_index: [],
+    };
+    es.emit("super", whole, '"v1"');
+    es.emit("super", slim("working"), '"v2"');
+    assert.deepEqual(view(), ["a=working,b=working", "e1,e2", "e1", "e1=T,e2=U", "working"], at + "left out stands");
+    assert.deepEqual(Object.keys(H.T.getSup()).filter((k) => /_unchanged$|_patch$/.test(k)), [], at + "no mark is kept");
+
+    // A GET answers meanwhile with what came and went again.
+    H.setFetch((u) => Promise.resolve(u === "/api/super"
+      ? makeResponse({ ...whole, workers: [wk("a", "blocked"), wk("c", "working")], entries: [...whole.entries, { id: "e3", role: "user", text: "x" }] }, { etag: '"g1"' }) : makeResponse({ ok: true })));
+    H.T.applyLiveSuper(await H.T.api("/api/super", { etagKey: "super" }));
+    assert.equal(view()[0], "a=blocked,c=working", at + "the GET lands");
+    es.emit("super", slim("idle"), '"v3"');
+    assert.deepEqual(view(), ["a=working,b=working", "e1,e2", "e1", "e1=T,e2=U", "idle"], at + "the stream's own lists, not the GET's");
+
+    // An event out of order is dropped, yet the next builds on it; the same text again is news then.
+    es.emit("super", slim("working", { chat_revision: 4, workers_patch: [wk("b", "blocked")], topics_patch: [{ root_id: "e2", title: "V" }], pinned: [] }), '"v4"');
+    assert.equal(view()[0], "a=working,b=working", at + "an older revision is dropped");
+    es.emit("super", slim("idle"), '"v5"');
+    assert.deepEqual(view(), ["a=working,b=blocked", "e1,e2", "", "e1=T,e2=V", "idle"], at + "what it brought stands");
+
+    // A row edited here before the Hub tells of it leaves the stream's list as it was.
+    new Function("__S", "cleanTopicText", "invalidateCalicoThreadsMenu", process.argv[2] + "applyOptimisticTopicRenameLocal({ rootId: 'e1' }, 'U');")({ sup: H.T.getSup() }, String, () => {});
+    assert.equal(view()[3], "e1=U,e2=V", at + "renamed here");
+    es.emit("super", slim("working"), '"v6"');
+    assert.equal(view()[3], "e1=T,e2=V", at + "the Hub has not renamed it");
+
+    // Opened anew by the browser or for a tab that joins: whole again, shorter lists included.
+    es.emit("super", { ...whole, workers: [wk("z", "idle")], topics: undefined, pinned: [] }, '"v7"');
+    es.emit("super", slim("dreaming"), '"v8"');
+    assert.deepEqual(view(), ["z=idle", "e1,e2", "", "", "dreaming"], at + "builds on the new whole one");
+
+    // A new stream vouches for the view the page took last, and starts from it.
+    H.T.connect();
+    assert.equal(url(H.esInstances[1]).get("super_etag"), '"v8"');
+    es.emit("super", slim("late"), '"v9"');
+    H.esInstances[1].emit("super", slim("idle"), '"v10"');
+    assert.deepEqual(view(), ["z=idle", "e1,e2", "", "", "idle"], at + "builds on the view it vouched for");
+
+    // Nothing to build on (its ETag is of a view the page no longer has): whole, then.
+    H.T.apiEtags.set("super", '"other"');
+    H.T.connect();
+    assert.equal(url(H.esInstances[2]).has("super_etag"), false, at + "vouches for no view but the one it has");
+    H.esInstances[2].emit("super", slim("x"), '"v11"');
+    assert.equal(view()[4], "idle", at + "an event with a gap before it is not taken");
+    assert.equal(H.esInstances.length, 4, at + "the stream opens anew");
+    assert.equal(url(H.esInstances[3]).has("super_etag"), false);
+  }
+
+  // ─── 13. What the page guesses of a row (read, asked for a reply) gives way to the Hub's next event
+  {
+    const H = makeHarness(label + "#13", src);
+    H.T.setBooted(true);
+    H.T.setView("calico");
+    H.T.connect();
+    const es = H.esInstances[0];
+    es.emit("super", mkSuper("done", "idle", [{ id: "e1", role: "user", text: "hi", silent_ack: true }]), '"v1"');
+    es.emit("state", mkState("done"), '"st-1"');
+    const rows = () => [H.T.getSup().workers[0].status, H.T.getSup().entries[0].silent_ack];
+    H.setFetch((u) => Promise.resolve(u === "/api/seen" ? makeResponse({ error: "away" }, { status: 502 }) : makeResponse({ ok: true, state: "queued", already_active: true })));
+    H.T.markPaneSeen("w2:p1");
+    await H.T.handleAskReplyEntry("e1");
+    assert.deepEqual(rows(), ["idle", false], label + " [13]: shown at once");
+    const { workers, entries, pinned, topics, ended_worker_index, ...rest } = mkSuper("done", "working");
+    es.emit("super", { ...rest, workers_unchanged: true, entries_unchanged: true, pinned_unchanged: true }, '"v2"');
+    assert.deepEqual(rows(), ["done", true], label + " [13]: the Hub made nothing of either");
+  }
+
   // ─── 10. This Hub's ended list: versioned, ordered, ETag with its data
   {
     const H = makeHarness(label + "#10", src);
@@ -877,7 +971,7 @@ async function runSuite(label, src) {
   process.exit(1);
 });
 `
-	out, err := runNodeScript(t, "", script, appJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, cutJS(t, "17-thread-drawer.js", "  function applyOptimisticTopicRenameLocal(", "  function updateDrawerRenameFeedback("))
 	if err != nil {
 		t.Fatalf("snapshot receiver race node test failed: %v\n%s", err, string(out))
 	}

@@ -282,17 +282,14 @@ type routerSilentAckState struct {
 const routerSilentAckTTL = 15 * time.Second
 
 type superView struct {
-	ChatRevision   int         `json:"chat_revision,omitempty"`
-	DeletedEntries []string    `json:"deleted_entries,omitempty"`
-	Router         routerView  `json:"router"`
-	Entries        mainEntries `json:"entries"`
-	Earlier        bool        `json:"earlier,omitempty"` // older chat than Entries: /api/super/earlier
+	ChatRevision   int        `json:"chat_revision,omitempty"`
+	DeletedEntries []string   `json:"deleted_entries,omitempty"`
+	Router         routerView `json:"router"`
+	Earlier        bool       `json:"earlier,omitempty"` // older chat than Entries: /api/super/earlier
 	// Pending: active Calico --opt and hot (<24h, unscheduled) --check messages in chat:main.
 	Pending []PendingItem `json:"pending"`
 	// Todos: open --check cards parked in the notebook (aged >=24h or with a future reminder).
 	Todos []PendingItem `json:"todos,omitempty"`
-	// Pinned: messages in chat:main manually pinned by the human (separate from Pending).
-	Pinned []PinnedItem `json:"pinned"`
 	// PinnedTopics: topic titles/keys manually pinned by the human, preserving pin order.
 	PinnedTopics []string `json:"pinned_topics"`
 	// WaitingTimers: earliest next_run per topic for active one-shot main-chat timers.
@@ -301,10 +298,9 @@ type superView struct {
 	// for unclosed active human chat:main messages. Replied messages are omitted.
 	MsgStates map[string]MsgStateView `json:"msg_states,omitempty"`
 	chatReadView
-	Workers             []*Worker `json:"workers"`
-	EndedWorkersTotal   int       `json:"ended_workers_total,omitempty"`
-	EndedWorkersOmitted int       `json:"ended_workers_omitted,omitempty"`
-	Queued              int       `json:"queued"`
+	EndedWorkersTotal   int `json:"ended_workers_total,omitempty"`
+	EndedWorkersOmitted int `json:"ended_workers_omitted,omitempty"`
+	Queued              int `json:"queued"`
 	// QueuedRouter: those waiting for Calico itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
 	Paused       bool `json:"paused"`
@@ -335,9 +331,18 @@ type superView struct {
 	// UIPrefs carries Hub-synced whitelisted appearance & copy preferences
 	// (coat palette, thinking phrase style/custom list, delegate button copy).
 	UIPrefs *UIPrefsView `json:"ui_prefs,omitempty"`
-	// Kept at the end of superView so the SSE broadcaster can splice or omit
-	// rarely-changing heavy collections in O(1) without a second json.Marshal
-	// pass while keeping fullJSON byte-for-byte identical to json.Marshal(sv).
+	// The slices, the long lists a stream leaves out while they stand
+	// (superSlice, marshalSuperView): last, and in its order, so that their
+	// JSON joins the rest's. The *Unchanged marks and patches are a stream's.
+	//
+	// Pinned: messages in chat:main manually pinned by the human (separate from Pending).
+	Pinned                    []PinnedItem            `json:"pinned"`
+	PinnedUnchanged           bool                    `json:"pinned_unchanged,omitempty"`
+	Workers                   []*Worker               `json:"workers"`
+	WorkersUnchanged          bool                    `json:"workers_unchanged,omitempty"`
+	WorkersPatch              []*Worker               `json:"workers_patch,omitempty"`
+	Entries                   mainEntries             `json:"entries"`
+	EntriesUnchanged          bool                    `json:"entries_unchanged,omitempty"`
 	Topics                    []SuperTopicView        `json:"topics,omitempty"`
 	TopicsUnchanged           bool                    `json:"topics_unchanged,omitempty"`
 	TopicsPatch               []SuperTopicView        `json:"topics_patch,omitempty"`
@@ -1152,36 +1157,15 @@ func (s *Server) superEvents(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := bc.subscribe(s)
 	defer unsub()
 
-	skipSuperETag := strings.TrimSpace(r.URL.Query().Get("super_etag"))
-	var lastSuperETag string
-	var lastHashes superSectionHashes
-	var lastTopics []superTopicKey
-	var hasSentSuper bool
+	cur := newSuperCursor(r)
 	var lastSeq uint64
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
 	for {
-		snap := bc.snapshot()
-		if snap.seq > 0 && snap.seq != lastSeq {
+		if snap := bc.snapshot(); snap.seq > 0 && snap.seq != lastSeq {
 			lastSeq = snap.seq
-			if snap.hasSuper && snap.superETag != lastSuperETag {
-				if skipSuperETag != "" && matchesIfNoneMatch(skipSuperETag, snap.superETag) {
-					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					hasSentSuper = true
-					skipSuperETag = ""
-				} else {
-					skipSuperETag = ""
-					payload := selectSSESuperPayload(snap, hasSentSuper, lastHashes, lastTopics)
-					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					hasSentSuper = true
-					if sse.sendWithID(snap.superETag, "super", payload) != nil {
-						return
-					}
-				}
+			if ev := cur.next(snap); ev != nil && sse.sendWithID(snap.superETag, "super", ev) != nil {
+				return
 			}
 		}
 		select {

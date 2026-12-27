@@ -963,9 +963,8 @@
     rerenderMsgStateViews();
     try {
       const res = await api("/api/super/ask-reply", { body: { entry_id: id } });
-      for (const e of sup.entries || []) {
-        if (e && e.id === id) { e.silent_ack = false; break; }
-      }
+      const asked = (sup.entries || []).find((e) => e?.id === id);
+      if (asked) guessSuperRow("entries", asked, { silent_ack: false });
       if (!sup.msg_states || typeof sup.msg_states !== "object") sup.msg_states = {};
       sup.msg_states[id] = {
         state: res?.state === "processing" ? "processing" : "queued",
