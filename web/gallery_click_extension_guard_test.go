@@ -12,7 +12,6 @@ func TestGalleryThumbExtensionGuardCSS(t *testing.T) {
 	sources, files := loadGuardedCSSSources(t)
 
 	requiredProps := map[string]string{
-		"pointer-events":      "none",
 		"user-select":         "none",
 		"-webkit-user-select": "none",
 		"-webkit-user-drag":   "none",
@@ -25,6 +24,9 @@ func TestGalleryThumbExtensionGuardCSS(t *testing.T) {
 			sels := strings.Split(d.selector, ",")
 			for _, rawSel := range sels {
 				sel := normalizeCSSWhitespace(rawSel)
+				if (sel == ".thumb img" || sel == ".md-img-btn img") && d.prop == "pointer-events" {
+					t.Errorf("%s:%d: %q must not set pointer-events: %s (a right click must reach the image)", d.file, d.line, sel, d.val)
+				}
 				if sel == ".thumb img" {
 					if want, ok := requiredProps[d.prop]; ok && d.val == want {
 						foundThumb[d.prop] = true

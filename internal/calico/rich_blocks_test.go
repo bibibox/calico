@@ -161,7 +161,7 @@ const bt4 = bt.repeat(4);
   assert.ok(xssMetrics.includes('class="md-metrics"') && xssMetrics.includes('data-tone="danger"'), "renders safely with tone");
   assert.ok(!/<script\b|<img\b|<svg\b/i.test(xssMetrics), "metrics must escape all raw HTML tags: " + xssMetrics);
 
-  // Explicit 4th-segment semantic tones (ok / warn / danger) + backward compatibility
+  // Explicit 4th-segment semantic tones (ok / warn / danger / info) + backward compatibility
   const semMetrics = R.mdRender([
     bt3 + "metrics",
     "单测通过率 | 99.8% | +0.4% · 1,428 / 1,431 | ok",
@@ -175,6 +175,21 @@ const bt4 = bt.repeat(4);
   assert.ok(semMetrics.includes('<div class="md-metric" data-tone="danger"><dt class="md-metric-label">发布阻塞项</dt><dd class="md-metric-val">1 项</dd><dd class="md-metric-delta">arm64 签名超时</dd></div>'), "4th segment |DANGER normalizes to lowercase danger");
   assert.ok(semMetrics.includes('<div class="md-metric"><dt class="md-metric-label">产物包体积</dt><dd class="md-metric-val">14.2 MB</dd><dd class="md-metric-delta is-neg">-180 KB · gzip 后</dd></div>'), "3-segment neutral item stays backward-compatible without data-tone");
   assert.ok(!semMetrics.includes("· ok") && !semMetrics.includes("· warn") && !semMetrics.includes("· DANGER"), "semantic tone token never leaks into rendered delta");
+
+  // 4th segment |info (case-insensitive) emits data-tone="info" and never leaks "· info" into delta
+  const infoMetrics = R.mdRender([
+    bt3 + "metrics",
+    "灰度节点 | 18 / 24 | 同步中 | info",
+    "缓存预热 | 75% | 预计 2m | INFO",
+    "无副文案 | 6 项 | | Info",
+    "字面量保留 | 正常 | info",
+    bt3,
+  ].join("\n"));
+  assert.ok(infoMetrics.includes('<div class="md-metric" data-tone="info"><dt class="md-metric-label">灰度节点</dt><dd class="md-metric-val">18 / 24</dd><dd class="md-metric-delta">同步中</dd></div>'), "4th segment |info emits data-tone=info and strips suffix");
+  assert.ok(infoMetrics.includes('<div class="md-metric" data-tone="info"><dt class="md-metric-label">缓存预热</dt><dd class="md-metric-val">75%</dd><dd class="md-metric-delta">预计 2m</dd></div>'), "4th segment |INFO normalizes to lowercase info");
+  assert.ok(infoMetrics.includes('<div class="md-metric" data-tone="info"><dt class="md-metric-label">无副文案</dt><dd class="md-metric-val">6 项</dd></div>'), "empty 3rd segment + 4th |Info keeps data-tone=info without empty delta");
+  assert.ok(infoMetrics.includes('<div class="md-metric"><dt class="md-metric-label">字面量保留</dt><dd class="md-metric-val">正常</dd><dd class="md-metric-delta">info</dd></div>'), "3-segment literal 'info' remains plain subtext");
+  assert.ok(!infoMetrics.includes("· info") && !infoMetrics.includes("· INFO") && !infoMetrics.includes("· Info"), "info tone token never leaks into rendered delta");
 
   // 4-segment edge cases: empty 3rd seg, 3-segment literal 'ok', unknown 4th segment
   const edgeMetrics = R.mdRender([
@@ -362,13 +377,26 @@ const bt4 = bt.repeat(4);
 // ─── 8. 4-Tier Semantic Status Micro-Badges ([!ok|warn|danger|info:label]) + Stacked Status Tables + XSS & Code Guards ───
 {
   const prose = R.mdRender("主干 [!ok:通过]，网关 [!warn:提醒]，签名 [!danger:风险]，预热 [!info:进行中]，大写 [!OK: 已验证 ]，保留非四档 [!purple:紫字] 与空标 [!ok:] 与 [!ok:   ]。");
-  assert.ok(prose.includes('<span class="md-status is-ok">通过</span>'), "renders ok badge");
-  assert.ok(prose.includes('<span class="md-status is-warn">提醒</span>'), "renders warn badge");
-  assert.ok(prose.includes('<span class="md-status is-danger">风险</span>'), "renders danger badge");
-  assert.ok(prose.includes('<span class="md-status is-info">进行中</span>'), "renders info badge");
-  assert.ok(prose.includes('<span class="md-status is-ok">已验证</span>'), "case-insensitive tier + trims spaces");
+  assert.ok(prose.includes('<span class="md-nw"><span class="md-status is-ok">通过</span>，</span>'), "binds trailing CJK comma with ok badge");
+  assert.ok(prose.includes('<span class="md-nw"><span class="md-status is-warn">提醒</span>，</span>'), "binds trailing CJK comma with warn badge");
+  assert.ok(prose.includes('<span class="md-nw"><span class="md-status is-danger">风险</span>，</span>'), "binds trailing CJK comma with danger badge");
+  assert.ok(prose.includes('<span class="md-nw"><span class="md-status is-info">进行中</span>，</span>'), "binds trailing CJK comma with info badge");
+  assert.ok(prose.includes('<span class="md-nw"><span class="md-status is-ok">已验证</span>，</span>'), "case-insensitive tier + trims spaces + binds punctuation");
   assert.ok(prose.includes("[!purple:紫字]") && !prose.includes("is-purple"), "arbitrary non-4-tier colors must NOT render");
   assert.ok(prose.includes("[!ok:]") && prose.includes("[!ok:   ]"), "empty badge labels stay literal text");
+
+  // Orphan-punctuation binding for common CJK/ASCII trailing/connecting marks, while bare badges stay unwrapped
+  const punctBadges = R.mdRender("结论 [!ok:通过]：详情 [!warn:待查]: 后接 [!info:进行中]——备注 [!danger:阻塞]；[!ok:完成]、[!ok:正常], [!ok:收尾]. [!ok:结束]）[!ok:收口]) 以及纯徽标 [!ok:独立]");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">通过</span>：</span>'), "binds fullwidth colon");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-warn">待查</span>:</span>'), "binds ASCII colon");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-info">进行中</span>——</span>'), "binds em-dash pair");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-danger">阻塞</span>；</span>'), "binds fullwidth semicolon");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">完成</span>、</span>'), "binds enumeration comma");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">正常</span>,</span>'), "binds ASCII comma");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">收尾</span>.</span>'), "binds ASCII period");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">结束</span>）</span>'), "binds fullwidth closing paren");
+  assert.ok(punctBadges.includes('<span class="md-nw"><span class="md-status is-ok">收口</span>)</span>'), "binds ASCII closing paren");
+  assert.ok(punctBadges.includes('纯徽标 <span class="md-status is-ok">独立</span>'), "bare badge without trailing punctuation stays unwrapped");
 
   // Protected inside fenced code blocks, inline backtick code spans, math, escapes, and image alt
   const protectedBadges = R.mdRender([

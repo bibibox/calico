@@ -95,7 +95,7 @@
   --st-solid-bg: var(--accent);
   --st-solid-fg: var(--on-accent);
   --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
-  --sg-fg: color-mix(in srgb, var(--fg-3) 88%, var(--fg-2));
+  --sg-fg: color-mix(in srgb, var(--fg-3) 50%, var(--fg-2));
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
   --like-fg-hover: #e55b84;

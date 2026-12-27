@@ -2641,7 +2641,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   max-height: min(46vh, 380px);
   max-height: min(46dvh, 380px);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 .compact-sep-body > :first-child { margin-top: 0; }
 .compact-sep-body > :last-child { margin-bottom: 0; }
@@ -4664,7 +4664,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 }
 .msg-suggest .ms-arrow {
   width: 12.5px; height: 12.5px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65;
-  stroke-linecap: round; stroke-linejoin: round; opacity: .73; transform: translateY(.5px);
+  stroke-linecap: round; stroke-linejoin: round; opacity: .85; transform: translateY(.5px);
   transition: transform 140ms var(--ease-out-expo), opacity 130ms ease;
 }
 .msg-suggest:focus-visible .ms-arrow { opacity: 1; transform: translate(1.5px, .5px); }

@@ -772,7 +772,7 @@
   const ICON_STEP_ERR = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 3.1v3.4"/><circle cx="6" cy="9" r=".8" fill="currentColor" stroke="none"/></svg>';
   function parseMetricTone(raw) {
     const t = String(raw || "").trim().toLowerCase();
-    return (t === "ok" || t === "warn" || t === "danger") ? t : "";
+    return (t === "ok" || t === "warn" || t === "danger" || t === "info") ? t : "";
   }
   function parseMetricsBlock(raw) {
     const items = [];
@@ -809,8 +809,8 @@
   function classifyMetricDelta(delta) {
     const d = String(delta || "").trim();
     if (!d) return "";
-    if (/^(?:[+↑▲↗])/.test(d)) return "is-pos";
-    if (/^(?:[-−↓▼↘])/.test(d)) return "is-neg";
+    if (/^(?:[↑▲↗]|[+]\s*[\d$¥€£])/.test(d)) return "is-pos";
+    if (/^(?:[↓▼↘]|[-−]\s*[\d$¥€£])/.test(d)) return "is-neg";
     return "";
   }
   function metricValVisualUnits(raw) {
@@ -1130,7 +1130,8 @@
         try { return String.fromCodePoint(cp); } catch { return ""; }
       })
       .replace(/\\([^\n\f0-9a-fA-F])/g, "$1");
-    return stripComments(decodeEscapes(stripComments(s)));
+    // An escaped backslash must not leave an escape for the browser to read past the checks.
+    return stripComments(decodeEscapes(stripComments(s))).replace(/\\/g, "");
   }
   function parseCssBlocks(css) {
     const blocks = [];
@@ -1246,8 +1247,9 @@
     for (const part of splitCssTopLevel(String(rawDecls || ""), ";")) {
       const idx = part.indexOf(":");
       if (idx <= 0) continue;
-      const prop = part.slice(0, idx).trim().toLowerCase();
-      if (!allowed.has(prop)) continue;
+      const name = part.slice(0, idx).trim(), custom = !isKeyframe && /^--[\w-]+$/.test(name);
+      const prop = custom ? name : name.toLowerCase(); // a custom property's name is case-sensitive
+      if (!custom && !allowed.has(prop)) continue;
       let val = part.slice(idx + 1).trim().replace(/\s*!important\s*$/i, "").trim();
       if (!val) continue;
       if (/(?:https?|javascript|vbscript|data|file)\s*:|expression\s*\(|(?:behavior|-moz-binding)\b|(?:image-set|cross-fade|element)\s*\(|@import|[{};<>]/i.test(val)) continue;
@@ -2467,14 +2469,17 @@
     if (!card || !stage) return;
     const hash = card.dataset?.rvHash || "";
     const szText = fmtHtmlCardSize(size);
-    const meta = szText ? `${title} · ${szText}` : title;
-    const actLabel = tx("rv.htmlTapPreview", "点击加载内联预览");
+    const actLabel = tx("rv.htmlTapPreview", "点击加载预览");
     card.classList.remove("is-pending", "is-error", "is-ready");
     card.classList.add("is-deferred");
     card.dataset.rvDeferredHash = hash;
     if (size > 0) card.dataset.rvDeferredSize = String(size);
     delete card.dataset.rvMounting;
-    stage.innerHTML = `<button type="button" class="rv-html-defer" data-rv-load-html aria-label="${esc(tx("rv.htmlTapPreviewAria", "加载 {name} 的内联预览", { name: title }))}"><span class="rv-html-defer-ico" aria-hidden="true">${ICON_RV_VISUAL}</span><span class="rv-html-defer-act">${esc(actLabel)}</span><span class="rv-html-defer-meta">${esc(meta)}</span></button>`;
+    if (stage.style) stage.style.height = "";
+    const infoHtml = `<span class="rv-html-defer-ico" aria-hidden="true">${ICON_RV_VISUAL}</span>`
+      + `<span class="rv-html-defer-name">${esc(title)}</span>`
+      + (szText ? `<span class="rv-html-defer-sep" aria-hidden="true">·</span><span class="rv-html-defer-size">${esc(szText)}</span>` : "");
+    stage.innerHTML = `<button type="button" class="rv-html-defer" data-rv-load-html aria-label="${esc(tx("rv.htmlTapPreviewAria", "加载 {name} 的内联预览", { name: title }))}"><span class="rv-html-defer-meta">${infoHtml}</span><span class="rv-html-defer-act">${esc(actLabel)}</span></button>`;
   }
   async function getCachedHtmlFile(path, opts = null) {
     const maxAutoBytes = opts && opts.maxAutoBytes > 0 ? opts.maxAutoBytes : 0;
@@ -3567,7 +3572,7 @@
   const MD_KBD_RE = /&lt;kbd&gt;((?:(?!&lt;(?:\/?kbd\b|[a-z/!]))[^\n]){1,64})&lt;\/kbd&gt;/gi;
   const MD_BR_RE = /&lt;br[ \t]*(?:\/[ \t]*)?&gt;/gi;
   const MD_MARK_RE = /(?<![A-Za-z0-9_=])==(?![=\s])([^\n]*?(?<![=\s]))==(?![A-Za-z0-9_=])/g;
-  const MD_STATUS_RE = /(?<!!)\[!(ok|warn|danger|info):([^\[\]\n\u0000\u0001]{1,160})\]/gi;
+  const MD_STATUS_RE = /(?<!!)\[!(ok|warn|danger|info):([^\[\]\n\u0000\u0001]{1,160})\]([：:、，,。.;；）)！？!?】》」』”’—]*)/gi;
   const PURE_STATUS_HTML_RE = /^<span class="md-status is-(?:ok|warn|danger|info)">[^<]+<\/span>$/;
   function mdRender(src, opts = null) {
     const blocks = [];
@@ -3736,10 +3741,11 @@
           mdImgPaths.add(resolved);
           return keep(`<button type="button" class="thumb md-thumb" data-img="${ep}" data-img-alt="${alt}" aria-label="${alt || esc(tx("file.viewImgTip", "查看大图 {name}", { name: resolved.split("/").pop() || tx("lb.image", "图片") }))}"${thumbSingleArAttr(resolved)}><img alt="${alt}" decoding="async" draggable="false"${thumbImgAttrs(resolved, "md-img")}></button>`);
         })
-        .replace(MD_STATUS_RE, (m, rawTier, innerEsc) => {
+        .replace(MD_STATUS_RE, (m, rawTier, innerEsc, tail) => {
           const rawLabel = unesc(innerEsc).trim();
           if (!rawLabel || rawLabel.length > 48) return m;
-          return keep(`<span class="md-status is-${rawTier.toLowerCase()}">${esc(rawLabel)}</span>`);
+          const b = `<span class="md-status is-${rawTier.toLowerCase()}">${esc(rawLabel)}</span>`;
+          return keep(tail ? `<span class="md-nw">${b}${tail}</span>` : b);
         })
         .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s"]|\([^()\s"]*\))+)\)/g, (_, l, u) => {
           const rawU = unesc(u);

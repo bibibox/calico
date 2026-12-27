@@ -423,6 +423,29 @@ func TestCSSNoRedundantHiddenImportant(t *testing.T) {
 	}
 }
 
+// A fold in a chat: closed, nothing of it takes room; open, the wheel goes on past its end.
+func TestCSSFolds(t *testing.T) {
+	t.Parallel()
+	got := map[string]string{}
+	sources, files := loadGuardedCSSSources(t)
+	for _, file := range files {
+		for _, d := range parseCSSDecls(file, sources[file]) {
+			got[normalizeCSSWhitespace(d.selector)+" "+d.prop] = d.val
+		}
+	}
+	for decl, want := range map[string]string{
+		"details.md-fold:not([open]) > :not(summary) display":                                                 "none",
+		"details.md-fold:not([open])::details-content display":                                                "none",
+		".compact-sep-body overscroll-behavior":                                                               "auto",
+		".cot-box overscroll-behavior":                                                                        "auto",
+		".msg.user.is-task-fold.is-startup-open > .wd-task-fold-shell .wd-task-fold-body overscroll-behavior": "auto",
+	} {
+		if got[decl] != want {
+			t.Errorf("%s = %q, want %q", decl, got[decl], want)
+		}
+	}
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 

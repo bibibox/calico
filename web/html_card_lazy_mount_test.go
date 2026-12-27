@@ -26,11 +26,15 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
 
 function verifyBundle(label, appSrc, cssSrc) {
-  // 1) Static CSS hygiene for .rv-html-defer
+  // 1) Static CSS hygiene for the .rv-html-defer strip
   assert.ok(cssSrc.includes(".rv-html-defer {"), label + ": missing .rv-html-defer rule");
-  assert.ok(cssSrc.includes(':root[data-theme="dark"] .rv-html-defer'), label + ": missing dark theme token for .rv-html-defer");
   assert.ok(cssSrc.includes("#v-calico .viewer.chatbg.is-scrolling .rv-html-defer"), label + ": missing .is-scrolling freeze for .rv-html-defer");
   assert.ok(!/\.rv-html-defer[^{]*\{[^}]*(?:translate3d|will-change)/s.test(cssSrc), label + ": .rv-html-defer must not use translate3d or will-change");
+  assert.match(cssSrc, /\.rv-html-card\.is-deferred\s+\.rv-html-stage\s*\{[^}]*height:\s*auto[^}]*min-height:\s*0/s, label + ": deferred stage must collapse to auto height with min-height: 0");
+  assert.match(cssSrc, /\.rv-html-card\.is-deferred\s+\.rv-html-stage\s*\{[^}]*contain:\s*layout style\s*;/s, label + ": deferred stage must drop paint containment so focus outline is not clipped");
+  assert.match(cssSrc, /\.rv-html-card\.is-deferred\s*>\s*\.rv-html-foot\s*\{[^}]*display:\s*none/s, label + ": deferred card must hide duplicate .rv-html-foot");
+  const deferRule = cssSrc.match(/\n\.rv-html-defer\s*\{([^}]*)\}/s)?.[1] || "";
+  assert.ok(deferRule && !/position:\s*absolute|flex-direction:\s*column|#[0-9a-fA-F]{3,8}\b/.test(deferRule), label + ": .rv-html-defer is one row in the flow, coloured by the theme's tokens");
 
   const idxEnd = appSrc.lastIndexOf("})();");
   const bootPos = appSrc.lastIndexOf("  boot();\n", idxEnd);
@@ -46,6 +50,8 @@ function verifyBundle(label, appSrc, cssSrc) {
     "    htmlFileCache,",
     "    htmlFileDeferredSizes,",
     "    htmlCardFrames,",
+    "    rvHeightCache,",
+    "    rvHeightKey,",
     "  };",
   ].join("\n");
   const injected = appSrc.slice(0, bootPos) + expose + "\n" + appSrc.slice(idxEnd);
@@ -373,6 +379,15 @@ function verifyBundle(label, appSrc, cssSrc) {
     freshWrap.appendChild(freshBig.card);
     H.carryRichVisualState(viewer, freshWrap);
     assert.equal(freshBig.card.classList.contains("is-deferred"), true, label + ": carryRichVisualState preserves deferred state");
+
+    // Case 2b: Cached height from rvHeightCache must be cleared when remounting into deferred state
+    const cachedBig = makeFileCard("~/reports/big-report.html", "h-big-cached");
+    const cachedKey = H.rvHeightKey(cachedBig.card);
+    assert.ok(cachedKey, label + ": rvHeightKey returns cache key for html-file card");
+    H.rvHeightCache.set(cachedKey, 380);
+    await H.mountHtmlCard(cachedBig.card, false);
+    assert.equal(cachedBig.card.classList.contains("is-deferred"), true, label + ": remounted big HTML returns to .is-deferred");
+    assert.equal(cachedBig.stage.style.height, "", label + ": deferLargeHtmlCard clears stale inline stage.style.height from rvHeightCache");
 
     // Clicking the placeholder force-mounts the sandboxed iframe cleanly
     ctx.document.dispatch("click", { target: deferBtn });

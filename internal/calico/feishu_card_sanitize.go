@@ -460,7 +460,10 @@ func classifyFeishuMetricDeltaColor(delta string) string {
 	if d == "" {
 		return ""
 	}
-	r, _ := utf8.DecodeRuneInString(d)
+	r, size := utf8.DecodeRuneInString(d)
+	if strings.ContainsRune("+-−", r) && strings.IndexAny(strings.TrimSpace(d[size:]), "0123456789$¥€£") != 0 {
+		return "grey" // words, as "-race 全绿"
+	}
 	switch r {
 	case '+', '↑', '▲', '↗':
 		return "green"
@@ -468,19 +471,6 @@ func classifyFeishuMetricDeltaColor(delta string) string {
 		return "red"
 	default:
 		return "grey"
-	}
-}
-
-func parseFeishuMetricTone(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "ok":
-		return "green"
-	case "warn":
-		return "orange"
-	case "danger":
-		return "red"
-	default:
-		return ""
 	}
 }
 
@@ -503,7 +493,7 @@ func renderFeishuMetricsBlock(bodyLines []string, removedIPv6 bool) []string {
 			value = strings.TrimSpace(parts[1])
 			tail := parts[2:]
 			if len(parts) >= 4 {
-				if c := parseFeishuMetricTone(tail[len(tail)-1]); c != "" {
+				if c := feishuStatusTagColors[strings.ToLower(strings.TrimSpace(tail[len(tail)-1]))]; c != "" {
 					explicitColor = c
 					tail = tail[:len(tail)-1]
 				}
