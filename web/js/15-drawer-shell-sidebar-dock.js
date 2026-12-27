@@ -3794,7 +3794,7 @@
       return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     isMainObscuredForRead(allowSide = false) {
-      return view !== "calico" || !!calicoLayoutLock || this.isMainOverlayBlocked()
+      return view !== "calico" || !!calicoLayoutLock || !!pendingTopicSwitch || this.isMainOverlayBlocked()
         || (typeof document.hasFocus === "function" && !document.hasFocus())
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },

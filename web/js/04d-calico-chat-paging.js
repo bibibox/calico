@@ -1639,7 +1639,7 @@
     const sourceId = opts?.sourceId || rawId;
     let targetId = resolveVisibleEntryId(opts?.targetId || rawId, allKnownEntries());
     if (!targetId) return;
-    clearPendingTopicSwitch({ cancel: true }); // a topic on its way would take the place jumped to
+    callOffTopicSwitch(); // a topic on its way would take the place jumped to
     const originSc = $("#super-thread")?.parentElement;
     let originEntryId = typeof opts?.recordReturn === "string" ? opts.recordReturn : (opts?.originEntryId || "");
     const recordOrigin = !!opts?.recordReturn && !jumpReturnOrigin && !!originSc && view === "calico";

@@ -533,6 +533,12 @@ function createEnv(opts = {}) {
     "    leavePage: () => { drawerShell().closeAllForRouteLeave(); view = 'prefs'; },",
     "    draftKey: () => superDraftKey,",
     "    route: () => route(),",
+    "    readByScroll: () => maybeAdvanceReadByScroll(),",
+    "    readCursor: () => readCursorId,",
+    "    openToday: () => openToday(),",
+    "    todayOpen: () => todayOpen,",
+    "    mainPlace: () => scrollByRoute.get('calico'),",
+    "    readingPlace: () => ScrollController.readingPosition,",
     "    storeDraft: (key, text, root) => { writeDraftMapToStore('draft.threads', getThreadDraftMap().set(key, text)); writeDraftMapToStore('draft.threads.roots', readDraftMapFromStore('draft.threads.roots').set(key, root)); },",
     "    storedDraft: (key) => getThreadDraftMap().get(key),",
     "    isUnread: (root) => isTopicUnread(computeReplyThreads(allKnownEntries()).allThreads.get(root)),",
@@ -1392,6 +1398,59 @@ function isoAt(min) {
     E.T.applyLiveSuper(at(3, [[a[1]], first], "定位慢查询", { state_revision: 4 })); await settle(E);
     E.T.applyLiveSuper(at(5, [[a[1]], first], "话题甲")); await settle(E);
     assert.equal(await visit("e40", "定位慢查询"), "给它们的", "its worker given another topic, it still has its draft");
+  }
+
+  // ─── Case 19: A topic on its way covers the chat: nothing under the skeleton is read, its place is kept, and what calls the topic off sets the address right ───
+  {
+    const cold = [msg(20, "慢话题", "user"), msg(21, "慢话题")], talk = Array.from({ length: 30 }, (_, i) => msg(501 + i));
+    const answers = [], E = createEnv({ onFetch: (url) => (url.startsWith("/api/super/topics/view") ? new Promise((done) => { answers.push(done); }) : null) });
+    const at = () => E.ctx.location.hash, go = (h) => { E.ctx.location.hash = h; };
+    E.ctx.history.replaceState = E.ctx.history.pushState = (_, __, url) => { if (url) go(url); };
+    E.T.applyLiveSuper(live(talk, [topicRow("慢话题", [], cold[1], {}, { root_id: "e20", total_count: 2, preview: "…" })], { last_read_entry_id: "e525", topic_read_floor: "e525" })); await settle(E, 100);
+    const show = (n) => E.T.applyLiveSuper(live([...talk, ...Array.from({ length: n }, (_, i) => msg(531 + i))], [topicRow("慢话题", [], cold[1], {}, { root_id: "e20", total_count: 2, preview: "…" })], { last_read_entry_id: "e525", topic_read_floor: "e525", state_revision: 1 + n }));
+    const back = async () => { go("#/calico?topic=" + encodeURIComponent("慢话题")); E.T.route(); await settle(E); E.advanceTime(200); }; // Back came to its address; the skeleton is up
+    const arrive = async () => { while (answers.length) answers.shift()({ body: { topic: topicRow("慢话题", ["e20", "e21"], cold[1], {}), entries: cold, has_older: false, has_newer: false } }); await settle(E); };
+    E.scroller.scrollTop = 300; E.scroller.dispatchEvent({ type: "scroll" }); await settle(E, 100);
+    const place = E.scroller.scrollTop, read = E.T.readCursor();
+    await back();
+    E.scroller.scrollTop = E.scroller.scrollHeight; // the skeleton is short: the list stands at its end
+    E.advanceTime(500); E.T.readByScroll(); await settle(E, 100);
+    assert.equal(E.T.readCursor(), read, "what is below the chat's place isn't read by it");
+    void E.T.jumpToEntry("e510"); await settle(E, 50);
+    assert.equal(at(), "#/calico", "a jump leaves the chat's address, a reload stays in it");
+    await arrive();
+    await back();
+    void E.T.openTopicByTitle("别的话题"); await settle(E);
+    while (answers.length) answers.shift()({ status: 500, body: { error: "down" } });
+    await settle(E);
+    assert.deepEqual([E.T.getActiveThread(), at()], [null, "#/calico"], "nor that of the one called off for another, which failed");
+    E.scroller.scrollTop = place; E.scroller.dispatchEvent({ type: "scroll" }); await settle(E, 100);
+    await back();
+    E.scroller.scrollTop = 0; E.scroller.dispatchEvent({ type: "scroll" }); await settle(E, 100);
+    E.pressEscape(); await settle(E, 100);
+    assert.ok(Math.abs(E.T.readingPlace().scrollTop - place) <= 4 && Math.abs(E.scroller.scrollTop - place) <= 4, "called off: the chat goes on from its place, not the skeleton's: " + [E.T.readingPlace().scrollTop, E.scroller.scrollTop, place]);
+    await arrive();
+    await back();
+    show(1); await settle(E); // under the skeleton
+    void E.T.openTopicByTitle("别的话题"); await settle(E); // its own skeleton isn't up yet
+    E.scroller.scrollTop = E.scroller.scrollHeight;
+    E.advanceTime(20); E.T.readByScroll(); E.advanceTime(120); await settle(E);
+    assert.equal(E.T.readCursor(), read, "nor from one topic on its way to the next");
+    E.advanceTime(200); E.pressEscape(); await settle(E);
+    assert.ok(E.superThread.querySelector('.msg[data-id="e531"]'), "what came under the first skeleton is drawn once the second is called off");
+    await arrive();
+    E.scroller.scrollTop = place; E.scroller.dispatchEvent({ type: "scroll" }); await settle(E, 100);
+    await back();
+    E.scroller.scrollTop = 0;
+    go("#/prefs"); E.T.route();
+    assert.ok(!E.T.mainPlace().atBottom && Math.abs(E.T.mainPlace().scrollTop - place) <= 4, "left for another page: the chat's place, not the skeleton's: " + JSON.stringify(E.T.mainPlace()));
+    await arrive();
+    go("#/calico"); E.T.route(); await settle(E, 50);
+    E.T.openToday(); await settle(E);
+    await back();
+    go("#/calico?view=today"); E.T.route(); // Forward
+    await arrive();
+    assert.deepEqual([E.T.todayOpen(), E.T.getActiveThread(), at()], [true, null, "#/calico?view=today"], "Forward to Today: the topic doesn't take its place");
   }
 
   console.log("ALL_TOPIC_QUOTE_JUMP_AND_SCROLL_MEMORY_TESTS_OK");

@@ -62,10 +62,14 @@
   // A draft goes by another key from now on, along with any already there.
   function moveThreadDraft(from, to) {
     if (!from || !to || from === to) return;
-    const map = getThreadDraftMap(), text = map.has(from) || superComposerCtrl.hasDraft(from);
+    const map = getThreadDraftMap(), text = map.has(from) || superComposerCtrl.hasDraft(from), own = superComposerCtrl.textOf(from);
     for (const key of [to, from]) { // text in storage alone, since a reload
-      const kept = key === MAIN_DRAFT ? getMainComposerDraft() : map.get(key);
-      if (key === to && kept === superComposerCtrl.textOf(from)) continue; // another window has moved the same one already
+      let kept = key === MAIN_DRAFT ? getMainComposerDraft() : map.get(key);
+      if (key === to && own && kept) { // another window may have moved the same one already
+        if (kept === own.slice(0, 32768)) continue;
+        if (kept.endsWith("\n" + own)) kept = kept.slice(0, -own.length - 1);
+        else if (kept.startsWith(own + "\n")) kept = kept.slice(own.length + 1); // it had it parked
+      }
       if (kept && !superComposerCtrl.hasDraft(key)) superComposerCtrl.putBack(key, kept);
     }
     for (const m of [_tdReplies, _tdDraftRoots]) {
@@ -665,11 +669,21 @@
       const box = $("#super-thread");
       sw.skelEl.remove();
       box?.classList?.remove("is-tf-pending");
-      if (sw.st >= 0 && box?.parentElement) box.parentElement.scrollTop = sw.st;
+      if (sw.st >= 0 && box?.parentElement) {
+        ScrollController.writeTop(box.parentElement, sw.st, { markMs: 240 }); // not a scroll of the human's
+        ScrollController.rememberReadingPosition(box.parentElement); // the skeleton's was
+      }
     }
     setNbLoading();
     if (opts) syncTopicStageUI(); // the composer is the shown view's again; else another topic takes over
     if ((lockChanged || ((opts?.resync || opts?.cancel) && sw.dirty)) && opts?.rerender !== false && view === "calico") renderSuper({ noEnterAnim: true });
+    return sw.dirty;
+  }
+  // The human goes elsewhere while a topic is on its way: one that Back or a link had started left its address.
+  function callOffTopicSwitch() {
+    const sw = pendingTopicSwitch;
+    clearPendingTopicSwitch({ cancel: true });
+    if (sw?.skipHash) syncTopicFilterHash(activeThreadRoot || "");
   }
   // A topic is being fetched: nothing changes for a moment, then a skeleton covers the list. Returns whether it still matters.
   function armPendingTopicSwitch(seq, rootId, fallbackTopic, prev, meta = {}) {
@@ -789,7 +803,7 @@
       const sw = pendingTopicSwitch, swTk = normalizeTopicKey(sw.fallbackTopic);
       if ((sw.rootId === rootId || sw.rawRootId === rootId || (swTk && swTk === normalizeTopicKey(opts.fallbackTopic || ""))) && sw.focusMsgId === focusMsgId && sw.skipHash === !!opts.skipHash) return; // on its way
     }
-    clearPendingTopicSwitch();
+    const undrawn = clearPendingTopicSwitch(); // what came under the last one's skeleton
     const prev = activeThreadRoot, seq = ++tdOpenSeq, fallbackTopic = cleanTopicText(opts.fallbackTopic || "");
     const lockChanged = releaseStaleTopicLoadLocks({ restoreError: true });
     const savedHint = allowSaved ? getSavedTopicScrollPos(rootId, fallbackTopic) : null;
@@ -813,7 +827,7 @@
       const triedKey = `${canonRoot}|${fetchKey || effFallback}`, reqRev = sup.chat_revision || 0;
       tdRootFetchTried.add(triedKey);
       const stillCur = armPendingTopicSwitch(seq, canonRoot, effFallback, prev, { rawRootId: rootId, focusMsgId, triedKey, skipHash: opts.skipHash, again: () => enterTopicFilter(rootId, focusMsgId, anchorId, opts) });
-      if (lockChanged) pendingTopicSwitch.dirty = true;
+      if (lockChanged || undrawn) pendingTopicSwitch.dirty = true;
       const fo = { stageOnly: true, tail: opts.defaultBottom !== false && !targetId };
       (fetchKey ? fetchThreadTopic("entry", fetchKey, stillCur, "", fo) : fetchThreadTopic("topic", effFallback, stillCur, "", fo)).then((staged) => {
         if (!stillCur()) return;
@@ -835,7 +849,7 @@
           return;
         }
         if (err?.status === 404) takeInGoneDraft(key);
-        if (opts.skipHash) syncTopicFilterHash(activeThreadRoot || ""); // Back or a link came here: the address goes back too
+        syncTopicFilterHash(activeThreadRoot || ""); // Back or a link came here, or to one called off for this: the address goes back too
         if (activeThreadRoot && tdPageError) renderSuper({ noEnterAnim: true });
         if (err?.message) toast(err.message, "attn", err.toastOpts || null);
       });
@@ -942,7 +956,7 @@
   async function openTopicByTitle(rawTopic, opts = {}) {
     const topic = topicDisp(rawTopic);
     if (!topic) return;
-    clearPendingTopicSwitch();
+    const undrawn = clearPendingTopicSwitch();
     const closeSearch = () => { if (superSearchOpen) closeSuperSearchFn?.(false); };
     const savedRec = !opts.ignoreSavedPos ? getSavedTopicScrollPos("", topic) : null, savedAnchorId = _savedAnchor(savedRec), tk = normalizeTopicKey(topic);
     const here = tsLRUGet("", topic, savedAnchorId)?.topic || (opts.immediate ? [...(sup.topics || []), ...(sup.threads || [])].find((t) => t?.root_id && normalizeTopicKey(t.topic) === tk) || { root_id: `topic:${topic}` } : null);
@@ -954,7 +968,7 @@
     }
     const seq = ++tdOpenSeq, prev = activeThreadRoot, lockChanged = releaseStaleTopicLoadLocks({ restoreError: true });
     const stillCur = armPendingTopicSwitch(seq, "", topic, prev, { skipHash: opts.skipHash, again: () => openTopicByTitle(rawTopic, opts) }), reqRev = sup.chat_revision || 0;
-    if (lockChanged) pendingTopicSwitch.dirty = true;
+    if (lockChanged || undrawn) pendingTopicSwitch.dirty = true;
     try {
       let staged = null;
       if (savedAnchorId) {
@@ -979,7 +993,7 @@
       if (err?.status === 404) takeInGoneDraft(key);
       if (activeThreadRoot && tdPageError) renderSuper({ noEnterAnim: true });
       closeSearch();
-      if (opts.skipHash) syncTopicFilterHash(activeThreadRoot || "");
+      syncTopicFilterHash(activeThreadRoot || "");
       if (err?.status === 404) topicNotFound(topic, !opts.fromSearch && isTopicRowPinned({ topic, topicKey: tk }));
       else toast(err.message, "attn", err.toastOpts || null);
     }
@@ -1606,12 +1620,7 @@
     if (e.target.closest(".tc-today-item")) { openToday(); return; }
     const b = e.target.closest(".tc-pin-item");
     if (!b) return;
-    if (b.classList.contains("is-selected")) { // another was on its way; come to by Back, it left its address
-      const sw = pendingTopicSwitch;
-      clearPendingTopicSwitch({ cancel: true });
-      if (sw?.skipHash) syncTopicFilterHash(activeThreadRoot);
-      return;
-    }
+    if (b.classList.contains("is-selected")) { callOffTopicSwitch(); return; } // another was on its way
     const { tcRoot: root, tcTopic: topic, tcLatest: latest } = b.dataset;
     if (root) enterTopicFilter(root, "", latest || root, { defaultBottom: true, fallbackTopic: topic });
     else openTopicByTitle(topic);

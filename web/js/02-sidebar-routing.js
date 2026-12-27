@@ -2280,6 +2280,7 @@
         jumpToEntry(wantEntry, wantOpts || undefined);
       } else if (next === "calico" && hashToday !== null) {
         if (!todayOpen || hashToday !== todayDate) openToday(hashToday, { skipHash: true }); // Back comes here twice (popstate, hashchange)
+        else clearPendingTopicSwitch({ cancel: true }); // back at Today, a topic was on its way
       } else if (next === "calico" && calicoHashTopic && !isSameActiveTopicTarget(calicoHashTopic, calicoHashTopic) && !cachePreAuth) {
         openHashTopic(calicoHashTopic);
       } else if (next === "calico" && calicoHashTopic) {
@@ -2294,7 +2295,9 @@
       return;
     }
     // Snapshot the departing view right before its DOM is hidden/parked.
-    if (prevView && performance.now() >= programmaticScrollUntil) {
+    const covered = prevView === "calico" && !!pendingTopicSwitch?.skelEl;
+    if (covered) clearPendingTopicSwitch({ cancel: true, rerender: false }); // the place kept is the list's, not the skeleton's
+    if (prevView && (covered || performance.now() >= programmaticScrollUntil)) {
       captureViewScroll(prevView, prevId, prevIdx);
     }
     if (next === "file" || prevView === "file") cancelPendingLazyFileOpen();

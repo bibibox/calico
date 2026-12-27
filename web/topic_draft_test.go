@@ -247,6 +247,25 @@ const topicDraftChecks = `
   moveThreadDraft("#beta", "#zeta");
   assert(superInput.value === "one more", "the same draft once: " + superInput.value);
   moveThreadDraft("#zeta", "#beta");
+  // The same where the new title had a draft of its own, and for one longer than storage keeps.
+  stored["draft.threads"].set("#zeta", "for zeta\none more");
+  stored["draft.threads"].delete("#beta");
+  moveThreadDraft("#beta", "#zeta");
+  assert(superInput.value === "for zeta\none more" && stored["draft.threads"].get("#zeta") === superInput.value, "each draft once: " + superInput.value);
+  moveThreadDraft("#zeta", "#beta");
+  type("one more");
+  stored["draft.threads"].set("#zeta", "one more\nfor zeta"); // the other window didn't have the topic shown
+  stored["draft.threads"].delete("#beta");
+  moveThreadDraft("#beta", "#zeta");
+  assert(superInput.value === "for zeta\none more", "each draft once, whichever came first: " + superInput.value);
+  moveThreadDraft("#zeta", "#beta");
+  type("x".repeat(40000));
+  stored["draft.threads"].set("#zeta", "x".repeat(32768));
+  stored["draft.threads"].delete("#beta");
+  moveThreadDraft("#beta", "#zeta");
+  assert(superInput.value.length === 40000, "the long one once, and whole: " + superInput.value.length);
+  moveThreadDraft("#zeta", "#beta");
+  type("one more");
 
   // A topic that only had workers gets its first message, then is renamed elsewhere.
   _tdDraftRoots.set("#beta", "topic:beta");
