@@ -2358,6 +2358,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      cancelPendingLazyLightbox();
       if (calicoMenuOpen) {
         closeCalicoMenus();
         syncNotebookVisibility();
@@ -4329,7 +4330,7 @@
     if (!quotaLoad) startQuota(); // also after a load that failed
   }
   function openQuota() {
-    return ensureQuotaLoaded().then((q) => q.open(), (err) => toast(err?.hubLost ? err.message : tx("common.quotaLoadFailed", "订阅额度面板加载失败，请重试"), "attn"));
+    return ensureQuotaLoaded().then((q) => q.open(), (err) => toast(lazyFailText(err, tx("common.quotaLoadFailed", "订阅额度面板加载失败，请重试")), "attn"));
   }
 
   var shareCardLoadPromise = null;
@@ -4350,7 +4351,7 @@
         existing.addEventListener("load", () => { if (existing.dataset) existing.dataset.loaded = "1"; resolve(); }, { once: true });
         existing.addEventListener("error", () => {
           try { existing.remove?.(); } catch {}
-          reject(hubLostError());
+          reject(lazyFileError("share-card"));
         }, { once: true });
       });
     }
@@ -4362,7 +4363,7 @@
       link.addEventListener("load", () => { if (link.dataset) link.dataset.loaded = "1"; resolve(); }, { once: true });
       link.addEventListener("error", () => {
         try { link.remove?.(); } catch {}
-        reject(hubLostError());
+        reject(lazyFileError("share-card"));
       }, { once: true });
       const customLink = document.querySelector?.('link[rel="stylesheet"][href*="custom.css"]');
       if (customLink?.parentNode) customLink.parentNode.insertBefore(link, customLink);
@@ -4385,7 +4386,7 @@
       }, { once: true });
       script.addEventListener("error", () => {
         try { script.remove?.(); } catch {}
-        reject(hubLostError());
+        reject(lazyFileError("share-card"));
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
     }).finally(() => {
@@ -4431,7 +4432,7 @@
       return true;
     }).catch((err) => {
       if (seq === shareCardOpenSeq) {
-        toast(err?.hubLost ? err.message : tx("share.loadFailed", "分享卡组件加载失败，请重试"), "attn");
+        toast(lazyFailText(err, tx("share.loadFailed", "分享卡组件加载失败，请重试")), "attn");
       }
       return false;
     });
@@ -4540,6 +4541,13 @@
   function isAppPanelsLoaded() {
     return !!mountAppPanelsIfRegistered();
   }
+  // A lazy file didn't come: the Hub is away (its stream, once open, is not), or just this file failed.
+  const lazyFileError = (fileName) => sseEverOpened && liveEv?.readyState !== esOpenState() ? hubLostError() : new Error(`${fileName} failed`);
+  // The same for the user; a Hub updated meanwhile has the files of its own build only (server.go's static).
+  function lazyFailText(err, otherText) {
+    if (err?.hubLost) return err.message;
+    return document.getElementById("update-bar") ? tx("common.pageOutdated", "Calico 已更新，刷新页面后再打开") : otherText;
+  }
   function loadLazyScriptBundle(fileName, mountFn) {
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
@@ -4556,7 +4564,7 @@
       }, { once: true });
       script.addEventListener("error", () => {
         try { script.remove?.(); } catch {}
-        reject(hubLostError()); // the Hub's own, like the page
+        reject(lazyFileError(fileName));
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
     });
@@ -4582,7 +4590,7 @@
       link.rel = "stylesheet";
       link.href = assetUrl(fileName);
       link.addEventListener("load", resolve, { once: true });
-      link.addEventListener("error", () => { link.remove?.(); reject(hubLostError()); }, { once: true });
+      link.addEventListener("error", () => { link.remove?.(); reject(lazyFileError(fileName)); }, { once: true });
       const custom = document.querySelector?.('link[rel="stylesheet"][href*="custom.css"]');
       if (custom?.parentNode) custom.parentNode.insertBefore(link, custom);
       else document.head.appendChild(link);
@@ -4620,7 +4628,7 @@
       return loaded?.[methodName]?.(...args);
     })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _panelsActionSeq)) {
-        toast(err?.hubLost ? err.message : tx("common.panelLoadFailed", "面板组件加载失败，请重试"), "attn");
+        toast(lazyFailText(err, tx("common.panelLoadFailed", "面板组件加载失败，请重试")), "attn");
       }
       return false;
     });
@@ -4767,7 +4775,7 @@
       return loaded?.[methodName]?.(...args);
     })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _threadActionSeq)) {
-        toast(err?.hubLost ? err.message : tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
+        toast(lazyFailText(err, tx("common.threadLoadFailed", "话题抽屉加载失败，请重试")), "attn");
       }
       return false;
     });
@@ -4907,7 +4915,7 @@
       return loaded?.[methodName]?.(...args);
     })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _workerActionSeq)) {
-        toast(err?.hubLost ? err.message : tx("common.workerLoadFailed", "任务抽屉加载失败，请重试"), "attn");
+        toast(lazyFailText(err, tx("common.workerLoadFailed", "任务抽屉加载失败，请重试")), "attn");
       }
       return false;
     });
@@ -4919,6 +4927,10 @@
   var _viewerActionSeq = { file: 0, lightbox: 0 };
   function cancelPendingLazyFileOpen() {
     _viewerActionSeq.file++;
+    cancelPendingLazyLightbox();
+  }
+  function cancelPendingLazyLightbox() {
+    _viewerActionSeq.lightbox++;
   }
   function buildAppViewerHost() {
     return {
@@ -4969,7 +4981,8 @@
     _viewerLoadPromise = p;
     return p;
   }
-  function runLazyViewerAction(methodName, args, channel) {
+  // failed(text): shown where the file would be, besides the toast.
+  function runLazyViewerAction(methodName, args, channel, failed) {
     if (typeof cancelParkedSuperTimer === "function") cancelParkedSuperTimer();
     const apiObj = mountAppViewerIfRegistered();
     if (apiObj && typeof apiObj[methodName] === "function") {
@@ -4981,7 +4994,11 @@
       if (!isCurrent()) return false;
       return loaded?.[methodName]?.(...args);
     })).catch((err) => {
-      if (isCurrent()) toast(err?.hubLost ? err.message : tx("common.viewerLoadFailed", "预览组件加载失败，请重试"), "attn");
+      if (isCurrent()) {
+        const msg = lazyFailText(err, tx("common.viewerLoadFailed", "预览组件加载失败，请重试"));
+        toast(msg, "attn");
+        failed?.(msg);
+      }
       return false;
     });
   }

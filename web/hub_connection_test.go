@@ -518,6 +518,9 @@ const running = (opts) => {
   // ── A Hub out of reach: one calm notice whatever failed and however often, gone once it answers.
   {
     const h = running();
+    h.T.connect();
+    h.T.getLiveEv().onopen();
+    h.T.getLiveEv().readyState = 0;
     const proxied = { error: "暂时连不上 Hub（http://192.0.2.10:7788），正在等待恢复…", code: "hub_unreachable" };
     const old = "连不上 hub（http://192.0.2.10:7788）：dial tcp 192.0.2.10:7788: connect: connection refused";
     for (const [name, answer, delivery] of [

@@ -503,7 +503,7 @@
       loaded?.openPrefs?.(restore);
     }).catch((err) => {
       if (seq !== prefsOpenSeq || view !== "prefs") return;
-      const msg = err?.message || tx("common.panelLoadFailed", "面板组件加载失败，请重试");
+      const msg = lazyFailText(err, tx("common.panelLoadFailed", "面板组件加载失败，请重试"));
       prefsPanelsLoadErr = msg;
       toast(msg, "attn");
       renderPrefsLoadingStub();

@@ -723,7 +723,8 @@
       else if (keepTop && !keepTop.atBottom) { markProgrammaticScroll(); body.scrollTop = keepTop.scrollTop; }
     };
     try {
-      const panelsP = isAppPanelsLoaded() ? null : ensureAppPanelsLoaded();
+      const panelsP = isAppPanelsLoaded() ? null
+        : ensureAppPanelsLoaded().catch((err) => { throw new Error(lazyFailText(err, tx("common.panelLoadFailed", "面板组件加载失败，请重试"))); });
       if (targetTab === "inbox") {
         // Avoid tearing down the inbox DOM while the user is interacting with its dropdown.
         if (pickOpen && body.contains(pickOpen)) return;
@@ -967,6 +968,7 @@
     } catch (err) {
       if (err?.aborted) return;
       pendingFocusTimerId = "";
+      apiEtags.delete(targetTab); // an answer that wasn't shown is asked for again, not "not modified"
       body._inboxSig = ""; body._inboxRendered = false; body._tabRendered = false;
       body.innerHTML = `<p class="panel-intro">${esc(err.message)}</p>`;
     }

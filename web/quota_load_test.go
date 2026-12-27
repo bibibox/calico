@@ -18,7 +18,7 @@ func TestQuotaLoadsAfterThePage(t *testing.T) {
 		t.Fatal("index.html loads quota files before the first paint")
 	}
 	src := projJSCut(t, "20-input-menus-boot.js", "  var quotaLoad = null;", "  var shareCardLoadPromise = null;") +
-		projJSCut(t, "20-input-menus-boot.js", "  function loadLazyScriptBundle(", "  function ensureAppPanelsLoaded(")
+		projJSCut(t, "20-input-menus-boot.js", "  // A lazy file didn't come:", "  function ensureAppPanelsLoaded(")
 	script := `
 const assert = require("node:assert/strict");
 const added = [], idle = [], log = [], toasts = [];
@@ -32,7 +32,9 @@ function land(n) {
     n.on.load?.();
   });
 }
-const document = { head, createElement: () => ({ on: {}, addEventListener(t, f) { this.on[t] = f; }, remove() { head.children.splice(head.children.indexOf(this), 1); } }), querySelector: () => custom };
+const document = { head, createElement: () => ({ on: {}, addEventListener(t, f) { this.on[t] = f; }, remove() { head.children.splice(head.children.indexOf(this), 1); } }), querySelector: () => custom, getElementById: () => updated };
+let updated = null, liveEv = { readyState: 0 }, sseEverOpened = true;
+const esOpenState = () => 1;
 const window = {}, requestIdleCallback = (f) => idle.push(f), tx = (k, zh) => zh, toast = (m) => toasts.push(m), assetUrl = (f) => "/" + f + "?v=1";
 const hubLostError = () => Object.assign(new Error("hub lost"), { hubLost: true });
 const api = null, resolveActiveQuotaContext = null, resolveDispatchQuotaContext = null;
@@ -49,7 +51,11 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(added, ["/quota.css?v=1", "/quota.js?v=1"], "one load for all who asked");
   assert.deepEqual([log, toasts], [[], []], "a load nobody asked for fails quietly");
   openQuota(); await settle();
-  assert.deepEqual(toasts, ["hub lost"], "one asked for says so");
+  liveEv.readyState = 1;
+  openQuota(); await settle();
+  updated = {};
+  openQuota(); await settle();
+  assert.deepEqual(toasts, ["hub lost", "订阅额度面板加载失败，请重试", "Calico 已更新，刷新页面后再打开"], "one asked for says why: the Hub away, the file, the page out of date");
   fail = ""; added.length = 0; idle.length = 0;
   onQuotaEvent({ n: 3 });
   assert.equal(idle.length, 1, "the next event tries again");

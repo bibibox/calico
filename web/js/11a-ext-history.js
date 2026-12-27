@@ -2332,12 +2332,13 @@
     const seq = ++remindSeq;
     ref.title = clipCiteLabel(s.title) || ref.title;
     // The panel loads meanwhile, so the form opens right after this check, never for an older click.
-    const [r, panels] = await Promise.all([
+    let failed = null;
+    const [r] = await Promise.all([
       api("/api/super/ref", { body: ref, local: true }).catch(() => null),
-      ensureAppPanelsLoaded().catch(() => null),
+      ensureAppPanelsLoaded().catch((err) => { failed = err; }),
     ]);
     if (seq !== remindSeq) return;
-    if (!panels) { toast(tx("common.panelLoadFailed", "面板组件加载失败，请重试"), "attn"); return; }
+    if (failed) { toast(lazyFailText(failed, tx("common.panelLoadFailed", "面板组件加载失败，请重试")), "attn"); return; }
     openTimerModal({ link: insertCiteTokenIntoValue("", 0, 0, ref.title, r?.id || sessionCiteTarget(s.src)).token });
   }
   // Where a message goes, as its actions say (via, with send "external"); none said, no hint.

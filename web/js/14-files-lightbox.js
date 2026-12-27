@@ -888,9 +888,18 @@
   function openFile(...a) {
     cancelPendingLazyWorkerOpen();
     cancelPendingLazyThreadOpen();
+    cancelPendingLazyLightbox();
     return runLazyViewerAction("openFile", a, "file");
   }
-  function openWideFile(...a) { return runLazyViewerAction("openWideFile", a, "file"); }
+  function openWideFile(...a) {
+    const body = $("#rv-body");
+    if (!mountAppViewerIfRegistered() && body) body.innerHTML = `<p class="fv-note muted">${esc(tx("common.reading", "读取中…"))}</p>`;
+    return runLazyViewerAction("openWideFile", a, "file", (msg) => {
+      if (!body) return;
+      body.innerHTML = `<div class="fv-err"><p class="fv-note">${esc(msg)}</p><button type="button" class="btn small">${esc(tx("common.retry", "重试"))}</button></div>`;
+      body.querySelector("button")?.addEventListener("click", () => openWideFile(...a));
+    });
+  }
   function openSandboxedHtmlRemote(...a) { return runLazyViewerAction("openSandboxedHtmlRemote", a); }
   function openLightbox(...a) { return runLazyViewerAction("openLightbox", a, "lightbox"); }
   function openLightboxFromTrigger(...a) { return runLazyViewerAction("openLightboxFromTrigger", a, "lightbox"); }

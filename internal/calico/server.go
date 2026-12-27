@@ -3015,6 +3015,13 @@ func (s *Server) static() http.Handler {
 			return
 		}
 		if a := loadAsset(p, p == "index.html" && s.hasCustomCSS()); a != nil {
+			qv := r.URL.Query().Get("v")
+			// A page left open over an update must not run a part of itself from another build.
+			if strings.HasPrefix(p, "app-") && strings.HasSuffix(p, ".js") && qv != "" && qv != a.hash && qv != buildHash {
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, r)
+				return
+			}
 			if a.compressible {
 				w.Header().Add("Vary", "Accept-Encoding")
 			}
@@ -3024,7 +3031,6 @@ func (s *Server) static() http.Handler {
 				tag = a.gzETag
 			}
 			w.Header().Set("ETag", tag)
-			qv := r.URL.Query().Get("v")
 			isVersionedImmutable := p != "index.html" && p != "manifest.webmanifest" && qv != "" && (qv == a.hash || (buildHash != "" && qv == buildHash))
 			if strings.HasPrefix(p, "vendor/katex/fonts/") || isVersionedImmutable {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

@@ -545,6 +545,15 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 		}
 	}
 
+	// A lazy part of the page is never another build's.
+	for v, want := range map[string]int{"?v=" + buildHash: http.StatusOK, "": http.StatusOK, "?v=deadbeef": http.StatusNotFound} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app-worker.js"+v, nil))
+		if rec.Code != want {
+			t.Fatalf("GET /app-worker.js%s status=%d, want %d", v, rec.Code, want)
+		}
+	}
+
 	// 3) localPluginAgentIDs caches hits and invalidates immediately when agents/ dir changes.
 	home := t.TempDir()
 	calicoHome := filepath.Join(home, ".calico")

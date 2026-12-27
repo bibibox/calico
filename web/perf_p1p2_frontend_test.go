@@ -283,7 +283,7 @@ function buildSandbox(opts = {}) {
       return getEl(sel);
     },
     querySelectorAll() { return []; },
-    getElementById(id) { return getEl("#" + id); },
+    getElementById(id) { return id === "update-bar" ? null : getEl("#" + id); },
     createElement(tag) {
       const n = makeEl("created:" + tag + ":" + createdNodes.length, String(tag).toUpperCase());
       createdNodes.push(n);
@@ -562,7 +562,7 @@ function buildSandbox(opts = {}) {
     const [r1, r2] = await Promise.all([open1, open2]);
     assert.equal(r1, false, "P2a: superseded click returns false");
     assert.equal(r2, false, "P2a: failed load returns false");
-    assert.equal(env.toastLog.some((m) => m.includes("暂时连不上 Hub")), true, "P2a: failed load shows graceful toast");
+    assert.equal(env.toastLog.some((m) => m.includes("分享卡组件加载失败，请重试")), true, "P2a: failed load shows graceful toast");
 
     // Retry click succeeds, initializes bridge, and opens requested entry
     const openedIds = [];

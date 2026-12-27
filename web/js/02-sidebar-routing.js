@@ -2253,6 +2253,7 @@
     if ($("#app").classList.contains("has-file") && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
     if ((next !== prevView || id !== prevId) && !(next === "calico" && pendingOpenWorker)) {
       cancelPendingLazyWorkerOpen();
+      cancelPendingLazyLightbox();
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     }
     if (typeof closeSelectionBar === "function" && (view !== next || prevId !== id)) closeSelectionBar();

@@ -1604,15 +1604,16 @@
     timer = 0;
     if (shown) return;
     // app.js boots and cancels this timer; reaching here means the bundle never
-    // ran. Re-check the roots in case a later inline path already un-hid them.
-    if (rootVisible("app") || rootVisible("login")) return;
+    // ran, or without i18n.js, which has nearly all its text. Re-check the roots
+    // in case a later inline path already un-hid them.
+    if (window.CalicoI18n && (rootVisible("app") || rootVisible("login"))) return;
     shown = true;
     var box = buildWatchdog();
     box.classList.add("is-show");
   }
 
   window.__calicoBootWatchdog = {
-    cancel: function () { if (timer) { clearTimeout(timer); timer = 0; } },
+    cancel: function () { if (timer && window.CalicoI18n) { clearTimeout(timer); timer = 0; } },
     fire: fireWatchdog
   };
   timer = setTimeout(fireWatchdog, TIMEOUT_MS);
