@@ -456,7 +456,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 				f.bindEntryOrigin(entryID, route)
 			}
 			if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
-				_, _, _ = f.sp.MarkChatRead(entryID)
+				_, _, _ = f.sp.MarkRead(ctx, chatReadReport{EntryID: entryID, Topic: true, AdvanceGlobal: true})
 			}
 			summary := "已切换：" + opt.Label + "（正在继续处理刚才的消息）"
 			card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), summary)
@@ -669,7 +669,7 @@ func (f *FeishuAdapter) handleCardAction(ctx context.Context, event *larkcallbac
 		}
 		f.sp.dismissWithoutSync(entryID)
 		if entryCopy.Thread == "" || entryCopy.Thread == mainThread {
-			_, _, _ = f.sp.MarkChatRead(entryID)
+			_, _, _ = f.sp.MarkRead(ctx, chatReadReport{EntryID: entryID, Topic: true, AdvanceGlobal: true})
 		}
 		card := buildFeishuEntryCard(&entryCopy, f.jumpLink(), "已标记处理")
 		return &larkcallback.CardActionTriggerResponse{

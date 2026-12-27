@@ -402,6 +402,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		origin.EntryID = entryID
 		next.humanWrite.origin = origin
 	}
+	next.st.readAnswered(reTarget)
 	afterPending := next.allOpenPendingLocked(now)
 	_, err := sp.commitHumanWriteLocked(writeCtx, next, humanKey{})
 	if err != nil {

@@ -128,41 +128,6 @@ func (s *Server) superTopicPin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) superMarkRead(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		EntryID         string `json:"entry_id"`
-		LastReadEntryID string `json:"last_read_entry_id"`
-		// Topic marks the conversation holding EntryID read up to it; Advance
-		// lets that read move the cursor across rows already read.
-		Topic   bool `json:"topic"`
-		Advance bool `json:"advance"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	id := strings.TrimSpace(body.EntryID)
-	if id == "" {
-		id = strings.TrimSpace(body.LastReadEntryID)
-	}
-	if id == "" {
-		writeJSON(w, 400, map[string]any{"error": "entry_id is required"})
-		return
-	}
-	var cur string
-	var changed bool
-	var err error
-	if body.Topic {
-		cur, changed, err = s.sup.MarkTopicRead(r.Context(), id, body.Advance)
-	} else {
-		cur, changed, err = s.sup.MarkChatRead(id)
-	}
-	if err != nil {
-		writeJSON(w, 400, map[string]any{"error": err.Error()})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "last_read_entry_id": cur, "changed": changed})
-}
-
 func (s *Server) superClap(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		EntryID string `json:"entry_id"`

@@ -51,7 +51,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Threads:  maps.Clone(sp.st.Threads), Workers: sp.st.Workers,
 		Timers: make([]*Timer, len(sp.st.Timers)),
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
-		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID, readAhead: sp.st.readAhead,
+		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID, readAhead: sp.st.readAhead, topicReads: sp.st.topicReads,
 		offWindowAcks: maps.Clone(sp.st.offWindowAcks), routerKV: maps.Clone(sp.st.routerKV),
 	}
 	for i, e := range sp.st.Entries {
@@ -255,8 +255,8 @@ func (sp *Super) writeHumanReceipt(tx sqlExecer, next *Super, key humanKey) (boo
 				}
 			}
 		}
-		if next.st.LastReadEntryID != sp.st.LastReadEntryID {
-			if err := writeChatRead(tx, next.st.LastReadEntryID, next.st.readAhead); err != nil {
+		if !next.st.sameChatRead(sp.st) {
+			if err := writeChatRead(tx, next.st); err != nil {
 				return false, err
 			}
 		}
@@ -300,9 +300,6 @@ func saveHumanPending(tx sqlExecer, st *State) error {
 // The caller holds flushMu then mu through durable commit and publication.
 // Preserve pointers already handed to the scheduler and existing entry callers.
 func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key humanKey) (bool, error) {
-	if next.st.LastReadEntryID != sp.st.LastReadEntryID {
-		next.st.readAhead = readAfter(next.st.readAhead, next.st.LastReadEntryID)
-	}
 	ok, err := sp.saveHumanWrite(ctx, next, key)
 	if err != nil || !ok {
 		return false, err
@@ -334,7 +331,7 @@ func (sp *Super) commitHumanWriteLocked(ctx context.Context, next *Super, key hu
 	}
 	sp.st.PendingIDs, sp.st.Dismissed = next.st.PendingIDs, next.st.Dismissed
 	sp.st.ClosedTopics = next.st.ClosedTopics
-	sp.st.Seq, sp.st.LastReadEntryID, sp.st.readAhead = next.st.Seq, next.st.LastReadEntryID, next.st.readAhead
+	sp.st.Seq, sp.st.LastReadEntryID, sp.st.readAhead, sp.st.topicReads = next.st.Seq, next.st.LastReadEntryID, next.st.readAhead, next.st.topicReads
 	sp.st.routerKV, sp.st.offWindowAcks = next.st.routerKV, next.st.offWindowAcks
 	sp.dreamSkills, sp.dreamSkillsLoaded = next.dreamSkills, next.dreamSkillsLoaded
 	sp.routerMissed, sp.routerMissedLoaded = next.routerMissed, next.routerMissedLoaded

@@ -257,6 +257,7 @@ func (s *Server) computeSuperUrgentDigest(now time.Time) superUrgentDigest {
 			ph.Write([]byte{0})
 		}
 	}
+	json.NewEncoder(ph).Encode(sp.st.chatReadView()) // a read clears its dot on every page at once
 	copy(d.pinsHash[:], ph.Sum(nil)[:16])
 
 	sh := sha256.New()

@@ -1135,7 +1135,8 @@ type State struct {
 	routerKV      map[string]string     // Router lifecycle records written with their Trigger and Entry rows
 	offWindowAcks map[string]bool       // pending SilentAck changes on entries outside the working set
 	flushDelta    *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
-	readAhead     []string              // chat:main rows read out of order past LastReadEntryID, kept in kv by saveChatReadLocked
+	readAhead     []string              // chat:main rows read out of order past LastReadEntryID; this and topicReads are kept in kv by writeChatRead
+	topicReads    topicReads
 
 	ChatRevision    int                  `json:"chat_revision,omitempty"`
 	Seq             int                  `json:"seq"`

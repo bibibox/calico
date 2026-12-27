@@ -48,7 +48,7 @@ const setup = `
       entries, workers: [...workers.values()], pending: snapshot.hasPending ? snapshot.pending : undefined,
       pins: snapshot.pinned_topics?.filter((p) => typeof p === "string"), closed: snapshot.closed_topics, timers: snapshot.waiting_timers,
       processing: Object.fromEntries(Object.entries(snapshot.msg_states || {}).map(([id, ms]) => [id, ms.state === "processing"])),
-      read: snapshot.last_read_entry_id, tasks, nowMillis: Math.floor(Date.now() / 1000) * 1000,
+      read: snapshot.last_read_entry_id, floor: snapshot.topic_read_floor, cursors: snapshot.topic_read_cursors, tasks, nowMillis: Math.floor(Date.now() / 1000) * 1000,
     });
     if (!snapshot.topics?.length) {
       return { ...snapshot, topics: fixture.topics, threads: fixture.threads, pending: snapshot.hasPending ? snapshot.pending : fixture.pending || [] };

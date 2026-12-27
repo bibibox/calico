@@ -653,6 +653,40 @@ async function runSuite(label, appSrc) {
   assert.equal(H2.getEl("#open-notes-btn").classList.contains("has-unread"), false);
   assert.equal(H2.getEl("#open-notes-btn").getAttribute("aria-label"), "小本本");
 
+  // ── 7b) The timeline read to e9 from Feishu, topics apart: only A was read; the end of the main chat reads the rest ──
+  const HF = createHarness(label + " (topic floor)", appSrc, new Map());
+  const floorReads = [];
+  HF.ctx.fetch = ((next) => (url, init = {}) => {
+    if (url !== "/api/chat/read") return next(url, init);
+    floorReads.push(JSON.parse(init.body));
+    const b = { ok: true, changed: true, last_read_entry_id: "e9", topic_read_floor: "e9" };
+    return Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => JSON.stringify(b) });
+  })(HF.ctx.fetch);
+  const apart = { router: { status: "idle", alive: true }, last_read_entry_id: "e9", topic_read_floor: "e6", topic_read_cursors: { "话题a": "e7", e1: "e7" }, entries: burstEntries, workers: [], pending: [] };
+  HF.T.setView("calico");
+  HF.T.setState({ agents: [] });
+  HF.T.setSup({ ...apart, last_read_entry_id: "e6", topic_read_cursors: {}, entries: initialEntries });
+  HF.ctx.window.CalicoI18n.setLang("zh");
+  HF.T.renderSuper({ force: true });
+  HF.advanceTime(2500);
+  HF.scroller.scrollTop = 0; // looking at earlier history
+  HF.scroller.dispatch("scroll");
+  HF.T.setSup(apart);
+  HF.T.renderSuper({ force: true });
+  assert.ok(!HF.rowOf("e1").includes('data-th-unread="1"'), label + " [floor]: Topic A is read by its own cursor");
+  assert.ok(HF.rowOf("e3").includes('data-th-unread="1"') && HF.rowOf("e5").includes('data-th-unread="1"'), label + " [floor]: Topics B and C stay unread below the timeline's cursor");
+  HF.advanceTime(2500);
+  HF.scroller.scrollTop = HF.scroller.scrollHeight;
+  HF.scroller.dispatch("scroll");
+  HF.advanceTime(1500);
+  assert.ok(floorReads.some((b) => b.entry_id === "e9" && !b.topic), label + " [floor]: the end of the main chat reports all read, " + JSON.stringify(floorReads));
+  assert.ok(!HF.rowOf("e3").includes('data-th-unread="1"') && !HF.rowOf("e5").includes('data-th-unread="1"'), label + " [floor]: every topic is read at the end of the main chat");
+  await new Promise((r) => setImmediate(r));
+  floorReads.length = 0;
+  HF.scroller.dispatch("scroll");
+  HF.advanceTime(1500);
+  assert.deepEqual(floorReads, [], label + " [floor]: what the Hub has acknowledged is not reported again");
+
   // ── 8) New unread replies after watermark e9 stay unread until watermark advances (no 1.4s client drift) ──
   const dEntry = { id: "e14", role: "calico", text: "话题D 刚完工汇报。", at: atSec(200), topic: "话题D" };
   const e15 = { id: "e15", role: "calico", text: "话题E 紧随其后汇报。", at: atSec(201), topic: "话题E" };

@@ -1491,8 +1491,9 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 			next.attachActivatedApprovalToTriggerLocked(t, tok)
 		}
 	}
-	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
-		next.st.LastReadEntryID = entryID
+	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) {
+		next.st.readTimeline(entryID)
+		next.st.readAnswered(reTarget)
 	}
 	var afterPending []PendingItem
 	if thread == mainThread {

@@ -296,10 +296,7 @@ type superView struct {
 	// MsgStates maps entry_id -> live lifecycle state (queued | processing | missed)
 	// for unclosed active human chat:main messages. Replied messages are omitted.
 	MsgStates map[string]MsgStateView `json:"msg_states,omitempty"`
-	// LastReadEntryID: persisted main-chat read watermark shared across devices.
-	LastReadEntryID string `json:"last_read_entry_id,omitempty"`
-	// ReadEntryIDs: rows read out of order past the watermark (topic reads).
-	ReadEntryIDs        []string  `json:"read_entry_ids,omitempty"`
+	chatReadView
 	Workers             []*Worker `json:"workers"`
 	EndedWorkersTotal   int       `json:"ended_workers_total,omitempty"`
 	EndedWorkersOmitted int       `json:"ended_workers_omitted,omitempty"`
@@ -588,7 +585,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	}
 	routerHealth := sp.routerHealthLocked(v.Router.Alive, effectiveRouterStatus, retrying, now)
 	v.PinnedTopics = sp.pinnedTopicsLocked()
-	v.LastReadEntryID, v.ReadEntryIDs = messageState.LastReadEntryID, messageState.readAhead
+	v.chatReadView = messageState.chatReadView()
 	v.ChatRevision = sp.st.ChatRevision
 	if now.Before(sp.lastChatDeleteUntil) {
 		v.DeletedEntries = slices.Clone(sp.lastChatDelete)

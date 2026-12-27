@@ -1275,9 +1275,7 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			st.LastReadEntryID = v
 		}
 	}
-	if v, ok := kv[readAheadKV]; ok {
-		json.Unmarshal([]byte(v), &st.readAhead)
-	}
+	st.loadChatRead(kv)
 
 	// Keep obsolete inbox records in the database, but never restore them
 	// to the live queue (including the older queued items loaded below).

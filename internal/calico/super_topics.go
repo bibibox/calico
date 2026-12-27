@@ -1232,7 +1232,7 @@ type SuperTopicView struct {
 	WaitingTimerNextRun *time.Time                 `json:"waiting_timer_next_run,omitempty"`
 	Pinned              bool                       `json:"pinned"`
 	Closed              bool                       `json:"closed,omitempty"`
-	Unread              bool                       `json:"unread"` // relative to the shared main-chat cursor
+	Unread              bool                       `json:"unread"` // topicUnread
 	EntryIDs            []string                   `json:"entry_ids,omitempty"`
 	ParentIDs           map[string]string          `json:"parent_ids,omitempty"`
 	WorkerReports       map[string]string          `json:"worker_reports,omitempty"`

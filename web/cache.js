@@ -509,6 +509,8 @@
     const keptEntryIDs = new Set(entries.map((e) => e.id));
     const readIDs = rawSup.read_entry_ids?.filter((id) => keptEntryIDs.has(id));
     if (readIDs?.length) compactSup.read_entry_ids = readIDs;
+    if (rawSup.topic_read_floor) compactSup.topic_read_floor = String(rawSup.topic_read_floor);
+    if (rawSup.topic_read_cursors) compactSup.topic_read_cursors = { ...rawSup.topic_read_cursors };
     const compactTopic = (t) => {
       const item = { root_id: String(t.root_id), latest_id: String(t.latest_id || t.root_id), total_count: Number(t.total_count) || 1 };
       if (t.latest_at) item.latest_at = t.latest_at;

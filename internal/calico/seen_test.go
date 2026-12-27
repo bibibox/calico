@@ -540,7 +540,7 @@ func TestSeenPanesPersistenceAndErrorSeen(t *testing.T) {
 	}
 }
 
-func TestSeenPaneAndMarkChatReadWakeSSE(t *testing.T) {
+func TestSeenPaneAndMarkReadWakeSSE(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	db, err := openDB(filepath.Join(dir, "calico.db"))
@@ -569,12 +569,12 @@ func TestSeenPaneAndMarkChatReadWakeSSE(t *testing.T) {
 	}
 
 	beforeReadGen := sp.sseGeneration()
-	got, changed, err := sp.MarkChatRead("e42")
-	if err != nil || !changed || got != "e42" {
-		t.Fatalf("MarkChatRead(e42) = (%q, %v, %v), want (e42, true, nil)", got, changed, err)
+	got, changed, err := sp.MarkRead(t.Context(), chatReadReport{EntryID: "e42"})
+	if err != nil || !changed || got.LastReadEntryID != "e42" {
+		t.Fatalf("MarkRead(e42) = (%+v, %v, %v), want (e42, true, nil)", got, changed, err)
 	}
 	if sp.sseGeneration() <= beforeReadGen {
-		t.Fatalf("MarkChatRead must bump SSE generation so other devices sync last_read_entry_id and topics[].unread")
+		t.Fatalf("MarkRead must bump SSE generation so other devices sync last_read_entry_id and topics[].unread")
 	}
 }
 

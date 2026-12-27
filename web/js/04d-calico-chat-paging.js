@@ -354,7 +354,7 @@
     if ((!unreadAnchorApplied && computeUnreadInfo().count > 0) || calicoInitialAnchor?.mode === "unread") return;
     const latestId = latestPersistedEntryId();
     if (!latestId) return;
-    if (entryIdNum(latestId) <= entryIdNum(readCursorId) && entryIdNum(latestId) <= entryIdNum(serverReadCursorId)) return;
+    if (entryIdNum(latestId) <= entryIdNum(readAllId()) && entryIdNum(latestId) <= serverReadAllNum()) return;
     const sc = $("#super-thread")?.parentElement;
     if (!sc || sc.clientHeight <= 0) return;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;

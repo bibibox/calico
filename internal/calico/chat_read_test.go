@@ -101,7 +101,7 @@ func TestChatReadCursorPersistenceAndAPI(t *testing.T) {
 		}
 	}
 
-	// Subscribe to SSE wakeup to confirm MarkChatRead notifies only on forward change.
+	// Subscribe to SSE wakeup to confirm MarkRead notifies only on forward change.
 	ch, unsub := sp.subscribe()
 	defer unsub()
 
@@ -124,7 +124,7 @@ func TestChatReadCursorPersistenceAndAPI(t *testing.T) {
 	select {
 	case <-ch:
 	default:
-		t.Fatal("MarkChatRead did not wake SSE subscribers on advance")
+		t.Fatal("MarkRead did not wake SSE subscribers on advance")
 	}
 
 	// Monotonic: posting older or equal entry_id must not regress or spuriously notify.
@@ -222,15 +222,15 @@ func TestMarkTopicReadKeepsEarlierUnread(t *testing.T) {
 	if err := sp.flushErr(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := sp.MarkChatRead("e1"); err != nil {
+	if _, _, err := sp.MarkRead(ctx, chatReadReport{EntryID: "e1"}); err != nil {
 		t.Fatal(err)
 	}
 
 	read := func(id string, advance bool, cursor string, ahead ...string) {
 		t.Helper()
-		cur, changed, err := sp.MarkTopicRead(ctx, id, advance)
-		if err != nil || !changed || cur != cursor || !slices.Equal(sp.st.readAhead, ahead) {
-			t.Fatalf("read %s (advance %v) = %s, %v, %v, read %v; want %s, read %v", id, advance, cur, changed, err, sp.st.readAhead, cursor, ahead)
+		got, changed, err := sp.MarkRead(ctx, chatReadReport{EntryID: id, Topic: true, Advance: advance})
+		if err != nil || !changed || got.LastReadEntryID != cursor || !slices.Equal(got.ReadEntryIDs, ahead) {
+			t.Fatalf("read %s (advance %v) = %+v, %v, %v; want %s, read %v", id, advance, got, changed, err, cursor, ahead)
 		}
 	}
 	unread := func(id string) bool {

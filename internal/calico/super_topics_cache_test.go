@@ -618,6 +618,8 @@ func TestTopicProjectionFixture(t *testing.T) {
 			Timers     []WaitingTimerView
 			Processing map[string]bool
 			Read       string
+			Floor      string
+			Cursors    map[string]string
 			Tasks      []notebookTask
 			NowMillis  int64
 		}
@@ -625,7 +627,7 @@ func TestTopicProjectionFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.UnixMilli(f.NowMillis)
-		st := &State{Entries: f.Entries, Workers: map[string]*Worker{}, PinnedTopics: f.Pins, ClosedTopics: f.Closed, LastReadEntryID: f.Read}
+		st := &State{Entries: f.Entries, Workers: map[string]*Worker{}, PinnedTopics: f.Pins, ClosedTopics: f.Closed, LastReadEntryID: f.Read, topicReads: topicReads{f.Floor, f.Cursors}}
 		for _, w := range f.Workers {
 			if w != nil {
 				st.Workers[w.Name] = w

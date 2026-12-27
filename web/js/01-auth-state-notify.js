@@ -2976,6 +2976,10 @@
   const USER_ACTIVE_WINDOW_MS = 45000;
   let readCursorId = "";
   let serverReadCursorId = "";
+  // How far every topic is read: the timeline's cursor may be past it (a reply from Feishu moves that one alone).
+  // "" until the Hub names it: then it is the timeline's.
+  let topicFloorId = "";
+  let serverTopicFloorId = "";
   let sessionUnreadMarkerId = "";
   let skippedUnreadReturn = null; // { anchorId, anchorOffset, unreadFirstId, fromAnchorWin, returning: false }
   let jumpReturnOrigin = null; // { entryId, scrollTop, fromBottom, fromAnchorWin, dir: "down"|"up", returning: false }
@@ -3076,12 +3080,21 @@
     }
     return bestId;
   };
-  function syncReadCursorFromServer(rawId, entries = sup.entries) {
+  // How far the timeline and every topic are read, here and as the Hub knows it.
+  const readAllId = () => (topicFloorId && entryIdNum(topicFloorId) < entryIdNum(readCursorId) ? topicFloorId : readCursorId);
+  const serverReadAllNum = () => Math.min(entryIdNum(serverReadCursorId), serverTopicFloorId ? entryIdNum(serverTopicFloorId) : Infinity);
+  const topicFloorNum = () => (topicFloorId ? entryIdNum(topicFloorId) : effectiveReadCursorNum());
+  function syncReadCursorFromServer(rawId, entries = sup.entries, floorId = "") {
     const srvId = typeof rawId === "string" ? rawId.trim() : "";
     const srvN = entryIdNum(srvId);
     const maxN = latestEntryNum(entries);
     if (srvN > entryIdNum(serverReadCursorId)) {
       serverReadCursorId = srvId;
+    }
+    if (floorId) {
+      const floorN = entryIdNum(topicFloorId);
+      if (entryIdNum(floorId) > entryIdNum(serverTopicFloorId)) serverTopicFloorId = floorId;
+      if (entryIdNum(floorId) > floorN || (maxN > 0 && floorN > maxN)) topicFloorId = floorId;
     }
     let locId = store.get(CHAT_READ_KEY, "");
     let locN = entryIdNum(locId);
@@ -3111,11 +3124,11 @@
     } else if (srvN > prevReadN && skippedUnreadReturn && computeUnreadInfo(entries, readCursorId).count === 0) {
       skippedUnreadReturn = null;
     }
-    pruneTopicDwellTimers(effectiveReadCursorNum());
+    pruneTopicDwellTimers(topicFloorNum());
   }
   function sendChatReadNow(entryId, keepalive = false) {
     const id = String(entryId || "").trim();
-    if (!id || entryIdNum(id) <= entryIdNum(serverReadCursorId)) return;
+    if (!id || entryIdNum(id) <= serverReadAllNum()) return;
     if (keepalive && typeof fetch === "function") {
       try {
         fetch("/api/chat/read", {
@@ -3132,15 +3145,19 @@
       .then((r) => {
         const ack = r?.last_read_entry_id || id;
         if (entryIdNum(ack) > entryIdNum(serverReadCursorId)) serverReadCursorId = ack;
+        if (entryIdNum(r?.topic_read_floor) > entryIdNum(serverTopicFloorId)) serverTopicFloorId = r.topic_read_floor;
       })
       .catch(() => {});
   }
   function applyPendingReadCursor(entryId, skipThreadsRender = false) {
     const id = String(entryId || "").trim();
     const n = entryIdNum(id);
-    if (n > entryIdNum(readCursorId)) {
-      readCursorId = id;
-      store.set(CHAT_READ_KEY, id);
+    if (n > entryIdNum(readAllId())) {
+      if (n > entryIdNum(readCursorId)) {
+        readCursorId = id;
+        store.set(CHAT_READ_KEY, id);
+      }
+      if (topicFloorId && n > entryIdNum(topicFloorId)) topicFloorId = id;
       pruneTopicDwellTimers(n);
       if (typeof syncUnreadSepReadState === "function") syncUnreadSepReadState();
       syncDocTitleAndBadge();
@@ -3176,12 +3193,10 @@
     const deferCursor = !!opts.deferCursor && !opts.immediate;
     const allowVisibleTail = !!opts.allowVisibleTail;
     if (!deferCursor) applyPendingReadCursor(id, !!opts.skipThreadsRender);
-    const targetId = deferCursor
-      ? (n > entryIdNum(readCursorId) ? id : readCursorId)
-      : readCursorId;
+    const targetId = deferCursor && n > entryIdNum(readAllId()) ? id : readAllId();
     if (!targetId) return;
-    if (!deferCursor && entryIdNum(targetId) <= entryIdNum(serverReadCursorId)) return;
-    if (deferCursor && entryIdNum(targetId) <= entryIdNum(readCursorId) && entryIdNum(targetId) <= entryIdNum(serverReadCursorId)) return;
+    if (!deferCursor && entryIdNum(targetId) <= serverReadAllNum()) return;
+    if (deferCursor && entryIdNum(targetId) <= entryIdNum(readAllId()) && entryIdNum(targetId) <= serverReadAllNum()) return;
     if (entryIdNum(targetId) > entryIdNum(pendingReadSyncId)) {
       pendingReadSyncId = targetId;
       pendingReadDeferCursor = deferCursor;
@@ -3294,7 +3309,7 @@
     api("/api/chat/read", { body: { entry_id: targetId, topic: true, advance } }).then((r) => {
       if (r?.ok === false || seq !== loginSeq) return fail();
       const before = readCursorId;
-      syncReadCursorFromServer(r?.last_read_entry_id, sup.entries);
+      syncReadCursorFromServer(r?.last_read_entry_id, sup.entries, r?.topic_read_floor);
       // A changed read is broadcast; hold the target until a snapshot shows it.
       const held = r?.changed && !serverReadIds().has(targetId);
       if (held) rep.inflight = false;
@@ -3328,9 +3343,10 @@
     const cand = topicLatestUnreadCandidate(th);
     // A report for the topic's newest row covers its dot as well.
     if (!cand?.id || isTopicEntryRead(cand.id) || _sessionReadEntryIds.has(th.latest?.id)) return false;
-    const readN = effectiveReadCursorNum(), candN = entryIdNum(cand.id);
+    const readN = topicFloorNum(), candN = entryIdNum(cand.id);
     if (topic) return !!topic.unread && !(readN > 0 && candN <= readN);
-    return readN > 0 && candN > readN;
+    if (!(readN > 0 && candN > readN)) return false;
+    return ![normalizeTopicKey(th.topic), th.rootId, cand.id].some((key) => entryIdNum(sup.topic_read_cursors?.[key]) >= candN);
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
@@ -3349,7 +3365,7 @@
       targetId = th.latest?.id || "";
       for (const m of th.list || []) if (entryIdNum(m?.id) > entryIdNum(targetId)) targetId = m.id;
     }
-    if (entryIdNum(targetId) <= effectiveReadCursorNum()) return false;
+    if (entryIdNum(targetId) <= topicFloorNum()) return false;
     clearTopicDwellTimer(targetId);
     const advance = !opts.skipWatermarkAdvance, prev = _sessionReadEntryIds.get(targetId);
     // One report per target until the Hub has answered and shown it.
@@ -3377,7 +3393,7 @@
   function markAllTopicsRead(allEntries = allKnownEntries(), opts = {}) {
     const entries = Array.isArray(allEntries) ? allEntries : [];
     const latestId = latestPersistedEntryId(entries);
-    if (!latestId || entryIdNum(latestId) <= effectiveReadCursorNum()) return false;
+    if (!latestId || entryIdNum(latestId) <= entryIdNum(readAllId())) return false;
     clearAllTopicDwellTimers();
     if (_sessionReadEntryIds.size) {
       _sessionReadEntryIds.clear();
@@ -3446,7 +3462,7 @@
   }
   function syncTopicReadFromMainViewport(opts = {}) {
     const entries = opts.entries || allKnownEntries();
-    const scanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
+    const scanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}|tf:${topicFloorId}`;
     if (!_hasAnyTopicUnread && !_topicDwellTimers.size && scanKey === _lastTopicScanKey) {
       return false;
     }
@@ -3578,7 +3594,7 @@
     if (changed && !opts.skipRender && thPopList) {
       renderCalicoThreadsMenu(info, entries);
     }
-    _lastTopicScanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}`;
+    _lastTopicScanKey = `${entriesFingerprint(entries)}|${_sessionReadGen}|rc:${readCursorId || ""}|sr:${serverReadCursorId || ""}|tf:${topicFloorId}`;
     return changed;
   }
   function normSup(s, opts = null) {
@@ -3698,7 +3714,7 @@
       }
       s.pending = cleanPending;
     }
-    syncReadCursorFromServer(s.last_read_entry_id, s.entries);
+    syncReadCursorFromServer(s.last_read_entry_id, s.entries, s.topic_read_floor);
     settleTopicReads();
     if (!anchorWin && !opts?.skipSpill && sup.entries?.length && s.entries.length) {
       const firstPrevId = sup.entries[0]?.id || "";
