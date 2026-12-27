@@ -44,6 +44,12 @@ func (sp *Super) cancelWorkerOneShotRetireLocked(name string) {
 	delete(sp.workerOneShotRef, name)
 }
 
+// workerOneShotRetireArmedLocked reports whether name is about to hibernate by
+// itself, waiting out its grace or already at it.
+func (sp *Super) workerOneShotRetireArmedLocked(name string) bool {
+	return sp.workerOneShotTimers[name] != nil || sp.workerOneShotCancels[name] != nil
+}
+
 func (sp *Super) cancelAllWorkerOneShotRetires() {
 	if sp == nil {
 		return

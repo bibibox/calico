@@ -43,6 +43,14 @@ assert.equal(c.state.agents.length, 4, "a side chat's own page keeps its row");
 c = page(false);
 c.land(rows, [{ id: "h1", kind: "claude", session: "x" }, { id: "h2", kind: "claude", session: "c", sid: "c", forked_from: { kind: "claude", session: "S", side: "Q c", at: "2025-12-31T00:00:00Z" } }]);
 assert.deepEqual([c.state.agents.map((a) => a.pane_id), c.state.todo.map((t) => t.pane_id), c.hist.map((h) => h.id)].join(";"), "w1:p1;w1:p1;h1", "no list shows a side chat");
+
+// With another Hub's dialogs merged in, the order stays the Hub's: what the assistant may answer goes after the cards.
+{
+  const m = page(false), dialog = (id, day, kind) => ({ id, kind: "ask", pane_id: id, at: "2026-01-0" + day + "T00:00:00Z", blocked_kind: kind });
+  m.localState = { ok: true, agents: [], todo: [dialog("mine", 1), { id: "e1", kind: "opt" }, dialog("helped", 4, "router")] };
+  m.remote.set("h2", { state: { agents: [], shells: [], machines: [], todo: [dialog("theirs", 2), dialog("their-helped", 3, "router")] } });
+  assert.equal(m.mergedState().todo.map((t) => t.id).join(" "), "theirs mine e1 helped their-helped");
+}
 assert.equal(vm.runInContext("sideChatsOf('claude/S')", c).map((x) => x.sid + x.hash).join(" "), "b#/p/w3%3Ap1 a#/p/w2%3Ap1 c#/h/h2", "its source's, newest first, ended ones too");
 
 const run = (s) => vm.runInContext(s, c), frame = () => c.el("#sdc-body").kids[0];

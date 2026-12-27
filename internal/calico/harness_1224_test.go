@@ -17,10 +17,6 @@ import (
 	"time"
 )
 
-func (sp *Super) workerOneShotRetireArmedLocked(name string) bool {
-	return sp.workerOneShotTimers[name] != nil || sp.workerOneShotCancels[name] != nil
-}
-
 func TestHarness1224PostReportTimestampTruthAndOneShotSemantics(t *testing.T) {
 	t.Parallel()
 

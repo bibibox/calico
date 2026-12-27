@@ -462,8 +462,9 @@
     const todo = localState.todo || [];
     const asks = [...todo, ...parts.flatMap((p) => p.todo || [])].filter((t) => t?.kind === "ask")
       .sort((a, b) => ((+new Date(b.at || 0) || 0) - (+new Date(a.at || 0) || 0)) || String(a.pane_id || "").localeCompare(String(b.pane_id || "")));
+    const router = (t) => t.blocked_kind === "router"; // last, as the Hub has them (todoQueue)
     return { ...localState,
-      todo: [...asks, ...todo.filter((t) => t?.kind !== "ask")],
+      todo: [...asks.filter((t) => !router(t)), ...todo.filter((t) => t?.kind !== "ask"), ...asks.filter(router)],
       agents: [...(localState.agents || []), ...parts.flatMap((p) => p.agents)],
       shells: [...(localState.shells || []), ...parts.flatMap((p) => p.shells)],
       machines: [...(localState.machines && localState.machines.length ? localState.machines : [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: localState.ok }]),

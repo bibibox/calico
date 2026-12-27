@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -845,8 +846,8 @@ type stateSnapshot struct {
 	quotaJSON       []byte
 }
 
-// paneList is a state's agents and the terminal dialogs that lead its to-do
-// queue, read only, and the turn of the herdr list they show.
+// paneList is a state's agents and the terminal dialogs of its to-do queue,
+// read only, and the turn of the herdr list they show.
 type paneList struct {
 	agents []AgentView
 	asks   []PendingItem
@@ -1388,7 +1389,8 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 	b.commitSnapshotWithMeta(runGen, hasSuper, superPayload, superMeta, hasQuota, quotaJSON, rs.frame)
 	if hasState {
 		if st.OK {
-			b.keepPanes(runGen, &paneList{st.Agents, st.Todo[:len(st.Todo)-len(rs.lastPending)], hsnap.turn})
+			asks := slices.DeleteFunc(slices.Clone(st.Todo), func(p PendingItem) bool { return p.Kind != "ask" })
+			b.keepPanes(runGen, &paneList{st.Agents, asks, hsnap.turn})
 		}
 		// The page and the reminders take the same change from the same state,
 		// worked as markPaneTransitions left it (no round of a run just begun).

@@ -225,6 +225,20 @@ func TestTodayNeedsMatchPendingBarAndNotebook(t *testing.T) {
 	if len(bar) != 3 || v.Stats.OpenPendingCount != len(bar) || !slices.Equal(needIDs(v.Needs)[:len(bar)], bar) {
 		t.Fatalf("needs %v do not lead with the pending bar's %v", needIDs(v.Needs), bar)
 	}
+	if bar[2] != "ask:w1:p1" {
+		t.Errorf("the assistant's dialog does not come last: %v", bar)
+	}
+	bc := srv.broadcaster()
+	_, stop := bc.subscribe(srv)
+	defer stop()
+	for end := time.Now().Add(5 * time.Second); bc.snapshot().panes == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no state from the broadcaster")
+		}
+	}
+	if kept := needIDs(bc.snapshot().panes.asks); !slices.Equal(kept, []string{bar[0], bar[2]}) {
+		t.Errorf("the broadcaster keeps %v as the dialogs of %v", kept, bar)
+	}
 	rec := httptest.NewRecorder()
 	srv.superSnapshot(rec, httptest.NewRequest(http.MethodGet, "/api/super", nil))
 	var sup superView
