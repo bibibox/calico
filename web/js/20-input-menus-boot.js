@@ -5021,7 +5021,6 @@
       thread,
       topic,
       assistantName: identityDisplayName(),
-      userLabel: tx("share.userSelf", "我"),
     };
   }
 

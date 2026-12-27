@@ -942,7 +942,6 @@ function runShareCardSelectionTests(label, shareSrc) {
       thread: null,
       topic: "KISS Design",
       assistantName: "Calico",
-      userLabel: "我",
     }),
     toast() {},
   });

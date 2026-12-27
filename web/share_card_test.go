@@ -121,8 +121,8 @@ assert.equal(shareSrc.includes('<div class="sc-png-view" id="sc-png-view">'), tr
 assert.equal(shareSrc.includes('<article class="sc-card" id="sc-live-card" data-i18n-aria="share.modalTitle" aria-label="生成对话分享图" hidden>'), true, "DOM redact card starts hidden until redact mode is toggled");
 assert.equal(shareSrc.includes('"share.copyHttpFallback": "当前为 HTTP 链接，浏览器限制写入剪贴板，可右键预览图复制或点下载 PNG"'), true, "ZH HTTP clipboard fallback copy matches exact 1-line guidance");
 assert.equal(shareSrc.includes("share.copiedBtn"), false, "Copy button no longer swaps to a duplicate Copied label");
-assert.equal(shareSrc.includes('"share.copiedToast": "已复制 2× 高清 PNG 到剪贴板"') && shareSrc.includes('"share.copiedToast": "Copied 2× PNG to clipboard"'), true, "Copy success toast keeps 2× PNG detail in ZH and EN");
-assert.equal(shareSrc.includes('notify(tr("share.copiedToast", "已复制 2× 高清 PNG 到剪贴板"), "ok");'), true, "Copy success toast uses ok tone");
+assert.equal(shareSrc.includes('"share.copiedToast": "已复制高清 PNG 到剪贴板"') && shareSrc.includes('"share.copiedToast": "Copied HD PNG to clipboard"'), true, "Copy success toast names no scale: a long card exports below 3×");
+assert.equal(shareSrc.includes('notify(tr("share.copiedToast", "已复制高清 PNG 到剪贴板"), "ok");'), true, "Copy success toast uses ok tone");
 
 // ─── 2. Load i18n + share-card.js in clean sandbox with recording Canvas 2D mock ───
 function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", secureContext = true, clipboardMode = "ok", iosStandalone = false, locationObj = undefined, mockImageMode = "none" } = {}) {
@@ -221,6 +221,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
       },
       closest(sel) {
         if (sel === "[data-sc-ctx]" && this.dataset.scCtx) return this;
+        if (sel === "button[data-sc-width]" && this.tagName === "BUTTON" && this.dataset.scWidth) return this;
+        if (sel === "#sc-theme-toggle" && this.id === "sc-theme-toggle") return this;
         if (sel === "[data-sc-pick]" && this.dataset.scPick) return this;
         if (sel === "#sc-live-card [data-rid]" && this.dataset.rid) return this;
         return null;
@@ -238,10 +240,14 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   function matchSel(el, sel) {
     if (!el || !sel) return false;
     if (sel.startsWith("#")) return el.id === sel.slice(1);
+    if (sel === ".sc-stage") return el.classList?.contains?.("sc-stage");
     if (sel === "span") return el.tagName === "SPAN";
     if (sel === "[data-sc-ctx]") return Boolean(el.dataset?.scCtx);
+    if (sel === "[data-sc-width]") return Boolean(el.dataset?.scWidth);
     const attrM = sel.match(/^\[data-sc-ctx="([^"]+)"\]$/);
     if (attrM) return el.dataset?.scCtx === attrM[1];
+    const wAttrM = sel.match(/^\[data-sc-width="([^"]+)"\]$/);
+    if (wAttrM) return el.dataset?.scWidth === wAttrM[1];
     return false;
   }
   function queryAll(root, sel, out = []) {
@@ -259,7 +265,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   // Build lightweight modal DOM tree
   const modal = makeNode("DIALOG", "share-card-modal");
   const ids = [
-    "sc-theme-pill", "sc-modal-close", "sc-multi-box", "sc-multi-hint", "sc-multi-list",
+    "sc-theme-pill", "sc-theme-toggle", "sc-modal-close", "sc-stage", "sc-multi-box", "sc-multi-hint", "sc-multi-list",
     "sc-opt-eyebrow", "sc-opt-hide-user", "sc-opt-sanitize", "sc-opt-stamp",
     "sc-redact-counter", "sc-redact-reset", "sc-stage-tip-text",
     "sc-live-card", "sc-png-view", "sc-png-notice", "sc-png-img", "sc-png-meta",
@@ -267,8 +273,9 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   ];
   const byId = new Map([["share-card-modal", modal]]);
   for (const id of ids) {
-    const tag = id.startsWith("sc-opt-") ? "INPUT" : (id === "sc-png-img" ? "IMG" : (id.endsWith("-btn") ? "BUTTON" : "DIV"));
+    const tag = id.startsWith("sc-opt-") ? "INPUT" : (id === "sc-png-img" ? "IMG" : ((id.endsWith("-btn") || id === "sc-theme-toggle") ? "BUTTON" : "DIV"));
     const n = makeNode(tag, id);
+    if (id === "sc-stage") n.classList.add("sc-stage");
     if (id === "sc-copy-btn") {
       const lbl = makeNode("SPAN", "sc-copy-btn-label");
       lbl.textContent = lang === "en" ? "Copy image" : "复制图片";
@@ -281,6 +288,11 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   for (const mode of ["with-q", "reply-only", "multi"]) {
     const b = makeNode("BUTTON", "");
     b.setAttribute("data-sc-ctx", mode);
+    modal.appendChild(b);
+  }
+  for (const wm of ["standard", "wide"]) {
+    const b = makeNode("BUTTON", "");
+    b.setAttribute("data-sc-width", wm);
     modal.appendChild(b);
   }
 
@@ -670,7 +682,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   const qrBoxCssStart = shareCss.indexOf(".sc-qr-box {");
   const qrBoxCssBlock = shareCss.slice(qrBoxCssStart, shareCss.indexOf("}", qrBoxCssStart) + 1);
   assert.equal(qrBoxCssBlock.includes("flex-shrink: 0;"), true, ".sc-qr-box enforces flex-shrink: 0");
-  assert.equal(qrBoxCssBlock.includes("width: 52px;") && qrBoxCssBlock.includes("height: 52px;") && qrBoxCssBlock.includes("border-radius: 0;"), true, ".sc-qr-box reserves exact 52px sharp square frame for Plan B");
+  assert.equal(qrBoxCssBlock.includes("width: 48px;") && qrBoxCssBlock.includes("height: 48px;") && qrBoxCssBlock.includes("border-radius: 6px;"), true, ".sc-qr-box reserves 48px micro-rounded (6px) scannable QR frame");
   const colRightStart = shareCss.indexOf(".sc-colophon-right {");
   const colRightBlock = shareCss.slice(colRightStart, shareCss.indexOf("}", colRightStart) + 1);
   assert.equal(colRightBlock.includes("flex-shrink: 0;") && /gap:\s*1[2-9]px;/.test(colRightBlock), true, ".sc-colophon-right sets flex-shrink: 0 and >=12px gap to prevent QR/URL overlap");
@@ -742,7 +754,6 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     entries,
     thread: { title: "排查订单慢查询", list: entries },
     assistantName: "Calico",
-    userLabel: "我",
   });
   assert.equal(bundle.withQIds.join(","), "e1,e2", "with-q pairs preceding question with reply");
   assert.equal(bundle.replyOnlyIds.join(","), "e2", "reply-only isolates clicked reply");
@@ -774,8 +785,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
 
   env.canvasDrawLogs.length = 0;
   const rendered = renderShareCanvas(model);
-  assert.equal(rendered.scale, 2, "normal card renders at 2x Retina");
-  assert.equal(rendered.width > 1200 && rendered.height > 800, true, "2x canvas dimensions are crisp Retina");
+  assert.equal(rendered.scale, 3, "normal card renders at 3x HD");
+  assert.equal(rendered.width === 760 * 3 && rendered.height > 1200, true, "3x HD canvas dimensions are 2280px wide");
 
   const paintLog = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
   const allCanvasText = paintLog.texts.join("\n");
@@ -1028,8 +1039,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     assert.equal(env.byId.get("sc-png-view").hidden, false, "real <img> preview container is visible on open");
     assert.equal(env.byId.get("sc-live-card").hidden, true, "DOM redact card stays hidden by default");
     await flushMicrotasks();
-    assert.equal(env.byId.get("sc-png-img").src.startsWith("blob:share-"), true, "default preview <img> receives rendered 2x PNG blob URL");
-    assert.equal(env.byId.get("sc-png-meta").textContent.includes("2× Retina"), true, "PNG metadata displays 2x Retina dimensions");
+    assert.equal(env.byId.get("sc-png-img").src.startsWith("blob:share-"), true, "default preview <img> receives rendered 3x HD PNG blob URL");
+    assert.equal(env.byId.get("sc-png-meta").textContent.includes("3× HD"), true, "PNG metadata displays 3x HD dimensions");
     assert.equal(env.byId.get("sc-png-notice").hidden, true, "no fallback notice is shown before any clipboard failure");
 
     // Standalone single message disables with-q and multi
@@ -1049,7 +1060,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     await Promise.resolve();
     const copiedToasts = env.toasts.filter((t) => t.msg.includes("已复制"));
     assert.equal(copiedToasts.length, 1, "exactly one success toast displayed after clipboard write resolves");
-    assert.equal(copiedToasts[0].msg, "已复制 2× 高清 PNG 到剪贴板", "success toast keeps 2× PNG detail copy");
+    assert.equal(copiedToasts[0].msg, "已复制高清 PNG 到剪贴板", "success toast copy");
     assert.equal(copiedToasts[0].tone, "ok", "success toast uses ok tone for auto-dismiss check mark");
     assert.equal(env.byId.get("sc-copy-btn").hasAttribute("data-copied"), true, "copy button marks data-copied feedback state on success");
     assert.equal(env.byId.get("sc-copy-btn").disabled, false, "copy button stays enabled during feedback so focus is preserved and repeat clicks work");
@@ -1195,17 +1206,20 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     env.byId.get("sc-preview-toggle").click();
     assert.equal(env.api._test.state.pngMode, false, "clicking redact toggle switches to DOM redact mode");
     assert.equal(env.byId.get("sc-live-card").hidden, false, "DOM live card becomes visible in redact mode");
+    assert.equal(env.byId.get("sc-live-card").getAttribute("style").includes(env.api._test.resolvePalette().bodyFont), true, "live card is set in the PNG's font, whose widths its columns take");
     assert.equal(env.byId.get("sc-png-view").hidden, true, "PNG view hides while in redact mode");
 
     const fakeBlock = { dataset: { rid: "mm2-b0" }, closest(sel) { return sel === "#sc-live-card [data-rid]" ? this : null; } };
     env.modal.dispatchEvent({ type: "click", target: fakeBlock });
     assert.equal(env.api._test.state.redactedIds.has("mm2-b0"), true, "clicking [data-rid] adds block to redactedIds");
     assert.equal(env.byId.get("sc-redact-reset").disabled, false, "reset button enables after redaction");
+    assert.equal(env.byId.get("sc-redact-reset").hidden, false, "reset button becomes visible after redaction");
     assert.equal(env.byId.get("sc-live-card").innerHTML.includes("is-redacted"), true, "live card updates with is-redacted class");
 
     env.byId.get("sc-redact-reset").click();
     assert.equal(env.api._test.state.redactedIds.size, 0, "reset button clears all manual redactions");
     assert.equal(env.byId.get("sc-redact-reset").disabled, true, "reset button disables again when empty");
+    assert.equal(env.byId.get("sc-redact-reset").hidden, true, "reset button hides again when empty");
 
     // Return to real 2x PNG <img> preview
     env.byId.get("sc-preview-toggle").click();
@@ -1585,7 +1599,6 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
       "threadTitleFromText",
       "threadEntryPlainText",
       "identityDisplayName",
-      "tx",
     ];
     for (const helper of requiredHelpers) {
       assert.equal(fnBody.includes(helper + "("), true, "resolveShareCardContext references " + helper + "()");
@@ -2050,7 +2063,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     const svgIconDraws = svgMainDraws.filter((d) => svgDrawSrc(d) === "icon.svg");
     const svgMascotBox = (d, px) => d.w === px && d.h === px && Number.isFinite(d.x) && Number.isFinite(d.y);
     assert.equal(svgIconDraws.length, 2, "main canvas paints exactly two mascot draws (byline + stamp) from the shared icon Image");
-    assert.equal(svgIconDraws.some((d) => svgMascotBox(d, 17)), true, "byline mascot drawn at 17x17");
+    assert.equal(svgIconDraws.some((d) => svgMascotBox(d, 18)), true, "byline mascot drawn at 18x18");
     assert.equal(svgIconDraws.some((d) => svgMascotBox(d, 22)), true, "stamp mascot drawn at 22x22");
     assert.equal(svgMainDraws.every((d) => svgDrawSrc(d) === "icon.svg" || svgDrawSrc(d) === svgChartUrl), true, "main canvas draws only the sanitized chart and trusted icon.svg");
 
@@ -2100,21 +2113,19 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     assert.equal(redDraws.every((d) => svgDrawSrc(d) === "icon.svg"), true, "redacted card paints no SVG chart Image, only the trusted mascot");
   }
 
-  // ─── 7e. Plan B Swiss Newspaper Broadsheet: full-bleed sheet, double-rule masthead, "问/Q" seal, short pullquote, 3 bug fixes & WCAG >=4.5:1 ───
+  // ─── 7e. Plan A Native HD Card: Calico native colors, 3x HD, 760px width, micro-rounded UI, amber WARNING & WCAG >=4.5:1 ───
   {
-    // 1) CSS contracts: full-bleed broadsheet sharp edges, editorial Q seal, amber WARNING callout, 52px square QR
-    assert.equal(shareCss.includes(".sc-q-seal {") && shareCss.includes("border: 1px solid var(--sc-accent);"), true, "share-card.css styles sharp vermilion .sc-q-seal");
+    assert.equal(shareCss.includes(".sc-q-seal {") && shareCss.includes("border-radius: 6px;"), true, "share-card.css styles micro-rounded neutral .sc-q-seal");
     assert.equal(shareCss.includes(".sc-callout.is-warning { border-left-color: var(--sc-attn); }"), true, "CSS WARNING callout uses amber --sc-attn");
     assert.equal(shareCss.includes(".sc-callout.is-warning .sc-callout-head { color: var(--sc-attn); }"), true, "CSS WARNING callout head uses amber --sc-attn");
     assert.equal(shareCss.includes(".sc-pullquote {"), true, "share-card.css styles short-quote .sc-pullquote monograph mode");
     const scCardStart = shareCss.indexOf(".sc-card {");
     const scCardBlock = shareCss.slice(scCardStart, shareCss.indexOf("}", scCardStart) + 1);
-    assert.equal(scCardBlock.includes("border-radius: 0;"), true, ".sc-card uses full-bleed sharp print edges");
+    assert.equal(scCardBlock.includes("border-radius: 10px;"), true, ".sc-card uses restrained 10px micro-rounded corners");
     const pngImgStart = shareCss.indexOf(".sc-png-img {");
     const pngImgBlock = shareCss.slice(pngImgStart, shareCss.indexOf("}", pngImgStart) + 1);
-    assert.equal(pngImgBlock.includes("border-radius: 0;"), true, ".sc-png-img uses sharp broadsheet edges");
+    assert.equal(pngImgBlock.includes("border: 0;") && pngImgBlock.includes("outline: 1px solid var(--sc-line);"), true, ".sc-png-img uses border:0 + outline to prevent border-box resampling blur");
 
-    // 2) Full-bleed Q&A broadsheet layout, single authoritative timestamp, NO "已连选 N 条", editorial "问" seal & "Calico · 答" byline
     const env = createShareEnv({ lang: "zh", theme: "light", coat: "border-calico" });
     const {
       resolveContextBundle, buildRenderModel, buildDomCardHtml,
@@ -2122,8 +2133,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     } = env.api._test;
     const lightPal = resolvePalette();
     const mCtx = env.ctx.document.createElement("canvas").getContext("2d");
-    assert.equal(lightPal.cardBg, "#f7f5f0", "border-calico light uses warm archival paper #f7f5f0");
-    assert.equal(lightPal.accent, "#b8332a", "border-calico light uses restrained Swiss vermilion #b8332a");
+    assert.equal(lightPal.cardBg, "#ffffff", "border-calico light uses Calico pure white #ffffff");
+    assert.equal(lightPal.accent, "#111111", "border-calico light uses Calico ink #111111");
 
     const BT = "\x60";
     const FENCE = BT + BT + BT;
@@ -2142,7 +2153,7 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
         "> 同步确认上游 max_conns 配置。",
       ].join("\n"),
     };
-    const qaBundle = resolveContextBundle({ target: qaReply, entries: [qaUser, qaReply], topic: "排查网关 P99 延迟", userLabel: "我", assistantName: "Calico" });
+    const qaBundle = resolveContextBundle({ target: qaReply, entries: [qaUser, qaReply], topic: "排查网关 P99 延迟", assistantName: "Calico" });
     const qaModel = buildRenderModel(qaBundle, {
       contextMode: "with-q", showEyebrow: true, hideUser: false, sanitize: false, showStamp: true, redactedIds: new Set(),
     });
@@ -2151,41 +2162,37 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
     assert.equal(qaModel.eyebrowMeta.endsWith("· 问答"), true, "ZH Q&A masthead dateline ends with · 问答");
 
     const qaLayout = layoutCardCanvas(mCtx, qaModel, lightPal);
-    assert.equal(qaLayout.outerPad, 0, "Plan B full-bleed broadsheet has outerPad === 0");
-    assert.equal(qaLayout.totalW, 640, "Plan B broadsheet logical width is 640px");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "masthead"), true, "emits double-rule masthead op");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "editorial-q"), true, "emits left-aligned editorial-q op");
-    assert.equal(qaLayout.ops.some((o) => o.kind === "broadsheet-byline"), true, "emits broadsheet-byline op");
+    assert.equal(qaLayout.outerPad, 0, "full-bleed native card has outerPad === 0");
+    assert.equal(qaLayout.totalW, 760, "standard logical width is 760px");
+    assert.equal(qaLayout.scale, 3, "default export scale is 3x HD");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "masthead"), true, "emits single-rule masthead op");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "editorial-q"), true, "emits rounded question block op");
+    assert.equal(qaLayout.ops.some((o) => o.kind === "broadsheet-byline"), true, "emits 24px avatar byline op");
 
     env.canvasDrawLogs.length = 0;
     renderShareCanvas(qaModel, lightPal);
     const qaPaint = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
     const qaText = qaPaint.texts.join("\n");
-    assert.equal(qaPaint.rectCalls[0].x === 0 && qaPaint.rectCalls[0].y === 0 && qaPaint.rectCalls[0].w === 640 && qaPaint.rectCalls[0].fillStyle === "#f7f5f0", true, "first paint op fills full-bleed #f7f5f0 archival sheet");
-    assert.equal(qaPaint.texts.includes("问"), true, "Canvas renders editorial 问 seal");
+    assert.equal(qaPaint.rectCalls[0].x === 0 && qaPaint.rectCalls[0].y === 0 && qaPaint.rectCalls[0].w === 760 && qaPaint.rectCalls[0].fillStyle === "#ffffff", true, "first paint op fills full-bleed #ffffff sheet");
+    assert.equal(qaPaint.texts.includes("问"), true, "Canvas renders question badge");
     assert.equal(qaPaint.texts.includes("答"), true, "Canvas renders Calico · 答 micro-tag");
     assert.equal(qaText.includes("已连选"), false, "Canvas never renders 已连选 N 条");
     const expectedHHMM = new Date(qaUser.at).toTimeString().slice(0, 5);
-    const timeMatches = qaPaint.texts.filter((t) => t.includes(expectedHHMM));
-    assert.equal(timeMatches.length, 1, "timestamp appears exactly once on the entire card (in top masthead dateline only)");
-    // Bug fix #2: WARNING callout uses pal.attn (amber), NOT pal.accent (vermilion)
-    const warnBarRect = qaPaint.rectCalls.find((rc) => rc.w === 2.5 && rc.fillStyle === lightPal.attn);
-    assert.equal(Boolean(warnBarRect), true, "WARNING callout draws amber left rule using pal.attn (" + lightPal.attn + ")");
-    // Bug fix #3: steps colon has NO leading space before '：'
-    assert.equal(qaText.includes(" ："), false, "steps block never emits stray space before full-width colon");
-    assert.equal(qaText.includes("：捕获短连接风暴"), true, "steps block joins title and note directly with full-width colon");
+    assert.equal(qaPaint.texts.filter((t) => t.includes(expectedHHMM)).length, 1, "timestamp appears once in top masthead dateline");
+    assert.equal(Boolean(qaPaint.rectCalls.find((rc) => rc.w === 3 && rc.fillStyle === lightPal.attn)), true, "WARNING callout draws amber left bar");
+    assert.equal(qaText.includes(" ："), false, "steps block never emits stray space before colon");
+    assert.equal(qaText.includes("：捕获短连接风暴"), true, "steps block joins title and note directly with colon");
 
-    // 3) Dark mode special edition (#111113): lifted table header / code / quote surfaces + soft stone QR pad
     env.docEl.dataset.theme = "dark";
     const darkPal = resolvePalette();
-    assert.equal(darkPal.cardBg, "#111113", "border-calico dark uses #111113 dark-ink special edition");
-    assert.equal(darkPal.bg2 !== darkPal.cardBg && darkPal.tableHead !== darkPal.cardBg && darkPal.codeHead !== darkPal.codeBg, true, "dark mode lifts bg2/tableHead/codeHead clearly above cardBg");
-    assert.equal(darkPal.qrBg, "#c6c2b8", "dark mode QR uses muted warm stone quiet pad #c6c2b8 instead of blinding white");
+    assert.equal(darkPal.cardBg, "#111113", "border-calico dark uses #111113");
+    assert.equal(darkPal.bg2 !== darkPal.cardBg && darkPal.tableHead !== darkPal.cardBg && darkPal.codeHead !== darkPal.codeBg, true, "dark mode lifts surfaces above cardBg");
+    assert.equal(darkPal.qrBg, "#f7f7f6", "dark mode QR uses soft pure-white inner pad #f7f7f6");
     env.canvasDrawLogs.length = 0;
     renderShareCanvas(qaModel, darkPal);
     const darkPaint = env.canvasDrawLogs[env.canvasDrawLogs.length - 1];
-    assert.equal(darkPaint.rectCalls[0].fillStyle === "#111113", true, "dark broadsheet fills full-bleed #111113");
-    assert.equal(Boolean(darkPaint.rectCalls.find((rc) => rc.w === 2.5 && rc.fillStyle === darkPal.attn)), true, "dark WARNING callout uses warm amber pal.attn (" + darkPal.attn + ")");
+    assert.equal(darkPaint.rectCalls[0].fillStyle === "#111113", true, "dark card fills full-bleed #111113");
+    assert.equal(Boolean(darkPaint.rectCalls.find((rc) => rc.w === 3 && rc.fillStyle === darkPal.attn)), true, "dark WARNING callout uses warm amber pal.attn");
     env.docEl.dataset.theme = "light";
 
     // 4) Short quote automatic monograph pull-quote mode (20.5px/36px, 84% measure, golden-ratio breath, attribution)
@@ -2476,7 +2483,7 @@ for (const cell of row0.cells) {
 // 5) Single-line gentle font-size step-down (24 -> 22/20/18/16/15) before wrapping
 const stepText = [
   FENCE + "metrics",
-  "Throughput | 407.3K / 40.1 TB | steady",
+  "Throughput | 407.3K items / 40.1 TB | steady",
   "Errors | 0 | clean",
   "Latency | 42 ms | fast",
   FENCE,
@@ -2490,13 +2497,13 @@ const stepOp = layoutCardCanvas(mCtx, stepModel, pal).ops.find((o) => o.kind ===
 const stepC0 = stepOp.rows[0].cells[0];
 assert.equal(stepC0.valueLines.length === 1 && stepC0.valueSize >= 15 && stepC0.valueSize < 24, true, "moderately long value steps down gently (22/20/18/16/15px) on 1 line before wrapping (got size=" + stepC0.valueSize + ", lines=" + stepC0.valueLines.length + ")");
 
-// 6) 4-item 2x2 grid & 5-item 3-col (2 rows): independent row heights & zero stray left/orphan dividers
+// 6) 4-item single-row 4-col grid at >=688px innerW (+ 2x2 narrow fallback) & 5-item 3-col (2 rows)
 const m4Text = [
   FENCE + "metrics",
-  "Total Records | 420K | +12%",
-  "P99 Latency | 42 ms | -18%",
-  "Error Budget | 0.00% / 18h clean | zero alerts",
-  "Artifact Tag | BUILD_2026_12_10_LONG_TOKEN_ALPHA_BETA_GAMMA | checksum verified cleanly across shards",
+  "首屏包体积 | 840 KiB | -34.2%",
+  "FCP 耗时 | 410 ms | -185 ms",
+  "主线程阻塞 | 38 ms | -61%",
+  "离线命中 | 98.4% | +6.1%",
   FENCE,
 ].join("\n");
 const m4Entry = { id: "m-4col", role: "calico", at: "2026-12-10T06:27:00.000Z", text: m4Text };
@@ -2504,13 +2511,26 @@ const m4Bundle = resolveContextBundle({ target: m4Entry, entries: [m4Entry] });
 const m4Model = buildRenderModel(m4Bundle, {
   contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
 });
-assert.equal(buildDomCardHtml(m4Model).includes('data-cols="2"'), true, "DOM 4-item metrics emits data-cols=2 for 2x2 grid");
+assert.equal(buildDomCardHtml(m4Model).includes('data-cols="4"'), true, "DOM 4-item metrics emits data-cols=4 for single-row 4-col strip");
 const m4Op = layoutCardCanvas(mCtx, m4Model, pal).ops.find((o) => o.kind === "metrics");
-assert.equal(m4Op.cols, 2, "4 items lay out as 2x2 grid");
-assert.equal(m4Op.rows.length, 2, "4 items form 2 rows");
-assert.equal(m4Op.rows[0].h === 76 && m4Op.rows[1].h > m4Op.rows[0].h, true, "row 1 stays compact 76px while wrapped row 2 expands independently");
-assert.equal(m4Op.rows[0].sepY !== null && m4Op.rows[1].sepY === null, true, "draws row separator only between rows");
-assert.equal(m4Op.rows[1].cells[0].col === 0 && m4Op.rows[1].cells[0].xOff === 0, true, "row 2 col 1 starts flush-left with zero stray divider");
+assert.equal(m4Op.cols, 4, "4 items lay out on a single 4-col row at 688px inner width");
+assert.equal(m4Op.rows.length, 1, "4 items occupy 1 compact row");
+assert.equal(m4Op.rows[0].cells.length, 4, "all 4 cells sit side by side on row 1");
+assert.equal(m4Op.rows[0].cells[0].tone, "", "'-34.2%' delta uses neutral tone (not red)");
+assert.equal(m4Op.rows[0].cells[3].tone, "pos", "'+6.1%' delta uses positive tone");
+
+// Nested inside <details> (availW = 670 < 688), 4-item metrics gracefully folds back to 2x2
+const m4NestedText = "<details><summary>展开</summary>\n\n" + m4Text + "\n</details>";
+const m4NestedEntry = { id: "m-4col-det", role: "calico", at: "2026-12-10T06:27:30.000Z", text: m4NestedText };
+const m4NestedBundle = resolveContextBundle({ target: m4NestedEntry, entries: [m4NestedEntry] });
+const m4NestedModel = buildRenderModel(m4NestedBundle, {
+  contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
+});
+const m4NestedDetOp = layoutCardCanvas(mCtx, m4NestedModel, pal).ops.find((o) => o.kind === "details");
+const m4NestedOp = m4NestedDetOp.children.find((o) => o.kind === "metrics");
+assert.equal(m4NestedOp.cols === 2 && m4NestedOp.rows.length === 2, true, "4-item metrics folds cleanly to 2x2 when availW < 688");
+assert.equal(m4NestedOp.rows[0].sepY !== null && m4NestedOp.rows[1].sepY === null, true, "draws row separator only between rows");
+assert.equal(m4NestedOp.rows[1].cells[0].col === 0 && m4NestedOp.rows[1].cells[0].xOff === 0, true, "row 2 col 1 starts flush-left with zero stray divider");
 
 const m5Text = [
   FENCE + "metrics",
@@ -2533,5 +2553,483 @@ assert.equal(m5Op.rows[0].cells.length === 3 && m5Op.rows[1].cells.length === 2,
 
 	if out, err := runNodeScript(t, "", script); err != nil {
 		t.Fatalf("share card metrics overflow tests failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestShareCardPlanANativeHDAndWide(t *testing.T) {
+	t.Parallel()
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+
+// 1) Static CSS/HTML contracts for Plan A
+assert.equal(shareCss.includes(".sc-turn-user {") && shareCss.includes("border-radius: 10px;") && shareCss.includes("background: var(--sc-q-bg);"), true, "question section renders as soft micro-gray rounded block");
+const pngImgStart = shareCss.indexOf(".sc-png-img {");
+const pngImgBlock = shareCss.slice(pngImgStart, shareCss.indexOf("}", pngImgStart) + 1);
+assert.equal(pngImgBlock.includes("border: 0;") && pngImgBlock.includes("outline: 1px solid var(--sc-line);") && pngImgBlock.includes("box-sizing: content-box;"), true, ".sc-png-img fixes 2px border-box blur");
+const pngMetaStart = shareCss.indexOf(".sc-png-meta {");
+const pngMetaBlock = shareCss.slice(pngMetaStart, shareCss.indexOf("}", pngMetaStart) + 1);
+assert.equal(pngMetaBlock.includes("position: sticky"), false, ".sc-png-meta no longer overlays preview scroll");
+assert.equal(shareSrc.includes('<span class="sc-png-meta" id="sc-png-meta">—</span>'), true, "modal footer hosts #sc-png-meta");
+assert.equal(shareSrc.includes('"share.optHideUser": "隐藏时间"') && shareSrc.includes('"share.optHideUser": "Hide timestamp"'), true, "toggle copy accurately reads Hide timestamp");
+assert.equal(shareSrc.includes("share.anonUser") || shareSrc.includes("userLabel"), false, "dead userLabel/anonUser code removed");
+
+// 2) Lightweight modal + Canvas sandbox
+function makeClassList(el) {
+  const s = new Set();
+  const sync = () => { el._cls = [...s].join(" "); };
+  return {
+    add: (...cs) => { cs.forEach((c) => c && s.add(c)); sync(); },
+    remove: (...cs) => { cs.forEach((c) => s.delete(c)); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !s.has(c) : !!f; if (on) s.add(c); else s.delete(c); sync(); return on; },
+    contains: (c) => s.has(c),
+  };
+}
+function makeNode(tag, id = "") {
+  const attrs = new Map();
+  const listeners = new Map();
+  const el = {
+    tagName: tag.toUpperCase(), id, children: [], dataset: {}, style: {}, hidden: false, disabled: false, checked: false, open: false, src: "",
+    textContent: "", innerHTML: "",
+    setAttribute(k, v) {
+      attrs.set(k, String(v));
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[camel] = String(v);
+      }
+    },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(k); },
+    hasAttribute(k) { return attrs.has(k); },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+      if (ev.bubbles && this.parentNode) this.parentNode.dispatchEvent(ev);
+    },
+    appendChild(c) {
+      Object.defineProperty(c, "parentNode", { value: this, configurable: true, enumerable: false, writable: true });
+      this.children.push(c);
+      return c;
+    },
+    click() { this.dispatchEvent({ type: "click", target: this, bubbles: true, preventDefault() {} }); },
+    showModal() { this.open = true; },
+    close() { if (!this.open) return; this.open = false; this.dispatchEvent({ type: "close", target: this }); },
+    closest(sel) {
+      if (sel === "[data-sc-ctx]" && this.dataset.scCtx) return this;
+      if (sel === "button[data-sc-width]" && this.tagName === "BUTTON" && this.dataset.scWidth) return this;
+      if (sel === "#sc-theme-toggle" && this.id === "sc-theme-toggle") return this;
+      return null;
+    },
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const ch of n.children || []) {
+          const hit = (sel.startsWith("#") && ch.id === sel.slice(1))
+            || (sel === ".sc-stage" && ch.classList.contains("sc-stage"))
+            || (sel === "[data-sc-ctx]" && Boolean(ch.dataset.scCtx))
+            || (sel === "[data-sc-width]" && Boolean(ch.dataset.scWidth))
+            || (sel.startsWith('[data-sc-width="') && ch.dataset.scWidth === sel.slice(16, -2))
+            || (sel.startsWith('[data-sc-ctx="') && ch.dataset.scCtx === sel.slice(14, -2));
+          if (hit) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, configurable: true, enumerable: false, writable: true });
+  el.classList = makeClassList(el);
+  return el;
+}
+
+const modal = makeNode("DIALOG", "share-card-modal");
+const byId = new Map([["share-card-modal", modal]]);
+for (const [tag, id] of [
+  ["SPAN", "sc-theme-pill"], ["BUTTON", "sc-theme-toggle"], ["BUTTON", "sc-modal-close"],
+  ["DIV", "sc-stage"], ["DIV", "sc-multi-box"], ["P", "sc-multi-hint"], ["DIV", "sc-multi-list"],
+  ["INPUT", "sc-opt-eyebrow"], ["INPUT", "sc-opt-hide-user"], ["INPUT", "sc-opt-sanitize"], ["INPUT", "sc-opt-stamp"],
+  ["SPAN", "sc-redact-counter"], ["BUTTON", "sc-redact-reset"], ["SPAN", "sc-stage-tip-text"],
+  ["ARTICLE", "sc-live-card"], ["DIV", "sc-png-view"], ["P", "sc-png-notice"], ["IMG", "sc-png-img"],
+  ["SPAN", "sc-png-meta"], ["BUTTON", "sc-preview-toggle"], ["BUTTON", "sc-copy-btn"], ["BUTTON", "sc-download-btn"],
+]) {
+  const n = makeNode(tag, id);
+  if (id === "sc-stage") n.classList.add("sc-stage");
+  modal.appendChild(n);
+  byId.set(id, n);
+}
+for (const m of ["with-q", "reply-only", "multi"]) {
+  const b = makeNode("BUTTON"); b.setAttribute("data-sc-ctx", m); modal.appendChild(b);
+}
+for (const w of ["standard", "wide"]) {
+  const b = makeNode("BUTTON"); b.setAttribute("data-sc-width", w); modal.appendChild(b);
+}
+
+const drawLogs = [];
+function makeCanvas() {
+  const ops = { fillStyles: [], rectCalls: [], texts: [] };
+  drawLogs.push(ops);
+  const ctx2d = {
+    font: "", fillStyle: "", strokeStyle: "", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+    globalAlpha: 1, textAlign: "left", textBaseline: "alphabetic",
+    save() {}, restore() {}, translate() {}, scale() {}, rotate() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, arcTo() {}, arc() {}, ellipse() {},
+    bezierCurveTo() {}, quadraticCurveTo() {}, clip() {}, stroke() {},
+    fill() { ops.fillStyles.push(this.fillStyle); },
+    fillRect(x, y, w, h) { ops.fillStyles.push(this.fillStyle); ops.rectCalls.push({ x, y, w, h, fillStyle: this.fillStyle }); },
+    fillText(s) { ops.texts.push(String(s)); ops.fillStyles.push(this.fillStyle); },
+    measureText(s) {
+      let w = 0;
+      for (const ch of String(s || "")) w += /[\u2e80-\uffff]/.test(ch) ? 13 : 7;
+      return { width: w };
+    },
+  };
+  return {
+    width: 0, height: 0,
+    getContext: () => ctx2d,
+    toBlob: (cb) => Promise.resolve().then(() => cb({ size: 64 * 1024, type: "image/png" })),
+    toDataURL: () => "data:image/png;base64,AA==",
+  };
+}
+
+const docEl = { lang: "zh-CN", dataset: { theme: "dark", coat: "border-calico", font: "sans" }, getAttribute: () => "zh-CN", setAttribute() {} };
+const downloads = [];
+const ctx = {
+  Math, Number, String, Boolean, Object, Array, Set, Map, Uint8Array, Promise, Date, RegExp, Error,
+  TextEncoder, encodeURIComponent, decodeURIComponent,
+  setTimeout: () => 1, clearTimeout() {},
+  navigator: { language: "zh-CN", languages: ["zh-CN"], userAgent: "Mozilla/5.0", platform: "Linux" },
+  matchMedia: (q) => ({ matches: q.includes("dark") ? docEl.dataset.theme === "dark" : false, addEventListener() {} }),
+  localStorage: { getItem: () => null, setItem() {} },
+  URL: { createObjectURL: () => "blob:plan-a", revokeObjectURL() {} },
+  addEventListener() {}, dispatchEvent() {},
+  document: {
+    documentElement: docEl,
+    body: { appendChild(el) { if (el.tagName === "A") downloads.push(el.download); } },
+    querySelector: (s) => (s === "#share-card-modal" ? modal : modal.querySelector(s)),
+    querySelectorAll: (s) => modal.querySelectorAll(s),
+    createElement: (tag) => {
+      if (String(tag).toLowerCase() === "canvas") return makeCanvas();
+      const a = makeNode(tag);
+      a.click = () => { if (a.tagName === "A") downloads.push(a.download); };
+      a.remove = () => {};
+      return a;
+    },
+  },
+};
+ctx.window = ctx; ctx.globalThis = ctx;
+vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+vm.runInNewContext(shareSrc, ctx, { filename: "web/share-card.js" });
+
+const SC = ctx.__calicoShareCard;
+const T = SC._test;
+const mCtx = ctx.document.createElement("canvas").getContext("2d");
+
+// 3) Calico native tokens, scale step-down, non-red '-' metrics, table right->left gutter
+const lightPal = T.resolvePalette("light");
+const darkPal = T.resolvePalette("dark");
+assert.equal(lightPal.cardBg === "#ffffff" && lightPal.bg2 === "#f7f7f6" && lightPal.fg === "#111111" && lightPal.line === "#e9e9e6", true, "border-calico light aligns with Calico native palette");
+assert.equal(darkPal.cardBg === "#111113" && darkPal.bg2 === "#151518" && darkPal.fg === "#ededeb" && darkPal.line === "#26262b" && darkPal.qrBg === "#f7f7f6", true, "border-calico dark aligns with Calico native palette + white QR pad");
+assert.equal(T.pickSafeExportScale(760, 1200), 3, "standard card exports at 3x HD");
+assert.equal(T.pickSafeExportScale(920, 1200), 3, "wide card exports at 3x HD");
+assert.equal(T.pickSafeExportScale(760, 3200), 2, "tall card steps cleanly to integer 2x");
+assert.equal(T.pickSafeExportScale(760, 6200), 1.75, "a card too tall for 2x keeps what the pixel budget allows");
+assert.equal(T.pickSafeExportScale(760, 40000), 1, "never below 1x, where the text can no longer be read");
+
+const metrics = T.parseMetricsBlock("首屏包体积 | 840 KiB | -34.2%\nFCP 耗时 | 410 ms | -185 ms\n离线命中 | 98.4% | +6.1%\n错误率 | 3.2% | +2.1% | danger");
+assert.equal(metrics[0].tone === "" && metrics[1].tone === "", true, "'-' deltas default to neutral gray instead of red");
+assert.equal(metrics[2].tone === "pos" && metrics[3].tone === "neg", true, "'+' and explicit 'danger' keep semantic tones");
+
+const colPads = T.computeTableColPads(4, ["left", "right", "right", "left"]);
+assert.equal(colPads[2].right + colPads[3].left, 36, "right-to-left adjacent columns get 36px separation gutter");
+
+// 4) Go code syntax highlighting + word-boundary wrapping
+const goLines = [
+  "ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
+  "if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {",
+];
+const hlGo = T.tokenizeCodeBlock(goLines, "go");
+assert.equal(hlGo[1].some((t) => t.text === "if" && t.cls === "k"), true, "Go keyword highlighted");
+assert.equal(hlGo[0].some((t) => t.text === "NotifyContext" && t.cls === "fn"), true, "Go function call highlighted");
+assert.equal(hlGo[0].some((t) => t.text === "SIGTERM" && t.cls === "ty"), true, "Go type/const highlighted");
+const w0 = T.wrapCodeTokenLine(mCtx, hlGo[0], 450, "400 11.5px monospace").map((l) => l.segs.map((s) => s.text).join(""));
+assert.equal(w0.length >= 2 && w0.some((ln) => ln.includes("syscall.SIGTERM")) && w0.every((ln) => !/^\s*,/.test(ln)), true, "syscall.SIGTERM stays intact without leading comma: " + JSON.stringify(w0));
+const w1 = T.wrapCodeTokenLine(mCtx, hlGo[1], 450, "400 11.5px monospace").map((l) => l.segs.map((s) => s.text).join(""));
+assert.equal(w1.some((ln) => ln.includes("http.ErrServerClosed")), true, "http.ErrServerClosed stays intact: " + JSON.stringify(w1));
+
+// 5) Interactive modal: temporary light/dark export toggle + 760/920px width switch + zero 0.5px rules
+const BT = "\x60";
+const FENCE = BT + BT + BT;
+const u1 = { id: "u1", role: "user", at: "2026-12-23T02:05:00Z", text: "Go 优雅退出怎么写？" };
+const a1 = { id: "a1", role: "calico", at: "2026-12-23T02:06:00Z", re: { entry: "u1" }, text: FENCE + "go\n" + goLines.join("\n") + "\n" + FENCE };
+SC.init({ getContext: () => ({ target: a1, entries: [u1, a1], topic: "Go 优雅退出", assistantName: "Calico" }), toast() {} });
+assert.equal(SC.open("a1"), true, "opens modal in dark Calico theme");
+assert.equal(docEl.dataset.theme, "dark", "global theme is dark");
+assert.equal(byId.get("sc-stage").getAttribute("data-sc-theme"), "dark", "stage starts dark");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes(T.HL_PALETTES.dark.k), true, "dark code block uses dark --hl-k highlight");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls.some((rc) => rc.h === 0.5 || rc.w === 0.5), false, "zero blurry 0.5px lines on canvas");
+
+// Toggle export card temporarily to light -> global theme stays dark!
+byId.get("sc-theme-toggle").click();
+assert.equal(docEl.dataset.theme, "dark", "global Calico theme NEVER mutated");
+assert.equal(T.state.themeOverride, "light", "themeOverride switched to light");
+assert.equal(byId.get("sc-theme-pill").textContent.includes("浅色"), true, "header pill updates to light");
+assert.equal(byId.get("sc-stage").getAttribute("data-sc-theme"), "light", "stage updates to light");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls[0].fillStyle, "#ffffff", "re-rendered canvas uses pure white #ffffff");
+assert.equal(drawLogs[drawLogs.length - 1].fillStyles.includes(T.HL_PALETTES.light.k), true, "light code block uses light --hl-k highlight");
+
+// Toggle width to 920px wide
+modal.querySelector('[data-sc-width="wide"]').click();
+assert.equal(T.state.widthMode, "wide", "widthMode switches to wide");
+assert.equal(modal.getAttribute("data-card-width"), "wide", "modal marks data-card-width=wide");
+assert.equal(drawLogs[drawLogs.length - 1].rectCalls[0].w, 920, "canvas widens to 920px");
+
+// Close resets temporary override cleanly
+SC.close();
+assert.equal(T.state.themeOverride, "", "closing modal clears temporary theme override");
+
+// 6) Table column alignment polish: text phrase columns stay left-aligned even with ---:, numeric columns keep right-align, unspecified stay left
+const polishTblMd = [
+  "| 优化项 | 改动前 | 改动后 | 收益 | 未标对齐数值 |",
+  "| :--- | ---: | ---: | ---: | --- |",
+  "| 弹窗与导出组件 | 首屏同步加载 | 点击触发懒加载 | -34.2% | 248 KiB |",
+  "| 历史消息列表 | 一次性全量挂载 | 视口分片 + 增量补帧 | -185 ms | 620 |",
+  "| 静态图标资源 | 多份内联副本 | 统一单色 SVG 符号 | 98.4% | 0 |",
+].join("\n");
+const ptEntry = { id: "pt1", role: "calico", at: "2026-12-23T02:06:00Z", text: polishTblMd };
+const ptBlocks = T.parseMessageBlocks(ptEntry, "pt");
+const ptTbl = ptBlocks.find((b) => b.type === "table");
+assert.equal(JSON.stringify(ptTbl.aligns), JSON.stringify(["left", "left", "left", "right", "left"]), "text columns normalize to left, explicit ---: numeric stays right, plain --- stays left");
+const ptModel = T.buildRenderModel(T.resolveContextBundle({ target: ptEntry, entries: [ptEntry] }), {
+  contextMode: "reply-only", showEyebrow: false, hideUser: true, sanitize: false, showStamp: false, redactedIds: new Set(),
+});
+const ptDom = T.buildDomCardHtml(ptModel, T.resolvePalette("border-calico", "light"));
+assert.equal(ptDom.includes("<th>改动前</th>") && ptDom.includes("<th>改动后</th>"), true, "DOM Chinese comparison columns render left-aligned without inline right style");
+assert.equal(ptDom.includes('text-align:right">收益</th>'), true, "DOM numeric column preserves right alignment");
+
+// 7) Redact hint bar stays borderless/background-less and reset button starts hidden when 0 redacted
+const rbStart = shareCss.indexOf(".sc-redact-bar {");
+const rbBlock = shareCss.slice(rbStart, shareCss.indexOf("}", rbStart) + 1);
+assert.equal(!rbBlock.includes("border:") && !rbBlock.includes("background:"), true, ".sc-redact-bar has no border or box background");
+assert.equal(SC.open("a1"), true, "reopens modal with 0 redactions");
+assert.equal(byId.get("sc-redact-reset").hidden, true, "reset button hidden when redactedIds is empty");
+assert.equal(byId.get("sc-redact-reset").disabled, true, "reset button disabled when redactedIds is empty");
+SC.close();
+`
+
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("Plan A native HD & wide tests failed: %v\n%s", err, string(out))
+	}
+}
+
+// The card draws what the chat renders: status tags, metric tones and SVG charts that carry their own themes.
+func TestShareCardDrawsChatTagsTonesAndSVGThemes(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const ctx = { TextEncoder, encodeURIComponent, setTimeout, clearTimeout };
+ctx.window = ctx;
+vm.runInNewContext(fs.readFileSync("share-card.js", "utf8"), ctx, { filename: "web/share-card.js" });
+const T = ctx.__calicoShareCard._test;
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const light = T.resolvePalette("light"), dark = T.resolvePalette("dark");
+const mCtx = { font: "", measureText: (s) => ({ width: [...String(s)].reduce((w, c) => w + (c.charCodeAt(0) > 0x2e80 ? 14 : 7), 0) }) };
+
+// Status tags: one pill with its tone, over-long ones and ones around code left as text, a link after one no part of it.
+assert.deepEqual(plain(T.tokenizeInline("状态 [!OK:已上线]。")), [{ kind: "text", text: "状态 " }, { kind: "status", tone: "ok", text: "已上线" }, { kind: "text", text: "。" }]);
+assert.deepEqual(plain(T.tokenizeInline("**[!warn:慢]**")), [{ kind: "status", tone: "warn", text: "慢", bold: true }]);
+assert.equal(T.tokenizeInline("[!ok:" + "长".repeat(49) + "]")[0].kind, "text");
+assert.deepEqual(plain(T.tokenizeInline("[!ok:\x60v1.2\x60 好]").map((t) => t.kind)), ["text", "code", "text"]);
+assert.deepEqual(plain(T.tokenizeInline("[!info:PR](https://a.b/1)").map((t) => [t.kind, t.text])), [["status", "PR"], ["text", "(https://a.b/1)"]]);
+for (const label of ["!ok:\x60v1\x60", "!ok:" + "长".repeat(49)]) assert.ok(T.tokenizeInline("[" + label + "](https://a.b/1)").every((t) => t.link && !t.text.includes("a.b")), "no tag, so a link: " + label);
+for (const w of [60, 80, 100, 120, 140]) {
+  const lines = T.layoutInlineLines(mCtx, "发布结果 [!danger:失败]。请回滚", w, 14, light, false);
+  assert.ok(lines.every((l) => !l.length || !l[0].text.startsWith("。")), "a tag keeps the punctuation after it: " + w);
+  assert.ok(lines.flat().some((s) => s.kind === "status" && s.tone === "danger"));
+}
+
+// Metrics: info is a tone, only the chat's own tone words are, and only a number makes a delta good news.
+const items = T.parseMetricsBlock("延迟 | 12ms | 持平 | info\n缓存 | 98% | +6.1%\n检查 | 过 | +race 全绿\n体积 | 1MB | -20%\n来源 | A | b | constructor");
+assert.deepEqual(plain(items.map((i) => [i.tone, i.delta])), [["info", "持平"], ["pos", "+6.1%"], ["", "+race 全绿"], ["", "-20%"], ["", "b · constructor"]]);
+
+// A right-aligned column of tagged numbers is still numeric.
+const tbl = T.parseMessageBlocks({ role: "calico", text: "| 项 | 变化 |\n| --- | ---: |\n| 甲 | [!ok:+3%] |\n| 乙 | [!danger:-4%] |" }, "t").find((b) => b.type === "table");
+assert.equal(tbl.aligns[1], "right");
+
+// SVG: own properties keep their case and value, their fallbacks and the colour scheme follow the card's theme.
+const svg = '<svg viewBox="0 0 240 80"><style>svg { --Ink: #1c212b; --bad: url(https://evil.example/x.png); --Esc: \\5c 75rl(//evil.example/x.png); }'
+  + '@media (prefers-color-scheme: dark) { svg { --Ink: #ededeb; } } @media (prefers-color-scheme: light) { .l { fill: #abcdef; } }'
+  + '@media (min-width: 1px) { .m { fill: #fedcba; } } @media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) { .r { fill: #aabbcc; } }'
+  + '@media (prefers-reduced-motion: no-preference) { .m { fill: #fedcba; } }'
+  + '.lbl { fill: var(--Ink); stroke: var(--none, var(--calico-accent)); }</style><text class="lbl" x="12" y="40">Hi</text></svg>';
+const l = T.sanitizeAndThemeSvg(svg, light).svgHtml, d = T.sanitizeAndThemeSvg(svg, dark).svgHtml;
+assert.ok(l.includes("--Ink:#1c212b") && l.includes("fill:var(--Ink)") && !l.includes("#ededeb") && l.includes("#abcdef"), l);
+assert.ok(d.includes("--Ink:#ededeb") && d.indexOf("--Ink:#ededeb") > d.indexOf("--Ink:#1c212b") && d.includes("#aabbcc") && !l.includes("#aabbcc") && !d.includes("#abcdef"), d);
+assert.ok(l.includes("stroke:var(--none, " + light.accent + ")"), l);
+assert.ok(!/evil|--bad|\\|@media|#fedcba/.test(l + d), l);
+
+// A selection keeps its tags.
+const text = (v) => ({ nodeType: 3, nodeValue: v });
+const el = (tagName, cls, ...childNodes) => ({
+  nodeType: 1, tagName, childNodes, classList: { contains: (c) => cls.split(" ").includes(c) },
+  get textContent() { return childNodes.map((n) => n.nodeValue ?? n.textContent).join(""); },
+});
+const frag = { nodeType: 11, childNodes: [el("P", "", text("结果 "), el("SPAN", "md-nw", el("SPAN", "md-status is-warn", text("待确认")), text("。")))] };
+assert.equal(T.extractSelectionMarkdown({ frag, rawText: "" }), "结果 [!warn:待确认]。");
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Automatic masking works on the text as it reads: no markup, tag, link or span may split a secret from what gives it away.
+func TestShareCardMasksSecretsAcrossMarkup(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { performance } = require("node:perf_hooks");
+const ctx = { TextEncoder, encodeURIComponent, setTimeout, clearTimeout };
+ctx.window = ctx;
+vm.runInNewContext(fs.readFileSync("share-card.js", "utf8"), ctx, { filename: "web/share-card.js" });
+const T = ctx.__calicoShareCard._test;
+const pal = T.resolvePalette("light");
+const read = (md) => T.tokenizeInline(md, true).map((t) => t.text).join("");
+const B = "\x60";
+for (const md of [
+  "password: [!danger:hunter2]", "secret_key=[!ok:hunter2]", "password: " + B + "hunter2" + B, "password: **hunter2**",
+  "**password**: hunter2", "password: [hunter2](https://a.b)", "password: ~~*hunter2*~~", "/home/u/**hunter2**.txt",
+]) assert.equal(read("前 " + md + " 后"), "前 ••• 后", md);
+assert.equal(read("[!info:发往 me@corp.com] 完成"), "••• 完成", "a pill holding a secret is masked whole");
+assert.equal(read(B + "foo" + B + "sk-abcdefgh1234"), "foo•••", "joining tokens must not hide a secret one of them shows alone");
+assert.equal(read(B + "xx sk-abcdefgh1234" + B + " sk-abcdefgh1234 a"), "••• ••• a", "one match leaves nothing behind for the next");
+assert.equal(read("password: hunter2，password: **hunter2**；改掉"), "•••；改掉", "a value uses up no key, and across markup no prose");
+assert.equal(read("password=hunter2、hunter3，_API_KEY=a__password: hunter4 后"), "••• 后", "within plain text a value ends at a space");
+for (const [md, want] of [
+  ["把 @GOMAXPROCS=4@（默认值）改成 @GOMAXPROCS=8@（推荐）后重测", "把 •••（默认值）改成 •••（推荐）后重测"],
+  ["启动前设置@API_KEY=xxx@这个变量，然后重启", "启动前设置•••这个变量，然后重启"],
+  ["@TOKEN=abc@/@TOKEN=def@两种", "•••/•••两种"], ["**GOMAXPROCS=4**时吞吐最高", "•••时吞吐最高"],
+  ["@TOKEN=abc@password: **hunter2** 后", "••• 后"], ["password: hun**ter2** 后", "••• 后"],
+]) assert.equal(read(md.replaceAll("@", B)), want, "a value ends with its markup: " + md);
+for (const md of ["db_password=hunter2", "[!ok:__password: x__]", "[!ok:__me@corp.com__]", "ghp_abcdefghij1234_x"]) assert.match(read(md), /^(db_)?•••(_x)?$/, "an underscore hides no secret: " + md);
+assert.doesNotMatch(read("a@corp.com-b@corp.com"), /corp/, "joined addresses");
+for (const [md, want] of [
+  ["[!info:prod]password=[!danger:hunter2]", "prod•••"], ["@prod@password=@hunter2@", "prod•••"], ["**prod**password=**hunter2**", "prod•••"],
+  ["先 export GOMAXPROCS=8，@go test@ 就能过", "先 export •••go test 就能过"], ["把 GOMAXPROCS=8，**吞吐最高**，延迟也低", "把 •••吞吐最高，延迟也低"],
+  ["设置 GOMAXPROCS=4**（推荐）**后重测", "设置 •••（推荐）后重测"], ["[!ok:a]说明password=中[!ok:abc]", "a说明•••"], ["password=~~中文密码~~后面", "•••后面"],
+  ["password=“[!danger:hunter2]”，好", "•••”，好"], ["password=[!danger:“hunter2”]", "•••"], ["password: 「@hunter2@」", "•••」"], ["password: **“hunter2”**", "•••”"],
+  ["[!ok:a] password=“[!danger:hunter2]”", "a •••”"], ["[!ok:password=]「hunter2」 好", "•••」 好"], ["password=[中文密码](https://a.b)后面", "•••后面"], ["password: @hunter2 x@", "•••"],
+  ["password: /client_secret: @hunter2@", "•••"], ["[!ok:__MY_TOKEN=x__]", "•••"],
+  ["password=[!danger:中文密码abc]，好", "•••，好"], ["password=中[!ok:abc]", "•••"], ["password=**中文密码**后面", "•••后面"],
+]) assert.equal(read(md.replaceAll("@", B)), want, "markup ends a word, and a value in it is whole: " + md);
+for (const unit of ["A_", "../", "C:\\", "/tmp", "sk-", "a.", "a@", "password=", B + "/tmp/a" + B + " ", "**A_**x"]) {
+  const text = unit.repeat(60000 / unit.length), t0 = performance.now();
+  T.tokenizeInline(text, true);
+  assert.ok(performance.now() - t0 < 700, "masking a long run without a break must not freeze the page: " + unit);
+}
+assert.equal(read("看 " + B + "main.go:42" + B + " 和 " + B + "main.go" + B), "看 ••• 和 main.go", "where a line is, is masked in a pill");
+assert.equal(read("见 **web** 目录，[!ok:过]"), "见 web 目录，过");
+assert.equal(T.tokenizeInline("password: [!ok:hunter2]").length, 2, "nothing is masked unasked");
+
+const svgText = (body) => T.sanitizeAndThemeSvg('<svg viewBox="0 0 9 9"><path id="p" d="M0 0"/>' + body + "</svg>", pal, true).svgHtml.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
+assert.equal(svgText("<text><a>/home/u/secret.txt</a> 好</text>"), "|•••| 好|");
+assert.equal(svgText('<text><textPath href="#p">sk-abcdefgh1234</textPath></text>'), "|•••|");
+assert.equal(svgText("<text>见 /home/u/<tspan>secret.txt</tspan><tspan> 等</tspan></text><text>secret</text>"), "|见 •••| 等|secret|");
+for (const at of ['x="0"', 'y="9"', 'dx="8"', 'dy="1.2em"']) {
+  const line2 = (a, b) => svgText("<text>" + a + "<tspan " + at + ">" + b + "</tspan></text>");
+  assert.equal(line2("See internal/calico", "Restart the hub"), "|See •••|Restart the hub|", "a new line is no part of the value before it: " + at);
+  assert.equal(line2("password:", "hunter2 好"), "|•••| 好|");
+}
+assert.equal(svgText("<text>GOMAXPROCS=4<tspan>（推荐）</tspan></text>"), "|•••|（推荐）|");
+assert.equal(svgText("<text>password=“<tspan>hunter2</tspan>”</text>"), "|•••|”|");
+assert.equal(svgText("<text>用 <title>k password: hunter2</title>x</text>"), "|用 |k •••|x|");
+
+// Paint attributes are CSS: an escaped address in one must not reach an outside host.
+for (const attr of ["mask", "fill", "stroke", "clip-path", "marker-start", "filter"]) for (const v of ["\\75 rl(\\2f\\2f evil.example/x.svg#a)", "u\\rl(//evil.example/x)", "url(/**/https://evil.example/x)"]) {
+  const out = T.sanitizeAndThemeSvg('<svg viewBox="0 0 9 9"><rect width="9" height="9" ' + attr + '="' + v + '"/></svg>', pal).svgHtml;
+  assert.ok(!/evil|\\/.test(out), attr + ": " + out);
+}
+assert.match(T.sanitizeAndThemeSvg('<svg viewBox="0 0 9 9"><rect width="9" height="9" fill="url(#g)"/></svg>', pal).svgHtml, /fill="url\(#scs_\w+_g\)"/);
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The preview meant for redacting must show every word the PNG will draw, and a long tag must not starve its neighbours.
+func TestShareCardTagsFitPreviewAndPNG(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const css = fs.readFileSync("share-card.css", "utf8");
+const mCtx = { font: "", measureText: (s) => ({ width: [...String(s)].reduce((w, c) => w + (c.charCodeAt(0) > 0x2e80 ? 12 : 7), 0) }) };
+const ctx = { TextEncoder, encodeURIComponent, setTimeout, clearTimeout, document: { createElement: () => ({ getContext: () => mCtx }) } };
+ctx.window = ctx;
+vm.runInNewContext(fs.readFileSync("share-card.js", "utf8"), ctx, { filename: "web/share-card.js" });
+const T = ctx.__calicoShareCard._test;
+const pal = T.resolvePalette("light");
+const rule = css.match(/\n\.sc-status \{[^}]*\}/)[0];
+assert.ok(rule.includes("max-width: 100%") && rule.includes("overflow-wrap: anywhere") && !rule.includes("nowrap"), rule);
+
+// A broken tag stays within its width, and only its first line carries the dot.
+for (const w of [40, 70, 160]) {
+  const lines = T.layoutInlineLines(mCtx, "[!warn:等待人工确认后再继续灰度]", w, 12, pal, false);
+  assert.ok(lines.length > 1 && lines.every((l) => l.reduce((x, s) => x + s.w, 0) <= w), "within " + w);
+  assert.deepEqual(lines.flat().map((s) => !s.cont), lines.flat().map((_, i) => i === 0));
+  assert.equal(lines.flat().map((s) => s.text).join(""), "等待人工确认后再继续灰度");
+}
+const tag = (s) => "[!warn:" + s + "]", long = (n) => tag("长".repeat(n));
+const headers = ["任务", "状态", "说明", "备注", "耗时"], cells = ["迁移", long(30), long(30), long(30), "12ms"];
+const widths = T.computeTableColWidths(mCtx, headers, [{ cells }], 688, pal, false, []);
+assert.ok(widths[0] >= 48 && widths[4] >= 52, "long tags break before short words do: " + widths);
+const short = T.computeTableColWidths(mCtx, headers.slice(0, 3), [{ cells: [tag("已完成"), tag("等待审批"), "说明文字".repeat(60)] }], 688, pal, false, []);
+assert.ok(short[0] >= 24 + 60 && short[1] >= 24 + 72, "a short tag stays whole beside long prose: " + short);
+
+// Topic line and metrics are words only, in the preview as in the PNG; a callout's title keeps its tags in both.
+const model = (text, topic) => {
+  const e = { id: "e1", role: "calico", text };
+  return T.buildRenderModel(T.resolveContextBundle({ target: e, entries: [e], topic }), { contextMode: "reply-only", showEyebrow: true, redactedIds: new Set() });
+};
+const F = "\x60".repeat(3);
+const m = model(F + "metrics\n[!ok:甲] | **98%** | [!ok:乙] | info\n" + F + "\n\n> [!NOTE] 标题 [!ok:丙]\n> 正文", "话题 [!ok:丁]");
+const html = T.buildDomCardHtml(m, pal);
+for (const s of [">甲</span>", ">98%</span>", ">乙</span>", ">话题 丁</span>"]) assert.ok(html.includes(s), s + " in " + html);
+assert.equal(html.match(/sc-status/g).length, 1);
+const callout = T.layoutCardCanvas(mCtx, m, pal).ops.find((op) => op.kind === "callout");
+assert.ok(callout.headLines.flat().some((s) => s.kind === "status" && s.text === "丙"), JSON.stringify(callout.headLines));
+
+// The preview's table has the PNG's columns, in the card and in a fold, and no line of it starts with a tag's punctuation.
+const strip = F + "metrics\n甲 | 1\n乙 | 2\n丙 | 3\n丁 | 4\n" + F;
+for (const [text, cols] of [[strip, 4], ["<details>\n<summary>展开</summary>\n\n" + strip + "\n\n</details>", 2]]) {
+  const sm = model(text, ""), op = T.layoutCardCanvas(mCtx, sm, pal).ops.flatMap((op) => [op, ...(op.children || [])]).find((op) => op.kind === "metrics");
+  assert.equal(op.cols, cols);
+  assert.ok(T.buildDomCardHtml(sm, pal).includes('data-cols="' + cols + '"'), "metrics fold in both views at once");
+}
+assert.ok(T.buildDomCardHtml(model("前 **[!ok:已完成]**，后面", ""), pal).includes('<span class="sc-nw"><strong><span class="sc-status is-ok">已完成</span></strong>，</span>'), "a bold tag keeps its punctuation too");
+const table = "| 状态 | 说明 |\n| --- | --- |\n| [!ok:已完成]，好 | " + "说明文字".repeat(60) + " |";
+for (const text of [table, "<details>\n<summary>展开</summary>\n\n" + table + "\n\n</details>"]) {
+  const tm = model(text, "");
+  const all = (ops) => ops.flatMap((op) => [op, ...all(op.children || [])]);
+  const op = all(T.layoutCardCanvas(mCtx, tm, pal).ops).find((op) => op.kind === "table");
+  const out = T.buildDomCardHtml(tm, pal);
+  assert.deepEqual([...out.matchAll(/<col style="width:([\d.]+)%">/g)].map((c) => Math.round(c[1] * op.availW / 100)), [...op.colWidths]);
+  assert.ok(out.includes('已完成</span>，</span>好'), out);
+}
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

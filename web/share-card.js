@@ -1,7 +1,7 @@
 /* Calico — Chat Message Share Card Studio (Standalone zero-dependency module)
-   Pure frontend Canvas 2D 2x Retina renderer with true pixel redaction,
-   context switching (with-q / reply-only / multi), auto-sanitization,
-   scannable ISO 18004 QR footer, 6 official coats x light/dark sync,
+   Pure frontend Canvas 2D 3x HD renderer with true pixel redaction,
+   Calico-native minimal styling, 760px/920px dual width, code syntax highlighting,
+   per-export temporary light/dark toggle, scannable ISO 18004 QR footer,
    and Safari-safe synchronous ClipboardItem + fallback PNG preview.
    Bridged with app.js via window.__calicoShareCard. */
 (() => {
@@ -42,11 +42,17 @@
       "share.modeQASelection": "问答 · 精选摘录",
       "share.multiHint": "勾选要收入分享图的相邻消息（最多 {max} 条）",
       "share.multiCount": "已连选 {n} 条",
+      "share.widthLabel": "画布宽度",
+      "share.widthStandard": "标准 760px",
+      "share.widthWide": "宽幅 920px",
+      "share.toggleToLight": "切浅色",
+      "share.toggleToDark": "切深色",
+      "share.toggleThemeTitle": "只换这张分享图的浅色/深色，页面主题不变",
       "share.optEyebrow": "显示话题眉标",
       "share.optEyebrowSub": "便于阅读者快速了解上下文",
       "share.privacyLabel": "隐私保护与打码",
-      "share.optHideUser": "隐藏提问者与时间",
-      "share.optHideUserSub": "匿名展示，隐去时间标识",
+      "share.optHideUser": "隐藏时间",
+      "share.optHideUserSub": "隐去眉标中的日期与时间",
       "share.optSanitize": "自动脱敏路径与敏感词",
       "share.optSanitizeSub": "遮蔽本地路径、密钥、IP 与环境变量",
       "share.redactIdle": "点击卡片任意段落可局部打码",
@@ -64,20 +70,19 @@
       "share.brandSub": "开源 · 本地优先",
       "share.brandUrlHint": "扫码查看开源项目",
       "share.stageHint": "点击卡片正文任意段可局部打码",
-      "share.pngPreviewHint": "右键可拷贝图片、长按可保存 · 纯前端本地绘制 2× PNG",
+      "share.pngPreviewHint": "右键可拷贝图片、长按可保存 · 纯前端本地绘制的高清 PNG",
       "share.pngAlt": "Calico 对话分享图预览",
       "share.redactModeBtn": "局部打码",
       "share.previewPng": "返回成图",
       "share.backToEdit": "局部打码",
       "share.copyBtn": "复制图片",
       "share.downloadBtn": "下载 PNG",
-      "share.copiedToast": "已复制 2× 高清 PNG 到剪贴板",
+      "share.copiedToast": "已复制高清 PNG 到剪贴板",
       "share.copyHttpFallback": "当前为 HTTP 链接，浏览器限制写入剪贴板，可右键预览图复制或点下载 PNG",
       "share.copyFallbackToast": "当前环境限制写入剪贴板，可右键预览图复制或点下载 PNG",
-      "share.downloadedToast": "已开始下载 2× 高清 PNG",
-      "share.iosSaveHint": "已生成 2× 高清 PNG，可长按图片存储到相册或点击下载",
+      "share.downloadedToast": "已开始下载高清 PNG",
+      "share.iosSaveHint": "已生成高清 PNG，可长按图片存储到相册或点击下载",
       "share.renderFailed": "生成分享图失败，请重试",
-      "share.anonUser": "提问者 · 已匿名",
       "share.badgeSingle": "单条摘录",
       "share.badgeMulti": "对话摘录",
       "share.qSeal": "问",
@@ -123,11 +128,17 @@
       "share.modeQASelection": "Q&A · Selection",
       "share.multiHint": "Pick nearby messages to include (up to {max})",
       "share.multiCount": "{n} messages",
+      "share.widthLabel": "Card width",
+      "share.widthStandard": "Standard 760px",
+      "share.widthWide": "Wide 920px",
+      "share.toggleToLight": "Light",
+      "share.toggleToDark": "Dark",
+      "share.toggleThemeTitle": "Switch light/dark for this image only; the page keeps its theme",
       "share.optEyebrow": "Show topic header",
       "share.optEyebrowSub": "Give readers quick context",
       "share.privacyLabel": "Privacy & redaction",
-      "share.optHideUser": "Hide author & time",
-      "share.optHideUserSub": "Anonymize prompt label and timestamps",
+      "share.optHideUser": "Hide timestamp",
+      "share.optHideUserSub": "Omit date and time from the header",
       "share.optSanitize": "Auto-mask paths & secrets",
       "share.optSanitizeSub": "Mask file paths, tokens, IPs & env vars",
       "share.redactIdle": "Click any block on the card to redact",
@@ -145,20 +156,19 @@
       "share.brandSub": "Open-source · Local-first",
       "share.brandUrlHint": "Scan to explore on GitHub",
       "share.stageHint": "Click any block to redact",
-      "share.pngPreviewHint": "Right-click to copy or long-press to save · 2× PNG rendered locally",
+      "share.pngPreviewHint": "Right-click to copy or long-press to save · HD PNG rendered locally",
       "share.pngAlt": "Calico conversation share image preview",
       "share.redactModeBtn": "Redact blocks",
       "share.previewPng": "Back to PNG",
       "share.backToEdit": "Redact blocks",
       "share.copyBtn": "Copy image",
       "share.downloadBtn": "Download PNG",
-      "share.copiedToast": "Copied 2× PNG to clipboard",
+      "share.copiedToast": "Copied HD PNG to clipboard",
       "share.copyHttpFallback": "HTTP connection blocks clipboard image write — right-click the preview image to copy or click Download PNG",
       "share.copyFallbackToast": "Clipboard image write is restricted here — right-click the preview image to copy or click Download PNG",
-      "share.downloadedToast": "Downloading 2× PNG",
-      "share.iosSaveHint": "2× PNG ready — long-press image to save or tap Download",
+      "share.downloadedToast": "Downloading HD PNG",
+      "share.iosSaveHint": "HD PNG ready — long-press image to save or tap Download",
       "share.renderFailed": "Failed to render share image",
-      "share.anonUser": "Anonymous",
       "share.badgeSingle": "Excerpt",
       "share.badgeMulti": "Thread excerpt",
       "share.qSeal": "Q",
@@ -212,6 +222,8 @@
   // Same-origin, document-relative so it resolves at the hub root.
   const CALICO_MARK_SRC = "icon.svg";
   const CALICO_MARK_IMG = `<img src="${CALICO_MARK_SRC}" alt="" aria-hidden="true">`;
+  const SUN_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></svg>`;
+  const MOON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>`;
   const STEP_DONE_SVG = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.4 6.2 5 8.8 9.7 3.6"/></svg>`;
   const STEP_ERR_SVG = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.1v3.4"/><circle cx="6" cy="9" r=".8" fill="currentColor" stroke="none"/></svg>`;
   const DETAILS_CHEV_SVG = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.4 6 7.6 9.2 4.4"/></svg>`;
@@ -539,164 +551,189 @@
   }
 
   /* ──────────────────────────────────────────────────────────────────────────
-     2. Calibrated 6 Coats × Light / Dark Swiss Broadsheet Palettes
+     2. Calibrated 6 Coats × Light / Dark Calico-Native Palettes
         All text, muted, accent, status, code-ln & QR contrasts strictly ≥ 4.5:1.
      ────────────────────────────────────────────────────────────────────────── */
+  const HL_PALETTES = {
+    light: {
+      c: "#6e6e68", k: "#b4234e", fn: "#6639ba", ty: "#0550ae",
+      s: "#116329", n: "#953800", pr: "#0a588a", m: "#8a4b08",
+      add: "#116329", del: "#b42318",
+    },
+    dark: {
+      c: "#7f7f7a", k: "#df7b89", fn: "#bea1ee", ty: "#7fb4e6",
+      s: "#84c78d", n: "#dfa05c", pr: "#96bde6", m: "#d4b062",
+      add: "#7ac789", del: "#e38c85",
+    },
+  };
+
   const PALETTE_PRESETS = {
     "border-calico": {
       light: {
-        bg: "#f7f5f0", bg2: "#efeae0", bg3: "#e6e0d4", stageBg: "#ebe8e0", cardBg: "#f7f5f0",
-        tableHead: "#f1ede4",
-        codePillBg: "#eeeae0", codePillBorder: "#d4cec1", codePillFg: "#1d1c1a", codePillRadius: 2,
-        ruleStrong: "#191816", ruleMid: "#8e897f", line: "#d8d3c8", line2: "#bfb9ac",
-        fg: "#141413", fg2: "#44423d", fg3: "#646159",
-        accent: "#b8332a", onAccent: "#fcfbf8",
-        ok: "#1d6a42", attn: "#9a4708", danger: "#b8332a",
-        codeBg: "#f1ede4", codeHead: "#e8e3d8", codeFg: "#1f1e1b", codeLn: "#635f57",
-        redactBg: "#e5e0d4", redactFg: "#524f47",
-        qrBg: "#fcfbf8", qrFg: "#141413", qrBorder: "#191816",
+        bg: "#ffffff", bg2: "#f7f7f6", bg3: "#efefed", stageBg: "#f2f2f0", cardBg: "#ffffff",
+        qBg: "#f7f7f6", qBorder: "#e9e9e6",
+        tableHead: "#f7f7f6",
+        codePillBg: "#f4f4f2", codePillBorder: "#e4e4e0", codePillFg: "#181816", codePillRadius: 5,
+        ruleStrong: "#111111", ruleMid: "#8e8e88", line: "#e9e9e6", line2: "#dcdcd8",
+        fg: "#111111", fg2: "#55554f", fg3: "#6b6b66",
+        accent: "#111111", onAccent: "#ffffff",
+        ok: "#1f7a4d", attn: "#9a4708", danger: "#b42318",
+        codeBg: "#f6f6f5", codeHead: "#efeff0", codeFg: "#1f2328", codeLn: "#6b6b66",
+        redactBg: "#ecece9", redactFg: "#55554f",
+        qrBg: "#ffffff", qrFg: "#111111", qrBorder: "#e4e4e0",
       },
       dark: {
-        bg: "#111113", bg2: "#1a1a1e", bg3: "#232329", stageBg: "#09090b", cardBg: "#111113",
-        tableHead: "#1a1a1e",
-        codePillBg: "#212127", codePillBorder: "#363640", codePillFg: "#efece4", codePillRadius: 2,
-        ruleStrong: "#d8d4cb", ruleMid: "#5b5853", line: "#2a2a31", line2: "#3d3d46",
-        fg: "#efece4", fg2: "#b6b2a8", fg3: "#918d84",
-        accent: "#d96255", onAccent: "#111113",
-        ok: "#62bf89", attn: "#e3a352", danger: "#e06c60",
-        codeBg: "#18181c", codeHead: "#212127", codeFg: "#e7e4dc", codeLn: "#949087",
-        redactBg: "#232329", redactFg: "#a6a298",
-        qrBg: "#c6c2b8", qrFg: "#111113", qrBorder: "#4e4c48",
+        bg: "#111113", bg2: "#151518", bg3: "#1b1b1f", stageBg: "#0a0a0c", cardBg: "#111113",
+        qBg: "#17171b", qBorder: "#26262b",
+        tableHead: "#18181c",
+        codePillBg: "#1c1c21", codePillBorder: "#2e2e36", codePillFg: "#ededeb", codePillRadius: 5,
+        ruleStrong: "#ededeb", ruleMid: "#52525b", line: "#26262b", line2: "#34343b",
+        fg: "#ededeb", fg2: "#a8a8a3", fg3: "#8c8c87",
+        accent: "#ededeb", onAccent: "#111113",
+        ok: "#5ec48c", attn: "#e0a258", danger: "#e38c85",
+        codeBg: "#161619", codeHead: "#1e1e23", codeFg: "#e0e0da", codeLn: "#8c8c87",
+        redactBg: "#202026", redactFg: "#a8a8a3",
+        qrBg: "#f7f7f6", qrFg: "#111113", qrBorder: "#34343b",
       },
     },
     shiba: {
       light: {
         bg: "#f9f3e6", bg2: "#f0e7d4", bg3: "#e7ddc8", stageBg: "#ede4d2", cardBg: "#f9f3e6",
+        qBg: "#f0e7d4", qBorder: "#ded2bc",
         tableHead: "#f2ead9",
-        codePillBg: "#eee4d0", codePillBorder: "#d3c4a9", codePillFg: "#241c15", codePillRadius: 2,
+        codePillBg: "#eee4d0", codePillBorder: "#d3c4a9", codePillFg: "#241c15", codePillRadius: 5,
         ruleStrong: "#281f17", ruleMid: "#8e7d69", line: "#ded2bc", line2: "#c7b698",
         fg: "#241c15", fg2: "#524436", fg3: "#6b5a49",
         accent: "#9e441f", onAccent: "#fffbf7",
         ok: "#246642", attn: "#9a4218", danger: "#b42318",
         codeBg: "#f2ead9", codeHead: "#e7ddc8", codeFg: "#2c2118", codeLn: "#665645",
         redactBg: "#e4d8c1", redactFg: "#544535",
-        qrBg: "#fcf9f1", qrFg: "#241c15", qrBorder: "#281f17",
+        qrBg: "#fcf9f1", qrFg: "#241c15", qrBorder: "#d3c4a9",
       },
       dark: {
         bg: "#181410", bg2: "#221c17", bg3: "#2b241e", stageBg: "#110e0b", cardBg: "#181410",
+        qBg: "#221c17", qBorder: "#312922",
         tableHead: "#221c17",
-        codePillBg: "#2a231d", codePillBorder: "#43382e", codePillFg: "#f1e9dc", codePillRadius: 2,
+        codePillBg: "#2a231d", codePillBorder: "#43382e", codePillFg: "#f1e9dc", codePillRadius: 5,
         ruleStrong: "#ded4c5", ruleMid: "#6b5e50", line: "#312922", line2: "#463b31",
         fg: "#f1e9dc", fg2: "#bfb1a0", fg3: "#9c8d7c",
         accent: "#d88354", onAccent: "#181410",
         ok: "#6eb588", attn: "#e3a054", danger: "#e3827a",
         codeBg: "#1f1a15", codeHead: "#29221c", codeFg: "#e9dfce", codeLn: "#9b8c7b",
         redactBg: "#2d251e", redactFg: "#b0a18f",
-        qrBg: "#ccc2b2", qrFg: "#181410", qrBorder: "#56493d",
+        qrBg: "#f7f7f6", qrFg: "#181410", qrBorder: "#463b31",
       },
     },
     husky: {
       light: {
         bg: "#f3f6fa", bg2: "#e8eff6", bg3: "#dfe7f1", stageBg: "#e6edf5", cardBg: "#f3f6fa",
+        qBg: "#e8eff6", qBorder: "#d4dfec",
         tableHead: "#ebf1f7",
-        codePillBg: "#e6edf5", codePillBorder: "#c5d3e3", codePillFg: "#141d27", codePillRadius: 2,
+        codePillBg: "#e6edf5", codePillBorder: "#c5d3e3", codePillFg: "#141d27", codePillRadius: 5,
         ruleStrong: "#172230", ruleMid: "#7d8ea3", line: "#d4dfec", line2: "#b9c8da",
         fg: "#141d27", fg2: "#404f61", fg3: "#56667a",
         accent: "#2c547e", onAccent: "#f9fbfe",
         ok: "#1e6652", attn: "#9a4708", danger: "#b42318",
         codeBg: "#ebf1f7", codeHead: "#dfe7f1", codeFg: "#1b2736", codeLn: "#536377",
         redactBg: "#dae3ee", redactFg: "#455568",
-        qrBg: "#fafcff", qrFg: "#141d27", qrBorder: "#172230",
+        qrBg: "#fafcff", qrFg: "#141d27", qrBorder: "#c5d3e3",
       },
       dark: {
         bg: "#10151c", bg2: "#18202b", bg3: "#202a38", stageBg: "#0a0e13", cardBg: "#10151c",
+        qBg: "#18202b", qBorder: "#242f3e",
         tableHead: "#18202b",
-        codePillBg: "#202a38", codePillBorder: "#344459", codePillFg: "#eaf0f7", codePillRadius: 2,
+        codePillBg: "#202a38", codePillBorder: "#344459", codePillFg: "#eaf0f7", codePillRadius: 5,
         ruleStrong: "#cfd9e6", ruleMid: "#53647a", line: "#242f3e", line2: "#35455b",
         fg: "#eaf0f7", fg2: "#aab9ca", fg3: "#8a9bae",
         accent: "#7ba6d4", onAccent: "#10151c",
         ok: "#63b49c", attn: "#e3a352", danger: "#e3827a",
         codeBg: "#161d27", codeHead: "#202a38", codeFg: "#dce6f2", codeLn: "#8c9db0",
         redactBg: "#222c3a", redactFg: "#9fb0c4",
-        qrBg: "#bec8d4", qrFg: "#10151c", qrBorder: "#45556b",
+        qrBg: "#f7f7f6", qrFg: "#10151c", qrBorder: "#35455b",
       },
     },
     "russian-blue": {
       light: {
         bg: "#f2f6f5", bg2: "#e6eeee", bg3: "#dde6e6", stageBg: "#e4eceb", cardBg: "#f2f6f5",
+        qBg: "#e6eeee", qBorder: "#d1dedd",
         tableHead: "#e9f0ef",
-        codePillBg: "#e4eceb", codePillBorder: "#c1d1d0", codePillFg: "#141f1e", codePillRadius: 2,
+        codePillBg: "#e4eceb", codePillBorder: "#c1d1d0", codePillFg: "#141f1e", codePillRadius: 5,
         ruleStrong: "#162423", ruleMid: "#798f8e", line: "#d1dedd", line2: "#b6c8c7",
         fg: "#141f1e", fg2: "#3e5150", fg3: "#536665",
         accent: "#285b56", onAccent: "#f8fcfb",
         ok: "#20674b", attn: "#9a4708", danger: "#b42318",
         codeBg: "#e9f0ef", codeHead: "#dde6e6", codeFg: "#1a2a28", codeLn: "#506362",
         redactBg: "#d7e2e1", redactFg: "#425554",
-        qrBg: "#f9fcfc", qrFg: "#141f1e", qrBorder: "#162423",
+        qrBg: "#f9fcfc", qrFg: "#141f1e", qrBorder: "#c1d1d0",
       },
       dark: {
         bg: "#101515", bg2: "#182121", bg3: "#202b2b", stageBg: "#0a0e0e", cardBg: "#101515",
+        qBg: "#182121", qBorder: "#243030",
         tableHead: "#182121",
-        codePillBg: "#202b2b", codePillBorder: "#354747", codePillFg: "#e9f1f1", codePillRadius: 2,
+        codePillBg: "#202b2b", codePillBorder: "#354747", codePillFg: "#e9f1f1", codePillRadius: 5,
         ruleStrong: "#cedbdb", ruleMid: "#516666", line: "#243030", line2: "#364848",
         fg: "#e9f1f1", fg2: "#a7b9b8", fg3: "#879b9a",
         accent: "#79b0a9", onAccent: "#101515",
         ok: "#66b593", attn: "#e3a352", danger: "#e3827a",
         codeBg: "#161e1e", codeHead: "#202b2b", codeFg: "#dae8e7", codeLn: "#8a9e9d",
         redactBg: "#222d2d", redactFg: "#9db1b0",
-        qrBg: "#bec9c8", qrFg: "#101515", qrBorder: "#455959",
+        qrBg: "#f7f7f6", qrFg: "#101515", qrBorder: "#364848",
       },
     },
     ragdoll: {
       light: {
         bg: "#f7f5fa", bg2: "#edeaf4", bg3: "#e5e0ef", stageBg: "#eae6f2", cardBg: "#f7f5fa",
+        qBg: "#edeaf4", qBorder: "#dcd7e8",
         tableHead: "#f0edf6",
-        codePillBg: "#ebe7f2", codePillBorder: "#cfc7de", codePillFg: "#1b1824", codePillRadius: 2,
+        codePillBg: "#ebe7f2", codePillBorder: "#cfc7de", codePillFg: "#1b1824", codePillRadius: 5,
         ruleStrong: "#201c2b", ruleMid: "#87809c", line: "#dcd7e8", line2: "#c3bbd4",
         fg: "#1b1824", fg2: "#4b465d", fg3: "#625c76",
         accent: "#544b79", onAccent: "#fcfbfe",
         ok: "#226655", attn: "#9a4708", danger: "#b42318",
         codeBg: "#f0edf6", codeHead: "#e5e0ef", codeFg: "#231f30", codeLn: "#5f5973",
         redactBg: "#e0daea", redactFg: "#4e4861",
-        qrBg: "#fcfbfe", qrFg: "#1b1824", qrBorder: "#201c2b",
+        qrBg: "#fcfbfe", qrFg: "#1b1824", qrBorder: "#cfc7de",
       },
       dark: {
         bg: "#13121a", bg2: "#1d1b27", bg3: "#262333", stageBg: "#0d0c12", cardBg: "#13121a",
+        qBg: "#1d1b27", qBorder: "#2b2838",
         tableHead: "#1d1b27",
-        codePillBg: "#262333", codePillBorder: "#3e3952", codePillFg: "#efecf6", codePillRadius: 2,
+        codePillBg: "#262333", codePillBorder: "#3e3952", codePillFg: "#efecf6", codePillRadius: 5,
         ruleStrong: "#d6d1e3", ruleMid: "#5d5773", line: "#2b2838", line2: "#3f3a52",
         fg: "#efecf6", fg2: "#b2acc4", fg3: "#928ca6",
         accent: "#a399ce", onAccent: "#13121a",
         ok: "#65b6a2", attn: "#e3a352", danger: "#e3827a",
         codeBg: "#1a1824", codeHead: "#252232", codeFg: "#e2ddf0", codeLn: "#948ea8",
         redactBg: "#282436", redactFg: "#a6a0bc",
-        qrBg: "#c6c2d1", qrFg: "#13121a", qrBorder: "#4c4761",
+        qrBg: "#f7f7f6", qrFg: "#13121a", qrBorder: "#3f3a52",
       },
     },
     "black-cat": {
       light: {
         bg: "#f5f5f7", bg2: "#eaeaf0", bg3: "#e3e3e9", stageBg: "#e8e8ee", cardBg: "#f5f5f7",
+        qBg: "#eaeaf0", qBorder: "#d8d8e0",
         tableHead: "#eeeef2",
-        codePillBg: "#e8e8ee", codePillBorder: "#cccdd6", codePillFg: "#121215", codePillRadius: 2,
+        codePillBg: "#e8e8ee", codePillBorder: "#cccdd6", codePillFg: "#121215", codePillRadius: 5,
         ruleStrong: "#141418", ruleMid: "#82828e", line: "#d8d8e0", line2: "#bebec9",
         fg: "#121215", fg2: "#44444d", fg3: "#5d5d67",
         accent: "#8c5c05", onAccent: "#fffdf8",
         ok: "#1f6647", attn: "#8c5c05", danger: "#b42318",
         codeBg: "#eeeef2", codeHead: "#e3e3e9", codeFg: "#1b1b21", codeLn: "#5b5b65",
         redactBg: "#dedee5", redactFg: "#4b4b54",
-        qrBg: "#fcfcfd", qrFg: "#121215", qrBorder: "#141418",
+        qrBg: "#fcfcfd", qrFg: "#121215", qrBorder: "#cccdd6",
       },
       dark: {
         bg: "#0e0e10", bg2: "#18181c", bg3: "#212127", stageBg: "#070709", cardBg: "#0e0e10",
+        qBg: "#18181c", qBorder: "#27272e",
         tableHead: "#18181c",
-        codePillBg: "#212127", codePillBorder: "#373742", codePillFg: "#f2f2ee", codePillRadius: 2,
+        codePillBg: "#212127", codePillBorder: "#373742", codePillFg: "#f2f2ee", codePillRadius: 5,
         ruleStrong: "#d6d6dc", ruleMid: "#5b5b66", line: "#27272e", line2: "#3b3b46",
         fg: "#f2f2ee", fg2: "#b4b4ba", fg3: "#909099",
         accent: "#dda642", onAccent: "#0e0e10",
         ok: "#64b58d", attn: "#dda642", danger: "#e3827a",
         codeBg: "#151519", codeHead: "#202026", codeFg: "#e6e6e2", codeLn: "#92929b",
         redactBg: "#23232a", redactFg: "#a4a4ad",
-        qrBg: "#c5c5cb", qrFg: "#0e0e10", qrBorder: "#4a4a55",
+        qrBg: "#f7f7f6", qrFg: "#0e0e10", qrBorder: "#3b3b46",
       },
     },
   };
@@ -707,24 +744,30 @@
     mono: '"SF Mono", "JetBrains Mono", "Noto Sans Mono", ui-monospace, Menlo, Consolas, monospace',
   };
 
-  function getActiveAppearance() {
+  function getActiveAppearance(themeOverride = "") {
     const root = typeof document !== "undefined" ? document.documentElement : null;
     const rawTheme = root?.dataset?.theme || "";
-    const isDark = rawTheme === "dark"
+    const globalDark = rawTheme === "dark"
       || (rawTheme !== "light" && typeof matchMedia === "function" && !!matchMedia("(prefers-color-scheme: dark)")?.matches);
+    const globalTheme = globalDark ? "dark" : "light";
+    const ov = (themeOverride === "light" || themeOverride === "dark") ? themeOverride : "";
+    const theme = ov || globalTheme;
+    const isDark = theme === "dark";
     const rawCoat = root?.dataset?.coat || "border-calico";
     const coat = Object.prototype.hasOwnProperty.call(PALETTE_PRESETS, rawCoat) ? rawCoat : "border-calico";
     const rawFont = root?.dataset?.font || "sans";
     const fontKey = Object.prototype.hasOwnProperty.call(FONT_STACKS, rawFont) ? rawFont : "sans";
-    return { theme: isDark ? "dark" : "light", isDark, coat, fontKey };
+    return { theme, isDark, globalTheme, isThemeOverridden: !!ov && ov !== globalTheme, coat, fontKey };
   }
 
-  function resolvePalette() {
-    const app = getActiveAppearance();
+  function resolvePalette(themeOverride = "") {
+    const app = getActiveAppearance(themeOverride);
     const base = Object.assign({}, PALETTE_PRESETS[app.coat][app.theme]);
     base.theme = app.theme;
     base.isDark = app.isDark;
     base.coat = app.coat;
+    base.hl = HL_PALETTES[app.theme];
+    base.info = app.isDark ? "#96bee6" : "#26507a";
     base.bodyFont = FONT_STACKS[app.fontKey] || FONT_STACKS.sans;
     base.monoFont = FONT_STACKS.mono;
     return base;
@@ -739,65 +782,130 @@
   /* ──────────────────────────────────────────────────────────────────────────
      3. Auto-Sanitization & Markdown Block / Inline AST Parser
      ────────────────────────────────────────────────────────────────────────── */
+  // Not \b: "_" would count as part of a word, and hide db_password= from it.
   const SENSITIVE_PATTERNS = [
     // API keys, bearer tokens, secret assignments
-    /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g,
-    /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,})\b/g,
-    /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd)\s*[:=]\s*[^\s,;'"`]+/gi,
+    /(?<![A-Za-z0-9])Bearer\s+[A-Za-z0-9._~+/=-]{8,}/g,
+    /(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{12,})(?![A-Za-z0-9])/g,
+    /(?<![A-Za-z0-9])(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd)\s*[:=]\s*[^\s,;'"`]+/gi,
     // Private & loopback IPs (with optional port)
-    /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|127\.0\.0\.1)(?::\d{1,5})?\b/g,
-    // Email addresses
-    /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+    /(?<![A-Za-z0-9])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|127\.0\.0\.1)(?::\d{1,5})?(?![A-Za-z0-9])/g,
+    // Email addresses, also several run together
+    /(?<![\w.%+@-])[\w.%+@-]*[\w.%+-]@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])/g,
     // File paths (Unix home/abs/relative repo paths & Windows drive paths)
     /(?:~\/|\/(?:Users|home|data\d*|var|etc|opt|srv|tmp|mnt)\/|\.\.?\/|(?:src|pkg|internal|cmd|web|app|lib|config|migration|scripts)\/)[\w@./:+~-]+/g,
     /[A-Za-z]:\\(?:[^\s\\'"`<>|]+\\)+[^\s\\'"`<>|]*/g,
     // Schema.table, git branch prefixes, env var assignments
-    /\bpublic\.[a-zA-Z_][\w]*/g,
-    /\b(?:feat|fix|chore|hotfix|release)\/[A-Za-z0-9._/-]+/g,
-    /\b[A-Z][A-Z0-9_]{3,}=[^\s,;'"`]+/g,
+    /(?<![A-Za-z0-9])public\.[a-zA-Z_][\w]*/g,
+    /(?<![A-Za-z0-9])(?:feat|fix|chore|hotfix|release)\/[A-Za-z0-9._/-]+/g,
+    /(?<![A-Za-z0-9_])_*[A-Z][A-Z0-9_]{3,}=[^\s,;'"`]+/g,
   ];
 
-  function splitSensitiveSegments(text, sanitize) {
-    const s = String(text ?? "");
-    if (!sanitize || !s) return [{ kind: "text", text: s }];
-    const ranges = [];
-    for (const re of SENSITIVE_PATTERNS) {
-      re.lastIndex = 0;
-      let m;
-      while ((m = re.exec(s)) !== null) {
-        if (!m[0]) break;
-        ranges.push([m.index, m.index + m[0].length]);
-      }
-    }
-    if (!ranges.length) return [{ kind: "text", text: s }];
+  function mergeRanges(ranges) {
     ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
     const merged = [];
     for (const r of ranges) {
-      if (!merged.length || r[0] > merged[merged.length - 1][1]) {
-        merged.push([r[0], r[1]]);
-      } else if (r[1] > merged[merged.length - 1][1]) {
-        merged[merged.length - 1][1] = r[1];
+      const prev = merged[merged.length - 1];
+      if (prev && r[0] <= prev[1]) prev[1] = Math.max(prev[1], r[1]);
+      else merged.push(r);
+    }
+    return merged;
+  }
+
+  function sensitiveRanges(text) {
+    const ranges = [];
+    for (const re of SENSITIVE_PATTERNS) {
+      re.lastIndex = 0;
+      for (let m; (m = re.exec(text));) {
+        const end = m.index + m[0].length;
+        ranges.push([m.index, end]);
+        // A value may run on over the next key: go back by the longest one ("client_secret:"), so as not to use it up.
+        re.lastIndex = Math.max(m.index + 1, end - 14);
       }
     }
+    return mergeRanges(ranges);
+  }
+
+  // The sensitive ranges of a text cut into tokens: matched on each token alone, and on the joined text, so markup
+  // between a key and its secret hides neither. Across markup a value ends with its pill, at Chinese punctuation,
+  // or where prose outside ASCII goes on after the markup (a quote stands in for these), or it would run on over prose.
+  // A mark that opens the value itself, password=“…”, ends nothing.
+  function tokenRanges(tokens) {
+    const ranges = [];
+    const add = (text, at) => {
+      const own = sensitiveRanges(text);
+      for (const [from, to] of own) ranges.push([at + from, at + to]);
+      return own;
+    };
+    let glued = ""; // words as they read once joined
+    let apart = []; // the same, but each token starts a word: "prod" and "password=" are two
+    let start = 0;
+    tokens.forEach((t, i) => {
+      const filled = add(t.text, start + glued.length).at(-1)?.[1] === t.text.length;
+      const last = apart.length - 1;
+      const prose = last >= 0 && t.kind === "text" && !t.link && !t.strike;
+      const text = prose ? t.text.replace(/[^\x00-\x7f（【「『《“]/, '"') : t.text;
+      if (last >= 0 && /[A-Za-z0-9]$/.test(apart[last]) && /^[A-Za-z0-9]/.test(text)) apart[last] = apart[last].slice(0, -1) + '"';
+      apart.push(text);
+      glued += text;
+      if (i < tokens.length - 1 && !(filled && isPillKind(t.kind))) return;
+      if (last >= 0) for (const reading of new Set([glued, apart.join("")])) {
+        add(reading.replace(/[，。；：、！？）】」』》”…—]|(?<![:=]\s*)[（【「『《“]/g, '"'), start);
+      }
+      start += glued.length;
+      glued = "";
+      apart = [];
+    });
+    return mergeRanges(ranges);
+  }
+
+  // Puts one mask(token) in place of each range of the tokens' joined text.
+  function maskRanges(tokens, ranges, mask) {
     const out = [];
     let pos = 0;
-    for (const [start, end] of merged) {
-      if (start > pos) out.push({ kind: "text", text: s.slice(pos, start) });
-      out.push({ kind: "masked", text: "•••" });
+    let ri = 0;
+    for (const tok of tokens) {
+      const end = pos + tok.text.length;
+      for (let p = pos; p < end;) {
+        while (ri < ranges.length && ranges[ri][1] <= p) ri++;
+        const [from, to] = ranges[ri] || [end, end];
+        if (p === from) out.push(mask(tok));
+        const next = Math.min(end, p < from ? from : to);
+        if (p < from) out.push({ ...tok, text: tok.text.slice(p - pos, next - pos) });
+        p = next;
+      }
       pos = end;
     }
-    if (pos < s.length) out.push({ kind: "text", text: s.slice(pos) });
     return out;
   }
+
+  function splitSensitiveSegments(text, sanitize) {
+    const seg = { kind: "text", text: String(text ?? "") };
+    const ranges = sanitize ? sensitiveRanges(seg.text) : [];
+    return ranges.length ? maskRanges([seg], ranges, () => ({ kind: "masked", text: "•••" })) : [seg];
+  }
+
+  const isPillKind = (kind) => kind === "code" || kind === "status";
 
   function isSensitiveInlineCode(code) {
     const c = String(code || "");
     if (!c) return false;
-    for (const re of SENSITIVE_PATTERNS) {
-      re.lastIndex = 0;
-      if (re.test(c)) return true;
+    return sensitiveRanges(c).length > 0 || /(?:^|\/)[A-Za-z0-9._-]+\.[a-z0-9]{1,5}:\d+$/i.test(c) || /^(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+/.test(c);
+  }
+
+  // A code or status pill that holds any of a secret is masked whole.
+  function maskInlineTokens(tokens) {
+    const ranges = tokenRanges(tokens);
+    const pills = [];
+    let pos = 0;
+    let ri = 0;
+    for (const t of tokens) {
+      const end = pos + t.text.length;
+      while (ranges[ri]?.[1] <= pos) ri++;
+      if (isPillKind(t.kind) && (ranges[ri]?.[0] < end || isSensitiveInlineCode(t.text))) pills.push([pos, end]);
+      pos = end;
     }
-    return /(?:^|\/)[A-Za-z0-9._-]+\.[a-z0-9]{1,5}:\d+$/i.test(c) || /^(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+/.test(c);
+    return maskRanges(tokens, mergeRanges([...ranges, ...pills]), () => ({ kind: "masked", text: "•••" }));
   }
 
   function tokenizeInline(raw, sanitize = false, baseStyle = null, depth = 0) {
@@ -815,22 +923,10 @@
     };
     const pushPlain = (str, st = style) => {
       if (!str) return;
-      const kind = makeTextKind(st);
-      if (!sanitize) {
-        tokens.push(applyStyleFlags({ kind, text: str }, st));
-        return;
-      }
-      for (const seg of splitSensitiveSegments(str, true)) {
-        if (seg.kind === "masked") tokens.push({ kind: "masked", text: "•••" });
-        else if (seg.text) tokens.push(applyStyleFlags({ kind, text: seg.text }, st));
-      }
+      tokens.push(applyStyleFlags({ kind: makeTextKind(st), text: str }, st));
     };
     const pushCode = (code, st = style) => {
-      if (sanitize && isSensitiveInlineCode(code)) {
-        tokens.push({ kind: "masked", text: "•••" });
-      } else {
-        tokens.push(applyStyleFlags({ kind: "code", text: code }, st));
-      }
+      tokens.push(applyStyleFlags({ kind: "code", text: code }, st));
     };
     const pushNested = (inner, nextStyle) => {
       if (!inner) return;
@@ -842,8 +938,8 @@
         tokens.push(tok);
       }
     };
-    // Match: `code` | <kbd>key</kbd> | [image:path] | ![alt](target) | [label](target) | ***bold+italic*** | **`code`** | **bold** | __bold__ | *italic* | ~~strike~~
-    const re = /`([^`\n]+)`|<kbd>([^<\n]+)<\/kbd>|\[image:([^\]]+)\]|!\[([^\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*\*([^*\n]+)\*\*\*|\*\*`([^`\n]+)`\*\*|\*\*((?:(?!\*\*).)+?)\*\*|__([^_\n]+)__|(?<![\w*])\*([^*\n]+)\*(?![\w*])|~~([^~\n]+)~~/gi;
+    // Match: `code` | <kbd>key</kbd> | [image:path] | ![alt](target) | [label](target) | ***bold+italic*** | **`code`** | **bold** | __bold__ | *italic* | ~~strike~~ | [!ok:label]
+    const re = /`([^`\n]+)`|<kbd>([^<\n]+)<\/kbd>|\[image:([^\]]+)\]|!\[([^\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[(?!!(?:ok|warn|danger|info):[ \t]*[^\s\[\]`][^\[\]\n`]{0,47}?[ \t]*\])([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*\*([^*\n]+)\*\*\*|\*\*`([^`\n]+)`\*\*|\*\*((?:(?!\*\*).)+?)\*\*|__([^_\n]+)__|(?<![\w*])\*([^*\n]+)\*(?![\w*])|~~([^~\n]+)~~|(?<!!)\[!(ok|warn|danger|info):[ \t]*([^\s\[\]`][^\[\]\n`]{0,47}?)[ \t]*\]/gi;
     let last = 0;
     let m;
     while ((m = re.exec(s)) !== null) {
@@ -877,29 +973,41 @@
         pushNested(m[12], { ...style, italic: true });
       } else if (m[13] !== undefined) {
         pushNested(m[13], { ...style, strike: true });
+      } else if (m[14] !== undefined) {
+        tokens.push(applyStyleFlags({ kind: "status", tone: m[14].toLowerCase(), text: m[15] }, style));
       }
       last = re.lastIndex;
     }
     if (last < s.length) pushPlain(s.slice(last), style);
-    return tokens;
+    return sanitize && !depth ? maskInlineTokens(tokens) : tokens;
   }
 
   function plainInlineText(raw, sanitize = false) {
     return tokenizeInline(raw, sanitize).map((tok) => (tok.kind === "masked" ? "[•••]" : tok.text)).join("");
   }
 
+  const MASK_HTML = `<span class="sc-sens-mask" aria-label="masked">•••</span>`;
+
+  // Where the PNG draws words only: the topic line and metrics.
+  function renderPlainHtml(raw, sanitize = false) {
+    return tokenizeInline(raw, sanitize).map((tok) => (tok.kind === "masked" ? MASK_HTML : esc(tok.text))).join("");
+  }
+
+  // A line may break after an inline-block, even before the punctuation that belongs to it: keep them in one span.
+  const PILL_TAIL_RE = /(?:<(?:strong|em|del|span class="sc-link")>)*<span class="sc-(?:status|sens-mask)[^>]*>[^<]*<\/span>(?:<\/\w+>)*[：:、，,。.;；）)！？!?】》」』”’—]+/g;
+
   function renderInlineHtml(raw, sanitize = false) {
     return tokenizeInline(raw, sanitize).map((tok) => {
-      if (tok.kind === "masked") return `<span class="sc-sens-mask" aria-label="masked">•••</span>`;
+      if (tok.kind === "masked") return MASK_HTML;
       let out = tok.kind === "code"
         ? `<code class="sc-inline-code">${esc(tok.text)}</code>`
-        : esc(tok.text);
+        : (tok.kind === "status" ? `<span class="sc-status is-${tok.tone}">${esc(tok.text)}</span>` : esc(tok.text));
       if (tok.link) out = `<span class="sc-link">${out}</span>`;
       if (tok.strike) out = `<del>${out}</del>`;
       if (tok.italic || tok.kind === "italic") out = `<em>${out}</em>`;
       if (tok.bold || tok.kind === "bold") out = `<strong>${out}</strong>`;
       return out;
-    }).join("");
+    }).join("").replace(PILL_TAIL_RE, `<span class="sc-nw">$&</span>`);
   }
 
   function calloutLabel(kind) {
@@ -908,14 +1016,349 @@
     return tr(`md.callout.${k}`, fallbacks[k] || "说明");
   }
 
-  function renderCodeLineHtml(raw, sanitize = false) {
-    if (!sanitize) return esc(raw);
-    return splitSensitiveSegments(raw, true).map((seg) => (
-      seg.kind === "masked"
-        ? `<span class="sc-sens-mask" aria-label="masked">•••</span>`
-        : esc(seg.text)
-    )).join("");
+  /* ──────────────────────────────────────────────────────────────────────────
+     3a. Lightweight Syntax Highlighter (aligned with Calico --hl-* palette)
+     ────────────────────────────────────────────────────────────────────────── */
+  const CODE_LANG_MAP = {
+    go: "go", golang: "go", gomod: "go",
+    py: "py", python: "py", python3: "py",
+    js: "js", javascript: "js", mjs: "js", cjs: "js", node: "js",
+    ts: "ts", typescript: "ts", jsx: "jsx", tsx: "tsx",
+    sql: "sql", mysql: "sql", postgres: "sql", postgresql: "sql", sqlite: "sql", hive: "sql", sparksql: "sql",
+    json: "json", jsonc: "json", json5: "json",
+    yaml: "yaml", yml: "yaml",
+    sh: "sh", bash: "sh", zsh: "sh", shell: "sh", console: "sh", env: "sh",
+    html: "html", htm: "html", xml: "xml", svg: "xml",
+    css: "css", scss: "css", less: "css",
+    diff: "diff", patch: "diff",
+    rs: "rust", rust: "rust",
+    java: "java", kt: "java", kotlin: "java",
+    c: "c", h: "c", cpp: "cpp", "c++": "cpp", cc: "cpp", hpp: "cpp", proto: "cpp",
+    toml: "toml", ini: "toml",
+    dockerfile: "dockerfile", docker: "dockerfile",
+    makefile: "makefile", make: "makefile",
+    md: "md", markdown: "md",
+  };
+
+  function detectShareCodeLang(raw) {
+    const tag = String(raw || "").trim().split(/[\s{:]/)[0].toLowerCase().replace(/^language-/, "");
+    return CODE_LANG_MAP[tag] || "";
   }
+
+  const scWordSet = (s) => new Set(s.trim().split(/\s+/));
+  function scWordCls(kw, ty, cn, { ci = false, pascal = true, calls = true } = {}) {
+    const kS = scWordSet(kw), tS = ty ? scWordSet(ty) : null, cS = cn ? scWordSet(cn) : null;
+    return (tok, src, idx) => {
+      const w = ci ? tok.toLowerCase() : tok;
+      if (kS.has(w)) return "k";
+      if (cS?.has(w)) return "n";
+      if (tS?.has(w)) return "ty";
+      if (calls) {
+        let j = idx + tok.length;
+        while (j < src.length && (src[j] === " " || src[j] === "\t")) j++;
+        if (src[j] === "(") return "fn";
+      }
+      if (pascal && /^[A-Z][A-Za-z0-9_]*$/.test(tok)) return "ty";
+      return "";
+    };
+  }
+
+  const SC_P_CL = "//[^\\n]*";
+  const SC_P_CB = "\\/\\*[\\s\\S]*?(?:\\*\\/|$)";
+  const SC_P_HASH = "#[^\\n]*";
+  const SC_P_DQ = '"(?:\\\\[\\s\\S]|[^"\\\\\\n])*"?';
+  const SC_P_SQ = "'(?:\\\\[\\s\\S]|[^'\\\\\\n])*'?";
+  const SC_P_TPL = "`(?:\\\\[\\s\\S]|[^`\\\\])*`?";
+  const SC_P_NUM = "-?\\b(?:0[xX][0-9a-fA-F_]+|0[bBoO][0-9_]+|\\d[\\d_]*(?:\\.[\\d_]+)?(?:[eE][+-]?\\d+)?i?)\\b";
+  const SC_P_ID = "[A-Za-z_$][\\w$]*";
+  const SC_GRAMMARS = {};
+
+  function getShareCodeGrammar(id) {
+    if (!id) return null;
+    if (SC_GRAMMARS[id]) return SC_GRAMMARS[id];
+    let rules = null;
+    let flags = "gm";
+    const jsWords = scWordCls(
+      "as async await break case catch class const continue debugger default delete do else enum export extends finally for from function get if implements import in instanceof interface keyof let namespace new of private protected public readonly return satisfies set static super switch throw try type typeof var void while yield",
+      "any bigint boolean never number object string symbol unknown Promise Map Set Array Record Partial Omit Pick Readonly",
+      "true false null undefined NaN Infinity this"
+    );
+    switch (id) {
+      case "go":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: "`[^`]*`?", cls: "s" }, { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: SC_P_ID, cls: scWordCls(
+            "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var module require replace exclude",
+            "any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr",
+            "true false nil iota"
+          ) },
+        ];
+        break;
+      case "py":
+        rules = [
+          { pat: SC_P_HASH, cls: "c" },
+          { pat: '(?:[fFrRbBuU]{1,2})?(?:"""[\\s\\S]*?(?:"""|$)|\'\'\'[\\s\\S]*?(?:\'\'\'|$))', cls: "s" },
+          { pat: "(?:[fFrRbBuU]{1,2})?(?:" + SC_P_DQ + "|" + SC_P_SQ + ")", cls: "s" },
+          { pat: "@[A-Za-z_][\\w.]*", cls: "m" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: "[A-Za-z_][\\w]*", cls: scWordCls(
+            "and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield",
+            "bool bytes callable dict float frozenset int list object set slice str tuple type Exception ValueError TypeError KeyError RuntimeError OSError",
+            "True False None self cls"
+          ) },
+        ];
+        break;
+      case "js": case "ts": case "jsx": case "tsx":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: SC_P_TPL, cls: "s" }, { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          ...(id === "jsx" || id === "tsx" ? [{ pat: "<\\/?[A-Za-z][\\w.]*(?=\\s|\\/|\\>)", cls: "ty" }] : []),
+          { pat: "@[A-Za-z_$][\\w$.]*", cls: "m" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: SC_P_ID, cls: jsWords },
+        ];
+        break;
+      case "sql":
+        rules = [
+          { pat: "--[^\\n]*", cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: "'(?:''|\\\\[\\s\\S]|[^'])*'?", cls: "s" }, { pat: SC_P_DQ, cls: "pr" }, { pat: "`[^`]*`?", cls: "pr" },
+          { pat: "\\$\\d+|:[A-Za-z_]\\w*", cls: "m" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: "[A-Za-z_]\\w*", cls: scWordCls(
+            "select from where and or not in exists is as join left right inner outer full cross lateral on using group by order asc desc nulls first last having limit offset union all except intersect insert into values update set delete create alter drop replace truncate table view index database schema temp temporary if case when then else end with recursive distinct over partition rows range between preceding following unbounded current row primary key foreign references default unique check constraint begin commit rollback pragma explain analyze unnest concurrently",
+            "int integer bigint smallint tinyint text varchar char nvarchar boolean bool date time timestamp timestamptz datetime float double real decimal numeric json jsonb blob bytea uuid serial array map struct string",
+            "null true false",
+            { ci: true, pascal: false, calls: true }
+          ) },
+        ];
+        break;
+      case "json":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: SC_P_DQ, cls: (tok, src, idx) => {
+            let j = idx + tok.length;
+            while (j < src.length && (src[j] === " " || src[j] === "\t" || src[j] === "\n" || src[j] === "\r")) j++;
+            return src[j] === ":" ? "pr" : "s";
+          } },
+          { pat: "\\b(?:true|false|null)\\b", cls: "n" },
+          { pat: "-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b", cls: "n" },
+        ];
+        break;
+      case "yaml":
+        rules = [
+          { pat: "(?:^|[ \\t])#[^\\n]*", cls: "c", keepLead: true },
+          { pat: "^[ \\t]*(?:-[ \\t]+)?[A-Za-z0-9_.\\-]+(?=\\s*:(?:\\s|$))", cls: "pr", splitPrefix: /^([ \t]*(?:-[ \t]+)?)(.*)$/ },
+          { pat: SC_P_DQ, cls: "s" }, { pat: "'(?:''|[^'\\n])*'?", cls: "s" },
+          { pat: "[&*][\\w-]+|![\\w/-]+", cls: "m" },
+          { pat: "\\b(?:true|false|null|yes|no|on|off)\\b", cls: "n" },
+          { pat: "-?\\b\\d+(?:\\.\\d+)?\\b", cls: "n" },
+        ];
+        break;
+      case "sh":
+        rules = [
+          { pat: "^#![^\\n]*", cls: "m" },
+          { pat: "(?:^|[ \\t;&|()])#[^\\n]*", cls: "c", keepLead: true },
+          { pat: '"(?:\\\\[\\s\\S]|[^"\\\\])*"?', cls: "s" }, { pat: "'[^']*'", cls: "s" },
+          { pat: "\\$(?:\\{[^}\\n]+\\}|\\([^)\\n]*\\)|[A-Za-z_]\\w*|[0-9?!@#$*_-])", cls: "m" },
+          { pat: "(?:^|[ \\t])--?[A-Za-z0-9][\\w-]*", cls: "pr", keepLead: true },
+          { pat: "\\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|select|return|exit|break|continue|export|local|readonly|declare|typeset|set|unset|shift|source|trap|exec|eval)\\b", cls: "k" },
+          { pat: "\\b(?:echo|printf|cd|pwd|test|read|kill|wait|true|false)\\b", cls: "fn" },
+          { pat: "-?\\b\\d+\\b", cls: "n" },
+        ];
+        break;
+      case "html": case "xml":
+        rules = [
+          { pat: "<!--[\\s\\S]*?(?:-->|$)", cls: "c" },
+          { pat: "<![^>]*>", cls: "m" },
+          { pat: "<\\/?[A-Za-z][\\w:-]*|\\/?\\>", cls: "ty" },
+          { pat: '"[^"]*"|\'[^\']*\'', cls: "s" },
+          { pat: "[\\w:-]+(?=\\s*=)", cls: "pr" },
+          { pat: "&[A-Za-z0-9#]+;", cls: "n" },
+        ];
+        break;
+      case "css":
+        rules = [
+          { pat: SC_P_CB, cls: "c" }, { pat: SC_P_CL, cls: "c" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          { pat: "@[\\w-]+", cls: "k" },
+          { pat: "--[\\w-]+", cls: "m" },
+          { pat: "#[0-9a-fA-F]{3,8}\\b", cls: "n" },
+          { pat: "[a-zA-Z-]+(?=\\s*:)", cls: "pr" },
+          { pat: "-?\\b\\d+(?:\\.\\d+)?(?:px|em|rem|dvh|svh|vh|vw|%|s|ms|deg|fr|ch)?\\b", cls: "n" },
+          { pat: "\\b(?:var|calc|min|max|clamp|color-mix|light-dark|linear-gradient|radial-gradient|url|rgb|rgba|hsl|hsla)(?=\\()", cls: "fn" },
+        ];
+        break;
+      case "diff":
+        rules = [
+          { pat: "^(?:diff |index |--- |\\+\\+\\+ )[^\\n]*", cls: "m" },
+          { pat: "^@@[^\\n]*", cls: "fn" },
+          { pat: "^\\+[^\\n]*", cls: "add" },
+          { pat: "^-[^\\n]*", cls: "del" },
+        ];
+        break;
+      case "md":
+        rules = [
+          { pat: "^#{1,6}\\s[^\\n]*", cls: "fn" },
+          { pat: "`[^`\\n]+`", cls: "s" },
+          { pat: "\\*\\*[^*\\n]+\\*\\*", cls: "k" },
+          { pat: "\\[[^\\]\\n]+\\]\\([^)\\n]+\\)", cls: "ty" },
+          { pat: "^>\\s[^\\n]*", cls: "c" },
+        ];
+        break;
+      case "rust":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: "#!?\\[[^\\]\\n]*\\]", cls: "m" },
+          { pat: 'r#*"[\\s\\S]*?"#*', cls: "s" }, { pat: SC_P_DQ, cls: "s" },
+          { pat: "'(?:\\\\.|[^'\\\\\\n])'", cls: "s" },
+          { pat: "'[a-zA-Z_]\\w*\\b", cls: "m" },
+          { pat: "\\b[a-z_]\\w*!", cls: "m" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: "[A-Za-z_]\\w*", cls: scWordCls(
+            "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while",
+            "bool char f32 f64 i8 i16 i32 i64 i128 isize str u8 u16 u32 u64 u128 usize String Vec Option Result Box Rc Arc Cow",
+            "true false None Some Ok Err"
+          ) },
+        ];
+        break;
+      case "java":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          { pat: "@[A-Za-z_][\\w.]*", cls: "m" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: SC_P_ID, cls: scWordCls(
+            "abstract assert break case catch class const continue default do else enum extends final finally for fun goto if implements import in instanceof interface internal native new object open override package private protected public record return sealed static strictfp super suspend switch synchronized throw throws transient try val var volatile when while yield",
+            "boolean byte char double float int long short void String List Map Set Optional Object Integer Long Double Boolean",
+            "true false null this"
+          ) },
+        ];
+        break;
+      case "c": case "cpp":
+        rules = [
+          { pat: SC_P_CL, cls: "c" }, { pat: SC_P_CB, cls: "c" },
+          { pat: "^[ \\t]*#[ \\t]*[a-zA-Z_]\\w*[^\\n]*", cls: "m" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          { pat: SC_P_NUM, cls: "n" },
+          { pat: "[A-Za-z_]\\w*", cls: scWordCls(
+            "alignas alignof auto break case catch class co_await co_return co_yield constexpr consteval constinit const const_cast continue decltype default delete do dynamic_cast else enum explicit export extern final for friend goto if inline mutable namespace new noexcept operator override private protected public register reinterpret_cast requires return sizeof static static_assert static_cast struct switch template thread_local throw try typedef typeid typename union using virtual volatile while message service rpc repeated optional required",
+            "bool char char8_t char16_t char32_t double float int long short signed size_t ssize_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t uintptr_t ptrdiff_t void wchar_t string vector map unordered_map set unique_ptr shared_ptr bytes",
+            "true false nullptr NULL this"
+          ) },
+        ];
+        break;
+      case "toml":
+        rules = [
+          { pat: SC_P_HASH, cls: "c" },
+          { pat: "^[ \\t]*\\[\\[?[^\\]\\n]+\\]\\]?", cls: "ty" },
+          { pat: '"""[\\s\\S]*?(?:"""|$)|\'\'\'[\\s\\S]*?(?:\'\'\'|$)', cls: "s" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: "'[^'\\n]*'?", cls: "s" },
+          { pat: "^[ \\t]*[A-Za-z0-9_.-]+(?=\\s*=)", cls: "pr" },
+          { pat: "\\b(?:true|false)\\b", cls: "n" },
+          { pat: SC_P_NUM, cls: "n" },
+        ];
+        break;
+      case "dockerfile":
+        rules = [
+          { pat: SC_P_HASH, cls: "c" },
+          { pat: "^[ \\t]*(?:FROM|RUN|CMD|LABEL|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL|AS)\\b", cls: "k" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+          { pat: "\\$(?:\\{[^}\\n]+\\}|[A-Za-z_]\\w*)", cls: "m" },
+          { pat: "(?:^|[ \\t])--[A-Za-z0-9][\\w=-]*", cls: "pr", keepLead: true },
+          { pat: SC_P_NUM, cls: "n" },
+        ];
+        flags = "gim";
+        break;
+      case "makefile":
+        rules = [
+          { pat: SC_P_HASH, cls: "c" },
+          { pat: "^[A-Za-z0-9_.\\-/]+(?=\\s*:[^=])", cls: "fn" },
+          { pat: "^[ \\t]*(?:include|-include|ifeq|ifneq|ifdef|ifndef|else|endif|export|unexport|override|define|endef|\\.PHONY|\\.DEFAULT_GOAL)\\b", cls: "k" },
+          { pat: "^[ \\t]*[A-Za-z_]\\w*(?=\\s*[:+?]?=)", cls: "pr" },
+          { pat: "\\$(?:\\([^)\\n]+\\)|\\{[^}\\n]+\\}|[@<^?*+%|])", cls: "m" },
+          { pat: SC_P_DQ, cls: "s" }, { pat: SC_P_SQ, cls: "s" },
+        ];
+        break;
+    }
+    if (!rules) return null;
+    const compiled = { re: new RegExp(rules.map((r) => "(" + r.pat + ")").join("|"), flags), rules };
+    SC_GRAMMARS[id] = compiled;
+    return compiled;
+  }
+
+  function tokenizeCodeBlock(rawLines, lang) {
+    const linesArr = Array.isArray(rawLines) ? rawLines.map((s) => String(s ?? "")) : [];
+    const langId = detectShareCodeLang(lang);
+    const grammar = getShareCodeGrammar(langId);
+    if (!grammar || !linesArr.length) {
+      return linesArr.map((txt) => (txt ? [{ text: txt, cls: "" }] : []));
+    }
+    const src = linesArr.join("\n");
+    const spans = [];
+    const pushSpan = (text, cls) => {
+      if (!text) return;
+      if (spans.length && spans[spans.length - 1].cls === cls) {
+        spans[spans.length - 1].text += text;
+      } else {
+        spans.push({ text, cls });
+      }
+    };
+    let pos = 0;
+    for (const m of src.matchAll(grammar.re)) {
+      if (m.index > pos) pushSpan(src.slice(pos, m.index), "");
+      const tok = m[0];
+      if (!tok) continue;
+      let g = 0;
+      while (g < grammar.rules.length && m[g + 1] === undefined) g++;
+      const r = grammar.rules[g];
+      if (r?.splitPrefix) {
+        const pm = r.splitPrefix.exec(tok);
+        if (pm) {
+          pushSpan(pm[1], "");
+          pushSpan(pm[2], r.cls || "");
+        } else {
+          pushSpan(tok, r.cls || "");
+        }
+      } else if (r?.keepLead && tok.length > 1 && /[ \t;&|()]/.test(tok[0])) {
+        pushSpan(tok[0], "");
+        pushSpan(tok.slice(1), typeof r.cls === "function" ? r.cls(tok.slice(1), src, m.index + 1) : (r.cls || ""));
+      } else {
+        const cls = typeof r?.cls === "function" ? r.cls(tok, src, m.index) : (r?.cls || "");
+        pushSpan(tok, cls);
+      }
+      pos = m.index + tok.length;
+    }
+    if (pos < src.length) pushSpan(src.slice(pos), "");
+
+    const perLine = [[]];
+    for (const sp of spans) {
+      const parts = sp.text.split("\n");
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) perLine.push([]);
+        if (parts[i]) perLine[perLine.length - 1].push({ text: parts[i], cls: sp.cls });
+      }
+    }
+    while (perLine.length < linesArr.length) perLine.push([]);
+    return perLine;
+  }
+
+  function sanitizeCodeTokens(rawLine, tokens, sanitize = false, maskText = "[•••]") {
+    const base = Array.isArray(tokens) ? tokens : (rawLine ? [{ text: String(rawLine), cls: "" }] : []);
+    if (!sanitize || !rawLine) return base;
+    return maskRanges(base, sensitiveRanges(String(rawLine)), () => ({ text: maskText, cls: "masked" }));
+  }
+
+  function renderCodeLineHtml(raw, sanitize = false, tokens = null) {
+    const safeToks = sanitizeCodeTokens(raw, tokens || (raw ? [{ text: String(raw), cls: "" }] : []), sanitize, "•••");
+    return safeToks.map((t) => {
+      if (t.cls === "masked") return MASK_HTML;
+      return t.cls ? `<span class="sc-hl-${t.cls}">${esc(t.text)}</span>` : esc(t.text);
+    }).join("");
+  }
+
+  const METRIC_TONES = new Map([["ok", "pos"], ["warn", "warn"], ["danger", "neg"], ["info", "info"]]);
 
   function parseMetricsBlock(raw) {
     const items = [];
@@ -923,13 +1366,21 @@
       const line = rawLine.trim().replace(/^[-*•]\s+/, "");
       if (!line) continue;
       if (/^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test(line)) continue;
-      let label = "", value = "", delta = "";
+      let label = "", value = "", delta = "", explicitTone = "";
       if (line.includes("|")) {
         const parts = line.replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((s) => s.trim().replace(/\\\|/g, "|"));
         if (parts.length < 2) continue;
         label = parts[0];
         value = parts[1];
-        delta = parts.slice(2).filter(Boolean).join(" · ");
+        let tail = parts.slice(2);
+        if (parts.length >= 4) {
+          const maybeTone = METRIC_TONES.get(tail[tail.length - 1].toLowerCase());
+          if (maybeTone) {
+            explicitTone = maybeTone;
+            tail = tail.slice(0, -1);
+          }
+        }
+        delta = tail.filter(Boolean).join(" · ");
       } else {
         const cm = line.match(/^([^:：]+?)\s*[:：]\s*(.+)$/);
         if (!cm) continue;
@@ -938,7 +1389,9 @@
       }
       if (!label || !value) continue;
       const d = delta.trim();
-      const tone = /^(?:[+↑▲↗])/.test(d) ? "pos" : (/^(?:[-−↓▼↘])/.test(d) ? "neg" : "");
+      // Do NOT mechanically paint '-' deltas red (e.g. "-34.2% bundle size" is a positive win).
+      // Keep '-' neutral muted gray by default unless explicitly marked danger.
+      const tone = explicitTone || (/^(?:[↑▲↗]|[+]\s*[\d$¥€£])/.test(d) ? "pos" : "");
       items.push({ label, value, delta: d, tone });
     }
     return items.length ? items : null;
@@ -1087,6 +1540,41 @@
 
   function isTableSepLine(line) {
     return /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$/.test(line);
+  }
+
+  const SC_NUMERIC_CELL_RE = /^(?:[+-−~≈<>≤≥]?\s*\d[\d,._]*(?:\s*[-–~\/]\s*\d[\d,._]*)?\s*(?:%|‰|[KMGTP]i?B|B|[mun]?s(?:\/op)?|min|h|d|px|fps|qps|rps|tok\/s|[KMG]|x|×|\+)?(?:\s*[（(]\s*[+-−]?\d[\d,._]*%?\s*[）)])?|[-–—]|n\/a)$/i;
+  const SC_CJK_TEXT_RE = /[\u3400-\u9fff]/;
+
+  const STATUS_TAG_RE = /\[!(?:ok|warn|danger|info):([^\[\]\n]+)\]/gi;
+
+  function stripTableCellMarkdown(raw) {
+    return String(raw || "")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(STATUS_TAG_RE, "$1")
+      .replace(/\*\*|__|~~|\*/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function normalizeTableAligns(aligns, rows) {
+    if (!Array.isArray(aligns)) return [];
+    const safeRows = Array.isArray(rows) ? rows : [];
+    return aligns.map((align, ci) => {
+      if (align !== "right") return align === "center" ? "center" : "left";
+      let nonEmpty = 0;
+      let numeric = 0;
+      let prose = 0;
+      for (const row of safeRows) {
+        const cell = row && Array.isArray(row.cells) ? String(row.cells[ci] || "").trim() : "";
+        if (!cell) continue;
+        nonEmpty++;
+        const plain = stripTableCellMarkdown(cell);
+        if (SC_NUMERIC_CELL_RE.test(plain)) numeric++;
+        else if (SC_CJK_TEXT_RE.test(plain) || /\s/.test(plain)) prose++;
+      }
+      if (nonEmpty > 0 && prose > 0 && numeric / nonEmpty < 0.75) return "left";
+      return "right";
+    });
   }
 
   function parseTableAligns(line, colCount) {
@@ -1289,7 +1777,10 @@
           out += fallback || varMap["--calico-fg"];
           changed = true;
         } else {
-          out += s.slice(i, j + 1);
+          // The SVG's own property: keep it, and go on into its fallback.
+          out += s.slice(i, start);
+          i = start;
+          continue;
         }
         i = j + 1;
       }
@@ -1315,7 +1806,8 @@
         try { return String.fromCodePoint(cp); } catch { return ""; }
       })
       .replace(/\\([^\n\f0-9a-fA-F])/g, "$1");
-    return stripComments(decodeEscapes(stripComments(s)));
+    // An escaped backslash must not leave an escape for the browser to read past the checks.
+    return stripComments(decodeEscapes(stripComments(s))).replace(/\\/g, "");
   }
 
   function splitCssTopLevel(str, sep) {
@@ -1371,8 +1863,9 @@
     for (const part of splitCssTopLevel(norm, ";")) {
       const idx = part.indexOf(":");
       if (idx <= 0) continue;
-      const prop = part.slice(0, idx).trim().toLowerCase();
-      if (!SVG_STATIC_STYLE_PROPS.has(prop)) continue;
+      const name = part.slice(0, idx).trim(), custom = /^--[\w-]+$/.test(name);
+      const prop = custom ? name : name.toLowerCase(); // a custom property's name is case-sensitive
+      if (!custom && !SVG_STATIC_STYLE_PROPS.has(prop)) continue;
       let val = part.slice(idx + 1).trim().replace(/\s*!important\s*$/i, "").trim();
       if (!val || /[{};<>&]/.test(val) || hasUnsafeSvgUri(val)) continue;
       const urlChecked = sanitizeSvgUrlRefs(val, scopeId);
@@ -1383,7 +1876,7 @@
     return out.join(";");
   }
 
-  function sanitizeStaticSvgStyleSheet(rawCss, scopeId, varMap) {
+  function sanitizeStaticSvgStyleSheet(rawCss, scopeId, varMap, isDark) {
     const css = normalizeSvgCss(rawCss);
     const out = [];
     const n = css.length;
@@ -1418,7 +1911,11 @@
       if (depth !== 0) break;
       const body = css.slice(bodyStart, i);
       i++; // consume '}'
-      if (!prelude || prelude.startsWith("@")) continue; // strip @import/@font-face/@keyframes/@media
+      // The card has a theme and holds still: rules for that are kept, every other at-rule is stripped.
+      const query = prelude.toLowerCase().replace(/\s+/g, " ").match(/^@media (.+)$/)?.[1].split(" and ") || [];
+      const holds = [`(prefers-color-scheme:${isDark ? "dark" : "light"})`, "(prefers-reduced-motion:reduce)"];
+      if (query.length && query.every((q) => holds.includes(q.replace(/ /g, "")))) out.push(sanitizeStaticSvgStyleSheet(body, scopeId, varMap, isDark));
+      if (!prelude || prelude.startsWith("@")) continue;
       const sels = [];
       for (const rawSel of prelude.split(",")) {
         let sel = rawSel.trim().replace(/\s+/g, " ");
@@ -1468,6 +1965,23 @@
       attrs.push([m[1], decodeXmlEntities(val)]);
     }
     return attrs;
+  }
+
+  // Masks each text element as it reads, over the links, paths and spans inside it.
+  function maskSvgText(node) {
+    if (!node.children) return;
+    if (!/^(?:text|tspan|title|desc)$/.test(node.lowTag)) return node.children.forEach(maskSvgText);
+    const runs = [];
+    const collect = (n) => {
+      if (!n.children) return runs.push({ node: n, text: n.text });
+      if (n !== node && /^(?:title|desc)$/.test(n.lowTag)) return maskSvgText(n); // not drawn where it stands
+      if (["x", "y", "dx", "dy"].some((k) => n.attrs.has(k))) runs.push({ node: {}, text: "\n" }); // stands apart
+      n.children.forEach(collect);
+    };
+    collect(node);
+    const masked = maskRanges(runs, tokenRanges(runs), (run) => ({ node: run.node, text: "•••" }));
+    for (const run of runs) run.node.text = "";
+    for (const run of masked) run.node.text += run.text;
   }
 
   function sanitizeAndThemeSvg(rawInput, pal, sanitize = false) {
@@ -1632,7 +2146,7 @@
       const lowTag = node.lowTag;
       if (lowTag === "style") {
         const cssRaw = node.children.map((c) => (c.type === "text" ? c.text : "")).join("");
-        const cleanCss = sanitizeStaticSvgStyleSheet(cssRaw, scopeId, varMap);
+        const cleanCss = sanitizeStaticSvgStyleSheet(cssRaw, scopeId, varMap, p.isDark);
         if (!cleanCss) return null;
         return { type: "elem", lowTag: "style", tag: "style", attrs: [], children: [{ type: "text", text: cleanCss }] };
       }
@@ -1679,6 +2193,8 @@
           continue;
         }
 
+        // A paint attribute is CSS too: undo its escapes before looking for addresses in it.
+        if (SVG_PAINT_ATTRS.has(lowKey)) val = normalizeSvgCss(val).trim();
         val = resolveCalicoCssVars(val, varMap);
         if (hasUnsafeSvgUri(val)) continue;
         if (SVG_PAINT_ATTRS.has(lowKey)) {
@@ -1692,14 +2208,8 @@
       const nextChildren = [];
       for (const ch of node.children) {
         if (ch.type === "text") {
-          let txt = ch.text;
-          if (lowTag === "title" && !titleText && txt.trim()) {
-            titleText = txt.trim();
-          }
-          if (sanitize && (lowTag === "text" || lowTag === "tspan" || lowTag === "title" || lowTag === "desc")) {
-            txt = splitSensitiveSegments(txt, true).map((seg) => (seg.kind === "masked" ? "•••" : seg.text)).join("");
-          }
-          if (txt) nextChildren.push({ type: "text", text: txt });
+          if (lowTag === "title" && !titleText) titleText = ch.text.trim();
+          if (ch.text) nextChildren.push({ type: "text", text: ch.text });
         } else {
           const sanitizedChild = sanitizeNode(ch, false);
           if (sanitizedChild) nextChildren.push(sanitizedChild);
@@ -1712,6 +2222,7 @@
 
     const cleanRoot = sanitizeNode(rootNode, true);
     if (!cleanRoot || drawableCount === 0) return null;
+    if (sanitize) maskSvgText(cleanRoot);
 
     // Extract or synthesize viewBox dimensions
     let vbW = 0, vbH = 0;
@@ -1990,7 +2501,7 @@
           rows.push({ rid: `${rid}-tr${ri++}`, cells: parseTableRowCells(lines[i]) });
           i++;
         }
-        blocks.push({ type: "table", rid, headers, aligns, rows });
+        blocks.push({ type: "table", rid, headers, aligns: normalizeTableAligns(aligns, rows), rows });
         continue;
       }
 
@@ -2375,6 +2886,11 @@
       if (tag === "EM" || tag === "I") return wrapSelectionInlineMark(serializeChildren(node, ctx), "*");
       if (tag === "DEL" || tag === "S") return wrapSelectionInlineMark(serializeChildren(node, ctx), "~~");
       if (tag === "CODE" || tag === "KBD") return wrapSelectionInlineCode(node.textContent || "");
+      if (node.classList?.contains?.("md-status")) {
+        const tone = ["ok", "warn", "danger", "info"].find((t) => node.classList.contains("is-" + t));
+        const label = String(node.textContent || "").trim();
+        return tone && label ? `[!${tone}:${label}]` : label;
+      }
       if (tag === "A") {
         const inner = serializeChildren(node, ctx).trim();
         if (!inner) return "";
@@ -2608,6 +3124,7 @@
       .replace(/```[\s\S]*?```/g, " [code] ")
       .replace(/<\/?(?:details|summary)(?:\s+[^>]*)?>/gi, " ")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(STATUS_TAG_RE, "$1")
       .replace(/[#>*`*_~]/g, "")
       .replace(/\s+/g, " ")
       .trim();
@@ -2802,13 +3319,14 @@
       defaultMultiIds,
       topic,
       assistantName: String(ctx?.assistantName || "Calico").trim() || "Calico",
-      userLabel: String(ctx?.userLabel || tr("share.userSelf", "我")).trim() || tr("share.userSelf", "我"),
     };
   }
 
   function buildRenderModel(bundle, opts) {
     if (!bundle) return null;
     const mode = opts.contextMode || "with-q";
+    const widthMode = opts.widthMode === "wide" ? "wide" : "standard";
+    const hideTime = !!(opts.hideTime ?? opts.hideUser);
     const selectionText = String(opts.selectionText || "").trim();
     const isSelectionExcerpt = !!(opts.selectionActive && selectionText && mode !== "multi");
     let ids;
@@ -2854,7 +3372,7 @@
         : tr("share.modeExcerpt", "摘录"));
     const firstDated = messages.find((m) => m.date || m.time) || null;
     const metaParts = [];
-    if (!opts.hideUser && firstDated) {
+    if (!hideTime && firstDated) {
       if (firstDated.date) metaParts.push(firstDated.date);
       if (firstDated.time) metaParts.push(firstDated.time);
     }
@@ -2863,8 +3381,9 @@
     return {
       topic: bundle.topic,
       assistantName: bundle.assistantName,
-      userLabel: opts.hideUser ? tr("share.anonUser", "提问者 · 已匿名") : bundle.userLabel,
-      hideUser: !!opts.hideUser,
+      hideUser: hideTime,
+      hideTime,
+      widthMode,
       showEyebrow: !!opts.showEyebrow,
       sanitize: !!opts.sanitize,
       showStamp: !!opts.showStamp,
@@ -2897,7 +3416,8 @@
       return ` class="${base} sc-redactable${isR ? " is-redacted" : ""}" data-rid="${esc(rid)}" data-redact-label="${rLabel}" title="${rTitle}"`;
     };
 
-    const renderAiBlocksHtml = (blocks, allowRedact = true) => {
+    const preset = CARD_WIDTH_PRESETS[model.widthMode === "wide" ? "wide" : "standard"];
+    const renderAiBlocksHtml = (blocks, allowRedact, availW) => {
       let out = "";
       for (const b of blocks) {
         if (b.type === "hr") {
@@ -2916,7 +3436,7 @@
         } else if (b.type === "details") {
           const sumText = b.summary || tr("common.expandDetails", "展开详情");
           const innerHtml = Array.isArray(b.blocks) && b.blocks.length
-            ? `<div class="sc-details-body">${renderAiBlocksHtml(b.blocks, false)}</div>`
+            ? `<div class="sc-details-body">${renderAiBlocksHtml(b.blocks, false, Math.max(80, availW - 18))}</div>`
             : "";
           out += `<div${rCls("sc-details", b.rid, allowRedact)}><div class="sc-details-head"><span class="sc-details-chev" aria-hidden="true">${DETAILS_CHEV_SVG}</span><span class="sc-details-title">${renderInlineHtml(sumText, model.sanitize)}</span></div>${innerHtml}</div>`;
         } else if (b.type === "svg") {
@@ -2933,12 +3453,12 @@
         } else if (b.type === "attach") {
           out += `<div${rCls("sc-chip-placeholder", b.rid, allowRedact)}>${esc(tr("share.attachChip", "附件 · {n} 个文件", { n: b.count }))}</div>`;
         } else if (b.type === "metrics") {
-          const cols = b.items.length === 4 ? 2 : Math.min(3, Math.max(1, b.items.length));
+          const cols = metricCols(b.items.length, availW);
           out += `<div${rCls("sc-metrics", b.rid, allowRedact)} data-cols="${cols}" style="--sc-mcols:${cols}"><div class="sc-metrics-grid">${b.items.map((it) => `
             <div class="sc-metric">
-              <span class="sc-metric-label">${renderInlineHtml(it.label, model.sanitize)}</span>
-              <span class="sc-metric-val">${renderInlineHtml(it.value, model.sanitize)}</span>
-              ${it.delta ? `<span class="sc-metric-delta${it.tone ? " is-" + it.tone : ""}">${renderInlineHtml(it.delta, model.sanitize)}</span>` : ""}
+              <span class="sc-metric-label">${renderPlainHtml(it.label, model.sanitize)}</span>
+              <span class="sc-metric-val">${renderPlainHtml(it.value, model.sanitize)}</span>
+              ${it.delta ? `<span class="sc-metric-delta${it.tone ? " is-" + it.tone : ""}">${renderPlainHtml(it.delta, model.sanitize)}</span>` : ""}
             </div>`).join("")}</div></div>`;
         } else if (b.type === "steps") {
           out += `<ol class="sc-steps">${b.items.map((st) => {
@@ -2956,22 +3476,31 @@
           )).join("")}</ul>`;
         } else if (b.type === "code") {
           const langDisplay = model.sanitize && isSensitiveInlineCode(b.lang) ? "code · •••" : b.lang;
+          const hlLines = tokenizeCodeBlock(b.lines.map((ln) => ln.text), b.lang);
           out += `<div class="sc-code">
             <div class="sc-code-head"><span>${esc(langDisplay)}</span></div>
             <div class="sc-code-body">${b.lines.map((ln, li) => `
-              <div${rCls("sc-code-line", ln.rid, allowRedact)}><span class="sc-code-ln">${li + 1}</span><span class="sc-code-txt">${renderCodeLineHtml(ln.text, model.sanitize)}</span></div>`).join("")}
+              <div${rCls("sc-code-line", ln.rid, allowRedact)}><span class="sc-code-ln">${li + 1}</span><span class="sc-code-txt">${renderCodeLineHtml(ln.text, model.sanitize, hlLines[li])}</span></div>`).join("")}
               ${b.omittedLines > 0 ? `<div class="sc-code-more">${esc(tr("share.moreLines", "… 其余 {n} 行已省略", { n: b.omittedLines }))}</div>` : ""}
             </div>
           </div>`;
         } else if (b.type === "table") {
           const aligns = Array.isArray(b.aligns) ? b.aligns : [];
-          const alignStyle = (ci) => {
+          const colAttrs = (ci) => {
             const a = aligns[ci];
-            return (a === "center" || a === "right") ? ` style="text-align:${a}"` : "";
+            const cls = [];
+            if (ci < b.headers.length - 1 && a === "right" && aligns[ci + 1] !== "right") cls.push("sc-col-gap-r");
+            if (ci > 0 && aligns[ci - 1] === "right" && a !== "right") cls.push("sc-col-gap-l");
+            const clsAttr = cls.length ? ` class="${cls.join(" ")}"` : "";
+            const stAttr = (a === "center" || a === "right") ? ` style="text-align:${a}"` : "";
+            return clsAttr + stAttr;
           };
+          const mCtx = document.createElement("canvas").getContext("2d");
+          const colWidths = computeTableColWidths(mCtx, b.headers, b.rows, availW, pal, model.sanitize, aligns);
           out += `<div class="sc-table-wrap"><table class="sc-table">
-            <thead><tr>${b.headers.map((h, ci) => `<th${alignStyle(ci)}>${renderInlineHtml(h, model.sanitize)}</th>`).join("")}</tr></thead>
-            <tbody>${b.rows.map((row) => `<tr${rAttrs(row.rid, allowRedact)}>${b.headers.map((_, ci) => `<td${alignStyle(ci)}>${renderInlineHtml(row.cells[ci] || "", model.sanitize)}</td>`).join("")}</tr>`).join("")}</tbody>
+            <colgroup>${colWidths.map((w) => `<col style="width:${(100 * w / availW).toFixed(2)}%">`).join("")}</colgroup>
+            <thead><tr>${b.headers.map((h, ci) => `<th${colAttrs(ci)}>${renderInlineHtml(h, model.sanitize)}</th>`).join("")}</tr></thead>
+            <tbody>${b.rows.map((row) => `<tr${rAttrs(row.rid, allowRedact)}>${b.headers.map((_, ci) => `<td${colAttrs(ci)}>${renderInlineHtml(row.cells[ci] || "", model.sanitize)}</td>`).join("")}</tr>`).join("")}</tbody>
           </table></div>`;
         }
       }
@@ -2990,7 +3519,7 @@
       html += `<div class="sc-eyebrow">
         <span class="sc-topic">
           <span class="sc-topic-hash" aria-hidden="true">#</span>
-          <span${rCls("sc-topic-txt", "topic")}>${renderInlineHtml(model.topic, model.sanitize)}</span>
+          <span${rCls("sc-topic-txt", "topic")}>${renderPlainHtml(model.topic, model.sanitize)}</span>
         </span>
         <span class="sc-eyebrow-meta">${esc(model.eyebrowMeta)}</span>
       </div>`;
@@ -3029,7 +3558,7 @@
           </div>`;
         } else {
           const showAiHead = prevRole !== "calico";
-          const blocksHtml = renderAiBlocksHtml(m.blocks, true);
+          const blocksHtml = renderAiBlocksHtml(m.blocks, true, preset.width - preset.padX * 2);
           html += `<div class="sc-turn-ai">
             ${showAiHead ? `<div class="sc-ai-head">
               <span class="sc-ai-who">
@@ -3068,33 +3597,52 @@
   }
 
   /* ──────────────────────────────────────────────────────────────────────────
-     6. Pure Frontend Canvas 2D Engine (2× Retina Swiss Broadsheet, True Pixel Redaction)
+     6. Pure Frontend Canvas 2D Engine (3× HD Calico-Native Card, True Pixel Redaction)
      ────────────────────────────────────────────────────────────────────────── */
-  const BROADSHEET_W = 640;
-  const BROADSHEET_PAD_X = 44;
-  const BROADSHEET_INNER_W = BROADSHEET_W - BROADSHEET_PAD_X * 2; // 552px
-  const EDITORIAL_Q_BADGE_COL = 32;
-  const EDITORIAL_Q_RIGHT_BREATH = 28;
-  const EDITORIAL_Q_LINE_H = 23.5;
+  const CARD_WIDTH_PRESETS = {
+    standard: { width: 760, padX: 36 }, // innerW = 688px
+    wide: { width: 920, padX: 36 },     // innerW = 848px
+  };
+  const BROADSHEET_W = CARD_WIDTH_PRESETS.standard.width;
+  const BROADSHEET_PAD_X = CARD_WIDTH_PRESETS.standard.padX;
+  const BROADSHEET_INNER_W = BROADSHEET_W - BROADSHEET_PAD_X * 2;
+  const EDITORIAL_Q_PAD_X = 16;
+  const EDITORIAL_Q_PAD_Y = 12;
+  const EDITORIAL_Q_BADGE_COL = 28;
+  const EDITORIAL_Q_LINE_H = 24;
   const EDITORIAL_Q_BLOCK_GAP = 8;
-  const COLOPHON_QR_SIZE = 52;
+  const COLOPHON_QR_SIZE = 48;
+
+  function pickSafeExportScale(totalW, totalH) {
+    const area = Math.max(1, Math.round(totalW) * Math.round(totalH));
+    for (const s of [3, 2]) {
+      if (area * s * s <= SAFARI_MAX_CANVAS_AREA) return s;
+    }
+    return Math.max(1, Math.floor(Math.sqrt(SAFARI_MAX_CANVAS_AREA / area) * 4) / 4);
+  }
 
   function hRule(ctx, x, y, w, thickness, color) {
+    const t = Math.max(1, Math.round(Number(thickness) || 1));
     ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, thickness);
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), t);
   }
 
   function vRule(ctx, x, y, h, thickness, color) {
+    const t = Math.max(1, Math.round(Number(thickness) || 1));
     ctx.fillStyle = color;
-    ctx.fillRect(x, y, thickness, h);
+    ctx.fillRect(Math.round(x), Math.round(y), t, Math.round(h));
   }
 
   function frameRect(ctx, x, y, w, h, thickness, color) {
-    const t = Math.max(0.5, Number(thickness) || 1);
-    hRule(ctx, x, y, w, t, color);
-    hRule(ctx, x, y + h - t, w, t, color);
-    vRule(ctx, x, y, h, t, color);
-    vRule(ctx, x + w - t, y, h, t, color);
+    const t = Math.max(1, Math.round(Number(thickness) || 1));
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const rw = Math.round(w);
+    const rh = Math.round(h);
+    hRule(ctx, rx, ry, rw, t, color);
+    hRule(ctx, rx, ry + rh - t, rw, t, color);
+    vRule(ctx, rx, ry, rh, t, color);
+    vRule(ctx, rx + rw - t, ry, rh, t, color);
   }
 
   function roundRectPath(ctx, x, y, w, h, r) {
@@ -3120,33 +3668,73 @@
     bl *= f;
     ctx.beginPath();
     ctx.moveTo(x + tl, y);
-    ctx.arcTo(x + w, y, x + w, y + h, tr);
-    ctx.arcTo(x + w, y + h, x, y + h, br);
-    ctx.arcTo(x, y + h, x, y, bl);
-    ctx.arcTo(x, y, x + w, y, tl);
+    if (typeof ctx.arcTo === "function") {
+      ctx.arcTo(x + w, y, x + w, y + h, tr);
+      ctx.arcTo(x + w, y + h, x, y + h, br);
+      ctx.arcTo(x, y + h, x, y, bl);
+      ctx.arcTo(x, y, x + w, y, tl);
+    } else if (typeof ctx.quadraticCurveTo === "function") {
+      ctx.lineTo(x + w - tr, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
+      ctx.lineTo(x + w, y + h - br);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+      ctx.lineTo(x + bl, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
+      ctx.lineTo(x, y + tl);
+      ctx.quadraticCurveTo(x, y, x + tl, y);
+    } else {
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+    }
     ctx.closePath();
   }
 
-  function drawQrCanvas(ctx, x, y, size, url, pal, scale = 2) {
+  function fillRoundRect(ctx, x, y, w, h, r, fill) {
+    roundRectPath(ctx, Math.round(x), Math.round(y), Math.round(w), Math.round(h), r);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+
+  function strokeRoundRect(ctx, x, y, w, h, r, stroke, lineW = 1) {
+    const lw = Math.max(1, Number(lineW) || 1);
+    const inset = lw / 2;
+    const rx = Math.round(x) + inset;
+    const ry = Math.round(y) + inset;
+    const rw = Math.max(1, Math.round(w) - lw);
+    const rh = Math.max(1, Math.round(h) - lw);
+    const rr = Array.isArray(r)
+      ? r.map((v) => Math.max(0, (Number(v) || 0) - inset))
+      : Math.max(0, (Number(r) || 0) - inset);
+    roundRectPath(ctx, rx, ry, rw, rh, rr);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+
+  function drawQrCanvas(ctx, x, y, size, url, pal, scale = 3) {
     ctx.save();
-    const qrBg = pal.qrBg || (pal.isDark ? "#c6c2b8" : "#fcfbf8");
-    const qrFg = pal.qrFg || (pal.isDark ? "#111113" : "#141413");
-    const qrBorder = pal.qrBorder || (pal.isDark ? "#4e4c48" : "#191816");
-    ctx.fillStyle = qrBg;
-    ctx.fillRect(x, y, size, size);
-    frameRect(ctx, x, y, size, size, 1, qrBorder);
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const sz = Math.round(size);
+    const radius = 6;
+    const qrBg = pal.qrBg || (pal.isDark ? "#f7f7f6" : "#ffffff");
+    const qrFg = pal.qrFg || "#111113";
+    const qrBorder = pal.qrBorder || (pal.isDark ? "#34343b" : "#e4e4e0");
+    fillRoundRect(ctx, rx, ry, sz, sz, radius, qrBg);
+    strokeRoundRect(ctx, rx, ry, sz, sz, radius, qrBorder, 1);
 
     const m = buildQrMatrix(url);
     const N = m.length;
     const quiet = 2;
     const totalMods = N + quiet * 2;
-    const inner = Math.max(1, size - 2);
-    const pxScale = Math.max(1, Number(scale) || 2);
+    const inner = Math.max(1, sz - 4);
+    const pxScale = Math.max(1, Number(scale) || 3);
     const modDevPx = Math.max(1, Math.floor((inner * pxScale) / totalMods));
     const modLogical = modDevPx / pxScale;
     const qrSpan = modLogical * N;
-    const originX = Math.round((x + (size - qrSpan) / 2) * pxScale) / pxScale;
-    const originY = Math.round((y + (size - qrSpan) / 2) * pxScale) / pxScale;
+    const originX = Math.round((rx + (sz - qrSpan) / 2) * pxScale) / pxScale;
+    const originY = Math.round((ry + (sz - qrSpan) / 2) * pxScale) / pxScale;
 
     ctx.fillStyle = qrFg;
     for (let r = 0; r < N; r++) {
@@ -3162,19 +3750,23 @@
     ctx.restore();
   }
 
-  function drawRedactedBlockCanvas(ctx, x, y, w, h, pal, radius = 0) {
+  function drawRedactedBlockCanvas(ctx, x, y, w, h, pal, radius = 6) {
     ctx.save();
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const rw = Math.round(w);
+    const rh = Math.round(h);
     if (radius && ((Array.isArray(radius) && radius.some((v) => v > 0)) || Number(radius) > 0)) {
-      roundRectPath(ctx, x, y, w, h, radius);
+      roundRectPath(ctx, rx, ry, rw, rh, radius);
       ctx.fillStyle = pal.redactBg;
       ctx.fill();
       ctx.clip();
     } else {
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      ctx.lineTo(x + w, y + h);
-      ctx.lineTo(x, y + h);
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + rw, ry);
+      ctx.lineTo(rx + rw, ry + rh);
+      ctx.lineTo(rx, ry + rh);
       ctx.closePath();
       ctx.fillStyle = pal.redactBg;
       ctx.fill();
@@ -3183,21 +3775,21 @@
     ctx.strokeStyle = pal.fg3;
     ctx.globalAlpha = 0.16;
     ctx.lineWidth = 1.5;
-    for (let dx = -h; dx < w + h; dx += 10) {
+    for (let dx = -rh; dx < rw + rh; dx += 10) {
       ctx.beginPath();
-      ctx.moveTo(x + dx, y);
-      ctx.lineTo(x + dx + h, y + h);
+      ctx.moveTo(rx + dx, ry);
+      ctx.lineTo(rx + dx + rh, ry + rh);
       ctx.stroke();
     }
     ctx.restore();
-    if (w >= 72 && h >= 16) {
+    if (rw >= 72 && rh >= 16) {
       ctx.save();
       ctx.fillStyle = pal.redactFg;
       ctx.font = `500 10.5px ${pal.monoFont}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const lbl = w >= 170 ? tr("share.redactCanvas", "REDACTED · 已隐私打码") : "REDACTED";
-      ctx.fillText(lbl, x + w / 2, y + h / 2);
+      const lbl = rw >= 170 ? tr("share.redactCanvas", "REDACTED · 已隐私打码") : "REDACTED";
+      ctx.fillText(lbl, Math.round(rx + rw / 2), Math.round(ry + rh / 2));
       ctx.restore();
     }
   }
@@ -3207,24 +3799,183 @@
     return m && typeof m.width === "number" ? m.width : str.length * 7;
   }
 
-  function wrapPlainLines(ctx, text, maxW, font) {
+  // Word/punctuation-boundary code line wrapper that preserves syntax highlight spans.
+  // Never slices identifiers like `syscall.SIGTERM` or `http.ErrServerClosed` mid-word,
+  // and never leaves leading orphaned commas/closers on continuation lines.
+
+  function wrapCodeTokenLine(ctx, tokens, maxW, font) {
     ctx.font = font;
-    const out = [];
-    for (const para of String(text ?? "").split("\n")) {
-      if (!para) { out.push(""); continue; }
-      let cur = "";
-      for (const ch of para) {
-        const next = cur + ch;
-        if (measureTextWidth(ctx, next) > maxW && cur.length > 0) {
-          out.push(cur);
-          cur = ch === " " ? "" : ch;
+    const safeMaxW = Math.max(48, Number(maxW) || 48);
+    const expanded = [];
+    for (const t of Array.isArray(tokens) ? tokens : []) {
+      const txt = String(t?.text ?? "").replace(/\t/g, "    ");
+      if (!txt) continue;
+      expanded.push({ text: txt, cls: t.cls || "" });
+    }
+    if (!expanded.length) return [{ indentW: 0, segs: [] }];
+
+    // Compute leading whitespace indentation for clean continuation alignment
+    let leadSpaces = 0;
+    for (const t of expanded) {
+      const m = t.text.match(/^ +/);
+      if (m) leadSpaces += m[0].length;
+      if (t.text.trim().length > 0) break;
+    }
+    const contSpaces = Math.min(leadSpaces + 2, 6);
+    const rawContIndentW = contSpaces > 0 ? measureTextWidth(ctx, " ".repeat(contSpaces)) : 0;
+    const contIndentW = Math.min(rawContIndentW, Math.floor(safeMaxW * 0.2));
+
+    // Break token stream into alternating space runs and non-space chunks (preserving cls)
+    const items = [];
+    let curChunk = null;
+    const flushChunk = () => {
+      if (curChunk && curChunk.pieces.length) {
+        items.push(curChunk);
+      }
+      curChunk = null;
+    };
+    for (const tok of expanded) {
+      if (tok.cls === "masked") {
+        if (!curChunk) curChunk = { type: "chunk", pieces: [], w: 0 };
+        const w = measureTextWidth(ctx, tok.text);
+        curChunk.pieces.push({ text: tok.text, cls: "masked", w });
+        curChunk.w += w;
+        continue;
+      }
+      const parts = tok.text.match(/ +|[^ ]+/g) || [];
+      for (const part of parts) {
+        const pw = measureTextWidth(ctx, part);
+        if (part[0] === " ") {
+          flushChunk();
+          items.push({ type: "space", text: part, cls: tok.cls, w: pw });
         } else {
-          cur = next;
+          if (!curChunk) curChunk = { type: "chunk", pieces: [], w: 0 };
+          curChunk.pieces.push({ text: part, cls: tok.cls, w: pw });
+          curChunk.w += pw;
         }
       }
-      if (cur || !para.length) out.push(cur);
     }
-    return out.length ? out : [""];
+    flushChunk();
+
+    const lines = [{ indentW: 0, segs: [], curW: 0 }];
+    const startContLine = () => {
+      lines.push({ indentW: contIndentW, segs: [], curW: contIndentW });
+    };
+    const pushSeg = (text, cls, w) => {
+      if (!text) return;
+      const ln = lines[lines.length - 1];
+      const prev = ln.segs.length ? ln.segs[ln.segs.length - 1] : null;
+      if (prev && prev.cls === cls && cls !== "masked") {
+        prev.text += text;
+        prev.w += w;
+      } else {
+        ln.segs.push({ text, cls, w });
+      }
+      ln.curW += w;
+    };
+
+    const emitCharSplitPiece = (pc) => {
+      let acc = "";
+      let accW = 0;
+      for (const ch of Array.from(pc.text)) {
+        const cw = measureTextWidth(ctx, ch);
+        const ln = lines[lines.length - 1];
+        if (ln.curW + accW + cw > safeMaxW && (acc.length > 0 || ln.segs.length > 0)) {
+          if (acc) pushSeg(acc, pc.cls, accW);
+          startContLine();
+          acc = ch;
+          accW = cw;
+        } else {
+          acc += ch;
+          accW += cw;
+        }
+      }
+      if (acc) pushSeg(acc, pc.cls, accW);
+    };
+
+    const emitOverlongChunk = (chunk) => {
+      // Flatten chunk into code sub-atoms split cleanly after punctuation delimiters like ( [ { , ; . / :
+      const atoms = [];
+      for (const pc of chunk.pieces) {
+        if (pc.cls === "masked") {
+          atoms.push(pc);
+          continue;
+        }
+        const subs = pc.text.match(/[A-Za-z0-9_$]+|[([{\/,:;.=<>|&+\-*]+|[^A-Za-z0-9_$()[\]{}\/,:;.=<>|&+\-*]+/g) || [pc.text];
+        for (const s of subs) {
+          atoms.push({ text: s, cls: pc.cls, w: measureTextWidth(ctx, s) });
+        }
+      }
+      // Attach trailing closers/commas/semicolons to previous atom so they never orphan at line start
+      const groups = [];
+      for (const at of atoms) {
+        if (groups.length > 0 && /^[)\]},;:]+$/.test(at.text)) {
+          const g = groups[groups.length - 1];
+          g.pieces.push(at);
+          g.w += at.w;
+        } else {
+          groups.push({ pieces: [at], w: at.w });
+        }
+      }
+      for (const g of groups) {
+        const ln = lines[lines.length - 1];
+        const avail = safeMaxW - ln.curW;
+        if (g.w <= avail) {
+          for (const pc of g.pieces) pushSeg(pc.text, pc.cls, pc.w);
+          continue;
+        }
+        if (ln.segs.length > 0 && g.w <= safeMaxW - contIndentW) {
+          startContLine();
+          for (const pc of g.pieces) pushSeg(pc.text, pc.cls, pc.w);
+          continue;
+        }
+        if (ln.segs.length > 0) startContLine();
+        for (const pc of g.pieces) {
+          const curLn = lines[lines.length - 1];
+          if (curLn.curW + pc.w <= safeMaxW) {
+            pushSeg(pc.text, pc.cls, pc.w);
+          } else if (curLn.segs.length > 0 && pc.w <= safeMaxW - contIndentW) {
+            startContLine();
+            pushSeg(pc.text, pc.cls, pc.w);
+          } else {
+            emitCharSplitPiece(pc);
+          }
+        }
+      }
+    };
+
+    let pendingSpace = null;
+    let emittedAny = false;
+    for (const it of items) {
+      if (it.type === "space") {
+        if (!emittedAny) {
+          pushSeg(it.text, it.cls, it.w);
+        } else {
+          pendingSpace = it;
+        }
+        continue;
+      }
+      emittedAny = true;
+      const ln = lines[lines.length - 1];
+      const spW = pendingSpace ? pendingSpace.w : 0;
+      if (ln.curW + spW + it.w <= safeMaxW) {
+        if (pendingSpace) {
+          pushSeg(pendingSpace.text, pendingSpace.cls, pendingSpace.w);
+          pendingSpace = null;
+        }
+        for (const pc of it.pieces) pushSeg(pc.text, pc.cls, pc.w);
+        continue;
+      }
+      pendingSpace = null;
+      if (ln.segs.length > 0 && it.w <= safeMaxW - contIndentW) {
+        startContLine();
+        for (const pc of it.pieces) pushSeg(pc.text, pc.cls, pc.w);
+        continue;
+      }
+      emitOverlongChunk(it);
+    }
+
+    return lines.map((l) => ({ indentW: l.indentW, segs: l.segs }));
   }
 
   // Kinsoku line-break punctuation sets (CJK + Latin)
@@ -3240,11 +3991,11 @@
   }
 
   // Adaptive metrics-card typography & line-wrapping constants
-  const METRIC_COL_PAD = 16;
+  const METRIC_COL_PAD = 14;
   const METRIC_LABEL_FS = 11;
   const METRIC_LABEL_LH = 15;
   const METRIC_DELTA_FS = 11.5;
-  const METRIC_DELTA_LH = 15.5;
+  const METRIC_DELTA_LH = 16;
   const METRIC_VAL_SINGLE_SIZES = [24, 22, 20, 18, 16, 15];
   const METRIC_ROW_GAP = 14;
   const METRIC_CJK_CHAR_RE = /^[\u4e00-\u9fff]$/;
@@ -3451,15 +4202,17 @@
     return out.length ? out : [""];
   }
 
+  const metricCols = (n, availW) => (n === 4 ? (availW >= 688 ? 4 : 2) : Math.min(3, Math.max(1, n)));
+
   function layoutMetricsBlockCanvas(mCtx, b, availW, indentX, y, model, pal) {
-    const cols = b.items.length === 4 ? 2 : Math.min(3, Math.max(1, b.items.length));
+    const cols = metricCols(b.items.length, availW);
     const colW = availW / cols;
     const labelFont = `500 ${METRIC_LABEL_FS}px ${pal.bodyFont}`;
     const deltaFont = `500 ${METRIC_DELTA_FS}px ${pal.bodyFont}`;
     const numRows = Math.ceil(b.items.length / cols);
     const rows = [];
     const flatItems = [];
-    let curRowY = 16;
+    let curRowY = 14;
 
     for (let r = 0; r < numRows; r++) {
       const rowCells = [];
@@ -3588,6 +4341,7 @@
     const isBold = kind === "bold" || !!tok.bold;
     const isItalic = kind === "italic" || !!tok.italic;
     if (kind === "code") return `${isItalic ? "italic " : ""}${isBold ? 600 : 400} ${Math.max(10.5, fontSize - 1.5)}px ${pal.monoFont}`;
+    if (kind === "status") return `500 ${Math.max(10.5, fontSize - 2)}px ${pal.bodyFont}`;
     if (kind === "masked") return `500 ${Math.max(9.5, fontSize - 2.5)}px ${pal.monoFont}`;
     const w = isBold ? 650 : baseWeight;
     return `${isItalic ? "italic " : ""}${w} ${fontSize}px ${pal.bodyFont}`;
@@ -3597,8 +4351,12 @@
     return fontSize <= 12 ? 9 : 11;
   }
 
+  // A tag is margin, dot, text, margin; the next lines of a broken one have no dot.
+  const STATUS_WHOLE_W = 96; // a table keeps a tag this wide in one piece, a longer one may break
+  const statusTextX = (cont) => (cont ? 8 : 16);
+  const pillPadX = (tok, fontSize) => (tok.kind === "status" ? statusTextX(tok.cont) + 8 : inlineCodePadX(fontSize));
+
   function measureInlineNaturalMetrics(ctx, tokens, fontSize, pal, baseWeight = 400) {
-    const padX = inlineCodePadX(fontSize);
     let maxLineW = 0;
     let curLineW = 0;
     let maxAtomW = 0;
@@ -3621,11 +4379,12 @@
         else { flushCluster(); curClusterW = w; }
         continue;
       }
-      if (tok.kind === "code") {
-        const w = measureTextWidth(ctx, tok.text) + padX;
+      if (isPillKind(tok.kind)) {
+        const w = measureTextWidth(ctx, tok.text) + pillPadX(tok, fontSize);
+        const atomW = tok.kind === "status" ? Math.min(w, STATUS_WHOLE_W) : w;
         curLineW += w;
-        if (bindNext) { curClusterW += w; bindNext = false; }
-        else { flushCluster(); curClusterW = w; }
+        if (bindNext) { curClusterW += atomW; bindNext = false; }
+        else { flushCluster(); curClusterW = atomW; }
         continue;
       }
       const parts = String(tok.text ?? "").split("\n");
@@ -3664,16 +4423,28 @@
     return { naturalW: maxLineW, maxAtomW };
   }
 
-  function computeTableColWidths(ctx, headers, rows, innerW, pal, sanitize) {
+  function computeTableColPads(colCount, aligns) {
+    const al = Array.isArray(aligns) ? aligns : [];
+    const pads = [];
+    for (let ci = 0; ci < colCount; ci++) {
+      const left = (ci > 0 && al[ci - 1] === "right" && al[ci] !== "right") ? 18 : 12;
+      const right = (ci < colCount - 1 && al[ci] === "right" && al[ci + 1] !== "right") ? 18 : 12;
+      pads.push({ left, right, total: left + right });
+    }
+    return pads;
+  }
+
+  function computeTableColWidths(ctx, headers, rows, innerW, pal, sanitize, aligns = null) {
     const colCount = Math.max(1, headers.length);
     if (colCount === 1) return [innerW];
-    const cellPadX = 18;
-    const minFloor = Math.min(46, Math.floor(innerW / colCount));
+    const colPads = computeTableColPads(colCount, aligns);
+    const minFloor = Math.min(54, Math.floor(innerW / colCount));
     const prefW = new Array(colCount).fill(minFloor);
     const minW = new Array(colCount).fill(minFloor);
     const atomCap = Math.max(minFloor, Math.floor(innerW * 0.44));
 
     for (let ci = 0; ci < colCount; ci++) {
+      const padX = colPads[ci].total;
       const hToks = tokenizeInline(headers[ci] || "", sanitize);
       const hm = measureInlineNaturalMetrics(ctx, hToks, 12, pal, 650);
       let maxNat = hm.naturalW;
@@ -3684,15 +4455,15 @@
         if (cm.naturalW > maxNat) maxNat = cm.naturalW;
         if (cm.maxAtomW > maxAtom) maxAtom = cm.maxAtomW;
       }
-      prefW[ci] = Math.max(minFloor, Math.ceil(maxNat + cellPadX));
-      minW[ci] = Math.max(minFloor, Math.min(atomCap, Math.ceil(maxAtom + cellPadX)));
+      prefW[ci] = Math.max(minFloor, Math.ceil(maxNat + padX));
+      minW[ci] = Math.max(minFloor, Math.min(atomCap, Math.ceil(maxAtom + padX)));
     }
 
     const sumPref = prefW.reduce((a, b) => a + b, 0);
     let widths;
     if (sumPref <= innerW) {
       const extra = innerW - sumPref;
-      widths = prefW.map((w) => w + (sumPref > 0 ? extra * (w / sumPref) : extra / colCount));
+      widths = prefW.map((w) => w + (sumPref > 0 ? extra * (0.65 * (w / sumPref) + 0.35 / colCount) : extra / colCount));
     } else {
       const sumMin = minW.reduce((a, b) => a + b, 0);
       if (sumMin >= innerW) {
@@ -3713,7 +4484,6 @@
 
   function layoutInlineTokens(ctx, tokens, maxW, fontSize, pal, baseWeight = 400) {
     const safeMaxW = Math.max(24, Number(maxW) || 24);
-    const padX = inlineCodePadX(fontSize);
     const lines = [[]];
     let curW = 0;
 
@@ -3723,8 +4493,8 @@
     };
 
     const canMergeSeg = (a, b) => a && b
-      && a.kind !== "code" && a.kind !== "masked"
-      && b.kind !== "code" && b.kind !== "masked"
+      && !isPillKind(a.kind) && a.kind !== "masked"
+      && !isPillKind(b.kind) && b.kind !== "masked"
       && a.kind === b.kind
       && !!a.bold === !!b.bold
       && !!a.italic === !!b.italic
@@ -3738,8 +4508,8 @@
         curW += pc.w;
         return;
       }
-      if (pc.kind === "code") {
-        line.push({ kind: "code", text: pc.text, w: pc.w, ...pc.flags });
+      if (isPillKind(pc.kind)) {
+        line.push({ kind: pc.kind, text: pc.text, w: pc.w, ...pc.flags });
         curW += pc.w;
         return;
       }
@@ -3769,11 +4539,12 @@
         });
         continue;
       }
-      if (tok.kind === "code") {
+      if (isPillKind(tok.kind)) {
         const flags = { bold: !!tok.bold, italic: !!tok.italic, strike: !!tok.strike, link: !!tok.link };
-        const w = measureTextWidth(ctx, tok.text) + padX;
+        if (tok.tone) flags.tone = tok.tone;
+        const w = measureTextWidth(ctx, tok.text) + pillPadX(tok, fontSize);
         paraPieceLines[paraPieceLines.length - 1].push({
-          isSpace: false, kind: "code", text: tok.text, w, flags, font, noStart: false, noEnd: false,
+          isSpace: false, kind: tok.kind, text: tok.text, w, flags, font, noStart: false, noEnd: false,
         });
         continue;
       }
@@ -3809,8 +4580,15 @@
       return subs && subs.length > 1 ? subs : null;
     };
 
-    const emitForceBrokenCode = (pc, reserveTailW = 0) => {
+    const emitForceBrokenPill = (pc, reserveTailW = 0) => {
+      let padX = pillPadX(pc, fontSize);
       ctx.font = pc.font;
+      const emit = (text) => {
+        appendPiece({ ...pc, text, w: measureTextWidth(ctx, text) + padX });
+        if (pc.kind !== "status") return;
+        pc = { ...pc, flags: { ...pc.flags, cont: true } };
+        padX = pillPadX({ kind: pc.kind, cont: true }, fontSize);
+      };
       const emitCharChunk = (rawStr, tailReserve) => {
         const chars = Array.from(rawStr);
         let chunk = "";
@@ -3820,7 +4598,7 @@
           const nxtW = measureTextWidth(ctx, nxt) + padX;
           if (curW + nxtW > safeMaxW && (chunk.length > 0 || curW > 0)) {
             if (chunk.length > 0) {
-              appendPiece({ ...pc, text: chunk, w: measureTextWidth(ctx, chunk) + padX });
+              emit(chunk);
             }
             pushNewLine();
             chunk = ch;
@@ -3835,13 +4613,13 @@
             if (chunkChars.length >= 2) {
               const head = chunkChars.slice(0, -1).join("");
               const tail = chunkChars[chunkChars.length - 1];
-              appendPiece({ ...pc, text: head, w: measureTextWidth(ctx, head) + padX });
+              emit(head);
               pushNewLine();
-              appendPiece({ ...pc, text: tail, w: measureTextWidth(ctx, tail) + padX });
+              emit(tail);
               return;
             }
           }
-          appendPiece({ ...pc, text: chunk, w: cw });
+          emit(chunk);
         }
       };
 
@@ -3859,7 +4637,7 @@
             continue;
           }
           if (acc) {
-            appendPiece({ ...pc, text: acc, w: measureTextWidth(ctx, acc) + padX });
+            emit(acc);
             acc = "";
             pushNewLine();
           } else if (curW > 0) {
@@ -3873,7 +4651,7 @@
           }
         }
         if (acc) {
-          appendPiece({ ...pc, text: acc, w: measureTextWidth(ctx, acc) + padX });
+          emit(acc);
         }
         return;
       }
@@ -4053,14 +4831,14 @@
           if (pc.kind === "masked") {
             if (curW > 0 && curW + pc.w > safeMaxW) pushNewLine();
             appendPiece(pc);
-          } else if (pc.kind === "code") {
+          } else if (isPillKind(pc.kind)) {
             if (curW + pc.w + tailExtra <= safeMaxW) {
               appendPiece(pc);
             } else if (curW > 0 && pc.w + tailExtra <= safeMaxW) {
               pushNewLine();
               appendPiece(pc);
             } else {
-              emitForceBrokenCode(pc, tailExtra);
+              emitForceBrokenPill(pc, tailExtra);
             }
           } else if (pc.noStart) {
             if (curW > 0 && curW + pc.w > safeMaxW) pushNewLine();
@@ -4093,7 +4871,7 @@
     const codeFill = opts?.codeBg || (onDarkBubble ? "rgba(255,255,255,0.15)" : (pal.codePillBg || pal.bg2));
     const codeBorder = opts?.codeBorder || (onDarkBubble ? "rgba(255,255,255,0.20)" : (pal.codePillBorder || pal.line2));
     const codeFg = opts?.codeFg || (onDarkBubble ? color : (pal.codePillFg || color));
-    const codeRadius = opts?.codeRadius ?? pal.codePillRadius ?? 2;
+    const codeRadius = opts?.codeRadius ?? pal.codePillRadius ?? 5;
     const boldColor = opts?.boldColor || color;
     const align = opts?.align || "left";
     const boxW = Number(opts?.maxW || 0);
@@ -4106,20 +4884,32 @@
           cx += align === "right" ? (boxW - lw) : (boxW - lw) / 2;
         }
       }
-      const ly = y + li * lineH;
+      const ly = Math.round(y + li * lineH);
       for (const seg of lines[li]) {
         if (seg.kind === "masked") {
           const pillH = Math.round(fontSize * 1.24);
           const py = ly - Math.round(fontSize * 0.94);
           ctx.save();
-          roundRectPath(ctx, cx + 1, py, seg.w - 2, pillH, 2);
-          ctx.fillStyle = onDarkBubble ? "rgba(255,255,255,0.18)" : pal.redactBg;
-          ctx.fill();
+          fillRoundRect(ctx, cx + 1, py, seg.w - 2, pillH, 4, onDarkBubble ? "rgba(255,255,255,0.18)" : pal.redactBg);
           ctx.fillStyle = onDarkBubble ? "rgba(255,255,255,0.85)" : pal.redactFg;
           ctx.font = `500 ${Math.max(9.5, fontSize - 2.5)}px ${pal.monoFont}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText("•••", cx + seg.w / 2, py + pillH / 2);
+          ctx.fillText("•••", Math.round(cx + seg.w / 2), Math.round(py + pillH / 2));
+          ctx.restore();
+          cx += seg.w;
+        } else if (seg.kind === "status") {
+          const tone = { ok: pal.ok, warn: pal.attn, danger: pal.danger, info: pal.info }[seg.tone];
+          const pillH = Math.round(fontSize * 1.36);
+          const py = ly - Math.round(fontSize * 1.02);
+          ctx.save();
+          ctx.globalAlpha = pal.isDark ? 0.15 : 0.1;
+          fillRoundRect(ctx, cx + 1, py, seg.w - 2, pillH, pillH / 2, tone);
+          ctx.globalAlpha = 1;
+          if (!seg.cont) fillRoundRect(ctx, cx + 7, py + (pillH - 5) / 2, 5, 5, 2.5, tone);
+          ctx.fillStyle = tone;
+          ctx.font = inlineFontFor(seg, fontSize, pal);
+          ctx.fillText(seg.text, cx + statusTextX(seg.cont), ly - 1);
           ctx.restore();
           cx += seg.w;
         } else if (seg.kind === "code") {
@@ -4127,29 +4917,26 @@
           const py = ly - Math.round(fontSize * 0.96);
           ctx.save();
           if (codeRadius > 0) {
-            roundRectPath(ctx, cx + 1, py, seg.w - 2, pillH, codeRadius);
-            ctx.fillStyle = codeFill;
-            ctx.fill();
-            ctx.strokeStyle = codeBorder;
-            ctx.lineWidth = 1;
-            ctx.stroke();
+            fillRoundRect(ctx, cx + 1, py, seg.w - 2, pillH, codeRadius, codeFill);
+            strokeRoundRect(ctx, cx + 1, py, seg.w - 2, pillH, codeRadius, codeBorder, 1);
           } else {
             ctx.fillStyle = codeFill;
-            ctx.fillRect(cx + 1, py, seg.w - 2, pillH);
+            ctx.fillRect(Math.round(cx + 1), Math.round(py), Math.round(seg.w - 2), pillH);
             frameRect(ctx, cx + 1, py, seg.w - 2, pillH, 1, codeBorder);
           }
           ctx.fillStyle = codeFg;
           ctx.font = `${seg.italic ? "italic " : ""}${seg.bold ? 600 : 400} ${Math.max(10.5, fontSize - 1.5)}px ${pal.monoFont}`;
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
-          ctx.fillText(seg.text, cx + codeHalfPad, ly - 0.5);
+          ctx.fillText(seg.text, cx + codeHalfPad, ly);
           if (seg.strike) {
             ctx.strokeStyle = codeFg;
             ctx.globalAlpha = 0.65;
             ctx.lineWidth = 1;
+            const sy = Math.round(ly - fontSize * 0.34);
             ctx.beginPath();
-            ctx.moveTo(cx + 4, ly - fontSize * 0.34);
-            ctx.lineTo(cx + seg.w - 4, ly - fontSize * 0.34);
+            ctx.moveTo(cx + 4, sy);
+            ctx.lineTo(cx + seg.w - 4, sy);
             ctx.stroke();
           }
           ctx.restore();
@@ -4177,9 +4964,10 @@
             ctx.strokeStyle = isBold ? boldColor : color;
             ctx.globalAlpha = 0.6;
             ctx.lineWidth = 1;
+            const sy = Math.round(ly - fontSize * 0.34);
             ctx.beginPath();
-            ctx.moveTo(cx, ly - fontSize * 0.34);
-            ctx.lineTo(cx + seg.w, ly - fontSize * 0.34);
+            ctx.moveTo(cx, sy);
+            ctx.lineTo(cx + seg.w, sy);
             ctx.stroke();
             ctx.restore();
           }
@@ -4252,15 +5040,14 @@
 
   function drawSvgFallbackCanvas(ctx, x, y, w, h, title, pal) {
     ctx.save();
-    ctx.fillStyle = pal.bg2;
-    ctx.fillRect(x, y, w, h);
-    frameRect(ctx, x, y, w, h, 1, pal.line2);
+    fillRoundRect(ctx, x, y, w, h, 8, pal.bg2);
+    strokeRoundRect(ctx, x, y, w, h, 8, pal.line, 1);
 
-    const cx = x + w / 2;
-    const cy = y + h / 2;
+    const cx = Math.round(x + w / 2);
+    const cy = Math.round(y + h / 2);
     ctx.strokeStyle = pal.fg3;
     ctx.lineWidth = 1.4;
-    frameRect(ctx, cx - 14, cy - 20, 28, 20, 1.2, pal.fg3);
+    frameRect(ctx, cx - 14, cy - 20, 28, 20, 1, pal.fg3);
     ctx.beginPath();
     ctx.moveTo(cx - 9, cy - 5);
     ctx.lineTo(cx - 3, cy - 11);
@@ -4292,35 +5079,35 @@
         ops.push({ kind: "hr", xOff: indentX, availW, y: y + 8 });
         y += 18;
       } else if (b.type === "heading") {
-        if (bi > 0) y += (b.level === 1 ? 16 : (b.level === 2 ? 14 : 12));
-        const fs = b.level === 1 ? 21 : (b.level === 2 ? 18.5 : (b.level === 3 ? 16.5 : 15));
+        if (bi > 0) y += (b.level === 1 ? 14 : (b.level === 2 ? 12 : 10));
+        const fs = b.level === 1 ? 20 : (b.level === 2 ? 17.5 : (b.level === 3 ? 15.5 : 14.5));
         const lh = Math.round(fs * 1.38);
         const lines = layoutInlineLines(mCtx, b.text, availW, fs, pal, model.sanitize, 700);
         const h = lines.length * lh;
         ops.push({ kind: "heading", rid: b.rid, level: b.level, xOff: indentX, availW, y, fs, lh, h, lines });
-        y += h + 11;
+        y += h + 10;
       } else if (b.type === "paragraph") {
         const lines = layoutInlineLines(mCtx, b.text, availW, bodyFs, pal, model.sanitize, 400);
         const h = lines.length * bodyLh;
         ops.push({ kind: "paragraph", rid: b.rid, xOff: indentX, availW, y, fs: bodyFs, lh: bodyLh, h, lines });
-        y += h + (nextType === "metrics" ? 12 : 15);
+        y += h + (nextType === "metrics" ? 12 : 14);
       } else if (b.type === "quote") {
         const qFs = 13.5;
         const qLh = 22;
         const lines = layoutInlineLines(mCtx, b.text, Math.max(40, availW - 28), qFs, pal, model.sanitize, 400);
         const h = lines.length * qLh + 18;
         ops.push({ kind: "quote", rid: b.rid, xOff: indentX, availW, y, fs: qFs, lh: qLh, h, lines });
-        y += h + 16;
+        y += h + 14;
       } else if (b.type === "callout") {
         const headLh = 17;
         const lh = 20;
-        const headTxt = b.extra ? `${calloutLabel(b.kind)} · ${plainInlineText(b.extra, model.sanitize)}` : calloutLabel(b.kind);
-        const headLines = layoutInlineLines(mCtx, headTxt, Math.max(40, availW - 28), 11.5, pal, false, 650);
+        const headTokens = [{ kind: "text", text: calloutLabel(b.kind) + (b.extra ? " · " : "") }, ...tokenizeInline(b.extra, model.sanitize)];
+        const headLines = layoutInlineTokens(mCtx, headTokens, Math.max(40, availW - 28), 12, pal, 650);
         const headH = Math.max(headLh, headLines.length * headLh);
         const lines = b.text ? layoutInlineLines(mCtx, b.text, Math.max(40, availW - 28), 13, pal, model.sanitize, 400) : [];
         const h = 10 + headH + (lines.length ? 4 + lines.length * lh + 10 : 10);
-        ops.push({ kind: "callout", rid: b.rid, xOff: indentX, availW, y, calloutKind: b.kind, headTxt, headLines, headLh, headH, lh, h, lines });
-        y += h + 16;
+        ops.push({ kind: "callout", rid: b.rid, xOff: indentX, availW, y, calloutKind: b.kind, headLines, headLh, headH, lh, h, lines });
+        y += h + 14;
       } else if (b.type === "details") {
         const sumText = b.summary || tr("common.expandDetails", "展开详情");
         const headLh = 20;
@@ -4376,17 +5163,17 @@
           prepared: prep,
           title: prep?.title || "",
         });
-        y += boxH + 18;
+        y += boxH + 16;
       } else if (b.type === "image" || b.type === "attach") {
         const label = b.type === "image"
           ? b.names.map((nm) => tr("share.imageChip", "图片 · {name}", { name: model.sanitize ? "•••" : nm })).join(" · ")
           : tr("share.attachChip", "附件 · {n} 个文件", { n: b.count });
         ops.push({ kind: "chip", rid: b.rid, xOff: indentX, availW, y, label, h: 28 });
-        y += 38;
+        y += 36;
       } else if (b.type === "metrics") {
         const mOp = layoutMetricsBlockCanvas(mCtx, b, availW, indentX, y, model, pal);
         ops.push(mOp);
-        y += mOp.h + 20;
+        y += mOp.h + 16;
       } else if (b.type === "steps") {
         const stepLayouts = b.items.map((st) => {
           const titleTokens = tokenizeInline(st.title, model.sanitize, { bold: true, italic: false, strike: false, link: false });
@@ -4402,7 +5189,7 @@
           totalH += stepLayouts[si].h + (si < stepLayouts.length - 1 ? 10 : 0);
         }
         ops.push({ kind: "steps", xOff: indentX, availW, y, steps: stepLayouts, h: totalH });
-        y += totalH + 16;
+        y += totalH + 14;
       } else if (b.type === "list") {
         const textIndent = b.ordered ? 24 : 18;
         const listItems = b.items.map((it) => {
@@ -4412,17 +5199,17 @@
         });
         let totalH = 0;
         for (let li = 0; li < listItems.length; li++) {
-          totalH += listItems[li].h + (li < listItems.length - 1 ? 7 : 0);
+          totalH += listItems[li].h + (li < listItems.length - 1 ? 6 : 0);
         }
         ops.push({ kind: "list", ordered: !!b.ordered, textIndent, xOff: indentX, availW, y, fs: bodyFs, lh: bodyLh, items: listItems, h: totalH });
-        y += totalH + 18;
+        y += totalH + 16;
       } else if (b.type === "code") {
         const codeFont = `400 11.5px ${pal.monoFont}`;
-        const codeMaxW = Math.max(60, availW - 46);
+        const codeMaxW = Math.max(60, availW - 50);
+        const hlLines = tokenizeCodeBlock(b.lines.map((ln) => ln.text), b.lang);
         const wrappedLines = b.lines.map((ln, idx) => {
-          const segs = splitSensitiveSegments(ln.text, model.sanitize);
-          const safeRaw = segs.map((sg) => (sg.kind === "masked" ? "[•••]" : sg.text)).join("");
-          const sub = wrapPlainLines(mCtx, safeRaw, codeMaxW, codeFont);
+          const safeToks = sanitizeCodeTokens(ln.text, hlLines[idx], model.sanitize, "[•••]");
+          const sub = wrapCodeTokenLine(mCtx, safeToks, codeMaxW, codeFont);
           return { rid: ln.rid, lnNum: idx + 1, subLines: sub, h: Math.max(19, sub.length * 18) };
         });
         let bodyH = 10;
@@ -4440,24 +5227,25 @@
           omittedLines: b.omittedLines,
           h: boxH,
         });
-        y += boxH + 18;
+        y += boxH + 16;
       } else if (b.type === "table") {
         const fs = 12;
-        const colWidths = computeTableColWidths(mCtx, b.headers, b.rows, availW, pal, model.sanitize);
         const aligns = Array.isArray(b.aligns) ? b.aligns : b.headers.map(() => "left");
+        const colPads = computeTableColPads(b.headers.length, aligns);
+        const colWidths = computeTableColWidths(mCtx, b.headers, b.rows, availW, pal, model.sanitize, aligns);
         const headLineH = 18;
         const bodyLineH = 19;
         const headWrapped = b.headers.map((h, ci) => (
-          layoutInlineLines(mCtx, h || "", Math.max(24, colWidths[ci] - 18), fs, pal, model.sanitize, 650)
+          layoutInlineLines(mCtx, h || "", Math.max(24, colWidths[ci] - colPads[ci].total), fs, pal, model.sanitize, 600)
         ));
         const maxHeadLines = Math.max(1, ...headWrapped.map((c) => c.length));
         const headH = Math.max(34, maxHeadLines * headLineH + 14);
         const bodyRows = b.rows.map((row) => {
           const cellWrapped = b.headers.map((_, ci) => (
-            layoutInlineLines(mCtx, row.cells[ci] || "", Math.max(24, colWidths[ci] - 18), fs, pal, model.sanitize, 400)
+            layoutInlineLines(mCtx, row.cells[ci] || "", Math.max(24, colWidths[ci] - colPads[ci].total), fs, pal, model.sanitize, 400)
           ));
           const maxLines = Math.max(1, ...cellWrapped.map((c) => c.length));
-          return { rid: row.rid, cells: cellWrapped, h: Math.max(35, maxLines * bodyLineH + 15) };
+          return { rid: row.rid, cells: cellWrapped, h: Math.max(34, maxLines * bodyLineH + 14) };
         });
         let totalH = headH;
         for (const r of bodyRows) totalH += r.h;
@@ -4470,6 +5258,7 @@
           fs,
           headers: headWrapped,
           colWidths,
+          colPads,
           aligns,
           headLineH,
           bodyLineH,
@@ -4477,25 +5266,26 @@
           rows: bodyRows,
           h: totalH,
         });
-        y += totalH + 20;
+        y += totalH + 16;
       }
     }
     return { ops, endY: y };
   }
 
   function layoutCardCanvas(mCtx, model, pal) {
-    const cardW = BROADSHEET_W;
-    const padX = BROADSHEET_PAD_X;
-    const innerW = BROADSHEET_INNER_W;
+    const preset = CARD_WIDTH_PRESETS[model.widthMode === "wide" ? "wide" : "standard"];
+    const cardW = preset.width;
+    const padX = preset.padX;
+    const innerW = cardW - padX * 2;
     const outerPad = 0;
     const shortMode = model.shortMode !== undefined ? !!model.shortMode : isShortExcerptModel(model);
     const hasUser = model.hasUser !== undefined ? !!model.hasUser : model.messages.some((m) => m.role === "user");
     const ops = [];
-    let y = 30;
+    let y = 24;
 
     if (model.showEyebrow) {
       ops.push({ kind: "masthead", y });
-      y += shortMode ? 36 : 48;
+      y += shortMode ? 32 : 38;
     }
 
     if (shortMode) {
@@ -4512,10 +5302,19 @@
         laidBlocks.push({ rid: b.rid, lines, h, offsetY: quoteTextH });
         quoteTextH += h + (bi < m.blocks.length - 1 ? 16 : 0);
       }
-      const topBreath = model.showEyebrow ? 72 : 52;
-      const botBreath = model.showStamp ? 78 : 56;
-      const accentRuleH = 24;
-      const bylineH = 34;
+      let topBreath = model.showEyebrow ? 56 : 44;
+      let botBreath = model.showStamp ? 60 : 48;
+      const accentRuleH = 22;
+      const bylineH = 30;
+      const footerReserve = (model.showStamp ? 62 : 0) + 22;
+      const naturalH = y + topBreath + accentRuleH + quoteTextH + bylineH + botBreath + footerReserve;
+      const minShortH = model.showEyebrow && model.showStamp ? 420 : 340;
+      if (naturalH < minShortH) {
+        const extra = minShortH - naturalH;
+        const addTop = Math.floor(extra * 0.46);
+        topBreath += addTop;
+        botBreath += extra - addTop;
+      }
       ops.push({
         kind: "pullquote",
         y: y + topBreath,
@@ -4534,12 +5333,12 @@
         const m = model.messages[mi];
         if (mi > 0 && prevRole === "calico" && m.role === "user") {
           ops.push({ kind: "turn-sep", y: y + 2 });
-          y += 22;
+          y += 18;
         }
 
         if (m.role === "user") {
           const badgeColW = EDITORIAL_Q_BADGE_COL;
-          const textW = innerW - badgeColW - EDITORIAL_Q_RIGHT_BREATH;
+          const textW = innerW - EDITORIAL_Q_PAD_X * 2 - badgeColW;
           const fs = 14;
           const lh = EDITORIAL_Q_LINE_H;
           const laidBlocks = [];
@@ -4547,13 +5346,13 @@
           for (let bi = 0; bi < m.blocks.length; bi++) {
             const b = m.blocks[bi];
             const txt = b.type === "attach" ? formatUserAttachLabel(b) : b.text;
-            const lines = layoutInlineLines(mCtx, txt, textW, fs, pal, model.sanitize, 450);
+            const lines = layoutInlineLines(mCtx, txt, textW, fs, pal, model.sanitize, 500);
             const h = Math.max(lh, lines.length * lh);
             laidBlocks.push({ rid: b.rid, lines, h, offsetY: totalTextH });
             totalTextH += h + (bi < m.blocks.length - 1 ? EDITORIAL_Q_BLOCK_GAP : 0);
           }
           const contentH = Math.max(24, totalTextH);
-          const blockH = contentH + 14;
+          const blockH = contentH + EDITORIAL_Q_PAD_Y * 2;
           ops.push({
             kind: "editorial-q",
             y,
@@ -4565,36 +5364,33 @@
             contentH,
             h: blockH,
           });
-          y += blockH + 22;
+          y += blockH + 18;
         } else {
           if (prevRole !== "calico") {
             const bylineTag = model.isSelectionExcerpt
               ? tr("share.selBadge", "精选摘录")
               : (hasUser ? tr("share.aTag", "答") : "");
             ops.push({ kind: "broadsheet-byline", y, showAnswerTag: hasUser, bylineTag });
-            y += 34;
+            y += 32;
           }
           const laid = layoutAiBlocksCanvas(mCtx, m.blocks, y, innerW, 0, model, pal);
           for (const subOp of laid.ops) ops.push(subOp);
-          y = laid.endY + 4;
+          y = laid.endY + 2;
         }
         prevRole = m.role;
       }
-      y += 6;
+      y += 4;
     }
 
     if (model.showStamp) {
       ops.push({ kind: "colophon", y });
-      y += 74;
+      y += 62;
     }
 
-    const cardH = y + 32;
+    const cardH = Math.round(y + 22);
     const totalW = cardW;
     const totalH = cardH;
-    let scale = 2;
-    if (totalW * totalH * scale * scale > SAFARI_MAX_CANVAS_AREA) {
-      scale = Math.max(1, Math.floor(Math.sqrt(SAFARI_MAX_CANVAS_AREA / (totalW * totalH)) * 4) / 4);
-    }
+    const scale = pickSafeExportScale(totalW, totalH);
     return { cardW, cardH, padX, innerW, outerPad, totalW, totalH, scale, shortMode, ops };
   }
 
@@ -4614,7 +5410,7 @@
     const { padX, innerW, totalW, totalH, ops } = layout;
     const baseX = padX;
 
-    // Full-bleed archival paper / dark-ink broadsheet surface (zero outer gray stage, zero rounded floating card)
+    // Clean full-bleed Calico native surface
     ctx.fillStyle = pal.cardBg;
     ctx.fillRect(0, 0, totalW, totalH);
 
@@ -4644,6 +5440,7 @@
     const ruleStrong = pal.ruleStrong || pal.fg;
     const ruleMid = pal.ruleMid || pal.fg3;
     const tableHeadBg = pal.tableHead || pal.bg2;
+    const hlPal = pal.hl || HL_PALETTES[pal.isDark ? "dark" : "light"];
 
     const clipToWidth = (str, maxW) => {
       if (measureTextWidth(ctx, str) <= maxW) return str;
@@ -4658,14 +5455,14 @@
 
     const paintOps = (opList) => {
       for (const op of opList) {
-        const oy = op.y;
-        const x0 = baseX + (op.xOff || 0);
-        const blockW = op.availW || innerW;
+        const oy = Math.round(op.y);
+        const x0 = Math.round(baseX + (op.xOff || 0));
+        const blockW = Math.round(op.availW || innerW);
 
         if (op.kind === "masthead") {
-          const textBaseY = oy + 14;
+          const textBaseY = oy + 13;
           ctx.textBaseline = "alphabetic";
-          ctx.font = `400 10.5px ${pal.monoFont}`;
+          ctx.font = `400 11px ${pal.monoFont}`;
           ctx.fillStyle = pal.fg3;
           ctx.textAlign = "right";
           const metaStr = String(model.eyebrowMeta || "");
@@ -4673,41 +5470,37 @@
           if (metaStr) ctx.fillText(metaStr, x0 + innerW, textBaseY);
           ctx.textAlign = "left";
 
-          ctx.font = `700 13px ${pal.monoFont}`;
-          ctx.fillStyle = pal.accent;
+          ctx.font = `600 13.5px ${pal.monoFont}`;
+          ctx.fillStyle = pal.fg3;
           ctx.fillText("#", x0, textBaseY);
 
           const maxTopicW = Math.max(80, innerW - 14 - metaW - (metaW ? 18 : 0));
           if (redacted.has("topic")) {
-            drawRedactedBlockCanvas(ctx, x0 + 14, oy + 1, Math.min(210, maxTopicW), 18, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0 + 14, oy, Math.min(210, maxTopicW), 18, pal, 5);
           } else {
-            ctx.font = `600 13px ${pal.bodyFont}`;
+            ctx.font = `600 13.5px ${pal.bodyFont}`;
             ctx.fillStyle = pal.fg;
-            const topicTokens = tokenizeInline(model.topic, model.sanitize);
-            const safeTopic = topicTokens.map((t) => (t.kind === "masked" ? "[•••]" : t.text)).join("");
-            ctx.fillText(clipToWidth(safeTopic, maxTopicW), x0 + 14, textBaseY);
+            ctx.fillText(clipToWidth(plainInlineText(model.topic, model.sanitize), maxTopicW), x0 + 14, textBaseY);
           }
 
-          // Classic Swiss double hairline rule (1.5px strong ink + 2.5px gap + 0.5px fine ink)
-          hRule(ctx, x0, oy + 26, innerW, 1.5, ruleStrong);
-          hRule(ctx, x0, oy + 30, innerW, 0.5, ruleMid);
+          // Single crisp 1px Calico hairline divider
+          hRule(ctx, x0, oy + 24, innerW, 1, pal.line);
         } else if (op.kind === "pullquote") {
-          // Single-point vermilion editorial micro-rule (28px × 2px)
-          hRule(ctx, x0, oy, 28, 2, pal.accent);
+          // Restrained accent micro-bar (28px × 2px)
+          fillRoundRect(ctx, x0, oy, 28, 2, 1, pal.accent);
 
           const textStartTop = oy + op.accentRuleH;
           for (const blk of op.blocks) {
-            const by = textStartTop + blk.offsetY;
+            const by = Math.round(textStartTop + blk.offsetY);
             if (redacted.has(blk.rid)) {
-              drawRedactedBlockCanvas(ctx, x0, by, op.measure, blk.h, pal, 0);
+              drawRedactedBlockCanvas(ctx, x0, by, op.measure, blk.h, pal, 6);
             } else {
               paintInlineLines(ctx, blk.lines, x0, by + 18, op.lh, op.fs, pal.fg, pal, false, 500);
             }
           }
 
-          // Quiet editorial attribution beneath quote
-          const attrY = textStartTop + op.quoteTextH + 24;
-          hRule(ctx, x0, attrY - 4.5, 14, 1, pal.fg3);
+          const attrY = Math.round(textStartTop + op.quoteTextH + 22);
+          hRule(ctx, x0, attrY - 4, 14, 1, pal.fg3);
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
           ctx.font = `600 12px ${pal.bodyFont}`;
@@ -4717,101 +5510,112 @@
             const nameW = measureTextWidth(ctx, model.assistantName);
             ctx.font = `400 11px ${pal.monoFont}`;
             ctx.fillStyle = pal.fg3;
-            ctx.fillText("·", x0 + 21 + nameW + 7, attrY - 0.5);
+            ctx.fillText("·", Math.round(x0 + 21 + nameW + 7), attrY);
             ctx.font = `500 11px ${pal.bodyFont}`;
-            ctx.fillText(tr("share.selBadge", "精选摘录"), x0 + 21 + nameW + 17, attrY - 0.5);
+            ctx.fillText(tr("share.selBadge", "精选摘录"), Math.round(x0 + 21 + nameW + 17), attrY);
           }
         } else if (op.kind === "turn-sep") {
-          hRule(ctx, x0, oy, innerW, 1, pal.line2);
+          hRule(ctx, x0, oy, innerW, 1, pal.line);
         } else if (op.kind === "editorial-q") {
-          // Sharp 1px vermilion-bordered square "问 / Q" editorial seal (0px radius!)
+          // Light micro-gray rounded question container (radius 10px) for instant Q vs A hierarchy
+          fillRoundRect(ctx, x0, oy, innerW, op.h, 10, pal.qBg || pal.bg2);
+          strokeRoundRect(ctx, x0, oy, innerW, op.h, 10, pal.qBorder || pal.line, 1);
+
           const boxSz = 20;
-          frameRect(ctx, x0, oy, boxSz, boxSz, 1, pal.accent);
+          const bx = x0 + EDITORIAL_Q_PAD_X;
+          const by0 = oy + EDITORIAL_Q_PAD_Y + 1;
+          fillRoundRect(ctx, bx, by0, boxSz, boxSz, 6, pal.cardBg);
+          strokeRoundRect(ctx, bx, by0, boxSz, boxSz, 6, pal.line2, 1);
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.font = `650 11px ${pal.bodyFont}`;
-          ctx.fillStyle = pal.accent;
-          ctx.fillText(tr("share.qSeal", "问"), x0 + boxSz / 2, oy + boxSz / 2 + 0.5);
+          ctx.font = `600 11px ${pal.bodyFont}`;
+          ctx.fillStyle = pal.fg2;
+          ctx.fillText(tr("share.qSeal", "问"), bx + boxSz / 2, by0 + boxSz / 2);
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
 
-          const tx = x0 + op.badgeColW;
+          const tx = bx + op.badgeColW;
           for (const blk of op.blocks) {
-            const by = oy + blk.offsetY;
+            const by = Math.round(oy + EDITORIAL_Q_PAD_Y + blk.offsetY);
             if (redacted.has(blk.rid)) {
-              drawRedactedBlockCanvas(ctx, tx, by, op.textW, blk.h, pal, 0);
+              drawRedactedBlockCanvas(ctx, tx, by, op.textW, blk.h, pal, 6);
             } else {
-              paintInlineLines(ctx, blk.lines, tx, by + 15, op.lh, op.fs, pal.fg2, pal, false, 450);
+              paintInlineLines(ctx, blk.lines, tx, by + 16, op.lh, op.fs, pal.fg, pal, false, 500, {
+                codeBg: pal.isDark ? pal.codePillBg : pal.cardBg,
+              });
             }
           }
-
-          // Razor-sharp 1px horizontal divider separating question from reply
-          hRule(ctx, x0, oy + op.h, innerW, 1, pal.line);
         } else if (op.kind === "broadsheet-byline") {
-          const sz = 22;
-          frameRect(ctx, x0, oy, sz, sz, 1, pal.line2);
-          drawMark(x0 + 2.5, oy + 2.5, 17);
+          const sz = 24;
+          fillRoundRect(ctx, x0, oy, sz, sz, 7, pal.bg2);
+          strokeRoundRect(ctx, x0, oy, sz, sz, 7, pal.line2, 1);
+          drawMark(x0 + 3, oy + 3, 18);
 
-          const textBaseY = oy + 16;
+          const textBaseY = oy + 17;
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
-          ctx.font = `700 13px ${pal.bodyFont}`;
+          ctx.font = `700 13.5px ${pal.bodyFont}`;
           ctx.fillStyle = pal.fg;
-          ctx.fillText(model.assistantName, x0 + sz + 10, textBaseY);
+          ctx.fillText(model.assistantName, x0 + sz + 9, textBaseY);
 
           const bylineTag = op.bylineTag !== undefined ? op.bylineTag : (op.showAnswerTag ? tr("share.aTag", "答") : "");
           if (bylineTag) {
             const nameW = measureTextWidth(ctx, model.assistantName);
             ctx.font = `400 11px ${pal.monoFont}`;
             ctx.fillStyle = pal.fg3;
-            ctx.fillText("·", x0 + sz + 10 + nameW + 7, textBaseY - 0.5);
-            ctx.font = `500 11px ${pal.bodyFont}`;
-            ctx.fillText(bylineTag, x0 + sz + 10 + nameW + 17, textBaseY - 0.5);
+            ctx.fillText("·", Math.round(x0 + sz + 9 + nameW + 7), textBaseY);
+            ctx.font = `500 11.5px ${pal.bodyFont}`;
+            ctx.fillText(bylineTag, Math.round(x0 + sz + 9 + nameW + 17), textBaseY);
           }
         } else if (op.kind === "hr") {
           hRule(ctx, x0, oy, blockW, 1, pal.line);
         } else if (op.kind === "heading") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 6);
           } else {
             paintInlineLines(ctx, op.lines, x0, oy + Math.round(op.fs * 0.92), op.lh, op.fs, pal.fg, pal, false, 700);
           }
         } else if (op.kind === "paragraph") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 6);
           } else {
             paintInlineLines(ctx, op.lines, x0, oy + 15, op.lh, op.fs || 14, pal.fg, pal, false, 400);
           }
         } else if (op.kind === "quote") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
           } else {
+            ctx.save();
+            roundRectPath(ctx, x0, oy, blockW, op.h, 8);
             ctx.fillStyle = pal.bg2;
-            ctx.fillRect(x0, oy, blockW, op.h);
-            vRule(ctx, x0, oy, op.h, 2.5, ruleMid);
-            hRule(ctx, x0, oy, blockW, 0.5, pal.line);
-            hRule(ctx, x0, oy + op.h - 0.5, blockW, 0.5, pal.line);
+            ctx.fill();
+            ctx.clip();
+            vRule(ctx, x0, oy, op.h, 3, ruleMid);
+            ctx.restore();
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
             paintInlineLines(ctx, op.lines, x0 + 14, oy + 22, op.lh, op.fs || 13.5, pal.fg2, pal, false, 400, {
               codeBg: pal.isDark ? pal.codePillBg : pal.cardBg,
             });
           }
         } else if (op.kind === "callout") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
           } else {
             const ck = String(op.calloutKind || "NOTE").toUpperCase();
             const barColor = ck === "CAUTION" ? pal.danger
               : (ck === "TIP" ? pal.ok
                 : (ck === "WARNING" ? pal.attn : pal.fg2));
-            // Flat sharp broadsheet note strip (0px corners, amber WARNING restored)
+            ctx.save();
+            roundRectPath(ctx, x0, oy, blockW, op.h, 8);
             ctx.fillStyle = pal.bg2;
-            ctx.fillRect(x0, oy, blockW, op.h);
-            vRule(ctx, x0, oy, op.h, 2.5, barColor);
-            hRule(ctx, x0, oy, blockW, 0.5, pal.line);
-            hRule(ctx, x0, oy + op.h - 0.5, blockW, 0.5, pal.line);
+            ctx.fill();
+            ctx.clip();
+            vRule(ctx, x0, oy, op.h, 3, barColor);
+            ctx.restore();
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
 
             const calloutCodeBg = pal.isDark ? pal.codePillBg : pal.cardBg;
-            paintInlineLines(ctx, op.headLines, x0 + 14, oy + 20, op.headLh, 11.5, barColor, pal, false, 650, {
+            paintInlineLines(ctx, op.headLines, x0 + 14, oy + 20, op.headLh, 12, barColor, pal, false, 650, {
               codeBg: calloutCodeBg,
             });
             if (op.lines.length) {
@@ -4822,7 +5626,7 @@
           }
         } else if (op.kind === "details") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 6);
           } else {
             ctx.save();
             ctx.strokeStyle = pal.fg2;
@@ -4830,29 +5634,28 @@
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             ctx.beginPath();
-            ctx.moveTo(x0 + 2.5, oy + 8);
-            ctx.lineTo(x0 + 6, oy + 11.5);
-            ctx.lineTo(x0 + 9.5, oy + 8);
+            ctx.moveTo(x0 + 3, oy + 8);
+            ctx.lineTo(x0 + 6, oy + 12);
+            ctx.lineTo(x0 + 10, oy + 8);
             ctx.stroke();
             ctx.restore();
 
             paintInlineLines(ctx, op.headLines, x0 + 18, oy + 14, op.headLh, 13.5, pal.fg, pal, false, 650);
 
             if (op.children && op.children.length) {
-              vRule(ctx, x0 + 5.5, op.bodyY, Math.max(10, op.bodyH), 1, pal.line2);
+              vRule(ctx, x0 + 6, op.bodyY, Math.max(10, op.bodyH), 1, pal.line2);
               paintOps(op.children);
             }
           }
         } else if (op.kind === "svg") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
           } else if (!op.prepared) {
             drawSvgFallbackCanvas(ctx, x0, oy, blockW, op.h, op.title, pal);
           } else {
             const bgColor = op.prepared.lightCanvas ? "#f4f4f2" : pal.cardBg;
-            ctx.fillStyle = bgColor;
-            ctx.fillRect(x0, oy, blockW, op.h);
-            frameRect(ctx, x0, oy, blockW, op.h, 1, pal.line2);
+            fillRoundRect(ctx, x0, oy, blockW, op.h, 8, bgColor);
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
 
             const dx = x0 + Math.round((blockW - op.drawW) / 2);
             const dy = oy + op.pad;
@@ -4884,29 +5687,28 @@
           }
         } else if (op.kind === "chip") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, Math.min(200, blockW), op.h, pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy, Math.min(200, blockW), op.h, pal, 6);
           } else {
             ctx.font = `400 12px ${pal.bodyFont}`;
-            const cw = Math.min(blockW, measureTextWidth(ctx, op.label) + 22);
-            ctx.fillStyle = pal.bg2;
-            ctx.fillRect(x0, oy, cw, op.h);
-            frameRect(ctx, x0, oy, cw, op.h, 1, pal.line2);
+            const cw = Math.round(Math.min(blockW, measureTextWidth(ctx, op.label) + 22));
+            fillRoundRect(ctx, x0, oy, cw, op.h, 6, pal.bg2);
+            strokeRoundRect(ctx, x0, oy, cw, op.h, 6, pal.line, 1);
             ctx.fillStyle = pal.fg2;
             ctx.textAlign = "left";
             ctx.textBaseline = "alphabetic";
             ctx.fillText(op.label, x0 + 11, oy + 18);
           }
         } else if (op.kind === "metrics") {
-          // Broadsheet data strip: strong 1.5px top rule, 1px fine bottom rule, razor 1px vertical guides
-          hRule(ctx, x0, oy, blockW, 1.5, ruleStrong);
+          // Calico minimal 1px data strip (4 items lay out on 1 single row >= 688px)
+          hRule(ctx, x0, oy, blockW, 1, pal.line);
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy + 10, blockW, Math.max(24, op.h - 18), pal, 0);
+            drawRedactedBlockCanvas(ctx, x0, oy + 10, blockW, Math.max(24, op.h - 18), pal, 6);
           } else {
             const colW = blockW / op.cols;
             ctx.textAlign = "left";
             ctx.textBaseline = "alphabetic";
             for (const row of op.rows) {
-              const ry = oy + row.offsetY;
+              const ry = Math.round(oy + row.offsetY);
               for (const cell of row.cells) {
                 const cx = x0 + cell.xOff;
                 if (cell.col > 0) {
@@ -4915,18 +5717,18 @@
                 ctx.font = `500 ${METRIC_LABEL_FS}px ${pal.bodyFont}`;
                 ctx.fillStyle = pal.fg3;
                 for (let li = 0; li < cell.labelLines.length; li++) {
-                  ctx.fillText(cell.labelLines[li], cx, ry + cell.labelY + li * METRIC_LABEL_LH);
+                  ctx.fillText(cell.labelLines[li], cx, Math.round(ry + cell.labelY + li * METRIC_LABEL_LH));
                 }
                 ctx.font = `700 ${cell.valueSize}px ${pal.bodyFont}`;
                 ctx.fillStyle = pal.fg;
                 for (let vi = 0; vi < cell.valueLines.length; vi++) {
-                  ctx.fillText(cell.valueLines[vi], cx, ry + cell.valueY + vi * cell.valueLineH);
+                  ctx.fillText(cell.valueLines[vi], cx, Math.round(ry + cell.valueY + vi * cell.valueLineH));
                 }
                 if (cell.deltaLines.length > 0) {
                   ctx.font = `500 ${METRIC_DELTA_FS}px ${pal.bodyFont}`;
-                  ctx.fillStyle = cell.tone === "pos" ? pal.ok : (cell.tone === "neg" ? pal.danger : pal.fg3);
+                  ctx.fillStyle = { pos: pal.ok, warn: pal.attn, neg: pal.danger, info: pal.info }[cell.tone] || pal.fg3;
                   for (let di = 0; di < cell.deltaLines.length; di++) {
-                    ctx.fillText(cell.deltaLines[di], cx, ry + cell.deltaY + di * METRIC_DELTA_LH);
+                    ctx.fillText(cell.deltaLines[di], cx, Math.round(ry + cell.deltaY + di * METRIC_DELTA_LH));
                   }
                 }
               }
@@ -4935,51 +5737,47 @@
               }
             }
           }
-          hRule(ctx, x0, oy + op.h, blockW, 1, pal.line2);
+          hRule(ctx, x0, oy + op.h, blockW, 1, pal.line);
         } else if (op.kind === "steps") {
           let sy = oy;
           op.steps.forEach((sl, idx) => {
             if (idx < op.steps.length - 1) {
-              vRule(ctx, x0 + 6.5, sy + 17, sl.h - 3, 1, pal.line2);
+              vRule(ctx, x0 + 7, sy + 18, Math.max(4, sl.h - 4), 1, pal.line2);
             }
-            const sqX = x0 + 1;
-            const sqY = sy + 4;
+            const nx = x0;
+            const ny = sy + 3;
             if (sl.status === "done") {
-              ctx.fillStyle = ruleStrong;
-              ctx.fillRect(sqX, sqY, 12, 12);
+              fillRoundRect(ctx, nx, ny, 14, 14, 7, ruleStrong);
               ctx.strokeStyle = pal.cardBg;
               ctx.lineWidth = 1.6;
               ctx.lineCap = "round";
               ctx.lineJoin = "round";
               ctx.beginPath();
-              ctx.moveTo(sqX + 2.5, sqY + 6);
-              ctx.lineTo(sqX + 5, sqY + 8.5);
-              ctx.lineTo(sqX + 9.5, sqY + 3.5);
+              ctx.moveTo(nx + 3.5, ny + 7);
+              ctx.lineTo(nx + 6, ny + 9.5);
+              ctx.lineTo(nx + 10.5, ny + 4.5);
               ctx.stroke();
               ctx.lineWidth = 1;
             } else if (sl.status === "error") {
-              ctx.fillStyle = pal.danger;
-              ctx.fillRect(sqX, sqY, 12, 12);
+              fillRoundRect(ctx, nx, ny, 14, 14, 7, pal.danger);
               ctx.fillStyle = "#ffffff";
               ctx.font = `700 9.5px ${pal.bodyFont}`;
               ctx.textAlign = "center";
               ctx.textBaseline = "middle";
-              ctx.fillText("!", sqX + 6, sqY + 6.5);
+              ctx.fillText("!", nx + 7, ny + 7);
               ctx.textAlign = "left";
               ctx.textBaseline = "alphabetic";
             } else {
-              ctx.fillStyle = pal.cardBg;
-              ctx.fillRect(sqX, sqY, 12, 12);
-              frameRect(ctx, sqX, sqY, 12, 12, 1, sl.status === "active" ? pal.accent : pal.line2);
+              fillRoundRect(ctx, nx, ny, 14, 14, 7, pal.cardBg);
+              strokeRoundRect(ctx, nx, ny, 14, 14, 7, sl.status === "active" ? pal.attn : pal.line2, 1.5);
               if (sl.status === "active") {
-                ctx.fillStyle = pal.accent;
-                ctx.fillRect(sqX + 3.5, sqY + 3.5, 5, 5);
+                fillRoundRect(ctx, nx + 4, ny + 4, 6, 6, 3, pal.attn);
               }
             }
             if (redacted.has(sl.rid)) {
-              drawRedactedBlockCanvas(ctx, x0 + 24, sy, blockW - 24, sl.h, pal, 0);
+              drawRedactedBlockCanvas(ctx, x0 + 24, sy, blockW - 24, sl.h, pal, 6);
             } else {
-              paintInlineLines(ctx, sl.lines, x0 + 24, sy + 14.5, 21, 13.5, pal.fg2, pal, false, 400, { boldColor: pal.fg });
+              paintInlineLines(ctx, sl.lines, x0 + 24, sy + 15, 21, 13.5, pal.fg2, pal, false, 400, { boldColor: pal.fg });
             }
             sy += sl.h + 10;
           });
@@ -4987,15 +5785,12 @@
           let ly = oy;
           for (const it of op.items) {
             if (it.marker === "•") {
-              // Sharp monochrome Swiss 3.5×3.5 square marker
-              ctx.fillStyle = pal.fg3;
-              ctx.fillRect(x0 + 2, ly + 8.5, 3.5, 3.5);
+              fillRoundRect(ctx, x0 + 3, ly + 9, 4, 4, 2, pal.fg3);
             } else if (it.marker === "☑" || it.marker === "☐") {
               const bx = x0 + 1;
               const by = ly + 5;
               if (it.marker === "☑") {
-                ctx.fillStyle = ruleStrong;
-                ctx.fillRect(bx, by, 10, 10);
+                fillRoundRect(ctx, bx, by, 10, 10, 3, ruleStrong);
                 ctx.strokeStyle = pal.cardBg;
                 ctx.lineWidth = 1.4;
                 ctx.beginPath();
@@ -5005,7 +5800,7 @@
                 ctx.stroke();
                 ctx.lineWidth = 1;
               } else {
-                frameRect(ctx, bx, by, 10, 10, 1, pal.line2);
+                strokeRoundRect(ctx, bx, by, 10, 10, 3, pal.line2, 1);
               }
             } else {
               ctx.font = `500 12px ${pal.monoFont}`;
@@ -5016,20 +5811,24 @@
               ctx.textAlign = "left";
             }
             if (redacted.has(it.rid)) {
-              drawRedactedBlockCanvas(ctx, x0 + op.textIndent, ly, blockW - op.textIndent, it.h, pal, 0);
+              drawRedactedBlockCanvas(ctx, x0 + op.textIndent, ly, blockW - op.textIndent, it.h, pal, 6);
             } else {
               paintInlineLines(ctx, it.lines, x0 + op.textIndent, ly + 15, op.lh || 24, op.fs || 14, pal.fg, pal, false, 400);
             }
-            ly += it.h + 7;
+            ly += it.h + 6;
           }
         } else if (op.kind === "code") {
-          // Sharp Swiss technical code sheet (0px corners, lifted dark header surface)
+          // Micro-rounded Calico code card (radius 8px) with syntax highlighting & word-boundary wrap
+          ctx.save();
+          roundRectPath(ctx, x0, oy, blockW, op.h, 8);
           ctx.fillStyle = pal.codeBg;
-          ctx.fillRect(x0, oy, blockW, op.h);
+          ctx.fill();
+          ctx.clip();
           ctx.fillStyle = pal.codeHead;
           ctx.fillRect(x0, oy, blockW, 28);
-          frameRect(ctx, x0, oy, blockW, op.h, 1, pal.line2);
-          hRule(ctx, x0, oy + 28, blockW, 1, pal.line2);
+          hRule(ctx, x0, oy + 28, blockW, 1, pal.line);
+          ctx.restore();
+          strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
 
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
@@ -5037,19 +5836,32 @@
           ctx.fillStyle = pal.fg3;
           ctx.fillText(op.lang, x0 + 12, oy + 18);
 
+          const codeFont = `400 11.5px ${pal.monoFont}`;
           let cy = oy + 46;
           for (const wl of op.lines) {
             if (redacted.has(wl.rid)) {
-              drawRedactedBlockCanvas(ctx, x0 + 10, cy - 12, blockW - 20, wl.h, pal, 0);
+              drawRedactedBlockCanvas(ctx, x0 + 10, cy - 12, blockW - 20, wl.h, pal, 5);
             } else {
-              ctx.font = `400 11.5px ${pal.monoFont}`;
+              ctx.font = codeFont;
               ctx.fillStyle = pal.codeLn;
               ctx.textAlign = "right";
-              ctx.fillText(String(wl.lnNum), x0 + 28, cy);
+              ctx.fillText(String(wl.lnNum), x0 + 30, cy);
               ctx.textAlign = "left";
-              ctx.fillStyle = pal.codeFg;
               wl.subLines.forEach((sub, si) => {
-                ctx.fillText(sub, x0 + 38, cy + si * 18);
+                const subY = cy + si * 18;
+                let tx = x0 + 40 + (sub.indentW || 0);
+                for (const seg of sub.segs) {
+                  if (seg.cls === "masked") {
+                    fillRoundRect(ctx, tx, subY - 11, Math.max(26, seg.w + 4), 15, 3, pal.redactBg);
+                    ctx.fillStyle = pal.redactFg;
+                    ctx.fillText(seg.text, tx + 2, subY);
+                    tx += Math.max(26, seg.w + 4);
+                  } else {
+                    ctx.fillStyle = (seg.cls && hlPal[seg.cls]) ? hlPal[seg.cls] : pal.codeFg;
+                    ctx.fillText(seg.text, tx, subY);
+                    tx += seg.w;
+                  }
+                }
               });
             }
             cy += wl.h + 2;
@@ -5060,68 +5872,73 @@
             ctx.fillText(tr("share.moreLines", "… 其余 {n} 行已省略", { n: op.omittedLines }), x0 + 12, cy + 2);
           }
         } else if (op.kind === "table") {
-          // Pure Swiss horizontal-rule broadsheet table with clearly lifted header band
+          // Clean rounded 1px table with balanced inter-column spacing
           const top = oy;
+          ctx.save();
+          roundRectPath(ctx, x0, top, blockW, op.h, 8);
+          ctx.fillStyle = pal.cardBg;
+          ctx.fill();
+          ctx.clip();
           ctx.fillStyle = tableHeadBg;
-          ctx.fillRect(x0, top + 1.5, blockW, op.headH - 1.5);
-          hRule(ctx, x0, top, blockW, 1.5, ruleStrong);
+          ctx.fillRect(x0, top, blockW, op.headH);
 
           let colX = x0;
           op.headers.forEach((hLines, ci) => {
             const cw = op.colWidths[ci];
-            paintInlineLines(ctx, hLines, colX + 9, top + 22, op.headLineH, op.fs || 12, pal.fg2, pal, false, 650, {
+            const pad = op.colPads ? op.colPads[ci] : { left: 12, right: 12, total: 24 };
+            paintInlineLines(ctx, hLines, colX + pad.left, top + 22, op.headLineH, op.fs || 12, pal.fg2, pal, false, 600, {
               codeBg: pal.cardBg,
               align: op.aligns[ci],
-              maxW: Math.max(24, cw - 18),
+              maxW: Math.max(24, cw - pad.total),
             });
             colX += cw;
           });
 
-          hRule(ctx, x0, top + op.headH, blockW, 1, ruleStrong);
+          hRule(ctx, x0, top + op.headH, blockW, 1, pal.line2);
 
           let ry = top + op.headH;
           op.rows.forEach((row, ri) => {
             if (ri > 0) hRule(ctx, x0, ry, blockW, 1, pal.line);
             if (redacted.has(row.rid)) {
-              drawRedactedBlockCanvas(ctx, x0 + 4, ry + 4, blockW - 8, row.h - 8, pal, 0);
+              drawRedactedBlockCanvas(ctx, x0 + 6, ry + 4, blockW - 12, row.h - 8, pal, 5);
             } else {
               let cx = x0;
               row.cells.forEach((cLines, ci) => {
                 const cw = op.colWidths[ci];
-                paintInlineLines(ctx, cLines, cx + 9, ry + 22, op.bodyLineH, op.fs || 12, pal.fg, pal, false, 400, {
+                const pad = op.colPads ? op.colPads[ci] : { left: 12, right: 12, total: 24 };
+                paintInlineLines(ctx, cLines, cx + pad.left, ry + 22, op.bodyLineH, op.fs || 12, pal.fg, pal, false, 400, {
                   align: op.aligns[ci],
-                  maxW: Math.max(24, cw - 18),
+                  maxW: Math.max(24, cw - pad.total),
                 });
                 cx += cw;
               });
             }
             ry += row.h;
           });
-
-          hRule(ctx, x0, top + op.h - 1.5, blockW, 1.5, ruleStrong);
+          ctx.restore();
+          strokeRoundRect(ctx, x0, top, blockW, op.h, 8, pal.line, 1);
         } else if (op.kind === "colophon") {
-          // Mirror double rule (0.5px fine + 2.5px gap + 1.5px strong ink)
-          hRule(ctx, x0, oy, innerW, 0.5, ruleMid);
-          hRule(ctx, x0, oy + 3.5, innerW, 1.5, ruleStrong);
+          // Single 1px hairline + micro-rounded Calico emblem + rounded QR
+          hRule(ctx, x0, oy, innerW, 1, pal.line);
 
           const qrSize = COLOPHON_QR_SIZE;
           const qrGap = 14;
           const qrX = x0 + innerW - qrSize;
-          const qrY = oy + 19;
+          const qrY = oy + 14;
           const textRight = qrX - qrGap;
-          const emblemSize = 30;
+          const emblemSize = 32;
           const cy = qrY + Math.round((qrSize - emblemSize) / 2);
 
-          // Sharp square-framed Calico mascot emblem (0px radius!)
-          frameRect(ctx, x0, cy, emblemSize, emblemSize, 1, ruleStrong);
-          drawMark(x0 + 4, cy + 4, 22);
+          fillRoundRect(ctx, x0, cy, emblemSize, emblemSize, 8, pal.bg2);
+          strokeRoundRect(ctx, x0, cy, emblemSize, emblemSize, 8, pal.line2, 1);
+          drawMark(x0 + 5, cy + 5, 22);
 
-          // Sharp square-framed 52px scannable QR code
+          // Micro-rounded scannable QR code (soft white pad #f7f7f6 in dark mode)
           drawQrCanvas(ctx, qrX, qrY, qrSize, REPO_URL, pal, layout.scale);
 
           ctx.textBaseline = "alphabetic";
           ctx.textAlign = "right";
-          ctx.font = `500 10px ${pal.monoFont}`;
+          ctx.font = `500 10.5px ${pal.monoFont}`;
           ctx.fillStyle = pal.fg2;
           const urlW = measureTextWidth(ctx, REPO_DISPLAY);
           ctx.fillText(REPO_DISPLAY, textRight, cy + 13);
@@ -5131,7 +5948,7 @@
           const hintW = measureTextWidth(ctx, hintStr);
           ctx.fillText(hintStr, textRight, cy + 28);
 
-          const leftX = x0 + emblemSize + 12;
+          const leftX = x0 + emblemSize + 14;
           const maxLeftW = Math.max(120, textRight - Math.max(urlW, hintW) - 16 - leftX);
           const brandTitle = tr("share.brandTitle", "Calico · 你的个人 Super Agent");
           let titleFs = 12.5;
@@ -5200,6 +6017,8 @@
   const state = {
     bundle: null,
     contextMode: "with-q", // with-q | reply-only | multi
+    widthMode: "standard", // standard (760px) | wide (920px)
+    themeOverride: "", // "" (follow Calico) | "light" | "dark"
     selectionText: "",
     selectionActive: false,
     multiSelectedIds: new Set(),
@@ -5248,7 +6067,7 @@
       return tr("share.copyFallbackToast", "当前环境限制写入剪贴板，可右键预览图复制或点下载 PNG");
     }
     if (kind === "ios") {
-      return tr("share.iosSaveHint", "已生成 2× 高清 PNG，可长按图片存储到相册或点击下载");
+      return tr("share.iosSaveHint", "已生成高清 PNG，可长按图片存储到相册或点击下载");
     }
     return explicitText || "";
   }
@@ -5288,7 +6107,7 @@
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-    const app = getActiveAppearance();
+    const app = getActiveAppearance(state.themeOverride);
     return `calico-share-${stamp}-${COAT_FILE_SLUGS[app.coat] || app.coat}-${app.theme}.png`;
   }
 
@@ -5305,6 +6124,7 @@
     <div class="sc-head-left">
       <h2 id="sc-modal-title" data-i18n="share.modalTitle">生成对话分享图</h2>
       <span class="sc-theme-pill" id="sc-theme-pill"></span>
+      <button type="button" class="sc-theme-toggle" id="sc-theme-toggle" data-i18n-title="share.toggleThemeTitle" title="只换这张分享图的浅色/深色，页面主题不变"></button>
     </div>
     <button type="button" class="icon-btn" id="sc-modal-close" autofocus data-i18n-aria="share.modalCloseAria" data-i18n-title="common.closeEsc" aria-label="关闭分享图弹窗" title="关闭 (Esc)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -5327,6 +6147,11 @@
           <p class="sc-multi-hint" id="sc-multi-hint"></p>
           <div class="sc-multi-list" id="sc-multi-list"></div>
         </div>
+        <div class="sc-label"><span data-i18n="share.widthLabel">画布宽度</span></div>
+        <div class="sc-seg" role="group" data-i18n-aria="share.widthLabel" aria-label="画布宽度">
+          <button type="button" class="sc-seg-btn is-active" data-sc-width="standard" aria-pressed="true" data-i18n="share.widthStandard">标准 760px</button>
+          <button type="button" class="sc-seg-btn" data-sc-width="wide" aria-pressed="false" data-i18n="share.widthWide">宽幅 920px</button>
+        </div>
         <label class="sc-toggle">
           <span class="sc-toggle-txt">
             <span class="sc-toggle-title" data-i18n="share.optEyebrow">显示话题眉标</span>
@@ -5342,8 +6167,8 @@
         <div class="sc-label"><span data-i18n="share.privacyLabel">隐私保护与打码</span></div>
         <label class="sc-toggle">
           <span class="sc-toggle-txt">
-            <span class="sc-toggle-title" data-i18n="share.optHideUser">隐藏提问者与时间</span>
-            <span class="sc-toggle-sub" data-i18n="share.optHideUserSub">匿名展示，隐去时间标识</span>
+            <span class="sc-toggle-title" data-i18n="share.optHideUser">隐藏时间</span>
+            <span class="sc-toggle-sub" data-i18n="share.optHideUserSub">隐去眉标中的日期与时间</span>
           </span>
           <span class="sc-switch">
             <input type="checkbox" id="sc-opt-hide-user">
@@ -5362,7 +6187,7 @@
         </label>
         <div class="sc-redact-bar">
           <span id="sc-redact-counter" data-i18n="share.redactIdle">点击卡片任意段落可局部打码</span>
-          <button type="button" class="sc-link-btn" id="sc-redact-reset" disabled data-i18n="share.redactReset">重置</button>
+          <button type="button" class="sc-link-btn" id="sc-redact-reset" hidden disabled data-i18n="share.redactReset">重置</button>
         </div>
       </div>
       <div class="sc-group">
@@ -5379,14 +6204,13 @@
         </label>
       </div>
     </aside>
-    <div class="sc-stage">
+    <div class="sc-stage" id="sc-stage">
       <div class="sc-stage-bar">
-        <span class="sc-stage-tip"><span class="sc-stage-dot" aria-hidden="true"></span><span id="sc-stage-tip-text" data-i18n="share.pngPreviewHint">右键可拷贝图片、长按可保存 · 纯前端本地绘制 2× PNG</span></span>
+        <span class="sc-stage-tip"><span class="sc-stage-dot" aria-hidden="true"></span><span id="sc-stage-tip-text" data-i18n="share.pngPreviewHint">右键可拷贝图片、长按可保存 · 纯前端本地绘制的高清 PNG</span></span>
       </div>
       <div class="sc-png-view" id="sc-png-view">
         <p class="sc-png-notice" id="sc-png-notice" role="status" aria-live="polite" hidden></p>
         <img class="sc-png-img" id="sc-png-img" alt="Calico 对话分享图预览">
-        <div class="sc-png-meta"><span id="sc-png-meta">—</span></div>
       </div>
       <article class="sc-card" id="sc-live-card" data-i18n-aria="share.modalTitle" aria-label="生成对话分享图" hidden></article>
     </div>
@@ -5394,6 +6218,7 @@
   <footer class="sc-foot">
     <div class="sc-foot-left">
       <button type="button" class="btn ghost small" id="sc-preview-toggle" data-i18n="share.redactModeBtn">局部打码</button>
+      <span class="sc-png-meta" id="sc-png-meta">—</span>
     </div>
     <div class="sc-foot-acts">
       <button type="button" class="btn small" id="sc-download-btn">
@@ -5473,9 +6298,29 @@
 
   function syncModalTexts(modal) {
     if (!modal) return;
-    const app = getActiveAppearance();
+    const app = getActiveAppearance(state.themeOverride);
     const themePill = $("#sc-theme-pill", modal);
     if (themePill) themePill.textContent = formatAppearanceBadge(app);
+
+    const themeToggle = $("#sc-theme-toggle", modal);
+    if (themeToggle) {
+      const nextLabel = app.isDark
+        ? tr("share.toggleToLight", "切浅色")
+        : tr("share.toggleToDark", "切深色");
+      const icon = app.isDark ? SUN_SVG : MOON_SVG;
+      const tip = tr("share.toggleThemeTitle", "只换这张分享图的浅色/深色，页面主题不变");
+      themeToggle.innerHTML = `${icon}<span>${esc(nextLabel)}</span>`;
+      themeToggle.setAttribute?.("title", tip);
+      themeToggle.setAttribute?.("aria-label", `${nextLabel} · ${tip}`);
+      themeToggle.setAttribute?.("aria-pressed", String(app.isThemeOverridden));
+      themeToggle.classList?.toggle?.("is-override", app.isThemeOverridden);
+    }
+
+    const stage = $("#sc-stage", modal) || modal.querySelector?.(".sc-stage");
+    if (stage) {
+      stage.setAttribute?.("data-sc-theme", app.theme);
+    }
+    modal.setAttribute?.("data-card-width", state.widthMode === "wide" ? "wide" : "standard");
 
     const singleBtn = $('[data-sc-ctx="reply-only"]', modal);
     if (singleBtn && state.bundle) {
@@ -5528,7 +6373,10 @@
           : tr("share.redactIdle", "点击卡片任意段落可局部打码"));
     }
     const resetBtn = $("#sc-redact-reset", modal);
-    if (resetBtn) resetBtn.disabled = n === 0;
+    if (resetBtn) {
+      resetBtn.disabled = n === 0;
+      resetBtn.hidden = n === 0;
+    }
 
     syncCopyBtnLabel(modal);
 
@@ -5579,7 +6427,7 @@
       }
       if (meta) {
         const kb = Math.max(1, Math.round(blob.size / 1024));
-        const scaleTag = rendered.scale === 2 ? "2× Retina" : `${rendered.scale}×`;
+        const scaleTag = rendered.scale === 3 ? "3× HD" : (rendered.scale === 2 ? "2× Retina" : `${rendered.scale}×`);
         meta.textContent = `${rendered.width} × ${rendered.height} px (${scaleTag}) · ${kb} KB · PNG`;
       }
     }).catch(() => {
@@ -5620,23 +6468,35 @@
       b.setAttribute("aria-pressed", String(active));
     });
 
+    $$("[data-sc-width]", modal).forEach((b) => {
+      const wm = b.dataset.scWidth === "wide" ? "wide" : "standard";
+      const active = wm === state.widthMode;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+
     renderMultiChecklist(modal);
     syncModalTexts(modal);
 
     const liveCard = $("#sc-live-card", modal);
     const pngView = $("#sc-png-view", modal);
+    const pngMeta = $("#sc-png-meta", modal);
     const stageTip = $("#sc-stage-tip-text", modal);
     if (stageTip) {
       stageTip.textContent = state.pngMode
-        ? tr("share.pngPreviewHint", "右键可拷贝图片、长按可保存 · 纯前端本地绘制 2× PNG")
+        ? tr("share.pngPreviewHint", "右键可拷贝图片、长按可保存 · 纯前端本地绘制的高清 PNG")
         : tr("share.stageHint", "点击卡片正文任意段可局部打码");
     }
+    if (pngMeta) pngMeta.hidden = !state.pngMode;
 
     if (liveCard) {
       liveCard.hidden = state.pngMode;
       if (!state.pngMode) {
         const model = buildRenderModel(state.bundle, state);
-        liveCard.innerHTML = model ? buildDomCardHtml(model) : "";
+        const pal = resolvePalette(state.themeOverride);
+        // The PNG's fonts, so that lines and columns fit here as they do there.
+        liveCard.setAttribute("style", `--sans:${pal.bodyFont};--mono:${pal.monoFont}`);
+        liveCard.innerHTML = model ? buildDomCardHtml(model, pal) : "";
       }
     }
     if (pngView) pngView.hidden = !state.pngMode;
@@ -5659,7 +6519,7 @@
     const model = buildRenderModel(state.bundle, state);
     if (!model) return null;
     try {
-      const rendered = renderShareCanvas(model);
+      const rendered = renderShareCanvas(model, resolvePalette(state.themeOverride));
       if (!rendered) return null;
       const blobPromise = rendered.ready
         ? rendered.ready.then(() => canvasToPngBlob(rendered.canvas))
@@ -5694,7 +6554,7 @@
         notice.hidden = true;
       }
       flashCopySuccess(modal);
-      notify(tr("share.copiedToast", "已复制 2× 高清 PNG 到剪贴板"), "ok");
+      notify(tr("share.copiedToast", "已复制高清 PNG 到剪贴板"), "ok");
     };
 
     const onFallback = () => {
@@ -5740,7 +6600,7 @@
         ? URL.createObjectURL(blob)
         : "";
       if (!url) {
-        showPngPreviewView(rendered, Promise.resolve(blob), tr("share.pngPreviewHint", "右键可拷贝图片、长按可保存 · 纯前端本地绘制 2× PNG"));
+        showPngPreviewView(rendered, Promise.resolve(blob), tr("share.pngPreviewHint", "右键可拷贝图片、长按可保存 · 纯前端本地绘制的高清 PNG"));
         return;
       }
       const a = document.createElement("a");
@@ -5754,7 +6614,7 @@
       setTimeout(() => {
         try { URL.revokeObjectURL(url); } catch {}
       }, 15000);
-      notify(tr("share.downloadedToast", "已开始下载 2× 高清 PNG"));
+      notify(tr("share.downloadedToast", "已开始下载高清 PNG"));
     }).catch(() => {
       notify(tr("share.renderFailed", "生成分享图失败，请重试"), "attn");
     });
@@ -5785,6 +6645,7 @@
     modal.addEventListener("close", () => {
       state.pngRenderSeq++;
       state.pngMode = true;
+      state.themeOverride = "";
       state.pngNotice = "";
       state.pngNoticeKind = "";
       clearCopyFeedback(modal);
@@ -5795,12 +6656,28 @@
 
     $("#sc-modal-close", modal)?.addEventListener("click", () => closeModal());
 
-    // Context mode segmented buttons
+    // Context mode, width mode, temporary light/dark export toggle & block redaction clicks
     modal.addEventListener("click", (ev) => {
       const ctxBtn = ev.target?.closest?.("[data-sc-ctx]");
       if (ctxBtn) {
         if (ctxBtn.disabled) return;
         state.contextMode = ctxBtn.dataset.scCtx || "with-q";
+        renderPreview();
+        return;
+      }
+      const widthBtn = ev.target?.closest?.("button[data-sc-width]");
+      if (widthBtn) {
+        const nextWidth = widthBtn.dataset.scWidth === "wide" ? "wide" : "standard";
+        if (nextWidth !== state.widthMode) {
+          state.widthMode = nextWidth;
+          renderPreview();
+        }
+        return;
+      }
+      if (ev.target?.closest?.("#sc-theme-toggle")) {
+        const cur = getActiveAppearance(state.themeOverride);
+        const nextTheme = cur.isDark ? "light" : "dark";
+        state.themeOverride = nextTheme === cur.globalTheme ? "" : nextTheme;
         renderPreview();
         return;
       }
@@ -5876,6 +6753,7 @@
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("calico:theme", () => {
+        state.themeOverride = "";
         if (modal.open) renderPreview();
       });
     }
@@ -5901,6 +6779,8 @@
     state.contextMode = selText
       ? "reply-only"
       : (bundle.withQIds.length >= 2 ? "with-q" : "reply-only");
+    state.widthMode = opts?.widthMode === "wide" ? "wide" : "standard";
+    state.themeOverride = (opts?.themeOverride === "light" || opts?.themeOverride === "dark") ? opts.themeOverride : "";
     state.multiSelectedIds = new Set(bundle.defaultMultiIds);
     state.redactedIds = new Set();
     state.pngMode = true;
@@ -5949,6 +6829,8 @@
       REPO_DISPLAY,
       SHARE_I18N,
       SHARE_CARD_MODAL_HTML,
+      CARD_WIDTH_PRESETS,
+      HL_PALETTES,
       ensureModalMounted,
       registerShareI18n,
       buildQrMatrix,
@@ -5961,6 +6843,11 @@
       svgToDataUrl,
       tokenizeInline,
       splitSensitiveSegments,
+      detectShareCodeLang,
+      tokenizeCodeBlock,
+      wrapCodeTokenLine,
+      parseMetricsBlock,
+      pickSafeExportScale,
       extractSelectionMarkdown,
       parseMessageBlocks,
       resolveContextBundle,
@@ -5971,6 +6858,7 @@
       layoutInlineTokens,
       layoutInlineLines,
       wrapMetricLines,
+      computeTableColPads,
       computeTableColWidths,
       roundRectPath,
       renderShareCanvas,

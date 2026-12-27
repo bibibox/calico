@@ -75,9 +75,10 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.equal(/\.chp-pop\s+\.ctx-desc\s*\{[^}]*text-wrap:\s*pretty;/.test(css), true, label + ": .chp-pop .ctx-desc uses text-wrap: pretty");
 }
 
-// P1-3: Share card sticky bottom metadata row without image squish
-assert.equal(/\.sc-png-meta\s*\{[^}]*position:\s*sticky;\s*bottom:\s*0;/.test(shareCssSrc), true, "share-card.css pins .sc-png-meta cleanly above footer");
-assert.equal(shareCssSrc.includes("max-height: 58vh;"), false, "share-card.css does not squish tall 2x preview images");
+// P1-3: Share card metadata placed cleanly in modal footer (non-sticky overlay) without image squish
+assert.equal(/\.sc-png-meta\s*\{[^}]*position:\s*sticky/.test(shareCssSrc), false, "share-card.css keeps .sc-png-meta out of sticky scroll overlay");
+assert.equal(shareJsSrc.includes('<span class="sc-png-meta" id="sc-png-meta">'), true, "share-card.js renders .sc-png-meta in modal footer");
+assert.equal(shareCssSrc.includes("max-height: 58vh;"), false, "share-card.css does not squish tall preview images");
 
 // ── 2. Share Card Attachment Sanitization Runtime Test (P1-3) ──
 {
