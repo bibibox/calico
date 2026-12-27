@@ -504,7 +504,7 @@
     let shown = list ? list : [];
     if (shown.length && e.role === "calico" && Array.isArray(e.options) && e.options.length > 0) {
       const localPick = pickedReplyOpts.get(e.id);
-      const pickText = (localPick?.inPlace ? localPick.text : e.pick?.in_place ? e.pick.text : "").trim();
+      const pickText = (localPick ? (localPick.inPlace ? localPick.text : "") : e.pick?.in_place ? e.pick.text : "").trim();
       const pickNorm = receiptSummaryText(pickText);
       let skipped = false;
       shown = shown.filter((r) => {
@@ -2285,9 +2285,9 @@
     const allEntries = chatEntries();
     reconcileStaleReplyTo(allEntries);
     for (const e of allEntries) {
-      if (e.id && e.pick && pickedReplyOpts.has(e.id) && !pickedReplyOpts.get(e.id)?.sending) {
-        pickedReplyOpts.delete(e.id);
-      }
+      const local = e.id && e.pick && pickedReplyOpts.get(e.id);
+      // An option picked after an answer in words stands until the hub's own pick is no longer that answer.
+      if (local && !local.sending && !(local.state === "picked" && e.pick.state === "custom")) pickedReplyOpts.delete(e.id);
     }
 
     const wasWkHidden = !!wk.hidden;

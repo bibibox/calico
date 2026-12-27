@@ -3587,7 +3587,7 @@
     tdListEl?.addEventListener("click", (e) => {
       const tdDis = e.target.closest("[data-dismiss]");
       if (tdDis) { e.preventDefault(); e.stopPropagation(); dismissPending(tdDis.dataset.dismiss); return; }
-      if (e.target.closest(".reply-ack[data-ack], .reply-ack-inline[data-ack], .reply-opt[data-opt], [data-toggle-inline], [data-inline-send], [data-inline-attach], [data-inline-file-rm], [data-draft-img], [data-open-file], [data-superseded-goto]")) {
+      if (e.target.closest(".reply-ack[data-ack], .reply-ack-inline[data-ack], .reply-opt[data-opt], .rr-orig-opt[data-opt], [data-toggle-inline], [data-inline-send], [data-inline-attach], [data-inline-file-rm], [data-draft-img], [data-open-file], [data-superseded-goto]")) {
         handleQuickOptionClick(e, { scrollBottom: false, inDrawer: true });
         return;
       }

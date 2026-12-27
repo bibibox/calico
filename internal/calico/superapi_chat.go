@@ -286,7 +286,8 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if isSilentPick && (next.st.Dismissed[pickTarget.ID] || (pickTarget.Pick != nil && pickTarget.Pick.State != PickStateReceded)) {
+	settled := isSilentPick && (next.st.Dismissed[pickTarget.ID] || (pickTarget.Pick != nil && pickTarget.Pick.State != PickStateReceded))
+	if settled && !next.canRepickCustomDecisionLocked(pickTarget) {
 		unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"code":  "card_already_resolved",
@@ -306,13 +307,14 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if isSilentPick {
 		pickedLabel = strings.TrimSpace(body.Text)
 		pickTarget.Pick = &DecisionPick{State: "picked", Text: pickedLabel, At: now}
+		delete(next.st.Dismissed, pickTarget.ID)
 		next.untrackPendingLocked(pickTarget.ID)
 		next.persistEntryMutationLocked(pickTarget)
 		next.resolveDreamSkillsForEntryLocked(pickTarget.ID, "picked", now)
 		next.cancelOrphanedLinkedTimersLocked(now)
 		entryID = pickTarget.ID
 		next.changedLocked()
-		resolvedPickTarget = true
+		resolvedPickTarget = !settled
 		text = "[The human picked option \"" + clip(oneLine(pickedLabel), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + pickedLabel
 	} else {
 		beforeIdx := len(next.st.Entries)

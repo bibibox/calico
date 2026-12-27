@@ -122,7 +122,7 @@ vm.runInContext(i18nSrc, vmCtx);
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__dupTest = { setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, renderSuper, receiptSummaryText, setOptimisticPick: (id, v) => pickedReplyOpts.set(id, v), pushPendingSay: (m) => pendingSays.push(m), reset: () => { older = []; pendingSays.length = 0; pickedReplyOpts.clear(); dismissedLocal.clear(); sup = { router: { status: 'idle', alive: true }, entries: [], workers: [], pending: [], pinned: [] }; } };\n})();"
+  "  globalThis.__dupTest = { setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, renderSuper, receiptSummaryText, setOptimisticPick: (id, v) => pickedReplyOpts.set(id, v), optimisticPick: (id) => pickedReplyOpts.get(id), pushPendingSay: (m) => pendingSays.push(m), reset: () => { older = []; pendingSays.length = 0; pickedReplyOpts.clear(); dismissedLocal.clear(); sup = { router: { status: 'idle', alive: true }, entries: [], workers: [], pending: [], pinned: [] }; } };\n})();"
 );
 vm.runInContext(instrumented, vmCtx, { filename: "web/app.js" });
 const T = sandbox.__dupTest;
@@ -135,6 +135,11 @@ const mk = (id, role, text, extra = {}) => ({
   ...extra,
 });
 const countMatches = (html, re) => (html.match(re) || []).length;
+// The receipt but for its thumbnails, whose data-img is the upload's path: nothing else in it shows one.
+const words = (html, name) => {
+  assert.ok(html.includes('data-img="/home/example/.calico/uploads/20261205/' + name + '"'), "the receipt shows " + name);
+  return html.replace(/<div class="rr-media">[\s\S]*?<\/div>/g, "");
+};
 
 // 1) Settled option card + in-place user reply WITH image attachment:
 //    exactly 1 .reply-receipt, clean .rr-val without /home/ or attachment path, 0 .inplace-receipt.
@@ -163,8 +168,8 @@ assert.equal(countMatches(html, /class="inplace-receipt\b/g), 0, "must render 0 
 const rrVal = html.match(/<span class="rr-val">([^<]*)<\/span>/);
 assert.ok(rrVal, ".rr-val must exist");
 assert.equal(rrVal[1], "这是为啥", ".rr-val must strip attachment block cleanly");
-assert.ok(!html.includes("/home/example/"), "rendered receipt must not leak local absolute path");
-assert.ok(!html.includes("6a2758-image.png"), "rendered receipt must not leak attachment filename into title/note");
+assert.ok(!words(html, "6a2758-image.png").includes("/home/example/"), "rendered receipt must not leak local absolute path");
+assert.ok(!words(html, "6a2758-image.png").includes("6a2758-image.png"), "rendered receipt must not leak attachment filename into title/note");
 const rrNote = html.match(/<div class="rr-custom-note">([^<]*)<\/div>/);
 assert.ok(rrNote && rrNote[1] === "这是为啥", ".rr-custom-note must also use cleaned plain text");
 
@@ -192,7 +197,7 @@ html = threadBox.innerHTML;
 assert.equal(countMatches(html, /class="reply-receipt\b/g), 1, "attachment-only: 1 .reply-receipt");
 assert.equal(countMatches(html, /class="inplace-receipt\b/g), 0, "attachment-only: 0 duplicate .inplace-receipt");
 assert.ok(html.includes('<span class="rr-val">附件消息</span>'), "attachment-only title falls back to 附件消息");
-assert.ok(!html.includes("/home/example/"), "attachment-only must not leak path");
+assert.ok(!words(html, "only.png").includes("/home/example/"), "attachment-only must not leak path");
 
 // 3) Plain-text in-place option reply (regression guard).
 T.reset();
@@ -268,7 +273,24 @@ T.renderSuper({ force: true });
 html = threadBox.innerHTML;
 assert.equal(countMatches(html, /class="reply-receipt\b/g), 1, "optimistic: 1 .reply-receipt");
 assert.equal(countMatches(html, /class="inplace-receipt\b/g), 0, "optimistic: 0 duplicate .inplace-receipt");
-assert.ok(html.includes('<span class="rr-val">这是为啥</span>') && !html.includes("/home/example/"), "optimistic title clean");
+assert.ok(html.includes('<span class="rr-val">这是为啥</span>') && !words(html, "6a2758-image.png").includes("/home/example/"), "optimistic title clean");
+
+// 6) An option picked after that answer: it stands while the hub still tells of the words, and the words show again.
+const answered = mk("e600", "calico", "选哪个？", { options: ["方案 A", "方案 B"], pick: { state: "custom", in_place: true, text: imgCombined, at: "2026-12-05T05:58:00Z" } });
+const reply = mk("e601", "user", imgCombined, { in_place: true, re: { entry: "e600", role: "calico", text: "选哪个？" } });
+const pickedNow = (entry) => {
+  T.setSup({ router: { status: "idle", alive: true }, entries: [entry, reply], workers: [], pending: [], pinned: [] });
+  T.renderSuper({ force: true });
+  html = threadBox.innerHTML;
+  assert.equal(html.match(/<span class="rr-val">([^<]*)<\/span>/)[1], "方案 A");
+  assert.equal(countMatches(html, /class="inplace-receipt\b/g), 1, "the words are not lost");
+};
+T.reset();
+T.setOptimisticPick("e600", { state: "picked", text: "方案 A", sending: false, at: "2026-12-05T05:59:00Z" });
+pickedNow(answered);
+assert.ok(T.optimisticPick("e600"));
+pickedNow({ ...answered, pick: { state: "picked", text: "方案 A", at: "2026-12-05T05:59:00Z" } });
+assert.ok(!T.optimisticPick("e600"), "the hub's own pick takes over");
 `
 	out, err := runNodeTest(t, root, jsTest, ".")
 	if err != nil {

@@ -778,6 +778,15 @@ func (sp *Super) resolveQuotedPendingLocked(target *Entry, thread, text string, 
 	return true
 }
 
+// canRepickCustomDecisionLocked reports whether a card answered in words
+// ("custom") still takes one of its options. One picked, dismissed or
+// superseded stays settled, and so does any with an external approval: the
+// words already revoked it. Caller holds sp.mu.
+func (sp *Super) canRepickCustomDecisionLocked(e *Entry) bool {
+	return e.Pick != nil && e.Pick.State == "custom" && len(e.SwitchOptions) == 0 &&
+		e.Tone != "quota-switch" && e.Tone != "peer-note" && !sp.entryHasExternalApprovalLocked(e)
+}
+
 // isExternalUserFollow reports whether a user entry originated from an external
 // channel, bridge, or forwarded message (Feishu, SourceLabel/SourceURL, or an
 // external structured quote). External messages without an explicit reference

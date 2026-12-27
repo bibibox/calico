@@ -245,6 +245,7 @@
     syncSpan(".rr-lbl");
     syncSpan(".rr-val");
     syncSpan(".rr-time");
+    for (const b of oldR.querySelectorAll?.("button.rr-orig-opt") || []) b.disabled = newR.classList.contains("is-sending");
     const oldNote = oldR.querySelector?.(".rr-custom-note");
     const newNote = newR.querySelector?.(".rr-custom-note");
     if (oldNote && newNote && oldNote.textContent !== newNote.textContent) oldNote.textContent = newNote.textContent;
@@ -1792,7 +1793,7 @@
         const matchedOpt = (e.options || []).some((o) => o === txt);
         return {
           state: matchedOpt ? "picked" : "custom",
-          text: txt,
+          text: matchedOpt ? txt : next.text || "",
           at: next.at || "",
           sending: false,
           inPlace: !!next.in_place,
@@ -1923,6 +1924,10 @@
     }
     return false;
   }
+  // A card answered in words keeps its options clickable: canRepickCustomDecisionLocked in smart_pending.go.
+  function canRepick(e, res, allEntries) {
+    return res.state === "custom" && !e.switch_options?.length && e.tone !== "quota-switch" && e.tone !== "peer-note" && !hasExternalApprovalContext(e, allEntries);
+  }
   function shouldShowDelegateDecisionBtn(e, optList, allEntries = null) {
     if (!delegateDecisionEnabled()) return false;
     if (!e || e.role !== "calico" || !e.id) return false;
@@ -1977,7 +1982,7 @@
         const rxSig = rxInfo ? `${rxInfo.entryId}:${rxInfo.silentAck ? 1 : 0}:${rxInfo.busy ? 1 : 0}:${reactionsSig(rxInfo.reactions)}` : "";
         const colReply = allowSlot ? resolveDecisionReceiptCalicoReply(e, res, allEntries, opts) : null;
         const colReplySig = colReply ? `${colReply.id}:${colReply.replyFor || ""}:${colReply.at || ""}:${identityDisplayName()}:${colReply.summary}` : "";
-        return `rec|${curLang()}|${e.id}|${res.state}|${res.text || ""}|${atStr}|${res.sending ? 1 : 0}|${res.inPlace ? 1 : 0}|${e.pick?.by || ""}|ms:${slotSig}|rx:${rxSig}|cr:${colReplySig}|${optList.join("\x1e")}`;
+        return `rec|${curLang()}|${e.id}|${res.state}|${res.text || ""}|${atStr}|${res.sending ? 1 : 0}|${res.inPlace ? 1 : 0}|${canRepick(e, res, allEntries) ? 1 : 0}|${e.pick?.by || ""}|ms:${slotSig}|rx:${rxSig}|cr:${colReplySig}|${optList.join("\x1e")}`;
       }
       return "";
     }
@@ -2036,11 +2041,16 @@
           : isInPlaceCustom ? receiptSummaryText(res.text) : isCustom ? "" : (res.text || "");
         const val = (e.tone === "quota-switch" && curLang() === "en" && rawVal && !isDismissed && !isSuperseded && !isCustom) ? locEv(rawVal) : rawVal;
         const atStr = res.at ? hhmm(res.at) : "";
+        const repick = canRepick(e, res, allEntries);
+        const isPicked = !isDismissed && !isSuperseded && !isCustom;
         const origHtml = optList.map((o) => {
-          const hit = !isDismissed && !isSuperseded && !isCustom && o === res.text;
+          const hit = isPicked && o === res.text;
           const oDisp = (e.tone === "quota-switch" && curLang() === "en") ? locEv(o) : o;
-          return `<span class="rr-orig-opt${hit ? " is-picked" : ""}">${hit ? "✓ " : ""}${esc(oDisp)}</span>`;
-        }).join("");
+          return repick
+            ? `<button type="button" class="rr-orig-opt" data-opt="${esc(o)}"${res.sending ? " disabled" : ""}>${esc(oDisp)}</button>`
+            : `<span class="rr-orig-opt${hit ? " is-picked" : ""}">${hit ? "✓ " : ""}${esc(oDisp)}</span>`;
+        }).join("") + (isPicked && val && !e.switch_options?.length && !optList.includes(res.text) // not one it listed: left to Calico
+          ? `<span class="rr-orig-opt is-picked is-delegate">${ICON_DELEGATE_PAW}<span>${esc(val)}</span></span>` : "");
         const lblHtml = lbl ? `<span class="rr-lbl">${esc(lbl)}</span>` : "";
         const valHtml = val ? `<span class="rr-val">${esc(val)}</span>` : "";
         const gotoHtml = isSuperseded && e.pick && e.pick.by
@@ -2049,8 +2059,9 @@
         const settleRequested = !isDismissed && !isSuperseded && justSettledDecisions.has(e.id);
         const justSettled = settleRequested && !receiptAnimSeen.has(e.id);
         if (justSettled) markReceiptAnimSeen(e.id);
-        const notePlain = isInPlaceCustom && res.text ? threadEntryPlainText({ role: "user", text: res.text }).trim() : "";
-        const noteHtml = notePlain ? `<div class="rr-custom-note">${esc(notePlain)}</div>` : "";
+        const note = isInPlaceCustom ? parseUserParts(res.text) : null;
+        const notePlain = note ? note.bodyRaw.trim() : "";
+        const noteHtml = (notePlain ? `<div class="rr-custom-note">${esc(notePlain)}</div>` : "") + (note ? receiptMediaHtml(note) : "");
         const allowSlot = !isDismissed && !isSuperseded;
         const slotMs = allowSlot ? resolveReceiptMicroState(e, opts?.msgCtx || null) : null;
         const stateClass = isSuperseded ? " is-superseded" : isDismissed ? " is-dismissed" : isCustom ? " is-replied" : "";

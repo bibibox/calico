@@ -2136,6 +2136,13 @@
     if (!imgs && !others) return "";
     return `<div class="ip-media">${imgs ? `<span class="thumbs">${imgs}</span>` : ""}${others}</div>`;
   }
+  // What came attached to an answer in place: its message shows nowhere but in the receipt.
+  function receiptMediaHtml({ imgs, videos, files }) {
+    const pics = imgs.map((p) => thumbBtn(p, { single: false })).join("");
+    const chips = [...videos, ...files].map((p) => renderUserFileChipHtml(p)).join("");
+    if (!pics && !chips) return "";
+    return `<div class="rr-media">${pics ? `<span class="thumbs">${pics}</span>` : ""}${chips ? `<div class="att">${chips}</div>` : ""}</div>`;
+  }
   async function loadThumb(img) {
     if (cachePreAuth) return;
     const p = img?.parentElement?.dataset?.img;
@@ -4170,7 +4177,9 @@
   });
   document.addEventListener("toggle", (ev) => {
     const det = ev.target;
-    if (!det || det.tagName !== "DETAILS" || !det.classList?.contains("md-fold")) return;
+    if (!det || det.tagName !== "DETAILS") return;
+    if (det.open && det.classList?.contains("reply-receipt")) observeThumbs(det);
+    if (!det.classList?.contains("md-fold")) return;
     const wasProgrammatic = consumeProgrammaticToggle(det);
     const k = getRichBlockKey(det, "details", "details.md-fold");
     if (k) setRichUiState(k, !!det.open);

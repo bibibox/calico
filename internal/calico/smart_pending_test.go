@@ -99,6 +99,86 @@ func TestSmartPendingRule1QuotedReplySettlesOptAndCheck(t *testing.T) {
 	}
 }
 
+func TestCardAnsweredInWordsStillTakesAnOption(t *testing.T) {
+	t.Parallel()
+	sp, db, call := newPendingTestEnv(t)
+	say := func(want int, id, text string, pick bool) {
+		t.Helper()
+		rec := call("POST", "/api/super/say", map[string]any{"text": text, "re": id, "pick": pick, "in_place": !pick})
+		if rec.Code != want || (want == http.StatusConflict && !strings.Contains(rec.Body.String(), `"code":"card_already_resolved"`)) {
+			t.Fatalf("say %q to %s = %d %s, want %d", text, id, rec.Code, rec.Body.String(), want)
+		}
+	}
+
+	card, _ := sp.Reply(mainThread, "要不要切到方案 A？", "", []string{"方案 A", "方案 B"})
+	say(http.StatusOK, card.ID, "等一下，先问个细节", false)
+	again, _ := sp.Reply(mainThread, "那生产环境呢，也用方案 A？", "", []string{"方案 A", "方案 B"})
+	sp.mu.Lock()
+	triggers := len(sp.st.Triggers)
+	sp.mu.Unlock()
+	say(http.StatusOK, card.ID, "方案 A", true)
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{again.ID}) {
+		t.Fatalf("pending = %v, want the question asked since, %s", got, again.ID)
+	}
+	sp.mu.Lock()
+	added := sp.st.Triggers[triggers:]
+	sp.mu.Unlock()
+	if len(added) != 1 || !strings.Contains(added[0].Text, `picked option "方案 A"`) || added[0].ApprovalToken != "" {
+		t.Fatalf("pick queued %+v, want one plain pick", added)
+	}
+	say(http.StatusConflict, card.ID, "方案 B", true) // picked, it is settled
+
+	dismissed, _ := sp.Reply(mainThread, "忽略这张？", "", []string{"是", "否"})
+	if rec := call("POST", "/api/super/dismiss", map[string]any{"id": dismissed.ID}); rec.Code != http.StatusOK {
+		t.Fatalf("dismiss = %d %s", rec.Code, rec.Body.String())
+	}
+	say(http.StatusConflict, dismissed.ID, "是", true)
+
+	superseded, _ := sp.Reply(mainThread, "旧选项", "", []string{"继续", "取消"})
+	sp.mu.Lock()
+	sp.markSupersededLocked(sp.findEntryLocked(superseded.ID), "e999", time.Now())
+	sp.mu.Unlock()
+	say(http.StatusConflict, superseded.ID, "继续", true)
+
+	// Words revoke an external approval for good, on its card and on one that asks about it.
+	rec := call("POST", "/api/super/reply", map[string]any{
+		"text": "确认外发草稿？", "options": []string{"确认发送", "取消"},
+		"approval_action": approvalActionFeishuReply, "approval_target": "chat:demo",
+	})
+	var approval struct {
+		Entry string `json:"entry"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &approval); err != nil || approval.Entry == "" {
+		t.Fatalf("approval card = %d %s", rec.Code, rec.Body.String())
+	}
+	child, _ := sp.Reply(mainThread, "这份草稿现在就发吗？", approval.Entry, []string{"现在发", "晚点发"})
+	for id, option := range map[string]string{child.ID: "现在发", approval.Entry: "确认发送"} {
+		say(http.StatusOK, id, "先改一句话", false)
+		say(http.StatusConflict, id, option, true)
+	}
+	sp.mu.Lock()
+	sp.findEntryLocked(approval.Entry).ApprovalAction = "" // the scope known from its token alone
+	sp.mu.Unlock()
+	say(http.StatusConflict, approval.Entry, "确认发送", true)
+	sp.mu.Lock()
+	tok := sp.findApprovalByEntryLocked(approval.Entry)
+	sp.mu.Unlock()
+	if tok == nil || tok.Status != approvalStatusRevoked {
+		t.Fatalf("approval after a refused pick = %+v, want revoked", tok)
+	}
+
+	// What a restart reads back.
+	st, err := loadState(db, sp.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range st.Entries {
+		if e.ID == card.ID && (e.Pick == nil || e.Pick.State != "picked" || e.Pick.Text != "方案 A" || st.Dismissed[e.ID]) {
+			t.Fatalf("reloaded pick = %+v, dismissed = %v", e.Pick, st.Dismissed[e.ID])
+		}
+	}
+}
+
 func TestSmartPendingQuoteUpstreamDoesNotClearDescendantPending(t *testing.T) {
 	t.Parallel()
 	sp, db, call := newPendingTestEnv(t)
@@ -1527,6 +1607,25 @@ const T = sandbox.__test;
 
   const optZh = T.replyOptsMarkup(optEntry, 0, [optEntry], new Set());
   assert.ok(optZh.includes("is-replied") && optZh.includes("已文字回复"), "zh --opt custom receipt shows 已文字回复: " + optZh);
+  // Its options still take a click; not once it is settled another way, nor where an external approval is involved.
+  const repickable = (e, all = [e]) => T.replyOptsMarkup(e, all.length - 1, all, new Set()).includes('<button type="button" class="rr-orig-opt" data-opt="发布">');
+  const settled = (id, pick, more) => ({ ...optEntry, id, pick: { at: iso(-5000), ...pick }, ...more });
+  const approval = settled("e17", { state: "custom", text: "先改一下" }, { approval_action: "external" });
+  assert.ok(repickable(optEntry), "answered in words: " + optZh);
+  assert.ok(!repickable(settled("e13", { state: "picked", text: "发布" })));
+  assert.ok(!repickable(settled("e14", { state: "dismissed" })));
+  assert.ok(!repickable(settled("e15", { state: "superseded", by: "e16" })));
+  assert.ok(!repickable(approval));
+  assert.ok(!repickable(settled("e18", { state: "custom", text: "等等" }, { re: { entry: "e17" } }), [approval, settled("e18", { state: "custom", text: "等等" }, { re: { entry: "e17" } })]));
+
+  // An answer in place shows what came attached to it, which its message shows nowhere else.
+  const img = "/tmp/up/shot.png", doc = "/tmp/up/report.pdf";
+  const inPlace = (text) => T.replyOptsMarkup(settled("e19", { state: "custom", in_place: true, text }), 0, [settled("e19", { state: "custom", in_place: true, text })], new Set());
+  const withBoth = inPlace("按截图改\n附件：\n" + img + "\n" + doc);
+  assert.ok(/<div class="rr-custom-note">按截图改<\/div><div class="rr-media">.*data-img="\/tmp\/up\/shot\.png".*data-open-file="\/tmp\/up\/report\.pdf".*rr-body-cap/.test(withBoth), withBoth);
+  const onlyImg = inPlace("附件：\n" + img);
+  assert.ok(onlyImg.includes('<span class="rr-val">附件消息</span>') && !onlyImg.includes("rr-custom-note") && onlyImg.includes('data-img="' + img + '"'), onlyImg);
+  assert.ok(!inPlace("按 C 处理").includes("rr-media"));
   const chkRepliedZh = T.replyOptsMarkup(chkReplied, 0, [chkReplied], new Set());
   assert.ok(chkRepliedZh.includes("reply-ack-done") && chkRepliedZh.includes("is-replied") && chkRepliedZh.includes("已文字回复"), "zh --check quoted receipt shows 已文字回复: " + chkRepliedZh);
   const chkDismissedZh = T.replyOptsMarkup(chkDismissed, 0, [chkDismissed], new Set());

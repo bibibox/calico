@@ -721,6 +721,14 @@ async function runSuite(label, appSrc, i18nSrc) {
   const receiptHtml = T.replyOptsMarkup(card10, 0, [card10], new Set());
   assert.ok(receiptHtml.includes('class="reply-receipt"') && receiptHtml.includes("就决定交给你了") && !receiptHtml.includes("reply-opt-delegate"),
     label + ": options row collapses into decision receipt with 就决定交给你了");
+  // Opened, the receipt marks what was picked: the option, or the paw when the choice was left to Calico.
+  const picked = (e) => [...T.replyOptsMarkup(e, 0, [e], new Set()).matchAll(/<span class="(rr-orig-opt is-picked[^"]*)">(.*?)<\/span>/g)].map((m) => [m[1], m[2].replace(/<svg.*?<\/svg><span>/, "")]);
+  const pickedCard = (pick, more) => ({ id: "e10p", role: "calico", text: "三选一", at: nowIso, options: ["方案 A", "方案 B"], pick: { state: "picked", at: nowIso, ...pick }, ...more });
+  assert.deepEqual(picked(card10), [["rr-orig-opt is-picked is-delegate", "就决定交给你了"]]);
+  assert.deepEqual(picked(pickedCard({ text: "<b>原神，启动！</b>" })), [["rr-orig-opt is-picked is-delegate", "&lt;b&gt;原神，启动！&lt;/b&gt;"]], label + ": a label of my own, escaped");
+  assert.deepEqual(picked(pickedCard({ text: "方案 B" })), [["rr-orig-opt is-picked", "✓ 方案 B"]]);
+  assert.deepEqual(picked(pickedCard({ state: "custom", text: "我自己写" })), []);
+  assert.deepEqual(picked(pickedCard({ text: "已切至 Codex" }, { tone: "quota-switch", switch_options: [{ label: "方案 A" }] })), [], label + ": a switch card resolved elsewhere was not left to Calico");
 
   // 8) In-place receipt patch (is-sending -> SSE settled) preserves <details> identity for delegate receipts!
   const mkReceiptNode = (sending, textVal) => {
@@ -762,6 +770,28 @@ async function runSuite(label, appSrc, i18nSrc) {
   assert.ok(enSay && enSay.body.pick === true && enSay.body.text === "Your call",
     label + ": EN click submits Your call, got calls=" + JSON.stringify(fetchCalls) + " busy=" + JSON.stringify(grp11.dataset) + " toast=" + getEl("#toast").textContent);
   assert.equal(T.activePending().length, 0, label + ": EN click clears bottom pending bar");
+
+  // 10) An option of a card answered in words is picked from its receipt; refused, the receipt is as it was.
+  const card12 = { ...card11, id: "e12", pick: { state: "custom", text: "Neither yet", at: nowIso } };
+  T.setSup({ entries: [card12], pending: [] });
+  const opt12 = makeEl("opt-e12", "BUTTON"), rec12 = mkReceiptNode(false, "");
+  opt12.dataset.opt = "Cool slate";
+  rec12.dataset.entry = "e12";
+  rec12.querySelectorAll = (s) => (s.includes("button") ? [opt12] : []);
+  opt12.closest = (sel) => (sel === ".rr-orig-opt[data-opt]" ? opt12 : sel === ".reply-receipt[data-entry]" ? rec12 : null);
+  failNextSay = true;
+  await T.handleQuickOptionClick({ target: opt12, preventDefault() {} });
+  assert.ok(!T.pickedReplyOpts.has("e12") && !opt12.disabled && !rec12.dataset.busy);
+  fetchCalls = [];
+  await T.handleQuickOptionClick({ target: opt12, preventDefault() {} });
+  const again = fetchCalls.find((c) => c.url.includes("/api/super/say")).body;
+  assert.deepEqual([again.pick, again.re, again.text], [true, "e12", "Cool slate"]);
+  assert.equal(T.pickedReplyOpts.get("e12").state, "picked");
+  // Its options wait while the words are on their way, and take a click once they are there.
+  opt12.disabled = true;
+  const sent = mkReceiptNode(false, "Neither yet"), sending = mkReceiptNode(true, "Neither yet");
+  sending.querySelectorAll = rec12.querySelectorAll;
+  assert.ok(T.patchReplyReceiptInPlace(sending, sent) && !opt12.disabled);
 }
 
 (async () => {

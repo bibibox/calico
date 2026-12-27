@@ -1923,15 +1923,28 @@ html.is-idle .inplace-receipt .rr-ico {
   border: 1px solid var(--line); background: var(--bg-2);
   font-size: 12px; color: var(--fg-3);
 }
+button.rr-orig-opt { font-family: inherit; cursor: pointer; color: var(--fg-2); }
+button.rr-orig-opt:hover:not(:disabled) { color: var(--fg); background: var(--bg); border-color: var(--line-2); }
+button.rr-orig-opt:disabled { opacity: .56; cursor: default; }
 .rr-orig-opt.is-picked {
   border-color: transparent;
   background: var(--ok-tint);
   color: var(--ok-fg); font-weight: 550;
 }
+.rr-orig-opt .reply-delegate-paw { width: 12px; height: 12px; flex: none; fill: currentColor; stroke: none; opacity: .92; }
 .rr-custom-note {
   font-size: 12.5px; color: var(--fg-2); padding-left: 8px;
   border-left: 2px solid var(--line-2); line-height: 1.5;
 }
+.rr-media { display: flex; flex-direction: column; gap: 6px; }
+.rr-media :is(.thumbs, .att) { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; max-width: 100%; }
+.rr-media .thumb,
+.rr-media .thumb:not(.gal-tile):not(.broken) {
+  --thumb-max-w: 84px; --thumb-max-h: 84px;
+  inline-size: 84px; block-size: 84px;
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: none;
+}
+.rr-media .thumbs .thumb:not(.gal-tile) img { inline-size: 100%; block-size: 100%; max-block-size: none; object-fit: cover; }
 @media (pointer: coarse) {
   .reply-receipt > summary,
   .inplace-receipt,

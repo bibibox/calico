@@ -2004,9 +2004,10 @@
       }
       return true;
     }
-    const b = ev.target.closest(".reply-opt[data-opt]");
+    // An option as the card offers it, or as the receipt of a card answered in words still does.
+    const open = ev.target.closest(".reply-opt[data-opt]"), b = open || ev.target.closest(".rr-orig-opt[data-opt]");
     if (!b) return false;
-    const grp = b.closest(".reply-opts[data-entry]");
+    const grp = b.closest(open ? ".reply-opts[data-entry]" : ".reply-receipt[data-entry]");
     const id = grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
@@ -2017,7 +2018,7 @@
     if (openInlineDecisionId === id) openInlineDecisionId = null;
     if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
     if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
-    const canPlayOptSettle = !prefersReducedMotion() && !document.hidden
+    const canPlayOptSettle = open && !prefersReducedMotion() && !document.hidden
       && typeof grp.getAnimations === "function" && !!grp.classList && !!b.classList;
     if (canPlayOptSettle) {
       b.classList.add("is-chosen");
