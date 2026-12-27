@@ -8,8 +8,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -105,7 +107,7 @@ func screenLooksActivelyWorking(screen string) bool {
 	// a bullet up there is the reply's own ("* took (12s)"), not a status line.
 	bareBottom := len(lines) > 0 && (lines[0] == "❯" || lines[0] == "›" || lines[0] == ">")
 	matched := false
-	for _, l := range bottomNonEmptyLines(screen, 12) {
+	for _, l := range lines {
 		if activeInterruptRe.MatchString(l) || brailleSpinnerRe.MatchString(l) {
 			matched = true
 			break
@@ -403,6 +405,7 @@ type dreamRun struct {
 	idleAt    time.Time
 	missingAt time.Time
 	reason    string
+	window    int // its model's context window in tokens (dreamWindowLocked)
 	pane      string
 	baseline  map[string]dreamFileStamp
 	blockedAt time.Time
@@ -942,7 +945,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		return errors.New("Calico 正在整理记忆")
 	}
 	at := sp.now()
-	d := &dreamRun{at: at, reason: reason}
+	d := &dreamRun{at: at, reason: reason, window: sp.dreamWindowLocked()} // now: a tick clears routerUsage while it dreams
 	sp.dream = d
 	kind := sp.st.Settings.RouterKind
 	args := sp.dreamArgsLocked()
@@ -1544,6 +1547,198 @@ func (sp *Super) closeWorkspaces(ctx context.Context, label string) {
 	}
 }
 
+// How much of a run's chat and events the Dream reads. Events have a cap of
+// their own, so a noisy day never pushes the conversation out.
+const (
+	dreamChatMaxLines  = 1600
+	dreamEventMaxLines = 300
+)
+
+// dreamSessionLogBudget is how many bytes of Calico's session logs the Dream
+// reads, by its model's context window in tokens (0 unknown).
+func dreamSessionLogBudget(window int) int {
+	switch {
+	case window >= 900_000:
+		return 640 << 10
+	case window >= 500_000:
+		return 576 << 10
+	case window >= 350_000:
+		return 384 << 10
+	}
+	return 240 << 10
+}
+
+// dreamWindowLocked is the context window of the model the Dream runs on: as
+// measured when the router runs that model too, otherwise as declared.
+func (sp *Super) dreamWindowLocked() int {
+	st, eff := sp.st.Settings, sp.effectiveRouterSettingsLocked()
+	kind, model := eff.RouterKind, eff.RouterModel
+	if workerLendsDreamModel(st) {
+		kind, model = st.RouterKind, st.WorkerModel
+	}
+	if kind == eff.RouterKind && model == eff.RouterModel && validContextWindowTokens(sp.routerUsage.Window) {
+		return sp.routerUsage.Window
+	}
+	configured := sp.s.resolveConfiguredRouterWindow(kind, model, st.EngineOverrides, st.AskPermissions)
+	return sp.routerFallbackWindow(kind, model, sp.dreamRunLocked(), configured).effectiveWindow()
+}
+
+type dreamLine struct {
+	head, text   string
+	event, isErr bool
+	repeats      int // earlier events of the same text folded into it
+}
+
+// keepDreamLines renders the newest lines within the chat and event caps,
+// oldest first, an event repeated in a row once with its count, and says how
+// many events it left out.
+func keepDreamLines(lines []dreamLine) (kept []string, omitted int) {
+	var out []dreamLine
+	chat, events, last := 0, 0, -1 // last: the event kept last, in out
+	for _, l := range slices.Backward(lines) {
+		switch {
+		case !l.event:
+			if chat++; chat <= dreamChatMaxLines {
+				out = append(out, l)
+			}
+		case last >= 0 && !l.isErr && !out[last].isErr && l.text == out[last].text:
+			out[last].repeats++
+		case events < dreamEventMaxLines:
+			events++
+			last = len(out)
+			out = append(out, l)
+		default:
+			omitted, last = omitted+1, -1
+		}
+	}
+	for _, l := range slices.Backward(out) {
+		s := l.head + l.text
+		if l.repeats > 0 {
+			s += fmt.Sprintf(" (×%d)", l.repeats+1)
+		}
+		kept = append(kept, s)
+	}
+	return kept, omitted
+}
+
+// dreamUserText is what a router session was handed, without the memory and
+// conversation Calico inlines at a session's start.
+func dreamUserText(raw string) string {
+	s := stripInlinedMemory(raw)
+	lines := strings.Split(s, "\n")
+	if strings.HasPrefix(strings.TrimSpace(s), "[calico] Session start.") {
+		i := slices.IndexFunc(lines, isCalicoEventBatchHeader)
+		if i < 0 {
+			return ""
+		}
+		lines = lines[i:]
+	}
+	return strings.TrimSpace(strings.Join(filterNoisyPickupLines(lines, false), "\n"))
+}
+
+// onlyTimerEvents: every event in the batch text is a timer's.
+func onlyTimerEvents(text string) bool {
+	found := false
+	for _, ln := range strings.Split(text, "\n") {
+		if _, ok := triggerIDFromEventHeader(ln); !ok {
+			continue
+		}
+		if f := strings.Split(ln, " · "); len(f) < 3 || strings.TrimSpace(f[2]) != "timer" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// Shell commands that only read, and those of calico and git by their verbs.
+var (
+	shellReadCmds    = strings.Fields("cat head tail grep rg ls wc jq cut tr echo printf date cd pwd sleep true test stat")
+	calicoReadVerbs  = strings.Fields("list show search quota engines")
+	calicoListGroups = strings.Fields("session timer topic queue pin") // reads under ls, list and show
+	gitReadVerbs     = strings.Fields("status log diff show")
+	toDevNullRe      = regexp.MustCompile(`(?:[12&]?>\s*/dev/null|2>&1)`)
+)
+
+// shellOnlyReads reports whether every command in cmd is a known read. What it
+// can't tell (a substitution, a redirect, cut text) is not.
+func shellOnlyReads(cmd string) bool {
+	cmd = strings.TrimSpace(toDevNullRe.ReplaceAllString(cmd, ""))
+	if cmd == "" || strings.HasSuffix(cmd, "…") || strings.ContainsAny(cmd, "<>`") || strings.Contains(cmd, "$(") {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(cmd, func(r rune) bool { return strings.ContainsRune(";|&\n", r) }) {
+		f := append(strings.Fields(part), "", "", "")
+		switch name, verb := path.Base(f[0]), f[1]; {
+		case f[0] == "", slices.Contains(shellReadCmds, name):
+		case name == "calico" && (slices.Contains(calicoReadVerbs, verb) ||
+			slices.Contains(calicoListGroups, verb) && slices.Contains([]string{"ls", "list", "show"}, f[2])):
+		case name == "git" && slices.Contains(gitReadVerbs, verb):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// dreamToolActs reports whether a tool call may have changed something. Only
+// known reads count as not; a tool it doesn't know, or a failure, does.
+func dreamToolActs(m *Message) bool {
+	if m.Error {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(m.Name)) {
+	case "read", "read_file", "view_file", "glob", "grep", "grep_search",
+		"find_by_name", "list_dir", "ls", "view_file_outline", "view_code_item":
+		return false
+	case "bash", "shell", "run_command", "exec_command", "terminal":
+	default:
+		if m.Category != "command" {
+			return true
+		}
+	}
+	return !shellOnlyReads(orStr(m.Detail, m.Input)) // Detail: the whole of a long or many-line command
+}
+
+// formatDreamSession renders a router session's messages for the Dream,
+// leaving out the turns in which a timer came and nothing was done.
+func formatDreamSession(msgs []*Message) string {
+	var b strings.Builder
+	idle := 0
+	for i := 0; i < len(msgs); {
+		end := i + 1
+		for end < len(msgs) && msgs[end].Kind != "user" {
+			end++
+		}
+		turn := msgs[i:end]
+		i = end
+		if turn[0].Kind == "user" {
+			in := dreamUserText(turn[0].Text)
+			if onlyTimerEvents(in) && !slices.ContainsFunc(turn[1:], func(m *Message) bool {
+				return m.Error || m.Kind == "tool" && dreamToolActs(m)
+			}) {
+				idle++
+				continue
+			}
+			if in != "" {
+				fmt.Fprintf(&b, "IN: %s\n\n", clip(in, 1500))
+			}
+		}
+		for _, m := range turn {
+			switch m.Kind {
+			case "assistant":
+				fmt.Fprintf(&b, "CALICO: %s\n\n", clip(m.Text, 1500))
+			case "tool":
+				fmt.Fprintf(&b, "TOOL %s: %s → %s\n\n", m.Name, clip(oneLine(m.Input), 300), clip(oneLine(m.Output), 300))
+			}
+		}
+	}
+	if idle > 0 {
+		fmt.Fprintf(&b, "(%d no-op timer turns omitted.)\n\n", idle)
+	}
+	return b.String()
+}
+
 // writeDreamInput condenses what happened since the last dream into dream/input.md.
 func (sp *Super) writeDreamInput() error {
 	since := sp.lastDream()
@@ -1558,7 +1753,11 @@ func (sp *Super) writeDreamInput() error {
 	b.WriteString("## Chat with the human and Calico's event log\n\n")
 	sp.mu.Lock()
 	skillItems := sp.loadDreamSkillStoreLocked().Items
-	var lines []string
+	window := 0
+	if sp.dream != nil {
+		window = sp.dream.window
+	}
+	var lines []dreamLine
 	var applauded []*Entry
 	var downvoted []*Entry
 	downvotedSeen := map[string]bool{}
@@ -1604,13 +1803,18 @@ func (sp *Super) writeDreamInput() error {
 				}
 			}
 		}
-		lines = append(lines, fmt.Sprintf("- %s %s%s: %s", e.At.Format("01-02 15:04"), who, feedbackTags.String(), clipRunesPreserveLines(oneLine(e.Text), recentMessageMaxRunes)))
+		lines = append(lines, dreamLine{
+			head:  fmt.Sprintf("- %s %s%s: ", e.At.Format("01-02 15:04"), who, feedbackTags.String()),
+			text:  clipRunesPreserveLines(oneLine(e.Text), recentMessageMaxRunes),
+			event: who == "event", isErr: e.Tone == "error",
+		})
 	}
 	sp.mu.Unlock()
-	if len(lines) > 500 {
-		lines = lines[len(lines)-500:]
+	keptLines, omittedEvents := keepDreamLines(lines)
+	if omittedEvents > 0 {
+		fmt.Fprintf(&b, "(%d older routine events omitted; human/Calico chat preserved.)\n", omittedEvents)
 	}
-	b.WriteString(strings.Join(lines, "\n"))
+	b.WriteString(strings.Join(keptLines, "\n"))
 	if len(applauded) > 0 {
 		sort.SliceStable(applauded, func(i, j int) bool {
 			if ci, cj := applauded[i].clapCount(), applauded[j].clapCount(); ci != cj {
@@ -1667,7 +1871,6 @@ func (sp *Super) writeDreamInput() error {
 	}
 	history.Unlock()
 	sort.Slice(sess, func(i, j int) bool { return sess[i].Ended.Before(sess[j].Ended) })
-	const budget = 240 << 10
 	var parts []dreamSessionPart
 	for _, h := range sess {
 		path, format := sp.s.findTranscript(h.Kind, "id", h.Session, "", "")
@@ -1682,19 +1885,10 @@ func (sp *Super) writeDreamInput() error {
 			tag = " [unflushed — rotated without memory handover]"
 		}
 		fmt.Fprintf(&p, "\n### %s (ended %s)%s\n\n", h.Title, h.Ended.Format("01-02 15:04"), tag)
-		for _, m := range tr.msgs {
-			switch m.Kind {
-			case "user":
-				fmt.Fprintf(&p, "IN: %s\n\n", clip(m.Text, 1500))
-			case "assistant":
-				fmt.Fprintf(&p, "CALICO: %s\n\n", clip(m.Text, 1500))
-			case "tool":
-				fmt.Fprintf(&p, "TOOL %s: %s → %s\n\n", m.Name, clip(oneLine(m.Input), 300), clip(oneLine(m.Output), 300))
-			}
-		}
+		p.WriteString(formatDreamSession(tr.msgs))
 		parts = append(parts, dreamSessionPart{text: p.String(), unflushed: h.Unflushed})
 	}
-	kept, omitted := selectDreamSessionParts(parts, budget)
+	kept, omitted := selectDreamSessionParts(parts, dreamSessionLogBudget(window))
 	if omitted > 0 {
 		fmt.Fprintf(&b, "\n(%d older sessions left out for length.)\n", omitted)
 	}

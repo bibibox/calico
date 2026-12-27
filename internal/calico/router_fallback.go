@@ -621,11 +621,8 @@ func entryIDFromEventHeader(line string) string {
 	return m[1]
 }
 
-func cleanColdSwitchUserMessage(raw string, excludeTriggerIDs map[string]bool) string {
-	return cleanColdSwitchUserMessageWithExcludes(raw, excludeTriggerIDs, nil)
-}
-
-func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, excludeEntryIDs map[string]bool) string {
+// stripInlinedMemory drops the blocks Calico inlines at a session's start.
+func stripInlinedMemory(raw string) string {
 	s := strings.ToValidUTF8(raw, "")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
@@ -634,7 +631,15 @@ func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, exclu
 	s = stripBracketedBlock(s, sessionStartSlidingStartMarker, sessionStartSlidingEndMarker)
 	s = stripBracketedBlock(s, unflushedSnapshotStartMarker, unflushedSnapshotEndMarker)
 	s = stripBracketedBlock(s, coldSwitchTailStartMarker, coldSwitchTailEndMarker)
-	s = stripBracketedBlock(s, sessionStartHandoffStartPrefix, sessionStartHandoffEndMarker)
+	return stripBracketedBlock(s, sessionStartHandoffStartPrefix, sessionStartHandoffEndMarker)
+}
+
+func cleanColdSwitchUserMessage(raw string, excludeTriggerIDs map[string]bool) string {
+	return cleanColdSwitchUserMessageWithExcludes(raw, excludeTriggerIDs, nil)
+}
+
+func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, excludeEntryIDs map[string]bool) string {
+	s := stripInlinedMemory(raw)
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" || strings.HasPrefix(trimmed, "[calico] Handover.") || isSystemRetryPrompt(trimmed) {
 		return ""
