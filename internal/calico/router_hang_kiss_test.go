@@ -487,8 +487,14 @@ func TestWatchRouterTranscriptClockAndLazyLocalWorkProbe(t *testing.T) {
 		hasLocal.Store(false)
 		t0 := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
 		stall := 12 * time.Minute
+		// A pane of its own: transcripts are claimed by pane process-wide, and one
+		// another test claims for the same pane would be bound here.
+		const pane = "w1223:p1"
+		mock.mu.Lock()
+		mock.panes[0].paneID = pane
+		mock.mu.Unlock()
 		live := map[string]liveAgent{
-			routerName: {Name: routerName, Pane: "w1:p1", Kind: "agy", Status: "working", Session: sid},
+			routerName: {Name: routerName, Pane: pane, Kind: "agy", Status: "working", Session: sid},
 		}
 
 		sp.watchRouter(context.Background(), live, stall, false, t0)
