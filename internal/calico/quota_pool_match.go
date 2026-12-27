@@ -35,7 +35,16 @@ var (
 
 	// Older terminal clients expose the affected pool as the leading name in
 	// a short quota banner. Only that prefix carries scope information.
-	quotaBannerScopeRe = regexp.MustCompile(`(?i)^(?:(?:api )?error:\s*)?([a-z0-9][a-z0-9._/-]*|third party|codex spark)\s*(?: quota (?:limit )?(?:reached|exceeded|exhausted)\b|额度已(?:满|用完|耗尽))`)
+	quotaBannerScopeRe = regexp.MustCompile(`(?i)^(?:(?:api )?error:\s*)?((?:gemini|claude|gpt|codex|opus|sonnet|haiku)(?:\s+[a-z0-9][a-z0-9._/-]*){0,2}|[a-z0-9][a-z0-9._/-]*|third party|codex spark)\s*(?: quota (?:limit )?(?:reached|exceeded|exhausted)\b|额度已(?:满|用完|耗尽))`)
+	// Interactive quota menus (e.g. Antigravity) often put the model scope on a
+	// second line: "You have reached your Google AI Ultra quota limit for Gemini 3.1 Pro."
+	quotaForModelScopeRe = regexp.MustCompile(`(?i)(?:quota(?:\s+limit)?(?:\s+(?:reached|exceeded|exhausted))?|usage\s+limit(?:\s+(?:reached|exceeded))?)\s+for\s+(?:model\s+)?([a-z0-9][a-z0-9._/-]*(?:\s+[a-z0-9][a-z0-9._/-]*){0,3})`)
+	quotaScopeStopWords  = map[string]bool{
+		"your": true, "the": true, "this": true, "that": true, "a": true, "an": true,
+		"resets": true, "reset": true, "in": true, "at": true, "on": true, "until": true,
+		"try": true, "please": true, "today": true, "now": true, "wait": true,
+		"and": true, "or": true, "with": true, "for": true, "to": true, "account": true,
+	}
 )
 
 type quotaModelDescriptor struct {
@@ -769,8 +778,32 @@ func quotaErrorScope(msg string) string {
 			}
 		}
 	}
-	if match := quotaBannerScopeRe.FindStringSubmatch(strings.TrimSpace(msg)); len(match) > 0 {
-		return match[1]
+	for _, rawLine := range strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if match := quotaBannerScopeRe.FindStringSubmatch(line); len(match) > 0 {
+			return strings.TrimSpace(match[1])
+		}
+		if match := quotaForModelScopeRe.FindStringSubmatch(line); len(match) > 0 {
+			var kept []string
+			for _, tok := range strings.Fields(match[1]) {
+				cleanTok := strings.TrimRight(tok, ".,;:!?")
+				if cleanTok == "" || quotaScopeStopWords[strings.ToLower(cleanTok)] {
+					break
+				}
+				kept = append(kept, cleanTok)
+			}
+			cand := strings.Join(kept, " ")
+			low := strings.ToLower(cand)
+			if cand != "" && (modelFamilyHint(low) != "" || strings.Contains(low, "third") || strings.Contains(low, "spark") ||
+				strings.Contains(low, "deepseek") || strings.Contains(low, "qwen") || strings.Contains(low, "kimi") ||
+				strings.Contains(low, "glm") || strings.Contains(low, "minimax") || strings.Contains(low, "doubao") ||
+				strings.Contains(low, "composer")) {
+				return cand
+			}
+		}
 	}
 	return ""
 }

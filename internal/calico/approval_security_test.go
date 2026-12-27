@@ -328,13 +328,24 @@ func TestDeterministicApprovalOptionActivation(t *testing.T) {
 		t.Fatalf("picking explicit --approve-opt option must activate token, got %+v", got)
 	}
 
-	// 3) Unscoped 3-option card without --approve-opt fails closed for every option (including option 1).
-	entryUnscoped3, _ := createReplyApprovalCard(t, hub, map[string]any{
+	// 3) Unscoped ordinary 3-option card never issues or activates an approval token.
+	rU3, bU3 := hub.doOwner(http.MethodPost, "/api/super/reply", map[string]any{
 		"text":    "Three-way choice",
 		"options": []string{"查看草稿", "改一下再发", "先不回"},
 	})
-	if got := activateReplyApprovalCard(t, hub, entryUnscoped3, "查看草稿"); got.Status != approvalStatusRevoked {
-		t.Fatalf("unscoped 3-option card without --approve-opt must fail closed, got %+v", got)
+	if rU3.StatusCode != http.StatusOK {
+		t.Fatalf("unscoped 3-opt reply: %d %s", rU3.StatusCode, bU3)
+	}
+	var u3Out struct{ Entry string }
+	_ = json.Unmarshal(bU3, &u3Out)
+	if rec, ok := hub.sup.approvalStatusForEntry(u3Out.Entry); ok {
+		t.Fatalf("unscoped 3-option card must not issue approval token, got %+v", rec)
+	}
+	if rPick, bPick := hub.doOwner(http.MethodPost, "/api/super/say", map[string]any{"re": u3Out.Entry, "pick": true, "text": "查看草稿"}); rPick.StatusCode != http.StatusOK {
+		t.Fatalf("pick unscoped 3-option card: %d %s", rPick.StatusCode, bPick)
+	}
+	if rec, ok := hub.sup.approvalStatusForEntry(u3Out.Entry); ok {
+		t.Fatalf("picking unscoped 3-option card must not activate token, got %+v", rec)
 	}
 
 	// 4) Simple 2-option card without --approve-opt activates only option 1; option 2 always revokes regardless of wording.
@@ -388,19 +399,30 @@ func TestDeterministicApprovalOptionActivation(t *testing.T) {
 		}
 	}
 
-	// 7) Unscoped 1-2 option card with a decline/preview option 1 must NEVER arm an approval token on pick.
+	// 7) Unscoped 1-2 option local decision card must NEVER mint or arm an approval token on pick.
 	for _, opts := range [][]string{
 		{"取消", "继续"},
 		{"先不发"},
 		{"Cancel", "Proceed"},
 		{"查看草稿", "取消"},
 	} {
-		eid, _ := createReplyApprovalCard(t, hub, map[string]any{
+		rP, bP := hub.doOwner(http.MethodPost, "/api/super/reply", map[string]any{
 			"text":    "Pick one",
 			"options": opts,
 		})
-		if got := activateReplyApprovalCard(t, hub, eid, opts[0]); got.Status != approvalStatusRevoked {
-			t.Fatalf("picking decline/preview option 1 (%q) must revoke token, got %+v", opts[0], got)
+		if rP.StatusCode != http.StatusOK {
+			t.Fatalf("unscoped reply %v: %d %s", opts, rP.StatusCode, bP)
+		}
+		var out struct{ Entry string }
+		_ = json.Unmarshal(bP, &out)
+		if rec, ok := hub.sup.approvalStatusForEntry(out.Entry); ok {
+			t.Fatalf("unscoped card %v must not issue token, got %+v", opts, rec)
+		}
+		if rPick, bPick := hub.doOwner(http.MethodPost, "/api/super/say", map[string]any{"re": out.Entry, "pick": true, "text": opts[0]}); rPick.StatusCode != http.StatusOK {
+			t.Fatalf("pick unscoped %v: %d %s", opts, rPick.StatusCode, bPick)
+		}
+		if rec, ok := hub.sup.approvalStatusForEntry(out.Entry); ok {
+			t.Fatalf("picking unscoped card %v must not arm token, got %+v", opts, rec)
 		}
 	}
 

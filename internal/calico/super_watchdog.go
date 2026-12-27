@@ -798,6 +798,9 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 				}
 				continue
 			}
+			if sp.handleWorkerQuotaDialog(qctx, obs, foundPane, rr.Text, "init") {
+				continue
+			}
 			if matched, confirmed := sp.handleWorkerScreenStartupQuota(obs, foundPane, rr.Text, now); matched {
 				if !confirmed {
 					unanswered = true
@@ -1093,6 +1096,9 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 
 	if haveScreen {
 		if matched, _ := sp.handleWorkerScreenAuthWall(obs, paneID, rr.Text, now); matched {
+			return
+		}
+		if sp.handleWorkerQuotaDialog(ctx, obs, paneID, rr.Text, "init") {
 			return
 		}
 		if matched, _ := sp.handleWorkerScreenStartupQuota(obs, paneID, rr.Text, now); matched {

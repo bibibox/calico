@@ -366,6 +366,16 @@ func (m *cliAuthMockHerdr) handle(ctx context.Context, method string, params map
 			return map[string]any{"ok": true}, nil
 		}
 
+	case "agent.rename":
+		target, _ := params["target"].(string)
+		name, _ := params["name"].(string)
+		m.mu.Lock()
+		if p := m.panes[target]; p != nil {
+			p.name = name
+		}
+		m.mu.Unlock()
+		return map[string]any{"ok": true}, nil
+
 	case "workspace.close":
 		wsID, _ := params["workspace_id"].(string)
 		m.mu.Lock()

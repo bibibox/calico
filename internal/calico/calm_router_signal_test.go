@@ -117,6 +117,7 @@ func TestWorkerBackgroundWaitSuppressesMidTurnWakeAndNeverSwallowsSignals(t *tes
 			{name: "wk-bg", paneID: "w1:p1", wsID: "w1", kind: "agy", status: "working", cwd: "/tmp", screen: "Launching build..."},
 		})
 		sp.workerBgRecheckInterval = 30 * time.Millisecond
+		sp.workerWaitingConfirmDelay = 30 * time.Millisecond
 		sp.st.Workers["wk-bg"] = &Worker{
 			Name: "wk-bg", Kind: "agy", Cwd: "/tmp", Task: "run long build",
 			Thread: mainThread, PaneID: "w1:p1", WorkspaceID: "w1",
@@ -149,8 +150,17 @@ func TestWorkerBackgroundWaitSuppressesMidTurnWakeAndNeverSwallowsSignals(t *tes
 		}
 		sp.mu.Unlock()
 
-		// Background task clears silently (no new working turn) -> next recheck emits "finished a turn".
+		// Background task clears silently (no new working turn) -> Beat 1 holds 1 quiet
+		// confirmation beat, then Beat 2 emits "finished a turn".
 		mock.setPane("wk-bg", "done", "Build completed.\n────\n❯ \n────\n? for shortcuts      auto · Gemini 4 Neon\n")
+		time.Sleep(40 * time.Millisecond)
+		sp.tick(ctx)
+		sp.mu.Lock()
+		if w.Status != "waiting" || len(sp.st.Triggers) != 0 {
+			sp.mu.Unlock()
+			t.Fatalf("beat 1 after bg cleared must hold waiting silently, got status=%q triggers=%d", w.Status, len(sp.st.Triggers))
+		}
+		sp.mu.Unlock()
 		time.Sleep(40 * time.Millisecond)
 		sp.tick(ctx)
 
@@ -206,6 +216,7 @@ func TestWorkerBackgroundWaitSuppressesMidTurnWakeAndNeverSwallowsSignals(t *tes
 			{name: "wk-rep", paneID: "w3:p1", wsID: "w3", kind: "agy", status: "working", cwd: "/tmp", screen: "Working..."},
 		})
 		sp.workerBgRecheckInterval = 20 * time.Millisecond
+		sp.workerWaitingConfirmDelay = 20 * time.Millisecond
 		sp.st.Workers["wk-rep"] = &Worker{
 			Name: "wk-rep", Kind: "agy", Cwd: "/tmp", Task: "deploy",
 			Thread: mainThread, PaneID: "w3:p1", WorkspaceID: "w3",
@@ -217,8 +228,10 @@ func TestWorkerBackgroundWaitSuppressesMidTurnWakeAndNeverSwallowsSignals(t *tes
 		if err := sp.Report("wk-rep", "BLOCKED: need prod approval"); err != nil {
 			t.Fatalf("Report: %v", err)
 		}
-		// Footer clears after report -> must NOT emit duplicate finished-a-turn.
+		// Footer clears after report -> must NOT emit duplicate finished-a-turn (confirms after 1 quiet beat).
 		mock.setPane("wk-rep", "done", "❯ \n? for shortcuts")
+		time.Sleep(30 * time.Millisecond)
+		sp.tick(ctx)
 		time.Sleep(30 * time.Millisecond)
 		sp.tick(ctx)
 

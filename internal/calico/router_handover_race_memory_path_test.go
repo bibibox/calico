@@ -193,6 +193,15 @@ func (m *raceMockHerdr) dial(ctx context.Context) (net.Conn, error) {
 					}
 				}
 			}
+		case "agent.rename":
+			target, _ := req.Params["target"].(string)
+			newName, _ := req.Params["name"].(string)
+			for i := range m.panes {
+				if m.panes[i].paneID == target || m.panes[i].name == target {
+					m.panes[i].name = newName
+					break
+				}
+			}
 		}
 		m.mu.Unlock()
 		b, _ := json.Marshal(map[string]any{"id": req.ID, "result": res})
@@ -209,8 +218,12 @@ func (m *raceMockHerdr) snapshot() (panes []raceMockPane, closed []string, start
 	defer m.mu.Unlock()
 	panes = append([]raceMockPane(nil), m.panes...)
 	closed = append([]string(nil), m.closedWS...)
-	for _, a := range m.startedArgs[routerName] {
-		started = append(started, append([]string(nil), a...))
+	for nm, list := range m.startedArgs {
+		if isManagedRouterName(nm) {
+			for _, a := range list {
+				started = append(started, append([]string(nil), a...))
+			}
+		}
 	}
 	return panes, closed, started
 }
@@ -232,6 +245,7 @@ func newRaceTestSuper(t *testing.T, dir string, mock *raceMockHerdr) (*Server, *
 		t.Fatalf("newSuper: %v", err)
 	}
 	t.Cleanup(func() {
+		sp.waitMemorySnapshots(context.Background())
 		if sp.db != nil {
 			_ = sp.db.Close()
 		}

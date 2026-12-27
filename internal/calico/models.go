@@ -1745,6 +1745,15 @@ func parseContextWindowSize(raw string) int {
 	return n
 }
 
+func isPiModelBool(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "yes", "no", "true", "false":
+		return true
+	default:
+		return false
+	}
+}
+
 // parsePiModels parses `pi --list-models --offline` table output:
 // `provider  model  context  max-out  thinking  images`
 func parsePiModels(raw string) []ModelOpt {
@@ -1753,7 +1762,7 @@ func parsePiModels(raw string) []ModelOpt {
 	var out []ModelOpt
 	for _, line := range strings.Split(cleaned, "\n") {
 		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 6 {
+		if len(fields) != 6 {
 			continue
 		}
 		if strings.EqualFold(fields[0], "provider") && strings.EqualFold(fields[1], "model") {
@@ -1762,8 +1771,9 @@ func parsePiModels(raw string) []ModelOpt {
 		provider := strings.TrimSpace(fields[0])
 		model := strings.TrimSpace(fields[1])
 		ctxCol := strings.TrimSpace(fields[2])
-		thinking := strings.TrimSpace(fields[len(fields)-2])
-		if provider == "" || model == "" {
+		thinking := strings.TrimSpace(fields[4])
+		images := strings.TrimSpace(fields[5])
+		if provider == "" || model == "" || !isPiModelBool(thinking) || !isPiModelBool(images) {
 			continue
 		}
 		id := provider + "/" + model
@@ -1793,11 +1803,11 @@ func parsePiModels(raw string) []ModelOpt {
 	return out
 }
 
-func readPiSettings(home string) (defModel, defEffort string) {
+func readPiSettingsRaw(home string) (defProvider, rawModel, defModel, defEffort string) {
 	root := envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
 	b, err := os.ReadFile(filepath.Join(root, "settings.json"))
 	if err != nil {
-		return "", ""
+		return "", "", "", ""
 	}
 	var cfg struct {
 		DefaultProvider      string `json:"defaultProvider"`
@@ -1805,7 +1815,7 @@ func readPiSettings(home string) (defModel, defEffort string) {
 		DefaultThinkingLevel string `json:"defaultThinkingLevel"`
 	}
 	if json.Unmarshal(b, &cfg) != nil {
-		return "", ""
+		return "", "", "", ""
 	}
 	m := strings.TrimSpace(cfg.DefaultModel)
 	p := strings.TrimSpace(cfg.DefaultProvider)
@@ -1817,16 +1827,51 @@ func readPiSettings(home string) (defModel, defEffort string) {
 				eff = suf
 			}
 		}
-		if !strings.Contains(m, "/") && p != "" {
-			m = p + "/" + m
+	}
+	defModel = m
+	if defModel != "" && p != "" && !strings.HasPrefix(defModel, p+"/") {
+		defModel = p + "/" + defModel
+	}
+	return p, m, defModel, eff
+}
+
+func readPiSettings(home string) (defModel, defEffort string) {
+	_, _, defModel, defEffort = readPiSettingsRaw(home)
+	return defModel, defEffort
+}
+
+func resolvePiDefaultModel(models []ModelOpt, provider, rawModel, fallback string) (ModelOpt, bool) {
+	var candidates []string
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		for _, c := range candidates {
+			if c == s {
+				return
+			}
+		}
+		candidates = append(candidates, s)
+	}
+	if provider != "" && rawModel != "" {
+		add(provider + "/" + rawModel)
+	}
+	add(rawModel)
+	add(fallback)
+	for _, cand := range candidates {
+		for _, m := range models {
+			if m.ID == cand {
+				return m, true
+			}
 		}
 	}
-	return m, eff
+	return ModelOpt{}, false
 }
 
 func (s *Server) piModels(ctx context.Context, info *ModelInfo) {
 	info.Efforts = append([]string(nil), piEfforts...)
-	info.Default, info.DefaultEffort = readPiSettings(s.home)
+	defProvider, rawModel, defModel, defEffort := readPiSettingsRaw(s.home)
+	info.Default, info.DefaultEffort = defModel, defEffort
 
 	bin := findBin("pi", s.home)
 	if bin == "" {
@@ -1840,24 +1885,26 @@ func (s *Server) piModels(ctx context.Context, info *ModelInfo) {
 	}
 	cmd.Env = append(piEnv(os.Environ()), "NO_COLOR=1")
 	cmd.WaitDelay = 500 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
 		return
 	}
-	models := parsePiModels(string(out))
+	models := parsePiModels(stdout.String())
+	if len(models) == 0 {
+		// pi >=0.73 may print --list-models to stderr instead of stdout.
+		models = parsePiModels(stderr.String())
+	}
 	if len(models) == 0 {
 		return
 	}
 	info.Models = models
-	if info.Default != "" {
-		for _, m := range models {
-			if m.ID == info.Default {
-				info.Efforts = append([]string{}, m.Efforts...)
-				if info.ContextWindow == 0 && m.ContextWindow > 0 {
-					info.ContextWindow = m.ContextWindow
-				}
-				break
-			}
+	if matched, ok := resolvePiDefaultModel(models, defProvider, rawModel, info.Default); ok {
+		info.Default = matched.ID
+		info.Efforts = append([]string{}, matched.Efforts...)
+		if info.ContextWindow == 0 && matched.ContextWindow > 0 {
+			info.ContextWindow = matched.ContextWindow
 		}
 	}
 }

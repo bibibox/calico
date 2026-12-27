@@ -1670,13 +1670,41 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	if hadStream {
 		b.printRaw("\n")
 	}
-	if err != nil && ctx.Err() == nil {
-		msg := err.Error()
-		b.appendLog(acpLogEntry{Type: "error", Text: msg})
-		b.printf("\x1b[31m⚠ Error: %s\x1b[0m\n", msg)
+	if err != nil {
+		if ctx.Err() == nil {
+			msg := err.Error()
+			b.appendLog(acpLogEntry{Type: "error", Text: msg})
+			b.printf("\x1b[31m⚠ Error: %s\x1b[0m\n", msg)
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "error", Error: true})
+		} else {
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "canceled", Error: true})
+		}
+	} else {
+		switch stopReason := parseACPStopReason(resRaw); stopReason {
+		case "cancelled", "canceled":
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "canceled", Error: true})
+		case "refusal", "error", "failed":
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: stopReason, Error: true})
+		default:
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "done"})
+		}
 	}
 	b.printRaw("\n❯ ")
 	b.reportAgent("idle", "")
+}
+
+func parseACPStopReason(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var res struct {
+		StopReason      string `json:"stopReason"`
+		StopReasonSnake string `json:"stop_reason"`
+	}
+	if json.Unmarshal(raw, &res) != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(firstNonEmpty(res.StopReason, res.StopReasonSnake)))
 }
 
 func (b *acpBridge) armCancelWatchdog(turnSeq int64, cancel context.CancelFunc) {

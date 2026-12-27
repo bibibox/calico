@@ -577,6 +577,7 @@ const e1Meta = {
   claps: 4,
   source_url: "https://example.com/thread/42",
   source_label: "Example",
+  copy_open: true,
   pick: { state: "picked", text: "方案 A", at: at2 },
 };
 T.setSup({

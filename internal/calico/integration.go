@@ -1479,14 +1479,17 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 	if wakeImmediate {
 		t.Immediate = true
 	}
-	if isSilentPick {
-		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, text, t.ID, now); ok {
-			t.ApprovalToken = tok
-		}
-	}
 	t.Channel, t.SourceLabel, t.SourceContext = src, sm.Label, srcContext
 	if src == feishuKind && ev.ChatType != "" {
-		t.Meta = map[string]string{triggerMetaChannelTag: ev.ChatType}
+		if t.Meta == nil {
+			t.Meta = map[string]string{}
+		}
+		t.Meta[triggerMetaChannelTag] = ev.ChatType
+	}
+	if isSilentPick {
+		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, text, t.ID, now); ok {
+			next.attachActivatedApprovalToTriggerLocked(t, tok)
+		}
 	}
 	if thread == mainThread && (ev.ChatType != "group" || isSilentPick || isCardInlineReply) && idNum(entryID) > idNum(next.st.LastReadEntryID) {
 		next.st.LastReadEntryID = entryID

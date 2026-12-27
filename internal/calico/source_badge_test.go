@@ -1488,7 +1488,7 @@ assert.ok(cssSrc.includes("#v-calico .say.has-copy-open .msg:not(.show-time) .ms
   );
 }
 
-// 4d) Explicit opt-out: hide copy-and-open ONLY when entry.no_copy_open === true (no frontend body guessing).
+// 4d) Explicit opt-in: show copy-and-open ONLY when entry.copy_open === true and entry.no_copy_open !== true (no frontend body guessing).
 assert.ok(!appSrc.includes("bodyHtmlHasWorkerChip"), "frontend must not guess via bodyHtmlHasWorkerChip");
 assert.strictEqual(
   H.resolveCopyOpenTarget({ id: "e14", role: "calico", re: { entry: "e1" }, no_copy_open: true }, parentMap),
@@ -1496,16 +1496,26 @@ assert.strictEqual(
   "Calico reply with no_copy_open=true must hide copy-open button (inherited source_url)",
 );
 assert.strictEqual(
-  H.resolveCopyOpenTarget({ id: "e15", role: "calico", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/15", no_copy_open: true }, parentMap),
+  H.resolveCopyOpenTarget({ id: "e15", role: "calico", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/15", copy_open: true, no_copy_open: true }, parentMap),
   null,
-  "Calico reply with no_copy_open=true must hide copy-open button (own source_url)",
+  "Calico reply with both copy_open=true and no_copy_open=true must hide copy-open button",
 );
-const finalTarget = H.resolveCopyOpenTarget({ id: "e16", role: "calico", re: { entry: "e1" } }, parentMap);
-assert.ok(finalTarget && finalTarget.url === "https://chat.example.com/m/1" && finalTarget.handoff === true, "reply without no_copy_open must keep copy-open button");
-const falseFlagTarget = H.resolveCopyOpenTarget({ id: "e17", role: "calico", re: { entry: "e1" }, no_copy_open: false }, parentMap);
-assert.ok(falseFlagTarget && falseFlagTarget.url === "https://chat.example.com/m/1", "no_copy_open=false must keep copy-open button");
+assert.strictEqual(
+  H.resolveCopyOpenTarget({ id: "e16", role: "calico", re: { entry: "e1" } }, parentMap),
+  null,
+  "reply without copy_open must hide copy-open button by default",
+);
+assert.strictEqual(
+  H.resolveCopyOpenTarget({ id: "e17", role: "calico", re: { entry: "e1" }, no_copy_open: false }, parentMap),
+  null,
+  "no_copy_open=false alone must still hide copy-open button by default",
+);
+const finalTarget = H.resolveCopyOpenTarget({ id: "e18", role: "calico", re: { entry: "e1" }, copy_open: true }, parentMap);
+assert.ok(finalTarget && finalTarget.url === "https://chat.example.com/m/1" && finalTarget.handoff === true, "reply with copy_open=true must show copy-open button");
+const nonStrictOptIn = H.resolveCopyOpenTarget({ id: "e19", role: "calico", re: { entry: "e1" }, copy_open: 1 }, parentMap);
+assert.strictEqual(nonStrictOptIn, null, "only strict copy_open === true enables copy-open");
 
-// 5) Snapshot cache preserves valid http(s) + native app source metadata, no_copy_open, and drops unsafe URLs.
+// 5) Snapshot cache preserves valid http(s) + native app source metadata, copy_open/no_copy_open, and drops unsafe URLs.
 const cacheCtx = { window: {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location: { origin: "https://calico.example.com" }, TextEncoder, URL };
 vm.runInNewContext(cacheSrc, cacheCtx);
 const compacted = cacheCtx.window.__calicoCache.compactPayload({
@@ -1533,6 +1543,11 @@ const compacted = cacheCtx.window.__calicoCache.compactPayload({
       no_copy_open: true,
       re: { entry: "e1", who: "你", text: "hi", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
+    {
+      id: "e6", role: "calico", at: "2026-12-01T00:05:00Z", text: "可直接发群里的草稿。",
+      copy_open: true,
+      re: { entry: "e1", who: "你", text: "hi", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
+    },
   ],
 }, {});
 assert.strictEqual(compacted.sup.entries[0].source_label, "Bridge · #ops");
@@ -1549,6 +1564,8 @@ assert.strictEqual(compacted.sup.entries[2].re.source_url, "myapp://client/chat/
 assert.strictEqual(compacted.sup.entries[3].source_url, undefined);
 assert.strictEqual(compacted.sup.entries[3].source_handoff, undefined);
 assert.strictEqual(compacted.sup.entries[4].no_copy_open, true, "snapshot cache must preserve no_copy_open=true");
+assert.strictEqual(compacted.sup.entries[5].copy_open, true, "snapshot cache must preserve copy_open=true");
+assert.strictEqual(compacted.sup.entries[0].copy_open, undefined, "snapshot cache must omit falsy copy_open");
 assert.strictEqual(compacted.sup.entries[0].no_copy_open, undefined, "snapshot cache must omit falsy no_copy_open");
 console.log("source-badge web contract ok");
 `
@@ -1561,13 +1578,26 @@ console.log("source-badge web contract ok");
 func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	t.Parallel()
 
-	// 1) CLI parseReply supports --no-copy-open (before or after text) and omits it by default.
+	// 1) CLI parseReply supports --copy-open (opt-in), keeps --no-copy-open compatible, and omits both by default.
 	plainBody, err := parseReply([]string{"--re", "t10", "已完成排查，结果如下。"}, nil, true)
 	if err != nil {
 		t.Fatalf("parseReply plain: %v", err)
 	}
+	if _, has := plainBody["copy_open"]; has {
+		t.Fatalf("plain reply should omit copy_open: %+v", plainBody)
+	}
 	if _, has := plainBody["no_copy_open"]; has {
 		t.Fatalf("plain reply should omit no_copy_open: %+v", plainBody)
+	}
+	optInBody, err := parseReply([]string{"--re", "t10", "这是可发群的草稿。", "--copy-open"}, nil, true)
+	if err != nil {
+		t.Fatalf("parseReply --copy-open: %v", err)
+	}
+	if optInBody["copy_open"] != true || optInBody["re"] != "t10" || optInBody["text"] != "这是可发群的草稿。" {
+		t.Fatalf("unexpected --copy-open body: %+v", optInBody)
+	}
+	if _, has := optInBody["no_copy_open"]; has {
+		t.Fatalf("--copy-open reply should omit no_copy_open: %+v", optInBody)
 	}
 	flagBody, err := parseReply([]string{"--re", "t10", "收到，已派人排查。", "--no-copy-open"}, nil, true)
 	if err != nil {
@@ -1576,8 +1606,18 @@ func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	if flagBody["no_copy_open"] != true || flagBody["re"] != "t10" || flagBody["text"] != "收到，已派人排查。" {
 		t.Fatalf("unexpected --no-copy-open body: %+v", flagBody)
 	}
+	bothBody, err := parseReply([]string{"--re", "t10", "同时传两 flag。", "--copy-open", "--no-copy-open"}, nil, true)
+	if err != nil {
+		t.Fatalf("parseReply --copy-open --no-copy-open: %v", err)
+	}
+	if bothBody["no_copy_open"] != true {
+		t.Fatalf("expected --no-copy-open to win in CLI body: %+v", bothBody)
+	}
+	if _, has := bothBody["copy_open"]; has {
+		t.Fatalf("expected copy_open omitted when --no-copy-open is set: %+v", bothBody)
+	}
 
-	// 2) HTTP POST /api/super/reply persists no_copy_open through SQLite flush + reload + GET /api/super.
+	// 2) HTTP POST /api/super/reply persists copy_open / no_copy_open through SQLite flush + reload + GET /api/super.
 	sp, db, call := newPendingTestEnv(t)
 	sp.bin = "calico"
 	sayRec := call("POST", "/api/super/say", map[string]any{
@@ -1604,12 +1644,29 @@ func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	if recHide.Code != 200 {
 		t.Fatalf("reply hide status = %d: %s", recHide.Code, recHide.Body.String())
 	}
-	recShow := call("POST", "/api/super/reply", map[string]any{
+	recDefault := call("POST", "/api/super/reply", map[string]any{
 		"text": "排查完成，worker 已确认原因如下。",
 		"re":   sayOut.Entry,
 	})
+	if recDefault.Code != 200 {
+		t.Fatalf("reply default status = %d: %s", recDefault.Code, recDefault.Body.String())
+	}
+	recShow := call("POST", "/api/super/reply", map[string]any{
+		"text":      "可发外群的最终草稿。",
+		"re":        sayOut.Entry,
+		"copy_open": true,
+	})
 	if recShow.Code != 200 {
 		t.Fatalf("reply show status = %d: %s", recShow.Code, recShow.Body.String())
+	}
+	recBoth := call("POST", "/api/super/reply", map[string]any{
+		"text":         "同时传 copy_open 和 no_copy_open。",
+		"re":           sayOut.Entry,
+		"copy_open":    true,
+		"no_copy_open": true,
+	})
+	if recBoth.Code != 200 {
+		t.Fatalf("reply both status = %d: %s", recBoth.Code, recBoth.Body.String())
 	}
 
 	snapRec := call("GET", "/api/super", nil)
@@ -1620,14 +1677,20 @@ func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	if err := json.Unmarshal(snapRec.Body.Bytes(), &snap); err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Entries) != 3 {
-		t.Fatalf("entries len = %d, want 3", len(snap.Entries))
+	if len(snap.Entries) != 5 {
+		t.Fatalf("entries len = %d, want 5", len(snap.Entries))
 	}
-	if !snap.Entries[1].NoCopyOpen {
-		t.Fatalf("expected Entries[1].NoCopyOpen = true, got %+v", snap.Entries[1])
+	if !snap.Entries[1].NoCopyOpen || snap.Entries[1].CopyOpen {
+		t.Fatalf("expected Entries[1] NoCopyOpen=true CopyOpen=false, got %+v", snap.Entries[1])
 	}
-	if snap.Entries[2].NoCopyOpen {
-		t.Fatalf("expected Entries[2].NoCopyOpen = false, got %+v", snap.Entries[2])
+	if snap.Entries[2].NoCopyOpen || snap.Entries[2].CopyOpen {
+		t.Fatalf("expected Entries[2] default NoCopyOpen=false CopyOpen=false, got %+v", snap.Entries[2])
+	}
+	if snap.Entries[3].NoCopyOpen || !snap.Entries[3].CopyOpen {
+		t.Fatalf("expected Entries[3] opt-in NoCopyOpen=false CopyOpen=true, got %+v", snap.Entries[3])
+	}
+	if !snap.Entries[4].NoCopyOpen || snap.Entries[4].CopyOpen {
+		t.Fatalf("expected Entries[4] both-flags NoCopyOpen=true CopyOpen=false, got %+v", snap.Entries[4])
 	}
 
 	sp.flush()
@@ -1635,8 +1698,12 @@ func TestReplyNoCopyOpenCLIApiDBAndRouterDoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reloaded.Entries) != 3 || !reloaded.Entries[1].NoCopyOpen || reloaded.Entries[2].NoCopyOpen {
-		t.Fatalf("reloaded entries lost no_copy_open fidelity: %+v", reloaded.Entries)
+	if len(reloaded.Entries) != 5 ||
+		!reloaded.Entries[1].NoCopyOpen || reloaded.Entries[1].CopyOpen ||
+		reloaded.Entries[2].NoCopyOpen || reloaded.Entries[2].CopyOpen ||
+		reloaded.Entries[3].NoCopyOpen || !reloaded.Entries[3].CopyOpen ||
+		!reloaded.Entries[4].NoCopyOpen || reloaded.Entries[4].CopyOpen {
+		t.Fatalf("reloaded entries lost copy_open/no_copy_open fidelity: %+v", reloaded.Entries)
 	}
 }
 
@@ -1725,7 +1792,7 @@ const progressOptOut = {
 assert.ok(T.resolveEntrySourceTarget(progressOptOut, byId), "raw source target still resolves");
 assert.strictEqual(T.resolveCopyOpenTarget(progressOptOut, byId), null, "explicit no_copy_open=true must hide copy-open");
 
-// 2) Final deliverable linking a worker (renders a worker pill!) WITHOUT no_copy_open MUST keep copy-and-open.
+// 2) Final deliverable mentioning a worker name (renders a worker chip!) WITHOUT copy_open MUST hide copy-and-open by default.
 const finalMentioningWorker = {
   id: "e3",
   role: "calico",
@@ -1734,13 +1801,17 @@ const finalMentioningWorker = {
 };
 const finalHtml = T.renderCalicoBody(finalMentioningWorker.text);
 assert.ok(finalHtml.includes('<a class="worker-link has-code-link" href="#w59" data-ref="w59"'), "explicit worker link renders a worker chip: " + finalHtml);
-const target = T.resolveCopyOpenTarget(finalMentioningWorker, byId);
-assert.ok(target && target.url === "https://chat.example.com/m/1" && target.handoff === true, "final deliverable mentioning a worker chip without no_copy_open must keep copy-open button");
+assert.strictEqual(T.resolveCopyOpenTarget(finalMentioningWorker, byId), null, "reply without explicit copy_open=true must hide copy-open button");
 
-// 3) Truthy non-boolean values must not hide copy-open (strict === true check).
-const nonStrict = { id: "e4", role: "calico", re: { entry: "e1" }, no_copy_open: 1, text: "ready" };
-assert.ok(T.resolveCopyOpenTarget(nonStrict, byId), "only strict no_copy_open === true hides copy-open");
-console.log("copy-open explicit no_copy_open runtime ok");
+// 3) Explicit copy_open=true enables copy-and-open; legacy no_copy_open=true always overrides it.
+const explicitOptIn = { id: "e4", role: "calico", re: { entry: "e1" }, copy_open: true, text: "ready" };
+const target = T.resolveCopyOpenTarget(explicitOptIn, byId);
+assert.ok(target && target.url === "https://chat.example.com/m/1" && target.handoff === true, "explicit copy_open=true must show copy-open button");
+const overridden = { id: "e5", role: "calico", re: { entry: "e1" }, copy_open: true, no_copy_open: true, text: "ready" };
+assert.strictEqual(T.resolveCopyOpenTarget(overridden, byId), null, "no_copy_open=true must override copy_open=true");
+const nonStrict = { id: "e6", role: "calico", re: { entry: "e1" }, copy_open: 1, text: "ready" };
+assert.strictEqual(T.resolveCopyOpenTarget(nonStrict, byId), null, "only strict copy_open === true enables copy-open");
+console.log("copy-open explicit opt-in runtime ok");
 `
 	out, err := runNodeTest(t, filepath.Join("..", ".."), script)
 	if err != nil {
@@ -2632,6 +2703,7 @@ const entries = [
   },
   {
     id: "e5", role: "calico", thread: "chat:main", text: "All metrics are green; safe to announce.", at: t4,
+    copy_open: true,
     re: { entry: "e2", who: "你", text: "Please draft an update for the ops channel", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/2", source_handoff: true },
   },
   {
@@ -3191,12 +3263,12 @@ const flushMicrotasks = async () => { for (let i = 0; i < 6; i++) await Promise.
     },
     {
       id: "e2", role: "calico", thread: "chat:main", text: "**已排查完成**，服务恢复正常。", at: iso(-50000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e2b", role: "calico", thread: "chat:main", text: "可选回复草稿（不想发时点轻文字标为已处理）。", at: iso(-48000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
@@ -3205,41 +3277,42 @@ const flushMicrotasks = async () => { for (let i = 0; i < 6; i++) await Promise.
     },
     {
       id: "e3", role: "calico", thread: "chat:main", text: "已完成旧待办草稿。", at: iso(-45000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e4", role: "calico", thread: "chat:main", text: "已文字回复过的待办草稿。", at: iso(-40000),
-      check: true, pick: { state: "custom", text: "已发", at: iso(-35000) },
+      check: true, copy_open: true, pick: { state: "custom", text: "已发", at: iso(-35000) },
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e5", role: "calico", thread: "chat:main", text: "发哪个版本？", at: iso(-30000),
-      options: ["直接发出", "先等等"],
+      options: ["直接发出", "先等等"], copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e6", role: "calico", thread: "chat:main", text: "同时带选项和 check 标记的决策卡", at: iso(-25000),
-      options: ["方案 A", "方案 B"], check: true,
+      options: ["方案 A", "方案 B"], check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e7", role: "calico", thread: "chat:main", text: "普通无待办草稿回复。", at: iso(-20000),
+      copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e8", role: "calico", thread: "chat:main", text: "抽屉内未完成待办草稿。", at: iso(-15000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e8b", role: "calico", thread: "chat:main", text: "抽屉内不想发直接标为已处理草稿。", at: iso(-12000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
     {
       id: "e9", role: "calico", thread: "chat:main", text: "拦截/失败保护待办草稿。", at: iso(-10000),
-      check: true,
+      check: true, copy_open: true,
       re: { entry: "e1", who: "你", text: "请帮我起草回复发到群里", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/1", source_handoff: true },
     },
   ];

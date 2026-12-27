@@ -858,9 +858,11 @@ func TestMidTurnReportFollowedByWorkTriggersTurnSettled(t *testing.T) {
 			t.Fatalf("status after report + active background footer = %q, want waiting", waitStatus)
 		}
 
-		// Background task finishes later -> must emit finished-a-turn!
+		// Background task finishes later -> Beat 1 holds 1 silent confirmation beat, Beat 2 (+4s) emits finished-a-turn!
 		setNow(t0.Add(15 * time.Second))
 		mock.setPane("wk-bg-after-rep", "done", "● Pipeline completed.\n❯ \n? for shortcuts")
+		sp.tick(ctx)
+		setNow(t0.Add(19 * time.Second))
 		sp.tick(ctx)
 
 		sp.mu.Lock()

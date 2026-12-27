@@ -386,22 +386,28 @@ func TestAntiEvaporation7dPending14dTopicsAndCheckboxlessTasks(t *testing.T) {
 		t.Fatalf("topicsCache rebuilt while dirtyGen unchanged: before=%d after=%d", buildsAfterFirst, sp.topicsCache.builds)
 	}
 
-	// 3) GET /api/super/topics?live=1 includes 5d unclosed named topic, 3d/4d pending, 20d pin,
-	//    20d checkbox-less task topic, AND unlinked checkbox-less task, while excluding 5d closed topic!
+	// 3) GET /api/super/topics?live=1 includes 3d/4d pending, 20d pin, 20d
+	//    checkbox-less task topic, AND unlinked checkbox-less task, while
+	//    cooling out the silent 5d (>72h) named topic and excluding the 5d closed topic.
 	liveByTopic := map[string]liveTopicItem{}
 	for _, it := range liveRes.Live {
 		liveByTopic[it.Topic] = it
 	}
-	for _, want := range []string{"Fresh Topic", "Schema Rollout", "Draft Notice", "Vendor Audit", "Long Term Pin", "Prose Task Topic"} {
+	for _, want := range []string{"Fresh Topic", "Schema Rollout", "Draft Notice", "Long Term Pin", "Prose Task Topic"} {
 		if _, ok := liveByTopic[want]; !ok {
 			t.Fatalf("live recall missing %q: %+v", want, liveRes.Live)
 		}
 	}
+	if _, leaked := liveByTopic["Vendor Audit"]; leaked {
+		t.Fatalf("silent 5d (>72h) topic leaked into live recall: %+v", liveRes.Live)
+	}
+	if tp, ok := byTopic["Vendor Audit"]; !ok || tp.FocusID != silentLatest.ID {
+		if !slices.ContainsFunc(snap.Threads, func(th SuperTopicView) bool { return th.Topic == "Vendor Audit" && th.LatestID == silentLatest.ID }) {
+			t.Fatalf("silent 5d topic missing from both Topics and Threads: %+v", snap.Threads)
+		}
+	}
 	if _, leaked := liveByTopic["Old Smalltalk"]; leaked {
 		t.Fatalf("closed 5d topic leaked into live recall: %+v", liveByTopic["Old Smalltalk"])
-	}
-	if liveByTopic["Vendor Audit"].FocusID != silentLatest.ID {
-		t.Fatalf("Vendor Audit focus_id = %q, want %q", liveByTopic["Vendor Audit"].FocusID, silentLatest.ID)
 	}
 	if !slices.ContainsFunc(liveRes.UnlinkedTasks, func(tk liveTaskItem) bool { return tk.TaskID == "standalone-open" }) {
 		t.Fatalf("unlinked checkbox-less open task missing: %+v", liveRes.UnlinkedTasks)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"regexp"
@@ -223,7 +224,7 @@ func normalizeApprovalPayloadSHA256(raw string) (string, bool) {
 func normalizeApprovalAction(raw string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch s {
-	case "", "any", "external":
+	case "":
 		return approvalActionAny, true
 	case "feishu", "feishu_reply", "feishu-reply":
 		return approvalActionFeishuReply, true
@@ -247,6 +248,9 @@ func (sp *Super) ensureApprovalTokensLoadedLocked() {
 	if sp.approvalTokens == nil {
 		sp.approvalTokens = map[string]*approvalToken{}
 	}
+	if sp.approvalLegacyCutoff.IsZero() {
+		sp.approvalLegacyCutoffLocked(sp.now())
+	}
 	if sp.approvalLoaded || sp.db == nil {
 		sp.approvalLoaded = true
 		return
@@ -264,6 +268,135 @@ func (sp *Super) ensureApprovalTokensLoadedLocked() {
 			sp.approvalTokens[rec.Token] = rec
 		}
 	}
+}
+
+func cloneApprovalToken(rec *approvalToken) *approvalToken {
+	if rec == nil {
+		return nil
+	}
+	cp := *rec
+	cp.Options = slices.Clone(rec.Options)
+	cp.ApproveOpts = slices.Clone(rec.ApproveOpts)
+	return &cp
+}
+
+func loadApprovalTokenByToken(db *sql.DB, tok string) *approvalToken {
+	if db == nil || strings.TrimSpace(tok) == "" {
+		return nil
+	}
+	row := db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE token = ?`, strings.TrimSpace(tok))
+	return scanApprovalTokenRow(row)
+}
+
+func loadLatestApprovalTokenByEntry(db *sql.DB, entryID string) *approvalToken {
+	if db == nil || strings.TrimSpace(entryID) == "" {
+		return nil
+	}
+	row := db.QueryRow(`SELECT `+approvalTokenSelectCols+` FROM approval_tokens WHERE entry_id = ? ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(entryID))
+	return scanApprovalTokenRow(row)
+}
+
+func formatApprovalScopeSummary(action, target, payloadSHA string) string {
+	var parts []string
+	if a := strings.TrimSpace(action); a != "" {
+		parts = append(parts, "action="+a)
+	}
+	if tgt := strings.TrimSpace(target); tgt != "" {
+		parts = append(parts, "target="+tgt)
+	}
+	if sha := strings.TrimSpace(payloadSHA); sha != "" {
+		parts = append(parts, "payload_sha256="+sha)
+	}
+	return strings.Join(parts, " ")
+}
+
+func setApprovalMetaOnTrigger(t *Trigger, action, target, payloadSHA string) {
+	if t == nil {
+		return
+	}
+	a := strings.TrimSpace(action)
+	tgt := strings.TrimSpace(target)
+	sha := strings.TrimSpace(payloadSHA)
+	if a == "" && tgt == "" && sha == "" {
+		return
+	}
+	if t.Meta == nil {
+		t.Meta = map[string]string{}
+	}
+	if a != "" {
+		t.Meta[triggerMetaApprovalAction] = a
+	}
+	if tgt != "" {
+		t.Meta[triggerMetaApprovalTarget] = tgt
+	}
+	if sha != "" {
+		t.Meta[triggerMetaApprovalPayload] = sha
+	}
+}
+
+func (sp *Super) attachActivatedApprovalToTriggerLocked(t *Trigger, tok string) {
+	if t == nil || strings.TrimSpace(tok) == "" {
+		return
+	}
+	t.ApprovalToken = strings.TrimSpace(tok)
+	if sp == nil {
+		return
+	}
+	if rec := sp.lookupApprovalTokenLocked(t.ApprovalToken); rec != nil {
+		setApprovalMetaOnTrigger(t, rec.Action, rec.Target, rec.PayloadSHA256)
+	}
+}
+
+func (sp *Super) findApprovalByEntryInMemLocked(entryID string) *approvalToken {
+	if sp == nil || entryID == "" {
+		return nil
+	}
+	var best *approvalToken
+	for _, rec := range sp.approvalTokens {
+		if rec != nil && rec.EntryID == entryID {
+			if best == nil || rec.CreatedAt.After(best.CreatedAt) {
+				best = rec
+			}
+		}
+	}
+	return best
+}
+
+func (sp *Super) approvalLegacyCutoffLocked(now time.Time) time.Time {
+	if sp == nil {
+		return now
+	}
+	if sp.approvalLegacyCutoff.IsZero() {
+		if !sp.hubStartAt.IsZero() {
+			sp.approvalLegacyCutoff = sp.hubStartAt
+		} else {
+			sp.approvalLegacyCutoff = now
+		}
+	}
+	return sp.approvalLegacyCutoff
+}
+
+// allowLegacyEmptyActionApprovalLocked permits only pre-upgrade active
+// empty-action tokens still within the <=2h active TTL transition window.
+// New cards never mint or activate empty-action tokens.
+func (sp *Super) allowLegacyEmptyActionApprovalLocked(rec *approvalToken, now time.Time) bool {
+	if sp == nil || rec == nil || strings.TrimSpace(rec.Action) != "" || rec.Status != approvalStatusActive {
+		return false
+	}
+	if rec.ExpiresAt.IsZero() || now.After(rec.ExpiresAt) {
+		return false
+	}
+	if rec.ExpiresAt.Sub(now) > approvalActiveTTL {
+		return false
+	}
+	if rec.ActivatedAt.IsZero() || rec.ExpiresAt.Sub(rec.ActivatedAt) > approvalActiveTTL {
+		return false
+	}
+	cutoff := sp.approvalLegacyCutoffLocked(now)
+	if now.After(cutoff.Add(approvalActiveTTL)) {
+		return false
+	}
+	return rec.ActivatedAt.Before(cutoff)
 }
 
 type approvalScanner interface {
@@ -423,16 +556,19 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 		return approvalScope{}, errors.New("invalid approval_payload_sha256: must be 64 lowercase hex characters")
 	}
 	scope := approvalScope{action: normAction, target: strings.TrimSpace(target), payloadSHA256: normPayload, label: normAction}
-	if scope.label == "" && (strings.TrimSpace(action) != "" || scope.target != "" || normPayload != "" || len(approveOpts) > 0) {
-		scope.label = "external"
+	if scope.action == "" {
+		if scope.target != "" || scope.payloadSHA256 != "" || len(approveOpts) > 0 {
+			return approvalScope{}, fmt.Errorf("approval scope parameters (--approval-target / --approval-payload-sha256 / --approve-opt) require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
+		}
+		return approvalScope{}, nil
 	}
-	if scope.label != "" && len(options) == 0 {
+	if len(options) == 0 {
 		return approvalScope{}, errors.New("approval scope requires reply options")
 	}
-	if scope.label != "" && len(options) > 2 && len(approveOpts) == 0 {
+	if len(options) > 2 && len(approveOpts) == 0 {
 		return approvalScope{}, errors.New("approval scope with more than 2 options requires --approve-opt")
 	}
-	if scope.label != "" && len(options) <= 2 && len(approveOpts) == 0 && isDeclineApprovalOption(options[0]) {
+	if len(options) <= 2 && len(approveOpts) == 0 && isDeclineApprovalOption(options[0]) {
 		return approvalScope{}, errors.New("approval scope with non-approving first option requires --approve-opt")
 	}
 	for _, raw := range approveOpts {
@@ -666,6 +802,13 @@ func (sp *Super) activateApprovalOnPickLocked(entryID, pickedLabel, triggerID st
 	if now.IsZero() {
 		now = sp.now()
 	}
+	if strings.TrimSpace(rec.Action) == "" {
+		// Pre-upgrade pending unscoped --opt card: never activate or inject a
+		// new empty-action pseudo-token after the dual-track closure.
+		rec.Status = approvalStatusRevoked
+		sp.persistApprovalTokenLocked(rec)
+		return "", false
+	}
 	if !rec.ExpiresAt.IsZero() && now.After(rec.ExpiresAt) {
 		rec.Status = approvalStatusRevoked
 		sp.persistApprovalTokenLocked(rec)
@@ -716,9 +859,10 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 	tok := strings.TrimSpace(rawToken)
 	if tok == "" {
 		return nil, &ApprovalError{
-			Code:    "approval_required",
-			Status:  http.StatusForbidden,
-			Message: "外发操作缺少有效审批令牌（approval_token）：请先用 `calico reply --opt \"确认发送\" --opt \"取消\"` 呈报草稿，待人类点选确认后，使用触发事件中的 `--confirm=<token>` 或 `--approval-token <token>` 执行",
+			Code:   "approval_required",
+			Status: http.StatusForbidden,
+			Message: fmt.Sprintf("外发操作缺少有效审批令牌（approval_token）：请先用 `calico reply --opt \"确认发送\" --opt \"取消\" --approval-action %s --approval-target %s` 呈报草稿，待人类点选确认后，使用触发事件中的 `--confirm=<token>` 或 `--approval-token <token>` 执行",
+				orStr(action, "<action>"), orStr(target, "<target>")),
 		}
 	}
 	rec := sp.lookupApprovalTokenLocked(tok)
@@ -769,7 +913,16 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 			Message: "审批令牌状态异常，已拒绝外发",
 		}
 	}
-	if rec.Action != "" && action != "" && rec.Action != action {
+	if strings.TrimSpace(rec.Action) == "" {
+		if !sp.allowLegacyEmptyActionApprovalLocked(rec, now) {
+			return nil, &ApprovalError{
+				Code:    "approval_scope_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌缺少显式审批动作（action），不能用于 %s，请使用带 --approval-action %s 的审批卡重新确认", orStr(action, "外发"), orStr(action, "<action>")),
+			}
+		}
+		log.Printf("approval: accepting pre-upgrade legacy empty-action token %s for %s within transition window", rec.Token, action)
+	} else if action != "" && rec.Action != action {
 		return nil, &ApprovalError{
 			Code:    "approval_scope_mismatch",
 			Status:  http.StatusForbidden,

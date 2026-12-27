@@ -805,14 +805,21 @@ func (s *Server) choose(ctx context.Context, pane string, c Choice) error {
 	return s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"enter"}}, nil)
 }
 
+// tellsDialogs: pane's bridge or agent tells its dialogs itself (dialogOf), or
+// its screen may still show one that ended: what it shows is not to be answered.
+func (s *Server) tellsDialogs(pane string) bool {
+	local, machine := split(pane)
+	_, tells, _ := s.bridgeOf(pane, s.paneKind(pane))
+	return tells || machine == "" && (s.desk.first(local) != nil || s.desk.redrawing(local))
+}
+
 // chooseShown is choose for Calico's own answers to a menu it read on pane's
 // screen (screen): through its showing when it is one a page may answer too,
 // so only one of them goes; never on a pane whose bridge or agent tells its
 // dialogs, which takes answers by its requests only (dialogOf), nor on one
 // whose screen may still show a request that ended.
 func (s *Server) chooseShown(ctx context.Context, pane, screen string, c Choice) error {
-	local, machine := split(pane)
-	if _, tells, _ := s.bridgeOf(pane, s.paneKind(pane)); tells || machine == "" && (s.desk.first(local) != nil || s.desk.redrawing(local)) {
+	if s.tellsDialogs(pane) {
 		return askRefused(askChanged)
 	}
 	a, ok := screenAsk(screen)

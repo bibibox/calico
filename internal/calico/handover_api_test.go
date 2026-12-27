@@ -25,6 +25,7 @@ func newHandoverTestSuper(t *testing.T) (*Server, *Super) {
 		subs: map[chan struct{}]bool{},
 	}
 	srv.sup = sp
+	t.Cleanup(func() { sp.waitMemorySnapshots(context.Background()) })
 	return srv, sp
 }
 

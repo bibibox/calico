@@ -87,7 +87,13 @@ func resolveWorkerDisplayStatus(w *Worker, live string, staleWorking, silenceAsk
 		if !sticky && !(status == workerStatusStarting && live == workerStatusUnknown) {
 			status = live
 		}
-	case workerStatusBlocked, workerStatusWaiting:
+	case workerStatusBlocked:
+		// Never let a lingering quota-limit popup override a classified
+		// quota-exhausted error back into an orange blocked prompt.
+		if !(status == workerStatusError && isQuotaExhaustedError(w.LastError)) {
+			status = live
+		}
+	case workerStatusWaiting:
 		status = live
 	}
 	return newWorkerDisplayStatus(status, silenceAsk, false)

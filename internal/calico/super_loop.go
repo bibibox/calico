@@ -101,6 +101,9 @@ func (sp *Super) Run(ctx context.Context) {
 				sp.plugins.Stop(2 * time.Second)
 			}
 			sp.flush()
+			snapWaitCtx, snapWaitCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			sp.waitMemorySnapshots(snapWaitCtx)
+			snapWaitCancel()
 			sp.waitDBMaintenance()
 			sp.closeReadDB()
 			if sp.db != nil {
@@ -495,14 +498,7 @@ func (sp *Super) partitionRouterCandidates(candidates []liveAgent) (winner liveA
 
 	if hCopy == nil {
 		if hm, ok := sp.loadActiveHandover(); ok {
-			hCopy = &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			hCopy = hm.toHandover()
 		}
 	}
 
@@ -597,14 +593,7 @@ func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live 
 	// Pick up a persisted active_handover marker if present in SQLite (e.g. after Hub restart).
 	if hCopy == nil {
 		if hm, ok := sp.loadActiveHandover(); ok {
-			restored := &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			restored := hm.toHandover()
 			if ra, alive := live[routerName]; alive && !restored.matchesPaneOrSession(ra.Pane, ra.Kind, ra.Session) && !sp.isEndedRouterSession(ra.Kind, ra.Session) {
 				sp.retireSupersededHandover(ctx, restored, ra, now)
 				return
@@ -728,25 +717,26 @@ type tickStaleWorkingCheck struct {
 // tickPlan carries the immutable/owned work items computed under Super.mu during
 // Phase 1 so subsequent phases execute herdr/file I/O strictly outside the lock.
 type tickPlan struct {
-	paused                bool
-	askPermissions        bool
-	herdrRecovered        bool
-	wakeRouterAfterHerdr  bool
-	blockedRouterPane     string
-	blockedRouterKind     string
-	rememberPanes         []workerRef
-	fin                   []tickFinishedWorker
-	staleWorkingChecks    []tickStaleWorkingCheck
-	goneArchives          []tickGoneArchive
-	noAgentChecks         []tickNoAgentCheck
-	trustWorkers          []workerObservation
-	blockedAuthWorkers    []workerObservation
-	blockedSurfaceWorkers []workerObservation
-	reconcile             []gcReconcile
-	pendingAcks           []tickWorkerAckCheck
-	startingChecks        []workerRef
-	deliveries            map[string][]*Trigger
-	workerDeliveries      map[string]workerRef
+	paused                   bool
+	askPermissions           bool
+	herdrRecovered           bool
+	wakeRouterAfterHerdr     bool
+	blockedRouterPane        string
+	blockedRouterKind        string
+	rememberPanes            []workerRef
+	fin                      []tickFinishedWorker
+	staleWorkingChecks       []tickStaleWorkingCheck
+	goneArchives             []tickGoneArchive
+	noAgentChecks            []tickNoAgentCheck
+	trustWorkers             []workerObservation
+	blockedAuthWorkers       []workerObservation
+	blockedSurfaceWorkers    []workerObservation
+	blockedQuotaErrorWorkers []workerObservation
+	reconcile                []gcReconcile
+	pendingAcks              []tickWorkerAckCheck
+	startingChecks           []workerRef
+	deliveries               map[string][]*Trigger
+	workerDeliveries         map[string]workerRef
 }
 
 func (sp *Super) tick(parent context.Context) {
@@ -1425,6 +1415,12 @@ func (sp *Super) reconcileWorkerErrorOrRetryingLocked(w *Worker, a liveAgent, pr
 		}
 		sp.resumeWorkerFromLiveLocked(w, workerStatusWorking, now, plan)
 	case "blocked":
+		if prev == workerStatusError && isQuotaExhaustedError(w.LastError) {
+			// Keep a quota-exhausted worker in "error" instead of letting a
+			// lingering quota popup drag it back into "blocked" + 28s grace.
+			plan.blockedQuotaErrorWorkers = append(plan.blockedQuotaErrorWorkers, sp.observeWorkerLocked(w))
+			return
+		}
 		sp.resumeWorkerFromLiveLocked(w, workerStatusBlocked, now, plan)
 	default:
 		// Keep "error" or "retrying" sticky while herdr reports "idle"/"done"/"unknown"
@@ -1454,6 +1450,12 @@ func (sp *Super) reconcileWorkerWaitingLocked(w *Worker, a liveAgent, now time.T
 	case workerStatusWorking, workerStatusBlocked:
 		sp.resumeWorkerFromLiveLocked(w, a.Status, now, plan)
 	case "idle", "done":
+		if clearAt := sp.workerWaitingClearAt[w.Name]; !clearAt.IsZero() {
+			if now.Sub(clearAt) >= sp.waitingConfirmDelay() {
+				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+			}
+			return
+		}
 		if lastCheck := sp.workerBgCheckAt[w.Name]; lastCheck.IsZero() || now.Sub(lastCheck) >= sp.bgRecheckInterval() {
 			// Background task/timer may have finished without starting a new turn.
 			// Re-check the footer via workerSettled so genuine completion is never missed.
@@ -1475,6 +1477,36 @@ func (sp *Super) resumeWorkerFromLiveLocked(w *Worker, status string, now time.T
 	}
 }
 
+const queuedSendErrorGrace = 15 * time.Second
+
+func (sp *Super) hasFreshQueuedTriggerForWorkerLocked(name string, now time.Time) bool {
+	if sp == nil || sp.st == nil || name == "" {
+		return false
+	}
+	for _, t := range sp.st.Triggers {
+		if t != nil && t.Status == "queued" && !sp.isQuarantinedTriggerLocked(t) && contains(t.Targets, name) {
+			if t.At.IsZero() || now.Sub(t.At) < queuedSendErrorGrace {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// workerPendingReportReadyLocked reports whether workerReportState holds a
+// closing report for the CURRENT turn that has not been superseded by a newer
+// delivered prompt or active turn, and no queued send is pending.
+func (sp *Super) workerPendingReportReadyLocked(name string) bool {
+	rt, ok := sp.workerReportState[name]
+	if !ok || rt.reportAt.IsZero() {
+		return false
+	}
+	if sp.workerTurnAt[name].After(rt.reportAt) || sp.workerPromptAt[name].After(rt.reportAt) {
+		return false
+	}
+	return !sp.hasQueuedTriggerForWorkerLocked(name)
+}
+
 func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev string, now time.Time, plan *tickPlan) {
 	nextStatus, ok := normalizeLiveWorkerStatus(a.Status)
 	if !ok {
@@ -1483,8 +1515,7 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 	if nextStatus == prev {
 		return
 	}
-	rt, hasPendingReport := sp.workerReportState[w.Name]
-	pendingReportReady := hasPendingReport && !rt.reportAt.IsZero()
+	pendingReportReady := sp.workerPendingReportReadyLocked(w.Name)
 	if (prev == workerStatusWorking || ((prev == workerStatusStarting || prev == workerStatusIdle) && pendingReportReady)) &&
 		(nextStatus == workerStatusDone || nextStatus == workerStatusIdle) {
 		delete(sp.workerPromptAt, w.Name)
@@ -1505,7 +1536,7 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 		return
 	}
 	errorOnly := false
-	if nextStatus == workerStatusDone {
+	if nextStatus == workerStatusDone && !sp.hasFreshQueuedTriggerForWorkerLocked(w.Name, now) {
 		base, hasBase := sp.workerBaseline[w.Name]
 		errorOnly = !(hasBase && base.resumed && base.deliveredAt.IsZero())
 	}
@@ -1539,15 +1570,17 @@ func (sp *Super) reconcileWorkerSteadyStateLocked(w *Worker, a liveAgent, now ti
 		sp.planBlockedWorkerLocked(w, plan, now)
 	}
 	if a.Status == "idle" || a.Status == "done" {
-		if rt, ok := sp.workerReportState[w.Name]; ok && !rt.reportAt.IsZero() &&
-			(a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay()) {
-			base, hasBase := sp.workerBaseline[w.Name]
-			if !(hasBase && base.resumed && base.deliveredAt.IsZero()) {
-				delete(sp.workerPromptAt, w.Name)
-				delete(sp.workerPendingAck, w.Name)
-				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+		if sp.workerPendingReportReadyLocked(w.Name) {
+			rt := sp.workerReportState[w.Name]
+			if a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay() {
+				base, hasBase := sp.workerBaseline[w.Name]
+				if !(hasBase && base.resumed && base.deliveredAt.IsZero()) {
+					delete(sp.workerPromptAt, w.Name)
+					delete(sp.workerPendingAck, w.Name)
+					plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+				}
 			}
-		} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() {
+		} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() && !sp.hasFreshQueuedTriggerForWorkerLocked(w.Name, now) {
 			plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status, errorOnly: true})
 		}
 		if ack, ok := sp.workerPendingAck[w.Name]; ok && !plan.paused && sp.agentReadyForAckLocked(w.Name, a) {
@@ -1566,11 +1599,11 @@ func (sp *Super) planBlockedWorkerLocked(w *Worker, plan *tickPlan, now time.Tim
 	sp.recordWorkerBlockedAtLocked(w.Name, now)
 	if !plan.askPermissions {
 		plan.trustWorkers = append(plan.trustWorkers, obs)
-		plan.blockedSurfaceWorkers = append(plan.blockedSurfaceWorkers, obs)
-	} else if sp.markWorkerBlockedLocked(w.Name, now, plan.askPermissions) {
-		sp.addEventKindLocked(w.Thread, w.Name+" 等你确认", w.Name, "blocked", entryKindWorkerNoise)
-		sp.changedLocked()
 	}
+	// Defer surfacing ("等你确认") to Phase 2 after handleWorkerScreenAuthWall
+	// and handleWorkerQuotaDialog inspect the screen, even when AskPermissions
+	// is enabled, so quota/auth popups never leak a transient blocked card.
+	plan.blockedSurfaceWorkers = append(plan.blockedSurfaceWorkers, obs)
 }
 
 func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
@@ -1668,7 +1701,8 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 	routerAuthPending := false
 	if plan.blockedRouterPane != "" {
 		if rr, rerr := sp.s.herdr.Read(ctx, plan.blockedRouterPane, "detection", "text", 0); rerr == nil {
-			if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)); ok {
+			opts := sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)
+			if wall, ok := detectCLIAuthWallEx(rr.Text, opts); ok {
 				if sp.confirmAuthWall(routerName, plan.blockedRouterPane, wall, now) {
 					sp.holdRouterAuth(ctx, plan.blockedRouterPane, plan.blockedRouterKind, wall, false)
 					routerAuthStopped = true
@@ -1678,6 +1712,23 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 				}
 			} else {
 				sp.clearAuthWallPending(routerName)
+				if qdlg, qok := detectQuotaExhaustedDialog(rr.Text, opts); qok && !sp.s.tellsDialogs(plan.blockedRouterPane) {
+					sp.dismissQuotaExhaustedDialog(ctx, plan.blockedRouterPane, rr.Text, qdlg)
+					sp.mu.Lock()
+					curKind, curModel := sp.activeRouterTargetLocked()
+					sp.mu.Unlock()
+					matchMsg := firstNonEmpty(qdlg.Context, qdlg.Reason)
+					if sp.confirmRouterQuotaErrorMatchesActivePool(curKind, curModel, matchMsg) {
+						// Its turn ends here, as in routerSettled: settling it once
+						// more would take back the messages kept for the recovery.
+						sp.mu.Lock()
+						sp.routerAskedAt, sp.routerAskedChat = time.Time{}, false
+						sp.mu.Unlock()
+						sp.handleRouterQuotaExhausted(ctx, plan.blockedRouterPane, matchMsg, qdlg.ResetHint)
+						delete(live, routerName)
+					}
+					return
+				}
 			}
 		}
 		if !routerAuthStopped && !routerAuthPending {
@@ -1691,12 +1742,28 @@ func (sp *Super) processBlockedWorkers(ctx context.Context, plan *tickPlan, now 
 		sp.rememberActiveWorkerPane(ref)
 	}
 	authStoppedWorkers := map[string]bool{}
+	for _, obs := range plan.blockedQuotaErrorWorkers {
+		if obs.paneID == "" {
+			continue
+		}
+		if rr, rerr := sp.s.herdr.Read(ctx, obs.paneID, "detection", "text", 0); rerr == nil &&
+			!sp.handleWorkerQuotaDialog(ctx, obs, obs.paneID, rr.Text, "turn") && screenAsks(rr.Text) {
+			// Not the quota popup it stopped on: it went on since, and asks something else.
+			sp.mu.Lock()
+			if w := sp.observedWorkerLocked(obs); w != nil {
+				sp.resumeWorkerFromLiveLocked(w, workerStatusBlocked, now, plan)
+			}
+			sp.mu.Unlock()
+		}
+	}
 	for _, obs := range plan.blockedAuthWorkers {
 		if obs.paneID == "" {
 			continue
 		}
 		if rr, rerr := sp.s.herdr.Read(ctx, obs.paneID, "detection", "text", 0); rerr == nil {
 			if matched, _ := sp.handleWorkerScreenAuthWall(obs, obs.paneID, rr.Text, now); matched {
+				authStoppedWorkers[obs.name] = true
+			} else if sp.handleWorkerQuotaDialog(ctx, obs, obs.paneID, rr.Text, "turn") {
 				authStoppedWorkers[obs.name] = true
 			} else {
 				sp.mu.Lock()
@@ -1866,7 +1933,7 @@ func (sp *Super) reconcileStaleWorkingWorker(ctx context.Context, ck tickStaleWo
 }
 
 func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string]liveAgent, list []*Trigger, stale bool, now time.Time) {
-	if len(list) == 0 || sp.handingOver() || sp.dreaming() || sp.isHubUpdating() {
+	if len(list) == 0 || sp.handingOver() || sp.dreaming() || sp.isHubUpdating() || sp.routerIsOverlappedClosing() {
 		return
 	}
 	a, alive := live[routerName]
@@ -1895,6 +1962,20 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 		list = fromHuman(list)
 		if len(list) == 0 {
 			return
+		}
+	}
+	if a.Status == "working" && !stale { // not one between retries: held back, its message would end the retry and the turn with it
+		sp.refreshRouterUsage(ctx, a, now)
+		if deferNonMain, deferMainHuman := sp.shouldDeferMidTurnForHandover(now); deferMainHuman {
+			return
+		} else if deferNonMain {
+			// High watermark while busy (below hard blowup red line): defer
+			// background/external mid-turn triggers while keeping direct
+			// chat:main human interruptions pass-through.
+			list = mainHumanTriggers(list)
+			if len(list) == 0 {
+				return
+			}
 		}
 	}
 	if wait := sp.routerDebounceRemaining(list, now); wait > 0 {

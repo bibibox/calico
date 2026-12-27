@@ -313,6 +313,13 @@ func workerTriggerMeta(w *Worker, kind, summary string) map[string]string {
 	}
 }
 
+// workerOnlineError: the conversation asked to be resumed is live, in ref.
+type workerOnlineError struct{ asked, ref string }
+
+func (e *workerOnlineError) Error() string {
+	return fmt.Sprintf("%s's conversation is still running as %s: `send` it instead, or pass --or-send", e.asked, e.ref)
+}
+
 // Spawn starts a worker session asynchronously (start() returns at once; the
 // outcome arrives later as a trigger — the async ReAct pattern).
 // model and effort are launch choices for this worker; "" falls back to the
@@ -345,7 +352,7 @@ func (sp *Super) resumeFrom(ref string) (*Worker, error) {
 	case w != nil && w.Hibernating:
 		return nil, fmt.Errorf("%s is hibernating; retry in a moment", ref)
 	case w != nil && !w.Ended:
-		return nil, fmt.Errorf("%s's conversation is still running as %s: `send` it instead", ref, workerCmdRef(w))
+		return nil, &workerOnlineError{asked: ref, ref: workerCmdRef(w)}
 	case m != nil && (w == nil || w.Session == ""):
 		return nil, fmt.Errorf("%s left no conversation to resume; spawn a fresh worker", ref)
 	case former:
@@ -602,11 +609,13 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		// when a replacement has the same creation timestamp.
 		originEntry = sp.workerSpawnOriginLocked(explicitOrigin, originEntry)
 	}
+	topicBy := by
 	if old := sp.workerForRefLocked(opts.revives); old != nil {
 		originEntry, explicitTopic = old.OriginEntry, old.Topic
+		topicBy = old.Name // it carries on: the topic of the turn at hand is not its own
 	}
-	topic, topicWarn := sp.resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, topicLockWarning: topicWarn}
+	topic := sp.resolveSpawnTopicLocked(thread, name, topicBy, resume, explicitOrigin, originEntry, explicitTopic)
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote}
 	if o := sp.liveRunOfSessionLocked(w); o != nil {
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("that conversation is still running as %s: `send` it instead", workerCmdRef(o))
@@ -615,7 +624,13 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}
 	if normalizeThreadID(thread) == mainThread {
-		sp.reviveClosedTopicLocked(topic, originEntry, "", true)
+		reviveRoot := originEntry
+		if topic != "" && reviveRoot != "" {
+			if orig := sp.findEntryLocked(reviveRoot); orig != nil && topicsConflict(sp.entryExplicitTopicLocked(orig), topic) {
+				reviveRoot = ""
+			}
+		}
+		sp.reviveClosedTopicLocked(topic, reviveRoot, "", true)
 	}
 	spawnRef := sp.installWorkerGenerationLocked(w)
 	slotCanon := canonicalEngineKind(kind)
@@ -1245,6 +1260,7 @@ var errWorkerReportUnknownPane = errors.New("could not tell which worker you are
 // startWorkerAgent starts a worker's agent as launch plans it, on session if
 // any, through its plugin's own launcher when it is one.
 func (sp *Super) startWorkerAgent(ctx context.Context, machine string, launch agentLaunchPlan, local *AgentPluginSpec, remote *AgentPluginView, name, cwd, session, bin, prompt string, anchor startAgentAnchor) (paneID, wsID string, rebound bool, err error) {
+	ctx = withoutAutoMemory(ctx)
 	switch {
 	case remote != nil && remote.Protocol == "acp":
 		paneID, wsID, err = sp.s.startBridgeAgent(ctx, machine, launch.canon, name, cwd, name, launch.argv(session))

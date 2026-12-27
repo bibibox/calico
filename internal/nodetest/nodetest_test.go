@@ -1,6 +1,8 @@
 package nodetest
 
 import (
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,5 +110,86 @@ func TestMiddayZone(t *testing.T) {
 		if err != nil || now.In(loc).Hour() != 12 {
 			t.Fatalf("%02d:30 UTC in %s: %v, %v", h, middayZone(now), now.In(loc), err)
 		}
+	}
+}
+
+func TestGuardWallClockTimeoutExits124(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	start := time.Now()
+	out, err := Run(
+		t,
+		Options{
+			Timeout: 10 * time.Second,
+			Env:     []string{"CALICO_NODE_TEST_TIMEOUT_MS=200"},
+		},
+		"-e",
+		`setTimeout(() => {}, 60000);`,
+	)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected exit 124 from guard timeout, got nil (output: %s)", string(out))
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 124 {
+		t.Fatalf("expected ExitError code 124, got %v (output: %s)", err, string(out))
+	}
+	if !strings.Contains(string(out), "wall-clock timeout exceeded (200ms)") {
+		t.Fatalf("expected timeout diagnostic in output, got: %s", string(out))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("guard timeout took too long: %v", elapsed)
+	}
+}
+
+func TestGuardSyncInfiniteLoopKilledByWatchdog(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	start := time.Now()
+	out, err := Run(
+		t,
+		Options{
+			Timeout: 10 * time.Second,
+			Env:     []string{"CALICO_NODE_TEST_TIMEOUT_MS=200"},
+		},
+		"-e",
+		`while (true) {}`,
+	)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected watchdog termination for sync infinite loop, got nil (output: %s)", string(out))
+	}
+	if !strings.Contains(string(out), "watchdog killing pid") {
+		t.Fatalf("expected watchdog diagnostic in output, got: %s", string(out))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("watchdog took too long to kill sync infinite loop: %v", elapsed)
+	}
+}
+
+func TestGuardTimeoutBoundaryValues(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	for _, raw := range []string{"0", "-5", "0.5", "9999999999"} {
+		t.Run("timeout_"+raw, func(t *testing.T) {
+			out, err := Run(
+				t,
+				Options{
+					Timeout: 10 * time.Second,
+					Env:     []string{"CALICO_NODE_TEST_TIMEOUT_MS=" + raw},
+				},
+				"-e",
+				`setTimeout(() => console.log("ok"), 40);`,
+			)
+			if err != nil {
+				t.Fatalf("expected boundary timeout %q not to trigger immediate kill, got err=%v out=%s", raw, err, string(out))
+			}
+			if !strings.Contains(string(out), "ok") {
+				t.Fatalf("expected output ok for timeout %q, got %s", raw, string(out))
+			}
+		})
 	}
 }

@@ -1460,6 +1460,7 @@ type nodeLaunch struct {
 	Prompt     string   `json:"prompt,omitempty"`
 	Permission string   `json:"permission,omitempty"` // only to a node with Machine.LaunchPerm
 	Scratch    bool     `json:"scratch,omitempty"`    // no Cwd: the node makes a new folder of its own (older nodes: home)
+	NoMemory   bool     `json:"no_memory,omitempty"`  // withoutAutoMemory, set by launchOnNode (older nodes: left on)
 }
 
 // launchOnNode is launchRemoteNodeAgent with l's first task: sent says the
@@ -1467,6 +1468,7 @@ type nodeLaunch struct {
 // "agent_not_ready" error carrying the node's warning, with the pane.
 func (s *Server) launchOnNode(ctx context.Context, machine string, l nodeLaunch) (paneID, wsID string, sent bool, err error) {
 	kind := l.Kind
+	l.NoMemory = ctx.Value(noAutoMemoryKey{}) != nil
 	client, err := s.herdr.Client(machine)
 	if err != nil {
 		return "", "", false, err

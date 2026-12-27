@@ -113,6 +113,7 @@ func newQuotaFallbackTestEnv(t *testing.T, routerScreen string) (*Server, *Super
 		},
 	}
 	srv.sup = sp
+	t.Cleanup(func() { sp.waitMemorySnapshots(nil) })
 	return srv, sp, mock, dbPath
 }
 

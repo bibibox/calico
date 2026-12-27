@@ -32,9 +32,10 @@ type spawnRequest struct {
 	Effort    string  `json:"effort"`
 	Subscribe *bool   `json:"subscribe"`
 	OneShot   bool    `json:"oneshot"`
-	Resume    string  `json:"resume"` // a stopped worker to carry on from
-	Origin    string  `json:"origin"` // optional originating trigger or entry id
-	Topic     string  `json:"topic"`  // optional short topic title for thread grouping
+	Resume    string  `json:"resume"`  // a stopped worker to carry on from
+	OrSend    bool    `json:"or_send"` // with resume: send to it if it is still online
+	Origin    string  `json:"origin"`  // optional originating trigger or entry id
+	Topic     string  `json:"topic"`   // optional short topic title for thread grouping
 	// SessionRefs are session IDs (s456) the worker gets read commands for.
 	SessionRefs []string `json:"session_refs"`
 	revives     workerRef
@@ -42,10 +43,25 @@ type spawnRequest struct {
 
 func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	var body spawnRequest
-	if decode(w, r, &body) {
-		code, res := s.spawnWorker(body)
-		writeJSON(w, code, res)
+	if !decode(w, r, &body) {
+		return
 	}
+	if body.OrSend {
+		if strings.TrimSpace(body.Resume) == "" {
+			writeJSON(w, 400, map[string]any{"error": "or_send requires resume"})
+			return
+		}
+		var on *workerOnlineError
+		if _, err := s.sup.resumeFrom(body.Resume); errors.As(err, &on) {
+			s.sendToWorker(w, r, sendRequest{To: on.ref, Text: body.Task, Thread: body.Thread, SessionRefs: body.SessionRefs, orSend: true})
+			return
+		}
+	}
+	code, res := s.spawnWorker(body)
+	if body.OrSend && code == 202 {
+		res["action"] = "resume"
+	}
+	writeJSON(w, code, res)
 }
 
 // spawnWorker starts the worker asked for and returns the HTTP answer.
@@ -72,7 +88,7 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 		if body.Label == "" {
 			body.Label = old.Label
 		}
-		if body.Topic == "" {
+		if body.Topic == "" && strings.TrimSpace(body.Origin) == "" {
 			body.Topic = cleanTopic(old.Topic)
 		}
 		body.Model, body.Effort = inheritRun(body.Model, body.Effort, old)
@@ -152,7 +168,7 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 		}
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback, wkTopic, wkTopicWarn, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.Topic, wk.topicLockWarning, wk.OriginEntry
+	wkCwd, cwdFallback, wkTopic, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.Topic, wk.OriginEntry
 	waitingSlot = s.sup.isWorkerSlotWaitingLocked(wk)
 	s.sup.mu.Unlock()
 	res := map[string]any{"id": workerShortID(wk.ID), "name": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
@@ -168,9 +184,6 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 	if wkTopic != "" {
 		res["topic"] = wkTopic
 	}
-	if wkTopicWarn != "" {
-		res["warning"] = wkTopicWarn
-	}
 	if wkOrigin != "" {
 		res["origin_entry"] = wkOrigin
 	}
@@ -184,18 +197,25 @@ func validSendBusyPolicy(policy string) bool {
 	return policy == "warn" || policy == "fail" || policy == "queue"
 }
 
+type sendRequest struct {
+	To          string   `json:"to"`
+	Text        string   `json:"text"`
+	Thread      string   `json:"thread"`
+	SessionRefs []string `json:"session_refs"`
+	IfBusy      string   `json:"if_busy"` // warn (default), fail or queue
+	Interrupt   bool     `json:"interrupt"`
+	orSend      bool     // asked for as spawn --resume --or-send, whose answer says what it came to
+}
+
 func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		To          string   `json:"to"`
-		Text        string   `json:"text"`
-		Thread      string   `json:"thread"`
-		SessionRefs []string `json:"session_refs"`
-		IfBusy      string   `json:"if_busy"` // warn (default), fail or queue
-		Interrupt   bool     `json:"interrupt"`
+	var body sendRequest
+	if decode(w, r, &body) {
+		s.sendToWorker(w, r, body)
 	}
-	if !decode(w, r, &body) {
-		return
-	}
+}
+
+// sendToWorker queues body's text for a worker and writes the HTTP answer.
+func (s *Server) sendToWorker(w http.ResponseWriter, r *http.Request, body sendRequest) {
 	body.IfBusy = firstNonEmpty(body.IfBusy, "warn")
 	if !validSendBusyPolicy(body.IfBusy) {
 		writeJSON(w, 400, map[string]any{"error": "if_busy must be fail, warn, or queue"})
@@ -221,6 +241,9 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 		code, res := s.spawnWorker(req)
 		if code == 202 {
 			res["resumed"] = true
+			if body.orSend {
+				res["action"] = "resume"
+			}
 		}
 		writeJSON(w, code, res)
 		return
@@ -264,6 +287,9 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	status, queued, busySec := sp.workerSendBusySnapshotLocked(wk, live, probeFailed, now)
 	busy := queued > 0 || (status != workerStatusIdle && status != workerStatusDone && status != "hibernating")
 	result := map[string]any{"worker_status": status, "busy": busy, "busy_for_sec": busySec, "queued": queued}
+	if body.orSend {
+		result["action"], result["id"], result["name"] = "send", workerShortID(wk.ID), wk.Name
+	}
 	if status == "stopping" {
 		result["error"] = "worker is stopping, message not queued"
 	} else if !body.Interrupt && busy && body.IfBusy != "queue" {
@@ -775,6 +801,8 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 	switch s {
 	case "", "visible", "recent_unwrapped", "recent", "detection", "transcript":
 		return s, true
+	case "full":
+		return "recent_unwrapped", true
 	default:
 		return "", false
 	}
@@ -783,7 +811,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 func parseShowScreenQuery(q url.Values) (src string, lines int, errMsg string) {
 	src, ok := normalizeShowScreenSource(q.Get("source"))
 	if !ok {
-		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | recent | detection | transcript)"
+		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | full | recent | detection | transcript)"
 	}
 	lines = -1
 	if rawLines := strings.TrimSpace(q.Get("lines")); rawLines != "" {
@@ -1001,7 +1029,48 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	q := r.URL.Query()
 	owner := s.isOwnerInteraction(r)
-	if queryBoolTrue(q.Get("screen")) {
+	if strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(id), "#"), approvalTokenPrefix) && !owner {
+		writeOwnerInteractionRequired(w)
+		return
+	}
+	screenOnly := queryBoolTrue(q.Get("screen"))
+	withScreen := queryBoolTrue(q.Get("with_screen"))
+
+	ctxTurns := 0
+	if rawCtx := strings.TrimSpace(q.Get("context")); rawCtx != "" {
+		n, err := strconv.Atoi(rawCtx)
+		if err != nil || n < 0 || n > maxShowContextTurns {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("context must be an integer between 0 and %d", maxShowContextTurns)})
+			return
+		}
+		ctxTurns = n
+	}
+	sameTopic := queryBoolTrue(q.Get("same_topic"))
+	if sameTopic && ctxTurns == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "same_topic requires context > 0"})
+		return
+	}
+	if ctxTurns > 0 && (screenOnly || withScreen) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "context cannot be combined with screen or with_screen"})
+		return
+	}
+	if ctxTurns > 0 {
+		out, badReq, ok := s.sup.showEntryWithContext(id, ctxTurns, sameTopic, owner)
+		if badReq != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": badReq})
+			return
+		}
+		if !ok {
+			http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, a thread like chat:main, or a worker name)", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, out)
+		return
+	}
+
+	if screenOnly {
 		if !owner {
 			writeOwnerInteractionRequired(w)
 			return
@@ -1009,7 +1078,6 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 		s.superShowWorkerScreen(w, r, id)
 		return
 	}
-	withScreen := queryBoolTrue(q.Get("with_screen"))
 	var screenSrc string
 	screenLines := -1
 	if withScreen {
@@ -1024,7 +1092,8 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if out, ok := s.sup.show(id, owner); ok {
+	foldTask := queryBoolTrue(q.Get("fold")) && !queryBoolTrue(q.Get("full"))
+	if out, ok := s.sup.showWithOptions(id, owner, foldTask); ok {
 		if strings.HasPrefix(out, "thread ") {
 			if older := threadHistory(s.sup.readDB(), id, 1<<62, 40); len(older) > 15 {
 				out += fmt.Sprintf("  … %d older triggers in history (SQLite)\n", len(older)-15)
@@ -1052,7 +1121,7 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, out)
 		return
 	}
-	http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, w12 for a current worker run, a thread like chat:main, or a worker name)", 404)
+	http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, apv_<token>, w12 for a current worker run, a thread like chat:main, or a worker name)", 404)
 }
 
 func (s *Server) superShowWorkerScreen(w http.ResponseWriter, r *http.Request, name string) {
@@ -1115,8 +1184,24 @@ func (s *Server) superWorker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	activeOnly := queryBoolTrue(q.Get("active"))
+	includeAll := queryBoolTrue(q.Get("all"))
+	if activeOnly && includeAll {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "active and all are mutually exclusive"})
+		return
+	}
+	limit := 0
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "limit must be a positive integer"})
+			return
+		}
+		limit = n
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, s.sup.List())
+	io.WriteString(w, s.sup.listWithOptions(listOpts{activeOnly: activeOnly, includeAll: includeAll, limit: limit}))
 }
 
 func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {

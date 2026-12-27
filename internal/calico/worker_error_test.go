@@ -270,6 +270,7 @@ func newWorkerErrTestEnv(t *testing.T, panes []workerErrMockPane) (*Server, *Sup
 	}
 	s.sup = sp
 	t.Cleanup(func() {
+		sp.waitMemorySnapshots(context.Background())
 		sp.cancelAllWorkerRetries()
 		history.Lock()
 		kept := make([]*Ended, 0, len(history.list))

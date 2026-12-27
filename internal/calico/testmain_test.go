@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -55,6 +56,75 @@ func TestExecutablesAreWrittenWithNoFork(t *testing.T) {
 	}
 }
 
+const calicoTestEnvIsolatedFlag = "CALICO_TEST_ENV_ISOLATED"
+
+// calicoTestSubprocessEnvKeys lists ONLY the explicit child-process re-exec
+// helper environment variables used by tests in this package (plus the
+// already-isolated marker set by the parent TestMain). Top-level opt-in test
+// switches such as CALICO_TEST_WINDOWS_CODEX are intentionally excluded so
+// they can never bypass host environment isolation.
+var calicoTestSubprocessEnvKeys = []string{
+	calicoTestEnvIsolatedFlag,
+	"CALICO_TEST_APPROVAL_CLI",
+	"CALICO_TEST_CLI_NOPROXY_CHILD",
+	"CALICO_TEST_HUB_LOCK_MODE",
+	"CALICO_TEST_HUMAN_RECEIPT_DB",
+	"CALICO_TEST_LISTEN_ADDR",
+	"CALICO_TEST_MAIN_SUBPROCESS",
+	"CALICO_TEST_PANE_HELPER",
+	"CALICO_TEST_PEER_RECEIPT_EXIT_DB",
+	"CALICO_TEST_QUEUE_SEND_CHILD",
+	"CALICO_TEST_ROUTER_TURN_DIR",
+}
+
+func isCalicoTestSubprocess() bool {
+	for _, k := range calicoTestSubprocessEnvKeys {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isolateTestProcessEnv strips all inherited host CALICO_* (except CALICO_TEST_*)
+// and HERDR_* environment variables, binds CALICO_HOME to a fresh empty temp
+// directory, and pins HERDR_SOCKET_PATH / HERDR_CLIENT_SOCKET_PATH inside that
+// isolated directory so running bare `go test` inside a live Calico worker or
+// host shell can never connect to the host Hub (`~/.calico`) or live herdr
+// socket (`~/.config/herdr/herdr.sock`).
+func isolateTestProcessEnv() func() {
+	if isCalicoTestSubprocess() {
+		return func() {}
+	}
+	for _, kv := range os.Environ() {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" || strings.HasPrefix(k, "CALICO_TEST_") {
+			continue
+		}
+		if strings.HasPrefix(k, "CALICO_") || strings.HasPrefix(k, "HERDR_") {
+			_ = os.Unsetenv(k)
+		}
+	}
+	tmpHome, err := os.MkdirTemp("", "calico-test-home-*")
+	if err != nil {
+		fallbackHome := "/nonexistent-calico-test-home"
+		fallbackSock := filepath.Join(fallbackHome, "herdr.sock")
+		_ = os.Setenv("CALICO_HOME", fallbackHome)
+		_ = os.Setenv("HERDR_SOCKET_PATH", fallbackSock)
+		_ = os.Setenv("HERDR_CLIENT_SOCKET_PATH", fallbackSock)
+		_ = os.Setenv(calicoTestEnvIsolatedFlag, "1")
+		return func() {}
+	}
+	isoSock := filepath.Join(tmpHome, "herdr.sock")
+	_ = os.Setenv("CALICO_HOME", tmpHome)
+	_ = os.Setenv("HERDR_SOCKET_PATH", isoSock)
+	_ = os.Setenv("HERDR_CLIENT_SOCKET_PATH", isoSock)
+	_ = os.Setenv(calicoTestEnvIsolatedFlag, "1")
+	return func() {
+		_ = os.RemoveAll(tmpHome)
+	}
+}
+
 func TestMain(m *testing.M) {
 	// Allow isolated-herdr tests to re-exec the test binary directly as
 	// `_herdr-guard` (identical to the production `calico _herdr-guard` path).
@@ -72,6 +142,7 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	cleanupEnv := isolateTestProcessEnv() // after TMPDIR: its sockets go there
 	// Keep unit tests hermetic and fast: never probe real host CLIs (`agy models`),
 	// never spawn real host `herdr server` daemons, and skip artificial auth/pair
 	// brute-force sleep delays. Dedicated tests (`defaults_test.go`,
@@ -111,5 +182,6 @@ func TestMain(m *testing.M) {
 	localAgentList.list, localAgentList.at = []string{"claude", "codex", "agy"}, time.Now().Add(24*time.Hour)
 	code := m.Run()
 	os.RemoveAll(bins)
+	cleanupEnv()
 	os.Exit(code)
 }

@@ -284,12 +284,13 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`Active topics`",
 		"`topic close`",
 		"`topic ls --live`",
-		"`--no-copy-open`",
+		"Rename a drifted topic via `topic mv --force`, or split lumped items via `topic set --force --entry --worker`.",
+		"`--copy-open`",
 		"`--check`",
-		"alone for human todos or waits, `--remind` for dates",
+		"alone for human todos, waits, `--remind` for dates",
 		"`--opt`",
 		"`--suggest`",
-		"On plain results, findings, or answers where a next ask stands out, add `--suggest`: a few casual words humans type.",
+		"`--suggest`: on plain results, findings, answers, or discussions, predict the human's one core forward ask to you in a few casual words; skip receipts and closed FYIs.",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
 		"`--supersedes`",
@@ -367,9 +368,13 @@ func TestReplyHelpHoldsRichSyntaxAndApprovals(t *testing.T) {
 		"--approve-opt <label|1-based-index>",
 		"--confirm=TOKEN",
 		`--suggest "short follow-up"`,
+		"inline suggestion below an unreplied message",
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("reply --help missing SSOT guidance %q:\n%s", want, help)
 		}
+	}
+	if strings.Contains(strings.ToLower(help), "ghost text") || strings.Contains(strings.ToLower(help), "ghost-text") {
+		t.Fatalf("reply --help must not retain stale ghost-text wording:\n%s", help)
 	}
 }

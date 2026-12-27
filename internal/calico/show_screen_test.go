@@ -239,9 +239,10 @@ func TestParseShowCLI(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"wk-1"}, "/api/super/show/wk-1"},
-		{[]string{"chat:main"}, "/api/super/show/chat:main"},
-		{[]string{"github:org/repo#12"}, "/api/super/show/github:org%2Frepo%2312"},
+		{[]string{"wk-1"}, "/api/super/show/wk-1?fold=1"},
+		{[]string{"--full", "wk-1"}, "/api/super/show/wk-1"},
+		{[]string{"chat:main"}, "/api/super/show/chat:main?fold=1"},
+		{[]string{"github:org/repo#12"}, "/api/super/show/github:org%2Frepo%2312?fold=1"},
 		{[]string{"--screen", "wk-1"}, "/api/super/show/wk-1?screen=1"},
 		{[]string{"wk-1", "--screen", "--lines", "120", "--source", "recent-unwrapped"}, "/api/super/show/wk-1?lines=120&screen=1&source=recent_unwrapped"},
 		{[]string{"--source", "visible", "--lines", "40", "wk-2"}, "/api/super/show/wk-2?lines=40&screen=1&source=visible"},

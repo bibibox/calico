@@ -453,9 +453,8 @@
         if (!c || c.role !== "calico" || !c.id || isHiddenSuperEntry(c)) continue;
         if (c.tone === "quota-switch" || c.tone === "peer-note") continue;
         if (Array.isArray(c.switch_options) && c.switch_options.length > 0) continue;
-        if (typeof c.re?.worker === "string" && c.re.worker.trim()) continue;
         const targetId = typeof c.re?.entry === "string" ? c.re.entry.trim() : "";
-        if (!targetId || targetId === c.id) continue;
+        if (!targetId || targetId === c.id || (c.re?.worker && String(c.re.who || "").trim() === String(c.re.worker).trim())) continue;
         if (seen.has(c.id)) continue;
         seen.add(c.id);
         const summary = inPlaceReplySummaryText(c);
@@ -646,8 +645,9 @@
       };
     }
     const targetId = q.entry || (q.worker ? findWorkerEventBeforeEntry(allEntries, q.worker, idx) : "");
-    const isWorkerQuote = !synthesizedTopic && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k)
-      || (targetId && (threadInfo.byId.get(targetId)?.role === "event" || knownThreadInfo.byId.get(targetId)?.role === "event")));
+    const tEnt = targetId ? (threadInfo.byId.get(targetId) || knownThreadInfo.byId.get(targetId)) : null;
+    const isHumanTarget = !!(targetId && (tEnt?.role === "user" || (tEnt?.role === "calico" && tEnt.pick) || /^(?:你|你选择了|You|You picked)$/.test(String(q.who || "").trim())));
+    const isWorkerQuote = !synthesizedTopic && !isHumanTarget && !!(q.worker || threadInfo.workerReportOf?.has(k) || knownThreadInfo.workerReportOf?.has(k) || tEnt?.role === "event");
     const hasNamedTopic = !!(trTh && trTh.topic);
     const openRoot = trTh && (
       (trTh.totalCount >= 2 && (!isWorkerQuote || hasNamedTopic))

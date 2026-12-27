@@ -226,6 +226,84 @@ func TestTopicRouterBusyMultiTopicNudgeAndNonChatAttribution(t *testing.T) {
 	}
 }
 
+func TestTopicRouterBusySharedOriginMultiWorkerTurnReplyIsolation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 26, 2, 30, 0, 0, time.UTC)
+	askedAt := now.Add(-30 * time.Second)
+	routerBg := routerView{Alive: true, Status: "working", TurnKind: "background", Health: routerHealthActive}
+
+	evalBusy := func(extraReplies ...*Entry) map[string]bool {
+		entries := []*Entry{
+			{ID: "e1", Role: "user", Thread: mainThread, Topic: "Auth Timeout", Text: "Parallel: Auth Timeout and Export Speed", At: now.Add(-10 * time.Minute)},
+			{ID: "e2", Role: "calico", Thread: mainThread, Topic: "Auth Timeout", Text: "dispatched wk-auth", Re: &Quote{Entry: "e1"}, At: now.Add(-9 * time.Minute)},
+			{ID: "e3", Role: "calico", Thread: mainThread, Topic: "Export Speed", Text: "dispatched wk-export", Re: &Quote{Entry: "e1"}, At: now.Add(-9 * time.Minute)},
+		}
+		entries = append(entries, extraReplies...)
+		st := &State{
+			Entries: entries,
+			Triggers: []*Trigger{
+				{ID: "t_auth", Source: "worker", Thread: mainThread, From: "wk-auth", Ref: "wk-auth", Topic: "Auth Timeout", Status: "delivered", At: askedAt},
+				{ID: "t_export", Source: "worker", Thread: mainThread, From: "wk-export", Ref: "wk-export", Topic: "Export Speed", Status: "delivered", At: askedAt},
+			},
+			Workers: map[string]*Worker{
+				"wk-auth":   {Name: "wk-auth", Topic: "Auth Timeout", OriginEntry: "e1", Status: "done", CreatedAt: now.Add(-9 * time.Minute)},
+				"wk-export": {Name: "wk-export", Topic: "Export Speed", OriginEntry: "e1", Status: "done", CreatedAt: now.Add(-9 * time.Minute)},
+			},
+		}
+		groups := buildTopicGroups(st.Entries, st.Workers)
+		m := routerMessageView{
+			askedAt:      askedAt,
+			turnTriggers: []string{"t_auth", "t_export"},
+			deliverAfter: map[string]int64{"t_auth": 3, "t_export": 3},
+		}
+		hist := indexHistory(st, nil).reader(st.Workers)
+		ms, _ := m.msgStates(st, hist, routerBg, false, now)
+		busy := m.topicRouterBusy(st, hist, routerBg, ms, false)
+		topics, _ := projectTopicsWithBusy(groups, now, st, nil, busy, nil, nil)
+		out := map[string]bool{}
+		for _, tp := range topics {
+			out[tp.Topic] = tp.RouterBusy
+		}
+		return out
+	}
+
+	// 1) Neither worker replied yet -> both sibling topics sharing e1 are RouterBusy.
+	b0 := evalBusy()
+	if !b0["Auth Timeout"] || !b0["Export Speed"] {
+		t.Fatalf("expected both sibling topics busy initially, got %+v", b0)
+	}
+
+	// 2) Reply to Auth Timeout referencing shared origin e1 (explicit topic, no Re.Worker):
+	//    clears Auth Timeout ONLY; Export Speed must remain RouterBusy.
+	b1 := evalBusy(&Entry{
+		ID: "e4", Role: "calico", Thread: mainThread, Topic: "Auth Timeout",
+		Text: "Auth timeout fixed.", Re: &Quote{Entry: "e1"}, At: now.Add(-5 * time.Second),
+	})
+	if b1["Auth Timeout"] || !b1["Export Speed"] {
+		t.Fatalf("reply to Auth Timeout via shared e1 must not clear Export Speed: %+v", b1)
+	}
+
+	// 3) Reply to wk-auth via Re{Entry: e1, Worker: wk-auth} omitting Topic:
+	//    also clears Auth Timeout ONLY; Export Speed must remain RouterBusy.
+	b2 := evalBusy(&Entry{
+		ID: "e4", Role: "calico", Thread: mainThread,
+		Text: "wk-auth finished.", Re: &Quote{Entry: "e1", Worker: "wk-auth"}, At: now.Add(-5 * time.Second),
+	})
+	if b2["Auth Timeout"] || !b2["Export Speed"] {
+		t.Fatalf("untagged reply to wk-auth via shared e1 must not clear Export Speed: %+v", b2)
+	}
+
+	// 4) Once Export Speed also receives its reply via shared e1, both clear.
+	b3 := evalBusy(
+		&Entry{ID: "e4", Role: "calico", Thread: mainThread, Topic: "Auth Timeout", Text: "Auth done.", Re: &Quote{Entry: "e1"}, At: now.Add(-8 * time.Second)},
+		&Entry{ID: "e5", Role: "calico", Thread: mainThread, Topic: "Export Speed", Text: "Export done.", Re: &Quote{Entry: "e1"}, At: now.Add(-3 * time.Second)},
+	)
+	if b3["Auth Timeout"] || b3["Export Speed"] {
+		t.Fatalf("expected both sibling topics cleared once both replied, got %+v", b3)
+	}
+}
+
 func TestStateBroadcasterRouterHealthZeroChurnAndTierTransition(t *testing.T) {
 	t.Parallel()
 

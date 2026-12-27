@@ -946,6 +946,7 @@ func newFakeHerdrSuper(t *testing.T, handler func(method string, params map[stri
 		},
 	}
 	srv.sup = sp
+	t.Cleanup(func() { sp.waitMemorySnapshots(context.Background()) })
 	return sp, herdr
 }
 
@@ -1138,8 +1139,8 @@ func TestRouterStaleWorkingVsTrulyBusyInCheckDreamAndDeliver(t *testing.T) {
 
 	// 5) checkDream with routerStale=true proceeds cleanly into StartDream even though live status is "working".
 	sp.mu.Lock()
-	sp.routerLaunching = false
-	sp.routerAskedAt = time.Now().Add(-time.Hour) // stale leftover turn timestamp
+	sp.routerLaunching, sp.routerOverlappedClosings = false, 0 // the restart above is over
+	sp.routerAskedAt = time.Now().Add(-time.Hour)              // stale leftover turn timestamp
 	sp.mu.Unlock()
 	sp.checkDream(ctx, live, false, true)
 	deadline := time.Now().Add(2 * time.Second)

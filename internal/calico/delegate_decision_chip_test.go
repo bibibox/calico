@@ -38,30 +38,24 @@ func TestDelegateDecisionBackendApprovalSafety(t *testing.T) {
 		t.Fatalf("decode scoped reply: err=%v raw=%s", err, scopedRaw)
 	}
 
-	// Target/options-only scope (empty approval_action) stamps "external".
-	_, extRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
+	// Target/options-only scope (empty approval_action) is rejected fail-closed (HTTP 400).
+	rExt, extRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
 		"text":            "草稿待确认",
 		"options":         []string{"好", "再改改"},
 		"approval_target": "oc_target_1",
 	})
-	var extOut struct {
-		Entry string `json:"entry"`
-	}
-	if err := json.Unmarshal(extRaw, &extOut); err != nil || extOut.Entry == "" {
-		t.Fatalf("decode target-scoped reply: err=%v raw=%s", err, extRaw)
+	if rExt.StatusCode != 400 {
+		t.Fatalf("target-only scope status=%d, want 400 raw=%s", rExt.StatusCode, extRaw)
 	}
 
-	// Explicit approval_action="external" (without target/options) also stamps "external".
-	_, extActionRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
+	// Wildcard approval_action="external" is rejected fail-closed (HTTP 400).
+	rExtAction, extActionRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
 		"text":            "通用外发草稿待确认",
 		"options":         []string{"发出去", "取消"},
 		"approval_action": "external",
 	})
-	var extActionOut struct {
-		Entry string `json:"entry"`
-	}
-	if err := json.Unmarshal(extActionRaw, &extActionOut); err != nil || extActionOut.Entry == "" {
-		t.Fatalf("decode external-action reply: err=%v raw=%s", err, extActionRaw)
+	if rExtAction.StatusCode != 400 {
+		t.Fatalf("wildcard external-action reply status=%d, want 400 raw=%s", rExtAction.StatusCode, extActionRaw)
 	}
 
 	// Pure peer: FYI --opt card (no approval_action) inherits peer: Ref while leaving ApprovalAction empty.
@@ -110,12 +104,6 @@ func TestDelegateDecisionBackendApprovalSafety(t *testing.T) {
 	}
 	if got := byID[scopedOut.Entry].ApprovalAction; got != "forge_comment" {
 		t.Fatalf("scoped entry ApprovalAction = %q, want %q", got, "forge_comment")
-	}
-	if got := byID[extOut.Entry].ApprovalAction; got != "external" {
-		t.Fatalf("target-only scoped entry ApprovalAction = %q, want %q", got, "external")
-	}
-	if got := byID[extActionOut.Entry].ApprovalAction; got != "external" {
-		t.Fatalf("explicit external-action entry ApprovalAction = %q, want %q", got, "external")
 	}
 	if peerEnt := byID[peerFyiOut.Entry]; !strings.HasPrefix(peerEnt.Ref, "peer:") || peerEnt.ApprovalAction != "" {
 		t.Fatalf("pure peer FYI entry = {Ref:%q ApprovalAction:%q}, want peer:* ref and empty ApprovalAction", peerEnt.Ref, peerEnt.ApprovalAction)

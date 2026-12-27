@@ -44,15 +44,18 @@ type Trigger struct {
 }
 
 const (
-	triggerMetaKind       = "kind"
-	triggerMetaSummary    = "summary"
-	triggerMetaSubject    = "subject"
-	triggerMetaChannelTag = "channel_tag"
-	triggerMetaWorkerID   = "worker_id"
-	triggerMetaToWorker   = "to_worker" // the worker run a send or timer was addressed to
-	triggerMetaQuoteWho   = "quote_who"
-	triggerMetaQuoteText  = "quote_text"
-	triggerMetaReportDone = "report_done"
+	triggerMetaKind            = "kind"
+	triggerMetaSummary         = "summary"
+	triggerMetaSubject         = "subject"
+	triggerMetaChannelTag      = "channel_tag"
+	triggerMetaWorkerID        = "worker_id"
+	triggerMetaToWorker        = "to_worker" // the worker run a send or timer was addressed to
+	triggerMetaQuoteWho        = "quote_who"
+	triggerMetaQuoteText       = "quote_text"
+	triggerMetaReportDone      = "report_done"
+	triggerMetaApprovalAction  = "approval_action"
+	triggerMetaApprovalTarget  = "approval_target"
+	triggerMetaApprovalPayload = "approval_payload_sha256"
 )
 
 type Thread struct {
@@ -147,9 +150,6 @@ type Worker struct {
 	// cwdFallbackNote holds an in-memory notice when spawn fell back to home (~)
 	// because the requested cwd did not exist and could not be created.
 	cwdFallbackNote string
-	// topicLockWarning holds an in-memory warning when spawn locked the worker's
-	// topic to the explicit --origin's existing topic instead of a conflicting --topic.
-	topicLockWarning string
 	// In-memory identity for work performed outside Super.mu. A stop attempt
 	// invalidates earlier observations even when its workspace remains open.
 	generation uint64
@@ -351,8 +351,11 @@ type Entry struct {
 	// Optional hint that SourceURL hands off to an external app (e.g. Universal Link
 	// or app launcher redirector) so temporary browser stub tabs auto-close on return.
 	SourceHandoff bool `json:"source_handoff,omitempty"`
-	// Explicit flag set via `calico reply --no-copy-open` (e.g. intermediate progress
-	// receipts to external chats) to hide the Copy & open button on this reply.
+	// Explicit opt-in flag set via `calico reply --copy-open` (draft mode)
+	// to show the Copy & open button on this reply.
+	CopyOpen bool `json:"copy_open,omitempty"`
+	// Legacy opt-out flag kept for backward compatibility; when true it always
+	// overrides CopyOpen and hides the Copy & open button.
 	NoCopyOpen bool `json:"no_copy_open,omitempty"`
 	// Optional short topic title declared via `calico reply/spawn --topic` (or
 	// auto-backbound to the originating message) for UI thread grouping & naming.

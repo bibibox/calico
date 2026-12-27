@@ -33,9 +33,6 @@ func calicoReplyTargetsNonChat(c *Entry, entryIdx map[string]int, entries []*Ent
 	if c == nil || c.Re == nil {
 		return false
 	}
-	if strings.TrimSpace(c.Re.Worker) != "" {
-		return true
-	}
 	reEntry := strings.TrimSpace(c.Re.Entry)
 	if reEntry != "" {
 		if idx, ok := entryIdx[reEntry]; ok && idx >= 0 && idx < len(entries) {
@@ -52,6 +49,9 @@ func calicoReplyTargetsNonChat(c *Entry, entryIdx map[string]int, entries []*Ent
 				}
 			}
 		}
+	}
+	if strings.TrimSpace(c.Re.Worker) != "" {
+		return true
 	}
 	who := strings.TrimSpace(c.Re.Who)
 	if who != "" && who != "你" && who != "你选择了" {

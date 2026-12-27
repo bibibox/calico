@@ -334,10 +334,14 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 		t.Fatalf("Save mockforge: %v", err)
 	}
 
-	// 1) Posting a draft with --opt mints a PENDING token (not leaked in HTTP response, not usable yet).
+	// 1) Posting an explicit approval draft with --opt + --approval-action mints a PENDING token
+	//    (not leaked in HTTP response, not usable yet).
 	respDraft, draftRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
-		"text":    "拟向好友同步上线窗口，是否发送？",
-		"options": []string{"按草稿发回", "改一下再发", "先不回"},
+		"text":             "拟向好友同步上线窗口，是否发送？",
+		"options":          []string{"按草稿发回", "改一下再发", "先不回"},
+		"approval_action":  approvalActionForgeComment,
+		"approval_target":  "mockforge:org/app#7",
+		"approval_options": []string{"1"},
 	})
 	if respDraft.StatusCode != 200 {
 		t.Fatalf("POST /api/super/reply = %d: %s", respDraft.StatusCode, draftRaw)
@@ -394,8 +398,10 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 
 	// 4) Clicking a decline option ("先不回") revokes the pending token -> 403 approval_revoked!
 	_, draftDeclineRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
-		"text":    "第二份草稿",
-		"options": []string{"确认发送", "先不回"},
+		"text":            "第二份草稿",
+		"options":         []string{"确认发送", "先不回"},
+		"approval_action": approvalActionForgeComment,
+		"approval_target": "mockforge:org/app#7",
 	})
 	var draftDecline struct{ Entry string }
 	_ = json.Unmarshal(draftDeclineRaw, &draftDecline)
@@ -414,8 +420,10 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 
 	// 5) Dismissing a card revokes its pending token.
 	_, draftDismissRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
-		"text":    "待忽略草稿",
-		"options": []string{"确认发送", "取消"},
+		"text":            "待忽略草稿",
+		"options":         []string{"确认发送", "取消"},
+		"approval_action": approvalActionForgeComment,
+		"approval_target": "mockforge:org/app#7",
 	})
 	var draftDismiss struct{ Entry string }
 	_ = json.Unmarshal(draftDismissRaw, &draftDismiss)
@@ -520,7 +528,14 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 
 	// 7) External channel pick (EmitHuman Pick=true) + expired token check.
 	sink := &managerSink{mgr: hubA.sup.integrations, kind: feishuKind}
-	eExt, _ := hubA.sup.ReplyWithTopic(mainThread, "外部卡片确认发信", "", []string{"立即发信", "取消"}, false, nil, SourceMeta{}, false, "")
+	extScope, err := normalizeApprovalScope(approvalActionForgeComment, "mockforge:org/app#7", "", nil, []string{"立即发信", "取消"})
+	if err != nil {
+		t.Fatalf("normalizeApprovalScope: %v", err)
+	}
+	eExt, _, _, _, err := hubA.sup.postReplyWithRemind(mainThread, "外部卡片确认发信", "", "", []string{"立即发信", "取消"}, false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, extScope)
+	if err != nil {
+		t.Fatalf("postReplyWithRemind: %v", err)
+	}
 	if err := sink.EmitHuman(context.Background(), HumanEvent{
 		Source:    feishuKind,
 		Thread:    mainThread,
@@ -548,8 +563,10 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 
 	// 8) Picking an approval option activates the token & authorizes real forge comment!
 	_, revDraftRaw := hubA.doOwner("POST", "/api/super/reply", map[string]any{
-		"text":    "同步上线窗口到 MR",
-		"options": []string{"按推荐发知会", "跳过"},
+		"text":            "同步上线窗口到 MR",
+		"options":         []string{"按推荐发知会", "跳过"},
+		"approval_action": approvalActionForgeComment,
+		"approval_target": "mockforge:org/app#7",
 	})
 	var revDraft struct{ Entry string }
 	_ = json.Unmarshal(revDraftRaw, &revDraft)

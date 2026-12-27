@@ -24,10 +24,13 @@ const (
 // contextWindowSpec holds resolved context window sizing for a router session.
 // ContextWindow is the model's total context window (used for usage percentage
 // and UI display); AutoCompactWindow is an optional lower auto-compaction
-// threshold (such as CLAUDE_CODE_AUTO_COMPACT_WINDOW).
+// threshold (such as CLAUDE_CODE_AUTO_COMPACT_WINDOW or materialized from
+// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE); AutoCompactPct carries an unmaterialized
+// percentage override (1..100) across config/env/default-window layers.
 type contextWindowSpec struct {
 	ContextWindow     int
 	AutoCompactWindow int
+	AutoCompactPct    int
 }
 
 type routerWindowProbeCache struct {
@@ -81,11 +84,31 @@ func parseContextWindowInt(raw string) int {
 	return n
 }
 
+func sanitizeAutoCompactPct(pct int) int {
+	if pct > 0 && pct <= 100 {
+		return pct
+	}
+	return 0
+}
+
+func applyAutoCompactPct(spec contextWindowSpec) contextWindowSpec {
+	spec.AutoCompactPct = sanitizeAutoCompactPct(spec.AutoCompactPct)
+	if spec.ContextWindow > 0 && spec.AutoCompactPct > 0 {
+		pctCompact := int(int64(spec.ContextWindow) * int64(spec.AutoCompactPct) / 100)
+		if validContextWindowTokens(pctCompact) && pctCompact < spec.ContextWindow {
+			if spec.AutoCompactWindow <= 0 || pctCompact < spec.AutoCompactWindow {
+				spec.AutoCompactWindow = pctCompact
+			}
+		}
+	}
+	return spec
+}
+
 func contextWindowFromEnvLookup(get func(string) string) contextWindowSpec {
 	if get == nil {
 		return contextWindowSpec{}
 	}
-	var ctxWin, compactWin int
+	var ctxWin, compactWin, compactPct int
 	for _, k := range []string{"CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CALICO_CONTEXT_WINDOW"} {
 		if n := parseContextWindowInt(get(k)); n > 0 {
 			ctxWin = n
@@ -98,7 +121,14 @@ func contextWindowFromEnvLookup(get func(string) string) contextWindowSpec {
 			break
 		}
 	}
-	return sanitizeContextWindowSpec(ctxWin, compactWin)
+	if pctRaw := strings.TrimSpace(get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")); pctRaw != "" {
+		if pct, err := strconv.Atoi(pctRaw); err == nil {
+			compactPct = sanitizeAutoCompactPct(pct)
+		}
+	}
+	out := sanitizeContextWindowSpec(ctxWin, compactWin)
+	out.AutoCompactPct = compactPct
+	return applyAutoCompactPct(out)
 }
 
 func contextWindowFromEnvMap(env map[string]string) contextWindowSpec {
@@ -129,10 +159,18 @@ func (w contextWindowSpec) effectiveAutoCompact() int {
 
 // mergeFallback fills missing context-window fields from a lower-precedence
 // source without letting a mismatched fallback's auto_compact_window bleed onto
-// an explicitly different primary context_window.
+// an explicitly different primary context_window, while propagating and
+// materializing CLAUDE_AUTOCOMPACT_PCT_OVERRIDE cleanly across layers.
 func (w contextWindowSpec) mergeFallback(fb contextWindowSpec) contextWindowSpec {
+	wPct := sanitizeAutoCompactPct(w.AutoCompactPct)
+	fbPct := sanitizeAutoCompactPct(fb.AutoCompactPct)
 	w = sanitizeContextWindowSpec(w.ContextWindow, w.AutoCompactWindow)
+	w.AutoCompactPct = wPct
 	fb = sanitizeContextWindowSpec(fb.ContextWindow, fb.AutoCompactWindow)
+	fb.AutoCompactPct = fbPct
+	fbCompactFromPctOnly := fb.AutoCompactPct > 0 && fb.ContextWindow > 0 &&
+		fb.AutoCompactWindow == int(int64(fb.ContextWindow)*int64(fb.AutoCompactPct)/100)
+
 	if w.ContextWindow <= 0 {
 		if fb.ContextWindow > 0 {
 			w.ContextWindow = fb.ContextWindow
@@ -140,19 +178,31 @@ func (w contextWindowSpec) mergeFallback(fb contextWindowSpec) contextWindowSpec
 				w.AutoCompactWindow = 0
 			}
 			if w.AutoCompactWindow <= 0 && fb.AutoCompactWindow > 0 && fb.AutoCompactWindow < w.ContextWindow {
-				w.AutoCompactWindow = fb.AutoCompactWindow
+				if !(w.AutoCompactPct > 0 && fbCompactFromPctOnly) {
+					w.AutoCompactWindow = fb.AutoCompactWindow
+				}
 			}
 		} else if w.AutoCompactWindow <= 0 && fb.AutoCompactWindow > 0 {
 			w.AutoCompactWindow = fb.AutoCompactWindow
 		}
-		return w
+		if w.AutoCompactPct <= 0 && fb.AutoCompactPct > 0 {
+			w.AutoCompactPct = fb.AutoCompactPct
+		}
+		return applyAutoCompactPct(w)
 	}
 	if w.AutoCompactWindow <= 0 && fb.AutoCompactWindow > 0 && fb.AutoCompactWindow < w.ContextWindow {
 		if fb.ContextWindow == 0 || fb.ContextWindow == w.ContextWindow {
-			w.AutoCompactWindow = fb.AutoCompactWindow
+			if !(w.AutoCompactPct > 0 && fbCompactFromPctOnly) {
+				w.AutoCompactWindow = fb.AutoCompactWindow
+			}
 		}
 	}
-	return w
+	if w.AutoCompactPct <= 0 && fb.AutoCompactPct > 0 {
+		if fb.ContextWindow == 0 || fb.ContextWindow == w.ContextWindow {
+			w.AutoCompactPct = fb.AutoCompactPct
+		}
+	}
+	return applyAutoCompactPct(w)
 }
 
 func readLinuxProcessEnv(pid int) (map[string]string, error) {
@@ -176,6 +226,7 @@ func readLinuxProcessEnv(pid int) (map[string]string, error) {
 		switch k {
 		case "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
 			"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+			"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
 			"CALICO_CONTEXT_WINDOW",
 			"CALICO_AUTO_COMPACT_WINDOW",
 			"ANTHROPIC_MODEL",
@@ -229,7 +280,7 @@ func readClaudeSettingsValue(raw, cwd, home string) claudeSettings {
 // explicit context window overrides: Claude Code `--settings <file|json>`
 // (reading its `env` block) and Codex `-c/--config model_context_window=...`.
 func extractProcessArgvContextWindow(argv []string, cwd, home string) contextWindowSpec {
-	var ctxWin, compactWin int
+	var ctxWin, compactWin, compactPct int
 	applySettings := func(val string) {
 		cfg := readClaudeSettingsValue(val, cwd, home)
 		spec := contextWindowFromEnvMap(cfg.Env)
@@ -241,6 +292,9 @@ func extractProcessArgvContextWindow(argv []string, cwd, home string) contextWin
 		}
 		if spec.AutoCompactWindow > 0 {
 			compactWin = spec.AutoCompactWindow
+		}
+		if spec.AutoCompactPct > 0 {
+			compactPct = spec.AutoCompactPct
 		}
 	}
 	applyCodexConfig := func(kv string) {
@@ -282,7 +336,9 @@ func extractProcessArgvContextWindow(argv []string, cwd, home string) contextWin
 			applyCodexConfig(strings.TrimPrefix(a, "--config="))
 		}
 	}
-	return sanitizeContextWindowSpec(ctxWin, compactWin)
+	out := sanitizeContextWindowSpec(ctxWin, compactWin)
+	out.AutoCompactPct = compactPct
+	return applyAutoCompactPct(out)
 }
 
 func parseTOMLContextWindowInt(raw string) int {
@@ -515,7 +571,7 @@ func inspectPaneProcessContextWindowWithCodexConfig(ctx context.Context, herdr *
 				combined = combined.mergeFallback(cfgSpec)
 			}
 		}
-		if combined.effectiveWindow() > 0 {
+		if combined.effectiveWindow() > 0 || combined.AutoCompactPct > 0 {
 			return combined, true
 		}
 	}
@@ -526,12 +582,18 @@ func inspectPaneProcessContextWindowWithCodexConfig(ctx context.Context, herdr *
 // auto-compact threshold) from explicit --settings args, ~/.claude/settings.json
 // env, or process env, prioritizing CLAUDE_CODE_MAX_CONTEXT_TOKENS for the
 // window denominator while preserving CLAUDE_CODE_AUTO_COMPACT_WINDOW as
-// auto-compact threshold (and fallback window when MAX_CONTEXT is unset).
+// auto-compact threshold (and fallback window when MAX_CONTEXT is unset), and
+// materializing CLAUDE_AUTOCOMPACT_PCT_OVERRIDE against either explicit or
+// default 200K/[1m] model windows.
 func (s *Server) claudeWindowSpec(args []string) contextWindowSpec {
 	argsSpec := extractProcessArgvContextWindow(args, "", s.home)
 	cfg := s.readClaudeSettings()
 	cfgSpec := contextWindowFromEnvLookup(cfg.env)
-	if merged := argsSpec.mergeFallback(cfgSpec); merged.effectiveWindow() > 0 {
+	merged := argsSpec.mergeFallback(cfgSpec)
+	if merged.ContextWindow > 0 {
+		return merged
+	}
+	if merged.effectiveWindow() > 0 && merged.AutoCompactPct <= 0 {
 		return merged
 	}
 	model := cfg.Model
@@ -545,10 +607,11 @@ func (s *Server) claudeWindowSpec(args []string) contextWindowSpec {
 	if model == "" {
 		model = os.Getenv("ANTHROPIC_MODEL")
 	}
+	defaultWin := 200000
 	if strings.Contains(strings.ToLower(model), "[1m]") {
-		return contextWindowSpec{ContextWindow: 1000000}
+		defaultWin = 1000000
 	}
-	return contextWindowSpec{ContextWindow: 200000}
+	return merged.mergeFallback(contextWindowSpec{ContextWindow: defaultWin})
 }
 
 func modelContextWindowFromPluginSpec(spec *AgentPluginSpec, modelID string) contextWindowSpec {
@@ -714,33 +777,41 @@ func (sp *Super) routerFallbackWindow(activeKind, activeModel string, args []str
 	if configured.effectiveWindow() > 0 {
 		return configured
 	}
+	var base contextWindowSpec
 	kind := normalizeRouterLiveKind(activeKind)
 	if kind == "" || kind == "claude" {
 		if sp != nil && sp.s != nil {
-			return sp.s.claudeWindowSpec(args)
+			base = sp.s.claudeWindowSpec(args)
+		} else {
+			base = contextWindowSpec{ContextWindow: 200000}
 		}
-		return contextWindowSpec{ContextWindow: 200000}
-	}
-	if kind == "codex" {
-		if sp != nil && sp.s != nil {
+	} else {
+		if kind == "codex" && sp != nil && sp.s != nil {
 			if spec := sp.s.codexWindowSpec(args); spec.effectiveWindow() > 0 {
-				return spec
+				base = spec
+			}
+		}
+		if base.effectiveWindow() <= 0 {
+			model := strings.TrimSpace(activeModel)
+			for i, a := range args {
+				if a == "--model" && i+1 < len(args) {
+					model = args[i+1]
+				} else if strings.HasPrefix(a, "--model=") {
+					model = strings.TrimPrefix(a, "--model=")
+				}
+			}
+			low := strings.ToLower(model)
+			if strings.Contains(low, "[1m]") || strings.Contains(low, "context=1m") {
+				base = contextWindowSpec{ContextWindow: 1000000}
+			} else {
+				base = contextWindowSpec{ContextWindow: 200000}
 			}
 		}
 	}
-	model := strings.TrimSpace(activeModel)
-	for i, a := range args {
-		if a == "--model" && i+1 < len(args) {
-			model = args[i+1]
-		} else if strings.HasPrefix(a, "--model=") {
-			model = strings.TrimPrefix(a, "--model=")
-		}
+	if configured.AutoCompactPct > 0 {
+		return configured.mergeFallback(base)
 	}
-	low := strings.ToLower(model)
-	if strings.Contains(low, "[1m]") || strings.Contains(low, "context=1m") {
-		return contextWindowSpec{ContextWindow: 1000000}
-	}
-	return contextWindowSpec{ContextWindow: 200000}
+	return base
 }
 
 // resolveRouterWindow resolves the active router session's context window
@@ -810,6 +881,10 @@ func (sp *Super) resolveRouterDeclaredWindow(ctx context.Context, a liveAgent, n
 		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
 		procWin, found := inspectPaneProcessContextWindowWithCodexConfig(pctx, sp.s.herdr, pane, detectKind, sp.s.home, allowCodexConfig)
 		pcancel()
+		if found && procWin.effectiveWindow() <= 0 && procWin.AutoCompactPct > 0 {
+			fb := sp.routerFallbackWindow(activeKind, activeModel, args, configured)
+			procWin = procWin.mergeFallback(fb)
+		}
 		sp.mu.Lock()
 		sp.routerWindowProbe = &routerWindowProbeCache{
 			paneID:  pane,
@@ -851,12 +926,18 @@ func (sp *Super) resolveLaunchedRouterWindow(ctx context.Context, paneID, wantKi
 		pctx, pcancel := context.WithTimeout(ctx, 2*time.Second)
 		procWin, found := inspectPaneProcessContextWindowWithCodexConfig(pctx, sp.s.herdr, paneID, detectKind, sp.s.home, allowCodexConfig)
 		pcancel()
+		if found && procWin.effectiveWindow() <= 0 && procWin.AutoCompactPct > 0 {
+			procWin = procWin.mergeFallback(sp.routerFallbackWindow(wantKind, eff.RouterModel, eff.RouterArgs, cfgWin))
+		}
 		if found && procWin.effectiveWindow() > 0 {
 			return procWin, true
 		}
 	}
 	if cfgWin.effectiveWindow() > 0 {
 		return cfgWin, false
+	}
+	if cfgWin.AutoCompactPct > 0 {
+		return cfgWin.mergeFallback(sp.routerFallbackWindow(wantKind, eff.RouterModel, eff.RouterArgs, contextWindowSpec{})), false
 	}
 	if allowCodexConfig {
 		if cxWin := sp.s.codexWindowSpec(eff.RouterArgs); cxWin.effectiveWindow() > 0 {

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,18 +21,20 @@ import (
 func (sp *Super) routerDir() string { return filepath.Join(sp.dir, "router") }
 
 // startRouterAgent starts the router's agent as plan has it in a new pane, on
-// session if any. Claude Code gets Calico's status line: its report of the
-// window is what resolveRouterWindow goes by.
-func (sp *Super) startRouterAgent(ctx context.Context, rkind string, plan routerLaunchPlan, session string) (paneID, wsID string, err error) {
+// session if any. name is routerName, or a temporary one while the router it
+// replaces is still closing. Claude Code gets Calico's status line: its report
+// of the window is what resolveRouterWindow goes by.
+func (sp *Super) startRouterAgent(ctx context.Context, name, rkind string, plan routerLaunchPlan, session string) (paneID, wsID string, err error) {
+	ctx = withoutAutoMemory(ctx)
 	argv := plan.argv(rkind, session)
 	if p := sp.s.localStandalonePlugin(rkind); p != nil && p.Protocol == "tui" {
 		if err := sp.s.agentMissing("", p.ID); err != nil {
 			return "", "", err
 		}
 		ov := applyTUIPluginEnv(p.toLaunchOverride(), p, plan.run[0], plan.run[1], !plan.config.AskPermissions)
-		return sp.s.startCustomCommandAgentWithPrompt(ctx, "", p.ID, ov, routerName, sp.routerDir(), routerLabel, argv, "")
+		return sp.s.startCustomCommandAgentWithPrompt(ctx, "", p.ID, ov, name, sp.routerDir(), routerLabel, argv, "")
 	}
-	paneID, wsID, _, err = sp.s.startAgentWithAnchor(ctx, "", rkind, routerName, sp.routerDir(), routerLabel, argv, "", startAgentAnchor{statusLine: true})
+	paneID, wsID, _, err = sp.s.startAgentWithAnchor(ctx, "", rkind, name, sp.routerDir(), routerLabel, argv, "", startAgentAnchor{statusLine: true})
 	return paneID, wsID, err
 }
 
@@ -40,32 +43,58 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 }
 
 func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
+	sp.ensureRouterLaunch(ctx, silent, nil, nil, false, false)
+}
+
+func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone <-chan struct{}, closeClean *atomic.Bool, skipStaleClose, ownsBarrier bool) bool {
 	if sp.s == nil || sp.s.herdr == nil {
-		return
+		return false
 	}
 	sp.mu.Lock()
 	if sp.routerLaunching || sp.hubUpdating || sp.routerNetRebuildPendingLocked() || time.Since(sp.routerLaunchAt) < 45*time.Second {
 		sp.mu.Unlock()
-		return
+		return false
 	}
 	// Do not auto-respawn every 45s while paused on an underlying CLI auth
 	// failure: wait for explicit retry, engine switch, or a fresh message.
 	if sp.routerErr != nil && sp.routerErr.Code == "auth" {
 		sp.mu.Unlock()
-		return
+		return false
 	}
 	sp.routerLaunching, sp.routerLaunchAt = true, time.Now()
+	launchName := routerName
+	if closeDone != nil {
+		// Launch under a unique temporary name while the previous router
+		// workspace is still closing in Herdr so agent.start / agent.rename
+		// never collide with "calico" (agent_name_taken), then atomically
+		// rename to routerName after closeDone completes.
+		sp.routerLaunchSeq++
+		launchName = fmt.Sprintf("%s-next-%d", routerName, sp.routerLaunchSeq)
+	}
 	eff := sp.effectiveRouterSettingsLocked()
 	kind := eff.RouterKind
 	plan := sp.routerLaunchPlanFor(eff)
-	lost := sp.lostRouterLocked()
+	var lost *routerCanonicalState
+	if !ownsBarrier { // else it replaces the router that is still closing
+		lost = sp.lostRouterLocked()
+	}
 	sp.setRouterRun(plan.run)
 	sp.setRouterLaunch(plan.config)
 	sp.changedLocked()
 	sp.mu.Unlock()
 
 	go func() {
-		defer sp.finishRouterLaunch()
+		defer sp.finishRouterLaunchWithBarrier(ownsBarrier)
+		waitOldClosed := func() {
+			if closeDone == nil {
+				return
+			}
+			select {
+			case <-closeDone:
+			case <-time.After(10 * time.Second):
+				log.Printf("router overlapped close wait timed out")
+			}
+		}
 		rkind := kinds[kind]
 		if rkind == "" {
 			rkind = kind
@@ -74,12 +103,26 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		if abort {
 			return
 		}
-		sp.closeStaleRouterWorkspaces(context.Background())
-		sp.s.herdr.ForgetName(routerName)
+		if !skipStaleClose {
+			sp.closeStaleRouterWorkspaces(context.Background())
+			sp.s.herdr.ForgetName(routerName)
+		}
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
-		var paneID string
+		if closeDone != nil && closeClean != nil {
+			select {
+			case <-closeDone:
+				if closeClean.Load() {
+					// Previous router workspaces already finished closing cleanly
+					// before launch started; boot directly under canonical
+					// routerName so no post-start agent.rename is needed.
+					launchName = routerName
+				}
+			default:
+			}
+		}
+		var paneID, wsID string
 		var err error
 		if resume != "" {
 			var failed bool
@@ -94,12 +137,32 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		defer cancel()
 		if resume == "" {
 			sp.routerReadsFresh()
-			paneID, _, err = sp.startRouterAgent(lctx, rkind, plan, "")
+			paneID, wsID, err = sp.startRouterAgent(lctx, launchName, rkind, plan, "")
+		}
+		// Single-writer barrier: NEVER rename or expose the fresh router for
+		// Turn-1 delivery before the previous router workspace has fully closed.
+		waitOldClosed()
+		cleanupLeakedWorkspace := func() {
+			if wsID != "" {
+				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if cerr := sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil); cerr != nil && !isHerdrNotFoundErr(cerr) {
+					log.Printf("router launch cleanup workspace %s: %v", wsID, cerr)
+				}
+				ccancel()
+			} else if paneID != "" {
+				sp.closeRouterWorkspaces(context.Background(), paneID)
+			}
+			if paneID != "" {
+				sp.s.herdr.ForgetPane(paneID)
+			}
+			if launchName != "" {
+				sp.s.herdr.ForgetName(launchName)
+			}
 		}
 		var authErr *CLIAuthRequiredError
 		var he *HerdrError
 		if errors.As(err, &authErr) {
-			sp.closeRouterWorkspaces(context.Background(), paneID)
+			cleanupLeakedWorkspace()
 			sp.mu.Lock()
 			sp.recordRouterCLIAuthLocked(kind, authErr.Reason)
 			sp.mu.Unlock()
@@ -114,7 +177,7 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 			if rerr == nil {
 				if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(lctx, paneID, rr.Text)); ok {
 					if sp.confirmAuthWall(routerName, paneID, wall, sp.now()) {
-						sp.closeRouterWorkspaces(context.Background(), paneID)
+						cleanupLeakedWorkspace()
 						sp.mu.Lock()
 						sp.recordRouterCLIAuthLocked(kind, wall.Reason)
 						sp.mu.Unlock()
@@ -125,6 +188,45 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 				} else {
 					sp.clearAuthWallPending(routerName)
 				}
+			}
+		}
+		he = nil
+		if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
+			cleanupLeakedWorkspace()
+			sp.mu.Lock()
+			if isHerdrUnavailableErr(err) {
+				// Transient herdr restart: retry soon instead of burning the full 45s cooldown.
+				sp.routerLaunchAt = time.Now().Add(-40 * time.Second)
+				sp.herdrWasDown = true
+				sp.mu.Unlock()
+				log.Printf("router launch deferred while herdr unavailable: %v", err)
+				return
+			}
+			msg := "Calico 启动失败：" + err.Error()
+			if strings.Contains(err.Error(), "没装") {
+				msg += "。装上它，或在 自动化 → 设置 → Calico 自己 里换一个 agent"
+			}
+			sp.routerErr = classifyRouterError(kind, msg, 0)
+			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+			sp.mu.Unlock()
+			return
+		}
+		if paneID != "" && launchName != routerName {
+			if rerr := sp.renameLaunchedRouterToCanonical(lctx, paneID, wsID, launchName); rerr != nil {
+				cleanupLeakedWorkspace()
+				sp.mu.Lock()
+				if isHerdrUnavailableErr(rerr) {
+					sp.routerLaunchAt = time.Now().Add(-40 * time.Second)
+					sp.herdrWasDown = true
+					sp.mu.Unlock()
+					log.Printf("router canonical rename deferred while herdr unavailable: %v", rerr)
+					return
+				}
+				msg := "Calico 启动失败：" + rerr.Error()
+				sp.routerErr = classifyRouterError(kind, msg, 0)
+				sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+				sp.mu.Unlock()
+				return
 			}
 		}
 		explicitSess := resume
@@ -143,23 +245,6 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 		}
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		he = nil
-		if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
-			if isHerdrUnavailableErr(err) {
-				// Transient herdr restart: retry soon instead of burning the full 45s cooldown.
-				sp.routerLaunchAt = time.Now().Add(-40 * time.Second)
-				sp.herdrWasDown = true
-				log.Printf("router launch deferred while herdr unavailable: %v", err)
-				return
-			}
-			msg := "Calico 启动失败：" + err.Error()
-			if strings.Contains(err.Error(), "没装") {
-				msg += "。装上它，或在 自动化 → 设置 → Calico 自己 里换一个 agent"
-			}
-			sp.routerErr = classifyRouterError(kind, msg, 0)
-			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
-			return
-		}
 		if paneID == "" || sp.routerTurnPane != paneID { // else a message went in meanwhile (routerResumeSettle): its turn is on
 			sp.resetRouterTurnStateLocked()
 			sp.routerLastPrompts = nil
@@ -214,13 +299,204 @@ func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
 			log.Printf("router woken silently (%s, pane=%s)", kind, paneID)
 		}
 	}()
+	return true
+}
+
+const (
+	defaultRouterRenamePollInterval         = 150 * time.Millisecond
+	defaultRouterRenameLaunchPendingTimeout = 65 * time.Second
+	maxRouterRenameNameTakenAttempts        = 6
+)
+
+func (sp *Super) routerRenameTimings() (pollInterval, launchPendingTimeout time.Duration) {
+	pollInterval = defaultRouterRenamePollInterval
+	launchPendingTimeout = defaultRouterRenameLaunchPendingTimeout
+	if sp == nil {
+		return pollInterval, launchPendingTimeout
+	}
+	sp.mu.Lock()
+	if sp.routerRenamePoll > 0 {
+		pollInterval = sp.routerRenamePoll
+	}
+	if sp.routerRenamePendingMax > 0 {
+		launchPendingTimeout = sp.routerRenamePendingMax
+	}
+	sp.mu.Unlock()
+	return pollInterval, launchPendingTimeout
+}
+
+// waitRouterLaunchPendingCleared polls read-only agent.get while Herdr reports
+// launch_pending=true on paneID so renameLaunchedRouterToCanonical waits for
+// startup to settle before issuing agent.rename. Non-availability RPC errors
+// fall through to agent.rename so Herdr returns the authoritative error.
+func (sp *Super) waitRouterLaunchPendingCleared(ctx context.Context, paneID string, deadline time.Time, pollInterval time.Duration) error {
+	for {
+		var info struct {
+			Agent struct {
+				LaunchPending bool `json:"launch_pending"`
+			} `json:"agent"`
+		}
+		gctx, gcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := sp.s.herdr.Call(gctx, "agent.get", map[string]any{"target": paneID}, &info)
+		gcancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isHerdrUnavailableErr(err) {
+				return err
+			}
+			return nil
+		}
+		if !info.Agent.LaunchPending || !time.Now().Before(deadline) {
+			return nil
+		}
+		wait := pollInterval
+		if rem := time.Until(deadline); rem < wait {
+			wait = rem
+		}
+		if wait <= 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// renameLaunchedRouterToCanonical atomically promotes a freshly launched
+// temporary router pane (calico-next-<n>) to the canonical routerName once
+// old router workspace teardown has finished. If Herdr still marks startup as
+// pending (launch_pending / agent_launch_pending), it waits cleanly for startup
+// to settle before retrying. On transient agent_name_taken (e.g. a lingering
+// stale router workspace), it closes other local router workspaces (never wsID)
+// and retries briefly before failing.
+func (sp *Super) renameLaunchedRouterToCanonical(ctx context.Context, paneID, wsID, tempName string) error {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || paneID == "" {
+		return nil
+	}
+	pollInterval, launchPendingTimeout := sp.routerRenameTimings()
+	launchPendingDeadline := time.Now().Add(launchPendingTimeout)
+
+	if err := sp.waitRouterLaunchPendingCleared(ctx, paneID, launchPendingDeadline, pollInterval); err != nil {
+		return err
+	}
+
+	nameTakenAttempts := 0
+	for {
+		rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := sp.s.herdr.Call(rctx, "agent.rename", map[string]any{"target": paneID, "name": routerName}, nil)
+		rcancel()
+		if err == nil {
+			sp.s.herdr.ForgetName(tempName)
+			sp.s.herdr.Remember(paneID, routerName)
+			sp.s.setObservedPaneName(paneID, routerName)
+			return nil
+		}
+		var he *HerdrError
+		if !errors.As(err, &he) {
+			return err
+		}
+		switch he.Code {
+		case "agent_launch_pending":
+			if !time.Now().Before(launchPendingDeadline) {
+				return err
+			}
+			wait := pollInterval
+			if rem := time.Until(launchPendingDeadline); rem < wait {
+				wait = rem
+			}
+			if wait > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(wait):
+				}
+			}
+			if werr := sp.waitRouterLaunchPendingCleared(ctx, paneID, launchPendingDeadline, pollInterval); werr != nil {
+				return werr
+			}
+		case "agent_name_taken":
+			if nameTakenAttempts >= maxRouterRenameNameTakenAttempts-1 {
+				return err
+			}
+			if nameTakenAttempts == 0 || nameTakenAttempts == 2 {
+				cctx, ccancel := context.WithTimeout(context.Background(), 4*time.Second)
+				if wss, werr := sp.s.herdr.workspacesOnMachine(cctx, ""); werr == nil {
+					for _, ws := range wss {
+						if _, m := split(ws.ID); ws.Label == routerLabel && m == "" && ws.ID != wsID {
+							_ = sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": ws.ID}, nil)
+						}
+					}
+				}
+				ccancel()
+			}
+			nameTakenAttempts++
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pollInterval):
+			}
+		default:
+			return err
+		}
+	}
 }
 
 func (sp *Super) finishRouterLaunch() {
+	sp.finishRouterLaunchWithBarrier(false)
+}
+
+func (sp *Super) finishRouterLaunchWithBarrier(ownsBarrier bool) {
+	var queuedRestart bool
+	var queuedSilent bool
+	sp.mu.Lock()
+	sp.routerLaunching = false
+	if ownsBarrier && sp.routerOverlappedClosings > 0 {
+		sp.routerOverlappedClosings--
+	}
+	if sp.routerRestartQueued && !sp.hubUpdating {
+		queuedRestart = true
+		queuedSilent = sp.routerRestartQueuedSilent
+		sp.routerRestartQueued = false
+		sp.routerRestartQueuedSilent = false
+		// Hold the single-writer barrier continuously across handoff to the
+		// queued restart so no Turn-1 delivery slips through in between.
+		sp.routerOverlappedClosings++
+	}
+	sp.notifyPendingUpdateWakeLocked()
+	sp.mu.Unlock()
+	if queuedRestart {
+		go func(silent bool) {
+			defer func() {
+				sp.mu.Lock()
+				if sp.routerOverlappedClosings > 0 {
+					sp.routerOverlappedClosings--
+				}
+				sp.notifyPendingUpdateWakeLocked()
+				sp.mu.Unlock()
+				sp.wakeRouterLoop()
+			}()
+			rctx, rcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer rcancel()
+			if err := sp.restartRouter(rctx, silent, false); err != nil {
+				log.Printf("queued router restart: %v", err)
+			}
+		}(queuedSilent)
+		return
+	}
+	sp.wakeRouterLoop()
+}
+
+func (sp *Super) routerIsOverlappedClosing() bool {
+	if sp == nil {
+		return false
+	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	sp.routerLaunching = false
-	sp.notifyPendingUpdateWakeLocked()
+	return sp.routerOverlappedClosings > 0
 }
 
 // recordRouterCLIAuthLocked records an underlying CLI sign-in block, posts a
@@ -497,6 +773,10 @@ type routerCanonicalState struct {
 	// Fresh: the session still owes its sessionStart (first delivery), so a
 	// Hub restart with a new PID keeps sending it.
 	Fresh bool `json:"fresh,omitempty"`
+	// FormerPanes: this run's pane IDs from before its pane was moved to
+	// another workspace. Its process keeps the one it was started with
+	// (HERDR_PANE_ID).
+	FormerPanes []string `json:"former_panes,omitempty"`
 }
 
 func (sp *Super) routerCanonicalLocked() *routerCanonicalState {
@@ -669,6 +949,7 @@ func (sp *Super) observeCanonicalRouterLocked(a liveAgent, now time.Time) {
 		// Same canonical session restored under a new pane ID after herdr restart.
 		next := *cur
 		next.PaneID = pane
+		next.FormerPanes = append(slices.Clone(cur.FormerPanes), cur.PaneID)
 		if kind != "" {
 			next.Kind = kind
 		}
@@ -838,14 +1119,7 @@ func (sp *Super) checkRouterSessionObsolete(ctx context.Context, oldPane, kind, 
 
 	if hCopy == nil {
 		if hm, ok := sp.loadActiveHandover(); ok {
-			hCopy = &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			hCopy = hm.toHandover()
 		}
 	}
 
@@ -989,24 +1263,135 @@ func (sp *Super) RetryRouter(ctx context.Context) error {
 }
 
 func (sp *Super) restartRouter(ctx context.Context, silent, resume bool) error {
-	sp.verifyInstructionsGuard(true)
 	var routerPane string
 	if live, _, ok := sp.routerTickSnapshot(ctx); ok {
 		if a, ok := live[routerName]; ok {
 			routerPane = a.Pane
 		}
 	}
-	sp.mu.Lock()
-	if resume || sp.routerHeldLocked() { // before a tick finds it gone, its turn cut off
-		sp.blockRouterTurnLocked("")
+	if !resume {
+		return sp.restartRouterOverlapped(ctx, routerPane, silent)
 	}
+	// One conversation never runs twice: its old process is gone before the new one opens it.
+	sp.verifyInstructionsGuard(true)
+	sp.mu.Lock()
+	sp.blockRouterTurnLocked("") // before a tick finds it gone, its turn cut off
 	sp.mu.Unlock()
 	sp.closeRouterWorkspaces(ctx, routerPane)
 	sp.mu.Lock()
-	sp.resetRouterForRestartLocked(resume)
+	sp.resetRouterForRestartLocked(true)
 	sp.mu.Unlock()
 	sp.flush()
 	sp.ensureRouterOpts(ctx, silent)
+	return nil
+}
+
+// restartRouterOverlapped overlaps closing the pre-captured old router
+// workspace(s) with cold-starting the fresh empty CLI process. A strict
+// single-writer barrier (closeDone waited inside ensureRouterLaunch before
+// clearing routerLaunching / recording canonical router) guarantees Turn 1 is
+// never delivered until the old router has completely closed and memory/
+// writes are finished.
+func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, silent bool) error {
+	sp.verifyInstructionsGuard(true)
+	oldPane = strings.TrimSpace(oldPane)
+	var oldWSIDs []string
+	seenWS := map[string]bool{}
+	addWS := func(wsID string) {
+		wsID = strings.TrimSpace(wsID)
+		if wsID == "" || seenWS[wsID] {
+			return
+		}
+		seenWS[wsID] = true
+		oldWSIDs = append(oldWSIDs, wsID)
+	}
+	listedOldWS := true
+	if sp.s != nil && sp.s.herdr != nil {
+		snapCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		if oldPane != "" {
+			addWS(sp.workspaceOfPane(snapCtx, oldPane))
+		}
+		if wss, err := sp.s.herdr.workspacesOnMachine(snapCtx, ""); err == nil {
+			for _, ws := range wss {
+				if _, m := split(ws.ID); ws.Label == routerLabel && m == "" {
+					addWS(ws.ID)
+				}
+			}
+		} else {
+			listedOldWS = false
+		}
+		cancel()
+		if oldPane != "" {
+			sp.s.herdr.ForgetPane(oldPane)
+		}
+		sp.s.herdr.ForgetName(routerName)
+	}
+	if oldPane != "" {
+		sp.clearRouterBypassState(oldPane)
+	}
+
+	sp.mu.Lock()
+	if sp.routerHeldLocked() { // before a tick finds it gone, its turn cut off
+		sp.blockRouterTurnLocked("")
+	}
+	sp.resetRouterForRestartLocked(false)
+	sp.routerOverlappedClosings++
+	sp.mu.Unlock()
+	sp.flush()
+
+	var closeDone chan struct{}
+	var closeClean atomic.Bool
+	if len(oldWSIDs) > 0 && sp.s != nil && sp.s.herdr != nil {
+		closeDone = make(chan struct{})
+		go func(ids []string, listedAll bool) {
+			defer close(closeDone)
+			cctx, ccancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer ccancel()
+			allOK := listedAll
+			for _, wsID := range ids {
+				if err := sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil); err != nil && !isHerdrNotFoundErr(err) {
+					allOK = false
+				}
+			}
+			if allOK {
+				closeClean.Store(true)
+			}
+		}(oldWSIDs, listedOldWS)
+	}
+
+	started := sp.ensureRouterLaunch(ctx, silent, closeDone, &closeClean, true, true)
+	if !started {
+		if closeDone != nil {
+			select {
+			case <-closeDone:
+			case <-time.After(10 * time.Second):
+				log.Printf("router overlapped close wait timed out (deferred restart)")
+			}
+		}
+		retryNow := false
+		sp.mu.Lock()
+		if sp.routerOverlappedClosings > 0 {
+			sp.routerOverlappedClosings--
+		}
+		if !sp.hubUpdating && sp.s != nil && sp.s.herdr != nil {
+			if sp.routerLaunching {
+				if !sp.routerRestartQueued {
+					sp.routerRestartQueued = true
+					sp.routerRestartQueuedSilent = silent
+				} else if !silent {
+					sp.routerRestartQueuedSilent = false
+				}
+			} else if sp.routerErr == nil || sp.routerErr.Code != "auth" {
+				retryNow = true
+			}
+		}
+		sp.notifyPendingUpdateWakeLocked()
+		sp.mu.Unlock()
+		if retryNow {
+			return sp.restartRouter(ctx, silent, false)
+		}
+		sp.wakeRouterLoop()
+	}
 	return nil
 }
 
@@ -1250,11 +1635,17 @@ func (sp *Super) writeRouterFiles() error {
 	// Claude Code asks before every shell command when AskPermissions is enabled;
 	// pre-allow calico CLI, memory/ housekeeping, and read-only peeks without
 	// adding artificial deny hard-locks that diverge from other router engines.
-	perms, _ := json.MarshalIndent(map[string]any{"permissions": map[string]any{
-		"allow": calicoAllow(sp.bin, append(memoryRules(dir),
-			// Read-only peeks at a worker's terminal.
-			"Bash(herdr agent read:*)", "Bash(herdr agent list:*)", "Bash(herdr agent get:*)", "Bash(herdr pane read:*)")...),
-	}}, "", "  ")
+	// Note: DISABLE_AUTO_COMPACT=1 is injected strictly per-process via Herdr's
+	// CreateWorkspaceWithEnv (claudeWorkspaceEnvForAgent) and custom-command
+	// launch env (applyManagedClaudeRouterEnv) so it never leaks from
+	// router/.claude/settings.json into Dream sessions that share router/.
+	perms, _ := json.MarshalIndent(map[string]any{
+		"permissions": map[string]any{
+			"allow": calicoAllow(sp.bin, append(memoryRules(dir),
+				// Read-only peeks at a worker's terminal.
+				"Bash(herdr agent read:*)", "Bash(herdr agent list:*)", "Bash(herdr agent get:*)", "Bash(herdr pane read:*)")...),
+		},
+	}, "", "  ")
 	os.MkdirAll(filepath.Join(dir, ".claude"), 0o700)
 	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), perms, 0o600); err != nil {
 		return err
@@ -1580,6 +1971,30 @@ func routerTranscriptAssistantLooksError(text string) bool {
 	return matchCLIAuthBannerLine(lead) != "" || isAgentErrLine(lead)
 }
 
+func transcriptTailCleanAfterUser(msgs []*Message, lastUserIdx int) bool {
+	if lastUserIdx < 0 || len(msgs)-1 <= lastUserIdx {
+		return false
+	}
+	last := msgs[len(msgs)-1]
+	if last == nil || last.Kind != "assistant" {
+		return false
+	}
+	if last.Error || last.Phase == "interim" {
+		return false
+	}
+	if st := strings.ToLower(strings.TrimSpace(last.Status)); st != "" && st != "done" {
+		return false
+	}
+	text := strings.TrimSpace(last.Text)
+	if text == "" {
+		return false
+	}
+	if routerTranscriptAssistantLooksError(text) {
+		return false
+	}
+	return true
+}
+
 // routerTurnCleanInLocalTranscript reports whether the router's local
 // structured JSONL transcript already proves the current turn finished cleanly
 // with a normal non-error assistant reply. When true, routerSettled trusts the
@@ -1610,24 +2025,7 @@ func (sp *Super) routerTurnCleanInLocalTranscript(kind, sess, pane, routerDir st
 	if n == 0 || (preUserCnt > 0 && userCount <= preUserCnt) || !userMsgMatchesAnyTrigger(msgs[lastUserIdx].Text, turnTriggers[n-1:]) {
 		return false
 	}
-	last := msgs[len(msgs)-1]
-	if len(msgs)-1 <= lastUserIdx || last == nil || last.Kind != "assistant" {
-		return false
-	}
-	if last.Error || last.Phase == "interim" {
-		return false
-	}
-	if st := strings.ToLower(strings.TrimSpace(last.Status)); st != "" && st != "done" {
-		return false
-	}
-	text := strings.TrimSpace(last.Text)
-	if text == "" {
-		return false
-	}
-	if routerTranscriptAssistantLooksError(text) {
-		return false
-	}
-	return true
+	return transcriptTailCleanAfterUser(msgs, lastUserIdx)
 }
 
 // routerSettleDebounce is how long a turn just prompted may look idle before
@@ -1768,6 +2166,20 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		class := classifyRouterTurnError(msg)
 		if quotaMismatch && class == routerErrPermanent {
 			class = routerErrServerTransient
+		}
+		// Zero-LLM automatic cold-switch safety net when a single heavy turn
+		// hits context_length_exceeded (especially important with native CLI
+		// auto-compact disabled on the managed router). Guarded by a 2m
+		// anti-loop cooldown so an inherently oversized single message degrades
+		// cleanly to the permanent error notice instead of restarting forever.
+		if class == routerErrPermanent && routerContextErrRe.MatchString(msg) {
+			overflowTriggers := turnTriggers
+			if hadAnyReply {
+				overflowTriggers = unansweredIDs
+			}
+			if sp.tryAutoColdSwitchOnContextOverflow(ctx, pane, msg, overflowTriggers) {
+				return
+			}
 		}
 		errCode := classifyRouterErrorCode(msg)
 		sp.mu.Lock()
@@ -1941,7 +2353,7 @@ var (
 		`token(?:\s+has)?\s+expired|auth_unavailable|\breauth\b|` +
 		`invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|` +
 		`invalid_request_error|failed_precondition|` +
-		`context\s+length\s+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|` +
+		`context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|` +
 		`region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|` +
 		`executable\s+file\s+not\s+found|command\s+not\s+found|failed\s+to\s+initialize\s+session\s+services|` +
 		`登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|凭[据证]失效|鉴权失败|认证失败|账号被禁用|账号异常|触发风控|内容审核|登录二维码已过期|模型不可用|不支持的模型|上下文超限` +
@@ -1979,7 +2391,7 @@ var (
 		`)`)
 
 	routerModelErrRe   = regexp.MustCompile(`(?i)(invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|模型不可用|不支持的模型)`)
-	routerContextErrRe = regexp.MustCompile(`(?i)(context\s+length\s+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|上下文超限)`)
+	routerContextErrRe = regexp.MustCompile(`(?i)(context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|上下文超限)`)
 	routerRegionErrRe  = workerRegionRestrictedRe
 )
 
@@ -2005,6 +2417,81 @@ func classifyRouterTurnError(msg string) routerErrorClass {
 		return routerErrQuickTransient
 	}
 	return routerErrServerTransient
+}
+
+const routerContextOverflowCooldown = 2 * time.Minute
+
+// tryAutoColdSwitchOnContextOverflow rescues a router session that hit a
+// deterministic context-length overflow (e.g. a single massive turn crossing
+// the model window after native CLI auto-compaction is disabled) by archiving
+// the overflowed session as Unflushed (0 LLM flush), re-queueing the turn's
+// triggers, and overlapping old-close + fresh cold-start. Returns false (letting
+// routerSettled surface the permanent notice) when within the 2m anti-loop
+// cooldown or while paused/updating/handing-over/dreaming.
+func (sp *Super) tryAutoColdSwitchOnContextOverflow(ctx context.Context, pane, rawErr string, turnTriggers []string) bool {
+	if sp == nil || sp.st == nil {
+		return false
+	}
+	now := sp.now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	sp.mu.Lock()
+	if sp.st.Settings.Paused || sp.isHubUpdatingLocked() || sp.handoverBusyLocked() || sp.dream != nil || sp.routerLaunching {
+		sp.mu.Unlock()
+		return false
+	}
+	if !sp.routerLastContextColdSwitchAt.IsZero() && now.Sub(sp.routerLastContextColdSwitchAt) < routerContextOverflowCooldown {
+		sp.mu.Unlock()
+		return false
+	}
+	sp.routerLastContextColdSwitchAt = now
+	requeueIDs := slices.Clone(sp.routerBlockedTriggersLocked())
+	seen := make(map[string]bool, len(requeueIDs)+len(turnTriggers)+len(sp.routerTurnTriggers))
+	for _, id := range requeueIDs {
+		seen[id] = true
+	}
+	for _, id := range append(slices.Clone(turnTriggers), sp.routerTurnTriggers...) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			requeueIDs = append(requeueIDs, id)
+		}
+	}
+	sp.routerRetries = 0
+	sp.cancelRouterRetryLocked()
+	guard := sp.takeInstructionsGuardLocked()
+	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(guard)
+
+	log.Printf("router context overflow auto cold-switch: pane=%s requeue=%d rawErr=%q", pane, len(requeueIDs), clip(oneLine(rawErr), 200))
+
+	histRef := sp.archiveRouterSessionBeforeSwitchWithReason(
+		ctx,
+		routerUnflushedReasonContextOverflow,
+		"Calico · 上下文超限冷切前的会话（"+now.Format("01-02 15:04")+"）",
+	)
+
+	sp.mu.Lock()
+	sp.routerErr = nil
+	sp.routerNeedsNetRebuild = false
+	sp.requeueTriggersForRouterLocked(requeueIDs)
+	sp.clearBlockedTriggersLocked()
+	sp.clearActiveTurnCheckpointLocked()
+	sp.routerTurnTriggers = nil
+	sp.routerTurnDeliverAfter = nil
+	sp.routerTurnPane = ""
+	sp.routerTurnSession = ""
+	sp.routerTurnPreUserCnt = 0
+	notice := "Calico 当前会话上下文超出模型限制，已自动零整理冷切至新会话并继续处理刚才的消息"
+	sp.addSilentEntryLocked("event", mainThread, notice, histRef, "info")
+	sp.notifyPendingUpdateWakeLocked()
+	sp.mu.Unlock()
+	sp.flush()
+
+	if err := sp.restartRouterOverlapped(ctx, pane, true); err != nil {
+		log.Printf("router context overflow cold-switch restart: %v", err)
+	}
+	return true
 }
 
 // formatRouterErrorNotice builds a single concise, human-readable main-chat
@@ -2392,9 +2879,6 @@ func (sp *Super) resolveEffortForEngine(kind, model, explicitEffort string, conf
 	return resolveEngineEffort(kind, model, explicitEffort, configured)
 }
 
-// routerArgsLocked: the router's launch flags under the settings in effect,
-// quota fallback included. All router engines share the same clean launch
-// model without engine-layer tool/directory hard-locks.
 func (sp *Super) routerArgsLocked() []string {
 	return sp.routerArgsFor(sp.effectiveRouterSettingsLocked())
 }
@@ -2555,7 +3039,7 @@ func (sp *Super) relaunchRouterLossless(ctx context.Context, oldPane, canonKind,
 
 	resumed := sessionID != ""
 	lctx, lcancel := context.WithTimeout(ctx, 90*time.Second)
-	paneID, wsID, err := sp.startRouterAgent(lctx, rkind, plan, sessionID)
+	paneID, wsID, err := sp.startRouterAgent(lctx, routerName, rkind, plan, sessionID)
 	lcancel()
 
 	var he *HerdrError
@@ -2977,8 +3461,24 @@ func (sp *Super) loadRouterTranscript(srv *Server, kind, sess, pane, routerDir s
 }
 
 func (sp *Super) loadRouterTranscriptDetailed(srv *Server, kind, sess, pane, routerDir string) ([]*Message, int, bool, bool) {
+	snap := sp.loadRouterTranscriptSnapshot(srv, kind, sess, pane, routerDir)
+	return snap.msgs, snap.userCount, snap.exact, snap.ok
+}
+
+type routerTranscriptSnapshot struct {
+	msgs               []*Message
+	userCount          int
+	exact              bool
+	format             string
+	turnEndClean       bool
+	turnEnded          bool // as transcript.turnEnded
+	sawExplicitTurnEnd bool
+	ok                 bool
+}
+
+func (sp *Super) loadRouterTranscriptSnapshot(srv *Server, kind, sess, pane, routerDir string) routerTranscriptSnapshot {
 	if sp == nil || srv == nil {
-		return nil, 0, false, false
+		return routerTranscriptSnapshot{}
 	}
 	kind = normalizeRouterLiveKind(kind)
 	path, format := srv.findTranscript(kind, "id", sess, pane, routerDir)
@@ -2986,7 +3486,7 @@ func (sp *Super) loadRouterTranscriptDetailed(srv *Server, kind, sess, pane, rou
 		path, format = srv.findTranscript(kind, "", "", pane, routerDir)
 	}
 	if path == "" {
-		return nil, 0, false, false
+		return routerTranscriptSnapshot{}
 	}
 	sp.transcriptsMu.Lock()
 	defer sp.transcriptsMu.Unlock()
@@ -3017,7 +3517,17 @@ func (sp *Super) loadRouterTranscriptDetailed(srv *Server, kind, sess, pane, rou
 	}
 	exact := (tr.format == "cursor-store" && tr.storeMod != 0) ||
 		(tr.format != "cursor-store" && tr.began == 0 && !tr.partial)
-	return out, tr.userCount, exact, true
+	turnEndClean := tr.turnEndClean && tr.turnEndUserCount > 0 && tr.turnEndUserCount == tr.userCount
+	return routerTranscriptSnapshot{
+		msgs:               out,
+		userCount:          tr.userCount,
+		exact:              exact,
+		format:             tr.format,
+		turnEndClean:       turnEndClean,
+		turnEnded:          tr.turnEnded || turnEndClean,
+		sawExplicitTurnEnd: tr.sawExplicitTurnEnd,
+		ok:                 true,
+	}
 }
 
 func (sp *Super) readRouterTranscriptSnap(srv *Server, kind, sess, pane, routerDir string) routerTranscriptSnap {

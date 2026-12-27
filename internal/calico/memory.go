@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,7 +140,110 @@ const (
 	// recentTopicsMaxBytes bounds the joined Active topics payload in messages.md
 	// so widening the topic window keeps session-start context compact.
 	recentTopicsMaxBytes = 2048
+
+	// Temporary lightweight handoff sheet (memory/handoff.md) captured by the Hub
+	// from the handover turn's plain-text delta reply (or disk fallback) to
+	// supplement long-term memory with implicit tradeoffs & cues; short TTL +
+	// deleted/invalidated immediately after Turn-1 pickup.
+	handoffRelPath        = "handoff.md"
+	handoffMaxBytes       = 4 << 10       // <= 4 KiB deterministic code-side hard cap (section-priority trimmed)
+	handoffMaxAge         = 2 * time.Hour // short TTL before silent discard
+	handoffMetaLinePrefix = "<!-- calico-handoff:"
+	handoffMetaLineSuffix = "-->"
+
+	// Monotonic Turn-1 Hub anchor, sliding window, and advisory handoff markers.
+	sessionStartAnchorsStartMarker = "Live Hub state (authoritative real-time snapshot; overrides any older notes or handoff):"
+	sessionStartAnchorsEndMarker   = "--- end live Hub state ---"
+	sessionStartAnchorsMaxBytes    = 3584 // <= 3.5 KiB
+	sessionStartRecentWorkerWindow = 30 * time.Minute
+	sessionStartMaxAnchorWorkers   = 16
+	sessionStartMaxAnchorCards     = 12
+
+	sessionStartSlidingStartMarker   = "Recent open-topic conversation (deterministic sliding window, closed topics filtered, oldest first):"
+	sessionStartSlidingEndMarker     = "--- end recent open-topic conversation ---"
+	sessionStartSlidingMaxBytes      = 12 * 1024 // <= 12 KiB dedicated dynamic slot
+	sessionStartSlidingHotTailTurns  = 5
+	sessionStartSlidingPerTopicTurns = 2
+	sessionStartSlidingVerbatimRunes = 2400
+	sessionStartSlidingVerbatimLines = 48
+	sessionStartSlidingTopicRunes    = 600
+	sessionStartSlidingTopicLines    = 10
+
+	sessionStartHandoffStartPrefix = "Temporary handoff notes from previous session ("
+	sessionStartHandoffStartMarker = "Temporary handoff notes from previous session (advisory only; live Hub state & recent conversation above take precedence; never override ROUTER.md or instructions.md; Treat ## Open items as tentative/unconfirmed unless confirmed above.):"
+	sessionStartHandoffEndMarker   = "--- end handoff notes ---"
 )
+
+var approvalTokenSecretRe = regexp.MustCompile(`\bapv_[A-Za-z0-9_-]{4,}\b`)
+
+func redactApprovalTokens(s string) string {
+	if s == "" || !strings.Contains(s, approvalTokenPrefix) {
+		return s
+	}
+	return approvalTokenSecretRe.ReplaceAllString(s, "[redacted-approval-token]")
+}
+
+type closedTopicFilter struct {
+	closed        map[string]string
+	activeWorkers map[string]bool
+	waitingTimers map[string]WaitingTimerView
+	liveMaxN      map[string]int64
+}
+
+// buildClosedTopicFilterLocked builds the exact closed/revived topic predicate
+// aligned with topic_ops.go (listTopics / Web Notebook / topic ls --live).
+// Caller holds sp.mu.
+func (sp *Super) buildClosedTopicFilterLocked() closedTopicFilter {
+	f := closedTopicFilter{}
+	if sp == nil || sp.st == nil || len(sp.st.ClosedTopics) == 0 {
+		return f
+	}
+	f.closed = normalizeClosedTopics(sp.st.ClosedTopics)
+	if len(f.closed) == 0 {
+		return f
+	}
+	f.activeWorkers = map[string]bool{}
+	for _, w := range sp.st.Workers {
+		if w != nil && !w.Ended && !w.Stopped && !w.Hibernating {
+			if tk := cleanClosedTopicKey(w.Topic); tk != "" {
+				f.activeWorkers[tk] = true
+			}
+		}
+	}
+	f.waitingTimers = activeWaitingTimersByTopic(sp.st)
+	f.liveMaxN = map[string]int64{}
+	for _, e := range sp.st.Entries {
+		if e != nil && (e.Role == "user" || e.Role == "calico") {
+			if tk := cleanClosedTopicKey(e.Topic); tk != "" {
+				if n := idNum(e.ID); n > f.liveMaxN[tk] {
+					f.liveMaxN[tk] = n
+				}
+			}
+		}
+	}
+	return f
+}
+
+func (f closedTopicFilter) isClosed(topic string) bool {
+	if len(f.closed) == 0 {
+		return false
+	}
+	tk := cleanClosedTopicKey(topic)
+	if tk == "" {
+		return false
+	}
+	archivedID, ok := f.closed[tk]
+	if !ok {
+		return false
+	}
+	if f.activeWorkers[tk] || f.waitingTimers[tk].Topic != "" {
+		return false
+	}
+	if archivedID != "" && f.liveMaxN[tk] > idNum(archivedID) {
+		return false
+	}
+	return true
+}
 
 type activeTopicItem struct {
 	topic      string
@@ -163,10 +268,11 @@ func (sp *Super) recentActiveTopicsLocked(now time.Time) []string {
 		return nil
 	}
 	cutoff := now.Add(-recentTopicsWindow)
+	closedFilter := sp.buildClosedTopicFilterLocked()
 	seen := map[string]*activeTopicItem{}
 	record := func(raw string, at time.Time, seq int, isMsg bool, liveWorker bool) {
 		tp := cleanTopic(raw)
-		if tp == "" {
+		if tp == "" || closedFilter.isClosed(tp) {
 			return
 		}
 		key := normalizeTopicKey(tp)
@@ -344,8 +450,13 @@ func clipRunesPreserveLines(s string, maxRunes int) string {
 }
 
 func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
+	body, _ := formatConversationEntryBodyWithTrunc(e, maxRunes, maxLines)
+	return body
+}
+
+func formatConversationEntryBodyWithTrunc(e *Entry, maxRunes, maxLines int) (string, bool) {
 	if e == nil {
-		return ""
+		return "", false
 	}
 	txt := e.Text
 	if e.Role == "calico" && e.Tone == "peer-note" {
@@ -384,7 +495,7 @@ func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
 		clean = clean[:len(clean)-1]
 	}
 	if len(clean) == 0 {
-		return ""
+		return "", false
 	}
 	lineTruncated := false
 	if maxLines > 0 && len(clean) > maxLines {
@@ -396,12 +507,34 @@ func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
 	}
 	joined := strings.Join(clean, "\n")
 	if maxRunes > 0 && utf8.RuneCountInString(joined) > maxRunes {
-		return clipRunesPreserveLines(joined, maxRunes)
+		return clipRunesPreserveLines(joined, maxRunes), true
 	}
-	if lineTruncated && !strings.HasSuffix(joined, "…") {
-		joined += "…"
+	if lineTruncated {
+		if !strings.HasSuffix(joined, "…") {
+			joined += "…"
+		}
+		return joined, true
 	}
-	return joined
+	return joined, false
+}
+
+func formatIndentedBullet(header, body string) string {
+	if !strings.Contains(body, "\n") {
+		return header + body
+	}
+	parts := strings.Split(body, "\n")
+	var b strings.Builder
+	b.WriteString(header)
+	b.WriteString(parts[0])
+	for _, line := range parts[1:] {
+		if line == "" {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\n  ")
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 func formatConversationBullet(e *Entry, maxRunes, maxLines int) string {
@@ -425,22 +558,75 @@ func formatConversationBullet(e *Entry, maxRunes, maxLines int) string {
 		return ""
 	}
 	header := fmt.Sprintf("- %s [%s] [%s]%s ", e.At.Format("01-02 15:04"), speaker, thread, topicTag)
-	if !strings.Contains(body, "\n") {
-		return header + body
+	return formatIndentedBullet(header, body)
+}
+
+func (sp *Super) formatSlidingWindowBullet(e *Entry, maxRunes, maxLines, maxBytes int) string {
+	if e == nil {
+		return ""
 	}
-	parts := strings.Split(body, "\n")
-	var b strings.Builder
-	b.WriteString(header)
-	b.WriteString(parts[0])
-	for _, line := range parts[1:] {
-		if line == "" {
-			b.WriteString("\n")
-		} else {
-			b.WriteString("\n  ")
-			b.WriteString(line)
+	speaker := "Calico"
+	if e.Role == "user" {
+		speaker = "Human"
+	}
+	thread := orStr(e.Thread, mainThread)
+	idTag := ""
+	if e.ID != "" {
+		idTag = " [#" + e.ID + "]"
+	}
+	topicTag := ""
+	if tp := cleanTopic(e.Topic); tp != "" {
+		topicTag = " [topic: " + tp + "]"
+	}
+	body, truncated := formatConversationEntryBodyWithTrunc(e, maxRunes, maxLines)
+	if body == "" {
+		return ""
+	}
+	header := fmt.Sprintf("- %s [%s] [%s]%s%s ", e.At.Format("01-02 15:04"), speaker, thread, idTag, topicTag)
+	sanitize := func(s string) string {
+		s = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, s)))
+		return strings.ReplaceAll(s, sessionStartSlidingEndMarker, "--- end recent open-topic conversation (escaped) ---")
+	}
+	line := sanitize(formatIndentedBullet(header, body))
+	truncSuffix := "…"
+	if e.ID != "" {
+		truncSuffix = fmt.Sprintf("… (full: %s show %s --context 2)", sp.cliBin(), e.ID)
+	}
+	appendSuffix := func(s string) string {
+		s = strings.TrimRight(s, " \t\r\n")
+		s = strings.TrimSuffix(s, "…")
+		s = strings.TrimRight(s, " \t\r\n")
+		return s + truncSuffix
+	}
+	if truncated {
+		line = appendSuffix(line)
+	}
+	if maxBytes > 0 && len(line) > maxBytes {
+		headLen := len(sanitize(header))
+		if headLen+len(truncSuffix)+8 > maxBytes {
+			return ""
+		}
+		base := line
+		if truncated {
+			base = strings.TrimSuffix(base, truncSuffix)
+		}
+		limit := maxBytes - len(truncSuffix)
+		cut := 0
+		for i := range base {
+			if i > limit {
+				break
+			}
+			cut = i
+		}
+		if cut < headLen {
+			return ""
+		}
+		line = appendSuffix(base[:cut])
+		if len(line) > maxBytes {
+			return ""
 		}
 	}
-	return b.String()
+	return line
 }
 
 // recentConversationEntriesLocked collects up to maxTurns recent bidirectional
@@ -525,21 +711,27 @@ func (sp *Super) recentConversationEntriesLocked(maxTurns int, excludeEntryIDs m
 // Incoming entries referenced by queued/delivering triggers are excluded so
 // they are not duplicated above the event batch. Caller holds sp.mu.
 func (sp *Super) unflushedConversationSnapshotLocked(maxTurns, maxBytes int) string {
+	snap, _ := sp.unflushedConversationSnapshotWithIDsLocked(maxTurns, maxBytes)
+	return snap
+}
+
+func (sp *Super) unflushedConversationSnapshotWithIDsLocked(maxTurns, maxBytes int) (string, map[string]bool) {
 	if sp == nil || sp.st == nil || maxTurns <= 0 || maxBytes <= 0 {
-		return ""
+		return "", nil
 	}
 	exclude := sp.queuedTriggerEntryIDsLocked()
 	entries := sp.recentConversationEntriesLocked(maxTurns, exclude)
 	if len(entries) == 0 {
-		return ""
+		return "", nil
 	}
 	overhead := len(unflushedSnapshotStartMarker) + 1 + len(unflushedSnapshotEndMarker) + 1
 	budget := maxBytes - overhead
 	if budget < 128 {
-		return ""
+		return "", nil
 	}
 	// Keep the most recent turns within the byte budget, then emit oldest-first.
 	var keptRev []string
+	var includedIDs map[string]bool
 	used := 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		line := formatConversationBullet(entries[i], recentMessageMaxRunes, recentMessageMaxLines)
@@ -558,16 +750,28 @@ func (sp *Super) unflushedConversationSnapshotLocked(maxTurns, maxBytes int) str
 					}
 					if line != "" && len(line)+1 <= budget {
 						keptRev = append(keptRev, line)
+						if entries[i].ID != "" {
+							if includedIDs == nil {
+								includedIDs = map[string]bool{}
+							}
+							includedIDs[entries[i].ID] = true
+						}
 					}
 				}
 			}
 			break
 		}
 		keptRev = append(keptRev, line)
+		if entries[i].ID != "" {
+			if includedIDs == nil {
+				includedIDs = map[string]bool{}
+			}
+			includedIDs[entries[i].ID] = true
+		}
 		used += need
 	}
 	if len(keptRev) == 0 {
-		return ""
+		return "", nil
 	}
 	for i, j := 0, len(keptRev)-1; i < j; i, j = i+1, j-1 {
 		keptRev[i], keptRev[j] = keptRev[j], keptRev[i]
@@ -579,6 +783,1459 @@ func (sp *Super) unflushedConversationSnapshotLocked(maxTurns, maxBytes int) str
 	b.WriteString("\n")
 	b.WriteString(unflushedSnapshotEndMarker)
 	b.WriteString("\n")
+	return b.String(), includedIDs
+}
+
+func formatCompactDurationAge(d time.Duration) string {
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	if d < 48*time.Hour {
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+}
+
+func (sp *Super) sanitizeAnchorText(s string, maxRunes int) string {
+	s = strings.ToValidUTF8(s, "\ufffd")
+	s = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, s)))
+	s = strings.ReplaceAll(s, sessionStartAnchorsEndMarker, "--- end live Hub state (escaped) ---")
+	s = strings.ReplaceAll(s, sessionStartSlidingEndMarker, "--- end recent open-topic conversation (escaped) ---")
+	s = strings.ReplaceAll(s, sessionStartHandoffEndMarker, "--- end handoff notes (escaped) ---")
+	return clipTaskIndexCol(s, maxRunes)
+}
+
+func workerAnchorPriority(w *Worker) int {
+	if w == nil {
+		return 99
+	}
+	if w.Ended {
+		return 40
+	}
+	switch w.Status {
+	case workerStatusBlocked:
+		return 0
+	case workerStatusError:
+		return 5
+	case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
+		return 10
+	case workerStatusIdle, workerStatusDone:
+		return 20
+	default:
+		if (w.Status == "" || w.Status == "shell") && isWorkerAgentKind(w.Kind) {
+			return 12
+		}
+		return 30
+	}
+}
+
+// buildSessionStartAnchorsLocked renders Layer 2 (<= 3.5 KiB): deterministic,
+// 0ms Hub-authoritative state covering live & recently-ended workers, open
+// confirmation cards (--opt), active/pending approval cards (never leaking raw
+// apv_* secrets), open --check todos, and ClosedTopics-filtered active topics.
+// Returns "" when no anchors exist. Caller holds sp.mu.
+func (sp *Super) buildSessionStartAnchorsLocked(now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	if now.IsZero() {
+		now = sp.now()
+	}
+	closedFilter := sp.buildClosedTopicFilterLocked()
+
+	// 1) In-flight & recently ended (<=30m) workers.
+	type workerAnchor struct {
+		w    *Worker
+		prio int
+		ts   time.Time
+	}
+	var wkList []workerAnchor
+	for _, w := range sp.st.Workers {
+		if w == nil || w.Name == routerName || w.Stopped || w.Hibernating || sp.isQuarantinedWorkerLocked(w) {
+			continue
+		}
+		if !w.Ended && (w.Status == workerStatusGone || w.Status == workerStatusFailed) {
+			continue
+		}
+		refAt := w.CreatedAt
+		if w.ReportAt.After(refAt) {
+			refAt = w.ReportAt
+		}
+		if w.IdleSince != nil && w.IdleSince.After(refAt) {
+			refAt = *w.IdleSince
+		}
+		if w.Ended {
+			if refAt.IsZero() || now.Sub(refAt) > sessionStartRecentWorkerWindow {
+				continue
+			}
+			if w.Topic != "" && closedFilter.isClosed(w.Topic) {
+				continue
+			}
+		}
+		wkList = append(wkList, workerAnchor{w: w, prio: workerAnchorPriority(w), ts: refAt})
+	}
+	sort.Slice(wkList, func(i, j int) bool {
+		if wkList[i].prio != wkList[j].prio {
+			return wkList[i].prio < wkList[j].prio
+		}
+		if !wkList[i].ts.Equal(wkList[j].ts) {
+			return wkList[i].ts.After(wkList[j].ts)
+		}
+		return wkList[i].w.Name < wkList[j].w.Name
+	})
+	totalWorkers := len(wkList)
+	if len(wkList) > sessionStartMaxAnchorWorkers {
+		wkList = wkList[:sessionStartMaxAnchorWorkers]
+	}
+
+	var workerLines []string
+	for _, item := range wkList {
+		w := item.w
+		st := w.Status
+		if w.Ended {
+			st = "ended"
+		} else if st == "" {
+			st = workerStatusWorking
+		}
+		age := ""
+		if !item.ts.IsZero() && !now.Before(item.ts) {
+			age = formatCompactDurationAge(now.Sub(item.ts))
+		}
+		parts := []string{strings.TrimSpace(workerShortID(w.ID) + " " + w.Name), st}
+		if age != "" {
+			parts = append(parts, age)
+		}
+		if tp := cleanTopic(w.Topic); tp != "" {
+			parts = append(parts, "topic:"+sp.sanitizeAnchorText(tp, 36))
+		}
+		detail := ""
+		if w.Status == workerStatusError && strings.TrimSpace(w.LastError) != "" {
+			detail = "err:" + sp.sanitizeAnchorText(w.LastError, 96)
+		} else if strings.TrimSpace(w.LastReport) != "" {
+			detail = "last:" + sp.sanitizeAnchorText(w.LastReport, 96)
+		} else if strings.TrimSpace(w.Task) != "" {
+			detail = "task:" + sp.sanitizeAnchorText(w.Task, 96)
+		}
+		if detail != "" {
+			parts = append(parts, detail)
+		}
+		workerLines = append(workerLines, "- "+strings.Join(parts, " | "))
+	}
+
+	// 2) Open --opt decision cards (7d lookback), open approval tokens (secret-free), and --check todos.
+	pending7d, todos, _ := pendingAndTodosForThread(sp.st, mainThread, now, topicPendingMaxAge, sp.entryByIDCachedLocked)
+	var cardLines []string
+	seenOpt := map[string]bool{}
+	for _, p := range pending7d {
+		if len(p.Options) == 0 || p.ID == "" || seenOpt[p.ID] {
+			continue
+		}
+		if p.Topic != "" && closedFilter.isClosed(p.Topic) {
+			continue
+		}
+		seenOpt[p.ID] = true
+		age := ""
+		if !p.At.IsZero() && !now.Before(p.At) {
+			age = " (" + formatCompactDurationAge(now.Sub(p.At)) + ")"
+		}
+		topicPart := ""
+		if tp := cleanTopic(p.Topic); tp != "" {
+			topicPart = " [topic:" + sp.sanitizeAnchorText(tp, 32) + "]"
+		}
+		opts := make([]string, 0, len(p.Options))
+		for _, o := range p.Options {
+			if co := sp.sanitizeAnchorText(o, 28); co != "" {
+				opts = append(opts, co)
+			}
+		}
+		sum := sp.sanitizeAnchorText(p.Summary, 88)
+		cardLines = append(cardLines, fmt.Sprintf("- [opt] %s%s%s: %s | options: %s", p.ID, topicPart, age, sum, strings.Join(opts, " / ")))
+		if len(cardLines) >= sessionStartMaxAnchorCards {
+			break
+		}
+	}
+
+	sp.ensureApprovalTokensLoadedLocked()
+	var openApprovals []*approvalToken
+	for _, rec := range sp.approvalTokens {
+		if rec == nil {
+			continue
+		}
+		if rec.Status != approvalStatusPending && rec.Status != approvalStatusActive && rec.Status != approvalStatusInFlight {
+			continue
+		}
+		if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
+			continue
+		}
+		openApprovals = append(openApprovals, rec)
+	}
+	sort.Slice(openApprovals, func(i, j int) bool {
+		if !openApprovals[i].CreatedAt.Equal(openApprovals[j].CreatedAt) {
+			return openApprovals[i].CreatedAt.After(openApprovals[j].CreatedAt)
+		}
+		return openApprovals[i].EntryID < openApprovals[j].EntryID
+	})
+	for _, rec := range openApprovals {
+		if len(cardLines) >= sessionStartMaxAnchorCards {
+			break
+		}
+		parts := []string{"status=" + rec.Status}
+		if rec.Action != "" {
+			parts = append(parts, "action="+sp.sanitizeAnchorText(rec.Action, 32))
+		}
+		if rec.Target != "" {
+			parts = append(parts, "target="+sp.sanitizeAnchorText(rec.Target, 48))
+		}
+		if rec.PickedOption != "" {
+			parts = append(parts, "picked="+sp.sanitizeAnchorText(rec.PickedOption, 32))
+		}
+		eid := firstNonEmpty(strings.TrimSpace(rec.EntryID), "(approval)")
+		cardLines = append(cardLines, fmt.Sprintf("- [approval] %s %s", eid, strings.Join(parts, " ")))
+	}
+
+	seenTodo := map[string]bool{}
+	var openTodos []PendingItem
+	for _, td := range todos {
+		if td.ID != "" && !seenTodo[td.ID] {
+			if td.Topic != "" && closedFilter.isClosed(td.Topic) {
+				continue
+			}
+			seenTodo[td.ID] = true
+			openTodos = append(openTodos, td)
+		}
+	}
+	for _, p := range pending7d {
+		if p.ID != "" && !seenTodo[p.ID] && (p.Kind == "check" || (p.Check && len(p.Options) == 0)) {
+			if p.Topic != "" && closedFilter.isClosed(p.Topic) {
+				continue
+			}
+			seenTodo[p.ID] = true
+			openTodos = append(openTodos, p)
+		}
+	}
+	for _, td := range openTodos {
+		if len(cardLines) >= sessionStartMaxAnchorCards {
+			break
+		}
+		topicPart := ""
+		if tp := cleanTopic(td.Topic); tp != "" {
+			topicPart = " [topic:" + sp.sanitizeAnchorText(tp, 32) + "]"
+		}
+		rem := ""
+		if td.RemindAt != nil && !td.RemindAt.IsZero() {
+			rem = " (remind " + td.RemindAt.Format("01-02 15:04") + ")"
+		}
+		cardLines = append(cardLines, fmt.Sprintf("- [todo] %s%s: %s%s", td.ID, topicPart, sp.sanitizeAnchorText(td.Summary, 64), rem))
+	}
+
+	// 3) ClosedTopics-filtered active topics.
+	activeTopics := sp.recentActiveTopicsLocked(now)
+
+	if len(workerLines) == 0 && len(cardLines) == 0 && len(activeTopics) == 0 {
+		return ""
+	}
+
+	overhead := len(sessionStartAnchorsStartMarker) + 1 + len(sessionStartAnchorsEndMarker) + 1
+	budget := sessionStartAnchorsMaxBytes - overhead
+	if budget < 128 {
+		return ""
+	}
+	var sec strings.Builder
+	appendLine := func(ln string) bool {
+		need := len(ln) + 1
+		if sec.Len()+need > budget {
+			return false
+		}
+		sec.WriteString(ln)
+		sec.WriteByte('\n')
+		return true
+	}
+	if len(workerLines) > 0 && appendLine("In-flight & recent workers:") {
+		// Reserve a slice of budget for cards/topics when many (15-20+) workers
+		// are active so worker anchors never starve open confirmation cards.
+		workerBudget := budget
+		if len(cardLines) > 0 || len(activeTopics) > 0 {
+			workerBudget = budget * 60 / 100
+		}
+		shown := 0
+		for _, ln := range workerLines {
+			if sec.Len()+len(ln)+1 > workerBudget {
+				break
+			}
+			if !appendLine(ln) {
+				break
+			}
+			shown++
+		}
+		if omitted := totalWorkers - shown; omitted > 0 {
+			appendLine(fmt.Sprintf("- (+%d more workers; run `calico list` if needed)", omitted))
+		}
+	}
+	if len(cardLines) > 0 && appendLine("Open confirmation cards / approvals / todos:") {
+		for _, ln := range cardLines {
+			if !appendLine(ln) {
+				break
+			}
+		}
+	}
+	if len(activeTopics) > 0 {
+		line := "Active topics (live, closed filtered): " + strings.Join(activeTopics, " | ")
+		if len(line)+1 > budget-sec.Len() {
+			avail := budget - sec.Len() - 4
+			if avail > 48 {
+				line = clipRunesPreserveLines(line, avail/3)
+			}
+		}
+		appendLine(line)
+	}
+	if sec.Len() == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString(sessionStartAnchorsStartMarker)
+	out.WriteByte('\n')
+	out.WriteString(sec.String())
+	out.WriteString(sessionStartAnchorsEndMarker)
+	out.WriteByte('\n')
+	return out.String()
+}
+
+// hasLiveConversationEntriesLocked reports whether Hub state or SQLite holds at
+// least one non-empty user/calico conversation entry.
+// Caller holds sp.mu.
+func (sp *Super) hasLiveConversationEntriesLocked() bool {
+	if sp == nil || sp.st == nil {
+		return false
+	}
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+		if isConversationEntryForMemory(sp.st.Entries[i]) {
+			return true
+		}
+	}
+	if rdb := sp.readDB(); rdb != nil {
+		var one int
+		if rdb.QueryRow(`SELECT 1 FROM entries WHERE json_valid(data) AND json_extract(data,'$.role') IN ('user','calico') LIMIT 1`).Scan(&one) == nil && one == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// buildSessionStartSlidingWindowLocked builds Layer 3 (<= maxBytes): a
+// deterministic, topic-aware sliding conversation window that:
+//   - filters out all ClosedTopics (0 bytes for closed topics),
+//   - excludes queued/delivering waking triggers and any deduplicated IDs,
+//   - guarantees the newest 3 open/untopicked turns as a hot tail,
+//   - recalls 1-2 latest turns per remaining open active topic ordered by
+//     priority (open --opt/approval > live worker > waiting timer > pinned > recency),
+//   - emits retained entries strictly oldest-first within maxBytes.
+//
+// Caller holds sp.mu.
+func (sp *Super) buildSessionStartSlidingWindowLocked(now time.Time, excludeEntryIDs map[string]bool, maxBytes int) (string, map[string]bool) {
+	if sp == nil || sp.st == nil || maxBytes <= 0 {
+		return "", nil
+	}
+	if now.IsZero() {
+		now = sp.now()
+	}
+	closedFilter := sp.buildClosedTopicFilterLocked()
+
+	// Collect candidate conversation entries newest-first from RAM + SQLite tail.
+	var newestFirst []*Entry
+	seenIDs := map[string]bool{}
+	collect := func(e *Entry) {
+		if !isConversationEntryForMemory(e) {
+			return
+		}
+		if e.ID != "" {
+			if excludeEntryIDs[e.ID] || seenIDs[e.ID] {
+				return
+			}
+			seenIDs[e.ID] = true
+		}
+		if e.Topic != "" && closedFilter.isClosed(e.Topic) {
+			return
+		}
+		newestFirst = append(newestFirst, e)
+	}
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+		collect(sp.st.Entries[i])
+	}
+	if rdb := sp.readDB(); rdb != nil && len(newestFirst) < 120 {
+		rows, err := rdb.Query(`SELECT data FROM entries ORDER BY n DESC LIMIT 200`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var raw string
+				if rows.Scan(&raw) != nil {
+					continue
+				}
+				var e Entry
+				if json.Unmarshal([]byte(raw), &e) != nil {
+					continue
+				}
+				cp := e
+				collect(&cp)
+			}
+		}
+	}
+	if len(newestFirst) == 0 {
+		return "", nil
+	}
+
+	// Build oldest-first slice and stable index map.
+	chrono := make([]*Entry, len(newestFirst))
+	for i := range newestFirst {
+		chrono[len(newestFirst)-1-i] = newestFirst[i]
+	}
+
+	// Group turns backward (pairing a Calico reply with up to 2 preceding Human
+	// messages on compatible/adjacent slots) from a candidate index list.
+	pickTurnsFrom := func(indices []int, maxTurns int) []int {
+		var picked []int
+		turns := 0
+		attachedUsers := 0
+		canAttachUser := false
+		for i := len(indices) - 1; i >= 0; i-- {
+			idx := indices[i]
+			e := chrono[idx]
+			if e.Role == "user" && canAttachUser && attachedUsers < recentMessageMaxAttachedUsers {
+				picked = append(picked, idx)
+				attachedUsers++
+				continue
+			}
+			if turns >= maxTurns {
+				break
+			}
+			picked = append(picked, idx)
+			turns++
+			if e.Role == "calico" {
+				canAttachUser = true
+				attachedUsers = 0
+			} else {
+				canAttachUser = false
+				attachedUsers = 0
+			}
+		}
+		return picked
+	}
+
+	allIdx := make([]int, len(chrono))
+	for i := range chrono {
+		allIdx[i] = i
+	}
+	hotIdx := pickTurnsFrom(allIdx, sessionStartSlidingHotTailTurns)
+
+	// Rank remaining open topics: opt/approval > live worker > waiting timer > pinned > recency.
+	optTopics := map[string]bool{}
+	pending7d, _, _ := pendingAndTodosForThread(sp.st, mainThread, now, topicPendingMaxAge, sp.entryByIDCachedLocked)
+	for _, p := range pending7d {
+		if len(p.Options) > 0 {
+			if tk := normalizeTopicKey(p.Topic); tk != "" {
+				optTopics[tk] = true
+			}
+		}
+	}
+	liveWorkerTopics := map[string]bool{}
+	for _, w := range sp.st.Workers {
+		if w != nil && !w.Ended && !w.Stopped && !w.Hibernating && !sp.isQuarantinedWorkerLocked(w) {
+			if tk := normalizeTopicKey(w.Topic); tk != "" {
+				liveWorkerTopics[tk] = true
+			}
+		}
+	}
+	waitingTimerTopics := activeWaitingTimersByTopic(sp.st)
+	pinnedTopics := normalizePinnedTopics(sp.st.PinnedTopics)
+	isPinned := func(tp string) bool {
+		for _, pin := range pinnedTopics {
+			if pinnedTopicEqual(pin, tp) {
+				return true
+			}
+		}
+		return false
+	}
+
+	topicIndices := map[string][]int{}
+	topicDisplay := map[string]string{}
+	topicLastIdx := map[string]int{}
+	for i, e := range chrono {
+		tp := cleanTopic(e.Topic)
+		if tp == "" {
+			continue
+		}
+		tk := normalizeTopicKey(tp)
+		topicIndices[tk] = append(topicIndices[tk], i)
+		topicDisplay[tk] = tp
+		topicLastIdx[tk] = i
+	}
+	type rankedTopic struct {
+		key     string
+		prio    int
+		lastIdx int
+	}
+	var ranked []rankedTopic
+	for tk := range topicIndices {
+		prio := 0
+		switch {
+		case optTopics[tk]:
+			prio = 4
+		case liveWorkerTopics[tk]:
+			prio = 3
+		case waitingTimerTopics[tk].Topic != "":
+			prio = 2
+		case isPinned(topicDisplay[tk]):
+			prio = 1
+		}
+		ranked = append(ranked, rankedTopic{key: tk, prio: prio, lastIdx: topicLastIdx[tk]})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].prio != ranked[j].prio {
+			return ranked[i].prio > ranked[j].prio
+		}
+		return ranked[i].lastIdx > ranked[j].lastIdx
+	})
+
+	overhead := len(sessionStartSlidingStartMarker) + 1 + len(sessionStartSlidingEndMarker) + 1
+	budget := maxBytes - overhead
+	if budget < 128 {
+		return "", nil
+	}
+
+	hotSet := make(map[int]bool, len(hotIdx))
+	for _, idx := range hotIdx {
+		hotSet[idx] = true
+	}
+	hasOtherOpenTopics := len(ranked) > 1
+	if !hasOtherOpenTopics && len(ranked) == 1 {
+		for _, idx := range pickTurnsFrom(topicIndices[ranked[0].key], sessionStartSlidingPerTopicTurns) {
+			if !hotSet[idx] {
+				hasOtherOpenTopics = true
+				break
+			}
+		}
+	}
+	// Reserve 2/3 of the 12 KiB budget (~8 KiB) for the contiguous recent hot tail
+	// when other open topics exist so they keep >=4 KiB; use the full budget otherwise.
+	// Unused hot-tail bytes flow automatically to remaining open topics.
+	hotBudget := budget
+	if hasOtherOpenTopics {
+		hotBudget = budget * 2 / 3
+	}
+
+	type formattedItem struct {
+		idx  int
+		id   string
+		line string
+	}
+	var kept []formattedItem
+	keptIdx := make(map[int]bool, len(hotIdx)+len(ranked)*2)
+	hotKeptTopics := map[string]bool{}
+	blockedTopicForZoneB := map[string]bool{}
+	used := 0
+
+	// Phase 1 (recent verbatim floor): pack hot tail newest-first contiguously.
+	// On budget boundary, truncate the boundary entry if room remains and BREAK
+	// immediately — never skip a newer long reply to let older turns jump ahead.
+	for _, idx := range hotIdx {
+		e := chrono[idx]
+		line := sp.formatSlidingWindowBullet(e, sessionStartSlidingVerbatimRunes, sessionStartSlidingVerbatimLines, 0)
+		if line == "" {
+			continue
+		}
+		tk := normalizeTopicKey(cleanTopic(e.Topic))
+		need := len(line) + 1
+		if used+need <= hotBudget {
+			kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
+			keptIdx[idx] = true
+			if tk != "" {
+				hotKeptTopics[tk] = true
+			}
+			used += need
+			continue
+		}
+		rem := hotBudget - used - 1
+		if rem >= 256 || (len(kept) == 0 && rem >= 64) {
+			if clipped := sp.formatSlidingWindowBullet(e, sessionStartSlidingVerbatimRunes, sessionStartSlidingVerbatimLines, rem); clipped != "" && used+len(clipped)+1 <= hotBudget {
+				kept = append(kept, formattedItem{idx: idx, id: e.ID, line: clipped})
+				keptIdx[idx] = true
+				used += len(clipped) + 1
+			}
+		}
+		if tk != "" && (keptIdx[idx] || hotKeptTopics[tk]) {
+			blockedTopicForZoneB[tk] = true
+		}
+		break
+	}
+
+	// Phase 2 (remaining open topics): spend all remaining budget across other
+	// open topics in priority order with a compact per-entry cap.
+	for _, rt := range ranked {
+		if blockedTopicForZoneB[rt.key] {
+			continue
+		}
+		for _, idx := range pickTurnsFrom(topicIndices[rt.key], sessionStartSlidingPerTopicTurns) {
+			if keptIdx[idx] {
+				continue
+			}
+			rem := budget - used - 1
+			if rem < 128 {
+				break
+			}
+			e := chrono[idx]
+			line := sp.formatSlidingWindowBullet(e, sessionStartSlidingTopicRunes, sessionStartSlidingTopicLines, 0)
+			if line == "" {
+				continue
+			}
+			if len(line) > rem {
+				line = sp.formatSlidingWindowBullet(e, sessionStartSlidingTopicRunes, sessionStartSlidingTopicLines, rem)
+				if line == "" || len(line) > rem {
+					break
+				}
+			}
+			kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
+			keptIdx[idx] = true
+			used += len(line) + 1
+		}
+		if budget-used-1 < 128 {
+			break
+		}
+	}
+	if len(kept) == 0 {
+		return "", nil
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].idx < kept[j].idx })
+
+	includedIDs := map[string]bool{}
+	var b strings.Builder
+	b.WriteString(sessionStartSlidingStartMarker)
+	b.WriteByte('\n')
+	for _, it := range kept {
+		b.WriteString(it.line)
+		b.WriteByte('\n')
+		if it.id != "" {
+			includedIDs[it.id] = true
+		}
+	}
+	b.WriteString(sessionStartSlidingEndMarker)
+	b.WriteByte('\n')
+	return b.String(), includedIDs
+}
+
+type handoffMeta struct {
+	SessionID     string    `json:"session_id,omitempty"`
+	SourceSession string    `json:"source_session,omitempty"` // legacy alias accepted on read
+	AsOfEntryID   string    `json:"as_of_entry_id,omitempty"`
+	WrittenAt     time.Time `json:"written_at,omitempty"`
+	Consumed      bool      `json:"consumed,omitempty"`
+}
+
+func (m handoffMeta) sessionID() string {
+	return firstNonEmpty(strings.TrimSpace(m.SessionID), strings.TrimSpace(m.SourceSession))
+}
+
+func parseHandoffFile(raw []byte) (handoffMeta, bool, string) {
+	s := strings.ToValidUTF8(string(raw), "\ufffd")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	var meta handoffMeta
+	hasMeta := false
+	lines := strings.Split(s, "\n")
+	clean := make([]string, 0, len(lines))
+	for _, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if strings.HasPrefix(trimmed, handoffMetaLinePrefix) && strings.HasSuffix(trimmed, handoffMetaLineSuffix) {
+			if !hasMeta {
+				payload := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(trimmed, handoffMetaLinePrefix), handoffMetaLineSuffix))
+				var parsed handoffMeta
+				if json.Unmarshal([]byte(payload), &parsed) == nil {
+					meta = parsed
+					hasMeta = true
+				}
+			}
+			continue
+		}
+		clean = append(clean, ln)
+	}
+	body := strings.TrimSpace(strings.Join(clean, "\n"))
+	return meta, hasMeta, body
+}
+
+func clipUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= len("…") {
+		return ""
+	}
+	limit := maxBytes - len("…")
+	cut := 0
+	for i := range s {
+		if i > limit {
+			break
+		}
+		cut = i
+	}
+	return strings.TrimRight(s[:cut], " \t\r\n") + "…"
+}
+
+func isHandoffBulletStart(line string) bool {
+	t := strings.TrimSpace(line)
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
+		return true
+	}
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	return i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' '
+}
+
+func isHandoffHeadingLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "#")
+}
+
+type handoffSection struct {
+	heading       string
+	priority      int // 3=Decided, 2=Open, 1=Active, 0=other/preamble
+	trailingBlank bool
+	units         [][]string // atomic whole-line / multi-line bullet units
+}
+
+func handoffSectionPriority(line string) (int, bool) {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "## ") {
+		return 0, false
+	}
+	name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "## ")))
+	switch {
+	case name == "decided" || strings.HasPrefix(name, "decided ") || strings.HasPrefix(name, "decided(") || strings.HasPrefix(name, "decided:") || strings.HasPrefix(name, "decided："):
+		return 3, true
+	case name == "open" || strings.HasPrefix(name, "open ") || strings.HasPrefix(name, "open(") || strings.HasPrefix(name, "open:") || strings.HasPrefix(name, "open："):
+		return 2, true
+	case name == "active" || strings.HasPrefix(name, "active ") || strings.HasPrefix(name, "active(") || strings.HasPrefix(name, "active:") || strings.HasPrefix(name, "active："):
+		return 1, true
+	default:
+		return 0, true
+	}
+}
+
+func renderHandoffSections(sections []handoffSection) string {
+	var parts []string
+	var seps []bool
+	for _, sec := range sections {
+		if len(sec.units) == 0 {
+			continue
+		}
+		var lines []string
+		if sec.heading != "" {
+			lines = append(lines, sec.heading)
+		}
+		for _, u := range sec.units {
+			lines = append(lines, u...)
+		}
+		parts = append(parts, strings.Join(lines, "\n"))
+		seps = append(seps, sec.trailingBlank)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			if seps[i-1] {
+				b.WriteString("\n\n")
+			} else {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(p)
+	}
+	return b.String()
+}
+
+// clipHandoffBySectionPriority trims oversized ## Decided / ## Open / ## Active
+// handoff sheets on whole-bullet boundaries, protecting irreplaceable vetoes
+// and guardrails (## Decided > ## Open) ahead of ## Active cues whose live
+// workers/cards are already auto-injected in Layer 2.
+//
+// Drop order:
+//  1. Unrecognized/preamble sections (priority 0) down to 0 units.
+//  2. Pass 1 (starvation guard): lowest-priority known section with >1 unit
+//     (## Active -> ## Open -> ## Decided) so a single oversized section cannot
+//     wipe another non-empty section to zero.
+//  3. Pass 2 (extreme fallback): lowest-priority remaining non-empty section.
+func clipHandoffBySectionPriority(s string, maxBytes int) (string, bool) {
+	lines := strings.Split(s, "\n")
+	var sections []handoffSection
+	cur := handoffSection{priority: 0}
+	sawKnown := false
+	flushCur := func() {
+		if cur.heading != "" || len(cur.units) > 0 {
+			sections = append(sections, cur)
+		}
+	}
+	for _, ln := range lines {
+		if prio, isH2 := handoffSectionPriority(ln); isH2 {
+			flushCur()
+			if prio > 0 {
+				sawKnown = true
+			}
+			cur = handoffSection{heading: ln, priority: prio}
+			continue
+		}
+		if strings.TrimSpace(ln) == "" {
+			if len(cur.units) > 0 {
+				cur.trailingBlank = true
+			}
+			continue
+		}
+		cur.trailingBlank = false
+		if (strings.HasPrefix(ln, "  ") || strings.HasPrefix(ln, "\t")) && !isHandoffBulletStart(ln) && len(cur.units) > 0 {
+			last := len(cur.units) - 1
+			cur.units[last] = append(cur.units[last], ln)
+			continue
+		}
+		cur.units = append(cur.units, []string{ln})
+	}
+	flushCur()
+	if !sawKnown {
+		return "", false
+	}
+
+	const suffix = "\n… (trimmed)"
+	limit := maxBytes - len(suffix)
+	if limit <= 0 {
+		return clipUTF8Bytes(s, maxBytes), true
+	}
+	for {
+		rendered := renderHandoffSections(sections)
+		if rendered == "" {
+			return "", false
+		}
+		if len(rendered) <= limit {
+			return rendered + suffix, true
+		}
+		// 1) Shed unknown/preamble sections first (down to 0 units).
+		victim := -1
+		for i := range sections {
+			if sections[i].priority == 0 && len(sections[i].units) > 0 {
+				victim = i
+			}
+		}
+		// 2) Pass 1: shed trailing units from the lowest-priority known section
+		//    that still holds >1 unit (tie-break: later section in doc order).
+		if victim < 0 {
+			for i := range sections {
+				if len(sections[i].units) <= 1 {
+					continue
+				}
+				if victim < 0 || sections[i].priority <= sections[victim].priority {
+					victim = i
+				}
+			}
+		}
+		// 3) Pass 2: if every known section is at <=1 unit and still oversized,
+		//    drop the lowest-priority remaining non-empty section.
+		if victim < 0 {
+			for i := range sections {
+				if len(sections[i].units) == 0 {
+					continue
+				}
+				if victim < 0 || sections[i].priority <= sections[victim].priority {
+					victim = i
+				}
+			}
+		}
+		if victim < 0 {
+			return "", false
+		}
+		sections[victim].units = sections[victim].units[:len(sections[victim].units)-1]
+	}
+}
+
+// clipHandoffLines bounds handoff.md body to <= maxBytes on whole-line / bullet
+// boundaries so sentences and file paths are never sliced mid-line. For
+// three-section handoff sheets (## Decided / ## Open / ## Active), it trims
+// lowest-priority sections first (## Active -> ## Open -> ## Decided, with a
+// per-section starvation guard) so irreplaceable vetoes and gotchas survive.
+func clipHandoffLines(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	if out, ok := clipHandoffBySectionPriority(s, maxBytes); ok {
+		return out
+	}
+	return clipHandoffLinesPlain(s, maxBytes)
+}
+
+func clipHandoffLinesPlain(s string, maxBytes int) string {
+	const suffix = "\n… (trimmed)"
+	limit := maxBytes - len(suffix)
+	if limit <= 0 {
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	lines := strings.Split(s, "\n")
+	var kept []string
+	used := 0
+	droppedAt := len(lines)
+	for i, ln := range lines {
+		add := len(ln)
+		if len(kept) > 0 {
+			add++ // '\n'
+		}
+		if used+add > limit {
+			droppedAt = i
+			break
+		}
+		kept = append(kept, ln)
+		used += add
+	}
+	if len(kept) == 0 {
+		// Single oversized line without newline in the first limit bytes:
+		// prefer a clean word/punctuation boundary in the latter half of limit.
+		const inlineSuffix = " … (trimmed)"
+		if maxBytes > len(inlineSuffix)+16 {
+			ilimit := maxBytes - len(inlineSuffix)
+			cut := 0
+			for i := range s {
+				if i > ilimit {
+					break
+				}
+				cut = i
+			}
+			head := s[:cut]
+			if idx := strings.LastIndexAny(head, " \t;。；，,"); idx > len(head)/2 {
+				return strings.TrimRight(head[:idx], " \t") + inlineSuffix
+			}
+			return strings.TrimRight(head, " \t\r\n") + inlineSuffix
+		}
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	// Avoid splitting a multi-line bullet when the first dropped line is an
+	// indented continuation of the last kept bullet.
+	if droppedAt < len(lines) {
+		next := lines[droppedAt]
+		if (strings.HasPrefix(next, "  ") || strings.HasPrefix(next, "\t")) && !isHandoffBulletStart(next) {
+			j := len(kept) - 1
+			for j > 0 && (strings.HasPrefix(kept[j], "  ") || strings.HasPrefix(kept[j], "\t")) && !isHandoffBulletStart(kept[j]) {
+				j--
+			}
+			if j > 0 && isHandoffBulletStart(kept[j]) {
+				kept = kept[:j]
+			}
+		}
+	}
+	// Strip dangling blank lines or orphan headings at the truncation boundary.
+	for len(kept) > 0 && (strings.TrimSpace(kept[len(kept)-1]) == "" || isHandoffHeadingLine(kept[len(kept)-1])) {
+		kept = kept[:len(kept)-1]
+	}
+	if len(kept) == 0 {
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	return strings.Join(kept, "\n") + suffix
+}
+
+func (sp *Super) sanitizeHandoffBody(body string, maxBytes int) string {
+	body = strings.ToValidUTF8(body, "\ufffd")
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	body = strings.ReplaceAll(body, "\r", "\n")
+	body = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, body)))
+	body = strings.ReplaceAll(body, sessionStartHandoffEndMarker, "--- end handoff notes (escaped) ---")
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	return clipHandoffLines(body, maxBytes)
+}
+
+const lastHandoverSessionKVKey = "last_handover_session"
+
+func (sp *Super) loadLastHandoverSessionLocked() string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	if !sp.lastHandoverSessionLoaded {
+		sp.lastHandoverSessionLoaded = true
+		if strings.TrimSpace(sp.lastHandoverSession) == "" && sp.st.routerKV != nil {
+			sp.lastHandoverSession = strings.TrimSpace(sp.st.routerKV[lastHandoverSessionKVKey])
+		}
+	}
+	return strings.TrimSpace(sp.lastHandoverSession)
+}
+
+func (sp *Super) setLastHandoverSessionLocked(sess string) {
+	if sp == nil || sp.st == nil {
+		return
+	}
+	sess = strings.TrimSpace(sess)
+	sp.lastHandoverSessionLoaded = true
+	sp.lastHandoverSession = sess
+	sp.setRouterKVLocked(lastHandoverSessionKVKey, sess)
+}
+
+// readBoundedHeadFile reads at most maxReadBytes from the start of path so
+// leading metadata headers are never truncated away by a tail seek on an
+// oversized file.
+func readBoundedHeadFile(path string, maxReadBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if maxReadBytes <= 0 {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(f, maxReadBytes))
+}
+
+func markHandoffFileConsumed(path string, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var meta handoffMeta
+	if raw, err := readBoundedHeadFile(path, 16<<10); err == nil && len(raw) > 0 {
+		if parsed, ok, _ := parseHandoffFile(raw); ok {
+			meta = parsed
+		}
+	}
+	meta.Consumed = true
+	if meta.WrittenAt.IsZero() {
+		meta.WrittenAt = now.UTC().Truncate(time.Second)
+	}
+	metaJSON, err := json.Marshal(meta)
+	if err != nil {
+		return
+	}
+	content := []byte(handoffMetaLinePrefix + " " + string(metaJSON) + " " + handoffMetaLineSuffix + "\n")
+	if err := writeFileAtomic(path, content, 0o600); err != nil {
+		// Fall back to direct in-place truncation/overwrite when directory write
+		// permission prevents unlink/rename (e.g. 0500 directory with 0600 file).
+		if werr := os.WriteFile(path, content, 0o600); werr != nil {
+			log.Printf("handoff mark consumed %s: atomic=%v direct=%v", path, err, werr)
+		}
+	}
+}
+
+func (sp *Super) clearStaleHandoffFile() {
+	if sp == nil || strings.TrimSpace(sp.dir) == "" {
+		return
+	}
+	p := filepath.Join(sp.memDir(), handoffRelPath)
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	if rerr := os.Remove(p); rerr != nil && !os.IsNotExist(rerr) {
+		log.Printf("handoff remove %s failed, persisting consumed marker: %v", p, rerr)
+		markHandoffFileConsumed(p, sp.now())
+	}
+}
+
+// consumeHandoffFile cleans up memory/handoff.md immediately after the fresh
+// router session receives Turn 1 so temporary handoff notes are strictly
+// one-shot and can never leak across later restarts or rotations. If file
+// removal fails, Consumed: true is persisted on disk and last_handover_session
+// is cleared in SQLite KV so re-injection is impossible.
+func (sp *Super) consumeHandoffFile() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	sp.setLastHandoverSessionLocked("")
+	sp.mu.Unlock()
+	sp.clearStaleHandoffFile()
+	sp.flush()
+}
+
+func isEmptyHandoffPlaceholderLine(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return true
+	}
+	if strings.HasPrefix(t, "```") {
+		return false
+	}
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
+		t = strings.TrimSpace(t[2:])
+	} else {
+		i := 0
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' ' {
+			t = strings.TrimSpace(t[i+2:])
+		}
+	}
+	t = strings.Trim(strings.ToLower(t), "()（）[]【】.。!！,，;；:：`'\" ")
+	switch t {
+	case "", "-", "—", "--", "none", "n/a", "na", "nil", "null", "nothing", "nothing new", "no updates", "no new items",
+		"无", "暂无", "无新增", "略":
+		return true
+	}
+	return false
+}
+
+func isTrivialHandoverAck(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	if len(s) > 240 {
+		return false
+	}
+	for _, ln := range strings.Split(s, "\n") {
+		if isHandoffHeadingLine(ln) || isHandoffBulletStart(ln) {
+			return false
+		}
+	}
+	norm := strings.ToLower(strings.Trim(oneLine(s), ".。!！?？~～`\"' "))
+	switch norm {
+	case "", "ok", "okay", "done", "ack", "acknowledged", "got it", "understood", "noted", "roger",
+		"copy", "copy that", "sure", "yes", "yep", "all set", "all good", "sounds good", "no problem", "will do",
+		"none", "n/a", "na", "nothing", "nothing new", "nothing to hand off", "nothing to handoff", "nothing to add",
+		"no handoff", "no handoff needed", "no handoff notes", "no delta", "no delta notes", "no updates", "no new updates",
+		"no unsaved context", "no extra context", "no new context", "handover complete", "handover done",
+		"handoff complete", "handoff done", "saved", "updated", "all saved", "ready", "ready for handover",
+		"ready to restart", "ready for restart",
+		"好", "好的", "好哒", "行", "可以", "收到", "已收到", "收到啦", "明白", "明白了", "了解", "了解了",
+		"知道", "知道了", "没问题", "好的，收到", "好的,收到", "收到，明白", "收到,明白", "收到，无新增", "收到,无新增",
+		"无", "没有", "暂无", "完成", "已完成", "已保存", "已交接", "交接完成", "已更新", "已同步",
+		"无新增", "无更新", "无新增交接内容", "无新增交接事项", "无需交接", "无额外交接内容",
+		"没有新增内容", "没有需要交接的内容", "已准备好交接", "可以重启":
+		return true
+	}
+	if !strings.Contains(s, "\n") && len(s) <= 120 {
+		for _, prefix := range []string{
+			"done.", "done,", "handover complete", "handover done", "handoff complete", "handoff done",
+			"nothing to hand off", "nothing to handoff", "no unsaved ", "no extra handoff",
+			"no additional handoff", "no delta ", "nothing new to hand off",
+			"无新增交接", "无额外交接", "无需交接", "没有需要交接", "没有新增交接",
+		} {
+			if strings.HasPrefix(norm, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isMarkdownFenceOpen(line string) bool {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "```") {
+		return false
+	}
+	lang := strings.TrimSpace(strings.TrimPrefix(t, "```"))
+	for _, r := range lang {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// unwrapHandoffMarkdownFence unwraps a markdown code fence wrapping the handoff
+// notes — both when the entire reply is fenced and when brief conversational
+// preamble precedes a fenced handoff block containing ## Decided/Open/Active
+// (avoiding a dangling closing "```" line after preamble stripping).
+func unwrapHandoffMarkdownFence(s string) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) < 3 {
+		return s
+	}
+	if isMarkdownFenceOpen(lines[0]) && strings.TrimSpace(lines[len(lines)-1]) == "```" {
+		inner := lines[1 : len(lines)-1]
+		hasInnerFence := false
+		for _, ln := range inner {
+			if strings.HasPrefix(strings.TrimSpace(ln), "```") {
+				hasInnerFence = true
+				break
+			}
+		}
+		if !hasInnerFence {
+			return strings.TrimSpace(strings.Join(inner, "\n"))
+		}
+	}
+	openIdx := -1
+	for i, ln := range lines {
+		if prio, isH2 := handoffSectionPriority(ln); isH2 && prio > 0 {
+			// A recognized heading appeared outside any fence; keep inline code blocks intact.
+			break
+		}
+		if isMarkdownFenceOpen(ln) {
+			openIdx = i
+			break
+		}
+	}
+	if openIdx >= 0 {
+		closeIdx := -1
+		for i := len(lines) - 1; i > openIdx; i-- {
+			if strings.TrimSpace(lines[i]) == "```" {
+				closeIdx = i
+				break
+			}
+		}
+		if closeIdx > openIdx+1 {
+			inner := lines[openIdx+1 : closeIdx]
+			for _, ln := range inner {
+				if prio, isH2 := handoffSectionPriority(ln); isH2 && prio > 0 {
+					return strings.TrimSpace(strings.Join(inner, "\n"))
+				}
+			}
+		}
+	}
+	return s
+}
+
+// extractHandoffBodyFromReply extracts clean delta handoff notes from the
+// router's final plain-text handover reply: unwraps an outer/prefixed markdown
+// fence, drops conversational preamble before recognized ## Decided/Open/Active
+// headings, omits placeholder-only sections, and filters trivial ack replies.
+func extractHandoffBodyFromReply(raw string) string {
+	s := strings.ToValidUTF8(raw, "\ufffd")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = unwrapHandoffMarkdownFence(s)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	firstKnown := -1
+	for i, ln := range lines {
+		if prio, isH2 := handoffSectionPriority(ln); isH2 && prio > 0 {
+			firstKnown = i
+			break
+		}
+	}
+	if firstKnown >= 0 {
+		type sec struct {
+			heading string
+			lines   []string
+		}
+		var secs []sec
+		var cur *sec
+		inFence := false
+		for _, ln := range lines[firstKnown:] {
+			trimmed := strings.TrimSpace(ln)
+			if strings.HasPrefix(trimmed, "```") {
+				inFence = !inFence
+				if cur != nil {
+					cur.lines = append(cur.lines, ln)
+				}
+				continue
+			}
+			if !inFence {
+				if _, isH2 := handoffSectionPriority(ln); isH2 {
+					secs = append(secs, sec{heading: trimmed})
+					cur = &secs[len(secs)-1]
+					continue
+				}
+			}
+			if cur != nil {
+				cur.lines = append(cur.lines, ln)
+			}
+		}
+		var kept []string
+		for _, sc := range secs {
+			var bodyLines []string
+			hasSubstantive := false
+			secInFence := false
+			for _, ln := range sc.lines {
+				trimmed := strings.TrimSpace(ln)
+				if strings.HasPrefix(trimmed, "```") {
+					secInFence = !secInFence
+					hasSubstantive = true
+					bodyLines = append(bodyLines, ln)
+					continue
+				}
+				if secInFence {
+					hasSubstantive = true
+					bodyLines = append(bodyLines, ln)
+					continue
+				}
+				if trimmed == "" {
+					if len(bodyLines) > 0 && bodyLines[len(bodyLines)-1] != "" {
+						bodyLines = append(bodyLines, "")
+					}
+					continue
+				}
+				if !isEmptyHandoffPlaceholderLine(ln) {
+					hasSubstantive = true
+					bodyLines = append(bodyLines, ln)
+				}
+			}
+			for len(bodyLines) > 0 && bodyLines[len(bodyLines)-1] == "" {
+				bodyLines = bodyLines[:len(bodyLines)-1]
+			}
+			if !hasSubstantive || len(bodyLines) == 0 {
+				continue
+			}
+			kept = append(kept, sc.heading+"\n"+strings.Join(bodyLines, "\n"))
+		}
+		return strings.TrimSpace(strings.Join(kept, "\n\n"))
+	}
+	if isTrivialHandoverAck(s) {
+		return ""
+	}
+	return s
+}
+
+// finalizeHandoffFile validates, redacts, bounds (<= 4 KiB), and stamps
+// metadata onto memory/handoff.md after a handover completes.
+//
+// Resolution order:
+//  1. Fresh disk write: if memory/handoff.md exists and was written/modified
+//     during this handover (hash differs from h.preHandoffHash), use it
+//     (backward-compatible fallback for tools/tests that write handoff.md).
+//  2. Direct plain-text capture: otherwise, remove any untouched stale disk
+//     file and capture the handover turn's final non-interim assistant reply
+//     from the local structured transcript (0 extra tool calls).
+//
+// Returns final file byte size (0 if absent/empty).
+func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
+	if sp == nil || strings.TrimSpace(sp.dir) == "" {
+		return 0
+	}
+	path := filepath.Join(sp.memDir(), handoffRelPath)
+	curSess := ""
+	if h != nil {
+		curSess = strings.TrimSpace(h.session)
+	}
+	body := ""
+	staleDisk := false
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		if h != nil && h.preHandoffHash != "" && handoffFileHashHex(path) == h.preHandoffHash {
+			staleDisk = true
+		} else if raw, rerr := readBoundedHeadFile(path, 64<<10); rerr == nil {
+			meta, hasMeta, parsedBody := parseHandoffFile(raw)
+			if hasMeta {
+				// Fail-closed on Hub-stamped headers: never re-stamp a consumed,
+				// empty-session, or foreign-session disk file as a fresh handoff.
+				metaSess := meta.sessionID()
+				if meta.Consumed || metaSess == "" || curSess == "" || metaSess != curSess {
+					staleDisk = true
+				} else {
+					body = parsedBody
+				}
+			} else {
+				body = parsedBody
+			}
+		}
+	}
+	if body == "" {
+		if staleDisk {
+			sp.clearStaleHandoffFile()
+		}
+		body = sp.extractHandoverReplyFromTranscript(h)
+	}
+	if body == "" {
+		sp.clearStaleHandoffFile()
+		return 0
+	}
+	asOf := ""
+	sp.mu.Lock()
+	if sp.st != nil && len(sp.st.Entries) > 0 {
+		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+			if sp.st.Entries[i] != nil && sp.st.Entries[i].ID != "" {
+				asOf = sp.st.Entries[i].ID
+				break
+			}
+		}
+	}
+	sp.mu.Unlock()
+	srcSess := ""
+	if h != nil {
+		srcSess = strings.TrimSpace(h.session)
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	meta := handoffMeta{
+		SessionID:   srcSess,
+		AsOfEntryID: asOf,
+		WrittenAt:   now.UTC().Truncate(time.Second),
+	}
+	metaJSON, err := json.Marshal(meta)
+	if err != nil {
+		return 0
+	}
+	header := handoffMetaLinePrefix + " " + string(metaJSON) + " " + handoffMetaLineSuffix + "\n"
+	bodyBudget := handoffMaxBytes - len(header) - 1
+	if bodyBudget < 64 {
+		return 0
+	}
+	cleanBody := sp.sanitizeHandoffBody(body, bodyBudget)
+	if cleanBody == "" {
+		_ = os.Remove(path)
+		return 0
+	}
+	finalContent := header + cleanBody + "\n"
+	if err := writeFileAtomic(path, []byte(finalContent), 0o600); err != nil {
+		return 0
+	}
+	return len(finalContent)
+}
+
+// readValidatedHandoff reads memory/handoff.md fail-closed: it reads from the
+// head of the file (so metadata at offset 0 is never truncated away) and
+// strictly requires a stamped header, Consumed == false, a valid non-zero
+// WrittenAt within the 2h TTL, and an exact non-empty session_id match against
+// expectedPrevSession. Returns "" silently on any missing, stale, consumed,
+// malformed, or mismatched file.
+func (sp *Super) readValidatedHandoff(memDir, expectedPrevSession string, now time.Time) string {
+	if sp == nil || strings.TrimSpace(memDir) == "" {
+		return ""
+	}
+	expectedPrevSession = strings.TrimSpace(expectedPrevSession)
+	if expectedPrevSession == "" {
+		return ""
+	}
+	path := filepath.Join(memDir, handoffRelPath)
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return ""
+	}
+	raw, err := readBoundedHeadFile(path, 16<<10)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	meta, hasMeta, body := parseHandoffFile(raw)
+	if !hasMeta || meta.Consumed || body == "" {
+		return ""
+	}
+	if now.IsZero() {
+		now = sp.now()
+	}
+	if meta.WrittenAt.IsZero() || now.Sub(meta.WrittenAt) > handoffMaxAge || meta.WrittenAt.Sub(now) > 5*time.Minute {
+		return ""
+	}
+	sid := meta.sessionID()
+	if sid == "" || sid != expectedPrevSession {
+		return ""
+	}
+	cleanBody := sp.sanitizeHandoffBody(body, handoffMaxBytes)
+	if cleanBody == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sessionStartHandoffStartMarker)
+	b.WriteByte('\n')
+	tags := []string{"session_id=" + sid}
+	if meta.AsOfEntryID != "" {
+		tags = append(tags, "as_of_entry_id="+meta.AsOfEntryID)
+	}
+	fmt.Fprintf(&b, "(%s)\n", strings.Join(tags, ", "))
+	b.WriteString(cleanBody)
+	b.WriteByte('\n')
+	b.WriteString(sessionStartHandoffEndMarker)
+	b.WriteByte('\n')
 	return b.String()
 }
 
@@ -1382,9 +3039,14 @@ func (sp *Super) legacyMemory() bool {
 const migrateNote = "Legacy memory.md/memory-archive.md found: migrate contents into memory/ (per ROUTER.md), then delete those two files."
 
 const (
-	routerUnflushedReasonIdleCold    = "idle_cold_cache"
-	routerUnflushedReasonQuotaSwitch = "quota_switch"
+	routerUnflushedReasonIdleCold        = "idle_cold_cache"
+	routerUnflushedReasonQuotaSwitch     = "quota_switch"
+	routerUnflushedReasonContextOverflow = "context_overflow"
 )
+
+func (p *routerUnflushedPrev) usesTranscriptTail() bool {
+	return p != nil && (p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow)
+}
 
 // routerUnflushedPrev records a previous router session replaced without a
 // memory-flush handover (a lightweight long-idle rotation, a lost session that
@@ -1433,9 +3095,13 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 	} else if p.Kind != "" {
 		refs = append(refs, "kind "+p.Kind)
 	}
-	if p.Reason == routerUnflushedReasonQuotaSwitch {
+	if p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow {
 		if len(refs) == 0 && !hasExcerpt {
 			return ""
+		}
+		cause := "cold-switched due to quota exhaustion without a memory handover"
+		if p.Reason == routerUnflushedReasonContextOverflow {
+			cause = "hit the context length limit and cold-switched without a memory handover"
 		}
 		refPart := ""
 		extraRead := ""
@@ -1449,11 +3115,11 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 		}
 		if hasExcerpt {
 			if extraRead != "" {
-				return fmt.Sprintf("Previous session cold-switched due to quota exhaustion without a memory handover%s. First skim the pre-switch unflushed context below (%s if deeper context is needed); if any unsaved decisions, rules, facts, or task updates are missing from %s/, record them into %s/ while or after handling the events below.\n", refPart, extraRead, memPrefix, memPrefix)
+				return fmt.Sprintf("Previous session %s%s. First skim the pre-switch unflushed context below (%s if deeper context is needed); if any unsaved decisions, rules, facts, or task updates are missing from %s/, record them into %s/ while or after handling the events below.\n", cause, refPart, extraRead, memPrefix, memPrefix)
 			}
-			return fmt.Sprintf("Previous session cold-switched due to quota exhaustion without a memory handover. First skim the pre-switch unflushed context below; if any unsaved decisions, rules, facts, or task updates are missing from %s/, record them into %s/ while or after handling the events below.\n", memPrefix, memPrefix)
+			return fmt.Sprintf("Previous session %s. First skim the pre-switch unflushed context below; if any unsaved decisions, rules, facts, or task updates are missing from %s/, record them into %s/ while or after handling the events below.\n", cause, memPrefix, memPrefix)
 		}
-		return fmt.Sprintf("Previous session cold-switched due to quota exhaustion without a memory handover%s. If recent context is missing from %s/messages.md, %s and record any unsaved decisions, rules, facts, or task updates into %s/ while or after handling the events below.\n", refPart, memPrefix, extraRead, memPrefix)
+		return fmt.Sprintf("Previous session %s%s. If recent context is missing from %s/messages.md, %s and record any unsaved decisions, rules, facts, or task updates into %s/ while or after handling the events below.\n", cause, refPart, memPrefix, extraRead, memPrefix)
 	}
 	switch {
 	case p.Transcript != "":
@@ -1467,34 +3133,69 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 }
 
 // sessionStart is the preamble of a fresh session's first prompt.
+// Sections follow strict monotonic volatility order to preserve Turn-1..N
+// Prompt Cache efficiency:
+//  1. Slow-changing up-front files (instructions.md -> notes/index.md -> tasks/index.md)
+//  2. Live Hub authoritative anchors (<= 3.5 KiB: workers, open cards/approvals/todos, open topics)
+//  3. Deterministic topic-aware sliding window (<= 12 KiB, closed topics filtered, deduped)
+//  4. Optional one-shot cold-switch / unflushed pickup block (deduped against layer 3)
+//  5. Advisory temporary memory/handoff.md (<= 4 KiB, TTL + session validated)
 func (sp *Super) sessionStart() string {
 	sp.refreshTasksIndex()
 	rep := sp.auditMemoryBudget()
+	now := sp.now()
 
 	sp.mu.Lock()
 	var prevUnflushed *routerUnflushedPrev
 	var prevSnapshot string
+	var prevSnapshotIDs map[string]bool
 	var excludeTrigIDs map[string]bool
 	if sp.routerPrevUnflushed != nil {
 		cp := *sp.routerPrevUnflushed
 		prevUnflushed = &cp
-		if cp.Reason == routerUnflushedReasonQuotaSwitch {
+		if cp.usesTranscriptTail() {
 			excludeTrigIDs = sp.queuedRouterTriggerIDsLocked()
 		} else {
-			prevSnapshot = sp.unflushedConversationSnapshotLocked(unflushedInjectTurns, unflushedSnapshotMaxBytes)
+			prevSnapshot, prevSnapshotIDs = sp.unflushedConversationSnapshotWithIDsLocked(unflushedInjectTurns, unflushedSnapshotMaxBytes)
 		}
 	}
+	expectedHandoffSess := sp.loadLastHandoverSessionLocked()
+	hasLiveConv := sp.hasLiveConversationEntriesLocked()
+	hubAnchors := sp.buildSessionStartAnchorsLocked(now)
 	sp.mu.Unlock()
 
 	var prevExcerpt string
-	if prevUnflushed != nil {
-		if prevUnflushed.Reason == routerUnflushedReasonQuotaSwitch {
-			prevExcerpt = sp.coldSwitchTranscriptTail(prevUnflushed, excludeTrigIDs, coldSwitchTailMaxMessages, coldSwitchTailMaxBytes)
-			if prevExcerpt == "" {
-				sp.mu.Lock()
-				prevExcerpt = sp.unflushedConversationSnapshotLocked(unflushedInjectTurns, unflushedSnapshotMaxBytes)
-				sp.mu.Unlock()
+	quotaHasTranscriptTail := false
+	if prevUnflushed.usesTranscriptTail() {
+		if sp.coldSwitchTranscriptTailDedup(prevUnflushed, excludeTrigIDs, nil, coldSwitchTailMaxMessages, coldSwitchTailMaxBytes) != "" {
+			quotaHasTranscriptTail = true
+		} else {
+			sp.mu.Lock()
+			prevSnapshot, prevSnapshotIDs = sp.unflushedConversationSnapshotWithIDsLocked(unflushedInjectTurns, unflushedSnapshotMaxBytes)
+			sp.mu.Unlock()
+		}
+	}
+
+	var slidingWindow string
+	var slidingIDs map[string]bool
+	if hasLiveConv {
+		sp.mu.Lock()
+		excludeEntries := sp.queuedTriggerEntryIDsLocked()
+		if len(prevSnapshotIDs) > 0 {
+			if excludeEntries == nil {
+				excludeEntries = make(map[string]bool, len(prevSnapshotIDs))
 			}
+			for id := range prevSnapshotIDs {
+				excludeEntries[id] = true
+			}
+		}
+		slidingWindow, slidingIDs = sp.buildSessionStartSlidingWindowLocked(now, excludeEntries, sessionStartSlidingMaxBytes)
+		sp.mu.Unlock()
+	}
+
+	if prevUnflushed != nil {
+		if prevUnflushed.usesTranscriptTail() && quotaHasTranscriptTail {
+			prevExcerpt = sp.coldSwitchTranscriptTailDedup(prevUnflushed, excludeTrigIDs, slidingIDs, coldSwitchTailMaxMessages, coldSwitchTailMaxBytes)
 		} else {
 			prevExcerpt = prevSnapshot
 		}
@@ -1511,11 +3212,30 @@ func (sp *Super) sessionStart() string {
 		memPrefix = filepath.ToSlash(mdir)
 	}
 
-	inlineMem, unreadPaths := buildSessionStartInlineMemory(mdir, memPrefix, sessionStartInlineMaxFileBytes, sessionStartInlineMaxTotalBytes)
+	var inlineMem string
+	var unreadPaths []string
+	if hasLiveConv {
+		// Separate budget slot for static files so a large messages.md cannot
+		// crowd out instructions/indexes and static files cannot starve the
+		// live Hub sliding window.
+		inlineMem, unreadPaths = buildSessionStartStaticInlineMemory(mdir, memPrefix, sessionStartInlineMaxFileBytes, sessionStartInlineMaxTotalBytes)
+	} else {
+		inlineMem, unreadPaths = buildSessionStartInlineMemory(mdir, memPrefix, sessionStartInlineMaxFileBytes, sessionStartInlineMaxTotalBytes)
+	}
+
+	var handoffBlock string
+	if prevUnflushed == nil {
+		handoffBlock = sp.readValidatedHandoff(mdir, expectedHandoffSess, now)
+	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "[calico] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
-		routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix, memPrefix)
+	if hasLiveConv {
+		fmt.Fprintf(&b, "[calico] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
+			routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix)
+	} else {
+		fmt.Fprintf(&b, "[calico] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
+			routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix, memPrefix)
+	}
 	legacy := sp.legacyMemory()
 	if legacy {
 		legacyPath := "memory.md"
@@ -1535,10 +3255,19 @@ func (sp *Super) sessionStart() string {
 		}
 		b.WriteString(inlineMem)
 	}
+	if hubAnchors != "" {
+		b.WriteString(hubAnchors)
+	}
+	if slidingWindow != "" {
+		b.WriteString(slidingWindow)
+	}
 	if note := prevUnflushed.startNoteWithExcerpt(memPrefix, prevExcerpt != ""); note != "" {
 		b.WriteString(note)
 	}
 	b.WriteString(prevExcerpt)
+	if handoffBlock != "" {
+		b.WriteString(handoffBlock)
+	}
 	return b.String()
 }
 

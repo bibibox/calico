@@ -818,12 +818,12 @@ func TestSupersedeExplicitIgnoresApprovalScopeConflict(t *testing.T) {
 	}
 }
 
-// A card bound only to its payload hash is an approval too.
-func TestDupOptionsPayloadOnlyApprovalStaysOpen(t *testing.T) {
+// A card bound to its payload with no target is an approval too.
+func TestDupOptionsTargetlessApprovalStaysOpen(t *testing.T) {
 	t.Parallel()
 	sp, _, _ := newDupOptHarness(t)
 	opts := []string{"Approve", "Cancel"}
-	scope, err := normalizeApprovalScope("", "", strings.Repeat("a", 64), nil, opts)
+	scope, err := normalizeApprovalScope(approvalActionForgeComment, "", strings.Repeat("a", 64), nil, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -833,6 +833,6 @@ func TestDupOptionsPayloadOnlyApprovalStaysOpen(t *testing.T) {
 	}
 	postScopedOptCard(t, sp, "release-review", "Plain question", opts, nil, "", "")
 	if p := dupEntry(sp, card.ID).Pick; p != nil {
-		t.Fatalf("payload-only approval was superseded by a plain card: %+v", p)
+		t.Fatalf("approval without a target was superseded by a plain card: %+v", p)
 	}
 }

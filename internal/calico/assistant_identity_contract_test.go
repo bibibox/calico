@@ -567,7 +567,7 @@ assert.equal(appSrc.includes(bootMarker), true, "boot marker present in web/app.
 const expose = [
   "  window.__ID_TEST = {",
   "    saveIdentityPatch, computeReplyThreads, setReply, getReplyTo: () => replyTo, renderSuper, renderCalicoThreadsMenu,",
-  "    renderThreadDrawer, renderSuperQuoteHtml, buildSuperQuoteInfo, confirmChatDelete, renderSide,",
+  "    renderThreadDrawer, renderSuperQuoteHtml, buildSuperQuoteInfo, indexInPlaceCalicoReplies, confirmChatDelete, renderSide,",
   "    applyOnbComposer, title, histName, mountAppPanelsIfRegistered,",
   "    setSup: (s) => { sup = normSup(s); },",
   "    openDrawerOn: (rootId) => { activeThreadRoot = rootId; activeThreadAnchor = rootId; $('#thread-drawer').hidden = false; renderThreadDrawer(); },",
@@ -680,6 +680,16 @@ const searchHits = [
   assert.ok(quote({ entry: "e2", who: "Calico", text: "Hit rate is 96.4%" }, "e3", entries[2]).includes('<span class="re-who">Nexus</span>'));
   assert.ok(quote({ who: "Calico", text: "Quoted external message" }, "e_ext", { id: "e_ext", role: "user", text: "hi" }).includes('<span class="re-who">Calico</span>'));
   assert.ok(quote({ entry: "e2", who: "你选择了", text: "「继续」" }, "e_pick", { id: "e_pick", role: "user", text: "继续" }).includes('<span class="re-who">你选择了</span>'));
+
+  // A reply to a worker's event quotes the human's message with the worker on it: still the human's words.
+  const byWorker = (q) => T.buildSuperQuoteInfo(q, "e9", 0, "", null, entries, info, info);
+  assert.equal(byWorker({ entry: "e1", who: "你", worker: "wk-a", text: "Check latency" }).isWorkerQuote, false);
+  assert.equal(byWorker({ who: "wk-a", worker: "wk-a", text: "done" }).isWorkerQuote, true);
+  const inPlace = T.indexInPlaceCalicoReplies([
+    { id: "e20", role: "calico", text: "On it.", re: { entry: "e1", who: "你", worker: "wk-a" } },
+    { id: "e21", role: "calico", text: "The worker is done.", re: { entry: "e1", who: "wk-a", worker: "wk-a" } },
+  ]);
+  assert.deepEqual(inPlace.get("e1").all.map((r) => r.id), ["e20"], "a card keeps its Calico reply that names a worker");
 
   ctx.document.body.children = [];
   await T.confirmChatDelete("e2");

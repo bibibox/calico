@@ -238,6 +238,7 @@
     try {
       const result = await fetchThreadTopic("topic", topic, stillCurrent);
       if (!stillCurrent() || !result) return;
+      if (!result.latest_id) throw Object.assign(new Error("topic not found"), { status: 404 }); // workers of its own, no message to show
       if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
       DrawerShell.clearNotesOverlay();
       openThreadDrawer(result.root_id, result.latest_id, result.latest_id, { ...(ret ? { returnTo: ret } : {}), _loaded: true });

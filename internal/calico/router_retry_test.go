@@ -465,11 +465,12 @@ func TestRouterErrorPermanentSkipsRetriesWithPlainNotice(t *testing.T) {
 	ctx := context.Background()
 
 	cases := []struct {
-		name        string
-		screenLine  string
-		wantContain string
-		wantCode    string
-		forbid      []string
+		name               string
+		screenLine         string
+		wantContain        string
+		wantCode           string
+		forbid             []string
+		contextCooldownHit bool
 	}{
 		{
 			name:        "auth 401 skips retries",
@@ -486,11 +487,12 @@ func TestRouterErrorPermanentSkipsRetriesWithPlainNotice(t *testing.T) {
 			forbid:      []string{"invalid model", "nonexistent-v9", "⚠"},
 		},
 		{
-			name:        "context length exceeded skips retries",
-			screenLine:  "API Error: 400 invalid_request_error: context length exceeded",
-			wantContain: "上下文超出模型限制",
-			wantCode:    "unknown",
-			forbid:      []string{"400", "invalid_request_error", "context length exceeded"},
+			name:               "context length exceeded during cold-switch cooldown skips retries",
+			screenLine:         "API Error: 400 invalid_request_error: context length exceeded",
+			wantContain:        "上下文超出模型限制",
+			wantCode:           "unknown",
+			forbid:             []string{"400", "invalid_request_error", "context length exceeded"},
+			contextCooldownHit: true,
 		},
 	}
 
@@ -504,6 +506,9 @@ func TestRouterErrorPermanentSkipsRetriesWithPlainNotice(t *testing.T) {
 
 			sp.mu.Lock()
 			sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+			if tc.contextCooldownHit {
+				sp.routerLastContextColdSwitchAt = time.Now()
+			}
 			sp.mu.Unlock()
 
 			sp.routerSettled(ctx, "w1:p1")

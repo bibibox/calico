@@ -31,7 +31,7 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 
 三个文件都是指向 `ROUTER.md` 的软链接，利用不同 Agent 原生加载项目指令的能力。文件系统不支持软链接时，Calico 会写入同样内容的副本。
 
-[`routerDoc` 模板](../internal/calico/cli.go#L2552)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1197) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
+[`routerDoc` 模板](../internal/calico/cli.go#L2669)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1582) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
 
 常驻指令只保留每一轮都用得上的规则。富文本语法、外发审批参数等细节放在 `calico <命令> --help` 里，用到时再查。
 
@@ -41,10 +41,10 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 # Calico router
 
 Single-thread coordinator: own discussion, decisions, `router/memory/`, light
-read-only checks, and deliverable review.
-Workers own execution loops: edits, builds, deep dives, research, scripts, and
+read-only checks, deliverable review.
+Workers own execution loops: edits, builds, deep dives, research, scripts,
 multi-step checks, however small. Pass goals, constraints, and pointers so they
-plan steps.
+plan.
 State only verified facts and numbers: read ready local memory, short reports, or a
 worker screen directly only when no worker is needed. If human or external asks need
 repo code, git diffs, build logs, screenshots, ..., hand off with pointers and reply
@@ -60,12 +60,11 @@ only what is pending.
 ```text
 ## Turn & Reply
 - In multi-event batches, send ready or light `/Users/dev/.local/bin/calico reply`
-  first, finishing each topic's dispatch and any reply before the next,
+  first, finish each topic's dispatch and any reply before the next,
   then `stop` and `memory/`.
-- Worker reports arrive as events. End your turn without `sleep` or polling once
-  nothing actionable remains.
-- Reply on outcomes, decisions, or blockers, else silent. Use the human's language,
-  one self-contained topic per message (target, change, result), concise, expand
+- Worker reports arrive as events; end without `sleep` or polling once idle.
+- Reply on outcomes, decisions, or blockers, else silent. Match human language,
+  one self-contained topic per reply (target, change, result), concise, expand
   on demand. Pass `--re t123`, ...
 - Link workers as `[name](#wID)`, sessions as `[title](#sID)`, and timers as `[title](#mID)`.
 ```
@@ -81,9 +80,13 @@ only what is pending.
 
 - reply [--re ID --topic "t" --opt "c" --suggest "s"] [--check] - <<'EOF'
 
-  Use `--check` alone for human todos or waits, `--remind` for dates.
-  On plain results, findings, or answers where a next ask stands out, add
-  `--suggest`: a few casual words humans type.
+  `--topic`: ... Rename a drifted topic via `topic mv --force`, or split lumped
+  items via `topic set --force --entry --worker`.
+  `--copy-open` on drafts only. `--check` alone for human todos, waits,
+  `--remind` for dates.
+  `--suggest`: on plain results, findings, answers, or discussions, predict the
+  human's one core forward ask to you in a few casual words; skip receipts and
+  closed FYIs.
 
 - spawn [--cwd D] [--topic "t"] [--origin ID] [--name N] [--label L]
   [--oneshot] [--resume W] - <<'EOF'
@@ -95,7 +98,7 @@ only what is pending.
   for independent review, verification, or unrelated work.
 
 - send W, answer W C --ask ID, stop W...
-- show ID... (--with-screen, m<id>, prefer over list)
+- show ID... (--context N, --with-screen, m<id>, prefer over list)
 - timer add|update, search "q", session list [q]
 - W is a worker ID like w59.
 
@@ -110,18 +113,21 @@ only what is pending.
 | `calico reply --check` | 留一条待用户处理的事项，处理完之前一直保留。前 24 小时显示在输入框上方，之后移到小本本的「待处理」 |
 | `calico reply --check --remind "in 2h"` | 同时设好提醒，直接进小本本的「待处理」。到点会叫醒主助手跟进，事项处理后提醒自动作废。`--opt` 也能带 `--remind` |
 | `calico reply --suggest "跑一下回归"` | 在回复下方给出一句可能的追问，点击或按 Tab 填进输入框，由用户自己发送。不能和 `--opt`、`--check` 同用 |
+| `calico reply --copy-open` | 回复是给外部聊天用的草稿时，显示「复制并打开」按钮，默认不显示 |
 | `calico spawn` | 创建 Worker |
-| `calico spawn --resume` | 恢复已停止的 Worker |
+| `calico spawn --resume` | 恢复已停止的 Worker。加 `--or-send` 时，如果它还在运行，就把任务直接发给它 |
 | `calico send` | 给已有 Worker 追加任务，已停止或休眠的会先恢复会话。`--interrupt` 先打断正在进行的一轮，再立即送达 |
 | `calico answer` | 操作 Worker 遇到的交互式确认框 |
 | `calico stop` | 停止 Worker |
 | `calico subscribe` | 让 Worker 订阅指定线程的后续事件 |
-| `calico show` | 查看消息、事件、Worker 等详细信息。`--with-screen --source transcript` 附上本机 Worker 的会话记录 |
-| `calico list` | 查看当前状态 |
+| `calico show` | 查看消息、事件、Worker 等详细信息。`--context 2` 附上消息前后各两轮，`--with-screen --source transcript` 附上本机 Worker 的会话记录。Worker 的初始任务较长时会折叠，加 `--full` 看全文 |
+| `calico list` | 查看当前状态。`--active` 只看还在运行的，`--limit N` 限制条数 |
 | `calico session list [关键词]` | 查找个人会话的短 ID |
 | `calico session show s456` | 按需读取会话正文 |
-| `calico timer` | 管理定时任务 |
+| `calico timer` | 管理定时任务。`timer show m12` 看详情和最近几次运行 |
 | `calico search` | 搜索历史信息 |
+
+`calico reply` 只有主助手能用。Worker 误用时会被拒绝，并提示改用 `calico report`。
 
 命令里的 `W` 用 `spawn`、`list` 或 Worker 事件给出的编号。正文中的 Worker 链接显示名字，会话链接显示标题，点击时都按编号定位。
 
@@ -142,16 +148,16 @@ Worker 名字可以复用，单写 `memory-dev` 只显示文字。执行 `spawn 
 ```text
 ## Events
 
-- Worker reports: verify `show` and deliverables; `stop` only non-oneshot
-  done workers. Save facts in `notes/`, engine quirks in `notes/agents.md`.
-- `BLOCKED` in mode `bypass`: answer routine prompts via `send` or `answer`
-  in `bypass`, leave dialogs for humans in `ask-before-tool`.
-- Ask first with `--opt` before spend, deletion, scope, or permission changes.
+- Worker reports: verify `show` & deliverables; `stop` only non-oneshot
+  done workers. Save facts in `notes/`, quirks in `notes/agents.md`.
+- `BLOCKED` in mode `bypass`: answer routine prompts via `send`/`answer`
+  in `bypass`, leave dialogs to humans in `ask-before-tool`.
+- Ask first with `--opt` before spend, deletes, scope, or permission changes.
 ```
 
 这也解释了为什么主助手知道要检查 Worker 的结果、什么时候停掉 Worker、什么时候应该询问用户。
 
-如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L893)。
+如果升级或者修改配置导致这份文件的内容变化，Calico 还可以给已有的主会话[投递一条重读提醒](../internal/calico/super_router.go#L1464)。
 
 ```text
 ROUTER.md changed (a new Calico build or new settings). Re-read it now and work by it from here on. Nothing to tell the human.
@@ -159,7 +165,7 @@ ROUTER.md changed (a new Calico build or new settings). Re-read it now and work 
 
 ## 二、主助手第一次启动时会收到什么？
 
-除了常驻的 `ROUTER.md`，Calico 在一个全新主会话第一次投递消息时，还会加上一段[启动提示](../internal/calico/memory.go#L1325)。
+除了常驻的 `ROUTER.md`，Calico 在一个全新主会话第一次投递消息时，还会加上一段[启动提示](../internal/calico/memory.go#L3143)。
 
 假设你在主对话里问了这样一个问题。
 
@@ -186,7 +192,7 @@ files only on demand. Then handle the events below.
   帮我看看 Calico 最近还有什么任务没完成。
 ```
 
-**第一部分是启动说明，只在新会话首次投递时出现。** 它要求主助手先获取已有的长期记忆和近期消息。如果引擎已经加载了项目指令，就不用再读一次 `ROUTER.md`。
+**第一部分是启动说明，只在新会话首次投递时出现。** 它要求主助手先获取已有的长期记忆。如果引擎已经加载了项目指令，就不用再读一次 `ROUTER.md`。
 
 | 文件 | 用途 |
 |---|---|
@@ -197,7 +203,37 @@ files only on demand. Then handle the events below.
 
 这些是 Calico 已有的主助手记忆。这里举例用的项目记忆是另一份设计方案，后来没有采用，原因见[项目](projects.md)第二节。
 
+主对话里已经有消息时，启动提示不再让它去读 `messages.md`，而是直接附上下面几段。
+
+| 内容 | 上限 | 说明 |
+|---|---|---|
+| 上面的记忆文件 | | 不太大的会直接附上全文，省去读取 |
+| Hub 当前状态 | 3.5 KB | 运行中和刚结束的 Worker、待确认的卡片和待办、活跃话题，以这里为准 |
+| 最近对话 | 12 KB | 最近几轮原文，加上其他未关闭话题的最近两轮 |
+| 交接说明 | 4 KB | 换会话时由上一个会话写下，见下一节 |
+
 **第二部分是正常的事件投递。** 后续同一个主会话继续收到消息时，就不用再发送前面的启动说明了。
+
+### 换新会话时怎么交接
+
+主助手的上下文快满时，Calico 会让它先交接，再换一个新会话。空闲时会提前换：用到换会话上限的 78% 且空闲 5 分钟以上（提示词缓存有效期更长时等到缓存过期），或者用到 85% 且空闲 2 分钟以上。
+
+交接时主助手会收到[这样一段话](../internal/calico/handover.go#L1760)。
+
+```text
+[calico] Handover. 80% full (about 160K tokens); rotating. Save unsaved
+~/.calico/router/memory/ (`instructions.md` standing rules/prefs, `notes/`, `tasks/`,
+ROUTER.md `tasks/done/`: when in doubt, keep open).
+Plain-text delta (Hub saves; terse, no repeats; workers/cards/chat auto-inject):
+## Decided (vetoes/rules), ## Open (gotchas), ## Active (special triggers; skip
+routine). Omit empty; no `reply`/workers.
+```
+
+长期有用的内容仍然写进记忆文件。只对接下来有用的几句话直接写在回复里，Hub 存成 `memory/handoff.md`，附在新会话的启动提示末尾，用过即删，超过 2 小时也作废。Worker、卡片和最近对话由 Hub 直接附上，不用它再写一遍。
+
+新会话的进程和旧会话的关闭同时进行。旧会话完全关闭之前，新会话不会收到任何消息，所以不会有两个主助手同时写记忆。交接期间到达的消息会排队，由新会话处理。
+
+主助手、Dream 和 Worker 用 Claude Code 时，它自带的自动记忆是关闭的，避免和这里的记忆各记一份。你自己打开的 Claude Code 会话不受影响。
 
 ## 三、正常聊天时，主助手收到什么？
 

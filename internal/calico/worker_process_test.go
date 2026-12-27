@@ -642,6 +642,9 @@ func TestWorkerSettleWithRealPersistentHelperAndQuietLegitWaiting(t *testing.T) 
 	setNow(t0.Add(6 * time.Minute))
 	mockBg.setPane("wk-bg", "done", "Suite passed.\n› \n  gpt-5 · 90% left · ~/repo\n")
 	spBg.tick(ctx)
+	// Beat 1 holds silently; Beat 2 (+4s) confirms settle and wakes Router.
+	setNow(t0.Add(6*time.Minute + 4*time.Second))
+	spBg.tick(ctx)
 	spBg.mu.Lock()
 	defer spBg.mu.Unlock()
 	if spBg.st.Workers["wk-bg"].Status != workerStatusDone {

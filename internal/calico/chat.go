@@ -99,6 +99,10 @@ type transcript struct {
 	lastPlan           *Message // latest update_steps / TodoWrite / update_plan tool call across the full log
 	dropped            int      // messages trimmed off the front, so positions stay stable
 	userCount          int      // monotonic total user messages parsed in this transcript
+	turnEndUserCount   int      // userCount at the latest explicit terminal turn-completion event (end_turn / result / task_complete / turn_ended)
+	turnEndClean       bool     // true iff the latest explicit turn-end matched the current turn cleanly with no subsequent tool_use/error
+	turnEnded          bool     // the log ends on a turn's end, a background task's turn too: nothing runs on in it
+	sawExplicitTurnEnd bool     // true once any explicit turn-end event (e.g. ACP turn_end/result) was parsed from this log
 	rawAssistantCount  int      // monotonic count of raw assistant/reasoning/tool records parsed
 	lastForegroundRaw  int      // ordinal of the last raw assistant record outside a task notification
 	lastRawAssistantAt int64    // timestamp of lastForegroundRaw
@@ -181,6 +185,71 @@ func (t *transcript) noteRawAssistant(tsMs int64) {
 		t.lastForegroundRaw = t.rawAssistantCount
 		t.lastRawAssistantAt = max(t.lastRawAssistantAt, tsMs)
 	}
+}
+
+// hasRunningToolInCurrentTurn reports whether the current foreground turn
+// still has an unfinished tool call in flight.
+// runningForegroundTool: a tool call its turn waits for. A sub-agent launched
+// to run on its own stays "running" past the turn's end.
+func runningForegroundTool(m *Message) bool {
+	return m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") && !(m.Subagent != nil && m.Subagent.Background)
+}
+
+func (t *transcript) hasRunningToolInCurrentTurn() bool {
+	if t == nil {
+		return false
+	}
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m == nil {
+			continue
+		}
+		if t.turnID != "" && m.TurnID != "" && m.TurnID != t.turnID {
+			break
+		}
+		if m.Kind == "user" {
+			break
+		}
+		if m.background {
+			continue
+		}
+		if runningForegroundTool(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// currentTurnTailIsError reports whether the latest substantive foreground
+// message in the current turn is a tool error or an assistant API/error banner
+// without a clean subsequent recovery.
+func (t *transcript) currentTurnTailIsError() bool {
+	if t == nil {
+		return false
+	}
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m == nil {
+			continue
+		}
+		if t.turnID != "" && m.TurnID != "" && m.TurnID != t.turnID {
+			break
+		}
+		if m.Kind == "user" {
+			break
+		}
+		if m.Kind == "thought" || m.background {
+			continue
+		}
+		if m.Kind == "tool" {
+			return m.Error || strings.EqualFold(strings.TrimSpace(m.Status), "error")
+		}
+		if m.Kind == "assistant" {
+			return m.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(m.Text))
+		}
+		return false
+	}
+	return false
 }
 
 const (
@@ -1355,6 +1424,12 @@ func (t *transcript) add(m *Message) {
 	}
 	if m.Kind == "user" || m.Kind == "retry" {
 		t.backgroundTurn = false
+	}
+	if m.Kind == "user" || m.Kind == "retry" || m.Kind == "tool" || m.Kind == "ask" || m.Kind == "compaction" {
+		t.turnEnded = false
+		if !t.backgroundTurn {
+			t.turnEndClean = false
+		}
 	}
 	if m.Kind == "compaction" {
 		t.noteCompaction(m.StartedAt)

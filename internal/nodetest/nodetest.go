@@ -6,7 +6,9 @@
 package nodetest
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -175,16 +177,29 @@ func Run(t testing.TB, opts Options, nodeArgs ...string) ([]byte, error) {
 		baseEnv = append(baseEnv, opts.Env...)
 	}
 	cmd.Env = WithNodeMemoryLimitEnv(baseEnv, maxMB)
-	configureProcGroup(cmd)
+	pg := configureProcGroup(cmd)
 
 	var (
-		out []byte
-		err error
+		outBuf bytes.Buffer
+		errBuf bytes.Buffer
 	)
+	cmd.Stdout = &outBuf
 	if opts.StdoutOnly {
-		out, err = cmd.Output()
+		cmd.Stderr = &errBuf
 	} else {
-		out, err = cmd.CombinedOutput()
+		cmd.Stderr = &outBuf
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	err := pg.waitAndKill(cmd)
+	out := outBuf.Bytes()
+	if opts.StdoutOnly && err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) == 0 && errBuf.Len() > 0 {
+			exitErr.Stderr = errBuf.Bytes()
+		}
 	}
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("node test timed out after %s: %w", timeout, err)

@@ -701,6 +701,18 @@ func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	}
 	hq, matched := sp.humanOriginQuoteForWorkerLocked(w)
 	if hq != nil {
+		// The worker stays on it: workers of several topics may share one
+		// human message, and the reply belongs to this one's.
+		if hq.Worker == "" && w != nil {
+			hq.Worker = w.Name
+		}
+		if hq.WorkerID == "" {
+			if w != nil && w.ID != "" {
+				hq.WorkerID = w.ID
+			} else if workerID != "" {
+				hq.WorkerID = workerID
+			}
+		}
 		return hq, ""
 	}
 	if !matched && q != nil && strings.TrimSpace(q.Text) != "" {
@@ -923,6 +935,7 @@ func (sp *Super) workerProvenanceQuoteLocked(workerName, replyTopic string, expl
 		return nil, ""
 	}
 	tp := cleanTopic(replyTopic)
+	wTopic := cleanTopic(w.Topic)
 	if !explicit && tp != "" && topicsConflict(sp.workerTopicLocked(name), tp) {
 		return nil, ""
 	}
@@ -935,13 +948,19 @@ func (sp *Super) workerProvenanceQuoteLocked(workerName, replyTopic string, expl
 		}
 	}
 	if hq != nil {
-		if !explicit && tp != "" && hq.Entry != "" {
+		if !explicit && tp != "" && hq.Entry != "" && wTopic == "" {
 			if orig := sp.findEntryLocked(hq.Entry); orig != nil {
 				if topicsConflict(sp.effectiveEntryTopicDisplayLocked(orig), tp) ||
 					(isExternalEntry(orig) && sp.topicConflictsWithExternalEntryLocked(tp, orig)) {
 					return nil, ""
 				}
 			}
+		}
+		if hq.Worker == "" {
+			hq.Worker = w.Name
+		}
+		if hq.WorkerID == "" && w.ID != "" {
+			hq.WorkerID = w.ID
 		}
 		return hq, ""
 	}

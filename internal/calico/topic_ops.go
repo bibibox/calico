@@ -1767,6 +1767,8 @@ func (sp *Super) recallSnapshot(ctx context.Context, now time.Time) ([]SuperTopi
 	return all, pending7d, taskRefs, matchedTasks
 }
 
+const topicLiveCooldownWindow = 72 * time.Hour
+
 func liveTopicSignalsAndRank(g SuperTopicView, now time.Time) ([]string, int) {
 	if g.Closed {
 		return nil, 99
@@ -1799,11 +1801,12 @@ func liveTopicSignalsAndRank(g SuperTopicView, now time.Time) ([]string, int) {
 	if g.Pinned {
 		note("pinned", 6)
 	}
-	if g.Unread {
+	recent := !g.LatestAt.IsZero() && now.Sub(g.LatestAt) <= topicLiveCooldownWindow
+	if g.Unread && (len(sigs) > 0 || recent) {
 		note("unread", 7)
 	}
-	if g.Topic != "" && !g.LatestAt.IsZero() && now.Sub(g.LatestAt) <= superTopicsRecallWindow {
-		note("recent_14d", 8)
+	if g.Topic != "" && recent {
+		note("recent_72h", 8)
 	}
 	return sigs, rank
 }

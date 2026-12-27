@@ -23,7 +23,7 @@ const topicUsage = `usage: calico topic ls [--live] [--limit N] [--json]
 
 Commands:
   ls [--live]      List topics (use --live for the objective open/active recall list
-                   covering unclosed 14d topics, 7d pending cards, active workers/timers,
+                   covering unclosed 72h topics, 7d pending cards, active workers/timers,
                    pinned topics, and open memory/tasks/*.md).
   close <topic>    Archive a finished topic (auto-reopens on new messages, active workers,
                    or waiting timers; refuses topics with live workers/timers; never edits tasks/).

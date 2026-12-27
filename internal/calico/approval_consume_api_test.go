@@ -101,8 +101,8 @@ func TestApprovalActionAndPayloadValidation(t *testing.T) {
 		wantOK bool
 	}{
 		{"", "", true},
-		{"any", "", true},
-		{"external", "", true},
+		{"any", "", false},
+		{"external", "", false},
 		{"feishu_reply", "feishu_reply", true},
 		{"feishu-reply", "feishu_reply", true},
 		{"feishu", "feishu_reply", true},
@@ -414,17 +414,49 @@ func TestApprovalsConsumeLifecycleBindingsAndReplay(t *testing.T) {
 			dbStatus, dbUsedAt, dbUsedAction, dbUsedTarget, dbPayloadSHA)
 	}
 
-	// Unscoped ordinary --opt card (empty action) cannot be consumed by strict API.
-	unscopedEntry, _ := createReplyApprovalCard(t, hub, map[string]any{
+	// Ordinary --opt local decision card (no approval_action) must NOT mint any approval token.
+	rPlain, bPlain := hub.doOwner("POST", "/api/super/reply", map[string]any{
 		"text":    "Continue refactoring?",
 		"options": []string{"Continue", "Stop"},
 	})
-	unscopedAct := activateReplyApprovalCard(t, hub, unscopedEntry, "Continue")
+	if rPlain.StatusCode != http.StatusOK {
+		t.Fatalf("ordinary --opt reply: %d %s", rPlain.StatusCode, bPlain)
+	}
+	var plainOut struct {
+		Entry           string `json:"entry"`
+		ApprovalPending bool   `json:"approval_pending"`
+	}
+	if err := json.Unmarshal(bPlain, &plainOut); err != nil || plainOut.Entry == "" || plainOut.ApprovalPending {
+		t.Fatalf("ordinary --opt card must not set approval_pending: %s", bPlain)
+	}
+	if rec, ok := hub.sup.approvalStatusForEntry(plainOut.Entry); ok {
+		t.Fatalf("ordinary --opt card must not mint an approval token, got %+v", rec)
+	}
+	// Pre-upgrade active empty-action token still rejects strict plugin consume with action_mismatch.
+	legacyEmptyTok := newApprovalTokenString()
+	now := hub.sup.now()
+	hub.sup.mu.Lock()
+	legacyRec := &approvalToken{
+		Token:       legacyEmptyTok,
+		EntryID:     plainOut.Entry,
+		Thread:      mainThread,
+		Action:      "",
+		Status:      approvalStatusActive,
+		CreatedAt:   now.Add(-10 * time.Minute),
+		ActivatedAt: now.Add(-5 * time.Minute),
+		ExpiresAt:   now.Add(time.Hour),
+	}
+	if err := hub.sup.persistApprovalTokenLocked(legacyRec); err != nil {
+		hub.sup.mu.Unlock()
+		t.Fatalf("persist legacy empty token: %v", err)
+	}
+	hub.sup.approvalTokens[legacyEmptyTok] = legacyRec
+	hub.sup.mu.Unlock()
 	if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
-		"token":  unscopedAct.Token,
+		"token":  legacyEmptyTok,
 		"action": "feishu_reply",
 	}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"action_mismatch"`) {
-		t.Fatalf("unscoped token must reject strict consume with action_mismatch, got %d %s", r.StatusCode, b)
+		t.Fatalf("empty-action token must reject strict consume with action_mismatch, got %d %s", r.StatusCode, b)
 	}
 
 	// Action-only scoped token (no target/payload bound) succeeds with empty target & payload_sha256.

@@ -409,7 +409,7 @@ func removeACPPaneMeta(transcriptDir, paneID string, pid int) {
 // ---------------------------------------------------------------- JSONL transcript & formatting
 
 type acpLogEntry struct {
-	Type         string   `json:"type"` // user | assistant_chunk | thought_chunk | tool | error | usage
+	Type         string   `json:"type"` // user | assistant_chunk | thought_chunk | tool | error | usage | turn_end
 	ID           string   `json:"id,omitempty"`
 	Text         string   `json:"text,omitempty"`
 	Title        string   `json:"title,omitempty"`

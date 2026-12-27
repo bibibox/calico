@@ -1444,8 +1444,15 @@ var (
 	projectDreamLabels = []string{"calico · project dream", "calico · project dream 1", "calico · project dream 2", "calico · project dream 3"}
 )
 
+// isManagedRouterName: the router, or one still starting under a temporary
+// name (ensureRouterLaunch). A name that only starts alike is the user's.
+func isManagedRouterName(name string) bool {
+	n, next := strings.CutPrefix(name, routerName+"-next-")
+	return name == routerName || next && n != "" && strings.Trim(n, "0123456789") == ""
+}
+
 func isHubSystemName(name string) bool {
-	return name == routerName || name == dreamName || slices.Contains(projectDreamNames, name)
+	return isManagedRouterName(name) || name == dreamName || slices.Contains(projectDreamNames, name)
 }
 
 // isHubSystemPane: Calico's own router or Dream pane, or an old project

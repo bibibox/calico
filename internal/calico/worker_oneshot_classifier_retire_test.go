@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1253,7 +1254,9 @@ func TestIdempotentWaitingOneShotRetire(t *testing.T) {
 			processErr: errors.New("probe failure"),
 		}
 		sp := setupEnv(t, node, 40*time.Millisecond)
-		sp.nowFn = func() time.Time { return t0 }
+		var clkMu sync.Mutex
+		curNow := t0
+		sp.nowFn = func() time.Time { clkMu.Lock(); defer clkMu.Unlock(); return curNow }
 
 		w := &Worker{
 			Name: "wk-bg-loop", Kind: "claude", Cwd: sp.dir, Thread: mainThread,
@@ -1332,12 +1335,17 @@ func TestIdempotentWaitingOneShotRetire(t *testing.T) {
 			}
 		}
 
-		// Background clears and the probe recovers: the no-background settle
-		// path re-arms and the next grace run retires cleanly.
+		// Background clears and the probe recovers: Beat 1 holds 1 silent
+		// confirmation beat (~4s), then Beat 2 settles out of waiting, re-arms
+		// oneshot retire, and the grace run retires cleanly.
 		node.mu.Lock()
 		node.processErr = nil
 		node.panes[0].screen = quietScreen
 		node.mu.Unlock()
+		sp.testSettleWorker(context.Background(), w, false, workerStatusIdle, false)
+		clkMu.Lock()
+		curNow = t0.Add(defaultWorkerWaitingConfirmDelay)
+		clkMu.Unlock()
 		sp.testSettleWorker(context.Background(), w, false, workerStatusIdle, false)
 
 		sp.mu.Lock()

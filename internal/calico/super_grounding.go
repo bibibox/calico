@@ -1082,6 +1082,8 @@ func classifyCalicoShow(args []string) routerToolFlags {
 		"-n": true, "--lines": true, "-lines": true, "--tail": true, "-tail": true,
 		"--limit": true, "-limit": true, "--format": true, "-format": true,
 		"--since": true, "--until": true,
+		"--context": true, "-context": true, "-c": true,
+		"--source": true, "-source": true,
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]

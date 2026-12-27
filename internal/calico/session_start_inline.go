@@ -36,6 +36,14 @@ var sessionStartUpFrontRelPaths = []string{
 	"messages.md",
 }
 
+// Slow-changing up-front files inlined in their own budget slot when Hub renders
+// the live topic-aware sliding window directly in RAM/SQLite.
+var sessionStartStaticUpFrontRelPaths = []string{
+	"instructions.md",
+	"notes/index.md",
+	tasksIndexRelPath,
+}
+
 func sanitizeSessionStartInlineBody(raw []byte) string {
 	s := strings.ToValidUTF8(string(raw), "\ufffd")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -207,6 +215,18 @@ func sliceMessagesTailByEntry(raw []byte, disp string, budget int) (string, bool
 // except messages.md which slices its newest complete entries inline with a
 // full-file path pointer whenever at least one complete entry fits.
 func buildSessionStartInlineMemory(memDir, memPrefix string, maxFileBytes, maxTotalBytes int) (inlineBlock string, unreadPaths []string) {
+	return buildSessionStartInlineMemoryForPaths(memDir, memPrefix, sessionStartUpFrontRelPaths, maxFileBytes, maxTotalBytes)
+}
+
+// buildSessionStartStaticInlineMemory inlines only the slow-changing static
+// up-front files (instructions.md, notes/index.md, tasks/index.md) in a budget
+// slot separated from the dynamic Hub sliding window so a large messages.md
+// never crowds out static files and static files never starve live anchors.
+func buildSessionStartStaticInlineMemory(memDir, memPrefix string, maxFileBytes, maxTotalBytes int) (inlineBlock string, unreadPaths []string) {
+	return buildSessionStartInlineMemoryForPaths(memDir, memPrefix, sessionStartStaticUpFrontRelPaths, maxFileBytes, maxTotalBytes)
+}
+
+func buildSessionStartInlineMemoryForPaths(memDir, memPrefix string, relPaths []string, maxFileBytes, maxTotalBytes int) (inlineBlock string, unreadPaths []string) {
 	if maxFileBytes <= 0 {
 		maxFileBytes = sessionStartInlineMaxFileBytes
 	}
@@ -217,8 +237,8 @@ func buildSessionStartInlineMemory(memDir, memPrefix string, maxFileBytes, maxTo
 		memPrefix = "memory"
 	}
 	if strings.TrimSpace(memDir) == "" {
-		unreadPaths = make([]string, 0, len(sessionStartUpFrontRelPaths))
-		for _, rel := range sessionStartUpFrontRelPaths {
+		unreadPaths = make([]string, 0, len(relPaths))
+		for _, rel := range relPaths {
 			unreadPaths = append(unreadPaths, memPrefix+"/"+rel)
 		}
 		return "", unreadPaths
@@ -227,7 +247,7 @@ func buildSessionStartInlineMemory(memDir, memPrefix string, maxFileBytes, maxTo
 	var b strings.Builder
 	inlined := 0
 	totalBytes := 0
-	for _, rel := range sessionStartUpFrontRelPaths {
+	for _, rel := range relPaths {
 		disp := memPrefix + "/" + rel
 		disk := filepath.Join(memDir, filepath.FromSlash(rel))
 		fi, err := os.Stat(disk)

@@ -938,7 +938,7 @@ func TestHarness1224PluginDefaultEffortsAndPiContextWindow(t *testing.T) {
 		if tuiRouterEff != "xhigh" || !slices.Contains(tuiRouterArgs, "--think") || !slices.Contains(tuiRouterArgs, "xhigh") {
 			t.Fatalf("TUI router effort/args mismatch: eff=%q args=%v", tuiRouterEff, tuiRouterArgs)
 		}
-		if _, _, err := sp.startRouterAgent(context.Background(), "demo-tui", sp.routerLaunchPlanFor(effTUI), ""); err != nil {
+		if _, _, err := sp.startRouterAgent(context.Background(), routerName, "demo-tui", sp.routerLaunchPlanFor(effTUI), ""); err != nil {
 			t.Fatalf("startRouterAgent(demo-tui): %v", err)
 		}
 		mu.Lock()

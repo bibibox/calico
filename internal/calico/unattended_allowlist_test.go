@@ -137,7 +137,7 @@ func TestFeishuReplyUnattendedAllowlist(t *testing.T) {
 		}
 
 		// With a valid one-time approval token it still works.
-		tok := mustActivateTestApproval(t, sp)
+		tok := mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "")
 		recOK := httptest.NewRecorder()
 		mux.ServeHTTP(recOK, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply",
 			`{"chat_id":"oc_test_chat_1","reply_to_message_id":"om_msg_1","text":"hello","confirm":true,"approval_token":"`+tok+`"}`, s.token))
@@ -215,7 +215,7 @@ func TestFeishuReplyUnattendedAllowlist(t *testing.T) {
 		}
 
 		// 8) Non-allowlisted chat with valid interactive approval token still succeeds.
-		tokOther := mustActivateTestApproval(t, sp)
+		tokOther := mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "")
 		recOtherOK := httptest.NewRecorder()
 		mux.ServeHTTP(recOtherOK, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply",
 			`{"chat_id":"oc_other_chat","reply_to_message_id":"om_msg_3","text":"human approved","confirm":"`+tokOther+`"}`, s.token))
@@ -224,7 +224,14 @@ func TestFeishuReplyUnattendedAllowlist(t *testing.T) {
 		}
 
 		// 9) Explicit valid token on an allowlisted chat is still validated and consumed.
-		eTok, _ := sp.ReplyWithTopic(mainThread, "显式令牌测试", "", []string{"确认发送", "取消"}, false, nil, SourceMeta{}, false, "")
+		tokScope, err := normalizeApprovalScope(approvalActionFeishuReply, "oc_test_chat_1:om_msg_1", "", nil, []string{"确认发送", "取消"})
+		if err != nil {
+			t.Fatalf("normalizeApprovalScope: %v", err)
+		}
+		eTok, _, _, _, err := sp.postReplyWithRemind(mainThread, "显式令牌测试", "", "", []string{"确认发送", "取消"}, false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, tokScope)
+		if err != nil {
+			t.Fatalf("postReplyWithRemind: %v", err)
+		}
 		sp.mu.Lock()
 		tokAllow, okTok := sp.activateApprovalOnPickLocked(eTok.ID, "确认发送", "t-allow-tok", sp.now())
 		sp.mu.Unlock()

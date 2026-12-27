@@ -51,6 +51,21 @@ func (sp *Super) lostRouterLocked() *routerCanonicalState {
 	return &cp
 }
 
+// routerSessionUsed: something was said in lost's session, in its terminal
+// maybe, as Calico has given it nothing yet (Fresh).
+func (sp *Super) routerSessionUsed(lost *routerCanonicalState) bool {
+	if sp.s == nil || lost.Session == "" {
+		return false
+	}
+	path, format := sp.s.findTranscript(lost.Kind, "id", lost.Session, "", "")
+	if path == "" {
+		return false
+	}
+	tr := newTranscript(path, format)
+	tr.openTail()
+	return tr.userCount > 0
+}
+
 // planRouterWake decides how a woken router treats lost: the session to
 // resume natively, or "" to start fresh (after archiving lost when it cannot
 // be resumed). abort means herdr could not be checked or a router pane showed
@@ -73,6 +88,9 @@ func (sp *Super) planRouterWake(ctx context.Context, lost *routerCanonicalState,
 	if sess != "" && sp.isEndedRouterSession(lost.Kind, sess) {
 		return "", false // its handover, rotation or dream already archived it
 	}
+	if lost.Fresh && !sp.routerSessionUsed(lost) {
+		return "", false // never given anything: nothing to resume or file, and its handoff notes are the next one's
+	}
 	sameKind := lost.Kind == "" || lost.Kind == canonicalSessionKind(rkind)
 	// An unconfirmed earlier resume was lost again: never retry the same ID.
 	if sess != "" && sameKind && lost.ResumeAt.IsZero() && len(resumeArgs(rkind, sess)) > 0 {
@@ -92,7 +110,7 @@ func (sp *Super) planRouterWake(ctx context.Context, lost *routerCanonicalState,
 func (sp *Super) tryResumeRouter(lost *routerCanonicalState, rkind string, plan routerLaunchPlan, session string) (paneID string, failed bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	paneID, _, err = sp.startRouterAgent(ctx, rkind, plan, session)
+	paneID, _, err = sp.startRouterAgent(ctx, routerName, rkind, plan, session)
 	var authErr *CLIAuthRequiredError
 	if paneID == "" || errors.As(err, &authErr) || isHerdrUnavailableErr(err) {
 		return paneID, false, err

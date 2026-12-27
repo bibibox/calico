@@ -96,6 +96,25 @@ var (
 	nbInlineStripper  = strings.NewReplacer("**", "", "__", "", "`", "", "~~", "")
 )
 
+func isCalicoInternalArtifactPath(p, dataDir string) bool {
+	p = strings.TrimSpace(p)
+	dataDir = strings.TrimSpace(dataDir)
+	if p == "" || dataDir == "" {
+		return false
+	}
+	lowP := strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+	lowDir := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(dataDir)), "/"))
+	if lowDir == "" {
+		return false
+	}
+	for _, sub := range []string{"/uploads/", "/images/", "/router/memory/", "/router/dreams/"} {
+		if strings.HasPrefix(lowP, lowDir+sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func isIgnoredNotebookArtifact(p string) bool {
 	low := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
 	if low == "" || strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
@@ -103,6 +122,9 @@ func isIgnoredNotebookArtifact(p string) bool {
 	}
 	if strings.Contains(low, "/.calico/uploads/") || strings.Contains(low, "/.calico/images/") ||
 		strings.Contains(low, "/.calico/router/memory/") || strings.Contains(low, "/.calico/router/dreams/") {
+		return true
+	}
+	if isCalicoInternalArtifactPath(p, calicoDir()) {
 		return true
 	}
 	if strings.HasPrefix(low, "/api/") || strings.HasPrefix(low, "/hooks/") {
@@ -1093,9 +1115,11 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 	// 2. Today's artifacts from explicit Entry.Files and file paths mentioned in today's Calico replies.
 	var artifacts []notebookArtifact
 	seenPath := map[string]bool{}
-	addArtifact := func(rawPath string, e *Entry) {
+	addArtifact := func(rawPath string, e *Entry, attached bool) {
 		p := strings.TrimSpace(rawPath)
-		if p == "" || isIgnoredNotebookArtifact(p) {
+		internal := isIgnoredNotebookArtifact(p) || isCalicoInternalArtifactPath(p, s.calicoDataDir())
+		// An image a reply attached is kept as a copy in uploads/ (persistReplyImageFiles).
+		if p == "" || internal && !(attached && isReplySnapshotImagePath(p)) {
 			return
 		}
 		expanded := s.expand(p)
@@ -1109,6 +1133,9 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		}
 		seenPath[normKey] = true
 		name := path.Base(strings.ReplaceAll(disp, "\\", "/"))
+		if internal {
+			name = uploadPrefixRe.ReplaceAllString(name, "")
+		}
 		ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 		if ext == "" {
 			return
@@ -1138,8 +1165,12 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		if e.Role != "calico" && !(e.Role == "event" && e.Tone == "done") {
 			continue
 		}
+		copies := map[string]bool{} // of attached images, by name: the text may name the originals
 		for _, fp := range e.Files {
-			addArtifact(fp, e)
+			if isReplySnapshotImagePath(fp) {
+				copies[uploadPrefixRe.ReplaceAllString(path.Base(fp), "")] = true
+			}
+			addArtifact(fp, e, true)
 			if len(artifacts) >= maxNotebookArtifacts {
 				break
 			}
@@ -1149,10 +1180,10 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.Contains(e.Text, "/") && strings.Contains(e.Text, ".") {
 			for _, m := range nbFilePathRe.FindAllStringSubmatch(e.Text, -1) {
-				if len(m) < 2 {
+				if len(m) < 2 || copies[uploadName(path.Base(m[1]))] {
 					continue
 				}
-				addArtifact(m[1], e)
+				addArtifact(m[1], e, false)
 				if len(artifacts) >= maxNotebookArtifacts {
 					break
 				}

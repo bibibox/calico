@@ -171,10 +171,10 @@ func TestFeishuFeedbackControlledReplyGuardrailsAndSuccess(t *testing.T) {
 		body string
 	}{
 		{"missing_confirm", `{"chat_id":"oc_feedback_01","reply_to_message_id":"om_colleague_msg_42","text":"已定位"}`},
-		{"missing_reply_to", `{"chat_id":"oc_feedback_01","text":"广播消息","confirm":true,"approval_token":"` + mustActivateTestApproval(t, sp) + `"}`},
-		{"non_feedback_chat", `{"chat_id":"oc_random_group_99","reply_to_message_id":"om_any_1","text":"已定位","confirm":true,"approval_token":"` + mustActivateTestApproval(t, sp) + `"}`},
-		{"cross_chat_mismatch", `{"chat_id":"oc_feedback_02","reply_to_message_id":"om_colleague_msg_42","text":"串群测试","confirm":true,"approval_token":"` + mustActivateTestApproval(t, sp) + `"}`},
-		{"empty_text", `{"chat_id":"oc_feedback_01","reply_to_message_id":"om_colleague_msg_42","text":"   ","confirm":true,"approval_token":"` + mustActivateTestApproval(t, sp) + `"}`},
+		{"missing_reply_to", `{"chat_id":"oc_feedback_01","text":"广播消息","confirm":true,"approval_token":"` + mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "") + `"}`},
+		{"non_feedback_chat", `{"chat_id":"oc_random_group_99","reply_to_message_id":"om_any_1","text":"已定位","confirm":true,"approval_token":"` + mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "") + `"}`},
+		{"cross_chat_mismatch", `{"chat_id":"oc_feedback_02","reply_to_message_id":"om_colleague_msg_42","text":"串群测试","confirm":true,"approval_token":"` + mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "") + `"}`},
+		{"empty_text", `{"chat_id":"oc_feedback_01","reply_to_message_id":"om_colleague_msg_42","text":"   ","confirm":true,"approval_token":"` + mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "") + `"}`},
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply", tc.body, s.token))
@@ -188,7 +188,7 @@ func TestFeishuFeedbackControlledReplyGuardrailsAndSuccess(t *testing.T) {
 
 	// 3. Confirmed valid reply succeeds and sends clean text quote-reply without mutating routing.
 	recOK := httptest.NewRecorder()
-	mux.ServeHTTP(recOK, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply", `{"chat_id":"oc_feedback_01","reply_to_message_id":"om_colleague_msg_42","text":"已排查：索引缺少联合排序键，修复 PR 已提。","confirm":true,"approval_token":"`+mustActivateTestApproval(t, sp)+`"}`, s.token))
+	mux.ServeHTTP(recOK, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply", `{"chat_id":"oc_feedback_01","reply_to_message_id":"om_colleague_msg_42","text":"已排查：索引缺少联合排序键，修复 PR 已提。","confirm":true,"approval_token":"`+mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "")+`"}`, s.token))
 	if recOK.Code != http.StatusOK {
 		t.Fatalf("confirmed reply status=%d body=%s", recOK.Code, recOK.Body.String())
 	}
@@ -373,7 +373,7 @@ func TestFeishuFeedbackReplyAutoMention(t *testing.T) {
 		if err := json.Unmarshal([]byte(payload), &m); err != nil {
 			t.Fatalf("unmarshal payload: %v", err)
 		}
-		m["approval_token"] = mustActivateTestApproval(t, sp)
+		m["approval_token"] = mustActivateTestApprovalFor(t, sp, approvalActionFeishuReply, "")
 		rawPayload, _ := json.Marshal(m)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply", string(rawPayload), s.token))
@@ -586,7 +586,7 @@ echo '[]'
 		t.Fatalf("no confirm status=%d, want 400", recNoConfirm.Code)
 	}
 	recMismatch := httptest.NewRecorder()
-	mux.ServeHTTP(recMismatch, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"myforge:team/service#19","body":"LGTM","confirm":true,"approval_token":"`+mustActivateTestApproval(t, sp)+`"}`, s.token))
+	mux.ServeHTTP(recMismatch, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"myforge:team/service#19","body":"LGTM","confirm":true,"approval_token":"`+mustActivateTestApprovalFor(t, sp, approvalActionForgeComment, "")+`"}`, s.token))
 	if recMismatch.Code != http.StatusBadRequest {
 		t.Fatalf("provider mismatch status=%d, want 400", recMismatch.Code)
 	}
@@ -596,7 +596,7 @@ echo '[]'
 
 	// Confirmed GitHub comment succeeds.
 	recGH := httptest.NewRecorder()
-	mux.ServeHTTP(recGH, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"github:octo/calico#42","body":"已核对单测与边界，建议合并。","confirm":true,"approval_token":"`+mustActivateTestApproval(t, sp)+`"}`, s.token))
+	mux.ServeHTTP(recGH, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"github:octo/calico#42","body":"已核对单测与边界，建议合并。","confirm":true,"approval_token":"`+mustActivateTestApprovalFor(t, sp, approvalActionForgeComment, "")+`"}`, s.token))
 	if recGH.Code != http.StatusOK {
 		t.Fatalf("github comment status=%d body=%s", recGH.Code, recGH.Body.String())
 	}
@@ -619,14 +619,14 @@ echo '[]'
 	// Read-only PAT 403 yields clear actionable error without leaking secret.
 	forceForbidden.Store(true)
 	rec403 := httptest.NewRecorder()
-	mux.ServeHTTP(rec403, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"github:octo/calico#42","body":"retry","confirm":true,"approval_token":"`+mustActivateTestApproval(t, sp)+`"}`, s.token))
+	mux.ServeHTTP(rec403, authedReq(http.MethodPost, "/api/super/integrations/github/comment", `{"thread":"github:octo/calico#42","body":"retry","confirm":true,"approval_token":"`+mustActivateTestApprovalFor(t, sp, approvalActionForgeComment, "")+`"}`, s.token))
 	if rec403.Code != http.StatusBadRequest || !strings.Contains(rec403.Body.String(), "评论写入权限") || strings.Contains(rec403.Body.String(), testPAT) {
 		t.Fatalf("403 error handling unexpected: code=%d body=%s", rec403.Code, rec403.Body.String())
 	}
 
 	// Confirmed CLIProvider comment succeeds with multiline stdin_body.
 	recCLI := httptest.NewRecorder()
-	mux.ServeHTTP(recCLI, authedReq(http.MethodPost, "/api/super/integrations/myforge/comment", `{"thread":"myforge:team/service#19","body":"第一行建议\n第二行确认","confirm":true,"approval_token":"`+mustActivateTestApproval(t, sp)+`"}`, s.token))
+	mux.ServeHTTP(recCLI, authedReq(http.MethodPost, "/api/super/integrations/myforge/comment", `{"thread":"myforge:team/service#19","body":"第一行建议\n第二行确认","confirm":true,"approval_token":"`+mustActivateTestApprovalFor(t, sp, approvalActionForgeComment, "")+`"}`, s.token))
 	if recCLI.Code != http.StatusOK {
 		t.Fatalf("cli comment status=%d body=%s", recCLI.Code, recCLI.Body.String())
 	}

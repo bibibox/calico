@@ -3,7 +3,6 @@ package calico
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -309,6 +308,44 @@ func (sp *Super) entryExplicitTopicLocked(e *Entry) string {
 	return sp.effectiveEntryTopicDisplayLocked(e)
 }
 
+func (sp *Super) triggerExplicitTopicLocked(t *Trigger) string {
+	if t == nil || sp == nil || sp.st == nil {
+		return ""
+	}
+	if tp := cleanTopic(t.Topic); tp != "" {
+		return tp
+	}
+	if tp := sp.workerTopicForTriggerLocked(t); tp != "" {
+		return tp
+	}
+	if t.Source == "worker" || (t.Source == "system" && t.From == "watchdog") {
+		if w := sp.workerForTriggerLocked(t); w != nil && strings.TrimSpace(w.OriginEntry) != "" {
+			if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
+				if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
+					return tp
+				}
+			}
+		}
+	}
+	if t.Source == "chat" {
+		if eid := strings.TrimSpace(t.Ref); eid != "" {
+			if ref := sp.findEntryLocked(eid); ref != nil {
+				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+					return tp
+				}
+			}
+		}
+	}
+	if eid := strings.TrimSpace(t.Entry); eid != "" {
+		if ref := sp.findEntryLocked(eid); ref != nil {
+			if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+				return tp
+			}
+		}
+	}
+	return ""
+}
+
 func (sp *Super) explicitRefTopicLocked(rawID string) string {
 	id := strings.TrimPrefix(strings.TrimSpace(rawID), "#")
 	if id == "" || sp == nil || sp.st == nil {
@@ -318,56 +355,19 @@ func (sp *Super) explicitRefTopicLocked(rawID string) string {
 		return sp.entryExplicitTopicLocked(e)
 	}
 	if t := sp.findTriggerLocked(id); t != nil {
-		if tp := cleanTopic(t.Topic); tp != "" {
-			return tp
-		}
-		if tp := sp.workerTopicForTriggerLocked(t); tp != "" {
-			return tp
-		}
-		if t.Source == "worker" || (t.Source == "system" && t.From == "watchdog") {
-			if w := sp.workerForTriggerLocked(t); w != nil && strings.TrimSpace(w.OriginEntry) != "" {
-				if orig := sp.findEntryLocked(w.OriginEntry); orig != nil {
-					if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
-						return tp
-					}
-				}
-			}
-		}
-		if t.Source == "chat" {
-			if eid := strings.TrimSpace(t.Ref); eid != "" {
-				if ref := sp.findEntryLocked(eid); ref != nil {
-					if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
-						return tp
-					}
-				}
-			}
-		}
-		if eid := strings.TrimSpace(t.Entry); eid != "" {
-			if ref := sp.findEntryLocked(eid); ref != nil {
-				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
-					return tp
-				}
-			}
-		}
+		return sp.triggerExplicitTopicLocked(t)
 	}
 	return ""
 }
 
 // explicitReplyTargetTopicLocked resolves the existing explicit topic that an
-// accepted --re reference already belongs to. Returns "" when the referenced
-// entry/trigger is untagged so normal new-topic naming keeps working.
+// accepted --re reference already belongs to (preferring a referenced worker's
+// own topic over its shared OriginEntry). Returns "" when untagged.
 func (sp *Super) explicitReplyTargetTopicLocked(re *Quote, effReID string, originChain []string, now time.Time) string {
 	if sp == nil || sp.st == nil {
 		return ""
 	}
 	if re != nil {
-		if eid := strings.TrimSpace(re.Entry); eid != "" {
-			if ref := sp.findEntryLocked(eid); ref != nil {
-				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
-					return tp
-				}
-			}
-		}
 		if wn := strings.TrimSpace(re.Worker); wn != "" {
 			if w := sp.workerForQuoteLocked(re, now); w != nil {
 				if tp := sp.workerTopicLocked(w.Name); tp != "" {
@@ -377,6 +377,13 @@ func (sp *Super) explicitReplyTargetTopicLocked(re *Quote, effReID string, origi
 					if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
 						return tp
 					}
+				}
+			}
+		}
+		if eid := strings.TrimSpace(re.Entry); eid != "" {
+			if ref := sp.findEntryLocked(eid); ref != nil {
+				if tp := sp.entryExplicitTopicLocked(ref); tp != "" {
+					return tp
 				}
 			}
 		}
@@ -395,6 +402,9 @@ func (sp *Super) explicitSpawnOriginTopicLocked(explicitOrigin, originEntry stri
 	if sp == nil || sp.st == nil {
 		return ""
 	}
+	if tp := sp.explicitRefTopicLocked(explicitOrigin); tp != "" {
+		return tp
+	}
 	if originEntry = strings.TrimSpace(originEntry); originEntry != "" {
 		if orig := sp.findEntryLocked(originEntry); orig != nil {
 			if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
@@ -402,30 +412,32 @@ func (sp *Super) explicitSpawnOriginTopicLocked(explicitOrigin, originEntry stri
 			}
 		}
 	}
-	return sp.explicitRefTopicLocked(explicitOrigin)
+	return ""
 }
 
-// resolveSpawnTopicWithGuardLocked resolves a spawned worker's topic while
-// locking explicit --origin / --re references that already belong to a topic so
-// a conflicting --topic cannot silently drift the worker into another topic.
-func (sp *Super) resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic string) (string, string) {
+// resolveSpawnTopicLocked resolves a spawned worker's topic:
+//   - An explicit --topic is always respected (canonicalizing case-only matches
+//     with an explicit --origin's existing topic), so parallel spawns sharing
+//     one --origin can fan out into distinct topics without losing origin_entry.
+//   - When --topic is omitted, inherit from an explicit --origin (entry, child,
+//     chat/worker/timer trigger), then --resume prior worker topic, then the
+//     unambiguous active turn topic (so follow-up spawns in a single-worker turn
+//     inherit that worker's topic rather than a shared origin_entry's first topic),
+//     then any auto-captured originEntry's topic.
+func (sp *Super) resolveSpawnTopicLocked(thread, name, by, resume, explicitOrigin, originEntry, explicitTopic string) string {
 	reqTP := cleanTopic(explicitTopic)
+	var explicitOriginTopic string
 	if strings.TrimSpace(explicitOrigin) != "" {
-		if locked := sp.explicitSpawnOriginTopicLocked(explicitOrigin, originEntry); locked != "" {
-			if reqTP != "" && topicsConflict(locked, reqTP) {
-				warn := fmt.Sprintf("--origin %s already belongs to topic %q; kept %q and ignored --topic %q",
-					strings.TrimSpace(explicitOrigin), locked, locked, reqTP)
-				return locked, warn
-			}
-			return locked, ""
-		}
+		explicitOriginTopic = sp.explicitSpawnOriginTopicLocked(explicitOrigin, originEntry)
 	}
-	return sp.resolveSpawnTopicLocked(name, resume, originEntry, reqTP), ""
-}
-
-func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopic string) string {
-	if tp := cleanTopic(explicitTopic); tp != "" {
-		return tp
+	if reqTP != "" {
+		if explicitOriginTopic != "" && !topicsConflict(explicitOriginTopic, reqTP) {
+			return explicitOriginTopic
+		}
+		return reqTP
+	}
+	if explicitOriginTopic != "" {
+		return explicitOriginTopic
 	}
 	if resume != "" {
 		if old := sp.st.Workers[name]; old != nil {
@@ -446,7 +458,15 @@ func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopi
 			return cleanTopic(best.Topic)
 		}
 	}
-	if originEntry != "" {
+	turnAmbiguous := false
+	if strings.TrimSpace(explicitOrigin) == "" && (by == "" || isRouterCreatedBy(by)) {
+		if turnTopic, amb := sp.captureActiveSpawnTopicLocked(thread); turnTopic != "" {
+			return turnTopic
+		} else if amb {
+			turnAmbiguous = true
+		}
+	}
+	if !turnAmbiguous && originEntry != "" {
 		if orig := sp.findEntryLocked(originEntry); orig != nil {
 			if tp := sp.entryExplicitTopicLocked(orig); tp != "" {
 				return tp
@@ -456,9 +476,84 @@ func (sp *Super) resolveSpawnTopicLocked(name, resume, originEntry, explicitTopi
 	return ""
 }
 
+// captureActiveSpawnTopicLocked resolves the unambiguous topic of the Router's
+// active/latest delivered turn on thread for omitted-topic spawns, preferring
+// each trigger's worker/timer topic over any shared OriginEntry. Returns
+// ("", true) when the active batch on thread spans conflicting topics or
+// untagged triggers so resolveSpawnTopicLocked does not guess from originEntry.
+func (sp *Super) captureActiveSpawnTopicLocked(thread string) (string, bool) {
+	if sp == nil || sp.st == nil {
+		return "", false
+	}
+	wantThread := normalizeThreadID(thread)
+	isActionableOnThread := func(t *Trigger) bool {
+		if t == nil || t.Status == "ignored" || t.Source == "router" {
+			return false
+		}
+		if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+			return false
+		}
+		if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+			return false
+		}
+		return normalizeThreadID(t.Thread) == wantThread
+	}
+	if len(sp.routerTurnTriggers) > 0 {
+		if tp := sp.captureActiveTurnTopicLocked(thread); tp != "" {
+			return tp, false
+		}
+		for _, tid := range sp.routerTurnTriggers {
+			if isActionableOnThread(sp.findTriggerLocked(tid)) {
+				return "", true
+			}
+		}
+	}
+	var latestDelivered *Trigger
+	var uniqueQueued string
+	queuedAmbiguous := false
+	queuedHasUntagged := false
+	hasQueued := false
+	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+		t := sp.st.Triggers[i]
+		if !isActionableOnThread(t) {
+			continue
+		}
+		if t.Status == "delivered" {
+			latestDelivered = t
+			break
+		}
+		if t.Status == "queued" {
+			hasQueued = true
+			if tp := sp.triggerExplicitTopicLocked(t); tp != "" {
+				if uniqueQueued == "" {
+					uniqueQueued = tp
+				} else if topicsConflict(uniqueQueued, tp) {
+					queuedAmbiguous = true
+				}
+			} else {
+				queuedHasUntagged = true
+			}
+		}
+	}
+	if latestDelivered != nil {
+		if tp := sp.triggerExplicitTopicLocked(latestDelivered); tp != "" {
+			return tp, false
+		}
+		return "", true
+	}
+	if hasQueued {
+		if !queuedAmbiguous && !queuedHasUntagged && uniqueQueued != "" {
+			return uniqueQueued, false
+		}
+		return "", true
+	}
+	return "", false
+}
+
 // bindEntryTopicLocked attaches topic to an existing user/calico entry only
-// when it has no explicit topic yet. Uses copy-on-write on sp.st.Entries so
-// concurrent JSON marshaling of a previous superView stays race-free.
+// when it has no explicit topic yet and does not already inherit a conflicting
+// topic from an ancestor. Uses copy-on-write on sp.st.Entries so concurrent
+// JSON marshaling of a previous superView stays race-free.
 func (sp *Super) bindEntryTopicLocked(eid, topic string) bool {
 	return sp.bindEntryTopicWithRecedeLocked(eid, topic, true)
 }
@@ -475,6 +570,9 @@ func (sp *Super) bindEntryTopicWithRecedeLocked(eid, topic string, allowRecede b
 			continue
 		}
 		if (e.Role != "user" && e.Role != "calico") || cleanTopic(e.Topic) != "" {
+			return false
+		}
+		if inherited := sp.entryExplicitTopicLocked(e); inherited != "" && topicsConflict(inherited, topic) {
 			return false
 		}
 		cp := *e
@@ -495,6 +593,9 @@ func (sp *Super) bindEntryTopicWithRecedeLocked(eid, topic string, allowRecede b
 	if sp.db != nil {
 		if e := loadEntryByID(sp.db, eid); e != nil {
 			if (e.Role != "user" && e.Role != "calico") || cleanTopic(e.Topic) != "" {
+				return false
+			}
+			if inherited := sp.entryExplicitTopicLocked(e); inherited != "" && topicsConflict(inherited, topic) {
 				return false
 			}
 			e.Topic = topic
@@ -1035,10 +1136,7 @@ func (sp *Super) captureActiveTurnTopicLocked(thread string) string {
 		if normalizeThreadID(t.Thread) != wantThread {
 			return ""
 		}
-		tp := cleanTopic(t.Topic)
-		if tp == "" && (t.Source == "worker" || (t.Source == "system" && t.From == "watchdog")) {
-			tp = sp.workerEventTopicLocked(t.Source, t.From, t.Ref)
-		}
+		tp := sp.triggerExplicitTopicLocked(t)
 		if tp == "" {
 			if eid := sp.entryOriginFromTriggerLocked(t, 0); eid != "" {
 				if e := sp.findEntryLocked(eid); e != nil {
@@ -2181,7 +2279,11 @@ func buildTopicGroups(es []*Entry, workers map[string]*Worker) []SuperTopicView 
 		if direct := cleanTopic(m.Topic); direct != "" {
 			return direct
 		}
-		if repW := workerReportOf[m.ID]; repW != "" {
+		repW := workerReportOf[m.ID]
+		if repW == "" {
+			repW = replyQuoteWorker(m)
+		}
+		if repW != "" {
 			if w := workers[repW]; w != nil && workerStartedAfterEvent(w, quotedWorkerEventAt(m.Re, m.At, lookupEntry), lookupEntry) {
 				return ""
 			}
@@ -2928,8 +3030,12 @@ func (sp *Super) reviveClosedTopicForEntryLocked(e *Entry) bool {
 			break
 		}
 		seen[pid] = true
+		next := sp.findEntryLocked(pid)
+		if tp != "" && next != nil && topicsConflict(sp.effectiveEntryTopicDisplayLocked(next), tp) {
+			break
+		}
 		rootID = pid
-		cur = sp.findEntryLocked(pid)
+		cur = next
 	}
 	return sp.reviveClosedTopicLocked(tp, rootID, e.ID, false)
 }

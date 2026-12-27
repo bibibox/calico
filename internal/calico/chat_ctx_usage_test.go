@@ -454,7 +454,7 @@ func TestClaudeStatusLineLaunch(t *testing.T) {
 		mu.Lock()
 		n := len(started)
 		mu.Unlock()
-		if _, _, err := router.startRouterAgent(context.Background(), "claude", routerLaunchPlan{}, statusLineSess); err != nil {
+		if _, _, err := router.startRouterAgent(context.Background(), routerName, "claude", routerLaunchPlan{}, statusLineSess); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()
@@ -483,7 +483,7 @@ func TestClaudeStatusLineLaunch(t *testing.T) {
 		mu.Lock()
 		n := len(typed)
 		mu.Unlock()
-		if _, _, err := router.startRouterAgent(context.Background(), "claude", routerLaunchPlan{}, statusLineSess); err != nil {
+		if _, _, err := router.startRouterAgent(context.Background(), routerName, "claude", routerLaunchPlan{}, statusLineSess); err != nil {
 			t.Fatal(err)
 		}
 		mu.Lock()

@@ -610,6 +610,87 @@ func TestParseAndFetchPiModels(t *testing.T) {
 	if !strings.Contains(string(b), `"efforts":[]`) {
 		t.Fatalf("non-thinking pi model JSON = %s, want efforts:[]", string(b))
 	}
+
+	// Regression: pi >=0.73 prints --list-models to stderr, and gateway providers
+	// (e.g. OpenRouter / local proxies) use slashed model IDs such as
+	// defaultProvider="gateway", defaultModel="openai/gpt-5".
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte(`{"defaultProvider":"gateway","defaultModel":"openai/gpt-5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderrScript := "#!/bin/sh\nif [ \"$1\" != \"--list-models\" ] || [ \"$2\" != \"--offline\" ]; then exit 2; fi\n" +
+		"printf 'warning: cache stale using local yes no\\n" +
+		"provider  model                   context  max-out  thinking  images\\n" +
+		"gateway   openai/gpt-5            200K     64K      yes       yes\\n" +
+		"gateway   deepseek/deepseek-chat  128K     8K       no        no\\n' >&2\n"
+	if err := writeExecFile(fakeBin, []byte(stderrScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info2 := &ModelInfo{Kind: "pi", Efforts: allEfforts}
+	s.piModels(ctx, info2)
+	if info2.Default != "gateway/openai/gpt-5" {
+		t.Fatalf("piModels default with slashed gateway model = %q, want gateway/openai/gpt-5", info2.Default)
+	}
+	if len(info2.Models) != 2 || info2.Models[0].ID != "gateway/openai/gpt-5" || info2.Models[1].ID != "gateway/deepseek/deepseek-chat" {
+		t.Fatalf("piModels from stderr = %+v", info2.Models)
+	}
+	if !reflect.DeepEqual(info2.Efforts, piEfforts) {
+		t.Fatalf("piModels matched default efforts = %#v, want %#v", info2.Efforts, piEfforts)
+	}
+
+	// Regression: thinking=no default model should expose explicit empty efforts.
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte(`{"defaultProvider":"gateway","defaultModel":"deepseek/deepseek-chat"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	infoNoThink := &ModelInfo{Kind: "pi", Efforts: allEfforts}
+	s.piModels(ctx, infoNoThink)
+	if infoNoThink.Default != "gateway/deepseek/deepseek-chat" {
+		t.Fatalf("piModels thinking=no default = %q, want gateway/deepseek/deepseek-chat", infoNoThink.Default)
+	}
+	if infoNoThink.Efforts == nil || len(infoNoThink.Efforts) != 0 {
+		t.Fatalf("piModels thinking=no efforts = %#v, want explicit empty slice", infoNoThink.Efforts)
+	}
+
+	// Regression: stderr warning lines must not pollute a valid stdout model table,
+	// including 6-column warnings whose trailing columns are not booleans.
+	mixedScript := "#!/bin/sh\nif [ \"$1\" != \"--list-models\" ] || [ \"$2\" != \"--offline\" ]; then exit 2; fi\n" +
+		"printf 'warn fake-model 128K 8K maybe unknown\\n" +
+		"notice loading cache file yes no\\n" +
+		"warning: deprecated offline flag enabled true\\n' >&2\n" +
+		"printf 'provider   model              context  max-out  thinking  images\\n" +
+		"anthropic  claude-sonnet-4-5  200K     64K      yes       yes\\n'\n"
+	if err := writeExecFile(fakeBin, []byte(mixedScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte(`{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-4-5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	infoMixed := &ModelInfo{Kind: "pi", Efforts: allEfforts}
+	s.piModels(ctx, infoMixed)
+	if len(infoMixed.Models) != 1 || infoMixed.Models[0].ID != "anthropic/claude-sonnet-4-5" {
+		t.Fatalf("piModels mixed stdout/stderr = %+v, want only anthropic/claude-sonnet-4-5", infoMixed.Models)
+	}
+
+	// Regression: self-prefixed provider model IDs (e.g. nvidia/nvidia/...).
+	if err := os.WriteFile(filepath.Join(piDir, "settings.json"), []byte(`{"defaultProvider":"nvidia","defaultModel":"nvidia/llama-3.1-nemotron-70b-instruct"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nvidiaScript := "#!/bin/sh\nif [ \"$1\" != \"--list-models\" ] || [ \"$2\" != \"--offline\" ]; then exit 2; fi\n" +
+		"printf 'provider  model                                   context  max-out  thinking  images\\n" +
+		"nvidia    nvidia/llama-3.1-nemotron-70b-instruct  128K     8K       no        no\\n'\n"
+	if err := writeExecFile(fakeBin, []byte(nvidiaScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	infoNvidia := &ModelInfo{Kind: "pi", Efforts: allEfforts}
+	s.piModels(ctx, infoNvidia)
+	if infoNvidia.Default != "nvidia/nvidia/llama-3.1-nemotron-70b-instruct" {
+		t.Fatalf("piModels self-prefixed default = %q, want nvidia/nvidia/llama-3.1-nemotron-70b-instruct", infoNvidia.Default)
+	}
+	if infoNvidia.Efforts == nil || len(infoNvidia.Efforts) != 0 {
+		t.Fatalf("piModels self-prefixed thinking=no efforts = %#v, want explicit empty slice", infoNvidia.Efforts)
+	}
+	if infoNvidia.ContextWindow != 128000 {
+		t.Fatalf("piModels self-prefixed ContextWindow = %d, want 128000", infoNvidia.ContextWindow)
+	}
 }
 
 func TestParseAndFetchOmpModels(t *testing.T) {

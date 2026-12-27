@@ -259,7 +259,7 @@
     return reUrl ? { url: reUrl, label: cleanSourceBadgeLabel(re.source_label), handoff: !!re.source_handoff, inherited: true } : null;
   }
   function resolveCopyOpenTarget(e, entryById = null) {
-    if (!e || e.no_copy_open === true) return null;
+    if (!e || e.copy_open !== true || e.no_copy_open === true) return null;
     return resolveEntrySourceTarget(e, entryById);
   }
   var _copyOpenUsedList = null;

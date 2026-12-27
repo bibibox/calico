@@ -423,7 +423,7 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 			rotatePct: 0,
 			usage:     ctxUsage{Used: 120000, Window: 512000, AutoCompactWindow: 200000},
 			wantCap:   150000,
-			wantMeter: "ctx 80% (120k/150k) · workers 0",
+			wantMeter: "ctx 80% (120k/150k) · workers 0 · rotating soon",
 		},
 		{
 			name:      "disabled_rotate_pct_negative_falls_back_to_window",
@@ -444,7 +444,7 @@ func TestSnapshotRouterMeterLockedRotateCapScenarios(t *testing.T) {
 			rotatePct: 0,
 			usage:     ctxUsage{Used: 278000, Window: 512000},
 			wantCap:   272000,
-			wantMeter: "ctx 102% (278k/272k) · workers 0",
+			wantMeter: "ctx 102% (278k/272k) · workers 0 · rotating soon",
 		},
 		{
 			name:      "fresh_turn_suppresses_ctx_and_cap",

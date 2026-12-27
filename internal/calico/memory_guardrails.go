@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -34,7 +35,117 @@ const (
 	taskSoftWarnBytes         = 2 * taskFileBudget // 8 KiB per open tasks/<slug>.md
 	instructionsSoftWarnBytes = 8 << 10            // 8 KiB soft line for instructions.md
 	handoverFatTasksMaxNamed  = 10
+
+	// Point-in-time in-memory capture limits for async handover git snapshots.
+	// Memory directories are typically 20-500 KiB, so capturing bytes in RAM
+	// takes <1ms and isolates the async git commit from concurrent edits.
+	memorySnapshotMaxFrozenFileBytes  = 4 << 20
+	memorySnapshotMaxFrozenTotalBytes = 16 << 20
 )
+
+type memorySnapshotJob struct {
+	message string
+	files   map[string][]byte
+	frozen  bool
+}
+
+func isMemorySnapshotExcludedName(name string) bool {
+	if name == "" || name == ".DS_Store" || strings.HasPrefix(name, ".calico-sync-") {
+		return true
+	}
+	low := strings.ToLower(name)
+	for _, suf := range []string{".tmp", ".temp", ".swp", ".swo"} {
+		if strings.HasSuffix(low, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// captureMemorySnapshotFiles reads a point-in-time copy of regular non-temp
+// files under memDir into RAM within bounded caps. Returns (nil, false) when
+// the tree exceeds the in-memory cap so callers can fall back to live memDir.
+func captureMemorySnapshotFiles(memDir string) (map[string][]byte, bool) {
+	files := map[string][]byte{}
+	var total int64
+	exceeded := false
+	err := filepath.WalkDir(memDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if os.IsNotExist(walkErr) {
+				return nil
+			}
+			return walkErr
+		}
+		if p == memDir {
+			return nil
+		}
+		name := d.Name()
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			if name == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() || isMemorySnapshotExcludedName(name) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Size() > memorySnapshotMaxFrozenFileBytes || total+info.Size() > memorySnapshotMaxFrozenTotalBytes {
+			exceeded = true
+			return fs.SkipAll
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if int64(len(data)) > memorySnapshotMaxFrozenFileBytes || total+int64(len(data)) > memorySnapshotMaxFrozenTotalBytes {
+			exceeded = true
+			return fs.SkipAll
+		}
+		rel, err := filepath.Rel(memDir, p)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = data
+		total += int64(len(data))
+		return nil
+	})
+	if err != nil || exceeded {
+		return nil, false
+	}
+	return files, true
+}
+
+func materializeMemorySnapshotWorkTree(files map[string][]byte) (string, error) {
+	tmpDir, err := os.MkdirTemp("", "calico-memsnap-*")
+	if err != nil {
+		return "", err
+	}
+	for rel, data := range files {
+		dst := filepath.Join(tmpDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return "", err
+		}
+		if err := os.WriteFile(dst, data, 0o600); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return "", err
+		}
+	}
+	return tmpDir, nil
+}
 
 var (
 	memoryHistoryLocksMu sync.Mutex
@@ -152,6 +263,91 @@ func ensureMemoryHistoryRepo(ctx context.Context, gitBin, gitDir, memDir string,
 	return nil
 }
 
+// waitMemorySnapshots blocks until all queued/in-flight async memory history
+// snapshots complete or ctx is canceled, preserving strict chronological order
+// before synchronous Dream snapshots or teardown.
+func (sp *Super) waitMemorySnapshots(ctx context.Context) {
+	if sp == nil {
+		return
+	}
+	if ctx == nil || ctx.Done() == nil {
+		sp.memSnapshotWG.Wait()
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		sp.memSnapshotWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// snapshotMemoryHistoryAsync captures a fast (<1ms) point-in-time snapshot of
+// router/memory/ and commits it asynchronously on a serialized FIFO worker so
+// handover never blocks on Git subprocess forks.
+func (sp *Super) snapshotMemoryHistoryAsync(message string) {
+	if sp == nil || strings.TrimSpace(sp.dir) == "" {
+		return
+	}
+	memDir := sp.memDir()
+	fi, err := os.Stat(memDir)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	gitBin, err := sp.lookupMemorySnapshotGit()
+	if err != nil || strings.TrimSpace(gitBin) == "" {
+		log.Printf("memory history snapshot (%s): skipped (git unavailable: %v)", strings.TrimSpace(message), err)
+		return
+	}
+	files, frozen := captureMemorySnapshotFiles(memDir)
+	job := memorySnapshotJob{
+		message: strings.TrimSpace(message),
+		files:   files,
+		frozen:  frozen,
+	}
+	sp.memSnapshotMu.Lock()
+	sp.memSnapshotQueue = append(sp.memSnapshotQueue, job)
+	sp.memSnapshotWG.Add(1)
+	startWorker := !sp.memSnapshotRunning
+	if startWorker {
+		sp.memSnapshotRunning = true
+	}
+	sp.memSnapshotMu.Unlock()
+	if startWorker {
+		go sp.drainMemorySnapshotQueue()
+	}
+}
+
+func (sp *Super) drainMemorySnapshotQueue() {
+	for {
+		sp.memSnapshotMu.Lock()
+		if len(sp.memSnapshotQueue) == 0 {
+			sp.memSnapshotRunning = false
+			sp.memSnapshotMu.Unlock()
+			return
+		}
+		job := sp.memSnapshotQueue[0]
+		sp.memSnapshotQueue = sp.memSnapshotQueue[1:]
+		sp.memSnapshotMu.Unlock()
+
+		func() {
+			defer sp.memSnapshotWG.Done()
+			if job.frozen {
+				tmpDir, err := materializeMemorySnapshotWorkTree(job.files)
+				if err == nil {
+					defer os.RemoveAll(tmpDir)
+					sp.snapshotMemoryHistoryFromWorkTree(context.Background(), tmpDir, job.message)
+					return
+				}
+			}
+			sp.snapshotMemoryHistoryFromWorkTree(context.Background(), sp.memDir(), job.message)
+		}()
+	}
+}
+
 // snapshotMemoryHistory records a local hidden Git snapshot of router/memory/
 // inside router/.memory-history.git whenever actual staged diffs exist.
 // Missing git or any subprocess failure degrades silently with a log entry and
@@ -160,8 +356,18 @@ func (sp *Super) snapshotMemoryHistory(ctx context.Context, message string) bool
 	if sp == nil || strings.TrimSpace(sp.dir) == "" {
 		return false
 	}
-	memDir := sp.memDir()
-	fi, err := os.Stat(memDir)
+	sp.waitMemorySnapshots(ctx)
+	return sp.snapshotMemoryHistoryFromWorkTree(ctx, sp.memDir(), message)
+}
+
+func (sp *Super) snapshotMemoryHistoryFromWorkTree(ctx context.Context, workTree, message string) bool {
+	if sp == nil || strings.TrimSpace(sp.dir) == "" {
+		return false
+	}
+	if _, err := os.Stat(sp.memDir()); err != nil {
+		return false
+	}
+	fi, err := os.Stat(workTree)
 	if err != nil || !fi.IsDir() {
 		return false
 	}
@@ -185,6 +391,12 @@ func (sp *Super) snapshotMemoryHistory(ctx context.Context, message string) bool
 	repoMu.Lock()
 	defer repoMu.Unlock()
 
+	// Re-check router/memory existence under repoMu so teardown does not recreate
+	// .memory-history.git after a temporary directory has already been removed.
+	if _, err := os.Stat(sp.memDir()); err != nil {
+		return false
+	}
+
 	// Clear orphaned index.lock / HEAD.lock left by a hard-killed process.
 	for _, lockName := range []string{"index.lock", "HEAD.lock"} {
 		lockPath := filepath.Join(gitDir, lockName)
@@ -194,18 +406,18 @@ func (sp *Super) snapshotMemoryHistory(ctx context.Context, message string) bool
 	}
 
 	env := memoryGitEnv()
-	if err := ensureMemoryHistoryRepo(cctx, gitBin, gitDir, memDir, env); err != nil {
+	if err := ensureMemoryHistoryRepo(cctx, gitBin, gitDir, workTree, env); err != nil {
 		log.Printf("memory history snapshot (%s): %v", msg, err)
 		return false
 	}
 
-	baseArgs := []string{"--git-dir=" + gitDir, "--work-tree=" + memDir}
-	if out, err := runMemoryGit(cctx, gitBin, memDir, env, append(slices.Clone(baseArgs), "add", "-A", "--", ".")...); err != nil {
+	baseArgs := []string{"--git-dir=" + gitDir, "--work-tree=" + workTree}
+	if out, err := runMemoryGit(cctx, gitBin, workTree, env, append(slices.Clone(baseArgs), "add", "-A", "--", ".")...); err != nil {
 		log.Printf("memory history snapshot (%s): git add: %v (%s)", msg, err, strings.TrimSpace(string(out)))
 		return false
 	}
 
-	diffOut, diffErr := runMemoryGit(cctx, gitBin, memDir, env, append(slices.Clone(baseArgs), "diff", "--cached", "--quiet")...)
+	diffOut, diffErr := runMemoryGit(cctx, gitBin, workTree, env, append(slices.Clone(baseArgs), "diff", "--cached", "--quiet")...)
 	if diffErr == nil {
 		// Exit 0: staged tree matches HEAD (or empty index on unborn HEAD).
 		return false
@@ -221,7 +433,7 @@ func (sp *Super) snapshotMemoryHistory(ctx context.Context, message string) bool
 		"-c", "core.hooksPath="+os.DevNull,
 		"commit", "--no-verify", "--no-gpg-sign", "-q", "-m", msg,
 	)
-	if out, err := runMemoryGit(cctx, gitBin, memDir, env, commitArgs...); err != nil {
+	if out, err := runMemoryGit(cctx, gitBin, workTree, env, commitArgs...); err != nil {
 		log.Printf("memory history snapshot (%s): git commit: %v (%s)", msg, err, strings.TrimSpace(string(out)))
 		return false
 	}

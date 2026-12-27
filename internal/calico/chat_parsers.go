@@ -126,7 +126,7 @@ func isClaudeBackgroundEnvelope(text string) bool {
 func (t *transcript) startClaudeBackgroundTurn(tsMs int64, text string, sent int64) (changed bool) {
 	t.finishRunningThoughts(tsMs)
 	t.lastID = ""
-	t.backgroundTurn = true
+	t.backgroundTurn, t.turnEnded = true, false
 	key := strings.TrimSpace(text)
 	if q := t.enqueued[key]; len(q) > 0 {
 		i := 0
@@ -346,6 +346,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 		IsMeta            bool            `json:"isMeta"`
 		IsCompactSummary  bool            `json:"isCompactSummary"`
 		IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+		IsError           bool            `json:"is_error"`
 		Sidechain         bool            `json:"isSidechain"`
 		ParentUUID        *string         `json:"parentUuid"`
 		Operation         string          `json:"operation"` // queue-operation: enqueue, remove…
@@ -437,6 +438,19 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if e.Subtype == "model_refusal_fallback" && e.Direction == "retry" {
 		return t.refused(tsMs, e.FallbackModel)
 	}
+	if e.Type == "system" && strings.EqualFold(strings.TrimSpace(e.Subtype), "turn_duration") {
+		t.turnEnded = true
+		if t.backgroundTurn {
+			return false
+		}
+		if !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
+		return false
+	}
 	if e.Type == "system" { // around a compaction's summary: its size before, and after it that no one was there
 		if e.CompactMetadata != nil {
 			t.preTokens = e.CompactMetadata.PreTokens
@@ -447,6 +461,21 @@ func (t *transcript) claudeLine(line []byte) bool {
 		}
 		return false
 	}
+	if e.Type == "result" {
+		t.turnEnded = true
+		if t.backgroundTurn {
+			return false
+		}
+		subLow := strings.ToLower(strings.TrimSpace(e.Subtype))
+		if !e.IsError && !strings.HasPrefix(subLow, "error") && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
+		return false
+	}
+
 	if len(e.Message.Content) == 0 {
 		if e.Type == "assistant" {
 			t.noteRawAssistant(tsMs)
@@ -594,6 +623,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 		}
 		json.Unmarshal(e.Message.Content, &blocks)
 		changed := false
+		sawToolUse := false
 		for bi, b := range blocks {
 			switch b.Type {
 			case "thinking":
@@ -654,6 +684,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 				}
 				changed = true
 			case "tool_use":
+				sawToolUse = true
 				t.finishRunningThoughts(tsMs)
 				if m := askOf(b.Name, b.Input); m != nil {
 					m.StartedAt = tsMs
@@ -687,6 +718,19 @@ func (t *transcript) claudeLine(line []byte) bool {
 				t.tools[b.ID] = m
 				t.add(m)
 				changed = true
+			}
+		}
+		stopLow := strings.ToLower(strings.TrimSpace(e.Message.StopReason))
+		switch {
+		case sawToolUse || stopLow == "tool_use":
+			t.turnEndClean, t.turnEnded = false, false
+		case e.IsAPIErrorMessage:
+			t.turnEndClean = false
+		case stopLow == "end_turn" || stopLow == "stop_sequence":
+			t.turnEnded = true
+			if !t.backgroundTurn && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+				t.turnEndUserCount = t.userCount
+				t.turnEndClean = true
 			}
 		}
 		t.lastID = e.Message.ID
@@ -747,12 +791,17 @@ func (t *transcript) codexLine(line []byte) bool {
 	}
 	if e.Type == "event_msg" {
 		switch p.Type {
-		case "task_complete":
+		case "task_complete", "turn_complete", "agent_turn_complete":
 			// A failed turn may say so only here, with no error event before.
-			return t.codexFailure(codexTurnError(p.Error), tsMs)
+			msg := codexTurnError(p.Error)
+			t.turnEndUserCount, t.turnEndClean = t.userCount, msg == ""
+			return t.codexFailure(msg, tsMs)
 		case "item_completed":
 			return t.codexFileChange(p.Item, tsMs)
+		case "turn_aborted":
+			t.turnEndClean = false
 		case "error":
+			t.turnEndClean = false
 			msg := strings.TrimSpace(p.Message)
 			low := strings.ToLower(msg)
 			if strings.HasPrefix(low, "reconnecting") || strings.HasPrefix(low, "retrying") {
@@ -1048,7 +1097,11 @@ func (t *transcript) agyLine(line []byte) bool {
 			changed = true
 		}
 		if len(e.ToolCalls) > 0 {
+			t.turnEndClean = false
 			t.markTurnAssistantsInterim()
+		} else if len(t.pending) == 0 && strings.TrimSpace(e.Content) != "" && !strings.EqualFold(strings.TrimSpace(e.Status), "CANCELED") {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
 		}
 		for i, c := range e.ToolCalls {
 			m := buildToolMessage(c.Name, c.Args)
@@ -1326,7 +1379,19 @@ func (t *transcript) acpLine(line []byte) bool {
 			t.lastPlan = m
 		}
 		return true
+	case "turn_end", "result":
+		t.sawExplicitTurnEnd = true
+		stLow := strings.ToLower(strings.TrimSpace(e.Status))
+		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled" &&
+			!t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
+		return false
 	case "error":
+		t.turnEndClean = false
 		if strings.TrimSpace(e.Text) == "" {
 			return false
 		}
@@ -1354,11 +1419,17 @@ func (t *transcript) cursorTranscriptLine(line []byte) bool {
 		return false
 	}
 	if e.Type == "turn_ended" {
-		if strings.EqualFold(e.Status, "error") && strings.TrimSpace(e.Error) != "" {
-			t.finishRunningThoughts(0)
-			t.add(&Message{Kind: "assistant", Text: "⚠ " + strings.TrimSpace(e.Error), Error: true})
-			return true
+		if strings.EqualFold(e.Status, "error") {
+			t.turnEndClean = false
+			if strings.TrimSpace(e.Error) != "" {
+				t.finishRunningThoughts(0)
+				t.add(&Message{Kind: "assistant", Text: "⚠ " + strings.TrimSpace(e.Error), Error: true})
+				return true
+			}
+			return false
 		}
+		t.turnEndUserCount = t.userCount
+		t.turnEndClean = true
 		return false
 	}
 	switch e.Role {

@@ -277,7 +277,10 @@ func newRouterAckTestEnv(t *testing.T, kind, status, screen string, withClaudeTr
 		},
 	}
 	srv.sup = sp
-	t.Cleanup(sp.cancelRouterRetry)
+	t.Cleanup(func() {
+		sp.waitMemorySnapshots(context.Background())
+		sp.cancelRouterRetry()
+	})
 	return srv, sp, mock, logPath
 }
 

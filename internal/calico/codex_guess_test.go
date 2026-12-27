@@ -362,6 +362,7 @@ func TestZeroHookCodexSessionBackfillAndHandover(t *testing.T) {
 			routerLaunchAt: time.Now(), // recent launch so checkHandover computes usage without prompting
 		},
 	}
+	t.Cleanup(func() { sp.waitMemorySnapshots(context.Background()) })
 
 	// 1) titles.go localSessions backfills Codex session without hook.
 	ls := s.localSessions(context.Background())

@@ -161,6 +161,12 @@ type routerRuntime struct {
 	routerNeedsBypassRelaunch bool                  // router pane missing bypass/model flags; heal once idle
 	routerBypassPane          string                // pane ID tied to routerNeedsBypassRelaunch
 	routerBypassSession       string                // session ID tied to routerNeedsBypassRelaunch
+	routerOverlappedClosings  int                   // refcounted single-writer barrier while overlapped old-workspace close & fresh launch finish
+	routerLaunchSeq           uint64                // monotonic sequence for temporary overlapped router launch names (calico-next-<n>)
+	routerRestartQueued       bool                  // a RestartRouter arrived while another launch was active; re-run once it finishes
+	routerRestartQueuedSilent bool                  // silent flag for the queued follow-up restart
+	routerRenamePoll          time.Duration         // optional test override for canonical rename polling (default 150ms)
+	routerRenamePendingMax    time.Duration         // optional test override for launch_pending rename wait ceiling (default 65s)
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
@@ -192,6 +198,7 @@ type workerRuntime struct {
 	workerJitterFloat64        func() float64                    // optional deterministic test hook returning [0,1] for 429 backoff jitter
 	workerFastSettleDelay      time.Duration                     // optional test override for fast-settle detection delay
 	workerBgRecheckInterval    time.Duration                     // optional test override for waiting-worker background recheck interval
+	workerWaitingConfirmDelay  time.Duration                     // optional test override for fromWaiting silent recheck confirmation delay (default 4s; <0 disables)
 	workerAckDelay             time.Duration                     // optional test override for post-delivery consumption check delay
 	workerAckEmptyGrace        time.Duration                     // optional test override for empty-composer grace before re-delivery (<0 disables)
 	workerFlushGrace           time.Duration                     // optional test override for transcript flush grace re-check
@@ -210,6 +217,7 @@ type workerRuntime struct {
 	workerTurnAt               map[string]time.Time              // worker → when the current turn started
 	workerPromptAt             map[string]time.Time              // worker → when a prompt was delivered, awaiting work/settle
 	workerBgCheckAt            map[string]time.Time              // worker → when its background-task footer was last checked while waiting
+	workerWaitingClearAt       map[string]time.Time              // worker → when background work first cleared while waiting, awaiting 1-beat confirmation
 	workerBaseline             map[string]workerTurnBaseline     // worker → watermark before current turn (blocks stale resume replay)
 	workerPendingAck           map[string]pendingWorkerDelivery  // worker → post-delivery consumption verification state
 	workerReportState          map[string]workerReportTrack      // worker → post-report activity tracker for automatic mid-turn vs closing detection
@@ -301,28 +309,36 @@ func (sp *Super) isWorkerSpawningLocked(w *Worker) bool {
 // dreamHandover tracks memory handover, nightly/manual dream consolidation,
 // scheduled routines, and hub self-update restart window gates. Guarded by Super.mu.
 type dreamHandover struct {
-	handover                  *handover            // set while the router writes its memory before a fresh session
-	handoverStarting          bool                 // the handover prompt and marker are being committed
-	pendingHandoverRetryAfter time.Time            // backoff after a handover failed to start: pending router config and red-line holds wait for it
-	pendingEngineSwitch       *pendingEngineSwitch // queued cross-engine switch waiting for active router turn to finish
-	pendingEngineSwitchSeq    uint64               // monotonic sequence for queued cross-engine switch instances
-	dream                     *dreamRun            // set while Calico sleeps and a dream session tidies its memory
-	activeDreamPending        bool                 // persisted active_dream marker waiting for restart cleanup
-	dreamRetryAfter           time.Time            // backoff gate before retrying a deferred nightly dream
-	dreamNightlyRetries       int                  // deferred nightly dream attempts used today
-	dreamRetryDay             string               // local YYYY-MM-DD for dreamNightlyRetries
-	dreamSkills               dreamSkillStore      // persisted skill proposals and decision receipts
-	dreamSkillsLoaded         bool                 // true once dreamSkills has been lazy-loaded from kv
-	hubUpdating               bool                 // set during the guarded Hub cutover
-	hubDeliveries             int                  // delivery and acknowledgement work admitted before cutover
-	hubDeliveriesDrained      chan struct{}        // closed when those operations finish
-	pendingUpdate             *pendingUpdate       // active queued/pre-downloading/cutting-over Hub self-update
-	pendingUpdWG              sync.WaitGroup       // tracks active pendingUpdate background goroutines (clean shutdown / tests)
-	lastUpdateErr             *UpdateErrorView     // ephemeral manual queued-update failure surfaced to UI
-	autoUpdTag                string               // release tag tracked for auto-update failure backoff / explicit cancel skip
-	autoUpdFailures           int                  // consecutive auto-update failure count for autoUpdTag
-	autoUpdNextTryAt          time.Time            // earliest retry timestamp for autoUpdTag
-	autoUpdWakeCh             chan struct{}        // non-blocking wake signal for auto-update evaluation in Run()
+	handover                      *handover            // set while the router writes its memory before a fresh session
+	handoverStarting              bool                 // the handover prompt and marker are being committed
+	pendingHandoverRetryAfter     time.Time            // backoff after a handover failed to start: pending router config and red-line holds wait for it
+	pendingEngineSwitch           *pendingEngineSwitch // queued cross-engine switch waiting for active router turn to finish
+	pendingEngineSwitchSeq        uint64               // monotonic sequence for queued cross-engine switch instances
+	dream                         *dreamRun            // set while Calico sleeps and a dream session tidies its memory
+	activeDreamPending            bool                 // persisted active_dream marker waiting for restart cleanup
+	dreamRetryAfter               time.Time            // backoff gate before retrying a deferred nightly dream
+	dreamNightlyRetries           int                  // deferred nightly dream attempts used today
+	dreamRetryDay                 string               // local YYYY-MM-DD for dreamNightlyRetries
+	dreamSkills                   dreamSkillStore      // persisted skill proposals and decision receipts
+	dreamSkillsLoaded             bool                 // true once dreamSkills has been lazy-loaded from kv
+	hubUpdating                   bool                 // set during the guarded Hub cutover
+	hubDeliveries                 int                  // delivery and acknowledgement work admitted before cutover
+	hubDeliveriesDrained          chan struct{}        // closed when those operations finish
+	pendingUpdate                 *pendingUpdate       // active queued/pre-downloading/cutting-over Hub self-update
+	pendingUpdWG                  sync.WaitGroup       // tracks active pendingUpdate background goroutines (clean shutdown / tests)
+	lastUpdateErr                 *UpdateErrorView     // ephemeral manual queued-update failure surfaced to UI
+	autoUpdTag                    string               // release tag tracked for auto-update failure backoff / explicit cancel skip
+	autoUpdFailures               int                  // consecutive auto-update failure count for autoUpdTag
+	autoUpdNextTryAt              time.Time            // earliest retry timestamp for autoUpdTag
+	autoUpdWakeCh                 chan struct{}        // non-blocking wake signal for auto-update evaluation in Run()
+	lastHandoverSession           string               // previous session ID that completed handover (for handoff.md validation)
+	lastHandoverSessionLoaded     bool                 // true once last_handover_session KV has been loaded from SQLite
+	routerLastSoftPreRotateAt     time.Time            // cooldown timestamp preventing high-frequency soft idle pre-rotations
+	routerLastContextColdSwitchAt time.Time            // anti-loop cooldown timestamp for automatic context_length_exceeded cold-switch rescue
+	memSnapshotMu                 sync.Mutex           // serializes async memory snapshot FIFO queue state
+	memSnapshotQueue              []memorySnapshotJob  // pending point-in-time memory snapshots committed off the handover critical path
+	memSnapshotRunning            bool                 // true while the single FIFO memory snapshot drainer goroutine is active
+	memSnapshotWG                 sync.WaitGroup       // tracks queued/in-flight async memory snapshots for ordered sync & clean teardown
 }
 
 // deliveryQueue tracks router delivery in-flight/ack/debounce/wake state,
@@ -358,6 +374,7 @@ type deliveryQueue struct {
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens               map[string]*approvalToken
 	approvalLoaded               bool
+	approvalLegacyCutoff         time.Time
 	notifyBuf                    []notice
 	notifyAt                     time.Time
 	seenAt                       time.Time // when a page of Calico was last open in front of you
@@ -827,14 +844,7 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	if !sp.workerRecoveryBlocked {
 		_, sp.activeDreamPending = sp.loadActiveDream()
 		if hm, ok := sp.loadActiveHandover(); ok {
-			sp.handover = &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			sp.handover = hm.toHandover()
 		}
 	}
 	sec, err := openSecretStore(dir)
@@ -2047,11 +2057,11 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 }
 
 func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, error) {
-	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, "", "", scan, scope)
+	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, false, noCopyOpen, topic, supersedes, "", "", scan, scope)
 	return e, sup, warn, err
 }
 
-func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2070,7 +2080,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		suggestWarn = "--suggest ignored when --opt or --check is set"
 	}
 	remindSpec = strings.TrimSpace(remindSpec)
-	fs := cleanFiles(files)
+	fs := sp.persistReplyImageFiles(cleanFiles(files))
 	sm := cleanSourceMeta(src)
 	tp := cleanTopic(topic)
 	sp.mu.Lock()
@@ -2088,7 +2098,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		worker = w.Name // --worker w59 quotes that run; a stale ID stays unknown
 	}
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
-	var workerWarn, resolvedWorker, topicWarn string
+	var workerWarn, resolvedWorker string
 	if re == nil && strings.TrimSpace(reID) == "" {
 		if wn := strings.TrimSpace(worker); wn != "" {
 			re, workerWarn = sp.workerProvenanceQuoteLocked(wn, tp, true)
@@ -2111,12 +2121,8 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	originChain := sp.replyOriginChainLocked(re, effReID, now)
 	if strings.TrimSpace(reID) != "" && effReID != "" && tp != "" {
-		if lockedTopic := sp.explicitReplyTargetTopicLocked(re, effReID, originChain, now); lockedTopic != "" {
-			if topicsConflict(lockedTopic, tp) {
-				topicWarn = fmt.Sprintf("--re %s already belongs to topic %q; kept %q and ignored --topic %q",
-					strings.TrimSpace(reID), lockedTopic, lockedTopic, tp)
-			}
-			tp = lockedTopic
+		if targetTopic := sp.explicitReplyTargetTopicLocked(re, effReID, originChain, now); targetTopic != "" && !topicsConflict(targetTopic, tp) {
+			tp = targetTopic
 		}
 	}
 	reFromFeishu := false
@@ -2143,10 +2149,10 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		peerRef = rawThread
 	}
 	e := &Entry{
-		ID: sp.st.nextID("e"), Role: "calico", Thread: thread, Text: text, At: now,
+		ID: sp.st.nextID("e"), Role: "calico", Thread: thread, Topic: tp, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
 	}
-	if len(opts) > 0 {
+	if len(opts) > 0 && scope.action != "" {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
 			sp.mu.Unlock()
 			return nil, nil, "", "", err
@@ -2196,6 +2202,9 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL
 	e.SourceHandoff = sm.Handoff
+	if copyOpen && !noCopyOpen {
+		e.CopyOpen = true
+	}
 	if noCopyOpen {
 		e.NoCopyOpen = true
 	}
@@ -2224,14 +2233,11 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 			backbindID = sp.replyTurnOriginLocked(thread, tp)
 		}
 	}
-	if tp != "" {
-		e.Topic = tp
-		if backbindID != "" {
-			// When this reply itself carries --opt, defer option-card closure to
-			// supersedeDuplicatesOnWriteLocked / supersedeTopicProgressedOptionsLocked
-			// so an unrelated same-topic card is not prematurely receded via Rule 2.
-			sp.bindEntryTopicWithRecedeLocked(backbindID, tp, len(opts) == 0)
-		}
+	if tp != "" && backbindID != "" {
+		// When this reply itself carries --opt, defer option-card closure to
+		// supersedeDuplicatesOnWriteLocked / supersedeTopicProgressedOptionsLocked
+		// so an unrelated same-topic card is not prematurely receded via Rule 2.
+		sp.bindEntryTopicWithRecedeLocked(backbindID, tp, len(opts) == 0)
 	}
 	effectiveTopic := tp
 	if effectiveTopic == "" {
@@ -2405,9 +2411,6 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 		warnParts = append(warnParts, workerWarn)
 	} else if strings.TrimSpace(reID) != "" && re == nil {
 		warnParts = append(warnParts, "--re "+reID+" is not an event or message I know; the reply went out without it")
-	}
-	if topicWarn != "" {
-		warnParts = append(warnParts, topicWarn)
 	}
 	if suggestWarn != "" {
 		warnParts = append(warnParts, suggestWarn)

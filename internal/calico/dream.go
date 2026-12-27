@@ -908,7 +908,7 @@ func (sp *Super) checkDream(ctx context.Context, live map[string]liveAgent, queu
 	}
 	routerBusy := alive && a.Status != "idle" && a.Status != "done" && !(a.Status == "working" && routerStale)
 	askedBusy := (!sp.routerAskedAt.IsZero() && !routerStale) || sp.routerRetrying || sp.routerNudgeInFlight != nil
-	busy := sp.handoverBusyLocked() || sp.isHubUpdatingLocked() || sp.st.Settings.Paused || queued || askedBusy || routerBusy
+	busy := sp.handoverBusyLocked() || sp.routerOverlappedClosings > 0 || sp.isHubUpdatingLocked() || sp.st.Settings.Paused || queued || askedBusy || routerBusy
 	happened := sp.somethingHappenedLocked(sp.lastDream())
 	sp.mu.Unlock()
 	if busy {
@@ -1103,7 +1103,7 @@ func (sp *Super) launchAndPromptDream(ctx context.Context, ds dreamSession, prom
 			log.Printf("%s: relaunching clean session (attempt %d/%d, prev=%v)", ds.name, attempt+1, attempts, lastErr)
 		}
 		sp.closeAgentWorkspaces(ctx, ds.label, ds.name)
-		paneID, _, err := sp.s.startAgent(ctx, "", ds.kind, ds.name, ds.dir, ds.label, ds.args)
+		paneID, _, err := sp.s.startAgent(withoutAutoMemory(ctx), "", ds.kind, ds.name, ds.dir, ds.label, ds.args)
 		if err != nil {
 			var he *HerdrError
 			if !(errors.As(err, &he) && he.Code == "agent_not_ready") {
@@ -1381,6 +1381,7 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	if ok {
 		sp.resetNightlyDreamRetryLocked()
 		sp.routerPrevUnflushed = nil
+		sp.setLastHandoverSessionLocked("")
 	} else if reason == "nightly" {
 		if retryableFail {
 			retryScheduled, retryAttempt, retryMax, retryWait = sp.scheduleNightlyDreamRetryLocked(doneAt)

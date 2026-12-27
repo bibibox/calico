@@ -85,7 +85,7 @@ func (sp *Super) snapshotMessagesLocked() (*State, map[string]*Entry) {
 	for name, w := range sp.st.Workers {
 		if w != nil {
 			st.Workers[name] = &Worker{ID: w.ID, Name: w.Name, Label: w.Label, Topic: w.Topic, OriginEntry: w.OriginEntry,
-				Ended: w.Ended, Stopped: w.Stopped, Hibernating: w.Hibernating, CreatedAt: w.CreatedAt, Status: w.Status}
+				Thread: w.Thread, Ended: w.Ended, Stopped: w.Stopped, Hibernating: w.Hibernating, CreatedAt: w.CreatedAt, ReportAt: w.ReportAt, Status: w.Status}
 		}
 	}
 	for i, t := range sp.st.Timers {

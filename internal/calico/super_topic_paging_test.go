@@ -443,3 +443,231 @@ func TestSuperTopicPagingWarmCacheUnnamedColdRootHotReply(t *testing.T) {
 		})
 	}
 }
+
+func TestSuperTopicViewWorkerOnlyTopicReturns200(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	st := env.sp.st
+	originID := addTopicPagingEntry(st, "MainDev", mainThread, "")
+	createdAt := time.Date(2026, 12, 26, 1, 10, 0, 0, time.UTC)
+	st.Workers["impl-circle-phase1"] = &Worker{
+		Name:        "impl-circle-phase1",
+		Topic:       "CirclePhase1",
+		OriginEntry: originID,
+		Status:      workerStatusWaiting,
+		CreatedAt:   createdAt,
+	}
+	env.sp.dirty = true
+	if err := env.sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Worker-only topic whose origin entry lives under a different topic returns 200 with empty entries.
+	rec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("CirclePhase1")+"&tail=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("worker-only topic GET = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	got := topicTestDecode[topicPagingResponse](t, rec)
+	if got.Topic.RootID != "topic:circlephase1" {
+		t.Fatalf("root_id = %q, want %q", got.Topic.RootID, "topic:circlephase1")
+	}
+	if got.Topic.Topic != "CirclePhase1" || got.Topic.Title != "CirclePhase1" {
+		t.Fatalf("topic/title = %q/%q, want CirclePhase1", got.Topic.Topic, got.Topic.Title)
+	}
+	if got.Entries == nil || len(got.Entries) != 0 {
+		t.Fatalf("entries = %#v, want empty non-nil slice", got.Entries)
+	}
+	if got.HasOlder == nil || *got.HasOlder || got.HasNewer == nil || *got.HasNewer {
+		t.Fatalf("has_older=%v has_newer=%v, want both false", got.HasOlder, got.HasNewer)
+	}
+	if !slices.Equal(got.Topic.Workers, []string{"impl-circle-phase1"}) {
+		t.Fatalf("workers = %v, want [impl-circle-phase1]", got.Topic.Workers)
+	}
+	if !slices.Equal(got.Topic.ActiveWorkers, []string{"impl-circle-phase1"}) {
+		t.Fatalf("active_workers = %v, want [impl-circle-phase1]", got.Topic.ActiveWorkers)
+	}
+	if got.Topic.TotalCount != 0 || got.Topic.ReplyCount != 0 {
+		t.Fatalf("counts = %d/%d, want 0/0", got.Topic.TotalCount, got.Topic.ReplyCount)
+	}
+
+	// Cursor paging against an empty worker-only topic still returns 404.
+	if cursorRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("CirclePhase1")+"&before="+originID, nil); cursorRec.Code != http.StatusNotFound {
+		t.Fatalf("worker-only topic with cursor = %d, want 404: %s", cursorRec.Code, cursorRec.Body.String())
+	}
+
+	// Truly missing topic (no entries, no workers) still returns 404.
+	if missRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("NoSuchTopic"), nil); missRec.Code != http.StatusNotFound {
+		t.Fatalf("missing topic GET = %d, want 404: %s", missRec.Code, missRec.Body.String())
+	}
+}
+
+func TestSuperTopicViewWorkerOnlyFilteringStateCasingAndClosed(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	st := env.sp.st
+	originID := addTopicPagingEntry(st, "MainDev", mainThread, "")
+	t1 := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 26, 1, 10, 0, 0, time.UTC)
+	t3 := time.Date(2026, 12, 26, 1, 20, 0, 0, time.UTC)
+	t4 := time.Date(2026, 12, 26, 1, 30, 0, 0, time.UTC)
+
+	// 1) Cross-thread only topic must NOT leak into main-thread topic view (404).
+	st.Workers["off-thread-wk"] = &Worker{
+		Name:      "off-thread-wk",
+		Topic:     "OffThreadOnly",
+		Thread:    "peer:remote:t1",
+		Status:    workerStatusWorking,
+		CreatedAt: t2,
+	}
+
+	// 2) Mixed topic with cross-thread worker, ignored worker names, ended error,
+	//    hibernating waiting, stopped blocked, and ReportAt ordering + casing fidelity.
+	st.Workers["wk-peer-err"] = &Worker{
+		Name:      "wk-peer-err",
+		Topic:     "CirclePhase1",
+		Thread:    "peer:remote:t1",
+		Status:    workerStatusError,
+		CreatedAt: t4,
+		ReportAt:  t4,
+	}
+	st.Workers[routerName] = &Worker{
+		Name:      routerName,
+		Topic:     "CirclePhase1",
+		Thread:    mainThread,
+		Status:    workerStatusBlocked,
+		CreatedAt: t4,
+		ReportAt:  t4,
+	}
+	st.Workers["calico"] = &Worker{
+		Name:      "calico",
+		Topic:     "CirclePhase1",
+		Thread:    mainThread,
+		Status:    workerStatusWorking,
+		CreatedAt: t4,
+	}
+	st.Workers["wk-ended-err"] = &Worker{
+		Name:        "wk-ended-err",
+		Topic:       "CirclePhase1",
+		Thread:      mainThread,
+		OriginEntry: originID,
+		Status:      workerStatusError,
+		Ended:       true,
+		CreatedAt:   t1,
+		ReportAt:    t3, // Newer ReportAt than wk-hib-wait's CreatedAt (t2)
+	}
+	st.Workers["wk-hib-wait"] = &Worker{
+		Name:        "wk-hib-wait",
+		Topic:       "circlephase1",
+		Thread:      mainThread,
+		OriginEntry: originID,
+		Status:      workerStatusWaiting,
+		Hibernating: true,
+		CreatedAt:   t2,
+	}
+	st.Workers["wk-stop-blk"] = &Worker{
+		Name:        "wk-stop-blk",
+		Topic:       "circlephase1",
+		Thread:      mainThread,
+		OriginEntry: originID,
+		Status:      workerStatusBlocked,
+		Stopped:     true,
+		CreatedAt:   t1,
+	}
+
+	// 3) Closed worker-only topic (ended worker only, archived in ClosedTopics) keeps Closed=true.
+	st.Workers["wk-closed-done"] = &Worker{
+		Name:        "wk-closed-done",
+		Topic:       "ArchivedSpec",
+		Thread:      mainThread,
+		OriginEntry: originID,
+		Status:      workerStatusDone,
+		Ended:       true,
+		CreatedAt:   t1,
+		ReportAt:    t2,
+	}
+	st.ClosedTopics = map[string]string{
+		"circlephase1": "",
+		"archivedspec": "",
+	}
+
+	// 4) Active worker on a topic that is also in ClosedTopics auto-revives (Closed=false, ActiveWorkers populated).
+	st.Workers["wk-live-blocked"] = &Worker{
+		Name:        "wk-live-blocked",
+		Topic:       "LiveBlockedTopic",
+		Thread:      mainThread,
+		OriginEntry: originID,
+		Status:      workerStatusBlocked,
+		CreatedAt:   t1,
+		ReportAt:    t2,
+	}
+	st.ClosedTopics["liveblockedtopic"] = ""
+
+	env.sp.dirty = true
+	if err := env.sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cross-thread only topic must 404.
+	if rec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("OffThreadOnly")+"&tail=1", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("off-thread-only topic GET = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+
+	// Query with lowercase "circlephase1":
+	// - ignores peer thread worker & ignored names ("router", "calico")
+	// - ended error, hibernating waiting, stopped blocked are NOT active and NOT stuck
+	// - snapshotMessagesLocked copies ReportAt so LatestAt==t3 (not t2 or t4)
+	// - canonical casing "CirclePhase1" from newest-ReportAt worker wins over lowercase query
+	// - Closed==true because ClosedTopics has "circlephase1" and ActiveWorkers is empty
+	rec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("circlephase1")+"&tail=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mixed worker-only topic GET = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	got := topicTestDecode[topicPagingResponse](t, rec)
+	if got.Topic.Topic != "CirclePhase1" || got.Topic.Title != "CirclePhase1" {
+		t.Fatalf("casing fidelity: topic/title = %q/%q, want CirclePhase1", got.Topic.Topic, got.Topic.Title)
+	}
+	wantWorkers := []string{"wk-ended-err", "wk-hib-wait", "wk-stop-blk"}
+	if !slices.Equal(got.Topic.Workers, wantWorkers) {
+		t.Fatalf("workers = %v, want %v", got.Topic.Workers, wantWorkers)
+	}
+	if len(got.Topic.ActiveWorkers) != 0 {
+		t.Fatalf("active_workers = %v, want empty (ended/hibernating/stopped must not be active)", got.Topic.ActiveWorkers)
+	}
+	if got.Topic.Stuck {
+		t.Fatalf("stuck = true, want false (ended error / stopped blocked / off-thread error must not mark stuck)")
+	}
+	if !got.Topic.LatestAt.Equal(t3) {
+		t.Fatalf("latest_at = %v, want %v (ReportAt of wk-ended-err, excluding off-thread t4)", got.Topic.LatestAt, t3)
+	}
+	if !got.Topic.WorkerLinks["wk-ended-err"].MentionAt.Equal(t3) || !got.Topic.WorkerLinks["wk-hib-wait"].MentionAt.Equal(t2) {
+		t.Fatalf("worker link MentionAt mismatch: ended-err=%v hib-wait=%v, want %v/%v",
+			got.Topic.WorkerLinks["wk-ended-err"].MentionAt, got.Topic.WorkerLinks["wk-hib-wait"].MentionAt, t3, t2)
+	}
+	if !got.Topic.Closed {
+		t.Fatalf("closed = false, want true for closed worker-only topic with no active workers")
+	}
+
+	// Closed worker-only topic queried with wrong case preserves canonical casing and Closed=true.
+	archRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("archivedspec")+"&tail=1", nil)
+	if archRec.Code != http.StatusOK {
+		t.Fatalf("archived worker-only topic GET = %d, want 200: %s", archRec.Code, archRec.Body.String())
+	}
+	archGot := topicTestDecode[topicPagingResponse](t, archRec)
+	if archGot.Topic.Topic != "ArchivedSpec" || !archGot.Topic.Closed {
+		t.Fatalf("archived topic = %q closed=%v, want ArchivedSpec / true", archGot.Topic.Topic, archGot.Topic.Closed)
+	}
+
+	// Live blocked worker sets ActiveWorkers, Stuck=true, and overrides Closed=false.
+	liveRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("liveblockedtopic")+"&tail=1", nil)
+	if liveRec.Code != http.StatusOK {
+		t.Fatalf("live blocked worker-only topic GET = %d, want 200: %s", liveRec.Code, liveRec.Body.String())
+	}
+	liveGot := topicTestDecode[topicPagingResponse](t, liveRec)
+	if liveGot.Topic.Topic != "LiveBlockedTopic" {
+		t.Fatalf("live topic = %q, want LiveBlockedTopic", liveGot.Topic.Topic)
+	}
+	if !slices.Equal(liveGot.Topic.ActiveWorkers, []string{"wk-live-blocked"}) || !liveGot.Topic.Stuck || liveGot.Topic.Closed {
+		t.Fatalf("live blocked topic active=%v stuck=%v closed=%v, want [wk-live-blocked]/true/false",
+			liveGot.Topic.ActiveWorkers, liveGot.Topic.Stuck, liveGot.Topic.Closed)
+	}
+}

@@ -368,7 +368,11 @@ func (m routerMessageView) topicRouterBusy(
 				return true
 			}
 			if origID != "" && e.Re != nil && strings.TrimSpace(e.Re.Entry) == origID {
-				return true
+				reWorker := strings.TrimSpace(e.Re.Worker)
+				if (wName == "" || reWorker == "" || reWorker == wName) &&
+					(tk == "" || !topicsConflict(history.topic(e), tk)) {
+					return true
+				}
 			}
 			if tk != "" && normalizeTopicKey(history.topic(e)) == tk {
 				return true

@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -1568,8 +1569,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		Effort string   `json:"effort"` // likewise
 		// A fresh start's own permission mode (launchPermissions); "" = the agent's setting.
 		Permission string `json:"permission"`
-		Early      bool   `json:"early"`   // local Codex / Claude Code: the pane first (earlyLaunchReply)
-		Scratch    bool   `json:"scratch"` // no cwd: a new folder of its own (newScratchDir)
+		Early      bool   `json:"early"`     // local Codex / Claude Code: the pane first (earlyLaunchReply)
+		Scratch    bool   `json:"scratch"`   // no cwd: a new folder of its own (newScratchDir)
+		NoMemory   bool   `json:"no_memory"` // a hub's worker (withoutAutoMemory)
 	}
 	if !decode(w, r, &body) {
 		return
@@ -1643,6 +1645,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	early := body.Early && !s.node && (kind == "codex" || kind == "claude")
 	base := r.Context()
+	if body.NoMemory {
+		base = withoutAutoMemory(base)
+	}
 	if early {
 		base = context.WithoutCancel(base) // the page may go once it has the pane: finish the launch and its first task anyway
 	}
@@ -1987,6 +1992,54 @@ func (s *Server) startAgentWithPrompt(ctx context.Context, machine, herdrKind, n
 	return paneID, wsID, err
 }
 
+const (
+	claudeDisableAutoMemoryEnv = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+	routerAllowAutoCompactEnv  = "CALICO_ROUTER_ALLOW_AUTO_COMPACT"
+)
+
+type noAutoMemoryKey struct{}
+
+// withoutAutoMemory marks a start of the main assistant's own (itself, its
+// dream, its workers): Calico keeps their memory, so Claude Code's stays off.
+// Sessions people open keep it.
+func withoutAutoMemory(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noAutoMemoryKey{}, true)
+}
+
+// isClaudeFamilyLaunch reports whether kind resolves to the Claude CLI family.
+func isClaudeFamilyLaunch(kind string) bool {
+	return canonicalSessionKind(kind) == "claude"
+}
+
+// claudeWorkspaceEnv adds Calico's defaults to env, the environment of the
+// shell a Claude-family agent starts in; what that shell or an engine
+// override's own env sets wins.
+//   - withoutAutoMemory: Claude Code's memory off, or as the hub's own
+//     environment has it for a start on this machine.
+//   - The main assistant itself: no auto-compaction. Calico hands it over
+//     (handover, memory/), and a compaction in the middle stalls the turn and
+//     drops context. CALICO_ROUTER_ALLOW_AUTO_COMPACT=1 leaves it on.
+func claudeWorkspaceEnv(ctx context.Context, machine, kind, name string, env map[string]string) map[string]string {
+	if !isClaudeFamilyLaunch(kind) {
+		return env
+	}
+	add := map[string]string{}
+	if ctx.Value(noAutoMemoryKey{}) != nil {
+		add[claudeDisableAutoMemoryEnv] = "1"
+		if v, set := os.LookupEnv(claudeDisableAutoMemoryEnv); set && machine == "" {
+			add[claudeDisableAutoMemoryEnv] = v // herdr's shells may not have it
+		}
+	}
+	if machine == "" && isManagedRouterName(name) && !parseTruthyEnv(os.Getenv(routerAllowAutoCompactEnv)) {
+		add["DISABLE_AUTO_COMPACT"] = "1"
+	}
+	if len(add) == 0 {
+		return env
+	}
+	maps.Copy(add, env)
+	return add
+}
+
 func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, name, cwd, label string, args []string, initialPrompt string, anchor startAgentAnchor) (paneID, wsID string, rebound bool, err error) {
 	if err := s.agentMissing(machine, herdrKind); err != nil {
 		return "", "", false, err
@@ -2062,7 +2115,7 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		launchArgs = withCodexNoUpdateCheck(launchArgs)
 	}
 	s.trustForStart(ctx, machine, herdrKind, cwd, launchArgs)
-	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label, env)
+	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label, claudeWorkspaceEnv(ctx, machine, herdrKind, name, env))
 	if err != nil {
 		return "", "", false, err
 	}
@@ -2339,7 +2392,7 @@ func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine,
 	}
 	s.trustForStart(ctx, machine, trustKind, cwd, launchArgs)
 
-	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label, nil)
+	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label, claudeWorkspaceEnv(ctx, machine, detectKind, name, nil))
 	if err != nil {
 		return "", "", err
 	}

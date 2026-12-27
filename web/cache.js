@@ -230,6 +230,7 @@
     if (typeof e.approval_action === "string" && e.approval_action.trim()) {
       out.approval_action = clipChars(e.approval_action.trim(), 48);
     }
+    if (e.copy_open === true) out.copy_open = true;
     if (e.no_copy_open) out.no_copy_open = true;
     if (typeof e.topic === "string" && e.topic.trim()) {
       out.topic = clipChars(e.topic.trim(), 64);
