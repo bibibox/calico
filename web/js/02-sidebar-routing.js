@@ -52,7 +52,8 @@
     const lastErr = isTerminalErr ? effectiveAgentLastError(v, supW) : "";
     const retryCount = isTerminalErr ? effectiveAgentRetryCount(v, supW) : 0;
     const hasStBadge = isTerminalErr;
-    const stBadgeText = hasStBadge ? (STATUS_LABEL[effStatus] || effStatus) : "";
+    const stop = stopKind(effStatus, v, supW);
+    const stBadgeText = hasStBadge ? (stopKindLabel(stop) || STATUS_LABEL[effStatus] || effStatus) : "";
     const sum = isRealAgent ? agentTaskSummary(v, supW, linked, entries) : null;
     const sumText = sum && sum.short && !isRedundantWithLabel(sum.short, label) ? sum.short : "";
     const sumFull = sumText ? (sum.full || sumText) : "";
@@ -75,17 +76,18 @@
     const baseCardTitle = tipMeta && tipMeta !== sumFull ? `${nmTitle} · ${tipMeta}` : nmTitle;
     const baseCardWithState = lastErr ? `${baseCardTitle} · ${stBadgeText}: ${lastErr}` : todoInfo ? `${baseCardTitle} · ${todoInfo.text}` : baseCardTitle;
     const cardTitle = timeTip ? `${baseCardWithState} · ${timeTip}` : baseCardWithState;
-    const herdCls = herd ? ` is-${herd}` : "";
-    let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus || ""}`;
+    const stopCls = stop ? ` is-${stop}` : "";
+    const herdCls = herd ? ` is-${herd}${stopCls}` : "";
+    let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus || ""}${stopCls}`;
     let statusTitle = isTerminalErr && lastErr
-      ? `${STATUS_LABEL[effStatus] || effStatus}：${lastErr}`
+      ? `${stBadgeText}：${lastErr}`
       : (STATUS_LABEL[isAutoRetrying ? "working" : effStatus] || effStatus);
     let subHtml = null; // when set, the .sub line renders this rich inner HTML
     let subCls = sumText ? "sub item-sum" : "sub";
     let subText = sumText || sub;
     let subTitle = sumFull || (isRealAgent && !sumText ? tipMeta : "");
     if (isTerminalErr) {
-      const errCue = retryCount > 0
+      const errCue = stop ? tx("side.errQuotaSub", "可换个模型继续，或等额度重置") : retryCount > 0
         ? (retryCount === 1
           ? tx("side.errExhaustedSubOne", "已重试 1 次仍失败，点开查看")
           : tx("side.errExhaustedSub", "已重试 {n} 次仍失败，点开查看", { n: retryCount }))
@@ -95,12 +97,12 @@
       subHtml = `<span class="sub-danger">${esc(errCue)}</span>`;
       subTitle = lastErr || errCue;
     } else if (herd === "blocked") {
-      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
+      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"), supW);
       // The question its dialog asks, as the Hub queues it, else what it works on.
       const ask = todoAsks().asks.find((p) => p.pane_id === v.pane_id)?.ask;
       const question = cleanLabel(ask?.call ? readDialog("", ask.call).q : ask?.question || ask?.title || "");
       const rest = question || (sumText || sub).replace(/^等待确认[：:]\s*/, "");
-      subHtml = `<span class="sub-attn">${esc(statusTitle)}</span> · ${esc(rest)}`;
+      subHtml = `<span class="${stop === "quota" ? "sub-danger" : stop === "router" ? "sub-muted" : "sub-attn"}">${esc(statusTitle)}</span> · ${esc(rest)}`;
       subCls = "sub item-sum";
       if (question) subTitle = question;
     } else if (herd === "unread") {

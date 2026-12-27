@@ -1675,8 +1675,8 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   .sr-agent.active .sr-dot { box-shadow: 0 0 0 1.5px var(--bg); }
   .sr-dot.working, .sr-dot.starting, .sr-dot.retrying { background: var(--fg); }
   .sr-dot.blocked { background: var(--attn); }
-  .sr-dot.error { background: var(--danger); }
-  .sr-dot.waiting { background: var(--fg-3); }
+  .sr-dot.is-quota, .sr-dot.error { background: var(--danger); }
+  .sr-dot.is-router, .sr-dot.waiting { background: var(--fg-3); }
   .sr-dot.done { background: var(--ok); }
   .sr-dot.idle, .sr-dot.unknown { background: transparent; box-shadow: inset 0 0 0 1.4px var(--fg-3), 0 0 0 1.5px var(--bg-2); }
 }
@@ -1926,6 +1926,8 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 }
 .dot.running { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .dot.blocked { background: var(--attn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--attn) 22%, transparent); }
+.dot.blocked.is-router { background: var(--fg-3); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-3) 18%, transparent); }
+.dot.blocked.is-quota { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 22%, transparent); }
 .dot.error { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 22%, transparent); }
 .dot.retrying { box-shadow: inset 0 0 0 1.5px var(--attn); }
 @media (prefers-reduced-motion: no-preference) {
@@ -2018,6 +2020,8 @@ html.is-idle .td-wk-phrase {
 }
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); white-space: nowrap; flex: none; }
 .status.blocked { color: var(--attn); font-weight: 500; }
+.status.blocked.is-router { color: var(--fg-2); }
+.status.blocked.is-quota { color: var(--danger); }
 .status.error { color: var(--danger); font-weight: 500; }
 .status.retrying { color: var(--attn); font-weight: 500; }
 

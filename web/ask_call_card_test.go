@@ -47,9 +47,16 @@ func TestAskCallCard(t *testing.T) {
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
 const ctx = { esc, tx, showRaw: false, loginAuthHintHTML: () => "", nearBottom: () => true, stick: () => {} };
 vm.createContext(ctx);
-vm.runInContext(cut("const CJK = /", "// Under the router's dialog, where the Hub says") + ["askHTML", "askBodyHTML", "toggleAskFull"].map(extractFn).join("\n")
-  + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askOptsHTML, askBodyHTML, toggleAskFull };", ctx);
+vm.runInContext(cut("const CJK = /", "// Under the router's dialog, where the Hub says") + ["askHTML", "askBodyHTML", "toggleAskFull", "stopKindLabel", "pendingItemMeta", "pendingKindOf"].map(extractFn).join("\n")
+  + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askOptsHTML, askBodyHTML, toggleAskFull, pendingItemMeta };", ctx);
 const T = ctx.__t;
+const waits = (html) => html.match(/class="(dot[^"]*)".*?ask-wants">([^<]*)/).slice(1).join(" ");
+const cmd = { id: "d", question: "q", call: { kind: "command", detail: "ls" } };
+assert.equal(waits(T.askHTML(cmd, "w")), "dot blocked 等你批准运行命令");
+assert.equal(waits(T.askHTML(cmd, "w", false, "router")), "dot blocked is-router 等 Calico 处理");
+assert.equal(waits(T.askHTML({ id: "d", question: "Quota limit reached" }, "w", false, "quota")), "dot blocked is-quota 额度已满");
+assert.deepEqual(["", "router", "quota"].map((stop) => { const m = T.pendingItemMeta({ kind: "ask", who: "w", stop }); return m.kind + "/" + m.tone + "/" + m.actionLabel; }),
+  ["ask//终端审批", "ask/router/等 Calico 处理", "ask/quota/额度已满"]);
 const why = "沙箱读不到服务状态。可以只读查询演示服务的规则吗？不改动配置。";
 const lines = Array.from({ length: 12 }, (_, i) => "curl http://127.0.0.1/rules?page=" + i);
 const choices = [{ label: "Yes, proceed (y)", act: "allow" }, { label: "x", act: "always", for: "prefix", what: "curl <b>" }, { label: "No", act: "refuse" }];

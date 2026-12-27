@@ -468,6 +468,20 @@ assert.equal(fp1, fp2, "superThreadWorkerFingerprint must ignore report_at/topic
 T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [{ name: "w1", status: "done", ended: true }] });
 const fp3 = T.superThreadWorkerFingerprint();
 assert.notEqual(fp2, fp3, "superThreadWorkerFingerprint must invalidate on worker status/ended transition");
+{ // what a stopped worker waits for shows in the chat's dispatch rows
+  const w = { name: "w1", status: "blocked" }, a = { name: "w1", pane_id: "p1", status: "blocked", is_agent: true };
+  const fpOf = (worker, agent) => {
+    T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [worker] });
+    T.setState({ ok: true, agents: [agent], shells: [] });
+    return T.superThreadWorkerFingerprint();
+  };
+  const same = fpOf(w, a);
+  assert.notEqual(fpOf({ ...w, blocked_kind: "router" }, a), same);
+  assert.notEqual(fpOf(w, { ...a, blocked_kind: "quota" }), same);
+  assert.notEqual(fpOf({ ...w, status: "error", error_kind: "quota" }, a), fpOf({ ...w, status: "error" }, a));
+  T.setState({ ok: true, agents: [], shells: [] });
+  T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [{ name: "w1", status: "done", ended: true }] });
+}
 
 doc.hidden = true;
 T.syncAnimPowerState();

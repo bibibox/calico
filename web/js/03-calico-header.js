@@ -310,6 +310,9 @@
     if (r && r.error && r.error.code === "region") {
       return { dot: "blocked", human: tx("calico.head.regionBlocked", "地区受限"), active: false, warn: false, pct, handover: false };
     }
+    if (r?.error?.code === "quota") {
+      return { dot: "error", human: stopKindLabel("quota"), active: false, warn: false, pct, handover: false };
+    }
     if (!alive) {
       return { dot: "asleep", human: tx("calico.head.asleep", "休眠中"), active: false, warn: false, pct, handover: false };
     }

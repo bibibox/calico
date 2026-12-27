@@ -59,7 +59,7 @@ func TestLiveAskFold(t *testing.T) {
 	}
 	script := askFoldPrelude + `
 // 1. The head carries the question and the fold beside View terminal; Esc stays in the keys row.
-const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askOptsHTML", "askChoiceSaid", "askWants"]);
+const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askOptsHTML", "askChoiceSaid", "askWants", "stopKindLabel"]);
 const html = A.askHTML({ id: "d1", interaction: { id: "i1" }, question: "Allow edit?", screen: "Allow edit?", choices: [{ text: "1", label: "Yes" }] }, "claude");
 const head = html.slice(html.indexOf('class="ask-head"'), html.indexOf('class="ask-q"'));
 assert.match(head, /<span class="ask-sum">Allow edit\?<\/span>/);
@@ -78,7 +78,7 @@ function el(tag, cls = "", attrs = {}, kids = [], text = "") {
   const set = new Set(cls.split(" ").filter(Boolean));
   const e = {
     tagName: tag.toUpperCase(), attrs: { ...attrs }, children: [], parentNode: null, dataset: {}, style: {}, _t: text, innerHTML: "", value: "", scrollTop: 0,
-    get className() { return [...set].join(" "); }, get textContent() { return e._t + e.children.map((k) => k.textContent).join(""); },
+    get className() { return [...set].join(" "); }, set className(v) { set.clear(); v.split(" ").forEach((c) => set.add(c)); }, get textContent() { return e._t + e.children.map((k) => k.textContent).join(""); },
     set textContent(v) { e._t = String(v); },
     classList: { contains: (c) => set.has(c), toggle: (c, on = !set.has(c)) => { if (on) set.add(c); else set.delete(c); return on; } },
     getAttribute: (k) => (k in e.attrs ? e.attrs[k] : null),
@@ -101,8 +101,8 @@ function el(tag, cls = "", attrs = {}, kids = [], text = "") {
   kids.forEach((k) => e.appendChild(k));
   return e;
 }
-const card = (id, it, q, cur = 0, ctx = "") => el("div", "ask", { "data-ask-id": id, "data-ask-interaction": it }, [
-  el("div", "ask-head", {}, [el("span", "who", {}, [], "claude"), el("span", "ask-wants", {}, [], "wants " + q), el("span", "ask-sum", {}, [], q),
+const card = (id, it, q, cur = 0, ctx = "", dot = "dot blocked") => el("div", "ask", { "data-ask-id": id, "data-ask-interaction": it }, [
+  el("div", "ask-head", {}, [el("span", dot), el("span", "who", {}, [], "claude"), el("span", "ask-wants", {}, [], "wants " + q), el("span", "ask-sum", {}, [], q),
     el("button", "", { "data-raw": "" }, [], "查看终端"), el("button", "ask-fold", { "data-ask-fold": "", "aria-expanded": "true" }, [], "折叠")]),
   el("div", "ask-q", {}, [el("div", "q", {}, [], q), ...(ctx ? [el("div", "ctx", {}, [el("p", "", {}, [], ctx)])] : [])]),
   el("div", "pq-opts", {}, [...["Yes", "No"].map((l, i) => { const b = el("button", "pq-opt" + (cur === i ? " is-primary" : ""), { "data-choice": String(i) }, [], l); b.innerHTML = l; return b; }),
@@ -112,7 +112,7 @@ const card = (id, it, q, cur = 0, ctx = "") => el("div", "ask", { "data-ask-id":
 const sticks = [], parsed = [];
 const F = load({ tx, document: doc, nearBottom: (th) => th.near, stick: (th, was) => sticks.push(was),
   parseAskFragment: (html) => { parsed.push(html); return card("d9", "", html); },
-  api: () => { throw new Error("folding sends nothing"); } }, ["patchAskCardInPlace", "setAskFold", "toggleAskFold", "mountOrPatchAskBox"]);
+  api: () => { throw new Error("folding sends nothing"); } }, ["patchAskCardInPlace", "setAskFold", "toggleAskFold", "mountOrPatchAskBox", "syncAskStop", "stopKindLabel", "askWants"]);
 const live = card("d1", "i1", "Run rm -rf build?");
 const fold = live.querySelector("[data-ask-fold]");
 const input = live.querySelector(".ask-freeform-input");
@@ -128,7 +128,16 @@ assert.deepEqual(sticks, [false], "reading older messages: the thread stays wher
 assert.equal(choice.classList.contains("is-primary"), true, "no option picked");
 // The same showing patched again (an SSE tick, a refresh): still folded, its draft, choices and scroll as they were.
 live.scrollTop = 80;
-F.patchAskCardInPlace(live, card("d1", "i1", "Run rm -rf build/?"));
+F.patchAskCardInPlace(live, card("d1", "i1", "Run rm -rf build/?", 0, "", "dot blocked is-router"));
+assert.equal(live.querySelector(".dot").className, "dot blocked is-router", "whom it waits for may change under it");
+{ // a node's live event says none: the card follows the Hub's state; the Hub's own word stands
+  const box = el("div", "", {}, [card("n1", "", "Push?")]);
+  const says = (l, stop) => { F.syncAskStop(box, l, stop); return [box.querySelector(".dot").className, box.querySelector(".ask-wants").textContent]; };
+  const approval = { id: "n1", question: "Push?" };
+  assert.deepEqual(says({ approval }, "router"), ["dot blocked is-router", "等 Calico 处理"]);
+  assert.deepEqual(says({ approval, blocked_kind: "" }, "quota"), ["dot blocked is-router", "等 Calico 处理"]);
+  assert.deepEqual(says({ approval }, ""), ["dot blocked", "需要你确认"]);
+}
 assert.ok(live.classList.contains("is-folded"));
 assert.equal(live.querySelector(".ask-freeform-input"), input);
 assert.equal(input.value, "only build/, keep dist");

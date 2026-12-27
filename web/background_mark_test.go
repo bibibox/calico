@@ -44,7 +44,7 @@ const ctx = vm.createContext({
   chatEntries: () => [], computeWorkerThreadMap: () => new Map(),
   effectiveAgentStatus: (v) => v.display_status, effectiveAgentLastError: s, effectiveAgentRetryCount: () => 0,
   agentTaskSummary: () => null, isRedundantWithLabel: () => false, liveCreatedMs: () => 0,
-  formatCompactElapsed: s, fullTime: s, toValidTs: () => 0, formatHHMM24: s, blockedWorkerLabel: s,
+  formatCompactElapsed: s, fullTime: s, toValidTs: () => 0, formatHHMM24: s, blockedWorkerLabel: s, stopKind: s, stopKindLabel: s,
   sessRemindMode: s, remindBellHTML: s, engineGlyph: s, glyph: s, dutyOf: () => null, dutyButtonHTML: s,
 });
 vm.runInContext(["formatSidebarTodo", "herdStateOf", "itemSpec", "sentSig", "patchSidebarItemInPlace"].map(extractFn).join("\n") + "\n;globalThis.__t = { itemSpec, patchSidebarItemInPlace };", ctx);

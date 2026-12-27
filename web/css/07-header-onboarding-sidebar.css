@@ -1473,6 +1473,8 @@ html.is-bg .side.is-plan-a .nav-auto-slim .auto-meta.is-queued::before {
   width: 2.5px; border-radius: 999px;
   background: var(--attn);
 }
+.side.is-plan-a .item.is-blocked.is-router::before { background: var(--fg-3); }
+.side.is-plan-a .item.is-blocked.is-quota::before { background: var(--danger); }
 .side.is-plan-a .item.is-error {
   position: relative;
   background: var(--danger-soft);
@@ -1504,6 +1506,7 @@ html.is-bg .side.is-plan-a .nav-auto-slim .auto-meta.is-queued::before {
   .side.is-plan-a .item.is-error.active { outline: 1px solid Highlight; }
 }
 .side.is-plan-a .sub-attn { color: var(--attn); font-weight: 500; }
+.side.is-plan-a .sub-muted { color: var(--fg-2); font-weight: 500; }
 .side.is-plan-a .sub-danger { color: var(--danger); font-weight: 500; }
 .side.is-plan-a .sub-todo-ratio { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--fg-2); }
 

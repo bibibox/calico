@@ -1636,8 +1636,19 @@
       if (b.disabled !== off) b.disabled = off;
     }
   }
+  // A card whose live event l didn't say what it waits for (a node's can't) follows the state, as the header above it does.
+  function syncAskStop(box, l, stop) {
+    const head = l?.approval && l.blocked_kind === undefined && box?.querySelector?.(".ask-head");
+    if (!head) return;
+    const cls = `dot blocked${stop ? ` is-${stop}` : ""}`, says = stopKindLabel(stop) || askWants(l.approval.call);
+    const dot = head.querySelector(".dot"), wants = head.querySelector(".ask-wants");
+    if (dot && dot.className !== cls) dot.className = cls;
+    if (wants && wants.textContent !== says) wants.textContent = says;
+  }
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
+    const v = find(current);
+    if (v?.status === "blocked") syncAskStop($("#live"), lastLive, stopKind("blocked", v));
     syncAskActs($("#live"), !!actsOf(find(current)).approve); // each drawLive and each header refresh (renderHead)
     if (liveRedrawDue(th)) queueMicrotask(() => { if (current && curMode() === "chat" && liveRedrawDue(th)) th._redraw(); });
   }
@@ -1697,7 +1708,7 @@
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);
-      html = askHTML(liveCardAsk(current, l, prev), v ? title(v) : "agent", v?.name === ROUTER);
+      html = askHTML(liveCardAsk(current, l, prev), v ? title(v) : "agent", v?.name === ROUTER, l.blocked_kind ?? stopKind("blocked", v));
     }
     const htmlChanged = html !== box._html;
     mountOrPatchAskBox(box, html, current);
@@ -1748,6 +1759,8 @@
     const curHead = curAsk.querySelector?.(".ask-head");
     const nextHead = nextAsk.querySelector?.(".ask-head");
     if (curHead && nextHead) {
+      const cd = curHead.querySelector?.(".dot"), nd = nextHead.querySelector?.(".dot");
+      if (cd && nd && cd.className !== nd.className) cd.className = nd.className;
       const cw = curHead.querySelector?.(".who"), nw = nextHead.querySelector?.(".who");
       if (cw && nw && cw.textContent !== nw.textContent) cw.textContent = nw.textContent;
       const cv = curHead.querySelector?.(".ask-wants"), nv = nextHead.querySelector?.(".ask-wants");
@@ -2169,7 +2182,8 @@
   }
 
   // The live card of a pane's dialog: who asks, what (askBodyHTML), and the answers (askOptsHTML).
-  function askHTML(a, who, router = false) {
+  // stop: what it waits for besides you (stopKind), as the live event that brought it says, else (a node's) the state.
+  function askHTML(a, who, router = false, stop = "") {
     const { q, blocks } = readDialog(a.question, a.call);
     const choices = a.choices || [];
     const body = askBodyHTML(blocks);
@@ -2180,7 +2194,7 @@
       ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("calico.askSend", "发送"))}</button></form>`
       : "";
     return `<div class="ask" data-ask-id="${esc(a.key || a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(askWants(a.call))}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
+      <div class="ask-head"><span class="dot blocked${stop ? ` is-${esc(stop)}` : ""}"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(stopKindLabel(stop) || askWants(a.call))}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
       ${a.screen ? `<button type="button" data-raw>${esc(showRaw ? tx("calico.askHideTerm", "收起终端") : tx("calico.askViewTerm", "查看终端"))}</button>` : ""}<button type="button" class="ask-fold" data-ask-fold aria-expanded="true" title="${esc(tx("calico.askFoldTip", "只折叠这张卡片，不会作答"))}">${esc(tx("calico.askFold", "折叠"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${showRaw && a.screen ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}

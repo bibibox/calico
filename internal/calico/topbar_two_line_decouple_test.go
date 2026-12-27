@@ -312,6 +312,7 @@ function makeHarness(bundlePath) {
   assert.equal(getEl("#calico-head-model").hidden, false, bundlePath + ": Row 2 model must be visible");
   assert.equal(getEl("#calico-head-model").textContent, "Gemini 4 Pro (Medium)", bundlePath + ": Row 2 shows clean model name without engine prefix or pct");
   assert.equal(T.chpHeadState(baseRouter).human, "在线", bundlePath + ": chpHeadState.human stays 在线 for popover badge");
+  for (const alive of [true, false]) assert.equal(T.chpHeadState({ ...baseRouter, alive, error: { code: "quota" } }).human, "额度已满", bundlePath + ": out of quota, not asleep");
 
   // Open popover while idle -> badge still shows 在线 and keyboard Escape closes cleanly
   const pop = getEl("#calico-head-pop");

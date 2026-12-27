@@ -1066,9 +1066,10 @@
       const past = !pane ? (w ? archiveForWorker(w) : workerHist(name, 0)) : null;
       const href = pane ? `#/p/${encodeURIComponent(pane)}` : past ? `#/h/${encodeURIComponent(past.id)}` : "";
       const aborted = ended && status !== "failed" && status !== "error" && isWorkerAborted(w, past);
+      const stop = stopKind(status, live, w);
       out.push({
-        name, ended, aborted, status, pane, href, isHist: !pane && !!past,
-        blockedLabel: status === "blocked" ? blockedWorkerLabel(live) : "",
+        name, ended, aborted, status, stop, pane, href, isHist: !pane && !!past,
+        stopLabel: status === "blocked" ? blockedWorkerLabel(live, undefined, w) : stopKindLabel(stop),
         label: cleanLabel(w?.label || live?.label || ""),
         task: w?.task || "",
         kind: live?.kind || w?.kind || past?.kind || "",
@@ -1093,7 +1094,7 @@
       tdHeadEl?.classList?.toggle("has-workers", false);
       return;
     }
-    const sig = JSON.stringify(list.map((w) => [w.name, w.label || "", w.status, w.blockedLabel, w.last_error || "", w.ended ? 1 : 0, w.aborted ? 1 : 0, w.href, w.kind]));
+    const sig = JSON.stringify(list.map((w) => [w.name, w.label || "", w.status, w.stop, w.stopLabel, w.last_error || "", w.ended ? 1 : 0, w.aborted ? 1 : 0, w.href, w.kind]));
     if (!force && sig === tdWorkersSig && !tdWorkersEl.hidden) {
       tdHeadEl?.classList?.toggle("has-workers", true);
       return;
@@ -1103,7 +1104,7 @@
     tdHeadEl?.classList?.toggle("has-workers", true);
     tdWorkersEl.innerHTML = list.map((w) => {
       const disp = w.label || w.name;
-      const stLabel = w.blockedLabel || STATUS_LABEL[w.status] || (w.aborted ? tx("dispatch.stopped", "已中止") : w.ended ? tx("st.stopped", "已停止") : w.status);
+      const stLabel = w.stopLabel || STATUS_LABEL[w.status] || (w.aborted ? tx("dispatch.stopped", "已中止") : w.ended ? tx("st.stopped", "已停止") : w.status);
       const wRec = getWorkerLookup().byName.get(w.name);
       const liveA = w.pane ? find(w.pane) : null;
       const badge = renderEngineModelBadge({ kind: wRec?.kind || w.kind, run: resolveWorkerRunTuple(liveA, wRec, null), machine: liveA?.machine ?? wRec?.machine ?? "" });
@@ -1111,7 +1112,7 @@
       const goal = w.task ? extractGoalFromTask(w.task).goal : "";
       const tip = w.last_error ? `${metaTip} — ${w.last_error}` : (goal && goal !== disp && goal !== w.name ? `${metaTip} — ${goal}` : metaTip);
       const cls = `td-worker${w.ended ? " is-ended" : ""}${w.href ? "" : " is-static"}${w.status === "error" ? " is-error" : w.status === "retrying" ? " is-retrying" : ""}`;
-      const inner = `<span class="dot ${esc(w.status)}" aria-hidden="true"></span><span class="td-worker-name">${esc(disp)}</span>`;
+      const inner = `<span class="dot ${esc(w.status)}${w.stop ? ` is-${esc(w.stop)}` : ""}" aria-hidden="true"></span><span class="td-worker-name">${esc(disp)}</span>`;
       if (w.href) {
         const act = w.isHist ? tx("drawer.workerViewRecord", "查看记录") : tx("drawer.workerOpenTerm", "打开终端");
         const aria = disp !== w.name ? `${disp}（${w.name}），${stLabel}，${act}` : `${w.name}，${stLabel}，${act}`;

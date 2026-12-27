@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -857,4 +859,120 @@ func TestWorkerQuotaDialogFastClassifiesSkips28sGraceAndNotifiesRouter(t *testin
 			t.Fatalf("subcase B: unexpected routerErr = %+v, want nil", rErrB)
 		}
 	})
+}
+
+// A worker's dialog waits for the main assistant in bypass mode, else for the
+// human; the human's own session at its CLI's quota menu says so.
+func TestBlockedAndErrorKinds(t *testing.T) {
+	const routine = "Choose output format:\n\n❯ 1. Compact\n  2. Detailed\n\nEnter to confirm · Esc to cancel"
+	t0 := time.Now()
+	for ask, want := range map[bool]string{false: blockedKindRouter, true: ""} {
+		srv, sp, _, _ := newQuotaDialogTestEnv(t, []quotaDialogMockPane{
+			{name: "wk", paneID: "w4:p1", wsID: "w4", kind: "codex", status: "blocked", cwd: "/tmp/repo", screen: routine, revision: 1},
+			{name: "mine", paneID: "w5:p1", wsID: "w5", kind: "agy", status: "blocked", cwd: "/tmp/repo", screen: agyQuotaLimitMenuScreen, revision: 1},
+		}, t0, ask)
+		worker := func(name, status, lastErr string) *Worker {
+			return &Worker{Name: name, Kind: "codex", Thread: mainThread, CreatedBy: routerName, CreatedAt: t0.Add(-2 * time.Minute), Status: status, LastError: lastErr}
+		}
+		wk := worker("wk", workerStatusBlocked, "")
+		wk.PaneID, wk.WorkspaceID = "w4:p1", "w4"
+		sp.st.Workers["wk"] = wk
+		sp.st.Workers["spent"] = worker("spent", workerStatusFailed, "You've hit your usage limit.")
+		sp.st.Workers["broken"] = worker("broken", workerStatusError, "exit status 1")
+		sp.workerBlockedAt = map[string]time.Time{"wk": t0.Add(-35 * time.Second)}
+
+		pane := func(id, ws, kind string) Pane {
+			return Pane{ID: id, WorkspaceID: ws, Agent: &kind, AgentStatus: "blocked"}
+		}
+		agent := func(id, ws, name, kind string) Agent {
+			return Agent{PaneID: id, WorkspaceID: ws, Name: &name, Agent: &kind, AgentStatus: "blocked"}
+		}
+		st := srv.stateFromSnapshot(t.Context(), herdrSnapshot{
+			ws:     []Workspace{{ID: "w4"}, {ID: "w5"}},
+			panes:  []Pane{pane("w4:p1", "w4", "codex"), pane("w5:p1", "w5", "agy")},
+			agents: []Agent{agent("w4:p1", "w4", "wk", "codex"), agent("w5:p1", "w5", "mine", "agy")},
+		})
+		srv.withTodo(t.Context(), &st, nil)
+		got := map[string]string{}
+		for _, a := range st.Agents {
+			got[a.Name] = a.Status + "/" + a.BlockedKind
+		}
+		if got["wk"] != "blocked/"+want || got["mine"] != "blocked/"+blockedKindQuota {
+			t.Errorf("ask=%v: agents = %v, want wk %q and mine quota", ask, got, want)
+		}
+		for _, w := range srv.superStateWithLive(map[string]liveAgent{"wk": {Pane: "w4:p1", Name: "wk", Kind: "codex", Status: "blocked"}}).Workers {
+			got[w.Name] = w.BlockedKind + "/" + w.ErrorKind
+		}
+		if got["wk"] != want+"/" || got["spent"] != "/"+blockedKindQuota || got["broken"] != "/" {
+			t.Errorf("ask=%v: workers = %v", ask, got)
+		}
+		for pane, kind := range map[string]string{"w4:p1": want, "w5:p1": blockedKindQuota} {
+			rec, req := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/panes/"+pane+"/ask", nil)
+			req.SetPathValue("id", pane)
+			srv.paneAsk(rec, req)
+			var got struct {
+				Asking      bool   `json:"asking"`
+				BlockedKind string `json:"blocked_kind"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || !got.Asking || got.BlockedKind != kind {
+				t.Errorf("ask=%v: pane %s asks %s (%v), want kind %q", ask, pane, rec.Body, err, kind)
+			}
+		}
+	}
+}
+
+// A node tells of a dialog only what its screen shows; who answers it is its Hub's to say.
+func TestNodeLiveLeavesWhoAnswersToItsHub(t *testing.T) {
+	const routine = "Choose output format:\n\n❯ 1. Compact\n  2. Detailed\n\nEnter to confirm · Esc to cancel"
+	for screen, want := range map[string]any{routine: nil, agyQuotaLimitMenuScreen: blockedKindQuota} {
+		s, _, _, _ := newQuotaDialogTestEnv(t, []quotaDialogMockPane{{name: "wk", paneID: "w4:p1", wsID: "w4", kind: "agy", status: "blocked", cwd: "/tmp/repo", screen: screen, revision: 1}}, time.Now(), false)
+		s.sup, s.node = nil, true
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequest(http.MethodGet, "/api/panes/w4:p1/chat", nil).WithContext(ctx)
+		req.SetPathValue("id", "w4:p1")
+		rec, done := newSSETestRecorder(), make(chan struct{})
+		go func() { defer close(done); s.streamChat(rec, req) }()
+		var live map[string]any
+		for deadline := time.After(4 * time.Second); live == nil; {
+			select {
+			case <-rec.flushed:
+			case <-deadline:
+				t.Fatalf("no dialog in %+v", rec.events())
+			}
+			for _, e := range rec.events() {
+				if e.Event == "live" && e.Data["approval"] != nil {
+					live = e.Data
+				}
+			}
+		}
+		cancel()
+		<-done
+		if live["blocked_kind"] != want {
+			t.Errorf("node's live = %v, want blocked_kind %v", live, want)
+		}
+	}
+}
+
+// A request a worker holds open to the Hub while herdr calls it working, as a
+// sub-agent's: nothing tells the main assistant of it, so it waits on the human.
+func TestHeldRequestWaitsOnTheHuman(t *testing.T) {
+	for _, status := range []string{workerStatusWorking, workerStatusBlocked} {
+		s, _, _ := askTestServer(t, "✻ Waiting for 2 background agents to finish", nil)
+		now := time.Now()
+		st := defaultState(t.TempDir())
+		st.Workers["wk"] = &Worker{Name: "wk", Kind: "claude", PaneID: "w1:p1", CreatedAt: now.Add(-time.Hour), Status: status}
+		s.sup = &Super{s: s, st: st, subs: map[chan struct{}]bool{}, workerRuntime: workerRuntime{workerBlockedSurfaced: map[string]bool{"wk": true}}}
+		s.desk.put(claudeRequest{Pane: "w1:p1", Agent: "a1", Tool: "Bash", Input: json.RawMessage(`{"command":"ls"}`)}.ask())
+		kind, want := "claude", map[string]string{workerStatusBlocked: blockedKindRouter}[status]
+		v := s.stateFromSnapshotWithPrune(t.Context(), herdrSnapshot{at: now, panes: []Pane{{ID: "w1:p1", WorkspaceID: "w1", TerminalID: "t1", Agent: &kind, AgentStatus: status}}}, false).Agents[0]
+		if v.Status != workerStatusBlocked || v.BlockedKind != want {
+			t.Errorf("herdr %s: state = %s/%q, want blocked/%q", status, v.Status, v.BlockedKind, want)
+		}
+		rec, req := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/panes/w1:p1/ask", nil)
+		req.SetPathValue("id", "w1:p1")
+		s.paneAsk(rec, req)
+		if !strings.Contains(rec.Body.String(), `"blocked_kind":"`+want+`"`) {
+			t.Errorf("herdr %s: ask = %s, want kind %q", status, rec.Body, want)
+		}
+	}
 }

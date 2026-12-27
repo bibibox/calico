@@ -10,6 +10,7 @@ func TestWrapUpBeyondItsChat(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "02-sidebar-routing.js", "  function formatSidebarTodo(", "  // Custom alias first") +
 		cutJS(t, "02-sidebar-routing.js", "  function herdStateOf(", "  let sideRenderedOnce") +
+		cutJS(t, "06a-pending-queue.js", "  function stopKind(", "  // Dialogs a and b read alike") +
 		cutJS(t, "12b-agent-chat-stream.js", "  function resetChat(", "  // Next-line suggestion") +
 		cutJS(t, "12b-agent-chat-stream.js", "  function doneTurn(", "  function paneSuggester(") +
 		cutJS(t, "11-chat-feed.js", "  const chatFeeds = ", "  function chatFeedPatch(")
@@ -21,7 +22,7 @@ const c = { clearTimeout, ROUTER: "calico", KIND_LABEL: {}, STATUS_LABEL: {}, st
   base: s, tilde: s, title: (v) => v.name, agentLabelOf: s, chatEntries: () => [], computeWorkerThreadMap: () => new Map(),
   effectiveAgentStatus: (v) => v.status, effectiveAgentLastError: s, effectiveAgentRetryCount: () => 0,
   agentTaskSummary: () => ({ short: "老话题", full: "老话题" }), isRedundantWithLabel: () => false, liveCreatedMs: () => 0, fullTime: s, toValidTs: () => 0, formatHHMM24: s,
-  blockedWorkerLabel: () => "等你确认", todoAsks: () => ({ asks: [] }), cleanLabel: String, sessRemindMode: s, remindBellHTML: s, engineGlyph: s, glyph: s, dutyOf: () => null, dutyButtonHTML: s,
+  isAgentPendingAskVisible: () => true, todoAsks: () => ({ asks: [] }), cleanLabel: String, sessRemindMode: s, remindBellHTML: s, engineGlyph: s, glyph: s, dutyOf: () => null, dutyButtonHTML: s,
   tlHash32: String, store: { get: (k, d) => saved[k] ?? d }, $: () => th, openES: () => es, routeReq: () => ({}) };
 for (const f of ["cancelChatDraw", "clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCollapse", "clearDetailLive", "clearSessCard", "sessCardOf", "cancelThreadStreamPacer",
   "stopStreamBottomFollow", "cancelThreadScrollPin", "clearEarlierLoadTimers", "drawPaneEcho"]) c[f] = () => {};
@@ -40,6 +41,11 @@ for (const status of ["done", "idle"]) {
   for (const k of ["status", "dotCls", "statusTitle", "itemCls", "cardTitle"]) assert.equal(row(status, wrap)[k], row(status)[k], k + " as before");
 }
 assert.equal(row("idle", wrap).subTitle, wrap.recap, "all of it in the hover");
+const said = (p) => [p.subHtml.replace(/<span class="([^"]+)">([^<]*)<.*/, "$1 $2"), p.dotCls, p.itemCls.match(/is-.*/)[0]];
+for (const [more, want] of [[{}, ["sub-attn 等你确认", "dot blocked", "is-blocked"]],
+  [{ blocked_kind: "router" }, ["sub-muted 等 Calico 处理", "dot blocked is-router", "is-blocked is-router"]],
+  [{ blocked_kind: "quota" }, ["sub-danger 额度已满", "dot blocked is-quota", "is-blocked is-quota"]]]) assert.deepEqual(said(row("blocked", undefined, more)), want, "who a dialog waits for");
+assert.deepEqual([row("error").stBadgeText, row("error", undefined, { error_kind: "quota" }).stBadgeText], ["error", "额度已满"]);
 for (const [status, more] of [["working"], ["blocked"], ["error"], ["idle", { hub: "mac" }]]) {
   assert.equal(line(status, wrap, more), line(status, undefined, more), status + ": its own line stands");
 }

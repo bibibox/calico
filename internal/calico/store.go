@@ -91,18 +91,21 @@ type Worker struct {
 	LastError  string     `json:"last_error,omitempty"`
 	RetryCount int        `json:"retry_count,omitempty"`
 	LastReport string     `json:"last_report,omitempty"`
-	// TaskClipped, LastReportClipped, LastErrorClipped, AskSilenced, and
-	// DisplayStatus are ephemeral view markers populated only on /api/super
-	// responses (never persisted onto sp.st.Workers). The *Clipped flags signal
-	// clients to fetch /api/super/worker/{name} for full text; AskSilenced hides
-	// orange approval chrome during the bypass-mode startup/auto-handle grace
-	// window; DisplayStatus is the final user-visible status.
+	// TaskClipped, LastReportClipped, LastErrorClipped, AskSilenced,
+	// DisplayStatus, BlockedKind, and ErrorKind are ephemeral view markers
+	// populated only on /api/super responses (never persisted onto
+	// sp.st.Workers). The *Clipped flags signal clients to fetch
+	// /api/super/worker/{name} for full text; AskSilenced hides orange approval
+	// chrome during the bypass-mode startup/auto-handle grace window;
+	// DisplayStatus is the final user-visible status.
 	TaskClipped       bool      `json:"task_clipped,omitempty"`
 	LastReportClipped bool      `json:"last_report_clipped,omitempty"`
 	LastErrorClipped  bool      `json:"last_error_clipped,omitempty"`
 	NoteClipped       bool      `json:"note_clipped,omitempty"`
 	AskSilenced       bool      `json:"ask_silenced,omitempty"`
 	DisplayStatus     string    `json:"display_status,omitempty"`
+	BlockedKind       string    `json:"blocked_kind,omitempty"` // "" | "router" | "quota" (blockedKind…)
+	ErrorKind         string    `json:"error_kind,omitempty"`   // "" | "quota"
 	ReportAt          time.Time `json:"report_at,omitempty"`
 	ReportDoneAt      time.Time `json:"report_done_at,omitempty"`
 	Ended             bool      `json:"ended,omitempty"`

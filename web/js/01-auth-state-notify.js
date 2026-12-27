@@ -1748,9 +1748,12 @@
           paneId: a.pane_id || "",
           worker: a.name || "",
         };
-        ping(tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
+        const kind = stopKind("blocked", a);
+        ping(kind === "quota" ? tx("notify.agentQuota", "{name} 额度已满", { name: title(a) })
+          : kind === "router" ? tx("notify.agentRouter", "{name} 停在确认框上，等 Calico 处理", { name: title(a) })
+          : tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
       } else if (res.toastKind === "error") {
-        ping(tx("notify.agentError", "{name} 出错了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
+        ping(stopKind("error", a) ? tx("notify.agentQuota", "{name} 额度已满", { name: title(a) }) : tx("notify.agentError", "{name} 出错了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
       } else if (res.toastKind === "done") {
         // Only a session Calico doesn't manage says it is done (hubAgentTransition); it stays long enough to open.
         ping(tx("notify.agentDone", "{name} 完成了", { name: title(a) }), a, res.toastSeverity, res.browserNotify, { stay: 8000 });

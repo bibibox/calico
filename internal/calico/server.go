@@ -667,6 +667,8 @@ type AgentView struct {
 	IsAgent        bool          `json:"is_agent"`
 	AskSilenced    bool          `json:"ask_silenced,omitempty"`
 	DisplayStatus  string        `json:"display_status,omitempty"` // final user-visible status
+	BlockedKind    string        `json:"blocked_kind,omitempty"`   // what it waits for: "" the human | "router" | "quota" (blockedKind…)
+	ErrorKind      string        `json:"error_kind,omitempty"`     // "" | "quota"
 	WorkerGroup    string        `json:"worker_group,omitempty"`   // managed worker's sidebar group: active | recent | hidden
 	Duty           string        `json:"duty,omitempty"`           // personal session this Hub started (Herdr.born): on | off duty
 	Updated        *time.Time    `json:"updated,omitempty"`        // with Duty: when it last stopped working
@@ -902,7 +904,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			asks := s.agentAskOf(p.ID) != nil // a sub-agent's leaves the rest at work, which herdr tells of alone
 			if managed {
 				v.Status, v.AskSilenced, v.DisplayStatus = wk.status, wk.askSilenced, wk.display
-				v.LastError, v.RetryCount = wk.lastError, wk.retryCount
+				v.LastError, v.RetryCount, v.BlockedKind = wk.lastError, wk.retryCount, wk.blockedKind
 				v.Foreground, life.fg, life.run = wk.foreground, wk.live, wk.createdAt
 				if asks && !v.AskSilenced {
 					v.Working = v.Status == workerStatusWorking
@@ -944,6 +946,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 					v.Wrap = topics[""][local].wrap
 				}
 			}
+			v.ErrorKind = errorKind(v.Status, v.LastError)
 			life.failed, v.life = v.Status == workerStatusError, life
 		}
 		if v.IsAgent && v.Name != routerName && (v.Status == "working" || v.Working) {
@@ -1050,7 +1053,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 // order). A pane at work, or at rest with no menu its probe saw, shows none.
 func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingItem) {
 	todo := make([]PendingItem, 0, len(pending)+1)
-	for _, a := range st.Agents {
+	for i, a := range st.Agents {
 		if a.Status != "blocked" || a.AskSilenced {
 			// At rest by a kept list, it may show a menu since that herdr never told of: its last probe saw it.
 			rest := a.Status == workerStatusDone || a.Status == workerStatusIdle
@@ -1071,6 +1074,9 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 			if ask = waitingDialog(&a); ask == nil {
 				continue // herdr still says blocked, but the menu is gone
 			}
+		}
+		if ask != nil && ask.Kind != "" {
+			st.Agents[i].BlockedKind = ask.Kind
 		}
 		it := PendingItem{ID: "ask:" + a.PaneID, Kind: "ask", PaneID: a.PaneID, Name: a.Name, Ask: ask}
 		if a.CreatedAt != nil {

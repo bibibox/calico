@@ -60,8 +60,18 @@
   function askShowing(ask) {
     return ask?.interaction?.id || "";
   }
-  function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked) {
-    return isAgentPendingAskVisible(agent) ? confirmation : tx("worker.viewStatus", "待查看");
+  // Why agent v (worker w) stands at status, as the Hub tells it: a dialog waits for "" you, "router" the main assistant,
+  // or "quota", its CLI's own menu at a spent quota; an error is "quota" when that caused it.
+  function stopKind(status, v, w = null) {
+    if (status === "blocked") return v?.blocked_kind || w?.blocked_kind || "";
+    return (status === "error" || status === "failed") && (v?.error_kind || w?.error_kind) || "";
+  }
+  function stopKindLabel(kind) {
+    if (kind === "quota") return tx("worker.quotaLimit", "额度已满");
+    return kind === "router" ? tx("worker.routerHandling", "等 Calico 处理") : "";
+  }
+  function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked, w = null) {
+    return isAgentPendingAskVisible(agent) ? stopKindLabel(stopKind("blocked", agent, w)) || confirmation : tx("worker.viewStatus", "待查看");
   }
   // Dialogs a and b read alike: all their screens show (key), or as an older node tells them, their last lines (id).
   function sameDialog(a, b) {
@@ -259,6 +269,7 @@
         choices,
         isRouterLogin,
         loginHint,
+        stop: askObj?.kind || stopKind("blocked", a, w),
         sending: (askSending.get(sendKey) || 0) > now || askObj?.interaction?.state === "sending", // this tab's, or another's
         loading: !askObj,
       });
@@ -341,9 +352,10 @@
       return {
         topic: p.who || p.topic || "",
         kind: "ask",
+        tone: p.stop,
         actionLabel: p.isRouterLogin
           ? tx("calico.head.cliAuthNeeded", "底层引擎待登录")
-          : tx("calico.pendingAskTag", "终端审批"),
+          : stopKindLabel(p.stop) || tx("calico.pendingAskTag", "终端审批"),
       };
     }
     const e = p.id ? (byId ? (byId.get(p.id) || null) : ((entries || []).find((x) => x?.id === p.id) || null)) : null;
@@ -465,7 +477,7 @@
     wrap.classList.toggle("open", pendingOpen);
 
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
-    const fastHeadKey = `${curLang()}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
+    const fastHeadKey = `${curLang()}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.stop || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
     if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
       syncPendingToggleExpanded(bar, false);
       closePendingMoreMenu();
@@ -487,10 +499,10 @@
     if (barSig !== pendingBarSig) {
       pendingBarSig = barSig;
       let mainInner = "", mainTitle = sum;
-      const dotCls = `pending-dot is-${activeMeta.kind}`;
+      const dotCls = `pending-dot is-${activeMeta.tone || activeMeta.kind}`;
       if (activeMeta.kind === "ask") {
         mainTitle = activeItem.topic ? `${activeItem.who} · ${activeItem.topic} — ${sum}` : `${activeItem.who} · ${activeMeta.actionLabel} — ${sum}`;
-        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeItem.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeItem.who ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
+        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeItem.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${activeMeta.tone || "ask"}">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeItem.who ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
       } else if (activeMeta.topic) {
         mainTitle = sum ? `${activeMeta.topic} · ${activeMeta.actionLabel} — ${sum}` : `${activeMeta.topic} · ${activeMeta.actionLabel}`;
         mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeMeta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${activeMeta.kind}">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeMeta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
@@ -534,14 +546,14 @@
         const headHtml = `<div class="pending-list-head"><span class="pending-list-title">${esc(tx("calico.pendingQueueTitle", "待拍板"))}<span class="pending-sep" aria-hidden="true">·</span><span class="pending-list-n">${total}</span></span><div class="pending-list-acts">${moreMenuHtml}</div></div>`;
         const rows = pend.map((p, i) => {
           const meta = pendMetaList[i];
-          const dotCls = `pending-dot is-${meta.kind}`;
+          const dotCls = `pending-dot is-${meta.tone || meta.kind}`;
           const rowTitle = meta.kind === "ask"
             ? tx("calico.openContext", "查看上下文")
             : (meta.topic ? (p.summary ? `${meta.topic} · ${meta.actionLabel} — ${p.summary}` : `${meta.topic} · ${meta.actionLabel}`) : p.summary);
           let bodyHtml = "";
           if (meta.kind === "ask") {
             const subTopic = p.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.topic)}</span>` : "";
-            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(p.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(meta.actionLabel)}</span>${subTopic}</span>`;
+            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(p.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${meta.tone || "ask"}">${esc(meta.actionLabel)}</span>${subTopic}</span>`;
           } else if (meta.topic) {
             bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(meta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${meta.kind}">${esc(meta.actionLabel)}</span>${p.summary && p.summary !== meta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.summary)}</span>` : ""}</span>`;
           } else {

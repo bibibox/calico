@@ -361,6 +361,8 @@
     if (w.session) out.session = w.session;
     if (w.ask_silenced) out.ask_silenced = true;
     if (w.display_status) out.display_status = String(w.display_status);
+    if (w.blocked_kind) out.blocked_kind = String(w.blocked_kind);
+    if (w.error_kind) out.error_kind = String(w.error_kind);
     if (w.task) out.task = clipChars(w.task, 280);
     if (w.last_report) out.last_report = clipChars(w.last_report, 200);
     if (w.report_at) out.report_at = w.report_at;
@@ -386,6 +388,8 @@
     if (a.topic) out.topic = clipChars(a.topic, 120);
     if (a.ask_silenced) out.ask_silenced = true;
     if (a.display_status) out.display_status = String(a.display_status);
+    if (a.blocked_kind) out.blocked_kind = String(a.blocked_kind);
+    if (a.error_kind) out.error_kind = String(a.error_kind);
     if (a.worker_group) out.worker_group = String(a.worker_group);
     if (a.duty) out.duty = String(a.duty);
     if (a.updated) out.updated = a.updated;

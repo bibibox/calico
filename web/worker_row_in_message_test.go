@@ -822,6 +822,20 @@ function createEnv() {
   for (const row of [mainRow, tdRow]) {
     assert.equal(row.querySelector(".dl-state").textContent, E.T.t("dispatch.blocked"));
   }
+  // What it waits for changes, its status doesn't: the rows and the drawer's chip follow.
+  E.T.setSup({
+    router: { status: "idle", alive: true },
+    workers: [{ name: "wk-live-sync", label: "状态同步任务", kind: "codex", status: "blocked", pane_id: "w4:p1", topic: "同步验证", origin_entry: "u40" }],
+    entries: baseEntries,
+    topics: [{ root_id: "u40", latest_id: "c40", topic: "同步验证", total_count: 2, worker_links: { "wk-live-sync": { owns: true } },
+      latest_at: baseEntries[2].at, latest_role: "calico", entry_ids: ["u40", "c40"], parent_ids: { c40: "u40" } }],
+  });
+  for (const [kind, said, dot] of [["router", "等 Calico 处理", "dot blocked is-router"], ["quota", "额度已满", "dot blocked is-quota"], ["", "等你确认", "dot blocked"]]) {
+    E.T.setState({ agents: [{ ...blockedAgent, blocked_kind: kind }], todo: [{ id: "ask:w4:p1", kind: "ask", pane_id: "w4:p1", name: "wk-live-sync", ask: approval }] });
+    E.T.renderSuper();
+    assert.deepEqual([mainRow, tdRow].map((row) => row.querySelector(".dl-state").textContent), [said, said]);
+    assert.equal(E.getEl("#td-workers").innerHTML.match(/class="(dot[^"]*)"/)?.[1], dot);
+  }
 
   // Live transition 2: blocked -> ended error (even after pane disappears and hist lands)
   E.T.setState({ agents: [] });

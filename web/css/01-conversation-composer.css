@@ -4221,6 +4221,8 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   width: 6.5px; height: 6.5px; border-radius: 50%; flex: none; background: var(--attn);
   box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--attn) 18%, transparent);
 }
+.pending-dot.is-router { background: var(--fg-3); box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--fg-3) 18%, transparent); }
+.pending-dot.is-quota { background: var(--danger); box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--danger) 18%, transparent); }
 .pending-label { flex: none; font-weight: 550; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pending-sep { flex: none; color: var(--fg-3); margin: 0 -2px; }
 .pending-topic-group {
@@ -4236,6 +4238,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   transition: color .14s ease;
 }
 .pending-kind.is-opt, .pending-kind.is-ask { color: var(--attn); }
+.pending-kind.is-quota { color: var(--danger); }
 .pending-main:hover .pending-kind.is-check,
 .pending-item:hover .pending-kind.is-check { color: var(--fg); }
 .pending-sum {

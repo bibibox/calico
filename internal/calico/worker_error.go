@@ -482,17 +482,18 @@ func quotaDialogHeaderLine(lines []string, ignoreSpans []string) string {
 // rejecting tool/command permission prompts, folder-trust/hooks dialogs, and
 // interrogative human questions.
 func detectQuotaExhaustedDialog(screen string, opts cliAuthDetectOptions) (quotaExhaustedDialog, bool) {
-	if strings.TrimSpace(screen) == "" {
+	a, asks := screenAsk(screen)
+	if !asks && a.cursors != 1 {
 		return quotaExhaustedDialog{}, false
 	}
-	if _, isBypassPerm := isBypassCommandApprovalDialog(screen); isBypassPerm {
-		return quotaExhaustedDialog{}, false
-	}
-	a := parseApproval(screen)
+	return quotaDialogIn(a, opts)
+}
+
+func quotaDialogIn(a Approval, opts cliAuthDetectOptions) (quotaExhaustedDialog, bool) {
 	if a.idleBelow || a.after > maxBelowMenu || len(a.Choices) < 2 {
 		return quotaExhaustedDialog{}, false
 	}
-	if !screenAsks(screen) && a.cursors != 1 {
+	if _, isBypassPerm := bypassCommandChoice(a); isBypassPerm {
 		return quotaExhaustedDialog{}, false
 	}
 	if quotaDialogPermVetoRe.MatchString(a.Question) {

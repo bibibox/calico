@@ -247,8 +247,8 @@ func TestAskSilencedStateSuperAndStreamChatSSE(t *testing.T) {
 		evEscalated := waitLive(t, rec, func(d map[string]any) bool {
 			return d["status"] == "blocked" && d["asking"] == true && d["approval"] != nil
 		})
-		if evEscalated["ask_silenced"] == true || evEscalated["display_status"] != "blocked" {
-			t.Fatalf("escalated live event must not be ask_silenced and must have display_status=blocked: %+v", evEscalated)
+		if evEscalated["ask_silenced"] == true || evEscalated["display_status"] != "blocked" || evEscalated["blocked_kind"] != blockedKindRouter {
+			t.Fatalf("escalated live event must not be ask_silenced and must have display_status=blocked blocked_kind=router: %+v", evEscalated)
 		}
 
 		// 4) Menu disappears while herdr status stays "blocked" -> streamChat reads screen, sees !screenAsks, emits asking=false without approval!
@@ -370,8 +370,8 @@ func TestAskSilencedStateSuperAndStreamChatSSE(t *testing.T) {
 		ev := waitLive(t, rec, func(d map[string]any) bool {
 			return d["status"] == "blocked" && d["asking"] == true && d["approval"] != nil
 		})
-		if ev["ask_silenced"] == true {
-			t.Fatalf("AskPermissions=true live event must not set ask_silenced: %+v", ev)
+		if ev["ask_silenced"] == true || ev["blocked_kind"] != "" {
+			t.Fatalf("AskPermissions=true live event must not set ask_silenced and must say it waits on the human: %+v", ev)
 		}
 
 		cancel()
@@ -748,6 +748,42 @@ async function runSuite(dir, appSrc) {
   assert.equal(wdLiveEl.hidden, false, label + ": escalated drawer shows approval card");
   assert.equal(wdThreadEl.classList.contains("asking"), true, label + ": escalated drawer adds .asking class");
   assert.equal(wdPeekNoteEl.textContent.includes("等待你确认"), true, label + ": escalated drawer peek note says 等待你确认");
+
+  // What it waits for besides you: the header, the footer and the card say one thing, and so when it changes under an open card.
+  const waits = (kind) => {
+    T.setSup({ router: { alive: true, status: "idle" }, entries: [], workers: [{ ...escalatedWorker, blocked_kind: kind }], pending: [], pinned: [] });
+    T.setState({ ok: true, agents: [{ ...escalatedAgent, blocked_kind: kind }], shells: [], machines: [], todo: [escalatedAsk] });
+    T.drawWdLive({ status: "blocked", display_status: "blocked", asking: true, approval: sampleApproval, blocked_kind: kind || undefined });
+    T.syncWorkerDrawerMeta();
+    return [wdStatusEl.className, wdPeekNoteEl.textContent.split(" · ")[0], wdLiveEl.innerHTML.match(/class="(dot[^"]*)"/)[1]];
+  };
+  assert.deepEqual(waits("router"), ["status blocked is-router", "等 Calico 处理", "dot blocked is-router"], label);
+  assert.deepEqual(waits("quota"), ["status blocked is-quota", "额度已满", "dot blocked is-quota"], label);
+  assert.deepEqual(waits(""), ["status blocked", "等待你确认", "dot blocked"], label);
+  // The live event's word goes first; a node's has none, and the Hub's state tells.
+  const cardDot = (box, blocked_kind) => {
+    const live = { status: "blocked", display_status: "blocked", asking: true, approval: sampleApproval, blocked_kind };
+    if (box === liveEl) T.drawLive(live); else T.drawWdLive(live);
+    return box.innerHTML.match(/class="(dot[^"]*)"/)[1];
+  };
+  waits("router");
+  T.setView("pane", "w2:p1");
+  for (const box of [liveEl, wdLiveEl]) {
+    assert.equal(cardDot(box, undefined), "dot blocked is-router", label);
+    assert.equal(cardDot(box, ""), "dot blocked", label);
+    assert.equal(cardDot(box, "quota"), "dot blocked is-quota", label);
+  }
+  T.setView("calico", null);
+  const spent = { status: "error", display_status: "error", error_kind: "quota", last_error: "Quota limit reached" };
+  T.setSup({ router: { alive: true, status: "idle" }, entries: [], workers: [{ ...escalatedWorker, ...spent }], pending: [], pinned: [] });
+  T.setState({ ok: true, agents: [{ ...escalatedAgent, ...spent }], shells: [], machines: [], todo: [] });
+  T.drawWdLive({ status: "error", display_status: "error" });
+  T.syncWorkerDrawerMeta();
+  assert.equal(wdStatusEl.className, "status error is-quota", label);
+  assert.equal(wdPeekNoteEl.textContent, "额度已满 · 可换个模型继续，或等额度重置", label + ": not watched on: it can't go on");
+  T.setSup({ router: { alive: true, status: "idle" }, entries: [], workers: [escalatedWorker], pending: [], pinned: [] });
+  hubSnap([escalatedAsk]);
+  T.drawWdLive({ status: "blocked", display_status: "blocked", asking: true, approval: sampleApproval });
 
   // The Hub can drop the dialog before the next live event arrives.
   hubSnap([]);

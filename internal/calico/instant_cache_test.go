@@ -129,7 +129,7 @@ for (const sample of ["", "abc", "http://127.0.0.1:7788", "tok-secret-99887766",
     pinned: [{ id: "e68", at: entries[67].at, role: "calico", summary: "关键结论" }],
     last_read_entry_id: "e69",
     workers: [
-      { name: "w-demo", label: "跑测试", kind: "codex", status: "blocked", ask_silenced: true, display_status: "working", pane_id: "w2:p1" },
+      { name: "w-demo", label: "跑测试", kind: "codex", status: "blocked", blocked_kind: "router", error_kind: "quota", ask_silenced: true, display_status: "working", pane_id: "w2:p1" },
       ...Array.from({ length: 45 }, (_, i) => ({
         name: "ended-" + i, session: "s" + i, status: "gone",
         ended_at: entries[44 - i].at, created_at: entries[0].at, ended: true,
@@ -139,7 +139,7 @@ for (const sample of ["", "abc", "http://127.0.0.1:7788", "tok-secret-99887766",
   };
   const state = {
     ok: true,
-    agents: [{ pane_id: "w2:p1", name: "w-demo", kind: "codex", status: "blocked", ask_silenced: true, display_status: "working", worker_group: "active", is_agent: true, machine: "" }],
+    agents: [{ pane_id: "w2:p1", name: "w-demo", kind: "codex", status: "blocked", blocked_kind: "router", error_kind: "quota", ask_silenced: true, display_status: "working", worker_group: "active", is_agent: true, machine: "" }],
     shells: [{ pane_id: "w3:p1", name: "logs", kind: "", status: "shell", is_agent: false, machine: "" }],
     machines: [{ id: "", name: "hub", local: true, online: true }],
     last_read_entry_id: "e69",
@@ -167,6 +167,7 @@ for (const sample of ["", "abc", "http://127.0.0.1:7788", "tok-secret-99887766",
   assert.equal(snap.sup.workers[0].name, "w-demo");
   assert.equal(snap.sup.workers[0].display_status, "working");
   assert.equal(snap.state.agents[0].display_status, "working");
+  for (const x of [snap.sup.workers[0], snap.state.agents[0]]) assert.deepEqual([x.blocked_kind, x.error_kind], ["router", "quota"]);
   assert.equal(snap.state.agents[0].worker_group, "active", "cold boot keeps the Hub's sidebar group");
   assert.equal(snap.sup.workers[1].session, "s0", "retain most recently ended session when cache is capped");
   assert.equal(snap.sup.workers[1].ended_at, entries[44].at);

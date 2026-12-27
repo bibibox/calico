@@ -38,7 +38,7 @@
     resolveThread, resolveWorkerRunTuple, restoreInlineInputFocus, runDesktopDrawerGlide, scheduleRouterHealthTick,
     scheduleSuperWorkingRotate, scheduleUnparkSuperRows, ScrollController, sendSuper, sepTime, setAppDrawerW,
     setReply, setUnifiedDrawerWide, shouldAutoFocusInput, smartScrollCalico, STATUS_LABEL, stickyRenderedQuotes,
-    stopRouterHealthTick, stopSuperWorkingRotate, store, SUPER_WK_FADE_MS, syncActiveThreadMarks,
+    stopKind, stopKindLabel, stopRouterHealthTick, stopSuperWorkingRotate, store, SUPER_WK_FADE_MS, syncActiveThreadMarks,
     syncAppDrawerClasses, syncDrawerBackButtons, syncNotebookVisibility, syncPinnedTopicsFallbackFromState,
     syncReplyDraftTopic, syncRootVHNow, targetNow, TD_CACHE_MAX, tdBodyEl, tdDrawer, tdRootFetchTried,
     thinkingPhrasePrefSig, thPopList, threadCleanText, threadSnippet, threadWhoLabel, toast, topicCandidatePinKeys,

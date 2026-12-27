@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -560,14 +561,14 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					lastKind = kind
 				}
 			}
-			silenced, displayStatus := false, status
+			silenced, displayStatus, waitsFor := false, status, ""
 			if s.sup != nil {
 				obs := liveAgent{Pane: id, Name: deref(info.Agent.Name), Status: status}
 				if session := info.Agent.Session; session != nil {
 					obs.Session = sessionID(session.Kind, session.Value)
 				}
 				if display, ok := s.sup.workerPaneDisplay(obs, at, s.sup.now()); ok {
-					status, silenced, displayStatus = display.status, display.askSilenced, display.display
+					status, silenced, displayStatus, waitsFor = display.status, display.askSilenced, display.display, display.blockedKind
 				}
 			}
 			if !silenced && s.agentAskOf(id) != nil {
@@ -715,6 +716,10 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					live["asking"] = a != nil
 					if a != nil {
 						live["approval"] = a
+						// A node has no main assistant and can't say who answers: its Hub's state does.
+						if waitsFor = cmp.Or(a.Kind, waitsFor); waitsFor != "" || !s.node {
+							live["blocked_kind"] = waitsFor
+						}
 					}
 				}
 			}
@@ -919,7 +924,12 @@ func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"asking": false})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"asking": true, "approval": a})
+	status := workerStatusBlocked
+	if s.agentAskOf(pane) != nil { // the assistant hears only of a worker herdr calls blocked
+		_, status, _ = s.knownAgentPane(pane)
+	}
+	d, _ := s.sup.workerPaneDisplay(liveAgent{Pane: pane, Status: status}, time.Time{}, time.Now())
+	writeJSON(w, 200, map[string]any{"asking": true, "approval": a, "blocked_kind": cmp.Or(a.Kind, d.blockedKind)})
 }
 
 // askOf turns a question to the human into an ask item: Claude's

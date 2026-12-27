@@ -59,8 +59,10 @@
     const stErr = (stVal === "error" || stVal === "retrying") ? effectiveAgentLastError(v, curW) : "";
     const stRetries = (stVal === "error" || stVal === "retrying") ? effectiveAgentRetryCount(v, curW) : 0;
     // Claude Code compacting an idle conversation shows here alone: the lists keep the rest it is in.
-    const stText = v.compacting ? STATUS_LABEL.compacting : stVal === "blocked" ? blockedWorkerLabel(v) : formatWorkerRetryStatusLabel(stVal, stRetries, true);
-    const stCls = v.compacting ? "working" : stVal;
+    const stop = stopKind(stVal, v, curW);
+    const stText = v.compacting ? STATUS_LABEL.compacting : stVal === "blocked" ? blockedWorkerLabel(v, undefined, curW)
+      : stopKindLabel(stop) || formatWorkerRetryStatusLabel(stVal, stRetries, true);
+    const stCls = v.compacting ? "working" : stVal + (stop ? ` is-${stop}` : "");
     st.className = "status " + stCls;
     st.title = stErr ? `${stText}：${stErr}` : "";
     st.innerHTML = `<span class="dot ${esc(stCls)}" aria-hidden="true"></span>${esc(stText)}`;

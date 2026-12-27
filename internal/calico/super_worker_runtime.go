@@ -2454,10 +2454,14 @@ func isContinueWithoutTrustingChoice(label string) bool {
 // mode (AskPermissions == false). It intentionally excludes general human
 // design questions and never selects choices that persist to settings.json.
 func isBypassCommandApprovalDialog(screen string) (Choice, bool) {
-	if !screenAsks(screen) {
+	a, asks := screenAsk(screen)
+	if !asks {
 		return Choice{}, false
 	}
-	a := parseApproval(screen)
+	return bypassCommandChoice(a)
+}
+
+func bypassCommandChoice(a Approval) (Choice, bool) {
 	if len(a.Choices) < 2 {
 		return Choice{}, false
 	}

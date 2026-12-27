@@ -333,10 +333,13 @@
       }
       return;
     }
+    const stop = stopKind(effStatus, paneMatch, supW);
     const liveNotAsking = !!(wdLastLive && wdLastLive.status === "blocked" && (wdLastLive.asking === false || wdLastLive.ask_silenced === true));
     if (effStatus === "blocked" && isAgentPendingAskVisible(paneMatch) && !liveNotAsking) {
       wdWorkingNoteActive = false;
-      const msg = tx("worker.peekBlocked", "等待你确认 · 请在上方审批");
+      const msg = stop === "quota" ? tx("worker.peekQuota", "额度已满 · 请在上方选择")
+        : stop === "router" ? tx("worker.peekRouter", "等 Calico 处理 · 你也可以在上方选择")
+        : tx("worker.peekBlocked", "等待你确认 · 请在上方审批");
       if (wdPeekNoteEl._mode !== "plain") {
         wdPeekNoteEl._mode = "plain";
         wdPeekNoteEl.textContent = msg;
@@ -364,7 +367,8 @@
       }
       return;
     }
-    const idleMsg = tx("worker.peekMonitoring", "由 Calico 持续盯控");
+    const idleMsg = effStatus === "error" && stop ? `${stopKindLabel(stop)} · ${tx("side.errQuotaSub", "可换个模型继续，或等额度重置")}`
+      : tx("worker.peekMonitoring", "由 Calico 持续盯控");
     if (wdPeekNoteEl._mode !== "plain") {
       wdPeekNoteEl._mode = "plain";
       wdPeekNoteEl.textContent = idleMsg;
@@ -1541,7 +1545,7 @@
         wdWorkingNoteTail = "";
         const savedRaw = showRaw;
         showRaw = wdShowRaw;
-        const html = askHTML(liveCardAsk(id, cachedLive), liveAgent ? title(liveAgent) : (wdWorkerName || "agent"));
+        const html = askHTML(liveCardAsk(id, cachedLive), liveAgent ? title(liveAgent) : (wdWorkerName || "agent"), false, cachedLive.blocked_kind ?? stopKind("blocked", liveAgent, supW));
         showRaw = savedRaw;
         mountOrPatchAskBox(wdLiveEl, html, id);
         syncAskActs(wdLiveEl, !!wdActs().approve);
@@ -1665,7 +1669,7 @@
       const v = wdPaneId ? find(wdPaneId) : null;
       const savedRaw = showRaw;
       showRaw = wdShowRaw;
-      html = askHTML(card, v ? title(v) : (wdWorkerName || "agent"));
+      html = askHTML(card, v ? title(v) : (wdWorkerName || "agent"), false, l.blocked_kind ?? stopKind("blocked", v, supW));
       showRaw = savedRaw;
     }
     mountOrPatchAskBox(wdLiveEl, html, wdPaneId);
@@ -1808,8 +1812,8 @@
       if (!wdErrBanner.hidden) wdErrBanner.hidden = true;
       return;
     }
-    const { status, lastErr, retryCount } = ctx;
-    const isErrOrRetry = status === "retrying" || status === "error";
+    const { status, lastErr, retryCount, stop } = ctx;
+    const isErrOrRetry = status === "retrying" || status === "error" || (status === "failed" && !!stop);
     const errText = String(lastErr || "").trim();
     const n = Number(retryCount) || 0;
     if (!isErrOrRetry || (!errText && n <= 0)) {
@@ -1823,20 +1827,20 @@
       ? (n > 0
         ? tx("worker.errBannerRetryingCount", "自动重试中 · 第 {n} 次尝试", { n })
         : tx("worker.errBannerRetrying", "自动重试中"))
-      : (n > 0
+      : stopKindLabel(stop) || (n > 0
         ? (n === 1
           ? tx("worker.errBannerExhaustedOne", "自动重试已耗尽 · 共重试 1 次")
           : tx("worker.errBannerExhaustedMany", "自动重试已耗尽 · 共重试 {n} 次", { n }))
         : tx("worker.errBannerError", "执行出错"));
     const hintHtml = isRetrying
       ? `<span class="wd-err-hint">${esc(tx("worker.errBannerRetryingHint", "系统自动兜底，无需介入"))}</span>`
-      : "";
+      : stop ? `<span class="wd-err-hint">${esc(tx("side.errQuotaSub", "可换个模型继续，或等额度重置"))}</span>` : "";
     const detailHtml = errText
       ? `<div class="wd-err-detail mono">${esc(errText)}</div>`
       : "";
     setHTML(
       wdErrBanner,
-      `<div class="wd-err-head"><span class="dot ${esc(status)}" aria-hidden="true"></span><span class="wd-err-title">${esc(headTitle)}</span>${hintHtml}</div>${detailHtml}`
+      `<div class="wd-err-head"><span class="dot ${isRetrying ? "retrying" : "error"}" aria-hidden="true"></span><span class="wd-err-title">${esc(headTitle)}</span>${hintHtml}</div>${detailHtml}`
     );
     if (wdErrBanner.hidden) wdErrBanner.hidden = false;
   }
@@ -1844,11 +1848,12 @@
   // summary belongs to the drawer footer bar, so it is never repeated here.
   function syncWdStatusLine(ctx = wdLastStatusCtx) {
     if (!wdStatusEl || !ctx) return;
-    const { status, isLive, lastErr, retryCount, kind } = ctx;
-    const wantCls = "status " + status;
+    const { status, isLive, lastErr, retryCount, kind, stop } = ctx;
+    const stCls = status + (stop ? ` is-${stop}` : ""), wantCls = "status " + stCls;
     if (wdStatusEl.className !== wantCls) wdStatusEl.className = wantCls;
-    const stLabel = ctx.label || (isLive && status === "blocked" ? blockedWorkerLabel(ctx.activePane)
-      : formatWorkerRetryStatusLabel(status, retryCount, isLive, !!ctx.archived, !!ctx.aborted));
+    if (status === "blocked") syncAskStop(wdLiveEl, wdLiveCache.get(wdPaneId), stop);
+    const stLabel = ctx.label || (isLive && status === "blocked" ? blockedWorkerLabel(ctx.activePane, undefined, ctx.supW)
+      : stopKindLabel(stop) || formatWorkerRetryStatusLabel(status, retryCount, isLive, !!ctx.archived, !!ctx.aborted));
     const showErr = !(isLive && status === "working") && !!lastErr;
     const badge = renderEngineModelBadge({
       kind,
@@ -1866,7 +1871,7 @@
     }
     const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip].filter(Boolean).join(" · ");
     if (wdStatusEl.title !== tip) wdStatusEl.title = tip;
-    setHTML(wdStatusEl, `<span class="dot ${esc(status)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
+    setHTML(wdStatusEl, `<span class="dot ${esc(stCls)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
     syncWdErrBanner(ctx);
   }
   function syncWorkerDrawerMeta(opts = null) {
@@ -1885,7 +1890,8 @@
     const lastLiveStatus = hubDisplayStatus(wdLastLive);
     if (!liveAgent && (status === "shell" || status === "starting") && lastLiveStatus && lastLiveStatus !== "shell" &&
       !(wdLastLive.ask_silenced && hubDisplayStatus(supW) === "starting")) status = lastLiveStatus;
-    const lastErr = (status === "error" || status === "retrying") ? effectiveAgentLastError(activePane, supW) : "";
+    const stop = sub ? "" : stopKind(status, activePane, supW);
+    const lastErr = (status === "error" || status === "retrying" || (status === "failed" && stop)) ? effectiveAgentLastError(activePane, supW) : "";
     const retryCount = (status === "error" || status === "retrying") ? effectiveAgentRetryCount(activePane, supW) : 0;
     const workerEnded = !!(supW?.ended || status === "gone" || status === "stopped" || status === "failed");
     const aborted = workerEnded && status !== "failed" && status !== "error" && isWorkerAborted(supW, past);
@@ -1948,7 +1954,7 @@
     if (wdRoleEl) {
       if (wdRoleEl.hidden !== !showRole) wdRoleEl.hidden = !showRole;
     }
-    wdLastStatusCtx = { status, isLive, activePane, lastErr, retryCount, kind, archived: !!(wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
+    wdLastStatusCtx = { status, stop, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
     if (wdLocateCallBtn) wdLocateCallBtn.hidden = !sub?.call;
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();

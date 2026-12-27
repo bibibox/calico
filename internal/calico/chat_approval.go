@@ -202,6 +202,7 @@ type Approval struct {
 	// takes in all the screen shows, and an answer carries it instead.
 	ID       string   `json:"id"`
 	Key      string   `json:"key,omitempty"`
+	Kind     string   `json:"kind,omitempty"` // blockedKindQuota: the CLI's own menu at a spent quota; else ""
 	Title    string   `json:"title"`
 	Question string   `json:"question"`
 	Choices  []Choice `json:"choices"`

@@ -1119,16 +1119,18 @@
       (w && !w.ended && (wSt === "unknown" || wSt === "shell" || wSt === "" || (justSpawned && wSt !== "done" && wSt !== "gone")))
     );
     const dState = retryingW ? "retrying" : busyW ? "running" : stuck ? "blocked" : (erroredW || endedErr) ? "error" : liveStarting ? "running" : endedStopped ? "stopped" : "done";
+    const stop = stopKind(dState, liveA, w);
     const dlIndHtml = (dState === "running" || dState === "retrying")
       ? `<span class="dl-spin${dState === "retrying" ? " is-attn" : ""}" aria-hidden="true"></span>`
-      : `<span class="dl-dot${dState === "blocked" ? " is-attn" : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done"}" aria-hidden="true"></span>`;
+      : `<span class="dl-dot${stop === "router" ? "" : stop === "quota" ? " is-danger" : dState === "blocked" ? " is-attn" : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done"}" aria-hidden="true"></span>`;
     const dlStateText = dState === "running" ? tx("dispatch.running", "进行中")
       : dState === "retrying" ? tx("dispatch.retrying", "重试中")
-      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"))
-      : dState === "error" ? tx("dispatch.error", "出错")
+      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"), w)
+      : dState === "error" ? stopKindLabel(stop) || tx("dispatch.error", "出错")
       : dState === "stopped" ? tx("dispatch.stopped", "已中止")
       : tx("dispatch.done", "已完成");
-    const dlStateCls = dState === "running" ? " is-running"
+    const dlStateCls = dState === "running" || stop === "router" ? " is-running"
+      : stop === "quota" ? " is-danger"
       : (dState === "blocked" || dState === "retrying") ? " is-attn"
       : dState === "error" ? " is-danger"
       : dState === "stopped" ? " is-stopped"

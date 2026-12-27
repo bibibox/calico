@@ -1804,6 +1804,9 @@ func screenAsk(screen string) (a Approval, ok bool) {
 	}
 	if ok {
 		a.fingerprint()
+		if _, quota := quotaDialogIn(a, cliAuthDetectOptions{}); quota {
+			a.Kind = blockedKindQuota
+		}
 	}
 	return a, ok
 }

@@ -413,6 +413,14 @@ const i18nSrc = fs.readFileSync(path.join(root, "web", "i18n.js"), "utf8");
   hubFrame([hub("h-solo", "claude-2", "idle"), hub("h-blk", "claude-3", "working"), hub("h-late", "claude-4", "blocked", "blocked", "t3")], ["h-late"]);
   assert.equal(toasts.length + notified.length, 5, "a repeated episode, its dialog flickering back, or a closed one never re-alerts");
 
+  // Each alert says what the session waits for.
+  notified.length = 0;
+  toasts.length = 0;
+  hubFrame([hub("k-1", "a1", "working"), hub("k-2", "a2", "working"), hub("k-3", "a3", "working"), hub("k-4", "a4", "working")]);
+  hubFrame([hub("k-1", "a1", "blocked", "blocked", "k1"), { ...hub("k-2", "a2", "blocked", "blocked", "k2"), blocked_kind: "router" },
+    { ...hub("k-3", "a3", "blocked", "blocked", "k3"), blocked_kind: "quota" }, { ...hub("k-4", "a4", "error", "error", "k4"), error_kind: "quota" }], ["k-1", "k-2", "k-3"]);
+  assert.deepEqual(toasts.map((x) => x.m), ["新会话 需要你确认", "新会话 停在确认框上，等 Calico 处理", "新会话 额度已满", "新会话 额度已满"]);
+
   // The pane open in front of you (shown and focused) stays quiet; behind another window it alerts, a block to the OS too.
   notified.length = 0;
   toasts.length = 0;

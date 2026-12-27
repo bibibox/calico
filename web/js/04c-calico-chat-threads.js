@@ -398,6 +398,7 @@
       h = fnvHashStr(h, w.origin_entry || "");
       h = fnvHashStr(h, w.status || "");
       h = fnvHashStr(h, w.display_status || "");
+      h = fnvHashStr(h, (w.blocked_kind || "") + (w.error_kind || ""));
       h = fnvHashStr(h, w.last_error || "");
       h = Math.imul(h ^ (Number(w.retry_count) || 0), 16777619);
       h = fnvHashStr(h, w.pane_id || "");
@@ -413,6 +414,7 @@
       h = fnvHashStr(h, a.label || "");
       h = fnvHashStr(h, a.status || "");
       h = fnvHashStr(h, a.display_status || "");
+      h = fnvHashStr(h, (a.blocked_kind || "") + (a.error_kind || ""));
       h = fnvHashStr(h, a.last_error || "");
       h = Math.imul(h ^ (Number(a.retry_count) || 0), 16777619);
       h = fnvHashStr(h, a.pane_id || "");
@@ -451,6 +453,7 @@
       h = fnvHashStr(h, w.name || "");
       h = fnvHashStr(h, w.label || "");
       h = fnvHashStr(h, w.pane_id || "");
+      h = fnvHashStr(h, (w.blocked_kind || "") + (w.error_kind || ""));
       h = Math.imul(h ^ flags, 16777619);
     }
     for (let i = 0; i < agents.length; i++) {
@@ -459,6 +462,7 @@
       h = fnvHashStr(h, a.name || "");
       h = fnvHashStr(h, a.label || "");
       h = fnvHashStr(h, a.pane_id || "");
+      h = fnvHashStr(h, (a.blocked_kind || "") + (a.error_kind || ""));
       h = Math.imul(h ^ (a.status === "blocked" ? (a.ask_silenced ? 5 : 3) : 1), 16777619);
     }
     const lastH = hs.length ? `${hs[0]?.id || hs[hs.length - 1]?.id || ""}:${hs[0]?.reason || ""}` : "";

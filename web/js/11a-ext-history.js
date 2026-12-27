@@ -690,20 +690,20 @@
       let dotCls = "active";
       let stateLabel = tx("search.taskStatusActive", "进行中");
       let isAttn = false;
-      const offDuty = isOffDuty(a);
+      const offDuty = isOffDuty(a), stop = stopKind(effStatus, a, w);
       if (offDuty) {
         stateBucket = "ended";
         dotCls = "ended";
         stateLabel = STATUS_LABEL[effStatus] || effStatus;
       } else if (effStatus === "blocked") {
         stateBucket = "blocked";
-        dotCls = "blocked";
-        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked", "等我处理"));
-        isAttn = true;
+        isAttn = stop !== "router";
+        dotCls = isAttn ? "blocked" : "active";
+        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked", "等我处理"), w);
       } else if (effStatus === "error") {
         stateBucket = "active";
         dotCls = "blocked";
-        stateLabel = STATUS_LABEL[effStatus] || tx("search.taskStatusActive", "进行中");
+        stateLabel = stopKindLabel(stop) || STATUS_LABEL[effStatus] || tx("search.taskStatusActive", "进行中");
         isAttn = true;
       } else if (effStatus === "done" || effStatus === "gone" || w?.ended) {
         stateBucket = "ended";
@@ -723,6 +723,7 @@
         stateBucket,
         dotCls,
         effStatus,
+        stop,
         stateLabel,
         isAttn,
         timeMs,
@@ -1787,16 +1788,16 @@
     const liveCountText = busyCountText([...g.blocked, ...g.errs, ...g.live]);
     const statusTip = (s, st) => {
       const lastErr = st === "error" ? effectiveAgentLastError(s) : "";
-      return `${st === "blocked" ? blockedWorkerLabel(s) : STATUS_LABEL[st] || st}${lastErr ? `：${lastErr}` : ""}`;
+      return `${st === "blocked" ? blockedWorkerLabel(s) : stopKindLabel(stopKind(st, s)) || STATUS_LABEL[st] || st}${lastErr ? `：${lastErr}` : ""}`;
     };
     const workerItems = g.workers.map((a) => {
       const st = effectiveAgentStatus(a) || "idle";
       const label = agentLabelOf(a) || (a.topic !== a.name && cleanLabel(a.topic)) || extractGoalFromTask(findWorkerForAgent(a)?.task).goal || a.name;
-      const dot = workerLinkStatus(null, a), status = statusTip(a, st);
+      const dot = workerLinkStatus(null, a), status = statusTip(a, st), stop = stopKind(st, a);
       const tip = `${label}${label !== a.name ? ` (${a.name})` : ""} · ${status}`;
       const html = `<li><a class="worker-link ps-kid" href="#/p/${encodeURIComponent(a.pane_id)}" data-open-worker="${esc(a.name)}" data-worker-status="${esc(dot)}" title="${esc(tip)}">`
         + `<span class="ps-glyph" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
-        + `<span class="ps-st"><span class="dot ${esc(dot)}" role="img" aria-label="${esc(status)}"></span></span></a></li>`;
+        + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"></span></span></a></li>`;
       return { key: "w:" + sideKey(a, "pane"), sig: html, html };
     });
 
@@ -1862,7 +1863,8 @@
               metaCls = " has-time";
             }
           }
-          const itemCls = `item${isEnded ? " ended" : ""}${t.stateBucket === "blocked" ? " is-blocked" : ""}${metaCls}`;
+          const stopCls = t.stop ? ` is-${t.stop}` : "";
+          const itemCls = `item${isEnded ? " ended" : ""}${t.stateBucket === "blocked" ? ` is-blocked${stopCls}` : ""}${metaCls}`;
           let href = "#/calico";
           let attrs = "";
           if (t.action.kind === "worker") {
@@ -1878,7 +1880,7 @@
             href = `#/h/${encodeURIComponent(t.action.histId)}`;
           }
           const dotHtml = t.stateBucket === "blocked"
-            ? `<span class="dot blocked" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
+            ? `<span class="dot blocked${stopCls}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
             : t.stateBucket === "active"
               ? `<span class="dot ${esc(t.effStatus === "retrying" ? "working" : (t.effStatus || "working"))}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
               : (t.liveExt ? `<span class="dot ${esc(t.extStatus || "idle")}" title="${esc(EXT_STATE[t.extStatus] || tx("ext.st.running", "正在运行"))}" aria-hidden="true"></span>` : "");
@@ -1970,8 +1972,9 @@
           // todo (working) and last error (error) never coexist.
           const todoTxt = (st === "working" || st === "retrying") ? (formatSidebarTodo(s.todo)?.text || "") : "";
           const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, railSt)}${todoTxt ? ` · ${todoTxt}` : ""}`;
-          const cls = `sr-agent${railSt === "blocked" ? " is-blocked" : railSt === "error" ? " is-error" : ""}`;
-          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(railSt)}" aria-hidden="true"></span></a>`;
+          const stop = stopKind(st, s);
+          const cls = `sr-agent${railSt === "error" || stop === "quota" ? " is-error" : railSt === "blocked" && !stop ? " is-blocked" : ""}`;
+          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(railSt)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"></span></a>`;
           return { key: "r:" + sideKey(s, "pane"), sig: html, html };
         }
         const lbl = extName(s);

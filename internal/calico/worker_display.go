@@ -49,9 +49,24 @@ func workerMatchesLivePane(w *Worker, a liveAgent, at time.Time) bool {
 		(w.Session == "" || a.Session == "" || w.Session == a.Session)
 }
 
+// What a blocked agent waits for, "" for the human; quota is an error's kind too.
+const (
+	blockedKindRouter = "router" // a worker's dialog the main assistant may answer (AskPermissions off)
+	blockedKindQuota  = "quota"
+)
+
+// errorKind tells an error a spent quota caused.
+func errorKind(status, lastError string) string {
+	if (status == workerStatusError || status == workerStatusFailed) && isQuotaExhaustedError(lastError) {
+		return blockedKindQuota
+	}
+	return ""
+}
+
 type workerDisplayStatus struct {
 	status      string
 	askSilenced bool
+	blockedKind string
 	display     string // final user-visible status, shared by every client
 	live        string // its pane's status, held working by background work (bgHeld): what its finish mark runs on
 	foreground  string // status with a finish read still done
@@ -150,7 +165,11 @@ func (sp *Super) workerDisplayStatusLocked(w *Worker, live string, now time.Time
 		return newWorkerDisplayStatus(w.Status, false, w.Ended)
 	}
 	mark := sp.workerStaleWorking[w.Name]
-	return resolveWorkerDisplayStatus(w, live, mark.paneID != "" && mark.paneID == w.PaneID, sp.workerAskSilencedLocked(w, now))
+	d := resolveWorkerDisplayStatus(w, live, mark.paneID != "" && mark.paneID == w.PaneID, sp.workerAskSilencedLocked(w, now))
+	if d.status == workerStatusBlocked && w.Name != routerName && !sp.st.Settings.AskPermissions {
+		d.blockedKind = blockedKindRouter
+	}
+	return d
 }
 
 // cloneWorkerForDisplay is w's view copy; run is its workerRunLocked.
@@ -158,8 +177,8 @@ func cloneWorkerForDisplay(w *Worker, display workerDisplayStatus, run string) *
 	cp := cloneWorker(w)
 	normalizeWorkerViewMeta(cp)
 	cp.Status, cp.AskSilenced, cp.DisplayStatus = display.status, display.askSilenced, display.display
+	cp.BlockedKind, cp.ErrorKind = display.blockedKind, errorKind(display.status, w.LastError)
 	cp.WorkerRun = run
-	cp.Status, cp.AskSilenced = display.status, display.askSilenced
 	cp.Aborted = isWorkerAborted(w)
 	return cp
 }
