@@ -102,20 +102,32 @@
     const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("calico.authNotice.switchEngine", "切换引擎"))}</button>`;
     return `<div class="router-auth-note" role="note" data-router-auth-code="auth" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${stepHTML}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
   }
-  function routerRegionNoticeError(r) {
+  // It can't reach its model, and trying again by itself did not help: its network, or a region its engine refuses.
+  function routerOutageError(r) {
     if (!r || r.status === "starting" || r.status === "working") return null;
-    if (!r.error || r.error.code !== "region") return null;
-    return r.error;
+    return r.error?.code === "region" || r.error?.code === "network" ? r.error : null;
   }
-  function renderRouterRegionNotice(r) {
-    const err = routerRegionNoticeError(r);
+  function routerOutageHead(r) {
+    if (routerAuthBlocked(r)) return { dot: "blocked", human: tx("calico.head.cliAuthNeeded", "底层引擎待登录") };
+    const err = routerOutageError(r);
+    return err && { dot: "blocked", human: err.code === "region" ? tx("calico.head.regionBlocked", "地区受限") : tx("calico.head.networkError", "网络异常") };
+  }
+  function renderRouterOutageNotice(r) {
+    const err = routerOutageError(r);
     if (!err) return "";
     const meta = cliAuthMeta(err.kind || r.kind, err.login_cmd);
-    const titleText = tx("calico.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）");
-    const stepText = tx("calico.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。");
-    const retryBtn = `<button type="button" class="ask-login-retry" data-act="region-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(tx("calico.regionNotice.retry", "重试"))}</span></button>`;
+    const [titleText, stepText, retryText] = err.code === "region" ? [
+      tx("calico.regionNotice.title", "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）"),
+      tx("calico.regionNotice.step", "已自动重试 1 次仍未恢复。可切换代理节点后点「重试」，或直接「切换其他引擎」（排队中的消息不会丢）。"),
+      tx("calico.regionNotice.retry", "重试"),
+    ] : [
+      tx("calico.networkNotice.title", "网络连接中断，自动重试后仍未恢复"),
+      tx("calico.networkNotice.step", "可能是切网或 VPN 波动导致，恢复网络后点「重试连接」即可继续（排队中的消息不会丢）。"),
+      tx("calico.networkNotice.retry", "重试连接"),
+    ];
+    const retryBtn = `<button type="button" class="ask-login-retry" data-act="region-retry"><svg class="ask-login-retry-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ask-login-retry-label">${esc(retryText)}</span></button>`;
     const switchBtn = `<button type="button" class="ra-switch" data-act="open-engine-pop">${esc(tx("calico.regionNotice.switchEngine", "切换其他引擎"))}</button>`;
-    return `<div class="router-auth-note router-region-note" role="note" data-router-auth-code="region" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${esc(stepText)}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
+    return `<div class="router-auth-note router-region-note" role="note" data-router-auth-code="${esc(err.code)}" data-router-auth-kind="${esc(meta.wk)}"><div class="ra-main"><div class="ra-title"><span class="dot blocked" aria-hidden="true"></span><span>${esc(titleText)}</span></div><div class="ra-step">${esc(stepText)}</div></div><div class="ra-actions">${retryBtn}${switchBtn}</div></div>`;
   }
   const ONB_COMPOSER_PH = {
     pick: { key: "calico.onb.composer.pick", zh: "选好引擎并启动后，即可在这里直接对话…" },

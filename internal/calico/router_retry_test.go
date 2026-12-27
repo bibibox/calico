@@ -685,7 +685,7 @@ for (const key of [
   assert.ok(I.D.en[key], "missing en key: " + key);
 }
 assert.ok(I.D.zh["calico.regionNotice.title"].includes("当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）"));
-assert.ok(appSrc.includes("function renderRouterRegionNotice("));
+assert.ok(appSrc.includes("function renderRouterOutageNotice("));
 `
 	out, err := runNodeTest(t, "../..", script)
 	if err != nil {
@@ -847,7 +847,7 @@ const vmCtx = vm.createContext(sandbox);
 vm.runInContext(i18nSrc, vmCtx);
 const instrumented = appSrc.replace(
   /\n\}\)\(\);\s*$/,
-  "\n  globalThis.__regionTest = { renderRouterRegionNotice, routerRegionNoticeError, chpHeadState, resolveSuperBusy, onbRenderFail, onb, setSup: (s) => { sup = normSup(s); } };\n})();\n"
+  "\n  globalThis.__regionTest = { renderRouterOutageNotice, routerOutageError, routerOutageHead, chpHeadState, resolveSuperBusy, appendSuperTailItems, onbRenderFail, onb, setSup: (s) => { sup = normSup(s); } };\n})();\n"
 );
 vm.runInContext(instrumented, vmCtx);
 const T = sandbox.__regionTest;
@@ -869,7 +869,7 @@ const liveRegionRouter = {
 
 I18N.setLang("zh");
 T.setSup({ router: liveRegionRouter, entries: [{ id: "e1", role: "user", text: "你好", at: "2026-12-05T14:00:00Z" }], workers: [] });
-const zhCard = T.renderRouterRegionNotice(liveRegionRouter);
+const zhCard = T.renderRouterOutageNotice(liveRegionRouter);
 assert.ok(zhCard.includes("router-region-note"), "zh region card class");
 assert.ok(zhCard.includes("当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）"), "zh plain-language region title");
 assert.ok(zhCard.includes('data-act="region-retry"') && zhCard.includes(">重试<"), "zh retry action");
@@ -878,11 +878,30 @@ assert.strictEqual(T.chpHeadState(liveRegionRouter).human, "地区受限");
 assert.strictEqual(T.resolveSuperBusy(liveRegionRouter, [{ id: "e1", role: "user", text: "你好" }], { immediate: true }), null);
 
 I18N.setLang("en");
-const enCard = T.renderRouterRegionNotice(liveRegionRouter);
+const enCard = T.renderRouterOutageNotice(liveRegionRouter);
 assert.ok(enCard.includes("unsupported by this engine") && enCard.includes("proxy node drift"), "en plain-language region title");
 assert.ok(enCard.includes('data-act="region-retry"') && enCard.includes(">Retry<"), "en retry action");
 assert.ok(enCard.includes('data-act="open-engine-pop"') && enCard.includes("Switch engine"), "en switch engine action");
 assert.strictEqual(T.chpHeadState(liveRegionRouter).human, "Region restricted");
+
+// Its network gone, all retries spent: the same calm card in place of the raw errors above it, until it works again.
+I18N.setLang("zh");
+const offline = { ...liveRegionRouter, error: { ...liveRegionRouter.error, code: "network", detail: "Post https://x: dial tcp: i/o timeout" } };
+const netCard = T.renderRouterOutageNotice(offline);
+assert.ok(netCard.includes("网络连接中断，自动重试后仍未恢复") && netCard.includes(">重试连接<") && !netCard.includes("dial tcp"));
+assert.strictEqual(T.chpHeadState(offline).human, "网络异常");
+assert.strictEqual(T.routerOutageHead(offline).human, "网络异常");
+assert.strictEqual(T.routerOutageHead({ status: "asleep", error: { code: "auth" } }).human, "底层引擎待登录");
+assert.strictEqual(T.resolveSuperBusy(offline, [{ id: "e1", role: "user", text: "你好" }], { immediate: true }), null);
+const row = (key, tone, ref) => ({ key, role: "event", tone, ref });
+const tail = (r) => {
+  const items = [row("a", "error", "calico"), row("b", "error", "w1"), row("c", "error", "calico"), row("d", "error", "calico")];
+  T.appendSuperTailItems(items, { r, allEntries: [], routerAuthErr: null, routerOutageErr: T.routerOutageError(r) });
+  return items.map((it) => it.key).join();
+};
+assert.strictEqual(tail(offline), "a,b,__router_outage__");
+assert.strictEqual(tail({ ...offline, status: "working" }), "a,b,c,d");
+assert.strictEqual(tail({ alive: true, status: "idle" }), "a,b,c,d");
 `
 		out, err := runNodeTest(t, "../..", script)
 		if err != nil {

@@ -935,7 +935,8 @@ body.dragging :is(.sd-grip, .fv-grip, .td-grip, .wd-grip)::after {
 .wd-head .wd-meta .wd-status-txt { display: inline-flex; align-items: center; gap: 5px; overflow: hidden; min-width: 0; max-width: 100%; }
 .wd-head .wd-meta .wd-status-state { flex: none; white-space: nowrap; }
 .wd-head .wd-meta .wd-status-sep { flex: none; opacity: .52; }
-.wd-head .wd-meta .wd-status-err { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-head .wd-meta .wd-status-err,
+.wd-head .wd-meta .wd-status-machine { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wd-head .wd-meta .wd-status-txt > .eng-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .wd-err-banner {
   flex: none;

@@ -705,7 +705,8 @@
     }
 
     const r = sup.router || {};
-    const navStText = r.turn_kind === "background" && (r.status === "working" || r.status === "waiting" || r.status === "starting")
+    const outage = routerAuthBlocked(r) || !(sup.paused || ["waiting", "dreaming", "blocked", "failed"].includes(r.status)) ? routerOutageHead(r) : null;
+    const navStText = outage ? outage.human : r.turn_kind === "background" && (r.status === "working" || r.status === "waiting" || r.status === "starting")
       ? tx("calico.head.background", "后台处理中")
       : calicoStatus(r.status);
     syncNavCalicoLabel();
@@ -729,7 +730,7 @@
     for (const el of [$("#nav-auto"), $("#rail-auto")]) {
       if (el && el.title !== autoTip) el.title = autoTip;
     }
-    const dotCls = "dot " + calicoDot(r.status);
+    const dotCls = "dot " + (outage ? outage.dot : calicoDot(r.status));
     if ($("#nav-calico-dot").className !== dotCls) $("#nav-calico-dot").className = dotCls;
     syncNavPendingBadge(allEntries);
     // Keep #nav-int-err hidden: error count lives once in #nav-auto-sub to avoid duplicate digits (#t23443).

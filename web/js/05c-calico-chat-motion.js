@@ -1452,8 +1452,7 @@
     const gotNewCalicoReply = !!(calicoId && calicoId !== superLastCalicoId && (superLastCalicoId || superBusyShown)); // the row up: a first message's too
     if (calicoId) superLastCalicoId = calicoId;
     const authBlocked = routerAuthBlocked(r);
-    const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
-    const errBlocked = authBlocked || regionBlocked;
+    const errBlocked = authBlocked || !!routerOutageError(r);
     const persistentState = r.status === "blocked" || r.status === "dreaming";
     const chatTurn = isWaitingCalicoReply(r);
     const localSendActive = !sup.paused && !errBlocked && (pendingSays.length > 0 || hasLocalPendingSend());

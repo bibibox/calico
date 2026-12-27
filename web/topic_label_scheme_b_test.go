@@ -317,7 +317,7 @@ const items = T.buildSuperThreadItems({
   curDayStamp: "2026-12-18",
   msgCtx: { msgStates: {}, recentAck: new Set() },
   routerAuthErr: null,
-  routerRegionErr: null,
+  routerOutageErr: null,
 });
 const byEntryId = new Map(items.filter((it) => it.entryId).map((it) => [it.entryId, it]));
 

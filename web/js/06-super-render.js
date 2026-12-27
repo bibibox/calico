@@ -379,7 +379,7 @@
     return { curThreadInfo, knownThreadInfo };
   }
 
-  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr }) {
+  function computeSuperBodyKey({ isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr }) {
     return [
       curLang(),
       isEmptyChat ? "E" : "L",
@@ -410,7 +410,7 @@
       pendingAskSig(),
       onbActiveNow ? onbBodyPart() : "onb-off",
       routerAuthErr ? `${routerAuthErr.code}:${routerAuthErr.reason || ""}:${routerAuthErr.kind || ""}:${routerAuthErr.login_cmd || ""}:${routerAuthErr.at || ""}` : "",
-      routerRegionErr ? `${routerRegionErr.code}:${routerRegionErr.kind || ""}:${routerRegionErr.at || ""}` : "",
+      routerOutageErr ? `${routerOutageErr.code}:${routerOutageErr.kind || ""}:${routerOutageErr.at || ""}` : "",
       shouldShowMobileNudge() ? 1 : 0,
       morningNudge.status || "",
     ].join("|");
@@ -1563,6 +1563,7 @@
     return {
       key: eKey,
       role: "event",
+      ref: e.ref || "",
       sig,
       msgSig,
       canPromoteEventInPlace: true,
@@ -1581,7 +1582,7 @@
     };
   }
 
-  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr }) {
+  function appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr }) {
     if (!anchorWin && !onbActiveNow && !isEmptyChat && shouldShowMobileNudge()) {
       let userTurns = 0, calicoReplies = 0, lastRole = "";
       for (let i = 0; i < allEntries.length; i++) {
@@ -1599,14 +1600,18 @@
       }
     }
     if (!anchorWin) {
+      // The card says what the error rows right above it do, and what to do about it.
+      if (routerAuthErr || routerOutageErr) {
+        while (items.at(-1)?.role === "event" && items.at(-1).tone === "error" && items.at(-1).ref === ROUTER) items.pop();
+      }
       const morningItem = renderMorningNudgeItem();
       if (morningItem) items.push(morningItem);
       if (routerAuthErr) {
         const authSig = `ra|${curLang()}|${routerAuthErr.code}|${routerAuthErr.reason || ""}|${routerAuthErr.kind || ""}|${routerAuthErr.login_cmd || ""}`;
         items.push({ key: "__router_auth__", sig: authSig, render: () => renderRouterAuthNotice(r) });
-      } else if (routerRegionErr) {
-        const regionSig = `rr|${curLang()}|${routerRegionErr.code}|${routerRegionErr.kind || ""}`;
-        items.push({ key: "__router_region__", sig: regionSig, render: () => renderRouterRegionNotice(r) });
+      } else if (routerOutageErr) {
+        const outageSig = `rr|${curLang()}|${routerOutageErr.code}|${routerOutageErr.kind || ""}`;
+        items.push({ key: "__router_outage__", sig: outageSig, render: () => renderRouterOutageNotice(r) });
       }
     } else if (newerShowRow) {
       items.push({ key: "__newer__", sig: "newer|" + curLang(), render: () => earlierRowHTML("loading") });
@@ -1614,7 +1619,7 @@
   }
 
   function buildSuperThreadItems(ctx) {
-    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr } = ctx;
+    const { r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo, pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerOutageErr } = ctx;
     const items = [];
     if (olderShowRow) {
       items.push({ key: "__earlier__", sig: "earlier|" + curLang(), render: () => earlierRowHTML("loading") });
@@ -1818,7 +1823,7 @@
         }
       }
     }
-    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerRegionErr });
+    appendSuperTailItems(items, { r, allEntries, onbActiveNow, isEmptyChat, routerAuthErr, routerOutageErr });
     return items;
   }
 
@@ -2347,7 +2352,7 @@
     unreadSepDirty = false;
     const openFilePathNow = !$("#file-view")?.hidden ? (fvCur?.reqPath || "") : "";
     const routerAuthErr = !onbActiveNow ? routerAuthNoticeError(r) : null;
-    const routerRegionErr = !onbActiveNow && !routerAuthErr ? routerRegionNoticeError(r) : null;
+    const routerOutageErr = !onbActiveNow && !routerAuthErr ? routerOutageError(r) : null;
     const willAnchorAtUnread = shouldApplyUnreadAnchor && !!sessionUnreadMarkerId;
     const mainAtBottomForMsg = !anchorWin && !willAnchorAtUnread && (forceBottom || shouldApplyUnreadAnchor || initialBottomLock || stickBottomLock || (scroller ? isCalicoNearBottom(scroller) : true));
     lastMsgNearBottom = mainAtBottomForMsg;
@@ -2358,7 +2363,7 @@
       retryingInBanner,
     });
     const nextBodyKey = computeSuperBodyKey({
-      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr,
+      isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerOutageErr,
     });
 
     lastSuperFastSig = computeSuperFastSig(allEntries);
@@ -2399,7 +2404,7 @@
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
-          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerRegionErr,
+          pendList, actionPendIds, pinList, curDayStamp, msgCtx, routerAuthErr, routerOutageErr,
         });
         superBodyKey = nextBodyKey;
         _lastRenderedSuperEntries = allEntries.slice();

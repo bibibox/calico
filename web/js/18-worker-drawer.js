@@ -1668,7 +1668,7 @@
   // summary belongs to the drawer footer bar, so it is never repeated here.
   function syncWdStatusLine(ctx = wdLastStatusCtx) {
     if (!wdStatusEl || !ctx) return;
-    const { status, isLive, lastErr, retryCount, kind, stop } = ctx;
+    const { status, isLive, lastErr, retryCount, kind, stop, machine } = ctx;
     const stCls = status + (stop ? ` is-${stop}` : ""), wantCls = "status " + stCls;
     if (wdStatusEl.className !== wantCls) wdStatusEl.className = wantCls;
     if (status === "blocked") syncAskStop(wdLiveEl, wdLiveCache.get(__S.wdPaneId), stop);
@@ -1689,7 +1689,8 @@
     if (badge.html) {
       parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span>${badge.html}`);
     }
-    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip].filter(Boolean).join(" · ");
+    if (machine) parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span><span class="wd-status-machine">${esc(machine)}</span>`);
+    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip, machine].filter(Boolean).join(" · ");
     if (wdStatusEl.title !== tip) wdStatusEl.title = tip;
     setHTML(wdStatusEl, `<span class="dot ${esc(stCls)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
     syncWdErrBanner(ctx);
@@ -1774,13 +1775,12 @@
     if (wdRoleEl) {
       if (wdRoleEl.hidden !== !showRole) wdRoleEl.hidden = !showRole;
     }
-    wdLastStatusCtx = { status, stop, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
+    const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "", ms = __S.state.machines || [];
+    wdLastStatusCtx = { status, stop, isLive, activePane, supW, machine: !sub && ms.length > 1 ? machineName(mach) : "", lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
     if (wdLocateCallBtn) wdLocateCallBtn.hidden = !sub?.call;
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
     const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";
-    const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "";
-    const ms = __S.state.machines || [];
     const home = ms.find((m) => m.id === mach)?.home;
     const shortCwd = rawCwd ? (home && rawCwd.startsWith(home) ? "~" + rawCwd.slice(home.length) : tilde(rawCwd)) : "";
     const cwdTxt = (ms.length > 1 && mach ? machineName(mach) + (shortCwd ? " · " : "") : "") + shortCwd;
