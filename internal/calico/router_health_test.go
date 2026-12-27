@@ -545,3 +545,269 @@ func TestSuperViewRouterHealthJSONAndNudgeConflict(t *testing.T) {
 		t.Fatalf("expected 409 when router unavailable, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRouterThinkingTopicsScope(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	askedAt := now.Add(-20 * time.Second)
+	liveWorking := map[string]liveAgent{
+		routerName: {Name: routerName, Pane: "w1:p1", Status: "working", Kind: "claude"},
+	}
+	liveIdle := map[string]liveAgent{
+		routerName: {Name: routerName, Pane: "w1:p1", Status: "idle", Kind: "claude"},
+	}
+	hasTopic := func(list *[]string, key string) bool {
+		if list == nil {
+			return false
+		}
+		want := normalizeTopicKey(key)
+		for _, v := range *list {
+			if v == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	newBase := func() (*Server, *Super) {
+		srv, sp := newThinkingTimingTestServer(t)
+		sp.nowFn = func() time.Time { return now }
+		sp.mu.Lock()
+		e1 := sp.addEntryLocked("user", mainThread, "排查订单分页", "", "")
+		e1.Topic, e1.At = "Order Pagination", now.Add(-10*time.Minute)
+		e2 := sp.addEntryReLocked("calico", mainThread, "已收到分页问题", "", "", &Quote{Entry: e1.ID})
+		e2.Topic, e2.At = "Order Pagination", now.Add(-9*time.Minute)
+		e3 := sp.addEntryLocked("user", mainThread, "整理发布日志", "", "")
+		e3.Topic, e3.At = "Release Notes", now.Add(-8*time.Minute)
+		e4 := sp.addEntryReLocked("calico", mainThread, "正在整理日志", "", "", &Quote{Entry: e3.ID})
+		e4.Topic, e4.At = "Release Notes", now.Add(-7*time.Minute)
+		e5 := sp.addEntryLocked("user", mainThread, "核对数据库索引", "", "")
+		e5.Topic, e5.At = "DB Indexes", now.Add(-6*time.Minute)
+		e6 := sp.addEntryReLocked("calico", mainThread, "索引正常", "", "", &Quote{Entry: e5.ID})
+		e6.Topic, e6.At = "DB Indexes", now.Add(-5*time.Minute)
+		sp.st.Workers["wk-release"] = &Worker{
+			Name: "wk-release", Topic: "Release Notes", OriginEntry: e3.ID,
+			Status: workerStatusWorking, CreatedAt: now.Add(-7 * time.Minute),
+		}
+		sp.mu.Unlock()
+		return srv, sp
+	}
+
+	t.Run("idle and pure background omit thinking_topics from JSON", func(t *testing.T) {
+		t.Parallel()
+		srv, sp := newBase()
+		vIdle := srv.superStateWithLive(liveIdle)
+		if vIdle.Router.ThinkingTopics != nil {
+			t.Fatalf("idle router must leave ThinkingTopics nil, got %v", *vIdle.Router.ThinkingTopics)
+		}
+		rawIdle, _ := json.Marshal(vIdle.Router)
+		var mIdle map[string]any
+		_ = json.Unmarshal(rawIdle, &mIdle)
+		if _, ok := mIdle["thinking_topics"]; ok {
+			t.Fatalf("idle router JSON must omit thinking_topics: %s", string(rawIdle))
+		}
+
+		sp.mu.Lock()
+		tBg := sp.ingestLocked("worker", mainThread, "wk-release", "worker done", "", routerName, "wk-release")
+		tBg.Status, tBg.At = "delivered", askedAt
+		sp.routerAskedAt = askedAt
+		sp.routerAskedChat = false
+		sp.routerTurnTriggers = []string{tBg.ID}
+		sp.mu.Unlock()
+
+		vBg := srv.superStateWithLive(liveWorking)
+		if vBg.Router.TurnKind != "background" || vBg.Router.ThinkingTopics != nil {
+			t.Fatalf("pure background turn must keep ThinkingTopics nil, got turn_kind=%q thinking=%v", vBg.Router.TurnKind, vBg.Router.ThinkingTopics)
+		}
+	})
+
+	t.Run("queued chat and active single/multi-topic batch narrow accurately and clear on reply", func(t *testing.T) {
+		t.Parallel()
+		srv, sp := newBase()
+
+		// 1) Queued human chat in Order Pagination while idle -> only Order Pagination in thinking_topics.
+		sp.mu.Lock()
+		uA := sp.addEntryReLocked("user", mainThread, "分页还有个边界 case", "", "", &Quote{Entry: "e2"})
+		uA.Topic, uA.At = "Order Pagination", askedAt.Add(-3*time.Second)
+		tA := sp.ingestLocked("chat", mainThread, "you", uA.Text, "", "", uA.ID)
+		tA.At = uA.At
+		sp.mu.Unlock()
+
+		vQueued := srv.superStateWithLive(liveIdle)
+		if !vQueued.Router.QueuedChat || !hasTopic(vQueued.Router.ThinkingTopics, "Order Pagination") || !hasTopic(vQueued.Router.ThinkingTopics, "e1") {
+			t.Fatalf("queued chat should include Order Pagination + root e1, got %+v", vQueued.Router.ThinkingTopics)
+		}
+		if hasTopic(vQueued.Router.ThinkingTopics, "Release Notes") || hasTopic(vQueued.Router.ThinkingTopics, "DB Indexes") {
+			t.Fatalf("queued chat must not leak unrelated topics: %+v", *vQueued.Router.ThinkingTopics)
+		}
+
+		// 2) Deliver batch covering BOTH Order Pagination (chat) and Release Notes (chat), leaving DB Indexes untouched.
+		sp.mu.Lock()
+		uB := sp.addEntryReLocked("user", mainThread, "顺便补上迁移说明", "", "", &Quote{Entry: "e4"})
+		uB.Topic, uB.At = "Release Notes", askedAt.Add(-2*time.Second)
+		tB := sp.ingestLocked("chat", mainThread, "you", uB.Text, "", "", uB.ID)
+		tB.At = uB.At
+		tA.Status, tB.Status = "delivered", "delivered"
+		sp.routerAskedAt = askedAt
+		sp.routerAskedChat = true
+		sp.routerTurnTriggers = []string{tA.ID, tB.ID}
+		sp.mu.Unlock()
+
+		vBatch := srv.superStateWithLive(liveWorking)
+		if vBatch.Router.TurnKind != "chat" || vBatch.Router.Replied {
+			t.Fatalf("expected active chat turn, got %+v", vBatch.Router)
+		}
+		if !hasTopic(vBatch.Router.ThinkingTopics, "Order Pagination") || !hasTopic(vBatch.Router.ThinkingTopics, "Release Notes") {
+			t.Fatalf("multi-topic batch must include both active topics, got %+v", vBatch.Router.ThinkingTopics)
+		}
+		if hasTopic(vBatch.Router.ThinkingTopics, "DB Indexes") {
+			t.Fatalf("unrelated DB Indexes must not appear in ThinkingTopics: %+v", *vBatch.Router.ThinkingTopics)
+		}
+
+		// 3) Mid-turn Calico replies ONLY to Order Pagination -> clears Order Pagination immediately, keeps Release Notes!
+		sp.mu.Lock()
+		rA := sp.addEntryReLocked("calico", mainThread, "分页边界已修。", "", "", &Quote{Entry: uA.ID, Who: "你", Text: uA.Text})
+		rA.Topic, rA.At = "Order Pagination", now.Add(-5*time.Second)
+		sp.mu.Unlock()
+
+		vMid := srv.superStateWithLive(liveWorking)
+		if vMid.Router.Replied || vMid.Router.TurnKind != "chat" {
+			t.Fatalf("turn with remaining unanswered Release Notes must stay active chat: %+v", vMid.Router)
+		}
+		if hasTopic(vMid.Router.ThinkingTopics, "Order Pagination") {
+			t.Fatalf("answered Order Pagination must clear immediately from ThinkingTopics: %+v", *vMid.Router.ThinkingTopics)
+		}
+		if !hasTopic(vMid.Router.ThinkingTopics, "Release Notes") {
+			t.Fatalf("unanswered Release Notes must remain in ThinkingTopics: %+v", *vMid.Router.ThinkingTopics)
+		}
+
+		// 4) Calico replies to Release Notes -> Replied=true, ThinkingTopics=nil (cleanly omitted).
+		sp.mu.Lock()
+		rB := sp.addEntryReLocked("calico", mainThread, "迁移说明已补。", "", "", &Quote{Entry: uB.ID, Who: "你", Text: uB.Text})
+		rB.Topic, rB.At = "Release Notes", now.Add(-2*time.Second)
+		sp.mu.Unlock()
+
+		vDone := srv.superStateWithLive(liveWorking)
+		if !vDone.Router.Replied || vDone.Router.ThinkingTopics != nil {
+			t.Fatalf("finished turn must set Replied=true and clear ThinkingTopics, got replied=%v thinking=%v", vDone.Router.Replied, vDone.Router.ThinkingTopics)
+		}
+	})
+
+	t.Run("mixed chat plus piggybacked worker/timer excludes global unattributed events and bg+queued stays isolated", func(t *testing.T) {
+		t.Parallel()
+		srv, sp := newBase()
+
+		// A) Background worker for Release Notes + queued chat in Order Pagination -> only Order Pagination in ThinkingTopics!
+		sp.mu.Lock()
+		tWk := sp.ingestLocked("worker", mainThread, "wk-release", "release worker report", "", routerName, "wk-release")
+		tWk.Status, tWk.At = "delivered", askedAt
+		tGlobal := sp.ingestLocked("timer", mainThread, "timer", "global tick", "", routerName, "")
+		tGlobal.Status, tGlobal.At = "delivered", askedAt
+		sp.routerAskedAt = askedAt
+		sp.routerAskedChat = false
+		sp.routerTurnTriggers = []string{tWk.ID, tGlobal.ID}
+
+		uA := sp.addEntryReLocked("user", mainThread, "顺便问一下分页", "", "", &Quote{Entry: "e2"})
+		uA.Topic, uA.At = "Order Pagination", askedAt.Add(1*time.Second)
+		tA := sp.ingestLocked("chat", mainThread, "you", uA.Text, "", "", uA.ID)
+		tA.At = uA.At
+		sp.mu.Unlock()
+
+		vBgQueued := srv.superStateWithLive(liveWorking)
+		if vBgQueued.Router.TurnKind != "background" || !vBgQueued.Router.QueuedChat {
+			t.Fatalf("expected background turn + queued chat, got %+v", vBgQueued.Router)
+		}
+		if !hasTopic(vBgQueued.Router.ThinkingTopics, "Order Pagination") {
+			t.Fatalf("queued Order Pagination must be in ThinkingTopics: %+v", vBgQueued.Router.ThinkingTopics)
+		}
+		if hasTopic(vBgQueued.Router.ThinkingTopics, "Release Notes") || hasTopic(vBgQueued.Router.ThinkingTopics, "DB Indexes") {
+			t.Fatalf("background turn topic Release Notes must NOT leak into queued chat ThinkingTopics: %+v", *vBgQueued.Router.ThinkingTopics)
+		}
+
+		// B) Now promote tA into the active chat turn alongside tWk (Release Notes) and tGlobal (no topic).
+		sp.mu.Lock()
+		tA.Status = "delivered"
+		sp.routerAskedChat = true
+		sp.routerTurnTriggers = []string{tA.ID, tWk.ID, tGlobal.ID}
+		sp.mu.Unlock()
+
+		vMixed := srv.superStateWithLive(liveWorking)
+		if vMixed.Router.TurnKind != "chat" {
+			t.Fatalf("expected active chat turn, got %+v", vMixed.Router)
+		}
+		if !hasTopic(vMixed.Router.ThinkingTopics, "Order Pagination") || !hasTopic(vMixed.Router.ThinkingTopics, "Release Notes") {
+			t.Fatalf("mixed active chat batch should include both Order Pagination and piggybacked Release Notes, got %+v", vMixed.Router.ThinkingTopics)
+		}
+		if hasTopic(vMixed.Router.ThinkingTopics, "DB Indexes") {
+			t.Fatalf("unrelated DB Indexes must not appear: %+v", *vMixed.Router.ThinkingTopics)
+		}
+	})
+
+	t.Run("untagged general message, unnamed thread, and legacy unattributed chat turn emit explicit non-nil thinking_topics", func(t *testing.T) {
+		t.Parallel()
+		srv, sp := newBase()
+
+		// 1) Untagged brand-new main-chat message (no topic, no Re) -> emits its entry ID, never matches Order Pagination.
+		sp.mu.Lock()
+		uGen := sp.addEntryLocked("user", mainThread, "今天天气怎么样", "", "")
+		uGen.At = askedAt.Add(-1 * time.Second)
+		tGen := sp.ingestLocked("chat", mainThread, "you", uGen.Text, "", "", uGen.ID)
+		tGen.Status, tGen.At = "delivered", askedAt
+		sp.routerAskedAt = askedAt
+		sp.routerAskedChat = true
+		sp.routerTurnTriggers = []string{tGen.ID}
+		sp.mu.Unlock()
+
+		vGen := srv.superStateWithLive(liveWorking)
+		if vGen.Router.ThinkingTopics == nil || !hasTopic(vGen.Router.ThinkingTopics, uGen.ID) {
+			t.Fatalf("untagged general message should emit non-nil ThinkingTopics containing %s, got %+v", uGen.ID, vGen.Router.ThinkingTopics)
+		}
+		if hasTopic(vGen.Router.ThinkingTopics, "Order Pagination") {
+			t.Fatalf("untagged general message must not match Order Pagination: %+v", *vGen.Router.ThinkingTopics)
+		}
+
+		// 2) Unnamed reply thread (root -> reply, topic="") -> emits root ID so thread view matches!
+		sp.mu.Lock()
+		uRoot := sp.addEntryLocked("user", mainThread, "一条无标题线程起点", "", "")
+		uRoot.At = now.Add(-3 * time.Minute)
+		cRoot := sp.addEntryReLocked("calico", mainThread, "收到", "", "", &Quote{Entry: uRoot.ID})
+		cRoot.At = now.Add(-2 * time.Minute)
+		uFollow := sp.addEntryReLocked("user", mainThread, "继续追问", "", "", &Quote{Entry: cRoot.ID})
+		uFollow.At = askedAt.Add(-500 * time.Millisecond)
+		tFollow := sp.ingestLocked("chat", mainThread, "you", uFollow.Text, "", "", uFollow.ID)
+		tFollow.Status, tFollow.At = "delivered", askedAt
+		sp.routerTurnTriggers = []string{tFollow.ID}
+		sp.mu.Unlock()
+
+		vUnnamed := srv.superStateWithLive(liveWorking)
+		if !hasTopic(vUnnamed.Router.ThinkingTopics, uRoot.ID) {
+			t.Fatalf("unnamed reply thread should emit root ID %s, got %+v", uRoot.ID, vUnnamed.Router.ThinkingTopics)
+		}
+		if hasTopic(vUnnamed.Router.ThinkingTopics, "Order Pagination") {
+			t.Fatalf("unnamed reply thread must not match Order Pagination: %+v", *vUnnamed.Router.ThinkingTopics)
+		}
+
+		// 3) Legacy unattributed chat turn (askedChat=true, empty turnTriggers) -> explicit empty JSON array [] (not omitted!).
+		sp.mu.Lock()
+		sp.routerTurnTriggers = nil
+		sp.mu.Unlock()
+
+		vEmpty := srv.superStateWithLive(liveWorking)
+		if vEmpty.Router.ThinkingTopics == nil || len(*vEmpty.Router.ThinkingTopics) != 0 {
+			t.Fatalf("unattributed active chat turn must emit non-nil empty ThinkingTopics, got %+v", vEmpty.Router.ThinkingTopics)
+		}
+		rawEmpty, err := json.Marshal(vEmpty.Router)
+		if err != nil {
+			t.Fatalf("marshal routerView: %v", err)
+		}
+		var mEmpty map[string]any
+		if err := json.Unmarshal(rawEmpty, &mEmpty); err != nil {
+			t.Fatalf("unmarshal routerView: %v", err)
+		}
+		arr, ok := mEmpty["thinking_topics"].([]any)
+		if !ok || len(arr) != 0 {
+			t.Fatalf("expected JSON \"thinking_topics\":[] for unattributed chat turn, got %s", string(rawEmpty))
+		}
+	})
+}

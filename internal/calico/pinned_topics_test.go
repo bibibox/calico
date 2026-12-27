@@ -1005,3 +1005,41 @@ func TestPinnedTopicsLegacyPrefixAutoHealingAndDedup(t *testing.T) {
 		t.Fatalf("unpin T:血缘v2技术方案 = pinned:%v topic:%q list:%v", pinned, topic, list)
 	}
 }
+
+func TestPinnedTopicsReorderPersistence(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+
+	for _, tp := range []string{"Alpha", "Beta", "Gamma", "Delta", "Epsilon"} {
+		rec := env.call(http.MethodPost, "/api/super/topics/pin", map[string]any{"topic": tp, "pinned": true})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("pin %s status = %d: %s", tp, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Reorder visible subset (plus an unknown topic which must be ignored); unlisted "Epsilon" stays at tail.
+	rec := env.call(http.MethodPost, "/api/super/topics/pin", map[string]any{
+		"order": []string{"Gamma", "Alpha", "UnknownTopic", "Delta", "Beta"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder status = %d: %s", rec.Code, rec.Body.String())
+	}
+	want := []string{"Gamma", "Alpha", "Delta", "Beta", "Epsilon"}
+	assertJSONArrayField(t, rec.Body.Bytes(), "pinned_topics", want)
+	assertJSONArrayField(t, env.call(http.MethodGet, "/api/super", nil).Body.Bytes(), "pinned_topics", want)
+
+	// Reload from SQLite and verify exact persisted order survives restart.
+	reloaded, err := loadState(env.db, env.dir)
+	if err != nil {
+		t.Fatalf("loadState after reorder: %v", err)
+	}
+	if !slices.Equal(reloaded.PinnedTopics, want) {
+		t.Fatalf("reloaded pinned_topics = %v, want %v", reloaded.PinnedTopics, want)
+	}
+
+	// Empty body (neither topic nor order) still returns 400.
+	bad := env.call(http.MethodPost, "/api/super/topics/pin", map[string]any{})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("empty pin body status = %d, want 400", bad.Code)
+	}
+}

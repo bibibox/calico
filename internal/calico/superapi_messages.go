@@ -101,13 +101,23 @@ func (s *Server) superPin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superTopicPin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Topic  string `json:"topic"`
-		Pinned *bool  `json:"pinned"`
+		Topic  string   `json:"topic"`
+		Pinned *bool    `json:"pinned"`
+		Order  []string `json:"order"` // without a topic: the pinned ones in this order
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	topic := cleanPinnedTopicName(body.Topic)
+	if topic == "" && len(body.Order) > 0 {
+		topics, err := s.sup.ReorderPinnedTopics(body.Order)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pinned_topics": topics})
+		return
+	}
 	if topic == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "topic is required"})
 		return

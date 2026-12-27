@@ -711,6 +711,32 @@ func (sp *Super) PinTopic(topic string, pinned *bool) (bool, []string, error) {
 	return want, out, nil
 }
 
+// ReorderPinnedTopics keeps the pinned topics in the given order. It ignores
+// topics that are not pinned; pinned ones it does not name stay last.
+func (sp *Super) ReorderPinnedTopics(order []string) ([]string, error) {
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+	sp.mu.Lock()
+	cur := normalizePinnedTopics(sp.st.PinnedTopics)
+	next := normalizePinnedTopics(slices.Concat(slices.DeleteFunc(slices.Clone(order), func(topic string) bool {
+		return !slices.ContainsFunc(cur, func(pin string) bool { return pinnedTopicEqual(pin, topic) })
+	}), cur))
+	for i, topic := range next { // as pinned, whatever case order spells it in
+		next[i] = cur[slices.IndexFunc(cur, func(pin string) bool { return pinnedTopicEqual(pin, topic) })]
+	}
+	sp.mu.Unlock()
+	if slices.Equal(cur, next) {
+		return cur, nil
+	}
+	err := sp.flushLocked(true, func(snap *State) {
+		snap.PinnedTopics = slices.Clone(next)
+	}, func() {
+		sp.st.PinnedTopics = slices.Clone(next)
+		sp.broadcastSSELocked()
+	})
+	return next, err
+}
+
 func (sp *Super) pinnedTopicsLocked() []string {
 	if sp == nil || sp.st == nil || len(sp.st.PinnedTopics) == 0 {
 		return []string{}

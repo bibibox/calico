@@ -660,7 +660,7 @@ func TestTopicProjectionFixture(t *testing.T) {
 			}
 			ref := topicTaskRef{topic: normalizeTopicKey(task.Topic), title: normalizeTopicKey(task.Title),
 				entries: []string{task.EntryID}, workers: []string{task.Worker},
-				progress: topicProgress{task.ID, task.ProgressDone, task.ProgressInProgress, task.ProgressTotal}}
+				progress: topicProgress{TaskID: task.ID, Done: task.ProgressDone, Doing: task.ProgressInProgress, Total: task.ProgressTotal}}
 			for _, worker := range task.Workers {
 				ref.workers = append(ref.workers, worker.Name)
 			}

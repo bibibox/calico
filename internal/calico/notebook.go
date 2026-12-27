@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,7 +19,7 @@ import (
 )
 
 // Read-only notebook aggregation for the top-right floating white-paper card.
-// Directly reads existing memory/tasks/*.md, today's deliverables from chat
+// Directly reads existing memory/tasks/*.md, the deliverables named in chat
 // entries (--file or mentioned file paths), and upcoming enabled timers with
 // zero extra state machine.
 
@@ -55,21 +54,14 @@ type notebookTask struct {
 	UpdatedAt          time.Time            `json:"updated_at,omitempty"`
 }
 
-type notebookArtifact struct {
-	Path    string    `json:"path"`
-	Name    string    `json:"name"`
-	Title   string    `json:"title"`
-	Ext     string    `json:"ext"`
-	EntryID string    `json:"entry_id,omitempty"`
-	At      time.Time `json:"at,omitempty"`
-}
-
 type notebookTimer struct {
 	ID      string    `json:"id"`
 	Spec    string    `json:"spec"`
 	Text    string    `json:"text"`
 	NextRun time.Time `json:"next_run"`
 	Target  string    `json:"target,omitempty"`
+	Topic   string    `json:"topic,omitempty"`
+	RootID  string    `json:"root_id,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
 }
 
@@ -423,7 +415,7 @@ func parseTaskMarkdownDetail(stem, raw string) parsedTaskMarkdown {
 						}
 					}
 				}
-				if itemText != "" && len(out.Phases) < maxNotebookTaskPhases {
+				if itemText != "" {
 					out.Phases = append(out.Phases, notebookTaskPhase{
 						Text:   clip(itemText, 72),
 						Status: phaseStatus,
@@ -577,6 +569,16 @@ func textMentionsToken(haystack, token string) bool {
 		return true
 	})
 	return found
+}
+
+func (s *Server) taskFilePath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if s == nil {
+		return filepath.ToSlash(p)
+	}
+	return s.tilde(filepath.ToSlash(p))
 }
 
 // memoryTasksDirSig returns a lightweight fingerprint of memory/tasks/*.md
@@ -1020,10 +1022,6 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		taskFilePath := rf.path
-		if abs, err := filepath.Abs(rf.path); err == nil {
-			taskFilePath = abs
-		}
 		taskItems = append(taskItems, notebookTask{
 			ID:                 stem,
 			Kind:               "task",
@@ -1032,14 +1030,14 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 			Tone:               tone,
 			Worker:             matchedWorker,
 			Workers:            taskWorkerObjs,
-			Phases:             parsed.Phases,
+			Phases:             parsed.Phases[:min(len(parsed.Phases), maxNotebookTaskPhases)],
 			ProgressDone:       parsed.ProgressDone,
 			ProgressInProgress: parsed.ProgressInProgress,
 			ProgressTotal:      parsed.ProgressTotal,
 			EntryID:            matchedEntry,
 			Topic:              matchedTopic,
 			Path:               "tasks/" + base,
-			FilePath:           s.tilde(filepath.ToSlash(taskFilePath)),
+			FilePath:           s.taskFilePath(rf.path),
 			UpdatedAt:          rf.mod,
 		})
 	}
@@ -1112,86 +1110,51 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		taskItems = []notebookTask{}
 	}
 
-	// 2. Today's artifacts from explicit Entry.Files and file paths mentioned in today's Calico replies.
-	var artifacts []notebookArtifact
-	seenPath := map[string]bool{}
-	addArtifact := func(rawPath string, e *Entry, attached bool) {
-		p := strings.TrimSpace(rawPath)
-		internal := isIgnoredNotebookArtifact(p) || isCalicoInternalArtifactPath(p, s.calicoDataDir())
-		// An image a reply attached is kept as a copy in uploads/ (persistReplyImageFiles).
-		if p == "" || internal && !(attached && isReplySnapshotImagePath(p)) {
-			return
+	// 2. Artifacts: today's files, or with links those of recent work.
+	topics, _, _, _ := s.sup.recallSnapshot(r.Context(), now)
+	byName, byEntry := map[string]*SuperTopicView{}, map[string]*SuperTopicView{}
+	for i := range topics {
+		g := &topics[i]
+		byName[normalizeTopicKey(g.Topic)] = g
+		for _, id := range g.EntryIDs {
+			byEntry[id] = g
 		}
-		expanded := s.expand(p)
-		disp := p
-		if expanded != "" && !strings.HasPrefix(p, "~/") {
-			disp = s.tilde(expanded)
-		}
-		normKey := strings.ToLower(disp)
-		if seenPath[normKey] {
-			return
-		}
-		seenPath[normKey] = true
-		name := path.Base(strings.ReplaceAll(disp, "\\", "/"))
-		if internal {
-			name = uploadPrefixRe.ReplaceAllString(name, "")
-		}
-		ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
-		if ext == "" {
-			return
-		}
-		title := peekArtifactTitle(expanded, ext, name)
-		artifacts = append(artifacts, notebookArtifact{
-			Path:    disp,
-			Name:    name,
-			Title:   title,
-			Ext:     ext,
-			EntryID: e.ID,
-			At:      e.At,
-		})
 	}
-
-	const maxNotebookArtifacts = 20
-	nowY, nowM, nowD := now.Local().Date()
-	for i := len(entries) - 1; i >= 0 && len(artifacts) < maxNotebookArtifacts; i-- {
+	// from says which topic something of conversation g comes from. A topic of
+	// its own keeps it out of g's when that one is another.
+	from := func(g *SuperTopicView, topic string) notebookArtifact {
+		if key := normalizeTopicKey(topic); key != "" && (g == nil || normalizeTopicKey(g.Topic) != key) {
+			g = byName[key]
+		}
+		if g == nil {
+			return notebookArtifact{Topic: topic}
+		}
+		working := g.Pinned || g.HasWaitingTimer || g.Progress != nil || g.PendingKind != "" || len(g.ActiveWorkers) > 0
+		return notebookArtifact{Topic: firstNonEmpty(g.Topic, g.Title), RootID: g.RootID,
+			active: !g.Closed && (working || now.Sub(g.LatestAt) <= superTopicsWindow)}
+	}
+	found := artifactCollector{s: s, links: r.URL.Query().Get("artifacts") == notebookArtifactsRecent}
+	today := now.Local().Format(time.DateOnly)
+	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
-		if e == nil || (e.Thread != "" && e.Thread != mainThread) || e.At.IsZero() {
+		if !isMainEntry(e) || e.At.IsZero() || e.Role != "calico" && !(e.Role == "event" && e.Tone == "done") {
 			continue
 		}
-		ey, em, ed := e.At.Local().Date()
-		if ey != nowY || em != nowM || ed != nowD {
+		if !found.links && (len(found.items) >= maxNotebookArtifacts || e.At.Local().Format(time.DateOnly) != today) {
 			continue
 		}
-		if e.Role != "calico" && !(e.Role == "event" && e.Tone == "done") {
-			continue
-		}
-		copies := map[string]bool{} // of attached images, by name: the text may name the originals
-		for _, fp := range e.Files {
-			if isReplySnapshotImagePath(fp) {
-				copies[uploadPrefixRe.ReplaceAllString(path.Base(fp), "")] = true
-			}
-			addArtifact(fp, e, true)
-			if len(artifacts) >= maxNotebookArtifacts {
-				break
-			}
-		}
-		if len(artifacts) >= maxNotebookArtifacts {
-			break
-		}
-		if strings.Contains(e.Text, "/") && strings.Contains(e.Text, ".") {
-			for _, m := range nbFilePathRe.FindAllStringSubmatch(e.Text, -1) {
-				if len(m) < 2 || copies[uploadName(path.Base(m[1]))] {
-					continue
-				}
-				addArtifact(m[1], e, false)
-				if len(artifacts) >= maxNotebookArtifacts {
-					break
-				}
-			}
+		at := from(byEntry[e.ID], history.topic(e))
+		if !found.links || at.active || now.Sub(e.At) <= notebookArtifactsKept {
+			found.message(e, at)
 		}
 	}
-	if artifacts == nil {
-		artifacts = []notebookArtifact{}
+	if found.links {
+		for i, file := range rawTasks {
+			task := taskItems[i]
+			at := from(byEntry[task.EntryID], task.Topic)
+			at.EntryID, at.At, at.active = task.EntryID, file.mod, true
+			found.text(file.text, "", nil, at)
+		}
 	}
 
 	// 3. Upcoming enabled timers (sorted by NextRun asc), excluding card-linked
@@ -1202,12 +1165,15 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() || strings.TrimSpace(tm.For) != "" {
 			continue
 		}
+		at := from(nil, cleanTopic(tm.Topic))
 		timerItems = append(timerItems, notebookTimer{
 			ID:      tm.ID,
 			Spec:    tm.Spec,
 			Text:    clip(oneLine(tm.Text), 96),
 			NextRun: tm.NextRun,
 			Target:  tm.Target,
+			Topic:   at.Topic,
+			RootID:  at.RootID,
 			Owner:   tm.Owner,
 		})
 		if len(timerItems) >= maxNotebookTimers {
@@ -1229,7 +1195,7 @@ func (s *Server) superNotebook(w http.ResponseWriter, r *http.Request) {
 		Tasks:        taskItems,
 		Plans:        plans,
 		OKR:          okr,
-		Artifacts:    artifacts,
+		Artifacts:    found.list(maxNotebookArtifacts),
 		Timers:       timerItems,
 		PinnedTopics: pinnedTopics,
 	})

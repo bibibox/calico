@@ -2612,10 +2612,13 @@ func topicSummaries(topic string, root *Entry, missing *Quote, first, latest *En
 }
 
 type topicProgress struct {
-	TaskID string `json:"task_id"`
-	Done   int    `json:"done"`
-	Doing  int    `json:"doing,omitempty"`
-	Total  int    `json:"total"`
+	TaskID   string              `json:"task_id"`
+	Done     int                 `json:"done"`
+	Doing    int                 `json:"doing,omitempty"`
+	Total    int                 `json:"total"`
+	FilePath string              `json:"file_path,omitempty"`
+	Current  string              `json:"current,omitempty"` // the step being done, else the next one
+	Phases   []notebookTaskPhase `json:"phases,omitempty"`  // the steps around it
 }
 
 type topicTaskRef struct {
@@ -2628,6 +2631,8 @@ type topicTaskRef struct {
 	triggers     []string
 	workers      []string
 	progress     topicProgress
+	steps        []notebookTaskPhase
+	note, text   string
 }
 
 func (sp *Super) topicTaskRefs(sig string) []topicTaskRef {
@@ -2650,7 +2655,8 @@ func (sp *Super) topicTaskRefs(sig string) []topicTaskRef {
 				topic: normalizeTopicKey(task.TopicHint), title: normalizeTopicKey(task.Title),
 				topicDisplay: cleanTopic(task.TopicHint), titleDisplay: task.Title,
 				entries: task.EntryRefs, triggers: task.TriggerRefs,
-				progress: topicProgress{file.stem, task.ProgressDone, task.ProgressInProgress, task.ProgressTotal},
+				progress: topicProgress{TaskID: file.stem, Done: task.ProgressDone, Doing: task.ProgressInProgress, Total: task.ProgressTotal, FilePath: sp.s.taskFilePath(file.path)},
+				steps:    task.Phases, note: task.Note, text: file.text,
 			}
 			// Save whole tokens so task links can reflect a worker added later.
 			forEachWordToken(file.stem, func(tok string) bool { ref.workers = append(ref.workers, tok); return true })
@@ -2667,6 +2673,47 @@ func (sp *Super) topicTaskRefs(sig string) []topicTaskRef {
 }
 
 func (sp *Super) topicTaskProgress(ctx context.Context, tasks []topicTaskRef, groups []SuperTopicView, h historySnapshot) map[string]*topicProgress {
+	progress := map[string]*topicProgress{}
+	for root, linked := range sp.topicTasks(ctx, tasks, groups, h) {
+		progress[root] = joinTaskProgress(linked)
+	}
+	return progress
+}
+
+const maxTopicSteps = 6
+
+// joinTaskProgress sums up the tasks of one topic.
+func joinTaskProgress(tasks []topicTaskRef) *topicProgress {
+	p := tasks[0].progress
+	steps, note := slices.Clip(tasks[0].steps), tasks[0].note
+	for _, task := range tasks[1:] {
+		p.Done += task.progress.Done
+		p.Doing += task.progress.Doing
+		p.Total += task.progress.Total
+		steps, note = append(steps, task.steps...), firstNonEmpty(note, task.note)
+	}
+	at := slices.IndexFunc(steps, func(s notebookTaskPhase) bool { return s.Status == "doing" })
+	if at < 0 {
+		at = slices.IndexFunc(steps, func(s notebookTaskPhase) bool { return s.Status == "todo" })
+	}
+	if at >= 0 {
+		p.Current = clipRunes(steps[at].Text, 36)
+	} else if p.Total == 0 || p.Done < p.Total {
+		p.Current = clipRunes(note, 36)
+	}
+	if extra := len(steps) - maxTopicSteps; extra > 0 {
+		start := extra // all done: the last ones
+		if at >= 0 {
+			start = min(max(at-2, 0), extra)
+		}
+		steps = steps[start : start+maxTopicSteps]
+	}
+	p.Phases = steps
+	return &p
+}
+
+// topicTasks finds each conversation's task files, by its root ID.
+func (sp *Super) topicTasks(ctx context.Context, tasks []topicTaskRef, groups []SuperTopicView, h historySnapshot) map[string][]topicTaskRef {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -2702,7 +2749,7 @@ func (sp *Super) topicTaskProgress(ctx context.Context, tasks []topicTaskRef, gr
 		triggerIDs = append(triggerIDs, task.triggers...)
 	}
 	_ = h.loadTriggers(ctx, sp.readDB(), triggerIDs)
-	progress := map[string]*topicProgress{}
+	linked := map[string][]topicTaskRef{}
 	for _, task := range tasks {
 		root := byTopic[task.topic]
 		if root == "" {
@@ -2730,19 +2777,11 @@ func (sp *Super) topicTaskProgress(ctx context.Context, tasks []topicTaskRef, gr
 				root = firstNonEmpty(link(byEntry, entries), link(byWorker, task.workers))
 			}
 		}
-		if root == "" {
-			continue
-		}
-		if p := progress[root]; p != nil {
-			p.Done += task.progress.Done
-			p.Doing += task.progress.Doing
-			p.Total += task.progress.Total
-		} else {
-			p := task.progress
-			progress[root] = &p
+		if root != "" {
+			linked[root] = append(linked[root], task)
 		}
 	}
-	return progress
+	return linked
 }
 
 const (

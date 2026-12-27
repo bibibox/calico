@@ -22,10 +22,13 @@ type topicPage struct {
 	Entries  mainEntries    `json:"entries"` // with the Hub's main-timeline classification
 	HasOlder bool           `json:"has_older"`
 	HasNewer bool           `json:"has_newer"`
+	// Artifacts of the whole topic, whatever the page.
+	Artifacts []notebookArtifact `json:"artifacts,omitempty"`
 }
 
-// A name opens the tail. An entry opens a centered page, filling spare
-// space from the other side near either end. Both cursors are exclusive.
+// A name, or an entry with tail=1, opens the tail. An entry opens a centered
+// page, filling spare space from the other side near either end. Both cursors
+// are exclusive.
 func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	entryID := strings.TrimSpace(q.Get("entry"))
@@ -66,7 +69,7 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 	if len(g.EntryIDs) == 0 {
 		if entryID == "" && topic != "" && before == "" && after == "" {
 			if wg, ok := workerOnlyTopicView(st, q.Get("topic"), topic); ok {
-				writeJSONETag(w, r, topicPage{wg, []*Entry{}, false, false})
+				writeJSONETag(w, r, topicPage{Topic: wg, Entries: mainEntries{}})
 				return
 			}
 		}
@@ -86,7 +89,7 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 		} else {
 			start, end = i+1, min(len(ids), i+1+limit)
 		}
-	} else if entryID != "" {
+	} else if entryID != "" && q.Get("tail") != "1" {
 		start = min(start, max(0, slices.Index(ids, entryID)-limit/2))
 		end = min(len(ids), start+limit)
 	}
@@ -123,7 +126,36 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 	g.ParentIDs, g.WorkerReports = parents, reports
 	g.Unread = topicUnread(&g, st) // the same dot as /api/super
 	s.attachEntriesFileMeta(entries)
-	writeJSONETag(w, r, topicPage{g, entries, start > 0, end < len(ids)})
+
+	// The topic's own row among the others, so that a task goes to one of them.
+	others := slices.DeleteFunc(slices.Clone(groups), func(o SuperTopicView) bool {
+		return o.RootID == g.RootID || o.Topic != "" && normalizeTopicKey(o.Topic) == normalizeTopicKey(g.Topic)
+	})
+	whole := g
+	whole.EntryIDs = ids
+	tasks := sp.topicTasks(ctx, sp.topicTaskRefs(memoryTasksDirSig(sp.memDir())), append(others, whole), h)[g.RootID]
+	if len(tasks) > 0 {
+		g.Progress = joinTaskProgress(tasks)
+	}
+	writeJSONETag(w, r, topicPage{g, entries, start > 0, end < len(ids), s.topicArtifacts(ctx, h, &g, ids, tasks, st)})
+}
+
+// topicArtifacts lists what g's latest messages and its task files hand over.
+func (s *Server) topicArtifacts(ctx context.Context, h historySnapshot, g *SuperTopicView, ids []string, tasks []topicTaskRef, st *State) []notebookArtifact {
+	ids = ids[max(0, len(ids)-topicArtifactEntries):]
+	_ = h.loadEntries(ctx, s.sup.readDB(), ids, st.offWindowAcks) // what could not be read is left out
+	at := notebookArtifact{Topic: firstNonEmpty(g.Topic, g.Title), RootID: g.RootID}
+	found := artifactCollector{s: s, links: true}
+	for _, id := range slices.Backward(ids) {
+		if e := h.entries[id]; e != nil && e.Role == "calico" {
+			found.message(e, at)
+		}
+	}
+	for _, task := range tasks {
+		at.At = task.mod
+		found.text(task.text, "", nil, at)
+	}
+	return found.list(maxTopicArtifacts)
 }
 
 // workerOnlyTopicView synthesizes an empty-history view when a topic name has

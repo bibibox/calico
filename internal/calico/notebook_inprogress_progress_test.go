@@ -49,6 +49,7 @@ func TestParseTaskMarkdownProgressAndStages(t *testing.T) {
 				{Text: "修复 SQL 排序键", Status: "done"},
 				{Text: "执行 200 轮压测回归", Status: "doing"},
 				{Text: "核对监控指标", Status: "doing"},
+				{Text: "切换 100% 流量", Status: "todo"},
 			},
 		},
 		{

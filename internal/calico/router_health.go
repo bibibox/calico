@@ -3,6 +3,8 @@ package calico
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -436,4 +438,65 @@ func (m routerMessageView) topicRouterBusy(
 		}
 	}
 	return out
+}
+
+// routerThinkingTopics names what a chat turn works on, or queued chat waits
+// in, by topic key and entry ID, a conversation's root among them. It is nil
+// with neither and empty when they belong to no topic, so a topic's view can
+// show the thinking indicator for its own turns only.
+func routerThinkingTopics(st *State, history messageHistory, router routerView, msgStates map[string]MsgStateView, busy topicBusyMap, groups []SuperTopicView) *[]string {
+	working := !router.Replied && router.TurnKind == "chat" && (router.Status == "working" || router.Status == "starting")
+	if router.Dreaming || router.Handover || !working && !router.QueuedChat {
+		return nil
+	}
+	names, entries := map[string]bool{}, map[string]bool{}
+	for id, ms := range msgStates {
+		if ms.Reason != "auth" && (ms.State == "processing" || router.QueuedChat && ms.State == "queued") {
+			entries[id] = true
+		}
+	}
+	if router.QueuedChat {
+		for _, t := range st.Triggers {
+			if t == nil || t.Status != "queued" || t.Source != "chat" || normalizeThreadID(t.Thread) != mainThread ||
+				len(t.Targets) > 0 && !slices.Contains(t.Targets, routerName) {
+				continue
+			}
+			if id := chatTriggerEntryID(t); id != "" {
+				entries[id] = true
+			} else {
+				names[normalizeTopicKey(t.Topic)] = true
+			}
+		}
+	}
+	if working {
+		for id := range busy.byEntry {
+			entries[id] = true
+		}
+		for key := range busy.byTopic {
+			names[key] = true
+		}
+	}
+	for id := range entries {
+		names[id] = true
+		if e := history.entry(id); e != nil {
+			names[normalizeTopicKey(history.topic(e))] = true
+		}
+	}
+	for _, g := range groups {
+		key := normalizeTopicKey(g.Topic)
+		at := key != "" && names[key] || entries[g.RootID] || slices.ContainsFunc(g.EntryIDs, func(id string) bool { return entries[id] })
+		if working && !at {
+			for name, link := range g.WorkerLinks {
+				_, busyWorker := busy.byWorker[name]
+				at = at || link.Owns && busyWorker
+			}
+		}
+		if at {
+			names[key], names[g.RootID] = true, true
+		}
+	}
+	delete(names, "")
+	out := slices.AppendSeq([]string{}, maps.Keys(names))
+	slices.Sort(out)
+	return &out
 }
