@@ -183,6 +183,9 @@
       "common.minSec": "{m} 分 {s} 秒",
       "common.networkTimeout": "请求超时，请检查网络后重试",
       "common.networkLost": "网络连接中断，请检查服务是否在线后重试",
+      "common.hubReconnecting": "暂时连不上 Hub，重连中…",
+      "common.gatewayAuthExpired": "访问网关登录态已过期，请刷新页面恢复连接",
+      "common.reloadNow": "立即刷新",
       "common.remoteHubUnauth": "{name} 不认这个浏览器了，在「设备」里重新添加它",
       "common.copiedText": "已复制 {text}",
 
@@ -3695,6 +3698,9 @@
       "common.minSec": "{m}m {s}s",
       "common.networkTimeout": "Request timed out — check your connection and try again",
       "common.networkLost": "Connection dropped — verify the hub is reachable and try again",
+      "common.hubReconnecting": "Can't reach the hub — reconnecting…",
+      "common.gatewayAuthExpired": "Access gateway session expired — reload to reconnect",
+      "common.reloadNow": "Reload now",
       "common.remoteHubUnauth": "{name} no longer recognizes this browser — add it again in Devices",
       "common.copiedText": "Copied {text}",
 

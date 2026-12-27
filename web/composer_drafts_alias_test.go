@@ -107,9 +107,11 @@ const composerDraftChecks = `
   i5.value = "又一次";
   await submit(f5);
   assert(c5.isSending() && sent.join() === "一次", "a send out under the earlier ID holds the merged conversation's: " + sent.join());
+  assert(f5._hasParkedDraft(), "a message still on its way is unsent: a reload waits for it");
   release();
   await first;
   assert(!c5.isSending(), "the send done, it may send again");
+  assert(!f5._hasParkedDraft(), "nothing left on its way");
 
   // A delivery's outcome (00b): refused, the message comes back as written, its very file along; nobody can tell, it
   // stays out (never a second message) until the user puts it back; one that went in stays sent; one settling later

@@ -1998,7 +1998,7 @@ section6.then(async () => {
   await open("w7:p1");
   assert.equal(input.value, "", "not put back");
   const asked = () => E.apiCalls.filter((c) => c.url === NEW).length, n0 = asked();
-  launch = { res: { ok: false, status: 401, headers: { get: () => "application/json" }, json: async () => ({}) } };
+  launch = { res: { ok: false, status: 401, headers: { get: (h) => (/auth/i.test(h) ? "required" : "application/json") }, json: async () => ({}) } };
   assert.equal(await T.launchEarly(body, NEW, { local: true, current: () => false }), null);
   assert.equal(asked(), n0 + 1, "asked once, not again");
 }).then(async () => {

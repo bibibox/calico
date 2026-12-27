@@ -60,9 +60,15 @@
   }
   // What is typed in the frame waits here for its next one.
   function dropSideFrame() {
-    const f = $("#side-chat iframe"), text = f?.contentWindow?.calicoSideDraft?.();
+    const f = $("#side-chat iframe"), text = sideFrameDraft();
     if (text) sideChat.drafts.set(f.dataset.sid, text);
     f?.remove?.();
+  }
+  function sideFrameDraft() {
+    try { return $("#side-chat iframe")?.contentWindow?.calicoSideDraft?.() || ""; } catch { return ""; } // a gateway's sign-in page took it over
+  }
+  function hasSideChatDraft() {
+    return !!(sideChat.drafts.size || sideFrameDraft());
   }
   // Opens the panel beside the open pane: on a new chat with quote in its draft, else on the latest one, ended ones as
   // history lists them now.

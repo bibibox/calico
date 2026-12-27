@@ -671,12 +671,17 @@
   function hubVersionReached(current, target) {
     return !!current && !!target && (current === target || isOld(target, current));
   }
-  function hasUpdateDraft() {
-    return !!(replyTo || superLocalSend || inlineDecisionDrafts.size || inlineDecisionFiles.size || devRename.key || devHubAddOpen || paneComposer?.hasParkedDraft() || (typeof ncHasDraft === "function" && ncHasDraft())) ||
-      ["#super-input", "#td-input", "#wd-input", "#input", "#x-input"].some((selector) => {
-        const input = selector === "#input" ? paneInputEl() : selector === "#super-input" ? superInputEl() : $(selector);
-        return input && (input.value || input.form?._files?.length || input === document.activeElement || input.hasFocus?.());
-      });
+  // Anything unsent a reload would interrupt. kept: also what outlives it, the text stored as it is typed (the main
+  // chat's, a topic's and those under cards, up to 32768 characters), and a box only in focus.
+  function hasUpdateDraft(kept = true) {
+    const stored = (el) => !kept && el.value.length <= 32768 && (el === superInputEl() || el === $("#td-input") || !!el.dataset?.inlineInput);
+    if (replyTo || superLocalSend || (kept && inlineDecisionDrafts.size) || inlineDecisionFiles.size || devRename.key || devHubAddOpen || (typeof ncHasDraft === "function" && ncHasDraft())) return true;
+    if (hasQuestionDraft() || hasSideChatDraft()) return true;
+    if ([$("#td-input"), $("#wd-input"), $("#x-input"), $("#sdc-input"), paneInputEl(), superInputEl()].some((input) => input
+      && ((input.value && !stored(input)) || input.form?._files?.length || input.form?._hasParkedDraft?.() || (kept && (input === document.activeElement || input.hasFocus?.()))))) return true;
+    // Any other field in sight written in since the page filled it (a memory file, a question's answer).
+    return [...document.querySelectorAll("textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=search])")]
+      .some((el) => el.value !== el.defaultValue && !el.readOnly && !stored(el) && el.getClientRects?.().length > 0);
   }
   function finishHubUpdate(currentVersion, build, source) {
     const drawers = drawerShell();

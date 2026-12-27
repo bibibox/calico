@@ -444,7 +444,7 @@ function buildEnv(opts = {}) {
     assert.equal(E.injectedScripts[0].src, "/app-thread.js?v=abc12345", "app-thread.js inherits ?v= cache-buster from app.js");
     assert.equal(E.T.isAppThreadLoaded(), false, "failed load does not mark thread bundle loaded");
     assert.equal(E.tdDrawer.hidden, true, "drawer stays cleanly closed on load failure");
-    assert.equal(E.toastLog.some((m) => m.includes("加载失败")), true, "failed load surfaces retryable toast");
+    assert.equal(E.toastLog.some((m) => m.includes("暂时连不上 Hub")), true, "failed load surfaces retryable toast");
 
     // Retry succeeds via notebook topic click -> opens drawer smoothly
     const item = E.makeEl("", "BUTTON");

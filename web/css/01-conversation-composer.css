@@ -148,6 +148,8 @@
   max-block-size: var(--thumb-max-h);
   object-fit: contain;
 }
+.mine-media.is-single .thumb.broken img,
+.mine-media.is-single .thumb img:not([src]) { display: none; }
 .mine-media.is-single .thumb[style*="--thumb-ar"] img {
   inline-size: 100%;
   block-size: auto;

@@ -130,6 +130,11 @@
   // A terminal dialog the chat shows comes first: the card steps aside until it is gone.
   const qPicks = new Map(); // group key → { [question index]: { opt: option index, or -1 for a written one, text } }
   const qSends = new Map(); // group key → { st: "sending" | "sent" | "error", msg, until }
+  // An answer written and not sent, to a call its pane still asks.
+  function hasQuestionDraft() {
+    return [...qPicks].some(([k, picks]) => qSends.get(k)?.st !== "sent" && Object.values(picks).some((p) => p.opt < 0 && p.text)
+      && find(k.slice(0, k.indexOf("|")))?.questions?.some((q) => k.split("|")[1] === String(q.call)));
+  }
   const Q_HOLD_MS = 2 * 60 * 1000; // the Hub's own hold on a sent answer (codexReplyHold)
   // Only on a pane whose actions say its questions are answered here.
   // Keyed by its showing, so a reused pane's next call (a call id alike too) starts clean; one from a node

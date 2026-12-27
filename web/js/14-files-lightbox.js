@@ -1275,6 +1275,17 @@
     if (!pics && !chips) return "";
     return `<div class="rr-media">${pics ? `<span class="thumbs">${pics}</span>` : ""}${chips ? `<div class="att">${chips}</div>` : ""}</div>`;
   }
+  // Pictures the Hub was away for, or behind a gateway's sign-in: asked again soon, then whenever it is back (01's onopen).
+  const lostThumbs = new Map(); // path → times left to ask by itself
+  function loadLostThumb(p) {
+    const imgs = [...document.querySelectorAll(".thumb[data-img] img")].filter((el) => el.parentElement.dataset.img === p);
+    if (!imgs.length) return lostThumbs.delete(p);
+    for (const el of imgs) el.parentElement.classList.remove("broken");
+    loadThumb(imgs[0]);
+  }
+  function retryLostThumbs() {
+    for (const p of [...lostThumbs.keys()]) { lostThumbs.set(p, 2); loadLostThumb(p); }
+  }
   async function loadThumb(img) {
     if (cachePreAuth) return;
     const p = img?.parentElement?.dataset?.img;
@@ -1300,6 +1311,7 @@
       }
       thumbs.delete(p);
       thumbs.set(p, u);
+      lostThumbs.delete(p);
       clearFileGalleryImgFailed(p);
       thumbMeta.set(p, { size: f.size, machine: f.machine, path: f.path, isThumb: !!f.isThumb, origW: f.origW || 0, origH: f.origH || 0 });
       invalidateMdCacheForImage(p);
@@ -1315,8 +1327,13 @@
         if (needsGalRelayout) relayoutJustifiedGalleriesForImage(p);
       });
       evictThumbsLRU();
-    } catch {
+    } catch (err) {
       thumbs.delete(p);
+      const lost = !!(err?.hubLost || err?.gatewayAuth) || err?.name === "TypeError"; // the last: cut off halfway
+      const left = lost ? lostThumbs.get(p) ?? 2 : 0;
+      if (lost) lostThumbs.set(p, Math.max(0, left - 1));
+      else lostThumbs.delete(p);
+      if (left) { setTimeout(() => loadLostThumb(p), left > 1 ? 1000 : 3000); return; }
       const affected = new Set();
       if (img.parentElement) affected.add(img.parentElement);
       if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
@@ -1328,7 +1345,7 @@
         for (const btn of affected) {
           const innerImg = btn.querySelector?.("img");
           innerImg?.classList?.remove("is-img-loading");
-          if (btn.classList?.contains("file-gal-tile")) degradeFileGalleryTile(btn);
+          if (!lost && btn.classList?.contains("file-gal-tile")) degradeFileGalleryTile(btn);
           else btn.classList?.add("broken");
         }
       });

@@ -584,7 +584,8 @@
     return /未连上\s*Hub|这台电脑现在不在线|machine.*not connected|node offline/i.test(err);
   }
   function friendlyUploadError(err, status, serverErr, hub, serverData = null) {
-    const raw = String(serverErr || err?.message || "").trim();
+    // The Hub away: as the browser puts it, for an upload doesn't go on by itself once it is back.
+    const raw = err?.hubLost || serverData?.code === "hub_unreachable" ? "failed to fetch" : String(serverErr || err?.message || "").trim();
     const hasCJK = /[\u4e00-\u9fff]/.test(raw);
     if (status === 413) return { msg: tx("up.tooBig", "文件太大了（最多 25 MB）"), tag: tx("up.tooBigTag", "过大"), retryable: false };
     if (status === 401 || status === 403) {
@@ -740,32 +741,13 @@
     }
     let res = await xhrUploadOnce(up.url, blob, { ...opts, hub: up.hub });
     if (!up.hub && res.status === 401 && !opts.isAborted?.()) {
-      if (!isLocalAuth401(res, res.data)) {
-        const err = new Error(res.data?.error || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-        err.status = 401;
-        err.transient = true;
-        err.nonLocalAuth = true;
-        throw err;
-      }
+      if (!isLocalAuth401(res, res.data)) throw gatewayAuthError(res);
       const st = await restoreSessionState();
       if (st === "ok") {
         opts.onReset?.();
         res = await xhrUploadOnce(up.url, blob, { ...opts, hub: up.hub });
-        if (res.status === 401 && !isLocalAuth401(res, res.data)) {
-          const err = new Error(res.data?.error || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-          err.status = 401;
-          err.transient = true;
-          err.nonLocalAuth = true;
-          throw err;
-        }
-      } else if (st === "transient") {
-        setConnDotState(false);
-        scheduleSessionAutoRecover();
-        const err = new Error(tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-        err.transient = true;
-        err.status = 503;
-        throw err;
-      }
+        if (res.status === 401 && !isLocalAuth401(res, res.data)) throw gatewayAuthError(res);
+      } else if (st === "transient") throw signInLost();
     }
     if (!up.hub && ((res.status === 401 && isLocalAuth401(res, res.data)) || (res.status === 403 && isLocalAuth403(res, res.data)))) {
       clearSnapCache();
@@ -1613,11 +1595,13 @@
     const s = String(p || "").trim();
     if (!s) return false;
     if (s.charAt(0) === "~") return true;
-    if (s.charAt(0) === "/") return s.slice(1).includes("/");
+    if (s.charAt(0) === "/") return !s.startsWith("//") && s.slice(1).includes("/");
     return false;
   }
   function extractImagePaths(t) {
-    const clean = stripFencedBlocks(String(t || ""), " ").replace(/!\[[^\]\n]*\]\([^)\n]+\)/g, " ");
+    const clean = stripFencedBlocks(String(t || ""), " ")
+      .replace(/!\[[^\]\n]*\]\([^)\n]+\)/g, " ")
+      .replace(/https?:\/\/[^\s<>()]+/gi, " ");
     return [...new Set([...clean.matchAll(IMG_PATH)].map((m) => m[1]))]
       .filter(isLocalDiskPathToken)
       .slice(0, 24);
@@ -1889,6 +1873,8 @@
       if (opts.routerTyping) pulseSuperTyping({ hasDraft: !!String(input.value || "").trim(), uploading: hasUploading() });
     };
     form._syncComposerUI = syncAfterTextChange;
+    // Unsent and not in the box: another scope's, or on its way (it comes back if refused).
+    form._hasParkedDraft = () => busy.size > 0 || [...drafts].some(([k, d]) => k !== shown && (d.text || d.files.length));
     // Sends text as if typed and sent (an ask card's option), the shown draft kept as it was: text, selection, an
     // editor's own state, files. One that can't go now (still sending, not ready) waits in front of the draft.
     form._sendText = (text) => {
@@ -2182,7 +2168,7 @@
         drafts.delete(from);
         if (d) putBack(to, d.text, d.files);
       },
-      hasParkedDraft: () => [...drafts].some(([k, d]) => k !== shown && (d.text || d.files.length)),
+      hasParkedDraft: form._hasParkedDraft,
       // Whether key's draft has unsent text or files, shown or parked.
       hasDraft(key) {
         key = canonSid(key);
@@ -2797,10 +2783,10 @@
   // echoPaneSend has it) for its composer to tell (bindComposer), never put back here; an error says its delivery.
   async function launchEarly(body, url, opts = {}) {
     const wrap = (input) => (opts.target ? { target: opts.target, input } : input), op = opts.op || "";
-    const lost = (cause) => Object.assign(new Error(tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"), { cause }), op ? { delivery: "unknown" } : {});
+    const lost = (cause) => Object.assign(new Error(hubLostText(), { cause }), op ? { delivery: "unknown" } : {});
     let res;
     try {
-      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...opHeaders(op) }, body: JSON.stringify(wrap({ ...body, early: true })), credentials: "same-origin" });
+      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...opHeaders(op) }, body: JSON.stringify(wrap({ ...body, early: true })), credentials: "same-origin", redirect: "manual" });
     } catch (err) {
       throw lost(err);
     }
@@ -2808,12 +2794,14 @@
       const plain = async () => {
         // Nothing ran: a delivery asks the same once more once signed in, and never past that (it never ran: rejected);
         // else api() signs in again first.
-        if (res.status === 401) {
+        if (isLocalAuth401(res)) {
           if (!op) return opts.current?.() === false ? null : api(url, { body: wrap(body), local: !!opts.local }); // null: no longer wanted
           if (opts.signedIn || (await restoreSessionState()) !== "ok") throw Object.assign(new Error("unauthorized"), { status: 401 });
           return launchEarly(body, url, { ...opts, signedIn: true });
         }
         const data = await res.json().catch(() => ({}));
+        if (isGatewayAuth(res, data)) throw gatewayAuthError(res);
+        if (isHubLost(res, data)) throw hubLostAnswer(res, data);
         if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, code: data.code, data });
         return data;
       };
@@ -4132,7 +4120,7 @@
       setConnDotState(false);
       if (!paintedFromCache) {
         showBootOfflineOverlay(err?.message);
-      }
+      } else if (err?.gatewayAuth) toast(err.message, "attn");
       scheduleBootRetry();
       return;
     }
@@ -4325,7 +4313,7 @@
         existing.addEventListener("load", () => { if (existing.dataset) existing.dataset.loaded = "1"; resolve(); }, { once: true });
         existing.addEventListener("error", () => {
           try { existing.remove?.(); } catch {}
-          reject(new Error("share-card.css failed"));
+          reject(hubLostError());
         }, { once: true });
       });
     }
@@ -4337,7 +4325,7 @@
       link.addEventListener("load", () => { if (link.dataset) link.dataset.loaded = "1"; resolve(); }, { once: true });
       link.addEventListener("error", () => {
         try { link.remove?.(); } catch {}
-        reject(new Error("share-card.css failed"));
+        reject(hubLostError());
       }, { once: true });
       const customLink = document.querySelector?.('link[rel="stylesheet"][href*="custom.css"]');
       if (customLink?.parentNode) customLink.parentNode.insertBefore(link, customLink);
@@ -4360,7 +4348,7 @@
       }, { once: true });
       script.addEventListener("error", () => {
         try { script.remove?.(); } catch {}
-        reject(new Error("share-card.js failed"));
+        reject(hubLostError());
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
     }).finally(() => {
@@ -4404,9 +4392,9 @@
       if (seq !== shareCardOpenSeq) return false;
       window.__calicoShareCard?.open?.(id, opts);
       return true;
-    }).catch(() => {
+    }).catch((err) => {
       if (seq === shareCardOpenSeq) {
-        toast(tx("share.loadFailed", "分享卡组件加载失败，请重试"), "attn");
+        toast(err?.hubLost ? err.message : tx("share.loadFailed", "分享卡组件加载失败，请重试"), "attn");
       }
       return false;
     });
@@ -4515,7 +4503,7 @@
       }, { once: true });
       script.addEventListener("error", () => {
         try { script.remove?.(); } catch {}
-        reject(new Error(`${fileName} failed`));
+        reject(hubLostError()); // the Hub's own, like the page
       }, { once: true });
       (document.head || document.body || document.documentElement).appendChild(script);
     });
@@ -4550,9 +4538,9 @@
     return ensureAppPanelsLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
       if (opts.guarded && seq !== _panelsActionSeq) return false;
       return loaded?.[methodName]?.(...args);
-    })).catch(() => {
+    })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _panelsActionSeq)) {
-        toast(tx("common.panelLoadFailed", "面板组件加载失败，请重试"), "attn");
+        toast(err?.hubLost ? err.message : tx("common.panelLoadFailed", "面板组件加载失败，请重试"), "attn");
       }
       return false;
     });
@@ -4697,9 +4685,9 @@
     return ensureAppThreadLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
       if (opts.guarded && seq !== _threadActionSeq) return false;
       return loaded?.[methodName]?.(...args);
-    })).catch(() => {
+    })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _threadActionSeq)) {
-        toast(tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
+        toast(err?.hubLost ? err.message : tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
       }
       return false;
     });
@@ -4837,9 +4825,9 @@
     return ensureAppWorkerLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
       if (opts.guarded && seq !== _workerActionSeq) return false;
       return loaded?.[methodName]?.(...args);
-    })).catch(() => {
+    })).catch((err) => {
       if (!opts.silent && (!opts.guarded || seq === _workerActionSeq)) {
-        toast(tx("common.workerLoadFailed", "任务抽屉加载失败，请重试"), "attn");
+        toast(err?.hubLost ? err.message : tx("common.workerLoadFailed", "任务抽屉加载失败，请重试"), "attn");
       }
       return false;
     });
@@ -4912,8 +4900,8 @@
     return ensureAppViewerLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
       if (!isCurrent()) return false;
       return loaded?.[methodName]?.(...args);
-    })).catch(() => {
-      if (isCurrent()) toast(tx("common.viewerLoadFailed", "预览组件加载失败，请重试"), "attn");
+    })).catch((err) => {
+      if (isCurrent()) toast(err?.hubLost ? err.message : tx("common.viewerLoadFailed", "预览组件加载失败，请重试"), "attn");
       return false;
     });
   }

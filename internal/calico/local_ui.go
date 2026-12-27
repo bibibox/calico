@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -42,6 +43,7 @@ type localUIProxy struct {
 	machineTok string
 	client     *http.Client
 	proxy      *httputil.ReverseProxy
+	hubAway    atomic.Bool // logged once an outage
 
 	exchangeMu sync.Mutex // serializes token exchange (single-flight)
 	mu         sync.Mutex
@@ -51,31 +53,95 @@ type localUIProxy struct {
 
 var errLocalUINodeUnauthorized = errors.New("node identity rejected by hub")
 
+// hubRestartWaits rides out a hub restart; one that stays away is told in about 2s.
+var hubRestartWaits = []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 600 * time.Millisecond, 900 * time.Millisecond}
+
+// hubRestartTransport hides a hub's restart from the page. A refused connection is dialed again, whatever the
+// request: nothing of it was sent. One dropped under way is asked again only when that is harmless.
+type hubRestartTransport struct{ base http.RoundTripper }
+
+func newHubRestartTransport() hubRestartTransport {
+	tr := getHubDirectTransport().Clone()
+	dial := tr.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		for _, wait := range hubRestartWaits {
+			if !errors.Is(err, syscall.ECONNREFUSED) || !sleepFor(ctx, wait) {
+				break
+			}
+			conn, err = dial(ctx, network, addr)
+		}
+		return conn, err
+	}
+	return hubRestartTransport{tr}
+}
+
+func (t hubRestartTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(r)
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || (r.Body != nil && r.Body != http.NoBody) {
+		return resp, err
+	}
+	for _, wait := range hubRestartWaits[:2] {
+		dropped := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		if !dropped || !sleepFor(r.Context(), wait) {
+			break
+		}
+		resp, err = t.base.RoundTrip(r)
+	}
+	return resp, err
+}
+
+// sleepFor reports whether d passed before ctx ended.
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
 func newLocalUIProxy(hub, machineTok, uiToken string, target *url.URL) *localUIProxy {
+	transport := newHubRestartTransport()
 	p := &localUIProxy{
 		hub:        strings.TrimRight(hub, "/"),
 		machineTok: machineTok,
 		uiToken:    uiToken,
 		// Dial the hub directly, like pairNode: a sandbox http_proxy usually
 		// cannot reach a private-network hub and answers 502.
-		client: newHubHTTPClient(15 * time.Second),
+		client: &http.Client{Timeout: 15 * time.Second, Transport: transport},
 	}
 	p.proxy = &httputil.ReverseProxy{
-		Transport: getHubDirectTransport(),
+		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Header.Del("X-Forwarded-For")
 		},
 		FlushInterval: -1, // event streams (SSE) pass through as they come
+		ModifyResponse: func(*http.Response) error {
+			p.hubAway.Store(false)
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			msg := "连不上 hub（" + p.hub + "）：" + err.Error()
+			if !p.hubAway.Swap(true) {
+				log.Printf("本机界面：连不上 hub（%s）：%v", p.hub, err)
+			}
+			msg := "暂时连不上 Hub（" + p.hub + "），正在等待恢复…"
 			if strings.HasPrefix(r.URL.Path, "/api/") {
-				writeJSON(w, http.StatusBadGateway, map[string]any{"error": msg})
+				body := map[string]any{"error": msg, "code": "hub_unreachable"}
+				if errors.Is(err, syscall.ECONNREFUSED) {
+					body["delivery"] = "rejected" // a message that never left this computer (00b's deliveryOf)
+				}
+				writeJSON(w, http.StatusBadGateway, body)
 				return
 			}
+			w.Header().Set("Refresh", "3")
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
 			w.Write([]byte(msg + "\n"))

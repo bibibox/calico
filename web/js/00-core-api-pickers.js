@@ -1193,6 +1193,64 @@
     const hdr = String(res.headers?.get?.("X-Calico-Auth") || "").trim().toLowerCase();
     return hdr === "owner_required" || hdr === "forbidden" || hdr === "required" || hdr === "revoked";
   }
+  // ── this Hub out of reach, or a gateway in front of it that wants its own sign-in again
+  // Whatever call runs into either throws the same words, so toast() knows them by their text: one notice however
+  // many calls fail, gone once the Hub answers (hubAnswered).
+  const hubLostText = () => tx("common.hubReconnecting", "暂时连不上 Hub，重连中…");
+  const gatewayAuthText = () => tx("common.gatewayAuthExpired", "访问网关登录态已过期，请刷新页面恢复连接");
+  const GW_RELOAD_AT_KEY = "calico.gwAuthReloadAt";
+  function connToast(text) {
+    if (text === hubLostText()) return { key: "hub-offline" };
+    if (text !== gatewayAuthText()) return null;
+    return { key: "gateway-auth", stay: 864e5, action: { label: tx("common.reloadNow", "立即刷新"), run: reloadForGatewayAuth } };
+  }
+  function hubAnswered() {
+    dismissToastsWhere((el) => el.dataset?.toastKey === "hub-offline" || el.dataset?.toastKey === "gateway-auth");
+  }
+  const hubLostError = (cause) => Object.assign(new Error(hubLostText(), { cause }), { transient: true, hubLost: true });
+  // An answer made on the way, not by this Hub (it signs its own with X-Calico-Web): the app proxy's (local_ui.go; one
+  // older than its code says so in words) or a gateway's 502, 503 or 504.
+  function isHubLost(res, data) {
+    if (data?.code === "hub_unreachable" || /^连不上 hub/.test(data?.error || "")) return true;
+    return res.status >= 502 && res.status <= 504 && !res.headers?.get?.("X-Calico-Web")
+      && (!data?.error || /^(?:50[234]\b|bad gateway|service unavailable|gateway time-?out)/i.test(data.error));
+  }
+  // Whether it reached the Hub nobody can say (00b's deliveryOf, 12b's withdrawQueued): not transient, and no code, which
+  // is the Hub's own word.
+  const hubLostAnswer = (res, data) => Object.assign(new Error(hubLostText()), { status: res.status, data, hubLost: true });
+  // A sign-in wall: a redirect or a page in an API's place, or a refusal that isn't this Hub's own.
+  function isGatewayAuth(res, data) {
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400 && res.status !== 304)) return true;
+    if (res.ok) return isNonJSONContentType(res);
+    if (res.status === 401) return !isLocalAuth401(res);
+    return res.status === 403 && !isLocalAuth403(res) && [data?.error, data?.code].some((x) => /^(?:auth_required|login_required|unauthenticated)$/i.test(x || ""));
+  }
+  const gatewayAuthError = (res) => Object.assign(new Error(gatewayAuthText()), { status: res.status || 0, transient: true, gateway: true, gatewayAuth: true });
+  function reloadForGatewayAuth() {
+    flushSnapCacheWrite();
+    (SIDE_PAGE ? parent : window).location.reload(); // a side chat's frame is let in with its page
+  }
+  // Only a page load gets past the wall. The page in front of the user, once it had the Hub's state, does it by
+  // itself, once a minute at most and never over something unsent; else the notice offers it.
+  function passGatewayAuth() {
+    if (liveSuperSynced && !SIDE_PAGE && !document.hidden && navigator.onLine !== false && !hasUpdateDraft(false) && !document.querySelector("dialog[open]")) {
+      try {
+        if (Date.now() - Number(sessionStorage.getItem(GW_RELOAD_AT_KEY)) >= 60000) {
+          sessionStorage.setItem(GW_RELOAD_AT_KEY, String(Date.now()));
+          reloadForGatewayAuth();
+          return true;
+        }
+      } catch {} // no memory of the last one: it could go on for ever
+    }
+    toast(gatewayAuthText(), "attn");
+    return false;
+  }
+  // Signing in again got no answer: the call itself never ran.
+  function signInLost() {
+    setConnDotState(false);
+    scheduleSessionAutoRecover();
+    return Object.assign(hubLostError(), { status: 503 });
+  }
   async function restoreSessionState() {
     const tok = authBackup.get();
     if (!tok && !isPageLoopback()) return "revoked";
@@ -1256,40 +1314,23 @@
   async function restoreSession() {
     return (await restoreSessionState()) === "ok";
   }
+  // A same-origin API never redirects: one that does is a gateway's (following it would fail as cross-origin).
   async function authFetch(url, init, isRemoteHub = false) {
-    let res = await fetch(url, init);
-    if (!isRemoteHub && res.status === 401) {
-      if (!isLocalAuth401(res)) {
-        const data = await readRespJSONSafe(res);
-        const err = new Error(data.error || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-        err.status = 401;
-        err.transient = true;
-        err.nonLocalAuth = true;
-        throw err;
-      }
+    if (isRemoteHub) return fetch(url, init);
+    const ask = () => fetch(url, { redirect: "manual", ...init }).catch((err) => { throw err?.name === "TypeError" ? hubLostError(err) : err; });
+    let res = await ask();
+    if (isLocalAuth401(res)) {
       const st = await restoreSessionState();
-      if (st === "ok") {
-        res = await fetch(url, init);
-        if (res.status === 401 && !isLocalAuth401(res)) {
-          const retryData = await readRespJSONSafe(res);
-          const err = new Error(retryData.error || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-          err.status = 401;
-          err.transient = true;
-          err.nonLocalAuth = true;
-          throw err;
-        }
-      } else if (st === "transient") {
-        setConnDotState(false);
-        scheduleSessionAutoRecover();
-        const err = new Error(tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-        err.transient = true;
-        err.status = 503;
-        throw err;
-      }
+      if (st === "ok") res = await ask();
+      else if (st === "transient") throw signInLost();
     }
-    if (!isRemoteHub && (isLocalAuth401(res) || isLocalAuth403(res))) {
-      clearSnapCache();
+    if (!res.ok) {
+      const data = await readRespJSONSafe(res);
+      if (isGatewayAuth(res, data)) throw gatewayAuthError(res);
+      if (isHubLost(res, data)) throw hubLostAnswer(res, data);
     }
+    if (isLocalAuth401(res) || isLocalAuth403(res)) clearSnapCache();
+    hubAnswered();
     return res;
   }
   const apiEtags = new Map();
@@ -1468,6 +1509,7 @@
         credentials: r.hub ? "omit" : "same-origin",
         ...(opts.keepalive ? { keepalive: true } : {}),
         ...(opts.priority ? { priority: opts.priority } : {}),
+        ...(r.hub ? {} : { redirect: "manual" }),
         signal,
       });
     } catch (err) {
@@ -1482,8 +1524,8 @@
         e.transient = true;
         throw e;
       }
-      const e = new Error(opts.networkMessage || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"), { cause: err });
-      e.transient = true;
+      const e = r.hub ? Object.assign(new Error(tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"), { cause: err }), { transient: true }) : hubLostError(err);
+      if (opts.networkMessage) e.message = opts.networkMessage;
       throw e;
     } finally {
       if (combinedAbort) combinedAbort();
@@ -1491,11 +1533,12 @@
     }
     if (!r.hub) noteBuild(res.headers?.get?.("X-Calico-Web"));
     if (res.status === 304 && etagKey) {
+      hubAnswered();
       return API_NOT_MODIFIED;
     }
     let raw = "", data = {}, jsonOk = false;
     if (typeof res.text === "function") {
-      raw = await res.text();
+      raw = await res.text().catch((err) => { throw r.hub ? err : Object.assign(hubLostError(err), { transient: false }); }); // cut off halfway: it ran
       const parsed = parseJSONBody(res, raw);
       data = parsed.data;
       jsonOk = parsed.ok;
@@ -1516,14 +1559,7 @@
           if (st === "ok") {
             return api(path, { ...opts, _retried: true });
           }
-          if (st === "transient") {
-            setConnDotState(false);
-            scheduleSessionAutoRecover();
-            const err = new Error(tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
-            err.transient = true;
-            err.status = 503;
-            throw err;
-          }
+          if (st === "transient") throw signInLost();
         }
         clearSnapCache();
         showLogin();
@@ -1539,6 +1575,11 @@
         showLogin();
         throw new Error("forbidden");
       }
+    }
+    if (!r.hub) {
+      const err = isGatewayAuth(res, data) ? gatewayAuthError(res) : isHubLost(res, data) ? hubLostAnswer(res, data) : null;
+      if (err) throw opts.networkMessage ? Object.assign(err, { message: opts.networkMessage }) : err;
+      hubAnswered();
     }
     if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400) || (res.ok && !jsonOk)) {
       const err = new Error(opts.networkMessage || tx("common.networkLost", "网络连接中断，请检查服务是否在线后重试"));
@@ -2809,9 +2850,15 @@
     const text = String(msg ?? "");
     const host = $("#toasts");
     if (!host) return;
+    const conn = opts?.action ? null : connToast(text);
+    if (conn && [...host.children].some((el) => el.dataset?.toastKey === conn.key)) return;
+    opts = conn ? { ...opts, ...conn } : opts;
     const key = opts?.key ? String(opts.key) : "";
+    const kindStr = String(kind || "");
     if (key) {
       dismissToastsWhere((el) => el.dataset?.toastKey === key);
+    } else if (text) { // but one with an offer stands for its own message or session
+      dismissToastsWhere((el) => !el.dataset?.toastKey && !el.querySelector?.(".toast-act") && el.dataset?.msg === text && (el.dataset?.toastKind || "") === kindStr);
     }
     const t = document.createElement("div");
     t.className = "toast" + (kind ? " " + kind : "");
@@ -2851,6 +2898,7 @@
     }
     t.append(...[ic, body, act, closeBtn].filter(Boolean));
     t.dataset.msg = text;
+    t.dataset.toastKind = kindStr;
     if (key) t.dataset.toastKey = key;
     if (opts?.tag) t.dataset.toastTag = String(opts.tag);
     if (opts?.paneId) t.dataset.paneId = String(opts.paneId);

@@ -434,7 +434,7 @@
   // The directory reads as people write it (home as ~), its last part in view.
   function ncShowCwd(d) {
     const el = $("#nc-cwd"), shown = d.cwd ? tildeForMachine(d.cwd, d.machine) : "";
-    if (el.value !== shown && document.activeElement !== el) el.value = shown;
+    if (el.value !== shown && document.activeElement !== el) el.value = el.defaultValue = shown; // filled in, not written (11c)
     el.title = shown;
     el.scrollLeft = el.scrollWidth;
   }

@@ -88,7 +88,8 @@
       const retryBtn = box.querySelector?.("#boot-offline-retry");
       retryBtn?.addEventListener?.("click", () => {
         cancelBootRetry();
-        boot();
+        if (box.dataset.gateway) reloadForGatewayAuth();
+        else boot();
       });
       const loginBtn = box.querySelector?.("#boot-offline-login");
       loginBtn?.addEventListener?.("click", () => {
@@ -104,7 +105,9 @@
     const loginBtn = box.querySelector?.("#boot-offline-login");
     if (titleEl) titleEl.textContent = tx("boot.offlineTitle", "正在重新连接 Calico…");
     if (descEl) descEl.textContent = detail || tx("boot.offlineDesc", "服务可能正在重启或网络瞬断，稍后将自动恢复，无需重新登录。");
-    if (retryBtn) retryBtn.textContent = tx("boot.retryNow", "立即重试");
+    const gateway = detail === gatewayAuthText();
+    box.dataset.gateway = gateway ? "1" : "";
+    if (retryBtn) retryBtn.textContent = gateway ? tx("common.reloadNow", "立即刷新") : tx("boot.retryNow", "立即重试");
     if (loginBtn) loginBtn.textContent = tx("boot.toLogin", "切换到登录页");
     box.hidden = false;
   }
@@ -1310,6 +1313,7 @@
           api("/api/state", { etagKey: "state" }),
         ]);
         if (isLoginVisible()) return;
+        if ((supRes.reason?.gatewayAuth || stRes.reason?.gatewayAuth) && passGatewayAuth()) return;
         const rawState = stRes.status === "fulfilled" ? stRes.value : null;
         const nextState = rawState && !rawState._notModified ? rawState : null;
         const rawSup = supRes.status === "fulfilled" ? supRes.value : null;
@@ -1455,6 +1459,8 @@
       liveEvOfflineTimer = 0;
       setConnDotState(true);
       setSseStreamOffline(false);
+      hubAnswered();
+      retryLostThumbs();
       const activeUpd = typeof hubUpdatePhase === "function" && (hubUpdatePhase() === "queued" || hubUpdatePhase() === "restarting");
       void checkUpdates(wasReconnect || activeUpd ? undefined : { minAgeMs: 5000 });
     };
@@ -1473,8 +1479,10 @@
       // Arm resume anchor even during CONNECTING auto-reconnect so unread arriving
       // across a brief hub restart/hot-swap re-anchors instead of sticking to bottom.
       if (!document.hidden) armResumeAnchor();
-      try { await api("/api/session", { timeout: 1500 }); } catch {}
+      let gatewayAuth = false;
+      try { await api("/api/session", { timeout: 1500 }); } catch (err) { gatewayAuth = !!err?.gatewayAuth; }
       if (isLoginVisible() || liveEv !== ev) return;
+      if (gatewayAuth && passGatewayAuth()) return;
       // Reconnect permanently closed EventSource with backoff.
       if (ev.readyState === esClosedState() && liveEv === ev && !liveEvRetryTimer) {
         const phase = hubUpdatePhase();
