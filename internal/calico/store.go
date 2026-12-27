@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -1136,21 +1137,22 @@ type State struct {
 	flushDelta    *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
 	readAhead     []string              // chat:main rows read out of order past LastReadEntryID, kept in kv by saveChatReadLocked
 
-	ChatRevision    int                `json:"chat_revision,omitempty"`
-	Seq             int                `json:"seq"`
-	Triggers        []*Trigger         `json:"triggers"`
-	Threads         map[string]*Thread `json:"threads"`
-	Workers         map[string]*Worker `json:"workers"`
-	Entries         []*Entry           `json:"entries"`
-	Dismissed       map[string]bool    `json:"dismissed,omitempty"`
-	Pinned          []string           `json:"pinned,omitempty"`
-	PinnedTopics    []string           `json:"pinned_topics,omitempty"`
-	ClosedTopics    map[string]string  `json:"closed_topics,omitempty"`
-	PendingIDs      []string           `json:"pending_ids,omitempty"`
-	LastReadEntryID string             `json:"last_read_entry_id,omitempty"`
-	Timers          []*Timer           `json:"timers"`
-	BuiltinTimers   map[string]*Timer  `json:"builtin_timers,omitempty"`
-	Settings        Settings           `json:"settings"`
+	ChatRevision    int                  `json:"chat_revision,omitempty"`
+	Seq             int                  `json:"seq"`
+	Triggers        []*Trigger           `json:"triggers"`
+	Threads         map[string]*Thread   `json:"threads"`
+	Workers         map[string]*Worker   `json:"workers"`
+	Entries         []*Entry             `json:"entries"`
+	Dismissed       map[string]bool      `json:"dismissed,omitempty"`
+	Pinned          []string             `json:"pinned,omitempty"`
+	PinnedTopics    []string             `json:"pinned_topics,omitempty"`
+	ClosedTopics    map[string]string    `json:"closed_topics,omitempty"`
+	TopicMeta       map[string]TopicMeta `json:"topic_meta,omitempty"`
+	PendingIDs      []string             `json:"pending_ids,omitempty"`
+	LastReadEntryID string               `json:"last_read_entry_id,omitempty"`
+	Timers          []*Timer             `json:"timers"`
+	BuiltinTimers   map[string]*Timer    `json:"builtin_timers,omitempty"`
+	Settings        Settings             `json:"settings"`
 }
 
 const (
@@ -1255,6 +1257,8 @@ const (
 	maxPinned         = 200
 	maxPinnedTopics   = 50
 	maxClosedTopics   = 500
+	maxTopicMeta      = 500
+	topicSummaryRunes = 140
 	maxTrackedPending = 200
 )
 
@@ -1387,6 +1391,59 @@ func normalizeClosedTopics(raw map[string]string) map[string]string {
 			trimmed[k] = out[k]
 		}
 		out = trimmed
+	}
+	return out
+}
+
+// TopicMeta is what a topic keeps apart from its messages, by its closed_topics
+// key.
+type TopicMeta struct {
+	Summary   string    `json:"summary,omitempty"`   // one line on where it stands
+	UpdatedAt time.Time `json:"updated_at,omitzero"` // when Summary was set
+	ClosedAt  time.Time `json:"closed_at,omitzero"`
+}
+
+func (m TopicMeta) at() time.Time {
+	if m.ClosedAt.After(m.UpdatedAt) {
+		return m.ClosedAt
+	}
+	return m.UpdatedAt
+}
+
+func (m *TopicMeta) setSummary(s string, now time.Time) {
+	if s != "" {
+		m.Summary, m.UpdatedAt = s, now.UTC()
+	}
+}
+
+func cleanTopicSummary(raw string) string {
+	return clipRunes(oneLine(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, raw)), topicSummaryRunes)
+}
+
+// withTopicMeta is a copy of meta with key's row edited: an empty row goes, and
+// only the maxTopicMeta newest stay.
+func withTopicMeta(meta map[string]TopicMeta, key string, edit func(*TopicMeta)) map[string]TopicMeta {
+	out := make(map[string]TopicMeta, len(meta)+1)
+	maps.Copy(out, meta)
+	m := out[key]
+	if edit(&m); m == (TopicMeta{}) {
+		delete(out, key)
+	} else {
+		out[key] = m
+	}
+	for len(out) > maxTopicMeta {
+		oldest := ""
+		for k, v := range out {
+			if oldest == "" || v.at().Before(out[oldest].at()) {
+				oldest = k
+			}
+		}
+		delete(out, oldest)
 	}
 	return out
 }

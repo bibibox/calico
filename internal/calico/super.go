@@ -1014,6 +1014,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		Pinned:          slices.Clone(st.Pinned),
 		PinnedTopics:    slices.Clone(st.PinnedTopics),
 		ClosedTopics:    cloneStringMap(st.ClosedTopics),
+		TopicMeta:       maps.Clone(st.TopicMeta),
 		PendingIDs:      slices.Clone(st.PendingIDs),
 		LastReadEntryID: st.LastReadEntryID,
 		Settings:        cloneSettingsForFlush(st.Settings),
@@ -1139,6 +1140,7 @@ func cloneStateForFlush(st *State) *State {
 		Pinned:          slices.Clone(st.Pinned),
 		PinnedTopics:    slices.Clone(st.PinnedTopics),
 		ClosedTopics:    cloneStringMap(st.ClosedTopics),
+		TopicMeta:       maps.Clone(st.TopicMeta),
 		PendingIDs:      slices.Clone(st.PendingIDs),
 		LastReadEntryID: st.LastReadEntryID,
 		Settings:        cloneSettingsForFlush(st.Settings),
@@ -1265,6 +1267,7 @@ func stateSilentlyChangedSinceSnapshot(snap, cur *State, saved *flushCache) bool
 		len(cur.Pinned) != len(snap.Pinned) ||
 		!slices.Equal(cur.PinnedTopics, snap.PinnedTopics) ||
 		!maps.Equal(cur.ClosedTopics, snap.ClosedTopics) ||
+		!maps.Equal(cur.TopicMeta, snap.TopicMeta) ||
 		len(cur.PendingIDs) != len(snap.PendingIDs) ||
 		len(cur.Dismissed) != len(snap.Dismissed) {
 		return true

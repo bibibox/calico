@@ -1414,6 +1414,8 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 		}
 	}
 
+	_ = json.Unmarshal([]byte(kv["topic_meta"]), &st.TopicMeta)
+
 	healDismissedEntryPicks(db, st)
 
 	// Load or bootstrap kv.pending_ids, pruning --opt entries older than
@@ -1918,6 +1920,7 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 	putKV("pinned_topics", js(pinnedTopics))
 	closedTopics := normalizeClosedTopics(st.ClosedTopics)
 	putKV("closed_topics", js(closedTopics))
+	putKV("topic_meta", js(st.TopicMeta))
 	pendingIDs := st.PendingIDs
 	if pendingIDs == nil {
 		pendingIDs = []string{}

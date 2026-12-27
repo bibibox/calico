@@ -1,6 +1,7 @@
 package calico
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,6 +22,7 @@ const (
 	topicListPath        = "/api/super/topics"
 	topicOrganizePath    = topicListPath + "/organize"
 	topicClosePath       = topicListPath + "/close"
+	topicUpdatePath      = topicListPath + "/update"
 	defaultTopicLimit    = 50
 	topicOrganizeTimeout = 10 * time.Second
 )
@@ -32,6 +34,7 @@ type topicSummary struct {
 	Timers  int        `json:"timers"`
 	Pinned  bool       `json:"pinned"`
 	Closed  bool       `json:"closed,omitempty"`
+	Summary string     `json:"summary,omitempty"`
 	LastAt  *time.Time `json:"last_at"`
 }
 
@@ -40,8 +43,9 @@ type topicListResult struct {
 }
 
 type topicCloseRequest struct {
-	Topic  string `json:"topic"`
-	Closed *bool  `json:"closed,omitempty"`
+	Topic   string `json:"topic"`
+	Closed  *bool  `json:"closed,omitempty"`
+	Summary string `json:"summary,omitempty"`
 }
 
 type topicCloseResult struct {
@@ -49,6 +53,19 @@ type topicCloseResult struct {
 	Topic   string `json:"topic"`
 	Closed  bool   `json:"closed"`
 	EntryID string `json:"entry_id,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Changed bool   `json:"changed"`
+}
+
+type topicUpdateRequest struct {
+	Topic   string  `json:"topic"`
+	Summary *string `json:"summary"` // "" clears it
+}
+
+type topicUpdateResult struct {
+	OK      bool   `json:"ok"`
+	Topic   string `json:"topic"`
+	Summary string `json:"summary,omitempty"`
 	Changed bool   `json:"changed"`
 }
 
@@ -213,7 +230,7 @@ func (s *Server) superTopicClose(w http.ResponseWriter, r *http.Request) {
 	if req.Closed != nil {
 		wantClosed = *req.Closed
 	}
-	res, err := s.sup.SetTopicClosed(r.Context(), req.Topic, wantClosed)
+	res, err := s.sup.SetTopicClosedWithSummary(r.Context(), req.Topic, wantClosed, req.Summary)
 	switch {
 	case errors.Is(err, errTopicRequired):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -222,6 +239,27 @@ func (s *Server) superTopicClose(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		log.Printf("close topic: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update topic closed state"})
+	default:
+		writeJSON(w, http.StatusOK, res)
+	}
+}
+
+func (s *Server) superTopicUpdate(w http.ResponseWriter, r *http.Request) {
+	var req topicUpdateRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Summary == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "summary is required"})
+		return
+	}
+	res, err := s.sup.UpdateTopicSummary(req.Topic, *req.Summary)
+	switch {
+	case errors.Is(err, errTopicRequired):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case err != nil:
+		log.Printf("update topic summary: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not update topic"})
 	default:
 		writeJSON(w, http.StatusOK, res)
 	}
@@ -292,6 +330,7 @@ type topicInventory struct {
 	entries, workers, timers []topicItem
 	pins                     []string
 	closed                   map[string]string
+	meta                     map[string]TopicMeta
 	liveEntries              []*Entry
 	liveWorkers              map[string]*Worker
 	waitingTimerTopics       map[string]WaitingTimerView
@@ -301,6 +340,7 @@ func (sp *Super) topicInventoryLocked(forSearch bool) topicInventory {
 	inv := topicInventory{
 		pins:               slices.Clone(sp.st.PinnedTopics),
 		closed:             normalizeClosedTopics(sp.st.ClosedTopics),
+		meta:               maps.Clone(sp.st.TopicMeta),
 		liveEntries:        make([]*Entry, 0, len(sp.st.Entries)),
 		liveWorkers:        make(map[string]*Worker, len(sp.st.Workers)),
 		waitingTimerTopics: activeWaitingTimersByTopic(sp.st),
@@ -486,6 +526,9 @@ func (sp *Super) listTopics(ctx context.Context, limit int) ([]topicSummary, err
 				}
 				row.Closed = true
 			}
+		}
+		for tp, row := range byTopic {
+			row.Summary = inv.meta[cleanClosedTopicKey(tp)].Summary
 		}
 		return resolveColdTopicLastAt(query, byTopic, coldCount, coldMaxSec, liveSet, limit)
 	})
@@ -778,6 +821,7 @@ type topicChanges struct {
 	pins                     []string
 	closed                   map[string]string
 	closedChanged            bool
+	meta                     map[string]TopicMeta // nil when unchanged
 	affected                 map[string]bool
 	aggs                     map[string]*topicAgg
 	mergeTarget              string
@@ -1175,6 +1219,28 @@ func (inv topicInventory) plan(req topicOrganizeRequest, query topicQuery) (topi
 			}
 		}
 	}
+	for _, raw := range []string{req.From, origThreadRoot} {
+		key := cleanClosedTopicKey(raw)
+		from, ok := inv.meta[key]
+		if !ok || key == toKey {
+			continue
+		}
+		if p.meta == nil {
+			p.meta = inv.meta
+		}
+		p.meta = withTopicMeta(p.meta, key, func(m *TopicMeta) { *m = TopicMeta{} })
+		if toKey == "" {
+			continue
+		}
+		p.meta = withTopicMeta(p.meta, toKey, func(m *TopicMeta) {
+			if from.UpdatedAt.After(m.UpdatedAt) {
+				m.Summary, m.UpdatedAt = from.Summary, from.UpdatedAt
+			}
+			if from.ClosedAt.After(m.ClosedAt) {
+				m.ClosedAt = from.ClosedAt
+			}
+		})
+	}
 	if req.RejectOverwrite && req.From != "" && p.overwriteCount == 0 && (p.pins != nil || p.closedChanged) {
 		p.recordOverwrite("topic", req.From, req.From)
 	}
@@ -1431,6 +1497,15 @@ func (sp *Super) writeTopicChangesLocked(tx sqlExecer, to string, p topicChanges
 			return err
 		}
 	}
+	if p.meta != nil {
+		raw, err := json.Marshal(p.meta)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(upsertKVSQL, "topic_meta", string(raw)); err != nil {
+			return err
+		}
+	}
 	// The existing revision invalidates earlier pages and in-flight pagers.
 	if _, err := tx.Exec(upsertKVSQL, "chat_revision", strconv.Itoa(revision)); err != nil {
 		return err
@@ -1494,6 +1569,9 @@ func (sp *Super) publishTopicChangesLocked(to string, p topicChanges, revision i
 	if p.closedChanged {
 		sp.st.ClosedTopics = maps.Clone(p.closed)
 	}
+	if p.meta != nil {
+		sp.st.TopicMeta = p.meta
+	}
 	if sp.saved != nil {
 		for id := range p.entries {
 			delete(sp.saved.entries, id)
@@ -1507,6 +1585,7 @@ func (sp *Super) publishTopicChangesLocked(to string, p topicChanges, revision i
 		sp.saved.topicAggs = nil
 		delete(sp.saved.kv, "pinned_topics")
 		delete(sp.saved.kv, "closed_topics")
+		delete(sp.saved.kv, "topic_meta")
 		delete(sp.saved.kv, "chat_revision")
 		delete(sp.saved.kv, "seq")
 		sp.saved.ensureMaps()
@@ -1606,8 +1685,15 @@ func queryTopicLatestChatEntryID(ctx context.Context, db *sql.DB, spellings []st
 // reopens it in kv.closed_topics, isomorphic to PinTopic. Closing refuses
 // topics with active workers or waiting timers and never modifies memory/tasks/*.md.
 func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) (topicCloseResult, error) {
+	return sp.SetTopicClosedWithSummary(ctx, topic, closed, "")
+}
+
+// SetTopicClosedWithSummary is SetTopicClosed that also keeps when the topic
+// was closed and, unless empty, summary as its one line (TopicMeta).
+func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, closed bool, summary string) (topicCloseResult, error) {
 	display := cleanPinnedTopicName(topic)
 	key := cleanClosedTopicKey(topic)
+	summary = cleanTopicSummary(summary)
 	if display == "" || key == "" {
 		return topicCloseResult{}, errTopicRequired
 	}
@@ -1627,32 +1713,22 @@ func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) 
 			sp.mu.Unlock()
 			return topicCloseResult{}, errors.New("state unavailable")
 		}
-		cur := normalizeClosedTopics(sp.st.ClosedTopics)
-		if _, ok := cur[key]; !ok {
+		meta := sp.st.TopicMeta[key]
+		res := topicCloseResult{OK: true, Topic: display, Summary: cmp.Or(summary, meta.Summary)}
+		if _, ok := normalizeClosedTopics(sp.st.ClosedTopics)[key]; !ok && res.Summary == meta.Summary {
 			sp.mu.Unlock()
-			return topicCloseResult{OK: true, Topic: display, Closed: false, Changed: false}, nil
+			return res, nil
 		}
-		next := maps.Clone(cur)
-		delete(next, key)
-		if sp.db == nil {
-			sp.st.ClosedTopics = next
-			sp.changedLocked()
-			sp.mu.Unlock()
-			return topicCloseResult{OK: true, Topic: display, Closed: false, Changed: true}, nil
-		}
-		sp.mu.Unlock()
-
-		err := sp.flushLocked(true, func(snap *State) {
-			snap.ClosedTopics = cloneStringMap(next)
-		}, func() {
-			sp.st.ClosedTopics = cloneStringMap(next)
-			sp.dirtyGen++
-			sp.broadcastSSELocked()
+		now := sp.now()
+		res.Changed = true
+		return res, sp.saveTopicsUnlock(func(st *State) {
+			st.ClosedTopics = normalizeClosedTopics(st.ClosedTopics)
+			delete(st.ClosedTopics, key)
+			st.TopicMeta = withTopicMeta(st.TopicMeta, key, func(m *TopicMeta) {
+				m.ClosedAt = time.Time{}
+				m.setSummary(summary, now)
+			})
 		})
-		if err != nil {
-			return topicCloseResult{}, err
-		}
-		return topicCloseResult{OK: true, Topic: display, Closed: false, Changed: true}, nil
 	}
 
 	// Close path: verify no active work, resolve latest entry_id (RAM + cold SQLite).
@@ -1686,33 +1762,73 @@ func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) 
 		return topicCloseResult{}, fmt.Errorf("%w: %s on %q", errTopicHasActiveWork, blocker, display)
 	}
 	latestID = maxEntryID(latestID, sp.latestTopicEntryIDInMemoryLocked(key, display))
-	cur := normalizeClosedTopics(sp.st.ClosedTopics)
-	if prev, ok := cur[key]; ok && prev == latestID {
+	prev, wasClosed := normalizeClosedTopics(sp.st.ClosedTopics)[key]
+	meta := sp.st.TopicMeta[key]
+	res := topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Summary: cmp.Or(summary, meta.Summary)}
+	if wasClosed && prev == latestID && res.Summary == meta.Summary {
 		sp.mu.Unlock()
-		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Changed: false}, nil
+		return res, nil
 	}
-	next := maps.Clone(cur)
-	next[key] = latestID
-	next = normalizeClosedTopics(next)
+	now := sp.now()
+	res.Changed = true
+	return res, sp.saveTopicsUnlock(func(st *State) {
+		st.ClosedTopics = normalizeClosedTopics(st.ClosedTopics)
+		st.ClosedTopics[key] = latestID
+		st.ClosedTopics = normalizeClosedTopics(st.ClosedTopics)
+		st.TopicMeta = withTopicMeta(st.TopicMeta, key, func(m *TopicMeta) {
+			if !wasClosed || idNum(latestID) > idNum(prev) { // newer messages had it open again
+				m.ClosedAt = now.UTC()
+			}
+			m.setSummary(summary, now)
+		})
+	})
+}
+
+// UpdateTopicSummary sets a topic's one-line summary; an empty one clears it.
+func (sp *Super) UpdateTopicSummary(topic, summary string) (topicUpdateResult, error) {
+	display, key := cleanPinnedTopicName(topic), cleanClosedTopicKey(topic)
+	if display == "" || key == "" {
+		return topicUpdateResult{}, errTopicRequired
+	}
+	summary = cleanTopicSummary(summary)
+	sp.flushMu.Lock()
+	defer sp.flushMu.Unlock()
+	sp.mu.Lock()
+	if sp.st == nil {
+		sp.mu.Unlock()
+		return topicUpdateResult{}, errors.New("state unavailable")
+	}
+	res := topicUpdateResult{OK: true, Topic: display, Summary: summary}
+	if sp.st.TopicMeta[key].Summary == summary {
+		sp.mu.Unlock()
+		return res, nil
+	}
+	now := sp.now()
+	res.Changed = true
+	return res, sp.saveTopicsUnlock(func(st *State) {
+		st.TopicMeta = withTopicMeta(st.TopicMeta, key, func(m *TopicMeta) {
+			m.Summary, m.UpdatedAt = "", time.Time{}
+			m.setSummary(summary, now)
+		})
+	})
+}
+
+// saveTopicsUnlock saves edit, made on the state as it is when saved and again
+// when it lands, so nothing changed meanwhile is lost. Caller holds flushMu and
+// mu, which it releases.
+func (sp *Super) saveTopicsUnlock(edit func(*State)) error {
 	if sp.db == nil {
-		sp.st.ClosedTopics = next
+		edit(sp.st)
 		sp.changedLocked()
 		sp.mu.Unlock()
-		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Changed: true}, nil
+		return nil
 	}
 	sp.mu.Unlock()
-
-	err := sp.flushLocked(true, func(snap *State) {
-		snap.ClosedTopics = cloneStringMap(next)
-	}, func() {
-		sp.st.ClosedTopics = cloneStringMap(next)
+	return sp.flushLocked(true, edit, func() {
+		edit(sp.st)
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})
-	if err != nil {
-		return topicCloseResult{}, err
-	}
-	return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Changed: true}, nil
 }
 
 // recallSnapshot builds the objective topic + 7d-pending + open-task projection
