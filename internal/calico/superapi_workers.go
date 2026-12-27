@@ -156,7 +156,7 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 						"error": "worker " + wk.Name + " failed to start: " + err.Error(),
 						"code":  he.Code,
 					}
-					if cands := parseNameTakenCandidates(he.Message, machine); len(cands) > 0 {
+					if cands := parseNameTakenCandidates(he.Message, wk.Machine); len(cands) > 0 {
 						res["candidates"] = cands
 					}
 					return 409, res
@@ -168,15 +168,21 @@ func (s *Server) spawnWorker(body spawnRequest) (int, map[string]any) {
 		}
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback, wkTopic, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.Topic, wk.OriginEntry
+	wkCwd, cwdFallback, cwdCreated, wkTopic, wkOrigin := wk.Cwd, wk.cwdFallbackNote, wk.cwdCreatedEmpty, wk.Topic, wk.OriginEntry
 	waitingSlot = s.sup.isWorkerSlotWaitingLocked(wk)
 	s.sup.mu.Unlock()
 	res := map[string]any{"id": workerShortID(wk.ID), "name": wk.Name, "kind": wk.Kind, "status": status, "thread": wk.Thread, "cwd": wkCwd}
 	if waitingSlot {
 		res["waiting_slot"] = true
 	}
+	if wk.Machine != "" || machine == machineAuto {
+		res["machine"] = orStr(wk.Machine, "hub")
+	}
 	if cwdFallback != "" {
 		res["cwd_fallback"] = cwdFallback
+	}
+	if cwdCreated {
+		res["cwd_created_empty"] = true
 	}
 	if wk.Label != "" {
 		res["label"] = wk.Label

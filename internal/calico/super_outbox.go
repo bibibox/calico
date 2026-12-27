@@ -2928,13 +2928,17 @@ func (sp *Super) List() string {
 }
 
 func (sp *Super) listWithOptions(opts listOpts) string {
+	statuses := sp.machineStatuses()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	now := sp.now()
 	var b strings.Builder
 	fmt.Fprintf(&b, "machines (pass the name to `%s spawn --machine`):\n", sp.cliBin())
+	many := false
 	if sp.s != nil && sp.s.herdr != nil {
-		for _, m := range sp.s.herdr.Machines() {
+		machines, working := sp.s.herdr.Machines(), sp.workingByMachineLocked()
+		many = len(machines) > 1
+		for _, m := range machines {
 			state := "online"
 			if !m.Local && !m.Online {
 				state = "offline"
@@ -2944,7 +2948,23 @@ func (sp *Super) listWithOptions(opts listOpts) string {
 				id = "hub"
 			}
 			displayName := firstNonEmpty(strings.TrimSpace(m.Alias), strings.TrimSpace(m.Name), id)
-			fmt.Fprintf(&b, "  %-14s %-8s %s  home=%s\n", id, state, displayName, m.Home)
+			fmt.Fprintf(&b, "  %-14s %-8s %s  home=%s", id, state, displayName, m.Home)
+			if st, ok := statuses[m.ID]; ok && state == "online" {
+				if st.CPUs > 0 {
+					fmt.Fprintf(&b, "  cpus=%d", st.CPUs)
+				}
+				if st.Load1Known {
+					fmt.Fprintf(&b, "  load=%.1f", st.Load1)
+				}
+				fmt.Fprintf(&b, "  avail=%s", strings.ReplaceAll(formatBytesIEC(st.AvailableBytes), " ", ""))
+			}
+			if n := working[m.ID]; n > 0 {
+				fmt.Fprintf(&b, "  working=%d", n)
+			}
+			if agents := append(slices.Clone(m.Agents), m.PluginAgents...); many && len(agents) > 0 {
+				fmt.Fprintf(&b, "  agents=%s", strings.Join(agents, ","))
+			}
+			b.WriteByte('\n')
 		}
 	}
 	b.WriteString("workers:\n")
@@ -2978,6 +2998,9 @@ func (sp *Super) listWithOptions(opts listOpts) string {
 			labelCol := ""
 			if w.Label != "" {
 				labelCol = fmt.Sprintf("label=%q  ", w.Label)
+			}
+			if many {
+				labelCol = "@" + orStr(workerMachineID(w), "hub") + "  " + labelCol
 			}
 			fmt.Fprintf(&b, "  %-6s %-14s %-8s %-8s thread=%s  %s%s\n", workerShortID(w.ID), w.Name, w.Kind, workerDisplayStatusText(w), w.Thread, labelCol, clip(firstLine(w.Task), 70))
 		}

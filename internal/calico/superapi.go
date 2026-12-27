@@ -181,6 +181,9 @@ func (s *Server) machineByName(n string) string {
 			return m.ID
 		}
 	}
+	if strings.EqualFold(n, machineAuto) {
+		return machineAuto
+	}
 	return n
 }
 

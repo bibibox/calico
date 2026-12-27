@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -442,12 +445,137 @@ func (sp *Super) SpawnWithTopic(kind, cwd, task, thread, name, label, by, machin
 	return sp.spawnWithOptions(kind, cwd, task, thread, name, label, by, machine, model, effort, subscribe, resume, explicitOrigin, explicitTopic, spawnOpts{})
 }
 
+const machineAuto = "auto" // spawn --machine auto: pickMachine's choice
+
+// workingByMachineLocked counts the workers at work on each machine, by ID.
+func (sp *Super) workingByMachineLocked() map[string]int {
+	out := map[string]int{}
+	for _, w := range sp.st.Workers {
+		if isActiveWorkingWorker(w) && !sp.isQuarantinedWorkerLocked(w) {
+			out[workerMachineID(w)]++
+		}
+	}
+	return out
+}
+
+// machineHasAgentLocked reports whether m can run the built-in agent canon,
+// installed (have: what it has, nil when not known) or through an override.
+func (sp *Super) machineHasAgentLocked(m *Machine, canon string) (have []string, ok bool) {
+	have = m.Agents
+	if m.Local {
+		have = localAgents(sp.s.home, false)
+	}
+	if have == nil || slices.Contains(have, canon) {
+		return have, true
+	}
+	if isBridgeKind(canon) {
+		return have, false
+	}
+	ov := strings.TrimSpace(sp.st.Settings.EngineOverrides[canon].Command)
+	if !m.Local {
+		return have, ov != ""
+	}
+	if ov != "" && resolvePluginCommand(ov, sp.s.home) != "" {
+		return have, true
+	}
+	fp := sp.s.localBuiltinOverridePlugin(canon)
+	return have, fp != nil && resolvePluginCommand(fp.Command, sp.s.home) != ""
+}
+
+// pickMachine is the least loaded connected machine that has kind and isn't
+// short of memory, by its workers at work and load per CPU; one that says
+// neither counts as a single busy CPU. It holds a place there, so spawns at
+// once spread out, until releaseLocked.
+func (sp *Super) pickMachine(kind string) (id string, releaseLocked func(), err error) {
+	machines, statuses := sp.s.herdr.Machines(), sp.machineStatuses()
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	kind = orStr(kind, sp.st.Settings.WorkerKind)
+	working := sp.workingByMachineLocked()
+	best := math.Inf(1)
+	var skipped []string
+	for _, m := range machines {
+		if !m.Local && !m.Online {
+			continue
+		}
+		name, st := orStr(m.ID, "hub"), statuses[m.ID]
+		canon, has := kinds[kind], false
+		if canon != "" {
+			_, has = sp.machineHasAgentLocked(&m, canon)
+		} else {
+			has = slices.Contains(m.PluginAgents, strings.ToLower(strings.TrimSpace(kind)))
+		}
+		switch {
+		case !has:
+			skipped = append(skipped, name+" has no "+kind)
+			continue
+		case st.critical:
+			skipped = append(skipped, name+" is short of memory")
+			continue
+		}
+		load, cpus := 1.0, 1
+		if st.CPUs > 0 && st.Load1Known {
+			load, cpus = st.Load1, st.CPUs
+		}
+		if score := (float64(working[m.ID]+sp.autoSpawning[m.ID]) + load) / float64(cpus); score < best {
+			best, id = score, m.ID
+		}
+	}
+	if math.IsInf(best, 1) {
+		return "", nil, fmt.Errorf("no computer for --machine auto: %s", strings.Join(skipped, "; "))
+	}
+	if sp.autoSpawning == nil {
+		sp.autoSpawning = map[string]int{}
+	}
+	sp.autoSpawning[id]++
+	held := true
+	return id, func() {
+		if !held {
+			return
+		}
+		held = false
+		if sp.autoSpawning[id]--; sp.autoSpawning[id] <= 0 {
+			delete(sp.autoSpawning, id)
+		}
+	}, nil
+}
+
+// defaultWorkerCwd is the default worker directory cwd as it goes on another
+// computer than the one it was set for, whose home is one of homes: the same
+// place under that home, or "" (home itself) when it is outside.
+func defaultWorkerCwd(cwd string, homes ...string) string {
+	if cwd = strings.TrimSpace(cwd); cwd == "" {
+		return ""
+	}
+	for _, home := range homes {
+		if rel, err := filepath.Rel(home, expandIn(home, cwd)); home != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return path.Join("~", rel)
+		}
+	}
+	return ""
+}
+
 func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, machine, model, effort string, subscribe bool, resume, explicitOrigin, explicitTopic string, opts spawnOpts) (*Worker, <-chan error, error) {
 	by = normalizeWorkerCreatedBy(by)
 	if by == "" {
 		by = routerName
 	}
 	m, err := sp.s.herdr.machine(machine)
+	placedLocked := func() {}
+	if err != nil && machine == machineAuto {
+		id, releaseLocked, perr := sp.pickMachine(kind)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		placedLocked = releaseLocked
+		defer func() {
+			sp.mu.Lock()
+			releaseLocked()
+			sp.mu.Unlock()
+		}()
+		machine = id
+		m, err = sp.s.herdr.machine(id)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("machine %q is not connected", machine)
 	}
@@ -501,29 +629,19 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		}
 	} else {
 		// Say so now, while the router can still pick another computer or kind.
-		have := m.Agents
-		if m.Local {
-			have = localAgents(sp.s.home, false)
-		}
-		hasOverride := false
-		if !isBridgeKind(canon) {
-			if m.Local {
-				if ov, ok := sp.st.Settings.EngineOverrides[canon]; ok && strings.TrimSpace(ov.Command) != "" && resolvePluginCommand(ov.Command, sp.s.home) != "" {
-					hasOverride = true
-				} else if fp := sp.s.localBuiltinOverridePlugin(canon); fp != nil && resolvePluginCommand(fp.Command, sp.s.home) != "" {
-					hasOverride = true
-				}
-			} else if ov, ok := sp.st.Settings.EngineOverrides[canon]; ok && strings.TrimSpace(ov.Command) != "" {
-				hasOverride = true
-			}
-		}
-		if !hasOverride && have != nil && !slices.Contains(have, canon) {
+		if have, ok := sp.machineHasAgentLocked(m, canon); !ok {
 			sp.mu.Unlock()
 			return nil, nil, fmt.Errorf("%s has no %s installed (it has: %s); pick another computer or kind", m.Name, kind, strings.Join(append(have, "none")[:max(len(have), 1)], ", "))
 		}
 	}
-	if cwd == "" && (m.ID == sp.st.Settings.WorkerMachine || (m.Local && sp.st.Settings.WorkerMachine == "")) {
-		cwd = sp.st.Settings.WorkerCwd
+	if st := sp.st.Settings; cwd == "" && (m.ID == st.WorkerMachine || m.Local && st.WorkerMachine == machineAuto) {
+		cwd = st.WorkerCwd
+	} else if cwd == "" {
+		homes := append([]string{sp.s.home}, sp.s.homeAliases()...)
+		if dm, err := sp.s.herdr.machine(st.WorkerMachine); err == nil && !dm.Local {
+			homes = []string{dm.Home}
+		}
+		cwd = defaultWorkerCwd(st.WorkerCwd, homes...)
 	}
 	if thread == "" {
 		thread = mainThread
@@ -560,6 +678,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 	}
 	dir := expandIn(m.Home, cwd)
 	var cwdFallbackNote string
+	var cwdCreatedEmpty bool
 	if m.Local {
 		resolved, created, fbNote, derr := ensureWorkerDirLocal(dir, m.Home)
 		if derr != nil {
@@ -584,6 +703,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		if handled {
 			if created {
 				log.Printf("spawn: created missing worker cwd %s on %s for %s", resolved, m.Name, name)
+				cwdCreatedEmpty = resolved != "~" && resolved != m.Home
 			}
 			dir = resolved
 			cwdFallbackNote = fbNote
@@ -615,7 +735,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		topicBy = old.Name // it carries on: the topic of the turn at hand is not its own
 	}
 	topic := sp.resolveSpawnTopicLocked(thread, name, topicBy, resume, explicitOrigin, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote}
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty}
 	if o := sp.liveRunOfSessionLocked(w); o != nil {
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("that conversation is still running as %s: `send` it instead", workerCmdRef(o))
@@ -633,6 +753,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.reviveClosedTopicLocked(topic, reviveRoot, "", true)
 	}
 	spawnRef := sp.installWorkerGenerationLocked(w)
+	placedLocked() // from here on the worker itself counts
 	slotCanon := canonicalEngineKind(kind)
 	var slotWaiter *engineSlotWaiter
 	if slotLimit := sp.engineMaxConcurrentLocked(slotCanon); slotLimit > 0 {

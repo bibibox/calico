@@ -150,6 +150,9 @@ type Worker struct {
 	// cwdFallbackNote holds an in-memory notice when spawn fell back to home (~)
 	// because the requested cwd did not exist and could not be created.
 	cwdFallbackNote string
+	// cwdCreatedEmpty: spawn made its directory on another computer, so the
+	// project isn't there yet.
+	cwdCreatedEmpty bool
 	// In-memory identity for work performed outside Super.mu. A stop attempt
 	// invalidates earlier observations even when its workspace remains open.
 	generation uint64

@@ -59,9 +59,10 @@ var (
 		return exec.CommandContext(ctx, name, args...).Output()
 	}
 	memGuardSelfPID = os.Getpid
+	memGuardCPUs    = func() int { return runtime.GOMAXPROCS(0) } // a container's CPU quota counts
 )
 
-// HostMemorySample captures a point-in-time RAM snapshot (Linux /proc + cgroup v2 scope or macOS sysctl+vm_stat).
+// HostMemorySample captures a point-in-time RAM, CPU count and load snapshot (Linux /proc + cgroup v2 scope or macOS sysctl+vm_stat).
 type HostMemorySample struct {
 	TotalBytes         uint64    `json:"total_bytes"`
 	AvailableBytes     uint64    `json:"available_bytes"`
@@ -72,6 +73,9 @@ type HostMemorySample struct {
 	SwapFreeBytes      uint64    `json:"swap_free_bytes,omitempty"`
 	PSISomeAvg10       float64   `json:"psi_some_avg10,omitempty"`
 	PSIFullAvg10       float64   `json:"psi_full_avg10,omitempty"`
+	CPUs               int       `json:"cpus,omitempty"` // 0 from an older node
+	Load1              float64   `json:"load1,omitempty"`
+	Load1Known         bool      `json:"load1_known,omitempty"`
 	SampledAt          time.Time `json:"sampled_at,omitempty"`
 	OS                 string    `json:"os,omitempty"`
 }
@@ -455,7 +459,18 @@ func applyLocalCgroupV2Limit(s HostMemorySample, procRoot, cgroupRoot string) Ho
 	return s
 }
 
-// readHostMemory samples host RAM across Linux (/proc/meminfo + optional PSI +
+// parseLoad1 is the 1-minute load average from /proc/loadavg, or macOS's
+// `sysctl -n vm.loadavg` ("{ 1.23 1.45 1.67 }").
+func parseLoad1(raw []byte) (float64, bool) {
+	f := strings.Fields(strings.Trim(string(raw), "{} \n"))
+	if len(f) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(f[0], 64)
+	return v, err == nil && v >= 0 && !math.IsInf(v, 0)
+}
+
+// readHostMemory samples host RAM, CPUs and load across Linux (/proc/meminfo + optional PSI +
 // cgroup v2 scope limit) and macOS (sysctl + vm_stat, zero CGO).
 func readHostMemory() (HostMemorySample, bool) {
 	switch memGuardGOOS {
@@ -472,7 +487,10 @@ func readHostMemory() (HostMemorySample, bool) {
 			s.PSISomeAvg10, s.PSIFullAvg10 = parseLinuxPSIMemory(string(psi))
 		}
 		s = applyLocalCgroupV2Limit(s, memGuardProcRoot, memGuardCgroupRoot)
-		s.OS, s.SampledAt = "linux", time.Now().UTC()
+		if raw, err := os.ReadFile(filepath.Join(memGuardProcRoot, "loadavg")); err == nil {
+			s.Load1, s.Load1Known = parseLoad1(raw)
+		}
+		s.OS, s.CPUs, s.SampledAt = "linux", memGuardCPUs(), time.Now().UTC()
 		return s, true
 	case "darwin":
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
@@ -493,7 +511,10 @@ func readHostMemory() (HostMemorySample, bool) {
 		if !ok {
 			return HostMemorySample{}, false
 		}
-		s.OS, s.SampledAt = "darwin", time.Now().UTC()
+		if raw, err := memGuardRunCmd(ctx, "sysctl", "-n", "vm.loadavg"); err == nil {
+			s.Load1, s.Load1Known = parseLoad1(raw)
+		}
+		s.OS, s.CPUs, s.SampledAt = "darwin", memGuardCPUs(), time.Now().UTC()
 		return s, true
 	default:
 		return HostMemorySample{}, false
@@ -866,6 +887,26 @@ func formatBytesIEC(b uint64) string {
 	default:
 		return fmt.Sprintf("%d B", b)
 	}
+}
+
+type machineStatus struct {
+	HostMemorySample
+	critical bool // short of memory
+}
+
+// machineStatuses is each machine's latest sample, by machine ID, without the
+// ones too old to go by.
+func (sp *Super) machineStatuses() map[string]machineStatus {
+	now, stale := sp.now(), gcDur(sp.memGuard.staleTTL, memStaleTTL)
+	sp.memGuard.mu.Lock()
+	defer sp.memGuard.mu.Unlock()
+	out := map[string]machineStatus{}
+	for id, m := range sp.memGuard.machines {
+		if m != nil && m.valid && now.Sub(m.fetchedAt) <= stale {
+			out[id] = machineStatus{m.sample, m.level == memLevelCritical}
+		}
+	}
+	return out
 }
 
 func memAvailPct(s HostMemorySample) float64 {

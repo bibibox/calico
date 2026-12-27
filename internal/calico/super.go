@@ -219,6 +219,7 @@ type workerRuntime struct {
 	workerBgCheckAt            map[string]time.Time              // worker → when its background-task footer was last checked while waiting
 	workerWaitingClearAt       map[string]time.Time              // worker → when background work first cleared while waiting, awaiting 1-beat confirmation
 	workerBaseline             map[string]workerTurnBaseline     // worker → watermark before current turn (blocks stale resume replay)
+	autoSpawning               map[string]int                    // machine ID → spawns pickMachine is placing there
 	workerPendingAck           map[string]pendingWorkerDelivery  // worker → post-delivery consumption verification state
 	workerReportState          map[string]workerReportTrack      // worker → post-report activity tracker for automatic mid-turn vs closing detection
 	workerStaleWorking         map[string]workerStaleWorkingMark // worker → stale herdr "working" status override after mid-response API error

@@ -820,7 +820,7 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	thread := fs.String("thread", mainThread, "thread this work belongs to")
 	name := fs.String("name", "", "worker name (default kind-N)")
 	label := fs.String("label", "", "short human-readable display label (e.g. \"修分页单测\" or \"Fix Auth\")")
-	machine := fs.String("machine", "", "which computer (see `calico list`; default from settings)")
+	machine := fs.String("machine", "", "which computer (see `calico list`), or auto for the least loaded; default from settings")
 	model := fs.String("model", "", "model to launch with (default from settings for the default kind)")
 	effort := fs.String("effort", "", "thinking effort: low | medium | high | xhigh | max ...")
 	sub := fs.Bool("subscribe", false, "route later events of --thread straight to this worker")

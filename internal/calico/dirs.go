@@ -83,7 +83,10 @@ func (s *Server) resolveDirMachine(raw string) string {
 		return ""
 	}
 	if s.herdr != nil {
-		return s.machineByName(raw)
+		raw = s.machineByName(raw)
+	}
+	if raw == machineAuto {
+		return "" // no computer picked yet: this one's folders
 	}
 	return raw
 }
