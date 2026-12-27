@@ -2411,6 +2411,7 @@
         sup.tasks_sig || "",
       ].join("|");
       scheduleNotebookRefresh(nbSig);
+      refreshToday(nbSig);
     }
 
     const prevInRenderSuper = _inRenderSuper;

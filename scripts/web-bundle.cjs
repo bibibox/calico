@@ -18,6 +18,9 @@ const APP_WORKER_JS_FOOTER = "  return __workerExport;\n};\n";
 const APP_VIEWER_JS_HEADER =
   "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n";
 const APP_VIEWER_JS_FOOTER = "  return __viewerExport;\n};\n";
+const APP_TODAY_JS_HEADER =
+  "/* Calico — lazy Today page. No build step, no framework. */\nwindow.__calicoRegisterToday = function(__H) {\n  \"use strict\";\n";
+const APP_TODAY_JS_FOOTER = "  return __todayExport;\n};\n";
 
 function readBundleManifest(rootDir, varName) {
   const bundlePath = path.join(rootDir, "web", "bundle.go");
@@ -67,6 +70,13 @@ function readWebAppViewerJS(rootDir = ".") {
   return APP_VIEWER_JS_HEADER + parts.join("") + APP_VIEWER_JS_FOOTER;
 }
 
+function readWebAppTodayJS(rootDir = ".") {
+  const parts = readBundleManifest(rootDir, "AppTodayJSFiles").map((rel) =>
+    fs.readFileSync(path.join(rootDir, "web", rel), "utf8")
+  );
+  return APP_TODAY_JS_HEADER + parts.join("") + APP_TODAY_JS_FOOTER;
+}
+
 function readWebAllAppJS(rootDir = ".") {
   return (
     readWebAppJS(rootDir) +
@@ -75,7 +85,9 @@ function readWebAllAppJS(rootDir = ".") {
     "\n" +
     readWebAppWorkerJS(rootDir) +
     "\n" +
-    readWebAppViewerJS(rootDir)
+    readWebAppViewerJS(rootDir) +
+    "\n" +
+    readWebAppTodayJS(rootDir)
   );
 }
 
@@ -115,6 +127,9 @@ function readWebAsset(filePath) {
   if (norm === "web/app-viewer.js" || norm.endsWith("/web/app-viewer.js")) {
     return readWebAppViewerJS(path.resolve(path.dirname(filePath), ".."));
   }
+  if (norm === "web/app-today.js" || norm.endsWith("/web/app-today.js")) {
+    return readWebAppTodayJS(path.resolve(path.dirname(filePath), ".."));
+  }
   if (norm === "web/app.css" || norm.endsWith("/web/app.css")) {
     return readWebAppCSS(path.resolve(path.dirname(filePath), ".."));
   }
@@ -130,11 +145,14 @@ module.exports = {
   APP_WORKER_JS_FOOTER,
   APP_VIEWER_JS_HEADER,
   APP_VIEWER_JS_FOOTER,
+  APP_TODAY_JS_HEADER,
+  APP_TODAY_JS_FOOTER,
   readBundleManifest,
   readWebAppJS,
   readWebAppPanelsJS,
   readWebAppWorkerJS,
   readWebAppViewerJS,
+  readWebAppTodayJS,
   readWebAllAppJS,
   readWebInlinedAppJS,
   readWebAppCSS,

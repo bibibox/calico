@@ -1885,7 +1885,7 @@
     const sc = viewScroller(v);
     if (!sc || sc.clientHeight <= 0) return null;
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    const atBottom = dist <= AT_BOTTOM_PX;
+    const atBottom = dist <= AT_BOTTOM_PX || (v === "calico" && todayOpen && pendingUnreadAnchorOnVisible); // at its end when Today covered it
     const routeKey = routeKeyFor(v, id);
     const snap = { routeKey, atBottom, scrollTop: sc.scrollTop, anchorId: "", anchorOffset: 0 };
     if (v === "calico") {
@@ -2193,7 +2193,7 @@
     const wasExistingIdx = typeof history.state?.calicoIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "", calicoHashTopic = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", calicoHashTopic = "", hashToday = null;
     const fromCite = h.startsWith("#/s/");
     if (fromCite) {
       h = sessionCiteRoute(h);
@@ -2226,7 +2226,9 @@
     else if (h === "#/calico" || h.startsWith("#/calico?")) {
       next = "calico";
       if (h.startsWith("#/calico?")) {
-        try { calicoHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+        const q = new URLSearchParams(h.slice(9));
+        calicoHashTopic = String(q.get("topic") || "").trim();
+        if (q.get("view") === "today") hashToday = q.get("date") || "";
       }
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
@@ -2260,6 +2262,7 @@
         const wantWorker = pendingOpenWorker;
         pendingOpenWorker = null;
         if (activeThreadRoot) syncTopicFilterHash(activeThreadRoot); // beside the topic shown
+        else if (todayOpen) replaceHash(todayHash());
         openWorkerDrawer(wantWorker);
       } else if (next === "calico" && pendingOpenThread?.rootId) {
         const wantThread = pendingOpenThread;
@@ -2275,10 +2278,14 @@
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "calico" && hashToday !== null) {
+        if (!todayOpen || hashToday !== todayDate) openToday(hashToday, { skipHash: true }); // Back comes here twice (popstate, hashchange)
       } else if (next === "calico" && calicoHashTopic && !isSameActiveTopicTarget(calicoHashTopic, calicoHashTopic) && !cachePreAuth) {
         openHashTopic(calicoHashTopic);
       } else if (next === "calico" && calicoHashTopic) {
         clearPendingTopicSwitch({ cancel: true }); // back at the topic shown, another was on its way
+      } else if (next === "calico" && todayOpen) {
+        closeToday({ skipHash: true });
       } else if (next === "calico" && (_topicFilterHashSynced || pendingTopicSwitch)) {
         exitTopicFilter({ skipHash: true });
       }
@@ -2413,6 +2420,7 @@
       else if (wantThread?.topic) openTopicByTitle(wantThread.topic, { immediate: true });
       else if (savedThread?.rootId) openThreadDrawer(savedThread.rootId, "", savedThread.anchorId, { fallbackTopic: savedThread.fallbackTopic, immediate: true, focusInput: false, ...(savedThread.snap?.atBottom ? { ignoreSavedPos: true } : { restoreSnap: savedThread.snap }) });
       else if (calicoHashTopic && !wantEntry && !wantWorker) openHashTopic(calicoHashTopic, true);
+      else if (hashToday !== null && !wantEntry && !wantWorker) openToday(hashToday, { skipHash: true, immediate: true });
       if (activeThreadRoot && saved && !saved.atBottom) _topicFilterSavedMainPos = saved;
       const superEl = $("#super-thread");
       const sc = superEl?.parentElement || null;

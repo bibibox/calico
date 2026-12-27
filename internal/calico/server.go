@@ -568,7 +568,7 @@ func (s *Server) webBuild() string {
 	}
 	webBuildOnce.Do(func() {
 		h := sha256.New()
-		for _, p := range []string{"index.html", "i18n.js", "i18n-en.js", "cache.js", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css", "quota.js", "quota.css", "sse-worker.js", "share-card.js", "share-card.css"} {
+		for _, p := range []string{"index.html", "i18n.js", "i18n-en.js", "cache.js", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "app.css", "quota.js", "quota.css", "today.css", "sse-worker.js", "share-card.js", "share-card.css"} {
 			b, _ := fs.ReadFile(s.web, p)
 			h.Write(b)
 		}

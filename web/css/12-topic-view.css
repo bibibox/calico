@@ -38,7 +38,7 @@
   --fade-size: 12px;
   position: relative; display: inline-flex; align-items: center; gap: 3px;
   min-width: 0; max-width: 100%; height: 100%; padding-inline-end: 4px;
-  overflow: auto hidden; scrollbar-width: none; scroll-padding-inline: var(--fade-size);
+  overflow: auto hidden; scrollbar-width: none; scroll-padding-inline: var(--tc-fixed, 0px) var(--fade-size);
 }
 @supports (animation-timeline: scroll(self inline)) and (mask-composite: subtract) and (mask-clip: no-clip) {
   .tc-track {
@@ -58,10 +58,11 @@
   font: 500 12.5px/1.35 var(--sans); letter-spacing: -.01em; white-space: nowrap; cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
 }
-/* The way back is there however far the topics scroll, they go under it. */
-.tc-main-item { position: sticky; left: 0; z-index: 3; background: var(--bg); box-shadow: 0 0 0 3px var(--bg); }
-.tc-main-item:is(.is-selected, :hover) { background: linear-gradient(var(--tc-pill) 0 0), var(--bg) !important; }
-.tc-track.is-gliding .tc-main-item.is-selected { box-shadow: none; }
+/* The main chat and Today are there however far the topics scroll, they go under them. */
+:is(.tc-main-item, .tc-today-item) { position: sticky; left: 0; z-index: 3; background: var(--bg); box-shadow: 0 0 0 3px var(--bg); }
+.tc-today-item { left: var(--tc-main, 0px); }
+:is(.tc-main-item, .tc-today-item):is(.is-selected, :hover) { background: linear-gradient(var(--tc-pill) 0 0), var(--bg) !important; }
+.tc-track.is-gliding :is(.tc-main-item, .tc-today-item).is-selected { box-shadow: none; }
 .tc-pin-item { max-width: 144px; }
 .tc-seg-item:not(.is-selected):hover { background: var(--tc-hover); color: var(--fg); }
 .tc-seg-item.is-selected, .tc-seg-item:not(.is-selected):active { background: var(--tc-pill); color: var(--fg); }
@@ -107,6 +108,12 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 .tsb-more-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent); outline-offset: -1.5px; }
 .tsb-more-item:disabled { opacity: .5; cursor: default; }
 .tsb-more-sep { width: auto; margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+
+/* Today in place of the chat, which keeps its size and place underneath (js/17b-today-stub.js; what it shows: today.css). */
+#v-calico.is-today { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+#v-calico.is-today > .viewer { grid-area: 2 / 1; }
+#v-calico.is-today :is(.viewer:not(#today-pane), .turn-nav, .super-jump) { visibility: hidden; }
+#v-calico.is-today :is(#np-sec-files, #np-sec-timers, #np-ref:not(:has(> .np-sec:not([hidden], #np-sec-files, #np-sec-timers)))) { display: none; } /* Today has them itself */
 
 /* The sidebar while a topic is shown: its workers stand out, the rest steps back. */
 .has-topic-focus :is(.item, .worker-link) { transition: opacity .14s ease, background .12s ease; }

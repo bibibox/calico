@@ -17,7 +17,7 @@ import (
 
 func TestBundleFSCompliance(t *testing.T) {
 	t.Parallel()
-	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
+	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
 		t.Fatalf("fstest.TestFS(web.FS): %v", err)
 	}
 }
@@ -44,12 +44,12 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 			t.Fatalf("%s manifest mismatch:\n  manifest=%v\n  embedded=%v", dir, manifest, disk)
 		}
 	}
-	allJSManifest := slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles)
+	allJSManifest := slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles)
 	checkDir("js", ".js", allJSManifest)
 	checkDir("css", ".css", AppCSSFiles)
 
 	// Guard against accidentally reintroducing monolith source files in web/.
-	for _, legacy := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css"} {
+	for _, legacy := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "app.css"} {
 		if _, err := os.Stat(legacy); err == nil {
 			t.Fatalf("monolith web/%s must not exist on disk; edit web/js/*.js or web/css/*.css instead", legacy)
 		}
@@ -59,7 +59,7 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	t.Parallel()
 	// 1. Every individual web/js/*.js module must pass `node --check` and strict parse.
-	for _, rel := range slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles) {
+	for _, rel := range slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles) {
 		if out, err := runNodeCheck(t, "", rel); err != nil {
 			t.Fatalf("node --check web/%s failed: %v\n%s", rel, err, string(out))
 		}
@@ -81,6 +81,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	checkSync("readWebAppPanelsJS", AppPanelsJS())
 	checkSync("readWebAppWorkerJS", AppWorkerJS())
 	checkSync("readWebAppViewerJS", AppViewerJS())
+	checkSync("readWebAppTodayJS", AppTodayJS())
 	checkSync("readWebAppCSS", AppCSS())
 
 	// 3. Served virtual app.js and lazy bundles (stripped) must be smaller than source and pass `node --check`.
@@ -92,6 +93,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 		{"app-panels.js", AppPanelsJS()},
 		{"app-worker.js", AppWorkerJS()},
 		{"app-viewer.js", AppViewerJS()},
+		{"app-today.js", AppTodayJS()},
 	} {
 		servedJS, err := FS.ReadFile(tc.name)
 		if err != nil {
@@ -606,7 +608,7 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 		totalDef += def
 		t.Logf("first %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
 	}
-	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js", "quota.js"} {
+	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "quota.js"} {
 		b, err := FS.ReadFile(lazy)
 		if err != nil {
 			t.Fatalf("FS.ReadFile(%s): %v", lazy, err)

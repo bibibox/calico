@@ -1681,7 +1681,7 @@
     }
     return ka < kb ? -1 : 1;
   }
-  function renderExt() { renderSessions(); }
+  function renderExt() { renderSessions(); if (todayOpen) _todayApi?.drawToday(); }
   // ── the status sidebar: which sessions list (buildCalicoSessionFilter), in which group and order (sideGroups), which
   // rows show (capRows, revealLive); renderSideLists only draws them, each row under its sideKey.
   // A managed worker by its Hub's grouping: "hidden" (read or idle) drops out, "recent" (seen, or an error superseded)

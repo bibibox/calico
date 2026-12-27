@@ -33,8 +33,8 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
     name + " must not rely on inherited --side-w from :root",
   );
   assert.ok(
-    src.includes("#v-calico :is(#super-thread, #super-working, #super-composer)")
-      && src.includes(".app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer)"),
+    src.includes("#v-calico :is(#super-thread, #super-working, #super-composer, #today-body)")
+      && src.includes(".app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer, #today-body)"),
     name + " must scope non-inheriting --notes-shift variables directly to #super-thread/#super-working/#super-composer",
   );
   assert.ok(

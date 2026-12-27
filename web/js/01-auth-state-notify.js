@@ -236,6 +236,7 @@
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     if (typeof resetNotebookCacheState === "function") resetNotebookCacheState();
     else apiEtags.delete("notebook");
+    _todayApi?.forgetDays();
     if (typeof resetProjects === "function") resetProjects();
     resetOlderWorkers();
     liveSuperSynced = false;

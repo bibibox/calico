@@ -28,6 +28,8 @@ const (
 	AppWorkerJSFooter = "  return __workerExport;\n};\n"
 	AppViewerJSHeader = "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n"
 	AppViewerJSFooter = "  return __viewerExport;\n};\n"
+	AppTodayJSHeader  = "/* Calico — lazy Today page. No build step, no framework. */\nwindow.__calicoRegisterToday = function(__H) {\n  \"use strict\";\n"
+	AppTodayJSFooter  = "  return __todayExport;\n};\n"
 )
 
 // AppJSFiles is the deterministic load order for the modular browser runtime
@@ -84,6 +86,7 @@ var AppJSFiles = []string{
 	"js/16b-notebook-links.js",
 	"js/17a-notebook-threads.js",
 	"js/17-topic-view.js",
+	"js/17b-today-stub.js",
 	"js/18a-worker-drawer-stub.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
@@ -119,6 +122,14 @@ var AppViewerJSFiles = []string{
 	"js/14p-viewer-bridge.js",
 	"js/14p-file-lightbox.js",
 	"js/14p-viewer-export.js",
+}
+
+// AppTodayJSFiles is the load order for the lazy Today page assembled into
+// /app-today.js. Excluded from /app.js.
+var AppTodayJSFiles = []string{
+	"js/17p-today-bridge.js",
+	"js/17b-today-view.js",
+	"js/17p-today-export.js",
 }
 
 // AppCSSFiles is the deterministic cascade order for the modular stylesheets
@@ -172,6 +183,10 @@ func AssembleAppWorkerJS(fsys fs.FS) ([]byte, error) {
 
 func AssembleAppViewerJS(fsys fs.FS) ([]byte, error) {
 	return assembleJS(fsys, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter, nil)
+}
+
+func AssembleAppTodayJS(fsys fs.FS) ([]byte, error) {
+	return assembleJS(fsys, AppTodayJSHeader, AppTodayJSFiles, AppTodayJSFooter, nil)
 }
 
 // assembleServedJS is a bundle as served: without its comments and redundant whitespace, and without the Chinese
@@ -1304,6 +1319,15 @@ func AppViewerJS() []byte {
 	return b
 }
 
+// AppTodayJS returns the assembled embedded /app-today.js bytes.
+func AppTodayJS() []byte {
+	b, err := AssembleAppTodayJS(rawFS)
+	if err != nil {
+		panic("web: assemble embedded app-today.js: " + err.Error())
+	}
+	return b
+}
+
 // AppCSS returns the assembled embedded /app.css bytes.
 func AppCSS() []byte {
 	b, err := AssembleAppCSS(rawFS)
@@ -1322,6 +1346,7 @@ var versionedIndexAssets = []string{
 	"manifest.webmanifest",
 	"app.css",
 	"quota.css",
+	"today.css",
 	"share-card.css",
 	"i18n.js",
 	"i18n-en.js",
@@ -1337,6 +1362,7 @@ var versionedIndexAssets = []string{
 	"app-panels.js",
 	"app-worker.js",
 	"app-viewer.js",
+	"app-today.js",
 	"app.js",
 }
 
@@ -1398,6 +1424,10 @@ type BundleFS struct {
 	viewerBytes []byte
 	viewerErr   error
 
+	todayOnce  sync.Once
+	todayBytes []byte
+	todayErr   error
+
 	cssOnce  sync.Once
 	cssBytes []byte
 	cssErr   error
@@ -1411,6 +1441,7 @@ type BundleFS struct {
 	quotaJS      strippedAsset
 	cacheJS      strippedAsset
 	quotaCSS     strippedAsset
+	todayCSS     strippedAsset
 	shareCardJS  strippedAsset
 	shareCardCSS strippedAsset
 }
@@ -1499,6 +1530,11 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 			b.viewerBytes, b.viewerErr = assembleServedJS(b.raw, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter)
 		})
 		return b.viewerBytes, true, b.viewerErr
+	case "app-today.js":
+		b.todayOnce.Do(func() {
+			b.todayBytes, b.todayErr = assembleServedJS(b.raw, AppTodayJSHeader, AppTodayJSFiles, AppTodayJSFooter)
+		})
+		return b.todayBytes, true, b.todayErr
 	case "app.css":
 		b.cssOnce.Do(func() {
 			b.cssBytes, b.cssErr = AssembleServedAppCSS(b.raw)
@@ -1525,6 +1561,8 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 		return b.loadStrippedAsset(&b.cacheJS, name, stripJSCommentLines)
 	case "quota.css":
 		return b.loadStrippedAsset(&b.quotaCSS, name, stripServedCSS)
+	case "today.css":
+		return b.loadStrippedAsset(&b.todayCSS, name, stripServedCSS)
 	case "share-card.js":
 		return b.loadStrippedAsset(&b.shareCardJS, name, stripJSCommentLines)
 	case "share-card.css":
@@ -1615,7 +1653,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "i18n-en.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "i18n-en.js"} {
 		if has[virt] {
 			continue
 		}

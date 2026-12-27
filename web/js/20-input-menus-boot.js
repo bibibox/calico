@@ -4566,7 +4566,7 @@
   async function prefetchLazyFiles() {
     if (lazyFilesPrefetched) return;
     lazyFilesPrefetched = true;
-    for (const fileName of ["app-worker.js", "app-viewer.js", "app-panels.js"]) {
+    for (const fileName of ["app-worker.js", "app-viewer.js", "app-today.js", "app-panels.js"]) {
       try { await (await fetch(assetUrl(fileName), { priority: "low" })).blob(); } catch {}
     }
   }
@@ -4841,6 +4841,37 @@
       }
       return false;
     });
+  }
+
+  var _todayApi = null;
+  var _todayLoadPromise = null;
+  function buildAppTodayHost() {
+    return {
+      fn: {
+        $, api, apiEtags, assetUrl, buildCalicoSessionFilter, chatEntries, closeToday, computeReplyThreads, curLang,
+        enterTopicFilter, esc, EXT_STATE, extName, fileLinkAttrs, findChatEntryById, focusNS,
+        formatNotebookTimerClock, formatNotebookTimerFreq, gmKeyed, jumpToEntry, KIND_LABEL, localDayKey, locEv,
+        openPendingAskContext, openTimerDetail, openToday, optimisticallyResolved, pendingItemMeta, plainLine,
+        putInComposer, replaceHash, sepTime, setReply, STATUS_LABEL, superInputEl, tilde, todayHash, todayPane, tx,
+        unifiedPendingQueue,
+      },
+      s: {
+        get cachePreAuth() { return cachePreAuth; },
+        get pendingTopicSwitch() { return pendingTopicSwitch; },
+        get replyTo() { return replyTo; },
+        get todayDate() { return todayDate; }, set todayDate(v) { todayDate = v; },
+        get todayOpen() { return todayOpen; },
+      },
+    };
+  }
+  function mountAppTodayIfRegistered() {
+    if (!_todayApi && typeof window.__calicoRegisterToday === "function") _todayApi = window.__calicoRegisterToday(buildAppTodayHost());
+    return _todayApi;
+  }
+  function ensureAppTodayLoaded() {
+    return _todayLoadPromise ||= loadLazyStyle("today.css")
+      .then(() => loadLazyScriptBundle("app-today.js", mountAppTodayIfRegistered))
+      .catch((err) => { _todayLoadPromise = null; throw err; });
   }
 
   function resolveShareCardContext(entryId) {

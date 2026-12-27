@@ -103,7 +103,7 @@ func TestTodayOneDayOfTheMainChat(t *testing.T) {
 	check := func(label string) {
 		t.Helper()
 		v := getToday(t, call, "")
-		if v.Date != "2026-12-25" || !v.IsToday || v.PrevDate != "2026-12-24" || v.NextDate != "" {
+		if v.Date != "2026-12-25" || !v.IsToday || v.PrevDate != "2026-12-24" || v.NextDate != "" || v.EndsAt == nil || !v.EndsAt.Equal(at(24, 0)) {
 			t.Fatalf("%s: day = %+v", label, v)
 		}
 		recent, done := todayRows(v.Recent), todayRows(v.Done)
@@ -138,7 +138,7 @@ func TestTodayOneDayOfTheMainChat(t *testing.T) {
 		}
 
 		y := getToday(t, call, "2026-12-24")
-		if y.IsToday || y.NextDate != "2026-12-25" || len(y.RemainingTimers) != 0 || len(y.Done) != 0 {
+		if y.IsToday || y.NextDate != "2026-12-25" || y.EndsAt != nil || len(y.RemainingTimers) != 0 || len(y.Done) != 0 {
 			t.Fatalf("%s: yesterday = %+v", label, y)
 		}
 		if old := todayRows(y.Recent)["迁移"]; old.Summary != "演练通过，结构没有漂移。" || old.Status != "active" || old.Unread {

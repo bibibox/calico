@@ -245,7 +245,7 @@
   function clearCalicoShiftInline() {
     stopCalicoShiftTransition();
     $("#v-calico")?.classList?.remove("is-calico-gliding", "is-notes-shifting");
-    for (const el of [$("#super-thread"), $("#super-working"), $("#super-composer")]) if (el?.style) el.style.transform = "";
+    for (const el of [$("#super-thread"), $("#super-working"), $("#today-body"), $("#super-composer")]) if (el?.style) el.style.transform = "";
   }
   function syncCalicoLeftShift(mode, opts = {}) {
     const nextMode = mode === "notes" && isWideNotesViewport() ? "notes" : "none";
@@ -255,7 +255,7 @@
     const prevMode = _calicoShiftMode, prevTarget = _calicoShiftTarget;
     const wasActive = !!_calicoShiftTimer;
     _calicoShiftMode = nextMode; _calicoShiftTarget = targetX;
-    const colEl = $("#v-calico"), els = [$("#super-thread"), $("#super-working"), $("#super-composer")].filter((e) => e?.style);
+    const colEl = $("#v-calico"), els = [$("#super-thread"), $("#super-working"), $("#today-body"), $("#super-composer")].filter((e) => e?.style);
     const settle = () => {
       stopCalicoShiftTransition();
       _calicoShiftCur = targetX;

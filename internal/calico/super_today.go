@@ -28,6 +28,8 @@ type todayView struct {
 	IsToday  bool   `json:"is_today"`
 	PrevDate string `json:"prev_date"`
 	NextDate string `json:"next_date,omitempty"` // none from the current day on
+	// EndsAt is when the current day is over, as the Hub's clock goes: time to ask again.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
 	// Needs is what waits on the human now (todayNeeds).
 	Needs           []PendingItem `json:"needs"`
 	Recent          []todayRow    `json:"recent"`
@@ -143,6 +145,7 @@ func (s *Server) today(ctx context.Context, day, now time.Time) (todayView, erro
 	}
 	var asks []PendingItem
 	if v.IsToday {
+		v.EndsAt = &end
 		asks = s.paneAsks(ctx)
 	}
 

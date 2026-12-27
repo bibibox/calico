@@ -2,8 +2,8 @@
   // activeThreadRoot is the topic shown, null the main chat. #super-thread draws either: renderSuper takes a topic's
   // messages from resolveFilteredSuperEntries. A topic not on the page yet is fetched first, the old view staying until
   // its messages are here (pendingTopicSwitch); tdOpenSeq tells an answer that comes too late.
-  const [tsbEl, tcTrackEl, tcThumbEl, tcMainBtn, tcMainSep, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tcCtxMenu, tcCtxList, tcCtxPinBtn, tcCtxRenameBtn, tcCtxSep, tcCtxCloseBtn] = [
-    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tc-ctx-menu", "tc-ctx-list", "tc-ctx-pin", "tc-ctx-rename", "tc-ctx-sep", "tc-ctx-close",
+  const [tsbEl, tcTrackEl, tcThumbEl, tcMainBtn, tcTodayBtn, tcMainSep, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tcCtxMenu, tcCtxList, tcCtxPinBtn, tcCtxRenameBtn, tcCtxSep, tcCtxCloseBtn] = [
+    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-today-btn", "tc-main-sep", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tc-ctx-menu", "tc-ctx-list", "tc-ctx-pin", "tc-ctx-rename", "tc-ctx-sep", "tc-ctx-close",
   ].map((id) => $("#" + id));
   const TOPBAR_MAX_PINS = 4, TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8;
   const TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
@@ -611,13 +611,14 @@
   function resumeTopicAfterAuth() {
     syncTopicStageUI();
     if (activeThreadRoot) ensureTopicSliceLoaded(activeThreadRoot, "", activeThreadAnchor, tdOpenSeq, { defaultBottom: true });
+    else if (todayOpen) openToday(todayDate, { skipHash: true });
     else if (location.hash.startsWith("#/calico?")) route();
   }
   // The address names the topic, so a reload, a link and Back all come to it; push: a new step in the history.
   function syncTopicFilterHash(rootId, push = false) {
     if (view !== "calico") { _topicFilterHashSynced = false; return; }
     const name = rootId && !isEntryId(rootId) ? cleanTopicText(activeThreadTopic()?.topic || _topicFilterFallbackTopic || rootId.slice(6)) || rootId : rootId;
-    const target = name ? `#/calico?topic=${encodeURIComponent(name)}` : "#/calico";
+    const target = name ? `#/calico?topic=${encodeURIComponent(name)}` : todayOpen ? todayHash() : "#/calico";
     if (location.hash !== target) (push ? pushHash : replaceHash)(target);
     _topicFilterHashSynced = !!name;
   }
@@ -645,9 +646,9 @@
     _deferredMenuTimer ||= setTimeout(() => { _deferredMenuTimer = 0; renderCalicoThreadsMenu(); }, 0);
   }
   // The list of the view just switched to fades in.
-  function fadeViewIn() {
+  function fadeViewIn(list = $("#super-thread")) {
     _tfAnim?.cancel();
-    _tfAnim = gmLive() ? $("#super-thread").animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 140, easing: "ease-out" }) : null;
+    _tfAnim = gmLive() ? list.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 140, easing: "ease-out" }) : null;
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
@@ -1428,7 +1429,6 @@
   }
 
   // ── The bar: the main chat, then the pinned topics, then the topic shown if it isn't one of them.
-  // Another fixed tab goes between #tc-main-btn and #tc-main-sep in index.html.
   const _tcAnims = new Map();
   var _tcDrag = null, _tcNoClickUntil = 0;
   const topbarTopicStatus = (r) => (r.isClosed ? "idle" : r.hasBlockedWorker || r.pending ? "attn" : r.hasActiveWorker || r.hasCalicoBusy ? "running" : r.unread ? "attn" : "idle");
@@ -1447,7 +1447,7 @@
   // Brings the bar, the composer's placeholder and its draft in line with the topic shown. rows: the notebook's
   // (collectNotebookTopicRows), when its caller has them.
   function syncTopicStageUI(rows = null) {
-    const active = !!activeThreadRoot, input = $("#super-input"), gated = input?.dataset?.onbGated === "1" || !!cachePreAuth;
+    const active = !!activeThreadRoot, today = syncTodayPane(), input = $("#super-input"), gated = input?.dataset?.onbGated === "1" || !!cachePreAuth;
     const pinned = pinnedTopicsLocal.size || sup.pinned_topics?.length || (!serverHasPinnedTopics && loadPinnedTopicsFallback().length);
     rows ||= active || pinned ? collectNotebookTopicRows().allRows : [];
     const items = pinned ? collectTopbarPinnedTopics(rows) : [];
@@ -1464,7 +1464,7 @@
     }
     const renamed = tsbRenameState && items.find((it) => sameTopicTab(it, tsbRenameState));
     if (tsbRenameState && !renamed) cancelStageTitleRename({ skipSync: true }); // its tab is gone: closed, unpinned or merged elsewhere
-    const sig = JSON.stringify([active, gated, curLang(), items, renamed?.key || "", !!to, title]);
+    const sig = JSON.stringify([active, today, gated, curLang(), items, renamed?.key || "", !!to, title]);
     if (sig === _tsbUiSig) return;
     _tsbUiSig = sig;
     $("#v-calico")?.classList?.toggle("is-topic-filtered", active);
@@ -1473,8 +1473,8 @@
       superInputEl().placeholder = !to ? tx("calico.inputPlaceholder", "告诉 Calico 你要做什么…") : title ? tx("topic.inputPh", "在「{topic}」里说…", { topic: title }) : tx("topic.inputPhUnnamed", "在此话题里说…");
     }
     const wasHidden = tsbEl.hidden;
-    tsbEl.hidden = gated || !(items.length || tcMainBtn.nextElementSibling !== tcMainSep);
-    syncTopbarPinnedDom(items, !active, renamed, wasHidden || tsbEl.hidden);
+    tsbEl.hidden = gated;
+    syncTopbarPinnedDom(items, !active && !today, renamed, wasHidden || tsbEl.hidden);
   }
   function animateTab(el, frames, duration, done) {
     _tcAnims.get(el)?.cancel();
@@ -1482,12 +1482,25 @@
     _tcAnims.set(el, a);
     a.onfinish = a.oncancel = () => { if (_tcAnims.get(el) === a) _tcAnims.delete(el); done?.(); };
   }
+  // The topics scroll under the two fixed tabs, however wide those are.
+  function fitTopicBar() {
+    const main = tcMainBtn.offsetWidth;
+    tcTrackEl.style.setProperty("--tc-main", `${main + 3}px`);
+    tcTrackEl.style.setProperty("--tc-fixed", `${main + tcTodayBtn.offsetWidth + 9}px`);
+    if (tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) tcTrackEl.querySelector(".tc-seg-item.is-selected:not([hidden])")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  if (tcMainBtn && typeof ResizeObserver === "function") { // drawn while another page shows, they have no width yet
+    const ro = new ResizeObserver(fitTopicBar);
+    for (const b of [tcMainBtn, tcTodayBtn]) ro.observe(b);
+  }
   function syncTopbarPinnedDom(items, mainSelected, renamed, still) {
     const tabs = () => [...tcTrackEl.querySelectorAll(".tc-seg-item:not([hidden]), .tc-sep:not([hidden])")], selected = () => tcTrackEl.querySelector(".tc-seg-item.is-selected:not([hidden])");
     const anim = !still && !renamed && !_tcDrag?.started && gmLive(), before = anim ? new Map(tabs().map((el) => [el, el.getBoundingClientRect().left])) : null;
     const prevSel = selected(), prevAt = anim && prevSel ? [prevSel.offsetLeft, prevSel.offsetWidth] : null;
     tcMainBtn.classList.toggle("is-selected", mainSelected);
     tcMainBtn.setAttribute("aria-pressed", String(mainSelected));
+    tcTodayBtn.classList.toggle("is-selected", todayOpen);
+    tcTodayBtn.setAttribute("aria-pressed", String(todayOpen));
     tcMainSep.hidden = !items.length;
     const had = new Map([...tcTrackEl.querySelectorAll(".tc-pin-item")].map((b) => [b.dataset.tcKey, b])), fresh = [];
     const nodes = items.map((it) => {
@@ -1523,8 +1536,8 @@
       if (!here || (el.nextSibling !== ref && el !== tsbRenameForm)) here && tcTrackEl.moveBefore ? tcTrackEl.moveBefore(el, ref) : tcTrackEl.insertBefore(el, ref);
       ref = el;
     }
+    fitTopicBar();
     const sel = selected();
-    if (tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) sel?.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (!anim) return;
     let moved = false;
     for (const el of tabs()) {
@@ -1589,7 +1602,8 @@
 
   tsbEl?.addEventListener("click", (e) => {
     if (performance.now() < _tcNoClickUntil) { stopEv(e); return; }
-    if (e.target.closest(".tc-main-item")) { exitTopicFilter(); return; }
+    if (e.target.closest(".tc-main-item")) { (todayOpen ? closeToday : exitTopicFilter)(); return; }
+    if (e.target.closest(".tc-today-item")) { openToday(); return; }
     const b = e.target.closest(".tc-pin-item");
     if (!b) return;
     if (b.classList.contains("is-selected")) { // another was on its way; come to by Back, it left its address
@@ -1666,7 +1680,7 @@
     const dir = activeThreadRoot && e.target.closest?.("[data-topic-page]")?.dataset.topicPage;
     if (dir) { stopEv(e); loadThreadPage(dir); }
   });
-  // Escape: what is open over the topic first, then back to the main chat; typed text is no reason to stay, it is kept.
+  // Escape: what is open over the topic first, then back to the main chat, or to Today; typed text is no reason to stay, it is kept.
   const isFreeEscape = (e) => e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229;
   document.addEventListener("keydown", (e) => {
     if (!isFreeEscape(e)) return;
@@ -1676,11 +1690,13 @@
   });
   // On the window: whatever else closes at an Escape is a listener of the document, and says so (preventDefault).
   addEventListener("keydown", (e) => {
-    if (!isFreeEscape(e) || view !== "calico" || (!activeThreadRoot && !pendingTopicSwitch)) return;
+    if (!isFreeEscape(e) || view !== "calico" || (!activeThreadRoot && !pendingTopicSwitch && !todayOpen)) return;
     const ae = document.activeElement;
     if (ae && (/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) || ae.isContentEditable) && !inputHasFocus(superInputEl())) return;
     if (document.querySelector("dialog[open], [popover]:popover-open:not(#toasts, #proj-undo)") || superSearchOpen || pickOpen || dirCtx || chpOpen || pendingOpen || sideOverlayOpen || openInlineDecisionId
       || isSuperCiteSuggestOpen() || (notesOpen && !isWideNotesViewport()) || isAnyRightDrawerOpen()) return;
     e.preventDefault();
-    exitTopicFilter();
+    if (todayOpen) closeToday();
+    else if (_todayPlace?.root === activeThreadRoot) openToday(_todayPlace.date); // opened from there
+    else exitTopicFilter();
   });

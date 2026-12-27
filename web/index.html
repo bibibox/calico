@@ -347,7 +347,7 @@
           <div class="tc-track" id="tc-track">
             <span class="tc-thumb" id="tc-thumb" aria-hidden="true" hidden></span>
             <button type="button" class="tc-seg-item tc-main-item is-selected" id="tc-main-btn" aria-pressed="true"><span class="tc-pin-lbl" data-lbl="主对话"><span class="tc-pin-txt" data-i18n="topic.mainAnchor">主对话</span></span></button>
-            <!-- other fixed tabs go here (.tc-seg-item), ahead of the separator and the topics 17-topic-view.js adds -->
+            <button type="button" class="tc-seg-item tc-today-item" id="tc-today-btn" aria-pressed="false"><span class="tc-pin-lbl" data-lbl="今日"><span class="tc-pin-txt" data-i18n="today.tab">今日</span></span></button>
             <span class="tc-sep" id="tc-main-sep" aria-hidden="true"></span>
           </div>
           <form class="tsb-rename-form" id="tsb-rename-form" hidden>
@@ -380,6 +380,7 @@
         <div class="thread" id="super-thread"></div>
         <div class="working-row" id="super-working" hidden></div>
       </div>
+      <div class="viewer chatbg" id="today-pane" role="region" data-i18n-aria="today.tab" aria-label="今日" tabindex="-1" hidden><div class="thread" id="today-body"></div></div>
       <nav class="turn-nav" id="turn-nav" data-i18n-aria="calico.turnNav" aria-label="我发的消息" hidden>
         <button type="button" class="tn-track" id="tn-track" aria-expanded="false" aria-controls="tn-card" data-i18n-aria="calico.turnNavHint" aria-label="我发的消息：上下方向键预览，回车定位"></button>
         <div class="tn-card" id="tn-card" hidden>

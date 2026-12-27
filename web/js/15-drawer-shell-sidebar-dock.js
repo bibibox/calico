@@ -826,7 +826,7 @@
       const compFrom = ((fromDock + fromMainW) - (toDock + toMainW)) / 2;
       const headFrom = fromMainW - toMainW;
       const notesFrom = hasLeftDock ? (fromDock - toDock) : 0;
-      const resizeThreadEl = view === "calico" && sc?.style ? sc : null;
+      const resizeThreadEl = view === "calico" && sc?.style ? (todayOpen ? $("#today-pane") : sc) : null;
       const resizeProseEl = threadWidthChanged && view === "calico" && $("#super-thread")?.style ? $("#super-thread") : null;
       const resizeNotesEl = (Math.abs(notesFrom) >= 0.5 && view === "calico" && $("#notes-pane")?.style) ? $("#notes-pane") : null;
       const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
@@ -977,10 +977,8 @@
     const gutter = passedGutter >= 0 ? passedGutter : scrollerGutterW(sc);
     const colW = currentColW();
     const lockSnap = sc ? (passedSnap || calicoLayoutLock?.snap || captureCalicoPos(sc)) : null;
-    const superThreadEl = view === "calico" ? $("#super-thread") : null;
-    const superWorkingEl = view === "calico" ? $("#super-working") : null;
     const threadEls = view === "calico"
-      ? [superThreadEl, superWorkingEl].filter((e) => e?.style)
+      ? [$("#super-thread"), $("#super-working"), $("#today-body")].filter((e) => e?.style)
       : [];
     const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "calico" ? $("#v-calico .d-head-acts") : null;
@@ -1015,8 +1013,7 @@
       const compStr = (Math.round(capCompW * 100) / 100) + "px";
       colEl.style.setProperty("--drawer-col-cap", capStr);
       colEl.style.setProperty("--drawer-comp-w", compStr);
-      if (superThreadEl?.style) superThreadEl.style.setProperty("--drawer-col-cap", capStr);
-      if (superWorkingEl?.style) superWorkingEl.style.setProperty("--drawer-col-cap", capStr);
+      for (const el of threadEls) el.style.setProperty("--drawer-col-cap", capStr);
       if (compEl?.style) compEl.style.setProperty("--drawer-comp-w", compStr);
       colEl.classList.add("has-drawer-col-cap");
     };
@@ -1026,8 +1023,7 @@
       colEl.classList.remove("has-drawer-col-cap");
       colEl.style.removeProperty("--drawer-col-cap");
       colEl.style.removeProperty("--drawer-comp-w");
-      if (superThreadEl?.style) superThreadEl.style.removeProperty("--drawer-col-cap");
-      if (superWorkingEl?.style) superWorkingEl.style.removeProperty("--drawer-col-cap");
+      for (const el of threadEls) el.style.removeProperty("--drawer-col-cap");
       if (compEl?.style) compEl.style.removeProperty("--drawer-comp-w");
     };
     if (kind === "open") {
@@ -3501,7 +3497,7 @@
     const stageCalicoClose = want && view === "calico" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "calico" && !!sc?.style;
     const threadEls = view === "calico"
-      ? ((stageCalicoClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")]).filter((e) => e?.style)
+      ? ((stageCalicoClose || planAExpand) ? [sc, $("#today-pane")] : [$("#super-thread"), $("#super-working"), $("#today-body")]).filter((e) => e?.style)
       : [];
     const compEl = view === "calico" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;
@@ -3792,6 +3788,7 @@
     isMainOverlayBlocked() {
       if (document.hidden) return true;
       if (view !== "calico") return false;
+      if (todayOpen) return true;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
       return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
@@ -3802,6 +3799,7 @@
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
+      closeToday({ away: true });
       if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
         closeWorkerDrawer({ immediate: true });
       }
@@ -3823,6 +3821,7 @@
       cancelPendingLazyWorkerOpen();
       clearPendingTopicSwitch({ cancel: true, rerender: false }); // drawn, what came meanwhile would count as read
       if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true, immediate: true });
+      closeToday({ skipHash: true, away: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },
     syncBackButtons() { syncDrawerBackButtons(); },

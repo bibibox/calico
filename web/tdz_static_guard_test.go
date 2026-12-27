@@ -2140,7 +2140,7 @@ func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
 	names := regexp.MustCompile(`[\w$]+`)
 	for host, files := range map[string][]string{
 		"buildAppPanelsHost": AppPanelsJSFiles,
-		"buildAppWorkerHost": AppWorkerJSFiles, "buildAppViewerHost": AppViewerJSFiles,
+		"buildAppWorkerHost": AppWorkerJSFiles, "buildAppViewerHost": AppViewerJSFiles, "buildAppTodayHost": AppTodayJSFiles,
 	} {
 		_, body, _ := strings.Cut(string(boot), "  function "+host+"() {\n")
 		body, _, _ = strings.Cut(body, "\n  }\n")

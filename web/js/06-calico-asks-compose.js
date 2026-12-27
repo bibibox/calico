@@ -1212,7 +1212,8 @@
   }
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
-    const isPick = !!opts.pick;
+    const isPick = !!opts.pick, fromToday = todayOpen && !isPick;
+    if (fromToday) closeToday(); // what is said there goes to the main chat
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
     const excerptText = re?.excerpt ? cleanSelectionQuoteText(re.text || "") : "";
@@ -1234,10 +1235,10 @@
     const unreadBefore = !inTopic && (scrollBottom || !!skippedUnreadReturn)
       ? computeUnreadInfo(liveChatEntries(), readCursorId)
       : { firstUnreadId: "", lastUnreadId: "", count: 0 };
-    const lastUnreadVisibleBefore = scrollBottom && view === "calico" && !anchorWin && unreadBefore.count > 0
+    const lastUnreadVisibleBefore = !fromToday && scrollBottom && view === "calico" && !anchorWin && unreadBefore.count > 0
       && isLastUnreadBottomVisible(scBefore, unreadBefore);
     const wasOffBottomWithUnread = scrollBottom && view === "calico" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
-      !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCalicoNearBottom(scBefore))
+      fromToday || !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCalicoNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
     const preserveSkippedUnread = scrollBottom && (hasActiveSkipped || wasOffBottomWithUnread);
@@ -2629,7 +2630,12 @@
       if (!it.isTail && it.entry) setReply(findChatEntryById(it.entryId) || it.entry, { mode: "quote", focus: false });
       else if (replyTo) setReply(null);
     }
-    const from = own ? cur.length : 0, ins = (own && !cur.endsWith("\n") ? "\n" : "") + it.text;
+    putInComposer(inp, it.text, own);
+    return true;
+  }
+  // text goes into the composer, on a new line after the human's own draft, else in place of what is there.
+  function putInComposer(inp, text, own) {
+    const cur = String(inp.value || ""), from = own ? cur.length : 0, ins = (own && !cur.endsWith("\n") ? "\n" : "") + text;
     if (inp.replaceRange) inp.replaceRange(from, cur.length, ins); // keeps the editor's undo
     else inp.value = cur.slice(0, from) + ins;
     grow(inp);
@@ -2638,7 +2644,6 @@
     inp.focus?.({ preventScroll: true });
     try { inp.setSelectionRange?.(inp.value.length, inp.value.length); } catch {}
     if (!inp.replaceRange) inp.scrollTop = inp.scrollHeight; // a long draft: show the line just added
-    return true;
   }
 
   function handleSuperSuggestKeydown(e, ime) {
@@ -2747,7 +2752,7 @@
       const quoted = replyTo, inTopic = getActiveTopicSendContext(); // a message typed in a topic goes to that topic
       const re = quoted ? { ...(inTopic?.topic ? { topic: inTopic.topic } : {}), ...quoted } : inTopic?.re || null;
       const sc = view === "calico" ? viewScroller("calico") : null;
-      const nearBot = !quoted || (!anchorWin && isCalicoNearBottom(sc));
+      const nearBot = !quoted || todayOpen || (!anchorWin && isCalicoNearBottom(sc)); // from Today it shows at the chat's end
       let keepSnap = null;
       if (quoted) {
         clearInlineDraft(quoted.entry);

@@ -733,7 +733,7 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot marker in web/app.js");
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { getSup: () => sup, setSup: (s) => { sup = normSup(s); }, setLocalState, applyLiveSuper, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, renderSide, renderSuper, renderPendingBar, dismissPending, setPendingOpen: (v) => { pendingOpen = !!v; renderPendingBar(); }, activePending, sendSuper, setReply, computeUnreadInfo, commitChatRead, updateSuperJump, maybeScheduleReadAtBottom, maybeAdvanceReadByScroll, hasReachedSkippedUnreadAnchor, canTrimOlderAtBottom, flushPendingChatRead, openThreadDrawer, closeThreadDrawer, setOlder: (arr) => { older = arr || []; invalidateEntryCaches(); }, setAnchorWin: (w) => { anchorWin = w || null; invalidateEntryCaches(); }, getAnchorWin: () => anchorWin, clearProgScroll: () => { programmaticScrollUntil = 0; }, getActiveCalicoRestore: () => activeCalicoRestore, getReadState: () => ({ readCursorId, serverReadCursorId, sessionUnreadMarkerId, skippedUnreadReturn, unreadAnchorApplied, pendingUnreadAnchorOnVisible }), resetReadState: (srv = '', loc = '') => { older = []; anchorWin = null; sup = { router: { status: 'idle' }, entries: [], workers: [], pending: [], pinned: [] }; pendingSays.length = 0; dismissedLocal.clear(); pickedReplyOpts.clear(); setReply(null); readCursorId = ''; serverReadCursorId = srv; sessionUnreadMarkerId = ''; skippedUnreadReturn = null; unreadAnchorApplied = false; pendingUnreadAnchorOnVisible = false; activeCalicoRestore = null; scrollByRoute.clear(); scrollByIdx.clear(); cancelInitialAnchor(); clearScrollReadTimer(); cancelPendingChatRead(); invalidateEntryCaches(); if (loc) localStorage.setItem('calico.chatReadEntryId', JSON.stringify(loc)); else localStorage.removeItem('calico.chatReadEntryId'); } };\n})();"
+  "  globalThis.__test = { getSup: () => sup, setSup: (s) => { sup = normSup(s); }, setLocalState, applyLiveSuper, setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, renderSide, renderSuper, renderPendingBar, dismissPending, setPendingOpen: (v) => { pendingOpen = !!v; renderPendingBar(); }, activePending, sendSuper, setReply, openToday, computeUnreadInfo, commitChatRead, updateSuperJump, maybeScheduleReadAtBottom, maybeAdvanceReadByScroll, hasReachedSkippedUnreadAnchor, canTrimOlderAtBottom, flushPendingChatRead, openThreadDrawer, closeThreadDrawer, setOlder: (arr) => { older = arr || []; invalidateEntryCaches(); }, setAnchorWin: (w) => { anchorWin = w || null; invalidateEntryCaches(); }, getAnchorWin: () => anchorWin, clearProgScroll: () => { programmaticScrollUntil = 0; }, getActiveCalicoRestore: () => activeCalicoRestore, getReadState: () => ({ readCursorId, serverReadCursorId, sessionUnreadMarkerId, skippedUnreadReturn, unreadAnchorApplied, pendingUnreadAnchorOnVisible }), resetReadState: (srv = '', loc = '') => { older = []; anchorWin = null; sup = { router: { status: 'idle' }, entries: [], workers: [], pending: [], pinned: [] }; pendingSays.length = 0; dismissedLocal.clear(); pickedReplyOpts.clear(); setReply(null); readCursorId = ''; serverReadCursorId = srv; sessionUnreadMarkerId = ''; skippedUnreadReturn = null; unreadAnchorApplied = false; pendingUnreadAnchorOnVisible = false; activeCalicoRestore = null; scrollByRoute.clear(); scrollByIdx.clear(); cancelInitialAnchor(); clearScrollReadTimer(); cancelPendingChatRead(); invalidateEntryCaches(); if (loc) localStorage.setItem('calico.chatReadEntryId', JSON.stringify(loc)); else localStorage.removeItem('calico.chatReadEntryId'); } };\n})();"
 );
 vm.runInContext(instrumented, ctx);
 
@@ -1769,6 +1769,20 @@ const mkEntry = (n, role, text, extra = {}) => ({
   await wait(800);
   assert.equal(serverLastRead, "e" + saySeq, "reaching bottom after clearing skippedUnreadReturn advances read cursor normally");
   assert.equal(getEl("#super-jump").hidden, true, "jump button hides at bottom once all read");
+
+  // 22f2) Sent from Today, the chat at its end underneath: what came meanwhile was not seen, so it stays unread, one jump away.
+  fetchCalls.length = 0;
+  serverLastRead = "e4";
+  T.resetReadState("", "");
+  T.setSup({ router: { status: "idle", alive: true }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e4" });
+  T.renderSuper({ force: true, scrollBottom: true });
+  T.openToday();
+  assert.equal(ctx.location.hash, "#/calico?view=today");
+  T.clearProgScroll();
+  await T.sendSuper("从今日页发一条", null, false);
+  assert.equal(ctx.location.hash, "#/calico", "the main chat is where it shows");
+  assert.equal(T.getReadState().skippedUnreadReturn?.unreadFirstId, "e7", "the unread are marked for the way back");
+  assert.equal(serverLastRead, "e4", "and not reported read");
 
   // 22g) Single-screen short unread fallback: scrolled far up to e1 with short unread fitting at bottom -> releases skippedUnreadReturn immediately after scrollBottom.
   curRowHeight = 90;

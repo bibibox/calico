@@ -752,7 +752,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     --notes-chat-col: var(--drawer-col-cap);
     --notes-chat-comp: var(--drawer-comp-w);
   }
-  #v-calico :is(#super-thread, #super-working, #super-composer),
+  #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
   #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
   #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
     --side-w: clamp(268px, calc(108px + 16vw), 300px);
@@ -765,20 +765,21 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     --notes-shift: calc(-1 * var(--notes-shift-abs));
   }
   @supports (width: round(nearest, 1px, 1px)) {
-    #v-calico :is(#super-thread, #super-working, #super-composer),
+    #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
     #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
     #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
-  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
-  .app.side-collapsed:not(.is-side-closing) #v-calico :is(#super-thread, #super-working, #super-composer),
+  .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer, #today-body),
+  .app.side-collapsed:not(.is-side-closing) #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
   .app.side-collapsed:not(.is-side-closing) #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
   .app.side-collapsed:not(.is-side-closing) #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
     --side-w: 54px;
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-calico.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-calico #super-thread,
+  .app:not(.has-drawer) #v-calico #today-body,
   .app:not(.has-drawer) #v-calico #super-working {
     padding-right: max(20px, calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
@@ -833,7 +834,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   #v-calico.notes-left .notepane.is-hidden {
     transform: translate3d(-10px, 0, 0) scale(.988);
   }
-  .app #v-calico.has-notes.notes-left :is(#super-thread, #super-working) {
+  .app #v-calico.has-notes.notes-left :is(#super-thread, #super-working, #today-body) {
     padding-left: calc(var(--notes-dock-w) + max(var(--notes-gutter-min), (100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
     padding-right: max(var(--notes-gutter-min), calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
   }
