@@ -299,7 +299,7 @@ const assert = require("node:assert/strict");
 
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const allAppSrc = bundle.readWebAllAppJS();
 
 // 1) CSS polish checks (zero !important added on new rules, unclipped grips, cursor shield, icon/copy polish)

@@ -4498,7 +4498,8 @@
       script.src = jsUrl;
       script.async = true;
       script.addEventListener("load", () => {
-        const apiObj = mountFn();
+        let apiObj = null;
+        try { apiObj = mountFn(); } catch (err) { console.error(err); }
         if (apiObj) resolve(apiObj);
         else {
           try { script.remove?.(); } catch {}
@@ -4693,6 +4694,219 @@
       if (!opts.silent && (!opts.guarded || seq === _threadActionSeq)) {
         toast(tx("common.threadLoadFailed", "话题抽屉加载失败，请重试"), "attn");
       }
+      return false;
+    });
+  }
+
+  var _workerApi = null;
+  var _workerLoadPromise = null;
+  var _workerActionSeq = 0;
+  function cancelPendingLazyWorkerOpen() {
+    _workerActionSeq++;
+  }
+  function buildAppWorkerHost() {
+    return {
+      fn: {
+        $, actsOf, agentLabelOf, allKnownEntries, anchorPopover, answerLiveChoice, answerLiveKey, api, applyCalicoPos,
+        applyDrawerReturnOnOpen, archiveForWorker, armThreadBottomPin, askHTML, askSettled, asSent,
+        beginCalicoLayoutLock, bindComposer, bindDrawerSheetDrag, bindTermScrollUX, bindTermUX,
+        bindThreadScrollPinAbort, blockedWorkerLabel, cancelBriefAutoCollapse, cancelChatDraw,
+        cancelPendingLazyThreadOpen, cancelThreadScrollPin, cancelThreadStreamPacer, captureCalicoPos,
+        captureCalicoVisualShift, captureDesktopDrawerMetrics, captureDrawerResizeSnapshot, captureWdSkelOpacity,
+        cleanLabel, cleanLog, cleanTopicText, clearDrawerReturnStack, clearEarlierLoadTimers, clearKbFlip,
+        clearMobileSheetOpen, clearPopoverAnchorStyles, clearPreStagedDesktopDrawer, clearSheetDismissMotion,
+        clearSheetWillChange, clearStartupFallback, clearThreadEarlierCache, clearWdContentReveal, clearWdSkelVeil,
+        clearWdSwitchFade, closeCalicoMenus, closeDirPick, closeFilePane, closeLiveSession, closePick,
+        closeThreadDrawer, cmdKey, collectTransferFiles, computeCalicoShiftPx, computeReplyThreads,
+        computeScreenDelta, computeWorkerThreadMap, copyText, curLang, curWdMode, darkMQ, disarmInterrupt,
+        drawerDefaultW, drawerDragMaxW, drawerGripWideCut, DrawerShell, drawThread, earlierCursor,
+        effectiveAgentLastError, effectiveAgentRetryCount, ensureDockedSidebarInteractive, ensureXterm, entryKey, esc,
+        esClosedState, extractCleanIntent, extractHtmlDataImages, extractWorkerTargetFromEl, find,
+        findCachedPrefixOverlap, findWorkerForPane, finishDrawerGlide, firstCleanThreadLine, flushChatDraw,
+        flushPendingUnreadAnchor, flushThreadStreamPacer, formatLocalizedStepText, formatRunModelDisplay,
+        formatWorkerRetryStatusLabel, getHistIndex, getThreadEarlierCache, getWorkerLookup, hasModelCatalog, histName,
+        holdScrimImmediate, hubDisplayStatus, hubOf, hydrateRichContent, isActiveWorker, isAgentPendingAskVisible,
+        isAnyRightDrawerOpen, isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding,
+        isLoginVisible, isMatureLiveWorker, isOverlaySidebarViewport, isWideNotesViewport, isWorker, isWorkerAborted,
+        joinChatFeed, jumpToSessCall, keepThread, keepThreadEarlier, keepThreadPlan, keepWdEarlier, leaveChatFeed,
+        liveCardAsk, loadHistory, machineName, mainColWidthChangesForDrawer, markPaneSeen, markProgrammaticScroll, md,
+        mdCache, modelInfoResolved, modelsFor, mountOrPatchAskBox, nearBottom, newOpId, NO_ACTS, normalizeEffortValue,
+        normModelKind, normTranscriptKind, openES, openSafeExternalUrl, openThreadDrawer, openThreadFromAnywhere,
+        paneCmd, paneOf, paneURL, parkOffscreenSuperRows, parseCreatedMs, parseSafeExternalUrl, parseWorkerTodoMsg,
+        peekDrawerReturn, pinPopoverForClose, playDesktopDrawerClose, playDrawerTransition, playMobileSheetOpen,
+        playMobileSheetSwap, playOverlaySheetClose, pluginLabelOf, popDrawerReturnStack, prefs, preStageDesktopDrawer,
+        promoteSheetWillChange, readTranscript, reconcileMobileViewportAfterReturn, recordStartupLog,
+        releasePopoverClosePin, renderEngineModelBadge, renderPendingBar, renderPlainShellFallback, renderSide,
+        renderStartupPlaceholder, renderWorkerTaskBriefHtml, resetDrawerMotion, resetEarlier,
+        resolveEffectiveWorkerStatus, resolveReturnThreadTitle, resolveStartupLogAlert, resolveThread,
+        resolveThreadLiveContext, resolveWorkerRunTuple, runDesktopDrawerGlide, sameAgentHost,
+        scheduleAutoLoadEarlier, scheduleStartupFallback, scheduleUnparkSuperRows, scroller, sendMessageToPane,
+        sendToTargetPane, sessCmdStatus, sessEnded, sessSubStatus, sessSubTargets, setAppDrawerW, setHTML,
+        setSideOverlayOpen, setText, settleOnceTyped, setUnifiedDrawerWide, SKELETON, splitLiveTailMeta, stick,
+        stopKind, stopKindLabel, stopStreamBottomFollow, stopTlLiveTicker, store, submitAskFreeform,
+        syncAppDrawerClasses, syncAskActs, syncAskStop, syncDrawerBackButtons, syncExpandedPrompts,
+        syncNotebookVisibility, syncQuotaContext, syncRootVHNow, syncScreenOverflowX, syncSideActive,
+        syncStartupStatus, syncStartupTask, syncSuperAskFromLive, syncTlLiveWhisper, TERM_MAX_ROWS, TERM_MIN_ROWS,
+        TERM_SCROLLBACK, termCursorBlink, termFrameWraps, termTheme, threadCache, threadMsgs, threadPlanCache, tilde,
+        title, toast, toggleAskFold, toggleAskFull, transcriptKey, triggerArmedInterrupt, triggerWdContentReveal,
+        triggerWdSwitchFade, trimDrawerReturnToKind, tx, typeIntoSpecificPane, unifiedDrawerW, updateTermFrameWraps,
+        viewScroller, wdDrawer, wdHistoryEarlier, wdHistoryFetchedAt, wdModelEl, wdMoreState, wdRun, wdThreadEl,
+        wdViewerEl, when, workerHist, workerLabelOf, workerMsgsRawSig,
+      },
+      s: {
+        get _drawerGlideState() { return _drawerGlideState; },
+        get _lastDrawerW() { return _lastDrawerW; },
+        get _lastWorkerW() { return _lastWorkerW; }, set _lastWorkerW(v) { _lastWorkerW = v; },
+        get _parkedSuperRows() { return _parkedSuperRows; },
+        get activeThreadRoot() { return activeThreadRoot; },
+        get activeWorkerKey() { return activeWorkerKey; },
+        get calicoLayoutLock() { return calicoLayoutLock; },
+        get calicoMenuOpen() { return calicoMenuOpen; },
+        get closeSuperSearchFn() { return closeSuperSearchFn; },
+        get closeTermLinkMenu() { return closeTermLinkMenu; },
+        get dirCtx() { return dirCtx; },
+        get drawerReturnStack() { return drawerReturnStack; },
+        get drawerWide() { return drawerWide; },
+        get hubs() { return hubs; },
+        get notesOpen() { return notesOpen; },
+        get pendingOpen() { return pendingOpen; }, set pendingOpen(v) { pendingOpen = v; },
+        get pickOpen() { return pickOpen; },
+        get preXtermWdFrame() { return preXtermWdFrame; }, set preXtermWdFrame(v) { preXtermWdFrame = v; },
+        get rootVHSyncPending() { return rootVHSyncPending; },
+        get rootVHSyncTimer() { return rootVHSyncTimer; },
+        get showRaw() { return showRaw; }, set showRaw(v) { showRaw = v; },
+        get sideOverlayOpen() { return sideOverlayOpen; },
+        get sideRenderedOnce() { return sideRenderedOnce; },
+        get state() { return state; },
+        get sup() { return sup; },
+        get superSearchOpen() { return superSearchOpen; },
+        get view() { return view; },
+        get wdArchiveOnly() { return wdArchiveOnly; },
+        get wdComposerOpen() { return wdComposerOpen; }, set wdComposerOpen(v) { wdComposerOpen = v; },
+        get wdFromThread() { return wdFromThread; }, set wdFromThread(v) { wdFromThread = v; },
+        get wdHistId() { return wdHistId; }, set wdHistId(v) { wdHistId = v; },
+        get wdLastLive() { return wdLastLive; }, set wdLastLive(v) { wdLastLive = v; },
+        get wdLastLivePaneId() { return wdLastLivePaneId; }, set wdLastLivePaneId(v) { wdLastLivePaneId = v; },
+        get wdLastLiveTitle() { return wdLastLiveTitle; }, set wdLastLiveTitle(v) { wdLastLiveTitle = v; },
+        get wdMode() { return wdMode; },
+        get wdPaneId() { return wdPaneId; },
+        get wdPeekMode() { return wdPeekMode; }, set wdPeekMode(v) { wdPeekMode = v; },
+        get wdScrollRestoreActive() { return wdScrollRestoreActive; }, set wdScrollRestoreActive(v) { wdScrollRestoreActive = v; },
+        get wdScrollRestoreGen() { return wdScrollRestoreGen; }, set wdScrollRestoreGen(v) { wdScrollRestoreGen = v; },
+        get wdStream() { return wdStream; }, set wdStream(v) { wdStream = v; },
+        get wdStreamRetryAttempt() { return wdStreamRetryAttempt; }, set wdStreamRetryAttempt(v) { wdStreamRetryAttempt = v; },
+        get wdStreamRetryTimer() { return wdStreamRetryTimer; }, set wdStreamRetryTimer(v) { wdStreamRetryTimer = v; },
+        get wdTaskNote() { return wdTaskNote; }, set wdTaskNote(v) { wdTaskNote = v; },
+        get wdTaskTitle() { return wdTaskTitle; }, set wdTaskTitle(v) { wdTaskTitle = v; },
+        get wdTerm() { return wdTerm; }, set wdTerm(v) { wdTerm = v; },
+        get wdWasLive() { return wdWasLive; }, set wdWasLive(v) { wdWasLive = v; },
+        get wdWorkerName() { return wdWorkerName; },
+      },
+    };
+  }
+  function mountAppWorkerIfRegistered() {
+    if (_workerApi) return _workerApi;
+    if (typeof window.__calicoRegisterWorker === "function") {
+      _workerApi = window.__calicoRegisterWorker(buildAppWorkerHost());
+    }
+    return _workerApi;
+  }
+  function ensureAppWorkerLoaded() {
+    if (mountAppWorkerIfRegistered()) return Promise.resolve(_workerApi);
+    if (_workerLoadPromise) return _workerLoadPromise;
+    const p = loadLazyScriptBundle("app-worker.js", mountAppWorkerIfRegistered).finally(() => {
+      if (_workerLoadPromise === p) _workerLoadPromise = null;
+    });
+    _workerLoadPromise = p;
+    return p;
+  }
+  function runLazyWorkerAction(methodName, args, opts = {}) {
+    if (typeof cancelParkedSuperTimer === "function") cancelParkedSuperTimer();
+    const apiObj = mountAppWorkerIfRegistered();
+    if (apiObj && typeof apiObj[methodName] === "function") {
+      return apiObj[methodName](...args);
+    }
+    const seq = ++_workerActionSeq;
+    return ensureAppWorkerLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
+      if (opts.guarded && seq !== _workerActionSeq) return false;
+      return loaded?.[methodName]?.(...args);
+    })).catch(() => {
+      if (!opts.silent && (!opts.guarded || seq === _workerActionSeq)) {
+        toast(tx("common.workerLoadFailed", "任务抽屉加载失败，请重试"), "attn");
+      }
+      return false;
+    });
+  }
+
+  var _viewerApi = null;
+  var _viewerLoadPromise = null;
+  // A file and an image open apart: each channel's latest open wins.
+  var _viewerActionSeq = { file: 0, lightbox: 0 };
+  function cancelPendingLazyFileOpen() {
+    _viewerActionSeq.file++;
+  }
+  function buildAppViewerHost() {
+    return {
+      fn: {
+        $, applyThumbSrc, authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates, buildSandboxedCardSrcdoc,
+        cleanAttachName, clearFileGalleryImgFailed, closeFilePane, collectNotebookImageGallery, CSV_MAX_PARSE_ROWS,
+        CSV_PAGE_SIZE, currentDrawerHistoryDepth, currentVisualTheme, detectCodeLang, esc, evictThumbsLRU, EXACT_QS,
+        fetchFile, fetchHtmlFile, FILE_DL_MAX, fileContextMachine, fileTries, findFile, fmtSize, goBack,
+        highlightCode, HL_MAX_BYTES, HL_MAX_LINES, HTML_EXT, HTML_SANDBOX_ATTR, htmlFileURL, hubOf,
+        hydrateRichContent, IMG_EXT, IMG_TYPE, imgMime, isDrawerHistorySyncEnabled, isStandaloneMode, lbTabProtected,
+        lightbox, machineName, markProgrammaticScroll, md, MD_EXT, narrow, openSandboxedHtmlWindow,
+        parseDelimitedTable, probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq,
+        serializeSvgForExport, showFilePane, showLogin, supportsTopLayerExit, syncActiveFileMarks, syncElVH,
+        thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, triggerBlobDownload, tx, VIDEO_EXT, viewScroller,
+        wideFileHash,
+      },
+      s: {
+        get drawerHistoryGen() { return drawerHistoryGen; }, set drawerHistoryGen(v) { drawerHistoryGen = v; },
+        get drawerReturnStack() { return drawerReturnStack; },
+        get fileNavStack() { return fileNavStack; }, set fileNavStack(v) { fileNavStack = v; },
+        get fileSeq() { return fileSeq; }, set fileSeq(v) { fileSeq = v; },
+        get fileUrl() { return fileUrl; }, set fileUrl(v) { fileUrl = v; },
+        get fvCur() { return fvCur; }, set fvCur(v) { fvCur = v; },
+        get fvLastMachine() { return fvLastMachine; }, set fvLastMachine(v) { fvLastMachine = v; },
+        get fvLastReqPath() { return fvLastReqPath; }, set fvLastReqPath(v) { fvLastReqPath = v; },
+        get navCur() { return navCur; },
+        get rvCur() { return rvCur; }, set rvCur(v) { rvCur = v; },
+        get state() { return state; },
+        get view() { return view; },
+        get wideFileUrl() { return wideFileUrl; }, set wideFileUrl(v) { wideFileUrl = v; },
+        get wideSeq() { return wideSeq; }, set wideSeq(v) { wideSeq = v; },
+      },
+    };
+  }
+  function mountAppViewerIfRegistered() {
+    if (_viewerApi) return _viewerApi;
+    if (typeof window.__calicoRegisterViewer === "function") {
+      _viewerApi = window.__calicoRegisterViewer(buildAppViewerHost());
+    }
+    return _viewerApi;
+  }
+  function ensureAppViewerLoaded() {
+    if (mountAppViewerIfRegistered()) return Promise.resolve(_viewerApi);
+    if (_viewerLoadPromise) return _viewerLoadPromise;
+    const p = loadLazyScriptBundle("app-viewer.js", mountAppViewerIfRegistered).finally(() => {
+      if (_viewerLoadPromise === p) _viewerLoadPromise = null;
+    });
+    _viewerLoadPromise = p;
+    return p;
+  }
+  function runLazyViewerAction(methodName, args, channel) {
+    if (typeof cancelParkedSuperTimer === "function") cancelParkedSuperTimer();
+    const apiObj = mountAppViewerIfRegistered();
+    if (apiObj && typeof apiObj[methodName] === "function") {
+      return apiObj[methodName](...args);
+    }
+    const seq = channel ? ++_viewerActionSeq[channel] : 0;
+    const isCurrent = () => !channel || seq === _viewerActionSeq[channel];
+    return ensureAppViewerLoaded().then((loaded) => yieldLazyOpenFrame().then(() => {
+      if (!isCurrent()) return false;
+      return loaded?.[methodName]?.(...args);
+    })).catch(() => {
+      if (isCurrent()) toast(tx("common.viewerLoadFailed", "预览组件加载失败，请重试"), "attn");
       return false;
     });
   }

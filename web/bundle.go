@@ -24,6 +24,10 @@ const (
 	AppPanelsJSFooter = "  return __panelsExport;\n};\n"
 	AppThreadJSHeader = "/* Calico — lazy reply-chain thread drawer. No build step, no framework. */\nwindow.__calicoRegisterThread = function(__H) {\n  \"use strict\";\n"
 	AppThreadJSFooter = "  return __threadExport;\n};\n"
+	AppWorkerJSHeader = "/* Calico — lazy worker live task drawer. No build step, no framework. */\nwindow.__calicoRegisterWorker = function(__H) {\n  \"use strict\";\n"
+	AppWorkerJSFooter = "  return __workerExport;\n};\n"
+	AppViewerJSHeader = "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n"
+	AppViewerJSFooter = "  return __viewerExport;\n};\n"
 )
 
 // AppJSFiles is the deterministic load order for the modular browser runtime
@@ -79,7 +83,7 @@ var AppJSFiles = []string{
 	"js/16a-notebook-pins.js",
 	"js/16b-notebook-links.js",
 	"js/17a-notebook-threads.js",
-	"js/18-worker-drawer.js",
+	"js/18a-worker-drawer-stub.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
 	"js/20-input-menus-boot.js",
@@ -105,6 +109,23 @@ var AppThreadJSFiles = []string{
 	"js/17p-thread-bridge.js",
 	"js/17-thread-drawer.js",
 	"js/17p-thread-export.js",
+}
+
+// AppWorkerJSFiles is the deterministic load order for the on-demand lazy
+// worker-drawer bundle assembled into /app-worker.js. Excluded from /app.js.
+var AppWorkerJSFiles = []string{
+	"js/18p-worker-bridge.js",
+	"js/18-worker-drawer.js",
+	"js/18p-worker-export.js",
+}
+
+// AppViewerJSFiles is the deterministic load order for the on-demand lazy
+// file-viewer and fullscreen image lightbox bundle assembled into /app-viewer.js.
+// Excluded from first-screen /app.js.
+var AppViewerJSFiles = []string{
+	"js/14p-viewer-bridge.js",
+	"js/14p-file-lightbox.js",
+	"js/14p-viewer-export.js",
 }
 
 // AppCSSFiles is the deterministic cascade order for the modular stylesheets
@@ -219,6 +240,70 @@ func AssembleServedAppThreadJS(fsys fs.FS) ([]byte, error) {
 		buf.Write(stripJSCommentLines(part))
 	}
 	buf.WriteString(AppThreadJSFooter)
+	return buf.Bytes(), nil
+}
+
+// AssembleAppWorkerJS concatenates AppWorkerJSFiles from fsys verbatim inside
+// AppWorkerJSHeader/AppWorkerJSFooter for source checks, tests, and demo builds.
+func AssembleAppWorkerJS(fsys fs.FS) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString(AppWorkerJSHeader)
+	for _, name := range AppWorkerJSFiles {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(part)
+	}
+	buf.WriteString(AppWorkerJSFooter)
+	return buf.Bytes(), nil
+}
+
+// AssembleServedAppWorkerJS concatenates AppWorkerJSFiles while stripping
+// comments and redundant whitespace for HTTP serving at /app-worker.js.
+func AssembleServedAppWorkerJS(fsys fs.FS) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Write(stripJSCommentLines([]byte(AppWorkerJSHeader)))
+	for _, name := range AppWorkerJSFiles {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(stripJSCommentLines(part))
+	}
+	buf.WriteString(AppWorkerJSFooter)
+	return buf.Bytes(), nil
+}
+
+// AssembleAppViewerJS concatenates AppViewerJSFiles from fsys verbatim inside
+// AppViewerJSHeader/AppViewerJSFooter for source checks, tests, and demo builds.
+func AssembleAppViewerJS(fsys fs.FS) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString(AppViewerJSHeader)
+	for _, name := range AppViewerJSFiles {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(part)
+	}
+	buf.WriteString(AppViewerJSFooter)
+	return buf.Bytes(), nil
+}
+
+// AssembleServedAppViewerJS concatenates AppViewerJSFiles while stripping
+// comments and redundant whitespace for HTTP serving at /app-viewer.js.
+func AssembleServedAppViewerJS(fsys fs.FS) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Write(stripJSCommentLines([]byte(AppViewerJSHeader)))
+	for _, name := range AppViewerJSFiles {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(stripJSCommentLines(part))
+	}
+	buf.WriteString(AppViewerJSFooter)
 	return buf.Bytes(), nil
 }
 
@@ -1275,6 +1360,24 @@ func AppThreadJS() []byte {
 	return b
 }
 
+// AppWorkerJS returns the assembled embedded /app-worker.js bytes.
+func AppWorkerJS() []byte {
+	b, err := AssembleAppWorkerJS(rawFS)
+	if err != nil {
+		panic("web: assemble embedded app-worker.js: " + err.Error())
+	}
+	return b
+}
+
+// AppViewerJS returns the assembled embedded /app-viewer.js bytes.
+func AppViewerJS() []byte {
+	b, err := AssembleAppViewerJS(rawFS)
+	if err != nil {
+		panic("web: assemble embedded app-viewer.js: " + err.Error())
+	}
+	return b
+}
+
 // AppCSS returns the assembled embedded /app.css bytes.
 func AppCSS() []byte {
 	b, err := AssembleAppCSS(rawFS)
@@ -1303,6 +1406,8 @@ var versionedIndexAssets = []string{
 	"vendor/cm-composer.js",
 	"app-panels.js",
 	"app-thread.js",
+	"app-worker.js",
+	"app-viewer.js",
 	"app.js",
 }
 
@@ -1359,6 +1464,14 @@ type BundleFS struct {
 	threadOnce  sync.Once
 	threadBytes []byte
 	threadErr   error
+
+	workerOnce  sync.Once
+	workerBytes []byte
+	workerErr   error
+
+	viewerOnce  sync.Once
+	viewerBytes []byte
+	viewerErr   error
 
 	cssOnce  sync.Once
 	cssBytes []byte
@@ -1449,6 +1562,16 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 			b.threadBytes, b.threadErr = AssembleServedAppThreadJS(b.raw)
 		})
 		return b.threadBytes, true, b.threadErr
+	case "app-worker.js":
+		b.workerOnce.Do(func() {
+			b.workerBytes, b.workerErr = AssembleServedAppWorkerJS(b.raw)
+		})
+		return b.workerBytes, true, b.workerErr
+	case "app-viewer.js":
+		b.viewerOnce.Do(func() {
+			b.viewerBytes, b.viewerErr = AssembleServedAppViewerJS(b.raw)
+		})
+		return b.viewerBytes, true, b.viewerErr
 	case "app.css":
 		b.cssOnce.Do(func() {
 			b.cssBytes, b.cssErr = AssembleServedAppCSS(b.raw)
@@ -1565,7 +1688,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js", "i18n-en.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "i18n-en.js"} {
 		if has[virt] {
 			continue
 		}

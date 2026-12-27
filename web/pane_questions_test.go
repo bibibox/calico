@@ -13,7 +13,7 @@ import (
 func TestPaneQuestionCard(t *testing.T) {
 	t.Parallel()
 	tmpJS := filepath.Join(t.TempDir(), "app.js")
-	if err := os.WriteFile(tmpJS, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(tmpJS, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	script := `

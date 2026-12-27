@@ -199,7 +199,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert/strict");
 
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 
 // ─── 1. Static contracts ───

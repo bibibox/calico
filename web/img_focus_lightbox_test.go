@@ -87,9 +87,9 @@ func TestLightboxPreviewLocksFinalFitSize(t *testing.T) {
 		}
 	}
 
-	jsBytes, err := rawFS.ReadFile("js/14-files-lightbox.js")
+	jsBytes, err := rawFS.ReadFile("js/14p-file-lightbox.js")
 	if err != nil {
-		t.Fatalf("read js/14-files-lightbox.js: %v", err)
+		t.Fatalf("read js/14p-file-lightbox.js: %v", err)
 	}
 	js := string(jsBytes)
 	for _, want := range []string{
@@ -100,7 +100,7 @@ func TestLightboxPreviewLocksFinalFitSize(t *testing.T) {
 		`lbImg.classList.add("is-preview");`,
 	} {
 		if !strings.Contains(js, want) {
-			t.Errorf("js/14-files-lightbox.js missing %q", want)
+			t.Errorf("js/14p-file-lightbox.js missing %q", want)
 		}
 	}
 }

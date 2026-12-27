@@ -270,7 +270,7 @@ const vm = require("node:vm");
 const root = process.argv[1];
 const htmlSrc = fs.readFileSync(path.join(root, "web/index.html"), "utf8");
 const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppCSS(root);
-const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppJS(root);
+const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebInlinedAppJS(root);
 const katexLib = require(path.join(root, "web/vendor/katex/katex.min.js"));
 
 // ─── 1. Static HTML / CSS contracts ───

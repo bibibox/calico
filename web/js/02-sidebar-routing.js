@@ -2208,9 +2208,11 @@
     if (prevView && performance.now() >= programmaticScrollUntil) {
       captureViewScroll(prevView, prevId, prevIdx);
     }
+    if (next === "file" || prevView === "file") cancelPendingLazyFileOpen();
     if ($("#app").classList.contains("has-file") && (next === "file" || !isDesktopDrawerViewport())) closeFilePane({ immediate: next === "file" });
-    if (activeWorkerKey && (next !== prevView || id !== prevId) && !(next === "calico" && pendingOpenWorker)) {
-      closeWorkerDrawer({ immediate: true });
+    if ((next !== prevView || id !== prevId) && !(next === "calico" && pendingOpenWorker)) {
+      cancelPendingLazyWorkerOpen();
+      if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     }
     if (typeof closeSelectionBar === "function" && (view !== next || prevId !== id)) closeSelectionBar();
     if (prevView === "pane" || prevView === "ext") dropSessJumps(); // not boot's re-route

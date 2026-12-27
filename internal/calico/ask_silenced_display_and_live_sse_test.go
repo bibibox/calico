@@ -389,7 +389,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
-const webAppSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const webAppSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 
 // Verify cache.js preserves ask_silenced on both workers and agents.
 {

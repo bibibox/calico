@@ -17,7 +17,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = process.argv[1];
-const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppJS(root);
+const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebInlinedAppJS(root);
 const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppCSS(root);
 
 // ─── 1. CSS Single-Line Compact Path Chip Contracts ───

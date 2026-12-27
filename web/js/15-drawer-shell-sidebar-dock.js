@@ -2048,6 +2048,7 @@
     }
   }
   function closeFilePane(opts = {}) {
+    cancelPendingLazyFileOpen();
     const appEl = $("#app");
     const hadFile = !!appEl?.classList?.contains("has-file");
     const wasOpen = hadFile || (!!pane && !pane.hidden);
@@ -3643,12 +3644,14 @@
       const appEl = $("#app");
       if (appEl?.classList?.contains("has-file")) closeFilePane({ immediate: true, switching: true });
       cancelPendingLazyThreadOpen();
+      cancelPendingLazyWorkerOpen();
       if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
       cancelPendingLazyThreadOpen();
+      cancelPendingLazyWorkerOpen();
       if (activeThreadRoot) closeThreadDrawer({ rerender: false, immediate: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },

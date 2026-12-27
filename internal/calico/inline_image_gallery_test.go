@@ -17,7 +17,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = process.argv[1];
-const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppJS(root);
+const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebInlinedAppJS(root);
 const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppCSS(root);
 const i18nSrc = fs.readFileSync(path.join(root, "web/i18n.js"), "utf8");
 

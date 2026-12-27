@@ -16,7 +16,7 @@ const path = require("path");
 const vm = require("vm");
 const assert = require("assert/strict");
 
-const appSrc = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs")).readWebAppJS(process.argv[1]);
+const appSrc = require(path.resolve(process.argv[1], "scripts/web-bundle.cjs")).readWebInlinedAppJS(process.argv[1]);
 
 class DomNode {
   constructor(tag = "DIV", id = "") {

@@ -15,7 +15,7 @@ import (
 func TestPaneWorkerIdentity(t *testing.T) {
 	t.Parallel()
 	src := ""
-	for _, f := range []string{"01-auth-state-notify.js", "02-sidebar-routing.js", "04-calico-chat.js", "18-worker-drawer.js", "00-core-api-pickers.js", "11a-ext-history.js"} {
+	for _, f := range []string{"01-auth-state-notify.js", "02-sidebar-routing.js", "04-calico-chat.js", "18a-worker-drawer-stub.js", "00-core-api-pickers.js", "11a-ext-history.js"} {
 		b, err := rawFS.ReadFile("js/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -33,7 +33,7 @@ func TestPaneWorkerIdentity(t *testing.T) {
 	script := "const ROUTER = \"calico\";\nlet sup = { workers: [] }, state = { agents: [] };\n" +
 		cut("  let _agentByNameCache", "  const isActiveWorker = ") + cut("  const isCalicoOwned = ", "  const isOffDuty = ") +
 		cut("  var _allKnownWorkersCache = null;", "  const _goalTaskCache") +
-		cut("  function normTranscriptKind(", "  function wdTranscriptCacheKey(") +
+		cut("  function normTranscriptKind(", "  // An outside session's listing") +
 		cut("  const pluginCatalogByMachine = ", "  const pluginById = ") + cut("  function transcriptKindOf(", "  const transcriptKey = ") +
 		paneWorkerChecks
 	out, err := runNodeScriptOutput(t, "", script)

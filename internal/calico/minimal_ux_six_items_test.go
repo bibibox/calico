@@ -203,7 +203,7 @@ const assert = require("assert/strict");
 const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const panelsSrc = bundle.readWebAppPanelsJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 

@@ -15,7 +15,7 @@ const assert = require("assert/strict");
 
 const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 
 // ─── 1. Static HTML / CSS Contracts ───
 {

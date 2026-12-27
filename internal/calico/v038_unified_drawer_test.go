@@ -17,7 +17,7 @@ const assert = require("assert");
 const htmlSrc = fs.readFileSync("web/index.html", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const panelsSrc = bundle.readWebAppPanelsJS();
 const threadSrc = bundle.readWebAppThreadJS();
 

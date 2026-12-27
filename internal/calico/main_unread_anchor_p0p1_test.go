@@ -775,7 +775,7 @@ async function runSuite(label, appSrc) {
 (async () => {
   {
     const tgt = { label: "web/app.js", file: path.join(rootDir, "web", "app.js") };
-    await runSuite(tgt.label, bundle.readWebAsset(tgt.file));
+    await runSuite(tgt.label, bundle.readWebInlinedAppJS(rootDir));
   }
   console.log("OK");
   process.exit(0);

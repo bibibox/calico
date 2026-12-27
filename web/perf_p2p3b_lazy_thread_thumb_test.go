@@ -23,7 +23,7 @@ func TestPerfP2P3BLazyThreadAndThumbnailContracts(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	threadJSPath := filepath.Join(tmpDir, "app-thread.js")
-	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(appJSPath, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(threadJSPath, AppThreadJS(), 0o600); err != nil {

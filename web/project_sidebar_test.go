@@ -192,7 +192,7 @@ func TestProjectSidebarBehavior(t *testing.T) {
 	slices := projJSCut(t, "07d-projects.js", "  const projPatch = ", "\n") + "\n" +
 		projJSCut(t, "11a-ext-history.js", "  const LIVE_KEY_COLLATOR", "  function renderExt(") +
 		projJSCut(t, "04-calico-chat.js", "  var _allKnownWorkersCache = null;", "  const _goalTaskCache") +
-		projJSCut(t, "18-worker-drawer.js", "  function normTranscriptKind(", "  function wdTranscriptCacheKey(") +
+		projJSCut(t, "18a-worker-drawer-stub.js", "  function normTranscriptKind(", "  // An outside session's listing") +
 		projJSCut(t, "11a-ext-history.js", "  function transcriptKindOf(", "  const transcriptKey = ")
 	script := "(async () => {\n" + projMiniDOM + projSideStubs + projKeyedJS(t) + slices + string(raw) + "\n" + projSideChecks +
 		"\n})().then(() => process.stdout.write(\"ok\"), (e) => { process.stdout.write(\"FAIL \" + (e && e.stack || e)); process.exitCode = 1; });\n"

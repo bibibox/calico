@@ -12,7 +12,7 @@ func TestSubtleLayeredDatesUIAndBoundaries(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	appCSSPath := filepath.Join(tmpDir, "app.css")
-	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(appJSPath, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {

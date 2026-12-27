@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -119,6 +120,7 @@ type jsBundleAnalysis struct {
 	topEagerFwdRefs    []jsForwardRef
 	topEagerCalls      []jsTopCall
 	crossFileFwdRefs   []jsForwardRef
+	freeRefs           map[string]string // names nothing in the bundle binds -> where first used
 	callableSummaries  map[string]*jsCallableSummary
 	bootCallHazards    []jsBootCallHazard
 	bootCallSitesCount int
@@ -536,6 +538,7 @@ type jsAnalyzer struct {
 	topEagerFwdRefs   []jsForwardRef
 	topEagerCalls     []jsTopCall
 	crossFileFwdRefs  []jsForwardRef
+	freeRefs          map[string]string
 	callableSummaries map[string]*jsCallableSummary
 }
 
@@ -546,6 +549,7 @@ func analyzeJSBundle(modules []jsModuleSource) (*jsBundleAnalysis, error) {
 		topCallables:      make(map[string]jsCallableMeta),
 		topArrowInitStart: make(map[int]string),
 		callableSummaries: make(map[string]*jsCallableSummary),
+		freeRefs:          make(map[string]string),
 	}
 	for fi, mod := range modules {
 		toks, err := tokenizeJSModule(mod.name, fi, mod.src)
@@ -587,6 +591,7 @@ func analyzeJSBundle(modules []jsModuleSource) (*jsBundleAnalysis, error) {
 		topEagerFwdRefs:    a.topEagerFwdRefs,
 		topEagerCalls:      a.topEagerCalls,
 		crossFileFwdRefs:   a.crossFileFwdRefs,
+		freeRefs:           a.freeRefs,
 		callableSummaries:  a.callableSummaries,
 		bootCallHazards:    hazards,
 		bootCallSitesCount: len(a.topEagerCalls),
@@ -1100,6 +1105,13 @@ func (a *jsAnalyzer) collectLocalBlockBindings(start, end int, includeVarDeep bo
 		}
 	}
 	return locals
+}
+
+func (a *jsAnalyzer) isTopLevel(name string) bool {
+	_, lex := a.topLex[name]
+	_, v := a.topVar[name]
+	_, fn := a.topCallables[name]
+	return lex || v || fn
 }
 
 func (a *jsAnalyzer) ensureCallableSummary(name string) *jsCallableSummary {
@@ -1644,6 +1656,11 @@ func (a *jsAnalyzer) walkRange(start, end int, scopes []map[string]struct{}, ctx
 						})
 					}
 				}
+				if !a.isTopLevel(t.val) {
+					if _, seen := a.freeRefs[t.val]; !seen {
+						a.freeRefs[t.val] = fmt.Sprintf("%s:%d", t.file, t.line)
+					}
+				}
 				if _, isCallable := a.topCallables[t.val]; isCallable {
 					isCall := (i+1 < end && a.toks[i+1].val == "(") ||
 						(i+2 < end && a.toks[i+1].val == "?." && a.toks[i+2].val == "(")
@@ -1725,8 +1742,13 @@ func (a *jsAnalyzer) computeBootCallHazards() []jsBootCallHazard {
 
 func loadAppJSAnalysis(t *testing.T) *jsBundleAnalysis {
 	t.Helper()
-	modules := make([]jsModuleSource, 0, len(AppJSFiles))
-	for _, rel := range AppJSFiles {
+	return analyzeJSFiles(t, AppJSFiles)
+}
+
+func analyzeJSFiles(t *testing.T, files []string) *jsBundleAnalysis {
+	t.Helper()
+	modules := make([]jsModuleSource, 0, len(files))
+	for _, rel := range files {
 		data, err := fs.ReadFile(rawFS, rel)
 		if err != nil {
 			t.Fatalf("fs.ReadFile(rawFS, %q): %v", rel, err)
@@ -1735,7 +1757,7 @@ func loadAppJSAnalysis(t *testing.T) *jsBundleAnalysis {
 	}
 	analysis, err := analyzeJSBundle(modules)
 	if err != nil {
-		t.Fatalf("analyzeJSBundle(AppJSFiles): %v", err)
+		t.Fatalf("analyzeJSBundle(%s, …): %v", files[0], err)
 	}
 	return analysis
 }
@@ -1842,7 +1864,7 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/01-auth-state-notify.js -> js/12-agent-view.js : stream":                                 true,
 	"js/01-auth-state-notify.js -> js/16-notebook.js : thPopList":                                true,
 	"js/01-auth-state-notify.js -> js/17-thread-drawer.js : tdDrawer":                            true,
-	"js/01-auth-state-notify.js -> js/18-worker-drawer.js : wdStream":                            true,
+	"js/01-auth-state-notify.js -> js/18a-worker-drawer-stub.js : wdStream":                      true,
 	"js/01-auth-state-notify.js -> js/20-input-menus-boot.js : plainLine":                        true,
 	"js/02-sidebar-routing.js -> js/03-calico-header.js : chpOpen":                               true,
 	"js/02-sidebar-routing.js -> js/04-calico-chat.js : activeThreadAnchor":                      true,
@@ -1968,10 +1990,10 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/10-inbox-timers-settings.js -> js/14-files-lightbox.js : supportsTopLayerExit":           true,
 	"js/11a-ext-history.js -> js/12b-agent-chat-stream.js : nearBottom":                          true,
 	"js/11a-ext-history.js -> js/12b-agent-chat-stream.js : stick":                               true,
-	"js/11a-ext-history.js -> js/18-worker-drawer.js : wdThreadEl":                               true,
+	"js/11a-ext-history.js -> js/18a-worker-drawer-stub.js : wdThreadEl":                         true,
 	"js/11b-prefs-ui.js -> js/12-agent-view.js : mode":                                           true,
 	"js/12-agent-view.js -> js/15-drawer-shell-sidebar-dock.js : activeWorkerKey":                true,
-	"js/12-agent-view.js -> js/18-worker-drawer.js : wdTerm":                                     true,
+	"js/12-agent-view.js -> js/18a-worker-drawer-stub.js : wdTerm":                               true,
 	"js/12b-agent-chat-stream.js -> js/13-worker-timeline.js : lastLive":                         true,
 	"js/12b-agent-chat-stream.js -> js/15-drawer-shell-sidebar-dock.js : wdPaneId":               true,
 	"js/12c-agent-thread-render.js -> js/15-drawer-shell-sidebar-dock.js : activeWorkerKey":      true,
@@ -1981,8 +2003,7 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/13-worker-timeline.js -> js/15-drawer-shell-sidebar-dock.js : activeWorkerKey":           true,
 	"js/13-worker-timeline.js -> js/15-drawer-shell-sidebar-dock.js : isDesktopDrawerViewport":   true,
 	"js/13-worker-timeline.js -> js/15-drawer-shell-sidebar-dock.js : wdPaneId":                  true,
-	"js/13-worker-timeline.js -> js/18-worker-drawer.js : isWdSlidePending":                      true,
-	"js/13-worker-timeline.js -> js/18-worker-drawer.js : wdLastLive":                            true,
+	"js/13-worker-timeline.js -> js/18a-worker-drawer-stub.js : wdLastLive":                      true,
 	"js/13-worker-timeline.js -> js/20-input-menus-boot.js : sendKeys":                           true,
 	"js/13-worker-timeline.js -> js/20-input-menus-boot.js : sendText":                           true,
 	"js/14-files-lightbox.js -> js/15-drawer-shell-sidebar-dock.js : drawerHistoryGen":           true,
@@ -1992,7 +2013,7 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/14-files-lightbox.js -> js/15-drawer-shell-sidebar-dock.js : wdPaneId":                   true,
 	"js/14-files-lightbox.js -> js/15-drawer-shell-sidebar-dock.js : wdWorkerName":               true,
 	"js/14-files-lightbox.js -> js/16-notebook.js : notebookData":                                true,
-	"js/14-files-lightbox.js -> js/18-worker-drawer.js : wdMoreState":                            true,
+	"js/14-files-lightbox.js -> js/18a-worker-drawer-stub.js : wdMoreState":                      true,
 	"js/14-files-lightbox.js -> js/20-input-menus-boot.js : fmtSize":                             true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : _calicoShiftCur":                  true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : notesPane":                        true,
@@ -2002,19 +2023,16 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : setThreadW":                  true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : tdBodyEl":                    true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/17-thread-drawer.js : tdDrawer":                    true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/18-worker-drawer.js : setWorkerW":                  true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/18-worker-drawer.js : wdDrawer":                    true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/18-worker-drawer.js : wdThreadEl":                  true,
+	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdDrawer":              true,
+	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdThreadEl":            true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _pendingHtmlCardHeights":  true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStagePending":          true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStageRAF":              true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/20-input-menus-boot.js : rootVHSyncTimer":          true,
 	"js/16-notebook.js -> js/17-thread-drawer.js : tdDrawer":                                     true,
-	"js/16-notebook.js -> js/18-worker-drawer.js : wdDrawer":                                     true,
+	"js/16-notebook.js -> js/18a-worker-drawer-stub.js : wdDrawer":                               true,
 	"js/17-thread-drawer.js -> js/20-input-menus-boot.js : plainLine":                            true,
 	"js/17-thread-drawer.js -> js/20-input-menus-boot.js : rootVHSyncTimer":                      true,
-	"js/18-worker-drawer.js -> js/19-markdown-visuals.js : mdCache":                              true,
-	"js/18-worker-drawer.js -> js/20-input-menus-boot.js : rootVHSyncTimer":                      true,
 }
 
 func TestAppJSStaticTDZGuard(t *testing.T) {
@@ -2118,6 +2136,61 @@ func TestAppJSStaticTDZGuard(t *testing.T) {
 			t.Logf("TDZ baseline shrinkable: %d previously-known cross-file forward ref(s) are no longer present:\n  - %s", len(unusedKeys), strings.Join(unusedKeys, "\n  - "))
 		}
 	})
+}
+
+// A lazy bundle reaches the page only through what its host gives it: every page name it uses has to be in its bridge
+// and its host (else a ReferenceError the day that path runs), and all it reads or sets of the page's changing state
+// (__S) in the host's getters and setters.
+func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
+	t.Parallel()
+	page := loadAppJSAnalysis(t)
+	boot, err := fs.ReadFile(rawFS, "js/20-input-menus-boot.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`[\w$]+`)
+	for host, files := range map[string][]string{
+		"buildAppPanelsHost": AppPanelsJSFiles, "buildAppThreadHost": AppThreadJSFiles,
+		"buildAppWorkerHost": AppWorkerJSFiles, "buildAppViewerHost": AppViewerJSFiles,
+	} {
+		_, body, _ := strings.Cut(string(boot), "  function "+host+"() {\n")
+		body, _, _ = strings.Cut(body, "\n  }\n")
+		fns, state, ok := strings.Cut(body, "\n      s: {\n")
+		if !ok {
+			t.Fatalf("%s not found", host)
+		}
+		given := map[string]bool{}
+		for _, n := range names.FindAllString(strings.SplitN(fns, "fn: {", 2)[1], -1) {
+			given[n] = true
+		}
+		lazy := analyzeJSFiles(t, files)
+		for name, at := range lazy.freeRefs {
+			if _, isPage := page.topLex[name]; isPage || page.topVar[name].name != "" || page.topCallables[name].name != "" {
+				t.Errorf("%s uses the page's %s without having it in %s and its host", at, name, files[0])
+			}
+		}
+		src, err := fs.ReadFile(rawFS, files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, bridge, _ := strings.Cut(string(src), "const {")
+		bridge, _, _ = strings.Cut(bridge, "}")
+		for _, n := range names.FindAllString(bridge, -1) {
+			if !given[n] {
+				t.Errorf("%s takes %s, which %s does not give", files[0], n, host)
+			}
+		}
+		for i, tok := range lazy.tokens {
+			if tok.val != "__S" || i+3 >= len(lazy.tokens) || lazy.tokens[i+1].val != "." {
+				continue
+			}
+			n, next := lazy.tokens[i+2].val, lazy.tokens[i+3].val
+			sets := strings.HasSuffix(next, "=") && next != "==" && next != "===" && next != "!=" && next != "!==" && next != "<=" && next != ">="
+			if sets = sets || next == "++" || next == "--"; !strings.Contains(state, "get "+n+"()") || (sets && !strings.Contains(state, "set "+n+"(")) {
+				t.Errorf("%s:%d uses __S.%s, which %s does not give (set: %v)", tok.file, tok.line, n, host, sets)
+			}
+		}
+	}
 }
 
 func TestTDZStaticGuardSelfTests(t *testing.T) {

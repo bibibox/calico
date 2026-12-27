@@ -94,7 +94,7 @@ const assert = require("assert/strict");
 
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const bundle = require("./scripts/web-bundle.cjs");
-const webAppSrc = bundle.readWebAppJS();
+const webAppSrc = bundle.readWebInlinedAppJS();
 const webThreadSrc = bundle.readWebAppThreadJS();
 const webCssSrc = bundle.readWebAppCSS();
 

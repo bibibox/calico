@@ -107,7 +107,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const bundle = require("./scripts/web-bundle.cjs");
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const panelsSrc = bundle.readWebAppPanelsJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const marker = "  boot();\n})();";

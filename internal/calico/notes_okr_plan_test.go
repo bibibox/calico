@@ -667,7 +667,7 @@ async function runSuite(label, appSrc) {
 (async () => {
   {
     const tgt = { label: "web/app.js", file: path.join(rootDir, "web", "app.js") };
-    await runSuite(tgt.label, require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAsset(tgt.file));
+    await runSuite(tgt.label, require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebInlinedAppJS(rootDir));
   }
   console.log("OK_NOTES_OKR_SCHEME_A");
 })().catch((err) => {

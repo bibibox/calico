@@ -26,7 +26,7 @@ const assert = require("assert");
 
 const webBundleRoot = path.resolve(path.dirname(process.argv[1]), "..");
 const webBundle = require(path.resolve(webBundleRoot, "scripts/web-bundle.cjs"));
-const appSrc = webBundle.readWebAsset(process.argv[1]);
+const appSrc = webBundle.readWebInlinedAppJS(webBundleRoot);
 const threadSrc = webBundle.readWebAppThreadJS(webBundleRoot);
 const i18nSrc = fs.readFileSync(process.argv[2], "utf8");
 const cssSrc = webBundle.readWebAsset(process.argv[3]);

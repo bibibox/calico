@@ -807,7 +807,7 @@ const assert = require("assert/strict");
 
 const rootDir = process.argv[1];
 const bundle = require(path.resolve(rootDir, "scripts/web-bundle.cjs"));
-const appSrc = bundle.readWebAppJS(rootDir);
+const appSrc = bundle.readWebInlinedAppJS(rootDir);
 const cssSrc = bundle.readWebAppCSS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 

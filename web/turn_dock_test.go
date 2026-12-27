@@ -14,7 +14,7 @@ import (
 func TestWrapUpBox(t *testing.T) {
 	t.Parallel()
 	tmpJS := filepath.Join(t.TempDir(), "app.js")
-	if err := os.WriteFile(tmpJS, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(tmpJS, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runNodeScript(t, ".", `
@@ -103,7 +103,7 @@ func TestTurnDock(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "13-worker-timeline.js", "  function tlIsPlanToolName(", "  function tlActiveLiveHeadline(") +
 		projJSCut(t, "12b-agent-chat-stream.js", "  function paneRun(", "") +
-		cutJS(t, "18-worker-drawer.js", "  function parseWorkerTodoMsg(", "  function extractWorkerTodos(") + projJSCut(t, "12f-turn-dock.js", "  const TURN_PLAN_TOOL", "")
+		cutJS(t, "18a-worker-drawer-stub.js", "  function parseWorkerTodoMsg(", "  // The worker run live") + projJSCut(t, "12f-turn-dock.js", "  const TURN_PLAN_TOOL", "")
 	if out, err := runNodeScript(t, "", `
 const assert = require("node:assert/strict"), vm = require("node:vm");
 const els = {}, saved = {}, calls = [], sent = [], said = [], did = [];

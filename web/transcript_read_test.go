@@ -20,7 +20,8 @@ let finished = false;
 process.on("exit", () => { if (!finished) { console.error("the test did not run to its end"); process.exitCode = 1; } });
 
 const h01 = fs.readFileSync("js/01-auth-state-notify.js", "utf8");
-const h11 = fs.readFileSync("js/11a-ext-history.js", "utf8"), h18 = fs.readFileSync("js/18-worker-drawer.js", "utf8");
+const h11 = fs.readFileSync("js/11a-ext-history.js", "utf8"), h18 = fs.readFileSync("js/18-worker-drawer.js", "utf8").replaceAll("__S.", "");
+const h18a = fs.readFileSync("js/18a-worker-drawer-stub.js", "utf8");
 const h12b = fs.readFileSync("js/12b-agent-chat-stream.js", "utf8"), h12c = fs.readFileSync("js/12c-agent-thread-render.js", "utf8");
 const h12d = fs.readFileSync("js/12d-session-card.js", "utf8");
 const cut = (src, from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return src.slice(i, j); };
@@ -53,8 +54,8 @@ const ctx = vm.createContext({
 });
 vm.runInContext(cut(h01, "  // A link let go", "  let sup = {")
   + cut(h11, "  // ── a log's read, shared", "  // ── project sessions")
-  + cut(h18, "  // A Hub let go (01's releaseHub)", "  const WD_MOBILE_TAIL_GROUPS")
-  + cut(h18, "  function normTranscriptKind(", "  function makeWorkerTranscriptTarget(")
+  + cut(h18a, "  // A Hub let go (01's releaseHub)", "  const wdMoreState")
+  + cut(h18a, "  function normTranscriptKind(", "  // An outside session's listing") + cut(h18, "  function wdTranscriptCacheKey(", "  function makeWorkerTranscriptTarget(")
   + cut(h18, "  // Its log through 11a's shared read", "  function prefetchWdHistory(")
   + cut(h12b, "  const earlierCursor = ", "  function earlierRowHTML(")
   + cut(h12b, "  function resetEarlier(", "  document.addEventListener(\"scroll\"")

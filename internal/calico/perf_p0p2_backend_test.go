@@ -232,7 +232,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 
 function makeClassList(el) {

@@ -42,7 +42,7 @@ func TestLiveAskFold(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	js, cssPath := filepath.Join(dir, "app.js"), filepath.Join(dir, "app.css")
-	if err := os.WriteFile(js, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(js, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(cssPath, AppCSS(), 0o600); err != nil {
@@ -219,7 +219,7 @@ assert.ok(css.includes(".live > .ask.is-folded > :not(.ask-head),\n.live > .ask.
 func TestDraftImagePreview(t *testing.T) {
 	t.Parallel()
 	js := filepath.Join(t.TempDir(), "app.js")
-	if err := os.WriteFile(js, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(js, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	thread, err := os.ReadFile("js/17-thread-drawer.js")

@@ -13,12 +13,12 @@ import (
 func TestPaneViewAndWorkerDrawerActions(t *testing.T) {
 	t.Parallel()
 	src := ""
-	for _, f := range []string{"00b-session-commands.js", "01-auth-state-notify.js", "12-agent-view.js", "18-worker-drawer.js", "20-input-menus-boot.js", "04-calico-chat.js"} {
+	for _, f := range []string{"00b-session-commands.js", "01-auth-state-notify.js", "12-agent-view.js", "18-worker-drawer.js", "18a-worker-drawer-stub.js", "20-input-menus-boot.js", "04-calico-chat.js"} {
 		b, err := rawFS.ReadFile("js/" + f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		src += string(b)
+		src += strings.ReplaceAll(string(b), "__S.", "")
 	}
 	cut := func(from, until string) string {
 		i := strings.Index(src, from)
@@ -32,7 +32,7 @@ func TestPaneViewAndWorkerDrawerActions(t *testing.T) {
 		cut("  function rowHub(", "  // ───────────────────────────── auth") +
 		cut("  const NO_ACTS = ", "  // A linked Hub's lists come straight") +
 		cut("  const isKnownAgentPane = ", "  function applyMode()") +
-		cut("  function wdActs() {", "  function syncWorkerComposerUI()") +
+		cut("  function wdActs() {", "  function syncWorkerComposerUI()") + cut("  function wdRun() {", "  function normTranscriptKind(") +
 		cut("  const SEQ = {", "  const sendKeys = ") +
 		cut("  function liveWorkerOf(", "  // A live worker's handle") +
 		paneViewChecks

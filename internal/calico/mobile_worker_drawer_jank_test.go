@@ -15,7 +15,7 @@ const assert = require("assert/strict");
 
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const threadSrc = bundle.readWebAppThreadJS();
 const allAppSrc = bundle.readWebAllAppJS();
 

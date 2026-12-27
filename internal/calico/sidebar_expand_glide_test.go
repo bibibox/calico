@@ -23,7 +23,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 
 // ─── 1. Static CSS contracts ───
 {

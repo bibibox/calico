@@ -1,5 +1,4 @@
-  // ───────────────────────────── Calico-dispatched worker live task drawer (3rd mode of unified right drawer)
-  const wdDrawer = $("#worker-drawer");
+  // ───────────────────────────── Calico-dispatched worker live task drawer (/app-worker.js; 3rd mode of unified right drawer)
   const wdScrim = $("#worker-scrim");
   const wdTitleEl = $("#wd-title");
   const wdKindEl = $("#wd-kind");
@@ -7,7 +6,6 @@
   const wdRoleEl = $("#wd-role");
   const wdStatusEl = $("#wd-status");
   const wdErrBanner = $("#wd-err-banner");
-  const wdModelEl = $("#wd-model");
   const wdCwdEl = $("#wd-cwd");
   const wdPopoutBtn = $("#wd-popout");
   const wdWidenBtn = $("#wd-widen");
@@ -46,9 +44,6 @@
   const wdThreadBtn = $("#wd-thread-btn");
   const wdInterruptBtn = $("#wd-interrupt");
   const wdStopBtn = $("#wd-stop-session");
-  const wdViewerEl = $("#wd-viewer");
-  const wdThreadEl = $("#wd-thread");
-  if (wdThreadEl) wdThreadEl._live = workerLiveCtx; // its tail is the open worker's
   const wdLiveEl = $("#wd-live");
   const wdScreenEl = $("#wd-screen");
   const wdLogEl = $("#wd-log");
@@ -75,53 +70,16 @@
   let wdTodosState = null;
   let wdWorkingNoteTail = "";
   let wdWorkingNoteActive = false;
-
-  let wdStream = null; // the terminal's; its chat is a view on the pane's feed (11-chat-feed)
   let wdHideTimer = 0;
   let wdSkelTimer = 0;
   let wdSeq = 0;
-  let wdLastLive = null;
   let wdPendingLive = null;
   let wdPrewarmTimer = 0;
   const wdLiveCache = new Map();
   let wdRead = null; // the drawer's read of an ended log (loadWdHistory), let go with its stream (closeWorkerDrawerStream)
-  const wdHistoryEarlier = new Map();
-  const wdHistoryFetchedAt = new Map();
   const wdWorkerDetailCache = new Map();
   const wdWorkerDetailInflight = new Map();
   const WD_SWITCH_SKEL_DELAY_MS = 200;
-  function keepWdEarlier(cacheKey, earlier) {
-    if (!cacheKey) return;
-    const val = Number(earlier) || 0;
-    wdHistoryEarlier.delete(cacheKey);
-    if (val > 0) {
-      wdHistoryEarlier.set(cacheKey, val);
-      while (wdHistoryEarlier.size > 24) wdHistoryEarlier.delete(wdHistoryEarlier.keys().next().value);
-    }
-  }
-  // A Hub let go (01's releaseHub): what its logs left here, by any view's key its ids or machines mark ("!" + key, as
-  // 00's tagged), goes with it: log, plan, pages and freshness. Other Hubs' and this Hub's stay. So do the reads its
-  // chats still wait on, by their key or address (its mark the same, never by the Hubs linked now): a page back (its
-  // paging starts over, as for another transcript), the list of my messages, a run's steps. Their answers land nowhere.
-  function dropHubThreads(key) {
-    const ofHub = (k) => !!k && k.split("!").slice(1).some((s) => s.startsWith(key) && /^([:/?#&]|$)/.test(s.slice(key.length)));
-    const via = (url) => !!url && ofHub(decodeURIComponent(url));
-    for (const m of [threadCache, threadPlanCache, threadEarlierCache, wdHistoryEarlier, wdHistoryFetchedAt]) {
-      for (const k of m.keys()) if (ofHub(k)) m.delete(k);
-    }
-    for (const el of ["#thread", "#wd-thread", "#x-thread"].map((s) => $(s))) {
-      if (!el) continue;
-      if (el._earlierURL && (ofHub(el._earlierIdentity) || via(el._earlierURL(1)))) {
-        const id = el._earlierIdentity;
-        el._earlierIdentity = "";
-        resetEarlier(el, el._earlierURL, id);
-        syncEarlierRow(el, "none");
-      }
-      const card = sessCardOf(el);
-      if (card && via(card.ovURL)) clearSessCard(card);
-      if (el._workSteps && el._workURL && via(el._workURL({ block: "" }))) el._workSteps = new Map();
-    }
-  }
   const WD_MOBILE_TAIL_GROUPS = 8;
   const WD_DESKTOP_TAIL_GROUPS = 2;
   function wdMobileTailGroups() {
@@ -155,12 +113,10 @@
     }
     return first.length > 28 ? first.slice(0, 28).trimEnd() + "…" : first;
   }
-  const wdMoreState = { cwdText: "", rawCwd: "" };
   let wdLastStatusCtx = null;
   let wdComposerCtrl = null;
   // Whose draft the drawer's composer shows (its scope): syncWdDraftKey, as it opens on a target and on each refresh.
   let wdDraftKey = "";
-  let wdTerm = null;
   let wdSize = { cols: 0, rows: 0 };
   let wdPrevScreenLines = null;
   let wdPendingScreen = null;
@@ -175,14 +131,14 @@
 
   const setWorkerW = (w) => {
     const px = Math.round(w);
-    _lastWorkerW = px;
+    __S._lastWorkerW = px;
     if (wdDrawer) wdDrawer.style.setProperty("--drawer-w", px + "px");
     setAppDrawerW(px);
   };
   const workerMax = () => drawerDragMaxW();
   function syncWorkerWidenUI() {
     const desktop = isDesktopDrawerViewport();
-    const on = !!(activeWorkerKey && drawerWide && desktop);
+    const on = !!(__S.activeWorkerKey && __S.drawerWide && desktop);
     const lbl = on ? tx("drawer.restoreWidth", "还原宽度") : tx("drawer.widen", "拓宽抽屉");
     if (wdWidenBtn) {
       wdWidenBtn.setAttribute("aria-pressed", on ? "true" : "false");
@@ -204,64 +160,6 @@
     }
     setWorkerW(unifiedDrawerW(overrideSideW));
     syncWorkerWidenUI();
-  }
-  function formatLocalizedStepText(raw) {
-    const s = String(raw || "").trim();
-    if (!s) return "";
-    return s.replace(/\b(\d+)\s*\/\s*(\d+)\s*steps?\b/gi, (_, d, tot) =>
-      tx("worker.todoSteps", "{done}/{total} 步", { done: d, total: tot }),
-    );
-  }
-  function parseWorkerTodoMsg(m) {
-    if (!m || m.kind !== "tool" || !tlIsPlanToolName(m.name)) return null;
-    const items = [];
-    const detail = String(m.detail || "").trim();
-    if (detail) {
-      for (const rawLine of detail.split("\n")) {
-        const ln = rawLine.trim();
-        const mm = ln.match(/^\[(x|>| |-|!)\]\s+(.+)$/i);
-        if (!mm) continue;
-        const mark = mm[1].toLowerCase();
-        const status = mark === "x" ? "done"
-          : mark === ">" ? "active"
-          : mark === "-" ? "skipped"
-          : mark === "!" ? "failed"
-          : "pending";
-        items.push({ title: mm[2].trim(), status });
-      }
-    }
-    if (!items.length) {
-      const rawJson = String(m.detail || m.input || "").trim();
-      if (rawJson.startsWith("{") || rawJson.startsWith("[")) {
-        try {
-          const parsed = JSON.parse(rawJson);
-          const arr = Array.isArray(parsed) ? parsed : (parsed?.steps || parsed?.todos || parsed?.plan || parsed?.items);
-          if (Array.isArray(arr)) {
-            for (const s of arr) {
-              if (!s || typeof s !== "object") continue;
-              const st = String(s.status || "").toLowerCase();
-              const title = String(s.title || s.content || s.step || s.activeForm || "").trim();
-              if (!title) continue;
-              const status = (st === "done" || st === "completed") ? "done"
-                : (st === "in_progress" || st === "running" || st === "active") ? "active"
-                : (st === "skipped" || st === "cancelled" || st === "canceled") ? "skipped"
-                : (st === "failed" || st === "error") ? "failed"
-                : "pending";
-              items.push({ title, status });
-            }
-          }
-        } catch {}
-      }
-    }
-    if (!items.length) return null;
-    const done = items.filter((it) => it.status === "done").length;
-    const activeIdx = items.findIndex((it) => it.status === "active");
-    const total = items.length;
-    const displayStep = activeIdx >= 0 ? activeIdx + 1 : done;
-    const activeTitle = activeIdx >= 0
-      ? items[activeIdx].title
-      : (done >= total ? tx("worker.todoAllDone", "全部步骤已完成") : (items[0]?.title || ""));
-    return { items, done, total, displayStep, activeTitle };
   }
   function extractWorkerTodos(msgs, fallbackPlan = null) {
     if (Array.isArray(msgs) && msgs.length) {
@@ -298,7 +196,7 @@
     return { label, fullTitle };
   }
   function setWdTodoOpen(open) {
-    const want = !!(open && wdTodosState?.items?.length && !wdComposerOpen);
+    const want = !!(open && wdTodosState?.items?.length && !__S.wdComposerOpen);
     if (!want) wdTodoSheetEl?._cancelSheetDrag?.();
     wdDockWrapEl?.classList?.toggle?.("is-todo-open", want);
     wdTodoTriggerEl?.setAttribute?.("aria-expanded", want ? "true" : "false");
@@ -318,7 +216,7 @@
       setText(wdPeekNoteEl, (past.cmd ? tx("sess.cmds", "后台命令") : tx("sess.subs", "子 agent")) + " · " + tx("ext.readonly", "只读"));
       return;
     }
-    const paneMatch = wdPaneId ? find(wdPaneId) : null;
+    const paneMatch = __S.wdPaneId ? find(__S.wdPaneId) : null;
     const liveAgent = ctxLiveAgent || (paneMatch?.is_agent ? paneMatch : null);
     const effStatus = resolveEffectiveWorkerStatus(supW, paneMatch);
     const isEnded = !paneMatch || !!supW?.ended || effStatus === "gone" || effStatus === "stopped" || effStatus === "failed" || (!liveAgent && effStatus === "shell");
@@ -334,7 +232,7 @@
       return;
     }
     const stop = stopKind(effStatus, paneMatch, supW);
-    const liveNotAsking = !!(wdLastLive && wdLastLive.status === "blocked" && (wdLastLive.asking === false || wdLastLive.ask_silenced === true));
+    const liveNotAsking = !!(__S.wdLastLive && __S.wdLastLive.status === "blocked" && (__S.wdLastLive.asking === false || __S.wdLastLive.ask_silenced === true));
     if (effStatus === "blocked" && isAgentPendingAskVisible(paneMatch) && !liveNotAsking) {
       wdWorkingNoteActive = false;
       const msg = stop === "quota" ? tx("worker.peekQuota", "额度已满 · 请在上方选择")
@@ -348,7 +246,7 @@
       }
       return;
     }
-    if (wdWorkingNoteActive && effStatus !== "working" && effStatus !== "starting" && wdLastLive?.status !== "working") {
+    if (wdWorkingNoteActive && effStatus !== "working" && effStatus !== "starting" && __S.wdLastLive?.status !== "working") {
       wdWorkingNoteActive = false;
       wdWorkingNoteTail = "";
     }
@@ -417,7 +315,7 @@
       renderWdPeekNote();
       return;
     }
-    paintTodos(wdTodosState, !!wdPaneId && !!find(wdPaneId), { count: wdTodoCountEl, cur: wdTodoCurEl, arc: wdTodoRingArcEl, list: wdTodoListEl });
+    paintTodos(wdTodosState, !!__S.wdPaneId && !!find(__S.wdPaneId), { count: wdTodoCountEl, cur: wdTodoCurEl, arc: wdTodoRingArcEl, list: wdTodoListEl });
     renderWdPeekNote();
     syncWdStatusLine();
   }
@@ -426,7 +324,7 @@
   // word holds only as far as its pane's, as listed now, bears each out: the Worker list, apart and maybe older,
   // never opens sending, keys or answers to a pane gone stale or no longer taking them.
   function wdActs() {
-    const p = wdPaneId ? find(wdPaneId) : null;
+    const p = __S.wdPaneId ? find(__S.wdPaneId) : null;
     if (!p) return NO_ACTS;
     const w = wdRun(), pa = actsOf(p);
     if (!w) return pa;
@@ -434,14 +332,8 @@
     for (const [k, v] of Object.entries(actsOf(w))) if (v && (k === "read" || pa[k])) out[k] = v;
     return out;
   }
-  // The worker run live on the drawer's pane, if any; what the drawer sends there names it (paneCmd's worker_id,
-  // worker_run), taken as the user acts (wdCmd).
-  function wdRun() {
-    const w = resolveWorkerContext().supW;
-    return w && !w.ended && w.pane_id === wdPaneId ? w : null;
-  }
   function wdCmd() {
-    return paneCmd(find(wdPaneId), wdRun());
+    return paneCmd(find(__S.wdPaneId), wdRun());
   }
   // The composer's draft scope: the worker run live on the drawer's pane, else the pane's run as listed, each run its
   // own; set as the drawer opens and on each refresh (syncWorkerComposerUI). A run changed under the open drawer parks
@@ -449,8 +341,8 @@
   // named where none was (opened on a stand-in, or on the pane run it rides) takes the draft along; none named for now
   // (its pane away, the Worker list behind) keeps the shown one.
   function syncWdDraftKey(opening = false) {
-    if (!activeWorkerKey) return;
-    const r = wdRun()?.worker_run, b = (wdPaneId && find(wdPaneId)?.binding) || "", pk = activeWorkerKey + "#";
+    if (!__S.activeWorkerKey) return;
+    const r = wdRun()?.worker_run, b = (__S.wdPaneId && find(__S.wdPaneId)?.binding) || "", pk = __S.activeWorkerKey + "#";
     const k = r ? "wr:" + r : pk + b;
     if (!opening && (k === wdDraftKey || (!r && (!b || wdDraftKey.startsWith("wr:"))))) return;
     const carry = !opening && (wdDraftKey === pk || wdDraftKey === pk + b) ? wdComposerCtrl?.take(wdDraftKey) : null;
@@ -462,7 +354,7 @@
     syncWdDraftKey();
     const a = wdActs(), isLive = !!(a.send || a.terminal);
     syncAskActs(wdLiveEl, !!a.approve); // on each drawer refresh (syncWorkerDrawerMeta), whatever the card's HTML
-    const showComposer = isLive && wdComposerOpen;
+    const showComposer = isLive && __S.wdComposerOpen;
     if (showComposer) setWdTodoOpen(false);
     if (wdComposerEl) wdComposerEl.hidden = !showComposer;
     if (wdPeekFootEl) wdPeekFootEl.hidden = showComposer;
@@ -483,10 +375,6 @@
     const hasText = !!String(wdInputEl.value || "").trim();
     const hasFiles = !!(wdComposerEl?._files?.length);
     wdSendBtn.disabled = !!sending || (!hasText && !hasFiles);
-  }
-  function normTranscriptKind(kind) {
-    const k = String(kind || "").trim().toLowerCase();
-    return k === "antigravity" ? "agy" : k === "cursor-agent" ? "cursor" : k === "oh-my-pi" ? "omp" : k;
   }
   function wdTranscriptCacheKey(target) {
     if (!target) return "";
@@ -569,21 +457,21 @@
       let html = `<div class="msg assistant">${md(rep)}</div>`;
       if (errTxt && !rep.includes(errTxt)) html += `<div class="msg assistant">${md("⚠ " + errTxt)}</div>`;
       wdThreadEl.innerHTML = html;
-      wdThreadEl._renderedWorkerKey = activeWorkerKey || "";
+      wdThreadEl._renderedWorkerKey = __S.activeWorkerKey || "";
       hydrateRichContent(wdThreadEl);
     } else if (errTxt) {
       const briefHtml = rawTask ? renderWorkerTaskBriefHtml(rawTask, wdThreadEl, { startupAutoExpand: false }) : "";
       wdThreadEl._hasTaskBriefFold = !!briefHtml;
       wdThreadEl._taskBriefPreview = rawTask ? (extractCleanIntent(rawTask) || firstCleanThreadLine(rawTask) || "") : "";
       wdThreadEl.innerHTML = briefHtml + `<div class="msg assistant">${md("⚠ " + errTxt)}</div>`;
-      wdThreadEl._renderedWorkerKey = activeWorkerKey || "";
+      wdThreadEl._renderedWorkerKey = __S.activeWorkerKey || "";
       hydrateRichContent(wdThreadEl);
     } else if (rawTask) {
       const briefHtml = renderWorkerTaskBriefHtml(rawTask, wdThreadEl, { startupAutoExpand: false });
       wdThreadEl._hasTaskBriefFold = !!briefHtml;
       wdThreadEl._taskBriefPreview = extractCleanIntent(rawTask) || firstCleanThreadLine(rawTask) || "";
       wdThreadEl.innerHTML = briefHtml + `<div class="thread-empty">${esc(emptyErrMsg || tx("worker.endedNoHist", "该任务已结束，暂无可读取的历史会话记录。"))}</div>`;
-      wdThreadEl._renderedWorkerKey = activeWorkerKey || "";
+      wdThreadEl._renderedWorkerKey = __S.activeWorkerKey || "";
       if (briefHtml) hydrateRichContent(wdThreadEl);
     } else {
       wdThreadEl.innerHTML = `<div class="thread-empty">${esc(emptyErrMsg || tx("worker.endedNoHist", "该任务已结束，暂无可读取的历史会话记录。"))}</div>`;
@@ -643,24 +531,13 @@
   // A read landed: the drawer showing one of this card's sub-agents takes its row as now; while it runs (or
   // as it settles) the drawer reads its log again, unless I scrolled up there to read.
   function syncSessSubDrawer(card) {
-    const t = activeWorkerKey ? sessSubTargets.get(wdHistId) : null, what = t?.cmd ? "cmd" : "sub";
+    const t = __S.activeWorkerKey ? sessSubTargets.get(__S.wdHistId) : null, what = t?.cmd ? "cmd" : "sub";
     const row = t?.card === card ? (what === "cmd" ? card.ov?.commands : card.ov?.subagents)?.find((s) => s.id === t[what].id) : null;
     if (!row) return;
     const was = t[what].status, wasAt = t[what].changed_at; // resumed and done again between two reads: its time moved
     t[what] = row;
     syncWorkerDrawerMeta({ skipThreadRedraw: true });
     if (was !== row.status || wasAt !== row.changed_at || (row.status === "running" && wdThreadEl?._trackedAtBottom !== false)) refreshSessSubDrawer(t);
-  }
-  // An outside session's listing said it ended or went on again: its card (and the drawer showing one of its
-  // sub-agents) says so, and one going on is read again.
-  function syncSessCardEnded(card) {
-    const ended = sessEnded(card);
-    if (!card?.ovURL || ended === card.endedSeen) return;
-    card.endedSeen = ended;
-    renderSessOverview(card);
-    if (activeWorkerKey && sessSubTargets.get(wdHistId)?.card === card) syncWorkerDrawerMeta();
-    if (ended) sessHold(card); // nothing pending for it: no retry, no read asked meanwhile
-    else void fetchSessOverview(card); // a card paused or gone stays so
   }
   // One read of a sub-agent's log at a time, its first as the drawer opens too (a read begun aborts the one
   // before): one asked meanwhile runs once it is back, if the drawer still shows that sub-agent. A read again
@@ -669,12 +546,12 @@
     if (t.reading) { t.again = true; return t.reading; }
     t.reading = Promise.resolve(loadWdHistory(t, null, { ...opts, _subRead: true })).finally(() => {
       t.reading = null;
-      if (t.again && activeWorkerKey && wdHistId === t.id) { t.again = false; refreshSessSubDrawer(t); }
+      if (t.again && __S.activeWorkerKey && __S.wdHistId === t.id) { t.again = false; refreshSessSubDrawer(t); }
     });
     return t.reading;
   }
   function resolveWorkerContext() {
-    return resolveWorkerContextFor(wdWorkerName, wdPaneId, wdHistId, wdArchiveOnly);
+    return resolveWorkerContextFor(__S.wdWorkerName, __S.wdPaneId, __S.wdHistId, __S.wdArchiveOnly);
   }
   // A background command in the drawer, read-only as plain text: what it runs, then the end of what it wrote
   // (said so when only its end shows). No chat here: its messages none, nothing to draw again.
@@ -686,7 +563,7 @@
     } catch (err) {
       r = { error: err.message || tx("worker.histUnavailable", "暂时读不到历史记录") };
     }
-    if (seq !== wdSeq || !activeWorkerKey || wdHistId !== t.id || !wdThreadEl) return;
+    if (seq !== wdSeq || !__S.activeWorkerKey || __S.wdHistId !== t.id || !wdThreadEl) return;
     const sc = scroller(wdThreadEl), atEnd = !wdThreadEl._cmdShown || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 24;
     resetWdChatStateOnly();
     wdThreadEl._msgs = []; wdThreadEl._redraw = null; wdThreadEl._awaitingLoad = false; wdThreadEl._cmdShown = t.id;
@@ -703,7 +580,7 @@
     if (!cacheKey || !target?.session || !target?.kind) return Promise.resolve(null);
     const q = new URLSearchParams({ kind: target.kind, session: target.session, cwd: target.cwd || "" });
     if (target.machine) q.set("machine", target.machine);
-    const hub = target.hub ? (hubs.find((h) => h.key === target.hub) || null) : null;
+    const hub = target.hub ? (__S.hubs.find((h) => h.key === target.hub) || null) : null;
     return (target.url ? api(target.url, { signal }) : readTranscript(q, { hub, signal })).then((r) => { // a sub-agent's: its own read
       const nextMsgs = r?.messages || [];
       const nextEarlier = r?.earlier || 0;
@@ -768,11 +645,11 @@
   function isKnownAgentWorker(ctx = null) {
     const c = ctx || resolveWorkerContext();
     if (c?.liveAgent?.is_agent || c?.livePane?.is_agent || isActiveWorker(c?.supW)) return true;
-    const wName = c?.workerName !== undefined ? c.workerName : wdWorkerName;
+    const wName = c?.workerName !== undefined ? c.workerName : __S.wdWorkerName;
     return !!(wName && !c?.supW && !c?.past);
   }
   function isWdShell() {
-    const v = wdPaneId ? find(wdPaneId) : null;
+    const v = __S.wdPaneId ? find(__S.wdPaneId) : null;
     if (!v || v.is_agent) return false;
     if (isKnownAgentWorker()) return false;
     return true;
@@ -994,12 +871,6 @@
     if (wdMpInfo && wdMpInfo.hidden !== !hasInfo) wdMpInfo.hidden = !hasInfo;
     syncWdMoreSep();
   }
-  function curWdMode() {
-    if (!wdPaneId || !find(wdPaneId)) return "chat";
-    if (isWdShell()) return prefs.devMode() ? (wdMode === "chat" ? "screen" : wdMode) : "screen";
-    if (prefs.devMode()) return wdMode;
-    return wdPeekMode === "screen" ? "screen" : "chat";
-  }
   function wdCloseTarget(ctx = null) {
     const c = ctx || resolveWorkerContext();
     const activePane = c.liveAgent || (!c.past ? c.livePane : null);
@@ -1008,7 +879,7 @@
     if (!isManaged && !activePane.workspace_id) return null;
     return {
       pane: activePane,
-      paneId: activePane.pane_id || wdPaneId || "",
+      paneId: activePane.pane_id || __S.wdPaneId || "",
       worker: isManaged ? c.supW.name : "",
       supW: isManaged ? c.supW : null,
       workspaceId: activePane.workspace_id || "",
@@ -1041,9 +912,9 @@
   }
   function applyWdModeUI() {
     const m = curWdMode();
-    const isLive = !!wdPaneId && !!find(wdPaneId);
+    const isLive = !!__S.wdPaneId && !!find(__S.wdPaneId);
     // Keep the top header strictly 2 lines in default chat view; show mode switch bar only when viewing screen/log.
-    const showModeBar = isLive && m !== "chat" && (prefs.devMode() || (!isWdShell() && wdPeekMode === "screen"));
+    const showModeBar = isLive && m !== "chat" && (prefs.devMode() || (!isWdShell() && __S.wdPeekMode === "screen"));
     if (wdViewerEl) wdViewerEl.dataset.mode = m;
     if (wdJumpBtn && m === "chat") wdJumpBtn.hidden = true;
     if (wdModeSegEl) {
@@ -1094,28 +965,13 @@
     wdDrawer?.querySelector?.(".wd-top")?.classList?.toggle("has-bar", !!showModeBar);
     syncWdSummaryBar();
   }
-  function syncDevModeUI() {
-    if (!prefs.devMode()) detailPeekMode = "";
-    const viewerEl = $("#viewer");
-    const prevPaneMode = viewerEl?.dataset?.mode || "";
-    applyMode();
-    if (view === "pane" && current && viewerEl?.dataset?.mode !== prevPaneMode) {
-      closeStream(); resetChat(); resetScreen(); openStream();
-    }
-    if (!prefs.devMode()) wdPeekMode = "";
-    const prevWdMode = wdViewerEl?.dataset?.mode || "";
-    applyWdModeUI();
-    if (activeWorkerKey && wdPaneId && wdViewerEl?.dataset?.mode !== prevWdMode) {
-      openWorkerDrawerStream();
-    }
-  }
   function closeWorkerDrawerStream(opts = {}) {
     leaveChatFeed(wdThreadEl);
     clearStartupFallback(wdThreadEl);
     clearTimeout(wdSkelTimer);
     wdSkelTimer = 0;
-    if (wdStreamRetryTimer) { clearTimeout(wdStreamRetryTimer); wdStreamRetryTimer = 0; }
-    if (!opts.keepRetryAttempt) wdStreamRetryAttempt = 0;
+    if (__S.wdStreamRetryTimer) { clearTimeout(__S.wdStreamRetryTimer); __S.wdStreamRetryTimer = 0; }
+    if (!opts.keepRetryAttempt) __S.wdStreamRetryAttempt = 0;
     wdScreenSeq++;
     wdScreenWriting = false;
     wdScreenQueuedFrame = null;
@@ -1123,26 +979,26 @@
       cancelAnimationFrame(wdScreenScrollRAF);
       wdScreenScrollRAF = 0;
     }
-    wdStream?.close();
-    wdStream = null;
+    __S.wdStream?.close();
+    __S.wdStream = null;
     wdRead?.abort();
     wdRead = null;
-    wdTerm?.blur?.();
+    __S.wdTerm?.blur?.();
   }
   function attachWdStreamRecovery(es, id, modeName) {
     es.onopen = () => {
-      if (wdStream === es) wdStreamRetryAttempt = 0;
+      if (__S.wdStream === es) __S.wdStreamRetryAttempt = 0;
     };
     es.onerror = async () => {
-      if (wdStream !== es || es.readyState !== esClosedState()) return;
+      if (__S.wdStream !== es || es.readyState !== esClosedState()) return;
       try { await api("/api/session"); } catch {}
-      if (wdStream !== es || isLoginVisible() || !activeWorkerKey || wdPaneId !== id || curWdMode() !== modeName) return;
-      if (wdStreamRetryTimer) return;
-      const delay = Math.min(15000, 1500 * Math.pow(2, Math.min(wdStreamRetryAttempt, 3)));
-      wdStreamRetryAttempt++;
-      wdStreamRetryTimer = setTimeout(() => {
-        wdStreamRetryTimer = 0;
-        if (wdStream === es && !isLoginVisible() && !document.hidden && activeWorkerKey && wdPaneId === id && curWdMode() === modeName) {
+      if (__S.wdStream !== es || isLoginVisible() || !__S.activeWorkerKey || __S.wdPaneId !== id || curWdMode() !== modeName) return;
+      if (__S.wdStreamRetryTimer) return;
+      const delay = Math.min(15000, 1500 * Math.pow(2, Math.min(__S.wdStreamRetryAttempt, 3)));
+      __S.wdStreamRetryAttempt++;
+      __S.wdStreamRetryTimer = setTimeout(() => {
+        __S.wdStreamRetryTimer = 0;
+        if (__S.wdStream === es && !isLoginVisible() && !document.hidden && __S.activeWorkerKey && __S.wdPaneId === id && curWdMode() === modeName) {
           openWorkerDrawerStream({ preserve: true, _isRetry: true });
         }
       }, delay);
@@ -1230,14 +1086,14 @@
     }
     wdThreadEl._fresh = true;
     wdThreadEl._trackedAtBottom = true;
-    wdLastLive = null; wdShowRaw = false;
+    __S.wdLastLive = null; wdShowRaw = false;
   }
   function resetWdScreen() {
-    closeTermLinkMenu?.();
+    __S.closeTermLinkMenu?.();
     wdScreenSeq++;
     wdScreenWriting = false;
     wdScreenQueuedFrame = null;
-    preXtermWdFrame = null;
+    __S.preXtermWdFrame = null;
     if (wdScreenScrollRAF && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(wdScreenScrollRAF);
       wdScreenScrollRAF = 0;
@@ -1250,9 +1106,9 @@
     wdScreenCursorOffBottom = false;
     wdSize = { cols: 0, rows: 0 };
     if (wdJumpBtn) wdJumpBtn.hidden = true;
-    if (wdTerm) {
-      termFrameWraps.delete(wdTerm);
-      wdTerm.reset();
+    if (__S.wdTerm) {
+      termFrameWraps.delete(__S.wdTerm);
+      __S.wdTerm.reset();
       if (wdScreenEl) { wdScreenEl.scrollTop = 0; wdScreenEl.scrollLeft = 0; }
     }
   }
@@ -1260,7 +1116,7 @@
   const isWdSlidePending = () => !isDesktopDrawerViewport() && !!wdDrawer?._slideSettleAt && wdDrawer._slideSettleAt > performance.now() + 16;
   const isWdSheetAnimating = () => !isDesktopDrawerViewport() && (!!wdDrawer?.classList?.contains("is-sheet-opening") || isWdSlidePending());
   const wdScreenNearBottom = () => {
-    const buf = wdTerm?.buffer?.active;
+    const buf = __S.wdTerm?.buffer?.active;
     if (buf) return (buf.baseY - buf.viewportY) <= 2;
     return !wdScreenEl || (wdScreenEl.scrollHeight - wdScreenEl.scrollTop - wdScreenEl.clientHeight < 40);
   };
@@ -1278,94 +1134,94 @@
     const padY = cs ? ((parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)) : 0;
     const avail = el.clientHeight - padY;
     if (avail <= 0) return fallback;
-    const cellH = skipCachedCellH ? 0 : (wdTerm?._core?._renderService?.dimensions?.css?.cell?.height || 0);
-    const fs = fontSizeHint || wdTerm?.options?.fontSize || 12;
-    const estH = cellH > 4 ? cellH : Math.max(10, Math.ceil(fs * (wdTerm?.options?.lineHeight || 1.15) * 1.18));
+    const cellH = skipCachedCellH ? 0 : (__S.wdTerm?._core?._renderService?.dimensions?.css?.cell?.height || 0);
+    const fs = fontSizeHint || __S.wdTerm?.options?.fontSize || 12;
+    const estH = cellH > 4 ? cellH : Math.max(10, Math.ceil(fs * (__S.wdTerm?.options?.lineHeight || 1.15) * 1.18));
     return Math.max(TERM_MIN_ROWS, Math.min(TERM_MAX_ROWS, Math.floor(avail / estH)));
   }
   function applyWdTermFontSize(fs) {
-    if (!wdTerm || wdTerm.options.fontSize === fs) return { fsChanged: false, cellStale: false };
-    const prevCellH = wdTerm._core?._renderService?.dimensions?.css?.cell?.height || 0;
-    wdTerm.options.fontSize = fs;
-    try { wdTerm._core?._charSizeService?.measure?.(); } catch {}
-    const nextCellH = wdTerm._core?._renderService?.dimensions?.css?.cell?.height || 0;
+    if (!__S.wdTerm || __S.wdTerm.options.fontSize === fs) return { fsChanged: false, cellStale: false };
+    const prevCellH = __S.wdTerm._core?._renderService?.dimensions?.css?.cell?.height || 0;
+    __S.wdTerm.options.fontSize = fs;
+    try { __S.wdTerm._core?._charSizeService?.measure?.(); } catch {}
+    const nextCellH = __S.wdTerm._core?._renderService?.dimensions?.css?.cell?.height || 0;
     const cellStale = !(nextCellH > 4 && nextCellH !== prevCellH);
     return { fsChanged: true, cellStale };
   }
   function fitWdTerm() {
-    if (!wdTerm || !wdSize.cols || !wdScreenEl || !wdScreenEl.clientWidth) return;
+    if (!__S.wdTerm || !wdSize.cols || !wdScreenEl || !wdScreenEl.clientWidth) return;
     if (isWdSheetAnimating()) return;
     const was = wdScreenNearBottom();
     const fs = computeWdTermFontSize(wdSize.cols);
     const { fsChanged, cellStale } = applyWdTermFontSize(fs);
     const wantRows = desiredWdTermRows(wdScreenEl, wdSize.rows, cellStale, fs);
-    if (wdTerm.rows !== wantRows && !wdScreenWriting && !wdScreenSelecting && !wdTerm.hasSelection?.() && wdPrevScreenLines) {
-      const replay = { text: wdPrevScreenLines.join("\n"), cols: wdSize.cols, rows: wdSize.rows, soft_wraps: termFrameWraps.get(wdTerm)?.rows };
+    if (__S.wdTerm.rows !== wantRows && !wdScreenWriting && !wdScreenSelecting && !__S.wdTerm.hasSelection?.() && wdPrevScreenLines) {
+      const replay = { text: wdPrevScreenLines.join("\n"), cols: wdSize.cols, rows: wdSize.rows, soft_wraps: termFrameWraps.get(__S.wdTerm)?.rows };
       wdPrevScreenLines = null;
-      drawWdScreen(replay, was ? { atBottom: true } : { atBottom: false, termLine: wdTerm.buffer?.active?.viewportY || 0 });
+      drawWdScreen(replay, was ? { atBottom: true } : { atBottom: false, termLine: __S.wdTerm.buffer?.active?.viewportY || 0 });
     } else if (fsChanged && was) {
-      const buf = wdTerm.buffer?.active;
-      if (!buf || buf.viewportY !== buf.baseY) wdTerm.scrollToBottom?.();
+      const buf = __S.wdTerm.buffer?.active;
+      if (!buf || buf.viewportY !== buf.baseY) __S.wdTerm.scrollToBottom?.();
       if (wdJumpBtn) wdJumpBtn.hidden = true;
     }
     syncScreenOverflowX(wdScreenEl);
   }
   function ensureWdTerm(initCols = 0, initPaneRows = 0) {
-    if (wdTerm || !window.Terminal || !wdScreenEl) return;
+    if (__S.wdTerm || !window.Terminal || !wdScreenEl) return;
     const css = getComputedStyle(document.documentElement);
     const cols = initCols || wdSize.cols || 120;
     const paneRows = initPaneRows || wdSize.rows || 32;
     const initFs = computeWdTermFontSize(cols);
     const initRows = desiredWdTermRows(wdScreenEl, paneRows, true, initFs);
-    wdTerm = new Terminal({
+    __S.wdTerm = new Terminal({
       cols, rows: initRows,
       fontFamily: css.getPropertyValue("--mono"), fontSize: initFs, lineHeight: 1.15,
       cursorBlink: termCursorBlink(), scrollback: TERM_SCROLLBACK, allowTransparency: false, minimumContrastRatio: 4.5, theme: termTheme(),
       linkHandler: {
         activate(ev, url) {
           if (ev && typeof ev.button === "number" && ev.button !== 0) return;
-          if (wdTerm?.hasSelection?.()) return;
+          if (__S.wdTerm?.hasSelection?.()) return;
           if (parseSafeExternalUrl(url)) openSafeExternalUrl(url);
         },
       },
     });
-    bindTermScrollUX(wdTerm, wdScreenEl);
+    bindTermScrollUX(__S.wdTerm, wdScreenEl);
     wdScreenEl.addEventListener("scroll", () => {
       syncScreenOverflowX(wdScreenEl);
     }, { passive: true });
-    wdTerm.open(wdScreenEl);
+    __S.wdTerm.open(wdScreenEl);
     // Measure real cell height right after open so initial row count matches the first frame cleanly.
-    try { wdTerm._core?._charSizeService?.measure?.(); } catch {}
+    try { __S.wdTerm._core?._charSizeService?.measure?.(); } catch {}
     const exactRows = desiredWdTermRows(wdScreenEl, paneRows, false, initFs);
-    if (exactRows !== wdTerm.rows) {
-      try { wdTerm.resize(cols, exactRows); } catch {}
+    if (exactRows !== __S.wdTerm.rows) {
+      try { __S.wdTerm.resize(cols, exactRows); } catch {}
     }
-    wdTerm.onData((data) => { if (wdPaneId) typeIntoSpecificPane(find(wdPaneId), data, wdRun()); });
-    wdTerm.onScroll(() => {
+    __S.wdTerm.onData((data) => { if (__S.wdPaneId) typeIntoSpecificPane(find(__S.wdPaneId), data, wdRun()); });
+    __S.wdTerm.onScroll(() => {
       if (curWdMode() !== "screen") return;
       if (wdScreenNearBottom()) {
         if (wdJumpBtn) wdJumpBtn.hidden = true;
         if (wdPendingScreen) { const p = wdPendingScreen; wdPendingScreen = null; drawWdScreen(p); }
       } else if (wdJumpBtn) wdJumpBtn.hidden = false;
     });
-    bindTermUX(wdTerm, wdScreenEl, {
+    bindTermUX(__S.wdTerm, wdScreenEl, {
       setSelecting: (v) => { wdScreenSelecting = v; },
       isSelecting: () => wdScreenSelecting,
       onClearSelection: () => {
-        if (wdPendingScreen && activeWorkerKey && curWdMode() === "screen") {
+        if (wdPendingScreen && __S.activeWorkerKey && curWdMode() === "screen") {
           const p = wdPendingScreen;
           wdPendingScreen = null;
           drawWdScreen(p);
         }
       },
     });
-    wdScreenEl.addEventListener("click", () => { if (!wdTerm.hasSelection()) wdTerm.focus(); });
-    darkMQ?.addEventListener?.("change", () => { if (wdTerm) wdTerm.options.theme = termTheme(); });
-    addEventListener("calico:theme", () => { if (wdTerm) wdTerm.options.theme = termTheme(); });
+    wdScreenEl.addEventListener("click", () => { if (!__S.wdTerm.hasSelection()) __S.wdTerm.focus(); });
+    darkMQ?.addEventListener?.("change", () => { if (__S.wdTerm) __S.wdTerm.options.theme = termTheme(); });
+    addEventListener("calico:theme", () => { if (__S.wdTerm) __S.wdTerm.options.theme = termTheme(); });
     if (typeof ResizeObserver === "function") {
       let fitRAF = 0, lastW = 0, lastH = 0;
       const ro = new ResizeObserver((entries) => {
-        if (isLayoutGliding() || isWdSheetAnimating() || !activeWorkerKey || curWdMode() !== "screen" || !wdSize.cols) return;
+        if (isLayoutGliding() || isWdSheetAnimating() || !__S.activeWorkerKey || curWdMode() !== "screen" || !wdSize.cols) return;
         const rect = entries?.[0]?.contentRect;
         const w = Math.round(rect?.width ?? wdScreenEl.clientWidth ?? 0);
         const h = Math.round(rect?.height ?? wdScreenEl.clientHeight ?? 0);
@@ -1376,7 +1232,7 @@
         if (fitRAF) return;
         fitRAF = requestAnimationFrame(() => {
           fitRAF = 0;
-          if (!isLayoutGliding() && !isWdSheetAnimating() && activeWorkerKey && curWdMode() === "screen") fitWdTerm();
+          if (!isLayoutGliding() && !isWdSheetAnimating() && __S.activeWorkerKey && curWdMode() === "screen") fitWdTerm();
         });
       });
       try { ro.observe(wdScreenEl); } catch {}
@@ -1386,7 +1242,7 @@
     if (isWdSlidePending()) {
       wdPendingScreen = f;
       scheduleAfterWdSlide(() => {
-        if (activeWorkerKey && curWdMode() === "screen" && wdPendingScreen) {
+        if (__S.activeWorkerKey && curWdMode() === "screen" && wdPendingScreen) {
           const pf = wdPendingScreen;
           wdPendingScreen = null;
           drawWdScreen(pf);
@@ -1394,23 +1250,23 @@
       });
       return;
     }
-    if (!wdTerm) {
+    if (!__S.wdTerm) {
       if (typeof window !== "undefined" && window.Terminal) {
         ensureWdTerm(f.cols || 120, f.rows || 32);
       } else if (typeof window !== "undefined" && !window.Terminal) {
-        preXtermWdFrame = f;
+        __S.preXtermWdFrame = f;
         ensureXterm().then(() => {
-          if (activeWorkerKey && curWdMode() === "screen") {
-            const pf = preXtermWdFrame;
-            preXtermWdFrame = null;
+          if (__S.activeWorkerKey && curWdMode() === "screen") {
+            const pf = __S.preXtermWdFrame;
+            __S.preXtermWdFrame = null;
             ensureWdTerm(pf?.cols || 120, pf?.rows || 32);
-            if (wdTerm && pf) drawWdScreen(pf);
+            if (__S.wdTerm && pf) drawWdScreen(pf);
           }
         }).catch(() => {});
       }
-      if (!wdTerm) return;
+      if (!__S.wdTerm) return;
     }
-    if (!wdScreenFresh && (wdScreenSelecting || wdTerm.hasSelection?.())) { wdPendingScreen = f; return; }
+    if (!wdScreenFresh && (wdScreenSelecting || __S.wdTerm.hasSelection?.())) { wdPendingScreen = f; return; }
     if (wdScreenWriting && !restore) { wdScreenQueuedFrame = f; return; }
     const stick = restore ? !!restore.atBottom : (wdScreenFresh || wdScreenNearBottom());
     const raw = (f.text || "").replace(/\r\n/g, "\n").replace(/\r/g, "");
@@ -1428,7 +1284,7 @@
     wdPendingScreen = null;
     const savedLine = restore && !restore.atBottom && typeof restore.termLine === "number"
       ? restore.termLine
-      : (wdTerm.buffer?.active?.viewportY ?? 0);
+      : (__S.wdTerm.buffer?.active?.viewportY ?? 0);
     const cols = f.cols || wdSize.cols || 120;
     const paneRows = f.rows || wdSize.rows || 32;
     const dimChanged = cols !== wdSize.cols || paneRows !== wdSize.rows;
@@ -1439,34 +1295,34 @@
       cellStale = applyWdTermFontSize(fs).cellStale;
     }
     const visRows = desiredWdTermRows(wdScreenEl, paneRows, cellStale);
-    const needResize = cols !== wdTerm.cols || visRows !== wdTerm.rows;
+    const needResize = cols !== __S.wdTerm.cols || visRows !== __S.wdTerm.rows;
     const delta = (!wdPrevScreenLines || needResize)
       ? computeScreenDelta(null, lines, visRows, cols, f.cursor, false, wdScreenBufLines)
       : computeScreenDelta(wdPrevScreenLines, lines, visRows, cols, f.cursor, wdScreenCursorOffBottom, wdScreenBufLines);
     if (delta.kind === "full") {
-      if (wdPrevScreenLines || needResize) wdTerm.reset();
-      if (needResize) wdTerm.resize(cols, visRows);
+      if (wdPrevScreenLines || needResize) __S.wdTerm.reset();
+      if (needResize) __S.wdTerm.resize(cols, visRows);
     }
     wdPrevScreenLines = lines;
     wdScreenFresh = false;
     wdScreenBufLines = delta.bufLines;
     wdScreenCursorOffBottom = !!delta.cursorOffBottom;
     const applyScroll = () => {
-      updateTermFrameWraps(wdTerm, f.soft_wraps, delta.bufLines - lines.length);
-      const buf = wdTerm?.buffer?.active;
+      updateTermFrameWraps(__S.wdTerm, f.soft_wraps, delta.bufLines - lines.length);
+      const buf = __S.wdTerm?.buffer?.active;
       if (stick) {
-        if (!buf || buf.viewportY !== buf.baseY) wdTerm.scrollToBottom?.();
+        if (!buf || buf.viewportY !== buf.baseY) __S.wdTerm.scrollToBottom?.();
         if (wdJumpBtn) wdJumpBtn.hidden = true;
       } else {
-        if (buf && buf.viewportY !== savedLine) wdTerm.scrollToLine?.(savedLine);
+        if (buf && buf.viewportY !== savedLine) __S.wdTerm.scrollToLine?.(savedLine);
         if (wdJumpBtn) wdJumpBtn.hidden = wdScreenNearBottom();
       }
     };
     if (delta.kind === "noop" || !delta.out) { applyScroll(); return; }
     const seq = wdScreenSeq;
     wdScreenWriting = true;
-    termFrameWraps.delete(wdTerm);
-    wdTerm.write(delta.out, () => {
+    termFrameWraps.delete(__S.wdTerm);
+    __S.wdTerm.write(delta.out, () => {
       if (seq !== wdScreenSeq) return;
       wdScreenWriting = false;
       applyScroll();
@@ -1481,12 +1337,12 @@
       }
     });
   }
-  function clearWdLive(paneId = wdPaneId, opts = {}) {
-    wdLastLive = null;
+  function clearWdLive(paneId = __S.wdPaneId, opts = {}) {
+    __S.wdLastLive = null;
     wdPendingLive = null;
     if (!opts.keepCache) {
       if (paneId) wdLiveCache.delete(paneId);
-      if (wdLastLivePaneId) wdLiveCache.delete(wdLastLivePaneId);
+      if (__S.wdLastLivePaneId) wdLiveCache.delete(__S.wdLastLivePaneId);
     }
     if (wdLiveEl) {
       wdLiveEl.hidden = true;
@@ -1543,10 +1399,10 @@
         wdLiveEl._paneId = id;
         wdWorkingNoteActive = false;
         wdWorkingNoteTail = "";
-        const savedRaw = showRaw;
-        showRaw = wdShowRaw;
-        const html = askHTML(liveCardAsk(id, cachedLive), liveAgent ? title(liveAgent) : (wdWorkerName || "agent"), false, cachedLive.blocked_kind ?? stopKind("blocked", liveAgent, supW));
-        showRaw = savedRaw;
+        const savedRaw = __S.showRaw;
+        __S.showRaw = wdShowRaw;
+        const html = askHTML(liveCardAsk(id, cachedLive), liveAgent ? title(liveAgent) : (__S.wdWorkerName || "agent"), false, cachedLive.blocked_kind ?? stopKind("blocked", liveAgent, supW));
+        __S.showRaw = savedRaw;
         mountOrPatchAskBox(wdLiveEl, html, id);
         syncAskActs(wdLiveEl, !!wdActs().approve);
         wdLiveEl.hidden = !html;
@@ -1575,20 +1431,20 @@
     if (!wdPendingLive) return;
     const next = wdPendingLive;
     wdPendingLive = null;
-    if (activeWorkerKey && wdPaneId && curWdMode() === "chat") drawWdLive(next);
+    if (__S.activeWorkerKey && __S.wdPaneId && curWdMode() === "chat") drawWdLive(next);
   }
   function handleWdLiveEnded(fallbackTitle = "", endedStatus = "", aborted = false) {
-    if (!activeWorkerKey) return false;
-    const endedPane = wdPaneId || wdLastLivePaneId;
-    if (!wdWasLive) {
+    if (!__S.activeWorkerKey) return false;
+    const endedPane = __S.wdPaneId || __S.wdLastLivePaneId;
+    if (!__S.wdWasLive) {
       clearWdLive(endedPane);
       if (wdGoneEl) wdGoneEl.hidden = true;
       return false;
     }
-    const doneTitle = String(fallbackTitle || wdLastLiveTitle || wdTitleEl?.textContent || wdWorkerName || tx("worker.taskFallback", "任务")).trim();
-    wdWasLive = false;
-    wdLastLiveTitle = "";
-    wdLastLivePaneId = "";
+    const doneTitle = String(fallbackTitle || __S.wdLastLiveTitle || wdTitleEl?.textContent || __S.wdWorkerName || tx("worker.taskFallback", "任务")).trim();
+    __S.wdWasLive = false;
+    __S.wdLastLiveTitle = "";
+    __S.wdLastLivePaneId = "";
     clearWdLive(endedPane, { keepPeekNote: true });
     if (wdGoneEl) wdGoneEl.hidden = true;
     closeWorkerDrawer({ dismissAll: true });
@@ -1602,26 +1458,26 @@
     return true;
   }
   function drawWdLive(l) {
-    const paneMatch = wdPaneId ? find(wdPaneId) : null;
-    if (!activeWorkerKey || !wdPaneId || !paneMatch) {
-      clearWdLive(wdPaneId);
+    const paneMatch = __S.wdPaneId ? find(__S.wdPaneId) : null;
+    if (!__S.activeWorkerKey || !__S.wdPaneId || !paneMatch) {
+      clearWdLive(__S.wdPaneId);
       return;
     }
     const { supW, liveAgent } = resolveWorkerContext();
     const effSt = resolveEffectiveWorkerStatus(supW, paneMatch);
     if (supW?.ended || effSt === "gone" || effSt === "stopped" || effSt === "failed" || (!liveAgent && effSt === "shell")) {
-      clearWdLive(wdPaneId);
+      clearWdLive(__S.wdPaneId);
       return;
     }
-    wdLastLive = l;
+    __S.wdLastLive = l;
     const isBlockedAsk = !!(l && l.status === "blocked" && !l.ask_silenced && l.asking !== false && l.approval);
-    const card = isBlockedAsk ? liveCardAsk(wdPaneId, l, wdLiveCache.get(wdPaneId)) : null; // before the cache takes l
-    if (wdPaneId) {
+    const card = isBlockedAsk ? liveCardAsk(__S.wdPaneId, l, wdLiveCache.get(__S.wdPaneId)) : null; // before the cache takes l
+    if (__S.wdPaneId) {
       if (l && (l.status === "working" || isBlockedAsk)) {
-        wdLiveCache.set(wdPaneId, l);
+        wdLiveCache.set(__S.wdPaneId, l);
         while (wdLiveCache.size > 24) wdLiveCache.delete(wdLiveCache.keys().next().value);
       } else {
-        wdLiveCache.delete(wdPaneId);
+        wdLiveCache.delete(__S.wdPaneId);
       }
     }
     if (!wdLiveEl || !wdThreadEl) return;
@@ -1637,15 +1493,15 @@
     const nextLiveWorking = l.status === "working";
     const nextLiveWaiting = l.status === "waiting";
     wdLiveEl._prevLiveStatus = l.status || "";
-    if (wdPaneId && l && l.status && typeof syncSuperAskFromLive === "function") {
-      syncSuperAskFromLive(wdPaneId, wdWorkerName || "", l);
+    if (__S.wdPaneId && l && l.status && typeof syncSuperAskFromLive === "function") {
+      syncSuperAskFromLive(__S.wdPaneId, __S.wdWorkerName || "", l);
     }
     wdThreadEl.classList.toggle("asking", isBlockedAsk);
 
     if (nextLiveWorking) {
-      if (wdLiveEl._paneId !== wdPaneId) {
+      if (wdLiveEl._paneId !== __S.wdPaneId) {
         wdLiveEl._lastTail = "";
-        wdLiveEl._paneId = wdPaneId;
+        wdLiveEl._paneId = __S.wdPaneId;
       }
       mountWdWorkingBar(l.tail, l.meta);
       syncTlLiveWhisper(wdThreadEl, l.tail);
@@ -1653,7 +1509,7 @@
         ? (!prevLiveWorking || prevLiveWaiting)
         : (!wdThreadEl._lastLiveWorking || !!wdThreadEl._lastLiveWaiting);
       if (needWorkingRedraw && wdThreadEl._msgs?.length && typeof wdThreadEl._redraw === "function") {
-        queueMicrotask(() => { if (activeWorkerKey && wdPaneId && !isWdSlidePending()) wdThreadEl._redraw?.(); });
+        queueMicrotask(() => { if (__S.activeWorkerKey && __S.wdPaneId && !isWdSlidePending()) wdThreadEl._redraw?.(); });
       }
       return;
     }
@@ -1666,13 +1522,13 @@
     wdWorkingNoteTail = "";
     let html = "";
     if (isBlockedAsk) {
-      const v = wdPaneId ? find(wdPaneId) : null;
-      const savedRaw = showRaw;
-      showRaw = wdShowRaw;
-      html = askHTML(card, v ? title(v) : (wdWorkerName || "agent"), false, l.blocked_kind ?? stopKind("blocked", v, supW));
-      showRaw = savedRaw;
+      const v = __S.wdPaneId ? find(__S.wdPaneId) : null;
+      const savedRaw = __S.showRaw;
+      __S.showRaw = wdShowRaw;
+      html = askHTML(card, v ? title(v) : (__S.wdWorkerName || "agent"), false, l.blocked_kind ?? stopKind("blocked", v, supW));
+      __S.showRaw = savedRaw;
     }
-    mountOrPatchAskBox(wdLiveEl, html, wdPaneId);
+    mountOrPatchAskBox(wdLiveEl, html, __S.wdPaneId);
     syncAskActs(wdLiveEl, !!wdActs().approve);
     const nextHidden = !html;
     wdLiveEl.hidden = nextHidden;
@@ -1682,7 +1538,7 @@
       ? (prevLiveWorking || prevLiveWaiting !== nextLiveWaiting)
       : (!!wdThreadEl._lastLiveWorking || !!wdThreadEl._lastLiveWaiting !== nextLiveWaiting);
     if (needIdleRedraw && wdThreadEl._msgs?.length && typeof wdThreadEl._redraw === "function") {
-      queueMicrotask(() => { if (activeWorkerKey && wdPaneId && !isWdSlidePending()) wdThreadEl._redraw?.(); });
+      queueMicrotask(() => { if (__S.activeWorkerKey && __S.wdPaneId && !isWdSlidePending()) wdThreadEl._redraw?.(); });
     }
   }
   function clearWdModelDisplay(syncMenu = false) {
@@ -1757,7 +1613,7 @@
       clearWdModelDisplay(true);
     }
     const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
-    if (!activeWorkerKey || wdModelKey !== key) return;
+    if (!__S.activeWorkerKey || wdModelKey !== key) return;
     if (catalogMissing(info)) {
       clearWdModelDisplay(true);
     } else {
@@ -1765,46 +1621,10 @@
     }
     syncQuotaContext();
   }
-  function isSameBriefText(a, b) {
-    const norm = (s) => String(s || "")
-      .replace(/\s+/g, "")
-      .replace(/[`*_~>#"“”'‘’()（）[\]【】.,，。:：;；!?！？—\-·…]/g, "")
-      .toLowerCase();
-    const na = norm(a);
-    const nb = norm(b);
-    if (!na || !nb) return false;
-    if (na === nb) return true;
-    const minLen = Math.min(na.length, nb.length);
-    if (minLen >= 10 && (na.startsWith(nb.slice(0, Math.min(18, minLen))) || nb.startsWith(na.slice(0, Math.min(18, minLen))))) return true;
-    if (minLen >= 12 && (na.includes(nb.slice(0, 24)) || nb.includes(na.slice(0, 24)))) return true;
-    return false;
-  }
   function syncWdSummaryBar() {
     // Task summary is tucked inside the "More" details popover so the drawer opens straight to progress.
     if (wdSummaryEl && !wdSummaryEl.hidden) wdSummaryEl.hidden = true;
     wdDrawer?.querySelector?.(".wd-top")?.classList?.remove("has-summary");
-  }
-  function formatWorkerRetryStatusLabel(status, retryCount, isLive, archived = false, aborted = false) {
-    const n = Number(retryCount) || 0;
-    if (status === "retrying") {
-      return n > 0
-        ? tx("worker.statusRetryingCount", "重试中（第 {n} 次）", { n })
-        : (STATUS_LABEL.retrying || status);
-    }
-    if (status === "error") {
-      if (n > 0) {
-        return n === 1
-          ? tx("worker.statusErrorRetryOne", "出错（已重试 1 次）")
-          : tx("worker.statusErrorRetryMany", "出错（已重试 {n} 次）", { n });
-      }
-      return isLive ? (STATUS_LABEL.error || status) : tx("st.error", "出错");
-    }
-    return isLive
-      ? (STATUS_LABEL[status] || status)
-      : (status === "failed" ? tx("st.execFailed", "执行失败")
-        : aborted ? tx("dispatch.stopped", "已中止")
-        : archived ? tx("st.archived", "已归档")
-        : tx("st.ended", "已结束"));
   }
   function syncWdErrBanner(ctx = wdLastStatusCtx) {
     if (!wdErrBanner) return;
@@ -1851,7 +1671,7 @@
     const { status, isLive, lastErr, retryCount, kind, stop } = ctx;
     const stCls = status + (stop ? ` is-${stop}` : ""), wantCls = "status " + stCls;
     if (wdStatusEl.className !== wantCls) wdStatusEl.className = wantCls;
-    if (status === "blocked") syncAskStop(wdLiveEl, wdLiveCache.get(wdPaneId), stop);
+    if (status === "blocked") syncAskStop(wdLiveEl, wdLiveCache.get(__S.wdPaneId), stop);
     const stLabel = ctx.label || (isLive && status === "blocked" ? blockedWorkerLabel(ctx.activePane, undefined, ctx.supW)
       : stopKindLabel(stop) || formatWorkerRetryStatusLabel(status, retryCount, isLive, !!ctx.archived, !!ctx.aborted));
     const showErr = !(isLive && status === "working") && !!lastErr;
@@ -1875,10 +1695,10 @@
     syncWdErrBanner(ctx);
   }
   function syncWorkerDrawerMeta(opts = null) {
-    if (!activeWorkerKey || !wdDrawer) return;
+    if (!__S.activeWorkerKey || !wdDrawer) return;
     const { supW, livePaneId, livePane, liveAgent, name, past, transcriptTarget } = resolveWorkerContext();
-    if (livePaneId && livePaneId !== wdPaneId) DrawerShell.setWorkerPaneId(livePaneId);
-    if (past?.id) wdHistId = past.id;
+    if (livePaneId && livePaneId !== __S.wdPaneId) DrawerShell.setWorkerPaneId(livePaneId);
+    if (past?.id) __S.wdHistId = past.id;
     const activePane = liveAgent || (!past ? livePane : null);
     // A matched Calico worker keeps the engine it was launched with; compatible
     // CLI plugin workers (minimax-claude/deepseek-claude) surface the underlying
@@ -1887,9 +1707,9 @@
     let status = resolveEffectiveWorkerStatus(supW, activePane) || "gone";
     const sub = past?.sub || past?.cmd || null; // a session card's sub-agent or command: how it stands, as its card says
     if (sub) status = sub.status === "running" && !sessEnded(past.card) ? "working" : sub.status === "error" ? "error" : "gone";
-    const lastLiveStatus = hubDisplayStatus(wdLastLive);
+    const lastLiveStatus = hubDisplayStatus(__S.wdLastLive);
     if (!liveAgent && (status === "shell" || status === "starting") && lastLiveStatus && lastLiveStatus !== "shell" &&
-      !(wdLastLive.ask_silenced && hubDisplayStatus(supW) === "starting")) status = lastLiveStatus;
+      !(__S.wdLastLive.ask_silenced && hubDisplayStatus(supW) === "starting")) status = lastLiveStatus;
     const stop = sub ? "" : stopKind(status, activePane, supW);
     const lastErr = (status === "error" || status === "retrying" || (status === "failed" && stop)) ? effectiveAgentLastError(activePane, supW) : "";
     const retryCount = (status === "error" || status === "retrying") ? effectiveAgentRetryCount(activePane, supW) : 0;
@@ -1897,19 +1717,19 @@
     const aborted = workerEnded && status !== "failed" && status !== "error" && isWorkerAborted(supW, past);
     const isLive = !!activePane;
     if (workerEnded) {
-      clearWdLive(wdPaneId || wdLastLivePaneId);
-    } else if (isLive && wdWorkingNoteActive && status !== "working" && status !== "starting" && wdLastLive?.status !== "working") {
+      clearWdLive(__S.wdPaneId || __S.wdLastLivePaneId);
+    } else if (isLive && wdWorkingNoteActive && status !== "working" && status !== "starting" && __S.wdLastLive?.status !== "working") {
       wdWorkingNoteActive = false;
       wdWorkingNoteTail = "";
     }
     const pastLbl = workerLabelOf(past) || (past?.title && !isDirtyHistTitle(past.title) ? cleanLabel(past.title) : "");
     const workerLbl = (activePane ? agentLabelOf(activePane) : "") || workerLabelOf(supW) || pastLbl;
-    const dispTitle = workerLbl || name || (past ? histName(past) : "") || wdTaskTitle || (activePane ? title(activePane) : tx("worker.defaultTitle", "进行中任务"));
+    const dispTitle = workerLbl || name || (past ? histName(past) : "") || __S.wdTaskTitle || (activePane ? title(activePane) : tx("worker.defaultTitle", "进行中任务"));
     if (isLive) {
-      const becameLive = !wdWasLive;
-      wdWasLive = true;
-      wdLastLiveTitle = dispTitle;
-      wdLastLivePaneId = activePane.pane_id || wdPaneId || "";
+      const becameLive = !__S.wdWasLive;
+      __S.wdWasLive = true;
+      __S.wdLastLiveTitle = dispTitle;
+      __S.wdLastLivePaneId = activePane.pane_id || __S.wdPaneId || "";
       if (!liveAgent && isWdShell() && wdViewerEl?.dataset?.mode === "chat" && !wdThreadEl?._msgs?.length) {
         applyWdModeUI();
         openWorkerDrawerStream();
@@ -1917,17 +1737,17 @@
         applyWdModeUI();
         resetWdScreen();
         openWorkerDrawerStream();
-      } else if (becameLive && !wdStream && !wdThreadEl?._chatView && livePaneId) {
+      } else if (becameLive && !__S.wdStream && !wdThreadEl?._chatView && livePaneId) {
         applyWdModeUI();
         openWorkerDrawerStream({ preserve: true });
       }
       if (curWdMode() === "chat") syncStartupTask(wdThreadEl, supW?.task);
     } else {
-      if (wdWasLive) {
+      if (__S.wdWasLive) {
         handleWdLiveEnded(dispTitle, status, aborted);
         return;
       }
-      clearWdLive(wdPaneId || wdLastLivePaneId);
+      clearWdLive(__S.wdPaneId || __S.wdLastLivePaneId);
       if (wdGoneEl) wdGoneEl.hidden = true;
       if (!opts?.skipThreadRedraw && wdThreadEl && !wdThreadEl._msgs && !wdThreadEl._awaitingLoad && curWdMode() === "chat" && transcriptTarget?.session) {
         const tKey = wdTranscriptCacheKey(transcriptTarget);
@@ -1950,17 +1770,17 @@
       setText(wdMetaKindEl, kl);
       if (wdMetaKindEl.hidden !== !kl) wdMetaKindEl.hidden = !kl;
     }
-    const showRole = !!(isWorker(name) || supW || past?.created_by || wdArchiveOnly);
+    const showRole = !!(isWorker(name) || supW || past?.created_by || __S.wdArchiveOnly);
     if (wdRoleEl) {
       if (wdRoleEl.hidden !== !showRole) wdRoleEl.hidden = !showRole;
     }
-    wdLastStatusCtx = { status, stop, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
+    wdLastStatusCtx = { status, stop, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
     if (wdLocateCallBtn) wdLocateCallBtn.hidden = !sub?.call;
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
     const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";
     const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "";
-    const ms = state.machines || [];
+    const ms = __S.state.machines || [];
     const home = ms.find((m) => m.id === mach)?.home;
     const shortCwd = rawCwd ? (home && rawCwd.startsWith(home) ? "~" + rawCwd.slice(home.length) : tilde(rawCwd)) : "";
     const cwdTxt = (ms.length > 1 && mach ? machineName(mach) + (shortCwd ? " · " : "") : "") + shortCwd;
@@ -1973,7 +1793,7 @@
     renderWdModel(liveAgent, supW, past);
     const popHref = isLive
       ? `#/p/${encodeURIComponent(activePane.pane_id)}`
-      : (!wdArchiveOnly && past) ? `#/h/${encodeURIComponent(past.id)}` : "";
+      : (!__S.wdArchiveOnly && past) ? `#/h/${encodeURIComponent(past.id)}` : "";
     const popLabel = isLive ? tx("worker.popoutLive", "独立全屏打开会话") : tx("worker.popoutHist", "独立全屏查看记录");
     if (wdPopoutBtn) {
       if (wdPopoutBtn.hidden !== !popHref) wdPopoutBtn.hidden = !popHref;
@@ -1988,10 +1808,10 @@
       if (wdMpPopoutLabel) setText(wdMpPopoutLabel, popLabel);
     }
     const wtMap = computeWorkerThreadMap();
-    const mapped = (!wdArchiveOnly || supW) && name ? wtMap.get(name) : null;
+    const mapped = (!__S.wdArchiveOnly || supW) && name ? wtMap.get(name) : null;
     const linkedThreads = Array.isArray(mapped?.threads) ? [...mapped.threads] : (mapped?.rootId ? [mapped] : []);
     const topReturn = peekDrawerReturn();
-    const needThreadInfo = !!(wdFromThread || (topReturn?.kind === "thread" && topReturn.entryId));
+    const needThreadInfo = !!(__S.wdFromThread || (topReturn?.kind === "thread" && topReturn.entryId));
     const entries = needThreadInfo ? allKnownEntries() : null;
     const tInfo = entries?.length ? computeReplyThreads(entries) : null;
     const source = activeWorkerSourceThread(tInfo);
@@ -2000,7 +1820,7 @@
       const resolved = tInfo ? resolveThread(tInfo, rawId, rawId) : null;
       const rootId = resolved?.rootId || rawId;
       if (linkedThreads.some((t) => t.rootId === rootId)) return;
-      const srvHit = Array.isArray(sup?.topics) ? sup.topics.find((x) => x && (x.root_id === rootId || x.latest_id === rootId)) : null;
+      const srvHit = Array.isArray(__S.sup?.topics) ? __S.sup.topics.find((x) => x && (x.root_id === rootId || x.latest_id === rootId)) : null;
       const title = cleanTopicText(titleHint) || resolved?.title || cleanTopicText(resolved?.topic) || cleanTopicText(srvHit?.topic) || cleanTopicText(srvHit?.title) || tx("worker.linkedThread", "关联话题");
       const latestAt = (+new Date(resolved?.latest?.at || srvHit?.latest_at || 0)) || 0;
       linkedThreads.unshift({
@@ -2016,7 +1836,7 @@
         latestAt,
       });
     };
-    if (wdFromThread) ensureThreadInLinked(wdFromThread, source.rootId ? source.title : "");
+    if (__S.wdFromThread) ensureThreadInLinked(__S.wdFromThread, source.rootId ? source.title : "");
     if (source.rootId) ensureThreadInLinked(source.rootId, source.title);
     const primaryRoot = linkedThreads[0]?.rootId || "";
     if (wdThreadBtn) {
@@ -2046,7 +1866,7 @@
       if (workingChanged || waitingChanged || retryingChanged || endedChanged) {
         const seq = wdSeq;
         const sched = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
-        sched(() => { if (activeWorkerKey && wdSeq === seq && !isWdSlidePending()) wdThreadEl._redraw?.(); });
+        sched(() => { if (__S.activeWorkerKey && wdSeq === seq && !isWdSlidePending()) wdThreadEl._redraw?.(); });
       }
     }
   }
@@ -2083,8 +1903,8 @@
     return false;
   }
   function clearWdScrollRestore() {
-    wdScrollRestoreGen++;
-    wdScrollRestoreActive = false;
+    __S.wdScrollRestoreGen++;
+    __S.wdScrollRestoreActive = false;
     if (wdThreadEl) wdThreadEl._restore = null;
   }
   function scheduleWdScrollRestore(top) {
@@ -2092,13 +1912,13 @@
     cancelThreadScrollPin(wdThreadEl);
     bindThreadScrollPinAbort(wdThreadEl);
     wdThreadEl._onUserScrollAbort = () => {
-      if (wdScrollRestoreActive) clearWdScrollRestore();
+      if (__S.wdScrollRestoreActive) clearWdScrollRestore();
     };
     const target = Math.max(0, Math.round(Number(top) || 0));
-    const gen = ++wdScrollRestoreGen;
-    wdScrollRestoreActive = true;
+    const gen = ++__S.wdScrollRestoreGen;
+    __S.wdScrollRestoreActive = true;
     const apply = () => {
-      if (gen !== wdScrollRestoreGen || !activeWorkerKey) return;
+      if (gen !== __S.wdScrollRestoreGen || !__S.activeWorkerKey) return;
       markProgrammaticScroll(160);
       wdThreadEl.scrollTop = target;
     };
@@ -2110,9 +1930,9 @@
     }
     for (const delay of [60, 220, 520]) {
       setTimeout(() => {
-        if (gen !== wdScrollRestoreGen || !activeWorkerKey) return;
+        if (gen !== __S.wdScrollRestoreGen || !__S.activeWorkerKey) return;
         apply();
-        if (delay === 520 && gen === wdScrollRestoreGen) wdScrollRestoreActive = false;
+        if (delay === 520 && gen === __S.wdScrollRestoreGen) __S.wdScrollRestoreActive = false;
       }, delay);
     }
   }
@@ -2148,7 +1968,7 @@
     const { cacheKey = "", rawSig = "", isAlive = null, allowReveal = false, switchFade = false, noBirthPace = false } = opts;
     const mobile = !isDesktopDrawerViewport();
     const alive = () => !isAlive || isAlive();
-    const desktopGlideOpen = !mobile && _drawerGlideState?.drawerEl === wdDrawer && _drawerGlideState?.kind === "open";
+    const desktopGlideOpen = !mobile && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open";
     const desktopColdSlice = !mobile && !wdThreadEl._sig && Array.isArray(msgs) && msgs.length > (switchFade ? 24 : 6);
     const useDesktopTail = desktopGlideOpen ? (Array.isArray(msgs) && msgs.length > 6) : desktopColdSlice;
     const paintNow = (tailOnlyPrepping) => {
@@ -2263,7 +2083,7 @@
     wdRead?.abort();
     const read = wdRead = new AbortController();
     const preserve = !!opts.preserve;
-    const alive = () => seq === wdSeq && !!activeWorkerKey && !read.signal.aborted; // a read let go paints nothing, nor its error
+    const alive = () => seq === wdSeq && !!__S.activeWorkerKey && !read.signal.aborted; // a read let go paints nothing, nor its error
     clearTimeout(wdSkelTimer);
     wdSkelTimer = 0;
     clearTimeout(wdDrawer?._deferredDrawTimer);
@@ -2271,15 +2091,15 @@
       wdDrawer._deferredDrawTimer = 0;
       wdDrawer._onSlideSettled = null;
     }
-    const target = past?.session ? past : (makeWorkerTranscriptTarget(supW, wdWorkerName || supW?.name || "") || null);
+    const target = past?.session ? past : (makeWorkerTranscriptTarget(supW, __S.wdWorkerName || supW?.name || "") || null);
     if (!target) {
       resetWdChatStateOnly();
-      clearWdLive(wdPaneId);
+      clearWdLive(__S.wdPaneId);
       if (isBootingAgentWorker({ supW })) {
         renderStartupPlaceholder(wdThreadEl, supW?.task || "");
         return;
       }
-      if (wdArchiveOnly && !opts._afterHistRefresh && wdHistId && typeof loadHistory === "function") {
+      if (__S.wdArchiveOnly && !opts._afterHistRefresh && __S.wdHistId && typeof loadHistory === "function") {
         prepareWdColdLoad(preserve, alive);
         loadHistory().then(() => {
           if (!alive()) return;
@@ -2295,9 +2115,9 @@
         });
         return;
       }
-      const cachedDetail = !wdArchiveOnly && wdWorkerName ? wdWorkerDetailCache.get(wdDetailCacheKey(wdWorkerName, supW)) : null;
+      const cachedDetail = !__S.wdArchiveOnly && __S.wdWorkerName ? wdWorkerDetailCache.get(wdDetailCacheKey(__S.wdWorkerName, supW)) : null;
       const effW = mergeWorkerDetail(supW, cachedDetail);
-      const cachedTarget = detailToTranscriptTarget(cachedDetail, effW, wdWorkerName || effW?.name || "");
+      const cachedTarget = detailToTranscriptTarget(cachedDetail, effW, __S.wdWorkerName || effW?.name || "");
       if (cachedTarget && wdThreadEl._failedTranscriptKey !== wdTranscriptCacheKey(cachedTarget)) {
         loadWdHistory(cachedTarget, effW, { preserve, _afterHistRefresh: !!opts._afterHistRefresh, _afterDetailRefresh: true });
         return;
@@ -2305,18 +2125,18 @@
       const rep = String(effW?.last_report || "").trim();
       const errTxt = String(effW?.last_error || "").trim();
       const clipped = isClippedWorkerSummary(effW);
-      if (!wdArchiveOnly && ((!rep && !errTxt) || clipped) && !opts._afterDetailRefresh && wdWorkerName) {
+      if (!__S.wdArchiveOnly && ((!rep && !errTxt) || clipped) && !opts._afterDetailRefresh && __S.wdWorkerName) {
         prepareWdColdLoad(preserve, alive);
         const needHist = !opts._afterHistRefresh && typeof loadHistory === "function";
         const histP = needHist ? loadHistory().catch(() => {}) : Promise.resolve();
-        fetchWdWorkerDetail(wdWorkerName, effW).then((detail) => {
+        fetchWdWorkerDetail(__S.wdWorkerName, effW).then((detail) => {
           if (!alive()) return;
           const curCtx = resolveWorkerContext();
           const mergedW = mergeWorkerDetail(curCtx.supW || effW, detail);
           if (detail?.worker && !effW) syncWorkerDrawerMeta({ skipThreadRedraw: true });
-          const fastTarget = curCtx.transcriptTarget || detailToTranscriptTarget(detail, mergedW, wdWorkerName || mergedW?.name || "");
+          const fastTarget = curCtx.transcriptTarget || detailToTranscriptTarget(detail, mergedW, __S.wdWorkerName || mergedW?.name || "");
           if (fastTarget) {
-            if (curCtx.past?.id) wdHistId = curCtx.past.id;
+            if (curCtx.past?.id) __S.wdHistId = curCtx.past.id;
             loadWdHistory(fastTarget, mergedW, { preserve: false, _afterHistRefresh: !needHist, _afterDetailRefresh: true });
             return;
           }
@@ -2333,10 +2153,10 @@
             const nextSeq = wdSeq;
             if (needHist) {
               histP.then(() => {
-                if (wdSeq !== nextSeq || !activeWorkerKey || wdThreadEl._msgs) return;
+                if (wdSeq !== nextSeq || !__S.activeWorkerKey || wdThreadEl._msgs) return;
                 const nextCtx = resolveWorkerContext();
                 if (nextCtx.transcriptTarget) {
-                  if (nextCtx.past?.id) wdHistId = nextCtx.past.id;
+                  if (nextCtx.past?.id) __S.wdHistId = nextCtx.past.id;
                   loadWdHistory(nextCtx.transcriptTarget, nextCtx.supW || mergedW, {
                     preserve: !isWdSheetPrepping(),
                     _afterHistRefresh: true,
@@ -2354,10 +2174,10 @@
             const finalW = mergeWorkerDetail(nextCtx.supW || effW, detail);
             // A worker outside the SSE snapshot may have an older namesake
             // in history. Prefer the requested worker's own detail first.
-            const fallback = !finalW ? workerHist(wdWorkerName, 0) : null;
-            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, wdWorkerName || finalW?.name || "") || fallback;
+            const fallback = !finalW ? workerHist(__S.wdWorkerName, 0) : null;
+            const nextTarget = nextCtx.transcriptTarget || detailToTranscriptTarget(detail, finalW, __S.wdWorkerName || finalW?.name || "") || fallback;
             if (nextTarget) {
-              if (nextCtx.past?.id || fallback?.id) wdHistId = nextCtx.past?.id || fallback.id;
+              if (nextCtx.past?.id || fallback?.id) __S.wdHistId = nextCtx.past?.id || fallback.id;
               loadWdHistory(nextTarget, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });
             } else {
               loadWdHistory(null, finalW, { preserve: false, _afterHistRefresh: true, _afterDetailRefresh: true });
@@ -2375,16 +2195,16 @@
       wdThreadEl._awaitingLoad = false;
       wdThreadEl.classList?.remove?.("is-switching-load");
       renderWdEndedFallback(effW);
-      if (activeWorkerKey) syncWdSummaryBar();
+      if (__S.activeWorkerKey) syncWdSummaryBar();
       if (hadCold && !isWdSheetPrepping() && !isWdSlidePending()) triggerWdContentReveal(wdThreadEl, { fromSkel: hadSkel, skelOpacity });
       else if (preserve && !isWdSheetPrepping() && !isWdSlidePending()) triggerWdSwitchFade(wdThreadEl);
-      if (!opts._afterHistRefresh && (wdWorkerName || wdHistId) && typeof loadHistory === "function") {
+      if (!opts._afterHistRefresh && (__S.wdWorkerName || __S.wdHistId) && typeof loadHistory === "function") {
         loadHistory().then(() => {
           if (!alive()) return;
           const nextCtx = resolveWorkerContext();
           const nextTarget = nextCtx.transcriptTarget || nextCtx.past;
           if (nextTarget) {
-            if (nextCtx.past?.id) wdHistId = nextCtx.past.id;
+            if (nextCtx.past?.id) __S.wdHistId = nextCtx.past.id;
             const prepNow = isWdSheetPrepping();
             loadWdHistory(nextTarget, nextCtx.supW || effW, {
               preserve: !prepNow,
@@ -2393,10 +2213,10 @@
               _quietUpgrade: !prepNow && (!!rep || !!errTxt || !!effW?.task || isWdSlidePending()),
             });
           } else if (!opts._afterDetailRefresh && effW?.ended && !effW?.session) {
-            fetchWdWorkerDetail(wdWorkerName, effW).then((detail) => {
+            fetchWdWorkerDetail(__S.wdWorkerName, effW).then((detail) => {
               if (!alive() || !detail) return;
               const mergedW = mergeWorkerDetail(resolveWorkerContext().supW || effW, detail);
-              const detailTarget = detailToTranscriptTarget(detail, mergedW, wdWorkerName || mergedW?.name || "");
+              const detailTarget = detailToTranscriptTarget(detail, mergedW, __S.wdWorkerName || mergedW?.name || "");
               if (detailTarget) {
                 const prepNow = isWdSheetPrepping();
                 loadWdHistory(detailTarget, mergedW, {
@@ -2438,14 +2258,14 @@
     const emptyMsg = tx("worker.noMsgs", "这个任务会话没有消息记录。");
     if (!sameRendered) {
       const sameWorkerContentMounted = !!(
-        activeWorkerKey &&
-        wdThreadEl._renderedWorkerKey === activeWorkerKey &&
+        __S.activeWorkerKey &&
+        wdThreadEl._renderedWorkerKey === __S.activeWorkerKey &&
         (wdThreadEl.querySelector?.('.msg.user.is-task-fold[data-initial-task="1"]') ||
           wdThreadEl.querySelector?.(".wd-startup-note") ||
           wdThreadEl.querySelector?.(".msg.assistant"))
       );
       resetWdChatStateOnly(sameWorkerContentMounted ? { preserveBriefPref: true, keepRenderedWorkerKey: true } : null);
-      clearWdLive(wdPaneId);
+      clearWdLive(__S.wdPaneId);
       if (cached) {
         const cachedEarlier = earlierCached ? earlierCached.earlier : (wdHistoryEarlier.get(cacheKey) || 0);
         const cachedPlan = threadPlanCache.get(cacheKey) || null;
@@ -2474,12 +2294,12 @@
       wdThreadEl.classList?.remove?.("is-switching-load");
       wdThreadEl._serverPlan = wdThreadEl._serverPlan || threadPlanCache.get(cacheKey) || null;
       syncWorkerTodoUI(extractWorkerTodos(threadMsgs(wdThreadEl), wdThreadEl._serverPlan || null));
-      clearWdLive(wdPaneId);
+      clearWdLive(__S.wdPaneId);
       if (wdThreadEl._trackedAtBottom !== false && !wdThreadEl._restore) wdThreadEl._fresh = true;
       armWdBottomPinWhenReady(alive);
     }
     wdThreadEl._loadingTranscriptSession = target.session || "";
-    if (target._fromWorker && !opts._afterHistRefresh && wdWorkerName && typeof loadHistory === "function") {
+    if (target._fromWorker && !opts._afterHistRefresh && __S.wdWorkerName && typeof loadHistory === "function") {
       loadHistory().catch(() => {});
     }
     try {
@@ -2492,15 +2312,15 @@
       const nextMsgs = r.messages || [];
       const nextEarlier = r.earlier || 0;
       const nextPlan = r.plan || null;
-      if (!nextMsgs.length && !nextEarlier && (supW?.last_report || supW?.last_error || isClippedWorkerSummary(supW) || (!supW && (wdWorkerName || target?.name)) || (wdArchiveOnly && (wdWorkerName || target?.name)))) {
+      if (!nextMsgs.length && !nextEarlier && (supW?.last_report || supW?.last_error || isClippedWorkerSummary(supW) || (!supW && (__S.wdWorkerName || target?.name)) || (__S.wdArchiveOnly && (__S.wdWorkerName || target?.name)))) {
         let effW = supW;
-        const detailName = wdWorkerName || supW?.name || target?.name || "";
-        if (detailName && !opts._afterDetailRefresh && (isClippedWorkerSummary(effW) || !effW || effW?.ended || (wdArchiveOnly && !effW))) {
+        const detailName = __S.wdWorkerName || supW?.name || target?.name || "";
+        if (detailName && !opts._afterDetailRefresh && (isClippedWorkerSummary(effW) || !effW || effW?.ended || (__S.wdArchiveOnly && !effW))) {
           const detail = await fetchWdWorkerDetail(detailName, effW);
           if (!alive()) return;
-          if (detailMatchesTarget(detail, target, wdArchiveOnly)) {
+          if (detailMatchesTarget(detail, target, __S.wdArchiveOnly)) {
             effW = mergeWorkerDetail(effW, detail);
-            if (!supW && detail?.worker && !wdArchiveOnly) syncWorkerDrawerMeta({ skipThreadRedraw: true });
+            if (!supW && detail?.worker && !__S.wdArchiveOnly) syncWorkerDrawerMeta({ skipThreadRedraw: true });
           }
         }
         if (effW?.last_report || effW?.last_error || effW?.task) {
@@ -2510,7 +2330,7 @@
           wdThreadEl._awaitingLoad = false;
           wdThreadEl.classList?.remove?.("is-switching-load");
           renderWdEndedFallback(effW);
-          if (activeWorkerKey) syncWdSummaryBar();
+          if (__S.activeWorkerKey) syncWdSummaryBar();
           if (hadCold) triggerWdContentReveal(wdThreadEl, { fromSkel: hadSkel, skelOpacity });
           return;
         }
@@ -2557,14 +2377,14 @@
       wdSkelTimer = 0;
       if (sameRendered) return;
       let effW = supW;
-      const detailName = wdWorkerName || supW?.name || target?.name || "";
+      const detailName = __S.wdWorkerName || supW?.name || target?.name || "";
       if (detailName && !opts._afterDetailRefresh && (isClippedWorkerSummary(effW) || !effW || effW.ended || !effW.last_report)) {
         const detail = await fetchWdWorkerDetail(detailName, effW);
         if (!alive()) return;
-        if (detail && detailMatchesTarget(detail, target, wdArchiveOnly)) {
+        if (detail && detailMatchesTarget(detail, target, __S.wdArchiveOnly)) {
           effW = mergeWorkerDetail(effW, detail);
-          if (!supW && detail?.worker && !wdArchiveOnly) syncWorkerDrawerMeta({ skipThreadRedraw: true });
-          const altTarget = !wdArchiveOnly ? detailToTranscriptTarget(detail, effW, detailName) : null;
+          if (!supW && detail?.worker && !__S.wdArchiveOnly) syncWorkerDrawerMeta({ skipThreadRedraw: true });
+          const altTarget = !__S.wdArchiveOnly ? detailToTranscriptTarget(detail, effW, detailName) : null;
           const altKey = wdTranscriptCacheKey(altTarget);
           if (altTarget && altKey && altKey !== cacheKey && altTarget.session !== target.session && !opts._retriedDetailSession) {
             loadWdHistory(altTarget, effW, {
@@ -2583,7 +2403,7 @@
       wdThreadEl._awaitingLoad = false;
       wdThreadEl.classList?.remove?.("is-switching-load");
       renderWdEndedFallback(effW, err.message || tx("worker.histUnavailable", "暂时读不到历史记录"));
-      if (activeWorkerKey) syncWdSummaryBar();
+      if (__S.activeWorkerKey) syncWdSummaryBar();
       if (hadCold) triggerWdContentReveal(wdThreadEl, { fromSkel: hadSkel, skelOpacity });
     }
   }
@@ -2608,12 +2428,12 @@
       const cached = (earlierCached?.msgs?.length ? earlierCached.msgs : null) || threadCache.get(cacheKey);
       const sameRendered = wdThreadEl._renderedCacheKey === cacheKey && !!wdThreadEl._sig;
       const isBgReconnect = !!(opts._isRetry || opts._isReconnect);
-      const alive = () => seq === wdSeq && !!activeWorkerKey && wdPaneId === id && curWdMode() === "chat";
+      const alive = () => seq === wdSeq && !!__S.activeWorkerKey && __S.wdPaneId === id && curWdMode() === "chat";
       const emptyMsg = tx("worker.waitingOutput", "等待任务输出…");
       const sameWorkerBriefMounted = !!(
         !sameRendered &&
-        activeWorkerKey &&
-        wdThreadEl._renderedWorkerKey === activeWorkerKey &&
+        __S.activeWorkerKey &&
+        wdThreadEl._renderedWorkerKey === __S.activeWorkerKey &&
         (wdThreadEl.querySelector?.('.msg.user.is-task-fold[data-initial-task="1"]') ||
           wdThreadEl.querySelector?.(".wd-startup-note") ||
           wdThreadEl.querySelector?.(".msg.assistant"))
@@ -2670,7 +2490,7 @@
         if (!alive() || flushChatDraw(wdThreadEl)) return;
         const allMsgs = threadMsgs(wdThreadEl);
         const curRawSig = workerMsgsRawSig(allMsgs, earlierCursor(wdThreadEl), wdThreadEl._serverPlan || null);
-        const glidingOpen = isDesktopDrawerViewport() && _drawerGlideState?.drawerEl === wdDrawer && _drawerGlideState?.kind === "open";
+        const glidingOpen = isDesktopDrawerViewport() && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open";
         drawThread(allMsgs, wdThreadEl, emptyMsg, { cacheKey, rawSig: curRawSig, deferBackfill: glidingOpen });
         if (!wdThreadEl._chunking) {
           wdThreadEl._renderedCacheKey = cacheKey;
@@ -2710,7 +2530,7 @@
         }
         if (wdThreadEl._tailCacheKey === cacheKey && wdThreadEl._tailRawSig && wdThreadEl._tailRawSig === curRawSig && wdThreadEl._startBackfill) {
           syncWorkerTodoUI(extractWorkerTodos(msgs, wdThreadEl._serverPlan || null));
-          if (isDesktopDrawerViewport() && _drawerGlideState?.drawerEl === wdDrawer && _drawerGlideState?.kind === "open") {
+          if (isDesktopDrawerViewport() && __S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.kind === "open") {
             return;
           }
           scheduleAfterWdSlide(() => {
@@ -2860,7 +2680,7 @@
         clearSkel();
         flushThreadStreamPacer(wdThreadEl);
         closeWorkerDrawerStream();
-        if (!handleWdLiveEnded(wdTitleEl?.textContent || wdWorkerName)) {
+        if (!handleWdLiveEnded(wdTitleEl?.textContent || __S.wdWorkerName)) {
           clearWdLive(id);
           syncWorkerDrawerMeta();
         }
@@ -2870,22 +2690,22 @@
     }
     if (m === "screen") {
       resetWdScreen();
-      if (!wdTerm) {
+      if (!__S.wdTerm) {
         const initWdScreen = () => {
-          if (!activeWorkerKey || wdPaneId !== id || curWdMode() !== "screen") return;
+          if (!__S.activeWorkerKey || __S.wdPaneId !== id || curWdMode() !== "screen") return;
           const pf = wdPendingScreen;
           wdPendingScreen = null;
           if (window.Terminal) {
             ensureWdTerm(pf?.cols || 120, pf?.rows || 32);
-            if (wdTerm && pf) drawWdScreen(pf);
+            if (__S.wdTerm && pf) drawWdScreen(pf);
           } else {
-            if (pf) preXtermWdFrame = pf;
+            if (pf) __S.preXtermWdFrame = pf;
             ensureXterm().then(() => {
-              if (activeWorkerKey && wdPaneId === id && curWdMode() === "screen") {
-                const nextF = preXtermWdFrame;
-                preXtermWdFrame = null;
+              if (__S.activeWorkerKey && __S.wdPaneId === id && curWdMode() === "screen") {
+                const nextF = __S.preXtermWdFrame;
+                __S.preXtermWdFrame = null;
                 ensureWdTerm(nextF?.cols || 120, nextF?.rows || 32);
-                if (wdTerm && nextF) drawWdScreen(nextF);
+                if (__S.wdTerm && nextF) drawWdScreen(nextF);
               }
             }).catch(() => {});
           }
@@ -2897,10 +2717,10 @@
       wdLogEl.textContent = "";
       wdLogEl._lastText = "";
     }
-    wdStream = openES(paneURL(id, "stream") + "?mode=" + m);
-    attachWdStreamRecovery(wdStream, id, m);
-    wdStream.addEventListener("frame", (e) => {
-      if (!activeWorkerKey || wdPaneId !== id) return;
+    __S.wdStream = openES(paneURL(id, "stream") + "?mode=" + m);
+    attachWdStreamRecovery(__S.wdStream, id, m);
+    __S.wdStream.addEventListener("frame", (e) => {
+      if (!__S.activeWorkerKey || __S.wdPaneId !== id) return;
       const f = JSON.parse(e.data);
       if (m === "screen") drawWdScreen(f);
       else if (wdLogEl) {
@@ -2913,89 +2733,13 @@
         else if (wdJumpBtn) wdJumpBtn.hidden = false;
       }
     });
-    wdStream.addEventListener("gone", () => {
+    __S.wdStream.addEventListener("gone", () => {
       closeWorkerDrawerStream();
-      if (!handleWdLiveEnded(wdTitleEl?.textContent || wdWorkerName)) {
+      if (!handleWdLiveEnded(wdTitleEl?.textContent || __S.wdWorkerName)) {
         clearWdLive(id);
         syncWorkerDrawerMeta();
       }
     });
-  }
-  const INTERRUPT_ARM_MS = 3000;
-  const interruptArms = new Map(); // scope ("worker" | "detail") -> { btn, targetId, timer, defaultTitle, defaultAria, defaultText }
-  function disarmInterrupt(scope) {
-    if (!scope) {
-      for (const k of [...interruptArms.keys()]) disarmInterrupt(k);
-      return;
-    }
-    const st = interruptArms.get(scope);
-    if (!st) return;
-    clearTimeout(st.timer);
-    interruptArms.delete(scope);
-    if (st.btn) {
-      st.btn.classList.remove("is-armed");
-      st.btn.removeAttribute("data-armed");
-      if (st.defaultTitle !== undefined) st.btn.title = st.defaultTitle;
-      if (st.defaultAria !== undefined) st.btn.setAttribute("aria-label", st.defaultAria);
-      const targetTextEl = st.labelEl || st.btn;
-      if (st.defaultText !== undefined) targetTextEl.textContent = st.defaultText;
-    }
-  }
-  function isInterruptArmed(scope, targetId) {
-    const st = interruptArms.get(scope);
-    return !!(st && st.targetId && st.targetId === targetId);
-  }
-  function triggerArmedInterrupt(scope, btn, targetId, sendFn, opts = {}) {
-    if (!targetId || !btn) return false;
-    const cur = interruptArms.get(scope);
-    if (cur && cur.targetId === targetId) {
-      disarmInterrupt(scope);
-      sendFn();
-      toast(tx("worker.interruptSent", "已发送中断 (Ctrl-C)"));
-      return true;
-    }
-    disarmInterrupt(scope);
-    const defaultTitle = btn.title || tx("worker.interruptTitle", "发送 Ctrl-C 中断当前执行");
-    const defaultAria = btn.getAttribute("aria-label") || "";
-    const labelEl = opts.labelEl || null;
-    const targetTextEl = labelEl || btn;
-    const defaultText = opts.replaceText ? targetTextEl.textContent : undefined;
-    btn.classList.add("is-armed");
-    btn.setAttribute("data-armed", "true");
-    const armAgain = tx("worker.interruptArmAgain", "再点一次确认中断");
-    btn.title = armAgain;
-    if (defaultAria) btn.setAttribute("aria-label", armAgain);
-    if (opts.replaceText) targetTextEl.textContent = armAgain;
-    const timer = setTimeout(() => disarmInterrupt(scope), INTERRUPT_ARM_MS);
-    interruptArms.set(scope, {
-      btn,
-      labelEl,
-      targetId,
-      timer,
-      defaultTitle,
-      defaultAria: defaultAria || undefined,
-      defaultText,
-    });
-    toast(tx("worker.interruptArmToast", "再点一次确认中断（3 秒内有效）"), "attn");
-    return false;
-  }
-
-  function openWorkerFromAnywhere(opts = {}) {
-    const worker = String(opts.worker || "").trim();
-    const paneId = String(opts.paneId || "").trim();
-    const histId = String(opts.histId || "").trim();
-    if (!worker && !paneId && !histId) return;
-    if (view === "calico") {
-      openWorkerDrawer({ ...opts, worker, paneId, histId });
-      return;
-    }
-    pendingOpenWorker = { ...opts, worker, paneId, histId };
-    if (location.hash === "#/calico") {
-      route();
-    } else {
-      location.hash = "#/calico";
-      if (view !== "calico") route();
-    }
   }
   function openWorkerDrawer(opts = {}) {
     if (!wdDrawer) return;
@@ -3008,14 +2752,14 @@
     const appEl = $("#app");
     const hadWorker = !!appEl.classList.contains("has-worker");
     const nextKey = archiveOnly && histHint ? ("h:" + histHint) : (worker || paneHint || (histHint ? "h:" + histHint : ""));
-    const switchedTarget = activeWorkerKey !== nextKey;
+    const switchedTarget = __S.activeWorkerKey !== nextKey;
     const wantMode = opts.mode && ["chat", "screen", "log"].includes(opts.mode) ? opts.mode : "";
-    const modeChanged = !!(wantMode && wantMode !== wdMode);
+    const modeChanged = !!(wantMode && wantMode !== __S.wdMode);
     if (hadWorker && !switchedTarget && !wdDrawer.hidden && !modeChanged) {
       applyDrawerReturnOnOpen(opts);
-      if (opts.fromThreadRoot !== undefined) wdFromThread = opts.fromThreadRoot || "";
-      if (opts.title !== undefined) wdTaskTitle = opts.title || "";
-      if (opts.note !== undefined) wdTaskNote = opts.note || "";
+      if (opts.fromThreadRoot !== undefined) __S.wdFromThread = opts.fromThreadRoot || "";
+      if (opts.title !== undefined) __S.wdTaskTitle = opts.title || "";
+      if (opts.note !== undefined) __S.wdTaskNote = opts.note || "";
       syncWorkerDrawerMeta();
       syncWorkerSendBtn();
       syncDrawerBackButtons();
@@ -3025,7 +2769,7 @@
       } else if (curWdMode() === "chat" && wdThreadEl && wdThreadEl._trackedAtBottom !== false) {
         armThreadBottomPin(wdThreadEl);
       }
-      if (curWdMode() === "chat" && !wdPaneId && wdThreadEl && !wdThreadEl._msgs && !wdThreadEl._awaitingLoad) {
+      if (curWdMode() === "chat" && !__S.wdPaneId && wdThreadEl && !wdThreadEl._msgs && !wdThreadEl._awaitingLoad) {
         const curCtx = resolveWorkerContext();
         const tKey = wdTranscriptCacheKey(curCtx.transcriptTarget);
         if (curCtx.transcriptTarget?.session && tKey && wdThreadEl._failedTranscriptKey !== tKey) {
@@ -3035,35 +2779,35 @@
       return;
     }
     const wasAnyDrawer = isAnyRightDrawerOpen();
-    const closingNotesOverlay = !isWideNotesViewport() && notesOpen;
-    const prevOpenW = wasAnyDrawer ? (_drawerGlideState ? _drawerGlideState.targetW : _lastDrawerW) : 0;
+    const closingNotesOverlay = !isWideNotesViewport() && __S.notesOpen;
+    const prevOpenW = wasAnyDrawer ? (__S._drawerGlideState ? __S._drawerGlideState.targetW : __S._lastDrawerW) : 0;
     const desktopMode = isDesktopDrawerViewport();
-    const sc = desktopMode && view === "calico" ? viewScroller("calico") : null;
+    const sc = desktopMode && __S.view === "calico" ? viewScroller("calico") : null;
     const preM = desktopMode ? captureDesktopDrawerMetrics(sc, { skipLockSnap: hadWorker }) : null;
     const preSideW = preM ? preM.sideW : -1;
     const preGutter = preM ? preM.gutter : -1;
     const lockSnap = preM ? preM.lockSnap : null;
     const prevVisualShift = desktopMode ? captureCalicoVisualShift(wasAnyDrawer, prevOpenW, preSideW, preGutter) : 0;
-    const targetNextW = desktopMode ? unifiedDrawerW(preSideW) : (_lastWorkerW || _lastDrawerW || 480);
+    const targetNextW = desktopMode ? unifiedDrawerW(preSideW) : (__S._lastWorkerW || __S._lastDrawerW || 480);
     if (desktopMode && !hadWorker && !wasAnyDrawer && !opts.immediate && sc && mainColWidthChangesForDrawer(targetNextW, preSideW, preGutter)) {
       parkOffscreenSuperRows(sc);
     }
     applyDrawerReturnOnOpen(opts);
     closePick();
     closeDirPick(false);
-    if (calicoMenuOpen) closeCalicoMenus();
-    if (pendingOpen) { pendingOpen = false; renderPendingBar(); }
-    if (superSearchOpen) closeSuperSearchFn?.(false);
+    if (__S.calicoMenuOpen) closeCalicoMenus();
+    if (__S.pendingOpen) { __S.pendingOpen = false; renderPendingBar(); }
+    if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
     if (appEl.classList.contains("has-file")) closeFilePane({ immediate: true, switching: true });
     cancelPendingLazyThreadOpen();
-    if (activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
+    if (__S.activeThreadRoot) closeThreadDrawer({ immediate: true, rerender: false, switching: true });
     if (!desktopMode) {
       const ae = document.activeElement;
-      if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {
+      if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && __S.wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {
         ae.blur();
       }
     }
-    const closingSideOverlay = !desktopMode && sideOverlayOpen && isOverlaySidebarViewport();
+    const closingSideOverlay = !desktopMode && __S.sideOverlayOpen && isOverlaySidebarViewport();
     if (closingSideOverlay) setSideOverlayOpen(false);
     clearTimeout(wdHideTimer);
     wdHideTimer = 0;
@@ -3080,7 +2824,7 @@
       disarmInterrupt("worker-more");
       closeWdMoreMenu();
       closeWdTopicMenu();
-      wdPeekMode = "";
+      __S.wdPeekMode = "";
       resetWdModel();
     }
     const initSupW = !archiveOnly && worker ? getWorkerLookup().byName.get(worker) : null;
@@ -3108,10 +2852,10 @@
       wdThreadEl._hasTaskBriefFold = false;
       wdThreadEl._taskBriefPreview = "";
     }
-    wdWasLive = !!(initCtx.liveAgent || (!initCtx.past ? initCtx.livePane : null));
-    wdLastLivePaneId = initCtx.livePaneId || wdPaneId || "";
-    if (wdLastLivePaneId) markPaneSeen(wdLastLivePaneId);
-    wdLastLiveTitle = "";
+    __S.wdWasLive = !!(initCtx.liveAgent || (!initCtx.past ? initCtx.livePane : null));
+    __S.wdLastLivePaneId = initCtx.livePaneId || __S.wdPaneId || "";
+    if (__S.wdLastLivePaneId) markPaneSeen(__S.wdLastLivePaneId);
+    __S.wdLastLiveTitle = "";
     if (wdGoneEl && !wdGoneEl.hidden) wdGoneEl.hidden = true;
     syncWorkerTodoUI(null);
     // Its draft is the target's as opened (syncWdDraftKey). A message that failed goes back there (bindComposer), never
@@ -3123,7 +2867,7 @@
       DrawerShell.clearNotesOverlay({ force: true, sync: true, immediate: true });
     }
     applyWorkerWidth(preSideW >= 0 ? preSideW : undefined);
-    const nextW = _lastWorkerW || _lastDrawerW || 480;
+    const nextW = __S._lastWorkerW || __S._lastDrawerW || 480;
     const mobileSwap = !desktopMode && (!!opts.returnTo || !!opts.restoring || closingNotesOverlay || wasAnyDrawer);
     const handoffScrim = (wasAnyDrawer || closingNotesOverlay) && !desktopMode;
     if (wdScrim && !handoffScrim) {
@@ -3138,8 +2882,8 @@
         wdScrim.hidden = false;
       }
     }
-    if (!desktopMode && rootVHSyncTimer) syncRootVHNow();
-    else if (!desktopMode && rootVHSyncPending) syncRootVHNow(true);
+    if (!desktopMode && __S.rootVHSyncTimer) syncRootVHNow();
+    else if (!desktopMode && __S.rootVHSyncPending) syncRootVHNow(true);
     applyWdModeUI();
     if (curWdMode() === "chat") resetWdScreen();
     const wasHidden = !!wdDrawer.hidden;
@@ -3199,8 +2943,8 @@
         if (desktopMode && !opts.immediate) playDrawerTransition(wdDrawer, true);
       }
       if (!glided && preStaged) clearPreStagedDesktopDrawer(appEl, preStaged);
-      if (!glided && _parkedSuperRows.length) scheduleUnparkSuperRows(sc);
-      if (desktopMode && lockSnap && view === "calico") {
+      if (!glided && __S._parkedSuperRows.length) scheduleUnparkSuperRows(sc);
+      if (desktopMode && lockSnap && __S.view === "calico") {
         beginCalicoLayoutLock(lockSnap, { trackTransition: false, duration: 240, skipInitialApply: glided });
       }
     } else if (preStaged) {
@@ -3221,26 +2965,26 @@
     if (!wdDrawer) return;
     const appEl = $("#app");
     const hadWorker = appEl.classList.contains("has-worker");
-    const wasOpen = !!activeWorkerKey || !wdDrawer.hidden;
+    const wasOpen = !!__S.activeWorkerKey || !wdDrawer.hidden;
     const switching = !!opts.switching;
     const desktopMode = isDesktopDrawerViewport();
     const dismissAll = !!opts.dismissAll;
-    if (!opts.immediate && !switching && !activeWorkerKey && !hadWorker && !wdDrawer.hidden && (wdDrawer.classList?.contains("is-closing") || wdDrawer.classList?.contains("is-sheet-closing"))) {
+    if (!opts.immediate && !switching && !__S.activeWorkerKey && !hadWorker && !wdDrawer.hidden && (wdDrawer.classList?.contains("is-closing") || wdDrawer.classList?.contains("is-sheet-closing"))) {
       return;
     }
-    if (!switching && !opts.immediate && !dismissAll && !opts.skipReturnPop && activeWorkerKey && drawerReturnStack.length > 0) {
+    if (!switching && !opts.immediate && !dismissAll && !opts.skipReturnPop && __S.activeWorkerKey && __S.drawerReturnStack.length > 0) {
       if (popDrawerReturnStack()) return;
     }
     if (!switching && (dismissAll || opts.immediate)) {
       if (dismissAll) DrawerShell.clearNotesOverlay();
       clearDrawerReturnStack({ syncHistory: dismissAll });
     }
-    const sc = desktopMode && wasOpen && !switching && view === "calico" ? viewScroller("calico") : null;
-    const closingW = _lastWorkerW || _lastDrawerW || 480;
+    const sc = desktopMode && wasOpen && !switching && __S.view === "calico" ? viewScroller("calico") : null;
+    const closingW = __S._lastWorkerW || __S._lastDrawerW || 480;
     const preM = desktopMode && !switching && hadWorker ? captureDesktopDrawerMetrics(sc, { captureMine: true }) : null;
     const preSideW = preM ? preM.sideW : -1;
     const preGutter = preM ? preM.gutter : -1;
-    const lockSnap = preM ? preM.lockSnap : (sc ? (calicoLayoutLock?.snap || captureCalicoPos(sc)) : null);
+    const lockSnap = preM ? preM.lockSnap : (sc ? (__S.calicoLayoutLock?.snap || captureCalicoPos(sc)) : null);
     const startOffset = desktopMode && !switching && hadWorker ? captureCalicoVisualShift(true, closingW, preSideW, preGutter) : 0;
     if (switching || opts.immediate) finishDrawerGlide(true);
     const dragMotion = wdDrawer._pendingDismissMotion || null;
@@ -3256,11 +3000,11 @@
 
     disarmInterrupt("worker");
     disarmInterrupt("worker-more");
-    closeTermLinkMenu?.();
+    __S.closeTermLinkMenu?.();
     closeWdMoreMenu({ immediate: true });
     closeWdTopicMenu({ immediate: true });
     if (wdModelEl) wdModelEl._key = "";
-    wdPeekMode = "";
+    __S.wdPeekMode = "";
     const ae = document.activeElement;
     if (ae && wdDrawer.contains?.(ae) && typeof ae.blur === "function") ae.blur();
     clearTimeout(wdDrawer._deferredDrawTimer);
@@ -3297,23 +3041,23 @@
     }
     if (wdLogEl) wdLogEl._lastText = "";
     wdSeq++;
-    const prevWdPane = wdPaneId || wdLastLivePaneId;
+    const prevWdPane = __S.wdPaneId || __S.wdLastLivePaneId;
     const prevStillLive = !!(prevWdPane && find(prevWdPane));
-    wdWasLive = false;
-    wdLastLiveTitle = "";
-    wdLastLivePaneId = "";
+    __S.wdWasLive = false;
+    __S.wdLastLiveTitle = "";
+    __S.wdLastLivePaneId = "";
     if (!desktopCloseAnim && !overlayCloseAnim) {
       clearWdLive(prevWdPane, { keepCache: prevStillLive });
     } else if (!prevStillLive) {
       clearWdLive(prevWdPane, { keepPeekNote: true });
     } else {
-      wdLastLive = null;
+      __S.wdLastLive = null;
       wdPendingLive = null;
     }
     if (!desktopCloseAnim && !overlayCloseAnim && wdGoneEl) wdGoneEl.hidden = true;
     closeWorkerDrawerStream();
     clearWdScrollRestore();
-    const closingPaneId = wdPaneId || wdLastLivePaneId;
+    const closingPaneId = __S.wdPaneId || __S.wdLastLivePaneId;
     if (closingPaneId) markPaneSeen(closingPaneId);
     DrawerShell.clearWorkerTarget();
     if (!desktopCloseAnim && !overlayCloseAnim) {
@@ -3349,7 +3093,7 @@
     syncWorkerWidenUI();
     if (!switching) syncDrawerBackButtons();
     if (!switching) ensureDockedSidebarInteractive();
-    if (!switching && sideRenderedOnce) renderSide();
+    if (!switching && __S.sideRenderedOnce) renderSide();
     else syncSideActive({ skipBadge: true });
     if (!switching) syncNotebookVisibility({ immediate: !!opts.immediate, deferShift: desktopCloseAnim, fromDrawerClose: desktopCloseAnim, sideW: preSideW });
     wdDrawer.setAttribute("aria-hidden", "true");
@@ -3360,9 +3104,9 @@
     const hideNow = () => {
       wdHideTimer = 0;
       if (wdDrawer) wdDrawer._sdHideTimer = 0;
-      if (activeWorkerKey || appEl.classList.contains("has-worker")) return;
+      if (__S.activeWorkerKey || appEl.classList.contains("has-worker")) return;
       resetDrawerMotion(wdDrawer);
-      if (!activeWorkerKey) {
+      if (!__S.activeWorkerKey) {
         clearWdLive("", { keepCache: true });
         syncWorkerTodoUI(null);
         resetWdModel(true);
@@ -3389,7 +3133,7 @@
     if (opts.immediate || switching || reduced) {
       hideNow();
     } else if (desktopCloseAnim) {
-      const targetShift = view === "calico" && $("#v-calico")?.classList?.contains("has-notes") && isWideNotesViewport()
+      const targetShift = __S.view === "calico" && $("#v-calico")?.classList?.contains("has-notes") && isWideNotesViewport()
         ? computeCalicoShiftPx(280, preSideW) : 0;
       glided = runDesktopDrawerGlide({
         kind: "close", drawerEl: wdDrawer, fromW: closingW, toW: 0, startOffset, targetShift, lockSnap,
@@ -3406,7 +3150,7 @@
       if (isKbFlipActive()) clearKbFlip({ flushVH: true });
       reconcileMobileViewportAfterReturn();
     }
-    if (desktopMode && lockSnap && view === "calico") {
+    if (desktopMode && lockSnap && __S.view === "calico") {
       beginCalicoLayoutLock(lockSnap, { trackTransition: false, duration: 240, skipInitialApply: glided });
     }
   }
@@ -3433,7 +3177,7 @@
       wdDrawer,
       wdScrim,
       [$("#wd-handle"), wdDrawer.querySelector(".wd-head")],
-      () => !!activeWorkerKey,
+      () => !!__S.activeWorkerKey,
       () => {
         DrawerShell.clearNotesOverlay();
         closeWorkerDrawer({ dismissAll: true });
@@ -3471,31 +3215,31 @@
       );
     }
     const toggleWorkerDrawerWiden = (triggerEl, ev) => {
-      if (!isDesktopDrawerViewport() || !activeWorkerKey) return;
+      if (!isDesktopDrawerViewport() || !__S.activeWorkerKey) return;
       if (ev?.detail > 0 && typeof triggerEl?.blur === "function") triggerEl.blur();
-      const midW = (_drawerGlideState?.drawerEl === wdDrawer && _drawerGlideState?.curW > 0) ? _drawerGlideState.curW : 0;
+      const midW = (__S._drawerGlideState?.drawerEl === wdDrawer && __S._drawerGlideState?.curW > 0) ? __S._drawerGlideState.curW : 0;
       finishDrawerGlide(true);
-      const prevW = midW || _lastWorkerW || _lastDrawerW || drawerDefaultW();
+      const prevW = midW || __S._lastWorkerW || __S._lastDrawerW || drawerDefaultW();
       const resizeSnap = captureDrawerResizeSnapshot(wdDrawer);
       const lockSnap = resizeSnap.lockSnap;
       const appEl = $("#app");
-      setUnifiedDrawerWide(!drawerWide, { fromToggle: true });
+      setUnifiedDrawerWide(!__S.drawerWide, { fromToggle: true });
       const targetW = unifiedDrawerW(resizeSnap.sideW);
       const stageKind = targetW > prevW + 1 ? "widen" : (targetW < prevW - 1 ? "narrow" : "");
       const preStaged = stageKind ? preStageDesktopDrawer(appEl, stageKind, prevW, targetW) : "";
       applyWorkerWidth(resizeSnap.sideW);
-      const nextW = _lastWorkerW || _lastDrawerW || drawerDefaultW(resizeSnap.sideW);
+      const nextW = __S._lastWorkerW || __S._lastDrawerW || drawerDefaultW(resizeSnap.sideW);
       let glided = false;
       if (nextW > prevW + 1) glided = runDesktopDrawerGlide({ kind: "widen", drawerEl: wdDrawer, fromW: prevW, toW: nextW, lockSnap, resizeSnap });
       else if (nextW < prevW - 1) glided = runDesktopDrawerGlide({ kind: "narrow", drawerEl: wdDrawer, fromW: prevW, toW: nextW, lockSnap, resizeSnap });
       if (!glided && preStaged) clearPreStagedDesktopDrawer(appEl, preStaged);
-      if (!glided && _parkedSuperRows.length) scheduleUnparkSuperRows(viewScroller("calico"));
+      if (!glided && __S._parkedSuperRows.length) scheduleUnparkSuperRows(viewScroller("calico"));
       if (curWdMode() === "screen" && !isLayoutGliding()) requestAnimationFrame(() => fitWdTerm());
-      if (lockSnap && view === "calico") beginCalicoLayoutLock(lockSnap, { trackTransition: false, duration: 300, skipInitialApply: glided });
+      if (lockSnap && __S.view === "calico") beginCalicoLayoutLock(lockSnap, { trackTransition: false, duration: 300, skipInitialApply: glided });
     };
     const openLinkedWorkerThread = (rootId) => {
       if (!rootId) return;
-      if (view === "calico") {
+      if (__S.view === "calico") {
         const top = peekDrawerReturn();
         if (top?.kind === "thread") {
           const info = computeReplyThreads(allKnownEntries());
@@ -3527,7 +3271,7 @@
     });
     wdModeSegEl?.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-wd-mode]");
-      if (!b || !activeWorkerKey) return;
+      if (!b || !__S.activeWorkerKey) return;
       const nextM = b.dataset.wdMode;
       if (!nextM || nextM === curWdMode()) return;
       DrawerShell.switchWorkerMode(nextM);
@@ -3570,7 +3314,7 @@
           releasePopoverClosePin(wdTopicMenu);
           positionWdTopicMenuFallback();
         } else {
-          if (wdDrawer.hidden || !activeWorkerKey) releasePopoverClosePin(wdTopicMenu);
+          if (wdDrawer.hidden || !__S.activeWorkerKey) releasePopoverClosePin(wdTopicMenu);
           else pinPopoverForClose(wdTopicMenu);
           wdTopicClosedAt = performance.now();
           clearWdTopicInlinePos();
@@ -3610,7 +3354,7 @@
       }, true);
     }
     wdInterruptBtn?.addEventListener("click", () => {
-      if (!wdPaneId || !wdActs().interrupt) return;
+      if (!__S.wdPaneId || !wdActs().interrupt) return;
       const c = wdCmd();
       triggerArmedInterrupt("worker", wdInterruptBtn, cmdKey(c), () => {
         sendToTargetPane(c, "interrupt", {});
@@ -3637,7 +3381,7 @@
           releasePopoverClosePin(wdMoreMenu);
           positionWdMoreMenuFallback();
         } else {
-          if (wdDrawer.hidden || !activeWorkerKey) releasePopoverClosePin(wdMoreMenu);
+          if (wdDrawer.hidden || !__S.activeWorkerKey) releasePopoverClosePin(wdMoreMenu);
           else pinPopoverForClose(wdMoreMenu);
           wdMoreClosedAt = performance.now();
           clearWdMoreInlinePos();
@@ -3657,12 +3401,12 @@
       });
       wdMpScreen?.addEventListener("click", () => {
         closeWdMoreMenu();
-        if (!activeWorkerKey || !wdPaneId || isWdShell()) return;
+        if (!__S.activeWorkerKey || !__S.wdPaneId || isWdShell()) return;
         DrawerShell.switchWorkerMode(curWdMode() === "screen" ? "chat" : "screen");
       });
       wdMpLog?.addEventListener("click", () => {
         closeWdMoreMenu();
-        if (!activeWorkerKey || !wdPaneId || !prefs.devMode()) return;
+        if (!__S.activeWorkerKey || !__S.wdPaneId || !prefs.devMode()) return;
         DrawerShell.switchWorkerMode(curWdMode() === "log" ? "chat" : "log");
       });
       wdMpWiden?.addEventListener("click", (e) => {
@@ -3675,7 +3419,7 @@
         closeWorkerDrawer({ immediate: true });
       });
       wdMpInterrupt?.addEventListener("click", () => {
-        if (!wdPaneId || !wdActs().interrupt) return;
+        if (!__S.wdPaneId || !wdActs().interrupt) return;
         const c = wdCmd();
         triggerArmedInterrupt("worker-more", wdMpInterrupt, cmdKey(c), () => {
           sendToTargetPane(c, "interrupt", {});
@@ -3700,7 +3444,7 @@
       setWdTodoOpen(false);
     }, true);
     wdDrawer?.addEventListener("paste", (e) => {
-      if (!activeWorkerKey || !wdPaneId || wdDrawer.hidden || wdComposerOpen) return;
+      if (!__S.activeWorkerKey || !__S.wdPaneId || wdDrawer.hidden || __S.wdComposerOpen) return;
       const a = wdActs();
       if (!a.send && !a.terminal) return;
       const ae = document.activeElement;
@@ -3712,7 +3456,7 @@
       const htmlImgs = extractHtmlDataImages(html);
       const hasImgPaste = rawFiles.length > 0 || (!plain.trim() && (htmlImgs.length > 0 || /<img\b[^>]*\bsrc\s*=/i.test(html)));
       if (!hasImgPaste) return;
-      wdComposerOpen = true;
+      __S.wdComposerOpen = true;
       syncWorkerComposerUI();
       syncWorkerSendBtn();
       wdInputEl?.focus?.({ preventScroll: true });
@@ -3720,10 +3464,10 @@
     });
     wdInterjectBtn?.addEventListener("click", () => {
       const a = wdActs();
-      if (!wdPaneId || (!a.send && !a.terminal)) return;
+      if (!__S.wdPaneId || (!a.send && !a.terminal)) return;
       setWdTodoOpen(false);
       const wasAtBottom = wdThreadEl && nearBottom(wdThreadEl);
-      wdComposerOpen = true;
+      __S.wdComposerOpen = true;
       syncWorkerComposerUI();
       syncWorkerSendBtn();
       if (wasAtBottom && wdThreadEl && typeof requestAnimationFrame === "function") {
@@ -3732,7 +3476,7 @@
       wdInputEl?.focus({ preventScroll: true });
     });
     wdCollapseBtn?.addEventListener("click", () => {
-      wdComposerOpen = false;
+      __S.wdComposerOpen = false;
       syncWorkerComposerUI();
     });
     wdKbdToggleBtn?.addEventListener("click", () => {
@@ -3743,7 +3487,7 @@
     wdKeysEl?.addEventListener("mousedown", (e) => e.preventDefault());
     wdKeysEl?.addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (!b || !wdPaneId || !wdActs().terminal) return;
+      if (!b || !__S.wdPaneId || !wdActs().terminal) return;
       if (b.dataset.k) sendToTargetPane(wdCmd(), "keys", { keys: [b.dataset.k] });
       else if (b.dataset.t) sendToTargetPane(wdCmd(), "text", { text: b.dataset.t });
     });
@@ -3755,26 +3499,26 @@
     });
     wdLiveEl?.addEventListener("submit", (e) => {
       const form = e.target?.closest?.(".ask-freeform");
-      if (!form || !wdPaneId) return;
+      if (!form || !__S.wdPaneId) return;
       e.preventDefault();
-      submitAskFreeform(form, wdPaneId, wdLiveEl, wdCmd(), wdActs().approve);
+      submitAskFreeform(form, __S.wdPaneId, wdLiveEl, wdCmd(), wdActs().approve);
     });
     wdLiveEl?.addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (!b || !wdPaneId) return;
+      if (!b || !__S.wdPaneId) return;
       if (b.hasAttribute("data-ask-fold")) { toggleAskFold(b, wdThreadEl); return; }
       if (b.hasAttribute("data-ask-full")) { toggleAskFull(b, wdThreadEl); return; }
-      if (b.hasAttribute("data-raw")) { wdShowRaw = !wdShowRaw; if (wdLastLive) drawWdLive(wdLastLive); return; }
+      if (b.hasAttribute("data-raw")) { wdShowRaw = !wdShowRaw; if (__S.wdLastLive) drawWdLive(__S.wdLastLive); return; }
       if (!wdActs().approve) return; // choices and keys: only where the drawer's run and its pane take dialog answers
       const ask = b.closest(".ask");
       if (ask?.dataset.busy) return;
       const id = ask?.dataset.askId, it = ask?.dataset.askInteraction || "";
       let p;
       if (b.dataset.choice != null) {
-        p = answerLiveChoice(wdPaneId, wdLastLive?.approval, +b.dataset.choice, (kind, body) => sendToTargetPane(wdCmd(), kind, body), id, it);
+        p = answerLiveChoice(__S.wdPaneId, __S.wdLastLive?.approval, +b.dataset.choice, (kind, body) => sendToTargetPane(wdCmd(), kind, body), id, it);
         if (!p) return;
       } else if (b.dataset.k) {
-        p = answerLiveKey(wdPaneId, b.dataset.k, (kind, body) => sendToTargetPane(wdCmd(), kind, body), id, it);
+        p = answerLiveKey(__S.wdPaneId, b.dataset.k, (kind, body) => sendToTargetPane(wdCmd(), kind, body), id, it);
       } else return;
       if (ask) {
         ask.dataset.busy = "1";
@@ -3793,13 +3537,13 @@
     let wdHoverPrefetchTimer = 0;
     let wdHoverPrefetchEl = null;
     document.addEventListener("pointerdown", (e) => {
-      if ((view !== "calico" && !e.target?.closest?.(".side")) || (e.pointerType !== "touch" && e.button !== 0)) return;
+      if ((__S.view !== "calico" && !e.target?.closest?.(".side")) || (e.pointerType !== "touch" && e.button !== 0)) return;
       if (wdHoverPrefetchTimer) { clearTimeout(wdHoverPrefetchTimer); wdHoverPrefetchTimer = 0; wdHoverPrefetchEl = null; }
       prefetchWdFromTarget(e.target);
     }, { passive: true });
     document.addEventListener("pointerover", (e) => {
       if (e.pointerType !== "mouse") return;
-      if (view !== "calico" && !e.target?.closest?.(".side")) return;
+      if (__S.view !== "calico" && !e.target?.closest?.(".side")) return;
       const link = e.target?.closest?.(WD_PREFETCH_SEL);
       if (!link || link === wdHoverPrefetchEl) return;
       if (wdHoverPrefetchTimer) clearTimeout(wdHoverPrefetchTimer);
@@ -3821,7 +3565,7 @@
     }, { passive: true });
     wdJumpBtn?.addEventListener("click", () => {
       if (curWdMode() === "screen") {
-        if (wdTerm?.scrollToBottom) wdTerm.scrollToBottom();
+        if (__S.wdTerm?.scrollToBottom) __S.wdTerm.scrollToBottom();
         else if (wdScreenEl) wdScreenEl.scrollTop = wdScreenEl.scrollHeight;
         wdJumpBtn.hidden = true;
         if (wdPendingScreen) { const p = wdPendingScreen; wdPendingScreen = null; drawWdScreen(p); }
@@ -3842,7 +3586,7 @@
           if (actsOf(v).send !== "prompt") throw new Error(tx("launch.notReady", "会话还在启动，就绪后再发送；草稿会保留"));
         }
         await sendMessageToPane(id, text, here, v, w, op);
-      }, () => (wdPaneId || "").includes("@") ? wdPaneId.slice(wdPaneId.lastIndexOf("@") + 1) : "", {
+      }, () => (__S.wdPaneId || "").includes("@") ? __S.wdPaneId.slice(__S.wdPaneId.lastIndexOf("@") + 1) : "", {
         sendBtn: wdSendBtn,
         syncSendBtn: syncWorkerSendBtn,
         trim: true,
@@ -3850,7 +3594,7 @@
         // here: the drawer still open on the run it was sent from (its scope), else no question about the pane's input.
         beforeSend: () => {
           const key = wdDraftKey;
-          return { id: wdPaneId, v: asSent(find(wdPaneId)), w: asSent(wdRun()), op: newOpId(), here: () => !!activeWorkerKey && wdDraftKey === key };
+          return { id: __S.wdPaneId, v: asSent(find(__S.wdPaneId)), w: asSent(wdRun()), op: newOpId(), here: () => !!__S.activeWorkerKey && wdDraftKey === key };
         },
       });
     }
@@ -3861,7 +3605,7 @@
       const grip = e.currentTarget;
       grip.setPointerCapture(e.pointerId);
       document.body.classList.add("dragging");
-      const sc = view === "calico" ? viewScroller("calico") : null;
+      const sc = __S.view === "calico" ? viewScroller("calico") : null;
       const dragSnap = sc ? captureCalicoPos(sc) : null;
       const max = workerMax();
       const startX = e.clientX;
@@ -3870,9 +3614,9 @@
         if (!moved && Math.abs(ev.clientX - startX) < 2) return;
         moved = true;
         const nextW = Math.max(360, Math.min(Math.round(innerWidth - ev.clientX), max));
-        if (nextW === _lastWorkerW) return;
+        if (nextW === __S._lastWorkerW) return;
         setWorkerW(nextW);
-        if (dragSnap && sc && view === "calico") applyCalicoPos(sc, dragSnap);
+        if (dragSnap && sc && __S.view === "calico") applyCalicoPos(sc, dragSnap);
       };
       let ended = false;
       const up = () => {
@@ -3884,7 +3628,7 @@
         grip.removeEventListener("lostpointercapture", up);
         document.body.classList.remove("dragging");
         if (moved) {
-          const finalW = _lastWorkerW || drawerDefaultW();
+          const finalW = __S._lastWorkerW || drawerDefaultW();
           if (finalW >= drawerGripWideCut()) {
             setUnifiedDrawerWide(true);
           } else {
@@ -3894,7 +3638,7 @@
           syncWorkerWidenUI();
         }
         if (curWdMode() === "screen") requestAnimationFrame(() => fitWdTerm());
-        if (dragSnap && sc && view === "calico") applyCalicoPos(sc, dragSnap);
+        if (dragSnap && sc && __S.view === "calico") applyCalicoPos(sc, dragSnap);
       };
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", up, { once: true });
@@ -3902,9 +3646,9 @@
       grip.addEventListener("lostpointercapture", up, { once: true });
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !activeWorkerKey || wdDrawer.hidden) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !__S.activeWorkerKey || wdDrawer.hidden) return;
       if (e.isComposing || e.keyCode === 229) return;
-      if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx) return;
+      if (__S.superSearchOpen || document.querySelector("dialog[open]") || __S.pickOpen || __S.dirCtx) return;
       if (isWdTopicMenuOpen()) {
         e.preventDefault();
         closeWdTopicMenu();
@@ -3924,12 +3668,11 @@
         if (returnFocus) wdTodoTriggerEl?.focus?.({ preventScroll: true });
         return;
       }
-      if (wdComposerOpen && document.activeElement === wdInputEl && !String(wdInputEl?.value || "").trim()) {
-        wdComposerOpen = false;
+      if (__S.wdComposerOpen && document.activeElement === wdInputEl && !String(wdInputEl?.value || "").trim()) {
+        __S.wdComposerOpen = false;
         syncWorkerComposerUI();
         return;
       }
       closeWorkerDrawer({ dismissAll: true });
     });
   }
-

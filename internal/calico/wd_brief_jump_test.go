@@ -14,7 +14,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 
 // ─── 1. Static contracts ───
 {
@@ -820,7 +820,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 
 function createEarlierHarness() {
   let nowMs = 1000;

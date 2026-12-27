@@ -370,7 +370,7 @@ const assert = require("assert/strict");
 const rootDir = process.argv[1];
 const cssSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppCSS(rootDir);
 const quotaCssSrc = fs.readFileSync(path.join(rootDir, "web", "quota.css"), "utf8");
-const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppJS(rootDir);
+const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebInlinedAppJS(rootDir);
 
 // Static CSS contracts for P0-0 + CriOS 5 P0s
 {
@@ -645,7 +645,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const rootDir = process.argv[1];
-const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppJS(rootDir);
+const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebInlinedAppJS(rootDir);
 const cssSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppCSS(rootDir);
 
 assert.ok(cssSrc.includes("a.event, button.event { cursor: pointer;"), "a.event must declare cursor: pointer");
@@ -938,7 +938,7 @@ const vm = require("vm");
 const assert = require("assert/strict");
 
 const rootDir = process.argv[1];
-const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppJS(rootDir);
+const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebInlinedAppJS(rootDir);
 const cssSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppCSS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 

@@ -15,6 +15,12 @@ const APP_PANELS_JS_FOOTER = "  return __panelsExport;\n};\n";
 const APP_THREAD_JS_HEADER =
   "/* Calico — lazy reply-chain thread drawer. No build step, no framework. */\nwindow.__calicoRegisterThread = function(__H) {\n  \"use strict\";\n";
 const APP_THREAD_JS_FOOTER = "  return __threadExport;\n};\n";
+const APP_WORKER_JS_HEADER =
+  "/* Calico — lazy worker live task drawer. No build step, no framework. */\nwindow.__calicoRegisterWorker = function(__H) {\n  \"use strict\";\n";
+const APP_WORKER_JS_FOOTER = "  return __workerExport;\n};\n";
+const APP_VIEWER_JS_HEADER =
+  "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n";
+const APP_VIEWER_JS_FOOTER = "  return __viewerExport;\n};\n";
 
 function readBundleManifest(rootDir, varName) {
   const bundlePath = path.join(rootDir, "web", "bundle.go");
@@ -57,8 +63,46 @@ function readWebAppThreadJS(rootDir = ".") {
   return APP_THREAD_JS_HEADER + parts.join("") + APP_THREAD_JS_FOOTER;
 }
 
+function readWebAppWorkerJS(rootDir = ".") {
+  const parts = readBundleManifest(rootDir, "AppWorkerJSFiles").map((rel) =>
+    fs.readFileSync(path.join(rootDir, "web", rel), "utf8")
+  );
+  return APP_WORKER_JS_HEADER + parts.join("") + APP_WORKER_JS_FOOTER;
+}
+
+function readWebAppViewerJS(rootDir = ".") {
+  const parts = readBundleManifest(rootDir, "AppViewerJSFiles").map((rel) =>
+    fs.readFileSync(path.join(rootDir, "web", rel), "utf8")
+  );
+  return APP_VIEWER_JS_HEADER + parts.join("") + APP_VIEWER_JS_FOOTER;
+}
+
 function readWebAllAppJS(rootDir = ".") {
-  return readWebAppJS(rootDir) + "\n" + readWebAppPanelsJS(rootDir) + "\n" + readWebAppThreadJS(rootDir);
+  return (
+    readWebAppJS(rootDir) +
+    "\n" +
+    readWebAppPanelsJS(rootDir) +
+    "\n" +
+    readWebAppThreadJS(rootDir) +
+    "\n" +
+    readWebAppWorkerJS(rootDir) +
+    "\n" +
+    readWebAppViewerJS(rootDir)
+  );
+}
+
+// The page as one closure with its worker drawer and file viewer inside, in place of the stubs that load them: for
+// tests that reach into either.
+function readWebInlinedAppJS(rootDir = ".") {
+  const read = (rel) => fs.readFileSync(path.join(rootDir, "web", rel), "utf8");
+  const lazyOf = { "js/14-files-lightbox.js": "js/14p-file-lightbox.js", "js/18a-worker-drawer-stub.js": "js/18-worker-drawer.js" };
+  const parts = readBundleManifest(rootDir, "AppJSFiles").map((rel) => {
+    if (!lazyOf[rel]) return read(rel);
+    const lazy = read(lazyOf[rel]).replace(/\b__S\./g, "");
+    const own = new Set([...lazy.matchAll(/^  (?:async function|function|const|let) ([\w$]+)/gm)].map((m) => m[1]));
+    return read(rel).replace(/^  function ([\w$]+)\(.*\) \{(?:.*\}|[^]*?\n  \})\n/gm, (src, name) => (own.has(name) ? "" : src)) + lazy;
+  });
+  return APP_JS_HEADER + parts.join("") + APP_JS_FOOTER;
 }
 
 function readWebAppCSS(rootDir = ".") {
@@ -78,6 +122,12 @@ function readWebAsset(filePath) {
   if (norm === "web/app-thread.js" || norm.endsWith("/web/app-thread.js")) {
     return readWebAppThreadJS(path.resolve(path.dirname(filePath), ".."));
   }
+  if (norm === "web/app-worker.js" || norm.endsWith("/web/app-worker.js")) {
+    return readWebAppWorkerJS(path.resolve(path.dirname(filePath), ".."));
+  }
+  if (norm === "web/app-viewer.js" || norm.endsWith("/web/app-viewer.js")) {
+    return readWebAppViewerJS(path.resolve(path.dirname(filePath), ".."));
+  }
   if (norm === "web/app.css" || norm.endsWith("/web/app.css")) {
     return readWebAppCSS(path.resolve(path.dirname(filePath), ".."));
   }
@@ -91,11 +141,18 @@ module.exports = {
   APP_PANELS_JS_FOOTER,
   APP_THREAD_JS_HEADER,
   APP_THREAD_JS_FOOTER,
+  APP_WORKER_JS_HEADER,
+  APP_WORKER_JS_FOOTER,
+  APP_VIEWER_JS_HEADER,
+  APP_VIEWER_JS_FOOTER,
   readBundleManifest,
   readWebAppJS,
   readWebAppPanelsJS,
   readWebAppThreadJS,
+  readWebAppWorkerJS,
+  readWebAppViewerJS,
   readWebAllAppJS,
+  readWebInlinedAppJS,
   readWebAppCSS,
   readWebAsset,
 };

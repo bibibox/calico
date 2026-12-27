@@ -28,7 +28,11 @@ func TestSessionCloseAndIdleHerdContract(t *testing.T) {
 	htmlSrc := readRepo(filepath.Join("web", "index.html"))
 	cssSrc := readRepo(filepath.Join("web", "app.css"))
 	i18nSrc := readRepo(filepath.Join("web", "i18n.js"))
-	appSrc := readRepo(filepath.Join("web", "app.js"))
+	allJS, err := readWebAllAppJS(filepath.Join(root, "web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	appSrc := string(allJS)
 
 	for _, sym := range []string{"async function closeLiveSession(", "function syncWdStopUI(", `if (st === "idle" || st === "gone") return "read-done";`} {
 		if !strings.Contains(appSrc, sym) {
@@ -94,7 +98,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert/strict");
 
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "app.js keeps boot marker");

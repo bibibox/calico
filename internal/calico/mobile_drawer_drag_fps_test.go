@@ -15,7 +15,7 @@ const assert = require("assert/strict");
 
 const bundle = require("./scripts/web-bundle.cjs");
 const cssSrc = bundle.readWebAppCSS();
-const appSrc = bundle.readWebAppJS();
+const appSrc = bundle.readWebInlinedAppJS();
 const threadSrc = bundle.readWebAppThreadJS();
 const quotaCssSrc = fs.readFileSync("web/quota.css", "utf8");
 const quotaJsSrc = fs.readFileSync("web/quota.js", "utf8");

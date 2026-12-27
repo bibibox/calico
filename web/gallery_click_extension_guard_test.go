@@ -77,8 +77,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = process.cwd();
-const { readWebAppJS } = require(path.resolve(root, "scripts/web-bundle.cjs"));
-const webAppJS = readWebAppJS(root);
+const { readWebInlinedAppJS } = require(path.resolve(root, "scripts/web-bundle.cjs"));
+const webAppJS = readWebInlinedAppJS(root);
 const i18nSrc = fs.readFileSync(path.resolve(root, "web/i18n.js"), "utf8");
 
 function attrToDatasetKey(name) {

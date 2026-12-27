@@ -27,7 +27,7 @@ const rootDir = process.argv[1];
 const htmlSrc = fs.readFileSync(path.join(rootDir, "web", "index.html"), "utf8");
 const bundleGo = fs.readFileSync(path.join(rootDir, "web", "bundle.go"), "utf8");
 const cssSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppCSS(rootDir);
-const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebAppJS(rootDir);
+const appSrc = require(path.resolve(rootDir, "scripts/web-bundle.cjs")).readWebInlinedAppJS(rootDir);
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 
 // ─── 1. Static Manifest, Pure CSS & 1280px Breakpoint Parity Contracts ───

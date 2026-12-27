@@ -15,7 +15,7 @@ import (
 func TestAskCallCard(t *testing.T) {
 	t.Parallel()
 	js := filepath.Join(t.TempDir(), "app.js")
-	if err := os.WriteFile(js, AppJS(), 0o600); err != nil {
+	if err := os.WriteFile(js, inlinedAppJS(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	i18n, err := os.ReadFile("i18n.js")
