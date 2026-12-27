@@ -638,12 +638,10 @@ function buildSandbox(opts = {}) {
         label: i === 22 ? "编译回归排查" : ("归档任务 " + i),
         kind: "claude",
         status: i === 22 ? "failed" : "done",
-        ended: true,
         session: "sess-idx-" + i,
-        session_key: JSON.stringify(["", "", "sess-idx-" + i]),
         created_by: "calico",
-        created_at: nowIso,
-        ended_at: nowIso,
+        created_at: Math.floor(Date.parse(nowIso) / 1000),
+        ended_at: Math.floor(Date.parse(nowIso) / 1000),
       });
     }
     env.T.setState({ agents: [], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] });
@@ -671,6 +669,7 @@ function buildSandbox(opts = {}) {
     const tasks = env.T.collectSearchableTasks();
     const t22 = tasks.find((x) => x.matchSlug === "wk-idx-22");
     assert.equal(Boolean(t22), true, "P1-2: collectSearchableTasks retains >15 ended worker");
+    assert.equal(t22?.timeMs, Math.floor(Date.parse(nowIso) / 1000) * 1000, "P1-2: an index entry's time, in seconds, is read as such");
     assert.equal(t22?.displayTitle, "编译回归排查", "P1-2: collectSearchableTasks preserves Chinese label for >15 ended worker");
     assert.equal(t22?.stateLabel.includes("失败") || t22?.stateLabel.toLowerCase().includes("fail"), true, "P1-2: collectSearchableTasks preserves failed status for >15 ended worker");
 

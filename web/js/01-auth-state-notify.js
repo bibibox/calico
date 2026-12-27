@@ -237,6 +237,7 @@
     if (typeof resetNotebookCacheState === "function") resetNotebookCacheState();
     else apiEtags.delete("notebook");
     if (typeof resetProjects === "function") resetProjects();
+    resetOlderWorkers();
     liveSuperSynced = false;
     if (msgStateRevealTimer) { clearTimeout(msgStateRevealTimer); msgStateRevealTimer = 0; }
     msgStateFirstQueued.clear();

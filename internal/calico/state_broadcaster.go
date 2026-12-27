@@ -300,24 +300,6 @@ func (s *Server) computeSuperUrgentDigest(now time.Time) superUrgentDigest {
 	return d
 }
 
-func endedWorkerIndexEqual(a, b []EndedWorkerIndexEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		x, y := &a[i], &b[i]
-		if x.Name != y.Name || x.Label != y.Label || x.Kind != y.Kind ||
-			x.Machine != y.Machine || x.Status != y.Status || x.DisplayStatus != y.DisplayStatus ||
-			x.Ended != y.Ended || x.Stopped != y.Stopped || x.Aborted != y.Aborted ||
-			x.Session != y.Session || x.SessionKey != y.SessionKey ||
-			x.CreatedBy != y.CreatedBy || x.Topic != y.Topic ||
-			!x.CreatedAt.Equal(y.CreatedAt) || !x.EndedAt.Equal(y.EndedAt) {
-			return false
-		}
-	}
-	return true
-}
-
 // superSlice is one of the long lists that end a super view, by its JSON
 // field. A stream told a view before leaves out those that stand (superEvent).
 type superSlice struct {
@@ -599,7 +581,7 @@ func marshalSuperView(sv *superView, prevIdx []EndedWorkerIndexEntry, prevIdxJSO
 		p.slices[4].raw = whole(sv.Threads)
 	}
 	if len(sv.EndedWorkerIndex) > 0 {
-		if endedWorkerIndexEqual(sv.EndedWorkerIndex, prevIdx) {
+		if slices.Equal(sv.EndedWorkerIndex, prevIdx) {
 			p.slices[5].raw = prevIdxJSON
 		} else {
 			p.slices[5].raw = whole(sv.EndedWorkerIndex)

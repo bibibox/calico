@@ -159,7 +159,7 @@ const pIconStart = appSrc.indexOf("function pluginIconSVG(");
 const pIconEnd = appSrc.indexOf("function pluginIsEnabledForPage(", pIconStart);
 assert.ok(pIconStart > 0 && pIconEnd > pIconStart, "pluginIconSVG slice found");
 const pEnv = vm.runInNewContext(
-  "(function(esc, INT_ICONS){\n" +
+  "(function(esc, INT_ICONS){\nconst ICON_SRC = \"/icon.svg\";\n" +
     appSrc.slice(glyphStart, glyphEnd) + "\n" +
     appSrc.slice(pIconStart, pIconEnd) + "\n" +
     "return { GLYPHS, pluginIconSVG };\n" +

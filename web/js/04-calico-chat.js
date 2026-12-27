@@ -842,8 +842,9 @@
       && _allKnownWorkersCache.iRef === idx && _allKnownWorkersCache.iLen === idx.length) {
       return _allKnownWorkersCache.list;
     }
+    const iso = (t) => (typeof t === "number" ? new Date(t * 1000).toISOString() : t);
     const list = ws.concat(idx.map((e) => (e && typeof e === "object"
-      ? { ...e, ended: true, task_clipped: true, _indexOnly: true }
+      ? { ...e, created_at: iso(e.created_at), ended_at: iso(e.ended_at), ended: true, task_clipped: true, _indexOnly: true }
       : null)).filter(Boolean));
     _allKnownWorkersCache = { wRef: ws, wLen: ws.length, iRef: idx, iLen: idx.length, list };
     return list;

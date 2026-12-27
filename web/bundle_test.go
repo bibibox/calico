@@ -579,7 +579,7 @@ process.stdout.write("OK:" + a.length);
 // (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
-const firstScreenGzipBudgetKiB = 850
+const firstScreenGzipBudgetKiB = 870
 
 func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()

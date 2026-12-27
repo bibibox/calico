@@ -657,9 +657,36 @@
     }
     return { visibleAgents: [...panes.values()], visibleExt, visibleHist, isCalicoExternal, isCalicoHist };
   }
+  // Workers ended longer ago than the Hub lists (12h): asked for as a search in the sidebar wants them, and again only once
+  // later ones may have left its list. For searches alone: whose a session is (workerIds) goes by those the Hub lists.
+  var olderWorkers = { list: null, at: 0, load: null, failed: false };
+  const hasOlderWorkers = () => (!olderWorkers.list || Date.now() - olderWorkers.at >= 12 * 3600e3) && !!sup?.ended_workers_truncated;
+  function loadOlderWorkers() {
+    if (olderWorkers.load || !hasOlderWorkers()) return;
+    const mine = olderWorkers;
+    const at = Date.now();
+    mine.failed = false;
+    mine.load = api("/api/super?workers=all").then((r) => { mine.list = r.workers.filter((w) => w.ended); mine.at = at; }).catch(() => { mine.failed = true; }).then(() => {
+      mine.load = null;
+      if (mine !== olderWorkers) return; // signed out meanwhile
+      renderSessions();
+      if (superSearchOpen) window.__calicoRefreshSearchResults?.();
+    });
+  }
+  function resetOlderWorkers() {
+    olderWorkers = { list: null, at: 0, load: null, failed: false };
+  }
+  function searchableWorkers() {
+    const ws = allKnownWorkers();
+    if (!olderWorkers.list) return ws;
+    // A name used again is another worker; an index entry tells the time to the second.
+    const key = (w) => `${w.name || ""}|${Math.floor(parseCreatedMs(w.created_at) / 1000)}`;
+    const seen = new Set(ws.map(key));
+    return ws.concat(olderWorkers.list.filter((w) => !seen.has(key(w))));
+  }
   function collectSearchableTasks(wtMap = null, allEntries = null) {
     const entries = allEntries || chatEntries();
-    const workers = typeof allKnownWorkers === "function" ? allKnownWorkers() : (Array.isArray(sup?.workers) ? sup.workers : []);
+    const workers = searchableWorkers();
     const many = (state?.machines || []).length > 1;
     const { visibleAgents, visibleExt, visibleHist, isCalicoHist } = buildCalicoSessionFilter();
 
@@ -1832,12 +1859,16 @@
     if (activeRecentQuery) {
       const pool = collectSearchableTasks(wtMap, entries);
       const matches = scoreAndFilterTasks(pool, activeRecentQuery);
+      const parsedFind = parseTaskStatusPrefix(activeRecentQuery);
+      // Words search the tasks ended long ago too; a status alone offers them at the end of its list.
+      if (parsedFind.textQuery && !olderWorkers.failed) loadOlderWorkers();
+      const olderBusy = !!olderWorkers.load;
+      const older = olderBusy || (hasOlderWorkers() && (olderWorkers.failed || parsedFind.statusFilter === "ended"));
       recentMatchCount = matches.length;
-      if (!matches.length) {
+      if (!matches.length && !olderBusy) {
         const emptyHtml = `<li class="empty-hint">${esc(tx("side.recentFindEmpty", "没有匹配的任务"))}<button type="button" class="recent-empty-clear" data-act="recent-find-clear">${esc(tx("side.recentFindClear", "清空"))}</button></li>`;
         recentSpecs = [{ key: "__recent_find_empty__", sig: emptyHtml, html: emptyHtml }];
       } else {
-        const parsedFind = parseTaskStatusPrefix(activeRecentQuery);
         const groupFindByDay = !parsedFind.textQuery && (parsedFind.statusFilter === "ended" || parsedFind.statusFilter === "archived");
         recentSpecs = [];
         const seenFindDays = new Map();
@@ -1891,6 +1922,13 @@
         <span class="body"><div class="name"><span class="nm">${highlightTermsHTML(t.displayTitle, t.highlightQuery)}</span>${metaHtml}</div><div class="sub">${highlightTermsHTML(subRaw, t.highlightQuery)}</div></span>${dotHtml}</a></li>`;
           recentSpecs.push({ key: "rf:" + t.key, sig: html, html });
         }
+      }
+      if (older) {
+        const label = olderBusy ? tx("side.olderLoading", "正在找更早结束的任务…")
+          : olderWorkers.failed ? tx("side.olderFailed", "更早结束的任务没读到，点这里重试")
+          : tx("side.olderLoad", "加载更早结束的任务");
+        const html = `<li><button type="button" class="more-row" data-act="older-tasks"${olderBusy ? ' disabled aria-busy="true"' : ""}>${esc(label)}</button></li>`;
+        recentSpecs.push({ key: "__older_tasks__", sig: html, html });
       }
     } else {
       // Retired error workers stay quietly reviewable here (neutral row + small red dot + full error in tooltip/drawer).
@@ -2615,6 +2653,12 @@
     openLauncher({ mode: "shell" });
   });
   $("#recent-list").addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-act=older-tasks]")) {
+      ev.preventDefault();
+      loadOlderWorkers();
+      renderSessions();
+      return;
+    }
     if (ev.target.closest("[data-act=recent-expand]")) {
       ev.preventDefault();
       extAll = !extAll; store.set("extAll", extAll);

@@ -303,7 +303,9 @@ type superView struct {
 	chatReadView
 	EndedWorkersTotal   int `json:"ended_workers_total,omitempty"`
 	EndedWorkersOmitted int `json:"ended_workers_omitted,omitempty"`
-	Queued              int `json:"queued"`
+	// Some ended longer than 12h ago, listed only by ?workers=all.
+	EndedWorkersTruncated bool `json:"ended_workers_truncated,omitempty"`
+	Queued                int  `json:"queued"`
 	// QueuedRouter: those waiting for Calico itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
 	Paused       bool `json:"paused"`
@@ -366,34 +368,34 @@ type followView struct {
 }
 
 // EndedWorkerIndexEntry carries minimal metadata for ended workers within the
-// 12h snapshot window that fall beyond superDefaultEndedWorkersCap. Heavy text
-// fields (task, last_report, last_error, note, workspace_history) are omitted
-// so /api/super stays compact while sidebar session filtering, task search,
-// inline worker chips, and memory crew links retain 100% fidelity.
+// 12h snapshot window that fall beyond superDefaultEndedWorkersCap, all of them:
+// the sidebar tells a worker's session from a personal one by these too. Heavy
+// text fields (task, last_report, last_error, note, workspace_history) and what
+// the page knows by itself (that it ended, its session key) are omitted, and
+// times are Unix seconds, so /api/super stays compact while sidebar session
+// filtering, task search, inline worker chips, and memory crew links work as
+// with the full record.
 type EndedWorkerIndexEntry struct {
-	Name          string    `json:"name"`
-	Label         string    `json:"label,omitempty"`
-	Kind          string    `json:"kind,omitempty"`
-	Machine       string    `json:"machine,omitempty"`
-	Status        string    `json:"status"`
-	DisplayStatus string    `json:"display_status"`
-	Ended         bool      `json:"ended"`
-	Stopped       bool      `json:"stopped,omitempty"`
-	Aborted       bool      `json:"aborted,omitempty"`
-	Session       string    `json:"session,omitempty"`
-	SessionKey    string    `json:"session_key,omitempty"`
-	CreatedBy     string    `json:"created_by,omitempty"`
-	CreatedAt     time.Time `json:"created_at,omitempty"`
-	EndedAt       time.Time `json:"ended_at,omitzero"`
-	Topic         string    `json:"topic,omitempty"`
+	Name          string `json:"name"`
+	Label         string `json:"label,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Machine       string `json:"machine,omitempty"`
+	Status        string `json:"status"`
+	DisplayStatus string `json:"display_status"`
+	Stopped       bool   `json:"stopped,omitempty"`
+	Aborted       bool   `json:"aborted,omitempty"`
+	Session       string `json:"session,omitempty"`
+	CreatedBy     string `json:"created_by,omitempty"`
+	CreatedAt     int64  `json:"created_at,omitempty"`
+	EndedAt       int64  `json:"ended_at,omitempty"`
+	Topic         string `json:"topic,omitempty"`
 }
 
-func workerSessionKey(machine, session string) string {
-	if session == "" {
-		return ""
+func unixOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
 	}
-	b, _ := json.Marshal([3]string{"", machine, session})
-	return string(b)
+	return t.Unix()
 }
 
 func endedWorkerIndexEntry(cp *Worker) EndedWorkerIndexEntry {
@@ -404,14 +406,12 @@ func endedWorkerIndexEntry(cp *Worker) EndedWorkerIndexEntry {
 		Machine:       cp.Machine,
 		Status:        cp.Status,
 		DisplayStatus: cp.DisplayStatus,
-		Ended:         true,
 		Stopped:       cp.Stopped,
 		Aborted:       isWorkerAborted(cp),
 		Session:       cp.Session,
-		SessionKey:    workerSessionKey(cp.Machine, cp.Session),
 		CreatedBy:     cp.CreatedBy,
-		CreatedAt:     cp.CreatedAt,
-		EndedAt:       cp.EndedAt,
+		CreatedAt:     unixOrZero(cp.CreatedAt),
+		EndedAt:       unixOrZero(cp.EndedAt),
 		Topic:         cp.Topic,
 	}
 }
@@ -649,6 +649,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 			last = w.CreatedAt // legacy worker without an end timestamp
 		}
 		if !opts.allWorkers && w.Ended && now.Sub(last) >= 12*time.Hour {
+			v.EndedWorkersTruncated = true
 			continue
 		}
 		cp := cloneWorkerForDisplay(w, display, sp.workerRunLocked(w))

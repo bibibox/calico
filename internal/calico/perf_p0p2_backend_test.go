@@ -112,7 +112,7 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 	if err := json.Unmarshal(allRec.Body.Bytes(), &allView); err != nil {
 		t.Fatalf("unmarshal allView: %v", err)
 	}
-	if len(allView.Workers) != 75 || allView.EndedWorkersOmitted != 0 || allView.EndedWorkersTotal != 66 {
+	if len(allView.Workers) != 75 || allView.EndedWorkersOmitted != 0 || allView.EndedWorkersTotal != 66 || allView.EndedWorkersTruncated {
 		t.Fatalf("?workers=all len=%d total=%d omitted=%d, want 75, 66, and 0", len(allView.Workers), allView.EndedWorkersTotal, allView.EndedWorkersOmitted)
 	}
 	allWorkersBytes, _ := json.Marshal(allView.Workers)
@@ -131,6 +131,9 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 	}
 	if defView.EndedWorkersTotal != 65 || defView.EndedWorkersOmitted != 50 {
 		t.Fatalf("ended worker counts total=%d omitted=%d, want 65 and 50", defView.EndedWorkersTotal, defView.EndedWorkersOmitted)
+	}
+	if !defView.EndedWorkersTruncated {
+		t.Fatal("the view does not say that it leaves out a worker ended 35h ago")
 	}
 
 	byName := map[string]*Worker{}
@@ -163,7 +166,7 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 		}
 	}
 	// Older ended workers (wk-ended-16 .. wk-ended-65) omitted from default /api/super Workers,
-	// but preserved in compact EndedWorkerIndex with name/label/status/ended/session/session_key/created_by.
+	// but preserved in compact EndedWorkerIndex with name/label/status/session/created_by and its times.
 	if len(defView.EndedWorkerIndex) != 50 {
 		t.Fatalf("EndedWorkerIndex len=%d, want 50", len(defView.EndedWorkerIndex))
 	}
@@ -182,7 +185,7 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 		}
 		wantLabel := fmt.Sprintf("Ended Job %02d", i)
 		wantSess := fmt.Sprintf("sess-ended-%02d", i)
-		if ie.Label != wantLabel || !ie.Ended || ie.Status != "done" || ie.DisplayStatus != workerStatusGone || ie.Session != wantSess || ie.SessionKey != workerSessionKey("", wantSess) {
+		if ie.Label != wantLabel || ie.CreatedAt == 0 || ie.EndedAt == 0 || ie.Status != "done" || ie.DisplayStatus != workerStatusGone || ie.Session != wantSess {
 			t.Fatalf("unexpected EndedWorkerIndex entry for %s: %+v", name, ie)
 		}
 	}
