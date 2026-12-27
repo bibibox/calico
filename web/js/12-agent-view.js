@@ -417,7 +417,7 @@
   const TERM_SCROLLBACK = 600;
   const TERM_MIN_ROWS = 12;
   const TERM_MAX_ROWS = 80;
-  let mode = store.get("mode2", "chat");
+  let mode = store.get("defaultView", "chat"); // developer mode: the open pane's view; each opens in the one set in settings
   let stream = null; // the terminal's (screen, log); the chat is #thread's view on its feed (11-chat-feed)
   let term = null;
   let size = { cols: 0, rows: 0 };
@@ -449,13 +449,19 @@
   let shellMode = null; // a shell's own pick; never overwrites the agent default
   let detailPeekMode = "";
   var pendingDetailPeekPane = "";
+  // Leaving a pane: a look at its terminal or log was for that visit.
+  function resetPaneMode() {
+    mode = store.get("defaultView", "chat");
+    shellMode = null;
+    detailPeekMode = "";
+  }
   function openDetailScreenPeek(paneId) {
     if (!paneId) return;
-    if (!prefs.devMode()) pendingDetailPeekPane = paneId;
+    pendingDetailPeekPane = paneId;
     const hash = "#/p/" + encodeURIComponent(paneId);
     if (view === "pane" && current === paneId) {
       pendingDetailPeekPane = "";
-      if (!prefs.devMode() && detailPeekMode !== "screen") {
+      if (curMode() !== "screen") {
         detailPeekMode = "screen";
         applyMode();
         closeStream();
@@ -471,20 +477,14 @@
   function syncDetailEntryPeek(paneId) {
     const requested = !!paneId && pendingDetailPeekPane === paneId;
     pendingDetailPeekPane = "";
-    if (prefs.devMode() || termView() || detailPeekMode === "screen") return;
-    if (requested) {
-      detailPeekMode = "screen";
-      return;
-    }
+    if (termView()) return;
     const v = find(paneId);
-    if (v && v.name === ROUTER && isAgentAskVisible(v)) {
-      detailPeekMode = "screen";
-    }
+    if (requested || (!prefs.devMode() && v?.name === ROUTER && isAgentAskVisible(v) && !routerDialogInChat(paneId))) detailPeekMode = "screen";
   }
   const curMode = () => {
     if (termView()) return prefs.devMode() ? (shellMode || (mode === "chat" ? "screen" : mode)) : "screen";
-    if (prefs.devMode()) return mode;
-    return detailPeekMode === "screen" ? "screen" : "chat";
+    if (detailPeekMode === "screen") return "screen";
+    return prefs.devMode() ? mode : "chat";
   };
   function applyMode() {
     const m = curMode(), noChat = termView();
@@ -505,7 +505,7 @@
   }
   function setMode(m) {
     if (view === "pane" && termView()) shellMode = m;
-    else if (prefs.devMode()) { mode = m; store.set("mode2", m); }
+    else if (prefs.devMode()) { mode = m; detailPeekMode = ""; }
     else { detailPeekMode = m === "screen" ? "screen" : ""; }
     applyMode();
     if (view === "pane" && current) { closeStream(); resetChat(); resetScreen(); openStream(); }

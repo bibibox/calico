@@ -410,10 +410,10 @@ async function runSuite(label, appSrc) {
 //     outside-click listeners never collapse it on the same tick, and both
 //     .pending-main and .pending-more buttons keep accurate aria-expanded &
 //     aria-controls="pending-list".
-//  3. In non-devMode, opening a blocked router pane from the pending bar (or
-//     navigating directly to #/p/<routerPane>) enters detailPeekMode="screen"
-//     so #mode-seg (chat/screen tabs, log hidden) and /stream?mode=screen are
-//     immediately usable without locking the user in chat mode.
+//  3. A blocked router pane opens in its terminal where the chat cannot answer
+//     its dialog (a sign-in page, or one with no card), else in the chat.
+//  4. A look at a terminal lasts for that visit: each pane and worker opens in
+//     the default view, which in developer mode is the one set in settings.
 func TestPendingQueueRouterLoginToggleAndDetailPeekJS(t *testing.T) {
 	t.Parallel()
 	requireNode(t)
@@ -638,7 +638,8 @@ async function runSuite(label, appSrc) {
     "  setPendingOpen: (v) => { pendingOpen = !!v; renderPendingBar(); },",
     // Calico queues a pane's dialog in the Hub's state.todo; ask stays empty until its screen is read.
     "  setAsk: (pane, a) => { localState = { ...localState, todo: [{ kind: 'ask', id: 'ask:' + pane, pane_id: pane, ...(a ? { ask: a } : {}) }] }; state = mergedState(); },",
-    "  blockedAskPendingItems, renderPendingBar, openPendingAskContext,",
+    "  dropAsk: () => { localState = { ...localState, todo: [] }; state = mergedState(); },",
+    "  blockedAskPendingItems, renderPendingBar, openPendingAskContext, openDetailScreenPeek, resolveSuperBusy,",
     "  curMode, setMode, route, prefs, store,",
     "  getDetailPeekMode: () => detailPeekMode,",
     "};",
@@ -761,6 +762,50 @@ async function runSuite(label, appSrc) {
   locationObj.hash = "#/p/w1%3Ap1";
   assert.equal(T.curMode(), "screen", label + ": direct #/p/<routerPane> while blocked enters screen peek in non-devMode");
   assert.equal(getEl("#mode-seg").hidden, false, label + ": direct blocked router entry reveals #mode-seg");
+
+  // A dialog the chat's card can answer opens there; its terminal is one button away.
+  locationObj.hash = "#/calico";
+  T.setAsk("w1:p1", { question: "Pick a branch", choices: [{ text: "1", label: "main", keys: ["enter"] }, { text: "2", label: "dev", keys: ["down", "enter"] }] });
+  T.openPendingAskContext("w1:p1");
+  assert.equal(T.curMode(), "chat", label + ": a dialog with a card opens in the chat");
+  T.openPendingAskContext("w1:p1", true);
+  assert.equal(T.curMode(), "screen", label + ": its terminal button opens the terminal");
+
+  // With no card, the chat's own row leads to the terminal, and so does the pane's page.
+  locationObj.hash = "#/calico";
+  const blocked = { status: "blocked", pane_id: "w1:p1" };
+  assert.equal(T.resolveSuperBusy(blocked, []).termPane, "", label + ": a card is queued, no link of its own");
+  T.dropAsk();
+  const busy = T.resolveSuperBusy(blocked, []);
+  assert.deepEqual([busy.text, busy.termPane], ["Calico 停在一个对话框上", "w1:p1"], label + ": the row names the pane");
+  assert.equal(T.resolveSuperBusy({ status: "dreaming", pane_id: "w1:p1" }, []).termPane, "", label + ": dreaming is no dialog");
+  locationObj.hash = "#/p/w1%3Ap1";
+  assert.equal(T.curMode(), "screen", label + ": the page of a dialog with no card opens in the terminal");
+
+  // Developer mode: a switch is for this visit; the default view set in settings is what each pane opens in.
+  T.store.set("devMode", true);
+  locationObj.hash = "#/p/w2%3Ap1";
+  assert.equal(T.curMode(), "chat", label + ": opens in the chat");
+  T.setMode("log");
+  assert.equal(T.curMode(), "log");
+  locationObj.hash = "#/calico";
+  locationObj.hash = "#/p/w2%3Ap1";
+  assert.equal(T.curMode(), "chat", label + ": the log view was for that visit");
+  T.openDetailScreenPeek("w2:p1");
+  assert.equal(T.curMode(), "screen", label + ": a link to the terminal opens it in developer mode too");
+  T.setMode("chat");
+  assert.equal(T.curMode(), "chat", label + ": and can be left");
+  T.store.set("mode2", "screen"); // the last view an older version remembered: no default anyone set
+  locationObj.hash = "#/calico";
+  locationObj.hash = "#/p/w2%3Ap1";
+  assert.equal(T.curMode(), "chat", label + ": a view remembered before is let go");
+  T.store.set("defaultView", "screen");
+  locationObj.hash = "#/calico";
+  locationObj.hash = "#/p/w2%3Ap1";
+  assert.equal(T.curMode(), "screen", label + ": the default view set in settings holds");
+  T.store.set("defaultView", "chat");
+  T.store.set("devMode", false);
+  locationObj.hash = "#/calico";
 
   // Navigating to a normal non-blocked worker pane keeps default chat mode.
   locationObj.hash = "#/p/w2%3Ap1";

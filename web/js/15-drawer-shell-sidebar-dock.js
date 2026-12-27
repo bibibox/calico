@@ -19,7 +19,7 @@
   let wdTaskNote = "";
   let wdScrollRestoreGen = 0;
   let wdScrollRestoreActive = false;
-  let wdMode = store.get("wdMode", "chat");
+  let wdMode = "chat";
   let wdPeekMode = "";
   let wdComposerOpen = false;
   let wdWasLive = false;
@@ -3585,7 +3585,7 @@
       wdFromThread = fromThread;
       wdTaskTitle = title;
       wdTaskNote = note;
-      if (mode) wdMode = mode;
+      wdMode = mode || "chat"; // a look at another's terminal was for that one
       wdComposerOpen = false;
     },
     setWorkerPaneId(paneId) { wdPaneId = paneId || ""; },
@@ -3604,7 +3604,6 @@
       if (!nextM) return;
       if (prefs.devMode()) {
         wdMode = nextM;
-        store.set("wdMode", nextM);
       } else {
         wdPeekMode = nextM === "screen" ? "screen" : "";
       }

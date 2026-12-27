@@ -424,7 +424,7 @@
       </div>
       <div class="card"><div class="card-h">${esc(tx("prefs.dev", "开发者"))}</div>
         ${row(esc(tx("prefs.devMode", "开发者模式")), esc(tx("prefs.devModeSub", "在工作会话中显示底层终端屏幕与原始日志视图")), sw("devMode", devOn))}
-        ${devOn ? row(esc(tx("prefs.defaultView", "打开 agent 时默认视图")), esc(tx("prefs.defaultViewSub", "对话：从会话记录整理的消息；屏幕：终端原样；日志：自动换行的滚动输出")), seg("mode2", __S.mode, [["chat", esc(tx("worker.modeChat", "对话"))], ["screen", esc(tx("worker.modeScreen", "屏幕"))], ["log", esc(tx("worker.modeLog", "日志"))]])) : ""}
+        ${devOn ? row(esc(tx("prefs.defaultView", "打开 agent 时默认视图")), esc(tx("prefs.defaultViewSub", "对话：从会话记录整理的消息；屏幕：终端原样；日志：自动换行的滚动输出")), seg("defaultView", __S.mode, [["chat", esc(tx("worker.modeChat", "对话"))], ["screen", esc(tx("worker.modeScreen", "屏幕"))], ["log", esc(tx("worker.modeLog", "日志"))]])) : ""}
       </div>
       <div class="card"><div class="card-h">${esc(tx("prefs.auth", "登录状态"))}</div>
         ${row(esc(tx("prefs.logout", "退出登录")), esc(tx("prefs.logoutSub", "清除当前浏览器的登录凭证，下次需要重新配对或输入访问令牌")), `<button type="button" class="btn small danger-ghost" data-act="logout">${esc(tx("prefs.logout", "退出登录"))}</button>`)}
@@ -555,7 +555,8 @@
       if (key === "lang") {
         if (window.CalicoI18n) window.CalicoI18n.setLang(v);
         else store.set("lang", v);
-      } else if (key === "mode2") {
+      } else if (key === "defaultView") {
+        store.set(key, v);
         setMode(v);
       } else {
         store.set(key, v);

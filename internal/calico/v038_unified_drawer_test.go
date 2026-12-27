@@ -387,7 +387,7 @@ assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "click
 assert.equal(T.prefs.devMode(), false, "developer mode defaults to false");
 T.renderPrefs();
 assert.ok(getEl("#prefs-body").innerHTML.includes('data-pref="devMode"') && getEl("#prefs-body").innerHTML.includes('aria-checked="false"'), "prefs renders 开发者模式 switch off by default");
-assert.ok(!getEl("#prefs-body").innerHTML.includes('data-pref="mode2"'), "default prefs hides 屏幕/日志 default-view selector while developer mode is off");
+assert.ok(!getEl("#prefs-body").innerHTML.includes('data-pref="defaultView"'), "default prefs hides 屏幕/日志 default-view selector while developer mode is off");
 
 T.setState({
   agents: [{ pane_id: "p-w1", name: "fix-drawer", label: "三合一抽屉", kind: "claude", status: "working", is_agent: true, cwd: "/tmp/proj", actions: WORKER_PANE_ACTS }],
@@ -411,13 +411,13 @@ T.applyMode();
 assert.equal(getEl("#mode-seg").hidden, true, "plain shell hides mode switcher when developer mode is off");
 assert.equal(T.curMode(), "screen", "plain non-agent shell still auto-displays terminal screen when developer mode is off");
 
-// Enable Developer Mode -> tabs appear immediately in both worker drawer and standalone detail + prefs shows mode2
+// Enable Developer Mode -> tabs appear immediately in both worker drawer and standalone detail + prefs shows the default view
 T.store.set("devMode", true);
 T.syncDevModeUI();
 T.renderPrefs();
 assert.equal(T.prefs.devMode(), true);
 assert.ok(getEl("#prefs-body").innerHTML.includes('data-pref="devMode"') && getEl("#prefs-body").innerHTML.includes('aria-checked="true"'), "prefs reflects developer mode ON");
-assert.ok(getEl("#prefs-body").innerHTML.includes('data-pref="mode2"'), "prefs reveals default-view selector when developer mode is ON");
+assert.ok(getEl("#prefs-body").innerHTML.includes('data-pref="defaultView"'), "prefs reveals default-view selector when developer mode is ON");
 assert.equal(getEl("#wd-bar").hidden, true, "worker drawer stays strictly 2-line minimal in default chat view even when developer mode is ON");
 assert.equal(getEl("#wd-mp-log").hidden, false, "enabling developer mode exposes raw log toggle in worker drawer More menu");
 getEl("#wd-mp-screen").dispatch("click");

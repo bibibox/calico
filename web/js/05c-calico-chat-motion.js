@@ -1390,14 +1390,14 @@
       try { if (activeThreadRoot && typeof syncThreadDrawer === "function") syncThreadDrawer({ skipMeta: true }); } catch {}
     }
   }
+  function routerTermLinkHTML(paneId) {
+    return paneId ? `<a class="wk-act is-term" href="#/p/${esc(encodeURIComponent(paneId))}" data-router-term="${esc(paneId)}">${esc(tx("calico.typing.viewTerminal", "查看终端"))}<span class="wk-act-chev" aria-hidden="true">›</span></a>` : "";
+  }
   function renderRouterStuckActionsHTML(paneId) {
-    const viewLbl = tx("calico.typing.viewTerminal", "查看终端");
     const nudgeLbl = routerNudgeInFlight
       ? tx("calico.typing.nudging", "正在续跑…")
       : tx("calico.typing.nudge", "打断并续跑");
-    const termHtml = paneId
-      ? `<a class="wk-act is-term" href="#/p/${esc(encodeURIComponent(paneId))}" data-router-term="${esc(paneId)}">${esc(viewLbl)}<span class="wk-act-chev" aria-hidden="true">›</span></a><span class="wk-act-sep" aria-hidden="true">·</span>`
-      : "";
+    const termHtml = paneId ? routerTermLinkHTML(paneId) + '<span class="wk-act-sep" aria-hidden="true">·</span>' : "";
     return `<span class="wk-actions">${termHtml}<button type="button" class="wk-act is-nudge" data-router-nudge="1"${routerNudgeInFlight ? " disabled" : ""}>${esc(nudgeLbl)}</button></span>`;
   }
   function formatSlowTypingMeta(info) {
@@ -1434,6 +1434,10 @@
       return tx(act.key, act.zh, { name: identityDisplayName() });
     }
     return resolveCurrentThinkingPhrase();
+  }
+  // The pane the main assistant is stopped in at a dialog no card shows (unread, or silenced): only its terminal has it.
+  function routerUncardedPane(r) {
+    return r.status === "blocked" && r.pane_id && state.todo !== undefined && !todoAskPanes().has(r.pane_id) ? r.pane_id : "";
   }
   function resolveSuperBusy(r, allEntries, opts = {}) {
     if (hydratedFromCache && !liveSuperSynced) return null;
@@ -1480,10 +1484,11 @@
       superWorkingTurnActive = false;
       stopSuperWorkingRotate();
       const name = identityDisplayName();
-      const text = r.status === "blocked"
-        ? tx("calico.banner.blocked", "{name} 在等你在电脑上确认", { name })
+      const termPane = routerUncardedPane(r);
+      const text = termPane ? tx("side.routerBlockedSub", "Calico 停在一个对话框上")
+        : r.status === "blocked" ? tx("calico.banner.blocked", "{name} 在等你在电脑上确认", { name })
         : tx("calico.banner.dreaming", "{name} 在做梦，整理完记忆会自己醒来", { name });
-      superBusyShown = { text, cls: "working-row say " + calicoDot(r.status), rotating: false, phase: r.status };
+      superBusyShown = { text, cls: "working-row say " + calicoDot(r.status), rotating: false, phase: r.status, termPane };
       return superBusyShown;
     }
 

@@ -8,6 +8,12 @@
           e.preventDefault();
           e.stopPropagation();
           triggerRouterNudge();
+          return;
+        }
+        const term = e.target?.closest?.("[data-router-term]");
+        if (term && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          openDetailScreenPeek(term.dataset.routerTerm);
         }
       });
     }
@@ -31,7 +37,7 @@
       if (!wrapEl) return;
       const h = busyInfo?.health || "";
       const hi = busyInfo?.healthInfo || null;
-      let extraHtml = "";
+      let extraHtml = busy && busyInfo.termPane ? `<span class="wk-actions">${routerTermLinkHTML(busyInfo.termPane)}</span>` : "";
       if (busy && (h === "slow" || h === "stuck") && hi) {
         if (h === "stuck") {
           extraHtml = renderRouterStuckActionsHTML(hi.paneId || "");

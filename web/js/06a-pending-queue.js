@@ -49,6 +49,12 @@
   function todoAskPanes() {
     return todoAsks().panes;
   }
+  // Whether the chat can answer the dialog this pane of the main assistant's stands at: its card is queued, and it is
+  // not its CLI's sign-in page. One that is neither is for the terminal.
+  function routerDialogInChat(paneId) {
+    const ask = todoAsks().asks.find((p) => p.pane_id === paneId)?.ask;
+    return !!ask && !ask.sign_in;
+  }
   function pendingAskSig() {
     return [...todoAskPanes()].join(",");
   }
@@ -439,7 +445,7 @@
   // is refused. A pane whose actions don't say approve (answerAsk's own check) shows them disabled; opening it stays.
   function renderPendingAskActions(p) {
     const a = p.asking, off = p.sending || !actsOf(find(p.paneId)).approve;
-    const open = (label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-pq-open-worker="${esc(p.paneId)}">${esc(label)}</button>`;
+    const open = (label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-pq-open-worker="${esc(p.paneId)}"${label === viewTerm ? " data-term" : ""}>${esc(label)}</button>`;
     const viewTerm = tx("calico.askViewTerm", "查看终端"), goTo = tx("calico.askOpen", "打开 →");
     // What it asks leave for shows too: its reason alone is only the agent's word.
     const call = a?.call && { ...a.call, note: askQueueNote(a.call.note) };
@@ -665,7 +671,7 @@
     }
   }
 
-  function openPendingAskContext(paneId) {
+  function openPendingAskContext(paneId, terminal = false) {
     if (!paneId) return;
     pendingOpen = false;
     renderPendingBar();
@@ -674,11 +680,8 @@
       openWorkerDrawer({ worker: ag.name, paneId: ag.pane_id || paneId });
       return;
     }
-    if (typeof openDetailScreenPeek === "function") {
-      openDetailScreenPeek(paneId);
-      return;
-    }
-    location.hash = "#/p/" + encodeURIComponent(paneId);
+    if (terminal || !routerDialogInChat(paneId)) openDetailScreenPeek(paneId);
+    else location.hash = "#/p/" + encodeURIComponent(paneId);
   }
 
   function pqWrapClick(ev) {
@@ -711,7 +714,7 @@
       return;
     }
     const openW = ev.target.closest("[data-pq-open-worker]");
-    if (openW) { ev.preventDefault(); ev.stopPropagation(); openPendingAskContext(openW.dataset.pqOpenWorker); return; }
+    if (openW) { ev.preventDefault(); ev.stopPropagation(); openPendingAskContext(openW.dataset.pqOpenWorker, "term" in openW.dataset); return; }
     const go = ev.target.closest("[data-goto-pending]");
     if (go) {
       ev.preventDefault();
