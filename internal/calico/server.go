@@ -709,8 +709,9 @@ type PaneState struct {
 	Machines        []Machine      `json:"machines"`
 	Sources         sessionSources `json:"sources,omitempty"` // each machine's samples (session_samples.go)
 	LastReadEntryID string         `json:"last_read_entry_id,omitempty"`
-	// Todo is what waits on the human: visible terminal dialogs, then
-	// Calico's open --opt/--check messages (the badge counts TodoCount).
+	// Todo is what waits on the human: visible terminal dialogs and Calico's
+	// open --opt/--check messages, as todoQueue orders them (the badge counts
+	// TodoCount).
 	Todo      []PendingItem `json:"todo"`
 	TodoCount int           `json:"todo_count"`
 	listing   *paneListing  // a fresh list's, for its pass (advanceLifecycle); nil for a list reused

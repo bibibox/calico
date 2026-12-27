@@ -87,7 +87,7 @@ type todayQuiet struct {
 }
 
 type todayStats struct {
-	OpenPendingCount  int  `json:"open_pending_count"` // what the pending bar counts: the head of Needs
+	OpenPendingCount  int  `json:"open_pending_count"` // what the pending bar counts, all in Needs
 	ActiveWorkerCount int  `json:"active_worker_count"`
 	WrappedUp         bool `json:"wrapped_up"` // something got done and nothing more is due today
 }
@@ -420,9 +420,9 @@ func (h historySnapshot) withOrigins(ctx context.Context, db *sql.DB, st *State,
 	return out, nil
 }
 
-// todayNeeds is what waits on the human: the pending bar's queue (todoQueue),
-// bar of them in all, and the older decisions the notebook still marks on
-// their topics; apart, the notebook's to-dos.
+// todayNeeds is what waits on the human: what the pending bar shows, bar of
+// them in all, and the older decisions the notebook still marks on their
+// topics, in the bar's order (todoQueue); apart, the notebook's to-dos.
 func (s *Server) todayNeeds(ctx context.Context, st *State, cached map[string]*Entry, revision topicRevision, asks []PendingItem, onPane, activity map[string]string, now time.Time) (needs, todos []PendingItem, bar int) {
 	sp := s.sup
 	asks = slices.Clone(asks) // the state snapshot's
@@ -447,8 +447,7 @@ func (s *Server) todayNeeds(ctx context.Context, st *State, cached map[string]*E
 	}
 	var open []PendingItem
 	open, todos, _ = pendingAndTodosForThread(st, mainThread, now, pendingMaxAge, history.entry)
-	needs = todoQueue(asks, open)
-	bar = len(needs)
+	bar = len(asks) + len(open)
 	sig := memoryTasksDirSig(sp.memDir())
 	groups, week := sp.topicGroupsAndPending7d(ctx, st, revision, h, now, sp.topicTaskRefs(sig), sig)
 	week = slices.DeleteFunc(slices.Clone(week), func(p PendingItem) bool {
@@ -457,10 +456,10 @@ func (s *Server) todayNeeds(ctx context.Context, st *State, cached map[string]*E
 	topics, threads := projectTopicsWithBusy(groups, now, st, week, topicBusyMap{}, activity, nil)
 	for _, p := range week {
 		if slices.ContainsFunc(slices.Concat(topics, threads), func(g SuperTopicView) bool { return slices.Contains(g.PendingIDs, p.ID) }) {
-			needs = append(needs, p)
+			open = append(open, p)
 		}
 	}
-	return needs, todos, bar
+	return todoQueue(asks, open), todos, bar
 }
 
 // todayArtifacts are the files a day's replies handed over, newest first: the

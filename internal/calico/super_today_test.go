@@ -222,11 +222,12 @@ func TestTodayNeedsMatchPendingBarAndNotebook(t *testing.T) {
 	st := srv.state(t.Context())
 	srv.withTodo(t.Context(), &st, srv.mainPending())
 	bar := needIDs(st.Todo)
-	if len(bar) != 3 || v.Stats.OpenPendingCount != len(bar) || !slices.Equal(needIDs(v.Needs)[:len(bar)], bar) {
-		t.Fatalf("needs %v do not lead with the pending bar's %v", needIDs(v.Needs), bar)
+	if want := []string{"ask:w2:p1", "e4", "ask:w1:p1"}; !slices.Equal(bar, want) || v.Stats.OpenPendingCount != len(want) {
+		t.Fatalf("the pending bar has %v, want %v; Today counts %d", bar, want, v.Stats.OpenPendingCount)
 	}
-	if bar[2] != "ask:w1:p1" {
-		t.Errorf("the assistant's dialog does not come last: %v", bar)
+	// An older decision (e1) still waits on the human, so it goes before the dialog the assistant may answer.
+	if got := needIDs(v.Needs); len(got) < 4 || !slices.Equal(got[:4], []string{"ask:w2:p1", "e4", "e1", "ask:w1:p1"}) {
+		t.Errorf("needs = %v", got)
 	}
 	bc := srv.broadcaster()
 	_, stop := bc.subscribe(srv)
