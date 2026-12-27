@@ -84,7 +84,7 @@
   const CHP_NUDGE_PCT = 75;
   const CHP_RING_C = 2 * Math.PI * 6;
   const CHP_DONE_WINDOW_MS = 90000;
-  let chpSig = "", chpPopSig = "", chpOpen = false, chpInitBound = false, chpMaintOpen = false;
+  let chpSig = "", chpPopSig = "", chpPopSecs = [], chpOpen = false, chpInitBound = false, chpMaintOpen = false;
   let chpModelsInfo = null, chpModelsKind = "";
   let chpModelsLoading = false, chpModelsErr = false, chpModelsSeq = 0;
   let chpSettingsBase = null, chpSettingsLoaded = false, chpSettingsLoading = false;
@@ -647,31 +647,34 @@
     if (chpModelsKind !== key) {
       chpModelsKind = key;
       chpModelsInfo = null;
+      chpModelsInfo = chpCatalogForKind(key);
       chpModelsErr = false;
       chpPopSig = "";
     }
     const needSettings = refreshSettings || !chpSettingsLoaded || chpSettingsDirty || chpSettingsDrifted();
     const settingsTask = needSettings ? refreshChpSettings({ force }) : Promise.resolve();
 
-    const needModels = force || !hasModelCatalog(chpModelsInfo);
-    const modelsTask = needModels ? (async () => {
+    const quiet = !force && hasModelCatalog(chpModelsInfo); // the list in memory stays up while a fresher one is asked for
+    const modelsTask = (async () => {
       const seq = ++chpModelsSeq;
-      chpModelsLoading = true;
-      chpModelsErr = false;
-      if (chpOpen) { chpPopSig = ""; renderCalicoHeadPop(); }
+      if (!quiet) {
+        chpModelsLoading = true;
+        chpModelsErr = false;
+        if (chpOpen) { chpPopSig = ""; renderCalicoHeadPop(); }
+      }
       try {
         const info = await modelsFor(key, "", { refresh: force });
-        if (seq !== chpModelsSeq || chpModelsKind !== key) return;
+        if (seq !== chpModelsSeq || chpModelsKind !== key || (quiet && !hasModelCatalog(info))) return;
         chpModelsInfo = info || { models: [], efforts: [] };
         chpModelsErr = !hasModelCatalog(chpModelsInfo);
       } catch {
-        if (seq !== chpModelsSeq || chpModelsKind !== key) return;
+        if (seq !== chpModelsSeq || chpModelsKind !== key || quiet) return;
         chpModelsInfo = { models: [], efforts: [] };
         chpModelsErr = true;
       } finally {
         if (seq === chpModelsSeq) chpModelsLoading = false;
       }
-    })() : Promise.resolve();
+    })();
 
     await Promise.all([settingsTask, modelsTask]);
 
@@ -726,6 +729,7 @@
   }
   // @@ENGINE_DROPDOWN_END@@
 
+  // The popover's sections, top to bottom.
   function chpPopHtml(r, ctx) {
     const { pct, warn, doneNow, kindKey } = ctx;
     const handoverActive = !!(r.handover || chpBusy || chpOptimisticHandover);
@@ -757,7 +761,7 @@
 
     const preview = !!chpEnginePreview;
     const curWeb = chpCurrentWebKind();
-    const info = preview ? (chpPreviewInfo || { models: [], default: "" }) : (chpModelsInfo || { models: [], default: "" });
+    const info = preview ? (chpPreviewInfo || { models: [], default: "" }) : (chpModelsInfo || (chpModelsLoading ? emptyModelInfo(kindKey) : { models: [], default: "" })); // loading: its usual effort levels hold their row
     const catalog = Array.isArray(info.models) ? info.models : [];
     const useSettings = chpUseSettingsBase(r);
     const settingsModel = useSettings && typeof chpSettingsBase.router_model === "string" ? chpSettingsBase.router_model : "";
@@ -773,10 +777,11 @@
         : tx("calico.agentOwnSettingDot", "agent 自己的设置 · 默认"),
       checked: preview ? chpPreviewModel === "" : defaultChecked,
     }];
-    for (const m of catalog) {
+    const names = catalog.map((m) => (m?.id ? friendlyCatalogModelName(m) || m.id : ""));
+    for (const [i, m] of catalog.entries()) {
       if (!m || !m.id) continue;
-      const name = friendlyCatalogModelName(m) || m.id;
-      const cleanSubId = cleanModelOptionSubId(m.id);
+      const name = names[i];
+      const cleanSubId = names.filter((n) => n === name).length > 1 ? m.id : cleanModelOptionSubId(m.id); // one model from two sources: whole
       const subParts = [];
       if (m.note) subParts.push(m.note);
       if (name && cleanSubId && cleanSubId.toLowerCase() !== name.toLowerCase()) subParts.push(cleanSubId);
@@ -958,18 +963,20 @@
       : "";
     const maintFoldHtml = `
       <details class="pop-sec chp-maint-fold"${chpMaintOpen ? " open" : ""}>
-        <summary class="chp-maint-sum">${esc(tx("calico.head.maintFold", "排障与维护"))}</summary>
+        <summary class="chp-maint-sum"><span class="chp-maint-lbl">${esc(tx("calico.head.maintFold", "排障与维护"))}</span><span class="chp-maint-back" aria-hidden="true">${esc(tx("common.back", "返回"))}</span></summary>
         <div class="chp-maint-list">
-          ${maintUpdateBtnHtml}
+          ${maintUpdateBtnHtml && maintUpdateBtnHtml + '<hr class="chp-maint-div" aria-hidden="true">'}
           <button type="button" class="chp-maint-btn" data-chp-maint="quota"><span>${esc(tx("calico.menuQuota", "订阅额度"))}</span><span class="chp-maint-sub" id="chp-quota-sub">${esc(tx("common.view", "查看"))}</span></button>
-          <button type="button" class="chp-maint-btn" data-chp-maint="router-open"><span>${esc(tx("calico.menuRouterTerm", "查看 Calico 的终端"))}</span></button>
+          <button type="button" class="chp-maint-btn is-nav" data-chp-maint="router-open"><span>${esc(tx("calico.menuRouterTerm", "查看 Calico 的终端"))}</span></button>
+          <hr class="chp-maint-div" aria-hidden="true">
           <button type="button" class="chp-maint-btn" data-chp-maint="router-restart"><span>${esc(tx("calico.menuRestart", "重启 Calico"))}</span></button>
           <button type="button" class="chp-maint-btn" data-chp-maint="pause"><span>${esc(pausedNow ? tx("calico.menuResume", "恢复投递") : tx("calico.menuPause", "暂停投递"))}</span></button>
-          <button type="button" class="chp-maint-btn" data-chp-maint="open-prefs"><span>${esc(tx("calico.head.openSettings", "打开全部设置"))}</span></button>
+          <hr class="chp-maint-div" aria-hidden="true">
+          <button type="button" class="chp-maint-btn is-nav" data-chp-maint="open-prefs"><span>${esc(tx("calico.head.openSettings", "打开全部设置"))}</span></button>
         </div>
       </details>`;
 
-    return `
+    return [`
       <div class="pop-head${longBadge ? " is-long-badge" : ""}">
         <div class="pop-id">
           <span class="pop-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg></span>
@@ -981,7 +988,7 @@
         <span class="pop-state-badge${warn ? " is-warn" : ""}">
           <span class="dot sm ${esc(badgeDot)}" aria-hidden="true"></span><span class="pop-state-badge-txt">${esc(badgeText)}</span>
         </span>
-      </div>
+      </div>`, `
       <div class="pop-sec pop-sec-models">
         <div class="pop-sec-label">
           <span>${preview ? esc(tx("calico.head.enginePreviewSection", "预览 {engine} 的模型", { engine: chpEngineLabel(chpEnginePreview) })) : esc(tx("calico.head.modelSection", "切换模型"))}</span>
@@ -994,8 +1001,7 @@
           ${modelRowsHtml}
         </div>
         ${modelStateHtml}
-      </div>
-      ${effortHtml}
+      </div>`, effortHtml, `
       <div class="pop-sec pop-sec-ctx">
         <div class="pop-sec-label">
           <span>${esc(tx("calico.head.ctxSection", "当前会话上下文"))}</span>
@@ -1016,9 +1022,7 @@
             </button>
           </div>
         </div>
-      </div>
-      ${queuedBannerHtml}
-      ${maintFoldHtml}`;
+      </div>`, queuedBannerHtml, maintFoldHtml].map((s) => s.trim()).filter(Boolean);
   }
 
   function cleanModelOptionSubId(rawId) {
@@ -1077,38 +1081,40 @@
     // Preserve keyboard focus and scroll position across signature-driven re-renders.
     const activeEl = document.activeElement;
     let activeSel = null;
-    if (activeEl && activeEl.closest && pop.contains && pop.contains(activeEl)) {
-      if (activeEl.dataset && activeEl.dataset.pickModel !== undefined) {
-        activeSel = `[data-pick-model="${chpCssEsc(activeEl.dataset.pickModel)}"]`;
-      } else if (activeEl.dataset && activeEl.dataset.pickEffort !== undefined) {
-        activeSel = `[data-pick-effort="${chpCssEsc(activeEl.dataset.pickEffort)}"]`;
-      } else if (activeEl.dataset && activeEl.dataset.previewEffort !== undefined) {
-        activeSel = `[data-preview-effort="${chpCssEsc(activeEl.dataset.previewEffort)}"]`;
-      } else if (activeEl.dataset && activeEl.dataset.previewModel !== undefined) {
-        activeSel = `[data-preview-model="${chpCssEsc(activeEl.dataset.previewModel)}"]`;
-      } else if (activeEl.dataset && activeEl.dataset.engineMenuToggle !== undefined) {
-        activeSel = "[data-engine-menu-toggle]";
-      } else if (activeEl.dataset && activeEl.dataset.engineOpt !== undefined) {
-        activeSel = `[data-engine-opt="${chpCssEsc(activeEl.dataset.engineOpt)}"]`;
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-engine-confirm")) {
-        activeSel = "[data-engine-confirm]";
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-engine-cancel")) {
-        activeSel = "[data-engine-cancel]";
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-engine-queue-cancel")) {
-        activeSel = "[data-engine-queue-cancel]";
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-engine-queue-force")) {
-        activeSel = "[data-engine-queue-force]";
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-models-retry")) {
-        activeSel = "[data-models-retry]";
-      } else if (activeEl.hasAttribute && activeEl.hasAttribute("data-handover-btn")) {
-        activeSel = "[data-handover-btn]";
-      }
+    if (activeEl?.closest && pop.contains?.(activeEl)) {
+      const attr = ["pick-model", "pick-effort", "preview-effort", "preview-model", "engine-menu-toggle", "engine-opt", "engine-confirm",
+        "engine-cancel", "engine-queue-cancel", "engine-queue-force", "models-retry", "handover-btn", "chp-maint"].find((a) => activeEl.hasAttribute?.("data-" + a));
+      if (attr) activeSel = `[data-${attr}="${chpCssEsc(activeEl.getAttribute("data-" + attr) || "")}"]`;
+      else if (activeEl.classList?.contains?.("chp-maint-sum")) activeSel = ".chp-maint-sum";
     }
-    const scrollTop = pop.scrollTop || 0;
-    pop.innerHTML = chpPopHtml(r, { pct, warn, doneNow, kindKey });
+    const scrollTop = pop.scrollTop || 0, listTop = pop.querySelector?.(".model-list")?.scrollTop || 0;
+    // Section by section: as the context meter moves, the model list stays as it is under the pointer.
+    const secs = chpPopHtml(r, { pct, warn, doneNow, kindKey }), els = [...(pop.children || [])];
+    if (els.length && els.length === secs.length && chpPopSecs.length === secs.length) {
+      secs.forEach((html, i) => { if (html !== chpPopSecs[i]) els[i].outerHTML = html; });
+    } else pop.innerHTML = secs.join("");
+    chpPopSecs = secs;
     pop.scrollTop = scrollTop;
+    const list = listTop && pop.querySelector?.(".model-list");
+    if (list) list.scrollTop = listTop;
     try { window.__calicoQuota?.syncTriggers?.(); } catch {}
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
+  }
+
+  // The maintenance list takes the popover over while it is open; entered and left at the top.
+  function setChpMaint(open) {
+    if (open === chpMaintOpen) return; // a re-render's <details open> says so again
+    chpMaintOpen = open;
+    if (!open) { // drawn anew next time: the page's <details> may still be open
+      chpPopSig = "";
+      chpPopSecs = [];
+    }
+    const pop = chpPopEl();
+    pop?.classList?.toggle?.("is-maint-open", open);
+    if (!pop || !chpOpen) return;
+    pop.scrollTop = 0;
+    if (open && !prefersReducedMotion()) pop.querySelector?.(".chp-maint-list")?.animate?.([{ opacity: 0, transform: "translateY(-4px)" }, {}], { duration: 140, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    requestAnimationFrame(clipClampIfNeeded);
   }
 
   let chpLastReposW = 0;
@@ -1155,8 +1161,8 @@
       margin: 12,
       fallbackVW: 1024,
       fallbackVH: 768,
-      estWidth: 296,
-      estHeight: 380,
+      estWidth: 336,
+      estHeight: 540,
       capWidthMargin: 24,
       capHeightMargin: 32,
       clampTop: false,
@@ -1209,10 +1215,7 @@
   function closeCalicoHeadPop() {
     chpOpen = false;
     chpEngineMenuOpen = false;
-    if (chpMaintOpen) {
-      chpMaintOpen = false;
-      chpPopSig = "";
-    }
+    setChpMaint(false);
     const btn = chpBtnEl(), pop = chpPopEl();
     if (btn) btn.setAttribute("aria-expanded", "false");
     if (pop) {
@@ -1230,6 +1233,7 @@
     const pop = chpPopEl();
     if (!chpOpen || !pop || !pop.querySelector) return;
     if (!force && document.activeElement && pop.contains && pop.contains(document.activeElement)) return;
+    if (chpMaintOpen) return chpFocusEl(pop.querySelector(".chp-maint-sum"));
     chpFocusEl(pop.querySelector('.model-opt[aria-checked="true"]') || pop.querySelector("[data-handover-btn]:not([disabled])"));
   }
 
@@ -1490,6 +1494,10 @@
     if (chpEngineSaving || chpEngineCanceling || !kind) return;
     const force = !!opts?.refresh;
     const cur = chpCurrentWebKind();
+    if (chpMaintOpen) { // the engine's models are behind the list
+      setChpMaint(false);
+      renderCalicoHeadPop();
+    }
     if (kind === cur) {
       if (chpEnginePreview) chpCancelEnginePreview();
       if (chpQueuedSwitch(sup.router)) chpCancelQueuedEngineSwitch();
@@ -1881,15 +1889,23 @@
       btn.setAttribute("aria-expanded", "true");
       try { closeCalicoMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
+      const known = autoCache?.settings?.data?.settings;
+      if (known && !chpSettingsLoaded) {
+        chpSyncSettingsBase(known);
+        chpSettingsDirty = true; // shown now, read again below and before any save
+      }
+      const data = ensureChpPopData(chpCurrentKind());
       renderCalicoHead();
       renderCalicoHeadPop();
+      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor()) positionChpPopJS();
+      const shown = chpResolvedCheckedModel();
       requestAnimationFrame(chpFocusInsidePop);
-      ensureChpPopData(chpCurrentKind()).then(() => {
-        if (chpOpen) { chpPopSig = ""; renderCalicoHeadPop(); chpFocusInsidePop(true); }
+      data.then(() => {
+        if (!chpOpen) return;
+        renderCalicoHeadPop();
+        chpFocusInsidePop(chpResolvedCheckedModel() !== shown);
       }).catch(() => {});
-      ensureChpEngines().then(() => {
-        if (chpOpen) { chpPopSig = ""; renderCalicoHeadPop(); }
-      }).catch(() => {});
+      ensureChpEngines().catch(() => {});
       requestAnimationFrame(clipClampIfNeeded);
       setTimeout(clipClampIfNeeded, 260);
     };
@@ -1907,10 +1923,7 @@
         resetChpPopPos(pop);
         pop.classList.remove("chp-fallback-open");
         chpEngineMenuOpen = false;
-        if (chpMaintOpen) {
-          chpMaintOpen = false;
-          chpPopSig = "";
-        }
+        setChpMaint(false);
       }
     });
     pop.addEventListener("keydown", (e) => {
@@ -1921,7 +1934,7 @@
         chpFocusEl(btn);
         return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
       const rows = $$('[role="radio"]', pop);
       if (!rows.length) return;
       const idx = rows.indexOf(document.activeElement);
@@ -1933,8 +1946,7 @@
 
     window.addEventListener("resize", queueChpReposition, { passive: true });
     window.addEventListener("scroll", (e) => {
-      if (e.target && pop.contains && pop.contains(e.target)) return;
-      queueChpReposition();
+      if (chpOpen && e.target?.contains?.(btn)) queueChpReposition(); // what scrolls beside it moves neither
     }, { passive: true, capture: true });
     window.addEventListener("calico:lang", () => {
       chpSig = "";
@@ -2058,7 +2070,7 @@
     });
     pop.addEventListener("toggle", (e) => {
       if (e.target && e.target.classList?.contains?.("chp-maint-fold")) {
-        chpMaintOpen = !!e.target.open;
+        setChpMaint(!!e.target.open);
       }
     }, true);
     // Opening the other top-right surfaces must dismiss the head pop first.

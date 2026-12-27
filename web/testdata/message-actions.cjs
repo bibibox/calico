@@ -105,7 +105,7 @@ const context = {
   },
 };
 const intIconsMatch = fs.readFileSync(path.join(__dirname, "../js/07a-automation.js"), "utf8").match(/const INT_ICONS = \{[\s\S]*?\n  \};/);
-const src = [intIconsMatch ? intIconsMatch[0] : "const INT_ICONS = {};",
+const src = [intIconsMatch ? intIconsMatch[0] : "const INT_ICONS = {};", 'const pluginGlyphKey = () => "plugin", GLYPHS = {};',
   ...["05d-message-actions.js", "07c-local-plugins.js"]
     .map(file => fs.readFileSync(path.join(__dirname, "../js", file), "utf8"))].join("\n");
 const actions = vm.runInNewContext(src + "\nmessageActions", context);

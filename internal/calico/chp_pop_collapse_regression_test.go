@@ -252,7 +252,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { getState: () => ({ chpOpen, chpMaintOpen, chpEngineMenuOpen, chpPopSig }), closeCalicoHeadPop, renderCalicoHeadPop, setRouter: (r) => { sup.router = r; } };\n})();",
+  "  globalThis.__test = { getState: () => ({ chpOpen, chpMaintOpen, chpEngineMenuOpen, chpPopSig }), closeCalicoHeadPop, renderCalicoHeadPop, setRouter: (r) => { sup.router = r; }, focusInside: () => chpFocusInsidePop(true), setModels: (models) => { chpModelsKind = 'claude'; chpModelsInfo = { models, efforts: ['low', 'high'] }; }, chooseEngine: (k) => chpChooseEngine(k) };\n})();",
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 const T = ctx.__test;
@@ -277,6 +277,19 @@ assert.ok(initialSig.length > 0, "renderCalicoHeadPop populated chpPopSig");
 // Browser natively opens <details> and dispatches non-bubbling toggle (captured by pop).
 pop.dispatch("toggle", { target: maintDetails }, { captureOnly: true });
 assert.equal(T.getState().chpMaintOpen, true, "expanding details sets chpMaintOpen=true");
+assert.equal(pop.classList.contains("is-maint-open"), true, "the maintenance list takes the popover over");
+// The model rows are hidden behind it: neither the arrows nor the focus helper may reach them.
+let picked = 0;
+const radio = makeEl("radio"), sum = pop.querySelector(".chp-maint-sum");
+radio.click = () => { picked++; };
+pop._qsa['[role="radio"]'] = [radio];
+pop.dispatch("keydown", { key: "ArrowDown" });
+assert.equal(picked, 0, "arrows pick no hidden model");
+let focused = null;
+sum.focus = () => { focused = sum; };
+T.focusInside();
+assert.equal(focused, sum, "focus stays on the way back");
+pop._qsa['[role="radio"]'] = [];
 // Simulate browser DOM already having the open attribute while chpPopSig is still stale.
 pop.innerHTML = pop.innerHTML.replace('<details class="pop-sec chp-maint-fold">', '<details class="pop-sec chp-maint-fold" open>');
 
@@ -286,6 +299,7 @@ pop.dispatch("toggle", { newState: "closed" });
 assert.equal(T.getState().chpOpen, false, "toggle close sets chpOpen=false");
 assert.equal(T.getState().chpEngineMenuOpen, false, "toggle close resets chpEngineMenuOpen");
 assert.equal(T.getState().chpMaintOpen, false, "toggle close resets chpMaintOpen");
+assert.equal(pop.classList.contains("is-maint-open"), false, "toggle close leaves the maintenance view");
 assert.equal(T.getState().chpPopSig, "", "toggle close clears chpPopSig when chpMaintOpen changed");
 
 // Reopen: because chpPopSig was cleared, renderCalicoHeadPop re-renders collapsed details.
@@ -326,6 +340,32 @@ pop.dispatch("toggle", { newState: "open" });
 const sigBeforeProgClose = T.getState().chpPopSig;
 T.closeCalicoHeadPop();
 assert.equal(T.getState().chpPopSig, sigBeforeProgClose, "closeCalicoHeadPop preserves chpPopSig when chpMaintOpen was already false");
+
+// 3) A live update redraws only the sections that changed: the model list keeps its scroll and hover.
+pop.showPopover();
+pop.dispatch("beforetoggle", { newState: "open" });
+pop.dispatch("toggle", { newState: "open" });
+// One model from two sources reads the same by name: its second line tells them apart.
+T.setModels([{ id: "zhipu/glm-5", label: "[Zhipu] GLM-5" }, { id: "volc/glm-5", label: "[Volc] GLM-5" }, { id: "volc/kimi-k3", label: "[Volc] Kimi K3" }]);
+T.renderCalicoHeadPop();
+assert.deepEqual([...pop.innerHTML.matchAll(/model-opt-name">([^<]*)<\/span>(?:<span class="model-opt-sub">([^<]*))?/g)].slice(1, 4).map((m) => [m[1], m[2]]),
+  [["GLM-5", "zhipu/glm-5"], ["GLM-5", "volc/glm-5"], ["Kimi K3", "kimi-k3"]]);
+const drawn = [];
+pop.children = ["head", "models", "effort", "ctx", "maint"].map((name) => ({ set outerHTML(html) { drawn.push([name, html]); } }));
+const router = { kind: "claude", model: "claude-sonnet-4-5", alive: true, status: "idle", context: 25, rotate_at: 80 };
+T.setRouter({ ...router, context: 26 });
+T.renderCalicoHeadPop();
+assert.deepEqual(drawn.map(([name]) => name), ["ctx"], "only the context section follows the meter");
+assert.ok(drawn[0][1].includes("26%"));
+T.setRouter({ ...router, context: 26, status: "working" });
+T.renderCalicoHeadPop();
+assert.deepEqual(drawn.map(([name]) => name), ["ctx", "head"], "only the head follows the status");
+// Left with the list open, nothing on the page says so any more: all of it is drawn anew, folded.
+pop.dispatch("toggle", { target: maintDetails }, { captureOnly: true });
+T.closeCalicoHeadPop();
+pop.innerHTML = "";
+pop.dispatch("beforetoggle", { newState: "open" });
+assert.ok(pop.innerHTML.includes('<details class="pop-sec chp-maint-fold">') && pop.innerHTML.includes("pop-sec-models"), "reopened folded and whole");
 
 console.log("chp pop model-list anti-collapse & maint-reset regression ok");
 `
