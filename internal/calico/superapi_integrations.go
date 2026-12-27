@@ -333,6 +333,36 @@ func (s *Server) superFeishuOnboardCancel(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, map[string]any{"ok": true, "state": feishuOnboardStateIdle})
 }
 
+func (s *Server) superWeChatOnboardStart(w http.ResponseWriter, r *http.Request) {
+	if s.sup == nil || s.sup.wechatOnboard == nil {
+		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
+		return
+	}
+	view, err := s.sup.wechatOnboard.Start(r.Context())
+	if err != nil {
+		writeJSON(w, 502, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, view)
+}
+
+func (s *Server) superWeChatOnboardStatus(w http.ResponseWriter, r *http.Request) {
+	if s.sup == nil || s.sup.wechatOnboard == nil {
+		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
+		return
+	}
+	writeJSON(w, 200, s.sup.wechatOnboard.Status())
+}
+
+func (s *Server) superWeChatOnboardCancel(w http.ResponseWriter, r *http.Request) {
+	if s.sup == nil || s.sup.wechatOnboard == nil {
+		writeJSON(w, 503, map[string]any{"error": "wechat onboard not available"})
+		return
+	}
+	s.sup.wechatOnboard.Cancel()
+	writeJSON(w, 200, map[string]any{"ok": true, "state": wechatOnboardStateIdle})
+}
+
 func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 	if s.sup == nil || s.sup.feishu == nil {
 		writeJSON(w, 503, map[string]any{"error": "feishu integration not available"})

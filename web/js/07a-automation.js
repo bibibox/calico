@@ -73,6 +73,8 @@
   const memDoneState = { files: [], total: 0, loaded: false, loading: false, hasMore: false, version: "" };
   const INT_ICONS = {
     feishu: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17.5V6.8l7.2 4.2L19 5.5v10.2c0 1.4-.9 2.6-2.3 2.9L9.8 20c-2.6.5-4.8-1-4.8-2.5Z"/><path d="M12.2 11 19 15.2"/></svg>`,
+    telegram: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4.5 3.6 11.4c-.7.3-.7 1.3 0 1.6l4.4 1.6 1.7 5.2c.2.6 1 .7 1.4.2l2.5-2.9 4.5 3.3c.6.4 1.4.1 1.6-.6L22 5.6c.1-.7-.4-1.3-1-1.1Z"/><path d="m8 14.6 9.2-6.5"/></svg>`,
+    wechat: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4.5C5.6 4.5 2.5 7.1 2.5 10.3c0 1.8 1 3.4 2.6 4.5l-.6 2.3 2.5-1.2c.8.2 1.6.4 2.5.4"/><path d="M15 9.5c3.6 0 6.5 2.3 6.5 5.2 0 1.6-.9 3-2.3 4l.5 2-2.2-1.1c-.8.2-1.6.3-2.5.3-3.6 0-6.5-2.3-6.5-5.2s2.9-5.2 6.5-5.2Z"/><circle cx="12.8" cy="14.5" r=".8" fill="currentColor" stroke="none"/><circle cx="17.2" cy="14.5" r=".8" fill="currentColor" stroke="none"/></svg>`,
     github: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.5 1.4-4.5-2.3-6.2-2.8m12.4 5.6v-3.5a3 3 0 0 0-.8-2.3c2.8-.3 5.8-1.4 5.8-6.3a4.9 4.9 0 0 0-1.3-3.4 4.6 4.6 0 0 0-.1-3.4s-1.1-.3-3.5 1.3a12.1 12.1 0 0 0-6.4 0C6.5 2.6 5.4 2.9 5.4 2.9a4.6 4.6 0 0 0-.1 3.4A4.9 4.9 0 0 0 4 9.7c0 4.9 3 6 5.8 6.3a3 3 0 0 0-.8 2.3v3.5"/></svg>`,
     gitforge: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="6.5" r="2.2"/><circle cx="6.5" cy="17.5" r="2.2"/><circle cx="17.5" cy="9.5" r="2.2"/><path d="M6.5 8.7v6.6M17.5 11.7c0 3.2-2.2 5.8-8.8 5.8"/></svg>`,
     plug: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`,

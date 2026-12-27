@@ -2799,6 +2799,16 @@ func getIntegrationMessageByExternal(db *sql.DB, kind, externalID string) (*Inte
 		FROM integration_messages WHERE kind=? AND external_id=? LIMIT 1`, kind, externalID))
 }
 
+// lastIntegrationMessage is what was last sent on a channel that records it with
+// rememberSent.
+func lastIntegrationMessage(db *sql.DB, kind string) (*IntegrationMessage, error) {
+	if db == nil {
+		return nil, nil
+	}
+	return scanIntegrationMessage(db.QueryRow(`SELECT entry_id, kind, chat_id, external_id, resolved, created_at, image_keys
+		FROM integration_messages WHERE kind=? ORDER BY rowid DESC LIMIT 1`, kind))
+}
+
 func scanIntegrationMessage(row *sql.Row) (*IntegrationMessage, error) {
 	var m IntegrationMessage
 	var resolved int

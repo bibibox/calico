@@ -1524,13 +1524,13 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 // splitI18n takes the English dictionary out of i18n.js: half of it, which only
 // pages in English load, as i18n-en.js. Chinese stays, English falls back on it.
 func splitI18n(src []byte) (core, en []byte) {
-	const open, end = "\n    en: {\n", "\n    },\n  };\n"
+	const open, end = "\n    en: {\n", "\n  };\n"
 	head, rest, ok := bytes.Cut(src, []byte(open))
-	dict, tail, ok2 := bytes.Cut(rest, []byte(end))
+	dicts, tail, ok2 := bytes.Cut(rest, []byte(end))
 	if !ok || !ok2 {
 		return src, nil
 	}
-	return slices.Concat(head, []byte("\n  };\n"), tail), slices.Concat([]byte("CalicoI18n.addEn({\n"), dict, []byte("\n});\n"))
+	return slices.Concat(head, []byte(end), tail), slices.Concat([]byte("CalicoI18n.addEn({"+open), dicts, []byte("\n});\n"))
 }
 
 func (b *BundleFS) loadStrippedAsset(slot *strippedAsset, name string, strip func([]byte) []byte) ([]byte, bool, error) {

@@ -52,7 +52,7 @@ var (
 	localPluginRefRe      = regexp.MustCompile(`^[A-Za-z0-9._/@+-]{1,128}$`)
 	localPluginGitAtRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._/@~+-]+$`)
 	localPluginReserved   = map[string]bool{
-		"feishu": true, "github": true, "webhook": true, "lark": true,
+		"feishu": true, "telegram": true, "wechat": true, "github": true, "webhook": true, "lark": true,
 		"install": true, "preview": true, "update": true, "action": true, "config": true, "logs": true,
 		"all": true, "default": true, "none": true, "calico": true, "shell": true, "dream": true,
 	}

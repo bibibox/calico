@@ -16,6 +16,7 @@
   };
   const PROVIDER_I18N_ZH = {
     feishu: ["src.feishu", "飞书"],
+    wechat: ["src.wechat", "微信"],
     dingtalk: ["src.dingtalk", "钉钉"],
     wecom: ["src.wecom", "企业微信"],
   };
