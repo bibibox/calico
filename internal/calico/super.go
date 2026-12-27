@@ -1471,6 +1471,9 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 			if tp := sp.workerTopicLocked(e.Ref); tp != "" {
 				e.Topic = tp
 			}
+			if e.replyChannel == "" {
+				e.replyChannel = sp.resolveWorkerIMChannelLocked(w, 0)
+			}
 		}
 	}
 	sp.st.Entries = append(sp.st.Entries, e)
@@ -1481,12 +1484,13 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 		sp.trackPendingLocked(e.ID)
 	}
 	if e.Role == "calico" || e.Tone == "blocked" || e.Tone == "error" {
-		ext := externalOrigin || isExternalQuote(e.Re)
+		ext := externalOrigin || isExternalQuote(e.Re) || pinnedPastFeishu(e.replyChannel)
 		if sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, ext, e.Options...) {
 			idx := len(sp.notifyBuf) - 1
 			sp.notifyBuf[idx].entryID = e.ID
 			sp.notifyBuf[idx].topic = sp.effectiveEntryTopicDisplayLocked(e)
 			sp.notifyBuf[idx].workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
+			sp.notifyBuf[idx].targetChannel = e.replyChannel
 		}
 	}
 	sp.changedLocked()
@@ -2149,14 +2153,25 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	if re == nil && strings.TrimSpace(reID) == "" && !peerThreadFallback {
 		turnOrigin = sp.replyTurnOriginLocked(thread, tp)
 	}
-	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu, now)
 	peerRef, suppressMention := sp.peerReplyMetaLocked(effReID, re)
 	if peerRef == "" && peerThreadFallback {
 		peerRef = rawThread
 	}
+	var replyChannel string
+	if !peerThreadFallback && peerRef == "" {
+		replyChannel = sp.resolveReplyIMChannelLocked(thread, reID, effReID, firstNonEmpty(strings.TrimSpace(worker), resolvedWorker), turnOrigin, re, now)
+	}
+	if replyChannel != "" && replyChannel != feishuKind {
+		reFromFeishu = false
+	} else if replyChannel == "" && reFromFeishu {
+		replyChannel = sp.normalizeAffinityChannelLocked(feishuKind, now)
+	}
+	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu || pinnedPastFeishu(replyChannel), now)
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "calico", Thread: thread, Topic: tp, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
+		feishuOriginChain: originChain,
+		replyChannel:      replyChannel,
 	}
 	if len(opts) > 0 && scope.action != "" {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
@@ -2204,7 +2219,6 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	sp.clearBlockedTriggersLocked()
 	sp.attributeTimerReplyLocked(reID, effReID, e.ID, text, sp.now())
 	sp.attributeDreamSkillsReplyLocked(reID, effReID, e, sp.now())
-	e.feishuOriginChain = originChain
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL
 	e.SourceHandoff = sm.Handoff
@@ -2312,7 +2326,7 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 			sp.notifyBuf[len(sp.notifyBuf)-1].suppressMention = true
 		}
 	}
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
+	instant := sp.integrations != nil && (sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu) || sp.integrations.ShouldInstantSyncEntry(e))
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	// Explicit supersession declared via `calico reply --supersedes` runs first
 	// so automatic hooks do not double-process or double-sync the same cards.
@@ -2430,10 +2444,11 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	}
 	sp.mu.Lock()
 	e := sp.addEntryLocked("event", thread, text, ref, tone)
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instant, broadcast := sp.instantEventLocked(e)
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
+	eCopy.instantBroadcast = broadcast
 	if cleanTopic(eCopy.Topic) == "" {
 		eCopy.Topic = sp.effectiveEntryTopicDisplayLocked(e)
 	}

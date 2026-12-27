@@ -1145,6 +1145,9 @@ func (f *FeishuAdapter) ShouldInstantSync(e *Entry, reFromFeishu bool) bool {
 	if f == nil || e == nil || f.mgr == nil {
 		return false
 	}
+	if e.replyChannel != "" && e.replyChannel != feishuKind {
+		return false
+	}
 	f.mgr.mu.Lock()
 	rec := f.mgr.records[feishuKind]
 	f.mgr.mu.Unlock()
@@ -1316,7 +1319,7 @@ func (f *FeishuAdapter) resolveDeliveryTarget(e *Entry, cfg FeishuConfig) feishu
 // SendReply mirrors one Calico reply (including --opt buttons and --check) to
 // Feishu as an Interactive Card 2.0.
 func (f *FeishuAdapter) SendReply(ctx context.Context, e *Entry, link string) (OutboundReceipt, error) {
-	if e == nil {
+	if e == nil || (e.replyChannel != "" && e.replyChannel != feishuKind) {
 		return OutboundReceipt{}, nil
 	}
 	cp := *e

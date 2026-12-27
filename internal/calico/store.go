@@ -380,6 +380,14 @@ type Entry struct {
 	// feishuOriginChain carries pre-resolved candidate origin entry IDs for
 	// ShouldInstantSync (which runs while sp.mu is held and must not re-lock sp.mu).
 	feishuOriginChain []string
+	// replyChannel pins an outbound entry strictly to a single integration
+	// channel when replying to or reporting on work originated from that
+	// channel. Empty means proactive / Web UI / timer / mixed-channel output.
+	replyChannel string
+	// instantBroadcast marks an unpinned urgent system event (e.g., quota
+	// fallback or immediate event) eligible for immediate delivery to
+	// instant-capable outbound channels with SyncHubMessages enabled.
+	instantBroadcast bool
 	// feishuWorkerLabel carries an optional pre-resolved readable worker label
 	// for Feishu card header subtitle synthesis (never persisted).
 	feishuWorkerLabel string

@@ -27,7 +27,8 @@ func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check boo
 
 func (sp *Super) queueNotifyWithOriginLocked(role, text, tone string, re *Quote, check, externalOrigin bool, opts ...string) bool {
 	hasFeishuWS := sp.feishu != nil && sp.feishu.CanSendFallback()
-	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark && !hasFeishuWS {
+	hasNoticeInt := sp.integrations != nil && sp.integrations.HasNoticeChannel()
+	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark && !hasFeishuWS && !hasNoticeInt {
 		return false
 	}
 	if sp.st.Settings.NotifyLevel == "quiet" && role == "calico" && len(opts) == 0 && !check && !externalOrigin {
@@ -47,16 +48,35 @@ func (sp *Super) queueNotifyWithOriginLocked(role, text, tone string, re *Quote,
 // A notice is one thing to tell you: what Calico said (and what about), or
 // what needs you.
 type notice struct {
-	tone, text      string
-	topic           string
-	workerLabel     string
-	re              *Quote
-	options         []string
-	check           bool
-	entryID         string
-	instant         instantNoticeState
-	suppressMention bool
-	externalOrigin  bool
+	tone, text  string
+	topic       string
+	workerLabel string
+	re          *Quote
+	options     []string
+	check       bool
+	entryID     string
+	instant     instantNoticeState
+	// instantSentKinds records which integration channel kinds already delivered
+	// this notice via sendInstantReply so batched SendNotices skips them without
+	// suppressing other channels on an unpinned broadcast.
+	instantSentKinds map[string]bool
+	suppressMention  bool
+	externalOrigin   bool
+	// targetChannel restricts batched notice delivery strictly to one integration
+	// channel when non-empty; empty fans out to all enabled channels.
+	targetChannel string
+	tries         int // batches it failed in
+}
+
+// pinnedNoticeTries is how many batches, 20 seconds apart, try to deliver a
+// notice pinned to one channel. Few, for part of it may arrive each time.
+const pinnedNoticeTries = 5
+
+func (n notice) wasSentInstantlyTo(kind string) bool {
+	if n.instantSentKinds != nil {
+		return n.instantSentKinds[kind]
+	}
+	return n.instant == instantNoticeSent && (n.targetChannel == kind || (n.targetChannel == "" && kind == feishuKind))
 }
 
 type instantNoticeState uint8
@@ -68,9 +88,37 @@ const (
 )
 
 func (sp *Super) reserveInstantNoticeLocked(entryID string) bool {
-	if n := len(sp.notifyBuf); n > 0 && sp.notifyBuf[n-1].entryID == entryID {
-		sp.notifyBuf[n-1].instant = instantNoticeSending
-		return true
+	if entryID == "" {
+		return false
+	}
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == entryID {
+			sp.notifyBuf[i].instant = instantNoticeSending
+			return true
+		}
+	}
+	return false
+}
+
+// instantEventLocked reports whether a channel takes system event e right away,
+// and whether channels besides Feishu do so for an event pinned to none.
+func (sp *Super) instantEventLocked(e *Entry) (instant, broadcast bool) {
+	if sp.integrations == nil {
+		return false, false
+	}
+	feishu := (e.replyChannel == "" || e.replyChannel == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
+	other := sp.integrations.ShouldInstantEvent(e.replyChannel)
+	return feishu || other, other && e.replyChannel == ""
+}
+
+func (sp *Super) hasQueuedNoticeLocked(entryID string) bool {
+	if entryID == "" {
+		return false
+	}
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == entryID {
+			return true
+		}
 	}
 	return false
 }
@@ -81,16 +129,37 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 	receipts := sp.integrations.SendReply(ctx, e, link)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	result := instantNoticeFailed
+	var sentKinds map[string]bool
 	for _, receipt := range receipts {
-		if receipt.Kind == feishuKind {
-			if receipt.skippedResolved {
-				// Also suppress the generic webhook for a decision already made.
+		if receipt.skippedResolved {
+			// Also suppress the generic webhook and batched notices for a decision already made.
+			if receipt.Kind == feishuKind || (e.replyChannel != "" && receipt.Kind == e.replyChannel) {
 				sp.dropNotifyBufLocked(map[string]bool{e.ID: true})
 				return
 			}
+			if receipt.Kind != "" {
+				if sentKinds == nil {
+					sentKinds = make(map[string]bool)
+				}
+				sentKinds[receipt.Kind] = true
+			}
+			continue
+		}
+		if receipt.ExternalID != "" && receipt.Kind != "" {
+			if sentKinds == nil {
+				sentKinds = make(map[string]bool)
+			}
+			sentKinds[receipt.Kind] = true
+		}
+	}
+	result := instantNoticeFailed
+	if e.replyChannel != "" {
+		if sentKinds[e.replyChannel] {
 			result = instantNoticeSent
-			break
+		}
+	} else if len(sentKinds) > 0 {
+		if sentKinds[feishuKind] || sp.feishu == nil || !sp.feishu.CanSendFallback() {
+			result = instantNoticeSent
 		}
 	}
 	if queued {
@@ -98,21 +167,391 @@ func (sp *Super) sendInstantReply(e *Entry, link string, queued bool) {
 			n := &sp.notifyBuf[i]
 			if n.entryID == e.ID && n.instant == instantNoticeSending {
 				n.instant = result
+				n.instantSentKinds = sentKinds
 				break
 			}
 		}
 		return
 	}
 	// Quiet mode can skip the original queue entry for a plain reply that
-	// still qualified for direct chat sync. Queue it if that send failed.
-	if result == instantNoticeFailed && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
+	// still qualified for direct chat sync. Queue it once if that send failed.
+	if result != instantNoticeSent && !sp.hasQueuedNoticeLocked(e.ID) && sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, true, e.Options...) {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
 		n.instant = result
+		n.instantSentKinds = sentKinds
 		n.topic = e.Topic
 		n.workerLabel = e.feishuWorkerLabel
 		n.suppressMention = e.suppressFeishuMention
+		n.targetChannel = e.replyChannel
 	}
+}
+
+const channelAffinityInstantWindow = 15 * time.Minute
+
+// pinnedPastFeishu reports a pin that also skips the web-active silence and
+// quiet mode. Feishu has its own rules for both, so a pin to it only keeps the
+// notice off the other channels.
+func pinnedPastFeishu(ch string) bool { return ch != "" && ch != feishuKind }
+
+// normalizeAffinityChannelLocked returns ch if it is a channel whose work from
+// at is answered there.
+func (sp *Super) normalizeAffinityChannelLocked(ch string, at time.Time) string {
+	k := strings.ToLower(strings.TrimSpace(ch))
+	if k == "" || sp == nil || sp.integrations == nil {
+		return ""
+	}
+	if sp.integrations.IsAffinityChannel(k, at) {
+		return k
+	}
+	return ""
+}
+
+// filterNoticesForChannel enforces strict source-channel affinity and
+// per-channel Hub-message sync on batched notifications:
+//   - a notice pinned to a specific integration channel is delivered ONLY to
+//     that channel (regardless of syncHub);
+//   - an unpinned notice (Web UI, timer, proactive Hub alert) is delivered to
+//     kind only when syncHub is true.
+func filterNoticesForChannel(ns []notice, kind string, syncHub bool) []notice {
+	if len(ns) == 0 {
+		return nil
+	}
+	out := make([]notice, 0, len(ns))
+	for _, n := range ns {
+		if n.wasSentInstantlyTo(kind) {
+			continue
+		}
+		if n.targetChannel != "" {
+			if n.targetChannel != kind {
+				continue
+			}
+		} else if !syncHub {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func (sp *Super) pinEntryChannelLocked(e *Entry, ch string) {
+	ch = sp.normalizeAffinityChannelLocked(ch, sp.now())
+	if sp == nil || e == nil || ch == "" {
+		return
+	}
+	e.replyChannel = ch
+	for i := len(sp.notifyBuf) - 1; i >= 0; i-- {
+		if sp.notifyBuf[i].entryID == e.ID {
+			sp.notifyBuf[i].targetChannel = ch
+			if pinnedPastFeishu(ch) {
+				sp.notifyBuf[i].externalOrigin = true
+			}
+			break
+		}
+	}
+}
+
+func (sp *Super) resolveEntryIMChannelLocked(id string, depth int) string {
+	id = strings.TrimSpace(id)
+	if sp == nil || sp.st == nil || id == "" || depth > 6 {
+		return ""
+	}
+	e := sp.findEntryLocked(id)
+	if e == nil {
+		return ""
+	}
+	switch e.Role {
+	case "user":
+		// Stop at the direct human bubble: a Web UI message quoting an older IM
+		// message is still a Web UI turn, not an IM-exclusive turn.
+		return sp.normalizeAffinityChannelLocked(e.Channel, e.At)
+	case "event":
+		if isWorkerEntryRef(e.Ref) {
+			return sp.resolveWorkerIMChannelLocked(sp.workerForIdentityLocked(e.Ref, e.WorkerID, e.At), depth+1)
+		}
+		return sp.normalizeAffinityChannelLocked(e.replyChannel, e.At)
+	case "calico":
+		// Work that follows a pick answers whoever picked, wherever the card went.
+		if e.Pick != nil && e.Pick.State == "picked" {
+			for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+				t := sp.st.Triggers[i]
+				if t != nil && t.Source == "chat" && (strings.TrimSpace(t.Ref) == e.ID || strings.TrimSpace(t.Entry) == e.ID) {
+					if ch := sp.normalizeAffinityChannelLocked(firstNonEmpty(t.Channel, t.From), t.At); ch != "" {
+						return ch
+					}
+					return ""
+				}
+			}
+		}
+		if ch := sp.normalizeAffinityChannelLocked(e.replyChannel, e.At); ch != "" {
+			return ch
+		}
+		if e.Re != nil {
+			if ch := sp.resolveQuoteIMChannelLocked(e.Re, e.At, depth+1); ch != "" {
+				return ch
+			}
+		}
+		if orig := strings.TrimSpace(e.TurnOrigin); orig != "" {
+			return sp.resolveEntryIMChannelLocked(orig, depth+1)
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (sp *Super) resolveWorkerIMChannelLocked(w *Worker, depth int) string {
+	if sp == nil || w == nil || depth > 6 {
+		return ""
+	}
+	if orig := strings.TrimSpace(w.OriginEntry); orig != "" {
+		return sp.resolveEntryIMChannelLocked(orig, depth+1)
+	}
+	return ""
+}
+
+func (sp *Super) resolveQuoteIMChannelLocked(q *Quote, at time.Time, depth int) string {
+	if sp == nil || q == nil || depth > 6 {
+		return ""
+	}
+	if eid := strings.TrimSpace(q.Entry); eid != "" {
+		if e := sp.findEntryLocked(eid); e != nil && e.Role == "user" {
+			return sp.normalizeAffinityChannelLocked(e.Channel, e.At)
+		}
+		if ch := sp.resolveEntryIMChannelLocked(eid, depth+1); ch != "" {
+			return ch
+		}
+	}
+	if strings.TrimSpace(q.Worker) != "" {
+		return sp.resolveWorkerIMChannelLocked(sp.workerForQuoteLocked(q, at), depth+1)
+	}
+	return ""
+}
+
+func (sp *Super) resolveTriggerIMChannelLocked(t *Trigger, depth int) (channel string, knownNonIM bool) {
+	if sp == nil || t == nil || depth > 6 {
+		return "", false
+	}
+	switch {
+	case strings.HasPrefix(t.Source, "webhook:"):
+		if ch := sp.normalizeAffinityChannelLocked(strings.TrimPrefix(t.Source, "webhook:"), t.At); ch != "" {
+			return ch, false
+		}
+		return "", true
+	case t.Source == "chat":
+		if ch := sp.normalizeAffinityChannelLocked(firstNonEmpty(t.Channel, t.From), t.At); ch != "" {
+			return ch, false
+		}
+		if eid := firstNonEmpty(strings.TrimSpace(t.Ref), strings.TrimSpace(t.Entry)); eid != "" {
+			if e := sp.findEntryLocked(eid); e != nil {
+				if e.Role == "user" {
+					if ch := sp.normalizeAffinityChannelLocked(e.Channel, e.At); ch != "" {
+						return ch, false
+					}
+					return "", true
+				}
+				if e.Role == "calico" {
+					// Silent option pick with non-IM trigger channel/from -> Web UI or other channel.
+					return "", true
+				}
+			}
+		}
+		return "", true
+	case t.Source == "worker" || (t.Source == "system" && t.From == "watchdog"):
+		if w := sp.workerForTriggerLocked(t); w != nil {
+			if ch := sp.resolveWorkerIMChannelLocked(w, depth+1); ch != "" {
+				return ch, false
+			}
+		}
+		return "", true
+	case t.Source == "timer" || (t.Source == "system" && strings.HasPrefix(t.From, "routine:")):
+		return "", true
+	default:
+		return "", true
+	}
+}
+
+// resolveTriggersIMChannelLocked returns a single integration channel only when
+// every relevant trigger in ids maps exclusively to that channel. Web UI,
+// timer, routine, or mixed-channel batches return "".
+func (sp *Super) resolveTriggersIMChannelLocked(ids ...[]string) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	var seen int
+	var imChannel string
+	seenIDs := map[string]bool{}
+	for _, group := range ids {
+		for _, tid := range group {
+			tid = strings.TrimSpace(tid)
+			if tid == "" || seenIDs[tid] {
+				continue
+			}
+			seenIDs[tid] = true
+			t := sp.findTriggerLocked(tid)
+			if t == nil || t.Status == "ignored" || t.Source == "router" {
+				continue
+			}
+			if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+				continue
+			}
+			if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+				continue
+			}
+			ch, nonIM := sp.resolveTriggerIMChannelLocked(t, 0)
+			seen++
+			if nonIM || ch == "" {
+				return ""
+			}
+			if imChannel == "" {
+				imChannel = ch
+			} else if imChannel != ch {
+				return ""
+			}
+		}
+	}
+	if seen == 0 {
+		return ""
+	}
+	return imChannel
+}
+
+func (sp *Super) recentInboundIMChannelLocked(thread string, now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	wantThread := normalizeThreadID(thread)
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	var latestUser *Entry
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+		e := sp.st.Entries[i]
+		if e == nil || e.Role != "user" || normalizeThreadID(e.Thread) != wantThread {
+			continue
+		}
+		latestUser = e
+		break
+	}
+
+	var latestTrig *Trigger
+	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+		t := sp.st.Triggers[i]
+		if t == nil || t.Status == "ignored" || t.Source == "router" {
+			continue
+		}
+		if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+			continue
+		}
+		if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+			continue
+		}
+		if normalizeThreadID(t.Thread) != wantThread {
+			continue
+		}
+		latestTrig = t
+		break
+	}
+
+	var latestAt time.Time
+	var latestChan string
+	var hasLatest bool
+
+	if latestUser != nil {
+		latestAt = latestUser.At
+		latestChan = sp.normalizeAffinityChannelLocked(latestUser.Channel, latestUser.At)
+		hasLatest = true
+	}
+	if latestTrig != nil {
+		tChan, _ := sp.resolveTriggerIMChannelLocked(latestTrig, 0)
+		switch {
+		case !hasLatest:
+			latestAt = latestTrig.At
+			latestChan = tChan
+			hasLatest = true
+		case latestTrig.Source == "chat" && chatTriggerEntryID(latestTrig) == latestUser.ID:
+			if tChan != "" {
+				latestChan = tChan
+			}
+		case latestTrig.Source == "chat" && isValidEntryID(chatTriggerEntryID(latestTrig)) && idNum(chatTriggerEntryID(latestTrig)) < idNum(latestUser.ID):
+			// Keep newer user entry over an earlier chat trigger even under equal timestamps.
+		case !latestTrig.At.Before(latestUser.At):
+			latestAt = latestTrig.At
+			latestChan = tChan
+		}
+	}
+
+	if !hasLatest || latestChan == "" {
+		return ""
+	}
+	if !latestAt.IsZero() && now.Sub(latestAt) > channelAffinityInstantWindow {
+		return ""
+	}
+	return latestChan
+}
+
+// resolveReplyIMChannelLocked determines the strict source-channel affinity
+// for an outbound Calico reply in priority order:
+//  1. Explicit --re trigger/entry/quote (including worker OriginEntry chains)
+//  2. Resolved provenance quote (explicit --worker or single-turn worker)
+//  3. Active delivered Router turn triggers (only when unambiguous & single-channel)
+//  4. Unquoted turn origin entry
+//  5. Recent inbound human/worker trigger on the thread (within 15m, stopping at
+//     any newer Web UI message or timer/routine trigger)
+func (sp *Super) resolveReplyIMChannelLocked(thread, reID, effReID, worker, turnOrigin string, re *Quote, now time.Time) string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	explicitID := strings.TrimPrefix(strings.TrimSpace(firstNonEmpty(effReID, reID)), "#")
+	if explicitID != "" {
+		if trig := sp.findTriggerLocked(explicitID); trig != nil {
+			ch, _ := sp.resolveTriggerIMChannelLocked(trig, 0)
+			return ch
+		}
+		if sp.findEntryLocked(explicitID) != nil {
+			return sp.resolveEntryIMChannelLocked(explicitID, 0)
+		}
+		if re != nil {
+			return sp.resolveQuoteIMChannelLocked(re, now, 0)
+		}
+		return ""
+	}
+	if re != nil {
+		return sp.resolveQuoteIMChannelLocked(re, now, 0)
+	}
+	if wn := strings.TrimSpace(worker); wn != "" {
+		if w := sp.st.Workers[wn]; w != nil {
+			return sp.resolveWorkerIMChannelLocked(w, 0)
+		}
+	}
+	if len(sp.routerTurnTriggers) > 0 {
+		wantThread := normalizeThreadID(thread)
+		var threadIDs []string
+		for _, tid := range sp.routerTurnTriggers {
+			t := sp.findTriggerLocked(tid)
+			if t == nil || t.Status == "ignored" || t.Source == "router" {
+				continue
+			}
+			if len(t.Targets) > 0 && !contains(t.Targets, routerName) {
+				continue
+			}
+			if t.Source == "system" && !strings.HasPrefix(t.From, "routine:") && t.From != "watchdog" {
+				continue
+			}
+			if normalizeThreadID(t.Thread) != wantThread {
+				return ""
+			}
+			threadIDs = append(threadIDs, tid)
+		}
+		if len(threadIDs) > 0 {
+			return sp.resolveTriggersIMChannelLocked(threadIDs)
+		}
+	}
+	if strings.TrimSpace(turnOrigin) != "" {
+		return sp.resolveEntryIMChannelLocked(turnOrigin, 0)
+	}
+	return sp.recentInboundIMChannelLocked(thread, now)
 }
 
 func isExternalQuote(q *Quote) bool {
@@ -221,7 +660,7 @@ func (sp *Super) isExternalReplyOriginLocked(thread, originID string, re *Quote,
 }
 
 func (sp *Super) noticeHasExternalOriginLocked(n notice) bool {
-	if n.externalOrigin || isExternalQuote(n.re) {
+	if n.externalOrigin || pinnedPastFeishu(n.targetChannel) || isExternalQuote(n.re) {
 		return true
 	}
 	if sp == nil || sp.st == nil {
@@ -354,6 +793,11 @@ func (sp *Super) sendNotifications() {
 				if strings.TrimSpace(n.workerLabel) == "" {
 					n.workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
 				}
+				pin := orStr(n.targetChannel, e.replyChannel)
+				n.targetChannel = sp.normalizeAffinityChannelLocked(pin, e.At)
+				if pinnedPastFeishu(pin) && (n.targetChannel == "" || sp.isEntryResolvedLocked(e)) {
+					continue // meant for a channel that is off or leads elsewhere by now, or answered meanwhile
+				}
 			}
 		}
 		if !n.externalOrigin {
@@ -387,12 +831,11 @@ func (sp *Super) sendNotifications() {
 		}
 		notices = exempt
 	}
-	text := noticesText(notices)
 	link := sp.resolveJumpLink(seenURL, "")
 	if useFeishuWS {
 		var pending []notice
 		for _, n := range notices {
-			if n.instant != instantNoticeSent {
+			if !n.wasSentInstantlyTo(feishuKind) && (n.targetChannel == "" || n.targetChannel == feishuKind) {
 				pending = append(pending, n)
 			}
 		}
@@ -402,13 +845,36 @@ func (sp *Super) sendNotifications() {
 			}
 		}
 	} else if toLark {
-		if err := larkSend(notices, link); err != nil {
-			log.Printf("notify lark: %v", err)
+		var larkPending []notice
+		for _, n := range notices {
+			if n.targetChannel == "" || n.targetChannel == feishuKind {
+				larkPending = append(larkPending, n)
+			}
+		}
+		if len(larkPending) > 0 {
+			if err := larkSend(larkPending, link); err != nil {
+				log.Printf("notify lark: %v", err)
+			}
 		}
 	}
-	if url == "" {
+	if sp.integrations != nil && sp.integrations.HasNoticeChannel() {
+		failed := sp.integrations.SendNotices(context.Background(), notices, link)
+		sp.mu.Lock()
+		var again []notice
+		for _, n := range failed {
+			if n.tries++; n.tries < pinnedNoticeTries {
+				again = append(again, n)
+			}
+		}
+		sp.notifyBuf = append(again, sp.notifyBuf...)
+		sp.mu.Unlock()
+	}
+	// The webhook may be a group's: what was asked on Telegram or WeChat stays there.
+	notices = slices.DeleteFunc(notices, func(n notice) bool { return pinnedPastFeishu(n.targetChannel) })
+	if url == "" || len(notices) == 0 {
 		return
 	}
+	text := noticesText(notices)
 	body, _ := json.Marshal(map[string]any{
 		"msg_type": "text", "content": map[string]string{"text": text}, // Feishu/Lark bot
 		"text": text, // Slack-style

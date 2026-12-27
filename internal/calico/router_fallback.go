@@ -1061,11 +1061,13 @@ func (sp *Super) executeAutoQuotaFallback(
 		n.entryID = e.ID
 		n.suppressMention = true
 	}
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
+	sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(blocked))
+	instant, broadcast := sp.instantEventLocked(e)
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.suppressFeishuMention = true
+	eCopy.instantBroadcast = broadcast
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
@@ -1169,13 +1171,15 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	} else {
 		e = sp.addEntryLocked("event", mainThread, text, routerName, "error")
 	}
+	sp.pinEntryChannelLocked(e, sp.resolveTriggersIMChannelLocked(blocked))
 
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instant, broadcast := sp.instantEventLocked(e)
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
 	eCopy.Options = slices.Clone(e.Options)
 	eCopy.SwitchOptions = slices.Clone(e.SwitchOptions)
+	eCopy.instantBroadcast = broadcast
 	mgr := sp.integrations
 	sp.mu.Unlock()
 
