@@ -72,9 +72,11 @@ func codexResumeID(args []string) string {
 	resume := false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "-c", "--config", "-C", "--cd", "-m", "--model", "-p", "--profile", "--remote", "--enable", "--disable":
+		case "-c", "--config", "-C", "--cd", "-m", "--model", "-p", "--profile", "--remote", "--enable", "--disable",
+			"-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "--local-provider":
 			i++
-		case "--no-alt-screen", "--dangerously-bypass-approvals-and-sandbox", "--all", "--full-auto":
+		case "--no-alt-screen", "--dangerously-bypass-approvals-and-sandbox", "--all", "--full-auto", "--approve-for-me",
+			"--search", "--oss", "--strict-config":
 		case "resume":
 			if resume {
 				return ""

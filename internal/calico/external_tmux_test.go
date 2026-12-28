@@ -162,3 +162,17 @@ func TestHubForwardsExternalSnapshotToRemoteNode(t *testing.T) {
 		t.Fatalf("offline remote snapshot status = %d, want 503: %s", offRec.Code, offRec.Body.String())
 	}
 }
+
+// A side chat or a session with a permission mode is opened again with the mode's flags ahead of `resume`. A Hub that
+// restarts goes by these arguments to tell which thread the pane is on; one it can't tell shows as a new, empty session.
+func TestCodexResumeIDPastPermissionFlags(t *testing.T) {
+	t.Parallel()
+	const id = "01a2a8ee-0000-7000-8000-000000000001"
+	for _, m := range launchPermissions["codex"] {
+		argv := append([]string{"codex", "-m", "gpt-x"}, m.args...)
+		argv = append(argv, "--remote", "unix:///tmp/cx.sock", "-c", codexThreadTitleArg, "resume", id, "-c", "check_for_update_on_startup=false")
+		if got := codexResumeID(argv); got != id {
+			t.Errorf("%s: %q, want %s", m.id, got, id)
+		}
+	}
+}
