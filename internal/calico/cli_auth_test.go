@@ -500,6 +500,7 @@ func newCLIAuthTestSuper(t *testing.T, mock *cliAuthMockHerdr, kind string) (*Se
 	st := defaultState(dir)
 	st.Settings.RouterKind = kind
 	st.Settings.WorkerKind = kind
+	st.Settings.DreamAt = "off" // run before dawn, a tick would start it
 	sp := &Super{
 		s:    srv,
 		db:   db,

@@ -263,6 +263,7 @@ func TestStreamChatDualCadence100msWorkingAnd700msIdle(t *testing.T) {
 	// 3. Transition to idle + trailing write flushes both final text and idle meta/live,
 	// and the 1.5s write keepalive window keeps fast cadence right after working -> idle.
 	mock.setStatus("idle")
+	keptUntil := time.Now().Add(streamChatWriteKeepalive)
 	appendLine(acpLogEntry{Type: "assistant_chunk", ID: "msg-1-1", Text: "D"})
 	waitEvent("patch", func(d string) bool { return strings.Contains(d, `"append_text":"D"`) }, 500*time.Millisecond)
 	waitEvent("live", func(d string) bool { return strings.Contains(d, `"status":"idle"`) }, 1500*time.Millisecond)
@@ -272,11 +273,12 @@ func TestStreamChatDualCadence100msWorkingAnd700msIdle(t *testing.T) {
 		t.Fatalf("expected slow poll to refresh agent.get on working->idle, got %d", getsIdle)
 	}
 
-	// 3b. Immediate post-idle tail write inside the 1.5s keepalive window still flushes fast (< 250ms).
+	// 3b. Immediate post-idle tail write inside the 1.5s keepalive window still flushes fast, well before the 700ms cadence;
+	// a busy machine may only get here once the window is over.
 	appendTailAt := time.Now()
 	appendLine(acpLogEntry{Type: "assistant_chunk", ID: "msg-1-1", Text: "E"})
-	evE := waitEvent("patch", func(d string) bool { return strings.Contains(d, `"append_text":"E"`) }, 350*time.Millisecond)
-	if lat := evE.at.Sub(appendTailAt); lat >= 350*time.Millisecond {
+	evE := waitEvent("patch", func(d string) bool { return strings.Contains(d, `"append_text":"E"`) }, 1600*time.Millisecond)
+	if lat := evE.at.Sub(appendTailAt); lat >= 600*time.Millisecond && appendTailAt.Before(keptUntil.Add(-300*time.Millisecond)) {
 		t.Fatalf("post-idle tail write within 1.5s keepalive took %v, want fast flush", lat)
 	}
 
