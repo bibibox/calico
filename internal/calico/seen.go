@@ -202,7 +202,10 @@ func (sp *seenPanes) attachDB(db *sql.DB) {
 	sp.mu.Unlock()
 }
 
-func pruneSeenTimeMap(m map[string]time.Time, limit int) {
+// pruneSeenTimeMap drops the oldest marks of m past limit, but none of a pane
+// still open (its first listing kept): a finish read long ago would be news
+// again.
+func pruneSeenTimeMap(m map[string]time.Time, open map[string]paneSight, limit int) {
 	if len(m) <= limit {
 		return
 	}
@@ -215,8 +218,10 @@ func pruneSeenTimeMap(m map[string]time.Time, limit int) {
 		items = append(items, pair{k, t})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].t.After(items[j].t) })
-	for i := limit; i < len(items); i++ {
-		delete(m, items[i].k)
+	for _, it := range items[limit:] {
+		if _, ok := open[it.k]; !ok {
+			delete(m, it.k)
+		}
 	}
 }
 
@@ -224,11 +229,11 @@ func (sp *seenPanes) snapshotDiskLocked() (*sql.DB, []byte, uint64) {
 	if sp.db == nil {
 		return nil, nil, 0
 	}
-	pruneSeenTimeMap(sp.at, seenPanesMaxEntries)
-	pruneSeenTimeMap(sp.doneSince, seenPanesMaxEntries)
-	pruneSeenTimeMap(sp.errorSince, seenPanesMaxEntries)
-	pruneSeenTimeMap(sp.sent, seenPanesMaxEntries)
-	pruneSeenTimeMap(sp.prompted, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.at, sp.first, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.doneSince, sp.first, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.errorSince, sp.first, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.sent, sp.first, seenPanesMaxEntries)
+	pruneSeenTimeMap(sp.prompted, sp.first, seenPanesMaxEntries)
 	disk := seenPanesDisk{
 		At:         sp.at,
 		DoneSince:  sp.doneSince,

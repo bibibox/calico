@@ -2,6 +2,7 @@ package calico
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,6 +95,50 @@ func TestStateReadsMoveNoClocks(t *testing.T) {
 	read("read", 64*time.Minute, workerStatusIdle, 63*time.Minute)
 	s = restart()
 	read("read, across a restart before any pass", 65*time.Minute, workerStatusIdle, 63*time.Minute)
+}
+
+// A session read long ago and off duty since stays so however many others
+// finish and close meanwhile: the cap on the marks kept takes those of panes
+// gone, never the oldest of one still open, which would show as a new finish.
+func TestOpenPaneKeepsItsReadMarkPastTheCap(t *testing.T) {
+	_, db, _ := newPendingTestEnv(t)
+	s := &Server{herdr: newHerdr("", "local", t.TempDir())}
+	s.seen.attachDB(db)
+	const old = "old:p1"
+	s.herdr.SetBorn(old, true)
+	t0 := time.Now()
+	// pass takes in a list of old and other, both done, at in; it returns old.
+	pass := func(in time.Duration, other string) AgentView {
+		now := t0.Add(in)
+		st := PaneState{OK: true, Agents: []AgentView{{PaneID: old, IsAgent: true, Foreground: workerStatusDone,
+			life: &paneLife{fg: workerStatusDone, duty: true, first: true, term: "t-old", fresh: true}}},
+			listing: &paneListing{at: now, alive: map[string]bool{old: true, other: true}, listed: func(string) bool { return true }}}
+		if other != "" {
+			st.Agents = append(st.Agents, AgentView{PaneID: other, IsAgent: true, Foreground: workerStatusDone,
+				life: &paneLife{fg: workerStatusDone, managed: true, first: true, term: "t-" + other, fresh: true}})
+		}
+		s.advanceLifecycle(&st, nil, now)
+		return st.Agents[0]
+	}
+	pass(0, "")
+	s.seen.mark(old)
+	pass(time.Minute, "")
+	if v := pass(32*time.Minute, ""); v.Status != workerStatusIdle || v.Duty != "off" {
+		t.Fatalf("read half an hour ago: %s, %s duty; want idle, off", v.Status, v.Duty)
+	}
+	for i := range seenPanesMaxEntries + 5 {
+		other := fmt.Sprintf("w%d:p1", i)
+		v := pass(time.Hour+time.Duration(i)*time.Minute, other)
+		s.seen.mark(other)
+		if v.Status != workerStatusIdle || v.Duty != "off" {
+			t.Fatalf("after %d others finished: %s, %s duty; want idle, off", i+1, v.Status, v.Duty)
+		}
+	}
+	s.seen.mu.Lock()
+	defer s.seen.mu.Unlock()
+	if d, a := len(s.seen.doneSince), len(s.seen.at); d > seenPanesMaxEntries+2 || a > seenPanesMaxEntries+2 {
+		t.Fatalf("%d finish and %d read marks kept, want about %d", d, a, seenPanesMaxEntries)
+	}
 }
 
 // A read shows an own personal session no pass has counted down on duty, with
