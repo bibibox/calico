@@ -16,7 +16,7 @@
 //    getter-free bounded snapshots before Node generates diffs.
 // 3. Preserves exact pass/fail semantics, AssertionError instanceof/code, and
 //    clean stack traces for all normal tests.
-// 4. Installs a wall-clock hard timeout (default 60s, override via
+// 4. Installs a wall-clock hard timeout (default 3 min, as nodetest.DefaultTimeout; override via
 //    CALICO_NODE_TEST_TIMEOUT_MS) that prints a diagnostic and exits with 124
 //    (unref'd so normal early exits are unaffected).
 
@@ -33,7 +33,7 @@ if (!globalThis[GUARD_FLAG]) {
   //    event-loop-stuck node child exits(124) via the main-thread timer, and
   //    a synchronous CPU infinite loop is terminated by an unref'd watchdog
   //    worker thread via SIGKILL.
-  const DEFAULT_TIMEOUT_MS = 60000;
+  const DEFAULT_TIMEOUT_MS = 180000;
   const MAX_TIMEOUT_MS = 2147483647; // 2^31 - 1 (Node timer signed int32 max)
   function parseGuardTimeoutMs(raw) {
     if (raw === undefined || raw === null || String(raw).trim() === "") {
