@@ -1,0 +1,47 @@
+/* Phones, Calico on the home screen among them: what a finger and a narrow page need. Last, so it can adjust any part. */
+@media (max-width: 760px) {
+  /* The way back stands in the title's column; what Calico is up to is cut short before the tabs are. */
+  #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
+  :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }
+
+  /* No room beside: the side chat covers the session it is about. */
+  .main { --sidechat-w: 100%; }
+  .side-chat { z-index: var(--z-menu); border-left: 0; }
+  .app.has-sidechat #detail { margin-right: 0; }
+  .sdc-head { min-height: calc(60px + env(safe-area-inset-top, 0px)); padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+  .sdc-body:has(iframe) { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+  .proj-page { padding: 20px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  :is(.proj-dhead, .proj-home .topline) { flex-wrap: wrap; gap: 14px; }
+  :is(.proj-dhead, .proj-home .topline) > :first-child { flex: 1 0 100%; min-width: 0; }
+  .proj-dir-add { flex-wrap: wrap; }
+  .proj-dir-add > :is(select, .pick) { flex: 1 0 100%; }
+  :is(.proj-cols, .pa-overview) { grid-template-columns: minmax(0, 1fr); row-gap: 32px; }
+
+  /* The composer's picks name what is picked, in the little room there is. */
+  :is(#composer, #v-new) .cbar .pick.chip { padding: 0 5px; }
+  :is(#composer, #v-new) .cbar .pick.chip .pc { display: none; }
+  #composer .ctx-ring.no-pct { display: none; }
+}
+@media (max-width: 540px) {
+  #v-calico .d-head { grid-template-columns: minmax(0, 1fr) auto auto; }
+  /* A topic takes the header: the way back, the main chat and its own tab, which the title and Today would squeeze out. */
+  #v-calico.is-topic-filtered :is(.chp-title, .tc-today-item) { display: none; }
+  #v-calico.is-topic-filtered .d-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+  #v-calico.is-topic-filtered .topic-crumb { justify-self: start; }
+  #v-calico.is-topic-filtered .tc-pin-item { max-width: 172px; }
+}
+@media (pointer: coarse) {
+  .topic-crumb, .tc-seg-item, .tsb-rename-form { height: 36px; }
+  #proj-side-switch > button, .ps-seg > button, .tabs button, #today-body .td-act { min-height: 36px; }
+  .chp-pop .model-opt { min-height: 40px; }
+  .chp-pop .eff-opt { min-height: 34px; }
+  #today-body .td-step { width: 38px; height: 38px; }
+  .set-adv > summary { padding-block: 9px; }
+  /* These keep their looks; what answers the finger reaches past them. */
+  .np-th-inactive-toggle, .np-sec-toggle { position: relative; }
+  .nav-proj-add::after, .side .group-add-btn::after, .np-slash-tab::after, .np-th-inactive-toggle::after, .np-sec-toggle::after,
+  .ss-close::after, .sheet-head .icon-btn::after, #today-body .td-quote::after { content: ""; position: absolute; inset: -9px -5px; }
+  .ss-close, .sheet-head .icon-btn { position: relative; }
+  .np-slash-tab::after { inset: -8px -9px; }
+}

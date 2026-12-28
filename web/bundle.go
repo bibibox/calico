@@ -148,6 +148,7 @@ var AppCSSFiles = []string{
 	"css/10-projects.css",
 	"css/11-side-chat.css",
 	"css/12-topic-view.css",
+	"css/13-phone.css",
 }
 
 // assembleJS concatenates files from fsys between header and footer, each as each makes it (nil: verbatim).
