@@ -548,11 +548,11 @@ for line in sys.stdin:
         prompt_id = mid
         send({"method": "session/update", "params": {"sessionId": "sid-wrap-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "start"}}}})
     elif method == "session/cancel":
-        # Emit progress every 60ms across 240ms (> 150ms watchdog), then finish cleanly.
+        # Emit progress every 100ms across 800ms (> 600ms watchdog), then finish cleanly.
         pid = prompt_id
         def finish():
-            for i in range(4):
-                time.sleep(0.06)
+            for i in range(8):
+                time.sleep(0.1)
                 send({"method": "session/update", "params": {"sessionId": "sid-wrap-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"-p{i}"}}}})
             send({"id": pid, "result": {"stopReason": "cancelled"}})
         threading.Thread(target=finish, daemon=True).start()
@@ -569,7 +569,7 @@ for line in sys.stdin:
 		stdin:         pr,
 		stdout:        &out,
 		stderr:        &out,
-		cancelTimeout: 150 * time.Millisecond,
+		cancelTimeout: 600 * time.Millisecond, // a slow machine's gaps stay well under it
 	}
 	readOut := func() string {
 		b.outMu.Lock()
@@ -590,7 +590,7 @@ for line in sys.stdin:
 		time.Sleep(15 * time.Millisecond)
 	}
 	_, _ = pw.Write([]byte{0x1b})
-	for time.Now().Before(deadline) && !strings.Contains(readOut(), "-p3") {
+	for time.Now().Before(deadline) && !strings.Contains(readOut(), "-p7") {
 		time.Sleep(15 * time.Millisecond)
 	}
 	_ = pw.Close()

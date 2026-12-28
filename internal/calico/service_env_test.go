@@ -839,6 +839,7 @@ func TestCLIServiceSyncEnvClearFlagDarwin(t *testing.T) {
 }
 
 func TestCLIServiceSyncEnvClearFlagLinux(t *testing.T) {
+	setServiceGOOS(t, "linux")
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	config := filepath.Join(tmp, "config")

@@ -1297,7 +1297,7 @@ func TestProactiveCheckinWindowGateSilenceAndCustomPrompt(t *testing.T) {
 			t.Fatalf("custom prompt trigger missing %q:\n%s", want, ts[2].Text)
 		}
 	}
-	// Combined 6 routine templates + handoverPrompt must stay strictly <= 2.5 KB (2560 B).
+	// Combined 6 routine templates + handoverPrompt must stay small, about 2.5 KB with the memory path.
 	budgetNow := time.Date(2026, 12, 11, 9, 0, 0, 0, loc)
 	routineAndHandoverBytes := len(buildProactiveCheckinPrompt("calico", budgetNow, "", nil)) +
 		len(buildProactiveCheckinPrompt("calico", budgetNow, "X", nil)) +
@@ -1305,9 +1305,9 @@ func TestProactiveCheckinWindowGateSilenceAndCustomPrompt(t *testing.T) {
 		len(buildRoutinePrompt("calico", routineWeeklyReview, budgetNow, nil)) +
 		len(buildRoutinePrompt("calico", routineStaleFollow, budgetNow, nil)) +
 		len(buildCombinedMorningWeeklyPrompt("calico", budgetNow, nil, nil)) +
-		len(sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000}))
-	if routineAndHandoverBytes > 2560 {
-		t.Fatalf("briefing (6 templates) + handoverPrompt = %d B, want <= 2560 B (2.5 KB)", routineAndHandoverBytes)
+		len(sp.handoverPrompt(ctxUsage{Used: 120000, Window: 200000})) - len(sp.resolvedMemDir()) // as long as the machine's temporary directory
+	if routineAndHandoverBytes > 2480 {
+		t.Fatalf("briefing (6 templates) + handoverPrompt = %d B less its path, want <= 2480 B", routineAndHandoverBytes)
 	}
 	for _, forbidden := range []string{"Strict silence rule", "stay strictly silent"} {
 		if strings.Contains(ts[2].Text, forbidden) {

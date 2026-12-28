@@ -39,7 +39,7 @@ const window = {}, requestIdleCallback = (f) => idle.push(f), tx = (k, zh) => zh
 const hubLostError = () => Object.assign(new Error("hub lost"), { hubLost: true });
 const api = null, resolveActiveQuotaContext = null, resolveDispatchQuotaContext = null;
 ` + src + `
-const settle = () => new Promise((r) => setTimeout(r, 20));
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 (async () => {
   custom = { parentNode: head }; head.children.push(custom);
   startQuota();

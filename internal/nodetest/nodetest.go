@@ -25,8 +25,8 @@ const (
 	// Plenty for every frontend VM test while preventing multi-GiB runaway OOM.
 	DefaultMaxOldSpaceMB = 1024
 
-	// DefaultTimeout bounds any single Node test invocation.
-	DefaultTimeout = 60 * time.Second
+	// DefaultTimeout bounds any single Node test invocation; the longest take 10 s alone, and minutes on a busy CI Mac.
+	DefaultTimeout = 3 * time.Minute
 
 	// DefaultWaitDelay bounds I/O drain after a timed-out process group is killed.
 	DefaultWaitDelay = 3 * time.Second

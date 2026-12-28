@@ -1164,8 +1164,8 @@ for raw in sys.stdin:
     elif t == "abort":
         send({"id": mid, "type": "response", "command": t, "success": True})
         def wrap():
-            for i in range(4):
-                time.sleep(0.06)
+            for i in range(8):
+                time.sleep(0.1)
                 send({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": f"-w{i}"}})
             send({"type": "agent_settled"})
         threading.Thread(target=wrap, daemon=True).start()
@@ -1185,7 +1185,7 @@ with open(%q, "w") as f:
 		stdin:         pr,
 		stdout:        &outBuf,
 		stderr:        &outBuf,
-		cancelTimeout: 150 * time.Millisecond,
+		cancelTimeout: 600 * time.Millisecond, // progress every 100ms across 800ms: a slow machine's gaps stay well under it
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -1209,7 +1209,7 @@ with open(%q, "w") as f:
 	_, _ = pw.Write([]byte("wrap\r"))
 	waitOut("pi-start")
 	_, _ = pw.Write([]byte{0x1b})
-	waitOut("-w3")
+	waitOut("-w7")
 	_ = pw.Close()
 
 	select {
