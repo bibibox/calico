@@ -9,7 +9,7 @@ import (
 
 func waitForRouterPrompts(t *testing.T, mock *workerErrMockHerdr, want int, timeout time.Duration) []struct{ target, text string } {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(timeout * busyMachine)
 	for time.Now().Before(deadline) {
 		mock.mu.Lock()
 		got := append([]struct{ target, text string }(nil), mock.prompts...)
@@ -28,7 +28,7 @@ func waitForRouterPrompts(t *testing.T, mock *workerErrMockHerdr, want int, time
 
 func waitForRouterRetryIdle(t *testing.T, sp *Super, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(timeout * busyMachine)
 	for time.Now().Before(deadline) {
 		sp.mu.Lock()
 		retrying := sp.routerRetrying

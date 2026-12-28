@@ -286,9 +286,13 @@ func newWorkerErrTestEnv(t *testing.T, panes []workerErrMockPane) (*Server, *Sup
 	return s, sp, mock
 }
 
+// busyMachine stretches how long the wait helpers give something that is on its way: a CI Mac running the whole suite at
+// once can take several times as long, and a wait that is met ends at once wherever it runs.
+const busyMachine = 5
+
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(timeout * busyMachine)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

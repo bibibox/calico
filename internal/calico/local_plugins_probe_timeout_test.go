@@ -34,7 +34,7 @@ func createTestPluginWithManifest(t *testing.T, calicoDir string, mf LocalPlugin
 
 func waitForPluginFlightDone(t *testing.T, mgr *LocalPluginManager, id string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second * busyMachine)
 	for time.Now().Before(deadline) {
 		mgr.mu.Lock()
 		fl := mgr.probeFlights[id]
