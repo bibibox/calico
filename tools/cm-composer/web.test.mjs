@@ -435,12 +435,12 @@ test("the new chat's cite list fits the room it opens into and keeps its active 
   const cbox = { getBoundingClientRect: () => box, after: w => { w.previousElementSibling = cbox; }, before: w => { w.previousElementSibling = null; } };
   const nc = { getBoundingClientRect: () => page, addEventListener() {} };
   const form = { closest: s => (s === '.nc-body' ? nc : null), querySelector: s => (s === '.cbox' ? cbox : null) };
-  const placeIn = place(s => (s === '#cite-suggest' ? pop : wrap), {}, () => true, () => {});
+  const placeIn = place(s => (s === '#cite-suggest' ? pop : wrap), { input: { _cite: { form } } }, () => true, () => {});
   // 40px above, 65px below: below, no taller than the 65px there.
-  placeIn(form);
+  placeIn();
   assert.deepEqual([wrap.below, wrap.previousElementSibling === cbox, pop.props['--cite-room'], pop.scrollTop], [true, true, '65px', 114]);
   // Room above again, shrunk to 129px with item 5 (145–179px) active: the list scrolls to keep it in view.
   page = { top: 0, bottom: 400 }; box = { top: 145, bottom: 200 }; pop.scrollTop = 0;
-  placeIn(form);
+  placeIn();
   assert.deepEqual([wrap.below, pop.props['--cite-room'], pop.scrollTop], [false, '129px', 50]);
 });
