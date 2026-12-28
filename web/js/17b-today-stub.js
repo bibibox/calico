@@ -2,7 +2,7 @@
   // Which day shows and the ways in and out are here; 17b-today-view.js draws it (/app-today.js, today.css), loaded on
   // first use.
   var todayOpen = false, todayDate = ""; // the day shown, "" for the current one
-  let _todayPlace = null; // { date, top, root }: where it was left for a topic (root) or a message, to come back to
+  var _todayPlace = null; // { date, top, root }: where it was left for a topic (root) or a message, to come back to
   const todayPane = $("#today-pane");
   function todayHash() { return `#/calico?view=today${todayDate ? `&date=${todayDate}` : ""}`; }
 
