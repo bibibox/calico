@@ -463,7 +463,7 @@ func TestHarness1224PostReportTimestampTruthAndOneShotSemantics(t *testing.T) {
 			{name: "wk-rst-done", paneID: "w1:p1", wsID: "w1", kind: "claude", status: "idle", session: "sess-rst-1", screen: "> "},
 			{name: "wk-rst-legacy", paneID: "w2:p1", wsID: "w2", kind: "claude", status: "idle", session: "sess-rst-2", screen: "> "},
 		})
-		sp.workerOneShotGrace = 40 * time.Millisecond
+		sp.workerOneShotGrace = time.Minute // armed is what is checked: it must not have gone off by then
 		t.Cleanup(sp.cancelAllWorkerOneShotRetires)
 
 		now := time.Date(2026, 12, 24, 11, 30, 0, 0, time.UTC)
@@ -596,6 +596,10 @@ func TestHarness1224PostReportTimestampTruthAndOneShotSemantics(t *testing.T) {
 			sp.mu.Unlock()
 			t.Fatalf("wk-mid must stay alive when not settled after non-done report: %+v", wkMid)
 		}
+		sp.mu.Unlock()
+
+		sp.mu.Lock()
+		sp.workerOneShotGrace = time.Minute // from here on it must not go off before it is checked
 		sp.mu.Unlock()
 
 		// 2) Weak model forgets --done while working: once workerSettled
