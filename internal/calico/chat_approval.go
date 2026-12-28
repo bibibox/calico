@@ -485,9 +485,43 @@ func parseApproval(screen string) Approval {
 	return a
 }
 
+// overBox is the dialog Claude Code draws right on top of its input box, if one
+// is up: an offer of its own ("Teach auto mode about your environment?")
+// between two rules, all of it indented, its keys on the last line. The box
+// under it stays in sight but takes no keys: they go to the offer. Without one
+// it is screen as it came. The conversation above is left out: its words are
+// none of the offer's (bypassCommandChoice).
+func overBox(screen string) (over string, ok bool) {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
+	rule := func(l string) bool { // a named session's box has the name in it
+		if !strings.HasPrefix(l, "─") {
+			return false
+		}
+		_, titled := parseTitledRule(l)
+		return titled || isRuleLine(l)
+	}
+	box := len(lines) - 1
+	for box > 2 && !(strings.HasPrefix(lines[box], "❯") && rule(lines[box-1])) {
+		box--
+	}
+	if box <= 2 || !isHintLine(lines[box-2]) {
+		return screen, false
+	}
+	for top := box - 2; top >= 0; top-- {
+		if rule(lines[top]) {
+			return strings.Join(lines[top:box-1], "\n"), true
+		}
+		if l := lines[top]; strings.TrimSpace(l) != "" && !strings.HasPrefix(l, "  ") {
+			break
+		}
+	}
+	return screen, false
+}
+
 // parseDialog is parseApproval without the id, for callers that only test
 // whether the screen asks.
 func parseDialog(screen string) Approval {
+	screen, _ = overBox(screen)
 	// Blank and frame lines become paragraph breaks (""), so the card can
 	// reflow the dialog's text; a long rule marks where the dialog begins.
 	var lines []string

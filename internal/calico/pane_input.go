@@ -28,8 +28,11 @@ var cursorFirstRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m(\x1b\\[[0-9;
 
 // promptBox returns what is typed into the input box on screen and the dim
 // text its first line shows. ok is false when no input box is on screen (a
-// dialog or menu, a shell).
+// dialog or menu, a shell), or a dialog over it has its keys (overBox).
 func promptBox(screen string) (typed, dim string, ok bool) {
+	if over, ok := overBox(stripANSI(screen)); ok && screenAsks(over) {
+		return "", "", false
+	}
 	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	start := -1
 	for i := 1; i < len(lines); i++ {

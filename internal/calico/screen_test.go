@@ -272,6 +272,63 @@ const agyIdleNumberedReply = `○ Thought for 31.7s (MR merged, verifying deploy
 ───────────────────────────────────────────────────────────────────────────────
 ? for shortcuts                                         auto · Gemini 4 Neon · medium`
 
+// Claude Code 2.1.355 offers its auto mode setup on top of the input box, which
+// stays in sight; herdr 0.9.5 calls the pane done and interactive_ready.
+const offerOverBox = `⏺ You can run this command yourself later. Do you want to proceed?
+
+───────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+───────────────────────────────────────────────────────────────────────────────
+` + "❯\u00a0" + `
+───────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ auto mode on (shift+tab to cycle)`
+
+func TestOfferOverInputBox(t *testing.T) {
+	t.Parallel()
+	for name, screen := range map[string]string{
+		"plain":           offerOverBox,
+		"trailing blanks": strings.Replace(offerOverBox, "❯\u00a0\n", "❯\n", 1), // the detection read drops them
+		"text in the box": strings.Replace(offerOverBox, "❯\u00a0", "❯\u00a0修掉", 1),
+		"named session":   strings.Replace(offerOverBox, "─\n❯", " calico ──\n❯", 1),
+	} {
+		a, ok := screenAsk(screen)
+		if !ok || len(a.Choices) != 3 || a.Choices[2].Label != "Don't show again" || strings.Join(a.Choices[2].Keys, " ") != "down down enter" ||
+			!strings.HasPrefix(strings.TrimSpace(a.Question), "Teach auto mode about your environment?") {
+			t.Errorf("%s: %v %+v", name, ok, a)
+		}
+		if _, _, box := promptBox(screen); box {
+			t.Errorf("%s: the box under it still counts as taking input", name)
+		}
+		// The words of the reply above are not the offer's: no worker's bypass says yes to it.
+		if c, ok := isBypassCommandApprovalDialog(screen); ok {
+			t.Errorf("%s: approved by itself: %+v", name, c)
+		}
+	}
+	// The same words in the conversation, or a queue's own hint, the box free below them.
+	for name, screen := range map[string]string{
+		"quoted":                              strings.Replace(offerOverBox, "esc to cancel\n", "esc to cancel\n\n", 1),
+		"quoted with its rule, no blank line": strings.Replace(offerOverBox, "?\n\n─", "?\n\n  ─", 1),
+		"a queued list": strings.Repeat("─", 79) + "\n❯ 1. 修甲\n  2. 修乙\n  ⎿  Queued · ctrl+enter to send now\n" +
+			offerOverBox[strings.LastIndex(offerOverBox, "─\n❯")-78*len("─"):],
+	} {
+		if screenAsks(screen) {
+			t.Errorf("%s: counts as a dialog", name)
+		}
+		if typed, _, box := promptBox(strings.Replace(screen, "❯\u00a0", "❯\u00a0修掉", 1)); !box || typed != "修掉" {
+			t.Errorf("%s: box %v, typed %q", name, box, typed)
+		}
+	}
+}
+
 func TestScreenAsksFalsePositivesAndRealDialogs(t *testing.T) {
 	t.Parallel()
 	negatives := map[string]string{

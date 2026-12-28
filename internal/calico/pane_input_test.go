@@ -142,9 +142,17 @@ func TestPromptAgentAsksBeforeClearingInput(t *testing.T) {
 			}
 		}
 	}
+	// An offer over the box that stays in sight: the Enter would accept it.
+	mu.Lock()
+	kind, status, dialog, readErr = "claude", "done", offerOverBox, nil
+	mu.Unlock()
+	if w = post(`{"text":"修掉"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "agent_blocked") || len(prompts) != 2 || keys != 0 {
+		t.Fatalf("offer over the box: %d %s, prompts %q, keys %d", w.Code, w.Body, prompts, keys)
+	}
 	// A working agent showing its input box takes a follow-up, even with the
 	// dialog left in the history above it.
 	mu.Lock()
+	kind = "codex"
 	status, dialog, readErr = "working", codexRateLimitSwitch+"\n"+inputBoxScreen("› "), nil
 	mu.Unlock()
 	if w = post(`{"text":"3"}`); w.Code != 200 || len(prompts) != 3 {

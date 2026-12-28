@@ -177,6 +177,7 @@ func TestModelCommandCyclesPerm(t *testing.T) {
 	t.Cleanup(func() { permKeyWait = wait })
 	const manual, edits, plan, auto = "  ⏸ manual mode on · ? for shortcuts", "  ⏵⏵ accept edits on (shift+tab to cycle)", "  ⏸ plan mode on (shift+tab to cycle)", "  ⏵⏵ auto mode on (shift+tab to cycle)"
 	dialog := "Ready to code?\n\n❯ 1. Yes, and use auto mode\n  2. No, keep planning\n\nEnter to confirm · Esc to cancel\n"
+	const offer = offerOverBox
 	r.mu.Lock()
 	r.cwd = r.h.dir
 	r.mu.Unlock()
@@ -202,12 +203,13 @@ func TestModelCommandCyclesPerm(t *testing.T) {
 		{why: "no mode on screen", round: []string{"  ? for shortcuts", plan}, want: "plan", code: 409, says: "perm_restart", record: "bypassPermissions"},
 		{why: "a key that does nothing", round: []string{manual}, want: "plan", code: 409, says: "没能确认", keys: 1, ends: "default", record: "bypassPermissions"},
 		{why: "a dialog after a key", round: []string{manual, dialog, plan}, want: "plan", code: 409, says: "没能确认", keys: 1, record: "bypassPermissions"},
+		{why: "an offer over the box comes with the mode", round: []string{manual, plan, offer}, want: "auto", code: 200, keys: 2, record: "auto"},
 		{why: "on a dialog", round: []string{dialog, plan}, want: "plan", code: 409, says: "对话框", record: "bypassPermissions"},
 		{why: "at work", round: []string{manual, edits, plan}, busy: true, want: "plan", code: 409, says: "这一轮还没结束", record: "bypassPermissions"},
 	} {
 		at := 0
 		show := func() {
-			if r.screen = c.round[at]; r.screen != dialog {
+			if r.screen = c.round[at]; r.screen != dialog && r.screen != offer {
 				r.screen = askRule + "\n❯\u00a0半句话\n" + askRule + "\n" + c.round[at] + "\n"
 			}
 		}

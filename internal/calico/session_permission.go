@@ -107,7 +107,7 @@ func (s *Server) cyclePerm(ctx context.Context, pane, want string) error {
 				return errPermUnsure
 			}
 			time.Sleep(50 * time.Millisecond)
-			if now, _, err = read(); err != nil {
+			if now, _, err = read(); err != nil && now != want { // an offer may come up with the mode, over the box (overBox)
 				return errPermUnsure
 			}
 		}
