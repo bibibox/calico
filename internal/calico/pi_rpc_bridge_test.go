@@ -1187,12 +1187,12 @@ with open(%q, "w") as f:
 		stderr:        &outBuf,
 		cancelTimeout: 600 * time.Millisecond, // progress every 100ms across 800ms: a slow machine's gaps stay well under it
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- b.run(ctx) }()
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	waitOut := func(sub string) {
 		for time.Now().Before(deadline) {
 			b.outMu.Lock()

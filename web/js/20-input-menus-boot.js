@@ -4059,10 +4059,15 @@
       resetCachedHydration();
       $("#app").hidden = true;
       offlineBootPending = true;
-      showBootOfflineOverlay();
+      showBootOfflineOverlay("", true); // the page itself may be what is wrong, and out of date
       scheduleBootRetry();
     }).finally(() => { if (bootInFlight === run) bootInFlight = null; });
     return bootInFlight = run;
+  }
+  function bootShown() {
+    cancelBootWatchdog();
+    cancelBootRetry();
+    hideBootOfflineOverlay();
   }
   async function runBoot() {
     clearSideHydrating();
@@ -4099,7 +4104,7 @@
         route();
         booted = true;
         paintedFromCache = true;
-        cancelBootWatchdog();
+        bootShown();
       }
     }
 
@@ -4118,7 +4123,9 @@
       if (maybeRedirectToDefaultPlugin(authRedirect)) return;
     }
 
+    const seqBeforeFetch = loginSeq; // another sign-in since has its own boot
     try { await api("/api/session", { timeout: 8000 }); } catch (err) {
+      if (loginSeq !== seqBeforeFetch) return;
       cachePreAuth = false;
       if (isLoginVisible()) return; // genuine 401/403 already switched to #login
       offlineBootPending = true;
@@ -4129,10 +4136,9 @@
       scheduleBootRetry();
       return;
     }
-    cancelBootRetry();
+    if (loginSeq !== seqBeforeFetch) return;
     cancelSessionAutoRecover();
     cancelLoginSelfHeal();
-    hideBootOfflineOverlay();
     cachePreAuth = false;
     if (paintedFromCache) {
       try { if (typeof observeThumbs === "function") observeThumbs($("#super-thread")); } catch {}
@@ -4143,7 +4149,6 @@
     $("#login-error").textContent = "";
     syncLoginTip();
 
-    const seqBeforeFetch = loginSeq;
     let stateSettled = false;
     let liveSt = null;
     const bootAutoTab = parseAutoHashTab(location.hash);
@@ -4250,7 +4255,7 @@
       view = undefined;
       route();
       booted = true;
-      cancelBootWatchdog();
+      bootShown();
     }
     scheduleAutoWarmup();
     whenIdle(prefetchLazyFiles);

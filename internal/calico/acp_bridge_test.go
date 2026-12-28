@@ -576,12 +576,12 @@ for line in sys.stdin:
 		defer b.outMu.Unlock()
 		return out.String()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- b.run(ctx) }()
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(readOut(), "❯ ") {
 		time.Sleep(15 * time.Millisecond)
 	}

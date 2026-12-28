@@ -96,3 +96,8 @@ a.td-file:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 10
 }
 @media (prefers-reduced-motion: reduce) { .td-skel .sk, .td-row[aria-busy="true"] { animation: none; } }
 @media (forced-colors: active) { .td-row::before { background: CanvasText; forced-color-adjust: none; } }
+@media (pointer: coarse) {
+  #today-body .td-act { min-height: 38px; }
+  #today-body .td-step { width: 38px; height: 38px; }
+}
+@media (hover: none) { #today-body .td-quote { display: none; } } /* it shows as the mouse is on its row */

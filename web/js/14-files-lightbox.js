@@ -1806,12 +1806,17 @@
       canDeleteChatEntry(e) && `<hr class="tsb-more-sep">${item("delete-chat-btn", `data-delete-chat="${id}" aria-haspopup="dialog"`, ICON_TRASH, tx("calico.deleteMessage", "删除此消息"))}`,
     ].filter(Boolean).join("");
   }
-  const msgMoreMenu = $("#msg-more-menu");
+  const msgMoreMenu = $("#msg-more-menu"), isMsgMoreOpen = () => !!msgMoreMenu?.matches?.(":popover-open");
+  function closeMsgMore() {
+    if (isMsgMoreOpen()) msgMoreMenu.hidePopover?.();
+  }
   document.addEventListener("click", (ev) => {
     const btn = ev.target.closest(".msg-more-btn[data-msg-more]");
     if (!btn) return;
     const e = findChatEntryById(btn.dataset.msgMore);
     if (!e) { ev.preventDefault(); return; }
+    if (msgMoreMenu._btn !== btn) closeMsgMore(); // open for another message: this press would only shut it
+    msgMoreMenu._btn = btn;
     msgMoreMenu.firstElementChild.innerHTML = msgMoreItems(e, btn.dataset.root);
     msgMoreMenu._msg = btn.closest(".say, .mine")?.querySelector(".msg");
     requestAnimationFrame(() => anchorPopover(msgMoreMenu, btn, { align: e.role === "user" ? "end" : "start", measureRect: true, useVisualViewport: true })); // shown by now, not painted yet
@@ -1821,7 +1826,17 @@
     if (open) msgMoreMenu._pinned = !msg?.classList.contains("show-time"); // the bar stays while its menu is open
     if (msgMoreMenu._pinned) msg?.classList.toggle("show-time", open);
   });
-  msgMoreMenu?.addEventListener("click", (ev) => { if (ev.target.closest("button")) msgMoreMenu.hidePopover(); });
+  msgMoreMenu?.addEventListener("click", (ev) => { if (ev.target.closest("button")) closeMsgMore(); });
+  // It stands where its button was, and is the first thing Escape closes. Before iOS 18.3 a tap elsewhere is not the browser's to answer.
+  document.addEventListener("scroll", (ev) => { if (isMsgMoreOpen() && ev.target.contains(msgMoreMenu._btn)) closeMsgMore(); }, true);
+  window.addEventListener?.("hashchange", closeMsgMore);
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || ev.isComposing || !isMsgMoreOpen()) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeMsgMore();
+  }, true);
+  document.addEventListener("pointerdown", (ev) => { if (isMsgMoreOpen() && !ev.target.closest("#msg-more-menu, .msg-more-btn")) closeMsgMore(); }, true);
   if (typeof $ === "function") {
     $("#chat-undo-btn")?.addEventListener?.("click", (ev) => {
       ev.preventDefault();

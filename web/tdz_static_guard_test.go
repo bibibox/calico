@@ -1934,7 +1934,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/04d-calico-chat-paging.js -> js/05a-calico-search.js : superSearchOpen":                  true,
 	"js/05a-calico-search.js -> js/20-input-menus-boot.js : isTabletTouchLockEligible":           true,
 	"js/05a-calico-search.js -> js/20-input-menus-boot.js : lastBaseH":                           true,
-	"js/05b-calico-chat-render.js -> js/14-files-lightbox.js : focusActBtn":                      true,
 	"js/05b-calico-chat-render.js -> js/14-files-lightbox.js : pinActBtn":                        true,
 	"js/06-calico-asks-compose.js -> js/11a-ext-history.js : ext":                                true,
 	"js/06-calico-asks-compose.js -> js/11a-ext-history.js : extCur":                             true,

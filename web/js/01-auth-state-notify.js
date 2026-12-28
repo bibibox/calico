@@ -65,7 +65,7 @@
       bootOfflineEl = null;
     }
   }
-  function showBootOfflineOverlay(detail = "") {
+  function showBootOfflineOverlay(detail = "", reload = detail === gatewayAuthText()) {
     if (isLoginVisible() || !$("#app")?.hidden) return;
     if (typeof document.createElement !== "function" || !document.body) return;
     let box = bootOfflineEl || document.getElementById?.("boot-offline");
@@ -89,7 +89,7 @@
       const retryBtn = box.querySelector?.("#boot-offline-retry");
       retryBtn?.addEventListener?.("click", () => {
         cancelBootRetry();
-        if (box.dataset.gateway) reloadForGatewayAuth();
+        if (box.dataset.reload) reloadForGatewayAuth();
         else boot();
       });
       const loginBtn = box.querySelector?.("#boot-offline-login");
@@ -106,9 +106,8 @@
     const loginBtn = box.querySelector?.("#boot-offline-login");
     if (titleEl) titleEl.textContent = tx("boot.offlineTitle", "正在重新连接 Calico…");
     if (descEl) descEl.textContent = detail || tx("boot.offlineDesc", "服务可能正在重启或网络瞬断，稍后将自动恢复，无需重新登录。");
-    const gateway = detail === gatewayAuthText();
-    box.dataset.gateway = gateway ? "1" : "";
-    if (retryBtn) retryBtn.textContent = gateway ? tx("common.reloadNow", "立即刷新") : tx("boot.retryNow", "立即重试");
+    box.dataset.reload = reload ? "1" : "";
+    if (retryBtn) retryBtn.textContent = reload ? tx("common.reloadNow", "立即刷新") : tx("boot.retryNow", "立即重试");
     if (loginBtn) loginBtn.textContent = tx("boot.toLogin", "切换到登录页");
     box.hidden = false;
     cancelBootWatchdog();

@@ -33,15 +33,18 @@
 }
 @media (pointer: coarse) {
   .topic-crumb, .tc-seg-item, .tsb-rename-form { height: 36px; }
-  #proj-side-switch > button, .ps-seg > button, .tabs button, #today-body .td-act { min-height: 36px; }
+  #proj-side-switch > button, .ps-seg > button, .tabs button { min-height: 36px; }
   .chp-pop .model-opt { min-height: 40px; }
   .chp-pop .eff-opt { min-height: 34px; }
-  #today-body .td-step { width: 38px; height: 38px; }
   .set-adv > summary { padding-block: 9px; }
+  .notepane .np-slash-tab { min-block-size: 40px; }
   /* These keep their looks; what answers the finger reaches past them. */
   .np-th-inactive-toggle, .np-sec-toggle { position: relative; }
-  .nav-proj-add::after, .side .group-add-btn::after, .np-slash-tab::after, .np-th-inactive-toggle::after, .np-sec-toggle::after,
-  .ss-close::after, .sheet-head .icon-btn::after, #today-body .td-quote::after { content: ""; position: absolute; inset: -9px -5px; }
+  .nav-proj-add::after, .side .group-add-btn::after, .np-th-inactive-toggle::after, .np-sec-toggle::after,
+  .ss-close::after, .sheet-head .icon-btn::after { content: ""; position: absolute; inset: -9px -5px; }
   .ss-close, .sheet-head .icon-btn { position: relative; }
-  .np-slash-tab::after { inset: -8px -9px; }
+}
+@media (max-width: 440px) and (pointer: coarse) {
+  :is(#v-calico .say, #v-calico .mine) .msg-acts button:not(.clap-btn, .dv-note-btn, .copy-open-btn, .grounding-btn) { width: 32px; min-width: 32px; }
+  #v-calico .say .msg-acts button.clap-btn { min-width: 32px; }
 }
