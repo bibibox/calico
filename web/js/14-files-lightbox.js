@@ -1810,6 +1810,7 @@
   function closeMsgMore() {
     if (isMsgMoreOpen()) msgMoreMenu.hidePopover?.();
   }
+  const placeMsgMore = () => anchorPopover(msgMoreMenu, msgMoreMenu._btn, { align: msgMoreMenu._btn.closest(".mine") ? "end" : "start", measureRect: true, useVisualViewport: true });
   document.addEventListener("click", (ev) => {
     const btn = ev.target.closest(".msg-more-btn[data-msg-more]");
     if (!btn) return;
@@ -1819,7 +1820,7 @@
     msgMoreMenu._btn = btn;
     msgMoreMenu.firstElementChild.innerHTML = msgMoreItems(e, btn.dataset.root);
     msgMoreMenu._msg = btn.closest(".say, .mine")?.querySelector(".msg");
-    requestAnimationFrame(() => anchorPopover(msgMoreMenu, btn, { align: e.role === "user" ? "end" : "start", measureRect: true, useVisualViewport: true })); // shown by now, not painted yet
+    requestAnimationFrame(placeMsgMore); // shown by now, not painted yet
   });
   msgMoreMenu?.addEventListener("beforetoggle", (ev) => {
     const open = ev.newState === "open", msg = msgMoreMenu._msg;
@@ -1827,8 +1828,14 @@
     if (msgMoreMenu._pinned) msg?.classList.toggle("show-time", open);
   });
   msgMoreMenu?.addEventListener("click", (ev) => { if (ev.target.closest("button")) closeMsgMore(); });
-  // It stands where its button was, and is the first thing Escape closes. Before iOS 18.3 a tap elsewhere is not the browser's to answer.
-  document.addEventListener("scroll", (ev) => { if (isMsgMoreOpen() && ev.target.contains(msgMoreMenu._btn)) closeMsgMore(); }, true);
+  // It goes with its button as the chat scrolls, to follow a reply being written too, until that is out of sight.
+  document.addEventListener("scroll", (ev) => {
+    if (!isMsgMoreOpen() || !ev.target.contains(msgMoreMenu._btn)) return;
+    const b = msgMoreMenu._btn.getBoundingClientRect(), box = (ev.target.getBoundingClientRect ? ev.target : document.documentElement).getBoundingClientRect();
+    if (b.top < box.top || b.bottom > box.bottom) closeMsgMore();
+    else placeMsgMore();
+  }, true);
+  // It is the first thing Escape closes. Before iOS 18.3 a tap elsewhere is not the browser's to answer.
   window.addEventListener?.("hashchange", closeMsgMore);
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || ev.isComposing || !isMsgMoreOpen()) return;
