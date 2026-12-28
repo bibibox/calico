@@ -893,6 +893,25 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   assert.ok(box.innerHTML.includes("未确认送达") && box.innerHTML.includes("data-echo-close"), box.innerHTML);
   T.syncPaneEcho(C, [user("没进记录", 900)]);
   assert.equal(shown(), 0);
+  // One nobody saw land goes back ahead of the draft, its files with it, and leaves the chat.
+  const row = makeEl(), back = makeEl();
+  back.parentElement = row;
+  back.setAttribute("data-echo-draft", "");
+  box._qsa = { ".pane-echo-st": [row] };
+  send("说明\n附件：\n第一条写清楚"); await settle();
+  late();
+  box.dispatch("click", { target: { closest: () => back } });
+  assert.deepEqual([input.value, form._files.length, shown()], ["说明\n附件：\n第一条写清楚", 0, 0], "words, not files");
+  send("没落地\n\n附件：\n/tmp/b.png"); await settle();
+  late();
+  input.value = "后写的";
+  assert.ok(box.innerHTML.includes("data-echo-draft"), box.innerHTML);
+  box.dispatch("click", { target: { closest: () => back } });
+  assert.deepEqual([input.value, Array.from(form._files, (f) => f.path), shown()], ["没落地\n后写的", ["/tmp/b.png"], 0]);
+  form.requestSubmit(); await settle();
+  assert.equal(JSON.parse(fetchCalls.at(-1).body).input.text, "没落地\n后写的\n\n附件：\n/tmp/b.png", "sent again, its image is an attachment as before");
+  T.syncPaneEcho(C, [user("没落地\n后写的", 910)]);
+  assert.equal(shown(), 0);
 
   // 3b. Claude Code's queue as the Hub lists it: an entry takes its echo, which no longer times out nor goes to
   //     another message's line; one sent elsewhere shows too; each goes as it leaves the queue, taken or withdrawn.

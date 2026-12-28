@@ -1136,7 +1136,7 @@
     const iconFor = (f) => (f.isImage ? IMG_SVG : VIDEO_EXT.test(f.name || "") || (f.mime || "").startsWith("video/") ? VIDEO_SVG : FILE_SVG);
     const uploadLabelOf = (f) => {
       if (f.err) return f.errTag || tx("up.failTag", "失败");
-      if (f.path) return fmtSize(f.size);
+      if (f.path) return f.size == null ? "" : fmtSize(f.size);
       if (f.phase === "processing") return tx("up.processing", "处理中…");
       if (f.determinate) return `${f.pct}%`;
       return tx("up.uploading", "上传中");
@@ -1575,6 +1575,10 @@
       form._files.length = 0;
       draw();
     };
+  }
+  // A file already up, sent by its path, as a composer's chip again.
+  function sentFile(path) {
+    return { id: "fi" + (++fileChipSeq), name: path.split(/[/\\]/).pop(), path, isImage: IMG_EXT.test(path) };
   }
   function formatWithFiles(files, text) {
     if (!files?.length) return text;

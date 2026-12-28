@@ -514,7 +514,7 @@
     if (st === "sending") return esc(tx("detail.sending", "发送中"));
     const tip = esc(tx("detail.echoUnseen", "还没在会话记录里看到这条消息，请先检查终端，再决定是否重发"));
     return `<span title="${tip}">${esc(tx("detail.echoUnconfirmed", "未确认送达"))}</span>`
-      + `<button type="button" data-echo-close>${esc(tx("detail.echoClose", "移除"))}</button>`;
+      + act("draft", tx("detail.echoDraft", "放回输入框")) + `<button type="button" data-echo-close>${esc(tx("detail.echoClose", "移除"))}</button>`;
   }
   // The open pane's echoes, drawn like its user messages (renderTurnBlock), each with how far it got. A thread at its
   // bottom stays there (one not drawn yet, or to be put back where it was read, is left to its own draw).
@@ -543,12 +543,19 @@
   function bindPaneEcho(box, th) {
     box._echoBound = true;
     box.addEventListener("click", (e) => {
-      const btn = e.target.closest?.("[data-echo-close], [data-echo-now], [data-echo-back]");
+      const btn = e.target.closest?.("[data-echo-close], [data-echo-draft], [data-echo-now], [data-echo-back]");
       if (!btn || box._pane !== current) return;
       const it = box._items[[...box.querySelectorAll(".pane-echo-st")].indexOf(btn.parentElement)];
       if (btn.hasAttribute("data-echo-now")) sendQueuedNow();
       else if (btn.hasAttribute("data-echo-back")) it?.entry && withdrawQueued(it.entry);
-      else if (it?.item) dropPaneEcho(box._pane, it.item);
+      else if (it?.item) {
+        if (btn.hasAttribute("data-echo-draft")) { // its files as chips: in the text they would run into what the draft has
+          const { body, paths, suffix } = splitUserAttachmentBlock(it.item.text), key = paneSid(current) || "p:" + current;
+          if (paths.every((p) => /^(?:~?\/|[A-Za-z]:\\)/.test(p))) paneComposer.putBack(key, body + suffix, paths.map(sentFile));
+          else paneComposer.putBack(key, it.item.text); // words of the user's own under that heading
+        }
+        dropPaneEcho(box._pane, it.item);
+      }
     });
     box.addEventListener("load", () => {
       const grew = box.offsetHeight - (box._h || 0), sc = scroller(th);
