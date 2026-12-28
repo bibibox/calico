@@ -41,7 +41,6 @@ for (const sel of [
   "#v-calico .re.active",
   "#v-calico .re.active :is(.re-topic, .re-who)",
   "#v-calico .re.active .re-tail",
-  ".msg-acts button.focus-btn.active",
   ".item-th-btn.active",
   ".th-row-wrap.is-active",
   ".th-pop-item.active .th-pop-title",

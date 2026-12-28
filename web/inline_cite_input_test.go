@@ -848,16 +848,17 @@ function createEnv(opts = {}) {
 
   const callsAtStart = E.apiCalls.length;
 
-  // 5a. Message action bar cite button presence (both Calico and user messages, monochrome SVG, bilingual)
-  const citeBtn204 = E.superThread.querySelector('.cite-act-btn[data-cite="e204"]');
-  const citeBtn205 = E.superThread.querySelector('.cite-act-btn[data-cite="e205"]');
-  const citeBtn203 = E.superThread.querySelector('.cite-act-btn[data-cite="e203"]');
-  assert.equal(Boolean(citeBtn204), true, "Calico message renders .cite-act-btn");
-  assert.equal(Boolean(citeBtn203), true, "user message renders .cite-act-btn");
-  assert.equal(citeBtn204.title, "插入 # 引用");
-  assert.equal(citeBtn204.getAttribute("aria-label"), "插入 # 引用");
-  assert.equal(citeBtn203.title, "插入 # 引用");
-  assert.equal(citeBtn203.getAttribute("aria-label"), "插入 # 引用");
+  // 5a. The cite button is in the menu behind a message's "···" (both Calico and user messages, monochrome SVG, bilingual)
+  const moreMenu = E.document.getElementById("msg-more-menu"), moreList = E.document.createElement("div");
+  moreMenu.appendChild(moreList);
+  moreMenu.hidePopover = () => {};
+  const citeItem = (id) => {
+    E.clickOn(E.superThread.querySelector('.msg-more-btn[data-msg-more="' + id + '"]'));
+    return moreList.querySelector('.cite-act-btn[data-cite="' + id + '"]');
+  };
+  const citeBtn204 = citeItem("e204"), citeBtn205 = citeItem("e205"), citeBtn203 = citeItem("e203");
+  assert.equal(citeBtn204?.textContent.trim(), "插入 # 引用", "Calico message's menu cites it");
+  assert.equal(citeBtn203?.textContent.trim(), "插入 # 引用", "user message's menu cites it");
   const citeSvg204 = citeBtn204.querySelector("svg.ic-cite");
   const citeSvg203 = citeBtn203.querySelector("svg.ic-cite");
   assert.equal(Boolean(citeSvg204), true, "cite button uses monochrome inline SVG");
@@ -1043,15 +1044,13 @@ function createEnv(opts = {}) {
   assert.equal(T.isSuperCiteSuggestOpen(), true);
   assert.equal(T.getPendingOpen(), false, "opening # cite suggest closes expanded #pending-list");
 
-  // Switching to English updates button tooltip/aria-label and listbox aria-label
+  // Switching to English updates the "···" in place, its menu and the listbox aria-label
   T.setLang("en");
   E.flushRAF();
-  const citeBtnEn = E.superThread.querySelector('.cite-act-btn[data-cite="e204"]');
-  const citeBtnEnUser = E.superThread.querySelector('.cite-act-btn[data-cite="e203"]');
-  assert.equal(citeBtnEn.title, "Cite with #", "English switch updates .cite-act-btn tooltip in place");
-  assert.equal(citeBtnEn.getAttribute("aria-label"), "Cite with #", "English switch updates .cite-act-btn aria-label in place");
-  assert.equal(citeBtnEnUser.title, "Cite with #", "English switch updates user .cite-act-btn tooltip in place");
-  assert.equal(citeBtnEnUser.getAttribute("aria-label"), "Cite with #", "English switch updates user .cite-act-btn aria-label in place");
+  for (const id of ["e204", "e203"]) {
+    assert.equal(E.superThread.querySelector('.msg-more-btn[data-msg-more="' + id + '"]').getAttribute("aria-label"), "More", "English switch updates " + id + "'s ··· in place");
+    assert.equal(citeItem(id).textContent.trim(), "Cite with #");
+  }
   assert.equal(E.citeSuggest.getAttribute("aria-label"), "Cite a topic or message", "English switch updates listbox aria-label");
 
   // Zero network requests triggered by any cite/autocomplete operation!

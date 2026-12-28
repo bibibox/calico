@@ -29,7 +29,7 @@
       _lastMarkedGen = superDomGen;
       _lastMarkedRoot = curRoot;
       if (hadPrevRoot) {
-        for (const btn of box.querySelectorAll(".re[data-open-thread].active, .focus-btn.active")) {
+        for (const btn of box.querySelectorAll(".re[data-open-thread].active")) {
           if (!curRoot || btn.dataset.openThread !== curRoot) {
             btn.classList.remove("active");
             btn.setAttribute("aria-expanded", "false");
@@ -38,7 +38,7 @@
       }
       if (curRoot) {
         const escRoot = CSS.escape(curRoot);
-        for (const btn of box.querySelectorAll(`.re[data-open-thread="${escRoot}"], .focus-btn[data-open-thread="${escRoot}"]`)) {
+        for (const btn of box.querySelectorAll(`.re[data-open-thread="${escRoot}"]`)) {
           btn.classList.add("active");
           btn.setAttribute("aria-expanded", "true");
         }

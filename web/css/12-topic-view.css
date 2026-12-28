@@ -101,12 +101,17 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 }
 .tsb-more-list { display: flex; flex-direction: column; gap: 1px; }
 .tsb-more-item {
-  display: flex; align-items: center; width: 100%; min-block-size: 32px; padding: 5px 10px;
+  display: flex; align-items: center; gap: 9px; width: 100%; min-block-size: 32px; padding: 5px 10px;
   border: 0; border-radius: 7px; background: transparent; color: var(--fg); font: 450 12.5px/1.35 var(--sans); text-align: left; white-space: nowrap; cursor: pointer;
 }
 .tsb-more-item:is(:hover, :focus-visible), .topic-slice-retry:hover { background: var(--bg-2); color: var(--fg); }
 .tsb-more-item:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 44%, transparent); outline-offset: -1.5px; }
 .tsb-more-item:disabled { opacity: .5; cursor: default; }
+.tsb-more-item svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--fg-2); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.tsb-more-item.delete-chat-btn { color: var(--danger); }
+.tsb-more-item.delete-chat-btn:is(:hover, :focus-visible) { background: var(--danger-soft); }
+.tsb-more-item.delete-chat-btn svg { stroke: currentColor; }
+@media (pointer: coarse) { .tsb-more-item { min-block-size: 42px; padding-inline: 12px; font-size: 14px; } }
 .tsb-more-sep { width: auto; margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
 
 /* Today in place of the chat, which keeps its size and place underneath (js/17b-today-stub.js; what it shows: today.css). */
@@ -129,8 +134,6 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 }
 :is(.nav-calico, .sr-btn).active.is-topic-sub { background: var(--st-tint); }
 :is(.nav-calico, .sr-btn).active.is-topic-sub:hover { background: var(--st-tint-strong); }
-
-#v-calico.is-topic-filtered .msg-acts .focus-btn.active { display: none; } /* leads to the topic shown */
 
 /* Loading at either end of a topic, and while one is fetched */
 .topic-slice-status {

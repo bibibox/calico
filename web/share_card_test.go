@@ -1270,11 +1270,9 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
 
   // ─── 7. Verify app.js entry wiring (Calico-only share button in msgActs & thread drawer; hidden on human messages) ───
   assert.equal(appSrc.includes("const ICON_SHARE ="), true, "app.js defines monochrome ICON_SHARE");
-  assert.equal(appSrc.includes('class="share-btn" data-share="'), true, "msgActs renders restrained .share-btn");
   assert.equal(appSrc.includes("window.__calicoShareCard?.open?.("), true, "click delegate dispatches [data-share] to __calicoShareCard.open");
   assert.equal(appSrc.includes("window.__calicoShareCard?.init?.({ getContext: resolveShareCardContext, toast })"), true, "lazy loader initializes __calicoShareCard bridge on demand");
   assert.equal(appSrc.includes("window.__calicoShareCard?.onLangChange?.()"), true, "language switch notifies __calicoShareCard");
-  assert.equal(appSrc.includes('.share-btn[data-share]'), true, "in-place action bar patchers manage .share-btn");
 
   // ─── 7a. Behavioral unit test: human messages NEVER render share button; Calico replies ALWAYS render & work ───
   {
@@ -1286,8 +1284,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
       return src.slice(s, e);
     };
 
-    // Execute real shareActBtn / msgActs / mineActs extracted from assembled app.js
-    const actsSrc = extractBlock("const shareActBtn =", "function copyTextSync(");
+    // Execute real msgActs / mineActs and the menu behind their "···", extracted from assembled app.js
+    const actsSrc = extractBlock("const ICON_CITE_INSERT =", "const msgMoreMenu =");
     const actsSandbox = {
       esc: (v) => String(v ?? ""),
       tx: (_k, zh) => zh,
@@ -1302,131 +1300,28 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
       downvoteNoteBtn: () => "<button class=\"dv-note-btn\" hidden></button>",
       pinActBtn: (id) => "<button class=\"pin-btn\" data-pin=\"" + id + "\"></button>",
       renderCopyOpenBtnHtml: () => "",
+      canDeleteChatEntry: () => true,
+      isSameActiveTopicTarget: (root) => root === "shown",
     };
-    const actsFns = vm.runInNewContext(actsSrc + "\n;({ shareActBtn, msgActs, mineActs });", actsSandbox);
+    const actsFns = vm.runInNewContext(actsSrc + "\n;({ msgMoreItems, msgActs, mineActs });", actsSandbox);
 
-    const humanHtml = actsFns.mineActs({ id: "u-101", role: "user", text: "你好" }, 1765105200000, false, "root-1");
+    const human = { id: "e101", role: "user", text: "你好" }, calico = { id: "e202", role: "calico", text: "收到" };
+    const humanHtml = actsFns.mineActs(human, 1765105200000, false, "root-1"), humanMenu = actsFns.msgMoreItems(human, "root-1");
     assert.equal(humanHtml.includes('class="msg-acts"'), true, "human message still renders action bar");
-    assert.equal(humanHtml.includes('data-copy="u-101"'), true, "human message keeps copy button");
-    assert.equal(humanHtml.includes('data-pin="u-101"'), true, "human message keeps pin button");
-    assert.equal(humanHtml.includes('data-open-thread="root-1"'), true, "human message keeps focus-thread button");
-    assert.equal(humanHtml.includes("data-share"), false, "human message action bar must NOT render data-share");
-    assert.equal(humanHtml.includes("share-btn"), false, "human message action bar must NOT render .share-btn");
+    assert.equal(humanHtml.includes('data-copy="e101"'), true, "human message keeps copy button");
+    assert.equal(humanHtml.includes('data-pin="e101"'), true, "human message keeps pin button");
+    assert.equal(humanHtml.includes('data-msg-more="e101" data-root="root-1"'), true, "the rest is behind its ···");
+    assert.deepEqual([...humanMenu.matchAll(/ data-(cite|share|open-thread|delete-chat)=/g)].map((m) => m[1]), ["cite", "open-thread", "delete-chat"], "a human message has no share");
 
-    const calicoHtml = actsFns.msgActs({ id: "c-202", role: "calico", text: "收到" }, 1765105200000, false, "root-1");
-    assert.equal(calicoHtml.includes('class="share-btn" data-share="c-202"'), true, "Calico reply action bar renders .share-btn with entry id");
-    assert.equal(calicoHtml.includes('data-copy="c-202"'), true, "Calico reply keeps copy button");
-    assert.equal(calicoHtml.includes('data-re="c-202"'), true, "Calico reply keeps quote button");
-    assert.equal(calicoHtml.includes('data-pin="c-202"'), true, "Calico reply keeps pin button");
-
-    // Verify promoteUserNodeInPlace strips any stale .share-btn from existing user DOM nodes
-    const promoteSrc = extractBlock("function promoteUserNodeInPlace(", "function findCalicoFootEl(");
-    const makeSimpleEl = (cls = "", attrs = {}) => {
-      const aMap = new Map(Object.entries(attrs));
-      const chList = [];
-      const node = {
-        className: cls,
-        dataset: {},
-        children: chList,
-        classList: {
-          contains: (c) => cls.split(/\s+/).includes(c),
-          toggle: () => {},
-        },
-        setAttribute(k, v) { aMap.set(k, String(v)); },
-        getAttribute(k) { return aMap.has(k) ? aMap.get(k) : null; },
-        removeAttribute(k) { aMap.delete(k); },
-        appendChild(c) {
-          Object.defineProperty(c, "parentNode", { value: node, configurable: true, enumerable: false, writable: true });
-          chList.push(c);
-          return c;
-        },
-        removeChild(c) {
-          const i = chList.indexOf(c);
-          if (i >= 0) chList.splice(i, 1);
-          Object.defineProperty(c, "parentNode", { value: null, configurable: true, enumerable: false, writable: true });
-          return c;
-        },
-        insertBefore(c) { return node.appendChild(c); },
-        querySelector(sel) {
-          if (sel === ".share-btn[data-share]") return chList.find((x) => x.className.includes("share-btn")) || null;
-          if (sel === ".pin-btn[data-pin]") return chList.find((x) => x.className.includes("pin-btn")) || null;
-          if (sel === "[data-copy]") return chList.find((x) => x.className.includes("copy-btn")) || null;
-          if (sel === ".focus-btn") return chList.find((x) => x.className.includes("focus-btn")) || null;
-          if (sel === ":scope > .msg-acts") return chList.find((x) => x.className.includes("msg-acts")) || null;
-          if (sel === ".msg.user") return chList.find((x) => x.className.includes("msg user")) || null;
-          return null;
-        },
-      };
-      Object.defineProperty(node, "parentNode", { value: null, configurable: true, enumerable: false, writable: true });
-      return node;
-    };
-
-    const userRow = makeSimpleEl("mine");
-    userRow._calicoEntryId = "u-101";
-    const userMsg = makeSimpleEl("msg user");
-    userMsg.dataset.id = "u-101";
-    const userActs = makeSimpleEl("msg-acts");
-    const staleShare = makeSimpleEl("share-btn", { "data-share": "u-101" });
-    const userCopy = makeSimpleEl("copy-btn", { "data-copy": "u-101" });
-    const userPin = makeSimpleEl("pin-btn", { "data-pin": "u-101" });
-    userActs.appendChild(userCopy);
-    userActs.appendChild(staleShare);
-    userActs.appendChild(userPin);
-    userRow.appendChild(userMsg);
-    userRow.appendChild(userActs);
-
-    const promoteFn = vm.runInNewContext(promoteSrc + "\n;promoteUserNodeInPlace;", {
-      String,
-      userHasBelowStateBar: () => false,
-      fullTime: () => "2026-12-07 19:00",
-      patchPinEyebrowInPlace: () => ({ layoutChanged: false }),
-      patchUserBelowStateBarInPlace: () => ({ layoutChanged: false }),
-      patchUserReplyRowInPlace: () => ({ layoutChanged: false }),
-      parseSuperNode: () => null,
-      focusActBtn: () => "",
-      tx: (_k, zh) => zh,
-    });
-    promoteFn(userRow, { entryId: "u-101", key: "u-101", sig: "s1", pinned: false, rootId: "", at: 1765105200000, msgState: null });
-    assert.equal(userActs.querySelector(".share-btn[data-share]") === null, true, "promoteUserNodeInPlace removes any stale .share-btn on user messages");
-    assert.equal(userActs.querySelector("[data-copy]") !== null, true, "promoteUserNodeInPlace keeps user copy button");
-    assert.equal(userActs.querySelector(".pin-btn[data-pin]") !== null, true, "promoteUserNodeInPlace keeps user pin button");
-
-    // Verify patchCalicoActsInPlace preserves and updates .share-btn on Calico messages
-    const patchCalicoSrc = extractBlock("function patchCalicoActsInPlace(", "function patchCalicoFootInPlace(");
-    const calicoActs = makeSimpleEl("msg-acts");
-    const cRe = makeSimpleEl("re-btn"); cRe.dataset.re = "c-202";
-    const cCopy = makeSimpleEl("copy-btn");
-    const cClap = makeSimpleEl("clap-btn");
-    const cDv = makeSimpleEl("downvote-btn");
-    const cDvNote = makeSimpleEl("dv-note-btn");
-    const cShare = makeSimpleEl("share-btn", { title: "old" });
-    const cPin = makeSimpleEl("pin-btn");
-    for (const child of [cClap, cDv, cDvNote, cCopy, cRe, cShare, cPin]) calicoActs.appendChild(child);
-    calicoActs.querySelector = (sel) => {
-      if (sel === ".re-btn[data-re]") return cRe;
-      if (sel === "[data-copy]") return cCopy;
-      if (sel === ".clap-btn[data-clap]") return cClap;
-      if (sel === ".downvote-btn[data-downvote]") return cDv;
-      if (sel === ".dv-note-btn[data-dv-note]") return cDvNote;
-      if (sel === ".share-btn[data-share]") return cShare;
-      if (sel === ".pin-btn[data-pin]") return cPin;
-      return null;
-    };
-    const patchCalicoFn = vm.runInNewContext(patchCalicoSrc + "\n;patchCalicoActsInPlace;", {
-      String,
-      applyClapBtnState: () => {},
-      applyDownvoteBtnState: () => {},
-      tx: (k, zh) => (k === "share.btnTitle" ? "Share as image" : zh),
-      parseSuperNode: () => null,
-      pinActBtn: () => "",
-      focusActBtn: () => "",
-      sepTime: () => "19:00",
-      esc: (v) => String(v ?? ""),
-    });
-    const patchedOk = patchCalicoFn(calicoActs, { entryId: "c-202", pinned: false, claps: 0, downvoted: false, dvNote: false, rootId: "" });
-    assert.equal(patchedOk, true, "patchCalicoActsInPlace succeeds on Calico action bar");
-    assert.equal(cShare.getAttribute("title"), "Share as image", "patchCalicoActsInPlace updates Calico .share-btn title");
-    assert.equal(cShare.getAttribute("aria-label"), "Share as image", "patchCalicoActsInPlace updates Calico .share-btn aria-label");
+    const calicoHtml = actsFns.msgActs(calico, 1765105200000, false, "root-1");
+    assert.deepEqual([...actsFns.msgMoreItems(calico, "root-1").matchAll(/ data-(cite|share|open-thread|delete-chat)="([^"]*)"/g)].map((m) => m.slice(1).join(" ")),
+      ["cite e202", "share e202", "open-thread root-1", "delete-chat e202"], "a Calico reply's menu");
+    assert.equal(actsFns.msgMoreItems(calico, "shown").includes("data-open-thread"), false, "no way into the topic already shown");
+    assert.deepEqual([...calicoHtml.matchAll(/ class="([a-z-]+-btn)"/g)].map((m) => m[1]), ["clap-btn", "downvote-btn", "dv-note-btn", "copy-btn", "pin-btn", "re-btn", "msg-more-btn"], "five buttons and the menu");
+    assert.equal(actsFns.msgActs({ ...calico, id: "local-1" }, 0).includes("msg-more-btn"), false, "not on a message the Hub doesn't have yet");
+    assert.equal(calicoHtml.includes('data-copy="e202"'), true, "Calico reply keeps copy button");
+    assert.equal(calicoHtml.includes('data-re="e202"'), true, "Calico reply keeps quote button");
+    assert.equal(calicoHtml.includes('data-pin="e202"'), true, "Calico reply keeps pin button");
   }
 
   // ─── 7b. Regression guard: lazy on-demand init, lazy DOM mount & resolveShareCardContext symbol resolution in assembled app.js ───

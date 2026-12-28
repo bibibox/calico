@@ -12,7 +12,7 @@ import (
 //   - P2a: streaming / content updates to a Calico message reuse .say, .msg.assistant,
 //     .msg-acts, and .re-btn in place instead of replacing the entire row.
 //   - P2b: foot/meta transitions in promoteCalicoNodeInPlace (pin, claps,
-//     focus-btn, copy-open, decision receipt, cont) reuse .msg-acts and
+//     msg-more-btn, copy-open, decision receipt, cont) reuse .msg-acts and
 //     .re-btn in place with zero forced reflow.
 //   - P2c: snapshot window shifts before the next renderSuper fall back to the latest
 //     rendered entries cache via findChatEntryById instead of silently failing.
@@ -600,7 +600,7 @@ assert.equal(row0.querySelector(".pin-eyebrow .pin-ind") !== null, true, "P2b-1:
 assert.equal(msg0.querySelector(".pin-ind") === null, true, "P2b-1: pin indicator lifted out of .msg.assistant");
 assert.ok(msg0.querySelector(".reply-receipt"), "P2b-1: decision card settled into receipt");
 
-// 2) Multi-message thread growth keeps bare .msg-acts (zero .msg-foot / .thread-entry) and reuses .msg-acts, .re-btn & .focus-btn in place
+// 2) Multi-message thread growth keeps bare .msg-acts (zero .msg-foot / .thread-entry) and reuses .msg-acts, .re-btn & .msg-more-btn in place
 const e3Reply1 = { id: "e3", role: "user", text: "第一条跟进", at: at2, re: { entry: "e1", who: "Calico", text: e1Meta.text } };
 const e4Reply2 = { id: "e4", role: "calico", text: "收到跟进", at: at3, re: { entry: "e3", who: "你", text: "第一条跟进" } };
 T.setSup({
@@ -615,14 +615,14 @@ assert.equal(msg0.querySelector(".msg-acts") === acts0, true, "P2b-2: .msg-acts 
 assert.equal(msg0.querySelector('.re-btn[data-re="e1"]') === reBtn0, true, "P2b-2: .re-btn reused when thread state & unpin change");
 assert.equal(pinBtn0.classList.contains("on"), false, "P2b-2: pin button toggled off in place");
 
-// Under Plan A, e4 renders bare .msg-acts with .focus-btn (no .msg-foot or .thread-entry)
+// Under Plan A, e4 renders bare .msg-acts with .msg-more-btn (no .msg-foot or .thread-entry)
 const rowE4 = superThread.querySelector('.msg.assistant[data-id="e4"]').closest(".say");
 const msgE4 = rowE4.querySelector(".msg.assistant");
 const actsE4 = msgE4.querySelector(".msg-acts");
 const reBtnE4 = actsE4.querySelector('.re-btn[data-re="e4"]');
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-2: Plan A removes .msg-foot wrapper");
 assert.equal(msgE4.querySelector(".thread-entry") === null, true, "P2b-2: Plan A removes bottom .thread-entry bar");
-assert.ok(actsE4.querySelector('.focus-btn[data-open-thread="e1"]'), "P2b-2: e4 keeps .focus-btn in .msg-acts");
+assert.ok(actsE4.querySelector('.msg-more-btn[data-root="e1"]'), "P2b-2: e4's ··· knows its topic");
 
 // Add another reply e5 to e4 -> e4 preserves exact .msg-acts & .re-btn in place with zero wrap/unwrap churn
 const e5Reply3 = { id: "e5", role: "user", text: "继续追问", at: "2026-12-01T08:03:00Z", re: { entry: "e4", who: "Calico", text: e4Reply2.text } };
@@ -637,7 +637,7 @@ T.renderSuper();
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-3: e4 stays unwrapped without .msg-foot");
 assert.equal(msgE4.querySelector(".msg-acts") === actsE4, true, "P2b-3: preserves exact .msg-acts node");
 assert.equal(msgE4.querySelector('.re-btn[data-re="e4"]') === reBtnE4, true, "P2b-3: preserves exact .re-btn node");
-assert.ok(actsE4.querySelector(".focus-btn"), "P2b-3: .focus-btn stays intact in place");
+assert.ok(actsE4.querySelector(".msg-more-btn"), "P2b-3: .msg-more-btn stays intact in place");
 
 // Remove e5 -> e4 still preserves exact .msg-acts & .re-btn in place
 T.setSup({
@@ -651,7 +651,7 @@ T.renderSuper();
 assert.equal(msgE4.querySelector(".msg-foot") === null, true, "P2b-4: e4 stays unwrapped without .msg-foot");
 assert.equal(msgE4.querySelector(".msg-acts") === actsE4, true, "P2b-4: preserves exact .msg-acts node");
 assert.equal(msgE4.querySelector('.re-btn[data-re="e4"]') === reBtnE4, true, "P2b-4: preserves exact .re-btn node");
-assert.ok(actsE4.querySelector(".focus-btn"), "P2b-4: .focus-btn stays intact in place");
+assert.ok(actsE4.querySelector(".msg-more-btn"), "P2b-4: .msg-more-btn stays intact in place");
 
 // ─── P2c: Snapshot window switch before next renderSuper falls back to last rendered entries cache ───
 // Simulate a new 200-entry snapshot arriving (with skipSpill=true) where e1 slid out before renderSuper runs.

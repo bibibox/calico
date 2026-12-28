@@ -465,30 +465,7 @@
       el._calicoInPlaceHtml = item.inPlaceHtml;
     }
     if (oldActs && oldActs.parentNode === el && el._calicoEntryId === (item.entryId || "") && item.entryId) {
-      const wantFocusRoot = item.rootId || "";
-      const oldFocusBtn = oldActs.querySelector?.(".focus-btn");
-      const copyBtn = oldActs.querySelector?.("[data-copy]");
-      if (!wantFocusRoot) {
-        if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) oldActs.removeChild(oldFocusBtn);
-      } else if (oldFocusBtn && oldFocusBtn.parentNode === oldActs) {
-        if (oldFocusBtn.dataset) {
-          if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-          if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-        }
-      } else {
-        const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-        if (nextFocusBtn) oldActs.insertBefore(nextFocusBtn, copyBtn || null);
-      }
-      const oldShareBtn = oldActs.querySelector?.(".share-btn[data-share]");
-      if (oldShareBtn && oldShareBtn.parentNode === oldActs) oldActs.removeChild(oldShareBtn);
-      const citeBtn = oldActs.querySelector?.(".cite-act-btn[data-cite]");
-      if (citeBtn) {
-        const citeLbl = tx("calico.citeInsert", "插入 # 引用");
-        if (citeBtn.getAttribute?.("title") !== citeLbl) {
-          citeBtn.setAttribute?.("title", citeLbl);
-          citeBtn.setAttribute?.("aria-label", citeLbl);
-        }
-      }
+      patchMsgMoreBtn(oldActs, item);
       const pinBtn = oldActs.querySelector?.(".pin-btn[data-pin]");
       if (pinBtn) {
         const wantPin = !!item.pinned;
@@ -659,6 +636,14 @@
     if (patchInlineCommentFormInPlace(el, msgEl, item)) layoutChanged = true;
     return layoutChanged;
   }
+  function patchMsgMoreBtn(actsEl, item) {
+    const btn = actsEl.querySelector?.(".msg-more-btn");
+    if (!btn) return;
+    const lbl = tx("common.more", "更多");
+    btn.dataset.root = item.rootId || "";
+    btn.title = lbl;
+    btn.setAttribute?.("aria-label", lbl);
+  }
   function patchCalicoActsInPlace(actsEl, item) {
     if (!actsEl || !item?.entryId) return false;
     const reBtn = actsEl.querySelector?.(".re-btn[data-re]");
@@ -730,44 +715,9 @@
       reBtn.setAttribute?.("aria-label", reLbl);
     }
     if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
-    const citeBtn = actsEl.querySelector?.(".cite-act-btn[data-cite]");
-    if (citeBtn && citeBtn.parentNode === actsEl) {
-      const citeLbl = tx("calico.citeInsert", "插入 # 引用");
-      if (citeBtn.getAttribute?.("title") !== citeLbl) {
-        citeBtn.setAttribute?.("title", citeLbl);
-        citeBtn.setAttribute?.("aria-label", citeLbl);
-      }
-    }
-    const shareBtn = actsEl.querySelector?.(".share-btn[data-share]");
-    if (shareBtn && shareBtn.parentNode === actsEl) {
-      const shareLbl = tx("share.btnTitle", "生成分享图");
-      if (shareBtn.getAttribute?.("title") !== shareLbl) {
-        shareBtn.setAttribute?.("title", shareLbl);
-        shareBtn.setAttribute?.("aria-label", shareLbl);
-      }
-    }
-
-    const wantFocusRoot = item.rootId || "";
-    const oldFocusBtn = actsEl.querySelector?.(".focus-btn");
+    patchMsgMoreBtn(actsEl, item);
     const oldPinBtn = actsEl.querySelector?.(".pin-btn[data-pin]");
     const oldTimeRef = actsEl.querySelector?.(".t");
-    if (!wantFocusRoot) {
-      if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) actsEl.removeChild(oldFocusBtn);
-    } else if (oldFocusBtn && oldFocusBtn.parentNode === actsEl) {
-      if (oldFocusBtn.dataset) {
-        if (oldFocusBtn.dataset.openThread !== wantFocusRoot) oldFocusBtn.dataset.openThread = wantFocusRoot;
-        if (oldFocusBtn.dataset.focusMsg !== item.entryId) oldFocusBtn.dataset.focusMsg = item.entryId;
-      }
-      const focusLbl = tx("calico.focusThread", "话题专注");
-      if (oldFocusBtn.getAttribute?.("title") !== focusLbl) {
-        oldFocusBtn.setAttribute?.("title", focusLbl);
-        oldFocusBtn.setAttribute?.("aria-label", focusLbl);
-      }
-    } else {
-      const nextFocusBtn = parseSuperNode(focusActBtn(item.entryId, wantFocusRoot));
-      if (nextFocusBtn) actsEl.insertBefore(nextFocusBtn, oldPinBtn || oldTimeRef || null);
-    }
-
     const wantPinned = !!item.pinned;
     if (oldPinBtn && oldPinBtn.parentNode === actsEl) {
       oldPinBtn.classList?.toggle?.("on", wantPinned);
@@ -780,7 +730,7 @@
       }
     } else {
       const nextPinBtn = parseSuperNode(pinActBtn(item.entryId, wantPinned));
-      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, oldTimeRef || null);
+      if (nextPinBtn) actsEl.insertBefore(nextPinBtn, reBtn);
     }
 
     if (item.at !== undefined) {

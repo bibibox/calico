@@ -474,7 +474,7 @@ function collectCssRules(cssWithoutKeyframes) {
   // tapping (.show-time) or focusing (:focus-within) must never flip position: absolute <-> relative,
   // wrap .msg-acts to a second line, or toggle static display: none -> block on ::after.
   for (const r of staticRules) {
-    if (r.sel.includes(".msg-acts") && /(?:show-time|focus-within|delete-chat-btn)/.test(r.sel)) {
+    if (r.sel.includes(".msg-acts") && /(?:show-time|focus-within)/.test(r.sel)) {
       assert.ok(
         !/\bposition:\s*relative\b/.test(r.body)
           && !/\bmargin-bottom:\s*-22px\b/.test(r.body)
@@ -502,7 +502,6 @@ function collectCssRules(cssWithoutKeyframes) {
   assert.ok(
     src.includes("@media (max-width: 440px) {\n  #v-calico .say .msg-acts {\n    flex-wrap: nowrap;\n    gap: 1px;\n  }")
       && src.includes("#v-calico .say .msg-acts button:not(.clap-btn, .dv-note-btn, .copy-open-btn, .grounding-btn) {\n    width: 24px;\n    min-width: 24px;\n  }")
-      && src.includes("#v-calico .say .msg-acts .pin-btn + .delete-chat-btn {\n    margin-inline-start: 2px;\n  }")
       && src.includes("@media (max-width: 440px) and (pointer: coarse) {\n  #v-calico .say .msg-acts button::after,\n  #v-calico .say .msg-acts button.dv-note-btn::after {\n    inset: -7px 0;\n  }\n}"),
     name + ": <=440px must keep compact single-line 24px icon sizing and non-overlapping touch hitboxes so 375px rows fit with 0px shift",
   );

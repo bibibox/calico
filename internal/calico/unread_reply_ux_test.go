@@ -626,7 +626,7 @@ const mkEntry = (num, role, text, extra = {}) => ({
   const mineCountAfter = (threadBox.innerHTML.match(/class="mine/g) || []).length;
   assert.equal(mineCountAfter, mineCountBefore, "in-place supplement must emit ZERO stray .mine bubbles at main bottom");
   assert.ok(threadBox.innerHTML.includes("先合入主分支，顺便更新说明"), "in-place receipt shows concise summary right under e5");
-  assert.ok(!threadBox.innerHTML.includes("thread-entry") && threadBox.innerHTML.includes('class="focus-btn" data-open-thread="e5"'), "Plan A omits bottom ↳ N 条回复 pill and keeps focus-btn for e5");
+  assert.ok(!threadBox.innerHTML.includes("thread-entry") && threadBox.innerHTML.includes('class="msg-more-btn" data-msg-more="e5" data-root="e5"'), "Plan A omits bottom ↳ N 条回复 pill; e5's topic is behind its ···");
 
   // B2) Non-bottom direct quote on non-decision message e6 via #super-composer -> in_place=true, 0px drift, .inplace-receipt
   fetchCalls.length = 0;

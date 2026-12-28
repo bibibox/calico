@@ -528,12 +528,12 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   const mainHtml = getEl("#super-thread").innerHTML;
   assert.ok(!mainHtml.includes("thread-entry") && !mainHtml.includes("msg-foot") && !mainHtml.includes("te-count"), "Plan A removes bottom ↳ N 条回复 bar completely");
   assert.ok(!mainHtml.includes("这条线") && !mainHtml.includes("te-time"), "no redundant thread-entry filler");
-  // Every message keeps restrained .focus-btn in hover/tap .msg-acts (including e14).
-  assert.ok(mainHtml.includes('class="focus-btn" data-open-thread="e1" data-focus-msg="e1"'), "1-msg user entry gets restrained focus-btn");
-  assert.ok(mainHtml.includes('class="focus-btn" data-open-thread="e2" data-focus-msg="e2"'), "2-msg root gets restrained focus-btn");
-  assert.ok(mainHtml.includes('class="focus-btn" data-open-thread="e2" data-focus-msg="e3"'), "2-msg reply gets restrained focus-btn pointing to root e2");
-  assert.ok(mainHtml.includes('class="focus-btn" data-open-thread="e5" data-focus-msg="e5"'), "1-msg Calico entry gets restrained focus-btn");
-  assert.ok(mainHtml.includes('class="focus-btn" data-open-thread="e10" data-focus-msg="e14"'), "thread message e14 keeps restrained focus-btn in .msg-acts");
+  // Every message's topic is behind its ··· (including e14).
+  assert.ok(mainHtml.includes('class="msg-more-btn" data-msg-more="e1" data-root="e1"'), "1-msg user entry knows its topic");
+  assert.ok(mainHtml.includes('class="msg-more-btn" data-msg-more="e2" data-root="e2"'), "2-msg root knows its topic");
+  assert.ok(mainHtml.includes('class="msg-more-btn" data-msg-more="e3" data-root="e2"'), "2-msg reply knows its topic pointing to root e2");
+  assert.ok(mainHtml.includes('class="msg-more-btn" data-msg-more="e5" data-root="e5"'), "1-msg Calico entry knows its topic");
+  assert.ok(mainHtml.includes('class="msg-more-btn" data-msg-more="e14" data-root="e10"'), "thread message e14 knows its topic");
   // Continuous same-topic run e10..e13 shows ZERO quote bars; branched e14 renders Plan A top topic-quote bar opening e10.
   assert.equal((mainHtml.match(/class="re"/g) || []).length, 1, "only branched e14 renders a top quote bar across continuous baseEntries");
   assert.ok(
@@ -1201,7 +1201,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   assert.ok(!indexHtml.includes('id="calico-threads-tabs"') && indexHtml.includes('id="np-panel-threads"'), "index.html hosts threads inside section-1 #np-panel-threads with inline slash tabs");
   assert.ok(appCss.includes(".np-th-sec-inactive") && appCss.includes(".th-pop-empty"), "CSS defines symmetrical inactive threads section and empty state");
   assert.ok(appCss.includes(".item-wrap") && appCss.includes(".item-sum") && appCss.includes(".item-th-btn"), "CSS defines sidebar agent summary and corner topic icon button");
-  assert.ok(appCss.includes("#v-calico .say .msg-acts:focus-within") && appCss.includes(".msg-acts button.focus-btn.active"), "CSS exposes hover actions on keyboard focus and highlights active focus-btn");
+  assert.ok(appCss.includes("#v-calico .say .msg-acts:focus-within"), "CSS exposes hover actions on keyboard focus");
 
   // ─── 12. Same-Agent background reports auto-fold into origin dispatch topic thread (#t8526) ───
   const mTs = (m) => new Date(now - m * 60000).toISOString();

@@ -158,7 +158,6 @@ const requiredTokens = [
   assert.equal(dvOn.includes("color: var(--fg-2)") && dvOn.includes("background: var(--st-tint)"), true, label + " .downvote-btn.on must stay neutral gray + --st-tint");
   const pinOn = cssBlock(src, ".msg-acts button.pin-btn.on");
   assert.equal(pinOn.includes("color: var(--pin)") && pinOn.includes("background: var(--st-tint)"), true, label + " .pin-btn.on must use --pin + --st-tint");
-  assert.equal(cssBlock(src, ".msg-acts button.focus-btn.active").includes("var(--st-tint-strong)"), true, label + " .focus-btn.active must use --st-tint-strong");
 
   // 2.2 Unified 5 copy confirmation paths (borderless sage --ok-fg + --ok-tint)
   for (const sel of [

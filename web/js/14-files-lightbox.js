@@ -1387,14 +1387,7 @@
     return `<button type="button" class="dv-note-btn" data-dv-note="${esc(id)}" title="${esc(tx("downvote.addNoteTitle", "引用这条回复补充说明"))}"${show ? "" : " hidden"}>${esc(tx("downvote.addNote", "补一句"))}</button>`;
   }
   const pinActBtn = (id, on) => `<button type="button" class="pin-btn${on ? " on" : ""}" data-pin="${esc(id)}" aria-pressed="${!!on}" title="${esc(on ? tx("calico.unpin", "取消书签") : tx("calico.pin", "加入书签"))}" aria-label="${esc(on ? tx("calico.unpin", "取消书签") : tx("calico.pin", "加入书签"))}">${ICON_PIN}</button>`;
-  const shareActBtn = (id) => `<button type="button" class="share-btn" data-share="${esc(id)}" title="${esc(tx("share.btnTitle", "生成分享图"))}" aria-label="${esc(tx("share.btnTitle", "生成分享图"))}">${ICON_SHARE}</button>`;
-  const focusActBtn = (id, rootId) => rootId ? `<button type="button" class="focus-btn" data-open-thread="${esc(rootId)}" data-focus-msg="${esc(id)}" aria-expanded="false" title="${esc(tx("calico.focusThread", "话题专注"))}" aria-label="${esc(tx("calico.focusThread", "话题专注"))}">${ICON_TOPIC}</button>` : "";
   const ICON_CITE_INSERT = `<svg class="ic-cite" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14.5M4.5 15H19M10.5 4.5 8 19.5M16 4.5 13.5 19.5"/></svg>`;
-  const citeActBtn = (id) => {
-    if (!id || !/^e\d+$/.test(String(id))) return "";
-    const lbl = esc(tx("calico.citeInsert", "插入 # 引用"));
-    return `<button type="button" class="cite-act-btn" data-cite="${esc(id)}" title="${lbl}" aria-label="${lbl}">${ICON_CITE_INSERT}</button>`;
-  };
   // A deleted message may still be in an earlier page, a quoted reply or a
   // pending touch-scroll batch. Never spill it back into the new live window.
   // Other chat_revision bumps (a topic renamed or merged) keep the topic shown
@@ -1447,11 +1440,10 @@
     const renameHint = pendingTopicRenameAnchor && Date.now() - pendingTopicRenameAnchor.at < 15000 ? pendingTopicRenameAnchor : null;
     reconcileTopicView(s, { hasDeletes, contiguous, gone, hint: renameHint, rows: topicRows });
   }
-  function deleteChatBtn(e) {
-    if (!/^e\d+$/.test(e.id) || (e.thread && e.thread !== "chat:main")) return "";
-    const title = esc(tx("calico.deleteMessage", "删除此消息"));
-    return `<button type="button" class="delete-chat-btn" data-delete-chat="${esc(e.id)}" title="${title}" aria-label="${title}" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>`;
+  function canDeleteChatEntry(e) {
+    return /^e\d+$/.test(e.id) && (!e.thread || e.thread === "chat:main");
   }
+  const ICON_TRASH = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>`;
   function chatDeleteError(err) {
     switch (err.status) {
       case 404: return tx("calico.deleteMissing", "消息不存在或不属于主对话");
@@ -1789,20 +1781,47 @@
       ${downvoteNoteBtn(e.id, downvoted && dvNote)}
       <span class="act-sep" aria-hidden="true"></span>
       ${copyActBtnHtml(`data-copy="${esc(e.id)}"`)}
-      ${commentActBtn(e.id, cmt)}
-      ${citeActBtn(e.id)}
-      ${shareActBtn(e.id)}
-      ${focusActBtn(e.id, focusRoot)}
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}
+      ${commentActBtn(e.id, cmt)}
+      ${msgMoreBtn(e.id, focusRoot)}
       ${actTimeHtml(at)}</div>` : "";
-  // Under your own message, at its right edge: when you said it, focus-thread, cite, copy, and pin.
+  // Under your own message, at its right edge: when you said it, copy, pin, and the rest.
   const mineActs = (e, at, pinned = false, focusRoot = "") => e.id ? `<div class="msg-acts">${actTimeHtml(at)}
-      ${focusActBtn(e.id, focusRoot)}
-      ${citeActBtn(e.id)}
       ${copyActBtnHtml(`data-copy="${esc(e.id)}"`)}
       ${pinActBtn(e.id, pinned)}
-      ${deleteChatBtn(e)}</div>` : "";
+      ${msgMoreBtn(e.id, focusRoot)}</div>` : "";
+  // What a message's bar leaves out is behind its "···": one menu for them all, which the browser opens and closes.
+  // Its items carry what the page's click listeners go by, so those answer them as they do any button.
+  const msgMoreBtn = (id, rootId = "") => {
+    if (!/^e\d+$/.test(String(id))) return "";
+    const lbl = esc(tx("common.more", "更多"));
+    return `<button type="button" class="msg-more-btn" data-msg-more="${esc(id)}" data-root="${esc(rootId)}" popovertarget="msg-more-menu" title="${lbl}" aria-label="${lbl}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>`;
+  };
+  function msgMoreItems(e, rootId) {
+    const id = esc(e.id), item = (cls, attrs, icon, label) => `<button type="button" class="tsb-more-item ${cls}" ${attrs}>${icon}<span>${esc(label)}</span></button>`;
+    return [
+      item("cite-act-btn", `data-cite="${id}"`, ICON_CITE_INSERT, tx("calico.citeInsert", "插入 # 引用")),
+      e.role !== "user" && item("share-btn", `data-share="${id}"`, ICON_SHARE, tx("share.btnTitle", "生成分享图")),
+      rootId && !isSameActiveTopicTarget(rootId) && item("focus-btn", `data-open-thread="${esc(rootId)}" data-focus-msg="${id}"`, ICON_TOPIC, tx("calico.focusThread", "话题专注")),
+      canDeleteChatEntry(e) && `<hr class="tsb-more-sep">${item("delete-chat-btn", `data-delete-chat="${id}" aria-haspopup="dialog"`, ICON_TRASH, tx("calico.deleteMessage", "删除此消息"))}`,
+    ].filter(Boolean).join("");
+  }
+  const msgMoreMenu = $("#msg-more-menu");
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".msg-more-btn[data-msg-more]");
+    if (!btn) return;
+    const e = findChatEntryById(btn.dataset.msgMore);
+    if (!e) { ev.preventDefault(); return; }
+    msgMoreMenu.firstElementChild.innerHTML = msgMoreItems(e, btn.dataset.root);
+    msgMoreMenu._msg = btn.closest(".say, .mine")?.querySelector(".msg");
+    requestAnimationFrame(() => anchorPopover(msgMoreMenu, btn, { align: e.role === "user" ? "end" : "start", measureRect: true, useVisualViewport: true })); // shown by now, not painted yet
+  });
+  msgMoreMenu?.addEventListener("beforetoggle", (ev) => {
+    const open = ev.newState === "open", msg = msgMoreMenu._msg;
+    if (open) msgMoreMenu._pinned = !msg?.classList.contains("show-time"); // the bar stays while its menu is open
+    if (msgMoreMenu._pinned) msg?.classList.toggle("show-time", open);
+  });
+  msgMoreMenu?.addEventListener("click", (ev) => { if (ev.target.closest("button")) msgMoreMenu.hidePopover(); });
   if (typeof $ === "function") {
     $("#chat-undo-btn")?.addEventListener?.("click", (ev) => {
       ev.preventDefault();

@@ -963,7 +963,7 @@
 .msg-acts button.pin-btn.on { color: var(--pin); background: var(--st-tint); }
 .msg-acts button.pin-btn.on:hover { color: var(--fg); background: var(--st-tint-strong); }
 .msg-acts button.pin-btn.on .pin-body { fill: currentColor; fill-opacity: .18; }
-.msg-acts button.focus-btn.active { color: var(--fg); background: var(--st-tint-strong); }
+.msg-acts button.msg-more-btn svg { fill: currentColor; stroke: none; }
 .msg-acts svg { width: 15.5px; height: 15.5px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .msg-acts .t { margin-left: 10px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .82; white-space: nowrap; flex-shrink: 0; }
 .msg-acts button.clap-btn {
@@ -1742,7 +1742,6 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   .msg-acts button.copy-btn[data-copied] { color: Highlight; background: transparent; outline: 1px solid Highlight; }
   .msg-acts button.pin-btn.on, .pin-ind { color: Highlight; }
   .msg-acts button.pin-btn.on { background: transparent; outline: 1px solid Highlight; }
-  .msg-acts button.focus-btn.active { outline: 1px solid Highlight; }
   .msg-acts button.dv-note-btn { color: LinkText; }
   .msg-acts button.dv-note-btn:focus-visible,
   #v-calico :is(a.re[href], button.re):focus-visible { outline-color: Highlight; }
@@ -1853,11 +1852,11 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   #v-calico .thread > .say + .tools {
     margin-top: calc(24px - var(--thread-gap));
   }
-  .msg-acts button:not(.clap-btn.on, .downvote-btn.on, .pin-btn.on, .focus-btn.active, .copy-btn[data-copied], .copy-open-btn):hover {
+  .msg-acts button:not(.clap-btn.on, .downvote-btn.on, .pin-btn.on, .copy-btn[data-copied], .copy-open-btn):hover {
     background: none;
     color: inherit;
   }
-  .msg-acts button:not(.clap-btn.on, .downvote-btn.on, .pin-btn.on, .focus-btn.active, .copy-btn[data-copied], .copy-open-btn):active {
+  .msg-acts button:not(.clap-btn.on, .downvote-btn.on, .pin-btn.on, .copy-btn[data-copied], .copy-open-btn):active {
     background: var(--st-tint);
     color: var(--fg);
   }
@@ -4861,9 +4860,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ctx-ring:is(:hover, :focus-visible) .ctx-ring-tip { visibility: visible; }
 
 
-/* Separate the destructive action from Pin while keeping narrow-screen
-   .msg-acts strictly single-line and out-of-flow (0px layout shift on tap). */
-.msg-acts .pin-btn + .delete-chat-btn { margin-inline-start: 6px; }
+/* Narrow-screen .msg-acts stay strictly single-line and out-of-flow (0px layout shift on tap). */
 @media (max-width: 480px) {
   #v-calico .say .msg-acts button {
     flex: none;
@@ -4925,9 +4922,6 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   #v-calico .say .msg-acts .act-sep {
     margin: 0 1px;
   }
-  #v-calico .say .msg-acts .pin-btn + .delete-chat-btn {
-    margin-inline-start: 2px;
-  }
   #v-calico .say .msg-acts .t {
     margin-left: 3px;
     font-size: 11px;
@@ -4953,7 +4947,6 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     inset: 0;
   }
 }
-.msg-acts .delete-chat-btn:hover { color: var(--danger); background: var(--danger-soft); }
 /* A question of the page's own (00c), and the main chat's delete with its choices. */
 dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 90dvh; overflow: auto; margin: auto; padding: 20px 23px; border: 1px solid var(--float-edge, var(--line)); border-radius: 17px; color: var(--float-fg, var(--fg)); background: var(--float-panel, var(--bg)); box-shadow: var(--float-shadow, 0 16px 60px #0002); font-size: 14px; }
 .ask-user::backdrop { background: #0005; }
