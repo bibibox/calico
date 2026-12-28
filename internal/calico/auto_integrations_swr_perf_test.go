@@ -448,7 +448,7 @@ func TestAutoIntegrationsDecoupledRender(t *testing.T) {
 		t.Fatal("20-input-menus-boot.js missing early warmAutoIntegrations() in boot()")
 	}
 	// Verify boot() calls warmAutoIntegrations() right after /api/session and before live route().
-	bootIdx := strings.Index(bootJS, "async function boot()")
+	bootIdx := strings.Index(bootJS, "async function runBoot()")
 	if bootIdx < 0 {
 		t.Fatal("boot() not found in 20-input-menus-boot.js")
 	}

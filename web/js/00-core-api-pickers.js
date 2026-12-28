@@ -1,5 +1,7 @@
 
-  try { window.__calicoBootWatchdog?.cancel?.(); } catch {}
+  // This ran; a page has yet to show (cancelBootWatchdog), which a stalled connection can keep from happening.
+  try { window.__calicoBootWatchdog?.extend?.(15000); } catch {}
+  function cancelBootWatchdog() { try { window.__calicoBootWatchdog?.cancel?.(); } catch {} }
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];

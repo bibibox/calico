@@ -45,29 +45,31 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
 	}
 }
 
-// The boot watchdog covers a page whose scripts didn't run, and one that runs without i18n.js: it has next to no text.
+// The boot watchdog covers a page whose scripts didn't run, one that runs without i18n.js: it has next to no text, and one
+// that ran and got nothing up, its connection stalled.
 func TestBootWatchdogNeedsTheDictionary(t *testing.T) {
 	t.Parallel()
 	page, err := rawFS.ReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := strings.Index(string(page), "  var TIMEOUT_MS = 3500;")
+	at := strings.Index(string(page), "  var TIMEOUT_MS = 5000;")
 	if at < 0 {
 		t.Fatal("no watchdog")
 	}
 	src, _, _ := strings.Cut(string(page)[at:], "</script>")
 	script := `
 const assert = require("node:assert/strict");
-for (const [i18n, ran, want] of [[true, true, 0], [true, false, 1], [false, true, 1]]) {
+for (const [i18n, ran, up, want] of [[true, true, true, 0], [true, false, false, 1], [false, true, true, 1], [true, true, false, 1]]) {
   let shown = 0, due = null;
-  const el = (id) => ({ hasAttribute: () => !ran, classList: { add() { shown++; } }, setAttribute() {}, querySelector: () => null });
+  const el = (id) => ({ hasAttribute: () => !up, remove() {}, classList: { add() { shown++; } }, setAttribute() {}, querySelector: () => null });
   const window = i18n ? { CalicoI18n: {} } : {}, document = { documentElement: { dataset: { lang: "zh" } }, getElementById: el, createElement: el, body: { appendChild() {} } };
   const setTimeout = (f) => (due = f, 1), clearTimeout = () => { due = null; }, navigator = {};
   (function () {` + src + `
-  if (ran) window.__calicoBootWatchdog.cancel();
+  if (ran) window.__calicoBootWatchdog.extend(15000);
+  if (up) window.__calicoBootWatchdog.cancel();
   due?.();
-  assert.equal(shown, want, "dictionary " + i18n + ", app.js ran " + ran);
+  assert.equal(shown, want, "dictionary " + i18n + ", app.js ran " + ran + ", a page up " + up);
 }
 process.stdout.write("ok");
 `

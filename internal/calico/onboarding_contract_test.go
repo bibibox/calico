@@ -107,9 +107,9 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   // Stale-error guard for launch/retry watcher.
   assert.ok(appSrc.includes("launchErrSig") && appSrc.includes("sig !== onb.launchErrSig"),
     "launch watcher must ignore the pre-launch stale router error signature");
-  // Watchdog cancel hook is the first statement after strict mode.
-  assert.ok(appSrc.includes('try { window.__calicoBootWatchdog?.cancel?.(); } catch {}'),
-    "app.js must cancel the boot watchdog immediately on execution");
+  // app.js gives the watchdog more time as it runs, and calls it off once a page shows.
+  assert.ok(appSrc.includes('try { window.__calicoBootWatchdog?.extend?.(15000); } catch {}'),
+    "app.js must extend the boot watchdog immediately on execution");
   // The details toggle event is non-bubbling in Chromium/Firefox; the
   // thread delegate must subscribe in capture phase so onb.diagOpen survives
   // the re-renders that rebuild the details element (copy-diag / launch / alt).
@@ -119,7 +119,7 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   // ─── B. index.html boot watchdog (#t16637) ───────────────────────────
   for (const needle of [
     'box.id = "boot-watchdog"', "boot-watchdog-reload", "__calicoBootWatchdog",
-    "TIMEOUT_MS = 3500", 'box.setAttribute("role", "alert")',
+    "TIMEOUT_MS = 5000", 'box.setAttribute("role", "alert")',
     "页面资源加载失败", "Failed to load Calico",
     "重新加载", "Reload", "location.reload()",
     'rootVisible("app")', 'rootVisible("login")',

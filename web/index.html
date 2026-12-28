@@ -1496,7 +1496,7 @@
 <script>
 (function () {
   "use strict";
-  var TIMEOUT_MS = 3500;
+  var TIMEOUT_MS = 5000; // for app.js to run; then it extends this until a page shows
   var timer = 0, shown = false;
 
   function watchdogLang() {
@@ -1547,17 +1547,22 @@
   function fireWatchdog() {
     timer = 0;
     if (shown) return;
-    // app.js boots and cancels this timer; reaching here means the bundle never
-    // ran, or without i18n.js, which has nearly all its text. Re-check the roots
-    // in case a later inline path already un-hid them.
-    if (window.CalicoI18n && (rootVisible("app") || rootVisible("login"))) return;
+    // Reaching here means app.js never ran, ran without i18n.js, which has
+    // nearly all its text, or got no page up in time.
+    if (window.CalicoI18n && (rootVisible("app") || rootVisible("login") || rootVisible("boot-offline"))) return;
     shown = true;
     var box = buildWatchdog();
     box.classList.add("is-show");
   }
 
   window.__calicoBootWatchdog = {
-    cancel: function () { if (timer && window.CalicoI18n) { clearTimeout(timer); timer = 0; } },
+    extend: function (ms) { if (timer && window.CalicoI18n) { clearTimeout(timer); timer = setTimeout(fireWatchdog, ms); } },
+    cancel: function () {
+      if (!window.CalicoI18n) return;
+      clearTimeout(timer); timer = 0; shown = false;
+      var box = document.getElementById("boot-watchdog");
+      if (box) box.remove();
+    },
     fire: fireWatchdog
   };
   timer = setTimeout(fireWatchdog, TIMEOUT_MS);

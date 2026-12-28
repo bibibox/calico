@@ -5,6 +5,7 @@
   let liveEvOfflineTimer = 0;
   let sessionRecoverTimer = 0;
   let sessionRecoverAttempt = 0;
+  let bootInFlight = null;
   let bootRetryTimer = 0;
   let bootRetryAttempt = 0;
   let bootOfflineEl = null;
@@ -110,6 +111,7 @@
     if (retryBtn) retryBtn.textContent = gateway ? tx("common.reloadNow", "立即刷新") : tx("boot.retryNow", "立即重试");
     if (loginBtn) loginBtn.textContent = tx("boot.toLogin", "切换到登录页");
     box.hidden = false;
+    cancelBootWatchdog();
   }
   function scheduleBootRetry() {
     if (isLoginVisible() || bootRetryTimer) return;
@@ -222,6 +224,7 @@
     dropAsks();
     if (opts.pairFailed) loginPairFailed = true;
     loginSeq++;
+    bootInFlight = null; // a sign-in boots anew
     offlineBootPending = false;
     cancelSessionAutoRecover();
     cancelBootRetry();
@@ -254,6 +257,7 @@
     try { clearInterval(autoTimer); autoTimer = 0; } catch {}
     $("#app").hidden = true;
     $("#login").hidden = false;
+    cancelBootWatchdog();
     syncLoginTip();
     setTimeout(() => $("#login-token")?.focus(), 50);
   }
@@ -1310,8 +1314,8 @@
           apiEtags.delete("state");
         }
         const [supRes, stRes] = await Promise.allSettled([
-          api("/api/super", { etagKey: "super" }),
-          api("/api/state", { etagKey: "state" }),
+          api("/api/super", { etagKey: "super", timeout: 12000 }), // one that never ends would hold up every later one
+          api("/api/state", { etagKey: "state", timeout: 12000 }),
         ]);
         if (isLoginVisible()) return;
         if ((supRes.reason?.gatewayAuth || stRes.reason?.gatewayAuth) && passGatewayAuth()) return;

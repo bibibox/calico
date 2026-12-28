@@ -164,8 +164,8 @@
   let _parkedSuperGen = 0;
   let _parkedSuperScroller = null;
   let _parkedSuperOnScroll = null;
-  function supportsCvHiddenParking() {
-    return typeof CSS !== "undefined" && typeof CSS.supports === "function"
+  function supportsCvHiddenParking() { // iOS can leave a hidden row blank after the app was away
+    return !isIOSWebKit() && typeof CSS !== "undefined" && typeof CSS.supports === "function"
       && CSS.supports("content-visibility", "hidden")
       && CSS.supports("contain-intrinsic-block-size", "1px");
   }

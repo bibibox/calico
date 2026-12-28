@@ -3576,6 +3576,7 @@
         effVTopNum = 0;
       }
     }
+    if (!(effVHNum > 0)) return; // iOS tells of no height for a moment as an app comes back; the page keeps its own
     let nextBaseH = 0;
     let nextNarrowBaseH = 0;
     let nextSideLockH = "";
@@ -4047,7 +4048,23 @@
     const sc = $(".side-scroll");
     if (sc?.classList) sc.classList.remove("is-side-hydrating", "is-side-reveal");
   }
-  async function boot() {
+  // One at a time. What throws before anything shows (on a snapshot an older page kept, say) leaves the offline card, and
+  // the next try goes without the snapshot: never a blank page.
+  function boot() {
+    if (bootInFlight) return bootInFlight;
+    const run = runBoot().catch((err) => {
+      if (isLoginVisible() || booted) throw err;
+      console.error(err);
+      clearSnapCache();
+      resetCachedHydration();
+      $("#app").hidden = true;
+      offlineBootPending = true;
+      showBootOfflineOverlay();
+      scheduleBootRetry();
+    }).finally(() => { if (bootInFlight === run) bootInFlight = null; });
+    return bootInFlight = run;
+  }
+  async function runBoot() {
     clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     stripLaunchParams();
@@ -4082,6 +4099,7 @@
         route();
         booted = true;
         paintedFromCache = true;
+        cancelBootWatchdog();
       }
     }
 
@@ -4138,7 +4156,7 @@
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
-    const superP = api("/api/super", { etagKey: "super" }).then((r) => (r && !r._notModified ? r : null)).catch(() => null);
+    const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null)).catch(() => null);
     loadAgentPlugins("").then((rec) => {
       if ((rec?.plugins || []).length) {
         renderSide();
@@ -4146,7 +4164,7 @@
         renderCalicoHead();
       }
     }).catch(() => {});
-    const stateP = api("/api/state", { etagKey: "state" }).then((v) => {
+    const stateP = api("/api/state", { etagKey: "state", timeout: 12000 }).then((v) => {
       stateSettled = true;
       liveSt = (v && !v._notModified) ? v : null;
       return liveSt;
@@ -4232,6 +4250,7 @@
       view = undefined;
       route();
       booted = true;
+      cancelBootWatchdog();
     }
     scheduleAutoWarmup();
     whenIdle(prefetchLazyFiles);
