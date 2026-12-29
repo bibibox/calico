@@ -18,8 +18,7 @@
   const PROJ_SEARCH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`;
   const PROJ_FILTER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M7 12h10M10 17.5h4"/></svg>`;
   const PROJ_MORE_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/></svg>`;
-  const PROJ_EYE_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="2.9"/></svg>`;
-  // Shared with the preview drawer (11a): kind is compared lowercased. A session started from a project
+  // Shared with session navigation (11a): kind is compared lowercased. A session started from a project
   // (07g) is listed by the conversation its launch named (sid) until its native session shows up, so pending
   // rows stay apart.
   const projSessKey = (s) => [String(s?.kind || "").toLowerCase(), s?.machine || "", s?.session || (s?.sid ? "sid:" + s.sid : "")].join("\n");
@@ -55,7 +54,7 @@
     projUI.fresh = "";
     projQueryReset();
     if (view !== "projects") return projSideSync();
-    projCloseSession();
+    projCloseSessionMenus();
     renderProjects();
     const body = $("#projects-body");
     if (body) body.scrollTop = 0;
@@ -99,7 +98,6 @@
     const fresh = view === "projects" && projUI.fresh ? (projScope() || []).find((s) => s.pane_id === projUI.fresh) : null;
     if (fresh && !projMatch([fresh]).some((g) => g.length)) projQueryReset();
     projRepaint();
-    if (typeof projPvFollow === "function") projPvFollow();
     if (fresh) projUI.fresh = "";
   }
 
@@ -127,7 +125,7 @@
     }
     return -1;
   }
-  // o's listed row as shown now, else null (the preview and a click follow it, 11a).
+  // o's listed row as shown now, else null (a click follows it, 11a).
   const projRowOf = (o) => { const i = projAt(o); return i < 0 ? null : projUI.sessions[i]; };
 
   // What the session store lists live of the rows (facts from 11a's projLive: { o, st, name, duty, t, sig }, ready
@@ -167,7 +165,7 @@
   // 11a's projLive, each time the session store's selection is projected (and once a read marks a pane seen): the facts
   // land (a session the rows can't place asks first, projAsk), the rows show them; then the tree when its rows or
   // grouping moved, the open page's list (focus kept) or 07h's live part (follow-ups, activity) when its own rows
-  // changed, and the preview its row (after that list, whose row it marks). Nothing loads, opens or is marked seen.
+  // changed. Nothing loads, opens or is marked seen.
   function projLiveSet(facts, ready) {
     projUI.facts = facts;
     projAsk(facts);
@@ -179,11 +177,10 @@
     if (view === "projects" && projUI.at && hit.has(projUI.at === PROJ_INBOX ? "" : projUI.at)) {
       const box = $("#proj-sbody"), a = document.activeElement;
       if (box) {
-        const f = box.contains?.(a) ? ["data-proj-s", "data-proj-peek", "data-proj-menu", "data-proj-kind", "data-proj-st", "data-proj-clear", "data-proj-page"].find((n) => a.hasAttribute?.(n)) : "";
+        const f = box.contains?.(a) ? ["data-proj-s", "data-proj-menu", "data-proj-kind", "data-proj-st", "data-proj-clear", "data-proj-page"].find((n) => a.hasAttribute?.(n)) : "";
         projSessPaint(f ? [f, a.getAttribute(f)] : null);
       } else if (typeof paPaint === "function" && ($(".pa-activity") || $(".pa-follow"))) paPaint();
     }
-    if (typeof projPvFollow === "function") projPvFollow();
   }
   // A native session the store lists that no row has yet (a new one, or the first native ID of a row its launch filed
   // by sid, 07g) asks the hub again; with the tree shown so does a listed one's status change (its talk time moved),
@@ -308,12 +305,10 @@
     if (day < 2) return p2(d.getHours()) + ":" + p2(d.getMinutes());
     return (d.getFullYear() === new Date().getFullYear() ? "" : d.getFullYear() + "/") + (d.getMonth() + 1) + "/" + d.getDate();
   }
-  // A row opens its session here (11a projEnterSession); its eye, shown on hover or focus over the time, previews it
-  // read-only (projOpenSession), apart from More. Each control names the row by its index i into projUI.rows (the
-  // attributes PROJ_ROW_AT), which projSessPaint keeps as rows move; a row's signature leaves it out.
-  const PROJ_ROW_AT = ["data-proj-s", "data-proj-peek", "data-proj-menu"], PROJ_ROW_IX = / data-proj-(?:s|peek|menu)="\d+"/g;
+  // The row and More button use its current index in projUI.rows.
+  const PROJ_ROW_AT = ["data-proj-s", "data-proj-menu"], PROJ_ROW_IX = / data-proj-(?:s|menu)="\d+"/g;
   function projSessRowHTML(s, i, day, ms) {
-    const title = projTitle(s), st = s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作"), peek = tx("projects.peek", "只读预览");
+    const title = projTitle(s), st = s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作");
     const where = [s.cwd || "", s.machine ? projMachineOf(ms, s.machine).name : ""].filter(Boolean).join(" · ");
     const isNew = s.pane_id && s.pane_id === projUI.fresh;
     return `<li class="proj-srow${isNew ? " is-new" : ""}"><button type="button" class="proj-sopen" data-proj-s="${i}">`
@@ -324,7 +319,6 @@
       + (s.manual ? `<span class="proj-tag" title="${esc(tx("projects.manualTip", "手动调整过归属"))}">${esc(tx("projects.manual", "手动"))}</span>` : "")
       + `<span class="proj-sst">${projDotHTML(st)}${esc(projStatusLabel(st))}</span>`
       + `<time class="proj-stime" datetime="${esc(s.updated || "")}"${Number.isFinite(t) ? ` title="${esc(new Date(t).toLocaleString())}"` : ""}>${esc(projWhen(t, day))}</time></button>`
-      + `<button type="button" class="icon-btn proj-speek" data-proj-peek="${i}" title="${esc(peek)}" aria-label="${esc(peek + " · " + title)}">${PROJ_EYE_SVG}</button>`
       + `<button type="button" class="icon-btn proj-smore" data-proj-menu="${i}"${s.session ? "" : " disabled"} aria-haspopup="menu" title="${esc(more)}" aria-label="${esc(more + " · " + title)}">${PROJ_MORE_SVG}</button></li>`;
   }
   function projFilterHTML(all, nf) {
@@ -439,8 +433,8 @@
     let i = 0;
     for (const ul of lists) {
       for (const li of ul.children) {
-        const v = String(i++), [o, p, m] = li.children;
-        if (o.getAttribute(PROJ_ROW_AT[0]) !== v) [o, p, m].forEach((b, j) => b.setAttribute(PROJ_ROW_AT[j], v));
+        const v = String(i++), [o, m] = li.children;
+        if (o.getAttribute(PROJ_ROW_AT[0]) !== v) [o, m].forEach((b, j) => b.setAttribute(PROJ_ROW_AT[j], v));
       }
     }
     const f = $("#proj-fbtn"), n = projUI.kinds.size + projUI.sts.size;
@@ -458,12 +452,11 @@
   }
   // Clicks on the project page; false leaves the rest (create / edit / retry) to 07d.
   function projPageClick(e) {
-    const b = e.target?.closest?.("[data-proj-s], [data-proj-peek], [data-proj-menu], [data-proj-filter], [data-proj-kind], [data-proj-st], [data-proj-clear], [data-proj-page], [data-proj-root], [data-proj-sretry], [data-proj-launch]");
+    const b = e.target?.closest?.("[data-proj-s], [data-proj-menu], [data-proj-filter], [data-proj-kind], [data-proj-st], [data-proj-clear], [data-proj-page], [data-proj-root], [data-proj-sretry], [data-proj-launch]");
     const d = b?.dataset;
     if (!d) return false;
     const toggle = (set, v) => set[set.has(v) ? "delete" : "add"](v);
     if (d.projS !== undefined) { const s = projUI.rows[+d.projS]; if (s) projEnterSession(s); }
-    else if (d.projPeek !== undefined) { const s = projUI.rows[+d.projPeek]; if (s) projOpenSession(s, projUI.rows); }
     // A session still waiting for its native ID keeps its project (07g filed it) until it has one.
     else if (d.projMenu !== undefined) { const s = projUI.rows[+d.projMenu]; if (s?.session) projChooseOwner(s, b); }
     else if (d.projLaunch !== undefined) { if (typeof projLaunchOpen === "function") projLaunchOpen(b); }

@@ -2099,8 +2099,6 @@
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCalicoHeadPop();
-    // 11a: the sidebar's preview stays over the route it opened on; any other hash closes it (a session link too).
-    if (typeof projCloseSidePreview === "function") projCloseSidePreview(location.hash);
     const prevView = view, prevId = view === "ext" ? extCur : current, prevIdx = navCur;
     const wasExistingIdx = typeof history.state?.calicoIdx === "number";
     syncHistoryIndex();
@@ -2227,7 +2225,7 @@
     if (view === "auto" && next !== "auto") { clearInterval(autoTimer); clearMemoryHighlights(); disconnectInboxObserver(); }
     if (view === "devices" && next !== "devices") { clearInterval(devTimer); devTimer = 0; disconnectDevAgentsObserver(); }
     if (view === "prefs" && next !== "prefs") { stopPhrasePreview(); }
-    if (view === "projects" && next !== "projects") { closeProjectModal(); projCloseSession(); }
+    if (view === "projects" && next !== "projects") { closeProjectModal(); projCloseSessionMenus(); }
     if (prevView === "calico" && next !== "calico") {
       if (replyTo?.mode === "supplement" && isSuperComposerEmpty()) setReply(null);
       if (activeThreadRoot) {

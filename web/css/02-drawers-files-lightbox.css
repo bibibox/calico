@@ -2981,44 +2981,7 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 .form-error { margin: 0; padding: 0 20px; color: var(--danger-fg); font-size: 13px; min-height: 1em; }
 .sheet-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px 20px; border-top: 1px solid var(--line); background: var(--bg); }
 
-/* ─── project session preview (#/projects): read-only right drawer, owner menu, undo bar ─── */
-/* Non-modal <dialog> pinned right so the session list stays usable; menu and undo are popovers. */
-.proj-preview {
-  position: fixed; inset: 0 0 0 auto; z-index: var(--z-modal);
-  width: min(440px, calc(100vw - 48px)); height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0;
-  border: 0; border-left: 1px solid var(--line); background: var(--bg); color: var(--fg); box-shadow: var(--shadow);
-}
-.proj-preview[open] { display: flex; flex-direction: column; }
-.proj-pv-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 12px 12px 20px; border-bottom: 1px solid var(--line); }
-.proj-pv-ttl { flex: 1; min-width: 0; }
-.proj-pv-ttl small { display: block; font-size: 12px; color: var(--fg-3); }
-.proj-pv-ttl h2 { margin: 2px 0 0; font-size: 15.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.proj-pv-nav { flex: none; display: flex; align-items: center; gap: 2px; }
-.proj-pv-nav > span { min-width: 44px; text-align: center; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.proj-preview .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.proj-preview .icon-btn:disabled { opacity: .35; cursor: default; }
-.proj-pv-meta { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px 14px; margin: 0; padding: 16px 20px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.proj-pv-meta dt { color: var(--fg-3); line-height: 22px; }
-.proj-pv-meta dd { min-width: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; line-height: 22px; overflow-wrap: anywhere; }
-.proj-pv-meta .mono { font: 12.5px var(--mono); }
-.proj-pv-meta .proj-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); }
-.proj-pv-meta .proj-dot.is-on { background: var(--ok); }
-.proj-pv-br { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--fg-2); }
-.proj-pv-br svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; }
-.proj-pv-own { flex: 1; min-width: 0; }
-.proj-pv-own b { display: block; font-weight: 600; }
-.proj-pv-own small { display: block; font-size: 12px; line-height: 1.4; color: var(--fg-3); }
-.proj-pv-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px 20px; }
-.proj-pv-log h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
-.proj-pv-msg { margin: 0 0 12px; }
-.proj-pv-msg b { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 600; color: var(--fg-2); }
-.proj-pv-msg p { margin: 0; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.proj-pv-msg.is-user p { padding: 8px 11px; border-radius: 10px; background: var(--bg-2); }
-.proj-pv-note { margin: 0 0 10px; font-size: 12.5px; color: var(--fg-3); }
-.proj-pv-note.is-err { color: var(--danger-fg); }
-.proj-pv-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--line); }
-.proj-pv-foot small { min-width: 0; font-size: 12px; color: var(--fg-3); }
-.proj-pv-foot .btn { flex: none; text-decoration: none; }
+/* Project session actions and undo. */
 .proj-owner-menu {
   position: fixed; inset: auto; margin: 0; min-width: 200px; max-width: 280px; max-height: min(360px, calc(100dvh - 16px)); overflow-y: auto;
   padding: 4px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow);

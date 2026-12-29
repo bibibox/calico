@@ -41,8 +41,8 @@ func TestProjectsPageEntryAndWiring(t *testing.T) {
 			t.Errorf("the projects modules use #%s but web/index.html has no such element", m[1])
 		}
 	}
-	// The router also hands #/projects/<id> to projRoute and closes the session drawer on the way out.
-	for _, use := range []string{`"#/projects"`, "openProjects(", "closeProjectModal(", "projRoute(", "projCloseSession("} {
+	// The router also hands #/projects/<id> to projRoute and closes the session actions on the way out.
+	for _, use := range []string{`"#/projects"`, "openProjects(", "closeProjectModal(", "projRoute(", "projCloseSessionMenus("} {
 		if strings.Count(appJS, use) <= strings.Count(mod, use) {
 			t.Errorf("app.js must use %s outside the projects modules", use)
 		}
@@ -115,8 +115,8 @@ const $ = (sel) => {
 // The sessions GET has its own queue (sCalls) so the project-list call order above stays as it was.
 const calls = [], sCalls = [];
 const api = (path, opts = {}) => new Promise((resolve, reject) => (path === "/api/super/project-sessions" ? sCalls : calls).push({ path, opts, resolve, reject }));
-// The session drawer and owner menu live in another module; record how the page calls them.
-const opened = [], entered = [], owners = [], hooks = { closes: 0 };
+// The session actions and owner menu live in another module; record how the page calls them.
+const entered = [], owners = [], hooks = { closes: 0 };
 const toasts = [], asked = [], went = [];
 // Manual timers: flush() runs whatever debounce is still pending.
 const timers = new Map();
@@ -137,10 +137,9 @@ const ctx = vm.createContext({
   document: doc,
   engineDisplayName: (k) => ({ claude: "Claude", codex: "Codex" })[k] || k,
   engineGlyph: (k) => '<svg class="eng-' + k + '"></svg>',
-  projOpenSession: (s, rows) => opened.push({ s, rows }),
   projEnterSession: (s) => entered.push(s),
   projChooseOwner: (s, b) => owners.push({ s, b }),
-  projCloseSession: () => { hooks.closes++; },
+  projCloseSessionMenus: () => { hooks.closes++; },
 });
 vm.runInContext(src + "\n;globalThis.__p = { openProjectModal, openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projSessionArchived, projArchiveCheck, projStatusLabel, deleteProject, projUI };", ctx);
 const P = ctx.__p;
@@ -564,7 +563,7 @@ const submit = () => form.fire("submit");
   const search = (v) => body.fire("input", { target: { id: "proj-q", value: v } });
   const c0 = hooks.closes;
   P.resetProjects();
-  assert.equal(hooks.closes, c0 + 1, "sign-out closes the session drawer");
+  assert.equal(hooks.closes, c0 + 1, "sign-out closes the session actions");
   const nP = calls.length, nS = sCalls.length;
   P.openProjects();
   assert.equal(calls.length, nP + 1);
@@ -609,7 +608,7 @@ const submit = () => form.fire("submit");
   // Detail page from memory (no new requests): header, sessions grouped by day, directories on the right.
   const nReq = calls.length + sCalls.length;
   P.projRoute("#/projects/a");
-  assert.equal(hooks.closes, c0 + 2, "switching pages closes the session drawer");
+  assert.equal(hooks.closes, c0 + 2, "switching pages closes the session actions");
   let page = body.innerHTML;
   for (const re of [/<h1>Alpha<\/h1>/, /href="#\/projects"/, /data-proj-edit="a"/, /id="proj-q"/, /data-proj-filter/]) assert.match(page, re);
   assert.match(page, /今天[\s\S]*Fix &lt;login&gt;[\s\S]*昨天[\s\S]*Site deploy[\s\S]*更早[\s\S]*Refactor/);
@@ -622,18 +621,12 @@ const submit = () => form.fire("submit");
   click(body, { projRoot: "0" });
   assert.match(body.innerHTML, /class="proj-wts"[\s\S]*fix/, "worktrees come from the same answer");
   assert.equal(calls.length + sCalls.length, nReq, "no per-directory or per-page requests");
-  // A row opens its own session in place, never the drawer; its eye (its own button, before More) previews the
-  // hub's own object with the list in screen order; More opens the owner menu.
+  // A row opens its session in place. More opens its owner menu.
   click(body, { projS: "1" });
   assert.equal(entered.length, 1);
   assert.equal(entered[0], sess[1]);
-  assert.equal(opened.length, 0, "a row click previews nothing");
-  assert.match(page, /<button type="button" class="icon-btn proj-speek" data-proj-peek="1" title="只读预览" aria-label="只读预览 · Site deploy"><svg[^>]*><path d="M2 12s3\.5-7 10-7 10 7 10 7-3\.5 7-10 7S2 12 2 12Z"\/><circle cx="12" cy="12" r="2\.9"\/><\/svg><\/button><button type="button" class="icon-btn proj-smore" data-proj-menu="1"/);
-  click(body, { projPeek: "1" });
-  assert.equal(opened.length, 1);
-  assert.equal(opened[0].s, sess[1]);
-  assert.equal(opened[0].rows.map((s) => s.session).join(","), "c-1,x-2,x-4");
-  assert.equal(entered.length, 1, "the eye opens nothing");
+  assert.doesNotMatch(page, /data-proj-peek|proj-speek/);
+  assert.equal(P.projUI.rows.map((s) => s.session).join(","), "c-1,x-2,x-4");
   const moreBtn = { dataset: { projMenu: "0" } };
   body.fire("click", { target: { closest: () => moreBtn } });
   assert.equal(owners.length, 1);
@@ -644,12 +637,12 @@ const submit = () => form.fire("submit");
   // Search: every word must hit title, agent, ID, directory, branch or computer name; case-insensitive.
   ctx.state.machines[1].alias = "Studio Mini";
   for (const [q, want] of [["FIX", "c-1,x-4"], ["studio deploy", "x-2"], ["mini", "x-2"], ["x-4", "x-4"], ["claude login", "c-1"], ["main", "c-1"], ["codex", "x-2,x-4"]]) {
-    const n = opened.length;
+    const n = entered.length;
     search(q);
-    assert.equal(opened.length, n, q + ": searching opens nothing");
-    click(body, { projPeek: "0" });
-    assert.equal(opened.length, n + 1, q);
-    assert.equal(opened[n].rows.map((s) => s.session).join(","), want, q);
+    assert.equal(entered.length, n, q + ": searching opens nothing");
+    assert.equal(P.projUI.rows.map((s) => s.session).join(","), want, q);
+    click(body, { projS: "0" });
+    assert.equal(entered[n], P.projUI.rows[0]);
   }
   assert.match(sbody.innerHTML, /找到 2 个会话/);
   search("nothing here");
@@ -679,7 +672,7 @@ const submit = () => form.fire("submit");
   click(body, { projFilter: "" });
   assert.equal($("#proj-fbtn").getAttribute("aria-expanded"), "false");
 
-  // Ownership changes from the drawer update memory, counts and the list, keeping the query.
+  // Ownership changes from the menu update memory, counts and the list, keeping the query.
   search("site");
   assert.equal(rowsShown(sbody.innerHTML), 1);
   // A move replaces its row (07e: the hub's rows are never written).
@@ -726,10 +719,10 @@ const submit = () => form.fire("submit");
   assert.equal(rowsShown(page), 100);
   assert.match(page, /查看更多（还有 131 个）/);
   // Rows by key: more rows, a search, a move or a reload rewrite only the rows that changed, the rest keep their nodes;
-  // each row's controls name its place in the list now (data-proj-s / -peek / -menu), so a click opens what it shows.
+  // each row's controls name its place in the list now (data-proj-s / -menu), so a click opens what it shows.
   const shown = () => body.querySelectorAll(".proj-srow");
   const srow = (title) => shown().find((n) => n.querySelector("b").getAttribute("title") === title);
-  const at = (title) => { const [o, p, m] = srow(title).children; return [o.getAttribute("data-proj-s"), p.getAttribute("data-proj-peek"), m.getAttribute("data-proj-menu")]; };
+  const at = (title) => { const [o, m] = srow(title).children; return [o.getAttribute("data-proj-s"), m.getAttribute("data-proj-menu")]; };
   const first = shown();
   body.querySelector("[data-proj-page]").focus();
   click(body, { projPage: "" });
@@ -739,7 +732,7 @@ const submit = () => form.fire("submit");
   assert.equal(doc.activeElement, more[100].firstElementChild, "the keyboard on the first row added");
   const b10 = srow("Bulk 10");
   search("bulk 1");
-  assert.deepEqual([srow("Bulk 10") === b10, at("Bulk 10"), P.projUI.rows[1].session], [true, ["1", "1", "1"], "bulk-10"], "a search keeps the rows it shows, renumbered");
+  assert.deepEqual([srow("Bulk 10") === b10, at("Bulk 10"), P.projUI.rows[1].session], [true, ["1", "1"], "bulk-10"], "a search keeps the rows it shows, renumbered");
   search("bulk 229");
   assert.match(sbody.innerHTML, /找到 1 个会话[\s\S]*Bulk 229/);
   search("");
@@ -749,7 +742,7 @@ const submit = () => form.fire("submit");
   const b3 = srow("Bulk 3"), b4 = srow("Bulk 4"), b5 = srow("Bulk 5");
   P.projSessionChanged(bulk[2], "", true);
   assert.deepEqual([srow("Bulk 2"), srow("Bulk 5") === b5, at("Bulk 5"), P.projUI.rows[5].session, rowsShown(sbody.innerHTML), body.querySelector(".proj-sbar .proj-count").textContent],
-    [undefined, true, ["5", "5", "5"], "bulk-5", 100, "230"], "a move: the others keep their nodes, renumbered");
+    [undefined, true, ["5", "5"], "bulk-5", 100, "230"], "a move: the others keep their nodes, renumbered");
   assert.deepEqual([moved("bulk-2").project, moved("bulk-2").manual, bulk[2].project, "manual" in bulk[2]], ["", true, "b", false], "the move is on the page's row, the hub's stays as it came");
   const q = $("#proj-q");
   b4.children[1].focus();
@@ -758,12 +751,12 @@ const submit = () => form.fire("submit");
   sLast().resolve({ sessions: [...hubSess, ...bulk].map((s) => ({ ...s, ...(s === bulk[2] && { project: "", manual: true }), ...(s === bulk[4] && { status: "work" }) })), roots: [] });
   await tick();
   assert.deepEqual([srow("Bulk 3") === b3, srow("Bulk 5") === b5, srow("Bulk 4") !== b4, doc.activeElement === srow("Bulk 4").children[1], $("#proj-q") === q],
-    [true, true, true, true, true], "a reload: its changed row only, the search box kept; focus on its new peek");
+    [true, true, true, true, true], "a reload: its changed row only, the search box kept; focus on its new More button");
   // One archived from its … leaves at once and is asked for anew, the keyboard on the row now in its place.
-  srow("Bulk 5").children[2].focus();
+  srow("Bulk 5").children[1].focus();
   const [ix] = at("Bulk 5"), nBefore = sCalls.length;
   P.projSessionArchived(bulk[5]);
-  assert.deepEqual([srow("Bulk 5"), doc.activeElement === srow("Bulk 6").children[2], at("Bulk 6")[0], sCalls.length], [undefined, true, ix, nBefore + 1]);
+  assert.deepEqual([srow("Bulk 5"), doc.activeElement === srow("Bulk 6").children[1], at("Bulk 6")[0], sCalls.length], [undefined, true, ix, nBefore + 1]);
   // The status lists have one archived, or back, otherwise than the rows: ask again; agreeing, or another Hub's, not.
   P.projUI.archived = [{ ...bulk[5], archived: true }];
   const asks = (x) => { const n = sCalls.length; P.projArchiveCheck([x]); return sCalls.length - n; };

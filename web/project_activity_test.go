@@ -42,13 +42,12 @@ const document = { get activeElement() { return focused; }, body: {} };
 const state = { ok: true, machines: [{ local: true, id: "", name: "mbp" }, { id: "studio", name: "Studio", online: false }] };
 const KIND_LABEL = { claude: "Claude Code" };
 const engineGlyph = (k) => "<g>" + k + "</g>";
-const calls = [], opened = [], entered = [], win = {};
+const calls = [], entered = [], win = {};
 const api = (path, opts) => new Promise((res, rej) => calls.push({ path, opts, res, rej }));
 const gets = (kind) => calls.filter((c) => c.path.startsWith("/api/super/" + kind + "?"));
 const toast = () => {};
-const projOpenSession = (s, rows) => opened.push({ s, rows });
 const projEnterSession = (s) => entered.push(s);
-const projCloseSession = () => {};
+const projCloseSessionMenus = () => {};
 // 07j's and 07k's blocks: which project and mode the page asks for; resets counted.
 let linkResets = 0, outResets = 0;
 const projLinksHTML = (p, editing) => '<section class="plk">links ' + p.id + " " + editing + "</section>";
@@ -174,7 +173,7 @@ assert(h.includes("每个仓库只显示最近 50 条提交") && h.includes('<h3
 assert(h.includes('<span class="pa-node is-commit"></span>') && h.includes("<span>main</span>") && h.includes("<span>detached</span>") && h.includes('title="Studio · /r/lib">Studio · lib</span>') && h.includes(">mbp · app</span>"), "branches and sources");
 assert(h.includes('data-pa-session="0"') && h.includes("Fix &lt;x&gt;") && h.includes('<span class="dot working" aria-hidden="true"></span>进行中'), "session rows");
 click("data-pa-session", "1");
-assert(entered.length === 1 && entered[0].session === "s2" && !opened.length, "a listed session opens itself, not the preview");
+assert(entered.length === 1 && entered[0].session === "s2", "a listed session opens itself");
 // Timeline rows are keyed too: 07d's full repaint fills the section once, every row as it was; a session joining above
 // moves the others' indexes, not their sigs; a changed row alone changes; the section kept from before takes an empty one's place.
 const tRows = () => new Map(patched.at(-1).filter((it) => it.kids && it.key[0] === "t").flatMap((it) => it.kids).map((r) => [r.key, r.sig]));
@@ -241,7 +240,7 @@ assert(h.includes('<div class="pa-item" tabindex="-1">') && h.includes("Gone &lt
   && count(h, "data-pa-session=") === 2 && h.includes('data-pa-filter="sessions" aria-pressed="false">会话<span>3</span>'), "recorded rows: marked, not openable, a listed one not repeated");
 assert(h.indexOf('data-pa-commit="1"') < h.indexOf("Gone") && h.indexOf("Gone") < h.indexOf('data-pa-commit="2"') && !h.includes("Other"), "by time; another project's record left out");
 click("data-pa-session", "1");
-assert(entered.length === 2 && entered[1].session === "s2" && !opened.length, "indexes count listed sessions only");
+assert(entered.length === 2 && entered[1].session === "s2", "indexes count listed sessions only");
 // Moving the listed s1 away and back asks nothing (no GET in flight) and its old record here stays gone.
 projSessionChanged({ kind: "claude", session: "s1" }, "p9", true);
 assert(!sectionOf("pa-activity").includes('title="dup"') && count(sectionOf("pa-activity"), "data-pa-session=") === 1, "moved away");

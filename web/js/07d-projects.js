@@ -147,8 +147,7 @@
     }
     projSideSync();
   }
-  // The sidebar's project tree (07f) follows the page's lists and route, also while the page is closed;
-  // so does the activity timeline's previewed row (07h).
+  // The sidebar's project tree (07f) follows the page's lists and route, also while the page is closed.
   function projSideSync() {
     if (typeof projSidePaint === "function") projSidePaint();
     if (typeof paMark === "function") paMark();
@@ -196,7 +195,7 @@
     projUI.list = projUI.list.some((x) => x.id === p.id) ? projUI.list.map((x) => (x.id === p.id ? p : x)) : [...projUI.list, p];
     projRepaint();
   }
-  // Sign-out: the dialog lives outside #app, so close it (and the session drawer) and forget this
+  // Sign-out: the dialog lives outside #app, so close it (and the session menus) and forget this
   // session's lists; late answers from before are dropped by gen / seq / sSeq.
   function resetProjects() {
     projUI.gen++;
@@ -211,7 +210,7 @@
     projLiveRows(false);
     projUI.rootOpen.clear();
     projQueryReset();
-    projCloseSession();
+    projCloseSessionMenus();
     closeProjectModal();
     if (typeof projLaunchReset === "function") projLaunchReset();
     if (typeof paReset === "function") paReset(true);

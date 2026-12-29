@@ -2,9 +2,8 @@ package web
 
 import "testing"
 
-// 07e's projAsk with the real 07d / 07e and 11a's preview: a row its launch filed by sid whose pane only now names its
-// native session asks the hub once, and the open preview then reads that session's log once; an ask still pending
-// when a load began covers a change seen after it; the page's entry shares a GET in flight unless a change came since.
+// A launch filed by sid asks the hub once for its native ID. A click on the old row follows
+// the current binding. An in-flight GET is shared unless another change arrives.
 func TestProjectAskLaunchBinding(t *testing.T) {
 	t.Parallel()
 	script := `
@@ -14,11 +13,11 @@ const vm = require("node:vm");
 const src = fs.readFileSync("js/07d-projects.js", "utf8") + fs.readFileSync("js/07e-project-sessions.js", "utf8");
 const h11 = fs.readFileSync("js/11a-ext-history.js", "utf8");
 const cut = (from, to) => { const i = h11.indexOf(from), j = h11.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return h11.slice(i, j); };
-const pv = cut("  const SESSION_REF_TARGET_RE", "\n") + "\n" + cut("  // ── a log's read, shared", "\n  function taskMatchesStatus(");
+const routes = cut("  const SESSION_REF_TARGET_RE", "\n") + "\n" + cut("  // ── project sessions", "\n  function taskMatchesStatus(");
 
 const el = () => ({ hidden: true, value: "", innerHTML: "", textContent: "", dataset: {}, addEventListener() {}, setAttribute() {}, removeAttribute() {},
   getAttribute: () => null, contains: () => false, querySelector: () => null, querySelectorAll: () => [] });
-const els = new Map([["#proj-preview", { ...el(), open: false, show() { this.open = true; }, close() { this.open = false; } }]]);
+const els = new Map();
 const $ = (sel) => { if (!els.has(sel)) els.set(sel, el()); return els.get(sel); };
 const sCalls = [], tCalls = [], timers = [];
 const api = (path) => {
@@ -38,18 +37,19 @@ const ctx = vm.createContext({
   sidRoute: (o) => (o?.pane_id ? "#/p/" + o.pane_id : ""), sessionCiteRoute: (h) => h,
   projSidePaint() {}, projSideReset() {}, projSideTags() {},
 });
-vm.runInContext(src + "\n" + pv + "\n;globalThis.__p = { loadSessions, openProjects, projLiveSet, projOpenSession, projPv, projUI };", ctx);
+vm.runInContext(src + "\n" + routes + "\n;globalThis.__p = { loadSessions, openProjects, projLiveSet, projEnterSession, projUI };", ctx);
 const P = ctx.__p, U = P.projUI, tick = () => new Promise((r) => setImmediate(r));
 const live = (...os) => P.projLiveSet(os.map((o) => ({ o, st: "work", name: "", duty: true, t: 0, sig: "" })), true);
 
 (async () => {
-  // Started from a project: its row and its pane know only the conversation (sid) its launch named; previewed, no log.
+  // The conversation is known before its native session ID.
   P.loadSessions(); sCalls.shift()({ sessions: [{ kind: "codex", machine: "", sid: "n1", pane_id: "w1", project: "a" }], roots: [] }); await tick();
   const pane = { is_agent: true, kind: "codex", machine: "", sid: "n1", pane_id: "w1", status: "working" };
   live(pane);
-  P.projOpenSession(U.sessions[0], U.sessions);
-  assert.equal(tCalls.length, 0, "no native ID yet: no transcript");
-  // Its pane names its native session (no outside row first): the hub is asked once, the preview reads its log once.
+  const unbound = U.sessions[0];
+  P.projEnterSession(unbound);
+  assert.equal(ctx.location.hash, "#/p/w1");
+  assert.equal(tCalls.length, 0);
   pane.session = "x1";
   live(pane); live(pane);
   assert.equal(timers.length, 1, "a launched row's first native ID asks the hub");
@@ -57,9 +57,10 @@ const live = (...os) => P.projLiveSet(os.map((o) => ({ o, st: "work", name: "", 
   assert.equal(sCalls.length, 1);
   sCalls.shift()({ sessions: [{ kind: "codex", machine: "", sid: "n1", session: "x1", pane_id: "w1", project: "a" }], roots: [] }); await tick();
   live(pane); live(pane);
-  assert.equal(P.projPv.s.session, "x1", "the preview follows its row to the native session");
-  assert.deepEqual(tCalls, ["/api/transcript?kind=codex&session=x1"], "its log read once");
-  assert.match(P.projPv.log.html, /hello/);
+  assert.equal(U.sessions[0].session, "x1");
+  P.projEnterSession(unbound);
+  assert.equal(ctx.location.hash, "#/s/codex/x1");
+  assert.deepEqual(tCalls, [], "the list never fetches a preview");
 
   // An ask still pending when a load began: a change seen after that still loads once more.
   const y1 = { is_agent: true, kind: "claude", machine: "", session: "y1", pane_id: "w2", status: "working" }, y2 = { ...y1, session: "y2", pane_id: "w3" };

@@ -45,7 +45,7 @@ const ctx = vm.createContext({
   document: { activeElement: null, body: {}, createElement: () => { created++; return { className: "", textContent: "", title: "" }; } },
   engineDisplayName: (k) => k, engineGlyph: () => "",
   sidKey, sidOf: (o) => sidKey(o?.hub, o?.sid),
-  projOpenSession() {}, projChooseOwner() {}, projCloseSession() {},
+  projChooseOwner() {}, projCloseSessionMenus() {},
   projSidePaint: () => side.paint++, projSideReset: () => side.reset++, projSideTags: () => side.tags++,
 });
 vm.runInContext(src + "\n;globalThis.__p = { loadProjects, loadSessions, projApply, projSessionChanged, projRoute, resetProjects, projSideEnter, projSideBoot, projTagOf, projLiveSet, projUI };", ctx);
@@ -236,8 +236,8 @@ tree.hidden = true;
 // Live status (11a projLive → 07e projLiveSet), from the session store's selection: project rows show what it lists
 // live of this hub's personal sessions, by their conversation first (a pending row's sid, an id merged into it, one
 // the page learned) else kind + machine + session, never a linked hub's or Calico's; the hub's rows are never written,
-// a changed row is a new object and the rest stay; a quiet pass walks no rows; a change redraws the tree, the preview
-// follows, and the open page's list repaints only for its own rows, keeping a filter chip's focus; a GET older than the
+// a changed row is a new object and the rest stay; a quiet pass walks no rows; a change redraws the tree
+// and the open page's list repaints only for its own rows, keeping a filter chip's focus; a GET older than the
 // push keeps it; an ended row goes back to the hub's; opening a finished pane (the bare call) reads its row; a duty or
 // countdown change alone redraws the tree once; 07f's split is keyed by each row's projSessKey.
 func TestProjectLiveStatus(t *testing.T) {
@@ -255,7 +255,7 @@ const makeEl = () => ({ hidden: undefined, innerHTML: "", dataset: {}, addEventL
 const els = new Map();
 const $ = (sel) => { if (!els.has(sel)) els.set(sel, makeEl()); return els.get(sel); };
 const sbody = { contains: (a) => !!a?.inBox };
-const sCalls = [], seen = { draw: 0, pa: 0, pv: 0 }, paints = [], L = { agents: [], exts: [] };
+const sCalls = [], seen = { draw: 0, pa: 0 }, paints = [], L = { agents: [], exts: [] };
 // 01's conversation keys, with the ids a list taught the page (sid_aliases).
 const sidKey = (hub, sid) => (sid ? JSON.stringify([hub || "", sid]) : ""), aliases = new Map();
 const ctx = vm.createContext({
@@ -268,7 +268,7 @@ const ctx = vm.createContext({
   engineDisplayName: (k) => k, engineGlyph: () => "",
   sidKey, sidOf: (o) => { const k = sidKey(o?.hub, o?.sid); return aliases.get(k) || k; },
   projSidePaint() {}, projSideReset() {}, projSideTags() {},
-  projSideDraw: () => seen.draw++, paPaint: () => seen.pa++, projPvFollow: () => seen.pv++,
+  projSideDraw: () => seen.draw++, paPaint: () => seen.pa++,
   isCalicoOwned: (a) => a.name === "calico", effectiveAgentStatus: (a) => a.status,
   cleanLabel: (s) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : ""),
   buildCalicoSessionFilter: () => ({ visibleAgents: L.agents, visibleExt: L.exts }),
@@ -303,7 +303,7 @@ const live = (agents = [pane, launched, peer, router]) => ctx.projLive({ visible
 
 (async () => {
   P.loadSessions(); sCalls.at(-1).resolve({ sessions: hubRows(), roots: [] }); await tick();
-  const hub = U.sessions, pv0 = seen.pv;
+  const hub = U.sessions;
   live();
   assert.deepEqual(["c-1", "9", "h-1", "x-2"].map((k) => S(k).status), ["confirm", "done", "work", "work"], "live rows by key or a pending row's sid; linked hub and Calico's ignored");
   assert.equal(seen.draw, 1);
@@ -311,9 +311,8 @@ const live = (agents = [pane, launched, peer, router]) => ctx.projLive({ visible
     "the hub's rows are never written");
   assert.deepEqual(U.sessions.map((s, i) => s === hub[i]), [true, false, true, false],
     "a changed row is a new object (9 work → done, x-2 read → work), the others stay (c-1 live as the hub's confirm, h-1 not live here)");
-  assert.equal(seen.pv, pv0 + 1, "the preview follows its row");
   noWalk(() => live());
-  assert.deepEqual([seen.draw, seen.pv], [1, pv0 + 1], "nothing changed: no walk, no repaint");
+  assert.equal(seen.draw, 1, "nothing changed: no walk, no repaint");
 
   // On project a's page, filtered to work with that chip focused: c-1 working joins the list, focus stays.
   ctx.view = "projects";

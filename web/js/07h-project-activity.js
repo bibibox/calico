@@ -179,18 +179,11 @@
       el = el.nextElementSibling;
     }
   }
-  // 07d projSideSync (after a page paint and on preview changes; fill: paPaint): the open tab's live section on this
-  // project's page (the timeline or the overview's follow-ups), just written or asked, is filled, the previewed session's
-  // row is current, and a control focused before the repaint gets focus back once lost.
+  // Fill the open tab and restore keyboard focus if repainting moved it.
   function paMark(fill) {
     const act = paUI.tab === "activity";
-    let box = view === "projects" && projUI.at === paUI.pid && (act || paUI.tab === "overview") ? $("#projects-body")?.querySelector?.(act ? ".pa-activity" : ".pa-follow") : null;
-    if (box && (fill || box !== paUI.box)) box = paFill(box);
-    if (box && act) {
-      const k = typeof projPv === "object" && projPv?.s ? projSessKey(projPv.s) : "", i = k ? paUI.sess.findIndex((s) => projSessKey(s) === k) : -1;
-      for (const el of box.querySelectorAll?.(".pa-item[aria-current]") || []) el.removeAttribute?.("aria-current");
-      if (i >= 0) box.querySelector?.(`[data-pa-session="${i}"]`)?.setAttribute?.("aria-current", "true");
-    }
+    const box = view === "projects" && projUI.at === paUI.pid && (act || paUI.tab === "overview") ? $("#projects-body")?.querySelector?.(act ? ".pa-activity" : ".pa-follow") : null;
+    if (box && (fill || box !== paUI.box)) paFill(box);
     const f = paUI.refocus, a = document.activeElement;
     paUI.refocus = null;
     if (f && (!a || a === document.body || !a.isConnected)) (f[0].isConnected ? f[0] : $("#projects-body")?.querySelector?.(f[1]))?.focus?.();

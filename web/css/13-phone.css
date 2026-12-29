@@ -75,7 +75,7 @@
   .ps-kids { margin-left: 12px; }
   #proj-side-tree .ps-row .square { display: flex; }
   :is(#proj-side-tree,#proj-side-head) .entry > .more { opacity: 1; pointer-events: auto; }
-  :is(#proj-side-tree,#proj-side-head) .entry > :is(.ps-pin,.mini-eye) { display: none; }
+  :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { display: none; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-glyph { visibility: visible; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-project { display: block; max-width: 27%; }
   :is(#proj-side-tree,#proj-side-head) .entry:has(.square) .ps-st { margin-left: 34px; }

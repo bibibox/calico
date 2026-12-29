@@ -169,7 +169,7 @@ const dom = (() => {
 func TestProjectSidebarBehavior(t *testing.T) {
 	t.Parallel()
 	if !strings.Contains(strings.Join(AppJSFiles, ","), "js/07d-projects.js,js/07e-project-sessions.js,js/11-chat-feed.js,js/11a-ext-history.js,js/07h-project-activity.js,js/07f-project-sidebar.js,js/07g-project-launch.js") {
-		t.Fatal("load order must be 07d,07e,11,11a,07h,07f,07g: 07h uses 07e's projKindName/projScope/projSessKey and 11a's const projPv, and must run before 07f boots")
+		t.Fatal("load order must be 07d,07e,11,11a,07h,07f,07g: 07h uses 07e's projKindName/projScope/projSessKey, and must run before 07f boots")
 	}
 	raw, err := rawFS.ReadFile("js/07f-project-sidebar.js")
 	if err != nil {
@@ -206,7 +206,8 @@ const PROJ_INBOX = "inbox", PROJ_STATUSES = Object.keys(PROJ_DOT);
 const projDotHTML = (st, a11y = ' aria-hidden="true"') => (PROJ_STATUSES.includes(st) ? '<span class="dot ' + PROJ_DOT[st] + '"' + a11y + '></span>' : "");
 const PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_CHEV_SVG = "<svg>C</svg>", PROJ_BACK_SVG = "<svg>B</svg>", PROJ_SEARCH_SVG = "<svg>S</svg>";
 const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
-const PROJ_FILTER_SVG = "<svg>Y</svg>", PROJ_MORE_SVG = "<svg>M</svg>", PROJ_EYE_SVG = "<svg>E</svg>", INT_ICONS = { plus: "<svg>P</svg>" };
+const isIMEComposing = (e) => !!e.isComposing;
+const PROJ_FILTER_SVG = "<svg>Y</svg>", PROJ_MORE_SVG = "<svg>M</svg>", INT_ICONS = { plus: "<svg>P</svg>" };
 const projUI = { list: null, err: "", sessions: null, archived: [], sErr: "", at: "", gen: 0 };
 const projSessKey = (s) => [String(s?.kind || "").toLowerCase(), s?.machine || "", s?.session || (s?.sid ? "sid:" + s.sid : "")].join("\n");
 // 01: a conversation by its Hub and sid.
@@ -247,19 +248,18 @@ const nav = { on: null, n: 0 };
 const syncNavAct = (el, on) => { if (el === nav) { nav.on = on; nav.n++; } };
 // The V3 directory renderer shares the scope: 07f must not redeclare it.
 function projSideHTML(p) { return p; }
-// What the tree asks of 07d / 07e (lists), 07g (new session), 07h (tabs) and 11a (the preview).
-const calls = { enter: 0, open: [], launch: [], tab: [], edit: [], del: [], owner: [], unpeek: 0 };
+// What the tree asks of 07d / 07e (lists), 07g (new session), 07h (tabs) and 11a (session actions).
+const calls = { enter: 0, launch: [], tab: [], edit: [], del: [], owner: [] };
 const projSideEnter = () => calls.enter++;
 const projLaunchOpen = (from, at) => calls.launch.push([from, at]);
 const paTab = (t) => calls.tab.push(t);
 const openProjectModal = (id) => calls.edit.push(id);
 const deleteProject = (id) => calls.del.push(id);
-const projCloseSidePreview = () => calls.unpeek++;
 const projChooseOwner = (s, b) => calls.owner.push([s.session, b.dataset.ps]);
-function projOpenSession(s, rows, side) { calls.open.push([s.session, rows.map((x) => x.session).join(), side]); }
 const tree = dom.root(), head = dom.root();
 const ICON_TOPIC_PIN = "<svg>pin</svg>", effectiveAgentLastError = () => "";
-const projRowOf = () => null;
+const PROJ_LIVE_ST = {};
+const projRowOf = (o) => projUI.sessions?.find(s => projSessKey(s) === projSessKey(o));
 // A control by its action and target, a session's row in the tree; a box's children, and which of them are the nodes
 // they were.
 const btn = (psA, ps) => tree.querySelectorAll("[data-ps-a]").find((x) => x.dataset.psA === psA && x.dataset.ps === ps);
@@ -302,6 +302,18 @@ assert(projSideHTML(sentinel) === sentinel, "07f must not redeclare projSideHTML
 projSidePaint();
 assert(projSide.grouped && !calls.enter && tree.innerHTML.includes("ps-note") && head.innerHTML.includes("全部项目"),"starts grouped with a single project chooser");
 const mk = (n, project, x) => ({ kind: "Codex", machine: "", sid: "sid-" + n, session: "s" + n, title: "T" + n, status: "work", project, ...x });
+// Local routes keep their global pin until the index arrives. A linked Hub cannot claim it.
+const local = { ...mk(9, "p1"), id: "h9" };
+state.session_pins = [["codex", "", "s9"]];
+const sources = (visibleHist) => projSideSyncSource({ visibleHist, visibleAgents: [], visibleExt: [] });
+sources([local, { ...local, id: "other", hub: "peer" }]);
+assert(head.innerHTML.includes("#/h/h9") && !head.innerHTML.includes("#/h/other") && projSide.counts.off === 1, "only the local route is pinned");
+assert(projSideGroups({ q:"nothing", f:"work" }).pins[0].sideHref === "#/h/h9", "loading pins survive the query");
+projUI.sessions = [local];
+projSidePaint();
+assert(head.innerHTML.includes("加班喵 1") && !head.innerHTML.includes("#/h/h9") && projSide.counts.off === 1, "index replaces the provisional pin");
+state.session_pins = [];
+sources([]);
 projUI.list = [{ id: "p1", n: 1, name: "<b>Alpha</b>" }, { id: "p2", n: 2, name: "Beta" }];
 projUI.sessions = [mk(1, "p1", { title: "<img src=x onerror=1>", status: "bogus" }), mk(2, "p1", { status: "done" }), mk(3, "p1", { title: "", status: "read" }), mk(4, "p1", { status: "error" }), mk(5, "p1"), mk(6, "p1"), mk(7, ""),
   mk(8, "", { kind: "claude", session: "", pane_id: "w10" })];
@@ -317,7 +329,7 @@ let A = [P(3, { sent_at: mins(40), clock: { pane: "w3" } }), P(1, { sent_at: min
 const lists = (ready = true) => { projDuty = { on: new Map([...A, ...X].map((o) => [projSessKey(o), o])), off: new Map(O), ready }; projSideDraw(); };
 const order = () => [...tree.innerHTML.matchAll(/data-ps-a="k" data-ps="codex\n\n(s\d+)"/g)].map((m) => m[1]).join();
 projSidePaint();
-assert(order() === "s1,s2,s3,s4,s5,s6,s7" && !tree.innerHTML.includes("ps-offt"), "all active projects open, hub order until duty data lands");
+assert(order() === "s5,s6,s7" && tree.innerHTML.includes("下班喵 4"), "only active sessions before duty data lands");
 lists(false);
 assert(!tree.innerHTML.includes("ps-offt") && tree.innerHTML.includes('data-duty-pane="w3"'), "never guess off duty while waiting for external rows");
 lists();
@@ -359,9 +371,10 @@ const pinned = () => [...head.innerHTML.matchAll(/data-ps-a="k" data-ps="codex\n
 assert(pinned()==="s3" && !kidNode(S[2]) && head.innerHTML.includes("加班喵 1") && !head.innerHTML.includes("data-duty-pane") && head.innerHTML.includes("read-done"), "one pin, idle ring, no clock");
 await projSidePin(K(7),btn("pin",K(7)));
 assert(pinned()==="s7,s3" && !kidNode(S[6]), "latest pin first across projects");
-assert(projSide.counts.done === 1 && projSide.counts.on === 8, "one count per session including pins");
+assert(head.innerHTML.indexOf("ps-pins") < head.innerHTML.indexOf("local-top"), "pins above the project controls");
+assert(projSide.counts.done === 1 && projSide.counts.on === 6 && projSide.counts[""] === 6, "counters exclude pins");
 clickTree("s","done");
-assert(order()==="s2" && !pinned() && !rowOf("p2") && projSide.counts.on===8, "quick filter leaves totals intact");
+assert(order()==="s2" && pinned()==="s7,s3" && !rowOf("p2") && projSide.counts.on===6, "quick filter leaves totals intact");
 clickTree("s","done");
 assert(pinned()==="s7,s3", "same button clears filter");
 const unpin = head.querySelectorAll('[data-ps-a="pin"]').find(b=>b.dataset.ps===K(3));
@@ -372,7 +385,7 @@ assert(menu.innerHTML.includes("按项目分组") && menu.innerHTML.includes("�
 pick("group");
 assert(!tree.querySelector(".ps-main") && mem.projSideMode === '"status"' && pinned()==="s7", "flat list with same pins");
 openMenu("projects","");pick("scope:p1");
-assert(!pinned() && head.innerHTML.includes("Alpha") && !rowOf("p1"), "scope filters pins and flat rows");
+assert(pinned()==="s7" && head.innerHTML.includes("Alpha") && !rowOf("p1"), "scope keeps independent pins in flat mode");
 clickTree("b","");
 openMenu("f","");pick("group");
 assert(mem.projSideMode === '"project"' && rowNode("p1"), "project grouping restored");
@@ -386,15 +399,18 @@ assert(calls.del.join()==="p2", "delete targets selected project");
 
 box.scrollTop = 40;
 assert(clickTree("m","p1").prevented && location.hash === "#/calico" && view === "calico", "project name only scopes sidebar");
-assert(order() === "s2,s1,s3,s4,s5,s6" && !pinned() && box.scrollTop===0, "scoped list excludes other pins");
+assert(order() === "s2,s1,s3,s4,s5,s6" && pinned()==="s7" && box.scrollTop===0, "scoped list retains global pins");
 clickTree("search","p1");
 search("t");
 const q = head.querySelector("input");
 q.focus();
 search("t5 Codex");
 assert(order()==="s5" && q===head.querySelector("input") && document.activeElement===q, "IME-safe multiword search");
-clickTree("v",K(5));
-assert(calls.open.at(-1).join("|")==="s5|s5|true" && !entered.length, "read-only preview uses matching rows only");
+assert(!tree.innerHTML.includes("mini-eye") && !head.innerHTML.includes("mini-eye"), "no session preview buttons");
+let hit = false;
+kidNode(S[4]).click = () => { hit = true; };
+head.fire("keydown", { target:q, key:"Enter", preventDefault() {} });
+assert(hit && !entered.length, "Enter targets the first result below the pins");
 openMenu("c", K(5));
 assert(calls.owner.at(-1).join("|")==="s5|"+K(5),"session menu target");
 clickTree("k",K(5));
@@ -416,7 +432,10 @@ assert(order().endsWith("s4,s1"), "off-duty newest first");
 clickTree("d","p1");
 view = "ext"; extCur="h:h4";hist=[{id:"h4",kind:"codex",session:"s4",sid:"sid-4"}];
 projSideFollow();
-assert(kidTag(S[3]).includes("is-current") && currents().length===1, "current history row follows its route even in collapsed history");
+assert(!kidNode(S[3]), "opening a history route does not expand the group");
+clickTree("d","p1");
+assert(kidTag(S[3]).includes("is-current") && currents().length===1, "opened history follows its route");
+clickTree("d","p1");
 view="pane"; current="w2"; agents.w2={kind:"codex",sid:"sid-2"};
 projSideFollow();
 assert(!kidNode(S[3]) && kidTag(S[1]).includes("is-current") && currents().length===1,"pane follows sid");
@@ -431,20 +450,20 @@ projSideFollow();
 assert(kidTag(S[1]).includes("is-current") && currents().length===1, "read-only reference highlights its native row");
 view="calico";location.hash="#/calico";projSideFollow();
 openMenu("f","");pick("off");
-assert(order()==="s4,s1" && !pinned() && !tree.innerHTML.includes("ps-offt"),"filter shows off duty directly");
+assert(order()==="s4,s1" && pinned()==="s7" && !tree.innerHTML.includes("ps-offt"),"filter shows off duty directly");
 await projSidePin(K(4),btn("pin",K(4)));
-assert(order()==="s1" && !pinned(), "pin takes history out of off-duty results");
+assert(order()==="s1" && pinned()==="s4,s7", "pin takes history out of off-duty results");
 openMenu("f","");pick("on");
 assert(pinned()==="s4,s7" && entered.length===1,"pin history without opening or sending");
 projUI.archived=[mk(11,"p1",{archived:true,status:"read"})];
 openMenu("f","");pick("archived");
-assert(order()==="s11" && !pinned() && !btn("pin",K(11)) && btn("c",K(11)), "archived only with restore action");
+assert(order()==="s11" && pinned()==="s4,s7" && !btn("pin",K(11)) && btn("c",K(11)), "archived only with restore action");
 openMenu("f","");pick("");
 clickTree("search","");
 search("beta");
-assert(!order() && !pinned() && tree.innerHTML.includes("没有匹配"), "empty search result");
+assert(!order() && pinned()==="s4,s7" && tree.innerHTML.includes("没有匹配"), "empty search result");
 search("alpha");
-assert(pinned()==="s4" && !rowOf("inbox") && order().includes("s1"), "search matches project name and includes history");
+assert(pinned()==="s4,s7" && !rowOf("inbox") && order().includes("s1"), "search matches project name and includes history");
 clickTree("clear","");
 
 // Activity: the open page's tab at once; another page's once its route painted it (a tick later).
@@ -472,13 +491,20 @@ view="calico"; location.hash="#/calico";
 clickTree("m","p2");
 projUI.list.pop(); projSidePaint();
 assert(projSide.scope===null && rowOf("p1") && head.innerHTML.includes("全部项目"), "deleted project returns to all projects");
+projSide.open = null; // Fresh preferences, without a previously expanded project.
 projUI.sessions=Array.from({length:126}, (_,i)=>mk(i+100, "p1", {status:"read"}));
 lists(false);
 const pre = projSideKids("", {on:projUI.sessions, off:[mk(99, "")], x:new Map()}, true, false, s=>s===projUI.sessions[90]);
 assert(pre.visible.size===61 && pre.visible.has(projUI.sessions[90]) && pre.rows.some(([,h])=>h.includes("展开其余 65 个")), "collapsed history never hides live pagination or the selected session");
-assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "preload is bounded before the live snapshot");
+assert(!tree.querySelector(".ps-kid") && tree.innerHTML.includes("下班喵 126"), "no flash of history before the live snapshot");
 lists();
-assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "history shows only the first page");
+assert(!tree.querySelector(".ps-kid") && tree.innerHTML.includes("下班喵 126"), "history-only project stays collapsed");
+clickTree("t","p1");
+lists();
+assert(!tree.innerHTML.includes("下班喵 126"), "an explicitly closed project stays closed");
+clickTree("t","p1");
+clickTree("d","p1");
+assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "expanding history shows only the first page");
 clickTree("e","p1");
 assert(tree.querySelectorAll(".ps-kid").length===126 && !btn("e","p1"), "the full history is reachable");
 projUI.sessions=null; projUI.sErr="boom <x>"; projSidePaint();

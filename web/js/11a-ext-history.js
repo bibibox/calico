@@ -993,8 +993,8 @@
       toast(tx("calico.sessionCiteGone", "找不到这个会话了，可能记录已被清理或所在电脑不在线"), "attn");
     }
   }
-  // ── a log's read, shared: /api/transcript as a view asks it (grouped or plain, its cwd and machine; a project's on this
-  // Hub alone) goes out once per link (routeReq's) and exact query while on its way; views asking the same then share it.
+  // ── a log's read, shared: /api/transcript as a view asks it (grouped or plain, its cwd and machine)
+  // goes out once per link (routeReq's) and exact query while on its way; views asking the same then share it.
   // Each passes its own read's signal: once all have let go and none asks again in the same turn, it is cancelled. One
   // asked on another link of that Hub or sign-in, or on its way 10s, is asked anew. No signal (a prefetch): kept to its end.
   // An answer (or error) lands only while its read is still the one asked here on its link and sign-in. One overtaken
@@ -1034,23 +1034,12 @@
     }
     return cur.p;
   }
-  // ── project sessions: read-only preview drawer + owner menu (#/projects)
-  // The drawer is non-modal so the list stays clickable. Nothing here sends, launches or marks
-  // read: the transcript is asked by kind + session + machine only (a cwd is never sent).
-  // seq drops a transcript answer once another session (or none) is shown, read lets its request go; busy holds sessions
-  // with a POST in flight; undo is the latest change's way back ({ s, was, side }). side: opened from the
-  // sidebar (07f), over any page; hash: the route it opened over, which it closes on leaving (02). parts: what
-  // the drawer last showed but its log (projPvParts).
-  const projPv = { s: null, rows: [], seq: 0, read: null, log: null, parts: null, from: null, side: false, hash: "", menuS: null, menuBtn: null, menuShut: null, busy: new Set(), undo: null, undoTimer: 0 };
-  const projPvDlg = $("#proj-preview"), projOwnMenu = $("#proj-owner-menu"), projUndoBar = $("#proj-undo");
-  const PROJ_PV_MSGS = 12, PROJ_PV_CHARS = 600;
-  // The drawer's parts but its log, in document order (projPvParts): title, steps, each fact (PROJ_PV_FACTS), foot.
-  const PROJ_PV_PARTS = ".proj-pv-ttl, .proj-pv-nav, .proj-pv-meta > dd, .proj-pv-foot";
-  const PROJ_PV_FACTS = [["projects.pvDevice", "设备"], ["projects.pvStatus", "状态"], ["projects.pvCwd", "工作目录"], ["projects.pvProject", "所属项目"]];
+  // ── project sessions: navigation, owner menu and undo
+  const projOwner = { menuS: null, menuBtn: null, menuShut: null, busy: new Set(), undo: null, undoTimer: 0 };
+  const projOwnMenu = $("#proj-owner-menu"), projUndoBar = $("#proj-undo");
   // The list's row for this session now (a load, a move or a live status may have replaced it; 07e projRowOf), else s.
   const projSessNow = (s) => projRowOf(s) || s;
   const projNameOf = (id) => (id ? (projUI.list || []).find((p) => p.id === id)?.name || id : tx("projects.pvUnsorted", "未归类"));
-  const projPvIcon = (act, key, fb, d) => `<button type="button" class="icon-btn" data-pv="${act}" aria-label="${esc(tx(key, fb))}" title="${esc(tx(key, fb))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
   // Where a project row's own session opens: one just started from a project (07g), still without its native ID, where
   // its conversation (sid) shows now; else its #/s/ reference (exact kind, session and computer); "" when it has neither.
   function projSessHref(s) {
@@ -1061,174 +1050,22 @@
   // A project row's click (sidebar tree, session list, activity): its session opens here, in this tab, where
   // sessionCiteRoute finds it now (live pane, outside row, ended record, else read-only by #/s/), and its own route
   // marks it read as anywhere else. Resolved first, so the hidden status list is not revealed; nothing is sent or
-  // resumed. The read-only preview stays the list's eye (projOpenSession). Both take the row as listed now.
+  // resumed.
   function projEnterSession(s) {
     let h = projSessHref(projSessNow(s));
     if (h.startsWith("#/s/")) h = sessionCiteRoute(h);
     if (typeof splitFocusSession === "function" && splitFocusSession(h)) return;
     if (h && location.hash !== h) location.hash = h;
   }
-  // What the drawer shows of s but its log, each part's inner HTML in PROJ_PV_PARTS' order.
-  function projPvParts(s) {
-    const k = projSessKey(s), i = projPv.rows.findIndex((x) => projSessKey(x) === k), n = projPv.rows.length;
-    const m = projMachineOf(projMachines(), s.machine || ""), title = projTitle(s), auto = s.automatic || "";
-    const how = s.manual ? tx("projects.pvManual", "手动调整，自动归属为「{name}」", { name: projNameOf(auto) })
-      : auto ? tx("projects.pvAuto", "按工作目录自动归属") : tx("projects.pvAutoNone", "工作目录不属于任何项目");
-    // Just started from a project (07g): no native session yet, so no transcript or owner change; it opens by pane.
-    const pending = !s.session, href = projSessHref(s);
-    const open = href ? `<a class="btn small" href="${esc(href)}">${esc(pending ? tx("projects.launchOpen", "打开会话") : tx("projects.pvOpen", "打开原会话"))}</a>` : "";
-    const prev = projPvIcon("prev", "projects.pvPrev", "上一个会话", "M15 18l-6-6 6-6"), next = projPvIcon("next", "projects.pvNext", "下一个会话", "M9 6l6 6-6 6");
-    return [
-      `<small>${esc(engineDisplayName(s.kind))}</small><h2 id="proj-pv-title" title="${esc(title)}">${esc(title)}</h2>`,
-      `${i > 0 ? prev : prev.replace("<button", "<button disabled")}<span>${i + 1} / ${n}</span>`
-        + `${i >= 0 && i < n - 1 ? next : next.replace("<button", "<button disabled")}${projPvIcon("close", "projects.pvClose", "关闭预览", "M6 6l12 12M18 6L6 18")}`,
-      `<span class="proj-dot${m.online ? " is-on" : ""}"></span>${esc([m.name, projWhere(m)].filter(Boolean).join(" · "))}`,
-      esc([s.status ? projStatusLabel(s.status) : "", s.updated ? ago(s.updated) : ""].filter(Boolean).join(" · ")),
-      `<span class="mono" title="${esc(s.cwd || "")}">${esc(s.cwd || "—")}</span>${s.branch ? `<small class="proj-pv-br">${PROJ_BRANCH_SVG}${esc(projBranch(s))}</small>` : ""}`,
-      `<span class="proj-pv-own"><b>${esc(projNameOf(s.project || ""))}</b><small>${esc(how)}</small></span>`
-        + (pending ? "" : `<button type="button" class="btn small" data-pv="owner" aria-haspopup="menu" aria-expanded="false">${esc(tx("projects.pvChange", "更改归属"))}</button>`),
-      `<small>${esc(tx("projects.pvReadonly", "只读预览，不会发送消息或标记已读"))}</small>${open}`,
-    ];
-  }
-  // Latest page as plain escaped text: user and assistant words only, each cut short.
-  function projPvLogHTML(s, r) {
-    const all = Array.isArray(r?.messages) ? r.messages : [];
-    const said = all.filter((m) => (m?.kind === "user" || m?.kind === "assistant") && typeof m.text === "string" && m.text.trim());
-    const msgs = said.slice(-PROJ_PV_MSGS);
-    if (!msgs.length) return `<p class="proj-pv-note">${esc(tx("projects.pvEmpty", "这个会话还没有可显示的消息"))}</p>`;
-    const cut = (t) => (t.length > PROJ_PV_CHARS ? t.slice(0, PROJ_PV_CHARS).replace(/[\ud800-\udbff]$/, "") + "…" : t);
-    const who = (m) => (m.kind === "user" ? tx("projects.pvYou", "你") : engineDisplayName(s.kind));
-    return (r.earlier || said.length > msgs.length ? `<p class="proj-pv-note">${esc(tx("projects.pvEarlier", "只显示最近的消息"))}</p>` : "")
-      + msgs.map((m) => `<div class="proj-pv-msg is-${m.kind}"><b>${esc(who(m))}</b><p>${esc(cut(m.text.trim()))}</p></div>`).join("");
-  }
-  const projPvFocus = (act) => (projPvDlg.querySelector?.(`[data-pv="${act}"]:not([disabled])`) || projPvDlg.querySelector?.('[data-pv="close"]'))?.focus?.();
-  // The whole drawer, for a session newly shown. focus: move focus into it (on open); otherwise only a focused drawer
-  // button keeps it.
-  function projPvPaint(focus = false) {
-    const s = projPv.s;
-    if (!projPvDlg || !s) return;
-    const a = document.activeElement, keep = a && projPvDlg.contains?.(a) ? a.dataset?.pv || "close" : "";
-    const p = projPv.parts = projPvParts(s), k = projSessKey(s);
-    const log = !s.session ? `<p class="proj-pv-note">${esc(tx("projects.launchEmpty", "刚刚创建，还没有消息"))}</p>`
-      : projPv.log?.k === k ? projPv.log.html : `<p class="proj-pv-note" role="status">${esc(tx("projects.loading", "正在加载…"))}</p>`;
-    projPvDlg.innerHTML = `<header class="proj-pv-head"><div class="proj-pv-ttl">${p[0]}</div><div class="proj-pv-nav">${p[1]}</div></header>`
-      + `<dl class="proj-pv-meta">${PROJ_PV_FACTS.map(([key, fb], i) => `<dt>${esc(tx(key, fb))}</dt><dd>${p[i + 2]}</dd>`).join("")}</dl>`
-      + `<section class="proj-pv-log"><h3>${esc(tx("projects.pvLog", "最近对话"))}</h3><div id="proj-pv-log">${log}</div></section>`
-      + `<footer class="proj-pv-foot">${p[6]}</footer>`;
-    projPvMark();
-    if (typeof projSideSync === "function") projSideSync();
-    if (keep || focus) projPvFocus(keep || "close");
-  }
-  // The same session shown anew (its row replaced: a load, a live status or title, an owner change): only the parts
-  // that changed are rewritten, the log left as it is (its node, scroll and selection), a focused control in one
-  // getting the keyboard back; a drawer not in its parts is painted whole. Its list row, maybe rewritten, is marked again.
-  function projPvShow() {
-    const was = projPv.parts, p = projPv.parts = projPvParts(projPv.s), diff = p.map((h, i) => h !== was?.[i]);
-    if (diff.includes(true)) {
-      const els = projPvDlg.querySelectorAll?.(PROJ_PV_PARTS) || [], a = document.activeElement;
-      if (els.length !== p.length) return projPvPaint();
-      let keep = "";
-      diff.forEach((d, i) => {
-        if (!d) return;
-        if (els[i].contains(a)) keep = a.dataset?.pv || "close";
-        els[i].innerHTML = p[i];
-      });
-      if (keep) projPvFocus(keep);
-    }
-    projPvMark();
-  }
-  // The list row shown in the drawer (07e numbers rows by projUI.rows) gets aria-current; none once closed.
-  function projPvMark() {
-    const box = $("#proj-sbody"), k = projPv.s && projSessKey(projPv.s);
-    const i = k ? (projUI.rows || []).findIndex((x) => projSessKey(x) === k) : -1;
-    for (const el of box?.querySelectorAll?.(".proj-sopen[aria-current]") || []) el.removeAttribute?.("aria-current");
-    if (i >= 0) box?.querySelector?.(`.proj-sopen[data-proj-s="${i}"]`)?.setAttribute?.("aria-current", "true");
-  }
-  async function projPvLoad() {
-    const s = projPv.s, k = projSessKey(s), seq = ++projPv.seq, gen = projUI.gen;
-    projPv.read?.abort();
-    projPv.read = null;
-    if (!s.session) return;
-    const q = new URLSearchParams({ kind: s.kind, session: s.session });
-    if (s.machine) q.set("machine", s.machine);
-    const read = projPv.read = new AbortController();
-    let html;
-    try {
-      html = projPvLogHTML(s, await readTranscript(q, { local: true, signal: read.signal }));
-    } catch (err) {
-      // A live project-started pane (pane_id) has its id before its first message is written: empty, not gone.
-      html = (s.pane_id && err?.status === 404 ? projPvLogHTML(s, {})
-        : `<p class="proj-pv-note is-err" role="alert">${esc(err?.message || tx("projects.pvLoadFailed", "对话记录加载失败"))}</p>`)
-        + `<button type="button" class="btn small" data-pv="retry">${esc(tx("projects.retry", "重试"))}</button>`;
-    }
-    if (seq !== projPv.seq || gen !== projUI.gen || !projPv.s || projSessKey(projPv.s) !== k) return;
-    projPv.log = { k, html };
-    const box = projPvDlg?.querySelector?.("#proj-pv-log");
-    if (box) box.innerHTML = html;
-  }
-  // Open (or switch) the drawer; rows is the list as filtered now, for previous / next. side: from the
-  // sidebar (07f), on any page, its route and contents left as they are.
-  function projOpenSession(s, rows, side) {
-    if (!projPvDlg || !s) return;
-    s = projSessNow(s);
-    const k = projSessKey(s), now = Array.isArray(rows) ? rows.map(projSessNow) : [];
+  function projCloseSessionMenus() {
     projMenuClose();
-    if (!projPvDlg.open) projPv.from = document.activeElement;
-    projPv.rows = now.some((x) => projSessKey(x) === k) ? now : [s];
-    projPv.s = s;
-    projPv.side = side === true;
-    if (projPv.side) projPv.hash = location.hash;
-    if (!projPvDlg.open) projPvDlg.show();
-    projPvPaint(true);
-    projPvLoad();
+    projUndoHide();
+    projOwner.menuBtn = projOwner.menuShut = null;
+    for (const el of [projOwnMenu, projUndoBar]) if (el) el.innerHTML = "";
   }
-  function projPvStep(d) {
-    const rows = projPv.rows, i = rows.findIndex((x) => projSessKey(x) === projSessKey(projPv.s));
-    if (i >= 0 && rows[i + d]) projOpenSession(rows[i + d], rows, projPv.side);
-  }
-  // The rows changed (07e: a load, the session store's statuses and titles): the drawer follows its session's row as
-  // listed now, nothing done while that row is the same; the same session shows only what changed (projPvShow), one
-  // only now with its native ID is shown and read anew. The other rows of its steps are taken as listed now when
-  // stepped to (projOpenSession).
-  function projPvFollow() {
-    const s = projPv.s, now = s && projSessNow(s);
-    if (!now || now === s) return;
-    projPv.s = now;
-    if (projSessKey(now) === projSessKey(s)) return projPvShow();
-    const i = projPv.rows.findIndex((x) => projSessKey(x) === projSessKey(s));
-    if (i >= 0) projPv.rows[i] = now;
-    projPvPaint();
-    projPvLoad();
-  }
-  // Leaving the page, switching project or signing out clears all; the drawer's own close
-  // (button, Escape) passes keepUndo === true so a just-offered undo stays.
-  function projCloseSession(keepUndo) {
-    const back = projPvDlg?.open && projPvDlg.contains?.(document.activeElement) ? projPv.from : null;
-    keepUndo = keepUndo === true;
-    projMenuClose();
-    if (!keepUndo) projUndoHide();
-    projPv.seq++;
-    projPv.read?.abort();
-    projPv.read = null;
-    const shown = projPv.s;
-    projPv.s = null;
-    projPv.side = false;
-    if (shown) { projPvMark(); if (typeof projSideSync === "function") projSideSync(); }
-    projPv.rows = [];
-    projPv.log = projPv.parts = projPv.from = null;
-    if (projPvDlg?.open) projPvDlg.close?.();
-    for (const el of [projPvDlg, projOwnMenu, keepUndo ? null : projUndoBar]) if (el) el.innerHTML = "";
-    if (back?.isConnected) back.focus?.();
-  }
-  // Closes the drawer only when it came from the sidebar, keeping the undo just offered (07f, on its own moves).
-  // 02's route passes the hash it was asked for: the drawer stays while that is the route it opened over.
-  function projCloseSidePreview(hash) {
-    if (projPv.side && hash !== projPv.hash) projCloseSession(true);
-  }
-
   function projMenuClose() {
     if (projOwnMenu?.matches?.(":popover-open")) projOwnMenu.hidePopover();
-    projPv.menuS = null;
+    projOwner.menuS = null;
   }
   // Archive, then every real project, Unsorted (manual) and back to automatic (naming where that lands); an archived one
   // only comes back.
@@ -1246,33 +1083,27 @@
       + item('data-own=""', tx("projects.ownerUnsorted", "移出到未归类"), cur === "")
       + item("data-own-auto", tx("projects.ownerAuto", "恢复自动归属"), cur === null, projNameOf(s.automatic || "")) + "</div>";
   }
-  // From a row's More button (the list's, the sidebar's) or the drawer's Change button; a second click on it closes.
+  // A second click on the same row's More button closes it.
   function projChooseOwner(s, button) {
     if (!projOwnMenu || !s?.session) return;
-    const shut = projPv.menuShut;
+    const shut = projOwner.menuShut;
     projMenuClose();
     if (button && shut?.b === button && Date.now() - shut.t < 300) return;
-    projPv.menuS = projSessNow(s);
-    projPv.menuBtn = button || null;
-    projOwnMenu.innerHTML = projMenuHTML(projPv.menuS);
-    // Touch layouts keep the row's shortcuts in More. Use the same commands
-    // and labels so a pin still targets the exact session shown in the row.
-    const tools = button?.closest?.(".entry")?.querySelectorAll?.(".ps-pin, .mini-eye");
-    if (tools?.length) projOwnMenu.firstElementChild.prepend(...Array.from(tools, (tool) => {
+    projOwner.menuS = projSessNow(s);
+    projOwner.menuBtn = button || null;
+    projOwnMenu.innerHTML = projMenuHTML(projOwner.menuS);
+    // Touch layouts put pinning in More. Preserve the key and intended action
+    // even if an incoming status update replaces the row under the menu.
+    const pin = button?.closest?.(".entry")?.querySelector?.(".ps-pin");
+    if (pin) {
       const item = document.createElement("button");
       item.type = "button";
       item.setAttribute("role", "menuitem");
-      item.textContent = tool.title;
-      item.disabled = tool.disabled;
-      // A live update can replace the row while the menu stays open.
-      const { ps: key, psA: action } = tool.dataset;
-      item.onclick = () => {
-        projMenuClose();
-        if (action === "pin") projSidePin(key, tool);
-        else projSidePeek(key);
-      };
-      return item;
-    }));
+      item.textContent = pin.title;
+      item.disabled = pin.disabled;
+      item.onclick = () => { projMenuClose(); projSidePin(pin.dataset.ps, pin); };
+      projOwnMenu.firstElementChild.prepend(item);
+    }
     projOwnMenu.showPopover();
     button?.setAttribute?.("aria-expanded", "true");
     const r = button?.getBoundingClientRect?.();
@@ -1282,26 +1113,26 @@
       const top = r.bottom + 4 + h > vh && r.top - 4 - h > 0 ? r.top - 4 - h : r.bottom + 4;
       projOwnMenu.style.top = Math.max(8, Math.min(top, vh - h - 8)) + "px";
     }
-    const checked = !tools?.length && projOwnMenu.querySelector?.('[aria-checked="true"]');
+    const checked = !pin && projOwnMenu.querySelector?.('[aria-checked="true"]');
     (checked || projOwnMenu.querySelector?.("button:not([disabled])"))?.focus?.();
-    if (tools?.length) projOwnMenu.scrollTop = 0;
+    if (pin) projOwnMenu.scrollTop = 0;
   }
   // POST one session's owner: a project ID, "" for Unsorted, null for automatic again. One write
   // per session at a time; a failure keeps the old value; answers after sign-out are dropped.
-  // undo: the change being undone. One made from the sidebar (its rows, tree, or the preview it opened) offers its undo
+  // undo: the change being undone. One made from the sidebar offers its undo
   // on any page, else only while the projects page is open.
   async function projSetOwner(s, project, undo = null, tree = false) {
     s = projSessNow(s);
     const k = projSessKey(s), gen = projUI.gen, was = s.manual ? s.project || "" : null;
-    const side = undo ? undo.side : tree || (projPv.side && projSessKey(projPv.s) === k);
-    if (projPv.busy.has(k)) return false;
+    const side = undo ? undo.side : tree;
+    if (projOwner.busy.has(k)) return false;
     if (was === project) return true;
-    projPv.busy.add(k);
+    projOwner.busy.add(k);
     let fail = null;
     try {
       await projApi("/api/super/project-sessions", { kind: s.kind, machine: s.machine || "", session: s.session, project });
     } catch (err) { fail = err; }
-    projPv.busy.delete(k);
+    projOwner.busy.delete(k);
     if (gen !== projUI.gen) return false;
     if (fail) {
       if (!fail.authRevoked) toast(fail.message || tx("projects.ownerFailed", "更改归属失败，请重试"), "attn");
@@ -1310,7 +1141,6 @@
     const manual = project !== null, to = manual ? project : s.automatic || "";
     projSessionChanged(s, to, manual);
     const now = { ...projSessNow(s), project: to, manual };
-    if (projPv.s && projSessKey(projPv.s) === k) { projPv.s = now; projPvShow(); }
     if (!side && !location.hash.startsWith("#/projects")) return true;
     projUndoShow(undo ? null : { s: now, was, side }, undo ? tx("projects.ownerUndone", "已撤销")
       : manual ? tx("projects.ownerMoved", "已移到「{name}」", { name: projNameOf(to) })
@@ -1319,47 +1149,33 @@
   }
   function projUndoShow(undo, msg) {
     if (!projUndoBar) return;
-    clearTimeout(projPv.undoTimer);
-    projPv.undo = undo;
+    clearTimeout(projOwner.undoTimer);
+    projOwner.undo = undo;
     projUndoBar.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button" class="btn small" data-undo>${esc(tx("projects.dirUndo", "撤销"))}</button>` : "");
     if (!projUndoBar.matches?.(":popover-open")) projUndoBar.showPopover();
-    projPv.undoTimer = setTimeout(projUndoHide, undo ? 6000 : 2500);
+    projOwner.undoTimer = setTimeout(projUndoHide, undo ? 6000 : 2500);
   }
   function projUndoHide() {
-    clearTimeout(projPv.undoTimer);
-    projPv.undo = null;
+    clearTimeout(projOwner.undoTimer);
+    projOwner.undo = null;
     if (projUndoBar?.matches?.(":popover-open")) projUndoBar.hidePopover();
   }
   async function projUndo() {
-    const u = projPv.undo;
+    const u = projOwner.undo;
     if (!u) return;
-    projPv.undo = null;
-    if (!await projSetOwner(u.s, u.was, u) && !projPv.undo) projPv.undo = u;
+    projOwner.undo = null;
+    if (!await projSetOwner(u.s, u.was, u) && !projOwner.undo) projOwner.undo = u;
   }
 
-  projPvDlg?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-pv]"), act = b?.dataset?.pv;
-    if (act === "close") projCloseSession(true);
-    else if (act === "prev" || act === "next") projPvStep(act === "prev" ? -1 : 1);
-    else if (act === "owner" && projPv.s) projChooseOwner(projPv.s, b);
-    else if (act === "retry" && projPv.s) projPvLoad();
-    // From the sidebar, opening the session this page already shows changes no route (02 would close it): close here.
-    else if (projPv.side && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-      && e.target?.closest?.("a[href]")?.getAttribute?.("href") === location.hash) projCloseSidePreview();
-  });
-  projPvDlg?.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); projCloseSession(true); }
-  });
-  // close is queued: a drawer reopened before it fires is open again and stays.
-  projPvDlg?.addEventListener("close", () => { if (projPv.s && !projPvDlg.open) projCloseSession(true); });
   projOwnMenu?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-own], [data-own-auto], [data-archive], [data-beside]"), s = projPv.menuS;
+    const b = e.target?.closest?.("[data-own], [data-own-auto], [data-archive], [data-beside]"), s = projOwner.menuS;
     if (!b || !s) return;
     const own = b.dataset.ownAuto !== undefined ? null : b.dataset.own;
     projMenuClose();
     if (b.dataset.beside !== undefined) { openSplit(projSessHref(projSessNow(s))); return; }
     if (b.dataset.archive !== undefined) { void archiveSession(s, !s.archived, projTitle(s)); return; }
-    projSetOwner(s, own, null, !!projPv.menuBtn?.closest?.("#proj-side-tree, #proj-side-head"));
+    // The opener can be detached by a live update while the menu is open.
+    projSetOwner(s, own, null, !!projOwner.menuBtn?.dataset?.psA);
   });
   projOwnMenu?.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -1370,9 +1186,9 @@
   // Light dismiss runs on pointerdown, before the opener's click: note it so that click doesn't reopen.
   projOwnMenu?.addEventListener("beforetoggle", (e) => {
     if (e.newState !== "closed") return;
-    const b = projPv.menuBtn, inside = projOwnMenu.contains?.(document.activeElement);
+    const b = projOwner.menuBtn, inside = projOwnMenu.contains?.(document.activeElement);
     b?.setAttribute?.("aria-expanded", "false");
-    projPv.menuShut = { b, t: Date.now() };
+    projOwner.menuShut = { b, t: Date.now() };
     if (inside && b?.isConnected) b.focus?.();
   });
   projUndoBar?.addEventListener("click", (e) => { if (e.target?.closest?.("[data-undo]")) projUndo(); });
@@ -1396,9 +1212,8 @@
     sessionArchived(s, on, name);
     return true;
   }
-  // Done: the drawer showing it closes, the lists are read anew, and archiving offers its undo.
+  // Refresh the lists and offer undo after archiving.
   function sessionArchived(s, on, name) {
-    if (projPv.s && projSessKey(projPv.s) === projSessKey(s)) projCloseSession(true);
     projSessionArchived(s);
     void refreshLocalList("ext");
     void refreshLocalList("hist");
@@ -2243,10 +2058,8 @@
     const m = s ? sessionCiteTarget(s.src).match(SESSION_REF_TARGET_RE) : null;
     return m ? { kind: m[1], session: m[2], machine: m[3] || "", cwd: m[4] || "", title: [...String(s.title || "").replace(/\s+/g, " ").trim()].slice(0, 80).join("") } : null;
   }
-  // The human's own session open in front of them, if any; on the projects page, the one previewed.
   function currentRemindSrc() {
-    return view === "pane" ? paneRemindSrc(find(current)) : view === "ext" ? extRemindSrc()
-      : view === "projects" && projPv.s ? { src: projPv.s, title: projPv.s.title } : null;
+    return view === "pane" ? paneRemindSrc(find(current)) : view === "ext" ? extRemindSrc() : null;
   }
   function remindBellSvg() {
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';

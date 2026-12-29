@@ -49,8 +49,7 @@ const dismissToastsWhere = (f) => { for (const t of offers) if (f({ dataset: { t
 const askUser = async (q) => { asked = q.title + q.text.join(""); asking(); return okConfirm; };
 const openFile = (path, opts) => files.push([path, opts]);
 const projEnterSession = (s) => entered.push(s);
-const projOpenSession = () => {};
-const projCloseSession = () => {};
+const projCloseSessionMenus = () => {};
 const addEventListener = (t, f) => { win[t] = f; };
 const picked = [];
 const syncPick = (s) => picked.push(s.hidden);
