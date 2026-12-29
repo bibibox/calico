@@ -551,7 +551,11 @@
     return t.reading;
   }
   function resolveWorkerContext() {
-    return resolveWorkerContextFor(__S.wdWorkerName, __S.wdPaneId, __S.wdHistId, __S.wdArchiveOnly);
+    const ctx = resolveWorkerContextFor(__S.wdWorkerName, __S.wdPaneId, __S.wdHistId, __S.wdArchiveOnly);
+    // A shell left behind by a finished task doesn't own its archived transcript.
+    ctx.activePane = ctx.liveAgent || (!ctx.past ? ctx.livePane : null);
+    ctx.cwd = ctx.activePane?.cwd || ctx.supW?.cwd || ctx.past?.cwd || "";
+    return ctx;
   }
   // A background command in the drawer, read-only as plain text: what it runs, then the end of what it wrote
   // (said so when only its end shows). No chat here: its messages none, nothing to draw again.
@@ -1633,10 +1637,9 @@
   }
   function syncWorkerDrawerMeta(opts = null) {
     if (!__S.activeWorkerKey || !wdDrawer) return;
-    const { supW, livePaneId, livePane, liveAgent, name, past, transcriptTarget } = resolveWorkerContext();
+    const { supW, livePaneId, liveAgent, activePane, cwd: rawCwd, name, past, transcriptTarget } = resolveWorkerContext();
     if (livePaneId && livePaneId !== __S.wdPaneId) DrawerShell.setWorkerPaneId(livePaneId);
     if (past?.id) __S.wdHistId = past.id;
-    const activePane = liveAgent || (!past ? livePane : null);
     // A matched Calico worker keeps the engine it was launched with; compatible
     // CLI plugin workers (minimax-claude/deepseek-claude) surface the underlying
     // CLI kind (claude) on the pane, which must not relabel the engine.
@@ -1716,7 +1719,6 @@
     if (wdLocateCallBtn) wdLocateCallBtn.hidden = !sub?.call;
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
-    const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";
     const home = ms.find((m) => m.id === mach)?.home;
     const shortCwd = rawCwd ? (home && rawCwd.startsWith(home) ? "~" + rawCwd.slice(home.length) : tilde(rawCwd)) : "";
     const cwdTxt = (ms.length > 1 && mach ? machineName(mach) + (shortCwd ? " · " : "") : "") + shortCwd;
@@ -1794,7 +1796,8 @@
       const waitingChanged = wdThreadEl._lastLiveWaiting !== undefined && wdThreadEl._lastLiveWaiting !== nextLiveWaiting;
       const retryingChanged = wdThreadEl._lastLiveRetrying !== undefined && wdThreadEl._lastLiveRetrying !== nextLiveRetrying;
       const endedChanged = wdThreadEl._isEnded !== undefined && wdThreadEl._isEnded !== nextEnded;
-      if (workingChanged || waitingChanged || retryingChanged || endedChanged) {
+      const cwdChanged = wdThreadEl._threadCwd !== undefined && wdThreadEl._threadCwd !== rawCwd;
+      if (workingChanged || waitingChanged || retryingChanged || endedChanged || cwdChanged) {
         const seq = wdSeq;
         const sched = typeof queueMicrotask === "function" ? queueMicrotask : (fn) => Promise.resolve().then(fn);
         sched(() => { if (__S.activeWorkerKey && wdSeq === seq && !isWdSlidePending()) wdThreadEl._redraw?.(); });
@@ -2341,8 +2344,7 @@
   function openWorkerDrawerStream(opts = {}) {
     closeWorkerDrawerStream({ keepRetryAttempt: !!opts._isRetry });
     const preserve = !!opts.preserve;
-    const { supW, livePaneId, livePane, liveAgent, past, transcriptTarget } = resolveWorkerContext();
-    const activePane = liveAgent || (!past ? livePane : null);
+    const { supW, livePaneId, activePane, transcriptTarget } = resolveWorkerContext();
     DrawerShell.setWorkerPaneId(livePaneId);
     applyWdModeUI();
     if (!activePane || !livePaneId) {

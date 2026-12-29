@@ -2312,11 +2312,12 @@
     const fullTask = wdCtx
       ? (wdCtx.supW?.task || "")
       : (el.id === "thread" && current ? (findWorkerForPane(current, curPaneObj)?.task || "") : "");
-    const workerCwd = wdCtx
-      ? (wdCtx.liveAgent?.cwd || wdCtx.livePane?.cwd || wdCtx.supW?.cwd || wdCtx.past?.cwd || "")
-      : (curPaneObj?.cwd || (current ? findWorkerForPane(current, curPaneObj)?.cwd : "") || "");
+    const cwd = wdCtx ? wdCtx.cwd || "" : el.id === "x-thread" ? fileContextCwd(el) : paneThreadCwd(curPaneObj);
+    el._threadCwd = cwd;
+    // Markdown resolves links against a file's parent. Chat has a directory, like the file opener.
+    const basePath = cwd.startsWith("/") || cwd.startsWith("~/") ? cwd + "/_" : "";
     const workerMach = wdCtx
-      ? (wdCtx.liveAgent?.machine || wdCtx.livePane?.machine || wdCtx.supW?.machine || wdCtx.past?.machine || "")
+      ? (wdCtx.activePane?.machine ?? wdCtx.supW?.machine ?? wdCtx.past?.machine ?? "")
       : (curPaneObj?.machine || "");
     const workerHome = (state.machines || []).find((m) => m.id === workerMach)?.home || "";
     const hasEarlier = earlierCursor(el) > 0;
@@ -2367,8 +2368,10 @@
     el._tlTurns = groups;
     shareTlPicks(tlState, groups, el._grp.keep);
     const foldEnabled = prefs.fold();
-    if (tryFeedThreadStreamPacer(el, groups, msgs, liveCtx, { was, skipSyncScroll, shouldReveal, drawOpts, prevChunkState })) return;
-    if (!skipSyncScroll && !shouldReveal && !el._animateEarlierPrepend && holdDrawForStreamPacer(el, groups, liveCtx)) return;
+    if (el._streamMeta?.basePath === basePath) {
+      if (tryFeedThreadStreamPacer(el, groups, msgs, liveCtx, { was, skipSyncScroll, shouldReveal, drawOpts, prevChunkState })) return;
+      if (!skipSyncScroll && !shouldReveal && !el._animateEarlierPrepend && holdDrawForStreamPacer(el, groups, liveCtx)) return;
+    }
     if (el._streamPacer) {
       cancelThreadStreamPacer(el);
       el._sig = "";
@@ -2380,7 +2383,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd: workerCwd, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd, basePath, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {
@@ -2475,7 +2478,7 @@
         if (drawOpts?.cacheKey) { cs.cacheKey = drawOpts.cacheKey; el._tailCacheKey = drawOpts.cacheKey; }
         if (drawOpts?.rawSig) { cs.rawSig = drawOpts.rawSig; el._tailRawSig = drawOpts.rawSig; }
         syncThreadRunFlags(el, nextRunFlags, newCurStart, !!liveCtx.isEnded);
-        recordThreadStreamMeta(el, groups);
+        recordThreadStreamMeta(el, groups, basePath);
         const didBirthPace = !skipSyncScroll && tryBirthThreadStreamPacer(el, groups, liveCtx, {
           was,
           skipSyncScroll,
@@ -2614,7 +2617,7 @@
         stick(el, true);
       }
       if (shouldReveal) triggerWdContentReveal(el, { fromSkel: hadSkel, skelOpacity });
-      recordThreadStreamMeta(el, groups);
+      recordThreadStreamMeta(el, groups, basePath);
       if (!el._chunking) return;
       const prependNext = () => {
         el._chunkTimer = 0;
@@ -2987,7 +2990,7 @@
     el._turnRunFlags = turnRunFlags;
     el._turnContentKeys = turnContentKeys;
     el._last = el.lastElementChild;
-    recordThreadStreamMeta(el, groups);
+    recordThreadStreamMeta(el, groups, basePath);
     const didBirthPace = !skipSyncScroll && !didPrependPatch && !hadSkelEl && !hadColdWait && tryBirthThreadStreamPacer(el, groups, liveCtx, {
       was,
       skipSyncScroll,

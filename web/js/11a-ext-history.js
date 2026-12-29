@@ -2363,6 +2363,9 @@
     syncRemindBell($("#x-remind"), extRemindSrc());
     syncExtArchive();
     const e = ext.find((x) => x.id === extCur);
+    // The transcript can arrive before its directory is listed.
+    const th = $("#x-thread");
+    if (th?._msgs?.length && th._threadCwd !== (e?.cwd || "")) th._redraw?.();
     if (!e) {
       $("#x-status").textContent = gone ? tx("st.gone", "已退出") : tx("ext.connectingMachine", "正在连接那台电脑…");
       $("#x-status").className = "status " + (gone ? "ended" : "unknown");

@@ -451,6 +451,7 @@ function createHarness() {
     "    getChatPatchRAF: () => chatDrawRAF,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
+    "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
     "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
@@ -502,6 +503,40 @@ function createHarness() {
     drainTimers,
     nowMs: () => nowMs,
   };
+}
+
+// Relative links use this thread's directory, including when a streamed reply grows.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setView("pane", "p1");
+  const setPane = (cwd, status = "working") => H.T.setState({ agents: [
+    { pane_id: "p1", name: "dev", session: "s1", is_agent: true, kind: "codex", cwd, status }
+  ] });
+  setPane("");
+  H.T.openChat("p1");
+  const es = H.openedES.at(-1);
+  const reply = "[打开](./preview.html)";
+  es.emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "t1", text: "preview" }, { kind: "assistant", turn_id: "t1", text: reply }] });
+  H.flushRAF(60);
+  assert.ok(el.textContent.includes("打开") && !el.innerHTML.includes("html-link"), "no guessed base when the directory is unknown");
+  setPane("/tmp/project");
+  H.T.renderHead();
+  H.flushRAF(2);
+  assert.ok(el.innerHTML.includes('data-path="/tmp/project/preview.html"'), "resolve from the directory itself");
+  H.T.resetRenderCalls();
+  es.emit("patch", { base: 0, from: 0, pos: 1, append_text: "\n\n![预览](./preview.png)" });
+  H.flushRAF(60);
+  assert.deepEqual(H.getRenderCalls(), [], "the stream should append without a full render");
+  assert.ok(el.innerHTML.includes('data-img="/tmp/project/preview.png"'), "streamed image uses the same base");
+  setPane("/tmp/other");
+  es.emit("patch", { base: 0, from: 0, pos: 1, append_text: "\n\nDone" });
+  H.flushRAF(60);
+  assert.ok(el.innerHTML.includes('data-img="/tmp/other/preview.png"'), "a growing reply must drop its old base");
+  setPane("/tmp/final", "idle");
+  H.T.renderHead();
+  H.flushRAF(2);
+  assert.ok(el.innerHTML.includes('data-path="/tmp/final/preview.html"'), "same reply in another directory must not reuse stale links");
+  H.T.closeStream();
 }
 
 // ─── 1. dataSigAll short-circuit & main-path incremental turn skip ───
@@ -1035,6 +1070,11 @@ function createHarness() {
   assert.deepEqual(texts(x), ["LIVE!"], "after it, a late snapshot never lands");
   H.flushRAF(1);
   assert.ok(x.textContent.includes("LIVE!"), "drawn on the frame");
+  esX.emit("patch", { base: 0, from: 1, sync: 21, seq: 3, msgs: [{ kind: "assistant", turn_id: "x", text: "[report](./report.html)" }] });
+  H.flushRAF(1);
+  assert.ok(x.textContent.includes("report") && !x.innerHTML.includes("html-link"), "no directory listed yet");
+  H.T.listExternal([{ id: "x1", kind: "codex", cwd: "/tmp/external" }]);
+  assert.ok(x.innerHTML.includes('data-path="/tmp/external/report.html"'), "late listing resolves the existing reply");
   H.T.closeExt();
   assert.equal(esX.readyState, 2);
 }

@@ -70,7 +70,7 @@
     const ctx = resolveWorkerContext();
     const sub = ctx.past?.sub; // a session card's sub-agent: its tail runs while its card says it does, on a log still going
     if (sub) return sub.status === "running" && !sessEnded(ctx.past.card) ? { ...idleLiveCtx(false), isWorking: true, isLiveWorking: true } : endedLiveCtx();
-    const activePane = ctx.liveAgent || (!ctx.past ? ctx.livePane : null);
+    const { activePane } = ctx;
     if (!activePane) return idleLiveCtx(!isBootingAgentWorker(ctx));
     if (ctx.supW?.ended) return endedLiveCtx();
     const st = resolveEffectiveWorkerStatus(ctx.supW, activePane);
@@ -81,6 +81,9 @@
     const isWaiting = !isWorking && !isRetrying && (st === "waiting" || wdLastLive?.status === "waiting");
     const liveTail = isWorking && liveStreamWorking ? String(wdLastLive.tail || "") : "";
     return { isWorking, isLiveWorking: isWorking, isWaiting, isRetrying, isEnded: false, liveTail };
+  }
+  function paneThreadCwd(pane) {
+    return pane?.cwd || (current && findWorkerForPane(current, pane)?.cwd) || "";
   }
   // The open pane's: its status as the hub lists it, merged with its live stream.
   function paneLiveCtx() {
@@ -941,7 +944,7 @@
     return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + fork : copy + toMain + fork + time}</div>`;
   }
   function renderTurnBlock(turn, msgs, el, renderOpts) {
-    const { fullTask, tlState, foldEnabled, liveCtx, cards } = renderOpts;
+    const { fullTask, basePath, tlState, foldEnabled, liveCtx, cards } = renderOpts;
     const partsHtml = [];
     const seenAnchors = new Map();
     const allocAnchorKey = (prefix, seed) => {
@@ -1061,8 +1064,8 @@
         const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`);
         const isStreamingReply = !isInterim && turn.isLastTurn && si === turn.segments.length - 1 && !!liveCtx?.isLiveWorking;
         const bodyHtml = isStreamingReply
-          ? md(rm.text, { noCache: true, streaming: true })
-          : md(rm.text);
+          ? md(rm.text, { basePath, noCache: true, streaming: true })
+          : md(rm.text, { basePath });
         partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${bodyHtml}</div>`);
         // Only a finished turn's final reply forks: nothing but a compaction notice after it, once it stopped working.
         const canFork = !!renderOpts.forkActs && !isInterim && !!turn.user && turn.status === "done"
@@ -1601,10 +1604,12 @@
   function liveRedrawDue(th) {
     if (!th?._msgs?.length || typeof th._redraw !== "function" || th._lastLiveWorking === undefined) return false;
     const drawnSession = th._forkSession || th._forkWait;
-    if (drawnSession && drawnSession !== find(current)?.session) return false;
+    const pane = find(current);
+    if (drawnSession && drawnSession !== pane?.session) return false;
     const c = resolveThreadLiveContext(th);
     return !!th._lastLiveWorking !== !!c.isLiveWorking || !!th._lastLiveWaiting !== !!c.isWaiting
       || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying
+      || th._threadCwd !== paneThreadCwd(pane)
       || (th._cardsSig !== undefined && th._cardsSig !== cardsSig(th));
   }
   // A live card's answers (its choices and dialog keys) open only while its pane takes dialog answers, as listed
