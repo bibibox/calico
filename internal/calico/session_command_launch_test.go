@@ -93,7 +93,7 @@ func postSessionCommand(h *testAPIHub, action string, target, input map[string]a
 // An ended session reopens only as the Hub lists it now, by its own record:
 // an old or other identity, a read-only entry, or a message where it takes
 // none starts nothing; the one it allows starts once, with the record's args
-// and model, never the page's, its message typed in only once herdr says its
+// and, by default, its model, its message typed in only once herdr says its
 // pane runs that very session. With no pane writing it, nothing starts while
 // herdr can't list what runs; reopened, it isn't started again, listed yet or
 // not, herdr listing or not.
@@ -141,6 +141,9 @@ func TestResumeCommand(t *testing.T) {
 		{"read only", "resume", view["h-read"], map[string]any{}, 409, "action_unavailable"},
 		{"a message it takes none of", "resume-send", view["h-done"], send, 409, "action_unavailable"},
 		{"a message with the continue button", "resume", view["h-off"], send, 400, ""},
+		{"picks without a send", "resume", view["h-off"], map[string]any{"model": "sonnet"}, 400, ""},
+		{"another agent's permission", "resume-send", view["h-off"], map[string]any{"prompt": "go", "permission": "full-access"}, 400, ""},
+		{"a flag as a model", "resume-send", view["h-off"], map[string]any{"prompt": "go", "model": "--help"}, 400, ""},
 	} {
 		if code, r := postSessionCommand(h, tc.action, tc.target, tc.input); code != tc.code || tc.reason != "" && r["code"] != tc.reason {
 			t.Errorf("%s: %d %v, want %d %s", tc.why, code, r, tc.code, tc.reason)
@@ -189,6 +192,82 @@ func TestResumeCommand(t *testing.T) {
 	}
 	if n := len(f.started()); n != 2 {
 		t.Fatalf("%d starts, want 2", n)
+	}
+}
+
+func TestResumeSendSettings(t *testing.T) {
+	h, f := sessionCommandHub(t)
+	const native = "55555555-5555-4555-8555-555555555555"
+	e := &Ended{ID: "off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Effort: "low", Reason: "off_duty", Ended: time.Now()}
+	history.Lock()
+	history.list, history.loaded = []*Ended{e}, true
+	history.Unlock()
+	f.set(func(f *sessionHerdr) { f.told = native })
+	target := map[string]any{"id": e.ID, "sid": h.srv.endedViews([]*Ended{e})[0].SID, "machine": "", "kind": e.Kind, "session": native}
+	input := map[string]any{"prompt": "继续", "model": "sonnet", "effort": "high", "permission": "plan", "args": []string{"--resume", "other"}}
+	code, r := postSessionCommand(h, "resume-send", target, input)
+	runs := f.started()
+	if code != http.StatusOK || len(runs) != 1 || !strings.Contains(strings.Join(runs[0], " "), "--model sonnet --effort high --permission-mode plan --resume "+native) ||
+		!slices.Equal(f.prompted(), []string{"继续"}) || h.srv.herdr.Perm("w1:p1") != "plan" || e.Model != "opus" || e.Effort != "low" {
+		t.Fatalf("resume-send = %d %v, starts %q, prompts %q, history %+v", code, r, runs, f.prompted(), e)
+	}
+}
+
+// An already loaded thread ignores resume flags. The first prompt must wait for
+// the daemon to accept the settings, even if its terminal is ready.
+func TestResumeSendCodex(t *testing.T) {
+	for _, mode := range []string{"standalone", "applied", "refused"} {
+		t.Run(mode, func(t *testing.T) {
+			h, f := sessionCommandHub(t)
+			fakeAgentBins(t, "codex")
+			e := &Ended{ID: "off", Kind: "codex", Session: actionsTestSession, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Ended: time.Now()}
+			history.Lock()
+			history.list, history.loaded = []*Ended{e}, true
+			history.Unlock()
+			f.set(func(f *sessionHerdr) { f.told = e.Session })
+			target := map[string]any{"id": e.ID, "sid": h.srv.endedViews([]*Ended{e})[0].SID, "machine": "", "kind": e.Kind, "session": e.Session}
+			input := map[string]any{"prompt": "继续", "model": "gpt-x", "effort": "high", "permission": "auto-review"}
+			if mode == "standalone" {
+				t.Setenv("CODEX_HOME", t.TempDir())
+				code, r := postSessionCommand(h, "resume-send", target, input)
+				perm, _ := launchPermissionArgs("codex", "auto-review")
+				want := withCodexNoUpdateCheck(slices.Concat(modelArgs("codex", "gpt-x", "high"), perm, resumeArgs("codex", e.Session)))
+				if runs := f.started(); code != 200 || len(runs) != 1 || !slices.Equal(runs[0], want) || !slices.Equal(f.prompted(), []string{"继续"}) {
+					t.Fatalf("standalone resume = %d %v, starts %q, prompts %q", code, r, runs, f.prompted())
+				}
+				return
+			}
+			var applied map[string]any
+			sock, _, mu := fakeCodexDaemon(t, func(method string, p map[string]any) any {
+				if method == "thread/settings/update" {
+					if len(f.prompted()) != 0 {
+						t.Error("message sent before settings")
+					}
+					applied = p
+					if mode == "refused" {
+						return codexRefusal("settings refused")
+					}
+				}
+				return map[string]any{}
+			})
+			code, r := postSessionCommand(h, "resume-send", target, input)
+			want := withCodexNoUpdateCheck([]string{"--remote", "unix://" + sock, "-c", codexThreadTitleArg, "resume", e.Session})
+			if runs := f.started(); len(runs) != 1 || !slices.Equal(runs[0], want) {
+				t.Fatalf("remote resume args %q, want %q", runs, want)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if applied["threadId"] != e.Session || applied["model"] != "gpt-x" || applied["effort"] != "high" || applied["approvalsReviewer"] != "auto_review" {
+				t.Fatalf("settings %v, resume-send = %d %v, starts %q", applied, code, r, f.started())
+			}
+			if mode == "refused" {
+				if code != 202 || r["sent"] != false || len(f.prompted()) != 0 || h.srv.herdr.Perm("w1:p1") != "" {
+					t.Fatalf("refused settings: %d %v, prompts %q", code, r, f.prompted())
+				}
+			} else if code != 200 || !slices.Equal(f.prompted(), []string{"继续"}) || h.srv.herdr.Perm("w1:p1") != "auto-review" {
+				t.Fatalf("accepted settings: %d %v, prompts %q", code, r, f.prompted())
+			}
+		})
 	}
 }
 

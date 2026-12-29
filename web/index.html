@@ -664,12 +664,16 @@
       </div>
       <div class="chat-jump"><button type="button" class="super-jump" id="x-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
       <form class="composer" id="x-composer" hidden>
+        <div class="muted" id="x-resume-hint" data-i18n="ext.resumeOnSend" hidden>发送时自动恢复原会话</div>
         <div class="cbox">
           <div class="files" hidden></div>
           <textarea id="x-input" rows="1" data-i18n-placeholder="ext.inputPh" placeholder="发消息给它，它会在原来的窗口里接着做…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
             <span class="muted x-hint" id="x-hint"></span>
+            <select id="x-run-model" data-pick="chip" data-i18n-pick-title="detail.runModel" data-i18n-title="detail.runModel" data-title="换模型" title="换模型" hidden></select>
+            <select id="x-run-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度" hidden></select>
+            <select id="x-run-perm" data-pick="chip" data-i18n-pick-title="detail.runPermTitle" data-i18n-title="detail.runPermTitle" data-title="权限模式" title="权限模式" hidden></select>
             <span class="spacer"></span>
             <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
           </div>

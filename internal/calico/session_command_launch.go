@@ -14,8 +14,8 @@ import (
 // session (a shell too) as POST /api/agents takes it, no args and only the
 // picks launchActionsOf allows; resume and resume-send, an ended session of
 // this Hub's history reopened as its actions (endedActions) say, by the args,
-// cwd, kind, model and effort its record has, the page giving its label, first
-// message and early. Both start through launchAgent, here or on the node
+// cwd and kind its record has. Only resume-send may override the record's
+// settings. Both start through launchAgent, here or on the node
 // (commandOnMachine), its own guards and replies as they were.
 func (s *Server) launchCommand(w http.ResponseWriter, r *http.Request, action string, t commandTarget, input json.RawMessage) {
 	switch action {
@@ -72,6 +72,8 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 	var in struct {
 		Label, Prompt string
 		Early         bool
+		Model, Effort *string // omitted keeps the record's value; "" requests the default
+		Permission    string
 	}
 	if json.Unmarshal(input, &in) != nil || send == (strings.TrimSpace(in.Prompt) == "") {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "继续会话的消息无效"})
@@ -87,14 +89,31 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "action_unavailable", "error": "这个会话现在不能从这里继续"})
 		return
 	}
+	picked := in.Model != nil || in.Effort != nil || in.Permission != ""
+	if picked {
+		if !send || a.ResumeSettings == nil {
+			badCommand(w, "这个会话不能在恢复时更改设置")
+			return
+		}
+		if in.Model != nil {
+			h.Model = *in.Model
+		}
+		if in.Effort != nil {
+			h.Effort = *in.Effort
+		}
+		if why := launchSettingsErr(canonicalSessionKind(h.Kind), a.ResumeSettings, h.Model, h.Effort, in.Permission); why != "" {
+			badCommand(w, why)
+			return
+		}
+	}
 	if pane, binding := s.sessionWriter(h.SID, ""); pane != "" {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "session_live", "pane_id": pane, "sid": h.SID, "binding": binding, "error": "这个会话已经在运行"})
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"kind": h.Kind, "machine": h.Machine, "cwd": h.Cwd, "label": cmp.Or(in.Label, h.Label),
-		"args": a.Resume, "model": h.Model, "effort": h.Effort, "prompt": in.Prompt, "early": in.Early && a.Early})
+		"args": a.Resume, "model": h.Model, "effort": h.Effort, "permission": in.Permission, "prompt": in.Prompt, "early": in.Early && a.Early})
 	if send {
-		r = r.WithContext(context.WithValue(r.Context(), resumeSendKey{}, h.Session))
+		r = r.WithContext(context.WithValue(r.Context(), resumeSendKey{}, resumeSend{session: h.Session, picked: picked}))
 	}
 	s.commandOnMachine(w, r, "POST /api/agents", "", body, s.launchAgent)
 }
@@ -102,6 +121,12 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 // resumeSendKey carries, to launchAgent, the session resume-send reopens:
 // its first message goes in only once resumedOn sees the pane run it.
 type resumeSendKey struct{}
+
+type resumeSend struct {
+	session string
+	picked  bool
+	daemon  bool // a remote Codex resume applies the picks through its daemon
+}
 
 // resumedOn waits, until until, for pane, reopened with a first message, to
 // be seen running native by what runs there now: herdr's agent_session, the

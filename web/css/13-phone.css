@@ -47,8 +47,8 @@
   :is(.proj-cols, .pa-overview) { grid-template-columns: minmax(0, 1fr); row-gap: 32px; }
 
   /* The composer's picks name what is picked, in the little room there is. */
-  :is(#composer, #v-new) .cbar .pick.chip { padding: 0 5px; }
-  :is(#composer, #v-new) .cbar .pick.chip .pc { display: none; }
+  :is(#composer, #x-composer, #v-new) .cbar .pick.chip { padding: 0 5px; }
+  :is(#composer, #x-composer, #v-new) .cbar .pick.chip .pc { display: none; }
   #composer .ctx-ring.no-pct { display: none; }
 }
 @media (max-width: 540px) {

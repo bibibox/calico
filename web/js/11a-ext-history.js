@@ -48,6 +48,7 @@
     _lastExtRenderAt = _lastHistRenderAt = _lastExtOkAt = _lastHistOkAt = 0;
     sessionPick = null;
     releasedPanes.clear();
+    sessionDrafts.resume.clear();
     sidAliases.clear();
     dropTranscriptKeyCaches();
   }
@@ -290,6 +291,15 @@
     const o = id.startsWith("h:") ? hist.find((x) => x.id === id.slice(2)) : id.startsWith("s:") ? null : ext.find((x) => x.id === id);
     return sidOf(o) || "x:" + id;
   }
+  function currentHistory() {
+    return extCur?.startsWith("h:") ? getHistIndex().byId.get(extCur.slice(2)) : null;
+  }
+  // A pick belongs to this stay in history. No permission choice survives another
+  // clock-out, even if the history record keeps its id.
+  function resumePicks(h) {
+    const picked = h && sessionDrafts.resume.get(h.id);
+    return picked && picked.ended === h.ended && actsOf(h).resume_settings ? picked.input : null;
+  }
   function renderHistHead(hid, ref = null) {
     xComposer?.syncScope(); // its record (and so its conversation) may have just landed
     const h = ref ? null : hist.find((x) => x.id === hid);
@@ -299,7 +309,8 @@
     const xKindEl = $("#x-kind");
     if (xKindEl) {
       if (rec && rec.kind) {
-        const hb = renderEngineModelBadge({ kind: rec.kind, model: rec.model, effort: rec.effort, machine: rec.machine || "", allowCatalogDefault: false, className: "eng-meta-sm" });
+        const badge = actsOf(h).resume_settings ? { kind: rec.kind } : rec;
+        const hb = renderEngineModelBadge({ kind: badge.kind, model: badge.model, effort: badge.effort, machine: rec.machine || "", allowCatalogDefault: false, className: "eng-meta-sm" });
         xKindEl.classList.add("is-eng-badge");
         xKindEl.innerHTML = hb.html;
         xKindEl.title = hb.tip || engineDisplayName(rec.kind);
@@ -330,10 +341,11 @@
     syncRemindBell($("#x-remind"), extRemindSrc());
     syncExtArchive();
     $("#x-composer").hidden = !offDuty;
-    if (offDuty) {
-      $("#x-input").placeholder = tx("ext.resumePh", "发消息继续…");
-      $("#x-hint").textContent = tx("ext.resumeOnSend", "发送时自动恢复原会话");
-    }
+    $("#x-resume-hint").hidden = !offDuty;
+    $("#x-hint").hidden = offDuty;
+    xInput.syncMode?.();
+    if (offDuty) xInput.placeholder = agentInputPlaceholder(h.kind);
+    syncResumePicks(offDuty ? h : null);
     $("#x-working").hidden = true;
   }
   // The history page's read of its log (openHist), let go on leaving it (closeExt).
@@ -420,10 +432,10 @@
   // op: text's delivery (00b), as the history page's composer sent it. Its message not in (refused, or nobody can
   // tell) is thrown back to that composer once all else here is done, restoreKey the conversation the answer named,
   // where it puts back draft and files as written (bindComposer); an early one settles later (the answer's later).
-  async function resumeHist(h, text = "", op = "") {
+  async function resumeHist(h, text = "", op = "", picks = null) {
     const acts = actsOf(h), c = histCmd(h), hub = c.hub, action = text ? "resume-send" : "resume";
     if (!acts.resume || (text && acts.send !== "resume")) throw new Error(tx("detail.cantSend", "这个会话现在不能从这里发送；草稿会保留"));
-    const input = { label: histName(h).slice(0, 40), prompt: text };
+    const input = { label: histName(h).slice(0, 40), prompt: text, ...picks };
     const early = !!text && !!acts.early && hub === null;
     let r, fail = null; // fail: the message did not go in, or nobody can tell
     try {
@@ -2374,7 +2386,11 @@
     if (ref || extCur?.startsWith("h:")) return renderHistHead(extCur.slice(2), ref);
     xComposer?.syncScope(); // the list may have just named its conversation
     $("#x-tag").textContent = tx("ext.readonly", "只读");
-    $("#x-input").placeholder = tx("ext.inputPh", "发消息给它，它会在原来的窗口里接着做…");
+    xInput.syncMode?.();
+    xInput.placeholder = tx("ext.inputPh", "发消息给它，它会在原来的窗口里接着做…");
+    $("#x-resume-hint").hidden = true;
+    $("#x-hint").hidden = false;
+    syncResumePicks(null);
     $("#x-takeover").textContent = tx("ext.takeover", "一键接管");
     $("#x-takeover").className = "btn ghost small";
     $("#x-composer").hidden = true;
@@ -2450,18 +2466,23 @@
   // fails comes back to the conversation it was written for, never resent anywhere else.
   // op: the message's delivery (00b), taken as the user sent it; a note (a held message's own word) shows as ever.
   // Its session links go by ID to an agent of this Hub (withSessionIDs).
-  xComposer = bindComposer($("#x-composer"), $("#x-input"), async (text, { h, e, op }) => {
-    if (h) return withSessionIDs(text, (t) => resumeHist(h, t, op), h);
+  const xInput = composerEditor($("#x-input"), { want: () => actsOf(currentHistory()).send === "resume" });
+  xComposer = bindComposer($("#x-composer"), xInput, async (text, { h, e, op, picks }) => {
+    if (h) return withSessionIDs(text, (t) => resumeHist(h, t, op, picks), h);
     if (!e) throw new Error(tx("ext.sessionEndedErr", "这个会话已经结束了"));
     if (actsOf(e).send !== "external") throw new Error(tx("detail.cantSend", "这个会话现在不能从这里发送；草稿会保留"));
     const r = await withSessionIDs(text, (t) => sessionCommand(extCmd(e), "external-send", { text: t }, op), e);
     if (r.note) toast(r.note, "attn");
   }, () => { // files go to the computer it runs (or ran) on, its linked Hub's tagged so (loadHubList)
-    const e = extCur?.startsWith("h:") ? hist.find((x) => x.id === extCur.slice(2)) : ext.find((x) => x.id === extCur);
+    const e = currentHistory() || ext.find((x) => x.id === extCur);
     return e?.machine || "";
   }, { drafts: sessionDrafts, scope: () => (view === "ext" && extCur ? extDraftScope(extCur) : ""),
-    beforeSend: () => view === "ext" && !!extCur && (extCur.startsWith("h:")
-      ? { h: asSent(hist.find((x) => x.id === extCur.slice(2))), op: newOpId() } : { e: asSent(ext.find((x) => x.id === extCur)), op: newOpId() }) });
+    beforeSend: () => {
+      if (view !== "ext" || !extCur) return false;
+      const h = currentHistory();
+      return extCur.startsWith("h:") ? { h: asSent(h), picks: resumePicks(h), op: newOpId() }
+        : { e: asSent(ext.find((x) => x.id === extCur)), op: newOpId() };
+    } });
   function closeExt() { leaveChatFeed($("#x-thread")); histRead?.abort(); histRead = null; }
   const handleSideWorkerClick = (ev) => {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;

@@ -5,6 +5,9 @@
     const fw = th?._msgs?.length ? th._forkWait : null;
     if (fw != null && actsOf(v).fork && v.session && (!fw || fw === v.session)) th._redraw?.();
   }
+  function agentInputPlaceholder(kind) {
+    return tx("detail.inputKindPh", "给 {kind} 发消息…", { kind: KIND_LABEL[kind] || kind });
+  }
   function renderHead() {
     const v = find(current);
     renderPaneQuestions(v);
@@ -107,7 +110,7 @@
       syncStartupTask($("#thread"), curW?.task);
       redrawOnLiveChange($("#thread")); // the pane's status may be the last word on a turn the live stream already ended
     }
-    const ph = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Calico 的终端里输入…") : isKnown ? tx("detail.inputKindPh", "给 {kind} 发消息…", { kind: KIND_LABEL[dispKind] || dispKind }) : tx("detail.inputShellPh", "输入命令…");
+    const ph = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Calico 的终端里输入…") : isKnown ? agentInputPlaceholder(dispKind) : tx("detail.inputShellPh", "输入命令…");
     const inp = paneInputEl();
     // Its conversation as listed now: another (/new, a reused pane) parks this one's draft and shows its own.
     paneComposer?.syncScope();
@@ -345,23 +348,31 @@
   const RUN_REST = ["idle", "done", "error"];
   var runSwitch = ""; // the pane being reopened (11a leaves its page be)
   function syncRunPicks(v, force = false) {
-    const mSel = $("#d-run-model"), eSel = $("#d-run-effort"), pSel = $("#d-run-perm");
-    if (!mSel || !eSel || !pSel) return;
     const how = view === "pane" ? actsOf(v).model || "" : "", kind = normModelKind(v?.kind);
     const info = how && modelInfoResolved[kind + "@"], [model, effort] = resolveWorkerRunTuple(v, null, null) || ["", ""];
     if (how && !info) modelsFor(kind, "", { passive: true }).then((i) => { if (hasModelCatalog(i) && current === v.pane_id) syncRunPicks(find(current)); }, () => {});
     const off = runSwitch === current || (how === "reopen" && !RUN_REST.includes(effectiveAgentStatus(v)));
     const perms = (how && actsOf(v).permissions) || [], perm = v?.perm || "";
-    const key = how ? [current, how, model, effort, perm, perms.length, off, copyLang(), info?.models?.length].join("|") : "";
+    fillRunPicks("d", { kind, info, model, effort, perm, perms, off, force, id: how && current });
+  }
+  // The same three controls for a running session and a draft that will reopen one.
+  // A loaded Codex thread only accepts concrete values, just like a running pane.
+  function fillRunPicks(prefix, { kind, info, model, effort, perm, perms, off = false, force = false, id }) {
+    const [mSel, eSel, pSel] = runSelectors(prefix);
+    if (!mSel || !eSel || !pSel) return;
+    const resume = prefix === "x";
+    const key = id ? [id, kind, model, effort, perm, perms, off, copyLang(), info?.models?.length].join("|") : "";
     if (!force && mSel._key === key) return;
     mSel._key = key;
     for (const sel of [mSel, eSel, pSel]) if (pickOpen === sel) closePick();
     const { effs, html } = info ? launchEffortOptions(info, kind, model) : { effs: [], html: "" };
-    const own = (h, val, name) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val ? h.replace(/<option value="".*?<\/option>/s, "") : h);
+    const own = (h, val, name) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val && (!resume || kind === "codex") ? h.replace(/<option value="".*?<\/option>/s, "") : h);
     const models = info ? launchModelOptions(info) : "";
     mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model);
     eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort);
-    pSel.innerHTML = (perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : tx("nc.permDefault", "默认权限"))}</option>`)
+    const keep = resume && kind === "codex" ? tx("ext.resumePerm", "不指定权限") : tx("nc.permDefault", "默认权限");
+    const mode = perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : keep;
+    pSel.innerHTML = (resume ? `<option value="">${esc(keep)}</option>` : perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(mode)}</option>`)
       + launchPermOptions(perms, kind);
     mSel.value = model;
     eSel.value = effort;
@@ -394,16 +405,20 @@
     }
     return true;
   }
+  function effortAfterModelChange(info, kind, model, effort, live) {
+    const effs = effortsFor(info, kind, model);
+    if (!effort || effs.includes(effort)) return effort;
+    return live ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
+  }
   async function switchRun(model, effort, perm) {
     const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind), info = modelInfoResolved[kind + "@"] || {};
-    const was = resolveWorkerRunTuple(v, null, null) || ["", ""], effs = effortsFor(info, kind, model);
-    // One the new model doesn't take: a new run starts on its own default, a live one needs it named.
-    if (model !== was[0] && effort && !effs.includes(effort)) effort = how === "live" ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
+    const was = resolveWorkerRunTuple(v, null, null) || ["", ""];
+    if (model !== was[0]) effort = effortAfterModelChange(info, kind, model, effort, how === "live");
     const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) || perm === "read-only" ? perm : ""; // read-only: a Codex's, not offered but still taken
     // All of it, whichever was picked: the terminal may have moved on from what this page shows.
     const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
       tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm, kind) : run;
-    const risky = moved && ["bypassPermissions", "full-access"].includes(perm);
+    const risky = moved && riskyPermission(perm);
     if (how === "reopen" && kind === "claude" && moved && !risky && model === was[0] && effort === was[1]
       && await cyclePerm(v, src, perm)) return;
     const c = paneCmd(v);
@@ -441,7 +456,45 @@
       syncRunPicks(find(current), true);
     }
   }
-  for (const id of ["#d-run-model", "#d-run-effort", "#d-run-perm"]) $(id)?.addEventListener("change", () => switchRun($("#d-run-model").value, $("#d-run-effort").value, $("#d-run-perm").value));
+  function riskyPermission(perm) { return ["bypassPermissions", "full-access", "bypass"].includes(perm); }
+  function runSelectors(prefix) {
+    return ["model", "effort", "perm"].map((key) => $("#" + prefix + "-run-" + key));
+  }
+  function bindRunPicks(prefix, change) {
+    const selectors = runSelectors(prefix);
+    for (const sel of selectors) sel?.addEventListener("change", () => change(...selectors.map((s) => s.value)));
+  }
+  bindRunPicks("d", switchRun);
+
+  // On a history page, only the draft changes. Its first send takes the picks.
+  function syncResumePicks(h, force = false) {
+    const settings = actsOf(h).resume_settings, kind = normModelKind(h?.kind);
+    const info = settings?.model && modelInfoResolved[kind + "@"];
+    if (settings?.model && !info) modelsFor(kind, "", { passive: true }).then((i) => {
+      if (hasModelCatalog(i) && currentHistory()?.id === h.id) syncResumePicks(currentHistory());
+    });
+    const picked = resumePicks(h);
+    fillRunPicks("x", { id: settings && h.id, kind, info, force, model: picked?.model ?? h?.model ?? "",
+      effort: picked?.effort ?? h?.effort ?? "", perm: picked?.permission || "", perms: settings?.permissions || [] });
+  }
+  async function changeResumePicks(model, effort, permission) {
+    const h = currentHistory();
+    if (!actsOf(h).resume_settings) return;
+    const kind = normModelKind(h.kind), was = resumePicks(h);
+    if (model !== (was?.model ?? h.model ?? "")) effort = effortAfterModelChange(modelInfoResolved[kind + "@"] || {}, kind, model, effort, kind === "codex");
+    if (permission !== was?.permission && riskyPermission(permission)) {
+      const ok = await askUser({ icon: "shield", danger: true,
+        title: tx("detail.runConfirm", "换成「{name}」？", { name: launchPermLabel(permission, kind) }),
+        warn: tx("detail.runPermRisky", "之后它改文件、执行命令都不再问你，风险高。"),
+        text: [tx("ext.resumeOnSend", "发送时自动恢复原会话")], ok: tx("detail.runOkRisky", "仍要切换") });
+      const now = currentHistory();
+      if (now?.id !== h.id || now.ended !== h.ended) return;
+      if (!ok) return syncResumePicks(now, true);
+    }
+    sessionDrafts.resume.set(h.id, { ended: h.ended, input: { model, effort, permission } });
+    syncResumePicks(h);
+  }
+  bindRunPicks("x", changeResumePicks);
 
   // ───────────────────────────── one agent: streams
   const TERM_SCROLLBACK = 600;

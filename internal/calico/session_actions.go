@@ -51,6 +51,8 @@ type sessionActions struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Resume: the launch args that reopen it in a pane (resumeArgs).
 	Resume []string `json:"resume,omitempty"`
+	// Picks accepted with the first message only, before the session runs.
+	ResumeSettings *launchActions `json:"resume_settings,omitempty"`
 }
 
 const (
@@ -250,6 +252,9 @@ func endedActions(h *Ended, personal bool) *sessionActions {
 		k := canonicalSessionKind(h.Kind)
 		if h.Reason == "off_duty" && h.Machine == "" && slices.Contains(agentKinds, k) {
 			a.Send = sendResume
+			if personal {
+				a.ResumeSettings = launchActionsOf(k, nil, true, h.ForkedFrom == nil)
+			}
 		}
 		a.Early = h.Machine == "" && (k == "claude" || k == "codex")
 	}

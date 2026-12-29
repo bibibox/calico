@@ -2209,14 +2209,17 @@
     host.className = "cm-input";
     host.hidden = true;
     ta.after(host);
-    const ph = document.createElement("span");
+    // A draft's EditorState can move between the pane and its history. Its extensions
+    // must follow the view displaying it, including the placeholder and input events.
+    const ph = host._placeholder = document.createElement("span");
+    const editorHost = (view) => view.dom?.parentElement || host;
     const cm = CalicoCM.mount(host, {
-      placeholder: () => ph,
+      placeholder: (view) => editorHost(view)._placeholder,
       pasteLabel: ({ lines, chars }) => (lines >= 10
         ? tx("detail.pastedLines", "[粘贴了 {n} 行]", { n: lines })
         : tx("detail.pastedChars", "[粘贴了 {n} 字]", { n: chars })),
       citePill: (label, target) => composerCitePill(label, target, hash),
-      onChange: () => host.dispatchEvent(new Event("input", { bubbles: true })),
+      onChange: (view) => editorHost(view).dispatchEvent(new Event("input", { bubbles: true })),
     });
     // The textarea's placeholder (i18n, onboarding, a suggestion) is the editor's, and its accessible name as it was the
     // textarea's (CodeMirror's own placeholder is hidden from assistive tech).
@@ -5347,7 +5350,7 @@
       if (own && own === endEl.closest?.("#thread .msg, #x-thread .msg")) {
         const ext = !!own.closest("#x-thread"), form = ext ? $("#x-composer") : $("#composer");
         if (view !== (ext ? "ext" : "pane") || !form?.offsetParent) return null;
-        return { scope: "session", input: ext ? $("#x-input") : paneInput, rawText, range: stableRange, scrollEl: viewScroller(), key: `session|${location.hash}|${excerpt}` };
+        return { scope: "session", input: ext ? xInput : paneInput, rawText, range: stableRange, scrollEl: viewScroller(), key: `session|${location.hash}|${excerpt}` };
       }
 
       return null;
@@ -6485,6 +6488,7 @@
     bindCiteSuggest(superInputEl(), { form: $("#super-composer"), hash: true, active: () => view === "calico" });
     // An agent's pane of this Hub (in its editor; a shell's textarea takes `@` as typed, a linked Hub's IDs are its own).
     bindCiteSuggest(paneInputEl(), { form: $("#composer"), choose: true, active: () => view === "pane" && !!paneInputEl().editor && !find(current)?.hub });
+    bindCiteSuggest(xInput, { form: $("#x-composer"), choose: true, active: () => view === "ext" && !!xInput.editor && !currentHistory()?.hub });
 
     for (const b of $("#super-composer")?.querySelectorAll?.(".cite-mark") || []) {
       b.addEventListener("mousedown", (ev) => ev.preventDefault()); // the caret stays

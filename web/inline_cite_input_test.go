@@ -2017,10 +2017,12 @@ section6.then(async () => {
   let launch = null, sessions = [], listed = null, rev = 0;
   // This Hub's ended list as the page gets it: versioned, a new revision when it changes.
   const histAnswer = () => { if (listed !== sessions) { listed = sessions; rev++; } return json({ stream: "hist-a", revision: rev, sessions }); };
-  const E = createEnv({ lang: "zh", respond: (url) => (url === "/api/session/resume-send" || url === "/api/session/resume" ? launch.res : url === "/api/history" ? histAnswer() : null) });
+  const catalog = { models: [{ id: "opus", efforts: ["low", "high"] }, { id: "sonnet", efforts: ["medium", "high"] }] };
+  const E = createEnv({ lang: "zh", respond: (url) => (url === "/api/session/resume-send" || url === "/api/session/resume" ? launch.res : url === "/api/history" ? histAnswer()
+    : url === "/api/models?kind=claude" ? json(catalog) : null) });
   const { T } = E;
   const $x = (sel) => E.document.querySelector(sel);
-  // A resume names its history entry; the Hub rebuilds the rest (args, cwd, model), so the page sends only these.
+  // A resume names its history entry and optional picks; the Hub rebuilds its args and cwd.
   const resumed = (c) => { const { label, ...input } = c[2]; assert.equal(typeof label, "string"); return [c[0], c[1], input]; };
   const histTarget = (id) => ({ id, sid: "sid-" + id, machine: "", kind: "claude", session: "s-" + id });
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); E.flushRAF(); };
@@ -2032,13 +2034,26 @@ section6.then(async () => {
   const H = (id, extra = {}) => ({ id, kind: "claude", sid: "sid-" + id, session: "s-" + id, cwd: "/tmp", ended: "2026-12-14T03:00:00.000Z", ...extra });
   // Their actions as the Hub judges them (endedActions): each reopens by its own args; off duty here, a message does it, early.
   const ended = (id, x = {}) => ({ read: true, resume: ["--resume", "s-" + id], ...x });
-  const offHere = (id) => ({ reason: "off_duty", actions: ended(id, { early: true, send: "resume" }) });
+  const offHere = (id) => ({ reason: "off_duty", model: "opus", effort: "low", actions: ended(id, { early: true, send: "resume",
+    resume_settings: { model: true, effort: true, permissions: ["plan", "bypassPermissions"] } }) });
   T.setSessions({ hist: [H("h1", offHere("h1")), H("h2", { actions: ended("h2", { early: true }) }), H("h3", { reason: "off_duty", machine: "mac2", actions: ended("h3") })],
     ext: [{ id: "x9", kind: "codex", sid: "sid-x9", session: "s-x9", live: true, can_send: true, app: "Codex 桌面版", cwd: "/tmp", actions: { read: true, send: "external" } }] });
 
   await go("#/h/h1");
   assert.deepEqual([shown("#x-composer"), shown("#x-takeover"), $x("#x-note").textContent, $x("#x-tag").textContent], [true, false, "", "已下班"],
     "an own off-duty entry takes a message instead of the continue button and its note");
+  const picks = ["model", "effort", "perm"].map(k => $x("#x-run-" + k));
+  const pick = (i, v) => { picks[i].value = v; picks[i].dispatchEvent({ type: "change" }); };
+  assert.deepEqual([shown("#x-resume-hint"), shown("#x-hint"), ...picks.map(s => s.hidden)], [true, false, false, false, false]);
+  assert.deepEqual(picks.map(s => s.value), ["opus", "low", ""]);
+  pick(0, "sonnet");
+  assert.equal(picks[1].value, "", "the new model has no low effort");
+  pick(1, "high");
+  E.ctx.confirm = () => false;
+  pick(2, "bypassPermissions");
+  await settle();
+  assert.equal(picks[2].value, "", "declining a risky mode restores the draft's permission");
+  pick(2, "plan");
   for (const id of ["h2", "h3"]) {
     await go("#/h/" + id);
     assert.deepEqual([shown("#x-composer"), shown("#x-takeover"), $x("#x-tag").textContent], [false, true, "已结束"], id + ": other ended sessions keep the continue button");
@@ -2054,19 +2069,22 @@ section6.then(async () => {
 
   // Sent with a file still uploading, then the user moves on: it resumes h1 all the same and leaves them where they went.
   await go("#/h/h1");
+  assert.deepEqual(picks.map(s => s.value), ["sonnet", "high", "plan"], "settings follow the draft without starting anything");
+  assert.deepEqual(E.cmds(), []);
   let finish;
   const file = { name: "a.txt", uploading: true, done: new Promise((r) => { finish = r; }) };
   $x("#x-composer")._files.push(file);
   $x("#x-input").value = "接着跑";
   $x("#x-composer").dispatchEvent({ type: "submit" });
   await go("#/x/x9");
+  assert.deepEqual([shown("#x-resume-hint"), shown("#x-hint"), ...picks.map(s => s.hidden)], [false, true, true, true, true]);
   launch = ndjson();
   Object.assign(file, { uploading: false, path: "/tmp/a.txt" });
   finish();
   await settle();
   launch.line({ pane_id: "w5:p1", sid: "sid-h1", starting: true });
   await settle();
-  assert.deepEqual(E.cmds().map(resumed), [["resume-send", histTarget("h1"), { prompt: "接着跑\n\n附件：\n/tmp/a.txt", early: true }]],
+  assert.deepEqual(E.cmds().map(resumed), [["resume-send", histTarget("h1"), { prompt: "接着跑\n\n附件：\n/tmp/a.txt", model: "sonnet", effort: "high", permission: "plan", early: true }]],
     "the message resumes the entry it was sent from, never the page open once its file is up");
   assert.match(E.apiCalls.find((c) => c.url === "/api/session/resume-send").headers["X-Calico-Operation"], /^\d{13}\.[0-9a-f]{32}$/,
     "its first message is one delivery: its operation on the early ask");

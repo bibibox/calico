@@ -35,11 +35,13 @@ const (
 ` + sideChatClose + "\n\n"
 )
 
+const sideCodexPermission = "auto-review"
+
 // sideChatArgs are the permission flags a side chat always starts with, however it is reopened.
 func sideChatArgs(kind string) []string {
 	mode := "default"
 	if kind == "codex" {
-		mode = "auto-review"
+		mode = sideCodexPermission
 	}
 	args, _ := launchPermissionArgs(kind, mode)
 	return args

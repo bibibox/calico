@@ -217,6 +217,7 @@ var (
 	txFallback = regexp.MustCompile(`(^|[^\w$.])tx\("([^"\\]+)","(?:[^"\\\n]|\\.)*"([,)])`)
 	htmlTag    = regexp.MustCompile(`<[a-z](?:[^>"]|"[^"]*")*>`)
 	i18nAttr   = regexp.MustCompile(` data-i18n-(title|aria|placeholder)="([^"]*)"`)
+	i18nLabel  = regexp.MustCompile(`(<(?:span|button|div|p|label|h[1-6])\b[^<>]* data-i18n="([^"]+)"[^<>]*>)[^<>]+</`)
 )
 
 // zhKeys are the keys of i18n.js's Chinese dictionary, which English falls back on too.
@@ -246,8 +247,16 @@ func dropTxFallbacks(src []byte, zh map[string]bool) []byte {
 	})
 }
 
-// dropI18nAttrs takes out of the page the titles, labels and placeholders that i18n.js sets before it shows.
+// dropI18nAttrs leaves plain text labels, titles and placeholders to i18n.js,
+// which sets them before the page shows. Keep nested markup and unknown keys.
 func dropI18nAttrs(html []byte, zh map[string]bool) []byte {
+	html = i18nLabel.ReplaceAllFunc(html, func(label []byte) []byte {
+		m := i18nLabel.FindSubmatch(label)
+		if zh[string(m[2])] {
+			return append(slices.Clip(m[1]), '<', '/')
+		}
+		return label
+	})
 	return htmlTag.ReplaceAllFunc(html, func(tag []byte) []byte {
 		for _, m := range i18nAttr.FindAllSubmatch(tag, -1) {
 			if !zh[string(m[2])] {

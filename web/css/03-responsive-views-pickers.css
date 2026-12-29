@@ -1915,8 +1915,9 @@ mark.mem-hl {
 }
 
 /* talking to an agent outside herdr */
-#v-ext .composer { padding-bottom: 6px; }
+#v-ext .composer:has(> #x-resume-hint[hidden]) { padding-bottom: 6px; }
 #x-composer .x-hint { font-size: 12px; padding-left: 8px; }
+#x-resume-hint { font-size: 12px; margin: 0 0 6px 4px; }
 
 /* settings: one card per topic */
 .settings { display: grid; gap: 14px; }

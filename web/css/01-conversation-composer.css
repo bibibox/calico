@@ -4601,12 +4601,12 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cbox textarea { field-sizing: content; width: 100%; height: auto; }
 .composer textarea:hover, .composer textarea:focus { border-color: transparent; box-shadow: none; }
 /* The composers' CodeMirror stand-in (composerEditor in 20-input-menus-boot.js): the textarea's box and type. */
-:is(#super-composer, #composer, #nc-composer) .cm-input .cm-editor { max-height: 40vh; max-height: 40dvh; min-height: 44px; font-size: 14px; line-height: 1.5; }
-:root[data-text="large"] :is(#super-composer, #composer, #nc-composer) .cm-input .cm-editor { font-size: 16px; }
-:is(#super-composer, #composer, #nc-composer) .cm-input .cm-scroller { min-height: 0; overflow-y: auto; }
-:is(#super-composer, #composer, #nc-composer) .cm-input .cm-content { padding: 12px 16px 4px; }
-:is(#super-composer, #composer, #nc-composer) .cm-input .cm-placeholder { color: var(--fg-3); opacity: 1; font-weight: 400; }
-:is(#super-composer, #composer, #nc-composer) .cm-input .cm-paste-fold { color: var(--fg-2); }
+:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { max-height: 40vh; max-height: 40dvh; min-height: 44px; font-size: 14px; line-height: 1.5; }
+:root[data-text="large"] :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { font-size: 16px; }
+:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-scroller { min-height: 0; overflow-y: auto; }
+:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-content { padding: 12px 16px 4px; }
+:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-placeholder { color: var(--fg-3); opacity: 1; font-weight: 400; }
+:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-paste-fold { color: var(--fg-2); }
 .cm-cite a.cite-pill { pointer-events: none; } /* shown, not followed, while being written */
 .msg-suggest-row { display: flex; align-items: center; margin-top: 11px; min-width: 0; max-width: 100%; }
 .msg-suggest {

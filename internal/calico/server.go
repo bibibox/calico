@@ -1557,7 +1557,7 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		Args   []string `json:"args"`
 		Model  string   `json:"model"`  // "" = the agent's own default
 		Effort string   `json:"effort"` // likewise
-		// A fresh start's own permission mode (launchPermissions); "" = the agent's setting.
+		// A fresh start's or resume-send's permission mode; "" = the agent's setting.
 		Permission string `json:"permission"`
 		Early      bool   `json:"early"`     // local Codex / Claude Code: the pane first (earlyLaunchReply)
 		Scratch    bool   `json:"scratch"`   // no cwd: a new folder of its own (newScratchDir)
@@ -1580,8 +1580,10 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "unsupported agent kind"})
 		return
 	}
+	// Only resumeEnded may pair a picked permission mode with resume args.
+	resumed, _ := r.Context().Value(resumeSendKey{}).(resumeSend)
 	perm, ok := launchPermissionArgs(kind, body.Permission)
-	if !ok || (body.Permission != "" && len(body.Args) > 0) {
+	if !ok || (body.Permission != "" && len(body.Args) > 0 && resumed.session == "") {
 		writeJSON(w, 400, map[string]any{"error": "unsupported permission mode"})
 		return
 	}
@@ -1658,6 +1660,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	side := resume && s.sideChatOrigin(kind, native, "") != nil
 	if side {
 		perm = sideChatArgs(kind)
+		if kind == "codex" && resumed.session != "" {
+			body.Permission, resumed.picked = sideCodexPermission, true
+		}
 		if strings.TrimSpace(body.Prompt) != "" {
 			body.Prompt = s.sideChatText(kind, native, body.Prompt)
 		}
@@ -1670,7 +1675,7 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	run := agentRun{canon: kind, plugin: plugin, name: body.Name, cwd: cwd, label: label, prompt: body.Prompt, perm: body.Permission,
 		launch: launch, fresh: fresh, born: fresh || s.continuesCalicoBorn(body.Args), id: id}
 	if resume {
-		run.resumed, _ = r.Context().Value(resumeSendKey{}).(string)
+		run.resumed = resumed
 	}
 	if !fresh && plugin == nil {
 		run.fork = s.forkBranchOf(kind, body.Args, cwd, launch.model, launch.effort)
@@ -1701,7 +1706,7 @@ type agentRun struct {
 	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
 	aside            func(why error) string // set where nothing else can run fork: tells why it went back to history (forkAsideMsg)
 	id               *launchSID             // its sid, reserved by the caller, which settles it
-	resumed          string                 // the session resume-send reopens: its first task waits for resumedOn
+	resumed          resumeSend             // the session resume-send reopens: its first task waits for resumedOn
 }
 
 // runAgent starts a and hands it its first task, answering through reply:
@@ -1723,11 +1728,20 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 			paneID, wsID, err = s.startCustomCommandAgentWithPrompt(ctx, "", a.canon, a.launch.tuiOverride(a.plugin), a.name, a.cwd, a.label, a.launch.flags, task)
 		}
 	} else {
-		paneID, wsID, rebound, err = s.startAgentWithAnchor(ctx, "", a.canon, a.name, a.cwd, a.label, a.launch.flags, task, startAgentAnchor{fresh: a.fresh, born: a.born})
+		anchor := startAgentAnchor{fresh: a.fresh, born: a.born, resumeSend: &a.resumed}
+		paneID, wsID, rebound, err = s.startAgentWithAnchor(ctx, "", a.canon, a.name, a.cwd, a.label, a.launch.flags, task, anchor)
 	}
-	if paneID != "" {
+	// The daemon can still have this thread loaded and ignore the resume flags.
+	// Record the picks only once the thread accepts them.
+	updateThread := a.resumed.daemon
+	rememberRun := func() {
 		s.herdr.RememberRun(paneID, a.launch.model, a.launch.effort)
 		s.herdr.RememberPerm(paneID, a.perm)
+	}
+	if paneID != "" {
+		if !updateThread {
+			rememberRun()
+		}
 		if a.born {
 			// Plugins, engine overrides and bridges start without the native
 			// path's early mark; their preparePaneLaunch has cleared the reused pane's.
@@ -1770,8 +1784,8 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 	} else if task != "" {
 		// A fresh agent takes a few seconds before it takes input.
 		for wait := time.Now().Add(20 * time.Second); ; {
-			if a.resumed != "" {
-				if why := s.resumedOn(ctx, a.canon, paneID, a.resumed, a.id, wait); why != "" {
+			if a.resumed.session != "" {
+				if why := s.resumedOn(ctx, a.canon, paneID, a.resumed.session, a.id, wait); why != "" {
 					err = errors.New(why)
 					break
 				}
@@ -1781,6 +1795,16 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 					err = errors.New(why)
 					break
 				}
+			}
+			if updateThread {
+				src := &forkSrc{session: a.resumed.session, cwd: a.cwd}
+				if err = s.setCodexRun(ctx, src, a.launch.model, a.launch.effort, a.perm); err != nil {
+					err = fmt.Errorf("未能应用所选的 Codex 设置：%w", err)
+					break
+				}
+				rememberRun()
+				updateThread = false
+				continue // the RPC could take seconds: check the pane and its input once more
 			}
 			opSending(ctx)
 			err = s.herdr.Prompt(ctx, paneID, task)
@@ -2089,8 +2113,15 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		// app") while its prompt vanishes. Join the daemon as a fresh launch
 		// does; its flags are global, so they go before the resume subcommand.
 		if i := len(launchArgs) - 2; i >= 0 && launchArgs[i] == "resume" {
-			head, _ := s.freshNativeLaunch(ctx, herdrKind, slices.Clone(launchArgs[:i]))
-			launchArgs = append(head, launchArgs[i:]...)
+			remote, _ := s.freshNativeLaunch(ctx, herdrKind, nil)
+			head := launchArgs[:i]
+			if len(remote) != 0 && anchor.resumeSend != nil && anchor.resumeSend.picked {
+				// Remote resume rejects permission flags and may ignore model
+				// flags. runAgent applies all picks before the first prompt.
+				anchor.resumeSend.daemon = true
+				head = nil
+			}
+			launchArgs = slices.Concat(head, remote, launchArgs[i:])
 		}
 	}
 	if machine == "" && herdrKind == "claude" {

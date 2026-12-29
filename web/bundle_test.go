@@ -634,6 +634,11 @@ func TestServedFilesLeaveTextToTheDictionary(t *testing.T) {
 	if len(zh) < 3000 || zh["Weekly"] || zh["周额度"] {
 		t.Fatalf("%d keys, the Chinese dictionary's alone wanted", len(zh))
 	}
+	const hint = `<div class="muted" data-i18n="ext.resumeOnSend" hidden>发送时自动恢复原会话</div>`
+	const keep = `<span data-i18n="no.such.key">说明</span><button data-i18n="common.retry"><b>重试</b></button>`
+	if got := string(dropI18nAttrs([]byte(hint+keep), zh)); got != strings.Replace(hint, "发送时自动恢复原会话", "", 1)+keep {
+		t.Fatalf("static labels: %s", got)
+	}
 	src := `out.push(tx("common.retry", "重试"), tx("side.unreadCount", "{n} 条未读", { n: 6 }), tx("common.retry", "另一种写法"));
 out.push(tx("no.such.key", "自己的 \"文案\""), obj.tx("common.retry", "重试"), 'tx("no.such.key","重试")', tx("no.such.key", "{n} 个", { n: tx("common.retry", "重试") }));
 `

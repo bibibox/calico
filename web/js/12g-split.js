@@ -122,7 +122,7 @@
 
   function splitAddQuote(raw) {
     const el = view === "pane" && find(current)?.is_agent && curMode() === "chat" ? paneInputEl()
-      : view === "ext" ? $("#x-input") : null;
+      : view === "ext" ? xInput : null;
     if (!el || el.form?.hidden || el.disabled || el.readOnly) return false;
     (splitHost?.activate || activateSplit)(SPLIT_PAGE);
     quoteIntoDraft(el, raw);

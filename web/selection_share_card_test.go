@@ -701,7 +701,8 @@ function runSelectionRuntime(label, appSrc) {
   paneForm.offsetParent = {};
   byId["#composer"] = paneForm;
   byId["#x-composer"] = extForm;
-  byId["#x-input"] = extDraft;
+  byId["#x-input"] = { value: "" }; // the textarea is hidden behind the history editor
+  sandbox.xInput = extDraft;
   sandbox.paneInput = draft;
   sandbox.viewScroller = () => chatBg;
   sandbox.location = { hash: "#/p/w1:p1" };

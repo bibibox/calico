@@ -3971,7 +3971,7 @@
   // Unsent drafts of conversations, which #composer and #x-composer share (bindComposer's opts.drafts): each under its
   // sidOf on any page that shows it, live in the composer showing it (live: key → its putBack), else parked (map).
   // A page with no sid (a shell, an agent with none yet) keeps a draft of its own.
-  const sessionDrafts = SPLIT_PAGE ? window.frameElement.calicoSplit.drafts : { map: new Map(), live: new Map() };
+  const sessionDrafts = SPLIT_PAGE ? window.frameElement.calicoSplit.drafts : { map: new Map(), live: new Map(), resume: new Map() };
   // Panes an answer starting a conversation named (pane → sidKey on the Hub that answered): until the state lists one
   // as an agent, its page is that conversation's at once. The state's own listing takes over from then on.
   // Returns the draft scope of its page: that conversation's, else (a pane with none, as a failed start leaves)

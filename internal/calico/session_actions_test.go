@@ -131,7 +131,9 @@ func TestEndedActions(t *testing.T) {
 		want     string
 	}{
 		{"off duty here", Ended{Kind: "codex", Session: id, Reason: "off_duty"}, true,
-			`{"read":true,"early":true,"remind":true,"send":"resume","resume":["resume","` + id + `"]}`},
+			`{"read":true,"early":true,"remind":true,"send":"resume","resume":["resume","` + id + `"],"resume_settings":{"early":true,"echo":true,"model":true,"effort":true,"permissions":["auto","auto-review","full-access"]}}`},
+		{"side chat keeps its permissions", Ended{Kind: "claude", Session: id, Reason: "off_duty", ForkedFrom: &ForkOrigin{}}, true,
+			`{"read":true,"early":true,"remind":true,"send":"resume","resume":["--resume","` + id + `"],"resume_settings":{"early":true,"echo":true,"model":true,"effort":true}}`},
 		{"off duty elsewhere", Ended{Kind: "claude", Session: id, Machine: "mac", Reason: "off_duty"}, true,
 			`{"read":true,"remind":true,"resume":["--resume","` + id + `"]}`},
 		{"Antigravity, Calico's", Ended{Kind: "agy", Session: "c1"}, false,

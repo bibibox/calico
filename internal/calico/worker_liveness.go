@@ -29,9 +29,10 @@ type startAgentAnchor struct {
 	wsID       string
 	sessionID  string
 	resume     bool
-	fresh      bool // a user's new local terminal with no custom args (see freshNativeLaunch)
-	born       bool // its conversation is Calico's: fresh, or continuing one Calico started (Herdr.born)
-	statusLine bool // Calico's status line though not born: the router, whose window Claude reports
+	fresh      bool        // a user's new local terminal with no custom args (see freshNativeLaunch)
+	born       bool        // its conversation is Calico's: fresh, or continuing one Calico started (Herdr.born)
+	resumeSend *resumeSend // when joining Codex's daemon, report how to apply the picks
+	statusLine bool        // Calico's status line though not born: the router, whose window Claude reports
 }
 
 var (
