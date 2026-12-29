@@ -231,7 +231,7 @@ a.proj-row { text-decoration: none; padding-right: 50px; }
   border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg-3);
 }
 .proj-search:focus-within { border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
-.proj-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
+.proj-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
 .proj-fbtn { display: inline-flex; align-items: center; gap: 5px; }
 .proj-fbtn b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .proj-fbtn b:empty { display: none; }
