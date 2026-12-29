@@ -2220,8 +2220,8 @@
     }
     if (typeof closeSelectionBar === "function" && (view !== next || prevId !== id)) closeSelectionBar();
     if (prevView === "pane" || prevView === "ext") dropSessJumps(); // not boot's re-route
-    if (view === "ext" && (next !== "ext" || id !== extCur)) closeExt();
-    if (view === "pane" && (next !== "pane" || id !== current)) { resetPaneMode(); closeStream(); }
+    if (view === "ext" && (next !== "ext" || id !== extCur)) { clearSessionHead("x"); closeExt(); }
+    if (view === "pane" && (next !== "pane" || id !== current)) { clearSessionHead("d"); resetPaneMode(); closeStream(); }
     if (view === "auto" && next !== "auto") { clearInterval(autoTimer); clearMemoryHighlights(); disconnectInboxObserver(); }
     if (view === "devices" && next !== "devices") { clearInterval(devTimer); devTimer = 0; disconnectDevAgentsObserver(); }
     if (view === "prefs" && next !== "prefs") { stopPhrasePreview(); }

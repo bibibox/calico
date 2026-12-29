@@ -38,13 +38,11 @@
   }
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
-  // agents: how many sub-agents its step in hand, or else its last, waits for.
-  function planCardHTML({ todos, intro, stale }, going, agents) {
+  function planCardHTML({ todos, intro, stale }, going) {
     const says = {
       done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中"), pending: tx("md.stepTodo", "待办"),
       failed: tx("md.stepError", "阻塞或失败"), skipped: tx("worker.todoSkipped", "已跳过"),
     };
-    const active = todos.items.findIndex((it) => it.status === "active"), at = active < 0 ? todos.items.length - 1 : active;
     const time = ({ start, end, status }) => {
       if (!(start > 0)) return "";
       if (end > start) return `<time>${formatCompactDuration(end - start)}</time>`;
@@ -55,9 +53,9 @@
       + `<div class="tp-bar" aria-hidden="true">${todos.items.map((it) => `<i class="is-${it.status}"></i>`).join("")}</div>`
       + (intro ? `<p>${esc(intro)}</p>` : "")
       + (stale ? `<small>${esc(tx("run.planBefore", "你上一条消息之前的计划"))}</small>` : "") + "<ol>"
-      + todos.items.map((it, i) => `<li class="is-${it.status}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status])}">`
+      + todos.items.map((it) => `<li class="is-${it.status}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status])}">`
         + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : it.status === "failed" ? "!" : it.status === "skipped" ? "–" : "")
-        + `</span><span>${esc(it.title)}${agents && i === at ? `<button type="button" data-running>${esc(agentsRunning(agents))}</button>` : ""}</span>${time(it)}</li>`).join("") + `</ol></section>`;
+        + `</span><span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol></section>`;
   }
 
   // Let the native popover handle keyboard activation, Escape, and outside clicks. Only a visible running step ticks.
@@ -90,11 +88,6 @@
       removeEventListener("resize", placePlan);
     }
   });
-  planPanel?.addEventListener("click", (e) => {
-    if (!e.target.closest("[data-running]")) return;
-    planPanel.hidePopover();
-    openSessRunning(sessCardOf($("#thread")));
-  });
   function syncPlanChip(cards) {
     const html = cards?.plan || "";
     if (!planChip || !setHTML(planPanel, html)) return;
@@ -107,6 +100,9 @@
     }
     const { done, total, items } = cards.todos;
     const active = items.filter((it) => it.status === "active").length;
+    // Keep the full plan available to the renderer. The header describes only a current step.
+    planChip.hidden = !active || cards.stale;
+    if (planChip.hidden && isPopoverOpen(planPanel)) planPanel.hidePopover();
     const activeTitle = cards.planLabel;
     planChip.title = tx("run.progress", "任务进度") + " · " + activeTitle;
     planChip.setAttribute("aria-label", planChip.title + " " + done + "/" + total);
@@ -158,11 +154,16 @@
     const todo = !!plan && plan.todos.done < plan.todos.total;
     if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
       cards.todos = plan.todos;
+      cards.stale = plan.stale;
       cards.planLabel = plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : plan.todos.activeTitle;
-      cards.plan = planCardHTML(plan, going && !live.isBlocked && !plan.stale, going ? 0 : agents);
+      cards.plan = planCardHTML(plan, going && !live.isBlocked && !plan.stale);
     }
     if (!going) {
-      const run = runningBehind(el), says = [countRunning("run.cmd", "1 个后台命令运行中", "{n} 个后台命令运行中", run.cmds), agentsRunning(Math.max(0, run.agents - (cards.plan ? agents : 0)))];
+      // The header has closed its plan. Its agents remain reachable on the reply's background row.
+      // The overview counts all turns and can lag the current turn's own list.
+      const run = runningBehind(el);
+      const says = [countRunning("run.cmd", "1 个后台命令运行中", "{n} 个后台命令运行中", run.cmds),
+        agentsRunning(Math.max(run.agents, cards.plan ? agents : 0))];
       if (says.some(Boolean)) cards.running = `<button type="button" class="turn-running d-bg" data-seg-key="running" data-running>${esc(says.filter(Boolean).join(" · "))}</button>`;
     }
     for (const t of currentTasks(el)) {

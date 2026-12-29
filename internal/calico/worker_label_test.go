@@ -534,8 +534,8 @@ const cssSrc = bundle.readWebAppCSS();
 const appSrc = bundle.readWebAppJS();
 
 // Static markup & CSS checks
-assert.ok(htmlSrc.includes('id="d-worker-id"'), "web/index.html must include #d-worker-id subtitle element");
-assert.ok(cssSrc.includes(".d-meta > .d-worker-id"), "web/app.css must constrain .d-worker-id overflow");
+assert.match(htmlSrc, /id="d-info" popover[^]*?id="d-worker-id"[^]*?<a class="d-fork"/, "the title details include the worker's internal name");
+assert.match(cssSrc, /\.session-pop \{[^}]*overflow-wrap: anywhere;/, "long internal names wrap in the title details");
 
 function makeClassList() {
   const set = new Set();

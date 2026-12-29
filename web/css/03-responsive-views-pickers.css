@@ -103,7 +103,6 @@
   .back { display: inline-grid; }
   .d-head { padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); gap: 8px; }
   .seg button { padding: 0 9px; }
-  #detail .d-name > .kind, #detail .d-name > .tag { display: none; }
   .item, .nav-item { padding: 12px 10px; }
   .policy { grid-template-columns: 1fr; }
   .policy .pick { width: 100%; }
@@ -1446,7 +1445,7 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
 .ext-bar .btn { flex: none; }
 /* Nothing to say and no button: no bar. */
 .ext-bar:has(> p:empty):not(:has(> .btn:not([hidden]))) { display: none; }
-#v-ext .d-name .tag { font: 500 10.5px/1 var(--sans); color: var(--fg-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 2px 5px; margin-left: 6px; }
+#v-ext .d-title .tag { font: 500 10.5px/1 var(--sans); color: var(--fg-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 2px 5px; margin-left: 6px; }
 @media (max-width: 760px) {
   .ext-bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
 }
@@ -3317,9 +3316,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 
 /* The current plan, independent of the conversation's scroll position. */
 #d-plan-chip {
-  display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: min(28%, 252px); height: 30px;
-  padding: 0 9px; background: var(--st-tint); color: var(--fg); border: 0; border-radius: 8px;
-  font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+  display: inline-flex; flex: none; align-items: center; gap: 7px; max-width: min(35%, 340px); height: 34px;
+  padding: 0 7px; margin-right: 6px; background: transparent; color: var(--fg-2); border: 0; border-radius: 9px;
+  font: 450 12.5px/1.4 var(--sans); white-space: nowrap; cursor: pointer;
 }
 #d-plan-chip:is(:hover, [aria-expanded="true"]) { background: var(--st-tint-strong); }
 #d-plan-chip::before {
@@ -3348,10 +3347,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .turn-plan p { margin: 0 0 8px; color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; }
 .turn-plan small { display: block; margin: 0 0 7px; font-size: 12px; color: var(--fg-3); }
 .turn-plan time { flex: none; margin-left: auto; font-size: 12px; line-height: 21px; }
-.turn-plan li button { display: block; font-size: 12px; font-weight: 400; }
-:is(.turn-running, .turn-plan li button) { padding: 0; border: 0; background: none; color: var(--fg-3); font-family: inherit; text-align: left; cursor: pointer; }
+.turn-running { padding: 0; border: 0; background: none; color: var(--fg-3); font-family: inherit; text-align: left; cursor: pointer; }
 .turn-running { align-self: flex-start; font-size: 13px; line-height: 20px; }
-:is(.turn-running, .turn-plan li button):hover { color: var(--fg); }
+.turn-running:hover { color: var(--fg); }
 .turn-plan ol { margin: 0; padding: 0; list-style: none; color: var(--fg-2); }
 .turn-plan li { display: flex; align-items: flex-start; gap: 9px; padding: 6px 0; overflow-wrap: anywhere; }
 .turn-plan li:is(.is-done, .is-skipped) { color: var(--fg-3); }

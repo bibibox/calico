@@ -201,7 +201,7 @@
     if (btn) btn.hidden = true;
     if (s && input.placeholder === s.text) input.placeholder = s.ph;
   }
-  // Context usage beside the send button, for a self-built session only (the
+  // Context usage below the editor, for a self-built session only (the
   // scope of selfChat in drawThread): a ring and percent when Claude's own
   // status line reported its share (native) or the transcript names the
   // window, the bare token count otherwise, nothing without a report. The
@@ -242,7 +242,10 @@
     el.classList.toggle("no-pct", ratio < 0);
     el.querySelector(".used").setAttribute("stroke-dasharray", `${Math.min(Math.max(ratio, 0), 1) * 100} 100`);
     el.querySelector(".ctx-ring-lbl").textContent = label;
-    el.querySelector(".ctx-ring-tip").textContent = now + "\n" + compact;
+    const left = ratio < 0 ? "" : tx("detail.ctxRemaining", "剩余 {pct}%", {
+      pct: ratio > 0 && ratio < .01 ? ">99" : ratio > .99 && ratio < 1 ? "<1" : Math.max(0, 100 - Math.round(ratio * 100)),
+    });
+    el.querySelector(".ctx-ring-tip").textContent = [now, left, compact].filter(Boolean).join("\n");
     el.setAttribute("aria-label", tx("detail.ctxAria", "上下文用量 {label}", { label }));
     el.hidden = false;
   }
@@ -433,14 +436,19 @@
     echoCan = { now, back };
     if (paneEchoes.has(current) || paneQueues.has(current)) drawPaneEcho();
   }
-  // Messages of pane id's the Hub gave back (r: a stop's or a send-now's answer), which its agent had not taken:
-  // into its composer again.
-  function takeBackUnsent(id, r) {
-    const unsent = r?.unsent || [];
-    if (!unsent.length) return;
-    for (const t of unsent) dropPaneEcho(id, (paneEchoes.get(id)?.items || []).find((it) => it.text === t));
-    paneComposer.putBack(paneSid(id) || "p:" + id, unsent.join("\n\n"));
-    toast([tx("detail.unsentBack", "还没被取走的消息已放回输入框"), r.warning].filter(Boolean).join("\n"), "attn");
+  // A stop or send-now may give messages back after another session has taken the pane.
+  // Return them to the draft and echoes that were there at the time of the command.
+  function returnUnsentTo(id) {
+    const scope = paneSid(id) || "p:" + id, q = paneEchoes.get(id), binding = find(id)?.binding;
+    return (r) => {
+      const unsent = r?.unsent || [];
+      if (!unsent.length) return;
+      if (q && binding === find(id)?.binding && scope === (paneSid(id) || "p:" + id)) {
+        for (const t of unsent) dropPaneEcho(id, q.items.find((it) => it.text === t));
+      }
+      paneComposer.putBack(scope, unsent.join("\n\n"));
+      toast([tx("detail.unsentBack", "还没被取走的消息已放回输入框"), r.warning].filter(Boolean).join("\n"), "attn");
+    };
   }
   // Has the open pane's waiting messages taken now (all of them: neither agent takes one alone).
   async function sendQueuedNow() {
@@ -449,7 +457,8 @@
     echoBusy.add(id);
     drawPaneEcho();
     try {
-      takeBackUnsent(id, await sessionCommand(c, "send-now"));
+      const restore = returnUnsentTo(id);
+      restore(await sessionCommand(c, "send-now"));
     } catch (err) {
       toast(err.message, "attn");
     } finally {

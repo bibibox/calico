@@ -1874,11 +1874,12 @@
     const inputFocused = () => (input.hasFocus ? input.hasFocus() : document.activeElement === input);
     const hasUploading = () => !!(form._files || []).some((f) => f.uploading || (!f.path && !f.err));
     const syncBtn = () => {
-      const sending = isBusy();
+      const sending = isBusy(), typed = String(input.value || "").trim(), hasText = !!(typed || form._files?.length);
       if (opts.syncSendBtn) opts.syncSendBtn(sending);
-      else if (btn) btn.disabled = sending || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1";
-      form.classList?.toggle?.("has-text", !!(input.value || form._files?.length));
-      if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !String(input.value || "").trim() && hasUploading());
+      else if (btn) btn.disabled = sending || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1"
+        || (!!opts.allowEmpty && !hasText && !opts.allowEmpty());
+      form.classList?.toggle?.("has-text", hasText);
+      if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !typed && hasUploading());
     };
     const syncAfterTextChange = () => {
       growFn(input);
@@ -2008,7 +2009,7 @@
         toast(tx("up.waitUploading", "附件还在上传中，请稍候完成再发送"), "attn");
         return;
       }
-      if (!opts.allowEmpty && !draft.trim() && !curFiles.length) return;
+      if (!draft.trim() && !curFiles.length && !opts.allowEmpty?.()) return;
       const keepFocusOnSend = !!opts.keepFocusOnSend && (inputFocused() || (!!btn && document.activeElement === btn));
       let ctx;
       if (opts.beforeSend) {
@@ -2343,7 +2344,7 @@
       return find(s)?.machine ?? (at >= 0 ? s.slice(at + 1) : bang >= 0 ? s.slice(bang) : "");
     },
     // grow() sizes the textarea; the editor sizes itself (max-height in CSS).
-    { allowEmpty: true, drafts: sessionDrafts, scope: () => (view === "pane" && current ? paneSid(current) || "p:" + current : ""), grow: () => grow($("#input")),
+    { allowEmpty: () => curMode() !== "chat", drafts: sessionDrafts, scope: () => (view === "pane" && current ? paneSid(current) || "p:" + current : ""), grow: () => grow($("#input")),
       beforeSend: () => {
         if (!launchingPanes.has(current)) { const v = find(current); return { id: current, v: asSent(v), w: asSent(liveWorkerOf(v)), op: newOpId() }; }
         toast(tx("launch.notReady", "会话还在启动，就绪后再发送；草稿会保留"), "attn", { key: "launch-not-ready" });
@@ -2357,6 +2358,7 @@
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-menu]");
     const clickedMoreInterrupt = !!e.target.closest?.('#more-menu [data-act="interrupt"]');
+    const clickedStop = !!e.target.closest?.('#d-stop');
     const armingMoreInterrupt = !!(clickedMoreInterrupt && current && !isInterruptArmed("detail", cmdKey(paneCmd(find(current)))));
     const prevCalicoMenuOpen = calicoMenuOpen;
     $$(".menu").forEach((m) => {
@@ -2364,7 +2366,7 @@
         if (!m.hidden) m.hidden = true;
       }
     });
-    if (!clickedMoreInterrupt && $("#more-menu")?.hidden) disarmInterrupt("detail");
+    if (!clickedMoreInterrupt && !clickedStop && $("#more-menu")?.hidden) disarmInterrupt("detail");
     if (opener) {
       const m = $("#" + opener.dataset.menu);
       const willOpen = opener.dataset.menu === "calico-menu" ? !calicoMenuOpen : !!m?.hidden;
@@ -2387,10 +2389,8 @@
         syncNotebookVisibility();
       }
       const moreMenu = $("#more-menu");
-      if (moreMenu && !moreMenu.hidden) {
-        moreMenu.hidden = true;
-        disarmInterrupt("detail");
-      }
+      if (moreMenu) moreMenu.hidden = true;
+      disarmInterrupt("detail");
     }
   });
 
@@ -2503,7 +2503,10 @@
       if (act === "interrupt") {
         if (!actsOf(v).interrupt) return; // Ctrl-C only into a pane whose actions say interrupt
         const c = paneCmd(v); // the second click confirms this very run's
-        const sent = triggerArmedInterrupt("detail", btn, cmdKey(c), () => sendToTargetPane(c, "interrupt", {}).then((r) => takeBackUnsent(v.pane_id, r)), { replaceText: true });
+        const sent = triggerArmedInterrupt("detail", btn, cmdKey(c), () => {
+          const restore = returnUnsentTo(v.pane_id);
+          sendToTargetPane(c, "interrupt", {}).then(restore);
+        }, { replaceText: btn.id !== "d-stop" });
         if (!sent) {
           const m = btn.closest?.(".menu");
           if (m) m.hidden = false;

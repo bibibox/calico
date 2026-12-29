@@ -56,7 +56,7 @@ func (s *Server) getProjectDir(w http.ResponseWriter, r *http.Request) {
 	if s.node {
 		machine = ""
 	}
-	info, err := s.inspectProjectDir(r.Context(), machine, q.Get("path"))
+	info, err := s.inspectProjectPath(r.Context(), machine, q.Get("path"), q.Get("containing") == "1")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -131,6 +131,12 @@ func normalizeProjectDirIn(home, raw string) (string, error) {
 // The error is only for requests that can never name a directory (unknown
 // machine, relative path); anything about the directory itself is a status.
 func (s *Server) inspectProjectDir(ctx context.Context, machine, rawPath string) (projectDirInfo, error) {
+	return s.inspectProjectPath(ctx, machine, rawPath, false)
+}
+
+// A chat can start below its worktree root. Resolve the enclosing tree on the
+// owning machine only. Project bindings still require the exact directory.
+func (s *Server) inspectProjectPath(ctx context.Context, machine, rawPath string, containing bool) (projectDirInfo, error) {
 	h, err := s.lookupProjectDirHost(machine)
 	if err != nil {
 		return projectDirInfo{}, err
@@ -140,7 +146,7 @@ func (s *Server) inspectProjectDir(ctx context.Context, machine, rawPath string)
 		return projectDirInfo{}, err
 	}
 	if machine == "" {
-		return s.inspectLocalProjectDir(ctx, p), nil
+		return s.inspectLocalProjectDir(ctx, p, containing), nil
 	}
 	info := projectDirInfo{Machine: machine, Path: p, Display: tildeFor(h.home, p), Status: projectDirOffline}
 	if !h.online {
@@ -148,7 +154,7 @@ func (s *Server) inspectProjectDir(ctx context.Context, machine, rawPath string)
 	}
 	info.Status = projectDirUnavailable
 	if h.client != nil {
-		if got, ok := fetchNodeProjectDir(ctx, h.client, p); ok {
+		if got, ok := fetchNodeProjectDir(ctx, h.client, p, containing); ok {
 			got.Machine = machine
 			return got, nil
 		}
@@ -156,13 +162,28 @@ func (s *Server) inspectProjectDir(ctx context.Context, machine, rawPath string)
 	return info, nil
 }
 
+func enclosingWorktree(p string) string {
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return dir
+		}
+		if filepath.Dir(dir) == dir {
+			return p
+		}
+	}
+}
+
 // fetchNodeProjectDir asks a node about one of its own directories. Anything
 // but a well-formed answer (an older node's 404, a dropped tunnel) is false, so
 // the caller reports unavailable instead of guessing from the hub's own disk.
-func fetchNodeProjectDir(ctx context.Context, client *http.Client, p string) (projectDirInfo, bool) {
+func fetchNodeProjectDir(ctx context.Context, client *http.Client, p string, containing bool) (projectDirInfo, bool) {
 	ctx, cancel := context.WithTimeout(ctx, dirRemoteTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://node/api/project-dir?"+url.Values{"path": {p}}.Encode(), nil)
+	q := url.Values{"path": {p}}
+	if containing {
+		q.Set("containing", "1")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://node/api/project-dir?"+q.Encode(), nil)
 	if err != nil {
 		return projectDirInfo{}, false
 	}
@@ -193,7 +214,7 @@ func isProjectDirPath(p string) bool { return strings.HasPrefix(p, "/") && path.
 // every spelling of a directory yields one path, which is then written the way
 // people type it: under this machine's home spelling, and /tmp rather than
 // macOS's /private/tmp.
-func (s *Server) inspectLocalProjectDir(ctx context.Context, p string) projectDirInfo {
+func (s *Server) inspectLocalProjectDir(ctx context.Context, p string, containing bool) projectDirInfo {
 	info := projectDirInfo{Path: p, Display: tildeFor(s.home, p), Status: projectDirMissing}
 	resolved, err := filepath.EvalSymlinks(p)
 	if err != nil {
@@ -204,6 +225,9 @@ func (s *Server) inspectLocalProjectDir(ctx context.Context, p string) projectDi
 	}
 	if !isDir(resolved) {
 		return info
+	}
+	if containing {
+		resolved = enclosingWorktree(resolved)
 	}
 	name := s.projectDirNamer()
 	info.Path, info.Display = name(resolved)

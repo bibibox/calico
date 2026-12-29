@@ -343,6 +343,7 @@
     b.disabled = !on;
     syncRemindBell($("#x-remind"), extRemindSrc());
     syncExtArchive();
+    syncSessionHead("x", rec, rec?.kind, "", offDuty);
     $("#x-composer").hidden = !offDuty;
     $("#x-resume-hint").hidden = !offDuty;
     $("#x-hint").hidden = offDuty;
@@ -2241,6 +2242,7 @@
     // The transcript can arrive before its machine and directory are listed.
     syncReplyReference($("#x-thread"));
     if (!e) {
+      syncSessionHead("x", null, "", "", false);
       $("#x-status").textContent = gone ? tx("st.gone", "已退出") : tx("ext.connectingMachine", "正在连接那台电脑…");
       $("#x-status").className = "status " + (gone ? "ended" : "unknown");
       $("#x-takeover").disabled = true;
@@ -2261,6 +2263,7 @@
     const app = e.app || tx("ext.otherTerm", "另一个终端");
     // What it takes from here: messages where it runs, or a takeover into a herdr pane (stopping what runs it first).
     const acts = actsOf(e), canSend = acts.send === "external";
+    syncSessionHead("x", e, e.kind, !gone && e.live ? e.status : "", canSend && !gone);
     if (!e.live && !gone) {
       // A desktop app's conversation that is not running right now.
       $("#x-tag").textContent = canSend ? tx("ext.chatable", "可对话") : tx("ext.readonly", "只读");

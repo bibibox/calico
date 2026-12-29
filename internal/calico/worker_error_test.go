@@ -1698,7 +1698,7 @@ assert.equal(mainFilters.isSubstantiveUnread({ id: "e106", role: "event", ref: "
 {
   const name = "web/app.css", css = cssSrc;
   assert.ok(css.includes(".wd-meta { overflow: visible; }"), name + " must allow unclipped status dot halo in .wd-meta");
-  assert.ok(css.includes("#detail .d-meta { overflow: visible; }"), name + " must allow unclipped status dot halo in #detail .d-meta");
+  assert.match(css, /\.session-head > :is\(\.status, \.d-bg\) \{[^}]*overflow: visible;[^}]*margin-inline: 5px 9px;/, name + " keeps space for the status halo outside the clipped title");
   assert.ok(css.includes(".wd-meta > #wd-status > .dot.error"), name + " must reserve inline margin for .wd-meta halo dot");
   assert.ok(css.includes("@supports (overflow-clip-margin: 6px)"), name + " must progressively enhance overflow-clip-margin");
   const rpb = css.match(/\.router-pending-bar \{\n([\s\S]*?)\n\}/);

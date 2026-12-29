@@ -174,14 +174,16 @@ assert.deepEqual(old(user, half, user, plan("[>] c")), [[true, "先看一眼", "
 assert.equal(shown([user, half, user], off), "", "at rest");
 assert.equal(old(user, plan("[x] a"), user), "", "nothing left on it");
 for (const over of [words("final"), { ...words(), err_kind: "api" }]) assert.equal(old(user, half, over, user), "", "the turn was over");
-// Sub-agents it waits for are counted on the step in hand, and once.
+// Once the plan closes, all background agents remain reachable from the reply, counted once.
 row.background = true;
 c.ov = { commands: [{ status: "running" }, { status: "done" }], subagents: [{ status: "running" }, { status: "running" }] };
 const behind = (msgs, l) => { th._msgs = msgs; const x = cards(msgs, l); return [x.running.replace(/<[^>]*>/g, ""), x.plan.match(/data-running>([^<]*)/)?.[1]]; };
 assert.deepEqual(behind([user, words("final")], off), ["1 个后台命令运行中 · 2 个子 agent 运行中", undefined]);
-assert.deepEqual(behind([user, half, agent("running"), agent("running"), words("final")], off), ["1 个后台命令运行中", "2 个子 agent 运行中"]);
-assert.deepEqual(behind([user, half, agent("running"), words("final")], off), ["1 个后台命令运行中 · 1 个子 agent 运行中", "1 个子 agent 运行中"], "one of an earlier turn's too");
+assert.deepEqual(behind([user, half, agent("running"), agent("running"), words("final")], off), ["1 个后台命令运行中 · 2 个子 agent 运行中", undefined]);
+assert.deepEqual(behind([user, half, agent("running"), words("final")], off), ["1 个后台命令运行中 · 2 个子 agent 运行中", undefined], "one of an earlier turn's too");
 assert.deepEqual(behind([user, half, agent("running")], on), ["", undefined], "at work: its steps say so");
+c.ov = { subagents: [{ status: "running" }] };
+assert.deepEqual(behind([user, half, agent("running"), agent("running"), words("final")], off), ["2 个子 agent 运行中", undefined], "the chat can lead its overview, even with no commands");
 const sig = th._cardsSig;
 row.background = false;
 assert.ok(c.cardsSig(th) !== sig, "drawn again as that ends");

@@ -125,6 +125,9 @@ func TestProjectDirRemoteMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A chat in a subdirectory follows the worktree on the node, even when
+	// this Hub has an unrelated plain directory under the same name.
+	runProjectGit(t, nodeHome, "init", "-q", "-b", "main")
 	nodeAPI := httptest.NewServer((&Server{node: true, home: nodeHome}).NodeRoutes())
 	t.Cleanup(nodeAPI.Close)
 	oldAPI := httptest.NewServer(http.NotFoundHandler()) // a node from before /api/project-dir
@@ -142,6 +145,10 @@ func TestProjectDirRemoteMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got, err := srv.inspectProjectPath(context.Background(), "mac", "~/proj", true); err != nil ||
+		got.Path != nodeHome || got.Machine != "mac" || len(got.Worktrees) != 1 || got.Worktrees[0].Branch != "main" {
+		t.Fatalf("enclosing worktree on node = %+v, %v", got, err)
+	}
 	check := func(machine, raw string, want projectDirInfo) {
 		t.Helper()
 		got, err := srv.inspectProjectDir(context.Background(), machine, raw)

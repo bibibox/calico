@@ -13,6 +13,8 @@
     renderPaneQuestions(v);
     if (!v) {
       syncRemindBell($("#d-remind"), null);
+      syncSessionHead("d", null, "", "", false);
+      $("#d-stop").hidden = $("#d-status").hidden = $("#d-bg").hidden = true;
       if (view === "pane" && current) {
         clearDetailLive();
         const th = $("#thread");
@@ -35,8 +37,8 @@
       : "";
     const wid = $("#d-worker-id");
     if (wid) {
-      wid.hidden = !hasAlias;
-      wid.textContent = hasAlias ? v.name : "";
+      wid.hidden = !v.name || v.name === $("#d-name").textContent;
+      wid.textContent = v.name || "";
       wid.title = hasAlias ? tx("detail.rawNameTitle", "底层名称：{name}", { name: v.name }) : "";
     }
     const dKindEl = $("#d-kind");
@@ -46,7 +48,7 @@
         dKindEl.classList.add("is-eng-badge");
         dKindEl.innerHTML = kb.html;
         dKindEl.title = kb.tip || engineDisplayName(dispKind);
-        dKindEl.hidden = false;
+        dKindEl.hidden = !$("#d-model").hidden;
       } else {
         dKindEl.classList.remove("is-eng-badge");
         dKindEl.textContent = "";
@@ -65,10 +67,13 @@
     const stop = stopKind(stVal, v, curW);
     const stText = v.compacting ? STATUS_LABEL.compacting : stVal === "blocked" ? blockedWorkerLabel(v, undefined, curW)
       : stopKindLabel(stop) || formatWorkerRetryStatusLabel(stVal, stRetries, true);
-    const stCls = v.compacting ? "working" : stVal + (stop ? ` is-${stop}` : "");
-    st.className = "status " + stCls;
-    st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stCls)}" aria-hidden="true"></span>${esc(stText)}`;
+    const stCls = v.compacting ? "compacting" : stVal + (stop ? ` is-${stop}` : "");
+    sessionStatus(st, stCls, stText, stErr);
+    syncSessionHead("d", v, isKnown ? dispKind : "", stCls, true);
+    const followUp = stCls === "working" && !isCalicoOwned(v) && v.is_agent;
+    const stopBtn = $("#d-stop");
+    stopBtn.hidden = !followUp || !actsOf(v).interrupt;
+    if (stopBtn.hidden && stopBtn.classList.contains("is-armed")) disarmInterrupt("detail");
     $("#d-bg").hidden = !v.background; // beside the status, which it leaves alone
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();
@@ -78,17 +83,13 @@
       }
     }
     if (view === "pane") redrawWhenForkable($("#thread"), v);
-    const ms = state.machines || [];
-    const home = ms.find((m) => m.id === (v.machine || ""))?.home;
-    const cwd = home && (v.cwd || "").startsWith(home) ? "~" + v.cwd.slice(home.length) : tilde(v.cwd);
-    $("#d-cwd").textContent = (ms.length > 1 ? machineName(v.machine) + " · " : "") + cwd;
-    // The permission mode picked for its launch (07g), as started; later changes in the agent don't show. One that can change
-    // here shows its mode now in its composer (syncRunPicks).
+    $("#d-machine").textContent = machineName(v.machine);
+    $("#d-cwd").textContent = v.cwd || "";
     const dPerm = $("#d-perm");
     if (dPerm) {
-      dPerm.hidden = !v.perm || !!actsOf(v).permissions;
+      dPerm.hidden = !v.perm;
       dPerm.textContent = v.perm ? launchPermLabel(v.perm, normModelKind(v.kind)) : "";
-      dPerm.title = v.perm ? tx("nc.permLaunchTitle", "启动时选的权限：{mode}（只对这次启动有效，之后在 agent 里改过不会更新）", { mode: launchPermLabel(v.perm, normModelKind(v.kind)) }) : "";
+      dPerm.title = v.perm && !actsOf(v).permissions ? tx("nc.permLaunchTitle", "启动时选的权限：{mode}（只对这次启动有效，之后在 agent 里改过不会更新）", { mode: launchPermLabel(v.perm, normModelKind(v.kind)) }) : "";
     }
     // A forked session links back to where it came from: its live pane, history entry, or read-only log (sessionCiteRoute).
     const dFork = $("#d-fork"), ff = v.forked_from;
@@ -110,7 +111,8 @@
       syncStartupTask($("#thread"), curW?.task);
       redrawOnLiveChange($("#thread")); // the pane's status may be the last word on a turn the live stream already ended
     }
-    const ph = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Calico 的终端里输入…") : isKnown ? agentInputPlaceholder(dispKind) : tx("detail.inputShellPh", "输入命令…");
+    const ph = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Calico 的终端里输入…")
+      : followUp ? tx("detail.followUpPh", "追加一条消息…") : isKnown ? agentInputPlaceholder(dispKind) : tx("detail.inputShellPh", "输入命令…");
     const inp = paneInputEl();
     // Its conversation as listed now: another (/new, a reused pane) parks this one's draft and shows its own.
     paneComposer?.syncScope();
@@ -574,6 +576,7 @@
     const m = curMode(), noChat = termView();
     const showDevTabs = prefs.devMode() || (!noChat && detailPeekMode === "screen");
     $("#viewer").dataset.mode = m;
+    paneComposer?.syncBtn();
     $("#detail").classList.toggle("chat-mode", m === "chat");
     $("#detail").classList.toggle("shell", isShell());
     if (m === "chat") hideJump();

@@ -4841,7 +4841,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .kbd-toggle { display: none; align-self: center; }
 .detail.chat-mode .kbd-toggle { display: inline-grid; }
 .kbd-toggle.on { background: var(--bg-3); color: var(--fg); }
-/* A self-built session's context usage beside send: a quiet ring + percent, or the bare token count. */
+/* A self-built session's context usage below the editor: a quiet ring + percent, or the bare token count. */
 .ctx-ring {
   position: relative; display: inline-flex; align-items: center; gap: 5px; flex: none;
   height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; cursor: default;

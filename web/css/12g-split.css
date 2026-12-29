@@ -17,11 +17,11 @@ html[data-split-page] #app > .main { grid-column: 1; grid-row: 1; }
 .app.has-split :is(.sess-card, #d-side:not(.attn)) { display: none !important; }
 .app.has-split :is(#detail, #v-ext) .d-head { gap: 4px; padding-inline: 12px; }
 /* Use one rhythm across the desktop columns even when the frame has a small viewport. */
-.app.has-split:not(.sp-compact) :is(#detail, #v-ext) .d-head { padding-block: 12px; min-height: 67px; }
+.app.has-split:not(.sp-compact) :is(#detail, #v-ext) .d-head { padding-block: 0; min-height: 58px; }
 .app.has-split:not(.sp-compact) :is(#thread, #x-thread) { padding-top: 32px; --thread-gap: 28px; }
 .app.has-split:not(.sp-compact) :is(#thread, #x-thread) > .turn { gap: 11px; }
 .app.has-split:not(.sp-compact) :is(#thread, #x-thread) .msg { font-size: var(--msg-fs, 15px); }
-.app.has-split:not(.sp-passive) :is(#detail, #v-ext) .d-head { border-color: var(--fg-3); }
+.app.has-split.sp-passive .session-title { color: var(--fg-3); }
 .app.has-split .d-mode-tabs button { padding-inline: 6px; }
 .sp-controls { display: flex; align-items: center; }
 .sp-controls .icon-btn { width: 30px; height: 32px; }

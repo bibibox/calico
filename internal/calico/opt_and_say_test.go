@@ -574,6 +574,15 @@ func TestWebComposerNoDoubleSendAndLongOpts(t *testing.T) {
     [["/api/session/keys", { target: { machine: "", pane_id: "w1:p1", workspace_id: "w1", terminal_id: "t1" }, input: { keys: ["enter"] } }]],
     "empty Enter on terminal composer sends enter key");
 
+  // The same key cannot approve a terminal prompt from the empty chat composer.
+  ctx.__test.state.agents.push({ pane_id: "w1:p2", is_agent: true, status: "blocked", actions: { read: true, terminal: true, send: "prompt" } });
+  ctx.__test.setCurrent("w1:p2");
+  fetchCalls.length = 0;
+  getEl("#input").value = "   ";
+  getEl("#composer").requestSubmit();
+  await settle();
+  assert.equal(fetchCalls.filter((c) => c.url.startsWith("/api/session/")).length, 0);
+
   console.log("OK: all composer & option JS regression checks passed");
 })().catch((err) => {
   console.error(err);
@@ -1092,6 +1101,23 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   input.value = "";
   T.setEchoCan({});
   T.syncPaneEcho(C, lines, []);
+
+  // An unsent message returned to the composer after /new still belongs to its original session.
+  pane.sid = "first";
+  T.paneComposer().syncScope();
+  answer = () => {
+    pane.sid = "next";
+    T.paneComposer().syncScope();
+    return okJSON({ ok: true, unsent: ["先前的草稿"] });
+  };
+  await T.sendQueuedNow();
+  assert.equal(input.value, "");
+  pane.sid = "first";
+  T.paneComposer().syncScope();
+  assert.equal(input.value, "先前的草稿");
+  input.value = "";
+  delete pane.sid;
+  T.paneComposer().syncScope();
   ctx.fetch = promptFetch;
   pane.kind = "codex";
 

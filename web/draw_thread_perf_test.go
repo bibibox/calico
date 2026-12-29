@@ -1696,6 +1696,7 @@ async function paneTurnCardsTest() {
   const steer = { ...u, turn_id: "c-2", text: "再查一下测试", started_at: 14000 };
   patch(u, first, run(1), steer);
   assert.ok(panel.querySelector("small") && !lists()[0].classList.contains("is-going"));
+  assert.ok(chip.hidden, "a stale plan is not the active step of the latest message");
   const advance = { ...first, turn_id: steer.turn_id, step_id: "plan:2", started_at: 15000, plan_steps: [
     { content: "读代码", status: "completed" }, { content: "修好它", status: "in_progress" }
   ] };
@@ -1716,6 +1717,7 @@ async function paneTurnCardsTest() {
   th._older = [u, first]; // paging back adds an earlier snapshot of the same list
   tail(plan("[x] 读代码\n[x] 修好它"));
   assert.equal(chip.textContent, "全部步骤已完成2/2", "wrap_up updated the plan outside the live window");
+  assert.ok(chip.hidden, "a completed list leaves the header before the final reply");
   tail(null);
   assert.ok(chip.hidden && !lists().length, "an explicit null clears the plan even with earlier pages loaded");
   es.emit("patch", { base: 250, from: 250, msgs: [run(250, { ...going, turn_id: "c-2" })], plan: first });
@@ -1819,7 +1821,8 @@ async function paneTurnCardsTest() {
   assert.deepEqual([keys(), th.querySelectorAll(".tl-step").length, chip.textContent], [["u", "cap:c-1"], 1, "读代码0/2"]);
 
   patch(u, { ...plan("[x] Read\n[-] Skip\n[ ] Write"), name: "update_plan" });
-  assert.equal(chip.textContent, "Write1/3", "between active steps, show the next unfinished one");
+  assert.equal(chip.textContent, "Write1/3", "between active steps, retain the next unfinished one");
+  assert.ok(chip.hidden, "without an active step, only the working spinner is visible");
 
   const snap = (name) => ({ ...first, name, plan_steps: [
     { content: "Read", status: "completed", started_at: 10000, ended_at: 130000 },

@@ -33,9 +33,9 @@ function extractFn(name) {
   throw new Error("unterminated " + name);
 }
 
-// Wiring: beside send in #composer, cleared on open / reset / close, redrawn by renderHead.
+// Wiring: below the input beside the working directory in #composer, cleared on open / reset / close, redrawn by renderHead.
 const composer = html.slice(html.indexOf('id="composer"'));
-assert.ok(composer.indexOf('id="ctx-ring"') > 0 && composer.indexOf('id="ctx-ring"') < composer.indexOf('class="send"'), "ring sits before send in #composer");
+assert.match(composer.split("</form>")[0], /class="send" type="submit"[^]*?<\/button>\s*<button type="button" class="send" id="d-stop"[^]*?<\/button>\s*<\/div>\s*<\/div>\s*<div class="session-env">\s*<button [^>]*id="d-env"[^>]*><\/button>\s*<button [^>]*id="ctx-ring"/);
 const openChat = extractFn("openChat");
 assert.match(openChat, /leaveChatFeed\(th\);\s*clearCtxUsage\(\);/);
 assert.match(openChat, /chat\.reset = \(\) => \{\s*if \(!alive\(\)\) return;\s*clearCtxUsage\(\);/);
@@ -45,7 +45,7 @@ assert.match(openChat, /chat\.usage = \(u\) => \{\s*if \(alive\(\)\) drawCtxUsag
 assert.match(extractFn("openChatFeedES"), /es\.onopen = \(\) => \{[\s\S]*?f\.usage = null;[\s\S]*?v\.open\?\.\(\)/);
 assert.match(extractFn("closeStream"), /clearCtxUsage\(\);/);
 assert.match(extractFn("renderHead"), /drawCtxUsage\(\$\("#ctx-ring"\)\?\._ctx, current\);/);
-for (const k of ["ctxAria", "ctxTokens", "ctxCompacted", "ctxUsedOf", "ctxUsedOnly", "ctxAwaiting", "ctxCompactedAt", "ctxNoCompact", "ctxNativePct", "ctxInputUsed", "ctxCapacity"]) {
+for (const k of ["ctxAria", "ctxRemaining", "ctxTokens", "ctxCompacted", "ctxUsedOf", "ctxUsedOnly", "ctxAwaiting", "ctxCompactedAt", "ctxNoCompact", "ctxNativePct", "ctxInputUsed", "ctxCapacity"]) {
   assert.equal(i18n.split('"detail.' + k + '":').length - 1, 2, k + " in zh and en");
 }
 
@@ -79,6 +79,7 @@ const arc = () => Number(parts[".used"].getAttribute("stroke-dasharray").split("
 ctx.drawCtxUsage({ used: 42180, window: 258400 }, "mine");
 assert.equal(ring.hidden, false);
 assert.equal(lbl(), "16%");
+assert.ok(tip().includes("剩余 84%"));
 assert.equal(cls.has("no-pct"), false);
 assert.ok(Math.abs(arc() - 42180 / 258400 * 100) < 1e-9, String(arc()));
 assert.ok(tip().includes((42180).toLocaleString() + " / " + (258400).toLocaleString()), tip());
@@ -98,7 +99,7 @@ assert.equal(arc(), 100);
 ctx.drawCtxUsage({ used: 250015 }, "mine");
 assert.equal(lbl(), "250k tokens");
 assert.equal(cls.has("no-pct"), true);
-assert.ok(!lbl().includes("%") && tip().includes("窗口上限未知"), tip());
+assert.ok(!lbl().includes("%") && !tip().includes("剩余") && tip().includes("窗口上限未知"), tip());
 
 // Claude's own report: its share is the label and the ring; the input it counts
 // and the model's capacity are lines of their own, never "used / capacity (share)".

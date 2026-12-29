@@ -2028,7 +2028,7 @@ html.is-idle .working-row .wk-t::after {
   padding-right: var(--thread-top-pr, 0px);
   container-type: inline-size; container-name: calico-top;
 }
-.calico-top::after {
+.session-head::after, .calico-top::after {
   content: "";
   position: absolute;
   left: 0;
@@ -2057,26 +2057,10 @@ html.is-idle .working-row .wk-t::after {
 .d-meta .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d-meta > * { white-space: nowrap; flex: none; }
 .d-meta > .mono { flex: 0 1 auto; min-width: 0; }
-.d-meta > .d-worker-id { flex: 0 1 auto; min-width: 0; max-inline-size: 220px; }
-.d-meta > .d-fork { flex: 0 1 auto; min-width: 0; max-inline-size: 260px; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); text-decoration: none; }
-.d-meta > .d-fork:hover { color: var(--fg); text-decoration: underline; }
-#detail .d-meta { overflow: visible; }
-@supports (overflow-clip-margin: 6px) {
-  #detail .d-meta { overflow: clip; overflow-clip-margin: 6px; }
-}
-#detail .d-meta > .status > .dot.error,
-#detail .d-meta > .status > .dot.blocked,
-#detail .d-meta > .status > .dot.running,
-#detail .d-meta > .status > .dot.waiting,
 #v-calico .d-meta > .status > .dot.error,
 #v-calico .d-meta > .status > .dot.blocked,
 #v-calico .d-meta > .status > .dot.running,
 #v-calico .d-meta > .status > .dot.waiting { margin-inline: 3px 2px; }
-@media (max-width: 760px) {
-  #detail .d-meta { gap: 8px; }
-  #detail .d-meta > .d-worker-id { max-inline-size: none; flex: 1 1 auto; }
-  #detail .d-meta:has(#d-worker-id:not([hidden])) #d-cwd { display: none; }
-}
 #v-calico .d-meta { gap: 10px; padding-block: 3px; margin-top: -1px; }
 #v-calico .d-meta > :empty { display: none; }
 #v-calico #router-status, #v-calico #router-ctx { flex: none; }
@@ -2103,7 +2087,6 @@ html.is-idle .working-row .wk-t::after {
     color: var(--fg-3);
   }
 }
-@media (max-width: 700px) { #d-model { display: none; } }
 
 .seg { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); flex: none; }
 .seg button { display: inline-flex; align-items: center; height: 26px; border: 0; background: transparent; padding: 0 11px; border-radius: 6px; font-size: 13px; color: var(--fg-2); white-space: nowrap; transition: background-color .12s ease, color .12s ease; }

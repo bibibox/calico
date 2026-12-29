@@ -18,7 +18,6 @@
 
   #d-plan-chip { height: 44px; padding-inline: 7px; gap: 5px; }
   #d-plan-chip > :first-child { display: none; }
-  #d-plan-panel .turn-plan li button { min-height: 44px; }
 
   /* Switch between full-size conversations without unmounting either editor. */
   .app.sp-compact :is(#detail, #v-ext) .d-head { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)); gap: 2px; }
@@ -53,7 +52,22 @@
   /* The composer's picks name what is picked, in the little room there is. */
   :is(#composer, #x-composer, #v-new) .cbar .pick.chip { padding: 0 5px; }
   :is(#composer, #x-composer, #v-new) .cbar .pick.chip .pc { display: none; }
-  #composer .ctx-ring.no-pct { display: none; }
+  .session-head { padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(8px, env(safe-area-inset-right, 0px)); gap: 2px; min-height: 52px; }
+  .session-head :is(.icon-btn, .session-title) { min-height: 44px; }
+  .session-head .icon-btn { min-width: 38px; }
+  .session-head .d-mode-tabs { gap: 5px; }
+  .detail.chat-mode #kbd-toggle, #detail .session-head .sp-open { display: none; }
+  html:not([data-split-page]) .detail.chat-mode #more-keys { display: block; }
+  .session-head .d-mode-tabs button { padding-inline: 1px; font-size: 12px; }
+  .session-head .d-bg { max-width: 13px; overflow: hidden; }
+  .app:not(.has-split) #detail .session-head :is(.sp-controls, #d-side:not(.attn)) { display: none; }
+  .app:not(.has-split) .session-head:has(#d-side:not([hidden], .attn)) #more-side,
+  .session-head:has(.sp-open) #more-split { display: block; }
+  .session-env { margin: 0 1px -4px; gap: 4px; }
+  .session-path { gap: 11px; padding-inline: 6px; }
+  .session-env :is(.session-path, .ctx-ring) { height: 40px; }
+  .session-pop > button { min-height: 40px; }
+  .session-env .ctx-ring-tip { white-space: pre-wrap; width: max-content; max-width: calc(100vw - 40px); }
 }
 @media (max-width: 540px) {
   #v-calico .d-head { grid-template-columns: minmax(0, 1fr) auto auto; }
