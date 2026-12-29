@@ -25,13 +25,12 @@
     return items;
   }
 
-  // Include the displayed options and the run as well as the showing. Replacing
-  // a request never expands its successor under a finger or reuses an old form.
+  // Bind every answer to the displayed options, run and showing.
   function globalPendingKey({ p, v, pane, g, kind, type, call, needsConfirm }) {
     const a = p?.ask;
     return JSON.stringify([kind, type, needsConfirm, pane, v?.hub, v?.machine, v?.binding, v?.sid, v?.session, p?.id,
       a ? [a.key || a.id, askShowing(a), a.question, a.choices, a.freeform, a.in_session, a.sign_in, call] :
-      g ? [g.key, g.group.map((q) => [q.index, q.title, q.options, q.details, q.secret])] : [p?.summary, p?.options]]);
+      g ? [g.key, g.group.map((q) => [q.index, q.title, q.options, q.details, q.secret])] : [p?.topic, p?.summary, p?.options]]);
   }
 
   function canAnswerGlobal({ p, v, g, kind }) {
@@ -49,6 +48,10 @@
       && (kind === "check" || p.options?.length && JSON.stringify(p.options) === JSON.stringify(e.options)));
   }
 
+  function globalPendingShortcut(index) {
+    return index < 9 ? ` aria-keyshortcuts="${index + 1}"` : "";
+  }
+
   // The first option leads just as in the chat. Split only a trailing note
   // for display; the pick still carries the complete, untouched label.
   function globalPendingChoice(opt, index, needsConfirm, can) {
@@ -56,7 +59,7 @@
     const parts = label.match(/^(.+?)(?:\s*（([^()（）]+)）|\s+\(([^()（）]+)\))$/);
     const copy = parts ? `<b>${esc(parts[1])}</b><small>${esc(parts[2] || parts[3])}</small>` : `<b>${esc(label)}</b>`;
     const badge = index ? "" : `<span class="gp-rec">${esc(tx("common.recommended", "推荐"))}</span>`;
-    return `<button type="button" class="gp-choice${needsConfirm ? "" : " reply-opt"}" data-opt="${esc(opt)}"${needsConfirm ? ' aria-pressed="false"' : ""}${can ? "" : " disabled"}><span>${copy}</span>${badge}</button>`;
+    return `<button type="button" class="gp-choice${needsConfirm ? "" : " reply-opt"}"${can && !needsConfirm ? globalPendingShortcut(index) : ""} data-opt="${esc(opt)}"${needsConfirm ? ' aria-pressed="false"' : ""}${can ? "" : " disabled"}><span>${copy}</span>${badge}</button>`;
   }
 
   function globalPendingContent(item) {
@@ -70,10 +73,10 @@
       const a = p.ask;
       if (!a) return fallback;
       const { q, blocks } = readDialog(a.question, item.call);
-      const text = `<div>${esc(q)}</div><div class="ctx">${askBodyHTML(blocks)}</div>`;
+      const text = `<div class="gp-prompt">${esc(q)}</div><div class="ctx">${askBodyHTML(blocks)}</div>`;
       if (!can) return text + fallback;
       const sending = (askSending.get(`${pane}|${askShowing(a) || a.id || ""}`) || 0) > Date.now();
-      const options = askOptsHTML(a, { off: sending }) + confirm;
+      const options = askOptsHTML(a, { off: sending, numbered: !needsConfirm }) + confirm;
       if (a.freeform !== true) return text + options;
       const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
       const dis = sending ? " disabled" : "";
@@ -93,51 +96,40 @@
       || (!table && stripThreadMarkdownLine(summary)) || p.topic?.trim()
         || (kind === "check" ? tx("gp.waitCheck", "有一项等你确认") : tx("gp.waitAnswer", "有个问题等你回复"));
     const prompt = `<div class="gp-prompt">${esc(title)}</div>`;
-    const more = text && (text !== title || text.length > 60)
-      ? `<details class="gp-context"><summary>${esc(tx("gp.context", "查看上下文"))}</summary><div></div></details>` : "";
-    if (kind === "check") return prompt + more + (can
+    if (kind === "check") return prompt + (can
       ? `<button type="button" class="pq-opt" data-gp-check>${esc(tx("calico.markHandled", "标为已处理"))}</button>` : fallback);
     const options = (p.options || []).map((o, i) => globalPendingChoice(o, i, needsConfirm, can)).join("");
-    const hint = can && !needsConfirm ? `<small class="gp-hint">${esc(tx("gp.hint", "点击选项即发送答复"))}</small>` : "";
-    return prompt + hint + `<div class="gp-choices reply-opts" data-entry="${esc(p.id)}">${options}${more}${can ? confirm : fallback}</div>`;
+    return prompt + `<div class="gp-choices reply-opts" data-entry="${esc(p.id)}">${options}${can ? confirm : fallback}</div>`;
   }
 
-  function globalPendingRow(item, key, expanded) {
+  function globalPendingHeader(item) {
     const { type, p, pane, v } = item;
     const who = v ? title(v) : pane ? p.name || pane : identityDisplayName();
     const where = v ? machineName(v.machine) : pane !== who && pane;
     const label = type === "approve" ? tx("gp.approve", "审批") : type === "answer" ? tx("gp.answer", "问答") : tx("gp.check", "确认");
     const topic = p?.topic || v?.topic;
-    const subject = [who, topic !== who && (!expanded || item.kind !== "opt") && topic, where].filter(Boolean).join(" · ");
-    const meta = [label, p?.at && formatCalendarTimeCompact(p.at)].filter(Boolean).join(" · ");
-    const arrow = expanded ? "" : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-    const details = expanded ? `<div class="pq-row-body is-full">${globalPendingContent(item)}</div>` : "";
-    const html = `<section class="gp-row"><button type="button" class="gp-toggle" aria-expanded="${expanded}">
-      <span class="gp-icon">${v ? glyph(v) : pane ? "?" : calicoGlyphHTML()}</span>
-      <strong>${esc(subject)}</strong><small>${esc(meta)}</small>${arrow}
-    </button>${details}</section>`;
-    return { key, sig: html, html };
+    const meta = [where, topic !== who && item.kind !== "opt" && topic, label, p?.at && formatCalendarTimeCompact(p.at)].filter(Boolean).join(" · ");
+    return `<span class="gp-icon" aria-hidden="true">${v ? glyph(v) : pane ? "?" : calicoGlyphHTML()}</span>
+      <div><strong>${esc(who)}</strong><small title="${esc(meta)}">${esc(meta)}</small></div>`;
   }
 
-  let globalPendingOpen = null;
+  let globalPendingOpen = null, globalPendingPage = 0, globalPendingReadyAt = 0;
   const globalAskDrafts = new Map();
-  // A move above the row, or a change in the height of the bottom-anchored
-  // sheet, could put another choice under the user's finger. Keep the draft
-  // but require a fresh expansion before any such row can take an answer.
-  function globalPendingExpansion(open, prev, keys) {
-    if (open === null) return keys[0] || "";
-    const index = keys.indexOf(open);
-    if (index < 0 || prev?.length !== keys.length) return "";
-    for (let i = 0; i <= index; i++) if (keys[i] !== prev[i].key) return "";
-    return open;
+  // Follow the current request through reorders. When it leaves, take its
+  // successor (or the previous page if it was last).
+  function globalPendingIndex(keys, open, page, step) {
+    const i = keys.indexOf(open);
+    if (i < 0) return Math.min(page, keys.length - 1);
+    return (i + step + keys.length) % keys.length;
   }
+
   function resetGlobalPending() {
     const dlg = $("#global-pending");
     if (dlg?.open) dlg.close?.();
     globalAskDrafts.clear();
     resetPaneQuestions();
   }
-  function syncGlobalPending() {
+  function syncGlobalPending(step = 0) {
     const btn = $("#gp-button"), dlg = $("#global-pending");
     if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE) return;
     const items = globalPendingItems(), n = items.length;
@@ -162,19 +154,48 @@
     const keys = items.map(globalPendingKey);
     for (const key of globalAskDrafts.keys()) if (!keys.includes(key)) globalAskDrafts.delete(key);
     if (!dlg.open) return;
-    setText($("#gp-total"), n ? String(n) : "");
+    const index = globalPendingIndex(keys, globalPendingOpen, globalPendingPage, step);
+    const item = items[index], key = keys[index] || "";
+    const list = $("#gp-list"), context = $("#gp-context");
+    const active = document.activeElement;
+    const editing = !step && dlg.contains(active) && isEditableActiveElement(active);
+    if (globalPendingOpen !== key) {
+      // Digits still being typed for a vanished draft must never answer its successor.
+      if (editing) {
+        dlg.close();
+        return;
+      }
+      // A live update can replace an answer underneath the pointer.
+      globalPendingReadyAt = globalPendingOpen !== null && !step ? performance.now() + 300 : 0;
+      globalPendingOpen = key;
+      $("#gp-body").scrollTop = 0;
+      context.open = false;
+      setText(context.lastElementChild, "");
+      setText($("#gp-status"), "");
+    }
+    globalPendingPage = Math.max(0, index);
+    $("#gp-nav").hidden = n < 2;
+    setText($("#gp-total"), n ? `${index + 1} / ${n}` : "");
+    setHTML($("#gp-info"), item ? globalPendingHeader(item) : "");
     $("#gp-empty").hidden = !!n;
-    const list = $("#gp-list");
-    globalPendingOpen = globalPendingExpansion(globalPendingOpen, list._kItems, keys);
-    patchKeyedList(list, items.map((item, i) => globalPendingRow(item, keys[i], keys[i] === globalPendingOpen)));
-    const index = keys.indexOf(globalPendingOpen);
-    $("#gp-source").hidden = index < 0;
-    if (index < 0) return;
-    const row = list.children[index], item = items[index];
-    const box = row.querySelector(".q-card");
+    $("#gp-foot").hidden = !n;
+    if (!item) { patchKeyedList(list, []); return; }
+    const html = `<section class="gp-row"><div class="pq-row-body is-full">${globalPendingContent(item)}</div></section>`;
+    patchKeyedList(list, [{ key, sig: html, html }]);
+    const row = list.firstElementChild, box = row.querySelector(".q-card");
+    const text = (item.kind === "opt" || item.kind === "check") && findChatEntryById(item.p.id)?.text?.trimEnd();
+    context.hidden = !text || (text.length <= 60 && text === row.querySelector(".gp-prompt")?.textContent);
     if (box) renderPaneQuestions(item.v, box);
     const input = row.querySelector(".gp-write input");
     if (input && !input.value) input.value = globalAskDrafts.get(globalPendingOpen) || "";
+    // A new call in the same pane redraws the question count and its input.
+    if (editing && active !== document.activeElement) {
+      const field = input || row.querySelector(`.q-other[data-q="${active.dataset.q}"]`);
+      if (!field || field.disabled) return dlg.close();
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(active.selectionStart, active.selectionEnd, active.selectionDirection);
+    }
+    if (document.activeElement === document.body) $("#gp-close").focus({ preventScroll: true });
   }
 
   function openGlobalSource({ p, pane, v }) {
@@ -209,10 +230,11 @@
     const open = (e) => {
       rememberTap(e);
       globalPendingOpen = null;
-      setText($("#gp-status"), "");
+      globalPendingPage = 0;
+      const anchor = e.currentTarget.getBoundingClientRect();
+      dlg.style.setProperty("--gp-bottom", Math.max(16, window.innerHeight - anchor.top + 8) + "px");
       dlg.showModal();
       syncGlobalPending();
-      $("#gp-body").scrollTop = 0;
     };
     $("#gp-button").addEventListener("click", open);
     $("#gp-rail").addEventListener("click", open);
@@ -223,16 +245,33 @@
       openGlobalSource(item);
     });
     $("#gp-close").addEventListener("click", () => dlg.close());
-    dlg.addEventListener("keydown", (e) => e.stopPropagation());
+    const list = $("#gp-list"), context = $("#gp-context");
+    const move = (e, step) => {
+      rememberTap(e);
+      syncGlobalPending(step);
+    };
+    $("#gp-prev").addEventListener("click", (e) => move(e, -1));
+    $("#gp-next").addEventListener("click", (e) => move(e, 1));
+    dlg.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (!dlg.open || e.defaultPrevented || isIMEComposing(e) || isEditableActiveElement(e.target)
+          || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        syncGlobalPending(e.key === "ArrowLeft" ? -1 : 1);
+      } else if (/^[1-9]$/.test(e.key) && performance.now() >= globalPendingReadyAt) {
+        const choice = list.querySelector(`[aria-keyshortcuts="${e.key}"]`);
+        if (choice) { e.preventDefault(); choice.click(); }
+      }
+    });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-    const list = $("#gp-list");
     dlg.addEventListener("close", () => { if (!dlg.open) patchKeyedList(list, []); });
-    list.addEventListener("toggle", (e) => {
-      const details = e.target;
-      if (!details.open || !details.matches(".gp-context") || !list.contains(details)) return;
-      const item = globalPendingItems().find((i) => globalPendingKey(i) === details.closest(".gp-row")._sideKey);
-      if (item) details.lastElementChild.textContent = markdownToChatPlainText(findChatEntryById(item.p.id)?.text || item.p.summary);
-    }, true);
+    context.addEventListener("click", rememberTap);
+    context.addEventListener("toggle", () => {
+      if (!context.open) return;
+      const item = globalPendingItems().find((i) => globalPendingKey(i) === globalPendingOpen);
+      if (item?.p) setText(context.lastElementChild, markdownToChatPlainText(findChatEntryById(item.p.id)?.text || item.p.summary));
+    });
     list.addEventListener("input", (e) => {
       const el = e.target, box = el.closest(".q-card");
       if (!box) { globalAskDrafts.set(globalPendingOpen, el.value); return; }
@@ -242,20 +281,15 @@
     list.addEventListener("click", async (e) => {
       const row = e.target.closest(".gp-row"), b = e.target.closest("button");
       if (!row || b?.disabled || !dlg.open) return;
-      if (e.target.closest('.gp-context summary, .gp-toggle, [data-ask-full], [data-q-opt="-1"]')) rememberTap(e);
-      else if (opener && e.detail && e.timeStamp - opener.at < 300 && Math.hypot(e.clientX - opener.x, e.clientY - opener.y) <= 16) return;
+      if (e.detail && e.timeStamp < globalPendingReadyAt) return;
+      if (opener && e.detail && e.timeStamp - opener.at < 300 && Math.hypot(e.clientX - opener.x, e.clientY - opener.y) <= 16) return;
       if (!b) return;
+      rememberTap(e);
       const key = row._sideKey;
       const item = globalPendingItems().find((i) => globalPendingKey(i) === key);
       const status = $("#gp-status");
       setText(status, "");
       if (!item) { syncGlobalPending(); setText(status, askAnswerError({ code: "ask_changed" })); return; }
-      if (b.matches(".gp-toggle")) {
-        globalPendingOpen = globalPendingOpen === key ? "" : key;
-        syncGlobalPending();
-        $("#gp-body").scrollTop = 0;
-        return;
-      }
       if (globalPendingOpen !== key) return;
       if (b.matches("[data-ask-full]")) { row.querySelector(".pq-row-body").classList.toggle("is-full"); return; }
       if (!canAnswerGlobal(item)) { syncGlobalPending(); return; }
@@ -271,14 +305,14 @@
         const text = b.matches("[data-gp-send]") ? row.querySelector(".gp-write input").value.trim() : "";
         const r = await answerPendingAsk(pane, pick.dataset.choice ?? null, pick.dataset.k || "", p.ask.key || p.ask.id, askShowing(p.ask), text);
         if (r?.ok) globalAskDrafts.delete(key);
-        if (r?.error) setText(status, r.error);
+        if (r?.error && globalPendingOpen === key) setText(status, r.error);
       } else if (b.matches("[data-gp-check]")) {
         await dismissPending(p.id);
       } else if (b.matches(".reply-opt")) {
         if (!p.options.includes(pick.dataset.opt)) return;
         b.dataset.opt = pick.dataset.opt;
         try { await handleQuickOptionClick(e, { fromQueue: true }); }
-        catch (err) { setText(status, err.message); }
+        catch (err) { if (globalPendingOpen === key) setText(status, err.message); else toast(err.message, "attn"); }
         syncGlobalPending();
       }
     });

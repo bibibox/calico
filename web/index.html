@@ -320,9 +320,14 @@
     </nav>
   </aside>
 
-  <dialog id="global-pending" aria-labelledby="gp-title">
-    <header><strong id="gp-title" data-i18n="gp.title">待处理</strong><span id="gp-total"></span>
-      <button type="button" id="gp-source" class="gp-source" hidden><span data-i18n="gp.source">查看原会话</span> ↗</button>
+  <dialog id="global-pending" data-i18n-aria="gp.title" aria-label="待处理">
+    <header>
+      <div id="gp-info" aria-live="polite"></div>
+      <div id="gp-nav" hidden>
+        <button type="button" class="icon-btn" id="gp-prev" aria-keyshortcuts="ArrowLeft" data-i18n-aria="gp.prev" aria-label="上一件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+        <span id="gp-total"></span>
+        <button type="button" class="icon-btn" id="gp-next" aria-keyshortcuts="ArrowRight" data-i18n-aria="gp.next" aria-label="下一件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      </div>
       <button type="button" class="icon-btn" id="gp-close" data-i18n-aria="common.close" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div id="gp-body">
@@ -330,6 +335,10 @@
       <p id="gp-empty" hidden><img src="/calico-nap.svg" alt=""><strong data-i18n="gp.done">已全部处理</strong></p>
     </div>
     <div id="gp-status" role="status"></div>
+    <footer id="gp-foot" hidden>
+      <details class="gp-context" id="gp-context" hidden><summary data-i18n="gp.context">查看上下文</summary><div></div></details>
+      <button type="button" id="gp-source" data-i18n="gp.source">查看原会话</button>
+    </footer>
   </dialog>
 
   <main class="main">
