@@ -6,6 +6,8 @@
 .session-head .d-title { display: flex; align-items: center; gap: 6px; }
 .session-head .sp-controls { order: 1; }
 .session-head .menu-wrap { order: 2; }
+/* The menu shares the header's stacking context, below the session card until opened. */
+.session-head:has(#more-menu:not([hidden])) { z-index: var(--z-menu); }
 .session-title, .session-path {
   display: inline-flex; align-items: center; min-width: 0; gap: 8px; padding: 0 7px; border: 0;
   height: 34px; background: transparent; border-radius: 9px; color: var(--fg-2); cursor: pointer;
