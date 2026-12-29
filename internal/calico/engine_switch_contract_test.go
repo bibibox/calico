@@ -8,7 +8,8 @@ import (
 
 // TestWebEngineSwitchContracts is the node-side frontend contract for the
 // header engine switcher (#t16563 original segmented pills; #t16729 redesign
-// into a minimal lightweight dropdown) and its thinking indicator. The Go HTTP/behavior contract lives in
+// into a minimal lightweight dropdown) and the strictly concentric Plan-B
+// thinking ring (#t16566/#t16571). The Go HTTP/behavior contract lives in
 // engine_switch_test.go; this test pins the web/CSS/i18n wiring and
 // table-tests the extracted dropdown renderer (0/1/3/5 engines, open/closed,
 // current/preview states) that the browser matrix then exercises end to end.
@@ -143,21 +144,47 @@ assert.ok(app.includes("chpModelsInfo = null;") && app.includes('ensureChpEngine
 assert.ok(app.includes('class="pop-head${longBadge ? " is-long-badge" : ""}"'), "pop-head must receive is-long-badge for wide badges");
 assert.ok(app.includes('class="pop-state-badge-txt"'), "badge text must be wrapped for ellipsis guarding");
 
-// ─── 3. Header, popover and active sessions share the same motion policy ───
-assert.ok(app.includes('dot.className = "dot sm " + dotCls') && app.includes('class="dot sm ${esc(badgeDot)}"'),
-  "both the header and the popover use the live status dot");
-const purr = css.match(/\.dot:is\(\.working, \.starting, \.running, \.retrying\)::after,[^{]*\{[^}]*\}/)?.[0] || "";
-for (const selector of [".session-spin::after", ".tl-spin::after", ".dl-spin::after", ".sc-run::after",
-  ".tm-run-dot.is-running::after", ".tc-pin-dot.is-running::after", ".th-pop-dot.is-calico-busy::after", ".wk-wrap::before"]) {
-  assert.ok(purr.includes(selector), selector + " must share the running indicator");
-}
-assert.match(purr, /mask-image: (var\(--bar\), ){4}var\(--bar\);/, "five bars remain visible even with motion off");
-assert.ok(purr.includes("contain: strict;") && purr.includes("animation: var(--purr-motion, none);"),
-  "shared motion is opt-in and paint stays inside the indicator");
-assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*html:not\(\.is-bg, \.is-idle\)\s*\{\s*--purr-motion: purr /,
-  "only animate when motion is allowed and the page is active");
-assert.doesNotMatch(css, /(?:#calico-head-btn|\.chp-pop)[^{}]*\.dot\.sm\.working[^{}]*\{[^}]*(?:animation:|content: none)/,
-  "header and badge cannot override the shared indicator");
+// ─── 3. CSS: opacity-only thinking pulse (#calico-head-dot) avoiding WebKit transform layer glitch ───
+assert.match(
+  css,
+  /@keyframes chp-head-dot-breathe\s*\{[\s\S]*?opacity:\s*1;[\s\S]*?opacity:\s*\.28;/,
+  "must define pure-opacity chp-head-dot-breathe keyframes without transform",
+);
+const breatheIdx = css.indexOf("@keyframes chp-head-dot-breathe");
+const breatheBlock = css.slice(breatheIdx, css.indexOf("}\n", breatheIdx) + 1);
+assert.equal(/transform|rotate|scale/.test(breatheBlock), false, "chp-head-dot-breathe must not use transform/rotate/scale");
+assert.match(
+  css,
+  /#calico-head-btn \.dot\.sm\.working,\s*#calico-head-btn \.dot\.sm\.starting\s*\{[^}]*width:\s*7px;[^}]*height:\s*7px;[^}]*background:\s*var\(--fg\);[^}]*border-radius:\s*50%;/,
+  "header thinking dot must render as a fixed-size monochrome dot",
+);
+assert.match(
+  css,
+  /#calico-head-btn \.dot\.sm\.working::after,\s*#calico-head-btn \.dot\.sm\.starting::after\s*\{\s*content:\s*none;\s*animation:\s*none;\s*\}/,
+  "header thinking dot must disable inherited rotating ::after pseudo-element",
+);
+assert.ok(
+  /@media \(prefers-reduced-motion: no-preference\) \{[^@]*#calico-head-btn \.dot\.sm\.working,\s*#calico-head-btn \.dot\.sm\.starting\s*\{\s*animation:\s*chp-head-dot-breathe 1\.6s ease-in-out infinite;\s*\}/.test(css),
+  "header dot pulse must only animate under prefers-reduced-motion: no-preference",
+);
+assert.ok(css.includes(".chp-pop .pop-state-badge .dot.sm.working"), "pop badge must get the same thinking dot treatment");
+assert.match(
+  css,
+  /\.chp-pop \.pop-state-badge \.dot\.sm\.working::after,\s*\.chp-pop \.pop-state-badge \.dot\.sm\.starting::after\s*\{\s*content:\s*none;\s*animation:\s*none;\s*\}/,
+  "pop badge thinking dot must disable inherited rotating ::after pseudo-element",
+);
+assert.match(
+  css,
+  /\.chp-pop \.pop-state-badge \.dot\.sm\.working,\s*\.chp-pop \.pop-state-badge \.dot\.sm\.starting\s*\{\s*animation:\s*chp-head-dot-breathe 1\.6s ease-in-out infinite;/,
+  "pop badge thinking dot must reuse the shared opacity-only pulse",
+);
+// The global .dot.working composite must remain untouched for sidebar/crew surfaces.
+assert.match(
+  css,
+  /\.dot\.working, \.dot\.starting \{ box-shadow: inset 0 0 0 1\.5px var\(--fg\); \}/,
+  "global .dot.working rule must stay as-is (header override is scoped)",
+);
+assert.ok(css.includes("contain: strict; animation: spin .9s linear infinite;"), "global spinner must keep its original strict-contain spin");
 
 // ─── 4. CSS: minimal dropdown + confirm bar + fit/overflow guards ────────
 for (const sel of [

@@ -143,7 +143,7 @@ assert.ok(v2Css.includes(".tl-capsule") && v2Css.includes(".shimmer-phrase") && 
 assert.ok(v2Css.includes("@keyframes wd-enter-up") && v2Css.includes(".turn.is-entering") && v2Css.includes(".tl-ticker-row.is-entering"), "pure-GPU worker stream entrance motion present (#t21066)");
 assert.ok(v2Css.includes("prefers-reduced-motion: no-preference") && v2Css.includes("prefers-reduced-motion: reduce"), "motion rules honor prefers-reduced-motion");
 assert.ok(cssSrc.includes("--co-pri-bg: transparent;") && cssSrc.includes("--co-pri-shadow: none;"), "--check copy-open primary button calmed to restrained 1px outline ghost (#t21053)");
-assert.match(cssSrc, /\.dot:is\(\.working,[^{]*::after,\s*\.sr-dot:is\(\.working,[^{]*\{[^}]*--purr-motion/, "expanded and collapsed sidebar use the same running indicator");
+assert.match(cssSrc, /\.side :is\(\.dot, \.sr-dot\):is\(\.working,[^{]*> calico-purr,[^{]*\{[^}]*display: block;/, "expanded and collapsed sidebar use the same running indicator");
 assert.ok(cssSrc.includes("@media (max-width: 1280px), (hover: none), (pointer: coarse)") && cssSrc.includes("width: min(460px, 92vw);"), "iPad notes drawer aligned to 460px + touch MQ (#t21025)");
 assert.ok(!cssSrc.includes(".app.is-side-closing #v-calico #crew { display: none; }"), "iPad sidebar collapse must never hide #crew (#t21041)");
 
@@ -317,14 +317,12 @@ T.setState({ agents: [
 T.setSup({
   router: { status: "idle", alive: true },
   entries: [
-    { id: "e-wait", role: "event", tone: "spawn", ref: "wk-wait", text: "派出 wk-wait", at: "2026-12-02T08:48:00Z" },
     { id: "e0", role: "event", tone: "spawn", ref: "wk-silent", topic: "定时例检", text: "派出 wk-silent（codex）：例检", at: "2026-12-02T08:50:00Z" },
     { id: "e1", role: "user", text: "帮我检查一下单测", at: "2026-12-02T09:00:00Z" },
     { id: "e2", role: "event", tone: "spawn", ref: "wk-check", text: "派出 wk-check（codex）：检查单测", at: "2026-12-02T09:00:02Z" },
     { id: "e3", role: "calico", text: "已安排查单测。", at: "2026-12-02T09:00:03Z" },
   ],
   workers: [
-    { name: "wk-wait", label: "等待构建", kind: "codex", status: "waiting", pane_id: "w1:p3" },
     { name: "wk-silent", label: "定时例检", kind: "codex", status: "working", pane_id: "w1:p2", topic: "定时例检" },
     { name: "wk-check", label: "查单测回归", kind: "codex", status: "working", pane_id: "w1:p1" },
   ],
@@ -334,8 +332,7 @@ T.renderSuper({ force: true });
 const superHtml = getEl("#super-thread").innerHTML;
 assert.ok(superHtml.includes('class="event is-dispatch state-running"') && superHtml.includes('<span class="dl-label">定时例检</span>'), "silent spawn keeps compact standalone .event.is-dispatch");
 assert.ok(superHtml.includes('class="msg-worker-row state-running"') && !superHtml.includes('class="event is-dispatch state-running" data-id="e2"'), "paired spawn mounts inline inside Calico reply without duplicate standalone row");
-assert.ok(superHtml.includes("state-waiting") && superHtml.includes('class="dot waiting"') && superHtml.includes("在等后台任务"), "dispatch distinguishes waiting from running");
-assert.ok(superHtml.includes('class="dl-spin"'), "running dispatch uses the live waveform");
+assert.ok(superHtml.includes('class="dl-spin"'), "running dispatch uses coaxial micro-ring .dl-spin");
 assert.ok(superHtml.includes('<span class="dl-label">查单测回归</span>') && superHtml.includes("进行中"), "dispatch line shows label + state");
 assert.ok(!superHtml.includes("↗") && !superHtml.includes("已派出"), "dispatch line drops ↗ arrow and 已派出 prefix");
 

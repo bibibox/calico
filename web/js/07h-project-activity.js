@@ -209,7 +209,7 @@
   function paItem(x, day, ms, multi, mMulti) {
     const s = x.s || x.r;
     if (s) {
-      const title = projTitle(s), st = s.phase || s.status || "";
+      const title = projTitle(s), st = s.status || "";
       const where = [s.cwd || "", s.machine ? projMachineOf(ms, s.machine).name : ""].filter(Boolean).join(" · ");
       return paRow((x.s ? "s:" : "r:") + projSessKey(s), (x.s ? `<button type="button" class="pa-item" data-pa-session="${x.si}">` : `<div class="pa-item" tabindex="-1">`) + paTimeHTML(s.updated, x.t, day)
         + `<span class="pa-node" title="${esc(projKindName(s.kind))}">${engineGlyph(s.kind || "")}</span>`

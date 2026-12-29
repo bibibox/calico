@@ -342,21 +342,6 @@ function makeHarness(bundlePath) {
       wantNudgeHidden: true,
     },
     {
-      name: "waiting tasks",
-      sup: { router: { ...baseRouter, status: "idle" }, workers: [{ name: "w1", status: "waiting" }] },
-      wantDot: "dot sm waiting", wantHuman: "在等后台任务", wantNudgeHidden: true,
-    },
-    {
-      name: "retrying tasks",
-      sup: { router: { ...baseRouter, status: "idle" }, workers: [{ name: "w1", status: "retrying" }] },
-      wantDot: "dot sm retrying", wantHuman: "重试中", wantNudgeHidden: true,
-    },
-    {
-      name: "only count running tasks",
-      sup: { router: { ...baseRouter, status: "idle" }, workers: [{ name: "w1", status: "waiting" }, { name: "w2", status: "working" }] },
-      wantDot: "dot sm running", wantHuman: "1 个任务在跑", wantNudgeHidden: true,
-    },
-    {
       name: "warn",
       sup: { router: { ...baseRouter, status: "idle", context: 78 }, workers: [] },
       wantDot: "dot sm warn",

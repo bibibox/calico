@@ -59,11 +59,12 @@ const webAppSrc = webBundle.readWebAppJS();
   assert.ok(shortTouchBlock.includes(".app.is-kb-open .composer"), label + ": wide-short touch query keeps bottom composer compaction");
 
   // #calico-head-dot thinking state must not use a rotating ::after transform compositor layer.
-  assert.match(css, /\.chp-dot-slot\s*\{[^}]*width:\s*11px;[^}]*height:\s*11px;/, label + ": header reserves a fixed slot");
-  const frames = css.match(/@keyframes purr\s*\{(?:[^{}]|\{[^{}]*\})*\}/)?.[0] || "";
-  assert.ok((frames.match(/mask-size:/g) || []).length > 1, label + ": thinking animates the bar heights");
-  assert.doesNotMatch(frames, /transform|rotate|scale|spin/, label + ": no rotating compositor layer");
-  assert.doesNotMatch(css, /#calico-head-btn[^{}]*\.dot[^{}]*\{[^}]*animation:[^;]*spin/i, label + ": no header spin override");
+  const headDotIdx = css.indexOf("#calico-head-btn .dot.sm.working,");
+  assert.ok(headDotIdx >= 0, label + ": #calico-head-btn thinking dot rule present");
+  const headDotSlice = css.slice(headDotIdx, headDotIdx + 900);
+  assert.equal(headDotSlice.includes("chp-head-ring-spin"), false, label + ": #calico-head-dot must not use transform rotate spin");
+  assert.equal(headDotSlice.includes("rotate(360deg)"), false, label + ": #calico-head-dot must not use rotate(360deg)");
+  assert.ok(headDotSlice.includes("content: none;") && headDotSlice.includes("chp-head-dot-breathe"), label + ": #calico-head-dot uses pure-opacity pulse with ::after disabled");
 }
 
 // ─── Part 2: setVH() source guard (non-increasing --kb-inset clamp, visH still held) + iPad out-of-order recovery trajectory ───

@@ -54,7 +54,7 @@ const T = ctx.__t;
 const agent = { is_agent: true, name: "mine", pane_id: "w1:p1", cwd: "/tmp", display_status: "done" };
 const plain = T.itemSpec(agent), bg = T.itemSpec({ ...agent, background: true });
 assert.ok(!plain.html.includes("item-bg") && !plain.patch.background);
-assert.match(bg.html, /<span class="nm"[^>]*>mine<\/span><span class="item-bg" role="img" title="仍有后台任务在运行" aria-label="后台运行"><\/span>/);
+assert.match(bg.html, /<span class="nm"[^>]*>mine<\/span><span class="item-bg" role="img" title="仍有后台任务在运行" aria-label="后台运行"><calico-purr><\/calico-purr><\/span>/);
 assert.equal(bg.patch.background, true);
 assert.match(bg.patch.itemCls, / has-bg /);
 assert.equal(bg.patch.itemCls.replace(" has-bg", ""), plain.patch.itemCls, "only has-bg joins the card's classes");

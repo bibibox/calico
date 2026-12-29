@@ -1445,7 +1445,7 @@
   // ── The bar: the main chat, then the pinned topics, then the topic shown if it isn't one of them.
   const _tcAnims = new Map();
   var _tcDrag = null, _tcNoClickUntil = 0;
-  const topbarTopicStatus = (r) => (r.isClosed ? "idle" : r.hasBlockedWorker || r.pending ? "attn" : r.hasCalicoBusy ? "running" : r.workersWaiting ? "waiting" : r.hasActiveWorker ? "running" : r.unread ? "attn" : "idle");
+  const topbarTopicStatus = (r) => (r.isClosed ? "idle" : r.hasBlockedWorker || r.pending ? "attn" : r.hasActiveWorker || r.hasCalicoBusy ? "running" : r.unread ? "attn" : "idle");
   function topicTab(r) {
     const th = r.th, topic = cleanTopicText(th.topic || (th._pinKey ? th.title : "")), rootId = th.rootId || "";
     return { key: rootId ? `r:${rootId}` : `t:${normalizeTopicKey(topic)}`, rootId, latestId: th.latest?.id || rootId, topic, title: cleanNotebookTitle(th.title) || topic || tx("drawer.threadTitle", "话题线"), status: topbarTopicStatus(r) };

@@ -496,6 +496,58 @@
   .chp-pop { width: calc(100vw - 24px); max-height: min(520px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px)); }
 }
 
+/* Monochrome opacity-only thinking pulse for the header dot (avoids iPadOS
+   WebKit compositor-layer scaling glitch from rotating ::after transforms on
+   keyboard viewport changes). */
+#calico-head-btn .dot.sm.working,
+#calico-head-btn .dot.sm.starting {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--fg);
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent);
+}
+#calico-head-btn .dot.sm.working::after,
+#calico-head-btn .dot.sm.starting::after {
+  content: none;
+  animation: none;
+}
+@keyframes chp-head-dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .28; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #calico-head-btn .dot.sm.working,
+  #calico-head-btn .dot.sm.starting {
+    animation: chp-head-dot-breathe 1.6s ease-in-out infinite;
+  }
+}
+
+/* Matching opacity-only thinking dot inside the pop state badge. */
+.chp-pop .pop-state-badge .dot.sm.working,
+.chp-pop .pop-state-badge .dot.sm.starting {
+  flex: none;
+  width: 6.5px;
+  height: 6.5px;
+  background: var(--fg);
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.chp-pop .pop-state-badge .dot.sm.working::after,
+.chp-pop .pop-state-badge .dot.sm.starting::after {
+  content: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chp-pop .pop-state-badge .dot.sm.working,
+  .chp-pop .pop-state-badge .dot.sm.starting {
+    animation: chp-head-dot-breathe 1.6s ease-in-out infinite;
+  }
+}
+
 .chp-pop .pop-head .pop-id { flex: 0 0 auto; }
 
 /* Dropdown wrapper (keep menu unclipped) */
@@ -710,6 +762,18 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.chp-eng-queued-head .dot.sm.working {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--fg);
+  border-radius: 50%;
+  box-shadow: none;
+}
+.chp-eng-queued-head .dot.sm.working::after { content: none; animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .chp-eng-queued-head .dot.sm.working { animation: chp-head-dot-breathe 1.6s ease-in-out infinite; }
 }
 .chp-eng-queued-title {
   font-size: 12px;

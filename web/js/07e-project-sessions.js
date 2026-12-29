@@ -8,16 +8,17 @@
   // written to: projUI.sessions shows each with what the session store lists live of it now (projLiveRows).
   // Calico's workers (worker: true) belong to no project: 喵小弟 lists them, so their rows and records stay
   // out of every project, uncategorized, count and tag here.
-  // Each status as the status sidebar draws it (02's herd dots, their CSS): work purrs, confirm amber, done (unread)
+  // Each status as the status sidebar draws it (02's herd dots, their CSS): work in progress, confirm amber, done (unread)
   // blue, error red, read a hollow ring. Unknown ones get no dot.
   const PROJ_DOT = { work: "working", confirm: "blocked", error: "error", done: "unread-done", read: "read-done" };
   const PROJ_INBOX = "inbox", PROJ_STATUSES = Object.keys(PROJ_DOT);
   const PROJ_ST_TEXT = { work: ["projects.stWork", "进行中"], confirm: ["projects.stConfirm", "待确认"], error: ["projects.stError", "出错"], done: ["projects.stDone", "已完成"], read: ["projects.stRead", "已读"] };
   // Waiting and retrying share the work filter, but have their own indicator on a session row.
   const projWorkPhase = (st) => st === "waiting" || st === "retrying" ? st : undefined;
-  function projDotHTML(st, a11y = ' aria-hidden="true"') {
+  function projDotHTML(st, a11y = ' aria-hidden="true"', sidebar = false) {
     const dot = PROJ_STATUSES.includes(st) ? PROJ_DOT[st] : projWorkPhase(st);
-    return dot ? `<span class="dot ${dot}"${a11y}></span>` : "";
+    const mark = sidebar && (dot === "working" || dot === "retrying") ? "<calico-purr></calico-purr>" : "";
+    return dot ? `<span class="dot ${dot}"${a11y}>${mark}</span>` : "";
   }
   const PROJ_BACK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>`;
   const PROJ_SEARCH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`;
@@ -313,7 +314,7 @@
   // The row and More button use its current index in projUI.rows.
   const PROJ_ROW_AT = ["data-proj-s", "data-proj-menu"], PROJ_ROW_IX = / data-proj-(?:s|menu)="\d+"/g;
   function projSessRowHTML(s, i, day, ms) {
-    const title = projTitle(s), st = s.phase || s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作");
+    const title = projTitle(s), st = s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作");
     const where = [s.cwd || "", s.machine ? projMachineOf(ms, s.machine).name : ""].filter(Boolean).join(" · ");
     const isNew = s.pane_id && s.pane_id === projUI.fresh;
     return `<li class="proj-srow${isNew ? " is-new" : ""}"><button type="button" class="proj-sopen" data-proj-s="${i}">`

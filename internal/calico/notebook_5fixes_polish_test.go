@@ -269,9 +269,13 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.ok(css.includes(".np-th-calm-sep {"), label + ": Fix 5 styles subtle .np-th-calm-sep divider");
 
   // 2-nits polish:
-  // (a) Avoid two animations when the live worker sub-row is already visible.
-  assert.match(css, /\.th-card\.has-worker-sub \.th-pop-main > \.th-pop-dot\.is-worker:not\(\.is-stuck\)::after\s*\{\s*animation: none;/,
-    label + ": only the title waveform is static when the sub-row is live");
+  // (a) No stacked double spinner on running topics that already render .th-wk-sub below
+  assert.ok(
+    css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)") &&
+      css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after") &&
+      css.includes("animation: none;"),
+    label + ": 2-nits calms title-row spinner to static live beacon when .th-wk-sub already carries the spinner",
+  );
   // (b) Wide floating card soft bottom edge fade + breathing padding + keyboard scroll-padding-bottom
   assert.ok(
     css.includes(".notepane > .np-inner::after") &&

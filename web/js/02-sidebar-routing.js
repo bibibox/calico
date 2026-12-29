@@ -143,7 +143,7 @@
     const timeHtml = timeText ? `<time class="item-time"${sentMs ? " data-sent" : ""} datetime="${esc(timeIso)}" title="${esc(timeTip)}">${esc(timeText)}</time>` : "";
     const remindMode = isRealAgent ? sessRemindMode(v) : "";
     const bellHtml = remindMode ? remindBellHTML(v) : "";
-    const bgHtml = background ? `<span class="item-bg" role="img" title="${esc(tx("side.bgRunTip", "仍有后台任务在运行"))}" aria-label="${esc(tx("side.bgRun", "后台运行"))}"></span>` : "";
+    const bgHtml = background ? `<span class="item-bg" role="img" title="${esc(tx("side.bgRunTip", "仍有后台任务在运行"))}" aria-label="${esc(tx("side.bgRun", "后台运行"))}"><calico-purr></calico-purr></span>` : "";
     const nameInner = `<span class="nm" title="${esc(nmTitle)}">${esc(label)}</span>${bgHtml}${bellHtml}`
       + (hasStBadge ? `<span class="item-st-badge is-${esc(effStatus)}">${esc(stBadgeText)}</span>` : "") + timeHtml;
     const glyphHtml = isRealAgent ? engineGlyph(effKind) : glyph(v);
@@ -151,7 +151,7 @@
     const card = `<a class="${itemCls}" href="${href}"${workerAttr}${paneAttr} title="${esc(cardTitle)}">
       <span class="glyph"${glyphTitle ? ` title="${esc(glyphTitle)}"` : ""}>${glyphHtml}</span>
       <span class="body"><div class="name">${nameInner}</div>${line2Html}</span>
-      <span class="${dotCls}" title="${esc(statusTitle)}" aria-hidden="true"></span></a>`;
+      <span class="${dotCls}" title="${esc(statusTitle)}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
     // The Hub's countdown to 下班喵 on its own settled personal session takes the dot's place on the title line.
     // Whether this tab holds it follows the route (syncSideClock), so the signature leaves it out.
     const html = duty ? `<li class="duty-row">${card}${dutyButtonHTML(duty, label)}</li>` : `<li>${card}</li>`;

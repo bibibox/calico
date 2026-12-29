@@ -1353,7 +1353,7 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .wd-peek-note-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wd-peek-note .tl-spin { width: 14px; height: 14px; }
+.wd-peek-note .tl-spin { width: 10px; height: 10px; flex: none; }
 .wd-interject-btn {
   position: relative;
   border: 0; color: var(--fg-2); background: transparent;
@@ -1470,8 +1470,6 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
     pointer-events: none;
     transition: transform var(--sheet-dismiss-dur, 195ms) var(--sheet-dismiss-ease, cubic-bezier(.36, 0, .66, 1));
   }
-  :is(.app.has-worker, .app.has-file) #v-calico,
-  .side-drawer:is(.is-sheet-opening, .is-sheet-closing, .is-dragging, .is-drag-dismissing) { --purr-motion: none; }
   :is(.app.has-worker, .app.has-file) #v-calico .dot,
   :is(.app.has-worker, .app.has-file) #v-calico .dot::after,
   :is(.app.has-worker, .app.has-file) #v-calico .working-row,
@@ -1602,8 +1600,6 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
     pointer-events: none;
     transition: opacity var(--sheet-dismiss-dur, 190ms) var(--sheet-dismiss-ease, cubic-bezier(.36, 0, .66, 1));
   }
-  :is(.app.has-worker, .app.has-file) #v-calico,
-  .side-drawer:is(.is-sheet-opening, .is-sheet-closing, .is-dragging, .is-drag-dismissing) { --purr-motion: none; }
   :is(.app.has-worker, .app.has-file) #v-calico .dot,
   :is(.app.has-worker, .app.has-file) #v-calico .dot::after,
   :is(.app.has-worker, .app.has-file) #v-calico .working-row,
@@ -2106,9 +2102,13 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   background: var(--code-link-cue);
   transition: background-color .14s ease, box-shadow .14s ease;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="working"] > code.code-link::before,
-:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="retrying"] > code.code-link::before {
-  --purr-size: 12px; border-radius: 0; vertical-align: -.08em;
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="working"] > code.code-link::before {
+  background: var(--fg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 14%, transparent);
+}
+.msg.user a.worker-link[data-worker-status="working"] > code.code-link::before {
+  background: var(--user-bubble-fg, var(--human-line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--user-bubble-fg, var(--human-line)) 22%, transparent);
 }
 :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="blocked"] > code.code-link::before {
   background: var(--attn);
@@ -2118,18 +2118,28 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   background: var(--danger);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 22%, transparent);
 }
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="retrying"] > code.code-link::before {
+  background: var(--attn);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--attn) 20%, transparent);
+}
 :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="waiting"] > code.code-link::before {
   background: transparent;
   box-shadow: inset 0 0 0 1.35px var(--fg-3);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:where(:hover, :focus-visible) > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:is(:hover, :focus-visible) > code.code-link::before {
   background: var(--code-link-cue-hover);
+}
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="working"]:is(:hover, :focus-visible) > code.code-link::before {
+  background: var(--fg);
 }
 :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="blocked"]:is(:hover, :focus-visible) > code.code-link::before {
   background: var(--attn);
 }
 :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="error"]:is(:hover, :focus-visible) > code.code-link::before {
   background: var(--danger);
+}
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="retrying"]:is(:hover, :focus-visible) > code.code-link::before {
+  background: var(--attn);
 }
 :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="waiting"]:is(:hover, :focus-visible) > code.code-link::before {
   background: transparent;
@@ -2332,7 +2342,7 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
     border: 1px solid LinkText;
     text-decoration: underline;
   }
-  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:not([data-worker-status="working"], [data-worker-status="retrying"]) > code.code-link::before {
+  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link::before {
     border: 2.5px solid LinkText;
   }
   :is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row):focus-visible {
@@ -2791,6 +2801,39 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
   color: var(--fg-2);
   opacity: .85;
   cursor: default;
+}
+.router-pending-bar.is-handover .dot.working {
+  --chp-ring-size: 10px;
+  --chp-ring-bw: 1.4px;
+  width: var(--chp-ring-size);
+  height: var(--chp-ring-size);
+  background: transparent;
+  box-shadow: none;
+  border: var(--chp-ring-bw) solid var(--line-2);
+  border-radius: 50%;
+}
+.router-pending-bar.is-handover .dot.working::after {
+  content: "";
+  position: absolute;
+  box-sizing: border-box;
+  left: 50%;
+  top: 50%;
+  width: var(--chp-ring-size);
+  height: var(--chp-ring-size);
+  margin-left: calc(var(--chp-ring-size) / -2);
+  margin-top: calc(var(--chp-ring-size) / -2);
+  border-radius: 50%;
+  border: var(--chp-ring-bw) solid transparent;
+  border-top-color: var(--fg);
+  transform-origin: 50% 50%;
+  contain: none;
+  pointer-events: none;
+}
+@keyframes chp-head-ring-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .router-pending-bar.is-handover .dot.working::after {
+    animation: chp-head-ring-spin .85s linear infinite;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .router-pending-bar { transition: none; }

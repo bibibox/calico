@@ -275,7 +275,7 @@
     }
   }
   // A plan's step count, current step and progress ring, and its step list, redrawn only when the
-  // steps change, for the worker drawer's plan sheet; `live` animates the active step.
+  // steps change, for the worker drawer's plan sheet; `live` spins the active step.
   function paintTodos(todos, live, { count, cur, arc, list }) {
     const { items, total, displayStep, activeTitle } = todos;
     setText(count, tx("worker.todoSteps", "{done}/{total} 步", { done: displayStep, total }));
@@ -306,7 +306,7 @@
       return `<li class="wd-todo-item is-${esc(it.status)}"><span class="wd-todo-ico" role="img" aria-label="${esc(stLabel[it.status])}">${ico}</span><span>${esc(it.title)}</span></li>`;
     }).join("");
   }
-  function syncWorkerTodoUI(todos, status) {
+  function syncWorkerTodoUI(todos) {
     wdTodosState = todos && todos.items?.length ? todos : null;
     if (!wdTodosState) {
       setWdTodoOpen(false);
@@ -315,9 +315,7 @@
       renderWdPeekNote();
       return;
     }
-    const pane = __S.wdPaneId && find(__S.wdPaneId);
-    const phase = pane && (status || resolveEffectiveWorkerStatus(wdRun(), pane));
-    paintTodos(wdTodosState, phase === "working" || phase === "starting", { count: wdTodoCountEl, cur: wdTodoCurEl, arc: wdTodoRingArcEl, list: wdTodoListEl });
+    paintTodos(wdTodosState, !!__S.wdPaneId && !!find(__S.wdPaneId), { count: wdTodoCountEl, cur: wdTodoCurEl, arc: wdTodoRingArcEl, list: wdTodoListEl });
     renderWdPeekNote();
     syncWdStatusLine();
   }
@@ -1717,14 +1715,10 @@
       if (wdRoleEl.hidden !== !showRole) wdRoleEl.hidden = !showRole;
     }
     const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "", ms = __S.state.machines || [];
-    const phaseChanged = wdLastStatusCtx?.status !== status;
     wdLastStatusCtx = { status, stop, isLive, activePane, supW, machine: !sub && ms.length > 1 ? machineName(mach) : "", lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, label: past?.cmd ? sessCmdStatus(past.cmd, sessEnded(past.card)) || tx("sess.cmds", "后台命令") : sub ? sessSubStatus(sub.status, sessEnded(past.card)) || tx("sess.subs", "子 agent") : "" };
     if (wdLocateCallBtn) wdLocateCallBtn.hidden = !sub?.call;
-    if (phaseChanged && wdTodosState) syncWorkerTodoUI(wdTodosState, status);
-    else {
-      syncWdStatusLine(wdLastStatusCtx);
-      renderWdPeekNote();
-    }
+    syncWdStatusLine(wdLastStatusCtx);
+    renderWdPeekNote();
     const home = ms.find((m) => m.id === mach)?.home;
     const shortCwd = rawCwd ? (home && rawCwd.startsWith(home) ? "~" + rawCwd.slice(home.length) : tilde(rawCwd)) : "";
     const cwdTxt = (ms.length > 1 && mach ? machineName(mach) + (shortCwd ? " · " : "") : "") + shortCwd;

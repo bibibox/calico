@@ -658,7 +658,7 @@
 
     let nodeHtml = `<span class="tl-dot"></span>`;
     if (isRunning) {
-      nodeHtml = `<span class="tl-node-live"></span>`;
+      nodeHtml = `<span class="tl-node-live"><span class="tl-node-core"></span></span>`;
     } else if (isThought) {
       nodeHtml = `<span class="tl-thought-ico">${tlThoughtIconSvg()}</span>`;
     } else if (icon && !step.error) {
@@ -869,7 +869,7 @@
     const headTitle = liveHead?.fullTitle || liveHead?.target || (countsText && steps.length ? `${phasePhrase} · ${countsText}` : phasePhrase);
     return `<div class="tl-capsule is-live${segWaiting ? " is-waiting" : ""}${isExpanded ? " is-expanded" : ""}" data-capsule="${esc(segKey)}" data-seg-key="cap:${esc(segKey)}"${anchorAttr}>`
       + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isExpanded ? "true" : "false"}"${headTitle ? ` title="${esc(headTitle)}"` : ""}>`
-      + `<span class="tl-cap-ico" aria-hidden="true"><span class="${segWaiting && !liveStep ? "dot waiting" : "tl-spin"}"></span></span>`
+      + `<span class="tl-cap-ico" aria-hidden="true"><span class="tl-spin"></span></span>`
       + `<span class="tl-cap-main"><span class="shimmer-phrase">${esc(phasePhrase)}</span>${liveSummaryHtml}${warnHtml}</span>`
       + `<span class="tl-cap-right">${durHtml}${tlChevronSvg()}</span>`
       + `</button>`

@@ -476,7 +476,7 @@ function buildEnv() {
   assert.ok(localHtml.includes('data-act="ss-tasks-toggle"'), "more than 3 task matches renders expand toggle");
   assert.equal((localHtml.match(/class="ss-item"/g) || []).length, 3, "Plan A caps visible tasks to 3 by default");
   assert.ok(localHtml.includes("ss-dot blocked"), "blocked task ranked first with subtle dot");
-  assert.equal((localHtml.match(/class="dot working"/g) || []).length, 1, "only the running cache task gets the waveform");
+  assert.equal((localHtml.match(/class="ss-dot active"/g) || []).length, 1, "running cache task keeps its search dot");
   assert.ok(!localHtml.replace(/<[^>]+>/g, " ").includes("cache-hotfix"), "Plan A never leaks English slug");
 
   // User navigates down to 2nd task while remote search is still in-flight
@@ -640,6 +640,12 @@ function buildEnv() {
   assert.equal(T.getActiveWorker().key, "h:h-ancient-worker", "clicking inline filtered archived worker opens read-only drawer");
   assert.equal(T.getActiveWorker().archiveOnly, true);
   assert.equal(ctx.location.hash, "#/calico", "clicking inline filtered archived worker never navigates to #/h/...");
+
+  for (const status of ["waiting", "retrying"]) {
+    const [task] = T.searchTasksLocal("索引任务", [{ kind: "worker", title: "索引任务", id: "worker-test", route: { status } }]);
+    assert.equal(task.stateLabel, "进行中", "global search groups " + status + " under the original active label");
+    assert.equal(task.dotCls, "active");
+  }
 
   // An FTS match in full worker text is absent from local summaries and history.
   T.closeWorkerDrawer({ immediate: true });

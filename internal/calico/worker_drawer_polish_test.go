@@ -254,7 +254,6 @@ const htmlWait = wd.innerHTML;
 // While worker is waiting on background tasks (#t23640), latest CoT stays active & expanded — NEVER stamped is-done / 已完成
 assert.ok(htmlWait.includes('class="tl-capsule is-live is-waiting is-expanded"'), "waiting state keeps latest CoT active and expanded: " + htmlWait);
 assert.ok(htmlWait.includes("等待后台任务") && htmlWait.includes("· 改 2 个文件"), "waiting state displays calm waiting headline with rich progress summary: " + htmlWait);
-assert.ok(htmlWait.includes('class="dot waiting"') && !htmlWait.includes('class="tl-spin"'), "no running waveform while waiting without a live step");
 assert.ok(!htmlWait.includes("已完成"), "waiting state must NOT falsely stamp 已完成");
 assert.ok(!htmlWait.includes('class="tl-capsule is-done"'), "waiting state must NOT collapse CoT as is-done");
 

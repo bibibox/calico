@@ -42,6 +42,7 @@ var AppJSFiles = []string{
 	"js/01-auth-state-notify.js",
 	"js/01b-notify-triage.js",
 	"js/02-sidebar-routing.js",
+	"js/02a-sidebar-purr.js",
 	"js/03-calico-header.js",
 	"js/04-calico-chat.js",
 	"js/04b-calico-chat-receipts.js",

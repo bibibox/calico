@@ -274,8 +274,7 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   assert.ok(css.includes("inset: max(var(--toast-top, 0px), calc(72px + env(safe-area-inset-top))) max(12px, env(safe-area-inset-right, 0px)) auto max(12px, env(safe-area-inset-left, 0px));\n    transform: none;"), name + ": mobile .toasts must honor --toast-top + safe-area and reset translateX");
   assert.match(css, /\.toasts\[popover\]\s*\{[^}]*transition:\s*opacity \.16s ease, top \.16s ease, display \.16s ease;\s*transition-behavior:\s*allow-discrete;/, name + ": .toasts[popover] must declare transition-behavior separately after transition");
   assert.ok(css.includes(".router-pending-bar.is-handover"), name + ": handover pending bar skin must exist");
-  assert.ok(appSrc.includes('dot: "working", human: tx("calico.head.handoverBusy"') && css.includes(".dot:is(.working, .starting, .running, .retrying)::after"),
-    name + ": handover uses the shared running state in the header");
+  assert.ok(css.includes(".router-pending-bar.is-handover .dot.working::after"), name + ": handover pending bar must render concentric spinner");
 }
 
 // 2) i18n bilingual parity for all new keys

@@ -10,7 +10,7 @@ import (
 //   - P0-1: Main chat .super-jump centered over .cbox across desktop/tablet/mobile.
 //   - P1-2: High-contrast light/dark ANSI terminal palette, minimumContrastRatio, and horizontal scroll overflow cues.
 //   - P1-3: Share card sticky .sc-png-meta (unclipped) and user bubble local attachment path sanitization to [图片]/[附件].
-//   - P1-4: Center the worker running and retry indicators.
+//   - P1-4: Topic drawer .td-worker running/retrying spinner concentric 10px ring with border-box centering.
 //   - P1-5: Quote eyebrow & pin summary replace raw paperclip emoji with monochrome SVG icons + i18n labels.
 //   - P1-6: Notebook compact Goals header count aligns strictly with +N overflow pill (and explicit +N 已完成 / +N done).
 //   - P1-7: .btn strips native link underline and Notification card sibling buttons share bordered .btn.small styling.
@@ -58,9 +58,11 @@ const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
   assert.equal(css.includes("scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent;"), true, label + ": .screen exposes clean thin horizontal scrollbar");
   assert.equal(css.includes(".screen.is-overflow {"), true, label + ": .screen keeps horizontal overflow edge fade");
 
-  // P1-4: both status dots use the same fixed box, with a distinct tint for a retry.
-  assert.match(css, /\.dot:is\(\.working, \.starting, \.running, \.retrying\),[^{]*\{[^}]*place-content: center; width: 12px; height: 12px;/, label + ": centered worker status");
-  assert.ok(css.includes(".dot.retrying { --purr-ink: var(--attn); }"), label + ": retry keeps attention tint");
+  // P1-4: concentric spinner with border-box & transform-origin center for #worker-drawer and base .dot
+  assert.equal(css.includes(".dot.working::after, .dot.starting::after {\n    content: \"\"; position: absolute; inset: -4px; box-sizing: border-box;"), true, label + ": base .dot.working::after uses border-box");
+  assert.equal(css.includes("#worker-drawer .dot.working, #worker-drawer .dot.starting,"), true, label + ": #worker-drawer included in concentric 10px spinner rules");
+  assert.equal(css.includes("#worker-drawer .dot.working::after, #worker-drawer .dot.starting::after,"), true, label + ": #worker-drawer spinner ::after included in concentric rules");
+  assert.equal(css.includes("#worker-drawer .dot.retrying::after,"), true, label + ": #worker-drawer retrying spinner included in concentric rules");
 
   // P1-7: .btn strips native link underline
   assert.equal(/\.btn\s*\{[^}]*text-decoration:\s*none;/.test(css), true, label + ": .btn disables link underline");

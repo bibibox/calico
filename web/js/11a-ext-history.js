@@ -702,9 +702,6 @@
     const seen = new Set(ws.map(key));
     return ws.concat(olderWorkers.list.filter((w) => !seen.has(key(w))));
   }
-  function activeTaskLabel(status) {
-    return status === "waiting" || status === "retrying" ? STATUS_LABEL[status] : tx("search.taskStatusActive", "进行中");
-  }
   function collectSearchableTasks(wtMap = null, allEntries = null) {
     const entries = allEntries || chatEntries();
     const workers = searchableWorkers();
@@ -736,7 +733,7 @@
       const rawSearchBrief = [rawBrief, w?.task || "", w?.note || "", w?.last_report || "", a.topic || "", subFallback].filter(Boolean).join(" ");
       let stateBucket = "active";
       let dotCls = "active";
-      let stateLabel = activeTaskLabel(effStatus);
+      let stateLabel = tx("search.taskStatusActive", "进行中");
       let isAttn = false;
       const offDuty = isOffDuty(a), stop = stopKind(effStatus, a, w);
       if (offDuty) {
@@ -869,7 +866,7 @@
         stateLabel: stateBucket === "blocked"
           ? tx("search.taskStatusBlocked", "等我处理")
           : stateBucket === "active"
-            ? activeTaskLabel(e.live && e.status)
+            ? tx("search.taskStatusActive", "进行中")
             : tx("search.taskStatusEnded", "已结束"),
         isAttn: stateBucket === "blocked",
         timeMs,
@@ -1298,14 +1295,13 @@
         : ended ? tx("search.taskStatusArchived", "已归档")
         : status === "done" ? tx("st.done", "已完成")
         : status === "blocked" ? blockedWorkerLabel(getAgentByName().get(worker), tx("search.taskStatusBlocked", "等我处理"))
-        : activeTaskLabel(status);
+        : tx("search.taskStatusActive", "进行中");
       const task = known || {
         key: "indexed-worker:" + worker,
         displayTitle: hit.title || worker,
         matchSlug: worker,
         stateBucket,
         stateLabel,
-        effStatus: status,
         dotCls: ended ? "archived" : status === "error" ? "blocked" : stateBucket,
         isArchivedWorker: ended,
         isCalicoEnded: ended,
@@ -1643,7 +1639,7 @@
       // Its second line names the app it runs in, else its engine; the machine and path are in the hover.
       const src = e.app || engName;
       const tip = [name, engName, src !== engName ? src : "", many && shownMachine(e.machine) ? machineName(e.machine) : "", tilde(e.cwd), metaTip].filter(Boolean).join(" · ");
-      const dot = e.live ? `<span class="dot ${esc(e.status || "unknown")}" title="${esc(EXT_STATE[e.status] || tx("ext.st.running", "正在运行"))}"></span>` : "";
+      const dot = e.live ? `<span class="dot ${esc(e.status || "unknown")}" title="${esc(EXT_STATE[e.status] || tx("ext.st.running", "正在运行"))}"><calico-purr></calico-purr></span>` : "";
       const card = `<a class="item ${e.live ? "" : "ended"}${metaHtml ? " has-time" : ""}" href="#/x/${encodeURIComponent(e.id)}" title="${esc(tip)}">
         <span class="glyph"${engName ? ` title="${esc(engName)}"` : ""}>${engineGlyph(e.kind)}</span>
         <span class="body"><div class="name"><span class="nm">${esc(name)}</span>${remindBellHTML(e)}${metaHtml}</div><div class="sub">${esc(src)}</div></span>${dot}</a>`;
@@ -1686,7 +1682,7 @@
       const tip = `${label}${label !== a.name ? ` (${a.name})` : ""} · ${status}`;
       const html = `<li><a class="worker-link ps-kid" href="#/p/${encodeURIComponent(a.pane_id)}" data-open-worker="${esc(a.name)}" data-worker-status="${esc(dot)}" title="${esc(tip)}">`
         + `<span class="ps-glyph" data-kind="${esc(a.kind || "")}" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
-        + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"></span></span></a></li>`;
+        + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"><calico-purr></calico-purr></span></span></a></li>`;
       return { key: "w:" + sideKey(a, "pane"), sig: html, html };
     });
 
@@ -1772,11 +1768,12 @@
           } else if (t.action.kind === "hist") {
             href = `#/h/${encodeURIComponent(t.action.histId)}`;
           }
+          const activeTip = t.effStatus === "waiting" || t.effStatus === "retrying" ? STATUS_LABEL[t.effStatus] : t.stateLabel;
           const dotHtml = t.stateBucket === "blocked"
             ? `<span class="dot blocked${stopCls}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
             : t.stateBucket === "active"
-              ? `<span class="dot ${esc(t.effStatus || "working")}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
-              : (t.liveExt ? `<span class="dot ${esc(t.extStatus || "idle")}" title="${esc(EXT_STATE[t.extStatus] || tx("ext.st.running", "正在运行"))}" aria-hidden="true"></span>` : "");
+              ? `<span class="dot ${esc(t.effStatus || "working")}" title="${esc(activeTip)}" aria-hidden="true"><calico-purr></calico-purr></span>`
+              : (t.liveExt ? `<span class="dot ${esc(t.extStatus || "idle")}" title="${esc(EXT_STATE[t.extStatus] || tx("ext.st.running", "正在运行"))}" aria-hidden="true"><calico-purr></calico-purr></span>` : "");
           const subRaw = t.briefSnippet || t.subText || "";
           const rowTip = metaTip ? `${t.displayTitle} · ${metaTip}` : t.displayTitle;
           const html = `<li><a class="${itemCls}" href="${href}"${attrs} title="${esc(rowTip)}">
@@ -1873,14 +1870,14 @@
           const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, st)}${todoTxt ? ` · ${todoTxt}` : ""}`;
           const stop = stopKind(st, s);
           const cls = `sr-agent${st === "error" || stop === "quota" ? " is-error" : st === "blocked" && !stop ? " is-blocked" : ""}`;
-          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"></span></a>`;
+          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
           return { key: "r:" + sideKey(s, "pane"), sig: html, html };
         }
         const lbl = extName(s);
         const st = s.status || "unknown";
         // One only counting down to 下班喵 isn't running.
         const tip = `${lbl} · ${s.live ? EXT_STATE[st] || tx("ext.st.running", "正在运行") : tx("ext.lastActive", "上次活动 {ago} · {app}", { ago: ago(s.updated || s.started), app: s.app || engineDisplayName(s.kind) })}`;
-        const html = `<a class="sr-agent" role="listitem" href="#/x/${encodeURIComponent(s.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}" aria-hidden="true"></span></a>`;
+        const html = `<a class="sr-agent" role="listitem" href="#/x/${encodeURIComponent(s.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
         return { key: "r:" + sideKey(s, "ext"), sig: html, html };
       });
       patchKeyedList(railLiveEl, railSpecs, 1, $(".sr-mid"));

@@ -345,6 +345,7 @@ const before = dom.muts;
 projSidePaint();
 assert(before === dom.muts && n3 === kidNode(S[2]), "identical repaint writes nothing");
 S[1].status = "work"; projSidePaint();
+assert(kidNode(S[1]).innerHTML.includes("<calico-purr>") && !projDotHTML("work").includes("calico-purr"), "only the sidebar uses the waveform for a running project session");
 assert(kidNode(S[0]) === n1 && rowNode("p1") === r1 && !kidTag(S[1]).includes("is-unread"), "status patches only its row");
 S[1].status = "done";
 A[0].sent_at = mins(99); lists();

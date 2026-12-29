@@ -141,7 +141,7 @@
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
       + `<span class="ps-glyph" data-kind="${esc(kind)}">${engineGlyph(kind)}</span>${name}`
       + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
-      + `<span class="ps-st">${duty ? "" : projDotHTML(status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
+      + `<span class="ps-st">${duty ? "" : projDotHTML(status, ` role="img" aria-label="${st}" title="${st}"`, true)}</span></button>`;
     const body = duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
     const tool = (act, cls, text, icon, attrs = "") => `<button type="button" class="square ${cls}" ${projSideAct(act, k)} title="${esc(text)}" aria-label="${esc(text + " · " + title)}"${attrs}>${icon}</button>`;
     const pin = pinned ? tx("side.unpin", "移出加班喵") : tx("side.pin", "加入加班喵");
@@ -193,7 +193,7 @@
     const sl = sig && esc(projStatusLabel(sig));
     return `<div class="ps-row${here ? " is-current" : ""}"><a class="ps-main" href="${esc(projSideHash(id))}" ${projSideAct("m", id)}${here ? ' aria-current="page"' : ""}>`
       + `${ico}<span class="ps-name" title="${esc(name)}">${esc(name)}</span>`
-      + (sig ? `<span class="ps-st">${projDotHTML(sig, ` role="img" aria-label="${sl}" title="${sl}"`)}</span>` : "") + `</a>${projSideToolsHTML(id, name)}`
+      + (sig ? `<span class="ps-st">${projDotHTML(sig, ` role="img" aria-label="${sl}" title="${sl}"`, true)}</span>` : "") + `</a>${projSideToolsHTML(id, name)}`
       + `<button type="button" class="ps-toggle" aria-expanded="${open}" aria-label="${esc(label)}" title="${esc(label)}" ${projSideAct("t", id)}>${PROJ_CHEV_SVG}</button></div>`;
   }
   function projSideSave(open) {
@@ -231,7 +231,7 @@
     rows.push(["bar", `<div class="local-top">${bar}</div>`]);
     const quick = ["work", "confirm", "done", "error"].map((f) => {
       const text = esc(projSideFilterName(f));
-      return `<button type="button" ${projSideAct("s", f)} aria-pressed="${st.f === f}" title="${text}" aria-label="${text} ${counts[f]}"${!counts[f] && f !== st.f ? " disabled" : ""}>${projDotHTML(f)}${counts[f]}</button>`;
+      return `<button type="button" ${projSideAct("s", f)} aria-pressed="${st.f === f}" title="${text}" aria-label="${text} ${counts[f]}"${!counts[f] && f !== st.f ? " disabled" : ""}>${projDotHTML(f, undefined, true)}${counts[f]}</button>`;
     }).join("");
     rows.push(["quick", `<div class="ps-quick">${scope}${quick}</div>`]);
     if (focused) {

@@ -2510,7 +2510,7 @@ dialog.mem-io-sheet[open][data-closing] { display: flex; flex-direction: column;
 .tm-runs[open] > .tm-runs-sum .tm-runs-chev { rotate: 180deg; }
 .tm-run-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--fg-3); opacity: .55; }
 .tm-run-dot.is-replied, .tm-run-dot.is-dispatched, .tm-run-dot.is-reminded { background: var(--ok-muted); opacity: .78; }
-.tm-run-dot.is-running { display: grid; place-content: center; width: 12px; height: 12px; background: none; opacity: 1; }
+.tm-run-dot.is-running { background: var(--fg-2); opacity: .75; }
 .tm-run-dot.is-failed { background: var(--danger-fg); opacity: .78; }
 .tm-runs::details-content { interpolate-size: allow-keywords; overflow: clip; contain: layout; }
 .tm-runs:not([open])::details-content { block-size: 0; }
@@ -3145,10 +3145,15 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .item .name .item-bell { margin-right: 6px; }
 .item .name .item-bell svg, .ps-kid .item-bell svg { width: 11px; height: 11px; stroke-width: 1.9; }
 .item .name:has(.item-bell) .nm { margin-right: 0; }
-/* Background tasks still running (the Hub's background flag): a quiet loop after the row's name, spelled out in the session header. */
+/* Background tasks still running (the Hub's background flag): a waveform after the row's name, spelled out in the session header. */
 .item .name .item-bg, .d-bg { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--fg-3); }
+.d-bg::before {
+  content: ""; width: 11px; height: 11px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .item.has-bg .name .nm { margin-right: 0; }
 .item .name .item-bg:last-child { margin-right: 6px; }
+@media (forced-colors: active) { .d-bg::before { forced-color-adjust: none; background: CanvasText; } }
 /* The session header's reminder menu button, filled while one is set. */
 .head-bell svg, .head-archive svg { width: 16px; height: 16px; }
 .head-bell.on svg { fill: currentColor; }
@@ -3359,12 +3364,15 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .tp-ico:empty::before {
   content: ""; box-sizing: border-box; width: 7px; height: 7px; border: 1.3px solid var(--line-2); border-radius: 50%;
 }
-/* The step in hand: a dot in a ring while nothing runs, a waveform while the turn goes on. */
+/* The step in hand: a dot in a ring while nothing runs, a turning arc while the turn goes on. */
 .is-active > .tp-ico::before {
   width: 13px; height: 13px; border: 1.5px solid var(--fg-3); background: radial-gradient(circle, var(--fg-3) 2px, transparent 2.5px);
 }
-.turn-plan.is-going .is-active > .tp-ico::before { content: none; }
+.is-going .is-active > .tp-ico::before {
+  border: 1.8px solid var(--line-2); border-top-color: var(--sem-info-dot); border-left-color: var(--sem-info-dot); background: none;
+}
 @media (prefers-reduced-motion: no-preference) {
+  .turn-plan.is-going .is-active > .tp-ico::before { animation: spin 1.15s linear infinite; }
   :is(.task-brief, .wrap-done) > summary svg { transition: transform .14s; }
 }
 /* A task answered: its name, the way to its session, and what became of it. */
@@ -3739,6 +3747,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   pointer-events: none;
   transition: opacity 120ms ease;
 }
+.th-pop-dot.np-task-compact-dot { display: none; }
 .th-pop-dot.is-stuck {
   width: 5.5px; height: 5.5px; opacity: 1;
   background: var(--danger);
@@ -3757,11 +3766,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   background: color-mix(in oklab, var(--fg-2) 48%, var(--fg-3));
   opacity: 1;
 }
-.th-pop-dot.is-calico-busy, .th-pop-dot.is-worker:not(.is-stuck), .th-wk-dot:not(.is-stuck, .is-done, .is-waiting) {
-  display: grid; place-content: center; width: 10px; height: 10px; --purr-size: 12px;
-  background: none; box-shadow: none; opacity: 1;
+.th-pop-dot.is-calico-busy {
+  background: var(--fg-2);
+  opacity: .78;
 }
-.th-pop-main > .th-pop-dot.np-task-compact-dot { display: none; }
 .th-pop-dot.is-calico-slow {
   width: 5.5px; height: 5.5px;
   background: var(--attn);
@@ -3774,16 +3782,49 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   opacity: 1;
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 16%, transparent);
 }
+.th-pop-dot.is-worker {
+  position: relative; width: 10px; height: 10px;
+  background: transparent; opacity: 1;
+  box-shadow: inset 0 0 0 1.35px color-mix(in srgb, var(--fg) 16%, transparent);
+}
+.th-pop-dot.is-worker::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  border: 1.45px solid transparent;
+  border-top-color: var(--fg);
+  border-right-color: color-mix(in srgb, var(--fg) 48%, transparent);
+  animation: spin 1.25s linear infinite;
+}
 .th-pop-dot.is-worker.is-stuck {
   width: 5.5px; height: 5.5px; background: var(--danger);
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent);
 }
-/* Only the live subtask moves when both lines are visible. */
+.th-pop-dot.is-worker.is-stuck::after { display: none; }
+/* When a running topic renders its live .th-wk-sub spinner below, keep the title-row
+   indicator a calm static live beacon so two spinning rings never stack vertically. */
+.th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--fg) 20%, transparent);
+}
 .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after {
+  inset: 3px;
+  border: 0;
+  background: var(--fg);
+  opacity: .78;
   animation: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  html:not(.is-bg, .is-idle) .th-pop-dot.is-calico-slow { animation: auto-queue-breathe 2.4s ease-in-out infinite; }
+  .th-pop-dot.is-calico-busy,
+  .th-pop-dot.is-calico-slow {
+    animation: auto-queue-breathe 2.4s ease-in-out infinite;
+  }
+}
+html.is-bg .th-pop-dot.is-calico-busy,
+html.is-idle .th-pop-dot.is-calico-busy,
+html.is-bg .th-pop-dot.is-calico-slow,
+html.is-idle .th-pop-dot.is-calico-slow,
+html.is-bg .th-pop-dot.is-worker::after,
+html.is-idle .th-pop-dot.is-worker::after {
+  animation: none;
 }
 .th-pop-dot.is-waiting { background: transparent; box-shadow: inset 0 0 0 1.35px var(--fg-2); opacity: .68; }
 .th-pop-dot.is-idle { background: transparent; box-shadow: inset 0 0 0 1.25px var(--fg-3); opacity: .85; }
@@ -3916,11 +3957,13 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   background: var(--fg-2); opacity: .78; pointer-events: none;
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 8%, transparent);
 }
-.th-wk-dot.is-waiting, .th-wk-dot.is-done {
+.th-wk-dot.is-done {
   background: transparent; opacity: .78;
   box-shadow: inset 0 0 0 1.25px var(--fg-3);
 }
 .th-wk-dot.is-stuck { width: 5.5px; height: 5.5px; opacity: 1; background: var(--danger); box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--danger) 14%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .th-wk-dot:not(.is-stuck):not(.is-done) { animation: auto-queue-breathe 2.4s ease-in-out infinite; } }
+html:is(.is-bg, .is-idle) .th-wk-dot:not(.is-stuck):not(.is-done) { animation: none; }
 .th-wk-hint {
   flex: none; justify-self: end; white-space: nowrap; max-width: 92px; overflow: hidden; text-overflow: ellipsis;
   font: 450 10px/1.4 var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-3); pointer-events: none;
@@ -3991,9 +4034,13 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 @media (forced-colors: active) {
   .th-pop-dot.is-stuck, .th-pop-dot.is-calico-stuck, .th-pop-dot.is-calico-slow, .th-pop-main.is-pending-opt .th-pop-dot.is-attn, .np-dot.is-stuck, .np-dot.is-attn, .th-head-dot, .np-tab-dot { background: Highlight; opacity: 1; box-shadow: none; forced-color-adjust: none; }
-  .th-pop-dot.is-unread, .th-pop-main.is-pending-check .th-pop-dot.is-attn, .th-head-dot.is-unread-only, .np-tab-dot.is-unread-only { background: CanvasText; opacity: 1; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-unread, .th-pop-dot.is-calico-busy, .th-pop-main.is-pending-check .th-pop-dot.is-attn, .th-head-dot.is-unread-only, .np-tab-dot.is-unread-only { background: CanvasText; opacity: 1; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-worker:not(.is-stuck) { background: transparent; border: 1.35px solid GrayText; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-worker:not(.is-stuck)::after { border-top-color: CanvasText; border-right-color: CanvasText; }
+  .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck) { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
+  .th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after { background: CanvasText; border: 0; opacity: 1; }
   .th-pop-dot.is-waiting { background: transparent; border: 1.25px solid CanvasText; box-shadow: none; forced-color-adjust: none; }
-  .th-pop-dot.is-idle, .np-dot.is-idle, .th-wk-dot.is-waiting, .th-wk-dot.is-done { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
+  .th-pop-dot.is-idle, .np-dot.is-idle, .th-wk-dot.is-done { background: transparent; border: 1.25px solid GrayText; box-shadow: none; forced-color-adjust: none; }
   .np-task-ring .np-ring-tr { stroke: GrayText; opacity: .45; forced-color-adjust: none; }
   .np-task-ring .np-ring-fl, .np-task-ring.is-done .np-ring-chk { stroke: CanvasText; opacity: 1; forced-color-adjust: none; }
   .np-th-calm-sep { background: transparent; border-top: 1px solid GrayText; }
@@ -4010,6 +4057,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   .head-text-btn, .notes-head-btn, .item-th-btn, .item-close-btn,
   .np-th-chev, .np-th-inactive-body-inner { transition: none; }
   .th-row-wrap, .th-pin-btn, .th-rename-btn, .th-inline-input, .th-tail, .th-pop-cue, .th-pop-date, .th-pop-dot, .th-pop-main > .np-task-ring, .th-wk-sub { transition: none; }
+  .th-pop-dot.is-calico-busy, .th-pop-dot.is-calico-slow, .th-pop-dot.is-worker::after { animation: none; }
   .notes-head-btn.is-card-open { transform: none; }
   .item-th-btn:active, .item-close-btn:active { transform: none; }
 }

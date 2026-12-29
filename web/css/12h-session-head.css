@@ -28,7 +28,9 @@
 .session-head > :is(.status, .d-bg) { overflow: visible; margin-inline: 5px 9px; font-size: 12px; white-space: nowrap; }
 .session-confirm { border: 0; background: transparent; padding: 0 4px; color: inherit; font: inherit; height: 36px; border-radius: 8px; }
 .session-confirm:hover { background: var(--st-tint); }
-/* Only an active step in a working turn replaces the running indicator. */
+.session-spin { width: 14px; height: 14px; border: 2px solid var(--line-2); border-top-color: var(--lead-bg); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .session-spin { animation: spin .9s linear infinite; } }
+/* Only an active step in a working turn replaces the spinner. */
 .session-head:not(:has(> .status.working:not([hidden]))) #d-plan-chip,
 .session-head:has(#d-plan-chip:not([hidden])) > .status.working,
 .session-short, #more-side, #more-split, #more-keys { display: none; }

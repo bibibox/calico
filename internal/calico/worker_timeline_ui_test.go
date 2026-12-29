@@ -20,8 +20,8 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 // ─── 1. Static CSS & i18n Contracts ───
 {
   const name = "web/app.css", src = cssSrc;
-  assert.ok(src.includes(".tl-node-live::after,") && src.includes("@keyframes purr") && src.includes("@keyframes tl-reveal"), name + " must share the live node waveform and keep the timeline reveal");
-  assert.ok(src.includes("html.is-bg .tl-node-live::after") && src.includes(".side-drawer.is-sheet-opening .tl-node-live::after"), name + " must pause the waveform when hidden or sheet sliding");
+  assert.ok(src.includes("@keyframes tl-breathe") && src.includes("@keyframes tl-reveal"), name + " must declare GPU timeline keyframes");
+  assert.ok(src.includes("html.is-bg .tl-node-live::after") && src.includes(".side-drawer.is-sheet-opening .tl-node-live::after"), name + " must pause breathing ring when hidden or sheet sliding");
   assert.ok(src.includes("#wd-thread > .turn,") && src.includes("contain: layout style;"), name + " must isolate .turn blocks with contain: layout style");
   assert.ok(!/\.tl-[^{]*:has\(/.test(src) && !/\.turn[^{]*:has\(/.test(src), name + " must not use :has() on timeline selectors");
   assert.ok(!/\.tl-[^{]*\{[^}]*transition:[^;]*(?:max-height|height|block-size)/i.test(src), name + " must never animate height/max-height/block-size on .tl-* disclosures");
@@ -245,7 +245,7 @@ assert.ok(!html1.includes("已固定"), "must never render redundant 已固定 b
 assert.ok(html1.includes('data-det-step="t2-th2"') && html1.includes('class="cot-box"') && html1.includes("<code>evictItem</code>"), "CoT step renders hairline box with inline code");
 assert.ok(html1.includes('class="diff-lines"') && html1.includes('class="diff-row is-hunk"') && html1.includes('class="diff-row is-add"') && html1.includes('class="diff-row is-del"'), "Edit tool renders Unified Diff with line numbers");
 assert.ok(html1.includes('data-copy-step="t2-edit"'), "Tool panel includes copy button");
-assert.ok(html1.includes('class="tl-node-live"') && html1.includes("running 142/200 iterations"), "Running step shows the live waveform & live whisper");
+assert.ok(html1.includes('class="tl-node-live"') && html1.includes("running 142/200 iterations"), "Running step shows concentric breathing node & live whisper");
 
 // Turn 1 is over: its note stays on the paper stream between its two runs.
 assert.ok(html1.includes('class="msg assistant is-interim"') && html1.indexOf('data-capsule="turn-1"') < html1.indexOf("缺少游标指纹") && html1.indexOf("缺少游标指纹") < html1.indexOf('data-capsule="turn-1:seg1"'), "the note keeps its place");
@@ -454,7 +454,7 @@ const split2 = T.splitLiveTailMeta("Reading (src/main.go)");
 assert.equal(split2.tail, "Reading (src/main.go)", "splitLiveTailMeta keeps non-counter filename parens");
 assert.equal(split2.meta, "", "splitLiveTailMeta emits empty meta for filename parens");
 
-assert.match(cssSrc, /\.dot:is\(\.working, \.starting, \.running, \.retrying\)::after,[^{]*\.tl-node-live::after[^{]*\{[^}]*--purr-motion/, "drawer header, live footer and timeline share one waveform");
+assert.ok(cssSrc.includes("#worker-drawer .dot.working") && cssSrc.includes(".live-working .dot.working"), "CSS defines concentric micro-ring spinner for drawer header and live footer");
 assert.ok(cssSrc.includes(".tl-ticker-clip") && cssSrc.includes("220ms"), "CSS defines ~220ms GPU smooth collapse transition for CoT ticker");
 `
 	if out, err := runNodeTest(t, filepath.Join("..", ".."), script); err != nil {

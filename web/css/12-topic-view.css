@@ -71,8 +71,7 @@
 .tc-pin-lbl, .tc-pin-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-sep { flex: none; width: 1px; height: 12px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 12%, transparent); }
 .tc-pin-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; transition: background-color 160ms ease; }
-.tc-pin-dot.is-running { display: grid; place-content: center; width: 12px; height: 12px; }
-.tc-pin-dot.is-waiting { box-shadow: inset 0 0 0 1px var(--fg-3); }
+.tc-pin-dot.is-running { background: var(--sem-ok-dot); }
 .tc-pin-dot.is-attn { background: var(--sem-warn-dot); }
 html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cubic-bezier(.22, 1, .36, 1); }
@@ -169,5 +168,5 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 }
 @media (forced-colors: active) {
   .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; }
-  .tc-pin-dot:not(.is-running), .is-topic-match::before { background: Highlight; forced-color-adjust: none; }
+  .tc-pin-dot, .is-topic-match::before { background: Highlight; forced-color-adjust: none; }
 }

@@ -501,7 +501,7 @@
     return `<div class="wd-startup-note${soloCls} tl-rail is-startup-rail"${segAttr}>`
       + `<div class="tl-step is-static is-running is-startup-node">`
       + `<div class="tl-step-row">`
-      + `<span class="tl-node" aria-hidden="true"><span class="tl-node-live"></span></span>`
+      + `<span class="tl-node" aria-hidden="true"><span class="tl-node-live"><span class="tl-node-core"></span></span></span>`
       + `<div class="tl-main"><div class="tl-line${actHtml ? " wd-startup-rail-line" : ""}"><span class="tl-verb wd-startup-label">${esc(label)}</span>${actHtml}</div></div>`
       + `</div></div></div>`;
   }
