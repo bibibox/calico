@@ -13,6 +13,16 @@
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
   :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }
 
+  /* Switch between full-size conversations without unmounting either editor. */
+  .app.sp-compact :is(#detail, #v-ext) .d-head { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)); gap: 2px; }
+  .app.sp-compact .sp-controls .icon-btn { width: 34px; height: 40px; }
+  #split-picker { width: 100vw; max-width: 100vw; padding: 16px 12px calc(16px + env(safe-area-inset-bottom, 0px)); }
+  #split-picker input { font-size: 16px; }
+  #split-choices button { min-height: 52px; }
+  .side .sp-beside { display: none; }
+  .app.sp-compact :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
+  .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
+
   /* No room beside: the side chat covers the session it is about. */
   .main { --sidechat-w: 100%; }
   .side-chat { z-index: var(--z-menu); border-left: 0; }

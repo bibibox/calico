@@ -353,7 +353,7 @@
   function hasUpdateDraft(kept = true) {
     const stored = (el) => !kept && el.value.length <= 32768 && ((el === superInputEl() && superDraftKey === MAIN_DRAFT) || !!el.dataset?.inlineInput);
     if (replyTo || hasParkedReply() || superLocalSend || (kept && inlineDecisionDrafts.size) || inlineDecisionFiles.size || devRename.key || devHubAddOpen || (typeof ncHasDraft === "function" && ncHasDraft())) return true;
-    if (hasQuestionDraft() || hasSideChatDraft()) return true;
+    if (hasQuestionDraft() || hasSideChatDraft() || hasSplitDraft(kept)) return true;
     if ([$("#wd-input"), $("#x-input"), $("#sdc-input"), paneInputEl(), superInputEl()].some((input) => input
       && ((input.value && !stored(input)) || input.form?._files?.length || input.form?._hasParkedDraft?.(kept ? null : MAIN_DRAFT) || (kept && (input === document.activeElement || input.hasFocus?.()))))) return true;
     // Any other field in sight written in since the page filled it (a memory file, a question's answer).

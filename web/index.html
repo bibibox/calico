@@ -719,7 +719,7 @@
         </div>
       </header>
 
-      <div class="viewer" id="viewer">
+      <div class="viewer" id="viewer" tabindex="-1">
         <div class="chat" id="chat">
           <div class="viewer chatbg">
             <div class="thread" id="thread" tabindex="-1"></div>
@@ -776,6 +776,11 @@
       </form>
       <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
     </section>
+
+    <div id="split-handle" role="separator" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" tabindex="0" data-i18n-aria="split.resize" aria-label="调整左右会话宽度" hidden></div>
+    <div id="split-peer" hidden>
+      <button type="button" id="split-dismiss" class="icon-btn" data-i18n-aria="split.close" aria-label="退出双栏" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
 
     <!-- ── side chats of the open session (12e-side-chat.js) ── -->
     <aside class="side-chat" id="side-chat" data-i18n-aria="sidechat.title" aria-label="侧边对话" hidden>
@@ -1076,6 +1081,12 @@
 </search>
 
 <!-- ───────────── launcher: a terminal (its Agent tab opens the new-session picker) ───────────── -->
+<dialog class="sheet" id="split-picker" closedby="any" aria-labelledby="split-title">
+  <header><h2 id="split-title" data-i18n="split.pick">选择并排查看的会话</h2>
+    <button type="button" class="icon-btn" data-i18n-aria="common.close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <input type="search" data-i18n-placeholder="side.recentFindAria" data-i18n-aria="side.recentFindAria" placeholder="搜索会话" aria-label="搜索会话" autofocus>
+  <div id="split-choices"></div>
+</dialog>
 <dialog class="sheet" id="launch">
   <form method="dialog" id="launch-form">
     <header class="sheet-head">

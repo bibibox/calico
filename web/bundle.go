@@ -78,6 +78,7 @@ var AppJSFiles = []string{
 	"js/12d-session-card.js",
 	"js/12e-side-chat.js",
 	"js/12f-turn-dock.js",
+	"js/12g-split.js",
 	"js/12a-stream-pacer.js",
 	"js/13-worker-timeline.js",
 	"js/14-files-lightbox.js",
@@ -150,6 +151,7 @@ var AppCSSFiles = []string{
 	"css/11-side-chat.css",
 	"css/11d-global-pending.css",
 	"css/12-topic-view.css",
+	"css/12g-split.css",
 	"css/13-phone.css",
 }
 

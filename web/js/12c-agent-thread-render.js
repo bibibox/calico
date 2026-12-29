@@ -791,15 +791,17 @@
         sideToMain(el._copyMsgs?.[Number(toMain.dataset.toMain)]?.text);
         return;
       }
-      const msgCopy = ev.target?.closest?.("[data-copy-msg]");
+      const across = ev.target?.closest?.("[data-split-quote]");
+      const msgCopy = across || ev.target?.closest?.("[data-copy-msg]");
       if (msgCopy) {
         ev.preventDefault();
         ev.stopPropagation();
         // Read the message drawThread last saw at this index, so a streamed or replaced text copies current.
-        const [kind, idx] = String(msgCopy.dataset.copyMsg || "").split(":");
+        const [kind, idx] = String(msgCopy.dataset.splitQuote || msgCopy.dataset.copyMsg || "").split(":");
         const m = el._copyMsgs?.[Number(idx)];
         const text = m?.kind !== (kind === "u" ? "user" : "assistant") ? ""
           : kind === "u" ? parseUserParts(m.text).bodyRaw : String(m.text || "");
+        if (across) { quoteAcross(text); return; }
         Promise.resolve(text && copyText(text)).then((ok) => {
           if (ok) flashCopyButtonOk(msgCopy, 1500);
           toast(ok ? tx("common.copied", "已复制") : tx("common.copyFailed", "复制失败"), ok ? "ok" : "attn");
@@ -1997,6 +1999,7 @@
       tlState?._sigId || 0,
       opts.msgActs ? "acts:" + localCalendarDayKey(Date.now()) : "", // sepTime's 今天/昨天 rolls over at midnight
       opts.forkActs ? "fork" : "",
+      opts.splitActs ? "split" : "",
       (opts.subRows || []).map((s) => s.id + "=" + s.name).join(","), // a message to one of them names it
     ].join("\u001e");
 
@@ -2305,7 +2308,8 @@
     // Forks: where the pane's actions say fork (a personal local Codex / Claude Code session this Hub started), with
     // its session known; the fork names the session these messages were drawn from.
     const forkActs = selfChat && !SIDE_PAGE && !!actsOf(curPaneObj).fork && !!curPaneObj.session;
-    el._copyMsgs = selfChat ? msgs : null;
+    const splitActs = (selfChat || el.id === "x-thread") && typeof splitPaired === "function" && splitPaired();
+    el._copyMsgs = selfChat || splitActs ? msgs : null;
     el._forkSession = forkActs ? curPaneObj.session : "";
     // Messages can arrive before the pane's actions say fork: the session seen so far, for renderHead to draw again once they do.
     el._forkWait = selfChat && !forkActs ? curPaneObj.session || "" : null;
@@ -2383,7 +2387,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd, basePath, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd, basePath, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {

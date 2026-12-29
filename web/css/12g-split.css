@@ -1,0 +1,71 @@
+/* The first conversation keeps its own place in .main. Swapping columns only changes their geometry. */
+html[data-split-page] #app { grid-template-columns: minmax(0, 1fr); }
+html[data-split-page] :is(.side, .side-scrim, .back, .notepane) { display: none !important; }
+html[data-split-page] .detail.chat-mode :is(.keys, #kbd-toggle) { display: none !important; }
+html[data-split-page] #app > .main { grid-column: 1; grid-row: 1; }
+.app.has-split:not(.sp-single) :is(#detail, #v-ext) { margin-right: calc(100% - var(--split-at)); }
+.app.has-split.sp-flipped:not(.sp-single) :is(#detail, #v-ext) { margin-inline: var(--split-at) 0; }
+#split-peer { position: absolute; inset: 0 0 0 var(--split-at); background: var(--bg); }
+.sp-flipped #split-peer { inset: 0 calc(100% - var(--split-at)) 0 0; }
+#split-dismiss { position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); right: 12px; background: var(--bg-2); }
+#split-session { display: block; width: 100%; height: 100%; border: none; }
+.app.sp-single #split-peer { inset: 0; }
+.app.sp-single :is(#detail, #v-ext, #split-peer)[inert] { visibility: hidden; opacity: 0; pointer-events: none; }
+.app.has-split :is(#detail.chat-mode :is(#thread, #pane-echo, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.app.has-split :is(#detail.chat-mode #composer, #v-ext #x-composer) { padding-inline: max(12px, calc((100% - var(--col) - 24px) / 2)); }
+.app.has-split :is(#detail.chat-mode, #v-ext) .chat-jump { margin-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.app.has-split :is(.sess-card, #d-side:not(.attn)) { display: none !important; }
+.app.has-split :is(#detail, #v-ext) .d-head { gap: 4px; padding-inline: 12px; }
+/* Use one rhythm across the desktop columns even when the frame has a small viewport. */
+.app.has-split:not(.sp-compact) :is(#detail, #v-ext) .d-head { padding-block: 12px; min-height: 67px; }
+.app.has-split:not(.sp-compact) :is(#thread, #x-thread) { padding-top: 32px; --thread-gap: 28px; }
+.app.has-split:not(.sp-compact) :is(#thread, #x-thread) > .turn { gap: 11px; }
+.app.has-split:not(.sp-compact) :is(#thread, #x-thread) .msg { font-size: var(--msg-fs, 15px); }
+.app.has-split:not(.sp-passive) :is(#detail, #v-ext) .d-head { border-color: var(--fg-3); }
+.app.has-split .d-mode-tabs button { padding-inline: 6px; }
+.sp-controls { display: flex; align-items: center; }
+.sp-controls .icon-btn { width: 30px; height: 32px; }
+.sp-controls .sp-switch { color: var(--lead-bg); background: var(--bg-2); }
+.app:not(.has-split) :is(.split-quote, .sp-controls button:not(.sp-open)),
+.app:not(.sp-compact) .sp-switch,
+.app:not(.sp-single) .sp-restore,
+.app.sp-single :is(.sp-solo, .sp-swap),
+.app.sp-compact .sp-restore,
+html[data-split-page] .sp-swap,
+html:not([data-split-page]) .app.has-split:not(.sp-single) .sp-open,
+html:not([data-split-page]) .app.has-split:not(.sp-single) .sp-close { display: none; }
+.app.sp-flipped .split-quote svg, html[data-split-page] .app:not(.sp-flipped) .split-quote svg { transform: scaleX(-1); }
+html[data-split-page] .app.sp-flipped .split-quote svg { transform: none; }
+
+#split-handle { position: absolute; top: 0; bottom: 0; width: 11px; left: var(--split-at); transform: translateX(-50%); cursor: col-resize; z-index: 7; touch-action: none; }
+#split-handle::before, #split-handle::after { content: ""; position: absolute; left: 5px; inset-block: 0; width: 1px; background: var(--line-2); }
+#split-handle::after { top: 50%; transform: translateY(-50%); left: 4px; width: 3px; height: 40px; border-radius: 3px; background: var(--fg-3); }
+#split-handle:is(:hover, :focus-visible, .dragging)::after { background: var(--fg); }
+#split-handle.dragging + #split-peer { pointer-events: none; }
+
+.side :is(.item, .ps-kid).sp-current { background: var(--st-tint-strong); color: var(--fg); }
+.app.has-split:not(.sp-single) .side :is(.item.active, .item.sp-current) .name { display: flex; align-items: center; }
+.app.has-split:not(.sp-single) .side :is(.item.active, .item.sp-current) .name::after,
+.app.has-split:not(.sp-single) .side .ps-kid:is(.is-current, .sp-current) .ps-name::before {
+  content: var(--split-primary); flex: none; display: inline-block; padding: 0 4px; margin-right: 5px;
+  border: 1px solid var(--line-2); border-radius: 4px; color: var(--fg-2); background: var(--bg); font: 500 10px/15px var(--sans);
+}
+.app.has-split .side .sp-current { --split-primary: var(--split-secondary); }
+.side li:has(> .sp-beside) { position: relative; }
+.side .sp-beside { position: absolute; top: 6px; right: 32px; height: 26px; width: 26px; background: var(--bg-2); }
+.side .sp-beside svg { width: 15px; }
+.side li:not(:hover, :focus-within) > .sp-beside,
+.side .item:is(.active, .sp-current) + .sp-beside,
+body:not(:has(#detail:not([hidden]), #v-ext:not([hidden]))) .side .sp-beside { display: none; }
+#split-picker { width: min(480px, 95vw); max-height: min(620px, 80vh); padding: 18px; color: var(--fg); }
+#split-picker[open] { display: flex; flex-direction: column; gap: 10px; }
+#split-picker header { display: flex; align-items: center; justify-content: space-between; }
+#split-picker h2 { margin: 0; font-size: 15px; font-weight: 600; }
+#split-picker input { flex: none; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg); color: inherit; }
+#split-choices { overflow: auto; overscroll-behavior: contain; }
+#split-choices button { width: 100%; border: 0; background: transparent; cursor: pointer; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: center; text-align: left; padding: 10px; color: inherit; border-radius: 9px; }
+#split-choices button:is(:hover, :focus-visible) { background: var(--bg-2); }
+#split-choices :is(b, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#split-choices b { font-size: 14px; font-weight: 500; }
+#split-choices small { color: var(--fg-3); font-size: 12px; }
+#split-choices .glyph svg { width: 20px; height: 20px; }

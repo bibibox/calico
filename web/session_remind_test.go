@@ -85,7 +85,7 @@ const document = { hidden: false, focused: true, hasFocus() { return this.focuse
 const location = { origin: "http://hub" };
 const fire = (t) => (on[t] || []).forEach((f) => f());
 const setInterval = () => 0, innerWidth = 1200;
-let booted = true, cachePreAuth = false;
+let booted = true, cachePreAuth = false, splitPassive = false;
 const isLoginVisible = () => false;
 const UUID_FULL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, tilde = (p) => p;
 let view = "calico", current = "";
@@ -147,6 +147,13 @@ assert(seens().length === 5 && seens()[4].body.view?.session === "s-1", "the thr
 current = "p2";
 syncSeenView();
 assert(seens().length === 6 && !seens()[5].body.view, "moving to a session the Hub can't read (short Codex id) clears the view");
+splitPassive = true;
+current = "p1";
+syncSeenView();
+assert(seens().length === 6, "an inactive split column does not suppress completion reminders");
+splitPassive = false;
+syncSeenView();
+assert(seens().length === 7 && seens()[6].body.view.session === "s-1", "activating the column reports it");
 
 // Reminders: read from the Hub, shown on the bell and the sidebar.
 current = "p1";

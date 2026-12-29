@@ -28,11 +28,13 @@
     const box = $("#side-chat"), btn = $("#d-side"), v = view === "pane" ? find(current) : null, key = sideSrcKey(v);
     if (!box || !btn) return;
     const list = key ? sideChatsOf(key) : [], ask = list.some((c) => c.status === "blocked");
+    const paired = typeof splitPaired === "function" && splitPaired();
     btn.hidden = !key;
     btn.classList.toggle("on", sideChat.open.has(key));
     btn.classList.toggle("attn", ask);
-    btn.title = ask ? tx("sidechat.waits", "侧边对话在等你确认") : list.length ? tx("sidechat.openN", "侧边对话（{n}）", { n: list.length }) : tx("sidechat.open", "在侧边问，不影响这个会话");
-    const show = !!key && sideChat.open.has(key);
+    btn.title = ask && paired ? tx("split.approval", "退出双栏，处理侧边对话的确认请求")
+      : ask ? tx("sidechat.waits", "侧边对话在等你确认") : list.length ? tx("sidechat.openN", "侧边对话（{n}）", { n: list.length }) : tx("sidechat.open", "在侧边问，不影响这个会话");
+    const show = !!key && sideChat.open.has(key) && !paired;
     box.hidden = !show;
     $("#app")?.classList.toggle("has-sidechat", show);
     sideChat.src = show ? key : "";
@@ -135,7 +137,15 @@
       quoteIntoDraft(paneInput, text);
     });
   }
-  $("#d-side")?.addEventListener("click", () => (sideChat.src ? closeSideChat() : openSideChat()));
+  $("#d-side")?.addEventListener("click", () => {
+    if (splitPaired()) {
+      const key = sideSrcKey(find(current)), ask = key && sideChatsOf(key).find((c) => c.status === "blocked");
+      if (ask) openSplitApproval(key, ask.sid);
+      return;
+    }
+    if (sideChat.src) closeSideChat();
+    else openSideChat();
+  });
   $("#sdc-close")?.addEventListener("click", closeSideChat);
   $("#sdc-pick")?.addEventListener("change", (e) => {
     sideChat.open.set(sideChat.src, e.target.value);

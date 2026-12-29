@@ -315,6 +315,7 @@
       projSide.cur = sig;
       if (projSide.scope !== null && projUI.list) projSideScopeDraw(tree, cur);
       else projSideTreeDraw(tree, cur);
+      if (typeof syncSplitRow === "function") syncSplitRow();
       // A rewritten row gives the keyboard back to the same control; one gone (archived) from its …, to the next row's.
       const el = f && document.activeElement !== a && ([...tree.querySelectorAll("[data-ps-a]")].find((x) => x.dataset.psA === f && x.dataset.ps === v)
         || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]"))));

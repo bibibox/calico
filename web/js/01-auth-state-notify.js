@@ -220,6 +220,7 @@
     if (tip) tip.hidden = !(isStandaloneMode() || loginPairFailed);
   }
   function showLogin(opts = {}) {
+    if (typeof closeSplit === "function") closeSplit(true);
     dropAsks();
     if (typeof resetGlobalPending === "function") resetGlobalPending();
     if (opts.pairFailed) loginPairFailed = true;
@@ -1611,7 +1612,7 @@
   // never off a stale sample (its Hub can't vouch the news shown is still the news there).
   const seenAt = new Map(); // pane → { news, at }: the last read sent
   function markPaneSeen(paneId) {
-    if (!paneId || pageInBackground()) return;
+    if (!paneId || pageInBackground() || splitPassive) return;
     const av = (state.agents || []).find((a) => a.pane_id === paneId);
     if (!av || av.stale) return;
     const st = effectiveAgentStatus(av);
@@ -1652,7 +1653,7 @@
     viewReports = Promise.all([viewReports, p]).then(() => {});
   }
   function syncPaneView(leaving = false) {
-    const a = leaving || document.hidden ? null
+    const a = leaving || document.hidden || splitCovered ? null
       : view === "pane" && current ? (state.agents || []).find((x) => x.pane_id === current)
       : shownExt();
     const pane = !a?.duty || a.hub ? "" : a.pane_id || "x:" + a.id;
@@ -1715,7 +1716,7 @@
       text: tx("notify.default", "开启后会请求浏览器授权；页面在后台时，仅在需要你拍板、确认或出错时弹桌面通知"),
     };
   }
-  const canBrowserNotify = () => !SIDE_PAGE && notifyEnvState().active;
+  const canBrowserNotify = () => !SIDE_PAGE && !SPLIT_PAGE && notifyEnvState().active;
   function calicoNotifySummary(text) {
     const cleaned = stripFencedBlocks(String(text || ""), " ")
       .replace(/\[image:[^\]]+\]/g, " ")
@@ -1773,7 +1774,7 @@
   }
 
   function notifyTransitions(next) {
-    if (SIDE_PAGE) return; // its source's window tells
+    if (SIDE_PAGE || SPLIT_PAGE) return; // its source's window tells
     // Calico's own panes (02's isCalicoOwned), a worker's that ended (findWorkerForAgent) and one that was its last
     // frame report through Calico; a personal session the Hub marks (duty) or a linked Hub's pane never does.
     const isManagedWorker = (a) => !!a && (isCalicoOwned(a)
@@ -1822,8 +1823,9 @@
 
   // The pane open in front of you (shown and focused) is never interrupted; one behind another window still is.
   function ping(msg, a, kind, browserNotify = null, toastOpts = null) {
-    if (a.pane_id !== current || pageInBackground()) {
+    if (pageInBackground() || a.pane_id !== (splitPassive ? splitFocusedPane() : current)) {
       const open = () => {
+        if (splitFocusSession("#/p/" + encodeURIComponent(a.pane_id))) return;
         const w = liveWorkerOf(a);
         location.hash = w ? "#/w/" + encodeURIComponent(w.name) : "#/p/" + encodeURIComponent(a.pane_id);
       };
@@ -1848,7 +1850,7 @@
   let lastSeenSentAt = 0, lastSeenView = "";
   const seen = (why = "") => {
     if (isLoginVisible() || !booted || cachePreAuth) return;
-    const front = why !== "leave" && !document.hidden && !!document.hasFocus?.();
+    const front = why !== "leave" && !document.hidden && !splitPassive && !!document.hasFocus?.();
     if (why === "beat" && front) refreshSessionReminders();
     const v = front ? remindRefOf(currentRemindSrc()) : null;
     const key = v ? JSON.stringify(v) : "";
@@ -3969,7 +3971,7 @@
   // Unsent drafts of conversations, which #composer and #x-composer share (bindComposer's opts.drafts): each under its
   // sidOf on any page that shows it, live in the composer showing it (live: key → its putBack), else parked (map).
   // A page with no sid (a shell, an agent with none yet) keeps a draft of its own.
-  const sessionDrafts = { map: new Map(), live: new Map() };
+  const sessionDrafts = SPLIT_PAGE ? window.frameElement.calicoSplit.drafts : { map: new Map(), live: new Map() };
   // Panes an answer starting a conversation named (pane → sidKey on the Hub that answered): until the state lists one
   // as an agent, its page is that conversation's at once. The state's own listing takes over from then on.
   // Returns the draft scope of its page: that conversation's, else (a pane with none, as a failed start leaves)

@@ -6,6 +6,10 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const SIDE_PAGE = document.documentElement?.dataset?.sidePage === "1"; // this page is a side chat in its source's panel (12e)
+  // A second session keeps its own routing and stream, but belongs to the page that opened it (12g).
+  const SPLIT_PAGE = !!window.frameElement?.calicoSplit;
+  let splitPassive = false, splitCovered = false;
+  if (SPLIT_PAGE) document.documentElement.dataset.splitPage = "1";
   const store = {
     get(k, d) { try { const v = localStorage.getItem("calico." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("calico." + k, JSON.stringify(v)); } catch {} },
@@ -1237,7 +1241,7 @@
   // Only a page load gets past the wall. The page in front of the user, once it had the Hub's state, does it by
   // itself, once a minute at most and never over something unsent; else the notice offers it.
   function passGatewayAuth() {
-    if (liveSuperSynced && !SIDE_PAGE && !document.hidden && navigator.onLine !== false && !hasUpdateDraft(false) && !document.querySelector("dialog[open]")) {
+    if (liveSuperSynced && !SIDE_PAGE && !SPLIT_PAGE && !document.hidden && navigator.onLine !== false && !hasUpdateDraft(false) && !document.querySelector("dialog[open]")) {
       try {
         if (Date.now() - Number(sessionStorage.getItem(GW_RELOAD_AT_KEY)) >= 60000) {
           sessionStorage.setItem(GW_RELOAD_AT_KEY, String(Date.now()));

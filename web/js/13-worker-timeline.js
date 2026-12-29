@@ -929,19 +929,20 @@
   // text from el._copyMsgs (the msgs drawThread last saw).
   // canFork (a personal Codex / Claude Code session this Hub started): a fork button after the
   // copy one, read the same way (forkPaneMsg).
-  function threadMsgActsHtml(segKey, m, idx, mine, canCopy, canFork = false) {
+  function threadMsgActsHtml(segKey, m, idx, mine, canCopy, canFork = false, splitActs = false) {
     const at = toValidTs(m.started_at);
     const copy = canCopy ? copyActBtnHtml(`data-copy-msg="${mine ? "u" : "a"}:${idx}"`) : "";
     const forkLabel = esc(mine ? tx("fork.beforeHere", "从这条消息前分叉，并把它放进新会话的草稿") : tx("fork.here", "从这里分叉"));
     const fork = canFork
       ? `<button type="button" class="fork-btn" data-fork-msg="${mine ? "u" : "a"}:${idx}" title="${forkLabel}" aria-label="${forkLabel}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7v2a4 4 0 0 1-4 4h-4a4 4 0 0 0-4 4"/></svg></button>`
       : "";
+    const across = canCopy && splitActs ? `<button type="button" class="fork-btn split-quote" data-split-quote="${mine ? "u" : "a"}:${idx}" title="${esc(tx("split.quote", "引用到另一栏"))}" aria-label="${esc(tx("split.quote", "引用到另一栏"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9M4 10h6M4 15h5M12 15h9m-4-4 4 4-4 4"/></svg></button>` : "";
     const toMain = SIDE_PAGE && !mine && canCopy
       ? `<button type="button" class="fork-btn" data-to-main="${idx}" title="${esc(tx("sidechat.toMain", "放进主会话的输入框"))}" aria-label="${esc(tx("sidechat.toMain", "放进主会话的输入框"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v14M15 12H4M8.5 7.5L4 12l4.5 4.5"/></svg></button>`
       : "";
     if (!at && !copy && !fork) return "";
     const time = actTimeHtml(at, at ? fullTime(at) : "");
-    return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + fork : copy + toMain + fork + time}</div>`;
+    return `<div class="msg-acts${mine ? " is-mine" : ""}" data-seg-key="acts:${esc(segKey)}">${mine ? time + copy + across + fork : copy + across + toMain + fork + time}</div>`;
   }
   function renderTurnBlock(turn, msgs, el, renderOpts) {
     const { fullTask, basePath, tlState, foldEnabled, liveCtx, cards } = renderOpts;
@@ -969,8 +970,8 @@
       } else {
         partsHtml.push(bubbleHtml.replace(/^<div /, `<div data-seg-key="u" data-anchor-key="${esc(uAnchor)}" `));
       }
-      if (renderOpts.msgActs) {
-        partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs));
+      if (renderOpts.msgActs || renderOpts.splitActs) {
+        partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs, renderOpts.splitActs));
       }
     }
 
@@ -1071,7 +1072,7 @@
         const canFork = !!renderOpts.forkActs && !isInterim && !!turn.user && turn.status === "done"
           && turn.segments.slice(si + 1).every((s) => s.kind === "compaction")
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
-        if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork));
+        if (renderOpts.msgActs || renderOpts.splitActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork, renderOpts.splitActs));
       }
     }
     if (turn.isLastTurn && cards) partsHtml.push(cards.running, cards.plan);

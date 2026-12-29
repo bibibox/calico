@@ -375,6 +375,7 @@
     syncSideClock();
     if (!opts.skipBadge) syncNavPendingBadge(opts.allEntries || null);
     syncAnimPowerState();
+    if (typeof syncSplitRow === "function") syncSplitRow();
     return foundTarget;
   }
   // ───────────────────────────── quick hub switcher
@@ -2250,7 +2251,8 @@
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
     }
-    if (next && next !== "file" && !SIDE_PAGE) store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "calico" ? "#/calico" : h);
+    if (typeof splitRoute === "function" && splitRoute(h, next)) return;
+    if (next && next !== "file" && !SIDE_PAGE && !SPLIT_PAGE) store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "calico" ? "#/calico" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
@@ -2354,6 +2356,7 @@
     // extCur is set here, before the sidebar sync below, so the session row highlights and pins now.
     view = next; current = next === "ext" ? null : id; extCur = next === "ext" ? id : null;
     if (prevView === "projects" && next !== "projects" && typeof projSideSync === "function") projSideSync();
+    if (typeof syncSplitRoute === "function") syncSplitRoute();
     // Opening a pane settles its unread-done / error cue across devices.
     if (next === "pane" && id) markPaneSeen(id);
     syncPaneView();
@@ -2532,7 +2535,7 @@
         };
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(startPane);
         else startPane();
-        if (shouldAutoFocusInput()) paneInputEl().focus({ preventScroll: true });
+        if (shouldAutoFocusInput() && !SPLIT_PAGE && !splitPassive) paneInputEl().focus({ preventScroll: true });
       }
     }
     syncQuotaContext();

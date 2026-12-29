@@ -1050,6 +1050,7 @@
   function projEnterSession(s) {
     let h = projSessHref(projSessNow(s));
     if (h.startsWith("#/s/")) h = sessionCiteRoute(h);
+    if (typeof splitFocusSession === "function" && splitFocusSession(h)) return;
     if (h && location.hash !== h) location.hash = h;
   }
   // What the drawer shows of s but its log, each part's inner HTML in PROJ_PV_PARTS' order.
@@ -1219,7 +1220,9 @@
   function projMenuHTML(s) {
     const cur = s.manual ? s.project || "" : null;
     const busy = !s.archived && (s.status === "work" || s.status === "confirm") && !paneOfSession(s);
-    const away = `<button type="button" role="menuitem" data-archive${busy ? " disabled" : ""}><span>${esc(s.archived ? tx("side.unarchive", "取消归档") : tx("side.archive", "归档会话"))}</span>`
+    const beside = typeof splitCanOpen === "function" && splitCanOpen(projSessHref(s))
+      ? `<button type="button" role="menuitem" data-beside><span>${esc(tx("split.beside", "在另一栏打开"))}</span></button>` : "";
+    const away = beside + `<button type="button" role="menuitem" data-archive${busy ? " disabled" : ""}><span>${esc(s.archived ? tx("side.unarchive", "取消归档") : tx("side.archive", "归档会话"))}</span>`
       + (busy ? `<small>${esc(tx("side.archiveBusy", "正在别处运行，结束后才能归档"))}</small>` : "") + `</button>`;
     if (s.archived) return `<div role="menu">${away}</div>`;
     const item = (attr, label, on, hint = "") => `<button type="button" role="menuitemradio" aria-checked="${on}" ${attr}><span>${esc(label)}</span>${hint ? `<small>${esc(hint)}</small>` : ""}</button>`;
@@ -1315,10 +1318,11 @@
   // close is queued: a drawer reopened before it fires is open again and stays.
   projPvDlg?.addEventListener("close", () => { if (projPv.s && !projPvDlg.open) projCloseSession(true); });
   projOwnMenu?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-own], [data-own-auto], [data-archive]"), s = projPv.menuS;
+    const b = e.target?.closest?.("[data-own], [data-own-auto], [data-archive], [data-beside]"), s = projPv.menuS;
     if (!b || !s) return;
     const own = b.dataset.ownAuto !== undefined ? null : b.dataset.own;
     projMenuClose();
+    if (b.dataset.beside !== undefined) { openSplit(projSessHref(projSessNow(s))); return; }
     if (b.dataset.archive !== undefined) { void archiveSession(s, !s.archived, projTitle(s)); return; }
     projSetOwner(s, own, null, !!projPv.menuBtn?.closest?.("#proj-side-tree"));
   });

@@ -1133,6 +1133,21 @@
     const box = $(".files", form), picker = $('input[type="file"]', form);
     if (!box || !picker) return;
     form._files = [];
+    // The window that started an upload must stay alive even after the draft moves to another editor.
+    const uploads = form._uploads = new Map();
+    const trackUpload = (f, job, original) => new Promise((resolve, reject) => {
+      // Sign-out takes the frame away even while reading a file. Release existing waiters and
+      // leave a retryable chip wherever the draft now lives, including in the other window.
+      uploads.set(f, () => {
+        if (f.removed || !f.uploading || f.path) return;
+        try { f.abort?.abort(); } catch {}
+        if (!f.blob && original?.size <= MAX_UPLOAD_BYTES) f.blob = original;
+        Object.assign(f, { abort: null, done: null, uploading: false, phase: "error",
+          retryable: !!f.blob, err: tx("up.failed", "上传失败，请稍后重试") });
+        resolve();
+      });
+      job.then(resolve, reject);
+    }).finally(() => uploads.delete(f));
     const iconFor = (f) => (f.isImage ? IMG_SVG : VIDEO_EXT.test(f.name || "") || (f.mime || "").startsWith("video/") ? VIDEO_SVG : FILE_SVG);
     const uploadLabelOf = (f) => {
       if (f.err) return f.errTag || tx("up.failTag", "失败");
@@ -1400,9 +1415,9 @@
           removed: false,
           abort: null,
         };
-        f.done = (async () => {
+        f.done = trackUpload(f, (async () => {
           const results = await Promise.all(attempts);
-          if (f.removed) return;
+          if (f.removed || !uploads.has(f)) return;
           // 1) Prefer readable clipboardData file items first.
           const goodFile = results.filter((r) => r.ok && !r.fromHtml);
           let winner = goodFile.find((r) => !r.synthetic && r.sniffed)
@@ -1414,7 +1429,7 @@
           if (!winner && !tooBig && source === "paste" && f.isImage && !pasteClipReadUsed) {
             pasteClipReadUsed = true;
             winner = await readClipboardBitmapFallback(f.name);
-            if (f.removed) return;
+            if (f.removed || !uploads.has(f)) return;
           }
           // 3) Final fallback: text/html data:image/ embedded bitmap.
           if (!winner && !tooBig) {
@@ -1446,7 +1461,7 @@
           }
           draw();
           await uploadEntry(f, target);
-        })();
+        })(), primary?.blob || primary);
         list.push(f);
       }
       draw();
@@ -1495,7 +1510,7 @@
       if (retryBtn) {
         const f = form._files[+retryBtn.dataset.retry];
         if (!f || !f.blob || f.uploading) return;
-        f.done = uploadEntry(f);
+        f.done = trackUpload(f, uploadEntry(f));
         return;
       }
       const rmBtn = e.target.closest?.("[data-rm]");
@@ -1852,7 +1867,7 @@
     // Keys go through canonSid: an ID its Hub merged into another conversation's is that one.
     const scopeOf = () => canonSid(opts.scope ? opts.scope() : "");
     const store = opts.drafts || { map: new Map(), live: new Map() }, drafts = store.map, busy = new Set(); // sends out: { key, ctx }
-    let shown = "", parked = false;
+    let shown = "", parked = false, settling = 0;
     // A send still out from the shown draft: under its key, or under one the Hub has since merged into it; not one
     // whose draft is gone (opts.gone), which a new draft on its key never waits for.
     const isBusy = () => [...busy].some((b) => canonSid(b.key) === canonSid(shown) && !opts.gone?.(b.ctx));
@@ -1874,7 +1889,7 @@
     form._syncComposerUI = syncAfterTextChange;
     // Unsent and not in the box: another scope's, or on its way (it comes back if refused).
     // stored: a scope whose text is in storage as well, up to 32768 characters, and doesn't count.
-    form._hasParkedDraft = (stored) => busy.size > 0 || [...drafts].some(([k, d]) => k !== shown && ((d.text || "").length > (k === stored ? 32768 : 0) || d.files.length));
+    form._hasParkedDraft = (stored) => busy.size > 0 || settling > 0 || [...drafts].some(([k, d]) => k !== shown && ((d.text || "").length > (k === stored ? 32768 : 0) || d.files.length));
     // Sends text as if typed and sent (an ask card's option), the shown draft kept as it was: text, selection, an
     // editor's own state, files. One that can't go now (still sending, not ready) waits in front of the draft.
     form._sendText = (text) => {
@@ -2026,8 +2041,11 @@
         seedUploadedThumbs(files);
         const r = await send(text, ctx);
         // An answer whose message settles later (a reopened session's, its pane first): told then, as here.
-        if (typeof r?.later?.then === "function") r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || lock.key, draft, files, ctx));
-        else form._revokeFiles?.(files);
+        if (typeof r?.later?.then === "function") {
+          settling++; // Keep the page alive for the answer without locking the new pane's input.
+          r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || lock.key, draft, files, ctx))
+            .finally(() => { settling--; });
+        } else form._revokeFiles?.(files);
       } catch (err) {
         failed(err, lock.key, draft, files, ctx);
       } finally {
@@ -2098,8 +2116,8 @@
     }
     // Parks the shown draft once its scope moved on. route parks every composer before any shows its next scope, so
     // a conversation going from one composer to the other arrives whole.
-    function park() {
-      if (parked || scopeOf() === canonSid(shown)) return;
+    function park(force = false) {
+      if (parked || (!force && scopeOf() === canonSid(shown))) return;
       if (shown) {
         const p = input.park ? input.park() : { text: input.value, start: input.selectionStart, end: input.selectionEnd };
         drafts.set(canonSid(shown), { ...p, files: form._files || [] });
@@ -2133,6 +2151,7 @@
         return d;
       },
       isSending: isBusy,
+      hasPending: () => !!busy.size || !!settling || !!form._uploads?.size || hasUploading(),
       syncBtn,
       park,
       // Call after the scope may have changed: park the shown draft, show the new scope's.
@@ -2222,7 +2241,8 @@
       host.hidden = !on;
       if (on) {
         ta.value = "";
-        cm.swap(d.state || cm.createState(d.text, d.start, d.end));
+        // EditorState extensions belong to one window. A draft crossing columns takes its text and selection.
+        cm.swap(d.state?.constructor === cm.view.state.constructor ? d.state : cm.createState(d.text, d.start, d.end));
         cm.view.dispatch({ scrollIntoView: true }); // setState keeps scrollTop at 0: bring the cursor back into view
       } else {
         ta.value = d.text;
@@ -4309,7 +4329,7 @@
     // The hub answers the list from its own copy, so this is cheap.
     let tick = 0;
     extTimer = setInterval(() => { if (isLoginVisible() || document.hidden) return; loadExternal(); if (++tick % 3 === 0) loadHistory(); }, 3000);
-    offerLocalApp();
+    if (!SPLIT_PAGE) offerLocalApp();
   }
 
   // ───────────────────────────── account quota (quota.js, quota.css): its popover and the marks that open it, loaded
@@ -5359,10 +5379,11 @@
       hideTouchBars();
       if (!pop) return;
       // In a session: ask beside it; in a side chat: hand it to its source.
-      const side = inSession && (SIDE_PAGE || (view === "pane" && !!actsOf(find(current)).fork));
+      const across = typeof splitPaired === "function" && splitPaired();
+      const side = inSession && (across || SIDE_PAGE || (view === "pane" && !!actsOf(find(current)).fork));
       if (popSideBtn) {
         popSideBtn.hidden = !side;
-        $("#sel-side-lbl").textContent = SIDE_PAGE ? tx("sidechat.toMainShort", "放进主会话") : tx("sidechat.ask", "在侧边问");
+        $("#sel-side-lbl").textContent = across ? tx("split.quote", "引用到另一栏") : SIDE_PAGE ? tx("sidechat.toMainShort", "放进主会话") : tx("sidechat.ask", "在侧边问");
       }
       if (popShareBtn) popShareBtn.hidden = inSession;
       if (popSep) popSep.hidden = inSession && !side;
@@ -5444,6 +5465,7 @@
         lastAppliedAt = now;
         lastAppliedKey = applyKey;
         if (opts.action !== "side") quoteIntoDraft(t.input, t.rawText);
+        else if (typeof splitPaired === "function" && splitPaired()) quoteAcross(t.rawText);
         else if (SIDE_PAGE) sideToMain(t.rawText);
         else openSideChat(t.rawText);
         return true;
@@ -6663,4 +6685,5 @@
   initSuperCiteSuggest();
   initSelectionQuoteReply();
   window.CalicoI18n?.onChange?.(() => refreshAllForLang());
+  initSplit();
   boot();
