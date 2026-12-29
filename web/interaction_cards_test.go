@@ -165,13 +165,15 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const gc = {
     ...qc, view: "projects", current: null, state: { agents: [worker, qPane] }, find: (p) => gc.state.agents.find((v) => v.pane_id === p),
     activeTodo: () => [entry], todoAskPanes: () => new Set(["w"]), todoAsks: () => ({ asks: [entry] }),
-    readDialog: (q) => ({q, blocks:[]}), askBodyHTML: () => "",
+    readDialog: (q, call) => ({q, blocks:[call?.note]}), askBodyHTML: (blocks) => blocks.join(""),
     api(url, opts) { assert.equal(opts.local, true); asked.push(JSON.parse(JSON.stringify(opts.body))); return new Promise((r) => { finish = r; }); },
     setTimeout() {}, toast() {}, ASK_STATE_SAID: {}, askSending: new Map(), ASK_SEND_HOLD_MS: 4000,
   };
   const G = load(gc, ["globalPendingItems", "globalPendingKey", "canAnswerGlobal", "pendingKindOf", "paneQuestionGroup",
-    "askShowing", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
-    "globalPendingContent", "globalPendingRow", "globalPendingExpansion", "askOptsHTML", "stripThreadMarkdownLine"]);
+    "paneQuestionAnswers", "paneQuestionsReady", "renderPaneQuestions", "submitPaneQuestions", "pickPaneQuestion",
+    "askShowing", "askQueueNote", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
+    "globalPendingContent", "globalPendingChoice", "globalPendingRow", "globalPendingExpansion", "globalPendingPick",
+    "bindGlobalPending", "hasExternalApprovalContext", "hasExplicitExternalApproval", "askOptsHTML", "stripThreadMarkdownLine"]);
   const rows = G.globalPendingItems();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].g.pane, "q");
@@ -195,15 +197,15 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   // A plain confirmation (no call or choices) takes keys only. Only the
   // Hub's explicit freeform flag permits a written answer.
   entry.ask = { id: "simple", question: "继续？" };
-  const confirmation = G.globalPendingContent(rows[0]);
+  const confirmation = G.globalPendingContent(G.globalPendingItems()[0]);
   assert.match(confirmation, /data-k="enter"/);
   assert.match(confirmation, /data-k="esc"/);
-  assert.doesNotMatch(confirmation, /data-gp-send/);
+  assert.doesNotMatch(confirmation, /data-gp-send|gp-confirm/);
   gc.api = async (url, opts) => { asked.push(JSON.parse(JSON.stringify(opts.body))); };
   await G.answerPendingAsk("w", null, "", "simple", "", "typed");
   assert.equal(asked.length, 2);
   entry.ask.freeform = true;
-  const writable = G.globalPendingContent(rows[0]);
+  const writable = G.globalPendingContent(G.globalPendingItems()[0]);
   assert.match(writable, /data-gp-send/);
   assert.doesNotMatch(writable, /data-k="enter"/);
   await G.answerPendingAsk("w", null, "", "simple", "", "typed");
@@ -225,20 +227,22 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   gc.findChatEntryById = () => report;
   gc.busyReplyOpts = new Set();
   const unloaded = G.globalPendingContent(opt);
-  assert.match(unloaded, /value="A &#38; B" disabled/);
+  assert.match(unloaded, /data-opt="A &#38; B" disabled/);
   assert.match(unloaded, /请前往原会话处理/);
-  assert.doesNotMatch(unloaded, /发送答复/);
+  assert.doesNotMatch(unloaded, /gp-hint|gp-confirm/);
   report = { role:"calico", options:opt.p.options, text:"### 方案\n" + "长报告\n".repeat(500) + "**清理哪些集群？**" };
   const decision = G.globalPendingContent(opt);
   assert.match(decision, />清理哪些集群？</);
-  assert.match(decision, /暂缓.*查看上下文.*disabled>发送答复/s);
-  assert.doesNotMatch(decision, /长报告|###|\*\*|data-opt=/);
+  assert.match(decision, /data-opt="A &#38; B"><span><b>A &#38; B<\/b>.*gp-rec">推荐.*暂缓.*查看上下文/s);
+  assert.doesNotMatch(decision, /长报告|###|\*\*|gp-confirm/);
+  opt.p.topic = "清理计划";
+  assert.match(G.globalPendingContent(opt), />清理计划</, "use the topic even when the last line asks a question");
   report.text = "复杂报告";
   opt.p.summary = "~~~metrics\n结果|3|完成\n~~~";
-  opt.p.topic = "清理计划";
   assert.match(G.globalPendingContent(opt), />清理计划</);
   opt.p.summary = "| 集群 | 计划 |";
   assert.match(G.globalPendingContent(opt), />清理计划</);
+  delete opt.p.topic;
   for (const summary of ["选 A|B 还是 C|D？", "ps | grep job | wc -l || exit 1"]) {
     opt.p.summary = summary;
     assert.ok(G.globalPendingContent(opt).includes(">" + summary + "</div>"));
@@ -248,7 +252,125 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
     assert.match(G.globalPendingContent(check), />有一项等你确认<.*查看上下文.*标为已处理/);
   }
   report.options = ["已变更"];
-  assert.doesNotMatch(G.globalPendingContent(opt), /发送答复/);
+  assert.match(G.globalPendingContent(opt), /data-opt="A &#38; B" disabled/);
+  assert.doesNotMatch(G.globalPendingContent(opt), /gp-hint|gp-confirm/);
+
+  // 7. Click through the global queue. An ordinary option replies verbatim,
+  // but a main-chat approval or tool choice must wait for confirmation.
+  const original = "合并提单（保留配置文件）（推荐）";
+  opt.p.options = report.options = [original, "run(a, b)"];
+  gc.activeTodo = () => [opt.p];
+  gc.allKnownEntries = () => [report];
+  const buttons = G.globalPendingContent(opt);
+  assert.ok(buttons.includes('data-opt="' + original + '"><span><b>合并提单</b><small>保留配置文件</small>'));
+  assert.match(buttons, /<b>run\(a, b\)<\/b>/);
+  assert.equal(buttons.match(/gp-rec/g).length, 1);
+  const replies = [];
+  const listeners = {};
+  const submit = { disabled:true, dataset:{}, matches:(s) => s === ".gp-confirm" || s === ".reply-opt" };
+  const option = { dataset:{opt:original}, matches:(s) => s === ".reply-opt", setAttribute:(k,v) => option[k]=v };
+  const row = { querySelector:(s) => s === ".gp-confirm" ? submit : option["aria-pressed"] === "true" ? option : null };
+  const click = (button, event = {}) => listeners.click({...event, target:{ closest(s) {
+    if (s === ".gp-row") return row;
+    if (s === "button") return button;
+    if (!button) return s.includes(".gp-context summary") ? this : null;
+    return s.split(", ").some((sel) => button.matches(sel)) ? button : null;
+  }}});
+  gc.$ = (id) => ({open:true, addEventListener(k, fn) { if (id === "#gp-list") listeners[k] = fn; }});
+  gc.syncGlobalPending = gc.setText = () => {};
+  gc.handleQuickOptionClick = (ev, opts) => {
+    assert.ok(opts.fromQueue);
+    replies.push(ev.target.closest("button").dataset.opt);
+  };
+  G.bindGlobalPending();
+  const showRow = () => {
+    const item = G.globalPendingItems()[0];
+    gc.globalPendingOpen = row._sideKey = G.globalPendingKey(item);
+    return G.globalPendingContent(item);
+  };
+  assert.match(showRow(), /gp-hint/);
+  gc.globalPendingOpen = "";
+  const tap = {detail:1, timeStamp:100, clientX:109, clientY:733};
+  await click({matches:(s) => s === ".gp-toggle"}, tap);
+  await click(option, {...tap, timeStamp:170, clientX:115});
+  assert.deepEqual(replies, [], "a second tap where the queue switched cannot answer the new request");
+  await click(null, {...tap, timeStamp:500}); // collapse the context via its summary
+  await click(option, {...tap, timeStamp:570});
+  assert.deepEqual(replies, [], "collapsing the report can move an option under a second tap");
+  await click(option, {...tap, timeStamp:580, clientY:661});
+  assert.deepEqual(replies, [original]);
+  report.approval_action = "feishu_reply";
+  await click(option);
+  assert.match(showRow(), /aria-pressed="false".*gp-confirm reply-opt" disabled/);
+  await click(option);
+  assert.deepEqual(replies, [original]);
+  await click(submit);
+  assert.deepEqual(replies, [original, original]);
+
+  delete report.approval_action;
+  report.re = {entry:"older", who:"Calico"};
+  assert.match(showRow(), /gp-confirm/);
+  assert.equal(G.globalPendingItems()[0].type, "answer", "an unloaded reference is not a known approval");
+  await click(option);
+  assert.equal(replies.length, 2);
+  const older = {id:"older", role:"calico"};
+  gc.allKnownEntries = () => [report, older];
+  await click(submit);
+  assert.equal(replies.length, 2, "an old confirmation cannot answer after the parent loads");
+  assert.match(showRow(), /gp-hint/);
+  older.approval_action = "feishu_reply";
+  assert.equal(G.globalPendingItems()[0].type, "approve");
+  gc.allKnownEntries = () => [report];
+  report.re.who = "你";
+  assert.match(showRow(), /gp-hint/);
+
+  gc.activeTodo = () => [entry];
+  entry.ask = { id:"file", call:{kind:"write", note:"⚠ Timeout in 1:36"}, choices:[{act:"once", label:"允许"}] };
+  gc.askChoiceSaid = (c) => c.label;
+  gc.askSending.clear();
+  submit.disabled = true;
+  option.dataset = {choice:"0"};
+  option["aria-pressed"] = "false";
+  const beforeTick = showRow();
+  assert.match(beforeTick, /⚠ Timeout<.*gp-confirm" disabled/);
+  await click(option);
+  assert.equal(asked.length, 3);
+  entry.ask.call.note = "⚠ Timeout in 1:35";
+  const afterTick = G.globalPendingItems()[0];
+  assert.equal(G.globalPendingKey(afterTick), row._sideKey);
+  assert.equal(G.globalPendingContent(afterTick), beforeTick, "the ticking clock cannot reset an approval");
+  await click(submit);
+  assert.deepEqual(asked[3], {pane:"w", id:"file", choice:0});
+
+  // A queue's single ordinary question sends on a fresh click only. The
+  // composer's previous selection and a custom answer both stay drafts.
+  const queue = { hidden:true, querySelectorAll:() => [], querySelector:() => null };
+  const qCard = G.globalPendingItems().find((item) => item.g);
+  gc.globalPendingOpen = row._sideKey = G.globalPendingKey(qCard);
+  const qSent = [];
+  gc.api = async (_, opts) => { qSent.push(JSON.parse(JSON.stringify(opts.body))); return {ok:true}; };
+  gc.syncGlobalPending = () => G.renderPaneQuestions(qPane, queue);
+  G.pickPaneQuestion(qCard.g, 0, 0);
+  gc.syncGlobalPending();
+  assert.match(queue.innerHTML, /gp-hint.*data-q-opt="1"[^>]*data-q-instant/);
+  assert.doesNotMatch(queue.innerHTML, /data-q-submit|data-q-opt="-1"[^>]*data-q-instant/);
+  const select = (j, event) => click({dataset:{q:"0", qOpt:String(j)}, closest:() => queue,
+    matches:(s) => s === "[data-q-opt]" || (j >= 0 ? s.includes("[data-q-instant]") : s === '[data-q-opt="-1"]')}, event);
+  await select(-1, {...tap, timeStamp:1000});
+  assert.match(queue.innerHTML, /q-other.*data-q-submit disabled/);
+  await select(1, {...tap, timeStamp:1070});
+  assert.equal(qSent.length, 0, "opening Other cannot turn a double tap into an answer");
+  await select(1);
+  assert.deepEqual(qSent, [{call:"call_1", interaction:"call", answers:[{index:0, answer:"保留"}]}]);
+  gc.qSends.delete(qCard.g.key); // the stale row itself must stop this click, even without the send hold
+  qPane.questions[0].secret = true;
+  await select(0);
+  assert.equal(qSent.length, 1, "a stale button cannot submit a changed question");
+  for (const qs of [qPane.questions, [{...qPane.questions[0], secret:false}, {...qPane.questions[0], index:1}]]) {
+    G.renderPaneQuestions({...qPane, questions:qs}, queue);
+    assert.match(queue.innerHTML, /data-q-submit/);
+    assert.doesNotMatch(queue.innerHTML, /data-q-instant|gp-hint/);
+  }
 
   gc.hubs = [{ key: "linked" }];
   worker.hub = "linked";

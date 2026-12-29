@@ -321,12 +321,13 @@
   </aside>
 
   <dialog id="global-pending" aria-labelledby="gp-title">
-    <header><strong id="gp-title" data-i18n="gp.title">全局待处理</strong><span id="gp-total"></span>
+    <header><strong id="gp-title" data-i18n="gp.title">待处理</strong><span id="gp-total"></span>
+      <button type="button" id="gp-source" class="gp-source" hidden><span data-i18n="gp.source">查看原会话</span> ↗</button>
       <button type="button" class="icon-btn" id="gp-close" data-i18n-aria="common.close" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div id="gp-body">
       <div id="gp-list"></div>
-      <p id="gp-empty" data-i18n="gp.done" hidden>已全部处理</p>
+      <p id="gp-empty" hidden><img src="/calico-nap.svg" alt=""><strong data-i18n="gp.done">已全部处理</strong></p>
     </div>
     <div id="gp-status" role="status"></div>
   </dialog>

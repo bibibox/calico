@@ -126,7 +126,7 @@
   // ───────────────────────────── one agent: questions it asked while working on
   // A Codex session's open questions (v.questions, told by its log or its daemon) wait in the composer, right above
   // its input box, until they are answered here, in its terminal, or dropped. Picks are kept by each question's own
-  // index; only the submit button sends, once every question of the call has an answer, and they go back together.
+  // index; the composer sends them together on submit. In the global queue an ordinary single choice can reply directly.
   // A terminal dialog the chat shows comes first: the card steps aside until it is gone.
   const qPicks = new Map(); // group key → { [question index]: { opt: option index, or -1 for a written one, text } }
   const qSends = new Map(); // group key → { st: "sending" | "sent" | "error", msg, until }
@@ -183,19 +183,24 @@
     box._sig = sig;
     box._key = g.key; // the showing the card is drawn for: its clicks and typing answer only that one
     const dis = busy ? " disabled" : "";
+    const first = g.group[0];
+    const quick = queueBox && g.group.length === 1 && !first.secret && Array.isArray(first.options) && first.options.length;
+    const hint = quick ? `<small class="gp-hint">${esc(tx("gp.qHint", "点击选项即发送答复，选「其他」可自行填写"))}</small>` : "";
     const items = g.group.map((q) => {
       const opts = Array.isArray(q.options) ? q.options : [];
       const p = picks[q.index], other = !opts.length || p?.opt === -1;
-      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${dis}>${esc(o)}${q.details?.[j] ? `<span class="d">${esc(q.details[j])}</span>` : ""}</button>`).join("")
+      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${quick ? " data-q-instant" : ""}${dis}>${esc(o)}${q.details?.[j] ? `<span class="d">${esc(q.details[j])}</span>` : ""}</button>`).join("")
         + (opts.length ? `<button type="button" class="pq-opt is-ghost" data-q="${q.index}" data-q-opt="-1" aria-pressed="${other}"${dis}>${esc(tx("detail.qOther", "其他…"))}</button>` : "");
       const input = other ? `<input type="${q.secret ? "password" : "text"}" class="q-other" data-q="${q.index}" placeholder="${esc(tx("detail.qOtherPh", "写下你的回答"))}"${dis}>` : "";
-      return `<div class="q-item"><div class="q-title">${esc(q.title)}</div>${btns ? `<div class="pq-opts">${btns}</div>` : ""}${input}</div>`;
+      return `<div class="q-item"><div class="q-title">${esc(q.title)}</div>${hint}${btns ? `<div class="pq-opts">${btns}</div>` : ""}${input}</div>`;
     }).join("");
     const n = g.group.length > 1 ? `<span class="q-n">${esc(tx("detail.qCount", "{n} 个问题", { n: g.group.length }))}</span>` : "";
     const more = g.more ? `<span class="q-n">${esc(tx("detail.qMore", "之后还有 {n} 组", { n: g.more }))}</span>` : "";
     const msg = s?.st === "sending" ? tx("detail.qSending", "发送中…") : s?.msg || "";
+    const submit = quick && picks[first.index]?.opt !== -1 ? ""
+      : `<button type="button" class="pq-opt is-primary" data-q-submit${busy || !paneQuestionsReady(g) ? " disabled" : ""}>${esc(tx("detail.qSubmit", "提交回答"))}</button>`;
     box.innerHTML = `<div class="q-head"><span class="q-who">${esc(tx("detail.qTitle", "Codex 在问你"))}</span>${n}${more}</div>${items}`
-      + `<div class="q-foot"><span class="q-status${s?.st === "error" ? " is-err" : ""}" role="status">${esc(msg)}</span><button type="button" class="pq-opt is-primary" data-q-submit${busy || !paneQuestionsReady(g) ? " disabled" : ""}>${esc(tx("detail.qSubmit", "提交回答"))}</button></div>`;
+      + `<div class="q-foot"><span class="q-status${s?.st === "error" ? " is-err" : ""}" role="status">${esc(msg)}</span>${submit}</div>`;
     box.querySelectorAll(".q-other").forEach((el) => { el.value = picks[+el.dataset.q]?.text || ""; });
     box.hidden = false;
   }
