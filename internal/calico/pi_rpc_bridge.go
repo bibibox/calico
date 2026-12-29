@@ -512,7 +512,7 @@ func (b *piRPCBridge) backfillHistory(ctx context.Context) {
 							ID:     orStr(bl.ID, fmt.Sprintf("replay-tc-%d-%d", i, j)),
 							Title:  strings.TrimSpace(bl.Name),
 							Status: "completed",
-							Input:  formatACPToolInput(bl.Arguments),
+							Input:  bridgeLogInput(bl.Name, bl.Arguments, formatACPToolInput(bl.Arguments)),
 						})
 					}
 				}
@@ -905,7 +905,7 @@ func (b *piRPCBridge) handleEvent(evType string, raw []byte) {
 			return
 		}
 		title := orStr(strings.TrimSpace(ev.ToolName), "Tool")
-		input := formatACPToolInput(ev.Args)
+		input := bridgeLogInput(title, ev.Args, formatACPToolInput(ev.Args))
 		b.stateMu.Lock()
 		b.cancelEndTimerLocked()
 		hadStream := b.streamedText

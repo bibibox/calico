@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +36,15 @@ type DiffStat struct {
 	Removed int `json:"removed,omitempty"`
 }
 
+// planStep is the state of a single item when the tool reported the plan.
+// Times come from observed changes in the transcript, never the tool arguments.
+type planStep struct {
+	Content   string `json:"content"`
+	Status    string `json:"status"`               // pending | in_progress | completed | skipped | failed
+	StartedAt int64  `json:"started_at,omitempty"` // Unix ms
+	EndedAt   int64  `json:"ended_at,omitempty"`
+}
+
 // Message is one entry of the conversation view that wraps an agent terminal.
 type Message struct {
 	Kind string `json:"kind"` // user | assistant | thought | tool | ask | compaction | retry | refusal | work (a grouped read's collapsed run)
@@ -52,6 +63,7 @@ type Message struct {
 	Output     string        `json:"output,omitempty"`
 	Error      bool          `json:"error,omitempty"`
 	Subagent   *SubagentCall `json:"subagent,omitempty"`
+	PlanSteps  []planStep    `json:"plan_steps,omitempty"`
 	Phase      string        `json:"phase,omitempty"`       // assistant: "interim" (timeline note) | ""/"final" (default)
 	TurnID     string        `json:"turn_id,omitempty"`     // turn grouping key, advances on each user message
 	StepID     string        `json:"step_id,omitempty"`     // stable disclosure key (tool_call_id / byte-offset)
@@ -78,8 +90,10 @@ type Message struct {
 	background bool         // Claude task-notification response, for worker settlement
 	asked      []askedID    // a Codex ask's questions, as its answers name them
 	goesOn     bool         // the last of a page of the log, its turn going on past it
-	plan       []planStep   // an update_plan call: the list as it stands after it (takePlan), its intro in Text
-	planWas    *Message     // and the plan before it, till its result says the call was taken
+
+	planWas       *Message // the previous list until a plan result settles or dates the call
+	planContinues bool     // an explicit Claude advance/done/start, even after a user interjection
+	planClosed    bool     // wrap_up cleared Claude's in-memory list
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -139,6 +153,8 @@ type transcript struct {
 	writing    *Message            // what its agent is writing now, not in the log yet (agent_writing.go)
 	wraps      map[string]*Message // wrap_up calls waiting on their results: one shows once it was taken
 	planSought bool                // the plan before this read was looked for (takePlan)
+
+	rejectedTools map[string]bool // reverse scan: failed results seen before their calls
 }
 
 // history is what the log continues. ok is false while a Codex rollout's
@@ -495,20 +511,60 @@ func (t *transcript) latestPlanBefore(before int64) *Message {
 func isPlanToolName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "update_steps", "todowrite", "todo_write", "update_plan",
-		"mcp__ccd_turn__update_plan": // the Claude desktop app's plan
+		planTool: // the Claude desktop app's plan
 		return true
 	}
 	return false
 }
 
-func isPlanMessage(m *Message) bool {
-	if m == nil || m.Kind != "tool" || !isPlanToolName(m.Name) {
-		return false
+// stampPlan carries times across snapshots only when the same step is still
+// in the same place. A new attempt starts its own clock.
+func (m *Message) stampPlan(was []planStep, at int64) {
+	for i := range m.PlanSteps {
+		s := &m.PlanSteps[i]
+		var prev planStep
+		if i < len(was) && was[i].Content == s.Content {
+			prev = was[i]
+		}
+		s.StartedAt, s.EndedAt = 0, 0
+		switch {
+		case s.Status == "pending":
+		case s.Status == prev.Status:
+			s.StartedAt, s.EndedAt = prev.StartedAt, prev.EndedAt
+		case s.Status == "in_progress":
+			s.StartedAt = max(at, 0)
+		case prev.Status == "in_progress" || prev.Status == "pending":
+			s.StartedAt = prev.StartedAt
+			if at >= s.StartedAt {
+				s.EndedAt = at
+			}
+		}
 	}
-	if m.Name == planTool { // may be a change to a list this read does not know
-		return m.plan != nil
+}
+
+// A list first seen mid-turn may repeat a step started before the read.
+func (t *transcript) datePlan(m, p *Message) {
+	var was []planStep
+	if p != nil && p.Name == m.Name && (p.TurnID == m.TurnID || m.planContinues) {
+		was = p.PlanSteps
 	}
-	return strings.TrimSpace(m.Detail) != "" || strings.TrimSpace(m.Input) != ""
+	at := m.StartedAt
+	if t.began > 0 && t.turnID == "" && len(was) == 0 {
+		at = 0
+	}
+	m.stampPlan(was, at)
+}
+
+// notePlan is also called for ACP, where a tool may get its input after add.
+func (t *transcript) notePlan(m *Message) {
+	if t.rejectedTools[m.StepID] {
+		return
+	}
+	t.datePlan(m, t.lastPlan)
+	if t.format == "claude" || t.format == "agy" || isACPFormat(t.format) || m.Name == planTool {
+		m.planWas = t.lastPlan
+	}
+	t.lastPlan = m
 }
 
 // takePlan reads an update_plan call into m, the list as it stands after it.
@@ -521,44 +577,61 @@ func (t *transcript) takePlan(m *Message, raw json.RawMessage) {
 	}
 	var was []planStep
 	intro := clip(c.Intro, maxInput)
-	if c.Items == nil {
+	if c.Items == nil || t.limit == 0 { // even a replacement can be refused
 		t.seekPlan()
-		if t.lastPlan != nil {
-			was, intro = t.lastPlan.plan, t.lastPlan.Text
-		}
+	}
+	if p := t.lastPlan; c.Items == nil && p != nil && p.Name == planTool && !p.planClosed {
+		was, intro = p.PlanSteps, p.Text
 	}
 	if steps, ok := c.apply(was); ok {
-		m.setPlan(steps)
-		m.Text, m.planWas = intro, t.lastPlan
+		m.setPlan(steps, "")
+		m.Text, m.planContinues = intro, c.Items == nil
 	}
 }
 
 // seekPlan looks, once, for the plan made before this read began.
 func (t *transcript) seekPlan() {
-	if t.lastPlan == nil && t.began > 0 && !t.planSought {
+	if t.lastPlan == nil && t.began > 0 && !t.planSought && t.path != "" {
 		t.planSought = true
 		t.lastPlan = t.latestPlanBefore(t.began)
 	}
 }
 
-func (m *Message) setPlan(steps []planStep) {
-	items := make([]any, len(steps))
-	for i, s := range steps {
-		items[i] = map[string]any{"content": s.Content, "status": s.Status}
+// A result can be in this read while the call is in an earlier chunk.
+func (t *transcript) planFailed(id string) bool {
+	if id == "" {
+		return false
 	}
-	m.plan = steps
-	m.Input, m.Detail = formatStepsSummary(map[string]any{"items": items})
-	m.Summary = m.Input
+	key := "tool:" + id
+	if t.rejectedTools != nil {
+		t.rejectedTools[key] = true
+	} else if t.began > 0 && t.limit == 0 {
+		t.seekPlan()
+		if p := t.lastPlan; p != nil && p.at < t.began && p.StepID == key {
+			t.lastPlan = t.latestPlanBefore(p.at)
+			return true
+		}
+	}
+	return false
 }
 
-// planTaken settles m, an update_plan call, by its result: a refused one
-// changed nothing.
+// A failed call leaves the previous plan in effect.
 func (t *transcript) planTaken(m *Message, refused bool) {
 	if refused {
 		if t.lastPlan == m {
 			t.lastPlan = m.planWas
+			if t.limit == 0 {
+				t.seekPlan()
+			}
+		} else {
+			for p := t.lastPlan; p != nil; p = p.planWas {
+				if p.planWas == m {
+					p.planWas = m.planWas
+					break
+				}
+			}
 		}
-		m.plan, m.Text, m.Input, m.Summary, m.Detail = nil, "", "", "", ""
+		m.PlanSteps, m.Text, m.Input, m.Summary, m.Detail = nil, "", "", "", ""
 	}
 	m.planWas = nil
 }
@@ -569,12 +642,17 @@ func (t *transcript) wrapUp(m *Message) {
 	if t.limit == 0 { // a page of the log shows no plan from before it
 		t.seekPlan()
 	}
-	if p := t.lastPlan; p != nil && p.plan != nil && p.TurnID == t.curTurnID() {
-		steps := slices.Clone(p.plan)
-		for i := range steps {
-			steps[i].Status = "completed"
+	if p := t.lastPlan; p != nil && p.Name == planTool {
+		p.planClosed = true
+		if p.TurnID == t.curTurnID() {
+			steps := slices.Clone(p.PlanSteps)
+			for i := range steps {
+				steps[i].Status = "completed"
+			}
+			was := p.PlanSteps
+			p.setPlan(steps, "")
+			p.stampPlan(was, m.StartedAt)
 		}
-		p.setPlan(steps)
 	}
 	t.add(m)
 }
@@ -680,6 +758,21 @@ func findLineStartAtOrBefore(f io.ReaderAt, anchor, maxBack int64) (int64, bool)
 	return anchor, false
 }
 
+// Keep the literal prefixes separate so scans can skip unrelated log bytes.
+var (
+	claudeToolError = regexp.MustCompile(`"is_error"\s*:\s*true`)
+	acpToolError    = regexp.MustCompile(`"error"\s*:\s*true`)
+	acpFailedStatus = regexp.MustCompile(`"status"\s*:\s*"(?i:failed|error)"`)
+)
+
+// Only a hint; the parser checks the result type, error and call ID.
+func planFailure(format string, b []byte) bool {
+	if format == "claude" {
+		return claudeToolError.Match(b)
+	}
+	return isACPFormat(format) && (acpToolError.Match(b) || acpFailedStatus.Match(b))
+}
+
 // findLatestPlanInRange scans backwards within [minStart, before) for the most
 // recent structured plan/todo tool call. When minStartAligned is true, minStart
 // is known to lie on a line boundary and is not skipped to the next '\n'.
@@ -699,6 +792,7 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 		minStartAligned = true
 	}
 	isACP := isACPFormat(format)
+	rejected := map[string]bool{}
 	end := before
 	chunkSize := int64(planScanDefaultChunk)
 	var buf []byte
@@ -757,14 +851,15 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 			}
 		}
 		chunkSize = planScanDefaultChunk
-		if chunkHasPlanMarker(aligned) {
+		if chunkHasPlanMarker(aligned) || planFailure(format, aligned) {
 			lines := bytes.Split(aligned, []byte{'\n'})
 			if isACP {
-				tmp := &transcript{format: format, tools: map[string]*Message{}}
+				tmp := &transcript{format: format, tools: map[string]*Message{}, lineAt: alignedAt, began: alignedAt, rejectedTools: rejected}
 				for _, ln := range lines {
 					if len(ln) > 0 {
 						tmp.line(ln)
 					}
+					tmp.lineAt += int64(len(ln)) + 1
 				}
 				if tmp.lastPlan != nil {
 					return tmp.lastPlan
@@ -774,13 +869,13 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 				for i := len(lines) - 1; i >= 0; i-- {
 					ln := lines[i]
 					at -= int64(len(ln)) + 1 // where ln starts
-					if len(ln) == 0 || !chunkHasPlanMarker(ln) {
+					if len(ln) == 0 || !chunkHasPlanMarker(ln) && !planFailure(format, ln) {
 						continue
 					}
-					tmp := &transcript{format: format, tools: map[string]*Message{}}
+					tmp := &transcript{format: format, tools: map[string]*Message{}, lineAt: at, began: at, rejectedTools: rejected}
 					tmp.line(ln)
 					p := tmp.lastPlan
-					if p != nil && p.plan != nil {
+					if p != nil && p.Name == planTool {
 						p = replayPlan(f, format, at, before) // with the changes to it since; nil: it was refused
 					}
 					if p != nil {
@@ -798,7 +893,7 @@ func findLatestPlanInRange(f io.ReaderAt, format string, minStart, before int64,
 // before: the calls since only say what changed. It stands in the turn before
 // is in only if that is the turn it was last changed in.
 func replayPlan(f io.ReaderAt, format string, from, before int64) *Message {
-	t := &transcript{format: format, tools: map[string]*Message{}, offset: from}
+	t := &transcript{format: format, tools: map[string]*Message{}, offset: from, began: from}
 	for r := bufio.NewReaderSize(io.NewSectionReader(f, from, before-from), 1<<20); ; {
 		line, err := r.ReadBytes('\n')
 		t.lineAt = t.offset
@@ -893,116 +988,37 @@ func cloneTodoProgress(p *TodoProgress) *TodoProgress {
 }
 
 func parseTodoProgressFromPlan(m *Message) *TodoProgress {
-	if !isPlanMessage(m) {
+	if m == nil || len(m.PlanSteps) == 0 {
 		return nil
 	}
-	var done, total int
-	activeIdx := -1
-	var activeTitle, firstPending, firstTitle string
-
-	if det := strings.TrimSpace(m.Detail); det != "" {
-		for _, rawLine := range strings.Split(det, "\n") {
-			ln := strings.TrimSpace(rawLine)
-			if len(ln) < 5 || ln[0] != '[' || ln[2] != ']' || ln[3] != ' ' {
-				continue
+	todo := &TodoProgress{Total: len(m.PlanSteps)}
+	var pending string
+	for i, s := range m.PlanSteps {
+		switch s.Status {
+		case "completed":
+			todo.Done++
+		case "in_progress":
+			if todo.Step == 0 {
+				todo.Step, todo.Current = i+1, s.Content
 			}
-			title := strings.TrimSpace(ln[4:])
-			if title == "" {
-				continue
-			}
-			switch ln[1] {
-			case 'x', 'X':
-				done++
-			case '>':
-				if activeIdx < 0 {
-					activeIdx = total
-					activeTitle = title
-				}
-			case ' ':
-				if firstPending == "" {
-					firstPending = title
-				}
-			case '-', '!':
-			default:
-				continue
-			}
-			if firstTitle == "" {
-				firstTitle = title
-			}
-			total++
-		}
-	}
-
-	if total == 0 {
-		raw := strings.TrimSpace(m.Detail)
-		if raw == "" {
-			raw = strings.TrimSpace(m.Input)
-		}
-		if strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") {
-			var parsed any
-			if json.Unmarshal([]byte(raw), &parsed) == nil {
-				var arr []any
-				switch v := parsed.(type) {
-				case []any:
-					arr = v
-				case map[string]any:
-					if rawSteps, ok := lookupArg(v, "steps", "todos", "plan", "items"); ok {
-						arr, _ = rawSteps.([]any)
-					}
-				}
-				for _, item := range arr {
-					step, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					title := argString(step, "title", "content", "step", "activeForm")
-					if title == "" {
-						continue
-					}
-					st := strings.ToLower(argString(step, "status"))
-					switch st {
-					case "done", "completed":
-						done++
-					case "in_progress", "running", "active":
-						if activeIdx < 0 {
-							activeIdx = total
-							activeTitle = title
-						}
-					case "skipped", "cancelled", "canceled", "failed", "error":
-					default:
-						if firstPending == "" {
-							firstPending = title
-						}
-					}
-					if firstTitle == "" {
-						firstTitle = title
-					}
-					total++
-				}
+		case "pending":
+			if pending == "" {
+				pending = s.Content
 			}
 		}
 	}
-
-	if total == 0 {
-		return nil
+	if todo.Step == 0 {
+		todo.Step = todo.Done
+		if todo.Done < todo.Total {
+			todo.Current = firstNonEmpty(pending, m.PlanSteps[0].Content)
+		}
 	}
-	step := done
-	current := ""
-	if activeIdx >= 0 {
-		step = activeIdx + 1
-		current = activeTitle
-	} else if done < total {
-		current = firstNonEmpty(firstPending, firstTitle)
-	}
-	if current != "" {
-		current = clipWorkerSummaryRunes(strings.Join(strings.Fields(current), " "), 80)
-	}
-	return &TodoProgress{Done: done, Total: total, Step: step, Current: current}
+	todo.Current = clipWorkerSummaryRunes(strings.Join(strings.Fields(todo.Current), " "), 80)
+	return todo
 }
 
-// planTouched: the log's part [from, to) names the Claude app's plan tools: a
-// call, or a result Calico's own tools gave one (each names update_plan).
-func planTouched(path string, from, to int64) bool {
+// A delta or rejection may need the last list from before this append.
+func planTouched(path, format string, from, to int64) bool {
 	from = max(0, from-planScanMarkerLen) // one cut in two there
 	if to-from > planScanMaxLineChunk {
 		return true
@@ -1014,7 +1030,7 @@ func planTouched(path string, from, to int64) bool {
 	defer f.Close()
 	b := make([]byte, to-from)
 	n, _ := f.ReadAt(b, from)
-	return bytes.Contains(b[:n], []byte("update_plan")) || bytes.Contains(b[:n], []byte("__wrap_up"))
+	return planFailure(format, b[:n]) || format == "claude" && (bytes.Contains(b[:n], []byte("update_plan")) || bytes.Contains(b[:n], []byte("__wrap_up")))
 }
 
 // transcriptTodoProgress returns the latest structured todo/plan progress from
@@ -1043,7 +1059,7 @@ func transcriptTodoProgress(path, format string) *TodoProgress {
 
 	var todo *TodoProgress
 	grew := hasEnt && ent.format == format && ent.size > 0 && ent.size < size
-	if grew && format == "claude" && planTouched(path, ent.size, size) {
+	if grew && (format == "claude" || isACPFormat(format)) && planTouched(path, format, ent.size, size) {
 		grew = false // a call that only changes the list reads from the list on
 	}
 	if grew {
@@ -1101,6 +1117,7 @@ type msgSnapshot struct {
 	repeats, preTokens                                                                              int
 	options                                                                                         []string
 	actions                                                                                         []wrapAction
+	planSteps                                                                                       []planStep
 	blocked                                                                                         bool
 	hasSubagent                                                                                     bool
 	subagent                                                                                        SubagentCall
@@ -1141,6 +1158,7 @@ func snapshotMessage(m *Message) msgSnapshot {
 		idle:       m.Idle,
 		preTokens:  m.PreTokens,
 		actions:    slices.Clone(m.Actions),
+		planSteps:  slices.Clone(m.PlanSteps),
 		blocked:    m.Blocked,
 	}
 	if len(m.Options) > 0 {
@@ -1181,7 +1199,7 @@ func msgSnapshotMetaEqual(s *msgSnapshot, m *Message) bool {
 	if s.hasWork != (m.Work != nil) || (s.hasWork && s.work != *m.Work) {
 		return false
 	}
-	if s.blocked != m.Blocked || !slices.Equal(s.actions, m.Actions) || !slices.Equal(s.options, m.Options) {
+	if s.blocked != m.Blocked || !slices.Equal(s.actions, m.Actions) || !slices.Equal(s.options, m.Options) || !slices.Equal(s.planSteps, m.PlanSteps) {
 		return false
 	}
 	if s.hasSubagent != (m.Subagent != nil) || (s.hasSubagent && s.subagent != *m.Subagent) {
@@ -1218,7 +1236,8 @@ type msgPatch struct {
 	Sync       uint64     `json:"sync,omitempty"`        // the msgSync that made it
 	Seq        int        `json:"seq,omitempty"`         // its count in that sync, from 1
 	// The messages waiting in the agent's queue, all of them, where they changed or the patch is a whole view.
-	Queued *[]queuedMsg `json:"queued,omitempty"`
+	Queued    *[]queuedMsg `json:"queued,omitempty"`
+	clearPlan bool         // send plan:null when the only plan was refused
 }
 
 func (p msgPatch) MarshalJSON() ([]byte, error) {
@@ -1248,12 +1267,16 @@ func (p msgPatch) MarshalJSON() ([]byte, error) {
 	if msgs == nil {
 		msgs = []*Message{}
 	}
+	var plan **Message
+	if p.Plan != nil || p.clearPlan {
+		plan = &p.Plan
+	}
 	type fullPatch struct {
 		Base    int        `json:"base"`
 		From    int        `json:"from"`
 		Msgs    []*Message `json:"msgs"`
 		Earlier int64      `json:"earlier,omitempty"`
-		Plan    *Message   `json:"plan,omitempty"`
+		Plan    **Message  `json:"plan,omitempty"`
 		Sync    uint64     `json:"sync,omitempty"`
 		Seq     int        `json:"seq,omitempty"`
 
@@ -1264,7 +1287,7 @@ func (p msgPatch) MarshalJSON() ([]byte, error) {
 		From:    p.From,
 		Msgs:    msgs,
 		Earlier: p.Earlier,
-		Plan:    p.Plan,
+		Plan:    plan,
 		Sync:    p.Sync,
 		Seq:     p.Seq,
 		Queued:  p.Queued,
@@ -1352,6 +1375,8 @@ func (m *msgSync) patch(t *transcript) *msgPatch {
 	p := &msgPatch{Base: base, From: from, Msgs: append([]*Message{}, view[from-base:]...), Earlier: t.earlierCursor(), Sync: m.id, Seq: m.seq}
 	if t.lastPlan != nil && (initial || planChanged || from == base) {
 		p.Plan = t.lastPlan
+	} else if planChanged {
+		p.clearPlan = true
 	}
 	if queueChanged || from == base && len(t.queued) > 0 {
 		queued := append([]queuedMsg{}, t.queued...)
@@ -1387,8 +1412,15 @@ func (t *transcript) fillHeadTurn() {
 			m.TurnID = t.headTurn
 		}
 	}
-	if p := t.lastPlan; p != nil && p.TurnID == headTurnID { // from before the read, of this turn (replayPlan)
-		p.TurnID = t.headTurn
+	if p := t.lastPlan; p != nil && p.TurnID == headTurnID {
+		// The reverse scan may have read just a native tool line. A user
+		// line between it and this read puts that plan in an earlier turn.
+		start, _ := strconv.ParseInt(strings.TrimPrefix(t.headTurn, "turn-"), 10, 64)
+		if p.at < start {
+			p.TurnID = ""
+		} else {
+			p.TurnID = t.headTurn
+		}
 	}
 }
 
@@ -1460,8 +1492,8 @@ func (t *transcript) add(m *Message) {
 	if m.Kind == "tool" && m.Summary == "" && m.Input != "" {
 		m.Summary = m.Input
 	}
-	if isPlanMessage(m) {
-		t.lastPlan = m
+	if len(m.PlanSteps) > 0 {
+		t.notePlan(m)
 	}
 	t.msgs = append(t.msgs, m)
 	if t.onAdd != nil {
@@ -1579,7 +1611,15 @@ func (t *transcript) turnView(live bool) []*Message {
 	if t.writing != nil {
 		msgs = append(slices.Clip(msgs), t.writing)
 	}
-	return groupMsgs(msgs, mine, live)
+	view := groupMsgs(msgs, mine, live)
+	// agy and ACP report completion separately from the reply. Leave a
+	// live turn's work and any interim notes grouped as before.
+	if live && t.turnEndClean && t.turnEndUserCount == t.userCount && (t.format == "agy" || isACPFormat(t.format)) && len(view) > 0 {
+		if last := view[len(view)-1]; last.Kind == "assistant" && last.Phase == "" && last.ErrKind == "" {
+			last.Phase = "final"
+		}
+	}
+	return view
 }
 
 // pageStart is where a page of msgs, a read's messages up to a page's end (whole: from where the page

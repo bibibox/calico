@@ -1151,12 +1151,17 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 				locs = append(locs, p)
 			}
 		}
+		title := strings.TrimSpace(u.Title)
 		input := formatACPToolInput(u.RawInput)
 		output := b.extractACPToolOutput(u.RawOutput, u.Content)
 		diff := extractACPToolDiff(u.Content)
 		isErr := strings.EqualFold(u.Status, "failed") || strings.EqualFold(u.Status, "error")
 
 		b.stateMu.Lock()
+		prevTitle := b.toolTitles[u.ToolCallID]
+		if title != "" && (!replaying || isPlanToolName(title)) {
+			b.toolTitles[u.ToolCallID] = title
+		}
 		if !replaying {
 			b.turnHadOutput = true
 		}
@@ -1169,11 +1174,11 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 			b.appendLog(acpLogEntry{
 				Type:      "tool",
 				ID:        u.ToolCallID,
-				Title:     strings.TrimSpace(u.Title),
+				Title:     title,
 				Kind:      strings.TrimSpace(u.Kind),
 				Status:    strings.TrimSpace(u.Status),
 				Locations: locs,
-				Input:     input,
+				Input:     bridgeLogInput(orStr(title, prevTitle), u.RawInput, input),
 				Output:    output,
 				Diff:      diff,
 				Error:     isErr,
@@ -1181,14 +1186,9 @@ func (b *acpBridge) handleNotification(f rpcFrame) {
 		}
 
 		if !replaying {
-			title := strings.TrimSpace(u.Title)
 			isPlaceholder := placeholder != "" && title == placeholder
 			b.stateMu.Lock()
-			prevTitle := b.toolTitles[u.ToolCallID]
 			hadStream := b.streamedText
-			if title != "" {
-				b.toolTitles[u.ToolCallID] = title
-			}
 			if input != "" {
 				if b.toolInputs == nil {
 					b.toolInputs = map[string]string{}

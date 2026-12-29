@@ -678,6 +678,8 @@
           <div class="d-name"><span id="d-name"></span><span class="kind" id="d-kind"></span><span class="tag" id="d-worker" hidden></span></div>
           <div class="d-meta"><span class="status" id="d-status"></span><span class="d-bg" id="d-bg" data-i18n="side.bgRun" data-i18n-title="side.bgRunTip" title="仍有后台任务在运行" hidden>后台运行</span><span class="muted mono d-worker-id" id="d-worker-id" hidden></span><span class="muted" id="d-model" hidden></span><span class="muted d-perm" id="d-perm" hidden></span><span class="muted mono" id="d-cwd"></span><a class="d-fork" id="d-fork" hidden></a></div>
         </div>
+        <button type="button" id="d-plan-chip" popovertarget="d-plan-panel" aria-controls="d-plan-panel" aria-expanded="false" hidden></button>
+        <div id="d-plan-panel" popover="auto" role="region" data-i18n-aria="run.progress" aria-label="任务进度" tabindex="0"></div>
         <button type="button" class="icon-btn head-bell" id="d-remind" aria-controls="remind-menu" aria-expanded="false" data-i18n-aria="remind.aria" aria-label="这个会话的提醒" title="提醒我" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></button>
         <button type="button" class="icon-btn head-side" id="d-side" aria-controls="side-chat" data-i18n-aria="sidechat.title" aria-label="侧边对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M14 4.5v15M17 9h1.5M17 12h1.5"/></svg></button>
         <div class="wd-mode-tabs d-mode-tabs" id="mode-seg" role="group" data-i18n-aria="detail.modeAria" aria-label="切换视图" hidden>

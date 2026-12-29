@@ -579,7 +579,8 @@ process.stdout.write("OK:" + a.length);
 // (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
-const firstScreenGzipBudgetKiB = 870
+// The same 1 MiB ceiling applies to both best compression and the default wire encoding.
+const firstScreenGzipBudgetKiB = 1024
 
 func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()

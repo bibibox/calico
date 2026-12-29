@@ -543,6 +543,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_result":
+				if b.IsError && t.planFailed(b.ToolUseID) {
+					changed = true
+				}
 				if m := t.wraps[b.ToolUseID]; m != nil { // the end-of-turn box, once the app took it: a refused one leaves nothing
 					delete(t.wraps, b.ToolUseID)
 					if !b.IsError && !strings.HasPrefix(strings.TrimSpace(textOf(b.Content)), wrapRefused) {
@@ -554,7 +557,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 				if m := t.tools[b.ToolUseID]; m != nil {
 					attachToolOutput(m, textOf(b.Content), b.IsError)
 					m.outAt = t.lineAt
-					if m.plan != nil {
+					if len(m.PlanSteps) > 0 {
 						t.planTaken(m, b.IsError)
 					}
 					launched, id, resumed := claudeAgentResult(e.ToolUseResult)
@@ -1136,7 +1139,12 @@ func (t *transcript) agyLine(line []byte) bool {
 				}
 			}
 			m.StartedAt = startMs
+			if len(m.PlanSteps) > 0 {
+				m.PlanSteps = slices.Clone(m.PlanSteps)
+				t.datePlan(m, m.planWas)
+			}
 		}
+		m.planWas = nil
 		if endMs > 0 && m.StartedAt > 0 && endMs >= m.StartedAt {
 			m.DurationMs = endMs - m.StartedAt
 		} else if tsMs > 0 && m.StartedAt > 0 && tsMs >= m.StartedAt {
@@ -1323,7 +1331,17 @@ func (t *transcript) acpLine(line []byte) bool {
 		} else if m.Category == "other" { // add's fallback, from before the call had its name
 			m.Category = toolFallbackCategory(m.Name)
 		}
-		if strings.TrimSpace(e.Input) != "" || len(e.Locations) > 0 {
+		if m.StartedAt == 0 {
+			m.StartedAt = e.TS
+		}
+		old := m.PlanSteps
+		if isPlanToolName(m.Name) && m.readPlan(unwrapArgValue(e.Input)) {
+			if len(old) > 0 {
+				m.stampPlan(old, e.TS)
+			} else {
+				t.notePlan(m)
+			}
+		} else if strings.TrimSpace(e.Input) != "" || len(e.Locations) > 0 {
 			sum, det := acpToolSummary(m.Name, m.Category, e.Input, e.Locations)
 			if sum != "" {
 				m.Input = sum
@@ -1357,6 +1375,7 @@ func (t *transcript) acpLine(line []byte) bool {
 		}
 		stLow := strings.ToLower(strings.TrimSpace(e.Status))
 		if e.Error || stLow == "failed" || stLow == "error" {
+			t.planFailed(e.ID)
 			m.Error = true
 			m.Status = "error"
 		} else if stLow == "completed" || stLow == "done" {
@@ -1368,18 +1387,15 @@ func (t *transcript) acpLine(line []byte) bool {
 		} else if m.Output != "" {
 			m.Status = "done"
 		}
-		if e.TS > 0 {
-			if m.StartedAt == 0 {
-				m.StartedAt = e.TS
-			} else if e.TS >= m.StartedAt {
-				m.DurationMs = e.TS - m.StartedAt
-			}
+		if len(m.PlanSteps) > 0 && (m.Error || m.Status == "done") {
+			t.planTaken(m, m.Error)
 		}
-		if isPlanMessage(m) {
-			t.lastPlan = m
+		if e.TS > 0 && e.TS >= m.StartedAt {
+			m.DurationMs = e.TS - m.StartedAt
 		}
 		return true
 	case "turn_end", "result":
+		wasClean := t.turnEndClean
 		t.sawExplicitTurnEnd = true
 		stLow := strings.ToLower(strings.TrimSpace(e.Status))
 		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled" &&
@@ -1389,7 +1405,7 @@ func (t *transcript) acpLine(line []byte) bool {
 		} else {
 			t.turnEndClean = false
 		}
-		return false
+		return wasClean != t.turnEndClean && len(t.msgs) > 0 && t.msgs[len(t.msgs)-1].Kind == "assistant"
 	case "error":
 		t.turnEndClean = false
 		if strings.TrimSpace(e.Text) == "" {

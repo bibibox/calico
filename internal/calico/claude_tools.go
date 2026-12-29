@@ -145,11 +145,6 @@ func toolArgs(raw json.RawMessage, v any) bool {
 	return args != nil && err == nil && json.Unmarshal(b, v) == nil
 }
 
-type planStep struct {
-	Content string `json:"content"`
-	Status  string `json:"status"` // pending | in_progress | completed
-}
-
 // planCall is an update_plan call: a whole new list, or a change to the one kept.
 type planCall struct {
 	Intro   string     `json:"intro"`

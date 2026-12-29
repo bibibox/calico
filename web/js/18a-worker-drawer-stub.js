@@ -51,10 +51,25 @@
     );
   }
   function parseWorkerTodoMsg(m) {
-    if (!m || m.kind !== "tool" || !tlIsPlanToolName(m.name)) return null;
+    if (m?.kind !== "tool" || m.error || (!Array.isArray(m.plan_steps) && !tlIsPlanToolName(m.name))) return null;
     const items = [];
+    const read = (steps) => {
+      if (!Array.isArray(steps)) return;
+      for (const s of steps) {
+        const title = String(s?.title || s?.content || s?.step || s?.activeForm || "").trim();
+        if (!title) continue;
+        const st = String(s.status || "").trim().toLowerCase();
+        const status = (st === "done" || st === "completed") ? "done"
+          : (st === "in_progress" || st === "running" || st === "active") ? "active"
+          : (st === "skipped" || st === "cancelled" || st === "canceled") ? "skipped"
+          : (st === "failed" || st === "error") ? "failed"
+          : "pending";
+        items.push({ title, status, start: Number(s.started_at), end: Number(s.ended_at) });
+      }
+    };
+    read(m.plan_steps);
     const detail = String(m.detail || "").trim();
-    if (detail) {
+    if (!items.length && detail) {
       for (const rawLine of detail.split("\n")) {
         const ln = rawLine.trim();
         const mm = ln.match(/^\[(x|>| |-|!)\]\s+(.+)$/i);
@@ -73,21 +88,7 @@
       if (rawJson.startsWith("{") || rawJson.startsWith("[")) {
         try {
           const parsed = JSON.parse(rawJson);
-          const arr = Array.isArray(parsed) ? parsed : (parsed?.steps || parsed?.todos || parsed?.plan || parsed?.items);
-          if (Array.isArray(arr)) {
-            for (const s of arr) {
-              if (!s || typeof s !== "object") continue;
-              const st = String(s.status || "").toLowerCase();
-              const title = String(s.title || s.content || s.step || s.activeForm || "").trim();
-              if (!title) continue;
-              const status = (st === "done" || st === "completed") ? "done"
-                : (st === "in_progress" || st === "running" || st === "active") ? "active"
-                : (st === "skipped" || st === "cancelled" || st === "canceled") ? "skipped"
-                : (st === "failed" || st === "error") ? "failed"
-                : "pending";
-              items.push({ title, status });
-            }
-          }
+          read(Array.isArray(parsed) ? parsed : (parsed?.steps || parsed?.todos || parsed?.plan || parsed?.items));
         } catch {}
       }
     }
@@ -96,9 +97,8 @@
     const activeIdx = items.findIndex((it) => it.status === "active");
     const total = items.length;
     const displayStep = activeIdx >= 0 ? activeIdx + 1 : done;
-    const activeTitle = activeIdx >= 0
-      ? items[activeIdx].title
-      : (done >= total ? tx("worker.todoAllDone", "全部步骤已完成") : (items[0]?.title || ""));
+    const next = items[activeIdx] || items.find((it) => it.status === "pending" || it.status === "failed");
+    const activeTitle = next?.title || (done === total ? tx("worker.todoAllDone", "全部步骤已完成") : tx("worker.todoSkipped", "已跳过"));
     return { items, done, total, displayStep, activeTitle };
   }
   // The worker run live on the drawer's pane, if any; what the drawer sends there names it (paneCmd's worker_id,

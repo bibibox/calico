@@ -996,7 +996,7 @@
         const segActive = segStatus === "active";
         // A personal chat's plan calls show as its list alone, and thoughts only where asked for; what the hub summed up
         // of their run is reckoned without them. While nothing else runs, the live row says the agent thinks.
-        const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.msgActs && s.msg.name === TURN_PLAN_TOOL));
+        const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.msgActs && (s.msg.name === TURN_PLAN_TOOL || parseWorkerTodoMsg(s.msg))));
         const cut = steps.length < seg.steps.length;
         if (seg.lazyWork ? !renderOpts.showThinking && seg.work?.items === seg.work?.thoughts : !steps.length && (renderOpts.showThinking || !segActive || seg.waiting)) continue;
         const built = steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
@@ -1082,7 +1082,7 @@
         if (renderOpts.msgActs || renderOpts.splitActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork, renderOpts.splitActs));
       }
     }
-    if (turn.isLastTurn && cards) partsHtml.push(cards.running, cards.plan);
+    if (turn.isLastTurn && cards) partsHtml.push(cards.running);
     partsHtml.push(cards?.tasks.get(turn) || "");
 
     // The end-of-turn box under the closing reply, while it asks: not a recap alone (the reply says that, and a personal
@@ -1445,6 +1445,7 @@
   function renderPlainShellFallback(el, text) {
     if (!el) return;
     setSessCardRaw(sessCardOf(el), true);
+    if (el.id === "thread") syncPlanChip(null);
     clearStartupFallback(el);
     const hadSkel = !!el.querySelector?.(".thread-skel");
     const skelOpacity = hadSkel ? captureWdSkelOpacity(el) : "";
@@ -1639,6 +1640,7 @@
   }
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
+    if (th?._chatView?.hasCurrentRun?.() === false) syncPlanChip(null);
     const v = find(current);
     if (v?.status === "blocked") syncAskStop($("#live"), lastLive, stopKind("blocked", v));
     syncAskActs($("#live"), !!actsOf(find(current)).approve); // each drawLive and each header refresh (renderHead)

@@ -16,6 +16,10 @@
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
   :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }
 
+  #d-plan-chip { height: 44px; padding-inline: 7px; gap: 5px; }
+  #d-plan-chip > :first-child { display: none; }
+  #d-plan-panel .turn-plan li button { min-height: 44px; }
+
   /* Switch between full-size conversations without unmounting either editor. */
   .app.sp-compact :is(#detail, #v-ext) .d-head { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)); gap: 2px; }
   .app.sp-compact .sp-controls .icon-btn { width: 34px; height: 40px; }

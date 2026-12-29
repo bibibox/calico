@@ -59,7 +59,7 @@ func TestTranscriptPlanPreservedPastTailWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteString(`{"type":"PLANNER_RESPONSE","created_at":"2026-12-03T01:05:00Z","tool_calls":[{"name":"update_steps","args":{"steps":[{"title":"Inspect screenshot","status":"done"},{"title":"Trace truncation","status":"done"},{"title":"Fix & verify","status":"in_progress"}]}}]}` + "\n")
-	_, _ = f.WriteString(`{"type":"GENERIC","content":"OK"}` + "\n")
+	_, _ = f.WriteString(`{"type":"GENERIC","content":"Created At: 2026-12-03T01:05:02Z\nOK"}` + "\n")
 	f.Close()
 
 	if !tr.update() {
@@ -68,6 +68,10 @@ func TestTranscriptPlanPreservedPastTailWindow(t *testing.T) {
 	p2 := ms.patch(tr)
 	if p2 == nil || p2.Plan == nil || !strings.Contains(p2.Plan.Detail, "[>] Fix & verify") {
 		t.Fatalf("incremental patch Plan = %+v, want updated step 3", p2)
+	}
+	if got := p2.Plan.PlanSteps; len(got) != 3 || got[1].StartedAt != parseTimestampMs("2026-12-03T01:00:01Z") ||
+		got[1].EndedAt != parseTimestampMs("2026-12-03T01:05:02Z") || got[2].StartedAt != got[1].EndedAt {
+		t.Fatalf("steps across tail trimming and agy timing backfill: %+v", got)
 	}
 
 	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
@@ -153,6 +157,9 @@ func TestTranscriptPlanACPFormat(t *testing.T) {
 	tr.openTail()
 	if tr.lastPlan == nil || !strings.EqualFold(tr.lastPlan.Name, "update_steps") {
 		t.Fatalf("expected ACP tool update to populate tr.lastPlan, got %+v", tr.lastPlan)
+	}
+	if got := tr.lastPlan.PlanSteps; len(got) != 2 || got[1].Status != "in_progress" || got[1].StartedAt != 1700000002000 {
+		t.Fatalf("split ACP tool: %+v", got)
 	}
 }
 

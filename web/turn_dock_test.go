@@ -192,7 +192,16 @@ assert.equal(shown([{ kind: "tool", name: "Bash" }], on, plan("[>] a")), "", "a 
 const long = [{ kind: "tool", name: "Bash", turn_id: "t1" }, { kind: "user", text: "[Request interrupted by user]", turn_id: "t2" }];
 assert.deepEqual(shown(long, off, { ...half, turn_id: "t1" }), still, "a long turn interrupted");
 assert.equal(shown(long, off, { ...half, turn_id: "t0" }), "", "not an older turn's");
-assert.equal(shown([user, { ...plan("[>] a"), name: "update_plan" }], on), "", "Codex's own");
+for (const name of ["update_plan", "update_steps", "todo_write", "TodoWrite"]) {
+  const native = { ...plan("[>] a"), name };
+  assert.deepEqual(shown([user, native], on), [true, undefined, "active a"], name + ": a native list too, without Claude's intro");
+  assert.equal(shown([user, native, user], on), "", name + ": never a previous turn's list");
+  assert.equal(shown([{...native, turn_id:"t1"}, {...shell, turn_id:"t2"}], on), "", name + ": the new user line missing too");
+  assert.equal(shown([user, { ...native, error: true }], on), "", name + ": a refused call");
+}
+const tool = (args) => ({ kind: "tool", name: "update_plan", input: JSON.stringify(args) });
+assert.deepEqual(shown([user, tool({ plan: [{ step: "a", status: "in_progress" }] })], on), [true, undefined, "active a"]);
+assert.deepEqual(shown([user, tool({ todos: [{ content: "b", status: "completed" }] })], on), [true, undefined, "done b"]);
 assert.equal(shown([user, plan("[>] a")], { isEnded: true }), "");
 th._msgs = null;
 assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages kept from before may be another run's");

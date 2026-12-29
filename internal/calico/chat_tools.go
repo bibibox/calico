@@ -566,23 +566,6 @@ func acpToolSummary(title, category, input string, locs []string) (summary, deta
 		}
 		return "", ""
 	}
-	if isPlanToolName(title) && (strings.HasPrefix(inp, "{") || strings.HasPrefix(inp, "[")) {
-		var parsed any
-		if json.Unmarshal([]byte(inp), &parsed) == nil {
-			var obj map[string]any
-			switch v := parsed.(type) {
-			case map[string]any:
-				obj = v
-			case []any:
-				obj = map[string]any{"steps": v}
-			}
-			if obj != nil {
-				if sum, det := formatStepsSummary(obj); sum != "" {
-					return sum, det
-				}
-			}
-		}
-	}
 	return clip(inp, maxInput), ""
 }
 
@@ -727,59 +710,81 @@ func codexSealed(s string) bool {
 	return strings.HasPrefix(s, "gAAAAA") && !strings.ContainsAny(s, " \n")
 }
 
-func formatStepsSummary(m map[string]any) (string, string) {
-	rawSteps, ok := lookupArg(m, "steps", "todos", "plan", "items")
-	if !ok {
-		return "", ""
+// readPlan accepts both the native tool arguments and ACP's JSON array.
+func (m *Message) readPlan(input any) bool {
+	if args, ok := input.(map[string]any); ok {
+		input, _ = lookupArg(args, "steps", "todos", "plan", "items")
 	}
-	arr, ok := rawSteps.([]any)
-	if !ok || len(arr) == 0 {
-		return "", ""
-	}
-	done := 0
-	active := ""
-	var lines []string
-	for _, item := range arr {
-		step, ok := item.(map[string]any)
-		if !ok {
+	items, _ := input.([]any)
+	var steps []planStep
+	var active string
+	for _, item := range items {
+		step, _ := item.(map[string]any)
+		title := argString(step, "title", "content", "step", "activeForm")
+		if title == "" {
 			continue
 		}
-		title := argString(step, "title", "content", "step", "activeForm")
-		st := strings.ToLower(argString(step, "status"))
-		mark := "[ ]"
-		switch st {
+		status := strings.ToLower(argString(step, "status"))
+		if active == "" && (status == "in_progress" || status == "active" || status == "running") {
+			active = argString(step, "activeForm")
+		}
+		steps = append(steps, planStep{Content: title, Status: status})
+	}
+	if len(steps) == 0 {
+		return false
+	}
+	m.setPlan(steps, active)
+	return true
+}
+
+// setPlan normalizes statuses and keeps the summary and detail older clients read.
+func (m *Message) setPlan(steps []planStep, active string) {
+	done := 0
+	lines := make([]string, len(steps))
+	for i := range steps {
+		s := &steps[i]
+		var mark string
+		switch strings.ToLower(strings.TrimSpace(s.Status)) {
 		case "done", "completed":
+			s.Status, mark = "completed", "[x]"
 			done++
-			mark = "[x]"
 		case "in_progress", "running", "active":
-			mark = "[>]"
+			s.Status, mark = "in_progress", "[>]"
 			if active == "" {
-				active = argString(step, "activeForm", "title", "content", "step")
+				active = s.Content
 			}
 		case "skipped", "cancelled", "canceled":
-			mark = "[-]"
+			s.Status, mark = "skipped", "[-]"
 		case "failed", "error":
-			mark = "[!]"
+			s.Status, mark = "failed", "[!]"
+		default:
+			s.Status, mark = "pending", "[ ]"
 		}
-		if title != "" {
-			lines = append(lines, mark+" "+title)
-		}
+		lines[i] = mark + " " + s.Content
 	}
-	if len(lines) == 0 {
-		return "", ""
-	}
-	head := fmt.Sprintf("%d/%d", done, len(lines))
+	head := fmt.Sprintf("%d/%d", done, len(steps))
 	if active != "" {
 		head += " · " + active
-	} else if done == len(lines) {
+	} else if done == len(steps) {
 		head += " · 全部完成"
 	}
-	return clip(head, maxInput), clip(strings.Join(lines, "\n"), maxDetail)
+	m.PlanSteps = steps
+	m.Input, m.Detail = clip(head, maxInput), clip(strings.Join(lines, "\n"), maxDetail)
+	m.Summary = m.Input
 }
 
 func buildToolMessage(name string, raw json.RawMessage) *Message {
 	msg := &Message{Kind: "tool", Name: name}
 	m, plain := parseToolArgs(raw)
+	if isPlanToolName(name) && name != planTool { // Claude's incremental calls go through takePlan
+		var input any = m
+		if m == nil {
+			input = unwrapArgValue(orStr(plain, string(raw)))
+		}
+		if msg.readPlan(input) {
+			return msg
+		}
+	}
 	if tTarget, tDiff, tStat := extractToolDiff(name, m, plain); tDiff != "" || tStat != nil || tTarget != "" {
 		msg.Diff = tDiff
 		msg.DiffStat = tStat
@@ -887,12 +892,6 @@ func buildToolMessage(name string, raw json.RawMessage) *Message {
 		msg.Input = clip(joinNonEmpty(" · ", when, prompt), maxInput)
 		msg.Detail = formatToolDetail(m)
 		return msg
-	case "update_steps", "todowrite", "todo_write", "update_plan", "mcp__ccd_turn__update_plan":
-		if sum, det := formatStepsSummary(m); sum != "" {
-			msg.Input = sum
-			msg.Detail = det
-			return msg
-		}
 	case "ask_question":
 		if rawQs, ok := lookupArg(m, "questions"); ok {
 			if arr, ok := rawQs.([]any); ok && len(arr) > 0 {

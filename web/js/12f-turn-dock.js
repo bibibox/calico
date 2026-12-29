@@ -1,9 +1,6 @@
-  // ───────────────────────────── a personal Claude Code chat's own word on its work
-  // Drawn in its chat with the turns (renderTurnBlock): at the end of the turn under way, its task list (its update_plan
-  // calls, as the Hub reads them); under a finished reply, what still runs behind it; under the turn each came from, the
-  // tasks the session proposes for sessions of their own. Those come from the Hub (session_tasks.go), the chat saying
-  // only where they go, and are answered there, each once. Last, the end-of-turn box (renderTurnAsk); its close button,
-  // its app actions and its key act here.
+  // ───────────────────────────── a personal chat's progress and turn cards
+  // The current plan lives in the header. Inside each turn: what still runs behind the reply, the tasks it proposes
+  // for sessions of their own (session_tasks.go), and its end-of-turn box (renderTurnAsk).
   const TURN_PLAN_TOOL = "mcp__ccd_turn__update_plan";
   const TURN_TASK_TOOL = "mcp__ccd_session__start_session";
   const taskBusy = new Set(); // cards with an answer on its way
@@ -12,14 +9,18 @@
   // The list as the turn under way last left it, all done once wrapped up; stale: from before the message I sent into
   // that turn. held: the Hub's latest, for a turn longer than the messages here.
   function turnPlan(msgs, held) {
-    const read = (m) => {
-      const todos = m?.name === TURN_PLAN_TOOL ? parseWorkerTodoMsg(m) : null;
-      return todos && { todos, intro: m.text || "" };
-    };
     // Claude Code logs my interrupting it as a message of mine: the list it cut short is still that turn's.
     const cut = (m) => m?.kind === "user" && /^\[Request interrupted by user/.test(m.text || "");
-    let i = msgs.length - 1, stale = false;
-    for (; i >= 0; i--) {
+    const last = msgs.at(-1);
+    let stale = false;
+    const read = (m, todos) => {
+      const claude = m.name === TURN_PLAN_TOOL;
+      // Only Claude's list can stand across a steer or its interruption marker.
+      const anotherTurn = last?.turn_id && m.turn_id && m.turn_id !== last.turn_id;
+      if (stale ? !claude : anotherTurn && !(claude && cut(last))) return null;
+      return { todos, intro: claude ? m.text : "", stale };
+    };
+    for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       if (m?.kind === "user" && !cut(m)) {
         let was = i - 1;
@@ -28,23 +29,94 @@
         if (was < 0 || msgs[was].phase === "final" || msgs[was].err_kind || cut(msgs[was])) return null; // it opened a turn of its own
         stale = true;
       }
-      const plan = read(m);
-      if (plan) return { ...plan, stale };
+      const todos = m?.kind === "tool" && parseWorkerTodoMsg(m);
+      if (todos) return read(m, todos);
     }
-    const id = msgs[0]?.turn_id, plan = held?.turn_id && (!id || held.turn_id === id) ? read(held) : null;
-    return plan && { ...plan, stale };
+    const first = msgs[0]?.turn_id;
+    const todos = held?.turn_id && (!first || held.turn_id === first) && parseWorkerTodoMsg(held);
+    return todos ? read(held, todos) : null;
   }
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
   // agents: how many sub-agents its step in hand, or else its last, waits for.
   function planCardHTML({ todos, intro, stale }, going, agents) {
-    const says = { done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中") }, todo = tx("md.stepTodo", "待办");
+    const says = {
+      done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中"), pending: tx("md.stepTodo", "待办"),
+      failed: tx("md.stepError", "阻塞或失败"), skipped: tx("worker.todoSkipped", "已跳过"),
+    };
     const active = todos.items.findIndex((it) => it.status === "active"), at = active < 0 ? todos.items.length - 1 : active;
-    return `<section class="turn-plan${going ? " is-going" : ""}" data-seg-key="plan">${intro ? `<p>${esc(intro)}</p>` : ""}`
+    const time = ({ start, end, status }) => {
+      if (!(start > 0)) return "";
+      if (end > start) return `<time>${formatCompactDuration(end - start)}</time>`;
+      return going && status === "active" ? `<time data-at="${start}"></time>` : "";
+    };
+    return `<section class="turn-plan${going ? " is-going" : ""}">`
+      + `<div class="tp-title">${esc(tx("run.progress", "任务进度"))}<span>${todos.done}/${todos.total}</span></div>`
+      + `<div class="tp-bar" aria-hidden="true">${todos.items.map((it) => `<i class="is-${it.status}"></i>`).join("")}</div>`
+      + (intro ? `<p>${esc(intro)}</p>` : "")
       + (stale ? `<small>${esc(tx("run.planBefore", "你上一条消息之前的计划"))}</small>` : "") + "<ol>"
-      + todos.items.map((it, i) => `<li class="is-${esc(it.status)}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status] || todo)}">`
-        + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : "")
-        + `</span><span>${esc(it.title)}${agents && i === at ? `<button type="button" data-running>${esc(agentsRunning(agents))}</button>` : ""}</span></li>`).join("") + `</ol></section>`;
+      + todos.items.map((it, i) => `<li class="is-${it.status}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status])}">`
+        + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : it.status === "failed" ? "!" : it.status === "skipped" ? "–" : "")
+        + `</span><span>${esc(it.title)}${agents && i === at ? `<button type="button" data-running>${esc(agentsRunning(agents))}</button>` : ""}</span>${time(it)}</li>`).join("") + `</ol></section>`;
+  }
+
+  // Let the native popover handle keyboard activation, Escape, and outside clicks. Only a visible running step ticks.
+  const planChip = $("#d-plan-chip"), planPanel = $("#d-plan-panel");
+  function placePlan() {
+    const r = planChip.getBoundingClientRect();
+    planPanel.style.setProperty("--tp-top", r.bottom + 6 + "px");
+    planPanel.style.setProperty("--tp-right", innerWidth - r.right + "px");
+  }
+  function tickPlan() {
+    clearInterval(planPanel._clock);
+    const timers = planPanel.querySelectorAll("time[data-at]");
+    if (!timers.length) return;
+    const tick = () => {
+      const now = Date.now();
+      for (const t of timers) setText(t, now > +t.dataset.at ? formatCompactDuration(now - t.dataset.at) : "");
+    };
+    tick();
+    planPanel._clock = setInterval(tick, 1000);
+  }
+  planPanel?.addEventListener("beforetoggle", (e) => {
+    const open = e.newState === "open";
+    planChip.setAttribute("aria-expanded", String(open));
+    if (open) {
+      placePlan();
+      tickPlan();
+      addEventListener("resize", placePlan);
+    } else {
+      clearInterval(planPanel._clock);
+      removeEventListener("resize", placePlan);
+    }
+  });
+  planPanel?.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-running]")) return;
+    planPanel.hidePopover();
+    openSessRunning(sessCardOf($("#thread")));
+  });
+  function syncPlanChip(cards) {
+    const html = cards?.plan || "";
+    if (!planChip || !setHTML(planPanel, html)) return;
+    planChip.hidden = !html;
+    if (!html) {
+      if (isPopoverOpen(planPanel)) planPanel.hidePopover();
+      planChip.textContent = planChip.title = "";
+      planChip.removeAttribute("aria-label");
+      return;
+    }
+    const { done, total, items } = cards.todos;
+    const active = items.filter((it) => it.status === "active").length;
+    const activeTitle = cards.planLabel;
+    planChip.title = tx("run.progress", "任务进度") + " · " + activeTitle;
+    planChip.setAttribute("aria-label", planChip.title + " " + done + "/" + total);
+    planChip.style.setProperty("--tp-done", done / total * 100 + "%");
+    planChip.style.setProperty("--tp-through", (done + active) / total * 100 + "%");
+    planChip.innerHTML = `<span>${esc(activeTitle)}</span><span>${done}/${total}</span>`;
+    if (isPopoverOpen(planPanel)) {
+      placePlan();
+      tickPlan();
+    }
   }
   // What still runs behind this chat, as the card beside it lists it; nothing once its terminal tells of none.
   function runningBehind(el) {
@@ -78,10 +150,15 @@
     const cards = { running: "", plan: "", tasks: new Map(), key: "", asks: false }, tail = turns[turns.length - 1];
     el._cardsSig = cardsSig(el);
     if (!tail || live.isEnded) return cards;
-    const going = liveTurnOpen(live), plan = el._msgs ? turnPlan(msgs, el._serverPlan) : null; // not kept messages', maybe another run's
+    const going = liveTurnOpen(live);
+    // A paged-back tool may predate a wrap_up or rejection. Only fall back to older pages on feeds without a snapshot.
+    const source = el._serverPlan === undefined ? msgs : el._msgs;
+    const plan = el._msgs && el._chatView?.hasCurrentRun?.() !== false ? turnPlan(source, el._serverPlan) : null;
     const agents = tail.rawItems.filter(({ msg: m }) => m.subagent?.background && m.status === "running").length;
     const todo = !!plan && plan.todos.done < plan.todos.total;
     if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
+      cards.todos = plan.todos;
+      cards.planLabel = plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : plan.todos.activeTitle;
       cards.plan = planCardHTML(plan, going && !live.isBlocked && !plan.stale, going ? 0 : agents);
     }
     if (!going) {
@@ -95,7 +172,7 @@
       cards.key += `${turn.id}:${t.id}:${taskSig(t)}|`;
       if (own === tail && waits) cards.asks = true;
     }
-    tail.cardSig = hashField(cards.running + cards.plan + cards.key);
+    tail.cardSig = hashField(cards.running + cards.key);
     return cards;
   }
   // The same pane can start another session before the stream or the list of panes catches up.

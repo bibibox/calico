@@ -445,6 +445,26 @@ func formatACPToolInput(raw json.RawMessage) string {
 	return toolSummary("", trimmed)
 }
 
+// A one-line input summary loses lists. Save just their normalized steps in
+// the array form older bridge log readers already understand.
+func bridgeLogInput(title string, raw json.RawMessage, summary string) string {
+	if !isPlanToolName(title) {
+		return summary
+	}
+	steps := buildToolMessage("update_plan", raw).PlanSteps
+	if len(steps) == 0 {
+		return ""
+	}
+	for i := range steps {
+		steps[i].Content = clip(steps[i].Content, maxInput)
+	}
+	data, _ := json.Marshal(steps)
+	if len(data) > planScanACPOverlap/2 { // leave room for JSON escaping in a split tool update
+		return ""
+	}
+	return string(data)
+}
+
 func fileNonEmpty(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0

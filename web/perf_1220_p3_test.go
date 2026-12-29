@@ -10,7 +10,7 @@ import (
 )
 
 // TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix verifies all three P3 items:
-//  1. First-screen 5-file gzip budget (both BestCompression and DefaultCompression/wire)
+//  1. First-screen gzip budget (both BestCompression and DefaultCompression/wire)
 //     stays within firstScreenGzipBudgetKiB after moving settings & plugin panels into
 //     lazy /app-panels.js, and cold boot never eagerly loads /app-panels.js.
 //  2. Theme switching reduces full-tree style recalc spikes by parking offscreen
@@ -24,7 +24,7 @@ import (
 func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 	t.Parallel()
 
-	// 1. First-screen 5-file gzip budget (firstScreenGzipBudgetKiB) for both gz9 (Best) and wire (Default).
+	// 1. First-screen gzip budget (firstScreenGzipBudgetKiB) for both gz9 (Best) and wire (Default).
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, level)
@@ -44,14 +44,14 @@ func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 		totalBest += gzLen(b, gzip.BestCompression)
 		totalDef += gzLen(b, gzip.DefaultCompression)
 	}
-	t.Logf("P3 first-5 total: gzBest=%.2f KiB (headroom +%.2f KiB) | gzDef(wire)=%.2f KiB (headroom +%.2f KiB)",
+	t.Logf("P3 first-screen total: gzBest=%.2f KiB (headroom %+.2f KiB) | gzDef(wire)=%.2f KiB (headroom %+.2f KiB)",
 		float64(totalBest)/1024, firstScreenGzipBudgetKiB-float64(totalBest)/1024,
 		float64(totalDef)/1024, firstScreenGzipBudgetKiB-float64(totalDef)/1024)
 	if totalBest > firstScreenGzipBudgetKiB*1024 {
-		t.Fatalf("first-5 gzBest = %.2f KiB, want <= %d KiB", float64(totalBest)/1024, firstScreenGzipBudgetKiB)
+		t.Fatalf("first-screen gzBest = %.2f KiB, want <= %d KiB", float64(totalBest)/1024, firstScreenGzipBudgetKiB)
 	}
 	if totalDef > firstScreenGzipBudgetKiB*1024 {
-		t.Fatalf("first-5 gzDef(wire) = %.2f KiB, want <= %d KiB", float64(totalDef)/1024, firstScreenGzipBudgetKiB)
+		t.Fatalf("first-screen gzDef(wire) = %.2f KiB, want <= %d KiB", float64(totalDef)/1024, firstScreenGzipBudgetKiB)
 	}
 
 	// 2. CSS containment + Coat palette non-truncation rules in web/.

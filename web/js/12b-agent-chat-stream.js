@@ -2,6 +2,7 @@
   let showRaw = false;
   { const th = $("#thread"); if (th) th._live = paneLiveCtx; } // its tail is the open pane's
   function clearDetailLive() {
+    syncPlanChip(null);
     lastLive = null;
     const box = $("#live");
     if (box) { box.hidden = true; box.innerHTML = ""; box._html = ""; }
@@ -583,6 +584,7 @@
     let got = false; // a patch since this connection, or the transcript it reads, began
     // Remember the run before reading. The list can change even between a patch and its first paint.
     let reading = paneRun(id);
+    chat.hasCurrentRun = () => got && reading === paneRun(id);
     chat.run = null; // only messages drawn from this read can answer (wrapCurrent)
     th._tasks = null; // a new feed supplies its own proposals, even when the pane is reused without a reset
     const stampRun = () => {
@@ -1361,7 +1363,7 @@
       if (!preservedOlder) {
         el._older = null; // a fresh view: what was loaded before may not join it
         el._olderEarlier = 0;
-        el._serverPlan = null;
+        el._serverPlan = undefined; // no snapshot supplied yet; null means the Hub explicitly cleared it
       }
     }
     const keep = p.from - base;
@@ -1379,7 +1381,7 @@
         if (p.plan === undefined) {
           for (let i = dropped.length - 1; i >= 0; i--) {
             const dm = dropped[i];
-            if (dm && dm.kind === "tool" && tlIsPlanToolName(dm.name) && (dm.detail || dm.input)) {
+            if (dm?.kind === "tool" && !dm.error && (dm.plan_steps?.length || (tlIsPlanToolName(dm.name) && (dm.detail || dm.input)))) {
               el._serverPlan = dm;
               break;
             }

@@ -2151,7 +2151,7 @@
     if (turn.wrap?.msg?.name === "wrap_up") {
       parts.push(`wu:${turn.wrap.index < lastRealUserIdx ? "1" : "0"}${wrapClosed(turn.wrap.msg) ? "c" : ""}`);
     }
-    if (cards) parts.push("cd:" + hashField((turn.isLastTurn ? cards.running + cards.plan + cards.asks : "") + (cards.tasks.get(turn) || "")));
+    if (cards) parts.push("cd:" + hashField((turn.isLastTurn ? cards.running + cards.asks : "") + (cards.tasks.get(turn) || "")));
     if (turn.isLastTurn) {
       parts.push(
         awaitingFirstProgress ? "B1" : "B0",
@@ -2269,6 +2269,7 @@
       syncSessTurnCurSoon(sessCard); // once this draw is on screen
     }
     if (!msgs.length) {
+      if (el.id === "thread") syncPlanChip(null);
       el._grp = null;
       cancelChunking();
       cancelThreadStreamPacer(el);
@@ -2374,6 +2375,7 @@
     el._isEnded = !!liveCtx.isEnded;
     const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, workSteps: el._workSteps }, from);
     const cards = selfChat ? turnCards(el, groups, msgs, liveCtx) : null;
+    if (el.id === "thread") syncPlanChip(cards);
     const hasProgress = hasTurnRealProgress(groups);
     el._hasInitialTaskAtTop = !!(groups[0]?.user?.isFirstUser);
     if (el.id === "wd-thread") el._renderedWorkerKey = activeWorkerKey || "";

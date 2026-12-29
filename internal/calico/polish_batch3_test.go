@@ -76,15 +76,13 @@ func TestBatch3TodoToolCategoryAndStepsSummary(t *testing.T) {
 			t.Fatalf("toolCategory(%q) = %q, want empty (plan/todo must not be misclassified as edit)", name, got)
 		}
 	}
-	sum, detail := formatStepsSummary(map[string]any{
-		"todos": []any{
-			map[string]any{"content": "Inspect code", "status": "completed"},
-			map[string]any{"content": "Patch bug", "status": "in_progress"},
-			map[string]any{"content": "Run tests", "status": "pending"},
-		},
-	})
-	if !strings.Contains(sum, "1/3") || !strings.Contains(detail, "[x] Inspect code") || !strings.Contains(detail, "[>] Patch bug") || !strings.Contains(detail, "[ ] Run tests") {
-		t.Fatalf("formatStepsSummary(todos) unexpected: sum=%q detail=%q", sum, detail)
+	msg := buildToolMessage("TodoWrite", []byte(`{"todos":[
+		{"content":"Inspect code","status":"completed"},
+		{"content":"Patch bug","status":"in_progress"},
+		{"content":"Run tests","status":"pending"}
+	]}`))
+	if !strings.Contains(msg.Input, "1/3") || !strings.Contains(msg.Detail, "[x] Inspect code") || !strings.Contains(msg.Detail, "[>] Patch bug") || !strings.Contains(msg.Detail, "[ ] Run tests") {
+		t.Fatalf("unexpected TodoWrite summary: %+v", msg)
 	}
 }
 
