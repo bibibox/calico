@@ -70,10 +70,9 @@ func (s *Server) launchNew(w http.ResponseWriter, r *http.Request, t commandTarg
 // (sessionWriter) answers that pane, its message not sent.
 func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, t commandTarget, input json.RawMessage) {
 	var in struct {
-		Label, Prompt string
-		Early         bool
-		Model, Effort *string // omitted keeps the record's value; "" requests the default
-		Permission    string
+		Label, Prompt             string
+		Early                     bool
+		Model, Effort, Permission *string // omitted keeps the record's value; "" requests the default
 	}
 	if json.Unmarshal(input, &in) != nil || send == (strings.TrimSpace(in.Prompt) == "") {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "继续会话的消息无效"})
@@ -89,7 +88,16 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "action_unavailable", "error": "这个会话现在不能从这里继续"})
 		return
 	}
-	picked := in.Model != nil || in.Effort != nil || in.Permission != ""
+	permission := ""
+	if in.Permission != nil {
+		permission = *in.Permission
+	} else if send && h.Perm != nil {
+		permission = *h.Perm
+	}
+	if send && permission == codexCustom && h.Perm != nil && *h.Perm == codexCustom {
+		permission = "" // Codex owns this profile; never translate it to a broader preset
+	}
+	picked := in.Model != nil || in.Effort != nil || permission != ""
 	if picked {
 		if !send || a.ResumeSettings == nil {
 			badCommand(w, "这个会话不能在恢复时更改设置")
@@ -101,7 +109,7 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 		if in.Effort != nil {
 			h.Effort = *in.Effort
 		}
-		if why := launchSettingsErr(canonicalSessionKind(h.Kind), a.ResumeSettings, h.Model, h.Effort, in.Permission); why != "" {
+		if why := launchSettingsErr(canonicalSessionKind(h.Kind), a.ResumeSettings, h.Model, h.Effort, permission); why != "" {
 			badCommand(w, why)
 			return
 		}
@@ -111,7 +119,7 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"kind": h.Kind, "machine": h.Machine, "cwd": h.Cwd, "label": cmp.Or(in.Label, h.Label),
-		"args": a.Resume, "model": h.Model, "effort": h.Effort, "permission": in.Permission, "prompt": in.Prompt, "early": in.Early && a.Early})
+		"args": a.Resume, "model": h.Model, "effort": h.Effort, "permission": permission, "prompt": in.Prompt, "early": in.Early && a.Early})
 	if send {
 		r = r.WithContext(context.WithValue(r.Context(), resumeSendKey{}, resumeSend{session: h.Session, picked: picked}))
 	}

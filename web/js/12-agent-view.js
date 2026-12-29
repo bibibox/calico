@@ -372,8 +372,9 @@
     eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort);
     const keep = resume && kind === "codex" ? tx("ext.resumePerm", "不指定权限") : tx("nc.permDefault", "默认权限");
     const mode = perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : keep;
-    pSel.innerHTML = (resume ? `<option value="">${esc(keep)}</option>` : perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(mode)}</option>`)
-      + launchPermOptions(perms, kind);
+    const fallback = resume ? (perms.includes("custom") ? "" : `<option value="">${esc(keep)}</option>`)
+      : perms.includes(perm) ? "" : `<option value="${esc(perm)}">${esc(mode)}</option>`;
+    pSel.innerHTML = fallback + launchPermOptions(perms, kind);
     mSel.value = model;
     eSel.value = effort;
     pSel.value = perm;

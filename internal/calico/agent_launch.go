@@ -266,6 +266,7 @@ var launchPermissions = map[string][]struct {
 		{id: "plan", args: []string{"--permission-mode", "plan"}},
 		{id: "auto", args: []string{"--permission-mode", "auto"}},
 		{id: "bypassPermissions", args: []string{"--permission-mode", "bypassPermissions"}},
+		{id: "dontAsk", args: []string{"--permission-mode", "dontAsk"}, old: true},
 	},
 	"codex": {
 		{id: "auto", args: []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", "approvals_reviewer=user"}},

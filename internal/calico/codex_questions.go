@@ -273,6 +273,7 @@ type codexQuestionScan struct {
 	open    []codexQuestion
 	answers map[string]string // codexAnswerKey → the answer recorded for it
 	perm    string            // the permission mode it is in (codexLinePerm)
+	copied  bool              // copied parent turns: use the pane's recorded launch permission
 }
 
 var codexQuestionScans = struct {
@@ -384,6 +385,10 @@ func (sc *codexQuestionScan) recorded(reply string) bool {
 // read takes in the complete lines from offset on; a line still being
 // written is read next time.
 func (sc *codexQuestionScan) read(f *os.File) {
+	if sc.size == 0 || sc.offset == 0 {
+		head, err := readCodexHead(f)
+		sc.copied = err != nil || head.copiedFork() || head.id != "" && sc.thread != "" && head.id != sc.thread
+	}
 	if _, err := f.Seek(sc.offset, io.SeekStart); err != nil {
 		return
 	}
@@ -409,7 +414,9 @@ var (
 )
 
 func (sc *codexQuestionScan) line(line []byte) {
-	sc.perm = cmp.Or(codexLinePerm(line), sc.perm)
+	if !sc.copied {
+		sc.perm = cmp.Or(codexLinePerm(line), sc.perm)
+	}
 	if !bytes.Contains(line, codexAskMark) && !bytes.Contains(line, codexReplyMark) &&
 		!bytes.Contains(line, codexTurnMarks[0]) && !bytes.Contains(line, codexTurnMarks[1]) {
 		return

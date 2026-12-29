@@ -2036,7 +2036,7 @@ section6.then(async () => {
   const ended = (id, x = {}) => ({ read: true, resume: ["--resume", "s-" + id], ...x });
   const offHere = (id) => ({ reason: "off_duty", model: "opus", effort: "low", actions: ended(id, { early: true, send: "resume",
     resume_settings: { model: true, effort: true, permissions: ["plan", "bypassPermissions"] } }) });
-  T.setSessions({ hist: [H("h1", offHere("h1")), H("h2", { actions: ended("h2", { early: true }) }), H("h3", { reason: "off_duty", machine: "mac2", actions: ended("h3") })],
+  T.setSessions({ hist: [H("h1", { ...offHere("h1"), perm: "plan" }), H("h2", { actions: ended("h2", { early: true }) }), H("h3", { reason: "off_duty", machine: "mac2", actions: ended("h3") })],
     ext: [{ id: "x9", kind: "codex", sid: "sid-x9", session: "s-x9", live: true, can_send: true, app: "Codex 桌面版", cwd: "/tmp", actions: { read: true, send: "external" } }] });
 
   await go("#/h/h1");
@@ -2045,8 +2045,10 @@ section6.then(async () => {
   const picks = ["model", "effort", "perm"].map(k => $x("#x-run-" + k));
   const pick = (i, v) => { picks[i].value = v; picks[i].dispatchEvent({ type: "change" }); };
   assert.deepEqual([shown("#x-resume-hint"), shown("#x-hint"), ...picks.map(s => s.hidden)], [true, false, false, false, false]);
-  assert.deepEqual(picks.map(s => s.value), ["opus", "low", ""]);
+  assert.deepEqual(picks.map(s => s.value), ["opus", "low", "plan"], "the saved permission is selected before editing");
+  pick(2, "");
   pick(0, "sonnet");
+  assert.equal(picks[2].value, "", "an explicit reset survives model changes");
   assert.equal(picks[1].value, "", "the new model has no low effort");
   pick(1, "high");
   E.ctx.confirm = () => false;

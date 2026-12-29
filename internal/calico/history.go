@@ -32,6 +32,7 @@ type Ended struct {
 	Label       string    `json:"label,omitempty"`
 	Model       string    `json:"model,omitempty"`
 	Effort      string    `json:"effort,omitempty"`
+	Perm        *string   `json:"perm,omitempty"` // off duty: nil for older records, "" for the agent's own setting
 	Thread      string    `json:"thread,omitempty"`
 	CreatedBy   string    `json:"created_by,omitempty"`
 	Subscribers []string  `json:"subscribers,omitempty"`
@@ -355,6 +356,7 @@ func (s *Server) watchEndings(ctx context.Context) {
 	retry := map[string]time.Time{} // an own pane's time off (releaseKey) → no try to put it in history before then
 	go s.watchExternalLoop(ctx)
 	go s.watchArchivedLoop(ctx)
+	go s.backfillOffDutyPerms(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -557,6 +559,15 @@ func (s *Server) releaseOffDuty(ctx context.Context, a AgentView, e Ended) bool 
 	s.seen.pinMu.Lock()
 	defer s.seen.pinMu.Unlock()
 	e.Reason, e.Ended = "off_duty", *a.Updated // by when it last worked, where its off-duty row sat
+	// State prefers the mode seen in the running agent, falling back to the
+	// launch choice (all we have for agy). Claude's screen here is newer.
+	mode := a.Perm
+	if e.Kind == "claude" {
+		if current := claudeScreenPerm(rr.Text); current != "" {
+			mode = current
+		}
+	}
+	e.Perm = offDutyPerm(e.Kind, mode)
 	if err := s.closeToHistory(ctx, a.PaneID, a.WorkspaceID, &e, still); err != nil {
 		if err != errCloseOff {
 			log.Printf("off duty: keeping %s: %v", a.PaneID, err)

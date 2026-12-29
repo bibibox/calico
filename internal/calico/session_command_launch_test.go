@@ -102,7 +102,7 @@ func TestResumeCommand(t *testing.T) {
 	const native, other = "55555555-5555-4555-8555-555555555555", "88888888-8888-4888-8888-888888888888"
 	history.Lock()
 	history.list, history.loaded = []*Ended{
-		{ID: "h-off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Reason: "off_duty", Ended: time.Now()},
+		{ID: "h-off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Perm: offDutyPerm("claude", "dontAsk"), Reason: "off_duty", Ended: time.Now()},
 		{ID: "h-other", Kind: "claude", Session: other, Cwd: h.dir, Reason: "off_duty", Ended: time.Now()},
 		{ID: "h-done", Kind: "claude", Session: "66666666-6666-4666-8666-666666666666", Cwd: h.dir, Ended: time.Now()},
 		{ID: "h-read", Kind: "claude", Cwd: h.dir, Ended: time.Now()},
@@ -172,7 +172,7 @@ func TestResumeCommand(t *testing.T) {
 		!slices.Equal(f.prompted(), []string{"接着做"}) {
 		t.Fatalf("resume-send = %d %v, %d starts, prompts %q", code, r, len(runs), f.prompted())
 	}
-	if args := strings.Join(runs[1], " "); !strings.Contains(args, "--resume "+native) || !strings.Contains(args, "--model opus") ||
+	if args := strings.Join(runs[1], " "); !strings.Contains(args, "--permission-mode dontAsk --resume "+native) || !strings.Contains(args, "--model opus") ||
 		strings.Contains(args, "--dangerously-skip-permissions") {
 		t.Fatalf("resumed with %q", args)
 	}
@@ -198,7 +198,7 @@ func TestResumeCommand(t *testing.T) {
 func TestResumeSendSettings(t *testing.T) {
 	h, f := sessionCommandHub(t)
 	const native = "55555555-5555-4555-8555-555555555555"
-	e := &Ended{ID: "off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Effort: "low", Reason: "off_duty", Ended: time.Now()}
+	e := &Ended{ID: "off", Kind: "claude", Session: native, Cwd: h.dir, Model: "opus", Effort: "low", Perm: offDutyPerm("claude", "auto"), Reason: "off_duty", Ended: time.Now()}
 	history.Lock()
 	history.list, history.loaded = []*Ended{e}, true
 	history.Unlock()
@@ -208,25 +208,66 @@ func TestResumeSendSettings(t *testing.T) {
 	code, r := postSessionCommand(h, "resume-send", target, input)
 	runs := f.started()
 	if code != http.StatusOK || len(runs) != 1 || !strings.Contains(strings.Join(runs[0], " "), "--model sonnet --effort high --permission-mode plan --resume "+native) ||
-		!slices.Equal(f.prompted(), []string{"继续"}) || h.srv.herdr.Perm("w1:p1") != "plan" || e.Model != "opus" || e.Effort != "low" {
+		!slices.Equal(f.prompted(), []string{"继续"}) || h.srv.herdr.Perm("w1:p1") != "plan" || e.Model != "opus" || e.Effort != "low" || *e.Perm != "auto" {
 		t.Fatalf("resume-send = %d %v, starts %q, prompts %q, history %+v", code, r, runs, f.prompted(), e)
+	}
+}
+
+func TestResumeSendAgyPermission(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		t.Run(map[bool]string{true: "keep", false: "clear"}[keep], func(t *testing.T) {
+			h, f := sessionCommandHub(t)
+			fakeAgentBins(t, "agy")
+			e := &Ended{Kind: "agy", Session: actionsTestSession, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Perm: offDutyPerm("agy", "auto"), Ended: time.Now()}
+			h.srv.remember(e)
+			f.set(func(f *sessionHerdr) { f.told = e.Session })
+			target := map[string]any{"id": e.ID, "sid": h.srv.endedViews([]*Ended{e})[0].SID, "machine": "", "kind": e.Kind, "session": e.Session}
+			input := map[string]any{"prompt": "继续"}
+			if !keep {
+				input["permission"] = ""
+			}
+			code, r := postSessionCommand(h, "resume-send", target, input)
+			want := []string{"--conversation", e.Session}
+			if keep {
+				want = append([]string{"--mode", "auto"}, want...)
+			}
+			if runs := f.started(); code != 200 || len(runs) != 1 || !slices.Equal(runs[0], want) || !slices.Equal(f.prompted(), []string{"继续"}) {
+				t.Fatalf("keep %v: %d %v, starts %q, prompts %q", keep, code, r, runs, f.prompted())
+			}
+		})
 	}
 }
 
 // An already loaded thread ignores resume flags. The first prompt must wait for
 // the daemon to accept the settings, even if its terminal is ready.
 func TestResumeSendCodex(t *testing.T) {
-	for _, mode := range []string{"standalone", "applied", "refused"} {
+	for _, mode := range []string{"standalone", "custom", "applied", "refused"} {
 		t.Run(mode, func(t *testing.T) {
 			h, f := sessionCommandHub(t)
 			fakeAgentBins(t, "codex")
 			e := &Ended{ID: "off", Kind: "codex", Session: actionsTestSession, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Ended: time.Now()}
+			if mode == "applied" {
+				e.Model, e.Effort, e.Perm = "gpt-x", "high", offDutyPerm("codex", "auto-review")
+			} else if mode == "custom" {
+				e.Perm = offDutyPerm("codex", codexCustom)
+			}
 			history.Lock()
 			history.list, history.loaded = []*Ended{e}, true
 			history.Unlock()
 			f.set(func(f *sessionHerdr) { f.told = e.Session })
 			target := map[string]any{"id": e.ID, "sid": h.srv.endedViews([]*Ended{e})[0].SID, "machine": "", "kind": e.Kind, "session": e.Session}
 			input := map[string]any{"prompt": "继续", "model": "gpt-x", "effort": "high", "permission": "auto-review"}
+			if mode == "applied" {
+				input = map[string]any{"prompt": "继续"} // no picks: apply the saved mode through the daemon too
+			}
+			if mode == "custom" {
+				t.Setenv("CODEX_HOME", t.TempDir())
+				code, r := postSessionCommand(h, "resume-send", target, map[string]any{"prompt": "继续", "permission": codexCustom})
+				if runs := f.started(); code != 200 || len(runs) != 1 || slices.Contains(runs[0], "--sandbox") || slices.Contains(runs[0], "--ask-for-approval") {
+					t.Fatalf("custom Codex permissions overridden: %d %v, starts %q", code, r, runs)
+				}
+				return
+			}
 			if mode == "standalone" {
 				t.Setenv("CODEX_HOME", t.TempDir())
 				code, r := postSessionCommand(h, "resume-send", target, input)

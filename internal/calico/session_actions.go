@@ -254,6 +254,13 @@ func endedActions(h *Ended, personal bool) *sessionActions {
 			a.Send = sendResume
 			if personal {
 				a.ResumeSettings = launchActionsOf(k, nil, true, h.ForkedFrom == nil)
+				// A mode no longer offered on a new session is still
+				// available to the session which was running in it.
+				if h.ForkedFrom == nil && h.Perm != nil && *h.Perm != "" && !slices.Contains(a.ResumeSettings.Permissions, *h.Perm) {
+					if mode := *offDutyPerm(k, *h.Perm); mode == *h.Perm {
+						a.ResumeSettings.Permissions = append(a.ResumeSettings.Permissions, mode)
+					}
+				}
 			}
 		}
 		a.Early = h.Machine == "" && (k == "claude" || k == "codex")
@@ -281,6 +288,9 @@ func (s *Server) withEndedActions(list []*Ended) {
 	owned, _, _ := s.calicoOwned(list)
 	for _, h := range list {
 		h.Actions = endedActions(h, !owned[h.key()])
+		if h.Perm != nil && (h.Actions == nil || h.Actions.ResumeSettings == nil || !slices.Contains(h.Actions.ResumeSettings.Permissions, *h.Perm)) {
+			h.Perm = nil
+		}
 	}
 }
 

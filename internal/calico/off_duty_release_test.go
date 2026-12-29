@@ -136,7 +136,8 @@ func TestOffDutySessionGoesToHistory(t *testing.T) {
 		t.Fatalf("a failed close kept history %+v, closed %d, close calls %d", archived(), n, calls)
 	}
 
-	set(func() { closeErr = nil })
+	a.Perm = "auto"
+	set(func() { closeErr, screen = nil, modeScreen("  ⏸ plan mode on") })
 	release("off duty for good", true)
 	// A list taken before the close, handed over after it, neither takes its
 	// entry back nor closes anything more (checked below).
@@ -163,7 +164,7 @@ func TestOffDutySessionGoesToHistory(t *testing.T) {
 	defer mu.Unlock()
 	h := archived()
 	if !slices.Equal(closed, []string{ws}) || closeCalls != 2 || h == nil || h.Reason != "off_duty" || !h.CalicoBorn || !h.Ended.Equal(t1) ||
-		h.Title != "fix the bug" || h.Model != "opus" || h.Effort != "high" {
+		h.Title != "fix the bug" || h.Model != "opus" || h.Effort != "high" || h.Perm == nil || *h.Perm != "plan" {
 		t.Fatalf("closed %v, history %+v", closed, h)
 	}
 	if !s.continuesCalicoBorn(resumeArgs(kind, sess)) {

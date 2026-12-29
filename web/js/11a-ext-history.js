@@ -294,11 +294,14 @@
   function currentHistory() {
     return extCur?.startsWith("h:") ? getHistIndex().byId.get(extCur.slice(2)) : null;
   }
-  // A pick belongs to this stay in history. No permission choice survives another
-  // clock-out, even if the history record keeps its id.
+  // A draft overrides this clock-out's saved mode. Snapshot what the picker
+  // shows on send, even if a backfill lands while a file uploads.
   function resumePicks(h) {
-    const picked = h && sessionDrafts.resume.get(h.id);
-    return picked && picked.ended === h.ended && actsOf(h).resume_settings ? picked.input : null;
+    const settings = actsOf(h).resume_settings;
+    if (!settings) return null;
+    const picked = sessionDrafts.resume.get(h.id);
+    if (picked && picked.ended === h.ended) return picked.input;
+    return settings.permissions?.length ? { permission: h.perm || "" } : null;
   }
   function renderHistHead(hid, ref = null) {
     xComposer?.syncScope(); // its record (and so its conversation) may have just landed

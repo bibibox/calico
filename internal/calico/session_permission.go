@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +29,100 @@ func (s *Server) permNow(v *AgentView, titles map[string]paneSession) (perm stri
 		return perm
 	}
 	return s.herdr.freshProbe(v.PaneID, v.Status == workerStatusWorking || v.held).perm
+}
+
+// A custom Codex profile is shown as such and stays with Codex.
+// Record even an empty choice so an older turn can never override it.
+func offDutyPerm(kind, mode string) *string {
+	if kind == "claude" && mode == "manual" {
+		mode = "default"
+	}
+	if _, ok := launchPermissionArgs(kind, mode); !ok && !(kind == "codex" && mode == codexCustom) {
+		mode = ""
+	}
+	return &mode
+}
+
+// Backfill old personal sessions once. Read logs outside the history lock,
+// then replace only records still in history from that same clock-out.
+func (s *Server) backfillOffDutyPerms(ctx context.Context) {
+	list := s.endedSessions()
+	owned, _, _ := s.calicoOwned(list)
+	found := make(map[*Ended]*string)
+	for _, h := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		if h.Perm != nil || h.Reason != "off_duty" || !h.CalicoBorn || h.Machine != "" ||
+			(h.Kind != "codex" && h.Kind != "claude") || owned[h.key()] || s.sideChatOrigin(h.Kind, h.Session, "") != nil {
+			continue
+		}
+		if mode := s.lastRecordedPerm(h); mode != "" {
+			found[h] = offDutyPerm(h.Kind, mode)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	history.Lock()
+	defer history.Unlock()
+	for i, h := range history.list {
+		if perm := found[h]; perm != nil {
+			cp := *h
+			cp.Perm = perm
+			history.list[i] = &cp
+		}
+	}
+	s.saveHistory()
+}
+
+// lastRecordedPerm reads only this session's own log, newest first. Codex
+// may have compressed it. Claude records a change even between user turns.
+func (s *Server) lastRecordedPerm(h *Ended) string {
+	path, format, err := s.historyTranscript(h.Kind, h.Session, h.Cwd)
+	if err != nil || format != h.Kind {
+		return ""
+	}
+	f, end, err := openLog(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if format == "codex" {
+		head, err := readCodexHead(f)
+		if err != nil || head.id != h.Session || head.copiedFork() {
+			return ""
+		}
+	}
+	for end > 0 {
+		start, ok := findLineStartAtOrBefore(f, end-(128<<10), 16<<20)
+		if !ok {
+			return ""
+		}
+		buf := make([]byte, end-start)
+		if _, err := f.ReadAt(buf, start); err != nil {
+			return ""
+		}
+		for _, line := range slices.Backward(bytes.Split(buf, []byte{'\n'})) {
+			if format == "codex" {
+				if mode := codexLinePerm(line); mode != "" {
+					return mode
+				}
+			} else if bytes.Contains(line, []byte(`"permissionMode"`)) {
+				var m struct {
+					Type, SessionID, PermissionMode string
+					IsSidechain                     bool
+					ForkedFrom                      json.RawMessage
+				}
+				if json.Unmarshal(line, &m) == nil && m.SessionID == h.Session && m.ForkedFrom == nil && !m.IsSidechain &&
+					(m.Type == "permission-mode" || m.Type == "user") {
+					return m.PermissionMode
+				}
+			}
+		}
+		end = start
+	}
+	return ""
 }
 
 // claudePermRe is Claude Code's word for its mode, on the line under its input
@@ -121,18 +216,19 @@ func (s *Server) cyclePerm(ctx context.Context, pane, want string) error {
 	return errPermUnsure
 }
 
-var codexPermMark = []byte(`"permission_profile":{`)
-
 // codexLinePerm is the mode a rollout line puts its thread in, "" for a line
 // that sets none: what a turn runs with, or a change to it between turns.
 func codexLinePerm(line []byte) string {
-	if !bytes.Contains(line, codexPermMark) {
+	if !bytes.Contains(line, []byte(`"permission_profile"`)) && !bytes.Contains(line, []byte(`"sandbox_policy"`)) {
 		return ""
 	}
 	type settings struct {
 		Approval any    `json:"approval_policy"`
 		Reviewer string `json:"approvals_reviewer"`
-		Profile  struct {
+		Sandbox  struct {
+			Type string `json:"type"`
+		} `json:"sandbox_policy"`
+		Profile struct {
 			Type string `json:"type"`
 			FS   struct {
 				Type    string `json:"type"`
@@ -157,7 +253,7 @@ func codexLinePerm(line []byte) string {
 		return ""
 	}
 	in := e.Payload.settings
-	if e.Payload.Type == "thread_settings_applied" {
+	if e.Type == "event_msg" && e.Payload.Type == "thread_settings_applied" {
 		in = e.Payload.Thread
 	} else if e.Type != "turn_context" {
 		return ""
@@ -165,6 +261,8 @@ func codexLinePerm(line []byte) string {
 	sandbox := ""
 	switch p := in.Profile; {
 	case in.Named != nil && !strings.HasPrefix(in.Named.ID, ":"): // the user's own profile
+	case p.Type == "": // older Codex logs recorded only the sandbox policy
+		sandbox = in.Sandbox.Type
 	case p.Type == "disabled":
 		sandbox = "danger-full-access"
 	case p.Type == "managed" && p.FS.Type == "restricted":

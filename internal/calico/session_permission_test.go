@@ -14,6 +14,83 @@ func modeScreen(foot string) string {
 	return "  ⏸ plan mode on\n" + askRule + "\n❯\u00a0\n" + askRule + "\n" + foot + "\n"
 }
 
+func TestOffDutyCodexForkPermission(t *testing.T) {
+	s := &Server{home: t.TempDir()}
+	t.Setenv("CODEX_HOME", t.TempDir())
+	const full = `{"type":"turn_context","payload":{"approval_policy":"never","permission_profile":{"type":"disabled"}}}`
+	for _, tc := range []struct{ id, base, want string }{{cxC, "", ""}, {cxG, cxP, "full-access"}} {
+		path, _ := cxRollout(t, s.codexHome(), tc.id, cxMeta(tc.id, cxP, tc.base, 15, 1000), full)
+		v := &AgentView{Kind: "codex", PaneID: "w1:p1", Session: tc.id}
+		live := s.permNow(v, map[string]paneSession{v.PaneID: {rollout: path}})
+		saved := s.lastRecordedPerm(&Ended{Kind: v.Kind, Session: tc.id})
+		if live != tc.want || saved != tc.want {
+			t.Errorf("fork %s: live %q, saved %q, want %q", tc.id, live, saved, tc.want)
+		}
+	}
+}
+
+func TestBackfillOffDutyPerms(t *testing.T) {
+	h, f := sessionCommandHub(t)
+	s := h.srv
+	t.Setenv("CODEX_HOME", t.TempDir())
+	path, _ := cxRollout(t, s.codexHome(), cxP, cxMeta(cxP, "", "", 0, 0),
+		`{"type":"turn_context","payload":{"approval_policy":"never","permission_profile":{"type":"disabled"}}}`,
+		`{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"approval_policy":"on-request","permission_profile":{"type":"managed","file_system":{"type":"restricted"}}}}}`)
+	cxCompress(t, path)
+	cxRollout(t, s.codexHome(), cxG, cxMeta(cxG, "", "", 0, 0),
+		`{"type":"turn_context","payload":{"approval_policy":"on-request","permission_profile":{"type":"disabled"}}}`)
+	dir := filepath.Join(s.claudeConfigDir(), "projects", "-work")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	branch := &Ended{Kind: "claude", Session: cxC, Cwd: "/work", Reason: "off_duty", CalicoBorn: true}
+	copied := `{"type":"user","sessionId":"` + cxC + `","forkedFrom":{"sessionId":"` + cxP + `"},"permissionMode":"bypassPermissions"}`
+	file := filepath.Join(dir, cxC+".jsonl")
+	if err := os.WriteFile(file, []byte(copied), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if mode := s.lastRecordedPerm(branch); mode != "" {
+		t.Fatalf("inherited parent's permission %q", mode)
+	}
+	log := copied + `
+{"type":"user","sessionId":"` + cxC + `","permissionMode":"auto"}
+{"type":"permission-mode","sessionId":"` + cxC + `","permissionMode":"plan"}
+{"type":"permission-mode","sessionId":"` + cxP + `","permissionMode":"bypassPermissions"}
+{"type":"user","sessionId":"` + cxC + `","isSidechain":true,"permissionMode":"bypassPermissions"}
+{"type":"assistant","text":"` + strings.Repeat("x", 140<<10) + `"}`
+	if err := os.WriteFile(file, []byte(log), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.remember(&Ended{Kind: "codex", Session: cxP, Reason: "off_duty", CalicoBorn: true})
+	s.remember(branch)
+	s.remember(&Ended{Kind: "codex", Session: cxG, Reason: "off_duty", CalicoBorn: true})
+	s.remember(&Ended{Kind: "claude", Session: cxP, Cwd: "/work", Reason: "off_duty", CalicoBorn: true}) // missing log
+	before := s.endedSessions()
+	s.backfillOffDutyPerms(t.Context())
+	if before[1].Perm != nil || before[2].Perm != nil || before[3].Perm != nil || len(f.started()) != 0 {
+		t.Fatal("backfill mutated an earlier snapshot or launched an agent")
+	}
+	history.Lock()
+	history.list, history.loaded = nil, false
+	history.Unlock()
+	got := s.endedViews(s.endedSessions())
+	if len(got) != 4 || s.endedSessions()[0].Perm != nil {
+		t.Fatal("missing log should be retried on the next load")
+	}
+	for i, mode := range []string{codexCustom, "plan", "read-only"} {
+		e := got[i+1]
+		if e.Perm == nil || *e.Perm != mode || !slices.Contains(e.Actions.ResumeSettings.Permissions, mode) {
+			t.Fatalf("%s: want %q after reload, got %+v", e.Session, mode, e)
+		}
+	}
+	// The next clock-out explicitly left permissions to the agent.
+	s.remember(&Ended{Kind: "claude", Session: cxC, Cwd: "/work", Reason: "off_duty", CalicoBorn: true, Perm: offDutyPerm("claude", "")})
+	s.backfillOffDutyPerms(t.Context())
+	if h := s.endedSessions()[0]; h.Perm == nil || *h.Perm != "" {
+		t.Fatal("an older log overrode an explicit reset")
+	}
+}
+
 // Claude Code's mode is what stands under its input box, not what a message above says.
 func TestClaudeScreenPerm(t *testing.T) {
 	for foot, want := range map[string]string{
@@ -118,6 +195,7 @@ func TestCodexLinePerm(t *testing.T) {
 		{applied(`"on-request"`, read, `,"approvals_reviewer":"auto_review"`), "read-only"},
 		{`{"type":"event_msg","payload":{"type":"agent_message","message":"\"permission_profile\":{"}}`, "read-only"},
 		{applied(`"never"`, off, `,"approvals_reviewer":"auto_review"`), "full-access"},
+		{`{"type":"turn_context","payload":{"approval_policy":"on-request","sandbox_policy":{"type":"read-only"}}}`, "read-only"},
 		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":":read-only"}`), "read-only"},
 		{applied(`"on-request"`, read, `,"active_permission_profile":{"id":"mine"}`), codexCustom},
 		{turn(`{"granular":{"rules":true}}`, write, ""), codexCustom},

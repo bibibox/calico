@@ -49,6 +49,10 @@ type codexHead struct {
 	n              int64         // the line's length
 }
 
+// Only a paginated fork keeps the parent's entries out of its own file.
+// In older forks, a copied permission can look like the thread's own.
+func (h codexHead) copiedFork() bool { return h.forkedFrom != "" && h.base == nil }
+
 // readCodexHead reads the session_meta. A first line still being written is
 // errCodexHeadPending; one that is not a session_meta names nothing. A first
 // line too long to read, or a paginated fork's history_base that is malformed
