@@ -1706,7 +1706,8 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	launch.flags = slices.Insert(launch.flags, len(launch.flags)-len(body.Args), perm...) // a resume's args stay last
 	fresh := len(body.Args) == 0 && !s.node
 	run := agentRun{canon: kind, plugin: plugin, name: body.Name, cwd: cwd, label: label, prompt: body.Prompt, perm: body.Permission,
-		launch: launch, fresh: fresh, born: fresh || s.continuesCalicoBorn(body.Args), id: id}
+		launch: launch, fresh: fresh, born: fresh || s.continuesCalicoBorn(body.Args), id: id,
+		userPrompt: !s.node && !body.NoMemory && !body.Bypass}
 	if resume {
 		run.resumed = resumed
 	}
@@ -1743,12 +1744,15 @@ type agentRun struct {
 	plugin           *AgentPluginSpec // a local standalone plugin
 	name, cwd, label string
 	prompt           string // first task, if any
+	userPrompt       bool   // direct personal input; a task proposed through MCP keeps agent.prompt
 	perm             string // permission mode picked for it, its flags in launch.flags
 	launch           agentLaunchPlan
 	fresh, born      bool
 	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
 	aside            func(why error) string // set where nothing else can run fork: tells why it went back to history (forkAsideMsg)
 	id               *launchSID             // its sid, reserved by the caller, which settles it
+	stdin            *claudeLaunchInput     // the first message goes on this pipe, never typed as well
+	agyInput         bool                   // a local native launch that can use its first empty input box
 	resumed          resumeSend             // the session resume-send reopens: its first task waits for resumedOn
 }
 
@@ -1771,8 +1775,11 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 			paneID, wsID, err = s.startCustomCommandAgentWithPrompt(ctx, "", a.canon, a.launch.tuiOverride(a.plugin), a.name, a.cwd, a.label, a.launch.flags, task)
 		}
 	} else {
-		anchor := startAgentAnchor{fresh: a.fresh, born: a.born, resumeSend: &a.resumed}
+		anchor := startAgentAnchor{fresh: a.fresh, born: a.born, run: &a}
 		paneID, wsID, rebound, err = s.startAgentWithAnchor(ctx, "", a.canon, a.name, a.cwd, a.label, a.launch.flags, task, anchor)
+	}
+	if a.stdin != nil {
+		defer a.stdin.close()
 	}
 	// The daemon can still have this thread loaded and ignore the resume flags.
 	// Record the picks only once the thread accepts them.
@@ -1825,10 +1832,14 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 	if stuck {
 		warn = append(warn, "agent 启动时停在了一个对话框上，请在页面里处理")
 	} else if task != "" {
+		native := a.resumed.session
+		if a.stdin != nil && a.fresh {
+			native = a.stdin.session // verify the fresh --session-id before writing to stdin too
+		}
 		// A fresh agent takes a few seconds before it takes input.
 		for wait := time.Now().Add(20 * time.Second); ; {
-			if a.resumed.session != "" {
-				if why := s.resumedOn(ctx, a.canon, paneID, a.resumed.session, a.id, wait); why != "" {
+			if native != "" {
+				if why := s.resumedOn(ctx, a.canon, paneID, native, a.id, wait); why != "" {
 					err = errors.New(why)
 					break
 				}
@@ -1848,6 +1859,30 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 				rememberRun()
 				updateThread = false
 				continue // the RPC could take seconds: check the pane and its input once more
+			}
+			if a.stdin != nil {
+				if !a.stdin.ready() {
+					a.stdin = nil
+					continue // nothing went into the pipe; recheck the session before agent.prompt
+				}
+				since := s.dutyNow()
+				err = a.stdin.send(ctx, task)
+				if err == nil {
+					if note := s.claudeInputWarning(ctx, paneID, since); note != "" {
+						opProved(ctx, "held")
+						warn = append(warn, note)
+					}
+				}
+				break
+			}
+			if a.agyInput {
+				a.agyInput = false
+				if attempted, why := s.agyStartupPrompt(ctx, paneID, task, &a); attempted {
+					err = why
+					opSent(ctx, err)
+					break
+				}
+				continue // recheck the binding before falling back to agent.prompt
 			}
 			opSending(ctx)
 			err = s.herdr.Prompt(ctx, paneID, task)
@@ -2171,20 +2206,34 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		if i := len(launchArgs) - 2; i >= 0 && launchArgs[i] == "resume" {
 			remote, _ := s.freshNativeLaunch(ctx, herdrKind, nil)
 			head := launchArgs[:i]
-			if len(remote) != 0 && anchor.resumeSend != nil && anchor.resumeSend.picked {
+			if len(remote) != 0 && anchor.run != nil && anchor.run.resumed.picked {
 				// Remote resume rejects permission flags and may ignore model
 				// flags. runAgent applies all picks before the first prompt.
-				anchor.resumeSend.daemon = true
+				anchor.run.resumed.daemon = true
 				head = nil
 			}
 			launchArgs = slices.Concat(head, remote, launchArgs[i:])
 		}
+	}
+	// Only a local personal launch with a binding of its own. Overrides
+	// and plugins returned above; a fork must pass its own writer checks.
+	run := anchor.run
+	first := machine == "" && run != nil && run.userPrompt && run.born && run.id != nil && run.id.sid != "" &&
+		(run.fresh || run.resumed.session != "") && run.fork == nil && run.aside == nil &&
+		initialPrompt != "" && !terminalCommand(initialPrompt)
+	if first && herdrKind == "agy" {
+		run.agyInput = true
 	}
 	if machine == "" && herdrKind == "claude" {
 		var tools []string
 		if anchor.born { // a personal session: no router, worker or takeover
 			if tools, err = s.claudeToolArgs(launchArgs, true); err != nil {
 				return "", "", false, err
+			}
+		}
+		if first && claudeStdinPrompt(initialPrompt) {
+			if run.stdin = newClaudeLaunchInput(); run.stdin != nil {
+				ctx, env = claudeToolsEnv(ctx, env, tools, run.stdin.dir)
 			}
 		}
 		if launchArgs, err = s.claudeSettingsArgs(ctx, launchArgs, cwd, (anchor.born || anchor.statusLine) && !s.node); err != nil {
@@ -2210,6 +2259,15 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 	explicitSess := s.preparePaneLaunch(ctx, machine, herdrKind, paneID, name, cwd, initialPrompt, launchArgs)
 	if anchor.born {
 		s.herdr.SetBorn(paneID, true) // after preparePaneLaunch cleared the reused pane's
+	}
+	if run != nil && run.stdin != nil {
+		run.id.attach(paneID)
+		if !s.writesAlone(run.id, paneID) {
+			return paneID, wsID, false, errors.New("会话已在其他窗口打开，消息没有发送")
+		}
+		run.stdin.session = explicitSess
+		err = run.stdin.start(ctx, s, paneID, name, launchArgs)
+		return paneID, wsID, false, err
 	}
 	if slices.Contains(launchArgs, codexThreadTitleArg) {
 		s.watchCodexTitle(paneID, cwd) // before Codex starts: no guessing while its title is coming

@@ -135,3 +135,36 @@ func TestAgyCLIWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// Herdr can report no agent_session for AGY. Only the running process's
+// conversation flag can then confirm that a pending message belongs here.
+func TestAgyCLIResumeLiveArgv(t *testing.T) {
+	const pane = "w1:p1"
+	const native = "11111111-1111-4111-8111-111111111111"
+	const other = "22222222-2222-4222-8222-222222222222"
+	if got := agyLaunchID(PaneProcess{Argv: []string{"agy", "-p", "--resume=" + other, "--conversation", native}}); got != native {
+		t.Fatalf("prompt masquerading as an AGY resume: got %q, want %q", got, native)
+	}
+	if got := agyLaunchID(PaneProcess{Cmdline: "agy -i explain --conversation " + other}); got != "" {
+		t.Fatalf("flattened prompt named a conversation: %q", got)
+	}
+	r := newBindingRig(t)
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "herdr.sock")
+	r.s.herdr = newHerdr(sock, "hub", dir)
+	r.s.herdr.SetBorn(pane, true)
+	startFakeHerdrSocket(t, sock, func(method string, _ map[string]any) (any, *HerdrError, bool) {
+		if method == "pane.process_info" {
+			p := PaneProcess{Argv: []string{"agy", "--conversation", native, "-i", "--resume=" + other}}
+			return map[string]any{"process_info": PaneProcessInfo{ForegroundProcesses: []PaneProcess{p}}}, nil, false
+		}
+		return map[string]any{}, nil, false
+	})
+	id := &launchSID{s: r.s, sid: r.reserve("agy", "")}
+	if why := r.s.resumedOn(t.Context(), "agy", pane, native, id, time.Now()); why != "" {
+		t.Fatalf("AGY did not confirm --conversation: %s", why)
+	}
+	if why := r.s.resumedOn(t.Context(), "agy", pane, other, id, time.Now()); why == "" {
+		t.Fatal("AGY confirmed the conversation named in the prompt")
+	}
+}

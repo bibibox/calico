@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -230,6 +231,59 @@ func TestSessionToolsWithNoPane(t *testing.T) {
 		conn.Close()
 		t.Error("it dialed the Hub")
 	}
+}
+
+func TestClaudeInitialTools(t *testing.T) {
+	home := t.TempDir()
+	s := &Server{home: home, dataDir: home, sup: &Super{bin: filepath.Join(home, "calico")}}
+	dir := must(os.MkdirTemp(home, claudeLaunchPrefix))
+	ctx, env := claudeToolsEnv(t.Context(), map[string]string{"KEEP": "1"}, must(s.claudeToolArgs(nil, true)), dir)
+	settings := func(ctx context.Context) string {
+		args := must(s.claudeSettingsArgs(ctx, nil, home, false))
+		return args[slices.Index(args, "--settings")+1]
+	}
+	if env["KEEP"] != "1" || env[claudeToolDirEnv] != dir || !strings.Contains(settings(ctx), "_tools wait") {
+		t.Fatal("a prompt at startup must wait for this launch's tools")
+	}
+	plain, _ := claudeToolsEnv(t.Context(), nil, nil, dir)
+	if strings.Contains(settings(plain), "_tools wait") || strings.Contains(settings(t.Context()), "_tools wait") {
+		t.Fatal("an ordinary launch must not wait for tools")
+	}
+
+	t.Setenv(claudeToolDirEnv, dir)
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	toolCalls(t, []string{"turn"}, list)
+	toolCalls(t, []string{"session", "/unused"}, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	synctest.Test(t, func(t *testing.T) {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			toolCalls(t, []string{"session", "/unused"}, list)
+		}()
+		start := time.Now()
+		toolCalls(t, []string{"wait"})
+		if d := time.Since(start); d < 250*time.Millisecond || d >= time.Second {
+			t.Fatalf("waited %v for two tool lists", d)
+		}
+	})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("launch directory left behind: %v", err)
+	}
+	waitBudget := func(t *testing.T) {
+		start := time.Now()
+		toolCalls(t, []string{"wait"})
+		if d := time.Since(start); d != time.Second {
+			t.Fatalf("waited %v without both tool lists", d)
+		}
+	}
+	// A long trust dialog outlived the directory: wait without recreating it.
+	synctest.Test(t, waitBudget)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("expired launch directory recreated: %v", err)
+	}
+	// One server disabled: let the prompt through, with the one that listed.
+	t.Setenv(claudeToolDirEnv, must(os.MkdirTemp(home, claudeLaunchPrefix)))
+	toolCalls(t, []string{"turn"}, list)
+	synctest.Test(t, waitBudget)
 }
 
 // The launch line must fit in a shell even when the prompt does not.

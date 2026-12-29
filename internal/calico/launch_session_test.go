@@ -101,6 +101,9 @@ func TestLaunchAgentGivesSessionID(t *testing.T) {
 	h := newTestAPIHub(t, "hub")
 	db := h.srv.sup.db
 	var mu sync.Mutex
+	claude := fakeClaudeStdin(t)
+	var nativeID string
+	var input <-chan string
 	panes, failStart, failPrompt := 0, false, false
 	startFakeHerdrSocket(t, filepath.Join(h.dir, "herdr.sock"), func(method string, p map[string]any) (any, *HerdrError, bool) {
 		mu.Lock()
@@ -114,6 +117,17 @@ func TestLaunchAgentGivesSessionID(t *testing.T) {
 			if failStart { // refused at once: the pane exists, the agent never runs
 				return nil, &HerdrError{Code: "agent_name_taken", Message: "taken"}, false
 			}
+		case "pane.send_input":
+			args, stdin, err := claude(h.srv, p)
+			if err != nil {
+				return nil, &HerdrError{Code: "failed", Message: err.Error()}, false
+			}
+			nativeID, input = claudeSessionArg(args), stdin
+			if failPrompt {
+				nativeID = newUUIDv4() // the wrong session must never receive the prompt
+			}
+		case "agent.get":
+			return fakeClaudeAgent(nativeID), nil, false
 		case "agent.prompt":
 			if failPrompt {
 				return nil, &HerdrError{Code: "input_gone", Message: "输入框不见了"}, false
@@ -127,6 +141,17 @@ func TestLaunchAgentGivesSessionID(t *testing.T) {
 		mu.Lock()
 		failStart, failPrompt = start, prompt
 		mu.Unlock()
+	}
+	received := func() string {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if input == nil {
+			t.Fatal("Claude launched without its input pipe")
+		}
+		text := <-input
+		input = nil
+		return text
 	}
 	launch := func(body map[string]any) (int, []map[string]any) {
 		t.Helper()
@@ -143,7 +168,7 @@ func TestLaunchAgentGivesSessionID(t *testing.T) {
 	pane, _ := first["pane_id"].(string)
 	if k, ok := sessionOf(t, db, sid); code != 200 || len(lines) != 2 || first["starting"] != true || binding == "" ||
 		last["pane_id"] != pane || last["sid"] != sid || last["binding"] != binding || last["sent"] != true ||
-		!ok || k != (sessionKey{"claude", "", ""}) || paneSID(t, db, pane) != sid {
+		!ok || k != (sessionKey{"claude", "", ""}) || paneSID(t, db, pane) != sid || received() != "hi" {
 		t.Fatalf("early launch: %d %v, record %v %v", code, lines, k, ok)
 	}
 
@@ -152,7 +177,7 @@ func TestLaunchAgentGivesSessionID(t *testing.T) {
 	code, lines = launch(map[string]any{"name": "unsent", "prompt": "hi"})
 	sid, _ = lines[0]["sid"].(string)
 	pane, _ = lines[0]["pane_id"].(string)
-	if _, ok := sessionOf(t, db, sid); code != 202 || lines[0]["sent"] != false || !ok || paneSID(t, db, pane) != sid {
+	if _, ok := sessionOf(t, db, sid); code != 202 || lines[0]["sent"] != false || !ok || paneSID(t, db, pane) != sid || received() != "" {
 		t.Fatalf("unsent launch: %d %v", code, lines)
 	}
 

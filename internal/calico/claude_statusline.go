@@ -87,6 +87,11 @@ func (s *Server) claudeSettingsArgs(ctx context.Context, args []string, cwd stri
 		return args, nil
 	}
 	hooks := maps.Clone(claudeSessionHooks)
+	if ctx.Value(waitClaudeToolsKey{}) != nil {
+		wait := map[string]any{"type": "command", "timeout": 2, "command": "exec " + shellQuote(s.calicoBinFor("")) + " _tools wait"}
+		hooks["SessionStart"] = append(slices.Clone(hooks["SessionStart"].([]any)),
+			map[string]any{"matcher": "startup|resume", "hooks": []any{wait}})
+	}
 	if !s.node { // a node's Hub reads its dialogs off their screen; one started to ask nothing (bypassArgs) has them answered there
 		maps.Copy(hooks, s.claudeHubHooks(!slices.Contains(append(slices.Clone(args), fixed...), "--dangerously-skip-permissions")))
 	}

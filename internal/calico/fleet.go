@@ -1728,6 +1728,14 @@ func promptPasteDelayForText(text string) time.Duration {
 }
 
 func (h *Herdr) sendBracketedPrompt(ctx context.Context, pane, text string) error {
+	if err := h.pastePrompt(ctx, pane, text); err != nil {
+		return err
+	}
+	return h.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"enter"}}, nil)
+}
+
+// pastePrompt leaves submission to the caller after the paste has settled.
+func (h *Herdr) pastePrompt(ctx context.Context, pane, text string) error {
 	// Bracketed paste keeps multi-line text in one message.
 	if e := h.Call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": "\x1b[200~" + text + "\x1b[201~"}, nil); e != nil {
 		return e
@@ -1740,7 +1748,7 @@ func (h *Herdr) sendBracketedPrompt(ctx context.Context, pane, text string) erro
 		case <-time.After(delay):
 		}
 	}
-	return h.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"enter"}}, nil)
+	return nil
 }
 
 // PromptPaneDirect submits text directly to a pane whose screen has been

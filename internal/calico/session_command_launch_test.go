@@ -22,6 +22,10 @@ type sessionHerdr struct {
 	listed, down bool
 	starts       [][]string
 	prompts      []string
+	stdin        <-chan string
+	late, noHook bool
+	dialogAt     time.Time
+	dialogDelay  time.Duration
 }
 
 func (f *sessionHerdr) set(change func(*sessionHerdr)) {
@@ -49,6 +53,7 @@ func sessionCommandHub(t *testing.T) (*testAPIHub, *sessionHerdr) {
 	isolateHistory(t)
 	isolateForkOrigins(t)
 	h, f := newTestAPIHub(t, "hub"), &sessionHerdr{}
+	claude := fakeClaudeStdin(t)
 	startFakeHerdrSocket(t, filepath.Join(h.dir, "herdr.sock"), func(method string, p map[string]any) (any, *HerdrError, bool) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -62,10 +67,37 @@ func sessionCommandHub(t *testing.T) (*testAPIHub, *sessionHerdr) {
 				args = append(args, a.(string))
 			}
 			f.starts = append(f.starts, args)
+		case "pane.send_input":
+			s := h.srv
+			if f.noHook {
+				s = nil
+			}
+			args, stdin, err := claude(s, p)
+			if err != nil {
+				return nil, &HerdrError{Code: "failed", Message: err.Error()}, false
+			}
+			f.starts = append(f.starts, args)
+			f.stdin = stdin
 		case "agent.prompt":
 			text, _ := p["text"].(string)
 			f.prompts = append(f.prompts, text)
+		case "agent.rename":
+			if f.late {
+				time.Sleep(2100 * time.Millisecond) // the shell is up but identifying it is slow
+			}
+		case "pane.read":
+			if f.noHook && len(f.stdin) > 0 && f.dialogDelay >= 0 { // only after reading EOF
+				if f.dialogAt.IsZero() {
+					f.dialogAt = time.Now().Add(f.dialogDelay)
+				}
+				if time.Now().After(f.dialogAt) {
+					return map[string]any{"read": map[string]any{"text": "Trust this folder?\n❯ No, exit\n  Yes, I trust this folder\nEnter to confirm"}}, nil, false
+				}
+			}
 		case "agent.get":
+			if f.stdin != nil {
+				return fakeClaudeAgent(f.told), nil, false
+			}
 			if f.told != "" {
 				return map[string]any{"agent": map[string]any{"agent_session": map[string]any{"kind": "id", "value": f.told}}}, nil, false
 			}
@@ -210,6 +242,76 @@ func TestResumeSendSettings(t *testing.T) {
 	if code != http.StatusOK || len(runs) != 1 || !strings.Contains(strings.Join(runs[0], " "), "--model sonnet --effort high --permission-mode plan --resume "+native) ||
 		!slices.Equal(f.prompted(), []string{"继续"}) || h.srv.herdr.Perm("w1:p1") != "plan" || e.Model != "opus" || e.Effort != "low" || *e.Perm != "auto" {
 		t.Fatalf("resume-send = %d %v, starts %q, prompts %q, history %+v", code, r, runs, f.prompted(), e)
+	}
+}
+
+// A Calico-launched Claude receives its first task through stdin only after
+// Herdr reports the right session. A retried operation cannot repeat it.
+func TestResumeSendClaudeStdin(t *testing.T) {
+	const native, other = "55555555-5555-4555-8555-555555555555", "88888888-8888-4888-8888-888888888888"
+	const task = "--help \n下一行 '$(echo hello)'"
+	for _, tc := range []struct {
+		name, told, msg string
+	}{
+		{"same", native, task},
+		{"another", other, task},
+		{"held", native, task},
+		{"slow-dialog", native, task},
+		{"timeout", native, task},
+		{"late", native, task},
+		{"long", native, strings.Repeat("x", claudeStdinLimit+1)},
+		{"image", native, "看图\n\n附件：\n/tmp/picture.png"},
+		{"pasted", native, "看图 /tmp/screen shot.JPG"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, f := sessionCommandHub(t)
+			e := &Ended{Kind: "claude", Session: native, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Ended: time.Now()}
+			h.srv.remember(e)
+			dialogDelay, held := map[string]time.Duration{"held": 0, "slow-dialog": 1400 * time.Millisecond, "timeout": -1}[tc.name]
+			f.set(func(f *sessionHerdr) {
+				f.told, f.late, f.noHook, f.dialogDelay = tc.told, tc.name == "late", held, dialogDelay
+			})
+			target := map[string]any{"id": e.ID, "sid": h.srv.endedViews([]*Ended{e})[0].SID, "machine": "", "kind": e.Kind, "session": native}
+			op := opID(1)
+			for range 2 {
+				code, r := postOp(h, op, "resume-send", target, map[string]any{"prompt": tc.msg, "model": "sonnet", "permission": "plan"})
+				if held {
+					note, _ := r["warning"].(string)
+					want := "确认或登录"
+					if tc.name == "timeout" {
+						want = "尚未确认提交"
+					}
+					if code != 202 || r["delivery"] != "held" || r["sent"] != true || !strings.Contains(note, want) || !strings.Contains(note, "勿重复发送") {
+						t.Fatalf("waiting for submit: %d %v", code, r)
+					}
+				} else if tc.told == native {
+					if code != 200 || r["delivery"] != "written" || r["sent"] != true {
+						t.Fatalf("resumed: %d %v", code, r)
+					}
+				} else if code != 202 || r["delivery"] != "rejected" || r["sent"] != false {
+					t.Fatalf("wrong session: %d %v", code, r)
+				}
+			}
+			runs := f.started()
+			if len(runs) != 1 || !strings.Contains(strings.Join(runs[0], " "), "--model sonnet --permission-mode plan --resume "+native) || slices.Contains(runs[0], tc.msg) {
+				t.Fatalf("unexpected starts %q", runs)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			switch tc.name {
+			case "late", "long", "image", "pasted":
+				if !slices.Equal(f.prompts, []string{tc.msg}) || (f.stdin != nil) != f.late || f.late && <-f.stdin != "" {
+					t.Fatal("expected agent.prompt alone, with an empty pipe on timeout")
+				}
+			default:
+				if f.stdin == nil || len(f.prompts) != 0 {
+					t.Fatal("expected stdin alone")
+				}
+				if msg := <-f.stdin; tc.told == native && msg != task || tc.told != native && msg != "" {
+					t.Fatalf("sent %q to %s", msg, tc.told)
+				}
+			}
+		})
 	}
 }
 

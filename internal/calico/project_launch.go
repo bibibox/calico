@@ -115,7 +115,7 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		launch := manualLaunch(st.canon, st.canon, st.plugin, req.Model, req.Effort, nil, s.engineDefaultEfforts())
 		launch.flags = append(launch.flags, st.perm...)
 		run := agentRun{canon: st.canon, plugin: st.plugin, name: name, cwd: st.cwd, label: label, prompt: task, perm: req.Permission,
-			launch: launch, fresh: true, born: true, id: id}
+			launch: launch, fresh: true, born: true, id: id, userPrompt: true}
 		if !s.startPersonal(ctx, run, "", reply, started) {
 			s.runAgent(ctx, run, reply, started)
 		}

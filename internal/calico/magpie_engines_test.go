@@ -170,6 +170,8 @@ func TestMagpieEngineLaunch(t *testing.T) {
 	magpiePair(t, h.srv)
 	var mu sync.Mutex
 	var started []string
+	claude := fakeClaudeStdin(t)
+	var input <-chan string
 	startFakeHerdrSocket(t, filepath.Join(h.dir, "herdr.sock"), func(method string, p map[string]any) (any, *HerdrError, bool) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -180,6 +182,14 @@ func TestMagpieEngineLaunch(t *testing.T) {
 			for _, a := range p["args"].([]any) {
 				started = append(started, a.(string))
 			}
+		case "pane.send_input":
+			args, stdin, err := claude(h.srv, p)
+			if err != nil {
+				return nil, &HerdrError{Code: "failed", Message: err.Error()}, false
+			}
+			started, input = args, stdin
+		case "agent.get":
+			return fakeClaudeAgent(claudeSessionArg(started)), nil, false
 		}
 		return map[string]any{}, nil, false
 	})
@@ -204,10 +214,10 @@ func TestMagpieEngineLaunch(t *testing.T) {
 		t.Fatalf("engine launch %d %s", resp.StatusCode, raw)
 	}
 	mu.Lock()
-	args := slices.Clone(started)
+	args, stdin := slices.Clone(started), input
 	mu.Unlock()
 	i := slices.Index(args, "--model")
-	if i < 0 || args[i+1] != "gpt/sol" || !slices.Contains(args, "--settings") {
+	if i < 0 || args[i+1] != "gpt/sol" || !slices.Contains(args, "--settings") || stdin == nil || <-stdin != "hi" {
 		t.Fatalf("engine started with %q", args)
 	}
 	var kind string

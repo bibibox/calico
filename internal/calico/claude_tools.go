@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -40,6 +42,9 @@ const (
 	turnServer = "ccd_turn"
 	taskServer = "ccd_session"
 	planTool   = "mcp__" + turnServer + "__update_plan"
+
+	claudeLaunchPrefix = "calico-claude-"
+	claudeToolDirEnv   = "CALICO_CLAUDE_TOOL_DIR"
 
 	maxPlanSteps  = 12
 	maxRecap      = 300 // characters, as the next three
@@ -319,9 +324,61 @@ func (c wrapCall) check(canCommit func() bool) error {
 // toolCall answers one call: text, or the error that refuses it.
 type toolCall func(ctx context.Context, name string, args json.RawMessage) (string, error)
 
-// runTools is `calico _tools turn` and `calico _tools session <sock>`.
+// A prompt on stdin can beat MCP discovery. Only a launch with that prompt
+// and both Calico servers gets the wait hook. The private directory already
+// holding its input keeps concurrent starts (even of the same cwd) apart.
+type waitClaudeToolsKey struct{}
+
+func claudeToolsEnv(ctx context.Context, env map[string]string, tools []string, dir string) (context.Context, map[string]string) {
+	if len(tools) == 0 || dir == "" {
+		return ctx, env
+	}
+	add := map[string]string{claudeToolDirEnv: dir}
+	maps.Copy(add, env)
+	return context.WithValue(ctx, waitClaudeToolsKey{}, true), add
+}
+
+func claudeToolDir() string {
+	dir := os.Getenv(claudeToolDirEnv)
+	if !filepath.IsAbs(dir) || !strings.HasPrefix(filepath.Base(dir), claudeLaunchPrefix) {
+		return ""
+	}
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 == 0 {
+		return dir
+	}
+	return ""
+}
+
+// SessionStart runs concurrently with MCP startup. Each server marks its
+// tools/list reply. Bound the wait in case the user disabled either server.
+func waitClaudeTools() {
+	const budget = time.Second
+	dir := claudeToolDir()
+	if dir == "" {
+		// A folder trust dialog can outlast the launch directory. Give
+		// discovery its full budget when its replies can't be observed.
+		time.Sleep(budget)
+		return
+	}
+	turn, task := filepath.Join(dir, turnServer), filepath.Join(dir, taskServer)
+	defer syscall.Rmdir(dir) // empty directories only, never a file
+	defer syscall.Rmdir(turn)
+	defer syscall.Rmdir(task)
+	for until := time.Now().Add(budget); time.Now().Before(until); {
+		if isDir(turn) && isDir(task) {
+			// Claude batches changes to its tool list after reading the replies.
+			time.Sleep(60 * time.Millisecond)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// runTools serves the two MCP servers and their SessionStart hook.
 func runTools(args []string, in io.Reader, out io.Writer) {
 	switch {
+	case len(args) == 1 && args[0] == "wait":
+		waitClaudeTools()
 	case len(args) == 1 && args[0] == "turn":
 		dir, _ := os.Getwd() // the session's: Claude Code starts its servers there
 		serveTools(in, out, turnServer, "", turnToolDefs, false, (&turnTools{dir: dir}).call)
@@ -454,10 +511,11 @@ func passToolCall(sock, pane string) toolCall {
 func serveTools(in io.Reader, out io.Writer, name, about string, tools json.RawMessage, waits bool, call toolCall) {
 	var mu sync.Mutex // of out and open
 	open := map[string]context.CancelFunc{}
-	say := func(id json.RawMessage, key string, v any) {
+	say := func(id json.RawMessage, key string, v any) error {
 		mu.Lock()
 		defer mu.Unlock()
-		out.Write(append(jsonNoEscape(map[string]any{"jsonrpc": "2.0", "id": id, key: v}), '\n'))
+		_, err := out.Write(append(jsonNoEscape(map[string]any{"jsonrpc": "2.0", "id": id, key: v}), '\n'))
+		return err
 	}
 	all, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -500,7 +558,11 @@ func serveTools(in io.Reader, out io.Writer, name, about string, tools json.RawM
 		case "ping":
 			say(m.ID, "result", map[string]any{})
 		case "tools/list":
-			say(m.ID, "result", map[string]any{"tools": tools})
+			if say(m.ID, "result", map[string]any{"tools": tools}) == nil {
+				if dir := claudeToolDir(); dir != "" {
+					os.Mkdir(filepath.Join(dir, name), 0700)
+				}
+			}
 		case "tools/call":
 			ctx, cancel := context.WithCancel(all)
 			mu.Lock()

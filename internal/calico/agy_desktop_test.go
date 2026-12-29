@@ -271,6 +271,7 @@ func TestAgyExternalArgsSymlinkAndRememberedSession(t *testing.T) {
 		{[]string{"agy", "-c", cid}, cid},
 		{[]string{"agy", "-c"}, ""},
 		{[]string{"agy", "--resume", "not-an-id"}, ""},
+		{[]string{"agy", "-p", "hello", "--conversation", cid}, cid},
 	} {
 		if got := agyConversationArg(tc.args); got != tc.want {
 			t.Errorf("agyConversationArg(%v) = %q, want %q", tc.args, got, tc.want)

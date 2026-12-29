@@ -1,14 +1,17 @@
 package calico
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -132,6 +135,52 @@ func fakeAgentBins(t *testing.T, names ...string) {
 	}
 }
 
+// fakeClaudeStdin runs the launcher in a shell that can find only this fake
+// Claude. It reports its arguments before reading the real FIFO; the caller
+// receives the input once the launch has sent its message or closed the pipe.
+func fakeClaudeStdin(t *testing.T) func(*Server, map[string]any) ([]string, <-chan string, error) {
+	t.Helper()
+	bin := t.TempDir()
+	t.Setenv("TMPDIR", bin) // clean up the FIFO directory: the fake runs no SessionStart hook
+	writeExecutable(t, bin, "claude", `#!/bin/sh
+printf '%s\000' "$@"
+echo
+exec /bin/cat
+`)
+	return func(s *Server, p map[string]any) ([]string, <-chan string, error) {
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", p["text"].(string))
+		cmd.Dir, cmd.Env = bin, []string{"PATH=" + bin}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, nil, err
+		}
+		r := bufio.NewReader(out)
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return nil, nil, errors.Join(err, cmd.Wait())
+		}
+		input := make(chan string, 1)
+		go func() {
+			b, err := io.ReadAll(r)
+			if err := errors.Join(err, cmd.Wait()); err != nil {
+				t.Errorf("reading Claude stdin: %v", err)
+			}
+			if s != nil && len(b) != 0 {
+				s.claudeTold(claudeRequest{Pane: p["pane_id"].(string), Event: "UserPromptSubmit"})
+			}
+			input <- string(b)
+		}()
+		return strings.Split(strings.TrimSuffix(line, "\x00\n"), "\x00"), input, nil
+	}
+}
+
+func fakeClaudeAgent(id string) map[string]any {
+	return map[string]any{"agent": map[string]any{"agent": "claude", "agent_session": map[string]string{"kind": "id", "value": id}}}
+}
+
 // TestProjectLaunchLocal starts sessions on the hub's own machine as the
 // new-session page does: any agent by its alias, with its model, effort and a
 // whitelisted mode that never writes folder trust, the first message typed in
@@ -156,12 +205,17 @@ func TestProjectLaunchLocal(t *testing.T) {
 	var mu sync.Mutex
 	var panes int
 	var prompts []string
+	claude := fakeClaudeStdin(t)
+	var input <-chan string
+	var launchDir string
 	started, failPrompt := map[string][]string{}, false
 	startFakeHerdrSocket(t, filepath.Join(h.dir, "herdr.sock"), func(method string, p map[string]any) (any, *HerdrError, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch method {
 		case "workspace.create":
+			env, _ := p["env"].(map[string]any)
+			launchDir, _ = env[claudeToolDirEnv].(string)
 			panes++
 			ws := "w" + string(rune('0'+panes))
 			return map[string]any{"workspace": map[string]any{"workspace_id": ws}, "root_pane": map[string]any{"pane_id": ws + ":p1"}}, nil, false
@@ -170,6 +224,24 @@ func TestProjectLaunchLocal(t *testing.T) {
 			for _, a := range args {
 				started[p["pane_id"].(string)] = append(started[p["pane_id"].(string)], a.(string))
 			}
+		case "pane.send_input":
+			args, stdin, err := claude(h.srv, p)
+			if err != nil {
+				return nil, &HerdrError{Code: "failed", Message: err.Error()}, false
+			}
+			started[p["pane_id"].(string)], input = args, stdin
+		case "agent.rename":
+			if input != nil { // stdin is open, before EOF can start SessionStart
+				if files, err := os.ReadDir(launchDir); err != nil || len(files) != 0 {
+					t.Errorf("expected an empty directory for the MCP hook, found %v (%v)", files, err)
+				}
+			}
+		case "agent.get":
+			if id := claudeSessionArg(started[p["target"].(string)]); id != "" {
+				return fakeClaudeAgent(id), nil, false
+			}
+		case "pane.read": // No AGY input box here: send it through agent.prompt.
+			return nil, &HerdrError{Code: "unavailable", Message: "no screen"}, false
 		case "agent.prompt":
 			if failPrompt {
 				return nil, &HerdrError{Code: "input_gone", Message: "输入框不见了"}, false
@@ -205,6 +277,9 @@ func TestProjectLaunchLocal(t *testing.T) {
 	sentTexts := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
+		if input != nil {
+			prompts, input = append(prompts, <-input), nil
+		}
 		return slices.Clone(prompts)
 	}
 	has := func(args []string, want ...string) bool {
@@ -220,7 +295,8 @@ func TestProjectLaunchLocal(t *testing.T) {
 	code, r := post(withLaunch(projectLaunchBody(one.ID, "claude", "", "", app), "model", "opus", "effort", "high", "permission", "plan", "prompt", " 修复登录 "))
 	pane, _ := r["pane_id"].(string)
 	if args := argsOf(pane); code != http.StatusOK || r["sent"] != true || !has(args, "--model", "opus", "--effort", "high") ||
-		!has(args, "--permission-mode", "plan") || slices.Contains(args, "--dangerously-skip-permissions") {
+		!has(args, "--permission-mode", "plan") || slices.Contains(args, "--dangerously-skip-permissions") ||
+		!strings.Contains(strings.Join(args, " "), "_tools wait") || strings.Contains(strings.Join(args, " "), "修复登录") {
 		t.Fatalf("claude launch = %d %v, args %q", code, r, args)
 	}
 	if got := sentTexts(); !slices.Equal(got, []string{"修复登录"}) || recorded(pane) != (row{"claude", app, one.ID, false}) ||
@@ -270,6 +346,9 @@ func TestProjectLaunchLocal(t *testing.T) {
 	if pane, _ = first["pane_id"].(string); !strings.Contains(resp.Header.Get("Content-Type"), "ndjson") || first["starting"] != true ||
 		last["pane_id"] != pane || last["sent"] != true || h.srv.herdr.Perm(pane) != "" {
 		t.Fatalf("early launch: %s", raw)
+	}
+	if got := sentTexts(); !slices.Equal(got, []string{"修复登录", "看日志", "你好"}) {
+		t.Fatalf("first messages: %q", got)
 	}
 	scratch := filepath.Join(h.dir, "Documents", "Calico", time.Now().Format(time.DateOnly), "new-chat")
 	if got := recorded(pane); got != (row{"claude", scratch, "", true}) || !isDir(scratch) || first["cwd"] != scratch {

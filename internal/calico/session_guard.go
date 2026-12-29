@@ -151,10 +151,9 @@ func explicitSessionArg(kind string, args []string) string {
 	return ""
 }
 
-// launchedSession recovers the session a local pane this Hub started was
-// launched with (claude --session-id / --resume, `codex resume <id>`) from its
-// live argv, once a Hub restart lost the binding and herdr reports no
-// agent_session. Missing, non-UUID or conflicting values give "".
+// launchedSession identifies a local Hub-started pane's session from its
+// running CLI's argv when herdr reports no agent_session (usual for AGY).
+// Missing, non-UUID or conflicting values give "".
 func (s *Server) launchedSession(kind, pane string) string {
 	local, machine := split(pane)
 	if machine != "" || s.node || s.herdr == nil || !s.herdr.Born(local) {
@@ -172,9 +171,12 @@ func (s *Server) launchedSession(kind, pane string) string {
 			continue
 		}
 		var id string
-		if kind == "codex" {
+		switch kind {
+		case "codex":
 			id = codexResumeID(processArgv(p))
-		} else {
+		case "agy":
+			id = agyLaunchID(p)
+		default:
 			id = claudeSessionArg(processArgv(p))
 		}
 		if isForkUUID(id) {
