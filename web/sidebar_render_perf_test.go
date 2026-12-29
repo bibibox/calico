@@ -733,6 +733,15 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   await settle();
   assert.deepEqual([panes(), outside()], [["p1!b", "p2!b"], ["x1!b send"]]);
 
+  const run = { id: "local-c", backend: "codex", kind: "codex", sid: "c", binding: "b", is_agent: true, actions: { read: true, send: "prompt" } };
+  frame(streams[0], { ok: false, agents: [run] });
+  assert.deepEqual(panes(), ["p1!b stale", "p2!b stale", "local-c!b"], "only Herdr failed");
+  assert.equal(r.state.agents.at(-1).actions.send, "prompt");
+  frame(streams[0], "{");
+  assert.equal(r.state.agents.at(-1).actions.send, undefined, "a broken frame leaves all rows read-only");
+  frame(streams[0], { ok: false, agents: [] });
+  assert.deepEqual(panes(), ["p1!b stale", "p2!b stale"], "the personal session closed while Herdr was down");
+  frame(streams[0], { ok: true, agents: [pane("p1"), pane("p2")], shells: [] });
   frame(streams[0], { ok: true });
   frame(streams[0], "{");
   assert.deepEqual([panes(), r.online], [["p1!b stale", "p2!b stale"], true], "no agents, or no JSON: kept, reading only");

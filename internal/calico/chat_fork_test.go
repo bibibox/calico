@@ -388,6 +388,15 @@ func TestHistoryFork(t *testing.T) {
 	sp.mu.Lock()
 	sp.st.Settings.EngineOverrides = nil
 	sp.mu.Unlock()
+	// A stale history row must not allow a fork while its native run is live.
+	run := personalRun{Kind: e.Kind, Session: e.Session, Cwd: h.dir}
+	if err := h.srv.registerPersonal(&launchSID{sid: row.SID}, &run); err != nil {
+		t.Fatal(err)
+	}
+	check(409)
+	if err := h.srv.updatePersonal(run, nil); err != nil {
+		t.Fatal(err)
+	}
 	check(200)
 	if runs := fake.started(); len(runs) != 1 || slices.Contains(runs[0], e.Session) || len(fake.prompted()) != 0 || h.srv.endedTarget(commandTarget{ID: e.ID, SID: row.SID, Kind: e.Kind, Session: e.Session}) == nil {
 		t.Fatalf("original was resumed or changed: %v", runs)

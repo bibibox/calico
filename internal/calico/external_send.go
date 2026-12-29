@@ -384,6 +384,14 @@ func (c *codexRPC) reply(ctx context.Context, id json.RawMessage, result any) er
 	return c.ws.Write(ctx, websocket.MessageText, jsonNoEscape(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
+func (c *codexRPC) unsupportedRequest(id json.RawMessage, method string) error {
+	ctx, cancel := context.WithTimeout(c.ctx, codexAsksCall)
+	defer cancel()
+	return c.ws.Write(ctx, websocket.MessageText, jsonNoEscape(map[string]any{
+		"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "Calico does not support " + method},
+	}))
+}
+
 func (c *codexRPC) close() { c.ws.Close(websocket.StatusNormalClosure, "") }
 
 func (c *codexRPC) notify(method string, params any) error {
@@ -514,20 +522,8 @@ func (s *Server) codexDaemonSend(ctx context.Context, thread, text, id string, i
 	if !ids[thread] && !headless {
 		return "", errors.New("这个 Codex 会话没有在共享后台里运行，只能看")
 	}
-	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
-	if !headless { // a turn it runs takes the text in, else this starts one; a thread nothing was said in yet has nothing to resume
-		params := map[string]any{"threadId": thread, "input": input}
-		if id != "" {
-			params["clientUserMessageId"] = id
-		}
-		opSending(ctx)
-		var got struct {
-			Turn struct {
-				ID string `json:"id"`
-			} `json:"turn"`
-		}
-		err = c.call("turn/start", params, &got)
-		return got.Turn.ID, err
+	if !headless {
+		return c.startTurn(ctx, thread, text, id)
 	}
 	if err := c.call("thread/resume", map[string]any{"threadId": thread, "excludeTurns": true}, nil); err != nil {
 		if strings.Contains(err.Error(), "active writer") || strings.Contains(err.Error(), "live local writer") {
@@ -536,12 +532,31 @@ func (s *Server) codexDaemonSend(ctx context.Context, thread, text, id string, i
 		return "", err
 	}
 	opSending(ctx)
+	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
 	if err := c.call("turn/start", map[string]any{"threadId": thread, "input": input, "approvalPolicy": "never"}, nil); err != nil {
 		return "", err
 	}
 	// Let go, so the daemon closes the thread (and its lock) once it is idle.
 	c.call("thread/unsubscribe", map[string]any{"threadId": thread}, nil)
 	return "", nil
+}
+
+// startTurn appends to the running turn, or starts one under the thread's
+// own permission policy. The external, unattended path is separate.
+func (c *codexRPC) startTurn(ctx context.Context, thread, text, id string) (string, error) {
+	input := []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
+	params := map[string]any{"threadId": thread, "input": input}
+	if id != "" {
+		params["clientUserMessageId"] = id
+	}
+	opSending(ctx)
+	var got struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	err := c.call("turn/start", params, &got)
+	return got.Turn.ID, err
 }
 
 // codexInterrupt stops the turn a Codex thread is running in the shared
@@ -560,6 +575,10 @@ func (s *Server) codexInterrupt(ctx context.Context, thread string) error {
 	if ids, err := c.loaded(); err != nil || !ids[thread] {
 		return err
 	}
+	return c.interrupt(thread)
+}
+
+func (c *codexRPC) lastTurn(thread string) (id, status string, err error) {
 	var last struct {
 		Data []struct {
 			ID     string `json:"id"`
@@ -568,14 +587,22 @@ func (s *Server) codexInterrupt(ctx context.Context, thread string) error {
 	}
 	if err := c.call("thread/turns/list", map[string]any{"threadId": thread, "limit": 1, "itemsView": "notLoaded"}, &last); err != nil {
 		if strings.Contains(err.Error(), "not materialized") { // nothing was said in it yet
-			return nil
+			return "", "", nil
 		}
+		return "", "", err
+	}
+	if len(last.Data) == 0 {
+		return "", "", nil
+	}
+	return last.Data[0].ID, last.Data[0].Status, nil
+}
+
+func (c *codexRPC) interrupt(thread string) error {
+	id, status, err := c.lastTurn(thread)
+	if err != nil || status != "inProgress" {
 		return err
 	}
-	if len(last.Data) == 0 || last.Data[0].Status != "inProgress" {
-		return nil
-	}
-	err = c.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": last.Data[0].ID}, nil)
+	err = c.call("turn/interrupt", map[string]any{"threadId": thread, "turnId": id}, nil)
 	if err != nil && strings.Contains(err.Error(), "no active turn") { // it just ended
 		return nil
 	}

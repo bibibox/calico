@@ -772,7 +772,7 @@ func (s *Server) offDuty(w http.ResponseWriter, r *http.Request) {
 	}
 	now, undo := s.dutyNow(), !body.Undo.IsZero()
 	stale := s.adoptExternalDuty(body.Pane, now)
-	if !(strings.HasPrefix(body.Pane, "x:") || s.herdr.Born(body.Pane)) || (undo && !s.seen.undoClockOut(body.Pane, body.Undo, now)) ||
+	if !(strings.HasPrefix(body.Pane, "x:") || s.personalByID(body.Pane) != nil || s.herdr.Born(body.Pane)) || (undo && !s.seen.undoClockOut(body.Pane, body.Undo, now)) ||
 		(!undo && (stale || !s.seen.clockOut(body.Pane, body.Since, now))) {
 		writeJSON(w, 409, map[string]any{"error": "countdown changed"})
 		return

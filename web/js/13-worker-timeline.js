@@ -1257,6 +1257,7 @@
   }
 
   function startupTermBtnHtml(scope, paneId, btnLabel, ghost = false) {
+    if (scope === "detail" && !canViewTerminal(find(paneId))) return "";
     const paneAttr = paneId ? ` data-pane="${esc(paneId)}"` : "";
     return `<button type="button" class="wd-startup-btn${ghost ? " is-ghost" : ""}" data-act="startup-term" data-scope="${esc(scope)}"${paneAttr}>`
       + `<svg class="wd-startup-btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"/><path d="M4.5 6.5 6.75 8.25 4.5 10"/><path d="M8 10h3.25"/></svg>`

@@ -29,6 +29,10 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 		}
 		bad = bad || len(extra) > 0
 	}
+	if t.ID != "" && !bad {
+		s.personalCommand(w, r, action, t, input, away)
+		return
+	}
 	switch {
 	case t.PaneID == "" || t.WorkspaceID == "" || (t.SID == "") != (t.Binding == "") || t.ID+t.Kind+t.Session+t.Via+t.Takeover != "":
 		badCommand(w, "not a pane's target")

@@ -79,6 +79,7 @@ detailPeekMode = "screen";
 assert.equal(show({ is_agent: true, actions: { ...T, read: true } })[0], "screen", "the human's peek at a reading pane's terminal stays");
 detailPeekMode = "";
 devMode = true; mode = "log";
+assert.equal(show({ is_agent: true, actions: { read: true, send: "prompt" } })[0], "chat", "no terminal: a developer default never opens its log");
 assert.equal(show({ is_agent: true, actions: T })[0], "log", "dev mode keeps its own pick");
 mode = "chat";
 assert.equal(show({ is_agent: true, actions: T })[0], "screen", "dev mode's chat is no view for it");

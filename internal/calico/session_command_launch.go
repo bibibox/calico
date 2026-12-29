@@ -91,7 +91,7 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 	permission := ""
 	if in.Permission != nil {
 		permission = *in.Permission
-	} else if send && h.Perm != nil {
+	} else if send && h.Perm != nil && !h.PermissionInferred {
 		permission = *h.Perm
 	}
 	if send && permission == codexCustom && h.Perm != nil && *h.Perm == codexCustom {
@@ -113,6 +113,10 @@ func (s *Server) resumeEnded(w http.ResponseWriter, r *http.Request, send bool, 
 			badCommand(w, why)
 			return
 		}
+	}
+	if p := s.personalByID(personalID(h.SID)); p != nil {
+		writeJSON(w, 409, p.alreadyRunning())
+		return
 	}
 	if pane, binding := s.sessionWriter(h.SID, ""); pane != "" {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "session_live", "pane_id": pane, "sid": h.SID, "binding": binding, "error": "这个会话已经在运行"})

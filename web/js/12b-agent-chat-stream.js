@@ -523,7 +523,8 @@
     if (st === "queued" || (st === "waiting" && cutIn && echoCan.now)) return esc(tx("detail.echoQueued", "当前步骤结束后送达")) + now + (st === "queued" && echoCan.back ? act("back", tx("detail.echoBack", "撤回")) : "");
     if (st === "waiting") return esc(tx("detail.echoWaiting", "已送出，等待接收")) + now;
     if (st === "sending") return esc(tx("detail.sending", "发送中"));
-    const tip = esc(tx("detail.echoUnseen", "还没在会话记录里看到这条消息，请先检查终端，再决定是否重发"));
+    const tip = esc(canViewTerminal(find(current)) ? tx("detail.echoUnseen", "还没在会话记录里看到这条消息，请先检查终端，再决定是否重发")
+      : tx("detail.sendUnknown", "没法确定这条消息是否已经送到；请先在会话里核对，再决定是否重发"));
     return `<span title="${tip}">${esc(tx("detail.echoUnconfirmed", "未确认送达"))}</span>`
       + act("draft", tx("detail.echoDraft", "放回输入框")) + `<button type="button" data-echo-close>${esc(tx("detail.echoClose", "移除"))}</button>`;
   }
@@ -2121,7 +2122,7 @@
       if (scope === "wd") {
         if (!drawerShell().hasLiveWorkerPane() || isWdShell()) return;
         drawerShell().switchWorkerMode("screen");
-      } else if (current && !isShell()) {
+      } else if (current && !isShell() && canViewTerminal(find(current))) {
         if (prefs.devMode()) {
           setMode("screen");
         } else {

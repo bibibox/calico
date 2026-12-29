@@ -790,6 +790,20 @@ async function runSuite(label, src) {
     es.emit("state_delta", delta(9, 8, [a1], [], ["w1:p1"]), '"st-9"');
     assert.equal(H.T.getState().agents.length, 0, label + " [9]: superseded stream ignored");
     assert.equal(H.T.apiEtags.get("state"), '"st-8"');
+
+    // A personal run has an id and no pane. It shares a snapshot and order with Herdr rows.
+    const next = H.esInstances.at(-1), run = { backend: "codex", id: "local-s1", sid: "s1", binding: "b", kind: "codex", is_agent: true, status: "working" };
+    next.emit("state", mkState("done", { revision: 9, agents: [a1, run] }), '"st-9"');
+    assert.deepEqual(H.T.getState().agents.map((a) => a.pane_id), [a1.pane_id, run.id]);
+    next.emit("state_delta", delta(10, 9, [{ ...run, status: "idle" }], [], [run.id, a1.pane_id]), '"st-10"');
+    assert.deepEqual(H.T.getState().agents.map((a) => a.pane_id + "/" + a.status), ["local-s1/idle", "w1:p1/idle"]);
+    next.emit("state_delta", delta(11, 10, [], [run.id], [a1.pane_id]), '"st-11"');
+    assert.deepEqual(H.T.getState().agents.map((a) => a.pane_id), [a1.pane_id]);
+    assert.equal(H.T.apiEtags.get("state"), '"st-11"');
+    next.emit("state", mkState("done", { ok: false, revision: 12, agents: [{ ...run, actions: { read: true, send: "prompt" } }] }), '"st-12"');
+    const [stale, native] = H.T.getState().agents;
+    assert.deepEqual([stale.pane_id, stale.stale, native.pane_id, native.actions.send], [a1.pane_id, true, run.id, "prompt"],
+      label + " [9]: Herdr failed but the new personal session is live");
   }
 
   // ─── 12. The slices a super event leaves out

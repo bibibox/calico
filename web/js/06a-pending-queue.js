@@ -448,7 +448,7 @@
   // A queued dialog's row: the same body and buttons as its live card, which the row names (data-ask-*) so a stale click
   // is refused. A pane whose actions don't say approve (answerAsk's own check) shows them disabled; opening it stays.
   function renderPendingAskActions(p) {
-    const a = p.asking, off = p.sending || !actsOf(find(p.paneId)).approve;
+    const a = p.asking, v = find(p.paneId), off = p.sending || !actsOf(v).approve;
     const open = (label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-pq-open-worker="${esc(p.paneId)}"${label === viewTerm ? " data-term" : ""}>${esc(label)}</button>`;
     const viewTerm = tx("calico.askViewTerm", "查看终端"), goTo = tx("calico.askOpen", "打开 →");
     // What it asks leave for shows too: its reason alone is only the agent's word.
@@ -458,7 +458,7 @@
     const opts = !a ? `<div class="pq-opts"><span class="pq-loading">${esc(tx("calico.askLoading", "读取确认项…"))}</span>${open(goTo)}</div>`
       : a.in_session ? `<div class="pq-opts">${open(goTo, "is-primary")}</div>`
       : a.freeform && !p.choices.length ? askOptsHTML(a, { off, more: open(goTo, "is-primary") })
-        : askOptsHTML(a, { off, more: p.isRouterLogin || p.loginHint || call ? open(viewTerm) : p.choices.length ? "" : open(goTo) });
+        : askOptsHTML(a, { off, more: p.isRouterLogin || p.loginHint || call ? open(canViewTerminal(v) ? viewTerm : goTo) : p.choices.length ? "" : open(goTo) });
     return `<div class="pq-row-body" data-ask-pane="${esc(p.paneId)}" data-ask-id="${esc(a?.key || a?.id || "")}" data-ask-interaction="${esc(askShowing(a))}">${body}${opts}${p.loginHint || ""}</div>`;
   }
 
@@ -691,6 +691,10 @@
     pendingOpen = false;
     renderPendingBar();
     const ag = (state.agents || []).find((a) => a && (a.pane_id === paneId || a.id === paneId));
+    if (ag?.backend && !actsOf(ag).terminal) {
+      location.hash = "#/p/" + encodeURIComponent(paneId);
+      return;
+    }
     if (ag && ag.name && ag.name !== ROUTER && typeof openWorkerDrawer === "function") {
       openWorkerDrawer({ worker: ag.name, paneId: ag.pane_id || paneId });
       return;

@@ -106,7 +106,15 @@
     renderWorkerModel(v);
     syncRunPicks(v);
     if (typeof syncSidePanel === "function") syncSidePanel();
-    if (view === "pane" && $("#viewer").dataset.mode && $("#viewer").dataset.mode !== curMode()) { closeStream(); resetChat(); resetScreen(); openStream(); }
+    if (view === "pane") {
+      // A run without a terminal reopens at the same URL. Its old chat may already have said "gone".
+      const shown = $("#viewer").dataset.mode, rebound = detailBinding && detailBinding !== v.binding;
+      detailBinding = v.backend ? v.binding : "";
+      if (rebound || (shown && shown !== curMode())) {
+        $("#gone").hidden = true;
+        closeStream(); resetChat(); resetScreen(); openStream();
+      } else if (detailTerminal !== canViewTerminal(v)) applyMode();
+    }
     if (view === "pane" && curMode() === "chat") {
       $("#thread")._chatView?.recheck?.(); // /new may be listed after its final patch
       syncStartupTask($("#thread"), curW?.task);
@@ -418,6 +426,7 @@
     const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind), info = modelInfoResolved[kind + "@"] || {};
     const was = resolveWorkerRunTuple(v, null, null) || ["", ""];
     if (model !== was[0]) effort = effortAfterModelChange(info, kind, model, effort, how === "live");
+    perm ??= v.perm || "";
     const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) || perm === "read-only" ? perm : ""; // read-only: a Codex's, not offered but still taken
     // All of it, whichever was picked: the terminal may have moved on from what this page shows.
     const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
@@ -441,7 +450,11 @@
     try {
       if (how === "live") { // what changes alone: the rest stays as the session has it now
         await api("/api/session/model", { body: { target: c.target, input: { model: model === was[0] ? "" : model, effort: effort === was[1] ? "" : effort, permission: moved ? perm : "" } }, local: true });
-        Object.assign(find(src) || {}, { run: [model, effort], perm }); // until the Hub's next word
+        const now = find(src);
+        if (now && now.binding === v.binding) {
+          if (model !== was[0] || effort !== was[1]) now.run = [model, effort];
+          if (moved) now.perm = perm;
+        }
         toast(tx("detail.runSwitched", "已换成 {name}，下一轮生效", { name }));
         return;
       }
@@ -465,8 +478,9 @@
     return ["model", "effort", "perm"].map((key) => $("#" + prefix + "-run-" + key));
   }
   function bindRunPicks(prefix, change) {
-    const selectors = runSelectors(prefix);
-    for (const sel of selectors) sel?.addEventListener("change", () => change(...selectors.map((s) => s.value)));
+    // A mode shown by the picker may be inferred or stale. Only its own change can request that mode.
+    const [model, effort, perm] = runSelectors(prefix);
+    for (const sel of [model, effort, perm]) sel?.addEventListener("change", () => change(model.value, effort.value, sel === perm ? perm.value : undefined));
   }
   bindRunPicks("d", switchRun);
 
@@ -479,12 +493,13 @@
     });
     const picked = resumePicks(h);
     fillRunPicks("x", { id: settings && h.id, kind, info, force, model: picked?.model ?? h?.model ?? "",
-      effort: picked?.effort ?? h?.effort ?? "", perm: picked?.permission || "", perms: settings?.permissions || [] });
+      effort: picked?.effort ?? h?.effort ?? "", perm: picked?.permission ?? h?.perm ?? "", perms: settings?.permissions || [] });
   }
   async function changeResumePicks(model, effort, permission) {
     const h = currentHistory();
     if (!actsOf(h).resume_settings) return;
     const kind = normModelKind(h.kind), was = resumePicks(h);
+    permission ??= was?.permission;
     if (model !== (was?.model ?? h.model ?? "")) effort = effortAfterModelChange(modelInfoResolved[kind + "@"] || {}, kind, model, effort, kind === "codex");
     if (permission !== was?.permission && riskyPermission(permission)) {
       const ok = await askUser({ icon: "shield", danger: true,
@@ -535,12 +550,14 @@
   };
   let shellMode = null; // a shell's own pick; never overwrites the agent default
   let detailPeekMode = "";
+  let detailBinding = "", detailTerminal = false;
   var pendingDetailPeekPane = "";
   // Leaving a pane: a look at its terminal or log was for that visit.
   function resetPaneMode() {
     mode = store.get("defaultView", "chat");
     shellMode = null;
     detailPeekMode = "";
+    detailBinding = "";
   }
   function openDetailScreenPeek(paneId) {
     if (!paneId) return;
@@ -570,12 +587,14 @@
   }
   const curMode = () => {
     if (termView()) return prefs.devMode() ? (shellMode || (mode === "chat" ? "screen" : mode)) : "screen";
+    if (current && !canViewTerminal(find(current))) return "chat";
     if (detailPeekMode === "screen") return "screen";
     return prefs.devMode() ? mode : "chat";
   };
   function applyMode() {
     const m = curMode(), noChat = termView();
-    const showDevTabs = prefs.devMode() || (!noChat && detailPeekMode === "screen");
+    detailTerminal = canViewTerminal(find(current));
+    const showDevTabs = detailTerminal && (prefs.devMode() || (!noChat && detailPeekMode === "screen"));
     $("#viewer").dataset.mode = m;
     paneComposer?.syncBtn();
     $("#detail").classList.toggle("chat-mode", m === "chat");
@@ -583,6 +602,12 @@
     if (m === "chat") hideJump();
     const modeSeg = $("#mode-seg");
     if (modeSeg) modeSeg.hidden = !showDevTabs;
+    for (const el of $$('#keys, #kbd-toggle, #more-keys, #more-menu [data-act="copy"]')) el.hidden = !detailTerminal;
+    const close = $("#d-close");
+    if (close) {
+      close.dataset.i18n = detailTerminal ? "detail.closeWs" : "detail.closeWsOk";
+      close.textContent = tx(close.dataset.i18n, detailTerminal ? "关闭会话（结束后台进程）" : "关闭会话");
+    }
     $$("#mode-seg button").forEach((b) => {
       const on = b.dataset.mode === m;
       b.classList.toggle("on", on);

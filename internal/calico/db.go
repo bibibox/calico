@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS project_activity_sessions (kind TEXT NOT NULL, machin
                                      automatic TEXT NOT NULL, manual INTEGER NOT NULL, branch TEXT NOT NULL, worker INTEGER NOT NULL,
                                      bound TEXT NOT NULL, seen INTEGER NOT NULL, talked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, machine, session));
 CREATE TABLE IF NOT EXISTS session_talk (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mod INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS personal_runs (sid TEXT PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS session_bindings (pane TEXT PRIMARY KEY, sid TEXT NOT NULL, binding TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '',
                                              at INTEGER NOT NULL, made INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS session_bindings_sid ON session_bindings(sid);

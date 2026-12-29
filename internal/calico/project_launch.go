@@ -114,8 +114,11 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		}
 		launch := manualLaunch(st.canon, st.canon, st.plugin, req.Model, req.Effort, nil, s.engineDefaultEfforts())
 		launch.flags = append(launch.flags, st.perm...)
-		s.runAgent(ctx, agentRun{canon: st.canon, plugin: st.plugin, name: name, cwd: st.cwd, label: label, prompt: task, perm: req.Permission,
-			launch: launch, fresh: true, born: true, id: id}, reply, started)
+		run := agentRun{canon: st.canon, plugin: st.plugin, name: name, cwd: st.cwd, label: label, prompt: task, perm: req.Permission,
+			launch: launch, fresh: true, born: true, id: id}
+		if !s.startPersonal(ctx, run, "", reply, started) {
+			s.runAgent(ctx, run, reply, started)
+		}
 		return
 	}
 	// The node launches it with its own settings and checks the mode again; the project stays on the Hub.

@@ -73,7 +73,7 @@ func anotherRun(p, a *AgentView) bool {
 // for (paneSight.Binding), both known: a /new no state before shows (a Hub
 // restart, the pane missing from it). A kept sample tells nothing.
 func (sp *seenPanes) reboundLocked(v *AgentView) bool {
-	b := sp.first[v.PaneID].Binding
+	b := sp.first[v.routeID()].Binding
 	return !v.Stale && b != "" && v.Binding != "" && b != v.Binding
 }
 
@@ -85,7 +85,7 @@ func (sp *seenPanes) reboundLocked(v *AgentView) bool {
 // Without it, the off-duty clock shows no time first made now: a read's
 // countdown would drift with each poll and find nothing to clock out of.
 func (sp *seenPanes) lifeLocked(v *AgentView, over, keep bool, wall, now time.Time) (r paneShown, changed bool) {
-	pane, l, bg, stale := v.PaneID, v.life, v.Background, v.Stale
+	pane, l, bg, stale := v.routeID(), v.life, v.Background, v.Stale
 	if over && keep {
 		changed = sp.forgetLocked(pane)
 	}
@@ -143,7 +143,7 @@ func (sp *seenPanes) look(v *AgentView, now time.Time) {
 	sp.mu.Lock()
 	over := sp.reboundLocked(v)
 	if v.life.first {
-		_, other := sp.sightLocked(v.PaneID, v.life, now)
+		_, other := sp.sightLocked(v.routeID(), v.life, now)
 		over = over || other
 	}
 	r, _ := sp.lifeLocked(v, over, false, time.Now(), now)
@@ -201,14 +201,14 @@ func (s *Server) advanceLifecycle(st *PaneState, prev *PaneState, now time.Time)
 		if v.life == nil {
 			continue
 		}
-		p := before[v.PaneID]
+		p := before[v.routeID()]
 		over := p != nil && !v.Stale && anotherRun(p, v) || sp.reboundLocked(v)
 		if v.life.first {
 			run := v.Binding
 			if v.Stale {
 				run = ""
 			}
-			other, changed := sp.sightedLocked(v.PaneID, v.life, run, now)
+			other, changed := sp.sightedLocked(v.routeID(), v.life, run, now)
 			over, dirty = over || other, dirty || changed
 		}
 		v.life.over = over
@@ -217,6 +217,12 @@ func (s *Server) advanceLifecycle(st *PaneState, prev *PaneState, now time.Time)
 		v.showLife(r)
 	}
 	for p := range sp.duty {
+		if strings.HasPrefix(p, "local-") {
+			if st.listing != nil && !st.listing.alive[p] {
+				dirty = sp.forgetLocked(p) || dirty
+			}
+			continue
+		}
 		if !strings.HasPrefix(p, "x:") && !s.herdr.Born(p) {
 			delete(sp.duty, p)
 			dirty = true

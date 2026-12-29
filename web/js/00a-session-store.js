@@ -16,13 +16,22 @@
   const isSessionRevision = (v) => Number.isSafeInteger(v) && v > 0;
   const isVersionedSessions = (d) => !!d && typeof d === "object" && typeof d.stream === "string" && !!d.stream && isSessionRevision(d.revision);
   const isSessionId = (v) => typeof v === "string" && !!v;
-  // This Hub's full state as its Go writes it: versioned, saying whether it holds (ok), each agent on a pane of its own.
+  // Live sessions share a route, chat stream and composer. For a run without a terminal, only the page's
+  // projection uses its id in the old pane_id slot. The Hub's facts and command targets keep the two distinct.
+  function liveSessionId(a) {
+    return a?.backend ? a.id : a?.pane_id;
+  }
+  function liveSessionView(a) {
+    return a?.backend && !a.pane_id && a.id ? { ...a, pane_id: a.id } : a;
+  }
+  // This Hub's full state as its Go writes it: versioned, saying whether it holds (ok), each agent on its own route.
   function isWholeSessionState(d) {
     if (!isVersionedSessions(d) || typeof d.ok !== "boolean" || !Array.isArray(d.agents)) return false;
-    const panes = new Set();
+    const ids = new Set();
     for (const a of d.agents) {
-      if (!isSessionId(a?.pane_id) || panes.has(a.pane_id)) return false;
-      panes.add(a.pane_id);
+      const id = liveSessionId(a);
+      if (!isSessionId(id) || ids.has(id)) return false;
+      ids.add(id);
     }
     return true;
   }
@@ -62,34 +71,40 @@
     if (!f || f.ok === false || !d || d.stream !== scope.stream || d.base !== scope.revision || !isSessionRevision(d.revision)
       || d.revision <= d.base || !Array.isArray(d.upsert) || !Array.isArray(d.remove) || !Array.isArray(d.order)
       || !d.meta || typeof d.meta !== "object" || Array.isArray(d.meta) || d.meta.ok !== true) return null;
-    const byPane = new Map(f.agents.map((a) => [a.pane_id, a])), named = new Set();
+    const rows = new Map(f.agents.map((a) => [liveSessionId(a), a])), named = new Set();
     for (const id of d.remove) {
-      if (!byPane.delete(id)) return null;
+      if (!rows.delete(id)) return null;
       named.add(id);
     }
     for (const a of d.upsert) {
-      if (!isSessionId(a?.pane_id) || named.has(a.pane_id)) return null;
-      named.add(a.pane_id);
-      byPane.set(a.pane_id, a);
+      const id = liveSessionId(a);
+      if (!isSessionId(id) || named.has(id)) return null;
+      named.add(id);
+      rows.set(id, a);
     }
-    if (d.order.length !== byPane.size || new Set(d.order).size !== d.order.length) return null;
-    const agents = d.order.map((id) => byPane.get(id));
+    if (d.order.length !== rows.size || new Set(d.order).size !== d.order.length) return null;
+    const agents = d.order.map((id) => rows.get(id));
     return agents.includes(undefined) ? null : { ...d.meta, agents, stream: d.stream, revision: d.revision };
   }
+  // ok: false says the terminal list failed. Keep its last members for reading only. The Hub still lists
+  // its own terminal-free sessions in full, including their actions.
+  function stateWithLastPanes(f, trusted) {
+    if (f.ok !== false) return f;
+    const kept = (a) => ({ ...a, stale: true, actions: a.actions?.read ? { read: true } : null });
+    const panes = (trusted?.agents || []).filter((a) => !a.backend).map(kept);
+    return { ...f, agents: panes.concat(f.agents.filter((a) => a.backend)), shells: (trusted?.shells || []).map(kept) };
+  }
   // This Hub's state as shown. Its agents are the page's own copies, one per row the Hub sent: what a read marks on one
-  // stays off the fact, and on the row until the Hub says anew of it. A list that failed (ok: false) is no empty one:
-  // the last that held keeps its members, reading only, under the failed one's word on the rest.
+  // stays off the fact, and on the row until the Hub says anew of it.
   const shownSessionRows = new WeakMap();
   function shownSessionRow(a) {
     let s = shownSessionRows.get(a);
-    if (!s) shownSessionRows.set(a, (s = { ...a }));
+    if (!s) shownSessionRows.set(a, (s = { ...a, pane_id: liveSessionId(a) }));
     return s;
   }
   function localStateView(scope) {
-    const f = scope.fact;
-    if (f.ok !== false) return { ...f, agents: f.agents.map(shownSessionRow) };
-    const kept = (a) => ({ ...a, stale: true, actions: a.actions?.read ? { read: true } : null });
-    return { ...f, agents: (scope.trusted?.agents || []).map(kept), shells: (scope.trusted?.shells || []).map(kept) };
+    const f = stateWithLastPanes(scope.fact, scope.trusted);
+    return { ...f, agents: f.agents.map(shownSessionRow) };
   }
 
   // A linked Hub's ext or hist: its rows as its list gave them (ids tagged), whether they went stale (its list failing,

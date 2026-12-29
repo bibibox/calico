@@ -33,6 +33,9 @@ var errNoneQueued = errors.New("nothing queued")
 // driverOf is pane's: Codex's shared daemon for the thread it is known to run
 // there and its terminal is on now, else its terminal.
 func (s *Server) driverOf(ctx context.Context, pane string) sessionDriver {
+	if r := s.personalByID(pane); r != nil {
+		return s.nativeCodexDriver(r.Session)
+	}
 	typed := terminalDriver{s, pane}
 	if _, machine := split(pane); machine != "" {
 		return typed
@@ -48,13 +51,16 @@ func (s *Server) driverOf(ctx context.Context, pane string) sessionDriver {
 	if a, err := s.agentIn(ctx, pane); err != nil || !s.codexPaneRuns(pane, a, thread) {
 		return typed
 	}
-	return codexDriver{typed, thread}
+	return codexDriver{s, pane, thread}
 }
 
 // driverFor is driverOf for text typed in the chat: a command of the agent's
 // terminal ("/…", or "!…", a shell's) goes to that, as does what comes right
 // after one, which may have put it on another thread (/new).
 func (s *Server) driverFor(ctx context.Context, pane, text string) sessionDriver {
+	if r := s.personalByID(pane); r != nil {
+		return s.nativeCodexDriver(r.Session)
+	}
 	if terminalCommand(text) || s.threads.moving(pane, time.Now()) {
 		return terminalDriver{s, pane}
 	}
@@ -119,8 +125,13 @@ func (d terminalDriver) Stop(ctx context.Context) ([]string, error) {
 // drops that as the turn is stopped: Calico keeps what it sent (codexThreads)
 // and asks which of it a turn took (codexUntaken).
 type codexDriver struct {
-	terminal terminalDriver
-	thread   string
+	s      *Server
+	pane   string // empty for a native subscription
+	thread string
+}
+
+func (s *Server) nativeCodexDriver(thread string) sessionDriver {
+	return codexDriver{s: s, thread: thread}
 }
 
 // codexDriveWait is how long the daemon may take over one message or stop.
@@ -129,9 +140,42 @@ const codexDriveWait = 10 * time.Second
 func (d codexDriver) Send(ctx context.Context, text string) error {
 	ctx, cancel := context.WithTimeout(ctx, codexDriveWait)
 	defer cancel()
-	t := &d.terminal.s.threads
+	trimmed := strings.TrimSpace(strings.TrimPrefix(text, sideChatRules))
+	if d.pane == "" && strings.HasPrefix(trimmed, "!") {
+		if image := attachImageTokenRe.FindStringIndex(trimmed); image == nil || image[0] != 0 {
+			return errors.New("原生 Codex 没有终端，无法执行 ! 命令，请在终端会话中使用")
+		}
+	}
+	if d.pane == "" && strings.HasPrefix(trimmed, "/") {
+		fields := strings.Fields(trimmed)
+		switch fields[0] {
+		case "/compact":
+			if len(fields) == 1 {
+				return d.s.withNativeCodex(ctx, d.thread, func(c *codexRPC) error {
+					opSending(ctx)
+					return c.call("thread/compact/start", map[string]any{"threadId": d.thread}, nil)
+				})
+			}
+			fallthrough
+		case "/new", "/resume", "/fork", "/clear", "/quit", "/exit", "/help", "/status", "/model",
+			"/permissions", "/approvals", "/review", "/diff", "/mcp", "/plan", "/init", "/rename",
+			"/logout", "/login", "/skills", "/apps", "/plugins", "/agent", "/agents", "/ps", "/stop",
+			"/fast", "/theme", "/statusline", "/personality", "/experimental", "/feedback", "/copy", "/mention":
+			return fmt.Errorf("原生 Codex 不支持终端命令 %s，请在终端会话中使用", fields[0])
+		}
+	}
+	t := &d.s.threads
 	m := t.sending(d.thread, text)
-	turn, err := d.terminal.s.codexDaemonSend(ctx, d.thread, text, m.id, false)
+	var turn string
+	var err error
+	if d.pane == "" {
+		err = d.s.withNativeCodex(ctx, d.thread, func(c *codexRPC) error {
+			turn, err = c.startTurn(ctx, d.thread, text, m.id)
+			return err
+		})
+	} else {
+		turn, err = d.s.codexDaemonSend(ctx, d.thread, text, m.id, false)
+	}
 	if err != nil {
 		t.settled(d.thread, m)
 		return err
@@ -145,14 +189,17 @@ func (d codexDriver) Send(ctx context.Context, text string) error {
 }
 
 func (d codexDriver) SendNow(ctx context.Context) ([]string, error) {
-	s := d.terminal.s
+	s := d.s
 	sent := s.threads.waiting(d.thread)
 	left, err := s.codexUntaken(ctx, d.thread, sent)
 	switch {
 	case err != nil:
 		return nil, err
 	case len(sent) == 0: // typed there, it is that Codex's own to send
-		return d.terminal.SendNow(ctx)
+		if d.pane == "" {
+			return nil, errNoneQueued
+		}
+		return (terminalDriver{s, d.pane}).SendNow(ctx)
 	case len(left) == 0: // taken since
 		s.threads.settled(d.thread, sent...)
 		return nil, nil
@@ -169,7 +216,7 @@ func (d codexDriver) SendNow(ctx context.Context) ([]string, error) {
 			continue
 		}
 		if note.get() == "unsure" {
-			return texts[i+1:], fmt.Errorf("没法确定这条是否已重新发出，请到终端核对：%s", clip(text, 200))
+			return texts[i+1:], fmt.Errorf("没法确定这条是否已重新发出，请核对会话记录：%s", clip(text, 200))
 		}
 		return texts[i:], err
 	}
@@ -179,14 +226,23 @@ func (d codexDriver) SendNow(ctx context.Context) ([]string, error) {
 func (d codexDriver) Stop(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexDriveWait)
 	defer cancel()
-	s := d.terminal.s
+	s := d.s
 	sent := s.threads.waiting(d.thread) // before the end of its turn is heard, which settles them
-	if err := s.codexInterrupt(ctx, d.thread); err != nil {
+	var err error
+	if d.pane == "" {
+		err = s.withNativeCodex(ctx, d.thread, func(c *codexRPC) error {
+			opSending(ctx)
+			return c.interrupt(d.thread)
+		})
+	} else {
+		err = s.codexInterrupt(ctx, d.thread)
+	}
+	if err != nil {
 		return nil, err
 	}
 	left, err := s.codexUntaken(ctx, d.thread, sent)
 	if err != nil {
-		return nil, fmt.Errorf("已停止，但没法确认等着的消息有没有被取走，请到终端核对：%w", err)
+		return nil, fmt.Errorf("已停止，但没法确认等着的消息有没有被取走，请核对会话记录：%w", err)
 	}
 	s.threads.settled(d.thread, sent...)
 	var texts []string

@@ -567,7 +567,7 @@ function createEnv(opts = {}) {
     clearInterval(id) { timers.delete(id); },
     fetch: async (url, init = {}) => {
       apiCalls.push({ url: String(url), method: init.method || (init.body ? "POST" : "GET"), body: init.body, keepalive: !!init.keepalive, headers: init.headers || {} });
-      const custom = opts.respond && await opts.respond(String(url));
+      const custom = opts.respond && await opts.respond(String(url), init);
       if (custom) return custom;
       return {
         ok: true, status: 200,
@@ -2008,6 +2008,16 @@ section6.then(async () => {
   launch = { res: { ok: false, status: 401, headers: { get: (h) => (/auth/i.test(h) ? "required" : "application/json") }, json: async () => ({}) } };
   assert.equal(await T.launchEarly(body, NEW, { local: true, current: () => false }), null);
   assert.equal(asked(), n0 + 1, "asked once, not again");
+
+  const run = { backend: "codex", id: "local-s1", sid: "s1", binding: "b" };
+  launch = ndjson();
+  const native = echoed({ ...body, kind: "codex" });
+  launch.line({ ...run, starting: true });
+  assert.equal((await native).pane_id, run.id);
+  assert.equal(T.paneEchoCount(run.id), 1, "a terminal-free launch keeps its first task");
+  launch.line({ ...run, sent: true });
+  await settle();
+  assert.equal(T.isLaunching(run.id), false);
 }).then(async () => {
   // ─── 10b. Off duty to history: only this Hub's own off-duty entry takes a message, which resumes the entry it was
   // sent from; a launch still starting keeps the entry; a released pane's draft and files follow it, its off row seen or not ───
@@ -2118,6 +2128,23 @@ section6.then(async () => {
   assert.deepEqual(resumed(E.cmds().at(-1)), ["resume", histTarget("h2"), { prompt: "" }], "a plain continue, never early");
   assert.equal(E.apiCalls.some((c) => c.url === "/api/history/h2/delete"), true);
   assert.equal(E.ctx.location.hash, "#/p/w6%3Ap1", "the page still on it follows to the pane");
+
+  const native = H("hc", { kind: "codex", reason: "off_duty", model: "gpt", perm: "auto", permission_inferred: true,
+    actions: { read: true, resume: ["resume", "s-hc"], send: "resume", early: true, resume_settings: { model: true, permissions: ["auto", "auto-review"] } } });
+  T.setSessions({ hist: [native] });
+  const before = E.cmds().length;
+  await go("#/h/hc");
+  assert.equal(E.cmds().length, before, "opening the transcript starts nothing");
+  pick(0, "gpt-x");
+  assert.equal(picks[2].value, "auto", "the inferred mode remains visible");
+  launch = { res: json({ id: "local-sid-hc", backend: "codex", sid: native.sid, sent: true }) };
+  $x("#x-input").value = "继续";
+  $x("#x-composer").dispatchEvent({ type: "submit" });
+  await settle();
+  assert.equal(E.cmds().at(-1)[0], "resume-send");
+  assert.equal(E.cmds().at(-1)[2].model, "gpt-x");
+  assert.equal("permission" in E.cmds().at(-1)[2], false, "a model change does not opt into the inferred mode");
+  assert.equal(E.ctx.location.hash, "#/p/local-sid-hc", "a plain reply from Codex opens by id");
 
   // Gone panes: w7 open, its off-duty row never seen (on → gone); w8 parked; w9 closed for good.
   sessions = [H("h7", offHere("h7")), H("h8", offHere("h8")), H("h9", { actions: ended("h9", { early: true }) })];
@@ -2500,7 +2527,10 @@ section6.then(async () => {
   // linked Hub's ("!hub1") is this Hub's own command, as typed; that Hub's pane takes one through its public API. Stopping
   // a live Worker names its run (worker_id, worker_run), with a pane or none yet; closing a session names its pane ───
   const peer = "https://hub1.example";
-  const E = createEnv({ lang: "zh" });
+  const rejected = { error: "原生 Codex 不支持终端命令 /new，请在终端会话中使用", delivery: "rejected" };
+  const E = createEnv({ lang: "zh", respond: (url, init) => url === "/api/session/prompt" && JSON.parse(init.body).input.text === "/new"
+    ? { ok: false, status: 409, headers: { get: () => "application/json" }, json: async () => rejected, text: async () => JSON.stringify(rejected) } : null });
+  const told = (msg) => E.document.getElementById("toasts").children.some((t) => t.querySelector(".toast-msg").textContent === msg);
   const { T } = E;
   const $x = (sel) => E.document.querySelector(sel);
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); E.flushRAF(); };
@@ -2510,8 +2540,11 @@ section6.then(async () => {
     .map((c) => [c.url, JSON.parse(c.body)]);
   const own = { pane_id: "w1:p1", workspace_id: "w1", terminal_id: "t1", name: "claude-1", kind: "claude", status: "idle", is_agent: true, cwd: "/tmp", machine: "",
     sid: "sid-a", binding: "run-a", session: "n-a", duty: "on", actions: { read: true, terminal: true, interrupt: true, approve: true, send: "prompt" } };
-  T.receiveState({ ok: true, agents: [own], shells: [] }, { render: true });
-  T.linkHub({ key: "hub1", name: "Hub1", url: peer, token: "t" }, { ok: true, agents: [{ ...own, pane_id: "w9:p1", workspace_id: "w9", terminal_id: "t9", sid: "sid-r", binding: "run-r", actions: undefined }], shells: [] });
+  const target = { id: "local-sid-c", sid: "sid-c", binding: "run-c", machine: "" };
+  const native = { ...target, backend: "codex", kind: "codex", is_agent: true, name: "codex-1", status: "idle", session: "thread", cwd: "/tmp",
+    actions: { read: true, interrupt: true, send: "prompt" } };
+  T.receiveState({ ok: true, agents: [own, native], shells: [] }, { render: true });
+  T.linkHub({ key: "hub1", name: "Hub1", url: peer, token: "t" }, { ok: true, agents: [native, { ...own, pane_id: "w9:p1", workspace_id: "w9", terminal_id: "t9", sid: "sid-r", binding: "run-r", actions: undefined }], shells: [] });
   const pane = { sid: "sid-a", binding: "run-a", machine: "", pane_id: "w1:p1", workspace_id: "w1", terminal_id: "t1" };
 
   await go("#/p/w1%3Ap1");
@@ -2519,6 +2552,38 @@ section6.then(async () => {
   await go("#/p/" + encodeURIComponent("w9:p1!hub1"));
   await send("你好");
   assert.deepEqual(sent(), [["/api/session/prompt", { target: pane, input: { text: "也问问 w9:p1!hub1 那边" } }], [peer + "/api/agents/w9%3Ap1/prompt", { text: "你好" }]]);
+
+  const controls = ["#keys", "#kbd-toggle", "#more-keys"].map($x);
+  for (const el of controls) E.body.appendChild(el);
+  await go("#/p/" + target.id);
+  assert.ok(controls.every((el) => el.hidden), "no terminal keys on desktop or phone");
+  assert.equal($x("#d-close").textContent, "关闭会话");
+  await send("继续 !hub1");
+  assert.deepEqual(sent().at(-1), ["/api/session/prompt", { target, input: { text: "继续 !hub1" } }]);
+  await send("/new");
+  assert.ok(told(rejected.error));
+  assert.equal($x("#input").value, "/new", "a rejected terminal command stays in the draft");
+  const beforeClose = sent().length;
+  E.ctx.confirm = () => assert.fail("no promise to kill native background processes");
+  assert.equal(await T.closeLiveSession({ pane: { ...native, pane_id: native.id, background: true }, archive: true }), false);
+  assert.ok(told("请先在当前会话里让 Codex 停止后台任务，再关闭会话。"));
+  assert.equal(sent().length, beforeClose);
+  E.ctx.confirm = () => true;
+  $x("#thread")._chatView.gone();
+  assert.equal($x("#gone").hidden, false);
+  T.receiveState({ ok: true, agents: [own, { ...native, binding: "new" }], shells: [] }, { render: true });
+  await settle();
+  assert.ok($x("#gone").hidden && $x("#thread")._chatView, "the same conversation reopened in another tab gets a new chat feed");
+  await go("#/p/w1%3Ap1");
+  assert.ok(controls.every((el) => !el.hidden), "a Herdr pane keeps its terminal keys");
+  assert.equal($x("#d-close").textContent, "关闭会话（结束后台进程）");
+  await T.closeLiveSession({ paneId: target.id });
+  assert.deepEqual(sent().at(-1), ["/api/session/close", { target: { ...target, binding: "new" }, input: {} }], "close the run without a workspace");
+  await go("#/p/" + target.id + "!hub1");
+  await send("对端 !hub1");
+  assert.deepEqual(sent().at(-1), [peer + "/api/agents/local-sid-c/prompt?binding=run-c", { text: "对端 !hub1" }]);
+  await T.closeLiveSession({ paneId: target.id + "!hub1" });
+  assert.deepEqual(sent().at(-1), [peer + "/api/panes/local-sid-c/close?binding=run-c", {}]);
 
   const W = { id: "wk-7", worker_run: "wk-7/run-3", name: "fix", kind: "claude", machine: "", pane_id: "", workspace_id: "", status: "working", ended: false };
   const n = sent().length;

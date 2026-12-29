@@ -106,8 +106,8 @@ assert.ok(html.includes('<div class="q">Pick a color?</div>') && html.includes("
 assert.deepEqual(buttons(html), ["No", "Esc 取消"]);
 
 // The to-do queue shows the same body and buttons, not the agent's reason alone.
-const env = { esc, tx, actsOf: () => ({ approve: true }), find: () => ({}), askShowing: (a) => a?.interaction?.id || "", askOptsHTML: T.askOptsHTML, askBodyHTML: T.askBodyHTML, readDialog: T.readDialog };
-const Q = load(env, ["renderPendingAskActions", "askQueueNote"]);
+const env = { esc, tx, actsOf: () => ({ approve: true }), find: (pane_id) => pane_id === "local-s" ? { pane_id, backend: "codex" } : { pane_id }, askShowing: (a) => a?.interaction?.id || "", askOptsHTML: T.askOptsHTML, askBodyHTML: T.askBodyHTML, readDialog: T.readDialog };
+const Q = load(env, ["renderPendingAskActions", "askQueueNote", "canViewTerminal"]);
 const row = (call, more) => Q.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { id: "d1", interaction: { id: "i1" }, choices, ...(call && { call }) }, ...more });
 const opts = (h) => h.match(/<button[^>]*data-choice[\s\S]*?<\/button>/g);
 assert.deepEqual(opts(row({ kind: "command", detail: "rm" })), opts(ask({ kind: "command", detail: "rm" })), "one look");
@@ -116,6 +116,8 @@ assert.ok(!row({ detail: "x" }).includes("可能不完整") && row({ detail: "x"
 assert.ok(row({ detail: "x", note: "Environment: build box\nDangerous rm" }).includes("<p>Environment: build box</p><p>Dangerous rm</p>"), "where it runs, and its warnings");
 assert.ok(row({ detail: "x", note: "⚠ It will block this request in 1:36, to avoid holding up" }).includes("<p>⚠ It will block this request</p>"), "no time left there, which would stand still");
 assert.ok(opts(row({ detail: "x" }, { sending: true })).every((b) => b.includes(" disabled")));
+assert.ok(row({ detail: "x" }).includes("data-term"), "a legacy terminal is still reachable");
+assert.ok(!row({ detail: "x" }, { paneId: "local-s" }).includes("data-term"), "a terminal-free session opens in chat");
 assert.match(extractFn("renderPendingBar"), /p\.asking\?\.call \? \{ \.\.\.p\.asking\.call, note: askQueueNote/, "an open queue is drawn again as these change");
 
 // A card names all its dialog shows, where the Hub told that; dialogs alike in their last lines only are two.
@@ -139,7 +141,7 @@ assert.deepEqual([sameDialog({ id: "a", key: "a/1" }, { id: "a", key: "a/2" }), 
   const now = { id: "d1", key: "d1/k1", interaction: { id: "i1" }, choices, call: { detail: "ls" } }, sent = [], said = [];
   const P = load({ ...env, pendingOpen: true, view: "", askSending: new Map(), ASK_SEND_HOLD_MS: 1, setTimeout: () => 0,
     todoAsks: () => ({ asks: [{ pane_id: "w1:p1", ask: now }] }), toast: (m) => said.push(m), askAnswerError: (e) => e.code, api: async (u, o) => { sent.push(o.body); } },
-    ["renderPendingAskActions", "askQueueNote", "answerAsk", "answerPendingAsk", "pqWrapClick"]);
+    ["renderPendingAskActions", "askQueueNote", "canViewTerminal", "answerAsk", "answerPendingAsk", "pqWrapClick"]);
   const drawn = P.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { ...now } });
   const at = (k) => new RegExp("data-ask-" + k + '="([^"]*)"').exec(drawn)[1].replace(/&#47;/g, "/");
   const rowEl = { dataset: { askPane: at("pane"), askId: at("id"), askInteraction: at("interaction") }, classList: { toggle: (c) => said.push(c) } };

@@ -23,9 +23,10 @@ vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 const claude = (perm) => ({ kind: "claude", status: "idle", run: ["opus", "high"], perm, actions: { model: "reopen", permissions: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] } });
 const codex = (perm) => ({ kind: "codex", status: "working", run: ["gpt", "high"], perm, actions: { model: "live", permissions: ["auto", "auto-review", "full-access"] } });
-async function pick(v, what) {
+async function pick(v, what, beforeChange) {
   Object.assign(c, { v, said: [], sent: [], toasts: [], view: "pane", current: "w1:p1" });
   vm.runInContext("syncRunPicks(find(), true)", c);
+  beforeChange?.();
   Object.assign(el("#d-run-" + what[0]), { value: what[1] }).on.change();
   await new Promise((r) => setImmediate(r));
   return [c.said.join(), JSON.stringify(c.sent)];
@@ -65,6 +66,9 @@ async function pick(v, what) {
 
   assert.deepEqual(await pick(codex("auto"), ["perm", "auto-review"]), ["", '[{"model":"","effort":"","permission":"auto-review"}]']);
   assert.equal(c.v.perm, "auto-review");
+  assert.deepEqual(await pick({ ...codex("auto"), backend: "codex" }, ["model", "gpt-x"], () => { c.v.perm = "custom"; }),
+    ["", '[{"model":"gpt-x","effort":"","permission":""}]'], "a stale permission picker must not override a custom profile");
+  assert.equal(c.v.perm, "custom");
   // Its row came anew while it was asked: the new one shows what was picked.
   c.asked = () => { c.v = codex("auto"); };
   await pick(codex("auto"), ["perm", "full-access"]);

@@ -38,10 +38,14 @@ type Ended struct {
 	Subscribers []string  `json:"subscribers,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	Unflushed   bool      `json:"unflushed,omitempty"`
-	CalicoBorn  bool      `json:"calico_born,omitempty"` // the conversation started in a Calico pane (Herdr.born)
+	CalicoBorn  bool      `json:"calico_born,omitempty"` // the conversation started here, in a pane or directly
 	Draft       string    `json:"draft,omitempty"`       // a fork put aside: the question it was forked at, as the chat view showed it
 	Session     string    `json:"session"`
 	Ended       time.Time `json:"ended"`
+	// LaunchBackend identifies a run this Hub opened without a pane.
+	LaunchBackend string `json:"launch_backend,omitempty"`
+	// PermissionInferred marks a displayed mode that must not be applied on resume.
+	PermissionInferred bool `json:"permission_inferred,omitempty"`
 	// SID: on the list's copies only (endedViews), the hub's record of the
 	// session and the ids it took in; never kept.
 	SID        string   `json:"sid,omitempty"`
@@ -376,6 +380,9 @@ func (s *Server) observeEndings(ctx context.Context, st PaneState, prev map[stri
 	now := map[string]bool{}
 	seenAt := time.Now()
 	for _, a := range st.Agents {
+		if a.ID != "" {
+			continue
+		}
 		// A pane this loop closed, in a list taken before the close however late
 		// it comes, shows its session in that time off, or none where a list
 		// since dropped its birth: it neither takes the entry back nor goes
@@ -440,12 +447,19 @@ func (s *Server) observeEndings(ctx context.Context, st PaneState, prev map[stri
 	maps.DeleteFunc(retry, func(_ string, at time.Time) bool { return !seenAt.Before(at) })
 	if a, ok := s.offDutyRelease(st, prev, retry, seenAt); ok {
 		rc, rcancel := context.WithTimeout(ctx, 20*time.Second)
-		if p := prev[a.PaneID]; s.releaseOffDuty(rc, a, p.Ended) {
+		if a.ID != "" {
+			if !s.releasePersonal(rc, a) {
+				retry[releaseKey(a)] = time.Now().Add(releaseRetry)
+			}
+		} else if p := prev[a.PaneID]; s.releaseOffDuty(rc, a, p.Ended) {
 			p.closed = *a.Updated
 		} else {
 			retry[releaseKey(a)] = time.Now().Add(releaseRetry)
 		}
 		rcancel()
+	}
+	if st.Error != "" { // only native sessions listed: no news of any pane
+		return false
 	}
 	for id, p := range prev {
 		if now[id] || !st.fresh(p.Machine, sourceHerdr) {
@@ -477,7 +491,7 @@ const releaseRetry = 2 * time.Minute
 
 // releaseKey names a's time off by when it last stopped working (Updated): a
 // send starts a new one (noteSent), which an earlier failed try never holds up.
-func releaseKey(a AgentView) string { return a.PaneID + " " + a.Updated.Format(time.RFC3339Nano) }
+func releaseKey(a AgentView) string { return a.routeID() + " " + a.Updated.Format(time.RFC3339Nano) }
 
 // offDutyRelease picks one of this Hub's own personal sessions off duty for
 // good (offForGood) to go to history: on this computer, idle or with its error
@@ -492,12 +506,12 @@ func (s *Server) offDutyRelease(st PaneState, prev map[string]*endingSeen, retry
 		inWS[v.WorkspaceID]++
 	}
 	for _, a := range st.Agents {
-		if p := prev[a.PaneID]; p == nil || !p.closed.IsZero() {
+		if p := prev[a.PaneID]; a.ID == "" && (p == nil || !p.closed.IsZero()) {
 			continue
 		}
-		if a.Duty == "off" && !a.Stale && !a.held && !a.Background && st.fresh(a.Machine, sourceNative) && a.Updated != nil && a.Machine == "" && a.Session != "" && inWS[a.WorkspaceID] == 1 &&
+		if a.Duty == "off" && !a.Stale && !a.held && !a.Background && (a.ID != "" || st.fresh(a.Machine, sourceNative) && inWS[a.WorkspaceID] == 1) && a.Updated != nil && a.Machine == "" && a.Session != "" &&
 			(a.Status == workerStatusIdle || a.Status == workerStatusError && (a.Seen || a.sideChat()) || a.Status == workerStatusDone && a.sideChat()) &&
-			!now.Before(retry[releaseKey(a)]) && s.seen.offForGood(a.PaneID, *a.Updated, s.dutyNow()) {
+			!now.Before(retry[releaseKey(a)]) && s.seen.offForGood(a.routeID(), *a.Updated, s.dutyNow()) {
 			return a, true
 		}
 	}
@@ -957,6 +971,9 @@ func (s *Server) paneEarlier(w http.ResponseWriter, r *http.Request) {
 // has none. No agent there: the 404 is written and ok is false.
 func (s *Server) paneTranscript(w http.ResponseWriter, r *http.Request) (tr *transcript, ok bool) {
 	id := r.PathValue("id")
+	if p := s.personalByID(id); p != nil {
+		return s.personalTranscript(*p), true
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var info struct {

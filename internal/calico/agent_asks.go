@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -109,6 +110,10 @@ func (s *Server) dropAsk(a *agentAsk) {
 
 // redraw gives pane's terminal a moment to take what ended off its screen.
 func (d *askDesk) redraw(s *Server, pane string) {
+	if strings.HasPrefix(pane, "local-") {
+		d.tell()
+		return
+	}
 	d.mu.Lock()
 	if d.redraws == nil {
 		d.redraws = map[string]int{}

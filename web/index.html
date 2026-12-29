@@ -725,12 +725,12 @@
             <button type="button" id="more-side" data-i18n="sidechat.title">侧边对话</button>
             <button type="button" id="more-keys" data-i18n="detail.kbdBtnTitle">按键</button>
             <button type="button" id="more-split" data-i18n="split.open">并排查看会话</button>
-            <button type="button" data-act="interrupt" data-i18n="detail.interruptBtn" data-i18n-title="worker.interruptTitle" title="发送 Ctrl-C 中断当前执行">中断 (Ctrl-C)</button>
+            <button type="button" data-act="interrupt" data-i18n="worker.interruptAria">中断当前执行</button>
             <button data-act="shell-here" data-i18n="detail.shellHere">在这个目录开个终端</button>
             <button data-act="copy" data-i18n="detail.copyPaneId">复制 pane ID</button>
             <hr>
             <button data-act="archive" id="d-archive" data-i18n="wrap.archive" hidden>关闭并归档会话</button>
-            <button data-act="close" class="danger" data-i18n="detail.closeWs">关闭会话（结束后台进程）</button>
+            <button id="d-close" data-act="close" class="danger" data-i18n="detail.closeWs">关闭会话（结束后台进程）</button>
           </div>
         </div>
       </header>
@@ -785,7 +785,7 @@
             <select id="d-run-perm" data-pick="chip" data-i18n-pick-title="detail.runPermTitle" data-i18n-title="detail.runPermTitle" data-title="权限模式" title="权限模式" hidden></select>
             <span class="spacer"></span>
             <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-            <button type="button" class="send" id="d-stop" data-act="interrupt" data-i18n-aria="worker.interruptTitle" data-i18n-title="worker.interruptTitle" title="发送 Ctrl-C 中断当前执行" aria-label="发送 Ctrl-C 中断当前执行" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
+            <button type="button" class="send" id="d-stop" data-act="interrupt" data-i18n-aria="worker.interruptAria" data-i18n-title="worker.interruptAria" title="中断当前执行" aria-label="中断当前执行" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
           </div>
         </div>
         <div class="session-env">

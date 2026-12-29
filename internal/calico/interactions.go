@@ -371,7 +371,9 @@ func (l *askLedger) settle(id, answer, why string, now time.Time) {
 // showAsks is askLedger.show on the run pane has now.
 func (s *Server) showAsks(pane, source string, seen []askSeen, whole bool, ended func(*askRec) string) []Interaction {
 	var sid, binding string
-	if e, _ := s.boundAs(commandTarget{PaneID: pane}); e != nil { // a copy: retarget writes its sid in place
+	if p := s.personalByID(pane); p != nil {
+		sid, binding = p.SID, p.Binding
+	} else if e, _ := s.boundAs(commandTarget{PaneID: pane}); e != nil { // a copy: retarget writes its sid in place
 		sid, binding = e.sid, e.binding
 	}
 	return s.asks.show(pane, sid, binding, source, seen, whole, ended, time.Now())
@@ -396,6 +398,9 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 		return s.agentDialog(pane, a), true
 	}
 	s.asks.leave(pane, askAgent, askElsewhere, time.Now()) // its agent let go of it, and not for an answer from here
+	if strings.HasPrefix(pane, "local-") {
+		return nil, true
+	}
 	switch m, tells, live := s.bridgeOf(pane, kind); {
 	case live:
 		s.asks.leave(pane, askScreen, askGone, time.Now())
@@ -458,6 +463,9 @@ func (s *Server) dialogNow(ctx context.Context, pane, kind string) (*Approval, e
 
 // paneKind is pane's agent kind as the Hub last listed it, or started it.
 func (s *Server) paneKind(pane string) string {
+	if p := s.personalByID(pane); p != nil {
+		return p.Kind
+	}
 	if k := s.samples.kindOf(pane); k != "" {
 		return k
 	}
@@ -629,7 +637,7 @@ var askUnconfirmed = &askError{status: 202, msg: "回答已送到终端，还没
 // keys; a question that takes text (takesText), its text (typeAnswer). It
 // returns the choice made.
 func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick askPick, current func() bool) (Choice, error) {
-	if s.samples.stale(machineOf(pane)) {
+	if !strings.HasPrefix(pane, "local-") && s.samples.stale(machineOf(pane)) {
 		return Choice{}, &askError{status: 409, msg: "这个会话现在不能这样操作，刷新后再试", extra: map[string]any{"code": "action_unavailable"}}
 	}
 	unlock, err := s.lockPane(ctx, pane)
@@ -744,7 +752,9 @@ func noChoice(a Approval, named string) error {
 // called again.
 func (s *Server) lockPane(ctx context.Context, pane string) (unlock func(), err error) {
 	t := commandTarget{PaneID: pane}
-	if e, _ := s.boundAs(t); e != nil {
+	if p := s.personalByID(pane); p != nil {
+		t.SID = p.SID
+	} else if e, _ := s.boundAs(t); e != nil {
 		t.SID = e.sid
 	}
 	if unlock, err = s.commands.lock(ctx, t.lockKeys()); err != nil {

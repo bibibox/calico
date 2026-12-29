@@ -437,6 +437,7 @@ type ctxReport struct {
 // showing right now (progress, or the question it is blocked on).
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	binding := r.URL.Query().Get("binding")
 	sse, ok := newSSE(w)
 	if !ok {
 		return
@@ -526,9 +527,28 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			var info struct {
 				Agent agentDetail `json:"agent"`
 			}
-			err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info)
+			p := s.personalByID(id)
+			var err error
+			if strings.HasPrefix(id, "local-") {
+				if p == nil || binding != "" && binding != p.Binding {
+					cancel()
+					send("gone", map[string]any{"error": "会话已关闭或更换"})
+					return
+				}
+				binding = p.Binding
+			} else {
+				err = s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info)
+			}
 			kind, status = "", "shell"
-			if err == nil && info.Agent.Agent != nil {
+			if p != nil {
+				kind, status = p.Kind, p.Status
+				if len(s.nativeCodexQuestions(id)) > 0 {
+					status = workerStatusBlocked
+				}
+				if tr == nil {
+					tr = s.personalTranscript(*p)
+				}
+			} else if err == nil && info.Agent.Agent != nil {
 				kind, status = *info.Agent.Agent, info.Agent.Status
 				lastKind = kind
 				// herdr says "idle" while a startup dialog is up (Codex's hooks
@@ -562,7 +582,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			silenced, displayStatus, waitsFor := false, status, ""
-			if s.sup != nil {
+			if s.sup != nil && p == nil {
 				obs := liveAgent{Pane: id, Name: deref(info.Agent.Name), Status: status}
 				if session := info.Agent.Session; session != nil {
 					obs.Session = sessionID(session.Kind, session.Value)
@@ -597,7 +617,11 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			meta := kind + "|" + status + "|" + boolStr(tr != nil)
 			if meta != lastMeta {
 				lastMeta = meta
-				if !send("meta", map[string]any{"kind": kind, "status": status, "structured": tr != nil}) {
+				detail := map[string]any{"kind": kind, "status": status, "structured": tr != nil}
+				if p != nil {
+					detail["binding"], detail["session"] = binding, p.Session
+				}
+				if !send("meta", detail) {
 					cancel()
 					return
 				}
@@ -605,6 +629,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			var detectRead bool
 			var detectText string
 			readDetection := func() (string, bool) {
+				if p != nil {
+					return "", false
+				}
 				if detectRead {
 					return detectText, true
 				}
@@ -621,6 +648,14 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				if !flushTranscript() {
 					cancel()
 					return
+				}
+			} else if p != nil {
+				if lastAgentLogSig == "" {
+					lastAgentLogSig = "ready"
+					if !send("log", map[string]any{"ready": true}) {
+						cancel()
+						return
+					}
 				}
 			} else if kind != "" {
 				// Known agent/worker without a structured transcript yet: if the
@@ -723,7 +758,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if status != "shell" && s.threads.waits(id) {
+			if p != nil && len(s.threads.waiting(p.Session)) != 0 || p == nil && status != "shell" && s.threads.waits(id) {
 				live["send_now"] = true
 			}
 			if status == "working" && err == nil && info.Agent.Agent != nil {

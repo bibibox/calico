@@ -46,9 +46,9 @@ func (s *Server) markPaneTransitions(st *PaneState, prev *PaneState, worked map[
 	for i := range st.Agents {
 		a := &st.Agents[i]
 		a.Transition, a.TransitionID = "", transitionIDNone
-		p := before[a.PaneID]
+		p := before[a.routeID()]
 		if a.life != nil && a.life.over || p != nil && anotherRun(p, a) {
-			delete(worked, a.PaneID)
+			delete(worked, a.routeID())
 			p = nil
 		}
 		if p == nil {
@@ -60,10 +60,10 @@ func (s *Server) markPaneTransitions(st *PaneState, prev *PaneState, worked map[
 		kind := ""
 		switch {
 		case a.Stale:
-		case worked[a.PaneID] && (fg == workerStatusDone || fg == workerStatusIdle):
+		case worked[a.routeID()] && (fg == workerStatusDone || fg == workerStatusIdle):
 			kind, same = transitionDone, false // a round begun and ended between two lists, however alike they look
 		case !same:
-			kind = paneTransition(p, a, askedBefore[a.PaneID], asked[a.PaneID])
+			kind = paneTransition(p, a, askedBefore[a.routeID()], asked[a.routeID()])
 		}
 		switch {
 		case same:
@@ -100,7 +100,7 @@ func paneTransition(p, a *AgentView, askedBefore, asked bool) string {
 func agentsByPane(st *PaneState) map[string]*AgentView {
 	m := make(map[string]*AgentView, len(st.Agents))
 	for i := range st.Agents {
-		m[st.Agents[i].PaneID] = &st.Agents[i]
+		m[st.Agents[i].routeID()] = &st.Agents[i]
 	}
 	return m
 }

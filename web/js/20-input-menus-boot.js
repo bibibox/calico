@@ -112,6 +112,7 @@
       return prompt ? await promptAgentPane(c, text, here, opId) : await sessionCommand(c, "text", { text, enter: true }, opId);
     } catch (err) {
       if (err.code === "input_pending" || !err.message.includes("blocked")) throw err;
+      if (!acts.terminal) throw Object.assign(err, { message: tx("detail.blockedSendErr", "agent 正在等你确认，先处理上面的确认卡片") });
       const scope = (wdDrawer && !wdDrawer.hidden && wdPaneId === paneId) ? "wd" : "detail";
       throw Object.assign(makeBlockedSendError(scope, paneId), { status: err.status, code: err.code, data: err.data, delivery: err.delivery });
     }
@@ -2432,16 +2433,22 @@
     const managedWorker = !!(supW && !supW.ended && (!v || !v.hub));
     const workerName = managedWorker ? (supW.name || workerHint) : "";
     const wsId = String(v?.workspace_id || opts.workspaceId || (managedWorker ? (supW?.workspace_id || "") : "")).trim();
-    if (!managedWorker && !(v && wsId)) return false; // a close names its pane's run, a stop the worker's
-    const key = managedWorker ? ("w:" + workerName) : ("ws:" + wsId);
+    if (!managedWorker && !(v && (wsId || (v.backend && v.id)))) return false;
+    const key = managedWorker ? ("w:" + workerName) : wsId ? ("ws:" + wsId) : ("run:" + v.pane_id);
     const cmd = managedWorker ? stopCmd(supW) : paneCmd(v);
     if (closingSessionKeys.has(key)) return false;
+    const stopBackground = () => toast(tx("detail.closeRunBackground", "请先在当前会话里让 Codex 停止后台任务，再关闭会话。"), "attn");
+    if (v?.backend && v.background) {
+      stopBackground();
+      return false;
+    }
 
     const displayName = v
       ? (v.is_agent ? title(v) : (v.workspace_label || wsId || base(tilde(v.cwd))))
       : (workerDisplayName(supW) || workerName || wsId);
     const away = opts.archive && !managedWorker && v?.session && !v.hub ? { kind: v.kind, machine: v.machine || "", session: v.session } : null;
-    if (!await askUser({ icon: "close", danger: true, text: [tx("detail.closeWsNote", "里面的后台进程会被结束。") + (away ? tx("detail.archiveKeeps", "对话会保留，可以在「按项目」的会话筛选里找到「已归档」来恢复。") : "")], ...(managedWorker
+    const note = v?.backend ? "" : tx("detail.closeWsNote", "里面的后台进程会被结束。");
+    if (!await askUser({ icon: "close", danger: true, text: [note + (away ? tx("detail.archiveKeeps", "对话会保留，可以在「按项目」的会话筛选里找到「已归档」来恢复。") : "")].filter(Boolean), ...(managedWorker
       ? { title: tx("worker.stopSessionConfirm", "停止任务「{name}」并关闭会话？", { name: displayName }), ok: tx("worker.stopSessionOk", "停止并关闭") }
       : away ? { title: tx("detail.archiveWsConfirm", "关闭并归档会话「{name}」？", { name: displayName }), ok: tx("detail.archiveWsOk", "关闭并归档") }
       : { title: tx("detail.closeWsConfirm", "关闭会话「{name}」？", { name: displayName }), ok: tx("detail.closeWsOk", "关闭会话") }) })) return false;
@@ -2452,6 +2459,7 @@
       const targetPaneId = v?.pane_id || paneHint || supW?.pane_id || "";
       const matchClosed = (a) => {
         if (!a) return false;
+        if (v?.backend) return a.pane_id === targetPaneId && a.binding === v.binding;
         if (wsId && a.workspace_id && a.workspace_id === wsId) return true;
         if (targetPaneId && a.pane_id && a.pane_id === targetPaneId) return true;
         if (managedWorker && workerName && !a.hub && a.name === workerName) return true;
@@ -2491,7 +2499,7 @@
         closeWorkerDrawer();
       }
       const detailMatches = view === "pane" && current && (
-        (targetPaneId && current === targetPaneId) ||
+        (targetPaneId && current === targetPaneId && (!v?.backend || !find(current))) ||
         (wsId && !find(current))
       );
       if (detailMatches) {
@@ -2504,7 +2512,8 @@
         : tx("detail.closedToast", "已关闭会话「{name}」", { name: displayName }));
       return true;
     } catch (err) {
-      toast(err.message, "attn");
+      if (err.code === "background_running") stopBackground();
+      else toast(err.message, "attn");
       return false;
     } finally {
       closingSessionKeys.delete(key);
@@ -2843,7 +2852,7 @@
           if (opts.signedIn || (await restoreSessionState()) !== "ok") throw Object.assign(new Error("unauthorized"), { status: 401 });
           return launchEarly(body, url, { ...opts, signedIn: true });
         }
-        const data = await res.json().catch(() => ({}));
+        const data = liveSessionView(await res.json().catch(() => ({})));
         if (isGatewayAuth(res, data)) throw gatewayAuthError(res);
         if (isHubLost(res, data)) throw hubLostAnswer(res, data);
         if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, code: data.code, data });
@@ -2862,15 +2871,15 @@
       }
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      return JSON.parse(line);
+      return liveSessionView(JSON.parse(line));
     };
     // A delivery's answer broken off before its pane was named: it may be starting all the same (unknown).
     const first = op ? await next().catch(() => null) : await next();
     if (!first?.pane_id) throw lost();
     const pane = first.pane_id, task = String(body.prompt || "").trim(), key = noteLaunch(first), as = opts.stub || body;
     const echo = !!opts.echo;
-    const stub = { pane_id: pane, workspace_id: first.workspace_id, sid: first.sid || "", binding: first.binding, kind: as.kind, name: body.name || "", cwd: first.cwd || as.cwd || "", machine: "",
-      is_agent: true, status: "starting", actions: { read: true, terminal: true, interrupt: true, approve: true, send: "prompt", echo } };
+    const stub = { pane_id: pane, workspace_id: first.workspace_id, id: first.id, backend: first.backend, sid: first.sid || "", binding: first.binding, kind: as.kind, name: body.name || "", cwd: first.cwd || as.cwd || "", machine: "",
+      is_agent: true, status: "starting", actions: { read: true, terminal: !first.backend, interrupt: true, approve: true, send: "prompt", echo } };
     let settle = null;
     launchingPanes.add(pane);
     launchStubs.set(pane, stub);

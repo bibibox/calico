@@ -97,7 +97,7 @@ type sessionObs struct {
 // round whatever background work runs on, and reading it moves nothing; an
 // error read (Seen) still ends it, quietly.
 func (s *Server) paneObs(a AgentView) sessionObs {
-	o := sessionObs{pane: a.PaneID, instant: true}
+	o := sessionObs{pane: a.routeID(), instant: true}
 	switch a.foregroundStatus() {
 	case workerStatusWorking, workerStatusWaiting, workerStatusRetrying:
 		o.phase = sessionPhaseWork
@@ -106,9 +106,9 @@ func (s *Server) paneObs(a AgentView) sessionObs {
 			o.phase = sessionPhaseConfirm
 		}
 	case workerStatusDone, workerStatusIdle:
-		o.phase, o.end = sessionPhaseDone, s.seen.endedAt(a.PaneID)
+		o.phase, o.end = sessionPhaseDone, s.seen.endedAt(a.routeID())
 	case workerStatusError:
-		o.phase, o.end, o.seen = sessionPhaseError, s.seen.endedAt(a.PaneID), a.Seen
+		o.phase, o.end, o.seen = sessionPhaseError, s.seen.endedAt(a.routeID()), a.Seen
 	}
 	return o
 }
@@ -183,13 +183,13 @@ func (s *Server) watchSessionReminders(st PaneState, worked map[string]bool) {
 	for _, a := range st.Agents {
 		k := newSessionKey(a.Kind, a.Session, a.Machine)
 		if _, dup := obs[k]; a.IsAgent && a.Session != "" && want[k] && !dup {
-			if a.Stale || !st.fresh(a.Machine, sourceNative) {
+			if a.Stale || a.ID == "" && !st.fresh(a.Machine, sourceNative) {
 				held[k] = true
 				continue
 			}
 			o := s.paneObs(a)
 			if o.phase == sessionPhaseConfirm {
-				switch ask, ok := asks[a.PaneID]; {
+				switch ask, ok := asks[a.routeID()]; {
 				case !ok:
 					o.phase = "" // the menu is gone: no rest yet, still armed
 				case questionDialog(ask):
@@ -197,8 +197,8 @@ func (s *Server) watchSessionReminders(st PaneState, worked map[string]bool) {
 				}
 			}
 			obs[k] = o
-			if worked[a.PaneID] && o.phase != sessionPhaseWork {
-				between[k] = sessionObs{phase: sessionPhaseWork, pane: a.PaneID, instant: true}
+			if worked[a.routeID()] && o.phase != sessionPhaseWork {
+				between[k] = sessionObs{phase: sessionPhaseWork, pane: a.routeID(), instant: true}
 			}
 		}
 	}

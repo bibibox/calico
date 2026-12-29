@@ -351,7 +351,7 @@ func (s *Server) personalRows(panes []AgentView, ext []*External, ended []*Ended
 			candidateStatus(a.Status), true, a.Stale)
 	}
 	for _, e := range ext {
-		if !calicoExternal(e, owned, born) {
+		if !s.calicoExternal(e, owned, born) {
 			add("", "", false, SessionRef{Title: e.Title, Kind: e.Kind, Session: e.Session, Machine: e.Machine, Cwd: e.Cwd}, lastActive(e),
 				candidateStatus(e.Status), e.Live, e.Stale)
 		}

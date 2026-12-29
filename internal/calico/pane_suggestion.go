@@ -41,6 +41,13 @@ var suggestionReqs atomic.Uint64
 // claude or other) and the step that stopped it: "" when it got an answer,
 // which may be empty.
 func (s *Server) nextLineSuggestion(ctx context.Context, id string) (text, kind, why string) {
+	if p := s.personalByID(id); p != nil {
+		if p.Status != workerStatusIdle && p.Status != workerStatusDone {
+			return "", p.Kind, "busy"
+		}
+		text, why = s.codexSuggestion(ctx, p.Session)
+		return text, p.Kind, why
+	}
 	if s.node || !isHubLocalPane(id) {
 		return "", "", "remote"
 	}

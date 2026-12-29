@@ -95,12 +95,21 @@ func codexResumeID(args []string) string {
 	return ""
 }
 
-// locateTmuxCodex returns false when ordinary directory-based discovery is safe.
-func (s *Server) locateTmuxCodex(e *External, p *proc, title string, names map[string]string, sharedDir bool) bool {
+// A resume argument is stronger evidence than a recent write in the
+// terminal's directory, including when resuming Calico history elsewhere.
+func (s *Server) locateResumedCodex(e *External, p *proc) bool {
 	if id := codexResumeID(p.args); id != "" {
 		e.Session = id
 		e.path, e.format = s.findTranscript("codex", "id", id, "", "")
 		e.Title = s.codexThreadName(id)
+		return true
+	}
+	return false
+}
+
+// locateTmuxCodex returns false when ordinary directory-based discovery is safe.
+func (s *Server) locateTmuxCodex(e *External, p *proc, title string, names map[string]string, sharedDir bool) bool {
+	if s.locateResumedCodex(e, p) {
 		return true
 	}
 	if id := names[title]; len(id) == 36 && uuidRe.MatchString(id) {

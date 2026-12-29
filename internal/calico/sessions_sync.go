@@ -117,7 +117,7 @@ func nextStateFrame(prev *stateFrame, st *PaneState) *stateFrame {
 		}
 		start := len(raw)
 		raw = append(raw, p...)
-		id := st.Agents[i].PaneID
+		id := st.Agents[i].routeID()
 		if _, dup := f.agents[id]; dup {
 			keyed = false
 		}

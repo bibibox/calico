@@ -15,11 +15,13 @@
   function bareId(s, k) {
     return k && s?.endsWith("!" + k) ? s.slice(0, -k.length - 1) : s || "";
   }
-  // A pane (the state's agents and shells) and the worker run it names: w as given (the Worker drawer's, null for
+  // A live session. A terminal-backed one may name a worker run: w as given (the Worker drawer's, null for
   // none), else the one live on it now (liveWorkerOf). A linked Hub's names none.
   function paneCmd(v, w = liveWorkerOf(v)) {
     if (!v) return null;
     const k = v.hub;
+    if (v.backend && v.id) return { hub: rowHub(v), backend: v.backend,
+      target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), id: v.id } };
     return { hub: rowHub(v), target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), pane_id: bareId(v.pane_id, k),
       workspace_id: bareId(v.workspace_id, k), terminal_id: v.terminal_id, ...(!k && w && { worker_id: w.id, worker_run: w.worker_run }) } };
   }
@@ -89,7 +91,11 @@
     }, (err) => { throw Object.assign(err instanceof Error ? err : new Error(String(err)), { delivery: deliveryOf(err) }); });
   }
   // A linked Hub's: its public API, as any client of it asks. Forks, stops and early reopening are this Hub's own.
-  function peerCommand({ target: t, row }, action, input) {
+  function peerCommand({ target: t, row, backend }, action, input) {
+    if (backend) {
+      const path = action === "prompt" ? `/api/agents/${encodeURIComponent(t.id)}/prompt` : paneURL(t.id, action);
+      return [path + "?binding=" + encodeURIComponent(t.binding), input];
+    }
     const x = (rest) => `/api/external/${encodeURIComponent(t.id)}/${rest}`;
     switch (action) {
       case "prompt": return [`/api/agents/${encodeURIComponent(t.pane_id)}/prompt`, input];

@@ -40,6 +40,10 @@ func (s *Server) externalCommand(w http.ResponseWriter, r *http.Request, action 
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "action_unavailable", "error": "这个会话现在不能从这里这样操作"})
 		return
 	}
+	if p := s.personalByID(personalID(e.SID)); p != nil {
+		writeJSON(w, 409, p.alreadyRunning())
+		return
+	}
 	if pane, binding := s.sessionWriter(e.SID, ""); pane != "" && action != "reveal" {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "session_live", "pane_id": pane, "sid": e.SID, "binding": binding, "error": "这个会话已经在运行"})
 		return

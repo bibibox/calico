@@ -33,6 +33,8 @@ func (s *Server) serveCodexAsks(ctx context.Context) error {
 	s.threads.mu.Lock()
 	s.threads.said = make(chan struct{}, 1)
 	s.threads.mu.Unlock()
+	s.native.ctx = ctx
+	go s.reclaimNativeCodex(ctx)
 	go s.watchCodexAsks(ctx)
 	return nil
 }
@@ -91,15 +93,7 @@ func (s *Server) followCodexAsks(ctx context.Context, sock string, tick <-chan t
 		return
 	}
 	defer conn.close()
-	heard := make(chan codexHeard, codexAsksHeard)
-	conn.hear(func(id json.RawMessage, method string, params json.RawMessage) {
-		select {
-		case heard <- codexHeard{id, method, params}:
-		default: // some would be missed: over, and the next connection is told all of them
-			cancel()
-		}
-	})
-	f := codexFollow{s: s, conn: conn, over: cancel, joined: map[string]string{}, open: map[string]*agentAsk{}, asked: map[string]*codexAsk{}, edits: map[string]string{}, writing: map[string]int{}}
+	f := s.newCodexFollow(conn, cancel, codexAsksHeard)
 	f.unsubscribe = func(thread string) {
 		defer time.AfterFunc(codexAsksCall, cancel).Stop()
 		conn.notify("thread/unsubscribe", map[string]any{"threadId": thread})
@@ -115,7 +109,7 @@ func (s *Server) followCodexAsks(ctx context.Context, sock string, tick <-chan t
 				again = true
 			case <-said:
 				again = true
-			case m := <-heard:
+			case m := <-f.heard:
 				if !f.take(m) {
 					return
 				}
@@ -124,7 +118,22 @@ func (s *Server) followCodexAsks(ctx context.Context, sock string, tick <-chan t
 	}
 }
 
+func (s *Server) newCodexFollow(conn *codexRPC, cancel context.CancelFunc, capacity int) *codexFollow {
+	heard := make(chan codexHeard, capacity)
+	conn.hear(func(id json.RawMessage, method string, params json.RawMessage) {
+		select {
+		case heard <- codexHeard{id, method, params}:
+		default: // some would be missed: over, and the next connection is told all of them
+			cancel()
+		}
+	})
+	return &codexFollow{heard: heard, s: s, conn: conn, over: cancel, joined: map[string]string{}, open: map[string]*agentAsk{}, asked: map[string]*codexAsk{}, edits: map[string]string{}, writing: map[string]int{}}
+}
+
 type codexFollow struct {
+	heard  <-chan codexHeard
+	native *nativeCodexRun
+
 	s           *Server
 	conn        *codexRPC
 	over        context.CancelFunc // ends the connection
@@ -163,15 +172,19 @@ func (f *codexFollow) join() bool {
 				delete(f.joined, thread)
 				continue
 			}
-			// Taken before it was joined, that would not be heard.
-			if sent := f.s.threads.waiting(thread); len(sent) > 0 {
-				if left, err := f.conn.untaken(thread, sent); err == nil {
-					f.s.threads.settled(thread, slices.DeleteFunc(sent, func(m codexSent) bool { return slices.Contains(left, m) })...)
-				}
-			}
+			f.reconcileSent(thread)
 		}
 	}
 	return true
+}
+
+// An item taken while disconnected has no item/started to hear on rejoin.
+func (f *codexFollow) reconcileSent(thread string) {
+	if sent := f.s.threads.waiting(thread); len(sent) > 0 {
+		if left, err := f.conn.untaken(thread, sent); err == nil {
+			f.s.threads.settled(thread, slices.DeleteFunc(sent, func(m codexSent) bool { return slices.Contains(left, m) })...)
+		}
+	}
 }
 
 // leave leaves the joined threads which picks, with their requests.
@@ -195,7 +208,9 @@ func (f *codexFollow) leave(which func(thread string) bool) {
 		maps.DeleteFunc(f.edits, func(key, _ string) bool { return strings.HasPrefix(key, codexAskKey(thread, "")) })
 		maps.DeleteFunc(f.writing, func(key string, _ int) bool { return strings.HasPrefix(key, codexAskKey(thread, "")) })
 		delete(f.joined, thread)
-		f.unsubscribe(thread)
+		if f.unsubscribe != nil {
+			f.unsubscribe(thread)
+		}
 	}
 }
 
@@ -205,8 +220,9 @@ func (f *codexFollow) take(m codexHeard) bool {
 		return false
 	}
 	var p struct {
-		Thread  string          `json:"threadId"`
-		Request json.RawMessage `json:"requestId"`
+		Thread  string            `json:"threadId"`
+		Status  codexThreadStatus `json:"status"`
+		Request json.RawMessage   `json:"requestId"`
 		codexAskParams
 		Questions []codexAskedQuestion `json:"questions"`
 		Delta     string               `json:"delta"`
@@ -234,7 +250,15 @@ func (f *codexFollow) take(m codexHeard) bool {
 	if pane == "" {
 		return true
 	}
-	here := func() bool { return f.s.codexPaneThreads()[p.Thread] == pane }
+	here := func() bool {
+		if f.native != nil {
+			return f.s.native.current(p.Thread) == f.native
+		}
+		return f.s.codexPaneThreads()[p.Thread] == pane
+	}
+	if f.native != nil && here() {
+		f.native.event(f.s, p.Thread, m.method, p.Status, p.Turn.Status)
+	}
 	switch m.method {
 	case "item/started":
 		switch p.Item.Type {
@@ -273,7 +297,7 @@ func (f *codexFollow) take(m codexHeard) bool {
 		if p.Turn.Status != "completed" { // stopped: its log has none of what it was writing
 			f.s.writings.over(pane, p.Thread)
 		}
-	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
+	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", codexMCPRequest:
 		key := codexAskKey(p.Thread, string(m.id))
 		if f.open[key] != nil {
 			return true
@@ -286,10 +310,30 @@ func (f *codexFollow) take(m codexHeard) bool {
 		if isEdit {
 			edit = f.edits[codexAskKey(p.Thread, p.ItemID)]
 		}
-		if isEdit && edit == "" || !isEdit && p.Command == "" && p.Network == nil { // what for is not told: its terminal's dialog says
-			return true
-		}
+		permissions := m.method == "item/permissions/requestApproval"
 		a := p.ask(isEdit, edit)
+		switch {
+		case m.method == codexMCPRequest:
+			if f.native == nil {
+				return true
+			}
+			a.elicitation(m.params)
+		case permissions:
+			if f.native == nil {
+				return true // a pane's own dialog handles these
+			}
+			a.call = askCall{Kind: askTool, What: "Codex", Ask: "允许本轮使用这些权限？", Reason: p.Reason, Detail: string(p.Permissions), Note: a.call.Note}
+			a.choices = []agentChoice{{Choice{Label: "仅允许本轮", Act: askAllow}, p.Permissions}, {Choice{Label: "拒绝", Act: askRefuse}, struct{}{}}}
+			a.refuse = func() any { return struct{}{} }
+		case isEdit && edit == "" || !isEdit && p.Command == "" && p.Network == nil:
+			// After a reconnect an edit can lack the original item/started.
+			// A pane can show the diff itself. Never offer blind approval.
+			if f.native == nil {
+				return true
+			}
+			a.call.Detail = "Codex 未返回完整的操作内容。请拒绝后让它重新发起。"
+			a.choices = []agentChoice{{Choice{Label: "拒绝", Act: askRefuse}, "cancel"}}
+		}
 		a.pane = pane
 		a.answer = func(ctx context.Context, reply any) error {
 			if !here() {
@@ -297,13 +341,19 @@ func (f *codexFollow) take(m codexHeard) bool {
 			}
 			ctx, cancel := context.WithTimeout(ctx, codexAsksCall)
 			defer cancel()
+			if m.method == codexMCPRequest {
+				return f.conn.reply(ctx, m.id, reply)
+			}
+			if permissions {
+				return f.conn.reply(ctx, m.id, map[string]any{"permissions": reply, "scope": "turn"})
+			}
 			return f.conn.reply(ctx, m.id, map[string]any{"decision": reply})
 		}
 		f.open[key] = a
 		f.s.desk.put(a)
 	case codexAskMethod:
 		key := codexAskKey(p.Thread, string(m.id))
-		if f.asked[key] != nil || !f.s.herdr.Born(pane) { // a worker's or the router's is answered off its screen
+		if f.asked[key] != nil || f.native == nil && !f.s.herdr.Born(pane) { // a worker's or the router's is answered off its screen
 			return true
 		}
 		if !here() {
@@ -331,12 +381,69 @@ func (f *codexFollow) take(m codexHeard) bool {
 			delete(f.open, key)
 			f.s.dropAsk(a)
 		}
+	default:
+		// Answer only requests for this subscription. A shared daemon
+		// can notify us about threads belonging to a different client.
+		if f.native != nil && here() && len(m.id) > 0 && string(m.id) != "null" {
+			return f.conn.unsupportedRequest(m.id, m.method) == nil
+		}
 	}
 	return true
 }
 
+const codexMCPRequest = "mcpServer/elicitation/request"
+
+// MCP approvals are empty forms or a single boolean. A challenge, a URL,
+// or a form needing other input cannot be confirmed on a two-button card.
+func (a *agentAsk) elicitation(raw json.RawMessage) {
+	var p struct {
+		Server  string `json:"serverName"`
+		Mode    string `json:"mode"`
+		Message string `json:"message"`
+		Meta    struct {
+			Tool   string          `json:"tool_name"`
+			Params json.RawMessage `json:"tool_params"`
+		} `json:"_meta"`
+		Schema struct {
+			Type       string                                               `json:"type"`
+			Properties map[string]struct{ Type, Title, Description string } `json:"properties"`
+			Required   []string                                             `json:"required"`
+		} `json:"requestedSchema"`
+	}
+	err := json.Unmarshal(raw, &p)
+	a.call = askCall{Kind: askTool, What: "MCP · " + p.Server, Ask: "允许这次 MCP 请求？", Detail: p.Message}
+	if p.Meta.Tool != "" {
+		a.call.What += " · " + p.Meta.Tool
+	}
+	if len(p.Meta.Params) > 0 {
+		a.call.Detail += "\n" + string(p.Meta.Params)
+	}
+	a.refuse = func() any { return map[string]any{"action": "cancel"} }
+	a.choices = []agentChoice{{Choice{Label: "拒绝", Act: askRefuse}, map[string]any{"action": "decline"}}}
+	a.call.Note = "此请求需要额外输入或验证，当前只能拒绝。"
+	if err != nil || p.Message == "" || p.Server == "" || p.Mode != "form" || p.Schema.Type != "object" || p.Schema.Properties == nil {
+		return
+	}
+	content := map[string]bool{}
+	for name, field := range p.Schema.Properties {
+		if field.Type != "boolean" || len(p.Schema.Properties) != 1 {
+			return
+		}
+		a.call.Detail += "\n" + name + " = true · " + cmp.Or(field.Title, field.Description, name)
+		content[name] = true
+	}
+	for _, required := range p.Schema.Required {
+		if !content[required] {
+			return
+		}
+	}
+	a.call.Note = ""
+	a.choices = slices.Insert(a.choices, 0, agentChoice{Choice{Label: "仅允许这一次", Act: askAllow}, map[string]any{"action": "accept", "content": content}})
+}
+
 // codexAskParams is what the daemon says of a request for leave.
 type codexAskParams struct {
+	Permissions json.RawMessage   `json:"permissions"`
 	ItemID      string            `json:"itemId"`
 	Reason      string            `json:"reason"`
 	Command     string            `json:"command"`

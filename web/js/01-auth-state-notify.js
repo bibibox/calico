@@ -400,6 +400,11 @@
   // linked Hub is reachable this moment.
   const NO_ACTS = Object.freeze({});
   function actsOf(o) { return o?.actions || NO_ACTS; }
+  // An older Hub lists terminal panes without an actions object. This is for viewing only:
+  // keystrokes still require an explicit terminal action.
+  function canViewTerminal(v) {
+    return !!(v?.actions?.terminal || (v?.pane_id && !v.backend && !v.actions));
+  }
   // A linked Hub's lists come straight from it (tagState, 00a's composeSessionRows), maybe from a Calico that judges
   // nothing. Its rows get their actions here, from what their own fields declare and only what this page always did
   // through that Hub (routeReq): a pane's agent, or a shell ("shell": listed among its shells, else one it says is
@@ -441,9 +446,9 @@
 
   // ───────────────────────────── live state (00a's projections: localState, state)
   function tagState(s, h, online) {
-    const k = h.key, live = online && s.ok !== false;
+    const k = h.key;
     // Away, or its list failing: its panes only read; nothing goes through a Hub not there.
-    const fix = (a, list) => ({ ...a, hub: k, pane_id: tagged(a.pane_id, k), machine: tagged(a.machine, k),
+    const fix = (a, list, live = online && (s.ok !== false || !!a.backend)) => ({ ...a, hub: k, pane_id: tagged(liveSessionId(a), k), machine: tagged(a.machine, k),
       actions: peerActions(list, live ? a : { ...a, stale: true }), ...(live ? null : { stale: true }),
       workspace_id: a.workspace_id ? tagged(a.workspace_id, k) : a.workspace_id,
       // Each hub has its own Calico; only this hub's is "Calico" here.
@@ -490,7 +495,8 @@
     const ticket = isSSE ? null : opts.ticket || getSnapshotRestTicket("state", rawState);
     if (!isSSE && !ticket) {
       if (!rawState || typeof rawState !== "object") return false;
-      showLocalState(rawState, opts, { source: "direct", etag: opts.etag, hydrating: !!opts.hydrating || (hydratedFromCache && !liveSuperSynced) });
+      const shown = Array.isArray(rawState.agents) ? { ...rawState, agents: rawState.agents.map(liveSessionView) } : rawState;
+      showLocalState(shown, opts, { source: "direct", etag: opts.etag, hydrating: !!opts.hydrating || (hydratedFromCache && !liveSuperSynced) });
       return true;
     }
     const scope = localSessions.state, whole = isWholeSessionState(rawState);
@@ -525,10 +531,9 @@
       .finally(() => { if (stateResync?.p === p) stateResync = null; });
     stateResync = { p, login: loginSeq };
   }
-  // This Hub's state shown (localState, then state), its channel committed with it. Only a list that holds moves the
-  // page on (its alerts, a pane left): a failed one keeps its rows, so nothing left and nothing new.
+  // Even with Herdr down, a terminal-free session can finish or leave for history.
   function showLocalState(shown, opts, meta) {
-    const prevAgents = localState?.agents, holds = shown.ok !== false;
+    const prevAgents = localState?.agents, holds = shown.ok !== false || shown.agents?.some((a) => a.backend) || prevAgents?.some((a) => a.backend);
     localState = shown;
     syncReadCursorFromServer(shown.last_read_entry_id, sup.entries);
     const next = state = mergedState();
@@ -553,8 +558,8 @@
   }
   // A linked Hub's state from its public /api/events, as any client reads it: a frame lands only on the link that opened
   // it (its entry and stream still current). Only its word moves its rows: a list that holds (its agents an array, even
-  // empty) replaces them; one failing (ok: false), or a frame that says nothing sure (no JSON, no agents), keeps those of
-  // its last list that held, reading only, and no dialog to answer. So does a Hub away: no word 8s from an error, on
+  // empty) replaces them, keeping the last terminal rows if Herdr failed. A frame that says nothing sure (no JSON,
+  // no agents) keeps all its last rows, reading only. So does a Hub away: no word 8s from an error, on
   // the link's clock (gone), which a stream reopened meanwhile neither restarts nor stops.
   function connectHub(h) {
     let r = remote.get(h.key);
@@ -571,11 +576,11 @@
       if (d && typeof d === "object" && (d.ok === false || Array.isArray(d.agents))) {
         clearTimeout(r.gone);
         r.gone = 0;
-      } else if (r.online && r.raw?.ok !== false) d = { ...r.raw, ok: false };
+      } else if (r.online && r.raw?.agents) d = { ok: false };
       else return;
       const back = !r.online;
       r.online = true; r.raw = d;
-      if (d.ok !== false) r.trusted = d;
+      if (Array.isArray(d.agents)) r.trusted = stateWithLastPanes(d, r.trusted);
       r.state = hubStateView(r);
       remoteChanged();
       if (back) { loadHubList(r.hub, "ext"); loadHubList(r.hub, "hist"); } // its lists answer again from now
@@ -592,8 +597,8 @@
     };
   }
   function hubStateView(r) {
-    const d = r.raw || {}, keep = !r.online || d.ok === false;
-    return tagState(keep ? { ...d, agents: r.trusted?.agents || [], shells: r.trusted?.shells || [], todo: [] } : d, r.hub, !!r.online);
+    const d = r.trusted || {}, live = r.online && Array.isArray(r.raw?.agents);
+    return tagState(live ? d : { ...d, ok: false, todo: [] }, r.hub, live);
   }
   // A link let go (unlinked, linked again under its key elsewhere, signed out): its stream, its away clock and its list
   // requests end with it, and so do the logs it left cached (18's dropHubThreads) and the sid aliases its Hub taught;

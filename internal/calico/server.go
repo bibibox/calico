@@ -35,6 +35,8 @@ import (
 )
 
 type Server struct {
+	personal personalRuns
+	native   nativeCodex
 	seen     seenPanes // panes you have opened here since they finished
 	talk     talkCache // when sessions last talked (session_talk.go)
 	herdr    *Herdr
@@ -411,20 +413,22 @@ func (s *Server) machineRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) h
 	mux.Handle("GET /api/project-dir", wrap(s.getProjectDir)) // routes to nodes itself: routed leaves it here
 	mux.Handle("GET /api/file", wrap(s.readFile))
 	mux.Handle("POST /api/agents", wrap(s.launchAgent))
-	mux.Handle("POST /api/agents/{target}/prompt", wrap(s.promptAgent))
+	mux.Handle("POST /api/agents/{target}/prompt", wrap(s.personalRoute("prompt", s.promptAgent)))
 	mux.Handle("GET /api/panes/{id}/stream", wrap(s.streamPane))
 	mux.Handle("GET /api/panes/{id}/chat", wrap(s.streamChat))
 	mux.Handle("GET /api/panes/{id}/earlier", wrap(s.paneEarlier))
 	mux.Handle("GET /api/panes/{id}/overview", wrap(s.paneOverview))
 	mux.Handle("GET /api/panes/{id}/subagent", wrap(s.paneSubagent))
-	mux.Handle("POST /api/panes/{id}/fork", wrap(s.forkPane))
+	mux.Handle("POST /api/panes/{id}/fork", wrap(s.personalRoute("fork", s.forkPane)))
 	mux.Handle("POST /api/panes/{id}/tasks/{task}", wrap(s.paneTask))
 	mux.Handle("GET /api/panes/{id}/last", wrap(s.lastMessage))
 	mux.Handle("GET /api/panes/{id}/ask", wrap(s.paneAsk))
 	mux.Handle("POST /api/panes/{id}/questions", wrap(s.answerCodexQuestions))
 	mux.Handle("POST /api/panes/{id}/text", wrap(s.sendText))
 	mux.Handle("POST /api/panes/{id}/keys", wrap(s.sendKeys))
-	mux.Handle("POST /api/panes/{id}/send-now", wrap(s.sendQueuedNow))
+	mux.Handle("POST /api/panes/{id}/send-now", wrap(s.personalRoute("send-now", s.sendQueuedNow)))
+	mux.Handle("POST /api/panes/{id}/interrupt", wrap(s.personalRoute("interrupt", nil)))
+	mux.Handle("POST /api/panes/{id}/close", wrap(s.personalRoute("close", nil)))
 	mux.Handle("POST /api/panes/{id}/withdraw", wrap(s.withdrawQueued))
 	mux.Handle("POST /api/panes/{id}/suggestion", wrap(s.paneSuggestion))
 	mux.Handle("POST /api/panes/{id}/suggestion/outcome", wrap(s.paneSuggestionOutcome))
@@ -643,6 +647,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- state
 
 type AgentView struct {
+	ID             string        `json:"id,omitempty"` // logical address of a personal session without a pane
+	Backend        string        `json:"backend,omitempty"`
 	PaneID         string        `json:"pane_id"`
 	WorkspaceID    string        `json:"workspace_id"`
 	TerminalID     string        `json:"terminal_id,omitempty"` // herdr's terminal in the pane: a reused pane id has another
@@ -751,7 +757,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 	}
 	listed := snap.listedBy(s.herdr, machines)
 	if err != nil {
-		return PaneState{Error: err.Error(), Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines, Sources: sampleSources(snap, machines, listed), LastReadEntryID: workers.lastReadEntryID, SessionPins: s.seen.sessionPins()}
+		return PaneState{Error: err.Error(), Agents: s.personalViews(pollNow), Shells: []AgentView{}, Machines: machines, Sources: sampleSources(snap, machines, listed), LastReadEntryID: workers.lastReadEntryID, SessionPins: s.seen.sessionPins()}
 	}
 	ws, panes, agents := snap.ws, snap.panes, snap.agents
 
@@ -997,6 +1003,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 			return list[i].PaneID < list[j].PaneID
 		}
 	}
+	personal := s.personalViews(pollNow)
 	if prune {
 		alive := map[string]bool{}
 		for _, p := range panes { // shells too: an agent may not show as one yet
@@ -1005,6 +1012,9 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 		s.herdr.pruneRuns(alive, listed)
 		st.listing = &paneListing{at: snap.at, alive: alive, listed: listed} // its pass forgets the first listings and sends of panes gone
 		s.prunePaneMeta(alive, listed)
+		for _, v := range personal {
+			alive[v.ID] = true
+		}
 		s.asks.forget(alive, listed, time.Now())
 		s.pruneCodexTitles()
 		s.syncBindings(snap.at, runs, listed)
@@ -1035,6 +1045,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 	for i := range st.Shells {
 		s.setPaneActions(&st.Shells[i], managed(st.Shells[i].PaneID))
 	}
+	st.Agents = append(st.Agents, personal...)
 	agentLess := less(st.Agents)
 	sort.SliceStable(st.Agents, func(i, j int) bool {
 		ti, tj := st.Agents[i].CreatedAt, st.Agents[j].CreatedAt
@@ -1059,14 +1070,16 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 		if a.Status != "blocked" || a.AskSilenced {
 			// At rest by a kept list, it may show a menu since that herdr never told of: its last probe saw it.
 			rest := a.Status == workerStatusDone || a.Status == workerStatusIdle
-			if !a.Stale && (a.Status == workerStatusWorking || rest && s.herdr.lastProbe(a.PaneID).approval == nil) {
+			if a.ID == "" && !a.Stale && (a.Status == workerStatusWorking || rest && s.herdr.lastProbe(a.PaneID).approval == nil) {
 				s.asks.leave(a.PaneID, askScreen, askGone, time.Now())
 			}
 			continue
 		}
 		var ask *Approval
 		var read bool
-		if a.Stale { // its herdr is not asked again: the dialog its screen last showed
+		if a.ID != "" {
+			ask, read = s.dialogOf(a.ID, a.Kind, func() (*Approval, bool) { return nil, true })
+		} else if a.Stale { // its herdr is not asked again: the dialog its screen last showed
 			c := s.herdr.lastProbe(a.PaneID)
 			ask, read = s.lastDialog(a.PaneID, c.approval), c.read
 		} else {
@@ -1080,7 +1093,7 @@ func (s *Server) withTodo(ctx context.Context, st *PaneState, pending []PendingI
 		if ask != nil && ask.Kind != "" {
 			st.Agents[i].BlockedKind = ask.Kind
 		}
-		it := PendingItem{ID: "ask:" + a.PaneID, Kind: "ask", PaneID: a.PaneID, Name: a.Name, Ask: ask, BlockedKind: st.Agents[i].BlockedKind}
+		it := PendingItem{ID: "ask:" + a.routeID(), Kind: "ask", PaneID: a.routeID(), Name: a.Name, Ask: ask, BlockedKind: st.Agents[i].BlockedKind}
 		if a.CreatedAt != nil {
 			it.At = *a.CreatedAt
 		}
@@ -1502,9 +1515,9 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 	var err error
 	drv := s.driverFor(r.Context(), target, body.Text)
 	if d, ok := drv.(codexDriver); ok {
-		if err = d.Send(r.Context(), text); notSteerable(err) {
+		if err = d.Send(r.Context(), text); d.pane != "" && notSteerable(err) {
 			opSent(r.Context(), err)
-			drv = d.terminal
+			drv = terminalDriver{d.s, d.pane}
 		}
 	}
 	if _, ok := drv.(terminalDriver); ok {
@@ -1539,7 +1552,14 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 		return
 	}
 	s.seen.noteSent(target, asked)
-	if s.sup != nil {
+	if p := s.personalByID(target); p != nil {
+		if p.Label == "" {
+			if err := s.updatePersonal(*p, func(v *personalRun) { v.Label = sideChatTitle(body.Text) }); err != nil {
+				log.Printf("personal title: %v", err)
+			}
+		}
+		s.wakeState()
+	} else if s.sup != nil {
 		s.sup.touchPaneActivity(target)
 		s.sup.noteWorkerPrompted(target)
 	}
@@ -1589,7 +1609,11 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Name == "" {
-		body.Name = s.freeName(r.Context(), kind)
+		if s.nativePersonal(kind, plugin) && !body.NoMemory && !body.Bypass {
+			body.Name = "codex-" + newBindingToken()
+		} else {
+			body.Name = s.freeName(r.Context(), kind)
+		}
 	}
 	if !nameRe.MatchString(body.Name) || (isHubSystemName(body.Name) && !s.node) {
 		writeJSON(w, 400, map[string]any{"error": "name must be lowercase letters, digits, - or _ (max 32), starting with a letter; 'calico' and its Dreams' names are reserved"})
@@ -1618,6 +1642,7 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer id.settle()
+	var panesErr error
 	// Reopening a session starts it once: never while another launch reopens it
 	// or a pane here already runs it (that pane's id comes back instead).
 	if resume {
@@ -1627,10 +1652,17 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.resuming.Delete(key)
+		if p := s.personalByID(personalID(id.sid)); p != nil {
+			writeJSON(w, 409, p.alreadyRunning())
+			return
+		}
 		pane, err := s.sessionPane(r.Context(), kind, body.Args[1])
 		if err != nil {
-			writeJSON(w, 502, map[string]any{"error": "看不到这台电脑上正在运行的会话，没有重新打开：" + err.Error()})
-			return
+			if !s.nativePersonal(kind, plugin) || !s.canResumeNative(id, kind, native) {
+				writeJSON(w, 502, map[string]any{"error": "看不到这台电脑上正在运行的会话，没有重新打开：" + err.Error()})
+				return
+			}
+			panesErr = err
 		}
 		if pane != "" {
 			writeJSON(w, 409, id.answer(map[string]any{"code": "session_live", "pane_id": pane, "error": "这个会话已经在运行"}))
@@ -1686,6 +1718,16 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if again != nil {
 		run.fork, run.aside = again.entry, reopenAsideMsg // checked as a fork's branch is: it runs and writes this session, or goes back to history
+	}
+	if side && kind == "codex" {
+		run.perm = sideCodexPermission
+	}
+	if !body.NoMemory && !body.Bypass && s.startPersonal(ctx, run, native, reply, nil) {
+		return
+	}
+	if panesErr != nil { // no fallback when no fresh list ruled out a second writer
+		writeJSON(w, 502, map[string]any{"error": "Codex 后台不可用，也无法确认终端会话状态：" + panesErr.Error()})
+		return
 	}
 	// A fork's branch answers once it is seen to run it: a refusal keeps its text where it was typed.
 	if early && (run.fork == nil || again != nil) {
@@ -1873,6 +1915,19 @@ func (s *Server) sessionPane(ctx context.Context, kind, session string) (string,
 	for _, p := range panes {
 		if titles[p.ID].Session == session || s.boundSessionFor(kind, p.ID) == session {
 			return p.ID, nil
+		}
+	}
+	// Just after a restart the title and binding caches can still be
+	// empty. Check what Codex itself registered before taking a new writer.
+	if len(panes) > 0 && kind == "codex" && s.native.ctx != nil {
+		agents, _, err := s.herdr.listAgents(ctx, true, false)
+		if err != nil {
+			return "", err
+		}
+		for _, a := range agents {
+			if canonicalSessionKind(deref(a.Agent)) == "codex" && a.Session != nil && sessionID(a.Session.Kind, a.Session.Value) == session {
+				return a.PaneID, nil
+			}
 		}
 	}
 	return "", nil

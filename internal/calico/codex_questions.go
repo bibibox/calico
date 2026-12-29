@@ -325,7 +325,7 @@ func codexQuestionScanned(path string, f func(*codexQuestionScan)) {
 // tells (ended). A call some of whose questions were answered in its
 // terminal is another request, the rest: its version counts them.
 func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
-	codexQuestionScanned(path, func(sc *codexQuestionScan) {
+	collect := func(sc *codexQuestionScan) {
 		var seen []askSeen
 		for _, a := range s.waits.of(pane) {
 			qs = append(qs, a.qs...)
@@ -347,8 +347,22 @@ func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 			it := its[slices.IndexFunc(seen, func(x askSeen) bool { return x.native == qs[i].Call })]
 			qs[i].Interaction = &it
 		}
-	})
+	}
+	if path == "" && strings.HasPrefix(pane, "local-") {
+		collect(&codexQuestionScan{})
+	} else {
+		codexQuestionScanned(path, collect)
+	}
 	return qs
+}
+
+func (s *Server) nativeCodexQuestions(id string) []codexQuestion {
+	p := s.personalByID(id)
+	if p == nil {
+		return nil
+	}
+	path, _ := s.findTranscriptByExplicitID("codex", p.Session)
+	return s.codexQuestionsOn(id, path)
 }
 
 // ended is how call r, no longer open as it showed, went as the rollout
@@ -583,21 +597,31 @@ func (s *Server) answerCodexQuestions(w http.ResponseWriter, r *http.Request) {
 		refuse(409, cmp.Or(code, "question_gone"), askSaid[why], why)
 	}
 
-	var info struct {
-		Agent agentDetail `json:"agent"`
-	}
-	if err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info); err != nil {
-		fail(w, err)
-		return
-	}
-	if !s.answersHere(id, info.Agent) {
-		unavailableCommand(w)
-		return
-	}
-	rollout := s.codexPaneRollout(local, s.titlesFor("", ctx))
-	if !s.codexPaneOn(id, info.Agent, rollout) {
-		refuse(409, "question_gone", "这个终端已经不在提问的 Codex 会话里，回答没有发送", askGone)
-		return
+	var rollout string
+	if strings.HasPrefix(id, "local-") {
+		p := s.personalByID(id)
+		if p == nil || p.Kind != "codex" {
+			unavailableCommand(w)
+			return
+		}
+		rollout, _ = s.findTranscriptByExplicitID("codex", p.Session)
+	} else {
+		var info struct {
+			Agent agentDetail `json:"agent"`
+		}
+		if err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info); err != nil {
+			fail(w, err)
+			return
+		}
+		if !s.answersHere(id, info.Agent) {
+			unavailableCommand(w)
+			return
+		}
+		rollout = s.codexPaneRollout(local, s.titlesFor("", ctx))
+		if !s.codexPaneOn(id, info.Agent, rollout) {
+			refuse(409, "question_gone", "这个终端已经不在提问的 Codex 会话里，回答没有发送", askGone)
+			return
+		}
 	}
 	// Exactly the questions of the call open now, each answered once.
 	open := func() (qs []codexQuestion, answers []string, why string) {

@@ -130,7 +130,7 @@ func (s *Server) forkHistory(w http.ResponseWriter, r *http.Request, t commandTa
 		unavailableCommand(w)
 		return
 	}
-	if pane, _ := s.sessionWriter(h.SID, ""); pane != "" {
+	if pane, _ := s.sessionWriter(h.SID, ""); pane != "" || s.personalByID(personalID(h.SID)) != nil {
 		rejectCommand(w)
 		return
 	}
@@ -224,7 +224,12 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 	if newID != "" {
 		s.recordForkOrigin(src.kind, newID, "", origin)
 	}
-	name := s.freeName(ctx, src.kind)
+	var name string
+	if s.nativePersonal(src.kind, nil) {
+		name = "codex-" + newBindingToken()
+	} else {
+		name = s.freeName(ctx, src.kind)
+	}
 	// The branch is a session of its own, never its source's: its own sid, by
 	// its id when it has one; a fresh session's comes once it runs.
 	native := newID
@@ -236,6 +241,25 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 		log.Printf("fork %s %s: reserve session: %v", src.kind, src.session, err) // the branch is made: it opens all the same
 	}
 	defer id.settle()
+	if err == nil && src.kind == "codex" {
+		run := agentRun{canon: src.kind, name: name, cwd: src.cwd, label: src.title, launch: launch, fresh: fresh, born: true, id: id}
+		if !fresh {
+			run.fork = &Ended{Kind: src.kind, Cwd: src.cwd, Title: src.title, Model: model, Effort: effort, Session: newID}
+			if body.Msg == "user" {
+				run.fork.Draft = body.Text
+			}
+		}
+		if s.startPersonal(ctx, run, native, func(code int, v map[string]any) {
+			if fresh && code == 200 {
+				if session, _ := v["session"].(string); session != "" {
+					s.recordForkOrigin(src.kind, session, "", origin)
+				}
+			}
+			reply(code, v)
+		}, nil) {
+			return
+		}
+	}
 	if body.Early {
 		ctx, reply = earlyLaunchReply(ctx, w, id, src.cwd)
 	}
@@ -286,6 +310,18 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 // session this Hub started, and finds its log.
 func (s *Server) forkSource(ctx context.Context, pane string) (*forkSrc, error) {
 	notOurs := errors.New("只能分叉这台电脑上自己开的 Codex / Claude Code 会话")
+	if p := s.personalByID(pane); p != nil {
+		tr := s.personalTranscript(*p)
+		if tr == nil || tr.format != p.Kind {
+			return nil, notOurs
+		}
+		src := &forkSrc{kind: p.Kind, cwd: p.Cwd, path: tr.path, status: p.Status, run: &[2]string{p.Model, p.Effort}}
+		if !s.validForkLog(src) || src.session != p.Session {
+			return nil, notOurs
+		}
+		src.title = s.personalTitle(*p)
+		return src, nil
+	}
 	local, machine := split(pane)
 	if s.node || pane == "" || machine != "" || s.herdr == nil || !s.herdr.Born(local) || s.isCustomCommandPane(pane) {
 		return nil, notOurs

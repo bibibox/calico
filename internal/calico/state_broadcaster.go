@@ -1358,10 +1358,23 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 	if hasState {
 		st = s.stateFromSnapshotWithWorkers(qctx, hsnap, prune, workers, now)
 		s.withTodo(qctx, &st, rs.lastPending)
-		if st.OK { // a failed list shows no agents: no clocks or transitions move on it
+		if st.OK || len(st.Agents) > 0 { // a failed herdr list can still show independent personal sessions
 			s.advanceLifecycle(&st, rs.lastMarked, now)
 			s.markPaneTransitions(&st, rs.lastMarked, worked)
 			marked := st
+			if !st.OK && rs.lastMarked != nil {
+				// Carry a missing pane's last transition over the outage.
+				for _, a := range rs.lastMarked.Agents {
+					if a.ID == "" {
+						marked.Agents = append(marked.Agents, a)
+					}
+				}
+				for _, it := range rs.lastMarked.Todo {
+					if it.Kind == "ask" && !strings.HasPrefix(it.PaneID, "local-") {
+						marked.Todo = append(marked.Todo, it)
+					}
+				}
+			}
 			rs.lastMarked = &marked
 		}
 		rs.frame = nextStateFrame(rs.frame, &st) // outside b.mu, once for every reader
@@ -1377,7 +1390,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 		// The page and the reminders take the same change from the same state,
 		// worked as markPaneTransitions left it (no round of a run just begun).
 		s.watchSessionReminders(st, worked)
-		if prune && st.OK { // each machine's ending by its own sample (observeEndings)
+		if prune && (st.OK || len(st.Agents) > 0) { // each machine's ending by its own sample (observeEndings)
 			b.handOff(st)
 		}
 	}

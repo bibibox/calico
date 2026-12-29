@@ -91,6 +91,7 @@ type External struct {
 	path, format string
 	reg          *claudeReg
 	desktop      bool // listed from a desktop app's index (desktop.go)
+	guessed      bool // Codex matched by directory only; never proof of another writer
 }
 
 type proc struct {
@@ -274,7 +275,23 @@ func forgetExternalSessions() {
 }
 
 // externalSessions finds interactive agents on this machine outside herdr.
-func (s *Server) externalSessions() []*External { return s.externalSample().list }
+func (s *Server) externalSessions() []*External { return s.withoutPersonal(s.externalSample().list) }
+
+// A daemon thread this Hub owns may also appear in Codex's desktop index.
+// Apply this even on cached discovery results (a launch can be newer).
+func (s *Server) withoutPersonal(list []*External) []*External {
+	threads := s.personalCodexThreads()
+	if len(threads) == 0 {
+		return list
+	}
+	out := make([]*External, 0, len(list))
+	for _, e := range list {
+		if e.Kind != "codex" || threads[e.Session] == "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 
 // externalSample is the last discovery pass, made anew once a few seconds
 // old. When the process list can't be read, the terminals the pass before
@@ -402,6 +419,8 @@ func (s *Server) externalSample() *externalSnapshot {
 			if app == "tmux" {
 				title := tmuxProcessTitle(ps, p, tmuxTitles())
 				handled = s.locateTmuxCodex(e, p, title, threadNames(), codexDirs[e.Cwd] > 1)
+			} else {
+				handled = s.locateResumedCodex(e, p)
 			}
 			if !handled {
 				codex = append(codex, e)
@@ -449,10 +468,12 @@ func (s *Server) externalSample() *externalSnapshot {
 	// A conversation Calico started here and keeps in its history (an own
 	// session that went off duty, say) is listed there, to continue as Calico's.
 	for _, h := range s.endedSessions() {
-		if h.CalicoBorn && h.Machine == "" {
+		if h.CalicoBorn && h.Machine == "" && h.Kind != "codex" {
 			listed[h.Session] = true
 		}
 	}
+	// A desktop Codex may genuinely be running an old conversation. Its
+	// resting history duplicates are removed by calicoExternal.
 	// The desktop apps' conversations, running or resting (desktop.go).
 	list = append(list, s.desktopSessions(regs, listed, now)...)
 	// Calico's own workers (a herdr pane while they run, its history after)
@@ -611,6 +632,12 @@ func (s *Server) locateExternal(e *External, p *proc) {
 // process uses the newest rollout in its cwd active since its own start,
 // except one a Calico pane runs (taken).
 func (s *Server) locateExternalCodex(sessions []*External, taken map[string]bool) {
+	if taken == nil {
+		taken = map[string]bool{}
+	}
+	for thread := range s.personalCodexThreads() {
+		taken[thread] = true
+	}
 	if len(sessions) == 0 {
 		return
 	}
@@ -622,6 +649,17 @@ func (s *Server) locateExternalCodex(sessions []*External, taken map[string]bool
 		}
 	}
 	cutoff := oldest.Add(-slack)
+	// A just-closed native rollout can be newer than an unrelated idle
+	// terminal in the same directory. It belongs to history unless another
+	// writer now holds it. Explicit resumes were already matched by argv.
+	kept := map[string]bool{}
+	if s.bindingsDB() != nil {
+		for _, h := range s.endedSessions() {
+			if h.CalicoBorn && h.Machine == "" && h.Kind == "codex" {
+				kept[h.Session] = true
+			}
+		}
+	}
 	type rollout struct {
 		path, id string
 		updated  time.Time
@@ -633,14 +671,17 @@ func (s *Server) locateExternalCodex(sessions []*External, taken map[string]bool
 			return true
 		}
 		id, cwd, originator := codexMeta(f)
-		if !taken[id] && originator != claudeCodeOriginator && fi.ModTime().After(latest[cwd].updated) {
+		if taken[id] || kept[id] && (!s.codexThreadLocked(id) || s.codexDaemonHas(id)) {
+			return true
+		}
+		if originator != claudeCodeOriginator && fi.ModTime().After(latest[cwd].updated) {
 			latest[cwd] = rollout{f, id, fi.ModTime()}
 		}
 		return true
 	})
 	for _, e := range sessions {
 		if r, ok := latest[e.Cwd]; ok && !r.updated.Before(e.Started.Add(-slack)) {
-			e.path, e.format, e.Session = r.path, "codex", r.id
+			e.path, e.format, e.Session, e.guessed = r.path, "codex", r.id, true
 		}
 	}
 }
@@ -846,7 +887,7 @@ func (s *Server) watchExternal() []*External {
 // them.
 func (s *Server) hubExternalFacts() ([]*External, sessionSources) {
 	local := s.externalSample()
-	all := append([]*External{}, local.list...)
+	all := append([]*External{}, s.withoutPersonal(local.list)...)
 	sources := sessionSources{"": local.sources}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -890,18 +931,27 @@ func (s *Server) filterCalicoOwnedExternal(list []*External) []*External {
 	owned, born, _ := s.calicoOwned(s.endedSessions())
 	kept := make([]*External, 0, len(list))
 	for _, e := range list {
-		if e != nil && !calicoExternal(e, owned, born) {
+		if e != nil && !s.calicoExternal(e, owned, born) {
 			kept = append(kept, e)
 		}
 	}
 	return kept
 }
 
+// A desktop row's Live bit comes from the rollout. It can outlast a crash
+// or a just-finished turn. Where Codex supports writer locks, trust those.
+func (s *Server) checkDesktopLock(e *External) bool {
+	return e.desktop && e.Kind == "codex" && e.Machine == "" && isDir(filepath.Join(s.codexHome(), "thread-writer-locks"))
+}
+
 // calicoExternal reports whether e, listed outside herdr, is Calico's by
 // calicoOwned's owned and born, or by its title.
-func calicoExternal(e *External, owned, born map[sessionKey]bool) bool {
+func (s *Server) calicoExternal(e *External, owned, born map[sessionKey]bool) bool {
 	k := newSessionKey(e.Kind, e.Session, e.Machine)
-	return e.Session != "" && (owned[k] || born[k] && !e.Live) || calicoSession(e.Title)
+	if born[k] && (!e.Live || s.checkDesktopLock(e) && !s.codexThreadLocked(e.Session)) {
+		return true
+	}
+	return e.Session != "" && owned[k] || calicoSession(e.Title)
 }
 
 // calicoOwned reads which sessions are Calico's own, by native key: its

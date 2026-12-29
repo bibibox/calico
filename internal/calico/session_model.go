@@ -98,7 +98,11 @@ func (s *Server) setCodexRun(ctx context.Context, src *forkSrc, model, effort, p
 		return err
 	}
 	defer c.close()
-	params := map[string]any{"threadId": src.session}
+	return c.setRun(src.session, src.cwd, model, effort, perm)
+}
+
+func (c *codexRPC) setRun(thread, cwd, model, effort, perm string) error {
+	params := map[string]any{"threadId": thread}
 	if model != "" {
 		params["model"] = model
 	}
@@ -106,7 +110,7 @@ func (s *Server) setCodexRun(ctx context.Context, src *forkSrc, model, effort, p
 		params["effort"] = effort
 	}
 	if perm != "" {
-		set, err := codexPermParams(c, src.cwd, perm)
+		set, err := codexPermParams(c, cwd, perm)
 		if err != nil {
 			return err
 		}

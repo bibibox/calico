@@ -1596,6 +1596,7 @@
       err.gateway = true;
       throw err;
     }
+    if (method === "POST" && data?.backend) data = liveSessionView(data);
     if (!res.ok) {
       const fallback = raw && !/^\s*</.test(raw) ? raw.trim().slice(0, 240) : "";
       const err = new Error(data.error || fallback || res.statusText || `HTTP ${res.status}`);

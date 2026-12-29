@@ -302,7 +302,7 @@
     if (!settings) return null;
     const picked = sessionDrafts.resume.get(h.id);
     if (picked && picked.ended === h.ended) return picked.input;
-    return settings.permissions?.length ? { permission: h.perm || "" } : null;
+    return settings.permissions?.length && !h.permission_inferred ? { permission: h.perm || "" } : null;
   }
   function renderHistHead(hid, ref = null) {
     xComposer?.syncScope(); // its record (and so its conversation) may have just landed

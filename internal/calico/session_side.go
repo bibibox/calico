@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,7 +64,7 @@ func (s *Server) startSideChat(w http.ResponseWriter, r *http.Request, t command
 		badCommand(w, "a side chat opens with a question")
 		return
 	}
-	src, err := s.forkSource(r.Context(), t.PaneID)
+	src, err := s.forkSource(r.Context(), cmp.Or(t.ID, t.PaneID))
 	if err != nil {
 		unavailableCommand(w)
 		return
@@ -82,6 +83,9 @@ func (s *Server) startSideChat(w http.ResponseWriter, r *http.Request, t command
 	}
 	s.recordForkOrigin(src.kind, id, "", o)
 	e := &Ended{Kind: src.kind, Cwd: src.cwd, Title: sideChatTitle(in.Text), Reason: "fork", CalicoBorn: true, Session: id, Draft: in.Text, Ended: time.Now()}
+	if t.ID != "" {
+		e.LaunchBackend = src.kind
+	}
 	if src.run != nil {
 		e.Model, e.Effort = src.run[0], src.run[1]
 	}
@@ -130,6 +134,9 @@ func (s *Server) sideChatText(kind, session, text string) string {
 
 // paneSession is the session pane's binding names, "" for none.
 func (s *Server) paneSession(pane string) (kind, native string) {
+	if p := s.personalByID(pane); p != nil {
+		return p.Kind, p.Session
+	}
 	b := &s.bindings
 	b.mu.Lock()
 	defer b.mu.Unlock()
