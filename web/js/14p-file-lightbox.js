@@ -289,12 +289,12 @@
     }
     return new Blob(chunks, { type: res.headers.get("Content-Type") || "" });
   }
+  const fileDownloadRoute = cur => fileReadRoute(cur.reqPath, cur.machine, (cur.exact ? EXACT_QS : "") + "&download=1");
   async function downloadCurFile(cur) {
     if (!cur?.reqPath) return;
     const fileName = baseFileName(cur.path || cur.reqPath);
-    const machine = cur.machine || "";
-    const q = `/api/file?path=${encodeURIComponent(cur.reqPath)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}${cur.exact ? EXACT_QS : ""}&download=1`;
-    const r = routeReq(q);
+    let r;
+    try { r = fileDownloadRoute(cur); } catch (err) { toast(err.message, "attn"); return; }
     const buffered = !!r.hub;
     const limitMessage = cur.kind === "video" ? videoLimitNote(false) : tx("file.dlTooBig", "文件超过 100 MB，无法通过网页直接下载");
     if ((buffered || cur.kind !== "video") && (cur.size > FILE_DL_MAX || cur.blob?.size > FILE_DL_MAX)) {
@@ -320,7 +320,7 @@
       return;
     }
     const a = document.createElement("a");
-    a.href = q;
+    a.href = r.url;
     a.download = fileName;
     a.style.display = "none";
     document.body.append(a);
@@ -328,8 +328,7 @@
     a.remove();
   }
   async function fetchFullTextForCopy(cur) {
-    const q = `/api/file?path=${encodeURIComponent(cur.reqPath)}${cur.machine ? "&machine=" + encodeURIComponent(cur.machine) : ""}${cur.exact ? EXACT_QS : ""}&download=1`;
-    const r = routeReq(q);
+    const r = fileDownloadRoute(cur);
     const res = await authFetch(r.url, {
       headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {},
       credentials: r.hub ? "omit" : "same-origin",
@@ -662,6 +661,18 @@
       return;
     }
     body.innerHTML = `<p class="fv-note muted">${esc(tx("common.reading", "读取中…"))}</p>`;
+    // A new tab can route before the linked hubs arrive. Never fall back to the local hub.
+    const fileOnly = q.get("inline") === "1";
+    if (fileOnly) {
+      const linked = machineHint.includes("!");
+      if (linked && !hubOf(machineHint)) await loadHubs();
+      if (seq !== __S.wideSeq || __S.view !== "file") return;
+      if (!exact || (linked && !hubOf(machineHint))) {
+        body.textContent = tx("file.cantOpen", "打不开这个文件");
+        return;
+      }
+      document.title = name;
+    }
     const tries = exact ? [machineHint] : fileTries(machineHint || null);
     if (VIDEO_EXT.test(primaryPath)) {
       let hit = null;
@@ -708,7 +719,7 @@
       __S.rvCur = { reqPath: usedPath, path: hf.path, machine: hf.machine || "", kind: "html", size: hf.size, rawText: hf.htmlText, truncated: false, exact };
       syncFileBar("rv", { langLabel: "HTML", isHtml: true, copyable: true, copyTitle: tx("file.copyHtml", "复制 HTML 源码"), downloadable: canDl });
       body.classList.add("is-html");
-      body.innerHTML = `<iframe class="fv-html-sandbox" style="min-height:calc(var(--vh) - 120px);border:1px solid var(--line);border-radius:12px;" sandbox="${HTML_SANDBOX_ATTR}" referrerpolicy="no-referrer" title="${esc(name)}"></iframe>`;
+      body.innerHTML = `<iframe class="fv-html-sandbox" sandbox="${HTML_SANDBOX_ATTR}" referrerpolicy="no-referrer" title="${esc(name)}"></iframe>`;
       const frame = body.querySelector("iframe");
       if (frame) {
         syncElVH(frame);
@@ -728,13 +739,15 @@
     const where = (__S.state.machines || []).length > 1 || f.machine ? machineName(f.machine) + " · " : "";
     $("#rv-path").textContent = where + f.path + " · " + fmtSize(f.size);
     if (__S.wideFileUrl) URL.revokeObjectURL(__S.wideFileUrl), __S.wideFileUrl = "";
-    const canDl = f.size <= FILE_DL_MAX;
+    const canDl = f.size <= FILE_DL_MAX && !(fileOnly && IMG_EXT.test(primaryPath));
     __S.rvCur = { reqPath: usedPath, path: f.path, machine: f.machine || "", kind: f.kind, size: f.size, blob: f.blob, rawText: "", truncated: false, exact };
     if (f.kind === "image") {
       syncFileBar("rv", { downloadable: canDl });
       const ext = usedPath.split(".").pop().toLowerCase();
       __S.wideFileUrl = URL.createObjectURL(new Blob([f.blob], { type: IMG_TYPE[ext] || "image/" + ext }));
-      body.innerHTML = `<div class="rv-img"><img src="${__S.wideFileUrl}" alt="${esc(name)}" data-wide-img="${esc(usedPath)}"></div>`;
+      body.innerHTML = fileOnly
+        ? `<img src="${__S.wideFileUrl}" alt="${esc(name)}">`
+        : `<div class="rv-img"><img src="${__S.wideFileUrl}" alt="${esc(name)}" data-wide-img="${esc(usedPath)}"></div>`;
       if (restore) restoreSimpleScroll(sc, restore); else sc.scrollTop = 0;
       return;
     }
@@ -748,7 +761,9 @@
     const truncated = f.size > f.blob.size;
     __S.rvCur.rawText = text;
     __S.rvCur.truncated = truncated;
-    const cut = truncated ? `<p class="fv-note muted">${esc(tx("file.truncatedView", "文件有 {size}，这里只显示前 1 MB（点右上角下载可获取完整原件）。", { size: fmtSize(f.size) }))}</p>` : "";
+    const cut = truncated ? `<p class="fv-note muted">${esc(canDl
+      ? tx("file.truncatedView", "文件有 {size}，这里只显示前 1 MB（点右上角下载可获取完整原件）。", { size: fmtSize(f.size) })
+      : tx("file.truncatedLimited", "文件有 {size}，这里只显示前 1 MB。", { size: fmtSize(f.size) }))}</p>` : "";
     __S.rvCur.cutHtml = cut;
     if (CSV_EXT.test(usedPath)) {
       const isTsv = TSV_EXT.test(usedPath);
@@ -761,7 +776,8 @@
       renderDelimitedStage("rv", __S.rvCur, body, cut);
     } else if (MD_EXT.test(usedPath)) {
       syncFileBar("rv", { langLabel: "Markdown", copyable: true, copyTitle: tx("file.copyMd", "复制 Markdown 源码"), downloadable: canDl });
-      body.innerHTML = `<article class="msg assistant rv-md" id="rv-code-src">${md(text, { basePath: f.path || usedPath })}</article>${cut}`;
+      const opts = fileOnly ? { basePath: usedPath, machine: machineHint, fileOnly, noCache: true } : { basePath: f.path || usedPath };
+      body.innerHTML = `<article class="msg assistant rv-md" id="rv-code-src">${md(text, opts)}</article>${cut}`;
       hydrateRichContent(body);
     } else {
       const lang = renderCodeBody(body, usedPath, text, cut, "rv-code-src", true);
@@ -1019,9 +1035,11 @@
   function extractGalleryMediaEl(el) {
     if (!el || el.closest?.(".file-gallery[hidden], .md-gallery[hidden]")) return null;
     // Reply previews release their thumbnail URL after decoding. Use the original on its own machine.
-    if (el.dataset?.rvKind === "image-file") {
-      const item = { path: el.dataset.outputPath, machine: el.dataset.outputMachine, exact: true, alt: el.getAttribute("aria-label") || "" };
-      return { item, key: galleryItemKey(item), isLink: false };
+    if (el.dataset?.outputMachine !== undefined) {
+      const path = el.dataset.outputPath || el.dataset.path;
+      if (!IMG_EXT.test(path)) return null;
+      const item = { path, machine: el.dataset.outputMachine, exact: true, alt: el.dataset.imgAlt ?? el.getAttribute("aria-label") ?? "" };
+      return { item, key: galleryItemKey(item), isLink: !el.dataset.outputPath };
     }
     if ((el.classList?.contains("thumb") || el.classList?.contains("gal-hidden-item")) && el.dataset?.img) {
       return { item: { path: el.dataset.img, alt: el.dataset.imgAlt || "" }, key: "p:" + el.dataset.img, isLink: false };
@@ -1111,9 +1129,7 @@
       const state = { matchedIdx: -1 };
       const seen = new Map();
       for (const el of gal.querySelectorAll?.(".gal-tile, .gal-hidden-item") || []) {
-        const item = el.dataset?.img
-          ? { path: el.dataset.img, alt: el.dataset.imgAlt || "" }
-          : (el.dataset?.imgUrl ? { url: el.dataset.imgUrl, alt: el.dataset.imgAlt || "" } : null);
+        const item = extractGalleryMediaEl(el)?.item;
         const key = galleryItemKey(item);
         if (!key) continue;
         const hitTrigger = isSameOrDescendant(el, triggerEl);

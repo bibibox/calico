@@ -401,7 +401,7 @@
     if (segs.some((seg) => !seg || seg === "." || /^\.{2,}$/.test(seg))) return null;
     return { path: base, line: lineRaw, displayLine: lm[1] ? "#L" + lm[1] : ":" + lm[2] };
   }
-  function renderFileLinePill(ref) {
+  function renderFileLinePill(ref, reader) {
     const ep = esc(ref.path);
     const dispRaw = ref.displayPath || ref.path;
     const disp = esc(dispRaw);
@@ -409,10 +409,10 @@
     const tip = tx("md.openFileLine", "打开文件 {path} 第 {line} 行", { path: ref.path, line: ref.line });
     const parts = compactFilePathParts(dispRaw);
     if (!parts.compact) {
-      return `<a ${fileLinkAttrs(ref.path, ep, esc(tip), "has-code-link")}${rawAttr} data-line="${esc(ref.line)}"><code class="code-link is-fref"><span class="fref-path">${disp}</span><span class="fref-line">${esc(ref.displayLine)}</span></code></a>`;
+      return `<a ${fileLinkAttrs(ref.path, ep, esc(tip), "has-code-link", reader)}${rawAttr} data-line="${esc(ref.line)}"><code class="code-link is-fref"><span class="fref-path">${disp}</span><span class="fref-line">${esc(ref.displayLine)}</span></code></a>`;
     }
     const dirTail = parts.dir ? `<span class="fpath-sep" aria-hidden="true">·</span><span class="fpath-dir">${esc(parts.dir)}</span>` : "";
-    return `<a ${fileLinkAttrs(ref.path, ep, esc(tip), "has-code-link is-compact-path")}${rawAttr} data-line="${esc(ref.line)}"><code class="code-link is-fref is-compact-path"><span class="fref-path"><span class="fpath-name">${esc(parts.name)}</span></span><span class="fref-line">${esc(ref.displayLine)}</span>${dirTail}</code></a>`;
+    return `<a ${fileLinkAttrs(ref.path, ep, esc(tip), "has-code-link is-compact-path", reader)}${rawAttr} data-line="${esc(ref.line)}"><code class="code-link is-fref is-compact-path"><span class="fref-path"><span class="fpath-name">${esc(parts.name)}</span></span><span class="fref-line">${esc(ref.displayLine)}</span>${dirTail}</code></a>`;
   }
   function parseInlineCodePath(raw, basePath = "") {
     if (!raw || /[\s<>"'`*?;$&|()\\]/.test(raw)) return "";
@@ -2046,6 +2046,8 @@
     return !!card?.closest?.("#file-view");
   }
   function rvHeightMax(card) {
+    // Reply stages cap their natural height in CSS so viewport growth restores it.
+    if (card?.dataset?.outputMachine !== undefined) return 8192;
     return isCompactHtmlCard(card) ? 380 : 460;
   }
   function rvHeightKey(card) {
@@ -2421,16 +2423,88 @@
   function calicoThemeVarsCss() {
     return `<style id="calico-theme-vars">:root,:root[data-theme="light"]{color-scheme:light;--calico-bg:#ffffff;--calico-surface:#f7f7f6;--calico-surface-2:#efefed;--calico-ink:#111111;--calico-fg:#111111;--calico-fg-2:#55554f;--calico-muted:#8e8e88;--calico-line:#e9e9e6;--calico-line-2:#dcdcd8;--calico-accent:#111111;--calico-ok:#15803d;--calico-attn:#9e4908;--calico-danger:#b42318;--calico-font:${CALICO_FONT_SANS};--calico-mono:${CALICO_FONT_MONO}}:root[data-theme="dark"]{color-scheme:dark;--calico-bg:#111113;--calico-surface:#151518;--calico-surface-2:#1b1b1f;--calico-ink:#ededeb;--calico-fg:#ededeb;--calico-fg-2:#a8a8a3;--calico-muted:#858580;--calico-line:#26262b;--calico-line-2:#34343b;--calico-accent:#dcdcd9;--calico-ok:#58c285;--calico-attn:#e0a258;--calico-danger:#e38c85;--calico-font:${CALICO_FONT_SANS};--calico-mono:${CALICO_FONT_MONO}}:where(html){background:transparent}:where(body){background:transparent;color:var(--calico-ink);font-family:var(--calico-font);margin:0}</style>`;
   }
-  function buildSandboxedCardSrcdoc(rawHtml, { frameId, token, isFragment, isDark, measure = true }) {
+  // Serialized into the sandbox. Drawer and standalone frames follow the
+  // theme but do not report measurements or taps to the containing page.
+  function htmlCardBridge(theme, id, token, measure, fit) {
+    const root = document.documentElement;
+    let lastH = 0, lastW = 0, lastV = 0, raf = 0;
+    function applyTheme(t) {
+      root.dataset.theme = root.dataset.calicoTheme = root.style.colorScheme = t;
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.content = t;
+    }
+    function clipsPage(body) {
+      // The viewport inherits body overflow when html leaves it visible.
+      let x = getComputedStyle(root).overflowX;
+      if (x === "visible") x = getComputedStyle(body).overflowX;
+      return x === "hidden" || x === "clip";
+    }
+    function report() {
+      raf = 0;
+      const body = document.body;
+      if (!body || !innerWidth || !innerHeight || document.visibilityState === "hidden") return;
+      const clipped = fit && clipsPage(body);
+      let right = clipped ? Math.max(root.offsetWidth, body.offsetWidth) : 0;
+      let bottom = 0;
+      for (const el of body.children) {
+        if (el.tagName === "SCRIPT" || el.tagName === "STYLE") continue;
+        const box = el.getBoundingClientRect();
+        bottom = Math.max(bottom, box.bottom);
+        // A centered canvas can start left of the viewport. Fit its layout
+        // width, excluding floating menus and horizontally shifted decoration.
+        if (clipped && box.right > 0 && box.left < root.clientWidth && Math.max(box.right, box.width) > root.clientWidth) {
+          const s = getComputedStyle(el);
+          if (s.position === "absolute" || s.position === "fixed" || s.visibility !== "visible") continue;
+          if ((s.transform !== "none" || s.translate !== "none") && Math.abs(el.offsetLeft - box.left) > 1) continue;
+          right = Math.max(right, Math.max(0, Math.round(box.left)) + (el.offsetWidth || Math.round(box.width)));
+        }
+      }
+      if (bottom > 0) bottom += parseFloat(getComputedStyle(body).paddingBottom) || 0;
+      // A fixed-height body still counts once the fitted viewport contains it.
+      const overflow = fit || body.scrollHeight > innerHeight ? body.scrollHeight : 0;
+      const height = Math.ceil(Math.max(bottom, overflow));
+      const viewport = fit ? innerWidth : 0;
+      // 100vw includes the scrollbar gutter even when the page clips it.
+      let width = viewport;
+      if (fit && (!clipped || right > innerWidth + 2)) width += Math.max(0, (clipped ? right : root.scrollWidth) - root.clientWidth);
+      if (!height || (Math.abs(height - lastH) < 4 && width === lastW && viewport === lastV)) return;
+      lastH = height;
+      lastW = width;
+      lastV = viewport;
+      parent.postMessage({ type: "calico:card-height", id, token, height, width, clipped, viewport, viewportHeight: innerHeight }, "*");
+    }
+    function schedule() {
+      if (!raf) raf = requestAnimationFrame(report);
+    }
+    applyTheme(theme);
+    window.addEventListener("message", ({ data }) => {
+      if (data?.type !== "calico-theme" && data?.type !== "calico:theme") return;
+      if (data.theme !== "light" && data.theme !== "dark") return;
+      applyTheme(data.theme);
+      window.dispatchEvent(new CustomEvent("calico-theme", { detail: { theme: data.theme } }));
+      if (measure) schedule();
+    });
+    if (!measure) return;
+    document.addEventListener("click", ({ target }) => {
+      if (target?.closest?.("a,button,input,select,textarea,summary,label,[role=button]")) return;
+      parent.postMessage({ type: "calico:card-tap", id, token }, "*");
+    });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", schedule, { once: true });
+    else schedule();
+    window.addEventListener("load", schedule, { once: true });
+    if (fit) {
+      window.addEventListener("resize", schedule);
+      document.addEventListener("visibilitychange", schedule);
+    }
+    if (typeof ResizeObserver === "function" && document.body) new ResizeObserver(schedule).observe(document.body);
+    setTimeout(schedule, 180);
+  }
+  function buildSandboxedCardSrcdoc(rawHtml, { frameId, token, isFragment, isDark, measure = true, fit = false }) {
     const src = String(rawHtml || "");
     const theme = isDark ? "dark" : "light";
-    const safeId = JSON.stringify(frameId || "");
-    const safeTok = JSON.stringify(token || "");
-    const safeTheme = JSON.stringify(theme);
     const varsStyle = calicoThemeVarsCss();
-    const bridge = measure
-      ? `<script>(function(){try{var ID=${safeId},TOK=${safeTok},last=0,raf=0;function applyTheme(t){if(t!=="light"&&t!=="dark")return;var r=document.documentElement;r.dataset.theme=t;r.dataset.calicoTheme=t;r.style.colorScheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}applyTheme(${safeTheme});function measure(){raf=0;try{var b=document.body;if(!b||!window.innerWidth||!window.innerHeight||document.visibilityState==="hidden")return;var h=0;var kids=b.children;if(kids&&kids.length){var maxB=0;for(var i=0;i<kids.length;i++){var tag=(kids[i].tagName||"").toUpperCase();if(tag==="SCRIPT"||tag==="STYLE")continue;var r=kids[i].getBoundingClientRect();if(r.bottom>maxB)maxB=r.bottom;}var cs=getComputedStyle(b);var pb=parseFloat(cs.paddingBottom)||0;if(maxB>0)h=Math.ceil(maxB+pb);}var overflowH=b.scrollHeight>window.innerHeight?b.scrollHeight:0;h=Math.ceil(Math.max(h,overflowH));if(h>0&&Math.abs(h-last)>=4){last=h;parent.postMessage({type:"calico:card-height",id:ID,token:TOK,height:h},"*");}}catch(e){}}function sched(){if(!raf)raf=requestAnimationFrame(measure);}window.addEventListener("message",function(ev){try{var d=ev&&ev.data;if(d&&(d.type==="calico-theme"||d.type==="calico:theme")&&(d.theme==="light"||d.theme==="dark")){applyTheme(d.theme);try{window.dispatchEvent(new CustomEvent("calico-theme",{detail:{theme:d.theme}}));}catch(e){}sched();}}catch(e){}});document.addEventListener("click",function(ev){try{if(ev.target&&ev.target.closest&&ev.target.closest("a,button,input,select,textarea,summary,label,[role=button]"))return;parent.postMessage({type:"calico:card-tap",id:ID,token:TOK},"*");}catch(e){}});if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",sched,{once:true});else sched();window.addEventListener("load",sched,{once:true});if(typeof ResizeObserver==="function"&&document.body){new ResizeObserver(sched).observe(document.body);}setTimeout(sched,180);}catch(e){}})();<` + `/script>`
-      : `<script>(function(){try{function applyTheme(t){if(t!=="light"&&t!=="dark")return;var r=document.documentElement;r.dataset.theme=t;r.dataset.calicoTheme=t;r.style.colorScheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}applyTheme(${safeTheme});window.addEventListener("message",function(ev){try{var d=ev&&ev.data;if(d&&(d.type==="calico-theme"||d.type==="calico:theme")&&(d.theme==="light"||d.theme==="dark")){applyTheme(d.theme);try{window.dispatchEvent(new CustomEvent("calico-theme",{detail:{theme:d.theme}}));}catch(e){}}}catch(e){}});}catch(e){}})();<` + `/script>`;
+    const args = JSON.stringify([theme, frameId || "", token || "", measure, fit]);
+    const bridge = `<script>(${htmlCardBridge.toString()})(...${args});<\/script>`;
     const hasDoc = /<!doctype\s+html|<html[\s>]/i.test(src);
     if (!hasDoc && isFragment) {
       return `<!doctype html><html lang="zh-CN" data-theme="${theme}" data-calico-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="${theme}">${varsStyle}<style>:where(*){box-sizing:border-box}:where(html,body){margin:0;padding:0;background:transparent;color:var(--calico-ink);font-family:var(--calico-font);font-size:13.5px;line-height:1.55;overflow-x:hidden}</style></head><body>${src}${bridge}</body></html>`;
@@ -2648,7 +2722,9 @@
           withCalicoStreamScrollAnchor(card, () => {
             card.classList.remove("is-pending");
             card.classList.add("is-error");
-            stage.innerHTML = `<div class="rv-html-err">${esc(tx("rv.htmlNotFound", "未找到这个 HTML 文件，可点下方「在抽屉打开」重试。"))}</div>`;
+            const missing = output ? tx("rv.htmlOutputMissing", "未找到这个 HTML 文件，可点击下方标题重试。")
+              : tx("rv.htmlNotFound", "未找到这个 HTML 文件，可点下方「在抽屉打开」重试。");
+            stage.innerHTML = `<div class="rv-html-err">${esc(missing)}</div>`;
             stage.style.height = "auto";
           });
           delete card.dataset.rvMounting;
@@ -2663,7 +2739,7 @@
         rawHtml = hf.htmlText;
         // Apply the same isolation as the project review, including its network and navigation restrictions.
         if (output) {
-          frameOutput = (await ensureAppViewerLoaded()).porFrame;
+          frameOutput = (await ensureAppViewerLoaded()).porReplyFrame;
           if (!frameOutput) throw new Error(tx("rv.htmlLoadErr", "加载 HTML 预览失败"));
         }
       } catch (err) {
@@ -2812,10 +2888,10 @@
     }, 2400);
     const srcdoc = buildSandboxedCardSrcdoc(rawHtml, {
       frameId, token,
-      isFragment: kind === "html-code",
+      isFragment: kind === "html-code", fit: !!frameOutput,
       isDark: curTheme === "dark",
     });
-    if (frameOutput) rec.detach = frameOutput(iframe, srcdoc);
+    if (frameOutput) rec.detach = frameOutput(rec, srcdoc);
     else iframe.srcdoc = srcdoc;
     card.dataset.rvMountedHash = hash;
     delete card.dataset.rvMounting;
@@ -2894,8 +2970,9 @@
       }, 220);
     }
     if (rec.updates >= 24) return;
+    if (isBridge && rec.fit && !rec.fit(data)) return;
     const maxH = rvHeightMax(rec.card);
-    const clamped = Math.round(Math.max(64, Math.min(maxH, rawH + 2)));
+    const clamped = Math.round(Math.max(64, Math.min(maxH, rawH * (rec.scale || 1) + 2)));
     if (Math.abs(clamped - (rec.lastH || 0)) < 4) return;
     rec.updates++;
     if (isLayoutGliding()) {
@@ -3538,7 +3615,13 @@
     return `<div class="md-code${isDiff ? " is-diff" : ""}${cornerTagInner ? " has-tag" : ""}${collapsible ? " is-collapsed" : ""}" data-code-block${openFenceAttr}${collapsible ? ` data-foldable="1" data-total-lines="${totalLines}" data-head-lines="${CODE_FOLD_HEAD}"` : ""}>` +
       `<div class="md-code-surface">${codeBarHtml}<div class="md-code-body"><pre><code${lang ? ` data-lang="${lang.id}"` : ""}>${bodyCodeHtml}</code></pre></div>${foldBtnHtml}</div></div>`;
   }
-  function renderMdGallery(rawItems) {
+  function mdLocalImage(path, reader) {
+    // Exact reads cannot share a path-keyed thumbnail with another machine.
+    const thumbKey = reader ? JSON.stringify([reader.machine, path]) : path;
+    const attrs = `data-img="${esc(thumbKey)}"` + (reader ? ` data-output-path="${esc(path)}" data-output-machine="${esc(reader.machine)}"` : "");
+    return { thumbKey, attrs };
+  }
+  function renderMdGallery(rawItems, reader) {
     if (!rawItems?.length) return "";
     const seen = new Set();
     const list = [];
@@ -3546,7 +3629,7 @@
       const key = it.path ? "p:" + it.path : (it.url ? "u:" + it.url : "");
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      list.push(it);
+      list.push(it.path ? { ...it, ...mdLocalImage(it.path, reader) } : it);
     }
     const n = list.length;
     if (!n) return "";
@@ -3561,10 +3644,10 @@
       const pendAttr = n > 1 && aspect && !aspect.known ? ' data-ar-pending="1"' : "";
       const multiStyle = n > 1 && aspect ? ` style="--tile-ar:${Number(aspect.ar.toFixed(6))}"` : "";
       if (it.path) {
-        const ep = esc(it.path), ea = esc(capText);
+        const ea = esc(capText);
         const aria = esc(capText ? tx("file.viewImgColon", "查看大图：{cap}", { cap: capText }) : tx("file.viewImgTip", "查看大图 {name}", { name: it.path.split("/").pop() || tx("lb.image", "图片") }));
-        const arStyle = n === 1 ? thumbSingleArAttr(it.path) : multiStyle;
-        return `<button type="button" class="gal-tile thumb md-thumb${clampedCls}" data-img="${ep}" data-img-alt="${ea}" aria-label="${aria}"${pendAttr}${arStyle}><img alt="${ea}" decoding="async" draggable="false"${thumbImgAttrs(it.path, "md-img")}>${capHtml}${moreHtml}</button>`;
+        const arStyle = n === 1 ? thumbSingleArAttr(it.thumbKey) : multiStyle;
+        return `<button type="button" class="gal-tile thumb md-thumb${clampedCls}" ${it.attrs} data-img-alt="${ea}" aria-label="${aria}"${pendAttr}${arStyle}><img alt="${ea}" decoding="async" draggable="false"${thumbImgAttrs(it.thumbKey, "md-img")}>${capHtml}${moreHtml}</button>`;
       }
       const eu = esc(it.url), ea = esc(capText);
       const loadCls = decodedThumbs.has(it.url) ? "" : " is-img-loading";
@@ -3576,7 +3659,7 @@
     };
     const hiddenHtml = overflow > 0
       ? list.slice(6).map((it) => it.path
-        ? `<span class="gal-hidden-item" hidden data-img="${esc(it.path)}" data-img-alt="${esc(it.alt || "")}"></span>`
+        ? `<span class="gal-hidden-item" hidden ${it.attrs} data-img-alt="${esc(it.alt || "")}"></span>`
         : `<span class="gal-hidden-item" hidden data-img-url="${esc(it.url)}" data-img-alt="${esc(it.alt || "")}"></span>`
       ).join("")
       : "";
@@ -3600,6 +3683,7 @@
   function renderReplyOutput({ path, alt }, { machine, at }) {
     const html = HTML_EXT.test(path), label = stripThreadMarkdownLine(alt) || baseFileName(path);
     const hash = richVisualHash(JSON.stringify([machine, path, at, label]));
+    const href = esc(replyOutputHref(path, machine));
     const open = esc(html ? tx("file.snapOpenDrawer", "在抽屉打开") : tx("file.viewImg", "查看大图"));
     const newWin = esc(tx("file.snapOpenNewWin", "在新窗口打开"));
     const loading = esc(tx("file.snapLoading", "加载预览中…"));
@@ -3607,10 +3691,9 @@
       ? `<div class="rv-html-stage" data-rv-stage><div class="rv-html-skeleton" aria-hidden="true"><span>${loading}</span></div></div>`
       : `<button type="button" class="reply-output-image" data-output-open aria-label="${open}">${loading}</button>`;
     return `<section class="rv-card reply-output${html ? " rv-html-card" : ""} is-pending" data-rv-kind="${html ? "html-file" : "image-file"}" data-rv-hash="${hash}" data-rv-path="${esc(path)}" data-output-path="${esc(path)}" data-output-machine="${esc(machine)}" data-output-at="${at}" aria-label="${esc(label)}">${stage}`
-      + `<div class="reply-output-foot"><button type="button" class="reply-output-name" data-output-open title="${esc(path)}">${esc(label)}</button>`
+      + `<div class="reply-output-foot"><a class="reply-output-name" href="${href}" data-output-open title="${esc(path)}">${esc(label)}</a>`
       + `<span class="reply-output-review" hidden></span>`
-      + `<button type="button" class="rv-ico" data-output-open title="${open}" aria-label="${open}">${html ? ICON_RV_DRAWER : ICON_RV_EXPAND}</button>`
-      + `<a class="rv-ico" href="${esc(wideFileHash(path, machine, true))}" target="_blank" rel="noopener noreferrer" title="${newWin}" aria-label="${newWin}">${ICON_RV_NEWWIN}</a></div></section>`;
+      + `<a class="rv-ico" href="${href}" target="_blank" rel="noopener noreferrer" title="${newWin}" aria-label="${newWin}">${ICON_RV_NEWWIN}</a></div></section>`;
   }
   function parseImageOnlyLine(escapedLine, basePath = "") {
     const trimmed = String(escapedLine || "").trim();
@@ -3646,6 +3729,8 @@
   const MD_STATUS_RE = /(?<!!)\[!(ok|warn|danger|info):([^\[\]\n\u0000\u0001]{1,160})\]([：:、，,。.;；）)！？!?】》」』”’—]*)/gi;
   const PURE_STATUS_HTML_RE = /^<span class="md-status is-(?:ok|warn|danger|info)">[^<]+<\/span>$/;
   function mdRender(src, opts = null) {
+    const reader = opts?.fileOnly ? opts : null;
+    const fileSource = reader || opts?.output;
     const blocks = [];
     const mdImgPaths = new Set();
     const rawSrc = String(src || "");
@@ -3698,14 +3783,14 @@
             }
             const fref = parseFileLineRef(raw, basePath);
             if (fref) {
-              scanned += keep(renderFileLinePill(fref));
+              scanned += keep(renderFileLinePill(fref, reader));
             } else {
               const parsedCodePath = parseInlineCodePath(raw, basePath);
               const cleanP = typeof parsedCodePath === "string" ? parsedCodePath : (parsedCodePath?.path || "");
               const rawRelP = typeof parsedCodePath === "object" && parsedCodePath ? (parsedCodePath.rawPath || "") : "";
               if (cleanP) {
                 const rawAttr = rawRelP && rawRelP !== cleanP ? ` data-raw-path="${esc(rawRelP)}"` : "";
-                scanned += keep(renderInlineFilePathLink(cleanP, c, true, rawAttr, rawRelP));
+                scanned += keep(renderInlineFilePathLink(cleanP, c, true, rawAttr, rawRelP, fileSource));
               } else if (isPureHttpUrl(raw)) {
                 const eu = esc(raw);
                 scanned += keep(`<a class="url has-code-link" href="${eu}" target="_blank" rel="noopener noreferrer" title="${eu}"><code class="code-link">${c}</code></a>`);
@@ -3808,9 +3893,13 @@
           if (!resolved) return full;
           const ep = esc(resolved);
           const rawAttr = !parsed.isAbs ? ` data-raw-path="${esc(parsed.path)}"` : "";
-          if (!IMG_EXT.test(resolved)) return keep(alt ? `<a ${fileLinkAttrs(resolved, ep, ep)}${rawAttr}>${alt}</a>` : renderInlineFilePathLink(resolved, ep, false, rawAttr, !parsed.isAbs ? parsed.path : ""));
-          mdImgPaths.add(resolved);
-          return keep(`<button type="button" class="thumb md-thumb" data-img="${ep}" data-img-alt="${alt}" aria-label="${alt || esc(tx("file.viewImgTip", "查看大图 {name}", { name: resolved.split("/").pop() || tx("lb.image", "图片") }))}"${thumbSingleArAttr(resolved)}><img alt="${alt}" decoding="async" draggable="false"${thumbImgAttrs(resolved, "md-img")}></button>`);
+          if (!IMG_EXT.test(resolved)) {
+            const output = parsed.line ? reader : fileSource;
+            return keep(alt ? `<a ${fileLinkAttrs(resolved, ep, ep, "", output)}${rawAttr}>${alt}</a>` : renderInlineFilePathLink(resolved, ep, false, rawAttr, !parsed.isAbs ? parsed.path : "", output));
+          }
+          const { thumbKey, attrs } = mdLocalImage(resolved, reader);
+          mdImgPaths.add(thumbKey);
+          return keep(`<button type="button" class="thumb md-thumb" ${attrs} data-img-alt="${alt}" aria-label="${alt || esc(tx("file.viewImgTip", "查看大图 {name}", { name: resolved.split("/").pop() || tx("lb.image", "图片") }))}"${thumbSingleArAttr(thumbKey)}><img alt="${alt}" decoding="async" draggable="false"${thumbImgAttrs(thumbKey, "md-img")}></button>`);
         })
         .replace(MD_STATUS_RE, (m, rawTier, innerEsc, tail) => {
           const rawLabel = unesc(innerEsc).trim();
@@ -3845,10 +3934,11 @@
           const ep = esc(resolved);
           const rawAttr = !parsed.isAbs ? ` data-raw-path="${esc(parsed.path)}"` : "";
           const lineAttr = parsed.line ? ` data-line="${esc(parsed.line)}"` : "";
+          const output = parsed.line ? reader : fileSource;
           if (parsed.isAbs && !parsed.line && unesc(label).trim() === resolved) {
-            return keep(renderInlineFilePathLink(resolved, ep, false, rawAttr + lineAttr));
+            return keep(renderInlineFilePathLink(resolved, ep, false, rawAttr, "", output));
           }
-          return keep(`<a ${fileLinkAttrs(resolved, ep, ep)}${rawAttr}${lineAttr}>${applyInlineStyle(label)}</a>`);
+          return keep(`<a ${fileLinkAttrs(resolved, ep, ep, "", output)}${rawAttr}${lineAttr}>${applyInlineStyle(label)}</a>`);
         })
         .replace(MD_BR_RE, () => keep("<br>"))
         .replace(URL_RE, (m) => {
@@ -3857,12 +3947,12 @@
         })
         .replace(FILE_LINE_RE, (m) => {
           const fref = parseFileLineRef(unesc(m), basePath);
-          return fref ? keep(renderFileLinePill(fref)) : m;
+          return fref ? keep(renderFileLinePill(fref, reader)) : m;
         })
         .replace(FILE_RE, (full, pre, p) => {
           const rawP = unesc(p);
           if (isNonLinkLocalPath(rawP)) return full;
-          return `${pre}${keep(renderInlineFilePathLink(rawP, p, false))}`;
+          return `${pre}${keep(renderInlineFilePathLink(rawP, p, false, "", "", fileSource))}`;
         })
         .replace(TIMER_REF_BARE_RE, (full, lead, id) => TIMER_REF_ID_RE.test(id) ? keep(renderTimerRefPill(lead, id)) : full);
       if (basePath) {
@@ -3873,7 +3963,7 @@
           if (!resolved) return full;
           const ep = esc(resolved);
           const lineAttr = parsed.line ? ` data-line="${esc(parsed.line)}"` : "";
-          return `${pre}${keep(`<a ${fileLinkAttrs(resolved, ep, ep)} data-raw-path="${esc(parsed.path)}"${lineAttr}>${rawP}</a>`)}`;
+          return `${pre}${keep(`<a ${fileLinkAttrs(resolved, ep, ep, "", parsed.line ? reader : fileSource)} data-raw-path="${esc(parsed.path)}"${lineAttr}>${rawP}</a>`)}`;
         });
       }
       r = applyInlineStyle(r);
@@ -4026,7 +4116,7 @@
       const flushPara = () => { if (para.length) { out.push(`<p>${formatInlineRun(para)}</p>`); para = []; } };
       const flushGallery = () => {
         if (galleryBuf.length) {
-          out.push(renderMdGallery(galleryBuf));
+          out.push(renderMdGallery(galleryBuf, reader));
           galleryBuf = [];
         }
       };

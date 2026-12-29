@@ -26,7 +26,8 @@
   .app.sp-compact :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
   .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
   .reply-output-foot { gap: 0; padding: 0 3px; }
-  .reply-output-foot :is(button, .rv-ico) { min-width: 44px; min-height: 44px; }
+  .reply-output-foot :is(button, a) { min-width: 44px; min-height: 44px; }
+  .reply-output-foot .reply-output-name { line-height: 36px; }
   .reply-output-foot .rv-ico svg { width: 17px; height: 17px; }
   .reply-output-review small { display: none; }
   .reply-output-image img { max-height: 380px; }

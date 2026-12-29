@@ -1063,7 +1063,7 @@
         const rm = seg.item.msg;
         const segKey = `rep:${proseSeq++}`;
         const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`);
-        const output = !isInterim && (!rm.status || rm.status === "done") && renderOpts.outputMachine !== undefined && rm.text?.includes("](")
+        const output = !isInterim && (!rm.status || rm.status === "done") && renderOpts.outputMachine !== undefined && mayIncludeReplyFile(rm.text)
           ? { machine: renderOpts.outputMachine, at: Number(rm.started_at) || 0 } : null;
         // Some logs append chunks without a status. Keep an already displayed preview if the
         // next task wakes the session before any new text arrives, even on untagged logs.

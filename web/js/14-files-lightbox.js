@@ -424,13 +424,21 @@
       onFail?.();
     }
   }
-  const fileLinkAttrs = (rawPath, escapedPath, titleText, extraCls = "") => {
-    const ext = extraCls ? ` ${extraCls}` : "";
-    return HTML_EXT.test(rawPath)
-      ? `class="fpath html-link${ext}" href="${esc(htmlFileURL(rawPath))}" data-path="${escapedPath}" title="${esc(tx("file.previewHtmlTip", "预览 HTML：{path}", { path: rawPath }))}"`
-      : IMG_EXT.test(rawPath)
-      ? `class="fpath img-link${ext}" href="#" data-path="${escapedPath}" title="${esc(tx("file.viewImgTip", "查看大图 {name}", { name: rawPath }))}"`
-      : `class="fpath${ext}" href="#" data-path="${escapedPath}" title="${titleText}"`;
+  // Use the reader for formatted documents and linked hubs, which need a Bearer header.
+  function replyOutputHref(path, machine, fileOnly = false) {
+    if (fileOnly || machine.includes("!") || !(HTML_EXT.test(path) || IMG_EXT.test(path))) return wideFileHash(path, machine, true) + "&inline=1";
+    return fileReadRoute(path, machine, (HTML_EXT.test(path) ? "&as=html" : "&as=image&inline=1") + EXACT_QS).url;
+  }
+  const fileLinkAttrs = (rawPath, escapedPath, titleText, extraCls = "", output) => {
+    const html = HTML_EXT.test(rawPath), image = IMG_EXT.test(rawPath);
+    const cls = (html ? " html-link" : image ? " img-link" : "") + (extraCls ? " " + extraCls : "");
+    const direct = output && (output.fileOnly || image || reviewableFile(rawPath));
+    const href = direct ? replyOutputHref(rawPath, output.machine, output.fileOnly) : html ? htmlFileURL(rawPath) : "#";
+    if (html) titleText = esc(tx("file.previewHtmlTip", "预览 HTML：{path}", { path: rawPath }));
+    if (image) titleText = esc(tx("file.viewImgTip", "查看大图 {name}", { name: rawPath }));
+    return `class="fpath${cls}" href="${esc(href)}" data-path="${escapedPath}" title="${titleText}"`
+      + (direct && !output.fileOnly ? ` data-output-open data-output-at="${output.at}"` : "")
+      + (direct ? ` data-output-machine="${esc(output.machine)}"` : "");
   };
   const GENERIC_PATH_FILE_RE = /^(?:(?:readme|changelog)(?:\.[a-z0-9-]+)?|summary|design|plan|skill|spec|prd|rfc|notes|todo|agents|claude|gemini|router|overview|architecture)\.(?:md|mdx|txt)$|^(?:index\.[a-z0-9]{1,8}|prototype\.html?|main\.(?:go|py|rs|ts|tsx|js|jsx|c|cc|cpp)|(?:lib|mod)\.rs|__init__\.py|package\.json|tsconfig\.json|go\.mod|cargo\.toml|pyproject\.toml|(?:config|settings)\.(?:json|ya?ml|toml))$/i;
   function compactFilePathParts(rawPath) {
@@ -453,16 +461,14 @@
     if (!parts.dir) return `<span class="fpath-name">${esc(parts.name)}</span>`;
     return `<span class="fpath-name">${esc(parts.name)}</span><span class="fpath-sep" aria-hidden="true">·</span><span class="fpath-dir">${esc(parts.dir)}</span>`;
   }
-  function renderInlineFilePathLink(rawPath, escapedLabel, asCodeChip = false, extraAttrs = "", displayPath = "") {
+  function renderInlineFilePathLink(rawPath, escapedLabel, asCodeChip = false, extraAttrs = "", displayPath = "", output) {
     const ep = esc(rawPath);
     const parts = compactFilePathParts(displayPath || rawPath);
-    if (parts.compact) {
-      return `<a ${fileLinkAttrs(rawPath, ep, ep, "has-code-link is-compact-path")}${extraAttrs}><code class="code-link is-compact-path">${renderCompactPathInner(parts)}</code></a>`;
-    }
-    if (asCodeChip) {
-      return `<a ${fileLinkAttrs(rawPath, ep, ep, "has-code-link")}${extraAttrs}><code class="code-link">${escapedLabel}</code></a>`;
-    }
-    return `<a ${fileLinkAttrs(rawPath, ep, ep)}${extraAttrs}>${escapedLabel}</a>`;
+    const cls = parts.compact ? " is-compact-path" : "";
+    const code = parts.compact || asCodeChip;
+    const attrs = fileLinkAttrs(rawPath, ep, ep, code ? "has-code-link" + cls : "", output);
+    const label = parts.compact ? renderCompactPathInner(parts) : escapedLabel;
+    return `<a ${attrs}${extraAttrs}>${code ? `<code class="code-link${cls}">${label}</code>` : label}</a>`;
   }
   // RFC 4180 CSV/TSV parser with row cap.
   function parseDelimitedTable(rawText, delimiter = ",", maxRows = CSV_MAX_PARSE_ROWS) {
@@ -554,8 +560,11 @@
   }
   // Only a machine tag selects a linked hub. A literal "!peer" in a file name stays in the path.
   function fileReadRoute(path, machine, query) {
-    const hub = hubOf(machine || "");
-    const target = hub ? untag(machine, hub) : machine;
+    // Keys may overlap ("peer", "peer2"). Match the full suffix, even during a cold start.
+    const at = (machine || "").lastIndexOf("!");
+    const hub = at < 0 ? null : hubs.find((h) => h.key === machine.slice(at + 1));
+    if (at >= 0 && !hub) throw new Error(tx("file.cantOpen", "打不开这个文件"));
+    const target = hub ? machine.slice(0, at) : machine;
     return { hub, url: (hub?.url || "") + "/api/file?path=" + encodeURIComponent(path)
       + (target ? "&machine=" + encodeURIComponent(target) : "") + query };
   }
@@ -896,6 +905,10 @@
   }
   function openWideFile(...a) {
     const body = $("#rv-body");
+    const q = new URLSearchParams(a[0]), path = q.get("path"), inline = q.get("inline") === "1";
+    const reader = $("#v-file");
+    reader?.classList.toggle("file-only", inline);
+    reader?.classList.toggle("media-only", inline && (HTML_EXT.test(path) || IMG_EXT.test(path)));
     if (!mountAppViewerIfRegistered() && body) body.innerHTML = `<p class="fv-note muted">${esc(tx("common.reading", "读取中…"))}</p>`;
     return runLazyViewerAction("openWideFile", a, "file", (msg) => {
       if (!body) return;
@@ -988,7 +1001,7 @@
     return rows.map((r) => `${r.indices.map((i) => `${i}:${Number(aspects[i].ar.toFixed(3))}${aspects[i].clamped ? "c" : ""}${aspects[i].known ? "" : "p"}`).join(",")}@${r.capH}`).join("|");
   }
   function buildJustifiedRowsHtml(items, renderTileFn, kind = "file", rowTag = "div") {
-    const aspects = items.map((it) => galleryItemAspect(it?.path || it?.url || ""));
+    const aspects = items.map((it) => galleryItemAspect(it?.thumbKey || it?.path || it?.url || ""));
     const W = estimateGalleryWidth(kind), rows = layoutJustifiedRows(aspects, W);
     const html = rows.map((r) => `<${rowTag} class="gal-row" style="${galRowStyleText(r)}">${r.indices.map((i) => renderTileFn(items[i], i, aspects[i])).join("")}</${rowTag}>`).join("");
     return { html, layoutSig: galLayoutSig(rows, aspects), width: Math.round(W) };
@@ -1323,9 +1336,10 @@
     if (thumbs.has(p)) return; // on its way; it fills every copy when it lands
     thumbs.set(p, "");
     try {
-      const f = await findFile(p, fileTries(), "", { thumbW: thumbRequestWidth() });
+      const { outputPath: path, outputMachine: machine } = img.parentElement.dataset;
+      const f = await findFile(path || p, path ? [machine] : fileTries(), path ? EXACT_QS : "", { thumbW: thumbRequestWidth() });
       if (!f || f.kind !== "image") throw 0;
-      const mime = (f.isThumb && f.thumbMime) ? f.thumbMime : imgMime(p);
+      const mime = (f.isThumb && f.thumbMime) ? f.thumbMime : imgMime(path || p);
       const u = URL.createObjectURL(new Blob([f.blob], { type: mime }));
       if (f.origW > 0 && f.origH > 0 && !thumbDims.has(p)) {
         thumbDims.set(p, { w: f.origW, h: f.origH });
@@ -1934,7 +1948,7 @@
       const copiedMsg = cur.kind === "html" ? tx("file.copiedHtml", "已复制 HTML 源码") : tx("file.copiedAll", "已复制全文");
       if (cur.truncated) {
         if (cur.size > FILE_COPY_MAX) {
-          reportCopy(button, false, "", tx("file.copyTooLarge", "文件超过 20 MB，请点下载按钮获取完整原件"));
+          reportCopy(button, false, "", cur.size > FILE_DL_MAX ? tx("file.dlTooBig", "文件超过 100 MB，无法通过网页直接下载") : tx("file.copyTooLarge", "文件超过 20 MB，请点下载按钮获取完整原件"));
           return;
         }
         try {
@@ -3459,7 +3473,7 @@
     const t = e.target?.closest?.(".thumb[data-img]");
     if (t) {
       e.preventDefault();
-      openLightboxFromTrigger(t, { path: t.dataset.img, alt: t.dataset.imgAlt || "" });
+      openLightboxFromTrigger(t);
       return;
     }
     const mb = e.target?.closest?.(".md-img-btn[data-img-url]");
@@ -3471,11 +3485,15 @@
   }, true);
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.(".thumb[data-img], .md-img-btn[data-img-url]")) return;
-    const output = !e.defaultPrevented && e.target.closest("[data-output-open]")?.closest(".reply-output");
-    if (output) {
+    const modClick = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+    const trigger = e.target.closest("[data-output-open]");
+    if (trigger) {
+      if (e.defaultPrevented || (modClick && trigger.tagName === "A")) return;
       e.preventDefault();
-      if (output.dataset.rvKind === "image-file") openLightboxFromTrigger(output);
-      else openFile(output.dataset.outputPath, { onlyMachine: output.dataset.outputMachine });
+      const output = trigger.closest(".reply-output") || trigger;
+      const path = output.dataset.outputPath || output.dataset.path;
+      if (IMG_EXT.test(path)) openLightboxFromTrigger(output);
+      else openFile(path, { onlyMachine: output.dataset.outputMachine });
       return;
     }
     const openBtn = !e.defaultPrevented ? e.target.closest("[data-open-file]") : null;
@@ -3495,9 +3513,9 @@
     }
     const a = e.target.closest("a.fpath");
     if (a) {
+      if (a.dataset.outputMachine !== undefined) return; // Single-file reader links navigate via their exact href.
       const resolved = resolveClickedFileTarget(a, a.dataset.path || "", a.dataset.rawPath || "");
       const path = resolved.path;
-      const modClick = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
       if (!resolved.invalid && HTML_EXT.test(path)) {
         const ctxMachine = (view === "file" ? rvCur?.machine : (resolved.machine ?? fileContextMachine())) || "";
         const hub = hubOf(ctxMachine);

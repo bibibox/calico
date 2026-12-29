@@ -50,7 +50,7 @@ function verifyBundle(label, appSrc, cssSrc) {
     "    patchAssistantBlocksFrom,",
     "    htmlFileCache,",
     "    htmlFileDeferredSizes,",
-    "    htmlCardFrames,",
+    "    htmlCardFrames, handleRichCardMessage,",
     "    rvHeightCache,",
     "    rvHeightKey,",
     "  };",
@@ -256,7 +256,7 @@ function verifyBundle(label, appSrc, cssSrc) {
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
     EventSource: class { addEventListener() {} close() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { constructor(cb) { this.cb = cb; } observe(el) { el.resize = this.cb; } disconnect() {} },
     IntersectionObserver: MockIO,
     MutationObserver: class { observe() {} disconnect() {} },
     HTMLDialogElement: { prototype: { closedBy: "any" } },
@@ -425,7 +425,24 @@ function verifyBundle(label, appSrc, cssSrc) {
     assert.match(reply, /前文.*data-output-path="\/work\/report.html".*>点击打开 HTML，体验六种待处理样式<.*data-output-path="\/work\/图 一.png".*>查看六款对比截图<.*后文/s);
     assert.equal(reply.match(/data-output-at="12345"/g).length, 2);
     assert.equal(reply.match(/class="reply-output-review" hidden/g).length, 2);
-    assert.match(reply, /#\/file\?path=%2Fwork%2Freport\.html&amp;machine=desktop&amp;exact=1/);
+    const directHTML = "/api/file?path=%2Fwork%2Freport.html&amp;machine=desktop&amp;as=html&amp;exact=1";
+    const directImage = "/api/file?path=%2Fwork%2F%E5%9B%BE%20%E4%B8%80.png&amp;machine=desktop&amp;as=image&amp;inline=1&amp;exact=1";
+    for (const href of [directHTML, directImage]) {
+      assert.ok(reply.includes('<a class="reply-output-name" href="' + href + '" data-output-open'));
+      assert.ok(reply.includes('<a class="rv-ico" href="' + href + '" target="_blank" rel="noopener noreferrer"'));
+    }
+    assert.doesNotMatch(reply, /#\/file\?|<button [^>]*class="rv-ico"/);
+    const prose = H.md("对照[图](./图%20一.png)和[页面](report.html)。", opts);
+    assert.ok(prose.includes(directImage) && prose.includes(directHTML));
+    assert.equal(prose.match(/data-output-at="12345"/g).length, 2);
+    for (const ext of ["md", "markdown", "csv", "tsv", "txt"]) {
+      const doc = H.md("看[文件](./report." + ext + ")", opts);
+      assert.ok(doc.includes('href="#/file?path=%2Fwork%2Freport.' + ext + '&amp;machine=desktop&amp;exact=1&amp;inline=1"'));
+      assert.ok(doc.includes('data-output-open data-output-at="12345" data-output-machine="desktop"'));
+    }
+    assert.doesNotMatch(H.md("看[源码](./report.go)和[某一行](./report.md#L2)", opts), /data-output-open|data-output-at/);
+    const peer = H.md("[页面](report.html)", { ...opts, output: { machine: "dev!peer", at: 1 } });
+    assert.match(peer, /#\/file\?path=%2Fwork%2Freport\.html&amp;machine=dev%21peer&amp;exact=1&amp;inline=1/);
     assert.match(H.md(src, { ...opts, output: { machine: "laptop", at: 23456 } }), /data-output-machine="laptop" data-output-at="23456"/);
     assert.doesNotMatch(H.md(src, { basePath: opts.basePath }), /data-output-path/);
     assert.match(H.md("![图](a.png)", opts), /data-output-path="\/work\/a.png"/);
@@ -442,7 +459,11 @@ function verifyBundle(label, appSrc, cssSrc) {
     // A path-only cache hit on another machine must never supply a reply's HTML.
     const output = makeFileCard("~/reports/small-card.html", "h-peer");
     output.card.dataset.outputMachine = "dev!peer";
-    H.hubs.push({ key: "peer", url: "https://peer", token: "test" });
+    output.stage.clientWidth = 600;
+    const foot = makeEl("div");
+    foot.className = "reply-output-foot";
+    output.card.appendChild(foot);
+    H.hubs.push({ key: "pe", url: "https://wrong-hub", token: "wrong" }, { key: "peer", url: "https://peer", token: "test" });
     viewer.appendChild(output.card);
     const before = fetchCalls.length;
     H.observeRichVisuals(viewer);
@@ -458,7 +479,49 @@ function verifyBundle(label, appSrc, cssSrc) {
     const frame = output.stage.querySelector("iframe");
     assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
     assert.match(frame.srcdoc, /Content-Security-Policy.*default-src 'none'.*Small Card/s);
+
+    // Fit only a real overflow at the column's own width. Do not let content
+    // relative to the viewport recursively increase the iframe's layout size.
+    const rec = [...H.htmlCardFrames.values()].find((r) => r.iframe === frame);
+    const measure = (viewport, width, height, clipped = false) => H.handleRichCardMessage({
+      source: frame.contentWindow,
+      data: { type: "calico:card-height", id: rec.frameId, token: rec.token, viewport, width, height, clipped },
+    });
+    measure(601, 603, 960); // fractional zoom and a 2px rounding overflow
+    assert.equal(foot.childElementCount, 0);
+    assert.equal(output.stage.style.height, "962px"); // CSS caps the stage, never shrink text to fit height
+    measure(599, 1200, 640);
+    assert.equal(frame.style.transform, "scale(0.5)");
+    assert.equal(output.stage.style.height, "322px");
+    measure(1200, 2400, 640);
+    assert.equal(frame.style.width, "1200px");
+    const zoom = foot.querySelector(".reply-output-zoom");
+    zoom.onclick();
+    assert.equal(frame.style.transform, "");
+    zoom.onclick();
+    assert.equal(frame.style.transform, "scale(0.5)");
+    output.stage.clientWidth = 480;
+    output.stage.resize();
+    assert.equal(frame.style.transform, "scale(0.4)", "keep fitting while the column is dragged");
+    advance(100);
+    output.stage.clientWidth = 358;
+    output.stage.resize();
+    advance(100);
+    assert.equal(frame.style.width, "1200px", "the earlier resize timer was cancelled");
+    advance(100);
+    assert.equal(frame.style.width, "", "recheck the breakpoint at the final column width");
+    measure(1200, 2400, 640);
+    assert.equal(frame.style.width, "", "ignore a late measurement from before resize");
+    measure(358, 358, 720);
+    assert.equal(zoom.hidden, true);
+    assert.equal(frame.style.width, "", "responsive mobile layout returns to 1:1");
+    measure(358, 1074, 720, true);
+    assert.equal(frame.style.width, "1074px");
+    measure(1074, 3222, 720, true);
+    measure(358, 1074, 720, true);
+    assert.equal(frame.style.width, "", "a clipped 300vw slide strip stays at 1:1 after remeasurement");
     H.disposeHtmlCard(output.card);
+    assert.equal(foot.childElementCount, 0);
 
     // A hub-like marker in a local image name is never a routing instruction.
     ctx.Image = function() { return Object.assign(makeEl("img"), { decode: async () => {} }); };

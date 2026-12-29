@@ -427,6 +427,8 @@
     povPaint();
   }
 
+  const reviewableFile = (path) => /\.(?:html?|md|markdown|txt|csv|tsv|png|jpe?g|webp|gif|svg)$/i.test(path);
+
   // Everything follows the selected version, its read (povRead) settled first so nothing shows another's.
   function povPaint() {
     const c = povCtx();
@@ -452,7 +454,7 @@
     const t = Date.parse(x.at), prev = Date.parse(x.previousAt), ok = !x.url && pv?.st === "ok" && use;
     const sub = [poWhere(x, ms), !Number.isFinite(t) ? "" : x.source ? tx("projects.outAt", "交付于 {time}", { time: paWhen(t) }) : tx("projects.outAddedAt", "添加于 {time}", { time: paWhen(t) }),
       ok && Number.isFinite(pv.mtime) ? tx("projects.outMtime", "修改于 {time}", { time: paWhen(pv.mtime) }) : "", ok && pv.size ? kb(pv.size) : ""].filter(Boolean);
-    const review = /\.(?:html?|md|markdown|txt|csv|tsv|png|jpe?g|webp|gif|svg)$/i.test(x.path);
+    const review = reviewableFile(x.path);
     const notes = [ok && c.latest && Number.isFinite(t) && pv.mtime > t ? tx("projects.outPvEdited", "交付后改过，显示的是当前文件") : "",
       Number.isFinite(prev) && review && x.source ? tx("projects.outPrevious", "此路径在 {time} 也交付过文件，只有已保存的版本可以对比。", { time: paWhen(prev) })
         : Number.isFinite(prev) ? tx("projects.outPrevAt", "此路径在 {time} 也交付过文件，未保存当时的内容", { time: paWhen(prev) }) : ""].filter(Boolean);

@@ -53,6 +53,9 @@ func TestReadFileAsHTMLSandboxLimitsAndNodeForwarding(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nodeHome, "mac-only.html"), []byte(nodeHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(nodeHome, "mac-only.PNG"), []byte("image bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(nodeHome, "mac-only.mp4"), []byte("mp4"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +73,14 @@ func TestReadFileAsHTMLSandboxLimitsAndNodeForwarding(t *testing.T) {
 		Online: true,
 		client: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Query().Get("path") == "~/legacy.PNG" {
+					rec := httptest.NewRecorder()
+					rec.Header().Set("Content-Disposition", "attachment")
+					rec.Header().Set("Content-Type", "application/octet-stream")
+					rec.Header().Set("X-File-Kind", "binary")
+					rec.Header().Set("X-File-Size", strconv.Itoa(fileImageMax+1))
+					return rec.Result(), nil
+				}
 				cp := req.Clone(req.Context())
 				cp.URL.Scheme = nodeURL.Scheme
 				cp.URL.Host = nodeURL.Host
@@ -115,6 +126,42 @@ func TestReadFileAsHTMLSandboxLimitsAndNodeForwarding(t *testing.T) {
 	}
 	if csp := rec.Header().Get("Content-Security-Policy"); csp != "sandbox" {
 		t.Fatalf("default CSP = %q, want sandbox", csp)
+	}
+
+	// Original images may open in a tab only by opt-in. Even a standalone SVG cannot run scripts.
+	for target, want := range map[string]string{
+		"~/vector.svg":               "image/svg+xml",
+		"~/mac-only.PNG&machine=mac": "image/png",
+	} {
+		rec := get("/api/file?as=image&exact=1&inline=1&path="+target, nil)
+		h := rec.Header()
+		if rec.Code != 200 || h.Get("Content-Type") != want || h.Get("Content-Disposition") != "" ||
+			h.Get("Content-Security-Policy") != "sandbox" || h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("inline %s: %d %v", target, rec.Code, h)
+		}
+	}
+	for _, target := range []string{"~/vector.svg", "~/notes.txt&inline=1", "~/vector.svg&inline=1&download=1"} {
+		rec := get("/api/file?as=image&path="+target, nil)
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/octet-stream" ||
+			!strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("opaque %s: %d %v", target, rec.Code, rec.Header())
+		}
+	}
+	if err := os.Truncate(filepath.Join(nodeHome, "mac-only.PNG"), fileImageMax+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"mac-only.PNG", "legacy.PNG"} {
+		rec := get("/api/file?as=image&inline=1&machine=mac&path=~/"+name, nil)
+		if rec.Code != http.StatusRequestEntityTooLarge || rec.Header().Get("Content-Disposition") != "" ||
+			!strings.Contains(rec.Body.String(), "图片超过 20 MB") {
+			t.Fatalf("%s oversize original: %d %v %s", name, rec.Code, rec.Header(), rec.Body)
+		}
+	}
+	for _, extra := range []string{"", "&inline=1&w=640", "&inline=1&download=1"} {
+		rec := get("/api/file?as=image&machine=mac&path=~/legacy.PNG"+extra, nil)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Disposition") != "attachment" {
+			t.Fatalf("legacy attachment %q: %d %v", extra, rec.Code, rec.Header())
+		}
 	}
 
 	// 2. ?as=html renders inline with strict CSP sandbox and no Content-Disposition.

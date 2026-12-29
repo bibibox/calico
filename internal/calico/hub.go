@@ -131,6 +131,18 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, machine, path s
 				setHTMLSandboxHeaders(resp.Header)
 				return nil
 			}
+			if r.URL.Path == "/api/file" && resp.StatusCode == http.StatusOK && isInlineImage(r.URL.Query()) {
+				// Older nodes return an attachment, empty and marked binary above the limit.
+				switch resp.Header.Get("X-File-Kind") {
+				case "image":
+					setInlineImageHeaders(resp.Header, r.URL.Query())
+				case "binary":
+					if size, err := strconv.ParseInt(resp.Header.Get("X-File-Size"), 10, 64); err == nil && size > fileImageMax {
+						return errInlineImageTooLarge
+					}
+				}
+				return nil
+			}
 			if r.URL.Path == "/api/file" && r.URL.Query().Get("download") != "1" && r.URL.Query().Get("as") == "video" && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) {
 				if ct, ok := videoMIME(r.URL.Query().Get("path")); ok && (resp.Header.Get("X-File-Kind") == "video" || strings.HasPrefix(resp.Header.Get("Content-Type"), "video/")) {
 					setVideoHeaders(resp.Header, ct)
@@ -182,6 +194,10 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, machine, path s
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if err == errInlineImageTooLarge {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": err.Error()})
+				return
+			}
 			if isUpdate {
 				dur := time.Since(start).Round(time.Millisecond)
 				log.Printf("remote-update failed (machine=%s dur=%s): %s", machine, dur, sanitizeUpdateErr(err.Error()))

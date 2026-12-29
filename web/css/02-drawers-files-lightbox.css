@@ -1855,6 +1855,11 @@ body.reading-file .app { grid-template-columns: minmax(0, 1fr) !important; trans
 body.reading-file .side, body.reading-file .side-drawer, body.reading-file .drawer-scrim, body.reading-file .filepane, body.reading-file .workerpane { display: none !important; }
 body.reading-file .main { grid-column: 1 !important; grid-row: 1 !important; display: flex !important; content-visibility: visible !important; z-index: 2; }
 .reader-view { background: var(--bg); }
+.file-only .rv-home-btn, .media-only .rv-head { display: none; }
+.media-only .rv-scroller { scrollbar-gutter: auto; }
+.media-only .rv-container { height: 100%; max-width: none; padding: 0; }
+.media-only .rv-container > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.reader-view:not(.media-only) .rv-container .fv-html-sandbox { min-height: calc(var(--vh) - 120px); border: 1px solid var(--line); border-radius: 12px; }
 .rv-head {
   flex: none; border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg) 94%, transparent);

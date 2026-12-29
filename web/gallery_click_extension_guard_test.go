@@ -543,7 +543,7 @@ function runSuite(label, appSrc) {
     .replace("function openLightbox(items, index = 0) {", "function openLightbox(items, index = 0) { globalThis.__onOpenLightbox();")
     .replace(
       marker,
-      "  globalThis.__T = { renderEntryArtifacts, thumbBtn, md, degradeFileGalleryTile, closeLightbox, showLbSlide, thumbs, getLb: () => ({ open: lightbox.open, idx: lbIdx, count: lbItems.length, items: lbItems.map((x) => ({ path: x.path || '', url: x.url || '', alt: x.alt || '' })) }) };\n})();"
+      "  globalThis.__T = { renderEntryArtifacts, thumbBtn, md, loadThumb, degradeFileGalleryTile, closeLightbox, showLbSlide, thumbs, getLb: () => ({ open: lightbox.open, idx: lbIdx, count: lbItems.length, items: lbItems.map((x) => ({ path: x.path || '', url: x.url || '', alt: x.alt || '' })) }) };\n})();"
     );
   ctx.__onOpenLightbox = () => { openCalls++; };
   vm.runInNewContext(instrumented, ctx, { filename: label });
@@ -652,6 +652,51 @@ function runSuite(label, appSrc) {
   superThreadEl.querySelector(".reply-output-image").dispatchEvent({ type: "click" });
   assert.equal(T.getLb().idx, 1, "the preview itself opens on that slide");
   T.closeLightbox();
+  const inline = T.md("看[原图](/work/s.png)。", { output: { machine: "linux", at: 1 } });
+  parseHtmlInto(superThreadEl, '<div class="turn">' + shot("mac") + shot("linux") + inline + '</div>');
+  for (const a of [superThreadEl.querySelectorAll("a.reply-output-name")[1], superThreadEl.querySelector("a.img-link")]) {
+    assert.ok(a.dispatchEvent({ type: "click", metaKey: true }), "Cmd+click keeps native link behavior");
+    assert.ok(a.dispatchEvent({ type: "click", ctrlKey: true }), "Ctrl+click keeps native link behavior");
+    assert.ok(a.dispatchEvent({ type: "auxclick", button: 1 }), "middle click keeps native link behavior");
+    assert.equal(T.getLb().open, false);
+    assert.equal(a.dispatchEvent({ type: "click" }), false);
+    assert.equal(T.getLb().count, 2, "no extra slide for an inline reference to the same output");
+    assert.equal(T.getLb().idx, 1);
+    assert.equal(requests.at(-1), "/api/file?path=%2Fwork%2Fs.png&machine=linux&as=image&exact=1");
+    T.closeLightbox();
+  }
+  const reader = makeEl("article");
+  reader.className = "rv-md";
+  bodyEl.appendChild(reader);
+  const refs = "[实现](./main.go#L10) " + String.fromCharCode(96) + "./src/a.go:42" + String.fromCharCode(96) + " ./a.go:42";
+  parseHtmlInto(reader, T.md("[detail](./detail.md) " + refs + " and ![inside](./s.png)\n\n![gallery](./s.png)", {
+    fileOnly: true, machine: "mac", basePath: "/work/report.md", noCache: true,
+  }));
+  const detail = reader.querySelector("a.fpath");
+  assert.equal(detail.getAttribute("href"), "#/file?path=%2Fwork%2Fdetail.md&machine=mac&exact=1&inline=1");
+  assert.ok(detail.dispatchEvent({ type: "click" }), "reader follows exact href instead of routing through conversation");
+  const lines = reader.querySelectorAll("a.fpath[data-line]");
+  assert.equal(lines.length, 3);
+  for (const [i, path] of ["main.go", "src%2Fa.go", "a.go"].entries()) {
+    assert.equal(lines[i].dataset.line, i ? "42" : "10");
+    assert.equal(lines[i].getAttribute("href"), "#/file?path=%2Fwork%2F" + path + "&machine=mac&exact=1&inline=1");
+    assert.ok(lines[i].dispatchEvent({ type: "click" }));
+  }
+  for (const output of [null, { at: 1, machine: "mac" }]) {
+    const body = T.md(refs, { basePath: "/work/report.md", output });
+    assert.doesNotMatch(body, /data-output-|inline=1/, "line references in regular readers and replies stay ordinary");
+  }
+  const images = reader.querySelectorAll(".md-thumb img");
+  assert.equal(images.length, 2);
+  assert.ok(!images[0].getAttribute("src") && !images[1].getAttribute("src"), "no cached thumbnail from another machine");
+  T.loadThumb(images[0]);
+  assert.match(requests.at(-1), /^\/api\/file\?path=%2Fwork%2Fs.png&machine=mac&as=image&w=\d+&exact=1$/);
+  for (const image of images) {
+    image.dispatchEvent({ type: "click" });
+    assert.equal(T.getLb().items[0].path, "/work/s.png");
+    assert.equal(requests.at(-1), "/api/file?path=%2Fwork%2Fs.png&machine=mac&as=image&exact=1");
+    T.closeLightbox();
+  }
   ctx.fetch = origFetch;
 
   // ── Case 4: Markdown .md-img-btn[data-img-url] & .md-gallery (.md-thumb / .md-img-btn) survive extension stopPropagation ──

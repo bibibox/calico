@@ -543,18 +543,18 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 .np-link-acts button { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; display: grid; place-items: center; background: transparent; color: var(--fg-3); cursor: pointer; }
 .np-link-acts button:hover, .np-link-acts button:focus-visible { background: var(--bg-3); color: var(--fg); }
 .np-link-acts svg { width: 12.5px; height: 12.5px; }
-/* The star over a link in the chat or its topic drawer. */
-.link-star {
+/* The floating action over a chat link. */
+.link-action {
   position: fixed; z-index: calc(var(--z-drawer) + 1); width: 26px; height: 26px; padding: 0;
   display: grid; place-items: center; cursor: pointer;
   border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg-2); box-shadow: var(--shadow);
 }
-.link-star[hidden] { display: none; }
-.link-star svg { width: 15px; height: 15px; }
-.link-star:hover { background: var(--bg-2); color: var(--fg); }
-.link-star:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 54%, transparent); outline-offset: 1px; }
-.link-star[aria-pressed="true"] { color: var(--attn); }
-.link-star[aria-pressed="true"] svg { fill: currentColor; }
+.link-action[hidden] { display: none; }
+.link-action svg { width: 15px; height: 15px; }
+.link-action:hover { background: var(--bg-2); color: var(--fg); }
+.link-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 54%, transparent); outline-offset: 1px; }
+.link-action[aria-pressed="true"] { color: var(--attn); }
+.link-action[aria-pressed="true"] svg { fill: currentColor; }
 
 /* Goals section: 12px SVG progress rings (solid check when done), single-line compact rows */
 .np-plan-row {

@@ -644,6 +644,33 @@ async function main() {
   A.setView("file");
   await opened(() => A.openWideFile("path=%2Fsrv%2Fout%2Fnotes.txt&machine=mac&exact=1"),
     ["/api/file?path=%2Fsrv%2Fout%2Fnotes.txt&machine=mac&exact=1"], "wide reader honours exact=1");
+  A.setHubs([{ key: "peer", url: "https://peer.test", token: "peer-token" }]);
+  const rv = getById("rv-body");
+  fetchHandler = reply(200, { "X-File-Kind": "text" }, "# Hello\n\n[detail](./detail.md)");
+  await opened(() => A.openWideFile("path=~%2Fa!peer.md&exact=1&inline=1"),
+    ["/api/file?path=~%2Fa!peer.md&exact=1"], "local output with literal hub tag");
+  assert.match(rv.innerHTML, /rv-md.*Hello/s);
+  assert.ok(rv.innerHTML.includes('href="#/file?path=%7E%2Fdetail.md&amp;exact=1&amp;inline=1"'));
+  assert.doesNotMatch(rv.innerHTML, /data-output-at|reply-output/);
+  getById("rv-dl").dispatchEvent({ type: "click" });
+  assert.equal(downloads.at(-1), "/api/file?path=~%2Fa!peer.md&exact=1&download=1");
+  await opened(() => A.openWideFile("path=~%2Fa.md&machine=mac%21peer&exact=1&inline=1"),
+    ["https://peer.test/api/file?path=~%2Fa.md&machine=mac&exact=1"], "linked Markdown output");
+  assert.ok(rv.innerHTML.includes('href="#/file?path=%7E%2Fdetail.md&amp;machine=mac%21peer&amp;exact=1&amp;inline=1"'));
+  await opened(() => A.openWideFile("path=~%2Fa.md&machine=mac&exact=1"),
+    ["/api/file?path=~%2Fa.md&machine=mac&exact=1"], "regular reader");
+  assert.doesNotMatch(rv.innerHTML, /data-output-machine|inline=1/);
+  fetchHandler = reply(200, { "X-File-Kind": "text" }, "col1,col2\na,b");
+  await opened(() => A.openWideFile("path=~%2Fa.csv&machine=mac&exact=1&inline=1"),
+    ["/api/file?path=~%2Fa.csv&machine=mac&exact=1"], "node output stays pinned");
+  assert.match(rv.innerHTML, /csv-table.*col2/s);
+  fetchHandler = reply(200, { "X-File-Kind": "text", "X-File-Size": String(101 << 20) }, "hello");
+  await opened(() => A.openWideFile("path=~%2Fa.txt&machine=mac%21peer&exact=1&inline=1"),
+    ["https://peer.test/api/file?path=~%2Fa.txt&machine=mac&exact=1"], "linked hub output stays pinned");
+  assert.equal(getById("rv-dl").hidden, true);
+  assert.match(rv.innerHTML, /前 1 MB/);
+  assert.doesNotMatch(rv.innerHTML, /下载/);
+  A.setHubs([]);
   A.setView("calico");
 
   A.thumbs.set("~/shots/a.png", "blob:stale");

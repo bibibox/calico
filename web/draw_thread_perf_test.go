@@ -572,6 +572,17 @@ function createHarness() {
   assert.ok(!el.innerHTML.includes("data-output-path"), "an unlisted pane cannot inherit another pane's source");
 }
 
+// A reply without Markdown links can still deliver files by path.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setView("pane", "p1");
+  H.T.setState({ agents: [{ pane_id: "p1", kind: "claude", name: "dev", is_agent: true, status: "idle", cwd: "/work" }] });
+  H.T.drawThread([{ kind: "assistant", started_at: 41, phase: "final",
+    text: "已生成 /work/a.html 和 \x60/work/a.png\x60 以及 ./notes.md，参见 /work/b.md:42 和 /work/c.go" }], el);
+  assert.equal((el.innerHTML.match(/data-output-at="41"/g) || []).length, 3, "no line or source code references");
+  assert.ok(el.innerHTML.includes("as=image") && el.innerHTML.includes("as=html") && !el.innerHTML.includes("data-output-path"));
+}
+
 // A1, A2, B -> B, C: B keeps its preview as C takes A2's former number.
 {
   const H = createHarness(), el = H.getEl("#thread");

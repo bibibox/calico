@@ -19,7 +19,9 @@ const viewer = Object.fromEntries(["openFile", "openWideFile", "openLightbox"].m
 const mountAppViewerIfRegistered = () => api, ensureAppViewerLoaded = () => new Promise((ok, no) => { load = { ok: () => { api = viewer; ok(api); }, no }; });
 const yieldLazyOpenFrame = async () => {}, cancelPendingLazyWorkerOpen = () => {};
 const tx = (k, zh) => zh, esc = (s) => s, toast = (m) => toasts.push(m), lazyFailText = (e, other) => other;
-const body = { innerHTML: "", querySelector: () => (/<button/.test(body.innerHTML) ? { addEventListener: (t, f) => { body.click = f; } } : null) }, $ = () => body;
+const reader = { classList: { toggle: (k, on) => { reader[k] = on; } } };
+const HTML_EXT = /\.html?$/i, IMG_EXT = /\.png$/i;
+const body = { innerHTML: "", querySelector: () => (/<button/.test(body.innerHTML) ? { addEventListener: (t, f) => { body.click = f; } } : null) }, $ = s => s === "#v-file" ? reader : body;
 ` + src + `
 const settle = () => new Promise((r) => setTimeout(r, 5));
 (async () => {
@@ -37,6 +39,14 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
   assert.equal(toasts.length, 1);
   body.click(); load.ok(); await settle();
   assert.deepEqual(calls, ["openWideFile ?path=x"]);
+  openWideFile("?path=x.html&machine=dev%21peer&exact=1&inline=1");
+  assert.equal(reader["file-only"], true);
+  assert.equal(reader["media-only"], true);
+  openWideFile("?path=x.md&exact=1&inline=1");
+  assert.equal(reader["file-only"], true);
+  assert.equal(reader["media-only"], false);
+  openWideFile("?path=y");
+  assert.equal(reader["file-only"], false);
   process.stdout.write("ok");
 })();
 `

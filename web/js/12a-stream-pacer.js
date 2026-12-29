@@ -417,6 +417,9 @@
     return null;
   }
 
+  function mayIncludeReplyFile(text) {
+    return text?.includes("](") || (text?.includes("/") && text.includes("."));
+  }
   function recordThreadStreamMeta(el, groups, basePath = "") {
     if (!el || (el.id !== "wd-thread" && el.id !== "thread")) return null;
     const target = getTrailingAssistantTarget(groups);
@@ -456,7 +459,7 @@
       text: target.text,
       basePath,
       isFirstSeen,
-      hasOutput: target.text.includes("](") && !!assistantEl.querySelector?.(".reply-output"),
+      hasOutput: mayIncludeReplyFile(target.text) && !!assistantEl.querySelector?.("[data-output-at]"),
       writing: target.msg.status === "running", // the hub's word: not in the log yet
     };
     el._streamMeta = meta;

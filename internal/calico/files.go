@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +19,8 @@ import (
 // readFile lets the web app show or download a file an agent mentions (a report
 // it wrote, a chart it drew), read-only. Bytes go out as an opaque download so
 // a browser never runs them unless ?as=html is requested for an .html/.htm
-// file, which renders inside a strict opaque-origin CSP sandbox.
+// file, which renders inside a strict opaque-origin CSP sandbox. Opening
+// an original image inline retains the script-free sandbox, including SVG.
 const (
 	fileTextMax     = 1 << 20
 	fileHTMLMax     = 5 << 20
@@ -57,6 +59,26 @@ func setHTMLSandboxHeaders(h http.Header) {
 	h.Del("Content-Disposition")
 	h.Set("Content-Security-Policy", htmlSandboxCSP)
 	h.Set("Cache-Control", "no-store")
+}
+
+var fileImageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+	".gif": "image/gif", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".ico": "image/x-icon",
+}
+
+var errInlineImageTooLarge = errors.New("图片超过 20 MB，无法直接预览")
+
+func isInlineImage(q url.Values) bool {
+	return q.Get("inline") == "1" && q.Get("as") == "image" && q.Get("w") == "" && q.Get("download") != "1"
+}
+
+func setInlineImageHeaders(h http.Header, q url.Values) {
+	if ct := fileImageTypes[strings.ToLower(path.Ext(q.Get("path")))]; ct != "" {
+		h.Set("Content-Type", ct)
+		h.Del("Content-Disposition")
+		h.Set("Content-Security-Policy", "sandbox")
+		h.Set("X-Content-Type-Options", "nosniff")
+	}
 }
 
 func setVideoHeaders(h http.Header, ct string) {
@@ -249,6 +271,10 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 
 	cacheControl := "no-store"
 	if as == "image" {
+		if isInlineImage(q) && fi.Size() > fileImageMax {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": errInlineImageTooLarge.Error()})
+			return
+		}
 		// Kept by the browser, which asks each time whether the file is still the same: one drawn anew shows at once.
 		thumbW := parseThumbWidth(q.Get("w"))
 		etag := imageETag(p, fi, thumbW)
@@ -302,6 +328,9 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-File-Kind", kind)
 	h.Set("X-File-Size", strconv.FormatInt(fi.Size(), 10))
 	h.Set("X-File-Path", url.PathEscape(s.tilde(p)))
+	if kind == "image" && isInlineImage(q) {
+		setInlineImageHeaders(h, q)
+	}
 	w.Write(b)
 }
 

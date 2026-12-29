@@ -69,7 +69,7 @@ var AppJSFiles = []string{
 	"js/07g-project-launch.js",
 	"js/07j-project-links.js",
 	"js/07k-project-outputs.js",
-	"js/07l-project-review.js",
+	"js/07l-reply-outputs.js",
 	"js/07m-project-review-send.js",
 	"js/11b-prefs-ui.js",
 	"js/11c-devices-updates.js",
@@ -127,6 +127,7 @@ var AppViewerJSFiles = []string{
 	"js/14p-file-lightbox.js",
 	"js/07l-project-review-frame.js",
 	"js/07l-project-review-view.js",
+	"js/07l-project-review.js",
 	"js/14p-viewer-export.js",
 }
 

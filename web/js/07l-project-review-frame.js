@@ -251,3 +251,72 @@
       + `<script>(${porBridge.toString()})(${!!onPort});<\/script>` + html;
     return detach;
   }
+
+  // Keep responsive documents at the actual column width. Only a measurement
+  // at 1:1 can request a wider viewport: 120vw must not keep growing the frame.
+  function porReplyFrame(rec, html) {
+    const { iframe, stage, card } = rec;
+    const detach = porFrame(iframe, html);
+    rec.scale = 1;
+    let width = stage.clientWidth, natural = 0, fluid = 0, original = false, button, settle;
+    function layout() {
+      const wide = natural > width;
+      const scale = rec.scale = wide && !original ? width / natural : 1;
+      const zoom = scale < 1;
+      Object.assign(iframe.style, {
+        width: zoom ? natural + "px" : "", height: zoom ? 100 / scale + "%" : "",
+        maxWidth: zoom ? "none" : "", transformOrigin: "0 0", transform: zoom ? "scale(" + scale + ")" : "",
+      });
+      if (wide && !button) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.className = "rv-ico reply-output-zoom";
+        button.onclick = () => { original = !original; rec.updates = 0; layout(); };
+        const foot = card.querySelector(".reply-output-foot");
+        foot.insertBefore(button, foot.querySelector(".reply-output-review"));
+      }
+      if (!button) return;
+      button.hidden = !wide;
+      button.textContent = zoom ? Math.min(99, Math.round(100 * scale)) + "%" : "100%";
+      button.title = original ? tx("rv.htmlFit", "适应宽度") : tx("rv.htmlActual", "原始大小");
+      button.setAttribute("aria-label", button.textContent + " · " + button.title);
+    }
+    const resize = new ResizeObserver(() => {
+      const w = stage.clientWidth;
+      if (!w || w === width) return;
+      width = w;
+      rec.updates = 0;
+      clearTimeout(settle);
+      if (!natural) return;
+      // Scale the same document during a drag. Check for a responsive
+      // breakpoint once at the final column width, not on every frame.
+      layout();
+      if (rec.scale < 1) settle = setTimeout(() => {
+        if (original) return;
+        natural = 0;
+        layout();
+      }, 150);
+    });
+    resize.observe(stage);
+    rec.fit = (data) => {
+      // The frame's innerWidth and its parent's clientWidth can round in
+      // opposite directions at fractional zoom. Reject stale sizes beyond that.
+      const expected = rec.scale < 1 ? natural : width;
+      if (!width || stage.clientWidth !== width || !Number.isFinite(data.viewport) || Math.abs(data.viewport - expected) > 1) return false;
+      // A clipped carousel (e.g. 300vw) grows with the expanded viewport.
+      // Remember that ratio so returning to 1:1 cannot start a resize loop.
+      if (rec.scale < 1 && data.clipped && Number.isFinite(data.width) && data.width - data.viewport >= natural - width) {
+        fluid = natural / width;
+        natural = 0;
+        layout();
+      } else if (rec.scale === 1) {
+        const threshold = Math.max(width, data.viewport) + 2;
+        const w = Number.isFinite(data.width) && data.width > threshold && data.width <= 8192 ? data.width : 0;
+        if (!data.clipped || Math.abs(w / width - fluid) > 0.1) fluid = 0;
+        if (!fluid && natural !== w) { natural = w; layout(); }
+      }
+      // A 100vh layout describes our viewport, not an intrinsic page height.
+      return data.height !== data.viewportHeight;
+    };
+    return () => { clearTimeout(settle); resize.disconnect(); button?.remove(); detach(); };
+  }

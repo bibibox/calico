@@ -44,13 +44,7 @@ func uploadName(name string) string {
 }
 
 func isReplySnapshotImagePath(p string) bool {
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(p)))
-	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico":
-		return true
-	default:
-		return false
-	}
+	return fileImageTypes[strings.ToLower(filepath.Ext(strings.TrimSpace(p)))] != ""
 }
 
 func canonicalPathOrParent(p string) string {

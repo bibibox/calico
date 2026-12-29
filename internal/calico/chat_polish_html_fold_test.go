@@ -520,7 +520,50 @@ async function runTests() {
   const frame1 = stage.querySelector("iframe");
   assert.ok(frame1, "iframe created");
   assert.equal(frame1._getSrcdocWrites(), 1, "srcdoc written once");
-  assert.ok(frame1.srcdoc.includes('!window.innerWidth||!window.innerHeight||document.visibilityState==="hidden"'), "srcdoc measure guards hidden/zero-size frames");
+  const outputDoc = P.buildSandboxedCardSrcdoc("<p>Report</p>", { fit: true });
+  function measurements(innerWidth, innerHeight, visibilityState = "visible", layout) {
+    const srcdoc = layout ? outputDoc : frame1.srcdoc;
+    const bridge = srcdoc.match(/<script>([\s\S]+?)<\/script>/)[1];
+    const messages = [];
+    const root = Object.assign(makeEl("html"), {
+      clientWidth: innerWidth - (layout?.gutter || 0), offsetWidth: innerWidth, scrollWidth: 1200,
+    });
+    const children = (layout?.children || []).map(({ left = 0, offsetLeft = left, width = 1200, ...style }) => ({
+      style, offsetLeft, offsetWidth: width, getBoundingClientRect: () => ({ left, width, right: left + width, bottom: 440 }),
+    }));
+    const win = {
+      innerWidth, innerHeight, addEventListener() {}, setTimeout() {},
+      requestAnimationFrame: (fn) => fn(),
+      getComputedStyle: (el) => ({
+        overflowX: (el === root ? layout.root : layout.body) || "visible",
+        position: "static", transform: "none", translate: "none", visibility: "visible", ...el.style,
+      }),
+      document: {
+        documentElement: root, body: { children, scrollHeight: 440, offsetWidth: layout?.bodyWidth || innerWidth },
+        visibilityState, querySelector() {}, addEventListener() {},
+      },
+      parent: { postMessage: (m) => messages.push([m.type, m.height, m.width]) },
+    };
+    win.window = win;
+    vm.runInNewContext(bridge, win);
+    return messages;
+  }
+  assert.deepEqual(measurements(600, 240, "hidden"), []);
+  assert.deepEqual(measurements(0, 240), []);
+  assert.deepEqual(measurements(600, 0), []);
+  assert.deepEqual(measurements(600, 240), [["calico:card-height", 440, 0]]);
+  const pageWidth = (layout) => measurements(600, 240, "visible", layout)[0][2];
+  assert.equal(pageWidth({}), 1200);
+  assert.equal(pageWidth({ root: "hidden" }), 600);
+  assert.equal(pageWidth({ body: "clip" }), 600);
+  assert.equal(pageWidth({ body: "hidden", bodyWidth: 900 }), 900);
+  assert.equal(pageWidth({ body: "hidden", children: [{ left: 8 }] }), 1208, "fit a fixed-width document inside a clipped body");
+  assert.equal(pageWidth({ body: "hidden", children: [{ left: 40, width: 580 }] }), 620, "include left padding when the right edge overflows");
+  assert.equal(pageWidth({ body: "hidden", children: [{ left: -300, transform: "matrix(1,0,0,1,0,20)" }] }), 1200, "centered canvas with a vertical transform");
+  assert.equal(pageWidth({ root: "clip", gutter: 15, children: [{ width: 600 }] }), 600, "100vw fits even with a scrollbar");
+  assert.equal(pageWidth({ root: "clip", children: [
+    { position: "absolute" }, { position: "fixed" }, { left: 600 }, { left: 80, offsetLeft: 0, transform: "matrix(1,0,0,1,80,0)" },
+  ] }), 600, "off-canvas menus and decoration do not shrink the page");
   assert.equal(P.hasMountedHtmlCardIn(bodyEl), true, "hasMountedHtmlCardIn detects live mounted card");
   assert.equal(P.hasMountedHtmlCardIn(makeEl("div")), false, "hasMountedHtmlCardIn returns false for unrelated rows");
 

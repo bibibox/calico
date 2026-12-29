@@ -40,7 +40,7 @@
   function resetSavedLinks() {
     savedLinks.gen++;
     Object.assign(savedLinks, { hub: null, err: "", asked: false, chain: Promise.resolve(), edit: "" });
-    hideLinkStar();
+    hideLinkAction();
     setSavedLinks(null);
   }
   function saveLink(x) {
@@ -132,108 +132,137 @@
   // Another window may have changed them meanwhile.
   document.addEventListener("visibilitychange", () => { if (!document.hidden && savedLinks.hub) savedLinksCall(); });
 
-  // ── the star: one button for the page, over the middle of the link the pointer rests on (or the keyboard is at)
-  // in the main chat or its topic drawer. It holds what it saves, as a repaint may replace the link under it.
-  const STAR_LINKS = '#super-thread .msg a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge)';
-  const linkStar = { el: null, a: null, link: null, showT: 0, hideT: 0 };
-  function starLinkOf(t) {
-    const a = t?.closest?.(STAR_LINKS);
-    return a && !plkUrlBad(a.href) ? a : null;
+  // One floating action for links in chat. A star saves a web link in the
+  // main chat. A pencil opens the delivered file's review in a personal reply.
+  const ACTION_LINKS = '#super-thread .msg a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge), a.fpath[data-output-at]';
+  let linkAction, linkButton, linkShowT, linkHideT;
+  const linkButtonVisible = () => linkButton && !linkButton.hidden;
+  function actionLinkOf(t) {
+    const a = t?.closest?.(ACTION_LINKS);
+    return a && (a.dataset.outputAt != null || !plkUrlBad(a.href)) ? a : null;
   }
   function syncLinkStar() {
-    const { el, link } = linkStar;
-    if (!el || !link) return;
+    const link = linkAction?.link;
+    if (!link) return;
     const on = !!savedLinkOf(link.url), lbl = on ? tx("notes.linkUnsave", "取消收藏") : tx("notes.linkSave", "收藏链接");
-    el.setAttribute("aria-pressed", String(on));
-    el.setAttribute("aria-label", lbl);
-    el.title = lbl;
+    linkButton.setAttribute("aria-pressed", String(on));
+    linkButton.setAttribute("aria-label", lbl);
+    linkButton.title = lbl;
   }
-  function showLinkStar(a, y) {
+  function createLinkButton() {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.addEventListener("mousedown", (ev) => ev.preventDefault()); // a draft keeps its caret
+    el.addEventListener("click", () => {
+      const { a, link, review } = linkAction || {};
+      if (link) savedLinkOf(link.url) ? unsaveLink(link.url) : saveLink({ ...link, at: Date.now() });
+      else if (review && a.isConnected) {
+        if (document.activeElement === el) a.focus();
+        hideLinkAction();
+        porOpen(review);
+      }
+    });
+    document.body.appendChild(el);
+    return el;
+  }
+  async function showLinkAction(a, y) {
     if (!a.isConnected) return;
-    if (!linkStar.el) {
-      const el = linkStar.el = document.createElement("button");
-      el.type = "button";
-      el.className = "link-star";
-      el.innerHTML = plkSvg("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z");
-      el.addEventListener("mousedown", (ev) => ev.preventDefault()); // a draft keeps its caret
-      el.addEventListener("click", () => {
-        const x = linkStar.link;
-        if (x) savedLinkOf(x.url) ? unsaveLink(x.url) : saveLink({ ...x, at: Date.now() });
-      });
-      document.body.appendChild(el);
+    if (a === linkAction?.a && linkButtonVisible()) {
+      stopLinkTimers();
+      return placeLinkButton(y);
     }
-    stopLinkStarTimers();
-    loadSavedLinks();
-    const entry = a.closest("[data-entry-id]")?.dataset.entryId || a.closest(".msg[data-id]")?.dataset.id || "";
-    linkStar.a = a;
-    // Its own words name it; a bare address, without the scheme.
-    const words = savedLinkTitle(a.textContent);
-    // A stray % is fine to a browser but not to the Hub.
-    const url = a.href.replace(/%(?![0-9a-f]{2})/gi, "%25");
-    linkStar.link = { url, title: words && !/^https?:\/\//i.test(words) ? words : urlLabel(a.href), entry: /^e\d+$/.test(entry) ? entry : "" };
-    linkStar.el.hidden = false;
-    placeLinkStar(y);
-    syncLinkStar();
+    hideLinkAction();
+    const action = linkAction = { a };
+    if (a.dataset.outputAt != null) {
+      action.review = await replyOutputReview(a);
+      if (action !== linkAction) return;
+      if (!action.review || !a.isConnected) return hideLinkAction();
+    }
+    const el = linkButton ||= createLinkButton();
+    if (action.review) {
+      el.className = "link-action link-pencil";
+      el.innerHTML = PROJ_EDIT_SVG;
+      el.removeAttribute("aria-pressed");
+      el.title = tx("review.notes", "批注");
+      el.setAttribute("aria-label", el.title);
+    } else {
+      el.className = "link-action link-star";
+      el.innerHTML = plkSvg("M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z");
+      loadSavedLinks();
+      const entry = a.closest("[data-entry-id]")?.dataset.entryId || a.closest(".msg[data-id]")?.dataset.id || "";
+      // Keep the words and address that were shown even if a repaint replaces the link.
+      const words = savedLinkTitle(a.textContent);
+      const url = a.href.replace(/%(?![0-9a-f]{2})/gi, "%25");
+      action.link = { url, title: words && !/^https?:\/\//i.test(words) ? words : urlLabel(a.href), entry: /^e\d+$/.test(entry) ? entry : "" };
+      syncLinkStar();
+    }
+    el.hidden = false;
+    placeLinkButton(y);
   }
-  // A wrapped link has a box per line: the star goes over the one at y, or the first.
-  function placeLinkStar(y) {
-    const { el, a } = linkStar, rects = [...a.getClientRects()];
+  // A wrapped link has a box per line: use the one at y, or the first.
+  function placeLinkButton(y) {
+    const el = linkButton, rects = [...linkAction.a.getClientRects()];
     const r = rects.find((q) => y >= q.top - 2 && y <= q.bottom + 2) || rects[0];
-    if (!r) return hideLinkStar();
+    if (!r) return hideLinkAction();
     const w = el.offsetWidth, top = r.top - el.offsetHeight + 1;
     el.style.left = `${Math.round(Math.max(4, Math.min((r.left + r.right - w) / 2, document.documentElement.clientWidth - w - 4)))}px`;
     el.style.top = `${Math.round(top < 4 ? r.bottom - 1 : top)}px`;
   }
-  function stopLinkStarTimers() {
-    clearTimeout(linkStar.showT);
-    clearTimeout(linkStar.hideT);
-    linkStar.showT = linkStar.hideT = 0;
+  function stopLinkTimers() {
+    clearTimeout(linkShowT);
+    clearTimeout(linkHideT);
+    linkShowT = linkHideT = 0;
   }
-  function hideLinkStar() {
-    stopLinkStarTimers();
-    linkStar.a = linkStar.link = null;
-    if (linkStar.el) linkStar.el.hidden = true;
+  function hideLinkAction() {
+    stopLinkTimers();
+    linkAction = null;
+    if (linkButton) linkButton.hidden = true;
   }
-  // 0.2s on a link shows the star, so passing over one doesn't; 0.25s off both hides it, time enough to reach it.
-  // Resting on another line of the link moves it there. With a button down (selecting text) it stays out of the way:
-  // a selection dragged onto it would run to the end of the page.
+  // A short delay on both sides avoids flashes and leaves time to reach the
+  // button. With a button down (selecting text) it stays out of the way.
   document.addEventListener("pointerover", (ev) => {
     if (ev.pointerType === "touch" || ev.buttons) return;
-    if (linkStar.el?.contains(ev.target)) return stopLinkStarTimers();
-    // A scroll moves the page under a pointer at rest; the keyboard's star is not its to move or hide.
-    if (linkStar.a && [linkStar.a, linkStar.el].some((e) => e.matches(":focus-visible"))) return;
-    const a = starLinkOf(ev.target);
-    if (a && a === linkStar.a) stopLinkStarTimers();
-    clearTimeout(linkStar.showT);
-    if (linkStar.a && a !== linkStar.a && !linkStar.hideT) linkStar.hideT = setTimeout(hideLinkStar, 250);
-    if (a) linkStar.showT = setTimeout(showLinkStar, 200, a, ev.clientY);
+    if (linkButton?.contains(ev.target)) return stopLinkTimers();
+    const current = linkAction?.a;
+    if (current && (current.matches(":focus-visible") || linkButton?.matches(":focus-visible"))) return;
+    const a = actionLinkOf(ev.target);
+    // Drop an unfinished lookup as soon as the pointer moves to another link.
+    if (current && current !== a && !linkButtonVisible()) hideLinkAction();
+    if (a) {
+      stopLinkTimers();
+      linkShowT = setTimeout(showLinkAction, 200, a, ev.clientY);
+    } else {
+      clearTimeout(linkShowT);
+      if (linkAction && !linkHideT) linkHideT = setTimeout(hideLinkAction, 250);
+    }
   });
-  document.addEventListener("pointerdown", (ev) => { if (!linkStar.el?.contains(ev.target)) hideLinkStar(); }, true);
-  document.addEventListener("pointerout", (ev) => { if (!ev.relatedTarget) hideLinkStar(); }); // out of the window
-  // Scrolled away from the pointer it goes; the keyboard's keeps it, as focus itself may scroll.
+  document.addEventListener("pointerdown", (ev) => { if (!linkButton?.contains(ev.target)) hideLinkAction(); }, true);
+  document.addEventListener("pointerout", (ev) => { if (!ev.relatedTarget) hideLinkAction(); });
+  // A keyboard user's focus may itself scroll the link.
   document.addEventListener("scroll", (ev) => {
-    if (!linkStar.a || !ev.target.contains?.(linkStar.a)) return;
-    if ([linkStar.a, linkStar.el].includes(document.activeElement)) placeLinkStar();
-    else hideLinkStar();
+    const a = linkAction?.a;
+    if (!a || !ev.target.contains?.(a)) return;
+    if (![a, linkButton].includes(document.activeElement)) hideLinkAction();
+    else if (linkButtonVisible()) placeLinkButton();
   }, { capture: true, passive: true });
-  // Keyboard: Tab goes from a link to its star, then on to what follows the link; Escape there only puts the star away.
+  // Tab goes to the button and back into the document after the link.
   document.addEventListener("focusin", (ev) => {
-    const a = starLinkOf(ev.target);
-    if (a?.matches(":focus-visible")) showLinkStar(a);
-    else if (linkStar.a && ev.target !== linkStar.el) hideLinkStar();
+    const a = actionLinkOf(ev.target);
+    if (a?.matches(":focus-visible")) showLinkAction(a);
+    else if (ev.target !== linkButton) hideLinkAction();
   });
   document.addEventListener("keydown", (ev) => {
-    const { a, el } = linkStar, onStar = ev.target === el;
+    const a = linkAction?.a, onButton = ev.target === linkButton;
     if (!a) return;
     if (ev.key === "Escape") {
-      if (onStar || ev.target === a) ev.preventDefault();
-      if (onStar) a.focus();
-      hideLinkStar();
-    } else if (ev.key === "Tab" && onStar) {
+      if (onButton || ev.target === a) ev.preventDefault();
+      if (onButton) a.focus();
+      hideLinkAction();
+    } else if (ev.key === "Tab" && onButton) {
       if (ev.shiftKey) ev.preventDefault();
       a.focus();
-    } else if (ev.key === "Tab" && ev.target === a && !ev.shiftKey) {
+    } else if (ev.key === "Tab" && ev.target === a && !ev.shiftKey && linkButtonVisible()) {
       ev.preventDefault();
-      el.focus();
+      linkButton.focus();
     }
   }, true);

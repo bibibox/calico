@@ -9,7 +9,12 @@ func TestProjectReplyReview(t *testing.T) {
 	var src strings.Builder
 	src.WriteString("(async () => {\n" + projOutputsStubs + `
 const sidKey = (h,s) => JSON.stringify([h||"",s]), sidOf = o => sidKey(o.hub,o.sid);
-const pickOpen = null, ensureAppViewerLoaded = async () => ({});
+const pickOpen = null;
+let viewerReady = true;
+async function ensureAppViewerLoaded() {
+  if (!viewerReady) throw new Error("viewer offline");
+  return {porStart,porAction,porChange};
+}
 const session = {kind:"claude",session:"abc",sid:"s1",project:"p1"};
 let current = null, extCur = "abc";
 const ext = [{...session,id:extCur}], hist = [], sessionRefOf = id => id === "s:claude/abc" ? {kind:"claude",session:"abc"} : null;
@@ -33,7 +38,7 @@ function card(path, at, machine="") {
   return {isConnected:true, slot, querySelector:()=>slot, dataset:{outputPath:path,outputAt:String(at),outputMachine:machine}};
 }
 `)
-	for _, name := range []string{"js/07d-projects.js", "js/07e-project-sessions.js", "js/07h-project-activity.js", "js/07j-project-links.js", "js/07k-project-outputs.js", "js/07l-project-review.js"} {
+	for _, name := range []string{"js/07d-projects.js", "js/07e-project-sessions.js", "js/07h-project-activity.js", "js/07j-project-links.js", "js/07k-project-outputs.js", "js/07l-reply-outputs.js", "js/07l-project-review.js"} {
 		b, err := rawFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -59,6 +64,9 @@ const data = {machine:"",homes:["/home","/real"],outputs:[file]};
 calls.shift().res(data);
 await tick();
 assert(!old.slot.hidden && !fresh.slot.hidden && old.slot.html.includes("1 版") && cards[2].slot.hidden && cards[3].slot.hidden, "home alias, path, count and machine");
+const inline = {isConnected:true,dataset:{path:"/real/work/report.html",outputAt:"200",outputMachine:""}};
+const pencil = await replyOutputReview(inline);
+assert(pencil.x === file && pencil.reply === session && pencil.at === 200 && !calls.length, "an inline link resolves the same file without a new request or capture");
 const clickReview = a => old.slot.onclick({target:target("data-output-review",a)});
 const v = {id:1,artifact:file.id,path:file.path,source:session,captured:110,delivered:100};
 // An unchanged second delivery has no new snapshot. Later edits and another
@@ -86,6 +94,19 @@ calls.shift().res({versions:[v]});
 await tick();
 assert(por.compare && $("#por-body").html.includes("还需要一个版本") && $("#por-main").html.includes("保存当前文件") && !calls.length, "no auto-capture on compare");
 porDlg.close();
+viewerReady = false;
+porOpen(pencil);
+calls.shift().res({versions:history});
+await tick();
+assert($("#por-main").html.includes("重试") && !calls.length, "failed viewer load stays retryable");
+viewerReady = true;
+porDlg.on.click({target:target("data-por","reload")});
+calls.shift().res({versions:history});
+await tick();
+assert(!por.compare && por.v === v && calls.length === 1 && calls[0].path === review+"&version=1", "the pencil opens the version for the repeated delivery");
+porDlg.close();
+calls.shift().res({data:""});
+await tick();
 clickReview("notes");
 calls.shift().res({versions:[{...v,id:3,source:{kind:"claude",session:"other"}},{...v,id:2,delivered:200},v]});
 await tick();
@@ -93,6 +114,8 @@ assert(!por.compare && por.v === v && calls.length === 1 && calls[0].path === re
 peer.navigate("#/p/linked");
 assert(!porDlg.open && !replyOutputs, "split navigation immediately closes the previous review");
 calls.shift().res({data:""});
+porOpen(pencil);
+assert(!porDlg.open && !calls.length, "a stale pencil cannot open the previous session");
 await tick();
 await hydrateReplyOutputReview(old);
 assert(!porDlg.open && old.slot.hidden && !calls.length, "linked hub cannot inherit a local review");
@@ -124,10 +147,10 @@ func TestProjectReviewNotesAndCompare(t *testing.T) {
 	var src strings.Builder
 	src.WriteString(`
 const assert=require("node:assert/strict");
-const dom={"#por-list":{}, "#por-foot":{}, "#por-modal":{addEventListener(){}, querySelectorAll:()=>[]}};
+const po={pid:"p1"}, dom={"#por-list":{}, "#por-foot":{}, "#por-modal":{open:true, addEventListener(){}, querySelectorAll:()=>[]}};
 const $=k=>dom[k], tx=(k, s)=>s, esc=String, projTitle=s=>s.session;
 `)
-	for _, name := range []string{"js/07l-project-review-frame.js", "js/07l-project-review-view.js", "js/07l-project-review.js"} {
+	for _, name := range []string{"js/07l-reply-outputs.js", "js/07l-project-review-frame.js", "js/07l-project-review-view.js", "js/07l-project-review.js"} {
 		b, err := rawFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -259,7 +282,7 @@ async function sendProjectReview(s,t) {
 (async () => {
  const v={source:{kind:"claude",session:"origin"},id:2,n:1,hash:"abcd",path:"~/report.html",captured:100,revision:0,
   notes:[{id:"n1",text:"Title",anchor:heading},{id:"n2",text:"Area",anchor:{x:.1,y:.2,w:.3,h:.4}},{id:"n0",text:"Done",anchor:heading,sent:true}]};
- const state=por={v,viewer:{porList,porMessage},versions:[v],missing:[],tags:a.tags,text:original,url:"/review"};
+ const state=por={v,pid:"p1",versions:[v],missing:[],tags:a.tags,text:original,url:"/review"};
  await assert.rejects(()=>porSend(state),/failed/);
  assert.deepEqual(actions,["reserve","release"]);
  assert.equal(v.notes.filter(n=>!n.sent).length,2);

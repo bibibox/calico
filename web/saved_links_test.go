@@ -28,11 +28,12 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const tx = (k, zh, vars) => String(zh).replace(/\{(\w+)\}/g, (m, n) => (vars && vars[n] != null ? String(vars[n]) : m));
 const tick = () => new Promise((r) => setImmediate(r));
 const el = () => ({ textContent: "", innerHTML: "", hidden: false, style: {}, attrs: {}, offsetWidth: 26, offsetHeight: 26, on: {},
-  addEventListener(t, f) { this.on[t] = f; }, setAttribute(k, v) { this.attrs[k] = v; }, contains() { return false; }, querySelectorAll: () => [] });
+  addEventListener(t, f) { this.on[t] = f; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
+  focus() { document.activeElement = this; }, contains() { return false; }, matches() { return false; }, querySelectorAll: () => [] });
 const listEl = el(), cntEl = el();
 const $ = (s) => ({ "#np-links-list": listEl, "#np-links-cnt": cntEl })[s] || null;
 let star = null;
-const document = { addEventListener() {}, documentElement: { clientWidth: 1000 }, createElement: () => (star = el()), body: { appendChild() {} }, activeElement: null };
+const document = { on: {}, addEventListener(t, f) { this.on[t] = f; }, documentElement: { clientWidth: 1000 }, createElement: () => (star = el()), body: { appendChild() {} }, activeElement: null };
 const calls = [], toasts = [];
 const api = (path, opts) => new Promise((res, rej) => calls.push({ path, body: opts.body, res, rej }));
 const toast = (msg, kind, opts) => toasts.push({ msg, kind, opts });
@@ -81,15 +82,15 @@ expanded = true; renderNotebookLinks();
 assert(urls() === "e,d,c,b", "expanded");
 
 // The star: over the middle of the line pointed at, below a link at the top edge, inside the window.
-const link = (rects, over = {}) => ({ isConnected: true, href: "https://new.dev/", textContent: " 新 \n 文档 ", classList: { contains: () => false }, getClientRects: () => rects,
+const link = (rects, over = {}) => ({ isConnected: true, dataset: {}, href: "https://new.dev/", textContent: " 新 \n 文档 ", classList: { contains: () => false }, getClientRects: () => rects,
   closest: (s) => (s === ".msg[data-id]" ? { dataset: { id: "e12" } } : null), contains: () => false, ...over });
 const line = (left, right, top) => ({ left, right, top, bottom: top + 20 });
 const wrapped = link([line(600, 900, 100), line(100, 300, 126)]);
-showLinkStar(wrapped, 110);
+showLinkAction(wrapped, 110);
 assert(star.style.left === "737px" && star.style.top === "75px" && star.attrs["aria-pressed"] === "false", "first line " + JSON.stringify(star.style));
-showLinkStar(wrapped, 130);
+showLinkAction(wrapped, 130);
 assert(star.style.left === "187px" && star.style.top === "101px", "second line " + JSON.stringify(star.style));
-showLinkStar(link([line(0, 10, 5)]), 10);
+showLinkAction(link([line(0, 10, 5)]), 10);
 assert(star.style.left === "4px" && star.style.top === "24px", "edges " + JSON.stringify(star.style));
 
 // It saves the link's own words and message, a bare address without its scheme, and turns into its undoing.
@@ -101,7 +102,7 @@ star.on.click(); await tick();
 c = calls.shift();
 assert(c.body.remove && star.attrs["aria-pressed"] === "false", "unsaved");
 c.res({ links: [] }); await tick();
-showLinkStar(link([line(0, 100, 50)], { href: "https://new.dev/50%-off%20", textContent: "https://new.dev/50%-off ", closest: () => null }), 60);
+showLinkAction(link([line(0, 100, 50)], { href: "https://new.dev/50%-off%20", textContent: "https://new.dev/50%-off ", closest: () => null }), 60);
 star.on.click(); await tick();
 c = calls.shift();
 assert(c.body.title === "new.dev/50%-off%20" && c.body.url === "https://new.dev/50%25-off%20" && c.body.entry === "", "bare " + JSON.stringify(c.body));
@@ -114,4 +115,30 @@ c.res({ links: [L("old")] }); await tick();
 assert(urls() === "", "late answer dropped " + urls());
 calls.shift().res({ links: [L("mine")] }); await tick();
 assert(urls() === "mine" && !calls.length, "read again " + urls());
+
+// A late file lookup must not replace another action or steal a Tab.
+let resolve, opened;
+const replyOutputReview = () => new Promise(r => { resolve = r; }), porOpen = x => { opened = x; };
+const file = link([line(80, 120, 55)], {
+  dataset: { outputAt: "200" }, closest: s => s.includes("a.fpath[data-output-at]") ? file : null,
+  matches: () => true, focus() { document.activeElement = this; },
+});
+const review = { x: { id: "a1" }, at: 200 };
+document.on.pointerover({target:file, pointerType:"touch"});
+assert(!linkShowT, "touch leaves the first tap to the link");
+document.on.focusin({target:file});
+document.on.keydown({target:file,key:"Tab",preventDefault(){throw Error("trapped Tab before lookup")}});
+showLinkAction(wrapped, 130);
+resolve(review); await tick();
+assert(star.attrs["aria-label"] === "收藏链接", "cancelled pencil cannot overwrite a star");
+document.on.focusin({target:file});
+resolve(null); await tick();
+assert(star.hidden, "no pencil for an unrecorded file");
+document.on.focusin({target:file});
+resolve(review); await tick();
+assert(!star.hidden && star.attrs["aria-label"]==="批注" && !("aria-pressed" in star.attrs) && !opened && !calls.length, "pencil replaces the star without saving");
+document.on.keydown({target:file,key:"Tab",preventDefault(){}});
+assert(document.activeElement === star, "tab reaches the pencil");
+star.on.click();
+assert(opened === review && star.hidden && document.activeElement === file, "opens that delivery and returns focus to its link");
 `
