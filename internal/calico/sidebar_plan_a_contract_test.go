@@ -46,6 +46,8 @@ func TestSidebarPlanAContract(t *testing.T) {
 	// ── (a) Main chat and project selector ──
 	mustContain(indexHTML, `class="side is-plan-a"`, "aside carries is-plan-a scope")
 	mustContain(indexHTML, `class="nav-calico" id="nav-calico" href="#/calico"`, "main chat")
+	mustContain(appCSS, "#nav-calico {\n  grid-area: 1 / 1 / 2 / -1;", "main chat link spans the full row")
+	mustContain(appCSS, "#nav-pending {\n  grid-area: 1 / 3;", "unread button keeps its own target over the link")
 	mustContain(indexHTML, `id="gp-button"`, "actionable message bubble")
 	mustContain(indexHTML, `id="proj-side-head"`, "project selector and pins")
 	mustContain(indexHTML, `id="proj-side-tree"`, "session groups")

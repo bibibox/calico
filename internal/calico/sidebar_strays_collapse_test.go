@@ -70,7 +70,7 @@ func TestSidebarStraysCopyAndCollapseContract(t *testing.T) {
 	mustContain(appCSS, `.side.is-plan-a .recent-toggle[aria-expanded="true"]::after`, "expanded chevron rotation")
 	mustContain(appCSS, `@media (prefers-reduced-motion: reduce) { .side.is-plan-a .recent-toggle::after { transition: none; } }`, "reduced-motion chevron guard")
 	mustContain(appCSS, `.side.is-plan-a .recent-toggle::before { content: ""; position: absolute; inset: -10px 0; }`, "coarse pointer touch-target guard")
-	mustContain(appCSS, ".side.is-plan-a #live-group > summary .recent-find-btn,\n  .side #live-group > summary .group-add-btn,", "desktop hover-reveal hides find button alongside + at rest")
+	mustContain(appCSS, ".side.is-plan-a #live-group > summary .recent-find-btn,\n  .side #live-group > summary .group-add-btn { opacity: 0; pointer-events: none; }", "desktop hover-reveal hides find button alongside + at rest")
 	mustContain(appCSS, ".side.is-plan-a #live-group > summary:hover .recent-find-btn,\n  .side.is-plan-a #live-group > summary:focus-within .recent-find-btn,", "desktop hover/focus-within reveals find button with +")
 	mustContain(appCSS, ".side.is-plan-a #live-group > summary .recent-find-btn:hover,\n  .side.is-plan-a #live-group > summary .recent-find-btn:focus-visible,", "desktop button hover/focus-visible promotes find button to full opacity")
 	mustNotContain(appCSS, `summary[data-find-toggled] > .recent-find-btn:not([hidden])`, "find button must not retain forwards animation opacity:1 after toggling inline search")

@@ -1721,7 +1721,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   .app > .side .side-full {
     display: flex; position: fixed; top: 0; left: 0; bottom: auto; height: var(--side-full-h, 100%); z-index: var(--z-side-overlay);
     width: var(--side-overlay-w, 292px); max-width: calc(100vw - 48px);
-    background: var(--bg-2); border-right: 1px solid var(--line-2); box-shadow: var(--shadow);
+    border-right: 1px solid var(--line-2); box-shadow: var(--shadow);
     padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left);
     transform: translate3d(-100%, 0, 0); visibility: hidden; pointer-events: none;
     overscroll-behavior: contain; contain: layout style; transition: none;

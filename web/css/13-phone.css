@@ -1,5 +1,7 @@
 /* Phones, Calico on the home screen among them: what a finger and a narrow page need. Last, so it can adjust any part. */
 @media (max-width: 760px) {
+  .side { padding-top: 0; }
+  .side-full { padding-top: env(safe-area-inset-top); }
   #global-pending {
     inset: auto 0 0; margin-inline: auto; width: 100vw; max-width: 460px; border-radius: 18px 18px 0 0;
     max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
@@ -91,7 +93,7 @@
   #proj-side-head .square, #proj-side-tree .square, .ps-toggle { width: 34px; height: 38px; }
   .ps-row, .ps-quick button, .scope-name, .ps-all, .ps-kid, #proj-side-menu button { min-height: 40px; }
   .ps-kids { margin-left: 12px; }
-  #proj-side-tree .ps-row .square { display: flex; }
+  .ps-quick .scope-name, .ps-main, .ps-kid { font-size: 14px; }
   :is(#proj-side-tree,#proj-side-head) .entry > .more { opacity: 1; pointer-events: auto; }
   :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { display: none; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-glyph { visibility: visible; }

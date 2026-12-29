@@ -43,7 +43,7 @@ html[data-split-page] .app.sp-flipped .split-quote svg { transform: none; }
 #split-handle:is(:hover, :focus-visible, .dragging)::after { background: var(--fg); }
 #split-handle.dragging + #split-peer { pointer-events: none; }
 
-.side :is(.item, .ps-kid).sp-current { background: var(--st-tint-strong); color: var(--fg); }
+.side .item.sp-current { background: var(--st-tint-strong); color: var(--fg); }
 .app.has-split:not(.sp-single) .side :is(.item.active, .item.sp-current) .name { display: flex; align-items: center; }
 .app.has-split:not(.sp-single) .side :is(.item.active, .item.sp-current) .name::after,
 .app.has-split:not(.sp-single) .side .ps-kid:is(.is-current, .sp-current) .ps-name::before {

@@ -130,7 +130,7 @@
       : `<p class="ps-note" role="status">${esc(tx("projects.loading", "正在加载…"))}</p>`;
   }
   function projSideEntry(s, here, g, pinned, tag) {
-    const k = projSideKey(s), title = projTitle(s), o = g?.x.get(s);
+    const k = projSideKey(s), title = projTitle(s), o = g?.x.get(s), kind = (s.source || s).kind || "";
     const live = o && typeof o === "object" ? o : null;
     const duty = live && dutyOf(live), st = esc(projStatusLabel(s.status));
     const time = tag && s.project ? `<span class="ps-project">${esc(projSideName(s.project))}</span>`
@@ -139,7 +139,7 @@
     const name = `<span class="ps-name" title="${esc(title)}">${esc(projSideCut(title))}`
       + (detail ? `<small title="${esc(detail)}">${esc(detail)}</small>` : "") + "</span>";
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
-      + `<span class="ps-glyph">${engineGlyph((s.source || s).kind)}</span>${name}`
+      + `<span class="ps-glyph" data-kind="${esc(kind)}">${engineGlyph(kind)}</span>${name}`
       + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
       + `<span class="ps-st">${duty ? "" : projDotHTML(s.status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
     const body = duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
@@ -219,23 +219,25 @@
     const ph = id ? tx("projects.sideSearch", "搜索 {name} 会话", { name }) : search;
     const field = `<label class="proj-search">${PROJ_SEARCH_SVG}<input type="search" ${projSideAct("q", id || "")} placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`
       + icon("clear", tx("side.recentFindClose", "清空并关闭搜索"), "×");
-    const bar = (st.search ? field : scope + icon("search", search, PROJ_SEARCH_SVG))
+    const heading = `<h2>${PROJ_CHAT_SVG}${esc(tx("side.sessions", "会话"))}</h2>`;
+    const bar = (st.search ? field : heading + icon("search", search, PROJ_SEARCH_SVG))
       + icon("f", tx("projects.sideFilter", "筛选会话"), PROJ_FILTER_SVG, !!st.f || !projSide.grouped)
       + icon(id ? "n" : "new", tx("projects.launch", "新建会话"), INT_ICONS.plus);
-    const chip = (a, text) => `<button type="button" ${projSideAct(a, "")}>${esc(text)} ×</button>`;
-    const chips = (id && st.search ? chip("b", name) : "") + (st.f ? chip("s", projSideFilterName(st.f)) : "");
     const rows = [];
     if (pins.length) {
-      rows.push(["heading", `<div class="ps-ot" title="${esc(tx("side.pinTip", "加班喵会一直留在顶部，闲置时也不自动下班"))}">${ICON_TOPIC_PIN}${esc(tx("side.overtime", "加班喵"))} ${pins.length}</div>`]);
+      rows.push(["heading", `<div class="ps-ot" title="${esc(tx("side.pinTip", "加班喵会一直留在顶部，闲置时也不自动下班"))}">${ICON_TOPIC_PIN}${esc(tx("side.overtime", "加班喵"))} <small>${pins.length}</small></div>`]);
       rows.push(["pins", '<div class="ps-pins"></div>']);
     }
     rows.push(["bar", `<div class="local-top">${bar}</div>`]);
-    if (chips || focused) rows.push(["chips", `<div class="ps-chips">${chips}<span>${esc(tx("projects.sessCount", "{n} 个会话", { n: counts[st.f] }))}</span></div>`]);
     const quick = ["work", "confirm", "done", "error"].map((f) => {
       const text = esc(projSideFilterName(f));
       return `<button type="button" ${projSideAct("s", f)} aria-pressed="${st.f === f}" title="${text}" aria-label="${text} ${counts[f]}"${!counts[f] && f !== st.f ? " disabled" : ""}>${projDotHTML(f)}${counts[f]}</button>`;
     }).join("");
-    rows.push(["quick", `<div class="ps-quick"><span>${esc(tx("side.sessions", "会话"))}</span>${quick}</div>`]);
+    rows.push(["quick", `<div class="ps-quick">${scope}${quick}</div>`]);
+    if (focused) {
+      const chip = st.f ? `<button type="button" ${projSideAct("s", "")}>${esc(projSideFilterName(st.f))} ×</button>` : "";
+      rows.push(["chips", `<div class="ps-chips">${chip}<span>${esc(tx("projects.sessCount", "{n} 个会话", { n: counts[st.f] }))}</span></div>`]);
+    }
     projPatch(host, rows);
     const input = host.querySelector("input");
     if (input && input.value !== st.q) input.value = st.q;
