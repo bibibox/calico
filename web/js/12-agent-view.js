@@ -108,6 +108,7 @@
     if (typeof syncSidePanel === "function") syncSidePanel();
     if (view === "pane" && $("#viewer").dataset.mode && $("#viewer").dataset.mode !== curMode()) { closeStream(); resetChat(); resetScreen(); openStream(); }
     if (view === "pane" && curMode() === "chat") {
+      $("#thread")._chatView?.recheck?.(); // /new may be listed after its final patch
       syncStartupTask($("#thread"), curW?.task);
       redrawOnLiveChange($("#thread")); // the pane's status may be the last word on a turn the live stream already ended
     }
@@ -1306,7 +1307,7 @@
     const id = current;
     applyMode();
     const m = curMode();
-    if (m === "chat") return openChat(id, restore);
+    if (m === "chat") return openChat(id);
     leaveChatFeed($("#thread"));
     if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = 0; }
     if (stream) { try { stream.close(); } catch {} stream = null; }

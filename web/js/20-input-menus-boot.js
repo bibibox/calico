@@ -1717,9 +1717,27 @@
     }
     return { body, paths, suffix };
   }
+  // Match only references in prose. Keep the offsets of code samples and the agent's
+  // exact read hint (including its session id), so UI and delivery can share this scan.
+  function sessionLinks(text) {
+    if (!text.includes("](#s") && !text.includes("](#/s/")) return [];
+    const prose = /```|~~~/.test(text) ? stripFencedBlocks(text.replace(/\r\n/g, " \n"), null) : text;
+    const links = [];
+    for (const m of prose.matchAll(/(`+)[^\n]*?\1|(?<!!)(\[([^[\]\n]+)\]\(#(s\d{1,15}|\/s\/[^()\s]+)\))(（可用 `calico session show \4` 读取）| \(read it with `calico session show \4`\))?/g)) {
+      const [, code, ref, label, target, hint] = m;
+      if (code || !label.trim() || label.length > 80 || !isRefTarget("#" + target)) continue;
+      links.push({ ref, label, target, hint, index: m.index });
+    }
+    return links;
+  }
   function parseUserParts(raw) {
     const split = splitUserAttachmentBlock(raw);
     let bodyRaw = split.body;
+    if (bodyRaw.includes("calico session show ")) {
+      for (const { ref, hint, index } of sessionLinks(bodyRaw).reverse()) {
+        if (hint) bodyRaw = bodyRaw.slice(0, index + ref.length) + bodyRaw.slice(index + ref.length + hint.length);
+      }
+    }
     const imgs = [];
     const videos = [];
     const files = [];
@@ -2199,13 +2217,12 @@
     };
   }
 
-  // Desktop composers edit in CodeMirror (web/vendor/cm-composer.js): Markdown-aware newline, long pastes
+  // Composers edit in CodeMirror (web/vendor/cm-composer.js): Markdown-aware newline, long pastes
   // folded, cite tokens shown as pills, and one EditorState per draft. The editor stands in for the textarea
-  // with the members bindComposer, bindFiles, trackIME, the cite list and paneSuggester use; touch devices and
-  // pages without CalicoCM keep the textarea. want says when the editor stands in (#input: an agent's pane,
-  // not a shell's); hash: Calico's own message cites `[label](#e12)` show as pills too (the main composer).
-  function composerEditor(ta, { want = () => true, hash = false } = {}) {
-    if (!ta || typeof CalicoCM === "undefined" || isCoarsePrimary()) return ta;
+  // with the members bindComposer, bindFiles, trackIME, the cite list and paneSuggester use. Shells and
+  // pages without CalicoCM keep their textarea.
+  function composerEditor(ta, { want = () => true } = {}) {
+    if (!ta || typeof CalicoCM === "undefined") return ta;
     const host = document.createElement("div");
     host.className = "cm-input";
     host.hidden = true;
@@ -2219,7 +2236,7 @@
       pasteLabel: ({ lines, chars }) => (lines >= 10
         ? tx("detail.pastedLines", "[粘贴了 {n} 行]", { n: lines })
         : tx("detail.pastedChars", "[粘贴了 {n} 字]", { n: chars })),
-      citePill: (label, target) => composerCitePill(label, target, hash),
+      citePill: composerCitePill,
       onChange: (view) => editorHost(view).dispatchEvent(new Event("input", { bubbles: true })),
     });
     // The textarea's placeholder (i18n, onboarding, a suggestion) is the editor's, and its accessible name as it was the
@@ -2312,13 +2329,13 @@
     if (want()) load(park(), true);
     return ed;
   }
-  // A cite token in a draft shows as the pill its message will have: `[title](#s456)` or `[title](#/s/…)` a
-  // session (@title); with hash, `[label](#e12)` one of Calico's messages. Only its look: nothing to follow.
-  function composerCitePill(label, target, hash) {
+  // Use the message's chips, without any navigation while editing.
+  function composerCitePill(label, target) {
     label = label.trim();
-    const html = /^#e\d+$/.test(target) ? (hash && label && label.length <= 40 ? renderInlineCitePill(label, target.slice(1)) : "")
-      : /^#(?:s\d|\/s\/)/.test(target) && label && label.length <= 80 && isRefTarget(target) ? renderRefPill(label, target) : "";
-    return html.replace(/ (?:href|data-ref|data-goto|title|aria-label)="[^"]*"/g, "");
+    if (!label) return "";
+    const html = /^#e\d+$/.test(target) ? (label.length <= 40 ? renderInlineCitePill(label, target.slice(1)) : "")
+      : label.length <= 80 && isRefTarget(target) ? renderRefPill(label, target) : "";
+    return html.replace(/ (?:href|data-ref|data-goto|data-timer-ref|title|aria-label)="[^"]*"/g, "");
   }
   // Whether a composer's input has focus: the textarea, or inside its editor (composerEditor).
   function inputHasFocus(el) {
@@ -2910,8 +2927,10 @@
     return true;
   }
   async function forkPaneMsg(btn, m, session) {
-    const src = current, v = find(src);
-    if (view !== "pane" || !actsOf(v).fork || !session || forkingPanes.has(src)) return;
+    const past = view === "ext", v = past ? currentHistory() : view === "pane" ? find(current) : null;
+    if (!session || !actsOf(v).fork || v.session !== session || v.hub) return;
+    const cmd = past ? histCmd(v) : paneCmd(v), src = cmdKey(cmd);
+    if (forkingPanes.has(src)) return;
     forkingPanes.add(src);
     btn.disabled = true;
     const draft = m.kind === "user" ? parseUserParts(m.text).bodyRaw : "";
@@ -2928,12 +2947,12 @@
     };
     try {
       const r = await launchEarly({ turn_id: m.turn_id || "", msg: m.kind, text: m.text || "", session, kind: v.kind, cwd: v.cwd || "", name: "" },
-        "/api/session/fork", { onLast: settled, echo: !!actsOf(v).echo, target: paneCmd(v).target, local: true });
+        past ? "/api/session/fork-history" : "/api/session/fork", { onLast: settled, echo: past || !!actsOf(v).echo, target: cmd.target, local: true });
       if (!r.starting) { // a plain answer (asked again after signing in): the launch is over
         if (r.warning) toast(r.warning, "attn");
         settled(r, r.pane_id, noteLaunch(r, v.hub));
       }
-      if (!failed && view === "pane" && current === src) location.hash = "#/p/" + encodeURIComponent(r.pane_id);
+      if (!failed && (past ? view === "ext" && currentHistory()?.id === v.id : view === "pane" && current === v.pane_id)) location.hash = "#/p/" + encodeURIComponent(r.pane_id);
     } catch (err) {
       if (err.data?.history_id) aside(err.data);
       else toast(err.message, "attn");
@@ -6307,8 +6326,8 @@
     return (await api("/api/super/ref", { body: { kind: m[1], session: m[2], machine: m[3] || "", cwd: m[4] || "", title: item.label }, local: true }))?.id || "";
   }
   // A session by hub ID as an agent gets it: `[label](#s456)` and how to read it.
-  function sessionCiteText(label, id) {
-    return tx("nc.citeText", "{ref}（可用 `calico session show {id}` 读取）", { ref: insertCiteTokenIntoValue("", 0, 0, label, id).token, id });
+  function sessionCiteText(ref, id) {
+    return tx("nc.citeText", "{ref}（可用 `calico session show {id}` 读取）", { ref, id });
   }
   // An agent can't follow a `[label](#/s/…)` link: as a message goes to one of this Hub's (to: its row, which its
   // composer sends to; "new": a new chat's, not listed yet), send(text) gets each as its session's hub ID and how to
@@ -6316,17 +6335,21 @@
   // are its own) get it as written, as does text with no link, at once. One the hub can't name keeps it unsent.
   function withSessionIDs(text, send, to) {
     if (to !== "new" && (!to || to.hub || !actsOf(to).send)) return send(text);
-    const links = [...text.matchAll(/(?<!!)\[([^[\]\n]+)\]\(#(\/s\/[^()\s]+)\)/g)].filter((m) => SESSION_REF_TARGET_RE.test(m[2]));
+    const links = sessionLinks(text).filter(l => !l.hint);
     if (!links.length) return send(text);
-    return Promise.all(links.map((m) => sessionRefId({ target: m[2], label: m[1].trim() }))).then((ids) => {
+    const deliver = (ids) => {
       let out = "", at = 0;
-      links.forEach((m, i) => {
+      links.forEach(({ index, ref, label, target }, i) => {
         if (!ids[i]) throw new Error(tx("nc.citeNoId", "没能取得引用会话的编号，消息没有发出"));
-        out += text.slice(at, m.index) + sessionCiteText(m[1].trim(), ids[i]);
-        at = m.index + m[0].length;
+        const short = target.startsWith("/") ? insertCiteTokenIntoValue("", 0, 0, label.trim(), ids[i]).token : ref;
+        out += text.slice(at, index) + sessionCiteText(short, ids[i]);
+        at = index + ref.length;
       });
       return send(out + text.slice(at));
-    });
+    };
+    // Copied or forked questions already carry the Hub ID. They need no lookup.
+    const ids = links.map(l => l.target.startsWith("/") ? sessionRefId(l) : l.target);
+    return ids.every(id => typeof id === "string") ? deliver(ids) : Promise.all(ids).then(deliver);
   }
 
   // The list follows the caret in a composer bound by bindCiteSuggest (by default the one it is for).
@@ -6491,7 +6514,7 @@
     bindCiteSuggest(superInputEl(), { form: $("#super-composer"), hash: true, active: () => view === "calico" });
     // An agent's pane of this Hub (in its editor; a shell's textarea takes `@` as typed, a linked Hub's IDs are its own).
     bindCiteSuggest(paneInputEl(), { form: $("#composer"), choose: true, active: () => view === "pane" && !!paneInputEl().editor && !find(current)?.hub });
-    bindCiteSuggest(xInput, { form: $("#x-composer"), choose: true, active: () => view === "ext" && !!xInput.editor && !currentHistory()?.hub });
+    bindCiteSuggest(xInput, { form: $("#x-composer"), choose: true, active: () => view === "ext" && !!xInput.editor && !(currentHistory() || shownExt())?.hub });
 
     for (const b of $("#super-composer")?.querySelectorAll?.(".cite-mark") || []) {
       b.addEventListener("mousedown", (ev) => ev.preventDefault()); // the caret stays
@@ -6692,6 +6715,14 @@
   document.addEventListener("paste", handleGlobalUnfocusedPaste);
   hydrateMainComposerDraft();
   initSuperCiteSuggest();
+  for (const [input, th] of [[paneInputEl(), $("#thread")], [xInput, $("#x-thread")]]) {
+    input.addEventListener("calico:sent", () => {
+      const card = sessCardOf(th);
+      if (card) card.jumpSeq++;
+      th._restore = null;
+      stick(th, true);
+    });
+  }
   initSelectionQuoteReply();
   window.CalicoI18n?.onChange?.(() => refreshAllForLang());
   initSplit();

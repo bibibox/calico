@@ -1183,6 +1183,14 @@ const section6 = (async () => {
   const html = T.parseUserParts("看看 [GPU 碎片整理](#s7) ").textHtml; // as the hub keeps the sent message (sessionRefsIn)
   assert.equal(html.includes('class="cite-pill is-session" href="#s7" data-ref="s7"'), true, "sent reference renders as a link back: " + html);
   assert.equal(html.includes("@GPU 碎片整理"), true);
+  const short = "[GPU 碎片整理](#s7)", read = "\u0060calico session show s7\u0060";
+  for (const hint of ["（可用 " + read + " 读取）", " (read it with " + read + ")"]) {
+    const body = "看看 " + short;
+    assert.equal(T.parseUserParts(body + hint + " ").textHtml, html, "the agent's hint stays out of the bubble");
+    assert.equal(T.parseUserParts(body + hint).bodyRaw, body, "copy and fork drafts keep only the link");
+    const other = body + hint.replace("s7", "s8");
+    assert.equal(T.parseUserParts(other).bodyRaw, other, "different session: ordinary text");
+  }
   assert.equal(T.parseUserParts("[旧](#/s/codex/" + DESK + "@mac2)").textHtml.includes('href="#/s/codex/' + DESK + '@mac2"'), true, "older long links still render");
 
 
@@ -2177,7 +2185,7 @@ section6.then(async () => {
     };
   };
   let fork = null;
-  const E = createEnv({ lang: "zh", respond: (url) => (url === "/api/session/fork" ? fork.res : url === "/api/history" ? json(200, { stream: "hist-a", revision: 1, sessions: [] }) : null) });
+  const E = createEnv({ lang: "zh", respond: (url) => (["/api/session/fork", "/api/session/fork-history"].includes(url) ? fork.res : url === "/api/history" ? json(200, { stream: "hist-a", revision: 1, sessions: [] }) : null) });
   const { T } = E;
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); E.flushRAF(); };
   const go = (hash) => { E.ctx.location.hash = hash; T.route(); return settle(); };
@@ -2242,6 +2250,19 @@ section6.then(async () => {
   const forks = () => E.cmds().filter(([a]) => a === "fork").length, n = forks();
   await T.forkPaneMsg({ disabled: false }, q, "s-src");
   assert.equal(forks(), n);
+
+  const h = { id: "h-src", session: "s-src", sid: "sid-src", kind: "codex", name: "下班喵", cwd: "/tmp", actions: { read: true, fork: true } };
+  T.setSessions({ agents: [], hist: [h], ext: [] });
+  await go("#/h/h-src");
+  const count = E.cmds().length;
+  p = start();
+  fork.line({ pane_id: "w5:p1", workspace_id: "w5", sid: "sid-f5", starting: true });
+  await p;
+  fork.line({ pane_id: "w5:p1", workspace_id: "w5" });
+  await settle();
+  assert.deepEqual(E.cmds().slice(count).map(([action, t]) => [action, t.id, t.sid, t.session]), [["fork-history", h.id, h.sid, h.session]],
+    "only the new branch launches, no resume or send to the off-duty source");
+  assert.equal(T.paneComposer().take(branch(5)).text, q.text);
 }).then(async () => {
   // ─── 10d. A link to an outside session (here a Codex App thread) whose conversation (its sid) this Hub runs in a personal
   // pane: the live state, never the cached one, takes the page to that pane with its draft and files, sending and starting

@@ -28,7 +28,7 @@ func TestTopicDraftsStayWithTheirTopic(t *testing.T) {
 	t.Parallel()
 	script := composerDraftStubs + topicDraftStubs +
 		cutJS(t, "20-input-menus-boot.js", "  function trackIME(", "  // Newline edit") +
-		cutJS(t, "20-input-menus-boot.js", "  function bindComposer(", "  // Desktop composers edit in CodeMirror") +
+		cutJS(t, "20-input-menus-boot.js", "  function bindComposer(", "  // Composers edit in CodeMirror") +
 		cutJS(t, "17-topic-view.js", "  const _tdReplies = new Map()", "  // What a message typed in a topic goes to") + topicDraftChecks
 	out, err := runNodeScriptOutput(t, "", script)
 	if err != nil || strings.TrimSpace(string(out)) != "ok" {

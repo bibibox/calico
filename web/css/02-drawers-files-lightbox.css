@@ -2057,7 +2057,7 @@ a:is(.fpath, .url, .worker-link).has-code-link {
   outline-color: color-mix(in srgb, var(--user-bubble-fg, var(--human-line)) 65%, transparent);
 }
 .msg.user .att a:focus-visible { border-radius: 8px; }
-:is(.msg, .mem-body, .fv-md, .rv-md) code.code-link {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) code.code-link {
   font: .86em var(--mono);
   color: inherit;
   background: var(--code-link-bg);
@@ -2077,7 +2077,7 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   background: var(--code-link-bg-active);
 }
 /* Worker links: neutral soft surface + restrained status micro-dot + subtle drawer chevron. */
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link,
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link,
 .md-table th a.worker-link > code.code-link,
 .md-table td a.worker-link > code.code-link {
   padding: .09em .42em;
@@ -2095,7 +2095,7 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link::before {
   content: "";
   display: inline-block;
   width: 5px;
@@ -2106,36 +2106,36 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   background: var(--code-link-cue);
   transition: background-color .14s ease, box-shadow .14s ease;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="working"] > code.code-link::before,
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="retrying"] > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="working"] > code.code-link::before,
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="retrying"] > code.code-link::before {
   --purr-size: 12px; border-radius: 0; vertical-align: -.08em;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="blocked"] > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="blocked"] > code.code-link::before {
   background: var(--attn);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--attn) 20%, transparent);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="error"] > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="error"] > code.code-link::before {
   background: var(--danger);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger) 22%, transparent);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="waiting"] > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="waiting"] > code.code-link::before {
   background: transparent;
   box-shadow: inset 0 0 0 1.35px var(--fg-3);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link:where(:hover, :focus-visible) > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:where(:hover, :focus-visible) > code.code-link::before {
   background: var(--code-link-cue-hover);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="blocked"]:is(:hover, :focus-visible) > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="blocked"]:is(:hover, :focus-visible) > code.code-link::before {
   background: var(--attn);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="error"]:is(:hover, :focus-visible) > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="error"]:is(:hover, :focus-visible) > code.code-link::before {
   background: var(--danger);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link[data-worker-status="waiting"]:is(:hover, :focus-visible) > code.code-link::before {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="waiting"]:is(:hover, :focus-visible) > code.code-link::before {
   background: transparent;
   box-shadow: inset 0 0 0 1.35px var(--fg);
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link::after {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link::after {
   content: "\203A";
   content: "\203A" / "";
   display: inline-block;
@@ -2148,7 +2148,7 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   color: var(--code-link-cue);
   transition: color .14s ease, transform .14s ease;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link:is(:hover, :focus-visible) > code.code-link::after {
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:is(:hover, :focus-visible) > code.code-link::after {
   color: var(--code-link-cue-hover);
   transform: translateX(1.5px);
 }
@@ -2318,8 +2318,8 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   a.fpath,
   a.url,
   :is(.msg, .mem-body, .fv-md, .rv-md) code.code-link,
-  :is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link::before,
-  :is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link::after,
+  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link::before,
+  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link > code.code-link::after,
   :is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link::before,
   :is(.msg, .mem-body, .fv-md, .rv-md) a.url > code.code-link::after,
   :is(.msg, .mem-body, .fv-md, .rv-md) :is(a.url, a[href^="http://"], a[href^="https://"])::after {
@@ -2328,11 +2328,11 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   }
 }
 @media (forced-colors: active) {
-  :is(.msg, .mem-body, .fv-md, .rv-md) code.code-link {
+  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) code.code-link {
     border: 1px solid LinkText;
     text-decoration: underline;
   }
-  :is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link:not([data-worker-status="working"], [data-worker-status="retrying"]) > code.code-link::before {
+  :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:not([data-worker-status="working"], [data-worker-status="retrying"]) > code.code-link::before {
     border: 2.5px solid LinkText;
   }
   :is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row):focus-visible {

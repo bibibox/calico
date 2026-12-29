@@ -26,7 +26,7 @@ func TestComposerDraftsComeBack(t *testing.T) {
 		return src[i : i+j]
 	}
 	script := composerDraftStubs + cut("  function trackIME(", "  // Newline edit") +
-		cut("  function bindComposer(", "  // Desktop composers edit in CodeMirror") + composerDraftChecks
+		cut("  function bindComposer(", "  // Composers edit in CodeMirror") + composerDraftChecks
 	out, err := runNodeScriptOutput(t, "", script)
 	if err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("composer drafts: %v\n%s", err, out)

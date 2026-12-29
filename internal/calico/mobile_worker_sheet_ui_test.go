@@ -44,7 +44,8 @@ const appSrc = require("./scripts/web-bundle.cjs").readWebInlinedAppJS();
   assert.ok(src.includes(".wd-more-pop[popover]"), name + " must style #wd-more-menu popover");
   assert.ok(src.includes("position-area: block-end span-inline-start;"), name + " must anchor #wd-more-menu via CSS Anchor Positioning");
   assert.ok(src.includes("@supports not (position-area: block-end)"), name + " must provide non-anchor fixed fallback");
-  assert.ok(src.includes(".msg.user.is-collapsible:not(.is-expanded) .wd-prompt-body"), name + " must clamp long prompt bubbles with gradient fade");
+  assert.match(src, /\.msg\.user\.is-collapsible:not\(\.is-expanded\) \.wd-prompt-clip\s*\{[^}]*max-height:\s*8lh;[^}]*overflow:\s*hidden;/, name + " must clip long prompts to eight rendered lines");
+  assert.ok(src.includes(".msg.user.is-collapsible .wd-prompt-clip::after"), name + " must fade the clipped edge");
   const popStart = src.indexOf("/* Mobile worker overflow popover");
   const popEnd = src.indexOf(".wd-mp-info {");
   const popBlock = src.slice(popStart, popEnd);
@@ -200,14 +201,14 @@ const ctx = {
   performance: { now: () => nowMs },
   Event: class Event { constructor(t) { this.type = t; } },
   CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
-  ResizeObserver: class { observe() {} disconnect() {} },
+  ResizeObserver: class { constructor(fn) { this.fire = fn; } observe() {} disconnect() {} },
   MutationObserver: class { observe() {} disconnect() {} },
   IntersectionObserver: class { observe() {} disconnect() {} },
   EventSource: class { addEventListener() {} close() {} },
   Notification: class { static permission = "default"; static async requestPermission() { return "default"; } },
   localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
   matchMedia: (q) => ({ matches: q.includes("max-width: 760px") && ctx.innerWidth <= 760, addEventListener() {} }),
-  getComputedStyle: () => ({ getPropertyValue: () => "" }),
+  getComputedStyle: () => ({ lineHeight: "24px", getPropertyValue: () => "" }),
   getSelection: () => ({ isCollapsed: true, toString: () => "" }),
   addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
   fetch: async (url, opts) => {
@@ -221,7 +222,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, parseWorkerPromptEnvelope, renderWorkerUserBubble, parseUserParts, drawThread, openWorkerDrawer, closeWorkerDrawer, curWdMode, isWdMoreOpen, closeWdMoreMenu };\n})();",
+  "  globalThis.__test = { setView: (v) => { view = v; }, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, parseWorkerPromptEnvelope, renderWorkerUserBubble, promptSizes, parseUserParts, drawThread, openWorkerDrawer, closeWorkerDrawer, curWdMode, isWdMoreOpen, closeWdMoreMenu };\n})();",
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 const T = ctx.__test;
@@ -257,7 +258,7 @@ assert.equal(restored.time, "13:36");
 assert.equal(restored.restoredFull, true);
 assert.equal(restored.spilled, false);
 assert.equal(restored.useMarkdown, true);
-assert.equal(restored.collapsible, true);
+assert.equal(restored.body, fullTaskMd, "the task card gets the complete Markdown");
 assert.ok(!restored.body.includes("[spilled;"), "restored task must not contain [spilled; ...] machine tail");
 assert.ok(!restored.body.includes("You are worker"), "must strip boilerplate worker preamble");
 assert.ok(restored.body.includes("Clean Markdown"), "must restore complete fullTask body");
@@ -304,12 +305,24 @@ const directBrief = 'You are worker "fix-ui", managed by Calico (thread chat:mai
 const directRes = T.parseWorkerPromptEnvelope(directBrief);
 assert.equal(directRes.isTaskBrief, true);
 assert.equal(directRes.body, "Fix header alignment.");
-assert.equal(directRes.collapsible, false, "short brief stays uncollapsed");
+assert.ok(!T.renderWorkerUserBubble(T.parseUserParts(directBrief), getEl("#wd-thread"), 0, true, "").includes("wd-prompt-toggle"), "no generic expander in a task card");
 
 const shortHuman = T.parseWorkerPromptEnvelope("跑一遍单测看看");
 assert.equal(shortHuman.isDispatched, false);
 assert.equal(shortHuman.useMarkdown, false);
-assert.equal(shortHuman.collapsible, false);
+const humanHtml = T.renderWorkerUserBubble(T.parseUserParts(shortHuman.body), getEl("#thread"), 0, true, "");
+assert.ok(humanHtml.includes("wd-prompt-body") && !humanHtml.includes("wd-prompt-toggle"));
+const msg = makeEl(), body = { isConnected: true, id: "test-body", parentElement: { parentElement: msg } };
+let toggle = "";
+msg.insertAdjacentHTML = (_, html) => { toggle += html; };
+msg.querySelector = () => ({ remove() { toggle = ""; } });
+const measure = lines => T.promptSizes.fire([{ target: body, contentRect: { width: 300, height: lines * 24 } }]);
+measure(12);
+assert.equal(toggle, "", "twelve rendered lines still fit");
+measure(13);
+assert.ok(msg.classList.contains("is-collapsible") && toggle.includes("展开全文") && toggle.includes("收起"));
+measure(7);
+assert.ok(!msg.classList.contains("is-collapsible") && !toggle, "a wider bubble needs no expander");
 
 // 2c-new) Task-first brief (post fix-worker-brief-wrap): the plain
 // "Local collaboration notes" footer is stripped and the bare task remains.
@@ -326,7 +339,7 @@ const newRes = T.parseWorkerPromptEnvelope(newBrief);
 assert.equal(newRes.isTaskBrief, true, "new footer identifies the first task brief");
 assert.equal(newRes.isDispatched, true);
 assert.equal(newRes.body, newBriefTask, "new footer must be stripped leaving the bare task");
-assert.equal(newRes.collapsible, false, "short task stays uncollapsed");
+assert.ok(!newRes.spilled && !newRes.restoredFull, "short task is complete as given");
 assert.ok(!newRes.body.includes("Local collaboration notes"), "footer heading must not leak into body");
 assert.ok(!newRes.body.includes("BLOCKED"), "BLOCKED notes must not leak into the task bubble");
 assert.ok(!newRes.body.includes("report"), "report notes must not leak into the task bubble");

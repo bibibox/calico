@@ -823,7 +823,7 @@ func TestPaneComposerEchoesCodexSend(t *testing.T) {
   hold = deferred();
   send("你好 Codex");
   assert.equal(shown(), 1, "echo at once");
-  assert.ok(box.innerHTML.includes('class="msg user">你好 Codex</div>') && box.innerHTML.includes("发送中"), box.innerHTML);
+  assert.ok(/<div class="msg user"[^>]*><div class="wd-prompt-clip"><div class="wd-prompt-body"[^>]*>你好 Codex<\/div>/.test(box.innerHTML) && box.innerHTML.includes("发送中"), box.innerHTML);
   assert.equal(th._msgs.length, 2, "thread msgs untouched");
   T.syncPaneEcho(C, old);
   assert.equal(shown(), 1, "old user line is no receipt");

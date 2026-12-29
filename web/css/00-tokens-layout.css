@@ -1911,7 +1911,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 .sc-run::after, .sc-sub-st.is-running::before,
 .item .name .item-bg::before, .d-bg::before,
 .tm-run-dot.is-running::after, .tc-pin-dot.is-running::after, .td-row.is-running::before,
-:is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link:is([data-worker-status="working"], [data-worker-status="retrying"]) > code.code-link::before,
+:is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link:is([data-worker-status="working"], [data-worker-status="retrying"]) > code.code-link::before,
 .th-pop-dot.is-worker:not(.is-stuck)::after, .th-pop-dot.is-calico-busy::after,
 .th-wk-dot:not(.is-stuck, .is-done, .is-waiting)::after,
 .working-row.say:is(.working, .starting):not(.is-ack-flash) .wk-wrap::before {

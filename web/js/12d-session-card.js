@@ -53,7 +53,7 @@
       sc.addEventListener("scroll", () => syncSessTurnCurSoon(card), { passive: true });
       // Scrolling the chat by hand (the keys the chat's own follow gives way to): a jump still reading its
       // page gives way. A sideways wheel, as over a wide table, is no scroll of the chat.
-      const giveWay = () => card.jumpSeq++;
+      const giveWay = () => { card.jumpSeq++; thread._restore = null; };
       sc.addEventListener("wheel", (e) => { if (e.deltaY) giveWay(); }, { passive: true });
       sc.addEventListener("touchmove", giveWay, { passive: true });
       sc.addEventListener("pointerdown", giveWay, { passive: true }); // its scrollbar dragged
@@ -70,6 +70,69 @@
   }
   const sessCards = [mountSessCard($("#d-card"), $("#thread")), mountSessCard($("#x-card"), $("#x-thread"))].filter(Boolean);
   function sessCardOf(el) { return sessCards.find((c) => c.thread === el) || null; }
+  // One place per conversation in this tab. A pane and its off-duty log share the sid.
+  // Keep only coordinates, never the old DOM (or the full messages).
+  // A deep link can open before the sidebar has named its conversation.
+  function chatPlaceKey(key) {
+    if (key.startsWith("x:")) return extDraftScope(key.slice(2));
+    if (key.startsWith("p:")) return paneSid(key.slice(2)) || key;
+    return canonSid(key);
+  }
+  function openChatPlace(th, page) {
+    th._placeKey = chatPlaceKey(page);
+    const place = chatPlaces.get(th._placeKey) || chatPlaces.get(page);
+    th._expandedPromptKeys = place?.expanded || null;
+    th._restore = place && !place.atBottom ? place : null;
+  }
+  function saveChatPlace(th, sc, place) {
+    const card = sessCardOf(th);
+    if (!th._placeKey || th._restore || !th._turnIds?.length || (card && card.restoring === card.jumpSeq)) return null;
+    if (th._msgs && th._chatView?.hasCurrentRun?.() === false) return null;
+    if (!place.atBottom) {
+      const sr = sc.getBoundingClientRect();
+      const visible = (n) => n.getBoundingClientRect().bottom > sr.top + 4;
+      const turn = getThreadTurnNodes(th).find(visible);
+      if (!turn) return null;
+      const seg = Array.from(turn.children).find(visible) || turn;
+      const rect = seg.getBoundingClientRect();
+      place.turnId = turn.dataset.turnId;
+      place.segKey = seg.dataset.segKey;
+      place.relTop = rect.top - sr.top;
+      // Only transcript ids encode a log offset. Generated display ids cannot page the log.
+      const at = turnAt(th._grp?.turns.find(t => t.id === place.turnId)?.user?.msg);
+      if (at >= 0) place.at = at;
+      const block = pickCalicoAnchorBlock(seg, sr, rect);
+      if (block) Object.assign(place, { blockPath: block.blockPath, blockTag: block.blockTag, blockOffset: block.blockOffset });
+    }
+    place.expanded = th._expandedPromptKeys;
+    th._placeKey = chatPlaceKey(th._placeKey);
+    chatPlaces.set(th._placeKey, place);
+    return place;
+  }
+  function restoreChatPlace(card, place) {
+    const th = card.thread;
+    // A cached tail may be shorter than the live read. Only the latter can load earlier pages.
+    if (th._msgs) {
+      th._restore = null;
+      if (place.at != null && place.at < earlierCursor(th)) {
+        void jumpToSessTurn(card, place.turnId, place.at, "", place);
+        return;
+      }
+    }
+    applyChatPlace(th, place, findNodeByTurnId(th, place.turnId));
+  }
+  function applyChatPlace(th, place, turn) {
+    const sc = scroller(th);
+    cancelThreadScrollPin(th);
+    stopStreamBottomFollow(th);
+    markProgrammaticScroll(120);
+    const seg = place.segKey ? turn && Array.from(turn.children).find(n => n.dataset.segKey === place.segKey) : turn;
+    if (!seg) { sc.scrollTop = place.scrollTop; return; }
+    const block = resolveCalicoAnchorBlock(seg, place);
+    const node = block || seg, relTop = block ? place.blockOffset : place.relTop;
+    sc.scrollTop += node.getBoundingClientRect().top - sc.getBoundingClientRect().top - relTop;
+    armThreadAnchorPin(th, { anchors: [{ node, relTop }] });
+  }
   // The chat stops showing what it showed (another pane, a fresh stream, a startup note, raw terminal
   // text): the card forgets its list until the chat draws a log again. So does the chat its stream's plan,
   // which a pane's chat keeps for that pane's worker drawer (keepThreadPlan), never for the next pane.
@@ -383,19 +446,23 @@
   // To a message of mine; one not loaded is read in from its line (the overview's at), again if the live
   // view moved the cursor. Only the latest click goes on. A folded repeat lands on the turn before it.
   // step: a call in that turn to land on instead, where its card shows (not in a folded run of work).
-  async function jumpToSessTurn(card, id, at = card.ov?.turns?.find((t) => t.id === id)?.at, step = "") {
+  async function jumpToSessTurn(card, id, at = card.ov?.turns?.find((t) => t.id === id)?.at, step = "", place = null) {
     const th = card.thread, seq = ++card.jumpSeq, gen = th._earlierGen;
+    th._restore = null;
+    if (place) card.restoring = seq; // even a matching turn id may be only the tail of the turn
     let n = sessTurnNode(th, id);
     for (let reads = 0; !n && at != null && reads < 3;) {
       if (th._loadingEarlier) await th._earlierLoad;
       else if (at < earlierCursor(th)) {
         th._earlierFailed = false;
         reads++;
-        await loadEarlier(th, { from: at });
+        await loadEarlier(th, { from: at, auto: !!place });
       } else break;
-      if (card.jumpSeq !== seq || th._earlierGen !== gen || !th.offsetParent || th._earlierFailed) return;
+      if (card.jumpSeq !== seq || th._earlierGen !== gen || !th.offsetParent) return;
+      if (th._earlierFailed) { card.restoring = null; return; }
       n = sessTurnNode(th, id);
     }
+    if (place) { card.restoring = null; applyChatPlace(th, place, n); return; }
     if (!n) {
       toast(tx("sess.turnNotLoaded", "这条消息还没加载，往上滚动可以加载更早的消息"));
       return;

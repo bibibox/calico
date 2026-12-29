@@ -716,6 +716,7 @@
   // Saved reading position per history entry (calicoIdx) and per logical route.
   const scrollByIdx = new Map();
   const scrollByRoute = new Map();
+  const chatPlaces = new Map();
   const threadByIdx = new Map();
   let programmaticScrollUntil = 0;
   let programmaticScrollSeq = 0; // Main-chat intents. Scroll-event grace marks do not advance it.
@@ -1800,6 +1801,9 @@
     const atBottom = dist <= AT_BOTTOM_PX || (v === "calico" && todayOpen && pendingUnreadAnchorOnVisible); // at its end when Today covered it
     const routeKey = routeKeyFor(v, id);
     const snap = { routeKey, atBottom, scrollTop: sc.scrollTop, anchorId: "", anchorOffset: 0 };
+    if (v === "ext" || (v === "pane" && ($("#viewer")?.dataset.mode || curMode()) === "chat")) {
+      return saveChatPlace($(v === "ext" ? "#x-thread" : "#thread"), sc, snap);
+    }
     if (v === "calico") {
       snap.readCursorId = readCursorId || "";
       snap.wasUnreadAnchor = !!(calicoInitialAnchor?.mode === "unread" || calicoInitialAnchor?.mode === "unread-auto" || activeCalicoRestore?.unreadSep);
@@ -2208,7 +2212,7 @@
     // Snapshot the departing view right before its DOM is hidden/parked.
     const covered = prevView === "calico" && !!pendingTopicSwitch?.skelEl;
     if (covered) clearPendingTopicSwitch({ cancel: true, rerender: false }); // the place kept is the list's, not the skeleton's
-    if (prevView && (covered || performance.now() >= programmaticScrollUntil)) {
+    if (prevView && (covered || prevView === "pane" || prevView === "ext" || performance.now() >= programmaticScrollUntil)) {
       captureViewScroll(prevView, prevId, prevIdx);
     }
     if (next === "file" || prevView === "file") cancelPendingLazyFileOpen();
@@ -2416,7 +2420,7 @@
       if (next === "new" && typeof ncOpen === "function") ncOpen();
       if (next === "prefs") (typeof openPrefs === "function" ? openPrefs(saved) : renderPrefs(saved));
       if (next === "file") openWideFile(id, saved);
-      if (next === "ext") openExt(id, saved);
+      if (next === "ext") openExt(id);
       if (next === "pane") {
         $("#gone").hidden = true;
         const paneChanged = lastRenderedPaneId !== id;

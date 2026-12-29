@@ -1465,8 +1465,8 @@
       "worker.moreCwdCopyFail": "复制工作目录失败",
       "worker.promptLabel": "任务指令",
       "worker.promptEventLabel": "派发事件",
-      "worker.promptExpand": "展开完整指令",
-      "worker.promptCollapse": "收起指令",
+      "worker.promptExpand": "展开全文",
+      "worker.promptCollapse": "收起",
       "worker.promptTruncated": "仅显示前段",
 
       // ── Automation tabs
@@ -5154,7 +5154,7 @@
       "worker.moreCwdCopyFail": "Failed to copy working directory",
       "worker.promptLabel": "Task prompt",
       "worker.promptEventLabel": "Dispatched event",
-      "worker.promptExpand": "Show full prompt",
+      "worker.promptExpand": "Show full message",
       "worker.promptCollapse": "Collapse",
       "worker.promptTruncated": "Excerpt only",
 

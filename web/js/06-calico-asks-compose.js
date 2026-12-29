@@ -891,7 +891,7 @@
   const reLine = (t) => plainLine(t);
   $("#re-draft button").addEventListener("click", () => cancelComposerReplyTarget());
   // The main composer edits in CodeMirror where it can (composerEditor), Calico's message cites shown as pills too.
-  superInput = composerEditor($("#super-input"), { hash: true });
+  superInput = composerEditor($("#super-input"));
   bindCompositionGuard(superInput);
   superInput?.addEventListener("keydown", (ev) => {
     if (ev.defaultPrevented) return;

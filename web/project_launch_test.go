@@ -28,7 +28,7 @@ func TestProjectLaunchBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	cite := ""
-	for _, from := range []string{"  async function sessionRefId(", "  function sessionCiteText(", "  function withSessionIDs(",
+	for _, from := range []string{"  async function sessionRefId(", "  function sessionLinks(", "  function sessionCiteText(", "  function withSessionIDs(",
 		"  function insertCiteTokenIntoValue(", "  function applySuperInputCiteValue(", "  function syncSuperInputCiteValue("} {
 		i := strings.Index(string(boot), from)
 		j := strings.Index(string(boot)[max(i, 0):], "\n  }\n")
@@ -128,6 +128,7 @@ const askUser = async () => { confirms++; return confirmAnswer; };
 const shouldAutoFocusInput = () => true;
 const grow = () => {};
 // 11a / 20: the person's sessions to cite, the link format, and typing at the caret.
+const isRefTarget = t => t.startsWith('#/s/') && SESSION_REF_TARGET_RE.test(t.slice(1));
 const SESSION_REF_TARGET_RE = /^\/s\/([a-z0-9][a-z0-9_-]{0,31})\/([A-Za-z0-9][\w.:-]{0,127})(?:@([a-z0-9][a-z0-9-]{0,63}))?(?:\?cwd=([~\w./-]{1,240}))?$/;
 const citeItems = [{ target: "/s/codex/0b6f3c2e-1111-4222-8333-777788889999@studio?cwd=~/x", label: "修复 <登录>", summary: "Studio", when: "3 分钟前" },
   { target: "/s/claude/abc", label: "写周报", summary: "", when: "" }];

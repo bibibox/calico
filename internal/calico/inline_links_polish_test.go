@@ -26,8 +26,8 @@ const codeLinkSection = cssSrc.slice(
 assert.ok(codeLinkSection.length > 200, "inline prose link CSS section must exist");
 assert.ok(!codeLinkSection.includes("var(--hl-ty)"), "code.code-link must NOT use syntax-highlight blue (--hl-ty)");
 assert.ok(
-  /:is\(\.msg,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
-  "code.code-link must cover all 4 prose containers with border:0, box-decoration-break:clone, and text-decoration:none",
+  /:is\(\.msg,\s*\.mem-body,\s*\.fv-md,\s*\.rv-md,\s*\.cm-cite\)\s+code\.code-link\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-decoration-break:\s*clone;[\s\S]*?text-decoration:\s*none;/.test(codeLinkSection),
+  "code.code-link must cover all 4 prose containers and the composer with border:0, box-decoration-break:clone, and text-decoration:none",
 );
 
 // 1b) Light (classic B&W) and Dark (Linear deep graphite) tokens + user bubble contrast overrides

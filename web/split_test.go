@@ -36,7 +36,7 @@ function page(id, frameElement = null) {
 ` + cutJS(t, "01-auth-state-notify.js", "  const sessionDrafts =", "  // Panes an answer") +
 		cutJS(t, "20-input-menus-boot.js", "    const uploads = form._uploads = new Map();", "    const iconFor =") +
 		cutJS(t, "20-input-menus-boot.js", "  function trackIME(", "  // Newline edit") +
-		cutJS(t, "20-input-menus-boot.js", "  function bindComposer(", "  // Desktop composers edit in CodeMirror") +
+		cutJS(t, "20-input-menus-boot.js", "  function bindComposer(", "  // Composers edit in CodeMirror") +
 		cutJS(t, "20-input-menus-boot.js", "  function quoteIntoDraft(", "  var closeSelectionBar") +
 		string(module) + `
   let later;

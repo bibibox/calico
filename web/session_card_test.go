@@ -183,6 +183,48 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   T.setSessCardRaw(c, false);
   assert.ok(!c.root.hidden && c.ovGen === genNow, "the read on its way is kept");
 
+  // The same sid on a pane and its history page. Extra lines above a paragraph do not
+  // change where it sits in the viewport. The cache alone cannot consume the position.
+  {
+    const sc = { scrollTop: 300, getBoundingClientRect: () => ({ top: 60 }) };
+    const block = { getBoundingClientRect: () => ({ top: 90 }) };
+    const seg = { dataset: { segKey: "rep:0" }, getBoundingClientRect: () => ({ top: -100, bottom: 900 }) };
+    const turn = { dataset: { turnId: "turn-30" }, children: [seg], getBoundingClientRect: seg.getBoundingClientRect };
+    const card = { jumpSeq: 1, thread: { _turnIds: ["turn-30"] } }, th = card.thread;
+    const box = vm.createContext({
+      chatPlaces: new Map(), canonSid: k => k, extDraftScope: id => "x:" + id, sessCardOf: () => card, scroller: () => sc, getThreadTurnNodes: () => [turn], turnAt: () => -1,
+      pickCalicoAnchorBlock: () => ({ blockOffset: -5, blockPath: [4], blockTag: "P" }),
+      resolveCalicoAnchorBlock: (n, snap) => n === seg && snap.blockPath[0] === 4 ? block : null,
+      cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {}, armThreadAnchorPin() {},
+    });
+    vm.runInContext(["chatPlaceKey", "openChatPlace", "saveChatPlace", "restoreChatPlace", "applyChatPlace", "findNodeByTurnId"].map(extractFn).join("\n"), box);
+    box.openChatPlace(th, "x:h:1");
+    box.extDraftScope = () => "s1"; // the list came in after the page opened
+    th._expandedPromptKeys = new Set(["a"]);
+    box.saveChatPlace(th, sc, { atBottom: false, scrollTop: 300 });
+    box.openChatPlace(th, "s2");
+    assert.ok(!th._restore && !th._expandedPromptKeys);
+    box.openChatPlace(th, "s1");
+    assert.ok(th._expandedPromptKeys.has("a"));
+    box.restoreChatPlace(card, th._restore);
+    assert.ok(th._restore);
+    assert.equal(sc.scrollTop, 335, "same paragraph, five pixels above the viewport");
+    th._msgs = [];
+    box.restoreChatPlace(card, th._restore);
+    assert.equal(th._restore, null);
+    th._chatView = { hasCurrentRun: () => false };
+    assert.equal(box.saveChatPlace(th, sc, { atBottom: true }), null, "a pane changing runs cannot overwrite the old conversation");
+    th._chatView = { hasCurrentRun: () => true };
+    box.saveChatPlace(th, sc, { atBottom: true });
+    box.openChatPlace(th, "s1");
+    assert.equal(th._restore, null, "leaving at the bottom resumes following");
+    box.earlierCursor = () => 100;
+    let paged;
+    box.jumpToSessTurn = (c, id, at) => { paged = [id, at]; };
+    box.restoreChatPlace(card, { turnId: "turn-30", at: 30 });
+    assert.deepEqual(paged, ["turn-30", 30], "the same turn id on a partial tail still needs its earlier page");
+  }
+
   // Jumping: onto my message's turn when the chat has loaded it; a repeat the chat folded into the
   // turn before it lands there; not loaded (the tail may start mid-turn, its reply filed under the
   // same id): a hint, and the chat stays put.

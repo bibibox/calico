@@ -545,6 +545,7 @@
         : media ? `<div class="mine-group">${media}${bubble}</div>` : bubble)
         + `<div class="pane-echo-st">${echoStateHTML(it, it === waiting.at(-1), waiting.length > 1)}</div>`;
     }).join("");
+    if (items.length) syncExpandedPrompts(box);
     box._items = items;
     box._h = box.offsetHeight;
     stick(th, was);
@@ -574,7 +575,7 @@
       stick(th, grew > 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight - grew < 80);
     }, { capture: true, passive: true });
   }
-  function openChat(id, restore = null) {
+  function openChat(id) {
     const th = $("#thread");
     leaveChatFeed(th);
     clearCtxUsage();
@@ -610,7 +611,7 @@
     clearStartupFallback(th);
     resetEarlier(th, (c) => paneURL(id, "earlier") + "?before=" + c, cacheKey);
     openSessCard(sessCardOf(th), paneURL(id, "overview"));
-    th._restore = restore && !restore.atBottom ? restore : null;
+    openChatPlace(th, "p:" + id);
     th._redraw = redraw;
     if (!th._msgs && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
     const suggest = paneSuggester(paneInputEl(), id, alive);
@@ -651,7 +652,9 @@
         return;
       }
       if (receivedPatch) clearThreadEarlierCache(cacheKey);
+      const place = th._restore, expanded = th._expandedPromptKeys;
       resetChat({ preserveBriefPref: true, preserveTlState: true });
+      if (!receivedPatch) { th._restore = place; th._expandedPromptKeys = expanded; }
     };
     chat.meta = (meta) => {
       if (!alive()) return;
@@ -686,6 +689,15 @@
       receivedPatch = got = true;
       if (th._msgs?.length) clearStartupFallback(th);
       chat.recheck();
+      // /new may reuse the pane. Rebind its reading position only once the
+      // messages are from the run now listed, never from the prior cache.
+      if (got && chat.run == null) {
+        const key = sidOf(find(id));
+        if (key && key !== th._placeKey) {
+          openChatPlace(th, key);
+          th._fresh = true;
+        }
+      }
     };
     // The pane is listed under another run than these messages were drawn under: the list was behind them, or they are
     // the run's it left. Only a new connection tells, reading what the pane runs as it opens.
@@ -2083,7 +2095,7 @@
       el._serverPlan = threadPlanCache.get(key) || null;
       drawThread(got, el, undefined, { cacheKey: key, noBirthPace: true });
       if (!el._chunking) el._renderedCacheKey = key;
-      el._fresh = true;
+      el._fresh = !el._restore;
     } else el.innerHTML = SKELETON;
   }
   function keepThread(key, msgs) {

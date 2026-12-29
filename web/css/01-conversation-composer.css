@@ -336,12 +336,13 @@
   padding: 11px 15px; border-radius: 18px 18px 6px 18px;
 }
 .msg.user.is-collapsible { padding-bottom: 6px; contain: layout style; }
-.wd-prompt-body { position: relative; min-width: 0; contain: layout style; }
-.msg.user.is-collapsible:not(.is-expanded) .wd-prompt-body {
-  max-height: 6.3em;
+.wd-prompt-clip { position: relative; min-width: 0; contain: layout style; }
+.wd-prompt-body { display: flow-root; }
+.msg.user.is-collapsible:not(.is-expanded) .wd-prompt-clip {
+  max-height: 8lh;
   overflow: hidden;
 }
-.msg.user.is-collapsible .wd-prompt-body::after {
+.msg.user.is-collapsible .wd-prompt-clip::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.9em;
   pointer-events: none; opacity: 1;
   background: linear-gradient(
@@ -352,7 +353,7 @@
   );
   transition: opacity .14s ease-out;
 }
-.msg.user.is-collapsible.is-expanded .wd-prompt-body::after { opacity: 0; }
+.msg.user.is-collapsible.is-expanded .wd-prompt-clip::after { opacity: 0; }
 @keyframes wd-prompt-reveal {
   from { opacity: .68; }
   to { opacity: 1; }
@@ -364,7 +365,7 @@
 }
 .wd-prompt-toggle {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  width: 100%; min-block-size: 30px; margin-top: 4px; padding: 4px 0 2px;
+  contain: inline-size; width: 100%; min-block-size: 30px; margin-top: 4px; padding: 4px 0 2px;
   border: 0; border-top: 1px solid color-mix(in srgb, var(--user-bubble-fg, var(--human-line)) 11%, transparent);
   background: transparent;
   color: color-mix(in srgb, var(--user-bubble-fg, var(--human-line)) 76%, transparent);
@@ -388,7 +389,7 @@
 .msg.user.is-collapsible.is-expanded .wd-prompt-toggle svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) {
   .wd-prompt-toggle svg,
-  .msg.user.is-collapsible .wd-prompt-body::after { transition: none; }
+  .msg.user.is-collapsible .wd-prompt-clip::after { transition: none; }
   .msg.user.is-collapsible.is-just-expanded .wd-prompt-body { animation: none; }
 }
 .msg.user.is-user-fold { white-space: normal; padding-bottom: 8px; contain: layout style; }
@@ -4600,7 +4601,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-content { padding: 12px 16px 4px; }
 :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-placeholder { color: var(--fg-3); opacity: 1; font-weight: 400; }
 :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-paste-fold { color: var(--fg-2); }
-.cm-cite a.cite-pill { pointer-events: none; } /* shown, not followed, while being written */
+.cm-cite a { pointer-events: none; } /* shown, not followed, while being written */
 .msg-suggest-row { display: flex; align-items: center; margin-top: 11px; min-width: 0; max-width: 100%; }
 .msg-suggest {
   position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; min-block-size: 24px;

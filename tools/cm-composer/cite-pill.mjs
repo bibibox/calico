@@ -2,6 +2,7 @@
 // stays in the doc, so copy and send see all of it. A pill is atomic: the caret skips it and Backspace
 // takes it whole. Which tokens become pills, and their look, is the host's:
 //   citePill.of((label, target) => html)   // "" leaves the token as text
+import { syntaxTree } from '@codemirror/language';
 import { Facet, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 
@@ -35,6 +36,8 @@ function pills(state) {
   const pill = state.facet(citePill), out = [];
   if (!pill) return Decoration.none;
   for (const m of state.doc.toString().matchAll(TOKEN)) {
+    const node = syntaxTree(state).resolveInner(m.index + 1);
+    if (node.name === 'InlineCode' || node.name === 'CodeText') continue;
     const html = pill(m[1], m[2]);
     if (html) out.push(Decoration.replace({ widget: new PillWidget(html) }).range(m.index, m.index + m[0].length));
   }

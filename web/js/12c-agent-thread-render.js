@@ -339,19 +339,14 @@
 
     const isDispatched = isEventEnvelope || isTaskBrief || spilled || restoredFull;
     const useMarkdown = isDispatched || WORKER_MD_SIGNAL_RE.test(body);
-    const lines = body ? body.split("\n").length : 0;
-    const collapsible = isTaskBrief
-      ? (body.length > 130 || lines > 3)
-      : (body.length > 190 || lines > 4);
-
-    return { body, isDispatched, isTaskBrief, triggerId, time, spilled, spilledId, restoredFull, useMarkdown, collapsible };
+    return { body, isDispatched, isTaskBrief, triggerId, time, spilled, spilledId, restoredFull, useMarkdown };
   }
 
   function renderWorkerUserBubble(parts, el, idx, isFirstUser, fullTask, opts = null) {
     const bodyRaw = parts.bodyRaw || "";
     const env = parseWorkerPromptEnvelope(bodyRaw, { fullTask: isFirstUser ? fullTask : "", forceTaskBrief: !!opts?.forceTaskBrief });
-    const promptKey = `${idx}:${bodyRaw.length}:${bodyRaw.slice(0, 32)}`;
-    const bodyId = `wd-pb-${el.id || "th"}-${idx}`;
+    const promptKey = `${opts?.turnId || idx}:${tlHash32(bodyRaw)}`;
+    const bodyId = `wd-pb-${el.id || "th"}-${promptKey}`;
     const isInitialTask = !!(isFirstUser && (el?.id === "wd-thread" || env.isTaskBrief || opts?.forceTaskBrief));
     const isDispatchedFollowup = !!(!isFirstUser && env.isDispatched);
     const shouldFoldDispatch = !!((isInitialTask || isDispatchedFollowup) && (env.body || parts.textHtml));
@@ -388,19 +383,25 @@
         + `<div class="wd-task-fold-shell" id="${esc(bodyId)}"><div class="wd-task-fold-clip"><div class="wd-task-fold-body">${renderedHtml}</div></div></div>`
         + `</div>`;
     }
-    const useRich = env.useMarkdown || env.collapsible;
-    if (!useRich) {
-      return `<div class="msg user">${parts.textHtml}</div>`;
-    }
-    const renderedHtml = env.body ? (env.useMarkdown ? md(env.body) : linkUserFiles(esc(env.body))) : parts.textHtml;
-    const cls = ["msg", "user"];
-    if (env.useMarkdown) cls.push("is-md");
-    if (env.collapsible) cls.push("is-collapsible");
-    if (!env.collapsible) {
-      return `<div class="${cls.join(" ")}">${renderedHtml}</div>`;
-    }
-    return `<div class="${cls.join(" ")}" data-prompt-key="${esc(promptKey)}"><div class="wd-prompt-body" id="${esc(bodyId)}">${renderedHtml}</div><button type="button" class="wd-prompt-toggle" aria-expanded="false" aria-controls="${esc(bodyId)}"><span class="wd-pt-more">${esc(tx("worker.promptExpand", "展开完整指令"))}</span><span class="wd-pt-less">${esc(tx("worker.promptCollapse", "收起指令"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button></div>`;
+    const html = env.useMarkdown ? md(env.body) : parts.textHtml;
+    if (el.id === "wd-thread") return `<div class="msg user${env.useMarkdown ? " is-md" : ""}">${html}</div>`;
+    const open = el._expandedPromptKeys?.has(promptKey);
+    return `<div class="msg user${env.useMarkdown ? " is-md" : ""}${open ? " is-expanded" : ""}" data-prompt-key="${esc(promptKey)}"><div class="wd-prompt-clip"><div class="wd-prompt-body" id="${esc(bodyId)}">${html}</div></div></div>`;
   }
+
+  // Measure the natural body, never the clipped box. Width, text size and Markdown
+  // all change how much room a question needs. Short messages get no control.
+  const promptSizes = typeof ResizeObserver === "function" && new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      if (!target.isConnected || !contentRect.width) continue;
+      const msg = target.parentElement.parentElement;
+      const tall = contentRect.height > 12 * parseFloat(getComputedStyle(target).lineHeight) + 0.5;
+      if (tall === msg.classList.contains("is-collapsible")) continue;
+      msg.classList.toggle("is-collapsible", tall);
+      if (!tall) { msg.querySelector(".wd-prompt-toggle")?.remove(); continue; }
+      msg.insertAdjacentHTML("beforeend", `<button type="button" class="wd-prompt-toggle" aria-expanded="${msg.classList.contains("is-expanded")}" aria-controls="${esc(target.id)}"><span class="wd-pt-more">${esc(tx("worker.promptExpand", "展开全文"))}</span><span class="wd-pt-less">${esc(tx("worker.promptCollapse", "收起"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button>`);
+    }
+  });
 
   function cancelBriefAutoCollapse(el) {
     if (!el) return;
@@ -516,6 +517,7 @@
   function syncExpandedPrompts(el) {
     if (!el || typeof el.querySelectorAll !== "function") return;
     syncStartupBriefVH(el);
+    if (promptSizes) for (const body of el.querySelectorAll(".wd-prompt-body")) promptSizes.observe(body);
     const keys = el._expandedPromptKeys;
     const manualBrief = el._taskBriefManualState || null;
     if (!keys?.size && !manualBrief) return;
@@ -2059,19 +2061,9 @@
       }
     }
 
-    let expandedPromptByIdx = null;
     const expPrompts = el?._expandedPromptKeys;
-    if (expPrompts && expPrompts.size > 0) {
-      expandedPromptByIdx = new Map();
-      for (const k of expPrompts) {
-        const s = String(k);
-        const colon = s.indexOf(":");
-        const idx = colon > 0 ? Number(s.slice(0, colon)) : -1;
-        let arr = expandedPromptByIdx.get(idx);
-        if (!arr) { arr = []; expandedPromptByIdx.set(idx, arr); }
-        arr.push(s);
-      }
-    }
+    const expandedPromptByTurn = new Map();
+    for (const key of expPrompts || []) expandedPromptByTurn.set(key.slice(0, key.lastIndexOf(":")), key);
 
     let firstUserTurnId = "";
     for (let i = 0; i < groups.length; i++) {
@@ -2101,7 +2093,7 @@
       openStepByTurn,
       openGroupByTurn,
       openGroupByStepId,
-      expandedPromptByIdx,
+      expandedPromptByTurn,
     };
   }
 
@@ -2126,7 +2118,7 @@
       openStepByTurn,
       openGroupByTurn,
       openGroupByStepId,
-      expandedPromptByIdx,
+      expandedPromptByTurn,
     } = sigCtx;
     // The last turn's final reply forks only once the turn is over (liveTurnOpen, as canFork reads it): redraw it when that changes.
     const parts = [renderCtxSig, turnDataHash(turn), turn.isLastTurn ? (liveTurnOpen(liveCtx) ? "L1w" : "L1") : "L0"];
@@ -2164,12 +2156,8 @@
       if (turn.id === firstUserTurnId) {
         parts.push(canAutoExpandBrief ? "A1" : "A0", `mb:${taskBriefManualState}`, `ft:${fullTaskSig}`);
       }
-      if (expandedPromptByIdx) {
-        const pks = expandedPromptByIdx.get(turn.user.index);
-        if (pks && pks.length) {
-          parts.push("ep:" + (pks.length > 1 ? pks.slice().sort().join(",") : pks[0]));
-        }
-      }
+      const expanded = expandedPromptByTurn.get(turn.id);
+      if (expanded) parts.push("ep:" + expanded);
     }
     parts.push(turnMsgsFp(turn));
     if (openStepIds || openGroupByTurn || openGroupByStepId) {
@@ -2312,12 +2300,15 @@
     const wdCtx = el.id === "wd-thread" ? resolveWorkerContext() : null;
     const curPaneObj = el.id === "thread" && current ? find(current) : null;
     const selfChat = !!(curPaneObj && view === "pane" && !isShell() && !isCalicoOwned(curPaneObj));
-    // Forks: where the pane's actions say fork (a personal local Codex / Claude Code session this Hub started), with
-    // its session known; the fork names the session these messages were drawn from.
-    const forkActs = selfChat && !SIDE_PAGE && !!actsOf(curPaneObj).fork && !!curPaneObj.session;
-    const splitActs = (selfChat || el.id === "x-thread") && typeof splitPaired === "function" && splitPaired();
-    el._copyMsgs = selfChat || splitActs ? msgs : null;
-    el._forkSession = forkActs ? curPaneObj.session : "";
+    // A readable history or outside transcript has the same time and copy bar. Only a
+    // source the Hub says can fork gets the branch action, bound to the log drawn.
+    const outsideChat = el.id === "x-thread" && view === "ext";
+    const msgActs = selfChat || outsideChat;
+    const source = selfChat ? curPaneObj : outsideChat ? currentHistory() : null;
+    const forkActs = !SIDE_PAGE && !!actsOf(source).fork && !!source.session;
+    const splitActs = msgActs && typeof splitPaired === "function" && splitPaired();
+    el._copyMsgs = msgActs ? msgs : null;
+    el._forkSession = forkActs ? source.session : "";
     // Messages can arrive before the pane's actions say fork: the session seen so far, for renderHead to draw again once they do.
     el._forkWait = selfChat && !forkActs ? curPaneObj.session || "" : null;
     const fullTask = wdCtx
@@ -2407,7 +2398,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd, basePath, outputMachine, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd, basePath, outputMachine, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, selfChat, msgActs, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {
@@ -2766,6 +2757,7 @@
       if (drawOpts?.cacheKey) el._tailCacheKey = drawOpts.cacheKey;
       if (!el._deferEarlierRowSync) syncEarlierRowPreservingScroll(el, desiredEarlierRowState(el), { skipSyncScroll });
       // a cached draw learns its cursor only now
+      if (rest && sessCard && !skipSyncScroll && !el._skipAutoStick) restoreChatPlace(sessCard, rest);
       scheduleAutoLoadEarlier(el);
       return;
     }
@@ -3035,8 +3027,11 @@
     }
     if (!el._skipAutoStick) {
       if (rest && !rest.atBottom) {
-        restoreSimpleScroll(scroller(el), rest);
-        if (msgs.length && !el.querySelector(".thread-skel")) el._restore = null;
+        if (sessCard) restoreChatPlace(sessCard, rest);
+        else {
+          restoreSimpleScroll(scroller(el), rest);
+          if (msgs.length && !el.querySelector(".thread-skel")) el._restore = null;
+        }
       } else if (was) {
         stick(el, was, { smooth: didIncrementalAppend && !shouldReveal, streaming: (didIncrementalAppend || didBirthPace) && !!liveCtx.isLiveWorking });
       } else if (reconnectAnchor && reconnectAnchor.anchors?.length) {

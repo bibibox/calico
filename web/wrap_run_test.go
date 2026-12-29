@@ -30,7 +30,8 @@ Object.defineProperty(th, "innerHTML", { set() { th.cards = []; } });
 Object.assign(composer, { hidden: false, _sendText: (t) => did.push("send " + t) });
 const pane = { pane_id: PANE, sid: "s1", binding: "b1" };
 let live = { isEnded: false }, click;
-const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: () => "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
+const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: v => v?.sid || "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
+  openChatPlace: (el, key) => { el._placeKey = key; el._expandedPromptKeys = null; },
   document: { hidden: false, addEventListener: (t, f) => { if (t === "click") click = f; } },
   requestAnimationFrame: (f) => frames.push(f), cancelAnimationFrame: () => { frames.length = 0; }, routeReq: () => ({}), esClosedState: () => 2,
   openES: (url) => { const es = { url, on: {}, readyState: 1, addEventListener(t, f) { this.on[t] = f; }, close() { this.readyState = 2; } }; streams.push(es); return es; },
@@ -100,13 +101,17 @@ assert.deepEqual(all(), works(), "drawn from the stream");
 
 // The list first (its row rewritten in place), the stream with nothing of the new conversation yet.
 pane.binding = "b2";
+pane.sid = "s2";
+th._expandedPromptKeys = new Set(["old"]);
 closes("another run");
 const before = streams.length;
 assert.deepEqual(all(), [GONE, WAIT, WAIT], "another run");
 assert.equal(streams.length, before + 1, "read again, once");
 th._redraw();
 assert.deepEqual(all(), [WAIT, WAIT, WAIT], "drawing the old messages again changes nothing");
+assert.equal(th._placeKey, "s1", "old messages still belong to the first conversation");
 patch(turn("t2"));
+assert.deepEqual([th._placeKey, th._expandedPromptKeys], ["s2", null], "the next conversation owns its own place");
 assert.deepEqual(all(), works(), "the new conversation's own box");
 
 // The list first, then the stream's reset.

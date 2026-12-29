@@ -48,6 +48,7 @@
     _lastExtRenderAt = _lastHistRenderAt = _lastExtOkAt = _lastHistOkAt = 0;
     sessionPick = null;
     releasedPanes.clear();
+    chatPlaces.clear();
     sessionDrafts.resume.clear();
     sidAliases.clear();
     dropTranscriptKeyCaches();
@@ -354,7 +355,7 @@
   }
   // The history page's read of its log (openHist), let go on leaving it (closeExt).
   let histRead = null;
-  async function openHist(hid, restore = null, ref = null) {
+  async function openHist(hid, ref = null) {
     const key = (ref ? "s:" : "h:") + hid;
     const cacheKey = "grouped:" + key; // its whole turns, never a worker drawer's plain read of the same record ("h:")
     const el = $("#x-thread");
@@ -363,7 +364,7 @@
     const mine = () => view === "ext" && extCur === key && el._histOpen === token;
     resetEarlier(el, null); el._msgs = null;
     el._live = endedLiveCtx; el._workSteps = new Map(); el._workURL = null; // a finished log: every turn done
-    el._restore = restore && !restore.atBottom ? restore : null;
+    openChatPlace(el, "x:" + key);
     clearSessCard(sessCardOf(el));
     openSessCard(sessCardOf(el), "");
     primeThread(el, cacheKey);
@@ -372,6 +373,7 @@
     renderHistHead(hid, ref);
     const h = ref || hist.find((x) => x.id === hid);
     if (!h) { el.innerHTML = ""; el._restore = null; return; }
+    if (h.sid && el._placeKey === "x:" + key) openChatPlace(el, "x:" + key);
     const q = new URLSearchParams({ kind: h.kind, session: h.session });
     if (!ref) q.set("cwd", h.cwd); // a reference's link cwd is never trusted
     if (h.machine) q.set("machine", h.machine);
@@ -2313,7 +2315,7 @@
   // fails comes back to the conversation it was written for, never resent anywhere else.
   // op: the message's delivery (00b), taken as the user sent it; a note (a held message's own word) shows as ever.
   // Its session links go by ID to an agent of this Hub (withSessionIDs).
-  const xInput = composerEditor($("#x-input"), { want: () => actsOf(currentHistory()).send === "resume" });
+  const xInput = composerEditor($("#x-input"), { want: () => actsOf(currentHistory()).send === "resume" || actsOf(shownExt()).send === "external" });
   xComposer = bindComposer($("#x-composer"), xInput, async (text, { h, e, op, picks }) => {
     if (h) return withSessionIDs(text, (t) => resumeHist(h, t, op, picks), h);
     if (!e) throw new Error(tx("ext.sessionEndedErr", "这个会话已经结束了"));
@@ -2561,16 +2563,16 @@
     }
     handleSideWorkerClick(ev);
   });
-  async function openExt(id, restore = null) {
+  async function openExt(id) {
     closeExt();
     const ref = sessionRefOf(id);
-    if (ref || id.startsWith("h:")) return openHist(id.slice(2), restore, ref);
+    if (ref || id.startsWith("h:")) return openHist(id.slice(2), ref);
     const el = $("#x-thread");
     el._msgs = null;
     el._workSteps = null; el._workURL = null; // its stream's messages: no collapsed runs to read
     // Its tail: an outside session runs on that computer, its steps saying so; listed no longer live, it ended.
     el._live = () => idleLiveCtx(!ext.find((x) => x.id === id)?.live);
-    el._restore = restore && !restore.atBottom ? restore : null;
+    openChatPlace(el, "x:" + id);
     clearSessCard(sessCardOf(el)); // what it drew (from the cache too) is this session's
     openSessCard(sessCardOf(el), `/api/external/${encodeURIComponent(id)}/overview`, () => !ext.find((x) => x.id === id)?.live); // ended as listed, its tail too
     primeThread(el, "x:" + id);

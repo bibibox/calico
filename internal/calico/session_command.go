@@ -74,6 +74,8 @@ func (s *Server) commandFor(action string) commandRunner {
 	switch action {
 	case "prompt", "text", "keys", "interrupt", "close", "fork", "side", "model", "send-now", "withdraw":
 		run = s.paneCommand
+	case "fork-history":
+		return s.forkHistory
 	case "stop":
 		return func(w http.ResponseWriter, r *http.Request, t commandTarget, _ json.RawMessage) {
 			s.stopCommand(w, r, t)

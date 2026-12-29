@@ -248,6 +248,8 @@ func setExternalActions(e *External) { e.Actions = externalActions(e) }
 // reminder may name it.
 func endedActions(h *Ended, personal bool) *sessionActions {
 	a := sessionActions{Read: h.Session != "", Resume: resumeArgs(h.Kind, h.Session)}
+	a.Fork = personal && h.CalicoBorn && h.Machine == "" && h.Reason != "fork" &&
+		(h.Kind == "claude" || h.Kind == "codex") && isForkUUID(h.Session) && h.Cwd != ""
 	if a.Resume != nil {
 		k := canonicalSessionKind(h.Kind)
 		if h.Reason == "off_duty" && h.Machine == "" && slices.Contains(agentKinds, k) {
@@ -286,8 +288,16 @@ func peerResumeArgs() map[string][]string {
 // withEndedActions gives history copies their actions.
 func (s *Server) withEndedActions(list []*Ended) {
 	owned, _, _ := s.calicoOwned(list)
+	custom := make(map[string]bool)
 	for _, h := range list {
 		h.Actions = endedActions(h, !owned[h.key()])
+		if h.Actions != nil && h.Actions.Fork {
+			// Native fork parameters cannot be assumed to work with a custom launcher.
+			if _, checked := custom[h.Kind]; !checked {
+				_, _, custom[h.Kind] = s.effectiveEngineOverride(h.Kind)
+			}
+			h.Actions.Fork = !s.node && s.herdr != nil && !custom[h.Kind]
+		}
 		if h.Perm != nil && (h.Actions == nil || h.Actions.ResumeSettings == nil || !slices.Contains(h.Actions.ResumeSettings.Permissions, *h.Perm)) {
 			h.Perm = nil
 		}

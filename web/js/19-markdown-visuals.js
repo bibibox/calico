@@ -723,6 +723,7 @@
     if (j >= lines.length && !streaming && firstSkippedClose >= 0) return firstSkippedClose;
     return j;
   }
+  // null masks the fenced text at its original offsets for edits to the surrounding prose.
   function stripFencedBlocks(src, replacement = " ") {
     const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
     const out = [];
@@ -738,7 +739,8 @@
         const allowedIndent = listContentIndent > 0 ? listContentIndent + 3 : 3;
         if (indent <= allowedIndent && !(fenceCh === "`" && info.includes("`"))) {
           const j = scanFencedBlockEnd(lines, i, indent, fenceCh, fenceLen, info, false);
-          if (replacement) out.push(replacement);
+          if (replacement === null) out.push(" ".repeat(lines.slice(i, j + 1).join("\n").length));
+          else if (replacement) out.push(replacement);
           i = j;
           continue;
         }

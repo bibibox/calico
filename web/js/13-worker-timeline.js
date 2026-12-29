@@ -960,7 +960,7 @@
       const parts = parseUserParts(m.text);
       const mediaHtml = renderUserAttachments(parts);
       const bubbleHtml = renderWorkerUserBubble(parts, el, turn.user.index, turn.user.isFirstUser, fullTask, {
-        startupAutoExpand: !!(renderOpts.canAutoExpandBrief && turn.user.isFirstUser),
+        turnId: turn.id, startupAutoExpand: !!(renderOpts.canAutoExpandBrief && turn.user.isFirstUser),
       });
       const uAnchor = allocAnchorKey("u", `${m.turn_id || ""}|${m.started_at || 0}|${(m.text || "").length}|${String(m.text || "").slice(0, 96)}`);
       if (mediaHtml && !parts.hasBubbleContent) {
@@ -970,7 +970,7 @@
       } else {
         partsHtml.push(bubbleHtml.replace(/^<div /, `<div data-seg-key="u" data-anchor-key="${esc(uAnchor)}" `));
       }
-      if (renderOpts.msgActs || renderOpts.splitActs) {
+      if (renderOpts.msgActs) {
         partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs, renderOpts.splitActs));
       }
     }
@@ -996,7 +996,7 @@
         const segActive = segStatus === "active";
         // A personal chat's plan calls show as its list alone, and thoughts only where asked for; what the hub summed up
         // of their run is reckoned without them. While nothing else runs, the live row says the agent thinks.
-        const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.msgActs && (s.msg.name === TURN_PLAN_TOOL || parseWorkerTodoMsg(s.msg))));
+        const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.selfChat && (s.msg.name === TURN_PLAN_TOOL || parseWorkerTodoMsg(s.msg))));
         const cut = steps.length < seg.steps.length;
         if (seg.lazyWork ? !renderOpts.showThinking && seg.work?.items === seg.work?.thoughts : !steps.length && (renderOpts.showThinking || !segActive || seg.waiting)) continue;
         const built = steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
@@ -1079,7 +1079,7 @@
         const canFork = !!renderOpts.forkActs && !isInterim && !!turn.user && turn.status === "done"
           && turn.segments.slice(si + 1).every((s) => s.kind === "compaction")
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
-        if (renderOpts.msgActs || renderOpts.splitActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork, renderOpts.splitActs));
+        if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork, renderOpts.splitActs));
       }
     }
     if (turn.isLastTurn && cards) partsHtml.push(cards.running);
@@ -1089,7 +1089,7 @@
     // session's sidebar row), nor one I closed. A personal chat shows it once the turn is over, and not beside a task
     // that waits for me, unless the work waits on it.
     const wm = turn.wrap?.msg;
-    if (wm?.name === "wrap_up" && !wrapClosed(wm) && !(renderOpts.msgActs && turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))) {
+    if (wm?.name === "wrap_up" && !wrapClosed(wm) && !(renderOpts.selfChat && turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))) {
       const wrapHtml = renderTurnAsk(wm, msgs, turn.wrap.index, el, liveCtx);
       const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
       if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<\w+/, `$& data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}"`));

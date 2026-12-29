@@ -28,7 +28,8 @@
   #split-picker input { font-size: 16px; }
   #split-choices button { min-height: 52px; }
   .side .sp-beside { display: none; }
-  .app.sp-compact :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
+  :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { font-size: 16px; }
+  :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
   .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
   .reply-output-foot { gap: 0; padding: 0 3px; }
   .reply-output-foot :is(button, a) { min-width: 44px; min-height: 44px; }

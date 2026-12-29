@@ -331,3 +331,65 @@ done
 		t.Fatal("without the experimental API the fake refuses; the error must come back")
 	}
 }
+
+// Fork the first question from an ended Codex log: only a new session
+// starts. A changed record or point must not start anything.
+func TestHistoryFork(t *testing.T) {
+	h, fake := sessionCommandHub(t)
+	fakeAgentBins(t, "codex")
+	root := t.TempDir()
+	t.Setenv("CODEX_HOME", root)
+	e := &Ended{ID: "off", Kind: "codex", Session: actionsTestSession, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Ended: time.Now()}
+	history.Lock()
+	history.list, history.loaded = []*Ended{e}, true
+	history.Unlock()
+	path := writeCodexRolloutWithPrompt(t, root, e.Session, h.dir, e.Ended, e.Ended, "", nil)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first"}]}}
+`)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, _, _, err := h.srv.transcriptPage(e.Kind, e.Session, e.Cwd, 0, 0, 10, false)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("history: %v %v", msgs, err)
+	}
+	row := h.srv.endedViews([]*Ended{e})[0]
+	if !row.Actions.Fork {
+		t.Fatal("missing history action")
+	}
+	target := map[string]any{"id": e.ID, "sid": row.SID, "machine": "", "kind": e.Kind, "session": e.Session}
+	input := map[string]any{"msg": "user", "session": e.Session, "turn_id": msgs[0].TurnID, "text": "edited"}
+	check := func(want int) {
+		t.Helper()
+		code, body := postSessionCommand(h, "fork-history", target, input)
+		if code != want || want == 200 && (body["sid"] == row.SID || body["pane_id"] != "w1:p1") {
+			t.Fatalf("fork: %d %v", code, body)
+		}
+	}
+	check(409)
+	input["text"] = "first"
+	target["sid"] = "stale"
+	check(409)
+	target["sid"] = row.SID
+	sp := h.srv.sup
+	sp.mu.Lock()
+	sp.st.Settings.EngineOverrides = map[string]EngineLaunchOverride{"codex": {Command: "custom-codex"}}
+	sp.mu.Unlock()
+	if h.srv.endedViews([]*Ended{e})[0].Actions.Fork {
+		t.Fatal("custom launcher offered a history fork")
+	}
+	check(409)
+	sp.mu.Lock()
+	sp.st.Settings.EngineOverrides = nil
+	sp.mu.Unlock()
+	check(200)
+	if runs := fake.started(); len(runs) != 1 || slices.Contains(runs[0], e.Session) || len(fake.prompted()) != 0 || h.srv.endedTarget(commandTarget{ID: e.ID, SID: row.SID, Kind: e.Kind, Session: e.Session}) == nil {
+		t.Fatalf("original was resumed or changed: %v", runs)
+	}
+}

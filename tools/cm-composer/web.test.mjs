@@ -8,7 +8,7 @@ import { EditorState, Transaction } from '@codemirror/state';
 import { citePills, extensions, insertNewline, pasteFolds, prepend } from './entry.mjs';
 
 const read = f => readFileSync(new URL('../../web/js/' + f, import.meta.url), 'utf8');
-const src = read('20-input-menus-boot.js') + read('12b-agent-chat-stream.js');
+const src = read('19-markdown-visuals.js') + read('20-input-menus-boot.js') + read('12b-agent-chat-stream.js');
 const fn = name => {
   const i = Math.max(src.indexOf(`\n  function ${name}(`), src.indexOf(`\n  async function ${name}(`)), j = src.indexOf('\n  }\n', i);
   assert.ok(i >= 0 && j > i, name);
@@ -47,7 +47,7 @@ const panes = { a: {}, b: {}, sh: { shell: true } };
 let hub = null; // the pending POST /api/super/ref: { body, res }
 const stubs = {
   CalicoCM: { mount, insertNewline, prepend }, document, Event, MutationObserver: class { observe() {} },
-  isCoarsePrimary: () => false, tx: (k, zh, v) => zh.replace(/\{(\w+)\}/g, (m, n) => v[n]), hasDragFiles: () => false,
+  isCoarsePrimary: () => true, tx: (k, zh, v) => zh.replace(/\{(\w+)\}/g, (m, n) => v[n]), hasDragFiles: () => false,
   find: id => panes[id], isCalicoOwned: () => false, $: () => null, prefs: { sendKey: () => 'enter' }, canonSid: k => k,
   isIMEComposing: () => false, isPostCompositionSafariEnter: () => false,
   insertPastedText: () => false, markdownNewlineEdit: () => null, toast: msg => toasts.push(msg), resetCompositionGuard() {}, seedUploadedThumbs() {}, grow() {},
@@ -55,7 +55,7 @@ const stubs = {
   // 19's pills (links, as in a message), 11a's link format, the hub.
   renderRefPill: (label, target) => `<a class="cite-pill is-session" href="${target}" data-ref="${target.slice(1)}" title="回到这个会话">@${label}</a>`,
   renderInlineCitePill: (label, id) => `<a class="cite-pill" href="#${id}" data-goto="${id}" title="t" aria-label="a">↗${label}</a>`,
-  isRefTarget: t => /^#s\d+$/.test(t) || t.startsWith('#/s/'), sanitizeCiteLabel: s => s, clipCiteLabel: s => s,
+  isRefTarget: t => /^#[swm]\d+$/.test(t) || t.startsWith('#/s/'), sanitizeCiteLabel: s => s, clipCiteLabel: s => s,
   SESSION_REF_TARGET_RE: /^\/s\/([a-z0-9][a-z0-9_-]{0,31})\/([A-Za-z0-9][\w.:-]{0,127})(?:@([a-z0-9][a-z0-9-]{0,63}))?(?:\?cwd=([~\w./-]{1,240}))?$/,
   api: (path, opts) => new Promise(res => { if (path === 'outcome') told.push(opts.body.outcome); else hub = { path, body: opts.body, res }; }),
   // 12b's: a local agent pane that takes suggestions.
@@ -68,7 +68,8 @@ const make = new Function(...Object.keys(stubs), `
   const isShell = () => !!find(current)?.shell;
   const paneSuggs = new Map();
   ${['composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
-    'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'withSessionIDs',
+    'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'sessionLinks', 'withSessionIDs',
+    'measureMdIndent', 'listItemContentIndent', 'isMarkdownFenceInfo', 'matchNestedFenceOpen', 'scanFencedBlockEnd', 'stripFencedBlocks',
     'doneTurn', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
   return {
     composerEditor, bindComposer, insertCiteTokenIntoValue, extractSessionCiteTrigger, applySuperInputCiteValue, withSessionIDs, paneSuggester,
@@ -217,7 +218,7 @@ const tick = () => new Promise(r => setImmediate(r));
 test('the main composer edits in CodeMirror: pills over its cites, list newline, the text sent as typed', async () => {
   const env = make(...Object.values(stubs));
   const ta = Object.assign(new El(), { id: 'super-input' });
-  const ed = env.composerEditor(ta, { hash: true }), form = mkForm(), sent = [], drafts = [];
+  const ed = env.composerEditor(ta), form = mkForm(), sent = [], drafts = [];
   let fail = null;
   env.bindComposer(form, ed, text => { sent.push(text); return fail ? Promise.reject(fail) : Promise.resolve(); }, null,
     { keepFocusOnSend: true, onDraftChange: v => drafts.push(v) });
@@ -249,6 +250,22 @@ test("the editor's accessible name is the textarea's placeholder, as it changes"
   named.placeholder = 'Message the agent…';
   assert.deepEqual([ta.placeholder, cm.view.contentDOM.attrs['aria-label']], ['Message the agent…', 'Message the agent…']);
   assert.ok(ed);
+});
+
+test('an agent composer shows the same references on touch and sends one hint per session', () => {
+  const { env, go, ed } = setup();
+  go('a');
+  ed.value = '[会话](#s7) [消息](#e9) [任务](#w4) [定时](#m2)';
+  assert.equal(pillsOf().length, 4);
+  assert.ok(pillsOf().every(p => !/href|data-ref|data-goto/.test(p)));
+  const send = text => env.withSessionIDs(text, t => t, 'new');
+  const sent = send(ed.value);
+  assert.equal(sent, ed.value.replace('(#s7)', '(#s7)（可用 `calico session show s7` 读取）'));
+  assert.equal(send(sent), sent);
+  const code = '`[示例](#s7)`\n```md\n[示例](#s7)\n[旧](#/s/codex/log)\n```\n';
+  ed.value = code + '[会话](#s7)';
+  assert.equal(pillsOf().length, 1, 'code samples remain literal');
+  assert.equal(send(ed.value), code + '[会话](#s7)（可用 `calico session show s7` 读取）');
 });
 
 test('session links resolve only for an agent of this Hub; a shell, a linked Hub or a row gone get the text as written', async () => {

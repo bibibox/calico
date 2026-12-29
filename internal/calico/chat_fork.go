@@ -110,24 +110,68 @@ func forkUnder(p, root string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// forkPane: POST /api/panes/{id}/fork {turn_id, msg: user|assistant, text, session, early}.
-func (s *Server) forkPane(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		TurnID  string `json:"turn_id"`
-		Msg     string `json:"msg"`     // user: up to just before it; assistant: up to its turn's final reply
-		Text    string `json:"text"`    // the message as the chat view shows it
-		Session string `json:"session"` // the session the chat view showed it in
-		Early   bool   `json:"early"`   // the pane first, as launchAgent's
-	}
-	if !decode(w, r, &body) {
+type forkRequest struct {
+	TurnID  string `json:"turn_id"`
+	Msg     string `json:"msg"`     // user: up to just before it; assistant: up to its turn's final reply
+	Text    string `json:"text"`    // the message as the chat view shows it
+	Session string `json:"session"` // the session the chat view showed it in
+	Early   bool   `json:"early"`   // the pane first, as launchAgent's
+}
+
+// A history fork only launches the branch. Resolve the source from the same
+// history record as resume, under the session command lock shared with it.
+func (s *Server) forkHistory(w http.ResponseWriter, r *http.Request, t commandTarget, input json.RawMessage) {
+	h := s.endedTarget(t)
+	if h == nil {
+		rejectCommand(w)
 		return
 	}
+	if h.Actions == nil || !h.Actions.Fork {
+		unavailableCommand(w)
+		return
+	}
+	if pane, _ := s.sessionWriter(h.SID, ""); pane != "" {
+		rejectCommand(w)
+		return
+	}
+	var body forkRequest
+	if json.Unmarshal(input, &body) != nil {
+		badCommand(w, "bad fork request")
+		return
+	}
+	s.forkMessage(w, r, body, h)
+}
+
+// forkPane: POST /api/panes/{id}/fork {turn_id, msg: user|assistant, text, session, early}.
+func (s *Server) forkPane(w http.ResponseWriter, r *http.Request) {
+	var body forkRequest
+	if decode(w, r, &body) {
+		s.forkMessage(w, r, body, nil)
+	}
+}
+
+func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRequest, h *Ended) {
 	at, ok := forkTurnOffset(body.TurnID)
 	if !ok || (body.Msg != "user" && body.Msg != "assistant") {
 		writeJSON(w, 400, map[string]any{"error": "bad fork point"})
 		return
 	}
-	src, err := s.forkSource(r.Context(), r.PathValue("id"))
+	var src *forkSrc
+	var err error
+	if h == nil {
+		src, err = s.forkSource(r.Context(), r.PathValue("id"))
+	} else {
+		path, format, e := s.historyTranscript(h.Kind, h.Session, h.Cwd)
+		if e != nil {
+			writeHistoryErr(w, e)
+			return
+		}
+		src = &forkSrc{kind: h.Kind, cwd: h.Cwd, title: firstNonEmpty(h.Title, h.Label, h.Name), path: path, run: &[2]string{h.Model, h.Effort}}
+		if format != h.Kind || !s.validForkLog(src) || src.session != h.Session {
+			rejectCommand(w)
+			return
+		}
+	}
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
@@ -267,21 +311,33 @@ func (s *Server) forkSource(ctx context.Context, pane string) (*forkSrc, error) 
 		return nil, errors.New("找不到这个会话的记录")
 	}
 	src := &forkSrc{kind: kind, cwd: deref(a.Cwd), path: tr.path, status: a.Status}
-	ok := false
-	switch kind {
-	case "claude":
-		src.session = claudeSessionID(tr.path)
-		ok = filepath.Dir(filepath.Dir(filepath.Clean(tr.path))) == filepath.Join(s.claudeConfigDir(), "projects")
-	case "codex":
-		src.session = codexSessionID(tr.path)
-		ok = forkUnder(tr.path, s.codexHome()) && isCodexRolloutPath(tr.path)
-	}
-	if !ok || !isForkUUID(src.session) || !isDir(src.cwd) {
+	if !s.validForkLog(src) {
 		return nil, errors.New("这个会话的记录不在预期的位置，不能分叉")
 	}
 	src.run, _ = s.herdr.Run(pane)
 	src.title = firstNonEmpty(cleanTitle(s.titlesFor("", ctx)[local].Title), deref(a.Name))
 	return src, nil
+}
+
+// Both live and ended sources must be native logs under this Hub's own roots.
+func (s *Server) validForkLog(src *forkSrc) bool {
+	switch src.kind {
+	case "claude":
+		if filepath.Dir(filepath.Dir(filepath.Clean(src.path))) != filepath.Join(s.claudeConfigDir(), "projects") {
+			return false
+		}
+		src.session = claudeSessionID(src.path)
+	case "codex":
+		if !forkUnder(src.path, s.codexHome()) || !isCodexRolloutPath(src.path) {
+			return false
+		}
+		if isZstLog(src.path) {
+			src.session = zstThread(src.path)
+		} else {
+			src.session = codexSessionID(src.path)
+		}
+	}
+	return isForkUUID(src.session) && isDir(src.cwd)
 }
 
 // nativeFork makes the forked session: its id, or fresh when there is
@@ -324,7 +380,7 @@ func (s *Server) nativeFork(ctx context.Context, src *forkSrc, at int64, beforeU
 // transcript as read. A base part must hold as many lines as its ordinals
 // say, or the fork's offsets do not mean what Codex meant.
 func forkEachLine(path, format string, fn func(at int64, line []byte, added []*Message, tr *transcript) bool) (*transcript, error) {
-	f, err := os.Open(path)
+	f, _, err := openLog(path)
 	if err != nil {
 		return nil, err
 	}
