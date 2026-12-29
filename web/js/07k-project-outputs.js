@@ -365,7 +365,7 @@
   const PO_TEXT_MAX = 20000;
   const pov = { id: "", ids: [], from: null, pick: false, seq: 0, gen: 0, pv: null, box: "", chk: -1 };
   const povDlg = $("#pov-modal");
-  const POV_KEYS = ["data-pov-ver", "data-pov-link", "data-pov-unlink", "data-po-pin", "data-po-rm", "data-pov-cand", "data-pov-src", "data-pov-open", "data-pov-quote", "data-pov-retry", "data-pov-close"];
+  const POV_KEYS = ["data-pov-review", "data-pov-ver", "data-pov-link", "data-pov-unlink", "data-po-pin", "data-po-rm", "data-pov-cand", "data-pov-src", "data-pov-open", "data-pov-quote", "data-pov-retry", "data-pov-close"];
   const povBtn = (attr, v) => [...(povDlg?.querySelectorAll?.(`[${attr}]`) || [])].find((b) => b.getAttribute(attr) === v) || povDlg?.querySelector?.(`[${attr}]`);
   const povCur = () => (pov.id && po.list?.find((x) => x.id === pov.id)) || null;
   // The selected row, its group (newest first), whether it is the newest and whether a newer one took its path.
@@ -407,6 +407,7 @@
   // Closing, another project or page: drops the read in flight, the preview (its iframe and image) and link answers.
   function povReset() {
     const shown = !!pov.id;
+    if (shown && $("#por-modal")?.open) $("#por-modal").close?.();
     pov.seq++;
     pov.gen++;
     if (pov.pv?.src) URL.revokeObjectURL(pov.pv.src);
@@ -451,11 +452,14 @@
     const t = Date.parse(x.at), prev = Date.parse(x.previousAt), ok = !x.url && pv?.st === "ok" && use;
     const sub = [poWhere(x, ms), !Number.isFinite(t) ? "" : x.source ? tx("projects.outAt", "交付于 {time}", { time: paWhen(t) }) : tx("projects.outAddedAt", "添加于 {time}", { time: paWhen(t) }),
       ok && Number.isFinite(pv.mtime) ? tx("projects.outMtime", "修改于 {time}", { time: paWhen(pv.mtime) }) : "", ok && pv.size ? kb(pv.size) : ""].filter(Boolean);
+    const review = /\.(?:html?|md|markdown|txt|csv|tsv|png|jpe?g|webp|gif|svg)$/i.test(x.path);
     const notes = [ok && c.latest && Number.isFinite(t) && pv.mtime > t ? tx("projects.outPvEdited", "交付后改过，显示的是当前文件") : "",
-      Number.isFinite(prev) ? tx("projects.outPrevAt", "此路径在 {time} 也交付过文件，未保存当时的内容", { time: paWhen(prev) }) : ""].filter(Boolean);
+      Number.isFinite(prev) && review && x.source ? tx("projects.outPrevious", "此路径在 {time} 也交付过文件，只有已保存的版本可以对比。", { time: paWhen(prev) })
+        : Number.isFinite(prev) ? tx("projects.outPrevAt", "此路径在 {time} 也交付过文件，未保存当时的内容", { time: paWhen(prev) }) : ""].filter(Boolean);
     $("#pov-info").innerHTML = `<p class="pov-path mono" title="${esc(x.url || x.path)}">${esc(x.url || x.path)}</p>`
       + `<p class="pov-sub">${ok && c.latest ? `<span class="pov-tag">${esc(tx("projects.outPvCurrent", "当前文件"))}</span>` : ""}${sub.map((s) => `<span>${esc(s)}</span>`).join(`<span aria-hidden="true">·</span>`)}</p>`
-      + notes.map((s) => `<p class="pov-warn">${esc(s)}</p>`).join("");
+      + notes.map((s) => `<p class="pov-warn">${esc(s)}</p>`).join("")
+      + (review ? `<button type="button" class="btn" data-pov-review="${id}">${esc(tx("projects.outReview", "批注与版本对比"))}</button>` : "");
     const s = x.source, openT = poKind(x)[0] === "web" ? tx("projects.outOpenHtml", "打开交互稿") : tx("projects.outOpen", "打开原件");
     $("#pov-foot").innerHTML = (s ? `<button type="button" class="po-src" data-pov-src="${id}" title="${esc(tx("projects.outSource", "回到原会话"))}">${esc(tx("projects.outFrom", "来源"))} · ${esc(projTitle(s))}</button>`
       : `<span class="pov-src">${esc(tx("projects.outManual", "手动添加"))}</span>`)
@@ -604,6 +608,7 @@
     if (!d || !c) return;
     const { x } = c, mine = (v) => v === x.id;
     if (d.povClose !== undefined) povDlg.close();
+    else if (d.povReview !== undefined) { if (mine(d.povReview)) porOpen(c); }
     else if (d.povVer !== undefined) {
       if (mine(d.povVer) || !c.g.some((y) => y.id === d.povVer)) return;
       Object.assign(pov, { id: d.povVer, pick: false });

@@ -104,6 +104,9 @@ func mergeSession(tx *sql.Tx, gone, keep string) error {
 			return err
 		}
 	}
+	if _, err := tx.Exec(`UPDATE project_output_versions SET owner = ? WHERE owner = ?`, keep, gone); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`INSERT INTO session_aliases (alias, sid) VALUES (?, ?)`, gone, keep); err != nil {
 		return err
 	}

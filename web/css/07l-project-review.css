@@ -1,0 +1,66 @@
+/* Saved project outputs. All controls and note text live outside the preview sandbox. */
+.pov-info [data-pov-review] { margin-top: 10px; }
+#por-modal {
+  width: min(1500px, 96vw); height: min(1100px, 94dvh); max-width: none; max-height: none;
+  border: 1px solid var(--line); border-radius: 18px; padding: 0; background: var(--bg); color: var(--fg);
+  overflow: hidden; box-shadow: 0 18px 80px #0003; font-size: 14px;
+}
+#por-modal::backdrop { background: #0006; }
+#por-modal[open], #por-main, #por-body, .por-notes > :is(section, aside), .por-pair > div {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+}
+#por-main, #por-body { flex: 1; }
+#por-modal > header, .por-controls, .por-meta, .por-tools, #por-list article > div, #por-foot {
+  display: flex; align-items: center; gap: 10px;
+}
+#por-modal > header { border-bottom: 1px solid var(--line); padding: 12px 18px; }
+#por-title { margin: 0; font-size: 16px; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#por-modal nav { display: flex; padding: 3px; background: var(--bg-2); border-radius: 10px; }
+#por-modal .btn { font-size: 13px; padding: 6px 12px; white-space: nowrap; min-height: 32px; }
+#por-modal .btn[aria-pressed="true"], #por-modal :is([data-por="send"], [data-por="save"]) { background: var(--fg); color: var(--bg); }
+#por-modal nav .btn:not([aria-pressed="true"]) { border-color: transparent; background: none; color: var(--fg-2); }
+#por-modal button:disabled { opacity: .5; }
+#por-error:not(:empty) { color: var(--red, #c34f40); padding: 10px 20px; overflow-wrap: anywhere; }
+.por-controls { padding: 12px 20px; gap: 18px; }
+.por-controls label { display: flex; align-items: center; min-width: 0; gap: 8px; color: var(--fg-2); white-space: nowrap; }
+.por-controls .pick { width: auto; min-width: 0; }
+.por-controls > button { margin-left: auto; }
+#por-body { background: var(--bg-2); border-top: 1px solid var(--line); }
+#por-modal small, .por-hint { color: var(--fg-3); line-height: 1.6; font-size: 12.5px; }
+.por-hint { margin: auto; padding: 20px; text-align: center; }
+.por-notes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 28vw, 420px); }
+.por-notes > section { padding: 0 20px 20px; }
+.por-meta { height: 56px; justify-content: space-between; }
+.por-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.por-paper { min-height: 0; flex: 1; overflow: hidden; display: flex; justify-content: center; }
+.por-paper iframe { display: block; background: white; width: 100%; height: 100%; border: none; border-radius: 10px; }
+#por-frame.narrow { width: 390px; max-width: 100%; }
+.por-notes aside { background: var(--bg); border-left: 1px solid var(--line); }
+.por-tools, #por-foot { padding: 14px; }
+.por-tools { border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#por-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px; }
+#por-list article { padding: 16px 0; border-bottom: 1px solid var(--line); }
+#por-list article > div { justify-content: space-between; }
+#por-list article small { white-space: nowrap; }
+#por-list article p { margin: 10px 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+#por-list article .btn { font-size: 12px; padding: 3px 10px; }
+.por-locate, #por-modal [data-por="source"] {
+  font: inherit; font-size: 12.5px; min-width: 0; padding: 0; background: none; border: 0; color: var(--fg-2);
+  cursor: pointer; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left;
+}
+.por-locate b { display: inline-block; color: #321900; background: #ffd477; border-radius: 50%; width: 22px; line-height: 22px; text-align: center; }
+#por-text {
+  resize: vertical; display: block; margin: 12px 0; padding: 10px; width: 100%; background: var(--bg-2); font: inherit;
+  line-height: 1.5; color: var(--fg); border-radius: 10px; border: 1px solid var(--line-2);
+}
+#por-foot { border-top: 1px solid var(--line); justify-content: space-between; }
+.por-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; gap: 16px; padding: 14px 20px; }
+#por-modal .por-pair nav { display: none; }
+.por-pair small { margin: 0 0 8px; }
+.por-pair .por-paper { display: block; border-radius: 10px; }
+.por-pair iframe { flex-shrink: 0; }
+.por-diff { background: var(--bg); border-top: 1px solid var(--line); max-height: 30%; overflow: auto; padding: 0 20px 10px; }
+.por-diff summary { position: sticky; top: 0; font-weight: 550; cursor: pointer; padding: 14px 0; background: var(--bg); }
+.por-diff code { display: block; padding: 4px 10px; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.por-diff .add { background: #49b88529; }
+.por-diff .del { background: #e5737329; }

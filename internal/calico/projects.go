@@ -193,6 +193,7 @@ func deleteHubProject(db *sql.DB, id string) error {
 			`DELETE FROM project_directories WHERE project = ?`,
 			`DELETE FROM project_links WHERE project = ?`,
 			`DELETE FROM project_artifacts WHERE project = ?`,
+			`DELETE FROM project_output_versions WHERE owner = 'project:' || ?`,
 			`DELETE FROM project_artifact_groups WHERE project = ?`,
 			`DELETE FROM project_session_overrides WHERE project = ?`,
 			`UPDATE project_launches SET project = '', manual = 0 WHERE project = ?`,
@@ -201,7 +202,8 @@ func deleteHubProject(db *sql.DB, id string) error {
 				return err
 			}
 		}
-		return nil
+		_, err = tx.Exec(`DELETE FROM project_output_blobs WHERE NOT EXISTS (SELECT 1 FROM project_output_versions WHERE hash = project_output_blobs.hash)`)
+		return err
 	})
 }
 

@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS project_artifacts (project TEXT NOT NULL, machine TEX
                                      removed INTEGER NOT NULL, PRIMARY KEY (project, machine, path, url));
 CREATE TABLE IF NOT EXISTS project_artifact_groups (project TEXT NOT NULL, artifact TEXT NOT NULL, grp TEXT NOT NULL, auto INTEGER NOT NULL,
                                      PRIMARY KEY (project, artifact));
+CREATE TABLE IF NOT EXISTS project_output_blobs (hash TEXT PRIMARY KEY, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS project_output_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, machine TEXT NOT NULL,
+                                     path TEXT NOT NULL, hash TEXT NOT NULL, captured INTEGER NOT NULL, modified INTEGER NOT NULL,
+                                     delivered INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0, sending INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS project_output_versions_by_owner ON project_output_versions(owner, machine, path, id);
+CREATE INDEX IF NOT EXISTS project_output_versions_by_hash ON project_output_versions(hash);
 CREATE TABLE IF NOT EXISTS session_ids (n INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, machine TEXT NOT NULL, session TEXT NOT NULL,
                                         title TEXT NOT NULL DEFAULT '', cwd TEXT NOT NULL DEFAULT '', UNIQUE(kind, machine, session));
 CREATE TABLE IF NOT EXISTS worker_runs (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, machine TEXT NOT NULL, session TEXT NOT NULL, cwd TEXT NOT NULL DEFAULT '');

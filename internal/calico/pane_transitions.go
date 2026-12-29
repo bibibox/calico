@@ -69,6 +69,9 @@ func (s *Server) markPaneTransitions(st *PaneState, prev *PaneState, worked map[
 		case same:
 			a.Transition, a.TransitionID = p.Transition, p.TransitionID
 		case kind != "":
+			if kind == transitionDone && a.Machine == "" && a.IsAgent && a.Session != "" && !isHubSystemPane(*a) {
+				s.queueOutputCapture([]AgentView{*a}, nil)
+			}
 			a.Transition, a.TransitionID = kind, transitionIDBase+strconv.FormatUint(transitionIDSeq.Add(1), 36)
 		}
 	}

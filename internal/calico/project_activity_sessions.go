@@ -28,7 +28,8 @@ import (
 // time where they have none now, and returns the recorded ones, less archived
 // (by kind, machine and native id), with the talk times read now (talk). seen
 // is when the GET began: an older GET never overwrites a newer one's row.
-// Storage errors are only logged, so the list never fails on them.
+// Storage errors are only logged, so the list never fails on them. A zero
+// seen projects records read-only, for output review membership checks.
 func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, manual map[sessionKey]string, rows, stored []projectSessionRow,
 	talk map[sessionKey]time.Time, archived map[sessionKey]bool) []projectSessionRow {
 	recorded := []projectSessionRow{}
@@ -79,6 +80,9 @@ func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, 
 		if r.Project != "" && !listed[k] && !archived[k] {
 			recorded = append(recorded, r)
 		}
+	}
+	if seen.IsZero() {
+		return recorded
 	}
 	if err := saveProjectActivity(s.sup.db, seen.UnixNano(), changed); err != nil {
 		log.Printf("project activity: %v", err)

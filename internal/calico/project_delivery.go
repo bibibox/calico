@@ -21,11 +21,12 @@ import (
 // projectDelivery is a file a final reply delivers. Path is clean, absolute or
 // ~/; Title is the link text or the file name; At is the reply's Unix ms, 0
 // when unknown; Prev is the latest earlier reply's that delivered it too, 0
-// for none. The rest is never stored.
+// for none. Pending is private to snapshot capture; alone and ref are transient.
 type projectDelivery struct {
 	Path, Title string
 	At          int64
 	Prev        int64 `json:",omitempty"`
+	Pending     int64 `json:",omitempty"` // delivery time awaiting a local snapshot, zero once processed
 	alone       bool  // projectDeliveryScan: its link is all its line holds, past a list marker
 	ref         int64 // Unix ms of the last reply since At that only listed it again
 }
@@ -79,19 +80,23 @@ var (
 // title, only lists it again: it is noted as ref, and keeps its time. One
 // delivered again keeps the time of its delivery before as Prev.
 func projectDeliveries(msgs []*Message) []projectDelivery {
+	return projectDeliveriesIn(msgs, "")
+}
+
+func projectDeliveriesIn(msgs []*Message, cwd string) []projectDelivery {
 	var all []projectDelivery
 	given, last := map[string]bool{}, map[string]int{} // last: a path's latest delivery in all
 	for _, m := range msgs {
 		switch {
 		case m == nil:
 		case m.Kind == "user":
-			for _, d := range projectDeliveryScan(m.Text, false) {
+			for _, d := range projectDeliveryScanIn(m.Text, false, cwd) {
 				if _, sent := last[d.Path]; !sent {
 					given[d.Path] = true
 				}
 			}
 		case isForkReply(m):
-			for _, d := range projectDeliveryScan(m.Text, true) {
+			for _, d := range projectDeliveryScanIn(m.Text, true, cwd) {
 				i, sent := last[d.Path]
 				switch {
 				case given[d.Path]:
@@ -121,6 +126,10 @@ func projectDeliveries(msgs []*Message) []projectDelivery {
 // such a path counts only on a line that says what was made, or under a
 // lead-in, heading or table header that does.
 func projectDeliveryScan(text string, reply bool) []projectDelivery {
+	return projectDeliveryScanIn(text, reply, "")
+}
+
+func projectDeliveryScanIn(text string, reply bool, cwd string) []projectDelivery {
 	var out []projectDelivery
 	fence, lead, alone := "", false, false
 	add := func(raw, title string) {
@@ -162,7 +171,17 @@ func projectDeliveryScan(text string, reply bool) []projectDelivery {
 		rest := pdLinkRe.ReplaceAllStringFunc(t, func(s string) string {
 			if !cite {
 				m := pdLinkRe.FindStringSubmatch(s)
-				add(m[2], m[1])
+				raw := strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")
+				// Only an explicit Markdown target is relative to the session's own directory.
+				if strings.HasPrefix(raw, "./") && (strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, "~/")) {
+					// Encoded traversal must not expand the set of deliverable paths.
+					rel, err := url.PathUnescape(raw[2:])
+					if err != nil || strings.HasPrefix(rel, "/") || slices.Contains(strings.Split(rel, "/"), "..") {
+						return " "
+					}
+					raw = strings.TrimSuffix(cwd, "/") + "/" + raw[2:]
+				}
+				add(raw, m[1])
 			}
 			return " "
 		})

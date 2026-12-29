@@ -67,3 +67,30 @@
   :is(#v-calico .say, #v-calico .mine) .msg-acts button:not(.clap-btn, .dv-note-btn, .copy-open-btn, .grounding-btn) { width: 32px; min-width: 32px; }
   #v-calico .say .msg-acts button.clap-btn { min-width: 32px; }
 }
+
+@media (max-width: 760px) {
+  #por-modal {
+    box-sizing: border-box; width: 100vw; height: 100dvh; border-radius: 0; border: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  #por-modal > header, .por-controls, #por-foot, .por-tools { gap: 6px; padding: 7px 10px; }
+  #por-title { font-size: 14px; }
+  #por-modal .btn, #por-list article .btn { font-size: 13px; padding: 6px 9px; min-height: 38px; }
+  .por-controls label { flex: 1; overflow: hidden; }
+  .por-controls label > span { position: absolute; clip-path: inset(50%); }
+  .por-controls .pick { width: 100%; height: 38px; padding: 0 6px; }
+  .por-notes { grid-template-columns: 100%; grid-template-rows: minmax(0, 55fr) minmax(0, 45fr); }
+  .por-notes:has(#por-text) { grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); }
+  .por-notes > section { padding: 0 8px 8px; }
+  .por-meta { height: 32px; }
+  .por-meta button { display: none; }
+  .por-notes aside { border: 0; }
+  #por-list { padding: 0 12px; }
+  #por-list article { padding: 8px 0; }
+  #por-text { margin: 6px 0; font-size: 16px; }
+  .por-pair { --por-compare-width: 390; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px 10px; }
+  .por-pair > div { flex: 1; }
+  #por-modal .por-pair nav { display: flex; justify-content: center; }
+  .por-pair[data-side="new"] > div:first-of-type, .por-pair[data-side="old"] > div:last-of-type { display: none; }
+  .por-diff { padding: 0 10px; }
+}

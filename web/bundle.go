@@ -69,6 +69,8 @@ var AppJSFiles = []string{
 	"js/07g-project-launch.js",
 	"js/07j-project-links.js",
 	"js/07k-project-outputs.js",
+	"js/07l-project-review.js",
+	"js/07m-project-review-send.js",
 	"js/11b-prefs-ui.js",
 	"js/11c-devices-updates.js",
 	"js/11d-global-pending.js",
@@ -123,6 +125,7 @@ var AppWorkerJSFiles = []string{
 var AppViewerJSFiles = []string{
 	"js/14p-viewer-bridge.js",
 	"js/14p-file-lightbox.js",
+	"js/07l-project-review-frame.js",
 	"js/14p-viewer-export.js",
 }
 
@@ -148,6 +151,7 @@ var AppCSSFiles = []string{
 	"css/08-worker-timeline-cot.css",
 	"css/09-calico.css",
 	"css/10-projects.css",
+	"css/07l-project-review.css",
 	"css/11-side-chat.css",
 	"css/11d-global-pending.css",
 	"css/12-topic-view.css",

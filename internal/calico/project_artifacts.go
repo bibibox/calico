@@ -28,8 +28,9 @@ import (
 // again, listed apart with its title, time and source, until it is restored as
 // it was (pin included) or added by hand anew. A removed delivery shows only
 // while a session of the project delivers it. A path is kept under ~/ when within its
-// machine's home, so both spellings are one file. Nothing here opens, probes or
-// deletes a file or fetches a URL, and no message text is stored.
+// machine's home, so both spellings are one file. New local deliveries
+// in the session directory may be snapshotted
+// (project_artifact_snapshots.go). No URL is fetched and no messages are stored.
 //
 // Each GET reads, projectArtifactParallel sessions at a time hub-wide and
 // within projectArtifactTimeout, each of the project's projectArtifactSessions
@@ -66,7 +67,7 @@ type projectArtifact struct {
 	Source  *projectArtifactSource `json:"source,omitempty"` // nil when added by hand only
 	// Group is shared by the shown artifacts that are versions of one file
 	// (project_artifact_versions.go); PreviousAt is when the same path was
-	// delivered before, a version not kept.
+	// delivered before, which may predate snapshots.
 	Group      string `json:"group,omitempty"`
 	PreviousAt string `json:"previousAt,omitempty"`
 	at         int64  // Unix ms
@@ -208,14 +209,48 @@ func (s *Server) projectArtifactPath(machine, raw string) (string, error) {
 // the project's sessions delivered lately.
 func (s *Server) projectArtifacts(ctx context.Context, project string, req *projectArtifactRequest) ([]projectArtifact, error) {
 	db := s.sup.db
-	if err := db.QueryRow(`SELECT 1 FROM projects WHERE id = ?`, project).Scan(new(int)); errors.Is(err, sql.ErrNoRows) {
-		return nil, errHubProjectNotFound
-	} else if err != nil {
-		return nil, err
-	}
-	rows, _, recorded, _, err := s.projectSessionRows(ctx)
+	sessions, stored, err := s.projectArtifactRows(ctx, project, req == nil)
 	if err != nil {
 		return nil, err
+	}
+	list, err := listProjectArtifacts(db, project, sessions, stored)
+	if err != nil || req == nil {
+		return list, err
+	}
+	if err := saveProjectArtifact(db, project, req, list); err != nil {
+		return nil, err
+	}
+	list, err = listProjectArtifacts(db, project, sessions, stored)
+	if err == nil && req.Path != "" && req.ID == "" && req.Machine == "" {
+		for _, a := range list {
+			if a.Path == req.Path && a.Machine == "" && a.Source == nil && !a.removed {
+				_, _ = s.saveOutputSnapshot(ctx, "project:"+project, a, "", 0)
+				break
+			}
+		}
+	}
+	return list, err
+}
+
+func (s *Server) projectArtifactRows(ctx context.Context, project string, scan bool) ([]projectSessionRow, map[sessionKey]sessionDeliveries, error) {
+	db := s.sup.db
+	if err := db.QueryRow(`SELECT 1 FROM projects WHERE id = ?`, project).Scan(new(int)); errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, errHubProjectNotFound
+	} else if err != nil {
+		return nil, nil, err
+	}
+	var owners map[sessionKey]string
+	var machines map[string]bool
+	if !scan {
+		var err error
+		owners, machines, err = outputCandidates(ctx, db, project)
+		if err != nil || len(owners) == 0 {
+			return nil, nil, err
+		}
+	}
+	rows, _, recorded, _, err := s.projectSessionRowsFor(ctx, owners, machines)
+	if err != nil {
+		return nil, nil, err
 	}
 	var sessions []projectSessionRow
 	var keys []sessionKey
@@ -227,19 +262,12 @@ func (s *Server) projectArtifacts(ctx context.Context, project string, req *proj
 	}
 	stored, err := loadSessionDeliveries(db, keys)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if req == nil {
+	if scan {
 		s.readProjectDeliveries(ctx, sessions, stored)
 	}
-	list, err := listProjectArtifacts(db, project, sessions, stored)
-	if err != nil || req == nil {
-		return list, err
-	}
-	if err := saveProjectArtifact(db, project, req, list); err != nil {
-		return nil, err
-	}
-	return listProjectArtifacts(db, project, sessions, stored)
+	return sessions, stored, nil
 }
 
 // readProjectDeliveries reads each of a project's newest sessions whose updated
@@ -249,14 +277,16 @@ func (s *Server) readProjectDeliveries(ctx context.Context, sessions []projectSe
 	newest := slices.Clone(sessions)
 	slices.SortStableFunc(newest, func(a, b projectSessionRow) int { return strings.Compare(b.Updated, a.Updated) })
 	type due struct {
-		row projectSessionRow
-		got sessionDeliveries
+		row  projectSessionRow
+		got  sessionDeliveries
+		read bool
 	}
 	var todo []due
 	for _, r := range newest[:min(len(newest), projectArtifactSessions)] {
 		got := stored[r.key()]
-		if r.Updated == "" || got.updated != r.Updated {
-			todo = append(todo, due{r, got})
+		read := r.Updated == "" || got.updated != r.Updated
+		if read || slices.ContainsFunc(got.list, func(d projectDelivery) bool { return d.Pending > 0 }) {
+			todo = append(todo, due{r, got, read})
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, projectArtifactTimeout)
@@ -272,19 +302,25 @@ func (s *Server) readProjectDeliveries(ctx context.Context, sessions []projectSe
 				return
 			}
 			r := d.row
+			if !d.read {
+				s.captureDeliveries(ctx, r, d.got.list)
+				return
+			}
 			msgs, err := s.projectSessionMessages(ctx, SessionRef{Kind: r.Kind, Session: r.Session, Machine: r.Machine})
 			if len(msgs) == 0 && err != nil {
 				return
 			}
-			got := s.addSessionDeliveries(r, d.got, projectDeliveries(msgs))
+			got := s.addSessionDeliveries(r, d.got, projectDeliveriesIn(msgs, r.Cwd))
 			if err != nil {
 				got.updated = "" // read in part: the rest is read next time
 			}
+			markOutputCaptures(r, d.got.list, got.list)
 			got, err = saveSessionDeliveries(s.sup.db, r.key(), got)
 			if err != nil {
 				log.Printf("project artifacts: %v", err)
 				return
 			}
+			s.captureDeliveries(ctx, r, got.list)
 			d.got = got
 		})
 	}
@@ -373,6 +409,9 @@ func mergeDeliveries(list, page []projectDelivery, at int64) []projectDelivery {
 		}
 		o := list[i]
 		if d.At >= o.At || d.At > 0 && d.ref == o.At && d.Title == o.Title {
+			if d.At == o.At {
+				d.Pending = max(d.Pending, o.Pending)
+			}
 			list[i] = d
 		}
 		list[i].Prev = latestBefore(list[i].At, d.ref, o.At, o.Prev, d.At, d.Prev)

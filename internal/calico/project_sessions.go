@@ -76,7 +76,13 @@ func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
 // rows archived by hand are marked, and there whether a source still lists them
 // or not. A list waits projectTalkWait for talk times not read yet (pending:
 // some still were then, so asking again soon gets more).
-func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
+func (s *Server) projectSessionRows(ctx context.Context) ([]projectSessionRow, []projectRootInfo, []projectSessionRow, bool, error) {
+	return s.projectSessionRowsFor(ctx, nil, nil)
+}
+
+// An output review checks current membership but needs neither talk times nor
+// activity updates. Only probe machines that may have an automatic match.
+func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKey]string, machines map[string]bool) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
 	pending bool, err error) {
 	seen := time.Now()
 	type listed struct {
@@ -89,7 +95,7 @@ func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionR
 		cands, archived, err := s.projectCandidates(ctx)
 		ch <- listed{cands, archived, err}
 	}()
-	roots, err = s.listProjectRoots(ctx)
+	roots, err = s.listProjectRootsFor(ctx, machines)
 	got := <-ch
 	if err == nil {
 		err = got.err
@@ -112,11 +118,27 @@ func (s *Server) projectSessionRows(ctx context.Context) (rows []projectSessionR
 	for _, a := range slices.SortedFunc(maps.Values(unlisted), func(a, b archivedSession) int { return cmp.Compare(b.at, a.at) }) {
 		got.cands = append(got.cands, projectCandidate{SessionRef: a.SessionRef, Status: candidateRead})
 	}
+	if owners != nil {
+		got.cands = slices.DeleteFunc(got.cands, func(c projectCandidate) bool { return owners[c.key()] == "" })
+	}
 	rows = s.assignSessionProjects(roots, manual, got.cands)
 	for i := range rows {
 		_, rows[i].Archived = away[rows[i].key()]
 	}
 	stored, serr := loadProjectActivity(s.sup.db)
+	if owners != nil {
+		if serr != nil {
+			return nil, nil, nil, false, serr
+		}
+		stored = slices.DeleteFunc(stored, func(r projectSessionRow) bool { return owners[r.key()] == "" })
+		recorded = s.recordProjectActivity(time.Time{}, roots, manual, rows, stored, nil, got.archived)
+		for _, list := range [][]projectSessionRow{rows, recorded} {
+			for i := range list {
+				list[i].SID = owners[list[i].key()]
+			}
+		}
+		return rows, roots, recorded, false, nil
+	}
 	if serr != nil {
 		log.Printf("project activity: %v", serr)
 	}
@@ -178,6 +200,10 @@ func identifyProjectRows(db *sql.DB, lists ...[]projectSessionRow) error {
 // listProjectRoots probes every linked directory at once, so offline or slow
 // machines cost one timeout in all. A failed probe keeps the link as stored.
 func (s *Server) listProjectRoots(ctx context.Context) ([]projectRootInfo, error) {
+	return s.listProjectRootsFor(ctx, nil)
+}
+
+func (s *Server) listProjectRootsFor(ctx context.Context, machines map[string]bool) ([]projectRootInfo, error) {
 	projects, err := listHubProjects(s.sup.db)
 	if err != nil {
 		return nil, err
@@ -185,6 +211,9 @@ func (s *Server) listProjectRoots(ctx context.Context) ([]projectRootInfo, error
 	roots := []projectRootInfo{}
 	for _, p := range projects {
 		for _, d := range p.Directories {
+			if machines != nil && !machines[d.Machine] {
+				continue
+			}
 			info := projectDirInfo{Machine: d.Machine, Path: d.Path, Display: d.Path, Status: projectDirUnavailable}
 			roots = append(roots, projectRootInfo{p.ID, info, d.Path})
 		}

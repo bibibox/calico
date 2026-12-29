@@ -2,6 +2,7 @@ package calico
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -794,6 +795,7 @@ func (s *Server) externalFact(id string) *External {
 // passes, and no pass outlives the loop's own goroutine; ticks missed during a
 // slow pass are not made up.
 func (s *Server) watchExternalLoop(ctx context.Context) {
+	seen := map[sessionKey]time.Time{}
 	tick := time.NewTicker(idleStateInterval)
 	defer tick.Stop()
 	for {
@@ -801,7 +803,25 @@ func (s *Server) watchExternalLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			s.watchExternal()
+			list := s.watchExternal()
+			next := map[sessionKey]time.Time{}
+			for _, e := range list {
+				if e.Machine != "" || e.Session == "" {
+					continue
+				}
+				k := newSessionKey(e.Kind, e.Session, e.Machine)
+				at := cmp.Or(e.Ended, e.Updated)
+				last, ok := seen[k]
+				if e.Stale || e.busy() {
+					next[k] = last
+					continue
+				}
+				if ok && at.After(last) && !e.Aborted {
+					s.queueOutputCapture(nil, []*External{e})
+				}
+				next[k] = at
+			}
+			seen = next
 		}
 	}
 }
@@ -811,11 +831,12 @@ func (s *Server) watchExternalLoop(ctx context.Context) {
 // list less Calico's own, at the caches' pace, moves their off-duty clocks and
 // the reminders of those no pane holds. It makes no records (withExternalSIDs
 // is a read's).
-func (s *Server) watchExternal() {
+func (s *Server) watchExternal() []*External {
 	list, sources := s.hubExternalFacts()
 	list = s.filterCalicoOwnedExternal(list)
 	s.seen.observeExternal(list, s.dutyNow())
 	s.watchExternalReminders(list, sources)
+	return list
 }
 
 // hubExternalFacts are the sessions outside herdr on the hub and every paired
