@@ -202,8 +202,9 @@ func (s *Server) record(e *Ended, undo bool) error {
 	history.list = append([]*Ended{e}, kept...)
 	if len(history.list) > maxEnded { // side chats have a cap of their own: none pushes a listed session out; the archived have none
 		n, away := map[bool]int{}, s.archivedNow()
+		pins := s.seen.sessionPins()
 		history.list = slices.DeleteFunc(history.list, func(x *Ended) bool {
-			if _, ok := away[x.key()]; ok {
+			if _, ok := away[x.key()]; ok || slices.Contains(pins, x.key()) {
 				return false
 			}
 			side := s.sideChatOrigin(x.Kind, x.Session, x.Machine) != nil
@@ -547,12 +548,14 @@ func (s *Server) releaseOffDuty(ctx context.Context, a AgentView, e Ended) bool 
 		}
 	}
 	still := func() bool {
-		return s.seen.offForGood(a.PaneID, *a.Updated, s.dutyNow()) && s.ownRun(a, e.Session, term)
+		return !slices.Contains(s.seen.sessionPins(), e.key()) && s.seen.offForGood(a.PaneID, *a.Updated, s.dutyNow()) && s.ownRun(a, e.Session, term)
 	}
 	if inWS != 1 || !settled || !s.herdr.BornAt(a.PaneID).Equal(*a.CreatedAt) || !still() ||
 		s.paneKeepsWork(ctx, a, e.Session) || ctx.Err() != nil {
 		return false
 	}
+	s.seen.pinMu.Lock()
+	defer s.seen.pinMu.Unlock()
 	e.Reason, e.Ended = "off_duty", *a.Updated // by when it last worked, where its off-duty row sat
 	if err := s.closeToHistory(ctx, a.PaneID, a.WorkspaceID, &e, still); err != nil {
 		if err != errCloseOff {

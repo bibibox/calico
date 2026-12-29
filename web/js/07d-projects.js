@@ -543,7 +543,6 @@
     if (b.dataset.projRetry !== undefined) { projUI.err = ""; openProjects(); return; }
     openProjectModal(b.dataset.projEdit || "");
   });
-  $("#nav-projects-add")?.addEventListener("click", () => openProjectModal());
   $("#proj-close")?.addEventListener("click", closeProjectModal);
   $("#proj-cancel")?.addEventListener("click", closeProjectModal);
   $("#proj-del")?.addEventListener("click", () => deleteProject(projUI.editId));

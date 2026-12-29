@@ -61,14 +61,34 @@
 }
 @media (pointer: coarse) {
   .topic-crumb, .tc-seg-item, .tsb-rename-form { height: 36px; }
-  #proj-side-switch > button, .ps-seg > button, .tabs button { min-height: 36px; }
+  #prefs-tabs { flex-wrap: wrap; height: auto; padding: 4px 10px; gap: 2px; }
+  #prefs-tabs button { flex: 1 0 22%; padding: 0 4px; min-width: max-content; font-size: 13px; }
+  #prefs-tabs button:nth-child(-n+3) { flex-basis: 30%; }
+  .tabs button { min-height: 36px; }
+  #side-toggle-btn { display: none; }
+  #nav-pending { min-width: 24px; line-height: 24px; }
+  #proj-side-head { padding-top: 0; }
+  #proj-side-head .proj-search input { font-size: 16px; }
+  #proj-side-head .ps-pins { max-height: 21dvh; }
+  #proj-side-head .square, #proj-side-tree .square, .ps-toggle { width: 34px; height: 38px; }
+  .ps-row, .ps-quick button, .scope-name, .ps-all, .ps-kid, #proj-side-menu button { min-height: 40px; }
+  .ps-kids { margin-left: 12px; }
+  #proj-side-tree .ps-row .square { display: flex; }
+  :is(#proj-side-tree,#proj-side-head) .entry > .more { opacity: 1; pointer-events: auto; }
+  :is(#proj-side-tree,#proj-side-head) .entry > :is(.ps-pin,.mini-eye) { display: none; }
+  :is(#proj-side-tree,#proj-side-head) .entry .ps-glyph { visibility: visible; }
+  :is(#proj-side-tree,#proj-side-head) .entry .ps-project { display: block; max-width: 27%; }
+  :is(#proj-side-tree,#proj-side-head) .entry:has(.square) .ps-st { margin-left: 34px; }
+  .entry .ps-sort { display: none; }
+  #proj-side-head .ps-quick, #proj-side-head .local-top { padding-block: 0; }
+  .side-full .side-foot { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .chp-pop .model-opt { min-height: 40px; }
   .chp-pop .eff-opt { min-height: 34px; }
   .set-adv > summary { padding-block: 9px; }
   .notepane .np-slash-tab { min-block-size: 40px; }
   /* These keep their looks; what answers the finger reaches past them. */
   .np-th-inactive-toggle, .np-sec-toggle { position: relative; }
-  .nav-proj-add::after, .side .group-add-btn::after, .np-th-inactive-toggle::after, .np-sec-toggle::after,
+  .side .group-add-btn::after, .np-th-inactive-toggle::after, .np-sec-toggle::after,
   .ss-close::after, .sheet-head .icon-btn::after { content: ""; position: absolute; inset: -9px -5px; }
   .ss-close, .sheet-head .icon-btn { position: relative; }
 }

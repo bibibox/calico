@@ -75,6 +75,10 @@
       if (seq !== projUI.sSeq) return;
       const own = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s === "object" && !s.worker) : []);
       projUI.sessions = own(r?.sessions);
+      if (projUI.list && !projUI.pBusy) {
+        const ids = new Set(projUI.list.map((p) => p.id));
+        if (projUI.sessions.some((s) => s.project && !ids.has(s.project))) loadProjects();
+      }
       projAsk(facts || projUI.facts);
       if (facts && facts !== projUI.facts) projAsk(projUI.facts);
       projLiveRows();

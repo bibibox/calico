@@ -184,7 +184,7 @@ for (const sel of [
   ".int-test-status.err",
   ".int-char-cnt.is-over",
   ".chp-eng-confirm-err",
-  ".side.is-plan-a .nav-auto-slim .auto-meta.is-err",
+  ".ps-name small",
   ".tl-step.is-error .tl-dot",
   ".tl-badge.is-err",
   ".tool-panel.is-err",

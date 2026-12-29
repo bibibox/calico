@@ -267,7 +267,7 @@ function makeHarness(bundlePath, opts = {}) {
     createDocumentFragment: () => makeEl("frag", "FRAGMENT"),
     getElementById: (id) => getEl("#" + id),
     querySelector: (sel) => (sel === "dialog[open]" ? null : getEl(sel)),
-    querySelectorAll: (sel) => (sel === "#auto-tabs button" ? tabBtns : sel === ".menu" ? [getEl("#calico-menu")] : []),
+    querySelectorAll: (sel) => (sel === "#prefs-tabs button" ? tabBtns : sel === ".menu" ? [getEl("#calico-menu")] : []),
     addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, []); docListeners.get(type).push(fn); },
     removeEventListener() {},
     dispatch(type, ev = {}) {
@@ -489,7 +489,7 @@ function makeHarness(bundlePath, opts = {}) {
 
       // Manual tab click switches to timers, updates autoTab memory, and cleans ?tab=settings via replaceState
       const timersBtn = h.tabBtns.find((b) => b.dataset.tab === "timers");
-      h.getEl("#auto-tabs").dispatch("click", { target: timersBtn });
+      h.getEl("#prefs-tabs").dispatch("click", { target: timersBtn });
       assert.equal(h.T.getAutoTab(), "timers");
       assert.equal(JSON.parse(h.storage.get("calico.autoTab")), "timers");
       assert.equal(h.loc.hash, "#/auto", bundlePath + ": manual tab click strips ?tab= query via replaceHash");

@@ -1252,6 +1252,24 @@
     projPv.menuS = projSessNow(s);
     projPv.menuBtn = button || null;
     projOwnMenu.innerHTML = projMenuHTML(projPv.menuS);
+    // Touch layouts keep the row's shortcuts in More. Use the same commands
+    // and labels so a pin still targets the exact session shown in the row.
+    const tools = button?.closest?.(".entry")?.querySelectorAll?.(".ps-pin, .mini-eye");
+    if (tools?.length) projOwnMenu.firstElementChild.prepend(...Array.from(tools, (tool) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.textContent = tool.title;
+      item.disabled = tool.disabled;
+      // A live update can replace the row while the menu stays open.
+      const { ps: key, psA: action } = tool.dataset;
+      item.onclick = () => {
+        projMenuClose();
+        if (action === "pin") projSidePin(key, tool);
+        else projSidePeek(key);
+      };
+      return item;
+    }));
     projOwnMenu.showPopover();
     button?.setAttribute?.("aria-expanded", "true");
     const r = button?.getBoundingClientRect?.();
@@ -1261,7 +1279,9 @@
       const top = r.bottom + 4 + h > vh && r.top - 4 - h > 0 ? r.top - 4 - h : r.bottom + 4;
       projOwnMenu.style.top = Math.max(8, Math.min(top, vh - h - 8)) + "px";
     }
-    (projOwnMenu.querySelector?.('[aria-checked="true"]') || projOwnMenu.querySelector?.("button:not([disabled])"))?.focus?.();
+    const checked = !tools?.length && projOwnMenu.querySelector?.('[aria-checked="true"]');
+    (checked || projOwnMenu.querySelector?.("button:not([disabled])"))?.focus?.();
+    if (tools?.length) projOwnMenu.scrollTop = 0;
   }
   // POST one session's owner: a project ID, "" for Unsorted, null for automatic again. One write
   // per session at a time; a failure keeps the old value; answers after sign-out are dropped.
@@ -1336,7 +1356,7 @@
     projMenuClose();
     if (b.dataset.beside !== undefined) { openSplit(projSessHref(projSessNow(s))); return; }
     if (b.dataset.archive !== undefined) { void archiveSession(s, !s.archived, projTitle(s)); return; }
-    projSetOwner(s, own, null, !!projPv.menuBtn?.closest?.("#proj-side-tree"));
+    projSetOwner(s, own, null, !!projPv.menuBtn?.closest?.("#proj-side-tree, #proj-side-head"));
   });
   projOwnMenu?.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -1776,6 +1796,7 @@
   function renderSessions(workerThreadMap = null, allEntries = null) {
     const f = buildCalicoSessionFilter();
     renderSideLists(f, workerThreadMap, allEntries);
+    if (typeof projSideSyncSource === "function") projSideSyncSource(f);
     projLive(f);
   }
   function renderSideLists(f, workerThreadMap, allEntries) {
@@ -2133,6 +2154,10 @@
   // Show a clicked @-reference's row: open its group, clear a search hiding it, and scroll its list
   // only when it is not fully visible.
   function revealSideRow(href) {
+    if (href === location.hash) {
+      const active = $(".side-full .ps-kid.is-current");
+      if (active) { active.scrollIntoView({ block: "nearest" }); return; }
+    }
     if (!/^#\/[pxh]\//.test(href)) return;
     const sel = `:is(.side-scroll, #worker-list) :is(a.item, a.worker-link)[href="${CSS.escape(href)}"]`;
     const finding = recentFindOpen && !!recentFindQuery.trim();

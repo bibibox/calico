@@ -223,9 +223,9 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   assert.ok(!html.includes('id="calico-menu-btn"') && !html.includes('id="calico-menu"'), name + ": topbar overflow menu removed");
 
   // Item 2: Automation has strictly 4 tabs (memory/timers/inbox/integrations); unified Settings has strictly 3 tabs
-  const autoTabs = html.match(/<div class="tabs" id="auto-tabs">([\s\S]*?)<\/div>/);
-  assert.ok(autoTabs, name + ": #auto-tabs must exist");
-  assert.deepEqual([...autoTabs[1].matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ["memory", "timers", "inbox", "integrations"], name + ": #auto-tabs strictly memory/timers/inbox/integrations");
+  const autoTabs = html.match(/<div class="tabs" id="prefs-tabs"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(autoTabs, name + ": #prefs-tabs must exist");
+  assert.deepEqual([...autoTabs[1].matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ["memory", "timers", "inbox", "integrations"], name + ": #prefs-tabs strictly memory/timers/inbox/integrations");
   const prefsTabs = html.match(/<div class="tabs" id="prefs-tabs"[^>]*>([\s\S]*?)<\/div>/);
   assert.ok(prefsTabs, name + ": #prefs-tabs must exist");
   assert.deepEqual([...prefsTabs[1].matchAll(/data-prefs-tab="([^"]+)"/g)].map((m) => m[1]), ["calico", "notify", "appearance"], name + ": #prefs-tabs strictly calico/notify/appearance");

@@ -3080,7 +3080,7 @@ const pendingWrap = getEl("#pending-wrap");
 const pendingBar = getEl("#pending-bar");
 const pendingList = getEl("#pending-list");
 pendingWrap.append(pendingList, pendingBar);
-const navPending = getEl("#nav-pending");
+const navPending = getEl("#gp-badge");
 const railDot = getEl("#rail-calico-dot");
 const toastEl = getEl("#toast");
 const tdDrawer = getEl("#thread-drawer");

@@ -954,23 +954,25 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(getEl("#super-jump").getAttribute("aria-label"), "跳到未读开头，105 条未读", "stage 1 aria-label preserves exact 105 unread count");
   assert.equal(getEl("#super-jump").title, "跳到未读开头，105 条未读", "stage 1 title preserves exact 105 unread count");
 
-  // 11) P1 Sidebar subtle unread pill on non-main views (mutually exclusive with amber pending).
+  // 11) Unread and actionable entries share a dialog, with distinct triggers on every view.
   assert.ok(cssSrc.includes(".count-pill.unread"), "CSS must define subtle .count-pill.unread style");
-  const np = getEl("#nav-pending");
-  // On main chat view with 0 pending & 6 unread: sidebar pill stays hidden (jump button handles it).
+  const np = getEl("#nav-pending"), bubble = getEl("#gp-button");
+  const index = fs.readFileSync(path.resolve(process.argv[1], "web/index.html"), "utf8");
+  assert.match(index, /<button [^>]*class="count-pill unread" id="nav-pending"[^>]*aria-controls="global-pending"/);
   serverLastRead = "e4";
   T.resetReadState("", "");
   T.setView("calico");
   T.setSup({ router: { status: "idle" }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e4" });
   T.renderSide();
-  assert.equal(np.hidden, true, "sidebar unread pill stays hidden on #/calico");
+  assert.equal(np.hidden, false, "unread remains accessible on main chat");
+  assert.equal(bubble.hidden, true, "unread alone never shows a confirmation bubble");
   // The tab title and the installed app's badge count the main chat's unread with its to-do queue on every view, the
   // main chat open included; a row read in its conversation (out of order) no longer counts there.
   const titleBadge = () => [doc.title, appBadge];
   assert.deepEqual(titleBadge(), ["(6) Calico", 6], "the open main chat still counts its unread");
   T.getSup().read_entry_ids = ["e8"];
   T.renderSide();
-  assert.deepEqual([...titleBadge(), np.hidden], ["(5) Calico", 5, true], "a row read out of order drops");
+  assert.deepEqual([...titleBadge(), np.textContent], ["(5) Calico", 5, "5"], "a row read out of order drops");
   T.getSup().read_entry_ids = undefined;
 
   // On non-main view (auto / pane / prefs / null mobile list) with 0 pending & 6 unread: neutral subtle unread pill.
@@ -978,7 +980,6 @@ const mkEntry = (n, role, text, extra = {}) => ({
     T.setView(otherView);
     T.renderSide();
     assert.equal(np.hidden, false, "sidebar unread pill must show on view=" + String(otherView));
-    assert.equal(np.classList.contains("unread"), true, "sidebar unread pill carries .unread class");
     assert.equal(np.classList.contains("attn"), false, "sidebar unread pill must not carry .attn class");
     assert.equal(np.textContent, "6", "sidebar unread pill shows exact unread count");
     assert.equal(np.title, "6 条未读", "sidebar unread pill title describes unread count");
@@ -992,11 +993,10 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.setSup({ router: { status: "idle" }, entries: hugeEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e1" });
   T.renderSide();
   assert.equal(np.hidden, false, "sidebar unread pill shown for 105 unread");
-  assert.equal(np.classList.contains("unread"), true, "sidebar unread pill uses .unread");
   assert.equal(np.textContent, "99+", "sidebar unread pill caps at 99+");
   assert.equal(np.title, "105 条未读", "sidebar unread title preserves exact 105 count");
 
-  // Pending > 0 on non-main view takes precedence: amber .attn pill with「待处理」copy, no dual badges.
+  // A confirmation and a regular unread entry appear independently.
   T.setView("auto");
   serverLastRead = "e4";
   T.resetReadState("", "");
@@ -1014,11 +1014,13 @@ const mkEntry = (n, role, text, extra = {}) => ({
     last_read_entry_id: "e1",
   });
   T.renderSide();
-  assert.equal(np.hidden, false, "sidebar pending pill shown");
-  assert.equal(np.classList.contains("attn"), true, "pending pill uses amber .attn");
-  assert.equal(np.classList.contains("unread"), false, "pending pill removes .unread");
-  assert.equal(np.textContent, "1", "pending pill shows pending count");
-  assert.equal(np.title, "1 条待拍板", "pending pill uses unified 待拍板 wording");
+  assert.equal(bubble.hidden, false, "confirmation bubble shown");
+  assert.equal(getEl("#gp-summary").textContent, "有一项等你确认");
+  assert.equal(np.hidden, false, "ordinary unread still shown");
+  assert.equal(np.textContent, "1", "pending e2 excluded from unread count");
+  assert.equal(np.title, "1 条未读");
+  assert.equal(getEl("#gp-rail").getAttribute("aria-label"), "待处理 · 1 项确认 · 1 条未读");
+  assert.equal(getEl("#gp-badge").textContent, "2", "collapsed rail counts each row once");
   assert.deepEqual(titleBadge(), ["(2) Calico", 2], "e2, unread and pending, counts once; e3 with it");
   T.commitChatRead("e3", { immediate: true });
   assert.deepEqual(titleBadge(), ["(1) Calico", 1], "a read moves it at once; e2, seen but not settled, stays");

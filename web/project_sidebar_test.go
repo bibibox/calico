@@ -165,19 +165,7 @@ const dom = (() => {
 })();
 `
 
-// 07f-project-sidebar.js in node against a stubbed page over projMiniDOM with 01's real patchKeyedList, fed 11a's duty
-// split (projDuty: on duty each session's native row, off duty when it last worked, ready once both lists landed) and
-// ordered by the real compareLiveSession: the by status / by project switch, the tree (list order, uncategorized last,
-// the hub's order with nothing guessed off duty until the status lists land, 上班喵 first by last send else start with
-// new output moving nothing and its times shown on hover, four of them + 展开其余, 下班喵 behind its own line with 查看全部
-// by when each last worked, view all, counts, ＋ and …, a row's worst hidden status, escaping, the status sidebar's dots),
-// expanding with focus kept, a project name only opening its page, sessions opening themselves in place, the one
-// highlight following where this tab is (open session in any view, in its own group where that is folded, else the
-// project page instead of the 项目 entry), "view all" listing in the sidebar (days, times, eyes, countdowns, search,
-// segments and status filter, off duty's moon, each list's state and scroll, back to the tree as left), the … menu
-// (view all, new session, a tab now or once its page opened, settings), and sign-out cleanup. Paints write only what
-// changed: an unchanged project row, session row, list entry, header and search box keep their nodes (and focus) across
-// status, order, search and filter changes; a rewritten row gives the keyboard back to the same control.
+// Exercise the real keyed DOM, ordering and scope controls against a changing session store.
 func TestProjectSidebarBehavior(t *testing.T) {
 	t.Parallel()
 	if !strings.Contains(strings.Join(AppJSFiles, ","), "js/07d-projects.js,js/07e-project-sessions.js,js/11-chat-feed.js,js/11a-ext-history.js,js/07h-project-activity.js,js/07f-project-sidebar.js,js/07g-project-launch.js") {
@@ -269,13 +257,9 @@ const deleteProject = (id) => calls.del.push(id);
 const projCloseSidePreview = () => calls.unpeek++;
 const projChooseOwner = (s, b) => calls.owner.push([s.session, b.dataset.ps]);
 function projOpenSession(s, rows, side) { calls.open.push([s.session, rows.map((x) => x.session).join(), side]); }
-// The tree, a connected box; while it lists one project in full, its rows' box, count and search box as they are now.
-const tree = Object.assign(dom.root(), { hidden: true });
-const node = (sel) => new Proxy({}, {
-  get: (_, k) => { const n = tree.querySelector(sel), v = n?.[k]; return typeof v === "function" ? v.bind(n) : v; },
-  set: (_, k, v) => { tree.querySelector(sel)[k] = v; return true; },
-});
-const rows = node("#all-rows"), count = node(".local-top .ps-count"), input = node(".local-search input");
+const tree = dom.root(), head = dom.root();
+const ICON_TOPIC_PIN = "<svg>pin</svg>", effectiveAgentLastError = () => "";
+const projRowOf = () => null;
 // A control by its action and target, a session's row in the tree; a box's children, and which of them are the nodes
 // they were.
 const btn = (psA, ps) => tree.querySelectorAll("[data-ps-a]").find((x) => x.dataset.psA === psA && x.dataset.ps === ps);
@@ -289,16 +273,13 @@ const menu = { open: false, innerHTML: "", on: {}, style: {}, attrs: {}, offsetW
   set textContent(v) { this.innerHTML = v; }, matches: () => menu.open,
   showPopover() { menu.open = true; }, hidePopover() { menu.open = false; menu.on.beforetoggle({ newState: "closed" }); },
   contains: (a) => !!a?.inMenu, querySelector: () => ({ focus() { document.activeElement = { inMenu: true }; } }) };
-const btns = ["project", "status"].map((m) => ({ dataset: { projMode: m }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }));
-const sw = { on: {}, addEventListener(t, f) { this.on[t] = f; }, querySelectorAll: () => btns };
 const box = { scrollTop: 0, cls: new Set(), classList: { toggle: (c, f) => (f ? box.cls.add(c) : box.cls.delete(c)) } };
 const body = { scrollTop: 0 };
-const els = { "#proj-side-tree": tree, "#proj-side-switch": sw, ".side-scroll": box, "#projects-body": body, "#nav-projects": nav, "#proj-side-menu": menu };
+const els = { "#proj-side-tree": tree, "#proj-side-head": head, ".side-scroll": box, "#projects-body": body, "#nav-projects": nav, "#proj-side-menu": menu };
 const $ = (s) => els[s] || null;
 const ev = (dataset) => ({ prevented: false, preventDefault() { this.prevented = true; }, target: { closest: () => ({ dataset }) } });
 const clickTree = (psA, ps) => { const e = ev({ psA, ps }); tree.fire("click", e); return e; };
-const clickMode = (m) => sw.on.click(ev({ projMode: m }));
-const search = (q) => { const el = tree.querySelector(".local-search input"); el.value = q; tree.fire("input", { target: el }); };
+const search = (q) => { const el = head.querySelector("input"); el.value = q; head.fire("input", { target: el }); };
 // A … or filter button opening the menu (the one shown, else one of a row not shown now), a pick in it, and its items
 // ("*" checked).
 const openMenu = (psA, ps) => {
@@ -318,17 +299,8 @@ const projSideChecks = `
 const sentinel = {};
 assert(projSideHTML(sentinel) === sentinel, "07f must not redeclare projSideHTML");
 
-// First visit: by status, nothing asked or painted.
-assert(tree.hidden && !box.cls.has("is-by-project") && btns[1].attrs["aria-pressed"] === "true" && btns[0].attrs["aria-pressed"] === "false", "first visit is by status");
 projSidePaint();
-assert(calls.enter === 0 && dom.muts === 0, "no request or tree paint while by status");
-
-// By project: loading note, one enter, its own scroll.
-box.scrollTop = 30;
-clickMode("project");
-assert(mem.projSideMode === '"project"' && box.cls.has("is-by-project") && !tree.hidden && btns[0].attrs["aria-pressed"] === "true", "switch shows the tree and stores the mode");
-assert(calls.enter === 1 && tree.innerHTML.includes("ps-note") && box.scrollTop === 0, "loading note, data asked once, separate scroll");
-
+assert(projSide.grouped && !calls.enter && tree.innerHTML.includes("ps-note") && head.innerHTML.includes("全部项目"),"starts grouped with a single project chooser");
 const mk = (n, project, x) => ({ kind: "Codex", machine: "", sid: "sid-" + n, session: "s" + n, title: "T" + n, status: "work", project, ...x });
 projUI.list = [{ id: "p1", n: 1, name: "<b>Alpha</b>" }, { id: "p2", n: 2, name: "Beta" }];
 projUI.sessions = [mk(1, "p1", { title: "<img src=x onerror=1>", status: "bogus" }), mk(2, "p1", { status: "done" }), mk(3, "p1", { title: "", status: "read" }), mk(4, "p1", { status: "error" }), mk(5, "p1"), mk(6, "p1"), mk(7, ""),
@@ -345,278 +317,135 @@ let A = [P(3, { sent_at: mins(40), clock: { pane: "w3" } }), P(1, { sent_at: min
 const lists = (ready = true) => { projDuty = { on: new Map([...A, ...X].map((o) => [projSessKey(o), o])), off: new Map(O), ready }; projSideDraw(); };
 const order = () => [...tree.innerHTML.matchAll(/data-ps-a="k" data-ps="codex\n\n(s\d+)"/g)].map((m) => m[1]).join();
 projSidePaint();
-assert(order() === "s1,s2,s3,s4" && rowOf("p1").includes('title="6 个会话">6<') && !tree.innerHTML.includes("ps-offt") && !tree.innerHTML.includes("正在加载"),
-  "sessions in, the status lists not: the hub's order, none guessed off duty, nothing held back");
-// This Hub's state lands, its outside list doesn't (its request failing): still the hub's order, countdowns and on-duty
-// times from the panes known.
+assert(order() === "s1,s2,s3,s4,s5,s6,s7" && !tree.innerHTML.includes("ps-offt"), "all active projects open, hub order until duty data lands");
 lists(false);
-assert(order() === "s1,s2,s3,s4" && !tree.innerHTML.includes("ps-offt") && tree.innerHTML.includes('data-duty-pane="w3"'), "without the outside list: the hub's order, never a lock");
+assert(!tree.innerHTML.includes("ps-offt") && tree.innerHTML.includes('data-duty-pane="w3"'), "never guess off duty while waiting for external rows");
 lists();
 let h = tree.innerHTML;
-assert(order() === "s2,s1,s3,s4", "both landed: on duty as the status sidebar orders it, last send first, else newest started; a later start never beats a send");
-const dutyRow = h.match(/<div class="ps-duty">[\s\S]*?<\/button><button class="duty[\s\S]*?<\/button><\/div>/)?.[0] || "";
-assert(dutyRow.includes('<span class="ps-name" title="新会话">新会话</span><time class="ps-sort" datetime="' + mins(40) + '" title="上次发送 · F' + Date.parse(mins(40)) + '">00:40</time><span class="ps-st"></span></button>'),
-  "an untitled session goes by 新会话, as in the status list; its order's time (HH:mm, the full one on hover) waits before the status");
-assert(kidTag(S[4]) === "" && h.includes('<button type="button" class="ps-all ps-rest" data-ps-a="e" data-ps="p1" aria-expanded="false">展开其余 2 个 <svg>C</svg></button><div class="ps-foot"><button type="button" class="ps-all" data-ps-a="a" data-ps="p1">'),
-  "展开其余 on its own line, then 查看全部; no 下班喵 with none off duty");
-assert(dutyRow.includes('<span class="ps-st"></span></button><button class="duty" data-duty-pane="w3" aria-label="新会话"></button></div>') && !dutyRow.includes('class="dot'),
-  "one counting down leaves its status slot empty for its clock-out button");
-assert(JSON.parse(mem.projSideOpen).join() === "p1", "first paint expands the first project");
-assert(h.indexOf('data-ps="p1"') < h.indexOf('data-ps="p2"') && h.indexOf('data-ps="p2"') < h.indexOf('data-ps="inbox"') && h.includes("未归类"), "list order, uncategorized last");
-assert((h.match(/class="ps-kid[" ]/g) || []).length === 4 && h.includes('<button type="button" class="ps-all" data-ps-a="a" data-ps="p1">查看全部 6 个 <svg>C</svg></button>') && !h.includes("ps-all\" href"),
-  "four recent sessions, then view all (a button: it lists in the sidebar)");
-assert(h.includes('title="6 个会话">6<') && h.includes('title="0 个会话">0<') && h.includes('title="2 个会话">2<'), "counts every session of a project");
-assert(h.includes('<span class="ps-count" title="6 个会话">6</span></a><button type="button" class="square" data-ps-a="n" data-ps="p1" title="新建会话" aria-label="新建会话 · &lt;b&gt;Alpha&lt;/b&gt;"><svg>P</svg></button>'
-  + '<button type="button" class="square more" data-ps-a="o" data-ps="p1" aria-haspopup="menu" aria-expanded="false" title="项目选项" aria-label="项目选项 · &lt;b&gt;Alpha&lt;/b&gt;"><svg>M</svg></button><button type="button" class="ps-toggle"')
-  && h.includes('data-ps-a="n" data-ps="inbox"') && h.includes('data-ps-a="o" data-ps="inbox"'), "each row: ＋ and … after the count, before its chevron");
-assert(h.includes("&lt;b&gt;Alpha&lt;/b&gt;") && !h.includes("<b>Alpha") && h.includes("&lt;img src=x") && !h.includes("<img"), "names and titles escaped");
-// Statuses as the status sidebar draws them, at the end of the line; unknown ones leave the slot empty.
-assert(h.includes('&lt;img src=x onerror=1&gt;</span><time class="ps-sort" datetime="' + mins(60) + '" title="上次发送 · F' + Date.parse(mins(60)) + '">01:00</time><span class="ps-st"></span></button>') && !h.includes("bogus"),
-  "only known statuses get a dot");
-assert(kidTag(S[1]) === '<button type="button" class="ps-kid is-unread" data-ps-a="k" data-ps="codex\n\ns2">'
-  && h.includes('<span class="ps-st"><span class="dot unread-done" role="img" aria-label="st:done" title="st:done"></span></span></button>'), "done and unread: a bold title and the blue dot");
-assert(h.includes('<span class="dot error" role="img" aria-label="st:error" title="st:error"></span>') && !kidTag(S[3]).includes("is-unread"), "an error: the red dot");
-assert(h.includes('aria-expanded="true" aria-label="收起&lt;b&gt;Alpha&lt;/b&gt;"') && h.includes('aria-expanded="false" aria-label="展开未归类"'), "toggles say what they do");
-assert(!JSON.stringify(mem).includes("T2"), "no titles stored");
-// A row's own dot tells of the sessions it doesn't show: an error, else a question, else an unread finish.
-assert(!rowOf("p1").includes('class="dot') && !rowOf("inbox").includes('class="dot'), "nothing hidden worth a dot (the error shows in its own row)");
-const top0 = kids(tree), shown0 = kids(tree.querySelector(".ps-kids")), p1Row = rowNode("p1");
-S[4].status = "done"; S[5].status = "confirm";
+assert(order() === "s2,s1,s3,s4,s5,s6,s7", "each project's live rows use last send then start");
+assert(h.includes('&lt;b&gt;Alpha&lt;/b&gt;') && !h.includes("<img src=x") && h.includes("&lt;img src=x") && h.includes("新会话"), "titles escaped, untitled session fallback");
+assert(h.includes('data-duty-pane="w3"') && h.includes("上次发送 · F" + Date.parse(mins(40))) && kidTag(S[1]).includes("is-unread"), "clock, send tip and unread");
+assert(!btn("pin",projSessKey(S[7])) && !btn("c",projSessKey(S[7])), "unbound session has no native actions");
+const n1 = kidNode(S[0]), n3 = kidNode(S[2]), r1 = rowNode("p1");
+const before = dom.muts;
 projSidePaint();
-assert(rowOf("p1").includes('</span><span class="ps-st"><span class="dot blocked" role="img" aria-label="st:confirm" title="st:confirm"></span></span><span class="ps-count"') && !rowOf("p1").includes("unread-done"),
-  "a hidden question outranks a hidden unread finish");
-assert(rowNode("p1") !== p1Row && kept(top0, kids(tree)).join() === kids(tree).map((n) => n !== rowNode("p1")).join() && kept(shown0, kids(tree.querySelector(".ps-kids"))).every(Boolean),
-  "only that project's row is rewritten: its group, the sessions it shows and the other projects keep their nodes");
-S[4].status = S[5].status = "work";
-projSidePaint();
-let w = dom.muts;
-projSidePaint();
-assert(dom.muts === w, "an unchanged paint leaves the DOM alone");
+assert(before === dom.muts && n3 === kidNode(S[2]), "identical repaint writes nothing");
+S[1].status = "work"; projSidePaint();
+assert(kidNode(S[0]) === n1 && rowNode("p1") === r1 && !kidTag(S[1]).includes("is-unread"), "status patches only its row");
+S[1].status = "done";
+A[0].sent_at = mins(99); lists();
+assert(order().startsWith("s3,s2,s1") && kidNode(S[0]) === n1, "reorder keeps neighboring rows");
+A[0].sent_at = mins(40); lists();
+btn("t","p1").focus();
+clickTree("t","p1");
+assert(!kidNode(S[1]) && rowOf("p1").includes('class="dot error"') && document.activeElement === btn("t","p1"), "collapsed group signals worst hidden status and keeps focus");
+assert(JSON.parse(mem.projSideOpen).join() === "inbox", "persist open groups");
+clickTree("t","p1");
+clickTree("t","p2");
+assert(tree.innerHTML.includes("暂无会话"), "empty project can expand");
+clickTree("t","p2");
 
-// Expand / collapse, focus kept; all may be collapsed.
-btn("t", "p2").focus();
-clickTree("t", "p2");
-assert(JSON.parse(mem.projSideOpen).join() === "p1,p2" && tree.innerHTML.includes("暂无会话") && focused?.psA === "t" && focused.ps === "p2" && document.activeElement === btn("t", "p2"),
-  "expanding keeps focus on the toggle");
-document.activeElement = null;
-clickTree("t", "p1");
-clickTree("t", "p2");
-projSidePaint();
-assert(JSON.parse(mem.projSideOpen).length === 0 && !tree.innerHTML.includes("ps-kids"), "all collapsed stays collapsed");
-assert(rowOf("p1").includes('<span class="ps-st"><span class="dot error" role="img" aria-label="st:error" title="st:error"></span></span><span class="ps-count"'), "collapsed: its error shows on the row");
+S[6].project = "new-in-another-tab"; projSidePaint();
+assert(kidNode(S[6]) && projSide.counts.on === 8, "a stale directory must not hide new sessions");
+S[6].project = ""; projSidePaint();
+const posts = [];
+const projApi = async (url, body) => {
+  posts.push([url, body]);
+  return {session_pins:body.pinned ? [["codex","",body.session],...projSide.pins] : projSide.pins.filter(k=>k[2]!==body.session)};
+};
+await projSidePin(K(3),btn("pin",K(3)));
+assert(posts[0][0] === "/api/super/session-pin" && posts[0][1].pinned && posts[0][1].session === "s3", "pin uses native identity");
+const pinned = () => [...head.innerHTML.matchAll(/data-ps-a="k" data-ps="codex\n\n(s\d+)"/g)].map(m=>m[1]).join();
+assert(pinned()==="s3" && !kidNode(S[2]) && head.innerHTML.includes("加班喵 1") && !head.innerHTML.includes("data-duty-pane") && head.innerHTML.includes("read-done"), "one pin, idle ring, no clock");
+await projSidePin(K(7),btn("pin",K(7)));
+assert(pinned()==="s7,s3" && !kidNode(S[6]), "latest pin first across projects");
+assert(projSide.counts.done === 1 && projSide.counts.on === 8, "one count per session including pins");
+clickTree("s","done");
+assert(order()==="s2" && !pinned() && !rowOf("p2") && projSide.counts.on===8, "quick filter leaves totals intact");
+clickTree("s","done");
+assert(pinned()==="s7,s3", "same button clears filter");
+const unpin = head.querySelectorAll('[data-ps-a="pin"]').find(b=>b.dataset.ps===K(3));
+await projSidePin(K(3),unpin);
+assert(pinned()==="s7" && tree.innerHTML.includes('data-duty-pane="w3"') && !posts.at(-1)[1].pinned, "unpin restores live countdown");
+openMenu("f","");
+assert(menu.innerHTML.includes("按项目分组") && menu.innerHTML.includes("已归档") && items().includes("off:下班"), "one menu for all statuses and grouping");
+pick("group");
+assert(!tree.querySelector(".ps-main") && mem.projSideMode === '"status"' && pinned()==="s7", "flat list with same pins");
+openMenu("projects","");pick("scope:p1");
+assert(!pinned() && head.innerHTML.includes("Alpha") && !rowOf("p1"), "scope filters pins and flat rows");
+clickTree("b","");
+openMenu("f","");pick("group");
+assert(mem.projSideMode === '"project"' && rowNode("p1"), "project grouping restored");
+openMenu("new","");pick("scope:inbox");
+clickTree("n","p2");
+assert(calls.launch.map(x=>x.join("|")).join()==="|inbox,|p2", "launch targets");
+openMenu("projects","");pick("create");
+assert(calls.edit.length===1 && calls.edit.pop()===undefined, "project creation");
+openMenu("o","p2");pick("delete");
+assert(calls.del.join()==="p2", "delete targets selected project");
 
-// Project name: its page only (expansion untouched), highlighted there in place of the 项目 entry.
-let u = calls.unpeek;
-let e = clickTree("m", "p1");
-assert(e.prevented && location.hash === "#/projects/p1" && JSON.parse(mem.projSideOpen).length === 0 && calls.unpeek === u + 1, "a project name opens its page, nothing else (the sidebar's preview closes)");
-clickTree("t", "p1");
-view = "projects"; projUI.at = "p1";
-projSidePaint();
-assert(tree.innerHTML.includes('<div class="ps-row is-current"><a class="ps-main" href="#/projects/p1"') && currents().length === 1 && nav.on === false, "open project highlighted, only there");
-projUI.at = "gone";
-projSidePaint();
-assert(!currents().length && nav.on === true, "a page with no row keeps the 项目 entry");
-projUI.at = "p1";
-projSidePaint();
+box.scrollTop = 40;
+assert(clickTree("m","p1").prevented && location.hash === "#/calico" && view === "calico", "project name only scopes sidebar");
+assert(order() === "s2,s1,s3,s4,s5,s6" && !pinned() && box.scrollTop===0, "scoped list excludes other pins");
+clickTree("search","p1");
+search("t");
+const q = head.querySelector("input");
+q.focus();
+search("t5 Codex");
+assert(order()==="s5" && q===head.querySelector("input") && document.activeElement===q, "IME-safe multiword search");
+clickTree("v",K(5));
+assert(calls.open.at(-1).join("|")==="s5|s5|true" && !entered.length, "read-only preview uses matching rows only");
+openMenu("c", K(5));
+assert(calls.owner.at(-1).join("|")==="s5|"+K(5),"session menu target");
+clickTree("k",K(5));
+assert(entered.at(-1)===S[4], "opens a session in place");
+box.scrollTop=17;
+clickTree("b","p1");
+assert(box.scrollTop===40 && !head.querySelector("input"), "back restores tree scroll and query");
+clickTree("m","p1");
+assert(box.scrollTop===17 && head.querySelector("input").value==="t5 Codex", "scope remembers query and scroll");
+clickTree("clear","p1");
+clickTree("b","p1");
 
-// A session opens itself in place, from anywhere: no project page first, no preview.
-clickTree("t", "inbox");
-u = calls.unpeek;
-clickTree("k", projSessKey(S[6]));
-assert(entered.length === 1 && entered[0] === S[6] && location.hash === "#/projects/p1" && !calls.open.length && calls.unpeek === u + 1, "a session opens itself");
-
-// Then its row, and only it, is highlighted wherever it opened: a pane by kind + computer + session, ...
-location.hash = "#/p/w7"; view = "pane"; current = "w7"; agents.w7 = { pane_id: "w7", kind: "Codex", machine: "", session: "s7" };
-projSideFollow();
-assert(kidTag(S[6]) === '<button type="button" class="ps-kid is-current" data-ps-a="k" data-ps="codex\n\ns7" aria-current="page">' && currents().length === 1 && nav.on === false, "an open pane: its row only");
-let w2 = dom.muts;
-projSideFollow(); projSideFollow();
-assert(dom.muts === w2, "the same open session repaints nothing");
-// ... one just started by the conversation its launch named (sid), also once its agent has its ID and the list not yet ...
-current = "w10"; agents.w10 = { pane_id: "w10", kind: "claude", machine: "", sid: "sid-8", session: "n-1" };
-projSideFollow();
-assert(kidTag(S[7]).includes("is-current") && currents().length === 1, "a new session by its sid");
-agents.w10 = { ...agents.w10, sid: "sid-other" };
-projSideFollow();
-assert(!currents().length, "never by its pane: another conversation there is another session");
-agents.w10 = { ...agents.w10, sid: "sid-8" };
-// ... an outside one (never a linked hub's, nor the same ID on another computer) ...
-view = "ext"; current = null; extCur = "e1"; ext = [{ id: "e1", kind: "codex", machine: "", session: "s2" }];
-projSideFollow();
-assert(kidTag(S[1]) === '<button type="button" class="ps-kid is-unread is-current" data-ps-a="k" data-ps="codex\n\ns2" aria-current="page">' && currents().length === 1, "an outside session");
-ext = [{ ...ext[0], hub: "peer" }];
-projSideFollow();
-assert(!currents().length, "a linked hub's session is not ours");
-ext = [{ ...ext[0], hub: undefined, machine: "studio" }];
-projSideFollow();
-assert(!currents().length, "the same ID on another computer is another session");
-// ... and an ended one past the recent four: shown after them while open, with the count unchanged.
-extCur = "h:h1"; hist = [{ id: "h1", kind: "codex", machine: "", session: "s6" }];
-projSideFollow();
-h = tree.innerHTML;
-assert(kidTag(S[5]).includes("is-current") && h.indexOf(kidTag(S[3])) < h.indexOf(kidTag(S[5])) && h.indexOf(kidTag(S[5])) < h.indexOf('class="ps-all" data-ps-a="a" data-ps="p1"')
-  && h.includes("查看全部 6 个") && currents().length === 1, "an ended one past the four shows after them");
-extCur = "s:codex/s5";
-projSideFollow();
-assert(kidTag(S[4]).includes("is-current") && !kidTag(S[5]), "a read-only #/s/ view too; the earlier extra row goes");
-clickTree("t", "p1");
-assert(!currents().length && !kidTag(S[4]) && JSON.parse(mem.projSideOpen).join() === "inbox", "a collapsed group stays collapsed");
-clickTree("t", "p1");
-assert(!entered.slice(1).length && !calls.open.length, "following opens nothing");
-
-// Back on the project page: its row, not a session's.
-view = "projects"; extCur = null; location.hash = "#/projects/p1";
-projSidePaint();
-assert(currents().length === 1 && tree.innerHTML.includes('<div class="ps-row is-current">') && nav.on === false, "the page again");
-
-// View all: p1's every session listed in the sidebar; the page on the right keeps its route and scroll.
-const day = (dd, hh, mm) => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate() + dd, hh, mm); };
-const d3 = day(-3, 8, 0), d3s = (d3.getFullYear() === new Date().getFullYear() ? "" : d3.getFullYear() + " 年 ") + (d3.getMonth() + 1) + " 月 " + d3.getDate() + " 日";
-S[0].updated = day(0, 0, 5).toISOString(); S[1].updated = day(-1, 23, 59).toISOString(); S[2].updated = d3.toISOString(); S[3].updated = new Date(2020, 0, 2, 7, 4).toISOString();
-box.scrollTop = 40; body.scrollTop = 50;
-u = calls.unpeek;
-btn("a", "p1").focus();
-clickTree("a", "p1");
-document.activeElement = null;
-h = tree.innerHTML;
-assert(location.hash === "#/projects/p1" && body.scrollTop === 50 && box.scrollTop === 0 && calls.unpeek === u + 1 && nav.on === true, "the page stays as it was (the 项目 entry now its highlight)");
-assert(h.startsWith('<div class="local-top"><button type="button" class="square" data-ps-a="b" data-ps="p1" title="返回项目列表" aria-label="返回项目列表"><svg>B</svg></button>'
-  + '<a class="scope-name" href="#/projects/p1" data-ps-a="m" data-ps="p1" title="&lt;b&gt;Alpha&lt;/b&gt;"><strong>&lt;b&gt;Alpha&lt;/b&gt;</strong></a><span class="ps-count">6</span><button type="button" class="square" data-ps-a="n" data-ps="p1"')
-  && h.includes('<input type="search" data-ps-a="q" data-ps="p1" placeholder="搜索 &lt;b&gt;Alpha&lt;/b&gt; 会话"')
-  && h.includes('<button type="button" class="square" data-ps-a="f" data-ps="p1" aria-haspopup="menu" aria-expanded="false" title="筛选会话" aria-label="筛选会话"><svg>Y</svg></button></div>'
-    + '<div class="ps-seg" role="group" aria-label="筛选会话"><button type="button" data-ps-a="s" data-ps="" aria-pressed="true">全部</button><button type="button" data-ps-a="s" data-ps="on" aria-pressed="false">上班</button>'
-    + '<button type="button" data-ps-a="s" data-ps="off" aria-pressed="false">下班</button><button type="button" data-ps-a="s" data-ps="done" aria-pressed="false">未读</button></div><div id="all-rows"')
-  && !h.includes("ps-row"), "header: back, the name (its page), the count, ＋ …; then search and filter, then 全部 / 上班 / 下班 / 未读");
-assert(focused?.psA === "b" && count.textContent === "6" && (rows.innerHTML.match(/<div class="entry">/g) || []).length === 6, "focus on back; all six listed and counted");
-const titles = () => [...rows.innerHTML.matchAll(/<div class="rail-title">([^<]*)<\/div>/g)].map((m) => m[1]).join();
-assert(titles() === ["今天", "昨天", d3s, "2020 年 1 月 2 日", "更早"].join(), "by day: today, yesterday, then dates; no time last");
-assert(rows.innerHTML.includes('</span><time datetime="' + S[0].updated + '">00:05</time><span class="ps-st"></span></button>') && rows.innerHTML.includes(">23:59</time>")
-  && rows.innerHTML.includes(">07:04</time>") && rows.innerHTML.includes("<time></time>"), "each row's time before its status");
-assert(rows.innerHTML.includes('<button type="button" class="square mini-eye" data-ps-a="v" data-ps="codex\n\ns1" title="只读预览" aria-label="只读预览 · &lt;img src=x onerror=1&gt;"><svg>E</svg></button><button type="button" class="square more" data-ps-a="c" data-ps="codex\n\ns1" aria-haspopup="menu"'), "and its eye, then its options");
-clickTree("c", "codex\n\ns2");
-assert(calls.owner.length === 1 && calls.owner[0][0] === "s2", "a row's … opens its options");
-assert(rows.innerHTML.includes('<span class="ps-st"></span></button><button class="duty" data-duty-pane="w3"'), "on duty and counting down: its clock-out button");
-const p3 = A.shift();
+A = A.filter(a=>a.session!=="s1" && a.session!=="s4");
+O = [[K(1),Date.parse(mins(10))],[K(4),Date.parse(mins(35))]];
 lists();
-assert(!rows.innerHTML.includes("data-duty-pane") && !rows.innerHTML.includes('class="dot read-done"')
-  && rows.innerHTML.includes('<span class="ps-st"><span class="ps-moon" role="img" aria-label="下班 · st:read" title="下班 · st:read"><svg>moon</svg></span></span></button>'), "off duty (no list has it) and read: a moon for the ring, no countdown");
-A.unshift(p3);
-lists();
-projSideSave(new Set(["inbox"]));
-view = "ext"; extCur = "h:h1";
+assert(!kidNode(S[0]) && !kidNode(S[3]) && tree.innerHTML.includes("下班喵 2"), "one collapsed off-duty group per project");
+clickTree("d","p1");
+assert(order().endsWith("s4,s1"), "off-duty newest first");
+clickTree("d","p1");
+view = "ext"; extCur="h:h4";hist=[{id:"h4",kind:"codex",session:"s4",sid:"sid-4"}];
 projSideFollow();
-assert(rows.innerHTML.includes('class="ps-kid is-current" data-ps-a="k" data-ps="codex\n\ns6" aria-current="page"'), "the open session highlighted here too");
-assert(JSON.parse(mem.projSideOpen).join() === "inbox,p1", "one opened from the list: its project open in the tree on back");
-view = "projects"; extCur = null;
-projSidePaint();
-// Live changes rewrite their own rows only: the header, its search box (focus, IME) and every other row stay.
-let w3 = dom.muts;
-projSidePaint();
-assert(dom.muts === w3, "an unchanged paint writes nothing");
-const head = tree.querySelector(".local-top"), q0 = tree.querySelector(".local-search input"), ents = kids(tree.querySelector("#all-rows"));
-S[4].status = "error";
-q0.focus(); focused = null;
-projSidePaint();
-assert(tree.querySelector(".local-top") === head && tree.querySelector(".local-search input") === q0 && document.activeElement === q0 && focused === null
-  && kept(ents, kids(tree.querySelector("#all-rows"))).join() === kids(tree.querySelector("#all-rows")).map((n) => !n.innerHTML.includes('data-ps="codex\n\ns5"')).join()
-  && rows.innerHTML.includes('data-ps="codex\n\ns5"><span class="ps-glyph"><g>Codex</g></span><span class="ps-name" title="T5">T5</span><time></time><span class="ps-st"><span class="dot error"'),
-  "a status change: its row new; the other rows, the header and the search box (keeping focus) as they were");
-document.activeElement = null;
-S[4].status = "work";
-
-// Search: every word must hit the title, agent, path or branch; the rows start over from the top, those left as they were.
-S[5].branch = "feat-x";
-rows.scrollTop = 70;
-const e6 = kids(tree.querySelector("#all-rows")).find((n) => n.innerHTML.includes('data-ps="codex\n\ns6"'));
-search("codex FEAT");
-assert(count.textContent === "1" && rows.innerHTML.includes('data-ps="codex\n\ns6"') && !rows.innerHTML.includes('data-ps="codex\n\ns5"') && rows.scrollTop === 0
-  && tree.querySelector(".local-top") === head && tree.querySelector(".local-search input") === q0 && kids(tree.querySelector("#all-rows")).includes(e6), "search: matching rows from the top; the header, search box and row left untouched");
-search("nothing");
-assert(count.textContent === "0" && rows.innerHTML === '<p class="ps-note">没有匹配的会话</p>', "no match");
-search("t");
-assert(count.textContent === "4", "T2, T4, T5, T6 (the untitled one goes by 新会话)");
-
-// Filter: all, working, a question, unread, an error, read (on and off duty are segments).
-const fb = openMenu("f", "p1");
-assert(menu.open && fb.getAttribute("aria-expanded") === "true" && menu.attrs["aria-label"] === "筛选会话" && items() === "*:全部,work:st:work,confirm:st:confirm,done:未读,error:st:error,read:st:read,archived:已归档", "the filter's choices");
-pick("error");
-h = tree.innerHTML;
-assert(!menu.open && fb.getAttribute("aria-expanded") === "false" && count.textContent === "1" && rows.innerHTML.includes('data-ps="codex\n\ns4"') && !rows.innerHTML.includes('data-ps="codex\n\ns2"')
-  && h.includes('class="square on" data-ps-a="f" data-ps="p1" aria-haspopup="menu" aria-expanded="false" title="筛选会话 · st:error"') && !h.includes('aria-pressed="true"'), "errors only; the button lit and named, no segment pressed");
-assert(focused?.psA === "f" && document.activeElement === fb && tree.querySelector(".local-search .square") === fb && input.value === "t" && tree.querySelector(".local-search input") === q0,
-  "focus back on the filter, the same button; the search kept");
-// The eye: 11a's preview from the sidebar, over the page, stepping through the list as filtered.
-u = calls.unpeek;
-clickTree("v", projSessKey(S[3]));
-assert(calls.open.length === 1 && calls.open[0].join("|") === "s4|s4|true" && calls.unpeek === u && location.hash === "#/projects/p1", "the eye previews from the sidebar");
-
-// A row gone from under its own … (archived) gives the keyboard to the next row's.
-search("");
-openMenu("f", "p1"); pick("");
-const c0 = tree.querySelectorAll("[data-ps-a]").filter((x) => x.dataset.psA === "c").map((x) => x.dataset.ps), all0 = projUI.sessions;
-btn("c", c0[1]).focus();
-projUI.sessions = all0.filter((s) => projSessKey(s) !== c0[1]);
-projSidePaint();
-assert(document.activeElement === btn("c", c0[2]), "the next row's options");
-projUI.sessions = all0;
-document.activeElement = null;
-projSidePaint();
-search("t");
-openMenu("f", "p1"); pick("error");
-// Archived: this project's alone, which no other choice lists; each opens and has its options.
-const z = (session, project) => ({ kind: "codex", machine: "", session, title: "T " + session, project, status: "read", archived: true });
-projUI.archived = [z("z1", "p1"), z("z2", "p2")];
-projSidePaint();
-assert(!rows.innerHTML.includes("z1"), "not among the others");
-openMenu("f", "p1"); pick("archived");
-assert(count.textContent === "1" && rows.innerHTML.includes('data-ps="codex\n\nz1"') && tree.innerHTML.includes('title="筛选会话 · 已归档"'), "the archived ones");
-const nEnter = entered.length;
-clickTree("k", "codex\n\nz1");
-clickTree("c", "codex\n\nz1");
-assert(entered.length === nEnter + 1 && entered.at(-1).session === "z1" && calls.owner.at(-1)[0] === "z1", "opened, and its options");
-projUI.archived = [];
-search("");
-assert(rows.innerHTML === '<p class="ps-note">没有已归档的会话</p>', "none archived");
-search("t");
-openMenu("f", "p1"); pick("error");
-u = calls.unpeek;
-
-// Back: the tree where it was; again: the list as it was left.
-rows.scrollTop = 120;
-btn("b", "p1").focus();
-clickTree("b", "p1");
-document.activeElement = null;
-assert(tree.innerHTML.includes('<div class="ps-row is-current"><a class="ps-main" href="#/projects/p1"') && box.scrollTop === 40 && focused?.psA === "m" && focused.ps === "p1" && calls.unpeek === u + 1 && nav.on === false,
-  "back: the tree where it was, focus on the project");
-clickTree("a", "p1");
-assert(input.value === "t" && count.textContent === "1" && rows.scrollTop === 120 && tree.innerHTML.includes('class="square on"'), "again: search, filter and scroll as left");
-
-// …: a project's options; uncategorized has view all and new session only, and a list of its own.
-openMenu("o", "p1");
-assert(items() === "all:查看全部会话,new:新建会话,activity:活动,settings:项目设置,delete:删除项目" && menu.attrs["aria-label"] === "<b>Alpha</b>", "a project's options");
-menu.hidePopover();
-clickTree("b", "p1");
-openMenu("o", "inbox");
-assert(items() === "all:查看全部会话,new:新建会话", "uncategorized: view all and new only");
-pick("all");
-assert(tree.innerHTML.includes('placeholder="搜索未归类会话"') && input.value === "" && count.textContent === "2" && !tree.innerHTML.includes('class="square on"') && focused?.psA === "b", "its own list, search and filter");
-e = clickTree("m", "inbox");
-assert(e.prevented && location.hash === "#/projects/inbox" && tree.innerHTML.includes("local-top"), "the list's name opens its page; the list stays");
-// ＋ (row or header) and New session: 07g's picker for that row, uncategorized by its tree id.
-u = calls.unpeek;
-clickTree("n", "inbox");
-openMenu("o", "p2"); pick("new");
-assert(calls.launch.map((x) => x.join("|")).join() === "|inbox,|p2" && calls.unpeek === u + 2, "new session for the row's project");
-openMenu("o", "p2"); pick("delete");
-assert(calls.del.join() === "p2" && calls.unpeek === u + 3, "delete the row's project");
-// The other mode and back: the same list where it was.
-rows.scrollTop = 33;
-let e0 = calls.enter;
-clickMode("status");
-assert(tree.hidden && box.scrollTop === 30, "by status as it was");
-rows.scrollTop = 0;
-clickMode("project");
-assert(!tree.hidden && box.scrollTop === 0 && rows.scrollTop === 33 && tree.innerHTML.includes('placeholder="搜索未归类会话"') && calls.enter === e0 + 1, "by project: the same list, where it was");
+assert(kidTag(S[3]).includes("is-current") && currents().length===1, "current history row follows its route even in collapsed history");
+view="pane"; current="w2"; agents.w2={kind:"codex",sid:"sid-2"};
+projSideFollow();
+assert(!kidNode(S[3]) && kidTag(S[1]).includes("is-current") && currents().length===1,"pane follows sid");
+agents.w2 = {...S[1], hub:"peer"}; location.hash="#/p/peer";
+projSideFollow();
+assert(!currents().length, "a linked hub never highlights the local session with the same id");
+view="ext"; extCur="s:codex/s2@studio";
+projSideFollow();
+assert(!currents().length, "the same native id on another machine stays separate");
+extCur="s:codex/s2";
+projSideFollow();
+assert(kidTag(S[1]).includes("is-current") && currents().length===1, "read-only reference highlights its native row");
+view="calico";location.hash="#/calico";projSideFollow();
+openMenu("f","");pick("off");
+assert(order()==="s4,s1" && !pinned() && !tree.innerHTML.includes("ps-offt"),"filter shows off duty directly");
+await projSidePin(K(4),btn("pin",K(4)));
+assert(order()==="s1" && !pinned(), "pin takes history out of off-duty results");
+openMenu("f","");pick("on");
+assert(pinned()==="s4,s7" && entered.length===1,"pin history without opening or sending");
+projUI.archived=[mk(11,"p1",{archived:true,status:"read"})];
+openMenu("f","");pick("archived");
+assert(order()==="s11" && !pinned() && !btn("pin",K(11)) && btn("c",K(11)), "archived only with restore action");
+openMenu("f","");pick("");
+clickTree("search","");
+search("beta");
+assert(!order() && !pinned() && tree.innerHTML.includes("没有匹配"), "empty search result");
+search("alpha");
+assert(pinned()==="s4" && !rowOf("inbox") && order().includes("s1"), "search matches project name and includes history");
+clickTree("clear","");
 
 // Activity: the open page's tab at once; another page's once its route painted it (a tick later).
 view = "projects"; projUI.at = "p1"; location.hash = "#/projects/p1"; body.scrollTop = 80;
@@ -637,148 +466,24 @@ projSidePaint(); await sleep();
 assert(calls.tab.length === 2, "one overtaken by another navigation is dropped");
 openMenu("o", "p2"); pick("settings");
 assert(calls.edit.join() === "p2", "settings: the project's dialog");
-
-// An empty list, then its project gone: back to the tree.
-openMenu("o", "p2"); pick("all");
-assert(rows.innerHTML === '<p class="ps-note">暂无会话</p>' && count.textContent === "0", "an empty project");
-const list0 = projUI.list;
-projUI.list = [list0[0]];
-projSidePaint();
-assert(!tree.innerHTML.includes("local-top") && tree.innerHTML.includes('<div class="ps-row is-current">'), "a project gone: the tree");
-projUI.list = list0;
-// A rename rewrites the header; the search box and the rows' box stay (their names set in place), the rows where they
-// were and the search its text.
-clickTree("a", "p1");
-rows.scrollTop = 44;
-const head1 = tree.querySelector(".local-top"), q1 = tree.querySelector(".local-search input"), box1 = tree.querySelector("#all-rows");
-list0[0].name = "Gamma";
-projSidePaint();
-assert(tree.querySelector(".local-top") !== head1 && tree.innerHTML.includes("<strong>Gamma</strong>") && rows.scrollTop === 44 && input.value === "t"
-  && tree.querySelector(".local-search input") === q1 && q1.getAttribute("placeholder") === "搜索 Gamma 会话" && tree.querySelector("#all-rows") === box1 && box1.getAttribute("aria-label") === "Gamma", "a rename");
-
-// 上班喵 / 下班喵 as the lists change (each change reaches the tree as 11a's draw).
-clickTree("b", "p1");
-const was = [view, location.hash, projSide.open];
-view = "calico"; extCur = null; current = null; location.hash = "#/calico";
-projSideSave(new Set(["p1"]));
-projSidePaint();
-assert(order() === "s2,s1,s3,s4", "the tree again, on duty first");
-w = dom.muts;
-lists(); lists();
-assert(dom.muts === w, "unchanged lists: nothing rewritten");
-// A row's own output (its status, the hub's time) moves nothing, rewriting that row only; a send puts it first at once,
-// the rows it passes moved, not rewritten.
-const k0 = S.slice(0, 4).map(kidNode);
-S[3].status = "done"; S[3].updated = new Date().toISOString();
-projSidePaint();
-assert(order() === "s2,s1,s3,s4" && S.slice(0, 4).map((s, i) => kidNode(s) === k0[i]).join() === "true,true,true,false", "new output keeps the order");
-const k1 = S.slice(0, 3).map(kidNode);
-A.find((a) => a.session === "s4").sent_at = mins(90);
-lists();
-assert(order() === "s4,s2,s1,s3" && S.slice(0, 3).every((s, i) => kidNode(s) === k1[i]), "a send: first at once");
-// 展开其余: every one on duty (one never sent to by when it started), then 收起; the button keeps focus.
-btn("e", "p1").focus();
-clickTree("e", "p1");
-assert(order() === "s4,s2,s1,s3,s5,s6" && tree.innerHTML.includes('data-ps-a="e" data-ps="p1" aria-expanded="true">收起 <svg>C</svg></button>') && focused?.psA === "e" && document.activeElement === btn("e", "p1")
-  && tree.innerHTML.includes('title="开始 · F' + Date.parse(mins(20)) + '">00:20</time>'), "展开其余: all on duty, then 收起, focus kept");
-clickTree("e", "p1");
-document.activeElement = null;
-assert(order() === "s4,s2,s1,s3" && tree.innerHTML.includes("展开其余 2 个"), "收起: four again");
-// Off duty: a pane the Hub put off duty (s5) and an outside one stopped (s2), each by when it last worked, one ended
-// (s6, its end), one no list has (s1, the hub's time); on duty an outside one on its clock (s3) and a pane (s4).
-// 下班喵 (closed) counts them on one line with 查看全部; its error still dots the row.
-A = [P(4, { sent_at: mins(90) })];
-X = [{ id: "e3", kind: "codex", machine: "", session: "s3", duty: "on", sent_at: mins(40) }];
-O = [[K(5), day(-10, 9, 0).getTime()], [K(2), day(-1, 23, 0).getTime()]];
-hist = [...hist, { id: "h6", kind: "codex", machine: "", sid: "sid-6", session: "s6", ended: day(-3, 8, 0).toISOString() }];
-S[0].updated = day(0, 9, 5).toISOString(); S[4].status = "error";
-lists();
-h = tree.innerHTML;
-assert(order() === "s4,s3" && !h.includes("展开其余") && h.includes('<div class="ps-foot"><button type="button" class="ps-all ps-offt" data-ps-a="d" data-ps="p1" aria-expanded="false"><svg>moon</svg>下班喵 4 <svg>C</svg></button>'
-  + '<button type="button" class="ps-all" data-ps-a="a" data-ps="p1">查看全部 6 个 <svg>C</svg></button></div></div>'), "下班喵 closed: its count beside 查看全部");
-assert(rowOf("p1").includes('class="dot error"'), "a hidden 下班喵 row's error dots the project");
-assert(kidTag(S[2]).length && h.includes('<time class="ps-sort" datetime="' + mins(40) + '" title="上次发送 · F' + Date.parse(mins(40)) + '">00:40</time>'), "an outside session on its clock is on duty, by its send");
-clickTree("d", "p1");
-h = tree.innerHTML;
-const offBox = h.match(/<div class="ps-off" role="group" aria-label="下班喵">[\s\S]*?<\/div><\/div>/)?.[0] || "";
-assert(order() === "s4,s3,s1,s2,s6,s5" && offBox.includes(kidTag(S[0])) && !offBox.includes(kidTag(S[2])), "下班喵 open: its rows under its line, by when each last worked");
-assert(offBox.includes('<time datetime="' + S[0].updated + '" title="F' + Date.parse(S[0].updated) + '">09:05</time>') && offBox.includes(">昨天</time>")
-  && offBox.includes(">" + formatSubtleDayLabel(Date.parse(day(-3, 8, 0).toISOString())) + "</time>"), "each with when it last worked: today HH:mm, 昨天, its date");
-assert(!rowOf("p1").includes('class="dot'), "nothing hidden: no dot");
-// The open session, off duty with 下班喵 closed, stays under its line, once.
-clickTree("d", "p1");
-view = "ext"; extCur = "h:h6";
-projSideFollow();
-h = tree.innerHTML;
-assert(order() === "s4,s3,s6" && h.includes('<div class="ps-off" role="group" aria-label="下班喵"><div class="entry"><button type="button" class="ps-kid is-current" data-ps-a="k" data-ps="codex\n\ns6" aria-current="page">'), "the open one off duty: under 下班喵's line");
-clickTree("d", "p1");
-assert(order() === "s4,s3,s1,s2,s6,s5" && currents().length === 1, "opened: in its place, once");
-clickTree("d", "p1");
-// Clocking out and back in show at once.
-A = [P(5, { sent_at: mins(100) })];
-O = [[K(4), day(0, 10, 0).getTime()], [K(2), day(-1, 23, 0).getTime()]];
-lists();
-assert(order() === "s5,s3,s6" && tree.innerHTML.includes("下班喵 4 "), "off duty: under 下班喵; back on with a send: first");
-// The full list's segments: one click each, the one chosen pressed (focus kept), the menu's button lit only for a status
-// it lists; on or off duty as the tree has them, the eye stepping through those rows; read off duty gets the moon,
-// unread and errors keep their dots.
-clickTree("a", "p1");
-search("");
-btn("s", "on").focus();
-clickTree("s", "on");
-h = tree.innerHTML;
-assert(count.textContent === "2" && !rows.innerHTML.includes('data-ps="codex\n\ns4"') && h.includes('data-ps-a="s" data-ps="on" aria-pressed="true">上班</button>') && h.includes('data-ps="" aria-pressed="false">全部')
-  && h.includes('class="square" data-ps-a="f" data-ps="p1" aria-haspopup="menu" aria-expanded="false" title="筛选会话"') && focused?.psA === "s" && focused.ps === "on" && document.activeElement === btn("s", "on")
-  && rows.innerHTML.includes('class="dot read-done"') && !rows.innerHTML.includes("ps-moon"), "上班: its rows, its segment pressed with focus kept, the menu's button unlit; read on duty keeps its ring");
-document.activeElement = null;
-clickTree("v", projSessKey(S[4]));
-assert(calls.open.at(-1).join("|") === "s5|s3,s5|true", "the eye steps through them as listed");
-S[5].status = "error";
-clickTree("s", "off");
-assert(count.textContent === "4" && rows.innerHTML.includes('data-ps="codex\n\ns4"') && rows.innerHTML.includes('class="dot unread-done"') && rows.innerHTML.includes('class="dot error"'), "下班: its rows; unread and errors keep their dots");
-clickTree("s", "done");
-assert(count.textContent === "2" && tree.innerHTML.includes('class="square on" data-ps-a="f"') && tree.innerHTML.includes('data-ps="done" aria-pressed="true">未读'), "未读: a segment and the menu's own status");
-// Until both lists land again, on or off duty is not told: loading, not a guess.
-clickTree("s", "off");
+openMenu("o","p1");pick("page");
+assert(location.hash==="#/projects/p1","explicit page link");
+view="calico"; location.hash="#/calico";
+clickTree("m","p2");
+projUI.list.pop(); projSidePaint();
+assert(projSide.scope===null && rowOf("p1") && head.innerHTML.includes("全部项目"), "deleted project returns to all projects");
+projUI.sessions=Array.from({length:126}, (_,i)=>mk(i+100, "p1", {status:"read"}));
 lists(false);
-assert(rows.innerHTML.includes("正在加载") && count.textContent === "", "下班 before the lists: loading");
+const pre = projSideKids("", {on:projUI.sessions, off:[mk(99, "")], x:new Map()}, true, false, s=>s===projUI.sessions[90]);
+assert(pre.visible.size===61 && pre.visible.has(projUI.sessions[90]) && pre.rows.some(([,h])=>h.includes("展开其余 65 个")), "collapsed history never hides live pagination or the selected session");
+assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "preload is bounded before the live snapshot");
 lists();
-assert(count.textContent === "4", "then its rows");
-openMenu("f", "p1"); pick("error");
-search("t");
-[view, location.hash] = was; extCur = null;
-projSideSave(was[2]);
-projSidePaint();
-
-// Failed sessions: retry asks again, in the list and in the tree.
-projUI.sessions = null; projUI.sErr = "boom <x>";
-projSidePaint();
-assert(rows.innerHTML.includes("boom &lt;x&gt;") && rows.innerHTML.includes('class="btn small" data-ps-a="r" data-ps="p1"') && count.textContent === "", "the list: failure and retry");
-e0 = calls.enter;
-clickTree("r", "p1");
-clickTree("b", "p1");
-assert(tree.innerHTML.includes("boom &lt;x&gt;") && tree.innerHTML.includes('class="btn small" data-ps-a="r"'), "the tree: failure and retry");
-clickTree("r", "p1");
-assert(calls.enter === e0 + 2, "retry calls enter");
-
-// Each mode keeps its scroll; switching back to status asks nothing.
-box.scrollTop = 90;
-clickMode("status");
-assert(tree.hidden && !box.cls.has("is-by-project") && box.scrollTop === 30 && mem.projSideMode === '"status"' && calls.enter === e0 + 2 && nav.on === true, "back to by status, the 项目 entry highlighted");
-clickMode("project");
-assert(box.scrollTop === 90 && calls.enter === e0 + 3 && nav.on === false, "by project scroll kept");
-
-// Sign-out: tree, lists, pending tab and menu gone, prefs kept.
-view = "calico"; location.hash = "#/calico";
-openMenu("o", "p2"); pick("activity");
-clickTree("a", "p1");
-search("zz");
-openMenu("f", "p1");
-projSideReset();
-assert(tree.innerHTML === "" && !menu.open && !menu.innerHTML && !("aria-label" in menu.attrs) && mem.projSideMode === '"project"' && JSON.parse(mem.projSideOpen).length === 2, "reset clears the tree and menu, keeps prefs");
-view = "projects"; projUI.at = "p2"; location.hash = "#/projects/p2";
-projSidePaint(); await sleep();
-assert(calls.tab.length === 2 && !tree.innerHTML.includes("local-top"), "reset drops the pending tab and the list");
-clickTree("a", "p1");
-assert(input.value === "" && !tree.innerHTML.includes('class="square on"'), "and each list's search and filter");
+assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "history shows only the first page");
+clickTree("e","p1");
+assert(tree.querySelectorAll(".ps-kid").length===126 && !btn("e","p1"), "the full history is reachable");
+projUI.sessions=null; projUI.sErr="boom <x>"; projSidePaint();
+assert(tree.innerHTML.includes("boom &lt;x&gt;"),"escaped load error");
+clickTree("r","");assert(calls.enter===1,"retry");
+openMenu("f","");projSideReset();
+assert(!tree.innerHTML && !head.innerHTML && !menu.open && !menu.innerHTML && !projSide.pins.length && !projSide.scoped.size && !projSide.off.size && mem.projSideMode, "sign-out clears account data and preserves preferences");
 `

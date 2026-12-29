@@ -256,42 +256,42 @@ vm.runInNewContext(identityCore + "\n" + identityChrome + "\n" +
   "globalThis.syncNavCalicoLabel = syncNavCalicoLabel;\n", appCtx, { filename: "identity-sidebar-probe.js" });
 I.onChange(() => { appCtx.renderSide(); });
 
-const expect = (label) => {
-  assert.equal(navName.textContent, label);
+const expect = (name, label) => {
+  assert.equal(navName.textContent, name);
   assert.equal(rail.title, label);
   assert.equal(rail.getAttribute("aria-label"), label);
 };
 
 (async () => {
   I.setLang("zh", { persist: false, notify: true });
-  expect("和 Calico 对话");
+  expect("Calico", "和 Calico 对话");
   I.setLang("en", { persist: false, notify: true });
-  expect("Chat with Calico");
+  expect("Calico", "Chat with Calico");
 
   I.setLang("zh", { persist: false, notify: true });
   await appCtx.saveIdentityPatch({ assistant_name: "Nexus" });
-  expect("和 Nexus 对话");
+  expect("Nexus", "和 Nexus 对话");
   assert.equal(planTitle.textContent, "Nexus");
 
   // applyDOM rewrites data-i18n with the fixed copy, then listeners repaint.
   I.setLang("en", { persist: false, notify: true });
-  expect("Chat with Nexus");
+  expect("Nexus", "Chat with Nexus");
   I.setLang("zh", { persist: false, notify: true });
-  expect("和 Nexus 对话");
+  expect("Nexus", "和 Nexus 对话");
   // Re-picking the current language must not reset the copy without a repaint.
   I.setLang("zh", { persist: false, notify: true });
-  expect("和 Nexus 对话");
+  expect("Nexus", "和 Nexus 对话");
 
   await appCtx.saveIdentityPatch({ assistant_name: "" });
-  expect("和 Calico 对话");
+  expect("Calico", "和 Calico 对话");
   await appCtx.saveIdentityPatch({ assistant_name: "小可能" });
-  expect("和 小可能 对话");
+  expect("小可能", "和 小可能 对话");
   await appCtx.saveIdentityPatch({ reset: true });
-  expect("和 Calico 对话");
+  expect("Calico", "和 Calico 对话");
 
   const payload = '<img src=x onerror="alert(1)">';
   await appCtx.saveIdentityPatch({ assistant_name: payload });
-  expect("和 " + payload + " 对话");
+  expect(payload, "和 " + payload + " 对话");
   assert.equal(navName.innerHTMLWrites, 0, "#nav-calico .name must never use innerHTML");
   assert.equal(rail.innerHTMLWrites, 0, "#rail-calico must never use innerHTML");
 })().catch((err) => {
@@ -651,10 +651,10 @@ const searchHits = [
   assert.equal(T.getReplyTo().who, "Calico", "outgoing quote keeps the canonical who the hub matches");
   // A language switch runs applyDOM (fixed data-i18n copy) before renderSide.
   const navName = getEl("#nav-calico .name");
-  assert.equal(navName.textContent, "和 Nexus 对话", "sidebar entry follows nickname on save");
+  assert.equal(navName.textContent, "Nexus", "sidebar entry follows nickname on save");
   navName.textContent = "和 Calico 对话";
   T.renderSide();
-  assert.equal(navName.textContent, "和 Nexus 对话", "renderSide restores the nickname after applyDOM");
+  assert.equal(navName.textContent, "Nexus", "renderSide restores the nickname after applyDOM");
 
   // Main chat quotes: canonical "Calico" maps to the nickname; an external
   // author literally named Calico and the pick label stay verbatim.

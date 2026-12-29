@@ -112,6 +112,19 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 		return nil, nil, nil, false, err
 	}
 	unlisted := maps.Clone(away)
+	// A pinned terminal may no longer have a process or desktop index entry.
+	// Keep it addressable without launching it or inventing a live pane.
+	for _, k := range s.seen.sessionPins() {
+		if _, archived := away[k]; archived || got.archived[k] || slices.ContainsFunc(got.cands, func(c projectCandidate) bool { return c.key() == k }) {
+			continue
+		}
+		ref := SessionRef{Kind: k[0], Machine: k[1], Session: k[2]}
+		err := s.sup.db.QueryRowContext(ctx, `SELECT title,cwd FROM sessions WHERE kind=? AND machine=? AND native=?`, k[0], k[1], k[2]).Scan(&ref.Title, &ref.Cwd)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, nil, nil, false, err
+		}
+		unlisted[k] = archivedSession{SessionRef: ref}
+	}
 	for _, c := range got.cands {
 		delete(unlisted, c.key())
 	}

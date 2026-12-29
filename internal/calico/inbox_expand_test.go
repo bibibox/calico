@@ -304,7 +304,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(marker,
-  "  globalThis.__test = { inboxHTML, inboxExpanded, loadAuto, formatAutoNavSub, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
+  "  globalThis.__test = { inboxHTML, inboxExpanded, loadAuto, mountAppPanelsIfRegistered, setView: (v) => { view = v; }, setAutoTab: (t) => { autoTab = t; }, getBody: () => $(\"#auto-body\") };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { syncInboxRow, syncInboxOverflow, toggleInboxRow, loadMoreInboxRows, selectInboxThread });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
@@ -425,7 +425,6 @@ ctx.__test.mountAppPanelsIfRegistered();
   assert.doesNotMatch(autoBody.innerHTML, /data-inbox-sentinel="more"/);
   const queuedRows = (autoBody.innerHTML.match(/class="badge queued"/g) || []).length;
   assert.equal(queuedRows, 1);
-  assert.equal(T.formatAutoNavSub({ queued: queuedRows }).text, "排队 1");
   assert.equal(pageRequests, 1);
   T.selectInboxThread(archivedThread);
   assert.match(autoBody.innerHTML, /data-inbox-id="t10"/);

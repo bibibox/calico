@@ -106,6 +106,10 @@ func (s *Server) superArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, listed, paned := s.personalSession(r.Context(), ref.key())
+	if !listed && *req.Archived && slices.Contains(s.seen.sessionPins(), ref.key()) {
+		// The pinned record outlives its terminal. Archive the existing display hints.
+		listed = true
+	}
 	var err error
 	switch was, archived := s.archivedNow()[ref.key()]; {
 	case *req.Archived && !listed:
@@ -116,6 +120,9 @@ func (s *Server) superArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	case *req.Archived:
 		err = archiveSession(s.sup.db, a)
+		if err == nil {
+			err = s.setSessionPin(ref.key(), false)
+		}
 	default:
 		if archived && !listed {
 			s.remember(&Ended{Kind: was.Kind, Machine: was.Machine, Cwd: was.Cwd, Title: was.Title, Session: was.Session, Ended: time.UnixMilli(was.at)})
@@ -149,6 +156,10 @@ func (s *Server) closeArchived(w http.ResponseWriter, r *http.Request, ws string
 	a.at = max(a.at, time.Now().Add(archiveGrace).UnixMilli())
 	if err := archiveSession(s.sup.db, a); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "会话已关闭，但没能归档：" + err.Error()})
+		return
+	}
+	if err := s.setSessionPin(k, false); err != nil {
+		fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

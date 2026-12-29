@@ -225,7 +225,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const modal = {open:true, contains:el => el === draft, close(){ this.open = false; }};
   const redraw = {
     tx, SIDE_PAGE:false, document:{activeElement:draft}, globalPendingOpen:"old", globalPendingPage:0,
-    globalAskDrafts:new Map(), globalPendingItems:() => [{type:"answer"}], globalPendingKey:() => "new",
+    mainUnreadIds:() => [], renderMainUnread() {}, globalAskDrafts:new Map(), globalPendingItems:() => [{type:"answer"}], globalPendingKey:() => "new",
     $:id => id === "#global-pending" ? modal : {classList:{toggle(){}}, setAttribute(){}}, setText(){}
   };
   const otherSession = load(redraw, ["syncGlobalPending", "globalPendingIndex", "isEditableActiveElement"]);

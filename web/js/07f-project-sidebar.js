@@ -1,60 +1,101 @@
-  // ───────────────────────────── project sidebar (desktop: by status / by project)
-  // The switch above the sidebar list and the "by project" tree, painted from projUI.list and
-  // projUI.sessions (07d/07e load them; projSideEnter makes sure they ran; nothing asks on load).
-  // Only the mode and the expanded ids are stored, never sessions or titles. A project name opens its page (nothing
-  // else); its chevron expands it; its ＋ starts a session there (07g) and its … offers the rest. A session opens itself
-  // here, as its own route does (11a projEnterSession); its eye previews it read-only over any page (11a). Nothing sends.
-  // "View all" lists a project's (or uncategorized) sessions in the sidebar itself, by day, with a search and a duty or
-  // status filter of its own; the page on the right keeps its route, search, tab, drafts and scroll. Back is the tree as left.
-  // One row is highlighted, where this tab is: the open session's (followed across views by kind + computer +
-  // session, or its conversation's sid), else the open project page's tree row, which then stands in for the 项目 entry (02 asks projSideHere).
-  // Each project lists its sessions as the status sidebar does: 上班喵 first in its order, 下班喵 (off duty or ended)
-  // behind its own line, by when they last worked; the hub's order until the status lists landed.
-  // open: expanded ids (PROJ_INBOX = uncategorized), null until the first paint picks the current or first project;
-  // more: ids showing every session on duty, off: ids showing 下班喵's (this tab, until sign-out).
-  // top: each mode's sidebar scroll (by project: the tree's). scope: the id listed in full, else null; scoped: each listed
-  // id's { q: search, f: filter, top: list scroll } until sign-out; list: its rows as filtered now (the eye's prev / next).
-  // pend: a tab (activity) asked for a page not open yet, { hash, at, gen, tab }. Every part is a keyed list
-  // (07d projPatch): a paint rewrites only the rows that changed, the rest keep their nodes, focus, input and scroll.
-  // cur: the open session it was drawn for (projSideCur, as projSideSig). pop: the … / filter menu, menu: what
-  // it is open for { b: its button, kind, id }, shut: its last close (a second click on the button only closes it).
-  const PROJ_SIDE_KIDS = 4, PROJ_SIDE_CUT = 80;
+  // A single sidebar query for pins, quick counts and the session list. Project
+  // pages have their own search, route and drafts. Keep the search field and
+  // unchanged rows mounted across state frames (including during IME input).
+  const PROJ_SIDE_CUT = 80, PROJ_SIDE_PAGE = 60;
   const projSideIds = store.get("projSideOpen", null);
   const projSide = {
-    mode: store.get("projSideMode", "") === "project" ? "project" : "status",
+    grouped: store.get("projSideMode", "project") !== "status",
     open: Array.isArray(projSideIds) ? new Set(projSideIds.map(String)) : null,
-    top: { status: 0, project: 0 }, pend: null, cur: "", more: new Set(), off: new Set(),
-    scope: null, scoped: new Map(), list: null, pop: $("#proj-side-menu"), menu: null, shut: null,
+    off: new Set(), folded: new Set(), limits: new Map(), scope: null, scoped: new Map(),
+    list: null, pend: null, cur: "", pins: [], extras: [], counts: {},
+    pop: $("#proj-side-menu"), menu: null, shut: null,
   };
   const projSideHash = (id) => "#/projects/" + encodeURIComponent(id);
   const projSideCut = (t) => { const c = [...t]; return c.length > PROJ_SIDE_CUT ? c.slice(0, PROJ_SIDE_CUT).join("") + "…" : t; };
-  // Actionable elements: data-ps-a + data-ps (id or session key): m project page, t toggle, a view all, b back, k session,
-  // v its preview, c its options (11a's projChooseOwner), n new session, o options, f filter, q the list's search, r retry, e 展开其余 (on duty), d 下班喵,
-  // s a segment of the list's filter (data-ps: its value).
   const projSideAct = (a, v) => `data-ps-a="${a}" data-ps="${esc(v)}"`;
   const projSideSig = (cur) => (cur ? cur.k + "\n" + cur.sid : "");
+  const projSideKey = (s) => s.sideHref || projSessKey(s);
+  const PROJ_SIDE_STS = ["", "on", "off", "work", "confirm", "done", "error", "read", "archived"];
+  const projSideState = (id = projSide.scope) => {
+    if (!projSide.scoped.has(id)) projSide.scoped.set(id, { q: "", f: "", top: 0, search: false });
+    return projSide.scoped.get(id);
+  };
 
-  // Sessions per tree id as the status sidebar has them (projDuty): { on, off, x }, x holding each one's native row
-  // on duty. Once its lists landed, on duty by compareLiveSession, then off duty or ended by when they last worked (x:
-  // off duty, else its last end, else the hub's time); until then all in the hub's order, none guessed off duty.
-  function projSideGroups() {
-    if (!projUI.sessions) return null;
-    const m = new Map(), D = projDuty, ended = D.ready ? getHistIndex().bySid : null;
-    for (const s of projUI.sessions) {
-      const id = s.project || PROJ_INBOX, k = projSessKey(s), o = D.on.get(k);
-      if (!m.has(id)) m.set(id, { on: [], off: [], x: new Map() });
-      const g = m.get(id);
-      if (o || !ended) { g.on.push(s); if (o) g.x.set(s, o); continue; }
-      g.off.push(s);
-      g.x.set(s, (s.talked && toValidTs(s.updated)) || D.off.get(k) || toValidTs(ended.get(sidOf(s))?.ended) || toValidTs(s.updated));
+  // Rows not represented in this Hub's project index (linked Hubs, new
+  // unbound panes) retain their original route, never a local session action.
+  function projSideExtras({ visibleAgents, visibleExt, visibleHist }) {
+    const rows = [];
+    const add = (o, route, title, st, duty, t) => {
+      if (!o.hub && projRowOf(o)) return;
+      const sideHref = "#/" + route + "/" + encodeURIComponent(o.pane_id || o.id);
+      rows.push({ source: o, title, sideHref, status: PROJ_LIVE_ST[st] || "read", sideDuty: duty, sideTime: t });
+    };
+    for (const a of visibleAgents) {
+      if (a.is_agent && !isCalicoOwned(a)) add(a, "p", cleanLabel(a.label) || cleanLabel(a.topic), effectiveAgentStatus(a), !isOffDuty(a), offPaneMs(a));
     }
-    if (ended) {
-      for (const g of m.values()) {
-        g.on.sort((a, b) => compareLiveSession(g.x.get(a), g.x.get(b)));
-        g.off.sort((a, b) => g.x.get(b) - g.x.get(a));
+    for (const e of visibleExt) add(e, "x", e.title, e.live && e.status, extOnDuty(e), offExtMs(e));
+    for (const h of visibleHist) add(h, "h", h.title || h.name, "", false, toValidTs(h.ended));
+    return rows;
+  }
+
+  function projSideSyncSource(f) {
+    const extras = projSideExtras(f), pins = state.session_pins || [];
+    const sig = JSON.stringify([pins, extras.map((s) => [s.sideHref, s.status, s.title, s.sideDuty, s.sideTime, s.source.sent_at, s.source.off_at])]);
+    if (projSide.extraSig === sig) return;
+    projSide.extraSig = sig;
+    projSide.extras = extras;
+    projSide.pins = pins;
+    projSideDraw();
+  }
+
+  function projSideGroups(st) {
+    const grouped = projSide.grouped && projSide.scope === null, focused = !!(st.q.trim() || st.f);
+    const names = new Map((projUI.list || []).map((p) => [p.id, p.name]));
+    const words = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean), ms = words.length && projMachines();
+    const m = new Map(), pins = [], D = projDuty, ended = D.ready && getHistIndex().bySid;
+    const pinOrder = new Map(projSide.pins.map((p, i) => [p.join("\n"), i]));
+    const counts = Object.fromEntries(PROJ_SIDE_STS.map((f) => [f, 0]));
+    const include = (s, archived) => {
+      // Another tab can create a project before this tab refreshes its
+      // directory. Keep its sessions visible until both lists agree.
+      const id = names.has(s.project) ? s.project : PROJ_INBOX;
+      if (projSide.scope !== null && id !== projSide.scope) return;
+      if (words.length) {
+        const h = projHay(s.source ? { ...s.source, title: s.title } : s, ms) + "\n" + (names.get(id) || projSideName(id)).toLowerCase();
+        if (!words.every((w) => h.includes(w))) return;
       }
+      const k = projSideKey(s), pinned = !archived && pinOrder.has(k);
+      const o = s.sideHref ? s.sideDuty && s.source : D.on.get(k);
+      const live = !archived && (pinned || !!o || !s.sideHref && !D.ready);
+      if (archived) {
+        counts.archived++;
+        if (st.f !== "archived") return;
+      } else {
+        counts[""]++;
+        counts[live ? "on" : "off"]++;
+        if (PROJ_STATUSES.includes(s.status)) counts[s.status]++;
+        if (st.f && st.f !== (live ? "on" : "off") && st.f !== s.status) return;
+      }
+      if (pinned) { pins.push(s); return; }
+      const key = grouped ? id : "";
+      if (!m.has(key)) m.set(key, { on: [], off: [], x: new Map() });
+      const g = m.get(key);
+      if (live) { g.on.push(s); if (o) g.x.set(s, o); }
+      else {
+        g.off.push(s);
+        g.x.set(s, s.sideTime || (s.talked && toValidTs(s.updated)) || D.off.get(k) || toValidTs(ended && ended.get(sidOf(s))?.ended) || toValidTs(s.updated));
+      }
+    };
+    for (const s of projUI.sessions || []) include(s, false);
+    for (const s of projSide.extras) if (s.source.hub || !projRowOf(s.source)) include(s, false);
+    for (const s of projUI.archived) include(s, true);
+    pins.sort((a, b) => pinOrder.get(projSideKey(a)) - pinOrder.get(projSideKey(b)));
+    if (D.ready) for (const g of m.values()) {
+      g.on.sort((a, b) => compareLiveSession(g.x.get(a), g.x.get(b)));
+      g.off.sort((a, b) => g.x.get(b) - g.x.get(a));
     }
-    return m;
+    projSide.counts = counts;
+    return { m, pins, grouped, focused, counts };
   }
   const PROJ_SIDE_NONE = { on: [], off: [], x: new Map() };
   // A row's time: HH:mm today, 昨天, else its date; tip (else the full time) on hover. cls ps-sort: an on-duty row's
@@ -68,12 +109,13 @@
     return projSideWhen(t, "ps-sort", t && tx(sent ? "side.sentAgoTip" : "projects.sideStartedTip", sent ? "上次发送 · {time}" : "开始 · {time}", { time: fullTime(t) }));
   }
   // The session this tab shows (a pane, an outside or ended one, or a #/s/ read-only view) as { k: projSessKey,
-  // sid: its conversation (01's sidOf) }, else null; a linked hub's never matches (as 07e's projOf).
+  // sid: its conversation (01's sidOf) }, else null. A linked Hub follows its route and never matches a local key.
   function projSideCur() {
     const id = view === "ext" ? extCur || "" : "";
     const o = view === "pane" ? find(current) : id.startsWith("h:") ? hist.find((x) => x.id === id.slice(2))
       : id.startsWith("s:") ? sessionRefOf(id) : id ? ext.find((x) => x.id === id) : null;
-    return o && !o.hub ? { k: projSessKey(o), sid: sidOf(o) } : null;
+    if (o?.hub) return { k: location.hash, sid: "" };
+    return o ? { k: projSessKey(o), sid: sidOf(o) } : null;
   }
   // Whether a row is cur's session: by its native session, or by its conversation before it has one.
   function projSideMatches(cur) {
@@ -83,48 +125,55 @@
     return err ? `<p class="ps-note">${esc(err)} <button type="button" class="btn small" ${projSideAct("r", id)}>${esc(tx("projects.retry", "重试"))}</button></p>`
       : `<p class="ps-note" role="status">${esc(tx("projects.loading", "正在加载…"))}</p>`;
   }
-  // One line: glyph, title (bold while done and unread), reminder bell, its time, then the status in a fixed slot at the
-  // end. One counting down to 下班喵 (11a's dutyOf, on its native row o) leaves the slot empty for its clock-out button,
-  // laid over it. moon: off duty, so plain read shows a small moon there (any other status keeps its dot).
-  function projSideKidHTML(s, here, time = "", o = null, moon = false) {
-    const k = projSessKey(s), title = projTitle(s), duty = o && dutyOf(o), st = esc(projStatusLabel(s.status));
-    const ml = moon && s.status === "read" && esc(projSideFilterName("off") + " · " + projStatusLabel("read"));
+  function projSideEntry(s, here, g, pinned, tag) {
+    const k = projSideKey(s), title = projTitle(s), o = g?.x.get(s);
+    const live = o && typeof o === "object" ? o : null;
+    const duty = live && dutyOf(live), st = esc(projStatusLabel(s.status));
+    const time = tag && s.project ? `<span class="ps-project">${esc(projSideName(s.project))}</span>`
+      : pinned ? "" : live ? projSideSortWhen(live) : projSideWhen(o);
+    const detail = s.status === "error" && live?.pane_id && effectiveAgentLastError(live);
+    const name = `<span class="ps-name" title="${esc(title)}">${esc(projSideCut(title))}`
+      + (detail ? `<small title="${esc(detail)}">${esc(detail)}</small>` : "") + "</span>";
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
-      + `<span class="ps-glyph">${engineGlyph(s.kind)}</span><span class="ps-name" title="${esc(title)}">${esc(projSideCut(title))}</span>`
-      + (typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
-      + `<span class="ps-st">${duty ? "" : ml ? `<span class="ps-moon" role="img" aria-label="${ml}" title="${ml}">${DUTY_MOON}</span>`
-        : projDotHTML(s.status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
-    return duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
+      + `<span class="ps-glyph">${engineGlyph((s.source || s).kind)}</span>${name}`
+      + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
+      + `<span class="ps-st">${duty ? "" : projDotHTML(s.status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
+    const body = duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
+    const tool = (act, cls, text, icon, attrs = "") => `<button type="button" class="square ${cls}" ${projSideAct(act, k)} title="${esc(text)}" aria-label="${esc(text + " · " + title)}"${attrs}>${icon}</button>`;
+    const pin = pinned ? tx("side.unpin", "移出加班喵") : tx("side.pin", "加入加班喵");
+    const actions = !s.session || s.sideHref ? "" : (s.archived ? "" : tool("pin", "ps-pin", pin, ICON_TOPIC_PIN, ` aria-pressed="${pinned}"`))
+      + tool("v", "mini-eye", tx("projects.peek", "只读预览"), PROJ_EYE_SVG)
+      + tool("c", "more", tx("projects.more", "更多操作"), PROJ_MORE_SVG, ' aria-haspopup="menu" aria-expanded="false"');
+    return ["k" + k, `<div class="entry">${body}${actions}</div>`];
   }
-  // A session row's …, over its time while the row is hovered or focused; none before it has its native session.
-  function projSideKidMore(s) {
-    const more = tx("projects.more", "更多操作");
-    return s.session ? `<button type="button" class="square more" ${projSideAct("c", projSessKey(s))} aria-haspopup="menu" aria-expanded="false" title="${esc(more)}" aria-label="${esc(more + " · " + projTitle(s))}">${PROJ_MORE_SVG}</button>` : "";
-  }
-  const projSideEntry = (s, kid) => `<div class="entry">${kid}${projSideKidMore(s)}</div>`;
-  // What an open project shows of g: the first few on duty (all once expanded), those off duty once 下班喵 is opened,
-  // and the open one (on) in its own group where that hides it.
-  function projSideShown(id, g, on) {
-    const all = projSide.more.has(id), top = all ? g.on : g.on.slice(0, PROJ_SIDE_KIDS), extra = !all && g.on.slice(PROJ_SIDE_KIDS).find(on);
-    const off = projSide.off.has(id) ? g.off : g.off.filter(on);
-    return { on: extra ? [...top, extra] : top, off };
-  }
-  // g: the project's sessions (projSideGroups), or null while they load, as keyed rows: on duty, then 展开其余 (one
-  // line), then one line with 下班喵 and 查看全部, then the group 下班喵 shows; off: its rows, with when each last worked.
-  function projSideKids(id, g, shown, on) {
-    if (!g) return { rows: [["_n", projSideNote(projUI.sErr, id)]], off: [] };
-    const n = g.on.length + g.off.length, all = projSide.more.has(id), rest = g.on.length - shown.on.length;
-    if (!n) return { rows: [["_n", `<span class="ps-note">${esc(tx("projects.sideEmpty", "暂无会话"))}</span>`]], off: [] };
-    const rows = shown.on.map((s) => ["k" + projSessKey(s), projSideEntry(s, projSideKidHTML(s, on(s), projSideSortWhen(g.x.get(s)), g.x.get(s)))]);
-    if (all ? g.on.length > PROJ_SIDE_KIDS : rest > 0) {
-      rows.push(["_e", `<button type="button" class="ps-all ps-rest" ${projSideAct("e", id)} aria-expanded="${all}">${esc(all ? tx("common.collapse", "收起") : tx("side.liveMore", "展开其余 {n} 个", { n: rest }))} ${PROJ_CHEV_SVG}</button>`]);
+
+  // An unfiltered group has a single history disclosure. A query lists
+  // matches immediately, even in a project with no live sessions.
+  function projSideKids(id, g, open, focused, on) {
+    const rows = [], visible = new Set(), tag = !id && projSide.scope === null;
+    const history = !focused && (!id || g.on.length > 0) && g.off.length > 0;
+    const expanded = projSide.off.has(id);
+    const push = (s) => {
+      visible.add(s);
+      if (open) rows.push(projSideEntry(s, on(s), g, false, tag));
+    };
+    if (open) {
+      // Until the first live snapshot every historical row is provisionally on duty.
+      const page = projSide.limits.get(id) || PROJ_SIDE_PAGE;
+      const draw = (list, limit) => {
+        if (list.length <= limit) { list.forEach(push); return 0; }
+        list.slice(0, limit).forEach(push);
+        const current = list.slice(limit).find(on);
+        if (current) push(current);
+        return limit ? list.length - limit - Number(!!current) : 0;
+      };
+      let rest = draw(g.on, projDuty.ready ? Infinity : page);
+      if (history) rows.push(["_d", `<button type="button" class="ps-all ps-offt" ${projSideAct("d", id)} aria-expanded="${expanded}">${DUTY_MOON}${esc(tx("side.recent", "下班喵"))} ${g.off.length} ${PROJ_CHEV_SVG}</button>`]);
+      rest += draw(g.off, history && !expanded ? 0 : page);
+      if (rest) rows.push(["_e", `<button type="button" class="ps-all" ${projSideAct("e", id)}>${esc(tx("side.liveMore", "展开其余 {n} 个", { n: rest }))} ${PROJ_CHEV_SVG}</button>`]);
+      if (!rows.length) rows.push(["_n", `<span class="ps-note">${esc(tx("projects.sideEmpty", "暂无会话"))}</span>`]);
     }
-    const off = !g.off.length ? "" : `<button type="button" class="ps-all ps-offt" ${projSideAct("d", id)} aria-expanded="${projSide.off.has(id)}">`
-      + `${DUTY_MOON}${esc(tx("side.recent", "下班喵"))} ${g.off.length} ${PROJ_CHEV_SVG}</button>`;
-    const every = n > PROJ_SIDE_KIDS ? `<button type="button" class="ps-all" ${projSideAct("a", id)}>${esc(tx("projects.sideAll", "查看全部 {n} 个", { n }))} ${PROJ_CHEV_SVG}</button>` : "";
-    if (off || every) rows.push(["_f", `<div class="ps-foot">${off}${every}</div>`]);
-    if (shown.off.length) rows.push(["_o", `<div class="ps-off" role="group" aria-label="${esc(tx("side.recent", "下班喵"))}"></div>`]);
-    return { rows, off: shown.off.map((s) => ["k" + projSessKey(s), projSideEntry(s, projSideKidHTML(s, on(s), projSideWhen(g.x.get(s))))]) };
+    return { rows, visible };
   }
   // A project's ＋ and …, which take the count's place while its row is hovered or focused (and stay in the list's header).
   function projSideToolsHTML(id, name) {
@@ -132,157 +181,159 @@
     return `<button type="button" class="square" ${projSideAct("n", id)} title="${esc(add)}" aria-label="${esc(add + " · " + name)}">${INT_ICONS.plus}</button>`
       + `<button type="button" class="square more" ${projSideAct("o", id)} aria-haspopup="menu" aria-expanded="false" title="${esc(more)}" aria-label="${esc(more + " · " + name)}">${PROJ_MORE_SVG}</button>`;
   }
-  // The row's dot tells of sessions it doesn't show (shown: projSideShown): an error, else a question, else one finished unread.
-  function projSideRowHTML(id, name, ico, g, at, shown) {
-    const open = projSide.open.has(id), here = id === at;
+  // The row's dot tells of sessions it doesn't show (vis): an error, else a question, else one finished unread.
+  function projSideRowHTML(id, name, ico, g, at, vis, open) {
+    const here = id === at;
     const label = open ? tx("projects.sideCollapse", "收起{name}", { name }) : tx("projects.sideExpand", "展开{name}", { name });
-    const n = g && g.on.length + g.off.length, num = g ? `<span class="ps-count" title="${esc(tx("projects.sessCount", "{n} 个会话", { n }))}">${n}</span>` : "";
-    const vis = new Set([...shown.on, ...shown.off]), hid = g ? [...g.on, ...g.off].filter((s) => !vis.has(s)) : [];
-    const sig = ["error", "confirm", "done"].find((st) => hid.some((s) => s.status === st));
+    const hid = [...g.on, ...g.off].filter((s) => !vis.has(s));
+    const sig = ["error", "confirm", "done", "work"].find((st) => hid.some((s) => s.status === st));
     const sl = sig && esc(projStatusLabel(sig));
     return `<div class="ps-row${here ? " is-current" : ""}"><a class="ps-main" href="${esc(projSideHash(id))}" ${projSideAct("m", id)}${here ? ' aria-current="page"' : ""}>`
       + `${ico}<span class="ps-name" title="${esc(name)}">${esc(name)}</span>`
-      + (sig ? `<span class="ps-st">${projDotHTML(sig, ` role="img" aria-label="${sl}" title="${sl}"`)}</span>` : "") + `${num}</a>${projSideToolsHTML(id, name)}`
+      + (sig ? `<span class="ps-st">${projDotHTML(sig, ` role="img" aria-label="${sl}" title="${sl}"`)}</span>` : "") + `</a>${projSideToolsHTML(id, name)}`
       + `<button type="button" class="ps-toggle" aria-expanded="${open}" aria-label="${esc(label)}" title="${esc(label)}" ${projSideAct("t", id)}>${PROJ_CHEV_SVG}</button></div>`;
-  }
-  // Projects in list order, then "uncategorized", each row with its open group under it; cur: projSideCur().
-  function projSideTreeDraw(tree, cur) {
-    const list = projUI.list;
-    if (!list) return projPatch(tree, [["_n", projSideNote(projUI.err, "")]]);
-    const at = view === "projects" ? projUI.at : "", g = projSideGroups(), on = projSideMatches(cur), rows = [], kids = [];
-    if (!projSide.open) projSideSave(new Set([at === PROJ_INBOX || list.some((p) => p.id === at) ? at : list[0]?.id || PROJ_INBOX]));
-    const add = (id, name, ico) => {
-      const k = g ? g.get(id) || PROJ_SIDE_NONE : null, open = projSide.open.has(id), shown = open && k ? projSideShown(id, k, on) : { on: [], off: [] };
-      rows.push(["r" + id, projSideRowHTML(id, name, ico, k, at, shown)]);
-      if (!open) return;
-      rows.push(["g" + id, `<div class="ps-kids" role="group" aria-label="${esc(name)}"></div>`]);
-      kids.push(projSideKids(id, k, shown, on));
-    };
-    list.forEach((p) => add(p.id, String(p.name || p.id), projIco(p)));
-    add(PROJ_INBOX, tx("projects.inbox", "未归类"), `<span class="proj-ico">${PROJ_INBOX_SVG}</span>`);
-    projPatch(tree, rows);
-    const boxes = tree.querySelectorAll(".ps-kids");
-    kids.forEach((k, i) => {
-      projPatch(boxes[i], k.rows);
-      if (k.off.length) projPatch(boxes[i].querySelector(".ps-off"), k.off);
-    });
   }
   function projSideSave(open) {
     projSide.open = open;
     store.set("projSideOpen", [...open]);
   }
-  // The open project page has its row in the shown tree.
-  function projSideHere() {
-    const list = projUI.list;
-    return projSide.mode === "project" && projSide.scope === null && view === "projects" && !!list && (projUI.at === PROJ_INBOX || list.some((p) => p.id === projUI.at));
-  }
-
-  // ── the full list ("view all")
   function projSideHas(id) {
     return id === PROJ_INBOX || !!projUI.list?.some((p) => p.id === id);
   }
   function projSideName(id) {
     return id === PROJ_INBOX ? tx("projects.inbox", "未归类") : String(projUI.list?.find((p) => p.id === id)?.name || id);
   }
-  // The filter's one choice: all, on or off duty (as the tree has them), or a status (done is finished and unread). The
-  // segments under the search offer the first four, the menu all but duty; or the archived ones, which no other choice has.
-  const PROJ_SIDE_SEGS = ["", "on", "off", "done"], PROJ_SIDE_STS = ["", "work", "confirm", "done", "error", "read", "archived"];
   function projSideFilterName(f) {
     return !f ? tx("projects.sideFAll", "全部") : f === "on" ? tx("projects.sideOn", "上班") : f === "off" ? tx("projects.sideOff", "下班")
       : f === "done" ? tx("projects.sideUnread", "未读") : f === "archived" ? tx("st.archived", "已归档") : projStatusLabel(f);
   }
-  function projSideState(id) {
-    if (!projSide.scoped.has(id)) projSide.scoped.set(id, { q: "", f: "", top: 0 });
-    return projSide.scoped.get(id);
-  }
-  // The rows that pass st's filter and every search word (07e's projHay), under today / yesterday / their date, each
-  // with its time and an eye, keyed (a day's title by the row it heads); sets projSide.list. Off duty is told (and
-  // filtered by) only once 11a's lists landed.
-  function projSideScopeRows(id, st, cur) {
-    projSide.list = null;
-    const D = projDuty, duty = st.f === "on" || st.f === "off", away = st.f === "archived";
-    if (!projUI.sessions || (duty && !D.ready)) return [["_n", projSideNote(projUI.sessions ? "" : projUI.sErr, id)]];
-    const all = (away ? projUI.archived : projUI.sessions).filter((s) => (s.project || PROJ_INBOX) === id);
-    const words = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean), ms = words.length ? projMachines() : null;
-    const hit = (s) => { const h = projHay(s, ms); return words.every((w) => h.includes(w)); };
-    const pass = (s) => !st.f || away || (duty ? D.on.has(projSessKey(s)) === (st.f === "on") : s.status === st.f);
-    const rows = projSide.list = all.filter((s) => pass(s) && (!words.length || hit(s)));
-    if (!rows.length) return [["_n", `<p class="ps-note">${esc(all.length ? tx("projects.noMatch", "没有匹配的会话") : away ? tx("projects.sideNoArchived", "没有已归档的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]];
-    const on = projSideMatches(cur), peek = tx("projects.peek", "只读预览");
-    const now = new Date(), y = now.getFullYear(), d0 = new Date(y, now.getMonth(), now.getDate()).getTime(), d1 = new Date(y, now.getMonth(), now.getDate() - 1).getTime();
-    const p2 = (n) => String(n).padStart(2, "0"), out = [];
-    let last = null;
-    for (const s of rows) {
-      const t = Date.parse(s.updated || ""), d = Number.isFinite(t) ? new Date(t) : null, md = d && { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
-      const day = !d ? tx("projects.earlier", "更早") : t >= d0 ? tx("projects.today", "今天") : t >= d1 ? tx("projects.yesterday", "昨天")
-        : md.y === y ? tx("projects.sideDay", "{m} 月 {d} 日", md) : tx("projects.sideDayY", "{y} 年 {m} 月 {d} 日", md);
-      const k = projSessKey(s), o = D.on.get(k);
-      if (day !== last) out.push(["d" + k, `<div class="rail-title">${esc(day)}</div>`]);
-      last = day;
-      out.push(["e" + k, `<div class="entry">${projSideKidHTML(s, on(s), d ? `<time datetime="${esc(s.updated)}">${p2(d.getHours())}:${p2(d.getMinutes())}</time>` : "<time></time>", o, D.ready && !o)}`
-        + `<button type="button" class="square mini-eye" ${projSideAct("v", k)} title="${esc(peek)}" aria-label="${esc(peek + " · " + projTitle(s))}">${PROJ_EYE_SVG}</button>${projSideKidMore(s)}</div>`]);
+  function projSideHeader(st, data, on) {
+    const host = $("#proj-side-head"), id = projSide.scope, { pins, focused, counts } = data;
+    const name = id ? projSideName(id) : tx("side.allProjects", "全部项目");
+    const search = tx("side.recentFindAria", "搜索会话");
+    const icon = (act, label, svg, active = false) => `<button type="button" class="square${active ? " on" : ""}" ${projSideAct(act, id || "")} title="${esc(label)}" aria-label="${esc(label)}">${svg}</button>`;
+    const scope = `<button type="button" class="scope-name" ${projSideAct(id ? "b" : "projects", id || "")} title="${esc(id ? tx("projects.sideBack", "返回项目列表") : name)}">${id ? PROJ_BACK_SVG : ""}<span>${esc(name)}</span>${id ? "" : PROJ_CHEV_SVG}</button>`;
+    const ph = id ? tx("projects.sideSearch", "搜索 {name} 会话", { name }) : search;
+    const field = `<label class="proj-search">${PROJ_SEARCH_SVG}<input type="search" ${projSideAct("q", id || "")} placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`
+      + icon("clear", tx("side.recentFindClose", "清空并关闭搜索"), "×");
+    const bar = (st.search ? field : scope + icon("search", search, PROJ_SEARCH_SVG))
+      + icon("f", tx("projects.sideFilter", "筛选会话"), PROJ_FILTER_SVG, !!st.f || !projSide.grouped)
+      + icon(id ? "n" : "new", tx("projects.launch", "新建会话"), INT_ICONS.plus);
+    const chip = (a, text) => `<button type="button" ${projSideAct(a, "")}>${esc(text)} ×</button>`;
+    const chips = (id && st.search ? chip("b", name) : "") + (st.f ? chip("s", projSideFilterName(st.f)) : "");
+    const rows = [["bar", `<div class="local-top">${bar}</div>`]];
+    if (chips || focused) rows.push(["chips", `<div class="ps-chips">${chips}<span>${esc(tx("projects.sessCount", "{n} 个会话", { n: counts[st.f] }))}</span></div>`]);
+    if (pins.length) {
+      rows.push(["heading", `<div class="ps-ot" title="${esc(tx("side.pinTip", "加班喵会一直留在顶部，闲置时也不自动下班"))}">${ICON_TOPIC_PIN}${esc(tx("side.overtime", "加班喵"))} ${pins.length}</div>`]);
+      rows.push(["pins", '<div class="ps-pins"></div>']);
     }
-    return out;
+    const quick = ["work", "confirm", "done", "error"].map((f) => {
+      const text = esc(projSideFilterName(f));
+      return `<button type="button" ${projSideAct("s", f)} aria-pressed="${st.f === f}" title="${text}" aria-label="${text} ${counts[f]}"${!counts[f] && f !== st.f ? " disabled" : ""}>${projDotHTML(f)}${counts[f]}</button>`;
+    }).join("");
+    rows.push(["quick", `<div class="ps-quick"><span>${esc(tx("side.sessions", "会话"))}</span>${quick}</div>`]);
+    projPatch(host, rows);
+    const input = host.querySelector("input");
+    if (input && input.value !== st.q) input.value = st.q;
+    if (pins.length) projPatch(host.querySelector(".ps-pins"), pins.map((s) => projSideEntry(s, on(s), null, true, !id)));
   }
-  // The list: back, the name (its page), the count shown, ＋ and … (rewritten on a rename); the search and the filter
-  // menu's button (lit for a status it lists) and the rows' box, kept, their names set in place (the search's text is
-  // set, never written); the segments (the one chosen pressed); then its rows.
-  function projSideScopeDraw(tree, cur) {
-    const id = projSide.scope, st = projSideState(id), name = projSideName(id), q0 = tree.querySelector(".local-search input");
-    const back = tx("projects.sideBack", "返回项目列表"), fn = tx("projects.sideFilter", "筛选会话");
-    const ph = id === PROJ_INBOX ? tx("projects.sideSearchInbox", "搜索未归类会话") : tx("projects.sideSearch", "搜索 {name} 会话", { name });
-    const mf = PROJ_SIDE_STS.includes(st.f) ? st.f : "", fl = fn + (mf ? " · " + projSideFilterName(mf) : "");
-    const seg = PROJ_SIDE_SEGS.map((v) => `<button type="button" ${projSideAct("s", v)} aria-pressed="${v === st.f}">${esc(projSideFilterName(v))}</button>`).join("");
-    projPatch(tree, [
-      ["t" + id, `<div class="local-top"><button type="button" class="square" ${projSideAct("b", id)} title="${esc(back)}" aria-label="${esc(back)}">${PROJ_BACK_SVG}</button>`
-        + `<a class="scope-name" href="${esc(projSideHash(id))}" ${projSideAct("m", id)} title="${esc(name)}"><strong>${esc(name)}</strong></a>`
-        + `<span class="ps-count"></span>${projSideToolsHTML(id, name)}</div>`],
-      ["q" + id, `<div class="local-search"><label class="proj-search">${PROJ_SEARCH_SVG}<input type="search" ${projSideAct("q", id)} placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`
-        + `<button type="button" class="square${mf ? " on" : ""}" ${projSideAct("f", id)} aria-haspopup="menu" aria-expanded="false" title="${esc(fl)}" aria-label="${esc(fl)}">${PROJ_FILTER_SVG}</button></div>`, ""],
-      ["s" + id, `<div class="ps-seg" role="group" aria-label="${esc(fn)}">${seg}</div>`],
-      ["l" + id, `<div id="all-rows" role="group" aria-label="${esc(name)}"></div>`, ""],
-    ]);
-    const q = tree.querySelector(".local-search input"), f = tree.querySelector(".local-search .square"), box = tree.querySelector("#all-rows");
-    const label = (el, v, attr) => { if (el.getAttribute("aria-label") !== v) { el.setAttribute("aria-label", v); if (attr) el.setAttribute(attr, v); } };
-    if (q !== q0) q.value = st.q;
-    label(q, ph, "placeholder");
-    label(f, fl, "title");
-    label(box, name);
-    f.classList.toggle("on", !!mf);
-    const rows = projSideScopeRows(id, st, cur), n = tree.querySelector(".local-top .ps-count"), num = projSide.list ? String(projSide.list.length) : "";
-    if (n.textContent !== num) n.textContent = num;
-    projPatch(box, rows);
+
+  function projSideTreeDraw(tree, cur) {
+    const st = projSideState(), data = projSideGroups(st), { m, grouped, focused, pins } = data;
+    const matches = projSideMatches(cur), on = (s) => s.sideHref ? location.hash === s.sideHref : matches(s);
+    projSideHeader(st, data, on);
+    const rows = [], kids = [], list = projUI.list || [], at = view === "projects" ? projUI.at : "";
+    const visible = [...pins];
+    const add = (id, name, ico) => {
+      const g = m.get(id) || PROJ_SIDE_NONE;
+      if (focused && !m.has(id)) return;
+      const open = !id || (focused ? !projSide.folded.has(id) : projSide.open?.has(id) ?? (g.on.length > 0 || at === id || g.off.some(on)));
+      const shown = projSideKids(id, g, open, focused, on);
+      if (id) rows.push(["r" + id, projSideRowHTML(id, name, ico, g, at, shown.visible, open)]);
+      if (!open) return;
+      visible.push(...g.on, ...g.off);
+      rows.push(["g" + id, `<div class="ps-kids${id ? "" : " ps-flat"}" role="group" aria-label="${esc(name)}"></div>`]);
+      kids.push(shown.rows);
+    };
+    if (!projUI.list || !projUI.sessions) rows.push(["_n", projSideNote(projUI.err || projUI.sErr, "")]);
+    if (grouped) {
+      list.forEach((p) => add(p.id, String(p.name || p.id), projIco(p)));
+      add(PROJ_INBOX, tx("projects.inbox", "未归类"), `<span class="proj-ico">${PROJ_INBOX_SVG}</span>`);
+    } else if (m.has("")) add("", projSide.scope ? projSideName(projSide.scope) : tx("side.sessions", "会话"));
+    if (!rows.length && !pins.length) rows.push(["_n", `<p class="ps-note">${esc(focused ? tx("projects.noMatch", "没有匹配的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]);
+    projSide.list = visible.filter((s) => !s.sideHref);
+    projPatch(tree, rows);
+    const boxes = tree.querySelectorAll(".ps-kids");
+    kids.forEach((k, i) => projPatch(boxes[i], k));
+    const shells = $("#shell-group");
+    if (shells) shells.hidden = !!projSide.scope || focused;
   }
-  function projSideRowsBox() {
-    return projSide.mode === "project" && projSide.scope !== null ? $("#proj-side-tree")?.querySelector("#all-rows") || null : null;
-  }
-  // Where the shown view is scrolled: by status or the tree (the sidebar), or the list (its rows; the sidebar stays put).
-  function projSideKeep() {
-    const box = $(".side-scroll"), rows = projSideRowsBox();
-    if (rows) projSideState(projSide.scope).top = rows.scrollTop;
-    else if (box) projSide.top[projSide.mode] = box.scrollTop;
-  }
-  function projSideRestore() {
-    const box = $(".side-scroll"), rows = projSideRowsBox();
-    if (box) box.scrollTop = rows ? 0 : projSide.top[projSide.mode];
-    if (rows) rows.scrollTop = projSideState(projSide.scope).top;
-  }
-  // Lists id in full, or (null) goes back to the tree, each where it was left; focus in the tree follows.
+
   function projSideScope(id) {
-    const tree = $("#proj-side-tree"), was = projSide.scope, had = !!tree?.contains(document.activeElement);
-    projSideUnpeek();
+    const was = projSide.scope, box = $(".side-scroll");
     if (id === was) return;
-    projSideKeep();
+    projSideUnpeek();
+    projSideState().top = box.scrollTop;
     projSide.scope = id;
+    projSide.folded.clear();
+    projSide.limits.clear();
     projSideDraw();
-    projSideRestore();
-    if (had) [...tree.querySelectorAll("[data-ps-a]")].find((x) => (id === null ? x.dataset.psA === "m" && x.dataset.ps === was : x.dataset.psA === "b"))?.focus({ preventScroll: true });
+    box.scrollTop = projSideState().top;
+    const target = id ? $("#proj-side-head") : $("#proj-side-tree");
+    [...target.querySelectorAll("[data-ps-a]")].find((x) => id ? x.dataset.psA === "b" : x.dataset.psA === "m" && x.dataset.ps === was)?.focus({ preventScroll: true });
   }
-  // A new search or filter: the rows from the top.
   function projSideRefilter() {
+    projSide.folded.clear();
+    projSide.limits.clear();
     projSideDraw();
-    const rows = projSideRowsBox();
-    if (rows) rows.scrollTop = 0;
+    $(".side-scroll").scrollTop = 0;
+  }
+  function projSideDraw() {
+    const tree = $("#proj-side-tree"), head = $("#proj-side-head");
+    if (!tree || !head) return;
+    const a = document.activeElement, inside = a && (tree.contains(a) || head.contains(a));
+    const f = inside && a.dataset.psA, v = f && a.dataset.ps;
+    const sel = f === "q" && [a.selectionStart, a.selectionEnd];
+    const mores = () => [...tree.querySelectorAll('[data-ps-a="c"]')], at = f === "c" ? mores().indexOf(a) : -1;
+    const cur = projSideCur(), sig = projSideSig(cur);
+    if (projSide.scope && projUI.list && !projSideHas(projSide.scope)) projSide.scope = null;
+    if (sig && sig !== projSide.cur && projSide.open) {
+      const row = projUI.sessions?.find(projSideMatches(cur));
+      if (row) projSideSave(new Set(projSide.open).add(row.project || PROJ_INBOX));
+    }
+    projSide.cur = sig;
+    projSideTreeDraw(tree, cur);
+    if (typeof syncSplitRow === "function") syncSplitRow();
+    if (f && document.activeElement !== a) {
+      const el = [head, tree].flatMap((box) => [...box.querySelectorAll("[data-ps-a]")]).find((x) => x.dataset.psA === f && x.dataset.ps === v)
+        || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]")));
+      if (el) { el.focus({ preventScroll: true }); if (sel) el.setSelectionRange?.(...sel); }
+    }
+  }
+  function projSideFollow() {
+    if (projSideSig(projSideCur()) !== projSide.cur) projSideDraw();
+  }
+
+  async function projSidePin(k, b) {
+    const s = projSideRow(k), gen = projUI.gen;
+    if (!s?.session || s.archived || s.sideHref || b.disabled) return;
+    b.disabled = true;
+    try {
+      const { kind, session, machine } = s;
+      const pinned = b.getAttribute("aria-pressed") !== "true";
+      const before = projSide.pins;
+      const r = await projApi("/api/super/session-pin", { kind, session, machine, pinned });
+      if (gen !== projUI.gen) return;
+      // Another action or a live frame may already have published a
+      // newer list while this request was in flight.
+      if (projSide.pins === before) projSide.pins = r.session_pins || [];
+      else { resyncLocalState(); return; }
+      projSideDraw();
+      const box = $("#proj-side-head .ps-pins");
+      if (pinned && box) box.scrollTop = 0;
+    } catch (err) {
+      if (gen === projUI.gen) toast(err.message, "attn");
+    } finally { b.disabled = false; }
   }
   // The eye: 11a's preview over whatever page is open (true: from here), stepping through the list as filtered now.
   function projSidePeek(k) {
@@ -301,33 +352,6 @@
     if (typeof syncSeenView === "function") setTimeout(syncSeenView);
     projSideDraw();
     projSidePend();
-  }
-  function projSideDraw() {
-    const tree = $("#proj-side-tree");
-    if (tree && projSide.mode === "project") {
-      const a = document.activeElement, f = a && tree.contains(a) ? a.dataset?.psA : "", v = f && a.dataset.ps, sel = f === "q" && [a.selectionStart, a.selectionEnd];
-      const mores = () => [...tree.querySelectorAll('[data-ps-a="c"]')], at = f === "c" ? mores().indexOf(a) : -1;
-      const cur = projSideCur(), sig = projSideSig(cur);
-      if (projSide.scope !== null && projUI.list && !projSideHas(projSide.scope)) projSide.scope = null;
-      // A session just opened from the full list (its row, or its preview's 打开原会话) is in the tree on back: its
-      // project opens, once, so a later collapse sticks.
-      if (projSide.scope !== null && sig !== projSide.cur && projSide.list?.some(projSideMatches(cur))) projSideSave(new Set(projSide.open || []).add(projSide.scope));
-      projSide.cur = sig;
-      if (projSide.scope !== null && projUI.list) projSideScopeDraw(tree, cur);
-      else projSideTreeDraw(tree, cur);
-      if (typeof syncSplitRow === "function") syncSplitRow();
-      // A rewritten row gives the keyboard back to the same control; one gone (archived) from its …, to the next row's.
-      const el = f && document.activeElement !== a && ([...tree.querySelectorAll("[data-ps-a]")].find((x) => x.dataset.psA === f && x.dataset.ps === v)
-        || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]"))));
-      if (el) { el.focus({ preventScroll: true }); if (sel) el.setSelectionRange?.(...sel); }
-    }
-    // Only the shown list keeps its rows (so a session opened elsewhere meanwhile isn't taken for one chosen there).
-    if (projSide.mode !== "project" || projSide.scope === null) projSide.list = null;
-    syncNavAct($("#nav-projects"), view === "projects" && !projSideHere());
-  }
-  // 02's syncSideActive (route changes, sidebar paints): repaint only once the open session changed.
-  function projSideFollow() {
-    if (projSide.mode === "project" && projSideSig(projSideCur()) !== projSide.cur) projSideDraw();
   }
   // A tab asked from the menu opens once its page did (a tick later, after the route painted it); another navigation drops it.
   function projSidePend() {
@@ -359,12 +383,6 @@
     projSideUnpeek();
     if (typeof projLaunchOpen === "function") projLaunchOpen(null, id);
   }
-  function projSideToggle(id, on) {
-    const open = new Set(projSide.open || []);
-    if (on) open.add(id); else open.delete(id);
-    projSideSave(open);
-    projSidePaint();
-  }
   const projSideRow = (k) => [...(projUI.sessions || []), ...projUI.archived].find((x) => projSessKey(x) === k);
   function projSideKid(k) {
     const s = projSideRow(k);
@@ -377,15 +395,25 @@
     if (!m) return;
     if (m.matches(":popover-open")) m.hidePopover();
     if (shut?.b === b && Date.now() - shut.t < 300) return;
-    const item = (v, label, on) => `<button type="button" ${on === undefined ? 'role="menuitem"' : `role="menuitemradio" aria-checked="${on}"`} data-psm="${v}"><span>${esc(label)}</span></button>`;
-    const f = kind === "f" && projSideState(id).f;
+    const item = (v, label, checked, tail = "") => `<button type="button" ${checked === undefined ? 'role="menuitem"' : `role="${v === "group" ? "menuitemcheckbox" : "menuitemradio"}" aria-checked="${checked}"`} data-psm="${esc(v)}"><span>${esc(label)}</span>${tail}</button>`;
+    const f = projSideState().f;
     projSide.menu = { b, kind, id };
     m.setAttribute("role", "menu");
-    m.setAttribute("aria-label", kind === "f" ? tx("projects.sideFilter", "筛选会话") : projSideName(id));
-    m.innerHTML = kind === "f" ? PROJ_SIDE_STS.map((v) => item(v, projSideFilterName(v), v === f)).join("")
-      : item("all", tx("projects.sideAllMenu", "查看全部会话")) + item("new", tx("projects.launch", "新建会话")) + (id === PROJ_INBOX ? ""
+    m.setAttribute("aria-label", b.title || projSideName(id));
+    const line = '<hr role="separator">';
+    if (kind === "f") {
+      m.innerHTML = item("group", tx("side.groupProjects", "按项目分组"), projSide.grouped, '<i class="ps-switch"></i>') + line
+        + PROJ_SIDE_STS.map((v) => (["work", "archived"].includes(v) ? line : "") + item(v, projSideFilterName(v), v === f, `<small>${projSide.counts[v]}</small>`)).join("");
+    } else if (kind === "projects" || kind === "new") {
+      const choose = (key) => item("scope:" + key, projSideName(key));
+      m.innerHTML = (kind === "new" ? `<p>${esc(tx("side.newIn", "在哪个项目新建会话"))}</p>` : item("all", tx("side.allProjects", "全部项目"), true) + line)
+        + (projUI.list || []).map((p) => choose(p.id)).join("") + choose(PROJ_INBOX) + line
+        + item("create", tx("projects.new", "新建项目")) + item("manage", tx("side.manageProjects", "管理项目"));
+    } else {
+      m.innerHTML = item("page", tx("side.projectPage", "打开项目页")) + item("all", tx("projects.sideAllMenu", "查看全部会话")) + item("new", tx("projects.launch", "新建会话")) + (id === PROJ_INBOX ? ""
         : item("activity", tx("projects.paActivity", "活动")) + item("settings", tx("projects.sideSettings", "项目设置"))
-          + `<hr role="separator">` + item("delete", tx("projects.del", "删除项目")));
+          + line + item("delete", tx("projects.del", "删除项目")));
+    }
     m.showPopover();
     b.setAttribute("aria-expanded", "true");
     const r = b.getBoundingClientRect(), w = m.offsetWidth || 0, h = m.offsetHeight || 0, vh = innerHeight;
@@ -397,43 +425,77 @@
   function projSideChoose(v) {
     const at = projSide.menu;
     projSide.pop.hidePopover();
-    if (at.kind === "f") projSideFilter(at.id, v);
-    else if (v === "all") projSideScope(at.id);
+    if (v === "group") {
+      projSide.grouped = !projSide.grouped;
+      store.set("projSideMode", projSide.grouped ? "project" : "status");
+      projSideUnpeek();
+      projSideRefilter();
+    } else if (at.kind === "f") projSideFilter(v);
+    else if (v.startsWith("scope:")) {
+      const id = v.slice(6);
+      if (at.kind === "new") projSideNew(id);
+      else projSideScope(id);
+    } else if (v === "create") openProjectModal();
+    else if (v === "manage") { projSideUnpeek(); location.hash = "#/projects"; }
+    else if (v === "page") { projSideUnpeek(); projSideGo(at.id); }
+    else if (v === "all") projSideScope(at.id || null);
     else if (v === "new") projSideNew(at.id);
     else if (v === "settings") { projSideUnpeek(); openProjectModal(at.id); }
     else if (v === "delete") { projSideUnpeek(); deleteProject(at.id); }
     else projSideTab(at.id, v);
   }
-  // A list's one filter, from its menu or a segment (s: the list shown).
-  function projSideFilter(id, f) {
-    projSideState(id).f = f;
-    if (projSide.scope === id) projSideRefilter();
+  function projSideFilter(f) {
+    const st = projSideState();
+    st.f = f === st.f ? "" : f;
+    projSideRefilter();
   }
   function projSideClick(e) {
     const el = e.target?.closest?.("[data-ps-a]");
     if (!el) return;
-    const act = el.dataset.psA, id = el.dataset.ps || "";
+    const act = el.dataset.psA, id = el.dataset.ps || "", st = projSideState();
     if (act === "m" && (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
     if (act === "m") e.preventDefault();
     if (act === "r") projSideEnter();
-    else if (act === "t") projSideToggle(id, !projSide.open?.has(id));
-    else if (act === "e" || act === "d") { const set = act === "e" ? projSide.more : projSide.off; if (!set.delete(id)) set.add(id); projSideDraw(); }
-    else if (act === "s" && projSide.scope !== null) projSideFilter(projSide.scope, id);
-    else if (act === "m") { projSideUnpeek(); projSideGo(id); }
-    else if (act === "a") projSideScope(id);
+    else if (act === "t") {
+      if (st.f || st.q.trim()) {
+        if (!projSide.folded.delete(id)) projSide.folded.add(id);
+      } else {
+        const open = new Set([...$("#proj-side-tree").querySelectorAll(".ps-toggle")].filter((b) => b.getAttribute("aria-expanded") === "true").map((b) => b.dataset.ps));
+        if (!open.delete(id)) open.add(id);
+        projSideSave(open);
+      }
+      projSideDraw();
+    } else if (act === "d") {
+      if (!projSide.off.delete(id)) projSide.off.add(id);
+      projSideDraw();
+    } else if (act === "e") { projSide.limits.set(id, Infinity); projSideDraw(); }
+    else if (act === "search" || act === "clear") {
+      st.search = act === "search";
+      if (!st.search) st.q = "";
+      projSideRefilter();
+      $("#proj-side-head")?.querySelector(st.search ? "input" : '[data-ps-a="search"]')?.focus({ preventScroll: true });
+    } else if (act === "s") projSideFilter(id);
+    else if (act === "m") projSideScope(id);
     else if (act === "b") projSideScope(null);
-    else if (act === "k") { projSideUnpeek(); projSideKid(id); }
-    else if (act === "v") projSidePeek(id);
+    else if (act === "k") {
+      projSideUnpeek();
+      if (id.startsWith("#/")) location.hash = id;
+      else projSideKid(id);
+    } else if (act === "v") projSidePeek(id);
+    else if (act === "pin") projSidePin(id, el);
     else if (act === "c") projChooseOwner(projSideRow(id), el);
     else if (act === "n") projSideNew(id);
-    else if (act === "o" || act === "f") projSideMenu(el, act, id);
+    else if (["o", "f", "projects", "new"].includes(act)) projSideMenu(el, act, id);
   }
-  // Sign-out: forget the tree, the lists' searches, filters and scroll, the groups opened, any pending tab and the menu;
-  // the mode and expanded ids stay.
   function projSideReset() {
     projSide.pend = projSide.scope = projSide.list = null;
     projSide.scoped.clear();
-    projSide.more.clear();
+    projSide.folded.clear();
+    projSide.limits.clear();
+    projSide.extras = [];
+    projSide.pins = [];
+    projSide.extraSig = "";
+    projPatch($("#proj-side-head"), []);
     projSide.off.clear();
     projSide.cur = "";
     const m = projSide.pop;
@@ -442,33 +504,24 @@
     projSide.menu = projSide.shut = null;
     projPatch($("#proj-side-tree"), []);
   }
-  // Shows a mode, nothing else (at load, the stored one: no paint and no request).
-  function projSideShow(mode) {
-    projSide.mode = mode;
-    $(".side-scroll")?.classList.toggle("is-by-project", mode === "project");
-    const tree = $("#proj-side-tree");
-    if (tree) tree.hidden = mode !== "project";
-    for (const b of $("#proj-side-switch")?.querySelectorAll("[data-proj-mode]") || []) b.setAttribute("aria-pressed", String(b.dataset.projMode === mode));
-  }
-  function projSideMode(mode) {
-    projSideUnpeek();
-    projSideKeep();
-    projSideShow(mode);
-    store.set("projSideMode", mode);
-    projSidePaint();
-    projSideRestore();
-    if (mode === "project") projSideEnter();
-  }
-  $("#proj-side-switch")?.addEventListener("click", (e) => {
-    const mode = e.target?.closest?.("[data-proj-mode]")?.dataset.projMode;
-    if ((mode === "project" || mode === "status") && mode !== projSide.mode) projSideMode(mode);
-  });
+
   $("#proj-side-tree")?.addEventListener("click", projSideClick);
-  // The list's search: only its rows and count repaint, so typing (and IME) carries on.
-  $("#proj-side-tree")?.addEventListener("input", (e) => {
-    if (e.target?.dataset?.psA !== "q" || projSide.scope === null) return;
-    projSideState(projSide.scope).q = e.target.value || "";
+  $("#proj-side-head")?.addEventListener("click", projSideClick);
+  $("#proj-side-head")?.addEventListener("input", (e) => {
+    if (e.target.dataset.psA !== "q") return;
+    projSideState().q = e.target.value;
     projSideRefilter();
+  });
+  $("#proj-side-head")?.addEventListener("keydown", (e) => {
+    if (e.target.dataset.psA !== "q" || isIMEComposing(e)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      $("#proj-side-head").querySelector('[data-ps-a="clear"]').click();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      ($("#proj-side-head").querySelector(".ps-kid") || $("#proj-side-tree").querySelector(".ps-kid"))?.click();
+    }
   });
   projSide.pop?.addEventListener("click", (e) => {
     const v = e.target?.closest?.("[data-psm]")?.dataset.psm;
@@ -489,4 +542,3 @@
     b?.setAttribute("aria-expanded", "false");
     projSide.shut = { b, t: Date.now() };
   });
-  projSideShow(projSide.mode);

@@ -21,16 +21,14 @@ func TestProjectsPageEntryAndWiring(t *testing.T) {
 	// The page is two modules in one scope: 07d (overview, dialog) and 07e (project pages, sessions).
 	html, mod, appJS := read("index.html"), read("js/07d-projects.js")+read("js/07e-project-sessions.js"), string(AppJS())
 
-	// Entry: the sidebar and the collapsed rail link to #/projects after 自动化; the "+" sits beside the link.
-	for _, ids := range [][2]string{{"nav-auto", "nav-projects"}, {"rail-auto", "rail-projects"}} {
-		prev := strings.Index(html, `id="`+ids[0]+`"`)
-		at := regexp.MustCompile(`<[a-z]+\b[^>]*\bid="` + ids[1] + `"[^>]*>`).FindStringIndex(html)
-		if prev < 0 || at == nil || at[0] < prev || !strings.Contains(html[at[0]:at[1]], `href="#/projects"`) {
-			t.Errorf("#%s must link to #/projects after #%s", ids[1], ids[0])
-		}
+	// The rail links directly. The expanded sidebar lists project actions in the chooser.
+	side := read("js/07f-project-sidebar.js")
+	if !regexp.MustCompile(`id="rail-projects" href="#/projects"`).MatchString(html) || !strings.Contains(side, `location.hash = "#/projects"`) ||
+		!strings.Contains(side, `v === "create") openProjectModal()`) {
+		t.Error("project navigation and creation must remain reachable")
 	}
-	if link := regexp.MustCompile(`(?s)<a\b[^>]*\bid="nav-projects"[^>]*>.*?</a>`).FindString(html); link == "" || strings.Contains(link, `id="nav-projects-add"`) {
-		t.Error("#nav-projects-add must sit beside the #nav-projects link, not inside it")
+	if strings.Contains(html, `id="nav-auto"`) || strings.Contains(html, `id="nav-projects"`) {
+		t.Error("duplicate sidebar entries")
 	}
 	if view := regexp.MustCompile(`(?s)<section\b[^>]*\bid="v-projects"[^>]*>.*?</section>`).FindString(html); !strings.Contains(view, `id="projects-body"`) {
 		t.Error("web/index.html needs a #v-projects view holding #projects-body")
@@ -144,7 +142,7 @@ const ctx = vm.createContext({
   projChooseOwner: (s, b) => owners.push({ s, b }),
   projCloseSession: () => { hooks.closes++; },
 });
-vm.runInContext(src + "\n;globalThis.__p = { openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projSessionArchived, projArchiveCheck, projStatusLabel, deleteProject, projUI };", ctx);
+vm.runInContext(src + "\n;globalThis.__p = { openProjectModal, openProjects, loadProjects, resetProjects, projRoute, loadSessions, projSessionChanged, projSessionArchived, projArchiveCheck, projStatusLabel, deleteProject, projUI };", ctx);
 const P = ctx.__p;
 const tick = () => new Promise((r) => setImmediate(r));
 const last = () => calls[calls.length - 1];
@@ -374,10 +372,10 @@ const submit = () => form.fire("submit");
   last().resolve({ projects: three });
   await tick();
 
-  // Sidebar "+" works from another view; the overview later paints it from memory.
+  // The project chooser’s create action works from another view; the overview later paints it from memory.
   ctx.view = "calico";
   const painted = body.innerHTML;
-  $("#nav-projects-add").fire("click");
+  P.openProjectModal();
   assert.equal(modal.open, true);
   nameIn.value = "Gamma"; descIn.value = ""; submit();
   last().resolve({ id: "g", name: "Gamma", description: "" });

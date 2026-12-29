@@ -444,10 +444,7 @@ const appJs = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAllAp
 assert.doesNotMatch(html, /id="calico-pending-bar"/, "main chat must not render persistent amber #calico-pending-bar (seamless handover)");
 assert.match(html, /id="l-cwd"/, "launcher must keep #l-cwd input");
 assert.doesNotMatch(html, /id="dir-up"/, "legacy launcher #dir-up should be replaced by unified picker");
-const sideNavMatch = html.match(/<nav class="side-nav"[^>]*>([\s\S]*?)<\/nav>/);
-assert.ok(sideNavMatch, "side-nav must exist");
-const sideNavOrder = [...sideNavMatch[1].matchAll(/id="(nav-calico|nav-auto)"/g)].map((m) => m[1]);
-assert.deepEqual(sideNavOrder, ["nav-calico", "nav-auto"], "side-nav must place 自动化 card directly under 和 Calico 对话");
+assert.match(html, /id="nav-calico"[\s\S]*?id="gp-button"[\s\S]*?id="proj-side-head"/, "main chat precedes its bubble and project selector");
 const footMatch = html.match(/<footer class="side-foot">([\s\S]*?)<\/footer>/);
 assert.ok(footMatch, "side-foot must exist");
 const foot = footMatch[1];
@@ -455,7 +452,7 @@ assert.match(foot, /id="update-all-btn"/, "side-foot keeps update capsule");
 assert.match(foot, /class="sf-row"/, "side-foot uses left-status + right-actions .sf-row");
 const footOrder = [...foot.matchAll(/id="(nav-devices|nav-quota|nav-prefs)"/g)].map((m) => m[1]);
 assert.deepEqual(footOrder, ["nav-devices", "nav-quota", "nav-prefs"], "side-foot keeps devices status on left and quota + prefs icons on right");
-assert.doesNotMatch(foot, /id="nav-auto"/, "自动化 must live in .side-nav, not .side-foot");
+assert.doesNotMatch(foot, /id="nav-auto"/, "自动化 lives in settings");
 assert.doesNotMatch(foot, /id="logout"/, "logout must be moved out of side-foot");
 
 // 2. CSS contracts: green update capsule, left-flex device status + right icons & amber restart bar.
@@ -474,16 +471,13 @@ assert.match(appJs, /enhanceDirInput\(cwdInput/, "launcher #l-cwd must use unifi
 assert.doesNotMatch(html, /<select[^>]*data-native/, "no HTML select may opt out of custom dropdown");
 assert.doesNotMatch(appJs, /<select[^>]*data-native/, "no dynamic JS select may opt out of custom dropdown");
 
-// 3b. Automation 4-tab contracts (memory, timers, inbox, integrations) & Unified 3-tab Settings (calico, notify, appearance):
-const tabsMatch = html.match(/<div class="tabs" id="auto-tabs">([\s\S]*?)<\/div>/);
-assert.ok(tabsMatch, "auto-tabs must exist");
-const tabKeys = [...tabsMatch[1].matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
-assert.deepEqual(tabKeys, ["memory", "timers", "inbox", "integrations"], "auto-tabs must contain strictly memory, timers, inbox, integrations");
+// 3b. All seven tabs live in the same Settings bar.
 const prefsTabsMatch = html.match(/<div class="tabs" id="prefs-tabs"[^>]*>([\s\S]*?)<\/div>/);
 assert.ok(prefsTabsMatch, "prefs-tabs must exist in unified settings");
 const prefsTabKeys = [...prefsTabsMatch[1].matchAll(/data-prefs-tab="([^"]+)"/g)].map((m) => m[1]);
 assert.deepEqual(prefsTabKeys, ["calico", "notify", "appearance"], "prefs-tabs must contain calico, notify, appearance");
-assert.match(sideNavMatch[1], /id="nav-auto"[^>]*title="自动化 · 接入与定时"/, "side-nav #nav-auto keeps tooltip 自动化 · 接入与定时");
+const tabKeys = [...prefsTabsMatch[1].matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+assert.deepEqual(tabKeys, ["memory", "timers", "inbox", "integrations"], "settings must contain all four automation tabs");
 assert.doesNotMatch(appJs, /id="settings-hooks-fold"/, "hooks UI must not be rendered in settings");
 assert.match(appJs, /id="inbox-thread-filter"/, "multi-thread filter must live in inbox");
 

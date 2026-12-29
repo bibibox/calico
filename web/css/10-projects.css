@@ -1,47 +1,47 @@
-/* ─── projects: sidebar entry, #/projects overview, create/edit dialog ─── */
-/* The "+" is a sibling of the nav link (no button inside <a>), pinned to the row's right edge. */
-.nav-proj { position: relative; display: grid; }
-.side.is-plan-a .nav-proj > .nav-auto-slim { padding-right: 38px; }
-.nav-proj:hover > .nav-item:not(.active) { background: var(--st-tint); }
-.nav-proj-add {
-  position: absolute; top: 50%; right: 6px; width: 26px; height: 26px; margin-top: -13px; padding: 0;
-  display: grid; place-items: center; border: 0; border-radius: 7px;
-  background: transparent; color: var(--fg-3); cursor: pointer;
-  transition: background-color .12s, color .12s;
+/* Project scope, search, pinned sessions and shortcuts stay above the scrollable list. */
+.side-scroll > :is(#live-group, #recent-group) { display: none; }
+#proj-side-head { flex: none; padding: 6px 9px 0; color: var(--fg-3); font: 12px/1.4 var(--sans); }
+#proj-side-head :is(button, input) { font-family: inherit; }
+.local-top, .ps-chips, .ps-quick, .ps-ot { display: flex; gap: 4px; align-items: center; }
+.local-top { padding: 2px 2px 6px; min-height: 36px; }
+.local-top .scope-name {
+  display: flex; align-items: center; gap: 5px; min-width: 0; height: 30px; margin-right: auto; padding: 0 7px;
+  color: var(--fg); background: none; border: none; border-radius: 7px; font: 400 13px/1.4 var(--sans);
 }
-.nav-proj-add:hover { background: var(--st-tint-strong); color: var(--fg); }
-.nav-proj-add:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; color: var(--fg); }
-.nav-proj-add svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-
-/* Sidebar view switch (by project / by status). It takes over the divider .side-scroll used to draw. */
-#proj-side-switch {
-  position: relative; flex: none; display: flex; gap: 2px;
-  margin-top: 4px; padding: 12px 16px 4px; border-top: 1px solid var(--line);
-}
-#proj-side-switch::before { content: ""; position: absolute; inset: 10px 14px 2px; border-radius: 8px; background: var(--st-tint); }
-#proj-side-switch + .side-scroll { margin-top: 0; border-top: 0; }
-#proj-side-switch > button, .ps-seg > button {
-  position: relative; flex: 1 1 0; min-width: 0; height: 24px; padding: 0 8px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--fg-2);
-  font: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-  transition: background-color .12s, color .12s;
-}
-#proj-side-switch > button:hover, .ps-seg > button:hover { color: var(--fg); }
-#proj-side-switch > button[aria-pressed="true"], .ps-seg > button[aria-pressed="true"] { background: var(--bg); color: var(--fg); font-weight: 550; box-shadow: 0 0 0 1px var(--line); }
-#proj-side-switch > button:focus-visible, .ps-seg > button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
-.side-scroll.is-by-project > :is(#live-group, #recent-group) { display: none; }
-
-/* Project tree: each row links to its project page; the chevron shows up to 4 sessions beneath it, one line each
-   (engine, title, then the status as the status rows draw it, centred in a 16x18px slot at the end). */
-#proj-side-tree { padding: 8px 0 12px; }
+.scope-name span, .ps-project, .ps-chips button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-top svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.local-top .scope-name svg:last-child { transform: rotate(90deg); color: var(--fg-3); }
+.local-top .proj-search { flex: 1; min-width: 0; height: 30px; padding: 0 7px; background: var(--bg); }
+.local-top input { min-width: 0; }
+.local-top input::-webkit-search-cancel-button { display: none; }
+.local-top .square.on, .ps-quick [aria-pressed="true"] { background: var(--attn-soft); color: var(--attn); }
+.ps-chips { margin: 1px 8px 6px; }
+.ps-chips span { flex: none; margin-left: auto; }
+.ps-chips button { padding: 3px 6px; border-radius: 7px; background: var(--st-tint); color: var(--fg-2); font-size: 12px; border: 0; }
+.ps-ot { padding: 7px 10px 6px; gap: 6px; }
+.ps-ot svg { color: var(--attn); width: 14px; height: 14px; }
+.ps-pins { max-height: min(25dvh, 234px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ps-quick { padding: 8px 4px 3px 10px; gap: 2px; }
+.ps-pins + .ps-quick { padding-top: 14px; }
+.ps-quick > span { flex: 1; }
+.ps-quick button { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 38px; height: 27px; border: none; border-radius: 7px; font: 12px/1 var(--sans); color: var(--fg-2); background: transparent; font-variant-numeric: tabular-nums; }
+.ps-quick button:disabled { opacity: .46; }
+.ps-quick .dot { margin: 0; }
+.ps-quick button:enabled:hover, .local-top .scope-name:hover { background: var(--st-tint); }
+#proj-side-menu button { flex-direction: row; align-items: center; gap: 14px; }
+#proj-side-menu small, #proj-side-menu .ps-switch { margin-left: auto; }
+.ps-switch { width: 25px; height: 15px; border-radius: 9px; background: var(--fg-3); padding: 2px; }
+.ps-switch::after { content: ""; display: block; width: 11px; height: 11px; border-radius: 50%; background: white; }
+[aria-checked="true"] .ps-switch { background: var(--attn); }
+[aria-checked="true"] .ps-switch::after { transform: translateX(10px); }
+#proj-side-tree { padding: 0 0 4px; }
 .ps-row { display: flex; align-items: center; height: 32px; margin-top: 5px; border-radius: 8px; color: var(--fg); }
 .ps-row:hover { background: var(--st-tint); }
 .ps-row.is-current { background: var(--st-tint-strong); }
 .ps-main {
   flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 8px;
-  padding: 0 4px 0 9px; border-radius: inherit; color: inherit; font-size: 13.5px; text-decoration: none;
+  padding: 0 4px 0 9px; border-radius: inherit; color: inherit; font: 400 13px/1.4 var(--sans); text-decoration: none;
 }
-.ps-row.is-current .ps-main { font-weight: 570; }
 .ps-main .proj-ico { flex: none; width: 18px; height: 18px; }
 .ps-main .proj-ico svg { width: 16px; height: 16px; }
 :where(.ps-main .proj-ico) { color: var(--fg-3); }
@@ -61,40 +61,45 @@
   border: 0; border-radius: 6px; background: transparent; color: var(--fg-2);
   font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer;
 }
-/* "View all" in small type, starting where the titles do (22px + 11px), its chevron after the words. */
-.ps-all { width: fit-content; margin-left: 22px; gap: 2px; padding: 0 8px 0 11px; color: var(--fg-3); font-size: 12px; }
+.ps-all { width: fit-content; gap: 2px; padding: 0 8px 0 11px; color: var(--fg-3); font-size: 12px; }
 .ps-all svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 .ps-kid:hover, .ps-all:hover { background: var(--st-tint); color: var(--fg); }
-/* 展开其余 on its own line; then one line with 下班喵 (its moon where the rows' engines sit, its count) and 查看全部
-   kept whole at its right end; 下班喵's rows under it, indented behind a faint line. A row's time sits before its
-   status: off duty when it last worked; on duty its order, shown only while the rows are hovered or focused, its
-   place always kept so nothing shifts. */
-.ps-all > svg:last-child { transition: transform .12s; }
-.ps-rest[aria-expanded="true"] > svg:last-child { transform: rotate(-90deg); }
-.ps-offt[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
-.ps-foot { display: flex; align-items: center; gap: 4px; }
-.ps-foot > .ps-offt { min-width: 0; margin-left: 0; white-space: nowrap; overflow: hidden; }
-.ps-offt .moon { flex: none; width: 14px; margin-right: 6px; }
-.ps-foot > [data-ps-a="a"] { flex: none; margin-left: auto; white-space: nowrap; }
-.ps-off { margin: 2px 0 2px 17px; padding-left: 3px; border-left: 1px solid var(--line); }
-.ps-kids time { flex: none; min-width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: right; }
-.ps-kids .ps-sort { visibility: hidden; }
-.ps-kids:is(:hover, :focus-within) .ps-sort { visibility: visible; }
-/* A session row's … shows over its time, as the full list's eye does beside it. */
-#proj-side-tree .entry { position: relative; }
-#proj-side-tree .entry > .square { position: absolute; top: 2px; right: 38px; width: 25px; height: 24px; opacity: 0; }
-#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) > .square { opacity: 1; }
-#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) time { visibility: hidden; }
-#proj-side-tree .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) .ps-kid:not(.is-current) { background: var(--st-tint); }
-/* In the full list, one off duty and read: a small moon in its status slot. */
-.ps-moon { display: grid; place-items: center; color: var(--fg-3); }
-.ps-moon svg { width: 12px; height: 12px; }
+.ps-main:hover, .ps-kid:hover { text-decoration: none; }
+.ps-kids.ps-flat { margin-left: 0; }
+.ps-kid { min-height: 33px; height: auto; padding-block: 6px; border-radius: 8px; }
+.ps-name small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--danger-fg); font: 12px/17px var(--sans); }
+.ps-all[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.ps-offt .moon { margin-right: 5px; flex: none; }
+.entry :is(time, .ps-project) { max-width: 34%; font: 11.5px/1.3 var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-3); }
+.entry .ps-sort { display: none; }
+.ps-kids:is(:hover,:focus-within) .ps-sort { display: block; }
+:is(#proj-side-tree, #proj-side-head) .entry { position: relative; }
+.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-kid {
+  background: var(--st-tint); padding-right: 9px;
+}
+.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) :is(time,.ps-project) { display: none; }
+.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-st { margin-left: 54px; }
+.entry:has(.ps-pin):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-glyph { visibility: hidden; }
+:is(#proj-side-tree,#proj-side-head) .entry > .square { position: absolute; top: 50%; transform: translateY(-50%); right: 33px; opacity: 0; pointer-events: none; }
+:is(#proj-side-tree,#proj-side-head) .entry > .mini-eye { right: 59px; }
+:is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { left: 5px; right: auto; }
+:is(#proj-side-tree,#proj-side-head) .entry > .ps-pin[aria-pressed="true"] { color: var(--attn); }
+:is(#proj-side-tree,#proj-side-head) .entry:is(:hover,:focus-within,:has([aria-expanded="true"])) > .square { opacity: 1; pointer-events: auto; }
 .ps-kid.is-current { background: var(--st-tint-strong); color: var(--fg); }
 .ps-kid.is-unread .ps-name { font-weight: 600; color: var(--fg); }
 /* Work, a question or an error shows in the title too, as on the status rows. */
 .ps-kid:has(> .ps-st > .dot:is(.working, .blocked, .error)) { color: var(--fg); }
 .ps-st { flex: none; display: grid; place-items: center; width: 16px; height: 18px; }
 .ps-st .dot { margin: 0; }
+:is(.ps-st, .ps-quick) .dot:is(.blocked, .error) {
+  display: grid; place-items: center; position: relative; width: 12px; height: 12px;
+  border: 1.25px solid currentColor; color: var(--danger); background: transparent; box-shadow: none;
+}
+:is(.ps-st, .ps-quick) .dot:is(.blocked, .error)::before { content: "!"; font: 600 9px/1 var(--sans); }
+:is(.ps-st, .ps-quick) .dot.blocked { color: var(--attn); height: 10px; border-radius: 3px; }
+:is(.ps-st, .ps-quick) .dot.blocked::after {
+  content: ""; position: absolute; left: 2px; bottom: -3px; height: 3px; border-left: 1px solid; transform: skew(-28deg);
+}
 .ps-glyph { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--fg-3); }
 .ps-glyph svg, .ps-glyph img { display: block; width: 13px; height: 13px; }
 .ps-main:focus-visible, .ps-toggle:focus-visible, .ps-kid:focus-visible, .ps-all:focus-visible,
@@ -104,49 +109,21 @@
 .ps-note { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px 0 11px; font-size: 12.5px; color: var(--fg-3); }
 #proj-side-tree > .ps-note { flex-wrap: wrap; padding: 4px 10px; }
 .ps-note .btn.small { height: 26px; padding: 0 10px; font-size: 12px; }
-/* A project row's ＋ and … take the count's place while the row is hovered or focused; the list's header keeps them. */
-#proj-side-tree .square {
+:is(#proj-side-tree,#proj-side-head) .square {
   flex: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--fg-2); cursor: pointer;
 }
-#proj-side-tree .square:hover { background: var(--st-tint-strong); color: var(--fg); }
-#proj-side-tree .square svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-#proj-side-tree .square.more svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
-#proj-side-tree .ps-row .square { display: none; }
+:is(#proj-side-tree,#proj-side-head) .square:hover { background: var(--st-tint-strong); color: var(--fg); }
+:is(#proj-side-tree,#proj-side-head) .square svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+:is(#proj-side-tree,#proj-side-head) .square.more svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+#proj-side-tree .ps-row .more { display: none; }
 #proj-side-tree .ps-row:is(:hover, :focus-within, :has([data-ps-a="o"][aria-expanded="true"])) .square { display: flex; }
-.ps-row:is(:hover, :focus-within, :has([data-ps-a="o"][aria-expanded="true"])) .ps-count { display: none; }
 #proj-side-menu [role="menuitem"] { padding-left: 10px; }
-
-/* View all: back, name, count, ＋ …; search and filter; then the rows by day, scrolling on their own under them. */
-.side-scroll.is-by-project:has(> #proj-side-tree > .local-top) { display: flex; flex-direction: column; overflow: hidden; }
-.side-scroll.is-by-project:has(> #proj-side-tree > .local-top) > #shell-group { display: none; }
-.side-scroll.is-by-project > #proj-side-tree:has(> .local-top) { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
-#proj-side-tree .local-top { flex: none; display: flex; align-items: center; gap: 3px; padding: 2px 5px 9px 3px; }
-#proj-side-tree .scope-name { min-width: 0; color: var(--fg); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#proj-side-tree .scope-name:hover { text-decoration: underline; }
-#proj-side-tree .local-top strong { margin-left: 2px; font-size: 14px; font-weight: 580; }
-#proj-side-tree .local-top .ps-count { margin: 1px auto 0 4px; }
-#proj-side-tree :is(.local-top, .local-search) .square { border-radius: 7px; }
-#proj-side-tree .local-search .square.on { color: var(--attn); background: var(--attn-soft); }
-#proj-side-tree :is(.local-top, .local-search) .square:hover { background: var(--st-tint); }
-#proj-side-tree .local-search { flex: none; display: flex; align-items: center; gap: 5px; margin: 0 6px 6px; }
-#proj-side-tree .local-search .proj-search { flex: 1; width: auto; height: 29px; padding: 0 8px; background: var(--bg); }
-#proj-side-tree .local-search svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
-/* 全部 / 上班 / 下班 / 未读 under the search, drawn as the view switch is. */
-#proj-side-tree .ps-seg { flex: none; display: flex; gap: 2px; margin: 0 6px 6px; padding: 2px; border-radius: 8px; background: var(--st-tint); }
-#all-rows { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 12px; scrollbar-width: thin; }
-#all-rows .rail-title { padding: 12px 11px 4px; font-size: 11.5px; font-weight: 500; color: var(--fg-3); }
-#all-rows .rail-title:first-child { padding-top: 6px; }
-/* A row's time sits before its status; hovered or focused, its eye (the read-only preview) and … show over it. */
-#all-rows .entry time { flex: none; width: 36px; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg-3); text-align: center; }
-#proj-side-tree #all-rows .entry > .more { right: 34px; }
-#proj-side-tree #all-rows .entry > .mini-eye { right: 59px; }
-#all-rows .entry:is(:hover, :focus-within, :has([aria-expanded="true"])) time { width: 50px; }
 
 /* A countdown to 下班喵 on a tree row: 03's button over the empty status slot. */
 .ps-duty { position: relative; }
 .ps-duty:hover > .ps-kid:not(.is-current) { background: var(--st-tint); color: var(--fg); }
-.ps-duty > .duty { top: 2px; right: 6px; width: 22px; height: 24px; padding-left: 2px; }
+.ps-duty > .duty { top: calc(50% - 12px); right: 6px; width: 22px; height: 24px; padding-left: 2px; }
 .ps-duty > .duty svg { width: 18px; height: 18px; stroke-width: 1.6; }
 /* By status: the owning project trails the title of live and recent rows, keeping up to 40% while the title gives way. */
 .side .item .name:has(> .ps-project) { display: flex; align-items: center; gap: 6px; }
@@ -158,7 +135,7 @@
 /* A dotless (ended outside) countdown row: its title line stops where a dot's would, clear of the 24px button (03). */
 .list li.duty-row > .item:not(:has(> .dot)) .name { margin-right: 8px; }
 @media (prefers-reduced-motion: reduce) {
-  #proj-side-switch > button, .ps-seg > button, .ps-toggle, .ps-toggle svg, .ps-all > svg:last-child { transition: none; }
+  .ps-toggle, .ps-toggle svg, .ps-all > svg:last-child { transition: none; }
 }
 
 #v-projects .d-head { min-height: 52px; flex: none; }

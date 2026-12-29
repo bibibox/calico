@@ -3788,7 +3788,7 @@
     isMainOverlayBlocked() {
       if (document.hidden) return true;
       if (view !== "calico") return false;
-      if (todayOpen) return true;
+      if (todayOpen || $("#global-pending")?.open) return true;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
       return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
@@ -3828,7 +3828,7 @@
   };
   $("#side-scrim")?.addEventListener("click", () => { DrawerShell.closeSidebarOverlay(); });
   ($("#side-full") || $(".side .side-full"))?.addEventListener("click", (e) => {
-    if (sideOverlayOpen && isOverlaySidebarViewport() && e.target?.closest?.("a[href]")) DrawerShell.setSidebarOverlay(false);
+    if (!e.defaultPrevented && sideOverlayOpen && isOverlaySidebarViewport() && e.target?.closest?.("a[href]")) DrawerShell.setSidebarOverlay(false);
   });
   document.addEventListener("click", (e) => {
     if (!e.target?.closest?.("[data-toggle-side]")) return;

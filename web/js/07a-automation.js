@@ -214,66 +214,19 @@
   function disconnectInboxObserver(...args) { return _panelsApi?.disconnectInboxObserver(...args); }
   function setupInboxInfiniteScroll(...args) { return _panelsApi?.setupInboxInfiniteScroll(...args); }
   function syncAutoTabsUI(activeTab) {
-    const btns = $$("#auto-tabs button");
-    for (const b of btns) {
-      const on = b.dataset.tab === activeTab;
-      b.classList.toggle("on", on);
-      b.setAttribute?.("aria-selected", on ? "true" : "false");
-      b.tabIndex = on ? 0 : -1;
-    }
+    syncSettingsTabs("auto", activeTab);
   }
-  const autoTabsEl = $("#auto-tabs");
-  if (autoTabsEl) {
-    autoTabsEl.setAttribute?.("role", "tablist");
-    autoTabsEl.setAttribute?.("aria-label", tx("auto.title", "自动化"));
-    syncAutoTabsUI(autoTab);
-    autoTabsEl.addEventListener("click", (e) => {
-      const btn = e.target.closest("button");
-      const t = btn?.dataset.tab;
-      if (!t) return;
-      if (view === "auto") captureViewScroll("auto", null, navCur);
-      autoTab = normalizeAutoTab(t); store.set("autoTab", autoTab);
-      if (location.hash.startsWith("#/auto?")) replaceHash("#/auto");
-      btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-      const saved = scrollByRoute.get("auto:" + autoTab) || null;
-      if ((!saved || !(saved.scrollTop > 0)) && $("#auto-body").scrollTop) {
-        markProgrammaticScroll();
-        $("#auto-body").scrollTop = 0;
-      }
-      openAuto(saved);
-    });
-    autoTabsEl.addEventListener("keydown", (e) => {
-      const btns = $$("#auto-tabs button");
-      if (!btns.length) return;
-      const cur = btns.indexOf(document.activeElement);
-      if (cur < 0) return;
-      let next = -1;
-      if (e.key === "ArrowRight") next = (cur + 1) % btns.length;
-      else if (e.key === "ArrowLeft") next = (cur - 1 + btns.length) % btns.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = btns.length - 1;
-      if (next < 0) return;
-      e.preventDefault();
-      btns[next].focus?.({ preventScroll: true });
-      btns[next].scrollIntoView?.({ block: "nearest", inline: "nearest" });
-      btns[next].click?.();
-    });
-  }
-
-  // Clicking 自动化 while integrations or local plugins have errors jumps straight to 接入,
-  // and resets migrated/removed tabs (such as legacy "settings") back to memory.
-  const jumpAutoIntegrationsOnErr = () => {
-    if (((sup.integrations_summary?.error || 0) + (sup.plugins_summary?.error || 0)) > 0) {
-      autoTab = "integrations"; store.set("autoTab", autoTab);
-      scrollByRoute.delete("auto:integrations");
-      if (view === "auto") { markProgrammaticScroll(); $("#auto-body").scrollTop = 0; openAuto(); }
-    } else if (!["memory", "timers", "inbox", "integrations"].includes(autoTab)) {
-      autoTab = "memory"; store.set("autoTab", autoTab);
+  function selectAutomationTab(t) {
+    if (view === "auto") captureViewScroll("auto", null, navCur);
+    autoTab = normalizeAutoTab(t); store.set("autoTab", autoTab);
+    if (location.hash.startsWith("#/auto?")) replaceHash("#/auto");
+    const saved = scrollByRoute.get("auto:" + autoTab) || null;
+    if ((!saved || !(saved.scrollTop > 0)) && $("#auto-body").scrollTop) {
+      markProgrammaticScroll();
+      $("#auto-body").scrollTop = 0;
     }
-  };
-  $("#nav-auto-sub")?.addEventListener("click", jumpAutoIntegrationsOnErr);
-  $("#nav-auto")?.addEventListener("click", jumpAutoIntegrationsOnErr);
-  $("#rail-auto")?.addEventListener("click", jumpAutoIntegrationsOnErr);
+    openAuto(saved);
+  }
 
   let autoOpenRAF = 0;
   let autoLoadSeq = 0;

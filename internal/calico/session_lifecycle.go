@@ -2,6 +2,7 @@ package calico
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,7 +84,8 @@ func (sp *seenPanes) reboundLocked(v *AgentView) bool {
 // keep do the clocks hold what a fresh sample moves; changed: they did.
 // Without it, the off-duty clock shows no time first made now: a read's
 // countdown would drift with each poll and find nothing to clock out of.
-func (sp *seenPanes) lifeLocked(pane string, l *paneLife, over, bg, stale, keep bool, wall, now time.Time) (r paneShown, changed bool) {
+func (sp *seenPanes) lifeLocked(v *AgentView, over, keep bool, wall, now time.Time) (r paneShown, changed bool) {
+	pane, l, bg, stale := v.PaneID, v.life, v.Background, v.Stale
 	if over && keep {
 		changed = sp.forgetLocked(pane)
 	}
@@ -108,6 +110,9 @@ func (sp *seenPanes) lifeLocked(pane string, l *paneLife, over, bg, stale, keep 
 			shows = workerStatusIdle
 		}
 		rest, side := restOf(shows, r.seen, bg), l.side || d.Side
+		if !side && rest != restBusy && slices.Contains(sp.pins, newSessionKey(v.Kind, v.Session, v.Machine)) {
+			rest = restNews
+		}
 		if side && rest == restNews {
 			rest = restSettled
 		}
@@ -141,7 +146,7 @@ func (sp *seenPanes) look(v *AgentView, now time.Time) {
 		_, other := sp.sightLocked(v.PaneID, v.life, now)
 		over = over || other
 	}
-	r, _ := sp.lifeLocked(v.PaneID, v.life, over, v.Background, v.Stale, false, time.Now(), now)
+	r, _ := sp.lifeLocked(v, over, false, time.Now(), now)
 	sp.mu.Unlock()
 	v.showLife(r)
 }
@@ -207,7 +212,7 @@ func (s *Server) advanceLifecycle(st *PaneState, prev *PaneState, now time.Time)
 			over, dirty = over || other, dirty || changed
 		}
 		v.life.over = over
-		r, changed := sp.lifeLocked(v.PaneID, v.life, over, v.Background, v.Stale, true, wall, now)
+		r, changed := sp.lifeLocked(v, over, true, wall, now)
 		dirty = dirty || changed
 		v.showLife(r)
 	}

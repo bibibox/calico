@@ -702,6 +702,7 @@ type AgentView struct {
 func (a AgentView) sideChat() bool { return a.ForkedFrom != nil && a.ForkedFrom.Side != "" }
 
 type PaneState struct {
+	SessionPins     []sessionKey   `json:"session_pins,omitempty"`
 	OK              bool           `json:"ok"`
 	Error           string         `json:"error,omitempty"`
 	Agents          []AgentView    `json:"agents"`
@@ -750,7 +751,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 	}
 	listed := snap.listedBy(s.herdr, machines)
 	if err != nil {
-		return PaneState{Error: err.Error(), Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines, Sources: sampleSources(snap, machines, listed), LastReadEntryID: workers.lastReadEntryID}
+		return PaneState{Error: err.Error(), Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines, Sources: sampleSources(snap, machines, listed), LastReadEntryID: workers.lastReadEntryID, SessionPins: s.seen.sessionPins()}
 	}
 	ws, panes, agents := snap.ws, snap.panes, snap.agents
 
@@ -771,7 +772,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 	}
 	runs := make(map[string]paneRun, len(panes))
 
-	st := PaneState{OK: true, Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines, LastReadEntryID: workers.lastReadEntryID}
+	st := PaneState{OK: true, Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines, LastReadEntryID: workers.lastReadEntryID, SessionPins: s.seen.sessionPins()}
 	paneMachines := map[string]bool{}
 	for _, p := range panes {
 		if _, mid := split(p.ID); mid != "" {

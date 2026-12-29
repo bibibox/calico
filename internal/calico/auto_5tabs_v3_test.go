@@ -47,8 +47,8 @@ func TestAuto5TabsV3StaticContracts(t *testing.T) {
 	}
 	app := string(appBytes)
 
-	// 1. HTML shell: lightweight #auto-tabs directly under #v-auto with 4 tabs (memory · timers · inbox · integrations).
-	contains(html, `<div class="tabs" id="auto-tabs">`, prefix+" keeps lightweight #auto-tabs directly under #v-auto")
+	// 1. HTML shell: one shared #prefs-tabs bar with 4 tabs (memory · timers · inbox · integrations).
+	contains(html, `<div class="tabs" id="prefs-tabs" role="tablist"`, prefix+" keeps one shared #prefs-tabs bar")
 	for _, tab := range []string{"memory", "timers", "inbox", "integrations"} {
 		contains(html, `role="tab" data-tab="`+tab+`"`, prefix+" tab "+tab+" carries role=tab")
 	}
@@ -159,6 +159,7 @@ function extractFn(src, name) {
 const fns = [
   extractFn(appSrc, "syncPick"),
   extractFn(appSrc, "enhance"),
+  extractFn(appSrc, "syncSettingsTabs"),
   extractFn(appSrc, "syncAutoTabsUI"),
 ].join("\n\n");
 
@@ -224,18 +225,22 @@ function makeSelect(opts, dataset = {}, value) {
   return sel;
 }
 
-const tabBtns = ["memory", "timers", "inbox", "integrations", "settings"].map((tab) => {
+const tabBtns = ["memory", "timers", "inbox", "integrations"].map((tab) => {
   const b = makeEl("button");
   b.dataset.tab = tab;
   return b;
 });
+const pref = makeEl("button");
+pref.dataset.prefsTab = "notify";
+tabBtns.push(pref);
 
 const sandbox = {
   document: {
     activeElement: null,
     createElement: (t) => makeEl(t),
   },
-  $$: (sel) => (sel === "#auto-tabs button" ? tabBtns : []),
+  view: "auto", prefsTabsEl: {}, focusSettingsTab: false, $: () => null,
+  $$: (sel) => (sel === "#prefs-tabs button" ? tabBtns : []),
   esc: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
   optIcon: () => "",
   pickOpen: null,

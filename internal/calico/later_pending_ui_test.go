@@ -11,7 +11,7 @@ import (
 //     posting POST /api/super/pin {id, pinned}.
 //  2. Pinned items live strictly in the notebook's 3rd tab (#np-tab-pins / #np-pins-list),
 //     with deprecated top-bar #super-pins-btn / #super-pins-pop completely removed,
-//     and NEVER mix into #pending-bar, #open-notes-dot, or #nav-pending red-dot badge counts.
+//     and NEVER mix into #pending-bar, #open-notes-dot, or #gp-button red-dot badge counts.
 //  3. web/cache.js & normSup losslessly migrate legacy cached kind="later" entries out of
 //     pending[] into pinned[] without dropping data.
 //  4. Bilingual zh/en Pin copy (钉住/取消钉住, Pin/Unpin) stays in sync.
@@ -296,7 +296,7 @@ async function runSuite(label, appSrc) {
   assert.equal(getEl("#np-pins-cnt").textContent, "", label + ": notebook pins tab count stays empty when 0 pins");
 
   // B) Clicking Pin posts /api/super/pin {id, pinned: true}, updates #np-pins-cnt & #np-pins-list,
-  //    and NEVER leaks into #pending-bar or #nav-pending!
+  //    and NEVER leaks into #pending-bar or #gp-button!
   fetchCalls.length = 0;
   await T.togglePin("cFile", true);
   const pinCall = fetchCalls.find((c) => c.url === "/api/super/pin");
@@ -307,7 +307,7 @@ async function runSuite(label, appSrc) {
   T.renderPinsUI();
   assert.ok(getEl("#np-pins-list").innerHTML.includes('data-goto-pin="cFile"') && getEl("#np-pins-list").innerHTML.includes('data-unpin="cFile"'), label + ": notebook pins list renders pinned item with jump & unpin");
   T.syncNavPendingBadge();
-  assert.equal(getEl("#nav-pending").textContent, "2", label + ": #nav-pending badge stays 2 (never inflated by pins)");
+  assert.equal(getEl("#gp-summary").textContent, "2 件事等你处理", label + ": #gp-button badge stays 2 (never inflated by pins)");
 
   // C) Pinned-only state -> #pending-wrap stays completely hidden, zero red-dot noise!
   T.setSup({
@@ -322,7 +322,7 @@ async function runSuite(label, appSrc) {
   assert.equal(T.activePending().length, 0, label + ": normSup migrates legacy kind='later' out of pending");
   assert.deepEqual(T.activePinned().map((p) => p.id), ["cFile", "cPlain"], label + ": normSup preserves legacy kind='later' inside pinned[]");
   assert.equal(getEl("#pending-wrap").hidden, true, label + ": #pending-wrap hides completely when only pinned items exist");
-  assert.equal(getEl("#nav-pending").hidden, true, label + ": #nav-pending badge hides when only pinned items exist");
+  assert.equal(getEl("#gp-button").hidden, true, label + ": #gp-button badge hides when only pinned items exist");
   assert.equal(getEl("#np-pins-cnt").textContent, "2", label + ": notebook pins tab shows migrated count 2");
 
   // English copy check

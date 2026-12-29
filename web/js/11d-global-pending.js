@@ -129,7 +129,19 @@
     globalAskDrafts.clear();
     resetPaneQuestions();
   }
-  function syncGlobalPending(step = 0) {
+  function renderMainUnread(ids) {
+    const host = $("#gp-unread");
+    host.hidden = !ids.length;
+    const rows = [];
+    if (ids.length) rows.push(["header", `<header><strong>${esc(tx("side.mainUnread", "主对话未读"))} · ${ids.length}</strong><button type="button" data-gp-read>${esc(tx("side.readAll", "全部已读"))}</button></header>`]);
+    for (const id of ids) {
+      const e = findChatEntryById(id);
+      const text = markdownToChatPlainText(e?.text || "").trim() || tx("topic.mainAnchor", "主对话");
+      rows.push([id, `<button type="button" data-gp-entry="${esc(id)}"><span class="dot unread-done"></span><span>${esc(text.slice(0, 160))}</span></button>`]);
+    }
+    projPatch(host, rows);
+  }
+  function syncGlobalPending(step = 0, unread = mainUnreadIds()) {
     const btn = $("#gp-button"), dlg = $("#global-pending");
     if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE) return;
     const items = globalPendingItems(), n = items.length;
@@ -141,15 +153,16 @@
       : tx("gp.waitAnswer", "有个问题等你回复");
     const counts = [approvals && tx("gp.approvals", "{n} 项审批", { n: approvals }), questions && tx("gp.questions", "{n} 个问题", { n: questions }),
       checks && tx("gp.checks", "{n} 项确认", { n: checks })].filter(Boolean).join(" · ");
-    btn.hidden = false;
+    btn.hidden = !n;
     btn.classList.toggle("has-items", n > 0);
     setText($("#gp-summary"), summary);
     const rail = $("#gp-rail");
-    rail.hidden = false;
+    rail.hidden = !n && !unread.length;
     rail.classList.toggle("has-items", n > 0);
-    rail.title = btn.title = [name, counts || summary].join(" · ");
+    btn.title = [name, counts || summary].join(" · ");
+    rail.title = [n && btn.title, unread.length && tx("side.unreadCount", "{n} 条未读", { n: unread.length })].filter(Boolean).join(" · ");
     rail.setAttribute("aria-label", rail.title);
-    setText($("#gp-badge"), n ? String(n) : "");
+    setText($("#gp-badge"), String(n + unread.length || ""));
     if (!dlg.open && !globalAskDrafts.size) return;
     const keys = items.map(globalPendingKey);
     for (const key of globalAskDrafts.keys()) if (!keys.includes(key)) globalAskDrafts.delete(key);
@@ -177,7 +190,8 @@
     $("#gp-nav").hidden = n < 2;
     setText($("#gp-total"), n ? `${index + 1} / ${n}` : "");
     setHTML($("#gp-info"), item ? globalPendingHeader(item) : "");
-    $("#gp-empty").hidden = !!n;
+    renderMainUnread(unread);
+    $("#gp-empty").hidden = !!n || !!unread.length;
     $("#gp-foot").hidden = !n;
     if (!item) { patchKeyedList(list, []); return; }
     const html = `<section class="gp-row"><div class="pq-row-body is-full">${globalPendingContent(item)}</div></section>`;
@@ -232,12 +246,30 @@
       globalPendingOpen = null;
       globalPendingPage = 0;
       const anchor = e.currentTarget.getBoundingClientRect();
-      dlg.style.setProperty("--gp-bottom", Math.max(16, window.innerHeight - anchor.top + 8) + "px");
+      dlg.style.setProperty("--gp-top", (e.currentTarget.id === "gp-rail" ? 16 : anchor.bottom + 8) + "px");
       dlg.showModal();
+      if (view === "calico") {
+        if (pendingReadDeferCursor) cancelPendingChatRead();
+        clearScrollReadTimer();
+        clearAllTopicDwellTimers();
+      }
       syncGlobalPending();
     };
     $("#gp-button").addEventListener("click", open);
     $("#gp-rail").addEventListener("click", open);
+    $("#nav-pending").addEventListener("click", open);
+    $("#gp-unread").addEventListener("click", (e) => {
+      if (e.target.closest("[data-gp-read]")) {
+        markAllTopicsRead();
+        syncGlobalPending();
+        return;
+      }
+      const id = e.target.closest("[data-gp-entry]")?.dataset.gpEntry;
+      if (!id) return;
+      dlg.close();
+      markTopicReadByEntryId(id);
+      openGlobalSource({ p: { id } });
+    });
     $("#gp-source").addEventListener("click", () => {
       const item = globalPendingItems().find((i) => globalPendingKey(i) === globalPendingOpen);
       if (!item) return syncGlobalPending();
@@ -265,7 +297,7 @@
       }
     });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener("close", () => { if (!dlg.open) patchKeyedList(list, []); });
+    dlg.addEventListener("close", () => { if (!dlg.open) { patchKeyedList(list, []); projPatch($("#gp-unread"), []); } });
     context.addEventListener("click", rememberTap);
     context.addEventListener("toggle", () => {
       if (!context.open) return;

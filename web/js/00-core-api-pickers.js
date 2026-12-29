@@ -252,7 +252,7 @@
   function syncNavCalicoLabel() {
     const label = tx("side.chatCalicoName", "和 {name} 对话", { name: identityDisplayName() });
     const navName = $("#nav-calico .name");
-    if (navName && navName.textContent !== label) navName.textContent = label;
+    if (navName && navName.textContent !== identityDisplayName()) navName.textContent = identityDisplayName();
     const rail = $("#rail-calico");
     if (rail) {
       if (rail.title !== label) rail.title = label;

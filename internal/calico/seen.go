@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +70,8 @@ type paneDuty struct {
 }
 
 type seenPanes struct {
+	pinMu      sync.Mutex   // serialize pin writes with the last check and close of a released pane
+	pins       []sessionKey // newest first, under mu
 	mu         sync.Mutex
 	persistMu  sync.Mutex
 	db         *sql.DB
@@ -161,7 +164,12 @@ func (sp *seenPanes) attachDB(db *sql.DB) {
 	if db.QueryRow(`SELECT v FROM kv WHERE k = ?`, seenPanesKVKey).Scan(&raw) == nil && raw != "" {
 		_ = json.Unmarshal([]byte(raw), &disk)
 	}
+	var pins []sessionKey
+	if db.QueryRow(`SELECT v FROM kv WHERE k = ?`, sessionPinsKey).Scan(&raw) == nil {
+		_ = json.Unmarshal([]byte(raw), &pins)
+	}
 	sp.mu.Lock()
+	sp.pins = pins
 	sp.ensureMapsLocked()
 	sp.db = db
 	for k, t := range disk.At {
@@ -438,7 +446,7 @@ func (sp *seenPanes) adoptExternal(e *External, now time.Time) {
 func (sp *seenPanes) keepExternalLocked(e *External, now time.Time) (paneDuty, bool) {
 	k := "x:" + e.ID
 	old, ok := sp.duty[k]
-	d := externalDuty(old, ok, e, now, sp.waitLocked(old))
+	d := sp.externalDutyLocked(old, ok, e, now)
 	switch {
 	case d == old:
 		return d, false
@@ -459,13 +467,19 @@ func (sp *seenPanes) externalDuties(list []*External, now time.Time) []paneDuty 
 	out := make([]paneDuty, len(list))
 	for i, e := range list {
 		d, ok := sp.duty["x:"+e.ID]
-		out[i] = externalDuty(d, ok, e, now, sp.waitLocked(d))
+		out[i] = sp.externalDutyLocked(d, ok, e, now)
+		// An unpin restarts a settled clock at the next sample. Until it
+		// lands, a read cannot offer a stable timestamp for clockOut.
+		if ok && d.Since.IsZero() && !d.Active.IsZero() {
+			out[i].Since = time.Time{}
+		}
 	}
 	return out
 }
 
-// externalDuty is e's clock d (ok: it has one) after a look at e at now.
-func externalDuty(d paneDuty, ok bool, e *External, now time.Time, wait time.Duration) paneDuty {
+// externalDutyLocked is e's clock d (ok: it has one) after a look at e at now.
+func (sp *seenPanes) externalDutyLocked(d paneDuty, ok bool, e *External, now time.Time) paneDuty {
+	wait := sp.waitLocked(d)
 	if e.Stale {
 		return d
 	}
@@ -476,6 +490,10 @@ func externalDuty(d paneDuty, ok bool, e *External, now time.Time, wait time.Dur
 	switch {
 	case e.busy():
 		d = paneDuty{}
+	case slices.Contains(sp.pins, newSessionKey(e.Kind, e.Session, e.Machine)):
+		return paneDuty{Active: cmp.Or(at, d.Active, now)}
+	case ok && d.Since.IsZero() && !d.Active.IsZero(): // first settled sample after unpinning
+		d.Since = now
 	case !ok || at.After(d.Since): // settled here, so Since is its end or a later view
 		if at.IsZero() {
 			at = now // nothing written to date it by

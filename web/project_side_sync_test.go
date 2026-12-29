@@ -84,6 +84,11 @@ tree.hidden = true;
   const native = { kind: "claude", machine: "", session: "c-1", pane_id: "7" };
   assert.equal(P.projTagOf(native), "", "no projects: no tags");
 
+  assert.equal(calls.length, 2, "an unknown project refreshes the directory once");
+  last().resolve({ projects: [{ id: "a", name: "First" }] });
+  await tick();
+  assert.equal(P.projTagOf(native), "First", "directory refreshed without navigating");
+  const synced = calls.length + sCalls.length;
   // Tags: only the session's own project, by its conversation (the sid its launch named, or one merged into it) or the
   // exact native session; renames and moves show; a move with nothing in flight asks nothing.
   const p0 = side.paint;
@@ -108,7 +113,7 @@ tree.hidden = true;
   P.projRoute("#/projects/a");
   assert.ok(side.paint > p1 && body.innerHTML === "", "route change off the page repaints the tree only");
   P.projSideEnter();
-  assert.equal(calls.length + sCalls.length, 3, "nothing missing: nothing asked");
+  assert.equal(calls.length + sCalls.length, synced, "nothing missing: nothing asked");
 
   // Sign-out clears the tree and tags; a boot cut short by it asks nothing more.
   const r0 = side.reset;

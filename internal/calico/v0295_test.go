@@ -441,7 +441,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, syncAnimPowerState, superThreadWorkerFingerprint, setNotesExpanded, getNotesExpanded: () => notesExpanded, syncNotebookVisibility, setNotebookData: (d) => { notebookData = d; }, renderCalicoThreadsMenu, formatAutoNavSub, integrationsHTML, openThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, replyOptsMarkup, showFilePane, closeFilePane, cancelCalicoLayoutLock, getCalicoLayoutLock: () => calicoLayoutLock, smartScrollCalico, renderPrefs, renderSuper, setCalicoStickBottom: (v) => { calicoStickBottom = !!v; }, getCalicoStickBottom: () => calicoStickBottom, mountAppPanelsIfRegistered };\n})();"
+  "  globalThis.__test = { setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, syncAnimPowerState, superThreadWorkerFingerprint, setNotesExpanded, getNotesExpanded: () => notesExpanded, syncNotebookVisibility, setNotebookData: (d) => { notebookData = d; }, renderCalicoThreadsMenu, integrationsHTML, openThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, replyOptsMarkup, showFilePane, closeFilePane, cancelCalicoLayoutLock, getCalicoLayoutLock: () => calicoLayoutLock, smartScrollCalico, renderPrefs, renderSuper, setCalicoStickBottom: (v) => { calicoStickBottom = !!v; }, getCalicoStickBottom: () => calicoStickBottom, mountAppPanelsIfRegistered };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { bucketDoneMemoryItems, renderMemoryHTML });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
@@ -643,19 +643,7 @@ assert.ok(closeLock && closeLock.snap && closeLock.snap.anchorId === "e42", "clo
 // Finish the layout lock before later scenarios replace the queued frames.
 T.cancelCalicoLayoutLock();
 
-// 2f) Sidebar 自动化 overview subtitle (quiet by default, hover tooltip preserved) & clean integrations top row
-assert.deepEqual(
-  T.formatAutoNavSub({ integrations_summary: { connected: 2, error: 0 }, timers_count: 3 }),
-  { text: "", err: false, title: "自动化 · 已连通 2 项 · 3 个定时" },
-);
-assert.deepEqual(
-  T.formatAutoNavSub({ integrations_summary: { connected: 2, error: 1 }, timers_count: 2 }),
-  { text: "1 接入异常", err: true, title: "1 个外部接入异常，点开检查接入状态" },
-);
-assert.deepEqual(
-  T.formatAutoNavSub({ integrations_summary: { connected: 0, error: 0 }, timers_count: 0 }),
-  { text: "", err: false, title: "自动化 · 管理记忆、定时与接入" },
-);
+// 2f) Clean integrations top row in Settings.
 const intHtml = T.integrationsHTML({ integrations: [], notify: {}, hook_key: "k" });
 assert.ok(!intHtml.includes("peer-int-card") && !intHtml.includes("data-peer-open"), "no retired integration card or actions");
 

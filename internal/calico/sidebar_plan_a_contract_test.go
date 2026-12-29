@@ -43,22 +43,15 @@ func TestSidebarPlanAContract(t *testing.T) {
 		}
 	}
 
-	// ── (a) Top hierarchy + slim 自动化 entry: functional ids/href preserved ──
+	// ── (a) Main chat and project selector ──
 	mustContain(indexHTML, `class="side is-plan-a"`, "aside carries is-plan-a scope")
-	mustContain(indexHTML, `class="nav-item nav-calico" id="nav-calico"`, "C-position Calico entry keeps id AND the nav-calico class hook the 600-weight rule matches")
-	mustContain(indexHTML, `id="nav-calico"`, "C-position Calico entry id preserved")
-	mustContain(indexHTML, `class="nav-item nav-auto-slim" id="nav-auto" href="#/auto"`, "自动化 keeps original slot/id/href with slim class")
-	mustContain(indexHTML, `class="nav-ico-lite"`, "slim auto icon box")
-	mustContain(indexHTML, `class="auto-meta" id="nav-auto-sub"`, "compact auto meta slot keeps #nav-auto-sub")
-	mustContain(indexHTML, `id="nav-int-err"`, "integration error pill id preserved")
-	mustContain(indexHTML, `id="nav-queue"`, "queue pill id preserved")
-	mustContain(indexHTML, `id="rail-auto"`, "collapsed rail auto entry preserved")
-	mustContain(indexHTML, `id="rail-auto-dot"`, "rail auto error dot preserved")
-	mustContain(appCSS, `.side.is-plan-a .nav-calico .name`, "Calico name weight rule scoped")
-	mustContain(appCSS, `font-weight: 600`, "Calico name strengthened to 600")
-	mustContain(appCSS, `.side.is-plan-a .nav-auto-slim`, "slim auto entry CSS")
-	mustContain(appCSS, `.side.is-plan-a .nav-auto-slim .nav-ico-lite`, "lite icon box CSS")
-	mustContain(appCSS, `.side.is-plan-a .nav-auto-slim .auto-meta`, "compact auto meta CSS")
+	mustContain(indexHTML, `class="nav-calico" id="nav-calico" href="#/calico"`, "main chat")
+	mustContain(indexHTML, `id="gp-button"`, "actionable message bubble")
+	mustContain(indexHTML, `id="proj-side-head"`, "project selector and pins")
+	mustContain(indexHTML, `id="proj-side-tree"`, "session groups")
+	mustContain(appCSS, `#nav-calico .name { font: 600`, "assistant name weight")
+	mustNotContain(indexHTML, `id="nav-auto"`, "no separate automation entry")
+	mustNotContain(indexHTML, `id="rail-auto"`, "no separate rail automation entry")
 
 	// ── (b) Herd three-state markup/CSS; legacy attention section removed ──
 	mustContain(indexHTML, `id="live-list"`, "unified live list")
@@ -312,7 +305,7 @@ assert.ok(runRow1.includes('class="dot working"'), "running row keeps existing w
 assert.ok(!rowHasClass(runRow1, "is-blocked") && !rowHasClass(runRow1, "is-unread") && !rowHasClass(runRow1, "is-read-done"),
   "running row carries no herd state class");
 assert.equal(getEl("#live-count").textContent, "1/4 在跑", "A1: live-count drops duplicate 等你 suffix and keeps working ratio");
-assert.equal(getEl("#nav-pending").textContent, "2", "A1: sidebar Calico capsule shows unified blocked count");
+assert.equal(getEl("#gp-badge").textContent, "2", "A1: sidebar message counter shows unified blocked count");
 
 // Viewing the fresh done pane notifies server /api/seen and settles row to read-done.
 const doneAgent = herdAgents.find((a) => a.pane_id === "w12:p1");
@@ -418,7 +411,7 @@ T.renderSide();
 const enBlockedRow = rowOf(getEl("#live-list").innerHTML, "w99:p1");
 assert.ok(rowHasClass(enBlockedRow, "is-blocked") && enBlockedRow.includes("Needs you"), "en blocked cue renders: " + enBlockedRow);
 assert.ok(!getEl("#live-count").textContent.includes("need you"), "A1: en live-count drops duplicate need you suffix");
-assert.equal(getEl("#nav-pending").textContent, "1", "A1: en sidebar Calico capsule reflects unified blocked count");
+assert.equal(getEl("#gp-badge").textContent, "1", "A1: en sidebar message counter reflects unified blocked count");
 
 // Re-expand in env A so the shared localStorage carries extAll=true again
 // (the EN compact-label click above persisted false), then simulate a reload

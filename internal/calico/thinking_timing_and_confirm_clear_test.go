@@ -1107,7 +1107,7 @@ async function runSuite(label, appSrc) {
   assert.equal(T.blockedAskPendingItems().length, 0, label + ": a blocked pane without a queued dialog has no pending ask");
   assert.equal(T.unifiedPendingCount(), 0, label + ": unifiedPendingCount stays 0 without a queued dialog");
   assert.equal(getEl("#pending-wrap").hidden, true, label + ": #pending-wrap hidden without a queued dialog");
-  assert.equal(getEl("#nav-pending").hidden, true, label + ": #nav-pending hidden without a queued dialog");
+  assert.equal(getEl("#gp-button").hidden, true, label + ": #gp-button hidden without a queued dialog");
   assert.equal(sandbox.document.title, "Calico", label + ": document.title has no (1) prefix without a queued dialog");
 
   // D2: The Hub queues a dialog on the same still-blocked pane -> it surfaces cleanly.
@@ -1115,7 +1115,7 @@ async function runSuite(label, appSrc) {
   assert.equal(T.blockedAskPendingItems().length, 1, label + ": a queued dialog surfaces the approval item");
   assert.equal(T.unifiedPendingCount(), 1, label + ": unifiedPendingCount is 1 with a queued dialog");
   assert.equal(getEl("#pending-wrap").hidden, false, label + ": #pending-wrap visible with a queued dialog");
-  assert.equal(getEl("#nav-pending").textContent, "1", label + ": #nav-pending counts the queued dialog");
+  assert.equal(getEl("#gp-badge").textContent, "1", label + ": #gp-button counts the queued dialog");
 
   // D3: The live stream sees the pane working first -> its toast goes now; the Hub's next snapshot retracts the item.
   T.toast("推送验证 需要你确认", "attn", { key: "blocked:w10:p1", tag: "blocked", paneId: "w10:p1", worker: "push-wk" });
@@ -1124,12 +1124,12 @@ async function runSuite(label, appSrc) {
   hubSnap("working", []);
   assert.equal(T.blockedAskPendingItems().length, 0, label + ": the Hub's empty queue retracts the approval item");
   assert.equal(getEl("#pending-wrap").hidden, true, label + ": #pending-wrap hides once the pane works again");
-  assert.equal(getEl("#nav-pending").hidden, true, label + ": #nav-pending hides once the pane works again");
+  assert.equal(getEl("#gp-button").hidden, true, label + ": #gp-button hides once the pane works again");
 
   // D4: blocked -> working -> blocked again with a new dialog shows it again.
   hubSnap("blocked", [pushAsk("dlg-push-2")]);
   assert.equal(T.blockedAskPendingItems().length, 1, label + ": fresh blocked transition after unblock shows approval item again");
-  assert.equal(getEl("#nav-pending").textContent, "1", label + ": #nav-pending counts the new dialog");
+  assert.equal(getEl("#gp-badge").textContent, "1", label + ": #gp-button counts the new dialog");
 
   // ── Scenario E: No trailing-user inference on empty/unknown turn_kind + neutral background header copy ──
   const entriesTrailingUser = [

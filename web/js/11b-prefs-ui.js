@@ -428,14 +428,25 @@
     return ["calico", "notify", "appearance"].includes(t) ? t : "calico";
   }
   let prefsTab = normalizePrefsTab(store.get("prefsTab", "calico"));
-  function syncPrefsTabsUI(activeTab = prefsTab) {
-    const btns = $$("#prefs-tabs button");
-    for (const b of btns) {
-      const on = b.dataset.prefsTab === activeTab;
+  // One tablist, both existing routes. A keyboard switch between panels
+  // restores focus after the destination becomes visible.
+  const prefsTabsEl = $("#prefs-tabs");
+  let focusSettingsTab = false;
+  function syncSettingsTabs(page, activeTab) {
+    if (view !== page || !prefsTabsEl) return;
+    const body = $("#" + page + "-body");
+    if (body?.parentElement && prefsTabsEl.nextElementSibling !== body) body.before?.(prefsTabsEl);
+    for (const b of $$("#prefs-tabs button")) {
+      const on = (b.dataset.prefsTab || b.dataset.tab) === activeTab;
       b.classList.toggle("on", on);
-      b.setAttribute?.("aria-selected", on ? "true" : "false");
+      b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
+      if (on && focusSettingsTab) b.focus({ preventScroll: true });
     }
+    focusSettingsTab = false;
+  }
+  function syncPrefsTabsUI(activeTab = prefsTab) {
+    syncSettingsTabs("prefs", activeTab);
     const body = $("#prefs-body");
     if (body && typeof body.querySelectorAll === "function") {
       body.querySelectorAll(".prefs-panel[data-prefs-panel]").forEach((p) => {
@@ -443,13 +454,16 @@
       });
     }
   }
-  const prefsTabsEl = $("#prefs-tabs");
   if (prefsTabsEl) {
-    syncPrefsTabsUI(prefsTab);
     prefsTabsEl.addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-prefs-tab]");
+      const btn = e.target.closest("button");
       if (!btn) return;
-      setPrefsTab(btn.dataset.prefsTab);
+      const page = btn.dataset.prefsTab ? "prefs" : "auto", tab = btn.dataset.prefsTab || btn.dataset.tab;
+      if (page !== view) {
+        focusSettingsTab = !e.detail;
+        location.hash = "#/" + page + "?tab=" + tab;
+      } else if (page === "auto") selectAutomationTab(tab);
+      else setPrefsTab(tab);
       btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     });
     prefsTabsEl.addEventListener("keydown", (e) => {
@@ -465,6 +479,7 @@
       if (next < 0) return;
       e.preventDefault();
       btns[next].focus?.({ preventScroll: true });
+      btns[next].scrollIntoView?.({ block: "nearest", inline: "nearest" });
       btns[next].click?.();
     });
   }

@@ -198,36 +198,6 @@
   // A personal session this Hub started that it has moved to 下班喵; linked Hubs keep their own grouping.
   const isOffDuty = (v) => !!v && !v.hub && v.duty === "off";
 
-  function formatAutoNavSub(s) {
-    const intSum = s?.integrations_summary || {};
-    const plugSum = s?.plugins_summary || null;
-    const intErr = Math.max(0, Number(intSum.error) || 0) + Math.max(0, Number(plugSum?.error) || 0);
-    const queuedCount = Math.max(0, Number(s?.queued) || 0);
-    const okCount = Math.max(0, Number(intSum.connected) || 0) + Math.max(0, Number(plugSum?.running) || 0);
-    const timersCount = typeof s?.timers_count === "number"
-      ? Math.max(0, s.timers_count)
-      : (s?.follow?.next ? 1 : 0);
-    if (intErr > 0) {
-      const text = tx("side.autoErrOnly", "{err} 接入异常", { err: intErr });
-      const title = queuedCount > 0
-        ? tx("side.autoErrQueuedTip", "{err} 个外部接入异常 · {n} 条消息排队中，点开检查", { err: intErr, n: queuedCount })
-        : tx("side.autoErrTip", "{err} 个外部接入异常，点开检查接入状态", { err: intErr });
-      return { text, err: true, title };
-    }
-    const tipParts = [];
-    if (okCount > 0) tipParts.push(tx("side.autoTipConnected", "已连通 {n} 项", { n: okCount }));
-    if (timersCount > 0) tipParts.push(tx("side.autoTipTimers", "{n} 个定时", { n: timersCount }));
-    const summaryTip = tipParts.join(" · ");
-    if (queuedCount > 0) {
-      const title = summaryTip
-        ? tx("side.autoQueuedTipSub", "自动化 · {n} 条消息排队中 · {sub}", { n: queuedCount, sub: summaryTip })
-        : tx("side.autoQueuedTip", "自动化 · {n} 条消息排队中", { n: queuedCount });
-      return { text: tx("side.autoQueued", "排队 {n}", { n: queuedCount }), err: false, queued: true, title };
-    }
-    const idleDetail = summaryTip || tx("side.autoTipIdle", "管理记忆、定时与接入");
-    return { text: "", err: false, title: tx("side.autoTip", "自动化 · {text}", { text: idleDetail }) };
-  }
-
   const RECENT_PLAN_A_N = 3;
   // "" for shells/router; else error|blocked|running|unread|read-done.
   // Auto-retrying workers stay calm ("running") in the sidebar until retries
@@ -247,13 +217,8 @@
   // The tab title and the installed app's badge count what Calico's main chat holds for you: its unread rows (past the
   // read cursor, not read out of order: the Hub's reading) and its to-do queue, a row in both once. The file reader
   // keeps its own title.
-  function syncDocTitleAndBadge() {
-    const todo = activeTodo(), unread = computeUnreadInfo().ids;
-    let needYou = todo.length;
-    if (unread.length) {
-      const queued = new Set(todo.map((p) => p.id));
-      for (const id of unread) if (!queued.has(id) && !isTopicEntryRead(id)) needYou++;
-    }
+  function syncDocTitleAndBadge(unread = mainUnreadIds()) {
+    const needYou = activeTodo().length + unread.length;
     const baseDocTitle = tx("app.title", "Calico");
     const wantDocTitle = needYou > 0 ? `(${needYou}) ${baseDocTitle}` : baseDocTitle;
     if (view !== "file" && document.title !== wantDocTitle) document.title = wantDocTitle;
@@ -268,38 +233,26 @@
       } catch {}
     }
   }
-  function syncNavPendingBadge(allEntries = null) {
-    if (typeof syncGlobalPending === "function") syncGlobalPending();
+  // One unread message per entry, separate from the actionable queue.
+  function mainUnreadIds() {
+    const queued = new Set(activeTodo().map((p) => p.id));
+    return computeUnreadInfo().ids.filter((id) => !queued.has(id) && !isTopicEntryRead(id));
+  }
+  function syncNavPendingBadge() {
+    const unread = mainUnreadIds();
+    if (typeof syncGlobalPending === "function") syncGlobalPending(0, unread);
     const totalPending = unifiedPendingCount();
-    const bCount = todoAskPanes().size;
-    syncDocTitleAndBadge();
-    if (typeof syncNotebookPendingIndicators === "function") syncNotebookPendingIndicators(totalPending, bCount);
-    const unreadCount = totalPending === 0 && view !== "calico" ? computeUnreadInfo(allEntries || chatEntries()).count : 0;
+    syncDocTitleAndBadge(unread);
+    if (typeof syncNotebookPendingIndicators === "function") syncNotebookPendingIndicators(totalPending, todoAskPanes().size);
+    const n = unread.length;
     const np = $("#nav-pending");
     if (!np) return;
-    if (totalPending > 0) {
-      np.hidden = false;
-      np.classList.add("attn");
-      np.classList.remove("unread");
-      setText(np, totalPending > 99 ? "99+" : String(totalPending));
-      const lbl = tx("side.pendingCount", "{n} 条待拍板", { n: totalPending });
-      if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
-    } else if (unreadCount > 0) {
-      np.hidden = false;
-      np.classList.remove("attn");
-      np.classList.add("unread");
-      setText(np, unreadCount > 99 ? "99+" : String(unreadCount));
-      const lbl = tx("side.unreadCount", "{n} 条未读", { n: unreadCount });
-      if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
-    } else {
-      np.hidden = true;
-      np.classList.add("attn");
-      np.classList.remove("unread");
-      setText(np, "");
-      if (np.title !== "") { np.title = ""; np.removeAttribute("aria-label"); }
-    }
-    const railCalicoDot = $("#rail-calico-dot");
-    if (railCalicoDot) railCalicoDot.hidden = !(totalPending > 0 || unreadCount > 0);
+    np.hidden = !n;
+    setText(np, n > 99 ? "99+" : n ? String(n) : "");
+    const label = tx("side.unreadCount", "{n} 条未读", { n });
+    if (np.title !== label) { np.title = label; np.setAttribute("aria-label", label); }
+    const dot = $("#rail-calico-dot");
+    if (dot) dot.hidden = !n && !totalPending;
   }
   function syncNavAct(el, on) {
     if (!el) return;
@@ -310,16 +263,12 @@
   // Toggle active classes + unread badge in place without rebuilding list DOM.
   function syncSideActive(opts = {}) {
     syncNavAct($("#nav-calico"), view === "calico");
-    syncNavAct($("#nav-auto"), view === "auto");
-    // A project page with its row in the shown project tree (07f) is highlighted there instead.
-    syncNavAct($("#nav-projects"), view === "projects" && !(typeof projSideHere === "function" && projSideHere()));
     syncNavAct($("#nav-devices"), view === "devices");
-    syncNavAct($("#nav-prefs"), view === "prefs");
+    syncNavAct($("#nav-prefs"), view === "prefs" || view === "auto");
     syncNavAct($("#rail-calico"), view === "calico");
-    syncNavAct($("#rail-auto"), view === "auto");
     syncNavAct($("#rail-projects"), view === "projects");
     syncNavAct($("#rail-devices"), view === "devices");
-    syncNavAct($("#rail-prefs"), view === "prefs");
+    syncNavAct($("#rail-prefs"), view === "prefs" || view === "auto");
     const wantHref = view === "pane" && current
       ? "#/p/" + encodeURIComponent(current)
       : view === "ext" && extCur
@@ -754,48 +703,9 @@
       : calicoStatus(r.status);
     syncNavCalicoLabel();
     setText($("#nav-calico-sub"), navStText);
-    const intErr = Math.max(0, Number(sup.integrations_summary?.error) || 0) + Math.max(0, Number(sup.plugins_summary?.error) || 0);
-    const autoSub = formatAutoNavSub(sup);
-    const autoSubEl = $("#nav-auto-sub");
-    const hasAutoSub = !!autoSub.text;
-    if (autoSubEl) {
-      setText(autoSubEl, autoSub.text);
-      autoSubEl.hidden = !hasAutoSub;
-      const subTitle = hasAutoSub ? autoSub.title : "";
-      if (autoSubEl.title !== subTitle) autoSubEl.title = subTitle;
-      autoSubEl.classList.toggle("is-err", !!autoSub.err);
-      autoSubEl.classList.toggle("is-queued", !!autoSub.queued);
-      autoSubEl.classList.remove("follow");
-    }
-    const autoRightEl = autoSubEl?.closest?.(".nav-auto-right") || $(".nav-auto-right");
-    if (autoRightEl) autoRightEl.hidden = !hasAutoSub;
-    const autoTip = autoSub.title || tx("side.autoTitle", "自动化 · 接入与定时");
-    for (const el of [$("#nav-auto"), $("#rail-auto")]) {
-      if (el && el.title !== autoTip) el.title = autoTip;
-    }
     const dotCls = "dot " + (outage ? outage.dot : calicoDot(r.status));
     if ($("#nav-calico-dot").className !== dotCls) $("#nav-calico-dot").className = dotCls;
     syncNavPendingBadge(allEntries);
-    // Keep #nav-int-err hidden: error count lives once in #nav-auto-sub to avoid duplicate digits (#t23443).
-    const nie = $("#nav-int-err");
-    if (nie) {
-      nie.hidden = true;
-      setText(nie, "");
-      if (nie.title) nie.title = "";
-    }
-    const hasAutoDot = intErr > 0 || (sup.queued || 0) > 0;
-    const navAutoDot = $("#nav-auto-dot");
-    if (navAutoDot) navAutoDot.hidden = !hasAutoDot;
-    const railAutoDot = $("#rail-auto-dot");
-    if (railAutoDot) railAutoDot.hidden = !hasAutoDot;
-    // Keep #nav-queue hidden: queued count replaces #nav-auto-sub in place (#t17505).
-    const navQueue = $("#nav-queue");
-    if (navQueue) {
-      navQueue.hidden = true;
-      setText(navQueue, "");
-    }
-    const navAutoPills = nie?.closest?.(".nav-auto-pills") || navQueue?.closest?.(".nav-auto-pills") || $(".nav-auto-pills");
-    if (navAutoPills) navAutoPills.hidden = true;
     if (typeof renderSidePluginPages === "function") renderSidePluginPages();
     if (typeof renderHubSwitcher === "function") renderHubSwitcher();
     syncSideActive({ skipBadge: true });

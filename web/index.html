@@ -148,26 +148,29 @@
   <aside class="side is-plan-a">
     <div class="side-full" id="side-full">
       <header class="side-head">
-        <div class="brand-wrap">
-          <button type="button" class="brand-toggle" id="side-toggle-btn" data-toggle-side data-i18n-title="side.collapseKey" data-i18n-aria="side.collapse" title="收起侧栏 (⌘\)" aria-label="收起侧栏" aria-pressed="false">
-            <img class="bt-logo" src="/icon.svg" alt="">
-            <svg class="bt-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
-          </button>
-          <a class="brand-name" href="#/calico" data-i18n-title="side.brandHome" title="回到 Calico 主会话">Calico</a>
+        <div class="main-chat">
+          <a class="nav-calico" id="nav-calico" href="#/calico" data-i18n-title="side.brandHome" title="回到 Calico 主会话">
+            <span class="nav-ico"><img src="/icon.svg" alt=""></span>
+            <span class="name">Calico</span>
+            <span class="nav-st"><span class="dot" id="nav-calico-dot" aria-hidden="true"></span><span id="nav-calico-sub"></span></span>
+          </a>
+          <button type="button" class="count-pill unread" id="nav-pending" aria-haspopup="dialog" aria-controls="global-pending" hidden></button>
         </div>
         <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
           <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
           <span class="hub-trig-lbl" id="hub-switch-lbl"></span>
           <svg class="hub-trig-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8l3 3 3-3"/></svg>
         </button>
+        <button type="button" class="icon-btn" id="side-toggle-btn" data-toggle-side data-i18n-title="side.collapseKey" data-i18n-aria="side.collapse" title="收起侧栏 (⌘ B)" aria-label="收起侧栏" aria-controls="side-full" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+        </button>
       </header>
-
-      <nav class="side-nav" data-i18n-aria="side.primaryNav" aria-label="主导航">
-        <a class="nav-item nav-calico" id="nav-calico" href="#/calico">
-          <span class="nav-ico"><img src="/icon.svg" alt=""></span>
-          <span class="body"><div class="name" data-i18n="side.chatCalico">和 Calico 对话</div><div class="sub nav-st"><span class="dot" id="nav-calico-dot" aria-hidden="true"></span><span id="nav-calico-sub" data-i18n="calico.st.asleep">休眠中</span></div></span>
-          <span class="nav-right"><span class="count-pill attn" id="nav-pending" hidden></span></span>
-        </a>
+      <button type="button" id="gp-button" aria-haspopup="dialog" aria-controls="global-pending" hidden>
+        <span id="gp-summary"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </button>
+      <div id="proj-side-head"></div>
+      <div class="side-scroll">
         <details id="worker-group" open hidden>
           <summary>
             <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="4.5" cy="10" rx="1.7" ry="2.3" transform="rotate(-20 4.5 10)"/><ellipse cx="9.1" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="15" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="19.5" cy="10" rx="1.7" ry="2.3" transform="rotate(20 19.5 10)"/><path d="M6.4 15.4c1.4-1.5 2.6-4.2 5.6-4.2s4.1 2.7 5.6 4.2c2.1 2.6.7 5.6-2.2 5.1-2.4-.5-4.4-.5-6.8 0-2.9.5-4.3-2.5-2.2-5.1Z"/></svg></span>
@@ -176,32 +179,7 @@
           </summary>
           <ul class="list" id="worker-list"></ul>
         </details>
-        <a class="nav-item nav-auto-slim" id="nav-auto" href="#/auto" data-i18n-title="side.autoTitle" title="自动化 · 接入与定时">
-          <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg></span>
-          <span class="body"><div class="name" data-i18n="side.auto">自动化</div></span>
-          <span class="nav-auto-right" hidden>
-            <span class="auto-meta" id="nav-auto-sub" hidden></span>
-            <span class="nav-right nav-auto-pills" hidden><span class="count-pill attn" id="nav-int-err" hidden></span><span class="count-pill" id="nav-queue" hidden></span></span>
-          </span>
-        </a>
-        <div class="nav-proj">
-          <a class="nav-item nav-auto-slim" id="nav-projects" href="#/projects" data-i18n-title="side.projects" title="项目">
-            <span class="nav-ico-lite" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></span>
-            <span class="body"><div class="name" data-i18n="side.projects">项目</div></span>
-          </a>
-          <button type="button" class="nav-proj-add" id="nav-projects-add" data-i18n-title="projects.new" data-i18n-aria="projects.new" title="新建项目" aria-label="新建项目">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
-        </div>
-      </nav>
-
-      <div class="proj-side-switch" id="proj-side-switch" role="group" data-i18n-aria="projects.sideView" aria-label="侧栏视图">
-        <button type="button" data-proj-mode="project" aria-pressed="false" data-i18n="projects.sideByProject">按项目</button>
-        <button type="button" data-proj-mode="status" aria-pressed="true" data-i18n="projects.sideByStatus">按状态</button>
-      </div>
-
-      <div class="side-scroll">
-        <div id="proj-side-tree" hidden></div>
+        <div id="proj-side-tree"></div>
         <details class="group" id="live-group" open>
           <summary data-i18n-lead="side.working">
             <h2 id="live-title">上班喵 <span class="count" id="live-count"></span></h2>
@@ -244,10 +222,6 @@
         </details>
       </div>
 
-      <button type="button" id="gp-button" aria-haspopup="dialog" aria-controls="global-pending" hidden>
-        <span id="gp-summary"></span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg>
-      </button>
       <div class="local-app" id="local-app" hidden>
         <a href="#" id="local-app-open"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M3 8h18M8 21h8"/></svg><span data-i18n="side.openLocalApp">在 Calico app 中打开</span></a>
         <button class="icon-btn" id="local-app-x" data-i18n-title="side.dismissLocalApp" title="不再提示"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -285,10 +259,6 @@
         <a class="sr-btn" id="rail-calico" href="#/calico" data-i18n-title="side.chatCalico" data-i18n-aria="side.chatCalico" title="和 Calico 对话" aria-label="和 Calico 对话">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 20.5l1.4-5.7A8.5 8.5 0 1 1 21 11.5z"/></svg>
           <span class="sr-badge-dot" id="rail-calico-dot" aria-hidden="true" hidden></span>
-        </a>
-        <a class="sr-btn" id="rail-auto" href="#/auto" data-i18n-title="side.autoTitle" data-i18n-aria="side.auto" title="自动化 · 接入与定时" aria-label="自动化">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg>
-          <span class="sr-badge-dot" id="rail-auto-dot" aria-hidden="true" hidden></span>
         </a>
         <a class="sr-btn" id="rail-projects" href="#/projects" data-i18n-title="side.projects" data-i18n-aria="side.projects" title="项目" aria-label="项目">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
@@ -332,6 +302,7 @@
     </header>
     <div id="gp-body">
       <div id="gp-list"></div>
+      <section id="gp-unread" hidden></section>
       <p id="gp-empty" hidden><img src="/calico-nap.svg" alt=""><strong data-i18n="gp.done">已全部处理</strong></p>
     </div>
     <div id="gp-status" role="status"></div>
@@ -576,14 +547,8 @@
     <section class="view" id="v-auto" hidden>
       <header class="d-head">
         <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div class="d-title"><div class="d-name" data-i18n="auto.title">自动化</div></div>
+        <div class="d-title"><div class="d-name" data-i18n="prefs.title">设置</div></div>
       </header>
-      <div class="tabs" id="auto-tabs">
-        <button type="button" role="tab" data-tab="memory" class="on" aria-selected="true" data-i18n="auto.tab.memory">记忆</button>
-        <button type="button" role="tab" data-tab="timers" aria-selected="false" data-i18n="auto.tab.timers">定时</button>
-        <button type="button" role="tab" data-tab="inbox" aria-selected="false" data-i18n="auto.tab.inbox">收件箱</button>
-        <button type="button" role="tab" data-tab="integrations" aria-selected="false" data-i18n="auto.tab.integrations">接入</button>
-      </div>
       <div class="auto-body" id="auto-body"></div>
     </section>
 
@@ -697,6 +662,10 @@
         <button type="button" role="tab" data-prefs-tab="calico" class="on" aria-selected="true" data-i18n="prefs.tab.calico">Calico 与派活</button>
         <button type="button" role="tab" data-prefs-tab="notify" aria-selected="false" data-i18n="prefs.tab.notify">通知与渠道</button>
         <button type="button" role="tab" data-prefs-tab="appearance" aria-selected="false" data-i18n="prefs.tab.appearance">外观与设备</button>
+        <button type="button" role="tab" data-tab="memory" aria-selected="false" data-i18n="auto.tab.memory">记忆</button>
+        <button type="button" role="tab" data-tab="timers" aria-selected="false" data-i18n="auto.tab.timers">定时</button>
+        <button type="button" role="tab" data-tab="inbox" aria-selected="false" data-i18n="auto.tab.inbox">收件箱</button>
+        <button type="button" role="tab" data-tab="integrations" aria-selected="false" data-i18n="auto.tab.integrations">接入</button>
       </div>
       <div class="auto-body" id="prefs-body"></div>
     </section>

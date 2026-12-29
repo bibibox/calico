@@ -27,7 +27,7 @@ assert.ok(cssSrc.includes("--img-bg: #f4f4f2;") && cssSrc.includes("--img-bg: #1
 assert.ok(cssSrc.includes(".thumb img.is-img-loading") && cssSrc.includes(".md-img-btn img.is-img-loading"), "image loading reveal classes must exist");
 
 // 1b) Left sidebar merged Calico icon toggle (#t12988) + zero rail pop-in flicker (#t12984)
-assert.ok(htmlSrc.includes('id="side-toggle-btn"') && htmlSrc.includes('data-toggle-side'), "expanded sidebar top-left Calico icon toggles collapse");
+assert.ok(htmlSrc.includes('id="side-toggle-btn"') && htmlSrc.includes('data-toggle-side'), "expanded sidebar has a collapse control");
 assert.ok(!htmlSrc.includes('id="side-collapse-btn"'), "redundant separate #side-collapse-btn must be removed");
 assert.ok(htmlSrc.includes('id="side-expand-btn"') && htmlSrc.includes('class="sr-btn sr-brand brand-toggle"'), "collapsed rail top-left Calico icon toggles expand at identical coordinates");
 assert.ok(cssSrc.includes(".brand-toggle:hover .bt-ico") && cssSrc.includes(".brand-toggle:hover .bt-logo"), "hover cross-fades Calico icon to linear sidebar icon");
@@ -35,15 +35,15 @@ assert.ok(!cssSrc.includes(".app.side-collapsed .side-rail {\n    display: flex;
 assert.ok(cssSrc.includes(".side.is-side-closing .side-rail") && cssSrc.includes(".app.is-side-opening > .side .side-rail"), "left rail stays dual-mounted during collapse/expand glide");
 
 // 1c) v0.3.11 Sidebar & 54px Rail polish:
-//     - Expanded .side-nav places 自动化 card directly under 和 Calico 对话
+//     - Main chat and its unread indicator share the header
 //     - Expanded .side-foot places wide left device status (flex: 1) + right quotas/prefs icon buttons
-//     - 54px Rail .sr-top order: expand toggle -> 主会话 (#rail-calico + unread dot) -> + -> 自动化
+//     - 54px Rail .sr-top order: expand toggle -> 主会话 (#rail-calico + unread dot) -> projects
 //     - 54px Rail .sr-foot order: 设备 (#rail-devices + 6px bottom-right cutout badge) -> 好友边牧 -> 偏好设置
 //     - #notes-pane anchors to viewport right via --notes-right (independent of --side-w) & deprecated #crew is removed
-const sideNavBlock = htmlSrc.match(/<nav class="side-nav"[^>]*>([\s\S]*?)<\/nav>/);
-assert.ok(sideNavBlock, ".side-nav must exist");
-const sideNavIds = [...sideNavBlock[1].matchAll(/id="(nav-calico|nav-auto)"/g)].map((m) => m[1]);
-assert.deepEqual(sideNavIds, ["nav-calico", "nav-auto"], "expanded .side-nav must keep 和 Calico 对话 followed by 自动化");
+const header = htmlSrc.match(/<header class="side-head">([\s\S]*?)<\/header>/);
+assert.ok(header, "sidebar header must exist");
+assert.deepEqual([...header[1].matchAll(/id="(nav-calico|nav-pending|side-toggle-btn)"/g)].map((m) => m[1]),
+  ["nav-calico", "nav-pending", "side-toggle-btn"], "chat and unread precede collapse");
 const footBlock = htmlSrc.match(/<footer class="side-foot">([\s\S]*?)<\/footer>/);
 const railTopBlock = htmlSrc.match(/<div class="sr-top">([\s\S]*?)<\/div>/);
 const railFootBlock = htmlSrc.match(/<div class="sr-foot">([\s\S]*?)<\/div>\s*<\/nav>/);
@@ -51,8 +51,8 @@ assert.ok(footBlock && railTopBlock && railFootBlock, "expanded side-foot and co
 assert.ok(!footBlock[1].includes('id="nav-auto"'), "expanded side-foot must not contain 自动化");
 const footIds = [...footBlock[1].matchAll(/id="nav-(devices|quota|prefs)"/g)].map((m) => m[1]);
 assert.deepEqual(footIds, ["devices", "quota", "prefs"], "expanded footer order");
-const railTopIds = [...railTopBlock[1].matchAll(/id="(side-expand-btn|rail-calico|rail-new-btn|rail-auto)"/g)].map((m) => m[1]);
-assert.deepEqual(railTopIds, ["side-expand-btn", "rail-calico", "rail-auto"], "54px rail top nav order must be expand toggle, main chat, automation (no global +)");
+const railTopIds = [...railTopBlock[1].matchAll(/id="(side-expand-btn|rail-calico|rail-new-btn|rail-auto|rail-projects)"/g)].map((m) => m[1]);
+assert.deepEqual(railTopIds, ["side-expand-btn", "rail-calico", "rail-projects"], "54px rail top nav order must be expand toggle, main chat, projects (no global +)");
 assert.ok(railTopBlock[1].includes('id="rail-calico" href="#/calico"') && railTopBlock[1].includes('id="rail-calico-dot"'), "54px rail #rail-calico links to #/calico and carries unread dot");
 const railFootIds = [...railFootBlock[1].matchAll(/id="rail-(devices|quota|prefs)"/g)].map((m) => m[1]);
 assert.deepEqual(railFootIds, ["quota", "devices", "prefs"], "collapsed footer order");

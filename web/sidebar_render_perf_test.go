@@ -132,7 +132,7 @@ function buildEnv(tree = false) {
 
   function getEl(sel) {
     if (!bySel.has(sel)) {
-      const el = tree && sel === "#proj-side-tree" ? Object.assign(dom.root(), { hidden: false }) : makeEl(sel);
+      const el = tree && (sel === "#proj-side-tree" || sel === "#proj-side-head") ? Object.assign(dom.root(), { hidden: false }) : makeEl(sel);
       el.parentElement = makeEl(sel + ":parent");
       bySel.set(sel, el);
     }
@@ -232,7 +232,7 @@ function buildEnv(tree = false) {
     "    tagState, peerActions, searchTasksLocal, resolveSuperBusy, blockedAskPendingItems, buildSuperEventItem,\n" +
     "    findWorkerForAgent, findWorkerForPane, title, extSendHint, renderExtHead, archiveForWorker, workerHist, sessionCiteRoute,\n" +
     "    makeMap: (entries) => new Map(entries),\n" +
-    "    projUI, projSideShow, setExtLanded: () => { _lastExtSig = 'landed'; },\n" +
+    "    projUI, setExtLanded: () => { _lastExtSig = 'landed'; },\n" +
     "    setHubs: (h) => { hubs = h; }, remote, staleHubRows, getExt: () => ext, getHist: () => hist,\n" +
     "    connectHub, loadHubs, loadHubList, noteSidAliases, sidAliases,\n" +
     "  };\n})();";
@@ -933,7 +933,6 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   T.setExt([outside]);
   T.setHist([]);
   T.setExtLanded();
-  T.projSideShow("project");
   Object.assign(T.projUI, { list: [{ id: "p1", name: "Alpha" }], sessions: rows });
   const treeEl = getEl("#proj-side-tree");
   const links = new Map([...agents.map((a) => ["#/p/" + encodeURIComponent(a.pane_id), a.session]), ["#/x/" + encodeURIComponent(outside.id), outside.session]]);
@@ -945,16 +944,13 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   const inP1 = (s) => rows.some((r) => r.session === s && r.project === "p1");
   const agree = (why) => {
     const free = (s) => !agents.some((a) => a.session === s && a.status === "blocked");
-    assert.deepEqual(tree().filter(free), status().filter((s) => inP1(s) && free(s)), why + ": the tree keeps 上班喵's order, less its pin");
+    assert.deepEqual(tree().filter((s) => inP1(s) && free(s)), status().filter((s) => inP1(s) && free(s)), why + ": the tree keeps 上班喵's order, less its pin");
   };
   T.renderSessions();
   assert.deepEqual(status(), ["s4", "s2", "s5", "s9", "s1", "s6", "s3"], "上班喵: the question pinned, then by last send, else start");
-  assert.deepEqual(tree(), ["s2", "s5", "s1", "s6"], "the tree: its first four on duty");
-  const p1Row = treeEl.innerHTML.match(/<div class="ps-row[^"]*"><a class="ps-main" href="#\/projects\/p1"[\s\S]*?<\/a>/)?.[0] || "";
-  assert.ok(treeEl.innerHTML.includes("展开其余 2 个") && p1Row.includes('class="dot blocked"'), "the hidden question dots the project's row");
-  assert.ok(hrefIds(getEl("#recent-list").innerHTML).includes("q7:p1") && treeEl.innerHTML.includes("下班喵 1 "), "off duty: 下班喵 in both");
-  treeEl.fire("click", { target: treeEl.querySelector('[data-ps-a="e"][data-ps="p1"]'), preventDefault() {}, stopPropagation() {} });
-  assert.deepEqual(tree(), ["s2", "s5", "s1", "s6", "s3", "s4"], "展开其余: all on duty, the question in its place");
+  assert.deepEqual(tree(), ["s2", "s5", "s1", "s6", "s3", "s4", "s9"], "all active sessions, uncategorized last");
+  assert.ok(treeEl.innerHTML.includes('class="dot blocked"'), "the question keeps its status");
+  assert.ok(hrefIds(getEl("#recent-list").innerHTML).includes("q7:p1") && treeEl.innerHTML.includes("下班喵 1 "), "off duty in both lists");
   agree("first paint");
 
   agents[2].sent_at = ts(1);
@@ -971,7 +967,7 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
 
   agents[3].status = "working";
   T.renderSessions();
-  assert.deepEqual(tree(), status().filter(inP1), "answered: one order in both");
+  assert.deepEqual(tree().filter(inP1), status().filter(inP1), "answered: one order in both");
 }
 
 // One conversation, one row under one key (its sid on its Hub), whichever lists bring it in: its pane, else its outside

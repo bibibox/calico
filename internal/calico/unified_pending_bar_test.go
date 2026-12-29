@@ -14,7 +14,7 @@ import (
 //  2. Unified single number: blocked terminal approvals join #pending-bar
 //     at rank 0 (ahead of irreversible opt > reversible opt > check; pinned stays
 //     independent), stream-tail .needs cards are gone, sidebar #live-count drops "N 等你",
-//     and document.title / PWA badge / #nav-pending / #pending-bar / Notebook
+//     and document.title / PWA badge / #gp-badge / #pending-bar / Notebook
 //     all reflect the exact same count.
 //  3. Focused context-jump UX: batch apply-recommended bar & inline opt/note clutter
 //     are removed so users click a pending row to jump cleanly to original context
@@ -307,7 +307,7 @@ async function runSuite(label, appSrc) {
   T.setState(hubState);
   assert.equal(sandbox.document.title, "(5) Calico", label + ": title shows unified 5");
   assert.deepEqual(badgeCalls[badgeCalls.length - 1], ["set", 5], label + ": PWA app badge shows unified 5");
-  assert.equal(getEl("#nav-pending").textContent, "5", label + ": sidebar Calico capsule shows unified 5");
+  assert.equal(getEl("#gp-badge").textContent, "5", label + ": sidebar message counter shows unified 5");
   assert.ok(!getEl("#live-count").textContent.includes("等你"), label + ": sidebar working count removes duplicate 等你 suffix");
   assert.ok(!threadEl.innerHTML.includes('class="needs"'), label + ": main stream no longer pins duplicate .needs approval cards");
   assert.ok(getEl("#pending-bar").innerHTML.includes('class="pending-count">5<'), label + ": bottom pending bar shows unified 5");

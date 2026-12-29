@@ -1589,7 +1589,7 @@ assert.ok(!htmlSrc.includes('id="rail-quota-dot"'), "#rail-quota-dot corner badg
 assert.ok(!jsSrc.includes("nav-quota-dot") && !jsSrc.includes("rail-quota-dot"), "web/quota.js must no longer read or write the removed quota corner dots");
 assert.ok(!cssSrc.includes("sf-quota-btn .sf-badge-dot") && !cssSrc.includes("sr-quota-btn .sr-badge-dot"), "web/quota.css must drop the quota-specific corner-dot rules");
 assert.ok(appCssSrc.includes(".sr-badge-dot {"), "rail badge dots must remain styled");
-assert.ok(htmlSrc.includes('id="rail-auto-dot"') && htmlSrc.includes('id="rail-calico-dot"'), "automation and chat badges must remain");
+assert.ok(htmlSrc.includes('id="gp-badge"') && htmlSrc.includes('id="rail-calico-dot"'), "global and chat badges must remain");
 
 // Mobile scrim pure-GPU opacity & zero-click-through CSS contracts
 const scrimRuleMatch = cssSrc.match(/\.quota-scrim\s*\{[^}]*\}/);
