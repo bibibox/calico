@@ -2353,6 +2353,20 @@
     if (via === "app") return tx("ext.viaCodexApp", "经 Codex App 送达");
     return via === "daemon" || via === "bg" ? tx("ext.viaCodexBg", "经 Codex 后台送达") : "";
   }
+  // An unlisted session reference supplies no trusted directory. The Hub's project
+  // list matches it by kind, machine and full session id and can land after the log.
+  function outsideReplySession() {
+    const row = fileContextSession();
+    if (!extCur?.startsWith("s:") || !row) return row;
+    // While an archive moves between lists, keep the preview, never review rights.
+    const last = $("#x-thread")?._replySession;
+    return replyProjectSession(row) || (last?.page === extCur && projSessKey(last.row) === projSessKey(row) ? last.row : null);
+  }
+  function syncReplyReference(th) {
+    if (!th?._msgs?.length) return;
+    const row = outsideReplySession();
+    if (th._threadCwd !== (row?.cwd || "") || th._threadMachine !== (row ? machineOfPane(row) : undefined)) th._redraw?.();
+  }
   function renderExtHead(gone) {
     extWorking(gone);
     syncQuotaContext();
@@ -2367,9 +2381,8 @@
     syncRemindBell($("#x-remind"), extRemindSrc());
     syncExtArchive();
     const e = ext.find((x) => x.id === extCur);
-    // The transcript can arrive before its directory is listed.
-    const th = $("#x-thread");
-    if (th?._msgs?.length && th._threadCwd !== (e?.cwd || "")) th._redraw?.();
+    // The transcript can arrive before its machine and directory are listed.
+    syncReplyReference($("#x-thread"));
     if (!e) {
       $("#x-status").textContent = gone ? tx("st.gone", "已退出") : tx("ext.connectingMachine", "正在连接那台电脑…");
       $("#x-status").className = "status " + (gone ? "ended" : "unknown");

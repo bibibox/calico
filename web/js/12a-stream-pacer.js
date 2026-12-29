@@ -395,7 +395,7 @@
     const lg = target.turn;
     const segs = lg.segments || [];
     parts.push(lg.id, lg.status, lg.user ? `${lg.user.index}:${String(lg.user.msg.text || "").length}` : "");
-    parts.push(String(segs.length), target.segKey, target.msg.phase || "", lg.cardSig || ""); // cardSig: turnCards (12f)
+    parts.push(String(segs.length), target.segKey, target.msg.phase || "", target.msg.status || "", lg.cardSig || ""); // cardSig: turnCards (12f)
     for (let i = 0; i < segs.length - 1; i++) {
       const s = segs[i];
       parts.push(`${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.steps ? s.steps.length : 1}`);
@@ -456,6 +456,7 @@
       text: target.text,
       basePath,
       isFirstSeen,
+      hasOutput: target.text.includes("](") && !!assistantEl.querySelector?.(".reply-output"),
       writing: target.msg.status === "running", // the hub's word: not in the log yet
     };
     el._streamMeta = meta;
@@ -713,6 +714,7 @@
     }
 
     meta.text = targetText;
+    meta.hasOutput = false;
     meta.writing = target.msg.status === "running";
     el._sig = "";
     el._dataSigAll = "";
@@ -755,7 +757,7 @@
     if ((typeof document !== "undefined" && !!document.hidden) || prefersReducedMotion() || typeof requestAnimationFrame !== "function") return false;
 
     const meta = el._streamMeta;
-    if (!meta || !meta.isFirstSeen) return false;
+    if (!meta || !meta.isFirstSeen || meta.hasOutput) return false;
     const assistantEl = meta.assistantEl;
     if (!assistantEl || assistantEl.isConnected === false) return false;
 

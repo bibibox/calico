@@ -21,7 +21,7 @@
     file: PLK_ART.doc,
   };
   const PO_PIN_SVG = plkSvg("M9 3h6l-1 7 4 4v1H6v-1l4-4-1-7M7 3h10m-5 12v6");
-  const poPath = () => "/api/super/projects/" + encodeURIComponent(po.pid) + "/artifacts";
+  const poPath = (pid = po.pid) => "/api/super/projects/" + encodeURIComponent(pid) + "/artifacts";
   // A scheme makes it an address (C:\ is a drive, a path poCheck refuses); anything else is a file path.
   const poIsUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[a-z]:[\\/]/i.test(s);
   const poName = (x) => x.title || x.url || paBase(x.path);

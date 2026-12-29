@@ -2355,6 +2355,7 @@
     if (next !== "pane" || id !== current) disarmInterrupt("detail");
     // extCur is set here, before the sidebar sync below, so the session row highlights and pins now.
     view = next; current = next === "ext" ? null : id; extCur = next === "ext" ? id : null;
+    if (typeof syncReplyOutputRoute === "function") syncReplyOutputRoute();
     if (prevView === "projects" && next !== "projects" && typeof projSideSync === "function") projSideSync();
     if (typeof syncSplitRoute === "function") syncSplitRoute();
     // Opening a pane settles its unread-done / error cue across devices.

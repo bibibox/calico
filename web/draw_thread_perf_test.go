@@ -452,6 +452,8 @@ function createHarness() {
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
+    "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyOutputReviews(); },",
+    "    setHist: (rows) => { hist = rows; },",
     "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
@@ -523,6 +525,7 @@ function createHarness() {
   H.T.renderHead();
   H.flushRAF(2);
   assert.ok(el.innerHTML.includes('data-path="/tmp/project/preview.html"'), "resolve from the directory itself");
+  assert.ok(!el.innerHTML.includes("data-output-path"), "a streamed link can still turn into an inline reference");
   H.T.resetRenderCalls();
   es.emit("patch", { base: 0, from: 0, pos: 1, append_text: "\n\n![预览](./preview.png)" });
   H.flushRAF(60);
@@ -535,8 +538,55 @@ function createHarness() {
   setPane("/tmp/final", "idle");
   H.T.renderHead();
   H.flushRAF(2);
-  assert.ok(el.innerHTML.includes('data-path="/tmp/final/preview.html"'), "same reply in another directory must not reuse stale links");
+  assert.ok(el.innerHTML.includes('data-output-path="/tmp/final/preview.html"'), "the settled HTML card must not reuse a stale directory");
+  assert.ok(el.innerHTML.includes('data-output-path="/tmp/final/preview.png"'), "the streamed image settles into a reviewable card");
+  const preview = el.querySelector(".reply-output");
+  assert.ok(preview);
+  // Even a same-parent insertBefore detaches an iframe's document and starts a new load.
+  const turn = preview.closest(".turn"), removeChild = turn.removeChild;
+  turn.removeChild = (child) => {
+    assert.ok(!child.contains(preview), "do not reinsert the live preview while dropping obsolete actions");
+    return removeChild(child);
+  };
+  setPane("/tmp/final", "working");
+  H.T.renderHead();
+  H.flushRAF(4);
+  assert.equal(el.querySelector(".reply-output"), preview, "waking up must preserve the interactive preview before a new message arrives");
+  const partial = { kind: "assistant", turn_id: "t2", text: "[new](new.html)", status: "running" };
+  es.emit("patch", { base: 0, from: 2, msgs: [{ kind: "user", turn_id: "t2", text: "more" }, partial] });
+  H.flushRAF(60);
+  assert.ok(!el.innerHTML.includes('data-output-path="/tmp/final/new.html"'), "a line being written might still become an inline citation");
+  es.emit("patch", { base: 0, from: 3, msgs: [{ ...partial, status: "", phase: "final" }] });
+  H.flushRAF(60);
+  assert.ok(el.innerHTML.includes('data-output-path="/tmp/final/new.html"'), "a final reply settles while the session continues working");
+  const last = el.querySelectorAll(".reply-output").at(-1);
+  H.T.setState({ agents: [] });
+  H.T.renderHead();
+  H.flushRAF(4);
+  assert.equal(el.querySelectorAll(".reply-output").at(-1), last, "the ended pane preserves the same interactive card");
+  assert.equal(el.querySelector(".reply-output"), preview, "the old preview survived a new turn and the end of the pane");
+  turn.removeChild = removeChild;
   H.T.closeStream();
+  H.T.setView("pane", "p2");
+  H.T.drawThread([{ kind: "assistant", text: "[other](/tmp/final/new.html)" }], el);
+  assert.ok(!el.innerHTML.includes("data-output-path"), "an unlisted pane cannot inherit another pane's source");
+}
+
+// A1, A2, B -> B, C: B keeps its preview as C takes A2's former number.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setView("pane", "p1");
+  H.T.setState({ agents: [{ pane_id: "p1", kind: "claude", name: "dev", is_agent: true, status: "idle" }] });
+  const say = { kind: "assistant", turn_id: "t", text: "[report](/work/report.html)", started_at: 10, phase: "final" };
+  const notes = [1, 2].map(n => ({ ...say, started_at: n, phase: "interim", text: "checking " + n }));
+  H.T.drawThread(H.T.applyPatch(el, { base: 0, from: 0, msgs: [...notes, say] }), el);
+  const preview = el.querySelector(".reply-output"), turn = preview.closest(".turn"), remove = turn.removeChild;
+  turn.removeChild = (child) => { assert.ok(!child.contains(preview), "renumbering never detaches the iframe"); return remove(child); };
+  H.T.drawThread(H.T.applyPatch(el, { base: 2, from: 3, msgs: [{ ...say, started_at: 20, text: "later" }] }), el);
+  assert.equal(el.querySelector(".reply-output"), preview);
+  assert.equal(preview.closest(".assistant"), turn.firstElementChild);
+  assert.deepEqual(turn.children.map(c => c.dataset.segKey), ["rep:0", "acts:rep:0", "rep:1", "acts:rep:1"]);
+  assert.equal(turn.children[2].textContent, "later");
 }
 
 // ─── 1. dataSigAll short-circuit & main-path incremental turn skip ───
@@ -1074,9 +1124,55 @@ function createHarness() {
   H.flushRAF(1);
   assert.ok(x.textContent.includes("report") && !x.innerHTML.includes("html-link"), "no directory listed yet");
   H.T.listExternal([{ id: "x1", kind: "codex", cwd: "/tmp/external" }]);
-  assert.ok(x.innerHTML.includes('data-path="/tmp/external/report.html"'), "late listing resolves the existing reply");
+  assert.ok(x.innerHTML.includes('data-output-path="/tmp/external/report.html"'), "late listing resolves the existing reply");
+  H.T.listExternal([{ id: "x1", kind: "codex", cwd: "/tmp/external", machine: "remote" }]);
+  assert.ok(x.innerHTML.includes('data-output-machine="remote"'), "a machine change must redraw the same path");
+  const card = x.querySelector(".reply-output");
+  H.T.listExternal([]);
+  x._redraw();
+  assert.equal(x.querySelector(".reply-output"), card, "the transcript outlives its external listing");
   H.T.closeExt();
   assert.equal(esX.readyState, 2);
+}
+
+// Older project sessions are opened by reference. Only the matching Hub row can authorize a preview.
+{
+  const H = createHarness(), x = H.getEl("#x-thread");
+  H.T.setView("ext");
+  H.T.setExtCur("s:claude/older@desk?cwd=/untrusted");
+  x._live = H.T.endedLiveCtx;
+  x._msgs = [{ kind: "assistant", text: "[page](./page.html)\n[shot](/work/shot.png)" }];
+  x._redraw = () => H.T.drawThread(x._msgs, x);
+  x._redraw();
+  assert.ok(!x.innerHTML.includes("data-output-path"), "a link alone cannot trigger file reads");
+  const row = { session: "older", kind: "claude", project: "p", sid: "s", cwd: "/verified", machine: "other" };
+  H.T.listProjectRows([row]);
+  assert.ok(!x.innerHTML.includes("data-output-path"), "same native id on another device");
+  H.T.listProjectRows([{ ...row, machine: "desk" }]);
+  assert.ok(x.innerHTML.includes('data-output-path="/verified/page.html"'));
+  assert.equal(x.querySelectorAll(".reply-output").length, 2);
+  assert.ok(x.innerHTML.includes('data-output-machine="desk"') && !x.innerHTML.includes("/untrusted"));
+  const page = x.querySelector(".reply-output");
+  H.T.listProjectRows([]);
+  assert.equal(x.querySelector(".reply-output"), page, "keep the preview between an archive and the next listing");
+  H.T.listProjectRows([], [{ ...row, machine: "desk", archived: true }]);
+  assert.equal(x.querySelector(".reply-output"), page);
+  H.T.setExtCur("s:claude/older@other?cwd=/untrusted");
+  x._redraw();
+  assert.ok(!x.innerHTML.includes("data-output-path"), "an archived reference is machine-specific");
+  H.T.listProjectRows([], [{ ...row, archived: true }]);
+  assert.ok(x.innerHTML.includes('data-output-path="/verified/page.html" data-output-machine="other"'));
+  H.T.setExtCur("h:ended");
+  H.T.setHist([{ ...row, id: "ended", cwd: "/history" }]);
+  x._redraw();
+  const ended = x.querySelector(".reply-output");
+  assert.equal(ended.dataset.outputPath, "/history/page.html");
+  H.T.setHist([]);
+  x._redraw();
+  assert.equal(x.querySelector(".reply-output"), ended, "same history record after removal");
+  H.T.setExtCur("ended");
+  x._redraw();
+  assert.ok(!x.innerHTML.includes("data-output-path"), "an external id cannot inherit a history record");
 }
 
 // ─── 5. Pane chat time + copy bars: agent #thread only, copy reads the latest msgs ───

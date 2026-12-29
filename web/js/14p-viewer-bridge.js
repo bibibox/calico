@@ -10,4 +10,5 @@
     pushDrawerHistoryDepth, restoreSimpleScroll, routeReq, serializeSvgForExport, showFilePane, showLogin,
     supportsTopLayerExit, syncActiveFileMarks, syncElVH, thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth,
     triggerBlobDownload, tx, VIDEO_EXT, viewScroller, wideFileHash,
+    kb, paBase, porButton, porCurrent, porDlg, porLabel, porTime, projTitle,
   } = __H.fn;

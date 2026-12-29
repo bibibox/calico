@@ -41,6 +41,8 @@
         s = s.slice(end + 1);
       }
     }
+    const output = /^\u0006(\d+)\u0007([^\u0007]*)\u0007/.exec(s);
+    if (output) return { rawKey: s.slice(output[0].length), opts: { basePath, output: { at: +output[1], machine: output[2] } } };
     const baseOpts = basePath ? { basePath } : null;
     if (!s.startsWith("\u0002")) return { rawKey: s, opts: baseOpts };
     const rest = s.slice(1);
@@ -81,7 +83,9 @@
     const basePath = opts && typeof opts.basePath === "string" ? opts.basePath.trim() : "";
     const exArr = includePathImages && opts?.excludePathImages?.size ? [...opts.excludePathImages].sort() : null;
     const basePrefix = basePath ? "\u0004" + basePath + "\u0005" : "";
-    const key = basePrefix + (includePathImages
+    const key = basePrefix + (opts?.output
+      ? "\u0006" + opts.output.at + "\u0007" + opts.output.machine + "\u0007" + rawKey
+      : includePathImages
       ? (exArr ? "\u0002" + exArr.join("\u001f") + "\u0003" + rawKey : "\u0002" + rawKey)
       : rawKey);
     let out = mdCache.get(key);
@@ -2518,6 +2522,7 @@
   }
   function disposeHtmlCardRec(rec) {
     if (!rec) return;
+    rec.detach?.();
     clearTimeout(rec.revealFallbackTimer);
     clearTimeout(rec.heightRevealTimer);
     clearTimeout(rec.settleTimer);
@@ -2602,12 +2607,16 @@
     const mountSeq = (card._rvMountSeq = (card._rvMountSeq || 0) + 1);
     card.dataset.rvMounting = hash;
     const allowDefer = !force && card.dataset.rvRevealed !== "1";
+    let frameOutput;
     let rawHtml = "";
     let title = card.dataset.rvTitle || tx("file.htmlPreviewTitle", "HTML 预览");
     if (kind === "html-file") {
       const path = card.dataset.rvPath || "";
+      const machine = card.dataset.outputMachine;
+      const output = machine !== undefined;
       title = baseFileName(path);
-      if (allowDefer) {
+      if (output && !force) hydrateReplyOutputReview(card);
+      if (allowDefer && !output) {
         const knownDef = htmlFileDeferredSizes.get(path);
         if (knownDef > HTML_LARGE_INLINE_BYTES) {
           deferLargeHtmlCard(card, stage, title, knownDef);
@@ -2624,7 +2633,9 @@
         }
       }
       try {
-        const hf = await getCachedHtmlFile(path, allowDefer ? { maxAutoBytes: HTML_LARGE_INLINE_BYTES } : null);
+        // A reply belongs to one machine. Never reuse another session's path-only cache.
+        const limits = allowDefer ? { maxAutoBytes: HTML_LARGE_INLINE_BYTES } : null;
+        const hf = output ? await fetchHtmlFile(path, [machine], EXACT_QS, limits) : await getCachedHtmlFile(path, limits);
         if (!card.isConnected || card._rvMountSeq !== mountSeq) {
           if (card.dataset.rvMounting === hash) delete card.dataset.rvMounting;
           return;
@@ -2645,11 +2656,16 @@
         }
         const fileSize = Math.max(hf.size || 0, hf.htmlText.length);
         if (allowDefer && fileSize > HTML_LARGE_INLINE_BYTES) {
-          rememberDeferredHtmlSize(path, fileSize);
+          if (!output) rememberDeferredHtmlSize(path, fileSize);
           deferLargeHtmlCard(card, stage, title, fileSize);
           return;
         }
         rawHtml = hf.htmlText;
+        // Apply the same isolation as the project review, including its network and navigation restrictions.
+        if (output) {
+          frameOutput = (await ensureAppViewerLoaded()).porFrame;
+          if (!frameOutput) throw new Error(tx("rv.htmlLoadErr", "加载 HTML 预览失败"));
+        }
       } catch (err) {
         if (!card.isConnected || card._rvMountSeq !== mountSeq) {
           if (card.dataset.rvMounting === hash) delete card.dataset.rvMounting;
@@ -2794,11 +2810,13 @@
       rec.revealFallbackTimer = 0;
       triggerReveal();
     }, 2400);
-    iframe.srcdoc = buildSandboxedCardSrcdoc(rawHtml, {
+    const srcdoc = buildSandboxedCardSrcdoc(rawHtml, {
       frameId, token,
       isFragment: kind === "html-code",
       isDark: curTheme === "dark",
     });
+    if (frameOutput) rec.detach = frameOutput(iframe, srcdoc);
+    else iframe.srcdoc = srcdoc;
     card.dataset.rvMountedHash = hash;
     delete card.dataset.rvMounting;
   }
@@ -2967,11 +2985,33 @@
       }
     });
   }
+  async function mountReplyImage(card) {
+    hydrateReplyOutputReview(card);
+    const { outputPath: path, outputMachine: machine } = card.dataset;
+    const stage = card.querySelector(".reply-output-image");
+    try {
+      const f = await fetchFile(path, machine, EXACT_QS, { thumbW: thumbRequestWidth() * 2 });
+      if (!card.isConnected) return;
+      if (f?.kind !== "image") throw new Error();
+      const img = new Image();
+      img.alt = card.getAttribute("aria-label");
+      img.src = URL.createObjectURL(new Blob([f.blob], { type: f.thumbMime || imgMime(path) }));
+      try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
+      if (card.isConnected) withCalicoStreamScrollAnchor(card, () => {
+        stage.replaceChildren(img);
+        card.classList.remove("is-pending");
+      });
+    } catch {
+      stage.textContent = tx("lb.loadErr", "这张图片加载失败了。");
+      card.classList.remove("is-pending");
+    }
+  }
   function activateRichCard(card) {
     if (!card || !card.isConnected) return;
     const kind = card.dataset?.rvKind;
     if (kind === "mermaid") renderMermaidCard(card);
     else if (kind === "svg") renderSvgCard(card);
+    else if (kind === "image-file") mountReplyImage(card);
     else if (kind === "html-file" || kind === "html-code") mountHtmlCard(card);
   }
   const rvRootObservers = typeof WeakMap === "function" ? new WeakMap() : null;
@@ -3196,6 +3236,7 @@
           continue;
         }
         if (card.dataset.rvDeferredHash === hash && card.classList?.contains("is-deferred")) {
+          if (card.dataset.outputPath && !card.dataset.reviewSeen) hydrateReplyOutputReview(card);
           card.dataset.rvWatched = "1";
           continue;
         }
@@ -3545,7 +3586,32 @@
     const { html: rowsHtml, layoutSig, width } = buildJustifiedRowsHtml(visible, renderMdTile, "md", "div");
     return `<div class="md-gallery ${sizeCls}" data-count="${n}" data-justified="1" data-gal-kind="md" data-gal-w="${width}" data-gal-layout="${esc(layoutSig)}" role="group" aria-label="${esc(tx("md.galleryAria", "图片画廊（{n} 张）", { n }))}">${rowsHtml}${hiddenHtml}</div>`;
   }
-  const MD_IMG_TOKEN_RE = /!\[([^\]\n]*)\]\((?:(https?:\/\/(?:[^()\s"]|\([^()\s"]*\))+)|(&lt;(?:(?!&gt;)[^\n])+&gt;|(?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:&quot;(?:(?!&quot;)[^\n])*&quot;|&#39;(?:(?!&#39;)[^\n])*&#39;))?\)/g;
+  const MD_MEDIA_LINK = /\[([^\]\n]*)\]\((?:(https?:\/\/(?:[^()\s"]|\([^()\s"]*\))+)|(&lt;(?:(?!&gt;)[^\n])+&gt;|(?:[^()\s]|\([^()\s]*\))+))(?:\s+(?:&quot;(?:(?!&quot;)[^\n])*&quot;|&#39;(?:(?!&#39;)[^\n])*&#39;))?\)/;
+  const MD_IMG_TOKEN_RE = new RegExp("!" + MD_MEDIA_LINK.source, "g");
+  const MD_OUTPUT_LINE = new RegExp("^" + MD_MEDIA_LINK.source + "$");
+  function parseReplyOutputLine(line, basePath) {
+    const m = MD_OUTPUT_LINE.exec(line.trim());
+    if (!m?.[3] || /[?#]/.test(unesc(m[3]))) return null;
+    const parsed = parseLocalLinkTarget(unesc(m[3]), { allowRelative: !!basePath });
+    if (!parsed || parsed.line || parsed.path.startsWith("//")) return null;
+    const path = normalizeLocalPath(parsed.path, basePath);
+    return path && (IMG_EXT.test(path) || HTML_EXT.test(path)) ? { path, alt: unesc(m[1]) } : null;
+  }
+  function renderReplyOutput({ path, alt }, { machine, at }) {
+    const html = HTML_EXT.test(path), label = stripThreadMarkdownLine(alt) || baseFileName(path);
+    const hash = richVisualHash(JSON.stringify([machine, path, at, label]));
+    const open = esc(html ? tx("file.snapOpenDrawer", "在抽屉打开") : tx("file.viewImg", "查看大图"));
+    const newWin = esc(tx("file.snapOpenNewWin", "在新窗口打开"));
+    const loading = esc(tx("file.snapLoading", "加载预览中…"));
+    const stage = html
+      ? `<div class="rv-html-stage" data-rv-stage><div class="rv-html-skeleton" aria-hidden="true"><span>${loading}</span></div></div>`
+      : `<button type="button" class="reply-output-image" data-output-open aria-label="${open}">${loading}</button>`;
+    return `<section class="rv-card reply-output${html ? " rv-html-card" : ""} is-pending" data-rv-kind="${html ? "html-file" : "image-file"}" data-rv-hash="${hash}" data-rv-path="${esc(path)}" data-output-path="${esc(path)}" data-output-machine="${esc(machine)}" data-output-at="${at}" aria-label="${esc(label)}">${stage}`
+      + `<div class="reply-output-foot"><button type="button" class="reply-output-name" data-output-open title="${esc(path)}">${esc(label)}</button>`
+      + `<span class="reply-output-review" hidden></span>`
+      + `<button type="button" class="rv-ico" data-output-open title="${open}" aria-label="${open}">${html ? ICON_RV_DRAWER : ICON_RV_EXPAND}</button>`
+      + `<a class="rv-ico" href="${esc(wideFileHash(path, machine, true))}" target="_blank" rel="noopener noreferrer" title="${newWin}" aria-label="${newWin}">${ICON_RV_NEWWIN}</a></div></section>`;
+  }
   function parseImageOnlyLine(escapedLine, basePath = "") {
     const trimmed = String(escapedLine || "").trim();
     if (!trimmed || !trimmed.includes("![")) return null;
@@ -4042,6 +4108,14 @@
         const imgItems = !(list && list.kind === "tree" && !para.length && imgLineIndent >= 2 && findContOwner(imgLineIndent, false) >= 0)
           ? parseImageOnlyLine(line, basePath)
           : null;
+        if (opts?.output && !depth && imgLineIndent < 2) {
+          const output = imgItems?.length === 1 && imgItems[0].path ? imgItems[0] : parseReplyOutputLine(line, basePath);
+          if (output) {
+            flushPara(); flushList(); flushGallery();
+            out.push(renderReplyOutput(output, opts.output));
+            continue;
+          }
+        }
         if (imgItems) {
           flushPara(); flushList();
           for (const it of imgItems) {

@@ -13,6 +13,7 @@
   }
   function resetChat(opts = null) {
     const th = $("#thread");
+    th._replySession = null;
     cancelChatDraw(th);
     clearStartupFallback(th);
     stopTlLiveTicker(th);
@@ -2062,6 +2063,7 @@
   }
   const SKELETON = `<div class="thread-skel" aria-label="Loading">${["user", "a", "a short", "tools", "user short", "a", "a short"].map((c) => `<div class="sk ${c}"></div>`).join("")}</div>`;
   function primeThread(el, key) {
+    el._replySession = null;
     el._sig = ""; el._dataSigAll = ""; el._blocks = null; el._turnIds = null; el._turnDataSigs = null; el._turnRunFlags = null; el._turnContentKeys = null; el._renderedCacheKey = ""; el._fresh = true;
     const ec = getThreadEarlierCache(key);
     const got = (ec?.msgs?.length ? ec.msgs : null) || (key && threadCache.get(key));

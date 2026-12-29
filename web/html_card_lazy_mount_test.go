@@ -42,6 +42,7 @@ function verifyBundle(label, appSrc, cssSrc) {
 
   const expose = [
     "  globalThis.__H = {",
+    "    md, hubs, mountAppViewerIfRegistered,",
     "    observeRichVisuals,",
     "    mountHtmlCard,",
     "    disposeHtmlCard,",
@@ -264,6 +265,11 @@ function verifyBundle(label, appSrc, cssSrc) {
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
     fetch: async (url) => {
       fetchCalls.push(String(url));
+      if (String(url).includes("as=image")) return {
+        ok: true, status: 200,
+        headers: { get: (k) => k === "X-File-Kind" ? "image" : null },
+        blob: async () => new Blob(["image"]),
+      };
       if (String(url).includes("big-report.html")) {
         return {
           ok: true, status: 200,
@@ -306,6 +312,8 @@ function verifyBundle(label, appSrc, cssSrc) {
   vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
   vm.runInContext(injected, ctx, { filename: label + "/app.js" });
+  vm.runInContext(bundle.readWebAppViewerJS("."), ctx, { filename: label + "/app-viewer.js" });
+  ctx.__H.mountAppViewerIfRegistered();
   bootDone = true;
   const H = ctx.__H;
 
@@ -409,6 +417,63 @@ function verifyBundle(label, appSrc, cssSrc) {
     viewer.dispatch("scrollend");
     await new Promise((r) => setImmediate(r));
     assert.ok(small.stage.querySelector("iframe"), label + ": small html-file mounts automatically on scrollend");
+
+    // Only standalone local links in a completed personal reply become previews.
+    const opts = { basePath: "/work/_", output: { machine: "desktop", at: 12345 } };
+    const src = "前文\n[**点击打开 HTML，体验六种待处理样式**](/work/report.html)\n[查看六款对比截图](./图%20一.png)\n后文";
+    const reply = H.md(src, opts);
+    assert.match(reply, /前文.*data-output-path="\/work\/report.html".*>点击打开 HTML，体验六种待处理样式<.*data-output-path="\/work\/图 一.png".*>查看六款对比截图<.*后文/s);
+    assert.equal(reply.match(/data-output-at="12345"/g).length, 2);
+    assert.equal(reply.match(/class="reply-output-review" hidden/g).length, 2);
+    assert.match(reply, /#\/file\?path=%2Fwork%2Freport\.html&amp;machine=desktop&amp;exact=1/);
+    assert.match(H.md(src, { ...opts, output: { machine: "laptop", at: 23456 } }), /data-output-machine="laptop" data-output-at="23456"/);
+    assert.doesNotMatch(H.md(src, { basePath: opts.basePath }), /data-output-path/);
+    assert.match(H.md("![图](a.png)", opts), /data-output-path="\/work\/a.png"/);
+    const separate = "![a](a.png)\n![b](b.png)\n\n![c](c.png)";
+    assert.equal(H.md(separate, opts).match(/data-output-machine="desktop"/g).length, 3);
+    assert.match(H.md(separate, { basePath: opts.basePath }), /class="md-gallery /);
+    assert.match(H.md("![a](a.png) ![b](b.png)", opts), /class="md-gallery /);
+    for (const s of [
+      "看[图](a.png)", "[图](a.png) 在此", "[文件](x.pdf)", "[站](https://site/a.html)", "[站](//site/a.png)",
+      "[行](a.html#L2)", "[行](a.html:4)", "\x60[图](a.png)\x60", "\x60\x60\x60md\n[图](a.png)\n\x60\x60\x60",
+      "| 文件 |\n| --- |\n| [图](a.png) |"
+    ]) assert.doesNotMatch(H.md(s, opts), /data-output-path/, s);
+
+    // A path-only cache hit on another machine must never supply a reply's HTML.
+    const output = makeFileCard("~/reports/small-card.html", "h-peer");
+    output.card.dataset.outputMachine = "dev!peer";
+    H.hubs.push({ key: "peer", url: "https://peer", token: "test" });
+    viewer.appendChild(output.card);
+    const before = fetchCalls.length;
+    H.observeRichVisuals(viewer);
+    assert.equal(fetchCalls.length, before);
+    fileIO.emit(output.card, true);
+    advance(200);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(fetchCalls.length, before + 1);
+    const request = new URL(fetchCalls.at(-1));
+    assert.equal(request.origin, "https://peer");
+    assert.equal(request.searchParams.get("machine"), "dev");
+    assert.equal(request.searchParams.get("exact"), "1");
+    const frame = output.stage.querySelector("iframe");
+    assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
+    assert.match(frame.srcdoc, /Content-Security-Policy.*default-src 'none'.*Small Card/s);
+    H.disposeHtmlCard(output.card);
+
+    // A hub-like marker in a local image name is never a routing instruction.
+    ctx.Image = function() { return Object.assign(makeEl("img"), { decode: async () => {} }); };
+    const picture = makeEl("section"), stage = makeEl("button");
+    picture.className = "reply-output rv-card is-pending";
+    Object.assign(picture.dataset, { rvKind: "image-file", outputMachine: "", outputPath: "/work/!peer.png" });
+    stage.className = "reply-output-image";
+    picture.appendChild(stage);
+    viewer.appendChild(picture);
+    H.observeRichVisuals(picture);
+    assert.equal(fetchCalls.length, before + 1);
+    ioList.find((io) => io.targets.has(picture)).emit(picture, true);
+    await new Promise((r) => setImmediate(r));
+    assert.match(fetchCalls.at(-1), /^\/api\/file\?path=%2Fwork%2F!peer.png&as=image&w=\d+&exact=1$/);
+    assert.ok(stage.querySelector("img"));
   });
 }
 

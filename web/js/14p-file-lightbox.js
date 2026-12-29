@@ -1003,8 +1003,8 @@
     else zoomLbTo(targetLbZoomScale(), clientX, clientY);
   }
   const STREAM_GALLERY_ROOT_SEL = "#super-thread, #wd-thread, #thread, #x-thread";
-  const GALLERY_MEDIA_SEL = ".thumb[data-img], .md-img-btn[data-img-url], .gal-hidden-item, a.fpath[data-path], img";
-  const galleryItemKey = (it) => (it?.path ? "p:" + it.path : (it?.url ? "u:" + it.url : ""));
+  const GALLERY_MEDIA_SEL = '.thumb[data-img], .md-img-btn[data-img-url], .gal-hidden-item, a.fpath[data-path], .reply-output[data-rv-kind="image-file"], img';
+  const galleryItemKey = (it) => it?.exact ? JSON.stringify([it.machine, it.path]) : (it?.path ? "p:" + it.path : (it?.url ? "u:" + it.url : ""));
   const isSameOrDescendant = (ancestor, node) => {
     if (!ancestor || !node) return false;
     if (ancestor === node) return true;
@@ -1018,6 +1018,11 @@
   };
   function extractGalleryMediaEl(el) {
     if (!el || el.closest?.(".file-gallery[hidden], .md-gallery[hidden]")) return null;
+    // Reply previews release their thumbnail URL after decoding. Use the original on its own machine.
+    if (el.dataset?.rvKind === "image-file") {
+      const item = { path: el.dataset.outputPath, machine: el.dataset.outputMachine, exact: true, alt: el.getAttribute("aria-label") || "" };
+      return { item, key: galleryItemKey(item), isLink: false };
+    }
     if ((el.classList?.contains("thumb") || el.classList?.contains("gal-hidden-item")) && el.dataset?.img) {
       return { item: { path: el.dataset.img, alt: el.dataset.imgAlt || "" }, key: "p:" + el.dataset.img, isLink: false };
     }
@@ -1029,7 +1034,7 @@
       if (IMG_EXT.test(p)) return { item: { path: p, alt: "" }, key: "p:" + p, isLink: true };
       return null;
     }
-    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .avatar, .hello, a[href], [data-draft-img]")) {
+    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .reply-output, .avatar, .hello, a[href], [data-draft-img]")) {
       const u = el.currentSrc || el.getAttribute?.("src") || "";
       if (u) return { item: { url: u, alt: el.getAttribute?.("alt") || "" }, key: "u:" + u, isLink: false };
     }
@@ -1396,7 +1401,7 @@
     showLbSlide(clamped);
   }
   function openLightboxFromTrigger(triggerEl, fallbackItem) {
-    const { items, index } = collectGallery(triggerEl, fallbackItem);
+    const { items, index } = collectGallery(triggerEl, fallbackItem || extractGalleryMediaEl(triggerEl)?.item);
     openLightbox(items, index);
   }
   async function closeLightbox() {

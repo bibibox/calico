@@ -60,6 +60,9 @@
   display: flex; flex-direction: column; align-items: flex-end;
   align-self: flex-end; max-width: 100%;
 }
+/* Size the gallery and short captions independently. The extra space must not trigger message actions. */
+.mine-group:has(> .mine-media[data-justified="1"]) { width: 100%; pointer-events: none; }
+.mine-group:has(> .mine-media[data-justified="1"]) > * { pointer-events: auto; }
 .mine-media {
   display: flex; justify-content: flex-end; align-self: flex-end;
   max-width: min(84%, 360px);

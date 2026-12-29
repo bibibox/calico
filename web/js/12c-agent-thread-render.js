@@ -1804,7 +1804,12 @@
       }
       if (curChild) {
         kept.add(curChild);
-        if (curChild !== cursor) curTurn.insertBefore(curChild, cursor || null);
+        // Keep anchored replies in place: reinsertion reloads their iframes. Skipped
+        // siblings are either moved on their own turn (even if renumbered) or removed below.
+        while (cursor && cursor !== curChild && !nextAnchors.has(cursor.dataset?.anchorKey)) {
+          cursor = cursor.nextElementSibling;
+        }
+        if (curChild !== cursor) moveKeyedRow(curTurn, curChild, cursor);
         else cursor = cursor.nextElementSibling;
         if (curChild.dataset && nextChild.dataset) {
           if (k) curChild.dataset.segKey = k;
@@ -1996,6 +2001,7 @@
       liveCtx?.isEnded ? "1" : "0",
       cwd || "",
       home || "",
+      opts.outputMachine ?? "-",
       tlState?._sigId || 0,
       opts.msgActs ? "acts:" + localCalendarDayKey(Date.now()) : "", // sepTime's 今天/昨天 rolls over at midnight
       opts.forkActs ? "fork" : "",
@@ -2316,7 +2322,19 @@
     const fullTask = wdCtx
       ? (wdCtx.supW?.task || "")
       : (el.id === "thread" && current ? (findWorkerForPane(current, curPaneObj)?.task || "") : "");
-    const cwd = wdCtx ? wdCtx.cwd || "" : el.id === "x-thread" ? fileContextCwd(el) : paneThreadCwd(curPaneObj);
+    const outside = el.id === "x-thread" && view === "ext" ? outsideReplySession() : null;
+    const closed = !curPaneObj && el.id === "thread" && view === "pane" ? fileContextSession() : null;
+    const session = outside || curPaneObj || closed;
+    el._threadMachine = session ? machineOfPane(session) : undefined;
+    let outputMachine;
+    if (closed || (selfChat && !isSystemPane(curPaneObj))) outputMachine = el._threadMachine;
+    else if (outside) {
+      const filter = buildCalicoSessionFilter();
+      const owned = extCur.startsWith("h:") ? filter.isCalicoHist(outside) : filter.isCalicoExternal(outside);
+      if (!owned) outputMachine = el._threadMachine;
+    }
+    el._replySession = outputMachine === undefined ? null : { page: outside ? extCur : current, row: session };
+    const cwd = wdCtx ? wdCtx.cwd || "" : el.id === "x-thread" ? outside?.cwd || "" : paneThreadCwd(session);
     el._threadCwd = cwd;
     // Markdown resolves links against a file's parent. Chat has a directory, like the file opener.
     const basePath = cwd.startsWith("/") || cwd.startsWith("~/") ? cwd + "/_" : "";
@@ -2387,7 +2405,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd, basePath, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd, basePath, outputMachine, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, msgActs: selfChat, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {

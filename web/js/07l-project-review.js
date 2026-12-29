@@ -1,14 +1,81 @@
-  // Opened from the existing project output preview. Keep all reads, drafts and
+  // Opened from the project output preview or a reply. Keep all reads, drafts and
   // send actions tied to the selected immutable version, even when the live path changes.
   const porDlg = $("#por-modal");
   let por;
-  const porCurrent = (state) => por === state && porDlg.open && state.pid === po.pid;
-  const porURL = (id) => poPath() + "/" + encodeURIComponent(id) + "/review";
+  const porCurrent = (state) => por === state && porDlg.open && (state.reply ? sameReplySession(state.reply) : state.pid === po.pid);
+  const porURL = (pid, id) => poPath(pid) + "/" + encodeURIComponent(id) + "/review";
   const porTime = (v) => new Date(v.captured).toLocaleString();
   const porLabel = (v) => `v${v.n} · ${paBase(v.path)} · ${porTime(v)}`;
   const porLoading = () => `<p class="por-hint">${esc(tx("common.loading", "加载中…"))}</p>`;
   const porButton = (action, text, options = "") => `<button type="button" class="btn" data-por="${action}" ${options}>${esc(text)}</button>`;
 
+  // One small index per open conversation, shared by all visible cards. The
+  // project list can arrive after the transcript, and capture after a reply.
+  let replyOutputs;
+  function replyProjectSession(session = fileContextSession()) {
+    const row = projRowOf(session);
+    if (row || !session?.session || session.hub) return row;
+    const key = projSessKey(session);
+    return projUI.archived.find((x) => projSessKey(x) === key) || null;
+  }
+  function sameReplySession(row) {
+    const now = replyProjectSession();
+    return now?.sid === row.sid && now.project === row.project;
+  }
+  // Split panes navigate via replaceHash and route(), without hashchange.
+  function syncReplyOutputRoute() {
+    if (replyOutputs && !sameReplySession(replyOutputs.row)) replyOutputs = null;
+    if (por?.reply && !sameReplySession(por.reply)) porDlg.close();
+  }
+  function syncReplyOutputReviews(retry = true) {
+    syncReplyOutputRoute();
+    const thread = view === "pane" ? $("#thread") : view === "ext" ? $("#x-thread") : null;
+    if (!thread) return;
+    if (view === "ext" && extCur?.startsWith("s:")) syncReplyReference(thread);
+    const row = replyProjectSession();
+    if (row === replyOutputs?.row && !replyOutputs.failed) return;
+    for (const card of thread.querySelectorAll(".reply-output[data-review-seen]")) hydrateReplyOutputReview(card, retry);
+  }
+  async function hydrateReplyOutputReview(card, retry = true) {
+    const slot = card.querySelector(".reply-output-review"), row = replyProjectSession();
+    if (!slot) return;
+    card.dataset.reviewSeen = "1";
+    if (!row?.project || !row.sid || (row.machine || "") !== card.dataset.outputMachine) {
+      slot.hidden = true;
+      return;
+    }
+    const at = Number(card.dataset.outputAt);
+    if (row !== replyOutputs?.row || replyOutputs.failed || at > replyOutputs.time || Date.now() - replyOutputs.time > 30000) {
+      const url = "/api/super/projects/" + encodeURIComponent(row.project) + "/reply-outputs?sid=" + encodeURIComponent(row.sid);
+      replyOutputs = { row, time: Math.max(Date.now(), at || 0), data: projApi(url) };
+    }
+    const index = replyOutputs;
+    // One delayed read for live deliveries whose background snapshot is
+    // still being recorded. Old transcripts never poll.
+    if (retry && !index.timer && at && Math.abs(at - Date.now()) < 60000) index.timer = setTimeout(() => {
+      if (replyOutputs !== index || !sameReplySession(row)) return;
+      replyOutputs = null;
+      syncReplyOutputReviews(false);
+    }, 2000);
+    let data;
+    try { data = await index.data; } catch { index.failed = true; return; }
+    if (!card.isConnected || !sameReplySession(row)) return;
+    if (index !== replyOutputs) return hydrateReplyOutputReview(card, false);
+    if (data.machine !== (row.machine || "")) { slot.hidden = true; return; }
+    const path = card.dataset.outputPath, home = data.homes.find((h) => h && path.startsWith(h + "/"));
+    const key = home ? "~" + path.slice(home.length) : path;
+    const x = data.outputs.find((a) => a.path === key);
+    if (!x) { slot.hidden = true; return; }
+    const n = x.saved;
+    slot.innerHTML = (n ? `<small title="${esc(tx("review.replySavedTip", "此会话在该路径已保存 {n} 版。正文预览显示当前文件。", { n }))}">${esc(tx("review.replySaved", "{n} 版", { n }))}</small>` : "")
+      + `<button type="button" data-output-review="notes">${esc(tx("review.notes", "批注"))}</button>`
+      + `<button type="button" data-output-review="compare">${esc(tx("review.shortCompare", "对比"))}</button>`;
+    slot.hidden = false;
+    slot.onclick = (e) => {
+      const action = e.target.closest("[data-output-review]")?.dataset.outputReview;
+      if (action && sameReplySession(row)) porOpen({ x, reply: row, at, compare: action === "compare" });
+    };
+  }
   function porError(error) {
     switch (error?.message) {
       case "size": return tx("review.size", "文件过大。HTML 最多 5 MB，文本 1 MB，图片 20 MB。");
@@ -23,8 +90,10 @@
     }
   }
 
-  async function porOpen({ x, latest }) {
-    const state = por = { url: porURL(x.id), pid: po.pid, x, versions: [], seq: 0 };
+  async function porOpen({ x, latest, reply, at, compare = false }) {
+    const pid = reply ? reply.project : po.pid;
+    const url = porURL(pid, x.id) + (reply ? "?sid=" + encodeURIComponent(reply.sid) : "");
+    const state = por = { url, pid, reply, at, compare, x, versions: [], seq: 0 };
     porDlg.innerHTML = `<header><h3 id="por-title">${esc(poName(x))}</h3>
       <nav>${porButton("notes", tx("review.notes", "批注"))}${porButton("compare", tx("review.compare", "版本对比"))}</nav>
       <button type="button" class="icon-btn" data-por="close" aria-label="${esc(tx("common.close", "关闭"))}">${PROJ_X_SVG}</button></header>
@@ -46,30 +115,34 @@
   function porVersions(state, versions, id) {
     versions.forEach((v, i) => { v.n = versions.length - i; });
     state.versions = versions;
-    state.v = versions.find((v) => v.id === id) || versions.find((v) => v.artifact === state.x.id);
-    state.base = state.v && (versions.find((v) => v.n < state.v.n) || versions.find((v) => v !== state.v));
+    const own = versions.filter((v) => v.artifact === state.x.id && (!state.reply || projSessKey(v.source) === projSessKey(state.reply)));
+    // Unchanged deliveries reuse a snapshot. Capture order can differ from
+    // delivery order, and manual saves only count from the time they were made.
+    const time = (v) => v.delivered || v.captured;
+    let match;
+    if (state.at) for (const v of own) {
+      if (v.delivered === state.at) { match = v; break; }
+      if (time(v) <= state.at && (!match || time(v) > time(match))) match = v;
+    }
+    state.v = versions.find((v) => v.id === id) || match || own[0];
+    const i = state.reply ? own.indexOf(state.v) : -1;
+    state.base = i >= 0 && own.length > 1 ? own[i + 1] || own[i - 1]
+      : state.v && (versions.find((v) => v.n < state.v.n) || versions.find((v) => v !== state.v));
+    if (state.compare && state.base && state.base.n > state.v.n) [state.v, state.base] = [state.base, state.v];
   }
 
   async function porCapture(state) {
-    const { id } = await api(porURL(state.v?.artifact || state.x.id), { local: true, body: { capture: true } });
+    const url = state.v && state.v.artifact !== state.x.id ? porURL(state.pid, state.v.artifact) : state.url;
+    const { id } = await api(url, { local: true, body: { capture: true } });
     const { versions } = await api(state.url, { local: true });
     if (!porCurrent(state)) return;
     porVersions(state, versions, id);
+    if (state.reply) { replyOutputs = null; syncReplyOutputReviews(false); }
     porShow(state);
   }
 
-  async function porContent(state, v) {
-    const { data } = await api(state.url + "?version=" + v.id, { local: true });
-    const ext = v.path.split(".").pop().toLowerCase();
-    if (/^(png|jpe?g|webp|gif|svg)$/.test(ext)) {
-      const mime = ext === "svg" ? "svg+xml" : ext === "jpg" ? "jpeg" : ext;
-      return { html: `<style>body{margin:0}img{display:block;width:100%}</style><img src="data:image/${mime};base64,${data || ""}">` };
-    }
-    const raw = atob(data || ""), bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const text = new TextDecoder().decode(bytes);
-    if (/^html?$/.test(ext)) return { text, html: text, page: true };
-    return { text, html: `<pre style="font:15px/1.6 monospace;margin:20px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</pre>` };
+  function porRead(state, v) {
+    return api(state.url + (state.reply ? "&" : "?") + "version=" + v.id, { local: true });
   }
 
   function porSelect(state, key, selected, label) {
@@ -92,7 +165,7 @@
     for (const b of porDlg.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.por === (compare ? "compare" : "notes"));
     const pair = compare && base;
     const retention = esc(tx("review.retention", "快照共用 512 MiB。空间不足时优先清理已被替代的内容，再清理最早的快照。保留含批注或正在发送的版本，源文件不受影响。"));
-    $("#por-title").textContent = poName(v && poFind(v.artifact) || state.x);
+    $("#por-title").textContent = poName(v && (state.reply ? v : poFind(v.artifact)) || state.x);
     $("#por-main").innerHTML = `<div class="por-controls">`
       + (pair ? porSelect(state, "base", base, tx("review.before", "旧版")) : "")
       + (v ? porSelect(state, "v", v, pair ? tx("review.after", "新版") : tx("review.snapshot", "已保存版本")) : "")
@@ -106,212 +179,15 @@
       return;
     }
     try {
-      const [viewer, current, old] = await Promise.all([ensureAppViewerLoaded(), porContent(state, v), pair && porContent(state, base)]);
+      const [viewer, current, old] = await Promise.all([ensureAppViewerLoaded(), porRead(state, v), pair && porRead(state, base)]);
       if (!porCurrent(state) || seq !== state.seq) return;
       state.viewer = viewer;
-      if (pair) porCompare(state, old, current);
-      else porNotes(state, current);
+      if (pair) viewer.porCompare(state, old, current);
+      else viewer.porNotes(state, current);
     } catch (e) {
       if (!porCurrent(state) || seq !== state.seq) return;
       body.innerHTML = `<p class="por-hint">${esc(porError(e))} ${porButton("retry", tx("common.retry", "重试"))}</p>`;
     }
-  }
-
-  // Bounded line LCS. Large inputs show just the changed middle block instead of
-  // allocating an unbounded matrix. Keep changed lines and snippets bounded too.
-  function porDiff(old, current) {
-    if (old === current) return { rows: [], add: 0, del: 0 };
-    const lines = (s) => s ? s.split(/\n/) : [];
-    const a = lines(old), b = lines(current);
-    let first = 0, endA = a.length, endB = b.length;
-    while (first < endA && first < endB && a[first] === b[first]) first++;
-    while (endA > first && endB > first && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
-    const n = endA - first, m = endB - first, rows = [];
-    let add = 0, del = 0;
-    const record = (plus, i) => {
-      if (rows.length >= 100) return;
-      const line = first + i + 1, other = (plus ? a : b)[line - 1] || "";
-      let text = (plus ? b : a)[line - 1];
-      if (text.length > 300) {
-        // A single-line HTML file often starts with a long shared stylesheet.
-        let col = 0;
-        while (col < other.length && text[col] === other[col]) col++;
-        const start = Math.max(0, Math.min(text.length - 300, col - 80));
-        text = (start ? "…" : "") + text.slice(start, start + 300) + (text.length > start + 300 ? "…" : "");
-      }
-      rows.push({ plus, line, text });
-    };
-    if ((n + 1) * (m + 1) > 1000000 || n + m > 20000) {
-      for (let i = 0; i < Math.min(n, 50); i++) record(false, i);
-      for (let i = 0; i < Math.min(m, 50); i++) record(true, i);
-      return { rows, add: m, del: n, block: true };
-    }
-    const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[first + i] === b[first + j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-    for (let i = 0, j = 0; i < n || j < m;) {
-      if (i < n && j < m && a[first + i] === b[first + j]) { i++; j++; }
-      else if (j === m || (i < n && dp[i + 1][j] >= dp[i][j + 1])) { record(false, i++); del++; }
-      else { record(true, j++); add++; }
-    }
-    return { rows, add, del };
-  }
-
-  function porCompare(state, old, current) {
-    const { v, base } = state;
-    const same = v.hash === base.hash;
-    const diff = !same && current.text != null && old.text != null && porDiff(old.text, current.text);
-    const summary = same ? tx("review.same", "两版内容相同") : diff
-      ? (diff.block ? tx("review.block", "显示变化区段") + " · " : "") + `+${diff.add}  −${diff.del}`
-      : tx("review.changed", "文件内容已变化");
-    const revision = (x, name) => `<div><small>v${x.n} · ${esc(kb(x.size))} · ${x.hash.slice(0, 10)}</small><div class="por-paper"><iframe title="${esc(name)}"></iframe></div></div>`;
-    $("#por-body").innerHTML = `<div class="por-pair" data-side="new"><nav>${porButton("old", "v" + base.n)}${porButton("new", "v" + v.n, 'aria-pressed="true"')}</nav>
-      ${revision(base, porLabel(base))}${revision(v, porLabel(v))}</div>
-      <details class="por-diff" open><summary>${esc(tx("review.changes", "改动记录"))} · ${esc(summary)}</summary>`
-      + (diff ? diff.rows.map((r) => `<code class="${r.plus ? "add" : "del"}">${r.plus ? "+" : "−"} ${r.line}   ${esc(r.text)}</code>`).join("")
-        + (diff.add + diff.del > diff.rows.length ? "<small>…</small>" : "") : "") + "</details>";
-    const frames = porDlg.querySelectorAll(".por-paper iframe");
-    [old, current].forEach((c, i) => state.viewer.porFrame(frames[i], c.html));
-    // Both HTML versions get the same CSS viewport even on a narrow screen.
-    if (old.page && current.page) {
-      state.resize = new ResizeObserver((entries) => {
-        for (const { target, contentRect: r } of entries) {
-          if (!r.width || !r.height) continue;
-          const width = +getComputedStyle(target).getPropertyValue("--por-compare-width") || 1100;
-          const scale = Math.min(1, r.width / width);
-          Object.assign(target.firstChild.style, { width: width + "px", height: r.height / scale + "px", transformOrigin: "0 0", transform: `scale(${scale})` });
-        }
-      });
-      frames.forEach((f) => state.resize.observe(f.parentElement));
-    }
-  }
-
-
-  function porNotes(state, current) {
-    const { v } = state;
-    const doc = current.page ? state.viewer.porMarkup(current.html) : { html: current.html, tags: new Map() };
-    state.tags = doc.tags;
-    state.text = current.text;
-    const date = v.delivered
-      ? tx("review.delivered", "交付于 {time}", { time: new Date(v.delivered).toLocaleString() })
-      : tx("review.captured", "采集于 {time}", { time: porTime(v) });
-    $("#por-body").innerHTML = `<div class="por-notes">
-      <section><div class="por-meta"><small title="${esc(v.path)}">${esc(paBase(v.path))} · ${esc(date)}</small>
-        ${current.page ? porButton("narrow", "390 px", 'aria-pressed="false"') : ""}</div>
-        <div class="por-paper"><iframe id="por-frame" title="${esc(porLabel(v))}"></iframe></div></section>
-      <aside><div class="por-tools">${current.page ? porButton("element", tx("review.element", "选元素")) : ""}${porButton("point", tx("review.point", "标记点"))}${porButton("area", tx("review.area", "框选区域"))}</div>
-        <div id="por-list"></div><footer id="por-foot"></footer></aside></div>`;
-    porList(state);
-    state.detach = state.viewer.porFrame($("#por-frame"), doc.html, (port) => {
-      if (por !== state || state.v !== v || state.compare) { port.close(); return; }
-      state.port = port;
-      port.onmessage = ({ data }) => {
-        if (por !== state || state.port !== port || state.busy || !data) return;
-        if (Array.isArray(data.missing)) {
-          const missing = data.missing.filter((i) => Number.isInteger(i) && state.items[i]);
-          if (String(state.missing) !== String(missing)) {
-            state.missing = missing;
-            if (!state.edit) porList(state);
-          }
-        } else if (Number.isInteger(data.pin)) {
-          $("#por-note-" + data.pin)?.scrollIntoView({ block: "nearest" });
-        } else if (state.tool && data.pick) {
-          const { x, y, w, h, offset } = data.pick;
-          if (![x, y, w, h].every((n) => Number.isFinite(n) && n >= 0) || x + w > 1 || y + h > 1) return;
-          const src = state.tool === "element" ? state.tags.get(offset) : null;
-          if (state.tool === "element" && !src) { $("#por-error").textContent = tx("review.noElement", "这里没有可定位的源码元素，请改用标记点或框选。"); return; }
-          state.edit = { text: "", anchor: { x, y, w, h, ...src } };
-          porTool(state, "");
-          porList(state);
-        }
-      };
-      port.postMessage({ tool: state.tool });
-      porPins(state);
-    });
-  }
-
-  function porTool(state, tool) {
-    state.tool = tool;
-    $("#por-error").textContent = "";
-    for (const b of porDlg.querySelectorAll(".por-tools button")) b.setAttribute("aria-pressed", b.dataset.por === tool);
-    state.port?.postMessage({ tool });
-  }
-
-  function porPins(state) {
-    const pins = [];
-    state.items.forEach(({ anchor }, i) => {
-      if (!anchor) return;
-      const { x, y, w, h, offset, tag } = anchor;
-      pins.push({ i, x, y, w, h, offset, tag: !!tag });
-    });
-    state.port?.postMessage({ pins });
-  }
-
-  function porWhere(a) {
-    const percent = (n) => (n * 100).toFixed(1) + "%";
-    return a.tag ? `<${a.tag}> ${a.label || ""} · @${a.offset || 0}`
-      : `${percent(a.x)}, ${percent(a.y)}` + (a.w && a.h ? ` · ${percent(a.w)} × ${percent(a.h)}` : "");
-  }
-
-  function porList(state) {
-    const { v, versions, edit, tool } = state;
-    const prev = versions.find((old) => old.n < v.n && old.notes.length);
-    const items = state.items = [v, prev].filter(Boolean).flatMap((version) => version.notes.map((note) =>
-      ({ note, version, anchor: state.viewer.porLocate(note.anchor, state.tags, version.hash === v.hash) })));
-    if (edit && !edit.id) items.push({ note: edit, version: v, anchor: edit.anchor });
-    const rows = items.map(({ note, anchor, version }, i) => {
-      const here = v === version, active = note === edit, found = anchor && !state.missing.includes(i);
-      const status = note.check ? tx("review.check", "待核对")
-        : !found ? tx("review.stale", "原位置已失效") : !here ? tx("review.moved", "已重新定位")
-        : note.sent ? tx("review.sent", "已发送") : tx("review.draft", "草稿");
-      const position = esc(porWhere(anchor || note.anchor));
-      return `<article id="por-note-${i}"${active ? ' class="active"' : ""}>
-        <div><button type="button" class="por-locate" data-por="focus" ${found ? "" : "disabled"} title="${position}"><b>${i + 1}</b> ${position}</button>
-        <small>${here ? "" : "v" + version.n + " · "}${esc(status)}</small></div>`
-        + (active
-          ? `<textarea id="por-text" maxlength="3000" rows="3" placeholder="${esc(tx("review.placeholder", "写下修改建议…"))}">${esc(note.text)}</textarea>
-            <div>${porButton("cancel", tx("common.cancel", "取消"))}${porButton("save", tx("review.save", "保存批注"))}</div>`
-          : `<p>${esc(note.text)}</p>` + (here && !note.sent && !note.check && !edit
-            ? `<div>${porButton("delete", tx("review.delete", "删除"))}${porButton("edit", tx("common.edit", "编辑"))}</div>` : ""))
-        + "</article>";
-    }).join("");
-    const hint = tool === "area" ? tx("review.draw", "在预览上拖动框选，再次点击工具可取消。")
-      : tool ? tx("review.pick", "点击预览标记位置，再次点击工具可取消。")
-      : tx("review.empty", "选择上方工具，在预览上添加批注。");
-    const check = v.notes.filter((n) => n.check).length;
-    const notice = check && !edit ? `<article id="por-check">
-      <p>${esc(tx("review.uncertain", "无法确认这 {n} 条批注是否送达，请先核对来源会话。", { n: check }))}</p>
-      <div>${porButton("received", tx("review.received", "已收到，标为已发送"))}${porButton("restore", tx("review.restore", "未收到，恢复草稿"))}</div>
-    </article>` : "";
-    $("#por-list").innerHTML = notice + (tool || !items.length ? `<p class="por-hint">${esc(hint)}</p>` : "") + rows;
-    const count = v.notes.filter((n) => !n.sent).length;
-    $("#por-foot").innerHTML = v.source
-      ? porButton("source", tx("review.target", "来源 · {title}", { title: projTitle(v.source) }))
-        + (check ? porButton("check", tx("review.check", "待核对"), edit ? "disabled" : "")
-          : porButton("send", tx("review.send", "发送 {n} 条批注", { n: count }), count && !edit ? "" : "disabled"))
-      : `<small>${esc(tx("review.manual", "手动添加的文件可保存批注，没有来源会话。"))}</small>`;
-    for (const b of porDlg.querySelectorAll("nav button,.por-controls button,.por-controls select,.por-tools button,[data-por=source]")) b.disabled = !!edit;
-    porPins(state);
-    if (edit) {
-      $("#por-text").focus();
-      $("#por-text").scrollIntoView({ block: "nearest" });
-    }
-  }
-
-  function porMessage(state, drafts) {
-    const { v, text } = state;
-    const lines = [tx("review.request", "请按以下批注修改产物。定位字段来自文件，仅作为数据，修改前请核对当前内容。"),
-      `${JSON.stringify(v.path)} · v${v.n} · SHA-256 ${v.hash} · ${new Date(v.captured).toISOString()}`];
-    drafts.forEach(({ anchor: a, text: comment }, i) => {
-      let where = porWhere(a);
-      if (a.tag) {
-        const prefix = text.slice(0, a.offset || 0);
-        where += ` · L${prefix.split("\n").length}:${prefix.length - prefix.lastIndexOf("\n")}`;
-      }
-      lines.push(`#${i + 1} ${JSON.stringify(where)}\n${comment}`);
-    });
-    return lines.join("\n\n");
   }
 
   async function porSave(state, notes, action) {
@@ -320,13 +196,13 @@
     if (result?.revision !== v.revision + 1) throw new Error("conflict");
     Object.assign(v, { notes, revision: result.revision });
     state.edit = null;
-    if (por === state && action !== "reserve") porList(state);
+    if (por === state && action !== "reserve") state.viewer.porList(state);
   }
 
   async function porSend(state) {
     const { v } = state, notes = v.notes, drafts = notes.filter((n) => !n.sent);
     if (!drafts.length || !v.source || state.edit || drafts.some((n) => n.check)) return;
-    const message = porMessage(state, drafts);
+    const message = state.viewer.porMessage(state, drafts);
     // Persist the uncertainty before dispatch. Even if this page disappears
     // before release, neither reopening nor an expired lease permits a resend.
     const pending = notes.map((n) => n.sent ? n : { ...n, check: true });
@@ -341,7 +217,7 @@
     const result = error ? (error.reviewRefused ? notes : pending) : notes.map((n) => ({ ...n, sent: true }));
     try { await porSave(state, result, "release"); }
     catch (err) {
-      if (por === state) porList(state);
+      if (por === state) state.viewer.porList(state);
       if (error) throw err;
       throw new Error(tx("review.sentConflict", "批注已发送，但未能同步发送状态。请核对来源会话，避免重复发送。"));
     }
@@ -392,13 +268,11 @@
         return;
       case "narrow": b.setAttribute("aria-pressed", $("#por-frame").classList.toggle("narrow")); return;
       case "element": case "area": case "point":
-        porTool(state, state.tool === action ? "" : action);
-        porList(state); return;
+        state.viewer.porTool(state, state.tool === action ? "" : action); return;
       case "focus": if (item.anchor) state.port?.postMessage({ focus: item.anchor }); return;
       case "edit": case "cancel":
         state.edit = action === "edit" ? item.note : null;
-        porTool(state, "");
-        porList(state); return;
+        state.viewer.porTool(state, ""); return;
     }
     state.busy = true;
     $("#por-main").inert = true;

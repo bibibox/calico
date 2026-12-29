@@ -5,7 +5,10 @@
     openLightbox,
     openLightboxFromTrigger,
     openSandboxedHtmlRemote,
-    porMarkup,
-    porLocate,
     porFrame,
+    porCompare,
+    porNotes,
+    porTool,
+    porList,
+    porMessage,
   };

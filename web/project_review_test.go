@@ -5,6 +5,121 @@ import (
 	"testing"
 )
 
+func TestProjectReplyReview(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("(async () => {\n" + projOutputsStubs + `
+const sidKey = (h,s) => JSON.stringify([h||"",s]), sidOf = o => sidKey(o.hub,o.sid);
+const pickOpen = null, ensureAppViewerLoaded = async () => ({});
+const session = {kind:"claude",session:"abc",sid:"s1",project:"p1"};
+let current = null, extCur = "abc";
+const ext = [{...session,id:extCur}], hist = [], sessionRefOf = id => id === "s:claude/abc" ? {kind:"claude",session:"abc"} : null;
+const panes = [{...session,pane_id:"local"},{...session,pane_id:"linked",hub:"peer"}];
+const replaceHash = hash => { location.hash = hash; };
+const peer = { ` + projJSCut(t, "12g-split.js", "navigate(hash) {", "\n") + ` };
+// The pane switch in route(), just as the second column calls it without a hashchange.
+function route() {
+  const next = "pane", id = location.hash.slice(4), prevView = view;
+` + projJSCut(t, "02-sidebar-routing.js", "    view = next; current =", "    if (typeof syncSplitRoute") + `
+}
+const fileContextSession = ((find) => ` + projJSCut(t, "14-files-lightbox.js", "  function fileContextSession()", "  function fileContextMachine()") + `)(id => panes.find(p=>p.pane_id===id));
+els["#thread"] = field();
+els["#por-modal"] = {...pdlg, on:{}, replaceChildren(){}};
+for (const id of ["main","error","title","body"]) els["#por-"+id] = field();
+const cards = [], timers = [], setTimeout = f => timers.push(f);
+els["#x-thread"] = {querySelectorAll: () => cards};
+function card(path, at, machine="") {
+  const slot = field();
+  slot.hidden = true;
+  return {isConnected:true, slot, querySelector:()=>slot, dataset:{outputPath:path,outputAt:String(at),outputMachine:machine}};
+}
+`)
+	for _, name := range []string{"js/07d-projects.js", "js/07e-project-sessions.js", "js/07h-project-activity.js", "js/07j-project-links.js", "js/07k-project-outputs.js", "js/07l-project-review.js"} {
+		b, err := rawFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+	}
+	src.WriteString(`
+view = "ext";
+const old = card("/real/work/report.html", 100), fresh = card("~/work/report.html", Date.now());
+cards.push(old, fresh, card("~/not-tracked.html", 200), card("~/work/report.html", 200, "studio"));
+for (const c of cards) await hydrateReplyOutputReview(c);
+assert(!calls.length, "transcript arrived before project assignments");
+projUI.sessions = [session];
+projRepaint();
+const index = "/api/super/projects/p1/reply-outputs?sid=s1", review = "/api/super/projects/p1/artifacts/a1/review?sid=s1";
+assert(calls.length === 1 && calls[0].path === index && calls[0].opts.local && timers.length === 1, "shared index and one delayed read for a new reply among old cards");
+calls.shift().rej(new Error("offline"));
+await tick();
+timers.shift()();
+assert(calls.length === 1 && calls[0].path === index && !timers.length, "failed lookup retried once");
+const file = {path:"~/work/report.html",id:"a1",saved:1};
+const data = {machine:"",homes:["/home","/real"],outputs:[file]};
+calls.shift().res(data);
+await tick();
+assert(!old.slot.hidden && !fresh.slot.hidden && old.slot.html.includes("1 版") && cards[2].slot.hidden && cards[3].slot.hidden, "home alias, path, count and machine");
+const clickReview = a => old.slot.onclick({target:target("data-output-review",a)});
+const v = {id:1,artifact:file.id,path:file.path,source:session,captured:110,delivered:100};
+// An unchanged second delivery has no new snapshot. Later edits and another
+// session's versions of the same path must not take its place.
+const later = {...v,id:3,delivered:300,captured:310};
+const other = {...v,id:4,source:{kind:"claude",session:"other"},delivered:180,captured:320};
+const history = [other,later,v], repeated = {reply:session,x:file,at:200};
+porVersions(repeated,history);
+assert(repeated.v === v, "repeated delivery selects the last snapshot available then");
+repeated.compare = true;
+porVersions(repeated,history);
+assert(repeated.base === v && repeated.v === later, "compare includes that snapshot and its own next version");
+const manual = {...v,id:2,captured:150,delivered:0}, afterSave = [other,later,manual,v];
+repeated.compare = false;
+porVersions(repeated,afterSave);
+assert(repeated.v === manual, "manual snapshots count from their capture time");
+porVersions(repeated,afterSave,later.id);
+assert(repeated.v === later, "an explicit save result wins over delivery time");
+const project = {x:file};
+porVersions(project,history);
+assert(project.v === other, "project preview still opens the latest version regardless of session");
+clickReview("compare");
+assert(calls.length === 1 && calls[0].path === review && !calls[0].opts.body, "opens the right review directly");
+calls.shift().res({versions:[v]});
+await tick();
+assert(por.compare && $("#por-body").html.includes("还需要一个版本") && $("#por-main").html.includes("保存当前文件") && !calls.length, "no auto-capture on compare");
+porDlg.close();
+clickReview("notes");
+calls.shift().res({versions:[{...v,id:3,source:{kind:"claude",session:"other"}},{...v,id:2,delivered:200},v]});
+await tick();
+assert(!por.compare && por.v === v && calls.length === 1 && calls[0].path === review+"&version=1", "notes follow this delivery even with newer copies of the same path");
+peer.navigate("#/p/linked");
+assert(!porDlg.open && !replyOutputs, "split navigation immediately closes the previous review");
+calls.shift().res({data:""});
+await tick();
+await hydrateReplyOutputReview(old);
+assert(!porDlg.open && old.slot.hidden && !calls.length, "linked hub cannot inherit a local review");
+peer.navigate("#/p/local");
+const pending = hydrateReplyOutputReview(old);
+peer.navigate("#/p/linked");
+calls.shift().res(data);
+await pending;
+assert(old.slot.hidden, "stale inline results dropped after leaving a pane");
+view = "ext"; extCur = "s:claude/abc";
+projUI.sessions = []; projUI.archived = [{ ...session, archived: true }];
+const archived = hydrateReplyOutputReview(old);
+assert(calls.length === 1 && calls[0].path === index, "archived project session uses its confirmed sid");
+calls.shift().res(data);
+await archived;
+assert(!old.slot.hidden && sameReplySession(session));
+projUI.archived = [];
+await hydrateReplyOutputReview(old);
+assert(old.slot.hidden && !sameReplySession(session) && !calls.length, "keeping a preview does not grant review rights");
+})().then(() => process.stdout.write("ok"), e => {process.stdout.write(String(e.stack || e)); process.exitCode=1});
+`)
+	out, err := runNodeScript(t, "", src.String())
+	if err != nil || string(out) != "ok" {
+		t.Fatalf("project reply review: %v\n%s", err, out)
+	}
+}
+
 func TestProjectReviewNotesAndCompare(t *testing.T) {
 	var src strings.Builder
 	src.WriteString(`
@@ -12,7 +127,7 @@ const assert=require("node:assert/strict");
 const dom={"#por-list":{}, "#por-foot":{}, "#por-modal":{addEventListener(){}, querySelectorAll:()=>[]}};
 const $=k=>dom[k], tx=(k, s)=>s, esc=String, projTitle=s=>s.session;
 `)
-	for _, name := range []string{"js/07l-project-review-frame.js", "js/07l-project-review.js"} {
+	for _, name := range []string{"js/07l-project-review-frame.js", "js/07l-project-review-view.js", "js/07l-project-review.js"} {
 		b, err := rawFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -144,7 +259,7 @@ async function sendProjectReview(s,t) {
 (async () => {
  const v={source:{kind:"claude",session:"origin"},id:2,n:1,hash:"abcd",path:"~/report.html",captured:100,revision:0,
   notes:[{id:"n1",text:"Title",anchor:heading},{id:"n2",text:"Area",anchor:{x:.1,y:.2,w:.3,h:.4}},{id:"n0",text:"Done",anchor:heading,sent:true}]};
- const state=por={v,viewer:{porLocate,porFrame,porMarkup},versions:[v],missing:[],tags:a.tags,text:original,url:"/review"};
+ const state=por={v,viewer:{porList,porMessage},versions:[v],missing:[],tags:a.tags,text:original,url:"/review"};
  await assert.rejects(()=>porSend(state),/failed/);
  assert.deepEqual(actions,["reserve","release"]);
  assert.equal(v.notes.filter(n=>!n.sent).length,2);

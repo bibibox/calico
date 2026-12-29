@@ -543,7 +543,7 @@ function runSuite(label, appSrc) {
     .replace("function openLightbox(items, index = 0) {", "function openLightbox(items, index = 0) { globalThis.__onOpenLightbox();")
     .replace(
       marker,
-      "  globalThis.__T = { renderEntryArtifacts, thumbBtn, md, degradeFileGalleryTile, closeLightbox, thumbs, getLb: () => ({ open: lightbox.open, idx: lbIdx, count: lbItems.length, items: lbItems.map((x) => ({ path: x.path || '', url: x.url || '', alt: x.alt || '' })) }) };\n})();"
+      "  globalThis.__T = { renderEntryArtifacts, thumbBtn, md, degradeFileGalleryTile, closeLightbox, showLbSlide, thumbs, getLb: () => ({ open: lightbox.open, idx: lbIdx, count: lbItems.length, items: lbItems.map((x) => ({ path: x.path || '', url: x.url || '', alt: x.alt || '' })) }) };\n})();"
     );
   ctx.__onOpenLightbox = () => { openCalls++; };
   vm.runInNewContext(instrumented, ctx, { filename: label });
@@ -632,6 +632,27 @@ function runSuite(label, appSrc) {
   assert.equal(T.getLb().open, true);
   assert.equal(T.getLb().items[0].path, "~/.calico/images/abcdef01.png");
   T.closeLightbox();
+
+  // A decoded preview releases its thumbnail URL. Page through originals on their
+  // own machines, even when two cards or a cached thumbnail share a path.
+  const shot = (machine) => T.md("![shot](/work/s.png)", { output: { machine, at: 1 } })
+    .replace("</button>", '<img src="blob:revoked"></button>');
+  parseHtmlInto(superThreadEl, '<div class="turn">' + inlineThumbHtml + shot("mac") + shot("linux") + '</div>');
+  assert.equal(superThreadEl.querySelectorAll(".reply-output img").length, 2);
+  const requests = [], origFetch = ctx.fetch;
+  ctx.fetch = (url, opts) => { requests.push(url); return origFetch(url, opts); };
+  T.thumbs.set("/work/s.png", "blob:wrong-machine");
+  superThreadEl.querySelector(".thumb[data-img]").dispatchEvent({ type: "click" });
+  assert.equal(T.getLb().count, 3, "a picture per machine, no extra blob slides");
+  T.showLbSlide(1);
+  assert.equal(requests.at(-1), "/api/file?path=%2Fwork%2Fs.png&machine=mac&as=image&exact=1");
+  T.showLbSlide(2);
+  assert.equal(requests.at(-1), "/api/file?path=%2Fwork%2Fs.png&machine=linux&as=image&exact=1");
+  T.closeLightbox();
+  superThreadEl.querySelector(".reply-output-image").dispatchEvent({ type: "click" });
+  assert.equal(T.getLb().idx, 1, "the preview itself opens on that slide");
+  T.closeLightbox();
+  ctx.fetch = origFetch;
 
   // ── Case 4: Markdown .md-img-btn[data-img-url] & .md-gallery (.md-thumb / .md-img-btn) survive extension stopPropagation ──
   const mdInlineHtml = T.md("公式截图：![eq](https://example.com/eq.png) 和本地图 ![local](/tmp/shots/local.png)", { noCache: true });

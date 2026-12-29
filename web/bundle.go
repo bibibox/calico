@@ -126,6 +126,7 @@ var AppViewerJSFiles = []string{
 	"js/14p-viewer-bridge.js",
 	"js/14p-file-lightbox.js",
 	"js/07l-project-review-frame.js",
+	"js/07l-project-review-view.js",
 	"js/14p-viewer-export.js",
 }
 

@@ -38,6 +38,8 @@ func TestJustifiedGalleryLayoutAndZeroCrop(t *testing.T) {
 			`[data-justified="1"] .gal-row > :is(.gal-tile, .thumb)::before`,
 			`object-fit: cover;`,
 			`object-position: top center;`,
+			`.mine-group:has(> .mine-media[data-justified="1"]) { width: 100%; pointer-events: none; }`,
+			`.mine-group:has(> .mine-media[data-justified="1"]) > * { pointer-events: auto; }`,
 			`.mine-media[data-justified="1"] .gal-row { margin-inline-start: auto; --row-max-h-def: 258px; }`,
 		} {
 			if !strings.Contains(pair.src, needle) {

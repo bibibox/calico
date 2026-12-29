@@ -171,6 +171,7 @@
     if (!hit.size && !moved) return;
     if (typeof projSideDraw === "function") projSideDraw();
     if (!hit.size) return;
+    if (typeof syncReplyOutputReviews === "function") syncReplyOutputReviews();
     if (view === "projects" && projUI.at && hit.has(projUI.at === PROJ_INBOX ? "" : projUI.at)) {
       const box = $("#proj-sbody"), a = document.activeElement;
       if (box) {

@@ -1063,10 +1063,17 @@
         const rm = seg.item.msg;
         const segKey = `rep:${proseSeq++}`;
         const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`);
-        const isStreamingReply = !isInterim && turn.isLastTurn && si === turn.segments.length - 1 && !!liveCtx?.isLiveWorking;
+        const output = !isInterim && (!rm.status || rm.status === "done") && renderOpts.outputMachine !== undefined && rm.text?.includes("](")
+          ? { machine: renderOpts.outputMachine, at: Number(rm.started_at) || 0 } : null;
+        // Some logs append chunks without a status. Keep an already displayed preview if the
+        // next task wakes the session before any new text arrives, even on untagged logs.
+        const prev = el._streamMeta;
+        const settled = output && (rm.phase === "final" || rm.status === "done"
+          || (prev?.hasOutput && prev.turnId === turn.id && prev.segKey === segKey && prev.text === rm.text));
+        const isStreamingReply = !isInterim && !settled && turn.isLastTurn && si === turn.segments.length - 1 && !!liveCtx?.isLiveWorking;
         const bodyHtml = isStreamingReply
           ? md(rm.text, { basePath, noCache: true, streaming: true })
-          : md(rm.text, { basePath });
+          : md(rm.text, { basePath, output });
         partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${bodyHtml}</div>`);
         // Only a finished turn's final reply forks: nothing but a compaction notice after it, once it stopped working.
         const canFork = !!renderOpts.forkActs && !isInterim && !!turn.user && turn.status === "done"
@@ -1610,7 +1617,7 @@
     const c = resolveThreadLiveContext(th);
     return !!th._lastLiveWorking !== !!c.isLiveWorking || !!th._lastLiveWaiting !== !!c.isWaiting
       || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying
-      || th._threadCwd !== paneThreadCwd(pane)
+      || th._threadCwd !== paneThreadCwd(pane) || th._threadMachine !== (pane ? machineOfPane(pane) : undefined)
       || (th._cardsSig !== undefined && th._cardsSig !== cardsSig(th));
   }
   // A live card's answers (its choices and dialog keys) open only while its pane takes dialog answers, as listed

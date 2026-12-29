@@ -552,11 +552,17 @@
     });
     return { headers, rows, colCount, capped };
   }
+  // Only a machine tag selects a linked hub. A literal "!peer" in a file name stays in the path.
+  function fileReadRoute(path, machine, query) {
+    const hub = hubOf(machine || "");
+    const target = hub ? untag(machine, hub) : machine;
+    return { hub, url: (hub?.url || "") + "/api/file?path=" + encodeURIComponent(path)
+      + (target ? "&machine=" + encodeURIComponent(target) : "") + query };
+  }
   async function fetchHtmlFile(path, tries = fileTries(), relQS = "", opts = null) {
     const maxAutoBytes = opts && opts.maxAutoBytes > 0 ? opts.maxAutoBytes : 0;
     for (const m of tries) {
-      const q = `/api/file?path=${encodeURIComponent(path)}${m ? "&machine=" + encodeURIComponent(m) : ""}&as=html${relQS}`;
-      const r = routeReq(q);
+      const r = fileReadRoute(path, m, "&as=html" + relQS);
       const res = await authFetch(r.url, { headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin" }, !!r.hub);
       if (res.status === 401 && !r.hub) { showLogin(); throw new Error("unauthorized"); }
       if (res.status === 404) {
@@ -736,16 +742,7 @@
       if (a?.cwd) return a.cwd;
       if (w?.cwd) return w.cwd;
     }
-    if (view === "pane") {
-      const a = find(current);
-      if (a?.cwd) return a.cwd;
-    }
-    if (view === "ext") {
-      const id = extCur || "";
-      const x = id.startsWith("h:") ? hist.find((h) => h.id === id.slice(2)) : ext.find((e) => e.id === id);
-      if (x?.cwd) return x.cwd;
-    }
-    return "";
+    return fileContextSession()?.cwd || "";
   }
   function buildFileOpenCandidates(rawPath, opts = {}) {
     const out = [];
@@ -793,13 +790,21 @@
     }
     return out.slice(0, 6);
   }
-  function fileContextMachine() {
-    if (view === "pane") return find(current)?.machine;
+  function fileContextSession() {
+    // A transcript can outlive its list entry. Keep its last confirmed source only on this open thread.
+    if (view === "pane") {
+      const last = $("#thread")?._replySession;
+      return find(current) || (last?.page === current ? last.row : null);
+    }
     if (view === "ext") {
       const id = extCur || "";
-      return (id.startsWith("h:") ? hist.find((h) => h.id === id.slice(2)) : sessionRefOf(id) || ext.find((x) => x.id === id))?.machine;
+      if (id.startsWith("s:")) return sessionRefOf(id);
+      const last = $("#x-thread")?._replySession;
+      const row = id.startsWith("h:") ? hist.find((h) => h.id === id.slice(2)) : ext.find((x) => x.id === id);
+      return row || (last?.page === id ? last.row : null);
     }
   }
+  function fileContextMachine() { return fileContextSession()?.machine; }
   function thumbRequestWidth() {
     if (typeof window !== "undefined" && (window.devicePixelRatio || 1) >= 1.5 && (window.innerWidth || 0) > 760) {
       return 720;
@@ -809,8 +814,7 @@
   async function fetchFile(path, machine, relQS = "", opts = null) {
     const isImg = IMG_EXT.test(path);
     const thumbW = isImg && opts && Number(opts.thumbW) > 0 ? Math.round(Number(opts.thumbW)) : 0;
-    const q = `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}${isImg ? "&as=image" : ""}${thumbW ? "&w=" + thumbW : ""}${relQS}`;
-    const r = routeReq(q);
+    const r = fileReadRoute(path, machine, (isImg ? "&as=image" : "") + (thumbW ? "&w=" + thumbW : "") + relQS);
     const res = await authFetch(r.url, { headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin" }, !!r.hub);
     if (res.status === 401 && !r.hub) { showLogin(); throw new Error("unauthorized"); }
     if (res.status === 404) {
@@ -3467,6 +3471,13 @@
   }, true);
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.(".thumb[data-img], .md-img-btn[data-img-url]")) return;
+    const output = !e.defaultPrevented && e.target.closest("[data-output-open]")?.closest(".reply-output");
+    if (output) {
+      e.preventDefault();
+      if (output.dataset.rvKind === "image-file") openLightboxFromTrigger(output);
+      else openFile(output.dataset.outputPath, { onlyMachine: output.dataset.outputMachine });
+      return;
+    }
     const openBtn = !e.defaultPrevented ? e.target.closest("[data-open-file]") : null;
     if (openBtn) {
       e.preventDefault();

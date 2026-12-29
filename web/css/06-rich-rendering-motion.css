@@ -3800,6 +3800,32 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
     transition: none;
   }
 }
+.reply-output {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); overflow: hidden;
+}
+.reply-output .rv-html-stage { border-radius: 0; }
+.reply-output-image {
+  display: grid; place-items: center; width: 100%; min-height: 72px;
+  padding: 0; border: 0; background: transparent; color: var(--fg-3);
+  font: 400 13px/1.5 var(--sans); cursor: zoom-in;
+}
+.reply-output-image:focus-visible { outline-offset: -3px; }
+.reply-output-image img { display: block; min-width: 0; max-width: 100%; max-height: 460px; object-fit: contain; pointer-events: none; }
+.reply-output-foot {
+  display: flex; gap: 4px; align-items: center; padding: 5px 8px;
+  border-top: 1px solid var(--line); color: var(--fg-2);
+  background: var(--bg-2); font: 500 13px/1.4 var(--sans);
+}
+.reply-output-foot :is(.reply-output-name, [data-output-review]) {
+  font: inherit; color: inherit; background: transparent; padding: 4px 6px;
+  border: 0; border-radius: 6px; cursor: pointer;
+}
+.reply-output-name { flex: 1; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply-output-review:not([hidden]) { display: inline-flex; align-items: center; white-space: nowrap; flex: none; }
+.reply-output-review small { margin-right: 6px; color: var(--fg-3); }
+.reply-output-foot a.rv-ico { color: var(--fg-3); text-decoration: none; }
+.reply-output-foot :is(button, a):hover { background: var(--bg-3); color: var(--fg); }
 .rv-html-foot {
   display: flex; align-items: center; justify-content: flex-start;
   margin-top: 4px;

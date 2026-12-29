@@ -4834,6 +4834,7 @@
         serializeSvgForExport, showFilePane, showLogin, supportsTopLayerExit, syncActiveFileMarks, syncElVH,
         thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, triggerBlobDownload, tx, VIDEO_EXT, viewScroller,
         wideFileHash,
+        kb, paBase, porButton, porCurrent, porDlg, porLabel, porTime, projTitle,
       },
       s: {
         get drawerHistoryGen() { return drawerHistoryGen; }, set drawerHistoryGen(v) { drawerHistoryGen = v; },

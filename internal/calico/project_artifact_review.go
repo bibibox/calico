@@ -70,6 +70,58 @@ type outputReview struct {
 	versions []outputVersion
 }
 
+// Cards in a conversation need only that session's recorded deliveries and
+// snapshot counts. Do not scan transcripts, probe worktrees or capture files
+// on scroll. Opening a review rechecks live membership in loadOutputReview.
+func (s *Server) superReplyOutputs(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	project, sid := r.PathValue("id"), r.URL.Query().Get("sid")
+	rows, err := s.sup.db.QueryContext(r.Context(), `SELECT s.machine, j.value->>'Path', count(v.id)
+        FROM sessions s JOIN project_session_deliveries d ON d.sid=s.id JOIN json_each(d.deliveries) j ON j.type='object'
+        LEFT JOIN project_session_overrides o ON o.sid=s.id
+        LEFT JOIN project_activity_sessions a ON a.sid=s.id AND a.worker=0
+        LEFT JOIN project_directories p ON p.project=a.automatic AND p.path=a.bound AND p.machine=s.machine
+        LEFT JOIN project_artifacts f ON f.project=?1 AND f.machine=s.machine AND f.path=j.value->>'Path' AND f.url=''
+        LEFT JOIN project_output_versions v ON v.owner=s.id AND v.machine=s.machine AND v.path=j.value->>'Path'
+        WHERE s.id=?2 AND coalesce(o.project,p.project)=?1 AND coalesce(f.removed,0)=0
+        GROUP BY s.machine, j.value->>'Path'`, project, sid)
+	fail := func() { writeJSON(w, 500, map[string]string{"error": "unavailable"}) }
+	if err != nil {
+		fail()
+		return
+	}
+	defer rows.Close()
+	type output struct {
+		ID    string `json:"id"`
+		Path  string `json:"path"`
+		Saved int    `json:"saved"`
+	}
+	var machine string
+	outputs := []output{}
+	for rows.Next() {
+		var x output
+		if err := rows.Scan(&machine, &x.Path, &x.Saved); err != nil {
+			fail()
+			return
+		}
+		if outputLimit(x.Path) == 0 {
+			continue
+		}
+		x.ID = projectItemID("a", project, machine, x.Path, "")
+		outputs = append(outputs, x)
+	}
+	if rows.Err() != nil {
+		fail()
+		return
+	}
+	h, _ := s.lookupProjectDirHost(machine)
+	homes := []string{h.home}
+	if machine == "" {
+		homes = append(homes, s.homeAliases()...)
+	}
+	writeJSON(w, 200, map[string]any{"outputs": outputs, "machine": machine, "homes": homes})
+}
+
 // Restrict the expensive live assignment pass to sessions that have actually
 // delivered a file and could be filed in this project. An override still wins
 // over a linked directory, including a manual choice of no project.
@@ -101,7 +153,7 @@ func outputCandidates(ctx context.Context, db *sql.DB, project string) (map[sess
 // Recheck membership on every operation. The client names neither a file to
 // read nor a blob hash: the artifact and its current version group determine
 // the eligible paths, and only sessions of this project supply their history.
-func (s *Server) loadOutputReview(ctx context.Context, project, id string) (outputReview, error) {
+func (s *Server) loadOutputReview(ctx context.Context, project, id, sid string) (outputReview, error) {
 	var rv outputReview
 	sessions, stored, err := s.projectArtifactRows(ctx, project, false)
 	if err != nil {
@@ -125,8 +177,10 @@ func (s *Server) loadOutputReview(ctx context.Context, project, id string) (outp
 			paths = append(paths, k)
 		}
 	}
-	rv.owner = "project:" + project
-	owners := []string{rv.owner}
+	owners := []string{"project:" + project}
+	if sid == "" {
+		rv.owner = owners[0]
+	}
 	sources := map[string]*projectArtifactSource{}
 	for _, r := range sessions {
 		if r.SID == "" {
@@ -134,9 +188,18 @@ func (s *Server) loadOutputReview(ctx context.Context, project, id string) (outp
 		}
 		owners = append(owners, r.SID)
 		sources[r.SID] = &projectArtifactSource{Kind: r.Kind, Session: r.Session, Machine: r.Machine, Title: r.Title}
-		if src := rv.selected.Source; src != nil && r.key() == newSessionKey(src.Kind, src.Session, src.Machine) {
+		if sid != "" {
+			// Several sessions can deliver the same file. An explicit save from
+			// a chat belongs to that chat, not the most recent one to deliver.
+			if r.SID == sid && r.Machine == rv.selected.Machine && slices.ContainsFunc(stored[r.key()].list, func(d projectDelivery) bool { return d.Path == rv.selected.Path }) {
+				rv.owner = sid
+			}
+		} else if src := rv.selected.Source; src != nil && r.key() == newSessionKey(src.Kind, src.Session, src.Machine) {
 			rv.owner = r.SID
 		}
+	}
+	if sid != "" && rv.owner != sid {
+		return rv, errProjectArtifactNotFound
 	}
 	ids, _ := json.Marshal(owners)
 	keys, _ := json.Marshal(paths)
@@ -179,7 +242,7 @@ func (s *Server) superProjectReview(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && !decode(w, r, &req) {
 		return
 	}
-	rv, err := s.loadOutputReview(r.Context(), r.PathValue("id"), r.PathValue("artifact"))
+	rv, err := s.loadOutputReview(r.Context(), r.PathValue("id"), r.PathValue("artifact"), r.URL.Query().Get("sid"))
 	if errors.Is(err, errHubProjectNotFound) || errors.Is(err, errProjectArtifactNotFound) {
 		fail(404, "missing")
 		return

@@ -160,6 +160,7 @@
     else projSideSync();
     if (typeof projSideTags === "function") projSideTags();
     if (typeof syncExtArchive === "function" && view === "ext") syncExtArchive();
+    if (typeof syncReplyOutputReviews === "function") syncReplyOutputReviews();
     projUI.onRepaint?.();
   }
   async function loadProjects() {
@@ -199,6 +200,7 @@
   // session's lists; late answers from before are dropped by gen / seq / sSeq.
   function resetProjects() {
     projUI.gen++;
+    if ($("#por-modal")?.open) $("#por-modal").close?.();
     projUI.seq++;
     projUI.sSeq++;
     clearTimeout(projUI.sTimer);
