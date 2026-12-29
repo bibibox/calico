@@ -90,7 +90,7 @@ function setup({ agent = false } = {}) {
   let cur = '', pending = null, sent = [];
   const raw = text => new Promise((resolve, reject) => { sent.push(text); pending = { resolve, reject }; });
   const send = agent ? text => env.withSessionIDs(text, raw, 'new') : raw;
-  const comp = env.bindComposer(form, ed, send, null, { allowEmpty: true, scope: () => cur, beforeSend: () => cur, grow() {} });
+  const comp = env.bindComposer(form, ed, send, null, { allowEmpty: () => true, scope: () => cur, beforeSend: () => cur, grow() {} });
   const go = id => { cur = id; env.go(id); comp.syncScope(); };
   const submit = () => form.fire('submit');
   const settle = async (ok, p) => { ok ? pending.resolve() : pending.reject(new Error('down')); await p; };
