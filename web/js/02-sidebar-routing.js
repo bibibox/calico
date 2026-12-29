@@ -269,6 +269,7 @@
     }
   }
   function syncNavPendingBadge(allEntries = null) {
+    if (typeof syncGlobalPending === "function") syncGlobalPending();
     const totalPending = unifiedPendingCount();
     const bCount = todoAskPanes().size;
     syncDocTitleAndBadge();

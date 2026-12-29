@@ -154,6 +154,81 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   lc.state.todo = [{ kind: "ask", pane_id: "p1", ask: { id: "d3", interaction: { id: "i3" } } }];
   assert.equal(shows({ approval: { id: "d3" } }, l3), "", "nor one queued after it showed");
   assert.deepEqual(lc.state.todo[0].ask, { id: "d3", interaction: { id: "i3" } }, "the queue untouched");
+
+  // 6. The global queue follows the exact showing in a different pane, even when
+  // it also has native questions. A concurrent click and a rebound send nothing.
+  const qPane = { ...pane("run", "call"), pane_id: "q" };
+  const worker = { ...pane("runW", "callW"), pane_id: "w", actions: { approve: true } };
+  const dialog = { id: "d", interaction: { id: "i", binding: "runW" }, choices: [{ act: "allow" }] };
+  const entry = { id: "ask:w", kind: "ask", pane_id: "w", ask: dialog };
+  let finish;
+  const gc = {
+    ...qc, view: "projects", current: null, state: { agents: [worker, qPane] }, find: (p) => gc.state.agents.find((v) => v.pane_id === p),
+    activeTodo: () => [entry], todoAskPanes: () => new Set(["w"]), todoAsks: () => ({ asks: [entry] }),
+    readDialog: (q) => ({q, blocks:[]}), askBodyHTML: () => "",
+    api(url, opts) { assert.equal(opts.local, true); asked.push(JSON.parse(JSON.stringify(opts.body))); return new Promise((r) => { finish = r; }); },
+    setTimeout() {}, toast() {}, ASK_STATE_SAID: {}, askSending: new Map(), ASK_SEND_HOLD_MS: 4000,
+  };
+  const G = load(gc, ["globalPendingItems", "globalPendingKey", "canAnswerGlobal", "pendingKindOf", "paneQuestionGroup",
+    "askShowing", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
+    "globalPendingContent", "globalPendingRow", "globalPendingExpansion", "askOptsHTML"]);
+  const rows = G.globalPendingItems();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].g.pane, "q");
+  assert.ok(G.canAnswerGlobal(rows[0]) && G.canAnswerGlobal(rows[1]));
+  const old = G.globalPendingKey(rows[0]);
+  worker.binding = "new";
+  assert.notEqual(G.globalPendingKey(rows[0]), old);
+  assert.equal(G.canAnswerGlobal(rows[0]), false);
+  worker.binding = "runW";
+  worker.actions.approve = false;
+  assert.equal(G.canAnswerGlobal(rows[0]), false);
+  worker.actions.approve = true;
+  dialog.interaction.id = "next";
+  await G.answerPendingAsk("w", 0, "", "d", "i");
+  const first = G.answerPendingAsk("w", 0, "", "d", "next");
+  await G.answerPendingAsk("w", 0, "", "d", "next");
+  finish({});
+  await first;
+  assert.deepEqual(asked.slice(1), [{ pane: "w", choice: 0, id: "d", interaction: "next" }]);
+
+  // A plain confirmation (no call or choices) takes keys only. Only the
+  // Hub's explicit freeform flag permits a written answer.
+  entry.ask = { id: "simple", question: "继续？" };
+  const confirmation = G.globalPendingContent(rows[0]);
+  assert.match(confirmation, /data-k="enter"/);
+  assert.match(confirmation, /data-k="esc"/);
+  assert.doesNotMatch(confirmation, /data-gp-send/);
+  gc.api = async (url, opts) => { asked.push(JSON.parse(JSON.stringify(opts.body))); };
+  await G.answerPendingAsk("w", null, "", "simple", "", "typed");
+  assert.equal(asked.length, 2);
+  entry.ask.freeform = true;
+  const writable = G.globalPendingContent(rows[0]);
+  assert.match(writable, /data-gp-send/);
+  assert.doesNotMatch(writable, /data-k="enter"/);
+  await G.answerPendingAsk("w", null, "", "simple", "", "typed");
+  assert.deepEqual(asked[2], {pane:"w", id:"simple", text:"typed"});
+
+  const previous = [{key:"a"}, {key:"b"}, {key:"c"}];
+  assert.equal(G.globalPendingExpansion("b", previous, ["a", "b", "c"]), "b");
+  for (const keys of [["b","c"], ["x","a","b","c"], ["b","a","c"], ["a","b"]]) {
+    assert.equal(G.globalPendingExpansion("b", previous, keys), "", "moving controls requires a new click");
+  }
+  const missing = G.globalPendingRow({ ...rows[0], v:null, pane:"w@other" }, "gone", false);
+  assert.match(missing.html, /w@other/);
+  assert.doesNotMatch(missing.html, /Calico|本机/);
+
+  gc.hubs = [{ key: "linked" }];
+  worker.hub = "linked";
+  worker.pane_id = "w!linked";
+  gc.api = async (url, opts) => {
+    assert.equal(opts.peer.key, "linked");
+    assert.equal(opts.body.pane, "w");
+    assert.equal(opts.body.text, "!linked !other", "answer text is not a routing hint");
+  };
+  await G.answerAsk("w!linked", dialog, { text: "!linked !other" });
+  gc.hubs = [];
+  await assert.rejects(G.answerAsk("w!linked", dialog, { text: "!other" }));
 })().catch((e) => { console.error(e); process.exit(1); });
 `
 	if out, err := runNodeScript(t, ".", script, tmpJS); err != nil {

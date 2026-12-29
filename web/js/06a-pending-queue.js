@@ -113,9 +113,13 @@
   // only once. pick: { choice: index } or { key }.
   // Only a pane whose actions say approve: one not listed, or read only, answers nothing.
   function answerAsk(pane, ask, pick) {
-    if (!actsOf(find(pane)).approve) return Promise.reject(new Error(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答")));
+    const v = find(pane), peer = v?.hub && rowHub(v);
+    if (!actsOf(v).approve || peer === false) return Promise.reject(new Error(tx("ext.cantSendHere", "这里没法发消息，去电脑上回答")));
     const it = askShowing(ask);
-    return api("/api/super/ask/answer", { body: { pane, id: ask?.key || ask?.id || "", ...(it && { interaction: it }), ...pick } });
+    // The row alone chooses the Hub. A written answer can itself contain "!peer".
+    return api("/api/super/ask/answer", { local: true, peer, timeout: 20000, body: {
+      pane: peer ? bareId(pane, v.hub) : pane, id: ask?.key || ask?.id || "", ...(it && { interaction: it }), ...pick,
+    } });
   }
   // What came of the showing an answer named (its state): another tab answered it, the terminal did, it lapsed,
   // a newer one alike is up, or it is history.
@@ -645,7 +649,7 @@
 
   // shownId, shownInt: the dialog id and showing the clicked button was rendered for; a button left
   // over from the pane's previous dialog, or from an earlier one alike, must not answer its next one.
-  async function answerPendingAsk(pane, choiceIdx = null, keyName = "", shownId, shownInt) {
+  async function answerPendingAsk(pane, choiceIdx = null, keyName = "", shownId, shownInt, text = "") {
     const ask = pane ? todoAsks().asks.find((p) => p.pane_id === pane)?.ask : null;
     if (!ask) return;
     if ((shownId !== undefined && shownId !== (ask.key || ask.id || "")) || (shownInt && shownInt !== askShowing(ask))) { toast(askAnswerError({ code: "ask_changed" }), "attn"); return; }
@@ -657,17 +661,28 @@
       pick = { choice: Number(choiceIdx) };
     } else if (keyName) {
       pick = { key: keyName };
+    } else if (text && ask.freeform === true) {
+      pick = { text };
     } else return;
-    const rerender = () => { if (view === "calico") renderPendingBar({ skipJump: true }); };
-    askSending.set(sendKey, Date.now() + ASK_SEND_HOLD_MS);
+    const rerender = () => {
+      if (view === "calico") renderPendingBar({ skipJump: true });
+      if (typeof syncGlobalPending === "function") syncGlobalPending();
+    };
+    askSending.set(sendKey, Infinity);
     rerender();
     try {
-      await answerAsk(pane, ask, pick);
-      setTimeout(rerender, ASK_SEND_HOLD_MS + 50); // still the same dialog by then: enable it again
+      const result = await answerAsk(pane, ask, pick);
+      askSending.set(sendKey, Date.now() + ASK_SEND_HOLD_MS);
+      setTimeout(() => {
+        if (askSending.get(sendKey) <= Date.now()) askSending.delete(sendKey);
+        rerender(); // still the same dialog by then: enable it again
+      }, ASK_SEND_HOLD_MS + 50);
+      return result;
     } catch (err) {
       askSending.delete(sendKey);
       rerender();
       toast(askAnswerError(err), "attn");
+      return { error: askAnswerError(err) };
     }
   }
 

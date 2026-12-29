@@ -1,0 +1,47 @@
+/* The overview sits beside the sidebar. The sheet owns the scrolling, including long commands. */
+#gp-button, .gp-toggle {
+  display: flex; flex: none; align-items: center; gap: 10px; background: transparent; color: var(--fg);
+  padding: 10px 12px; border: 0; border-radius: 12px; font: 13px/1.4 var(--sans); text-align: left; cursor: pointer;
+}
+#gp-button { margin: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); background: var(--bg); }
+#gp-button.has-items { border-color: var(--attn-line); background: var(--attn-soft); color: var(--attn); }
+#gp-button:hover, .gp-toggle:hover { background: var(--bg-2); }
+#gp-button > span, .gp-toggle > span:not(.gp-icon) { flex: 1; min-width: 0; }
+:is(#gp-button, .gp-toggle) :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:is(#gp-button, .gp-toggle) strong { font-weight: 550; }
+:is(#gp-button, #global-pending) small { color: var(--fg-2); font-size: 12px; }
+:is(#gp-button, .gp-toggle) > svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#gp-button > svg:first-child { width: 20px; height: 20px; }
+#gp-badge:not(:empty) { position: absolute; right: -3px; top: -3px; background: var(--attn-solid); color: white; font: 600 10px/15px var(--sans); min-width: 15px; border-radius: 10px; }
+
+#global-pending {
+  position: fixed; inset: auto auto 16px 16px; margin: 0; padding: 0; width: min(460px, calc(100vw - 32px));
+  max-height: min(82dvh, 820px); overflow: hidden; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  box-shadow: 0 20px 60px #0002; border-radius: 18px; font: 13px/1.5 var(--sans);
+}
+#global-pending[open] { display: flex; flex-direction: column; }
+#global-pending::backdrop { background: rgb(0 0 0 / .15); }
+#global-pending > header { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; font-size: 15px; }
+#gp-total { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+#gp-close { margin-left: auto; }
+#gp-body { overflow: auto; overscroll-behavior: contain; padding: 2px 14px 14px; }
+#gp-empty { text-align: center; padding: 30px 0; color: var(--fg-2); }
+#gp-status:not(:empty) { padding: 6px 16px 12px; color: var(--danger); overflow-wrap: anywhere; }
+.gp-row { border: 1px solid var(--line); border-radius: 13px; }
+.gp-row + .gp-row { margin-top: 8px; }
+.gp-row:has(.pq-row-body) { border-color: var(--attn-line); }
+.gp-toggle { width: 100%; }
+.gp-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
+.gp-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: var(--bg-2); }
+.gp-icon :is(img, svg) { width: 18px; height: 18px; }
+.gp-source { padding: 5px 0; color: var(--fg-2); background: none; border: 0; cursor: pointer; font: inherit; }
+.gp-source:hover { color: var(--fg); text-decoration: underline; }
+.gp-prompt { white-space: pre-wrap; }
+.gp-write { display: flex; width: 100%; gap: 6px; }
+.gp-write input { min-width: 0; }
+.gp-row .pq-row-body { padding: 0 14px 10px; gap: 10px; align-items: flex-start; overflow-wrap: anywhere; }
+.gp-row .pq-row-body > * { max-width: 100%; }
+.gp-row .pq-opt { min-height: 32px; border-radius: 9px; overflow-wrap: anywhere; }
+.gp-row .pq-opt.is-primary:not(:disabled) { background: var(--fg); color: var(--bg); }
+.gp-row .q-card { padding: 0; margin: 0; border: none; background: transparent; width: 100%; max-height: none; overflow: visible; }
+.gp-row .q-item .pq-opts { display: grid; grid-template-columns: minmax(0, 1fr); }

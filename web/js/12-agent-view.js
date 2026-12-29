@@ -130,6 +130,12 @@
   // A terminal dialog the chat shows comes first: the card steps aside until it is gone.
   const qPicks = new Map(); // group key → { [question index]: { opt: option index, or -1 for a written one, text } }
   const qSends = new Map(); // group key → { st: "sending" | "sent" | "error", msg, until }
+  function resetPaneQuestions() {
+    qPicks.clear();
+    qSends.clear();
+    const box = $("#q-card");
+    if (box) { box.hidden = true; box.innerHTML = ""; box._sig = ""; box._key = ""; }
+  }
   // An answer written and not sent, to a call its pane still asks.
   function hasQuestionDraft() {
     return [...qPicks].some(([k, picks]) => qSends.get(k)?.st !== "sent" && Object.values(picks).some((p) => p.opt < 0 && p.text)
@@ -139,8 +145,8 @@
   // Only on a pane whose actions say its questions are answered here.
   // Keyed by its showing, so a reused pane's next call (a call id alike too) starts clean; one from a node
   // without showings by the pane's run (binding).
-  function paneQuestionGroup(v) {
-    const qs = view === "pane" && v && v.pane_id === current && actsOf(v).answer && Array.isArray(v.questions) ? v.questions : [];
+  function paneQuestionGroup(v, anywhere = false) {
+    const qs = v && (anywhere || view === "pane" && v.pane_id === current) && actsOf(v).answer && Array.isArray(v.questions) ? v.questions : [];
     if (!qs.length) return null;
     const call = qs[0].call, it = qs[0].interaction?.id || ""; // its showing: an answer lands on that one only, once
     const key = v.pane_id + "|" + call + "|" + (it ? "i:" + it : "b:" + (v.binding || ""));
@@ -157,14 +163,14 @@
   function paneQuestionsReady(g) {
     return paneQuestionAnswers(g).every((a) => a.answer);
   }
-  function renderPaneQuestions(v) {
-    const box = $("#q-card");
+  function renderPaneQuestions(v, queueBox = null) {
+    const box = queueBox || $("#q-card");
     if (!box) return;
-    const g = paneQuestionGroup(v);
-    if (view === "pane" && v?.pane_id) { // its answered calls are done with
+    const g = paneQuestionGroup(v, !!queueBox);
+    if (queueBox || view === "pane" && v?.pane_id) { // its answered calls are done with
       for (const m of [qPicks, qSends]) for (const k of m.keys()) if (k.startsWith(v.pane_id + "|") && k !== g?.key) m.delete(k);
     }
-    if (!g || liveDialogShown()) { // a dialog over the same showing keeps its picks for when the card is back
+    if (!g || !queueBox && liveDialogShown()) { // a dialog over the same showing keeps its picks for when the card is back
       if (!box.hidden) { box.hidden = true; box.innerHTML = ""; box._sig = ""; box._key = ""; }
       return;
     }
@@ -172,7 +178,7 @@
     const s = qSends.get(g.key) || null, picks = qPicks.get(g.key) || {};
     const busy = s?.st === "sending" || s?.st === "sent";
     // Only what is drawn: a redraw for what is typed, or for a showing's own state or version, would take the caret away.
-    const sig = JSON.stringify([curLang(), g.key, g.more, g.group.map((q) => [q.index, q.title, q.options]), Object.entries(picks).map(([i, p]) => [i, p.opt]), s]);
+    const sig = JSON.stringify([curLang(), g.key, g.more, g.group.map((q) => [q.index, q.title, q.options, q.details, q.secret]), Object.entries(picks).map(([i, p]) => [i, p.opt]), s]);
     if (box._sig === sig && !box.hidden) return;
     box._sig = sig;
     box._key = g.key; // the showing the card is drawn for: its clicks and typing answer only that one
@@ -194,14 +200,20 @@
     box.hidden = false;
   }
   async function submitPaneQuestions(g) {
+    const v = find(g.pane), peer = v?.hub && rowHub(v);
+    if (paneQuestionGroup(v, true)?.key !== g.key || peer === false) return;
     const s = qSends.get(g.key);
     if (s?.st === "sending" || s?.st === "sent" || !paneQuestionsReady(g)) return;
     const answers = paneQuestionAnswers(g);
-    const redraw = () => renderPaneQuestions(find(current));
+    const redraw = () => {
+      if (g.pane === current) renderPaneQuestions(find(current));
+      if (typeof syncGlobalPending === "function") syncGlobalPending();
+    };
     qSends.set(g.key, { st: "sending", until: Date.now() + Q_HOLD_MS });
     redraw();
     try {
-      const r = await api(paneURL(g.pane, "questions"), { body: { call: g.call, ...(g.it && { interaction: g.it }), answers } });
+      const pane = peer ? bareId(g.pane, v.hub) : g.pane;
+      const r = await api(paneURL(pane, "questions"), { local: true, peer, timeout: 20000, body: { call: g.call, ...(g.it && { interaction: g.it }), answers } });
       // Recorded: gone with the next state. Typed but not recorded yet: held like the Hub holds it.
       qSends.set(g.key, { st: "sent", msg: r?.ok ? tx("detail.qSent", "已送达") : r?.error || "", until: Date.now() + Q_HOLD_MS });
     } catch (err) {
@@ -210,21 +222,30 @@
     redraw();
   }
   // Question index takes option j, or -1 to write one in; picking again changes it, and nothing is sent.
-  function pickPaneQuestion(g, index, j) {
+  function pickPaneQuestion(g, index, j, queueBox = null) {
     const picks = qPicks.get(g.key) || {};
     picks[index] = { opt: j, text: picks[index]?.text || "" };
     qPicks.set(g.key, picks);
     if (qSends.get(g.key)?.st === "error") qSends.delete(g.key);
-    renderPaneQuestions(find(current));
-    if (j < 0) $("#q-card")?.querySelector(`.q-other[data-q="${index}"]`)?.focus();
+    if (g.pane === current) renderPaneQuestions(find(current));
+    if (queueBox) renderPaneQuestions(find(g.pane), queueBox);
+    if (j < 0) (queueBox || $("#q-card"))?.querySelector(`.q-other[data-q="${index}"]`)?.focus();
   }
   // A written answer for question index; the submit button follows without a redraw.
-  function writePaneQuestion(g, index, text) {
+  function writePaneQuestion(g, index, text, queueBox = null) {
     const picks = qPicks.get(g.key) || {};
     picks[index] = { opt: -1, text };
     qPicks.set(g.key, picks);
-    const btn = $("#q-card")?.querySelector("[data-q-submit]"), s = qSends.get(g.key);
-    if (btn) btn.disabled = s?.st === "sending" || s?.st === "sent" || !paneQuestionsReady(g);
+    const btn = (queueBox || $("#q-card"))?.querySelector("[data-q-submit]"), s = qSends.get(g.key);
+    const disabled = s?.st === "sending" || s?.st === "sent" || !paneQuestionsReady(g);
+    if (btn) btn.disabled = disabled;
+    const main = queueBox && g.pane === current && $("#q-card");
+    if (main?._key === g.key) {
+      const input = main.querySelector(`[data-q="${index}"].q-other`);
+      const submit = main.querySelector("[data-q-submit]");
+      if (input) input.value = text;
+      if (submit) submit.disabled = disabled;
+    }
   }
   // The pane's group, while the card is drawn for that showing; one drawn for another (its state came first) is
   // drawn again and answers nothing.

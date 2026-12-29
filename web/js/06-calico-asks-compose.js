@@ -1369,7 +1369,7 @@
       };
       if (isPick) payload.pick = true;
       if (isInPlace) payload.in_place = true;
-      r = await api("/api/super/say", { body: payload });
+      r = await api("/api/super/say", { body: payload, local: isPick });
       if (!isPick && hasActiveSuperUpload()) pulseSuperTyping({ uploading: true });
     } catch (err) {
       cancelSuperLocalSend(localSendTok);
@@ -1993,11 +1993,13 @@
     grp.dataset.busy = "1";
     grp.querySelectorAll("button").forEach((x) => { x.disabled = true; });
     const text = b.dataset.opt;
-    clearInlineDraft(id);
-    if (openInlineDecisionId === id) openInlineDecisionId = null;
-    if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
-    if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
-    const canPlayOptSettle = open && !prefersReducedMotion() && !document.hidden
+    if (!opts.fromQueue) {
+      clearInlineDraft(id);
+      if (openInlineDecisionId === id) openInlineDecisionId = null;
+      if (lastInlineFocusMeta?.id === id) lastInlineFocusMeta = null;
+      if (replyTo?.mode === "supplement" && (replyTo.entry === id || isSuperComposerEmpty())) setReply(null);
+    }
+    const canPlayOptSettle = !opts.fromQueue && open && !prefersReducedMotion() && !document.hidden
       && typeof grp.getAnimations === "function" && !!grp.classList && !!b.classList;
     if (canPlayOptSettle) {
       b.classList.add("is-chosen");
@@ -2006,7 +2008,7 @@
     }
     const e = findChatEntryById(id);
     const sc = viewScroller("calico");
-    const nearBot = !activeThreadRoot && !anchorWin && isCalicoNearBottom(sc);
+    const nearBot = !opts.fromQueue && !activeThreadRoot && !anchorWin && isCalicoNearBottom(sc);
     const shouldCommitRead = nearBot;
     const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
@@ -2088,6 +2090,7 @@
       grp.classList?.remove("is-settling");
       delete grp.dataset.busy;
       grp.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+      if (opts.fromQueue) throw err;
       toast(err.message, "attn");
     } finally {
       busyReplyOpts.delete(id);

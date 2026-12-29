@@ -71,6 +71,7 @@ var AppJSFiles = []string{
 	"js/07k-project-outputs.js",
 	"js/11b-prefs-ui.js",
 	"js/11c-devices-updates.js",
+	"js/11d-global-pending.js",
 	"js/12-agent-view.js",
 	"js/12b-agent-chat-stream.js",
 	"js/12c-agent-thread-render.js",
@@ -147,6 +148,7 @@ var AppCSSFiles = []string{
 	"css/09-calico.css",
 	"css/10-projects.css",
 	"css/11-side-chat.css",
+	"css/11d-global-pending.css",
 	"css/12-topic-view.css",
 	"css/13-phone.css",
 }

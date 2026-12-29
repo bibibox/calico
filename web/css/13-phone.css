@@ -1,5 +1,14 @@
 /* Phones, Calico on the home screen among them: what a finger and a narrow page need. Last, so it can adjust any part. */
 @media (max-width: 760px) {
+  #global-pending {
+    inset: auto 0 0; width: 100vw; max-width: 100vw; border-radius: 20px 20px 0 0;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  #global-pending :is(button, input) { min-height: 44px; }
+  #global-pending input { font-size: 16px; }
+  #gp-close { min-width: 44px; }
+
   /* The way back stands in the title's column; what Calico is up to is cut short before the tabs are. */
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
   :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }

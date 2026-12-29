@@ -125,6 +125,25 @@ const submitDisabled = () => /data-q-submit disabled/.test(box.innerHTML);
   T.renderPaneQuestions(ctx.state.agents[0]);
   assert.equal(box.hidden, false);
 
+  // Editing this pane's open question in the global queue updates its composer
+  // too. A new showing of the same call gets none of that draft or its submit.
+  const mainInput = {}, queueSubmit = {};
+  box.querySelector = (q) => q === "[data-q-submit]" ? submitBtn : mainInput;
+  const queue = { hidden: true, querySelectorAll: () => [], querySelector: () => queueSubmit };
+  const v = ctx.state.agents[0];
+  T.renderPaneQuestions(v, queue);
+  T.writePaneQuestion(g, 1, "从全局待处理填写", queue);
+  assert.equal(mainInput.value, "从全局待处理填写");
+  assert.equal(queueSubmit.disabled, false);
+  box.querySelector = () => null; // the composer was cleared during a switch
+  T.writePaneQuestion(g, 1, "继续编辑", queue);
+  assert.equal(T.paneQuestionAnswers(g)[0].answer, "继续编辑");
+  v.questions = [{ ...v.questions[0], interaction: { id: "replacement" } }];
+  await T.submitPaneQuestions(g);
+  assert.equal(calls.length, 2, "an old queue submit sends nothing");
+  T.renderPaneQuestions(v, queue);
+  assert.match(queue.innerHTML, /data-q-submit disabled/);
+
   // In the composer right above its input box, so as wide; Enter in a written
   // answer only stops the form's own submit; drawn with the header and the live card.
   assert.match(html, /<form class="composer" id="composer">\s*<div class="q-card" id="q-card"[^>]*hidden><\/div>\s*<div class="cbox">/);

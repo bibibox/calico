@@ -2028,7 +2028,7 @@
     // Read off the screen, it may not be all of it: it can be refused here, and allowed in its terminal (the Hub's rule too).
     const cut = (c) => (a.call?.cut && c.act !== "refuse" ? ` data-off${off ? "" : " disabled"}` : "");
     const first = Math.max(0, choices.findIndex((c) => c.current));
-    const key = (k, label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-k="${k}"${dis}>${esc(label)}</button>`;
+    const key = (k, label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-k="${k}"${dis}${k === "enter" ? cut({}) : ""}>${esc(label)}</button>`;
     const picks = choices.map((c, i) => `<button type="button" class="pq-opt${i === first ? " is-primary" : ""}" data-choice="${i}"${dis}${cut(c)}><span>${esc(askChoiceSaid(c) || c.text || String(i + 1))}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("");
     const keys = choices.some((c) => c.act === "refuse") ? "" // Esc is that choice
       : choices.length || a.freeform ? key("esc", tx("calico.askEscCancel", "Esc 取消"))

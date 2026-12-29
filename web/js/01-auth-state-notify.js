@@ -221,6 +221,7 @@
   }
   function showLogin(opts = {}) {
     dropAsks();
+    if (typeof resetGlobalPending === "function") resetGlobalPending();
     if (opts.pairFailed) loginPairFailed = true;
     loginSeq++;
     bootInFlight = null; // a sign-in boots anew

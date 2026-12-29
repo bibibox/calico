@@ -244,6 +244,11 @@
         </details>
       </div>
 
+      <button type="button" id="gp-button" aria-haspopup="dialog" aria-controls="global-pending" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"/></svg>
+        <span><strong id="gp-summary"></strong><small id="gp-counts"></small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg>
+      </button>
       <div class="local-app" id="local-app" hidden>
         <a href="#" id="local-app-open"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M3 8h18M8 21h8"/></svg><span data-i18n="side.openLocalApp">在 Calico app 中打开</span></a>
         <button class="icon-btn" id="local-app-x" data-i18n-title="side.dismissLocalApp" title="不再提示"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -297,6 +302,10 @@
       <div class="sr-plugins" id="rail-plugins" hidden></div>
       <div class="sr-foot">
         <div class="sr-sep" aria-hidden="true"></div>
+        <button type="button" id="gp-rail" class="sr-btn" aria-haspopup="dialog" aria-controls="global-pending" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"/></svg>
+          <span id="gp-badge"></span>
+        </button>
         <button type="button" class="sr-btn sr-quota-btn" id="rail-quota" aria-controls="quota-popover" aria-expanded="false" data-i18n-title="side.quota" data-i18n-aria="side.quota" title="订阅额度" aria-label="订阅额度" hidden>
           <span class="q-ring-box" aria-hidden="true">
             <progress class="q-ring is-unknown" id="rail-quota-ring" value="0" max="100" tabindex="-1"></progress>
@@ -312,6 +321,17 @@
       </div>
     </nav>
   </aside>
+
+  <dialog id="global-pending" aria-labelledby="gp-title">
+    <header><strong id="gp-title" data-i18n="gp.title">全局待处理</strong><span id="gp-total"></span>
+      <button type="button" class="icon-btn" id="gp-close" data-i18n-aria="common.close" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </header>
+    <div id="gp-body">
+      <div id="gp-list"></div>
+      <p id="gp-empty" data-i18n="gp.done" hidden>已全部处理</p>
+    </div>
+    <div id="gp-status" role="status"></div>
+  </dialog>
 
   <main class="main">
 
