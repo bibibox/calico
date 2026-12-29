@@ -237,8 +237,8 @@ assert.ok(retryRow.includes('data-worker-status="retrying"') && retryRow.include
 assert.ok(!retryRow.includes(ERR), "retrying row must not leak raw English error in its tooltip: " + retryRow);
 
 const retryRail = getEl("#rail-live").innerHTML;
-assert.ok(!retryRail.includes("is-retrying") && !retryRail.includes("sr-dot retrying") && !retryRail.includes(ERR), "collapsed icon rail keeps retrying worker completely calm: " + retryRail);
-assert.ok(retryRail.includes('class="sr-dot working"'), "collapsed icon rail uses monochrome running dot for retrying worker: " + retryRail);
+assert.ok(!retryRail.includes("is-error") && !retryRail.includes(ERR), "retrying worker must not show terminal error or raw diagnostics: " + retryRail);
+assert.ok(retryRail.includes('class="sr-dot retrying"') && retryRail.includes("重试中"), "collapsed rail keeps the retry indicator and label: " + retryRail);
 
 // Opening Worker drawer on retrying worker reveals full retry count & unclipped error diagnostics
 T.openWorkerDrawer({ worker: "wk-retry", immediate: true });

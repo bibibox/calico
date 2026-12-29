@@ -476,6 +476,7 @@ function buildEnv() {
   assert.ok(localHtml.includes('data-act="ss-tasks-toggle"'), "more than 3 task matches renders expand toggle");
   assert.equal((localHtml.match(/class="ss-item"/g) || []).length, 3, "Plan A caps visible tasks to 3 by default");
   assert.ok(localHtml.includes("ss-dot blocked"), "blocked task ranked first with subtle dot");
+  assert.equal((localHtml.match(/class="dot working"/g) || []).length, 1, "only the running cache task gets the waveform");
   assert.ok(!localHtml.replace(/<[^>]+>/g, " ").includes("cache-hotfix"), "Plan A never leaks English slug");
 
   // User navigates down to 2nd task while remote search is still in-flight

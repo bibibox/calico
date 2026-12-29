@@ -496,58 +496,6 @@
   .chp-pop { width: calc(100vw - 24px); max-height: min(520px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px)); }
 }
 
-/* Monochrome opacity-only thinking pulse for the header dot (avoids iPadOS
-   WebKit compositor-layer scaling glitch from rotating ::after transforms on
-   keyboard viewport changes). */
-#calico-head-btn .dot.sm.working,
-#calico-head-btn .dot.sm.starting {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  background: var(--fg);
-  border: 0;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent);
-}
-#calico-head-btn .dot.sm.working::after,
-#calico-head-btn .dot.sm.starting::after {
-  content: none;
-  animation: none;
-}
-@keyframes chp-head-dot-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .28; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  #calico-head-btn .dot.sm.working,
-  #calico-head-btn .dot.sm.starting {
-    animation: chp-head-dot-breathe 1.6s ease-in-out infinite;
-  }
-}
-
-/* Matching opacity-only thinking dot inside the pop state badge. */
-.chp-pop .pop-state-badge .dot.sm.working,
-.chp-pop .pop-state-badge .dot.sm.starting {
-  flex: none;
-  width: 6.5px;
-  height: 6.5px;
-  background: var(--fg);
-  border: 0;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--fg) 18%, transparent);
-}
-.chp-pop .pop-state-badge .dot.sm.working::after,
-.chp-pop .pop-state-badge .dot.sm.starting::after {
-  content: none;
-  animation: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .chp-pop .pop-state-badge .dot.sm.working,
-  .chp-pop .pop-state-badge .dot.sm.starting {
-    animation: chp-head-dot-breathe 1.6s ease-in-out infinite;
-  }
-}
-
 .chp-pop .pop-head .pop-id { flex: 0 0 auto; }
 
 /* Dropdown wrapper (keep menu unclipped) */
@@ -762,18 +710,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-.chp-eng-queued-head .dot.sm.working {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  background: var(--fg);
-  border-radius: 50%;
-  box-shadow: none;
-}
-.chp-eng-queued-head .dot.sm.working::after { content: none; animation: none; }
-@media (prefers-reduced-motion: no-preference) {
-  .chp-eng-queued-head .dot.sm.working { animation: chp-head-dot-breathe 1.6s ease-in-out infinite; }
 }
 .chp-eng-queued-title {
   font-size: 12px;
@@ -1376,22 +1312,13 @@
 
 /* Plan A — restrained sidebar refinement (#t16992) */
 
-/* Palette for the expanded sidebar only. Keep the rail and page themes independent. */
 .side-full {
-  --bg: light-dark(#fff, #101b2b);
-  --fg: light-dark(#0d1a30, #fff);
-  --fg-2: light-dark(#293954, #e4eeff);
-  --fg-3: light-dark(#394861, #d2def4);
-  --side-blue: light-dark(#124fd6, #8ec0ff);
-  --side-tint: light-dark(#e7efff, #19355c);
-  --side-muted: light-dark(#59687b, #acbcd6);
-  --side-text: light-dark(#101827, #f6f9ff);
-  --side-pin: light-dark(#c55400, #ffb262);
-  --ok: light-dark(#007944, #60d39b);
-  --attn: light-dark(#954008, #ffbb6f);
-  --danger: light-dark(#bd1c32, #ff897e);
-  --st-tint: light-dark(#233e750d, #ffffff0e);
-  background: var(--bg); color: var(--fg);
+  --side-blue: light-dark(#1456e6, #8abbff);
+  --side-tint: light-dark(#e3edff, #193355);
+  --confirm: light-dark(#b24500, #ffb158);
+  --codex: light-dark(#00796b, #73ecc9);
+  --claude: light-dark(#d94c10, #ffa073);
+  background: var(--bg-2); color: var(--fg);
 }
 /* Span the whole row with the real link. Its sibling badge shares the text
    column's edge but remains a separate, independently clickable button. */
@@ -1414,31 +1341,21 @@
 #nav-calico-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #nav-pending {
   grid-area: 1 / 3; align-self: start; z-index: 1;
-  color: white; background: light-dark(#154ed7, #286cd9); font: 600 11.5px/18px var(--sans); border: 0; border-radius: 10px;
+  color: white; background: light-dark(#1455e7, #2166dc); box-shadow: none; font: 600 11.5px/18px var(--sans); border: 0; border-radius: 10px;
   padding: 0 5px; min-width: 18px; margin-top: 5px; cursor: pointer;
 }
-#side-toggle-btn { flex: none; width: 26px; height: 28px; color: var(--fg-2); }
+#side-toggle-btn { flex: none; width: 26px; height: 28px; color: var(--fg-3); }
 #side-toggle-btn svg { width: 16px; height: 16px; }
 .side-full .side-scroll { border: 0; margin-top: 0; padding-inline: 10px; }
 .side-full .side-foot { background: transparent; border: 0; }
 .side-full #shell-group { margin-top: 15px; }
 .side-full #shell-group h2 { flex: 1; text-transform: none; }
 .side-full #shell-group h2, .ps-ot, .local-top h2 {
-  color: light-dark(#101d32, #fff); font: 630 13px/1.4 var(--sans); letter-spacing: .01em;
+  color: var(--fg-3); font: 630 13px/1.4 var(--sans); letter-spacing: .01em;
 }
 .shell-ico, .local-top h2 svg {
   width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.85;
-  stroke-linecap: round; stroke-linejoin: round; color: light-dark(#225fd2, #8abaff);
-}
-
-.side-full .dot:is(.working, .starting, .retrying) {
-  width: 12px; height: 12px; box-shadow: none;
-  background: conic-gradient(transparent, var(--side-blue) 265deg 345deg, transparent 346deg);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
-}
-.side-full .dot:is(.working, .starting, .retrying)::after { content: none; }
-@media (prefers-reduced-motion: no-preference) {
-  .side-full .dot:is(.working, .starting, .retrying) { animation: spin 1.1s linear infinite; }
+  stroke-linecap: round; stroke-linejoin: round; color: var(--fg-3);
 }
 
 /* 3) Herd three-state clarity inside 工作中 (blocked pinned to top) */
@@ -1510,8 +1427,6 @@
   box-shadow: inset 0 0 0 1.4px var(--fg-3);
   opacity: .72;
 }
-
-.side.is-plan-a .side-full .dot.read-done { box-shadow: inset 0 0 0 1.3px var(--side-muted); opacity: 1; }
 
 /* 4) 散养的 (Strays) density: default 3 rows + frameless heading collapse + zero-shift inline filter */
 @keyframes recent-inline-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -1601,7 +1516,7 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   height: 33px; margin: 0 0 4px; padding: 0 4px 0 8px;
 }
-#shell-add-btn { opacity: 1; color: var(--fg-2); }
+#shell-add-btn { opacity: 1; color: var(--fg-3); }
 #shell-add-btn svg { width: 16px; height: 16px; }
 #shell-group > summary.shell-head h2 {
   display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0;

@@ -180,7 +180,7 @@ assert.equal(compacted.sup.topics[1].waiting_timer_next_run, undefined);
 assert.equal(JSON.stringify(compacted.sup.waiting_timers), JSON.stringify([{ topic: "Deploy Check", next_run: "2026-12-08T11:15:00Z" }]));
 
 // 2) Instrument app.js to expose renderCalicoThreadsMenu and sup/state hooks.
-const hookCode = "\n  window.__testHook = { setSup(v) { sup = v; }, setState(v) { state = v; }, setReadCursor(id) { readCursorId = id; }, render: () => renderCalicoThreadsMenu() };\n})();";
+const hookCode = "\n  window.__testHook = { buildStatus() { return topbarTopicStatus(collectNotebookTopicRows().allRows.find(r => r.th.rootId === 'e10')); }, setSup(v) { sup = v; }, setState(v) { state = v; }, setReadCursor(id) { readCursorId = id; }, render: () => renderCalicoThreadsMenu() };\n})();";
 const patched = appSrc.replace(/\}\)\(\);\s*$/, hookCode);
 assert.ok(patched.includes("__testHook"), "failed to inject test hook");
 vm.runInContext(patched, ctx);
@@ -190,7 +190,7 @@ hook.setState({ machines: [], agents: [] });
 
 // All messages are already read (readCursorId = e20) so unread is false.
 hook.setReadCursor("e20");
-hook.setSup({
+const initialSup = {
   router: { alive: true, status: "idle" },
   last_read_entry_id: "e20",
   pending: [],
@@ -217,9 +217,10 @@ hook.setSup({
   waiting_timers: [
     { topic: "  deploy   check ", next_run: "2026-12-08T10:45:00Z" },
   ],
-});
+};
+hook.setSup(initialSup);
 hook.render();
-
+assert.equal(hook.buildStatus(), "running");
 const html = thPopList.innerHTML;
 const activeSection = html.split("np-th-sec-inactive")[0];
 const historySection = html.split("np-th-sec-inactive")[1] || "";
@@ -243,6 +244,11 @@ assert.ok(!activeSection.includes("is-calico-busy"), "waiting topic must not ren
 assert.equal(openNotesDot.hidden, true, "waiting timer must not light up top-level unread/attention badge");
 assert.equal(threadsDot.hidden, true, "waiting timer must not light up threads attention dot");
 assert.equal(openNotesBtn.classList.contains("has-unread"), false, "waiting timer must not set has-unread");
+
+hook.setSup({ ...initialSup, workers: [{ ...initialSup.workers[0], status: "waiting" }] });
+hook.render();
+assert.equal(hook.buildStatus(), "waiting", "a topic with only waiting workers does not purr");
+assert.ok(!thPopList.innerHTML.includes('class="th-pop-dot is-worker"'), "the waiting sub-row keeps a quiet indicator");
 
 // 3) Once waiting timers clear (fired or deleted), read waiting topics drop out of active list cleanly.
 hook.setSup({

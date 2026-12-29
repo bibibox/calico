@@ -128,6 +128,7 @@
         ? { text: blockedWorkerLabel(a, STATUS_LABEL.blocked, w), stuck: kind !== "router" }
         : { text: stopKindLabel(kind) || STATUS_LABEL.error, stuck: true };
     }
+    if (wk.status === "waiting") return { text: STATUS_LABEL.waiting };
     const td = wk.todo, step = td?.total > 0 ? `${Math.min(td.total, td.step || td.done || 0)}/${td.total}` : "";
     return { text: [step || (wk.status === "retrying" ? STATUS_LABEL.retrying : ""), ago].filter(Boolean).join(" · ") };
   }
@@ -212,6 +213,7 @@
       const activeWorkers = resolveTopicActiveWorkers(topic.active_workers, isCur);
       const hasActiveWorker = activeWorkers.length > 0;
       const hasCalicoBusy = !!topic.router_busy;
+      const workersWaiting = hasActiveWorker && activeWorkers.every((w) => w.status === "waiting");
       const waitingTimerNextRun = validWaitingTimerTime(topic.waiting_timer_next_run);
       const hasWaitingTimer = !!topic.has_waiting_timer && !!waitingTimerNextRun;
       const hasTopic = th.totalCount >= 2 || !!th.topic;
@@ -233,7 +235,7 @@
         : unread && !hasActiveWorker && !hasCalicoBusy ? (isStub ? 2.5 : 2) : hasActiveWorker || hasCalicoBusy ? 3 : hasWaitingTimer ? 4
           : progress && progress.done < progress.total ? 5 : recent ? 5.5 : progress ? 6 : isStub ? 8 : 7;
       allRows.push({ th, tier, isClosed, isPinned, isStub, pending, pendingKind, unread, hasCalicoBusy,
-        hasBlockedWorker, hasActiveWorker, activeWorkers, doneWorkers: isCur ? notebookDoneWorkers(topic, th.topicKey, activeWorkers, now) : [], hasWaitingTimer, waitingTimerNextRun, latestAt,
+        hasBlockedWorker, hasActiveWorker, workersWaiting, activeWorkers, doneWorkers: isCur ? notebookDoneWorkers(topic, th.topicKey, activeWorkers, now) : [], hasWaitingTimer, waitingTimerNextRun, latestAt,
         isRecentlyActive: recent, inProgress, progress,
         urgentTargetId: (hasBlockedWorker ? topic.focus_id : pendingTargetId) || th.latest.id || th.rootId,
       });
@@ -543,7 +545,7 @@
       if (!curWorkers.length) return "";
       const unrolled = !!_nbWkExpRoot;
       const items = curShown.map((wk) => {
-        const { disp, head } = workerName(wk), cls = wk.meta.stuck ? " is-stuck" : wk.doneAt ? " is-done" : "";
+        const { disp, head } = workerName(wk), cls = wk.meta.stuck ? " is-stuck" : wk.doneAt ? " is-done" : wk.status === "waiting" ? " is-waiting" : "";
         const tip = [head, wk.todo?.current || wk.note, wk.meta.text, tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")].filter(Boolean).join(" · ");
         return `<li><button type="button" class="th-wk-sub is-exp${cls}${wk.meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(rowTitle)}" title="${esc(tip)}"><span class="th-wk-dot${cls}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${wk.meta.text ? `<span class="th-wk-hint${wk.meta.stuck ? " is-stuck" : ""}">${esc(wk.meta.text)}</span>` : ""}</button></li>`;
       }).join("");
@@ -562,7 +564,7 @@
         : "";
       const dotCls = isClosed ? "is-idle" : stuck ? "is-stuck" : pending ? "is-attn"
         : hasCalicoBusy ? (calicoBusyTone === "stuck" ? "is-calico-stuck" : calicoBusyTone === "slow" ? "is-calico-slow" : "is-calico-busy")
-        : hasActiveWorker ? "is-worker" : unread ? "is-unread" : hasWaitingTimer ? "is-waiting" : inProgress ? "" : "is-idle";
+        : r.workersWaiting ? "is-waiting" : hasActiveWorker ? "is-worker" : unread ? "is-unread" : hasWaitingTimer ? "is-waiting" : inProgress ? "" : "is-idle";
       const urgentCue = notebookUrgentCue(stuck, pendingKind);
       const idName = identityDisplayName();
       const calicoBusyCue = (hasCalicoBusy && !urgentCue)
@@ -620,11 +622,11 @@
       ].filter(Boolean);
       const cueHtml = tail.length > 1 ? `<span class="th-tail">${tail.join("")}</span>` : (tail[0] || "");
       let workerSubHtml = isAct ? renderCurWorkers(dispTitle) : "";
-      const pw = curRow ? null : activeWorkers?.find(isWorkerStuckStatus) || activeWorkers?.[0];
+      const pw = curRow ? null : activeWorkers?.find(isWorkerStuckStatus) || activeWorkers?.find((w) => w.status !== "waiting") || activeWorkers?.[0];
       if (pw) {
         const extra = activeWorkers.length - 1, { disp, head } = workerName(pw);
         const tip = `${head}${extra ? ` (+${extra})` : ""} · ${tx("notes.workerRunDetailsTitle", "点击查看后台任务只读运行详情")}`;
-        workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(tip)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
+        workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(tip)}"><span class="th-pop-dot ${pw.status === "waiting" ? "is-waiting" : "is-worker"}${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
       }
       const waits = (stuck || pending) && !!th.preview, preview = curRow && !isAct ? "" : waits ? th.preview : isClosed ? "" : progress?.current || "";
       const previewInner = preview ? `<div class="th-pop-preview${waits ? "" : " is-progress"}" title="${esc(preview)}">${esc(preview)}</div>` : "";

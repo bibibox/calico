@@ -393,6 +393,7 @@ T.drawThread(patched1, wd);
 T.drawWdLive({ status: "working", tail: "1/6 steps · Message truncation thresholds in backend..." });
 
 assert.ok(!wd.innerHTML.includes('class="wd-plan-inline"'), "working state must NOT duplicate an inline plan above the bottom todo bar");
+assert.ok(getEl("#wd-todo-list").innerHTML.includes('class="tl-spin"'), "the active step of a running plan moves");
 assert.equal(trigger.hidden, false, "tail-truncated working worker still shows clickable #wd-todo-trigger at bottom");
 assert.equal(peekNote.hidden, true, "#wd-peek-note must hide so raw terminal 1/6 steps never conflicts with #wd-todo-trigger");
 assert.equal(getEl("#wd-todo-count").textContent, "2/6 步", "bottom trigger uses single structured step count (2/6)");
@@ -456,6 +457,7 @@ const waitingMsgs = [
 ];
 T.drawThread(waitingMsgs, wd);
 assert.ok(!wd.innerHTML.includes('class="wd-plan-inline"') && !wd.innerHTML.includes('class="wd-plan-fold"'), "inline step rail is fully removed");
+assert.ok(!getEl("#wd-todo-list").innerHTML.includes('class="tl-spin"'), "the plan stays still while waiting for a background task");
 assert.equal(trigger.hidden, false, "waiting state keeps single clickable #wd-todo-trigger in bottom dock");
 assert.equal(peekNote.hidden, true, "#wd-peek-note yields to #wd-todo-trigger");
 trigger.dispatch("click");

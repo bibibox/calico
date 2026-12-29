@@ -30,7 +30,7 @@
       const sideHref = "#/" + route + "/" + encodeURIComponent(o.pane_id || o.id);
       // While the index loads, a local row already has its pin identity but still opens by route.
       const pinKey = !o.hub && o.session ? projSessKey(o) : "";
-      rows.push({ source: o, title, sideHref, pinKey, status: PROJ_LIVE_ST[st] || "read", sideDuty: duty, sideTime: t });
+      rows.push({ source: o, title, sideHref, pinKey, status: PROJ_LIVE_ST[st] || "read", phase: projWorkPhase(st), sideDuty: duty, sideTime: t });
     };
     for (const a of visibleAgents) {
       if (a.is_agent && !isCalicoOwned(a)) add(a, "p", cleanLabel(a.label) || cleanLabel(a.topic), effectiveAgentStatus(a), !isOffDuty(a), offPaneMs(a));
@@ -42,7 +42,7 @@
 
   function projSideSyncSource(f) {
     const extras = projSideExtras(f), pins = state.session_pins || [];
-    const sig = JSON.stringify([pins, extras.map((s) => [s.sideHref, s.pinKey, s.status, s.title, s.sideDuty, s.sideTime, s.source.sent_at, s.source.off_at])]);
+    const sig = JSON.stringify([pins, extras.map((s) => [s.sideHref, s.pinKey, s.status, s.phase, s.title, s.sideDuty, s.sideTime, s.source.sent_at, s.source.off_at])]);
     if (projSide.extraSig === sig) return;
     projSide.extraSig = sig;
     projSide.extras = extras;
@@ -132,7 +132,7 @@
   function projSideEntry(s, here, g, pinned, tag) {
     const k = projSideKey(s), title = projTitle(s), o = g?.x.get(s), kind = (s.source || s).kind || "";
     const live = o && typeof o === "object" ? o : null;
-    const duty = live && dutyOf(live), st = esc(projStatusLabel(s.status));
+    const duty = live && dutyOf(live), status = s.phase || s.status, st = esc(projStatusLabel(status));
     const time = tag && s.project ? `<span class="ps-project">${esc(projSideName(s.project))}</span>`
       : pinned ? "" : live ? projSideSortWhen(live) : projSideWhen(o);
     const detail = s.status === "error" && live?.pane_id && effectiveAgentLastError(live);
@@ -141,7 +141,7 @@
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
       + `<span class="ps-glyph" data-kind="${esc(kind)}">${engineGlyph(kind)}</span>${name}`
       + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
-      + `<span class="ps-st">${duty ? "" : projDotHTML(s.status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
+      + `<span class="ps-st">${duty ? "" : projDotHTML(status, ` role="img" aria-label="${st}" title="${st}"`)}</span></button>`;
     const body = duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
     const tool = (act, cls, text, icon, attrs = "") => `<button type="button" class="square ${cls}" ${projSideAct(act, k)} title="${esc(text)}" aria-label="${esc(text + " · " + title)}"${attrs}>${icon}</button>`;
     const pin = pinned ? tx("side.unpin", "移出加班喵") : tx("side.pin", "加入加班喵");
@@ -189,7 +189,7 @@
     const here = id === at;
     const label = open ? tx("projects.sideCollapse", "收起{name}", { name }) : tx("projects.sideExpand", "展开{name}", { name });
     const hid = [...g.on, ...g.off].filter((s) => !vis.has(s));
-    const sig = ["error", "confirm", "done", "work"].find((st) => hid.some((s) => s.status === st));
+    const sig = ["error", "confirm", "done", "work", "retrying", "waiting"].find((st) => hid.some((s) => (s.phase || s.status) === st));
     const sl = sig && esc(projStatusLabel(sig));
     return `<div class="ps-row${here ? " is-current" : ""}"><a class="ps-main" href="${esc(projSideHash(id))}" ${projSideAct("m", id)}${here ? ' aria-current="page"' : ""}>`
       + `${ico}<span class="ps-name" title="${esc(name)}">${esc(name)}</span>`

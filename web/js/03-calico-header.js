@@ -296,11 +296,22 @@
     if (st === "failed") {
       return { dot: "failed", human: calicoStatus("failed"), active: false, warn: false, pct, handover: false };
     }
-    const n = (sup.workers || []).filter((w) => workerBusy(w)).length;
+    let n = 0, retrying = false, waiting = false;
+    for (const w of sup.workers || []) {
+      if (w.ended) continue;
+      const status = workerStatus(w);
+      if (status === "working" || status === "starting") n++;
+      else if (status === "retrying") retrying = true;
+      else if (status === "waiting") waiting = true;
+    }
     const alive = !!(r && r.alive);
     const warn = alive && pct >= CHP_NUDGE_PCT;
     if (n > 0) {
       return { dot: "running", human: tx("calico.head.tasksRunning", "{n} 个任务在跑", { n }), active: true, warn, pct, handover: false };
+    }
+    if (retrying || waiting) {
+      const dot = retrying ? "retrying" : "waiting";
+      return { dot, human: STATUS_LABEL[dot], active: true, warn, pct, handover: false };
     }
     if (sup.paused) {
       return { dot: "idle", human: tx("calico.head.paused", "已暂停"), active: false, warn, pct, handover: false };
@@ -854,7 +865,7 @@
     const queuedSwitchBarHtml = queuedSwitch ? `
         <div class="chp-eng-queued" role="status" aria-live="polite">
           <div class="chp-eng-queued-head">
-            <span class="dot sm working" aria-hidden="true"></span>
+            <span class="dot sm waiting" aria-hidden="true"></span>
             <span class="chp-eng-queued-title">${esc(tx("calico.head.engineQueuedTitle", "已排队 · 本轮结束后自动切换"))}</span>
           </div>
           <div class="chp-eng-queued-target">${esc(tx("calico.head.engineQueuedTarget", "目标：{target}", { target: chpQueuedSwitchTarget(queuedSwitch, r) }))}</div>

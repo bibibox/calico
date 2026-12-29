@@ -177,7 +177,8 @@ func TestProjectSidebarBehavior(t *testing.T) {
 	}
 	// 07d's projPatch; 11a's order of the duty split's native rows (compareLiveSession with its times) and, as they
 	// are, what it asks of 04 (the worker a pane runs), 11a (transcriptKindOf) and 18 (normTranscriptKind).
-	slices := projJSCut(t, "07d-projects.js", "  const projPatch = ", "\n") + "\n" +
+	slices := projJSCut(t, "07e-project-sessions.js", "  const PROJ_DOT =", "  const PROJ_BACK_SVG =") +
+		projJSCut(t, "07d-projects.js", "  const projPatch = ", "\n") + "\n" +
 		projJSCut(t, "11a-ext-history.js", "  const LIVE_KEY_COLLATOR", "  function renderExt(") +
 		projJSCut(t, "04-calico-chat.js", "  var _allKnownWorkersCache = null;", "  const _goalTaskCache") +
 		projJSCut(t, "18a-worker-drawer-stub.js", "  function normTranscriptKind(", "  // An outside session's listing") +
@@ -201,9 +202,6 @@ const store = { get: (k, d) => (k in mem ? JSON.parse(mem[k]) : d), set: (k, v) 
 let view = "calico", focused = null;
 const location = { hash: "#/calico" }, document = dom.document, innerWidth = 1200, innerHeight = 800;
 dom.onfocus = (el) => { focused = el.dataset; };
-const PROJ_DOT = { work: "working", confirm: "blocked", error: "error", done: "unread-done", read: "read-done" };
-const PROJ_INBOX = "inbox", PROJ_STATUSES = Object.keys(PROJ_DOT);
-const projDotHTML = (st, a11y = ' aria-hidden="true"') => (PROJ_STATUSES.includes(st) ? '<span class="dot ' + PROJ_DOT[st] + '"' + a11y + '></span>' : "");
 const PROJ_CHAT_SVG = "<svg>H</svg>", PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_CHEV_SVG = "<svg>C</svg>", PROJ_BACK_SVG = "<svg>B</svg>", PROJ_SEARCH_SVG = "<svg>S</svg>";
 const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
 const isIMEComposing = (e) => !!e.isComposing;
@@ -304,6 +302,10 @@ assert(projSide.grouped && !calls.enter && tree.innerHTML.includes("ps-note") &&
 const mk = (n, project, x) => ({ kind: "Codex", machine: "", sid: "sid-" + n, session: "s" + n, title: "T" + n, status: "work", project, ...x });
 // Local routes keep their global pin until the index arrives. A linked Hub cannot claim it.
 const local = { ...mk(9, "p1"), id: "h9" };
+for (const phase of ["waiting", "retrying"]) {
+  const html = projSideEntry({ ...local, phase }, false, null, true, false)[1];
+  assert(html.includes('class="dot ' + phase + '"') && html.includes('title="st:' + phase + '"'), "pinned session keeps the live phase");
+}
 state.session_pins = [["codex", "", "s9"]];
 const sources = (visibleHist) => projSideSyncSource({ visibleHist, visibleAgents: [], visibleExt: [] });
 sources([local, { ...local, id: "other", hub: "peer" }]);

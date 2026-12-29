@@ -439,7 +439,7 @@
       const stW = workerStatus(w);
       const endedErr = !!(w.ended && (w.status === "error" || w.status === "failed"));
       const endedStopped = !!(w.ended && !endedErr && isWorkerAborted(w));
-      const flags = (workerBusy(w) ? 1 : 0) | (!w.ended && stW === "blocked" ? 2 : 0) | (w.ended ? 4 : 0) | (!w.ended && stW === "error" ? 8 : 0) | (!w.ended && stW === "retrying" ? 16 : 0) | (endedErr ? 32 : 0) | (endedStopped ? 64 : 0);
+      const flags = (workerBusy(w) ? 1 : 0) | (!w.ended && stW === "blocked" ? 2 : 0) | (w.ended ? 4 : 0) | (!w.ended && stW === "error" ? 8 : 0) | (!w.ended && stW === "retrying" ? 16 : 0) | (endedErr ? 32 : 0) | (endedStopped ? 64 : 0) | (stW === "waiting" ? 128 : 0);
       h = fnvHashStr(h, w.name || "");
       h = fnvHashStr(h, w.label || "");
       h = fnvHashStr(h, w.pane_id || "");

@@ -8,12 +8,17 @@
   // written to: projUI.sessions shows each with what the session store lists live of it now (projLiveRows).
   // Calico's workers (worker: true) belong to no project: 喵小弟 lists them, so their rows and records stay
   // out of every project, uncategorized, count and tag here.
-  // Each status as the status sidebar draws it (02's herd dots, their CSS): work spins, confirm amber, done (unread)
+  // Each status as the status sidebar draws it (02's herd dots, their CSS): work purrs, confirm amber, done (unread)
   // blue, error red, read a hollow ring. Unknown ones get no dot.
   const PROJ_DOT = { work: "working", confirm: "blocked", error: "error", done: "unread-done", read: "read-done" };
   const PROJ_INBOX = "inbox", PROJ_STATUSES = Object.keys(PROJ_DOT);
   const PROJ_ST_TEXT = { work: ["projects.stWork", "进行中"], confirm: ["projects.stConfirm", "待确认"], error: ["projects.stError", "出错"], done: ["projects.stDone", "已完成"], read: ["projects.stRead", "已读"] };
-  const projDotHTML = (st, a11y = ' aria-hidden="true"') => (PROJ_STATUSES.includes(st) ? `<span class="dot ${PROJ_DOT[st]}"${a11y}></span>` : "");
+  // Waiting and retrying share the work filter, but have their own indicator on a session row.
+  const projWorkPhase = (st) => st === "waiting" || st === "retrying" ? st : undefined;
+  function projDotHTML(st, a11y = ' aria-hidden="true"') {
+    const dot = PROJ_STATUSES.includes(st) ? PROJ_DOT[st] : projWorkPhase(st);
+    return dot ? `<span class="dot ${dot}"${a11y}></span>` : "";
+  }
   const PROJ_BACK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg>`;
   const PROJ_SEARCH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>`;
   const PROJ_FILTER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M7 12h10M10 17.5h4"/></svg>`;
@@ -34,7 +39,7 @@
   };
   function projStatusLabel(st) {
     const t = PROJ_ST_TEXT[st];
-    return t ? tx(...t) : String(st || "");
+    return t ? tx(...t) : projWorkPhase(st) ? STATUS_LABEL[st] : String(st || "");
   }
   function projQueryReset() {
     projUI.q = "";
@@ -128,7 +133,7 @@
   // o's listed row as shown now, else null (a click follows it, 11a).
   const projRowOf = (o) => { const i = projAt(o); return i < 0 ? null : projUI.sessions[i]; };
 
-  // What the session store lists live of the rows (facts from 11a's projLive: { o, st, name, duty, t, sig }, ready
+  // What the session store lists live of the rows (facts from 11a's projLive: { o, st, phase, name, duty, t, sig }, ready
   // once its state and outside lists landed), on the rows: each one a fact names (the first, projAt) shows its
   // status, and the last title it had there since the rows landed (an untitled one never blanks it); once it leaves,
   // the hub's status again. A changed row is a new object in a new projUI.sessions, the others stay as they were;
@@ -153,10 +158,10 @@
     projDuty = { on, off, ready, sig };
     for (const i of new Set([...over.keys(), ...now.keys()])) {
       const was = over.get(i), base = was?.base || rows[i], x = now.get(i), name = x?.name || was?.name || "";
-      const status = x ? x.st : base.status, title = name || base.title;
+      const status = x ? x.st : base.status, phase = x?.phase, title = name || base.title;
       if (x || name) over.set(i, { base, name }); else over.delete(i);
-      if (rows[i].status === status && rows[i].title === title) continue;
-      (next ||= rows.slice())[i] = status === base.status && title === base.title ? base : { ...base, status, title };
+      if (rows[i].status === status && rows[i].phase === phase && rows[i].title === title) continue;
+      (next ||= rows.slice())[i] = !phase && status === base.status && title === base.title ? base : { ...base, status, phase, title };
       hit.add(base.project || "");
     }
     if (next) projUI.sessions = projUI.indexed = next;
@@ -240,16 +245,16 @@
   }
 
   // After a manual move (project: id, "" = uncategorized) or a restore (project: null → automatic): the row is
-  // replaced (the hub's under a live one too), its status and title as shown kept.
+  // replaced (the hub's under a live one too), keeping the live status, phase and title.
   function projSessionChanged(s, project, manual) {
     const i = projAt(s);
     if (i < 0) return;
     const rows = projUI.sessions, was = projUI.over.get(i), base = was?.base || rows[i], k = projSessKey(base);
     const auto = project === null || project === undefined;
-    const x = { ...base, project: auto ? base.automatic || "" : String(project), manual: auto ? false : manual !== false };
-    if (was) was.base = x;
+    const owner = { project: auto ? base.automatic || "" : String(project), manual: auto ? false : manual !== false };
+    if (was) was.base = { ...base, ...owner };
     const next = rows.slice();
-    next[i] = was ? { ...x, status: rows[i].status, title: rows[i].title } : x;
+    next[i] = { ...rows[i], ...owner };
     projUI.sessions = projUI.indexed = next;
     // Its recorded rows (07h) are older facts wherever it went now. A GET still in flight may predate this
     // change: ask again (an older answer is dropped). The open page's outputs (07k) follow it too.
@@ -308,7 +313,7 @@
   // The row and More button use its current index in projUI.rows.
   const PROJ_ROW_AT = ["data-proj-s", "data-proj-menu"], PROJ_ROW_IX = / data-proj-(?:s|menu)="\d+"/g;
   function projSessRowHTML(s, i, day, ms) {
-    const title = projTitle(s), st = s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作");
+    const title = projTitle(s), st = s.phase || s.status || "", t = Date.parse(s.updated || ""), more = tx("projects.more", "更多操作");
     const where = [s.cwd || "", s.machine ? projMachineOf(ms, s.machine).name : ""].filter(Boolean).join(" · ");
     const isNew = s.pane_id && s.pane_id === projUI.fresh;
     return `<li class="proj-srow${isNew ? " is-new" : ""}"><button type="button" class="proj-sopen" data-proj-s="${i}">`

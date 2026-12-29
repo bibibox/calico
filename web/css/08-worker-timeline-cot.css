@@ -109,15 +109,6 @@
 .tl-sys-note.is-api-err.is-retrying {
   color: color-mix(in srgb, var(--attn) 68%, var(--fg-2));
 }
-.tl-sys-note.is-api-err.is-retrying .tl-spin {
-  width: 11px;
-  height: 11px;
-  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--attn) 24%, transparent);
-}
-.tl-sys-note.is-api-err.is-retrying .tl-spin::after {
-  border-top-color: var(--attn);
-  border-right-color: color-mix(in srgb, var(--attn) 38%, transparent);
-}
 .tl-sys-note.is-api-err.is-retried {
   color: var(--fg-3);
 }
@@ -322,7 +313,6 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
   stroke-linejoin: round;
 }
 
-/* Concentric Breathing Node (Pure GPU transform + opacity) */
 .tl-node-live {
   position: relative;
   width: 14px;
@@ -332,29 +322,6 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
   display: grid;
   place-items: center;
 }
-.tl-node-core {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--fg);
-  position: relative;
-  z-index: 2;
-}
-.tl-node-live::after {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  border-radius: 50%;
-  border: 1.4px solid var(--fg);
-  opacity: .28;
-  pointer-events: none;
-  contain: strict;
-}
-@keyframes tl-breathe {
-  0% { transform: scale(.78); opacity: .5; }
-  72% { transform: scale(1.65); opacity: 0; }
-  100% { transform: scale(1.65); opacity: 0; }
-}
 @keyframes tl-reveal {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -362,9 +329,6 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 @media (prefers-reduced-motion: no-preference) {
   .tl-chev {
     transition: transform 160ms var(--ease-out-expo), color 120ms ease;
-  }
-  .tl-node-live::after {
-    animation: tl-breathe 2.2s var(--ease-out-expo) infinite;
   }
   .tl-step-det[open]:not(.is-restored-open):not(.is-closing) > .tl-detail {
     animation: tl-reveal 150ms var(--ease-out-expo) both;
@@ -757,35 +721,6 @@ button.event.is-dispatch:hover {
   flex: none;
   contain: layout style paint;
 }
-.dl-spin {
-  position: relative;
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.15px color-mix(in srgb, var(--fg) 18%, transparent);
-  flex: none;
-}
-.dl-spin.is-attn {
-  box-shadow: inset 0 0 0 1.15px color-mix(in oklab, var(--attn) 26%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .dl-spin::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    border: 1.15px solid transparent;
-    border-top-color: var(--fg-2);
-    border-right-color: color-mix(in srgb, var(--fg-2) 34%, transparent);
-    contain: strict;
-    animation: spin .95s linear infinite;
-  }
-  .dl-spin.is-attn::after {
-    border-top-color: var(--attn);
-    border-right-color: color-mix(in oklab, var(--attn) 38%, transparent);
-  }
-}
 .dl-dot {
   width: 5px;
   height: 5px;
@@ -951,7 +886,7 @@ a.msg-worker-row:focus-visible {
   outline-offset: 1px;
 }
 .msg-worker-row .wk-ind {
-  width: 12px;
+  width: 14px;
   height: 14px;
   display: inline-grid;
   place-items: center;
@@ -1292,27 +1227,6 @@ a.msg-worker-row:focus-visible {
   stroke-width: 1.85;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.tl-spin {
-  position: relative;
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--fg) 18%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tl-spin::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    border: 1.2px solid transparent;
-    border-top-color: var(--fg);
-    border-right-color: color-mix(in srgb, var(--fg) 36%, transparent);
-    contain: strict;
-    animation: spin .95s linear infinite;
-  }
 }
 .tl-cap-main {
   position: relative;
@@ -1929,7 +1843,12 @@ a.msg-worker-row:focus-visible {
   align-items: center;
   justify-content: center;
 }
-.boot-offline-mark .tl-spin { width: 16px; height: 16px; }
+.boot-offline-mark .tl-spin {
+  width: 16px; height: 16px; border: 1.5px solid var(--line-2); border-top-color: var(--fg); border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .boot-offline-mark .tl-spin { animation: spin .95s linear infinite; }
+}
 .boot-offline-card h1 {
   margin: 0 0 7px;
   font-size: 16px;

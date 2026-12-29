@@ -789,9 +789,9 @@
     }
     for (const a of state.agents || []) {
       const st = effectiveAgentStatus(a);
-      if (st === "working" || st === "starting" || st === "waiting") return true;
+      if (a.background || a.compacting || st === "working" || st === "starting" || st === "retrying" || st === "waiting") return true;
     }
-    return false;
+    return ext.some((e) => e.live && (e.status === "working" || e.status === "starting" || e.status === "retrying" || e.status === "running"));
   }
   function syncAnimPowerState() {
     const root = document.documentElement;

@@ -1339,14 +1339,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 .sess-card .sc-tab:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: 1px; border-radius: 4px; }
 .sess-card .sc-sep { color: var(--fg-3); opacity: .55; }
 .sess-card :is(.sc-meta, .sc-sub-meta) { font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.sess-card .sc-run {
-  width: 5px; height: 5px; border-radius: 50%; flex: none; align-self: center; background: var(--accent);
-  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--accent) 18%, transparent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .sess-card .sc-run { animation: sc-run-breath 1.6s ease-in-out infinite; }
-}
-@keyframes sc-run-breath { 50% { opacity: .35; } }
+.sess-card .sc-run { align-self: center; }
 .sess-card .sc-sub {
   display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px;
   background: transparent; text-align: left; cursor: pointer; font: 12.5px/1.45 var(--sans); color: var(--fg-2);
@@ -1356,7 +1349,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 .sess-card :is(.sc-sub-name, .sc-sub-info) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-card .sc-sub-info { font-size: 11.5px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .sess-card .sc-sub-st { margin-right: 6px; }
-.sess-card .sc-sub-st.is-running { color: var(--accent); }
+.sess-card .sc-sub-st.is-running { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
 .sess-card .sc-sub-st.is-error { color: var(--danger); }
 .sess-card .sc-group { padding: 8px 8px 3px; font-size: 11px; color: var(--fg-3); }
 .sess-card .sc-group:first-child { padding-top: 2px; }

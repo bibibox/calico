@@ -441,7 +441,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, syncAnimPowerState, superThreadWorkerFingerprint, setNotesExpanded, getNotesExpanded: () => notesExpanded, syncNotebookVisibility, setNotebookData: (d) => { notebookData = d; }, renderCalicoThreadsMenu, integrationsHTML, openThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, replyOptsMarkup, showFilePane, closeFilePane, cancelCalicoLayoutLock, getCalicoLayoutLock: () => calicoLayoutLock, smartScrollCalico, renderPrefs, renderSuper, setCalicoStickBottom: (v) => { calicoStickBottom = !!v; }, getCalicoStickBottom: () => calicoStickBottom, mountAppPanelsIfRegistered };\n})();"
+  "  globalThis.__test = { setView: (v) => { view = v; }, setBooted: (b) => { booted = !!b; }, route, setSup: (s) => { sup = normSup(s); }, setState: (s) => { state = s; }, setExt: (v) => { ext = v; }, syncAnimPowerState, superThreadWorkerFingerprint, setNotesExpanded, getNotesExpanded: () => notesExpanded, syncNotebookVisibility, setNotebookData: (d) => { notebookData = d; }, renderCalicoThreadsMenu, integrationsHTML, openThreadDrawer, getActiveThreadRoot: () => activeThreadRoot, replyOptsMarkup, showFilePane, closeFilePane, cancelCalicoLayoutLock, getCalicoLayoutLock: () => calicoLayoutLock, smartScrollCalico, renderPrefs, renderSuper, setCalicoStickBottom: (v) => { calicoStickBottom = !!v; }, getCalicoStickBottom: () => calicoStickBottom, mountAppPanelsIfRegistered };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 vm.runInNewContext(panelsSrc.replace("  return __panelsExport;\n};", "  Object.assign(globalThis.__test, { bucketDoneMemoryItems, renderMemoryHTML });\n  return __panelsExport;\n};"), ctx, { filename: "web/app-panels.js" });
@@ -455,6 +455,18 @@ doc.hidden = false;
 T.syncAnimPowerState();
 assert.equal(doc.documentElement.classList.contains("is-idle"), true, "all-idle state must set html.is-idle");
 assert.equal(doc.documentElement.classList.contains("is-bg"), false);
+for (const a of [{ status: "done", background: true }, { status: "retrying" }, { status: "idle", compacting: true }]) {
+  T.setState({ agents: [a] });
+  T.syncAnimPowerState();
+  assert.equal(doc.documentElement.classList.contains("is-idle"), false, "live session activity keeps the waveform moving");
+}
+T.setState({ ok: true, agents: [], shells: [] });
+for (const live of [false, true]) {
+  T.setExt([{ live, status: "working" }]);
+  T.syncAnimPowerState();
+  assert.equal(doc.documentElement.classList.contains("is-idle"), !live, "only a live external session keeps motion on");
+}
+T.setExt([]);
 
 T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [{ name: "w1", status: "working", report_at: "t1", topic: "A" }] });
 T.syncAnimPowerState();

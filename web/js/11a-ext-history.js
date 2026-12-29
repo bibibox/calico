@@ -700,6 +700,9 @@
     const seen = new Set(ws.map(key));
     return ws.concat(olderWorkers.list.filter((w) => !seen.has(key(w))));
   }
+  function activeTaskLabel(status) {
+    return status === "waiting" || status === "retrying" ? STATUS_LABEL[status] : tx("search.taskStatusActive", "进行中");
+  }
   function collectSearchableTasks(wtMap = null, allEntries = null) {
     const entries = allEntries || chatEntries();
     const workers = searchableWorkers();
@@ -731,7 +734,7 @@
       const rawSearchBrief = [rawBrief, w?.task || "", w?.note || "", w?.last_report || "", a.topic || "", subFallback].filter(Boolean).join(" ");
       let stateBucket = "active";
       let dotCls = "active";
-      let stateLabel = tx("search.taskStatusActive", "进行中");
+      let stateLabel = activeTaskLabel(effStatus);
       let isAttn = false;
       const offDuty = isOffDuty(a), stop = stopKind(effStatus, a, w);
       if (offDuty) {
@@ -864,7 +867,7 @@
         stateLabel: stateBucket === "blocked"
           ? tx("search.taskStatusBlocked", "等我处理")
           : stateBucket === "active"
-            ? tx("search.taskStatusActive", "进行中")
+            ? activeTaskLabel(e.live && e.status)
             : tx("search.taskStatusEnded", "已结束"),
         isAttn: stateBucket === "blocked",
         timeMs,
@@ -1293,13 +1296,14 @@
         : ended ? tx("search.taskStatusArchived", "已归档")
         : status === "done" ? tx("st.done", "已完成")
         : status === "blocked" ? blockedWorkerLabel(getAgentByName().get(worker), tx("search.taskStatusBlocked", "等我处理"))
-        : tx("search.taskStatusActive", "进行中");
+        : activeTaskLabel(status);
       const task = known || {
         key: "indexed-worker:" + worker,
         displayTitle: hit.title || worker,
         matchSlug: worker,
         stateBucket,
         stateLabel,
+        effStatus: status,
         dotCls: ended ? "archived" : status === "error" ? "blocked" : stateBucket,
         isArchivedWorker: ended,
         isCalicoEnded: ended,
@@ -1679,7 +1683,7 @@
       const dot = workerLinkStatus(null, a), status = statusTip(a, st), stop = stopKind(st, a);
       const tip = `${label}${label !== a.name ? ` (${a.name})` : ""} · ${status}`;
       const html = `<li><a class="worker-link ps-kid" href="#/p/${encodeURIComponent(a.pane_id)}" data-open-worker="${esc(a.name)}" data-worker-status="${esc(dot)}" title="${esc(tip)}">`
-        + `<span class="ps-glyph" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
+        + `<span class="ps-glyph" data-kind="${esc(a.kind || "")}" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
         + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"></span></span></a></li>`;
       return { key: "w:" + sideKey(a, "pane"), sig: html, html };
     });
@@ -1769,7 +1773,7 @@
           const dotHtml = t.stateBucket === "blocked"
             ? `<span class="dot blocked${stopCls}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
             : t.stateBucket === "active"
-              ? `<span class="dot ${esc(t.effStatus === "retrying" ? "working" : (t.effStatus || "working"))}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
+              ? `<span class="dot ${esc(t.effStatus || "working")}" title="${esc(t.stateLabel)}" aria-hidden="true"></span>`
               : (t.liveExt ? `<span class="dot ${esc(t.extStatus || "idle")}" title="${esc(EXT_STATE[t.extStatus] || tx("ext.st.running", "正在运行"))}" aria-hidden="true"></span>` : "");
           const subRaw = t.briefSnippet || t.subText || "";
           const rowTip = metaTip ? `${t.displayTitle} · ${metaTip}` : t.displayTitle;
@@ -1862,13 +1866,12 @@
           const lbl = title(s);
           const rw = liveWorkerOf(s);
           const st = effectiveAgentStatus(s) || "idle";
-          const railSt = st === "retrying" ? "working" : st;
           // todo (working) and last error (error) never coexist.
           const todoTxt = (st === "working" || st === "retrying") ? (formatSidebarTodo(s.todo)?.text || "") : "";
-          const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, railSt)}${todoTxt ? ` · ${todoTxt}` : ""}`;
+          const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, st)}${todoTxt ? ` · ${todoTxt}` : ""}`;
           const stop = stopKind(st, s);
-          const cls = `sr-agent${railSt === "error" || stop === "quota" ? " is-error" : railSt === "blocked" && !stop ? " is-blocked" : ""}`;
-          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(railSt)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"></span></a>`;
+          const cls = `sr-agent${st === "error" || stop === "quota" ? " is-error" : st === "blocked" && !stop ? " is-blocked" : ""}`;
+          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"></span></a>`;
           return { key: "r:" + sideKey(s, "pane"), sig: html, html };
         }
         const lbl = extName(s);
@@ -1953,20 +1956,20 @@
   // once opening a finished pane reads it, so its row reads at once.
   const PROJ_LIVE_ST = { working: "work", waiting: "work", starting: "work", retrying: "work", blocked: "confirm", done: "done", error: "error" };
   function projLive({ visibleAgents, visibleExt } = buildCalicoSessionFilter()) {
-    const facts = [], st = (x) => PROJ_LIVE_ST[x] || "read";
+    const facts = [];
     const put = (o, s, duty, t, name) => {
       const d = duty && dutyOf(o);
-      facts.push({ o, st: s, name, duty, t, sig: duty ? liveOrderMs(o) + "\t" + liveStableKey(o) + "\t" + (d ? d.since + "\t" + d.end : "") : "-" + t });
+      facts.push({ o, st: PROJ_LIVE_ST[s] || "read", phase: projWorkPhase(s), name, duty, t, sig: duty ? liveOrderMs(o) + "\t" + liveStableKey(o) + "\t" + (d ? d.since + "\t" + d.end : "") : "-" + t });
     };
     for (const a of visibleAgents) {
       if (!a.is_agent || a.hub || isCalicoOwned(a) || !(a.session || a.sid)) continue;
       const duty = !isOffDuty(a);
-      put(a, st(effectiveAgentStatus(a)), duty, duty ? 0 : offPaneMs(a), cleanLabel(a.label) || cleanLabel(a.topic));
+      put(a, effectiveAgentStatus(a), duty, duty ? 0 : offPaneMs(a), cleanLabel(a.label) || cleanLabel(a.topic));
     }
     for (const e of visibleExt) {
       if (e.hub || !(e.session || e.sid)) continue;
       const duty = extOnDuty(e);
-      put(e, e.live ? st(e.status) : "read", duty, duty ? 0 : offExtMs(e), cleanLabel(e.title));
+      put(e, e.live && e.status, duty, duty ? 0 : offExtMs(e), cleanLabel(e.title));
     }
     projLiveSet(facts, !!(state.ok || state.error) && !!_lastExtSig);
   }

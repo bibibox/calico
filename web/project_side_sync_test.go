@@ -393,6 +393,18 @@ const live = (agents = [pane, launched, peer, router]) => ctx.projLive({ visible
   const by = (x) => ({ is_agent: true, kind: "claude", machine: "", pane_id: "p-" + x.sid, status: "working", ...x });
   live([by({ sid: "c1" }), by({ sid: "old-2" }), by({ sid: "late-3" }), by({ sid: "c4", hub: "peer" })]);
   assert.deepEqual(["s-1", "s-2", "s-3", "s-4"].map((k) => S(k).status), ["work", "work", "work", "read"], "by its conversation; never another hub's");
+  for (const status of ["waiting", "retrying", "working"]) {
+    const before = seen.draw;
+    live([by({ sid: "c1", status }), by({ sid: "old-2" }), by({ sid: "late-3" })]);
+    const s = S("s-1");
+    assert.equal(s.status, "work", "phase does not change the work filter");
+    assert.ok(ctx.projDotHTML(s.phase || s.status).includes('class="dot ' + status + '"'), "show the live " + status + " indicator");
+    assert.equal(seen.draw, before + 1, "phase alone repaints the sidebar");
+    ctx.projSessionChanged(s, "b", true);
+    assert.equal(S("s-1").phase, s.phase, "manual move keeps the live phase");
+    ctx.projSessionChanged(s, null);
+    assert.equal(S("s-1").phase, s.phase, "restoring ownership keeps the live phase");
+  }
   const D = P.duty();
   assert.ok(D.ready && ["s-1", "s-2", "s-3"].every((k) => D.on.get("claude\n\n" + k)?.pane_id) && !D.on.has("claude\n\ns-4"), "07f's split under each row's projSessKey");
 })().catch((err) => { console.error(err); process.exit(1); });
