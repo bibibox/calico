@@ -5,7 +5,7 @@
     max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  #global-pending :is(button, input) { min-height: 44px; }
+  #gp-button, #global-pending :is(button, input:not([type=radio]), summary) { min-height: 44px; }
   #global-pending input { font-size: 16px; }
   #gp-close { min-width: 44px; }
 

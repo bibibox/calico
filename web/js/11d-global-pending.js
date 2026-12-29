@@ -43,7 +43,7 @@
       && (kind === "check" || p.options?.length && JSON.stringify(p.options) === JSON.stringify(e.options)));
   }
 
-  function globalPendingContent(item) {
+  function globalPendingContent(item, source = "") {
     const { p, v, pane, kind } = item, can = canAnswerGlobal(item);
     const fallback = `<small>${esc(tx("gp.inSession", "请前往原会话处理"))}</small>`;
     if (kind === "questions") {
@@ -62,24 +62,43 @@
       const dis = sending ? " disabled" : "";
       return text + options + `<div class="gp-write"><input class="q-other" autocomplete="off" placeholder="${esc(ph)}" aria-label="${esc(ph)}"${dis}><button type="button" class="pq-opt" data-gp-send${dis}>${esc(tx("calico.askSend", "发送"))}</button></div>`;
     }
-    const prompt = `<div class="gp-prompt">${esc(findChatEntryById(p.id)?.text || p.summary)}</div>`;
-    if (!can) return prompt + fallback;
-    if (kind === "check") return prompt + `<button type="button" class="pq-opt" data-gp-check>${esc(tx("calico.markHandled", "标为已处理"))}</button>`;
-    return prompt + `<div class="pq-opts reply-opts" data-entry="${esc(p.id)}">${p.options.map((o) =>
-      `<button type="button" class="pq-opt reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+    // The Hub supplies a short plain summary. The report can be many pages
+    // long, so keep it below the choices and convert it only on expansion.
+    const text = findChatEntryById(p.id)?.text?.trimEnd() || "";
+    // A report may end in an explicit question. Otherwise use the Hub
+    // summary rather than inferring a question from its choices.
+    const line = text.slice(text.lastIndexOf("\n") + 1);
+    const last = kind === "opt" && line.length <= 160 && stripThreadMarkdownLine(line);
+    const summary = (p.summary || "").split(/\n|```|~~~/, 1)[0].trim();
+    // Only framed rows and table dividers are markup. Keep pipes in
+    // alternatives and shell commands intact.
+    const table = /^\|.+\|$|^\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)+\s*\|?$/.test(summary);
+    const title = last && /[?？]$/.test(last) ? last
+      : (!table && stripThreadMarkdownLine(summary)) || p.topic?.trim()
+        || (kind === "check" ? tx("gp.waitCheck", "有一项等你确认") : tx("gp.waitAnswer", "有个问题等你回复"));
+    const prompt = `<div class="gp-prompt">${esc(title)}</div>`;
+    const more = text && (text !== title || text.length > 60)
+      ? `<details class="gp-context"><summary>${esc(tx("gp.context", "查看上下文"))}</summary><div></div></details>` : "";
+    if (kind === "check") return prompt + more + (can
+      ? `<button type="button" class="pq-opt" data-gp-check>${esc(tx("calico.markHandled", "标为已处理"))}</button>` : fallback);
+    const options = (p.options || []).map((o) =>
+      `<label><input type="radio" name="gp-choice" value="${esc(o)}"${can ? "" : " disabled"}>${esc(o)}</label>`).join("");
+    const send = can ? `<button type="button" class="reply-opt" disabled>${esc(tx("gp.send", "发送答复"))}</button>` : fallback;
+    return prompt + `<div class="gp-choices">${options}${more}
+      <div class="reply-opts" data-entry="${esc(p.id)}">${source}${send}</div></div>`;
   }
 
   function globalPendingRow(item, key, expanded) {
     const { type, p, pane, v } = item;
-    const who = v ? title(v) : pane ? p.name || pane : "Calico";
+    const who = v ? title(v) : pane ? p.name || pane : identityDisplayName();
     const where = v ? machineName(v.machine) : pane !== who && pane;
     const label = type === "approve" ? tx("gp.approve", "审批") : type === "answer" ? tx("gp.answer", "问答") : tx("gp.check", "确认");
     const topic = p?.topic || v?.topic;
     const meta = [topic && topic !== who ? topic : v?.cwd && tilde(v.cwd), where, label,
       p?.at && formatCalendarTimeCompact(p.at)].filter(Boolean).join(" · ");
+    const source = `<button type="button" class="gp-source" data-gp-open>↗ ${esc(tx("gp.source", "原会话"))}</button>`;
     const details = expanded ? `<div class="pq-row-body is-full">
-      ${globalPendingContent(item)}
-      <button type="button" class="gp-source" data-gp-open>↗ ${esc(tx("gp.source", "原会话"))}</button>
+      ${globalPendingContent(item, source)}${item.kind === "opt" ? "" : source}
     </div>` : "";
     const html = `<section class="gp-row"><button type="button" class="gp-toggle" aria-expanded="${expanded}">
       <span class="gp-icon">${v ? glyph(v) : pane ? "?" : calicoGlyphHTML()}</span>
@@ -110,19 +129,21 @@
   function syncGlobalPending() {
     const btn = $("#gp-button"), dlg = $("#global-pending");
     if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE) return;
-    const items = globalPendingItems(), n = items.length, sessions = new Set(items.map((i) => i.pane || "")).size;
+    const items = globalPendingItems(), n = items.length;
     const approvals = items.filter((i) => i.type === "approve").length;
     const checks = items.filter((i) => i.type === "check").length, questions = n - approvals - checks;
     const name = tx("gp.title", "全局待处理");
-    const summary = n ? tx("gp.wait", "{n} 个会话在等你", { n: sessions }) : tx("gp.done", "已全部处理");
+    const summary = !n ? tx("gp.nap", "都处理好啦") : n > 1 ? tx("gp.wait", "{n} 件事等你处理", { n })
+      : approvals ? tx("gp.waitApprove", "有一项等你审批") : checks ? tx("gp.waitCheck", "有一项等你确认")
+      : tx("gp.waitAnswer", "有个问题等你回复");
     const counts = [approvals && tx("gp.approvals", "{n} 项审批", { n: approvals }), questions && tx("gp.questions", "{n} 个问题", { n: questions }),
       checks && tx("gp.checks", "{n} 项确认", { n: checks })].filter(Boolean).join(" · ");
     btn.hidden = false;
     btn.classList.toggle("has-items", n > 0);
     setText($("#gp-summary"), summary);
-    setText($("#gp-counts"), counts || name);
     const rail = $("#gp-rail");
     rail.hidden = false;
+    rail.classList.toggle("has-items", n > 0);
     rail.title = btn.title = [name, counts || summary].join(" · ");
     rail.setAttribute("aria-label", rail.title);
     setText($("#gp-badge"), n ? String(n) : "");
@@ -171,8 +192,19 @@
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     const list = $("#gp-list");
     dlg.addEventListener("close", () => { if (!dlg.open) patchKeyedList(list, []); });
+    list.addEventListener("toggle", (e) => {
+      const details = e.target;
+      if (!details.open || !details.matches(".gp-context") || !list.contains(details)) return;
+      const item = globalPendingItems().find((i) => globalPendingKey(i) === details.closest(".gp-row")._sideKey);
+      if (item) details.lastElementChild.textContent = markdownToChatPlainText(findChatEntryById(item.p.id)?.text || item.p.summary);
+    }, true);
     list.addEventListener("input", (e) => {
       const el = e.target, box = el.closest(".q-card");
+      if (el.name === "gp-choice") {
+        const send = el.closest(".gp-choices").querySelector(".reply-opt");
+        if (send) send.disabled = false;
+        return;
+      }
       if (!box) { globalAskDrafts.set(globalPendingOpen, el.value); return; }
       const g = globalPendingItems().find((item) => globalPendingKey(item) === globalPendingOpen)?.g;
       if (g && g.key === box._key) writePaneQuestion(g, +el.dataset.q, el.value, box);
@@ -207,7 +239,10 @@
         if (r?.error) setText(status, r.error);
       } else if (b.matches("[data-gp-check]")) {
         await dismissPending(p.id);
-      } else if (b.matches(".reply-opt[data-opt]")) {
+      } else if (b.matches(".reply-opt")) {
+        const choice = row.querySelector("input[name=gp-choice]:checked");
+        if (!choice || !p.options.includes(choice.value)) return;
+        b.dataset.opt = choice.value;
         try { await handleQuickOptionClick(e, { fromQueue: true }); }
         catch (err) { setText(status, err.message); }
         syncGlobalPending();

@@ -171,7 +171,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   };
   const G = load(gc, ["globalPendingItems", "globalPendingKey", "canAnswerGlobal", "pendingKindOf", "paneQuestionGroup",
     "askShowing", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
-    "globalPendingContent", "globalPendingRow", "globalPendingExpansion", "askOptsHTML"]);
+    "globalPendingContent", "globalPendingRow", "globalPendingExpansion", "askOptsHTML", "stripThreadMarkdownLine"]);
   const rows = G.globalPendingItems();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].g.pane, "q");
@@ -217,6 +217,38 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const missing = G.globalPendingRow({ ...rows[0], v:null, pane:"w@other" }, "gone", false);
   assert.match(missing.html, /w@other/);
   assert.doesNotMatch(missing.html, /Calico|本机/);
+
+  // A long report stays out of the decision card. The Hub options are
+  // visible before chat history loads, but only the matching entry can send.
+  const opt = { kind:"opt", p:{ id:"report", summary:"计划已整理好", options:["A & B", "暂缓"] } };
+  let report;
+  gc.findChatEntryById = () => report;
+  gc.busyReplyOpts = new Set();
+  const unloaded = G.globalPendingContent(opt);
+  assert.match(unloaded, /value="A &#38; B" disabled/);
+  assert.match(unloaded, /请前往原会话处理/);
+  assert.doesNotMatch(unloaded, /发送答复/);
+  report = { role:"calico", options:opt.p.options, text:"### 方案\n" + "长报告\n".repeat(500) + "**清理哪些集群？**" };
+  const decision = G.globalPendingContent(opt);
+  assert.match(decision, />清理哪些集群？</);
+  assert.match(decision, /暂缓.*查看上下文.*disabled>发送答复/s);
+  assert.doesNotMatch(decision, /长报告|###|\*\*|data-opt=/);
+  report.text = "复杂报告";
+  opt.p.summary = "~~~metrics\n结果|3|完成\n~~~";
+  opt.p.topic = "清理计划";
+  assert.match(G.globalPendingContent(opt), />清理计划</);
+  opt.p.summary = "| 集群 | 计划 |";
+  assert.match(G.globalPendingContent(opt), />清理计划</);
+  for (const summary of ["选 A|B 还是 C|D？", "ps | grep job | wc -l || exit 1"]) {
+    opt.p.summary = summary;
+    assert.ok(G.globalPendingContent(opt).includes(">" + summary + "</div>"));
+  }
+  for (const summary of ["~~~metrics\n结果|3|完成\n~~~", "| 集群 | 计划 |", "--- | :---:", "**"]) {
+    const check = { kind:"check", p:{ id:"report", summary } };
+    assert.match(G.globalPendingContent(check), />有一项等你确认<.*查看上下文.*标为已处理/);
+  }
+  report.options = ["已变更"];
+  assert.doesNotMatch(G.globalPendingContent(opt), /发送答复/);
 
   gc.hubs = [{ key: "linked" }];
   worker.hub = "linked";
