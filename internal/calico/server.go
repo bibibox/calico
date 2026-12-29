@@ -3100,8 +3100,11 @@ func securityHeaders(h http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		frame := "DENY"
-		if r.URL.Path == "/" && r.URL.Query().Get("side") == "1" {
-			frame = "SAMEORIGIN" // a side chat's page, in the panel of Calico's own (12e-side-chat.js)
+		if r.URL.Path == "/" {
+			q := r.URL.Query()
+			if q.Get("side") == "1" || q.Get("split") == "1" {
+				frame = "SAMEORIGIN" // Calico embeds its own side chats and split sessions.
+			}
 		}
 		w.Header().Set("X-Frame-Options", frame)
 		h.ServeHTTP(w, r)

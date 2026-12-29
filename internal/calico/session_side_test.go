@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bibibox/calico/web"
 )
 
 // sideLog writes Claude Code log lines, each "uuid parent block": block a
@@ -263,12 +265,24 @@ func TestSideChatsKeepOutOfHistoryCap(t *testing.T) {
 	}
 }
 
-// Only a side chat's page may be framed, and only by Calico's own.
+// Side chats and split sessions embed the app through the Hub's normal routes.
 func TestSideChatPageFrames(t *testing.T) {
-	h := securityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	for url, want := range map[string]string{"/": "DENY", "/?side=1": "SAMEORIGIN", "/?side=0": "DENY", "/api/state?side=1": "DENY"} {
+	s := &Server{token: "tok", home: t.TempDir(), web: web.FS}
+	h := s.Routes()
+	for url, want := range map[string]string{
+		"/":                  "DENY",
+		"/?side=1":           "SAMEORIGIN",
+		"/?split=1":          "SAMEORIGIN",
+		"/?side=0":           "DENY",
+		"/?split=0":          "DENY",
+		"/api/state?side=1":  "DENY",
+		"/api/state?split=1": "DENY",
+	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if want == "SAMEORIGIN" && (rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html")) {
+			t.Errorf("%s: expected app HTML, got %d %q", url, rec.Code, rec.Header().Get("Content-Type"))
+		}
 		if got := rec.Header().Get("X-Frame-Options"); got != want {
 			t.Errorf("%s: %q, want %q", url, got, want)
 		}
