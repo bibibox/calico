@@ -19,6 +19,7 @@ func TestProjectDeliveryScan(t *testing.T) {
 - ![预览图](/Users/me/out/shot.png)
 - [^notes.md^](file:///Users/me/out/%E7%AC%94%E8%AE%B0/notes.md)
 - [附录](/Users/me/out/a\(1\).pdf)
+- [明细](sandbox:/Users/me/out/units.csv)
 - [/Users/me/out/raw.csv](~/out/raw.csv#sheet)
 已交付 [终稿](/Users/me/out/final.pdf)，参考 [设计](/Users/me/out/design.md)。`,
 		want: []projectDelivery{
@@ -27,6 +28,7 @@ func TestProjectDeliveryScan(t *testing.T) {
 			{Path: "/Users/me/out/shot.png", Title: "预览图", alone: true},
 			{Path: "/Users/me/out/笔记/notes.md", Title: "notes.md", alone: true},
 			{Path: "/Users/me/out/a(1).pdf", Title: "附录", alone: true},
+			{Path: "/Users/me/out/units.csv", Title: "明细", alone: true},
 			{Path: "~/out/raw.csv", Title: "raw.csv", alone: true},
 			{Path: "/Users/me/out/final.pdf", Title: "终稿"},
 			{Path: "/Users/me/out/design.md", Title: "设计"},
@@ -34,7 +36,7 @@ func TestProjectDeliveryScan(t *testing.T) {
 	}, {
 		name: "links that deliver nothing",
 		text: `改动在 [notebook.go](/Users/me/calico/internal/calico/notebook.go)、[README.md](/Users/me/calico/README.md:12) 和 [设计](/Users/me/calico/docs/design.md#L5)。
-参考 [PR](https://github.com/x/y/pull/1)、[说明](docs/guide.md)、[会话](#s12)、[远程](file://host/Users/me/a.pdf)。
+参考 [PR](https://github.com/x/y/pull/1)、[说明](docs/guide.md)、[会话](#s12)、[远程](file://host/Users/me/a.pdf)、[沙箱](sandbox://host/Users/me/a.pdf)。
 [内网](//intranet.example.com/app/report.pdf) [共享](file:////intranet.example.com/app/report.pdf)
 实现依据 [README](/Users/u/project/README.md)，不作改动。
 截图 [a](/tmp/shot.png)、[b](/private/var/folders/x/T/a.png)、[c](/Users/me/.calico/uploads/a.png)、[d](/Users/me/.claude/plans/p.md)、[e](/Users/me/Library/Caches/x/a.pdf)、[f](/api/file?path=/Users/me/out/a.pdf)`,

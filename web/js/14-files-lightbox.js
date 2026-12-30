@@ -646,6 +646,8 @@
       }
     }
     if (!s || s.startsWith("#")) return null;
+    // Codex may name a file on this machine the way ChatGPT names one in its sandbox: sandbox:/tmp/a.md.
+    s = s.replace(/^sandbox:(?=~?\/(?!\/))/, "");
     let fromFileScheme = false;
     if (/^file:\/\//i.test(s)) {
       fromFileScheme = true;

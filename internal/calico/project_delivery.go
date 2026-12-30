@@ -230,6 +230,7 @@ func projectDeliveryFile(raw string) string {
 			s = s[9:]
 		}
 	}
+	s = strings.TrimPrefix(s, "sandbox:") // Codex may name a local file as ChatGPT names one in its sandbox
 	s, frag, _ := strings.Cut(s, "#")
 	s, _, _ = strings.Cut(s, "?")
 	if pdLineRe.MatchString(s) || len(frag) > 1 && frag[0] == 'L' && frag[1] >= '0' && frag[1] <= '9' {

@@ -296,12 +296,13 @@ async function flush() {
   assert.deepEqual(T.parseLocalLinkTarget("sub/baz.md#section-2", { allowRelative: true }), { path: "sub/baz.md", line: "", isAbs: false });
   assert.deepEqual(T.parseLocalLinkTarget("file:///abs/path/foo.md#L12"), { path: "/abs/path/foo.md", line: "12", isAbs: true });
   assert.deepEqual(T.parseLocalLinkTarget("file://localhost/abs/path/foo.md"), { path: "/abs/path/foo.md", line: "", isAbs: true });
+  assert.deepEqual(T.parseLocalLinkTarget("sandbox:/tmp/out/audit.md#L12"), { path: "/tmp/out/audit.md", line: "12", isAbs: true });
   assert.deepEqual(T.parseLocalLinkTarget("./my%20doc%20%E4%B8%AD.md", { allowRelative: true }), { path: "./my doc 中.md", line: "", isAbs: false });
   assert.deepEqual(T.parseLocalLinkTarget("<./my doc (v2).md>", { allowRelative: true }), { path: "./my doc (v2).md", line: "", isAbs: false });
   assert.deepEqual(T.parseLocalLinkTarget('./foo.md "Title"', { allowRelative: true }), { path: "./foo.md", line: "", isAbs: false });
 
   // Rejected schemes / anchors / smuggling
-  for (const bad of ["javascript:alert(1)", "mailto:a@b.com", "data:text/html,hi", "tel:12345", "#heading-1", "./a%2fb.md", "./a%00b.md", "file://evil.com/a.md", "./dir/"]) {
+  for (const bad of ["javascript:alert(1)", "mailto:a@b.com", "data:text/html,hi", "tel:12345", "#heading-1", "./a%2fb.md", "./a%00b.md", "file://evil.com/a.md", "sandbox://evil.com/a.md", "sandbox:a.md", "./dir/"]) {
     assert.equal(T.parseLocalLinkTarget(bad, { allowRelative: true }), null, "must reject unsafe or non-file target: " + bad);
   }
 
@@ -381,6 +382,8 @@ async function flush() {
   // Without basePath (chat), relative [foo](./foo.md) does not emit broken data-path
   const chatHtml = T.md("See [foo](./foo.md) and " + bt + "./foo.md" + bt);
   assert.ok(!chatHtml.includes('data-path="./foo.md"'), "chat without basePath does not turn bare relative md links into broken file links");
+  const sandboxHtml = T.md("[报告](sandbox:/tmp/out/audit.md) · [明细](sandbox:/tmp/out/units.csv)");
+  assert.ok(sandboxHtml.includes('data-path="/tmp/out/audit.md"') && sandboxHtml.includes('data-path="/tmp/out/units.csv"') && !sandboxHtml.includes("sandbox:"), "chat links sandbox: paths to local files: " + sandboxHtml);
 
   // ─── 5. Desktop (1440x900): A.md -> B.md -> C.md -> missing.md -> Back -> Back -> Back + scroll restoration ───
   ctx.innerWidth = 1440; ctx.innerHeight = 900;
