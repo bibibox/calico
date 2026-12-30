@@ -18,7 +18,7 @@
   // A live session. A terminal-backed one may name a worker run: w as given (the Worker drawer's, null for
   // none), else the one live on it now (liveWorkerOf). A linked Hub's names none.
   function paneCmd(v, w = liveWorkerOf(v)) {
-    if (!v) return null;
+    if (!v || v.unbound) return null;
     const k = v.hub;
     if (v.backend && v.id) return { hub: rowHub(v), backend: v.backend,
       target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), id: v.id } };

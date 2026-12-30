@@ -49,7 +49,7 @@ const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, stat
     box.cards = box._tlTurns.map(({ id, wrap }) => ({ id, html: c.wrapClosed(wrap.msg) ? "" : c.renderTurnAsk(wrap.msg, msgs, wrap.index, box, live) }));
   } };
 for (const f of ["clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCollapse", "clearDetailLive", "clearSessCard", "sessCardOf", "openSessCard", "cancelThreadStreamPacer", "stopStreamBottomFollow",
-  "cancelThreadScrollPin", "clearEarlierLoadTimers", "resetEarlier", "drawPaneEcho", "syncPaneEcho", "clearCtxUsage", "drawCtxUsage", "paneInputEl", "drawLive", "setEchoStatus", "setEchoCan",
+  "cancelThreadScrollPin", "clearEarlierLoadTimers", "resetEarlier", "ncShowOpening", "drawPaneEcho", "syncPaneEcho", "clearCtxUsage", "drawCtxUsage", "paneInputEl", "drawLive", "setEchoStatus", "setEchoCan",
   "syncStartupStatus", "renderSide", "setText"]) c[f] = () => {};
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);

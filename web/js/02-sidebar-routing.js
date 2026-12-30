@@ -2147,7 +2147,11 @@
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
-    else if (h === "#/new") next = "new"; // 07g: a new session's blank chat
+    else if (h === "#/new") {
+      // Keep this URL until the Hub names the pane. The local id never goes in history.
+      id = ncDraft()?.opening || null;
+      next = id ? "pane" : "new";
+    }
     else if (h === "#/projects" || h.startsWith("#/projects/")) { next = "projects"; if (typeof projRoute === "function") projRoute(h); }
     else if (h === "#/prefs" || h.startsWith("#/prefs?")) { next = "prefs"; prefsHashTab = typeof parsePrefsHashTab === "function" ? parsePrefsHashTab(h) : ""; }
     else if (!narrow()) {
@@ -2423,7 +2427,10 @@
       if (next === "ext") openExt(id);
       if (next === "pane") {
         $("#gone").hidden = true;
-        const paneChanged = lastRenderedPaneId !== id;
+        // Binding an opening chat to the pane returned by the Hub keeps its DOM and scroll position.
+        const th = $("#thread"), opening = th._opening;
+        const paneChanged = (lastRenderedPaneId !== id || !!find(id)?.unbound)
+          && !(opening && opening === ncOpening(id, find(id)) && curMode() === "chat");
         lastRenderedPaneId = id;
         if (paneChanged) clearDetailModel(true);
         syncDetailEntryPeek(id);
@@ -2435,7 +2442,7 @@
           // In any mode: the last pane's transcript (and plan) must not be redrawn once this one turns to chat.
           resetChat();
           if (m === "chat") {
-            if (!threadCache.has("p:" + id)) $("#thread").innerHTML = SKELETON;
+            if (!th._opening && !threadCache.has("p:" + id)) th.innerHTML = SKELETON;
           } else if (m === "screen") {
             resetScreen();
           }

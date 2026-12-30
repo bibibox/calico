@@ -203,7 +203,7 @@
   }
   // The chat drew: read again soon, once the read on its way is back; a finished log never.
   function pokeSessOverview(card) {
-    if (!card?.ovURL || sessStopped(card) || sessEnded(card)) return;
+    if (!card?.ovURL || card.thread._opening?.local || sessStopped(card) || sessEnded(card)) return;
     if (card.ovBusy === card.ovGen) card.ovAgain = true;
     else if (!card.ovTimer) sessPollIn(card, SESS_OVERVIEW_EVERY_MS);
   }
@@ -258,16 +258,21 @@
   // drawThread asks on every draw.
   function renderSessOverview(card) {
     const ov = card.ov, th = card.thread;
-    const ready = th._msgs ? (th._msgs.length || th._older?.length ? 2 : 1) : 0; // the chat's own: none yet, empty, some
+    // The overview can lag behind the first turn. Its link always points to the
+    // turn currently rendered, even if the server already assigned a different id.
+    const first = th._opening?.msg || (!ov?.turns?.length && th.id === "thread" && th._msgs?.[0]?.first && th._msgs[0]);
+    const ready = first ? 2 : th._msgs ? (th._msgs.length || th._older?.length ? 2 : 1) : 0;
     const subs = ov?.subagents || [];
     if (!subs.length && !ov?.commands?.length) card.tab = "turns";
-    const sig = [curLang(), new Date().toDateString(), card.ovGen, card.ovV, !!ov, ready, card.tab, sessEnded(card)].join("|"); // an empty log's v is "" before and after
-    card.root.hidden = !card.ovURL || (card.ovFailed && !card.ov) || !!card.raw; // a list once read stays
+    const sig = [curLang(), new Date().toDateString(), card.ovGen, card.ovV, !!ov, ready, card.tab, sessEnded(card)].join("|");
+    card.root.hidden = (!first && (!card.ovURL || (card.ovFailed && !card.ov))) || !!card.raw;
     settleSessCalls(card, subs); // on every draw: the messages it brought may hold a call finished meanwhile
-    if (sig === card.listSig) return;
+    if (sig === card.listSig && first === card.first) return;
+    card.first = first;
     card.listSig = sig;
     if (th.id === "thread") redrawOnLiveChange(th); // what runs behind the chat shows in it too
-    const listed = (ov?.turns || []).map((t) => ({ ...t, label: sessTurnLabel(t.text) })).filter((t) => t.label);
+    const rows = first ? [{ ...first, id: first.turn_id }] : ov?.turns || [];
+    const listed = rows.map((t) => ({ ...t, label: sessTurnLabel(t.text) })).filter((t) => t.label);
     const turns = ready === 2 ? listed : [];
     card.list.innerHTML = turns.map((t) => {
       const when = formatCalendarTimeCompact(t.started_at);

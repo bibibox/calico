@@ -2052,6 +2052,7 @@
         input.focus?.({ preventScroll: true });
       }
       try {
+        opts.onSubmit?.(ctx, draft, files);
         const text = !files.length
           ? (opts.trim ? draft.trim() : draft)
           : files.every((f) => f.path && !f.uploading && !f.err)
@@ -2088,7 +2089,7 @@
       }
       if (!d || d === "rejected") {
         putBack(key, draft, files);
-        opts.onError?.(ctx, key);
+        if (opts.onError?.(ctx, key, err) === true) return;
       } else form._revokeFiles?.(files);
       toast(err?.message, "attn", err?.toastOpts || null);
     }
@@ -2347,10 +2348,6 @@
     return !!v && !isShell() && !isCalicoOwned(v);
   } });
 
-  // Panes a launch from this page is still starting (launchEarly): until it settles, a message
-  // could reach the bare shell or an agent not taking input yet, so their composer keeps drafts
-  // but sends nothing. Other panes send as ever.
-  const launchingPanes = new Set();
   // The open pane shows its conversation's draft (paneSid: the same on any pane that runs it, and on its outside or
   // ended page), else one of its own; route() and renderHead call syncScope. A send still goes to the pane it left,
   // as listed when sent (beforeSend).
@@ -2876,6 +2873,7 @@
     // A delivery's answer broken off before its pane was named: it may be starting all the same (unknown).
     const first = op ? await next().catch(() => null) : await next();
     if (!first?.pane_id) throw lost();
+    if (opts.onFirst && opts.current?.() === false) return null;
     const pane = first.pane_id, task = String(body.prompt || "").trim(), key = noteLaunch(first), as = opts.stub || body;
     const echo = !!opts.echo;
     const stub = { pane_id: pane, workspace_id: first.workspace_id, id: first.id, backend: first.backend, sid: first.sid || "", binding: first.binding, kind: as.kind, name: body.name || "", cwd: first.cwd || as.cwd || "", machine: "",
@@ -2883,20 +2881,25 @@
     let settle = null;
     launchingPanes.add(pane);
     launchStubs.set(pane, stub);
-    if (task) {
+    // A brand new chat already has this turn in its thread, before the pane existed.
+    if (opts.onFirst) opts.onFirst(first, key);
+    else if (task) {
       // A delivery's echo is of the run the launch named: another run on the pane never shows or takes it.
       const sent = echoPaneSend(pane, task, () => new Promise((ok, fail) => { settle = { ok, fail }; }), echo, op ? first.binding : undefined);
       if (op) { first.later = sent; sent.catch(() => {}); }
       else sent.catch(() => { if (opts.current?.() !== false) paneComposer?.putBack(key, String(opts.draft ?? task).trim()); }); // opts.draft: as written
     }
     next().catch(() => null).then((last) => {
+      if (opts.onFirst && opts.current?.() === false) return;
       launchingPanes.delete(pane);
       if (last?.error) {
         stub.status = "failed";
+        if (stub.launch) stub.actions = { read: true, terminal: !first.backend };
         if (view === "pane" && current === pane) renderHead();
       }
       if (last?.pane_id && last.pane_id !== pane) {
         launchStubs.set(last.pane_id, { ...stub, pane_id: last.pane_id, workspace_id: last.workspace_id, binding: last.binding });
+        if (stub.launch) launchStubs.delete(pane);
         launchSids.delete(pane); // the conversation left that pane: its page and draft go along
         noteLaunch({ ...last, sid: first.sid });
       }

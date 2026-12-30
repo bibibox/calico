@@ -450,6 +450,7 @@ function createHarness() {
     "  globalThis.__perf = {",
     "    drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
     "    getChatPatchRAF: () => chatDrawRAF,",
+    "    ncTurns, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
@@ -506,6 +507,81 @@ function createHarness() {
     drainTimers,
     nowMs: () => nowMs,
   };
+}
+
+// A launch belongs in the same thread as its eventual transcript. A log, an
+// empty snapshot and a reconnect may all arrive before the first user line.
+{
+  const H = createHarness(), el = H.getEl("#thread"), alert = H.getEl("#launch-notice");
+  const pane = { pane_id: "p1", status: "working", kind: "claude", is_agent: true, binding: "a", actions: { read: true, terminal: true } };
+  H.T.setState({ agents: [pane] });
+  H.T.setView("pane", "p1");
+  const msg = { kind: "user", turn_id: "opening", text: "check **launch**\n\n附件：\n/tmp/one.png", started_at: 1000 };
+  H.T.ncTurns.set("p1", { msg, binding: "a" });
+  const check = () => {
+    assert.equal(H.getTurnNodes(el).length, 1, "one turn, including before the agent starts");
+    assert.match(el.innerHTML, /<strong>launch<\/strong>/);
+    assert.match(el.innerHTML, /data-img="\/tmp\/one.png"/);
+    assert.doesNotMatch(el.innerHTML, /wd-startup|thread-skel|termcard/);
+    assert.ok(H.getEl("#pane-echo").hidden, "no second copy below the thread");
+  };
+  H.T.resetChat();
+  check();
+  H.T.openChat("p1");
+  let es = H.openedES.at(-1);
+  es.emit("meta", { kind: "claude", status: "starting", structured: false });
+  es.emit("log", { text: "booting", boot_only: true });
+  es.emit("patch", { base: 0, from: 0, msgs: [] });
+  H.flushRAF(2);
+  check();
+  assert.equal(H.T.threadMsgs(el).length, 0, "no local message in patch offsets");
+  H.T.closeStream();
+  H.T.openChat("p1");
+  es = H.openedES.at(-1);
+  es.emit("reset", {});
+  es.emit("patch", { base: 0, from: 0, msgs: [] });
+  H.flushRAF(2);
+  check();
+  es.emit("log", { alert: "auth" });
+  es.emit("patch", { base: 0, from: 0, msgs: [] });
+  H.flushRAF(2);
+  H.T.ncNotice({ ...el._opening, late: true });
+  assert.match(alert.innerHTML, /startup-term/, "a real login prompt can still be acted on");
+  check();
+  es.emit("reset", {});
+  check();
+  pane.status = "idle";
+  pane.actions.interrupt = true;
+  H.T.renderHead();
+  assert.equal(H.getEl("#d-stop").hidden, false);
+  es.emit("patch", { base: 0, from: 0, msgs: [{ ...msg, first: true, turn_id: "real" }] });
+  H.flushRAF(2);
+  check();
+  assert.equal(H.T.ncTurns.size, 0);
+  assert.equal(H.getEl("#d-stop").hidden, true, "the live agent's idle status takes over");
+  assert.equal(alert.hidden, true);
+  assert.equal(H.getTurnNodes(el)[0].dataset.turnId, "real");
+  es.emit("patch", { base: 0, from: 1, msgs: [{ kind: "assistant", turn_id: "real", text: "response" }] });
+  H.flushRAF(60);
+  check();
+  assert.match(el.textContent, /response/);
+}
+
+// A process may fail after naming its pane. A follow-up draft must never be typed into
+// the shell left behind, including when an agent appeared briefly between the two lines.
+{
+  const {T} = createHarness(), id = "w1:p1";
+  const stub = { pane_id: id, is_agent: true, launch: {}, status: "starting", actions: { read: true } };
+  T.launchStubs.set(id, stub);
+  T.launchingPanes.add(id);
+  T.setState({ agents: [{ pane_id: id, is_agent: true, kind: "claude" }] });
+  assert.equal(T.find(id).kind, "claude");
+  T.setState({ shells: [{ pane_id: id, actions: { terminal: true } }] });
+  stub.status = "failed";
+  assert.equal(T.find(id), stub);
+  T.projLaunchReset();
+  assert.equal(T.launchingPanes.has(id), false, "sign-out releases a late launch even after the user line arrived");
+  assert.equal(T.launchStubs.has(id), false);
 }
 
 // Relative links use this thread's directory, including when a streamed reply grows.

@@ -2223,6 +2223,8 @@
   }
 
   function drawThread(msgs, el = $("#thread"), empty = tx("detail.emptyThread", "还没有对话。发一条消息开始吧。"), drawOpts = null) {
+    // Render the local first turn without changing the stream's patch offsets.
+    if (el._opening && msgs[0] !== el._opening.msg) msgs = [el._opening.msg, ...msgs];
     const wasChunking = !!el._chunking;
     const wasBackfilling = !!el._backfilling;
     const prevChunkState = wasChunking ? el._chunkState : null;
@@ -2296,7 +2298,7 @@
       el._awaitingLoad = false;
       el.classList?.remove?.("is-switching-load");
     }
-    clearStartupFallback(el);
+    if (!el._opening) clearStartupFallback(el);
     const wdCtx = el.id === "wd-thread" ? resolveWorkerContext() : null;
     const curPaneObj = el.id === "thread" && current ? find(current) : null;
     const selfChat = !!(curPaneObj && view === "pane" && !isShell() && !isCalicoOwned(curPaneObj));
@@ -2305,7 +2307,7 @@
     const outsideChat = el.id === "x-thread" && view === "ext";
     const msgActs = selfChat || outsideChat;
     const source = selfChat ? curPaneObj : outsideChat ? currentHistory() : null;
-    const forkActs = !SIDE_PAGE && !!actsOf(source).fork && !!source.session;
+    const forkActs = !el._opening && !SIDE_PAGE && !!actsOf(source).fork && !!source.session;
     const splitActs = msgActs && typeof splitPaired === "function" && splitPaired();
     el._copyMsgs = msgActs ? msgs : null;
     el._forkSession = forkActs ? source.session : "";
@@ -2374,7 +2376,7 @@
       shouldReveal = hadSkel;
     }
     if (hasProgress || hasEarlier) el._hadRealProgress = true;
-    const awaitingFirstProgress = !hasEarlier && !hasProgress && !el._hadRealProgress && !!(
+    const awaitingFirstProgress = !selfChat && !hasEarlier && !hasProgress && !el._hadRealProgress && !!(
       groups[0] && (groups[0].status === "active" || (el.id === "wd-thread" && isBootingAgentWorker(wdCtx)))
     );
     const canAutoExpandBrief = !!(awaitingFirstProgress && shouldAutoExpandStartupBrief(el, wdCtx));

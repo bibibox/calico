@@ -109,18 +109,40 @@ const api = (path, opts) => {
   if (path === "/api/super/launch-prefs") return (prefsGate ? prefsGate.p : Promise.resolve()).then(() => JSON.parse(JSON.stringify(prefsReply)));
   return new Promise((res, rej) => pending.push({ path, opts, res, rej }));
 };
-const launchEarly = (body, url, opts) => new Promise((res, rej) => { calls.early.push({ body, url, opts }); pending.push({ path: url, body, res, rej }); });
+const launchEarly = (body, url, opts) => new Promise((res, rej) => {
+  calls.early.push({ body, url, opts });
+  pending.push({ path: url, body, rej, res(r) {
+    if (r?.starting && opts.current()) {
+      launchStubs.set(r.pane_id, { ...r, kind: body.kind });
+      opts.onFirst(r, noteLaunch(r));
+    }
+    res(r);
+  } });
+});
 const starts = () => calls.api.filter((c) => c.path === "/api/super/project-sessions/new").length + calls.early.length;
 // 01: an answer names its pane's conversation (sid), else just its pane; a message given back is that one's draft.
 // No actions is "can't" (NO_ACTS).
 const NO_ACTS = Object.freeze({});
 const noted = [];
 const noteLaunch = (r) => { noted.push([r.pane_id, r.sid]); return r.sid ? "sid:" + r.sid : r.pane_id ? "p:" + r.pane_id : ""; };
-const paneComposer = { putBack: (key, text) => calls.putBack.push([key, text]) };
+let current, serial = 0;
+const newOpId = () => ++serial, launchStubs = new Map(), launchingPanes = new Set(), launchSids = new Map();
+const curMode = () => "chat";
+const formatWithFiles = (_, t) => t, PANE_ECHO_TTL_MS = 30000;
+const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms).unref();
+const setHTML = (el, html) => { el.innerHTML = html; }, renderHead = () => {};
+const paneComposer = { rekey: (a,b) => { calls.rekey = [a,b]; }, putBack: (key, text) => calls.putBack.push([key, text]) };
 const toast = (msg, kind, opts) => calls.toasts.push({ msg, kind, opts });
 const loadSessions = () => { calls.sessions++; };
 const replaceHash = (h) => { location.hash = h; };
-const route = () => { calls.route++; if (location.hash.startsWith("#/p/")) view = "pane"; };
+const route = () => {
+  calls.route++;
+  current = location.hash.startsWith("#/p/") ? decodeURIComponent(location.hash.slice(4)) : ncDraft()?.opening;
+  view = current ? "pane" : "new";
+  ncSyncScope();
+  if (!current) ncOpen();
+};
+const editRetry = () => $("#launch-notice").on.click({target:{closest: () => true}});
 const goBack = () => { calls.back++; };
 const recordRecentDir = (m, d) => calls.recent.push([m, d]);
 let confirmAnswer = true, confirms = 0;
@@ -165,9 +187,10 @@ const bindComposer = (form, input, send, machine, opts) => {
 const submit = (text, uploads = null) => {
   const c = bound.opts.beforeSend();
   if (c === false) return Promise.resolve("refused");
+  bound.opts.onSubmit(c, text, []);
   const go = () => bound.send(text, c).then(() => "sent", (e) => {
     if (bound.opts.gone(c)) return "gone";
-    if (!e.delivery || e.delivery === "rejected") bound.opts.onError(c);
+    if (!e.delivery || e.delivery === "rejected") bound.opts.onError(c, c.key, e);
     return e;
   });
   return uploads ? uploads().then(go) : go();
@@ -184,7 +207,7 @@ function el(id) {
     addEventListener(t, f) { on[t] = f; }, focus() { focused = id; } };
 }
 const els = {};
-for (const id of ["nc-main", "nc-who", "nc-hero", "nc-discard", "nc-sending", "nc-status", "nc-cwd", "nc-model", "nc-effort", "nc-perm", "nc-cite",
+for (const id of ["nc-main", "nc-who", "nc-hero", "nc-discard", "launch-notice", "nc-cwd", "nc-model", "nc-effort", "nc-perm", "nc-cite",
   "nc-project", "nc-branch", "nc-error", "nc-input", "nc-composer", "nc-pick"]) els["#" + id] = el(id);
 const dlg = { open: false, on: {}, innerHTML: "", addEventListener(t, f) { this.on[t] = f; },
   showModal() { this.open = true; }, close() { if (!this.open) return; this.open = false; this.on.close(); },
@@ -197,7 +220,7 @@ const pickKind = (kind) => dlg.on.click({ target: { closest: (s) => (s === "[dat
 const pickOn = (machine, kind) => { projLaunchOpen(); dlg.on.change({ target: { name: "pl-machine", value: machine } }); pickKind(kind); };
 const change = (id, value) => { const e = $("#" + id); e.value = value; e.on.change({ target: e }); };
 // The route to #/new, as 02 runs it.
-const enter = async () => { view = "new"; ncSyncScope(); ncOpen(); await tick(); };
+const enter = async () => { location.hash = "#/new"; view = "new"; ncSyncScope(); ncOpen(); await tick(); };
 `
 
 const projLaunchChecks = `
@@ -269,11 +292,15 @@ let p = submit("修一下登录");
 await tick();
 assert(starts() === 1 && calls.early[0].url === "/api/super/project-sessions/new" && calls.early[0].opts.local === true && calls.early[0].opts.echo === true, "one early start on this hub, its first message shown at once");
 assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "high", permission: "bypassPermissions", prompt: "修一下登录" }), "contract body");
-assert($("#nc-status").textContent === "正在启动 Claude Code…" && $("#nc-model").disabled && $("#nc-discard").disabled && $("#nc-cite").disabled && bound.opts.beforeSend() === false, "no second start while it starts");
-pending.pop().res({ pane_id: "w1:p1", sid: "s1", starting: true });
+assert(view === "pane" && launchingPanes.has(current) && ncTurns.get(current).msg.text === "修一下登录" && $("#nc-model").disabled && $("#nc-discard").disabled && $("#nc-cite").disabled && bound.opts.beforeSend() === false, "no second start while it starts");
+const localPane = current;
+pending.pop().res({ pane_id: "w1:p1", sid: "s1", binding: "run1", starting: true });
 assert(await p === "sent", "sent");
 assert(JSON.stringify(noted) === JSON.stringify([["w1:p1", "s1"]]), "its pane is the conversation the answer names");
-assert(location.hash === "#/p/" + encodeURIComponent("w1:p1") && calls.route === 1 && !calls.putBack.length && calls.sessions === 1, "on to the session");
+assert(location.hash === "#/p/" + encodeURIComponent("w1:p1") && calls.route === 2 && !calls.putBack.length && calls.sessions === 1, "on to the session");
+assert(!launchStubs.has(localPane) && !ncTurns.has(localPane) && calls.rekey[0] === "p:" + localPane && calls.rekey[1] === "sid:s1", "follow-up draft moved once");
+calls.early[0].opts.onLast({ sent: true }, current, "sid:s1");
+assert(ncOpening(current, { binding: "run1" })?.msg.text === "修一下登录" && !ncOpening(current, { binding: "run2" }), "only the intended run can show the first turn");
 assert(JSON.stringify(calls.recent) === JSON.stringify([["", "~/x-fix"]]), "the folder joins the recent ones");
 await enter();
 assert($("#nc-main").cls.has("is-empty") && $("#nc-discard").hidden, "the draft is done with");
@@ -289,18 +316,21 @@ await tick();
 assert(calls.early.at(-1).body.cwd === "~/app", "a project directory typed as ~/app goes as typed");
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
 await p;
+editRetry();
 change("nc-cwd", "~/custom");
 p = submit("看看");
 await tick();
 assert(calls.early.at(-1).body.cwd === "~/custom", "a folder of one's own goes as written");
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
 await p;
+editRetry();
 change("nc-cwd", "~");
 p = submit("看看");
 await tick();
 assert(calls.early.at(-1).body.cwd === "~", "~ is home, as written; nothing at all is a new folder of its own");
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
 await p;
+editRetry();
 $("#nc-discard").on.click();
 
 // A remote agent: the whole start is waited for; a retired model and an effort it lacks fall back to
@@ -313,7 +343,7 @@ pending.pop().res({ id: "s3" });
 await tick();
 assert(pending.at(-1).opts.local === true && JSON.stringify(pending.at(-1).opts.body) ===
   JSON.stringify({ project: "", kind: "codex", machine: "studio", cwd: "", model: "", effort: "", permission: "", prompt: "看看日志 [写周报](#s3)（可用 \u0060calico session show s3\u0060 读取）" }), "plain start, own settings");
-assert($("#nc-sending").textContent.startsWith("看看日志"), "the message shows while it starts");
+assert(view === "pane" && ncTurns.get(current).msg.text === "看看日志 [写周报](#/s/claude/abc)", "the message shows while it starts");
 pending.pop().res({ pane_id: "w2:p1@studio", sid: "s2", sent: false, warning: "已启动，但第一个任务发送失败：x" });
 await p;
 assert(JSON.stringify(calls.putBack) === JSON.stringify([["sid:s2", "看看日志 [写周报](#/s/claude/abc)"]]) && noted.at(-1)[0] === "w2:p1@studio" && calls.toasts.at(-1).kind === "attn" && view === "pane", "the message waits as its conversation's draft, as written, on its pane");
@@ -326,8 +356,10 @@ p = submit("改个配置");
 await tick();
 pending.pop().rej(Object.assign(new Error("目录不存在"), { status: 409, data: { error: "目录不存在" } }));
 const threw = await p;
+assert(view === "pane" && ncTurns.get(current).msg.text === "改个配置" && $("#launch-notice").innerHTML.includes("目录不存在"), "refusal stays in the chat with the first message and reason");
+editRetry();
 await tick();
-assert(threw?.message === "目录不存在" && $("#nc-perm").value === "bypass" && !$("#nc-perm").disabled && !$("#nc-discard").disabled && $("#nc-status").textContent === "" && view === "new", "refused: kept for a retry");
+assert(threw?.message === "目录不存在" && $("#nc-perm").value === "bypass" && !$("#nc-perm").disabled && !$("#nc-discard").disabled && view === "new", "refused: kept for a retry");
 const before = starts();
 p = submit("改个配置");
 await tick();
@@ -362,7 +394,7 @@ assert($("#nc-model").disabled && $("#nc-model").innerHTML.includes("读取中")
 const n0 = starts();
 p = submit("第二次");
 await tick();
-assert(starts() === n0 && $("#nc-status").textContent === "正在读取上次的设置…" && $("#nc-sending").textContent === "第二次", "Enter before it lands: held, shown, nothing starts");
+assert(starts() === n0 && view === "pane" && launchStubs.get(current).unbound && ncTurns.get(current).msg.text === "第二次", "Enter before it lands: held, shown, nothing starts");
 assert(await submit("再按一次") === "refused", "a second press while it waits does nothing");
 change("nc-model", "gpt");
 change("nc-perm", "full-access");
@@ -411,6 +443,7 @@ assert(ref.path === "/api/super/ref" && ref.opts.local === true && JSON.stringif
   JSON.stringify({ kind: "claude", session: "abc", machine: "", cwd: "", title: "写周报" }), "its ID from the existing ref API, as it is sent");
 ref.res({});
 assert((await p)?.message === "没能取得引用会话的编号，消息没有发出" && starts() === s0, "no ID: not sent");
+editRetry();
 // Signed out while its links resolve, then a new draft on the same key: the old message starts nothing and leaves
 // the new draft be (nothing goes back into it).
 const k1 = nc.key;

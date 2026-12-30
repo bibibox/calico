@@ -29,6 +29,7 @@
     }
     th.innerHTML = "";
     clearDetailLive();
+    th._opening = null;
     clearSessCard(sessCardOf(th));
     cancelThreadStreamPacer(th);
     th._streamSeenSegs = null;
@@ -54,6 +55,7 @@
     th._tasks = null;
     th._cardsSig = undefined;
     drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
+    ncShowOpening(th);
   }
   // Next-line suggestion for a chat whose pane's actions say suggest (a local herdr Codex / Claude Code)
   // and whose newest turn has a final reply (doneTurn) and is idle. Asked once per turn while its chat is open, kept per pane
@@ -270,7 +272,7 @@
   // sent); once the pane lists another run, the echo goes (pruneEchoes), never shown in it or taken by its
   // lines. A send nobody can vouch for (00b's unknown) keeps its echo for the transcript, as an answer cut
   // off does; one whose own line came first was that line, the one message, and settles quietly.
-  const PANE_ECHO_TTL_MS = 30000, ECHO_CLOCK_SKEW_MS = 2000;
+  const ECHO_CLOCK_SKEW_MS = 2000;
   const paneEchoes = new Map(); // pane id -> { after: newest user line's offset, -1 none, reps: its repeats, -1 unseen, items: [{ text, at, timer, bind, seen, late, key }] }
   const paneQueues = new Map(); // pane id -> the messages waiting in its agent's queue, as last drawn: [{ text, at }]
   let echoStatus = ""; // the open pane's status, by its stream
@@ -605,7 +607,7 @@
     };
     const redraw = () => {
       if (!alive()) return;
-      if (!receivedPatch && !th._msgs && th._renderedCacheKey === cacheKey) primeThread(th, cacheKey); // still the kept messages
+      if (!receivedPatch && !th._msgs && !th._opening && th._renderedCacheKey === cacheKey) primeThread(th, cacheKey); // still the kept messages
       else drawThread(threadMsgs(th), th, undefined, { cacheKey });
       stampRun();
     };
@@ -614,7 +616,7 @@
     openSessCard(sessCardOf(th), paneURL(id, "overview"));
     openChatPlace(th, "p:" + id);
     th._redraw = redraw;
-    if (!th._msgs && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
+    if (!th._msgs && !th._opening && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
     const suggest = paneSuggester(paneInputEl(), id, alive);
     const showPane = (msgs) => {
       keepThread(cacheKey, msgs);
@@ -646,6 +648,11 @@
       // another transcript: paging starts over
       th._earlierIdentity = "";
       resetEarlier(th, th._earlierURL, cacheKey);
+      if (th._opening && !th._msgs?.length) {
+        th._msgs = null;
+        th._base = undefined;
+        return; // keep the actual first bubble in place, outside the transcript cache
+      }
       if (!receivedPatch && ((th._renderedCacheKey === cacheKey && !!(th._blocks || th._sig)) || (th._tailCacheKey === cacheKey && !!th._chunking))) {
         th._msgs = null;
         th._base = undefined;
@@ -688,6 +695,14 @@
     // The feed applied a patch (or an older computer's whole list) to th.
     chat.applied = () => {
       receivedPatch = got = true;
+      // A redraw of the local turn (including after reconnect) isn't an acknowledgement.
+      if (th._opening && th._msgs?.some((m) => m.kind === "user")) {
+        clearTimeout(th._opening.timer);
+        ncTurns.delete(id);
+        th._opening = null;
+        ncNotice(null);
+        scheduleLiveUpdates(LIVE_HEAD);
+      }
       if (th._msgs?.length) clearStartupFallback(th);
       chat.recheck();
       // /new may reuse the pane. Rebind its reading position only once the
@@ -703,6 +718,7 @@
     // The pane is listed under another run than these messages were drawn under: the list was behind them, or they are
     // the run's it left. Only a new connection tells, reading what the pane runs as it opens.
     chat.recheck = () => {
+      if (th._opening && !ncOpening(id, find(id))) resetChat();
       if (!got || reading === paneRun(id)) return;
       reading = paneRun(id);
       chat.run = null;

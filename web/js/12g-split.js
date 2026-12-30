@@ -6,7 +6,7 @@
   function hasSplitDraft(kept) { return !!split.peer?.draft(kept); }
   function splitFocusedPane() { return split.peer?.pane() || ""; }
   function splitHash() {
-    if (view === "pane" && current) return "#/p/" + encodeURIComponent(current);
+    if (view === "pane" && current) return find(current)?.unbound ? "" : "#/p/" + encodeURIComponent(current);
     if (view !== "ext" || !extCur) return "";
     if (extCur.startsWith("s:")) return "#/s/" + extCur.slice(2);
     if (extCur.startsWith("h:")) return "#/h/" + encodeURIComponent(extCur.slice(2));

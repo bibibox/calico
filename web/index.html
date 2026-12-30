@@ -584,7 +584,6 @@
           <div class="nc-who" id="nc-who"></div>
           <h2 class="nc-hero" id="nc-hero"></h2>
           <button type="button" class="btn primary nc-pick" id="nc-pick" data-i18n="nc.pick">选择 Agent</button>
-          <div class="nc-sending" id="nc-sending"></div>
           <form class="composer nc-composer" id="nc-composer">
             <div class="cbox">
               <div class="files" hidden></div>
@@ -606,7 +605,6 @@
             <input id="nc-cwd" class="mono" data-i18n-placeholder="nc.cwdPh" placeholder="不填则新建独立目录" data-i18n-title="nc.cwdTitle" title="在哪个目录启动" data-i18n-aria="nc.cwdTitle" aria-label="在哪个目录启动" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             <select id="nc-branch" data-pick="chip" data-i18n-pick-title="nc.branchTitle" data-i18n-title="nc.branchTitle" data-title="Git 分支（worktree）" title="Git 分支（worktree）" hidden></select>
           </div>
-          <p class="nc-status" id="nc-status" role="status"></p>
           <p class="form-error nc-error" id="nc-error" role="alert"></p>
         </div>
       </div>
@@ -770,6 +768,7 @@
         <button class="screen-only" id="term-fit" data-i18n="detail.termFitOverview" data-i18n-title="detail.termFitTitle" title="整屏缩到一屏宽 / 放大到能看清">全览</button>
       </div>
 
+      <div id="launch-notice" role="alert" hidden></div>
       <form class="composer" id="composer">
         <div class="q-card" id="q-card" role="group" data-i18n-aria="detail.qTitle" aria-label="Codex 在问你" hidden></div>
         <div class="cbox">

@@ -1,5 +1,8 @@
 /* ─── conversation ─── */
 .chat { position: absolute; inset: 0; flex-direction: column; }
+#detail.unbound .d-head :is(.menu-wrap, .sp-controls) { visibility: hidden; }
+#launch-notice { color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; padding: 4px max(16px, calc((100% - var(--col)) / 2)); max-height: 25vh; overflow: auto; }
+#launch-notice button { margin-inline-start: 8px; }
 .thread {
   flex: 1; overflow: auto; overscroll-behavior-y: contain;
   --thread-pb: 30px;

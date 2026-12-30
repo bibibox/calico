@@ -10,6 +10,7 @@
   }
   function renderHead() {
     const v = find(current);
+    $("#detail").classList.toggle("unbound", !!v?.unbound);
     renderPaneQuestions(v);
     if (!v) {
       syncRemindBell($("#d-remind"), null);
@@ -60,7 +61,9 @@
     $("#d-worker").hidden = !role;
     $("#d-worker").textContent = role;
     const st = $("#d-status");
-    const stVal = (isKnown && !v.is_agent) ? resolveEffectiveWorkerStatus(curW, v) : effectiveAgentStatus(v);
+    const opening = ncOpening(current, v);
+    const status = (isKnown && !v.is_agent) ? resolveEffectiveWorkerStatus(curW, v) : effectiveAgentStatus(v);
+    const stVal = opening && !opening.late && !opening.error && ["starting", "idle", "done"].includes(status) ? "working" : status;
     const stErr = (stVal === "error" || stVal === "retrying") ? effectiveAgentLastError(v, curW) : "";
     const stRetries = (stVal === "error" || stVal === "retrying") ? effectiveAgentRetryCount(v, curW) : 0;
     // Claude Code compacting an idle conversation shows here alone: the lists keep the rest it is in.
@@ -359,6 +362,11 @@
   const RUN_REST = ["idle", "done", "error"];
   var runSwitch = ""; // the pane being reopened (11a leaves its page be)
   function syncRunPicks(v, force = false) {
+    if (v?.launch) {
+      const { info, model, effort, perm, perms } = v.launch;
+      fillRunPicks("d", { kind: normModelKind(v.kind), info, model, effort, perm, perms, off: true, force, id: current });
+      return;
+    }
     const how = view === "pane" ? actsOf(v).model || "" : "", kind = normModelKind(v?.kind);
     const info = how && modelInfoResolved[kind + "@"], [model, effort] = resolveWorkerRunTuple(v, null, null) || ["", ""];
     if (how && !info) modelsFor(kind, "", { passive: true }).then((i) => { if (hasModelCatalog(i) && current === v.pane_id) syncRunPicks(find(current)); }, () => {});
@@ -585,12 +593,12 @@
     const v = find(paneId);
     if (requested || (!prefs.devMode() && v?.name === ROUTER && isAgentAskVisible(v) && !routerDialogInChat(paneId))) detailPeekMode = "screen";
   }
-  const curMode = () => {
+  function curMode() {
     if (termView()) return prefs.devMode() ? (shellMode || (mode === "chat" ? "screen" : mode)) : "screen";
     if (current && !canViewTerminal(find(current))) return "chat";
     if (detailPeekMode === "screen") return "screen";
     return prefs.devMode() ? mode : "chat";
-  };
+  }
   function applyMode() {
     const m = curMode(), noChat = termView();
     detailTerminal = canViewTerminal(find(current));
@@ -1331,6 +1339,7 @@
   function openStream(restore = null) {
     const id = current;
     applyMode();
+    if (find(id)?.unbound) return;
     const m = curMode();
     if (m === "chat") return openChat(id);
     leaveChatFeed($("#thread"));

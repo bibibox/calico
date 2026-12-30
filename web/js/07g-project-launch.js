@@ -4,7 +4,7 @@
   // settings and hands it that message, once (POST /api/super/project-sessions/new, which files it too).
   // Drafts live in page memory per computer + agent (a quote for another project gets one beside it, ncFind):
   // text and files in ncComposer's scopes, settings in ncDrafts as { machine, kind, project, cwd, picked,
-  // autoFor, model, effort, perm, own, info, acts, perms, ready, inited, busy, sending, carry }. carry: a quote that
+  // autoFor, model, effort, perm, own, info, acts, perms, ready, inited, busy, opening, carry }. carry: a quote that
   // joins the text once it shows (ncCarry). cwd: as sent, which the Hub reads as written for that computer ("~" its home), "" a new folder of its own; picked: the person
   // chose it, else it follows the project (autoFor: the project it was filled in for). A draft's own
   // catalog (info), modes (perms) and start model / effort come once, when ready settles (ncPrepare);
@@ -37,7 +37,7 @@
   let ncComposer = null, ncInput = null;
   const plEl = (sel) => projLaunchDlg?.querySelector?.(sel) || null;
   const ncKey = (machine, kind) => machine + "\n" + kind;
-  const ncDraft = () => ncDrafts.get(nc.key) || null;
+  function ncDraft() { return ncDrafts.get(nc.key) || null; }
   const ncIn = () => ncInput || $("#nc-input");
   const ncPlugin = (machine, kind) => standalonePluginsFor(machine).find((p) => p.id === kind);
   // Claude Code through another Magpie the Hub's computer found ({ id, label }, launch-prefs): an agent of its own there.
@@ -132,7 +132,20 @@
     projLn.seq++;
     if (projLaunchDlg?.open) projLaunchDlg.close();
     if (projLaunchDlg) projLaunchDlg.innerHTML = "";
-    for (const key of ncDrafts.keys()) ncComposer?.take(key);
+    for (const [key, d] of ncDrafts) {
+      ncComposer?.take(key);
+      ncRelease(d);
+      ncDropFollowUp(d);
+    }
+    for (const o of ncTurns.values()) clearTimeout(o.timer);
+    ncTurns.clear();
+    // A transcript may have arrived before the last launch line unlocks the pane.
+    for (const [id, stub] of launchStubs) {
+      if (!stub.launch) continue;
+      launchingPanes.delete(id);
+      launchStubs.delete(id);
+      launchSids.delete(id);
+    }
     ncDrafts.clear();
     nc.key = "";
     if (view === "new") ncRender();
@@ -191,14 +204,16 @@
     let d = ncDrafts.get(key);
     if (!d) {
       ncDrafts.set(key, d = { machine, kind, project: "", cwd: "", picked: false, autoFor: null, model: "", effort: "", perm: "",
-        info: null, acts: NO_ACTS, perms: [], inited: false, busy: false, sending: "", carry: "" });
+        info: null, acts: NO_ACTS, perms: [], inited: false, busy: false, opening: "", carry: "" });
       d.ready = ncPrepare(d);
     }
+    if (!d.busy) ncRelease(d); // returning to edit a failed launch
     if (project !== null && !d.busy) d.project = project;
     if (carry) d.carry = carry;
     nc.key = key;
     if (projLaunchDlg?.open) projLaunchDlg.close();
-    if (view === "new") { ncSyncScope(); ncOpen(); }
+    if (location.hash === "#/new" && (d.opening || view === "pane")) route();
+    else if (view === "new") { ncSyncScope(); ncOpen(); }
     else location.hash = "#/new";
   }
   // A new draft's start values, once: asks the Hub for the last pick here now (another browser's
@@ -260,12 +275,15 @@
         return { key: nc.key, d };
       },
       gone: (c) => ncDrafts.get(c.key) !== c.d,
-      onError: ({ d }) => {
-        Object.assign(d, { busy: false, sending: "" });
-        if (view !== "new" || ncDraft() !== d) return;
-        ncRender();
-        // Focus left the box when it went inert; it comes back unless the person went elsewhere.
-        if (!document.activeElement || document.activeElement === document.body) ncIn().focus({ preventScroll: true });
+      onSubmit: ncSubmit,
+      onError: ({ d }, key, err) => {
+        d.busy = false;
+        if (view !== "pane" || current !== d.opening) { ncRelease(d); return; }
+        launchStubs.get(d.opening).status = "failed";
+        ncTurns.get(d.opening).error = err.message;
+        renderHead();
+        ncNotice(ncTurns.get(d.opening));
+        return true;
       },
     });
     bindCiteSuggest(ncInput, { form: $("#nc-composer"), active: () => view === "new" && !!ncInput.editor });
@@ -320,9 +338,6 @@
       + (where ? `<span>· ${esc(where)}</span>` : "");
     $("#nc-hero").textContent = tx("nc.title", "要做点什么？");
     ncIn().placeholder = tx("nc.inputPh", "给 {agent} 发第一条消息，发出后才会启动", { agent: ncLabel(d.kind, d.machine) });
-    $("#nc-sending").textContent = d.sending;
-    $("#nc-status").textContent = !d.busy ? ""
-      : d.inited ? tx("nc.starting", "正在启动 {agent}…", { agent: ncLabel(d.kind, d.machine) }) : tx("nc.preparing", "正在读取上次的设置…");
     $("#nc-discard").disabled = d.busy;
     $("#nc-cwd").readOnly = d.busy;
     $("#nc-cite").disabled = d.busy;
@@ -451,49 +466,146 @@
     return !!ncComposer && (ncComposer.hasParkedDraft() || !!(nc.key && ncComposer.hasDraft(nc.key)));
   }
 
-  // The first message starts the agent, with the settings the draft held when it was sent (beforeSend),
-  // once its start values are in (ready). Refused before a pane exists, it throws: bindComposer puts the
-  // draft back, onError lets the settings go. Once a pane exists the draft is done: a message that did not
-  // go in waits as the draft of the conversation the answer names, on its pane (launchEarly does that for
-  // its own), and nothing starts again.
+  // The first turn is for display only. It never enters the Hub's transcript, its
+  // patch offsets, or the queue of follow-ups. It follows this launch to its pane.
+  const ncTurns = new Map();
+  function ncSubmit({ d }, draft, files) {
+    const id = d.opening = (d.local ||= "new:" + newOpId());
+    const text = formatWithFiles(files.filter((f) => f.path), draft);
+    const msg = { kind: "user", text, started_at: Date.now(), turn_id: "opening" };
+    ncTurns.set(id, { msg, local: true });
+    launchStubs.set(id, { pane_id: id, unbound: true, is_agent: true, kind: d.kind, machine: d.machine, cwd: d.cwd,
+      launch: d, status: "working", actions: { read: true } });
+    launchingPanes.add(id);
+    route();
+  }
+  function ncDropFollowUp(d) {
+    if (d.local) $("#composer")?._revokeFiles?.(paneComposer.take("p:" + d.local).files);
+  }
+  function ncRelease(d) {
+    if (!d.opening) return;
+    launchingPanes.delete(d.opening);
+    launchStubs.delete(d.opening);
+    ncTurns.delete(d.opening);
+    d.opening = "";
+  }
+  function ncOpening(id, v) {
+    const o = ncTurns.get(id);
+    if (!o) return null;
+    if ((o.sid && v?.sid && o.sid !== v.sid) || (o.binding && v?.binding && o.binding !== v.binding)) {
+      clearTimeout(o.timer);
+      ncTurns.delete(id);
+      return null;
+    }
+    return o;
+  }
+  function ncShowOpening(th) {
+    th._opening = view === "pane" && current && curMode() === "chat" ? ncOpening(current, find(current)) : null;
+    ncNotice(th._opening);
+    if (th._opening) {
+      th._placeKey = "";
+      th._liveEarlier = 0;
+      th._fresh = true;
+      drawThread([], th);
+    }
+  }
+  function ncNotice(o) {
+    const box = $("#launch-notice");
+    // Launch replies, the delivery timer and terminal alerts arrive independently.
+    // Neither a reply nor a timeout dismisses an outstanding login or trust prompt.
+    const st = o && $("#thread")?._startup, alert = st?.alert && startupAlertHtml(st);
+    const message = o?.error || (!alert && o?.late && tx("detail.echoUnconfirmed", "未确认送达"));
+    const edit = o?.local && o.error ? '<button type="button" class="btn ghost small">' + esc(tx("nc.editRetry", "编辑并重试")) + '</button>' : "";
+    box.hidden = !(message || alert);
+    setHTML(box, [alert, message && esc(message) + edit].filter(Boolean).join("<br>"));
+  }
+  $("#launch-notice")?.addEventListener("click", (e) => {
+    const d = ncDraft();
+    if (!d?.opening || d.opening !== current || d.busy || !e.target.closest("button")) return;
+    ncRelease(d);
+    route(); // bindComposer already restored the original text and files
+  });
+
+  // The first answer is either a pane still starting (NDJSON), or the whole
+  // result (including native Codex). Only an explicit refusal restores a draft.
   async function ncSend(text, key, d, draft) {
-    const live = () => ncDrafts.get(key) === d, shown = () => view === "new" && nc.key === key && live(); // not signed out meanwhile
+    const live = () => ncDrafts.get(key) === d;
     if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
-    Object.assign(d, { busy: true, sending: text });
-    if (shown()) ncRender();
+    const o = ncTurns.get(d.opening);
+    if (o.msg.text !== draft) {
+      o.msg = { ...o.msg, text: draft }; // uploads have landed
+      if (view === "pane" && current === d.opening) drawThread([]);
+    }
     await d.ready;
     if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
+    if (view === "pane" && current === d.opening) renderHead();
     const body = { project: d.project, kind: d.kind, machine: d.machine, cwd: d.cwd, model: d.model, effort: d.effort, permission: d.perm, prompt: text };
-    const gen = projUI.gen, current = () => projUI.gen === gen; // not signed out since
-    let r, unsent = false;
-    try {
-      // Its pane opens first where its actions say early; its first message shows at once where they say echo.
-      r = d.acts.early ? await launchEarly(body, NC_API, { local: true, echo: !!d.acts.echo, draft, current }) : await api(NC_API, { body, local: true });
-      if (!r) throw new Error(tx("nc.gone", "这个新对话已经不在了")); // asked to sign in again, and signed out meanwhile
-      unsent = r?.sent === false; // an early start's first line has no say; a plain reply (also after signing in again) does
-    } catch (err) {
-      if (!err?.data?.pane_id) throw err;
-      r = { pane_id: err.data.pane_id, sid: err.data.sid, warning: err.message };
-      unsent = true;
-    }
-    // Started, but its draft gone meanwhile: the page goes nowhere and the message waits nowhere it wasn't written for.
-    const here = shown(), was = live(), sid = noteLaunch(r);
-    if (was) {
+    const gen = projUI.gen, valid = () => projUI.gen === gen;
+    const opened = (r, scope) => {
+      if (!live()) return;
+      const here = view === "pane" && current === d.opening && location.hash === "#/new";
+      const id = r.pane_id, sid = scope || noteLaunch(r);
+      paneComposer.rekey("p:" + d.opening, sid);
+      ncRelease(d);
       ncDrafts.delete(key);
       if (nc.key === key) nc.key = "";
+      Object.assign(o, { local: false, sid: r.sid, binding: r.binding });
+      ncTurns.set(id, o);
+      if (!scope) launchStubs.set(id, { ...r, is_agent: true, kind: d.kind, machine: d.machine, cwd: r.cwd || d.cwd,
+        status: r.error ? "error" : "working", actions: { read: true, terminal: !r.backend } });
+      launchStubs.get(id).launch = d;
+      if (d.cwd) recordRecentDir(d.machine, tildeForMachine(d.cwd, d.machine));
+      loadSessions();
+      if (here) {
+        replaceHash("#/p/" + encodeURIComponent(id));
+        route();
+      } else {
+        const open = () => { if (valid()) location.hash = "#/p/" + encodeURIComponent(id); };
+        toast(tx("projects.launchDone", "已创建 {agent} 会话", { agent: ncLabel(d.kind, d.machine) }), "",
+          { key: "nc:" + id, action: { label: tx("projects.launchOpen", "打开会话"), run: open } });
+      }
+      return sid;
+    };
+    const settled = (last, pane, scope) => {
+      if (!valid() || ncTurns.get(pane) !== o) return;
+      const id = last?.pane_id || pane;
+      if (id !== pane) {
+        ncTurns.delete(pane);
+        o.binding = last.binding;
+        ncTurns.set(id, o);
+      }
+      const here = () => view === "pane" && current === id && curMode() === "chat";
+      if (last?.sent === false || ((last?.error || last?.warning) && !last.sent)) {
+        o.error = last.warning || last.error || tx("detail.echoUnconfirmed", "未确认送达");
+        paneComposer.putBack(scope, draft);
+      } else if (!last) o.late = true;
+      if (here()) { ncNotice(o); renderHead(); }
+      o.timer = setTimeout(() => {
+        if (ncTurns.get(id) !== o) return;
+        o.late = true;
+        if (here()) { ncNotice(o); renderHead(); }
+        // Like the thread cache, keep recent chats even when their tab is away.
+        // Never evict a launch in flight or the one being read.
+        for (const [k, turn] of ncTurns) {
+          if (ncTurns.size <= 20) break;
+          if (turn.late && k !== current) ncTurns.delete(k);
+        }
+      }, PANE_ECHO_TTL_MS);
+      return here() && !!o.error;
+    };
+    let r;
+    try {
+      r = d.acts.early ? await launchEarly(body, NC_API, { local: true, echo: !!d.acts.echo, draft, current: valid, onFirst: opened, onLast: settled })
+        : await api(NC_API, { body, local: true });
+      if (!r?.pane_id) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
+    } catch (err) {
+      if (!err?.data?.pane_id) throw err;
+      r = { ...err.data, sent: false, warning: err.message };
     }
-    if (d.cwd) recordRecentDir(d.machine, tildeForMachine(d.cwd, d.machine));
-    if (unsent && was) paneComposer?.putBack(sid, draft);
+    if (!live()) return; // already opened by the first line, or signed out
+    const scope = opened(r);
+    settled(r, r.pane_id, scope);
     if (r.warning) toast(r.warning, "attn");
-    loadSessions();
-    if (here) {
-      replaceHash("#/p/" + encodeURIComponent(r.pane_id));
-      route();
-      return;
-    }
-    const open = () => { if (current()) location.hash = "#/p/" + encodeURIComponent(r.pane_id); };
-    toast(tx("projects.launchDone", "已创建 {agent} 会话", { agent: ncLabel(d.kind, d.machine) }), "",
-      { key: "nc:" + r.pane_id, action: { label: tx("projects.launchOpen", "打开会话"), run: open } });
   }
 
   // A draft being sent keeps what it was sent with.
@@ -508,7 +620,7 @@
     // an empty one gives way.
     const k = ncFiled(d.machine, d.kind, v, nc.key), no = ncTaken(k, v);
     if (no) { toast(no, "attn"); ncFillProjects(d); return; }
-    if (k) { ncDrafts.delete(k); ncComposer?.take(k); }
+    if (k) { ncDropFollowUp(ncDrafts.get(k)); ncDrafts.delete(k); ncComposer?.take(k); }
     d.project = v;
     ncRenderCtx();
   });
@@ -555,6 +667,7 @@
     if (ncDraft() !== d) return;
     const taken = ncComposer?.take(nc.key);
     $("#nc-composer")?._revokeFiles?.(taken?.files);
+    ncDropFollowUp(d);
     ncDrafts.delete(nc.key);
     nc.key = "";
     goBack(true);

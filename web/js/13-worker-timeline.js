@@ -1181,6 +1181,13 @@
     error: ["worker.startupAlertError", "检测到启动报错"],
   };
 
+  function startupAlertHtml(st) {
+    const label = STARTUP_ALERT_TX[st.alert];
+    if (!label) return "";
+    const action = canViewTerminal(find(current)) ? startupTermBtnHtml("detail", current, tx("worker.startupFullTerm", "打开实时终端")) : "";
+    return esc(st.detail || tx(...label)) + action;
+  }
+
   function normalizeStartupDetail(raw) {
     if (typeof raw !== "string") return "";
     const flat = raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
@@ -1474,6 +1481,12 @@
   function renderStartupPlaceholder(el, task, noteText, opts = null) {
     if (!el) return;
     setSessCardRaw(sessCardOf(el), false); // an agent starting: its card, not a terminal's
+    if (el._opening) {
+      // A real login/trust prompt or failure still needs attention. Keep the
+      // conversation in place and put just that action above the composer.
+      ncNotice(el._opening);
+      return;
+    }
     const rawTask = String(task || "").trim();
     const autoExpand = opts?.startupAutoExpand !== undefined ? !!opts.startupAutoExpand : shouldAutoExpandStartupBrief(el);
     const briefHtml = renderWorkerTaskBriefHtml(task, el, { startupAutoExpand: autoExpand });

@@ -3933,18 +3933,26 @@
     }
     return !!(past && past.reason === "aborted");
   }
+  // Panes a launch from this page is still starting (ncSubmit, launchEarly): until it settles, a message
+  // could reach the bare shell or an agent not taking input yet, so their composer keeps drafts
+  // but sends nothing. Other panes send as ever.
+  const launchingPanes = new Set();
+  const PANE_ECHO_TTL_MS = 30000; // until a first message or follow-up says its delivery is unconfirmed
   // Sessions launchEarly opened from this page: the state may list the new pane late, or at first as a
   // bare shell. Until it lists it as an agent, find gives the launch's stand-in (kind, name, cwd), so the
   // header, the chat view and sends (by /prompt, never as shell input) stay on the agent being launched.
-  // Once the launch failed, the stand-in only fills in while the state has no such pane.
+  // A new chat may already have a follow-up draft. Even on failure it must never become shell input.
   const launchStubs = new Map();
   const isLaunchStub = (v) => !!v && launchStubs.get(v.pane_id) === v;
   const find = (id) => {
     const v = state.agents.find((a) => a.pane_id === id) || state.shells.find((a) => a.pane_id === id);
     const s = launchStubs.get(id);
     if (!s) return v;
-    if (v?.is_agent) { launchStubs.delete(id); return v; }
-    return s.status === "failed" ? v || s : s;
+    if (v?.is_agent) {
+      if (!s.launch || !launchingPanes.has(id)) launchStubs.delete(id);
+      return v;
+    }
+    return s.status === "failed" && !s.launch ? v || s : s;
   };
   // A row as the user sent to it (a composer's beforeSend): a copy, so a list rewriting that row in place while files go
   // up never moves the message; a launch's stand-in as is (isLaunchStub knows it by itself); none stays null, never

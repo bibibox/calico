@@ -25,7 +25,7 @@ const c = { clearTimeout, ROUTER: "calico", KIND_LABEL: {}, STATUS_LABEL: {}, st
   isAgentPendingAskVisible: () => true, todoAsks: () => ({ asks: [] }), cleanLabel: String, sessRemindMode: s, remindBellHTML: s, engineGlyph: s, glyph: s, dutyOf: () => null, dutyButtonHTML: s,
   tlHash32: String, store: { get: (k, d) => saved[k] ?? d }, $: () => th, openES: () => es, routeReq: () => ({}) };
 for (const f of ["cancelChatDraw", "clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCollapse", "clearDetailLive", "clearSessCard", "sessCardOf", "cancelThreadStreamPacer",
-  "stopStreamBottomFollow", "cancelThreadScrollPin", "clearEarlierLoadTimers", "drawPaneEcho"]) c[f] = () => {};
+  "stopStreamBottomFollow", "cancelThreadScrollPin", "clearEarlierLoadTimers", "ncShowOpening", "drawPaneEcho"]) c[f] = () => {};
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 
