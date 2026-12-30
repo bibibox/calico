@@ -1168,7 +1168,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.changedLocked()
 		sp.mu.Unlock()
 		id.keep(pane)
-		tell(nil)
+		close(started) // heard as nil, also by one that starts to listen only now
 		if sp.s != nil {
 			sp.s.notifyQuotaWorkerUsage()
 			// Stale same-topic error workers are cleaned up only after the spawn

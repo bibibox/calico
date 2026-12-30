@@ -226,14 +226,16 @@ func TestCustomCommandTimeoutPersistsLastError(t *testing.T) {
 	t.Run("timeout_writes_diagnostic_LastError_on_worker", func(t *testing.T) {
 		t.Parallel()
 		_, sp, workDir := newMockServer(t, "starting wrapper...\n")
-		wk, started, err := sp.SpawnWithTopic("codex", workDir, "run check", mainThread, "wk-timeout", "Timeout Check", "router", "", "", "", true, "", "", "")
+		wk, _, err := sp.SpawnWithTopic("codex", workDir, "run check", mainThread, "wk-timeout", "Timeout Check", "router", "", "", "", true, "", "", "")
 		if err != nil {
 			t.Fatalf("SpawnWithTopic returned sync err: %v", err)
 		}
-		spawnErr := <-started
-		if spawnErr == nil || !strings.Contains(spawnErr.Error(), "custom command did not become ready in time") {
-			t.Fatalf("spawnErr = %v, want custom command timeout error", spawnErr)
-		}
+		// Not from started: a failure nobody listens for yet is not told there.
+		waitUntil(t, 10*time.Second, "the worker to fail", func() bool {
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			return sp.st.Workers[wk.Name].Ended
+		})
 		sp.mu.Lock()
 		got := sp.st.Workers[wk.Name]
 		status, ended, lastErr, note := got.Status, got.Ended, got.LastError, got.Note

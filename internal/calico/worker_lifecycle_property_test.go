@@ -1418,6 +1418,23 @@ func TestWorkerLifecyclePropertyRegressions(t *testing.T) {
 		}
 	})
 
+	t.Run("a start is heard by one that listens late", func(t *testing.T) {
+		_, sp, _, _, _, dir := newWLPropEnv(t)
+		_, started, err := sp.SpawnWithTopic("claude", dir, "task", mainThread, "wk-late", "", routerName, "box", "", "", false, "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond) // it is up by then, with nobody listening
+		select {
+		case err := <-started:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the start was never told")
+		}
+	})
+
 	t.Run("regression_spawn_queues_brief_before_started_signal_no_stop_race", func(t *testing.T) {
 		// Previously a known-bug witness (super_workers.go:679-682): tell(nil) ran
 		// before sp.Ingest(workerBrief), allowing an immediate stopWorker (or
