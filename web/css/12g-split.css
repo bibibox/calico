@@ -11,7 +11,7 @@ html[data-split-page] #app > .main { grid-column: 1; grid-row: 1; }
 #split-session { display: block; width: 100%; height: 100%; border: none; }
 .app.sp-single #split-peer { inset: 0; }
 .app.sp-single :is(#detail, #v-ext, #split-peer)[inert] { visibility: hidden; opacity: 0; pointer-events: none; }
-.app.has-split :is(#detail.chat-mode :is(#thread, #pane-echo, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.app.has-split :is(#detail.chat-mode :is(#thread, #pane-echo, #d-run, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
 .app.has-split :is(#detail.chat-mode #composer, #v-ext #x-composer) { padding-inline: max(12px, calc((100% - var(--col) - 24px) / 2)); }
 .app.has-split :is(#detail.chat-mode, #v-ext) .chat-jump { margin-inline: max(20px, calc((100% - var(--col)) / 2)); }
 .app.has-split :is(.sess-card, #d-side:not(.attn)) { display: none !important; }

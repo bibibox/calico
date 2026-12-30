@@ -43,7 +43,6 @@ const allAppSrc = bundle.readWebAllAppJS();
   assert.ok(/\.wd-live\s*\{[^}]*contain:\s*layout style;/.test(src), name + " .wd-live must isolate layout & style");
   const liveWorkingMatch = src.match(/\.wd-live\.is-working\s*\{([^}]*)\}/);
   assert.ok(liveWorkingMatch && liveWorkingMatch[1].includes("height: 35px"), name + " .wd-live.is-working must pin fixed 35px height");
-  assert.ok(/\.wd-live\.is-working \.live-working pre\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(src), name + " .wd-live.is-working pre must stay single-line with ellipsis");
   assert.ok(/\.wd-peek-note\s*\{[^}]*line-height:\s*26px;/.test(src), name + " .wd-peek-note must match desktop .wd-interject-btn height (26px)");
   assert.ok(/\.wd-peek-note\s*\{\s*line-height:\s*32px;\s*\}/.test(src) && /\.wd-peek-note\s*\{\s*line-height:\s*36px;\s*\}/.test(src), name + " .wd-peek-note must match mobile/coarse .wd-interject-btn heights (32px/36px)");
 }
@@ -171,16 +170,8 @@ for (const id of [
 getEl("#notes-pane").classList.add("is-hidden");
 getEl("#super-thread").parentElement = getEl("#v-calico");
 
-// Wire #wd-live querySelector(".live-working") dynamically based on innerHTML
 const wdLiveEl = getEl("#wd-live");
-const liveRowEl = makeEl("wd-live-row");
-const livePreEl = makeEl("wd-live-pre", "PRE");
-const liveMetaEl = makeEl("wd-live-meta", "SPAN");
-liveRowEl._qs = { pre: livePreEl, ".meta": liveMetaEl };
-wdLiveEl.querySelector = (sel) => {
-  if (sel === ".live-working") return wdLiveEl.innerHTML.includes("live-working") ? liveRowEl : null;
-  return null;
-};
+wdLiveEl.querySelector = () => null;
 
 // Mock Terminal (xterm.js) for screen-mode regression tests
 const termOps = [];

@@ -2386,6 +2386,7 @@
     el._startupBriefAutoExpanded = !!(canAutoExpandBrief && groups[0]?.user?.isFirstUser);
     const tlState = ensureTlState(el);
     el._tlTurns = groups;
+    if (el.id === "thread") syncRunLine();
     shareTlPicks(tlState, groups, el._grp.keep);
     const foldEnabled = prefs.fold();
     if (el._streamMeta?.basePath === basePath) {
@@ -2403,7 +2404,7 @@
     el._lazyRuns = lazyRuns;
     bindLazyToolRuns(el);
 
-    const renderOpts = { fullTask, cwd, basePath, outputMachine, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, selfChat, msgActs, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
+    const renderOpts = { fullTask, cwd, basePath, outputMachine, home: workerHome, tlState, foldEnabled, showThinking: prefs.thinking(), liveCtx, isEnded: !!liveCtx.isEnded, awaitingFirstProgress, canAutoExpandBrief, selfChat, runLine: el.id === "thread", msgActs, splitActs, forkActs, cards, hasRunningStep: false, hasTimedRunningStep: false,
       subRows: sessCardOf(el)?.ov?.subagents || null }; // the sub-agents its card lists: a message to one names it
     const sigCtx = buildThreadSigContext(el, groups, msgs, renderOpts);
     if (prevChunkState && !el._animateEarlierPrepend && (!rest || rest.atBottom) && typeof document.createElement === "function") {

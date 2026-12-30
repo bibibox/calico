@@ -1107,20 +1107,6 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
-.wd-live.is-working .live-working {
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-.wd-live.is-working .live-working .dot { margin-top: 0; }
-.wd-live.is-working .live-working pre {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 18px;
-  max-height: 18px;
-}
 .wd-screen { padding: 12px 14px; }
 .wd-log { padding: 14px 16px 24px; font-size: 12px; overscroll-behavior: contain; }
 .wd-keys { flex: none; padding: 6px 12px; border-top: 1px solid var(--line); }

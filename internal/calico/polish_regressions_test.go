@@ -378,12 +378,6 @@ function makeEl(id = "", tag = "DIV") {
         if (!this._html.includes("wd-peek-note-txt")) return null;
         return this._txtNode || (this._txtNode = makeEl("", "SPAN"));
       }
-      if (sel === ".live-working") {
-        if (!this._html.includes("live-working")) return null;
-        return this._lwNode || (this._lwNode = {
-          querySelector: (s) => s === "pre" ? (this._preNode || (this._preNode = makeEl("", "PRE"))) : (this._metaNode || (this._metaNode = makeEl("", "SPAN"))),
-        });
-      }
       if (this._qs[sel]) return this._qs[sel];
       const c = makeEl(id + ":" + sel);
       this._qs[sel] = c;
@@ -519,7 +513,8 @@ th._lastLiveWorking = true;
 th._isEnded = false;
 th._redraw = () => { redrawCalls++; th._lastLiveWorking = false; th._isEnded = true; };
 T.drawLive({ status: "working", tail: "Compacting...", meta: "8s" });
-assert.equal(getEl("#live").hidden, false, "live working bar shown while active");
+assert.equal(getEl("#d-run").hidden, false, "run line shown while active");
+assert.equal(getEl("#d-run-text").textContent, "8s · 正在压缩上下文");
 
 // Pane exits back to shell and worker ends
 T.setSup({
@@ -532,7 +527,7 @@ T.setState({
   machines: [],
 });
 T.renderHead();
-assert.equal(getEl("#live").hidden, true, "#live must hide when worker ends");
+assert.equal(getEl("#d-run").hidden, true, "the run line must hide when worker ends");
 assert.equal(redrawCalls, 1, "renderHead must trigger #thread redraw to clear running Compacting whisper");
 assert.equal(T.resolveThreadLiveContext(th).isEnded, true, "#thread live context must report ended=true");
 assert.equal(T.resolveThreadLiveContext(th).liveTail, "", "#thread liveTail must be empty once ended");

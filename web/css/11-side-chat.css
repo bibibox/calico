@@ -8,7 +8,7 @@
 .app.has-sidechat #detail { margin-right: var(--sidechat-w); }
 /* The panel has the room the session's card had (05-notebook-sidecard.css). */
 .app.has-sidechat #detail.chat-mode > .sess-card { display: none; }
-.app.has-sidechat #detail.chat-mode :is(#thread, #pane-echo, #live) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
+.app.has-sidechat #detail.chat-mode :is(#thread, #pane-echo, #d-run, #live) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
 .app.has-sidechat #detail.chat-mode #composer { padding-inline: max(12px, calc((100% - var(--col) - 24px) / 2)); }
 .app.has-sidechat #detail.chat-mode .chat-jump { margin-inline: max(20px, calc((100% - var(--col)) / 2)); }
 .sdc-head { display: flex; align-items: center; gap: 8px; min-height: 67px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); }

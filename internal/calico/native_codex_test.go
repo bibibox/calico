@@ -501,7 +501,17 @@ func TestNativeCodexPlan(t *testing.T) {
 	if s.native.plan(thread) != nil {
 		t.Fatal("interrupted plan remained")
 	}
+	if got := s.native.ran(thread); got != "" {
+		t.Fatalf("a turn joined late, or over, says it ran %q", got)
+	}
 	take("turn/started", `"turn":{"id":"two"}`)
+	r.began.Add(-62_000)
+	nativeWait(t, func() bool { // no screen to read a clock off: the page is told the turn's
+		return slices.ContainsFunc(rec.events(), func(e parsedSSEEvent) bool {
+			meta, _ := e.Data["meta"].(string)
+			return e.Event == "live" && strings.HasPrefix(meta, "1m2s")
+		})
+	})
 	take("turn/plan/updated", first)
 	if s.native.plan(thread) != nil {
 		t.Fatal("late plan from an earlier turn")

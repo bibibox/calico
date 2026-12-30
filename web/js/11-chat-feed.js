@@ -105,7 +105,7 @@
       each((v) => chatViewMessages(v, list));
     });
     on("log", (d) => { f.log = d; each((v) => v.log?.(d)); });
-    on("live", (lv) => { f.live = lv; each((v) => chatViewLive(v, lv)); });
+    on("live", (lv) => { f.live = lv; if (lv) lv.at = Date.now(); each((v) => chatViewLive(v, lv)); });
     on("usage", (u) => { f.usage = u; each((v) => v.usage?.(u)); });
     on("tasks", (t) => { f.tasks = t; each((v) => v.tasks?.(t)); }); // all it proposes now, sent on every connection
     on("reset", () => { // another transcript

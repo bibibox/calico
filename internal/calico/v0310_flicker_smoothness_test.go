@@ -835,13 +835,19 @@ assert.equal(getEl("#open-notes-btn").tabIndex, 0);
   assert.equal(getEl("#toasts").children.length, 0, "opening historical worker must not fire completion toast");
   T.closeWorkerDrawer({ immediate: true });
 
-  // Case 4: Full-screen pane (#live) clears spinner when session ends (renderHead missing agent & SSE gone)
+  // Case 4: Full-screen pane drops its run line and #live card when session ends (renderHead missing agent & SSE gone)
   T.setView("pane");
   T.setCurrent("p-w2");
+  T.setState({ agents: [{ pane_id: "p-w2", name: "fix-beta", kind: "claude", status: "working", is_agent: true, actions: { read: true } }], shells: [], machines: [] });
+  getEl("#thread")._msgs = [{ kind: "user", text: "build" }];
   T.drawLive({ status: "working", tail: "building...", meta: "3s" });
+  assert.equal(getEl("#d-run").hidden, false);
+  T.drawLive({ status: "blocked", approval: { question: "Continue?", options: [{ label: "Yes" }] } });
   assert.equal(getEl("#live").hidden, false);
+  T.drawLive({ status: "working", tail: "building...", meta: "3s" });
   T.setState({ agents: [], shells: [], machines: [] });
   T.renderHead();
+  assert.equal(getEl("#d-run").hidden, true, "the run line must hide when pane leaves state.agents");
   assert.equal(getEl("#live").hidden, true, "full-screen #live must hide when pane leaves state.agents");
   assert.equal(getEl("#live").innerHTML, "", "full-screen #live must clear innerHTML when ended");
   assert.equal(getEl("#live")._html, "", "full-screen #live must reset _html cache");

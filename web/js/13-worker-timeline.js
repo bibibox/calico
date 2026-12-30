@@ -99,7 +99,7 @@
     // Blocked on an approval card (live-only, not a transcript ask): the turn is not over.
     const isBlocked = !isWorking && !isRetrying && (st === "blocked" || lastLive?.status === "blocked");
     const liveTail = isWorking && liveStreamWorking ? String(lastLive.tail || "") : "";
-    return { isWorking, isLiveWorking: isWorking, isWaiting, isBlocked, isRetrying, isFailed: st === "error", isEnded: false, liveTail };
+    return { isWorking, isLiveWorking: isWorking, isWaiting, isBlocked, isRetrying, isFailed: st === "error", isEnded: false, liveTail, live: liveStreamWorking ? lastLive : null };
   }
   function tlTurnContentKey(turn) {
     if (!turn) return "";
@@ -824,15 +824,17 @@
     const enteringNew = prevCount > 0 && steps.length > prevCount;
     tlState.prevStepCounts?.set?.(segKey, steps.length);
 
-    // Thinking counts from my message; woken again after its reply, from the run's first step.
-    const startedAt = liveStep ? liveStep.startedAt : segWaiting ? 0
+    // Thinking counts from my message; woken again after its reply, from the run's first step. The open pane's run line
+    // has that time.
+    const untimed = segWaiting || renderOpts?.runLine;
+    const startedAt = liveStep ? liveStep.startedAt : untimed ? 0
       : (!turn.replies.length && Number(turn.user?.msg.started_at)) || steps.reduce((t, s) => (s.startedAt > 0 && !(t && t < s.startedAt) ? s.startedAt : t), 0);
     let durHtml = "";
     if (startedAt > 0) {
       const elapsed = Math.max(100, Date.now() - startedAt);
       durHtml = `<span class="tl-cap-dur" data-dur-for="${esc(segKey)}" data-started-at="${startedAt}">${esc(tlFormatRunningMs(elapsed))}</span>`;
       if (renderOpts) renderOpts.hasTimedRunningStep = true;
-    } else if (sumDurMs > 0 && !liveStep && !segWaiting) {
+    } else if (sumDurMs > 0 && !liveStep && !untimed) {
       const ds = tlFormatDurMs(sumDurMs);
       if (ds) durHtml = `<span class="tl-cap-dur">${esc(ds)}</span>`;
     }
@@ -1655,6 +1657,7 @@
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
     if (th?._chatView?.hasCurrentRun?.() === false) syncPlan(null);
+    syncRunLine();
     const v = find(current);
     if (v?.status === "blocked") syncAskStop($("#live"), lastLive, stopKind("blocked", v));
     syncAskActs($("#live"), !!actsOf(find(current)).approve); // each drawLive and each header refresh (renderHead)
@@ -1693,28 +1696,8 @@
     const was = nearBottom(th);
     const wasHidden = !!box.hidden;
     th.classList.toggle("asking", isBlockedAsk);
-    if (l.status === "working" && l.tail) {
-      const norm = splitLiveTailMeta(l.tail, l.meta);
-      let row = box.querySelector?.(".live-working");
-      if (!row) {
-        const html = `<div class="live-working"><span class="dot working"></span><pre></pre><span class="meta"></span></div>`;
-        box._html = html;
-        box.innerHTML = html;
-        row = box.querySelector?.(".live-working");
-      }
-      const pre = row?.querySelector?.("pre");
-      const meta = row?.querySelector?.(".meta");
-      if (pre && pre.textContent !== norm.tail) pre.textContent = norm.tail;
-      if (meta && meta.textContent !== norm.meta) meta.textContent = norm.meta;
-      const compacting = /^compacting/i.test(norm.tail), shows = wasHidden || compacting !== box.classList.contains("is-compacting");
-      box.classList.toggle("is-compacting", compacting); // shown beside the plan too (03's .plan)
-      box.hidden = false;
-      syncTlLiveWhisper(th, l.tail);
-      if (shows) stick(th, was);
-      redrawOnLiveChange(th);
-      return;
-    }
     if (l.status !== "working") settleOnceTyped(th);
+    else if (l.tail) syncTlLiveWhisper(th, l.tail);
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);
@@ -1723,7 +1706,7 @@
     const htmlChanged = html !== box._html;
     mountOrPatchAskBox(box, html, current);
     const nextHidden = !html;
-    const changed = nextHidden !== wasHidden || (htmlChanged && !!html); // a card takes the working line's place, and more room
+    const changed = nextHidden !== wasHidden || (htmlChanged && !!html);
     box.hidden = nextHidden;
     if (changed) stick(th, was);
     redrawOnLiveChange(th);

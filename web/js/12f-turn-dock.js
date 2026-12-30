@@ -1,5 +1,5 @@
   // ───────────────────────────── a personal chat's progress and turn cards
-  // The current plan lives on the composer's top edge. Inside each turn: what still runs behind the reply, the tasks it proposes
+  // The run line ends the conversation while a turn goes; the current plan lives on the composer's top edge. Inside each turn: what still runs behind the reply, the tasks it proposes
   // for sessions of their own (session_tasks.go), and its end-of-turn box (renderTurnAsk).
   const TURN_PLAN_TOOL = "mcp__ccd_turn__update_plan";
   const TURN_TASK_TOOL = "mcp__ccd_session__start_session";
@@ -87,11 +87,9 @@
   function planBarHTML({ todos: { items, at }, planState: state, planLabel }) {
     const n = items.length, word = planSays(state), step = at < 0 ? n : at + 1;
     const from = Math.max(0, Math.min(step - PLAN_PAWS / 2, n - PLAN_PAWS));
-    const start = Math.min(...items.map((it) => (it.start > 0 ? it.start : Infinity)));
     return `<span class="plan-trail${n > 6 ? " is-many" : ""}">${items.slice(from, from + PLAN_PAWS).map((it) => planPaw(it.status)).join("")}</span>`
       + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : planLabel)}</span>`
       + `<b>${esc(tx("run.progress", "任务进度"))}</b><span class="plan-n">${step}/${n}</span>`
-      + (start < Infinity && state !== "fail" ? `<time data-at="${start}"></time>` : "")
       + `<svg class="plan-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
   }
   // It takes its height from the chat above: one read at its end stays at its end.
@@ -100,7 +98,7 @@
   if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin) stick($("#thread"), true); }).observe(planBox);
   function tickPlan() {
     clearInterval(planBox._clock);
-    const timers = [planBar, planSteps].flatMap((el) => [...el.querySelectorAll("time[data-at]")]);
+    const timers = [...planSteps.querySelectorAll("time[data-at]")];
     if (!timers.length) return;
     const tick = () => {
       const now = Date.now();
@@ -142,6 +140,102 @@
       if (items.length <= PLAN_PAWS) planBar.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
     });
     showPlanStep();
+  }
+  // ── the run line, after the last message: how long this turn has run, its tokens and what it is at. Up from the moment
+  // I send, before the agent stirs, till the turn ends or an approval card takes its place.
+  const runBox = $("#d-run");
+  const RUN_HANDOFF_MS = 3000; // the transcript has my message before the pane says it works
+  // The open pane's turn. since: when it began, 0 not told; ran: its agent's clock as last read, 0 from my send on,
+  // Infinity where neither says; read: when that was read, 0 where the time since says nothing (my send, a wait for me);
+  // held: till when a message taken off its echo keeps the line up.
+  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0 };
+  const run = { pane: "", timer: 0, ...RUN_IDLE };
+  const runSends = new Set(); // sends under way that show no echo (only Codex's and Claude Code's do): { pane, at }
+  // The agent's own clock, as its status line has it ("1h 2m 3s"); null where it shows none.
+  function liveClockMs(meta) {
+    for (const part of meta.split("·")) {
+      const m = /^(?:(\d+)h)? ?(?:(\d+)m)? ?(?:(\d+)s)?$/.exec(part.trim());
+      if (m?.[0]) return ((m[1] || 0) * 3600 + (m[2] || 0) * 60 + +(m[3] || 0)) * 1000;
+    }
+    return null;
+  }
+  // When I sent what is still on its way: a new session's first message, an echo, or a send that shows none.
+  function runSentAt(th) {
+    const o = th._opening;
+    return (o && !o.late && !o.error && Number(o.msg.started_at)) || paneEchoItems().find((it) => it.st === "sending")?.item.at
+      || [...runSends].find((s) => s.pane === current)?.at || 0;
+  }
+  // One of those from the open pane, and a moment more for the pane to work.
+  function runWhileSending(send) {
+    const mine = { pane: current, at: Date.now() };
+    const end = () => { runSends.delete(mine); syncRunLine(); };
+    runSends.add(mine);
+    syncRunLine();
+    return send().then((r) => { setTimeout(end, RUN_HANDOFF_MS); return r; }, (err) => { if (run.pane === mine.pane) runUnsent(); end(); throw err; });
+  }
+  // A message that did not go in holds no line for its turn.
+  function runUnsent() { run.held = 0; }
+  // From my message; woken again after its reply, from what it did first then. 0 if neither is among the messages here.
+  // ponytail: a message sent into the turn reads as its start where no clock says otherwise (agy, ACP; after a reload)
+  function turnBegan(msgs) {
+    let at = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.phase === "final") return at;
+      at = Number(m.started_at) || at;
+      if (m.kind === "user") return at;
+    }
+    return 0;
+  }
+  // Nothing where the end of the chat already says it: a step in hand, or the reply being written. Claude Code's status
+  // word is a random one.
+  function runPhase(ctx, tail, turn) {
+    if (ctx.isRetrying) return STATUS_LABEL.retrying;
+    if (/^compacting/i.test(tail)) return tx("run.compacting", "正在压缩上下文");
+    const seg = turn?.segments.at(-1);
+    if (!ctx.isWorking || seg?.kind === "reply" || (seg?.kind === "steps" && seg.status === "active")) return "";
+    return !tail || find(current)?.kind === "claude" || /^(?:working|thinking)\W*$/i.test(tail) ? tx("tl.phaseThinking", "正在思考") : tail;
+  }
+  function runClock(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    return (h ? `${h}h ` : "") + (m ? `${m % 60}m ` : "") + `${s % 60}s`;
+  }
+  function syncRunLine() {
+    if (!runBox) return;
+    clearTimeout(run.timer);
+    const th = $("#thread"), now = Date.now(), pane = view === "pane" && curMode() === "chat" && current || "";
+    if (run.pane !== pane) Object.assign(run, RUN_IDLE, { pane });
+    const ctx = pane ? paneLiveCtx() : endedLiveCtx(), sent = pane ? runSentAt(th) : 0, msgs = pane ? threadMsgs(th) : [];
+    const going = ctx.isWorking || ctx.isRetrying, asks = ctx.isBlocked || (!!pane && liveDialogShown());
+    // The pane's stream says it works, not its row alone, which may be behind: the sends without an echo before that are in.
+    if (ctx.live) for (const s of runSends) if (s.pane === pane && s.at < (ctx.live.at || now)) runSends.delete(s);
+    if (going) run.held = 0;
+    else if (sent && !asks) {
+      if (!run.held) run.since = 0; // a turn of its own, whatever ran before it
+      run.held = now + RUN_HANDOFF_MS;
+    }
+    const on = !asks && !!(sent || (going && msgs.length) || (now < run.held && msgs.at(-1)?.kind === "user"));
+    if (on) {
+      const { live } = ctx, { tail, meta } = splitLiveTailMeta(live?.tail, live?.meta), ran = liveClockMs(meta);
+      if (ran !== null) {
+        // The agent may start its clock well after my message: the time shown stands, unless it has run for longer, or
+        // is another turn's: started over, or behind the time gone by since last read (a phone asleep meanwhile).
+        // Read as of the event, which may be the last one for a while.
+        const read = live.at || now, began = read - ran, due = run.read ? Math.max(0, read - run.read - 5000) : 0;
+        if (ran < run.ran + due || began < run.since) run.since = began;
+        Object.assign(run, { ran, read });
+      }
+      run.since ||= (live && turnBegan(msgs)) || 0;
+      if (!run.since && sent) Object.assign(run, { since: sent, ran: 0, read: 0 });
+      const tokens = meta.split("·").find((p) => /\d.*tokens?\s*$/.test(p))?.replace(/[↑↓]/, "").trim();
+      setText($("#d-run-text"), [run.since && runClock(now - run.since), tokens, runPhase(ctx, tail, th._tlTurns?.at(-1))].filter(Boolean).join(" · "));
+      run.timer = setTimeout(syncRunLine, 1000 - (run.since ? Math.max(0, now - run.since) % 1000 : 0));
+    } else if (asks) run.read = 0; // waiting for me is still the same turn, and counts, on its agent's clock or not
+    else Object.assign(run, RUN_IDLE);
+    if (runBox.hidden !== on) return;
+    const was = !!th.childElementCount && !th._restore && nearBottom(th);
+    runBox.hidden = !on;
+    stick(th, was);
   }
   // What still runs behind this chat, as the card beside it lists it; nothing once its terminal tells of none.
   function runningBehind(el) {

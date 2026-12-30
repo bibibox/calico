@@ -767,7 +767,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			if p != nil && len(s.threads.waiting(p.Session)) != 0 || p == nil && status != "shell" && s.threads.waits(id) {
 				live["send_now"] = true
 			}
-			if status == "working" && err == nil && info.Agent.Agent != nil {
+			if p != nil && status == "working" {
+				live["meta"] = s.native.ran(p.Session) // no screen to read it off
+			} else if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
 					live["tail"], live["meta"] = activityLine(dt)
 					if sendNowKeys(kind, dt) != nil {

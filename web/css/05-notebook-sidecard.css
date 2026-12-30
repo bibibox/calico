@@ -753,7 +753,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     --notes-chat-comp: var(--drawer-comp-w);
   }
   #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
-  #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
+  #detail :is(#thread, #pane-echo, #d-run, #live, #composer, .chat-jump),
   #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
     --side-w: clamp(268px, calc(108px + 16vw), 300px);
     --notes-canvas: calc(100vw - var(--side-w));
@@ -766,14 +766,14 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   }
   @supports (width: round(nearest, 1px, 1px)) {
     #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
-    #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
+    #detail :is(#thread, #pane-echo, #d-run, #live, #composer, .chat-jump),
     #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
   .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer, #today-body),
   .app.side-collapsed:not(.is-side-closing) #v-calico :is(#super-thread, #super-working, #super-composer, #today-body),
-  .app.side-collapsed:not(.is-side-closing) #detail :is(#thread, #pane-echo, #live, #composer, .chat-jump),
+  .app.side-collapsed:not(.is-side-closing) #detail :is(#thread, #pane-echo, #d-run, #live, #composer, .chat-jump),
   .app.side-collapsed:not(.is-side-closing) #v-ext :is(#x-thread, #x-working, #x-composer, .ext-bar, .chat-jump) {
     --side-w: 54px;
   }
@@ -795,7 +795,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   /* A personal chat (a herdr agent's, or a session outside herdr) keeps the main chat's column beside the
      notebook: the main chat's padding with its (rounded) shift folded in, since nothing slides here.
      It holds whatever its card has to show. */
-  .app:not(.has-drawer, .notes-off) :is(#detail.chat-mode :is(#thread, #pane-echo, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) {
+  .app:not(.has-drawer, .notes-off) :is(#detail.chat-mode :is(#thread, #pane-echo, #d-run, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) {
     padding-left: calc(max(20px, (100% - var(--col)) / 2) + var(--notes-shift));
     padding-right: calc(max(20px, (100% - var(--col)) / 2, var(--notes-safe-right) - var(--notes-shift-abs)) - var(--notes-shift));
   }

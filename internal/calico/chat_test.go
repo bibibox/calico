@@ -396,7 +396,8 @@ func TestActivityLine(t *testing.T) {
 		// Codex
 		// agy (from a real screen)
 		"● Explored 2 files (index.md, df-check.md) (ctrl+o to expand)\n⣻  Memory structure appears clean. Creating a note file...\n────\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n────\nesc to cancel        auto · Gemini 4 Carbon · high": "Memory structure appears clean. Creating a note file...",
-		"• Working (5s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  ⏎ send   ⇧⏎ newline": "Working|5s",
+		"• Working (5s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  ⏎ send   ⇧⏎ newline":                            "Working|5s",
+		"• Working (1m 05s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close\n\n› Ask Codex": "Working|1m 05s",
 		// Claude thinking/phase word appended to counters inside parens (IMG_4807 regression)
 		"✻ Osmosing... (1m 49s · ↓ 38.0k tokens · thinking)\n❯ ":               "Osmosing...|1m 49s · ↓ 38.0k tokens",
 		"✶ Pondering… (12s · ↑ 420 tokens · reasoning · esc to interrupt)\n❯ ": "Pondering…|12s · ↑ 420 tokens",

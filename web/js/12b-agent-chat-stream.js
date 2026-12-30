@@ -11,6 +11,7 @@
       th.classList?.remove("asking");
       if (typeof stopTlLiveTicker === "function") stopTlLiveTicker(th);
     }
+    syncRunLine();
   }
   function resetChat(opts = null) {
     const th = $("#thread");
@@ -51,7 +52,7 @@
     th._rawMsgsSig = "";
     th._tailCacheKey = "";
     th._tailRawSig = "";
-    th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._hasTimedLiveDur = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
+    th._sig = ""; th._dataSigAll = ""; th._msgs = null; th._blocks = null; th._turnIds = null; th._turnDataSigs = null; th._turnRunFlags = null; th._turnContentKeys = null; th._tlTurns = null; th._tlState = keepTl; th._copyMsgs = null; th._hasRunningStep = false; th._hasTimedLiveDur = false; th._isEnded = false; th._lastLiveWorking = undefined; th._lastLiveWaiting = undefined; th._older = null; th._restore = null; th._expandedPromptKeys = null; th._openCompactKeys = null; showRaw = false;
     th._tasks = null;
     th._cardsSig = undefined;
     drawPaneEcho(); // the pane now open (or reopened) shows its own echoes only
@@ -287,7 +288,8 @@
     const th = $("#thread"), here = view === "pane" && current === paneId && curMode() === "chat";
     const echo = first ?? (here && !!actsOf(find(paneId)).echo);
     if (here) { th._restore = null; stick(th, true); } // one's own message shows at the end, wherever the chat was read
-    if (!echo || !text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
+    if (!text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
+    if (!echo) return here ? runWhileSending(send) : send();
     let q = paneEchoes.get(paneId);
     if (!q) {
       const ms = echoSeen === paneId ? threadMsgs(th) : [], after = ms.reduce((a, m) => Math.max(a, turnAt(m)), -1);
@@ -333,6 +335,7 @@
     clearTimeout(item.timer);
     q.items.splice(i, 1);
     if (!q.items.length) paneEchoes.delete(paneId);
+    if (paneId === current) runUnsent();
     // An end-of-turn box it answered is back with it gone, and takes an answer again.
     for (const b of $("#thread").querySelectorAll(".ask-card[data-next].open button")) b.disabled = false;
     drawPaneEcho();
@@ -556,6 +559,7 @@
     box._items = items;
     box._h = box.offsetHeight;
     stick(th, was);
+    syncRunLine();
   }
   // An image loading in the echo grows it: the thread keeps to its bottom if it was there before (within nearBottom's
   // 80px once the growth is taken off).

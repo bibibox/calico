@@ -43,6 +43,7 @@ type nativeCodexRun struct {
 	status     string                  // only used by the subscription reader
 	turnID     string                  // the daemon's id, independent of the rollout's byte offsets
 	plan       atomic.Pointer[Message] // immutable snapshot of the current turn's checklist
+	began      atomic.Int64            // Unix ms the current turn started, 0 when joined after that
 }
 
 func (n *nativeCodex) current(thread string) *nativeCodexRun {
@@ -449,6 +450,17 @@ func (n *nativeCodex) plan(thread string) *Message {
 	return nil
 }
 
+// ran is how long the thread's current turn has run, as a terminal's status
+// line would say; "" when not known.
+func (n *nativeCodex) ran(thread string) string {
+	if r := n.current(thread); r != nil {
+		if at := r.began.Load(); at > 0 {
+			return time.Since(time.UnixMilli(at)).Truncate(time.Second).String()
+		}
+	}
+	return ""
+}
+
 // In code mode the rollout only shows exec. The daemon sends the complete
 // checklist separately, including updates with no new line in the log.
 func (r *nativeCodexRun) updatePlan(p nativeCodexEvent) {
@@ -494,6 +506,7 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 	case "turn/started":
 		r.turnID = p.Turn.ID
 		r.plan.Store(nil)
+		r.began.Store(time.Now().UnixMilli())
 		status = workerStatusWorking
 	case "turn/plan/updated":
 		if p.TurnID == "" || r.turnID != "" && r.turnID != p.TurnID || r.status != workerStatusWorking && r.status != workerStatusBlocked {
@@ -506,6 +519,7 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 		if r.turnID != "" && p.Turn.ID != r.turnID {
 			return
 		}
+		r.began.Store(0)
 		status = workerStatusDone
 		if p.Turn.Status == "failed" {
 			status = workerStatusError

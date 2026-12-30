@@ -948,6 +948,7 @@ var (
 	liveParen     = regexp.MustCompile(`\s*[(（]([^()（）]*)[)）]\s*$`)
 	liveKey       = regexp.MustCompile(`(?i)\besc\b|ctrl\+|to (interrupt|cancel|expand)`)
 	liveDigit     = regexp.MustCompile(`\d`)
+	liveBgTerm    = regexp.MustCompile(`\s*·\s*\d+ background terminals? running\b.*$`) // after Codex's counters
 	livePhaseWord = regexp.MustCompile(`(?i)^(thinking|reasoning|thought|compacting|waiting|streaming|working|running|planning|paused|retrying|evaluating)$`)
 	liveChrome    = regexp.MustCompile(`(?i)esc to (interrupt|cancel)|shift\+tab|for shortcuts|auto mode|bypass permissions|accept edits|plan mode|ctrl\+[a-z] to |^[❯>›]( |$)|^[⏵▸►»⏎]|⏎ send`)
 	liveBullet    = regexp.MustCompile(`^[✻✽✢✶✳✺✹✸✷·*•◐◓◑◒◔◕○●⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]+\s*`)
@@ -962,7 +963,7 @@ func activityLine(screen string) (text, meta string) {
 		hinted := liveHint.MatchString(l)
 		m := ""
 		if liveSpinner.MatchString(l) || hinted {
-			l, m = splitCounters(l)
+			l, m = splitCounters(liveBgTerm.ReplaceAllString(l, ""))
 		}
 		l = strings.TrimSpace(liveHint.ReplaceAllString(l, ""))
 		if l == "" || strings.Trim(l, "─━═╭╮╰╯ ") == "" || liveChrome.MatchString(l) {

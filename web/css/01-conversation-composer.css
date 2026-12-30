@@ -23,7 +23,7 @@
   }
 }
 .chatbg .thread { overflow: visible; min-height: 100%; }
-.chatbg .thread:has(+ :is(.working-row, .pane-echo):not([hidden])) { min-height: 0; }
+.chatbg .thread:has(~ :is(.working-row, .pane-echo, .run-line):not([hidden])) { min-height: 0; }
 #v-calico > .viewer.chatbg {
   display: flex;
   flex-direction: column;
@@ -3255,15 +3255,30 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 /* A just-sent self-built Codex message, until the transcript shows it (drawPaneEcho): after the thread and scrolling
    with it, where that message lands: its state line takes the thread's bottom padding, so the bubble stays put then. */
 .pane-echo { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 8px; }
-@media (max-width: 760px) { .pane-echo { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); } }
 .pane-echo-st { font: 11.5px/18px var(--sans); color: var(--fg-3); }
 .pane-echo-st button { margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .pane-echo-st button:disabled { opacity: .5; cursor: default; }
 .pane-echo-st button:not(:disabled):hover { color: var(--fg); }
-.live-working { display: flex; gap: 10px; align-items: flex-start; color: var(--fg-3); font-size: 12px; }
-.live-working .dot { margin-top: 5px; }
-.live-working .meta { flex: none; font: 11.5px/18px var(--sans); color: var(--fg-3); opacity: .8; font-variant-numeric: tabular-nums; }
-.live-working pre { margin: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow: hidden; max-height: 4.5em; }
+/* While a turn runs, the last thing in the conversation (syncRunLine). */
+.run-line {
+  --paw: light-dark(#d9741c, #f0a052);
+  display: flex; align-items: center; gap: 11px; min-width: 0; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 24px;
+  color: var(--fg-3); font: 13.5px/20px var(--sans); font-variant-numeric: tabular-nums;
+}
+#d-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-dots { flex: none; display: flex; gap: 4px; }
+.run-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--paw); }
+@media (prefers-reduced-motion: no-preference) {
+  .run-dots i { animation: run-dot 1.2s ease-in-out infinite; }
+  .run-dots i:nth-child(2) { animation-delay: .18s; }
+  .run-dots i:nth-child(3) { animation-delay: .36s; }
+}
+@keyframes run-dot { 0%, 70%, 100% { transform: scale(.6); opacity: .45; } 30% { transform: none; opacity: 1; } }
+@media (forced-colors: active) { .run-dots i { background: CanvasText; } }
+@media (max-width: 760px) {
+  :is(.pane-echo, .run-line) { padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+  .run-line { padding-block: 12px 14px; }
+}
 
 /* ─── approval: one look for the live card and its row in the to-do queue (.pq-row-body) ─── */
 .ask {

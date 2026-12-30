@@ -448,7 +448,7 @@ function createHarness() {
 
   const expose = [
     "  globalThis.__perf = {",
-    "    drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
+    "    echoPaneSend, drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
     "    getChatPatchRAF: () => chatDrawRAF,",
     "    ncTurns, ncPending, ncUnknown, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
@@ -493,9 +493,24 @@ function createHarness() {
     }
   };
 
+  // What falls due within ms, in order.
+  const advance = (ms) => {
+    const end = nowMs + ms;
+    for (;;) {
+      const next = [...timers].filter(([, t]) => t.due <= end).sort((a, b) => a[1].due - b[1].due)[0];
+      if (!next) break;
+      nowMs = Math.max(nowMs, next[1].due);
+      timers.delete(next[0]);
+      next[1].fn();
+      flushMicrotasks();
+    }
+    nowMs = end;
+  };
+
   return {
     T: ctx.__perf,
     ctx,
+    advance,
     getEl,
     openedES,
     intervals,
@@ -1678,10 +1693,9 @@ async function turnRunsTest() {
 // ─── 6a. The live row says and times one thing: the step running now, or that the agent thinks, since my message ───
 async function liveRowClockTest() {
   const H = createHarness();
-  H.T.setView("pane", "p1");
-  const setStatus = (status) => H.T.setState({ agents: [{ pane_id: "p1", name: "codex-1", kind: "codex", status, is_agent: true, cwd: "/tmp/p1" }] });
+  const th = H.getEl("#wd-thread");
+  const setStatus = (status) => { th._live = () => ({ isWorking: status === "working", isLiveWorking: status === "working", isWaiting: status === "waiting" }); };
   setStatus("working");
-  const th = H.getEl("#thread");
   const cap = () => th.querySelectorAll(".tl-capsule.is-live").at(-1);
   const row = () => { const d = cap().querySelector(".tl-cap-dur"); return [cap().querySelector(".tl-cap-main").textContent, d ? d.dataset.startedAt : "", H.intervals.has(th._tlTicker)]; };
   const draw = (msgs) => { H.T.drawThread(msgs, th, "empty", { noBirthPace: true }); H.flushRAF(2); };
@@ -1718,6 +1732,226 @@ async function liveRowClockTest() {
   draw(woken.slice(0, 3));
   assert.equal(cap(), undefined);
   assert.equal(th._tlTicker, 0);
+}
+
+// ─── 6a'. The run line under a pane's chat: up as I send, one clock through the turn, gone with it ───
+async function runLineTest() {
+  const H = createHarness();
+  const pane = (id, status, kind) => ({ pane_id: id, name: kind + "-" + id, kind, status, is_agent: true, cwd: "/tmp/" + id, actions: { echo: kind !== "agy" } });
+  let kind = "claude";
+  const setStatus = (status) => H.T.setState({ agents: [pane("p1", status, kind), pane("p2", "idle", "claude")] });
+  setStatus("idle");
+  H.T.setView("pane", "p1");
+  const box = H.getEl("#d-run"), th = H.getEl("#thread"), live = H.getEl("#live");
+  box.hidden = true;
+  const line = () => (box.hidden ? null : H.getEl("#d-run-text").textContent);
+  H.T.openChat("p1");
+  let es = H.openedES.at(-1);
+  const patch = (...msgs) => { es.emit("patch", { base: 0, from: 0, msgs }); H.flushRAF(2); };
+  const says = (status, tail, meta) => { setStatus(status); es.emit("live", { status, tail, meta }); H.flushRAF(1); };
+  const at = H.nowMs(), old = [{ kind: "user", turn_id: "turn-0", text: "早", started_at: 1000 }, { kind: "assistant", turn_id: "turn-0", phase: "final", text: "早。", started_at: 2000 }];
+  const msg = (turn, text, started_at) => ({ kind: "user", turn_id: "turn-" + turn, text, started_at });
+  const step = (n, more) => ({ kind: "tool", turn_id: "turn-90", step_id: "s" + n, name: "Bash", category: "command", input: "go test", output: "ok", status: "done", started_at: at + 2000, duration_ms: 100, ...more });
+  const said = (text, phase) => ({ kind: "assistant", turn_id: "turn-90", phase, text, started_at: at + 3000 });
+  es.emit("live", { status: "idle" });
+  patch(...old);
+  assert.equal(line(), null, "at rest");
+
+  // Sent: at once, before the agent stirs; the transcript having it, before the pane says so, leaves no gap.
+  H.T.echoPaneSend("p1", "提个 MR 吧", async () => {});
+  assert.equal(line(), "0s");
+  H.advance(2100);
+  assert.equal(line(), "2s");
+  const mine = msg(90, "提个 MR 吧", at + 900);
+  patch(...old, mine);
+  assert.ok(H.getEl("#pane-echo").hidden);
+  assert.equal(line(), "2s");
+  // The agent counts from a little later: the same turn. Its random word is not shown.
+  says("working", "Gesticulating…", "1s · ↓ 93 tokens · thought for 2s");
+  assert.equal(line(), "2s · 93 tokens · 正在思考");
+  assert.ok(live.hidden, "only here, not over the composer too");
+  H.advance(1000);
+  assert.match(line(), /^3s · /);
+
+  // What the end of the chat says itself is not said twice.
+  patch(...old, mine, step(1, { status: "running", output: "" }));
+  assert.equal(line(), "3s · 93 tokens");
+  assert.ok(th.querySelector(".tl-capsule .tl-cap-dur"), "the step has its own time");
+  patch(...old, mine, step(1));
+  assert.equal(line(), "3s · 93 tokens");
+  assert.equal(th.querySelector(".tl-capsule .tl-cap-dur"), null, "between two steps the turn's time stands here alone");
+  patch(...old, mine, step(1), said("先看看", "interim"));
+  assert.equal(line(), "3s · 93 tokens · 正在思考");
+  patch(...old, mine, step(1), said("改好了"));
+  assert.equal(line(), "3s · 93 tokens");
+  says("working", "Compacting conversation…", "2s");
+  assert.equal(line(), "3s · 正在压缩上下文");
+
+  // A plan under way hides nothing, and has no total of its own.
+  const plan = { kind: "tool", turn_id: "turn-90", name: "TodoWrite", category: "plan", status: "done", started_at: at, plan_steps: [{ content: "Read", status: "in_progress", started_at: at }] };
+  patch(...old, mine, plan);
+  assert.ok(!H.getEl("#d-plan").hidden && line());
+  assert.equal(H.getEl("#d-plan-bar").querySelector("time"), null);
+
+  // Another turn right after this one, its own clock back at the start; hours read as hours.
+  says("working", "Musing…", "1h 2m 3s");
+  assert.match(line(), /^1h 2m 3s/);
+  says("working", "Musing…", "12s");
+  assert.match(line(), /^12s/);
+
+  // An approval card takes its place, and an ending clears it for good.
+  says("blocked");
+  assert.equal(line(), null);
+  says("working", "Musing…", "20s");
+  assert.match(line(), /^20s/);
+  patch(...old, mine, said("好了", "final"));
+  says("idle");
+  assert.equal(line(), null);
+  H.advance(5000);
+  assert.equal(line(), null);
+
+  // A send that failed takes the line with it.
+  await H.T.echoPaneSend("p1", "再来", async () => { throw new Error("refused"); }).catch(() => {});
+  assert.equal(line(), null);
+  patch(...old, mine, said("好了", "final"), msg(95, "在终端里敲的", H.nowMs()));
+  assert.equal(line(), null, "nor does it wait on for a message that is not its own");
+
+  // No clock from the agent: my message's time once its stream speaks, unmoved by one sent into the turn.
+  kind = "agy";
+  setStatus("working");
+  H.T.closeStream(); H.T.resetChat(); H.T.openChat("p1");
+  es = H.openedES.at(-1);
+  const t0 = H.nowMs() - 65000, first = msg(200, "改一下", t0);
+  patch(...old, first);
+  assert.equal(line(), "正在思考", "no time to go by yet");
+  says("working", "Reading files");
+  assert.match(line(), /^1m 5s · Reading files$/);
+  patch(...old, first, msg(300, "顺便改文档", H.nowMs()));
+  assert.match(line(), /^1m 5s · /);
+  // Opened on a turn that something else woke after its reply: from what it did then.
+  H.T.closeStream(); H.T.resetChat(); H.T.openChat("p1");
+  es = H.openedES.at(-1);
+  says("working", "Reading files");
+  patch(...old, first, { ...said("好了", "final"), turn_id: "turn-200" }, step(9, { turn_id: "turn-200", started_at: H.nowMs() - 4000 }));
+  assert.match(line(), /^4s/);
+
+  // An approval in between is the same turn's; its card alone shows at once, the pane's row still behind.
+  es.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
+  assert.deepEqual([line(), live.hidden], [null, false]);
+  H.advance(3000);
+  says("working", "Reading files");
+  assert.match(line(), /^7s/);
+  assert.ok(live.hidden);
+
+  // Its messages show no echo: the line is up as one goes out, and off if it fails or nothing comes of it.
+  says("idle");
+  setStatus("idle");
+  assert.equal(line(), null);
+  await H.T.echoPaneSend("p1", "发一条", async () => { assert.equal(line(), "0s"); H.advance(1000); });
+  assert.equal(line(), "1s");
+  H.advance(3000);
+  assert.equal(line(), null, "nothing came of it");
+  await H.T.echoPaneSend("p1", "发一条", async () => { throw new Error("refused"); }).catch(() => {});
+  assert.equal(line(), null);
+
+  // Away and back before the agent stirs, it is still that send's; the pane's row behind the stream ends nothing.
+  void H.T.echoPaneSend("p1", "再发", () => new Promise(() => {}));
+  H.advance(2000);
+  H.T.setView("calico"); H.advance(1000);
+  assert.equal(line(), null);
+  H.T.setView("pane", "p1");
+  setStatus("working");
+  H.T.renderHead();
+  assert.match(line(), /^3s/);
+  setStatus("idle");
+  H.T.renderHead();
+  assert.equal(line(), "3s");
+  says("working", "Reading files");
+  says("idle");
+  assert.equal(line(), null, "that turn over, so is the send");
+  // Sent as a turn ends, the stream's last word still that it works: up till its own turn.
+  says("working", "Reading files");
+  H.advance(500);
+  void H.T.echoPaneSend("p1", "再发", () => new Promise(() => {}));
+  says("idle");
+  assert.equal(line(), "0s");
+  H.advance(500);
+  says("working", "Reading files");
+  says("idle");
+  assert.equal(line(), null);
+
+  // The clock is as of its event: with none coming (a network gap, a Hub starting over) the time goes on evenly.
+  kind = "codex";
+  says("working", "Working", "1m 5s");
+  assert.match(line(), /^1m 5s/);
+  for (let i = 6; i < 30; i++) {
+    H.advance(1000);
+    assert.ok(line().startsWith("1m " + i + "s"), line());
+  }
+  says("working", "", "");
+  assert.match(line(), /^1m 29s/, "back without a clock");
+  says("working", "Working", "1m 29s");
+  assert.match(line(), /^1m 29s/);
+  // Asleep over the end of that turn and into the next: the next one's own time.
+  H.advance(600000);
+  says("working", "Working", "1m 40s");
+  assert.match(line(), /^1m 40s/);
+  // A wait for me the agent's clock leaves out is no other turn.
+  says("blocked");
+  H.advance(60000);
+  says("working", "Working", "1m 41s");
+  assert.match(line(), /^2m 40s/);
+  says("working", "Working", "29s");
+  // One still on its way as that turn ends starts a turn of its own; its agent slow to start leaves the time as shown.
+  let refuse;
+  const sending = H.T.echoPaneSend("p1", "接着改", () => new Promise((_, no) => { refuse = no; })).catch(() => {});
+  assert.match(line(), /^29s/, "sent into the turn");
+  H.advance(2000);
+  says("idle");
+  assert.equal(line(), "2s");
+  H.advance(9000);
+  says("working", "Working", "1s");
+  assert.match(line(), /^11s/);
+  H.advance(3000);
+  says("working", "Working", "4s");
+  assert.match(line(), /^14s/);
+
+  // Refused after a turn I cut short: nothing holds the line for the message that ended that one.
+  says("idle");
+  patch(...old, first, msg(400, "[Request interrupted by user]", H.nowMs()));
+  refuse(new Error("refused"));
+  await sending;
+  assert.equal(line(), null);
+  await H.T.echoPaneSend("p1", "再试", async () => { throw new Error("refused"); }).catch(() => {});
+  assert.equal(line(), null);
+
+  // A new session's first turn: its pane works from the start as listed, and its agent's clock starts late.
+  const at3 = H.nowMs(), started = { ...pane("p3", "starting", "claude"), sid: "s3", binding: "b3" };
+  H.T.setState({ agents: [started] });
+  H.T.ncTurns.set("p3", { msg: { kind: "user", text: "新会话", turn_id: "opening", started_at: at3 }, sid: "s3", binding: "b3" });
+  H.T.closeStream(); H.T.setView("pane", "p3"); H.T.resetChat(); H.T.openChat("p3");
+  assert.match(line(), /^0s/);
+  H.advance(9000);
+  assert.match(line(), /^9s/);
+  es = H.openedES.at(-1);
+  es.emit("live", { status: "working", tail: "Musing…", meta: "2s" });
+  assert.match(line(), /^9s/);
+  es.emit("patch", { base: 0, from: 0, msgs: [msg(0, "新会话", at3 + 1000)] });
+  H.flushRAF(2);
+  assert.match(line(), /^9s/);
+  setStatus("idle");
+
+  // Another chat has its own, and leaving stops the clock.
+  H.T.closeStream(); H.T.resetChat(); H.T.setView("pane", "p2"); H.T.openChat("p2");
+  assert.equal(line(), null);
+  H.T.setView("pane", "p1"); H.T.resetChat(); H.T.openChat("p1");
+  H.openedES.at(-1).emit("live", { status: "working", tail: "x", meta: "9s" });
+  H.openedES.at(-1).emit("patch", { base: 0, from: 0, msgs: [first] });
+  H.flushRAF(2);
+  assert.match(line(), /^9s/);
+  H.T.setView("calico");
+  H.advance(1000);
+  assert.equal(line(), null);
 }
 
 // ─── 6b. A personal chat's progress on its composer, its end-of-turn box and proposed tasks in the conversation ───
@@ -2223,7 +2457,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(paneTurnCardsTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

@@ -454,7 +454,7 @@ const split2 = T.splitLiveTailMeta("Reading (src/main.go)");
 assert.equal(split2.tail, "Reading (src/main.go)", "splitLiveTailMeta keeps non-counter filename parens");
 assert.equal(split2.meta, "", "splitLiveTailMeta emits empty meta for filename parens");
 
-assert.ok(cssSrc.includes("#worker-drawer .dot.working") && cssSrc.includes(".live-working .dot.working"), "CSS defines concentric micro-ring spinner for drawer header and live footer");
+assert.ok(cssSrc.includes("#worker-drawer .dot.working"), "CSS defines concentric micro-ring spinner for drawer header");
 assert.ok(cssSrc.includes(".tl-ticker-clip") && cssSrc.includes("220ms"), "CSS defines ~220ms GPU smooth collapse transition for CoT ticker");
 `
 	if out, err := runNodeTest(t, filepath.Join("..", ".."), script); err != nil {

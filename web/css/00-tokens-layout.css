@@ -1904,7 +1904,6 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   }
 }
 #worker-drawer .dot.working, #worker-drawer .dot.starting,
-.live-working .dot.working, .live-working .dot.starting,
 .task-row .dot.working, .task-row .dot.starting,
 .wd-startup-note .dot.working, .wd-startup-note .dot.starting,
 #detail .d-meta .dot.working, #detail .d-meta .dot.starting,
@@ -1912,13 +1911,12 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   width: 10px; height: 10px; background: transparent;
   box-shadow: inset 0 0 0 1.2px color-mix(in srgb, var(--fg) 18%, transparent);
 }
-#worker-drawer .dot.retrying, .live-working .dot.retrying, #detail .d-meta .dot.retrying, #v-calico .d-meta .dot.retrying {
+#worker-drawer .dot.retrying, #detail .d-meta .dot.retrying, #v-calico .d-meta .dot.retrying {
   width: 10px; height: 10px; background: transparent;
   box-shadow: inset 0 0 0 1.2px color-mix(in oklab, var(--attn) 26%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   #worker-drawer .dot.working::after, #worker-drawer .dot.starting::after,
-  .live-working .dot.working::after, .live-working .dot.starting::after,
   .task-row .dot.working::after, .task-row .dot.starting::after,
   .wd-startup-note .dot.working::after, .wd-startup-note .dot.starting::after,
   #detail .d-meta .dot.working::after, #detail .d-meta .dot.starting::after,
@@ -1927,7 +1925,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
     border-top-color: var(--fg); border-right-color: color-mix(in srgb, var(--fg) 36%, transparent);
     transform-origin: center; animation: spin .95s linear infinite;
   }
-  #worker-drawer .dot.retrying::after, .live-working .dot.retrying::after, #detail .d-meta .dot.retrying::after, #v-calico .d-meta .dot.retrying::after {
+  #worker-drawer .dot.retrying::after, #detail .d-meta .dot.retrying::after, #v-calico .d-meta .dot.retrying::after {
     inset: 0; box-sizing: border-box; border: 1.2px solid transparent;
     border-top-color: var(--attn); border-right-color: color-mix(in oklab, var(--attn) 40%, transparent);
     transform-origin: center; animation: spin 1.1s linear infinite;
@@ -1968,6 +1966,7 @@ html.is-bg .dot,
 html.is-bg .dot::after,
 html.is-bg .tl-node-live::after,
 html.is-bg .working-row,
+html.is-bg .run-dots i,
 html.is-bg .working-row .wk-t::after,
 html.is-bg .sdot.connecting,
 html.is-bg .thread-skel .sk,
@@ -1984,6 +1983,7 @@ html.is-idle .dot,
 html.is-idle .dot::after,
 html.is-idle .tl-node-live::after,
 html.is-idle .working-row,
+html.is-idle .run-dots i,
 html.is-idle .working-row .wk-t::after {
   animation-play-state: paused !important;
 }

@@ -3323,16 +3323,13 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 }
 .plan + .cbox { position: relative; }
 .detail:not(.chat-mode) .plan { display: none; }
-/* What the terminal says it is at gives way to the step in hand, but not its word that it compacts the conversation. */
-#detail:has(.plan[data-state="run"]:not([hidden])) #live:not(.is-compacting):has(> .live-working) { display: none; }
 #d-plan-bar {
   display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 0 12px; border: 0;
   border-radius: 14px 14px 0 0; background: none; color: var(--fg); font: 13.5px/1.4 var(--sans); text-align: left; cursor: pointer;
 }
 #d-plan-bar:focus-visible { outline: 2px solid var(--fg-3); outline-offset: -3px; }
 #d-plan-bar > b { font-weight: 600; }
-#d-plan-bar :is(.plan-n, time), .turn-plan time { flex: none; color: var(--fg-3); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
-#d-plan-bar time { margin-left: auto; }
+.plan-n, .turn-plan time { flex: none; color: var(--fg-3); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-trail { flex: none; display: flex; align-items: center; gap: 2px; }
 .plan-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #d-plan-bar > .plan-say { flex: none; }
@@ -3340,15 +3337,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .plan[data-state="fail"] .plan-say { color: var(--danger-fg); }
 .plan[data-state="stale"] .plan-what { color: var(--fg-3); }
 .plan-chev { width: 13px; height: 13px; color: var(--fg-3); transform: rotate(-90deg); }
-.plan-n + .plan-chev { margin-left: auto; }
+.plan-n { margin-left: auto; }
 #d-plan-bar[aria-expanded="true"] { box-shadow: inset 0 -1px var(--line); }
 #d-plan-bar[aria-expanded="true"] > .plan-chev { transform: rotate(90deg); }
 #d-plan-bar[aria-expanded="true"] > :is(.plan-trail, .plan-say, .plan-what), #d-plan-bar[aria-expanded="false"] > b { display: none; }
 @container plan (max-width: 460px) {
   #d-plan-bar { gap: 8px; font-size: 13px; }
-  #d-plan-bar[aria-expanded="false"] > time { display: none; }
-  #d-plan-bar[aria-expanded="false"] > .plan-n { margin-left: auto; }
-  #d-plan-bar[aria-expanded="false"] > .plan-chev { margin-left: 0; }
 }
 .plan-paw { flex: none; width: 17px; height: 17px; stroke-width: 1.5; color: color-mix(in srgb, var(--fg-3) 48%, var(--bg-2)); transform: rotate(var(--turn, 0deg)); }
 .plan-paw.is-done { color: var(--paw); fill: currentColor; }
