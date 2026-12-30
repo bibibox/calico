@@ -25,10 +25,12 @@ type nativeCodex struct {
 	ctx  context.Context // set only on a serving Hub
 	ops  commandLocks
 	runs sync.Map // thread id -> *nativeCodexRun
+	warm codexPrewarms
 }
 
 type nativeCodexOptions struct {
 	Name, Cwd, Model, Effort, Permission string
+	draft                                codexDraft
 }
 
 type nativeCodexRun struct {
@@ -205,25 +207,34 @@ func (s *Server) subscribeCodex(caller context.Context, thread string, o nativeC
 	if err != nil {
 		return "", err
 	}
+	var f *codexFollow
+	var reply nativeCodexReply
+	if thread == "" && o.draft.token != "" {
+		f, reply = s.native.warm.take(caller, o)
+	}
+	// A discarded prewarm must not consume the ordinary launch budget.
 	ctx, deadline := context.WithTimeout(caller, codexDriveWait)
 	defer deadline()
-	life, cancel := context.WithCancel(s.native.ctx)
-	stop := context.AfterFunc(ctx, cancel)
-	defer stop()
-	c, err := s.dialNativeCodex(ctx, life, !reclaim)
-	if err != nil {
-		cancel()
-		if caller.Err() != nil {
-			return "", caller.Err()
+	if f == nil {
+		life, cancel := context.WithCancel(s.native.ctx)
+		defer context.AfterFunc(ctx, cancel)()
+		c, err := s.dialNativeCodex(ctx, life, !reclaim)
+		if err != nil {
+			cancel()
+			if caller.Err() != nil {
+				return "", caller.Err()
+			}
+			if s.native.ctx.Err() != nil {
+				return "", s.native.ctx.Err()
+			}
+			// Even if our preflight deadline elapsed, no thread RPC was sent.
+			return "", fmt.Errorf("%w：%w", errNativeUnavailable, err)
 		}
-		if s.native.ctx.Err() != nil {
-			return "", s.native.ctx.Err()
-		}
-		// Even if our preflight deadline elapsed, no thread RPC was sent.
-		return "", fmt.Errorf("%w：%w", errNativeUnavailable, err)
+		f = s.newCodexFollow(c, cancel, 256)
+	} else {
+		defer context.AfterFunc(ctx, f.over)()
 	}
-	f := s.newCodexFollow(c, cancel, 256)
-	var reply nativeCodexReply
+	c, cancel := f.conn, f.over
 	var previous *personalRun
 	if thread != "" {
 		previous = s.personalByID(s.personalCodexThreads()[thread])
@@ -244,7 +255,10 @@ func (s *Server) subscribeCodex(caller context.Context, thread string, o nativeC
 			return "", e
 		}
 	}
-	if err := c.call(method, p, &reply); err != nil {
+	if reply.Thread.ID == "" {
+		err = c.call(method, p, &reply)
+	}
+	if err != nil {
 		cancel()
 		var ce *codexError
 		if errors.As(err, &ce) && ce.Code == -32601 {

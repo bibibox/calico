@@ -107,6 +107,7 @@ const api = (path, opts) => {
   calls.api.push({ path, opts });
   if (path.startsWith("/api/super/launch-perm?")) return Promise.resolve({ mode: path === "/api/super/launch-perm?kind=claude&cwd=" ? "auto" : "" });
   if (path === "/api/super/launch-prefs") return (prefsGate ? prefsGate.p : Promise.resolve()).then(() => JSON.parse(JSON.stringify(prefsReply)));
+  if (path === "/api/super/project-sessions/prewarm") return new Promise(() => {}); // never block the first send
   return new Promise((res, rej) => pending.push({ path, opts, res, rej }));
 };
 const launchEarly = (body, url, opts) => new Promise((res, rej) => {
@@ -372,16 +373,28 @@ assert(location.hash === "#/p/w3%3Ap1" && starts() === before + 1, "a pane came 
 // The same-tab bug: a send makes the Hub keep its pick; picking that agent again asks again and waits
 // for that answer instead of an earlier one. Sent before it lands, the draft holds what it was sent
 // with and goes once with what lands; another draft opened meanwhile keeps its own catalog and values.
+const warmed = () => calls.api.filter((c) => c.path === "/api/super/project-sessions/prewarm").map((c) => c.opts.body);
+assert(!warmed().length, "no prewarm for other agents or machines");
 pickOn("", "codex");
 await enter();
+const firstWarm = warmed()[0];
+assert(firstWarm.warm && firstWarm.permission === "auto-review" && !("prompt" in firstWarm), "prepare a local Codex with its own settings only");
 assert($("#nc-perm").value === "auto-review" && $("#nc-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" ") === 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限< value="" >自定义 (config.toml)<', "Codex's as its app has them, its own setting the last, its reviewer picked");
 change("nc-perm", "");
 assert($("#nc-perm").value === "", "its own setting can be picked");
 change("nc-model", "gpt-6-mini");
 change("nc-effort", "low");
 change("nc-perm", "full-access");
+$("#nc-input").value = "首发";
+$("#nc-input").on.input();
+$("#nc-input").on.input();
+const nextWarm = warmed()[1];
+assert(warmed().length === 2 && nextWarm.warm !== firstWarm.warm && nextWarm.permission === "full-access" &&
+  !JSON.stringify(nextWarm).includes("首发"), "change settings once, never post draft contents while editing");
+$("#nc-input").value = "";
 p = submit("首发");
 await tick();
+assert(calls.early.at(-1).body.warm === nextWarm.warm, "the actual send claims the latest prewarm without waiting");
 assert(JSON.stringify([calls.early.at(-1).body.model, calls.early.at(-1).body.effort, calls.early.at(-1).body.permission]) === JSON.stringify(["gpt-6-mini", "low", "full-access"]), "the first launch's pick");
 pending.pop().res({ pane_id: "w5:p1", starting: true });
 await p;

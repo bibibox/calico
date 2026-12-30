@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -281,6 +282,7 @@ func (s *Server) codexDaemonSock() string {
 type codexRPC struct {
 	ws      *websocket.Conn
 	ctx     context.Context
+	closed  atomic.Bool // the reader has exited, even if ctx is still live
 	mu      sync.Mutex
 	next    int64
 	pending map[int64]chan codexReply
@@ -314,6 +316,7 @@ func dialCodex(ctx context.Context, sock string) (*codexRPC, error) {
 	ws.SetReadLimit(64 << 20)
 	c := &codexRPC{ws: ws, ctx: ctx, pending: map[int64]chan codexReply{}}
 	go func() {
+		defer c.closed.Store(true)
 		for {
 			_, b, err := ws.Read(ctx)
 			if err != nil {

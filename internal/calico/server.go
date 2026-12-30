@@ -1743,9 +1743,10 @@ type agentRun struct {
 	canon            string
 	plugin           *AgentPluginSpec // a local standalone plugin
 	name, cwd, label string
-	prompt           string // first task, if any
-	userPrompt       bool   // direct personal input; a task proposed through MCP keeps agent.prompt
-	perm             string // permission mode picked for it, its flags in launch.flags
+	prompt           string     // first task, if any
+	userPrompt       bool       // direct personal input; a task proposed through MCP keeps agent.prompt
+	perm             string     // permission mode picked for it, its flags in launch.flags
+	draft            codexDraft // only the new-session page can offer a prepared Codex connection
 	launch           agentLaunchPlan
 	fresh, born      bool
 	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)

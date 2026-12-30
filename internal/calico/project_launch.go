@@ -39,6 +39,7 @@ type projectLaunchRequest struct {
 	Permission string `json:"permission"` // launchPermissions; "" = the agent's own setting
 	Prompt     string `json:"prompt"`
 	Early      bool   `json:"early"`
+	Warm       string `json:"warm,omitempty"` // this draft's Codex prewarm, never required
 }
 
 // projectStart is a checked request: what starts where, and how it is filed.
@@ -116,6 +117,9 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		launch.flags = append(launch.flags, st.perm...)
 		run := agentRun{canon: st.canon, plugin: st.plugin, name: name, cwd: st.cwd, label: label, prompt: task, perm: req.Permission,
 			launch: launch, fresh: true, born: true, id: id, userPrompt: true}
+		if task != "" && st.canon == "codex" && req.Warm != "" {
+			run.draft = req.codexDraft()
+		}
 		if !s.startPersonal(ctx, run, "", reply, started) {
 			s.runAgent(ctx, run, reply, started)
 		}

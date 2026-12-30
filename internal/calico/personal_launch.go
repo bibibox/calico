@@ -100,7 +100,9 @@ func (s *Server) startPersonal(ctx context.Context, a agentRun, thread string, r
 		p.Label = sideChatTitle(a.prompt)
 	}
 	var err error
-	p.Session, err = s.openNativeCodex(ctx, thread, p.options())
+	opts := p.options()
+	opts.draft = a.draft
+	p.Session, err = s.openNativeCodex(ctx, thread, opts)
 	if errors.Is(err, errNativeUnavailable) {
 		return false
 	}

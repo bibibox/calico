@@ -1,7 +1,7 @@
   // ── New personal session, from the sidebar's ＋ or a project page (which presets its project).
   // The picker asks only for a computer (when there is more than one) and an agent, then opens that
-  // agent's blank chat (#/new). Nothing starts there: the first send starts the agent with the chat's
-  // settings and hands it that message, once (POST /api/super/project-sessions/new, which files it too).
+  // agent's blank chat (#/new). A local Codex can prepare in the background. Only the first send
+  // creates the session and delivers that message (POST /api/super/project-sessions/new, which files it too).
   // Drafts live in page memory per computer + agent (a quote for another project gets one beside it, ncFind):
   // text and files in ncComposer's scopes, settings in ncDrafts as { machine, kind, project, cwd, picked,
   // autoFor, model, effort, perm, own, info, acts, perms, ready, inited, busy, opening, carry }. carry: a quote that
@@ -92,7 +92,7 @@
       + (t ? `<span class="pl-project" title="${esc(t.name)}">${t.ico}<span>${esc(t.name)}</span></span>` : "")
       + `<button type="button" class="icon-btn" data-pl-close aria-label="${esc(close)}" title="${esc(close)}">${PROJ_X_SVG}</button></header>`
       + `<div class="sheet-body">${machines}<fieldset class="pl-field"><legend>${esc(tx("projects.launchAgent", "Agent"))}</legend>${kinds}</fieldset>`
-      + `<p class="pl-hint">${esc(tx("nc.pickHint", "选好后进入空白对话，发出第一条消息时才启动 Agent。"))}</p></div>`;
+      + `<p class="pl-hint">${esc(tx("nc.pickHint", "选好后进入空白对话，发出第一条消息时才保存会话。"))}</p></div>`;
   }
   function projLaunchPaint() {
     projLaunchDlg.innerHTML = projLaunchHTML(projLn.t);
@@ -256,9 +256,28 @@
     d.autoFor = d.project;
   }
 
+  const ncSettings = (d) => ({ project: d.project, kind: d.kind, machine: d.machine, cwd: d.cwd, model: d.model, effort: d.effort, permission: d.perm });
+  // The Hub holds this draft's connection for a minute. Renew only on activity,
+  // never send draft contents, and never wait for the reply to launch.
+  function ncWarm() {
+    const d = view === "new" && ncDraft();
+    if (!d?.inited || d.busy || d.machine || d.kind !== "codex") return;
+    const body = ncSettings(d), key = JSON.stringify(body), at = Date.now();
+    const prev = d.warm?.key === key ? d.warm : null;
+    if (prev && at - prev.at < 30000) return;
+    d.warm = { key, at, token: prev?.token || newOpId() };
+    api("/api/super/project-sessions/prewarm", { body: { ...body, warm: d.warm.token }, local: true }).catch(() => {});
+  }
+  // Let a series of settings changes settle before preparing another thread.
+  function ncWarmChanged() {
+    clearTimeout(nc.warmTimer);
+    nc.warmTimer = setTimeout(ncWarm, 200);
+  }
+
   function ncBind() {
     if (ncComposer) return;
     ncInput = composerEditor($("#nc-input"), { want: () => view === "new" && !!ncDraft() });
+    ncInput.addEventListener("input", ncWarm);
     // c: the very draft sent, as beforeSend took it ({ key, d }). Its session links go by ID, what comes back of it is as
     // written, and only into it: signed out meanwhile (its files still uploading, its links resolving), a new draft may
     // have its key (gone).
@@ -337,7 +356,7 @@
     $("#nc-who").innerHTML = `<span class="nc-ico" aria-hidden="true">${ncGlyph(d.kind, d.machine)}</span><b>${esc(ncLabel(d.kind, d.machine))}</b>`
       + (where ? `<span>· ${esc(where)}</span>` : "");
     $("#nc-hero").textContent = tx("nc.title", "要做点什么？");
-    ncIn().placeholder = tx("nc.inputPh", "给 {agent} 发第一条消息，发出后才会启动", { agent: ncLabel(d.kind, d.machine) });
+    ncIn().placeholder = tx("nc.inputPh", "给 {agent} 发第一条消息", { agent: ncLabel(d.kind, d.machine) });
     $("#nc-discard").disabled = d.busy;
     $("#nc-cwd").readOnly = d.busy;
     $("#nc-cite").disabled = d.busy;
@@ -345,6 +364,7 @@
     ncRenderCtx();
     ncFillModels();
     ncFillPerm();
+    ncWarm();
   }
   // Under the box: the project, the directory and its branch.
   function ncRenderCtx() {
@@ -373,8 +393,9 @@
   function ncProjectsSync() {
     const d = view === "new" ? ncDraft() : null;
     if (!d) return;
-    const cwd = d.cwd;
+    const cwd = d.cwd, project = d.project;
     ncFillProjects(d);
+    if (d.project !== project || d.cwd !== cwd) ncWarmChanged();
     if (d.cwd === cwd) return;
     ncShowCwd(d);
     ncBranch();
@@ -460,6 +481,7 @@
     Object.assign(d, { cwd: String(v || "").trim(), picked: true });
     ncShowCwd(d);
     ncBranch();
+    ncWarmChanged();
   }
   // An unsent draft anywhere (11c asks before reloading for an update).
   function ncHasDraft() {
@@ -539,7 +561,10 @@
     await d.ready;
     if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
     if (view === "pane" && current === d.opening) renderHead();
-    const body = { project: d.project, kind: d.kind, machine: d.machine, cwd: d.cwd, model: d.model, effort: d.effort, permission: d.perm, prompt: text };
+    const body = ncSettings(d);
+    if (d.warm?.key === JSON.stringify(body)) body.warm = d.warm.token;
+    d.warm = null;
+    body.prompt = text;
     const gen = projUI.gen, valid = () => projUI.gen === gen;
     const opened = (r, scope) => {
       if (!live()) return;
@@ -610,9 +635,9 @@
 
   // A draft being sent keeps what it was sent with.
   const ncEditable = () => { const d = ncDraft(); return d && d.inited && !d.busy ? d : null; };
-  $("#nc-model")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.model = e.target.value; ncFillModels(); });
-  $("#nc-effort")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.effort = e.target.value; ncFillModels(); });
-  $("#nc-perm")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.perm = e.target.value; ncFillPerm(); });
+  $("#nc-model")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.model = e.target.value; ncFillModels(); ncWarmChanged(); });
+  $("#nc-effort")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.effort = e.target.value; ncFillModels(); ncWarmChanged(); });
+  $("#nc-perm")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.perm = e.target.value; ncFillPerm(); ncWarmChanged(); });
   $("#nc-project")?.addEventListener("change", (e) => {
     const d = ncDraft(), v = e.target.value;
     if (!d || d.busy) return;
@@ -623,6 +648,7 @@
     if (k) { ncDropFollowUp(ncDrafts.get(k)); ncDrafts.delete(k); ncComposer?.take(k); }
     d.project = v;
     ncRenderCtx();
+    ncWarmChanged();
   });
   $("#nc-cwd")?.addEventListener("input", (e) => { const d = ncDraft(); if (d && !d.busy) Object.assign(d, { cwd: String(e.target.value || "").trim(), picked: true }); });
   $("#nc-cwd")?.addEventListener("change", (e) => ncSetCwd(e.target.value));
