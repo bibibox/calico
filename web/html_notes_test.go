@@ -14,7 +14,7 @@ const tx = (k, s, p = {}) => s.replace(/\{(\w+)\}/g, (_, k) => p[k]), baseFileNa
 let machine = "";
 const fileContextMachine = () => machine, machineName = id => id || "本机";
 ` + cutJS(t, "07l-project-review-frame.js", "  const porOtherDirective", "  // Ambiguous or missing") +
-		cutJS(t, "07n-html-notes.js", "  const hnShown", "  async function openHtmlNotes(") +
+		cutJS(t, "07n-html-notes.js", "  const hnShown", "  // The second column and a side chat") +
 		cutJS(t, "19b-reply-notes.js", "  function replyNotesMessage(", "  function replyNoteAt(") + `
 const htmlText = '<main id="m">\n  <button class="go"><svg></svg></button>\n  <h2>标题</h2>\n</main>';
 const page = { scope: "s1", hf: { path: "~/work/a.html", machine: "", htmlText }, tags: porMarkup(htmlText).tags };
@@ -76,6 +76,7 @@ composer.comment(composer.notes()[2], {});
 composer.putBack("a", "", [], [{ quote: "原文", body: "又一条" }]);
 save(null);
 assert(bodies() === "又一条,没发出去,改", "removed " + bodies());
+assert(composer.hasNotes(), "closing the page asks first");
 composer.syncScope();
 over = composer;
 composer.syncScope();
@@ -88,6 +89,116 @@ over = composer;
 scope = "b"; composer.syncScope();
 save({ file: "a.html", body: "晚了" });
 assert(closed === 1 && !bodies(), "another draft closes the page and takes none of its notes");
+assert(composer.hasNotes(), "nor are the parked ones lost without asking");
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// A page opened to be used keeps its place: web links get a tab, downloads go on, other links do nothing. Escape goes
+// back a step unless the page took it, or has a dialog of its own to close.
+func TestHtmlPageBridge(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = (ok, m) => { if (!ok) throw new Error(m || "failed"); };
+` + cutJS(t, "07l-project-review-frame.js", "  function porBridge(", "  // live: the file to use") + `
+const run = (live) => {
+  const on = {}, told = [];
+  let dialog = null, popovers = [], port, changed, later = [];
+  const document = { querySelector: () => dialog, querySelectorAll: () => popovers, head: { append() {} }, createElement: () => ({ remove() {} }), documentElement: {} };
+  const Ev = class { preventDefault() { this.defaultPrevented = true; } };
+  new Function("window", "parent", "addEventListener", "MessageChannel", "Event", "document", "setTimeout", "requestAnimationFrame", "getSelection", "MutationObserver", "(" + porBridge.toString() + ")(true," + live + ")")(
+    { navigation: { addEventListener: (_, f) => { on.navigate = [f]; } } }, { postMessage() {} }, (t, f) => { (on[t] ||= []).push(f); },
+    class { port1 = port = { postMessage: (m) => told.push(m) }; }, Ev, document, (f) => later.push(f), () => {}, () => null, class { constructor(f) { changed = f; } observe() {} disconnect() {} });
+  const fire = (type, props) => { const e = Object.assign(new Ev(), { isTrusted: true, stopImmediatePropagation() {} }, props); on[type].forEach((f) => f(e)); later.splice(0).forEach((f) => f()); return e; };
+  const link = (attrs) => { const a = { attrs, getAttribute: (k) => attrs[k], hasAttribute: (k) => k in attrs, setAttribute(k, v) { attrs[k] = v; } }; return [a, fire("click", { target: { closest: () => a } })]; };
+  const escapes = (props) => { told.length = 0; fire("keydown", { key: "Escape", ...props }); return told.filter((m) => m.escape).length; };
+  return { fire, link, escapes, tool: (tool) => port.onmessage({ data: { tool } }), dialog: (d) => { dialog = d; }, popovers: (list) => { popovers = list; }, onEscape: (list) => { on.keydown[1] = () => changed(list); } };
+};
+const page = run(true), shot = run(false);
+let [a, e] = page.link({ href: " https://a.dev/x" });
+assert(!e.defaultPrevented && a.attrs.target === "_blank" && a.attrs.rel.includes("noopener"), "a web link opens beside");
+assert(page.link({ href: "other.html" })[1].defaultPrevented && page.link({ href: "javascript:x()" })[1].defaultPrevented, "nothing replaces the page");
+assert(!page.link({ href: "#top" })[1].defaultPrevented && !page.link({ href: "blob:x", download: "" })[1].defaultPrevented, "anchors and downloads work");
+assert(!page.fire("navigate", { cancelable: true, downloadRequest: "" }).defaultPrevented && page.fire("navigate", { cancelable: true, downloadRequest: null }).defaultPrevented, "a download is no navigation");
+assert(shot.link({ href: "https://a.dev" })[1].defaultPrevented && shot.link({ href: "blob:x", download: "" })[1].defaultPrevented && shot.fire("navigate", { cancelable: true, downloadRequest: "" }).defaultPrevented, "a saved snapshot lets none of them out");
+assert(page.escapes() === 1 && page.escapes({ defaultPrevented: true }) === 0 && page.escapes({ isTrusted: false }) === 0);
+assert(page.escapes({ isComposing: true }) === 0 && page.escapes({ keyCode: 229 }) === 0, "an input method takes its own");
+const form = (attrs) => ({ getAttribute: (k) => attrs[k] ?? null });
+assert(page.fire("submit", { target: form({}) }).defaultPrevented, "a form nobody handles does not start the page over");
+assert(!page.fire("submit", { target: form({ method: "dialog" }) }).defaultPrevented && !page.fire("submit", { target: form({ target: "_blank" }) }).defaultPrevented);
+page.popovers([{ popover: "auto" }]);
+assert(page.escapes() === 0, "a popover the key closes");
+page.popovers([{ popover: "manual" }]);
+assert(page.escapes() === 1, "a notice that stays up does not hold the key");
+page.dialog({});
+assert(page.escapes() === 0, "the page's own dialog closes first");
+page.tool("note");
+assert(page.escapes() === 1, "annotating ends whatever the page shows");
+const popup = run(true);
+const was = (oldValue) => [{ type: "attributes", target: { getAttribute: () => "" }, attributeName: "hidden", oldValue }];
+popup.onEscape(was(null));
+assert(popup.escapes() === 0, "the key closed something of the page's");
+popup.onEscape(was(""));
+assert(popup.escapes() === 1, "nothing was left to close");
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The page to use comes back when it leaves or reloads, answering only to its latest showing. One that leaves at once
+// every time stops, as a saved snapshot does the first time.
+func TestHtmlPageComesBack(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = (ok, m) => { if (!ok) throw new Error(m || "failed"); };
+const tx = (k, s) => s, esc = (s) => s, HTML_SANDBOX_ATTR = "allow-scripts allow-forms";
+` + cutJS(t, "07l-project-review-frame.js", "  const porOtherDirective", "  // Ambiguous or missing") +
+		cutJS(t, "07l-project-review-frame.js", "  function porBridge(", "  // Keep responsive documents") + `
+const open = (live) => {
+  const heard = new Set(), host = { history: { length: 1 }, addEventListener: (_, f) => heard.add(f), removeEventListener: (_, f) => heard.delete(f) };
+  const frame = { ownerDocument: { defaultView: host }, contentWindow: {}, setAttribute(k, v) { this[k] = v; }, addEventListener(_, f) { this.load = f; }, removeEventListener() {} };
+  let ports = 0;
+  porFrame(frame, "<h1>Hi</h1>", () => ports++, live);
+  const key = () => /,"([^"]*)"\);<\/script>/.exec(frame.srcdoc)?.[1];
+  const hello = (k = key()) => {
+    const port = { start() {}, close() {}, addEventListener(_, f) { this.say = (data) => f({ data }); } };
+    for (const f of [...heard]) f({ source: frame.contentWindow, data: "calico:review" + k, ports: [port] });
+    return port;
+  };
+  return { frame, host, key, hello, ports: () => ports, stopped: () => frame.sandbox === "" };
+};
+let now = 10000;
+Date.now = () => now;
+const page = open(true), first = page.key();
+let port = page.hello(first);
+page.hello(first);
+assert(page.ports() === 1, "a showing answers once");
+page.frame.load(); now += 5000;
+port.say({ navigated: true });
+assert(page.key() !== first && !page.stopped() && page.frame.srcdoc.includes("<h1>Hi</h1>"), "shown afresh");
+page.hello(first);
+assert(page.ports() === 1, "the page on its way out has no say");
+port = page.hello();
+assert(page.ports() === 2, "the new one gets its port");
+page.frame.load(); page.frame.load();
+assert(!page.stopped() && page.key(), "a second load is a page of somewhere else");
+for (let i = 0; i < 3; i++) page.hello().say({ navigated: true });
+assert(page.stopped(), "one that never stays is given up");
+const stay = (props, step) => {
+  const p = open(true);
+  for (let i = 0; i < 4; i++) { const port = p.hello(); p.frame.load(); step(p); port.say({ navigated: true, ...props }); if (p.stopped()) return false; }
+  return true;
+};
+assert(stay({ used: true }, () => {}), "pressing reset over and over is no loop");
+assert(stay({}, () => { now += 3000; }), "nor is a page that refreshes itself now and then");
+assert(!stay({}, (p) => { now += 3000; p.host.history.length++; }), "one that keeps going elsewhere is, however slowly");
+const shot = open(false);
+assert(shot.key() === "" && shot.frame.sandbox === "allow-scripts");
+shot.hello().say({ navigated: true });
+assert(shot.stopped(), "a snapshot stops at once");
 `
 	if out, err := runNodeScript(t, "", script); err != nil {
 		t.Fatalf("%v\n%s", err, out)

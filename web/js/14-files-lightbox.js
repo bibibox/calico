@@ -3463,7 +3463,8 @@
     if (resolved.inFv) {
       return { ...extra, fromFileNav: true, preserveReturnStack: true };
     }
-    if (el.closest?.("#notes-pane") && drawerShell().isNotesOpen()) {
+    // A page opens over the notebook, which stays (14p).
+    if (el.closest?.("#notes-pane") && drawerShell().isNotesOpen() && !HTML_EXT.test(resolved.path || "")) {
       const ret = captureNotesReturnTo();
       drawerShell().clearNotesOverlay();
       return ret ? { ...extra, returnTo: ret } : (Object.keys(extra).length ? extra : undefined);
@@ -3503,6 +3504,10 @@
       const path = output.dataset.outputPath || output.dataset.path;
       if (IMG_EXT.test(path)) openLightboxFromTrigger(output);
       else openFile(path, { ...buildFileOpenOrigin(output, {}), onlyMachine: output.dataset.outputMachine });
+      return;
+    }
+    if (e.target.closest("#fv-max")) {
+      openFile(fvCur.path, { onlyMachine: fvCur.machine }); // over the drawer, to come back to
       return;
     }
     const noted = e.target.closest("[data-html-note], #fv-note");

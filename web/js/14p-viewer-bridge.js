@@ -11,5 +11,5 @@
     supportsTopLayerExit, syncActiveFileMarks, syncElVH, thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth,
     triggerBlobDownload, tx, VIDEO_EXT, viewScroller, wideFileHash,
     kb, paBase, porButton, porCurrent, porDlg, porLoading, porURL, porError, porDispose, projTitle,
-    api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer,
+    api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer, captureNotesReturnTo, captureWorkerReturnTo,
   } = __H.fn;

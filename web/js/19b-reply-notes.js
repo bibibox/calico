@@ -155,11 +155,11 @@
       : view === "pane" ? [paneComposer, "#composer"] : view === "ext" ? [xComposer, "#x-composer"] : [];
     return composer && $(form)?.getClientRects().length ? composer : null;
   }
-  // Annotates an HTML file over the whole window (07n). opts: as openFile's, and focus, a note to bring into view.
+  // Opens an HTML file to annotate at once (07n). opts: as openFile's, and focus, a note to bring into view.
   function annotateHtml(path, opts = {}) {
     if (!noteComposer()) return toast(tx("hn.noComposer", "这个会话现在不能发消息，没法标注"), "attn");
     const at = location.hash;
-    return runLazyViewerAction("openHtmlNotes", [path, { ...opts, current: () => location.hash === at }], "file");
+    return runLazyViewerAction("openHtmlPage", [path, { ...opts, note: true, current: () => location.hash === at }], "file");
   }
 
   function replyNoteMessage(thread, note) {
@@ -354,3 +354,21 @@
       row.scrollIntoView({ block: "nearest" });
     }
   }
+
+  // Unsent notes live in this page alone: closing it asks first. The second column and a side chat go with the window.
+  (() => {
+    const win = SPLIT_PAGE || SIDE_PAGE ? window.top : window;
+    // A link to an app (lark:, mailto:) leaves the page where it is, though the browser asks all the same.
+    document.addEventListener("click", (e) => {
+      const a = e.target?.closest?.("a[href]");
+      if (a && !/^(?:https?|blob|data):/i.test(a.href)) win.calicoAppLinkAt = Date.now();
+    }, true);
+    const ask = (e) => {
+      if (Date.now() - win.calicoAppLinkAt < 1000) return;
+      if (![superComposerCtrl, paneComposer, xComposer].some((c) => c?.hasNotes())) return;
+      e.preventDefault();
+      e.returnValue = true; // browsers before preventDefault counted
+    };
+    win.addEventListener?.("beforeunload", ask);
+    if (win !== window) addEventListener("pagehide", () => win.removeEventListener("beforeunload", ask));
+  })();

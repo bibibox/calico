@@ -50,9 +50,26 @@
   .reply-output-foot .reply-output-name { line-height: 36px; }
   .reply-output-foot .rv-ico svg { width: 17px; height: 17px; }
   .reply-output-image img { max-height: 380px; }
-  #hn footer { padding: 6px 10px; }
-  #hn footer b, #hn [data-hn="phone"] { display: none; }
-  #hn .btn { height: 44px; }
+  /* No room for a margin: the page fills the screen under a bar of its own. */
+  #hn {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--bg); color: var(--fg);
+  }
+  #hn header { height: auto; flex-wrap: wrap; gap: 0; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); }
+  #hn.on, #hn.on header { background: color-mix(in srgb, var(--hn-ring) 34%, var(--bg)); }
+  .hn-name { order: 2; flex: 0 0 100%; padding: 0 8px; font-size: 12.5px; }
+  .hn-name span { margin: 0; color: inherit; }
+  .hn-name span:not(:empty) { padding-left: 6px; }
+  #hn.on .hn-name b { display: none; }
+  #hn.on .hn-name span { padding: 0; }
+  .hn-acts { flex: 0 0 100%; justify-content: space-between; padding: 0; border: 0; border-radius: 0; background: none; }
+  .hn-acts > * { height: 44px; color: inherit; }
+  .hn-acts > :is([data-hn="phone"], [data-hn="dock"], [data-hn="tab"]) { display: none; }
+  .hn-acts > [data-hn="close"] { order: -1; padding: 0 8px; }
+  .hn-acts > [data-hn="close"] i { display: none; }
+  .hn-acts > [data-hn="close"] span { display: inline; }
+  .hn-acts > [data-hn="note"], #hn.on .hn-acts > [data-hn="note"] { border: 1px solid var(--line-2); background: var(--bg); color: var(--fg); }
+  .hn-page, #hn.on .hn-page { border-radius: 0; box-shadow: none; }
   .note-pop .note-drop { min-height: 32px; }
 
   /* No room beside: the side chat covers the session it is about. */

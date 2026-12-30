@@ -2219,6 +2219,7 @@
       putBack: (key, text, files, batch) => { putBack(key, text, files, batch); syncBtn(); },
       notes: form._notes,
       scope: () => canonSid(shown),
+      hasNotes: () => !!notes.length || [...drafts.values()].some((d) => d.notes?.length),
       rehome: (from) => form._rehome?.(from),
       // A new note, or one of notes() to edit: updated is null to remove it. after(sendNow) runs before it is sent.
       comment(note, selection, after) {
@@ -4835,7 +4836,7 @@
         thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, triggerBlobDownload, tx, VIDEO_EXT, viewScroller,
         wideFileHash,
         kb, paBase, porButton, porCurrent, porDlg, porLoading, porURL, porError, porDispose, projTitle,
-        api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer,
+        api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer, captureNotesReturnTo, captureWorkerReturnTo,
       },
       s: {
         get drawerHistoryGen() { return drawerHistoryGen; }, set drawerHistoryGen(v) { drawerHistoryGen = v; },

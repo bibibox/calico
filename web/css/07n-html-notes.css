@@ -1,23 +1,40 @@
-/* Annotating a web page over the whole window (07n). The bar sits below the page, never over it. */
+/* An HTML file opened as a picture is (07n): the page in the middle, the chat dimmed around it, the buttons over that. */
 #hn {
-  box-sizing: border-box; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  background: var(--bg); color: var(--fg);
+  --hn-dim: rgba(16, 16, 20, .8); --hn-ring: #f2a24a;
+  box-sizing: border-box; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; overflow: hidden;
+  padding: env(safe-area-inset-top) max(clamp(16px, 2.8vw, 40px), env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(clamp(16px, 2.8vw, 40px), env(safe-area-inset-left));
+  background: var(--hn-dim); color: #f7f7f5;
 }
-#hn[open] { display: flex; flex-direction: column; }
-.hn-stage { flex: 1; min-height: 0; display: flex; justify-content: center; background: var(--bg-2); }
+#hn::backdrop { background: none; }
+#hn[open] { display: flex; flex-direction: column; animation: hn-dim .18s; }
+#hn header { flex: none; display: flex; align-items: center; gap: 12px; height: 54px; }
+.hn-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; }
+.hn-name b { font-weight: 600; }
+.hn-name span { margin-left: 10px; font-size: 12.5px; color: rgba(247, 247, 245, .74); }
+.hn-acts { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(18, 18, 22, .72); border: 1px solid rgba(255, 255, 255, .12); }
+.hn-acts > * {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 11px; border: 0; border-radius: 8px;
+  background: none; color: rgba(247, 247, 245, .9); font: 500 13px/1 var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+.hn-acts > [hidden] { display: none; }
+.hn-acts > :hover { background: rgba(255, 255, 255, .14); }
+.hn-acts > :focus-visible { outline: 2px solid rgba(255, 255, 255, .6); outline-offset: -2px; }
+.hn-acts > [aria-pressed="true"] { background: rgba(255, 255, 255, .2); }
+.hn-acts > [data-hn="note"] { background: #f7f7f5; color: #111; }
+#hn.on .hn-acts > [data-hn="note"] { background: var(--hn-ring); color: #2e1700; }
+.hn-acts i { font: 400 20px/1 var(--sans); }
+.hn-acts > [data-hn="close"] span { display: none; }
+.hn-stage { flex: 1; min-height: 0; display: flex; justify-content: center; animation: hn-in .2s cubic-bezier(.22, 1, .36, 1); }
 .hn-stage:focus { outline: none; }
-.hn-stage p { margin: auto; padding: 20px; color: var(--fg-2); overflow-wrap: anywhere; }
-.hn-stage iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
-.hn-stage.is-phone iframe { width: 390px; max-width: 100%; }
-#hn footer { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 13px; }
-#hn footer b { font-weight: 550; }
-#hn footer :is(b, small) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#hn footer small { font-size: 12.5px; color: var(--fg-3); }
-.hn-count { margin-left: auto; white-space: nowrap; color: var(--fg-2); }
-#hn .btn { flex: none; }
-#hn .btn[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.hn-page { width: 100%; height: 100%; display: flex; border-radius: 10px; overflow: hidden; background: var(--bg); color: var(--fg); box-shadow: 0 20px 60px rgba(0, 0, 0, .4); }
+.hn-page.is-phone { width: 390px; }
+#hn.on .hn-page { box-shadow: 0 0 0 3px var(--hn-ring), 0 20px 60px rgba(0, 0, 0, .4); }
+.hn-page p { margin: auto; padding: 20px; color: var(--fg-2); overflow-wrap: anywhere; }
+.hn-page iframe { flex: none; width: 100%; height: 100%; border: 0; background: var(--bg); transform-origin: 0 0; }
+@keyframes hn-dim { from { background: transparent; } }
+@keyframes hn-in { from { opacity: 0; transform: scale(.985); } }
+@media (prefers-reduced-motion: reduce) { #hn[open], .hn-stage { animation: none; } }
 .fv-annotate { margin-right: 4px; }
+.fv-annotate[hidden] { display: none; }
 .note-pop .note-drop { grid-column: 1 / -1; justify-self: start; font-size: 12.5px; color: var(--fg-2); }
 .note-pop .note-drop:hover { color: var(--fg); }
-.fv-annotate[hidden] { display: none; }

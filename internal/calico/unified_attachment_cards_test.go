@@ -629,7 +629,7 @@ async function main() {
     ["/api/file?path=~%2Fclips%2Fdemo.mp4&machine=mac&as=video&exact=1"], "video probe stays on the device");
 
   fetchHandler = reply(503, {}, JSON.stringify({ error: "所选执行机器 mac 未连上 Hub" }));
-  await opened(() => A.openFile("~/out/page.html", { onlyMachine: "mac" }),
+  await opened(() => A.openFile("~/out/page.html", { onlyMachine: "mac", dock: true }),
     ["/api/file?path=~%2Fout%2Fpage.html&machine=mac&as=html&exact=1"], "offline device is not substituted");
   assert.ok(fvBodyEl.innerHTML.includes("未连上 Hub"), "offline error is surfaced");
 

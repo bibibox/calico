@@ -1,6 +1,8 @@
-  // Annotates an HTML file over the whole window, at the width it was made for. A click or a drag marks a place, and
-  // the note joins the draft of the chat it was opened from (19b), to be sent and gone with that message. Nothing is
-  // kept with the file. The page knows where the pins are and never sees a note (07l's bridge).
+  // An HTML file opens over the chat as a picture does (14p), near the window's width: to use, and to annotate where
+  // the chat takes a message. A click or a drag then marks a place, and the note joins the draft of the chat it was
+  // opened from (19b), to be sent and gone with that message. Nothing is kept with the file. The page knows where the
+  // pins are and never sees a note (07l's bridge).
+  const HN_DESKTOP = 1280; // a narrower window shows the page laid out this wide, scaled down: never its phone layout
   const hnShown = (n, { hf }) => n.file === hf.path && n.machine === (hf.machine || "");
   const hnShort = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 80);
 
@@ -57,57 +59,84 @@
     return restore;
   }
 
-  async function openHtmlNotes(path, { current, focus, ...opts } = {}) {
-    const composer = noteComposer();
-    if (!composer || !current() || $("#hn")?.open) return;
-    const dlg = document.createElement("dialog"), st = { scope: composer.scope(), hf: null, tags: null, port: null };
-    const restore = hnFillWindow();
+  // note: start annotating at once. focus: a note to bring into view. Otherwise opts are openFile's.
+  async function openHtmlPage(path, { note = false, focus, current, ...opts } = {}) {
+    if (current && !current() || $("#hn")?.open) return;
+    const composer = noteComposer(), restore = hnFillWindow();
+    const dlg = document.createElement("dialog"), st = { scope: composer?.scope(), hf: null, tags: null, port: null };
     dlg.id = "hn";
     dlg.composer = composer;
-    dlg.setAttribute("aria-label", tx("hn.title", "标注网页"));
-    dlg.innerHTML = `<div class="hn-stage" tabindex="-1" autofocus><p>${esc(tx("common.reading", "读取中…"))}</p></div>
-      <footer><b>${esc(baseFileName(path))}</b><small>${esc(narrow() ? tx("hn.hintTouch", "点一下写标注") : tx("hn.hint", "点一下写标注，拖动可框选"))}</small>
-      <span class="hn-count" role="status"></span>
-      <button type="button" class="btn small" data-hn="use" aria-pressed="false" title="${esc(tx("hn.useTip", "暂停标注，正常点击页面"))}">${esc(tx("hn.use", "操作页面"))}</button>
-      <button type="button" class="btn small" data-hn="phone" aria-pressed="false" title="${esc(tx("hn.phoneTip", "按手机宽度显示"))}">390 px</button>
-      <button type="button" class="btn small primary" data-hn="done">${esc(tx("hn.done", "完成"))}</button></footer>`;
-    const stage = dlg.querySelector(".hn-stage"), hint = dlg.querySelector("small"), count = dlg.querySelector(".hn-count");
-    let detach, tool = "note";
+    dlg.setAttribute("aria-label", baseFileName(path));
+    const button = (act, label, more = "") => `<button type="button" data-hn="${act}" ${more}>${esc(label)}</button>`;
+    dlg.innerHTML = `<header><div class="hn-name"><b>${esc(baseFileName(path))}</b><span role="status"></span></div><div class="hn-acts">`
+      + (composer ? button("note", "") : "")
+      + button("phone", "390 px", `aria-pressed="false" title="${esc(tx("hn.phoneTip", "按手机宽度显示"))}"`)
+      + button("dock", tx("hn.dock", "放到侧边"))
+      + `<a data-hn="tab" target="_blank" rel="noopener noreferrer" hidden>${esc(tx("file.snapOpenNewWin", "在新窗口打开"))}</a>`
+      + `<button type="button" data-hn="close" title="${esc(tx("common.closeEsc", "关闭 (Esc)"))}" aria-label="${esc(tx("common.close", "关闭"))}"><i>×</i><span>← ${esc(tx("hn.back", "返回对话"))}</span></button></div></header>`
+      + `<div class="hn-stage" tabindex="-1" autofocus><div class="hn-page"><p>${esc(tx("common.reading", "读取中…"))}</p></div></div>`;
+    const page = dlg.querySelector(".hn-page"), status = dlg.querySelector("[role=status]"), toggle = dlg.querySelector('[data-hn="note"]');
+    let detach, frame, scale = 1, tool = note && composer ? "note" : "";
     const post = (m) => st.port?.postMessage(m);
     const paint = () => {
-      const pins = composer.notes().flatMap((n, i) => hnShown(n, st) ? [{ i, ...hnPin(st, n) }] : []);
-      count.textContent = pins.length ? tx("hn.count", "{n} 条标注", { n: pins.length }) : "";
+      const pins = st.hf && composer ? composer.notes().flatMap((n, i) => hnShown(n, st) ? [{ i, ...hnPin(st, n) }] : []) : [];
+      dlg.classList.toggle("on", !!tool);
+      if (toggle) toggle.textContent = tool ? tx("hn.stop", "退出标注模式") : tx("hn.note", "标注");
+      status.textContent = [tool && (narrow() ? tx("hn.hintTouch", "正在标注，点一下写批注") : tx("hn.hint", "正在标注，点一下写批注，拖动可框选")),
+        scale < 1 && Math.round(scale * 100) + "%", pins.length && tx("hn.count", "{n} 条标注", { n: pins.length })].filter(Boolean).join(" · ");
       post({ pins });
     };
+    const use = (next) => { tool = next; post({ tool }); paint(); };
+    const fit = () => {
+      if (!frame) return;
+      scale = narrow() || page.classList.contains("is-phone") ? 1 : Math.min(1, page.clientWidth / HN_DESKTOP) || 1;
+      Object.assign(frame.style, scale < 1 ? { width: HN_DESKTOP + "px", height: 100 / scale + "%", transform: `scale(${scale})` } : { width: "", height: "", transform: "" });
+      paint();
+    };
+    const size = new ResizeObserver(fit);
     // box: where the place is in the frame, in the frame's own pixels.
-    const write = (note, box) => {
-      const f = stage.querySelector("iframe").getBoundingClientRect(), [x, y, w, h] = box;
+    const write = (old, box) => {
+      const f = frame.getBoundingClientRect(), [x, y, w, h] = box.map((n) => n * scale);
       const left = f.left + Math.max(0, Math.min(f.width, x)), top = f.top + Math.max(0, Math.min(f.height, y));
       const right = f.left + Math.max(0, Math.min(f.width, x + w)), bottom = f.top + Math.max(0, Math.min(f.height, y + h));
       const rect = { left, top, right, bottom, width: right - left, height: bottom - top };
-      composer.comment(note, { rect, range: document.createRange(), message: composer, scrollEl: stage, closed: () => post({ tool }) }, (send) => {
+      composer.comment(old, { rect, range: document.createRange(), message: composer, scrollEl: page, closed: () => post({ tool }) }, (send) => {
         paint();
         if (send) dlg.close();
       });
     };
     dlg.onclick = (e) => {
-      const b = e.target.closest("[data-hn]");
-      if (!b) return;
-      if (b.dataset.hn === "done") return dlg.close();
-      const on = b.getAttribute("aria-pressed") !== "true";
-      b.setAttribute("aria-pressed", String(on));
-      if (b.dataset.hn === "phone") return stage.classList.toggle("is-phone", on);
-      tool = on ? "" : "note";
-      hint.hidden = on;
-      post({ tool });
+      const act = e.target.closest("[data-hn]")?.dataset.hn;
+      if (act === "note") use(tool ? "" : "note");
+      else if (act === "phone") {
+        e.target.setAttribute("aria-pressed", String(page.classList.toggle("is-phone")));
+        fit();
+      } else if (act === "dock") {
+        // It may be there already, under this. Otherwise the drawer goes back to what it takes the place of.
+        const cur = __S.fvCur, at = st.hf || { path, machine: opts.onlyMachine };
+        const there = cur?.path === at.path && (cur.machine || "") === (at.machine || "");
+        const returnTo = opts.returnTo || captureNotesReturnTo() || captureWorkerReturnTo();
+        dlg.close();
+        if (!there) openFile(path, { ...opts, dock: true, returnTo });
+        else if (st.hf && cur.rawText !== st.hf.htmlText) openFile(cur.path, { onlyMachine: cur.machine, restoringFileNav: true, preserveReturnStack: true }); // changed since
+      } else if (act === "close" || !act && !narrow() && !e.target.closest(".hn-page, .hn-acts, .hn-name b")) dlg.close(); // or the dark around it
+    };
+    // One step back at a time: a note being written closes by itself, then annotating ends, then the page closes.
+    const back = () => tool ? use("") : dlg.close();
+    dlg.onkeydown = (e) => {
+      if (e.key !== "Escape" || !tool) return;
+      e.preventDefault();
+      back();
     };
     dlg.onclose = () => {
       $(".note-pop")?.close();
+      size.disconnect();
       detach?.();
       st.port?.close();
       dlg.remove();
       restore();
     };
+    paint();
     document.body.append(dlg);
     dlg.showModal();
 
@@ -117,30 +146,35 @@
         exact ? [opts.onlyMachine] : fileTries(opts.machine ?? null), exact ? EXACT_QS : fileRelQuerySuffix(fileRelContextFromOpts(opts)));
       if (!hit) throw new Error(tx("file.notFoundHtml", "没找到这个 HTML 文件"));
       if (!dlg.open) return;
-      st.hf = hit.file;
-      const doc = porMarkup(st.hf.htmlText), dark = currentVisualTheme() === "dark", frame = document.createElement("iframe");
+      const hf = st.hf = hit.file, doc = porMarkup(hf.htmlText), dark = currentVisualTheme() === "dark", tab = dlg.querySelector("a");
       st.tags = doc.tags;
-      dlg.querySelector("b").title = st.hf.path;
-      frame.title = baseFileName(st.hf.path);
+      dlg.querySelector("b").title = hf.path;
+      if (!hubOf(hf.machine)) {
+        tab.href = htmlFileURL(hf.resolvedPath || hf.path, hf.machine || "", exact ? EXACT_QS : "");
+        tab.hidden = false;
+      }
+      frame = document.createElement("iframe");
+      frame.title = baseFileName(hf.path);
       frame.style.colorScheme = dark ? "dark" : "light";
-      stage.replaceChildren(frame);
+      page.replaceChildren(frame);
+      size.observe(page);
       const html = buildSandboxedCardSrcdoc(doc.html, { frameId: "", token: "", isFragment: false, isDark: dark, measure: false });
       detach = porFrame(frame, html, (port) => {
         st.port = port;
         port.onmessage = ({ data: d }) => {
-          if (!dlg.open || !d) return;
-          if (d.escape) return dlg.close();
-          if ($(".note-pop")) return;
-          const old = Number.isInteger(d.pin) && composer.notes()[d.pin];
+          if (!dlg.open || !d || $(".note-pop")) return;
+          if (d.escape) return back();
+          const old = Number.isInteger(d.pin) && composer?.notes()[d.pin];
           if (old && hnShown(old, st) && Array.isArray(d.box) && d.box.length === 4 && d.box.every(Number.isFinite)) return write(old, d.box);
-          const note = d.pick && tool && hnNote(st, d.pick);
-          if (note) write(note, d.pick.box);
+          const made = d.pick && tool && hnNote(st, d.pick);
+          if (made) write(made, d.pick.box);
         };
         post({ tool });
         paint();
         if (focus) post({ focus: hnPin(st, focus) });
+        focus = null;
       }, true);
     } catch (err) {
-      if (dlg.open) stage.innerHTML = `<p role="alert">${esc(err?.message || tx("file.cantOpenHtml", "打不开这个 HTML 文件"))}</p>`;
+      if (dlg.open) page.innerHTML = `<p role="alert">${esc(err?.message || tx("file.cantOpenHtml", "打不开这个 HTML 文件"))}</p>`;
     }
   }

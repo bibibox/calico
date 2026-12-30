@@ -74,22 +74,32 @@
 
   // Runs before any page scripts. A private port carries geometry and pin numbers
   // only. The frame never receives the drafts, session identity or send capability.
-  function porBridge(annotate) {
+  function porBridge(annotate, live, key = "") {
     const preventDefault = Function.prototype.call.bind(Event.prototype.preventDefault);
     const channel = new MessageChannel(), port = channel.port1;
-    parent.postMessage("calico:review", "*", [channel.port2]);
+    parent.postMessage("calico:review" + key, "*", [channel.port2]);
     const tell = port.postMessage.bind(port);
     // The sandbox restricts the parent, not self-navigation. Stop ordinary
     // links and cancel navigations where supported. In other browsers tell
     // the host to discard the document as soon as the original leaves.
     addEventListener("click", (e) => {
-      const a = e.target?.closest?.("a[href],area[href]");
-      if (a && !a.getAttribute("href").startsWith("#")) preventDefault(e);
+      const a = e.target?.closest?.("a[href],area[href]"), href = a?.getAttribute("href").trim();
+      if (!a || href.startsWith("#")) return;
+      // The page to use keeps its place: a web link gets a tab of its own, and a download is one.
+      if (live && /^(https?:)?\/\//i.test(href)) {
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
+      } else if (!live || !a.hasAttribute("download")) preventDefault(e);
     }, true);
     window.navigation?.addEventListener("navigate", (e) => {
-      if (!e.hashChange && e.cancelable) preventDefault(e);
+      if (!e.hashChange && e.cancelable && !(live && e.downloadRequest != null)) preventDefault(e);
     });
-    addEventListener("pagehide", () => tell({ navigated: true }), { capture: true, once: true });
+    addEventListener("pagehide", (e) => { if (e.isTrusted) tell({ navigated: true, used: !!navigator.userActivation?.hasBeenActive }); }, true);
+    // A form the page doesn't handle itself has nowhere to go, and would only start the page over.
+    if (live) addEventListener("submit", (e) => {
+      const kind = e.submitter?.getAttribute("formmethod") || e.target.getAttribute("method");
+      if (e.target.getAttribute("target") !== "_blank" && !/^dialog$/i.test(kind)) preventDefault(e);
+    });
     if (!annotate) return;
     let tool = "", pins = [], start = null, host, highlight, layer, toolStyle;
     const dims = () => [Math.max(innerWidth, document.documentElement.scrollWidth), Math.max(innerHeight, document.documentElement.scrollHeight)];
@@ -186,7 +196,23 @@
     addEventListener("click", () => setTimeout(redraw, 50));
     addEventListener("transitionend", redraw);
     addEventListener("keydown", (e) => {
-      if (tool === "note" && e.isTrusted && e.key === "Escape") { preventDefault(e); tell({ escape: true }); }
+      if (!e.isTrusted || e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      if (tool === "note") {
+        preventDefault(e);
+        tell({ escape: true });
+      } else if (!tool) {
+        // The page's own first: a dialog or a popover the key closes, or whatever the page changes on it.
+        let own = !!document.querySelector("dialog[open]");
+        try { own ||= [...document.querySelectorAll(":popover-open")].some((el) => el.popover !== "manual"); } catch {}
+        const watch = new MutationObserver((list) => {
+          own ||= list.some((m) => m.type !== "attributes" || m.target.getAttribute(m.attributeName) !== m.oldValue);
+        });
+        watch.observe(document, { subtree: true, childList: true, attributeOldValue: true });
+        setTimeout(() => {
+          watch.disconnect();
+          if (!own && !e.defaultPrevented) tell({ escape: true });
+        });
+      }
     }, true);
     port.onmessage = ({ data: d }) => {
       if (d.pins) { pins = d.pins; draw(); }
@@ -253,13 +279,14 @@
     }, true);
   }
 
-  // live: the file as its own preview shows it, with what it loads from elsewhere.
+  // live: the file to use, as its own preview shows it, with what it loads from elsewhere. Where a saved snapshot
+  // stops for good once its page leaves, this one is shown afresh, and onPort gets the new page's port.
   function porFrame(frame, html, onPort, live = false) {
-    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("sandbox", live ? HTML_SANDBOX_ATTR : "allow-scripts");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.setAttribute("credentialless", "");
     const csp = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
-    let loaded = false, stopped = false, port;
+    let loaded = false, stopped = false, port, key = "", shown = 0, depth = 0, left = 0;
     const host = frame.ownerDocument?.defaultView;
     const detach = () => {
       host?.removeEventListener("message", listen);
@@ -271,17 +298,36 @@
       stopped = true;
       detach();
       frame.setAttribute("sandbox", "");
-      frame.srcdoc = "<!doctype html><meta charset=utf-8><p>" + esc(tx("review.redirect", "快照尝试跳转，已停止预览。")) + "</p>";
+      frame.srcdoc = "<!doctype html><meta charset=utf-8><p>" + esc(live ? tx("hn.stopped", "这个页面不停跳转，已停止显示。") : tx("review.redirect", "快照尝试跳转，已停止预览。")) + "</p>";
+    };
+    const show = () => {
+      if (live) key = ":" + Math.random(); // answers to this showing alone, not to one on its way out
+      loaded = false;
+      shown = Date.now();
+      depth = host?.history?.length;
+      host?.addEventListener("message", listen);
+      frame.srcdoc = `<!doctype html><meta charset="utf-8">` + (live ? "" : `<meta http-equiv="Content-Security-Policy" content="${csp}">`)
+        + `<script>(${porBridge.toString()})(${!!onPort},${live},"${key}");<\/script>` + html;
+    };
+    // One that leaves by itself again and again is given up: at once, before it loaded, or for somewhere else (a step
+    // in the history, which a reload is not). What someone pressed in it never counts.
+    const leave = (used) => {
+      if (stopped) return;
+      port?.close();
+      const alone = !used && (!loaded || Date.now() - shown < 1000 || host?.history?.length > depth);
+      left = alone ? left + 1 : 0;
+      if (!live || left > 3) stop();
+      else show();
     };
     const onLoad = () => {
-      if (loaded) stop();
+      if (loaded) return leave();
       loaded = true;
     };
     const listen = (e) => {
-      if (e.source !== frame.contentWindow || e.data !== "calico:review" || !e.ports[0]) return;
+      if (e.source !== frame.contentWindow || e.data !== "calico:review" + key || !e.ports[0]) return;
       host.removeEventListener("message", listen);
       port = e.ports[0];
-      port.addEventListener("message", (m) => { if (m.data?.navigated) stop(); });
+      port.addEventListener("message", (m) => { if (m.data?.navigated) leave(m.data.used); });
       port.start();
       onPort?.(port);
     };
@@ -302,11 +348,9 @@
         html = html.replace(new RegExp(porOtherDirective.source, "gi"), (name) => name.replace("-", "&#45;"));
       }
     }
-    host?.addEventListener("message", listen);
     if (!onPort && host) setTimeout(() => host.removeEventListener("message", listen), 10000);
     frame.addEventListener?.("load", onLoad);
-    frame.srcdoc = `<!doctype html><meta charset="utf-8">` + (live ? "" : `<meta http-equiv="Content-Security-Policy" content="${csp}">`)
-      + `<script>(${porBridge.toString()})(${!!onPort});<\/script>` + html;
+    show();
     return detach;
   }
 

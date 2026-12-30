@@ -1468,6 +1468,7 @@
           if (items.length) openLightbox(items, index);
           return;
         }
+        if (HTML_EXT.test(fp)) return openFile(fp); // over the notebook, as a picture
         openFromNotebook((ret) => openFile(fp, ret ? { returnTo: ret } : undefined));
       }
       return;

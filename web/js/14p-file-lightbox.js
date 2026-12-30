@@ -355,7 +355,10 @@
       lEl.classList.toggle("is-html", !!isHtml);
     }
     if (sbTag) sbTag.hidden = !isHtml;
-    if (prefix === "fv" && $("#fv-note")) $("#fv-note").hidden = !(isHtml && copyable && noteComposer());
+    if (prefix === "fv" && $("#fv-note")) {
+      $("#fv-max").hidden = !(isHtml && copyable);
+      $("#fv-note").hidden = $("#fv-max").hidden || !noteComposer();
+    }
     if (segEl) {
       segEl.hidden = !modeSeg;
       if (modeSeg) {
@@ -459,6 +462,8 @@
     // drawer clicks under a multi-repo workspace root).
     const relQS = exact ? EXACT_QS : fileRelQuerySuffix(fileRelContextFromOpts(opts));
     if (!opts.invalid && IMG_EXT.test(primaryPath)) { openLightbox([exact ? { path: primaryPath, machine: opts.onlyMachine, exact } : { path: primaryPath }], 0); return; }
+    // dock: beside the chat, as a page the drawer goes back to.
+    if (!opts.invalid && HTML_EXT.test(primaryPath) && !opts.dock && !opts.restoringFileNav) return openHtmlPage(path, opts);
     const body = $("#fv-body");
     if (!opts.invalid && __S.fvCur) {
       const sameCur = (__S.fvCur.path && __S.fvCur.path === primaryPath) || (__S.fvCur.reqPath && __S.fvCur.reqPath === primaryPath);
