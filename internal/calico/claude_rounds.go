@@ -76,6 +76,9 @@ func (s *Server) claudeTold(in claudeRequest) {
 	case "MessageDisplay":
 		s.writings.wrote(in.Pane, in.Session, in.Message, in.Index, in.Delta, in.Final, time.Now())
 	case "UserPromptSubmit":
+		if s.herdr != nil {
+			s.unparkSubmitted(in.Pane, in.Session)
+		}
 		s.writings.over(in.Pane, in.Session)
 	}
 	if s.herdr != nil && s.herdr.Born(in.Pane) && s.seen.told(in.Pane, in.Event, s.dutyNow()) {

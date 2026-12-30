@@ -30,7 +30,7 @@ type nativeCodex struct {
 
 type nativeCodexOptions struct {
 	Name, Cwd, Model, Effort, Permission string
-	draft                                codexDraft
+	draft                                launchDraft
 }
 
 type nativeCodexRun struct {

@@ -29,6 +29,23 @@ func claudeStdinPrompt(text string) bool {
 	return true
 }
 
+// Both an ordinary and a prepared launch must have the same hooks, MCP
+// tools, model gateway and permissions before any first input is delivered.
+func (s *Server) nativeClaudeLaunch(ctx context.Context, args []string, cwd string, env map[string]string, born, statusLine bool, in *claudeLaunchInput) ([]string, map[string]string, error) {
+	var tools []string
+	var err error
+	if born { // a personal session: no router, worker or takeover
+		if tools, err = s.claudeToolArgs(args, true); err != nil {
+			return nil, nil, err
+		}
+	}
+	if in != nil {
+		ctx, env = claudeToolsEnv(ctx, env, tools, in.dir)
+	}
+	args, err = s.claudeSettingsArgs(ctx, args, cwd, (born || statusLine) && !s.node)
+	return append(args, tools...), env, err
+}
+
 // Claude Code reads an initial message on stdin and continues on the
 // controlling terminal. A private FIFO keeps that message off the shell's
 // command line, history and the agent's argv. The Hub writes only after the

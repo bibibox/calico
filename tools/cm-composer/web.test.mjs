@@ -70,7 +70,7 @@ const make = new Function(...Object.keys(stubs), `
   ${['composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
     'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'sessionLinks', 'withSessionIDs',
     'measureMdIndent', 'listItemContentIndent', 'isMarkdownFenceInfo', 'matchNestedFenceOpen', 'scanFencedBlockEnd', 'stripFencedBlocks',
-    'doneTurn', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
+    'doneTurn', 'paneRun', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
   return {
     composerEditor, bindComposer, insertCiteTokenIntoValue, extractSessionCiteTrigger, applySuperInputCiteValue, withSessionIDs, paneSuggester,
     go: (id) => { current = id; },

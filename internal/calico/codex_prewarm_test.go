@@ -125,7 +125,7 @@ func TestCodexPrewarmFallsBack(t *testing.T) {
 				}
 				return map[string]any{}
 			})
-			o := nativeCodexOptions{Cwd: "/repo", draft: codexDraft{token: "one"}}
+			o := nativeCodexOptions{Cwd: "/repo", draft: launchDraft{token: "one"}}
 			s.prewarmCodex(o)
 			<-s.native.warm.m[o].ready
 			if id, err := s.openNativeCodex(t.Context(), "", o); err != nil || id != "2" {
@@ -155,7 +155,7 @@ func TestCodexPrewarmConnectionOnly(t *testing.T) {
 				}
 				return map[string]any{}
 			})
-			o := nativeCodexOptions{Cwd: "/repo", draft: codexDraft{token: "draft", scratch: kind == "scratch"}}
+			o := nativeCodexOptions{Cwd: "/repo", draft: launchDraft{token: "draft", scratch: kind == "scratch"}}
 			want := []string{"initialize"}
 			if o.draft.scratch {
 				o.Cwd = ""
@@ -179,7 +179,7 @@ func TestCodexPrewarmConnectionOnly(t *testing.T) {
 func TestCodexPrewarmMismatchAndExpiry(t *testing.T) {
 	s := &Server{}
 	calls := fakeNativeCodex(t, s, actionsTestSession)
-	o := nativeCodexOptions{draft: codexDraft{token: "one", scratch: true}}
+	o := nativeCodexOptions{draft: launchDraft{token: "one", scratch: true}}
 	s.prewarmCodex(o)
 	p := &s.native.warm
 	w := p.m[o]

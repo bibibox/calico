@@ -1118,13 +1118,14 @@ func (h *Herdr) PaneSize(ctx context.Context, paneID string) (Rect, error) {
 // TUI user's focus and returns its root pane id. env, if any, is added to the
 // pane's shell environment.
 func (h *Herdr) CreateWorkspace(ctx context.Context, machine, cwd, label string, env map[string]string) (workspaceID, paneID string, err error) {
+	pane, err := h.createWorkspace(ctx, machine, cwd, label, env)
+	return pane.WorkspaceID, pane.ID, err
+}
+
+func (h *Herdr) createWorkspace(ctx context.Context, machine, cwd, label string, env map[string]string) (Pane, error) {
 	var r struct {
-		Workspace struct {
-			ID string `json:"workspace_id"`
-		} `json:"workspace"`
-		RootPane struct {
-			ID string `json:"pane_id"`
-		} `json:"root_pane"`
+		Workspace Workspace `json:"workspace"`
+		RootPane  Pane      `json:"root_pane"`
 	}
 	p := map[string]any{"label": label, "focus": false, "_machine": machine}
 	if cwd != "" {
@@ -1133,8 +1134,9 @@ func (h *Herdr) CreateWorkspace(ctx context.Context, machine, cwd, label string,
 	if len(env) > 0 {
 		p["env"] = env
 	}
-	err = h.Call(ctx, "workspace.create", p, &r)
-	return r.Workspace.ID, r.RootPane.ID, err
+	err := h.Call(ctx, "workspace.create", p, &r)
+	r.RootPane.WorkspaceID = r.Workspace.ID
+	return r.RootPane, err
 }
 
 const workerOOMScoreAdj = 500

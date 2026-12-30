@@ -665,7 +665,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				// wall or interactive prompt), suppress stale startup errors;
 				// otherwise classify startup alerts server-side and emit structured
 				// status only — never stream raw terminal text into the chat feed.
-				if res, e := s.herdr.Read(ctx, id, "recent_unwrapped", "text", 400); e == nil {
+				if res, e := s.startupLog(ctx, id, kind); e == nil {
 					var ready, bootOnly bool
 					var alert, detail string
 					if (status == "idle" || status == "done") && screenLooksIdle(res.Text) {
@@ -833,6 +833,18 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		case <-timer.C:
 		}
 	}
+}
+
+// Herdr can leave a scrollback read unanswered while agent.prompt types
+// into an idle Claude. Keep looking for login and trust prompts, but don't
+// hold off the next transcript lookup for the full RPC deadline.
+func (s *Server) startupLog(ctx context.Context, id, kind string) (ReadResult, error) {
+	if kind == "claude" && isHubLocalPane(id) && s.herdr.Born(id) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 150*time.Millisecond)
+		defer cancel()
+	}
+	return s.herdr.Read(ctx, id, "recent_unwrapped", "text", 400)
 }
 
 func boolStr(b bool) string {

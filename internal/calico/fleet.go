@@ -87,6 +87,7 @@ type Machine struct {
 //   - List calls fan out to every machine and merge.
 //   - workspace.create takes an extra "_machine" parameter.
 type Herdr struct {
+	parked   parkedWorkspaces
 	mu       sync.RWMutex
 	local    *Machine
 	remote   map[string]*Machine
@@ -1223,6 +1224,10 @@ func (h *Herdr) listWithStatus(ctx context.Context, method string, localOnly, pr
 				callCtx, cancel = context.WithTimeout(ctx, remoteTimeout)
 				defer cancel()
 			}
+			if m.Local {
+				h.parked.RLock()
+				defer h.parked.RUnlock()
+			}
 			raw, err := mc.conn.call(callCtx, method, nil)
 			if err != nil {
 				if !m.Local && fastRemote && callCtx.Err() != nil && ctx.Err() == nil {
@@ -1241,6 +1246,9 @@ func (h *Herdr) listWithStatus(ctx context.Context, method string, localOnly, pr
 					list = suffixIDs(list, m.ID)
 				}
 				err = json.Unmarshal(list, &items)
+				if m.Local && len(h.parked.ids) != 0 {
+					items = slices.DeleteFunc(items, h.parked.contains)
+				}
 			}
 			ch <- res{id: m.ID, items: items, err: err, shape: err != nil}
 		}(m)

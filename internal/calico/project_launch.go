@@ -39,7 +39,54 @@ type projectLaunchRequest struct {
 	Permission string `json:"permission"` // launchPermissions; "" = the agent's own setting
 	Prompt     string `json:"prompt"`
 	Early      bool   `json:"early"`
-	Warm       string `json:"warm,omitempty"` // this draft's Codex prewarm, never required
+	Warm       string `json:"warm,omitempty"` // this draft's prewarm, never required
+}
+
+// A tab supplies a random token per draft configuration. Match the project
+// and checked launch options too: a directory may resolve differently, or
+// the Hub's default effort change, while the person is writing.
+type launchDraft struct {
+	token, project string
+	scratch        bool
+}
+
+func (r projectLaunchRequest) launchDraft() launchDraft {
+	return launchDraft{r.Warm, r.Project, r.Cwd == ""}
+}
+
+// Prewarming never sends input, creates a scratch directory or reserves a
+// session. The first send rechecks the launch, even with a matching token.
+func (s *Server) superPrewarmProject(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		projectLaunchRequest
+		Cancel bool `json:"cancel"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	terminal := req.Kind == "claude" || req.Kind == "agy"
+	if req.Machine != "" || !(terminal || req.Kind == "codex") || !opIDRe.MatchString(req.Warm) || req.Prompt != "" || req.Title != "" {
+		writeJSON(w, 400, map[string]string{"error": "无效的预热请求"})
+		return
+	}
+	if req.Cancel {
+		writeJSON(w, 200, map[string]bool{"accepted": terminal && s.dropTerminal(req.Warm, nil)})
+		return
+	}
+	st, err := s.checkProjectLaunch(r.Context(), &req.projectLaunchRequest)
+	if err != nil || s.node || st.plugin != nil || s.native.ctx == nil {
+		writeJSON(w, 200, map[string]bool{"accepted": false})
+		return
+	}
+	launch := manualLaunch(st.canon, st.canon, nil, req.Model, req.Effort, st.perm, s.engineDefaultEfforts())
+	accepted := false
+	if terminal && !st.scratch {
+		accepted = s.prewarmTerminal(agentRun{canon: st.canon, cwd: st.cwd, perm: req.Permission, launch: launch, draft: req.launchDraft()})
+	} else if s.nativePersonal(st.canon, st.plugin) {
+		o := nativeCodexOptions{Cwd: st.cwd, Model: launch.model, Effort: launch.effort, Permission: req.Permission, draft: req.launchDraft()}
+		accepted = s.prewarmCodex(o)
+	}
+	writeJSON(w, 200, map[string]bool{"accepted": accepted})
 }
 
 // projectStart is a checked request: what starts where, and how it is filed.
@@ -53,6 +100,9 @@ type projectStart struct {
 	scratch bool     // no directory: a new one of its own, made where it starts
 	pref    string   // what its pick is kept under for the page's next session: a Magpie engine's id, else canon
 }
+
+// A unique name, never a reusable freeName: the record can't match another run.
+func newProjectRunName() string { return "ps-" + strings.ToLower(rand.Text()[:12]) }
 
 // superNewProjectSession starts the session, with its first message if any,
 // and records which project it belongs to. The title is optional (older pages
@@ -80,8 +130,7 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	// Its own random name, never a reusable freeName, so the record can't match another run.
-	name := "ps-" + strings.ToLower(rand.Text()[:12])
+	name := newProjectRunName()
 	id, err := s.reserveLaunch(newSessionKey(st.kind, "", req.Machine), name)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -97,7 +146,7 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 				log.Printf("remember launch model: %v", err)
 			}
 		}
-		if err := recordProjectLaunch(s.sup.db, sid, name, pane, st.kind, req.Machine, st.cwd, req.Title, req.Project, st.manual); err != nil {
+		if err := recordProjectLaunch(s.sup.db, sid, id.name, pane, st.kind, req.Machine, st.cwd, req.Title, req.Project, st.manual); err != nil {
 			return "会话已启动，但没能记下它所属的项目：" + err.Error()
 		}
 		return ""
@@ -117,8 +166,8 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		launch.flags = append(launch.flags, st.perm...)
 		run := agentRun{canon: st.canon, plugin: st.plugin, name: name, cwd: st.cwd, label: label, prompt: task, perm: req.Permission,
 			launch: launch, fresh: true, born: true, id: id, userPrompt: true}
-		if task != "" && st.canon == "codex" && req.Warm != "" {
-			run.draft = req.codexDraft()
+		if task != "" && opIDRe.MatchString(req.Warm) {
+			run.draft = req.launchDraft()
 		}
 		if !s.startPersonal(ctx, run, "", reply, started) {
 			s.runAgent(ctx, run, reply, started)

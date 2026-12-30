@@ -1,6 +1,6 @@
   // ── New personal session, from the sidebar's ＋ or a project page (which presets its project).
   // The picker asks only for a computer (when there is more than one) and an agent, then opens that
-  // agent's blank chat (#/new). A local Codex can prepare in the background. Only the first send
+  // agent's blank chat (#/new). Local Codex, Claude Code and AGY can prepare in the background. Only the first send
   // creates the session and delivers that message (POST /api/super/project-sessions/new, which files it too).
   // Drafts live in page memory per computer + agent (a quote for another project gets one beside it, ncFind):
   // text and files in ncComposer's scopes, settings in ncDrafts as { machine, kind, project, cwd, picked,
@@ -135,6 +135,7 @@
     for (const [key, d] of ncDrafts) {
       ncComposer?.take(key);
       ncRelease(d);
+      ncCancelWarm(d);
       ncDropFollowUp(d);
     }
     for (const o of ncTurns.values()) clearTimeout(o.timer);
@@ -257,19 +258,32 @@
   }
 
   const ncSettings = (d) => ({ project: d.project, kind: d.kind, machine: d.machine, cwd: d.cwd, model: d.model, effort: d.effort, permission: d.perm });
-  // The Hub holds this draft's connection for a minute. Renew only on activity,
-  // never send draft contents, and never wait for the reply to launch.
+  const NC_WARM_API = "/api/super/project-sessions/prewarm";
+  // A terminal holds a CLI process. Release it when the draft leaves the page,
+  // unless its first send is already taking it. The Hub also expires it on its own.
+  function ncCancelWarm(d) {
+    if (!d?.warm || d.kind === "codex" || d.busy) return;
+    api(NC_WARM_API, { body: { kind: d.kind, warm: d.warm.token, cancel: true }, local: true, keepalive: true }).catch(() => {});
+    d.warm = null;
+  }
+  addEventListener("pagehide", () => ncCancelWarm(ncDraft()));
+  // Renew only on activity, never send draft contents, and never wait to launch.
+  // Codex can prepare its connection before a scratch directory has a name.
   function ncWarm() {
     const d = view === "new" && ncDraft();
-    if (!d?.inited || d.busy || d.machine || d.kind !== "codex") return;
+    if (!d?.inited || d.busy || d.machine) return;
+    if (d.kind !== "codex" && (!d.cwd || !["claude", "agy"].includes(d.kind))) return ncCancelWarm(d);
     const body = ncSettings(d), key = JSON.stringify(body), at = Date.now();
     const prev = d.warm?.key === key ? d.warm : null;
     if (prev && at - prev.at < 30000) return;
+    if (!prev) ncCancelWarm(d);
     d.warm = { key, at, token: prev?.token || newOpId() };
-    api("/api/super/project-sessions/prewarm", { body: { ...body, warm: d.warm.token }, local: true }).catch(() => {});
+    api(NC_WARM_API, { body: { ...body, warm: d.warm.token }, local: true }).catch(() => {});
   }
   // Let a series of settings changes settle before preparing another thread.
   function ncWarmChanged() {
+    const d = ncDraft();
+    if (d?.warm && d.warm.key !== JSON.stringify(ncSettings(d))) ncCancelWarm(d);
     clearTimeout(nc.warmTimer);
     nc.warmTimer = setTimeout(ncWarm, 200);
   }
@@ -314,6 +328,7 @@
   // The composer shows the open draft, and none off this page (02 route calls this on every route).
   function ncSyncScope() {
     if (!ncComposer) return;
+    for (const d of ncDrafts.values()) if (view !== "new" || d !== ncDraft()) ncCancelWarm(d);
     ncComposer.syncScope();
     ncIn().syncMode?.();
   }
@@ -693,6 +708,7 @@
     if (ncDraft() !== d) return;
     const taken = ncComposer?.take(nc.key);
     $("#nc-composer")?._revokeFiles?.(taken?.files);
+    ncCancelWarm(d);
     ncDropFollowUp(d);
     ncDrafts.delete(nc.key);
     nc.key = "";

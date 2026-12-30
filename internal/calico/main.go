@@ -283,6 +283,7 @@ func serve() {
 	if watchPID > 1 {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
+	srv.reapPrewarms(ctx)
 	go sup.Run(ctx)
 	go srv.broadcaster().serve(ctx, srv)
 	go srv.watchEndings(ctx)

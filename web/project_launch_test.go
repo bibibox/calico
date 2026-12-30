@@ -288,11 +288,17 @@ await tick();
 change("nc-cwd", "~/x-fix"); // the field as shown goes as written: the Hub reads ~ as this computer's home
 await tick();
 
+const prewarms = () => calls.api.filter((c) => c.path === "/api/super/project-sessions/prewarm").map((c) => c.opts.body);
+assert(!prewarms().length, "no terminal for a scratch folder, no prewarm while directory changes settle");
+$("#nc-input").on.input();
+const preparedClaude = prewarms()[0];
+assert(preparedClaude.warm && preparedClaude.kind === "claude" && preparedClaude.cwd === "~/x-fix" && !("prompt" in preparedClaude), "prepare Claude in the final directory");
+
 // The first send: once, early for a local Claude Code, the contract body; locked while it starts.
 let p = submit("修一下登录");
 await tick();
 assert(starts() === 1 && calls.early[0].url === "/api/super/project-sessions/new" && calls.early[0].opts.local === true && calls.early[0].opts.echo === true, "one early start on this hub, its first message shown at once");
-assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "high", permission: "bypassPermissions", prompt: "修一下登录" }), "contract body");
+assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "high", permission: "bypassPermissions", warm: preparedClaude.warm, prompt: "修一下登录" }), "contract body");
 assert(view === "pane" && launchingPanes.has(current) && ncTurns.get(current).msg.text === "修一下登录" && $("#nc-model").disabled && $("#nc-discard").disabled && $("#nc-cite").disabled && bound.opts.beforeSend() === false, "no second start while it starts");
 const localPane = current;
 pending.pop().res({ pane_id: "w1:p1", sid: "s1", binding: "run1", starting: true });
@@ -352,9 +358,22 @@ assert(JSON.stringify(calls.putBack) === JSON.stringify([["sid:s2", "看看日�
 // Refused before a pane: the draft and its settings stay, unlocked; failed with a pane: it goes there.
 pickOn("", "agy");
 await enter();
+assert(prewarms().every((x) => x.kind === "claude" && !x.machine && (x.cancel || x.cwd)), "no remote, scratch or unrelated prewarm");
+ncStart("", "agy", "p1");
+const projectWarm = prewarms().at(-1);
+ncStart("", "agy", ""); // sidebar ＋ reuses the empty draft for a project without a directory
+assert(projectWarm.cwd === "/u/me/app" && prewarms().at(-1).cancel && prewarms().at(-1).warm === projectWarm.warm, "release AGY on switching to a scratch folder");
+change("nc-cwd", "~/app");
+$("#nc-input").on.input();
+const preparedAgy = prewarms().at(-1);
+assert(preparedAgy.kind === "agy" && preparedAgy.warm && !("prompt" in preparedAgy), "prepare AGY with no draft contents");
 change("nc-perm", "bypass");
+assert(prewarms().at(-1).cancel && prewarms().at(-1).warm === preparedAgy.warm, "release the process with the old permissions");
+$("#nc-input").on.input();
+const nextAgy = prewarms().at(-1);
 p = submit("改个配置");
 await tick();
+assert(nextAgy.warm !== preparedAgy.warm && pending.at(-1).opts.body.warm === nextAgy.warm && !prewarms().at(-1).cancel, "claim only the latest AGY process");
 pending.pop().rej(Object.assign(new Error("目录不存在"), { status: 409, data: { error: "目录不存在" } }));
 const threw = await p;
 assert(view === "pane" && ncTurns.get(current).msg.text === "改个配置" && $("#launch-notice").innerHTML.includes("目录不存在"), "refusal stays in the chat with the first message and reason");
@@ -373,8 +392,8 @@ assert(location.hash === "#/p/w3%3Ap1" && starts() === before + 1, "a pane came 
 // The same-tab bug: a send makes the Hub keep its pick; picking that agent again asks again and waits
 // for that answer instead of an earlier one. Sent before it lands, the draft holds what it was sent
 // with and goes once with what lands; another draft opened meanwhile keeps its own catalog and values.
-const warmed = () => calls.api.filter((c) => c.path === "/api/super/project-sessions/prewarm").map((c) => c.opts.body);
-assert(!warmed().length, "no prewarm for other agents or machines");
+const warmed = () => prewarms().filter((x) => x.kind === "codex");
+assert(!warmed().length, "no prewarm for Codex on a remote machine");
 pickOn("", "codex");
 await enter();
 const firstWarm = warmed()[0];

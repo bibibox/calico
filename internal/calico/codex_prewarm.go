@@ -3,23 +3,10 @@ package calico
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
 )
-
-// A tab supplies a random token per draft configuration. Match the project
-// and checked launch options too: a directory may resolve differently, or
-// the Hub's default effort change, while the person is writing.
-type codexDraft struct {
-	token, project string
-	scratch        bool
-}
-
-func (r projectLaunchRequest) codexDraft() codexDraft {
-	return codexDraft{r.Warm, r.Project, r.Cwd == ""}
-}
 
 type codexPrewarms struct {
 	sync.Mutex
@@ -34,27 +21,6 @@ type codexPrewarm struct {
 	follow *codexFollow
 	reply  nativeCodexReply
 	layers []string
-}
-
-// No sid, scratch directory, project record or message until the normal
-// launch. The page never has to await this answer, even on a fast first send.
-func (s *Server) superPrewarmCodex(w http.ResponseWriter, r *http.Request) {
-	var req projectLaunchRequest
-	if !decode(w, r, &req) {
-		return
-	}
-	if req.Machine != "" || req.Kind != "codex" || !opIDRe.MatchString(req.Warm) || req.Prompt != "" || req.Title != "" {
-		writeJSON(w, 400, map[string]string{"error": "无效的预热请求"})
-		return
-	}
-	st, err := s.checkProjectLaunch(r.Context(), &req)
-	if err != nil || s.node || !s.nativePersonal(st.canon, st.plugin) {
-		writeJSON(w, 200, map[string]bool{"accepted": false})
-		return
-	}
-	launch := manualLaunch(st.canon, st.canon, nil, req.Model, req.Effort, nil, s.engineDefaultEfforts())
-	o := nativeCodexOptions{Cwd: st.cwd, Model: launch.model, Effort: launch.effort, Permission: req.Permission, draft: req.codexDraft()}
-	writeJSON(w, 200, map[string]bool{"accepted": s.prewarmCodex(o)})
 }
 
 func (s *Server) prewarmCodex(o nativeCodexOptions) bool {

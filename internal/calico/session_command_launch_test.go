@@ -319,6 +319,7 @@ func TestResumeSendAgyPermission(t *testing.T) {
 	for _, keep := range []bool{true, false} {
 		t.Run(map[bool]string{true: "keep", false: "clear"}[keep], func(t *testing.T) {
 			h, f := sessionCommandHub(t)
+			t.Cleanup(func() { forgetAgySession("w1:p1") })
 			fakeAgentBins(t, "agy")
 			e := &Ended{Kind: "agy", Session: actionsTestSession, Cwd: h.dir, CalicoBorn: true, Reason: "off_duty", Perm: offDutyPerm("agy", "auto"), Ended: time.Now()}
 			h.srv.remember(e)

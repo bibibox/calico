@@ -35,19 +35,20 @@ import (
 )
 
 type Server struct {
-	personal personalRuns
-	native   nativeCodex
-	seen     seenPanes // panes you have opened here since they finished
-	talk     talkCache // when sessions last talked (session_talk.go)
-	herdr    *Herdr
-	token    string
-	home     string
-	web      fs.FS
-	sup      *Super
-	auths    *Auth // hub only: paired devices and computers
-	node     bool  // serving the node API inside a tunnel (no auth, no super)
-	isolated bool  // isolated/ephemeral mode (--isolated / CALICO_ISOLATED)
-	adoptDB  bool  // adopt herd.db from a different CALICO_HOME or HERDR_SOCKET_PATH (--adopt / CALICO_ADOPT_DB)
+	personal  personalRuns
+	native    nativeCodex
+	terminals terminalPrewarms
+	seen      seenPanes // panes you have opened here since they finished
+	talk      talkCache // when sessions last talked (session_talk.go)
+	herdr     *Herdr
+	token     string
+	home      string
+	web       fs.FS
+	sup       *Super
+	auths     *Auth // hub only: paired devices and computers
+	node      bool  // serving the node API inside a tunnel (no auth, no super)
+	isolated  bool  // isolated/ephemeral mode (--isolated / CALICO_ISOLATED)
+	adoptDB   bool  // adopt herd.db from a different CALICO_HOME or HERDR_SOCKET_PATH (--adopt / CALICO_ADOPT_DB)
 
 	port       int               // hub only: listening port, for addresses
 	listenIP   net.IP            // hub only: bound socket IP (nil or :: = dual-stack wildcard; 0.0.0.0 = IPv4-only wildcard; specific IP = bound-only)
@@ -1743,10 +1744,10 @@ type agentRun struct {
 	canon            string
 	plugin           *AgentPluginSpec // a local standalone plugin
 	name, cwd, label string
-	prompt           string     // first task, if any
-	userPrompt       bool       // direct personal input; a task proposed through MCP keeps agent.prompt
-	perm             string     // permission mode picked for it, its flags in launch.flags
-	draft            codexDraft // only the new-session page can offer a prepared Codex connection
+	prompt           string      // first task, if any
+	userPrompt       bool        // direct personal input; a task proposed through MCP keeps agent.prompt
+	perm             string      // permission mode picked for it, its flags in launch.flags
+	draft            launchDraft // only the new-session page can offer a prepared launch
 	launch           agentLaunchPlan
 	fresh, born      bool
 	fork             *Ended                 // a fork Calico made it reopens: it must run and write it before anything is sent (forkLaunchCheck)
@@ -2190,6 +2191,11 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 			return paneID, wsID, false, err
 		}
 	}
+	if run := anchor.run; run != nil && run.draft.token != "" && (herdrKind == "claude" || herdrKind == "agy") {
+		if p := s.takeTerminal(ctx, run); p != nil {
+			return p.Pane, p.WorkspaceID, false, nil
+		}
+	}
 	launchArgs := append([]string(nil), args...)
 	if herdrKind == "claude" && !hasClaudeSessionFlag(launchArgs) {
 		// Pin fresh Claude Code sessions to an explicit UUID so concurrent
@@ -2226,21 +2232,15 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		run.agyInput = true
 	}
 	if machine == "" && herdrKind == "claude" {
-		var tools []string
-		if anchor.born { // a personal session: no router, worker or takeover
-			if tools, err = s.claudeToolArgs(launchArgs, true); err != nil {
-				return "", "", false, err
-			}
-		}
+		var in *claudeLaunchInput
 		if first && claudeStdinPrompt(initialPrompt) {
-			if run.stdin = newClaudeLaunchInput(); run.stdin != nil {
-				ctx, env = claudeToolsEnv(ctx, env, tools, run.stdin.dir)
-			}
+			in = newClaudeLaunchInput()
+			run.stdin = in
 		}
-		if launchArgs, err = s.claudeSettingsArgs(ctx, launchArgs, cwd, (anchor.born || anchor.statusLine) && !s.node); err != nil {
+		launchArgs, env, err = s.nativeClaudeLaunch(ctx, launchArgs, cwd, env, anchor.born, anchor.statusLine, in)
+		if err != nil {
 			return "", "", false, err
 		}
-		launchArgs = append(launchArgs, tools...)
 	}
 	if herdrKind == "codex" {
 		launchArgs = withCodexNoUpdateCheck(launchArgs)
