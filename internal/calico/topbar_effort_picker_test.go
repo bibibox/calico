@@ -29,7 +29,7 @@ assert.ok(appSrc.includes("effortsFor(info, kindKey, checkedId)"), "effort choic
 assert.ok(/chpPickEffort\(pickEff\.dataset\.pickEffort \|\| ""\)/.test(appSrc), "click delegation must route data-pick-effort to chpPickEffort");
 assert.ok(appSrc.includes("router_effort: next"), "effort save must POST router_effort through /api/super/settings");
 assert.ok(cssSrc.includes(".chp-pop .pop-sec-effort"), "effort section must have popover-scoped CSS");
-assert.ok(cssSrc.includes(':is(.chp-pop, .nc-runs) .eff-opt[aria-pressed="true"]'), "selected effort pill must have a pressed style");
+assert.ok(cssSrc.includes('.chp-pop .eff-opt[aria-pressed="true"]'), "selected effort pill must have a pressed style");
 
 // ─── 2. Runtime harness over the real bundled app ────────────────────
 function makeClassList() {
@@ -232,7 +232,7 @@ for (const val of ["", "low", "medium", "high", "xhigh", "max"]) {
 }
 assert.ok(html.includes('aria-pressed="true" data-pick-effort="medium"'), "saved router_effort is highlighted");
 assert.ok(html.includes('aria-pressed="false" data-pick-effort=""'), "default pill is not highlighted when an effort is saved");
-assert.ok(html.includes(">高<") && html.includes(">默认<"), "effort labels use EFFORT_LABEL/i18n copy");
+assert.ok(html.includes(">high<") && html.includes(">默认<"), "efforts read as the engine gives them");
 
 // Empty router_effort highlights 默认; an effort unsupported by the current model
 // also falls back to 默认 instead of leaving nothing pressed.
@@ -629,7 +629,7 @@ async function runSuite(label, appSrc) {
   assert.equal(T.getRouter().kind, "codex");
   assert.equal(T.getRouter().model, "gpt-5.4");
   assert.equal(T.getRouter().effort, "low", label + ": local router state adopts switched effort");
-  assert.equal(getEl("#calico-head-effort").textContent, "· 低", label + ": topbar head reflects new effort immediately");
+  assert.equal(getEl("#calico-head-effort").textContent, "· low", label + ": topbar head reflects new effort immediately");
 
   // 6) Explicitly picking 默认 ("") in preview sends effort_explicit: true and clears prior effort even when backend omits router_effort (omitempty).
   currentSettings = { router_kind: "claude", router_model: "claude-opus-4-6", router_effort: "high" };

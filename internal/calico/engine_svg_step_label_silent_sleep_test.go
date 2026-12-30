@@ -44,7 +44,7 @@ const i18nSrc = fs.readFileSync(path.resolve("web/i18n.js"), "utf8");
 {
   assert.ok(/<div[^>]*id="nc-runs"[^>]*><\/div>/.test(htmlSrc), "web/index.html must keep #nc-runs empty for 07g to fill");
   assert.ok(appSrc.includes("const ncGlyph = (kind, machine) => (NC_KINDS.includes(kind) ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph(\"claude\") : pluginGlyph("), "web/app.js new-session icons must come from engineGlyph / pluginGlyph");
-  assert.ok(appSrc.includes('">${ncGlyph(k, machine)}</button>'), "web/app.js agent buttons must use ncGlyph");
+  assert.ok(appSrc.includes('">${ncGlyph(k, d.machine)}<span>'), "web/app.js agent buttons must use ncGlyph");
 }
 
 // 3) Bilingual i18n keys for worker.todoStepRatio

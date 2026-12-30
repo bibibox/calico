@@ -513,10 +513,11 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 #nc-composer textarea { min-height: 76px; }
 #nc-composer .cbar { gap: 2px; }
 #nc-composer .cm-input .cm-editor { min-height: 76px; }
-.nc-run-btn small { flex: none; color: var(--fg-3); font-size: inherit; }
 .nc-warn { flex: none; width: 14px; height: 14px; }
 .pick:not(.is-risky) > .nc-warn { display: none; }
 .pick.chip.is-risky, .pick.chip.is-risky:hover { color: var(--danger-fg); }
+/* In a composer's bar, a session's too, a long name gives way before an effort does. */
+:is(#nc-cite, #nc-effort, #d-run-effort, #x-run-effort) + .pick { flex: none; }
 .nc-ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 8px 6px 0; }
 .nc-ctx .pick.chip, #nc-cwd { height: 30px; }
 .nc-ctx .pick.chip { gap: 5px; padding: 0 8px; }
@@ -530,36 +531,33 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 #nc-cwd::placeholder { color: var(--fg-3); }
 #nc-cwd:hover, #nc-cwd:focus { background: var(--bg-2); color: var(--fg); }
 
-/* Its agent, model and effort (07g's ncDrawRuns): the agents down the left, the open one's models beside them. */
+/* Its agent and model (07g's ncDrawRuns): the agents down the left, the open one's models beside them. */
 .nc-runs {
-  position: fixed; inset: auto; margin: 0; padding: 0; width: 372px; max-height: 440px; overflow: hidden;
+  position: fixed; inset: auto; margin: 0; padding: 0; width: 396px; height: 440px; overflow: hidden;
   border: 1px solid var(--float-edge, var(--line-2)); border-radius: 14px; box-shadow: var(--float-shadow, var(--shadow-lg));
   background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg)); font-size: 13px;
 }
 .nc-runs:popover-open { display: flex; animation: pick-in .12s ease-out; }
-.nc-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-right: 1px solid var(--float-rule, var(--line)); overflow-y: auto; scrollbar-width: none; }
-.nc-rail button { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fg-2); cursor: pointer; }
+.nc-rail { flex: none; display: flex; flex-direction: column; gap: 4px; width: 80px; padding: 8px; border-right: 1px solid var(--float-rule, var(--line)); overflow-y: auto; scrollbar-width: none; }
+.nc-rail button { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 52px; padding: 0 1px; border: 0; border-radius: 10px; background: none; color: var(--fg-2); cursor: pointer; }
 .nc-rail :is(svg, img) { display: block; width: 19px; height: 19px; }
+.nc-rail span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; }
 .nc-rail button:hover { background: var(--st-tint); color: var(--fg); }
 .nc-rail button[aria-pressed="true"] { background: var(--float-on, var(--st-tint-strong)); color: var(--float-act, var(--fg)); }
 .nc-rail button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
 .nc-run { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.nc-models { flex: 1; min-height: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.nc-models h3 { margin: 0; padding: 4px 10px 6px; font-size: 13px; font-weight: 600; }
-.nc-models h4 { margin: 0; padding: 10px 10px 4px; font-size: 12px; font-weight: 400; color: var(--float-muted, var(--fg-3)); }
+.nc-run h3 { flex: none; margin: 0; padding: 11px 18px 3px; font-size: 13px; line-height: 20px; font-weight: 600; }
+.nc-models { flex: 1; min-height: 0; padding: 4px 8px 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .nc-models p { margin: 0; padding: 6px 10px 10px; color: var(--float-muted, var(--fg-2)); }
 .nc-models .po { min-block-size: 34px; }
-.nc-effort { flex: none; padding: 8px; border-top: 1px solid var(--float-rule, var(--line)); }
-.nc-effort > span { display: block; padding: 0 10px 4px; font-size: 12px; color: var(--float-muted, var(--fg-3)); }
 @media (max-width: 760px) {
-  .nc-runs { inset: auto 0 0; width: 100%; max-width: none; max-height: min(72dvh, calc(var(--vh) - 20px)); padding-bottom: env(safe-area-inset-bottom); border-width: 1px 0 0; border-radius: 18px 18px 0 0; }
+  .nc-runs { inset: auto 0 0; width: 100%; max-width: none; height: min(72dvh, calc(var(--vh) - 20px)); max-height: none; padding-bottom: env(safe-area-inset-bottom); border-width: 1px 0 0; border-radius: 18px 18px 0 0; }
   .nc-runs:popover-open { animation: pick-up .24s cubic-bezier(.32, .72, 0, 1); }
   /* The page's own, not ::backdrop, which lets a tap through to the button under it. */
   #v-new:has(> .nc-runs:popover-open)::after { content: ""; position: absolute; inset: 0; z-index: 2; background: rgba(0, 0, 0, .28); }
   #v-new { padding-top: calc(env(safe-area-inset-top) + 44px); } /* the way back stands clear of a long draft */
-  .nc-rail button { width: 46px; height: 46px; }
+  .nc-rail button { height: 58px; }
   .nc-models .po { min-block-size: 44px; font-size: 15px; }
-  .nc-effort .eff-opt { min-height: 40px; font-size: 13px; }
   .nc-ctx .pick.chip, #nc-cwd { height: 36px; }
 }
 .nc-error:empty { display: none; }

@@ -345,11 +345,11 @@ assert.equal(T.getState().chpPopSig, sigBeforeProgClose, "closeCalicoHeadPop pre
 pop.showPopover();
 pop.dispatch("beforetoggle", { newState: "open" });
 pop.dispatch("toggle", { newState: "open" });
-// One model from two sources reads the same by name: its second line tells them apart.
-T.setModels([{ id: "zhipu/glm-5", label: "[Zhipu] GLM-5" }, { id: "volc/glm-5", label: "[Volc] GLM-5" }, { id: "volc/kimi-k3", label: "[Volc] Kimi K3" }]);
+// Each by the name it is given. Two of one name: their second line tells them apart.
+T.setModels([{ id: "zhipu/glm-5", label: "GLM-5" }, { id: "volc/glm-5", label: "GLM-5" }, { id: "volc/kimi-k3", label: "[Volc] Kimi K3" }]);
 T.renderCalicoHeadPop();
 assert.deepEqual([...pop.innerHTML.matchAll(/model-opt-name">([^<]*)<\/span>(?:<span class="model-opt-sub">([^<]*))?/g)].slice(1, 4).map((m) => [m[1], m[2]]),
-  [["GLM-5", "zhipu/glm-5"], ["GLM-5", "volc/glm-5"], ["Kimi K3", "kimi-k3"]]);
+  [["GLM-5", "zhipu/glm-5"], ["GLM-5", "volc/glm-5"], ["[Volc] Kimi K3", "kimi-k3"]]);
 const drawn = [];
 pop.children = ["head", "models", "effort", "ctx", "maint"].map((name) => ({ set outerHTML(html) { drawn.push([name, html]); } }));
 const router = { kind: "claude", model: "claude-sonnet-4-5", alive: true, status: "idle", context: 25, rotate_at: 80 };

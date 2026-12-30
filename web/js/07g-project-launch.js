@@ -1,6 +1,6 @@
   // ── New personal session, from the sidebar's ＋ or a project's (which files it there).
-  // ＋ opens a blank chat (#/new) at once, on the agent last sent to. One panel in its composer switches the agent, its
-  // model and effort (ncDrawRuns); the row under it the computer, project, folder and branch. The words stay throughout.
+  // ＋ opens a blank chat (#/new) at once, on the agent last sent to. A panel in its composer switches the agent and its
+  // model (ncDrawRuns), picks beside it the effort and permission; the row under it the computer, project, folder and branch. The words stay throughout.
   // Local Codex, Claude Code and AGY can prepare in the background. Only the first send
   // creates the session and delivers that message (POST /api/super/project-sessions/new, which files it too).
   // Drafts live in page memory, each project's ＋ finding its own unsent one (ncFind): text and files in ncComposer's
@@ -8,7 +8,7 @@
   // prefs name one (ncChoose). carry: a quote that joins the text once it shows (ncCarry). cwd: as sent, which the Hub
   // reads as written for that computer ("~" its home), "" a new folder of its own; picked: the person chose it, else it
   // follows the project there (autoFor: the computer and project it was filled in for). from: the computer it moved from,
-  // where a file known by its path alone still is. An agent's catalog (infos),
+  // where a file known by its path alone still is. An agent's catalog (info),
   // modes (perms) and start model / effort come once per draft, when ready settles (ncPrepare); runs: what was picked
   // for the draft's other agents, last: the agent it had on each computer. The permission mode starts at the agent's own each time, named where known (own,
   // ncOwnPerm), Codex's at ncPermStart. busy: a send holds its settings.
@@ -38,7 +38,7 @@
   const nc = { key: "", seq: 0, bSeq: 0 };
   let ncComposer = null, ncInput = null;
   const ncNew = (over) => ({ machine: "", kind: "", any: false, project: "", cwd: "", picked: false, autoFor: null, model: "", effort: "", perm: "",
-    infos: {}, acts: NO_ACTS, perms: [], runs: {}, last: {}, inited: false, busy: false, opening: "", carry: "", ...over });
+    acts: NO_ACTS, perms: [], runs: {}, last: {}, inited: false, busy: false, opening: "", carry: "", ...over });
   function ncDraft() { return ncDrafts.get(nc.key) || null; }
   const ncShown = (d) => view === "new" && ncDraft() === d;
   const ncIn = () => ncInput || $("#nc-input");
@@ -68,11 +68,11 @@
     if (machine === null || ncMachines().some((m) => m.id === machine)) return "";
     return tx("ext.continueOffline", "{machine} 现在不在线，连上后才能继续。", { machine: projMachines().find((m) => m.id === machine)?.name || machine });
   }
-  // The agents a computer can start, by kind: its built-in ones and installed plugins, and Claude Code's other Magpies here.
+  // The agents a computer can start, by kind: its built-in ones, Claude Code's other Magpies here beside it, and its
+  // installed plugins.
   function ncAgents(machine) {
-    return [...NC_KINDS.filter((k) => builtinAgentOn(k, machine)),
-      ...standalonePluginsFor(machine).filter((p) => p.installed && !NC_KINDS.includes(p.id)).map((p) => p.id),
-      ...(machine || !builtinAgentOn("claude", "") ? [] : ncEngines.map((e) => e.id))];
+    return [...NC_KINDS.filter((k) => builtinAgentOn(k, machine)).flatMap((k) => (k === "claude" && !machine ? [k, ...ncEngines.map((e) => e.id)] : k)),
+      ...standalonePluginsFor(machine).filter((p) => p.installed && !NC_KINDS.includes(p.id)).map((p) => p.id)];
   }
 
   // at: a project's ＋ (07f), by its tree id; fromProject alone: the open project page's button (07e). The plain ＋ has neither.
@@ -170,7 +170,7 @@
     const info = await (asked || catalog());
     if (d.seq !== seq) return d.ready;
     const acts = d.acts = prefs?.actions?.[d.machine]?.[d.kind] || NO_ACTS;
-    d.info = d.infos[d.kind] = info && typeof info === "object" ? info : {};
+    d.info = info && typeof info === "object" ? info : {};
     d.perms = Array.isArray(acts.permissions) ? acts.permissions : [];
     const pick = { ...models().find((x) => x.machine === d.machine && x.kind === d.kind), ...picked };
     d.perm = picked.permission ?? ncPermStart(d);
@@ -202,20 +202,20 @@
   // On another computer the folder is the project's there; a picked one stays behind.
   function ncPlace(d, machine, kind) {
     if (machine !== d.machine) {
-      Object.assign(d, { from: d.from ?? d.machine, infos: {}, cwd: "", picked: false, autoFor: null });
+      Object.assign(d, { from: d.from ?? d.machine, cwd: "", picked: false, autoFor: null });
       if (ncShown(d)) $("#nc-cwd")._dir?.close(); // open on the other one's folders
     }
     Object.assign(d, { machine, kind });
   }
   // Another agent for d ("": ncChoose's), here or on another computer, with what this draft had it at before. Claude Code
   // keeps its permission mode whichever Magpie it goes through.
-  function ncUse(d, machine, kind, model) {
+  function ncUse(d, machine, kind) {
     if (d.busy || (machine === d.machine && kind === d.kind)) return;
     ncCancelWarm(d);
     const same = machine === d.machine && ncMain(machine, kind) === ncMain(d.machine, d.kind), at = machine + "\n" + kind;
     d.last[d.machine] = d.kind;
     if (d.inited) d.runs[d.machine + "\n" + d.kind] = { model: d.model, effort: d.effort, permission: d.perm };
-    const picked = { ...d.runs[at], ...(model === undefined ? {} : { model }), ...(same && d.inited ? { permission: d.perm } : {}) };
+    const picked = { ...d.runs[at], ...(same && d.inited ? { permission: d.perm } : {}) };
     ncPlace(d, machine, kind);
     Object.assign(d, { any: false, model: "", effort: "", perm: "", own: "", ownSeq: (d.ownSeq || 0) + 1, acts: NO_ACTS, perms: [], inited: false });
     d.ready = ncPrepare(d, picked);
@@ -412,58 +412,62 @@
     ncShowCwd(d);
     ncBranch();
   }
-  // The agent, its model and effort as one button, and the panel it opens (#nc-runs): the agents down the left, the open
-  // one's models beside them, its efforts below. Claude Code lists each Magpie's models under that Magpie's name.
+  // The agent and its model as one button, and the panel it opens (#nc-runs): the agents down the left by name, the open one's
+  // models beside them. Its effort is a pick of its own, there while the model takes one.
   const ncRunsOpen = () => !!$("#nc-runs")?.matches?.(":popover-open");
-  const ncVia = (d) => ncEngine(d.machine, d.kind)?.label.replace(/^Claude Code · /, "") || "";
-  const ncEfforts = (d) => (d.inited && d.acts.effort ? effortsFor(d.info, d.kind, d.model) : []);
+  // Claude Code through another Magpie goes by that Magpie's name.
+  const ncVia = (machine, kind) => ncEngine(machine, kind)?.label.replace(/^Claude Code · /, "") || "";
+  const ncShort = (machine, kind) => ncVia(machine, kind) || (kind === "claude" ? "Claude" : ncLabel(kind, machine));
   function ncFillRun() {
-    const d = ncDraft(), btn = $("#nc-run");
+    const d = ncDraft(), btn = $("#nc-run"), eSel = $("#nc-effort");
     if (!d) return;
-    const effs = ncEfforts(d);
+    const { effs, html } = d.inited && d.acts.effort ? launchEffortOptions(d.info, d.kind, d.model) : { effs: [], html: "" };
     if (!effs.includes(d.effort)) d.effort = "";
+    eSel.innerHTML = html;
+    eSel.value = d.effort;
+    eSel.hidden = !effs.length;
+    eSel.disabled = eSel.hidden || d.busy;
+    if (eSel.hidden && pickOpen === eSel) closePick();
+    syncPick(eSel);
     const model = d.inited && d.acts.model && launchModelChoices(d.info).find((m) => m.id === d.model), agent = ncLabel(d.kind, d.machine);
-    const name = !d.inited ? tx("nc.loading", "读取中…") : !d.kind ? tx("nc.noAgent", "没有可用的 Agent") : model ? [model.short || model.name, ncVia(d)].filter(Boolean).join(" · ") : agent;
-    const eff = d.effort || (effs.includes(d.info?.default_effort) ? d.info.default_effort : ""), effort = eff && (EFFORT_LABEL[eff] || eff);
-    setHTML(btn, `<span class="pv">${d.kind ? `<span class="pi" aria-hidden="true">${ncGlyph(d.kind, d.machine)}</span>` : ""}<span class="pt">${esc(name)}</span>${effort ? `<small>${esc(effort)}</small>` : ""}</span>`
+    const name = !d.inited ? tx("nc.loading", "读取中…") : !d.kind ? tx("nc.noAgent", "没有可用的 Agent") : model ? [model.short || model.name, ncVia(d.machine, d.kind)].filter(Boolean).join(" · ") : agent;
+    setHTML(btn, `<span class="pv">${d.kind ? `<span class="pi" aria-hidden="true">${ncGlyph(d.kind, d.machine)}</span>` : ""}<span class="pt">${esc(name)}</span></span>`
       + '<svg class="pc" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>');
-    btn.title = tx("nc.runTitle", "Agent、模型和思考强度");
-    btn.setAttribute("aria-label", [btn.title, d.kind && agent, name !== agent && name, effort].filter(Boolean).join(" · "));
+    btn.title = [tx("nc.runTitle", "Agent 和模型"), d.kind && agent, name !== agent && name].filter(Boolean).join(" · ");
+    btn.setAttribute("aria-label", btn.title);
     btn.disabled = d.busy;
     if (ncRunsOpen()) ncDrawRuns();
   }
   function ncDrawRuns() {
-    const d = ncDraft(), pop = $("#nc-runs"), { infos, machine } = d || {};
+    const d = ncDraft(), pop = $("#nc-runs");
     if (!d) return;
-    const agents = ncAgents(machine), mains = agents.filter((k) => ncMain(machine, k) === k), main = ncMain(machine, d.kind), effs = ncEfforts(d);
-    const models = (k) => {
-      if (!(k in infos)) {
-        infos[k] = null;
-        modelsFor(k, machine).catch(() => null).then((info) => { infos[k] ||= info || {}; if (ncShown(d) && d.infos === infos && ncRunsOpen()) ncDrawRuns(); });
-      }
-      if (!d.inited || !infos[k]) return `<p>${esc(tx("nc.loading", "读取中…"))}</p>`;
-      if (!d.acts.model) return `<p>${esc(tx("nc.ownModel", "用哪个模型由它自己的设置决定"))}</p>`;
-      return launchModelChoices(infos[k]).map((m) => {
-        const on = k === d.kind && m.id === d.model;
-        return `<button type="button" class="po${on ? " on" : ""}" data-run-kind="${esc(k)}" data-run-model="${esc(m.id)}" aria-pressed="${on}" title="${esc(m.sub)}"${on ? " autofocus" : ""}><span class="pl"><span>${esc(m.name)}</span></span>`
-          + '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></button>';
-      }).join("");
-    };
-    const html = (mains.length > 1 ? `<div class="nc-rail" role="group" aria-label="Agent">${mains.map((k) => `<button type="button" data-run-agent="${esc(k)}" aria-pressed="${k === main}" aria-label="${esc(ncLabel(k, machine))}" title="${esc(ncLabel(k, machine))}">${ncGlyph(k, machine)}</button>`).join("")}</div>` : "")
-      + `<div class="nc-run"><div class="nc-models">${!mains.length ? `<p>${esc(tx("launch.noInstalled", "这台电脑暂未检测到已安装的独立 Agent。"))}</p>` : !d.kind ? `<p>${esc(tx("nc.loading", "读取中…"))}</p>`
-        : `<h3>${esc(ncLabel(main, machine))}</h3>` + models(main) + agents.filter((k) => k !== main && ncMain(machine, k) === main).map((k) => `<h4>${esc(ncVia({ machine, kind: k }))}</h4>` + models(k)).join("")}</div>`
-      + (effs.length ? `<div class="nc-effort"><span>${esc(tx("effort.title", "思考强度"))}</span><div class="eff-seg" role="group" aria-label="${esc(tx("effort.title", "思考强度"))}">${["", ...effs].map((e) =>
-        `<button type="button" class="eff-opt" data-run-effort="${esc(e)}" aria-pressed="${e === d.effort}">${esc(e ? EFFORT_LABEL[e] || e : tx("common.default", "默认"))}</button>`).join("")}</div></div>` : "") + "</div>";
-    // Drawn again, the button in hand and the place in the list stay.
-    const id = (b) => JSON.stringify(b.dataset), at = pop.contains(document.activeElement) && id(document.activeElement), top = pop.querySelector(".nc-models")?.scrollTop;
+    const agents = ncAgents(d.machine), models = () => launchModelChoices(d.info).map((m) => {
+      const on = m.id === d.model;
+      return `<button type="button" class="po${on ? " on" : ""}" data-run-model="${esc(m.id)}" aria-pressed="${on}" title="${esc([m.name, m.sub].filter(Boolean).join(" · "))}"${on ? " autofocus" : ""}><span class="pl"><span>${esc(m.name)}</span></span>`
+        + '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></button>';
+    }).join("");
+    const html = (agents.length > 1 ? `<div class="nc-rail" role="group" aria-label="Agent">${agents.map((k) =>
+      `<button type="button" data-run-agent="${esc(k)}" aria-pressed="${k === d.kind}" aria-label="${esc(ncLabel(k, d.machine))}" title="${esc(ncLabel(k, d.machine))}">${ncGlyph(k, d.machine)}<span>${esc(ncShort(d.machine, k))}</span></button>`).join("")}</div>` : "")
+      + `<div class="nc-run">${d.kind ? `<h3>${esc(ncLabel(d.kind, d.machine))}</h3>` : ""}<div class="nc-models">${!agents.length ? `<p>${esc(tx("launch.noInstalled", "这台电脑暂未检测到已安装的独立 Agent。"))}</p>`
+        : !d.inited ? `<p>${esc(tx("nc.loading", "读取中…"))}</p>` : !d.acts.model ? `<p>${esc(tx("nc.ownModel", "用哪个模型由它自己的设置决定"))}</p>` : models()}</div></div>`;
+    // Drawn again, the button in hand and both lists stay where they are; another agent's models show the one picked.
+    const id = (b) => JSON.stringify(b.dataset), at = pop.contains(document.activeElement) && id(document.activeElement), of = d.inited ? d.kind : "";
+    const rail = pop.querySelector(".nc-rail")?.scrollTop, list = pop.querySelector(".nc-models")?.scrollTop, same = pop._of === of;
     if (!setHTML(pop, html)) return;
+    pop._of = of;
     if (at) [...pop.querySelectorAll("button")].find((b) => id(b) === at)?.focus({ preventScroll: true });
-    if (top) pop.querySelector(".nc-models").scrollTop = top;
+    if (rail) pop.querySelector(".nc-rail").scrollTop = rail;
+    if (!same) ncCenter(pop.querySelector(".po.on"));
+    else if (list) pop.querySelector(".nc-models").scrollTop = list;
+  }
+  function ncCenter(el) {
+    const box = el?.parentElement;
+    if (box) box.scrollTop = el.offsetTop - box.offsetTop - (box.clientHeight - el.offsetHeight) / 2;
   }
   // By the button, on the side with room; a sheet on a phone (10-projects.css).
   function ncPlaceRuns() {
     const pop = $("#nc-runs"), r = $("#nc-run").getBoundingClientRect(), below = innerHeight - r.bottom - 16, up = below < 320 && r.top - 16 > below;
-    pop.style.cssText = narrow() ? "" : `left: ${Math.max(8, Math.min(r.left - 8, innerWidth - 380))}px; max-height: ${Math.min(440, up ? r.top - 16 : below)}px; `
+    pop.style.cssText = narrow() ? "" : `left: ${Math.max(8, Math.min(r.left - 8, innerWidth - 404))}px; max-height: ${Math.min(440, up ? r.top - 16 : below)}px; `
       + (up ? `bottom: ${innerHeight - r.top + 8}px` : `top: ${r.bottom + 8}px`);
   }
   $("#nc-runs")?.addEventListener("beforetoggle", (e) => {
@@ -476,21 +480,17 @@
   });
   // On a phone what is around it closes it and does nothing else (10-projects.css); before iOS 18.3 that is not the browser's to do.
   $("#v-new")?.addEventListener("click", (e) => { if (e.target === e.currentTarget && ncRunsOpen()) $("#nc-runs").hidePopover(); });
-  $("#nc-runs")?.addEventListener("toggle", (e) => { if (e.newState === "closed") ncWarmChanged(); });
+  $("#nc-runs")?.addEventListener("toggle", (e) => { if (e.newState === "closed") ncWarmChanged(); else for (const on of $("#nc-runs").querySelectorAll('.po.on, .nc-rail [aria-pressed="true"]')) ncCenter(on); });
   addEventListener("resize", () => { if (ncRunsOpen()) ncPlaceRuns(); });
   $("#nc-runs")?.addEventListener("click", (e) => {
     const b = e.target.closest("button"), d = ncDraft();
     if (!b || !d || d.busy) return;
-    const { runAgent, runKind, runModel, runEffort } = b.dataset;
+    const { runAgent, runModel } = b.dataset;
     // Another agent keeps the panel open, on its models; a model is the last thing picked.
-    if (runAgent !== undefined) { if (runAgent !== ncMain(d.machine, d.kind)) ncUse(d, d.machine, runAgent); return; }
-    if (runEffort !== undefined) d.effort = runEffort;
-    else if (runKind !== d.kind) ncUse(d, d.machine, runKind, runModel);
-    else d.model = runModel;
-    if (runModel !== undefined) {
-      $("#nc-runs").hidePopover();
-      if (shouldAutoFocusInput()) ncIn().focus({ preventScroll: true });
-    }
+    if (runAgent !== undefined) return ncUse(d, d.machine, runAgent);
+    d.model = runModel;
+    $("#nc-runs").hidePopover();
+    if (shouldAutoFocusInput()) ncIn().focus({ preventScroll: true });
     ncFillRun();
   });
   $("#nc-runs")?.addEventListener("keydown", (e) => {
@@ -1121,6 +1121,7 @@
 
   // A draft being sent keeps what it was sent with.
   const ncEditable = () => { const d = ncDraft(); return d && d.inited && !d.busy ? d : null; };
+  $("#nc-effort")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.effort = e.target.value; ncFillRun(); ncWarmChanged(); });
   $("#nc-perm")?.addEventListener("change", (e) => { const d = ncEditable(); if (d) d.perm = e.target.value; ncFillPerm(); ncWarmChanged(); });
   $("#nc-project")?.addEventListener("change", (e) => {
     const d = ncDraft(), v = e.target.value;

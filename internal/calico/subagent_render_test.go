@@ -343,6 +343,7 @@ const uuidDecl = appSrc.match(/^[ \t]*const UUID_FULL_RE = .*;$/m);
 assert.ok(uuidDecl, "UUID_FULL_RE declaration must be present in web/app.js");
 const snippet = uuidDecl[0] + "\n" + appSrc.slice(startIdx, endIdx);
 const sandbox = {
+  modelNameOf: (id) => id,
   esc: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
   tx: (_k, fb) => fb,
 };

@@ -91,9 +91,10 @@ const loadProjects = async () => {};
 const catalogs = { claude: { models: [{ id: "opus" }, { id: "sonnet" }], efforts: ["low", "high"] }, codex: { models: [{ id: "gpt" }, { id: "gpt-6-mini" }], efforts: ["low", "medium"] }, agy: { models: [], efforts: [] } };
 let catalogGate = null; // a slow computer's catalog: resolve it to land
 const modelsFor = async (k) => { await catalogGate?.p; return catalogs[k] || { models: [], efforts: [] }; };
-const effortsFor = (info) => info?.efforts || [];
+let effortsFor = (info) => info?.efforts || [];
 const launchModelChoices = (info) => [{ id: "", name: "默认" }, ...(info.models || []).map((m) => ({ id: m.id, name: m.id, sub: "" }))];
-const EFFORT_LABEL = {}, riskyPermission = (p) => ["bypassPermissions", "full-access", "bypass"].includes(p);
+let launchEffortOptions = (info) => ({ effs: info?.efforts || [], html: (info?.efforts || []).join(",") });
+const riskyPermission = (p) => ["bypassPermissions", "full-access", "bypass"].includes(p);
 const innerWidth = 1400, innerHeight = 900, narrow = () => false;
 const syncPick = () => {};
 let pickOpen = null;
@@ -221,14 +222,14 @@ function el(id) {
     addEventListener(t, f) { on[t] = f; }, focus() { focused = id; } };
 }
 const els = {};
-for (const id of ["nc-main", "launch-notice", "nc-cwd", "nc-run", "nc-machine", "nc-perm", "nc-cite",
+for (const id of ["nc-main", "launch-notice", "nc-cwd", "nc-run", "nc-effort", "nc-machine", "nc-perm", "nc-cite",
   "nc-project", "nc-branch", "nc-error", "nc-input", "nc-composer"]) els["#" + id] = el(id);
 const runs = els["#nc-runs"] = Object.assign(el("nc-runs"), { open: false, style: {}, matches() { return this.open; }, contains: () => false, querySelector: () => null,
   hidePopover() { this.on.beforetoggle({ newState: "closed" }); this.open = false; this.on.toggle({ newState: "closed" }); } });
 const $ = (s) => els[s] || null;
 const win = {};
 const addEventListener = (t, f) => { win[t] = f; };
-// The panel, and a button in it: run({ runAgent }), run({ runKind, runModel }) or run({ runEffort }).
+// The panel, and a button in it: run({ runAgent }) or run({ runModel }).
 const openRuns = () => { runs.on.beforetoggle({ newState: "open" }); runs.open = true; return runs.innerHTML; };
 const run = (dataset) => runs.on.click({ target: { closest: () => ({ dataset }) } });
 const picks = () => { const d = ncDraft(); return [d.machine, d.kind, d.model, d.effort, d.perm].join("|"); };
@@ -246,7 +247,8 @@ assert(location.hash === "#/new" && !starts() && !pluginLoads.length, "a blank c
 await enter();
 assert(!$("#nc-main").cls.has("is-empty") && focused === "nc-input" && $("#nc-input").want() && bound.opts.scope() === nc.key && bound.machine() === "", "cursor in the box, files go to its computer");
 assert(picks() === "|claude|opus|high|" && $("#nc-input").placeholder === "给 Claude Code 发第一条消息", "the last agent, model and effort");
-assert($("#nc-run").innerHTML.includes("<g>claude</g>") && $("#nc-run").innerHTML.includes('<span class="pt">opus</span><small>high</small>') && !$("#nc-run").disabled, "as one button");
+assert($("#nc-run").innerHTML.includes("<g>claude</g>") && $("#nc-run").innerHTML.includes('<span class="pt">opus</span></span>') && !$("#nc-run").disabled, "agent and model as one button");
+assert(!$("#nc-effort").hidden && !$("#nc-effort").disabled && $("#nc-effort").value === "high" && $("#nc-effort").innerHTML === "low,high", "its effort beside it");
 assert(!$("#nc-perm").hidden && $("#nc-perm").value === "" && $("#nc-perm").innerHTML.includes('value="bypassPermissions"'), "modes offered, the agent's own first");
 assert($("#nc-perm").innerHTML.includes(">默认（Auto）</option>"), "and named, as its settings there say");
 assert(!$("#nc-machine").hidden && $("#nc-machine").value === "" && $("#nc-machine").innerHTML.includes(">mbp</option>") && $("#nc-machine").innerHTML.includes(">Studio</option>") && !$("#nc-machine").innerHTML.includes("Old"), "online computers only");
@@ -254,10 +256,11 @@ assert(!$("#nc-machine").hidden && $("#nc-machine").value === "" && $("#nc-machi
 // The panel: this computer's agents by their marks, the open one's models and efforts; a pick closes it, another agent does not.
 let h = openRuns();
 assert(["claude", "codex", "agy"].every((k) => h.includes('data-run-agent="' + k + '"')) && !h.includes('data-run-agent="doubao"') && !h.includes('data-run-agent="windows-codex"') && h.includes('aria-label="Antigravity"'), "agents that can start there");
-assert(h.includes('data-run-agent="claude" aria-pressed="true"') && h.includes("<h3>Claude Code</h3>") && h.includes('data-run-model="opus" aria-pressed="true"') && h.includes('data-run-effort="high" aria-pressed="true"'), "what is picked");
-run({ runEffort: "low" });
-run({ runKind: "claude", runModel: "sonnet" });
-assert(!runs.open && picks() === "|claude|sonnet|low|" && focused === "nc-input", "model and effort picked, back to the words");
+assert(h.includes('data-run-agent="claude" aria-pressed="true"') && h.includes("<h3>Claude Code</h3>") && h.includes("<span>Claude</span>") && h.includes('data-run-model="opus" aria-pressed="true"') && !h.includes("effort"), "what is picked, each agent by name");
+run({ runModel: "sonnet" });
+assert(!runs.open && picks() === "|claude|sonnet|high|" && focused === "nc-input", "a model picked, back to the words; the effort it has too stays");
+change("nc-effort", "low");
+assert(picks() === "|claude|sonnet|low|", "effort picked");
 change("nc-perm", "bypassPermissions");
 assert($("#nc-perm").value === "bypassPermissions", "mode picked");
 
@@ -452,8 +455,8 @@ assert($("#nc-perm").value === "auto-review" && $("#nc-perm").innerHTML.match(/v
 change("nc-perm", "");
 assert($("#nc-perm").value === "", "its own setting can be picked");
 openRuns();
-run({ runEffort: "low" });
-run({ runKind: "codex", runModel: "gpt-6-mini" });
+run({ runModel: "gpt-6-mini" });
+change("nc-effort", "low");
 change("nc-perm", "full-access");
 $("#nc-input").value = "首发";
 $("#nc-input").on.input();
@@ -523,24 +526,33 @@ assert($("#nc-machine").hidden, "one computer: nothing to pick");
 state.machines[0].agents = noneHere;
 projMachines = allMachines;
 
-// Another Magpie here is Claude Code still: its models under its name, one mark for both, the mode kept across them.
+// Another Magpie here is Claude Code still, an entry of its own by that Magpie's name: its models alone, the mode kept across
+// them. Its model takes no "high": back to its default, and a model with no effort has no pick for one.
 prefsReply.engines = [{ id: "claude-box", label: "Claude Code · Box" }];
 prefsReply.actions[""]["claude-box"] = prefsReply.actions[""].claude;
-catalogs["claude-box"] = { models: [{ id: "sol" }], efforts: ["low"] };
+catalogs["claude-box"] = { models: [{ id: "sol" }, { id: "plain" }], efforts: ["low"] };
 pickOn("", "claude");
 await enter();
 change("nc-perm", "plan");
-openRuns();
+h = openRuns();
+assert(h.includes('data-run-agent="claude-box" aria-pressed="false" aria-label="Claude Code · Box"') && h.includes("<g>claude</g><span>Box</span>") && !h.includes("sol"), "beside this one's, by name");
+run({ runAgent: "claude-box" });
 await tick();
 h = runs.innerHTML;
-assert(!h.includes('data-run-agent="claude-box"') && h.includes("<h4>Box</h4>") && h.includes('data-run-kind="claude-box" data-run-model="sol"'), "its models listed beside this one's");
-run({ runKind: "claude-box", runModel: "sol" });
-await tick();
+assert(runs.open && h.includes("<h3>Claude Code · Box</h3>") && h.includes('data-run-model="sol"') && !h.includes('data-run-model="opus"'), "its models alone");
+run({ runModel: "sol" });
 assert(!runs.open && picks() === "|claude-box|sol||plan" && $("#nc-run").innerHTML.includes("sol · Box") && $("#nc-run").innerHTML.includes("<g>claude</g>"), "one pick there");
+change("nc-effort", "low");
+const boxEfforts = effortsFor;
+effortsFor = (info, kind, model) => (model === "plain" ? [] : boxEfforts(info));
+launchEffortOptions = (info, kind, model) => ({ effs: effortsFor(info, kind, model), html: "" });
 openRuns();
-run({ runAgent: "claude" });
-assert(ncDraft().kind === "claude-box", "its mark is the open one already");
-runs.hidePopover();
+run({ runModel: "plain" });
+assert($("#nc-effort").hidden && $("#nc-effort").disabled && ncDraft().effort === "", "no effort to pick");
+openRuns();
+run({ runModel: "sol" });
+assert(!$("#nc-effort").hidden && ncDraft().effort === "", "there again with a model that takes one");
+effortsFor = boxEfforts;
 delete prefsReply.engines;
 ncEngines = [];
 
@@ -552,7 +564,7 @@ h = openRuns();
 assert(h.includes('data-run-agent="my-acp"') && h.includes('aria-label="My &lt;ACP&gt;"') && !h.includes('data-run-agent="gone"') && !h.includes('data-run-agent="claude"'), "the other computer's agents");
 run({ runAgent: "my-acp" });
 await tick();
-assert(ncDraft().kind === "my-acp" && !runs.innerHTML.includes("data-run-effort"), "no effort where a launch takes none");
+assert(ncDraft().kind === "my-acp" && $("#nc-effort").hidden, "no effort where a launch takes none");
 runs.hidePopover();
 
 // 07d's lists changed while the page is open (its repaint hook, set by 07g): the project choices follow.

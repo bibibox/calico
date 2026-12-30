@@ -580,7 +580,8 @@
               <div class="cbar">
                 <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 <select id="nc-cite" data-pick="chip" data-i18n-pick-title="nc.citeTitle" data-i18n-title="nc.citeTitle" data-title="引用一个会话" title="引用一个会话"><option value="" data-short="@" disabled selected data-i18n="nc.citePick">选一个会话插入引用</option></select>
-                <button type="button" class="pick chip nc-run-btn" id="nc-run" popovertarget="nc-runs" aria-haspopup="dialog" aria-expanded="false"></button>
+                <button type="button" class="pick chip" id="nc-run" popovertarget="nc-runs" aria-haspopup="dialog" aria-expanded="false"></button>
+                <select id="nc-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度" hidden></select>
                 <select id="nc-perm" data-pick="chip" data-i18n-pick-title="nc.permTitle" data-i18n-title="nc.permTitle" data-title="这次启动的权限模式" title="这次启动的权限模式" hidden></select>
                 <span class="spacer"></span>
                 <button class="send" type="submit" data-i18n-title="nc.sendTitle" title="发送并启动"></button>
@@ -597,7 +598,7 @@
           <p class="form-error nc-error" id="nc-error" role="alert"></p>
         </div>
       </div>
-      <div class="nc-runs" id="nc-runs" popover role="dialog" data-i18n-aria="nc.runTitle" aria-label="Agent、模型和思考强度"></div>
+      <div class="nc-runs" id="nc-runs" popover role="dialog" data-i18n-aria="nc.runTitle" aria-label="Agent 和模型"></div>
     </section>
 
     <!-- ── an agent running in another terminal: read-only, can be taken over ── -->

@@ -129,9 +129,8 @@
     return Array.isArray(info?.efforts) ? info.efforts : [];
   }
   function defaultModelName(info) {
-    const def = info?.default || "";
-    if (!def) return "";
-    return friendlyModelDisplay(def, { info, keepEffortInName: true }).name || def.split("/").pop();
+    const id = String(info?.default || "").trim();
+    return id && id.toLowerCase() !== "default" ? catalogModelName((info.models || []).find((m) => m?.id === id) || { id }) : "";
   }
   function normModelKind(kind) {
     const k = String(kind || "").trim();
@@ -153,10 +152,7 @@
     if (!effort && info.default_effort && effortsFor(info, kind, model).includes(info.default_effort)) {
       effort = normalizeEffortValue(info.default_effort);
     }
-    const fm = model ? friendlyModelDisplay(model, { info, kind, effort, keepEffortInName: false }) : { name: "", effort, rawId: "" };
-    const modelName = fm.name;
-    if (!effort && fm.effort) effort = fm.effort;
-    const effortLabel = compactEffortLabel(effort);
+    const modelName = modelNameOf(model, { info, kind }), effortLabel = effortBeside(modelName, effort);
     const modelMain = modelName ? modelName + (own ? tx("common.defaultParen", "（默认）") : "") : tx("common.defaultModel", "默认模型");
     const modelEffort = effortLabel;
     const modelStr = modelName ? (effortLabel ? `${modelName} · ${effortLabel}` : modelName) : (effortLabel || modelMain);
@@ -319,7 +315,7 @@
     const defMachineObj = ms.find((m) => m.id === d.machine);
     const defMachineName = defMachineObj ? machineDisplay(defMachineObj) : (d.machine || tx("common.localMachine", "本机"));
     const defKindLabel = pluginLabelOf(d.kind) || "Claude";
-    const defModelShort = d.model ? (friendlyModelDisplay(d.model, { kind: d.kind, keepEffortInName: true }).name || d.model.split("/").pop()) : tx("common.defaultModel", "默认模型");
+    const defModelShort = modelNameOf(d.model, { kind: d.kind }) || tx("common.defaultModel", "默认模型");
     const defParts = [ms.length > 1 ? defMachineName : "", defKindLabel, defModelShort].filter(Boolean);
     const fallbackDesc = tx("calico.dispatchFallbackTip", "按记忆偏好优先，未命中时兜底：{parts}（点击可临时指定本次派活目标）", { parts: defParts.join(" · ") });
 
@@ -332,7 +328,7 @@
       if (ov.machineChanged && lastTargetEffState.machineName) chosen.push(lastTargetEffState.machineName);
       if (ov.kindChanged || ov.modelChanged || ov.effortChanged) chosen.push(pluginLabelOf(ov.t.kind));
       if (ov.modelChanged && lastTargetEffState.modelLabel) chosen.push(lastTargetEffState.modelLabel);
-      if (ov.effortChanged && ov.eff) chosen.push(tx("effort.colonPrefix", "思考:{v}", { v: EFFORT_LABEL[ov.eff] || ov.eff }));
+      if (ov.effortChanged && ov.eff) chosen.push(ov.eff);
       if (lbl) lbl.textContent = tx("calico.dispatchChosen", "本次 · {parts}", { parts: chosen.filter(Boolean).join(" · ") || tx("calico.dispatchSpecified", "已指定") });
       const tip = tx("calico.dispatchOverrideTip", "已临时覆盖本次派活：{parts}（点击展开调整，或点右侧恢复默认）", { parts: chosen.filter(Boolean).join(" · ") });
       toggle.title = tip;
@@ -591,7 +587,7 @@
     if (seq !== chipSeq) return;
     const list = [...(info.models || [])];
     if (model && !list.some((m) => m.id === model)) list.unshift({ id: model });
-    const dispOf = (m) => friendlyCatalogModelName(m);
+    const dispOf = catalogModelName;
     const mark = (v, dv) => (v === dv ? tx("calico.defaultSuffixDot", " · 默认") : "");
     const defName = defaultModelName(info);
     let html = d.model ? "" : `<option value="" data-short="${esc(defName ? tx("calico.defaultModelShort", "默认 · {name}", { name: defName }) : tx("common.defaultModel", "默认模型"))}" data-sub="${esc(defName ? tx("calico.nowModelDefault", "现在是 {name} · 默认", { name: defName }) : tx("calico.agentOwnSettingDot", "agent 自己的设置 · 默认"))}">${esc(tx("common.default", "默认"))}</option>`;
@@ -605,8 +601,8 @@
     const eff = effs.includes(effort) ? effort : "";
     const defOwn = effs.includes(d.effort) ? d.effort : "";
     const defE = defOwn || (effs.includes(info.default_effort) ? info.default_effort : "") || "";
-    let ehtml = `<option value="" data-short="${esc(tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[defE] || defE || tx("common.default", "默认") }))}" data-sub="${esc(defOwn ? tx("calico.dispatchDefSub", "派活默认") : tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(tx("calico.defaultWithVal", "默认（{val}）", { val: EFFORT_LABEL[defE] || defE || tx("effort.agentOwn", "agent 自己定") }))}</option>`;
-    ehtml += effs.map((e) => `<option value="${esc(e)}" data-short="${esc(tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[e] || e }))}" data-sub="${esc(e)}" ${e === eff ? "selected" : ""}>${esc(EFFORT_LABEL[e] || e)}</option>`).join("");
+    let ehtml = `<option value="" data-short="${esc(defE || tx("effort.defaultShort", "默认强度"))}" data-sub="${esc(defOwn ? tx("calico.dispatchDefSub", "派活默认") : tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(tx("calico.defaultWithVal", "默认（{val}）", { val: defE || tx("effort.agentOwn", "agent 自己定") }))}</option>`;
+    ehtml += effs.map((e) => `<option value="${esc(e)}" ${e === eff ? "selected" : ""}>${esc(e)}</option>`).join("");
     if (eSel._html !== ehtml) { eSel._html = ehtml; eSel.innerHTML = ehtml; }
     eSel.value = eff && eff !== defOwn ? eff : "";
     const hideEff = effs.length === 0;

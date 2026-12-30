@@ -284,7 +284,7 @@ function makeHarness(bundlePath) {
   const marker = "  boot();\n})();";
   const instrumented = src.replace(
     marker,
-    "  globalThis.__test = { renderCalicoHead, renderCalicoHeadPop, chpHeadState, chpHeadModelText, chpPendingTargetName, onbHumanModelId, engineGlyph, setSup: (s) => { sup = normSup(s); }, setModels: (k, info) => { modelInfoResolved[k + '@'] = info; }, clearModels: () => { for (const k of Object.keys(modelInfoResolved)) delete modelInfoResolved[k]; for (const k of Object.keys(modelInfo)) delete modelInfo[k]; chpWarmCatalogKeys.clear(); }, setSettings: (s) => { chpSyncSettingsBase(s, sup.router); }, setPlugin: (p) => { pluginById.set(p.id, p); } };\n})();",
+    "  globalThis.__test = { renderCalicoHead, renderCalicoHeadPop, chpHeadState, chpHeadModelText, chpPendingTargetName, engineGlyph, setSup: (s) => { sup = normSup(s); }, setModels: (k, info) => { modelInfoResolved[k + '@'] = info; }, clearModels: () => { for (const k of Object.keys(modelInfoResolved)) delete modelInfoResolved[k]; for (const k of Object.keys(modelInfo)) delete modelInfo[k]; chpWarmCatalogKeys.clear(); }, setSettings: (s) => { chpSyncSettingsBase(s, sup.router); }, setPlugin: (p) => { pluginById.set(p.id, p); } };\n})();",
   );
   vm.runInNewContext(instrumented, ctx, { filename: bundlePath });
   return { T: ctx.__test, I: ctx.CalicoI18n, getEl, modelFetchUrls, setCustomCatalog: (m) => { customModelCatalog = m; } };
@@ -405,11 +405,8 @@ function makeHarness(bundlePath) {
   assert.equal(getEl("#calico-head-human").textContent, "Thinking…", bundlePath + ": EN working text");
   assert.equal(getEl("#calico-head-model").textContent, "Default model", bundlePath + ": EN model stays locked");
 
-  // 4) Cold-start prefix & date-stamp stripping, cross-kind catalog warmup (deduplicated), 12px engine icon, and explicit effort
+  // 4) Cross-kind catalog warmup (deduplicated), 12px engine icon, and explicit effort
   I.setLang("zh");
-  assert.equal(T.onbHumanModelId("gateway:42:model-omega-261118"), "Model Omega", bundlePath + ": strips generic qualified prefix and trailing 6-digit date stamp");
-  assert.equal(T.onbHumanModelId("provider/org-tier:12:model-alpha-high"), "Model Alpha (High)", bundlePath + ": strips slash + qualified prefix and formats effort");
-
   T.clearModels();
   modelFetchUrls.length = 0;
   setCustomCatalog({
@@ -434,16 +431,15 @@ function makeHarness(bundlePath) {
   T.setSettings({ router_kind: "claude-custom", router_model: "gateway:42:model-omega-261118", router_effort: "high" });
   T.renderCalicoHead();
 
-  // Immediately on cold start (before catalog fetch resolves): never exposes "gateway:42:" or date stamp, shows icon + effort inline
-  assert.ok(!getEl("#calico-head-model").textContent.includes("gateway") && !getEl("#calico-head-model").textContent.includes(":42:"), bundlePath + ": cold start must never expose qualified prefix: " + getEl("#calico-head-model").textContent);
-  assert.equal(getEl("#calico-head-model").textContent, "Model Omega", bundlePath + ": cold fallback renders clean short model name");
+  // Immediately on cold start (before catalog fetch resolves): the model by its ID, icon + effort inline
+  assert.equal(getEl("#calico-head-model").textContent, "gateway:42:model-omega-261118", bundlePath + ": cold start shows the ID");
   assert.equal(getEl("#calico-head-model").title, "gateway:42:model-omega-261118", bundlePath + ": hover title preserves exact raw model ID");
   assert.equal(getEl("#calico-head-eng").hidden, false, bundlePath + ": engine icon visible on Row 2");
   assert.equal(getEl("#calico-head-eng").innerHTML, T.engineGlyph("claude-custom"), bundlePath + ": engine icon uses plugin glyph mapping");
   assert.equal(getEl("#calico-head-effort").hidden, false, bundlePath + ": explicit effort visible inline");
-  assert.equal(getEl("#calico-head-effort").textContent, "· 高", bundlePath + ": explicit high effort uses localized zh label · 高");
+  assert.equal(getEl("#calico-head-effort").textContent, "· high", bundlePath + ": explicit effort as the engine gives it");
 
-  // Medium effort renders localized · 中 in zh and · Medium in en (never bare lowercase · medium)
+  // The same in every language
   T.setSup({
     router: { alive: true, kind: "claude", model: "gateway:42:model-omega-261118", effort: "medium", status: "idle", context: 22 },
     workers: [],
@@ -451,10 +447,10 @@ function makeHarness(bundlePath) {
   T.setSettings({ router_kind: "claude-custom", router_model: "gateway:42:model-omega-261118", router_effort: "medium" });
   T.renderCalicoHead();
   assert.equal(getEl("#calico-head-effort").hidden, false, bundlePath + ": medium effort visible inline");
-  assert.equal(getEl("#calico-head-effort").textContent, "· 中", bundlePath + ": medium effort uses localized zh label · 中");
+  assert.equal(getEl("#calico-head-effort").textContent, "· medium", bundlePath + ": medium effort in zh");
   I.setLang("en");
   T.renderCalicoHead();
-  assert.equal(getEl("#calico-head-effort").textContent, "· Medium", bundlePath + ": medium effort uses localized en label · Medium");
+  assert.equal(getEl("#calico-head-effort").textContent, "· medium", bundlePath + ": and in en");
   I.setLang("zh");
   T.setSup({
     router: { alive: true, kind: "claude", model: "gateway:42:model-omega-261118", effort: "high", status: "idle", context: 22 },
@@ -469,14 +465,14 @@ function makeHarness(bundlePath) {
   T.renderCalicoHead();
   assert.equal(modelFetchUrls.length, warmCount1, bundlePath + ": repeated renderCalicoHead deduplicates warmup");
 
-  // Pending target name shares the same cross-kind resolver and prefix stripping
+  // Pending target name shares the same cross-kind resolver
   T.setSettings({ router_kind: "claude-custom", router_model: "org-tier:42:model-beta-261201", router_effort: "xhigh" });
   T.setSup({
     router: { alive: true, kind: "claude", model: "gateway:42:model-omega-261118", effort: "high", pending: true, status: "working", context: 22 },
     workers: [],
   });
   T.renderCalicoHead();
-  assert.ok(getEl("#calico-head-model").textContent.includes("Model Beta") && !getEl("#calico-head-model").textContent.includes("org-tier") && !getEl("#calico-head-model").textContent.includes("261201"), bundlePath + ": pending target name strips qualified prefix and date stamp");
+  assert.ok(getEl("#calico-head-model").textContent.includes("org-tier:42:model-beta-261201"), bundlePath + ": pending target by its ID");
   assert.equal(getEl("#calico-head-effort").hidden, true, bundlePath + ": pending switch hides effort suffix");
 
   // Built-in engine icon + hidden effort when unset or already embedded in label

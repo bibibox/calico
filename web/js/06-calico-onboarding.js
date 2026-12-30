@@ -380,16 +380,9 @@
     const cached = kind ? modelInfoResolved[chpKindKey(kind) + "@"] : null;
     return cached?.models?.length ? cached : (cur || { models: [], default: "" });
   }
-  function onbHumanModelId(raw) {
-    return friendlyModelDisplay(raw, { keepEffortInName: true }).name;
-  }
   function onbModelLabel(kind, modelId) {
     const info = onbModelInfo(kind);
-    if (modelId) {
-      const fm = friendlyModelDisplay(modelId, { info, kind, keepEffortInName: true });
-      if (fm.name) return fm.name;
-    }
-    return defaultModelName(info) || tx("calico.onb.modelDefault", "默认模型");
+    return modelNameOf(modelId, { info, kind }) || defaultModelName(info) || tx("calico.onb.modelDefault", "默认模型");
   }
   function onbDefaultModelId(kind) {
     const info = onbModelInfo(kind);
@@ -399,7 +392,7 @@
   function onbDefaultModelLabel(kind) {
     const info = onbModelInfo(kind);
     const m0 = (info.models || [])[0];
-    return defaultModelName(info) || (m0 ? friendlyCatalogModelName(m0) : "") || tx("calico.onb.modelDefault", "默认模型");
+    return defaultModelName(info) || (m0 ? catalogModelName(m0) : "") || tx("calico.onb.modelDefault", "默认模型");
   }
   function onbPreferredModel(kind) {
     if (onb.selectedKind === kind && onb.selectedModel) return onb.selectedModel;
@@ -596,7 +589,7 @@
         const on = m.id === rm.modelId, isRec = quick.rec.id === m.id;
         const recTag = isRec ? `<span class="ready-model-rec">${esc(quick.rec.fast ? tx("calico.onb.fastRecTag", "快 · 推荐") : tx("calico.onb.recPill", "推荐"))}</span>` : "";
         const ttl = isRec && quick.rec.fast ? ` title="${esc(tx("calico.onb.fastRecTitle", "推荐快速档"))}"` : "";
-        const dispM = friendlyCatalogModelName(m) || m.id;
+        const dispM = catalogModelName(m);
         return `<button type="button" class="ready-model-chip${onb.readySavingModel === m.id ? " is-saving" : ""}${isRec ? " is-rec" : ""}" role="radio" aria-checked="${on}" tabindex="${on || (!hasChk && !i) ? 0 : -1}" data-onb-ready-model="${esc(m.id)}"${ttl}${busy ? " disabled" : ""}>${on ? chk : ""}<span class="ready-model-name">${esc(dispM)}</span>${recTag}</button>`;
       }).join("");
       const more = quick.hasMore ? `<button type="button" class="ready-model-more" data-onb-open-pop>${esc(tx("calico.onb.moreModels", "更多"))}</button>` : "";
@@ -641,7 +634,7 @@
       const chips = selected ? `<div class="engine-models-bar" role="group" aria-label="${esc(tx("calico.onb.modelAria", "{engine} 推荐模型", { engine: eng.label || onbEngineName(kind) }))}">
             <span class="engine-models-label">${esc(tx("calico.onb.modelLabel", "模型"))}</span>
             ${models.length ? models.map((m) => `
-            <button type="button" class="model-chip" data-onb-model="${esc(kind + ":" + m.id)}" title="${esc(m.id)}" aria-pressed="${(onb.selectedModel || activeId) === m.id}">${esc(friendlyCatalogModelName(m) || m.id)}</button>`).join("")
+            <button type="button" class="model-chip" data-onb-model="${esc(kind + ":" + m.id)}" title="${esc(m.id)}" aria-pressed="${(onb.selectedModel || activeId) === m.id}">${esc(catalogModelName(m))}</button>`).join("")
         : `<button type="button" class="model-chip" data-onb-model="${esc(kind + ":")}" aria-pressed="true">${esc(tx("calico.onb.modelDefault", "默认模型"))}</button>`}
           </div>` : "";
       return `

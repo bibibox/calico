@@ -560,26 +560,23 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
 
   // F1b. Catalog-degraded ready frame: when /api/models returns an empty
   // catalog or rejects (slow probe, aborted fetch, older backend), the ready
-  // sub must still show a human-readable model name derived from the stable
-  // aggregate model id — never the raw kebab id. Resolved catalog labels
-  // still take precedence (covered by F1's "Antigravity 2.0" assertion).
+  // sub still names the model, by the stable aggregate model id. A resolved
+  // catalog's name takes precedence (covered by F1's "Antigravity 2.0" assertion).
   {
     const GEMINI_ONB = { ...READY_ONB, model: "gemini-4-neon-medium" };
     const hEmpty = makeHarness({ onb: GEMINI_ONB, modelsEmpty: true });
     await sleep(120);
     const emptyHtml = hEmpty.getEl("#super-thread").innerHTML;
     assert.ok(emptyHtml.indexOf('data-onb-phase="ready"') >= 0, "F1b empty-catalog ready phase");
-    assert.ok(emptyHtml.indexOf("Gemini 4 Neon (Medium)") >= 0,
-      "F1b empty catalog must humanize the raw model id to Gemini 4 Neon (Medium)");
-    assert.ok(emptyHtml.indexOf("gemini-4-neon-medium") < 0,
-      "F1b ready shell must not leak the raw kebab model id");
+    assert.ok(emptyHtml.indexOf("gemini-4-neon-medium") >= 0,
+      "F1b empty catalog names the model by its id");
 
     const hFail = makeHarness({ onb: GEMINI_ONB, modelsFail: true });
     await sleep(120);
     const failHtml = hFail.getEl("#super-thread").innerHTML;
     assert.ok(failHtml.indexOf('data-onb-phase="ready"') >= 0, "F1b failed-catalog ready phase");
-    assert.ok(failHtml.indexOf("Gemini 4 Neon (Medium)") >= 0,
-      "F1b models fetch failure must still yield the humanized model label");
+    assert.ok(failHtml.indexOf("gemini-4-neon-medium") >= 0,
+      "F1b models fetch failure must still name the model");
   }
 
   // F2. Pick phase: radios, model chips, gated composer, launch POST contract + launching paint.

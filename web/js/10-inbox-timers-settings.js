@@ -1031,7 +1031,7 @@
     }
     const list = [...(info.models || [])];
     if (want && !list.some((m) => m.id === want)) list.unshift({ id: want });
-    const dispOf = (m) => friendlyCatalogModelName(m) || m.id;
+    const dispOf = catalogModelName;
     const sub = (m, disp) => [disp && disp !== m.id ? m.id : "", m.note && m.note !== m.id && !(disp && m.note.startsWith(disp)) ? m.note : ""].filter(Boolean).join(" · ");
     const defName = defaultModelName(info);
     modelSel.innerHTML = `<option value="" data-sub="${esc(defName ? tx("calico.nowModel", "现在是 {name}", { name: defName }) : tx("calico.agentOwnSetting", "用 agent 自己的设置"))}">${esc(tx("common.default", "默认"))}</option>`
@@ -1048,8 +1048,8 @@
       const rawCur = effSel.dataset.value ?? effSel.value;
       const cur = effs.includes(rawCur) ? rawCur : "";
       const defE = effs.includes(info.default_effort) ? info.default_effort : "";
-      effSel.innerHTML = `<option value="" data-sub="${esc(defE ? tx("calico.nowModel", "现在是 {name}", { name: EFFORT_LABEL[defE] || defE }) : tx("calico.agentOwnSetting", "用 agent 自己的设置"))}">${esc(tx("common.default", "默认"))}</option>`
-        + effs.map((e) => `<option value="${esc(e)}" data-sub="${esc(e)}" ${e === cur ? "selected" : ""}>${esc(EFFORT_LABEL[e] || e)}</option>`).join("");
+      effSel.innerHTML = `<option value="" data-sub="${esc(defE ? tx("calico.nowModel", "现在是 {name}", { name: defE }) : tx("calico.agentOwnSetting", "用 agent 自己的设置"))}">${esc(tx("common.default", "默认"))}</option>`
+        + effs.map((e) => `<option value="${esc(e)}" ${e === cur ? "selected" : ""}>${esc(e)}</option>`).join("");
       effSel.value = cur;
       delete effSel.dataset.value;
       const hide = effs.length === 0;
@@ -1125,7 +1125,7 @@
     if (!k) return tx("set.routerFallbackOff", "不自动切换（问我再切）");
     const eng = routerFallbackEngineLabel(k);
     const m = String(model || "").trim();
-    const dispM = m ? (typeof friendlyModelDisplay === "function" ? friendlyModelDisplay(m, { kind: k, keepEffortInName: true }).name || m : m) : "";
+    const dispM = modelNameOf(m, { kind: k });
     return dispM ? `${eng} · ${dispM}` : `${eng} · ${tx("set.routerFallbackDefaultModel", "默认模型")}`;
   }
   function routerFallbackModelBaseKey(raw) {
@@ -1213,7 +1213,7 @@
       if (seenVals.has(val)) continue;
       seenVals.add(val);
       if (mBase) seenBaseModels.add(mBase);
-      const disp = friendlyCatalogModelName(m) || mid;
+      const disp = catalogModelName(m);
       const sub = disp && disp !== mid ? mid : "";
       sameOpts.push(`<option value="${esc(val)}" data-glyph="${esc(curGlyph)}"${sub ? ` data-sub="${esc(sub)}"` : ""} ${want === val ? "selected" : ""}>${esc(curEngLabel)} · ${esc(disp)}</option>`);
       if (sameOpts.length >= 6) break;
@@ -1847,8 +1847,8 @@
       const hideEff = kind === "cursor" || kind === "cursor-agent" || ((kind === "antigravity" || kind === "agy") && agyRejectsEffort(model)) || ((kind === "pi" || kind === "omp" || kind === "oh-my-pi") && PI_THINKING_SUFFIX_RE.test((model || "").trim()));
       const eff = hideEff ? "" : (effort || "");
       return `
-          <label>${esc(tx("set.model", "模型"))}<select name="${who}_model" data-title="${esc(tx("set.model", "模型"))}" data-value="${esc(model || "")}"><option value="${esc(model || "")}" selected>${esc(model ? (friendlyModelDisplay(model, { kind, keepEffortInName: true }).name || model) : tx("common.default", "默认"))}</option></select></label>
-          <label${hideEff ? " hidden" : ""}>${esc(tx("effort.title", "思考强度"))}<select name="${who}_effort" data-pick="compact" data-title="${esc(tx("effort.title", "思考强度"))}" data-value="${esc(eff)}"${hideEff ? " hidden disabled" : ""}><option value="${esc(eff)}" selected>${esc(EFFORT_LABEL[eff] || eff || tx("common.default", "默认"))}</option></select></label>`;
+          <label>${esc(tx("set.model", "模型"))}<select name="${who}_model" data-title="${esc(tx("set.model", "模型"))}" data-value="${esc(model || "")}"><option value="${esc(model || "")}" selected>${esc(modelNameOf(model, { kind }) || tx("common.default", "默认"))}</option></select></label>
+          <label${hideEff ? " hidden" : ""}>${esc(tx("effort.title", "思考强度"))}<select name="${who}_effort" data-pick="compact" data-title="${esc(tx("effort.title", "思考强度"))}" data-value="${esc(eff)}"${hideEff ? " hidden disabled" : ""}><option value="${esc(eff)}" selected>${esc(eff || tx("common.default", "默认"))}</option></select></label>`;
     };
     const localMs = (__S.state.machines || []).filter((m) => !m.hub);
     const many = localMs.length > 1;

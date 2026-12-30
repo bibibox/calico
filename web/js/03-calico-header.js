@@ -71,10 +71,9 @@
     if (el._key !== key) return;
     const parts = [];
     if (model) {
-      const fm = friendlyModelDisplay(model, { info: r.kind ? modelInfoResolved[normModelKind(r.kind) + "@"] : null, kind: r.kind, effort: r.effort, keepEffortInName: !r.effort });
-      parts.push(esc(fm.name || model.split("/").pop()) + (r.model ? "" : esc(tx("common.defaultParen", "（默认）"))));
+      parts.push(esc(modelNameOf(model, { info: r.kind ? modelInfoResolved[normModelKind(r.kind) + "@"] : null, kind: r.kind })) + (r.model ? "" : esc(tx("common.defaultParen", "（默认）"))));
     }
-    if (r.effort) parts.push(esc(tx("effort.prefix", "思考 {v}", { v: EFFORT_LABEL[r.effort] || r.effort })));
+    if (r.effort) parts.push(esc(tx("effort.prefix", "思考 {v}", { v: r.effort })));
     el.innerHTML = parts.join(" · ");
     el.title = tx("calico.modelTitle", "Calico 自己用的模型{model}{effort}（设置 → Calico 与派活）", { model: model ? tx("calico.modelColon", "：{model}", { model }) : "", effort: r.effort ? tx("calico.effortComma", "，思考强度 {effort}", { effort: r.effort }) : "" });
     syncQuotaContext();
@@ -348,16 +347,9 @@
     const id = String(rawId || "").trim();
     if (!id) return "";
     const kinds = chpCandidateKinds(r, opts.primaryKind || "");
-    const sepEffort = normalizeEffortValue(opts.effort);
-    const keepEff = !sepEffort;
     for (const k of kinds) {
-      const info = chpCatalogForKind(k);
-      const hit = info?.models?.find((m) => m && m.id === id && (m.label || m.displayName || m.display_name));
-      if (hit) return friendlyModelDisplay(id, { info, kind: k, effort: sepEffort, keepEffortInName: keepEff }).name;
-    }
-    for (const info of Object.values(modelInfoResolved)) {
-      const hit = info?.models?.find((m) => m && m.id === id && (m.label || m.displayName || m.display_name));
-      if (hit) return friendlyModelDisplay(id, { info, effort: sepEffort, keepEffortInName: keepEff }).name;
+      const name = catalogModelLabelOf(id, chpCatalogForKind(k), k);
+      if (name) return name;
     }
     if (!cachePreAuth && typeof modelsFor === "function") {
       for (const k of kinds) {
@@ -371,7 +363,7 @@
         }).catch(() => {});
       }
     }
-    return friendlyModelDisplay(id, { effort: sepEffort, keepEffortInName: keepEff }).name;
+    return kinds.length ? catalogModelName({ id }) : modelNameOf(id);
   }
   function chpQueuedSwitch(r = sup.router) {
     const ps = r && r.pending_switch;
@@ -389,12 +381,7 @@
     const eff = normalizeEffortValue(ps.effort || "");
     const modelLbl = ps.model ? chpResolveModelLabel(ps.model, r, { primaryKind: ps.kind, effort: eff }) : "";
     if (modelLbl) parts.push(modelLbl);
-    const effLbl = eff ? chpHeadEffortLabel(eff) : "";
-    if (effLbl) {
-      const escRe = (s) => new RegExp("\\(" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\)\\s*$", "i");
-      const inModel = modelLbl && (escRe(eff).test(modelLbl) || (effLbl !== eff && escRe(effLbl).test(modelLbl)));
-      if (!inModel) parts.push(effLbl);
-    }
+    if (effortBeside(modelLbl, eff)) parts.push(eff);
     return parts.join(" · ");
   }
   function chpHeadEngineKind(r) {
@@ -418,11 +405,6 @@
     const eff = String(raw || "").trim().toLowerCase();
     if (!eff || eff === "default") return "";
     return eff;
-  }
-  function chpHeadEffortLabel(rawEffort) {
-    const eff = String(rawEffort || "").trim().toLowerCase();
-    if (!eff || eff === "default") return "";
-    return EFFORT_LABEL[eff] || eff;
   }
   function chpPendingTargetName(r) {
     if (chpPendingModelName) return chpPendingModelName;
@@ -492,13 +474,7 @@
     const engName = engKind ? engineDisplayName(engKind) : "";
     const rawModelId = modelText ? chpHeadRawModelId(r) : "";
     const rawEffort = modelText ? chpHeadEffort(r) : "";
-    const effortLabel = rawEffort ? chpHeadEffortLabel(rawEffort) : "";
-    const effortEscRe = (s) => new RegExp("\\(" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\)\\s*$", "i");
-    const effortInLabel = rawEffort && (
-      effortEscRe(rawEffort).test(modelText)
-      || (effortLabel && effortLabel !== rawEffort && effortEscRe(effortLabel).test(modelText))
-    );
-    const effortText = effortLabel && !effortInLabel ? `· ${effortLabel}` : "";
+    const effortText = effortBeside(modelText, rawEffort) && `· ${rawEffort}`;
     const dotCls = st.warn ? "warn" : st.dot;
     const queuedSw = !(r.handover || chpOptimisticHandover) ? chpQueuedSwitch(r) : null;
     const sig = [curLang(), dotCls, barText, engHtml, engName, modelText, rawModelId, effortText, chpQueuedSwitchSig(queuedSw), st.active ? 1 : 0, st.warn ? 1 : 0, st.pct, chpOpen ? 1 : 0].join("|");
@@ -519,7 +495,7 @@
       }
       if (modelEl) {
         modelEl.textContent = modelText;
-        modelEl.title = queuedSw ? modelText : (rawModelId && rawModelId !== modelText ? rawModelId : "");
+        modelEl.title = queuedSw ? modelText : rawModelId || modelText;
         modelEl.hidden = !modelText;
       }
       if (effortEl) {
@@ -774,7 +750,7 @@
         : tx("calico.agentOwnSettingDot", "agent 自己的设置 · 默认"),
       checked: preview ? chpPreviewModel === "" : defaultChecked,
     }];
-    const names = catalog.map((m) => (m?.id ? friendlyCatalogModelName(m) || m.id : ""));
+    const names = catalog.map((m) => (m?.id ? catalogModelName(m) : ""));
     for (const [i, m] of catalog.entries()) {
       if (!m || !m.id) continue;
       const name = names[i];
@@ -791,12 +767,12 @@
     if (!preview) {
       const extraId = checkedId || runningModel;
       if (extraId && !catalogIds.has(extraId)) {
-        const extraName = friendlyCatalogModelName(extraId);
+        const extraName = modelNameOf(extraId, { kind: kindKey });
         const extraSub = cleanModelOptionSubId(extraId);
         rows.push({ id: extraId, name: extraName, sub: extraSub && extraSub.toLowerCase() !== extraName.toLowerCase() ? extraSub : "", checked: extraId === checkedId });
       }
     } else if (chpPreviewModel && !catalogIds.has(chpPreviewModel)) {
-      const prevName = friendlyCatalogModelName(chpPreviewModel);
+      const prevName = modelNameOf(chpPreviewModel, { kind: chpPreviewKind || chpKindKey(chpEnginePreview) });
       const prevSub = cleanModelOptionSubId(chpPreviewModel);
       rows.push({ id: chpPreviewModel, name: prevName, sub: prevSub && prevSub.toLowerCase() !== prevName.toLowerCase() ? prevSub : "", checked: true });
     }
@@ -804,7 +780,7 @@
       const checked = !!row.checked;
       const saving = !preview && chpModelSaving === row.id;
       const attr = preview ? "data-preview-model" : "data-pick-model";
-      return `<button type="button" class="model-opt${saving ? " is-saving" : ""}" role="radio" aria-checked="${checked}" tabindex="${checked ? "0" : "-1"}" ${attr}="${esc(row.id)}">
+      return `<button type="button" class="model-opt${saving ? " is-saving" : ""}" role="radio" aria-checked="${checked}" tabindex="${checked ? "0" : "-1"}" title="${esc([row.name, row.sub].filter(Boolean).join(" · "))}" ${attr}="${esc(row.id)}">
         <span class="model-opt-txt"><span class="model-opt-name">${esc(row.name)}</span>${row.sub ? `<span class="model-opt-sub">${esc(row.sub)}</span>` : ""}</span>
         <svg class="model-check" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>`;
@@ -823,7 +799,7 @@
     const curEffort = preview ? chpAlignEffort(chpPreviewEffort, effortChoices) : chpResolvedEffort(r);
     const pickedEffort = effortChoices.includes(curEffort) ? curEffort : "";
     const effortHtml = effortChoices.length === 0 ? "" : (() => {
-      const opts = [["", tx("common.default", "默认")], ...effortChoices.map((e) => [e, EFFORT_LABEL[e] || e])];
+      const opts = [["", tx("common.default", "默认")], ...effortChoices.map((e) => [e, e])];
       const effAttr = preview ? "data-preview-effort" : "data-pick-effort";
       const btns = opts.map(([val, label]) => {
         const checked = val === pickedEffort;
@@ -1271,7 +1247,7 @@
         || [];
       const opt = catModels.find((m) => m && m.id === id);
       const name = id === "" ? tx("calico.head.modelDefault", "默认模型")
-        : friendlyCatalogModelName(opt || id);
+        : opt ? catalogModelName(opt) : modelNameOf(id, { kind: curKind });
       const prevRunningModel = (sup.router && typeof sup.router.model === "string") ? sup.router.model : "";
       if (sup.router) {
         if (wasFallback) {
@@ -1360,7 +1336,7 @@
       renderCalicoHeadPop();
       renderRouterPendingBars();
       syncQuotaContext();
-      const label = next ? (EFFORT_LABEL[next] || next) : tx("common.default", "默认");
+      const label = next || tx("common.default", "默认");
       toast((sup.router && sup.router.alive)
         ? tx("calico.head.effortSwitchedAuto", "思考强度已设为 {name}，本轮空闲后自动生效", { name: label })
         : tx("calico.head.effortSwitched", "思考强度已设为 {name}", { name: label }));

@@ -2,12 +2,42 @@ package web
 
 import "testing"
 
+// Names and efforts as they are given (00, 06, 20): a catalog's name to the letter, one without a name by its ID, less the
+// Magpie Calico keeps on it, whatever another agent calls that ID; an effort by its own word, in every language.
+func TestNamesAsGiven(t *testing.T) {
+	t.Parallel()
+	code := cutJS(t, "00-core-api-pickers.js", "  function catalogModelLabelOf(", "  function resolveWorkerRunTuple(") +
+		cutJS(t, "06-calico-asks-compose.js", "  function effortsFor(", "  function formatRunModelDisplay(") +
+		cutJS(t, "20-input-menus-boot.js", "  function launchModelChoices(", "  // Whether built-in agent k (canonical")
+	out, err := runNodeScript(t, "", `
+const assert = require("node:assert/strict"), vm = require("node:vm");
+const c = { esc: String, tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]), agyRejectsEffort: () => false, PI_THINKING_SUFFIX_RE: /$^/, pluginById: new Map(),
+  modelInfoResolved: { "codex@": { models: [{ id: "gpt-5.5", label: "GPT-5.5" }] }, "claude-box-0123456789@": { models: [{ id: "relay/ark/seed@box-0123456789", label: "seed (ark/seed)" }] }, "claude@far": { models: [{ id: "far/one", label: "Far One" }] } } };
+vm.createContext(c);
+vm.runInContext(process.argv[1] + "\nObject.assign(globalThis, { catalogModelName, modelNameOf, defaultModelName, launchModelChoices, launchEffortOptions });", c);
+const claude = { default: "gpt-5.5", default_effort: "high", efforts: ["low", "high", "persistent"], models: [{ id: "gpt-5.5" }, { id: "ark-code-latest", label: "ark-code-latest" }] };
+assert.deepEqual([...c.launchModelChoices(claude)].map((m) => m.name), ["默认（gpt-5.5）", "gpt-5.5", "ark-code-latest"], "no name here: its ID, not Codex's name for it");
+assert.equal(c.modelNameOf("gpt-5.5", { info: claude, kind: "claude" }), "gpt-5.5");
+assert.equal(c.modelNameOf("gpt-5.5"), "GPT-5.5", "an agent not known: any that names it");
+assert.equal(c.modelNameOf("relay/ark/seed@box-0123456789", { kind: "claude" }), "seed (ark/seed)", "through its own Magpie");
+assert.equal(c.modelNameOf("relay/ark/new@box-0123456789", { kind: "claude" }), "relay/ark/new");
+assert.equal(c.modelNameOf("far/one", { kind: "claude" }), "Far One", "on another computer");
+assert.equal(c.defaultModelName({ default: "default", models: [] }), "");
+const words = (html) => [...html.matchAll(/<option value="([^"]*)"(?: data-short="([^"]*)")?>([^<]*)</g)].map((m) => m.slice(1, 4).join("|"));
+assert.deepEqual(words(c.launchEffortOptions(claude, "claude", "").html), ["|high|默认（high）", "low||low", "high||high", "persistent||persistent"]);
+assert.deepEqual(words(c.launchEffortOptions({ efforts: ["low"] }, "claude", "").html), ["|默认强度|默认（agent 自己定）", "low||low"], "its default not known");
+`, code)
+	if err != nil {
+		t.Fatalf("names as given: %v\n%s", err, out)
+	}
+}
+
 // A session's model, effort and permission mode, picked on its page: a restart is asked first, saying what it changes and
 // which mode it keeps; a live one is told only what changed, and asked first when nothing would be asked any more. A Claude
 // Code's mode alone changes as it runs, and takes a restart only when its session has no such mode.
 func TestSwitchRun(t *testing.T) {
 	t.Parallel()
-	code := cutJS(t, "00-core-api-pickers.js", "  const MAGPIE_SOURCE_RE", "  function friendlyModelDisplay(") +
+	code := cutJS(t, "00-core-api-pickers.js", "  const MAGPIE_SOURCE_RE", "  // A catalog entry's name as its agent") +
 		cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const NC_WARN_SVG") +
 		cutJS(t, "07g-project-launch.js", "  const launchPermText", "\n\n") +
 		"\n" + cutJS(t, "12-agent-view.js", "  const RUN_REST = [", "  // ───────────────────────────── one agent: streams")
@@ -17,7 +47,7 @@ const els = {}, el = (id) => (els[id] ||= { value: "", innerHTML: "", on: {}, ad
 const c = { view: "pane", current: "w1:p1", SIDE_PAGE: false, pickOpen: null, location: { hash: "#/p/w1" }, said: [], sent: [], toasts: [], yes: true, fail: null,
   $: el, actsOf: (v) => v?.actions || {}, find: () => c.v, normModelKind: (k) => k, modelInfoResolved: { "claude@": { default: "opus" }, "codex@": {} },
   resolveWorkerRunTuple: (v) => v.run, effectiveAgentStatus: (v) => v.status, copyLang: () => "zh", closePick() {}, syncPick() {}, toast: (m) => c.toasts.push(m), noteLaunch() {}, paneCmd: () => ({ target: "T" }),
-  launchEffortOptions: () => ({ effs: ["high"], html: "" }), launchModelOptions: () => "", friendlyModelDisplay: (m) => ({ name: m }), EFFORT_LABEL: {}, effortsFor: () => ["high"], esc: String,
+  launchEffortOptions: () => ({ effs: ["high"], html: "" }), launchModelOptions: () => "", modelNameOf: (m) => m, effortsFor: () => ["high"], esc: String,
   tx: (k, zh, vars) => zh.replace(/\{(\w+)\}/g, (_, n) => vars[n]), askUser: async (q) => (c.said.push([q.title, q.warn, ...q.text].join("\n")), c.asked?.(), c.yes),
   api: async (_, o) => { c.sent.push(o.body.input); if (c.leave) c.current = "w3:p1"; if (c.fail) throw c.fail; }, launchEarly: async (b) => (c.sent.push(b), { pane_id: "w2:p1" }) };
 vm.createContext(c);
@@ -46,7 +76,7 @@ async function pick(v, what, beforeChange) {
   assert.deepEqual([await pick(claude("auto"), ["perm", "plan"]), c.toasts], [["", "[" + live + "]"], ["要重启才行"]], "on another page by then: told, not asked");
   c.leave = false;
   [said, sent] = await pick(claude("auto"), ["perm", "plan"]);
-  assert.match(said, /换成「Plan」？[^]*重启[^]*模型保持「opus · 思考 · high」/);
+  assert.match(said, /换成「Plan」？[^]*重启[^]*模型保持「opus · high」/);
   assert.doesNotMatch(said, /重新读|权限|风险/);
   const restart = '[' + live + ',{"model":"opus","effort":"high","permission":"plan"}]';
   assert.equal(sent, restart);

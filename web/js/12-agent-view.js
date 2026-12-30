@@ -324,7 +324,7 @@
     }
     el.title = tx("detail.launchModelTitle", "启动时用的模型：{model}{effort}（之后在 agent 里换过的话这里不会变）", {
       model: [engineDisplayName(kind), disp.rawModel || disp.model || tx("calico.agentOwnSettingShort", "agent 自己的设置")].filter(Boolean).join(" · "),
-      effort: disp.effort ? tx("calico.effortComma", "，思考强度 {effort}", { effort: compactEffortLabel(disp.effort) }) : "",
+      effort: disp.effort ? tx("calico.effortComma", "，思考强度 {effort}", { effort: disp.effort }) : "",
     });
     el.hidden = false;
     const dKindEl = $("#d-kind");
@@ -396,8 +396,8 @@
     const own = (h, val, name, reset) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val && !reset ? h.replace(/<option value="".*?<\/option>/s, "") : h);
     const models = info ? launchModelOptions(info) : "";
     // An empty model would reopen on Claude Code's default gateway, losing the session's Magpie.
-    mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model, canReset && modelCatalogKind(kind, model) === kind);
-    eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort, canReset);
+    mSel.innerHTML = own(models, model, modelNameOf(model, { kind, info }), canReset && modelCatalogKind(kind, model) === kind);
+    eSel.innerHTML = own(html, effort, effort, canReset);
     const keep = resume && kind === "codex" ? tx("ext.resumePerm", "不指定权限") : tx("nc.permDefault", "默认权限");
     const mode = perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : keep;
     const fallback = resume ? (perms.includes("custom") ? "" : `<option value="">${esc(keep)}</option>`)
@@ -447,8 +447,8 @@
     perm ??= v.perm || "";
     const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) || perm === "read-only" ? perm : ""; // read-only: a Codex's, not offered but still taken
     // All of it, whichever was picked: the terminal may have moved on from what this page shows.
-    const run = [friendlyModelDisplay(model || info.default || "", { kind, info }).name || tx("common.defaultModel", "默认模型"),
-      tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[effort] || effort || tx("common.default", "默认") })].join(" · "), name = moved ? launchPermLabel(perm, kind) : run;
+    const run = [modelNameOf(model || info.default, { kind, info }) || tx("common.defaultModel", "默认模型"),
+      effort || tx("effort.defaultShort", "默认强度")].join(" · "), name = moved ? launchPermLabel(perm, kind) : run;
     const risky = moved && riskyPermission(perm);
     if (how === "reopen" && kind === "claude" && moved && !risky && model === was[0] && effort === was[1]
       && await cyclePerm(v, src, perm)) return;

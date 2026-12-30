@@ -479,23 +479,6 @@
   }
   const KIND_LABEL = { claude: "claude", codex: "codex", "windows-codex": "windows-codex", agy: "antigravity", antigravity: "antigravity", gemini: "gemini", "gemini-cli": "gemini", opencode: "opencode", "open-code": "opencode", doubao: "doubao", cursor: "cursor", pi: "pi", omp: "omp", "oh-my-pi": "omp" };
   const ENGINE_DISPLAY_NAME = { agy: "Antigravity", opencode: "OpenCode", omp: "Oh My Pi", "windows-codex": "Windows Codex" };
-  const MODEL_WORD_CASE = { gpt: "GPT", llm: "LLM", ai: "AI", api: "API", glm: "GLM", vlm: "VLM", vl: "VL", xl: "XL", xxl: "XXL", moe: "MoE", xhigh: "XHigh", deepseek: "DeepSeek", minimax: "MiniMax" };
-  const EFFORT_WORDS_SET = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "auto"]);
-  const EFFORT_MODIFIER_WORD_RE = /^(?:reasoning|thinking|think|effort|tiered)$/i;
-  const SLUG_DATE_TAIL_RE = /-(?:20\d{2}(?:-\d{2}-\d{2}|\.\d{2}\.\d{2})|20\d{6}|\d{6})$/;
-  const SLUG_STAGE_TAIL_RE = /-(?:preview|latest|exp|experimental)(?:-\d{2,8}(?:-\d{2})?)?$/i;
-  const SLUG_EFFORT_MOD_TAIL_RE = /(?:-(?:reasoning|thinking|think|effort|tiered))+$/i;
-  const SLUG_EFFORT_BEFORE_RE = /^(.+?)((?:-(?:reasoning|thinking|think|effort|tiered))*)-(off|none|minimal|low|medium|high|xhigh|max|ultra)$/i;
-  const SLUG_EFFORT_MOD_AUTO_RE = /^(.+?)(?:-(?:reasoning|thinking|think|effort|tiered))+-auto$/i;
-  const SLUG_EFFORT_AFTER_RE = /^(.+?)-(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:-(?:reasoning|thinking|think|effort|tiered))+$/i;
-  const CAT_PAREN_DATE_RE = /^(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
-  const CAT_DATE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:20\d{2}[-./]\d{2}[-./]\d{2}|20\d{6}|\d{6})$/;
-  const CAT_STAGE_TAIL_RE = /(?:\s*[-_]\s*|\s+)(?:(?:preview|exp|experimental)[\s_-]+\d{2,8}(?:-\d{2})?|latest(?:[-_\s]version|[\s_-]+\d{2,8}(?:-\d{2})?)?)$/i;
-  const CAT_EFFORT_MOD_TAIL_RE = /(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
-  const CAT_EFFORT_BEFORE_RE = /^(.+?)((?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra|auto)$/i;
-  const CAT_EFFORT_AFTER_RE = /^(.+?)[\s_-]+(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:[\s_-]+(?:reasoning|thinking|think|effort|tiered))+$/i;
-  const EFFORT_ZH = { off: "关闭", none: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高", ultra: "极致", auto: "自动" };
-  const EFFORT_LABEL = new Proxy(EFFORT_ZH, { get(t, p) { return typeof p === "string" && Object.prototype.hasOwnProperty.call(t, p) ? tx("effort." + p, t[p]) : t[p]; } });
   const MODEL_INFO_TTL_MS = 10 * 60 * 1000;
   const modelInfo = {};
   const modelInfoResolved = {};
@@ -518,354 +501,35 @@
     if (!eff || eff === "default") return "";
     return eff;
   }
-  function compactEffortLabel(raw) {
-    const eff = normalizeEffortValue(raw);
-    if (!eff) return "";
-    if (typeof EFFORT_LABEL !== "undefined" && EFFORT_LABEL[eff]) return EFFORT_LABEL[eff];
-    return eff;
-  }
-  function prettifyModelTokens(tokens) {
-    return tokens.filter(Boolean).map((tok) => {
-      const low = tok.toLowerCase();
-      if (MODEL_WORD_CASE[low]) return MODEL_WORD_CASE[low];
-      if (/^[vr]\d+(?:\.\d+)*$/i.test(tok)) return tok.toUpperCase();
-      if (/^\d+(?:\.\d+)?[bm]$/i.test(tok)) return tok.toUpperCase();
-      if (/^\d+(\.\d+)*$/.test(tok)) return tok;
-      return tok.charAt(0).toUpperCase() + tok.slice(1);
-    }).join(" ");
-  }
-  function formatPublicModelSlug(slug) {
-    const low = slug.toLowerCase();
-    // Claude: claude-opus-4-6 -> Opus 4.6, claude-3-5-sonnet -> Sonnet 3.5
-    let m = low.match(/^claude-(opus|sonnet|haiku)(?:-(\d+)(?:[-.](\d+))?)?(?:-(.+))?$/);
-    if (m) {
-      const tier = m[1].charAt(0).toUpperCase() + m[1].slice(1);
-      const ver = m[2] ? (m[3] ? `${m[2]}.${m[3]}` : m[2]) : "";
-      const rest = m[4] ? prettifyModelTokens(m[4].split("-")) : "";
-      return [tier, ver, rest].filter(Boolean).join(" ");
-    }
-    m = low.match(/^claude-(\d+)(?:[-.](\d+))?-(opus|sonnet|haiku)(?:-(.+))?$/);
-    if (m) {
-      const tier = m[3].charAt(0).toUpperCase() + m[3].slice(1);
-      const ver = m[2] ? `${m[1]}.${m[2]}` : m[1];
-      const rest = m[4] ? prettifyModelTokens(m[4].split("-")) : "";
-      return [tier, ver, rest].filter(Boolean).join(" ");
-    }
-    // GPT: gpt-5.3-codex -> GPT-5.3 Codex, gpt-4o-mini -> GPT-4o Mini
-    m = low.match(/^gpt-(\d+)(?:[-.](\d+))?([a-z])?(?:-(.+))?$/);
-    if (m) {
-      const ver = m[2] ? `${m[1]}.${m[2]}` : m[1];
-      const head = `GPT-${ver}${m[3] || ""}`;
-      const rest = m[4] ? prettifyModelTokens(m[4].split("-")) : "";
-      return rest ? `${head} ${rest}` : head;
-    }
-    // Reasoning o-series: o1, o3, o3-mini, o4-mini
-    m = low.match(/^(o\d+)(?:-(mini|pro))?(?:-(.+))?$/);
-    if (m) {
-      const head = m[2] ? `${m[1]}-${m[2]}` : m[1];
-      const rest = m[3] ? prettifyModelTokens(m[3].split("-")) : "";
-      return rest ? `${head} ${rest}` : head;
-    }
-    // Gemini: gemini-2.5-pro -> Gemini 2.5 Pro, gemini-2-5-flash -> Gemini 2.5 Flash
-    m = low.match(/^gemini-(\d+)(?:[-.](\d+))?(?:-(.+))?$/);
-    if (m) {
-      const ver = m[2] ? `${m[1]}.${m[2]}` : m[1];
-      const rest = m[3] ? prettifyModelTokens(m[3].split("-")) : "";
-      return ["Gemini", ver, rest].filter(Boolean).join(" ");
-    }
-    // DeepSeek: deepseek-v3 -> DeepSeek V3, deepseek-r1 -> DeepSeek R1
-    m = low.match(/^deepseek-([vr]\d+)(?:[-.](\d+))?(?:-(.+))?$/);
-    if (m) {
-      const ver = (m[2] ? `${m[1]}.${m[2]}` : m[1]).toUpperCase();
-      const rest = m[3] ? prettifyModelTokens(m[3].split("-")) : "";
-      return ["DeepSeek", ver, rest].filter(Boolean).join(" ");
-    }
-    m = low.match(/^deepseek-(.+)$/);
-    if (m) {
-      return "DeepSeek " + prettifyModelTokens(m[1].split("-"));
-    }
-    // GLM: glm-4.7 / glm-4-7 -> GLM-4.7
-    m = low.match(/^glm-(\d+)(?:[-.](\d+))?(?:-(.+))?$/);
-    if (m) {
-      const head = `GLM-${m[2] ? `${m[1]}.${m[2]}` : m[1]}`;
-      const rest = m[3] ? prettifyModelTokens(m[3].split("-")) : "";
-      return rest ? `${head} ${rest}` : head;
-    }
-    // Qwen: qwen3-coder -> Qwen3 Coder, qwen2.5-coder -> Qwen2.5 Coder
-    m = low.match(/^qwen(\d+(?:\.\d+)?)?(?:-(.+))?$/);
-    if (m) {
-      const head = m[1] ? `Qwen${m[1]}` : "Qwen";
-      const rest = m[2] ? prettifyModelTokens(m[2].split("-")) : "";
-      return rest ? `${head} ${rest}` : head;
-    }
-    return prettifyModelTokens(slug.split("-")) || slug;
-  }
   function catalogModelLabelOf(rawId, info, kind) {
     if (!rawId) return "";
-    const checkList = (list) => {
-      if (!Array.isArray(list)) return "";
-      const hit = list.find((m) => m && m.id === rawId);
-      if (!hit) return "";
-      const lbl = String(hit.label || hit.displayName || hit.display_name || "").trim();
-      return lbl && lbl !== rawId ? lbl : "";
-    };
-    const fromInfo = checkList(info?.models);
-    if (fromInfo) return fromInfo;
-    if (kind) {
-      const p = pluginById.get(kind) || pluginById.get(String(kind).toLowerCase());
-      const fromPlug = checkList(p?.models);
-      if (fromPlug) return fromPlug;
+    const plugin = kind && (pluginById.get(kind) || pluginById.get(String(kind).toLowerCase()));
+    // Its agent's catalogs, on whichever computer; any agent's when it isn't known.
+    const own = kind ? modelCatalogKind(normModelKind(kind), rawId) + "@" : "";
+    const known = Object.keys(modelInfoResolved).filter((k) => k.startsWith(own)).map((k) => modelInfoResolved[k]?.models);
+    for (const list of [info?.models, plugin?.models, ...known]) {
+      const hit = Array.isArray(list) && list.find((m) => m && m.id === rawId), name = hit && modelLabel(hit);
+      if (name) return name;
     }
     return "";
   }
-  function formatEffortTitle(eff) {
-    if (!eff) return "";
-    return MODEL_WORD_CASE[eff] || (eff.charAt(0).toUpperCase() + eff.slice(1));
-  }
-  function parseParenEffort(inner) {
-    const cleaned = String(inner || "").trim().replace(/[:=]+/g, " ").replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-    if (!cleaned) return "";
-    const direct = normalizeEffortValue(cleaned);
-    if (direct && (EFFORT_WORDS_SET.has(direct) || (typeof EFFORT_LABEL !== "undefined" && !!EFFORT_LABEL[direct]))) {
-      return direct;
-    }
-    const toks = cleaned.split(" ").filter(Boolean);
-    if (toks.length >= 2 && toks.length <= 4) {
-      const nonMod = toks.filter((t) => !EFFORT_MODIFIER_WORD_RE.test(t));
-      if (nonMod.length === 1 && nonMod.length < toks.length) {
-        const eff = normalizeEffortValue(nonMod[0]);
-        if (eff && (EFFORT_WORDS_SET.has(eff) || (typeof EFFORT_LABEL !== "undefined" && !!EFFORT_LABEL[eff]))) {
-          return eff;
-        }
-      }
-    }
-    return "";
-  }
-  function isSlugLikeCatalogLabel(s) {
-    if (!s) return false;
-    if (/(?:^|\S)[:/]\S/.test(s)) return true;
-    if (s.includes("_")) return true;
-    if (/[a-z]/.test(s) && !/[A-Z]/.test(s)) return true;
-    if (!/\s/.test(s) && s.includes("-") && s.split("-").filter(Boolean).length >= 3) return true;
-    for (const tok of s.split(/\s+/)) {
-      if (tok.includes("-") && /[a-z]/.test(tok) && !/[A-Z]/.test(tok) && !/^o\d+-(?:mini|pro)$/.test(tok)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  function normalizeModelSlug(rawText, effort, initialStrippedEffort = false) {
-    let s = String(rawText || "").trim();
-    if (/(?:^|\S)\/\S/.test(s)) s = s.split("/").pop().trim();
-    let embeddedEffort = "";
-    let strippedEffort = !!initialStrippedEffort;
-    const brk = s.match(/^(.+?)\[([^\]]*)\]$/);
-    if (brk) {
-      s = brk[1].trim();
-      const em = brk[2].match(/(?:^|[,;\s])effort=([a-z0-9_-]+)/i);
-      if (em) {
-        embeddedEffort = normalizeEffortValue(em[1]);
-        if (embeddedEffort) strippedEffort = true;
-      }
-    }
-    const colEff = s.match(/^(.+):(off|none|minimal|low|medium|high|xhigh|max|ultra|auto)$/i);
-    if (colEff) {
-      s = colEff[1].trim();
-      if (!embeddedEffort) embeddedEffort = normalizeEffortValue(colEff[2]);
-      strippedEffort = true;
-    }
-    if (s.includes(":")) {
-      const segs = s.split(":").map((x) => x.trim()).filter(Boolean);
-      if (segs.length) s = segs[segs.length - 1];
-    }
-    s = s.replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").trim();
-    const knownEff = effort || embeddedEffort;
-    for (let pass = 0; pass < 8; pass++) {
-      const prev = s;
-      const mBefore = s.match(SLUG_EFFORT_BEFORE_RE);
-      if (mBefore) {
-        const basePart = mBefore[1].trim();
-        const hasMod = !!mBefore[2];
-        const tokEff = normalizeEffortValue(mBefore[3]);
-        const baseTokCount = basePart.split("-").filter(Boolean).length;
-        const allowStrip = hasMod
-          || (knownEff && tokEff === knownEff)
-          || (tokEff !== "max" && (baseTokCount >= 2 || /^o\d+/i.test(basePart)))
-          || (tokEff === "max" && baseTokCount >= 3);
-        if (allowStrip && basePart) {
-          if (!embeddedEffort) embeddedEffort = tokEff;
-          strippedEffort = true;
-          s = basePart;
-          continue;
-        }
-      }
-      const mAuto = s.match(SLUG_EFFORT_MOD_AUTO_RE);
-      if (mAuto && mAuto[1].trim()) {
-        if (!embeddedEffort) embeddedEffort = "auto";
-        strippedEffort = true;
-        s = mAuto[1].trim();
-        continue;
-      }
-      const mAfter = s.match(SLUG_EFFORT_AFTER_RE);
-      if (mAfter && mAfter[1].trim()) {
-        const basePart = mAfter[1].trim();
-        const tokEff = normalizeEffortValue(mAfter[2]);
-        if (!embeddedEffort) embeddedEffort = tokEff;
-        strippedEffort = true;
-        s = basePart;
-        continue;
-      }
-      if (strippedEffort) {
-        const strippedMod = s.replace(SLUG_EFFORT_MOD_TAIL_RE, "").trim();
-        if (strippedMod && strippedMod !== s) { s = strippedMod; continue; }
-      }
-      let next = s.replace(SLUG_DATE_TAIL_RE, "");
-      if (next && next !== s) { s = next; continue; }
-      next = s.replace(SLUG_STAGE_TAIL_RE, "");
-      if (next && next !== s) { s = next; continue; }
-      if (s === prev) break;
-    }
-    return { slug: s, embeddedEffort, strippedEffort };
-  }
-  function cleanCatalogModelLabel(catLbl, effort, keepEffortInName) {
-    let name = String(catLbl || "").trim().replace(/^(?:\[[^\]]+\]\s*)+/, "").trim();
-    let extractedEff = "";
-    let strippedEffort = false;
-    for (let pass = 0; pass < 8; pass++) {
-      const prev = name;
-      const mParen = name.match(/^(.*\S)\s*\(([^)]+)\)$/);
-      if (mParen) {
-        const inner = mParen[2].trim();
-        if (CAT_PAREN_DATE_RE.test(inner)) {
-          name = mParen[1].trim();
-          continue;
-        }
-        const tailEff = parseParenEffort(inner);
-        if (tailEff) {
-          if (!extractedEff) extractedEff = tailEff;
-          strippedEffort = true;
-          name = mParen[1].trim();
-          continue;
-        }
-      }
-      const mBrk = name.match(/^(.+?)\s*\[([^\]]*)\]$/);
-      if (mBrk) {
-        const em = mBrk[2].match(/(?:^|[,;\s])effort=([a-z0-9_-]+)/i);
-        if (em) {
-          const brkEff = normalizeEffortValue(em[1]);
-          if (brkEff) {
-            if (!extractedEff) extractedEff = brkEff;
-            strippedEffort = true;
-            name = mBrk[1].trim();
-            continue;
-          }
-        }
-      }
-      const mCol = name.match(/^(.+):(off|none|minimal|low|medium|high|xhigh|max|ultra|auto)$/i);
-      if (mCol) {
-        if (!extractedEff) extractedEff = normalizeEffortValue(mCol[2]);
-        strippedEffort = true;
-        name = mCol[1].trim();
-        continue;
-      }
-      const mBefore = name.match(CAT_EFFORT_BEFORE_RE);
-      if (mBefore && mBefore[1].trim()) {
-        if (!extractedEff) extractedEff = normalizeEffortValue(mBefore[3]);
-        strippedEffort = true;
-        name = mBefore[1].trim();
-        continue;
-      }
-      const mAfter = name.match(CAT_EFFORT_AFTER_RE);
-      if (mAfter && mAfter[1].trim()) {
-        if (!extractedEff) extractedEff = normalizeEffortValue(mAfter[2]);
-        strippedEffort = true;
-        name = mAfter[1].trim();
-        continue;
-      }
-      if (strippedEffort) {
-        const noMod = name.replace(CAT_EFFORT_MOD_TAIL_RE, "").trim();
-        if (noMod && noMod !== name) { name = noMod; continue; }
-      }
-      let next = name.replace(CAT_DATE_TAIL_RE, "").trim();
-      if (next && next !== name) { name = next; continue; }
-      next = name.replace(CAT_STAGE_TAIL_RE, "").trim();
-      if (next && next !== name) { name = next; continue; }
-      if (name === prev) break;
-    }
-    if (isSlugLikeCatalogLabel(name)) {
-      const norm = normalizeModelSlug(name, effort || extractedEff, strippedEffort);
-      if (!extractedEff && norm.embeddedEffort) extractedEff = norm.embeddedEffort;
-      if (norm.strippedEffort) strippedEffort = true;
-      name = norm.slug ? formatPublicModelSlug(norm.slug) : name;
-    }
-    const finalEffort = effort || extractedEff;
-    if (!keepEffortInName && finalEffort) {
-      const effLbl = compactEffortLabel(finalEffort);
-      for (const w of [finalEffort, effLbl]) {
-        if (!w) continue;
-        const escW = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const next = name.replace(new RegExp(`(?:\\s*\\(${escW}\\)|\\s+${escW})$`, "i"), "").trim();
-        if (next && next !== name) {
-          name = next.replace(CAT_EFFORT_MOD_TAIL_RE, "").trim() || next;
-          break;
-        }
-      }
-    }
-    if (keepEffortInName && extractedEff) {
-      const effTitle = formatEffortTitle(extractedEff);
-      const escT = effTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (!new RegExp(`\\(${escT}\\)$`, "i").test(name)) {
-        name = `${name} (${effTitle})`;
-      }
-    }
-    return { name, effort: finalEffort };
-  }
+  const modelLabel = (m) => String(m.label || m.displayName || m.display_name || "").trim();
   // A Claude Code session keeps its Magpie on the model ID (magpie_engines.go). Its agent kind stays "claude".
   const MAGPIE_SOURCE_RE = /@([a-z0-9][a-z0-9-]*-[0-9a-f]{10})$/;
   function modelCatalogKind(kind, model) {
     const source = kind === "claude" && MAGPIE_SOURCE_RE.exec(model)?.[1];
     return source ? "claude-" + source : kind;
   }
-  function friendlyModelDisplay(rawModelId, opts = {}) {
-    const rawId = String(rawModelId || "").trim();
-    const keepEffortInName = !!opts.keepEffortInName;
-    let effort = normalizeEffortValue(opts.effort);
-    if (!rawId || rawId.toLowerCase() === "default") {
-      return { name: "", effort, rawId: "", fromCatalog: false };
-    }
-    const explicitLbl = String(opts.label || opts.displayName || opts.display_name || "").trim();
-    const catLbl = (explicitLbl && explicitLbl !== rawId ? explicitLbl : "")
-      || catalogModelLabelOf(rawId, opts.info, opts.kind);
-    if (catLbl) {
-      const cleaned = cleanCatalogModelLabel(catLbl, effort, keepEffortInName);
-      if (cleaned.name && cleaned.name.toLowerCase() !== "default") {
-        return { name: cleaned.name, effort: cleaned.effort, rawId, fromCatalog: true };
-      }
-    }
-    if (rawId.includes(" ") && !isSlugLikeCatalogLabel(rawId)) {
-      const cleaned = cleanCatalogModelLabel(rawId, effort, keepEffortInName);
-      if (cleaned.name && cleaned.name.toLowerCase() !== "default") {
-        return { name: cleaned.name, effort: cleaned.effort, rawId, fromCatalog: false };
-      }
-    }
-    const bare = rawId.replace(MAGPIE_SOURCE_RE, "");
-    const norm = normalizeModelSlug(bare, effort);
-    const embeddedEffort = norm.embeddedEffort;
-    if (!effort && embeddedEffort) effort = embeddedEffort;
-    let pretty = norm.slug ? formatPublicModelSlug(norm.slug) : bare;
-    if (!pretty || pretty.toLowerCase() === "default") {
-      return { name: "", effort, rawId, fromCatalog: false };
-    }
-    if (keepEffortInName && embeddedEffort) {
-      pretty = `${pretty} (${formatEffortTitle(embeddedEffort)})`;
-    }
-    return { name: pretty, effort, rawId, fromCatalog: false };
+  // A catalog entry's name as its agent or Magpie gives it, to the letter, else its ID (less the Magpie Calico keeps on it).
+  const catalogModelName = (m) => modelLabel(m) || m.id.replace(MAGPIE_SOURCE_RE, "");
+  // The same for a model known by its ID, from its agent's catalogs (any agent's when kind isn't known). "" for none picked.
+  function modelNameOf(rawId, { info, kind } = {}) {
+    const id = String(rawId || "").trim();
+    if (!id || id.toLowerCase() === "default") return "";
+    return catalogModelLabelOf(id, info, kind) || catalogModelName({ id });
   }
-  function friendlyCatalogModelName(m, opts = {}) {
-    const id = typeof m === "string" ? m : String(m?.id || "");
-    const label = m && typeof m === "object" ? (m.label || m.displayName || m.display_name) : "";
-    return friendlyModelDisplay(id, { ...opts, label, keepEffortInName: opts.keepEffortInName !== false }).name || id.split("/").pop();
-  }
+  // The effort to say beside a model's name: none when the name has it already ("Gemini Neon (High)").
+  const effortBeside = (name, effort) => (name.toLowerCase().endsWith(`(${effort})`) ? "" : effort);
   function resolveWorkerRunTuple(v, supW, past) {
     const pickStr = (...vals) => {
       for (const x of vals) {
@@ -904,19 +568,12 @@
       const defEff = normalizeEffortValue(info.default_effort);
       if (defEff && effortsFor(info, kind, modelId).includes(defEff)) effort = defEff;
     }
-    const fm = modelId
-      ? friendlyModelDisplay(modelId, { info, kind, effort, keepEffortInName: false })
-      : { name: "", effort, rawId: "" };
-    const modelName = fm.name;
-    if (!effort && fm.effort) effort = fm.effort;
-    const engineName = engineDisplayName(kind);
-    const effortLabel = compactEffortLabel(effort);
-    const label = modelId ? (opts.label || catalogModelLabelOf(modelId, info, kind)) : "";
-    return { kind, engineName, modelId, rawModelId: fm.rawId || modelId, label, modelName, isDefaultModel, effort, effortLabel };
+    const modelName = modelNameOf(modelId, { info, kind });
+    return { kind, engineName: engineDisplayName(kind), modelId, modelName, isDefaultModel, effort, effortLabel: effortBeside(modelName, effort) };
   }
   function renderEngineModelBadge(opts = {}) {
     const info = resolveCompactModelAndEffort(opts);
-    const { kind, engineName, rawModelId, label, modelName, effortLabel } = info;
+    const { kind, engineName, modelId, modelName, effortLabel } = info;
     if (!kind && !modelName && !effortLabel) return { ...info, html: "", text: "", tip: "" };
     const cls = opts.className ? `eng-meta ${opts.className}` : "eng-meta";
     const parts = [];
@@ -925,8 +582,7 @@
     }
     if (modelName) parts.push(`<span class="eng-model">${esc(modelName)}</span>`);
     if (effortLabel) parts.push(`${modelName ? '<span class="eng-sep" aria-hidden="true">·</span>' : ""}<span class="eng-effort">${esc(effortLabel)}</span>`);
-    const full = label || modelName;
-    const tip = [engineName, full, rawModelId !== full && rawModelId !== modelName ? rawModelId : "", effortLabel].filter(Boolean).join(" · ");
+    const tip = [engineName, modelName, modelId !== modelName ? modelId : "", effortLabel].filter(Boolean).join(" · ");
     const html = parts.length ? `<span class="${esc(cls)}" data-engine-kind="${esc(kind)}"${tip ? ` title="${esc(tip)}"` : ""}>${parts.join("")}</span>` : "";
     return { ...info, html, text: [modelName, effortLabel].filter(Boolean).join(" · "), tip };
   }
@@ -2103,7 +1759,7 @@
     closeDirPick(false);
     pickOpen = sel;
     const host = sel.closest("dialog[open]") || document.body;
-    const row = (o) => `<button type="button" class="po${o.selected ? " on" : ""}" role="option" aria-selected="${o.selected}" data-v="${esc(o.value)}" ${o.disabled ? "disabled" : ""}>
+    const row = (o) => `<button type="button" class="po${o.selected ? " on" : ""}" role="option" aria-selected="${o.selected}" data-v="${esc(o.value)}" title="${esc([o.textContent.trim(), o.dataset.sub].filter(Boolean).join(" · "))}" ${o.disabled ? "disabled" : ""}>
       ${optIcon(o)}<span class="pl"><span>${esc(o.textContent)}</span>${o.dataset.sub ? `<small>${esc(o.dataset.sub)}</small>` : ""}</span>
       <svg class="ck" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg></button>`;
     let html = sel.dataset.title ? `<div class="ph">${esc(sel.dataset.title)}</div>` : "";

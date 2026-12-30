@@ -962,10 +962,10 @@ async function runSuite(label, appSrc) {
   assert.ok(!pop.innerHTML.includes("chp-eng-confirm-err"), label + ": no red error text when queued");
   assert.ok(pop.innerHTML.includes("data-engine-queue-cancel") && pop.innerHTML.includes("取消排队"), label + ": cancel queue button rendered");
   assert.ok(pop.innerHTML.includes("data-engine-queue-force") && pop.innerHTML.includes("不等了，强制切换"), label + ": force switch button rendered");
-  assert.ok(pop.innerHTML.includes("Codex · GPT-5.4 · 低"), label + ": queued card shows target engine + model + effort");
-  assert.ok(getEl("#calico-head-model").textContent.includes("本轮后切至 Codex · GPT-5.4 · 低"), label + ": topbar indicates queued switch target");
+  assert.ok(pop.innerHTML.includes("Codex · GPT-5.4 · low"), label + ": queued card shows target engine + model + effort");
+  assert.ok(getEl("#calico-head-model").textContent.includes("本轮后切至 Codex · GPT-5.4 · low"), label + ": topbar indicates queued switch target");
   const qToast = toasts.children[toasts.children.length - 1];
-  assert.ok(qToast && qToast.dataset.msg.includes("已排队，本轮结束后自动切换到 Codex · GPT-5.4 · 低"), label + ": calm queued toast shown");
+  assert.ok(qToast && qToast.dataset.msg.includes("已排队，本轮结束后自动切换到 Codex · GPT-5.4 · low"), label + ": calm queued toast shown");
   assert.equal(qToast.classList.contains("attn"), false, label + ": queued toast must not use attn/error tone");
 
   // 2) Clicking cancel button via DOM delegation calls /api/super/router/engine/cancel and clears UI.
@@ -1007,7 +1007,7 @@ async function runSuite(label, appSrc) {
   T.setSettings(curSettings);
   T.renderCalicoHead();
   assert.ok(pop.innerHTML.includes("chp-eng-queued"), label + ": SSE pending_switch surfaces queued card on other clients");
-  assert.ok(getEl("#calico-head-model").textContent.includes("本轮后切至 Codex · GPT-5.4 · 低"));
+  assert.ok(getEl("#calico-head-model").textContent.includes("本轮后切至 Codex · GPT-5.4 · low"));
 
   // Turn ends -> handover starts
   T.setSup({ ...superResp, router: { alive: true, status: "working", kind: "claude", model: "claude-opus-4-6", handover: true, pending_switch: null, context: 20 } });
@@ -1018,7 +1018,7 @@ async function runSuite(label, appSrc) {
   T.setSup({ ...superResp, router: { alive: true, status: "idle", kind: "codex", model: "gpt-5.4", effort: "low", handover: false, pending_switch: null, context: 5 } });
   T.setSettings(curSettings);
   T.renderCalicoHead();
-  assert.equal(getEl("#calico-head-effort").textContent, "· 低", label + ": completed auto-switch updates topbar effort");
+  assert.equal(getEl("#calico-head-effort").textContent, "· low", label + ": completed auto-switch updates topbar effort");
 }
 
 (async () => {

@@ -143,7 +143,7 @@
       const title = role || type || name || "subagent";
       const typeTag = type && type !== title ? type : "";
       const rawModelTag = sub.model && !/^inherit$/i.test(sub.model) ? String(sub.model).trim() : "";
-      const modelTag = rawModelTag ? (friendlyModelDisplay(rawModelTag, { keepEffortInName: true }).name || rawModelTag) : "";
+      const modelTag = modelNameOf(rawModelTag);
       const prompt = unsealed(sub.prompt); // Codex v2 hands a brief over encrypted, raw or as an older hub built it
       let brief = firstToolLine(unsealed(summary) || prompt);
       if (brief === title) brief = "";
@@ -859,7 +859,7 @@
   // A safety classifier stopped the agent's reply (kind "refusal"): it tried again, or model went on instead.
   function renderRefusalNoticeHtml(model, extraAttrs = "") {
     const label = model
-      ? tx("thread.refusalSwitched", "被安全分类器拦截，改由 {model} 继续", { model: friendlyModelDisplay(model).name || model })
+      ? tx("thread.refusalSwitched", "被安全分类器拦截，改由 {model} 继续", { model: modelNameOf(model) })
       : tx("thread.refusalRetried", "被安全分类器拦截，已重试");
     return sysNoteHtml("refusal", tlInterruptIconSvg(), label, extraAttrs);
   }

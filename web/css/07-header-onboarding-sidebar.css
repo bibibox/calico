@@ -322,13 +322,13 @@
   padding-top: 8px;
   padding-bottom: 8px;
 }
-:is(.chp-pop, .nc-runs) .eff-seg {
+.chp-pop .eff-seg {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
   padding: 0 6px;
 }
-:is(.chp-pop, .nc-runs) .eff-opt {
+.chp-pop .eff-opt {
   flex: 1 1 auto;
   min-width: 42px;
   padding: 5px 8px;
@@ -345,15 +345,15 @@
   cursor: pointer;
   transition: background-color .12s ease, color .12s ease, transform .08s ease, opacity .12s ease;
 }
-:is(.chp-pop, .nc-runs) .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
-:is(.chp-pop, .nc-runs) .eff-opt:focus-visible {
+.chp-pop .eff-opt:hover { color: var(--fg); background: var(--st-tint); }
+.chp-pop .eff-opt:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: -1px;
 }
-:is(.chp-pop, .nc-runs) .eff-opt:active { transform: scale(.97); }
-:is(.chp-pop, .nc-runs) .eff-opt[aria-pressed="true"] { background: var(--float-on, var(--st-tint-strong)); color: var(--float-act, var(--fg)); font-weight: 550; }
-:is(.chp-pop, .nc-runs) .eff-opt.is-saving { opacity: .6; cursor: progress; }
-:is(.chp-pop, .nc-runs) .eff-opt:disabled { opacity: .55; cursor: default; pointer-events: none; }
+.chp-pop .eff-opt:active { transform: scale(.97); }
+.chp-pop .eff-opt[aria-pressed="true"] { background: var(--float-on, var(--st-tint-strong)); color: var(--float-act, var(--fg)); font-weight: 550; }
+.chp-pop .eff-opt.is-saving { opacity: .6; cursor: progress; }
+.chp-pop .eff-opt:disabled { opacity: .55; cursor: default; pointer-events: none; }
 
 /* ── Context meter + handover action ────────────────────────────────── */
 .chp-pop .ctx-box { padding: 2px 6px 4px; }
@@ -1685,7 +1685,7 @@
 }
 @media (forced-colors: active) {
   .side.is-plan-a #recent-list .side-day-head { color: GrayText; }
-  :is(.chp-pop, .nc-runs) .eff-opt[aria-pressed="true"],
+  .chp-pop .eff-opt[aria-pressed="true"],
   .ready-model-chip[aria-checked="true"],
   .model-chip[aria-pressed="true"],
   .cli-copy-btn.is-copied {

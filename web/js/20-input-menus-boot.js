@@ -2750,7 +2750,7 @@
       short: def ? tx("calico.defaultModelShort", "默认 · {name}", { name: def }) : tx("common.defaultModel", "默认模型"),
       sub: def ? tx("calico.nowModel", "现在是 {name}", { name: def }) : tx("calico.agentOwnSettingShort", "agent 自己的设置") },
     ...(info.models || []).map((m) => {
-      const name = friendlyCatalogModelName(m) || m.id;
+      const name = catalogModelName(m);
       return { id: m.id, name, sub: name !== m.id ? m.id : "" };
     })];
   }
@@ -2762,8 +2762,8 @@
   function launchEffortOptions(info, kind, model) {
     const effs = effortsFor(info, kind, model);
     const defE = effs.includes(info.default_effort) ? info.default_effort : "";
-    const html = `<option value="" data-short="${esc(tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[defE] || defE || tx("common.default", "默认") }))}">${esc(tx("calico.defaultWithVal", "默认（{val}）", { val: EFFORT_LABEL[defE] || defE || tx("effort.agentOwn", "agent 自己定") }))}</option>` +
-        effs.map((e) => `<option value="${esc(e)}" data-short="${esc(tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[e] || e }))}">${esc(EFFORT_LABEL[e] || e)}</option>`).join("");
+    const html = `<option value="" data-short="${esc(defE || tx("effort.defaultShort", "默认强度"))}">${esc(tx("calico.defaultWithVal", "默认（{val}）", { val: defE || tx("effort.agentOwn", "agent 自己定") }))}</option>` +
+        effs.map((e) => `<option value="${esc(e)}">${esc(e)}</option>`).join("");
     return { effs, html };
   }
   // Whether built-in agent k (canonical) can start on machine: it is listed there, or an installed
@@ -4487,9 +4487,9 @@
         composerDispatchBarEnabled, computeInboxSig, computeSettingsPlgSig, computeSettingsSig, computeTimersSig, copy,
         copyText, curLang, currentHubBaseUrl, currentHubDisplayName, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
         delegateDecisionCustomLabel, delegateDecisionDefaultLabel, delegateDecisionEnabled, delegateDecisionPrefSig,
-        devRename, drawNextShuffledIdx, effectiveAgentLastError, EFFORT_LABEL, effortsFor, ENGINE_OVERRIDE_ROWS,
+        devRename, drawNextShuffledIdx, effectiveAgentLastError, effortsFor, ENGINE_OVERRIDE_ROWS,
         enhanceDirInput, esc, fetchAutoPlugins, fetchSettingsCached, filteredInboxTriggers, flashCopyButtonOk,
-        flushPhraseCustomHubSync, FONTS, friendlyCatalogModelName, friendlyModelDisplay, getAgentByName, gmIn, gmKeyed,
+        flushPhraseCustomHubSync, FONTS, catalogModelName, modelNameOf, getAgentByName, gmIn, gmKeyed,
         gmLive, gmSw, handleHubSwitchClick, hasDistinctThinkingPhrases, hubSwitchExtSVG, hydrateRichContent,
         identityDisplayName, identityErrorText, identityPreviewImgHTML, identityProfile, INBOX_PAGE_SIZE, inboxExpanded,
         inboxTextId, inferBrandGlyphKey, inspectCustomThinkingPhrases, INT_ICONS, intModal, isAppPanelsLoaded,

@@ -567,7 +567,7 @@ function createHarness(bundlePath, src) {
   const instrumented = src.replace(
     marker,
     "  globalThis.__test = {"
-    + " friendlyModelDisplay, friendlyCatalogModelName, renderEngineModelBadge, engineGlyph, engineDisplayName,"
+    + " modelNameOf, catalogModelName, renderEngineModelBadge, engineGlyph, engineDisplayName,"
     + " computeWorkerThreadMap, syncWorkerDrawerMeta, openWorkerDrawer, closeWorkerDrawer,"
     + " syncWdLinkedTopics, isWdTopicMenuOpen, closeWdTopicMenu,"
     + " itemSpec, renderHistHead, renderSessions, renderHead, renderCalicoHead,"
@@ -595,160 +595,34 @@ function createHarness(bundlePath, src) {
   // ─── 3. Friendly model name mapping unit tests (#t32824) ───
   I.setLang("zh");
 
-  // 3a) Rule 1: catalog label / displayName takes precedence
+  // 3a) A model goes by the name its catalog gives it, to the letter: a slug, a date, an effort, a path or a bracket in it stay.
   const catInfo = {
     models: [
-      { id: "vendor:1:custom-x-261118", label: "Custom X Pro" },
-      { id: "vendor:2:custom-y", displayName: "Display Y (High)" },
-      { id: "vendor:3:custom-z", display_name: "Display Z" },
+      { id: "relay/ark/seed-evolving@devbox-ba90605279", label: "seed-evolving (ark/seed-evolving)" },
+      { id: "ark/ark-code-latest", label: "ark-code-latest" },
+      { id: "gateway:2:custom-y", displayName: "Display Y (High)" },
+      { id: "gateway:3:gemini-4-neon-261118", display_name: "[Team Workspace] gemini-4-neon 261118" },
     ],
   };
-  assert.equal(T.friendlyModelDisplay("vendor:1:custom-x-261118", { info: catInfo }).name, "Custom X Pro", bundleName + ": catalog label wins");
-  const catDispY = T.friendlyModelDisplay("vendor:2:custom-y", { info: catInfo, effort: "high", keepEffortInName: false });
-  assert.equal(catDispY.name, "Display Y", bundleName + ": catalog displayName wins and strips duplicate (High) when effort shown separately");
-  assert.equal(catDispY.effort, "high");
-  assert.equal(T.friendlyModelDisplay("vendor:3:custom-z", { info: catInfo }).name, "Display Z", bundleName + ": catalog display_name wins");
-
-  // 3a-edge) Catalog label / display_name cleaning: raw lowercase, dated & connector-polluted catalog names must be cleaned without dropping rawId hover title
-  const rawCatInfo = {
-    models: [
-      { id: "gateway:1:gemini-4-neon-261118", label: "gemini-4-neon 261118" },
-      { id: "gateway:2:gemini-4-neon-261118", display_name: "gemini-4-neon 261118" },
-      { id: "gateway:3:gemini-4-neon-2026-11-18", displayName: "gemini-4-neon 2026-11-18" },
-      { id: "gateway:4:model-omega-261118", label: "Model Omega 261118" },
-      { id: "gateway:5:gpt-5.3-codex-261118", display_name: "gpt-5.3-codex 261118" },
-      { id: "gateway:6:claude-opus-4-6-20250514", label: "claude-opus-4-6 20250514" },
-      { id: "gateway:7:gemini-4-neon_reasoning_xhigh", label: "gemini-4-neon reasoning xhigh 261118" },
-      { id: "gateway:8:gemini-4-neon_reasoning_xhigh", label: "Gemini 4 Neon Reasoning (XHigh)" },
-      { id: "gateway:9:gemini-4-neon_tiered_high", display_name: "Gemini 4 Neon (Tiered High)" },
-      { id: "gateway:10:custom-x-261118", label: "Custom X Pro (261118)" },
-      { id: "claude-sonnet-4", label: "Claude Sonnet 4" },
-      { id: "Auto", label: "Doubao Auto" },
-      { id: "gemini-pro-orchestrator", label: "Orchestrator (Neon)" },
-    ],
-  };
-  for (const [id, opts, wantName, wantEff] of [
-    ["gateway:1:gemini-4-neon-261118", { info: rawCatInfo }, "Gemini 4 Neon", ""],
-    ["gateway:2:gemini-4-neon-261118", { info: rawCatInfo }, "Gemini 4 Neon", ""],
-    ["gateway:3:gemini-4-neon-2026-11-18", { info: rawCatInfo }, "Gemini 4 Neon", ""],
-    ["gateway:4:model-omega-261118", { info: rawCatInfo }, "Model Omega", ""],
-    ["gateway:5:gpt-5.3-codex-261118", { info: rawCatInfo }, "GPT-5.3 Codex", ""],
-    ["gateway:6:claude-opus-4-6-20250514", { info: rawCatInfo }, "Opus 4.6", ""],
-    ["gateway:7:gemini-4-neon_reasoning_xhigh", { info: rawCatInfo, keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gateway:7:gemini-4-neon_reasoning_xhigh", { info: rawCatInfo, keepEffortInName: true }, "Gemini 4 Neon (XHigh)", "xhigh"],
-    ["gateway:8:gemini-4-neon_reasoning_xhigh", { info: rawCatInfo, keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gateway:8:gemini-4-neon_reasoning_xhigh", { info: rawCatInfo, keepEffortInName: true }, "Gemini 4 Neon (XHigh)", "xhigh"],
-    ["gateway:9:gemini-4-neon_tiered_high", { info: rawCatInfo, keepEffortInName: false }, "Gemini 4 Neon", "high"],
-    ["gateway:9:gemini-4-neon_tiered_high", { info: rawCatInfo, keepEffortInName: true }, "Gemini 4 Neon (High)", "high"],
-    ["gateway:10:custom-x-261118", { info: rawCatInfo }, "Custom X Pro", ""],
-    ["claude-sonnet-4", { info: rawCatInfo }, "Claude Sonnet 4", ""],
-    ["Auto", { info: rawCatInfo }, "Doubao Auto", ""],
-    ["gemini-pro-orchestrator", { info: rawCatInfo }, "Orchestrator (Neon)", ""],
-  ]) {
-    const res = T.friendlyModelDisplay(id, opts);
-    assert.equal(res.name, wantName, bundleName + ": cleaned catalog friendlyModelDisplay(" + id + ").name");
-    assert.equal(res.effort, wantEff, bundleName + ": cleaned catalog friendlyModelDisplay(" + id + ").effort");
-    assert.equal(res.rawId, id, bundleName + ": cleaned catalog preserves rawId for hover title");
-    assert.equal(res.fromCatalog, true, bundleName + ": cleaned catalog sets fromCatalog=true");
+  for (const [i, want] of ["seed-evolving (ark/seed-evolving)", "ark-code-latest", "Display Y (High)", "[Team Workspace] gemini-4-neon 261118"].entries()) {
+    const m = catInfo.models[i];
+    assert.equal(T.modelNameOf(m.id, { info: catInfo }), want, bundleName + ": the catalog's name, as given");
+    assert.equal(T.catalogModelName(m), want, bundleName + ": in a list too");
   }
-  assert.equal(
-    T.friendlyCatalogModelName({ id: "gateway:1:gemini-4-neon-261118", label: "gemini-4-neon 261118" }),
-    "Gemini 4 Neon",
-    bundleName + ": friendlyCatalogModelName cleans raw lowercase dated label",
-  );
-  assert.equal(
-    T.friendlyCatalogModelName({ id: "gateway:2:gemini-4-neon-261118", display_name: "gemini-4-neon 261118" }),
-    "Gemini 4 Neon",
-    bundleName + ": friendlyCatalogModelName cleans raw lowercase dated display_name",
-  );
-  assert.equal(
-    T.friendlyCatalogModelName({ id: "gateway:7:gemini-4-neon_reasoning_xhigh", label: "gemini-4-neon reasoning xhigh 261118" }),
-    "Gemini 4 Neon (XHigh)",
-    bundleName + ": friendlyCatalogModelName strips reasoning connector and date while keeping canonical (XHigh)",
-  );
+  // 3b) One its catalog has no name for goes by its ID, less the Magpie Calico keeps on it; none picked has none.
+  for (const [raw, want] of [
+    ["claude-opus-4-6-20250514", "claude-opus-4-6-20250514"], ["gateway:7:gemini-4-neon_reasoning_xhigh", "gateway:7:gemini-4-neon_reasoning_xhigh"],
+    ["claude/claude-opus-5-6", "claude/claude-opus-5-6"], ["ark/glm-5.4@devbox-ba90605279", "ark/glm-5.4"], ["default", ""], ["", ""], [undefined, ""],
+  ]) assert.equal(T.modelNameOf(raw), want, bundleName + ": modelNameOf(" + raw + ")");
+  assert.equal(T.catalogModelName({ id: "ark/glm-5.4@devbox-ba90605279" }), "ark/glm-5.4");
 
-  // 3b) Rule 2: routing prefix, date/version stamp, duplicate effort, effort connector stripping & public model mappings
-  for (const [raw, opts, wantName, wantEff] of [
-    ["claude-opus-4-6", {}, "Opus 4.6", ""],
-    ["claude-sonnet-4-5", {}, "Sonnet 4.5", ""],
-    ["claude-haiku-4-5", {}, "Haiku 4.5", ""],
-    ["claude-3-5-sonnet-20241022", {}, "Sonnet 3.5", ""],
-    ["gpt-5.3-codex", {}, "GPT-5.3 Codex", ""],
-    ["gemini-2.5-pro", {}, "Gemini 2.5 Pro", ""],
-    ["gemini-2.5-flash-preview-05-20", {}, "Gemini 2.5 Flash", ""],
-    ["deepseek-v3", {}, "DeepSeek V3", ""],
-    ["deepseek-r1", {}, "DeepSeek R1", ""],
-    ["r1", {}, "R1", ""],
-    ["gateway:prod:claude-opus-4-6-20250514", {}, "Opus 4.6", ""],
-    ["provider/ns:99:gpt-5.3-codex-261118-latest", {}, "GPT-5.3 Codex", ""],
-    ["claude-opus-4-6-high", { effort: "high", keepEffortInName: false }, "Opus 4.6", "high"],
-    ["gpt-5.3-codex-xhigh", { effort: "xhigh", keepEffortInName: false }, "GPT-5.3 Codex", "xhigh"],
-    ["claude-sonnet-4-5-medium", { effort: "medium", keepEffortInName: false }, "Sonnet 4.5", "medium"],
-    ["claude-haiku-4-5-low", { effort: "low", keepEffortInName: false }, "Haiku 4.5", "low"],
-    ["gemini-4-neon_reasoning_xhigh", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gemini-4-neon_reasoning_xhigh", { keepEffortInName: true }, "Gemini 4 Neon (XHigh)", "xhigh"],
-    ["gemini-4-neon_thinking_high", { keepEffortInName: false }, "Gemini 4 Neon", "high"],
-    ["gemini-4-neon_effort_medium", { keepEffortInName: false }, "Gemini 4 Neon", "medium"],
-    ["gemini-4-neon_tiered_xhigh", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gemini-4-neon_tiered_reasoning_xhigh", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gpt-5.3-codex_reasoning_effort_high", { keepEffortInName: false }, "GPT-5.3 Codex", "high"],
-    ["gateway:7:gemini-4-neon-261118_reasoning_xhigh", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["gateway:7:gemini-4-neon_reasoning_xhigh-261118", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["provider/gemini-4-neon_reasoning:xhigh", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["provider/gemini-4-neon_thinking[effort=high]", { keepEffortInName: false }, "Gemini 4 Neon", "high"],
-    ["gemini-4-neon_xhigh_reasoning", { keepEffortInName: false }, "Gemini 4 Neon", "xhigh"],
-    ["claude-opus-4-6-thinking-max", { keepEffortInName: false }, "Opus 4.6", "max"],
-    ["claude-3-7-sonnet-thinking", {}, "Sonnet 3.7 Thinking", ""],
-    ["qwen-max", {}, "Qwen Max", ""],
-    ["acme-coder-v2-turbo", {}, "Acme Coder V2 Turbo", ""],
-    ["claude-opus-4-6", { effort: "default" }, "Opus 4.6", ""],
-  ]) {
-    const res = T.friendlyModelDisplay(raw, opts);
-    assert.equal(res.name, wantName, bundleName + ": friendlyModelDisplay(" + raw + ").name");
-    assert.equal(res.effort, wantEff, bundleName + ": friendlyModelDisplay(" + raw + ").effort");
-  }
-  assert.equal(
-    T.friendlyCatalogModelName("gemini-4-neon_reasoning_xhigh"),
-    "Gemini 4 Neon (XHigh)",
-    bundleName + ": friendlyCatalogModelName strips reasoning connector before effort",
-  );
-  assert.equal(
-    T.friendlyCatalogModelName("gemini-4-neon_reasoning_xhigh", { keepEffortInName: false }),
-    "Gemini 4 Neon",
-    bundleName + ": friendlyCatalogModelName(keepEffortInName=false) strips reasoning + effort",
-  );
-
-  // Reasoning connector + effort badge renders clean model name + effort while preserving raw ID in hover title
-  const bConn = T.renderEngineModelBadge({ kind: "gemini", model: "gateway:9:gemini-4-neon_reasoning_xhigh" });
-  assert.equal(bConn.modelName, "Gemini 4 Neon", bundleName + ": badge strips reasoning connector from modelName");
-  assert.equal(bConn.effort, "xhigh");
-  assert.equal(bConn.effortLabel, "很高");
-  assert.equal(bConn.text, "Gemini 4 Neon · 很高");
-  assert.ok(!bConn.text.includes("Reasoning") && !bConn.html.includes("Reasoning"), bundleName + ": badge omits residual Reasoning");
-  assert.ok(bConn.tip.includes("Gemini") && bConn.tip.includes("Gemini 4 Neon") && bConn.tip.includes("gateway:9:gemini-4-neon_reasoning_xhigh"), bundleName + ": badge hover title preserves engine name, model name, and raw model ID: " + bConn.tip);
-  assert.ok(bConn.html.includes('title="Gemini · Gemini 4 Neon · gateway:9:gemini-4-neon_reasoning_xhigh · 很高"'), bundleName + ": outer .eng-meta title holds full tooltip");
-  assert.ok(bConn.html.includes('<span class="eng-model">Gemini 4 Neon</span>'), bundleName + ": .eng-model does not override outer tooltip with bare rawModelId");
-
-  // Leading bracketed prefix cleaning + graceful fallback + tooltip preserving raw catalog label
-  const prefInfo = {
-    default: "team-plan:1:gemini-4-neon-261118",
-    models: [
-      { id: "team-plan:1:gemini-4-neon-261118", label: "[Team Workspace] gemini-4-neon 261118" },
-      { id: "team-plan:2:gemini-4-neon-261118", label: "[Only Prefix]" },
-      { id: "team-plan:3:gemini-4-neon-latest-version", label: "[Team Workspace] gemini-4-neon latest-version" },
-    ],
-  };
-  const bPref = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:1:gemini-4-neon-261118", info: prefInfo });
-  assert.equal(bPref.modelName, "Gemini 4 Neon", bundleName + ": strips leading [Team Workspace] prefix and maps slug");
-  assert.equal(bPref.text, "Gemini 4 Neon", bundleName + ": compact badge omits leading org tag and date");
-  assert.ok(bPref.tip.includes("Gemini") && bPref.tip.includes("[Team Workspace] gemini-4-neon 261118") && bPref.tip.includes("team-plan:1:gemini-4-neon-261118"), bundleName + ": tooltip retains engine, original catalog label, and raw ID: " + bPref.tip);
-  assert.ok(bPref.html.includes('<span class="eng-model">Gemini 4 Neon</span>'), bundleName + ": .eng-model has no overriding title attribute");
-  const bFallback = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:2:gemini-4-neon-261118", info: prefInfo });
-  assert.equal(bFallback.modelName, "Gemini 4 Neon", bundleName + ": empty-after-strip label gracefully falls back to normalizeModelSlug + formatPublicModelSlug");
-  assert.ok(bFallback.tip.includes("Gemini") && bFallback.tip.includes("team-plan:2:gemini-4-neon-261118"), bundleName + ": fallback tooltip retains engine and raw ID");
-  const bLatestVer = T.renderEngineModelBadge({ kind: "gemini", model: "team-plan:3:gemini-4-neon-latest-version", info: prefInfo });
-  assert.equal(bLatestVer.modelName, "Gemini 4 Neon", bundleName + ": strips trailing latest-version without leaving Latest Version");
-  assert.ok(!bLatestVer.text.includes("Latest Version"), bundleName + ": compact badge omits residual Latest Version");
+  // Name and effort as given, the ID in the tooltip where it says more.
+  const badge = T.renderEngineModelBadge({ kind: "gemini", model: "gateway:3:gemini-4-neon-261118", effort: "xhigh", info: catInfo });
+  assert.equal(badge.text, "[Team Workspace] gemini-4-neon 261118 · xhigh");
+  assert.equal(badge.tip, "Gemini · [Team Workspace] gemini-4-neon 261118 · gateway:3:gemini-4-neon-261118 · xhigh");
+  assert.ok(badge.html.includes('title="' + badge.tip + '"') && badge.html.includes('<span class="eng-model">[Team Workspace] gemini-4-neon 261118</span>'), bundleName + ": outer .eng-meta title holds the full tooltip");
+  // An effort the name says already is not said twice.
+  assert.equal(T.renderEngineModelBadge({ kind: "gemini", model: "gateway:2:custom-y", effort: "high", info: catInfo }).text, "Display Y (High)");
 
   // 3c) Rule 3: monochrome SVG icons + effort suppression + raw engine/model hover title
   for (const [kind, wantEng] of [
@@ -761,8 +635,8 @@ function createHarness(bundlePath, src) {
     const b = T.renderEngineModelBadge({ kind, model: "gw:42:claude-opus-4-6-20250514", effort: "high" });
     assert.ok(b.html.includes("<svg ") && b.html.includes('aria-hidden="true"'), bundleName + ": " + kind + " renders decorative inline svg");
     assert.ok(b.html.includes('role="img"') && b.html.includes('title="' + wantEng + '"'), bundleName + ": " + kind + " .eng-ico exposes full engine name");
-    assert.equal(b.modelName, "Opus 4.6");
-    assert.equal(b.effortLabel, "高");
+    assert.equal(b.modelName, "gw:42:claude-opus-4-6-20250514");
+    assert.equal(b.effortLabel, "high");
     assert.ok(b.tip.includes(wantEng) && b.tip.includes("gw:42:claude-opus-4-6-20250514"), bundleName + ": badge title preserves full engine & raw model ID: " + b.tip);
   }
 
@@ -770,15 +644,10 @@ function createHarness(bundlePath, src) {
   const bNoEff = T.renderEngineModelBadge({ kind: "codex", model: "gpt-5.3-codex", effort: "default" });
   assert.equal(bNoEff.effortLabel, "");
   assert.ok(!bNoEff.html.includes("eng-sep") && !bNoEff.html.includes("eng-effort") && !bNoEff.html.toLowerCase().includes("default"), bundleName + ": default effort emits zero middot/default noise");
-  assert.equal(bNoEff.text, "GPT-5.3 Codex");
+  assert.equal(bNoEff.text, "gpt-5.3-codex");
 
-  // Duplicate trailing effort in raw model ID never doubles up (no "Opus 4.6 High · 高")
-  const bDedup = T.renderEngineModelBadge({ kind: "claude", model: "claude-opus-4-6-high", effort: "high" });
-  assert.equal(bDedup.text, "Opus 4.6 · 高");
-  assert.ok(!bDedup.text.includes("High"), bundleName + ": no duplicate High in badge text");
   I.setLang("en");
-  const bDedupEn = T.renderEngineModelBadge({ kind: "claude", model: "claude-opus-4-6-high", effort: "high" });
-  assert.equal(bDedupEn.text, "Opus 4.6 · High");
+  assert.equal(T.renderEngineModelBadge({ kind: "claude", model: "claude-opus-4-6", effort: "xhigh" }).text, "claude-opus-4-6 · xhigh", bundleName + ": the same in every language");
   I.setLang("zh");
 
   // ─── 4. Multi-topic aggregation priority (topicMatch > lastMentionAt > structured > totalCount>=3 > latestAt) ───
@@ -915,39 +784,39 @@ function createHarness(bundlePath, src) {
   // ─── 6. Site-wide consistency across Worker drawer, Sidebar, Detail, History, Topbar (#t32828) ───
   // 6a) Worker Drawer #wd-status
   const wdStatusHtml = getEl("#wd-status").innerHTML;
-  assert.ok(wdStatusHtml.includes("eng-meta") && wdStatusHtml.includes("Opus 4.6") && wdStatusHtml.includes("高"), bundleName + ": #wd-status renders icon + Opus 4.6 · 高: " + wdStatusHtml);
+  assert.ok(wdStatusHtml.includes("eng-meta") && wdStatusHtml.includes(">gateway:7:claude-opus-4-6-20250514<") && wdStatusHtml.includes(">high<"), bundleName + ": #wd-status renders icon + model + effort: " + wdStatusHtml);
   assert.ok(wdStatusHtml.includes("gateway:7:claude-opus-4-6-20250514"), bundleName + ": #wd-status tooltip keeps raw model ID");
 
   // 6b) Sidebar card itemSpec
   const spec = T.itemSpec({ pane_id: "w1:p1", name: "wk-multi", label: "多话题测试", kind: "claude", status: "working", is_agent: true, cwd: "/home/dev/work/calico", model: "gateway:7:claude-opus-4-6-20250514", effort: "high" }, null);
   assert.equal(spec.patch.glyphTitle, "Claude", bundleName + ": sidebar .glyph tooltip keeps full engine name");
-  assert.ok(spec.html.includes('title="Claude"') && spec.html.includes("Opus 4.6") && spec.html.includes("高") && !spec.patch.subText.includes("gateway:7:"), bundleName + ": sidebar .sub renders friendly model + effort: " + spec.html);
+  assert.ok(spec.html.includes('title="Claude"') && spec.html.includes(">gateway:7:claude-opus-4-6-20250514<") && spec.html.includes(">high<"), bundleName + ": sidebar .sub renders model + effort: " + spec.html);
   assert.ok(spec.patch.cardTitle.includes("gateway:7:claude-opus-4-6-20250514"), bundleName + ": sidebar card title preserves raw model ID");
 
   // 6d) Full-screen detail header (#d-kind / #d-model)
   T.setCurrent("w1:p1");
   T.renderHead();
   assert.equal(getEl("#d-model").hidden, false);
-  assert.ok(getEl("#d-model").innerHTML.includes("eng-meta") && getEl("#d-model").innerHTML.includes("Opus 4.6") && getEl("#d-model").innerHTML.includes("高"), bundleName + ": #d-model renders unified badge");
+  assert.ok(getEl("#d-model").innerHTML.includes("eng-meta") && getEl("#d-model").innerHTML.includes(">gateway:7:claude-opus-4-6-20250514<") && getEl("#d-model").innerHTML.includes(">high<"), bundleName + ": #d-model renders unified badge");
   assert.equal(getEl("#d-kind").hidden, true, bundleName + ": #d-kind hides when #d-model already shows engine icon");
 
   // 6e) History header (#x-kind) and history list row (#recent-list)
   T.setHistory([{ id: "h1", name: "wk-past", kind: "codex", model: "org:1:gpt-5.3-codex-261118", effort: "xhigh", ended: "2026-12-05T10:00:00Z", cwd: "/tmp/p" }]);
   T.renderHistHead("h1");
   const xKindHtml = getEl("#x-kind").innerHTML;
-  assert.ok(xKindHtml.includes("eng-meta") && xKindHtml.includes("GPT-5.3 Codex") && xKindHtml.includes("很高") && xKindHtml.includes('title="Codex"'), bundleName + ": #x-kind renders unified badge for history record: " + xKindHtml);
+  assert.ok(xKindHtml.includes("eng-meta") && xKindHtml.includes(">org:1:gpt-5.3-codex-261118<") && xKindHtml.includes(">xhigh<") && xKindHtml.includes('title="Codex"'), bundleName + ": #x-kind renders unified badge for history record: " + xKindHtml);
   T.renderSessions();
   const recentHtml = getEl("#recent-list").innerHTML;
-  assert.ok(recentHtml.includes("GPT-5.3 Codex") && recentHtml.includes("很高") && recentHtml.includes('title="Codex"'), bundleName + ": #recent-list renders friendly model + effort + engine tooltip: " + recentHtml);
+  assert.ok(recentHtml.includes(">org:1:gpt-5.3-codex-261118<") && recentHtml.includes(">xhigh<") && recentHtml.includes('title="Codex"'), bundleName + ": #recent-list renders model + effort + engine tooltip: " + recentHtml);
 
   // 6f) Topbar model switcher renderCalicoHead
   T.renderCalicoHead();
-  assert.equal(getEl("#calico-head-model").textContent, "Opus 4.6", bundleName + ": topbar #calico-head-model uses unified friendlyModelDisplay");
+  assert.equal(getEl("#calico-head-model").textContent, "gateway:7:claude-opus-4-6-20250514", bundleName + ": topbar #calico-head-model names it as the rest do");
   assert.equal(getEl("#calico-head-model").title, "gateway:7:claude-opus-4-6-20250514", bundleName + ": topbar preserves raw model ID in hover title");
-  assert.equal(getEl("#calico-head-effort").textContent, "· 高", bundleName + ": topbar renders localized effort");
+  assert.equal(getEl("#calico-head-effort").textContent, "· high", bundleName + ": topbar renders the effort as given");
   assert.equal(getEl("#calico-head-eng").title, "Claude", bundleName + ": topbar engine icon exposes full engine name");
 
-  // 6g) Cold-start -> catalog-loaded regression: ugly plugin catalog label/display_name must NOT overwrite cold-start beautified name
+  // 6g) Cold-start -> catalog-loaded regression: the ID until the catalog is in, then the catalog's name
   T.setPlugin({ id: "plug-edge", label: "Edge Plugin", icon: "spark" });
   T.setSup({
     router: { alive: true, kind: "plug-edge", model: "gateway:42:gemini-4-neon-261118", effort: "high", status: "idle" },
@@ -956,17 +825,17 @@ function createHarness(bundlePath, src) {
     topics: [],
   });
   T.renderCalicoHead();
-  assert.equal(getEl("#calico-head-model").textContent, "Gemini 4 Neon", bundleName + ": cold-start topbar beautifies raw model ID");
+  assert.equal(getEl("#calico-head-model").textContent, "gateway:42:gemini-4-neon-261118", bundleName + ": cold-start topbar shows the ID");
   assert.equal(getEl("#calico-head-model").title, "gateway:42:gemini-4-neon-261118", bundleName + ": cold-start topbar title keeps raw ID");
   T.setModels("plug-edge", {
     default: "gateway:42:gemini-4-neon-261118",
     models: [{ id: "gateway:42:gemini-4-neon-261118", display_name: "gemini-4-neon 261118" }],
   });
   T.renderCalicoHead();
-  assert.equal(getEl("#calico-head-model").textContent, "Gemini 4 Neon", bundleName + ": loaded catalog raw display_name must not overwrite beautified cold-start name");
+  assert.equal(getEl("#calico-head-model").textContent, "gemini-4-neon 261118", bundleName + ": then its catalog's name");
   assert.equal(getEl("#calico-head-model").title, "gateway:42:gemini-4-neon-261118", bundleName + ": loaded catalog still preserves raw ID in hover title");
   const bAfterCat = T.renderEngineModelBadge({ kind: "plug-edge", model: "gateway:42:gemini-4-neon-261118", effort: "high" });
-  assert.equal(bAfterCat.modelName, "Gemini 4 Neon", bundleName + ": badge cleans loaded catalog display_name");
+  assert.equal(bAfterCat.modelName, "gemini-4-neon 261118", bundleName + ": the badge the same");
   assert.ok(bAfterCat.tip.includes("gateway:42:gemini-4-neon-261118") && bAfterCat.html.includes('title="' + bAfterCat.tip + '"'), bundleName + ": badge after catalog load preserves engine, full model, and raw ID in hover title");
 }
 

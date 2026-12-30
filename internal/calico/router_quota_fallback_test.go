@@ -895,7 +895,7 @@ const snippet = appSrc.slice(mStart, helperEnd) + "\n" + appSrc.slice(fieldStart
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const tx = (k, def, vars) => I.t(k, vars) || def;
 const fbCtx = {
-  esc, tx, chpEngines: [], __S: { chpEngines: [] }, standalonePluginsFor: () => [], pluginLabelOf: (k) => k, pluginGlyphKey: () => "plugin",
+  esc, tx, chpEngines: [], __S: { chpEngines: [] }, standalonePluginsFor: () => [], pluginLabelOf: (k) => k, pluginGlyphKey: () => "plugin", modelNameOf: (id) => id || "",
 };
 const fb = vm.runInNewContext(snippet, fbCtx, { filename: "fallback-helpers.js" });
 
@@ -943,7 +943,7 @@ const fillEnv = {
   standalonePluginsFor: () => [],
   pluginLabelOf: (k) => k,
   pluginGlyphKey: () => "plugin",
-  friendlyCatalogModelName: (m) => m.label || m.id,
+  catalogModelName: (m) => m.label || m.id, modelNameOf: (id) => id,
   syncPick: () => {},
 };
 const fillMod = vm.runInNewContext(fillSnippet, fillEnv, { filename: "fill-fallback.js" });
