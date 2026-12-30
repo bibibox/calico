@@ -577,6 +577,16 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 #nc-cwd:hover, #nc-cwd:focus { background: var(--bg-2); color: var(--fg); }
 .nc-error:empty { display: none; }
 .nc-error { margin: 8px 6px 0; }
+/* Its first message sent (ncGlide): it fades out behind the conversation, whose composer and bubble set out from its box,
+   the bubble over the composer. The box and its fish are the same ones to the eye, so their colours do not ease in. */
+#v-new.is-leaving { display: flex !important; position: absolute; inset: 0; pointer-events: none; animation: nc-in .16s ease-in reverse both; }
+#v-new.is-leaving #nc-composer { visibility: hidden; }
+#detail.is-arriving, #detail.is-arriving :is(.d-head, .viewer) { background: none; }
+#detail.is-arriving > .viewer { z-index: 1; }
+#detail.is-arriving :is(.cbox, .fs-body, .fs-dot) { transition: none; }
+#detail.is-arriving :is(.d-head > *, .sess-card, .run-line, .session-env, .cm-placeholder, .msg-acts, .wd-prompt-toggle, .mine-group, .msg.user.is-media-only),
+#detail.is-arriving .msg.user::after, #detail.is-arriving .wd-prompt-clip::after { animation: nc-in .26s .14s ease-out backwards; }
+@keyframes nc-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .pl-kind, .pl-machine > span { transition: none; }

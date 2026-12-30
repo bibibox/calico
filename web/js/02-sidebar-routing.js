@@ -2419,6 +2419,7 @@
         scheduleCalicoLayoutBatch({ focusInput: true });
       }
     }
+    let sameChat = false; // a new chat got its pane: the page on screen goes on
     if (!cachePreAuth) {
       if (next === "auto") openAuto(saved);
       if (next === "devices") openDevices(saved);
@@ -2433,6 +2434,7 @@
         const th = $("#thread"), opening = th._opening;
         const paneChanged = (lastRenderedPaneId !== id || !!find(id)?.unbound)
           && !(opening && opening === ncOpening(id, find(id)) && curMode() === "chat");
+        sameChat = !paneChanged;
         lastRenderedPaneId = id;
         if (paneChanged) clearDetailModel(true);
         syncDetailEntryPeek(id);
@@ -2462,7 +2464,7 @@
     }
     syncQuotaContext();
     if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
-    if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId))) {
+    if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId && !sameChat))) {
       const vEl = (v) => v ? $(v === "pane" ? "#detail" : "#v-" + v) : (narrow() ? $(".side") : 0);
       if (prevView !== next) gmIn(vEl(prevView), "");
       gmIn(vEl(next), "is-gm-in", 1);

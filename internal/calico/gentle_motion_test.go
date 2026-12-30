@@ -219,7 +219,7 @@ function makeEl(id = "", tagName = "DIV") {
     append(...cs) { for (const c of cs) if (c && typeof c === "object") el.appendChild(c); },
     after() {},
     remove() { if (el.parentNode) el.parentNode.removeChild(el); },
-    focus() {}, blur() {}, click() {}, scrollIntoView() {}, showModal() {}, close() {},
+    focus() {}, blur() {}, click() {}, scrollIntoView() {}, showModal() {}, close() {}, hidePopover() {},
     getBoundingClientRect() {
       const top = rectTopByEl.has(el) ? rectTopByEl.get(el) : 0;
       const h = rectHeightByEl.has(el) ? rectHeightByEl.get(el) : (el.offsetHeight || 44);
@@ -415,6 +415,7 @@ const marker = "  boot();\n})();";
 const hook = [
   "  globalThis.__gm = {",
   "    gmLive, gmSw, gmIn, gmStop, gmSnap, gmFlip, gmKeyed, patchKeyedList, applyAutoBodyMode, gmNotes, route,",
+  "    nc, ncDrafts, ncTurns, launchStubs,",
   "    setBooted: (v) => { booted = !!v; },",
   "    setCachePreAuth: (v) => { cachePreAuth = !!v; },",
   "    setStateOk: (v) => { state.ok = !!v; },",
@@ -664,6 +665,25 @@ function makeItem(key, sub = "working") {
   assert.equal(sideEl.classList.contains("is-gm-in"), true, "returning to mobile sidebar home applies gentle is-gm-in");
   flushTimers(260);
   ctx.innerWidth = 1440;
+
+  // A new chat fades in once: getting its pane, the same page goes on; another session is another page.
+  const detail = ctx.document.querySelector("#detail"), opening = { msg: { kind: "user", text: "hi", turn_id: "opening" } };
+  const show = (id, hash) => {
+    G.ncTurns.set(id, opening);
+    G.launchStubs.set(id, { pane_id: id, unbound: id === "new:1", is_agent: true, kind: "claude", status: "working", actions: { read: true } });
+    ctx.location.hash = hash; G.route();
+    const fades = detail.classList.contains("is-gm-in");
+    flushTimers(260);
+    return fades;
+  };
+  G.ncDrafts.set("k", { opening: "new:1", kind: "claude", machine: "" }); G.nc.key = "k";
+  assert.equal(show("new:1", "#/new"), true, "a page of its own");
+  G.ncDrafts.clear();
+  assert.equal(show("w:p1", "#/p/w%3Ap1"), false, "its pane named, the page on screen stays as it is");
+  G.ncTurns.clear();
+  ctx.location.hash = "#/p/w%3Ap2"; G.route();
+  assert.equal(detail.classList.contains("is-gm-in"), true, "another session");
+  flushTimers(260);
 
   // ─── Scenario 9: prefers-reduced-motion: reduce & document.hidden suppression ───
   reducedMotion = true;

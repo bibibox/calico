@@ -2149,8 +2149,6 @@
     function show(key) {
       if (store.live.get(shown) === putLive) store.live.delete(shown);
       shown = key;
-      form._feedRun = ""; // a run seen in another conversation, or before I left, ends unseen
-      playFeed(form);
       if (key || !opts.drafts) store.live.set(key, putLive);
     }
     // Brings draft d back as it was left: text, selection and an editor's own state.
@@ -2231,6 +2229,8 @@
         drafts.delete(next);
         parked = false;
         show(next);
+        form._feedRun = ""; // a run seen in another conversation, or before I left, ends unseen
+        playFeed(form);
         showDraft(d);
         form._showFiles?.(d.files);
         absorb();

@@ -145,6 +145,7 @@ const curMode = () => "chat";
 const formatWithFiles = (_, t) => t, PANE_ECHO_TTL_MS = 30000;
 let setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms).unref();
 const setHTML = (el, html) => { el.innerHTML = html; }, renderHead = () => {};
+const fed = [], playFeed = (_, what) => fed.push(what);
 const paneComposer = { rekey: (a,b) => { calls.rekey = [a,b]; }, putBack: (key, text, files) => { calls.putBack.push([key, text]); calls.files = files; } };
 const toast = (msg, kind, opts) => calls.toasts.push({ msg, kind, opts });
 const dismissToastsWhere = test => { for (const t of calls.toasts) if (test({dataset:{toastKey:t.opts?.key}})) t.gone = true; };
@@ -311,6 +312,9 @@ const preparedClaude = prewarms()[0];
 assert(preparedClaude.warm && preparedClaude.kind === "claude" && preparedClaude.cwd === "~/x-fix" && !("prompt" in preparedClaude), "prepare Claude in the final directory");
 
 // The first send: once, early for a local Claude Code, the contract body; locked while it starts.
+const glides = [], sentFrom = {};
+els["#nc-composer .cbox"] = { getBoundingClientRect: () => sentFrom };
+ncGlide = (box) => glides.push([box, view]);
 let p = submit("修一下登录");
 await tick();
 assert(starts() === 1 && calls.early[0].url === "/api/super/project-sessions/new" && calls.early[0].opts.local === true && calls.early[0].opts.echo === true, "one early start on this hub, its first message shown at once");
@@ -321,6 +325,7 @@ pending.pop().res({ pane_id: "w1:p1", sid: "s1", binding: "run1", starting: true
 assert(await p === "sent", "sent");
 assert(JSON.stringify(noted) === JSON.stringify([["w1:p1", "s1"]]), "its pane is the conversation the answer names");
 assert(location.hash === "#/p/" + encodeURIComponent("w1:p1") && calls.route === 2 && !calls.putBack.length && calls.sessions === 1, "on to the session");
+assert(glides.length === 1 && glides[0][0] === sentFrom && glides[0][1] === "pane", "one move, from the box as it was sent, once the chat shows");
 assert(!launchStubs.has(localPane) && !ncTurns.has(localPane) && calls.rekey[0] === "p:" + localPane && calls.rekey[1] === "sid:s1", "follow-up draft moved once");
 calls.early[0].opts.onLast({ sent: true }, current, "sid:s1");
 assert(ncOpening(current, { binding: "run1" })?.msg.text === "修一下登录" && !ncOpening(current, { binding: "run2" }), "only the intended run can show the first turn");
@@ -791,7 +796,10 @@ assert(sessionStorage[NC_STORED + plainOp], "expiry bounds polling only");
 win.visibilitychange();
 receipt(plainOp).res({ delivery: "rejected", error: "文件夹已经删除" });
 Date.now = clock;
+els["#composer"] = { dataset: { feed: "wait" } };
 await tick();
+assert(fed.join() === "stop", "the cat has no run to wait for");
+delete els["#composer"];
 assert(!ncDraft().busy && $("#launch-notice").innerHTML.includes("编辑并重试"), "a confirmed failure can be edited");
 editRetry();
 assert($("#nc-input").value === "hello" && calls.files[0].path === paths[0] && starts() === n4+2, "original text and chips restored without posting");

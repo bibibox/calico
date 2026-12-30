@@ -307,8 +307,9 @@
         const d = ncDraft();
         if (!d || d.busy) return false;
         d.busy = true;
+        const box = $("#nc-composer .cbox")?.getBoundingClientRect(); // with the text still in it
         ncRender();
-        return { key: nc.key, d };
+        return { key: nc.key, d, box };
       },
       gone: (c) => ncDrafts.get(c.key) !== c.d,
       onSubmit: ncSubmit,
@@ -513,10 +514,61 @@
       launch: d, status: "working", actions: { read: true } });
     launchingPanes.add(id);
     if (show) route();
+    if (c.box) ncGlide(c.box);
+  }
+  // The blank chat turns into the conversation in one move: the box I sent from (from) goes down to the composer's
+  // place, the message leaves it for its bubble, and the fish in its button flies on. translate, not transform: the
+  // phone's keyboard moves the composer by that (20's kbFlip) as it closes.
+  function ncGlide(from) {
+    const form = $("#composer");
+    playFeed(form, "send");
+    if (!gmLive()) return;
+    gmIn($("#v-new"), "is-leaving", 0, 160);
+    gmIn($("#detail"), "is-arriving", 0, 480);
+    // Called before the next paint, and after a long message folded (12c's promptSizes).
+    new ResizeObserver((_, once) => {
+      once.disconnect();
+      if (!$("#detail").classList.contains("is-arriving")) return; // I left before it was drawn
+      // Only text flies. With images or files (.mine-group) it all fades in: an image not loaded yet has no size to aim by.
+      const bubble = () => $("#thread .turn > .msg.user:not(.is-media-only)");
+      const box = form.querySelector(".cbox"), to = box.getBoundingClientRect(), m = bubble()?.getBoundingClientRect();
+      const grow = from.height - to.height, side = (to.width - from.width) / 2, moves = [];
+      const move = (el, start) => {
+        const a = el.animate([start, {}], { duration: 480, easing: "cubic-bezier(.32, .72, 0, 1)" });
+        moves.push(a);
+        return a;
+      };
+      const run = move(form, { translate: `${from.left - to.left - side}px ${from.bottom - to.bottom}px` });
+      move(box, { margin: `${-grow}px ${side}px 0` });
+      move(box.querySelector(".cbar"), { marginTop: grow + "px" });
+      const start = m && { translate: `${from.left - m.left}px ${from.top - m.top}px`, backgroundColor: getComputedStyle(box).backgroundColor };
+      let msg = null;
+      const fly = () => {
+        const el = start && bubble();
+        if (!el || el === msg) return;
+        const a = move(msg = el, start);
+        if (run.startTime !== null) a.startTime = run.startTime;
+      };
+      fly();
+      // The thread is drawn again on the way: the transcript's own line goes on where the bubble was, flying or fading
+      // in, and another session opened meanwhile stands still.
+      const th = $("#thread");
+      const redraws = new MutationObserver(() => {
+        if ($("#detail").classList.contains("is-arriving")) {
+          if (run.startTime !== null) for (const a of th.getAnimations({ subtree: true })) if (a.animationName === "nc-in") a.startTime = run.startTime;
+          return fly();
+        }
+        redraws.disconnect();
+        for (const a of moves) a.cancel();
+      });
+      redraws.observe(th, { childList: true, subtree: true });
+      run.onfinish = () => redraws.disconnect();
+    }).observe(form);
   }
   function ncFailed(d, message) {
     d.busy = false;
     if (view !== "pane" || current !== d.opening) { ncRelease(d); return; }
+    if ($("#composer")?.dataset.feed) playFeed($("#composer"), "stop"); // no run to wait for
     launchStubs.get(d.opening).status = "failed";
     Object.assign(ncTurns.get(d.opening), { error: message, unknown: false });
     renderHead();

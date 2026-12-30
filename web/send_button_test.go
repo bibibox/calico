@@ -29,7 +29,7 @@ const composer = (opts, send = async () => {}) => {
   let scope = "";
   const c = bindComposer(form, input, send, null, { sendBtn: btn, scope: () => scope, ...opts }), go = (s) => { scope = s; c.syncScope(); };
   const type = (s) => { input.value = s; input.on.input(); };
-  return { form, btn, input, type, go, submit: () => form.on.submit({ preventDefault() {} }), feed: () => form.dataset.feed || "" };
+  return { form, btn, input, type, go, rekey: c.rekey, submit: () => form.on.submit({ preventDefault() {} }), feed: () => form.dataset.feed || "" };
 };
 (async () => {
   // A composer that only sends: caught, then done.
@@ -88,10 +88,69 @@ const composer = (opts, send = async () => {}) => {
   assert(!p.feed(), "a draft in the box is never covered");
   p.type(""); await sendOne(); tick(8000);
   assert(p.feed() === "stop", "a run that never showed: it gives up quietly");
+  tick(620);
+  p.go("p:new:1"); p.type("hi"); const first = p.submit(); p.rekey("p:new:1", "sid");
+  assert(p.feed() === "send" && timers.length === 1, "a new chat got its session: the fish flies on");
+  await first; p.go("other");
+  assert(!p.feed() && !timers.length, "it stays with its conversation");
 
   assert(sendTitle() === "发送 (Enter)", "title"); modSend = true;
   assert(sendTitle() === "发送 (⌘/Ctrl + Enter)", "title follows the send key");
 })().catch((e) => { console.error(e); process.exit(1); });
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// A new chat's first message: its composer and bubble set out from the box it was typed in.
+func TestFirstMessageGlides(t *testing.T) {
+	t.Parallel()
+	script := `
+const assert = require("node:assert/strict");
+let live = true, frame, swapped, fed = [], bubble;
+const gmLive = () => live, playFeed = (_, what) => fed.push(what), gmIn = (e, c) => e.classList.add(c), getComputedStyle = () => ({ backgroundColor: "white" });
+const ResizeObserver = class { constructor(f) { frame = () => f([], { disconnect() {} }); } observe() {} };
+const MutationObserver = class { constructor(f) { swapped = f; } observe() {} disconnect() { swapped = null; } };
+const el = (left, top, width, height) => ({ classList: new Set(), moves: [], getBoundingClientRect: () => ({ left, top, width, height, bottom: top + height }),
+  animate(k, o) { const a = { start: k[0], ms: o.duration, startTime: null, cancel() { this.gone = true; } }; this.moves.push(a); return a; } });
+Set.prototype.contains = Set.prototype.has;
+const fade = { animationName: "nc-in", startTime: 99 }, spin = { animationName: "spin", startTime: 99 };
+const box = el(356, 767, 819, 90), bar = el(), form = el(), page = { "#composer": form, "#detail": el(), "#v-new": el(), "#thread": el() };
+page["#thread"].getAnimations = () => [fade, spin];
+form.querySelector = () => box; box.querySelector = () => bar;
+const $ = (s) => s === "#thread .turn > .msg.user:not(.is-media-only)" ? bubble : page[s];
+` + cutJS(t, "07g-project-launch.js", "  function ncGlide(", "  function ncFailed(") + `
+bubble = el(912, 90, 250, 40);
+const from = { left: 508, top: 392, width: 795, height: 122, bottom: 514 };
+ncGlide(from);
+assert.deepEqual([fed, form.moves.length], [["send"], 0], "the fish flies at once, the rest once it is laid out");
+frame();
+// The composer is 24px wider and 32px lower than the box: it starts at that one's size, its right and bottom edges on it.
+assert.deepEqual([form.moves[0].start.translate, box.moves[0].start.margin, bar.moves[0].start.marginTop], ["140px -343px", "-32px 12px 0", "32px"]);
+assert.deepEqual(bubble.moves[0].start, { translate: "-404px 302px", backgroundColor: "white" }, "the text where I typed it");
+form.moves[0].startTime = 7;
+swapped();
+assert.equal(bubble.moves.length, 1, "the same bubble moves once");
+bubble = el(912, 90, 250, 40);
+swapped();
+assert.deepEqual([bubble.moves[0].start.translate, bubble.moves[0].startTime], ["-404px 302px", 7], "the transcript's own line flies on in its place");
+assert.deepEqual([fade.startTime, spin.startTime], [7, 99], "what fades in with it goes on too");
+form.moves[0].onfinish();
+assert.equal(swapped, null);
+form.moves = []; bubble = null;
+ncGlide(from); frame();
+bubble = el(912, 410, 250, 40); swapped();
+assert.deepEqual([form.moves.length, bubble.moves.length], [1, 0], "a message with images or files does not fly");
+page["#detail"].classList.delete("is-arriving");
+swapped();
+assert.deepEqual([form.moves[0].gone, swapped], [true, null], "another session opened on the way stands still");
+form.moves = [];
+ncGlide(from); page["#detail"].classList.delete("is-arriving"); frame();
+assert.equal(form.moves.length, 0, "left before it was drawn");
+frame = null; live = false;
+ncGlide(from);
+assert.equal(frame, null, "nothing moves with reduced motion");
 `
 	if out, err := runNodeScript(t, "", script); err != nil {
 		t.Fatalf("%v\n%s", err, out)
