@@ -47,6 +47,7 @@ const panes = { a: {}, b: {}, sh: { shell: true } };
 let hub = null; // the pending POST /api/super/ref: { body, res }
 const stubs = {
   renderReplyNotes() {}, editReplyNote: (note, rect, save) => save(note, false),
+  mountFeed() {}, feedTyped() {}, playFeed() {}, // 05e's: the send button's fish and cat
   CalicoCM: { mount, insertNewline, prepend }, document, Event, MutationObserver: class { observe() {} },
   isCoarsePrimary: () => true, tx: (k, zh, v) => zh.replace(/\{(\w+)\}/g, (m, n) => v[n]), hasDragFiles: () => false,
   find: id => panes[id], isCalicoOwned: () => false, $: () => null, prefs: { sendKey: () => 'enter' }, canonSid: k => k,
