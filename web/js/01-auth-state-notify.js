@@ -525,11 +525,12 @@
   // the other lists as they are. One reload per sign-in: an earlier one's neither holds up nor clears a new one.
   let stateResync = null;
   function resyncLocalState() {
-    if (stateResync?.login === loginSeq) return;
+    if (stateResync?.login === loginSeq) return stateResync.p;
     const p = api("/api/state", { etagKey: "state" })
       .then((d) => { receiveStateSnapshot(d, { render: true, cacheWrite: true }); }, () => {})
       .finally(() => { if (stateResync?.p === p) stateResync = null; });
     stateResync = { p, login: loginSeq };
+    return p;
   }
   // Even with Herdr down, a terminal-free session can finish or leave for history.
   function showLocalState(shown, opts, meta) {

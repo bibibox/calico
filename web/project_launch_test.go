@@ -37,7 +37,9 @@ func TestProjectLaunchBehavior(t *testing.T) {
 		}
 		cite += string(boot)[i : i+j+4]
 	}
-	script := "(async () => {\n" + projLaunchStubs + cite + "\n" + string(raw) + "\n" + projLaunchChecks +
+	script := "(async () => {\n" + projLaunchStubs + cite + "\n" +
+		cutJS(t, "12b-agent-chat-stream.js", "  function echoWords(", "  // The queue as now listed") +
+		cutJS(t, "11a-ext-history.js", "  function sidRoute(", "  // Its agent's own title") + string(raw) + "\n" + projLaunchChecks +
 		"\n})().then(() => process.stdout.write(\"ok\"), (e) => { process.stdout.write(\"FAIL \" + (e && e.stack || e)); process.exitCode = 1; });\n"
 	out, err := runNodeScriptOutput(t, "", script)
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "ok") {
@@ -61,6 +63,17 @@ const tx = (k, zh, vars) => String(zh).replace(/\{(\w+)\}/g, (m, n) => (vars && 
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 let view = "calico", focused = null;
 const location = { hash: "#/calico" };
+const SPLIT_PAGE = false, SIDE_PAGE = false;
+const ext = [], bySid = new Map(), getHistIndex = () => ({ bySid });
+let resyncLocalState = async () => {};
+let refreshLocalList = async () => {};
+const parseUserParts = text => ({bodyRaw:text,files:[],videos:[],imgs:[]});
+const history = { state: {}, replaceState(next) { this.state = next; } };
+const window = { __calicoCache: { tokenFingerprint: (v) => v } }, authBackup = { get: () => "owner" };
+const sessionStorage = Object.create({ getItem(k) { return this[k] || null; }, setItem(k,v) { this[k] = v; }, removeItem(k) { delete this[k]; } });
+const liveSessionView = (r) => r?.backend ? {...r, pane_id:r.id} : r;
+const opHeaders = op => ({ "X-Calico-Operation": op }), sidOf = (r) => r?.sid ? "sid:" + r.sid : "";
+const sentFile = (path) => ({path});
 const document = { activeElement: null };
 const PROJ_INBOX = "inbox", PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_X_SVG = "<svg>X</svg>";
 const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
@@ -127,17 +140,19 @@ const NO_ACTS = Object.freeze({});
 const noted = [];
 const noteLaunch = (r) => { noted.push([r.pane_id, r.sid]); return r.sid ? "sid:" + r.sid : r.pane_id ? "p:" + r.pane_id : ""; };
 let current, serial = 0;
-const newOpId = () => ++serial, launchStubs = new Map(), launchingPanes = new Set(), launchSids = new Map();
+const newOpId = () => Date.now() + "." + String(++serial).padStart(32, "0"), launchStubs = new Map(), launchingPanes = new Set(), launchSids = new Map();
 const curMode = () => "chat";
 const formatWithFiles = (_, t) => t, PANE_ECHO_TTL_MS = 30000;
-const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms).unref();
+let setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms).unref();
 const setHTML = (el, html) => { el.innerHTML = html; }, renderHead = () => {};
-const paneComposer = { rekey: (a,b) => { calls.rekey = [a,b]; }, putBack: (key, text) => calls.putBack.push([key, text]) };
+const paneComposer = { rekey: (a,b) => { calls.rekey = [a,b]; }, putBack: (key, text, files) => { calls.putBack.push([key, text]); calls.files = files; } };
 const toast = (msg, kind, opts) => calls.toasts.push({ msg, kind, opts });
+const dismissToastsWhere = test => { for (const t of calls.toasts) if (test({dataset:{toastKey:t.opts?.key}})) t.gone = true; };
 const loadSessions = () => { calls.sessions++; };
 const replaceHash = (h) => { location.hash = h; };
 const route = () => {
   calls.route++;
+  if (location.hash.startsWith("#/h/")) { view = "ext"; current = null; return; }
   current = location.hash.startsWith("#/p/") ? decodeURIComponent(location.hash.slice(4)) : ncDraft()?.opening;
   view = current ? "pane" : "new";
   ncSyncScope();
@@ -181,7 +196,8 @@ const bindComposer = (form, input, send, machine, opts) => {
       shownScope = next;
     },
     hasDraft: (k) => !!drafts.get(k) || (k === shownScope && !!input.value), hasParkedDraft: () => false,
-    take: (k) => { const text = drafts.get(k) || ""; drafts.delete(k); if (k === shownScope) input.value = ""; return { text, files: [] }; }, putBack() {} };
+    take: (k) => { const text = drafts.get(k) || ""; drafts.delete(k); if (k === shownScope) input.value = ""; return { text, files: [] }; },
+    putBack(k, text, files) { drafts.set(k, text); calls.files = files; } };
 };
 // As bindComposer submits: beforeSend, then (files done: uploads, a gap the test may fill) send; a throw puts the draft
 // back and calls onError, unless its draft is gone meanwhile.
@@ -714,6 +730,333 @@ projUI.gen++;
 projLaunchReset();
 await tick();
 assert(!dlg.open && $("#nc-main").cls.has("is-empty") && !ncHasDraft(), "nothing left");
+
+// The POST went out but its response never arrived. A mobile resume while
+// the POST is still hanging may only check the original operation.
+const receipt = op => {
+  const get = pending.pop();
+  assert(get.path === "/api/super/project-sessions/launch" && get.opts.local && !get.opts.body && get.opts.headers["X-Calico-Operation"] === op, "read the same launch, never post again");
+  return get;
+};
+const n4 = starts();
+pickOn("", "codex");
+await enter();
+p = submit("验收");
+await tick();
+const stuck = pending.pop(), op = calls.early.at(-1).opts.op;
+assert(op && op !== stuck.body.warm && history.state.ncLaunch === op, "one send, one independent operation");
+win.visibilitychange();
+win.pageshow();
+receipt(op).res({ delivery: "written", id: "local-s8", backend: "codex", binding: "b8", sid: "s8" });
+await tick();
+assert(current === "local-s8" && !launchingPanes.has(current) && !ncPending.size && !Object.keys(sessionStorage).length, "recovered native start, cleared its tab record");
+stuck.res({ pane_id: "stale", starting: true });
+await p;
+assert(current === "local-s8" && starts() === n4+1, "late response ignored");
+
+// A plain POST lost and not yet recorded is uncertain, not a refusal. A
+// replayed page recovers the submitted task, not the user's next draft.
+pickOn("", "agy");
+await enter();
+const ctx = bound.opts.beforeSend(), paths = ["/tmp/file.png"];
+bound.opts.onSubmit(ctx, "hello", paths.map(sentFile));
+const attempted = bound.send("hello",ctx);
+await tick();
+const firstPost = pending.pop(), plainOp = firstPost.opts.headers["X-Calico-Operation"];
+firstPost.rej(Object.assign(new Error("offline"), {transient:true}));
+await attempted;
+receipt(plainOp).res({ delivery: "unknown" });
+await tick();
+win.online();
+receipt(plainOp).res({ delivery: "unknown" });
+await tick();
+assert(ncDraft().busy && $("#launch-notice").innerHTML.includes("重新核对") && !$("#launch-notice").innerHTML.includes("编辑并重试"), "unknown is never a refusal");
+const stored = {...sessionStorage};
+const clock = Date.now;
+Date.now = () => clock() + 12 * 60 * 1000; // a suspended tab, past the polling window
+projUI.gen++;
+projLaunchReset();
+assert(!Object.keys(sessionStorage).length, "sign-out purges every launch");
+Object.assign(sessionStorage, stored);
+view = "new";
+authBackup.get = () => "different";
+ncRestoreLaunch();
+assert(!ncDraft() && !ncPending.size, "a different account cannot see the pending prompt");
+authBackup.get = () => "owner";
+ncRestoreLaunch();
+assert(ncTurns.get(current)?.msg.text === "hello", "the submitted turn is still in chat after reload");
+receipt(plainOp).res({delivery:"unknown"});
+await tick();
+assert(sessionStorage[NC_STORED + plainOp], "expiry bounds polling only");
+win.visibilitychange();
+receipt(plainOp).res({ delivery: "rejected", error: "文件夹已经删除" });
+Date.now = clock;
+await tick();
+assert(!ncDraft().busy && $("#launch-notice").innerHTML.includes("编辑并重试"), "a confirmed failure can be edited");
+editRetry();
+assert($("#nc-input").value === "hello" && calls.files[0].path === paths[0] && starts() === n4+2, "original text and chips restored without posting");
+
+// An early response named the session; the second line was lost. Keep
+// the prompt out of the shell and don't pull the user away from another tab.
+pickOn("", "claude");
+await enter();
+p = submit("启动");
+await tick();
+const early = calls.early.at(-1).opts;
+pending.pop().res({ pane_id: "w9:p2", starting:true, sid:"s9", binding:"b9" });
+await p;
+early.onLast(null, current, "sid:s9");
+assert(launchingPanes.has("w9:p2"), "locked until the final receipt");
+view = "projects";
+receipt(early.op).res({delivery:"rejected",pane_id:"w9:p2", binding:"b9",sid:"s9", sent:false, error:"未发送"});
+await tick();
+assert(view === "projects" && !launchingPanes.has("w9:p2") && calls.putBack.at(-1).join(" ") === "sid:s9 启动" && starts() === n4+3, "no navigation, restored only to the conversation in the receipt");
+const rejected = calls.toasts.at(-1);
+assert(rejected.kind === "attn" && rejected.msg === "未发送" && rejected.opts.action.label === "打开会话", "explicit refusal while away is announced");
+rejected.opts.action.run();
+assert(location.hash === "#/p/w9%3Ap2", "opens the draft's own conversation");
+
+// A reload after the first line recovers the launch even if it finishes
+// on another pane. An early launch that failed before keeping a session
+// must instead reopen the original draft, not offer the task to a shell.
+for (const success of [true, false]) {
+  pickOn("", "claude");
+  await enter();
+  p = submit("换窗格");
+  await tick();
+  const op = calls.early.at(-1).opts.op;
+  pending.pop().res({pane_id:"w10:p2", starting:true, sid:"s10", binding:"b10"});
+  await p;
+  const beforeReload = {...sessionStorage};
+  projUI.gen++;
+  projLaunchReset();
+  Object.assign(sessionStorage, beforeReload);
+  ncRestoreLaunch();
+  assert(launchingPanes.has(current) && ncTurns.get(current)?.msg.text === "换窗格", "first turn and sending lock survive reload");
+  receipt(op).res(success ? {delivery:"written", pane_id:"w11:p2", binding:"b11", sid:"s10"} : {delivery:"rejected", error:"启动失败"});
+  await tick();
+  assert(!launchingPanes.has("w10:p2") && !ncTurns.has("w10:p2"), "no stale pane");
+  if (success) assert(current === "w11:p2" && ncOpening(current,{sid:"s10",binding:"b11"})?.msg.text === "换窗格", "same sid follows its new pane");
+  else {
+    assert(location.hash === "#/new" && $("#launch-notice").innerHTML.includes("编辑并重试"),"failed before a session existed");
+    editRetry();
+    assert($("#nc-input").value === "换窗格", "text restored to the new-session editor");
+  }
+}
+assert(starts() === n4+5, "one POST for each of the five sends");
+
+// Leave during uploads. No operation marker on this other page, yet
+// the same tab must recover a refusal and must not navigate on its own.
+pickOn("", "claude");
+await enter();
+const away = submit("上传后被拒绝", async () => { view = "projects"; location.hash = "#/projects"; history.state = {}; });
+await tick();
+const awayOp = calls.early.at(-1).opts.op;
+pending.pop().rej(Object.assign(new Error("offline"), {delivery:"unknown"}));
+await away;
+const staleReceipt = receipt(awayOp), tab = {...sessionStorage};
+projUI.gen++;
+projLaunchReset();
+Object.assign(sessionStorage, tab);
+ncRestoreLaunch();
+receipt(awayOp).res({delivery:"rejected",error:"已拒绝"});
+staleReceipt.res({delivery:"written",pane_id:"old",sid:"old",binding:"old"});
+await tick();
+assert(view === "projects" && !ncPending.size && !ncDraft() && starts() === n4+6, "no duplicate start, no navigation from background launch");
+calls.toasts.at(-1).opts.action.run();
+await enter();
+assert($("#nc-input").value === "上传后被拒绝", "found the original draft even after a reload elsewhere");
+
+// A node accepted the launch but could not confirm the prompt. Even on
+// reload, don't send or change any follow-up until the user explicitly asks.
+pickOn("studio", "codex");
+await enter();
+const n5 = starts(), back5 = calls.putBack.length, initial = bound.opts.beforeSend();
+bound.opts.onSubmit(initial, "远端首问", paths.map(sentFile));
+const remote = bound.send("远端首问", initial);
+await tick();
+const dialog = {pane_id:"w12:p3@studio",binding:"b12",sid:"s12",sent:false,delivery:"unknown",warning:"需要确认"};
+pending.pop().res(dialog);
+await remote;
+const remoteOp = history.state.ncLaunch, awaiting = {...sessionStorage};
+assert(calls.putBack.length === back5 && !launchingPanes.has(current) && awaiting[NC_STORED + remoteOp], "uncertain launch unlocks the agent without losing its first prompt");
+projUI.gen++;
+projLaunchReset();
+Object.assign(sessionStorage, awaiting);
+ncRestoreLaunch();
+assert(ncTurns.get(current).msg.text === "远端首问" && !launchingPanes.has(current), "a reloaded uncertain prompt keeps its echo, not a send lock");
+receipt(remoteOp).res(dialog);
+await tick();
+assert(calls.putBack.length === back5 && $("#launch-notice").innerHTML.includes("放回草稿"), "no implicit draft changes");
+$("#launch-notice").on.click({target:{closest:()=>({dataset:{launch:"draft"}})}});
+assert(calls.putBack.at(-1).join(" ") === "sid:s12 远端首问" && calls.files[0].path === paths[0] && !ncPending.size && !Object.keys(sessionStorage).length, "return the exact chips to this session on request");
+
+// Restart after dispatch, with only the session in history. A missing
+// receipt must offer the original prompt there, even after the polling TTL.
+pickOn("", "agy");
+await enter();
+const historical = bound.opts.beforeSend();
+bound.opts.onSubmit(historical, "历史首问", paths.map(sentFile));
+const interrupted = bound.send("历史首问", historical);
+await tick();
+const req = pending.pop(), oldOp = req.opts.headers["X-Calico-Operation"];
+req.rej(new Error("offline"));
+await interrupted;
+state.agents = [{pane_id:"closed",sid:"s13",binding:"old"}];
+resyncLocalState = async () => { await Promise.resolve(); state.agents = []; };
+refreshLocalList = async () => bySid.set("sid:s13",{id:"h13"});
+Date.now = () => clock() + 12 * 60 * 1000;
+receipt(oldOp).res({delivery:"unknown",sid:"s13"});
+await tick();
+Date.now = clock;
+const offer = calls.toasts.at(-1).opts.action;
+assert(offer.label === "放回草稿" && location.hash === "#/h/h13" && sessionStorage[NC_STORED + oldOp] && calls.putBack.length === back5+1, "offer, no implicit retry or lost draft in history");
+resyncLocalState = async () => {};
+offer.run();
+offer.run();
+assert(calls.putBack.at(-1).join(" ") === "sid:s13 历史首问" && calls.files[0].path === paths[0] && calls.putBack.length === back5+2 && starts() === n5+2 && !ncPending.size, "only one restore, no second launch");
+
+// A mobile tab may resume beyond the normal polling window while the
+// launch is still running. Fire the actual timer it arms, without a wake event.
+pickOn("", "agy");
+await enter();
+const n6 = starts(), suspended = submit("休眠后");
+await tick();
+const sleeping = pending.pop(), sleepOp = sleeping.opts.headers["X-Calico-Operation"];
+sleeping.rej(new Error("offline"));
+await suspended;
+Date.now = () => clock() + 12 * 60 * 1000;
+const realTimer = setTimeout, running = {pane_id:"w40:p1",sid:"s40",binding:"b40"};
+let next;
+setTimeout = (fn, ms) => { next = {fn, ms}; };
+const accepted = {...running, delivery:"accepted", starting:true};
+const storedLaunch = () => JSON.parse(sessionStorage[NC_STORED + sleepOp]);
+const poll = () => {
+  assert(next?.ms === 10000, "still accepted, check again at lower frequency");
+  const timer = next;
+  next = null;
+  timer.fn();
+  return receipt(sleepOp);
+};
+const acceptedAgain = async () => {
+  receipt(sleepOp).res(accepted);
+  await tick();
+  const o = ncPending.get(sleepOp).o;
+  assert(launchingPanes.has(running.pane_id) && !o.unknown && !o.late && !storedLaunch().unknown, "accepted restores the send lock even across reloads");
+  assert(!$("#launch-notice").innerHTML.includes("放回草稿"), "no resend while starting");
+};
+await acceptedAgain();
+for (const away of [false,true]) {
+  if (away) view = "projects";
+  poll().rej(new Error("offline"));
+  await tick();
+  assert(launchingPanes.has(running.pane_id) && !storedLaunch().unknown, "a single failure after expiry keeps the lock");
+  poll().rej(new Error("offline"));
+  await tick();
+  assert(!launchingPanes.has(running.pane_id) && storedLaunch().unknown, "two failed reads retain the pending draft");
+  const offer = calls.toasts.at(-1), saved = {...sessionStorage};
+  if (away) assert(offer.opts.key === "nc:" + sleepOp && !offer.gone, "restore offered while away");
+  else {
+    assert($("#launch-notice").innerHTML.includes("放回草稿"), "restore offered here");
+    win.online();
+    receipt(sleepOp).res({...accepted,sid:"other"});
+    await tick();
+    assert(!launchingPanes.has(current) && storedLaunch().unknown, "another SID cannot re-lock the conversation");
+  }
+  win.online();
+  await acceptedAgain();
+  if (away) {
+    assert(offer.gone, "accepted dismisses the pending toast");
+    offer.opts.action.run();
+    assert(ncPending.has(sleepOp), "a stale action cannot restore a prompt still starting");
+    projUI.gen++;
+    projLaunchReset();
+    Object.assign(sessionStorage, saved);
+    view = "pane";
+    current = running.pane_id;
+    ncRestoreLaunch();
+    assert(!launchingPanes.has(current), "an uncertain saved send awaits its receipt");
+    await acceptedAgain();
+  }
+}
+setTimeout = realTimer;
+poll().res({...running, delivery:"written", sent:true});
+await tick();
+Date.now = clock;
+assert(!ncPending.size && !launchingPanes.has(running.pane_id) && starts() === n6+1, "final receipt unlocked without another POST");
+
+// Even if polling has expired and the SID is not indexed yet, a final
+// receipt is conclusive. Follow a late history entry when available.
+for (const delivery of ["written", "confirmed", "held", "rejected"]) {
+  pickOn("", "agy");
+  await enter();
+  const send = submit("核对历史");
+  await tick();
+  const post = pending.pop(), op = post.opts.headers["X-Calico-Operation"], sid = "s-" + delivery;
+  post.rej(new Error("offline"));
+  await send;
+  refreshLocalList = async field => {
+    assert(field === "hist", "load local history");
+    if (delivery === "written") {
+      state.agents = [{pane_id:"closed",sid,binding:"old"}];
+      bySid.set("sid:" + sid, {id:"late"});
+    }
+  };
+  Date.now = () => clock() + 12 * 60 * 1000;
+  receipt(op).res({delivery, sid, error:delivery === "rejected" ? "拒绝" : ""});
+  await tick();
+  Date.now = clock;
+  assert(!ncPending.size && !sessionStorage[NC_STORED + op], "conclusive receipt cleared");
+  if (delivery === "written") {
+    assert(location.hash === "#/h/late", "a SID-only receipt follows the ended session despite stale server state");
+    assert(sidRoute({sid}) === "#/p/closed", "other navigation still prefers live sessions");
+    state.agents = [];
+  }
+  else if (delivery === "rejected") {
+    editRetry();
+    assert($("#nc-input").value === "核对历史", "a refusal without a route restores the draft");
+  } else assert(!ncDraft() && calls.toasts.at(-1).msg === "首条消息已提交，暂时找不到会话记录", "no resend offered for a conclusive receipt without a route");
+}
+
+// A transcript can beat the second NDJSON line. Only the same run's
+// first user message counts and an in-flight launch keeps its lock.
+for (const before of [true, false]) {
+  pickOn("", "claude");
+  await enter();
+  const start = submit("第一问");
+  await tick();
+  const opts = calls.early.at(-1).opts, row = {pane_id:"w30:p1",sid:"s30",binding:"b30",starting:true};
+  pending.pop().res(row);
+  await start;
+  const unknown = () => opts.onLast({...row,delivery:"unknown",sent:false});
+  const msg = {kind:"user",first:true,text:"第一问"};
+  if (!before) unknown();
+  ncReadFirst(current,{...row,binding:"other"},[msg]);
+  ncReadFirst(current,row,[{...msg,text:"另一问"},{...msg,first:false}]);
+  assert(ncPending.has(opts.op), "neither a recycled pane nor a matching follow-up confirms delivery");
+  ncReadFirst(current,row,[msg]);
+  if (before) {
+    assert(ncPending.has(opts.op) && launchingPanes.has(current), "do not unlock a launch still in flight");
+    unknown();
+  }
+  assert(!ncPending.has(opts.op) && !launchingPanes.has(current) && !sessionStorage[NC_STORED + opts.op], "the transcript settled the uncertainty across reloads");
+}
+
+// The original pane is gone. A receipt with only a SID can match the
+// same conversation on another pane, but no other SID or later turn.
+const sidOp = newOpId(), row = {sid:"s41", binding:"new", pane_id:"w41:p1"};
+state.agents = [row];
+ncResume(sidOp, {settings:{kind:"agy"},draft:"换窗",paths:[],pane:"old",sid:row.sid,binding:"old"});
+receipt(sidOp).res({delivery:"unknown",sid:row.sid});
+await tick();
+const visible = calls.toasts.at(-1);
+assert(visible.opts.key === "nc:" + sidOp && !ncPending.get(sidOp).pane, "by SID only");
+const line = {kind:"user",text:"换窗",first:true};
+ncReadFirst(row.pane_id,{...row,sid:"elsewhere"},[line]);
+ncReadFirst(row.pane_id,row,[{...line,first:false}]);
+assert(ncPending.has(sidOp) && !visible.gone, "another conversation or a follow-up is no proof");
+ncReadFirst(row.pane_id,row,[line]);
+assert(!ncPending.has(sidOp) && visible.gone && !sessionStorage[NC_STORED+sidOp], "remove the obsolete restore offer along with the record");
 `
 
 // The folder picker (00): ~ is only this computer's home once that is known, so a shown path names one place;

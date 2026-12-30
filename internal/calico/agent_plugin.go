@@ -1483,6 +1483,7 @@ func (s *Server) launchOnNode(ctx context.Context, machine string, l nodeLaunch)
 		return "", "", false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	opSending(ctx)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", false, err
@@ -1495,7 +1496,15 @@ func (s *Server) launchOnNode(ctx context.Context, machine string, l nodeLaunch)
 		Error       string `json:"error"`
 		Sent        *bool  `json:"sent"` // older nodes: a 200 with a task means it went in
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
+		return "", "", false, fmt.Errorf("remote launch HTTP %d: %w", resp.StatusCode, err)
+	}
+	// The node checks the request again (permissions, directory, agent).
+	// Its explicit refusal before creating a workspace is safe to edit.
+	// Losing the answer, a 5xx or a partial send proves no such thing.
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && out.Error != "" && out.PaneID == "" && out.WorkspaceID == "" && (out.Sent == nil || !*out.Sent) {
+		opProved(ctx, "")
+	}
 	paneID = join(out.PaneID, machine)
 	wsID = join(out.WorkspaceID, machine)
 	if paneID != "" && l.Name != "" && s.herdr != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted) {

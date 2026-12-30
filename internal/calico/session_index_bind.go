@@ -95,7 +95,7 @@ func bindSession(tx *sql.Tx, sid string, k sessionKey) (string, error) {
 // gone's ID stays only as an alias of keep's, and keep takes gone's title and
 // cwd where it has none.
 func mergeSession(tx *sql.Tx, gone, keep string) error {
-	tables := []string{"session_bindings", "session_aliases"}
+	tables := []string{"session_bindings", "session_aliases", "project_launch_ops"}
 	for _, t := range sessionIndexed {
 		tables = append(tables, t.table)
 	}

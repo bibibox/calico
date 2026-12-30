@@ -243,8 +243,8 @@ func opWrote(ctx context.Context) bool {
 	return at == "written" || at == "unsure"
 }
 
-// opProved notes what the message's own source told of it: "confirmed" or
-// "held".
+// opProved notes what the message's own source told of it: "confirmed",
+// "held", or "" for a node that refused the launch before sending.
 func opProved(ctx context.Context, how string) {
 	if n := noteOf(ctx); n != nil {
 		n.mu.Lock()

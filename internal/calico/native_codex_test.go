@@ -340,6 +340,20 @@ func TestNativeCodexReconcileTakenOnRejoin(t *testing.T) {
 	}
 }
 
+func TestNativeCodexResumeStatus(t *testing.T) {
+	for _, status := range []string{workerStatusIdle, workerStatusDone} {
+		rig := newBindingRig(t)
+		id := nativeTestRun(t, rig, status)
+		r := &nativeCodexRun{status: status, resumed: true}
+		for _, typ := range []string{"notLoaded", "idle"} {
+			r.event(rig.s, "thread/status/changed", nativeCodexEvent{Thread: codexTestThread, Status: codexThreadStatus{Type: typ}})
+			if got := rig.s.personalByID(id).Status; got != status {
+				t.Fatalf("resume %s: %s changed the session to %s", status, typ, got)
+			}
+		}
+	}
+}
+
 func TestNativeCodexApplyOnResume(t *testing.T) {
 	for _, status := range []string{"idle", "systemError", "unknown"} {
 		t.Run(status, func(t *testing.T) {

@@ -31,6 +31,7 @@ Object.assign(composer, { hidden: false, _sendText: (t) => did.push("send " + t)
 const pane = { pane_id: PANE, sid: "s1", binding: "b1" };
 let live = { isEnded: false }, click;
 const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: v => v?.sid || "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
+  ncPending: new Map(),
   openChatPlace: (el, key) => { el._placeKey = key; el._expandedPromptKeys = null; },
   document: { hidden: false, addEventListener: (t, f) => { if (t === "click") click = f; } },
   requestAnimationFrame: (f) => frames.push(f), cancelAnimationFrame: () => { frames.length = 0; }, routeReq: () => ({}), esClosedState: () => 2,

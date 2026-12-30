@@ -477,6 +477,11 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 	var status string
 	switch method {
 	case "thread/status/changed":
+		// A resume can replay notLoaded → idle after reporting idle.
+		// Loading the thread says nothing about a turn's outcome.
+		if p.Status.Type == "notLoaded" && (r.status == workerStatusIdle || r.status == workerStatusDone) {
+			return
+		}
 		status = p.Status.state()
 		if status == workerStatusIdle && (r.status == workerStatusDone || r.status == workerStatusError) {
 			return

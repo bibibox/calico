@@ -2836,7 +2836,7 @@
     const lost = (cause) => Object.assign(new Error(hubLostText(), { cause }), op ? { delivery: "unknown" } : {});
     let res;
     try {
-      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...opHeaders(op) }, body: JSON.stringify(wrap({ ...body, early: true })), credentials: "same-origin", redirect: "manual" });
+      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...opHeaders(op) }, body: JSON.stringify(wrap({ ...body, early: true })), credentials: "same-origin", redirect: "manual", signal: opts.signal });
     } catch (err) {
       throw lost(err);
     }
@@ -2847,6 +2847,7 @@
         if (isLocalAuth401(res)) {
           if (!op) return opts.current?.() === false ? null : api(url, { body: wrap(body), local: !!opts.local }); // null: no longer wanted
           if (opts.signedIn || (await restoreSessionState()) !== "ok") throw Object.assign(new Error("unauthorized"), { status: 401 });
+          if (opts.current?.() === false) return null;
           return launchEarly(body, url, { ...opts, signedIn: true });
         }
         const data = liveSessionView(await res.json().catch(() => ({})));
@@ -4318,6 +4319,7 @@
       booted = true;
       bootShown();
     }
+    ncRestoreLaunch();
     scheduleAutoWarmup();
     whenIdle(prefetchLazyFiles);
     if (typeof projSideBoot === "function") projSideBoot();

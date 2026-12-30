@@ -130,6 +130,8 @@
   // Sign-out (07d resetProjects): the picker closes and every draft goes.
   function projLaunchReset() {
     projLn.seq++;
+    for (const p of ncPending.values()) ncFinish(p);
+    ncClearStored();
     if (projLaunchDlg?.open) projLaunchDlg.close();
     if (projLaunchDlg) projLaunchDlg.innerHTML = "";
     for (const [key, d] of ncDrafts) {
@@ -223,7 +225,7 @@
   // first message shows at once) and the agent's catalog, then takes that model and effort while the
   // catalog still has them. Nothing comes from another draft or an earlier answer; a failed ask leaves
   // the agent's own defaults, and no actions: it starts with none of these.
-  async function ncPrepare(d) {
+  async function ncPrepare(d, restored) {
     const [prefs, info] = await Promise.all([
       api("/api/super/launch-prefs", { local: true }).catch(() => null),
       modelsFor(d.kind, d.machine).catch(() => null),
@@ -233,9 +235,10 @@
     const acts = d.acts = prefs?.actions?.[d.machine]?.[d.kind] || NO_ACTS;
     d.info = info && typeof info === "object" ? info : {};
     d.perms = Array.isArray(acts.permissions) ? acts.permissions : [];
-    d.perm = ncPermStart(d);
-    d.model = acts.model && last && (d.info.models || []).some((x) => x.id === last.model) ? last.model : "";
-    d.effort = acts.effort && last && effortsFor(d.info, d.kind, d.model).includes(last.effort) ? last.effort : "";
+    const pick = restored || last;
+    d.perm = restored?.permission ?? ncPermStart(d);
+    d.model = acts.model && pick && (d.info.models || []).some((x) => x.id === pick.model) ? pick.model : "";
+    d.effort = acts.effort && pick && effortsFor(d.info, d.kind, d.model).includes(pick.effort) ? pick.effort : "";
     d.inited = true;
     if (view === "new" && ncDraft() === d) ncRender();
   }
@@ -295,7 +298,7 @@
     // c: the very draft sent, as beforeSend took it ({ key, d }). Its session links go by ID, what comes back of it is as
     // written, and only into it: signed out meanwhile (its files still uploading, its links resolving), a new draft may
     // have its key (gone).
-    ncComposer = bindComposer($("#nc-composer"), ncInput, (text, c) => withSessionIDs(text, (t) => ncSend(t, c.key, c.d, text), "new"),
+    ncComposer = bindComposer($("#nc-composer"), ncInput, (text, c) => withSessionIDs(text, (t) => ncSend(t, c, text), "new"),
       () => ncDraft()?.machine || "", {
       scope: () => (view === "new" && ncDraft() && nc.key) || "",
       grow: () => grow($("#nc-input")),
@@ -309,15 +312,7 @@
       },
       gone: (c) => ncDrafts.get(c.key) !== c.d,
       onSubmit: ncSubmit,
-      onError: ({ d }, key, err) => {
-        d.busy = false;
-        if (view !== "pane" || current !== d.opening) { ncRelease(d); return; }
-        launchStubs.get(d.opening).status = "failed";
-        ncTurns.get(d.opening).error = err.message;
-        renderHead();
-        ncNotice(ncTurns.get(d.opening));
-        return true;
-      },
+      onError: ({ d }, key, err) => ncFailed(d, err.message),
     });
     bindCiteSuggest(ncInput, { form: $("#nc-composer"), active: () => view === "new" && !!ncInput.editor });
     enhanceDirInput($("#nc-cwd"), {
@@ -506,15 +501,27 @@
   // The first turn is for display only. It never enters the Hub's transcript, its
   // patch offsets, or the queue of follow-ups. It follows this launch to its pane.
   const ncTurns = new Map();
-  function ncSubmit({ d }, draft, files) {
+  const ncFirstMessage = (text, at) => ({ kind: "user", text, started_at: at, turn_id: "opening" });
+  function ncSubmit(c, draft, files, show = true) {
+    const { d } = c;
+    Object.assign(c, { draft, files }); // keep the original chips and links until uploads and reference lookups finish
     const id = d.opening = (d.local ||= "new:" + newOpId());
     const text = formatWithFiles(files.filter((f) => f.path), draft);
-    const msg = { kind: "user", text, started_at: Date.now(), turn_id: "opening" };
+    const msg = ncFirstMessage(text, Date.now());
     ncTurns.set(id, { msg, local: true });
     launchStubs.set(id, { pane_id: id, unbound: true, is_agent: true, kind: d.kind, machine: d.machine, cwd: d.cwd,
       launch: d, status: "working", actions: { read: true } });
     launchingPanes.add(id);
-    route();
+    if (show) route();
+  }
+  function ncFailed(d, message) {
+    d.busy = false;
+    if (view !== "pane" || current !== d.opening) { ncRelease(d); return; }
+    launchStubs.get(d.opening).status = "failed";
+    Object.assign(ncTurns.get(d.opening), { error: message, unknown: false });
+    renderHead();
+    ncNotice(ncTurns.get(d.opening));
+    return true;
   }
   function ncDropFollowUp(d) {
     if (d.local) $("#composer")?._revokeFiles?.(paneComposer.take("p:" + d.local).files);
@@ -529,7 +536,7 @@
   function ncOpening(id, v) {
     const o = ncTurns.get(id);
     if (!o) return null;
-    if ((o.sid && v?.sid && o.sid !== v.sid) || (o.binding && v?.binding && o.binding !== v.binding)) {
+    if ((o.sid && v?.sid && sidOf(o) !== sidOf(v)) || (o.binding && v?.binding && o.binding !== v.binding)) {
       clearTimeout(o.timer);
       ncTurns.delete(id);
       return null;
@@ -551,26 +558,398 @@
     // Launch replies, the delivery timer and terminal alerts arrive independently.
     // Neither a reply nor a timeout dismisses an outstanding login or trust prompt.
     const st = o && $("#thread")?._startup, alert = st?.alert && startupAlertHtml(st);
-    const message = o?.error || (!alert && o?.late && tx("detail.echoUnconfirmed", "未确认送达"));
-    const edit = o?.local && o.error ? '<button type="button" class="btn ghost small">' + esc(tx("nc.editRetry", "编辑并重试")) + '</button>' : "";
+    const message = o?.error || (o?.unknown && tx("detail.sendUnknown", "没法确定这条消息是否已经送到；请先在会话里核对，再决定是否重发"))
+      || (!alert && o?.late && tx("detail.echoUnconfirmed", "未确认送达"));
+    const button = (action, label) => '<button type="button" class="btn ghost small" data-launch="' + action + '">' + esc(label) + '</button>';
+    const edit = o?.local && o.error ? button("edit", tx("nc.editRetry", "编辑并重试")) : "";
+    const check = o?.unknown ? button("check", tx("nc.check", "重新核对")) + button("draft", tx("detail.putBackDraft", "放回草稿")) : "";
     box.hidden = !(message || alert);
-    setHTML(box, [alert, message && esc(message) + edit].filter(Boolean).join("<br>"));
+    setHTML(box, [alert, message && esc(message) + edit + check].filter(Boolean).join("<br>"));
   }
   $("#launch-notice")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-launch]");
+    if (!b) return;
+    const o = ncTurns.get(current), p = ncPending.get(o?.op);
+    if (p && p.o === o && o.unknown) {
+      if (b.dataset.launch === "check") return ncCheck(p);
+      if (b.dataset.launch === "draft") return ncPutBack(p);
+    }
     const d = ncDraft();
-    if (!d?.opening || d.opening !== current || d.busy || !e.target.closest("button")) return;
-    ncRelease(d);
-    route(); // bindComposer already restored the original text and files
+    if (d?.opening === current && !d.busy) {
+      ncRelease(d);
+      route();
+    }
   });
 
-  // The first answer is either a pane still starting (NDJSON), or the whole
-  // result (including native Codex). Only an explicit refusal restores a draft.
-  async function ncSend(text, key, d, draft) {
+  // A launch has its own operation ID, unrelated to the optional warm token.
+  // A reload of this history entry can look it up. Only a submitted message
+  // waiting for its receipt lives in tab storage, never a credential or blob.
+  const ncPending = new Map();
+  const NC_STORED = "calico.launch.", NC_WAIT = 10 * 60 * 1000;
+  const ncOwner = () => window.__calicoCache?.tokenFingerprint(authBackup.get());
+  const ncExpired = (op) => Date.now() - Number(op.slice(0, 13)) > NC_WAIT;
+  function ncClearStored() {
+    try {
+      for (const key of Object.keys(sessionStorage)) if (key.startsWith(NC_STORED)) sessionStorage.removeItem(key);
+    } catch {}
+  }
+  function ncSave(p) {
+    const { op, d, draft, paths, pane, o } = p;
+    try {
+      p.owner ||= ncOwner();
+      if (!p.owner) return;
+      sessionStorage.setItem(NC_STORED + op, JSON.stringify({ owner: p.owner, settings: ncSettings(d), draft, paths, sent: p.sent, pane, sid: o.sid, binding: o.binding, unknown: o.unknown }));
+      if (view === "pane" && current === (pane || d.opening)) history.replaceState({ ...history.state, ncLaunch: op }, "");
+    } catch {} // storage unavailable: the in-memory check still works
+  }
+  function ncClearOffer(o) {
+    if (o.op) dismissToastsWhere((el) => el.dataset?.toastKey === "nc:" + o.op);
+    delete o.op;
+    o.unknown = o.late = false;
+  }
+  function ncFinish(p) {
+    ncPending.delete(p.op);
+    clearTimeout(p.timer);
+    p.abort?.abort();
+    if (p.pane) launchingPanes.delete(p.pane);
+    ncClearOffer(p.o);
+    try { sessionStorage.removeItem(NC_STORED + p.op); } catch {}
+  }
+  // Boot checks every launch left in this tab, including those started
+  // while another page showed. Only the same history entry follows one.
+  function ncRestoreLaunch() {
+    if (SPLIT_PAGE || SIDE_PAGE) return;
+    let keys;
+    try { keys = Object.keys(sessionStorage); } catch { return; }
+    for (const key of keys) {
+      if (!key.startsWith(NC_STORED)) continue;
+      const op = key.slice(NC_STORED.length);
+      if (ncPending.has(op)) continue;
+      let saved;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(key));
+        if (!saved?.settings?.kind || !saved.owner || saved.owner !== ncOwner() || !Array.isArray(saved.paths) || typeof saved.draft !== "string") continue;
+      } catch { continue; }
+      ncResume(op, saved);
+    }
+  }
+  function ncResume(op, saved) {
+    const { settings, draft, paths, pane, sid, binding } = saved;
+    const d = { ...settings, op, perm: settings.permission, busy: true, picked: true, perms: [], acts: NO_ACTS };
+    let key = ncKey(d.machine, d.kind);
+    if (!pane && !sid) {
+      const show = location.hash === "#/new" && history.state?.ncLaunch === op && !ncDraft();
+      ncBind();
+      if (ncDrafts.has(key)) key += "\n" + ++nc.side;
+      if (show) nc.key = key;
+      ncDrafts.set(key, d);
+      ncSubmit({ d }, draft, paths.map(sentFile), show);
+      d.ready = ncPrepare(d, settings);
+    }
+    const o = pane || sid ? { sid, binding } : ncTurns.get(d.opening);
+    const p = { op, key, d, draft, paths, sent: saved.sent, pane, o, scope: sidOf(o), gen: projUI.gen, misses: 0, owner: saved.owner };
+    ncPending.set(op, p);
+    if (pane && sid && !ncMoved({ pane_id: pane, sid, binding })) {
+      if (!saved.unknown) launchingPanes.add(pane);
+      const th = $("#thread");
+      if (view === "pane" && current === pane && th?._msgs?.length) th._chatView?.checkLaunch?.();
+      else if (view === "pane" && current === pane) {
+        o.msg = ncFirstMessage(formatWithFiles(paths.map(sentFile), draft), Number(op.slice(0, 13)));
+        ncTurns.set(pane, o);
+        if (th) ncShowOpening(th);
+      }
+    }
+    ncCheck(p);
+  }
+  function ncMoved(r) {
+    const v = (state.agents || []).find((a) => a.pane_id === r.pane_id);
+    return v && ((v.sid && r.sid && sidOf(v) !== sidOf(r)) || (v.binding && r.binding && v.binding !== r.binding));
+  }
+  // The first user line can precede or follow an uncertain receipt. A
+  // subsequent message (even the same words) cannot confirm this send.
+  function ncReadFirst(id, v, msgs) {
+    if (!v?.sid || (id && !v.binding) || !msgs?.length) return;
+    for (const p of ncPending.values()) {
+      if (p.seen || !p.scope || sidOf(p.o) !== sidOf(v)) continue;
+      // Only a receipt routed by SID has given up the original pane binding.
+      if (p.pane && (p.pane !== id || p.o.binding !== v.binding)) continue;
+      const first = msgs.find((m) => m.first && m.kind === "user");
+      if (!first?.text) return;
+      const sent = p.sent || p.o.msg?.text || formatWithFiles(p.paths.map(sentFile), p.draft);
+      if (first.text.trim() !== sent.trim() && (echoWords(first.text) !== echoWords(sent) || echoHasImage(first.text) !== echoHasImage(sent))) continue;
+      p.seen = true;
+      if (p.o.unknown) ncFinish(p); // a launch still in flight keeps its lock until its answer
+    }
+  }
+  // The local conversation goes away; follow-up text and chips go with
+  // the same sid even if the session is already in history.
+  function ncTransfer(p, scope) {
+    paneComposer.rekey("p:" + p.d.opening, scope);
+    ncRelease(p.d);
+    ncDrafts.delete(p.key);
+    if (nc.key === p.key) nc.key = "";
+  }
+  // No delivery proof: only an explicit click restores text and chips.
+  // putBack prepends to any follow-up already in this conversation.
+  function ncPutBack(p) {
+    if (ncPending.get(p.op) !== p || !p.o.unknown) return;
+    ncFinish(p);
+    const files = p.paths.map(sentFile);
+    p.o.unknown = false;
+    if (p.scope) {
+      paneComposer.putBack(p.scope, p.draft, files);
+      if (ncTurns.get(current) === p.o) ncNotice(p.o);
+      const dest = sidRoute(p.o, !p.pane);
+      if (dest) location.hash = dest;
+    } else {
+      p.d.busy = false;
+      ncComposer.putBack(p.key, p.draft, files);
+      ncRelease(p.d);
+      nc.key = p.key;
+      if (location.hash === "#/new") { route(); ncOpen(); }
+      else location.hash = "#/new";
+    }
+  }
+  function ncUnknown(p) {
+    const { d, pane, o } = p;
+    // The receipt may follow a history read or a first patch on a new pane.
+    // Only the still-open reader can vouch for the messages on screen.
+    if (!p.seen && !o.unknown && p.scope) {
+      if (view === "pane") $("#thread")?._chatView?.checkLaunch?.();
+      if (view === "ext") $("#x-thread")?._histOpen?.checkLaunch?.();
+    }
+    if (p.seen) return ncFinish(p);
+    if (pane) launchingPanes.delete(pane);
+    if (o.unknown) return;
+    Object.assign(o, { op: p.op, unknown: true, late: true });
+    ncSave(p);
+    if (view === "pane" && current === (pane || d.opening) && ncTurns.get(current) === o) {
+      ncNotice(o);
+      renderHead();
+    } else toast(tx("detail.sendUnknown", "没法确定这条消息是否已经送到；请先在会话里核对，再决定是否重发"), "attn",
+      { key: "nc:" + p.op, action: { label: tx("detail.putBackDraft", "放回草稿"), run: () => ncPutBack(p) } });
+  }
+  // The final receipt can name a replacement pane even if the NDJSON
+  // carrying that change never made it. Follow only this same conversation.
+  function ncRebound(p, r) {
+    const { pane, o, d } = p;
+    const here = view === "pane" && current === pane && !ncMoved({ pane_id: pane, ...o });
+    const stub = launchStubs.get(pane);
+    if (stub?.launch === d) {
+      launchStubs.delete(pane);
+      launchStubs.set(r.pane_id, { ...stub, ...r });
+    }
+    launchSids.delete(pane);
+    noteLaunch(r);
+    ncSettled(p, r);
+    if (here) { replaceHash("#/p/" + encodeURIComponent(r.pane_id)); route(); }
+  }
+  // A launch may have named a pane and subsequently failed before there
+  // was a session. Its prompt must never be offered to the leftover shell.
+  function ncRefused(p, reason) {
+    ncFinish(p);
+    const { d, pane, scope, draft, paths } = p, files = paths.map(sentFile);
+    let { key } = p;
+    if (scope) {
+      if (ncTurns.get(pane) === p.o) ncTurns.delete(pane);
+      if (launchStubs.get(pane)?.launch === d) launchStubs.delete(pane);
+      ncBind();
+      if (ncDrafts.has(key)) key += "\n" + ++nc.side;
+      ncDrafts.set(key, d);
+      d.ready ||= ncPrepare(d, ncSettings(d));
+      d.local ||= "new:" + newOpId();
+      paneComposer.rekey(scope, "p:" + d.local);
+      if (view === "pane" && current === pane && !ncMoved({ pane_id: pane, ...p.o })) {
+        nc.key = key;
+        replaceHash("#/new");
+        ncSubmit({ d }, draft, files);
+      }
+    }
+    ncComposer.putBack(key, draft, files);
+    if (!ncFailed(d, reason)) toast(reason, "attn", { action: { label: tx("nc.editRetry", "编辑并重试"), run: () => {
+      if (ncDrafts.get(key) !== d || d.busy) return;
+      nc.key = key;
+      if (location.hash === "#/new") { route(); ncOpen(); }
+      else location.hash = "#/new";
+    } } });
+  }
+  // A broken or suspended POST need not have failed. Ask only for its receipt,
+  // including when it broke between the two lines of an early launch.
+  async function ncCheck(p) {
+    if (p.checking || ncPending.get(p.op) !== p) return;
+    clearTimeout(p.timer);
+    p.checking = true;
+    const r = liveSessionView(await api("/api/super/project-sessions/launch", {
+      local: true, headers: opHeaders(p.op), timeout: 6000,
+    }).catch(() => null));
+    // On reload the receipt can beat both lists. A cached pane may have
+    // closed elsewhere; check the local state and history before following.
+    const bySID = r?.sid && (!r.pane_id || ncMoved(r) || (p.scope && !p.pane));
+    if (ncPending.get(p.op) === p && bySID && (!r.pane_id || !sidRoute(r))) {
+      await Promise.all([resyncLocalState(), refreshLocalList("hist")]);
+    }
+    p.checking = false;
+    if (ncPending.get(p.op) !== p) return;
+    const wrongSid = r?.sid && p.o.sid && sidOf(p.o) !== sidOf(r);
+    if (wrongSid) {
+      ncUnknown(p);
+    } else if (bySID) {
+      // After closure, even a fresh state read can still list the old pane.
+      // A receipt without a binding and a matching history row supersede it.
+      const dest = sidRoute(r, !r.pane_id);
+      if (!dest && r.delivery === "rejected") return ncRefused(p, r.error);
+      if (!dest && ["written", "confirmed", "held"].includes(r.delivery)) {
+        if (!p.scope) ncTransfer(p, sidOf(r));
+        ncFinish(p);
+        if (view === "pane" && current === p.d.local) route();
+        if (ncTurns.get(current) === p.o) { p.o.unknown = p.o.late = false; ncNotice(p.o); }
+        toast(tx("nc.sentNoRoute", "首条消息已提交，暂时找不到会话记录"), "attn");
+        return;
+      }
+      if (dest && r.delivery !== "accepted") {
+        if (!p.scope) ncTransfer(p, sidOf(r));
+        if (view === "pane" && current === (p.pane || p.d.local)) { replaceHash(dest); route(); }
+        if (r.delivery === "unknown") {
+          if (!p.scope || p.pane) p.o.unknown = false;
+          if (p.pane) launchingPanes.delete(p.pane);
+          p.pane = "";
+          p.scope = sidOf(r);
+          Object.assign(p.o, { sid: r.sid, local: false });
+          ncUnknown(p);
+        } else {
+          ncFinish(p);
+          if (r.delivery === "rejected") {
+            paneComposer.putBack(sidOf(r), p.draft, p.paths.map(sentFile));
+            ncToast(p, r, r.error);
+          }
+        }
+        return;
+      }
+    } else if (r?.pane_id && r.sid && r.binding) {
+      if (!p.pane) {
+        p.abort?.abort(); // GET learned the binding first
+        ncBound(p, r);
+      }
+      if (r.delivery !== "accepted") {
+        if (p.pane !== r.pane_id) ncRebound(p, r);
+        else ncSettled(p, r);
+        return;
+      }
+    } else if (r?.delivery === "rejected") {
+      ncRefused(p, r.error);
+      return;
+    }
+    // Bound polling for a missing receipt. A launch still known to be
+    // running needs another lookup even if the tab slept past that limit.
+    const expired = ncExpired(p.op);
+    if (!wrongSid && r?.delivery === "accepted") {
+      p.misses = 0;
+      // The Hub is still launching. Withdraw any offer made while offline,
+      // including a saved one whose pane boot deliberately left unlocked.
+      const { pane, o, d } = p;
+      if (o.op || (pane && !launchingPanes.has(pane))) {
+        ncClearOffer(o);
+        if (pane && (!r.pane_id || (r.pane_id === pane && r.binding === o.binding))
+          && !ncMoved({ pane_id: pane, ...o })) launchingPanes.add(pane);
+        ncSave(p);
+        if (view === "pane" && current === (pane || d.opening) && ncTurns.get(current) === o) {
+          ncNotice(o);
+          renderHead();
+        }
+      }
+    } else if (++p.misses >= 2 || (expired && r)) {
+      // Even after the polling window, retry one transport failure before
+      // unlocking. An explicit unknown receipt can still return the draft.
+      ncUnknown(p);
+      if (expired || !ncPending.has(p.op)) return;
+    }
+    p.timer = setTimeout(() => ncCheck(p), expired || p.o.unknown ? 10000 : 1500);
+  }
+  function ncCheckPending() {
+    if (!document.hidden) for (const p of ncPending.values()) ncCheck(p);
+  }
+  for (const event of ["online", "pageshow", "visibilitychange"]) addEventListener(event, ncCheckPending);
+
+  function ncToast(p, r, error = "") {
+    const open = () => {
+      if (p.gen !== projUI.gen) return;
+      const dest = r.sid && sidRoute(r, !r.pane_id);
+      if (dest) location.hash = dest;
+      else if (r.pane_id && !ncMoved(r)) location.hash = "#/p/" + encodeURIComponent(r.pane_id);
+    };
+    toast(error || tx("projects.launchDone", "已创建 {agent} 会话", { agent: ncLabel(p.d.kind, p.d.machine) }), error ? "attn" : "",
+      { key: "nc:" + (r.sid || r.pane_id), action: { label: tx("projects.launchOpen", "打开会话"), run: open } });
+  }
+  function ncBound(p, r, scope) {
+    const { d, o } = p;
+    const here = view === "pane" && current === d.opening && location.hash === "#/new";
+    const id = p.pane = r.pane_id;
+    p.scope = scope || noteLaunch(r);
+    ncTransfer(p, p.scope);
+    Object.assign(o, { local: false, sid: r.sid, binding: r.binding, late: false, unknown: false });
+    ncTurns.set(id, o);
+    if (!scope) launchStubs.set(id, { ...r, is_agent: true, kind: d.kind, machine: d.machine, cwd: r.cwd || d.cwd,
+      status: r.error ? "error" : "working", actions: { read: true, terminal: !r.backend } });
+    launchStubs.get(id).launch = d;
+    if (r.starting || r.delivery === "accepted") {
+      launchingPanes.add(id);
+      ncSave(p);
+    }
+    if (d.cwd) recordRecentDir(d.machine, tildeForMachine(d.cwd, d.machine));
+    loadSessions();
+    if (here) {
+      replaceHash("#/p/" + encodeURIComponent(id));
+      route();
+    } else if (r.delivery !== "rejected") ncToast(p, r);
+  }
+  function ncSettled(p, last) {
+    if (ncPending.get(p.op) !== p) return;
+    if (!last) { launchingPanes.add(p.pane); ncCheck(p); return true; }
+    if (last.delivery === "rejected" && !last.sid && last.error) { ncRefused(p, last.error); return true; }
+    const { o, scope, pane } = p, id = last.pane_id || pane;
+    if (id !== pane && ncTurns.get(pane) === o) {
+      ncTurns.delete(pane);
+      ncTurns.set(id, o);
+    }
+    if (id !== pane) o.binding = last.binding;
+    if (last.delivery === "unknown") {
+      clearTimeout(p.timer);
+      launchingPanes.delete(pane);
+      p.pane = id;
+      ncUnknown(p);
+      return;
+    }
+    ncFinish(p);
+    const refused = last.delivery === "rejected" || (!last.delivery && (last.sent === false || ((last.error || last.warning) && !last.sent)));
+    const here = () => view === "pane" && current === id && curMode() === "chat";
+    if (refused) {
+      paneComposer.putBack(scope, p.draft, p.paths.map(sentFile));
+      o.error = last.warning || last.error || tx("detail.echoUnconfirmed", "未确认送达");
+      if (!here() || ncTurns.get(id) !== o) ncToast(p, { pane_id: id, sid: o.sid, binding: last.binding || o.binding }, o.error);
+    }
+    if (ncTurns.get(id) !== o) return refused;
+    o.unknown = o.late = false;
+    if (here()) { ncNotice(o); renderHead(); }
+    o.timer = setTimeout(() => {
+      if (ncTurns.get(id) !== o) return;
+      o.late = true;
+      if (here()) { ncNotice(o); renderHead(); }
+      // Like the thread cache, keep recent chats even when their tab is away.
+      // Never evict a launch in flight or the one being read.
+      for (const [k, turn] of ncTurns) {
+        if (ncTurns.size <= 20) break;
+        if (turn.late && k !== current) ncTurns.delete(k);
+      }
+    }, PANE_ECHO_TTL_MS);
+    return refused;
+  }
+
+  async function ncSend(text, { key, d, draft, files }, shown) {
     const live = () => ncDrafts.get(key) === d;
     if (!live()) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
     const o = ncTurns.get(d.opening);
-    if (o.msg.text !== draft) {
-      o.msg = { ...o.msg, text: draft }; // uploads have landed
+    if (o.msg.text !== shown) {
+      o.msg = { ...o.msg, text: shown }; // uploads have landed
       if (view === "pane" && current === d.opening) drawThread([]);
     }
     await d.ready;
@@ -580,71 +959,36 @@
     if (d.warm?.key === JSON.stringify(body)) body.warm = d.warm.token;
     d.warm = null;
     body.prompt = text;
-    const gen = projUI.gen, valid = () => projUI.gen === gen;
-    const opened = (r, scope) => {
-      if (!live()) return;
-      const here = view === "pane" && current === d.opening && location.hash === "#/new";
-      const id = r.pane_id, sid = scope || noteLaunch(r);
-      paneComposer.rekey("p:" + d.opening, sid);
-      ncRelease(d);
-      ncDrafts.delete(key);
-      if (nc.key === key) nc.key = "";
-      Object.assign(o, { local: false, sid: r.sid, binding: r.binding });
-      ncTurns.set(id, o);
-      if (!scope) launchStubs.set(id, { ...r, is_agent: true, kind: d.kind, machine: d.machine, cwd: r.cwd || d.cwd,
-        status: r.error ? "error" : "working", actions: { read: true, terminal: !r.backend } });
-      launchStubs.get(id).launch = d;
-      if (d.cwd) recordRecentDir(d.machine, tildeForMachine(d.cwd, d.machine));
-      loadSessions();
-      if (here) {
-        replaceHash("#/p/" + encodeURIComponent(id));
-        route();
-      } else {
-        const open = () => { if (valid()) location.hash = "#/p/" + encodeURIComponent(id); };
-        toast(tx("projects.launchDone", "已创建 {agent} 会话", { agent: ncLabel(d.kind, d.machine) }), "",
-          { key: "nc:" + id, action: { label: tx("projects.launchOpen", "打开会话"), run: open } });
-      }
-      return sid;
-    };
-    const settled = (last, pane, scope) => {
-      if (!valid() || ncTurns.get(pane) !== o) return;
-      const id = last?.pane_id || pane;
-      if (id !== pane) {
-        ncTurns.delete(pane);
-        o.binding = last.binding;
-        ncTurns.set(id, o);
-      }
-      const here = () => view === "pane" && current === id && curMode() === "chat";
-      if (last?.sent === false || ((last?.error || last?.warning) && !last.sent)) {
-        o.error = last.warning || last.error || tx("detail.echoUnconfirmed", "未确认送达");
-        paneComposer.putBack(scope, draft);
-      } else if (!last) o.late = true;
-      if (here()) { ncNotice(o); renderHead(); }
-      o.timer = setTimeout(() => {
-        if (ncTurns.get(id) !== o) return;
-        o.late = true;
-        if (here()) { ncNotice(o); renderHead(); }
-        // Like the thread cache, keep recent chats even when their tab is away.
-        // Never evict a launch in flight or the one being read.
-        for (const [k, turn] of ncTurns) {
-          if (ncTurns.size <= 20) break;
-          if (turn.late && k !== current) ncTurns.delete(k);
-        }
-      }, PANE_ECHO_TTL_MS);
-      return here() && !!o.error;
-    };
+    const op = d.op = newOpId(), abort = new AbortController();
+    const p = { op, key, d, draft, paths: files.map((f) => f.path), o, gen: projUI.gen, misses: 0, abort };
+    if (text !== shown) p.sent = text; // session references expanded before sending
+    const valid = () => ncPending.get(op) === p && !abort.signal.aborted && projUI.gen === p.gen;
+    ncPending.set(op, p);
+    ncSave(p);
+    p.timer = setTimeout(() => ncCheck(p), 8000);
     let r;
     try {
-      r = d.acts.early ? await launchEarly(body, NC_API, { local: true, echo: !!d.acts.echo, draft, current: valid, onFirst: opened, onLast: settled })
-        : await api(NC_API, { body, local: true });
-      if (!r?.pane_id) throw new Error(tx("nc.gone", "这个新对话已经不在了"));
+      r = d.acts.early ? await launchEarly(body, NC_API, { op, signal: abort.signal, local: true, echo: !!d.acts.echo, draft: shown,
+        current: valid, onFirst: (r, scope) => ncBound(p, r, scope), onLast: (last) => ncSettled(p, last) })
+        : await api(NC_API, { body, local: true, headers: opHeaders(op), signal: abort.signal });
+      if (!r && valid()) throw Object.assign(new Error(tx("nc.gone", "这个新对话已经不在了")), { delivery: "rejected" });
     } catch (err) {
-      if (!err?.data?.pane_id) throw err;
-      r = { ...err.data, sent: false, warning: err.message };
+      if (!valid()) return;
+      if (err?.data?.pane_id) r = { ...err.data, sent: false, warning: err.message };
+      // A transport timeout can look like a refusal to delivered(). Only
+      // an explicit refusal, including an older Hub's 4xx, is safe here.
+      else if (err.data?.delivery === "rejected" || (!err.data?.delivery && !err.transient && (err.delivery === "rejected" || (err.status >= 400 && err.status < 500)))) {
+        ncFinish(p);
+        throw err;
+      } else {
+        ncCheck(p);
+        return;
+      }
     }
-    if (!live()) return; // already opened by the first line, or signed out
-    const scope = opened(r);
-    settled(r, r.pane_id, scope);
+    if (!valid() || !live()) return; // opened by the first line, recovered, or signed out
+    if (!r?.pane_id) { ncCheck(p); return; }
+    ncBound(p, r);
+    ncSettled(p, r);
     if (r.warning) toast(r.warning, "attn");
   }
 

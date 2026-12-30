@@ -346,7 +346,9 @@
       .map((l) => l.replace(/\s+/g, "")).filter(Boolean).join("\n");
   }
   // Whether a message has images: an echo names them, an entry of the queue has them marked, or left as a bare "附件：".
-  const echoHasImage = (text, marked) => !!(marked || parseUserParts(text).imgs.length || /\[Image #\d+\]|(?:^|\n)附件：\s*$/.test(text));
+  function echoHasImage(text, marked) {
+    return !!(marked || parseUserParts(text).imgs.length || /\[Image #\d+\]|(?:^|\n)附件：\s*$/.test(text));
+  }
   // The queue as now listed: an entry new to it takes the oldest echo saying the same; an echo whose entry left goes
   // with it (taken: its line, here or a patch later, is no other's, q.left; or withdrawn), unless it is being sent again
   // (q.resend, withdrawQueued): it waits for its new entry. An entry known to be an ended run's (old) stays so.
@@ -694,9 +696,13 @@
         renderStartupPlaceholder(th, w?.task || "");
       }
     };
+    chat.checkLaunch = () => {
+      if (alive() && chat.hasCurrentRun()) ncReadFirst(id, find(id), th._msgs);
+    };
     // The feed applied a patch (or an older computer's whole list) to th.
     chat.applied = () => {
       receivedPatch = got = true;
+      if (ncPending.size) chat.checkLaunch();
       // A redraw of the local turn (including after reconnect) isn't an acknowledgement.
       if (th._opening && th._msgs?.some((m) => m.kind === "user")) {
         clearTimeout(th._opening.timer);

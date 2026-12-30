@@ -1106,6 +1106,7 @@
   }
   function clearSnapCache() {
     try { window.__calicoCache?.clear?.(snapCacheOpts()); } catch {}
+    if (typeof ncClearStored === "function") ncClearStored();
     if (typeof clearSidePluginsCache === "function") clearSidePluginsCache();
   }
   function resetCachedHydration() {

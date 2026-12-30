@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS project_session_overrides (kind TEXT NOT NULL, machin
 CREATE TABLE IF NOT EXISTS project_launches (name TEXT PRIMARY KEY NOT NULL, pane TEXT NOT NULL, kind TEXT NOT NULL, machine TEXT NOT NULL,
                                      cwd TEXT NOT NULL, title TEXT NOT NULL, project TEXT NOT NULL, manual INTEGER NOT NULL,
                                      session TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS project_launch_ops (op TEXT PRIMARY KEY, sid TEXT NOT NULL DEFAULT '', binding TEXT NOT NULL DEFAULT '',
+                                              delivery TEXT NOT NULL DEFAULT 'unknown');
+CREATE INDEX IF NOT EXISTS project_launch_ops_sid ON project_launch_ops(sid);
 CREATE TABLE IF NOT EXISTS project_activity_sessions (kind TEXT NOT NULL, machine TEXT NOT NULL, session TEXT NOT NULL,
                                      title TEXT NOT NULL, cwd TEXT NOT NULL, updated TEXT NOT NULL, project TEXT NOT NULL,
                                      automatic TEXT NOT NULL, manual INTEGER NOT NULL, branch TEXT NOT NULL, worker INTEGER NOT NULL,
@@ -2755,6 +2758,11 @@ func insertDedupRow(tx sqlExecer, source, dedupKey string, now time.Time) (bool,
 func dedupPrune(db *sql.DB, cutoff time.Time) (int64, error) {
 	if db == nil {
 		return 0, nil
+	}
+	// Launch receipts follow their session operations. The first 13 digits
+	// of an operation ID are the page's time in milliseconds.
+	if _, err := db.Exec("DELETE FROM project_launch_ops WHERE op < ?", fmt.Sprintf("%013d.", cutoff.UnixMilli())); err != nil {
+		return 0, err
 	}
 	res, err := db.Exec(`DELETE FROM integration_dedup WHERE seen_at < ?`, cutoff.Unix())
 	if err != nil {

@@ -117,9 +117,20 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 	if !decode(w, r, &req) {
 		return
 	}
-	// Once asked, the session starts and gets its project even if the page goes.
+	// Once asked, the launch continues even if the page goes. Waiting for
+	// another copy of this request shares the same deadline.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
 	defer cancel()
+	r = r.WithContext(ctx)
+	if op := r.Header.Get(opHeader); op != "" {
+		s.projectLaunchOperation(w, r, op, req)
+		return
+	}
+	s.launchProjectSession(w, r, req)
+}
+
+func (s *Server) launchProjectSession(w http.ResponseWriter, r *http.Request, req projectLaunchRequest) {
+	ctx := r.Context()
 	st, err := s.checkProjectLaunch(ctx, &req)
 	if err != nil {
 		var bad *projectDirError
@@ -138,6 +149,15 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 	}
 	defer id.settle()
 	sid := id.sid
+	op := r.Header.Get(opHeader)
+	if op != "" {
+		// Even if the Hub dies after sending but before answering, the
+		// page can still find this session without another launch.
+		if _, err := s.sup.db.Exec("INSERT INTO project_launch_ops (op, sid) VALUES (?, ?)", op, sid); err != nil {
+			writeJSON(w, 500, map[string]any{"error": "无法记录新会话，已取消启动"})
+			return
+		}
+	}
 	label := cmp.Or(req.Title, name)
 	task := strings.TrimSpace(req.Prompt)
 	started := func(pane string, sent bool) string {
@@ -161,6 +181,10 @@ func (s *Server) superNewProjectSession(w http.ResponseWriter, r *http.Request) 
 		reply := func(code int, v map[string]any) { writeJSON(w, code, v) }
 		if req.Early && (st.canon == "codex" || st.canon == "claude") {
 			ctx, reply = earlyLaunchReply(ctx, w, id, st.cwd)
+		} else if op != "" {
+			// Keep the binding before the first send for non-streaming
+			// terminals too, in case the Hub stops during that send.
+			ctx = withWorkspaceCreatedCallback(ctx, func(pane, _ string) { id.attach(pane) })
 		}
 		launch := manualLaunch(st.canon, st.canon, st.plugin, req.Model, req.Effort, nil, s.engineDefaultEfforts())
 		launch.flags = append(launch.flags, st.perm...)

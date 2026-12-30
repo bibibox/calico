@@ -387,8 +387,10 @@
         el._workURL = (w) => `/api/transcript/work?${q}&from=${w.from}&to=${w.to}&block=${encodeURIComponent(w.block)}`;
         el._msgs = r.messages || []; el._liveEarlier = r.earlier || 0;
         keepThread(cacheKey, el._msgs);
+        token.checkLaunch = () => { if (mine()) ncReadFirst("", h, threadMsgs(el)); };
         el._redraw = () => {
           if (!mine()) return;
+          token.checkLaunch();
           drawThread(threadMsgs(el), el, tx("ext.noMsgs", "这个会话没有消息。"));
           loadOpenWork(el);
         };
@@ -515,10 +517,11 @@
     if (view === "ext" && restoredExtPane(extCur)) route();
   }
   // Where conversation o (its Hub and sid) shows now: its live pane, its outside row, its ended record; "" if none.
-  function sidRoute(o) {
+  function sidRoute(o, preferHistory = false) {
     const k = sidOf(o), same = (x) => !!k && sidOf(x) === k;
-    const a = k && (state.agents || []).find(same), e = k && !a && ext.find(same), h = k && !a && !e && getHistIndex().bySid.get(k);
-    return a ? "#/p/" + encodeURIComponent(a.pane_id) : e ? "#/x/" + encodeURIComponent(e.id) : h ? "#/h/" + encodeURIComponent(h.id) : "";
+    const a = k && (state.agents || []).find(same), e = k && !a && ext.find(same);
+    const h = k && (preferHistory || (!a && !e)) && getHistIndex().bySid.get(k);
+    return h ? "#/h/" + encodeURIComponent(h.id) : a ? "#/p/" + encodeURIComponent(a.pane_id) : e ? "#/x/" + encodeURIComponent(e.id) : "";
   }
   // Its agent's own title, as on every personal session (title()).
   const extName = (e) => e.title || tx("side.newSession", "新会话");

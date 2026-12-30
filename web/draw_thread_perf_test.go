@@ -405,7 +405,7 @@ function createHarness() {
     sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop },
     matchMedia: () => ({ matches: false, addEventListener: noop }),
     CSS: { escape: (s) => String(s), supports: () => true },
-    URL, URLSearchParams,
+    URL, URLSearchParams, AbortController,
     Event: class { constructor(t) { this.type = t; } },
     HTMLElement: { prototype: {} }, HTMLDialogElement: { prototype: {} },
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -450,7 +450,7 @@ function createHarness() {
     "  globalThis.__perf = {",
     "    drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
     "    getChatPatchRAF: () => chatDrawRAF,",
-    "    ncTurns, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
+    "    ncTurns, ncPending, ncUnknown, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
@@ -513,11 +513,12 @@ function createHarness() {
 // empty snapshot and a reconnect may all arrive before the first user line.
 {
   const H = createHarness(), el = H.getEl("#thread"), alert = H.getEl("#launch-notice");
-  const pane = { pane_id: "p1", status: "working", kind: "claude", is_agent: true, binding: "a", actions: { read: true, terminal: true } };
+  const pane = { pane_id: "p1", sid: "s1", status: "working", kind: "claude", is_agent: true, binding: "a", actions: { read: true, terminal: true } };
   H.T.setState({ agents: [pane] });
   H.T.setView("pane", "p1");
   const msg = { kind: "user", turn_id: "opening", text: "check **launch**\n\n附件：\n/tmp/one.png", started_at: 1000 };
-  H.T.ncTurns.set("p1", { msg, binding: "a" });
+  const opening = { msg, sid: "s1", binding: "a" };
+  H.T.ncTurns.set("p1", opening);
   const check = () => {
     assert.equal(H.getTurnNodes(el).length, 1, "one turn, including before the agent starts");
     assert.match(el.innerHTML, /<strong>launch<\/strong>/);
@@ -554,10 +555,17 @@ function createHarness() {
   pane.actions.interrupt = true;
   H.T.renderHead();
   assert.equal(H.getEl("#d-stop").hidden, false);
+  opening.unknown = true;
+  H.T.ncPending.set("probe", {op:"probe",pane:"p1",scope:"s1",o:opening});
   es.emit("patch", { base: 0, from: 0, msgs: [{ ...msg, first: true, turn_id: "real" }] });
   H.flushRAF(2);
   check();
   assert.equal(H.T.ncTurns.size, 0);
+  assert.equal(H.T.ncPending.size, 0, "first user line settled the launch");
+  const recovered = {op:"moved", pane:"", scope:"s1", d:{}, o:{...opening, binding:"old", unknown:false}};
+  H.T.ncPending.set(recovered.op, recovered);
+  H.T.ncUnknown(recovered);
+  assert.equal(H.T.ncPending.size, 0, "current run had the same first line before a SID-only receipt");
   assert.equal(H.getEl("#d-stop").hidden, true, "the live agent's idle status takes over");
   assert.equal(alert.hidden, true);
   assert.equal(H.getTurnNodes(el)[0].dataset.turnId, "real");
@@ -1975,6 +1983,35 @@ async function paneTurnCardsTest() {
   assert.equal(chip(), "", "its old messages cannot bring the former plan back");
 }
 
+// A history snapshot can race a SID-only receipt. Use only the current
+// successful read, even if another history entry used the same element.
+async function launchHistoryTest() {
+  const H = createHarness(), T = H.T, x = H.getEl("#x-thread");
+  const msg = {kind:"user", first:true, turn_id:"t", text:"check"};
+  T.setView("ext");
+  T.setHist([{id:"done",sid:"s1",session:"log",kind:"claude",cwd:"/tmp"}]);
+  T.setExtCur("h:done");
+  let reads = 0;
+  H.ctx.fetch = async url => {
+    if (String(url).startsWith("/api/transcript?")) reads++;
+    const body = JSON.stringify({messages:[msg]});
+    return {ok:true,status:200,headers:{get:()=>"application/json"},text:async()=>body,json:async()=>JSON.parse(body)};
+  };
+  const p = {op:"check",pane:"",scope:"s1",d:{},o:{sid:"s1",msg,unknown:true}};
+  T.ncPending.set(p.op,p);
+  await T.openExt("h:done");
+  assert.equal(T.ncPending.size,0,"history confirmed an earlier unknown receipt");
+  const later = {...p,seen:false,o:{...p.o,unknown:false}};
+  T.ncPending.set(later.op,later);
+  T.setExtCur("h:other");
+  x._histOpen.checkLaunch();
+  assert.ok(!later.seen,"a previous view cannot settle it");
+  T.setExtCur("h:done");
+  T.ncUnknown(later);
+  assert.equal(T.ncPending.size,0,"the receipt found the first user line already loaded");
+  assert.equal(reads,1,"reconciliation did not fetch a transcript");
+}
+
 // ─── 7. A grouped read (chat_turns.go): the hub's turns as they are; a collapsed run says what it did, read when it opens ───
 async function groupedReadTest() {
   const H = createHarness();
@@ -2186,7 +2223,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(paneTurnCardsTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(paneTurnCardsTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)
