@@ -96,6 +96,7 @@ var AppJSFiles = []string{
 	"js/18a-worker-drawer-stub.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
+	"js/19b-reply-notes.js",
 	"js/20-input-menus-boot.js",
 }
 

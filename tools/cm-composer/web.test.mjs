@@ -8,7 +8,7 @@ import { EditorState, Transaction } from '@codemirror/state';
 import { citePills, extensions, insertNewline, pasteFolds, prepend } from './entry.mjs';
 
 const read = f => readFileSync(new URL('../../web/js/' + f, import.meta.url), 'utf8');
-const src = read('19-markdown-visuals.js') + read('20-input-menus-boot.js') + read('12b-agent-chat-stream.js');
+const src = read('19b-reply-notes.js') + read('19-markdown-visuals.js') + read('20-input-menus-boot.js') + read('12b-agent-chat-stream.js');
 const fn = name => {
   const i = Math.max(src.indexOf(`\n  function ${name}(`), src.indexOf(`\n  async function ${name}(`)), j = src.indexOf('\n  }\n', i);
   assert.ok(i >= 0 && j > i, name);
@@ -46,6 +46,7 @@ function mount(host, opts) {
 const panes = { a: {}, b: {}, sh: { shell: true } };
 let hub = null; // the pending POST /api/super/ref: { body, res }
 const stubs = {
+  renderReplyNotes() {}, editReplyNote: (note, rect, save) => save(note, false),
   CalicoCM: { mount, insertNewline, prepend }, document, Event, MutationObserver: class { observe() {} },
   isCoarsePrimary: () => true, tx: (k, zh, v) => zh.replace(/\{(\w+)\}/g, (m, n) => v[n]), hasDragFiles: () => false,
   find: id => panes[id], isCalicoOwned: () => false, $: () => null, prefs: { sendKey: () => 'enter' }, canonSid: k => k,
@@ -67,7 +68,7 @@ const make = new Function(...Object.keys(stubs), `
   let view = "pane", current = "";
   const isShell = () => !!find(current)?.shell;
   const paneSuggs = new Map();
-  ${['composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
+  ${['replyNotesMessage', 'composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
     'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'sessionLinks', 'withSessionIDs',
     'measureMdIndent', 'listItemContentIndent', 'isMarkdownFenceInfo', 'matchNestedFenceOpen', 'scanFencedBlockEnd', 'stripFencedBlocks',
     'doneTurn', 'paneRun', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
@@ -97,7 +98,7 @@ function setup({ agent = false } = {}) {
   const settle = async (ok, p) => { ok ? pending.resolve() : pending.reject(new Error('down')); await p; };
   const type = text => cm.view.dispatch({ changes: { from: cm.view.state.selection.main.head, insert: text }, selection: { anchor: cm.view.state.selection.main.head + text.length }, userEvent: 'input.type' });
   const folds = () => cm.view.state.field(pasteFolds).size;
-  return { env, ed, ta, form, go, submit, settle, type, folds, sent };
+  return { env, ed, ta, form, comp, go, submit, settle, type, folds, sent };
 }
 
 test('each pane keeps its own editor state, folds and undo included', () => {
@@ -460,4 +461,33 @@ test("the new chat's cite list fits the room it opens into and keeps its active 
   page = { top: 0, bottom: 400 }; box = { top: 145, bottom: 200 }; pop.scrollTop = 0;
   placeIn();
   assert.deepEqual([wrap.below, pop.props['--cite-room'], pop.scrollTop], [false, '129px', 50]);
+});
+
+test('reply comments travel with the draft, stay out of card answers, and return intact on rejection', async () => {
+  const { ed, form, comp, go, submit, settle, type, sent } = setup();
+  go('a');
+  const first = { quote: '原文\n\n> next', body: '修改这里' }, later = { quote: '另一段', body: '也改这里' };
+  comp.comment(first);
+  assert.equal(comp.hasDraft('a'), true);
+  assert.deepEqual(sent, []);
+  form._sendText('同意');
+  assert.deepEqual(sent, ['同意']);
+  await settle(true);
+  type('一起处理');
+  const p = submit();
+  assert.equal(sent[1], '> 原文\n>\n> \\> next\n\n修改这里\n\n一起处理');
+  assert.deepEqual(comp.notes(), []);
+  comp.comment(later);
+  go('b');
+  type('独立草稿');
+  await settle(false, p);
+  assert.equal(ed.value, '独立草稿');
+  assert.deepEqual(comp.notes(), []);
+  go('a');
+  assert.deepEqual(comp.notes(), [first, later]);
+  assert.equal(ed.value, '一起处理');
+  ed.value = '';
+  await settle(true, submit());
+  assert.equal(sent[2], '> 原文\n>\n> \\> next\n\n修改这里\n\n> 另一段\n\n也改这里');
+  assert.equal(comp.hasDraft('a'), false);
 });

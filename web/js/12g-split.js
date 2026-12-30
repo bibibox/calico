@@ -197,8 +197,8 @@
     const adopt = (files) => Array.from(files, (f) => f instanceof Object || f.uploading ? f
       : { ...f, done: null, thumb: f.thumb && f.blob ? URL.createObjectURL(f.blob) : f.thumb });
     for (const [key, d] of sessionDrafts.map) {
-      if (d instanceof Object && d.files.every((f) => f instanceof Object)) continue;
-      sessionDrafts.map.set(key, { text: d.text, start: d.start, end: d.end, files: adopt(d.files) });
+      if (d instanceof Object && d.files.every((f) => f instanceof Object) && (!d.notes || (d.notes instanceof Array && d.notes.every(n => n instanceof Object)))) continue;
+      sessionDrafts.map.set(key, { text: d.text, start: d.start, end: d.end, files: adopt(d.files), notes: Array.from(d.notes || [], n => ({ ...n })) });
     }
     for (const form of [$("#composer"), $("#x-composer")]) {
       if (form._files?.length) form._showFiles(adopt(form._files));

@@ -7,7 +7,7 @@
   // open: source session → the chat its panel shows, by sid ("" a new one); busy: the source one is being opened for;
   // drafts: what is typed in a chat's frame, by its sid, while no frame shows it.
   const sideChat = { src: "", open: new Map(), busy: "", drafts: new Map() };
-  var sideComposer = null; // the first question's box (20 binds it)
+  var sideComposer = null, sideInput = null; // the first question's box (20 binds it)
   // A row gone stale for a moment (its actions with it) keeps an open panel.
   const sideSrcKey = (v) => (v?.session && !SIDE_PAGE && (actsOf(v).fork || (v.stale && sideChat.open.has(transcriptKey(v)))) ? transcriptKey(v) : "");
   // The source's side chats, newest first: { sid, title, at, hash, status }.
@@ -62,12 +62,19 @@
   }
   // What is typed in the frame waits here for its next one.
   function dropSideFrame() {
-    const f = $("#side-chat iframe"), text = sideFrameDraft();
-    if (text) sideChat.drafts.set(f.dataset.sid, text);
+    const f = $("#side-chat iframe"), draft = sideFrameDraft();
+    if (draft) {
+      if (draft.notes) draft.notes = Array.from(draft.notes, n => ({ ...n }));
+      sideChat.drafts.set(f.dataset.sid, draft);
+    }
     f?.remove?.();
   }
   function sideFrameDraft() {
-    try { return $("#side-chat iframe")?.contentWindow?.calicoSideDraft?.() || ""; } catch { return ""; } // a gateway's sign-in page took it over
+    try {
+      const win = $("#side-chat iframe")?.contentWindow;
+      const text = win?.calicoSideDraft?.() || "", notes = win?.calicoSideNotes?.();
+      return notes?.length ? { text, notes } : text;
+    } catch { return ""; } // a gateway's sign-in page took it over
   }
   function hasSideChatDraft() {
     return !!(sideChat.drafts.size || sideFrameDraft());
@@ -81,8 +88,8 @@
     if (sideSrcKey(view === "pane" ? find(current) : null) !== key) return;
     sideChat.open.set(key, quote ? "" : sideChat.open.get(key) || sideChatsOf(key)[0]?.sid || "");
     syncSidePanel();
-    if (quote) quoteIntoDraft($("#sdc-input"), quote);
-    else if (!$("#sdc-form").hidden) $("#sdc-input").focus({ preventScroll: true });
+    if (quote) quoteIntoDraft(sideInput, quote);
+    else if (!$("#sdc-form").hidden) sideInput.focus({ preventScroll: true });
   }
   function closeSideChat() {
     sideChat.open.delete(sideChat.src);
@@ -112,14 +119,17 @@
   }
   if (SIDE_PAGE) {
     const drafts = parent.calicoSideDrafts, sid = window.frameElement?.dataset.sid;
-    let text = drafts?.get(sid) || "";
+    const draft = drafts?.get(sid);
+    let text = draft?.text ?? draft ?? "", notes = draft?.notes;
     drafts?.delete(sid);
     window.calicoSideDraft = () => [text || askedKeep(), String((view === "ext" ? xInput : paneInput)?.value || "")].filter(Boolean).join("\n");
-    const put = text && setInterval(() => { // once the page knows whose draft it is
+    window.calicoSideNotes = () => notes || (view === "ext" ? xComposer : paneComposer)?.notes();
+    const put = (text || notes) && setInterval(() => { // once the page knows whose draft it is
       const key = view === "pane" ? paneSid(current) : view === "ext" && extCur ? extDraftScope(extCur) : "";
       if (!key || key.startsWith("x:")) return;
       clearInterval(put);
-      paneComposer.putBack(key, text);
+      paneComposer.putBack(key, text, [], notes);
+      notes = null;
       text = "";
     }, 200);
     document.addEventListener("click", (e) => {
@@ -150,5 +160,5 @@
   $("#sdc-pick")?.addEventListener("change", (e) => {
     sideChat.open.set(sideChat.src, e.target.value);
     syncSidePanel();
-    if (!e.target.value) $("#sdc-input").focus({ preventScroll: true });
+    if (!e.target.value) sideInput.focus({ preventScroll: true });
   });

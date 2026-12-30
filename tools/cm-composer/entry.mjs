@@ -19,6 +19,7 @@ import { markdownLanguage } from '@codemirror/lang-markdown';
 import { EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { citePill, citePills } from './cite-pill.mjs';
+import { quotes } from './quote.mjs';
 import { insertNewline } from './newline.mjs';
 import { expandPaste, pasteFold, pasteFolds, pasteLabel } from './paste-fold.mjs';
 
@@ -58,6 +59,7 @@ export function extensions({ keys = [], placeholder = '', pasteLabel: label, cit
     markdownLanguage,
     pasteFold,
     label ? pasteLabel.of(label) : [],
+    quotes,
     citePills,
     pill ? citePill.of(pill) : [],
     placeholder ? placeholderText(placeholder) : [],

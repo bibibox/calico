@@ -72,6 +72,14 @@ assert.deepEqual([frame(), c.el("#sdc-form").hidden], [undefined, false], "a new
 run("sideChat.open.set('claude/S', 'a'); syncSidePanel(); closeSideChat()");
 assert.deepEqual([c.el("#side-chat").hidden, frame()], [true, undefined], "put away, nothing keeps watching it");
 run("sideChat.open.set('claude/S', 'a'); syncSidePanel()");
+const note = { quote: "quoted", body: "change this" };
+frame().contentWindow.calicoSideNotes = () => [note];
+assert.equal(run("hasSideChatDraft()"), true, "a comment alone blocks an update");
+run("closeSideChat()");
+// The stored objects must have the parent's prototypes, including the array and its items.
+assert.deepEqual(run("sideChat.drafts.get('a')"), run("({ text: '', notes: [{ quote: 'quoted', body: 'change this' }] })"));
+assert.notEqual(run("sideChat.drafts.get('a').notes[0]"), note, "the old frame is released");
+run("sideChat.drafts.clear(); sideChat.open.set('claude/S', 'a'); syncSidePanel()");
 frame().contentWindow.calicoSideDraft = () => "half a thought";
 c.state.agents[0].actions = { read: true };
 c.state.agents[0].stale = true;

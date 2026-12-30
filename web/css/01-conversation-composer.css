@@ -302,10 +302,12 @@
   box-decoration-break: clone;
 }
 .msg.user code { background: color-mix(in srgb, var(--user-bubble-fg, var(--human-line)) 14%, transparent); }
-.msg.user.is-md { white-space: normal; }
+.msg.user.is-md, .msg.user.is-md .uf-body { white-space: normal; }
 .msg.user.is-md > :first-child,
+.msg.user.is-md .uf-body > :first-child,
 .msg.user.is-md .wd-prompt-body > :first-child { margin-top: 0; }
 .msg.user.is-md > :last-child,
+.msg.user.is-md .uf-body > :last-child,
 .msg.user.is-md .wd-prompt-body > :last-child { margin-bottom: 0; }
 .msg.user.is-md p { margin: 0 0 .55em; }
 .msg.user.is-md h1,
@@ -2114,6 +2116,61 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 @media (pointer: coarse), (hover: none) and (pointer: fine) {
   .sel-quote-pop { display: none; }
+}
+
+/* Passage comments use the draft's own column and leave the streaming message untouched. */
+.sel-quote-pop.is-touch { display: inline-flex; }
+.sel-quote-pop.is-touch .sel-quote-btn { min-height: 44px; }
+.note-pop {
+  position: fixed; inset: auto; margin: 0; width: min(390px, 100vw - 20px);
+  padding: 14px; border: 1px solid var(--line-2); border-radius: 16px;
+  background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg);
+}
+.note-pop::backdrop { background: transparent; }
+.note-pop blockquote {
+  margin: 0 0 9px; padding-inline-start: 10px; border-inline-start: 2px solid var(--line-2);
+  font-size: 13px; line-height: 1.5; color: var(--fg-2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.note-pop textarea {
+  display: block; width: 100%; max-height: 24dvh; padding: 2px 0; field-sizing: content;
+  border: 0; outline: none; resize: none; background: transparent; color: inherit; font: 14px/1.5 var(--sans);
+}
+.note-pop footer { display: flex; justify-content: end; gap: 6px; margin-top: 8px; }
+.note-pop button, .reply-notes button, .note-marks button {
+  font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer;
+}
+.note-pop button { padding: 6px 12px; border-radius: 9px; font-size: 13px; }
+.note-pop .note-save { background: var(--accent); color: var(--on-accent); }
+.note-pop .note-save:disabled { opacity: .42; cursor: default; }
+.reply-notes {
+  position: relative; margin: 0 14px; padding: 4px 0; border-bottom: 1px solid var(--line);
+  font: 13px/1.45 var(--sans); color: var(--fg);
+}
+.reply-notes summary { cursor: pointer; line-height: 30px; font-weight: 550; }
+.reply-notes .note-clear { position: absolute; top: 4px; right: 0; font-size: 12px; line-height: 30px; color: var(--fg-2); }
+.reply-notes ol { max-height: min(24dvh, 192px); overflow: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0; }
+.reply-notes li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 9px; border-radius: 9px; padding: 5px 0 5px 6px;
+}
+.reply-notes li:is(:hover, :focus-within), .note-pop .note-cancel:hover { background: var(--bg-2); }
+.reply-notes li div button { display: block; width: 100%; white-space: nowrap; text-align: start; overflow: hidden; text-overflow: ellipsis; }
+.reply-notes li .note-quote { font-size: 12px; color: var(--fg-2); }
+.reply-notes .note-quote:hover { text-decoration: underline; text-underline-offset: 2px; }
+.reply-notes .note-remove { width: 28px; height: 32px; font-size: 18px; color: var(--fg-3); }
+.reply-notes :is(.note-remove, .note-clear):hover { color: var(--fg); }
+.note-marks { position: absolute; top: 0; left: 0; }
+.note-marks button { position: absolute; }
+.reply-notes li > span, .note-marks button {
+  display: grid; place-items: center; min-width: 16px; height: 16px; border-radius: 6px;
+  font: 600 11px/1 var(--sans); background: var(--attn-soft); color: var(--attn);
+}
+::highlight(notes-thread), ::highlight(notes-x-thread), ::highlight(notes-super-thread) {
+  background: color-mix(in srgb, var(--attn) 16%, transparent);
+}
+::highlight(notes-thread-hot), ::highlight(notes-x-thread-hot), ::highlight(notes-super-thread-hot) {
+  background: color-mix(in srgb, var(--attn) 32%, transparent);
 }
 
 .sel-quote-bar {
@@ -4605,12 +4662,17 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cbox textarea { field-sizing: content; width: 100%; height: auto; }
 .composer textarea:hover, .composer textarea:focus { border-color: transparent; box-shadow: none; }
 /* The composers' CodeMirror stand-in (composerEditor in 20-input-menus-boot.js): the textarea's box and type. */
-:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { max-height: 40vh; max-height: 40dvh; min-height: 44px; font-size: 14px; line-height: 1.5; }
-:root[data-text="large"] :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { font-size: 16px; }
-:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-scroller { min-height: 0; overflow-y: auto; }
-:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-content { padding: 12px 16px 4px; }
-:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-placeholder { color: var(--fg-3); opacity: 1; font-weight: 400; }
-:is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-paste-fold { color: var(--fg-2); }
+:is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { max-height: 40vh; max-height: 40dvh; min-height: 44px; font-size: 14px; line-height: 1.5; }
+:root[data-text="large"] :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }
+:is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-scroller { min-height: 0; overflow-y: auto; }
+:is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-content { padding: 12px 16px 4px; }
+:is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-placeholder { color: var(--fg-3); opacity: 1; font-weight: 400; }
+:is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-paste-fold { color: var(--fg-2); }
+.cm-input .cm-line.cm-quote {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--line-2);
+  color: var(--fg-2);
+}
 .cm-cite a { pointer-events: none; } /* shown, not followed, while being written */
 .msg-suggest-row { display: flex; align-items: center; margin-top: 11px; min-width: 0; max-width: 100%; }
 .msg-suggest {

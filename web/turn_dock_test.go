@@ -368,7 +368,7 @@ assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages kept from befo
   assert.deepEqual([key(body), key(page)], [[false, 0], [true, 1]], "the page's may be the drawer's");
   c.drawer = false;
   assert.deepEqual([key(elsewhere), key(beside), key(page, { metaKey: false }), key(page, { repeat: true }), key(page, { shiftKey: true })], Array(5).fill([false, 0]));
-  for (const [name, set] of Object.entries({ draft: (x) => { c.input.value = x ? "写到一半" : ""; }, files: (x) => { form._files = x ? [{}] : []; }, dialog: (x) => { c.dialog = x || null; }, hidden: (x) => { main.off = x; }, sent: (x) => { main.disabled = x; }, page: (x) => { c.view = x ? "calico" : "pane"; } })) {
+  for (const [name, set] of Object.entries({ draft: (x) => { c.input.value = x ? "写到一半" : ""; }, files: (x) => { form._files = x ? [{}] : []; }, notes: (x) => { form._notes = () => x ? [{}] : []; }, dialog: (x) => { c.dialog = x || null; }, hidden: (x) => { main.off = x; }, sent: (x) => { main.disabled = x; }, page: (x) => { c.view = x ? "calico" : "pane"; } })) {
     set(true);
     assert.deepEqual(key(page), [false, 0], name);
     set(false);

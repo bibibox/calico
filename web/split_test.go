@@ -11,6 +11,7 @@ func TestSplitSessionDrafts(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages := composerDraftStubs + `
+const renderReplyNotes = () => {}, editReplyNote = (n, rect, save) => save(n);
 const agents = ["a", "b", "c"].map((id) => ({ id, sid: id, session: id, is_agent: true }));
 const hist = [{ id: "ended", sid: "b" }], ext = [], find = (id) => agents.find(a => a.id === id);
 const sidOf = (x) => x?.sid, curMode = () => "chat", sessionCiteTarget = (x) => "/s/test/" + x.session;
@@ -44,6 +45,8 @@ function page(id, frameElement = null) {
   if (SPLIT_PAGE) initSplit();
   paneComposer.syncScope();
   return { editor, split, quoteAcross, openSplit, closeSplit, splitAction, splitFocusSession, trackUpload, openSplitApproval, sideChat, location,
+    comment() { paneComposer.comment({ quote: "B", body: "note" }); },
+    localNotes() { const ns = paneComposer.notes(); return ns instanceof Array && ns[0] instanceof Object && ns[0].body; },
     sendLater(p) { later = p; return submit(form); }, sending: paneComposer.isSending,
     upload() {
       const f = { uploading: true };
@@ -77,6 +80,7 @@ assert(a.hash() === "#/p/a" && b.hash() === "#/p/b", "an in-page link cannot ope
 a.openSplit("#/p/c");
 assert(!b.editor.value && a.editor.value.startsWith("draft A"), "changing the second session leaves the first alone");
 a.openSplit("#/p/b");
+b.comment();
 const draft = b.editor.value, file = { uploading: true };
 b.editor.form._files.push(file);
 let finish;
@@ -88,6 +92,7 @@ finish();
 upload.then(async () => {
   assert(a.closeSplit() && !a.split.frame, "the frame can close after B's upload completes");
   a.go("#/p/b");
+  assert.equal(a.localNotes(), "note", "the list and its notes leave the old window");
   assert(a.editor.value === draft && a.editor.form._files[0].path === "attachment", "draft and files survive closing the frame");
   a.go("#/p/a");
   assert(a.editor.value.startsWith("draft A") && !sent.length, "switching sessions never sends");

@@ -5,6 +5,7 @@ import { deleteCharBackward, deleteCharForward, redo, undo } from '@codemirror/c
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { citePills, expandPaste, extensions, insertNewline, pasteFolds, prepend } from './entry.mjs';
+import { quoteDecorations } from './quote.mjs';
 
 const label = ({ lines, chars }) => (lines >= 10 ? `[粘贴 ${lines} 行]` : `[粘贴 ${chars} 字符]`);
 const exts = extensions({ pasteLabel: label });
@@ -183,7 +184,7 @@ test('cite tokens show as atomic pills while the text stays as typed', () => {
   assert.deepEqual(pills(), [[2, 11, '@x甲']], 'an edit inside the token shows the new label');
 
   // Backspace / Delete take a pill whole (atomic ranges; the commands only honor them on an EditorView).
-  const view = Object.create(EditorView.prototype, { state: { get: () => ed.state }, dispatch: { value: tr => ed.dispatch(tr) } });
+  const view = commandView(ed);
   ed.dispatch(ed.state.update({ selection: { anchor: 11 } }));
   assert.ok(deleteCharBackward(view));
   assert.equal(show(ed), '看下|  和 [乙](#e2) ![图](#s3)');
@@ -198,4 +199,31 @@ test('cite tokens show as atomic pills while the text stays as typed', () => {
   assert.deepEqual(pills(), [[9, 18, '@任务']], 'an unclosed [ before the token stays text');
   assert.ok(deleteCharBackward(view));
   assert.equal(show(ed), '先看 [不要删  |');
+});
+
+// The atomicRanges facet consults the quote view plugin, even on a line without a quote.
+function commandView(ed) {
+  return Object.create(EditorView.prototype, {
+    state: { get: () => ed.state }, dispatch: { value: tr => ed.dispatch(tr) },
+    visibleRanges: { get: () => [{ from: 0, to: ed.state.doc.length }] },
+    plugin: { value(plugin) { return plugin.create(this); } },
+  });
+}
+
+test('quote preview leaves Markdown intact and skips fences, nested markers and folded ranges', () => {
+  const doc = '>=300 ms\n>100\n\n> 正文\n>\n> > inner\n\n```\n> code\n```\n\n> 后文';
+  const { state } = editor(doc);
+  const markers = (ranges) => {
+    const out = [];
+    quoteDecorations(state, ranges).between(0, doc.length, (a, b) => { if (a < b) out.push(doc.slice(a, b)); });
+    return out;
+  };
+  assert.deepEqual(markers([{ from: 0, to: doc.length }]), ['> ', '>', '> ', '> ']);
+  assert.deepEqual(markers([{ from: doc.lastIndexOf('>'), to: doc.length }]), ['> ']);
+  assert.equal(state.doc.toString(), doc);
+  const ed = editor('> |正文');
+  assert.ok(deleteCharBackward(commandView(ed)));
+  assert.equal(show(ed), '|正文');
+  assert.ok(undo(ed));
+  assert.equal(show(ed), '> |正文');
 });

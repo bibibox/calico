@@ -18,6 +18,16 @@
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
   :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }
 
+  .chatbg:has(> .note-marks) > .thread { padding-inline-start: max(22px, env(safe-area-inset-left, 0px)); }
+  .note-pop textarea { font-size: 16px; }
+  .note-pop button, .reply-notes .note-remove, .reply-notes .note-clear { min-height: 44px; min-width: 44px; }
+  .reply-notes summary { line-height: 44px; }
+  .reply-notes ol { max-height: min(21dvh, 144px); }
+  .reply-notes li div button { min-height: 26px; }
+  .sel-quote-pop.is-touch .sel-quote-btn { padding-inline: 8px; }
+  .sel-quote-bar:has(#sel-note-bar-btn:not([hidden])) .sqb-preview { display: none; }
+  .sel-quote-bar:has(#sel-note-bar-btn:not([hidden])) .sqb-acts { flex: 1; justify-content: space-around; }
+
   #d-plan-bar { min-height: 44px; }
   .app.is-kb-open #d-plan-steps { max-height: 120px; }
 
@@ -28,7 +38,7 @@
   #split-picker input { font-size: 16px; }
   #split-choices button { min-height: 52px; }
   .side .sp-beside { display: none; }
-  :is(#super-composer, #composer, #x-composer, #nc-composer) .cm-input .cm-editor { font-size: 16px; }
+  :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }
   :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
   .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
   .reply-output-foot { gap: 0; padding: 0 3px; }

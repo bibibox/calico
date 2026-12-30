@@ -1886,14 +1886,24 @@
     // Keys go through canonSid: an ID its Hub merged into another conversation's is that one.
     const scopeOf = () => canonSid(opts.scope ? opts.scope() : "");
     const store = opts.drafts || { map: new Map(), live: new Map() }, drafts = store.map, busy = new Set(); // sends out: { key, ctx }
-    let shown = "", parked = false, settling = 0;
+    let shown = "", parked = false, settling = 0, notes = [];
+    form._notes = () => notes;
+    // Notes belong to the draft, outside its editable text. Only the submitted snapshot becomes Markdown.
+    function setNotes(next = []) {
+      if (!notes.length && !next.length) return;
+      notes = Array.from(next, n => ({ ...n })); // own the records even when they came from the other column
+      renderReplyNotes(form, notes, setNotes);
+      input._suggSync?.();
+      if (opts.routerTyping) syncComposerSuggest({ ui: 1 });
+      syncBtn();
+    }
     // A send still out from the shown draft: under its key, or under one the Hub has since merged into it; not one
     // whose draft is gone (opts.gone), which a new draft on its key never waits for.
     const isBusy = () => [...busy].some((b) => canonSid(b.key) === canonSid(shown) && !opts.gone?.(b.ctx));
     const inputFocused = () => (input.hasFocus ? input.hasFocus() : document.activeElement === input);
     const hasUploading = () => !!(form._files || []).some((f) => f.uploading || (!f.path && !f.err));
     const syncBtn = () => {
-      const sending = isBusy(), typed = String(input.value || "").trim(), hasText = !!(typed || form._files?.length);
+      const sending = isBusy(), typed = String(input.value || "").trim(), hasText = !!(typed || notes.length || form._files?.length);
       if (opts.syncSendBtn) opts.syncSendBtn(sending);
       else if (btn) btn.disabled = sending || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1"
         || (!!opts.allowEmpty && !hasText && !opts.allowEmpty());
@@ -1909,12 +1919,14 @@
     form._syncComposerUI = syncAfterTextChange;
     // Unsent and not in the box: another scope's, or on its way (it comes back if refused).
     // stored: a scope whose text is in storage as well, up to 32768 characters, and doesn't count.
-    form._hasParkedDraft = (stored) => busy.size > 0 || settling > 0 || [...drafts].some(([k, d]) => k !== shown && ((d.text || "").length > (k === stored ? 32768 : 0) || d.files.length));
+    form._hasParkedDraft = (stored) => busy.size > 0 || settling > 0 || !!notes.length || [...drafts].some(([k, d]) => k !== shown && ((d.text || "").length > (k === stored ? 32768 : 0) || d.files.length || d.notes?.length));
     // Sends text as if typed and sent (an ask card's option), the shown draft kept as it was: text, selection, an
     // editor's own state, files. One that can't go now (still sending, not ready) waits in front of the draft.
     form._sendText = (text) => {
       const d = input.park ? input.park() : { text: input.value, start: input.selectionStart, end: input.selectionEnd };
       const files = form._takeFiles?.() || [];
+      d.notes = notes;
+      notes = []; // a card's answer never takes the notes with it
       input.value = text;
       form.requestSubmit();
       const sent = !input.value; // the submit empties the box once it sends
@@ -2023,12 +2035,12 @@
         toast(fileErrHint(curFiles), "attn");
         return;
       }
-      const draft = input.value;
-      if (!draft.trim() && curFiles.some((f) => f.uploading || (!f.path && !f.err))) {
+      const draft = input.value, batch = notes;
+      if (!batch.length && !draft.trim() && curFiles.some((f) => f.uploading || (!f.path && !f.err))) {
         toast(tx("up.waitUploading", "附件还在上传中，请稍候完成再发送"), "attn");
         return;
       }
-      if (!draft.trim() && !curFiles.length && !opts.allowEmpty?.()) return;
+      if (!batch.length && !draft.trim() && !curFiles.length && !opts.allowEmpty?.()) return;
       const keepFocusOnSend = !!opts.keepFocusOnSend && (inputFocused() || (!!btn && document.activeElement === btn));
       let ctx;
       if (opts.beforeSend) {
@@ -2045,6 +2057,7 @@
       ime.composing = false;
       if (input.id === "super-input" || input.id === "wd-input") resetCompositionGuard();
       input.value = "";
+      setNotes();
       growFn(input);
       opts.onDraftChange?.("");
       input.dispatchEvent?.(new Event("calico:sent")); // what was offered for the draft goes with it (cite list, 12b's suggestion)
@@ -2053,22 +2066,23 @@
       }
       try {
         opts.onSubmit?.(ctx, draft, files);
+        const body = batch.length ? replyNotesMessage(batch, draft) : draft;
         const text = !files.length
-          ? (opts.trim ? draft.trim() : draft)
+          ? (opts.trim ? body.trim() : body)
           : files.every((f) => f.path && !f.uploading && !f.err)
-            ? formatWithFiles(files, draft)
-            : await withFiles(files, draft);
+            ? formatWithFiles(files, body)
+            : await withFiles(files, body);
         if (opts.gone?.(ctx)) return form._revokeFiles?.(files); // its draft gone while the files went up: nothing is sent
         seedUploadedThumbs(files);
         const r = await send(text, ctx);
         // An answer whose message settles later (a reopened session's, its pane first): told then, as here.
         if (typeof r?.later?.then === "function") {
           settling++; // Keep the page alive for the answer without locking the new pane's input.
-          r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || lock.key, draft, files, ctx))
+          r.later.then(() => form._revokeFiles?.(files), (err) => failed(err, r.key || lock.key, draft, files, ctx, batch))
             .finally(() => { settling--; });
         } else form._revokeFiles?.(files);
       } catch (err) {
-        failed(err, lock.key, draft, files, ctx);
+        failed(err, lock.key, draft, files, ctx, batch);
       } finally {
         busy.delete(lock);
         syncBtn();
@@ -2079,25 +2093,25 @@
     // conversation the answer named). One nobody can vouch for (unknown) stays out, so it never shows twice: the user
     // checks the session, and may put it back. One that went in (written, held…), or whose draft is gone (opts.gone(ctx):
     // 07g's, signed out meanwhile), keeps its files gone and says why.
-    function failed(err, key, draft, files, ctx) {
+    function failed(err, key, draft, files, ctx, batch) {
       key = err?.restoreKey || key;
       const d = opts.gone?.(ctx) ? "gone" : err?.delivery;
       if (d === "unknown") {
         toast(tx("detail.sendUnknown", "没法确定这条消息是否已经送到；请先在会话里核对，再决定是否重发"), "attn",
-          { action: { label: tx("detail.putBackDraft", "放回草稿"), run: () => { putBack(key, draft, files); syncBtn(); }, unused: () => form._revokeFiles?.(files) } });
+          { action: { label: tx("detail.putBackDraft", "放回草稿"), run: () => { putBack(key, draft, files, batch); syncBtn(); }, unused: () => form._revokeFiles?.(files) } });
         return;
       }
       if (!d || d === "rejected") {
-        putBack(key, draft, files);
+        putBack(key, draft, files, batch);
         if (opts.onError?.(ctx, key, err) === true) return;
       } else form._revokeFiles?.(files);
       toast(err?.message, "attn", err?.toastOpts || null);
     }
     // A message that did not go out goes back in front of its scope's draft, live in whichever composer shows it.
-    function putBack(key, draft, files = []) {
+    function putBack(key, draft, files = [], batch) {
       key = canonSid(key);
       const live = store.live.get(key);
-      if (live) return live(draft, files);
+      if (live) return live(draft, files, batch);
       // Its scope is off screen now: ahead of what was typed there since, if anything.
       const d = drafts.get(key) || { text: "", start: 0, end: 0, files: [] }, pre = draft && d.text ? draft + "\n" : draft;
       drafts.set(key, d);
@@ -2107,9 +2121,11 @@
       if (input.prependDraft) input.prependDraft(pre, d);
       else delete d.state; // an editor's parked state another composer can't edit: rebuilt from the text
       d.files.unshift(...files);
+      if (batch?.length) d.notes = batch.concat(d.notes || []);
       opts.onParkedDraft?.(key, d.text);
     }
-    function putLive(draft, files = []) {
+    function putLive(draft, files = [], batch) {
+      if (batch?.length) setNotes(batch.concat(notes));
       if (draft) {
         if (input.prependDraft) input.prependDraft(input.value ? draft + "\n" : draft);
         else input.value = input.value ? draft + "\n" + input.value : draft;
@@ -2133,6 +2149,7 @@
         input.value = d.text;
         input.setSelectionRange?.(Math.min(d.start, d.end), Math.max(d.start, d.end));
       }
+      setNotes(d.notes);
       input.dispatchEvent?.(new Event("calico:draft")); // another draft: what was offered for the last one goes (the cite list)
     }
     // Parks the shown draft once its scope moved on. route parks every composer before any shows its next scope, so
@@ -2141,7 +2158,7 @@
       if (parked || (!force && scopeOf() === canonSid(shown))) return;
       if (shown) {
         const p = input.park ? input.park() : { text: input.value, start: input.selectionStart, end: input.selectionEnd };
-        drafts.set(canonSid(shown), { ...p, files: form._files || [] });
+        drafts.set(canonSid(shown), { ...p, files: form._files || [], notes });
         if (store.live.get(shown) === putLive) store.live.delete(shown);
       }
       parked = true;
@@ -2154,13 +2171,26 @@
       for (const [k, d] of drafts) {
         if (canonSid(k) !== shown) continue;
         drafts.delete(k);
-        if (d.text && !input.value) { showDraft(d); growFn(input); putLive("", d.files); } else putLive(d.text, d.files);
+        if (d.text && !input.value) {
+          showDraft({ ...d, notes });
+          growFn(input);
+          putLive("", d.files, d.notes);
+        } else putLive(d.text, d.files, d.notes);
       }
     }
     show(scopeOf());
     syncBtn();
     return {
-      putBack: (key, text, files) => { putBack(key, text, files); syncBtn(); },
+      putBack: (key, text, files, batch) => { putBack(key, text, files, batch); syncBtn(); },
+      notes: form._notes,
+      comment(note, rect) {
+        const key = shown;
+        editReplyNote(note, rect, (updated, sendNow) => {
+          if (canonSid(key) !== scopeOf() || canonSid(shown) !== scopeOf()) return;
+          setNotes([...notes, updated]);
+          if (sendNow) form.requestSubmit();
+        });
+      },
       // Hands over key's unsent text and files, leaving it empty.
       take(key) {
         key = canonSid(key);
@@ -2206,15 +2236,15 @@
         }
         const d = drafts.get(from);
         drafts.delete(from);
-        if (d) putBack(to, d.text, d.files);
+        if (d) putBack(to, d.text, d.files, d.notes);
       },
       hasParkedDraft: form._hasParkedDraft,
       textOf(key) { key = canonSid(key); return key === shown ? String(input.value || "") : drafts.get(key)?.text || ""; },
       // Whether key's draft has unsent text or files, shown or parked.
       hasDraft(key) {
         key = canonSid(key);
-        const d = key === shown ? { text: String(input.value || ""), files: form._files || [] } : drafts.get(key);
-        return !!(d && (d.text.trim() || d.files.length));
+        const d = key === shown ? { text: String(input.value || ""), files: form._files || [], notes } : drafts.get(key);
+        return !!(d && (d.text.trim() || d.files.length || d.notes?.length));
       },
     };
   }
@@ -2367,7 +2397,8 @@
       } });
 
   // The side panel's first question (12e): a draft per source session, sent to its pane as listed now.
-  sideComposer = bindComposer($("#sdc-form"), $("#sdc-input"), startSideChat, null, { scope: () => sideChat.src && "side:" + sideChat.src,
+  sideInput = composerEditor($("#sdc-input"));
+  sideComposer = bindComposer($("#sdc-form"), sideInput, startSideChat, null, { scope: () => sideChat.src && "side:" + sideChat.src,
     beforeSend: () => { const v = find(current); return sideChat.src && !sideChat.busy ? { key: sideChat.src, target: paneCmd(v).target, src: v } : false; } });
   // ───────────────────────────── menus
   document.addEventListener("click", (e) => {
@@ -5173,9 +5204,10 @@
     if (!pop && !mainBar) return;
 
     const popSideBtn = $("#sel-side-btn");
+    const popNote = $("#sel-note-btn"), barNote = $("#sel-note-bar-btn");
     const popSep = pop?.querySelector?.(".sel-quote-sep");
-    const popBtns = [popBtn, popSideBtn, popShareBtn].filter(Boolean);
-    const mainBarBtns = [mainBarBtn, mainBarShareBtn].filter(Boolean);
+    const popBtns = [popBtn, popNote, popSideBtn, popShareBtn].filter(Boolean);
+    const mainBarBtns = [mainBarBtn, barNote, mainBarShareBtn].filter(Boolean);
     const noFG = typeof HTMLElement === "undefined" || !("focusGroup" in HTMLElement.prototype);
     const isShareEl = (el) => !!(el && (el === popShareBtn || el === mainBarShareBtn));
 
@@ -5242,10 +5274,13 @@
     };
     const isAnyOpen = () => !!(pop?.classList?.contains("is-open") || mainBar?.classList?.contains("is-open"));
     const hideDesktopPop = () => setOpenState(pop, popBtns, false, true);
-    const hideTouchBars = () => { setOpenState(mainBar, mainBarBtns, false); };
+    const hideTouchBars = () => {
+      setOpenState(mainBar, mainBarBtns, false);
+      if (pop?.classList?.contains("is-touch")) hideDesktopPop();
+    };
     const hideAll = () => { clearTouchCollapseTimer(); activeTarget = null; hideDesktopPop(); hideTouchBars(); };
     hideAll();
-    closeSelectionBar = () => { clearPendingTarget(); hideAll(); };
+    closeSelectionBar = () => { clearPendingTarget(); hideAll(); $(".note-pop[open]")?.close?.(); };
 
     if (pop && popBtns.length > 1 && noFG) {
       const setPopTab = (k) => popBtns.forEach((b, i) => b.setAttribute?.("tabindex", i === k ? "0" : "-1"));
@@ -5358,6 +5393,7 @@
         if (!entry || !entry.id || (entry.role !== "user" && entry.role !== "calico")) return null;
         return {
           scope,
+          message: sMsg,
           entryId: entry.id,
           entry,
           excerpt,
@@ -5386,7 +5422,7 @@
       if (own && own === endEl.closest?.("#thread .msg, #x-thread .msg")) {
         const ext = !!own.closest("#x-thread"), form = ext ? $("#x-composer") : $("#composer");
         if (view !== (ext ? "ext" : "pane") || !form?.offsetParent) return null;
-        return { scope: "session", input: ext ? xInput : paneInput, rawText, range: stableRange, scrollEl: viewScroller(), key: `session|${location.hash}|${excerpt}` };
+        return { scope: "session", message: own, input: ext ? xInput : paneInput, rawText, range: stableRange, scrollEl: viewScroller(), key: `session|${location.hash}|${excerpt}` };
       }
 
       return null;
@@ -5408,8 +5444,10 @@
       lastAppliedKey = "";
       activeTarget = target;
       const inSession = target.scope === "session";
-      if (isTouchMode()) {
-        if (inSession) return hideAll();
+      const touch = isTouchMode(), canNote = target.message.classList?.contains("assistant");
+      if (barNote) barNote.hidden = !canNote;
+      if (popNote) popNote.hidden = !canNote;
+      if (touch && !inSession) {
         hideDesktopPop();
         if (mainBar) {
           if (mainBarText) mainBarText.textContent = formatExcerptQuotes(target.excerpt);
@@ -5419,6 +5457,7 @@
       }
       hideTouchBars();
       if (!pop) return;
+      pop.classList.toggle("is-touch", touch);
       // In a session: ask beside it; in a side chat: hand it to its source.
       const across = typeof splitPaired === "function" && splitPaired();
       const side = inSession && (across || SIDE_PAGE || (view === "pane" && !!actsOf(find(current)).fork));
@@ -5446,7 +5485,7 @@
       const gap = 8;
       const minTop = Math.max(pad, scRect ? Math.round(scRect.top) + 6 : pad);
       const maxTop = Math.max(pad, vh - popH - pad);
-      let top = rect.top - popH - gap;
+      let top = touch && scRect ? scRect.bottom - popH - gap : rect.top - popH - gap;
       let placement = "top";
       if (top < minTop) {
         top = rect.bottom + gap;
@@ -5495,6 +5534,9 @@
         return false;
       }
       const snap = isShare && t ? captureSnap(t) : null;
+      const note = opts.action === "note" && t?.message?.isConnected && t.message.classList.contains("assistant")
+        ? replyNoteAt(t.message, t.range, t.rawText) : null;
+      const rect = note && getSelectionRect(t.range);
       clearTimeout(touchTimer);
       touchTimer = 0;
       clearTouchCollapseTimer();
@@ -5502,6 +5544,14 @@
       clearPendingTarget();
       hideAll();
       try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
+      if (opts.action === "note") {
+        if (!note?.quote || !rect) return false;
+        lastAppliedAt = now;
+        lastAppliedKey = applyKey;
+        const composer = t.scope === "main" ? superComposerCtrl : t.input === xInput ? xComposer : paneComposer;
+        composer.comment(note, rect);
+        return true;
+      }
       if (t?.scope === "session") {
         lastAppliedAt = now;
         lastAppliedKey = applyKey;
@@ -5589,7 +5639,7 @@
         applySelectionAction(t, { action: opts.action, dedupe: true });
       });
     };
-    [...popBtns, ...mainBarBtns].forEach((b) => bindActionBtn(b, { action: b === popSideBtn ? "side" : isShareEl(b) ? "share" : "quote" }));
+    [...popBtns, ...mainBarBtns].forEach((b) => bindActionBtn(b, { action: b === popNote || b === barNote ? "note" : b === popSideBtn ? "side" : isShareEl(b) ? "share" : "quote" }));
     bindActionBtn(mainBar, { barOnly: true });
 
     const onDocPressStart = (ev) => {

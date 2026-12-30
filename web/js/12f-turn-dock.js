@@ -329,7 +329,7 @@
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.repeat || e.isComposing || view !== "pane") return;
     const b = $("#thread .ask-card .btn[data-key]"), form = $("#composer");
-    if (!b || b.disabled || !b.getClientRects().length || paneInputEl().value || form._files?.length) return;
+    if (!b || b.disabled || !b.getClientRects().length || paneInputEl().value || form._files?.length || form._notes?.().length) return;
     if (document.querySelector("dialog[open]") || drawerShell().isWorkerOpen()) return;
     // The focus falls to the page when a redraw takes what had it (a card just answered): with no drawer open, the chat's.
     const at = e.target === document.body && !drawerShell().isAnyRightOpen() ? $("#thread") : e.target;

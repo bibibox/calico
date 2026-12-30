@@ -1993,13 +1993,16 @@
     return s.length >= USER_FOLD_MIN_CHARS || estimateUserMsgLinesFromDisplay(s) >= USER_FOLD_MIN_LINES;
   }
   function renderUserMsgBubbleHtml(parts, idTitleAttrs, foldKey) {
+    // As in personal sessions, render quoted passages in both the full and folded bubble.
+    const quoted = /^> /m.test(parts.bodyRaw) && /^> /m.test(stripFencedBlocks(parts.bodyRaw));
+    const html = quoted ? md(parts.bodyRaw) : parts.textHtml, mdClass = quoted ? " is-md" : "";
     if (!shouldFoldUserMessage(parts?.bodyRaw)) {
-      return `<div class="msg user" ${idTitleAttrs}>${parts.textHtml}</div>`;
+      return `<div class="msg user${mdClass}" ${idTitleAttrs}>${html}</div>`;
     }
     const fk = String(foldKey || "");
     const expanded = !!(fk && expandedUserFoldKeys.has(fk));
     const bodyId = "uf-" + richVisualHash(fk || parts.bodyRaw);
-    return `<div class="msg user is-user-fold${expanded ? " is-expanded" : ""}" ${idTitleAttrs} data-fold-key="${esc(fk)}"><div class="uf-body" id="${esc(bodyId)}">${parts.textHtml}</div><button type="button" class="uf-toggle" data-user-fold aria-expanded="${expanded ? "true" : "false"}" aria-controls="${esc(bodyId)}"><span class="uf-more">${esc(tx("calico.userMsgExpand", "展开全文"))}</span><span class="uf-less">${esc(tx("calico.userMsgCollapse", "收起"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button></div>`;
+    return `<div class="msg user${mdClass} is-user-fold${expanded ? " is-expanded" : ""}" ${idTitleAttrs} data-fold-key="${esc(fk)}"><div class="uf-body" id="${esc(bodyId)}">${html}</div><button type="button" class="uf-toggle" data-user-fold aria-expanded="${expanded ? "true" : "false"}" aria-controls="${esc(bodyId)}"><span class="uf-more">${esc(tx("calico.userMsgExpand", "展开全文"))}</span><span class="uf-less">${esc(tx("calico.userMsgCollapse", "收起"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button></div>`;
   }
   function setUserMsgFoldExpanded(msg, expanded, opts = {}) {
     if (!msg || !msg.classList?.contains("is-user-fold")) return false;

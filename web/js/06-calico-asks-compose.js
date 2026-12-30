@@ -663,7 +663,7 @@
   const isSuperComposerEmpty = () => {
     const inp = superInputEl();
     const form = $("#super-composer");
-    return !(inp?.value || "").trim() && !(form?._files?.length);
+    return !(inp?.value || "").trim() && !form?._files?.length && !form?._notes?.().length;
   };
   function findOpenMainInlineBox(box = $("#super-thread")) {
     if (!box) return null;
@@ -2489,7 +2489,7 @@
 
   function resolveTabSuggest() {
     const it = sg.items[sg.items.length - 1] || null, inp = superInputEl();
-    return it && view === "calico" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() && isSuggestVisible(it) ? it : null;
+    return it && view === "calico" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && isSuperComposerEmpty() && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() && isSuggestVisible(it) ? it : null;
   }
 
   function paintSgBtn(b, it, isTab, pk, lang) {

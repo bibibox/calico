@@ -121,7 +121,7 @@
     const idle = () => status === "idle" || status === "done";
     const note = (outcome, req = 0) => api(paneURL(id, "suggestion/outcome"), { body: { outcome, req } }).catch(() => {});
     const tell = (e, outcome) => { if (!e.told.has(outcome)) { e.told.add(outcome); note(outcome, e.req); } };
-    const busyBox = () => !!input.value || !!input._imeTracker?.composing; // a draft, or IME under way
+    const busyBox = () => !!input.value || !!input.form?._notes?.().length || !!input._imeTracker?.composing; // a draft, or IME under way
     const kept = () => { const e = paneSuggs.get(id); return e?.key === turn && e.run === run && run === paneRun(id) ? e : null; };
     input._suggTurn = () => (alive() ? kept() : null);
     // Shows an answer kept for the turn this open chat rests on, or names why not.
