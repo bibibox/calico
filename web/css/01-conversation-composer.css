@@ -3337,6 +3337,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-more, .ask-less { margin: 0 0 8px; border: 0; padding: 2px 0; background: none; color: var(--accent); font-size: 12.5px; }
 .ask-more:hover, .ask-less:hover { text-decoration: underline; }
 :is(.ask, .pq-row-body).is-full .ask-more, :is(.ask, .pq-row-body):not(.is-full) .ask-less { display: none; }
+.ask-q .ask-more { position: sticky; bottom: 0; display: block; width: 100%; background: var(--bg); text-align: start; }
 /* Opened in the live card, the code scrolls behind Show less, which stays under it. A fade says there is more, and
    goes at the end; a browser that can't tell the end has none, for it would dim the last line for good. */
 .ask-q .ask-less { position: sticky; bottom: 0; display: block; width: 100%; margin: -6px 0 0; padding: 8px 0 10px; background: var(--bg); text-align: start; }
@@ -3380,6 +3381,14 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .live > .ask { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .live > .ask > .ask-head { position: sticky; top: 0; z-index: 1; padding-bottom: 6px; background: var(--bg); }
 .live > .ask > .ask-q { padding-top: 4px; }
+/* With code, the code alone gives way and scrolls, in all the room the title, the choices and the input row leave;
+   those stay whole. Its floor is no more than any code fills, and where even that won't fit the card scrolls. */
+.live > .ask:has(.ctx-code) { display: flex; flex-direction: column; }
+.live > .ask:has(.ctx-code) > .ask-q { display: contents; }
+.live > .ask:has(.ctx-code) > .ask-q > .q { margin: 4px 14px 0; }
+.live > .ask:has(.ctx-code) > .ask-q > .ctx { margin-inline: 14px; min-height: 36px; max-height: none; }
+.live > .ask:has(.ctx-code) > .ask-q > .ctx:has(> .is-long) { min-height: 96px; }
+.live > .ask:has(.ctx-code) > .ask-raw { min-height: 72px; }
 .ask-head .ask-sum { display: none; }
 .live > .ask.is-folded > :not(.ask-head),
 .live > .ask.is-folded > .ask-head > :is(.who, .spacer, [data-raw]) { display: none; }

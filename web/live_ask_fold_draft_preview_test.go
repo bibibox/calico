@@ -206,6 +206,13 @@ const block = (sel) => { const i = css.indexOf("\n" + sel + " {"); assert.ok(i >
 assert.match(block(".live:has(> .ask)"), /max-height: 40%/);
 assert.match(block(".live > .ask"), /min-height: 0; overflow: auto/);
 assert.match(block(".live > .ask > .ask-head"), /position: sticky; top: 0/);
+// With code, that alone shrinks: no cap of its own (one by the window's height once pushed the input row out of
+// the card), and a floor. The rules come before the fold's, which hides it at the same specificity.
+const code = ".live > .ask:has(.ctx-code)";
+assert.match(block(code), /display: flex; flex-direction: column/);
+assert.match(block(code + " > .ask-q"), /display: contents/);
+assert.match(block(code + " > .ask-q > .ctx"), /min-height: 36px; max-height: none/);
+assert.ok(css.indexOf(code + " > .ask-q {") < css.indexOf(".live > .ask.is-folded > :not(.ask-head)"));
 assert.ok(css.includes(".live > .ask.is-folded > :not(.ask-head),\n.live > .ask.is-folded > .ask-head > :is(.who, .spacer, [data-raw]) { display: none; }"));
 `
 	if out, err := runNodeScript(t, ".", script, js, cssPath); err != nil {
