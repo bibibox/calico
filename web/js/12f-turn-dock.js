@@ -117,11 +117,11 @@
     const li = planSteps.querySelector("li.is-active"), full = parseFloat(getComputedStyle(planSteps).maxHeight);
     if (li) planSteps.scrollTop = li.offsetTop + li.offsetHeight > full ? li.offsetTop - full / 2 : 0;
   }
-  // How it comes up: on a computer unfolded, unless I folded it there; on a phone, or a page as low as one on its side,
-  // folded, but in the turn I unfolded it in. From then on only my click changes it.
+  // It comes up folded: on a computer until I unfold it there, which holds for the next ones; on a phone, or a page as low
+  // as one on its side, but in the turn I unfolded it in. From then on only my click changes it.
   const planSmall = () => narrow() || matchMedia("(max-height: 500px)").matches;
   let planTurn = "", planPeek = ""; // the turn it shows; the one I unfolded it in, there
-  const planOpens = () => (planSmall() ? planTurn === planPeek : !store.get("planFolded", false));
+  const planOpens = () => (planSmall() ? planTurn === planPeek : !store.get("planFolded", true));
   planBar?.addEventListener("click", () => {
     if (!planSlide?.out) endPlanSlide();
     const open = planBar.getAttribute("aria-expanded") !== "true";

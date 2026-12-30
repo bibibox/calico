@@ -2354,16 +2354,17 @@ async function paneTurnCardsTest() {
   H.flushRAF(65);
   H.intervals.get(strip._clock).fn();
   assert.equal(panel.querySelector("time[data-at]").textContent, "6s");
-  // On a computer it comes up unfolded, until I fold it: then the next ones come up folded.
+  // On a computer it comes up folded, until I unfold it: then the next ones come up unfolded.
   const open = () => bar.getAttribute("aria-expanded") === "true";
   const newTurn = (id) => { patch(u, { ...u, turn_id: id }); assert.equal(chip(), ""); patch({ ...u, turn_id: id }, { ...timed, turn_id: id }); assert.ok(chip()); };
-  assert.ok(open());
+  assert.ok(!open());
   bar.emit("click");
   newTurn("c-3");
-  assert.ok(!open(), "folded stays folded");
+  assert.ok(open(), "unfolded stays unfolded");
   bar.emit("click");
   newTurn("c-4");
-  assert.ok(open());
+  assert.ok(!open());
+  bar.emit("click");
   // On a phone, upright or on its side, it comes up folded, whatever I chose on a wide page. Unfolded, it is so for that
   // turn alone: through its next step and a reconnect.
   for (const [q, id] of [["(max-width: 760px)", "c-5"], ["(max-height: 500px)", "c-6"]]) {
