@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,34 +118,64 @@ func TestCodexReplyNamesItsQuestion(t *testing.T) {
 	}
 }
 
-// A message of mine that began a turn of Codex's says so, there and in the pages read back; one its running turn took
-// does not: where codexQuestionScan drops the questions left open.
-func TestCodexMessageBeganTurn(t *testing.T) {
+// codexAt is a test line with the time it was logged at.
+func codexAt(at time.Time, line string) string {
+	return strings.ReplaceAll(line, `{"type":"`, `{"timestamp":"`+at.UTC().Format(time.RFC3339Nano)+`","type":"`)
+}
+
+// codexSentLine is text as Codex logs it once it takes it from a Calico, sent under id.
+func codexSentLine(id, text string) string {
+	return strings.Replace(codexUserMessageLine(text), `"item":{"type":"UserMessage"`, `"item":{"type":"UserMessage","client_id":"`+id+`"`, 1)
+}
+
+// What I send shows, though it opens like what Codex puts in; sent twice before an answer, as of the second time.
+func TestCodexSentMessages(t *testing.T) {
 	t.Parallel()
-	done := `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好"}]}}` + "\n"
+	s := &Server{}
+	html, first := s.threads.sending(codexTestThread, "<div> 为什么不居中"), s.threads.sending(codexTestThread, "继续")
+	time.Sleep(2 * time.Millisecond)
+	second := s.threads.sending(codexTestThread, "继续")
+	log := codexUserMessageLine("<environment_context>x</environment_context>") + codexSentLine(html.id, html.text) +
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好"}]}}` + "\n" +
+		codexSentLine(first.id, first.text) + codexSentLine(second.id, second.text)
+	got := groupMsgs(parse(t, "codex", log), false, true)
+	if len(got) != 3 || got[0].Text != html.text || got[2].Repeats != 1 || got[2].SentAt != second.at.UnixMilli() {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A turn stopped with its question unanswered says so on it, at once; one a message of mine had ended before, or one
+// asked in another turn, does not. A message says when it was sent: a question asked after that it does not end.
+func TestCodexStoppedAsk(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	at := func(sec int, line string) string { return codexAt(now.Add(time.Duration(sec)*time.Second), line) }
+	ask := func(sec int, call string) string {
+		return at(sec, `{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"`+call+`","arguments":"{\"questions\":[{\"title\":\"推送吗？\"}]}"}}`+"\n")
+	}
+	s := &Server{}
+	m := s.threads.sending(codexTestThread, "先别") // now
 	p := filepath.Join(t.TempDir(), "rollout.jsonl")
-	appendFile(t, p, codexTurnLine("task_started", "t1")+codexUserMessageLine("开始")+
-		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c1","arguments":"{\"cmd\":\"make\"}"}}`+"\n"+
-		codexUserMessageLine("顺便看下测试")+done+codexTurnLine("task_complete", "t1")+
-		codexTurnLine("task_started", "t2")+codexUserMessageLine("继续")+done)
-	began := func(msgs []*Message) (out []bool) {
-		for _, m := range msgs {
-			if m.Kind == "user" {
-				out = append(out, m.NewTurn)
-			}
+	appendFile(t, p, at(-9, codexTurnLine("task_started", "t1")+codexUserMessageLine("开始"))+ask(-8, "c1")+at(-7, codexTurnLine("task_complete", "t1"))+
+		at(-6, codexTurnLine("task_started", "t2"))+ask(-5, "c2")+ask(3, "c3")+at(4, codexSentLine(m.id, "先别"))+
+		at(5, codexUserMessageLine(codexReplyText([]codexQuestion{{Call: "c9"}}, []string{"好"}))))
+	tr := newTranscript(p, "codex")
+	tr.update()
+	appendFile(t, p, at(6, codexTurnLine("turn_aborted", "t2")))
+	if !tr.update() {
+		t.Error("the stop is no news to the chat")
+	}
+	got := map[string]string{}
+	for _, m := range tr.msgs {
+		if m.Kind == "ask" {
+			got[m.StepID] = m.Status
 		}
-		return out
 	}
-	r := overviewReaderOf(p, "codex")
-	page, _, _ := r.page(-1, 0)
-	if got := began(page); !slices.Equal(got, []bool{true, false, true}) {
-		t.Fatalf("began a turn: %v", got)
+	if len(got) != 3 || got["ask:c1"] != "" || got["ask:c2"] != "" || got["ask:c3"] != "interrupted" {
+		t.Fatalf("%v", got)
 	}
-	// The first one's command ends only now: its turn is grouped again, from its own lines.
-	appendFile(t, p, `{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"ok"}}`+"\n")
-	page, _, _ = r.page(-1, 0)
-	if got := began(page); !slices.Equal(got, []bool{true, false, true}) || r.idx.turns[0].late == nil {
-		t.Fatalf("grouped again: %v, late %v", got, r.idx.turns[0].late)
+	if m := tr.msgs[4]; m.Text != "先别" || m.SentAt == 0 || m.SentAt >= m.StartedAt {
+		t.Fatalf("sent at %d: %+v", m.SentAt, m)
 	}
 }
 
@@ -168,22 +197,53 @@ func TestCodexOpenQuestions(t *testing.T) {
 	open("asked, accepted, and a fork's copy of another thread's", "call_A/0,call_A/1")
 
 	// Appended lines are read on. A quote of the protocol in a tool's output, a
-	// reply naming another kind of item and a plain follow-up in the same turn
-	// answer nothing; a real reply answers its own question only.
+	// reply naming another kind of item, what Codex puts in and a prompt of
+	// Calico's to go on answer nothing; a real reply answers its own question only.
 	quoted := codexReplyText([]codexQuestion{{Call: "call_A", Index: 1}}, []string{"x"})
 	appendFile(t, path, `{"type":"response_item","payload":{"type":"function_call_output","call_id":"c2","output":`+jsonString(quoted)+`}}`+"\n"+
 		codexUserMessageLine(strings.Replace(quoted, codexAskKind, "other_kind", 1))+
-		codexUserMessageLine("再顺便看看测试")+
+		codexUserMessageLine("<environment_context>x</environment_context>")+codexUserMessageLine("Retrying after a temporary model interruption — please continue your previous task from where you left off.")+
 		codexUserMessageLine(codexReplyText([]codexQuestion{{Call: "call_A", Index: 0, Title: "删掉旧分支？"}}, []string{"允许"})))
 	open("one answered", "call_A/1")
 
 	// A stopped turn drops its own questions.
 	appendFile(t, path, codexAskLine("t1", "call_B", "换个名字？")+codexTurnLine("turn_aborted", "t1"))
 	open("its turn stopped", "")
-	// A new turn leaves an earlier turn's unanswered question behind.
-	appendFile(t, path, codexTurnLine("task_started", "t2")+codexAskLine("t2", "call_C", "继续？")+
-		codexTurnLine("task_complete", "t2")+codexTurnLine("task_started", "t3"))
-	open("a new turn began", "")
+	// A new turn, begun by the answer to another question, leaves the rest open;
+	// my own words end them, whichever turn takes them.
+	appendFile(t, path, codexTurnLine("task_started", "t2")+codexAskLine("t2", "call_C", "继续？")+codexAskLine("t2", "call_E", "通知谁？")+
+		codexTurnLine("task_complete", "t2")+codexTurnLine("task_started", "t3")+
+		codexUserMessageLine(codexReplyText([]codexQuestion{{Call: "call_C", Title: "继续？"}}, []string{"允许"})))
+	open("another one's answer began a turn", "call_E/0")
+	// Sent, they end what was asked till then, though Codex has yet to take them: its showing stays as it was, an answer
+	// on its way to it too, should they not go through.
+	held := *s.codexQuestionsOn("w1:p1", path)[0].Interaction
+	if why := s.asks.claim(held.ID, held, time.Now()); why != "" {
+		t.Fatal(why)
+	}
+	m := s.threads.sending(codexTestThread, "<div> 为什么不居中")
+	open("on its way", "")
+	s.threads.settled(codexTestThread, m)
+	open("it never went", "call_E/0")
+	if up := *s.codexQuestionsOn("w1:p1", path)[0].Interaction; up.ID != held.ID || s.asks.claim(held.ID, up, time.Now()) != askSending {
+		t.Fatalf("answered twice over: %+v, was %+v", up, held)
+	}
+	reply := s.threads.sending(codexTestThread, codexReplyText([]codexQuestion{{Call: "call_E"}}, []string{"值班"}))
+	open("an answer on its way", "call_E/0")
+	s.threads.settled(codexTestThread, reply)
+	// One asked after they were sent stays, though Codex takes them only then; what I say next ends it.
+	appendFile(t, path, codexAt(m.at.Add(time.Second), codexAskLine("t3", "call_G", "删掉吗？")))
+	lines := strings.SplitAfter(codexSentLine(m.id, "顺便看下测试"), "\n")
+	held = *s.codexQuestionsOn("w1:p1", path)[1].Interaction
+	appendFile(t, path, lines[0])
+	open("read before its item tells when it was sent", "")
+	appendFile(t, path, lines[1])
+	open("taken after another was asked", "call_G/0")
+	if up := *s.codexQuestionsOn("w1:p1", path)[0].Interaction; up.ID != held.ID {
+		t.Fatalf("another showing: %+v, was %+v", up, held)
+	}
+	appendFile(t, path, codexUserMessageLine("再顺便看看测试"))
+	open("typed in its terminal", "")
 
 	// A line still being written waits for its end.
 	appendFile(t, path, strings.TrimSuffix(codexAskLine("t3", "call_D", "继续？"), "\n"))

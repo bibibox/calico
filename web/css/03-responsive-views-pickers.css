@@ -3315,6 +3315,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 #detail:has(> .composer.has-text) .btn[data-key]::after { content: none; }
 /* My answer is on its way (drawPaneEcho): the open box steps aside, and is back if it was not sent. */
 .thread:has(+ .pane-echo:not([hidden])) .ask-card[data-next].open { display: none; }
+/* So does the call for an answer of a question the agent went on without: the message ends it once the agent has it. */
+.thread:has(+ .pane-echo:not([hidden])) .ask-card[data-aside].open { border-color: var(--line); }
+.thread:has(+ .pane-echo:not([hidden])) .ask-card[data-aside].open .dot { background: var(--fg-3); box-shadow: none; }
 .wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .wrap-done > :is(.recap, .opts) { margin-top: 6px; }
 

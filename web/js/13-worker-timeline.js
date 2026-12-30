@@ -885,21 +885,25 @@
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
       + `</div>`;
   }
+  // Codex asked it and went on without the answer.
+  function isAsyncAsk(m) {
+    return m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
+  }
   // item: the ask as its turn has it, with what later messages of mine made of it: the answers they brought (settleAsks),
   // or its end without one (endAsks).
   function renderTurnAsk(m, msgs, idx, el, liveCtx, item = null) {
     const qa = (m.qa || []).map((q, i) => ({ asked: q.question, answer: q.answer || item?.replied?.[i] })).filter((q) => q.asked);
     const given = qa.filter((q) => q.answer).length;
-    if (given || (item?.over && qa.length && !m.output)) {
+    const ended = m.status === "interrupted" ? tx("ask.stopped", "未回答，已中止") : item?.over ? tx("ask.replaced", "未回答，已被新消息取代") : "";
+    if (given || (ended && qa.length && !m.output)) {
       return `<div class="ask-card is-${given ? "answered" : "over"}"><div class="ask-done">${given ? tlDoneCheckSvg() : tlCrossSvg()}`
-        + `<span>${esc(given ? askAnsweredText(given, qa.length) : tx("ask.replaced", "未回答，已被新消息取代"))}</span></div>`
+        + `<span>${esc(given ? askAnsweredText(given, qa.length) : ended)}</span></div>`
         + qa.map((q) => `<div class="ask-qa"><div class="asked">${esc(q.asked)}</div>`
           + (given ? `<div class="said${q.answer ? "" : " none"}">${esc(q.answer || tx("ask.unanswered", "未回答"))}</div>` : "") + `</div>`).join("") + `</div>`;
     }
     const after = msgs.slice(idx + 1), next = after.findIndex((x) => x?.kind === "user"), later = next >= 0;
-    const box = m.name === "wrap_up";
-    const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
-    const isAskOpen = box ? !later : (isAsyncAsk ? (!m.output && !later) : !m.output);
+    const box = m.name === "wrap_up", aside = !box && isAsyncAsk(m);
+    const isAskOpen = box ? !later : !m.output && !(aside && !m.qa && later); // with its questions told, item tells its end
     // History, an ended run or a read-only preview shows its options; only a live one answers them.
     const live = box && isAskOpen && !liveCtx?.isEnded;
     // The box's buttons, the agent's own pick first: a reply sends its label; an app action opens Calico's own dialog or
@@ -933,7 +937,7 @@
       : recap + q;
     // An outside session whose actions say reveal (the Claude desktop app's) answers in that app.
     const reveal = el.id === "x-thread" && !!actsOf(shownExt()).reveal;
-    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}${live && (m.blocked || asked) ? ` role="group" aria-label="${esc(m.blocked ? tx("wrap.blocked", "等你回答后才能继续") : m.text)}"` : ""}>`
+    return `<div class="ask-card ${isAskOpen ? "open" : ""}"${aside ? " data-aside" : ""}${box ? ` data-next="${m.blocked ? "blocked" : "suggest"}"` : ""}${live && (m.blocked || asked) ? ` role="group" aria-label="${esc(m.blocked ? tx("wrap.blocked", "等你回答后才能继续") : m.text)}"` : ""}>`
       + said
       + (opts ? `<div class="opts">${opts}</div>` : "")
       + (m.output ? `<div class="answer">${esc(m.output)}</div>`

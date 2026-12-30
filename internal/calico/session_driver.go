@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -268,19 +269,25 @@ func (s *Server) codexUntaken(ctx context.Context, thread string, sent []codexSe
 		return nil, err
 	}
 	defer c.close()
-	return c.untaken(thread, sent)
+	left, _, err := c.untaken(thread, sent)
+	return left, err
 }
 
-func (c *codexRPC) untaken(thread string, sent []codexSent) ([]codexSent, error) {
+// untaken: running, a turn of thread is under way, which may still take them.
+func (c *codexRPC) untaken(thread string, sent []codexSent) (left []codexSent, running bool, err error) {
 	var turns struct {
 		Data []struct {
-			Items []struct {
+			Status string `json:"status"`
+			Items  []struct {
 				ClientID string `json:"clientId"`
 			} `json:"items"`
 		} `json:"data"`
 	}
 	if err := c.call("thread/turns/list", map[string]any{"threadId": thread, "limit": 3, "itemsView": "full"}, &turns); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	for _, t := range turns.Data {
+		running = running || t.Status == "inProgress"
 	}
 	return slices.DeleteFunc(slices.Clone(sent), func(m codexSent) bool {
 		for _, t := range turns.Data {
@@ -291,7 +298,7 @@ func (c *codexRPC) untaken(thread string, sent []codexSent) ([]codexSent, error)
 			}
 		}
 		return false
-	}), nil
+	}), running, nil
 }
 
 // notSteerable: a turn that takes no messages (/compact, /review) refused one,
@@ -316,8 +323,11 @@ type codexThreads struct {
 }
 
 // codexSent is a message Calico sent, under the id the daemon tells its taking
-// by, and the turn it went into, once told.
-type codexSent struct{ id, text, turn string }
+// by, when, and the turn it went into, once told.
+type codexSent struct {
+	id, text, turn string
+	at             time.Time
+}
 
 // codexMoveWait is how long a pane's thread is not to be told by its title
 // after a command typed there (/new).
@@ -357,9 +367,22 @@ func (t *codexThreads) sending(thread, text string) codexSent {
 		t.sent = map[string][]codexSent{}
 	}
 	t.seq++
-	m := codexSent{id: askIDBase + "m" + strconv.FormatUint(t.seq, 36), text: text}
+	now := time.Now()
+	m := codexSent{id: askIDBase + "m" + strconv.FormatUint(t.seq, 36) + "." + strconv.FormatInt(now.UnixMilli(), 36), text: text, at: now}
 	t.sent[thread] = append(t.sent[thread], m)
 	return m
+}
+
+var codexSentRe = regexp.MustCompile(`^q[0-9a-z]+\.m[0-9a-z]+\.([0-9a-z]+)$`)
+
+// codexSentAt is when a Calico sent the message with client id (sending), in
+// Unix ms: the rollout keeps the id by it. 0 for one sent otherwise.
+func codexSentAt(id string) int64 {
+	if m := codexSentRe.FindStringSubmatch(id); m != nil {
+		ms, _ := strconv.ParseInt(m[1], 36, 64)
+		return ms
+	}
+	return 0
 }
 
 func (t *codexThreads) waiting(thread string) []codexSent {

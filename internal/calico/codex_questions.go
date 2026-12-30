@@ -27,8 +27,8 @@ import (
 //	answered: a user message <send_user_message_question_reply>[{questionItemId,
 //	          question, answer}]</send_user_message_question_reply>, whose
 //	          questionItemId is the JSON text ["request_user_input_async","call_X",i]
-//	dropped:  the turn that asked it was stopped (turn_aborted), or a new turn
-//	          began without an answer
+//	dropped:  the turn that asked it was stopped (turn_aborted), or a message
+//	          of the human's says something else (codexOwnWords)
 //
 // The tool call's own output ({"accepted":true}) is no answer.
 //
@@ -47,7 +47,7 @@ type codexQuestion struct {
 	// are one request, answered together.
 	Interaction *Interaction `json:"interaction,omitempty"`
 	turn        string
-	at          time.Time // of one a turn waits on: when it came
+	at          time.Time // when it came, zero if not told
 }
 
 const (
@@ -275,6 +275,7 @@ type codexQuestionScan struct {
 	thread  string // the rollout's own: questions a fork copied from another thread are not its
 	turn    string // the turn its last task_started began
 	open    []codexQuestion
+	passed  []codexQuestion   // what the message just read ended, till the next line tells when it was sent
 	answers map[string]string // codexAnswerKey → the answer recorded for it
 	perm    string            // the permission mode it is in (codexLinePerm)
 	copied  bool              // copied parent turns: use the pane's recorded launch permission
@@ -336,7 +337,7 @@ func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 			a.listed.Store(true)
 		}
 		qs = append(qs, sc.open...)
-		for _, q := range qs {
+		for _, q := range append(slices.Clone(qs), sc.passed...) {
 			if !slices.ContainsFunc(seen, func(x askSeen) bool { return x.native == q.Call }) {
 				seen = append(seen, askSeen{native: q.Call, version: 1})
 			}
@@ -350,6 +351,15 @@ func (s *Server) codexQuestionsOn(pane, path string) (qs []codexQuestion) {
 		for i := range qs {
 			it := its[slices.IndexFunc(seen, func(x askSeen) bool { return x.native == qs[i].Call })]
 			qs[i].Interaction = &it
+		}
+		// A message on its way ends them once the rollout has it: till then they are only not shown, their
+		// showings as they were, should it not go through.
+		for _, m := range s.threads.waiting(sc.thread) {
+			if codexOwnWords(m.text) {
+				qs = slices.DeleteFunc(qs, func(q codexQuestion) bool {
+					return !strings.HasPrefix(q.Call, codexWaitMark) && !q.at.After(m.at)
+				})
+			}
 		}
 	}
 	if path == "" && strings.HasPrefix(pane, "local-") {
@@ -428,20 +438,31 @@ func (sc *codexQuestionScan) read(f *os.File) {
 var (
 	codexAskMark   = []byte(`"delivery":"async"`)
 	codexReplyMark = []byte("send_user_message_question_reply") // "<" may be escaped
-	codexTurnMarks = [][]byte{[]byte(`"task_started"`), []byte(`"turn_aborted"`)}
+	codexScanMarks = [][]byte{codexAskMark, codexReplyMark, []byte(`"task_started"`), []byte(`"turn_aborted"`),
+		[]byte(`"role":"user"`), []byte(`"type":"UserMessage"`)}
 )
 
+// codexOwnWords: text, sent to Codex, is the human's own words, not an answer
+// to its questions or a prompt of Calico's. Whatever they say, the questions
+// asked before are no longer waited on.
+func codexOwnWords(text string) bool {
+	_, reply := parseCodexReply(text)
+	return !reply && !isSystemRetryPrompt(text)
+}
+
 func (sc *codexQuestionScan) line(line []byte) {
+	passed := sc.passed
+	sc.passed = nil
 	if !sc.copied {
 		sc.perm = cmp.Or(codexLinePerm(line), sc.perm)
 	}
-	if !bytes.Contains(line, codexAskMark) && !bytes.Contains(line, codexReplyMark) &&
-		!bytes.Contains(line, codexTurnMarks[0]) && !bytes.Contains(line, codexTurnMarks[1]) {
+	if !slices.ContainsFunc(codexScanMarks, func(mark []byte) bool { return bytes.Contains(line, mark) }) {
 		return
 	}
 	var e struct {
-		Type    string `json:"type"`
-		Payload struct {
+		Type      string `json:"type"`
+		Timestamp string `json:"timestamp"`
+		Payload   struct {
 			Type     string          `json:"type"`
 			Role     string          `json:"role"`
 			ThreadID string          `json:"thread_id"`
@@ -450,6 +471,7 @@ func (sc *codexQuestionScan) line(line []byte) {
 			Item     struct {
 				Type      string          `json:"type"`
 				ID        string          `json:"id"`
+				ClientID  string          `json:"client_id"`
 				Delivery  string          `json:"delivery"`
 				Content   json.RawMessage `json:"content"`
 				Questions []struct {
@@ -465,10 +487,7 @@ func (sc *codexQuestionScan) line(line []byte) {
 	p := e.Payload
 	switch {
 	case e.Type == "event_msg" && p.Type == "task_started":
-		// A new turn leaves the unanswered questions of earlier ones behind;
-		// a message within the same turn starts none.
 		sc.turn = p.TurnID
-		sc.open = slices.DeleteFunc(sc.open, func(q codexQuestion) bool { return q.turn != sc.turn })
 	case e.Type == "event_msg" && p.Type == "turn_aborted":
 		turn := cmp.Or(p.TurnID, sc.turn)
 		sc.open = slices.DeleteFunc(sc.open, func(q codexQuestion) bool { return q.turn == turn })
@@ -481,12 +500,31 @@ func (sc *codexQuestionScan) line(line []byte) {
 			if title == "" || slices.ContainsFunc(sc.open, func(o codexQuestion) bool { return o.Call == p.Item.ID && o.Index == i }) {
 				continue
 			}
-			sc.open = append(sc.open, codexQuestion{Call: p.Item.ID, Index: i, Title: title, Options: q.Options, turn: cmp.Or(p.TurnID, sc.turn)})
+			q := codexQuestion{Call: p.Item.ID, Index: i, Title: title, Options: q.Options, turn: cmp.Or(p.TurnID, sc.turn)}
+			if ms := parseTimestampMs(e.Timestamp); ms > 0 {
+				q.at = time.UnixMilli(ms)
+			}
+			sc.open = append(sc.open, q)
 		}
 	case e.Type == "response_item" && p.Type == "message" && p.Role == "user":
 		sc.answered(textOf(p.Content))
-	case e.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "UserMessage":
-		sc.answered(textOf(p.Item.Content))
+		var blocks []struct {
+			Text string `json:"text"`
+		}
+		json.Unmarshal(p.Content, &blocks)
+		own := false
+		for _, b := range blocks {
+			own = own || !noise(b.Text) && codexOwnWords(b.Text)
+		}
+		if own {
+			sc.passed, sc.open = sc.open, nil
+		}
+	case e.Type == "event_msg" && p.Type == "item_completed" && p.Item.Type == "UserMessage": // the same one, right after
+		text := textOf(p.Item.Content)
+		sc.answered(text)
+		if at := codexSentAt(p.Item.ClientID); at > 0 && codexOwnWords(text) { // one asked since it was sent is still to be seen
+			sc.open = slices.DeleteFunc(append(passed, sc.open...), func(q codexQuestion) bool { return q.at.UnixMilli() <= at })
+		}
 	}
 }
 

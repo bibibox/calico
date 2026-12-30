@@ -31,7 +31,7 @@ function extractFn(name) {
   }
   throw new Error("unterminated " + name);
 }
-const fns = ["groupThreadMsgs", "markLiveTail", "hasTurnRealProgress", "renderTurnAsk"];
+const fns = ["groupThreadMsgs", "endAsks", "isAsyncAsk", "markLiveTail", "hasTurnRealProgress", "renderTurnAsk"];
 const c = { esc: (x) => String(x ?? "").replace(/[&<>"']/g, (ch) => "&#" + ch.charCodeAt(0) + ";"), tx: (k, zh) => zh, tlHash32: (s) => String(s).length, actsOf: () => ({}), shownExt: () => null, wrapKeyHint: () => "⌘↵",
   isExplicitTaskBriefText: () => false, isSameBriefText: () => false, parseUserParts: (t) => ({ bodyRaw: t }) };
 vm.createContext(c);

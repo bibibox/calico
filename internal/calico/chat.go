@@ -73,10 +73,9 @@ type Message struct {
 	// user: the answers it brings to questions the agent asked and went on
 	// without; Text has them in words, with what was asked.
 	Replies []askReply `json:"replies,omitempty"`
-	// user: Codex began a turn since my message before, which ends what it had
-	// asked and went on without (codexQuestionScan); one it took into its
-	// running turn ends nothing.
-	NewTurn bool `json:"new_turn,omitempty"`
+	// user: when I sent it, Unix ms, where Codex took it only later (StartedAt):
+	// what it asked in between I had not seen.
+	SentAt int64 `json:"sent_at,omitempty"`
 	// The end-of-turn box's buttons in order, its replies (Options) and app
 	// actions; Blocked: the work waits on the answer.
 	Actions    []wrapAction  `json:"actions,omitempty"`
@@ -121,6 +120,9 @@ type Message struct {
 
 // transcript incrementally parses an agent's JSONL session log.
 type transcript struct {
+	turnAsks []*Message // codex: what its running turn asked and went on without
+	saidAt   int64      // codex: when my last message that answers none was sent, Unix ms
+
 	path               string
 	format             string // claude | codex | agy | acp | cursor-store | cursor-transcript
 	offset             int64
@@ -131,7 +133,6 @@ type transcript struct {
 	lastID             string
 	turnID             string   // current turn_id (immutable byte-offset key of the turn's user line)
 	headTurn           string   // the turn a read begun mid-turn starts in, till its own first user line (fillHeadTurn)
-	turnBegan          bool     // codex: a turn began since the last message of mine
 	stepLine           int64    // the line the last synthesized step id came from
 	stepN              int      // steps synthesized from that line so far
 	lastPlan           *Message // latest update_steps / TodoWrite / update_plan tool call across the full log
@@ -1138,7 +1139,7 @@ type msgSnapshot struct {
 	kind, text, name, input, detail, output, phase, turnID, stepID, category, status, summary, diff string
 	block, errKind, label                                                                           string
 	errFlag, truncated, first, idle                                                                 bool
-	startedAt, durationMs, at                                                                       int64
+	startedAt, durationMs, at, sentAt                                                               int64
 	repeats, preTokens                                                                              int
 	options                                                                                         []string
 	actions                                                                                         []wrapAction
@@ -1180,6 +1181,7 @@ func snapshotMessage(m *Message) msgSnapshot {
 		startedAt:  m.StartedAt,
 		durationMs: m.DurationMs,
 		at:         m.at,
+		sentAt:     m.SentAt,
 		repeats:    m.Repeats,
 		label:      m.Label,
 		idle:       m.Idle,
@@ -1222,7 +1224,7 @@ func msgSnapshotMetaEqual(s *msgSnapshot, m *Message) bool {
 		s.category != m.Category || s.status != m.Status || s.summary != m.Summary || s.diff != m.Diff ||
 		s.errFlag != m.Error || s.truncated != m.Truncated || s.startedAt != m.StartedAt || s.durationMs != m.DurationMs ||
 		s.block != m.Block || s.errKind != m.ErrKind || s.first != m.First || s.repeats != m.Repeats || s.at != m.at ||
-		s.label != m.Label || s.idle != m.Idle || s.preTokens != m.PreTokens {
+		s.label != m.Label || s.sentAt != m.SentAt || s.idle != m.Idle || s.preTokens != m.PreTokens {
 		return false
 	}
 	if s.hasWork != (m.Work != nil) || (s.hasWork && s.work != *m.Work) {
@@ -1508,7 +1510,9 @@ func (t *transcript) add(m *Message) {
 		}
 		t.turnID = fmt.Sprintf("turn-%d", t.lineAt)
 		t.userCount++
-		m.NewTurn, t.turnBegan = t.turnBegan, false
+		if m.Replies == nil {
+			t.saidAt = m.StartedAt
+		}
 	}
 	if m.TurnID == "" {
 		m.TurnID = t.curTurnID()

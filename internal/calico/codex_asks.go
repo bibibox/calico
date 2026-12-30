@@ -178,11 +178,14 @@ func (f *codexFollow) join() bool {
 	return true
 }
 
-// An item taken while disconnected has no item/started to hear on rejoin.
+// An item taken while disconnected has no item/started to hear on rejoin, nor
+// has the turn it went into an end, once over.
 func (f *codexFollow) reconcileSent(thread string) {
 	if sent := f.s.threads.waiting(thread); len(sent) > 0 {
-		if left, err := f.conn.untaken(thread, sent); err == nil {
-			f.s.threads.settled(thread, slices.DeleteFunc(sent, func(m codexSent) bool { return slices.Contains(left, m) })...)
+		if left, running, err := f.conn.untaken(thread, sent); err == nil {
+			f.s.threads.settled(thread, slices.DeleteFunc(sent, func(m codexSent) bool {
+				return slices.Contains(left, m) && (running || m.turn == "")
+			})...)
 		}
 	}
 }

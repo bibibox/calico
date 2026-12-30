@@ -512,7 +512,7 @@ func fold(last, g *indexedTurn, end int64, keep bool) *indexedTurn {
 	}
 	if g.user != nil {
 		f.shown[0].Repeats++
-		f.shown[0].NewTurn = f.shown[0].NewTurn || g.user.NewTurn
+		f.shown[0].SentAt = g.user.SentAt // it ends what was asked till then
 		g.shown = g.shown[1:]
 	}
 	id := f.shown[0].TurnID

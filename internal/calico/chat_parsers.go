@@ -798,16 +798,25 @@ func (t *transcript) codexLine(line []byte) bool {
 	if e.Type == "event_msg" {
 		switch p.Type {
 		case "task_started":
-			t.turnBegan = true
+			t.turnAsks = nil
 		case "task_complete", "turn_complete", "agent_turn_complete":
 			// A failed turn may say so only here, with no error event before.
 			msg := codexTurnError(p.Error)
 			t.turnEndUserCount, t.turnEndClean = t.userCount, msg == ""
 			return t.codexFailure(msg, tsMs)
 		case "item_completed":
-			return t.codexFileChange(p.Item, tsMs)
+			return t.codexFileChange(p.Item, tsMs) || t.noteSentAt(p.Item, tsMs)
 		case "turn_aborted":
 			t.turnEndClean = false
+			// ponytail: one in a turn of the chat's an answer to another question closed shows so in the live
+			// view alone, not in pages back; have awaitsOutput wait on it if that is ever missed.
+			stopped := false
+			for _, m := range t.turnAsks {
+				if m.Output == "" && m.StartedAt > t.saidAt {
+					m.Status, stopped = "interrupted", true
+				}
+			}
+			return stopped
 		case "error":
 			t.turnEndClean = false
 			msg := strings.TrimSpace(p.Message)
@@ -925,6 +934,9 @@ func (t *transcript) codexLine(line []byte) bool {
 			if m := askOf(toolName, args); m != nil {
 				if p.CallID != "" {
 					m.StepID = codexAskStep(p.CallID)
+					if isCodexAsyncAskName(m.Name) {
+						t.turnAsks = append(t.turnAsks, m)
+					}
 					t.tools[p.CallID] = m
 				}
 				m.StartedAt = tsMs
@@ -967,6 +979,36 @@ func (t *transcript) codexLine(line []byte) bool {
 		return t.codexChildAnswered(p.Author, p.Content, tsMs)
 	}
 	return false
+}
+
+// noteSentAt takes when I sent the message just read from raw, its item, which Codex logs right after it. One that
+// opens like what Codex puts in itself (noise) was left out then: sent from here, it is mine.
+func (t *transcript) noteSentAt(raw json.RawMessage, tsMs int64) bool {
+	var it struct {
+		Type     string          `json:"type"`
+		ClientID string          `json:"client_id"`
+		Content  json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &it) != nil || it.Type != "UserMessage" {
+		return false
+	}
+	at := codexSentAt(it.ClientID)
+	if at == 0 {
+		return false
+	}
+	if text := strings.TrimSpace(textOf(it.Content)); text != "" && noise(text) && codexOwnWords(text) {
+		t.finishRunningThoughts(tsMs)
+		t.add(&Message{Kind: "user", Text: text, StartedAt: tsMs})
+	}
+	n := len(t.msgs)
+	if n == 0 || t.msgs[n-1].Kind != "user" {
+		return false
+	}
+	m := t.msgs[n-1]
+	if m.SentAt = at; m.Replies == nil {
+		t.saidAt = at
+	}
+	return true
 }
 
 // codexSpawnedTask is the task path (/root/<name>) of the child a spawn_agent call started, as its

@@ -316,6 +316,7 @@ func TestNativeCodexReconcileTakenOnRejoin(t *testing.T) {
 	s.isolated = true
 	taken := s.threads.sending(codexTestThread, "taken")
 	waiting := s.threads.sending(codexTestThread, "still waiting")
+	s.threads.into(codexTestThread, s.threads.sending(codexTestThread, "its turn is over since"), "turn-1")
 	_, _, _ = fakeCodexDaemon(t, func(method string, p map[string]any) any {
 		switch method {
 		case "thread/loaded/list":

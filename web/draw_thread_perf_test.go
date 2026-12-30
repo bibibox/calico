@@ -762,16 +762,32 @@ function createHarness() {
   H.T.drawThread([answers(0, 1), say(5)], H.getEl("#wd-thread"));
   assert.ok(H.getEl("#wd-thread").textContent.includes("发布吗？ → 发布"), "its card is not loaded: whole");
 
-  // Never answered: a message its running turn took leaves it open, one that began a turn ends it, once.
-  draw(0, before);
-  assert.equal(card().className, "ask-card", "it may still be answered");
-  draw(6, [{ ...user(4, "继续"), new_turn: true }, say(4)]);
-  assert.deepEqual(H.getRenderCalls(), ["t1", "t3", "t4"]);
-  assert.equal(card().className, "ask-card is-over");
-  assert.equal(card().textContent, "未回答，已被新消息取代发布吗？通知谁？");
-  draw(8, [{ ...ask, turn_id: "t4", step_id: "ask:c2", started_at: 9 }, { ...user(5, "再来"), new_turn: true }, say(5)]);
-  assert.deepEqual(H.getRenderCalls(), ["t4", "t5"], "the first stays as it is");
-  assert.equal(el.querySelectorAll(".ask-card.is-over").length, 2);
+  // Never answered: the next message of mine ends it, once, unless it answers another; so does a stop of its turn.
+  const other = { ...ask, step_id: "ask:c2", started_at: 9 }, last = () => el.querySelectorAll(".ask-card").at(-1);
+  draw(0, [user(1, "go"), ask, other, answers(0, 1), say(5)]);
+  assert.ok(card().classList.contains("is-answered"));
+  assert.ok(last().classList.contains("open"), "another one's answer leaves it be");
+  draw(5, [user(6, "继续"), say(6)]);
+  assert.ok(last().classList.contains("is-over"));
+  assert.equal(last().textContent, "未回答，已被新消息取代发布吗？通知谁？");
+  assert.ok(card().classList.contains("is-answered"));
+  draw(7, [{ ...other, turn_id: "t6", step_id: "ask:c3" }]);
+  assert.ok(last().classList.contains("open"));
+  draw(7, [{ ...other, turn_id: "t6", step_id: "ask:c3", status: "interrupted" }, user(7, "再来"), say(7)]);
+  assert.deepEqual(H.getRenderCalls(), ["t6", "t7"], "the turns before stay as they are");
+  assert.equal(last().textContent, "未回答，已中止发布吗？通知谁？", "stopped before my next message");
+  const late = { ...other, turn_id: "t6", step_id: "ask:c4", started_at: 20 }, first = { ...user(8, "慢着"), sent_at: 14 };
+  draw(7, [late, first, user(9, "等等")]);
+  assert.ok(last().classList.contains("is-over"), "read before it tells when I sent it");
+  draw(9, [{ ...user(9, "等等"), sent_at: 15 }]);
+  assert.ok(last().classList.contains("open"), "told: not ended after all");
+  draw(8, [{ ...user(8, "慢着"), sent_at: 15 }, say(8)]);
+  assert.ok(last().matches(".open[data-aside]"), "asked after I sent it: not seen by then");
+  draw(10, [user(9, "再来"), say(9)]);
+  assert.ok(last().textContent.startsWith("未回答，已被新消息取代"), "the next one ends it, further back as it is");
+  const sync = { ...ask, name: "AskUserQuestion", step_id: "", status: "" };
+  H.T.drawThread([user(1, "go"), sync, user(2, "等等")], H.getEl("#wd-thread"));
+  assert.ok(!H.getEl("#wd-thread").textContent.includes("取代"), "one its turn waits on is up still");
 }
 
 // ─── 1. dataSigAll short-circuit & main-path incremental turn skip ───
