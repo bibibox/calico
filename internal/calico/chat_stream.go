@@ -421,7 +421,7 @@ func classifyStartupLog(raw string) (bootOnly bool, alert, detail string) {
 
 // ctxReport is the context usage beside the composer: what the transcript last
 // reported, Window only when the log itself names it; or for a self-built
-// Claude pane, Claude's own report of the same turn (Native: Used is the input
+// Claude pane, Claude's own latest report (Native: Used is the input
 // it counts, Pct its share of a limit it doesn't name, Capacity the model's).
 type ctxReport struct {
 	Used        int     `json:"used"`
@@ -499,11 +499,11 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		}
 		// A usage line (Codex token_count) shows no message, so it is
 		// compared on its own rather than through updated.
-		c, hold := ctxReport{Used: tr.usage.Used, Window: tr.usage.Window, CompactedAt: tr.compactedAt}, false
+		c := ctxReport{Used: tr.usage.Used, Window: tr.usage.Window, CompactedAt: tr.compactedAt}
 		if sl != nil {
-			c, hold = sl.report(c, tr.usage.Input, lastCtx, time.Now())
+			c = sl.report(c, time.Now())
 		}
-		if !hold && c != lastCtx {
+		if c != lastCtx {
 			lastCtx = c
 			return send("usage", c)
 		}

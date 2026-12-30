@@ -18,8 +18,7 @@ import (
 // web. Claude hands its status line command a JSON description of the session
 // after each turn; the command Calico gives it (`calico _statusline <dir>`)
 // keeps the context part in <dir>/<session>.json and draws nothing, and the
-// chat stream shows that beside the composer while it describes the turn the
-// log last recorded.
+// chat stream shows that beside the composer.
 
 // statusLineSnap is what a session's status line last reported: Claude's own
 // share of the context in use (of a limit it doesn't name), the input tokens
@@ -30,12 +29,7 @@ type statusLineSnap struct {
 	Capacity int      `json:"capacity,omitempty"` // context_window.context_window_size
 }
 
-const (
-	statusLineMaxInput = 256 << 10
-	// statusLineWait: how long Claude's report of the previous turn may stand
-	// while its report of the turn the log already has is on its way (~300ms).
-	statusLineWait = 3 * time.Second
-)
+const statusLineMaxInput = 256 << 10
 
 func (s *Server) statusLineDir() string {
 	return filepath.Join(s.calicoDataDir(), "claude-context")
@@ -154,20 +148,17 @@ func runStatusLine(args []string, stdin io.Reader) {
 }
 
 // statusLineCtx follows, for one chat stream, the status-line report of the
-// Claude session it shows. A report counts while its input equals the log's
-// latest (Claude reports a turn ~300ms after logging it, and on a resume may
-// report first), only when this pane's run wrote it, not an earlier run of a
-// resumed session, and only when written after the latest compaction. The
-// file is looked at when the log's input changes, else once per slow poll,
-// and read only when it changed: the same input may get a new share later.
+// Claude session it shows. A report counts only when this pane's run wrote it,
+// not an earlier run of a resumed session, and only when written after the
+// latest compaction. It is not matched to the log: Claude reports a request as
+// it starts and logs it once its first block is done, often seconds later. The
+// file is looked at once per slow poll, and read only when it changed.
 type statusLineCtx struct {
 	path  string
 	since time.Time // the pane's birth
 	mod   time.Time // the file's mtime when last read
 	snap  statusLineSnap
 	next  time.Time // when to look at the file again
-	input int       // the log's latest input, and
-	until time.Time // until when the previous turn's report may stand
 }
 
 // statusLineFor is the report of a self-built Claude pane's session, or nil.
@@ -180,25 +171,20 @@ func (s *Server) statusLineFor(pane string, tr *transcript) *statusLineCtx {
 	return &statusLineCtx{path: filepath.Join(s.statusLineDir(), sess+".json"), since: since}
 }
 
-// report is c in Claude's own figures once its report matches the log's latest
-// input. Until then, hold says to keep last, Claude's report of the previous
-// turn, a moment longer rather than flip to the log's figure and back; never
-// across a compaction.
-func (sl *statusLineCtx) report(c ctxReport, input int, last ctxReport, now time.Time) (_ ctxReport, hold bool) {
-	if input <= 0 {
-		return c, false
-	}
-	if input != sl.input {
-		sl.input, sl.until, sl.next = input, now.Add(statusLineWait), time.Time{}
+// report is c, what the log says, in Claude's own figures where its report
+// counts. A log with no usage yet, or none since a compaction, stays as it is.
+func (sl *statusLineCtx) report(c ctxReport, now time.Time) ctxReport {
+	if c.Used <= 0 {
+		return c
 	}
 	if !now.Before(sl.next) {
 		sl.next = now.Add(streamChatSlowInterval)
 		sl.read()
 	}
-	if sl.snap.Pct != nil && sl.snap.Used == input && sl.mod.UnixMilli() >= c.CompactedAt {
-		return ctxReport{Used: input, CompactedAt: c.CompactedAt, Native: true, Pct: *sl.snap.Pct, Capacity: sl.snap.Capacity}, false
+	if sl.snap.Pct == nil || sl.mod.UnixMilli() < c.CompactedAt {
+		return c
 	}
-	return c, last.Native && last.CompactedAt == c.CompactedAt && now.Before(sl.until)
+	return ctxReport{Used: sl.snap.Used, CompactedAt: c.CompactedAt, Native: true, Pct: *sl.snap.Pct, Capacity: sl.snap.Capacity}
 }
 
 // read loads the report when its file changed. One missing, invalid, or

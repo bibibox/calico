@@ -455,6 +455,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 		if e.CompactMetadata != nil {
 			t.preTokens = e.CompactMetadata.PreTokens
 		}
+		if e.Subtype == "compact_boundary" { // its summary may have been written well before
+			t.noteCompaction(tsMs)
+		}
 		if n := len(t.msgs); e.Tag == "compacted_while_away" && n > 0 && t.msgs[n-1].Kind == "compaction" {
 			t.msgs[n-1].Idle = true
 			return true

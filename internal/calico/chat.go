@@ -1795,7 +1795,7 @@ func (t *transcript) line(line []byte) bool {
 // the context, so it waits for the next report.
 func (t *transcript) noteCompaction(tsMs int64) {
 	t.usage = ctxUsage{}
-	t.compactedAt = tsMs
+	t.compactedAt = max(t.compactedAt, tsMs)
 }
 
 func (t *transcript) hasUserInLast(n int) bool {

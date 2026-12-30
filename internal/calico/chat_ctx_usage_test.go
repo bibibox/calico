@@ -92,6 +92,13 @@ func TestTranscriptContextUsage(t *testing.T) {
 	if tc.usage.Used != 0 || tc.compactedAt != parseTimestampMs("2026-12-17T11:00:00Z") {
 		t.Fatalf("claude after compaction usage=%+v compactedAt=%d", tc.usage, tc.compactedAt)
 	}
+	// A summary written ahead of the compaction: it happened at its boundary.
+	appendLog(t, cl, `{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-17T12:30:00Z","compactMetadata":{"preTokens":9}}
+{"type":"user","isCompactSummary":true,"timestamp":"2026-12-17T12:00:00Z","message":{"role":"user","content":"summary"}}
+`)
+	if tc.update(); tc.usage.Used != 0 || tc.compactedAt != parseTimestampMs("2026-12-17T12:30:00Z") {
+		t.Fatalf("claude after a precomputed compaction usage=%+v compactedAt=%d", tc.usage, tc.compactedAt)
+	}
 }
 
 // The chat stream reports usage changes as their own event, without a patch.
@@ -168,11 +175,9 @@ func statusLineJSON(sess string, used int, pct string) string {
 }
 
 // The status line keeps only Claude's context report, per session. The stream
-// takes it while it matches the log's latest input, following it once per slow
-// poll (a later or changed report too), keeps the previous one a moment while
-// Claude's report of a new turn is on its way, and otherwise goes by the log:
-// after the wait, for a report from before a compaction or this run, or with
-// no share or no report at all.
+// takes the latest one whether the log is behind it or ahead, following it
+// once per slow poll, and goes by the log for a report from before a
+// compaction or this run, or with no share or no report at all.
 func TestClaudeStatusLineReport(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -207,69 +212,50 @@ func TestClaudeStatusLineReport(t *testing.T) {
 		return ctxReport{Used: used, CompactedAt: compactedAt, Native: true, Pct: pct, Capacity: 1000000}
 	}
 	iv, now := streamChatSlowInterval, base
-	// Claude's report of the log's latest turn: its share and input, the model's capacity, no window.
-	got, hold := sl.report(ctxReport{Used: 167654}, 160000, ctxReport{}, now)
-	if hold || got != native(160000, 40, 0) {
-		t.Fatalf("matched = %+v hold=%v", got, hold)
+	// Claude's report: its share and input, the model's capacity, no window.
+	c := ctxReport{Used: 167654}
+	if got := sl.report(c, now); got != native(160000, 40, 0) {
+		t.Fatalf("report = %+v", got)
 	}
-	last := got
-	// The log moves on first: the previous report stands until Claude's comes,
-	// seen at the next look, not before.
-	if got, hold = sl.report(ctxReport{Used: 177654}, 170000, last, now); !hold {
-		t.Fatalf("no wait for Claude's report: %+v", got)
-	}
+	// Claude reports a request seconds before logging it: its figures show
+	// from the next look on, never the log's bare count in between.
 	write(statusLineJSON(statusLineSess, 170000, "17"), time.Second)
-	if _, hold = sl.report(ctxReport{Used: 177654}, 170000, last, now.Add(iv/2)); !hold {
-		t.Fatal("looked again within the interval")
+	if got := sl.report(c, now.Add(iv/2)); got != native(160000, 40, 0) {
+		t.Fatalf("within the interval = %+v", got)
 	}
 	now = now.Add(iv)
-	if got, hold = sl.report(ctxReport{Used: 177654}, 170000, last, now); hold || got != native(170000, 17, 0) {
-		t.Fatalf("after Claude's report = %+v hold=%v", got, hold)
+	if got := sl.report(c, now); got != native(170000, 17, 0) {
+		t.Fatalf("a report ahead of the log = %+v", got)
 	}
-	last = got
-	// Long past the wait, the same input gets a new share: it follows.
-	write(statusLineJSON(statusLineSess, 170000, "16"), 5*time.Second)
-	now = base.Add(6 * time.Second)
-	if got, _ = sl.report(ctxReport{Used: 177654}, 170000, last, now); got != native(170000, 16, 0) {
-		t.Fatalf("same input, new share = %+v", got)
+	// So do they for a page opened just then, and while the log is ahead.
+	if got := (&statusLineCtx{path: snapPath, since: sl.since}).report(c, now); got != native(170000, 17, 0) {
+		t.Fatalf("a stream opened with the report ahead = %+v", got)
 	}
-	last = got
-	// A report later than the wait: the log's figure meanwhile, then Claude's.
-	c := ctxReport{Used: 187654}
-	if _, hold = sl.report(c, 180000, last, now); !hold {
-		t.Fatal("no wait for a new turn")
+	now = now.Add(time.Minute)
+	if got := sl.report(ctxReport{Used: 187654}, now); got != native(170000, 17, 0) {
+		t.Fatalf("a log ahead of the report = %+v", got)
 	}
-	now = now.Add(statusLineWait)
-	if got, hold = sl.report(c, 180000, last, now); hold || got != c {
-		t.Fatalf("after the wait = %+v hold=%v, want the log's %+v", got, hold, c)
-	}
-	write(statusLineJSON(statusLineSess, 180000, "18"), 10*time.Second)
-	now = now.Add(iv)
-	if got, _ = sl.report(c, 180000, c, now); got != native(180000, 18, 0) {
-		t.Fatalf("late report = %+v", got)
-	}
-	last = got
 	// A compaction shows at once, even with the next turn in the same read; a
 	// report from before it never counts after, not even for the same input.
 	cAt := base.Add(15 * time.Second).UnixMilli()
 	c = ctxReport{CompactedAt: cAt}
-	if got, hold = sl.report(c, 0, last, now); hold || got != c {
-		t.Fatalf("compaction = %+v hold=%v", got, hold)
+	if got := sl.report(c, now); got != c {
+		t.Fatalf("compaction = %+v", got)
 	}
 	write(statusLineJSON(statusLineSess, 9000, "1"), 12*time.Second)
-	c = ctxReport{Used: 9500, CompactedAt: cAt}
-	if got, hold = sl.report(c, 9000, last, now); hold || got != c {
-		t.Fatalf("a pre-compaction report was used: %+v hold=%v", got, hold)
+	c, now = ctxReport{Used: 9500, CompactedAt: cAt}, now.Add(iv)
+	if got := sl.report(c, now); got != c {
+		t.Fatalf("a pre-compaction report was used: %+v", got)
 	}
 	// 0 is a share Claude reported, not a missing one.
 	write(statusLineJSON(statusLineSess, 9000, "0"), 20*time.Second)
 	now = now.Add(iv)
-	if got, _ = sl.report(c, 9000, last, now); got != native(9000, 0, cAt) {
+	if got := sl.report(c, now); got != native(9000, 0, cAt) {
 		t.Fatalf("0%% report = %+v", got)
 	}
 	// A report from before this pane's run (the last run of a resumed session) doesn't count.
 	stale := &statusLineCtx{path: snapPath, since: base.Add(time.Hour)}
-	if got, _ = stale.report(c, 9000, ctxReport{}, now); got != c {
+	if got := stale.report(c, now); got != c {
 		t.Fatalf("an earlier run's report was used: %+v", got)
 	}
 	// No report any more, or one without a share: the log's figure.
@@ -277,7 +263,7 @@ func TestClaudeStatusLineReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(iv)
-	if got, _ = sl.report(c, 9000, ctxReport{}, now); got != c {
+	if got := sl.report(c, now); got != c {
 		t.Fatalf("a removed report = %+v", got)
 	}
 	if err := os.WriteFile(snapPath, []byte(`{"used":9000,"capacity":1000000}`), 0o600); err != nil {
@@ -285,12 +271,12 @@ func TestClaudeStatusLineReport(t *testing.T) {
 	}
 	setMod(25 * time.Second)
 	now = now.Add(iv)
-	if got, _ = sl.report(c, 9000, ctxReport{}, now); got != c {
+	if got := sl.report(c, now); got != c {
 		t.Fatalf("a report without pct = %+v", got)
 	}
 }
 
-// A self-built Claude pane's chat carries Claude's own report of the turn the log has.
+// A self-built Claude pane's chat carries Claude's own report.
 func TestStreamChatClaudeStatusLine(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

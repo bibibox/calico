@@ -19,7 +19,6 @@ import (
 type ctxUsage struct {
 	Used              int           `json:"used"`
 	Window            int           `json:"window"`
-	Input             int           `json:"-"` // Claude: Used without the output, what its own status line counts
 	AutoCompactWindow int           `json:"-"`
 	CacheTTL          time.Duration `json:"-"`
 }
@@ -278,7 +277,7 @@ type claudeUsage struct {
 // applyTo: the context in use is everything the turn sent plus what it wrote.
 func (mu *claudeUsage) applyTo(u *ctxUsage) {
 	if n := mu.In + mu.Read + mu.Create + mu.Out; n > 0 {
-		u.Used, u.Input = n, n-mu.Out
+		u.Used = n
 	}
 	ephem1h := mu.Ephemeral1h
 	ephem5m := mu.Ephemeral5m
