@@ -1133,6 +1133,18 @@ func (t *transcript) agyLine(line []byte) bool {
 		t.finishRunningThoughts(tsMs)
 		t.add(&Message{Kind: "user", Text: text, StartedAt: tsMs})
 		return true
+	case "SYSTEM_MESSAGE": // in a sub-agent's own log, what its maker tells it reads as what I say does in mine
+		if t.maker == nil {
+			maker := agyTranscriptMeta(t.path).maker
+			t.maker = &maker
+		}
+		m := agyMessageRe.FindStringSubmatch(e.Content)
+		if m == nil || m[1] != *t.maker || strings.HasPrefix(m[2], "[swarm] new board message") {
+			return false
+		}
+		t.finishRunningThoughts(tsMs)
+		t.add(&Message{Kind: "user", Text: m[2], StartedAt: tsMs})
+		return true
 	case "PLANNER_RESPONSE":
 		t.noteRawAssistant(tsMs)
 		changed := false

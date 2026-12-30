@@ -157,6 +157,7 @@ type transcript struct {
 	lineAt             int64    // where the line being parsed starts
 	limit              int64    // stop reading here (0: at the end)
 	sidechain          bool     // a Claude sub-agent's own log (subagents.go): its lines are all sidechain
+	maker              *string  // agy: the conversation that made this one, "" for one of mine; looked up at its first system message
 	top                int64    // a Codex child's or a side chat's own part starts here, past its parent's history: its log's top (-1: not written yet)
 	side               bool     // a side chat's log: from top, it shows from its first question on
 	// Offsets above are in the history the log continues (codex_history.go)

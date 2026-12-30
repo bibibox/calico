@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"hash/fnv"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,13 +38,16 @@ const (
 	agentParent   = "\x00parent"
 )
 
+var boardNameRe = regexp.MustCompile(`(?:^|\s)@([\w-]+)`)
+
 type agentReader struct {
 	t     *transcript
 	doing *agentDoing
 }
 
 // agentMail is the message a call sends to another agent: Claude Code's SendMessage and a sub-agent's hand-back to
-// the one that made it, Codex's send_message and followup_task. nil for any other call.
+// the one that made it, Codex's send_message and followup_task, Antigravity's send_message and post_message. nil for
+// any other call.
 func agentMail(name string, args map[string]any) *agentNote {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "sendmessage", "send_message", "followup_task":
@@ -54,6 +58,18 @@ func agentMail(name string, args map[string]any) *agentNote {
 		return &agentNote{To: to, Text: noteText(orStr(argString(args, "summary"), argString(args, "message", "content")))}
 	case "subagenthandback":
 		return &agentNote{To: agentParent, Text: noteText(argString(args, "message"))}
+	case "post_message": // on an Antigravity swarm's board, for the one it names
+		// ponytail: the first alone, where it names several
+		text := argString(args, "text")
+		m := boardNameRe.FindStringSubmatch(text)
+		if m == nil {
+			return nil
+		}
+		n := &agentNote{To: m[1], Text: noteText(strings.TrimPrefix(text, m[0]))}
+		if n.To == "coordinator" {
+			n.To = agentParent
+		}
+		return n
 	}
 	return nil
 }
@@ -168,7 +184,8 @@ func (r *overviewReader) subagentRows() []subagentRow {
 // its id, the name it was given or its Codex task path.
 func (r *overviewReader) notesAmong(rows []subagentRow) []agentNote {
 	ids, parents := map[string]string{"": "", "main": "", "/root": ""}, map[string]string{}
-	for _, s := range rows { // the first of a name wins: running ones, then the newest
+	ids[agySessionIDFromPath(r.path)] = "" // an Antigravity main agent goes by its conversation's id
+	for _, s := range rows {               // the first of a name wins: running ones, then the newest
 		for _, ref := range []string{s.ID, s.path, s.Name} {
 			if _, taken := ids[ref]; !taken {
 				ids[ref] = s.ID

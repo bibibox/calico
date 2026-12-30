@@ -50,6 +50,7 @@ func forgetAgyIndex() {
 type agyMeta struct {
 	born        time.Time
 	subagent    bool
+	maker       string // the conversation that made it, for a subagent
 	workerName  string
 	isRouter    bool
 	firstPrompt string
@@ -90,6 +91,9 @@ func parseAgyMetaFile(path string) agyMeta {
 	}
 	if e.Type == "SYSTEM_MESSAGE" || (e.Source == "SYSTEM" && e.Type != "" && e.Type != "USER_INPUT") {
 		m.subagent = true
+		if by := agyMessageRe.FindStringSubmatch(e.Content); by != nil {
+			m.maker = by[1]
+		}
 	}
 	if match := agyWorkerLineRe.FindStringSubmatch(e.Content); match != nil {
 		m.workerName = match[1]
@@ -325,12 +329,17 @@ func (s *Server) agyTranscriptByID(brain, id string) string {
 	if id == "" {
 		return ""
 	}
-	for _, b := range []string{brain, filepath.Join(s.home, ".gemini", "antigravity", "brain")} {
-		logsDir := filepath.Join(b, id, ".system_generated", "logs")
-		if p := filepath.Join(logsDir, "transcript.jsonl"); tccPermGuard.isFile(p) {
-			return p
-		}
-		if p := filepath.Join(logsDir, "transcript_full.jsonl"); tccPermGuard.isFile(p) {
+	if p := agyLogIn(brain, id); p != "" {
+		return p
+	}
+	return agyLogIn(filepath.Join(s.home, ".gemini", "antigravity", "brain"), id)
+}
+
+// agyLogIn is the log of conversation id among those in brain, "" while it has none.
+func agyLogIn(brain, id string) string {
+	logsDir := filepath.Join(brain, id, ".system_generated", "logs")
+	for _, n := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		if p := filepath.Join(logsDir, n); tccPermGuard.isFile(p) {
 			return p
 		}
 	}

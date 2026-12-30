@@ -24,11 +24,11 @@ import (
 // drawer to read. Claude Code keeps each in <session>/subagents/agent-<id>.jsonl, described by the
 // .meta.json beside it, which names the call that made it. A Codex child is a rollout of its own whose
 // session_meta names the parent thread and its task path; it opens with a copy of its parent's history,
-// its own part starting at subagent_history_start_ordinal.
+// its own part starting at subagent_history_start_ordinal. Antigravity's are in agy_subagents.go.
 
 type subagentRow struct {
-	ID         string `json:"id"`                   // Claude's agent id, a Codex child's thread id
-	Name       string `json:"name"`                 // what it was asked to do: its description, a Codex child's task name
+	ID         string `json:"id"`                   // Claude's agent id, a Codex child's thread id, an Antigravity one's conversation id
+	Name       string `json:"name"`                 // what it was asked to do: its description, a Codex child's task name, an Antigravity one's role
 	Type       string `json:"type,omitempty"`       // its agent type; a Codex child's role, else its nickname
 	Status     string `json:"status"`               // running | done | error | stopped
 	Background bool   `json:"background,omitempty"` // launched to run on its own
@@ -81,6 +81,8 @@ func subagentsOf(path, format string, calls []*Message, agents map[string]agentS
 		rows = claudeSubagents(path, calls, agents)
 	case "codex":
 		rows = codexSubagents(path, calls)
+	case "agy":
+		rows = agySubagents(path, calls)
 	}
 	slices.SortStableFunc(rows, func(a, b subagentRow) int {
 		if ra, rb := a.Status == "running", b.Status == "running"; ra != rb {
@@ -716,6 +718,11 @@ func subagentLog(path, format, id string) (string, bool) {
 	case "codex":
 		if c := codexKnownChild(path, id); c != nil {
 			return c.path, true
+		}
+	case "agy":
+		if conversationRe.MatchString(id) {
+			p := agyLogIn(agyBrain(path), id)
+			return p, p != ""
 		}
 	}
 	return "", false
