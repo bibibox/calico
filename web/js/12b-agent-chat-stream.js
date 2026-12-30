@@ -219,6 +219,7 @@
     const pop = $("#d-context"); // what it last showed may be another transcript's
     if (pop) pop._pane = null;
   }
+  const ctxTokens = (n) => n < 1000 ? String(n) : n < 99950 ? (n / 1000).toFixed(1) + "k" : chpCompactTokens(n);
   function drawCtxUsage(u, id) {
     const el = $("#ctx-ring");
     if (!el) return;
@@ -229,36 +230,24 @@
     // Claude's own share counts even at 0. A tiny share reads "<1%", not 0%; past the window the number says so and the ring just fills.
     const ratio = u.native ? (Number(u.pct) || 0) / 100 : used > 0 && win > 0 ? used / win : -1;
     const pct = ratio < 0 ? "" : ratio < 0.01 ? "<1" : String(Math.round(ratio * 100));
-    const num = (n) => n.toLocaleString();
     const label = ratio >= 0 ? pct + "%"
       : used > 0 ? tx("detail.ctxTokens", "{used} tokens", { used: chpCompactTokens(used) })
         : tx("detail.ctxCompacted", "已压缩");
-    // Claude's share is of a limit it doesn't name, so it stays apart from the input it counts and the model's capacity.
-    const cap = Number(u.capacity) || 0;
-    const now = u.native ? [
-      tx("detail.ctxNativePct", "Claude 报告的占用比例：{pct}%", { pct }),
-      tx("detail.ctxInputUsed", "已用输入：{used} tokens", { used: num(used) }),
-      cap > 0 ? tx("detail.ctxCapacity", "模型容量：{cap} tokens", { cap: num(cap) }) : "",
-    ].filter(Boolean).join("\n")
-      : ratio >= 0 ? tx("detail.ctxUsedOf", "上下文已用 {used} / {window} tokens（{pct}%）", { used: num(used), window: num(win), pct })
-        : used > 0 ? tx("detail.ctxUsedOnly", "上下文已用 {used} tokens，窗口上限未知", { used: num(used) })
-          : tx("detail.ctxAwaiting", "上下文刚压缩，等待新的用量");
-    const compact = at
-      ? tx("detail.ctxCompactedAt", "最近一次压缩：{time}", { time: formatCalendarTimeCompact(at) })
-      : tx("detail.ctxNoCompact", "已加载记录中未见压缩");
+    // The share is beside the ring already: pointed at, it only says of how much.
+    const cap = win || Number(u.capacity) || 0;
+    const tip = used <= 0 ? tx("detail.ctxAwaiting", "刚压缩，等待新的用量")
+      : cap > 0 ? tx("detail.ctxUsedOf", "上下文 {used} / {window}", { used: ctxTokens(used), window: ctxTokens(cap) })
+        : tx("detail.ctxUsedOnly", "上下文已用 {used}，上限未知", { used: ctxTokens(used) });
     el.classList.toggle("no-pct", ratio < 0);
     el.querySelector(".used").setAttribute("stroke-dasharray", `${Math.min(Math.max(ratio, 0), 1) * 100} 100`);
     el.querySelector(".ctx-ring-lbl").textContent = label;
-    const left = ratio < 0 ? "" : tx("detail.ctxRemaining", "剩余 {pct}%", {
-      pct: ratio > 0 && ratio < .01 ? ">99" : ratio > .99 && ratio < 1 ? "<1" : Math.max(0, 100 - Math.round(ratio * 100)),
-    });
-    el.querySelector(".ctx-ring-tip").textContent = [now, left, compact].filter(Boolean).join("\n");
+    el.querySelector(".ctx-ring-tip").textContent = tip;
     el.setAttribute("aria-label", tx("detail.ctxAria", "上下文用量 {label}", { label }));
     el.hidden = false;
   }
   // What fills that context, in the ring's popover: read when it opens, and again with each usage reported while it is open.
-  const CTX_PARTS = { messages: "对话消息", tools: "内置工具", system: "系统提示词", skills: "Skills", files: "记忆文件", rules: "规则", mcp: "MCP 工具",
-    memory: "记忆", permissions: "权限说明", agents: "子代理", mcp_notes: "MCP 说明", plugins: "插件" };
+  const CTX_PARTS = { messages: "对话消息", tools: "内置工具", system: "系统提示词", skills: "Skills", files: "记忆文件", rules: "规则", mcp: "MCP",
+    memory: "记忆", permissions: "权限说明", agents: "子代理", plugins: "插件" };
   async function loadCtxParts() {
     const pop = $("#d-context"), id = current, ask = pop._ask = {};
     if (pop._pane !== id) { pop._pane = id; pop._parts = null; }
@@ -272,22 +261,22 @@
   function drawCtxParts() {
     const pop = $("#d-context"), r = pop._parts, u = $("#ctx-ring")?._ctx || {};
     const used = r?.used || Number(u.used) || 0, win = r?.window || Number(u.capacity || u.window) || 0, parts = r?.parts || [];
-    const num = (n) => n < 1000 ? String(n) : n < 99950 ? (n / 1000).toFixed(1) + "k" : chpCompactTokens(n);
     const share = (n) => { const p = n / (win || used) * 100; return p > 0 && p < .1 ? "&lt;0.1%" : p.toFixed(1) + "%"; };
     // Estimated, what the log lists apart is taken from the total: all else is in the messages.
     const name = (p) => p.name === "messages" && r.estimated ? tx("detail.ctxPartRest", "对话及其他")
       : Object.hasOwn(CTX_PARTS, p.name) ? tx("detail.ctxPart." + p.name, CTX_PARTS[p.name]) : p.name;
-    const row = (label, n) => `<i></i><span>${esc(label)}</span><b>${num(n)}</b><em>${share(n)}</em>`;
+    const row = (label, n) => `<i></i><span>${esc(label)}</span><b>${ctxTokens(n)}</b><em>${share(n)}</em>`;
     const open = new Set([...pop.querySelectorAll("details[open]")].map((d) => d.dataset.part));
     const at = pop.querySelector("summary:focus-visible")?.parentElement.dataset.part;
     const list = parts.map((p) => !p.items?.length ? `<div data-part="${esc(p.name)}">${row(name(p), p.tokens)}</div>`
       : `<details data-part="${esc(p.name)}"${open.has(p.name) ? " open" : ""}><summary>${row(name(p), p.tokens)}</summary>${p.items.map((it) =>
-        `<div><span title="${esc(it.name || "")}">${esc(it.name ? (p.name === "files" ? base(it.name) : it.name) : tx("detail.ctxListIntro", "列表说明"))}</span><b>${num(it.tokens)}</b></div>`).join("")}</details>`).join("");
+        `<div><span title="${esc(it.name || "")}">${esc(it.name ? (p.name === "files" ? base(it.name) : it.name) : tx("detail.ctxListIntro", "说明"))}</span><b>${ctxTokens(it.tokens)}</b></div>`).join("")}</details>`).join("");
     const note = pop._error || (!r ? tx("common.loading", "加载中…")
-      : !parts.length ? (used > 0 ? tx("detail.ctxNoParts", "这个会话没有可用的分项记录，只有总量。") : tx("detail.ctxAwaiting", "上下文刚压缩，等待新的用量"))
-        : [r.estimated ? tx("detail.ctxEstimated", "总量由 agent 报告，分项按本机日志估算。") : "",
-          r.no_tools ? tx("detail.ctxNoTools", "日志里没有这个会话的工具定义，工具占用算在对话里。") : ""].join(""));
-    setHTML(pop, `<section class="ctx-breakdown"><h3>${esc(tx("detail.ctxTitle", "上下文"))}<span>${num(used)}${win ? " / " + num(win) : ""}</span></h3>`
+      : [parts.length ? r.estimated && tx("detail.ctxEstimated", "分项为估算值")
+        : used > 0 ? tx("detail.ctxNoParts", "没有分项记录，只有总量") : tx("detail.ctxAwaiting", "刚压缩，等待新的用量"),
+      r.no_tools && tx("detail.ctxNoTools", "工具没有记录，算在对话里"),
+      u.compacted_at && tx("detail.ctxCompactedAt", "最近一次压缩：{time}", { time: formatCalendarTimeCompact(u.compacted_at) })].filter(Boolean).join(" · "));
+    setHTML(pop, `<section class="ctx-breakdown"><h3>${esc(tx("detail.ctxTitle", "上下文"))}<span>${ctxTokens(used)}${win ? " / " + ctxTokens(win) : ""}</span></h3>`
       + (parts.length ? `<div class="ctx-bar" aria-hidden="true">${parts.map((p) => `<i data-part="${esc(p.name)}" style="width:${(p.tokens / (win || used) * 100).toFixed(2)}%"></i>`).join("")}</div>`
         + `<div class="ctx-parts">${list}${win > used ? `<div data-part="free">${row(tx("detail.ctxFree", "剩余"), win - used)}</div>` : ""}</div>` : "")
       + (note ? `<p>${esc(note)}</p>` : "") + "</section>");

@@ -1946,7 +1946,7 @@
       setPopoverStyle(style, "maxHeight", `${Math.round(avail)}px`, "max-height");
       const w = opts.width != null ? opts.width : (pop.offsetWidth || opts.estWidth || 0);
       const h = Math.min(pop.offsetHeight || avail, avail);
-      const left = Math.min(Math.max(margin, r.left), vw - w - margin);
+      const left = Math.min(Math.max(margin, opts.align === "end" ? r.right - w : r.left), vw - w - margin);
       setPopoverStyle(style, "left", `${Math.round(left)}px`);
       if (openBelow) {
         setPopoverStyle(style, "top", `${Math.round(r.bottom + gap)}px`);

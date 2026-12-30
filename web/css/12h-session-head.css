@@ -56,6 +56,12 @@
   box-shadow: var(--shadow); padding: 16px; font: 400 13px/1.55 var(--sans); overflow-wrap: anywhere;
 }
 .session-pop:popover-open { display: flex; flex-direction: column; gap: 11px; overscroll-behavior: contain; }
+/* Opened from the ring, its right edge on the ring's: up and to the left. */
+#d-context { width: min(360px, calc(100vw - 16px)); transform-origin: 100% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  #d-context:popover-open { animation: ctx-open .16s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes ctx-open { from { opacity: 0; transform: translateY(4px) scale(.97); } }
+}
 .session-pop > strong { font-size: 15px; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
 .session-pop > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 12px; }
 .session-pop > div > :first-child { color: var(--fg-3); }
@@ -81,6 +87,7 @@
 .ctx-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg-3); }
 .ctx-bar i { flex: none; min-width: 2px; background: var(--part); }
 .ctx-parts > div, .ctx-parts summary, .ctx-parts details > div { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 46px; gap: 9px; align-items: center; min-height: 28px; }
+.ctx-parts > [data-part="free"] { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--fg-2); }
 .ctx-parts i { width: 8px; height: 8px; border-radius: 2.5px; background: var(--part); }
 .ctx-parts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx-parts b { font-weight: 500; }

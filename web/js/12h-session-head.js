@@ -95,7 +95,7 @@
         if (pop === location) readSessionBranch(env);
         if (pop.id === "d-context") loadCtxParts();
         const trigger = $(`[popovertarget="${pop.id}"]`);
-        anchorPopover(pop, trigger, { fixed: true, resetOppositeAxis: true, useVisualViewport: true,
+        anchorPopover(pop, trigger, { align: pop.id === "d-context" ? "end" : "start", fixed: true, resetOppositeAxis: true, useVisualViewport: true,
           aboveMode: "bottom", maxHeight: { preferBelow: 340, min: 80, max: 560 } });
       });
     }

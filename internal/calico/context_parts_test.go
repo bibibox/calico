@@ -91,7 +91,7 @@ func TestContextPartsClaude(t *testing.T) {
 	}
 	c := scanContextLog(newTranscript(contextLog(t, before...), "claude"))
 	got := c.parts(c.usage.Used, 1000)
-	if want := "messages=739 tools=4[Bash:4] system=100 skills=57[team:big:47 small:10] files=28[/p/CLAUDE.md:25 /p/MEMORY.md:3] mcp=7[docs · find:7] agents=50[Explore:30 Plan:20] mcp_notes=15[docs:15]"; partsLine(got) != want || got.Used != 1000 || !got.Estimated || got.NoTools {
+	if want := "messages=739 tools=4[Bash:4] system=100 skills=57[team:big:47 small:10] files=28[/p/CLAUDE.md:25 /p/MEMORY.md:3] mcp=22[:15 docs · find:7] agents=50[Explore:30 Plan:20]"; partsLine(got) != want || got.Used != 1000 || !got.Estimated || got.NoTools {
 		t.Fatalf("parts = %s (%+v)\nwant    %s", partsLine(got), got, want)
 	}
 

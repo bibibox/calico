@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -102,7 +103,7 @@ func pbText(b []byte, num int) string {
 // contextPartOrder keeps a part in its place, and so by its neighbors,
 // whatever its size: its color (.ctx-breakdown in 12h-session-head.css) is
 // picked to be told from theirs.
-var contextPartOrder = []string{"messages", "tools", "system", "skills", "files", "rules", "mcp", "memory", "permissions", "agents", "mcp_notes", "plugins"}
+var contextPartOrder = []string{"messages", "tools", "system", "skills", "files", "rules", "mcp", "memory", "permissions", "agents", "plugins"}
 
 // sortContextParts puts the known parts in their order, any other after them,
 // and the largest first in each.
@@ -421,8 +422,16 @@ func (c *contextScan) parts(used, window int) contextParts {
 		return out
 	}
 	out.Estimated, out.NoTools = true, !c.hasTools
-	sum := 0
-	for id, items := range c.fixed {
+	sum, fixed := 0, maps.Clone(c.fixed)
+	delete(fixed, "mcp_notes")
+	if notes := c.fixed["mcp_notes"]; len(notes) > 0 { // how to use the MCP servers' tools goes with them
+		all := contextPart{}
+		for _, it := range notes {
+			all.Tokens += it.Tokens
+		}
+		fixed["mcp"] = append(slices.Clone(fixed["mcp"]), all)
+	}
+	for id, items := range fixed {
 		p := contextPart{Name: id}
 		for _, it := range items {
 			p.Tokens += it.Tokens

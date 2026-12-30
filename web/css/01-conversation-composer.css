@@ -4972,27 +4972,37 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .kbd-toggle { display: none; align-self: center; }
 .detail.chat-mode .kbd-toggle { display: inline-grid; }
 .kbd-toggle.on { background: var(--bg-3); color: var(--fg); }
-/* A self-built session's context usage below the editor: a quiet ring + percent, or the bare token count. */
+/* A self-built session's context usage below the editor: a quiet ring + percent, or the bare token count.
+   Pointed at, or while what fills it is open, a soft tint comes up behind it, as behind a toast's action. */
 .ctx-ring {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; flex: none;
-  height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; cursor: pointer;
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 5px; flex: none;
+  height: 32px; padding: 0 8px; border: 0; background: none; cursor: pointer;
   color: var(--fg-3); font: 460 11.5px/1 var(--sans, inherit); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.ctx-ring:hover { color: var(--fg-2); }
-.ctx-ring:focus-visible { color: var(--fg-2); outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; }
+.ctx-ring::before { content: ""; position: absolute; z-index: -1; inset: 3px 0; border-radius: 7px; transition: background-color .12s ease; }
+@media (hover: hover) {
+  .ctx-ring:hover { color: var(--fg-2); }
+  .ctx-ring:hover::before { background: color-mix(in srgb, currentColor 13%, transparent); }
+}
+.session-env:has(~ #d-context:popover-open) .ctx-ring { color: var(--fg-2); }
+.session-env:has(~ #d-context:popover-open) .ctx-ring::before { background: color-mix(in srgb, currentColor 13%, transparent); }
+.session-env:has(~ #d-context) .ctx-ring:active::before { background: color-mix(in srgb, currentColor 22%, transparent); }
+.ctx-ring:focus-visible { color: var(--fg-2); outline: none; }
+.ctx-ring:focus-visible::before { outline: 2px solid currentColor; }
 .ctx-ring svg { width: 14px; height: 14px; transform: rotate(-90deg); }
 .ctx-ring circle { stroke-width: 1.8; }
 .ctx-ring .rim { stroke: var(--line-2); }
 .ctx-ring .used { stroke: currentColor; stroke-linecap: butt; }
 .ctx-ring.no-pct svg { display: none; }
+/* Beside the ring: above it, it would cover the send button. */
 .ctx-ring-tip {
-  position: absolute; right: 0; bottom: calc(100% + 6px); z-index: var(--z-menu); pointer-events: none; visibility: hidden;
-  padding: 6px 10px; border: 1px solid var(--float-line, transparent); border-radius: 9px;
+  position: absolute; right: calc(100% + 6px); top: 50%; translate: 0 -50%; z-index: var(--z-menu); pointer-events: none; opacity: 0;
+  padding: 4px 10px; border: 1px solid var(--float-line, transparent); border-radius: 9px;
   background: var(--float-bg, var(--fg)); color: var(--float-fg, var(--bg)); box-shadow: var(--shadow);
-  font-size: 12px; line-height: 1.55; font-weight: 400; text-align: left; white-space: pre;
+  font-size: 12px; line-height: 1.5; font-weight: 450; transition: opacity .12s ease;
 }
-.ctx-ring:focus-visible .ctx-ring-tip { visibility: visible; }
-@media (hover: hover) { .ctx-ring:hover .ctx-ring-tip { visibility: visible; } }
+.ctx-ring:focus-visible .ctx-ring-tip { opacity: 1; }
+@media (hover: hover) { .ctx-ring:hover .ctx-ring-tip { opacity: 1; } }
 
 
 /* Narrow-screen .msg-acts stay strictly single-line and out-of-flow (0px layout shift on tap). */
