@@ -61,8 +61,8 @@ go build -o ./calico .
 欢迎提交 Issue 和 PR。运行测试需要 Node.js 和 Python 3：
 
 ```sh
-go vet ./...
-go test ./...
+scripts/test.sh                   # go vet 和全部 Go 测试，主测试包分 8 个进程并行，适合 16 核以上的机器
+go vet ./... && go test ./...     # 核数少时用这个，内容相同
 ```
 
 改动前请先看 [项目约定](AGENTS.md)。设计文档：

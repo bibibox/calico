@@ -111,7 +111,6 @@ func TestClaudeScreenPerm(t *testing.T) {
 // The state tells the mode a session is in, not the one it was started in: at rest, at work, and behind a dialog keys were
 // just sent to; never that of the session its pane had before.
 func TestStateTellsPerm(t *testing.T) {
-	resetTitlesForTest(t)
 	r := newPaneRig(t)
 	s := r.h.srv
 	h := s.herdr

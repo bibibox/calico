@@ -2816,7 +2816,8 @@ func (sp *Super) binForTarget(target string) string {
 
 // stableBin returns a path to this binary that agents can keep calling. A
 // `go run` build lives in a temp dir that vanishes on restart, so in that case
-// copy the executable to ~/.calico/bin/calico and hand out that path instead.
+// link the executable to ~/.calico/bin/calico, or copy it from another disk, and
+// hand out that path instead.
 func stableBin(exe, dir string) string {
 	if !strings.Contains(exe, "go-build") {
 		return exe
@@ -2825,13 +2826,23 @@ func stableBin(exe, dir string) string {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return exe
 	}
-	b, err := os.ReadFile(exe)
+	// A directory of its own: writing over a link another start left there would
+	// write into the running executable, and renaming a link onto the same file
+	// leaves it behind.
+	tmpDir, err := os.MkdirTemp(filepath.Dir(dst), ".calico-")
 	if err != nil {
 		return exe
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o755); err != nil {
-		return exe
+	defer os.RemoveAll(tmpDir)
+	tmp := filepath.Join(tmpDir, "calico")
+	if os.Link(exe, tmp) != nil {
+		b, err := os.ReadFile(exe)
+		if err != nil {
+			return exe
+		}
+		if err := os.WriteFile(tmp, b, 0o755); err != nil {
+			return exe
+		}
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		return exe

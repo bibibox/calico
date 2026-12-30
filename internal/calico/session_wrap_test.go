@@ -48,7 +48,6 @@ func TestLastWrap(t *testing.T) {
 // Only a personal session this Hub started carries it, and only at rest; its
 // status is what it would be without.
 func TestSessionWrapOnItsRow(t *testing.T) {
-	resetTitlesForTest(t)
 	r := newPaneRig(t)
 	s := r.h.srv
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(r.h.dir, ".claude"))

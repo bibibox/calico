@@ -220,6 +220,7 @@ func TestPersonalCodexSideAndPeer(t *testing.T) {
 // The live Herdr agent still has the only right to write this conversation.
 func TestPersonalCodexRespectsLivePane(t *testing.T) {
 	isolateHistory(t)
+	resetTitlesForTest(t)
 	h := newTestAPIHub(t, "hub")
 	fakeAgentBins(t, "codex")
 	calls := fakeNativeCodex(t, h.srv, actionsTestSession)

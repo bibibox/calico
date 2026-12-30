@@ -49,6 +49,7 @@ const paneRigNative = "11111111-1111-4111-8111-111111111111"
 
 func newPaneRig(t *testing.T) *paneRig {
 	t.Helper()
+	resetTitlesForTest(t) // the next test may have a w1:p1 of its own
 	r := &paneRig{h: newTestAPIHub(t, "hub"), panes: map[string][2]string{"w1:p1": {"w1", "t1"}, "w2:p1": {"w2", "t2"}}, claude: "w1:p1"}
 	startFakeHerdrSocket(t, filepath.Join(r.h.dir, "herdr.sock"), r.herdr)
 	var err error

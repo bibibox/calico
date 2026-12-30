@@ -143,7 +143,6 @@ func TestArchiveSession(t *testing.T) {
 // one of a pane that stays open or runs none.
 func TestArchiveClosesItsPane(t *testing.T) {
 	isolateHistory(t)
-	resetTitlesForTest(t)
 	r := newPaneRig(t)
 	k, archive := newSessionKey("claude", paneRigNative, ""), map[string]any{"archive": true}
 	archived := func() bool { _, ok := r.h.srv.archivedNow()[k]; return ok }
