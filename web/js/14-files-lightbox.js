@@ -3222,6 +3222,7 @@
     hydrateTables(root, opts);
     hydratePendingMath(root);
     observeRichVisuals(root);
+    linkBareFiles(root);
     if (!opts?.skipScrollPin) reconcileThreadScrollPinFor(root);
   }
   function hydrateRichNodes(container, nodes) {
@@ -3493,7 +3494,7 @@
       const output = trigger.closest(".reply-output") || trigger;
       const path = output.dataset.outputPath || output.dataset.path;
       if (IMG_EXT.test(path)) openLightboxFromTrigger(output);
-      else openFile(path, { onlyMachine: output.dataset.outputMachine });
+      else openFile(path, { ...buildFileOpenOrigin(output, {}), onlyMachine: output.dataset.outputMachine });
       return;
     }
     const openBtn = !e.defaultPrevented ? e.target.closest("[data-open-file]") : null;

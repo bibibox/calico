@@ -235,6 +235,7 @@
     if ((curThead._rawInnerHtml ?? curThead.innerHTML) !== nextTheadRaw) {
       curThead.innerHTML = nextTheadRaw;
       curThead._rawInnerHtml = nextTheadRaw;
+      if (curCard._richHydrated) dirtyNodes?.push(curThead);
     }
     const curRows = Array.from(curTbody.children);
     const nextRows = Array.from(nextTbody.children);
@@ -273,9 +274,11 @@
             else cc.removeAttribute?.("style");
             if (cc.innerHTML !== nc.innerHTML) cc.innerHTML = nc.innerHTML;
             cc._rawOuterHtml = ncRaw;
+            if (curCard._richHydrated) dirtyNodes?.push(cc);
           } else {
             nc._rawOuterHtml = ncRaw;
             cc.replaceWith?.(nc);
+            if (curCard._richHydrated) dirtyNodes?.push(nc);
           }
         }
         cRow.className = nRow.className;
@@ -295,6 +298,7 @@
         }
       }
       curTbody.appendChild(nr);
+      if (curCard._richHydrated) dirtyNodes?.push(nr);
     }
     curCard._rawOuterHtml = nextCard.outerHTML;
     if (!curCard._richHydrated) {

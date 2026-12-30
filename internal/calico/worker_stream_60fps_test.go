@@ -1215,16 +1215,20 @@ function createDomEnv(opts = {}) {
   const row0 = tblCard.querySelector("tbody").children[0];
 
   // Step 5: stream new row + partial cell update into table -> IN-PLACE tbody update (zero rebuild!)
-  const tbl2 = tbl1 + "\n| r2 | 20";
-  E.T.commitAssistantStreamText(asst, closedCode + tbl2, { streaming: true, animateNew: false });
+  const tbl2 = tbl1 + "\n| r2 | 20", dirtyNodes = [];
+  tblCard._richHydrated = true;
+  E.T.commitAssistantStreamText(asst, closedCode + tbl2, { streaming: true, animateNew: false, dirtyNodes });
   assert.equal(asst.children[3], tblCard, "streaming table keeps exact .md-table-card DOM node alive");
   assert.equal(tblCard.querySelector(".md-table").scrollLeft, 42, "streaming table preserves horizontal scrollLeft");
   assert.equal(tblCard.querySelector("tbody").children[0], row0, "completed table row 0 stays untouched");
   const row1 = tblCard.querySelector("tbody").children[1];
   assert.ok(row1, "new table row 1 appended in-place");
+  assert.ok(dirtyNodes.includes(row1), "a row added to a hydrated table is hydrated too");
+  assert.ok(!dirtyNodes.includes(tblCard.querySelector("thead")), "an unchanged header is left alone");
 
   const tbl3 = tbl1 + "\n| r2 | 205 |";
-  E.T.commitAssistantStreamText(asst, closedCode + tbl3, { streaming: true, animateNew: false });
+  E.T.commitAssistantStreamText(asst, closedCode + tbl3, { streaming: true, animateNew: false, dirtyNodes });
+  assert.ok(dirtyNodes.includes(row1.children[1]), "and so is a cell it changes");
   assert.equal(asst.children[3], tblCard, "cell update keeps exact .md-table-card node alive");
   assert.equal(tblCard.querySelector("tbody").children[1], row1, "trailing row updated cell-by-cell in-place");
   assert.ok(row1.textContent.includes("205"), "updated cell value reflected");

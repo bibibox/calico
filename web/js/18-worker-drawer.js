@@ -453,6 +453,8 @@
     const rep = String(w?.last_report || "").trim();
     const errTxt = String(w?.last_error || "").trim();
     const rawTask = String(w?.task || "").trim();
+    wdThreadEl._threadCwd = w?.cwd || "";
+    wdThreadEl._threadMachine = w?.machine || "";
     if (rep) {
       let html = `<div class="msg assistant">${md(rep)}</div>`;
       if (errTxt && !rep.includes(errTxt)) html += `<div class="msg assistant">${md("⚠ " + errTxt)}</div>`;

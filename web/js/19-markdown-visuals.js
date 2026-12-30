@@ -452,6 +452,47 @@
     const resolved = normalizeLocalPath(p, basePath);
     return resolved ? { path: resolved, rawPath: p } : "";
   }
+  // A file a reply names alone (`report.html`) links once its session's directory is seen to hold it: a HEAD, no
+  // content, as the name comes into view. Each message asks for itself, once however often it is redrawn (streaming),
+  // as a file may be written or gone by the next one. The link opens that very file, on the machine asked.
+  const BARE_FILE_RE = /^[\w\u4e00-\u9fff][\w.\-+@%~\u4e00-\u9fff]*$/;
+  let bareFileIO = null;
+  function bareFileOf(code) {
+    const name = code.textContent;
+    if (!BARE_FILE_RE.test(name) || !KNOWN_INLINE_EXT_RE.test(name) || code.closest("a, pre")) return null;
+    const { _threadCwd: cwd, _threadMachine: machine } = code.closest(".thread") || {}, msg = code.closest(".msg");
+    const path = cwd && machine !== undefined ? normalizeLocalPath(name, cwd + "/_") : null;
+    return path && { name, path, machine, key: machine + "\n" + path, asked: msg._bareFiles ||= new Map() };
+  }
+  function linkBareFiles(root) {
+    if (typeof IntersectionObserver !== "function") return;
+    bareFileIO ||= new IntersectionObserver((entries, io) => {
+      for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); askBareFile(e.target); }
+    });
+    for (const code of root.querySelectorAll(".thread .msg.assistant code:not([class])")) {
+      const f = bareFileOf(code), there = f?.asked.get(f.key);
+      if (there === true) linkBareFile(code, f);
+      else if (f && there !== false) bareFileIO.observe(code);
+    }
+  }
+  async function askBareFile(code) {
+    const f = bareFileOf(code);
+    if (!f) return;
+    // No answer (offline, its machine away) is no miss: the message asks again when next drawn anew.
+    if (!f.asked.has(f.key)) f.asked.set(f.key, bareFileThere(f).then((there) => { f.asked.set(f.key, there); return there; }, () => { f.asked.delete(f.key); }));
+    if (await f.asked.get(f.key) && code.isConnected) linkBareFile(code, f);
+  }
+  async function bareFileThere({ path, machine }) {
+    const r = fileReadRoute(path, machine, EXACT_QS);
+    const res = await authFetch(r.url, { method: "HEAD", headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin" }, !!r.hub);
+    if (res.status >= 500) throw new Error();
+    return res.ok;
+  }
+  function linkBareFile(code, { name, path, machine }) {
+    const th = code.closest(".thread");
+    code.outerHTML = renderInlineFilePathLink(path, esc(name), true, " data-output-open", name, { machine, fileOnly: true });
+    reconcileThreadScrollPinFor(th);
+  }
   function isPureHttpUrl(raw) {
     if (!/^https?:\/\/[^\x00-\x20<>"'`]+$/i.test(raw)) return false;
     try {

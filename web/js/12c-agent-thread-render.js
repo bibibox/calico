@@ -2329,12 +2329,14 @@
     }
     el._replySession = outputMachine === undefined ? null : { page: outside ? extCur : current, row: session };
     const cwd = wdCtx ? wdCtx.cwd || "" : el.id === "x-thread" ? outside?.cwd || "" : paneThreadCwd(session);
+    if (el._threadCwd !== cwd) Promise.resolve().then(() => linkBareFiles(el)); // drawn before its directory was known
     el._threadCwd = cwd;
     // Markdown resolves links against a file's parent. Chat has a directory, like the file opener.
     const basePath = cwd.startsWith("/") || cwd.startsWith("~/") ? cwd + "/_" : "";
     const workerMach = wdCtx
       ? (wdCtx.activePane?.machine ?? wdCtx.supW?.machine ?? wdCtx.past?.machine ?? "")
       : (curPaneObj?.machine || "");
+    if (wdCtx) el._threadMachine = workerMach;
     const workerHome = (state.machines || []).find((m) => m.id === workerMach)?.home || "";
     const hasEarlier = earlierCursor(el) > 0;
     // The messages before from are the very ones the last draw grouped (el._grp): what they gave stands.
