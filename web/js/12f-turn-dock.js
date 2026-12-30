@@ -44,7 +44,7 @@
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
   // ── the current plan, on top in the composer's box: a paw a step in a row, walked, pressing down or ahead, and the number
-  // where the last one stands. Folded, the step in hand is beside them; unfolded, what the agent said of the plan, over its steps.
+  // where the last one stands. Folded, the step in hand is beside them; unfolded, its steps are below, under what the agent said of them.
   const planBox = $("#d-plan"), planBar = $("#d-plan-bar"), planSteps = $("#d-plan-steps");
   const PLAN_PAWS = 12, PLAN_NEAR = 6; // a row's most, and a narrow one's: a longer plan shows those around the step in hand
   const PLAN_PAW = '<ellipse cx="4.5" cy="10" rx="1.7" ry="2.3" transform="rotate(-20 4.5 10)"/><ellipse cx="9.1" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="15" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="19.5" cy="10" rx="1.7" ry="2.3" transform="rotate(20 19.5 10)"/><path d="M6.4 15.4c1.4-1.5 2.6-4.2 5.6-4.2s4.1 2.7 5.6 4.2c2.1 2.6.7 5.6-2.2 5.1-2.4-.5-4.4-.5-6.8 0-2.9.5-4.3-2.5-2.2-5.1Z"/>';
@@ -62,7 +62,8 @@
     const v = find(current);
     return state === "ask" ? blockedWorkerLabel(v) : state === "fail" ? stopKindLabel(stopKind("error", v)) || tx("calico.st.failed", "出错了") : "";
   }
-  function planCardHTML(todos, state) {
+  const PLAN_CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.4 6.4 5 8.9 9.6 3.4"/></svg>';
+  function planCardHTML(todos, intro, state) {
     const says = {
       done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中"), pending: tx("md.stepTodo", "待办"),
       failed: tx("md.stepError", "阻塞或失败"), skipped: tx("worker.todoSkipped", "已跳过"),
@@ -74,8 +75,8 @@
       if (end > start) return `<time>${formatCompactDuration(end - start)}</time>`;
       return state === "run" && status === "active" ? `<time data-at="${start}"></time>` : "";
     };
-    return `<ol class="turn-plan">` + todos.items.map((it) =>
-      `<li class="is-${it.status}"><i role="img" aria-label="${esc(says[it.status])}"></i><span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol>`;
+    return (intro ? `<p class="plan-intro">${esc(intro)}</p>` : "") + `<ol class="turn-plan">` + todos.items.map((it) =>
+      `<li class="is-${it.status}"><i role="img" aria-label="${esc(says[it.status])}">${it.status === "done" ? PLAN_CHECK : ""}</i><span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol>`;
   }
   // Between two steps the next one is in hand, as the title has it (parseWorkerTodoMsg): paws, number and title agree.
   function planInHand(todos) {
@@ -83,13 +84,13 @@
     if (at < 0) at = todos.items.findIndex((it) => it.status === "pending" || it.status === "failed");
     return { ...todos, at, items: todos.items.map((it, i) => (i === at && it.status === "pending" ? { ...it, status: "active" } : it)) };
   }
-  function planBarHTML({ todos: { items, at }, planState: state, planLabel, planLead }) {
+  function planBarHTML({ todos: { items, at, activeTitle }, planState: state }) {
     const n = items.length, word = planSays(state), step = at < 0 ? n : at + 1;
     const first = (row) => Math.max(0, Math.min(step - row / 2, n - row)), from = first(PLAN_PAWS), near = first(PLAN_NEAR);
     const paws = items.map((it, i) => planPaw(it.status, i < near || i >= near + PLAN_NEAR)).slice(from, from + PLAN_PAWS);
     return `<span class="plan-trail${n > PLAN_NEAR ? " is-many" : ""}">${paws.join("")}</span><span class="plan-n">${step}/${n}</span>`
-      + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : planLabel)}</span>`
-      + (planLead ? `<span class="plan-lead" title="${esc(planLead)}">${esc(planLead)}</span>` : "")
+      + (state === "stale" ? `<span class="plan-old">${esc(tx("run.planBefore", "之前的计划"))}</span>` : "")
+      + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : activeTitle)}</span>`
       + `<svg class="plan-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
   }
   // It takes its height from the chat above: one read at its end stays at its end.
@@ -98,6 +99,7 @@
     const th = $("#thread"), place = th._restore; // where one drawn again is about to go
     planPin = nearBottom(th) && (!place || place.atBottom) ? performance.now() + 400 : 0;
   };
+  function letChatEndGo() { planPin = 0; } // I scroll
   if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin && !chatLanded($("#thread"))) stick($("#thread"), true); }).observe(planBox);
   function tickPlan() {
     clearInterval(planBox._clock);
@@ -110,10 +112,10 @@
     tick();
     planBox._clock = setInterval(tick, 1000);
   }
-  // The step in hand, amid a list too long to show whole: by the height it unfolds to, none yet as I open it.
+  // The step in hand, where the top of the list does not reach it: by the height it unfolds to, none yet as I open it.
   function showPlanStep() {
-    const li = planSteps.querySelector("li.is-active");
-    if (li) planSteps.scrollTop = li.offsetTop - parseFloat(getComputedStyle(planSteps).maxHeight) / 2;
+    const li = planSteps.querySelector("li.is-active"), full = parseFloat(getComputedStyle(planSteps).maxHeight);
+    if (li) planSteps.scrollTop = li.offsetTop + li.offsetHeight > full ? li.offsetTop - full / 2 : 0;
   }
   // How it comes up: on a computer unfolded, unless I folded it there; on a phone, or a page as low as one on its side,
   // folded, but in the turn I unfolded it in. From then on only my click changes it.
@@ -121,6 +123,7 @@
   let planTurn = "", planPeek = ""; // the turn it shows; the one I unfolded it in, there
   const planOpens = () => (planSmall() ? planTurn === planPeek : !store.get("planFolded", false));
   planBar?.addEventListener("click", () => {
+    if (!planSlide?.out) endPlanSlide();
     const open = planBar.getAttribute("aria-expanded") !== "true";
     if (planSmall()) planPeek = open ? planTurn : "";
     else store.set("planFolded", !open);
@@ -128,17 +131,45 @@
     planBar.setAttribute("aria-expanded", String(open));
     showPlanStep();
   });
-  function syncPlan(cards) {
+  // It slides up as it comes and down as it goes, its last step done for a moment first; only in a chat I am reading
+  // (drawn: by a draw of its messages, after one of the same run). In one I come to or leave, it is there or not at once.
+  const PLAN_DONE_MS = 500;
+  let planRead = "", planDoneAt = 0, planSlide = null;
+  function slidePlan(out) {
+    const end = () => { const read = planRead; if (out) syncPlan(null); else endPlanSlide(); planRead = read; }; // the chat still is
+    if (!planBox.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return end();
+    const frames = [{ height: "0px", opacity: 0 }, { height: planBox.offsetHeight + "px", opacity: 1 }];
+    const delay = out ? Math.max(0, planDoneAt + PLAN_DONE_MS - performance.now()) : 0;
+    planSlide = planBox.animate(out ? frames.reverse() : frames, { duration: out ? 220 : 280, delay, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "both" });
+    planSlide.out = out;
+    planSlide.onfinish = end;
+  }
+  function endPlanSlide() {
+    if (planSlide) planSlide.onfinish = null;
+    planSlide?.cancel();
+    planSlide = null;
+  }
+  function syncPlan(cards, drawn = false) {
     if (!planBox) return;
     const state = cards?.planState || "", bar = state && planBarHTML(cards), list = state && cards.plan;
+    const read = drawn && $("#thread")._chatView?.hasCurrentRun?.() ? paneRun(current) : "", slides = !!read && read === planRead;
+    planRead = read;
     if (state) planTurn = cards.planTurn;
+    if (!state && slides && planBox.dataset.state) {
+      if (!planSlide?.out) { endPlanSlide(); slidePlan(true); }
+      return;
+    }
+    if (!state || planSlide?.out) endPlanSlide();
     if (planBox.dataset.state === state && planBar._html === bar && planSteps._html === list) return;
     holdChatEnd();
-    if (state && !planBox.dataset.state) planBar.setAttribute("aria-expanded", String(planOpens()));
+    const comes = state && !planBox.dataset.state;
+    if (state === "done" && planBox.dataset.state !== state) planDoneAt = performance.now();
+    if (comes) planBar.setAttribute("aria-expanded", String(planOpens()));
     planBox.dataset.state = state;
     setHTML(planBar, bar);
     setHTML(planSteps, list);
     planBox.hidden = !state;
+    if (comes && slides) slidePlan(false);
     const items = state ? cards.todos.items : null, was = planWas;
     planWas = items;
     tickPlan();
@@ -311,9 +342,7 @@
     const going = liveTurnOpen(live), todo = !!plan && plan.todos.done < plan.todos.total;
     if (!plan || !planStands(tail, agentsOf(tail)) || !(plan.stale ? going && todo : going || todo)) return {};
     const todos = plan.todos = planInHand(plan.todos), state = planState(plan, live);
-    const before = plan.stale && tx("run.planBefore", "你上一条消息之前的计划");
-    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(todos, state),
-      planLabel: before || todos.activeTitle, planLead: before || plan.intro };
+    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(todos, plan.intro, state) };
   }
   // What a personal chat's turns show beside their messages: running and plan, in the last; tasks, by turn, key telling
   // which and where; asks: one of the last turn's waits for me, its box till then only if the work does (blocked). One

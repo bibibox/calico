@@ -2138,7 +2138,7 @@ async function paneTurnCardsTest() {
   // A single strip. Neither a second copy under the work nor a step for the tool call.
   patch(u, first, run(1, going));
   assert.deepEqual([keys(), steps()], [["u", "cap:c-1"], ["is-active 读代码", "is-pending 修好它"]]);
-  assert.deepEqual([chip(), paws(), bar.querySelector(".plan-lead").textContent], ["run 读代码 1/2", ["active", "pending"], "先看一眼"]);
+  assert.deepEqual([chip(), paws(), panel.querySelector(".plan-intro").textContent], ["run 读代码 1/2", ["active", "pending"], "先看一眼"]);
   assert.deepEqual(panel.querySelectorAll("li").map((li) => li.querySelector("i").getAttribute("aria-label")), ["进行中", "待办"]);
   assert.equal(th.querySelectorAll(".turn-plan").length, 0);
   assert.deepEqual([th.querySelectorAll(".tl-step").length, th.textContent.includes("PLAN_STEP")], [1, false]);
@@ -2172,8 +2172,8 @@ async function paneTurnCardsTest() {
   // Claude's incremental call after a steer is a fresh snapshot under the new user line.
   const steer = { ...u, turn_id: "c-2", text: "再查一下测试", started_at: 14000 };
   patch(u, first, run(1), steer);
-  assert.equal(bar.querySelector(".plan-lead").textContent, "你上一条消息之前的计划");
-  assert.equal(chip(), "stale 你上一条消息之前的计划 1/2", "an old plan says so, and is not the step in hand");
+  assert.equal(bar.querySelector(".plan-old").textContent, "之前的计划");
+  assert.equal(chip(), "stale 读代码 1/2", "an old plan says so, beside its step in hand");
   const advance = { ...first, turn_id: steer.turn_id, step_id: "plan:2", started_at: 15000, plan_steps: [
     { content: "读代码", status: "completed" }, { content: "修好它", status: "in_progress" }
   ] };
@@ -2470,8 +2470,44 @@ async function paneBackTest() {
     assert.equal(c.card(), "", "painted late" + why);
   }
 
-  // No word from the stream: the list alone moves it, and a log not found takes it away.
+  // It slides in the chat I am reading alone, its last step seen done for a moment before it goes.
   let c = start();
+  const strip = c.H.getEl("#d-plan"), slides = [], moves = () => slides.splice(0).map((m) => [m.out ? "out" : "in", m.delay, !!m.over]);
+  strip.animate = (frames, o) => { const m = { ...o, frames, cancel() { m.over = true; } }; slides.push(m); return m; };
+  const over = { kind: "assistant", turn_id: "c-1", phase: "final", text: "好了", started_at: 1300 }, all = plan("[x] A\n[x] B");
+  c.patch(msgs);
+  assert.deepEqual([c.card(), moves()], ["B 2/2", []], "there as I open it");
+  c.away(false);
+  c.patch(msgs);
+  c.away(true);
+  c.patch(msgs);
+  assert.deepEqual([c.card(), moves()], ["B 2/2", []], "and as I come back");
+  c.patch([u, run(1)]);
+  slides[0].onfinish();
+  assert.deepEqual([c.card(), moves()], ["", [["out", 0, true]]], "a list let go");
+  c.patch(msgs);
+  assert.deepEqual([c.card(), slides[0].frames[0].height, !!slides[0].over], ["B 2/2", "0px", false]);
+  slides[0].onfinish();
+  assert.deepEqual(moves(), [["in", 0, true]], "its height its own again");
+  c.patch([u, all, run(1)]);
+  c.H.advance(200);
+  const doneAt = 500 - 200 - 32; // two frames a patch
+  c.patch([u, all, over]);
+  c.patch([u, all, { ...over, text: "都好了" }]);
+  assert.deepEqual([c.card(), slides.map((m) => [m.out, m.delay])], ["都走完了 2/2", [[true, doneAt]]], "once, after its moment");
+  c.patch(msgs);
+  assert.deepEqual([c.card(), moves()], ["B 2/2", [["out", doneAt, true]]], "work again before it is gone");
+  c.patch([u, all, over]);
+  c.H.T.closeStream();
+  assert.deepEqual([c.card(), moves()[0][2]], ["", true], "left meanwhile: gone at once");
+  c.away(false);
+  c.patch(msgs);
+  c.H.media.add("(prefers-reduced-motion: reduce)");
+  c.patch([u, run(1)]);
+  assert.deepEqual([c.card(), moves()], ["", []], "no motion asked for");
+
+  // No word from the stream: the list alone moves it, and a log not found takes it away.
+  c = start();
   c.patch(msgs);
   c.away(true);
   c.list({ status: "idle" });

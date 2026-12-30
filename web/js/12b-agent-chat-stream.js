@@ -800,6 +800,7 @@
     if (!sc || sc._pinAbortBound || typeof sc.addEventListener !== "function") return;
     sc._pinAbortBound = true;
     const abortByGesture = (ev) => {
+      letChatEndGo();
       const el = sc._activePinEl;
       if (el && el._scrollPin) {
         cancelThreadScrollPin(el, { userAction: true });

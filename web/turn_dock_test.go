@@ -136,16 +136,15 @@ const cards = (msgs, l) => { live = l; return c.turnCards(th, grouped(msgs), msg
 const shown = (msgs, l, held) => {
   th._msgs = msgs;
   th._serverPlan = held;
-  const { plan: html, planState, planLead } = cards(msgs, l);
-  assert.ok(!html || html.startsWith('<ol class="turn-plan"'));
-  return html && [planState, planLead || undefined, ...[...html.matchAll(/<li class="is-(\w+)">.*?<span>([^<]*)<\/span>(?:<time.*?<\/time>)?<\/li>/g)].map((m) => m[1] + " " + m[2])];
+  const { plan: html, planState } = cards(msgs, l);
+  return html && [planState, html.match(/^<p class="plan-intro">(.*?)<\/p><ol class="turn-plan">/)?.[1], ...[...html.matchAll(/<li class="is-(\w+)">.*?<span>([^<]*)<\/span>(?:<time.*?<\/time>)?<\/li>/g)].map((m) => m[1] + " " + m[2])];
 };
 const on = { isLiveWorking: true }, off = { isLiveWorking: false }, wrapped = (name) => ({ kind: "ask", name, text: "提交吗？" });
 assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b\n[ ] c")], on), ["run", "先看一眼", "done a", "active b", "pending c"], "as the last call left it");
 assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), ["done", "先看一眼", "done a", "done b"]);
 assert.equal(shown([user, plan("[x] a\n[-] b")], on)[0], "done", "a skipped step is behind it too");
 assert.equal(shown([user, plan("[x] a\n[x] b")], off), "", "done and over");
-const half = plan("[x] a\n[>] b"), still = ["", "先看一眼", "done a", "active b"], stale = ["stale", "你上一条消息之前的计划", ...still.slice(2)];
+const half = plan("[x] a\n[>] b"), still = ["", "先看一眼", "done a", "active b"], stale = ["stale", ...still.slice(1)];
 const words = (phase) => ({ kind: "assistant", text: "还在等", phase }), agent = (status) => ({ kind: "tool", name: "Agent", status, subagent: { background: true } });
 assert.deepEqual(shown([user, half], off), still, "stopped half way: off the composer");
 assert.equal(shown([user, half], { isFailed: true })[0], "fail", "unless an error stopped it");
