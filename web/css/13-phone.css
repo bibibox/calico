@@ -10,7 +10,8 @@
   #global-pending::backdrop { background: #0003; }
   #gp-body { padding: 15px 16px; }
   #gp-button, #global-pending :is(button, input, summary) { min-height: 44px; }
-  #gp-list .gp-choice { min-height: 48px; }
+  #gp-list :is(.gp-choice, .pq-opt[data-choice], .q-item .pq-opt):not([data-always]) { min-height: 48px; }
+  #gp-list [data-always] { min-height: 44px; }
   #global-pending input { font-size: 16px; }
   #gp-close { min-width: 44px; }
 

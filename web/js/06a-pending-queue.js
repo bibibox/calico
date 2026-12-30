@@ -611,6 +611,7 @@
       dismissedAt.delete(id);
       syncViews(null);
       if (!opts?.silent) toast(err.message, "attn");
+      return false;
     }
   }
 

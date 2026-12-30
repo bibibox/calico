@@ -7,31 +7,39 @@
   content: ""; position: absolute; top: -4px; left: 12px; width: 10px; height: 10px;
   background: inherit; transform: rotate(45deg); border-radius: 2px;
 }
-#gp-button:hover { background: light-dark(#ffce8f, #6b421f); }
+#gp-button:not(:disabled):hover { background: light-dark(#ffce8f, #6b421f); }
 #gp-button > svg { width: 14px; height: 14px; color: var(--confirm); stroke-width: 1.7; }
+/* The last request answered: it says so, then folds away and the list below moves up. */
+#gp-button:not(.is-done) > .gp-tick, #gp-button.is-done > :not(.gp-tick, #gp-summary) { display: none; }
+#gp-button.is-done { animation: gp-fold .26s 1.5s ease-in-out both; }
+@keyframes gp-fold {
+  from { max-height: 60px; }
+  60% { opacity: 0; }
+  to { max-height: 0; min-height: 0; margin-block: 0; padding-block: 0; opacity: 0; }
+}
 #gp-rail::before { content: ""; width: 17px; height: 13px; border: 1.5px solid currentColor; border-radius: 4px; }
 #gp-unread { padding-bottom: 12px; }
-#gp-list:not(:empty) + #gp-unread { margin-top: 16px; }
-#gp-unread header { display: flex; align-items: center; justify-content: space-between; color: var(--fg-2); font-size: 12px; }
-#gp-unread button { display: flex; align-items: center; gap: 10px; background: transparent; border: 0; font: inherit; color: var(--fg); padding: 7px 5px; text-align: left; border-radius: 7px; }
-#gp-unread > button { width: 100%; }
-#gp-unread button:hover { background: var(--st-tint); }
-#gp-unread [data-gp-read] { color: var(--attn); }
+#gp-unread button { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; font: inherit; color: var(--fg); padding: 7px 5px; text-align: left; border-radius: 7px; }
+:is(#gp-unread button, #gp-read):hover { background: var(--st-tint); }
+#gp-read { flex: none; padding: 5px 8px; background: transparent; border: 0; border-radius: 8px; color: var(--attn); font: 12.5px/17px var(--sans); }
 #gp-unread [data-gp-entry] span:last-child { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 #gp-badge:not(:empty) { position: absolute; right: -3px; top: -3px; background: var(--attn-solid); color: white; font: 600 10px/15px var(--sans); min-width: 15px; border-radius: 10px; }
 
 #global-pending {
   --offset: min(var(--gp-top, 16px), 28dvh);
-  position: fixed; inset: var(--offset) auto auto 12px; margin: 0; padding: 0; width: min(440px, 100vw - 24px);
+  position: fixed; inset: var(--offset) auto auto 12px; flex-direction: column; margin: 0; padding: 0; width: min(440px, 100vw - 24px);
   max-height: calc(100dvh - var(--offset) - 16px); overflow: hidden; color: var(--fg); background: var(--bg);
   border: none; border-radius: 18px; font: 13.5px/1.5 var(--sans); transform-origin: 80px top;
   box-shadow: 0 0 0 1px var(--line), 0 24px 56px -16px light-dark(#0003, #0009), 0 1px 3px #0001;
 }
-#global-pending[open] { display: flex; flex-direction: column; }
+#global-pending[open] { display: flex; }
 #global-pending::backdrop { background: transparent; }
 @media (prefers-reduced-motion: no-preference) {
   #global-pending[open] { animation: gp-open .22s cubic-bezier(.2,.9,.3,1); }
+  #global-pending { transition: opacity .17s ease-in, transform .17s ease-in, display .17s allow-discrete, overlay .17s allow-discrete; }
+  #global-pending:not([open]) { opacity: 0; transform: translateY(-10px) scale(.95); pointer-events: none; }
 }
+@media (prefers-reduced-motion: reduce) { #gp-button.is-done { animation-duration: .01s; } }
 @keyframes gp-open { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
 
 #global-pending > header, #gp-info, #gp-nav { display: flex; align-items: center; gap: 10px; }
@@ -46,9 +54,6 @@
 #global-pending .icon-btn { width: auto; height: 26px; aspect-ratio: 1; }
 #global-pending .icon-btn svg { width: 15px; height: 15px; stroke-width: 2; }
 #gp-body { overflow: auto; overscroll-behavior: contain; padding: 2px 17px; }
-#gp-empty { margin: 0; text-align: center; padding: 0 0 30px; color: var(--fg-2); }
-#gp-empty img { width: 72px; }
-#gp-empty strong { display: block; margin-top: 8px; color: var(--fg); font-size: 15px; }
 #gp-status:not(:empty) { padding: 6px 17px; color: var(--danger); overflow-wrap: anywhere; }
 .gp-row .pq-row-body { padding: 0; gap: 7px; align-items: flex-start; overflow-wrap: anywhere; }
 .gp-row .pq-row-body > * { max-width: 100%; }
@@ -58,34 +63,36 @@
 .gp-row .q-head:not(:has(.q-n)) { display: none; }
 .gp-row .q-item .pq-opts { display: grid; grid-template-columns: minmax(0, 1fr); }
 
-#gp-list :is(.gp-choices, .pq-opts:has([data-choice], [data-q-instant])) {
-  display: grid; grid-template-columns: minmax(0, 1fr); width: calc(100% + 18px); max-width: none;
-  gap: 1px; margin: 0 -9px;
+.gp-draft {
+  width: 100%; max-height: 32dvh; overflow: auto; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px;
+  white-space: pre-wrap;
 }
-#gp-list :where(.gp-choice, .pq-opt[data-choice], .pq-opts:has([data-q-instant]) .pq-opt) {
-  display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-height: 48px; width: 100%;
-  padding: 6px 10px; border-radius: 11px; border: none; background: none;
+#gp-list :is(.gp-choices, .pq-opts:has([data-choice]), .q-item .pq-opts) {
+  display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; gap: 6px;
+}
+#gp-list :where(.gp-choice, .pq-opt[data-choice], .q-item .pq-opt) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-height: 44px; width: 100%;
+  padding: 7px 13px; border-radius: 11px; border: none; background: light-dark(var(--bg-2), var(--bg-3));
   font: 550 13.5px/19px var(--sans); color: var(--fg); text-align: left; overflow-wrap: anywhere;
 }
-#gp-list [aria-keyshortcuts]::before {
-  content: attr(aria-keyshortcuts); display: grid; place-items: center; flex: none; width: 24px; height: 24px;
-  border-radius: 7px; background: var(--bg-3); color: var(--fg-2); font: 500 12px/1 var(--sans);
-}
+#gp-list [data-always] { min-height: 34px; background: none; color: var(--fg-2); font-weight: 400; font-size: 13px; }
 .gp-choice b { font-weight: inherit; }
+.gp-choice > :first-child { flex: 1; min-width: 0; }
 .gp-row :is(.gp-choice small, .pq-opt .d) { display: block; color: var(--fg-2); margin: 0; font: 400 12.5px/18px var(--sans); }
-.gp-rec { margin-left: auto; padding: 0 7px; border-radius: 6px; background: var(--bg-2); color: var(--fg-2); font-size: 11.5px; flex: none; }
-#gp-list :is(.gp-choice, .pq-opt):hover:not(:disabled, [aria-pressed=true]) { background: var(--bg-2); opacity: 1; }
-.gp-choice:disabled { cursor: default; opacity: .45; }
-#gp-list :is(.gp-choice, .pq-opt)[aria-pressed=true] { background: var(--attn-soft); color: var(--fg); }
-#gp-list .gp-row:has(.gp-confirm) [aria-pressed=true]::after {
+.gp-rec { padding: 0 7px; border-radius: 6px; background: var(--bg); color: var(--fg-2); font-size: 11.5px; flex: none; }
+#gp-list :is(.gp-choice, .pq-opt):hover:not(:disabled, [aria-pressed=true]) { background: light-dark(var(--bg-3), var(--line)); opacity: 1; }
+#gp-list :is(.gp-choice, .pq-opt):disabled { cursor: default; opacity: .45; }
+#gp-list .gp-row:has(.is-picked) :is(.gp-choice, .pq-opt):not(.is-picked) { opacity: .45; }
+#gp-list :is(.gp-choice, .pq-opt):is(.is-picked, [aria-pressed=true]) { background: var(--attn-soft); color: var(--fg); opacity: 1; }
+#gp-list :is(.is-picked, [aria-pressed=true])::after {
   content: ""; flex: none; margin-left: auto; width: 5px; height: 10px;
   border: solid var(--attn); border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
-#gp-list .gp-confirm {
-  margin: 4px 9px 0 auto; padding: 8px 15px; border-radius: 10px; border: none;
+#gp-list :is([data-q-submit], [data-gp-send]) {
+  flex: none; padding: 8px 15px; border-radius: 10px; border: none;
   background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 550;
 }
-#gp-list .gp-confirm:disabled { background: var(--bg-3); color: var(--fg-3); cursor: default; opacity: 1; }
+#gp-list :is([data-q-submit], [data-gp-send]):disabled { background: var(--bg-3); color: var(--fg-3); opacity: 1; }
 .gp-write { display: flex; width: 100%; gap: 6px; }
 .gp-write input { min-width: 0; }
 .gp-row .pq-opt { min-height: 32px; border-radius: 9px; overflow-wrap: anywhere; }

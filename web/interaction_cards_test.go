@@ -172,8 +172,8 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const G = load(gc, ["globalPendingItems", "globalPendingKey", "canAnswerGlobal", "pendingKindOf", "paneQuestionGroup",
     "paneQuestionAnswers", "paneQuestionsReady", "renderPaneQuestions", "submitPaneQuestions", "pickPaneQuestion",
     "askShowing", "askQueueNote", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
-    "globalPendingContent", "globalPendingChoice", "globalPendingHeader", "globalPendingIndex", "globalPendingPick",
-    "globalPendingShortcut", "isIMEComposing", "isEditableActiveElement",
+    "globalPendingContent", "globalPendingChoice", "globalPendingHeader", "globalPendingIndex",
+    "globalPendingId", "orderGlobalPending", "pickGlobalPending", "unpickGlobalPending", "isIMEComposing", "isEditableActiveElement",
     "bindGlobalPending", "hasExternalApprovalContext", "hasExplicitExternalApproval", "askOptsHTML", "stripThreadMarkdownLine"]);
   const rows = G.globalPendingItems();
   assert.equal(rows.length, 2);
@@ -201,7 +201,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const confirmation = G.globalPendingContent(G.globalPendingItems()[0]);
   assert.match(confirmation, /data-k="enter"/);
   assert.match(confirmation, /data-k="esc"/);
-  assert.doesNotMatch(confirmation, /data-gp-send|gp-confirm/);
+  assert.doesNotMatch(confirmation, /data-gp-send/);
   gc.api = async (url, opts) => { asked.push(JSON.parse(JSON.stringify(opts.body))); };
   await G.answerPendingAsk("w", null, "", "simple", "", "typed");
   assert.equal(asked.length, 2);
@@ -218,17 +218,26 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   assert.equal(G.globalPendingIndex(["x", ...keys], "b", 1, 0), 2, "retain the request when new items arrive");
   assert.equal(G.globalPendingIndex(["a", "c"], "b", 1, 0), 1, "advance to the successor");
   assert.equal(G.globalPendingIndex(["a", "b"], "c", 2, 0), 1, "fall back to the previous page");
-  assert.equal(G.globalPendingIndex([], "c", 2, 0), -1);
+  // Places last while the sheet is open: a new request, and one whose answer failed, join at the end.
+  gc.globalPendingOrder = [];
+  const placed = (...ids) => { const l = ids.map((id) => ({ p:{ id } })); G.orderGlobalPending(l); return l.map((i) => i.p.id).join(); };
+  assert.equal(placed("a", "b", "c"), "a,b,c");
+  assert.equal(placed("new", "a", "b", "c"), "a,b,c,new");
+  assert.equal(placed("new", "b", "c"), "b,c,new");
+  assert.equal(placed("new", "a", "b", "c"), "b,c,new,a");
   // While typing an answer, a remote resolution must not hand subsequent
   // digits to a different session, even after the double-click interval.
   const draft = {tagName:"INPUT", dataset:{q:"0"}, selectionStart:1, selectionEnd:3, selectionDirection:"forward"};
   const modal = {open:true, contains:el => el === draft, close(){ this.open = false; }};
   const redraw = {
-    tx, SIDE_PAGE:false, document:{activeElement:draft}, globalPendingOpen:"old", globalPendingPage:0,
-    mainUnreadIds:() => [], renderMainUnread() {}, globalAskDrafts:new Map(), globalPendingItems:() => [{type:"answer"}], globalPendingKey:() => "new",
-    $:id => id === "#global-pending" ? modal : {classList:{toggle(){}}, setAttribute(){}}, setText(){}
+    tx, esc, SIDE_PAGE:false, document:{activeElement:draft}, globalPendingOpen:"old", globalPendingPage:0,
+    globalPendingOrder:[], globalPendingUnread:false, globalPendingPicks:new Map(), globalPendingHold:0, globalPendingDone:false,
+    mainUnreadIds:() => unread, renderMainUnread(ids) { redraw.listed = ids; }, globalAskDrafts:new Map(), globalPendingItems:() => queued, globalPendingKey:() => "new",
+    $:id => id === "#global-pending" ? modal : els[id] ||= {classList:{toggle(k, on){ this[k] = on; }}, setAttribute(){}}, setText(el, t){ el.text = t; }
   };
-  const otherSession = load(redraw, ["syncGlobalPending", "globalPendingIndex", "isEditableActiveElement"]);
+  let queued = [{type:"answer", p:{id:"e"}}], unread = [];
+  const els = {};
+  const otherSession = load(redraw, ["syncGlobalPending", "globalPendingIndex", "globalPendingId", "orderGlobalPending", "isEditableActiveElement"]);
   otherSession.syncGlobalPending();
   assert.equal(modal.open, false);
   modal.open = true;
@@ -238,13 +247,62 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   };
   const redrawnCard = {querySelector:s => s === ".q-card" ? {} : s === '.q-other[data-q="0"]' ? replacement : null};
   Object.assign(redraw, {
-    globalPendingKey:() => "old", globalPendingHeader(){}, globalPendingContent(){}, setHTML(){},
+    globalPendingKey:() => "old", globalPendingHeader(){}, globalPendingContent(){}, setHTML(el, h){ el.html = h; },
     patchKeyedList(list){ list.firstElementChild = redrawnCard; },
     renderPaneQuestions(){ redraw.document.activeElement = null; }
   });
   otherSession.syncGlobalPending();
-  assert.equal(redraw.document.activeElement, replacement, "another call must not turn typing into shortcuts");
+  assert.equal(redraw.document.activeElement, replacement, "another call keeps the typing in place");
   assert.deepEqual(replacement.range, [1, 3, "forward"]);
+
+  // The next request takes no click for a moment. A tick left on a kept row goes, unless its answer is still on the way.
+  const ticked = { disabled:false, classList:{ add(){ ticked.on = true; }, remove(){ ticked.on = false; } } };
+  Object.assign(redraw, { performance:{now:() => 800}, prefersReducedMotion:() => true, globalPendingOpen:"gone", globalPendingPicks:new Map([["old", "[data-k]"]]) });
+  Object.assign(els["#gp-context"], { lastElementChild:{} });
+  redrawnCard.querySelector = (s) => s === "[data-k]" || s === ".is-picked" && ticked.on ? ticked : null;
+  ticked.on = true;
+  otherSession.syncGlobalPending();
+  assert.deepEqual([redraw.globalPendingOpen, redraw.globalPendingReadyAt, ticked.on], ["old", 1100, false]);
+  ticked.disabled = true;
+  otherSession.syncGlobalPending();
+  assert.equal(ticked.on, true);
+
+  // The sheet leaves with its last request, unread or not. The bubble has a last word only for an answer given here.
+  const bubble = els["#gp-button"], leave = (pick) => {
+    Object.assign(redraw, { globalPendingPicks:new Map(pick && [[pick, ""]]), globalPendingDone:false });
+    modal.open = true;
+    queued = [];
+    otherSession.syncGlobalPending();
+    return [modal.open, bubble.hidden, bubble.disabled];
+  };
+  unread = ["u"];
+  assert.deepEqual(leave(null), [false, true, true], "answered elsewhere: gone at once");
+  assert.deepEqual(leave("other"), [false, true, true]);
+  bubble.offsetParent = null;
+  assert.deepEqual(leave("old"), [false, true, true], "no bubble in the folded sidebar");
+  delete bubble.offsetParent;
+  assert.deepEqual(leave("old"), [false, false, true]);
+  assert.equal(els["#gp-summary"].text, "都处理好啦");
+  otherSession.syncGlobalPending();
+  assert.equal(bubble.hidden, false, "until it has folded away");
+  queued = [{type:"answer", p:{id:"e"}}];
+  otherSession.syncGlobalPending();
+  assert.deepEqual([bubble.hidden, bubble.disabled, bubble.classList["is-done"]], [false, false, false], "a failed answer brings it back");
+  redraw.globalPendingHold = 1;
+  queued = [];
+  otherSession.syncGlobalPending();
+  assert.equal(bubble.disabled, false, "nothing moves while an answer's tick shows");
+  redraw.globalPendingHold = 0;
+  // The unread list is a sheet of its own: no requests in it, and gone once all is read.
+  queued = [{type:"answer", p:{id:"e"}}];
+  Object.assign(redraw, { globalPendingUnread:true, globalPendingPicks:new Map() });
+  modal.open = true;
+  otherSession.syncGlobalPending();
+  assert.deepEqual([modal.open, els["#gp-foot"].hidden, els["#gp-read"].hidden, redraw.listed], [true, true, false, ["u"]]);
+  assert.match(els["#gp-info"].html, /主对话未读 · 1/);
+  unread = [];
+  otherSession.syncGlobalPending();
+  assert.equal(modal.open, false);
   const missing = G.globalPendingHeader({ ...rows[0], v:null, pane:"w@other" });
   assert.match(missing, /w@other/);
   assert.doesNotMatch(missing, /Calico|本机/);
@@ -258,12 +316,14 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const unloaded = G.globalPendingContent(opt);
   assert.match(unloaded, /data-opt="A &#38; B" disabled/);
   assert.match(unloaded, /请前往原会话处理/);
-  assert.doesNotMatch(unloaded, /aria-keyshortcuts|gp-confirm/);
   report = { role:"calico", options:opt.p.options, text:"### 方案\n" + "长报告\n".repeat(500) + "**清理哪些集群？**" };
   const decision = G.globalPendingContent(opt);
   assert.match(decision, />清理哪些集群？</);
   assert.match(decision, /data-opt="A &#38; B"><span><b>A &#38; B<\/b>.*gp-rec">推荐.*暂缓/s);
-  assert.doesNotMatch(decision, /长报告|###|\*\*|gp-confirm/);
+  assert.doesNotMatch(decision, /长报告|###|\*\*/);
+  // What one tap sends out shows above the choices.
+  gc.markdownToChatPlainText = (t) => t.replace(/[#*]/g, "");
+  assert.match(G.globalPendingContent({ ...opt, type:"approve" }), /gp-draft">\s*方案\n长报告[\s\S]*gp-choices/);
   opt.p.topic = "清理计划";
   assert.match(G.globalPendingContent(opt), />清理计划</, "use the topic even when the last line asks a question");
   report.text = "复杂报告";
@@ -282,10 +342,8 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   }
   report.options = ["已变更"];
   assert.match(G.globalPendingContent(opt), /data-opt="A &#38; B" disabled/);
-  assert.doesNotMatch(G.globalPendingContent(opt), /aria-keyshortcuts|gp-confirm/);
 
-  // 7. Click through the global queue. An ordinary option replies verbatim,
-  // but a main-chat approval or tool choice must wait for confirmation.
+  // 7. Click through the global queue: one tap sends any choice, verbatim.
   const original = "合并提单（保留配置文件）（推荐）";
   opt.p.options = report.options = [original, "run(a, b)"];
   gc.activeTodo = () => [opt.p];
@@ -296,24 +354,24 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   assert.equal(buttons.match(/gp-rec/g).length, 1);
   const replies = [];
   const listeners = {};
-  const submit = { disabled:true, dataset:{}, matches:(s) => s === ".gp-confirm" || s === ".reply-opt" };
-  const option = { dataset:{opt:original}, matches:(s) => s === ".reply-opt", setAttribute:(k,v) => option[k]=v };
-  const row = { querySelector:(s) => s === ".gp-confirm" ? submit : option["aria-pressed"] === "true" ? option : null };
+  const option = { dataset:{opt:original}, matches:(s) => s === ".reply-opt", classList:{ add(){ option.ticked = true; }, remove(){ option.ticked = false; } } };
+  const row = { querySelector:() => null };
   const click = (button, event = {}) => listeners.click({...event, target:{ closest(s) {
     if (s === ".gp-row") return row;
     if (s === "button") return button;
     if (!button) return s.includes(".gp-context summary") ? this : null;
     return s.split(", ").some((sel) => button.matches(sel)) ? button : null;
   }}});
-  const steps = [], hits = [];
+  const steps = [], notes = [], sheet = {open:true}, timers = [];
   gc.document = {};
   gc.performance = {now:() => 800};
-  gc.globalPendingReadyAt = 0;
-  gc.$ = (id) => ({open:true, addEventListener(k, fn) {
+  Object.assign(gc, { globalAskDrafts:new Map(), globalPendingReadyAt:0, globalPendingHold:0, globalPendingPicks:new Map(), clearTimeout() {}, setTimeout(fn) { timers.push(fn); return 1; } });
+  gc.$ = (id) => ({get open() { return sheet.open; }, style:{setProperty() {}}, showModal() {}, addEventListener(k, fn) {
     listeners[id === "#gp-list" ? k : id + k] = fn;
-  }, querySelector(s) { return {click:() => hits.push(s)}; }});
-  gc.syncGlobalPending = (step) => steps.push(step);
-  gc.setText = () => {};
+  }});
+  gc.syncGlobalPending = (step) => step && steps.push(step);
+  gc.setText = (el, t) => t && notes.push(t);
+  const settle = () => timers.splice(0).forEach((fn) => fn());
   gc.handleQuickOptionClick = (ev, opts) => {
     assert.ok(opts.fromQueue);
     replies.push(ev.target.closest("button").dataset.opt);
@@ -324,28 +382,23 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
     gc.globalPendingOpen = row._sideKey = G.globalPendingKey(item);
     return G.globalPendingContent(item);
   };
-  assert.match(showRow(), /aria-keyshortcuts="1".*aria-keyshortcuts="2"/s);
-  assert.equal(G.globalPendingShortcut(9), "");
+  showRow();
   const keydown = (key, extra = {}) => listeners["#global-pendingkeydown"]({
     key, target:{}, preventDefault(){}, stopPropagation(){}, ...extra
   });
   for (const extra of [{repeat:true}, {isComposing:true}, {keyCode:229}, {ctrlKey:true}, {metaKey:true},
     {altKey:true}, {shiftKey:true}, {target:{tagName:"INPUT"}}, {target:{isContentEditable:true}}]) {
-    keydown("1", extra);
     keydown("ArrowLeft", extra);
   }
   keydown("ArrowRight");
   keydown("2");
   assert.deepEqual(steps, [1]);
-  assert.deepEqual(hits, ['[aria-keyshortcuts="2"]']);
   const tap = {detail:1, timeStamp:100, clientX:109, clientY:733};
   listeners["#gp-nextclick"](tap);
   await click(option, {...tap, timeStamp:170, clientX:115});
   assert.deepEqual(replies, [], "a second tap where the queue switched cannot answer the new request");
   gc.globalPendingReadyAt = 900;
-  keydown("1");
   await click(option, {...tap, timeStamp:440, clientY:630});
-  assert.equal(hits.length, 1);
   assert.equal(replies.length, 0, "a live replacement cannot take the preceding click");
   gc.globalPendingReadyAt = 0;
   listeners["#gp-contextclick"]({...tap, timeStamp:500});
@@ -353,50 +406,97 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   assert.deepEqual(replies, [], "collapsing the report can move an option under a second tap");
   await click(option, {...tap, timeStamp:580, clientY:661});
   assert.deepEqual(replies, [original]);
+  assert.ok(option.ticked);
+  await click(option);
+  assert.equal(replies.length, 1, "one answer while its tick shows");
+  settle();
   report.approval_action = "feishu_reply";
   await click(option);
-  assert.doesNotMatch(showRow(), /aria-keyshortcuts/);
-  assert.match(showRow(), /aria-pressed="false".*gp-confirm reply-opt" disabled/);
+  assert.equal(replies.length, 1, "a button drawn before the approval was known answers nothing");
+  showRow();
+  assert.equal(G.globalPendingItems()[0].type, "approve");
   await click(option);
-  assert.deepEqual(replies, [original]);
-  await click(submit);
   assert.deepEqual(replies, [original, original]);
+  settle();
+
+  // An answer that did not get there says so where it is seen: in the sheet, or beside it once that is gone.
+  const send = gc.handleQuickOptionClick;
+  gc.toast = (t) => notes.push("toast " + t);
+  gc.handleQuickOptionClick = async () => { throw new Error("断了"); };
+  await click(option);
+  assert.deepEqual([notes.pop(), option.ticked, gc.globalPendingPicks.has(row._sideKey), gc.globalPendingHold], ["断了", false, false, 0]);
+  gc.handleQuickOptionClick = async () => { sheet.open = false; throw new Error("断了"); };
+  await click(option);
+  assert.equal(notes.pop(), "toast 断了");
+  sheet.open = true;
+  // One that fails late takes back its own answer and the bubble's word, not the tick of the one shown now.
+  Object.assign(gc, { globalPendingOpen:"b", globalPendingHold:7, globalPendingDone:true, globalPendingPicks:new Map([["a", ""], ["b", ""]]) });
+  G.unpickGlobalPending("a", option);
+  assert.deepEqual([[...gc.globalPendingPicks.keys()].join(), gc.globalPendingHold, gc.globalPendingDone], ["b", 7, false]);
+  gc.globalPendingHold = 0;
+  gc.handleQuickOptionClick = send;
+  timers.length = 0;
 
   delete report.approval_action;
   report.re = {entry:"older", who:"Calico"};
-  assert.match(showRow(), /gp-confirm/);
-  assert.equal(G.globalPendingItems()[0].type, "answer", "an unloaded reference is not a known approval");
-  await click(option);
-  assert.equal(replies.length, 2);
-  const older = {id:"older", role:"calico"};
-  gc.allKnownEntries = () => [report, older];
-  await click(submit);
-  assert.equal(replies.length, 2, "an old confirmation cannot answer after the parent loads");
-  assert.match(showRow(), /aria-keyshortcuts="1"/);
-  older.approval_action = "feishu_reply";
-  assert.equal(G.globalPendingItems()[0].type, "approve");
+  gc.allKnownEntries = () => [report, {id:"older", role:"calico", approval_action:"feishu_reply"}];
+  assert.equal(G.globalPendingItems()[0].type, "approve", "the message it quotes asks for leave");
   gc.allKnownEntries = () => [report];
-  report.re.who = "你";
-  assert.match(showRow(), /aria-keyshortcuts="1"/);
 
+  // Leave for good reads last. Its button still names the choice the dialog has there.
   gc.activeTodo = () => [entry];
-  entry.ask = { id:"file", call:{kind:"write", note:"⚠ Timeout in 1:36"}, choices:[{act:"once", label:"允许"}] };
+  entry.ask = { id:"file", call:{kind:"write", note:"⚠ Timeout in 1:36"}, choices:[{act:"allow", label:"允许"}, {act:"always", label:"以后都允许"}, {act:"refuse", label:"拒绝"}] };
   gc.askChoiceSaid = (c) => c.label;
   gc.askSending.clear();
-  submit.disabled = true;
-  option.dataset = {choice:"0"};
-  option["aria-pressed"] = "false";
   const beforeTick = showRow();
-  assert.doesNotMatch(beforeTick, /aria-keyshortcuts/);
-  assert.match(beforeTick, /⚠ Timeout<.*gp-confirm" disabled/);
-  await click(option);
-  assert.equal(asked.length, 3);
+  assert.deepEqual([...beforeTick.matchAll(/data-choice="(\d)"( data-always)?/g)].map((m) => m[1] + (m[2] || "")), ["0", "2", "1 data-always"]);
+  assert.match(beforeTick, /⚠ Timeout</);
   entry.ask.call.note = "⚠ Timeout in 1:35";
   const afterTick = G.globalPendingItems()[0];
   assert.equal(G.globalPendingKey(afterTick), row._sideKey);
-  assert.equal(G.globalPendingContent(afterTick), beforeTick, "the ticking clock cannot reset an approval");
-  await click(submit);
-  assert.deepEqual(asked[3], {pane:"w", id:"file", choice:0});
+  assert.equal(G.globalPendingContent(afterTick), beforeTick, "the ticking clock does not redraw it");
+  option.dataset = {choice:"2"};
+  option.matches = (s) => s === "[data-choice]";
+  gc.api = async (_, opts) => { asked.push(JSON.parse(JSON.stringify(opts.body))); return {ok:true}; };
+  await click(option);
+  assert.deepEqual(asked[3], {pane:"w", id:"file", choice:2});
+  assert.equal(gc.globalPendingPicks.get(row._sideKey), '[data-choice="2"]');
+  settle();
+  gc.api = async () => { throw new Error("断了"); };
+  gc.askSending.clear();
+  await click(option);
+  assert.deepEqual([notes.pop(), gc.globalPendingPicks.has(row._sideKey), gc.globalPendingHold], ["断了", false, 0]);
+  gc.api = async () => ({ code:"unconfirmed", error:"还没确认" });
+  gc.askSending.clear();
+  await click(option);
+  assert.equal(gc.globalPendingPicks.has(row._sideKey), true, "sent, not yet seen in its terminal");
+  settle();
+
+  // A check is settled by its button.
+  gc.activeTodo = () => [{ id:"report", kind:"check", summary:"整理好了" }];
+  const settled = [];
+  gc.dismissPending = async (id) => settled.push(id);
+  showRow();
+  option.dataset = {};
+  option.matches = (s) => s === "[data-gp-check]";
+  await click(option);
+  assert.deepEqual([settled, option.ticked], [["report"], true]);
+  settle();
+  gc.dismissPending = async () => false;
+  await click(option);
+  assert.deepEqual([option.ticked, gc.globalPendingPicks.has(row._sideKey), gc.globalPendingHold], [false, false, 0]);
+
+  // The unread count opens the unread list, the bubble the queue, the rail whichever there is.
+  Object.assign(gc, { patchKeyedList() {}, globalPendingDone:true });
+  listeners["#gp-buttonanimationend"]();
+  assert.equal(gc.globalPendingDone, false, "the bubble's last word ends with its fold");
+  const lists = (id) => { listeners[id + "click"]({ currentTarget:{ id:id.slice(1), getBoundingClientRect:() => ({ bottom:0 }) } }); return gc.globalPendingUnread; };
+  assert.deepEqual(["#nav-pending", "#gp-button", "#gp-rail"].map(lists), [true, false, false]);
+  gc.activeTodo = () => [];
+  gc.state.agents = [];
+  assert.equal(lists("#gp-rail"), true);
+  gc.activeTodo = () => [entry];
+  gc.state.agents = [worker, qPane];
 
   // A queue's single ordinary question sends on a fresh click only. The
   // composer's previous selection and a custom answer both stay drafts.
@@ -408,9 +508,9 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   gc.syncGlobalPending = () => G.renderPaneQuestions(qPane, queue);
   G.pickPaneQuestion(qCard.g, 0, 0);
   gc.syncGlobalPending();
-  assert.match(queue.innerHTML, /data-q-opt="1"[^>]*data-q-instant aria-keyshortcuts="2"/);
+  assert.match(queue.innerHTML, /data-q-opt="1"[^>]*data-q-instant/);
   assert.doesNotMatch(queue.innerHTML, /data-q-submit|data-q-opt="-1"[^>]*data-q-instant/);
-  const select = (j, event) => click({dataset:{q:"0", qOpt:String(j)}, closest:() => queue,
+  const select = (j, event) => click({dataset:{q:"0", qOpt:String(j)}, classList:{ remove() {} }, closest:() => queue,
     matches:(s) => s === "[data-q-opt]" || (j >= 0 ? s.includes("[data-q-instant]") : s === '[data-q-opt="-1"]')}, event);
   await select(-1, {...tap, timeStamp:1000});
   assert.match(queue.innerHTML, /q-other.*data-q-submit disabled/);
@@ -418,6 +518,13 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   assert.equal(qSent.length, 0, "opening Other cannot turn a double tap into an answer");
   await select(1);
   assert.deepEqual(qSent, [{call:"call_1", interaction:"call", answers:[{index:0, answer:"保留"}]}]);
+  const api = gc.api;
+  gc.qSends.delete(qCard.g.key);
+  gc.api = async () => { sheet.open = false; throw new Error("断了"); };
+  await select(1);
+  assert.deepEqual([notes.pop(), gc.globalPendingPicks.has(row._sideKey)], ["toast 断了", false], "its card is out of sight");
+  Object.assign(gc, { api });
+  sheet.open = true;
   gc.qSends.delete(qCard.g.key); // the stale row itself must stop this click, even without the send hold
   qPane.questions[0].secret = true;
   await select(0);
@@ -425,7 +532,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   for (const qs of [qPane.questions, [{...qPane.questions[0], secret:false}, {...qPane.questions[0], index:1}]]) {
     G.renderPaneQuestions({...qPane, questions:qs}, queue);
     assert.match(queue.innerHTML, /data-q-submit/);
-    assert.doesNotMatch(queue.innerHTML, /data-q-instant|aria-keyshortcuts/);
+    assert.doesNotMatch(queue.innerHTML, /data-q-instant/);
   }
 
   gc.hubs = [{ key: "linked" }];

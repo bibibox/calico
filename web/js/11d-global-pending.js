@@ -7,14 +7,10 @@
       const kind = pendingKindOf(p);
       const call = a?.call && { ...a.call, note: askQueueNote(a.call.note) };
       const entry = kind === "opt" && findChatEntryById(p.id);
-      const history = entry && allKnownEntries(), re = entry?.re;
       const approval = kind === "ask" ? call || a?.choices?.some((c) => c.act)
-        : entry && hasExternalApprovalContext(entry, history);
+        : entry && hasExternalApprovalContext(entry, allKnownEntries());
       const type = approval ? "approve" : kind === "check" ? "check" : "answer";
-      // Only "你" identifies the user's own entry. Another quote outside
-      // loaded history may carry an approval, even if this entry does not.
-      const unresolved = re?.entry && re.who !== "你" && !history.some((e) => e.id === re.entry);
-      return { p, v, pane, kind, type, call, needsConfirm: !!(approval || unresolved) };
+      return { p, v, pane, kind, type, call };
     });
     for (const v of state.agents || []) {
       const pane = v.pane_id;
@@ -26,11 +22,24 @@
   }
 
   // Bind every answer to the displayed options, run and showing.
-  function globalPendingKey({ p, v, pane, g, kind, type, call, needsConfirm }) {
+  function globalPendingKey({ p, v, pane, g, kind, type, call }) {
     const a = p?.ask;
-    return JSON.stringify([kind, type, needsConfirm, pane, v?.hub, v?.machine, v?.binding, v?.sid, v?.session, p?.id,
+    return JSON.stringify([kind, type, pane, v?.hub, v?.machine, v?.binding, v?.sid, v?.session, p?.id,
       a ? [a.key || a.id, askShowing(a), a.question, a.choices, a.freeform, a.in_session, a.sign_in, call] :
       g ? [g.key, g.group.map((q) => [q.index, q.title, q.options, q.details, q.secret])] : [p?.topic, p?.summary, p?.options]]);
+  }
+
+  // The same request, whatever else about it changes: its place in the sheet.
+  function globalPendingId({ p, pane, g }) {
+    const a = p?.ask;
+    return g?.key || (a ? `${p.id}|${askShowing(a) || a.key || a.id}` : p?.id || pane);
+  }
+  // Requests keep their places while the sheet is open, so a new one joins at the end.
+  function orderGlobalPending(items) {
+    const at = new Map(globalPendingOrder.map((id, i) => [id, i]));
+    const rank = (item) => at.get(globalPendingId(item)) ?? at.size;
+    items.sort((a, b) => rank(a) - rank(b));
+    globalPendingOrder = items.map(globalPendingId);
   }
 
   function canAnswerGlobal({ p, v, g, kind }) {
@@ -48,23 +57,18 @@
       && (kind === "check" || p.options?.length && JSON.stringify(p.options) === JSON.stringify(e.options)));
   }
 
-  function globalPendingShortcut(index) {
-    return index < 9 ? ` aria-keyshortcuts="${index + 1}"` : "";
-  }
-
   // The first option leads just as in the chat. Split only a trailing note
   // for display; the pick still carries the complete, untouched label.
-  function globalPendingChoice(opt, index, needsConfirm, can) {
+  function globalPendingChoice(opt, index, can) {
     const label = index ? opt : opt.replace(/\s*[（(]\s*(?:推荐|recommended)\s*[）)]$/i, "") || opt;
     const parts = label.match(/^(.+?)(?:\s*（([^()（）]+)）|\s+\(([^()（）]+)\))$/);
     const copy = parts ? `<b>${esc(parts[1])}</b><small>${esc(parts[2] || parts[3])}</small>` : `<b>${esc(label)}</b>`;
     const badge = index ? "" : `<span class="gp-rec">${esc(tx("common.recommended", "推荐"))}</span>`;
-    return `<button type="button" class="gp-choice${needsConfirm ? "" : " reply-opt"}"${can && !needsConfirm ? globalPendingShortcut(index) : ""} data-opt="${esc(opt)}"${needsConfirm ? ' aria-pressed="false"' : ""}${can ? "" : " disabled"}><span>${copy}</span>${badge}</button>`;
+    return `<button type="button" class="gp-choice reply-opt" data-opt="${esc(opt)}"${can ? "" : " disabled"}><span>${copy}</span>${badge}</button>`;
   }
 
   function globalPendingContent(item) {
-    const { p, v, pane, kind, needsConfirm } = item, can = canAnswerGlobal(item);
-    const confirm = needsConfirm && can ? `<button type="button" class="gp-confirm${kind === "opt" ? " reply-opt" : ""}" disabled>${esc(tx("gp.send", "确认提交"))}</button>` : "";
+    const { p, v, pane, kind } = item, can = canAnswerGlobal(item);
     const fallback = `<small>${esc(tx("gp.inSession", "请前往原会话处理"))}</small>`;
     if (kind === "questions") {
       return can ? '<div class="q-card"></div>' : `<div>${esc(v.questions[0].title)}</div>${fallback}`;
@@ -76,14 +80,15 @@
       const text = `<div class="gp-prompt">${esc(q)}</div><div class="ctx">${askBodyHTML(blocks)}</div>`;
       if (!can) return text + fallback;
       const sending = (askSending.get(`${pane}|${askShowing(a) || a.id || ""}`) || 0) > Date.now();
-      const options = askOptsHTML(a, { off: sending, numbered: !needsConfirm }) + confirm;
+      const options = askOptsHTML(a, { off: sending, alwaysLast: true });
       if (a.freeform !== true) return text + options;
       const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
       const dis = sending ? " disabled" : "";
       return text + options + `<div class="gp-write"><input class="q-other" autocomplete="off" placeholder="${esc(ph)}" aria-label="${esc(ph)}"${dis}><button type="button" class="pq-opt" data-gp-send${dis}>${esc(tx("calico.askSend", "发送"))}</button></div>`;
     }
     // The Hub supplies a short plain summary. The report can be many pages
-    // long, so keep it below the choices and convert it only on expansion.
+    // long, so keep it below the choices and convert it only on expansion,
+    // unless a tap sends it out: that shows first.
     const entry = findChatEntryById(p.id);
     const text = entry?.text?.trimEnd() || "";
     const line = text.slice(text.lastIndexOf("\n") + 1);
@@ -97,9 +102,11 @@
         || (kind === "check" ? tx("gp.waitCheck", "有一项等你确认") : tx("gp.waitAnswer", "有个问题等你回复"));
     const prompt = `<div class="gp-prompt">${esc(title)}</div>`;
     if (kind === "check") return prompt + (can
-      ? `<button type="button" class="pq-opt" data-gp-check>${esc(tx("calico.markHandled", "标为已处理"))}</button>` : fallback);
-    const options = (p.options || []).map((o, i) => globalPendingChoice(o, i, needsConfirm, can)).join("");
-    return prompt + `<div class="gp-choices reply-opts" data-entry="${esc(p.id)}">${options}${can ? confirm : fallback}</div>`;
+      ? `<div class="gp-choices"><button type="button" class="gp-choice" data-gp-check><b>${esc(tx("calico.markHandled", "标为已处理"))}</b></button></div>` : fallback);
+    const draft = item.type === "approve" ? markdownToChatPlainText(text).trim() : "";
+    const options = (p.options || []).map((o, i) => globalPendingChoice(o, i, can)).join("");
+    return prompt + (draft && draft !== title ? `<div class="gp-draft">${esc(draft)}</div>` : "")
+      + `<div class="gp-choices reply-opts" data-entry="${esc(p.id)}">${options}${can ? "" : fallback}</div>`;
   }
 
   function globalPendingHeader(item) {
@@ -113,7 +120,12 @@
       <div><strong>${esc(who)}</strong><small title="${esc(meta)}">${esc(meta)}</small></div>`;
   }
 
-  let globalPendingOpen = null, globalPendingPage = 0, globalPendingReadyAt = 0;
+  let globalPendingOpen = null, globalPendingPage = 0, globalPendingReadyAt = 0, globalPendingOrder = [];
+  // Unread: the sheet lists the main chat's unread instead of the queue. Hold: the timer
+  // while an answer's tick shows. Done: the bubble says all is done.
+  let globalPendingUnread = false, globalPendingHold = 0, globalPendingDone = false;
+  // The answers given here to requests still in the queue: key -> its button ("" for words).
+  const globalPendingPicks = new Map();
   const globalAskDrafts = new Map();
   // Follow the current request through reorders. When it leaves, take its
   // successor (or the previous page if it was last).
@@ -126,24 +138,21 @@
   function resetGlobalPending() {
     const dlg = $("#global-pending");
     if (dlg?.open) dlg.close?.();
+    for (const id of ["#gp-list", "#gp-unread"]) patchKeyedList($(id), []);
     globalAskDrafts.clear();
     resetPaneQuestions();
   }
   function renderMainUnread(ids) {
     const host = $("#gp-unread");
     host.hidden = !ids.length;
-    const rows = [];
-    if (ids.length) rows.push(["header", `<header><strong>${esc(tx("side.mainUnread", "主对话未读"))} · ${ids.length}</strong><button type="button" data-gp-read>${esc(tx("side.readAll", "全部已读"))}</button></header>`]);
-    for (const id of ids) {
-      const e = findChatEntryById(id);
-      const text = markdownToChatPlainText(e?.text || "").trim() || tx("topic.mainAnchor", "主对话");
-      rows.push([id, `<button type="button" data-gp-entry="${esc(id)}"><span class="dot unread-done"></span><span>${esc(text.slice(0, 160))}</span></button>`]);
-    }
-    projPatch(host, rows);
+    projPatch(host, ids.map((id) => {
+      const text = markdownToChatPlainText(findChatEntryById(id)?.text || "").trim() || tx("topic.mainAnchor", "主对话");
+      return [id, `<button type="button" data-gp-entry="${esc(id)}"><span class="dot unread-done"></span><span>${esc(text.slice(0, 160))}</span></button>`];
+    }));
   }
   function syncGlobalPending(step = 0, unread = mainUnreadIds()) {
     const btn = $("#gp-button"), dlg = $("#global-pending");
-    if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE) return;
+    if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE || globalPendingHold) return;
     const items = globalPendingItems(), n = items.length;
     const approvals = items.filter((i) => i.type === "approve").length;
     const checks = items.filter((i) => i.type === "check").length, questions = n - approvals - checks;
@@ -153,7 +162,12 @@
       : tx("gp.waitAnswer", "有个问题等你回复");
     const counts = [approvals && tx("gp.approvals", "{n} 项审批", { n: approvals }), questions && tx("gp.questions", "{n} 个问题", { n: questions }),
       checks && tx("gp.checks", "{n} 项确认", { n: checks })].filter(Boolean).join(" · ");
-    btn.hidden = !n;
+    // Only the last answer given in the sheet is worth a word, and only where the bubble shows.
+    globalPendingDone = !n && (globalPendingDone || dlg.open && !globalPendingUnread && btn.offsetParent !== null
+      && globalPendingPicks.has(globalPendingOpen));
+    btn.hidden = !n && !globalPendingDone;
+    btn.disabled = !n;
+    btn.classList.toggle("is-done", globalPendingDone);
     btn.classList.toggle("has-items", n > 0);
     setText($("#gp-summary"), summary);
     const rail = $("#gp-rail");
@@ -163,43 +177,59 @@
     rail.title = [n && btn.title, unread.length && tx("side.unreadCount", "{n} 条未读", { n: unread.length })].filter(Boolean).join(" · ");
     rail.setAttribute("aria-label", rail.title);
     setText($("#gp-badge"), String(n + unread.length || ""));
+    if (dlg.open && !(globalPendingUnread ? unread.length : n)) return dlg.close?.();
     if (!dlg.open && !globalAskDrafts.size) return;
+    if (dlg.open && !globalPendingUnread) orderGlobalPending(items);
     const keys = items.map(globalPendingKey);
-    for (const key of globalAskDrafts.keys()) if (!keys.includes(key)) globalAskDrafts.delete(key);
+    for (const kept of [globalAskDrafts, globalPendingPicks]) for (const key of kept.keys()) if (!keys.includes(key)) kept.delete(key);
     if (!dlg.open) return;
-    const index = globalPendingIndex(keys, globalPendingOpen, globalPendingPage, step);
-    const item = items[index], key = keys[index] || "";
     const list = $("#gp-list"), context = $("#gp-context");
+    $("#gp-read").hidden = !globalPendingUnread;
+    $("#gp-nav").hidden = globalPendingUnread || n < 2;
+    $("#gp-foot").hidden = globalPendingUnread;
+    renderMainUnread(globalPendingUnread ? unread : []);
+    if (globalPendingUnread) {
+      setHTML($("#gp-info"), `<div><strong>${esc(tx("side.mainUnread", "主对话未读"))} · ${unread.length}</strong></div>`);
+      return;
+    }
+    const index = globalPendingIndex(keys, globalPendingOpen, globalPendingPage, step);
+    const item = items[index], key = keys[index];
     const active = document.activeElement;
     const editing = !step && dlg.contains(active) && isEditableActiveElement(active);
+    let from = 0;
     if (globalPendingOpen !== key) {
-      // Digits still being typed for a vanished draft must never answer its successor.
+      // Words still being typed for a vanished draft must never answer its successor.
       if (editing) {
         dlg.close();
         return;
       }
-      // A live update can replace an answer underneath the pointer.
-      globalPendingReadyAt = globalPendingOpen !== null && !step ? performance.now() + 300 : 0;
+      // The next request can put an answer underneath the pointer.
+      globalPendingReadyAt = globalPendingOpen !== null ? performance.now() + 300 : 0;
+      if (globalPendingOpen !== null && !prefersReducedMotion()) from = dlg.offsetHeight;
       globalPendingOpen = key;
       $("#gp-body").scrollTop = 0;
       context.open = false;
       setText(context.lastElementChild, "");
       setText($("#gp-status"), "");
     }
-    globalPendingPage = Math.max(0, index);
-    $("#gp-nav").hidden = n < 2;
-    setText($("#gp-total"), n ? `${index + 1} / ${n}` : "");
-    setHTML($("#gp-info"), item ? globalPendingHeader(item) : "");
-    renderMainUnread(unread);
-    $("#gp-empty").hidden = !!n || !!unread.length;
-    $("#gp-foot").hidden = !n;
-    if (!item) { patchKeyedList(list, []); return; }
+    globalPendingPage = index;
+    setText($("#gp-total"), `${index + 1} / ${n}`);
+    setHTML($("#gp-info"), globalPendingHeader(item));
     const html = `<section class="gp-row"><div class="pq-row-body is-full">${globalPendingContent(item)}</div></section>`;
     patchKeyedList(list, [{ key, sig: html, html }]);
     const row = list.firstElementChild, box = row.querySelector(".q-card");
     const text = (item.kind === "opt" || item.kind === "check") && findChatEntryById(item.p.id)?.text?.trimEnd();
-    context.hidden = !text || (text.length <= 60 && text === row.querySelector(".gp-prompt")?.textContent);
+    context.hidden = !text || item.type === "approve" || (text.length <= 60 && text === row.querySelector(".gp-prompt")?.textContent);
     if (box) renderPaneQuestions(item.v, box);
+    // Until the Hub moves past an answered dialog, its buttons are off and the answer keeps its tick.
+    row.querySelector(".is-picked")?.classList.remove("is-picked");
+    const picked = globalPendingPicks.get(key) && row.querySelector(globalPendingPicks.get(key));
+    if (picked?.disabled) picked.classList.add("is-picked");
+    if (from) {
+      const t = { duration: 200, easing: "cubic-bezier(.3, 0, .2, 1)" };
+      dlg.animate([{ height: from + "px" }, { height: dlg.offsetHeight + "px" }], t);
+      row.animate([{ opacity: 0, transform: `translateX(${step < 0 ? -10 : 10}px)` }, {}], t);
+    }
     const input = row.querySelector(".gp-write input");
     if (input && !input.value) input.value = globalAskDrafts.get(globalPendingOpen) || "";
     // A new call in the same pane redraws the question count and its input.
@@ -222,16 +252,23 @@
     if (location.hash !== hash) location.hash = hash;
   }
 
-  // Approval picks live only on this rendering of this request. Replacing a
-  // row or closing the sheet clears the choice along with the buttons.
-  function globalPendingPick(row, button, item) {
-    if (!item.needsConfirm || button.matches("[data-gp-send]")) return button;
-    const selected = row.querySelector('[aria-pressed="true"]');
-    if (button.matches(".gp-confirm")) return selected;
-    selected?.setAttribute("aria-pressed", "false");
-    button.setAttribute("aria-pressed", "true");
-    row.querySelector(".gp-confirm").disabled = false;
-    return null;
+  // An answer goes out at once; its tick shows a moment before the sheet moves on.
+  function pickGlobalPending(key, b) {
+    const attr = ["choice", "k"].find((k) => b.dataset[k] != null);
+    globalPendingPicks.set(key, attr ? `[data-${attr}="${b.dataset[attr]}"]` : "");
+    b.classList.add("is-picked");
+    globalPendingHold = setTimeout(() => { globalPendingHold = 0; syncGlobalPending(); }, 260);
+  }
+  // It did not get there: nothing was settled here. Another one's tick stays.
+  function unpickGlobalPending(key, b) {
+    globalPendingPicks.delete(key);
+    globalPendingDone = false;
+    b.classList.remove("is-picked");
+    if (globalPendingOpen === key) {
+      clearTimeout(globalPendingHold);
+      globalPendingHold = 0;
+    }
+    syncGlobalPending();
   }
 
   function bindGlobalPending() {
@@ -243,8 +280,14 @@
     const rememberTap = (e) => { opener = e.detail && { x: e.clientX, y: e.clientY, at: e.timeStamp }; };
     const open = (e) => {
       rememberTap(e);
+      clearTimeout(globalPendingHold);
+      globalPendingHold = globalPendingPage = 0;
       globalPendingOpen = null;
-      globalPendingPage = 0;
+      globalPendingOrder = [];
+      globalPendingPicks.clear();
+      setText($("#gp-status"), "");
+      globalPendingUnread = e.currentTarget.id === "nav-pending" || !globalPendingItems().length;
+      patchKeyedList(list, []);
       const anchor = e.currentTarget.getBoundingClientRect();
       dlg.style.setProperty("--gp-top", (e.currentTarget.id === "gp-rail" ? 16 : anchor.bottom + 8) + "px");
       dlg.showModal();
@@ -258,12 +301,10 @@
     $("#gp-button").addEventListener("click", open);
     $("#gp-rail").addEventListener("click", open);
     $("#nav-pending").addEventListener("click", open);
+    // The bubble's last word has folded away, or its sidebar has.
+    for (const end of ["animationend", "animationcancel"]) $("#gp-button").addEventListener(end, () => { globalPendingDone = false; syncGlobalPending(); });
+    $("#gp-read").addEventListener("click", () => { markAllTopicsRead(); syncGlobalPending(); });
     $("#gp-unread").addEventListener("click", (e) => {
-      if (e.target.closest("[data-gp-read]")) {
-        markAllTopicsRead();
-        syncGlobalPending();
-        return;
-      }
       const id = e.target.closest("[data-gp-entry]")?.dataset.gpEntry;
       if (!id) return;
       dlg.close();
@@ -291,13 +332,9 @@
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         syncGlobalPending(e.key === "ArrowLeft" ? -1 : 1);
-      } else if (/^[1-9]$/.test(e.key) && performance.now() >= globalPendingReadyAt) {
-        const choice = list.querySelector(`[aria-keyshortcuts="${e.key}"]`);
-        if (choice) { e.preventDefault(); choice.click(); }
       }
     });
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener("close", () => { if (!dlg.open) { patchKeyedList(list, []); projPatch($("#gp-unread"), []); } });
     context.addEventListener("click", rememberTap);
     context.addEventListener("toggle", () => {
       if (!context.open) return;
@@ -312,7 +349,7 @@
     });
     list.addEventListener("click", async (e) => {
       const row = e.target.closest(".gp-row"), b = e.target.closest("button");
-      if (!row || b?.disabled || !dlg.open) return;
+      if (!row || b?.disabled || !dlg.open || globalPendingHold) return;
       if (e.detail && e.timeStamp < globalPendingReadyAt) return;
       if (opener && e.detail && e.timeStamp - opener.at < 300 && Math.hypot(e.clientX - opener.x, e.clientY - opener.y) <= 16) return;
       if (!b) return;
@@ -325,26 +362,37 @@
       if (globalPendingOpen !== key) return;
       if (b.matches("[data-ask-full]")) { row.querySelector(".pq-row-body").classList.toggle("is-full"); return; }
       if (!canAnswerGlobal(item)) { syncGlobalPending(); return; }
-      const pick = globalPendingPick(row, b, item);
-      if (!pick) return;
       const { g, p, pane, kind } = item;
       if (g) {
         const box = b.closest(".q-card");
         if (box?._key !== g.key) return;
         if (b.matches("[data-q-opt]")) pickPaneQuestion(g, +b.dataset.q, +b.dataset.qOpt, box);
-        if (b.matches("[data-q-submit], [data-q-instant]")) submitPaneQuestions(g);
+        if (b.matches("[data-q-submit], [data-q-instant]")) {
+          globalPendingPicks.set(key, "");
+          const failed = await submitPaneQuestions(g);
+          if (!failed) return;
+          unpickGlobalPending(key, b);
+          if (!dlg.open || globalPendingOpen !== key) toast(failed, "attn"); // else its card says so
+        }
       } else if (kind === "ask") {
         const text = b.matches("[data-gp-send]") ? row.querySelector(".gp-write input").value.trim() : "";
-        const r = await answerPendingAsk(pane, pick.dataset.choice ?? null, pick.dataset.k || "", p.ask.key || p.ask.id, askShowing(p.ask), text);
+        if (text) globalPendingPicks.set(key, "");
+        else if (!b.matches("[data-gp-send]")) pickGlobalPending(key, b);
+        const r = await answerPendingAsk(pane, b.dataset.choice ?? null, b.dataset.k || "", p.ask.key || p.ask.id, askShowing(p.ask), text);
         if (r?.ok) globalAskDrafts.delete(key);
+        if (!r || r.error && r.code !== "unconfirmed") unpickGlobalPending(key, b); // unconfirmed: sent, its terminal has yet to show it
         if (r?.error && globalPendingOpen === key) setText(status, r.error);
       } else if (b.matches("[data-gp-check]")) {
-        await dismissPending(p.id);
+        pickGlobalPending(key, b);
+        if (await dismissPending(p.id) === false) unpickGlobalPending(key, b);
       } else if (b.matches(".reply-opt")) {
-        if (!p.options.includes(pick.dataset.opt)) return;
-        b.dataset.opt = pick.dataset.opt;
+        if (!p.options.includes(b.dataset.opt)) return;
+        pickGlobalPending(key, b);
         try { await handleQuickOptionClick(e, { fromQueue: true }); }
-        catch (err) { if (globalPendingOpen === key) setText(status, err.message); else toast(err.message, "attn"); }
+        catch (err) {
+          unpickGlobalPending(key, b);
+          if (dlg.open && globalPendingOpen === key) setText(status, err.message); else toast(err.message, "attn");
+        }
         syncGlobalPending();
       }
     });

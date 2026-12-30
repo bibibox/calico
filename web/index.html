@@ -168,6 +168,7 @@
       <button type="button" id="gp-button" aria-haspopup="dialog" aria-controls="global-pending" hidden>
         <span id="gp-summary"></span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        <svg class="gp-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
       </button>
       <details id="worker-group" open hidden>
         <summary class="ps-ot">
@@ -300,12 +301,12 @@
         <span id="gp-total"></span>
         <button type="button" class="icon-btn" id="gp-next" aria-keyshortcuts="ArrowRight" data-i18n-aria="gp.next" aria-label="下一件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
+      <button type="button" id="gp-read" data-i18n="side.readAll" hidden>全部已读</button>
       <button type="button" class="icon-btn" id="gp-close" data-i18n-aria="common.close" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div id="gp-body">
       <div id="gp-list"></div>
       <section id="gp-unread" hidden></section>
-      <p id="gp-empty" hidden><img src="/calico-nap.svg" alt=""><strong data-i18n="gp.done">已全部处理</strong></p>
     </div>
     <div id="gp-status" role="status"></div>
     <footer id="gp-foot" hidden>

@@ -205,8 +205,8 @@
     const items = g.group.map((q) => {
       const opts = Array.isArray(q.options) ? q.options : [];
       const p = picks[q.index], other = !opts.length || p?.opt === -1;
-      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${quick ? " data-q-instant" + globalPendingShortcut(j) : ""}${dis}><span>${esc(o)}${q.details?.[j] ? `<span class="d">${esc(q.details[j])}</span>` : ""}</span></button>`).join("")
-        + (opts.length ? `<button type="button" class="pq-opt is-ghost" data-q="${q.index}" data-q-opt="-1" aria-pressed="${other}"${quick ? globalPendingShortcut(opts.length) : ""}${dis}>${esc(tx("detail.qOther", "其他…"))}</button>` : "");
+      const btns = opts.map((o, j) => `<button type="button" class="pq-opt" data-q="${q.index}" data-q-opt="${j}" aria-pressed="${p?.opt === j}"${quick ? " data-q-instant" : ""}${dis}><span>${esc(o)}${q.details?.[j] ? `<span class="d">${esc(q.details[j])}</span>` : ""}</span></button>`).join("")
+        + (opts.length ? `<button type="button" class="pq-opt is-ghost" data-q="${q.index}" data-q-opt="-1" aria-pressed="${other}"${dis}>${esc(tx("detail.qOther", "其他…"))}</button>` : "");
       const input = other ? `<input type="${q.secret ? "password" : "text"}" class="q-other" data-q="${q.index}" placeholder="${esc(tx("detail.qOtherPh", "写下你的回答"))}"${dis}>` : "";
       return `<div class="q-item"><div class="q-title">${esc(q.title)}</div>${btns ? `<div class="pq-opts">${btns}</div>` : ""}${input}</div>`;
     }).join("");
@@ -220,6 +220,7 @@
     box.querySelectorAll(".q-other").forEach((el) => { el.value = picks[+el.dataset.q]?.text || ""; });
     box.hidden = false;
   }
+  // Says why it did not get there, if so; its card shows the same.
   async function submitPaneQuestions(g) {
     const v = find(g.pane), peer = v?.hub && rowHub(v);
     if (paneQuestionGroup(v, true)?.key !== g.key || peer === false) return;
@@ -232,15 +233,17 @@
     };
     qSends.set(g.key, { st: "sending", until: Date.now() + Q_HOLD_MS });
     redraw();
+    let failed = "";
     try {
       const pane = peer ? bareId(g.pane, v.hub) : g.pane;
       const r = await api(paneURL(pane, "questions"), { local: true, peer, timeout: 20000, body: { call: g.call, ...(g.it && { interaction: g.it }), answers } });
       // Recorded: gone with the next state. Typed but not recorded yet: held like the Hub holds it.
       qSends.set(g.key, { st: "sent", msg: r?.ok ? tx("detail.qSent", "已送达") : r?.error || "", until: Date.now() + Q_HOLD_MS });
     } catch (err) {
-      qSends.set(g.key, { st: "error", msg: err.message });
+      qSends.set(g.key, { st: "error", msg: failed = err.message });
     }
     redraw();
+    return failed;
   }
   // Question index takes option j, or -1 to write one in; picking again changes it, and nothing is sent.
   function pickPaneQuestion(g, index, j, queueBox = null) {
