@@ -202,10 +202,10 @@ const bindComposer = (form, input, send, machine, opts) => {
 };
 // As bindComposer submits: beforeSend, then (files done: uploads, a gap the test may fill) send; a throw puts the draft
 // back and calls onError, unless its draft is gone meanwhile.
-const submit = (text, uploads = null) => {
+const submit = (text, uploads = null, files = []) => {
   const c = bound.opts.beforeSend();
   if (c === false) return Promise.resolve("refused");
-  bound.opts.onSubmit(c, text, []);
+  bound.opts.onSubmit(c, text, files);
   const go = () => bound.send(text, c).then(() => "sent", (e) => {
     if (bound.opts.gone(c)) return "gone";
     if (!e.delivery || e.delivery === "rejected") bound.opts.onError(c, c.key, e);
@@ -314,8 +314,8 @@ assert(preparedClaude.warm && preparedClaude.kind === "claude" && preparedClaude
 // The first send: once, early for a local Claude Code, the contract body; locked while it starts.
 const glides = [], sentFrom = {};
 els["#nc-composer .cbox"] = { getBoundingClientRect: () => sentFrom };
-ncGlide = (box) => glides.push([box, view]);
-let p = submit("修一下登录");
+ncGlide = (box, hasFiles) => glides.push([box, view, hasFiles]);
+let p = submit("修一下登录", null, [{ name: "shot.png", uploading: true }]);
 await tick();
 assert(starts() === 1 && calls.early[0].url === "/api/super/project-sessions/new" && calls.early[0].opts.local === true && calls.early[0].opts.echo === true, "one early start on this hub, its first message shown at once");
 assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "high", permission: "bypassPermissions", warm: preparedClaude.warm, prompt: "修一下登录" }), "contract body");
@@ -326,6 +326,7 @@ assert(await p === "sent", "sent");
 assert(JSON.stringify(noted) === JSON.stringify([["w1:p1", "s1"]]), "its pane is the conversation the answer names");
 assert(location.hash === "#/p/" + encodeURIComponent("w1:p1") && calls.route === 2 && !calls.putBack.length && calls.sessions === 1, "on to the session");
 assert(glides.length === 1 && glides[0][0] === sentFrom && glides[0][1] === "pane", "one move, from the box as it was sent, once the chat shows");
+assert(glides[0][2] === true, "a file still going up counts");
 assert(!launchStubs.has(localPane) && !ncTurns.has(localPane) && calls.rekey[0] === "p:" + localPane && calls.rekey[1] === "sid:s1", "follow-up draft moved once");
 calls.early[0].opts.onLast({ sent: true }, current, "sid:s1");
 assert(ncOpening(current, { binding: "run1" })?.msg.text === "修一下登录" && !ncOpening(current, { binding: "run2" }), "only the intended run can show the first turn");
@@ -340,6 +341,7 @@ change("nc-project", "p1");
 change("nc-cwd", "~/elsewhere");
 change("nc-cwd", "~/app");
 p = submit("看看");
+assert(glides.at(-1)[2] === false, "no files, the text flies");
 await tick();
 assert(calls.early.at(-1).body.cwd === "~/app", "a project directory typed as ~/app goes as typed");
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));

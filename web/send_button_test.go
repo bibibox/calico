@@ -115,6 +115,7 @@ const MutationObserver = class { constructor(f) { swapped = f; } observe() {} di
 const el = (left, top, width, height) => ({ classList: new Set(), moves: [], getBoundingClientRect: () => ({ left, top, width, height, bottom: top + height }),
   animate(k, o) { const a = { start: k[0], ms: o.duration, startTime: null, cancel() { this.gone = true; } }; this.moves.push(a); return a; } });
 Set.prototype.contains = Set.prototype.has;
+Set.prototype.toggle = function (c, on) { return on ? this.add(c) : this.delete(c); };
 const fade = { animationName: "nc-in", startTime: 99 }, spin = { animationName: "spin", startTime: 99 };
 const box = el(356, 767, 819, 90), bar = el(), form = el(), page = { "#composer": form, "#detail": el(), "#v-new": el(), "#thread": el() };
 page["#thread"].getAnimations = () => [fade, spin];
@@ -138,6 +139,11 @@ assert.deepEqual([bubble.moves[0].start.translate, bubble.moves[0].startTime], [
 assert.deepEqual([fade.startTime, spin.startTime], [7, 99], "what fades in with it goes on too");
 form.moves[0].onfinish();
 assert.equal(swapped, null);
+form.moves = []; bubble = el(912, 90, 250, 40);
+ncGlide(from, true); frame(); swapped();
+assert.deepEqual([form.moves.length, bubble.moves.length, page["#thread"].classList.has("with-files")], [1, 0, true], "a message whose files are still going up fades in, its box glides");
+ncGlide(from, false);
+assert.equal(page["#thread"].classList.has("with-files"), false, "the next chat's text flies again");
 form.moves = []; bubble = null;
 ncGlide(from); frame();
 bubble = el(912, 410, 250, 40); swapped();

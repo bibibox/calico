@@ -686,6 +686,22 @@ function createHarness() {
   assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "Calico's own pane");
 }
 
+// Sent while its image was still going up: the bubble takes it once it is there, its text the same.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setState({ agents: [{ pane_id: "p1", sid: "s1", status: "working", kind: "claude", is_agent: true, binding: "a", actions: { read: true } }] });
+  H.T.setView("pane", "p1");
+  const opening = { msg: { kind: "user", turn_id: "opening", text: "check this", started_at: 1000 }, sid: "s1", binding: "a" };
+  H.T.ncTurns.set("p1", opening);
+  H.T.resetChat();
+  assert.match(el.innerHTML, /check this/);
+  assert.doesNotMatch(el.innerHTML, /data-img/);
+  opening.msg = { ...opening.msg, text: "check this\n\n附件：\n/tmp/one.png" };
+  H.T.drawThread([]);
+  assert.match(el.innerHTML, /data-img="\/tmp\/one.png"/);
+  assert.equal(el.innerHTML.split("check this").length, 2, "one bubble");
+}
+
 // A process may fail after naming its pane. A follow-up draft must never be typed into
 // the shell left behind, including when an agent appeared briefly between the two lines.
 {

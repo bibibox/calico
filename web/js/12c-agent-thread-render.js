@@ -1843,6 +1843,7 @@
         }
         if (curChild !== cursor) moveKeyedRow(curTurn, curChild, cursor);
         else cursor = cursor.nextElementSibling;
+        const sameLine = !ak || curChild.dataset?.anchorKey === ak; // its files too, which the prompt key leaves out
         if (curChild.dataset && nextChild.dataset) {
           if (k) curChild.dataset.segKey = k;
           if (ak) curChild.dataset.anchorKey = ak;
@@ -1851,7 +1852,7 @@
         if (k === "u") {
           const curPk = curChild.dataset?.promptKey || curChild.querySelector?.("[data-prompt-key]")?.dataset?.promptKey || "";
           const nextPk = nextChild.dataset?.promptKey || nextChild.querySelector?.("[data-prompt-key]")?.dataset?.promptKey || "";
-          if (curPk && curPk === nextPk) {
+          if (curPk && curPk === nextPk && sameLine) {
             const curFold = curChild.classList?.contains?.("is-task-fold") ? curChild : curChild.querySelector?.(".msg.user.is-task-fold");
             const nextFold = nextChild.classList?.contains?.("is-task-fold") ? nextChild : nextChild.querySelector?.(".msg.user.is-task-fold");
             if (curFold && nextFold) {

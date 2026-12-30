@@ -584,7 +584,7 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 #detail.is-arriving, #detail.is-arriving :is(.d-head, .viewer) { background: none; }
 #detail.is-arriving > .viewer { z-index: 1; }
 #detail.is-arriving :is(.cbox, .fs-body, .fs-dot) { transition: none; }
-#detail.is-arriving :is(.d-head > *, .sess-card, .run-line, .session-env, .cm-placeholder, .msg-acts, .wd-prompt-toggle, .mine-group, .msg.user.is-media-only),
+#detail.is-arriving :is(.d-head > *, .sess-card, .run-line, .session-env, .cm-placeholder, .msg-acts, .wd-prompt-toggle, .mine-group, .msg.user.is-media-only, .with-files .turn > .msg.user),
 #detail.is-arriving .msg.user::after, #detail.is-arriving .wd-prompt-clip::after { animation: nc-in .26s .14s ease-out backwards; }
 @keyframes nc-in { from { opacity: 0; } }
 
