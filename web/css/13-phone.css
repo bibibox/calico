@@ -88,7 +88,7 @@
   .tabs button { min-height: 36px; }
   #side-toggle-btn { display: none; }
   #nav-pending { min-width: 24px; line-height: 24px; }
-  #proj-side-head { padding-top: 0; }
+  #worker-group, #proj-side-head { padding-top: 0; }
   #proj-side-head .proj-search input { font-size: 16px; }
   #proj-side-head .ps-pins { max-height: 21dvh; }
   #proj-side-head .square, #proj-side-tree .square, .ps-toggle { width: 34px; height: 38px; }

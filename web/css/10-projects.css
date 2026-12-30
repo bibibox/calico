@@ -1,6 +1,7 @@
-/* Project scope, search, pinned sessions and shortcuts stay above the scrollable list. */
+/* 喵小弟, pinned sessions, search, project scope and shortcuts stay above the scrollable list. */
 .side-scroll > :is(#live-group, #recent-group) { display: none; }
-#proj-side-head { flex: none; padding: 6px 10px 0; color: var(--fg-3); font: 12px/1.4 var(--sans); }
+#worker-group, #proj-side-head { flex: none; padding: 6px 10px 0; color: var(--fg-3); font: 12px/1.4 var(--sans); }
+#worker-group:not([hidden]) + #proj-side-head { padding-top: 12px; }
 #proj-side-head :is(button, input) { font-family: inherit; }
 .local-top, .ps-chips, .ps-quick, .ps-ot { display: flex; gap: 4px; align-items: center; }
 .local-top, .ps-ot { padding: 0 3px 0 8px; min-height: 33px; gap: 7px; }
@@ -25,7 +26,16 @@
   font: 500 11px/17px var(--sans); color: var(--fg-3); background: var(--st-tint-strong);
 }
 .ps-ot svg { color: var(--attn); width: 16px; height: 16px; }
-.ps-pins { max-height: min(25dvh, 218px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ps-pins, #worker-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.ps-pins { max-height: min(25dvh, 218px); }
+/* 喵小弟: 加班喵's heading, folding; a line under its icon ties its rows to it. */
+#worker-group > summary { padding-right: 13px; border-radius: 8px; list-style: none; cursor: pointer; }
+#worker-group > summary::-webkit-details-marker { display: none; }
+#worker-group > summary:hover { background: var(--st-tint); }
+#worker-count { margin-right: auto; }
+#worker-need { padding: 2px 7px 3px; font: 500 11.5px/14px var(--sans); background: var(--attn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attn) 16%, transparent); }
+#worker-list { max-height: min(20dvh, 165px); margin-left: 15px; padding-left: 6px; border-left: 1px solid var(--line-2); }
+#worker-list .worker-link.active { background: var(--st-tint-strong); color: var(--fg); }
 .ps-pins + .local-top { margin-top: 12px; }
 .ps-quick { padding: 0 2px; gap: 2px; min-height: 35px; }
 .ps-quick [data-ps-a="s"] {

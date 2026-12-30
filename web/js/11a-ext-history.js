@@ -1834,7 +1834,7 @@
     // gmSnap(nodeMap.values()) also runs before any DOM mutation in renderSessions.
     patchKeyedList(liveBox, liveItems, 2);
     setText($("#live-count"), liveCountText);
-    // 喵小弟 sits above both views' lists: how many, and how many wait on you (pinned first: a question or an unread error).
+    // 喵小弟 sits above 加班喵: how many, and how many wait on you (pinned first: a question or an unread error).
     const wantWorkerHid = !workerItems.length, workerNeed = g.workers.filter((a) => sidePin(a) < 2).length, needEl = $("#worker-need");
     if (workerGroup.hidden && !wantWorkerHid) workerGroup.open = true;
     if (workerGroup.hidden !== wantWorkerHid) workerGroup.hidden = wantWorkerHid;

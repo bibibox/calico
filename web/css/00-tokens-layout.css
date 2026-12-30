@@ -1783,8 +1783,8 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 .group summary { cursor: pointer; }
 .group summary::-webkit-details-marker { display: none; }
 .group summary h2 { padding: 0; display: inline; }
-:is(#worker-group, #live-group) > summary { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; transition: background .12s, color .12s; }
-:is(#worker-group, #live-group) > summary:hover { background: var(--bg-3); color: var(--fg-2); }
+#live-group > summary { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; transition: background .12s, color .12s; }
+#live-group > summary:hover { background: var(--bg-3); color: var(--fg-2); }
 :is(#worker-group, #live-group) > summary::after {
   content: ""; flex: none; width: 5.5px; height: 5.5px;
   border: solid currentColor; border-width: 0 1.4px 1.4px 0;
@@ -1797,19 +1797,6 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 @media (pointer: coarse) {
   :is(#worker-group, #live-group) > summary, .more-row { min-height: 44px; }
 }
-/* 喵小弟 shares the project sidebar's single-line session rows. */
-#worker-group { min-width: 0; margin-bottom: 1px; }
-#worker-group > summary { gap: 8px; min-height: 32px; padding-right: 15px; font-size: 13px; color: var(--fg-2); list-style: none; cursor: pointer; }
-#worker-group > summary::-webkit-details-marker { display: none; }
-#worker-group > summary:hover { background: var(--st-tint); color: var(--fg); }
-#worker-group > summary .nav-ico-lite { flex: none; width: 26px; height: 20px; display: grid; place-items: center; color: var(--fg-3); }
-#worker-group > summary .nav-ico-lite svg { width: 16px; height: 16px; }
-#worker-group > summary .name { flex: 1; min-width: 0; }
-#worker-group > summary .count { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-#worker-group > summary .count-pill { margin-right: 4px; padding: 2px 7px 3px; font: 500 11.5px/14px var(--sans); background: var(--attn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--attn) 16%, transparent); }
-#worker-list { margin: 0 2px 3px 22px; padding-left: 9px; border-left: 1px solid var(--line-2); max-height: min(27vh, 210px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-#worker-list .worker-link { height: 30px; padding: 0 11px 0 9px; border-radius: 7px; }
-#worker-list .worker-link.active { background: var(--st-tint-strong); color: var(--fg); }
 .count { font-weight: 500; margin-left: 4px; }
 .count:empty { display: none; }
 .list { list-style: none; margin: 0; padding: 0; }
