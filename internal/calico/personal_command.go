@@ -34,6 +34,12 @@ func (s *Server) personalCommand(w http.ResponseWriter, r *http.Request, action 
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/fork", t.ID, input, s.forkPane)
 	case "side":
 		s.startSideChat(w, r, t, input)
+	case "rename":
+		if s.sideChatOrigin(p.Kind, p.Session, "") != nil {
+			unavailableCommand(w)
+			return
+		}
+		s.renamePersonal(w, r, *p, input)
 	case "model":
 		var in struct {
 			Model, Effort, Permission string

@@ -133,7 +133,7 @@ func TestSideChat(t *testing.T) {
 		t.Fatalf("asked %q, want %q", sent[1], want)
 	}
 	o := s.sideChatOrigin("claude", fork, "")
-	if o == nil || o.Session != paneRigNative || o.Side != "Why is that?" {
+	if o == nil || o.Session != paneRigNative || o.Side != "Why is that?" || o.Name != o.Side {
 		t.Fatalf("its source: %+v", o)
 	}
 
@@ -182,6 +182,9 @@ func TestSideChat(t *testing.T) {
 	r.mu.Unlock()
 	if code, says, sent := r.do("model", own, map[string]any{"model": "opus", "permission": "auto"}); code != 400 || len(sent) != 0 {
 		t.Fatalf("another mode: %d %q, sent %q", code, says, sent)
+	}
+	if code, says, sent := r.do("rename", own, map[string]any{"title": "新名字"}); code != 409 || !strings.Contains(says, "action_unavailable") || len(sent) != 0 {
+		t.Fatalf("another name: %d %q, sent %q", code, says, sent)
 	}
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	for _, m := range []map[string]any{

@@ -16,6 +16,13 @@ func inputBoxScreen(lines ...string) string {
 	return "⏺ 好的\n\n❯\u00a0更早的一条消息\n" + rule + "\n" + strings.Join(lines, "\n") + "\n" + rule + "\n  ? for shortcuts"
 }
 
+// namedBoxScreen is inputBoxScreen in a session Claude Code shows the name of.
+func namedBoxScreen(top string, lines ...string) string {
+	s := inputBoxScreen(lines...)
+	i := strings.Index(s, "\x1b[0m\x1b[38;2;128;128;128m") + len("\x1b[0m\x1b[38;2;128;128;128m")
+	return s[:i] + strings.Replace(s[i:], strings.Repeat("─", 40), top, 1)
+}
+
 func TestPromptBox(t *testing.T) {
 	for _, tc := range []struct {
 		name, screen, typed, dim string
@@ -28,6 +35,9 @@ func TestPromptBox(t *testing.T) {
 		{"typed in a colour, cursor at its start", inputBoxScreen("❯\u00a0\x1b[0m\x1b[7m/\x1b[0m\x1b[38;2;87;105;247mclear\x1b[0m"), "/clear", "", true},
 		{"claude suggestion taken in", inputBoxScreen("❯\u00a0修吧，历史记录那块也一起处理"), "修吧，历史记录那块也一起处理", "", true},
 		{"several lines", inputBoxScreen("❯\u00a0第一行", "  第二行", ""), "第一行\n第二行", "", true},
+		{"a named session's", namedBoxScreen("──────── 忙碌时改的名字 with ─ English ─", "❯\u00a0写到一半"), "写到一半", "", true},
+		{"a name that leaves no rule", namedBoxScreen(" "+strings.Repeat("长", 58)+" ─", "❯\u00a0写到一半"), "写到一半", "", true},
+		{"a name cut short", namedBoxScreen("─ "+strings.Repeat("长", 57)+"… ─", "❯\u00a0"), "", "", true},
 		{"codex placeholder", inputBoxScreen("\x1b[0m\x1b[1m›\x1b[0m \x1b[0m\x1b[2mAsk Codex to do anything\x1b[0m"), "", "Ask Codex to do anything", true},
 		{"codex typed in color", inputBoxScreen("\x1b[0m\x1b[1m›\x1b[0m \x1b[38;2;200;200;200m修吧\x1b[0m"), "修吧", "", true},
 		{"codex menu, no box", "  Hooks need review\n› 1. Review hooks\n  2. Trust all and continue", "", "", false},

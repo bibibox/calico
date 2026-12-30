@@ -205,6 +205,25 @@ func (s *Server) endedTarget(t commandTarget) *Ended {
 	return h
 }
 
+// restingEnded is the ended session t names, to change as its actions allow
+// while nothing here runs it; else nil, the refusal answered.
+func (s *Server) restingEnded(w http.ResponseWriter, t commandTarget, allow func(*sessionActions) bool) *Ended {
+	h := s.endedTarget(t)
+	if h == nil {
+		rejectCommand(w)
+		return nil
+	}
+	if h.Actions == nil || !allow(h.Actions) {
+		unavailableCommand(w)
+		return nil
+	}
+	if pane, _ := s.sessionWriter(h.SID, ""); pane != "" || s.personalByID(personalID(h.SID)) != nil {
+		rejectCommand(w)
+		return nil
+	}
+	return h
+}
+
 // sessionWriter is a pane but exceptPane on record sid now, and its binding:
 // one its agent is listed in, or a launch (a takeover's, an early one's)
 // attached before any list shows its agent, not missed since; "" for none.

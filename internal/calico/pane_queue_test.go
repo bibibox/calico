@@ -19,6 +19,7 @@ func TestSendNowKeys(t *testing.T) {
 	for _, c := range []struct{ name, kind, screen, want string }{
 		{"claude", "claude", "❯ hi\n  ⎿ \u00a0Queued · ctrl+enter to send now\n✽ Coalescing… (10s)" + testRule + "❯\u00a0" + testRule, "[ctrl+enter]"},
 		{"claude, two chords", "claude", "❯ hi\n  ⎿  Queued · ctrl+x ctrl+s to send now\n✽ Coalescing… (10s)\n  ⎿ \u00a0Tip: x" + testRule + "❯\u00a0" + testRule, "[ctrl+x ctrl+s]"},
+		{"claude, a named session", "claude", "❯ hi\n  ⎿ \u00a0Queued · ctrl+enter to send now\n✽ Coalescing… (10s)\n──────── 它的名字 ─\n❯\u00a0" + testRule, "[ctrl+enter]"},
 		{"claude, none waiting", "claude", "✽ Coalescing… (10s)" + testRule + "❯\u00a0" + testRule, "[]"},
 		{"claude, quoted", "claude", "❯ hi\n  ⎿  Queued · ctrl+enter to send now" + testRule + "❯ x" + testRule + "⏺ That is its screen.\n✽ Coalescing…" + testRule + "❯ " + testRule, "[]"},
 		{"codex", "codex", "• Working (17s • esc to interrupt)\n\n" + offer + "  ↳ one\n    two\n" + testRule + "› " + testRule, "[esc]"},

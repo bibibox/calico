@@ -38,7 +38,8 @@ type paneRig struct {
 	screen    string // what every pane shows
 	cwd       string // where the Claude Code runs, at rest unless busy
 	busy      bool
-	exited    bool // no agent process is left in a pane
+	exited    bool   // no agent process is left in a pane
+	title     string // the Claude Code's, which /rename sets
 	startErr  *HerdrError
 	onRun     func(starts bool) // an agent started, or its workspace closed, under mu
 	onKeys    func(keys string) // a pane took keys, under mu
@@ -80,6 +81,7 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1]}
 		if id == r.claude {
 			v["agent"], v["agent_session"] = cmp.Or(r.kind, "claude"), map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
+			v["terminal_title_stripped"] = r.title
 			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
 		}
 		return v
@@ -113,6 +115,9 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 			return nil, r.promptErr, false
 		}
 		r.sent = append(r.sent, fmt.Sprintf("prompt %v %v", p["target"], p["text"]))
+		if name, ok := strings.CutPrefix(fmt.Sprint(p["text"]), "/rename "); ok && !r.exited {
+			r.title = name
+		}
 	case "pane.send_text":
 		r.sent = append(r.sent, fmt.Sprintf("text %s %v", id, p["text"]))
 	case "pane.send_keys":

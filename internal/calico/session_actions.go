@@ -30,6 +30,7 @@ type sessionActions struct {
 	Answer    bool `json:"answer,omitempty"`    // a local Codex's open questions are answered here (codex_questions.go)
 	Approve   bool `json:"approve,omitempty"`   // its terminal dialogs are answered here (superAskAnswer)
 	Fork      bool `json:"fork,omitempty"`      // a message forks it (forkPane)
+	Rename    bool `json:"rename,omitempty"`    // its title is edited (session_title.go)
 	Suggest   bool `json:"suggest,omitempty"`   // the next-line suggestion (paneSuggestion)
 	Echo      bool `json:"echo,omitempty"`      // a sent message shows at once, until its transcript line lands
 	Early     bool `json:"early,omitempty"`     // reopened with a first message, its pane opens first (launchEarly)
@@ -115,8 +116,8 @@ var echoKindRe = regexp.MustCompile(`(?i)^(?:codex|claude)(?:$|[-_])`)
 // conversation (else it is terminal-only). A personal session (not a worker's,
 // the router's or Dream's) adds its reminder, a local Codex its questions, and
 // a local Claude Code or Codex this Hub started, not by a custom command,
-// forks and changes model (forkSource), and permission mode unless a side
-// chat. A stale pane only reads.
+// forks and changes model (forkSource), and permission mode and title unless a
+// side chat. A stale pane only reads.
 func paneActions(f paneFacts) *sessionActions {
 	if f.stale {
 		return sessionActions{Read: f.agent && f.readable}.ptr()
@@ -138,7 +139,7 @@ func paneActions(f paneFacts) *sessionActions {
 	case a.Fork:
 		a.Model = modelReopen
 	}
-	if a.Fork && !f.side {
+	if a.Rename = a.Fork && !f.side; a.Rename {
 		a.Permissions = launchPermissionIDs()[f.kind]
 	}
 	a.Remind = personal && remindable(f.kind, f.session, f.machine)
@@ -248,8 +249,9 @@ func setExternalActions(e *External) { e.Actions = externalActions(e) }
 // reminder may name it.
 func endedActions(h *Ended, personal bool) *sessionActions {
 	a := sessionActions{Read: h.Session != "", Resume: resumeArgs(h.Kind, h.Session)}
-	a.Fork = personal && h.CalicoBorn && h.Machine == "" && h.Reason != "fork" &&
-		(h.Kind == "claude" || h.Kind == "codex") && isForkUUID(h.Session) && h.Cwd != ""
+	mine := personal && h.CalicoBorn && h.Machine == "" && (h.Kind == "claude" || h.Kind == "codex") && isForkUUID(h.Session)
+	a.Fork = mine && h.Reason != "fork" && h.Cwd != ""
+	a.Rename = mine && h.ForkedFrom == nil // a side chat goes by its question
 	if a.Resume != nil {
 		k := canonicalSessionKind(h.Kind)
 		if h.Reason == "off_duty" && h.Machine == "" && slices.Contains(agentKinds, k) {

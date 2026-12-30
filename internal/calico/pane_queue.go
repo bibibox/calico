@@ -32,7 +32,7 @@ func sendNowKeys(kind, screen string) []string {
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(screen, "\r", ""), "\u00a0", " "), "\n")
 	var rules []int
 	for i, l := range lines {
-		if isRuleLine(l) {
+		if isBoxTop(l) {
 			rules = append(rules, i)
 		}
 	}

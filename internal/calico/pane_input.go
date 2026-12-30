@@ -17,6 +17,7 @@ import (
 //	  more lines
 //	──────────
 //
+// The upper one has the name of a Claude Code session given one (isBoxTop).
 // Dim text in it is not input: Claude Code's next-line suggestion, or a
 // placeholder; some themes of Claude Code draw it grey instead. A prompt Calico
 // pastes in lands after whatever is typed there, and the chat view never shows
@@ -37,7 +38,7 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 	start := -1
 	for i := 1; i < len(lines); i++ {
 		p := stripANSI(lines[i])
-		if (strings.HasPrefix(p, "❯\u00a0") || strings.HasPrefix(p, "› ")) && isRuleLine(stripANSI(lines[i-1])) {
+		if (strings.HasPrefix(p, "❯\u00a0") || strings.HasPrefix(p, "› ")) && isBoxTop(stripANSI(lines[i-1])) {
 			start = i
 		}
 	}
@@ -66,6 +67,14 @@ func isRuleLine(plain string) bool {
 	t := strings.TrimSpace(plain)
 	return utf8.RuneCountInString(t) >= 10 && strings.Trim(t, "─") == ""
 }
+
+// boxNameRe: "──────── its name ─", less of the rule the longer the name, down
+// to none.
+var boxNameRe = regexp.MustCompile(`^─* \S.* ─+ *$`)
+
+// isBoxTop: plain may be the rule over an input box, which Claude Code writes a
+// named session's name in.
+func isBoxTop(plain string) bool { return isRuleLine(plain) || boxNameRe.MatchString(plain) }
 
 // splitDim splits a line's text by whether it is drawn dim (SGR 2) or, where
 // grey says it counts, grey.

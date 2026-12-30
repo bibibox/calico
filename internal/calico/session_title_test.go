@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,21 @@ func TestForkTitle(t *testing.T) {
 			t.Errorf("a fork of %q: %q, want %q", c.from, got, c.want)
 		}
 		taken[got] = true
+	}
+}
+
+// Forks made side by side get a name each; a failed one gives its back.
+func TestForkNameHeld(t *testing.T) {
+	isolateForkOrigins(t)
+	s := newTestAPIHub(t, "hub").srv
+	a, done := s.forkName("排查登录")
+	b, done2 := s.forkName("排查登录（分叉）")
+	done()
+	c, done3 := s.forkName("排查登录")
+	done2()
+	done3()
+	if a != "排查登录（分叉）" || b != "排查登录（分叉 2）" || c != a {
+		t.Fatalf("%q, %q beside it, then %q", a, b, c)
 	}
 }
 
@@ -131,5 +147,142 @@ func TestCodexForkIsNamed(t *testing.T) {
 	}
 	if o := s.forkOriginOf("codex", fork); o == nil || o.Title != "排查异常" {
 		t.Fatalf("its source: %+v", o)
+	}
+
+	// Renamed before its first message, the new one is not titled by it.
+	i := slices.IndexFunc(s.personalList(), func(p personalRun) bool { return p.Session == fresh })
+	p := s.personalList()[i]
+	rename := func() (int, map[string]any) {
+		return postSessionCommand(h, "rename", map[string]any{"id": personalID(p.SID), "sid": p.SID, "binding": p.Binding, "machine": ""}, map[string]any{"title": " 我起的  名字 "})
+	}
+	side := *s.forkOriginOf("codex", fork)
+	side.Side = "why?"
+	s.recordForkOrigin("codex", fresh, "", &side)
+	if code, v := rename(); code != 409 || v["code"] != "action_unavailable" {
+		t.Fatalf("a side chat: %d %v", code, v)
+	}
+	side.Side = ""
+	if code, v := rename(); code != 200 {
+		t.Fatalf("rename: %d %v", code, v)
+	}
+	s.startPersonalTitle(p, "第一条消息")
+	mu.Lock()
+	name := names[fresh]
+	mu.Unlock()
+	if now := s.personalByID(personalID(p.SID)); name != "我起的 名字" || s.personalTitle(*now) != name || now.TitleOnSend {
+		t.Fatalf("renamed %q in Codex, %+v here", name, now)
+	}
+}
+
+// A running Claude Code is renamed by its own command, typed only where that
+// can go wrong nowhere, and told done once its terminal shows the name.
+func TestRenameClaudePane(t *testing.T) {
+	r := newPaneRig(t)
+	defer func(d time.Duration) { renameWait = d }(renameWait)
+	renameWait = 300 * time.Millisecond
+	long := strings.Repeat("长", maxTitleRunes)
+	for _, c := range []struct {
+		why, title, screen string
+		gone               bool
+		code               int
+		says, sent         string
+	}{
+		{"at rest or at work", " 排查  登录\n失败 ", "❯\u00a0", false, 200, "", "/rename 排查 登录 失败"},
+		{"the longest", long, "❯\u00a0", false, 200, "", "/rename " + long},
+		{"too long", long + "长", "❯\u00a0", false, 400, "最多 60 个字", ""},
+		{"empty", " ", "❯\u00a0", false, 400, "不能为空", ""},
+		{"a name for none", "Claude Code", "❯\u00a0", false, 400, "当成没有名字", ""},
+		{"a path", "/usr/local/bin/x", "❯\u00a0", false, 400, "当成没有名字", ""},
+		{"cut as shown", "【急】登录", "❯\u00a0", false, 400, "文字或数字开头", ""},
+		{"an escape", "a\x1b[31mb", "❯\u00a0", false, 400, "不能用的字符", ""},
+		{"a draft in the box", "新名字", "❯\u00a0写到一半", false, 409, "写到一半", ""},
+		{"no word of it", "没生效", "❯\u00a0", true, 409, "没能确认", "/rename 没生效"},
+	} {
+		r.mu.Lock()
+		r.screen, r.exited = inputBoxScreen(c.screen), c.gone
+		r.mu.Unlock()
+		code, says, sent := r.do("rename", r.mine, map[string]any{"title": c.title})
+		if want := []string{"prompt w1:p1 " + c.sent}; code != c.code || !strings.Contains(says, c.says) || !slices.Equal(sent, want[:min(len(c.sent), 1)]) {
+			t.Errorf("%s: %d %s, sent %q", c.why, code, says, sent)
+		}
+	}
+	r.mu.Lock()
+	screens := map[string]string{
+		"a dialog":              claudeDialog("rm x", "Remove it", ""),
+		"a shell command begun": inputBoxScreen("!\u00a0echo build"),
+		"a long panel":          "  Status   Config   Usage   Stats\n\n  ⌕ Search settings…\n\n  ❯ Auto-compact                                on\n" + strings.Repeat("    Theme                                       Dark mode ›\n", 12) + "\n  ↑/↓ to navigate · space to toggle · / to search · esc to close\n",
+	}
+	r.mu.Unlock()
+	for on, screen := range screens {
+		r.mu.Lock()
+		r.screen = screen
+		r.mu.Unlock()
+		if code, says, sent := r.do("rename", r.mine, map[string]any{"title": "新名字"}); code != 409 || !strings.Contains(says, "没有停在输入框") || len(sent) != 0 {
+			t.Errorf("on %s: %d %s, sent %q", on, code, says, sent)
+		}
+	}
+	r.mu.Lock()
+	r.screen = inputBoxScreen("❯\u00a0")
+	r.mu.Unlock()
+	r.h.srv.desk.open = map[string][]*agentAsk{"w1:p1": {{}}} // its dialog not drawn yet
+	if code, says, sent := r.do("rename", r.mine, map[string]any{"title": "新名字"}); code != 409 || !strings.Contains(says, "等你确认") || len(sent) != 0 {
+		t.Errorf("a request just made: %d %s, sent %q", code, says, sent)
+	}
+	r.h.srv.desk.open = nil
+	if code, says, sent := r.do("rename", r.shell, map[string]any{"title": "新名字"}); code != 409 || len(sent) != 0 {
+		t.Errorf("a shell: %d %s, sent %q", code, says, sent)
+	}
+}
+
+// An ended Claude Code session is renamed in its log, unless it runs somewhere.
+func TestRenameHistory(t *testing.T) {
+	h, fake := sessionCommandHub(t)
+	s, cfg := h.srv, filepath.Join(h.dir, ".claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	projects := filepath.Join(cfg, "projects", "p")
+	path := sideLog(t, projects, paneRigNative, "u1 - hi", "a1 u1 hello")
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"type":"custom-title","customTi`) // cut off as it was killed
+	f.Close()
+	// Its folder may be gone since.
+	s.remember(&Ended{ID: "h1", Kind: "claude", Session: paneRigNative, Cwd: filepath.Join(h.dir, "gone"), Title: "旧名字", Label: "启动时的名字", TitleOnSend: true, CalicoBorn: true, Ended: time.Now()})
+	row := func() *Ended { return s.endedViews(s.endedSessions())[0] }
+	rename := func(title string) (int, map[string]any) {
+		return postSessionCommand(h, "rename-history", map[string]any{"id": "h1", "sid": row().SID, "machine": "", "kind": "claude", "session": paneRigNative}, map[string]any{"title": title})
+	}
+	kept := s.endedSessions()[0]
+	if code, v := rename("新名字"); code != 200 {
+		t.Fatalf("rename: %d %v", code, v)
+	}
+	if e := row(); e.Title != "新名字" || e.Label != "" || e.TitleOnSend || kept.Title != "旧名字" {
+		t.Fatalf("listed as %+v; a list read before now has %q", e, kept.Title)
+	}
+	b, _ := os.ReadFile(path)
+	if want := "\n" + `{"type":"custom-title","customTitle":"新名字","sessionId":"` + paneRigNative + `"}` + "\n"; !strings.HasSuffix(string(b), want) {
+		t.Fatalf("its log ends %q", b[max(0, len(b)-200):])
+	}
+	os.MkdirAll(filepath.Join(cfg, "sessions"), 0o755)
+	reg, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "sessionId": paneRigNative})
+	os.WriteFile(filepath.Join(cfg, "sessions", "1.json"), reg, 0o600)
+	if code, v := rename("又一个"); code != 409 || !strings.Contains(v["error"].(string), "别处运行") {
+		t.Fatalf("running elsewhere: %d %v", code, v)
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(b) || len(fake.started())+len(fake.prompted()) != 0 {
+		t.Fatal("wrote or started something")
+	}
+}
+
+// A side chat goes by its question, one no title is made of too: it takes no
+// fork's name.
+func TestSideChatKeepsItsQuestion(t *testing.T) {
+	isolateForkOrigins(t)
+	s, dir := newTestAPIHub(t, "hub").srv, t.TempDir()
+	src := &forkSrc{kind: "claude", session: paneRigNative, path: sideLog(t, dir, paneRigNative, "u1 - hi", "a1 u1 hello"), cwd: dir, title: "排查登录"}
+	const ask = "/usr/local/bin/foo 是干嘛的"
+	for _, c := range []struct{ title, side, want string }{{ask, ask, ask}, {"", "", "排查登录（分叉）"}} {
+		id, o, err := s.forkSession(t.Context(), src, nil, c.title, c.side)
+		if err != nil || o.Name != c.want || claudeTitleOf(t, dir, id) != c.want {
+			t.Fatalf("asked %q: %+v %v, want %q", c.side, o, err, c.want)
+		}
 	}
 }

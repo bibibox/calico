@@ -124,17 +124,8 @@ type forkRequest struct {
 // A history fork only launches the branch. Resolve the source from the same
 // history record as resume, under the session command lock shared with it.
 func (s *Server) forkHistory(w http.ResponseWriter, r *http.Request, t commandTarget, input json.RawMessage) {
-	h := s.endedTarget(t)
+	h := s.restingEnded(w, t, func(a *sessionActions) bool { return a.Fork })
 	if h == nil {
-		rejectCommand(w)
-		return
-	}
-	if h.Actions == nil || !h.Actions.Fork {
-		unavailableCommand(w)
-		return
-	}
-	if pane, _ := s.sessionWriter(h.SID, ""); pane != "" || s.personalByID(personalID(h.SID)) != nil {
-		rejectCommand(w)
 		return
 	}
 	var body forkRequest
@@ -363,7 +354,10 @@ func (src *forkSrc) goesBy(title string) {
 }
 
 // Both live and ended sources must be native logs under this Hub's own roots.
-func (s *Server) validForkLog(src *forkSrc) bool {
+func (s *Server) validForkLog(src *forkSrc) bool { return s.nativeLog(src) && isDir(src.cwd) }
+
+// nativeLog reads which session src's log is of, and whether it is one there.
+func (s *Server) nativeLog(src *forkSrc) bool {
 	switch src.kind {
 	case "claude":
 		if filepath.Dir(filepath.Dir(filepath.Clean(src.path))) != filepath.Join(s.claudeConfigDir(), "projects") {
@@ -380,7 +374,7 @@ func (s *Server) validForkLog(src *forkSrc) bool {
 			src.session = codexSessionID(src.path)
 		}
 	}
-	return isForkUUID(src.session) && isDir(src.cwd)
+	return isForkUUID(src.session)
 }
 
 // forkCut is the message of the chat view a fork is cut at.

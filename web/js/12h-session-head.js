@@ -42,6 +42,8 @@
     setHTML($("#" + prefix + "-engine"), kind ? engineGlyph(kind) : "");
     $("#" + prefix + "-agent").textContent = kind ? engineDisplayName(kind) : "";
     $("#" + prefix + "-full-title").textContent = $("#" + prefix + "-name").textContent;
+    env._row = row;
+    $("#" + prefix + "-rename").hidden = !!row?.hub || !actsOf(row).rename;
     if (prefix === "x") sessionStatus($("#x-state"), status, STATUS_LABEL[status]);
     env.hidden = !row || !editable;
     if (env.hidden) return;
@@ -80,7 +82,51 @@
       + (cwd ? `<button type="button" class="btn ghost small">${esc(tx("detail.copyFullPath", "复制完整路径"))}</button>` : ""));
   }
 
+  // A title is edited in place, in its session's details. The agent keeps the name (session_title.go): the header and
+  // the lists take it from there.
+  function editSessionTitle(prefix) {
+    const pop = $("#" + prefix + "-info"), head = pop.querySelector(".session-pop-title"), row = $("#" + prefix + "-env")._row;
+    const [cmd, action, was] = prefix === "d" ? [paneCmd(row), "rename", row.topic] : [histCmd(row), "rename-history", row.title];
+    const form = document.createElement("form"), name = tx("detail.renameTitle", "会话名称");
+    form.className = "session-rename";
+    form.innerHTML = `<input type="text" maxlength="60" required autocomplete="off" enterkeyhint="done" value="${esc(cleanLabel(was))}" aria-label="${esc(name)}" placeholder="${esc(name)}">`
+      + `<button type="submit" class="btn primary small">${esc(tx("common.save", "保存"))}</button><button type="button" class="btn ghost small">${esc(tx("common.cancel", "取消"))}</button>`
+      + `<p class="form-error" role="alert"></p>`;
+    const [input, save, cancel, error] = form.children;
+    const close = () => { form.remove(); head.hidden = false; };
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const to = cleanLabel(input.value);
+      if (save.disabled) return;
+      if (to === cleanLabel(was)) return close();
+      save.disabled = true;
+      error.textContent = "";
+      try {
+        await sessionCommand(cmd, action, { title: to });
+        if (form.isConnected) pop.hidePopover();
+        toast(tx("detail.renamed", "已改名为「{name}」", { name: to }));
+        if (prefix === "x") { void refreshLocalList("hist"); void loadSessions(); }
+      } catch (err) {
+        save.disabled = false;
+        if (form.isConnected) error.textContent = err.message;
+        else toast(err.message, "error");
+      }
+    });
+    cancel.addEventListener("click", close);
+    form.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault(); // the details stay open
+      close();
+      $("#" + prefix + "-rename").focus();
+    });
+    pop.addEventListener("toggle", (e) => { if (e.newState === "closed") close(); }, { once: true });
+    head.hidden = true;
+    head.after(form);
+    input.select();
+  }
+
   for (const prefix of ["d", "x"]) {
+    $("#" + prefix + "-rename")?.addEventListener("click", () => editSessionTitle(prefix));
     const env = $("#" + prefix + "-env"), location = $("#" + prefix + "-location");
     location?.addEventListener("click", async (e) => {
       if (!e.target.closest("button")) return;

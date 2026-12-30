@@ -12,7 +12,7 @@ import (
 // paneCommand runs a command on a herdr pane: prompt (its agent's chat),
 // text and keys (typed into its terminal), interrupt (Ctrl-C there), close
 // (its workspace; with archive, its session archived too: closeArchived),
-// fork, side (startSideChat) and model (changeModel). It acts only on the run
+// fork, side (startSideChat), model (changeModel) and rename (renamePane). It acts only on the run
 // t names as the pane's herdr tells it right then (livePane), never as a list
 // showed it: t's
 // workspace and terminal, under the binding the pane has once herdr answered
@@ -105,6 +105,8 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 	case "model":
 		s.changeModel(w, r, t, input)
 		s.samples.dirty()
+	case "rename":
+		s.renamePane(w, r, t.PaneID, p.kind, cmp.Or(e.native, p.told), input)
 	}
 }
 
@@ -192,6 +194,7 @@ func (s *Server) paneAllows(action string, t commandTarget, e *paneBinding, p li
 	}
 	if t.Machine == "" && (p.kind == "claude" || p.kind == "codex") {
 		f.born, f.custom = s.herdr.Born(t.PaneID), s.isCustomCommandPane(t.PaneID)
+		f.side = s.sideChatOrigin(p.kind, f.session, "") != nil
 	}
 	a := paneActions(f)
 	switch {
@@ -203,6 +206,8 @@ func (s *Server) paneAllows(action string, t commandTarget, e *paneBinding, p li
 		return e != nil && a.Fork
 	case action == "model":
 		return e != nil && a.Model != ""
+	case action == "rename":
+		return e != nil && a.Rename
 	case action == "interrupt":
 		return a.Interrupt
 	case action == "close":

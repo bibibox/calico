@@ -406,6 +406,8 @@ func TestActivityLine(t *testing.T) {
 		"✻ Osmosing… (9s · ↓ 93 tokens · thought for 2s)\n❯ ":             "Osmosing…|9s · ↓ 93 tokens · thought for 2s",
 		"✻ Thinking… (9s · ctrl+t to hide thinking)\n❯ ":                  "Thinking…|9s",
 		"✻ Osmosing… (thinking)\n❯ ":                                      "Osmosing… (thinking)|thinks",
+		// the rule over the box has the session's name in it
+		"● 读了三个文件\n\n──────────────── 排查登录（分叉） ─\n❯\u00a0\n────────────────────────────\n": "读了三个文件",
 		// a parenthetical of words stays in the text
 		"✻ Reading (src/main.go)\n❯ ": "Reading (src/main.go)",
 	}

@@ -102,7 +102,8 @@
   .session-env { margin: 0 1px -4px; gap: 4px; }
   .session-path { gap: 11px; padding-inline: 6px; }
   .session-env :is(.session-path, .ctx-ring) { height: 40px; }
-  .session-pop > button { min-height: 40px; }
+  .session-pop > button, .session-rename .btn { min-height: 40px; }
+  .session-pop-title .icon-btn { width: 40px; height: 40px; margin: -9px -8px -9px 0; }
   .ctx-parts > div, .ctx-parts summary { min-height: 40px; }
 }
 /* A phone's composers: below 16px, iOS zooms the page in on focus. A frame or window as narrow on a computer keeps their own size. */

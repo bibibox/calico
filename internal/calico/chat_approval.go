@@ -493,13 +493,7 @@ func parseApproval(screen string) Approval {
 // none of the offer's (bypassCommandChoice).
 func overBox(screen string) (over string, ok bool) {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
-	rule := func(l string) bool { // a named session's box has the name in it
-		if !strings.HasPrefix(l, "─") {
-			return false
-		}
-		_, titled := parseTitledRule(l)
-		return titled || isRuleLine(l)
-	}
+	rule := func(l string) bool { return !strings.HasPrefix(l, "  ") && isBoxTop(l) } // not one quoted
 	box := len(lines) - 1
 	for box > 2 && !(strings.HasPrefix(lines[box], "❯") && rule(lines[box-1])) {
 		box--
@@ -961,6 +955,9 @@ func activityLine(screen string) (text, meta string, thinks bool) {
 	var keep []string
 	status, statusMeta := "", ""
 	for _, l := range strings.Split(screen, "\n") {
+		if isBoxTop(l) {
+			continue
+		}
 		l = strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "│┃|"))
 		hinted := liveHint.MatchString(l)
 		m, th := "", false
