@@ -112,9 +112,15 @@
     const li = planSteps.querySelector("li.is-active");
     if (li) planSteps.scrollTop = li.offsetTop - planSteps.clientHeight / 2;
   }
+  // How it comes up: on a computer unfolded, unless I folded it there; on a phone, or a page as low as one on its side,
+  // folded, but in the turn I unfolded it in. From then on only my click changes it.
+  const planSmall = () => narrow() || matchMedia("(max-height: 500px)").matches;
+  let planTurn = "", planPeek = ""; // the turn it shows; the one I unfolded it in, there
+  const planOpens = () => (planSmall() ? planTurn === planPeek : !store.get("planFolded", false));
   planBar?.addEventListener("click", () => {
     const open = planBar.getAttribute("aria-expanded") !== "true";
-    store.set("planOpen", open);
+    if (planSmall()) planPeek = open ? planTurn : "";
+    else store.set("planFolded", !open);
     holdChatEnd();
     planBar.setAttribute("aria-expanded", String(open));
     showPlanStep();
@@ -122,10 +128,11 @@
   function syncPlan(cards) {
     if (!planBox) return;
     const state = cards?.planState || "", bar = state && planBarHTML(cards), list = state && cards.plan;
+    if (state) planTurn = cards.planTurn;
     if (planBox.dataset.state === state && planBar._html === bar && planSteps._html === list) return;
     holdChatEnd();
+    if (state && !planBox.dataset.state) planBar.setAttribute("aria-expanded", String(planOpens()));
     planBox.dataset.state = state;
-    planBar.setAttribute("aria-expanded", String(!!store.get("planOpen", false)));
     setHTML(planBar, bar);
     setHTML(planSteps, list);
     planBox.hidden = !state;
@@ -290,6 +297,7 @@
     if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
       plan.todos = cards.todos = planInHand(plan.todos);
       cards.planState = planState(plan, live);
+      cards.planTurn = current + " " + tail.id;
       cards.planLabel = plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : plan.todos.activeTitle;
       cards.plan = planCardHTML(plan, cards.planState);
     }

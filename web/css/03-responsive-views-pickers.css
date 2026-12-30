@@ -3326,7 +3326,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .plan {
   --paw: light-dark(#d9741c, #f0a052);
   margin: 4px 12px -17px; padding-bottom: 17px; border: 1px solid var(--line); border-radius: 15px 15px 0 0;
-  background: var(--bg-2); container: plan / inline-size;
+  background: var(--composer-bg, var(--bg)); container: plan / inline-size;
 }
 .plan + .cbox { position: relative; }
 .detail:not(.chat-mode) .plan { display: none; }
@@ -3374,6 +3374,7 @@ li > .plan-paw { margin-top: 1.5px; }
 .turn-plan ol { margin: 0; padding: 0; list-style: none; }
 .turn-plan li { display: flex; align-items: flex-start; gap: 11px; padding: 5.5px 0; color: var(--fg-3); }
 .turn-plan li > span { min-width: 0; }
+.turn-plan li.is-pending { color: var(--fg-2); }
 .turn-plan li.is-active { color: var(--fg); font-weight: 600; }
 .turn-plan li.is-failed { color: var(--danger-fg); }
 .turn-plan time { margin-left: auto; line-height: 20px; }

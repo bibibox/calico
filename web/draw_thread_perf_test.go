@@ -37,6 +37,7 @@ function createHarness() {
   const microtasks = [];
   const openedES = [];
   const storeMap = new Map();
+  const media = new Set(); // the media queries that match
 
   function escAttr(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -403,7 +404,7 @@ function createHarness() {
       removeItem: (k) => { storeMap.delete(k); },
     },
     sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop },
-    matchMedia: () => ({ matches: false, addEventListener: noop }),
+    matchMedia: (q) => ({ matches: media.has(q), addEventListener: noop }),
     CSS: { escape: (s) => String(s), supports: () => true },
     URL, URLSearchParams, AbortController,
     Event: class { constructor(t) { this.type = t; } },
@@ -513,6 +514,7 @@ function createHarness() {
     advance,
     getEl,
     openedES,
+    media,
     intervals,
     getRAFCount: () => rafQueue.length,
     getRenderCalls: () => Array.from(ctx.__perf.getRenderCalls()),
@@ -2330,10 +2332,37 @@ async function paneTurnCardsTest() {
   H.flushRAF(65);
   H.intervals.get(strip._clock).fn();
   assert.equal(panel.querySelector("time[data-at]").textContent, "6s");
-  // Unfolded, it stays so for the next plan and the next page.
-  assert.equal(bar.getAttribute("aria-expanded"), "false");
+  // On a computer it comes up unfolded, until I fold it: then the next ones come up folded.
+  const open = () => bar.getAttribute("aria-expanded") === "true";
+  const newTurn = (id) => { patch(u, { ...u, turn_id: id }); assert.equal(chip(), ""); patch({ ...u, turn_id: id }, { ...timed, turn_id: id }); assert.ok(chip()); };
+  assert.ok(open());
   bar.emit("click");
-  assert.deepEqual([bar.getAttribute("aria-expanded"), H.T.store.get("planOpen")], ["true", true]);
+  newTurn("c-3");
+  assert.ok(!open(), "folded stays folded");
+  bar.emit("click");
+  newTurn("c-4");
+  assert.ok(open());
+  // On a phone, upright or on its side, it comes up folded, whatever I chose on a wide page. Unfolded, it is so for that
+  // turn alone: through its next step and a reconnect.
+  for (const [q, id] of [["(max-width: 760px)", "c-5"], ["(max-height: 500px)", "c-6"]]) {
+    H.media.add(q);
+    newTurn(id);
+    assert.ok(!open(), q);
+    bar.emit("click");
+    patch({ ...u, turn_id: id }, { ...snap("future_tool"), turn_id: id });
+    assert.ok(open(), "its next step");
+    H.T.closeStream();
+    assert.equal(chip(), "");
+    H.T.openChat("p2");
+    es = H.openedES.at(-1);
+    patch({ ...u, turn_id: id }, { ...timed, turn_id: id });
+    assert.ok(chip() && open(), "back from a reconnect");
+    newTurn(id + "-next");
+    assert.ok(!open(), "the next turn's");
+    H.media.delete(q);
+  }
+  newTurn("c-7");
+  assert.ok(open(), "a phone's choice is not the computer's");
   const changed = snap("future_tool");
   changed.plan_steps[1] = { content: "Check", status: "in_progress" };
   patch(u, changed, run(1, going));
