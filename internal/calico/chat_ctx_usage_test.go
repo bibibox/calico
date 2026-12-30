@@ -296,6 +296,9 @@ func TestStreamChatClaudeStatusLine(t *testing.T) {
 		born:       map[string]time.Time{paneID: time.Now().Add(-time.Minute)},
 	}}
 	runStatusLine([]string{srv.statusLineDir()}, strings.NewReader(statusLineJSON(statusLineSess, 160000, "40")))
+	if got := paneContextOf(t, srv, paneID); got.Used != 160000 || got.Window != 1000000 || got.Parts == nil || len(got.Parts) != 0 {
+		t.Fatalf("context = %+v, want Claude's own total and capacity, no parts logged", got)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest(http.MethodGet, "/api/panes/"+paneID+"/chat", nil).WithContext(ctx)
 	req.SetPathValue("id", paneID)

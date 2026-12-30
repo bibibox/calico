@@ -419,6 +419,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) h
 	mux.Handle("GET /api/panes/{id}/chat", wrap(s.streamChat))
 	mux.Handle("GET /api/panes/{id}/earlier", wrap(s.paneEarlier))
 	mux.Handle("GET /api/panes/{id}/overview", wrap(s.paneOverview))
+	mux.Handle("GET /api/panes/{id}/context", wrap(s.paneContext))
 	mux.Handle("GET /api/panes/{id}/subagent", wrap(s.paneSubagent))
 	mux.Handle("POST /api/panes/{id}/fork", wrap(s.personalRoute("fork", s.forkPane)))
 	mux.Handle("POST /api/panes/{id}/tasks/{task}", wrap(s.paneTask))

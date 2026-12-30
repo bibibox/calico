@@ -216,6 +216,8 @@
     if (!el) return;
     el._ctx = null;
     el.hidden = true;
+    const pop = $("#d-context"); // what it last showed may be another transcript's
+    if (pop) pop._pane = null;
   }
   function drawCtxUsage(u, id) {
     const el = $("#ctx-ring");
@@ -253,6 +255,43 @@
     el.querySelector(".ctx-ring-tip").textContent = [now, left, compact].filter(Boolean).join("\n");
     el.setAttribute("aria-label", tx("detail.ctxAria", "上下文用量 {label}", { label }));
     el.hidden = false;
+  }
+  // What fills that context, in the ring's popover: read when it opens, and again with each usage reported while it is open.
+  const CTX_PARTS = { messages: "对话消息", tools: "内置工具", system: "系统提示词", skills: "Skills", files: "记忆文件", rules: "规则", mcp: "MCP 工具",
+    memory: "记忆", permissions: "权限说明", agents: "子代理", mcp_notes: "MCP 说明", plugins: "插件" };
+  async function loadCtxParts() {
+    const pop = $("#d-context"), id = current, ask = pop._ask = {};
+    if (pop._pane !== id) { pop._pane = id; pop._parts = null; }
+    pop._error = "";
+    drawCtxParts();
+    const r = await api(paneURL(id, "context"), { timeout: 8000 }).catch((err) => { if (pop._ask === ask) pop._error = err.message; });
+    if (pop._ask !== ask || id !== current) return;
+    if (r) pop._parts = r;
+    drawCtxParts();
+  }
+  function drawCtxParts() {
+    const pop = $("#d-context"), r = pop._parts, u = $("#ctx-ring")?._ctx || {};
+    const used = r?.used || Number(u.used) || 0, win = r?.window || Number(u.capacity || u.window) || 0, parts = r?.parts || [];
+    const num = (n) => n < 1000 ? String(n) : n < 99950 ? (n / 1000).toFixed(1) + "k" : chpCompactTokens(n);
+    const share = (n) => { const p = n / (win || used) * 100; return p > 0 && p < .1 ? "&lt;0.1%" : p.toFixed(1) + "%"; };
+    // Estimated, what the log lists apart is taken from the total: all else is in the messages.
+    const name = (p) => p.name === "messages" && r.estimated ? tx("detail.ctxPartRest", "对话及其他")
+      : Object.hasOwn(CTX_PARTS, p.name) ? tx("detail.ctxPart." + p.name, CTX_PARTS[p.name]) : p.name;
+    const row = (label, n) => `<i></i><span>${esc(label)}</span><b>${num(n)}</b><em>${share(n)}</em>`;
+    const open = new Set([...pop.querySelectorAll("details[open]")].map((d) => d.dataset.part));
+    const at = pop.querySelector("summary:focus-visible")?.parentElement.dataset.part;
+    const list = parts.map((p) => !p.items?.length ? `<div data-part="${esc(p.name)}">${row(name(p), p.tokens)}</div>`
+      : `<details data-part="${esc(p.name)}"${open.has(p.name) ? " open" : ""}><summary>${row(name(p), p.tokens)}</summary>${p.items.map((it) =>
+        `<div><span title="${esc(it.name || "")}">${esc(it.name ? (p.name === "files" ? base(it.name) : it.name) : tx("detail.ctxListIntro", "列表说明"))}</span><b>${num(it.tokens)}</b></div>`).join("")}</details>`).join("");
+    const note = pop._error || (!r ? tx("common.loading", "加载中…")
+      : !parts.length ? (used > 0 ? tx("detail.ctxNoParts", "这个会话没有可用的分项记录，只有总量。") : tx("detail.ctxAwaiting", "上下文刚压缩，等待新的用量"))
+        : [r.estimated ? tx("detail.ctxEstimated", "总量由 agent 报告，分项按本机日志估算。") : "",
+          r.no_tools ? tx("detail.ctxNoTools", "日志里没有这个会话的工具定义，工具占用算在对话里。") : ""].join(""));
+    setHTML(pop, `<section class="ctx-breakdown"><h3>${esc(tx("detail.ctxTitle", "上下文"))}<span>${num(used)}${win ? " / " + num(win) : ""}</span></h3>`
+      + (parts.length ? `<div class="ctx-bar" aria-hidden="true">${parts.map((p) => `<i data-part="${esc(p.name)}" style="width:${(p.tokens / (win || used) * 100).toFixed(2)}%"></i>`).join("")}</div>`
+        + `<div class="ctx-parts">${list}${win > used ? `<div data-part="free">${row(tx("detail.ctxFree", "剩余"), win - used)}</div>` : ""}</div>` : "")
+      + (note ? `<p>${esc(note)}</p>` : "") + "</section>");
+    if (at) [...pop.querySelectorAll("details")].find((d) => d.dataset.part === at)?.firstElementChild.focus({ preventScroll: true });
   }
   // A chat whose pane's actions say echo (a self-built Codex / Claude Code): a message sent from #composer
   // while it shows, or a launch's first task where its launch said so (first: its pane, not open yet, has
@@ -646,6 +685,11 @@
     chat.reset = () => {
       if (!alive()) return;
       clearCtxUsage();
+      const pop = $("#d-context");
+      if (pop?._ask) {
+        pop._ask = null;
+        if (isPopoverShown(pop)) pop.hidePopover();
+      }
       reading = paneRun(id);
       chat.run = null;
       got = false;
@@ -771,6 +815,7 @@
     };
     chat.usage = (u) => {
       if (alive()) drawCtxUsage(u, id);
+      if (alive() && isPopoverShown($("#d-context"))) loadCtxParts();
     };
     chat.tasks = (list) => {
       if (!alive()) return;

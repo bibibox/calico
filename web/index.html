@@ -785,9 +785,10 @@
         </div>
         <div class="session-env">
           <button type="button" class="session-path" id="d-env" popovertarget="d-location" hidden></button>
-          <button type="button" class="ctx-ring" id="ctx-ring" aria-describedby="ctx-ring-tip" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="rim" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 100"/></svg><span class="ctx-ring-lbl"></span><span class="ctx-ring-tip" id="ctx-ring-tip" role="tooltip"></span></button>
+          <button type="button" class="ctx-ring" id="ctx-ring" popovertarget="d-context" aria-describedby="ctx-ring-tip" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="rim" cx="8" cy="8" r="6"/><circle class="used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 100"/></svg><span class="ctx-ring-lbl"></span><span class="ctx-ring-tip" id="ctx-ring-tip" role="tooltip"></span></button>
         </div>
         <div class="session-pop" id="d-location" popover></div>
+        <div class="session-pop" id="d-context" popover></div>
         <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
       </form>
       <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>

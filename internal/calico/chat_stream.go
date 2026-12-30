@@ -452,7 +452,8 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		lastKind              string
 		nativeThread          string
 		lastCtx               ctxReport
-		lastTasks             string // the tasks its session proposes, as last sent
+		agyUse                ctxUsage // Antigravity's usage: its database has it, not its log
+		lastTasks             string   // the tasks its session proposes, as last sent
 		lastTranscriptWriteAt time.Time
 		kind, status          = "", "shell"
 		beat                  = time.Now()
@@ -500,6 +501,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		// A usage line (Codex token_count) shows no message, so it is
 		// compared on its own rather than through updated.
 		c := ctxReport{Used: tr.usage.Used, Window: tr.usage.Window, CompactedAt: tr.compactedAt}
+		if tr.format == "agy" {
+			c.Used, c.Window = agyUse.Used, agyUse.Window
+		}
 		if sl != nil {
 			c = sl.report(c, time.Now())
 		}
@@ -619,6 +623,9 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
+			}
+			if tr != nil && tr.format == "agy" {
+				agyUse = contextUsage(tr.path, tr.format, 0)
 			}
 			meta := kind + "|" + status + "|" + boolStr(tr != nil)
 			if meta != lastMeta {

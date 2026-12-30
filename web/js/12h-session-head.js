@@ -26,7 +26,7 @@
     const env = $("#" + prefix + "-env");
     env._location = null;
     env._key = "";
-    for (const name of ["info", "location"]) {
+    for (const name of ["info", "location", "context"]) {
       const pop = $("#" + prefix + "-" + name);
       if (isPopoverShown(pop)) pop.hidePopover();
     }
@@ -89,10 +89,11 @@
       try { await copy(cwd); toast(tx("common.copied", "已复制")); }
       catch (err) { toast(err.message, "error"); }
     });
-    for (const pop of [$("#" + prefix + "-info"), location]) {
+    for (const pop of [$("#" + prefix + "-info"), location, $("#" + prefix + "-context")]) {
       pop?.addEventListener("toggle", (e) => {
         if (e.newState !== "open") return;
         if (pop === location) readSessionBranch(env);
+        if (pop.id === "d-context") loadCtxParts();
         const trigger = $(`[popovertarget="${pop.id}"]`);
         anchorPopover(pop, trigger, { fixed: true, resetOppositeAxis: true, useVisualViewport: true,
           aboveMode: "bottom", maxHeight: { preferBelow: 340, min: 80, max: 560 } });

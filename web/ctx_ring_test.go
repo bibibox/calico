@@ -48,6 +48,10 @@ assert.match(extractFn("renderHead"), /drawCtxUsage\(\$\("#ctx-ring"\)\?\._ctx, 
 for (const k of ["ctxAria", "ctxRemaining", "ctxTokens", "ctxCompacted", "ctxUsedOf", "ctxUsedOnly", "ctxAwaiting", "ctxCompactedAt", "ctxNoCompact", "ctxNativePct", "ctxInputUsed", "ctxCapacity"]) {
   assert.equal(i18n.split('"detail.' + k + '":').length - 1, 2, k + " in zh and en");
 }
+// The ring opens what fills the context, read then and with each usage reported while it is open.
+assert.match(composer.split("</form>")[0], /id="ctx-ring" popovertarget="d-context"[^]*<div class="session-pop" id="d-context" popover><\/div>/);
+assert.match(openChat, /if \(pop\?\._ask\) \{\s*pop\._ask = null;\s*if \(isPopoverShown\(pop\)\) pop\.hidePopover\(\);/);
+assert.match(openChat, /if \(alive\(\) && isPopoverShown\(\$\("#d-context"\)\)\) loadCtxParts\(\);/);
 
 function node() {
   const attrs = {};
@@ -143,7 +147,73 @@ ctx.clearCtxUsage();
 assert.equal(ring.hidden, true);
 ctx.drawCtxUsage(ring._ctx, "mine");
 assert.equal(ring.hidden, true);
-console.log("ok");
+
+// What fills the context: every part the Hub names has words in both languages.
+const order = fs.readFileSync("../internal/calico/context_parts.go", "utf8").match(/contextPartOrder = \[\]string\{([^}]*)\}/)[1].match(/\w+/g);
+const named = src.slice(src.indexOf("const CTX_PARTS = "), src.indexOf("async function loadCtxParts("));
+assert.ok(order.length > 5);
+for (const k of ["Title", "Free", "PartRest", "ListIntro", "NoParts", "Estimated", "NoTools", ...order.map((n) => "Part." + n)]) {
+  assert.equal(i18n.split('"detail.ctx' + k + '":').length - 1, 2, k + " in zh and en");
+}
+let focused = "";
+const opened = [], pop = { at: null, querySelector: () => pop.at, querySelectorAll: (sel) => (sel === "details[open]" ? opened
+  : ["files", "tools"].map((part) => ({ dataset: { part }, firstElementChild: { focus: () => { focused = part; } } }))) };
+const answers = [], asked = [];
+Object.assign(ctx, {
+  current: "mine", $: (sel) => (sel === "#ctx-ring" ? ring : sel === "#d-context" ? pop : null),
+  tx: (k, zh) => zh, esc: (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"),
+  base: (f) => f.split("/").pop(), setHTML: (el, h) => { el.html = h; }, paneURL: (id, rest) => id + "/" + rest,
+  api: (url) => { asked.push(url); return new Promise((ok, fail) => answers.push({ ok, fail })); },
+});
+vm.runInContext(named.replace("const CTX_PARTS", "var CTX_PARTS") + "async " + extractFn("loadCtxParts") + extractFn("drawCtxParts"), ctx);
+const settle = () => new Promise((r) => setImmediate(r));
+(async () => {
+  ctx.drawCtxUsage({ used: 290000, native: true, pct: 29, capacity: 1000000 }, "mine");
+  ctx.loadCtxParts();
+  assert.ok(pop.html.includes("290k / 1M") && pop.html.includes("加载中"), pop.html); // the ring's total at once
+  opened.push({ dataset: { part: "tools" } });
+  answers.pop().ok({ used: 290113, window: 1000000, estimated: true, no_tools: true, parts: [
+    { name: "messages", tokens: 254133 },
+    { name: "tools", tokens: 15081, items: [{ name: "Artifact", tokens: 6280 }, { name: "<b>", tokens: 40 }] },
+    { name: "files", tokens: 2859, items: [{ name: "/home/me/AGENTS.md", tokens: 2859 }] },
+    { name: "New \"part\"", tokens: 300 }] });
+  await settle();
+  assert.deepEqual(asked, ["mine/context"]);
+  for (const want of ['<i data-part="messages" style="width:25.41%"></i>', "<span>对话及其他</span><b>254k</b><em>25.4%</em>",
+    '<details data-part="tools" open><summary>', "<b>6.3k</b>", "&lt;b&gt;".replace("&gt;", ">"), '<span title="/home/me/AGENTS.md">AGENTS.md</span>',
+    '<details data-part="files"><summary>', "New &quot;part&quot;", "<em>&lt;0.1%</em>", "<span>剩余</span><b>710k</b>", "按本机日志估算", "工具占用算在对话里"]) {
+    assert.ok(pop.html.includes(want), want + " in " + pop.html);
+  }
+  assert.equal(focused, "");
+  pop.at = { parentElement: { dataset: { part: "tools" } } }; // a refresh keeps the keyboard where it was
+  ctx.drawCtxParts();
+  assert.equal(focused, "tools");
+  pop.at = null;
+  // Once the stream reopens, what was read before may be another transcript's.
+  ctx.clearCtxUsage();
+  ctx.loadCtxParts();
+  assert.ok(!pop.html.includes("AGENTS.md") && !pop.html.includes("290k"), pop.html);
+  answers.pop().ok({ used: 9000, window: 1000000, estimated: true, parts: [{ name: "files", tokens: 1, items: [{ name: "/AGENTS.md", tokens: 1 }] }] });
+  await settle();
+  // A read of the chat left behind, or one a later read overtook, is dropped; what was shown stays while the next is on its way.
+  ctx.loadCtxParts();
+  assert.ok(pop.html.includes("AGENTS.md") && !pop.html.includes("加载中"));
+  const late = answers.pop();
+  ctx.current = "worker";
+  ctx.loadCtxParts();
+  assert.ok(!pop.html.includes("AGENTS.md"));
+  late.ok({ used: 1, parts: [{ name: "messages", tokens: 1 }] });
+  await settle();
+  assert.ok(pop.html.includes("加载中"));
+  answers.pop().ok({ used: 5000, parts: [] });
+  await settle();
+  assert.ok(pop.html.includes("只有总量") && !pop.html.includes("ctx-bar"), pop.html);
+  ctx.loadCtxParts();
+  answers.pop().fail(new Error("断开了"));
+  await settle();
+  assert.ok(pop.html.includes("断开了"));
+  console.log("ok");
+})().catch((err) => { console.error(err); process.exit(1); });
 `
 	if out, err := runNodeScript(t, "", script, tmpJS); err != nil {
 		t.Fatalf("context ring test failed: %v\n%s", err, out)

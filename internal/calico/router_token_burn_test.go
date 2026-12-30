@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1713,33 +1714,25 @@ func writeTestAgyUsage(t *testing.T, home, sid string, used, window int, now tim
 	_ = os.Chtimes(trPath, ts, ts)
 }
 
-func encodeTestAgyMeter(used, window int) []byte {
-	varint := func(v uint64) []byte {
-		var out []byte
-		for {
-			b := byte(v & 0x7f)
-			v >>= 7
-			if v != 0 {
-				out = append(out, b|0x80)
-			} else {
-				out = append(out, b)
-				return out
-			}
+func testPBVarint(num int, v int) []byte {
+	return binary.AppendUvarint(binary.AppendUvarint(nil, uint64(num<<3)), uint64(v))
+}
+
+func testPBBytes(num int, sub []byte) []byte {
+	return append(binary.AppendUvarint(binary.AppendUvarint(nil, uint64(num<<3|2)), uint64(len(sub))), sub...)
+}
+
+// encodeTestAgyMeter is one model call's metadata; parts are the meter's own (its 3.1 entries).
+func encodeTestAgyMeter(used, window int, parts ...[]byte) []byte {
+	meter := append(testPBVarint(1, used), testPBVarint(4, window)...)
+	if len(parts) > 0 {
+		var list []byte
+		for _, p := range parts {
+			list = append(list, testPBBytes(1, p)...)
 		}
+		meter = append(meter, testPBBytes(3, list)...)
 	}
-	tagVarint := func(num int, v uint64) []byte {
-		out := varint(uint64(num<<3 | 0))
-		return append(out, varint(v)...)
-	}
-	tagBytes := func(num int, sub []byte) []byte {
-		out := varint(uint64(num<<3 | 2))
-		out = append(out, varint(uint64(len(sub)))...)
-		return append(out, sub...)
-	}
-	f10 := append(tagVarint(1, uint64(used)), tagVarint(4, uint64(window))...)
-	f9 := tagBytes(10, f10)
-	f1 := tagBytes(9, f9)
-	return tagBytes(1, f1)
+	return testPBBytes(1, testPBBytes(9, testPBBytes(10, meter)))
 }
 
 func jsonNumber(n int) string {

@@ -308,23 +308,29 @@ func agyConversationDBPath(path string) string {
 	return filepath.Join(home, "conversations", id+".db")
 }
 
-// agyUsage: Antigravity keeps no usage in its transcript; its conversation
-// database does. Each model call's metadata (protobuf) carries a context
-// meter at field 1.9.10: 1 = tokens in the window now, 4 = the window.
-// path is <home>/brain/<id>/.system_generated/logs/transcript.jsonl.
 func agyUsage(path string) ctxUsage {
+	m := agyMeter(path)
+	return ctxUsage{Used: pbVarint(m, 1), Window: pbVarint(m, 4)}
+}
+
+// agyMeter: Antigravity keeps no usage in its transcript; its conversation
+// database does. Each model call's metadata (protobuf) carries a context
+// meter at field 1.9.10: 1 = tokens in the window now, 3 = the parts they are
+// in (agyContextParts), 4 = the window. This is the latest call's, nil without.
+// path is <home>/brain/<id>/.system_generated/logs/transcript.jsonl.
+func agyMeter(path string) []byte {
 	db := agyConversationDBPath(path)
 	if db == "" || !isFile(db) {
-		return ctxUsage{}
+		return nil
 	}
 	conn, err := sql.Open("sqlite", "file:"+db+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
-		return ctxUsage{}
+		return nil
 	}
 	defer conn.Close()
 	rows, err := conn.Query(`SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 8`)
 	if err != nil {
-		return ctxUsage{}
+		return nil
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -332,25 +338,17 @@ func agyUsage(path string) ctxUsage {
 		if rows.Scan(&b) != nil {
 			continue
 		}
-		if u, ok := agyMeter(b); ok {
-			return u
-		}
-	}
-	return ctxUsage{}
-}
-
-func agyMeter(b []byte) (ctxUsage, bool) {
-	for _, f1 := range pbBytes(b, 1) {
-		for _, f9 := range pbBytes(f1, 9) {
-			for _, m := range pbBytes(f9, 10) {
-				used, window := pbVarint(m, 1), pbVarint(m, 4)
-				if used > 0 && window > 0 {
-					return ctxUsage{Used: used, Window: window}, true
+		for _, f1 := range pbBytes(b, 1) {
+			for _, f9 := range pbBytes(f1, 9) {
+				for _, m := range pbBytes(f9, 10) {
+					if pbVarint(m, 1) > 0 && pbVarint(m, 4) > 0 {
+						return m
+					}
 				}
 			}
 		}
 	}
-	return ctxUsage{}, false
+	return nil
 }
 
 // pbFields walks one protobuf message, calling fn for each field; it stops

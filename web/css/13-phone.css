@@ -84,6 +84,7 @@
   .session-path { gap: 11px; padding-inline: 6px; }
   .session-env :is(.session-path, .ctx-ring) { height: 40px; }
   .session-pop > button { min-height: 40px; }
+  .ctx-parts > div, .ctx-parts summary { min-height: 40px; }
   .session-env .ctx-ring-tip { white-space: pre-wrap; width: max-content; max-width: calc(100vw - 40px); }
 }
 @media (max-width: 540px) {

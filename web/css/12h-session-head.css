@@ -49,13 +49,13 @@
 .session-path { color: var(--fg-3); font: 450 12px/1.4 var(--sans); gap: 16px; }
 .session-path > span { min-width: 5em; display: flex; align-items: center; gap: 5px; }
 .session-env .ctx-ring { margin-left: auto; font-size: 12px; }
-.session-env .ctx-ring:focus .ctx-ring-tip { visibility: visible; }
+.session-env:has(~ #d-context:popover-open) .ctx-ring-tip { display: none; }
 .session-pop {
   position: fixed; inset: auto; margin: 0; width: min(392px, calc(100vw - 16px));
   color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: var(--shadow); padding: 16px; font: 400 13px/1.55 var(--sans); overflow-wrap: anywhere;
 }
-.session-pop:popover-open { display: flex; flex-direction: column; gap: 11px; }
+.session-pop:popover-open { display: flex; flex-direction: column; gap: 11px; overscroll-behavior: contain; }
 .session-pop > strong { font-size: 15px; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
 .session-pop > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 12px; }
 .session-pop > div > :first-child { color: var(--fg-3); }
@@ -65,3 +65,34 @@
 .session-pop .d-fork { color: var(--fg-2); }
 .session-pop .eng-meta { white-space: normal; }
 .session-pop > button { align-self: flex-start; }
+/* What fills the context: one bar over the window, then its parts. Five have a color, each told from
+   its neighbors with any of the others missing, in both themes and to the color-blind; the rest are gray. */
+.ctx-breakdown { display: flex; flex-direction: column; gap: 11px; font-variant-numeric: tabular-nums; }
+.ctx-breakdown h3 { display: flex; align-items: baseline; justify-content: space-between; margin: 0; font-size: 15px; }
+.ctx-breakdown h3 span { font: 450 13px/1.4 var(--sans); color: var(--fg-2); }
+.ctx-breakdown p { margin: 0; color: var(--fg-3); font-size: 12px; }
+.ctx-breakdown [data-part] { --part: var(--fg-3); }
+.ctx-breakdown [data-part="messages"] { --part: light-dark(#257de0, #338ced); }
+.ctx-breakdown [data-part="tools"] { --part: light-dark(#f47230, #e76624); }
+.ctx-breakdown [data-part="system"] { --part: light-dark(#00b894, #00a888); }
+.ctx-breakdown [data-part="skills"] { --part: light-dark(#6a4ce2, #9887ef); }
+.ctx-breakdown :is([data-part="files"], [data-part="rules"]) { --part: light-dark(#f2a600, #d28e05); }
+.ctx-breakdown [data-part="free"] { --part: var(--line-2); }
+.ctx-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg-3); }
+.ctx-bar i { flex: none; min-width: 2px; background: var(--part); }
+.ctx-parts > div, .ctx-parts summary, .ctx-parts details > div { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 46px; gap: 9px; align-items: center; min-height: 28px; }
+.ctx-parts i { width: 8px; height: 8px; border-radius: 2.5px; background: var(--part); }
+.ctx-parts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-parts b { font-weight: 500; }
+.ctx-parts em { font-style: normal; color: var(--fg-3); text-align: right; }
+.ctx-parts summary { cursor: pointer; list-style: none; border-radius: 6px; }
+.ctx-parts summary::-webkit-details-marker { display: none; }
+.ctx-parts summary:hover { background: var(--bg-3); }
+.ctx-parts summary:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; }
+.ctx-parts summary span::after {
+  content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 2px 7px; opacity: .6;
+  border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg);
+}
+.ctx-parts details[open] > summary span::after { transform: translateY(-1.5px) rotate(45deg); }
+.ctx-parts details > div { min-height: 24px; color: var(--fg-2); font-size: 12px; }
+.ctx-parts details > div span { grid-column: 2; }

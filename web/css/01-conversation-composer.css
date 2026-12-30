@@ -4975,7 +4975,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 /* A self-built session's context usage below the editor: a quiet ring + percent, or the bare token count. */
 .ctx-ring {
   position: relative; display: inline-flex; align-items: center; gap: 5px; flex: none;
-  height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; cursor: default;
+  height: 32px; padding: 0 6px; border: 0; border-radius: 8px; background: none; cursor: pointer;
   color: var(--fg-3); font: 460 11.5px/1 var(--sans, inherit); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .ctx-ring:hover { color: var(--fg-2); }
@@ -4991,7 +4991,8 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   background: var(--float-bg, var(--fg)); color: var(--float-fg, var(--bg)); box-shadow: var(--shadow);
   font-size: 12px; line-height: 1.55; font-weight: 400; text-align: left; white-space: pre;
 }
-.ctx-ring:is(:hover, :focus-visible) .ctx-ring-tip { visibility: visible; }
+.ctx-ring:focus-visible .ctx-ring-tip { visibility: visible; }
+@media (hover: hover) { .ctx-ring:hover .ctx-ring-tip { visibility: visible; } }
 
 
 /* Narrow-screen .msg-acts stay strictly single-line and out-of-flow (0px layout shift on tap). */
