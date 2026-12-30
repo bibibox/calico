@@ -81,7 +81,7 @@ func TestClaudeForkTip(t *testing.T) {
 		if got := strings.Join(forkChainUUIDs(t, p, chain), " "); got != c.want {
 			t.Errorf("%s: kept %q, want %q", c.why, got, c.want)
 		}
-		if _, err := writeClaudeFork(p, chain, paneRigNative, newUUIDv4()); err != nil {
+		if _, err := writeClaudeFork(p, chain, paneRigNative, newUUIDv4(), "分支"); err != nil {
 			t.Errorf("%s: %v", c.why, err)
 		}
 	}
@@ -215,8 +215,12 @@ func TestSideChat(t *testing.T) {
 // it loaded takes no such setting from the resume that follows.
 func TestSideChatForksCodex(t *testing.T) {
 	const fork = "0b6f3c2e-3333-4222-8333-777788889999"
-	var got map[string]any
+	isolateForkOrigins(t)
+	var got, named map[string]any
 	_, _, mu := fakeCodexDaemon(t, func(method string, p map[string]any) any {
+		if method == "thread/name/set" {
+			named = p
+		}
 		if method != "thread/fork" {
 			return map[string]any{}
 		}
@@ -235,12 +239,15 @@ func TestSideChatForksCodex(t *testing.T) {
 			want["config"] = map[string]any{"tools.update_plan.enabled": true}
 			want["developerInstructions"] = strings.TrimSpace(codexPlanPrompt)
 		}
-		id, err := s.forkNow(t.Context(), src)
+		id, o, err := s.forkSession(t.Context(), src, nil, "问题", "问题")
 		mu.Lock()
-		params := got
+		params, name := got, named
 		mu.Unlock()
 		if err != nil || id != fork || !reflect.DeepEqual(params, want) {
 			t.Fatalf("forked %q %v with %v, want %v", id, err, params, want)
+		}
+		if o.Side != "问题" || name["threadId"] != fork || name["name"] != "问题" {
+			t.Fatalf("named %v, from %+v", name, o)
 		}
 	}
 	if args := strings.Join(sideChatArgs("codex"), " "); args != "--sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review" {

@@ -324,7 +324,7 @@ func (s *Server) forkBranchOf(kind string, args []string, cwd, model, effort str
 			return &e
 		}
 	}
-	return &Ended{Kind: kind, Cwd: cwd, Model: model, Effort: effort, Session: args[1]}
+	return &Ended{Kind: kind, Cwd: cwd, Title: o.Name, Model: model, Effort: effort, Session: args[1]}
 }
 
 // codexForkHeads remembers, by rollout, whether Codex forked it (its first

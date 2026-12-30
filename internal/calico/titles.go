@@ -113,7 +113,7 @@ func cleanTitle(t string) string {
 	if genericTitles[strings.ToLower(t)] {
 		return ""
 	}
-	return clip(t, 60)
+	return clipWorkerSummaryRunes(t, maxTitleRunes)
 }
 
 var codexNames struct {

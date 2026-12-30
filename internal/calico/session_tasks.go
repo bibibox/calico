@@ -607,10 +607,9 @@ func (s *Server) startTask(ctx context.Context, pane string, t sessionTask) (map
 	run := agentRun{canon: "claude", name: "ps-" + strings.ToLower(rand.Text()[:12]), cwd: st.cwd, label: req.Title, prompt: t.brief(), perm: req.Permission, fresh: true, born: true}
 	native, args := "", []string(nil)
 	if t.Context == "fork" {
-		if native, err = s.forkNow(ctx, src); err != nil {
+		if native, _, err = s.forkSession(ctx, src, nil, t.Title, ""); err != nil {
 			return nil, err
 		}
-		s.recordForkOrigin("claude", native, "", &ForkOrigin{Kind: "claude", Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now()})
 		args, run.fresh = resumeArgs("claude", native), false
 		run.fork = &Ended{Kind: "claude", Cwd: src.cwd, Title: t.Title, Model: req.Model, Effort: req.Effort, Session: native, Draft: run.prompt}
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -71,18 +70,13 @@ func (s *Server) startSideChat(w http.ResponseWriter, r *http.Request, t command
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
 	defer cancel()
-	id, err := s.forkNow(ctx, src)
+	title := sideChatTitle(in.Text)
+	id, _, err := s.forkSession(ctx, src, nil, title, title)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 		return
 	}
-	o := &ForkOrigin{Kind: src.kind, Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now(), Side: sideChatTitle(in.Text)}
-	for end := time.Now().Add(2 * time.Second); o.Start == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		path, format := s.findTranscript(src.kind, "id", id, "", src.cwd)
-		o.Start, _ = newTranscript(path, format).size()
-	}
-	s.recordForkOrigin(src.kind, id, "", o)
-	e := &Ended{Kind: src.kind, Cwd: src.cwd, Title: sideChatTitle(in.Text), Reason: "fork", CalicoBorn: true, Session: id, Draft: in.Text, Ended: time.Now()}
+	e := &Ended{Kind: src.kind, Cwd: src.cwd, Title: title, Reason: "fork", CalicoBorn: true, Session: id, Draft: in.Text, Ended: time.Now()}
 	if t.ID != "" {
 		e.LaunchBackend = src.kind
 	}
@@ -177,29 +171,6 @@ func sideChatStart(path, format string) (start int64, ok bool) {
 		return o.Start, true
 	}
 	return 0, false
-}
-
-// forkNow forks src as it stands, a turn under way cut after its last finished
-// step, and returns the fork's session.
-func (s *Server) forkNow(ctx context.Context, src *forkSrc) (string, error) {
-	if src.kind == "codex" {
-		// No turn named: Codex keeps what the running one has written and marks it interrupted, in the fork alone.
-		// A thread the daemon has loaded takes no settings from the resume that follows, so they go here too.
-		return s.forkCodex(ctx, map[string]any{"threadId": src.session, "cwd": src.cwd, "excludeTurns": true,
-			"sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review"})
-	}
-	chain, err := claudeForkTip(src.path)
-	if err != nil {
-		return "", err
-	}
-	id := newUUIDv4()
-	if _, err := writeClaudeFork(src.path, chain, src.session, id); err != nil {
-		if errors.Is(err, errForkTools) {
-			return "", err
-		}
-		return "", fmt.Errorf("写分叉记录失败：%w", err)
-	}
-	return id, nil
 }
 
 // claudeForkTip is a Claude Code log's branch as it stands: up to its last

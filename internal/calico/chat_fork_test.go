@@ -98,7 +98,7 @@ func TestClaudeForkKeepsParallelToolCalls(t *testing.T) {
 			if got := forkChainUUIDs(t, p, chain); !slices.Equal(got, want) {
 				t.Fatalf("chain = %v, want %v", got, want)
 			}
-			if _, err := writeClaudeFork(p, chain, src, fork); err != nil {
+			if _, err := writeClaudeFork(p, chain, src, fork, "分支"); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -145,16 +145,22 @@ func TestClaudeForkKeepsItsBranchUpToThePoint(t *testing.T) {
 	if got, want := forkChainUUIDs(t, p, chain), []string{"u1", "a1", "u2", "a2", "a3", "r1", "a4"}; !slices.Equal(got, want) || pt.upTo != "a4" {
 		t.Fatalf("chain %v upTo %q, want %v", got, pt.upTo, want)
 	}
-	dst, err := writeClaudeFork(p, chain, src, fork)
+	dst, err := writeClaudeFork(p, chain, src, fork, "分支")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(dst); err != nil || filepath.Dir(dst) != filepath.Dir(p) || filepath.Base(dst) != fork+".jsonl" || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("fork log %s: %v %v", dst, fi, err)
 	}
+	if title := claudeTitleOf(t, filepath.Dir(dst), fork); title != "分支" {
+		t.Fatalf("the fork is titled %q", title)
+	}
 	f, _ := os.Open(dst)
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
+		if strings.Contains(sc.Text(), `"custom-title"`) {
+			continue
+		}
 		var e struct {
 			UUID, ParentUUID, SessionID string
 			ForkedFrom                  struct{ SessionID, MessageUUID string }
@@ -176,11 +182,11 @@ func TestClaudeForkKeepsItsBranchUpToThePoint(t *testing.T) {
 	if last := tr.msgs[len(tr.msgs)-1]; !slices.Equal(users, []string{"first", "second"}) || last.Kind != "assistant" || last.Text != "done two" {
 		t.Fatalf("fork reads back as %v ending %+v", users, last)
 	}
-	if _, err := writeClaudeFork(p, chain, src, fork); err == nil {
+	if _, err := writeClaudeFork(p, chain, src, fork, "分支"); err == nil {
 		t.Fatal("a fork must never write over an existing log")
 	}
 	broken := slices.DeleteFunc(slices.Clone(chain), func(c claudeForkEntry) bool { return c.off == offs[7] })
-	if _, err := writeClaudeFork(p, broken, src, "33333333-3333-4333-8333-333333333333"); !errors.Is(err, errForkTools) {
+	if _, err := writeClaudeFork(p, broken, src, "33333333-3333-4333-8333-333333333333", "分支"); !errors.Is(err, errForkTools) {
 		t.Fatalf("a tool call without its result: %v", err)
 	}
 

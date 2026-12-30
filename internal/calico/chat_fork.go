@@ -3,6 +3,7 @@ package calico
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ type ForkOrigin struct {
 	Session string    `json:"session"`
 	Cwd     string    `json:"cwd,omitempty"`
 	Title   string    `json:"title,omitempty"`
+	Name    string    `json:"name,omitempty"` // the fork was given (forkSession); "" a fresh one, named as any new session
 	At      time.Time `json:"at"`
 	Side    string    `json:"side,omitempty"`  // a side chat (session_side.go): the question it opened with
 	Start   int64     `json:"start,omitempty"` // and where its own part starts in its log (sideChatStart)
@@ -54,8 +56,9 @@ var forkOrigins = struct {
 	sync.Mutex
 	bySession map[string]*ForkOrigin
 	byPane    map[string]pendingFork
+	naming    map[string]bool // names of forks being made (forkName)
 	loaded    bool
-}{}
+}{naming: map[string]bool{}}
 
 type pendingFork struct {
 	origin *ForkOrigin
@@ -166,11 +169,12 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 			writeHistoryErr(w, e)
 			return
 		}
-		src = &forkSrc{kind: h.Kind, cwd: h.Cwd, title: firstNonEmpty(h.Title, h.Label, h.Name), path: path, run: &[2]string{h.Model, h.Effort}}
+		src = &forkSrc{kind: h.Kind, cwd: h.Cwd, path: path, run: &[2]string{h.Model, h.Effort}}
 		if format != h.Kind || !s.validForkLog(src) || src.session != h.Session {
 			rejectCommand(w)
 			return
 		}
+		src.goesBy(firstNonEmpty(h.Title, h.Label))
 	}
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
@@ -187,17 +191,16 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 	ctx, cancel := context.WithTimeout(base, 90*time.Second)
 	defer cancel()
 	reply := func(code int, v map[string]any) { writeJSON(w, code, v) } // early once the branch has its sid, before any pane
-	newID, fresh, err := s.nativeFork(ctx, src, at, body.Msg == "user", body.Text)
+	newID, origin, err := s.forkSession(ctx, src, &forkCut{at, body.Msg == "user", body.Text}, "", "")
+	fresh := newID == ""
 	var model, effort string
 	if src.run != nil {
 		model, effort = src.run[0], src.run[1]
 	}
-	origin := &ForkOrigin{Kind: src.kind, Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now()}
 	// A branch made but not opened (no pane came, or the one that did doesn't
 	// run and write it) goes to history with its origin and draft: never forked again.
 	aside := func(code int, pane, ws string, why error) {
-		s.recordForkOrigin(src.kind, newID, "", origin)
-		branch := &Ended{Kind: src.kind, Cwd: src.cwd, Title: src.title, Model: model, Effort: effort, Session: newID}
+		branch := &Ended{Kind: src.kind, Cwd: src.cwd, Title: origin.Name, Model: model, Effort: effort, Session: newID}
 		if body.Msg == "user" {
 			branch.Draft = body.Text
 		}
@@ -219,11 +222,9 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 	case src.kind == "claude":
 		newID = newUUIDv4() // a fresh session's own id, so it can name where it came from
 		args = []string{"--session-id", newID}
-	}
-	launch := manualLaunch(src.kind, src.kind, nil, model, effort, args, s.engineDefaultEfforts())
-	if newID != "" {
 		s.recordForkOrigin(src.kind, newID, "", origin)
 	}
+	launch := manualLaunch(src.kind, src.kind, nil, model, effort, args, s.engineDefaultEfforts())
 	var name string
 	if s.nativePersonal(src.kind, nil) {
 		name = "codex-" + newBindingToken()
@@ -242,9 +243,9 @@ func (s *Server) forkMessage(w http.ResponseWriter, r *http.Request, body forkRe
 	}
 	defer id.settle()
 	if err == nil && src.kind == "codex" {
-		run := agentRun{canon: src.kind, name: name, cwd: src.cwd, label: src.title, launch: launch, fresh: fresh, born: true, id: id}
+		run := agentRun{canon: src.kind, name: name, cwd: src.cwd, label: origin.Name, launch: launch, fresh: fresh, born: true, id: id, userPrompt: fresh}
 		if !fresh {
-			run.fork = &Ended{Kind: src.kind, Cwd: src.cwd, Title: src.title, Model: model, Effort: effort, Session: newID}
+			run.fork = &Ended{Kind: src.kind, Cwd: src.cwd, Title: origin.Name, Model: model, Effort: effort, Session: newID}
 			if body.Msg == "user" {
 				run.fork.Draft = body.Text
 			}
@@ -319,7 +320,7 @@ func (s *Server) forkSource(ctx context.Context, pane string) (*forkSrc, error) 
 		if !s.validForkLog(src) || src.session != p.Session {
 			return nil, notOurs
 		}
-		src.title = s.personalTitle(*p)
+		src.goesBy(s.personalTitle(*p))
 		return src, nil
 	}
 	local, machine := split(pane)
@@ -351,8 +352,14 @@ func (s *Server) forkSource(ctx context.Context, pane string) (*forkSrc, error) 
 		return nil, errors.New("这个会话的记录不在预期的位置，不能分叉")
 	}
 	src.run, _ = s.herdr.Run(pane)
-	src.title = firstNonEmpty(cleanTitle(s.titlesFor("", ctx)[local].Title), deref(a.Name))
+	src.goesBy(s.titlesFor("", ctx)[local].Title)
 	return src, nil
+}
+
+// goesBy titles src as its agent does, else by its first question: never by
+// the name Calico gave its pane.
+func (src *forkSrc) goesBy(title string) {
+	src.title = firstNonEmpty(cleanTitle(title), cleanTitle(firstUserLine(src.path, src.kind)))
 }
 
 // Both live and ended sources must be native logs under this Hub's own roots.
@@ -376,38 +383,99 @@ func (s *Server) validForkLog(src *forkSrc) bool {
 	return isForkUUID(src.session) && isDir(src.cwd)
 }
 
-// nativeFork makes the forked session: its id, or fresh when there is
-// nothing to keep (a question that starts the conversation). A Codex thread
-// made but not matching the point still comes back by id, with the error.
-func (s *Server) nativeFork(ctx context.Context, src *forkSrc, at int64, beforeUser bool, text string) (newID string, fresh bool, err error) {
+// forkCut is the message of the chat view a fork is cut at.
+type forkCut struct {
+	at     int64  // where its turn starts in the log (forkTurnOffset)
+	before bool   // a question: what came before it; else a turn, up to its final reply
+	text   string // as the view shows it
+}
+
+// forkSession forks src, names the fork and records where it came from, what
+// every way of forking a session does before the fork opens: at cut, or with
+// nil as src stands. title is the fork's own, "" its source's as a fork
+// (forkName); side, a side chat's question. The id is "" when there is
+// nothing to keep (a question that starts the conversation): the fork is then
+// a new session, unnamed and not recorded. A Codex thread made but not
+// matching the cut still comes back by id, with the error.
+func (s *Server) forkSession(ctx context.Context, src *forkSrc, cut *forkCut, title, side string) (id string, o *ForkOrigin, err error) {
+	name := cmp.Or(cleanTitle(title), title)
+	if name == "" {
+		var done func()
+		name, done = s.forkName(src.title)
+		defer done()
+	}
+	o = &ForkOrigin{Kind: src.kind, Session: src.session, Cwd: src.cwd, Title: src.title, At: time.Now(), Side: side}
+	if src.kind == "codex" {
+		if id, err = s.copyCodexThread(ctx, src, cut); id != "" {
+			if err := s.nameCodexThread(ctx, id, name); err != nil { // it goes by its source's then
+				log.Printf("fork codex %s: name: %v", id, err)
+			}
+		}
+	} else {
+		id, err = copyClaudeSession(src, cut, name)
+	}
+	if id == "" {
+		return "", o, err
+	}
+	o.Name = name
+	if side != "" {
+		for end := time.Now().Add(2 * time.Second); o.Start == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			path, format := s.findTranscript(src.kind, "id", id, "", src.cwd)
+			o.Start, _ = newTranscript(path, format).size()
+		}
+	}
+	s.recordForkOrigin(src.kind, id, "", o)
+	return id, o, err
+}
+
+// copyCodexThread has Codex fork src's thread.
+func (s *Server) copyCodexThread(ctx context.Context, src *forkSrc, cut *forkCut) (string, error) {
+	if cut == nil {
+		// No turn named: Codex keeps what the running one has written and marks it interrupted, in the fork alone.
+		// Side chats alone fork Codex so. A thread the daemon has loaded takes no settings from the resume that
+		// follows, so theirs go here too.
+		return s.forkCodex(ctx, map[string]any{"threadId": src.session, "cwd": src.cwd, "excludeTurns": true,
+			"sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review"})
+	}
+	pt, err := codexForkPoint(src.path, cut.at, cut.before, cut.text)
+	if err == nil {
+		err = src.settled(pt)
+	}
+	if err != nil || pt.fresh {
+		return "", err
+	}
+	return s.forkCodexThread(ctx, src, pt, cut.before)
+}
+
+// copyClaudeSession writes the fork's log beside src's own.
+func copyClaudeSession(src *forkSrc, cut *forkCut, name string) (string, error) {
 	var pt forkPoint
 	var chain []claudeForkEntry
-	if src.kind == "codex" {
-		pt, err = codexForkPoint(src.path, at, beforeUser, text)
-	} else {
-		pt, chain, err = claudeForkPoint(src.path, at, beforeUser, text)
+	var err error
+	if cut == nil {
+		chain, err = claudeForkTip(src.path)
+	} else if pt, chain, err = claudeForkPoint(src.path, cut.at, cut.before, cut.text); err == nil {
+		err = src.settled(pt)
 	}
-	if err != nil {
-		return "", false, err
+	if err != nil || pt.fresh {
+		return "", err
 	}
-	if pt.last && (src.status == "working" || src.status == "blocked") {
-		return "", false, errForkRunning
-	}
-	if pt.fresh {
-		return "", true, nil
-	}
-	if src.kind == "codex" {
-		newID, err = s.forkCodexThread(ctx, src, pt, beforeUser)
-		return newID, false, err
-	}
-	newID = newUUIDv4()
-	if _, err := writeClaudeFork(src.path, chain, src.session, newID); err != nil {
+	id := newUUIDv4()
+	if _, err := writeClaudeFork(src.path, chain, src.session, id, name); err != nil {
 		if errors.Is(err, errForkTools) {
-			return "", false, err
+			return "", err
 		}
-		return "", false, fmt.Errorf("写分叉记录失败：%w", err)
+		return "", fmt.Errorf("写分叉记录失败：%w", err)
 	}
-	return newID, false, nil
+	return id, nil
+}
+
+// settled refuses a reply that ends the log while its turn may still go on.
+func (src *forkSrc) settled(pt forkPoint) error {
+	if pt.last && (src.status == workerStatusWorking || src.status == workerStatusBlocked) {
+		return errForkRunning
+	}
+	return nil
 }
 
 // forkEachLine feeds a log's complete lines — a paginated Codex fork's whole
@@ -747,9 +815,11 @@ func claudeForkParallel(entries map[string]claudeForkEntry, chain []claudeForkEn
 
 // writeClaudeFork writes the branch as a new session log next to its source:
 // the source's own entries, uuids and parents kept, under the new sessionId
-// with forkedFrom naming the original. Titles, summaries and anything after
-// the cut stay behind. It never writes over a log.
-func writeClaudeFork(src string, chain []claudeForkEntry, srcID, newID string) (string, error) {
+// with forkedFrom naming the original, then name as its title: Claude Code
+// titles a session at its first message only, which a fork is past. The
+// source's titles, summaries and anything after the cut stay behind. It never
+// writes over a log.
+func writeClaudeFork(src string, chain []claudeForkEntry, srcID, newID, name string) (string, error) {
 	f, err := os.Open(src)
 	if err != nil {
 		return "", err
@@ -803,6 +873,7 @@ func writeClaudeFork(src string, chain []claudeForkEntry, srcID, newID string) (
 	if !maps.Equal(uses, results) {
 		return "", errForkTools
 	}
+	w.Write(claudeTitleLine(newID, name))
 	if err := w.Flush(); err != nil {
 		return "", err
 	}
@@ -868,32 +939,15 @@ func (s *Server) forkCodex(ctx context.Context, params map[string]any) (string, 
 }
 
 // codexForkHolds asks Codex for thread id's last native turn, which must be
-// tail: the shared daemon when it connects, else a short-lived stdio
-// app-server, which reads the thread by id without loading it. It only asks:
+// tail (askCodex, which reads it by id without loading it). It only asks:
 // nothing is forked or resumed again.
 func (s *Server) codexForkHolds(ctx context.Context, id, tail string) error {
-	params := map[string]any{"threadId": id, "limit": 1, "itemsView": "notLoaded"}
-	var raw json.RawMessage
-	var err error
-	var c *codexRPC
-	if sock := s.codexDaemonSock(); sock != "" {
-		c, _ = dialCodex(ctx, sock)
-	}
-	if c != nil {
-		defer c.close()
-		err = c.call("thread/turns/list", params, &raw)
-	} else {
-		raw, err = codexAppServerCall(ctx, findBin("codex", s.home), true, "thread/turns/list", params)
-	}
 	var turns struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err == nil {
-		err = json.Unmarshal(raw, &turns)
-	}
-	if err != nil {
+	if err := s.askCodex(ctx, "thread/turns/list", map[string]any{"threadId": id, "limit": 1, "itemsView": "notLoaded"}, &turns); err != nil {
 		return fmt.Errorf("没能确认分叉出的会话：%w", err)
 	}
 	if tail == "" || len(turns.Data) == 0 || turns.Data[0].ID != tail {
@@ -1040,6 +1094,26 @@ func (s *Server) recordForkOrigin(kind, session, pane string, o *ForkOrigin) {
 	}
 	forkOrigins.bySession[sessionExcludeKey(kind, session)] = o
 	s.saveForkOriginsLocked()
+}
+
+// forkName names a fork of a session that goes by from (forkTitle) past the
+// names forks were given, those since renamed too: a number goes to one fork
+// only. The name is held until done, by when the fork is recorded or failed.
+func (s *Server) forkName(from string) (name string, done func()) {
+	forkOrigins.Lock()
+	defer forkOrigins.Unlock()
+	s.loadForkOriginsLocked()
+	taken := maps.Clone(forkOrigins.naming)
+	for _, o := range forkOrigins.bySession {
+		taken[o.Name] = true
+	}
+	name = forkTitle(from, taken)
+	forkOrigins.naming[name] = true
+	return name, func() {
+		forkOrigins.Lock()
+		defer forkOrigins.Unlock()
+		delete(forkOrigins.naming, name)
+	}
 }
 
 // forkOriginOf is where session was forked from, or nil.
