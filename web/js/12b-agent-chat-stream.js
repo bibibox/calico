@@ -593,7 +593,7 @@
     if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = 0; }
     if (stream) { try { stream.close(); } catch {} stream = null; }
     const cacheKey = "p:" + id;
-    const chat = {}; // this pane's view on its chat's feed (11-chat-feed), shared with a Worker drawer showing it
+    const chat = { pane: id }; // this pane's view on its chat's feed (11-chat-feed), shared with a Worker drawer showing it
     const alive = () => id === current && curMode() === "chat" && th._chatView === chat;
     echoSeen = ""; // msgs shown till this stream draws (cache) are no echo baseline
     echoStatus = find(id)?.status || "";
@@ -722,7 +722,7 @@
       if (got && chat.run == null) {
         const key = sidOf(find(id));
         if (key && key !== th._placeKey) {
-          openChatPlace(th, key);
+          openChatPlace(th, key, !!th._restore?.land);
           th._fresh = true;
         }
       }
@@ -764,6 +764,7 @@
         if (!th._msgs?.length) syncStartupStatus(th, lv.status, lv);
       }
       drawLive(lv);
+      landOnReply(th);
     };
     chat.usage = (u) => {
       if (alive()) drawCtxUsage(u, id);

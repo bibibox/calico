@@ -51,7 +51,7 @@ const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, stat
   } };
 for (const f of ["clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCollapse", "clearDetailLive", "clearSessCard", "sessCardOf", "openSessCard", "cancelThreadStreamPacer", "stopStreamBottomFollow",
   "cancelThreadScrollPin", "clearEarlierLoadTimers", "resetEarlier", "ncShowOpening", "drawPaneEcho", "syncPaneEcho", "clearCtxUsage", "drawCtxUsage", "paneInputEl", "drawLive", "setEchoStatus", "setEchoCan",
-  "syncStartupStatus", "renderSide", "setText"]) c[f] = () => {};
+  "syncStartupStatus", "renderSide", "setText", "landOnReply"]) c[f] = () => {};
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 

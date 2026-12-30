@@ -876,6 +876,42 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.ok(!threadBox.innerHTML.includes('id="unread-sep"'), "single unread stays silent without #unread-sep");
   assert.equal(scroller.scrollTop, scroller.scrollHeight, "single unread sticks directly to bottom");
 
+  // 6a') Single unread longer than the screen: starts at its first line, still without a divider, and is read once
+  //      scrolled to its end.
+  serverLastRead = "e11";
+  curRowHeight = 900;
+  T.resetReadState("", "");
+  T.setSup({ router: { status: "idle" }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e11" });
+  T.renderSuper({ force: true, unreadAnchor: true });
+  const longTop = () => layoutNodes.find((n) => n.id === "e12").y - 14;
+  assert.ok(!threadBox.innerHTML.includes('id="unread-sep"'), "a long single unread gets no divider either");
+  assert.equal(scroller.scrollTop, longTop(), "a long single unread starts at its first line");
+  await wait(3000);
+  assert.equal(serverLastRead, "e11", "its end not seen: still unread");
+  T.clearProgScroll();
+  scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+  T.maybeAdvanceReadByScroll(scroller);
+  await wait(520);
+  assert.equal(serverLastRead, "e12", "scrolled to its end: read");
+
+  // 6a'') The same message come while the tab was hidden: the chat starts at it once the tab is back.
+  T.resetReadState("", "");
+  serverLastRead = "e11";
+  T.setSup({ router: { status: "idle" }, entries: manyEntries.slice(0, 11), workers: [], pending: [], pinned: [], last_read_entry_id: "e11" });
+  T.renderSuper({ force: true, unreadAnchor: true });
+  await wait(3000);
+  docHidden = true;
+  doc.dispatchDoc("visibilitychange");
+  T.setSup({ router: { status: "idle" }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e11" });
+  T.renderSuper();
+  await wait(520);
+  assert.equal(serverLastRead, "e11", "come while hidden: unread");
+  docHidden = false;
+  doc.dispatchDoc("visibilitychange");
+  await wait(50);
+  assert.equal(scroller.scrollTop, longTop(), "back in front: starts at what came meanwhile");
+  doc.dispatchDoc("pointerdown"); // I am at it again: what follows is read as shown
+
   // 6b) Few unread (>= 2, fits at bottom): anti-annoyance boundary keeps bottom + subtle divider + debounced read.
   fetchCalls.length = 0;
   serverLastRead = "e10";

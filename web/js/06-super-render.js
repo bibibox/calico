@@ -1965,8 +1965,7 @@
     clearScrollReadTimer();
     const hasEntries = chatEntries().length > 0;
     if (hasEntries) unreadAnchorApplied = true;
-    const sepEl = preRead ? preRead.sepEl : (sessionUnreadMarkerId ? $("#unread-sep", box) : null);
-    const firstEl = preRead ? preRead.firstEl : (sessionUnreadMarkerId ? findUnreadRowEl(box, sessionUnreadMarkerId) : null);
+    const { id: anchorId, sepEl, firstEl } = preRead || unreadAnchor(box);
     if (isMainOverlayBlocked() && !forceBottom && (sessionUnreadMarkerId || computeUnreadInfo(allEntries, readCursorId).count > 0)) {
       pendingUnreadAnchorOnVisible = true;
       if (sepEl && firstEl) placeUnreadAnchor(scroller, sepEl, preRead);
@@ -1994,7 +1993,7 @@
         if (pendingReadDeferCursor || readSyncTimer) cancelPendingChatRead();
         ScrollController.setRestore({
           unreadSep: true,
-          anchorId: sessionUnreadMarkerId,
+          anchorId,
           anchorOffset: UNREAD_TOP_PAD,
           atBottom: false,
           scrollTop: placed.wantTop,

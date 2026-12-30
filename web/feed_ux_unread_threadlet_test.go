@@ -576,7 +576,7 @@ function mkEntry(id, role, text, extra = {}) {
 }
 
 (async () => {
-  // ─── 2. Unread Dock threshold: 0–1 unread sticks to bottom silently; >=2 unread docks with count & fades when read ───
+  // ─── 2. Unread Dock threshold: 0–1 unread that fits sticks to bottom silently; >=2 unread docks with count & fades when read ───
   {
     const baseEntries = [
       mkEntry("e1", "user", "Morning status?"),
@@ -596,7 +596,7 @@ function mkEntry(id, role, text, extra = {}) {
     E1.flushRAF();
     assert.equal(E1.T.getState().sessionUnreadMarkerId, "", "1 unread must not arm sessionUnreadMarkerId");
     assert.equal(E1.document.querySelector("#unread-sep"), null, "1 unread must not render #unread-sep");
-    assert.equal(E1.T.getState().initialAnchorMode, "bottom", "1 unread must stick directly to bottom");
+    assert.equal(E1.T.getState().initialAnchorMode, "unread-auto", "1 unread that fits sticks to bottom, till a late image makes it not fit");
     assert.equal(E1.scroller.scrollTop, Math.max(0, E1.scroller.scrollHeight - E1.scroller.clientHeight), "1 unread scrollTop is at bottom");
 
     // 4 unread -> docks at #unread-sep above e5 with count copy (ZH & EN)

@@ -1286,7 +1286,7 @@
       calicoUserGestureSinceHydrate = false;
     } else if (fromResume && view === "calico") {
       const unreadNow = computeUnreadInfo(chatEntries(), readCursorId);
-      if (shouldDockUnread(unreadNow) && wasAtBottom) {
+      if (unreadNow.count > 0 && wasAtBottom) {
         renderSide();
         renderRouterPendingBars();
         reanchorCalicoUnread(false, true);
@@ -1617,7 +1617,21 @@
   // Mark finished or errored pane seen across devices via server /api/seen: only while it is in front of you, and
   // never off a stale sample (its Hub can't vouch the news shown is still the news there).
   const seenAt = new Map(); // pane → { news, at }: the last read sent
+  // When this tab last came to the pane it shows (opened it, or was back in front with it), 0 once its chat has landed.
+  let paneCameAt = 0, paneLands = ""; // paneLands: the pane whose chat is to open so
+  // An unread finish from before I came is what I came for: the chat starts at its reply (12d's landOnReply). One that
+  // comes while I watch leaves the chat where it is, as does one heard of long after I came. A pane whose Hub tells no
+  // finish time: one there as I came.
+  function cameToFinish(paneId) {
+    const av = paneCameAt && (state.agents || []).find((a) => a.pane_id === paneId);
+    if (!av || av.stale || effectiveAgentStatus(av) !== "done") return false;
+    const at = Date.parse(av.updated || "");
+    if (at > paneCameAt || Date.now() - paneCameAt > (at ? 15000 : 3000)) return false;
+    paneCameAt = 0;
+    return true;
+  }
   function markPaneSeen(paneId) {
+    if (paneId && view === "pane" && paneId === current && cameToFinish(paneId)) landChat(paneId);
     if (!paneId || pageInBackground() || splitPassive) return;
     const av = (state.agents || []).find((a) => a.pane_id === paneId);
     if (!av || av.stale) return;
@@ -1671,6 +1685,7 @@
     if (pane) reportPaneView(pane, false);
   }
   document.addEventListener("visibilitychange", () => {
+    paneCameAt = view === "pane" && !document.hidden ? Date.now() : 0;
     if (view === "pane" && current) markPaneSeen(current);
     syncPaneView();
   });

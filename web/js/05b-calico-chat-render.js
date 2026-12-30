@@ -23,6 +23,11 @@
     }
     return false;
   }
+  // Where opening the chat starts: at the divider above the unread, or at the one unread message itself, which gets none.
+  function unreadAnchor(box) {
+    const id = sessionUnreadMarkerId || computeUnreadInfo().firstUnreadId, firstEl = findUnreadRowEl(box, id);
+    return { id, firstEl, sepEl: sessionUnreadMarkerId ? $("#unread-sep", box) : firstEl };
+  }
   function placeUnreadAnchor(scroller, sepEl, preRead = null) {
     const sh = preRead ? preRead.scrollHeight : scroller.scrollHeight;
     const ch = preRead ? preRead.clientHeight : scroller.clientHeight;
@@ -60,6 +65,8 @@
     }
     calicoInitialAnchor.lastH = sh;
     calicoInitialAnchor.lastCH = ch;
+    const { id: anchorId, sepEl } = unreadAnchor(box);
+    if (!sepEl && calicoInitialAnchor.atBottom) calicoInitialAnchor.mode = "bottom"; // the one that fit is read by now: the end still holds
     if (calicoInitialAnchor.mode === "bottom") {
       ScrollController.snapToBottom(sc, 120);
       const snap = { routeKey: "calico", atBottom: true, scrollTop: sc.scrollTop, anchorId: "", anchorOffset: 0, readCursorId: readCursorId || "", wasUnreadAnchor: false };
@@ -70,7 +77,6 @@
       if (_hasAnyTopicUnread) syncTopicReadFromMainViewport({ allowDwellArm: true });
       return;
     }
-    const sepEl = sessionUnreadMarkerId ? $("#unread-sep", box) : null;
     if (!sepEl) { cancelInitialAnchor(); return; }
     const placed = placeUnreadAnchor(sc, sepEl);
     if (placed.fitsAtBottom) {
@@ -91,7 +97,7 @@
       if (pendingReadDeferCursor || readSyncTimer) cancelPendingChatRead();
       ScrollController.setRestore({
         unreadSep: true,
-        anchorId: sessionUnreadMarkerId,
+        anchorId,
         anchorOffset: UNREAD_TOP_PAD,
         atBottom: false,
         scrollTop: placed.wantTop,

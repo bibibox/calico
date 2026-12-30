@@ -1427,7 +1427,7 @@
       return true;
     };
     if (snap.unreadSep && box) {
-      const sep = $("#unread-sep", box);
+      const sep = $("#unread-sep", box) || findUnreadRowEl(box, snap.anchorId);
       if (sep) {
         const sr = sc.getBoundingClientRect();
         const mr = sep.getBoundingClientRect();
@@ -2035,9 +2035,9 @@
       const sc = anchorJob.scroller;
       const box = anchorJob.box;
       const ch = sc.clientHeight;
-      const sepEl = ch > 0 && sessionUnreadMarkerId ? $("#unread-sep", box) : null;
-      const firstEl = ch > 0 && sessionUnreadMarkerId ? findUnreadRowEl(box, sessionUnreadMarkerId) : null;
+      const { id, sepEl, firstEl } = ch > 0 ? unreadAnchor(box) : {};
       preRead = {
+        id,
         clientHeight: ch,
         scrollHeight: ch > 0 ? sc.scrollHeight : 0,
         scrollTop: ch > 0 ? sc.scrollTop : 0,
@@ -2274,6 +2274,8 @@
     if (typeof syncReplyOutputRoute === "function") syncReplyOutputRoute();
     if (prevView === "projects" && next !== "projects" && typeof projSideSync === "function") projSideSync();
     if (typeof syncSplitRoute === "function") syncSplitRoute();
+    paneCameAt = next === "pane" ? Date.now() : 0;
+    paneLands = next === "pane" && (cameToFinish(id) || paneLands === id) ? id : ""; // booting routes to it twice before it opens
     // Opening a pane settles its unread-done / error cue across devices.
     if (next === "pane" && id) markPaneSeen(id);
     syncPaneView();
@@ -2355,7 +2357,7 @@
       const savedCursorN = entryIdNum(saved?.readCursorId);
       const savedAnchorN = entryIdNum(saved?.anchorId);
       const preferUnreadAnchor = !saved || saved.atBottom
-        || (!wasExistingIdx && shouldDockUnread(unreadNow))
+        || (!wasExistingIdx && unreadNow.count > 0)
         || (saved.wasUnreadAnchor && curCursorN > 0 && savedAnchorN > 0 && savedAnchorN <= curCursorN)
         || (savedCursorN > 0 && curCursorN > savedCursorN);
       const fastSig = wasCalicoParked && !needRebuild ? computeSuperFastSig(allEntries) : "";

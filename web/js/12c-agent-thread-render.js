@@ -2264,7 +2264,7 @@
     const wasStartupBriefOpen = !!el._startupBriefAutoExpanded;
     const skipSyncScroll = !!drawOpts?.skipSyncScroll;
     const rest = el._restore;
-    const was = skipSyncScroll ? true : (rest ? !!rest.atBottom : (el._fresh || !el.childElementCount || wasChunking || nearBottom(el)));
+    const was = skipSyncScroll ? true : (rest ? !!rest.atBottom : (el._fresh || !el.childElementCount || wasChunking || (nearBottom(el) && !chatLanded(el))));
     if (msgs.length) el._fresh = false;
     // The card beside a personal chat follows its log, an empty one too: back from raw terminal text, its
     // rows once the chat's own messages are in, read again as they change.
@@ -2780,7 +2780,7 @@
       if (drawOpts?.cacheKey) el._tailCacheKey = drawOpts.cacheKey;
       if (!el._deferEarlierRowSync) syncEarlierRowPreservingScroll(el, desiredEarlierRowState(el), { skipSyncScroll });
       // a cached draw learns its cursor only now
-      if (rest && sessCard && !skipSyncScroll && !el._skipAutoStick) restoreChatPlace(sessCard, rest);
+      if (rest && !rest.atBottom && sessCard && !skipSyncScroll && !el._skipAutoStick) restoreChatPlace(sessCard, rest);
       scheduleAutoLoadEarlier(el);
       return;
     }

@@ -95,7 +95,7 @@
   // It takes its height from the chat above: one read at its end stays at its end.
   let planPin = 0, planWas = null;
   const holdChatEnd = () => { planPin = nearBottom($("#thread")) ? performance.now() + 400 : 0; };
-  if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin) stick($("#thread"), true); }).observe(planBox);
+  if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin && !chatLanded($("#thread"))) stick($("#thread"), true); }).observe(planBox);
   function tickPlan() {
     clearInterval(planBox._clock);
     const timers = [...planSteps.querySelectorAll("time[data-at]")];

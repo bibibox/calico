@@ -192,7 +192,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     const turn = { dataset: { turnId: "turn-30" }, children: [seg], getBoundingClientRect: seg.getBoundingClientRect };
     const card = { jumpSeq: 1, thread: { _turnIds: ["turn-30"] } }, th = card.thread;
     const box = vm.createContext({
-      chatPlaces: new Map(), canonSid: k => k, extDraftScope: id => "x:" + id, sessCardOf: () => card, scroller: () => sc, getThreadTurnNodes: () => [turn], turnAt: () => -1,
+      paneLands: "", chatPlaces: new Map(), canonSid: k => k, extDraftScope: id => "x:" + id, sessCardOf: () => card, scroller: () => sc, getThreadTurnNodes: () => [turn], turnAt: () => -1,
       pickCalicoAnchorBlock: () => ({ blockOffset: -5, blockPath: [4], blockTag: "P" }),
       resolveCalicoAnchorBlock: (n, snap) => n === seg && snap.blockPath[0] === 4 ? block : null,
       cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {}, armThreadAnchorPin() {},

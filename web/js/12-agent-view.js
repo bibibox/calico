@@ -1342,6 +1342,7 @@
     if (find(id)?.unbound) return;
     const m = curMode();
     if (m === "chat") return openChat(id);
+    paneLands = "";
     leaveChatFeed($("#thread"));
     if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = 0; }
     if (stream) { try { stream.close(); } catch {} stream = null; }

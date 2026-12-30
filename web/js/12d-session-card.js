@@ -78,11 +78,55 @@
     if (key.startsWith("p:")) return paneSid(key.slice(2)) || key;
     return canonSid(key);
   }
-  function openChatPlace(th, page) {
+  function openChatPlace(th, page, land = page === "p:" + paneLands) {
+    if (land) paneLands = "";
     th._placeKey = chatPlaceKey(page);
     const place = chatPlaces.get(th._placeKey) || chatPlaces.get(page);
     th._expandedPromptKeys = place?.expanded || null;
-    th._restore = place && !place.atBottom ? place : null;
+    th._restore = land ? chatLanding() : place && !place.atBottom ? place : null;
+    th._landedAt = -1;
+  }
+  // I come to a finish not read yet (01's cameToFinish): the chat starts at that reply, over the place it was left at. It
+  // keeps to its end till its live view has the reply, and stays there when the reply fits on the screen.
+  const chatLanding = () => ({ land: true, atBottom: true, by: Date.now() + 15000 });
+  function landChat(pane) {
+    const th = $("#thread");
+    if (th._chatView?.pane !== pane) { if (curMode() === "chat") paneLands = pane; return; } // once it opens
+    if (!nearBottom(th) && !th._streamFollowBottom) return; // back to what I was reading further up
+    th._restore = chatLanding();
+    landOnReply(th);
+  }
+  // Once the open connection's patch is in (seq) and its status says the turn is over: the hub sends what the log holds
+  // first. A reply still being typed out is shown whole, to be measured.
+  function landOnReply(th) {
+    const f = th._chatView?.feed, land = th._restore;
+    if (!land?.land) return;
+    if (Date.now() > land.by) { th._restore = null; return; }
+    if (!f?.seq || f.es?.readyState !== esOpenState() || !["done", "idle"].includes(f.live?.status)) return;
+    flushChatDraw(th);
+    if (flushThreadStreamPacer(th, { skipScroll: true })) th._redraw?.();
+    th._restore = null;
+    const node = closingReplyNode(th);
+    if (!node) return;
+    const sc = scroller(th), relTop = 12;
+    cancelThreadScrollPin(th);
+    stopStreamBottomFollow(th);
+    markProgrammaticScroll(160);
+    sc.scrollTop += node.getBoundingClientRect().top - sc.getBoundingClientRect().top - relTop;
+    th._landedAt = sc.scrollHeight - sc.scrollTop - sc.clientHeight > 2 ? sc.scrollTop : -1;
+    armThreadAnchorPin(th, { anchors: [{ node, relTop }] }); // what loads late in the reply moves it no further
+  }
+  // Still where it landed: near the end maybe, yet not following it.
+  function chatLanded(th) { return scroller(th).scrollTop === th._landedAt; }
+  // Where the last turn's closing reply starts, its pieces in a row as one. None when the turn ends in something else
+  // to see (a question, an error), which is at the end.
+  function closingReplyNode(th) {
+    const segs = th._grp?.turns.at(-1)?.segments || [];
+    let at = segs.findLastIndex((s) => s.kind !== "steps" && s.kind !== "compaction");
+    if (segs[at]?.kind !== "reply") return null;
+    while (segs[at - 1]?.kind === "reply") at--;
+    const nth = segs.slice(0, at).filter((s) => s.kind === "reply" || s.kind === "interim").length;
+    return getThreadTurnNodes(th).at(-1)?.querySelector(`:scope > [data-seg-key="rep:${nth}"]`) || null;
   }
   function saveChatPlace(th, sc, place) {
     const card = sessCardOf(th);

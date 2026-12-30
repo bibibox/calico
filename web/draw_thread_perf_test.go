@@ -461,7 +461,7 @@ function createHarness() {
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
     "    getDrawCalls: () => __drawCalls.slice(),",
     "    resetDrawCalls: () => { __drawCalls.length = 0; },",
-    "    setView: (v, cur = null) => { view = v; current = cur; },",
+    "    setView: (v, cur = null) => { view = v; current = cur; }, landNext: (id) => { paneLands = id; },",
     "    setState: (s) => { state = { ok: true, machines: [], agents: [], shells: [], ...s }; },",
     "    setSup: (s) => { sup = { router: { alive: true, status: 'idle' }, entries: [], workers: [], ...s }; },",
     "    setActiveWorker: (k, paneId = '') => { activeWorkerKey = k; wdPaneId = paneId; },",
@@ -522,6 +522,23 @@ function createHarness() {
     drainTimers,
     nowMs: () => nowMs,
   };
+}
+
+// A chat opened at an unread finish waits for its live view at its end, also when that brings only the messages kept
+// from before (drawThread's unchanged path): no place is restored meanwhile. Then it has landed.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setState({ agents: [{ pane_id: "p1", sid: "s1", status: "idle", kind: "claude", is_agent: true, binding: "a", actions: { read: true } }] });
+  H.T.setView("pane", "p1");
+  const msgs = [{ kind: "user", turn_id: "turn-0", text: "ask" }, { kind: "assistant", turn_id: "turn-0", text: "reply", phase: "final" }];
+  const open = () => { H.T.openChat("p1"); const es = H.openedES.at(-1); es.emit("patch", { base: 0, from: 0, msgs, sync: H.openedES.length, seq: 1 }); H.flushRAF(2); return es; };
+  open();
+  H.T.landNext("p1");
+  el.scrollHeight = 3000; el.scrollTop = 2240;
+  const es = open();
+  assert.ok(el._restore?.land && el.scrollTop >= 2240, "same messages: still at its end, its landing to come");
+  es.emit("live", { status: "done", display_status: "done" });
+  assert.equal(el._restore, null, "landed once the live view says the turn is over");
 }
 
 // A launch belongs in the same thread as its eventual transcript. A log, an
