@@ -1712,7 +1712,7 @@ async function liveRowClockTest() {
   assert.equal(th._tlTicker, 0);
 }
 
-// ─── 6b. A personal chat's progress in the header, its end-of-turn box and proposed tasks in the conversation ───
+// ─── 6b. A personal chat's progress on its composer, its end-of-turn box and proposed tasks in the conversation ───
 async function paneTurnCardsTest() {
   const H = createHarness();
   const setStatus = (status, kind = "claude") => H.T.setState({ agents: ["p1", "p2"].map((id) => ({ pane_id: id, name: kind + "-" + id, kind, status, is_agent: true, cwd: "/tmp/" + id })) });
@@ -1724,7 +1724,10 @@ async function paneTurnCardsTest() {
   const patch = (...msgs) => { es.emit("patch", { base: 0, from: 0, msgs }); H.flushRAF(2); };
   const status = (s, kind) => { setStatus(s, kind); es.emit("live", { status: s }); H.flushRAF(2); };
   const keys = (i = -1) => H.getTurnNodes(th).at(i).children.map((c) => c.dataset.segKey).filter((k) => !k.startsWith("acts:"));
-  const chip = H.getEl("#d-plan-chip"), panel = H.getEl("#d-plan-panel");
+  const strip = H.getEl("#d-plan"), bar = H.getEl("#d-plan-bar"), panel = H.getEl("#d-plan-steps");
+  // The strip as it reads folded: its word, the step in hand and the number, with how the plan stands; "" while hidden.
+  const chip = () => (strip.hidden ? "" : [strip.dataset.state, bar.querySelector(".plan-say")?.textContent, bar.querySelector(".plan-what").textContent].filter(Boolean).join(" ") + " " + bar.querySelector(".plan-n").textContent);
+  const paws = () => bar.querySelectorAll(".plan-paw").map((p) => p.className.replace(/plan-paw is-| is-new/g, ""));
   const lists = () => panel.querySelectorAll(".turn-plan");
   const steps = () => lists().flatMap((c) => c.querySelectorAll("li").map((li) => li.className + " " + li.textContent));
 
@@ -1735,12 +1738,11 @@ async function paneTurnCardsTest() {
   const say = (n, text, phase = "interim") => ({ kind: "assistant", turn_id: "c-1", phase, text, started_at: 13000 + n });
   const first = plan("[>] 读代码\n[ ] 修好它"), said = say(1, "第一处改好了");
 
-  // A single header chip and panel. Neither a second copy under the work nor a step for the tool call.
+  // A single strip. Neither a second copy under the work nor a step for the tool call.
   patch(u, first, run(1, going));
   assert.deepEqual([keys(), steps()], [["u", "cap:c-1"], ["is-active 读代码", "is-pending 修好它"]]);
-  assert.deepEqual([chip.hidden, chip.textContent, panel.querySelector("p").textContent], [false, "读代码0/2", "先看一眼"]);
+  assert.deepEqual([chip(), paws(), panel.querySelector("p").textContent], ["run 读代码 1/2", ["active", "pending"], "先看一眼"]);
   assert.equal(th.querySelectorAll(".turn-plan").length, 0);
-  assert.ok(lists()[0].classList.contains("is-going"));
   assert.deepEqual([th.querySelectorAll(".tl-step").length, th.textContent.includes("PLAN_STEP")], [1, false]);
   // More work and words leave the list itself untouched.
   const list = lists()[0];
@@ -1765,40 +1767,40 @@ async function paneTurnCardsTest() {
   assert.deepEqual(H.getRenderCalls(), []);
   patch(...upTo("第二处也好了，再核对输出", "[x] 读代码\n[>] 修好它"));
   H.flushRAF(60);
-  assert.deepEqual([chip.textContent, steps()], ["修好它1/2", ["is-done 读代码", "is-active 修好它"]]);
+  assert.deepEqual([chip(), paws(), steps()], ["run 修好它 2/2", ["done", "active"], ["is-done 读代码", "is-active 修好它"]]);
+  assert.ok(panel.querySelectorAll(".plan-paw")[0].classList.contains("is-new") && !panel.querySelectorAll(".plan-paw")[1].classList.contains("is-new"), "the step just walked stamps its paw");
   assert.ok(th.textContent.includes("再核对输出"));
 
   // Claude's incremental call after a steer is a fresh snapshot under the new user line.
   const steer = { ...u, turn_id: "c-2", text: "再查一下测试", started_at: 14000 };
   patch(u, first, run(1), steer);
-  assert.ok(panel.querySelector("small") && !lists()[0].classList.contains("is-going"));
-  assert.ok(chip.hidden, "a stale plan is not the active step of the latest message");
+  assert.ok(panel.querySelector("small"));
+  assert.equal(chip(), "stale 你上一条消息之前的计划 1/2", "an old plan says so, and is not the step in hand");
   const advance = { ...first, turn_id: steer.turn_id, step_id: "plan:2", started_at: 15000, plan_steps: [
     { content: "读代码", status: "completed" }, { content: "修好它", status: "in_progress" }
   ] };
   es.emit("patch", { base: 0, from: 4, msgs: [advance], plan: advance });
   H.flushRAF(2);
-  assert.deepEqual([chip.textContent, panel.querySelector("small"), lists()[0].classList.contains("is-going")], ["修好它1/2", null, true]);
+  assert.deepEqual([chip(), panel.querySelector("small")], ["run 修好它 2/2", null]);
 
-  // Stopped half way it stands still; begun before these messages, it comes from the Hub.
+  // Stopped half way it leaves; begun before these messages, it comes from the Hub.
   status("idle");
-  assert.deepEqual([lists().length, lists()[0].classList.contains("is-going")], [1, false]);
+  assert.equal(chip(), "");
   status("working");
   es.emit("patch", { base: 5, from: 5, msgs: [run(1), run(2, going)], plan: first });
   H.flushRAF(2);
   assert.deepEqual([keys(), steps().length], [["cap:c-1"], 2]);
   const tail = (plan) => { es.emit("patch", { base: 5, from: 7, msgs: [], plan }); H.flushRAF(2); };
   tail(undefined);
-  assert.equal(chip.hidden, false, "an omitted plan changes nothing");
+  assert.equal(chip(), "run 读代码 1/2", "an omitted plan changes nothing");
   th._older = [u, first]; // paging back adds an earlier snapshot of the same list
   tail(plan("[x] 读代码\n[x] 修好它"));
-  assert.equal(chip.textContent, "全部步骤已完成2/2", "wrap_up updated the plan outside the live window");
-  assert.ok(chip.hidden, "a completed list leaves the header before the final reply");
+  assert.deepEqual([chip(), paws()], ["done 都走完了 2/2", ["done", "done"]], "wrap_up updated the plan outside the live window");
   tail(null);
-  assert.ok(chip.hidden && !lists().length, "an explicit null clears the plan even with earlier pages loaded");
+  assert.ok(!chip() && !lists().length, "an explicit null clears the plan even with earlier pages loaded");
   es.emit("patch", { base: 250, from: 250, msgs: [run(250, { ...going, turn_id: "c-2" })], plan: first });
   H.flushRAF(2);
-  assert.deepEqual([keys(), chip.hidden], [["cap:c-2"], true], "a long turn without its own plan never inherits a previous turn's");
+  assert.deepEqual([keys(), chip()], [["cap:c-2"], ""], "a long turn without its own plan never inherits a previous turn's");
 
   // The turn over with steps to go (it waits for a background command): the list goes, no wrap-up needed.
   patch(...upTo("第二处也好了", "[x] 读代码\n[>] 修好它"));
@@ -1812,11 +1814,11 @@ async function paneTurnCardsTest() {
   assert.equal(lists().length, 0);
   // Woken by that command's notice, it works on in the same turn: the list is back.
   patch(...waits, run(4, going));
-  assert.ok(lists()[0].classList.contains("is-going"));
-  // Interrupted, which its log puts down as a message of mine: the list stands still under it.
+  assert.equal(chip(), "run 修好它 2/2");
+  // Interrupted, which its log puts down as a message of mine: it leaves.
   status("idle");
   patch(...waits, run(4), { ...u, turn_id: "c-2", text: "[Request interrupted by user for tool use]", started_at: 15000 });
-  assert.deepEqual([keys(), lists().length, lists()[0].classList.contains("is-going")], [["u"], 1, false]);
+  assert.deepEqual([keys(), chip()], [["u"], ""]);
   status("working");
 
   // Wrapped up: the list stands checked off till the closing message is in; the box comes once the turn is over, under it.
@@ -1883,7 +1885,7 @@ async function paneTurnCardsTest() {
   assert.equal(th.querySelectorAll(".task-card").length, 0, "old proposals gone without a reset or another tasks event");
   setStatus("working");
 
-  // Another pane has none of it. Its own native plan uses the very same chip.
+  // Another pane has none of it. Its own native plan uses the very same strip.
   patch(u, first, run(1, going));
   assert.equal(lists().length, 1);
   H.T.setView("pane", "p2");
@@ -1891,14 +1893,17 @@ async function paneTurnCardsTest() {
   H.T.openChat("p2");
   es = H.openedES[H.openedES.length - 1];
   patch({ ...u, turn_id: "d-1" }, { ...run(8, going), turn_id: "d-1" });
-  assert.deepEqual([keys(), chip.hidden, lists().length], [["u", "cap:d-1"], true, 0]);
+  assert.deepEqual([keys(), chip(), lists().length], [["u", "cap:d-1"], "", 0]);
   setStatus("working", "codex");
   patch(u, { ...first, name: "update_plan" }, run(1, going));
-  assert.deepEqual([keys(), th.querySelectorAll(".tl-step").length, chip.textContent], [["u", "cap:c-1"], 1, "读代码0/2"]);
+  assert.deepEqual([keys(), th.querySelectorAll(".tl-step").length, chip()], [["u", "cap:c-1"], 1, "run 读代码 1/2"]);
 
   patch(u, { ...plan("[x] Read\n[-] Skip\n[ ] Write"), name: "update_plan" });
-  assert.equal(chip.textContent, "Write1/3", "between active steps, retain the next unfinished one");
-  assert.ok(chip.hidden, "without an active step, only the working spinner is visible");
+  assert.deepEqual([chip(), paws()], ["run Write 3/3", ["done", "skipped", "active"]], "between two steps the next one is in hand: title, number and paws agree");
+  patch(u, { ...plan("[x] Read\n[!] Write\n[ ] Test"), name: "update_plan" });
+  assert.deepEqual([chip(), paws()], ["run Write 2/3", ["done", "failed", "pending"]], "a step that failed is where it stands");
+  patch(u, { ...plan(Array.from({ length: 20 }, (_, i) => (i < 14 ? "[x] " : i > 14 ? "[ ] " : "[>] ") + "s" + i).join("\n")), name: "update_plan" });
+  assert.deepEqual([chip(), paws().length, paws().indexOf("active")], ["run s14 15/20", 12, 6], "a long plan: the paws around the step in hand");
 
   const snap = (name) => ({ ...first, name, plan_steps: [
     { content: "Read", status: "completed", started_at: 10000, ended_at: 130000 },
@@ -1907,47 +1912,49 @@ async function paneTurnCardsTest() {
   ] });
   for (const name of ["update_steps", "TodoWrite", "future_tool"]) {
     patch(u, snap(name), run(1, going));
-    assert.deepEqual([chip.textContent, lists().length, th.querySelectorAll(".tl-step").length], ["Write1/5", 1, 1], "structured steps win over legacy detail and name");
-    assert.deepEqual(panel.querySelectorAll(".tp-bar i").map(i => i.className), ["is-done", "is-active", "is-skipped", "is-failed", "is-pending"]);
+    assert.deepEqual([chip(), lists().length, th.querySelectorAll(".tl-step").length], ["run Write 2/5", 1, 1], "structured steps win over legacy detail and name");
+    assert.deepEqual(paws(), ["done", "active", "skipped", "failed", "pending"]);
     assert.deepEqual(panel.querySelectorAll("time").map(t => [t.textContent, t.dataset.at]), [["2m", undefined], ["", "130000"]], "time only where reported");
   }
   for (const [kind, name] of [["agy", "update_steps"], ["cursor", "TodoWrite"]]) {
     status("working", kind);
     const reply = say(9, "处理完成", "");
     patch(u, snap(name), reply);
-    for (const state of ["blocked", "retrying", "idle"]) {
+    for (const [state, reads] of [["blocked", "ask 等你确认 Write 2/5"], ["retrying", "run Write 2/5"], ["idle", ""], ["error", "fail 出错了 Write 2/5"], ["working", "run Write 2/5"]]) {
       status(state, kind);
-      assert.equal(chip.hidden, false, kind + ": " + state + " alone is not a clean end");
+      assert.equal(chip(), reads, kind + ": " + state);
     }
     // ACP's turn_end may arrive separately, changing only the phase of the already displayed reply.
     es.emit("patch", { base: 0, from: 2, msgs: [{ ...reply, phase: "final" }] });
     H.flushRAF(2);
-    assert.ok(chip.hidden && !lists().length, kind + ": a clean ending clears even an unfinished native plan");
+    assert.ok(!chip() && !lists().length, kind + ": a clean ending clears even an unfinished native plan");
   }
   status("working", "codex");
   const timed = snap("future_tool");
   timed.plan_steps[1].started_at = H.nowMs() - 5000;
   patch(u, timed);
-  panel.emit("beforetoggle", { newState: "open" });
-  assert.deepEqual([chip.getAttribute("aria-expanded"), panel.querySelector("time[data-at]").textContent], ["true", "5s"]);
+  assert.equal(panel.querySelector("time[data-at]").textContent, "5s");
   H.flushRAF(65);
-  H.intervals.get(panel._clock).fn();
+  H.intervals.get(strip._clock).fn();
   assert.equal(panel.querySelector("time[data-at]").textContent, "6s");
-  panel.emit("beforetoggle", { newState: "closed" });
-  assert.ok(!H.intervals.has(panel._clock) && chip.getAttribute("aria-expanded") === "false", "a hidden panel stops ticking");
+  // Unfolded, it stays so for the next plan and the next page.
+  assert.equal(bar.getAttribute("aria-expanded"), "false");
+  bar.emit("click");
+  assert.deepEqual([bar.getAttribute("aria-expanded"), H.T.store.get("planOpen")], ["true", true]);
   const changed = snap("future_tool");
   changed.plan_steps[1] = { content: "Check", status: "in_progress" };
   patch(u, changed, run(1, going));
-  assert.equal(chip.textContent, "Check1/5", "only plan_steps changed");
+  assert.deepEqual([chip(), bar.getAttribute("aria-expanded")], ["run Check 2/5", "true"], "only plan_steps changed");
+  bar.emit("click");
   patch(u, changed, { ...u, turn_id: "c-2" });
-  assert.ok(chip.hidden && !lists().length, "a new turn with no plan");
+  assert.ok(!chip() && !lists().length, "a new turn with no plan");
   patch(u, changed);
-  assert.equal(chip.hidden, false);
+  assert.ok(chip());
   H.T.setState({ agents: [{ pane_id: "p2", binding: "new", status: "working", is_agent: true, kind: "codex" }] });
   H.T.renderHead();
-  assert.ok(chip.hidden && !lists().length, "the same pane was rebound before the feed reset");
+  assert.ok(!chip() && !lists().length, "the same pane was rebound before the feed reset");
   th._redraw();
-  assert.equal(chip.hidden, true, "its old messages cannot bring the former plan back");
+  assert.equal(chip(), "", "its old messages cannot bring the former plan back");
 }
 
 // ─── 7. A grouped read (chat_turns.go): the hub's turns as they are; a collapsed run says what it did, read when it opens ───

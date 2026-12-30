@@ -99,7 +99,7 @@
     // Blocked on an approval card (live-only, not a transcript ask): the turn is not over.
     const isBlocked = !isWorking && !isRetrying && (st === "blocked" || lastLive?.status === "blocked");
     const liveTail = isWorking && liveStreamWorking ? String(lastLive.tail || "") : "";
-    return { isWorking, isLiveWorking: isWorking, isWaiting, isBlocked, isRetrying, isEnded: false, liveTail };
+    return { isWorking, isLiveWorking: isWorking, isWaiting, isBlocked, isRetrying, isFailed: st === "error", isEnded: false, liveTail };
   }
   function tlTurnContentKey(turn) {
     if (!turn) return "";
@@ -1453,7 +1453,7 @@
   function renderPlainShellFallback(el, text) {
     if (!el) return;
     setSessCardRaw(sessCardOf(el), true);
-    if (el.id === "thread") syncPlanChip(null);
+    if (el.id === "thread") syncPlan(null);
     clearStartupFallback(el);
     const hadSkel = !!el.querySelector?.(".thread-skel");
     const skelOpacity = hadSkel ? captureWdSkelOpacity(el) : "";
@@ -1631,7 +1631,7 @@
     if (drawnSession && drawnSession !== pane?.session) return false;
     const c = resolveThreadLiveContext(th);
     return !!th._lastLiveWorking !== !!c.isLiveWorking || !!th._lastLiveWaiting !== !!c.isWaiting
-      || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying
+      || !!th._lastLiveBlocked !== !!c.isBlocked || !!th._lastLiveRetrying !== !!c.isRetrying || !!th._lastLiveFailed !== !!c.isFailed
       || th._threadCwd !== paneThreadCwd(pane) || th._threadMachine !== (pane ? machineOfPane(pane) : undefined)
       || (th._cardsSig !== undefined && th._cardsSig !== cardsSig(th));
   }
@@ -1654,7 +1654,7 @@
   }
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
-    if (th?._chatView?.hasCurrentRun?.() === false) syncPlanChip(null);
+    if (th?._chatView?.hasCurrentRun?.() === false) syncPlan(null);
     const v = find(current);
     if (v?.status === "blocked") syncAskStop($("#live"), lastLive, stopKind("blocked", v));
     syncAskActs($("#live"), !!actsOf(find(current)).approve); // each drawLive and each header refresh (renderHead)
@@ -1706,9 +1706,11 @@
       const meta = row?.querySelector?.(".meta");
       if (pre && pre.textContent !== norm.tail) pre.textContent = norm.tail;
       if (meta && meta.textContent !== norm.meta) meta.textContent = norm.meta;
+      const compacting = /^compacting/i.test(norm.tail), shows = wasHidden || compacting !== box.classList.contains("is-compacting");
+      box.classList.toggle("is-compacting", compacting); // shown beside the plan too (03's .plan)
       box.hidden = false;
       syncTlLiveWhisper(th, l.tail);
-      if (wasHidden) stick(th, was);
+      if (shows) stick(th, was);
       redrawOnLiveChange(th);
       return;
     }
@@ -1721,7 +1723,7 @@
     const htmlChanged = html !== box._html;
     mountOrPatchAskBox(box, html, current);
     const nextHidden = !html;
-    const changed = nextHidden !== wasHidden || (htmlChanged && !!html && wasHidden);
+    const changed = nextHidden !== wasHidden || (htmlChanged && !!html); // a card takes the working line's place, and more room
     box.hidden = nextHidden;
     if (changed) stick(th, was);
     redrawOnLiveChange(th);

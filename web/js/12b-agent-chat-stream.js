@@ -2,7 +2,7 @@
   let showRaw = false;
   { const th = $("#thread"); if (th) th._live = paneLiveCtx; } // its tail is the open pane's
   function clearDetailLive() {
-    syncPlanChip(null);
+    syncPlan(null);
     lastLive = null;
     const box = $("#live");
     if (box) { box.hidden = true; box.innerHTML = ""; box._html = ""; }

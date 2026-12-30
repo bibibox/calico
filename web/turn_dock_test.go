@@ -118,7 +118,7 @@ const c = { console, view: "pane", current: "w1:p1", location: { hash: "" }, $: 
   store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } }, api: (url, o) => { calls.push([url, JSON.parse(JSON.stringify(o.body))]); return answer(); }, paneURL: (id, rest) => id + "/" + rest,
   sendMessageToPane: (...a) => direct(...a), noteLaunch: (r) => "s:" + r.pane_id, paneComposer: { putBack: (key, text) => did.push("draft " + key + "|" + text) }, loadSessions() {}, toast: (m, kind, o) => { said.push(m); c.jump = o?.action; }, closeLiveSession: (o) => did.push("close " + o.pane.pane_id),
   navigator: { platform: "MacIntel" }, document: { addEventListener: (t, f) => { c.key = f; }, querySelector: () => c.dialog }, drawerShell: () => ({ isWorkerOpen: () => false, isAnyRightOpen: () => !!c.drawer }), paneInputEl: () => c.input, input: { value: "" },
-  state: { agents: [{ pane_id: "w9:p2", sid: "sN", status: "working" }] }, sidRoute: (o) => (o.sid === "sN" ? "#/p/w9%3Ap2" : ""), effectiveAgentStatus: (v) => v.status, STATUS_LABEL: { working: "工作中" }, sessCardOf: () => ({ ov: c.ov }),
+  state: { agents: [{ pane_id: "w9:p2", sid: "sN", status: "working" }] }, sidRoute: (o) => (o.sid === "sN" ? "#/p/w9%3Ap2" : ""), effectiveAgentStatus: (v) => v.status, STATUS_LABEL: { working: "工作中" }, sessCardOf: () => ({ ov: c.ov }), blockedWorkerLabel: () => "等你确认", stopKind: () => "", stopKindLabel: () => "",
   projLaunchOpen: () => did.push("new"), ncStart: (...a) => did.push(a.join("|")), ncDraft: () => c.draft, ncComposer: { hasDraft: () => false }, nc: { key: "k" }, draft: {} };
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
@@ -132,45 +132,48 @@ const grouped = (msgs) => msgs.reduce((out, msg) => {
   return out;
 }, []);
 const cards = (msgs, l) => { live = l; return c.turnCards(th, grouped(msgs), msgs, live); };
-// The list's card: whether its step in hand turns, its intro, its steps.
+// The list on the composer: how it stands, its intro, its steps.
 const shown = (msgs, l, held) => {
   th._msgs = msgs;
   th._serverPlan = held;
-  const { plan: html } = cards(msgs, l);
+  const { plan: html, planState } = cards(msgs, l);
   assert.ok(!html || html.startsWith('<section class="turn-plan'));
-  return html && [html.includes(" is-going"), html.match(/<p>(.*?)<\/p>/)?.[1], ...[...html.matchAll(/<li class="is-(\w+)">.*?<span>([^<]*)(?:<button.*?<\/button>)?<\/span><\/li>/g)].map((m) => m[1] + " " + m[2])];
+  return html && [planState, html.match(/<p>(.*?)<\/p>/)?.[1], ...[...html.matchAll(/<li class="is-(\w+)">.*?<span>([^<]*)<\/span>(?:<time.*?<\/time>)?<\/li>/g)].map((m) => m[1] + " " + m[2])];
 };
 const on = { isLiveWorking: true }, off = { isLiveWorking: false }, wrapped = (name) => ({ kind: "ask", name, text: "提交吗？" });
-assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b\n[ ] c")], on), [true, "先看一眼", "done a", "active b", "pending c"], "as the last call left it");
-assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), [true, "先看一眼", "done a", "done b"]);
+assert.deepEqual(shown([user, plan("[>] a\n[ ] b"), plan("[x] a\n[>] b\n[ ] c")], on), ["run", "先看一眼", "done a", "active b", "pending c"], "as the last call left it");
+assert.deepEqual(shown([user, plan("[x] a\n[x] b")], on), ["done", "先看一眼", "done a", "done b"]);
+assert.equal(shown([user, plan("[x] a\n[-] b")], on)[0], "done", "a skipped step is behind it too");
 assert.equal(shown([user, plan("[x] a\n[x] b")], off), "", "done and over");
-const half = plan("[x] a\n[>] b"), still = [false, "先看一眼", "done a", "active b"];
+const half = plan("[x] a\n[>] b"), still = ["", "先看一眼", "done a", "active b"], stale = ["stale", ...still.slice(1)];
 const words = (phase) => ({ kind: "assistant", text: "还在等", phase }), agent = (status) => ({ kind: "tool", name: "Agent", status, subagent: { background: true } });
-assert.deepEqual(shown([user, half], off), still, "stopped half way: it stands still");
+assert.deepEqual(shown([user, half], off), still, "stopped half way: off the composer");
+assert.equal(shown([user, half], { isFailed: true })[0], "fail", "unless an error stopped it");
 assert.deepEqual(shown([user, half, words()], off), still, "cut short in its words too");
 for (const by of ["", " for tool use"]) {
   const cut = { kind: "user", text: "[Request interrupted by user" + by + "]" };
   assert.deepEqual(shown([user, half, cut], off), still, "interrupted" + by);
   assert.equal(shown([user, half, cut, user], off), "", "till my next message");
 }
-assert.deepEqual(shown([user, half], { isBlocked: true }), still, "still while it waits for my leave");
+assert.deepEqual(shown([user, half], { isBlocked: true }), ["ask", ...still.slice(1)], "it waits for my leave");
+assert.match(cards([user, half], { isBlocked: true }).plan, /b<\/span><time class="plan-say">等你确认<\/time>/);
 const shell = { kind: "tool", name: "Bash", status: "done", output: "Command running in background with ID: b1" };
 assert.equal(shown([user, half, shell, words("final")], off), "", "the turn over, a background command or not");
 assert.equal(shown([user, half, shell, words("final")], on), "", "nor back while my next message is on its way");
-assert.deepEqual(shown([user, half, shell, words("final"), shell], on), [true, ...still.slice(1)], "back as the turn is woken and works on");
+assert.deepEqual(shown([user, half, shell, words("final"), shell], on), ["run", ...still.slice(1)], "back as the turn is woken and works on");
 assert.equal(shown([user, half, words("final"), { kind: "compaction" }], off), "");
 assert.deepEqual(shown([user, half, agent("running"), words("final")], off), still, "sub-agents it waits for");
 assert.equal(shown([user, half, agent("done"), words("final")], off), "");
 for (const name of ["wrap_up", "recap"]) {
   const done = [user, plan("[x] a\n[x] b"), wrapped(name)];
-  assert.deepEqual([shown(done, on), shown([...done, words("final")], on)], [[true, "先看一眼", "done a", "done b"], ""], name + ": all checked off till the closing message is in");
-  assert.deepEqual(shown([user, plan("[x] a"), wrapped(name), plan("[>] c")], on), [true, "先看一眼", "active c"], "a new list after it");
+  assert.deepEqual([shown(done, on), shown([...done, words("final")], on)], [["done", "先看一眼", "done a", "done b"], ""], name + ": all checked off till the closing message is in");
+  assert.deepEqual(shown([user, plan("[x] a"), wrapped(name), plan("[>] c")], on), ["run", "先看一眼", "active c"], "a new list after it");
 }
 // A message of mine into the turn: the list stands as an old one while the work goes on, till the next.
 const old = (...msgs) => { const was = shown(msgs, on); return was && [was, cards(msgs, on).plan.includes("你上一条消息之前的计划")]; };
-assert.deepEqual(old(user, half, user), [still, true]);
-assert.deepEqual(old(user, half, user, shell, user), [still, true], "more of them");
-assert.deepEqual(old(user, half, user, plan("[>] c")), [[true, "先看一眼", "active c"], false], "the next list");
+assert.deepEqual(old(user, half, user), [stale, true]);
+assert.deepEqual(old(user, half, user, shell, user), [stale, true], "more of them");
+assert.deepEqual(old(user, half, user, plan("[>] c")), [["run", "先看一眼", "active c"], false], "the next list");
 assert.equal(shown([user, half, user], off), "", "at rest");
 assert.equal(old(user, plan("[x] a"), user), "", "nothing left on it");
 for (const over of [words("final"), { ...words(), err_kind: "api" }]) assert.equal(old(user, half, over, user), "", "the turn was over");
@@ -189,21 +192,21 @@ row.background = false;
 assert.ok(c.cardsSig(th) !== sig, "drawn again as that ends");
 assert.deepEqual(behind([user, words("final")], off), ["", undefined], "its terminal tells of none");
 c.ov = null;
-assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, { ...plan("[>] a"), turn_id: "t1" }), [true, "先看一眼", "active a"], "a turn longer than the messages here");
+assert.deepEqual(shown([{ kind: "tool", name: "Bash" }], on, { ...plan("[>] a"), turn_id: "t1" }), ["run", "先看一眼", "active a"], "a turn longer than the messages here");
 assert.equal(shown([{ kind: "tool", name: "Bash" }], on, plan("[>] a")), "", "a list of an older turn");
 const long = [{ kind: "tool", name: "Bash", turn_id: "t1" }, { kind: "user", text: "[Request interrupted by user]", turn_id: "t2" }];
 assert.deepEqual(shown(long, off, { ...half, turn_id: "t1" }), still, "a long turn interrupted");
 assert.equal(shown(long, off, { ...half, turn_id: "t0" }), "", "not an older turn's");
 for (const name of ["update_plan", "update_steps", "todo_write", "TodoWrite"]) {
   const native = { ...plan("[>] a"), name };
-  assert.deepEqual(shown([user, native], on), [true, undefined, "active a"], name + ": a native list too, without Claude's intro");
+  assert.deepEqual(shown([user, native], on), ["run", undefined, "active a"], name + ": a native list too, without Claude's intro");
   assert.equal(shown([user, native, user], on), "", name + ": never a previous turn's list");
   assert.equal(shown([{...native, turn_id:"t1"}, {...shell, turn_id:"t2"}], on), "", name + ": the new user line missing too");
   assert.equal(shown([user, { ...native, error: true }], on), "", name + ": a refused call");
 }
 const tool = (args) => ({ kind: "tool", name: "update_plan", input: JSON.stringify(args) });
-assert.deepEqual(shown([user, tool({ plan: [{ step: "a", status: "in_progress" }] })], on), [true, undefined, "active a"]);
-assert.deepEqual(shown([user, tool({ todos: [{ content: "b", status: "completed" }] })], on), [true, undefined, "done b"]);
+assert.deepEqual(shown([user, tool({ plan: [{ step: "a", status: "in_progress" }] })], on), ["run", undefined, "active a"]);
+assert.deepEqual(shown([user, tool({ todos: [{ content: "b", status: "completed" }] })], on), ["done", undefined, "done b"]);
 assert.equal(shown([user, plan("[>] a")], { isEnded: true }), "");
 th._msgs = null;
 assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages kept from before may be another run's");

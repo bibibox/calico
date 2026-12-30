@@ -146,7 +146,7 @@ const submitDisabled = () => /data-q-submit disabled/.test(box.innerHTML);
 
   // In the composer right above its input box, so as wide; Enter in a written
   // answer only stops the form's own submit; drawn with the header and the live card.
-  assert.match(html, /<form class="composer" id="composer">\s*<div class="q-card" id="q-card"[^>]*hidden><\/div>\s*<div class="cbox">/);
+  assert.match(html, /<form class="composer" id="composer">\s*<div class="q-card" id="q-card"[^>]*hidden><\/div>\s*<section class="plan" id="d-plan"[^]*?<\/section>\s*<div class="cbox">/);
   assert.match(src, /e\.key === "Enter" && !e\.isComposing && e\.target\.closest\("\.q-other"\)\) e\.preventDefault\(\);/);
   assert.match(extractFn("renderHead"), /renderPaneQuestions\(v\);/);
   assert.match(extractFn("drawLive"), /lastLive = l;\s*renderPaneQuestions\(find\(current\)\);/);

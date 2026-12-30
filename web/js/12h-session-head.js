@@ -39,7 +39,6 @@
       if (env._key) clearSessionHead(prefix);
       env._key = key;
     }
-    if (prefix === "d" && status !== "working" && isPopoverShown(planPanel)) planPanel.hidePopover();
     setHTML($("#" + prefix + "-engine"), kind ? engineGlyph(kind) : "");
     $("#" + prefix + "-agent").textContent = kind ? engineDisplayName(kind) : "";
     $("#" + prefix + "-full-title").textContent = $("#" + prefix + "-name").textContent;

@@ -1374,7 +1374,7 @@
     es.addEventListener("gone", () => { if (stream !== es) return; clearDetailLive(); $("#gone").hidden = false; closeStream(); });
   }
   function closeStream() {
-    syncPlanChip(null);
+    syncPlan(null);
     leaveChatFeed($("#thread"));
     clearPaneSuggestion(paneInputEl());
     clearCtxUsage();

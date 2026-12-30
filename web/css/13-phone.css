@@ -18,8 +18,8 @@
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }
   :is(#proj-launch, #proj-modal, #proj-commit, #plk-modal, #po-modal, #pov-modal) { width: 100vw; max-width: 100vw; }
 
-  #d-plan-chip { height: 44px; padding-inline: 7px; gap: 5px; }
-  #d-plan-chip > :first-child { display: none; }
+  #d-plan-bar { min-height: 44px; }
+  .app.is-kb-open #d-plan-steps { max-height: 120px; }
 
   /* Switch between full-size conversations without unmounting either editor. */
   .app.sp-compact :is(#detail, #v-ext) .d-head { padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px)); gap: 2px; }

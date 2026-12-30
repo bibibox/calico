@@ -30,14 +30,10 @@
 .session-confirm:hover { background: var(--st-tint); }
 .session-spin { width: 14px; height: 14px; border: 2px solid var(--line-2); border-top-color: var(--lead-bg); border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { .session-spin { animation: spin .9s linear infinite; } }
-/* Only an active step in a working turn replaces the spinner. */
-.session-head:not(:has(> .status.working:not([hidden]))) #d-plan-chip,
-.session-head:has(#d-plan-chip:not([hidden])) > .status.working,
 .session-short, #more-side, #more-split, #more-keys { display: none; }
 @container session-head (max-width: 660px) {
-  #d-plan-chip > :first-child, .session-long, #d-worker { display: none; }
+  .session-long, #d-worker { display: none; }
   .session-short { display: inline; }
-  #d-plan-chip { margin-right: 0; gap: 4px; }
   .session-title { gap: 5px; padding-inline: 3px; }
 }
 

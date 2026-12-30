@@ -3314,65 +3314,83 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .wrap-done > :is(.recap, .opts) { margin-top: 6px; }
 
-/* The current plan, independent of the conversation's scroll position. */
-#d-plan-chip {
-  display: inline-flex; flex: none; align-items: center; gap: 7px; max-width: min(35%, 340px); height: 34px;
-  padding: 0 7px; margin-right: 6px; background: transparent; color: var(--fg-2); border: 0; border-radius: 9px;
-  font: 450 12.5px/1.4 var(--sans); white-space: nowrap; cursor: pointer;
+/* The current plan, on the composer's top edge (12f): a strip tucked behind the box, unfolding upward in the flow.
+   Its paws: walked, pressing down, ahead. */
+.plan {
+  --paw: light-dark(#d9741c, #f0a052);
+  margin: 4px 12px -17px; padding-bottom: 17px; border: 1px solid var(--line); border-radius: 15px 15px 0 0;
+  background: var(--bg-2); container: plan / inline-size;
 }
-#d-plan-chip:is(:hover, [aria-expanded="true"]) { background: var(--st-tint-strong); }
-#d-plan-chip::before {
-  content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%;
-  background: conic-gradient(var(--ok-muted) var(--tp-done), var(--sem-info-dot) var(--tp-done) var(--tp-through), var(--line-2) 0);
-  mask: radial-gradient(circle, transparent 4px, #000 5px);
+.plan + .cbox { position: relative; }
+.detail:not(.chat-mode) .plan { display: none; }
+/* What the terminal says it is at gives way to the step in hand, but not its word that it compacts the conversation. */
+#detail:has(.plan[data-state="run"]:not([hidden])) #live:not(.is-compacting):has(> .live-working) { display: none; }
+#d-plan-bar {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 0 12px; border: 0;
+  border-radius: 14px 14px 0 0; background: none; color: var(--fg); font: 13.5px/1.4 var(--sans); text-align: left; cursor: pointer;
 }
-#d-plan-chip > :first-child { overflow: hidden; text-overflow: ellipsis; }
-#d-plan-chip > :last-child, .tp-title span, .turn-plan time { font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-#d-plan-panel {
-  --tp-left-edge: max(12px, env(safe-area-inset-left, 0px));
-  --tp-right-edge: max(12px, env(safe-area-inset-right, 0px));
-  --tp-width: min(348px, 100vw - var(--tp-left-edge) - var(--tp-right-edge));
-  position: fixed; inset: var(--tp-top) clamp(var(--tp-right-edge), var(--tp-right), 100vw - var(--tp-width) - var(--tp-left-edge)) auto auto;
-  margin: 0; padding: 14px 15px 10px; width: var(--tp-width); max-height: calc(100dvh - var(--tp-top) - env(safe-area-inset-bottom, 0px) - 12px);
-  overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-2); border-radius: 14px;
-  box-shadow: var(--shadow-lg); background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.5;
+#d-plan-bar:focus-visible { outline: 2px solid var(--fg-3); outline-offset: -3px; }
+#d-plan-bar > b { font-weight: 600; }
+#d-plan-bar :is(.plan-n, time), .turn-plan time { flex: none; color: var(--fg-3); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
+#d-plan-bar time { margin-left: auto; }
+.plan-trail { flex: none; display: flex; align-items: center; gap: 2px; }
+.plan-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#d-plan-bar > .plan-say { flex: none; }
+.plan .plan-say { color: var(--attn); }
+.plan[data-state="fail"] .plan-say { color: var(--danger-fg); }
+.plan[data-state="stale"] .plan-what { color: var(--fg-3); }
+.plan-chev { width: 13px; height: 13px; color: var(--fg-3); transform: rotate(-90deg); }
+.plan-n + .plan-chev { margin-left: auto; }
+#d-plan-bar[aria-expanded="true"] { box-shadow: inset 0 -1px var(--line); }
+#d-plan-bar[aria-expanded="true"] > .plan-chev { transform: rotate(90deg); }
+#d-plan-bar[aria-expanded="true"] > :is(.plan-trail, .plan-say, .plan-what), #d-plan-bar[aria-expanded="false"] > b { display: none; }
+@container plan (max-width: 460px) {
+  #d-plan-bar { gap: 8px; font-size: 13px; }
+  #d-plan-bar[aria-expanded="false"] > time { display: none; }
+  #d-plan-bar[aria-expanded="false"] > .plan-n { margin-left: auto; }
+  #d-plan-bar[aria-expanded="false"] > .plan-chev { margin-left: 0; }
 }
-.tp-title { display: flex; gap: 8px; font-weight: 600; }
-.tp-bar { display: flex; gap: 2px; overflow: hidden; margin: 9px 0 16px; height: 6px; border-radius: 3px; }
-.tp-bar i { flex: 1; background: var(--bg-3); }
-.tp-bar .is-done { background: var(--ok-muted); }
-.tp-bar .is-failed { background: var(--danger); }
-.tp-bar .is-active { background: var(--sem-info-dot); }
-.tp-bar .is-skipped { background: var(--line-2); }
-.turn-plan p { margin: 0 0 8px; color: var(--fg-2); font-size: 13px; overflow-wrap: anywhere; }
-.turn-plan small { display: block; margin: 0 0 7px; font-size: 12px; color: var(--fg-3); }
-.turn-plan time { flex: none; margin-left: auto; font-size: 12px; line-height: 21px; }
+.plan-paw { flex: none; width: 17px; height: 17px; stroke-width: 1.5; color: color-mix(in srgb, var(--fg-3) 48%, var(--bg-2)); transform: rotate(var(--turn, 0deg)); }
+.plan-paw.is-done { color: var(--paw); fill: currentColor; }
+.plan-paw.is-active { color: var(--paw); fill: color-mix(in srgb, var(--paw) 26%, transparent); }
+.plan-paw.is-skipped { fill: currentColor; }
+.plan-paw.is-failed, .plan[data-state="fail"] .plan-paw.is-active { color: var(--danger); fill: color-mix(in srgb, var(--danger) 18%, transparent); }
+.plan:is([data-state="ask"], [data-state="stale"]) .plan-paw.is-active { fill: none; }
+:is(.plan-trail, .turn-plan ol) > :nth-child(odd) { --turn: -13deg; }
+:is(.plan-trail, .turn-plan ol) > :nth-child(even) { --turn: 13deg; }
+li > .plan-paw { margin-top: 1.5px; }
+.plan-trail > :nth-child(odd) { margin-top: 5px; }
+.plan-trail > :nth-child(even) { margin-bottom: 5px; }
+.plan-trail.is-many { gap: 0; }
+.is-many > .plan-paw { width: 13px; height: 13px; }
+.plan-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; }
+[aria-expanded="true"] + .plan-fold { grid-template-rows: 1fr; visibility: visible; }
+#d-plan-steps { position: relative; min-height: 0; max-height: min(260px, 34dvh); overflow: hidden; overscroll-behavior: contain; }
+[aria-expanded="true"] + .plan-fold > #d-plan-steps { overflow-y: auto; }
+.turn-plan { padding: 9px 13px 10px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.turn-plan p { margin: 0 0 5px; color: var(--fg-2); font-size: 13px; }
+.turn-plan small { display: block; margin: 0 0 5px; font-size: 12px; color: var(--fg-3); }
+.turn-plan ol { margin: 0; padding: 0; list-style: none; }
+.turn-plan li { display: flex; align-items: flex-start; gap: 11px; padding: 5.5px 0; color: var(--fg-3); }
+.turn-plan li > span { min-width: 0; }
+.turn-plan li.is-active { color: var(--fg); font-weight: 600; }
+.turn-plan li.is-failed { color: var(--danger-fg); }
+.turn-plan time { margin-left: auto; line-height: 20px; }
+@media (prefers-reduced-motion: no-preference) {
+  .plan-chev { transition: transform .2s; }
+  .plan-fold { transition: grid-template-rows .24s var(--ease-out-expo), visibility .24s; }
+  .plan[data-state="run"] .plan-paw.is-active { animation: plan-press 1.8s ease-in-out infinite; }
+  .plan-paw.is-new { animation: plan-stamp .42s var(--ease-out-expo); }
+}
+@keyframes plan-press { 50% { transform: rotate(var(--turn)) scale(.86); fill: color-mix(in srgb, var(--paw) 62%, transparent); } }
+@keyframes plan-stamp { 0% { transform: rotate(var(--turn)) scale(1.5); opacity: .3; } 60% { transform: rotate(var(--turn)) scale(.88); opacity: 1; } }
 .turn-running { padding: 0; border: 0; background: none; color: var(--fg-3); font-family: inherit; text-align: left; cursor: pointer; }
 .turn-running { align-self: flex-start; font-size: 13px; line-height: 20px; }
 .turn-running:hover { color: var(--fg); }
-.turn-plan ol { margin: 0; padding: 0; list-style: none; color: var(--fg-2); }
-.turn-plan li { display: flex; align-items: flex-start; gap: 9px; padding: 6px 0; overflow-wrap: anywhere; }
-.turn-plan li:is(.is-done, .is-skipped) { color: var(--fg-3); }
-.is-done > .tp-ico { color: var(--ok-muted); }
-.turn-plan li.is-failed { color: var(--danger-fg); }
-.turn-plan li.is-active { color: var(--fg); font-weight: 600; }
-.tp-ico { flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; }
-.tp-ico svg, .task-tag svg, :is(.task-brief, .wrap-done) > summary svg {
+.task-tag svg, :is(.task-brief, .wrap-done) > summary svg {
   width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
-.tp-ico svg { stroke-width: 2.2; }
-.tp-ico:empty::before {
-  content: ""; box-sizing: border-box; width: 7px; height: 7px; border: 1.3px solid var(--line-2); border-radius: 50%;
-}
-/* The step in hand: a dot in a ring while nothing runs, a turning arc while the turn goes on. */
-.is-active > .tp-ico::before {
-  width: 13px; height: 13px; border: 1.5px solid var(--fg-3); background: radial-gradient(circle, var(--fg-3) 2px, transparent 2.5px);
-}
-.is-going .is-active > .tp-ico::before {
-  border: 1.8px solid var(--line-2); border-top-color: var(--sem-info-dot); border-left-color: var(--sem-info-dot); background: none;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .turn-plan.is-going .is-active > .tp-ico::before { animation: spin 1.15s linear infinite; }
   :is(.task-brief, .wrap-done) > summary svg { transition: transform .14s; }
 }
 /* A task answered: its name, the way to its session, and what became of it. */

@@ -2259,7 +2259,7 @@
       syncSessTurnCurSoon(sessCard); // once this draw is on screen
     }
     if (!msgs.length) {
-      if (el.id === "thread") syncPlanChip(null);
+      if (el.id === "thread") syncPlan(null);
       el._grp = null;
       cancelChunking();
       cancelThreadStreamPacer(el);
@@ -2367,10 +2367,11 @@
     el._lastLiveWaiting = !!liveCtx.isWaiting;
     el._lastLiveBlocked = !!liveCtx.isBlocked;
     el._lastLiveRetrying = !!liveCtx.isRetrying;
+    el._lastLiveFailed = !!liveCtx.isFailed;
     el._isEnded = !!liveCtx.isEnded;
     const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, workSteps: el._workSteps }, from);
     const cards = selfChat ? turnCards(el, groups, msgs, liveCtx) : null;
-    if (el.id === "thread") syncPlanChip(cards);
+    if (el.id === "thread") syncPlan(cards);
     const hasProgress = hasTurnRealProgress(groups);
     el._hasInitialTaskAtTop = !!(groups[0]?.user?.isFirstUser);
     if (el.id === "wd-thread") el._renderedWorkerKey = activeWorkerKey || "";

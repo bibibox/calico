@@ -1,5 +1,5 @@
   // ───────────────────────────── a personal chat's progress and turn cards
-  // The current plan lives in the header. Inside each turn: what still runs behind the reply, the tasks it proposes
+  // The current plan lives on the composer's top edge. Inside each turn: what still runs behind the reply, the tasks it proposes
   // for sessions of their own (session_tasks.go), and its end-of-turn box (renderTurnAsk).
   const TURN_PLAN_TOOL = "mcp__ccd_turn__update_plan";
   const TURN_TASK_TOOL = "mcp__ccd_session__start_session";
@@ -38,81 +38,105 @@
   }
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
-  function planCardHTML({ todos, intro, stale }, going) {
+  // ── the current plan, on the composer's top edge: a paw a step, walked, pressing down or ahead. Folded they walk in a
+  // row beside the step in hand; unfolded each stands before its own step. The number is where the last one stands.
+  const planBox = $("#d-plan"), planBar = $("#d-plan-bar"), planSteps = $("#d-plan-steps");
+  const PLAN_PAWS = 12; // a row's most: a longer plan shows those around the step in hand
+  const PLAN_PAW = '<ellipse cx="4.5" cy="10" rx="1.7" ry="2.3" transform="rotate(-20 4.5 10)"/><ellipse cx="9.1" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="15" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="19.5" cy="10" rx="1.7" ry="2.3" transform="rotate(20 19.5 10)"/><path d="M6.4 15.4c1.4-1.5 2.6-4.2 5.6-4.2s4.1 2.7 5.6 4.2c2.1 2.6.7 5.6-2.2 5.1-2.4-.5-4.4-.5-6.8 0-2.9.5-4.3-2.5-2.2-5.1Z"/>';
+  const planPaw = (status, says) => `<svg class="plan-paw is-${status}" viewBox="0 0 24 24" ${says ? `role="img" aria-label="${esc(says)}"` : 'aria-hidden="true"'}>${PLAN_PAW}</svg>`;
+  // How the plan stands: "" (over, or cut short: nothing to show), stale, ask (waits for me), fail, done or run.
+  function planState({ todos, stale }, live) {
+    if (stale) return "stale";
+    // Its stream may say working while a question waits, as the header has it; not once that is answered.
+    const v = find(current);
+    if (live.isBlocked || (v?.status === "blocked" && (v.questions?.length || isAgentPendingAskVisible(v)))) return "ask";
+    if (!liveTurnOpen(live)) return live.isFailed ? "fail" : "";
+    return todos.items.every((it) => it.status === "done" || it.status === "skipped") ? "done" : "run";
+  }
+  function planSays(state) {
+    const v = find(current);
+    return state === "ask" ? blockedWorkerLabel(v) : state === "fail" ? stopKindLabel(stopKind("error", v)) || tx("calico.st.failed", "出错了") : "";
+  }
+  function planCardHTML({ todos, intro, stale }, state) {
     const says = {
       done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中"), pending: tx("md.stepTodo", "待办"),
       failed: tx("md.stepError", "阻塞或失败"), skipped: tx("worker.todoSkipped", "已跳过"),
     };
+    const word = planSays(state);
     const time = ({ start, end, status }) => {
+      if (status === "active" && word) return `<time class="plan-say">${esc(word)}</time>`;
       if (!(start > 0)) return "";
       if (end > start) return `<time>${formatCompactDuration(end - start)}</time>`;
-      return going && status === "active" ? `<time data-at="${start}"></time>` : "";
+      return state === "run" && status === "active" ? `<time data-at="${start}"></time>` : "";
     };
-    return `<section class="turn-plan${going ? " is-going" : ""}">`
-      + `<div class="tp-title">${esc(tx("run.progress", "任务进度"))}<span>${todos.done}/${todos.total}</span></div>`
-      + `<div class="tp-bar" aria-hidden="true">${todos.items.map((it) => `<i class="is-${it.status}"></i>`).join("")}</div>`
-      + (intro ? `<p>${esc(intro)}</p>` : "")
+    return `<section class="turn-plan">` + (intro ? `<p>${esc(intro)}</p>` : "")
       + (stale ? `<small>${esc(tx("run.planBefore", "你上一条消息之前的计划"))}</small>` : "") + "<ol>"
-      + todos.items.map((it) => `<li class="is-${it.status}"><span class="tp-ico" role="img" aria-label="${esc(says[it.status])}">`
-        + (it.status === "done" ? `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.2 3.3 3.3L13 4.4"/></svg>` : it.status === "failed" ? "!" : it.status === "skipped" ? "–" : "")
-        + `</span><span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol></section>`;
+      + todos.items.map((it) => `<li class="is-${it.status}">${planPaw(it.status, says[it.status])}<span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol></section>`;
   }
-
-  // Let the native popover handle keyboard activation, Escape, and outside clicks. Only a visible running step ticks.
-  const planChip = $("#d-plan-chip"), planPanel = $("#d-plan-panel");
-  function placePlan() {
-    const r = planChip.getBoundingClientRect();
-    planPanel.style.setProperty("--tp-top", r.bottom + 6 + "px");
-    planPanel.style.setProperty("--tp-right", innerWidth - r.right + "px");
+  // Between two steps the next one is in hand, as the title has it (parseWorkerTodoMsg): paws, number and title agree.
+  function planInHand(todos) {
+    let at = todos.items.findIndex((it) => it.status === "active");
+    if (at < 0) at = todos.items.findIndex((it) => it.status === "pending" || it.status === "failed");
+    return { ...todos, at, items: todos.items.map((it, i) => (i === at && it.status === "pending" ? { ...it, status: "active" } : it)) };
   }
+  function planBarHTML({ todos: { items, at }, planState: state, planLabel }) {
+    const n = items.length, word = planSays(state), step = at < 0 ? n : at + 1;
+    const from = Math.max(0, Math.min(step - PLAN_PAWS / 2, n - PLAN_PAWS));
+    const start = Math.min(...items.map((it) => (it.start > 0 ? it.start : Infinity)));
+    return `<span class="plan-trail${n > 6 ? " is-many" : ""}">${items.slice(from, from + PLAN_PAWS).map((it) => planPaw(it.status)).join("")}</span>`
+      + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : planLabel)}</span>`
+      + `<b>${esc(tx("run.progress", "任务进度"))}</b><span class="plan-n">${step}/${n}</span>`
+      + (start < Infinity && state !== "fail" ? `<time data-at="${start}"></time>` : "")
+      + `<svg class="plan-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
+  }
+  // It takes its height from the chat above: one read at its end stays at its end.
+  let planPin = 0, planWas = null;
+  const holdChatEnd = () => { planPin = nearBottom($("#thread")) ? performance.now() + 400 : 0; };
+  if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin) stick($("#thread"), true); }).observe(planBox);
   function tickPlan() {
-    clearInterval(planPanel._clock);
-    const timers = planPanel.querySelectorAll("time[data-at]");
+    clearInterval(planBox._clock);
+    const timers = [planBar, planSteps].flatMap((el) => [...el.querySelectorAll("time[data-at]")]);
     if (!timers.length) return;
     const tick = () => {
       const now = Date.now();
-      for (const t of timers) setText(t, now > +t.dataset.at ? formatCompactDuration(now - t.dataset.at) : "");
+      for (const t of timers) setText(t, now > +t.dataset.at ? formatCompactDuration(now - t.dataset.at, { short: true }) : "");
     };
     tick();
-    planPanel._clock = setInterval(tick, 1000);
+    planBox._clock = setInterval(tick, 1000);
   }
-  planPanel?.addEventListener("beforetoggle", (e) => {
-    const open = e.newState === "open";
-    planChip.setAttribute("aria-expanded", String(open));
-    if (open) {
-      placePlan();
-      tickPlan();
-      addEventListener("resize", placePlan);
-    } else {
-      clearInterval(planPanel._clock);
-      removeEventListener("resize", placePlan);
-    }
+  // The step in hand, amid a list too long to show whole.
+  function showPlanStep() {
+    const li = planSteps.querySelector("li.is-active");
+    if (li) planSteps.scrollTop = li.offsetTop - planSteps.clientHeight / 2;
+  }
+  planBar?.addEventListener("click", () => {
+    const open = planBar.getAttribute("aria-expanded") !== "true";
+    store.set("planOpen", open);
+    holdChatEnd();
+    planBar.setAttribute("aria-expanded", String(open));
+    showPlanStep();
   });
-  function syncPlanChip(cards) {
-    const html = cards?.plan || "";
-    if (!planChip || !setHTML(planPanel, html)) return;
-    planChip.hidden = !html;
-    if (!html) {
-      if (isPopoverOpen(planPanel)) planPanel.hidePopover();
-      planChip.textContent = planChip.title = "";
-      planChip.removeAttribute("aria-label");
-      return;
-    }
-    const { done, total, items } = cards.todos;
-    const active = items.filter((it) => it.status === "active").length;
-    // Keep the full plan available to the renderer. The header describes only a current step.
-    planChip.hidden = !active || cards.stale;
-    if (planChip.hidden && isPopoverOpen(planPanel)) planPanel.hidePopover();
-    const activeTitle = cards.planLabel;
-    planChip.title = tx("run.progress", "任务进度") + " · " + activeTitle;
-    planChip.setAttribute("aria-label", planChip.title + " " + done + "/" + total);
-    planChip.style.setProperty("--tp-done", done / total * 100 + "%");
-    planChip.style.setProperty("--tp-through", (done + active) / total * 100 + "%");
-    planChip.innerHTML = `<span>${esc(activeTitle)}</span><span>${done}/${total}</span>`;
-    if (isPopoverOpen(planPanel)) {
-      placePlan();
-      tickPlan();
-    }
+  function syncPlan(cards) {
+    if (!planBox) return;
+    const state = cards?.planState || "", bar = state && planBarHTML(cards), list = state && cards.plan;
+    if (planBox.dataset.state === state && planBar._html === bar && planSteps._html === list) return;
+    holdChatEnd();
+    planBox.dataset.state = state;
+    planBar.setAttribute("aria-expanded", String(!!store.get("planOpen", false)));
+    setHTML(planBar, bar);
+    setHTML(planSteps, list);
+    planBox.hidden = !state;
+    const items = state ? cards.todos.items : null, was = planWas;
+    planWas = items;
+    tickPlan();
+    if (!items) return;
+    // A step just walked stamps its paw.
+    if (was?.length === items.length) items.forEach((it, i) => {
+      if (it.status !== "done" || was[i].status === "done" || was[i].title !== it.title) return;
+      planSteps.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
+      if (items.length <= PLAN_PAWS) planBar.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
+    });
+    showPlanStep();
   }
   // What still runs behind this chat, as the card beside it lists it; nothing once its terminal tells of none.
   function runningBehind(el) {
@@ -121,7 +145,8 @@
   }
   // All the turns' cards show that no message tells: once it is not what they were drawn with, they are drawn again (liveRedrawDue).
   function cardsSig(el) {
-    return JSON.stringify([runningBehind(el), currentTasks(el).map(taskSig)]);
+    const v = find(current);
+    return JSON.stringify([runningBehind(el), currentTasks(el).map(taskSig), v?.status === "blocked" ? planSays("ask") : v?.error_kind]);
   }
   // The turn proposal t came from: its call's result names it. That call not in yet, or folded away in an older page:
   // the turn under way when it was made. None: it is from before these messages.
@@ -153,13 +178,13 @@
     const agents = tail.rawItems.filter(({ msg: m }) => m.subagent?.background && m.status === "running").length;
     const todo = !!plan && plan.todos.done < plan.todos.total;
     if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
-      cards.todos = plan.todos;
-      cards.stale = plan.stale;
+      plan.todos = cards.todos = planInHand(plan.todos);
+      cards.planState = planState(plan, live);
       cards.planLabel = plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : plan.todos.activeTitle;
-      cards.plan = planCardHTML(plan, going && !live.isBlocked && !plan.stale);
+      cards.plan = planCardHTML(plan, cards.planState);
     }
     if (!going) {
-      // The header has closed its plan. Its agents remain reachable on the reply's background row.
+      // The plan is off the composer by then. Its agents remain reachable on the reply's background row.
       // The overview counts all turns and can lag the current turn's own list.
       const run = runningBehind(el);
       const says = [countRunning("run.cmd", "1 个后台命令运行中", "{n} 个后台命令运行中", run.cmds),
