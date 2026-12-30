@@ -1912,6 +1912,7 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/04b-calico-chat-receipts.js -> js/04d-calico-chat-paging.js : dismissedLocal":            true,
 	"js/04b-calico-chat-receipts.js -> js/04d-calico-chat-paging.js : pickedReplyOpts":           true,
 	"js/04b-calico-chat-receipts.js -> js/06-calico-asks-compose.js : replyTo":                   true,
+	"js/04b-calico-chat-receipts.js -> js/07d-projects.js : PROJ_EDIT_SVG":                       true,
 	"js/04b-calico-chat-receipts.js -> js/14-files-lightbox.js : ARCHIVE_EXT":                    true,
 	"js/04b-calico-chat-receipts.js -> js/14-files-lightbox.js : AUDIO_EXT":                      true,
 	"js/04b-calico-chat-receipts.js -> js/14-files-lightbox.js : CODE_EXT":                       true,

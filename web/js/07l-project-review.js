@@ -17,19 +17,8 @@
   function porVersions(state, versions, id) {
     versions.forEach((v, i) => { v.n = versions.length - i; });
     state.versions = versions;
-    const own = versions.filter((v) => v.artifact === state.x.id && (!state.reply || projSessKey(v.source) === projSessKey(state.reply)));
-    // Unchanged deliveries reuse a snapshot. Capture order can differ from
-    // delivery order, and manual saves only count from the time they were made.
-    const time = (v) => v.delivered || v.captured;
-    let match;
-    if (state.at) for (const v of own) {
-      if (v.delivered === state.at) { match = v; break; }
-      if (time(v) <= state.at && (!match || time(v) > time(match))) match = v;
-    }
-    state.v = versions.find((v) => v.id === id) || match || own[0];
-    const i = state.reply ? own.indexOf(state.v) : -1;
-    state.base = i >= 0 && own.length > 1 ? own[i + 1] || own[i - 1]
-      : state.v && (versions.find((v) => v.n < state.v.n) || versions.find((v) => v !== state.v));
+    state.v = versions.find((v) => v.id === id) || versions.find((v) => v.artifact === state.x.id);
+    state.base = state.v && (versions.find((v) => v.n < state.v.n) || versions.find((v) => v !== state.v));
     if (state.compare && state.base && state.base.n > state.v.n) [state.v, state.base] = [state.base, state.v];
   }
 
@@ -39,12 +28,11 @@
     const { versions } = await api(state.url, { local: true });
     if (!porCurrent(state)) return;
     porVersions(state, versions, id);
-    if (state.reply) refreshReplyOutputReviews();
     porShow(state);
   }
 
   function porRead(state, v) {
-    return api(state.url + (state.reply ? "&" : "?") + "version=" + v.id, { local: true });
+    return api(state.url + "?version=" + v.id, { local: true });
   }
 
   function porSelect(state, key, selected, label) {
@@ -59,7 +47,7 @@
     for (const b of porDlg.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.por === (compare ? "compare" : "notes"));
     const pair = compare && base;
     const retention = esc(tx("review.retention", "快照共用 512 MiB。空间不足时优先清理已被替代的内容，再清理最早的快照。保留含批注或正在发送的版本，源文件不受影响。"));
-    $("#por-title").textContent = poName(v && (state.reply ? v : poFind(v.artifact)) || state.x);
+    $("#por-title").textContent = poName(v && poFind(v.artifact) || state.x);
     $("#por-main").innerHTML = `<div class="por-controls">`
       + (pair ? porSelect(state, "base", base, tx("review.before", "旧版")) : "")
       + (v ? porSelect(state, "v", v, pair ? tx("review.after", "新版") : tx("review.snapshot", "已保存版本")) : "")

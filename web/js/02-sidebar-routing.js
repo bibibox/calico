@@ -2275,7 +2275,7 @@
     if (next !== "pane" || id !== current) disarmInterrupt("detail");
     // extCur is set here, before the sidebar sync below, so the session row highlights and pins now.
     view = next; current = next === "ext" ? null : id; extCur = next === "ext" ? id : null;
-    if (typeof syncReplyOutputRoute === "function") syncReplyOutputRoute();
+    $("#hn")?.close?.(); // 07n: its notes belong to the chat it was opened from
     if (prevView === "projects" && next !== "projects" && typeof projSideSync === "function") projSideSync();
     if (typeof syncSplitRoute === "function") syncSplitRoute();
     paneCameAt = next === "pane" ? Date.now() : 0;

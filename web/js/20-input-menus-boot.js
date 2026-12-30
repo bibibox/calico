@@ -2189,6 +2189,8 @@
     // a conversation going from one composer to the other arrives whole.
     function park(force = false) {
       if (parked || (!force && scopeOf() === canonSid(shown))) return;
+      const page = $("#hn"); // 07n writes into the draft it was opened over
+      if (page?.composer === ctrl) page.close();
       if (shown) {
         const p = input.park ? input.park() : { text: input.value, start: input.selectionStart, end: input.selectionEnd };
         drafts.set(canonSid(shown), { ...p, files: form._files || [], notes });
@@ -2213,15 +2215,20 @@
     }
     show(scopeOf());
     syncBtn();
-    return {
+    const ctrl = {
       putBack: (key, text, files, batch) => { putBack(key, text, files, batch); syncBtn(); },
       notes: form._notes,
+      scope: () => canonSid(shown),
       rehome: (from) => form._rehome?.(from),
-      comment(note, selection) {
+      // A new note, or one of notes() to edit: updated is null to remove it. after(sendNow) runs before it is sent.
+      comment(note, selection, after) {
         const key = shown;
         editReplyNote(note, selection, (updated, sendNow) => {
           if (canonSid(key) !== scopeOf() || canonSid(shown) !== scopeOf()) return;
-          setNotes([...notes, updated]);
+          // By what it says: the records are new ones whenever the list is set.
+          const i = note.body ? notes.findIndex((n) => n.start === note.start && n.where === note.where && n.body === note.body) : -1;
+          setNotes((i < 0 ? [...notes, updated] : notes.map((n, j) => j === i ? updated : n)).filter(Boolean));
+          after?.(sendNow);
           if (sendNow) form.requestSubmit();
         });
       },
@@ -2283,6 +2290,7 @@
         return !!(d && (d.text.trim() || d.files.length || d.notes?.length));
       },
     };
+    return ctrl;
   }
 
   // Composers edit in CodeMirror (web/vendor/cm-composer.js): Markdown-aware newline, long pastes
@@ -4827,7 +4835,7 @@
         thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, triggerBlobDownload, tx, VIDEO_EXT, viewScroller,
         wideFileHash,
         kb, paBase, porButton, porCurrent, porDlg, porLoading, porURL, porError, porDispose, projTitle,
-        api, askUser, newOpId, poName, poFind, projSessKey, refreshReplyOutputReviews, sendProjectReview,
+        api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer,
       },
       s: {
         get drawerHistoryGen() { return drawerHistoryGen; }, set drawerHistoryGen(v) { drawerHistoryGen = v; },

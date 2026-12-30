@@ -3810,14 +3810,13 @@ details.md-fold[open] > summary::before { transform: rotate(90deg); }
   border-top: 1px solid var(--line); color: var(--fg-2);
   background: var(--bg-2); font: 500 13px/1.4 var(--sans);
 }
-.reply-output-foot :is(.reply-output-name, [data-output-review]) {
+.reply-output-foot :is(.reply-output-name, .reply-output-note) {
   font: inherit; color: inherit; background: transparent; padding: 4px 6px;
   border: 0; border-radius: 6px; cursor: pointer;
 }
 .reply-output-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-underline-offset: 3px; text-decoration-color: var(--link-ul); }
 .reply-output-name:hover { text-decoration-color: var(--link-ul-hover); }
-.reply-output-review:not([hidden]) { display: inline-flex; align-items: center; white-space: nowrap; flex: none; }
-.reply-output-review small { margin-right: 6px; color: var(--fg-3); }
+.reply-output-note { white-space: nowrap; flex: none; }
 .reply-output-foot a.rv-ico { color: var(--fg-3); text-decoration: none; }
 .reply-output-foot :is(button, a):hover { background: var(--bg-3); color: var(--fg); }
 .rv-html-foot {

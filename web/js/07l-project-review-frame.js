@@ -91,13 +91,49 @@
     });
     addEventListener("pagehide", () => tell({ navigated: true }), { capture: true, once: true });
     if (!annotate) return;
-    let tool = "", pins = [], start = null, highlight, layer, toolStyle;
+    let tool = "", pins = [], start = null, host, highlight, layer, toolStyle;
     const dims = () => [Math.max(innerWidth, document.documentElement.scrollWidth), Math.max(innerHeight, document.documentElement.scrollHeight)];
     const xy = (e) => {
       const [w, h] = dims();
       return { x: Math.max(0, Math.min(1, (scrollX + e.clientX) / w)), y: Math.max(0, Math.min(1, (scrollY + e.clientY) / h)) };
     };
     const elem = (e) => e.target?.closest?.("[data-calico-src]");
+    // The "note" tool (07n) has no modes: a click takes the element under it, or the spot on a bare part of the
+    // page, and a mouse drag an area. A button or a small icon counts as one element.
+    const unit = (t) => {
+      const icon = t.closest("svg");
+      return t.closest("button") || (icon?.getBoundingClientRect().width <= 48 ? icon : t);
+    };
+    const bare = (el) => {
+      if (el === document.documentElement || el === document.body) return true;
+      const r = el.getBoundingClientRect(), empty = el.localName === "div" && !el.textContent.trim();
+      return (el.childElementCount > 0 || empty) && r.width >= innerWidth * 0.8 && r.height >= innerHeight * 0.8;
+    };
+    const dragged = (e) => e.pointerType !== "touch" && Math.hypot(e.clientX - start.left, e.clientY - start.top) > 6;
+    const rectOf = (e) => ({ left: Math.min(e.clientX, start.left), top: Math.min(e.clientY, start.top),
+      width: Math.abs(e.clientX - start.left), height: Math.abs(e.clientY - start.top) });
+    // The element an area is drawn around: the one that covers most of it and least besides.
+    const around = (r) => {
+      let best = null, most = 0;
+      for (const el of document.querySelectorAll("[data-calico-src]")) {
+        const b = el.getBoundingClientRect();
+        const w = Math.min(b.right, r.left + r.width) - Math.max(b.left, r.left), h = Math.min(b.bottom, r.top + r.height) - Math.max(b.top, r.top);
+        const share = w > 0 && h > 0 ? w * h / (r.width * r.height + b.width * b.height - w * h) : 0;
+        if (share > most) { most = share; best = el; }
+      }
+      return best;
+    };
+    function note(e) {
+      const area = dragged(e) && rectOf(e), spot = !area && bare(start.el);
+      const el = area ? around(area) : spot ? null : start.el, src = el?.closest("[data-calico-src]");
+      const r = area || (spot ? { left: start.left, top: start.top, width: 0, height: 0 } : el.getBoundingClientRect());
+      const end = xy(e);
+      tell({ pick: { area: !!area, x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+        w: area ? Math.abs(end.x - start.x) : 0, h: area ? Math.abs(end.y - start.y) : 0,
+        offset: src ? Number(src.getAttribute("data-calico-src")) : null, own: src === el, tag: el?.localName || "",
+        text: (el?.innerText || el?.textContent || el?.getAttribute("aria-label") || el?.getAttribute("alt") || "").trim().slice(0, 200),
+        box: [r.left, r.top, r.width, r.height], width: innerWidth } });
+    }
     const style = (el, rules) => { el.style.cssText = rules; return el; };
     const box = (x, y, w, h) => `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;pointer-events:none;`;
     function draw() {
@@ -107,8 +143,10 @@
       const missing = [], counts = new Map();
       for (const p of pins) {
         let x = p.x * w - scrollX, y = p.y * h - scrollY;
-        if (p.tag) {
-          const el = document.querySelector(`[data-calico-src="${p.offset}"]`);
+        const all = p.tag ? document.querySelectorAll(`[data-calico-src="${p.offset}"]`) : [];
+        // Copies a script made of one element share its source: only the point tells them apart.
+        if (p.tag && all.length < 2) {
+          const el = all[0];
           if (!el || !el.getClientRects().length) { missing.push(p.i); continue; }
           const r = el.getBoundingClientRect();
           x = r.left >= 16 ? r.left - 3 : Math.min(innerWidth - 16, r.right + 3);
@@ -119,18 +157,18 @@
           counts.set(p.offset, n + 1);
           x += 25 * (n <= left ? -n : n - left);
         }
-        if (p.w && p.h) layer.append(style(document.createElement("div"), box(x, y, p.w * w, p.h * h) + "background:#ffb13730;border:2px solid #cc7600"));
+        if (p.w && p.h) layer.append(style(document.createElement("div"), box(x, y, p.w * w, p.h * h) + "background:#ffb13714;border:2px solid #cc7600"));
         const pin = style(document.createElement("button"), `all:initial;${box(x - 11, y - 11, 24, 24)}background:#ffd477;border:2px solid white;box-shadow:0 1px 5px #0005;border-radius:50%;color:#321900;cursor:pointer;text-align:center;font:bold 12px/20px system-ui;pointer-events:auto`);
-        if (tool) pin.style.pointerEvents = "none";
+        if (tool && tool !== "note") pin.style.pointerEvents = "none";
         pin.style.zIndex = 300 - p.i;
         pin.textContent = p.i + 1;
-        pin.onclick = () => tell({ pin: p.i });
+        pin.onclick = () => { const b = pin.getBoundingClientRect(); tell({ pin: p.i, box: [b.left, b.top, b.width, b.height] }); };
         layer.append(pin);
       }
       tell({ missing });
     }
     addEventListener("DOMContentLoaded", () => {
-      const host = style(document.createElement("div"), "all:initial;position:fixed;inset:0;overflow:hidden;z-index:2147483647;pointer-events:none");
+      host = style(document.createElement("div"), "all:initial;position:fixed;inset:0;overflow:hidden;z-index:2147483647;pointer-events:none");
       const shadow = host.attachShadow({ mode: "closed" });
       highlight = document.createElement("div");
       layer = document.createElement("div");
@@ -144,6 +182,12 @@
     addEventListener("scroll", redraw, true);
     addEventListener("resize", redraw);
     addEventListener("load", redraw);
+    // The page itself can show another part of it.
+    addEventListener("click", () => setTimeout(redraw, 50));
+    addEventListener("transitionend", redraw);
+    addEventListener("keydown", (e) => {
+      if (tool === "note" && e.isTrusted && e.key === "Escape") { preventDefault(e); tell({ escape: true }); }
+    }, true);
     port.onmessage = ({ data: d }) => {
       if (d.pins) { pins = d.pins; draw(); }
       if (d.tool !== undefined) {
@@ -161,21 +205,29 @@
         redraw();
       }
       if (d.focus) {
+        if (document.readyState === "loading") return addEventListener("DOMContentLoaded", () => port.onmessage({ data: { focus: d.focus } }), { once: true });
         const p = d.focus;
         if (p.tag) document.querySelector(`[data-calico-src="${p.offset}"]`)?.scrollIntoView({ block: "center" });
         else scrollTo(p.x * dims()[0] - innerWidth / 2, p.y * dims()[1] - innerHeight / 2);
       }
     };
     addEventListener("pointerdown", (e) => {
-      if (!e.isTrusted || !tool || !e.isPrimary || e.button) return;
-      start = { ...xy(e), left: e.clientX, top: e.clientY, offset: elem(e)?.getAttribute("data-calico-src") };
+      if (!e.isTrusted || !tool || !e.isPrimary || e.button || e.target === host) return;
+      start = { el: tool === "note" ? unit(e.target) : null, ...xy(e), left: e.clientX, top: e.clientY, offset: elem(e)?.getAttribute("data-calico-src") };
       preventDefault(e);
       e.stopImmediatePropagation();
-      if (tool === "area") document.documentElement.setPointerCapture(e.pointerId);
+      if (tool === "area" || tool === "note" && e.pointerType !== "touch") document.documentElement.setPointerCapture(e.pointerId);
     }, true);
     addEventListener("pointermove", (e) => {
-      if (!tool || !highlight) return;
-      const x = e.clientX, y = e.clientY, r = elem(e)?.getBoundingClientRect();
+      if (!tool || !highlight || e.target === host || tool === "note" && e.pointerType === "touch") return;
+      const x = e.clientX, y = e.clientY;
+      if (tool === "note") {
+        const el = start ? start.el : unit(e.target);
+        const b = start && dragged(e) ? rectOf(e) : bare(el) ? { left: x - 4, top: y - 4, width: 8, height: 8 } : el.getBoundingClientRect();
+        highlight.style.cssText = box(b.left, b.top, b.width, b.height) + "border:2px solid #cf7900;background:#ffb13733";
+        return;
+      }
+      const r = elem(e)?.getBoundingClientRect();
       const rect = tool === "area" && start ? box(Math.min(x, start.left), Math.min(y, start.top), Math.abs(x - start.left), Math.abs(y - start.top))
         : tool === "element" && r ? box(r.left, r.top, r.width, r.height) : box(x - 4, y - 4, 8, 8);
       highlight.style.cssText = rect + "border:2px solid #cf7900;background:#ffb13733";
@@ -185,6 +237,11 @@
     addEventListener("pointerup", (e) => {
       if (!e.isTrusted || !start || !tool || !e.isPrimary) return;
       e.stopImmediatePropagation();
+      if (tool === "note") {
+        note(e);
+        start = null;
+        return;
+      }
       const end = xy(e), rect = tool === "area";
       const x = rect ? Math.min(start.x, end.x) : start.x, y = rect ? Math.min(start.y, end.y) : start.y;
       tell({ pick: { x, y, w: rect ? Math.abs(end.x - start.x) : 0, h: rect ? Math.abs(end.y - start.y) : 0,
@@ -192,11 +249,12 @@
       start = null;
     }, true);
     addEventListener("click", (e) => {
-      if (tool) { preventDefault(e); e.stopImmediatePropagation(); }
+      if (tool && e.target !== host) { preventDefault(e); e.stopImmediatePropagation(); }
     }, true);
   }
 
-  function porFrame(frame, html, onPort) {
+  // live: the file as its own preview shows it, with what it loads from elsewhere.
+  function porFrame(frame, html, onPort, live = false) {
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.setAttribute("credentialless", "");
@@ -247,7 +305,7 @@
     host?.addEventListener("message", listen);
     if (!onPort && host) setTimeout(() => host.removeEventListener("message", listen), 10000);
     frame.addEventListener?.("load", onLoad);
-    frame.srcdoc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">`
+    frame.srcdoc = `<!doctype html><meta charset="utf-8">` + (live ? "" : `<meta http-equiv="Content-Security-Policy" content="${csp}">`)
       + `<script>(${porBridge.toString()})(${!!onPort});<\/script>` + html;
     return detach;
   }
@@ -273,7 +331,7 @@
         button.className = "rv-ico reply-output-zoom";
         button.onclick = () => { original = !original; rec.updates = 0; layout(); };
         const foot = card.querySelector(".reply-output-foot");
-        foot.insertBefore(button, foot.querySelector(".reply-output-review"));
+        foot.insertBefore(button, foot.querySelector(".reply-output-note"));
       }
       if (!button) return;
       button.hidden = !wide;

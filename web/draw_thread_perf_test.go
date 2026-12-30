@@ -456,7 +456,7 @@ function createHarness() {
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getLastLive: () => lastLive, getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
-    "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyOutputReviews(); },",
+    "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyReference(); },",
     "    setHist: (rows) => { hist = rows; },",
     "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",

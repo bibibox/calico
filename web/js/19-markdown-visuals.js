@@ -2732,7 +2732,6 @@
       const machine = card.dataset.outputMachine;
       const output = machine !== undefined;
       title = baseFileName(path);
-      if (output && !force) hydrateReplyOutputReview(card);
       if (allowDefer && !output) {
         const knownDef = htmlFileDeferredSizes.get(path);
         if (knownDef > HTML_LARGE_INLINE_BYTES) {
@@ -3106,7 +3105,6 @@
     });
   }
   async function mountReplyImage(card) {
-    hydrateReplyOutputReview(card);
     const { outputPath: path, outputMachine: machine } = card.dataset;
     const stage = card.querySelector(".reply-output-image");
     try {
@@ -3356,7 +3354,6 @@
           continue;
         }
         if (card.dataset.rvDeferredHash === hash && card.classList?.contains("is-deferred")) {
-          if (card.dataset.outputPath && !card.dataset.reviewSeen) hydrateReplyOutputReview(card);
           card.dataset.rvWatched = "1";
           continue;
         }
@@ -3735,7 +3732,7 @@
       : `<button type="button" class="reply-output-image" data-output-open aria-label="${open}">${loading}</button>`;
     return `<section class="rv-card reply-output${html ? " rv-html-card" : ""} is-pending" data-rv-kind="${html ? "html-file" : "image-file"}" data-rv-hash="${hash}" data-rv-path="${esc(path)}" data-output-path="${esc(path)}" data-output-machine="${esc(machine)}" data-output-at="${at}" aria-label="${esc(label)}">${stage}`
       + `<div class="reply-output-foot"><a class="reply-output-name" href="${href}" data-output-open title="${esc(path)}">${esc(label)}</a>`
-      + `<span class="reply-output-review" hidden></span>`
+      + (html ? `<button type="button" class="reply-output-note" data-html-note>${esc(tx("hn.note", "标注"))}</button>` : "")
       + `<a class="rv-ico" href="${href}" target="_blank" rel="noopener noreferrer" title="${newWin}" aria-label="${newWin}">${ICON_RV_NEWWIN}</a></div></section>`;
   }
   function parseImageOnlyLine(escapedLine, basePath = "") {

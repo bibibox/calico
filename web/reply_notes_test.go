@@ -15,7 +15,7 @@ let resize, top = 50, bottom = 730, pop, input, add, saved;
 const scrollEl = { getBoundingClientRect: () => ({ top, bottom }) };
 class ResizeObserver { constructor(fn) { resize = fn; } observe() {} disconnect() {} }
 const document = { body: { append() {} }, createElement() {
-  input = Object.assign(mkInput(), { style: {}, setAttribute() {} });
+  input = Object.assign(mkInput(), { style: {}, setAttribute() {}, focus() { this.focused = true; } });
   add = { setAttribute() {} };
   return pop = {
     style: {}, setAttribute() {}, querySelector: s => s === "textarea" ? input : s === ".note-save" ? add : {},
@@ -39,6 +39,9 @@ assert(parseFloat(pop.style.top) + pop.offsetHeight <= 165 && parseFloat(input.s
   "even if the chat is too short, the keyboard cannot cover the add button");
 delete window.visualViewport;
 input.value = "未写完"; input.oninput();
+pop.onclick({ target:pop, clientX:1, clientY:1 });
+assert(pop.open && input.focused, "the click of the tap that opened it only gives the text the focus");
+pop.onpointerdown({ target:pop });
 pop.onclick({ target:pop, clientX:1, clientY:1 });
 assert(!saved && !pop.open, "dismissing the popover does not submit");
 open(17);

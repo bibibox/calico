@@ -160,7 +160,7 @@
     else projSideSync();
     if (typeof projSideTags === "function") projSideTags();
     if (typeof syncExtArchive === "function" && view === "ext") syncExtArchive();
-    if (typeof syncReplyOutputReviews === "function") syncReplyOutputReviews();
+    if (typeof syncReplyReference === "function") syncReplyReference();
     projUI.onRepaint?.();
   }
   async function loadProjects() {

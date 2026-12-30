@@ -16,7 +16,7 @@ const tick = (ms) => { assert(timers.length === 1 && timers[0].ms === ms, "one t
 const performance = { now: () => 0 }, document = { hidden: false }, Event = class {}, prefersReducedMotion = () => false;
 const assert = (ok, what) => { if (!ok) throw new Error(what); };
 const tx = (k, s) => s, toast = () => {}, store = { get: () => modSend ? "mod" : "enter" }, prefs = { sendKey() { throw new Error("composers bind before prefs is set"); } };
-const canonSid = (k) => k, grow = () => {}, seedUploadedThumbs = () => {}, renderReplyNotes = () => {};
+const canonSid = (k) => k, $ = () => null, grow = () => {}, seedUploadedThumbs = () => {}, renderReplyNotes = () => {};
 const headAt = "0px 8px", getComputedStyle = () => ({ translate: headAt });
 const classes = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c), contains: (c) => s.has(c), toggle: (c, on) => on ? s.add(c) : s.delete(c) }; };
 const el = () => ({ on: {}, dataset: {}, classList: classes(), props: {}, style: { setProperty(k, v) { this[k] = v; } }, addEventListener(t, f) { this.on[t] = f; }, querySelector: () => ({}) });

@@ -355,6 +355,7 @@
       lEl.classList.toggle("is-html", !!isHtml);
     }
     if (sbTag) sbTag.hidden = !isHtml;
+    if (prefix === "fv" && $("#fv-note")) $("#fv-note").hidden = !(isHtml && copyable && noteComposer());
     if (segEl) {
       segEl.hidden = !modeSeg;
       if (modeSeg) {

@@ -5,6 +5,7 @@
     openLightbox,
     openLightboxFromTrigger,
     openSandboxedHtmlRemote,
+    openHtmlNotes,
     porReplyFrame,
     porStart,
     porChange,

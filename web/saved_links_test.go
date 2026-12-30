@@ -116,29 +116,23 @@ assert(urls() === "", "late answer dropped " + urls());
 calls.shift().res({ links: [L("mine")] }); await tick();
 assert(urls() === "mine" && !calls.length, "read again " + urls());
 
-// A late file lookup must not replace another action or steal a Tab.
-let resolve, opened;
-const replyOutputReview = () => new Promise(r => { resolve = r; }), porOpen = x => { opened = x; };
+// An HTML file gets a pencil at once, without asking the Hub, and only while the chat can take a note.
+let composer = null, annotated;
+const noteComposer = () => composer, annotateLink = a => { annotated = a; };
 const file = link([line(80, 120, 55)], {
-  dataset: { outputAt: "200" }, closest: s => s.includes("a.fpath[data-output-at]") ? file : null,
+  classList: { contains: c => c === "html-link" }, closest: s => s.includes("a.html-link") ? file : null,
   matches: () => true, focus() { document.activeElement = this; },
 });
-const review = { x: { id: "a1" }, at: 200 };
 document.on.pointerover({target:file, pointerType:"touch"});
 assert(!linkShowT, "touch leaves the first tap to the link");
-document.on.focusin({target:file});
-document.on.keydown({target:file,key:"Tab",preventDefault(){throw Error("trapped Tab before lookup")}});
 showLinkAction(wrapped, 130);
-resolve(review); await tick();
-assert(star.attrs["aria-label"] === "收藏链接", "cancelled pencil cannot overwrite a star");
 document.on.focusin({target:file});
-resolve(null); await tick();
-assert(star.hidden, "no pencil for an unrecorded file");
+assert(star.hidden, "no pencil where nothing can be sent");
+composer = {};
 document.on.focusin({target:file});
-resolve(review); await tick();
-assert(!star.hidden && star.attrs["aria-label"]==="批注" && !("aria-pressed" in star.attrs) && !opened && !calls.length, "pencil replaces the star without saving");
+assert(!star.hidden && star.attrs["aria-label"]==="标注" && !("aria-pressed" in star.attrs) && !annotated && !calls.length, "pencil replaces the star without saving");
 document.on.keydown({target:file,key:"Tab",preventDefault(){}});
 assert(document.activeElement === star, "tab reaches the pencil");
 star.on.click();
-assert(opened === review && star.hidden && document.activeElement === file, "opens that delivery and returns focus to its link");
+assert(annotated === file && star.hidden && document.activeElement === file, "annotates that file and returns focus to its link");
 `

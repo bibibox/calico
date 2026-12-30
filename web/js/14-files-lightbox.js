@@ -3447,6 +3447,12 @@
     }
     return { path: norm, rawRelPath: rawRel || parsed.path, basePath, cwd, machine: baseMachine, inFv, inRv, invalid: false };
   }
+  function annotateLink(a) {
+    const machine = a.dataset.outputMachine;
+    if (machine !== undefined) return annotateHtml(a.dataset.path, { onlyMachine: machine });
+    const target = resolveClickedFileTarget(a, a.dataset.path || "", a.dataset.rawPath || "");
+    return annotateHtml(target.path, buildFileOpenOrigin(a, target));
+  }
   function buildFileOpenOrigin(el, resolved) {
     const extra = {};
     if (resolved.rawRelPath) extra.rawRelPath = resolved.rawRelPath;
@@ -3497,6 +3503,14 @@
       const path = output.dataset.outputPath || output.dataset.path;
       if (IMG_EXT.test(path)) openLightboxFromTrigger(output);
       else openFile(path, { ...buildFileOpenOrigin(output, {}), onlyMachine: output.dataset.outputMachine });
+      return;
+    }
+    const noted = e.target.closest("[data-html-note], #fv-note");
+    if (noted) {
+      const card = noted.closest(".rv-html-card");
+      if (!card) annotateHtml(fvCur.path, { onlyMachine: fvCur.machine });
+      else if (card.dataset.outputMachine !== undefined) annotateHtml(card.dataset.outputPath, { onlyMachine: card.dataset.outputMachine });
+      else annotateHtml(card.dataset.rvPath);
       return;
     }
     const openBtn = !e.defaultPrevented ? e.target.closest("[data-open-file]") : null;

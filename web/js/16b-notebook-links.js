@@ -133,13 +133,13 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden && savedLinks.hub) savedLinksCall(); });
 
   // One floating action for links in chat. A star saves a web link in the
-  // main chat. A pencil opens the delivered file's review in a personal reply.
-  const ACTION_LINKS = '#super-thread .msg a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge), a.fpath[data-output-at]';
+  // main chat. A pencil annotates an HTML file (07n), wherever a message can go.
+  const ACTION_LINKS = '#super-thread .msg a:is([href^="http://"], [href^="https://"]):not(.btn, .src-badge), :is(#super-thread, #thread, #x-thread) .msg a.html-link';
   let linkAction, linkButton, linkShowT, linkHideT;
   const linkButtonVisible = () => linkButton && !linkButton.hidden;
   function actionLinkOf(t) {
     const a = t?.closest?.(ACTION_LINKS);
-    return a && (a.dataset.outputAt != null || !plkUrlBad(a.href)) ? a : null;
+    return a && (a.classList.contains("html-link") ? noteComposer() : !plkUrlBad(a.href)) ? a : null;
   }
   function syncLinkStar() {
     const link = linkAction?.link;
@@ -154,18 +154,18 @@
     el.type = "button";
     el.addEventListener("mousedown", (ev) => ev.preventDefault()); // a draft keeps its caret
     el.addEventListener("click", () => {
-      const { a, link, review } = linkAction || {};
+      const { a, link } = linkAction || {};
       if (link) savedLinkOf(link.url) ? unsaveLink(link.url) : saveLink({ ...link, at: Date.now() });
-      else if (review && a.isConnected) {
+      else if (a?.isConnected) {
         if (document.activeElement === el) a.focus();
         hideLinkAction();
-        porOpen(review);
+        annotateLink(a);
       }
     });
     document.body.appendChild(el);
     return el;
   }
-  async function showLinkAction(a, y) {
+  function showLinkAction(a, y) {
     if (!a.isConnected) return;
     if (a === linkAction?.a && linkButtonVisible()) {
       stopLinkTimers();
@@ -173,17 +173,12 @@
     }
     hideLinkAction();
     const action = linkAction = { a };
-    if (a.dataset.outputAt != null) {
-      action.review = await replyOutputReview(a);
-      if (action !== linkAction) return;
-      if (!action.review || !a.isConnected) return hideLinkAction();
-    }
     const el = linkButton ||= createLinkButton();
-    if (action.review) {
+    if (a.classList.contains("html-link")) {
       el.className = "link-action link-pencil";
       el.innerHTML = PROJ_EDIT_SVG;
       el.removeAttribute("aria-pressed");
-      el.title = tx("review.notes", "批注");
+      el.title = tx("hn.note", "标注");
       el.setAttribute("aria-label", el.title);
     } else {
       el.className = "link-action link-star";
@@ -226,8 +221,6 @@
     const current = linkAction?.a;
     if (current && (current.matches(":focus-visible") || linkButton?.matches(":focus-visible"))) return;
     const a = actionLinkOf(ev.target);
-    // Drop an unfinished lookup as soon as the pointer moves to another link.
-    if (current && current !== a && !linkButtonVisible()) hideLinkAction();
     if (a) {
       stopLinkTimers();
       linkShowT = setTimeout(showLinkAction, 200, a, ev.clientY);

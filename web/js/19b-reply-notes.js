@@ -1,10 +1,23 @@
   // Reply comments stay in the draft as plain data, including across pane/history and split-window changes.
-  // The agent gets one ordinary message with the excerpts in reading order and the composer's text last.
+  // The agent gets one ordinary message: the excerpts in reading order, each annotated page (07n) with its places
+  // under the numbers they had, and the composer's text last.
   function replyNotesMessage(notes, text) {
-    const parts = notes.map(({ quote, body }) => {
+    const parts = [], pages = new Map();
+    notes.forEach(({ quote, body, file, machine, where }, i) => {
+      if (file) {
+        const key = machine + "\n" + file;
+        if (!pages.has(key)) pages.set(key, []);
+        pages.get(key).push((i + 1) + ". " + where + "\n   " + body.replace(/\n/g, "\n   "));
+        return;
+      }
       const lines = quote.split("\n").map((s) => s ? "> " + s.replace(/^( {0,3})>/, "$1\\>") : ">");
-      return lines.join("\n") + "\n\n" + body;
+      parts.push(lines.join("\n") + "\n\n" + body);
     });
+    for (const [key, places] of pages) {
+      const [machine, file] = key.split("\n"), host = machine === (fileContextMachine() || "") ? "" : machineName(machine);
+      parts.push(tx("hn.message", "网页标注 `{file}`。元素和行号取自标注时的文件，百分比按整个页面计算，都只用于定位，请以文件当前内容为准。", { file: host ? host + ":" + file : file })
+        + "\n\n" + places.join("\n"));
+    }
     if (text.trim()) parts.push(text.trim());
     return parts.join("\n\n");
   }
@@ -45,7 +58,7 @@
 
   // A backdrop click parks unfinished text only for this passage in the rendered message.
   const pendingNoteText = new WeakMap();
-  function editReplyNote(note, { rect, block, range, message, scrollEl }, save) {
+  function editReplyNote(note, { rect, block, range, message, scrollEl, closed }, save) {
     const pop = document.createElement("dialog");
     pop.className = "note-pop";
     const title = tx("notes.write", "写下批注…");
@@ -54,15 +67,16 @@
       : tx("notes.keys", "Enter 添加，⌘/Ctrl + Enter 直接发送");
     pop.setAttribute("aria-label", tx("notes.label", "批注"));
     pop.innerHTML = '<blockquote></blockquote><textarea autofocus rows="1"></textarea>'
-      + '<button type="button" class="note-save">' + esc(tx("common.add", "添加")) + '</button>';
+      + '<button type="button" class="note-save">' + esc(note.body ? tx("common.save", "保存") : tx("common.add", "添加")) + '</button>'
+      + (note.body ? '<button type="button" class="note-drop">' + esc(tx("notes.remove", "移除批注")) + '</button>' : "");
     const input = pop.querySelector("textarea"), add = pop.querySelector(".note-save");
     pop.querySelector("blockquote").textContent = note.quote;
     input.placeholder = title;
     input.setAttribute("aria-label", title);
-    const drafts = pendingNoteText.get(message) || new Map(), passage = note.start + ":" + note.match;
-    input.value = drafts.get(passage) || "";
+    const drafts = pendingNoteText.get(message) || new Map(), passage = [note.start, note.match, note.body].join(":");
+    input.value = drafts.get(passage) || note.body || "";
     drafts.delete(passage);
-    const label = tx("notes.add", "添加批注");
+    const label = note.body ? tx("common.save", "保存") : tx("notes.add", "添加批注");
     add.setAttribute("aria-label", label);
     add.title = label + " · " + hint;
     const place = () => {
@@ -93,8 +107,12 @@
       pop.close();
       save({ ...note, body }, now);
     };
+    // A tap that opened the editor still sends its click, which lands here: only a press on the backdrop dismisses.
+    let pressed = false;
+    pop.onpointerdown = (e) => { pressed = e.target === pop; };
     pop.onclick = (e) => {
       if (e.target !== pop) return;
+      if (!pressed) return input.focus();
       const r = pop.getBoundingClientRect();
       if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return;
       if (input.value.trim()) {
@@ -104,6 +122,10 @@
       pop.close();
     };
     add.onclick = () => finish(false);
+    if (note.body) pop.querySelector(".note-drop").onclick = () => {
+      pop.close();
+      save(null);
+    };
     input.oninput = place;
     bindNoteKeys(input, finish, { modSend });
     const mark = CSS.highlights && new Highlight(range);
@@ -117,6 +139,7 @@
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
       pop.remove();
+      closed?.();
     };
     document.body.append(pop);
     pop.showModal();
@@ -126,7 +149,21 @@
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
+  // The composer of the chat on screen, for an annotation made over it. None where nothing can be sent.
+  function noteComposer() {
+    const [composer, form] = view === "calico" ? [superComposerCtrl, "#super-composer"]
+      : view === "pane" ? [paneComposer, "#composer"] : view === "ext" ? [xComposer, "#x-composer"] : [];
+    return composer && $(form)?.getClientRects().length ? composer : null;
+  }
+  // Annotates an HTML file over the whole window (07n). opts: as openFile's, and focus, a note to bring into view.
+  function annotateHtml(path, opts = {}) {
+    if (!noteComposer()) return toast(tx("hn.noComposer", "这个会话现在不能发消息，没法标注"), "attn");
+    const at = location.hash;
+    return runLazyViewerAction("openHtmlNotes", [path, { ...opts, current: () => location.hash === at }], "file");
+  }
+
   function replyNoteMessage(thread, note) {
+    if (note.file) return null;
     const key = note.entry ? `.msg.assistant[data-id="${CSS.escape(note.entry)}"]`
       : `.turn[data-turn-id="${CSS.escape(note.turn)}"] .msg.assistant[data-seg-key="${CSS.escape(note.seg)}"]`;
     return thread.querySelector(key);
@@ -205,6 +242,7 @@
       row.addEventListener("focusout", () => highlight(-1));
       row.querySelector(".note-jump").onclick = async () => {
         const n = notes[i], card = sessCards.find(c => c.thread === thread);
+        if (n.file) return annotateHtml(n.file, { onlyMachine: n.machine, focus: n });
         if (n.turn && card && !replyNoteMessage(thread, n)) await jumpToSessTurn(card, n.turn);
         if (!layer.isConnected) return;
         const r = replyNoteRange(replyNoteMessage(thread, n), n);
@@ -262,6 +300,7 @@
     const order = new Map(notes.map(n => [n, replyNoteMessage(thread, n)]));
     notes.sort((a, b) => {
       const x = order.get(a), y = order.get(b);
+      if (a.file || b.file) return Number(!!a.file) - Number(!!b.file);
       if (!x || !y) return Number(!!x) - Number(!!y);
       if (x === y) return a.start - b.start;
       return x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;

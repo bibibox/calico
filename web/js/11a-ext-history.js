@@ -2221,7 +2221,13 @@
     const last = $("#x-thread")?._replySession;
     return replyProjectSession(row) || (last?.page === extCur && projSessKey(last.row) === projSessKey(row) ? last.row : null);
   }
-  function syncReplyReference(th) {
+  function replyProjectSession(session) {
+    const row = projRowOf(session);
+    if (row || !session?.session || session.hub) return row;
+    const key = projSessKey(session);
+    return projUI.archived.find((x) => projSessKey(x) === key) || null;
+  }
+  function syncReplyReference(th = view === "ext" && extCur?.startsWith("s:") ? $("#x-thread") : null) {
     if (!th?._msgs?.length) return;
     const row = outsideReplySession();
     if (th._threadCwd !== (row?.cwd || "") || th._threadMachine !== (row ? machineOfPane(row) : undefined)) th._redraw?.();

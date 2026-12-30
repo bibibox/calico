@@ -1,0 +1,23 @@
+/* Annotating a web page over the whole window (07n). The bar sits below the page, never over it. */
+#hn {
+  box-sizing: border-box; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg); color: var(--fg);
+}
+#hn[open] { display: flex; flex-direction: column; }
+.hn-stage { flex: 1; min-height: 0; display: flex; justify-content: center; background: var(--bg-2); }
+.hn-stage:focus { outline: none; }
+.hn-stage p { margin: auto; padding: 20px; color: var(--fg-2); overflow-wrap: anywhere; }
+.hn-stage iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
+.hn-stage.is-phone iframe { width: 390px; max-width: 100%; }
+#hn footer { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+#hn footer b { font-weight: 550; }
+#hn footer :is(b, small) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#hn footer small { font-size: 12.5px; color: var(--fg-3); }
+.hn-count { margin-left: auto; white-space: nowrap; color: var(--fg-2); }
+#hn .btn { flex: none; }
+#hn .btn[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.fv-annotate { margin-right: 4px; }
+.note-pop .note-drop { grid-column: 1 / -1; justify-self: start; font-size: 12.5px; color: var(--fg-2); }
+.note-pop .note-drop:hover { color: var(--fg); }
+.fv-annotate[hidden] { display: none; }

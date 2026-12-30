@@ -424,7 +424,7 @@ function verifyBundle(label, appSrc, cssSrc) {
     const reply = H.md(src, opts);
     assert.match(reply, /前文.*data-output-path="\/work\/report.html".*>点击打开 HTML，体验六种待处理样式<.*data-output-path="\/work\/图 一.png".*>查看六款对比截图<.*后文/s);
     assert.equal(reply.match(/data-output-at="12345"/g).length, 2);
-    assert.equal(reply.match(/class="reply-output-review" hidden/g).length, 2);
+    assert.equal(reply.match(/data-html-note/g).length, 1, "a page can be annotated, a picture cannot");
     const directHTML = "/api/file?path=%2Fwork%2Freport.html&amp;machine=desktop&amp;as=html&amp;exact=1";
     const directImage = "/api/file?path=%2Fwork%2F%E5%9B%BE%20%E4%B8%80.png&amp;machine=desktop&amp;as=image&amp;inline=1&amp;exact=1";
     for (const href of [directHTML, directImage]) {

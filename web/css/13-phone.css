@@ -49,8 +49,11 @@
   .reply-output-foot :is(button, a) { min-width: 44px; min-height: 44px; }
   .reply-output-foot .reply-output-name { line-height: 36px; }
   .reply-output-foot .rv-ico svg { width: 17px; height: 17px; }
-  .reply-output-review small { display: none; }
   .reply-output-image img { max-height: 380px; }
+  #hn footer { padding: 6px 10px; }
+  #hn footer b, #hn [data-hn="phone"] { display: none; }
+  #hn .btn { height: 44px; }
+  .note-pop .note-drop { min-height: 32px; }
 
   /* No room beside: the side chat covers the session it is about. */
   .main { --sidechat-w: 100%; }

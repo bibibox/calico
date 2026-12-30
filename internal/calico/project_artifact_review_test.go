@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 )
@@ -146,80 +145,6 @@ func TestProjectReview(t *testing.T) {
 	call(base+suffix, nil, 404)
 	a.call("POST", p.ID, map[string]any{"id": row.ID, "restore": true}, 200)
 	call(base+suffix, nil, 200)
-}
-
-func TestProjectReplyOutputs(t *testing.T) {
-	h := newTestAPIHub(t, "reply-outputs")
-	a := newArtifactSessions(t, h)
-	db := h.srv.sup.db
-	p, err := createHubProject(db, hubProjectRequest{Name: "P"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	real := t.TempDir()
-	h.srv.home = filepath.Join(t.TempDir(), "home")
-	if err := os.Symlink(real, h.srv.home); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(real, "out.html"), []byte("<p>current</p>"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	const path = "~/out.html"
-	// The file has since been delivered by a second session on this machine.
-	one := a.file("1", "", p.ID, 1)
-	a.file("2", "", p.ID, 2)
-	a.say("1", 1, "[one]("+path+")")
-	a.say("2", 2, "[two]("+path+")")
-	x := a.get(p.ID)[0]
-	if x.Source.Session != artifactSID("2") {
-		t.Fatalf("latest delivery: %+v", x)
-	}
-	var sid string
-	if err := db.QueryRow("SELECT id FROM sessions WHERE native=?", one.Session).Scan(&sid); err != nil {
-		t.Fatal(err)
-	}
-	base := "/api/super/projects/" + p.ID
-	check := func(saved int) {
-		t.Helper()
-		resp, raw := h.doOwner("GET", base+"/reply-outputs?sid="+sid, nil)
-		var result struct {
-			Outputs []struct {
-				ID, Path string
-				Saved    int
-			}
-			Homes []string
-		}
-		if resp.StatusCode != 200 || json.Unmarshal(raw, &result) != nil {
-			t.Fatalf("index: %s", raw)
-		}
-		if saved < 0 {
-			if len(result.Outputs) != 0 {
-				t.Fatalf("unexpected outputs: %s", raw)
-			}
-			return
-		}
-		if len(result.Outputs) != 1 || result.Outputs[0].ID != x.ID || result.Outputs[0].Path != path ||
-			result.Outputs[0].Saved != saved || !slices.Contains(result.Homes, real) {
-			t.Fatalf("index: %s", raw)
-		}
-	}
-	check(0)
-	review := base + "/artifacts/" + x.ID + "/review?sid="
-	if resp, raw := h.doOwner("POST", review+"unknown", map[string]any{"capture": true}); resp.StatusCode != 404 {
-		t.Fatalf("wrong owner: %s", raw)
-	}
-	if resp, raw := h.doOwner("POST", review+sid, map[string]any{"capture": true}); resp.StatusCode != 200 {
-		t.Fatalf("capture: %s", raw)
-	}
-	check(1)
-	a.call("POST", p.ID, map[string]any{"id": x.ID, "remove": true}, 200)
-	check(-1)
-	a.call("POST", p.ID, map[string]any{"id": x.ID, "restore": true}, 200)
-	a.file("1", "", "", 3)
-	check(-1)
-	if resp, raw := h.doOwner("GET", review+sid, nil); resp.StatusCode != 404 {
-		t.Fatalf("stale inline review after moving the session: %s", raw)
-	}
 }
 
 func TestProjectReviewBoundaries(t *testing.T) {
