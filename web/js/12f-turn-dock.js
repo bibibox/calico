@@ -162,14 +162,16 @@
     syncPlan(own ? planCards(th, drawn.turns, drawn.list, paneLiveCtx()) : null);
   }
   // ── the run line, after the last message: how long this turn has run, less what it waited for me, its tokens and what
-  // it is at. Up from the moment I send, before the agent stirs, till the turn ends or an approval card takes its place.
+  // it is at. Up from the moment I send till the turn ends or an approval card takes its place; its time is counted only
+  // from when the agent takes my message, which reads the same after a switch away, a reload, or elsewhere.
   const runBox = $("#d-run");
   const RUN_HANDOFF_MS = 3000; // the transcript has my message before the pane says it works
   const RUN_CLOCK_MS = 2000; // a turn younger than this shows its dots alone
-  // The open pane's turn. since: when it began, 0 not told; ran: its agent's clock as last read, 0 from my send on,
-  // Infinity where neither says; read: when that was read, 0 where the time since says nothing (my send, a wait for me);
-  // held: till when a message taken off its echo keeps the line up; asked: since when it waits for me, 0 while it does not.
-  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0, asked: 0 };
+  // The open pane's turn. since: when it began, 0 not told; ran: its agent's clock as last read, Infinity where it has
+  // not said; read: when that was read, 0 where the time since says nothing (a wait for me);
+  // held: till when a message taken off its echo keeps the line up; asked: since when it waits for me, 0 while it does not;
+  // past: when the turn before my send began, which its messages still say till mine is among them.
+  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0, asked: 0, past: 0 };
   const run = { pane: "", timer: 0, ...RUN_IDLE };
   const runSends = new Set(); // sends under way that show no echo (only Codex's and Claude Code's do): { pane, at }
   // The agent's own clock, as its status line has it ("1h 2m 3s"); null where it shows none.
@@ -237,7 +239,7 @@
     if (ctx.live) for (const s of runSends) if (s.pane === pane && s.at < (ctx.live.at || now)) runSends.delete(s);
     if (going) run.held = 0;
     else if (sent && !asks) {
-      if (!run.held) run.since = 0; // a turn of its own, whatever ran before it
+      if (!run.held) Object.assign(run, { since: 0, ran: Infinity, read: 0, past: turnBegan(msgs) }); // a turn of its own, whatever ran before it
       run.held = now + RUN_HANDOFF_MS;
     }
     const on = !asks && !!(sent || (going && (msgs.length || kept)) || (now < run.held && msgs.at(-1)?.kind === "user"));
@@ -249,18 +251,19 @@
       if (run.asked && run.since) run.since += now - run.asked; // what it waited for me is not its time, as its own clock has it
       run.asked = 0;
       if (ran !== null) {
-        // The agent may start its clock well after my message: the time shown stands, unless it has run for longer, or
-        // is another turn's: started over, or behind the time gone by since last read (a phone asleep meanwhile).
-        // Read as of the event, which may be the last one for a while.
+        // Its clock, once it shows one. A later start is taken from its first reading or another turn's (started over, or
+        // behind the time gone by since last read: a phone asleep meanwhile), unless less than RUN_CLOCK_MS later: it tells
+        // whole seconds, read off a screen. Read as of the event, which may be the last one for a while.
         const read = live.at || now, began = read - ran, due = run.read ? Math.max(0, read - run.read - 5000) : 0;
-        if (ran < run.ran + due || began < run.since) run.since = began;
+        if ((ran < run.ran + due && began > run.since + RUN_CLOCK_MS) || began < run.since) run.since = began;
         Object.assign(run, { ran, read });
       }
-      run.since ||= (live && turnBegan(msgs)) || 0;
-      if (!run.since && sent) Object.assign(run, { since: sent, ran: 0, read: 0 });
+      const at = live ? turnBegan(msgs) : 0;
+      if (at !== run.past) run.since ||= at;
       const tokens = meta.split("·").find((p) => /\d.*tokens?\s*$/.test(p))?.replace(/[↑↓]/, "").trim();
       const young = run.since && now - run.since < RUN_CLOCK_MS;
-      setText($("#d-run-text"), young ? "" : [run.since && runClock(now - run.since), tokens, runPhase(ctx, tail, msgs, th._tlTurns?.at(-1))].filter(Boolean).join(" · "));
+      const phase = runPhase(ctx, tail, msgs, th._tlTurns?.at(-1)) || (sent && !run.since && th._opening ? tx("run.starting", "正在启动") : "");
+      setText($("#d-run-text"), young ? "" : [run.since && runClock(now - run.since), tokens, phase].filter(Boolean).join(" · "));
       run.timer = setTimeout(syncRunLine, 1000 - (run.since ? Math.max(0, now - run.since) % 1000 : 0));
     } else if (asks) {
       // The same turn, its clock stopped, maybe well before this page saw it (a phone asleep): the agent's own, where it has

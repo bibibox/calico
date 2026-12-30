@@ -1855,23 +1855,22 @@ async function runLineTest() {
   patch(...old);
   assert.equal(line(), null, "at rest");
 
-  // Sent: at once, before the agent stirs; the transcript having it, before the pane says so, leaves no gap.
+  // Sent: up at once, its dots alone till the agent takes it; the transcript having it, before the pane says so, leaves no gap.
   H.T.echoPaneSend("p1", "提个 MR 吧", async () => {});
-  assert.equal(line(), "", "its dots alone at first");
-  H.advance(1900);
-  says("working", "Gesticulating…", "0s", true);
-  assert.equal(line(), "", "whatever it is at");
-  says("idle");
-  H.advance(200);
-  assert.equal(line(), "2s");
-  const mine = msg(90, "提个 MR 吧", at + 900);
+  assert.equal(line(), "");
+  H.advance(2500);
+  assert.equal(line(), "", "no time before the agent has it");
+  const mine = msg(90, "提个 MR 吧", at + 2400);
   patch(...old, mine);
   assert.ok(H.getEl("#pane-echo").hidden);
-  assert.equal(line(), "2s");
-  // The agent counts from a little later: the same turn. Its random word is not shown; that it thinks, while it says so.
-  says("working", "Gesticulating…", "1s · ↓ 93 tokens", true);
+  assert.equal(line(), "");
+  says("working", "Gesticulating…", "0s", true);
+  assert.equal(line(), "", "young, whatever it is at");
+  H.advance(2000);
+  // Its random word is not shown; that it thinks, while it says so.
+  says("working", "Gesticulating…", "2s · ↓ 93 tokens", true);
   assert.equal(line(), "2s · 93 tokens · 正在思考");
-  says("working", "Gesticulating…", "1s · ↓ 93 tokens · thought for 2s", false);
+  says("working", "Gesticulating…", "2s · ↓ 93 tokens · thought for 2s", false);
   assert.equal(line(), "2s · 93 tokens", "waiting for the model is no thinking");
   assert.ok(live.hidden, "only here, not over the composer too");
   H.advance(1000);
@@ -1971,13 +1970,13 @@ async function runLineTest() {
   setStatus("idle");
   assert.equal(line(), null);
   await H.T.echoPaneSend("p1", "发一条", async () => { assert.equal(line(), ""); H.advance(2000); });
-  assert.equal(line(), "2s");
+  assert.equal(line(), "");
   H.advance(3000);
   assert.equal(line(), null, "nothing came of it");
   await H.T.echoPaneSend("p1", "发一条", async () => { throw new Error("refused"); }).catch(() => {});
   assert.equal(line(), null);
 
-  // Away and back before the agent stirs, it is still that send's; the pane's row behind the stream ends nothing.
+  // Away and back before the agent stirs, it is still up, with no time yet; the pane's row behind the stream ends nothing.
   void H.T.echoPaneSend("p1", "再发", () => new Promise(() => {}));
   H.advance(2000);
   H.T.setView("calico"); H.advance(1000);
@@ -1985,11 +1984,12 @@ async function runLineTest() {
   H.T.setView("pane", "p1");
   setStatus("working");
   H.T.renderHead();
-  assert.match(line(), /^3s/);
+  assert.equal(line(), "");
   setStatus("idle");
   H.T.renderHead();
-  assert.equal(line(), "3s");
+  assert.equal(line(), "");
   says("working", "Reading files");
+  assert.equal(line(), "Reading files", "nor the time of the turn before, whose reply never came");
   says("idle");
   assert.equal(line(), null, "that turn over, so is the send");
   // Sent as a turn ends, the stream's last word still that it works: up till its own turn.
@@ -2039,19 +2039,19 @@ async function runLineTest() {
   says("working", "Exploring options", "1m 41s");
   assert.equal(line(), "1m 41s · Exploring options");
   says("working", "Working", "29s");
-  // One still on its way as that turn ends starts a turn of its own; its agent slow to start leaves the time as shown.
+  // One still on its way as that turn ends starts a turn of its own, timed from when its agent starts on it.
   let refuse;
   const sending = H.T.echoPaneSend("p1", "接着改", () => new Promise((_, no) => { refuse = no; })).catch(() => {});
   assert.match(line(), /^29s/, "sent into the turn");
   H.advance(2000);
   says("idle");
-  assert.equal(line(), "2s");
+  assert.equal(line(), "");
   H.advance(9000);
-  says("working", "Working", "1s");
-  assert.match(line(), /^11s/);
+  says("working", "Working", "31s"); // past the last turn's 29s by less than the time gone by: this turn's all the same
+  assert.match(line(), /^31s/);
   H.advance(3000);
-  says("working", "Working", "4s");
-  assert.match(line(), /^14s/);
+  says("working", "Working", "34s");
+  assert.match(line(), /^34s/);
 
   // Refused after a turn I cut short: nothing holds the line for the message that ended that one.
   says("idle");
@@ -2062,20 +2062,38 @@ async function runLineTest() {
   await H.T.echoPaneSend("p1", "再试", async () => { throw new Error("refused"); }).catch(() => {});
   assert.equal(line(), null);
 
-  // A new session's first turn: its pane works from the start as listed, and its agent's clock starts late.
+  // A new session's first turn: its pane works from the start as listed, but its time is its agent's, which takes a while
+  // to start; the same after a look at another chat, whether the agent shows a clock or not.
   const at3 = H.nowMs(), started = { ...pane("p3", "starting", "claude"), sid: "s3", binding: "b3" };
   H.T.setState({ agents: [started] });
   H.T.ncTurns.set("p3", { msg: { kind: "user", text: "新会话", turn_id: "opening", started_at: at3 }, sid: "s3", binding: "b3" });
   H.T.closeStream(); H.T.setView("pane", "p3"); H.T.resetChat(); H.T.openChat("p3");
-  assert.equal(line(), "");
-  H.advance(9000);
-  assert.match(line(), /^9s/);
-  es = H.openedES.at(-1);
-  es.emit("live", { status: "working", tail: "Musing…", meta: "2s" });
-  assert.match(line(), /^9s/);
-  es.emit("patch", { base: 0, from: 0, msgs: [msg(0, "新会话", at3 + 1000)] });
-  H.flushRAF(2);
-  assert.match(line(), /^9s/);
+  assert.equal(line(), "正在启动");
+  H.advance(3000);
+  assert.equal(line(), "正在启动");
+  H.advance(5000);
+  const works = (meta) => {
+    es = H.openedES.at(-1);
+    es.emit("live", { status: "working", tail: "Musing…", meta });
+    es.emit("patch", { base: 0, from: 0, msgs: [msg(0, "新会话", at3 + 3000)] });
+    H.flushRAF(2);
+  };
+  const lookAway = (ms) => {
+    H.T.closeStream(); H.T.resetChat(); H.T.setView("pane", "p2"); H.T.openChat("p2");
+    assert.equal(line(), null);
+    H.advance(ms);
+    H.T.closeStream(); H.T.resetChat(); H.T.setView("pane", "p3"); H.T.openChat("p3");
+  };
+  works("5s");
+  assert.equal(line(), "5s");
+  lookAway(1000);
+  works("6s");
+  assert.equal(line(), "6s");
+  lookAway(1000);
+  works("");
+  assert.equal(line(), "7s");
+  works("6s");
+  assert.equal(line(), "7s", "a clock told in whole seconds takes none back");
   setStatus("idle");
 
   // Another chat has its own, and leaving stops the clock.
