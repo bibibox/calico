@@ -2147,25 +2147,55 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   position: relative; margin: 0 14px; padding: 4px 0; border-bottom: 1px solid var(--line);
   font: 13px/1.45 var(--sans); color: var(--fg);
 }
-.reply-notes summary { cursor: pointer; line-height: 30px; font-weight: 550; }
+.reply-notes summary {
+  display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer;
+  line-height: 30px; font-weight: 550; user-select: none;
+}
+.reply-notes summary::-webkit-details-marker { display: none; }
+.reply-notes svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.reply-notes summary svg { color: var(--fg-2); stroke-width: 2; transition: transform .15s; }
+.reply-notes[open] summary svg { transform: rotate(90deg); }
 .reply-notes .note-clear { position: absolute; top: 4px; right: 0; font-size: 12px; line-height: 30px; color: var(--fg-2); }
 .reply-notes ol { max-height: min(24dvh, 192px); overflow: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0; }
-.reply-notes li {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
-  gap: 9px; border-radius: 9px; padding: 5px 0 5px 6px;
+.reply-notes li { display: flex; align-items: center; border-radius: 10px; }
+.reply-notes li:where(:hover, :focus-within), .note-pop .note-cancel:hover { background: var(--bg-2); }
+.reply-notes li:has(.note-jump:focus) { background: color-mix(in srgb, var(--apricot) 13%, transparent); }
+.reply-notes .note-jump {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center;
+  gap: 2px 10px; text-align: start; padding: 7px 6px; border-radius: 9px; outline-offset: -2px;
 }
-.reply-notes li:is(:hover, :focus-within), .note-pop .note-cancel:hover { background: var(--bg-2); }
-.reply-notes li div button { display: block; width: 100%; white-space: nowrap; text-align: start; overflow: hidden; text-overflow: ellipsis; }
-.reply-notes li .note-quote { font-size: 12px; color: var(--fg-2); }
-.reply-notes .note-quote:hover { text-decoration: underline; text-underline-offset: 2px; }
-.reply-notes .note-remove { width: 28px; height: 32px; font-size: 18px; color: var(--fg-3); }
-.reply-notes :is(.note-remove, .note-clear):hover { color: var(--fg); }
+.reply-notes .note-num { grid-row: span 2; }
+.reply-notes :is(.note-quote, .note-body) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply-notes .note-quote { font-size: 12.5px; line-height: 18px; color: var(--fg-2); }
+.reply-notes .note-body { font-size: 14px; line-height: 20px; }
+.reply-notes :is(.note-edit, .note-remove) {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; color: var(--fg-3);
+}
+.reply-notes :is(.note-edit, .note-remove):enabled:hover { background: var(--st-tint-strong); color: var(--fg); }
+.reply-notes .note-clear:enabled:hover { color: var(--fg); }
+.reply-notes button:disabled { opacity: .45; cursor: default; }
+.reply-notes li:has(textarea) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 4px;
+  padding: 8px 8px 8px 6px; background: color-mix(in srgb, var(--apricot) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--apricot) 80%, var(--attn));
+}
+.reply-notes li:has(textarea) .note-jump { grid-column: 1 / -1; padding: 0; }
+.reply-notes li:has(textarea) .note-num { grid-row: auto; }
+.reply-notes li:has(textarea) .note-body { display: none; }
+.reply-notes li textarea {
+  margin-inline-start: 28px; width: calc(100% - 28px); min-width: 0; padding: 3px 0;
+  min-height: 28px; max-height: 108px; border-radius: 0; line-height: 22px;
+}
+.reply-notes :is(.note-save, .note-cancel) { padding: 0 12px; height: 29px; border-radius: 8px; color: var(--fg-2); }
+.reply-notes .note-save { background: var(--apricot); color: var(--apricot-ink); }
+.reply-notes .note-cancel:hover { background: var(--st-tint); color: var(--fg); }
 .note-marks { position: absolute; top: 0; left: 0; }
 .note-marks button { position: absolute; }
-.reply-notes li > span, .note-marks button {
+.reply-notes .note-num, .note-marks button {
   display: grid; place-items: center; min-width: 16px; height: 16px; border-radius: 6px;
   font: 600 11px/1 var(--sans); background: var(--attn-soft); color: var(--attn);
 }
+.reply-notes .note-num { height: 18px; }
 ::highlight(notes-thread), ::highlight(notes-x-thread), ::highlight(notes-super-thread) {
   background: color-mix(in srgb, var(--attn) 16%, transparent);
 }

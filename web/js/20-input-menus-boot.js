@@ -1889,10 +1889,11 @@
     let shown = "", parked = false, settling = 0, notes = [];
     form._notes = () => notes;
     // Notes belong to the draft, outside its editable text. Only the submitted snapshot becomes Markdown.
-    function setNotes(next = []) {
+    const editingNote = () => notes.some(n => n.edit != null);
+    function setNotes(next = [], focusIndex) {
       if (!notes.length && !next.length) return;
       notes = Array.from(next, n => ({ ...n })); // own the records even when they came from the other column
-      renderReplyNotes(form, notes, setNotes);
+      renderReplyNotes(form, notes, setNotes, focusIndex);
       input._suggSync?.();
       if (opts.routerTyping) syncComposerSuggest({ ui: 1 });
       syncBtn();
@@ -1905,7 +1906,7 @@
     const syncBtn = () => {
       const sending = isBusy(), typed = String(input.value || "").trim(), hasText = !!(typed || notes.length || form._files?.length);
       if (opts.syncSendBtn) opts.syncSendBtn(sending);
-      else if (btn) btn.disabled = sending || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1"
+      else if (btn) btn.disabled = sending || editingNote() || btn.dataset?.onbGated === "1" || input.dataset?.onbGated === "1"
         || (!!opts.allowEmpty && !hasText && !opts.allowEmpty());
       form.classList?.toggle?.("has-text", hasText);
       if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !typed && hasUploading());
@@ -2029,7 +2030,7 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const key = shown;
-      if (isBusy()) return;
+      if (isBusy() || editingNote()) return;
       const curFiles = form._files || [];
       if (curFiles.some((f) => f.err)) {
         toast(fileErrHint(curFiles), "attn");

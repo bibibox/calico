@@ -23,6 +23,26 @@
     };
   }
 
+  // Both editors leave the IME's confirmation Enter alone. Only a new selection can send directly.
+  function bindNoteKeys(input, confirm, { modSend, cancel } = {}) {
+    const ime = trackIME(input);
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (isIMEComposing(e, ime)) return;
+      if (e.key === "Escape" && cancel) {
+        e.preventDefault();
+        cancel();
+        return;
+      }
+      if (e.key !== "Enter") return;
+      if (isPostCompositionSafariEnter(e, ime)) { e.preventDefault(); return; }
+      const mod = e.metaKey || e.ctrlKey;
+      if (modSend ? !mod : e.shiftKey) return;
+      e.preventDefault();
+      if (!e.repeat) confirm(mod && (!modSend || e.shiftKey));
+    };
+  }
+
   function editReplyNote(note, rect, save) {
     const pop = document.createElement("dialog");
     pop.className = "note-pop";
@@ -33,14 +53,12 @@
     pop.setAttribute("aria-label", tx("notes.label", "批注"));
     pop.innerHTML = '<blockquote></blockquote><textarea autofocus rows="2"></textarea><footer>'
       + '<button type="button" class="note-cancel">' + esc(tx("common.cancel", "取消")) + '</button>'
-      + '<button type="button" class="note-save">' + esc(note.body ? tx("common.save", "保存") : tx("notes.add", "添加批注")) + '</button></footer>';
+      + '<button type="button" class="note-save">' + esc(tx("notes.add", "添加批注")) + '</button></footer>';
     const input = pop.querySelector("textarea"), add = pop.querySelector(".note-save");
     pop.querySelector("blockquote").textContent = note.quote;
     input.placeholder = title;
     input.setAttribute("aria-label", title);
-    input.value = note.body || "";
-    const ime = trackIME(input);
-    if (!note.body) add.title = hint;
+    add.title = hint;
     const place = () => {
       const vv = window.visualViewport, x = vv?.offsetLeft || 0, y = vv?.offsetTop || 0;
       const w = vv?.width || innerWidth, h = vv?.height || innerHeight;
@@ -58,15 +76,7 @@
     pop.querySelector(".note-cancel").onclick = () => pop.close();
     add.onclick = () => finish(false);
     input.oninput = place;
-    input.onkeydown = (e) => {
-      e.stopPropagation();
-      if (e.key !== "Enter" || isIMEComposing(e, ime)) return;
-      if (isPostCompositionSafariEnter(e, ime)) { e.preventDefault(); return; }
-      const mod = e.metaKey || e.ctrlKey;
-      if (note.body ? e.shiftKey : modSend ? !mod : e.shiftKey) return;
-      e.preventDefault();
-      if (!e.repeat) finish(!note.body && mod && (!modSend || e.shiftKey));
-    };
+    bindNoteKeys(input, finish, { modSend });
     pop.onclose = () => {
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
@@ -118,7 +128,10 @@
       badge.type = "button";
       badge.textContent = i + 1;
       badge.title = notes[i].body;
-      badge.onclick = () => row.querySelector(".note-body").click();
+      badge.onclick = () => {
+        row.closest("details").open = true;
+        (row.querySelector("textarea") || row.querySelector(".note-jump")).focus();
+      };
       layer.append(badge);
       return badge;
     });
@@ -154,7 +167,7 @@
       row.onpointerleave = () => highlight(-1);
       row.addEventListener("focusin", () => highlight(i));
       row.addEventListener("focusout", () => highlight(-1));
-      row.querySelector(".note-quote").onclick = async () => {
+      row.querySelector(".note-jump").onclick = async () => {
         const n = notes[i], card = sessCards.find(c => c.thread === thread);
         if (n.turn && card && !replyNoteMessage(thread, n)) await jumpToSessTurn(card, n.turn);
         if (!layer.isConnected) return;
@@ -178,12 +191,38 @@
     };
   }
 
-  function renderReplyNotes(form, notes, change) {
+  function editNoteInRow(row, note, done) {
+    row.insertAdjacentHTML("beforeend", '<textarea rows="1"></textarea>'
+      + '<button type="button" class="note-cancel">' + esc(tx("common.cancel", "取消")) + '</button>'
+      + '<button type="button" class="note-save">' + esc(tx("common.save", "保存")) + '</button>');
+    const input = row.querySelector("textarea"), save = row.querySelector(".note-save");
+    input.setAttribute("aria-label", tx("notes.edit", "编辑批注"));
+    input.value = note.edit;
+    input.oninput = () => {
+      note.edit = input.value;
+      save.disabled = !note.edit.trim();
+      grow(input);
+    };
+    const finish = () => {
+      if (!input.value.trim()) return;
+      note.body = input.value.trim();
+      done();
+    };
+    row.querySelector(".note-cancel").onclick = done;
+    save.onclick = finish;
+    bindNoteKeys(input, finish, { cancel: done });
+    input.oninput();
+  }
+
+  function renderReplyNotes(form, notes, change, focusIndex) {
     form._unmarkNotes?.();
     form._unmarkNotes = null;
-    form.querySelector(".reply-notes")?.remove();
+    const old = form.querySelector(".reply-notes");
+    const scroll = focusIndex != null ? old.querySelector("ol").scrollTop : 0;
+    old?.remove();
     if (!notes.length) return;
     const thread = $(form.id === "composer" ? "#thread" : form.id === "x-composer" ? "#x-thread" : "#super-thread");
+    const focusNote = notes[focusIndex];
     const order = new Map(notes.map(n => [n, replyNoteMessage(thread, n)]));
     notes.sort((a, b) => {
       const x = order.get(a), y = order.get(b);
@@ -194,26 +233,47 @@
     const panel = document.createElement("details");
     panel.className = "reply-notes";
     panel.open = true;
-    panel.innerHTML = '<summary>' + esc(tx("notes.count", "{n} 条批注", { n: notes.length })) + '</summary>'
+    panel.innerHTML = '<summary>' + ICON_RE_CHEV + esc(tx("notes.count", "{n} 条批注", { n: notes.length })) + '</summary>'
       + '<button type="button" class="note-clear">' + esc(tx("notes.clear", "全部移除")) + '</button><ol></ol>';
-    panel.querySelector(".note-clear").onclick = () => change([]);
-    const list = panel.querySelector("ol");
+    const clear = panel.querySelector(".note-clear"), list = panel.querySelector("ol");
+    clear.disabled = notes.some(n => n.edit != null);
+    clear.onclick = () => change([]);
+    form.querySelector(".cbox").prepend(panel);
     const rows = notes.map((n, i) => {
       const row = document.createElement("li");
-      row.innerHTML = '<span>' + (i + 1) + '</span><div><button type="button" class="note-quote"></button>'
-        + '<button type="button" class="note-body"></button></div><button type="button" class="note-remove">×</button>';
-      const quote = row.querySelector(".note-quote"), body = row.querySelector(".note-body"), remove = row.querySelector(".note-remove");
-      quote.title = quote.textContent = n.quote;
-      body.textContent = n.body;
-      body.title = tx("notes.edit", "编辑批注");
-      body.onclick = () => editReplyNote(n, body.getBoundingClientRect(), (updated) => {
-        if (panel.isConnected) change(notes.map(item => item === n ? updated : item));
-      });
-      remove.setAttribute("aria-label", tx("notes.remove", "移除批注"));
-      remove.onclick = () => change(notes.filter(item => item !== n));
       list.append(row);
+      row.innerHTML = '<button type="button" class="note-jump"><span class="note-num">' + (i + 1) + '</span>'
+        + '<span class="note-quote"></span><span class="note-body"></span></button>';
+      const quote = row.querySelector(".note-quote"), jump = row.querySelector(".note-jump");
+      quote.title = quote.textContent = n.quote;
+      jump.setAttribute("aria-label", tx("calico.citeAria", "{label}，跳转到历史消息", { label: [i + 1, n.quote, n.body].join(" ") }));
+      if (n.edit != null) {
+        editNoteInRow(row, n, () => {
+          delete n.edit;
+          change(notes, i);
+        });
+      } else {
+        row.querySelector(".note-body").textContent = n.body;
+        row.insertAdjacentHTML("beforeend", '<button type="button" class="note-edit">' + PROJ_EDIT_SVG + '</button>'
+          + '<button type="button" class="note-remove">' + ICON_X + '</button>');
+        const edit = row.querySelector(".note-edit"), remove = row.querySelector(".note-remove");
+        edit.setAttribute("aria-label", edit.title = tx("notes.edit", "编辑批注"));
+        edit.disabled = clear.disabled;
+        edit.onclick = () => {
+          n.edit = n.body;
+          change(notes, i);
+        };
+        remove.setAttribute("aria-label", remove.title = tx("notes.remove", "移除批注"));
+        remove.onclick = () => change(notes.filter(item => item !== n));
+      }
       return row;
     });
-    form.querySelector(".cbox").prepend(panel);
     form._unmarkNotes = markReplyNotes(thread, notes, rows);
+    if (focusNote) {
+      list.scrollTop = scroll;
+      const row = rows[notes.indexOf(focusNote)], input = row.querySelector("textarea");
+      (input || row.querySelector(".note-edit")).focus({ preventScroll: true });
+      input?.setSelectionRange(input.value.length, input.value.length);
+      row.scrollIntoView({ block: "nearest" });
+    }
   }
