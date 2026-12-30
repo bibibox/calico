@@ -84,7 +84,7 @@
     const ds = m.diff_stat;
     const dsSig = ds ? `${ds.added || 0}/${ds.removed || 0}` : "";
     // The hub's read metadata (chat_turns.go); work whole, so a summary field it gains is never missed.
-    const hubSig = `${m.plan_steps ? hashField(JSON.stringify(m.plan_steps)) : ""}|${m.block || ""}|${m.err_kind || ""}|${m.repeats || 0}|${m.first ? 1 : 0}|${m.idle ? 1 : 0}|${m.pre_tokens || 0}|${hashField(m.label)}|${m.work ? hashField(JSON.stringify(m.work)) : ""}`;
+    const hubSig = `${m.plan_steps ? hashField(JSON.stringify(m.plan_steps)) : ""}|${m.block || ""}|${m.err_kind || ""}|${m.repeats || 0}|${m.first ? 1 : 0}|${m.qa || m.replies ? hashField(JSON.stringify([m.qa, m.replies])) : ""}|${m.idle ? 1 : 0}|${m.pre_tokens || 0}|${hashField(m.label)}|${m.work ? hashField(JSON.stringify(m.work)) : ""}`;
     return `${m.kind || ""}|${m.phase || ""}|${m.turn_id || ""}|${m.step_id || ""}|${m.name || ""}|${m.category || ""}|${m.status || ""}|${m.error ? 1 : 0}|${m.truncated ? 1 : 0}|${m.started_at || 0}|${m.duration_ms || 0}|i:${hashField(m.input)}|d:${hashField(m.detail)}|o:${hashField(m.output)}|s:${hashField(m.summary)}|df:${hashField(m.diff)}|op:${optsSig}|sb:${subSig}|ds:${dsSig}|h:${hubSig}`;
   }
 
@@ -134,6 +134,9 @@
     let m = _turnMemo.get(turn);
     if (!m) _turnMemo.set(turn, (m = {}));
     return m;
+  }
+  function forgetTurns(turns) {
+    for (const t of turns) _turnMemo.delete(t);
   }
   // Its data (tlTurnDataSig) and its messages' fingerprints, each as a short hash.
   function turnDataHash(turn) {

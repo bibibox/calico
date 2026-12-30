@@ -112,8 +112,8 @@ func (a *codexAsk) reply(answers []string) any {
 	return map[string]any{"answers": by}
 }
 
-// codexAnswersDisplay is out, the answers m's questions got (reply's shape), as
-// the chat shows them; anything else as it is.
+// codexAnswersDisplay gives m's questions the answers out has for them (reply's
+// shape), and is those in words; anything else as it is.
 func codexAnswersDisplay(m *Message, out string) string {
 	var r struct {
 		Answers map[string]struct {
@@ -124,7 +124,7 @@ func codexAnswersDisplay(m *Message, out string) string {
 		return out
 	}
 	var lines []string
-	qs := strings.Split(m.Text, "\n")
+	qa := slices.Clone(m.QA) // grouped copies of m share the one it has
 	for i, q := range m.asked {
 		said := slices.Clone(r.Answers[q.ID].Answers)
 		for j := range said {
@@ -132,12 +132,10 @@ func codexAnswersDisplay(m *Message, out string) string {
 				said[j] = "••••••"
 			}
 		}
-		line := strings.Join(said, "、")
-		if len(qs) == len(m.asked) { // else one takes several lines: the answers alone
-			line = qs[i] + " → " + line
-		}
-		lines = append(lines, line)
+		qa[i].Answer = strings.Join(said, "、")
+		lines = append(lines, qa[i].Question+" → "+qa[i].Answer)
 	}
+	m.QA = qa
 	return strings.Join(lines, "\n")
 }
 
@@ -247,19 +245,25 @@ func codexReplyText(qs []codexQuestion, answers []string) string {
 	return codexReplyOpen + strings.TrimSpace(b.String()) + codexReplyClose
 }
 
-// codexReplyDisplay is how the chat shows an answer message instead of its
-// protocol text.
-func codexReplyDisplay(text string) (string, bool) {
+// codexReplyDisplay is an answer message in words instead of its protocol
+// text, and the questions its answers go to.
+func codexReplyDisplay(text string) (shown string, to []askReply, ok bool) {
 	rs, ok := parseCodexReply(text)
 	if !ok {
-		return "", false
+		return "", nil, false
 	}
 	lines := make([]string, len(rs))
 	for i, r := range rs {
-		lines[i] = strings.TrimSpace(r.Question) + " → " + strings.TrimSpace(r.Answer)
+		answer := strings.TrimSpace(r.Answer)
+		lines[i] = strings.TrimSpace(r.Question) + " → " + answer
+		call, n, _ := r.item() // one that names no question finds no card
+		to = append(to, askReply{codexAskStep(call), n, answer})
 	}
-	return strings.Join(lines, "\n"), true
+	return strings.Join(lines, "\n"), to, true
 }
+
+// codexAskStep is the StepID of the ask that call made.
+func codexAskStep(call string) string { return "ask:" + call }
 
 // codexQuestionScan is how far a rollout has been read for questions, which
 // are still open and what answers it recorded, and for its permission mode.

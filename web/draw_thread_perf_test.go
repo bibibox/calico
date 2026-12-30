@@ -700,6 +700,35 @@ function createHarness() {
   assert.equal(turn.children[2].textContent, "later");
 }
 
+// Answers to a question the agent went on without settle its card, however many turns back, and are all their own
+// bubble says; with the card on a page not loaded, it says what was asked too.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  H.T.setView("pane", "p1");
+  H.T.setState({ agents: [{ pane_id: "p1", kind: "codex", name: "dev", is_agent: true, status: "working" }] });
+  const ask = { kind: "ask", name: "request_user_input_async", turn_id: "t1", step_id: "ask:c1", text: "发布吗？\n通知谁？", qa: [{ question: "发布吗？" }, { question: "通知谁？" }] };
+  const user = (n, text, replies) => ({ kind: "user", turn_id: "t" + n, text, started_at: n, replies });
+  const say = (n) => ({ kind: "assistant", turn_id: "t" + n, text: "reply " + n, phase: "final", started_at: n });
+  const before = [user(1, "go"), ask, user(2, "顺便看下测试"), say(2), user(3, "谢谢"), say(3)];
+  const answers = (...is) => user(3 + is.length, "发布吗？ → 发布\n通知谁？ → 值班", is.map((index) => ({ ask: "ask:c1", index, answer: ["发布", "值班"][index] })));
+  const card = () => el.querySelector(".ask-card"), bubble = () => Array.from(el.querySelectorAll(".user")).at(-1).textContent;
+  const draw = (from, msgs) => { H.T.resetRenderCalls(); H.T.drawThread(H.T.applyPatch(el, { base: 0, from, msgs }), el); };
+  draw(0, before);
+  assert.ok(!card().classList.contains("is-answered"), "not answered yet");
+  draw(6, [answers(0), say(4)]);
+  assert.deepEqual(H.getRenderCalls(), ["t1", "t3", "t4"], "the turn that asked, and those a new turn draws anyway");
+  assert.ok(card().classList.contains("is-answered"));
+  assert.equal(card().textContent, "已回答 1/2 个问题发布吗？发布通知谁？未回答");
+  assert.equal(bubble(), "发布");
+  draw(6, [answers(0, 1), say(5)]);
+  assert.equal(card().textContent, "已回答 2 个问题发布吗？发布通知谁？值班");
+  assert.equal(bubble(), "已回答 2 个问题");
+  draw(6, [answers(0, 1), { ...say(5), text: "more" }]);
+  assert.deepEqual(H.getRenderCalls(), ["t5"], "settled once: the turn that asked stays as it is");
+  H.T.drawThread([answers(0, 1), say(5)], H.getEl("#wd-thread"));
+  assert.ok(H.getEl("#wd-thread").textContent.includes("发布吗？ → 发布"), "its card is not loaded: whole");
+}
+
 // ─── 1. dataSigAll short-circuit & main-path incremental turn skip ───
 {
   const H = createHarness();

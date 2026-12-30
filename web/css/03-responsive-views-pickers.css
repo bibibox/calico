@@ -3275,6 +3275,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 :is(.ask-card, .wrap-done) .opt { font-size: 12.5px; padding: 2px 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--fg-2); }
 .ask-card .answer { font-size: 13px; color: var(--fg-2); white-space: pre-wrap; }
 .ask-card .where { font-size: 12px; color: var(--fg-3); }
+.ask-done { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 13px; }
+.ask-done svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ask-qa { display: grid; gap: 2px; padding-left: 24px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ask-qa :is(.asked, .none) { color: var(--fg-2); font-size: 13px; }
 
 /* a thread loading for the first time: the shape of a conversation */
 .thread-skel { display: grid; gap: 14px; padding: 8px 0; margin-top: auto; }

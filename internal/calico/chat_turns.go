@@ -129,8 +129,15 @@ func apiErrorKind(m *Message) string {
 	return "api"
 }
 
-// repeatKey is what a message of mine says, the same for one sent again as it was.
-func repeatKey(m *Message) string { return strings.Join(strings.Fields(m.Text), " ") }
+// repeatKey is what a message of mine says, the same for one sent again as it was: the same answer to
+// another question is not.
+func repeatKey(m *Message) string {
+	key := strings.Join(strings.Fields(m.Text), " ")
+	for _, r := range m.Replies {
+		key += fmt.Sprintf("\x00%s/%d", r.Ask, r.Index)
+	}
+	return key
+}
 
 // answers: m is the agent doing or saying something, so a message of mine before it was answered.
 func answers(m *Message) bool {

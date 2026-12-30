@@ -88,6 +88,30 @@ func TestCodexLineRequestUserInputAndAsyncAck(t *testing.T) {
 	}
 }
 
+// Claude Code's own record of the answers settles the card, with what I wrote beside a pick; a refusal, or a record
+// with words of mine that go to no question, leaves the result's text to show.
+func TestClaudeAskAnswers(t *testing.T) {
+	t.Parallel()
+	ask := claudeToolUse("a1", "AskUserQuestion", `{"questions":[{"question":"哪个库？ ","options":[{"label":"A"}]},{"question":"现在做？"}]}`) + "\n"
+	result := func(more string) string {
+		return `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a1","content":"Your questions have been answered: ..."}]}` + more + `}` + "\n"
+	}
+	msgs := parse(t, "claude", ask+result(`,"toolUseResult":{"questions":[],"answers":{"哪个库？ ":"A","现在做？":"明天"}}`))
+	if len(msgs) != 1 || !slices.Equal(msgs[0].QA, []askQA{{"哪个库？", "A"}, {"现在做？", "明天"}}) {
+		t.Fatalf("%+v", msgs[0])
+	}
+	msgs = parse(t, "claude", ask+result(`,"toolUseResult":{"answers":{"哪个库？ ":["A","B"],"现在做？":"明天"},"annotations":{"现在做？":{"preview":"x","notes":"上午"}}}`))
+	if len(msgs) != 1 || !slices.Equal(msgs[0].QA, []askQA{{"哪个库？", "A、B"}, {"现在做？", "明天\n上午"}}) {
+		t.Fatalf("several picks and a note: %+v", msgs[0])
+	}
+	for _, r := range []string{`"Error: rejected"`, `{"answers":{"现在做？":"明天"},"wrote":"先别动线上"}`} {
+		msgs = parse(t, "claude", ask+result(`,"toolUseResult":`+r))
+		if len(msgs) != 1 || slices.ContainsFunc(msgs[0].QA, func(q askQA) bool { return q.Answer != "" }) || msgs[0].Output == "" {
+			t.Fatalf("%s: %+v", r, msgs[0])
+		}
+	}
+}
+
 func TestQueuedCommand(t *testing.T) {
 	t.Parallel()
 	tr := newTranscript("", "claude")

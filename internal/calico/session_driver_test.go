@@ -268,6 +268,9 @@ func TestCodexTurnWaitsOnAnswers(t *testing.T) {
 	if shown := codexAnswersDisplay(m, string(got)); shown != "先做哪个？ → 乙\n叫什么？ → ••••••" {
 		t.Errorf("in the chat: %q", shown)
 	}
+	if !slices.Equal(m.QA, []askQA{{"先做哪个？", "乙"}, {"叫什么？", "••••••"}}) {
+		t.Errorf("on its card: %+v", m.QA)
+	}
 	take(nil, "serverRequest/resolved", map[string]any{"requestId": 3})
 	if len(s.codexQuestionsOn("w1:p1", rollout)) != 0 || len(sent()) != 0 {
 		t.Error("answered in its terminal, it still shows")

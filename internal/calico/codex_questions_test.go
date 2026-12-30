@@ -86,6 +86,38 @@ func TestCodexReplyText(t *testing.T) {
 	}
 }
 
+// An answer sent as a message names the question it goes to, its place among all of the call's; the list of my messages
+// has the answer alone. With more in the message, it reads whole.
+func TestCodexReplyNamesItsQuestion(t *testing.T) {
+	t.Parallel()
+	reply := codexReplyText([]codexQuestion{{Call: "call_A", Index: 2, Title: "推送吗？"}}, []string{"推送"})
+	log := codexUserMessageLine("开始") +
+		`{"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"call_A","arguments":"{\"questions\":[{\"title\":\"删掉旧分支？\"},{\"title\":\" \"},{\"title\":\"推送吗？\"}]}"}}` + "\n" +
+		codexUserMessageLine(reply) +
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":` + jsonString(reply) + `},{"type":"input_text","text":"还有一件事"}]}}` + "\n"
+	msgs := parse(t, "codex", log)
+	if len(msgs) != 4 {
+		t.Fatalf("msgs = %+v", msgs)
+	}
+	ask, got := msgs[1], msgs[2].Replies
+	if len(got) != 1 || got[0] != (askReply{Ask: ask.StepID, Index: 2, Answer: "推送"}) || ask.QA[got[0].Index].Question != "推送吗？" || ask.Text != "删掉旧分支？\n推送吗？" {
+		t.Fatalf("replies %+v to %+v", got, ask)
+	}
+	if msgs[3].Replies != nil || !strings.HasSuffix(msgs[3].Text, "还有一件事") {
+		t.Fatalf("with more in it: %+v", msgs[3])
+	}
+	// The same answer to the same words asked by another call is one of its own; to the same call, one sent again.
+	again := strings.Replace(reply, "call_A", "call_B", 1)
+	if got := groupMsgs(parse(t, "codex", codexUserMessageLine(reply)+codexUserMessageLine(reply)+codexUserMessageLine(again)), false, true); len(got) != 2 || got[0].Repeats != 1 || got[1].Replies[0].Ask != "ask:call_B" {
+		t.Fatalf("answered twice alike: %+v", got)
+	}
+	p := filepath.Join(t.TempDir(), "rollout.jsonl")
+	appendFile(t, p, log)
+	if o, _ := overviewOf(p, "codex", ""); len(o.Turns) != 3 || o.Turns[1].Text != "推送" {
+		t.Fatalf("my messages: %+v", o.Turns)
+	}
+}
+
 func TestCodexOpenQuestions(t *testing.T) {
 	t.Parallel()
 	path := codexTestRollout(t.TempDir())

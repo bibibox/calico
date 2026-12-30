@@ -987,6 +987,42 @@ func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"asking": true, "approval": a, "blocked_kind": cmp.Or(a.Kind, d.blockedKind)})
 }
 
+// claudeAnswers gives m's questions the answers Claude Code recorded for them:
+// {"answers": {question: answer}, "annotations": {question: {"notes": ...}}},
+// an answer of several picks a list or joined already. A record with more words
+// than those leaves them be: the result's own text, all of it, shows instead.
+func (m *Message) claudeAnswers(result json.RawMessage) {
+	var r map[string]json.RawMessage
+	var answers map[string]json.RawMessage
+	var notes map[string]struct {
+		Notes string `json:"notes"`
+	}
+	if json.Unmarshal(result, &r) != nil || json.Unmarshal(r["answers"], &answers) != nil {
+		return
+	}
+	for k, v := range r {
+		var words string
+		if k != "questions" && k != "answers" && k != "annotations" && json.Unmarshal(v, &words) == nil && strings.TrimSpace(words) != "" {
+			return
+		}
+	}
+	json.Unmarshal(r["annotations"], &notes)
+	qa := slices.Clone(m.QA) // grouped copies of m share the one it has
+	for q, v := range answers {
+		var one string
+		var picks []string
+		if json.Unmarshal(v, &one) != nil && json.Unmarshal(v, &picks) == nil {
+			one = strings.Join(picks, "、")
+		}
+		for i := range qa {
+			if qa[i].Question == strings.TrimSpace(q) {
+				qa[i].Answer = strings.TrimSpace(one + "\n" + notes[q].Notes)
+			}
+		}
+	}
+	m.QA = qa
+}
+
 // askOf turns a question to the human into an ask item: Claude's
 // AskUserQuestion, Codex's request_user_input / request_user_input_async, or
 // the Claude app's end-of-turn box (its wrap_up tool, whose buttons just send
@@ -1018,17 +1054,18 @@ func askOf(name string, raw json.RawMessage) *Message {
 			return nil
 		}
 		var qs []string
-		var ids []askedID
-		for _, q := range in.Questions {
+		m := &Message{Kind: "ask", Name: name}
+		for _, q := range in.Questions { // a blank one keeps its place: answers go by it
 			txt := orStr(strings.TrimSpace(q.Question), strings.TrimSpace(q.Title))
 			if txt != "" {
-				qs, ids = append(qs, txt), append(ids, q.askedID)
+				qs = append(qs, txt)
 			}
+			m.QA, m.asked = append(m.QA, askQA{Question: txt}), append(m.asked, q.askedID)
 		}
 		if len(qs) == 0 {
 			return nil
 		}
-		m := &Message{Kind: "ask", Name: name, Text: strings.Join(qs, "\n"), asked: ids}
+		m.Text = strings.Join(qs, "\n")
 		if len(in.Questions) == 1 {
 			for _, rawOpt := range in.Questions[0].Options {
 				var s string

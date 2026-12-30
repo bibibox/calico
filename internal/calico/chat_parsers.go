@@ -557,6 +557,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 				if m := t.tools[b.ToolUseID]; m != nil {
 					attachToolOutput(m, textOf(b.Content), b.IsError)
 					m.outAt = t.lineAt
+					if m.Kind == "ask" {
+						m.claudeAnswers(e.ToolUseResult)
+					}
 					if len(m.PlanSteps) > 0 {
 						t.planTaken(m, b.IsError)
 					}
@@ -861,10 +864,11 @@ func (t *transcript) codexLine(line []byte) bool {
 		}
 		json.Unmarshal(p.Content, &blocks)
 		var parts []string
+		var replies []askReply
 		for _, b := range blocks {
 			if p.Role == "user" {
-				if shown, ok := codexReplyDisplay(b.Text); ok {
-					b.Text = shown // an answer to its questions, not the protocol text
+				if shown, to, ok := codexReplyDisplay(b.Text); ok {
+					b.Text, replies = shown, to // an answer to its questions, not the protocol text
 				}
 			}
 			if p.Role == "assistant" || !noise(b.Text) {
@@ -875,6 +879,9 @@ func (t *transcript) codexLine(line []byte) bool {
 		}
 		if len(parts) == 0 {
 			return false
+		}
+		if len(parts) > 1 { // more than the answers: it reads whole
+			replies = nil
 		}
 		text := strings.Join(parts, "\n\n")
 		phase := ""
@@ -892,7 +899,7 @@ func (t *transcript) codexLine(line []byte) bool {
 			}
 		}
 		t.finishRunningThoughts(tsMs)
-		t.add(&Message{Kind: p.Role, Text: text, Phase: phase, StartedAt: tsMs})
+		t.add(&Message{Kind: p.Role, Text: text, Phase: phase, StartedAt: tsMs, Replies: replies})
 		return true
 	case "function_call", "custom_tool_call", "local_shell_call":
 		t.noteRawAssistant(tsMs)
@@ -915,6 +922,7 @@ func (t *transcript) codexLine(line []byte) bool {
 		if p.Type == "function_call" {
 			if m := askOf(toolName, args); m != nil {
 				if p.CallID != "" {
+					m.StepID = codexAskStep(p.CallID)
 					t.tools[p.CallID] = m
 				}
 				m.StartedAt = tsMs

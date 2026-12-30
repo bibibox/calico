@@ -37,6 +37,19 @@ type DiffStat struct {
 	Removed int `json:"removed,omitempty"`
 }
 
+// askQA is one question of an ask.
+type askQA struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer,omitempty"`
+}
+
+// askReply answers question Index of the ask whose StepID is Ask.
+type askReply struct {
+	Ask    string `json:"ask"`
+	Index  int    `json:"index"`
+	Answer string `json:"answer"`
+}
+
 // planStep is the state of a single item when the tool reported the plan.
 // Times come from observed changes in the transcript, never the tool arguments.
 type planStep struct {
@@ -55,6 +68,11 @@ type Message struct {
 	// the Claude app's end-of-turn box); Options are its answers' labels,
 	// Output the answer once given, Input a recap that came with it.
 	Options []string `json:"options,omitempty"`
+	// Its questions, each with its answer once told apart from the rest of Output.
+	QA []askQA `json:"qa,omitempty"`
+	// user: the answers it brings to questions the agent asked and went on
+	// without; Text has them in words, with what was asked.
+	Replies []askReply `json:"replies,omitempty"`
 	// The end-of-turn box's buttons in order, its replies (Options) and app
 	// actions; Blocked: the work waits on the answer.
 	Actions    []wrapAction  `json:"actions,omitempty"`
@@ -1120,6 +1138,8 @@ type msgSnapshot struct {
 	options                                                                                         []string
 	actions                                                                                         []wrapAction
 	planSteps                                                                                       []planStep
+	qa                                                                                              []askQA
+	replies                                                                                         []askReply
 	blocked                                                                                         bool
 	hasSubagent                                                                                     bool
 	subagent                                                                                        SubagentCall
@@ -1161,6 +1181,8 @@ func snapshotMessage(m *Message) msgSnapshot {
 		preTokens:  m.PreTokens,
 		actions:    slices.Clone(m.Actions),
 		planSteps:  slices.Clone(m.PlanSteps),
+		qa:         slices.Clone(m.QA),
+		replies:    slices.Clone(m.Replies),
 		blocked:    m.Blocked,
 	}
 	if len(m.Options) > 0 {
@@ -1201,7 +1223,8 @@ func msgSnapshotMetaEqual(s *msgSnapshot, m *Message) bool {
 	if s.hasWork != (m.Work != nil) || (s.hasWork && s.work != *m.Work) {
 		return false
 	}
-	if s.blocked != m.Blocked || !slices.Equal(s.actions, m.Actions) || !slices.Equal(s.options, m.Options) || !slices.Equal(s.planSteps, m.PlanSteps) {
+	if s.blocked != m.Blocked || !slices.Equal(s.actions, m.Actions) || !slices.Equal(s.options, m.Options) || !slices.Equal(s.planSteps, m.PlanSteps) ||
+		!slices.Equal(s.qa, m.QA) || !slices.Equal(s.replies, m.Replies) {
 		return false
 	}
 	if s.hasSubagent != (m.Subagent != nil) || (s.hasSubagent && s.subagent != *m.Subagent) {

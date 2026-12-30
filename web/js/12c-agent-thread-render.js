@@ -942,6 +942,22 @@
     for (const rail of el.querySelectorAll(".tl-capsule.is-expanded .tl-rail-inner[data-lazy-work]")) void loadWorkSteps(el, rail);
   }
 
+  // My answers to questions the agent asked and went on without (a message's replies), each put on the ask it answers, in
+  // a turn before: its card shows it from now on, so that turn and those after are signed anew. False when one finds no ask
+  // (its page not loaded yet) or says nothing.
+  function settleAsks(turns, replies) {
+    let all = true;
+    for (const r of replies) {
+      const asked = (a) => a.msg.step_id === r.ask && !!r.answer && !!a.msg.qa?.[r.index]?.question;
+      const at = turns.findLastIndex((t) => t.asks.some(asked)), ask = turns[at]?.asks.find(asked);
+      if (!ask) { all = false; continue; }
+      if (ask.replied?.[r.index] === r.answer) continue;
+      ask.replied = { ...ask.replied, [r.index]: r.answer };
+      forgetTurns(turns.slice(at));
+    }
+    return all;
+  }
+
   // A chat's turns as the hub grouped them (chat_turns.go), its live tail, history and previews alike: a user
   // line opens a turn; a step carries its run of work (block), prose its phase, an API error its err_kind, a
   // compaction or retry its kind; a collapsed run is one "work" message, its steps read when it opens
@@ -966,7 +982,8 @@
       const isFirstUser = !!u && !seenUser && (!!u.first || !opts.hasEarlier || isExplicitTaskBriefText(u.text)
         || (!!opts.fullTask && isSameBriefText(parseUserParts(u.text).bodyRaw || u.text, opts.fullTask)));
       seenUser = seenUser || !!u;
-      cur = { kind: "turn", id: n ? `${base}-${n}` : base, user: u ? { msg: u, index: at, isFirstUser } : null,
+      const settled = !!u?.replies && settleAsks(turns, u.replies);
+      cur = { kind: "turn", id: n ? `${base}-${n}` : base, user: u ? { msg: u, index: at, isFirstUser, settled } : null,
         rawItems: [], segments: [], replies: [], asks: [], status: "done", isLastTurn: false, isRetrying: false, isWaiting: false };
       turns.push(cur);
       starts.push(at);

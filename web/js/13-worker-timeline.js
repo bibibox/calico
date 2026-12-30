@@ -117,7 +117,8 @@
   function tlTurnDataSig(turn) {
     try {
       const segSig = (turn.segments || []).map((s) => `${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.waiting ? "w" : ""}:${s.interrupted ? "i" : ""}:${s.steps ? s.steps.length : 1}`).join(",");
-      const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.msg.text || ""}` : ""];
+      const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.settled ? 1 : 0}:${turn.user.msg.text || ""}` : "",
+        turn.asks.map((a) => (a.replied ? JSON.stringify(a.replied) : "")).join()];
       for (const it of turn.rawItems) {
         const m = it.msg;
         parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
@@ -879,7 +880,15 @@
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
       + `</div>`;
   }
-  function renderTurnAsk(m, msgs, idx, el, liveCtx) {
+  // replied: the answers a later message of mine brought (settleAsks).
+  function renderTurnAsk(m, msgs, idx, el, liveCtx, replied = null) {
+    const qa = (m.qa || []).map((q, i) => ({ asked: q.question, answer: q.answer || replied?.[i] })).filter((q) => q.asked);
+    const given = qa.filter((q) => q.answer).length;
+    if (given) {
+      return `<div class="ask-card is-answered"><div class="ask-done">${tlDoneCheckSvg()}<span>${esc(askAnsweredText(given, qa.length))}</span></div>`
+        + qa.map((q) => `<div class="ask-qa"><div class="asked">${esc(q.asked)}</div>`
+          + `<div class="said${q.answer ? "" : " none"}">${esc(q.answer || tx("ask.unanswered", "未回答"))}</div></div>`).join("") + `</div>`;
+    }
     const after = msgs.slice(idx + 1), next = after.findIndex((x) => x?.kind === "user"), later = next >= 0;
     const box = m.name === "wrap_up";
     const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
@@ -926,6 +935,9 @@
           : (el.id === "thread" || el.id === "wd-thread") ? "" : `<div class="where">${esc(tx("ext.answerOnComputer", "在电脑上的会话里回答"))}</div>`) : "")
         + `</div>`;
   }
+  function askAnsweredText(given, total) {
+    return total === 1 ? tx("ask.answered", "已回答") : tx("ask.answeredN", "已回答 {n} 个问题", { n: given < total ? `${given}/${total}` : total });
+  }
   // Pane chat (#thread) time + copy bar, a sibling right after its message so streaming
   // patches never touch it. The button holds only the msgs index; the click reads the
   // text from el._copyMsgs (the msgs drawThread last saw).
@@ -959,7 +971,9 @@
 
     if (turn.user) {
       const m = turn.user.msg;
-      const parts = parseUserParts(m.text);
+      // Answers whose questions show answered on their cards: not asked again here.
+      const n = turn.user.settled ? m.replies.length : 0;
+      const parts = parseUserParts(!n ? m.text : n === 1 ? m.replies[0].answer : askAnsweredText(n, n));
       const mediaHtml = renderUserAttachments(parts);
       const bubbleHtml = renderWorkerUserBubble(parts, el, turn.user.index, turn.user.isFirstUser, fullTask, {
         turnId: turn.id, startupAutoExpand: !!(renderOpts.canAutoExpandBrief && turn.user.isFirstUser),
@@ -1014,7 +1028,7 @@
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
-        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, liveCtx);
+        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, liveCtx, seg.item.replied);
         partsHtml.push(askHtml.replace(/^<div /, `<div data-seg-key="ask:${askSeq++}" data-anchor-key="${esc(askAnchor)}" `));
       } else if (seg.kind === "compaction") {
         const cm = seg.item.msg;

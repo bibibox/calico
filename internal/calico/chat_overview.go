@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -128,7 +129,15 @@ func (r *overviewReader) read(v string) chatOverview {
 	text := 0
 	mine := func(m *Message) { // ACP fills a message in over several lines: read when asked
 		if m != nil && m.Kind == "user" {
-			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(m.Text, overviewTurnText)})
+			said := m.Text
+			if len(m.Replies) > 0 { // what I answered, not what was asked
+				var answers []string
+				for _, r := range m.Replies {
+					answers = append(answers, r.Answer)
+				}
+				said = strings.Join(answers, "、")
+			}
+			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(said, overviewTurnText)})
 			text += len(m.Text)
 		}
 	}
