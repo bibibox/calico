@@ -41,6 +41,7 @@
   padding-bottom: 26px;
 }
 .thread-empty { margin: auto; text-align: center; color: var(--fg-3); font-size: 13px; }
+.thread-empty > .wd-startup-btn { display: flex; margin: 8px auto 0; }
 .msg { max-width: 100%; min-width: 0; font-size: var(--msg-fs, 15px); line-height: 1.75; overflow-wrap: anywhere; }
 .msg.user {
   align-self: flex-end; max-width: min(84%, 620px); background: var(--user-bubble-bg, var(--human-bg)); color: var(--user-bubble-fg, var(--human-line));

@@ -654,9 +654,9 @@ function createHarness() {
   H.drainTimers();
   assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "no log found in time: a way to its terminal");
   es.emit("log", { text: "", ready: true });
-  assert.deepEqual(shows(), ["thread-empty"], "at its prompt, nothing sent yet");
+  assert.deepEqual(shows(), ["thread-empty", "startup-term"], "at its prompt with no log found: what it may hold is in its terminal");
   es.emit("log", { text: "", alert: "" });
-  assert.deepEqual(shows(), ["thread-empty"], "at work on the first one, its log not found yet: no loading rows");
+  assert.deepEqual(shows(), ["thread-empty", "startup-term"], "at work on the first one, its log not found yet: no loading rows");
   es.emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "t", text: "hi" }] });
   H.flushRAF(2);
   assert.deepEqual([shows(), H.getTurnNodes(el).length], [[], 1]);
@@ -680,6 +680,11 @@ function createHarness() {
   es.emit("patch", { base: 0, from: 0, msgs: [] });
   H.flushRAF(2);
   assert.deepEqual(shows(), ["thread-empty"], "a log with no messages yet");
+
+  es = open({ actions: { read: true } });
+  es.emit("meta", { kind: "codex", status: "idle", structured: false });
+  es.emit("log", { ready: true });
+  assert.deepEqual(shows(), ["thread-empty"], "no terminal to open");
 
   es = open({ worker_group: "g" });
   es.emit("meta", { kind: "claude", status: "starting", structured: false });

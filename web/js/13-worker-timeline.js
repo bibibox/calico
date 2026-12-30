@@ -1542,8 +1542,9 @@
     if (!isDelayed && startsQuietly(el, rawTask)) {
       if (isReady || el._msgs) {
         const label = tx("detail.emptyThread", "还没有对话。发一条消息开始吧。");
-        html = `<div class="thread-empty">${esc(label)}</div>`;
-        sig = `startup-empty:${label}`;
+        // No log found: it may hold a conversation all the same, to be read in its terminal.
+        const action = el._msgs ? "" : startupTermBtnHtml(scope, paneId, tx("worker.startupFullTerm", "打开实时终端"), true);
+        html = sig = `<div class="thread-empty">${esc(label)}${action}</div>`;
       } else if (el.querySelector?.(".thread-skel, .thread-empty")) return; // an empty one stays so till its first message is in
       else html = sig = SKELETON;
     } else if (isReady) {

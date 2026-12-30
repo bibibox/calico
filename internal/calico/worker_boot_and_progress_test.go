@@ -1340,10 +1340,10 @@ for (const block of [{}, { block: "s1" }]) {
   esF3.emit("meta", { kind: "claude", status: "done", structured: false });
   assert.equal(detailTh.innerHTML.includes("is-alert-auth"), true, "meta status=done preserves explicit auth wall alert");
 
-  // Explicit ready:true clears auth alert and shows an empty chat, nothing of its terminal, without 20s timeout
+  // Explicit ready:true clears auth alert and shows an empty chat, with a way to its terminal, without 20s timeout
   esF3.emit("log", { text: "", ready: true, alert: "" });
   assert.equal(detailTh.innerHTML.includes("is-alert-auth"), false, "explicit ready:true clears auth alert");
-  assert.equal(detailTh.innerHTML, '<div class="thread-empty">还没有对话。发一条消息开始吧。</div>', "a ready chat with no messages is an empty chat");
+  assert.match(detailTh.innerHTML, /^<div class="thread-empty">还没有对话。发一条消息开始吧。<button [^>]*data-act="startup-term"/, "a ready chat with no log found is an empty chat with a way to its terminal");
   advanceTimers(T.STARTUP_FALLBACK_MS + 10000);
   assert.equal(detailTh.innerHTML.includes("is-timeout"), false, "standalone ready session never triggers 20s timeout");
 
