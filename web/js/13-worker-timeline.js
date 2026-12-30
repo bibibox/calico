@@ -420,6 +420,11 @@
     const m = rawItem.msg;
     const stepId = m.step_id || `${turn.id}:s${stepIdx}:${m.kind}:${tlHash32((m.name || "") + "|" + (m.input || m.text || "").slice(0, 64))}`;
     const isEnded = !!(liveCtx?.isEnded ?? renderOpts?.isEnded);
+    // A step under way shows its own time, but in the turn the open pane is at: the run line has that turn's, and one clock is enough.
+    const timed = (startedAt) => {
+      if (!(startedAt > 0) || (renderOpts.runLine && turn.isLastTurn && liveTurnOpen(liveCtx) && !liveCtx.isWaiting)) return false;
+      return (renderOpts.hasTimedRunningStep = true);
+    };
     if (m.kind === "thought") {
       const interrupted = m.status === "interrupted";
       const running = !isEnded && !interrupted && m.status === "running" && segActive;
@@ -427,15 +432,13 @@
       const prose = String(m.text || "").trim();
       const startedAt = Number(m.started_at) || 0;
       const durationMs = Number(m.duration_ms) || 0;
-      if (running) {
-        renderOpts.hasRunningStep = true;
-        if (startedAt > 0) renderOpts.hasTimedRunningStep = true;
-      }
+      if (running) renderOpts.hasRunningStep = true;
       return {
         id: stepId,
         turnId: turn.id,
         kind: "thought",
         running,
+        timed: running && timed(startedAt),
         interrupted,
         error: false,
         badge: interrupted ? { tone: "neutral", text: tx("tl.badgeInterrupted", "已中断") } : null,
@@ -465,10 +468,7 @@
     const running = bgRunning || (!isEnded && !error && !interrupted && segActive && (m.status === "running" || (!segWaiting && !v.output && !m.status && !m.diff && isLastInTurn)));
     const startedAt = Number(m.started_at) || 0;
     const durationMs = Number(m.duration_ms) || 0;
-    if (running) {
-      renderOpts.hasRunningStep = true;
-      if (startedAt > 0) renderOpts.hasTimedRunningStep = true;
-    }
+    if (running) renderOpts.hasRunningStep = true;
     const diff = String(m.diff || "").trim();
     const diffStat = tlParseDiffStat(m, category);
     const verb = to ? tx("tl.verbContinue", "继续") : tlVerbLabel(category, v.name);
@@ -512,6 +512,7 @@
       subagent: v.isSubagent ? v : null,
       badge,
       running,
+      timed: running && timed(startedAt),
       interrupted,
       error,
       startedAt,
@@ -682,7 +683,7 @@
     }
 
     let durHtml = "";
-    if (isRunning && step.startedAt > 0) {
+    if (step.timed) {
       const elapsed = Math.max(100, Date.now() - step.startedAt);
       durHtml = `<span class="tl-dur" data-dur-for="${esc(step.id)}" data-started-at="${step.startedAt}">${esc(tlFormatRunningMs(elapsed))}</span>`;
     } else if (step.durationMs > 0) {
@@ -811,13 +812,15 @@
     }
 
     const isExpanded = pick ?? (segWaiting || !foldEnabled);
-    // The headline and its timer are of the step running now, a plan update only when nothing else is; none, the agent thinks.
+    // The headline and its timer are of the step running now, a plan update only when nothing else is; none, the agent
+    // thinks. In the open pane the run line says when it does, and has the time.
     const running = steps.filter((s) => s.running);
     const liveStep = running.findLast((s) => !tlIsPlanToolName(s.rawName)) || running.at(-1);
     const liveHead = liveStep ? tlActiveLiveHeadline(liveStep) : null;
     const phasePhrase = liveHead
       ? liveHead.verb
-      : (segWaiting ? tx("tl.phaseWaiting", "等待后台任务") : tlPhasePhrase(liveStep));
+      : segWaiting ? tx("tl.phaseWaiting", "等待后台任务")
+      : renderOpts?.runLine && !liveStep ? tx("tl.phaseWork", "正在推进") : tlPhasePhrase(liveStep);
     let liveSummaryHtml = "";
     if (liveHead) {
       liveSummaryHtml = `<span class="tl-cap-summary is-live-target${liveHead.mono ? " is-mono" : ""}"${liveHead.fullTitle ? ` title="${esc(liveHead.fullTitle)}"` : ""}>${esc(liveHead.target)}</span>`;
@@ -828,10 +831,9 @@
     const enteringNew = prevCount > 0 && steps.length > prevCount;
     tlState.prevStepCounts?.set?.(segKey, steps.length);
 
-    // Thinking counts from my message; woken again after its reply, from the run's first step. The open pane's run line
-    // has that time.
-    const untimed = segWaiting || renderOpts?.runLine;
-    const startedAt = liveStep ? liveStep.startedAt : untimed ? 0
+    // Thinking counts from my message; woken again after its reply, from the run's first step.
+    const untimed = liveStep ? !liveStep.timed : segWaiting || renderOpts?.runLine;
+    const startedAt = untimed ? 0 : liveStep ? liveStep.startedAt
       : (!turn.replies.length && Number(turn.user?.msg.started_at)) || steps.reduce((t, s) => (s.startedAt > 0 && !(t && t < s.startedAt) ? s.startedAt : t), 0);
     let durHtml = "";
     if (startedAt > 0) {
@@ -1016,10 +1018,11 @@
         const segStatus = seg.status || turn.status;
         const segActive = segStatus === "active";
         // A personal chat's plan calls show as its list alone, and thoughts only where asked for; what the hub summed up
-        // of their run is reckoned without them. While nothing else runs, the live row says the agent thinks.
+        // of their run is reckoned without them. While nothing else runs, the live row says the agent thinks; the open
+        // pane's run line does there, and a row of nothing is not drawn.
         const steps = seg.steps.filter((s) => (renderOpts.showThinking || s.msg.kind !== "thought") && !(renderOpts.selfChat && (s.msg.name === TURN_PLAN_TOOL || parseWorkerTodoMsg(s.msg))));
         const cut = steps.length < seg.steps.length;
-        if (seg.lazyWork ? !renderOpts.showThinking && seg.work?.items === seg.work?.thoughts : !steps.length && (renderOpts.showThinking || !segActive || seg.waiting)) continue;
+        if (seg.lazyWork ? !renderOpts.showThinking && seg.work?.items === seg.work?.thoughts : !steps.length && (renderOpts.showThinking || renderOpts.runLine || !segActive || seg.waiting)) continue;
         const built = steps.map((rawItem, idx) => buildTlStep(rawItem, turn, stepSeq++, isLastStepSeg && idx === steps.length - 1, liveCtx, renderOpts, segActive, !!seg.waiting));
         const segKey = seg.segKey || (stepSegCount === 0 ? turn.id : `${turn.id}:seg${stepSegCount}`);
         stepSegCount++;
@@ -1620,7 +1623,7 @@
 
   const LIVE_PAREN_RE = /\s*[(（]([^()（）]*)[)）]\s*$/;
   const LIVE_KEY_RE = /\besc\b|ctrl\+|to (?:interrupt|cancel|expand)/i;
-  const LIVE_PHASE_WORD_RE = /^(?:thinking|reasoning|thought|compacting|waiting|streaming|working|running|planning|paused|retrying|evaluating)$/i;
+  const LIVE_PHASE_WORD_RE = /^(?:reasoning|compacting|waiting|streaming|working|running|planning|paused|retrying|evaluating)$|\b(?:thinking|thought)\b/i;
   function splitLiveTailMeta(tail = "", meta = "") {
     const flatTail = String(tail || "").replace(/\s*\n+\s*/g, " · ").trim();
     const flatMeta = String(meta || "").trim();

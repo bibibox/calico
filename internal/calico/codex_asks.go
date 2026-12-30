@@ -256,6 +256,9 @@ func (f *codexFollow) take(m codexHeard) bool {
 	}
 	switch m.method {
 	case "item/started":
+		if f.native != nil {
+			f.native.thinks.Store(p.Item.Type == "reasoning")
+		}
 		switch p.Item.Type {
 		case "userMessage":
 			// A steer is a new user line even when Codex keeps its turn id.
@@ -291,6 +294,9 @@ func (f *codexFollow) take(m codexHeard) bool {
 			f.s.writings.wrote(pane, p.Thread, p.Item.ID, n, "", true, time.Now())
 		}
 		delete(f.writing, key)
+		if f.native != nil && p.Item.Type == "reasoning" {
+			f.native.thinks.Store(false)
+		}
 	case "turn/completed":
 		f.s.threads.ended(p.Thread, p.Turn.ID)
 		if p.Turn.Status != "completed" { // stopped: its log has none of what it was writing

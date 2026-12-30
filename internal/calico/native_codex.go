@@ -43,7 +43,9 @@ type nativeCodexRun struct {
 	status     string                  // only used by the subscription reader
 	turnID     string                  // the daemon's id, independent of the rollout's byte offsets
 	plan       atomic.Pointer[Message] // immutable snapshot of the current turn's checklist
-	began      atomic.Int64            // Unix ms the current turn started, 0 when joined after that
+	began      atomic.Int64            // Unix ms the current turn started, later by what it waited on me, 0 when joined after that
+	asked      time.Time               // since when it waits on me; only used by the subscription reader
+	thinks     atomic.Bool             // the model reasons now
 }
 
 func (n *nativeCodex) current(thread string) *nativeCodexRun {
@@ -451,14 +453,15 @@ func (n *nativeCodex) plan(thread string) *Message {
 }
 
 // ran is how long the thread's current turn has run, as a terminal's status
-// line would say; "" when not known.
-func (n *nativeCodex) ran(thread string) string {
+// line would say, "" when not known; and whether the model reasons now.
+func (n *nativeCodex) ran(thread string) (clock string, thinks bool) {
 	if r := n.current(thread); r != nil {
 		if at := r.began.Load(); at > 0 {
-			return time.Since(time.UnixMilli(at)).Truncate(time.Second).String()
+			clock = time.Since(time.UnixMilli(at)).Truncate(time.Second).String()
 		}
+		thinks = r.thinks.Load()
 	}
-	return ""
+	return clock, thinks
 }
 
 // In code mode the rollout only shows exec. The daemon sends the complete
@@ -506,7 +509,8 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 	case "turn/started":
 		r.turnID = p.Turn.ID
 		r.plan.Store(nil)
-		r.began.Store(time.Now().UnixMilli())
+		r.asked = time.Now()
+		r.began.Store(r.asked.UnixMilli())
 		status = workerStatusWorking
 	case "turn/plan/updated":
 		if p.TurnID == "" || r.turnID != "" && r.turnID != p.TurnID || r.status != workerStatusWorking && r.status != workerStatusBlocked {
@@ -520,6 +524,7 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 			return
 		}
 		r.began.Store(0)
+		r.thinks.Store(false) // cut short, its reasoning has no end of its own
 		status = workerStatusDone
 		if p.Turn.Status == "failed" {
 			status = workerStatusError
@@ -532,6 +537,11 @@ func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 		return
 	}
 	if r.status != status {
+		if status == workerStatusBlocked {
+			r.asked = time.Now()
+		} else if r.status == workerStatusBlocked && r.began.Load() > 0 {
+			r.began.Add(time.Since(r.asked).Milliseconds())
+		}
 		r.status = status
 		s.nativeCodexChanged(p.Thread, status)
 	}

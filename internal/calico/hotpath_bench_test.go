@@ -798,7 +798,7 @@ func BenchmarkTerminalScreenParse(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			txt, meta := activityLine(workingScreen)
+			txt, meta, _ := activityLine(workingScreen)
 			hasUI, _ := screenHasAgentUI(workingScreen)
 			bare := screenLooksLikeBareShell(workingScreen)
 			benchSinkString = txt + meta

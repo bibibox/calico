@@ -399,16 +399,24 @@ func TestActivityLine(t *testing.T) {
 		"• Working (5s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  ⏎ send   ⇧⏎ newline":                            "Working|5s",
 		"• Working (1m 05s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close\n\n› Ask Codex": "Working|1m 05s",
 		// Claude thinking/phase word appended to counters inside parens (IMG_4807 regression)
-		"✻ Osmosing... (1m 49s · ↓ 38.0k tokens · thinking)\n❯ ":               "Osmosing...|1m 49s · ↓ 38.0k tokens",
-		"✶ Pondering… (12s · ↑ 420 tokens · reasoning · esc to interrupt)\n❯ ": "Pondering…|12s · ↑ 420 tokens",
+		"✻ Osmosing... (1m 49s · ↓ 38.0k tokens · thinking)\n❯ ":               "Osmosing...|1m 49s · ↓ 38.0k tokens|thinks",
+		"✶ Pondering… (12s · ↑ 420 tokens · reasoning · esc to interrupt)\n❯ ": "Pondering…|12s · ↑ 420 tokens|thinks",
+		// (from real screens) it says so in more words, and what it has thought is no thinking
+		"✻ Osmosing… (9s · ↓ 93 tokens · thinking with xhigh effort)\n❯ ": "Osmosing…|9s · ↓ 93 tokens|thinks",
+		"✻ Osmosing… (9s · ↓ 93 tokens · thought for 2s)\n❯ ":             "Osmosing…|9s · ↓ 93 tokens · thought for 2s",
+		"✻ Thinking… (9s · ctrl+t to hide thinking)\n❯ ":                  "Thinking…|9s",
+		"✻ Osmosing… (thinking)\n❯ ":                                      "Osmosing… (thinking)|thinks",
 		// a parenthetical of words stays in the text
 		"✻ Reading (src/main.go)\n❯ ": "Reading (src/main.go)",
 	}
 	for in, want := range cases {
-		text, meta := activityLine(in)
+		text, meta, thinks := activityLine(in)
 		got := text
 		if meta != "" {
 			got += "|" + meta
+		}
+		if thinks {
+			got += "|thinks"
 		}
 		if got != want {
 			t.Errorf("activityLine(%q) = %q, want %q", in, got, want)

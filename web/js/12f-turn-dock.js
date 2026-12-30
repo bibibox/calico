@@ -141,14 +141,15 @@
     });
     showPlanStep();
   }
-  // ── the run line, after the last message: how long this turn has run, its tokens and what it is at. Up from the moment
-  // I send, before the agent stirs, till the turn ends or an approval card takes its place.
+  // ── the run line, after the last message: how long this turn has run, less what it waited for me, its tokens and what
+  // it is at. Up from the moment I send, before the agent stirs, till the turn ends or an approval card takes its place.
   const runBox = $("#d-run");
   const RUN_HANDOFF_MS = 3000; // the transcript has my message before the pane says it works
+  const RUN_CLOCK_MS = 2000; // a turn younger than this shows its dots alone
   // The open pane's turn. since: when it began, 0 not told; ran: its agent's clock as last read, 0 from my send on,
   // Infinity where neither says; read: when that was read, 0 where the time since says nothing (my send, a wait for me);
-  // held: till when a message taken off its echo keeps the line up.
-  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0 };
+  // held: till when a message taken off its echo keeps the line up; asked: since when it waits for me, 0 while it does not.
+  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0, asked: 0 };
   const run = { pane: "", timer: 0, ...RUN_IDLE };
   const runSends = new Set(); // sends under way that show no echo (only Codex's and Claude Code's do): { pane, at }
   // The agent's own clock, as its status line has it ("1h 2m 3s"); null where it shows none.
@@ -176,7 +177,8 @@
   // A message that did not go in holds no line for its turn.
   function runUnsent() { run.held = 0; }
   // From my message; woken again after its reply, from what it did first then. 0 if neither is among the messages here.
-  // ponytail: a message sent into the turn reads as its start where no clock says otherwise (agy, ACP; after a reload)
+  // ponytail: a message sent into the turn reads as its start, and a wait for me counts, where no clock says otherwise
+  // (agy, ACP; after a reload)
   function turnBegan(msgs) {
     let at = 0;
     for (let i = msgs.length - 1; i >= 0; i--) {
@@ -187,14 +189,17 @@
     }
     return 0;
   }
-  // Nothing where the end of the chat already says it: a step in hand, or the reply being written. Claude Code's status
-  // word is a random one.
-  function runPhase(ctx, tail, turn) {
+  // That it thinks only on its word (its status line's, its daemon's, a thought still coming in): waiting for the model,
+  // or for a command, is not thinking. Else the status line's own words, but where the end of the chat already says it (a
+  // step in hand, the reply being written); Claude Code's are random.
+  function runPhase(ctx, tail, msgs, turn) {
     if (ctx.isRetrying) return STATUS_LABEL.retrying;
     if (/^compacting/i.test(tail)) return tx("run.compacting", "正在压缩上下文");
-    const seg = turn?.segments.at(-1);
-    if (!ctx.isWorking || seg?.kind === "reply" || (seg?.kind === "steps" && seg.status === "active")) return "";
-    return !tail || find(current)?.kind === "claude" || /^(?:working|thinking)\W*$/i.test(tail) ? tx("tl.phaseThinking", "正在思考") : tail;
+    if (!ctx.isWorking) return "";
+    const last = msgs.at(-1), seg = turn?.segments.at(-1);
+    if (ctx.live?.thinking || (last?.kind === "thought" && last.status === "running")) return tx("tl.phaseThinking", "正在思考");
+    if (find(current)?.kind === "claude" || seg?.kind === "reply" || (seg?.kind === "steps" && seg.steps.some((s) => s.msg.status === "running"))) return "";
+    return /^thinking\W*$/i.test(tail) ? tx("tl.phaseThinking", "正在思考") : /^working\W*$/i.test(tail) ? "" : tail;
   }
   function runClock(ms) {
     const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
@@ -217,6 +222,8 @@
     const on = !asks && !!(sent || (going && msgs.length) || (now < run.held && msgs.at(-1)?.kind === "user"));
     if (on) {
       const { live } = ctx, { tail, meta } = splitLiveTailMeta(live?.tail, live?.meta), ran = liveClockMs(meta);
+      if (run.asked && run.since) run.since += now - run.asked; // what it waited for me is not its time, as its own clock has it
+      run.asked = 0;
       if (ran !== null) {
         // The agent may start its clock well after my message: the time shown stands, unless it has run for longer, or
         // is another turn's: started over, or behind the time gone by since last read (a phone asleep meanwhile).
@@ -228,10 +235,14 @@
       run.since ||= (live && turnBegan(msgs)) || 0;
       if (!run.since && sent) Object.assign(run, { since: sent, ran: 0, read: 0 });
       const tokens = meta.split("·").find((p) => /\d.*tokens?\s*$/.test(p))?.replace(/[↑↓]/, "").trim();
-      setText($("#d-run-text"), [run.since && runClock(now - run.since), tokens, runPhase(ctx, tail, th._tlTurns?.at(-1))].filter(Boolean).join(" · "));
+      const young = run.since && now - run.since < RUN_CLOCK_MS;
+      setText($("#d-run-text"), young ? "" : [run.since && runClock(now - run.since), tokens, runPhase(ctx, tail, msgs, th._tlTurns?.at(-1))].filter(Boolean).join(" · "));
       run.timer = setTimeout(syncRunLine, 1000 - (run.since ? Math.max(0, now - run.since) % 1000 : 0));
-    } else if (asks) run.read = 0; // waiting for me is still the same turn, and counts, on its agent's clock or not
-    else Object.assign(run, RUN_IDLE);
+    } else if (asks) {
+      // The same turn, its clock stopped, maybe well before this page saw it (a phone asleep): the agent's own, where it has
+      // one, is taken as it goes on.
+      Object.assign(run, { ran: Infinity, read: 0, asked: run.asked || now });
+    } else Object.assign(run, RUN_IDLE);
     if (runBox.hidden !== on) return;
     const was = !!th.childElementCount && !th._restore && nearBottom(th);
     runBox.hidden = !on;

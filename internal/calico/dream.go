@@ -123,7 +123,7 @@ func screenLooksActivelyWorking(screen string) bool {
 			break
 		}
 		if !bareBottom && (strings.HasPrefix(l, "•") || strings.HasPrefix(l, "·") || strings.HasPrefix(l, "*")) {
-			if _, meta := splitCounters(l); meta != "" {
+			if _, meta, _ := splitCounters(l); meta != "" {
 				matched = true
 				break
 			}

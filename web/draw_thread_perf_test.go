@@ -1643,15 +1643,19 @@ async function turnRunsTest() {
   }
   assert.equal(caps()[1].querySelector(".tl-target").getAttribute("title"), "run b1", "the command itself in its tooltip");
 
-  // It thinks between its steps: the live row says so, whether its thought is in the log yet or not; a run of nothing
-  // but thoughts shows only while it goes on.
+  // Between its steps the live row claims no thinking, its thought in the log or not: the run line says when it does. A
+  // run of nothing but thoughts has no row, but in a worker's, which has no such line, while it goes on.
   setStatus("working");
   for (const steps of [run(cmd("a1")), run(cmd("a1"), think("b"))]) {
     draw([u, n1, ...steps]);
-    assert.equal(caps()[0].querySelector(".tl-cap-main").textContent, "正在思考· 运行 1 条命令");
+    assert.equal(caps()[0].querySelector(".tl-cap-main").textContent, "正在推进· 运行 1 条命令");
   }
   draw([u, n1, ...run(think("a"))]);
-  assert.equal(caps()[0].querySelector(".tl-cap-main").textContent, "正在思考");
+  assert.deepEqual(keys(), ["u", "rep:0"]);
+  wd._live = () => ({ isWorking: true, isLiveWorking: true });
+  draw([u, n1, ...run(think("a"))], wd);
+  assert.equal(caps(wd)[0].querySelector(".tl-cap-main").textContent, "正在思考");
+  delete wd._live;
   draw([u, n1, ...run(think("a")), fin]);
   assert.deepEqual(keys(), ["u", "rep:0", "rep:1"]);
   // Asked for, they are steps like any other.
@@ -1805,7 +1809,7 @@ async function runLineTest() {
   H.T.openChat("p1");
   let es = H.openedES.at(-1);
   const patch = (...msgs) => { es.emit("patch", { base: 0, from: 0, msgs }); H.flushRAF(2); };
-  const says = (status, tail, meta) => { setStatus(status); es.emit("live", { status, tail, meta }); H.flushRAF(1); };
+  const says = (status, tail, meta, thinking) => { setStatus(status); es.emit("live", { status, tail, meta, thinking }); H.flushRAF(1); };
   const at = H.nowMs(), old = [{ kind: "user", turn_id: "turn-0", text: "早", started_at: 1000 }, { kind: "assistant", turn_id: "turn-0", phase: "final", text: "早。", started_at: 2000 }];
   const msg = (turn, text, started_at) => ({ kind: "user", turn_id: "turn-" + turn, text, started_at });
   const step = (n, more) => ({ kind: "tool", turn_id: "turn-90", step_id: "s" + n, name: "Bash", category: "command", input: "go test", output: "ok", status: "done", started_at: at + 2000, duration_ms: 100, ...more });
@@ -1816,33 +1820,56 @@ async function runLineTest() {
 
   // Sent: at once, before the agent stirs; the transcript having it, before the pane says so, leaves no gap.
   H.T.echoPaneSend("p1", "提个 MR 吧", async () => {});
-  assert.equal(line(), "0s");
-  H.advance(2100);
+  assert.equal(line(), "", "its dots alone at first");
+  H.advance(1900);
+  says("working", "Gesticulating…", "0s", true);
+  assert.equal(line(), "", "whatever it is at");
+  says("idle");
+  H.advance(200);
   assert.equal(line(), "2s");
   const mine = msg(90, "提个 MR 吧", at + 900);
   patch(...old, mine);
   assert.ok(H.getEl("#pane-echo").hidden);
   assert.equal(line(), "2s");
-  // The agent counts from a little later: the same turn. Its random word is not shown.
-  says("working", "Gesticulating…", "1s · ↓ 93 tokens · thought for 2s");
+  // The agent counts from a little later: the same turn. Its random word is not shown; that it thinks, while it says so.
+  says("working", "Gesticulating…", "1s · ↓ 93 tokens", true);
   assert.equal(line(), "2s · 93 tokens · 正在思考");
+  says("working", "Gesticulating…", "1s · ↓ 93 tokens · thought for 2s", false);
+  assert.equal(line(), "2s · 93 tokens", "waiting for the model is no thinking");
   assert.ok(live.hidden, "only here, not over the composer too");
   H.advance(1000);
   assert.match(line(), /^3s · /);
 
-  // What the end of the chat says itself is not said twice.
-  patch(...old, mine, step(1, { status: "running", output: "" }));
+  // One clock: a step under way has no time of its own beside the turn's, and shows what it took once done.
+  patch(...old, mine, step(1, { status: "running", output: "", duration_ms: 0 }));
   assert.equal(line(), "3s · 93 tokens");
-  assert.ok(th.querySelector(".tl-capsule .tl-cap-dur"), "the step has its own time");
+  assert.ok(th.querySelector(".tl-step.is-running"));
+  const durs = () => [".tl-cap-dur", ".tl-dur"].flatMap((sel) => th.querySelectorAll(sel).map((d) => d.textContent));
+  assert.deepEqual(durs(), []);
+  patch(...old, mine, step(1), step(2, { status: "running", output: "", duration_ms: 0 }));
+  assert.deepEqual(durs(), ["0.1s"]);
   patch(...old, mine, step(1));
   assert.equal(line(), "3s · 93 tokens");
-  assert.equal(th.querySelector(".tl-capsule .tl-cap-dur"), null, "between two steps the turn's time stands here alone");
+  // Nor has a sub-agent behind it, launched before what it said and does now.
+  const sub = step(7, { name: "Agent", category: "subagent", input: "Look around", status: "running", output: "", duration_ms: 0 });
+  for (const after of [[said("先看看")], [said("先看看", "interim"), step(2, { status: "running", output: "", duration_ms: 0 })]]) {
+    patch(...old, mine, sub, ...after);
+    assert.deepEqual(durs(), []);
+  }
   patch(...old, mine, step(1), said("先看看", "interim"));
-  assert.equal(line(), "3s · 93 tokens · 正在思考");
+  assert.equal(line(), "3s · 93 tokens");
+  patch(...old, mine, { kind: "thought", turn_id: "turn-90", step_id: "th", text: "PLAN", status: "running", started_at: at + 3000 });
+  assert.equal(line(), "3s · 93 tokens · 正在思考", "a thought coming in is its word too");
   patch(...old, mine, step(1), said("改好了"));
   assert.equal(line(), "3s · 93 tokens");
   says("working", "Compacting conversation…", "2s");
   assert.equal(line(), "3s · 正在压缩上下文");
+  // What it launched runs on after its reply: no run line, so that has its own time again.
+  patch(...old, mine, sub, said("好了", "final"));
+  says("waiting");
+  H.flushRAF(2);
+  assert.deepEqual([line(), durs().length > 0], [null, true]);
+  says("working", "Gesticulating…", "3s");
 
   // A plan under way hides nothing, and has no total of its own.
   const plan = { kind: "tool", turn_id: "turn-90", name: "TodoWrite", category: "plan", status: "done", started_at: at, plan_steps: [{ content: "Read", status: "in_progress", started_at: at }] };
@@ -1880,7 +1907,7 @@ async function runLineTest() {
   es = H.openedES.at(-1);
   const t0 = H.nowMs() - 65000, first = msg(200, "改一下", t0);
   patch(...old, first);
-  assert.equal(line(), "正在思考", "no time to go by yet");
+  assert.equal(line(), "", "no time to go by yet");
   says("working", "Reading files");
   assert.match(line(), /^1m 5s · Reading files$/);
   patch(...old, first, msg(300, "顺便改文档", H.nowMs()));
@@ -1895,8 +1922,10 @@ async function runLineTest() {
   // An approval in between is the same turn's; its card alone shows at once, the pane's row still behind.
   es.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
   assert.deepEqual([line(), live.hidden], [null, false]);
-  H.advance(3000);
+  H.advance(300000);
   says("working", "Reading files");
+  assert.match(line(), /^4s/, "five minutes of waiting for me are not its time");
+  H.advance(3000);
   assert.match(line(), /^7s/);
   assert.ok(live.hidden);
 
@@ -1904,8 +1933,8 @@ async function runLineTest() {
   says("idle");
   setStatus("idle");
   assert.equal(line(), null);
-  await H.T.echoPaneSend("p1", "发一条", async () => { assert.equal(line(), "0s"); H.advance(1000); });
-  assert.equal(line(), "1s");
+  await H.T.echoPaneSend("p1", "发一条", async () => { assert.equal(line(), ""); H.advance(2000); });
+  assert.equal(line(), "2s");
   H.advance(3000);
   assert.equal(line(), null, "nothing came of it");
   await H.T.echoPaneSend("p1", "发一条", async () => { throw new Error("refused"); }).catch(() => {});
@@ -1931,7 +1960,7 @@ async function runLineTest() {
   H.advance(500);
   void H.T.echoPaneSend("p1", "再发", () => new Promise(() => {}));
   says("idle");
-  assert.equal(line(), "0s");
+  assert.equal(line(), "");
   H.advance(500);
   says("working", "Reading files");
   says("idle");
@@ -1953,11 +1982,25 @@ async function runLineTest() {
   H.advance(600000);
   says("working", "Working", "1m 40s");
   assert.match(line(), /^1m 40s/);
-  // A wait for me the agent's clock leaves out is no other turn.
+  // A wait for me is left out here as on the agent's clock, and makes no other turn; so it reads the same if opened after.
   says("blocked");
   H.advance(60000);
   says("working", "Working", "1m 41s");
-  assert.match(line(), /^2m 40s/);
+  assert.equal(line(), "1m 41s");
+  says("blocked");
+  H.advance(60000);
+  says("working", "Working", "");
+  assert.equal(line(), "1m 41s");
+  // Asleep as it began to wait: only its agent knows since when.
+  H.advance(600000);
+  says("blocked");
+  H.advance(10000);
+  says("working", "Working", "2m 1s");
+  assert.equal(line(), "2m 1s");
+  says("working", "Working", "1m 41s");
+  // Its status line's own words, but not that it works.
+  says("working", "Exploring options", "1m 41s");
+  assert.equal(line(), "1m 41s · Exploring options");
   says("working", "Working", "29s");
   // One still on its way as that turn ends starts a turn of its own; its agent slow to start leaves the time as shown.
   let refuse;
@@ -1987,7 +2030,7 @@ async function runLineTest() {
   H.T.setState({ agents: [started] });
   H.T.ncTurns.set("p3", { msg: { kind: "user", text: "新会话", turn_id: "opening", started_at: at3 }, sid: "s3", binding: "b3" });
   H.T.closeStream(); H.T.setView("pane", "p3"); H.T.resetChat(); H.T.openChat("p3");
-  assert.match(line(), /^0s/);
+  assert.equal(line(), "");
   H.advance(9000);
   assert.match(line(), /^9s/);
   es = H.openedES.at(-1);

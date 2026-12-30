@@ -942,28 +942,30 @@ func tailLines(s string, n int) string {
 // activityLine is what a working agent says it is doing ("Thinking…",
 // "Running tests…"): the bottom of its screen without the input box, the
 // key hints and the spinner, which mean nothing outside the terminal. The
-// status line's own counters ("42s · ↓ 1.8k tokens") come back as meta.
+// status line's own counters ("42s · ↓ 1.8k tokens") come back as meta, and
+// whether they say the model thinks now ("thinking with high effort").
 var (
 	liveHint      = regexp.MustCompile(`\s*[(（][^()（）]*(esc to (interrupt|cancel)|ctrl\+c)[^()（）]*[)）]`)
 	liveParen     = regexp.MustCompile(`\s*[(（]([^()（）]*)[)）]\s*$`)
 	liveKey       = regexp.MustCompile(`(?i)\besc\b|ctrl\+|to (interrupt|cancel|expand)`)
 	liveDigit     = regexp.MustCompile(`\d`)
 	liveBgTerm    = regexp.MustCompile(`\s*·\s*\d+ background terminals? running\b.*$`) // after Codex's counters
-	livePhaseWord = regexp.MustCompile(`(?i)^(thinking|reasoning|thought|compacting|waiting|streaming|working|running|planning|paused|retrying|evaluating)$`)
+	livePhaseWord = regexp.MustCompile(`(?i)^(reasoning|compacting|waiting|streaming|working|running|planning|paused|retrying|evaluating)$|\b(thinking|thought)\b`)
+	liveThinks    = regexp.MustCompile(`(?i)\b(thinking|reasoning)\b`)
 	liveChrome    = regexp.MustCompile(`(?i)esc to (interrupt|cancel)|shift\+tab|for shortcuts|auto mode|bypass permissions|accept edits|plan mode|ctrl\+[a-z] to |^[❯>›]( |$)|^[⏵▸►»⏎]|⏎ send`)
 	liveBullet    = regexp.MustCompile(`^[✻✽✢✶✳✺✹✸✷·*•◐◓◑◒◔◕○●⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]+\s*`)
 	liveSpinner   = regexp.MustCompile(`^[✻✽✢✶✳✺✹✸✷·*◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]`) // animated: a status line
 )
 
-func activityLine(screen string) (text, meta string) {
+func activityLine(screen string) (text, meta string, thinks bool) {
 	var keep []string
 	status, statusMeta := "", ""
 	for _, l := range strings.Split(screen, "\n") {
 		l = strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "│┃|"))
 		hinted := liveHint.MatchString(l)
-		m := ""
+		m, th := "", false
 		if liveSpinner.MatchString(l) || hinted {
-			l, m = splitCounters(liveBgTerm.ReplaceAllString(l, ""))
+			l, m, th = splitCounters(liveBgTerm.ReplaceAllString(l, ""))
 		}
 		l = strings.TrimSpace(liveHint.ReplaceAllString(l, ""))
 		if l == "" || strings.Trim(l, "─━═╭╮╰╯ ") == "" || liveChrome.MatchString(l) {
@@ -972,25 +974,26 @@ func activityLine(screen string) (text, meta string) {
 		spun := liveSpinner.MatchString(l)
 		l = strings.TrimSpace(liveBullet.ReplaceAllString(l, ""))
 		if hinted || spun {
-			status, statusMeta = l, m // the agent's own status line wins
+			status, statusMeta, thinks = l, m, th // the agent's own status line wins
 		}
 		keep = append(keep, l)
 	}
 	if status != "" {
-		return status, statusMeta
+		return status, statusMeta, thinks
 	}
-	return strings.Join(tailSlice(keep, 2), "\n"), ""
+	return strings.Join(tailSlice(keep, 2), "\n"), "", false
 }
 
 // splitCounters takes a status line's closing parenthetical apart:
 // "Thinking… (42s · ↓ 1.8k tokens · esc to interrupt)" is "Thinking…" with
-// "42s · ↓ 1.8k tokens"; key hints and trailing phase words like "thinking"
-// are stripped when paired with numeric counters so the footer format never
-// jumps between single-line parenthetical and split left/right layouts.
-func splitCounters(l string) (string, string) {
+// "42s · ↓ 1.8k tokens"; key hints and phase words like "thinking with high
+// effort" are stripped when paired with numeric counters so the footer format never
+// jumps between single-line parenthetical and split left/right layouts. thinks:
+// they say the model thinks now.
+func splitCounters(l string) (text, meta string, thinks bool) {
 	m := liveParen.FindStringSubmatchIndex(l)
 	if m == nil {
-		return l, ""
+		return l, "", false
 	}
 	var counters []string
 	hasPhaseWord := false
@@ -1002,12 +1005,13 @@ func splitCounters(l string) (string, string) {
 			counters = append(counters, p)
 		case livePhaseWord.MatchString(p):
 			hasPhaseWord = true
+			thinks = thinks || liveThinks.MatchString(p)
 		default:
-			return l, "" // words, not counters: leave the line as it is
+			return l, "", false // words, not counters: leave the line as it is
 		}
 	}
 	if len(counters) == 0 && hasPhaseWord {
-		return l, ""
+		return l, "", thinks
 	}
-	return strings.TrimSpace(l[:m[0]]), strings.Join(counters, " · ")
+	return strings.TrimSpace(l[:m[0]]), strings.Join(counters, " · "), thinks
 }

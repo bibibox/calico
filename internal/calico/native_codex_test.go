@@ -501,7 +501,7 @@ func TestNativeCodexPlan(t *testing.T) {
 	if s.native.plan(thread) != nil {
 		t.Fatal("interrupted plan remained")
 	}
-	if got := s.native.ran(thread); got != "" {
+	if got, _ := s.native.ran(thread); got != "" {
 		t.Fatalf("a turn joined late, or over, says it ran %q", got)
 	}
 	take("turn/started", `"turn":{"id":"two"}`)
@@ -512,6 +512,28 @@ func TestNativeCodexPlan(t *testing.T) {
 			return e.Event == "live" && strings.HasPrefix(meta, "1m2s")
 		})
 	})
+	// It reasons from that item's start to its end, or another's start. What it waits for me is not its time.
+	thinks := func(want bool) {
+		t.Helper()
+		if _, got := s.native.ran(thread); got != want {
+			t.Fatalf("thinks = %v", got)
+		}
+	}
+	thinks(false)
+	take("item/started", `"turnId":"two","item":{"type":"reasoning","id":"r1"}`)
+	thinks(true)
+	take("item/completed", `"turnId":"two","item":{"type":"reasoning","id":"r1"}`)
+	thinks(false)
+	take("item/started", `"turnId":"two","item":{"type":"reasoning","id":"r2"}`)
+	take("item/started", `"turnId":"two","item":{"type":"commandExecution","id":"c1"}`)
+	thinks(false)
+	take("thread/status/changed", `"status":{"type":"active","activeFlags":["waitingOnApproval"]}`)
+	r.began.Add(-300_000)
+	r.asked = r.asked.Add(-300 * time.Second)
+	take("thread/status/changed", `"status":{"type":"active"}`)
+	if got, _ := s.native.ran(thread); !strings.HasPrefix(got, "1m") {
+		t.Fatalf("after a five-minute wait it says it ran %q", got)
+	}
 	take("turn/plan/updated", first)
 	if s.native.plan(thread) != nil {
 		t.Fatal("late plan from an earlier turn")

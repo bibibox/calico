@@ -268,7 +268,7 @@ func isStartupAgentActivityLine(ln string) bool {
 		return true
 	}
 	if strings.HasPrefix(ln, "•") || strings.HasPrefix(ln, "·") || strings.HasPrefix(ln, "*") {
-		if _, meta := splitCounters(ln); meta != "" {
+		if _, meta, _ := splitCounters(ln); meta != "" {
 			return true
 		}
 		if activeWorkingVerbRe.MatchString(ln) && (strings.Contains(ln, "…") || strings.Contains(ln, "...")) {
@@ -768,10 +768,10 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				live["send_now"] = true
 			}
 			if p != nil && status == "working" {
-				live["meta"] = s.native.ran(p.Session) // no screen to read it off
+				live["meta"], live["thinking"] = s.native.ran(p.Session) // no screen to read it off
 			} else if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
-					live["tail"], live["meta"] = activityLine(dt)
+					live["tail"], live["meta"], live["thinking"] = activityLine(dt)
 					if sendNowKeys(kind, dt) != nil {
 						live["send_now"] = true
 					}

@@ -3295,7 +3295,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   display: flex; align-items: center; gap: 11px; min-width: 0; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 24px;
   color: var(--fg-3); font: 13.5px/20px var(--sans); font-variant-numeric: tabular-nums;
 }
-#d-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#d-run-text { min-width: 0; min-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-dots { flex: none; display: flex; gap: 4px; }
 .run-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--paw); }
 @media (prefers-reduced-motion: no-preference) {
