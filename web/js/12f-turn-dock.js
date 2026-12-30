@@ -244,7 +244,7 @@
       Object.assign(run, { ran: Infinity, read: 0, asked: run.asked || now });
     } else Object.assign(run, RUN_IDLE);
     if (runBox.hidden !== on) return;
-    const was = !!th.childElementCount && !th._restore && nearBottom(th);
+    const was = !!th.childElementCount && !th._restore && nearBottom(th) && !chatLanded(th);
     runBox.hidden = !on;
     stick(th, was);
   }

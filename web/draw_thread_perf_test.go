@@ -534,11 +534,28 @@ function createHarness() {
   const open = () => { H.T.openChat("p1"); const es = H.openedES.at(-1); es.emit("patch", { base: 0, from: 0, msgs, sync: H.openedES.length, seq: 1 }); H.flushRAF(2); return es; };
   open();
   H.T.landNext("p1");
-  el.scrollHeight = 3000; el.scrollTop = 2240;
+  const sc = H.getEl("#viewer"), end = () => sc.scrollHeight - sc.clientHeight;
+  H.ctx.document.body.appendChild(sc); // only what is on the page scrolls
+  sc.clientHeight = 200;
+  sc.scrollTop = end();
   const es = open();
-  assert.ok(el._restore?.land && el.scrollTop >= 2240, "same messages: still at its end, its landing to come");
+  assert.ok(el._restore?.land && sc.scrollTop >= end(), "same messages: still at its end, its landing to come");
   es.emit("live", { status: "done", display_status: "done" });
   assert.equal(el._restore, null, "landed once the live view says the turn is over");
+  // Landed near the end, the agent goes on by itself: the run line comes up below, the reply stays where it is. Read at
+  // its end, the chat goes along.
+  const goesOn = (landed) => {
+    es.emit("live", { status: "done", display_status: "done" });
+    assert.ok(H.getEl("#d-run").hidden);
+    H.drainTimers();
+    sc.scrollTop = end() - 30;
+    el._landedAt = landed ? sc.scrollTop : -1;
+    es.emit("live", { status: "working", display_status: "working" });
+    assert.ok(!H.getEl("#d-run").hidden);
+    return end() - sc.scrollTop;
+  };
+  assert.equal(goesOn(true), 30, "landed: not pulled to the end");
+  assert.ok(goesOn(false) <= 0, "following its end: still at the end");
 }
 
 // A launch belongs in the same thread as its eventual transcript. A log, an
