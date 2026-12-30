@@ -748,7 +748,7 @@ func (m *Message) setPlan(steps []planStep, active string) {
 		case "done", "completed":
 			s.Status, mark = "completed", "[x]"
 			done++
-		case "in_progress", "running", "active":
+		case "in_progress", "inprogress", "running", "active":
 			s.Status, mark = "in_progress", "[>]"
 			if active == "" {
 				active = s.Content

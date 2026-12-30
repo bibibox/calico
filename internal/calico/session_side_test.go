@@ -3,11 +3,11 @@ package calico
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -216,7 +216,7 @@ func TestSideChat(t *testing.T) {
 func TestSideChatForksCodex(t *testing.T) {
 	const fork = "0b6f3c2e-3333-4222-8333-777788889999"
 	var got map[string]any
-	fakeCodexDaemon(t, func(method string, p map[string]any) any {
+	_, _, mu := fakeCodexDaemon(t, func(method string, p map[string]any) any {
 		if method != "thread/fork" {
 			return map[string]any{}
 		}
@@ -225,10 +225,22 @@ func TestSideChatForksCodex(t *testing.T) {
 	})
 	home := t.TempDir()
 	stubCodexBin(t, home)
-	id, err := (&Server{home: home}).forkNow(t.Context(), &forkSrc{kind: "codex", session: actionsTestSession, cwd: home, status: "working"})
+	s := newBindingRig(t).s
+	s.home = home
+	src := &forkSrc{kind: "codex", session: actionsTestSession, cwd: home, status: "working"}
 	want := map[string]any{"threadId": actionsTestSession, "cwd": home, "excludeTurns": true, "sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review"}
-	if err != nil || id != fork || !maps.Equal(got, want) {
-		t.Fatalf("forked %q %v with %v, want %v", id, err, got, want)
+	for _, native := range []bool{false, true} {
+		if native {
+			s.native.ctx = t.Context()
+			want["config"] = map[string]any{"tools.update_plan.enabled": true}
+		}
+		id, err := s.forkNow(t.Context(), src)
+		mu.Lock()
+		params := got
+		mu.Unlock()
+		if err != nil || id != fork || !reflect.DeepEqual(params, want) {
+			t.Fatalf("forked %q %v with %v, want %v", id, err, params, want)
+		}
 	}
 	if args := strings.Join(sideChatArgs("codex"), " "); args != "--sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer=auto_review" {
 		t.Fatalf("resumed with %s", args)

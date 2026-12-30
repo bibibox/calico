@@ -3,6 +3,7 @@ package calico
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1096,6 +1097,7 @@ type msgSync struct {
 	hasSent  bool
 	base     int
 	sent     []msgSnapshot
+	livePlan *Message // an app-server snapshot outside the transcript
 	hasPlan  bool
 	sentPlan msgSnapshot
 	id       uint64 // from msgSyncIDs, taken by the first patch
@@ -1311,7 +1313,8 @@ func (m *msgSync) patch(t *transcript) *msgPatch {
 			}
 		}
 	}
-	planChanged := m.hasPlan != (t.lastPlan != nil) || (m.hasPlan && !msgSnapshotEqual(&m.sentPlan, t.lastPlan))
+	plan := cmp.Or(m.livePlan, t.lastPlan)
+	planChanged := m.hasPlan != (plan != nil) || (m.hasPlan && !msgSnapshotEqual(&m.sentPlan, plan))
 
 	queueChanged := !slices.Equal(m.sentQueued, t.queued)
 
@@ -1364,18 +1367,20 @@ func (m *msgSync) patch(t *transcript) *msgPatch {
 	m.hasSent = true
 	m.base = base
 	m.sent = nextSent
-	m.hasPlan = t.lastPlan != nil
+	m.hasPlan = plan != nil
 	if m.hasPlan {
-		m.sentPlan = snapshotMessage(t.lastPlan)
+		m.sentPlan = snapshotMessage(plan)
 	} else {
 		m.sentPlan = msgSnapshot{}
 	}
 
 	m.seq++
 	p := &msgPatch{Base: base, From: from, Msgs: append([]*Message{}, view[from-base:]...), Earlier: t.earlierCursor(), Sync: m.id, Seq: m.seq}
-	if t.lastPlan != nil && (initial || planChanged || from == base) {
-		p.Plan = t.lastPlan
-	} else if planChanged {
+	if plan != nil && (initial || planChanged || from == base) {
+		p.Plan = plan
+	} else if planChanged || initial && t.format == "codex" {
+		// A reconnect can keep older pages, but never a daemon snapshot
+		// from the previous connection.
 		p.clearPlan = true
 	}
 	if queueChanged || from == base && len(t.queued) > 0 {

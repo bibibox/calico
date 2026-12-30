@@ -203,6 +203,7 @@ func TestForkCodexThreadConfirmsNatively(t *testing.T) {
 while IFS= read -r line; do
   case "$line" in
     *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+    *'"tools.update_plan.enabled"'*) exit 1 ;;
     *'"id":2'*) echo '{"id":2,"result":{"thread":{"id":"`+made+`"}}}' ;;
   esac
 done
@@ -219,6 +220,9 @@ done
 	_, _, mu := fakeCodexDaemon(t, func(method string, p map[string]any) any {
 		switch method {
 		case "thread/fork":
+			if cfg, _ := p["config"].(map[string]any); cfg["tools.update_plan.enabled"] != true || p["beforeTurnId"] != "t2" {
+				t.Errorf("native fork params %v", p)
+			}
 			return map[string]any{"thread": map[string]any{"id": made, "forkedFromId": from}}
 		case "thread/turns/list":
 			listed = p
@@ -229,7 +233,8 @@ done
 		}
 		return map[string]any{}
 	})
-	s := &Server{home: t.TempDir()}
+	s := newBindingRig(t).s
+	s.home, s.native.ctx = t.TempDir(), t.Context()
 	src, pt := &forkSrc{session: cxC, cwd: "/w"}, forkPoint{turn: "t2", tail: "t1"}
 	for _, c := range []struct {
 		name, from, last string

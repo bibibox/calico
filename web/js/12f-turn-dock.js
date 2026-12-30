@@ -9,6 +9,11 @@
   // The list as the turn under way last left it, all done once wrapped up; stale: from before the message I sent into
   // that turn. held: the Hub's latest, for a turn longer than the messages here.
   function turnPlan(msgs, held) {
+    // The daemon reports only the current turn. Its id is unrelated to the log's user-line offsets.
+    if (held?.name === "turn/plan/updated") {
+      const todos = parseWorkerTodoMsg(held);
+      return todos && { todos, stale: false };
+    }
     // Claude Code logs my interrupting it as a message of mine: the list it cut short is still that turn's.
     const cut = (m) => m?.kind === "user" && /^\[Request interrupted by user/.test(m.text || "");
     const last = msgs.at(-1);

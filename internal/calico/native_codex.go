@@ -39,7 +39,9 @@ type nativeCodexRun struct {
 	defaults   nativeCodexOptions
 	resumed    bool
 	background atomic.Bool
-	status     string // only used by the subscription reader
+	status     string                  // only used by the subscription reader
+	turnID     string                  // the daemon's id, independent of the rollout's byte offsets
+	plan       atomic.Pointer[Message] // immutable snapshot of the current turn's checklist
 }
 
 func (n *nativeCodex) current(thread string) *nativeCodexRun {
@@ -100,9 +102,17 @@ func (s *Server) dialNativeCodex(ctx, lifetime context.Context, launch bool) (*c
 	return dialCodex(lifetime, s.codexDaemonSock())
 }
 
+func nativeCodexConfig(effort string) map[string]any {
+	config := map[string]any{"tools.update_plan.enabled": true}
+	if effort != "" {
+		config["model_reasoning_effort"] = effort
+	}
+	return config
+}
+
 func (o nativeCodexOptions) params(thread string) (string, map[string]any, error) {
 	method := "thread/start"
-	p := map[string]any{}
+	p := map[string]any{"config": nativeCodexConfig(o.Effort)}
 	if thread != "" {
 		method = "thread/resume"
 		p["threadId"], p["excludeTurns"] = thread, true
@@ -112,9 +122,6 @@ func (o nativeCodexOptions) params(thread string) (string, map[string]any, error
 	}
 	if o.Model != "" {
 		p["model"] = o.Model
-	}
-	if o.Effort != "" {
-		p["config"] = map[string]any{"model_reasoning_effort": o.Effort}
 	}
 	if o.Permission != "" && o.Permission != codexCustom {
 		args, ok := launchPermissionArgs("codex", o.Permission)
@@ -401,20 +408,78 @@ func (r *nativeCodexRun) watch(s *Server, thread string) {
 	}
 }
 
-func (r *nativeCodexRun) event(s *Server, thread, method string, v codexThreadStatus, turn string) {
+type nativeCodexEvent struct {
+	Thread string            `json:"threadId"`
+	Status codexThreadStatus `json:"status"`
+	Turn   struct{ ID, Status string }
+	TurnID string `json:"turnId"`
+	Plan   []struct{ Step, Status string }
+}
+
+func (n *nativeCodex) plan(thread string) *Message {
+	if r := n.current(thread); r != nil {
+		return r.plan.Load()
+	}
+	return nil
+}
+
+// In code mode the rollout only shows exec. The daemon sends the complete
+// checklist separately, including updates with no new line in the log.
+func (r *nativeCodexRun) updatePlan(p nativeCodexEvent) {
+	r.turnID = p.TurnID // on rejoining an active thread we may have missed turn/started
+	var steps []planStep
+	for _, item := range p.Plan {
+		if title := strings.TrimSpace(item.Step); title != "" {
+			steps = append(steps, planStep{Content: title, Status: item.Status})
+		}
+	}
+	if len(steps) == 0 {
+		r.plan.Store(nil)
+		return
+	}
+	m := &Message{Kind: "tool", Name: "turn/plan/updated", TurnID: p.TurnID}
+	m.setPlan(steps, "")
+	var prev []planStep
+	if old := r.plan.Load(); old != nil {
+		prev = old.PlanSteps
+	}
+	m.stampPlan(prev, time.Now().UnixMilli())
+	r.plan.Store(m)
+}
+
+func (r *nativeCodexRun) event(s *Server, method string, p nativeCodexEvent) {
 	var status string
 	switch method {
 	case "thread/status/changed":
-		status = v.state()
+		status = p.Status.state()
 		if status == workerStatusIdle && (r.status == workerStatusDone || r.status == workerStatusError) {
 			return
 		}
+		// The thread may become active before turn/started. A failed
+		// turn's last step belongs on the error, never on its retry.
+		if p.Status.Type == "active" && r.status == workerStatusError {
+			r.plan.Store(nil)
+		}
 	case "turn/started":
+		r.turnID = p.Turn.ID
+		r.plan.Store(nil)
 		status = workerStatusWorking
+	case "turn/plan/updated":
+		if p.TurnID == "" || r.turnID != "" && r.turnID != p.TurnID || r.status != workerStatusWorking && r.status != workerStatusBlocked {
+			return
+		}
+		r.updatePlan(p)
+		s.wakeState()
+		return
 	case "turn/completed":
+		if r.turnID != "" && p.Turn.ID != r.turnID {
+			return
+		}
 		status = workerStatusDone
-		if turn == "failed" {
+		if p.Turn.Status == "failed" {
 			status = workerStatusError
+		} else {
+			r.plan.Store(nil)
 		}
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", codexAskMethod, codexMCPRequest:
 		status = workerStatusBlocked
@@ -423,7 +488,7 @@ func (r *nativeCodexRun) event(s *Server, thread, method string, v codexThreadSt
 	}
 	if r.status != status {
 		r.status = status
-		s.nativeCodexChanged(thread, status)
+		s.nativeCodexChanged(p.Thread, status)
 	}
 }
 

@@ -36,7 +36,8 @@ func TestCodexPrewarmFirstSend(t *testing.T) {
 			}
 			return warmConfig("v1")
 		case "thread/start":
-			if p["model"] != "gpt" || p["cwd"] != h.dir || p["approvalsReviewer"] != "auto_review" || p["ephemeral"] != nil {
+			config, _ := p["config"].(map[string]any)
+			if p["model"] != "gpt" || p["cwd"] != h.dir || p["approvalsReviewer"] != "auto_review" || p["ephemeral"] != nil || config["tools.update_plan.enabled"] != true {
 				t.Errorf("preparing %v", p)
 			}
 			start <- struct{}{}

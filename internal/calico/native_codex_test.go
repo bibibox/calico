@@ -168,7 +168,8 @@ func TestNativeCodexAmbiguousStartCannotFallBack(t *testing.T) {
 	}
 	_, _, _ = fakeCodexDaemon(t, func(method string, p map[string]any) any {
 		if method == "thread/start" {
-			if p["approvalPolicy"] != "on-request" || p["sandbox"] != "workspace-write" || p["approvalsReviewer"] != "auto_review" || p["model"] != "gpt" || p["config"].(map[string]any)["model_reasoning_effort"] != "high" {
+			config, _ := p["config"].(map[string]any)
+			if p["approvalPolicy"] != "on-request" || p["sandbox"] != "workspace-write" || p["approvalsReviewer"] != "auto_review" || p["model"] != "gpt" || config["model_reasoning_effort"] != "high" || config["tools.update_plan.enabled"] != true {
 				t.Errorf("thread settings: %+v", p)
 			}
 			return map[string]any{}
@@ -346,6 +347,9 @@ func TestNativeCodexApplyOnResume(t *testing.T) {
 			_, calls, _ := fakeCodexDaemon(t, func(method string, p map[string]any) any {
 				switch method {
 				case "thread/resume":
+					if config, _ := p["config"].(map[string]any); config["tools.update_plan.enabled"] != true {
+						t.Errorf("resume without plan tool: %v", p)
+					}
 					return map[string]any{"thread": map[string]any{"id": codexTestThread, "status": map[string]any{"type": status}}}
 				case "thread/settings/update":
 					policy, _ := p["sandboxPolicy"].(map[string]any)
@@ -365,5 +369,108 @@ func TestNativeCodexApplyOnResume(t *testing.T) {
 				t.Fatalf("overrides ignored: %v %v", err, calls())
 			}
 		})
+	}
+}
+
+// The daemon's nested plan tool never appears as such in the rollout.
+func TestNativeCodexPlan(t *testing.T) {
+	rig := newBindingRig(t)
+	s, thread := rig.s, codexTestThread
+	id := nativeTestRun(t, rig, workerStatusWorking)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	writeCodexRolloutWithPrompt(t, home, thread, home, time.Now(), time.Now(), "go", nil)
+	f := &codexFollow{s: s, joined: map[string]string{thread: id}}
+	r := &nativeCodexRun{codexFollow: f, status: workerStatusWorking}
+	f.native = r
+	s.native.runs.Store(thread, r)
+	take := func(method, fields string) {
+		t.Helper()
+		if !f.take(codexHeard{method: method, params: fmt.Appendf(nil, `{"threadId":%q,%s}`, thread, fields)}) {
+			t.Fatalf("rejected %s: %s", method, fields)
+		}
+	}
+	const first = `"turnId":"one","plan":[{"step":"Read","status":"inProgress"},{"step":"Check","status":"pending"}]`
+	take("turn/plan/updated", first) // attaching to active work after turn/started
+	old := s.native.plan(thread)
+	if old == nil || len(old.PlanSteps) != 2 || old.PlanSteps[0].StartedAt == 0 {
+		t.Fatalf("initial plan %+v", old)
+	}
+
+	// Reopening the page sees the current plan. Later changes send only the
+	// plan patch, even with the rollout untouched.
+	ctx, cancel := context.WithCancel(t.Context())
+	req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+	req.SetPathValue("id", id)
+	rec, done := newSSETestRecorder(), make(chan struct{})
+	go func() { defer close(done); s.streamChat(rec, req) }()
+	defer func() { cancel(); <-done }()
+	patch := func(seq float64) map[string]any {
+		t.Helper()
+		var data map[string]any
+		nativeWait(t, func() bool {
+			for _, e := range rec.events() {
+				if e.Event == "patch" && e.Data["seq"] == seq {
+					data = e.Data
+					return true
+				}
+			}
+			return false
+		})
+		return data
+	}
+	if p := patch(1); p["plan"] == nil || len(p["msgs"].([]any)) != 1 {
+		t.Fatalf("reopen %+v", p)
+	}
+	take("turn/plan/updated", `"turnId":"one","plan":[{"step":"Read","status":"completed"},{"step":"Check","status":"inProgress"}]`)
+	p := patch(2)
+	var m Message
+	if json.Unmarshal(jsonNoEscape(p["plan"]), &m) != nil || m.Name != "turn/plan/updated" || len(p["msgs"].([]any)) != 0 || len(m.PlanSteps) != 2 ||
+		m.PlanSteps[0].StartedAt != old.PlanSteps[0].StartedAt || m.PlanSteps[0].EndedAt == 0 || m.PlanSteps[1].Status != "in_progress" || old.PlanSteps[0].Status != "in_progress" {
+		t.Fatalf("advance %+v", p)
+	}
+	if todo := s.personalViews(time.Now())[0].Todo; todo == nil || todo.Done != 1 || todo.Current != "Check" {
+		t.Fatalf("sidebar %+v", todo)
+	}
+	take("turn/plan/updated", `"turnId":"one","plan":[]`)
+	if plan, ok := patch(3)["plan"]; !ok || plan != nil {
+		t.Fatal("missing plan:null on clear")
+	}
+	take("turn/plan/updated", first)
+	take("item/started", `"turnId":"one","item":{"type":"userMessage"}`)
+	if s.native.plan(thread) != nil {
+		t.Fatal("a steer kept the previous plan")
+	}
+	take("turn/plan/updated", first)
+	take("turn/completed", `"turn":{"id":"one","status":"interrupted"}`)
+	if s.native.plan(thread) != nil {
+		t.Fatal("interrupted plan remained")
+	}
+	take("turn/started", `"turn":{"id":"two"}`)
+	take("turn/plan/updated", first)
+	if s.native.plan(thread) != nil {
+		t.Fatal("late plan from an earlier turn")
+	}
+
+	// A system error can precede the failed completion. Keep the last
+	// step on the failed chat, only until the daemon starts working again.
+	take("turn/plan/updated", `"turnId":"two","plan":[{"step":"Retry","status":"inProgress"}]`)
+	failed := s.native.plan(thread)
+	take("thread/status/changed", `"status":{"type":"systemError"}`)
+	take("turn/completed", `"turn":{"id":"two","status":"failed"}`)
+	take("thread/status/changed", `"status":{"type":"idle"}`)
+	if failed == nil || s.native.plan(thread) != failed || r.status != workerStatusError {
+		t.Fatal("lost the failed turn's plan")
+	}
+	take("thread/status/changed", `"status":{"type":"active"}`)
+	if s.native.plan(thread) != nil {
+		t.Fatal("failed plan carried into the next turn")
+	}
+	take("turn/started", `"turn":{"id":"three"}`)
+	take("turn/plan/updated", `"turnId":"three","plan":[{"step":"Ship","status":"pending"}]`)
+	take("thread/status/changed", `"status":{"type":"idle"}`)
+	take("turn/completed", `"turn":{"id":"three","status":"completed"}`)
+	if s.native.plan(thread) != nil {
+		t.Fatal("completed plan remained")
 	}
 }

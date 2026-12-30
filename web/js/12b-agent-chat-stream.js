@@ -1423,7 +1423,8 @@
       if (el._older) for (const m of dropped) el._older.push(m); // the joined list stays as it is
       else {
         v = null; // its head gone, every place shifts
-        if (p.plan === undefined) {
+        // A daemon plan lives outside the log. Dropped tools cannot supersede it.
+        if (p.plan === undefined && el._serverPlan?.name !== "turn/plan/updated") {
           for (let i = dropped.length - 1; i >= 0; i--) {
             const dm = dropped[i];
             if (dm?.kind === "tool" && !dm.error && (dm.plan_steps?.length || (tlIsPlanToolName(dm.name) && (dm.detail || dm.input)))) {

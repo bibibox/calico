@@ -1910,6 +1910,24 @@ async function paneTurnCardsTest() {
     { content: "Write", status: "in_progress", started_at: 130000 },
     { content: "Skip", status: "skipped" }, { content: "Fail", status: "failed" }, { content: "Test", status: "pending" }
   ] });
+  // Codex can update the plan within one exec, without a log entry. Its turn id is independent of the log's.
+  patch({ ...u, turn_id: "old" }, { ...first, name: "update_plan", turn_id: "old" }, u, run(1, { ...going, name: "exec" }));
+  const native = { ...snap("turn/plan/updated"), turn_id: "daemon-turn" };
+  es.emit("patch", { base: 0, from: 4, msgs: [], plan: native });
+  H.flushRAF(2);
+  assert.deepEqual([chip(), paws()], ["run Write 2/5", ["done", "active", "skipped", "failed", "pending"]]);
+  assert.deepEqual([lists().length, th.querySelectorAll(".tl-step").length], [1, 1]);
+  es.emit("patch", { base: 2, from: 4, msgs: [] });
+  H.flushRAF(2);
+  assert.equal(chip(), "run Write 2/5", "dropping an earlier turn's update_plan preserves the current daemon snapshot");
+  es.emit("patch", { base: 2, from: 4, msgs: [], plan: null });
+  H.flushRAF(2);
+  assert.ok(!chip() && !lists().length, "a plan-only patch clears the strip while exec is still running");
+  es.emit("patch", { base: 2, from: 4, msgs: [{ ...say(2, "⚠ Request failed", ""), error: true, err_kind: "failed" }], plan: native });
+  status("error", "codex");
+  assert.equal(chip(), "fail 出错了 Write 2/5", "an error ending keeps the last step in hand");
+  status("working", "codex");
+
   for (const name of ["update_steps", "TodoWrite", "future_tool"]) {
     patch(u, snap(name), run(1, going));
     assert.deepEqual([chip(), lists().length, th.querySelectorAll(".tl-step").length], ["run Write 2/5", 1, 1], "structured steps win over legacy detail and name");

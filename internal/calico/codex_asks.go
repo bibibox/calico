@@ -220,17 +220,12 @@ func (f *codexFollow) take(m codexHeard) bool {
 		return false
 	}
 	var p struct {
-		Thread  string            `json:"threadId"`
-		Status  codexThreadStatus `json:"status"`
-		Request json.RawMessage   `json:"requestId"`
+		nativeCodexEvent
+		Request json.RawMessage `json:"requestId"`
 		codexAskParams
 		Questions []codexAskedQuestion `json:"questions"`
 		Delta     string               `json:"delta"`
-		Turn      struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"turn"`
-		Item struct {
+		Item      struct {
 			ID       string `json:"id"`
 			Type     string `json:"type"`
 			ClientID string `json:"clientId"` // of a message of mine: sending's
@@ -257,12 +252,16 @@ func (f *codexFollow) take(m codexHeard) bool {
 		return f.s.codexPaneThreads()[p.Thread] == pane
 	}
 	if f.native != nil && here() {
-		f.native.event(f.s, p.Thread, m.method, p.Status, p.Turn.Status)
+		f.native.event(f.s, m.method, p.nativeCodexEvent)
 	}
 	switch m.method {
 	case "item/started":
 		switch p.Item.Type {
 		case "userMessage":
+			// A steer is a new user line even when Codex keeps its turn id.
+			if r := f.native; r != nil && r.turnID == p.TurnID && r.plan.Swap(nil) != nil {
+				f.s.wakeState()
+			}
 			f.s.threads.settled(p.Thread, codexSent{id: p.Item.ClientID})
 		case "agentMessage":
 			f.writing[codexAskKey(p.Thread, p.Item.ID)] = 0

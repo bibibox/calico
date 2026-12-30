@@ -239,6 +239,9 @@ func (s *Server) personalViews(now time.Time) []AgentView {
 			Name: p.Name, Kind: p.Kind, Title: topic, Topic: topic, Cwd: p.Cwd, CreatedAt: &p.Created,
 			Run: &[2]string{p.Model, p.Effort}, Model: p.Model, Effort: p.Effort, Perm: s.personalPermission(p),
 			ForkedFrom: s.forkOriginOf(p.Kind, p.Session), Foreground: p.Status, Questions: s.nativeCodexQuestions(id)}
+		if p.Status == workerStatusWorking {
+			v.Todo = parseTodoProgressFromPlan(s.native.plan(p.Session))
+		}
 		if p.Status == workerStatusError {
 			path, _ := s.findTranscriptByExplicitID(p.Kind, p.Session)
 			if path != "" {

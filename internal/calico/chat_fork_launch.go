@@ -36,6 +36,11 @@ func (s *Server) callCodexFork(ctx context.Context, bin string, params map[strin
 		c, err := dialCodex(dctx, sock)
 		if slow.Stop() && err == nil {
 			defer c.close()
+			// Both message forks and side chats load here. The daemon ignores
+			// thread/resume config once it has the new thread in memory.
+			if s.nativePersonal("codex", nil) {
+				params["config"] = nativeCodexConfig("")
+			}
 			var raw json.RawMessage
 			if err := c.call("thread/fork", params, &raw); err != nil {
 				return nil, err

@@ -450,6 +450,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		lastAgentLogSig       string
 		lastMeta              string
 		lastKind              string
+		nativeThread          string
 		lastCtx               ctxReport
 		lastTasks             string // the tasks its session proposes, as last sent
 		lastTranscriptWriteAt time.Time
@@ -479,6 +480,11 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			ms = msgSync{}
 		}
 		updated := tr.update()
+		if nativeThread != "" {
+			if plan := s.native.plan(nativeThread); plan != ms.livePlan {
+				ms.livePlan, updated = plan, true
+			}
+		}
 		if tr.setWriting(s.writings.of(id, tr.path, isStreamChatFastStatus(status), time.Now())) {
 			updated = true
 		}
@@ -541,7 +547,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 			}
 			kind, status = "", "shell"
 			if p != nil {
-				kind, status = p.Kind, p.Status
+				kind, status, nativeThread = p.Kind, p.Status, p.Session
 				if len(s.nativeCodexQuestions(id)) > 0 {
 					status = workerStatusBlocked
 				}
