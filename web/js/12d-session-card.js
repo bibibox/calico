@@ -271,6 +271,7 @@
       card.ovFailed = !r;
       if (r && !r.same) { card.ov = r; card.ovV = r.v || ""; }
       renderSessOverview(card);
+      if (r) echoListed();
     }
     if (err?.status === 404 || err?.status === 410) {
       const noAgent = err.code === "pane_agent_gone";

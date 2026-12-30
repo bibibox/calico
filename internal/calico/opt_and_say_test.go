@@ -779,6 +779,193 @@ func TestPaneComposerKeepsDraftPerPane(t *testing.T) {
 	}
 }
 
+// A long turn's view starts past the line that began it, so a message sent before the chat was left has its receipt
+// only in the list of my messages beside the chat: it takes the bubble, once, and never one that did not land.
+func TestPaneEchoTakenByListedLine(t *testing.T) {
+	t.Parallel()
+	requireNode(t)
+	jsTest := webComposerFixtureJS + `
+(async () => {
+  const T = ctx.__test, form = getEl("#composer"), input = getEl("#input"), box = getEl("#pane-echo");
+  const C = "w1:pC", K = "w1:pK", own = { read: true, terminal: true, interrupt: true, approve: true, send: "prompt", echo: true };
+  for (const id of [C, K]) T.state.agents.push({ pane_id: id, workspace_id: "w1", terminal_id: id, is_agent: true, kind: "claude", binding: id, status: "idle", actions: own });
+  const streams = [], late = [];
+  let now = 1e12;
+  ctx.Date = class extends Date { constructor(...a) { a.length ? super(...a) : super(now); } static now() { return now; } };
+  ctx.EventSource = class { constructor(url) { this.url = String(url); this.readyState = 1; this.on = {}; streams.push(this); } addEventListener(k, f) { this.on[k] = f; } close() { this.readyState = 2; } };
+  ctx.requestAnimationFrame = (fn) => { setImmediate(fn, 0); return 1; };
+  ctx.queueMicrotask = queueMicrotask;
+  ctx.setTimeout = (fn, ms) => { if (ms === 30000) late.push(fn); return 1; };
+  let turns = [], v = 0, held = null;
+  const baseFetch = ctx.fetch;
+  ctx.fetch = async (url, init) => {
+    if (!String(url).includes("/overview?")) return baseFetch(url, init);
+    const r = okJSON({ v: String(++v), turns });
+    await held?.promise;
+    return r;
+  };
+  const emit = (type, data) => streams.findLast((s) => s.url.includes("/chat") && s.readyState === 1).on[type]({ data: JSON.stringify(data) });
+  const show = async (id, msgs, status = "idle", queued = []) => {
+    ctx.location.hash = "#/p/" + encodeURIComponent(id); T.route(); await settle();
+    emit("meta", { kind: "claude", structured: true, status });
+    emit("patch", { base: 0, from: 0, msgs, earlier: 50, queued }); await settle();
+  };
+  const away = async () => { await show(K, [reply(1)]); late.splice(0).forEach((fn) => fn()); };
+  const send = async (text) => { now += 5000; input.value = text; form.requestSubmit(); await settle(); };
+  const shown = () => (box.hidden ? 0 : (box.innerHTML.match(/class="pane-echo-st"/g) || []).length);
+  const user = (at, text, started_at = now) => ({ kind: "user", turn_id: "turn-" + at, text, started_at });
+  const line = (m, text = m.text) => ({ id: m.turn_id, at: +m.turn_id.slice(5), text, started_at: m.started_at });
+  const reply = (at) => ({ kind: "assistant", turn_id: "turn-" + at, text: "答 " + at, phase: "final" });
+  const old = user(100, "画样稿"), first = [old, reply(100)];
+  // Sends texts in C, on a new list, and leaves before any of their lines is drawn; back, its view starts past them.
+  const leave = async (...texts) => {
+    turns = [line(old)];
+    await show(C, first);
+    for (const s of texts) await send(s);
+    assert.equal(shown(), texts.length);
+    await away();
+  };
+  const drop = async () => { T.syncPaneEcho(C, [reply(8000), ...box._items.map((it, i) => user(9000 + i, it.text))]); assert.equal(shown(), 0); await away(); };
+
+  // The list comes after the view, or is there before it; its last row may be before the view's first turn (the same
+  // words sent again before an answer are one row, the first one's).
+  await leave("画样稿");
+  turns = [line(old), line(user(200, "画样稿"))];
+  held = deferred();
+  await show(C, [reply(200)]);
+  assert.ok(shown() === 1 && box.innerHTML.includes("未确认送达"), "no receipt yet: " + box.innerHTML);
+  held.resolve(); held = null; await settle();
+  assert.equal(shown(), 0, "its line in the list is its receipt");
+  await leave("画样稿");
+  turns = [line(old), line(user(200, "画样稿")), line(user(300, "别处发的"))];
+  await show(C, [reply(200), user(300, "别处发的"), reply(300)]);
+  assert.equal(shown(), 0, "with a later turn in the view too");
+  await leave("画样稿");
+  turns = [line(old), line(user(200, "画样稿"))];
+  await show(C, [reply(250)]);
+  assert.equal(shown(), 0, "a view past its row");
+
+  // The same words twice, one landed: one bubble goes, whether that line is listed again, or drawn (earlier messages
+  // loaded), or was drawn first and listed since.
+  await leave("继续", "继续");
+  const once = user(200, "继续");
+  turns = [line(old), line(once)];
+  for (let i = 0; i < 2; i++) { await show(C, [reply(200)]); assert.equal(shown(), 1, "the one that never landed stays"); await away(); }
+  await show(C, [reply(200)]);
+  T.syncPaneEcho(C, [...first, once, reply(200)]);
+  assert.equal(shown(), 1, "one line is one receipt");
+  await drop();
+  turns = [line(old)];
+  await show(C, first);
+  await send("继续"); await send("继续");
+  const seen = user(200, "继续");
+  emit("patch", { base: 0, from: 2, msgs: [seen], earlier: 50 }); await settle();
+  assert.equal(shown(), 1);
+  turns = [line(old), line(seen)];
+  await away();
+  await show(C, [reply(200)]);
+  assert.equal(shown(), 1, "a line that took one while drawn takes no other");
+  await drop();
+
+  // Queued ones: the first left the queue while away; its line is not the second's receipt, however late the list is.
+  turns = [line(old)];
+  await show(C, first, "working");
+  await send("继续");
+  await show(C, first, "working", [{ text: "继续", at: now }]);
+  emit("patch", { base: 0, from: 0, msgs: first, earlier: 50, queued: [{ text: "继续", at: now }] }); await settle();
+  await send("继续");
+  await away();
+  turns = [line(old), line(user(200, "继续"))];
+  held = deferred();
+  await show(C, [reply(200)], "working");
+  assert.equal(shown(), 1);
+  now += 60000;
+  held.resolve(); held = null; await settle();
+  assert.equal(shown(), 1, "the queued one's line");
+  await away();
+  await show(C, [reply(200)]);
+  assert.equal(shown(), 1);
+  await drop();
+  // Nor where the stream comes back past that line while the list held is still the old one, or none.
+  turns = [line(old)];
+  await show(C, first, "working");
+  await send("继续");
+  const queued = [{ text: "继续", at: now }];
+  emit("patch", { base: 0, from: 0, msgs: first, earlier: 50, queued }); await settle();
+  await send("继续");
+  emit("patch", { base: 0, from: 0, msgs: [reply(200)], earlier: 50, queued: [] }); await settle();
+  now += 3000;
+  emit("patch", { base: 0, from: 1, msgs: [reply(200)], earlier: 50 }); await settle();
+  turns = [line(old), line(user(200, "继续"))];
+  await away();
+  held = deferred();
+  await show(C, [reply(200)]);
+  held.resolve(); held = null; await settle();
+  assert.equal(shown(), 1, "the queued one's line, listed later");
+  await drop();
+
+  // Neither history saying the same, another message, nor an answer to a question is a receipt.
+  await leave("可以");
+  turns = [line(user(50, "可以", 5)), line(old), line(user(200, "可以改")), { ...line(user(300, "可以")), reply: true }];
+  await show(C, [reply(300)]);
+  assert.equal(shown(), 1);
+  await drop();
+
+  // A long one is listed cut short: told by its start, but not where two different ones start so.
+  const long = "长".repeat(99), cut = (s) => s.slice(0, 99) + " …";
+  await leave(long + "\n第二段", "短".repeat(120));
+  turns = [line(old), line(user(200, cut(long))), line(user(300, "短 …"))];
+  await show(C, [reply(300)]);
+  assert.ok(shown() === 1 && box.innerHTML.includes("短短"), "a short one ending in … is not cut: " + box.innerHTML);
+  await drop();
+  await leave(long + "一", long + "二");
+  turns = [line(old), line(user(200, cut(long)))];
+  await show(C, [reply(200)]);
+  assert.equal(shown(), 2, "which one landed is not known");
+  T.syncPaneEcho(C, [...first, user(200, long + "二"), reply(200)]);
+  assert.ok(shown() === 1 && box.innerHTML.includes("长一"), "its whole line tells");
+  await drop();
+  // One put away by hand leaves the other; so does one that left the queue while away, its line starting the same.
+  await leave(long + "一", long + "二");
+  turns = [line(old), line(user(200, cut(long)))];
+  await show(C, [reply(200)]);
+  const st = makeEl(), close = makeEl();
+  close.parentElement = st;
+  close.setAttribute("data-echo-close", "");
+  box._qsa = { ".pane-echo-st": [makeEl(), st] };
+  box.dispatch("click", { target: { closest: () => close } });
+  assert.ok(shown() === 1 && box.innerHTML.includes("长一"), box.innerHTML);
+  emit("patch", { base: 0, from: 1, msgs: [reply(200)], earlier: 50 }); await settle();
+  assert.equal(shown(), 1, "the line is still not known to be its");
+  await drop();
+  turns = [line(old)];
+  await show(C, first, "working");
+  await send(long + "一"); await send(long + "二");
+  emit("patch", { base: 0, from: 0, msgs: first, earlier: 50, queued: [{ text: long + "二", at: now }] }); await settle();
+  await away();
+  turns = [line(old), line(user(200, cut(long)))];
+  await show(C, [reply(200)], "working");
+  assert.ok(shown() === 1 && box.innerHTML.includes("长一"), "the queued one's line, cut: " + box.innerHTML);
+  await drop();
+  // A Hub's clock ahead: the line of the turn in view, before the send, is none of its, another bubble left from before or not.
+  await leave("没送达");
+  turns = [line(old), line(user(200, "继续", now + 60000))];
+  await show(C, [reply(200)]);
+  await send("继续");
+  emit("patch", { base: 0, from: 1, msgs: [reply(200)], earlier: 50 }); await settle();
+  assert.equal(shown(), 2);
+  process.exit(0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	out, err := runNodeScript(t, jsTest, filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("node JS regression test failed: %v\n%s", err, string(out))
+	}
+}
+
 // A self-built Codex pane shows a sent message at once, marked as sending, until the
 // transcript's own user line takes its place; failures and silence never leave it behind.
 func TestPaneComposerEchoesCodexSend(t *testing.T) {

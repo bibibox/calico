@@ -113,7 +113,7 @@ func TestCodexReplyNamesItsQuestion(t *testing.T) {
 	}
 	p := filepath.Join(t.TempDir(), "rollout.jsonl")
 	appendFile(t, p, log)
-	if o, _ := overviewOf(p, "codex", ""); len(o.Turns) != 3 || o.Turns[1].Text != "推送" {
+	if o, _ := overviewOf(p, "codex", ""); len(o.Turns) != 3 || o.Turns[1].Text != "推送" || !o.Turns[1].Reply || o.Turns[0].Reply {
 		t.Fatalf("my messages: %+v", o.Turns)
 	}
 }

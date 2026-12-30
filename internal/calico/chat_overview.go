@@ -23,6 +23,7 @@ type overviewTurn struct {
 	At        int64  `json:"at"`                   // where its line starts: a jump back reads the log from there
 	StartedAt int64  `json:"started_at,omitempty"` // when I sent it: the card shows it on row hover
 	Text      string `json:"text"`
+	Reply     bool   `json:"reply,omitempty"` // answers a question of the agent's: Text is the answers alone
 }
 
 type chatOverview struct {
@@ -137,7 +138,7 @@ func (r *overviewReader) read(v string) chatOverview {
 				}
 				said = strings.Join(answers, "、")
 			}
-			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(said, overviewTurnText)})
+			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(said, overviewTurnText), Reply: len(m.Replies) > 0})
 			text += len(m.Text)
 		}
 	}

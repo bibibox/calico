@@ -45,7 +45,7 @@ const mk = () => ({ root: el(), thread: { _serverPlan: null }, label: el(), meta
 let lang = "zh";
 const calls = [], opened = [], fmtAt = [];
 const ctx = vm.createContext({
-  SESS_OVERVIEW_EVERY_MS: 2000, curLang: () => lang, calls,
+  SESS_OVERVIEW_EVERY_MS: 2000, curLang: () => lang, calls, echoListed() {},
   sessSubTargets: new Map(), openWorkerDrawer: (o) => opened.push(o), formatCalendarTimeCompact: (ms) => (ms ? (fmtAt.push(ms), "03:25") : ""),
   normalizeToolView: (m) => ({ name: m.name, error: false }), tlFormatDurMs: (ms) => Math.round(ms / 1000) + "s",
   tlInferCategory: () => "other", tlVerbLabel: () => "调用", tlParseDiffStat: () => null, tlSummaryFromText: (x) => x || "",

@@ -291,7 +291,8 @@
   // baseline line takes one per repeat it gains (none seen first: drawn without its line, those are old). Without
   // a baseline (no user line drawn since the stream opened or reset: history not here yet, an
   // empty or new session, another transcript) a user line takes it only if not older than that
-  // echo by more than ECHO_CLOCK_SKEW_MS, so history drawn late stays history. A failed send
+  // echo by more than ECHO_CLOCK_SKEW_MS, so history drawn late stays history. A line the view starts past
+  // (a long turn's own) takes its echo from the list beside the chat (takeListedEchoes). A failed send
   // takes back its own (its caller restores the draft); one still unseen PANE_ECHO_TTL_MS after
   // the prompt was accepted (late) stays and says so: while the agent works it waits to be taken
   // (Codex logs a message only then), else nobody saw it land, and it can be put away. Slash commands get none.
@@ -304,7 +305,7 @@
   // lines. A send nobody can vouch for (00b's unknown) keeps its echo for the transcript, as an answer cut
   // off does; one whose own line came first was that line, the one message, and settles quietly.
   const ECHO_CLOCK_SKEW_MS = 2000;
-  const paneEchoes = new Map(); // pane id -> { after: newest user line's offset, -1 none, reps: its repeats, -1 unseen, items: [{ text, at, timer, bind, seen, late, key }] }
+  const paneEchoes = new Map(); // pane id -> { after: newest user line's offset, -1 none, reps: its repeats, -1 unseen, lines: line (lineKey) -> its sends that took one, items: [{ text, at, after: newest turn at its send, timer, bind, seen, late, key }] }
   const paneQueues = new Map(); // pane id -> the messages waiting in its agent's queue, as last drawn: [{ text, at }]
   let echoStatus = ""; // the open pane's status, by its stream
   let echoCan = { now: false, back: false }; // what its stream says its waiting messages take: sending now, taking back
@@ -319,12 +320,12 @@
     if (!text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
     if (!echo) return here ? runWhileSending(send) : send();
     let q = paneEchoes.get(paneId);
+    const ms = echoSeen === paneId ? threadMsgs(th) : [], after = ms.reduce((a, m) => Math.max(a, turnAt(m)), -1);
     if (!q) {
-      const ms = echoSeen === paneId ? threadMsgs(th) : [], after = ms.reduce((a, m) => Math.max(a, turnAt(m)), -1);
       const u = ms.find((m) => m?.kind === "user" && turnAt(m) === after);
-      paneEchoes.set(paneId, q = { after, reps: u ? u.repeats || 0 : -1, items: [] });
+      paneEchoes.set(paneId, q = { after, reps: u ? u.repeats || 0 : -1, lines: new Map(), items: [] });
     }
-    const item = { text, at: Date.now(), timer: 0, bind: bind || "", seen: false };
+    const item = { text, at: Date.now(), after, timer: 0, bind: bind || "", seen: false };
     q.items.push(item);
     drawPaneEcho();
     const wait = () => {
@@ -369,6 +370,8 @@
     drawPaneEcho();
   }
   const queueKey = (e) => e.at + "\n" + e.text;
+  // A user line, in whichever transcript: its turn's id and its time.
+  const lineKey = (id, at) => id + "\n" + (at || 0);
   // What a message says, however its agent logs it: its lines and its files, but no images (Claude Code takes their
   // paths out, leaving marks and a bare "附件："), nor spacing.
   function echoWords(text) {
@@ -389,7 +392,7 @@
     const list = queued.map((e) => was.get(queueKey(e)) || { ...e }), now = new Set(list.map(queueKey));
     if (q) {
       const t = Date.now(), gone = [...was.values()].filter((e) => !e.old && !now.has(queueKey(e)) && !q.resend?.has(queueKey(e))); // an old one's echo is still here for its line
-      q.left = [...(q.left || []).filter((x) => t - x.t < ECHO_CLOCK_SKEW_MS), ...gone.map((e) => ({ words: echoWords(e.text), t }))];
+      q.left = [...(q.left || []), ...gone.map((e) => ({ words: echoWords(e.text), t }))];
     }
     list.bind = find(id)?.binding;
     if (list.length) paneQueues.set(id, list);
@@ -436,28 +439,64 @@
     if (fresh && echoResting()) retireQueue(id);
     const q = paneEchoes.get(id);
     if (!q) { if (n || changed || fresh) drawPaneEcho(); return; }
-    if (fresh) q.after = -1; // kept from an earlier stream: maybe another transcript's offsets
+    if (fresh) { // kept from an earlier stream: maybe another transcript's offsets
+      q.after = -1;
+      for (const it of q.items) it.after = -1;
+    }
     const known = q.after >= 0;
+    takeListedEchoes(q, msgs);
     for (const m of msgs) {
       const at = m?.kind === "user" ? turnAt(m) : -1, r = m?.repeats || 0;
       if (at < 0 || at < q.after) continue;
       // Sends it stands for past the baseline: a newer line all 1 + r; the baseline's own, the repeats it gained.
-      let k = at > q.after ? 1 + r : q.reps < 0 ? 0 : r - q.reps;
+      const key = lineKey(m.turn_id, m.started_at), had = q.lines.get(key) || 0;
+      let k = at > q.after ? 1 + r - had : q.reps < 0 ? 0 : r - q.reps;
       q.reps = at > q.after ? r : Math.max(q.reps, r);
       q.after = at;
       if (k <= 0 || !q.items.length) continue;
-      const words = echoWords(m.text || "");
-      for (let i; k > 0 && (i = q.left.findIndex((x) => x.words === words)) >= 0; k--) q.left.splice(i, 1);
-      if (!k) continue;
-      const free = q.items.filter((it) => !it.key
+      const words = echoWords(m.text || ""), sends = k;
+      for (let i; k > 0 && (i = q.left.findIndex((x) => x.words === words && Date.now() - x.t < ECHO_CLOCK_SKEW_MS)) >= 0; k--) q.left.splice(i, 1);
+      const free = q.items.filter((it) => k && !it.key
         && (known || !(m.started_at > 0 && m.started_at < it.at - ECHO_CLOCK_SKEW_MS)));
       const same = free.filter((it) => echoWords(it.text) === words).slice(0, k);
       // None: several queued ones may have gone as one line.
       const within = (it) => { const w = echoWords(it.text); return w && `\n${words}\n`.includes(`\n${w}\n`); };
-      for (const it of same.length ? same : free.filter(within)) takeEcho(q.items, it);
+      const took = same.length ? same : free.filter(within), used = sends - k + Math.min(took.length, k);
+      if (used) q.lines.set(key, had + used);
+      for (const it of took) takeEcho(q.items, it);
     }
     if (!q.items.length) paneEchoes.delete(id);
     if (q.items.length !== n || changed || fresh) drawPaneEcho();
+  }
+  // The Hub reads a long log only so far back, so a view may start past the line of the turn it begins in, or past whole
+  // turns. The list beside the chat has every line of the log: those the view starts past take their echoes by it, by the
+  // time they were sent. A line takes one only once (q.lines), however often the chat is opened. A long one is listed cut
+  // short (the Hub's clip) and told by its start; where echoes of different words start so, only its whole line tells.
+  // ponytail: a cut line sent elsewhere passes for this page's with the same first 300 bytes; list a hash if that happens.
+  function takeListedEchoes(q, msgs) {
+    const ov = sessCardOf($("#thread"))?.ov, turns = ov?.turns || [], head = turnAt(msgs[0]);
+    const drawn = msgs.some((m) => m?.kind === "user" && turnAt(m) === head);
+    for (const t of turns) {
+      const at = turnAt({ turn_id: t.id }), key = lineKey(t.id, t.started_at);
+      if (at > head || at === head && drawn) break;
+      if (t.reply || q.lines.has(key)) continue;
+      const free = q.items.filter((it) => !it.key && at > it.after && t.started_at >= it.at - ECHO_CLOCK_SKEW_MS);
+      if (!free.length) continue;
+      const cut = t.text.length > 100 && t.text.endsWith(" …"), words = echoWords(cut ? t.text.slice(0, -2) : t.text);
+      const says = (w) => cut ? words && w.startsWith(words) : w === words;
+      const same = free.filter((it) => says(echoWords(it.text)));
+      if (!same.length) continue;
+      const left = q.left.findIndex((x) => says(x.words)); // one that left the queue, its echo gone with it
+      const sure = left >= 0 || new Set(same.map((it) => echoWords(it.text))).size === 1;
+      q.lines.set(key, sure ? 1 : 0);
+      if (left >= 0) q.left.splice(left, 1);
+      else if (sure) takeEcho(q.items, same[0]);
+    }
+    q.left = q.left.filter((x) => !ov || (x.ov ??= ov) === ov || Date.now() - x.t < ECHO_CLOCK_SKEW_MS); // kept till a newer list is read
+  }
+  // The list beside the open chat came anew: a line in it may be an echo's.
+  function echoListed() {
+    if (echoSeen === current && paneEchoes.has(current)) $("#thread")._chatView?.draw(null);
   }
   // The open pane's stream says its status: what an echo still here waits for reads by it.
   function setEchoStatus(status) {
