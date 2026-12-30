@@ -615,18 +615,19 @@
     const was = !!th.childElementCount && !th._restore && nearBottom(th);
     box._pane = current;
     box.hidden = !items.length;
-    box.innerHTML = items.map((it, i) => {
-      const parts = parseUserParts(it.text), media = renderUserAttachments(parts);
-      const bubble = renderWorkerUserBubble(parts, box, -1 - i, false, "");
-      return (media && !parts.hasBubbleContent ? `<div class="msg user is-media-only">${media}</div>`
-        : media ? `<div class="mine-group">${media}${bubble}</div>` : bubble)
-        + `<div class="pane-echo-st">${echoStateHTML(it, it === waiting.at(-1), waiting.length > 1)}</div>`;
-    }).join("");
+    box.innerHTML = items.map((it, i) => echoBubbleHTML(it.text, box, -1 - i)
+      + `<div class="pane-echo-st">${echoStateHTML(it, it === waiting.at(-1), waiting.length > 1)}</div>`).join("");
     if (items.length) syncExpandedPrompts(box);
     box._items = items;
     box._h = box.offsetHeight;
     stick(th, was);
     syncRunLine();
+  }
+  function echoBubbleHTML(text, box, idx) {
+    const parts = parseUserParts(text), media = renderUserAttachments(parts);
+    const bubble = renderWorkerUserBubble(parts, box, idx, false, "");
+    return media && !parts.hasBubbleContent ? `<div class="msg user is-media-only">${media}</div>`
+      : media ? `<div class="mine-group">${media}${bubble}</div>` : bubble;
   }
   // An image loading in the echo grows it: the thread keeps to its bottom if it was there before (within nearBottom's
   // 80px once the growth is taken off).

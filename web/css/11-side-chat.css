@@ -15,7 +15,9 @@
 .sdc-head b { flex: none; font-size: 13.5px; font-weight: 600; }
 .sdc-head .pick { flex: 0 1 auto; min-width: 0; }
 .sdc-head .spacer { flex: 1; }
-.sdc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sdc-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Its first question, over its frame till that shows it: where the frame's thread has it. */
+#sdc-asked { position: absolute; z-index: 1; inset: 0; overflow: auto; padding: 22px 16px; background: var(--bg); }
 .sdc-body iframe { flex: 1; width: 100%; border: 0; }
 .sdc-note { margin: auto; max-width: 300px; padding: 0 20px; font-size: 13px; line-height: 1.65; text-align: center; color: var(--fg-3); }
 .head-side.on { color: var(--fg); background: var(--bg-2); }
@@ -24,3 +26,5 @@
 /* A side chat's own page, in the panel's frame: the conversation and its composer alone. */
 html[data-side-page] .app { grid-template-columns: minmax(0, 1fr); }
 html[data-side-page] :is(.side, .d-head, .sess-rail, .keys, #kbd-toggle, .side-drawer, .notepane) { display: none !important; }
+/* Narrow, but on a computer no phone: its messages are the size of the session's beside it. */
+@media (pointer: fine) { html[data-side-page] .msg { font-size: var(--msg-fs, 15px); } }

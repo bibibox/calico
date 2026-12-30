@@ -42,7 +42,6 @@
   #split-picker input { font-size: 16px; }
   #split-choices button { min-height: 52px; }
   .side .sp-beside { display: none; }
-  :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }
   :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
   .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
   .reply-output-foot { gap: 0; padding: 0 3px; }
@@ -105,6 +104,10 @@
   .session-env :is(.session-path, .ctx-ring) { height: 40px; }
   .session-pop > button { min-height: 40px; }
   .ctx-parts > div, .ctx-parts summary { min-height: 40px; }
+}
+/* A phone's composers: below 16px, iOS zooms the page in on focus. A frame or window as narrow on a computer keeps their own size. */
+@media (max-width: 760px) and (pointer: coarse) {
+  :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }
 }
 @media (max-width: 540px) {
   #v-calico .d-head { grid-template-columns: minmax(0, 1fr) auto auto; }

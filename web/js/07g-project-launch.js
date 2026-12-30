@@ -1054,10 +1054,15 @@
     if (ncTurns.get(id) !== o) return refused;
     o.unknown = o.late = false;
     if (here()) { ncNotice(o); renderHead(); }
+    ncAwaitLine(id, o);
+    return refused;
+  }
+  // A first message that went in, and no transcript shows a while later, says so.
+  function ncAwaitLine(id, o) {
     o.timer = setTimeout(() => {
       if (ncTurns.get(id) !== o) return;
       o.late = true;
-      if (here()) { ncNotice(o); renderHead(); }
+      if (view === "pane" && current === id && curMode() === "chat") { ncNotice(o); renderHead(); }
       // Like the thread cache, keep recent chats even when their tab is away.
       // Never evict a launch in flight or the one being read.
       for (const [k, turn] of ncTurns) {
@@ -1065,7 +1070,6 @@
         if (turn.late && k !== current) ncTurns.delete(k);
       }
     }, PANE_ECHO_TTL_MS);
-    return refused;
   }
 
   async function ncSend(text, { key, d, draft, files }, shown) {

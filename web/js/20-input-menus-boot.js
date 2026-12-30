@@ -2450,7 +2450,7 @@
   // The side panel's first question (12e): a draft per source session, sent to its pane as listed now.
   sideInput = composerEditor($("#sdc-input"));
   sideComposer = bindComposer($("#sdc-form"), sideInput, startSideChat, null, { scope: () => sideChat.src && "side:" + sideChat.src,
-    beforeSend: () => { const v = find(current); return sideChat.src && !sideChat.busy ? { key: sideChat.src, target: paneCmd(v).target, src: v } : false; } });
+    beforeSend: () => { const v = find(current); return sideChat.src && !sideChat.busy.has(sideChat.src) ? { key: sideChat.src, target: paneCmd(v).target, src: v } : false; } });
   // ───────────────────────────── menus
   document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-menu]");

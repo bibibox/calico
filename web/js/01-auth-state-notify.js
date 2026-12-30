@@ -467,6 +467,7 @@
   }
   function mergedState() {
     const s = mergedHubStates(), side = sideRows.agents = (s.agents || []).filter(isSideRow);
+    for (const a of side) sideRows.started.delete(a.sid);
     if (!side.length) return s;
     const panes = new Set(side.map((a) => a.pane_id));
     return { ...s, agents: s.agents.filter((a) => !panes.has(a.pane_id)), ...(s.todo && { todo: s.todo.filter((t) => !panes.has(t.pane_id)) }) };

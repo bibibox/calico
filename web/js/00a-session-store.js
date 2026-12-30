@@ -10,7 +10,7 @@
   let ext = [], hist = [];
   // Side chats' rows: their source's panel alone shows them (12e), no list of the page; a side chat's own page keeps them.
   const isSideRow = (r) => !SIDE_PAGE && !!r?.forked_from?.side;
-  const sideRows = { agents: [], hist: [] };
+  const sideRows = { agents: [], hist: [], started: new Map() }; // started: by sid, one's row as its launch told it, till the state lists it
   const newSessionScope = () => ({ fact: null, trusted: null, stream: "", revision: 0 });
   const localSessions = { state: newSessionScope(), ext: newSessionScope(), hist: newSessionScope() };
   const isSessionRevision = (v) => Number.isSafeInteger(v) && v > 0;

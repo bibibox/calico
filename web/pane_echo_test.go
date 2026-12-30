@@ -31,7 +31,7 @@ const ctx = { $: (s) => (s === "#thread" ? th : box), view: "pane", current: "p1
   nearBottom: (el) => el.near, stick: (el, was) => { sticks.push(was); if (was) el.near = true; }, pruneEchoes() {},
   paneEchoItems: () => (ctx.paneEchoes.get(ctx.current)?.items || []).map((it) => ({ text: it.text, item: it, st: "sending" })),
   syncRunLine() {}, runUnsent() {}, syncExpandedPrompts() {}, parseUserParts: (text) => ({ text, hasBubbleContent: true }), renderUserAttachments: () => "", renderWorkerUserBubble: (p) => p.text, echoStateHTML: () => "" };
-const F = load(ctx, ["echoPaneSend", "drawPaneEcho", "dropPaneEcho"]);
+const F = load(ctx, ["echoPaneSend", "drawPaneEcho", "echoBubbleHTML", "dropPaneEcho"]);
 const send = () => new Promise(() => {});
 F.echoPaneSend("p1", "hi", send);
 assert.deepEqual([th.near, th._restore, box.hidden], [true, null, false], "sent while reading up: the chat goes to its end, its place to return to dropped");

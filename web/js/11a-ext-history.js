@@ -109,6 +109,7 @@
     }
     const changed = sig !== _lastHistSig;
     hist = next;
+    syncSidePanel(); // an ended side chat's row is in none of these
     if (changed || now - _lastHistRenderAt >= 30000) {
       _lastHistSig = sig;
       _lastHistRenderAt = now;

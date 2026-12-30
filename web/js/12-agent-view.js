@@ -540,7 +540,8 @@
   const TERM_SCROLLBACK = 600;
   const TERM_MIN_ROWS = 12;
   const TERM_MAX_ROWS = 80;
-  let mode = store.get("defaultView", "chat"); // developer mode: the open pane's view; each opens in the one set in settings
+  const openingMode = () => (SIDE_PAGE ? "chat" : store.get("defaultView", "chat"));
+  let mode = openingMode(); // developer mode: the open pane's view; each opens in the one set in settings, a side chat in its chat
   let stream = null; // the terminal's (screen, log); the chat is #thread's view on its feed (11-chat-feed)
   let term = null;
   let size = { cols: 0, rows: 0 };
@@ -575,7 +576,7 @@
   var pendingDetailPeekPane = "";
   // Leaving a pane: a look at its terminal or log was for that visit.
   function resetPaneMode() {
-    mode = store.get("defaultView", "chat");
+    mode = openingMode();
     shellMode = null;
     detailPeekMode = "";
     detailBinding = "";
