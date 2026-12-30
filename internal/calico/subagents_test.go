@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,8 +58,8 @@ func subagentPage(t *testing.T, p, format, id string, ended bool) []*Message {
 	return r.Messages
 }
 
-// Claude Code: the card lists the session's direct sub-agents by their meta.json, each on the call that
-// made it; a background one runs until its notice comes, in the list and on its card in the chat.
+// Claude Code: the card lists the session's sub-agents, and theirs, by their meta.json, the session's own on the
+// call that made it; a background one runs until its notice comes, in the list and on its card in the chat.
 func TestClaudeSubagents(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.jsonl")
 	appendLines(t, p,
@@ -74,10 +75,13 @@ func TestClaudeSubagents(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "agent-an1.meta.json"), `{"agentType":"Explore","description":"its own helper","toolUseId":"x","spawnDepth":2,"parentAgentId":"ab1"}`)
 
 	o, _ := overviewOf(p, "claude", "")
-	if len(o.Subagents) != 2 {
+	if len(o.Subagents) != 3 {
 		t.Fatalf("rows %+v", o.Subagents)
 	}
-	bg, fg := o.Subagents[0], o.Subagents[1] // running first
+	bg, own, fg := o.Subagents[0], o.Subagents[1], o.Subagents[2] // running first
+	if own.ID != "an1" || own.Parent != "ab1" || own.Call != "" || own.Status != "running" {
+		t.Fatalf("a sub-agent's own %+v", own)
+	}
 	if bg.ID != "ab1" || bg.Status != "running" || !bg.Background || bg.Call != "tool:b1" || bg.Turn != "turn-0" || bg.Name != "Fix the bug" || bg.Type != "general-purpose" {
 		t.Fatalf("background row %+v", bg)
 	}
@@ -107,7 +111,7 @@ func TestClaudeSubagents(t *testing.T) {
 		`{"type":"user","isMeta":true,"origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\n<task-id>ab1</task-id>\n<tool-use-id>b1</tool-use-id>\n<status>completed</status>\n</task-notification>"}}`,
 	)
 	o2, _ := overviewOf(p, "claude", o.V)
-	if o2.Same || o2.Subagents[0].Status != "done" || o2.Subagents[1].Status != "done" {
+	if o2.Same || slices.ContainsFunc(o2.Subagents, func(s subagentRow) bool { return s.Status != "done" }) { // its own with it
 		t.Fatalf("after the notice %+v", o2.Subagents)
 	}
 	if len(o2.Turns) != 2 || o2.Turns[1].ID == "" || st.Size() == 0 {

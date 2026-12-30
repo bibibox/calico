@@ -787,6 +787,7 @@ func (t *transcript) codexLine(line []byte) bool {
 			Error     json.RawMessage `json:"error"`  // task_complete: what the turn failed on
 			Item      json.RawMessage `json:"item"`   // item_completed: a FileChange's patch
 			Author    string          `json:"author"` // agent_message: the agent it is from
+			Recipient string          `json:"recipient"`
 		} `json:"payload"`
 	}
 	if json.Unmarshal(line, &e) != nil {
@@ -979,6 +980,12 @@ func (t *transcript) codexLine(line []byte) bool {
 			return true
 		}
 	case "agent_message":
+		if t.onNote != nil {
+			if n := codexFinalNote(p.Author, p.Recipient, textOf(p.Content)); n != nil {
+				n.ID, n.At = fmt.Sprintf("line:%d", t.lineAt), tsMs
+				t.onNote(*n)
+			}
+		}
 		return t.codexChildAnswered(p.Author, p.Content, tsMs)
 	}
 	return false

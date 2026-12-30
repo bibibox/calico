@@ -20,7 +20,7 @@ import (
 	"unicode/utf8"
 )
 
-// A session's direct sub-agents, for the card beside its chat to list (chat_overview.go) and its
+// A session's sub-agents, and theirs, for what is beside its chat to show (chat_overview.go) and its
 // drawer to read. Claude Code keeps each in <session>/subagents/agent-<id>.jsonl, described by the
 // .meta.json beside it, which names the call that made it. A Codex child is a rollout of its own whose
 // session_meta names the parent thread and its task path; it opens with a copy of its parent's history,
@@ -37,6 +37,10 @@ type subagentRow struct {
 	Call       string `json:"call,omitempty"`       // the step id of the call that made it, in the parent's chat
 	Turn       string `json:"turn,omitempty"`       // the turn that call is in
 	At         int64  `json:"at,omitempty"`         // where that turn's lines start: a jump back reads from there
+	Parent     string `json:"parent,omitempty"`     // the sub-agent that made it; the session's own has none, and only it a call here
+
+	Doing *agentDoing `json:"doing,omitempty"` // while it runs (subagent_live.go)
+	path  string      // a Codex child's task path
 }
 
 // agentState is where a Claude sub-agent stands by its log's events so far (the reader's onTask), the
@@ -46,6 +50,7 @@ type agentState struct {
 	status string
 	at     int64
 	run    string
+	last   int64 // the latest event told of it, whatever it changed
 }
 
 // foldAgent takes in a sub-agent's state change. A launch or resume starts a run, from then. A notice of a
@@ -53,19 +58,22 @@ type agentState struct {
 // that run, never the one going now; one saying it waits on its own background work keeps its run's start.
 func foldAgent(agents map[string]agentState, ev taskEvent) {
 	a, seen := agents[ev.id]
+	last := max(a.last, ev.at)
 	switch {
 	case !ev.notice && ev.status == "running":
-		agents[ev.id] = agentState{"running", ev.at, ev.run}
+		a = agentState{status: "running", at: ev.at, run: ev.run}
 	case ev.notice && seen && a.run != "" && (ev.run != "" && ev.run != a.run || ev.run == "" && ev.at < a.at):
 	case seen && ev.status == a.status: // so already: since when stands (waiting on its own work, a finish told again)
 	default:
-		agents[ev.id] = agentState{ev.status, ev.at, a.run}
+		a = agentState{status: ev.status, at: ev.at, run: a.run}
 	}
+	a.last = last
+	agents[ev.id] = a
 }
 
-// subagentsOf lists the direct sub-agents of the session logged at path, running ones first, then by their
-// latest state change, newest first; calls are the sub-agent calls its log has made so far, as its read
-// settled them, agents where its events left each Claude one.
+// subagentsOf lists the sub-agents of the session logged at path, and theirs, running ones first, then by their
+// latest state change, newest first; calls are the sub-agent calls its log and theirs have made so far, as read,
+// agents where the events left each Claude one.
 func subagentsOf(path, format string, calls []*Message, agents map[string]agentState) []subagentRow {
 	var rows []subagentRow
 	switch format {
@@ -97,7 +105,10 @@ func orZero(a, b int64) int64 {
 func subagentsSig(rows []subagentRow) string {
 	h := fnv.New64a()
 	for _, r := range rows {
-		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At)
+		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d|%s\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At, r.Parent)
+		if r.Doing != nil {
+			fmt.Fprintf(h, "%s|%s\n", r.Doing.Category, r.Doing.What)
+		}
 	}
 	return strconv.FormatUint(h.Sum64(), 36)
 }
@@ -166,10 +177,10 @@ func claudeSubagents(path string, calls []*Message, agents map[string]agentState
 			continue
 		}
 		meta, ok := claudeSubMetaOf(filepath.Join(dir, de.Name()), de)
-		if !ok || meta.SpawnDepth > 1 || meta.ParentAgent != "" { // a sub-agent's own: not this session's to list
+		if !ok || meta.SpawnDepth > 1 && meta.ParentAgent == "" { // a sub-agent's own, never said whose
 			continue
 		}
-		row := subagentRow{ID: id, Name: meta.Description, Type: meta.AgentType, Status: "running", Background: meta.RequestShape == "background"}
+		row := subagentRow{ID: id, Name: meta.Description, Type: meta.AgentType, Status: "running", Background: meta.RequestShape == "background", Parent: meta.ParentAgent}
 		if m := byCall["tool:"+meta.ToolUseID]; m != nil && meta.ToolUseID != "" {
 			row.placeCall(m)
 		}
@@ -178,9 +189,66 @@ func claudeSubagents(path string, calls []*Message, agents map[string]agentState
 		} else if meta.Finished && row.Status == "running" {
 			row.Status = "done"
 		}
+		if row.Parent != "" { // its call is in its parent's chat, not in this one
+			row.Call, row.Turn, row.At = "", "", 0
+			row.StartedAt = orZero(row.StartedAt, claudeLogBegan(filepath.Join(dir, "agent-"+id+".jsonl")))
+		}
 		rows = append(rows, row)
 	}
+	settleKids(rows, agents)
 	return rows
+}
+
+// claudeBegan is when each log looked at by claudeLogBegan began.
+var claudeBegan sync.Map
+
+// claudeLogBegan is the first time stamped in the log at path, Unix ms: 0 while it has none.
+func claudeLogBegan(path string) int64 {
+	if at, ok := claudeBegan.Load(path); ok {
+		return at.(int64)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	head, _ := io.ReadAll(io.LimitReader(f, 256<<10)) // past a long brief
+	_, ts, ok := bytes.Cut(head, []byte(`"timestamp":"`))
+	if !ok {
+		return 0
+	}
+	ts, _, _ = bytes.Cut(ts, []byte(`"`))
+	at := parseTimestampMs(string(ts))
+	if at > 0 {
+		claudeBegan.Store(path, at)
+	}
+	return at
+}
+
+// settleKids: a sub-agent's own no event tells of (its maker's log was not being read then) ended with its maker.
+// One known to run may well outlive it.
+func settleKids(rows []subagentRow, agents map[string]agentState) {
+	status := make(map[string]string, len(rows))
+	for _, r := range rows {
+		status[r.ID] = r.Status
+	}
+	for range rows { // a level at a time
+		changed := false
+		for i := range rows {
+			r := &rows[i]
+			up := status[r.Parent]
+			if r.Parent == "" || r.Status != "running" || up == "" || up == "running" || agents[r.ID].status == "running" {
+				continue
+			}
+			if r.Status = "done"; up != "done" {
+				r.Status = "stopped"
+			}
+			status[r.ID], changed = r.Status, true
+		}
+		if !changed {
+			return
+		}
+	}
 }
 
 func claudeSubMetaOf(path string, de os.DirEntry) (claudeSubMeta, bool) {
@@ -506,11 +574,12 @@ func codexKidsOf(path string) *codexKids {
 	return k
 }
 
-// codexChildren are the children the thread logged at path spawned since `since`, oldest first. Its
+// codexChildren are the children the thread logged at path spawned since `since`, and theirs, oldest first. Its
 // rollouts are looked for in the day folders from a day before through a day past now (a folder is
 // named for a local date, whatever zone its rollouts were written in), a folder listed again only once
 // it changed, each rollout looked at once; a child is the thread's by its session_meta's parent and
 // its own start, not its file's name.
+// ponytail: a child's own are found only if listed after it, as the rollouts of one zone's clock are
 func codexChildren(path string, since time.Time) []*codexChild {
 	sessions, parent := codexSessionsDir(path), sessionID("path", path)
 	if sessions == "" || parent == "" {
@@ -523,7 +592,7 @@ func codexChildren(path string, since time.Time) []*codexChild {
 		k.since, k.dirs, k.seen, k.kids = since, map[string]time.Time{}, map[string]bool{}, map[string]*codexChild{}
 	}
 	mine := func(c *codexChild) bool { // its parent's, and begun since: never another thread's log of the same id
-		return c != nil && c.parent == parent && (c.born == 0 || c.born >= since.UnixMilli())
+		return c != nil && (c.parent == parent || k.kids[c.parent] != nil) && (c.born == 0 || c.born >= since.UnixMilli())
 	}
 	from := since.Add(-24 * time.Hour).In(time.Local)
 	day := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.Local)
@@ -610,16 +679,20 @@ func codexSubagents(path string, calls []*Message) []subagentRow {
 		since = t.Add(-24 * time.Hour) // named in its own zone, whatever this one is
 	}
 	var rows []subagentRow
+	self := sessionID("path", path)
 	for _, c := range codexChildren(path, since) {
 		status, at := c.status()
-		row := subagentRow{ID: c.id, Name: orStr(c.task[strings.LastIndex(c.task, "/")+1:], c.nick), Type: orStr(c.role, c.nick), Status: status, Background: true, StartedAt: c.born}
+		row := subagentRow{ID: c.id, Name: orStr(c.task[strings.LastIndex(c.task, "/")+1:], c.nick), Type: orStr(c.role, c.nick), Status: status, Background: true, StartedAt: c.born, path: c.task}
+		if c.parent != self {
+			row.Parent = c.parent
+		}
 		var call *Message // the latest spawn of its task path (an older Codex: of its thread) begun by the time it was
 		for _, m := range calls {
 			if (m.Subagent.ID == c.task && c.task != "" || m.Subagent.ID == c.id) && (call == nil || m.StartedAt <= c.born+5000) {
 				call = m
 			}
 		}
-		if call != nil {
+		if call != nil && row.Parent == "" {
 			row.placeCall(call)
 		}
 		row.Status, row.StartedAt, row.ChangedAt = status, c.born, at // its own log knows how its latest task stands

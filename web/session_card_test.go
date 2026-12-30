@@ -37,10 +37,10 @@ function extractFn(name) {
 }
 
 const cls = () => ({ s: new Set(), toggle(c, on) { if (on) this.s.add(c); else this.s.delete(c); }, contains(c) { return this.s.has(c); }, add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); } });
-const el = () => ({ hidden: true, textContent: "", innerHTML: "", style: {}, scrollTop: 0, scrollHeight: 0,
+const el = () => ({ hidden: true, textContent: "", innerHTML: "", style: { setProperty() {} }, scrollTop: 0, scrollHeight: 0,
   classList: cls(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } });
 const mk = () => ({ root: el(), thread: { _serverPlan: null }, label: el(), meta: el(), list: el(), empty: el(),
-  title: el(), turnTab: el(), subTab: el(), sep: el(), subLabel: el(), subMeta: el(), subDot: el(), subList: el(), tab: "turns",
+  cmds: el(), cmdsLabel: el(), cmdsMeta: el(), cmdsList: el(), rail: { querySelectorAll: () => [] }, open: {}, tickTimer: 0,
   ov: null, ovV: "", ovURL: "", ovGen: 0, ovTimer: 0, ovBusy: null, ovAgain: false, ovFailed: false, raw: false, listSig: "", cur: "", curRAF: 0, jumpSeq: 0 });
 let lang = "zh";
 const calls = [], opened = [], fmtAt = [];
@@ -53,16 +53,19 @@ const ctx = vm.createContext({
   queueMicrotask: (fn) => Promise.resolve().then(fn), threadMsgs: () => [],
   tx: (k, fb, v) => fb.replace(/\{(\w+)\}/g, (_, n) => v[n]),
   esc: (x) => String(x ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";"),
-  setText: (e, s) => { if (e) e.textContent = String(s ?? ""); },
+  setText: (e, s) => { if (e) e.textContent = String(s ?? ""); }, setHTML: (e, s) => { e.innerHTML = s; },
+  // The cats have their own test (cat_tree_test.go): here, whose shelf each draw would leave.
+  forgetCats() {}, drawCats: (c) => { c.cats = (c.ov?.subagents || []).filter((x) => ctx.sessStandsOut(c, x)).map((x) => x.id).join(); },
   parseUserParts: (raw) => ({ bodyRaw: raw.replace(/\[image:[^\]]*\]\s*/g, ""), imgs: [] }),
   firstCleanThreadLine: (t) => t.split("\n").map((l) => l.trim()).find(Boolean) || "",
   setTimeout: (fn, ms) => { if (ms === 50) return Promise.resolve().then(fn); calls.push("timer"); return 1; }, clearTimeout() {},
 });
 vm.runInContext(["clearSessCard", "setSessCardRaw", "openSessCard", "pokeSessOverview", "fetchSessOverview",
   "sessTurnLabel", "renderSessOverview", "jumpToSessTurn", "sessTurnNode", "dropSessJumps", "syncSessTurnCur",
-  "renderSessSubs", "sessSubStatus", "openSessSub", "openSessRunning", "syncSessSubDrawer", "refreshSessSubDrawer", "settleSessCalls", "jumpToSessCall",
+  "showSessCur", "renderSessCmds", "sessStandsOut", "scIcon", "tickSess", "sessSubStatus", "openSessSub", "openSessRunning", "syncSessSubDrawer", "refreshSessSubDrawer", "settleSessCalls", "jumpToSessCall",
   "workerLiveCtx", "idleLiveCtx", "endedLiveCtx", "sessEnded", "syncSessCardEnded", "buildTlStep", "renderTlStep",
   "sessHold", "sessPollIn", "sessStopped", "sessRunning", "sessCmdStatus", "sessCmdTook", "loadSessCmd"].map(extractFn).join("\n")
+  + src.slice(src.indexOf("  const SC_ICONS = "), src.indexOf("  function scIcon("))
   + "\n;globalThis.__t = { clearSessCard, setSessCardRaw, openSessCard, pokeSessOverview, fetchSessOverview, renderSessOverview, jumpToSessTurn, dropSessJumps, syncSessTurnCur, openSessSub, openSessRunning, jumpToSessCall, syncSessSubDrawer, workerLiveCtx, refreshSessSubDrawer, syncSessCardEnded, buildTlStep, renderTlStep, loadSessCmd };", ctx);
 // syncSessTurnCur reads the page; until the test sets one up there is none to read.
 ctx.scroller = () => ({ getBoundingClientRect: () => ({ height: 0 }) });
@@ -389,38 +392,30 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   T.syncSessTurnCur(c);
   assert.ok(c.cur === "turn-200" && c.jumped === null, "scrolled: the reading line decides again");
 
-  // Sub-agents: no second tab without any; with some, their count and a dot while one runs on a live log.
+  // Sub-agents: the cats beside the card (12i), told at each draw; its cards in the chat open them while it has any.
   const s = mk();
   s.ovURL = "/api/panes/w1%3Ap1/overview";
   s.thread = { _msgs: [{ kind: "user", turn_id: "turn-0" }], classList: cls() };
   s.ov = { v: "1", turns: [{ id: "turn-0", at: 0, text: "hi" }] };
   T.renderSessOverview(s);
-  assert.ok(s.subTab.hidden && s.sep.hidden && !s.title.classList.contains("has-tabs") && !s.thread.classList.contains("has-subagents"), "none: no tab");
+  assert.ok(s.cmds.hidden && s.cats === "" && !s.thread.classList.contains("has-subagents"), "none of either");
   const running = { id: "a1", name: "Fix the bug", type: "general-purpose", status: "running", background: true, started_at: 1, call: "tool:b1", turn: "turn-0", at: 0 };
   const done = { id: "a2", name: "Map the parser", type: "Explore", status: "done" };
   s.ov = { v: "2", kind: "claude", turns: s.ov.turns, subagents: [running, done] };
   s.ovV = "2";
+  s.list.innerHTML = "as it was"; s.list.scrollTop = 7;
   T.renderSessOverview(s);
-  assert.ok(!s.subTab.hidden && !s.sep.hidden && s.subLabel.textContent === "子任务" && s.subMeta.textContent === "2" && s.meta.textContent === "1");
-  assert.ok(!s.subDot.hidden && s.title.classList.contains("has-tabs") && s.thread.classList.contains("has-subagents"), "a dot while one runs; its cards in the chat open it");
-  assert.ok(s.turnTab.classList.contains("on") && s.subTab.attrs["aria-selected"] === "false" && s.subList.innerHTML === "" && !s.list.hidden, "messages first");
-  s.tab = "subs";
-  T.renderSessOverview(s);
-  assert.ok(s.list.hidden && !s.subList.hidden && s.empty.hidden && s.subTab.classList.contains("on"));
-  assert.match(s.subList.innerHTML, /^<li class="sc-group">子 agent<\/li><li><button type="button" class="sc-sub" data-sub="a1" title="Fix the bug"><span class="sc-sub-name">Fix the bug<\/span><span class="sc-sub-info"><span class="sc-sub-st is-running">进行中<\/span>general-purpose · 后台 · 03:25<\/span><\/button><\/li>/);
-  assert.match(s.subList.innerHTML, /data-sub="a2"[^]*is-done">完成<\/span>Explore<\/span>/);
-  // A log that has ended: no dot, and one never finished is not said to run.
+  assert.ok(s.cats === "a1" && s.thread.classList.contains("has-subagents") && s.meta.textContent === "1" && s.cmds.hidden);
+  assert.ok(s.list.innerHTML === "as it was" && s.list.scrollTop === 7, "my messages the same: their list stays as I scrolled it");
+  // A log that has ended: one never finished is not said to run.
   s.ovDone = true; s.listSig = "";
   T.renderSessOverview(s);
-  assert.ok(s.subDot.hidden && !s.subList.innerHTML.includes("进行中"));
+  assert.equal(s.cats, "");
   s.ovDone = false; s.listSig = "";
-  s.ov = { ...s.ov, subagents: [done] };
-  T.renderSessOverview(s);
-  assert.ok(s.subDot.hidden, "none running: no dot");
-  // Gone from a log read next: back on my messages.
-  s.ov = { v: "3", turns: s.ov.turns }; s.ovV = "3";
-  T.renderSessOverview(s);
-  assert.ok(s.tab === "turns" && s.subTab.hidden && !s.list.hidden);
+  // One that ended badly stands out till my next message.
+  const failed = { ...done, status: "error", changed_at: 50 };
+  assert.ok(ctx.sessStandsOut({ ov: { turns: [{ started_at: 50 }] } }, failed) && !ctx.sessStandsOut({ ov: { turns: [{ started_at: 51 }] } }, failed));
+  assert.ok(!ctx.sessStandsOut({ ov: {} }, { ...failed, status: "stopped" }) && ctx.sessStandsOut({ ov: {} }, { ...failed, status: "stopped" }, ["error", "stopped"]));
 
   // A row opens it read-only in the worker drawer, read from its own URL beside the card's overview.
   s.ov = { v: "2", kind: "claude", turns: s.ov.turns, subagents: [running, done] }; s.ovV = "2";
@@ -453,7 +448,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   ctx.api = async () => ({ v: "4", kind: "claude", turns: [], subagents: [{ ...running, status: "done" }, done] });
   await T.fetchSessOverview(s);
   assert.ok(calls.length === 0 && reloads.join() === "running,done", "settled: read once more, then no longer watched (a draw reads again)");
-  assert.ok(s.subDot.hidden);
+  assert.equal(s.cats, "");
 
   // A read of the drawer slower than the card's: one at a time, the ones asked meanwhile run once after it.
   await new Promise((r) => setImmediate(r));
@@ -532,16 +527,16 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   ctx.api = async () => ({ v: "7", same: true });
   T.openSessCard(s, "/api/external/x1/overview", () => !liveNow);
   await new Promise((r) => setImmediate(r));
-  s.ov = { v: "7", kind: "claude", turns: [], subagents: [running] }; s.ovV = "7"; s.tab = "subs"; s.listSig = "";
+  s.ov = { v: "7", kind: "claude", turns: [], subagents: [running] }; s.ovV = "7"; s.listSig = "";
   calls.length = 0;
   T.pokeSessOverview(s);
   T.renderSessOverview(s);
-  assert.ok(calls.length === 0 && s.subDot.hidden && !s.subList.innerHTML.includes("进行中"), "ended: no read again, none said to run");
+  assert.ok(calls.length === 0 && s.cats === "", "ended: no read again, none said to run");
   liveNow = true;
   T.renderSessOverview(s);
   T.pokeSessOverview(s);
-  assert.ok(calls.join() === "timer" && !s.subDot.hidden && s.subList.innerHTML.includes("进行中"), "going on again: read again, said to run");
-  s.ovTimer = 0; s.tab = "turns";
+  assert.ok(calls.join() === "timer" && s.cats === "a1", "going on again: read again, said to run");
+  s.ovTimer = 0;
 
   // Its listing landing after it opened, or changing: the card says so and, going on, reads again.
   const liveReads = [], metaSynced = [];
@@ -555,12 +550,12 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   liveNow = true;
   T.syncSessCardEnded(s);
   await new Promise((r) => setImmediate(r));
-  assert.ok(liveReads.length === 1 && !s.subDot.hidden, "going on: read again, its running one marked");
+  assert.ok(liveReads.length === 1 && s.cats === "a1", "going on: read again, its running one marked");
   T.syncSessCardEnded(s);
   assert.equal(liveReads.length, 1, "unchanged: nothing more");
   liveNow = false;
   T.syncSessCardEnded(s);
-  assert.ok(liveReads.length === 1 && s.subDot.hidden, "ended: no running mark, no read");
+  assert.ok(liveReads.length === 1 && s.cats === "", "ended: no running mark, no read");
 
   // The card's reads, one scheduler (a fake clock): what each read finds decides the one poll that follows.
   {
@@ -740,23 +735,19 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     s.ovTimer = 0;
   }
 
-  // Resumed, a background sub-agent's call runs again; finished again, it is done again. Its row's time is
-  // its latest change.
+  // Resumed, a background sub-agent's call runs again; finished again, it is done again.
   {
     const callAgain = { kind: "tool", step_id: "tool:b1", status: "done" }, fg = { kind: "tool", step_id: "tool:f1", status: "interrupted" };
     ctx.threadMsgs = () => [callAgain, fg];
     const resumedRow = { ...running, status: "running", started_at: 1, changed_at: 1797868980000 };
     s.ov = { v: "11", kind: "claude", turns: [], subagents: [resumedRow, { id: "f", name: "fg", status: "running", call: "tool:f1" }] }; s.ovV = "11";
-    s.tab = "subs"; s.listSig = "";
+    s.listSig = "";
     T.renderSessOverview(s);
     assert.ok(callAgain.status === "running" && fg.status === "interrupted", "resumed: its call runs again (a foreground one never)");
-    assert.match(s.subList.innerHTML, /data-sub="a1"[^]*?· 03:25<\/span>/);
-    assert.equal(fmtAt.pop(), 1797868980000, "its time is its latest change");
     s.ov = { v: "12", kind: "claude", turns: [], subagents: [{ ...resumedRow, status: "done" }] }; s.ovV = "12";
     T.renderSessOverview(s);
     assert.equal(callAgain.status, "done");
     ctx.threadMsgs = () => [];
-    s.tab = "turns";
   }
 
   // A message to a sub-agent the card lists: "继续 <its name>", opening it read-only.
@@ -776,7 +767,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     // Its click opens it.
     const on = {};
     const box = vm.createContext({ $: () => null, scroller: () => ({ addEventListener() {} }), syncSessTurnCurSoon() {}, ResizeObserver: undefined,
-      jumpToSessTurn() {}, openSessSub: (card, id) => box.opened.push(id), openSessRunning: () => box.opened.push("running"), opened: [] });
+      jumpToSessTurn() {}, mountCats() {}, openSessSub: (card, id) => box.opened.push(id), openSessRunning: () => box.opened.push("running"), opened: [] });
     vm.runInContext(extractFn("mountSessCard") + ";globalThis.__mount = mountSessCard;", box);
     box.__mount({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: null }, { closest() {}, addEventListener: (t, fn) => { on[t] = fn; } });
     const click = (sel, dataset) => on.click({ target: { closest: (s) => (s.includes(sel) ? { dataset } : null) }, preventDefault() {} });
@@ -785,37 +776,49 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     assert.deepEqual(box.opened, ["ab1", "running"]);
   }
 
-  // Background commands beside sub-agents: the tab "子任务 N" counts both, each kind its own group while it
-  // has any; a command says how it stands (its exit code when it failed), how long it ran and when.
+  // Background commands, under my messages: those running and those failed since my last message, then the rest behind
+  // a row that says how many. Each says how long it has run, its exit code, or when it ended; its tip, the rest.
   {
     const cmd = (id, status, more = {}) => ({ id, description: "Run " + id, command: "go " + id, status, started_at: 1000, changed_at: 61000, ...more });
     const cmds = [cmd("brun12", "running", { changed_at: 1000 }), cmd("bok123", "done", { exit: 0 }), cmd("bfail1", "error", { exit: 2 }), cmd("bstop1", "stopped", { description: "" })];
     s.ovURL = "/api/panes/w1%3Ap1/overview";
-    s.ov = { v: "c1", kind: "claude", turns: [], subagents: [running], commands: cmds }; s.ovV = "c1"; s.tab = "subs"; s.listSig = "";
+    s.ov = { v: "c1", kind: "claude", turns: [], subagents: [running], commands: cmds }; s.ovV = "c1"; s.listSig = "";
     T.renderSessOverview(s);
-    assert.ok(s.subLabel.textContent === "子任务" && s.subMeta.textContent === "5" && !s.subDot.hidden, "both kinds counted");
-    const html = s.subList.innerHTML;
-    assert.ok(html.indexOf(">子 agent<") >= 0 && html.indexOf(">后台命令<") > html.indexOf(">子 agent<"), "two groups");
-    assert.match(html, /data-cmd="brun12"[^>]*><span class="sc-sub-name">Run brun12<\/span><span class="sc-sub-info"><span class="sc-sub-st is-running">运行中<\/span>\d+s · 03:25/);
-    assert.match(html, /data-cmd="bok123"[^]*?is-done">完成<\/span>60s · 03:25/);
-    assert.match(html, /data-cmd="bfail1"[^]*?is-error">失败 · exit 2<\/span>60s/);
-    assert.match(html, /data-cmd="bstop1"[^>]*><span class="sc-sub-name">go bstop1<\/span>[^]*?is-stopped">已停止</, "no description: its command");
-    s.ov = { ...s.ov, v: "c2", subagents: [] }; s.ovV = "c2";
+    assert.ok(!s.cmds.hidden && s.cmdsLabel.textContent === "后台命令" && s.cmdsMeta.textContent === "4");
+    const ids = () => [...s.cmdsList.innerHTML.matchAll(/data-cmd="(\w+)"/g)].map((m) => m[1]).join();
+    assert.ok(ids() === "brun12,bfail1" && s.cmdsList.innerHTML.includes('aria-expanded="false"><span class="sc-cmd-name">2 条已结束</span>'), ids());
+    assert.match(s.cmdsList.innerHTML, /class="sc-cmd is-running" data-cmd="brun12" title="Run brun12\n运行中\ngo brun12" aria-label="Run brun12，运行中"><span class="sc-cmd-name">Run brun12<\/span><time class="sc-cmd-when" data-since="1000"><\/time><svg/);
+    assert.match(s.cmdsList.innerHTML, /data-cmd="bfail1" title="Run bfail1\n失败 · exit 2 · 60s\ngo bfail1"[^>]*><span class="sc-cmd-name">Run bfail1<\/span><span class="sc-cmd-when">exit 2<\/span>/);
+    const drawn = s.cmdsList.innerHTML;
+    ctx.renderSessCmds(s);
+    assert.equal(s.cmdsList.innerHTML, drawn, "the same a while later: read every 2 s, the rows under the pointer stay");
+    s.open.cmds = true;
+    ctx.renderSessCmds(s);
+    assert.equal(ids(), "brun12,bfail1,bok123,bstop1");
+    assert.match(s.cmdsList.innerHTML, /data-cmd="bstop1"[^>]*><span class="sc-cmd-name">go bstop1<\/span><span class="sc-cmd-when">03:25</, "no description: its command");
+    s.open = {};
+    s.ov = { ...s.ov, v: "c2", turns: [{ id: "turn-0", at: 0, started_at: 62000, text: "next" }] }; s.ovV = "c2";
     T.renderSessOverview(s);
-    assert.ok(!s.subList.innerHTML.includes(">子 agent<") && s.subList.innerHTML.includes(">后台命令<") && s.subMeta.textContent === "4", "a kind with none: no group");
-    s.ov = { ...s.ov, v: "c3", subagents: [running], commands: [] }; s.ovV = "c3";
+    assert.ok(ids() === "brun12" && s.cmdsList.innerHTML.includes("3 条已结束，1 条失败"), "a failure from before my last message is counted, no more");
+    s.ov = { ...s.ov, v: "c3", commands: cmds.slice(0, 2) }; s.ovV = "c3";
     T.renderSessOverview(s);
-    assert.ok(!s.subList.innerHTML.includes(">后台命令<"));
+    assert.ok(ids() === "brun12,bok123" && !s.cmdsList.innerHTML.includes("sc-fold"), "one alone is its own row");
+    s.ovDone = s.open.cmds = true; s.listSig = "";
+    T.renderSessOverview(s);
+    assert.ok(!s.cmdsList.innerHTML.includes("data-since") && s.cmdsList.innerHTML.includes('is-over" data-cmd="brun12"'), "a log that has ended: not said to run");
+    s.ovDone = s.open.cmds = false;
     // A command row opens the drawer on its own page, as plain text: what it runs, the end of its output.
     s.ov = { ...s.ov, v: "c4", commands: cmds }; s.ovV = "c4";
     T.openSessSub(s, "bfail1", "cmd");
     const ck = opened.pop().histId, ct = sub(ck);
     assert.ok(ck.startsWith("cmd:") && ct.cmd.id === "bfail1" && !ct.sub && ct.url === "/api/panes/w1%3Ap1/subagent?task=bfail1");
-    // What the chat says still runs: several, their list here; where the card is not shown, or for one alone, that one.
-    s.tab = "turns";
+    // What the chat says still runs: several, all of them here, lit up; where the card is not shown, or for one alone, that one.
+    const lit = { classList: cls(), offsetWidth: 0 };
+    s.rail.querySelectorAll = () => [lit];
     s.root.getClientRects = () => [1];
     T.openSessRunning(s);
-    assert.deepEqual([s.tab, opened.length], ["subs", 0]);
+    assert.ok(s.open.more && lit.classList.contains("is-called") && !opened.length);
+    s.rail.querySelectorAll = () => [];
     s.root.getClientRects = () => [];
     T.openSessRunning(s);
     assert.ok(opened.pop().histId.startsWith("sub:"));
@@ -831,7 +834,6 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     assert.ok(shown.innerHTML.includes('<pre class="wd-cmd-line">go test ./...\n  -run X</pre>') && shown.innerHTML.includes("仅显示末尾")
       && shown.innerHTML.includes('<pre class="wd-cmd-out">FAIL &#60;x&#62;\n</pre>') && Array.isArray(shown._msgs), "plain text, escaped");
     ctx.activeWorkerKey = null; ctx.wdHistId = ""; ctx.scroller = () => ({ getBoundingClientRect: () => ({ height: 0 }) });
-    s.tab = "turns";
   }
 
   // Resumed and done again between two reads: same status, a later time; the drawer reads it again.
@@ -892,7 +894,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   {
     const on = {};
     const sc = { addEventListener: (t, fn) => { on[t] = fn; } };
-    const box = vm.createContext({ $: () => null, scroller: () => sc, syncSessTurnCurSoon() {}, ResizeObserver: undefined, jumpToSessTurn() {} });
+    const box = vm.createContext({ $: () => null, scroller: () => sc, syncSessTurnCurSoon() {}, ResizeObserver: undefined, jumpToSessTurn() {}, mountCats() {} });
     vm.runInContext(extractFn("mountSessCard") + ";globalThis.__mount = mountSessCard;", box);
     const q = (s) => ({ addEventListener() {} });
     const card = box.__mount({ innerHTML: "", querySelector: q, parentElement: null }, { closest() {} });
@@ -907,12 +909,12 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   {
     const sc = { addEventListener() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }, stuck = [], frames = [];
     const btn = { hidden: true, addEventListener: (t, fn) => { btn[t] = fn; } };
-    const box = vm.createContext({ $: () => null, scroller: () => sc, ResizeObserver: undefined, jumpToSessTurn() {}, syncSessTurnCur() {},
+    const box = vm.createContext({ $: () => null, scroller: () => sc, ResizeObserver: undefined, jumpToSessTurn() {}, syncSessTurnCur() {}, mountCats() {},
       nearBottom: () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80, setSuperJumpVisible: (b, show) => { b.hidden = !show; },
       stick: (el, was) => stuck.push([el, was]), requestAnimationFrame: (fn) => frames.push(fn) });
     vm.runInContext(["mountSessCard", "syncChatJump", "syncSessTurnCurSoon"].map(extractFn).join("\n") + ";globalThis.__t = { mountSessCard, syncSessTurnCurSoon };", box);
     const th = { closest() {} };
-    const card = box.__t.mountSessCard({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: { querySelector: (s) => (s.includes(".chat-jump") ? btn : null) } }, th);
+    const card = box.__t.mountSessCard({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: { parentElement: { querySelector: (s) => (s.includes(".chat-jump") ? btn : null) } } }, th);
     const at = (top) => { sc.scrollTop = top; box.__t.syncSessTurnCurSoon(card); frames.pop()(); return !btn.hidden; };
     assert.deepEqual([at(600), at(100), at(560), at(0)], [false, true, false, true]);
     btn.click();
@@ -953,7 +955,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   assert.match(extractFn("buildTlStep"), /const bgRunning = v\.isSubagent && m\.status === "running" && !isEnded && !error && !interrupted;\n    const running = bgRunning \|\| /);
   assert.match(extractFn("renderTlStep"), /step\.subagent \? \x60<button type="button" class="copy-mini tl-open-sub" data-open-sub="\$\{esc\(step\.id\)\}">/);
   assert.ok(!/renderExtHead\(false\);[^\n]*_redraw/.test(src), "without redrawing a chat whose messages an older computer never kept");
-  assert.match(css, /\.sess-card \.sc-title \{\n  flex: none;[^}]*\}\n[\s\S]*?\.sess-card \.sc-list \{\n[^}]*flex: 1 1 auto; min-height: 0;[^}]*overflow-y: auto;/, "the heading stays and a long list scrolls");
+  assert.match(css, /\.sess-card \.sc-title \{ flex: none;[^}]*\}\n[\s\S]*?\.sess-card \.sc-list \{\n[^}]*flex: 0 1 auto; min-height: 0;[^}]*overflow-y: auto;/, "the heading stays and a long list scrolls");
   assert.match(src, /if \(paneChanged\) \{\n          \$\("#log"\)\.textContent = "";\n          \/\/ [^\n]*\n          resetChat\(\);\n          if \(m === "chat"\) \{/);
   assert.match(extractFn("syncWorkerTodoUI"), /paintTodos\(wdTodosState,/);
   // Every write to the notebook preference marks #app.notes-off.
@@ -961,9 +963,9 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   assert.equal(src.match(/\bsidePanePref = /g).length, 3, "the declaration (marked once loaded), persistSidePanePref and the return below");
   assert.match(src, /if \(sidePanePref !== targetTab\) \{ sidePanePref = targetTab; markNotesOff\(\); \}/);
   for (const [id, view] of [["x-card", "v-ext"], ["d-card", "detail"]]) {
-    assert.match(html, new RegExp('<section class="view[^"]*" id="' + view + '"[\\s\\S]*?<aside class="sess-card" id="' + id + '" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>\\n    </section>'));
+    assert.match(html, new RegExp('<section class="view[^"]*" id="' + view + '"[\\s\\S]*?<div class="sess-rail">\\n        <aside class="sess-card" id="' + id + '" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>\\n        <section class="cat-tree" data-i18n-aria="sess.subs" aria-label="子 agent" hidden></section>\\n      </div>\\n    </section>'));
   }
-  for (const k of ["sess.cardAria", "sess.turns", "sess.empty", "sess.turnNotLoaded", "tl.verbContinue", "sess.tasks", "sess.cmds", "sess.cmdFailed", "sess.cmdTail", "sess.subs", "sess.subRunningSt", "sess.subDone", "sess.subBackground", "sess.subLocate", "tl.openSub"]) {
+  for (const k of ["sess.cardAria", "sess.turns", "sess.empty", "sess.turnNotLoaded", "tl.verbContinue", "sess.cmdsOver", "sess.cmdsOverBad", "sess.cmds", "sess.cmdFailed", "sess.cmdTail", "sess.subs", "sess.subRunningSt", "sess.subDone", "sess.subBackground", "sess.subLocate", "tl.openSub"]) {
     assert.equal(i18n.split('"' + k + '":').length - 1, 2, k + " in zh and en");
   }
 
@@ -980,8 +982,8 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   const rule = (sel) => { const i = wide.indexOf(on + sel + " {\n"); assert.ok(i >= 0, sel); return wide.slice(i, wide.indexOf("}", i)); };
   assert.match(rule(":is(#detail.chat-mode :is(#thread, #pane-echo, #d-run, #live), #v-ext :is(#x-thread, #x-working, .ext-bar))"), /padding-left: calc\(max\(20px, \(100% - var\(--col\)\) \/ 2\) \+ var\(--notes-shift\)\);\n    padding-right: calc\(max\(20px, \(100% - var\(--col\)\) \/ 2, var\(--notes-safe-right\) - var\(--notes-shift-abs\)\) - var\(--notes-shift\)\);/);
   assert.match(rule(":is(#detail.chat-mode #composer, #v-ext #x-composer)"), /padding-left: calc\(max\(12px, \(100% - var\(--col\) - 24px\) \/ 2, 16px \+ var\(--notes-shift-abs\)\) \+ var\(--notes-shift\)\);\n    padding-right: calc\(max\(12px, \(100% - var\(--col\) - 24px\) \/ 2, var\(--notes-safe-right\) - var\(--notes-shift-abs\)\) - var\(--notes-shift\)\);/);
-  assert.ok(wide.includes(on + ":is(#detail.chat-mode, #v-ext) > .sess-card { display: flex; }"));
-  assert.match(css, /\n\.sess-card \{\n  display: none;/);
+  assert.ok(wide.includes(on + ":is(#detail.chat-mode, #v-ext) > .sess-rail { display: flex; }"));
+  assert.match(css, /\n\.sess-rail \{\n  display: none;/);
   finished = true;
 }).catch((e) => { console.error(e); process.exit(1); });
 `

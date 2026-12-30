@@ -655,7 +655,10 @@
         <p id="x-note"></p>
         <button class="btn ghost small" id="x-takeover" data-i18n="ext.takeover">一键接管</button>
       </div>
-      <aside class="sess-card" id="x-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+      <div class="sess-rail">
+        <aside class="sess-card" id="x-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+        <section class="cat-tree" data-i18n-aria="sess.subs" aria-label="子 agent" hidden></section>
+      </div>
     </section>
 
     <!-- ── unified settings: Calico & dispatch / notifications / appearance & devices ── -->
@@ -792,7 +795,10 @@
         <div class="session-pop" id="d-context" popover></div>
         <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
       </form>
-      <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+      <div class="sess-rail">
+        <aside class="sess-card" id="d-card" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>
+        <section class="cat-tree" data-i18n-aria="sess.subs" aria-label="子 agent" hidden></section>
+      </div>
     </section>
 
     <div id="split-handle" role="separator" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" tabindex="0" data-i18n-aria="split.resize" aria-label="调整左右会话宽度" hidden></div>

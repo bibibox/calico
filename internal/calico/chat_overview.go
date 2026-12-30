@@ -30,7 +30,8 @@ type chatOverview struct {
 	V         string         `json:"v"` // asked with the same v: nothing else is sent
 	Same      bool           `json:"same,omitempty"`
 	Turns     []overviewTurn `json:"turns,omitempty"`
-	Subagents []subagentRow  `json:"subagents,omitempty"` // its direct sub-agents (subagents.go)
+	Subagents []subagentRow  `json:"subagents,omitempty"` // its sub-agents, and theirs (subagents.go)
+	Notes     []agentNote    `json:"notes,omitempty"`     // the latest messages between agents, oldest first
 	Commands  []commandRow   `json:"commands,omitempty"`  // its background commands (Claude Code)
 	Kind      string         `json:"kind,omitempty"`      // with them: the kind of its log, theirs too
 }
@@ -42,10 +43,13 @@ type overviewReader struct {
 	file         os.FileInfo // the log read: another file there is read from the top
 	gen          int64       // this read of the log, unique in this run
 	idx          turnIndex
-	calls        []*Message             // its sub-agent calls, as the read settles them
-	agents       map[string]agentState  // its Claude sub-agents, as its events left them
-	commands     map[string]*commandRow // its background commands, as its events left them
-	early        map[string][]taskEvent // notices of tasks it knows nothing of yet: a command's, its result to come
+	calls        []*Message              // its sub-agent calls, as the read settles them
+	agents       map[string]agentState   // its Claude sub-agents, as its events left them
+	commands     map[string]*commandRow  // its background commands, as its events left them
+	early        map[string][]taskEvent  // notices of tasks it knows nothing of yet: a command's, its result to come
+	live         map[string]*agentReader // its running sub-agents' own logs, by id (subagent_live.go)
+	kidCalls     []*Message              // the calls that made its sub-agents' own
+	notes        []agentNote             // the messages between agents, as their logs name them
 	used         time.Time
 }
 
@@ -115,11 +119,7 @@ func (r *overviewReader) readOn() {
 		r.t.update()
 	}
 	r.idx.lateOutputs(r.regroup)
-	for id, m := range r.t.tools { // a finished tool is never looked up again; a whole log's worth would pile up
-		if m.Status == "done" || m.Status == "error" || m.Status == "interrupted" {
-			delete(r.t.tools, id)
-		}
-	}
+	r.t.forgetDone()
 }
 
 func (r *overviewReader) read(v string) chatOverview {
@@ -145,16 +145,17 @@ func (r *overviewReader) read(v string) chatOverview {
 	for _, t := range r.idx.all() {
 		mine(t.user)
 	}
-	subs, cmds := subagentsOf(r.path, r.format, r.calls, r.agents), r.commandRows()
+	subs, notes := r.liveSubagents()
+	cmds := r.commandRows()
 	o := chatOverview{V: fmt.Sprintf("%s.%d.%d.%d", overviewRun, r.gen, len(turns), text)}
 	if len(subs) > 0 || len(cmds) > 0 {
-		o.V += "." + subagentsSig(subs) + "." + commandsSig(cmds)
+		o.V += "." + subagentsSig(subs) + "." + commandsSig(cmds) + "." + notesSig(notes)
 	}
 	if o.V == v {
 		o.Same = true
 		return o
 	}
-	o.Turns, o.Subagents, o.Commands = turns, subs, cmds
+	o.Turns, o.Subagents, o.Notes, o.Commands = turns, subs, notes, cmds
 	if len(subs) > 0 || len(cmds) > 0 {
 		o.Kind = r.format
 	}
@@ -191,12 +192,12 @@ func (r *overviewReader) command(id string) *commandRow {
 	return nil
 }
 
-// subagents lists the log's direct sub-agents, their calls as the read so far settled them.
+// subagents lists the log's sub-agents, their calls as the read so far settled them.
 func (r *overviewReader) subagents() []subagentRow {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readOn()
-	return subagentsOf(r.path, r.format, r.calls, r.agents)
+	return r.subagentRows()
 }
 
 // page is a page of the log's grouped turns (turnPage), with its latest plan.
@@ -224,6 +225,8 @@ func (r *overviewReader) reset() {
 	r.t = newTranscript(r.path, r.format)
 	r.idx = turnIndex{collapse: true}
 	r.calls, r.agents, r.commands, r.early = nil, map[string]agentState{}, map[string]*commandRow{}, map[string][]taskEvent{}
+	r.live, r.kidCalls, r.notes = map[string]*agentReader{}, nil, nil
+	r.t.onNote = func(n agentNote) { r.takeNote("", n) }
 	r.t.onTask = func(ev taskEvent) { // a command's launch, or the end of one it knows; else a sub-agent's
 		switch c := r.commands[ev.id]; {
 		case ev.cmd != nil:

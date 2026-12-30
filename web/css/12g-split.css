@@ -14,7 +14,7 @@ html[data-split-page] #app > .main { grid-column: 1; grid-row: 1; }
 .app.has-split :is(#detail.chat-mode :is(#thread, #pane-echo, #d-run, #live), #v-ext :is(#x-thread, #x-working, .ext-bar)) { padding-inline: max(20px, calc((100% - var(--col)) / 2)); }
 .app.has-split :is(#detail.chat-mode #composer, #v-ext #x-composer) { padding-inline: max(12px, calc((100% - var(--col) - 24px) / 2)); }
 .app.has-split :is(#detail.chat-mode, #v-ext) .chat-jump { margin-inline: max(20px, calc((100% - var(--col)) / 2)); }
-.app.has-split :is(.sess-card, #d-side:not(.attn)) { display: none !important; }
+.app.has-split :is(.sess-rail, #d-side:not(.attn)) { display: none !important; }
 .app.has-split :is(#detail, #v-ext) .d-head { gap: 4px; padding-inline: 12px; }
 /* Use one rhythm across the desktop columns even when the frame has a small viewport. */
 .app.has-split:not(.sp-compact) :is(#detail, #v-ext) .d-head { padding-block: 0; min-height: 58px; }

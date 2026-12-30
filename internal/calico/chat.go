@@ -110,6 +110,7 @@ type Message struct {
 	at         int64        // where in the log its line starts
 	outAt      int64        // a tool: where the line that last brought its output or status starts
 	background bool         // Claude task-notification response, for worker settlement
+	sent       *agentNote   // the message to another agent it sends (subagent_live.go)
 	asked      []askedID    // a Codex ask's questions, as its answers name them
 	goesOn     bool         // the last of a page of the log, its turn going on past it
 
@@ -170,6 +171,7 @@ type transcript struct {
 	// sub-agent launched or resumed, a command launched or stopped, either's notice. bgUses are the calls
 	// that start or stop a command, waiting on their results.
 	onTask   func(taskEvent)
+	onNote   func(agentNote) // and each message between agents (subagent_live.go)
 	bgUses   map[string]bgUse
 	enqueued map[string][]int64 // task notices taken in as enqueued, not delivered yet: their text, when
 	queued   []queuedMsg        // my messages Claude Code holds till its agent takes them, oldest first (queueLine)
@@ -1536,6 +1538,20 @@ func (t *transcript) add(m *Message) {
 	t.msgs = append(t.msgs, m)
 	if t.onAdd != nil {
 		t.onAdd(m)
+	}
+	if t.onNote != nil && m.sent != nil {
+		n := *m.sent
+		n.ID, n.At = m.StepID, m.StartedAt
+		t.onNote(n)
+	}
+}
+
+// forgetDone drops the finished tools: none is looked up again, and a whole log's worth would pile up.
+func (t *transcript) forgetDone() {
+	for id, m := range t.tools {
+		if m.Status == "done" || m.Status == "error" || m.Status == "interrupted" {
+			delete(t.tools, id)
+		}
 	}
 }
 

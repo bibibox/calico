@@ -822,6 +822,7 @@ func buildToolMessage(name string, raw json.RawMessage) *Message {
 	if strings.EqualFold(name, "SendMessage") {
 		msg.To = argString(m, "to", "recipient")
 	}
+	msg.sent = agentMail(name, m)
 
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch lower {

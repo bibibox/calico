@@ -807,7 +807,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     margin-left: calc(max(20px, (100% - var(--col)) / 2) + var(--notes-shift));
     margin-right: calc(max(20px, (100% - var(--col)) / 2, var(--notes-safe-right) - var(--notes-shift-abs)) - var(--notes-shift));
   }
-  .app:not(.has-drawer, .notes-off) :is(#detail.chat-mode, #v-ext) > .sess-card { display: flex; }
+  .app:not(.has-drawer, .notes-off) :is(#detail.chat-mode, #v-ext) > .sess-rail { display: flex; }
   #v-calico.has-notes.is-calico-gliding .thread,
   #v-calico.has-notes.is-calico-gliding .working-row,
   #v-calico.has-notes.is-calico-gliding .composer {
@@ -1280,83 +1280,75 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   }
 }
 
-/* The card beside a personal chat (12d-session-card.js): the notebook card's look at its place, shown
-   only by the wide rule above. It lists my messages; a long list scrolls inside it. */
-.sess-card {
+/* Beside a personal chat, at the notebook card's place and only by the wide rule above: the card of my messages and
+   the background commands (12d-session-card.js), and at the foot the sub-agents' cat tree (12i-cat-tree.css). */
+.sess-rail {
   display: none;
   position: absolute;
   top: var(--sc-top, calc(var(--head-h, 60px) + 6px));
   right: var(--notes-right, 24px);
+  bottom: 34px;
   width: var(--notes-w);
-  max-height: min(calc(100% - var(--sc-top, 66px) - 144px), 640px);
   z-index: var(--z-notes-card);
+  container-type: size;
   flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  pointer-events: none;
+}
+.sess-rail > * { pointer-events: auto; }
+/* All of it on one line at the left: the headings, my messages, the commands. A row's highlight is 8px wider each way. */
+.sess-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 640px;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px 9px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--np-bg, var(--bg));
   box-shadow: var(--np-shadow, 0 1px 2px rgba(0, 0, 0, .03), 0 8px 24px rgba(0, 0, 0, .06));
   overflow: hidden;
+  font: 13px/1.45 var(--sans);
+  color: var(--fg-2);
 }
-.sess-card .sc-title {
-  flex: none; display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 11px 16px 5px;
-  font: 500 12px/1.4 var(--sans); color: var(--fg-2);
-}
-.sess-card .sc-meta { font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+/* Short of room, my messages give way first, down to five rows; then each list scrolls. */
+.sess-card .sc-sec { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sess-card .sc-mine { flex-shrink: 1000; min-height: calc(23px + min(var(--n, 0), 5) * 28px); }
+.sess-card .sc-cmds { padding-top: 14px; }
+.sess-card .sc-title { flex: none; margin: 0; padding: 0 8px 5px; font: 600 12px/1.5 var(--sans); color: var(--fg-3); }
+.sess-card .sc-title > span + span { margin-left: 5px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .sess-card .sc-list {
   position: relative; /* its rows' offsetTop, for keeping the current one in view */
-  flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 8px 8px; list-style: none;
+  flex: 0 1 auto; min-height: 0; margin: 0; padding: 0; list-style: none;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
 }
 .sess-card .sc-list::-webkit-scrollbar { display: none; }
-.sess-card .sc-turn {
-  position: relative; display: block; width: 100%; padding: 4.5px 8px; overflow: hidden;
-  border: 0; border-radius: 7px; background: transparent; text-align: left;
-  font: 12.5px/1.45 var(--sans); color: var(--fg-2); cursor: pointer;
+.sess-card :is(.sc-turn, .sc-cmd, .sc-fold) {
+  position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px;
+  border: 0; border-radius: 7px; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer;
 }
-.sess-card .sc-turn-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Hover/focus reveals the send time at the row's far right, fading the label's tail under it. */
-.sess-card .sc-turn-time {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-  padding-left: 22px; font-size: 11px; font-weight: 400; line-height: 1;
-  color: var(--fg-3); font-variant-numeric: tabular-nums; white-space: nowrap;
-  pointer-events: none; opacity: 0; transition: opacity 140ms ease;
-  background: linear-gradient(to right, transparent, var(--bg-2) 22px);
-}
-.sess-card .sc-turn:hover { background: var(--bg-2); color: var(--fg); }
-.sess-card .sc-turn:hover .sc-turn-time,
-.sess-card .sc-turn:focus-visible .sc-turn-time { opacity: 1; }
-.sess-card .sc-turn:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 28%, transparent); outline-offset: -2px; background: var(--bg-2); }
-.sess-card .sc-turn.is-cur { background: var(--bg-2); color: var(--fg); font-weight: 500; }
-.sess-card .sc-empty { margin: 0; padding: 2px 16px 14px; font-size: 12.5px; line-height: 1.6; color: var(--fg-3); }
-/* Its title, a plain heading till the session has sub-agents; then two tabs, as the notebook's 话题 / 书签. */
-.sess-card .sc-tab {
-  display: inline-flex; align-items: baseline; gap: 6px; padding: 0; border: 0; background: none;
-  font: inherit; color: inherit; cursor: default;
-}
-.sess-card .sc-title.has-tabs .sc-tab { cursor: pointer; color: color-mix(in oklab, var(--fg-2) 48%, var(--fg-3)); transition: color 130ms ease-out; }
-.sess-card .sc-title.has-tabs .sc-tab:hover { color: var(--fg-2); }
-.sess-card .sc-title.has-tabs .sc-tab.on { color: var(--fg); font-weight: 600; }
-.sess-card .sc-tab:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38%, transparent); outline-offset: 1px; border-radius: 4px; }
-.sess-card .sc-sep { color: var(--fg-3); opacity: .55; }
-.sess-card :is(.sc-meta, .sc-sub-meta) { font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.sess-card .sc-run {
-  width: 5px; height: 5px; border-radius: 50%; flex: none; align-self: center; background: var(--accent);
-  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--accent) 18%, transparent);
-}
+.sess-card :is(.sc-turn, .sc-cmd, .sc-fold):hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
+.sess-card :is(.sc-turn, .sc-cmd, .sc-fold):focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px; }
+.sess-card :is(.sc-turn-label, .sc-cmd-name) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-card :is(.sc-turn-time, .sc-cmd-when) { flex: none; font-size: 11.5px; font-weight: 400; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.sess-card .sc-turn:not(:hover, :focus-visible) .sc-turn-time { display: none; }
+.sess-card .sc-turn.is-cur { color: var(--fg); font-weight: 600; }
+.sess-card .sc-turn.is-cur::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--fish); }
+.sess-card .sc-empty { margin: 0; padding: 0 8px 5px; font-size: 12.5px; line-height: 1.6; color: var(--fg-3); }
+.sess-card .sc-ico { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--fg-3); }
+.sess-card .sc-cmd.is-running .sc-cmd-name { color: var(--fg); }
+.sess-card .sc-cmd.is-running .sc-ico { color: var(--purr-ink, light-dark(#128577, #5cdbbe)); }
+.sess-card .sc-cmd.is-error :is(.sc-ico, .sc-cmd-when) { color: var(--danger); }
+.sess-card .sc-fold { color: var(--fg-3); }
+.sess-card .sc-fold[aria-expanded="true"] .sc-ico { transform: rotate(90deg); }
+/* What the chat's running line points at (openSessRunning). */
+.sess-rail .is-called { animation: sc-called 1.4s ease-out; }
+@keyframes sc-called { from { background: color-mix(in srgb, var(--fish) 22%, transparent); } }
 @media (prefers-reduced-motion: no-preference) {
-  .sess-card .sc-run { animation: sc-run-breath 1.6s ease-in-out infinite; }
+  .sess-card .sc-cmd.is-running .sc-ico { animation: sc-spin 1.1s linear infinite; }
+  .sess-card .sc-fold .sc-ico { transition: transform 160ms ease-out; }
 }
-@keyframes sc-run-breath { 50% { opacity: .35; } }
-.sess-card .sc-sub {
-  display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px;
-  background: transparent; text-align: left; cursor: pointer; font: 12.5px/1.45 var(--sans); color: var(--fg-2);
-}
-.sess-card .sc-sub:hover { background: var(--bg-2); color: var(--fg); }
-.sess-card .sc-sub:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 28%, transparent); outline-offset: -2px; }
-.sess-card :is(.sc-sub-name, .sc-sub-info) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sess-card .sc-sub-info { font-size: 11.5px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.sess-card .sc-sub-st { margin-right: 6px; }
-.sess-card .sc-sub-st.is-running { color: var(--accent); }
-.sess-card .sc-sub-st.is-error { color: var(--danger); }
-.sess-card .sc-group { padding: 8px 8px 3px; font-size: 11px; color: var(--fg-3); }
-.sess-card .sc-group:first-child { padding-top: 2px; }
+html.is-bg .sess-rail * { animation-play-state: paused !important; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
