@@ -2184,9 +2184,9 @@
     return {
       putBack: (key, text, files, batch) => { putBack(key, text, files, batch); syncBtn(); },
       notes: form._notes,
-      comment(note, rect) {
+      comment(note, selection) {
         const key = shown;
-        editReplyNote(note, rect, (updated, sendNow) => {
+        editReplyNote(note, selection, (updated, sendNow) => {
           if (canonSid(key) !== scopeOf() || canonSid(shown) !== scopeOf()) return;
           setNotes([...notes, updated]);
           if (sendNow) form.requestSubmit();
@@ -5550,7 +5550,8 @@
         lastAppliedAt = now;
         lastAppliedKey = applyKey;
         const composer = t.scope === "main" ? superComposerCtrl : t.input === xInput ? xComposer : paneComposer;
-        composer.comment(note, rect);
+        const block = nodeToElement(t.range.commonAncestorContainer)?.closest("p, li");
+        composer.comment(note, { rect, block, range: t.range, message: t.message, scrollEl: t.scrollEl });
         return true;
       }
       if (t?.scope === "session") {

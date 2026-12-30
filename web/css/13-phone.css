@@ -20,7 +20,9 @@
 
   .chatbg:has(> .note-marks) > .thread { padding-inline-start: max(22px, env(safe-area-inset-left, 0px)); }
   .note-pop textarea { font-size: 16px; }
-  .note-pop button, .reply-notes button:not(.note-jump) { min-height: 44px; min-width: 44px; }
+  .note-pop .note-save { width: 30px; height: 30px; }
+  .note-pop .note-save::after { content: ""; position: absolute; inset: -7px; }
+  .reply-notes button:not(.note-jump) { min-height: 44px; min-width: 44px; }
   .reply-notes summary { line-height: 44px; }
   .reply-notes ol { max-height: min(21dvh, 144px); }
   .reply-notes :is(.note-save, .note-cancel) { padding-inline: 8px; }

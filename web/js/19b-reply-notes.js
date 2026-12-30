@@ -43,7 +43,9 @@
     };
   }
 
-  function editReplyNote(note, rect, save) {
+  // A backdrop click parks unfinished text only for this passage in the rendered message.
+  const pendingNoteText = new WeakMap();
+  function editReplyNote(note, { rect, block, range, message, scrollEl }, save) {
     const pop = document.createElement("dialog");
     pop.className = "note-pop";
     const title = tx("notes.write", "写下批注…");
@@ -51,20 +53,38 @@
     const hint = modSend ? tx("notes.modKeys", "⌘/Ctrl + Enter 添加，⌘/Ctrl + Shift + Enter 直接发送")
       : tx("notes.keys", "Enter 添加，⌘/Ctrl + Enter 直接发送");
     pop.setAttribute("aria-label", tx("notes.label", "批注"));
-    pop.innerHTML = '<blockquote></blockquote><textarea autofocus rows="2"></textarea><footer>'
-      + '<button type="button" class="note-cancel">' + esc(tx("common.cancel", "取消")) + '</button>'
-      + '<button type="button" class="note-save">' + esc(tx("notes.add", "添加批注")) + '</button></footer>';
+    pop.innerHTML = '<blockquote></blockquote><textarea autofocus rows="1"></textarea>'
+      + '<button type="button" class="note-save">' + ICON_SEND_UP + '</button>';
     const input = pop.querySelector("textarea"), add = pop.querySelector(".note-save");
     pop.querySelector("blockquote").textContent = note.quote;
     input.placeholder = title;
     input.setAttribute("aria-label", title);
-    add.title = hint;
+    const drafts = pendingNoteText.get(message) || new Map(), passage = note.start + ":" + note.match;
+    input.value = drafts.get(passage) || "";
+    drafts.delete(passage);
+    const label = tx("notes.add", "添加批注");
+    add.setAttribute("aria-label", label);
+    add.title = label + " · " + hint;
     const place = () => {
       const vv = window.visualViewport, x = vv?.offsetLeft || 0, y = vv?.offsetTop || 0;
       const w = vv?.width || innerWidth, h = vv?.height || innerHeight;
-      const top = rect.bottom + 8 + pop.offsetHeight <= h + y ? rect.bottom + 8 : rect.top - pop.offsetHeight - 8;
-      pop.style.left = Math.max(x + 10, Math.min(x + w - pop.offsetWidth - 10, rect.left)) + "px";
-      pop.style.top = Math.max(y + 10, Math.min(y + h - pop.offsetHeight - 10, top)) + "px";
+      input.style.maxHeight = Math.min(152, Math.round(h * .24)) + "px";
+      if (!CSS.supports("field-sizing", "content")) grow(input);
+      const bounds = scrollEl.getBoundingClientRect(), height = pop.offsetHeight;
+      const anchor = range.collapsed ? rect : range.getBoundingClientRect();
+      const left = narrow() ? x + (w - pop.offsetWidth) / 2 : anchor.left - 10;
+      // Prefer the chat area, but keep the action above the keyboard even in a short viewport.
+      let min = Math.max(y + 10, bounds.top + 4);
+      let max = Math.min(y + h - 10, bounds.bottom - 4) - height;
+      if (min > max) { min = y + 10; max = y + h - height - 10; }
+      const paragraph = block?.isConnected && block.getBoundingClientRect();
+      const avoidBlock = paragraph && paragraph.height <= anchor.height + 64
+        && (paragraph.bottom + 8 <= max || paragraph.top - height - 8 >= min);
+      const ref = avoidBlock ? paragraph : anchor;
+      const below = ref.bottom + 8, above = ref.top - height - 8;
+      const top = below <= max || above < min ? below : above;
+      pop.style.left = Math.max(x + 10, Math.min(x + w - pop.offsetWidth - 10, left)) + "px";
+      pop.style.top = Math.max(min, Math.min(max, top)) + "px";
       add.disabled = !input.value.trim();
     };
     const finish = (now) => {
@@ -73,11 +93,27 @@
       pop.close();
       save({ ...note, body }, now);
     };
-    pop.querySelector(".note-cancel").onclick = () => pop.close();
+    pop.onclick = (e) => {
+      if (e.target !== pop) return;
+      const r = pop.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return;
+      if (input.value.trim()) {
+        drafts.set(passage, input.value);
+        pendingNoteText.set(message, drafts);
+      }
+      pop.close();
+    };
     add.onclick = () => finish(false);
     input.oninput = place;
     bindNoteKeys(input, finish, { modSend });
+    const mark = CSS.highlights && new Highlight(range);
+    CSS.highlights?.set("note-selection", mark);
+    // The app can resize the conversation after the keyboard's viewport event.
+    const size = new ResizeObserver(place);
+    size.observe(scrollEl);
     pop.onclose = () => {
+      size.disconnect();
+      if (mark && CSS.highlights.get("note-selection") === mark) CSS.highlights.delete("note-selection");
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
       pop.remove();

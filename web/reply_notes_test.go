@@ -2,6 +2,60 @@ package web
 
 import "testing"
 
+func TestReplyNotePopover(t *testing.T) {
+	t.Parallel()
+	script := composerDraftStubs +
+		cutJS(t, "20-input-menus-boot.js", "  function trackIME(", "  // Newline edit") +
+		cutJS(t, "19b-reply-notes.js", "  function bindNoteKeys(", "  function replyNoteMessage(") + `
+const window = {}, innerWidth = 390, innerHeight = 844, narrow = () => true;
+const CSS = { supports: () => true }, ICON_SEND_UP = "", prefs = { sendKey: () => "enter" };
+const rect = { left: 64, top: 300, bottom: 320, height: 20 }, range = { getBoundingClientRect: () => rect }, message = {};
+const block = { isConnected: true, getBoundingClientRect: () => ({ top: 256, bottom: 336, height: 80 }) };
+let resize, top = 50, bottom = 730, pop, input, add, saved;
+const scrollEl = { getBoundingClientRect: () => ({ top, bottom }) };
+class ResizeObserver { constructor(fn) { resize = fn; } observe() {} disconnect() {} }
+const document = { body: { append() {} }, createElement() {
+  input = Object.assign(mkInput(), { style: {}, setAttribute() {} });
+  add = { setAttribute() {} };
+  return pop = {
+    style: {}, setAttribute() {}, querySelector: s => s === "textarea" ? input : s === ".note-save" ? add : {},
+    showModal() { this.open = true; }, close() { this.open = false; this.onclose(); }, remove() {},
+    offsetWidth: 326, offsetHeight: 81, getBoundingClientRect: () => ({left:32, top:328, right:358, bottom:409}),
+  };
+} };
+const open = start => editReplyNote({start, match:"重复", quote:"重复"}, {range, rect, block, message, scrollEl},
+  (n, now) => { saved = [n.body, now]; });
+open(1);
+assert(add.disabled && pop.style.top === "344px", "an empty comment opens below the whole short paragraph");
+bottom = 360; resize();
+assert(parseFloat(pop.style.top) + pop.offsetHeight < block.getBoundingClientRect().top, "move above the paragraph when the keyboard shrinks the chat");
+top = 200; resize();
+assert(parseFloat(pop.style.top) + pop.offsetHeight < rect.top, "when the paragraph cannot fit, keep the selected line visible");
+top = 50;
+window.visualViewport = { height: 175 };
+pop.offsetHeight = 112;
+resize();
+assert(parseFloat(pop.style.top) + pop.offsetHeight <= 165 && parseFloat(input.style.maxHeight) <= 42,
+  "even if the chat is too short, the keyboard cannot cover the add button");
+delete window.visualViewport;
+input.value = "未写完"; input.oninput();
+pop.onclick({ target:pop, clientX:1, clientY:1 });
+assert(!saved && !pop.open, "dismissing the popover does not submit");
+open(17);
+assert(!input.value, "the same words at another offset have their own draft");
+pop.close();
+open(1);
+assert(input.value === "未写完" && !add.disabled, "selecting the passage again resumes the draft");
+add.onclick();
+assert(!pop.open && saved[0] === "未写完" && saved[1] === false, "the arrow adds to the composer without sending");
+open(1);
+assert(!input.value, "an added comment is no longer a pending draft");
+`
+	if out, err := runNodeScript(t, "", script); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 // A pending inline edit belongs to the same draft as its note. Even a programmatic
 // submit must not send the old comment while the user is changing it.
 func TestReplyNoteInlineEdit(t *testing.T) {
