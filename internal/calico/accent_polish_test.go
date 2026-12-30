@@ -89,11 +89,8 @@ assert.ok(
 for (const sel of [".count-pill.attn", ".count-pill.unread", ".super-jump .sj-badge", "#router-ctx.warn"]) {
   assert.ok(cssBlock(sel).includes("--attn"), sel + " must use --attn");
 }
-assert.ok(
-  cssBlock(".toast.attn").includes("var(--attn-solid)") && !cssBlock(".toast.attn").includes("#b45309"),
-  ".toast.attn must use --attn-solid token instead of hardcoded amber"
-);
-assert.ok(!cssSrc.includes("#9a4208; color: #fff"), "dark .toast.attn must not hardcode amber background");
+assert.ok(!/\.toast\.attn\s*\{/.test(cssSrc), "a warning toast wears the shared coat; its mark carries the tone");
+assert.ok(cssBlock(".toast-ic, .toast-act").includes("var(--attn)"), "a toast's mark and action must use --attn");
 
 // Dynamic oklab --attn-soft / --attn-line & dark --st-solid-* base repairs
 {
@@ -173,7 +170,7 @@ for (const sel of [
   ".file.err .fs",
   ".file button.retry",
   ".wd-todo-item.is-failed",
-  ".set-save-state.error",
+  ".toast.error .toast-ic",
   ".form-error",
   ".toolrun .errs",
   ".tm-rec-state.error",

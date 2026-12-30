@@ -1406,8 +1406,8 @@
         el.hidden = true;
         return;
       }
-      el.className = "set-save-state " + mode;
-      el.textContent = text;
+      el.className = "toast set-save-state " + mode;
+      el.innerHTML = (mode === "saving" ? "" : `<span class="toast-ic" aria-hidden="true">${mode === "saved" ? TOAST_OK : TOAST_WARN}</span>`) + `<span class="toast-msg">${esc(text)}</span>`;
       el.hidden = false;
       if (mode === "saved") {
         statusTimer = setTimeout(() => {
@@ -1514,7 +1514,7 @@
         __S.chpEnginesLoaded = false;
         __S.chpPendingModelName = "";
         renderTarget(true);
-        setStatus("saved", tx("common.savedCheck", "✓ 已保存"));
+        setStatus("saved", tx("common.saved", "已保存"));
         if (routerChanged && __S.sup.router?.alive) {
           toast(tx("set.savedAutoHandover", "配置已保存，本轮空闲后自动无感生效"));
         }

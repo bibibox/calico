@@ -1157,7 +1157,7 @@
     if (!projUndoBar) return;
     clearTimeout(projOwner.undoTimer);
     projOwner.undo = undo;
-    projUndoBar.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button" class="btn small" data-undo>${esc(tx("projects.dirUndo", "撤销"))}</button>` : "");
+    projUndoBar.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button" class="toast-act" data-undo>${esc(tx("projects.dirUndo", "撤销"))}</button>` : "");
     if (!projUndoBar.matches?.(":popover-open")) projUndoBar.showPopover();
     projOwner.undoTimer = setTimeout(projUndoHide, undo ? 6000 : 2500);
   }

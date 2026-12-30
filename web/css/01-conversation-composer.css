@@ -5102,7 +5102,7 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
 .chat-delete p { margin-top: 13px; }
 
 /* Single-line 5-second undo bar for main-chat message deletion (opacity-only motion). It wears the toast's
-   floating pill: 13px text, then 撤销 past a hairline rule; the shared float shadow replaces the old flat look. */
+   floating pill: 13px text, then 撤销 (.toast-act) past a hairline rule; the shared float shadow replaces the old flat look. */
 .chat-undo-bar {
   position: absolute;
   left: max(12px, env(safe-area-inset-left, 0px), var(--comp-pl, 0px));
@@ -5144,32 +5144,6 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-undo-bar .cub-undo {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  margin-left: 3px;
-  padding: 0 0 0 12px;
-  border: 0;
-  border-left: 1px solid var(--float-rule, var(--line-2));
-  border-radius: 0;
-  background: transparent;
-  color: var(--float-act, inherit);
-  font: inherit;
-  font-weight: 560;
-  white-space: nowrap;
-  cursor: pointer;
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: opacity 120ms ease;
-}
-/* The hit area keeps the old 28px button's reach past the text. */
-.chat-undo-bar .cub-undo::after { content: ""; position: absolute; inset: -5px -6px -5px 0; }
-.chat-undo-bar .cub-undo:hover { text-decoration: underline; text-underline-offset: 3px; }
-.chat-undo-bar .cub-undo:active { opacity: .76; }
-.chat-undo-bar .cub-undo:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 :root[data-theme="dark"] .chat-undo-bar {
   background: var(--float-bg, var(--bg-2));
   border-color: var(--float-line, var(--line-2));
@@ -5191,10 +5165,9 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
 }
 @media (pointer: coarse) {
   .chat-undo-bar { min-block-size: 42px; }
-  .chat-undo-bar .cub-undo::after { inset: -11px -12px -11px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-undo-bar, .chat-undo-bar .cub-undo { transition: none; }
+  .chat-undo-bar { transition: none; }
 }
 @media (forced-colors: active) {
   .chat-undo-bar {
@@ -5202,13 +5175,6 @@ dialog.ask-user { box-sizing: border-box; width: min(420px, 92vw); max-height: 9
     background: Canvas;
     color: CanvasText;
   }
-  .chat-undo-bar .cub-undo {
-    padding: 0 8px;
-    border: 1px solid ButtonBorder;
-    background: ButtonFace;
-    color: ButtonText;
-  }
-  .chat-undo-bar .cub-undo:focus-visible { outline-color: Highlight; }
 }
 
 /* Grounding Hint: restrained neutral source note for unverified Calico replies with

@@ -412,7 +412,7 @@ func TestQueuedUpdateAndAutoUpdateUIContracts(t *testing.T) {
   assert.equal(h.getReloaded(), 0, "preserve the mounted composer on reconnect");
   assert.equal(draft.value, "work in progress");
   assert.equal(h.ctx.localStorage.getItem("calico.authToken"), "test-browser-session");
-  assert.match(h.getUpdateBar()?.textContent || "", /刷新/, "new assets are available after a deferred restart");
+  assert.match(h.getUpdateBar()?.innerHTML || "", /刷新/, "new assets are available after a deferred restart");
 
   // C4. Confirm the target after a normal receipt, a lost response, or a 502.
   for (const [response, overlay] of [[200, ""], ["network", ""], [502, ""], [200, "dialog"], [200, "drawer"]]) {
@@ -488,7 +488,7 @@ func TestQueuedUpdateAndAutoUpdateUIContracts(t *testing.T) {
     assert.equal(automatic.ctx.__test.updateFlow.phase, "idle", signal);
     assert.equal(automatic.getReloaded(), 0, signal);
     assert.equal(automatic.toasts.length, 0, signal);
-    if (signal !== "timeout") assert.match(automatic.getUpdateBar()?.textContent || "", /reload/i, signal);
+    if (signal !== "timeout") assert.match(automatic.getUpdateBar()?.innerHTML || "", /reload/i, signal);
   }
 
   console.log("ALL_QUEUED_UPDATE_AND_AUTO_UPDATE_UI_CONTRACTS_OK");

@@ -2830,20 +2830,12 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 .settings .router-pending-bar.is-handover {
   border-color: var(--line);
 }
-.set-save-state {
+/* A toast (the look: 03) of the settings form's own, at the bottom. */
+.toast.set-save-state {
   position: fixed; left: 50%; bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
   transform: translateX(-50%); z-index: var(--z-modal); pointer-events: none;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 13px; border-radius: 999px;
-  border: 1px solid var(--line-2); background: color-mix(in srgb, var(--bg) 96%, transparent);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  box-shadow: var(--shadow); font-size: 12px; font-weight: 500; color: var(--fg-2);
-  white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
-  animation: toast-in .16s ease-out;
+  width: max-content; max-width: calc(100vw - 32px);
 }
-.set-save-state.saving { color: var(--fg-2); }
-.set-save-state.saved { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 34%, var(--line-2)); }
-.set-save-state.error { color: var(--danger-fg); border-color: color-mix(in oklab, var(--danger-fg) 42%, var(--line-2)); }
 .inbox-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 12px; margin-bottom: 12px;
@@ -2983,7 +2975,7 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 .proj-owner-menu button:disabled { background: transparent; color: var(--fg-3); cursor: default; }
 .proj-owner-menu p { margin: 0; padding: 5px 10px 3px; font-size: 11.5px; color: var(--fg-3); }
 .proj-owner-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
-/* Undo bars share the toast's pill: 13px text, then 撤销 past a hairline rule. */
+/* Undo bars share the toast's pill and its action (.toast-act). */
 .proj-undo {
   position: fixed; inset: auto auto 24px 50%; transform: translateX(-50%); margin: 0;
   display: none; align-items: center; gap: 9px; max-width: calc(100vw - 32px); padding: 11px 15px;
@@ -2992,11 +2984,4 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 }
 .proj-undo:popover-open { display: flex; }
 .proj-undo > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.proj-undo .btn {
-  height: auto; margin-left: 3px; padding: 0 0 0 12px; border: 0; border-left: 1px solid var(--float-rule, var(--line-2)); border-radius: 0;
-  background: transparent; color: var(--float-act, inherit); font: inherit; font-weight: 560;
-}
-.proj-undo .btn:hover { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
-.proj-undo .btn:active { transform: none; }
-.proj-undo .btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; box-shadow: none; }
 

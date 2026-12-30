@@ -1014,8 +1014,8 @@
     if (webBuild === null) { webBuild = v; return; }
     if (v === webBuild || updateFlow.phase === "restarting" || document.getElementById("update-bar")) return;
     const bar = document.createElement("button");
-    bar.id = "update-bar"; bar.type = "button";
-    bar.textContent = tx("common.updateReload", "Calico 有新版本，点这里刷新");
+    bar.id = "update-bar"; bar.type = "button"; bar.className = "toast";
+    bar.innerHTML = `<span class="toast-msg">${esc(tx("common.updateReady", "Calico 有新版本"))}</span><span class="toast-act">${esc(tx("common.reload", "刷新"))}</span>`;
     bar.onclick = () => reloadForUpdate();
     document.body.append(bar);
   }
@@ -2856,6 +2856,8 @@
       return false;
     });
   }
+  const toastIcon = (d) => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0Z${d}"/></svg>`;
+  const TOAST_OK = toastIcon("m-14 0 3 3 5-6"), TOAST_WARN = toastIcon("M12 7.2v5.6M12 16.4h.01");
   function toast(msg, kind = "", opts = null) {
     const text = String(msg ?? "");
     const host = $("#toasts");
@@ -2881,8 +2883,8 @@
     // kind "ok": a done copy checks itself off and goes on its own, so it carries no close button.
     const isOk = kind === "ok";
     let ic = null, act = null, closeBtn = null, ran = false;
-    // opts.icon: an inline SVG ahead of the text, for an action with its own mark (提前下班's moon); "ok" brings its check.
-    const icon = opts?.icon || (isOk ? '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0Z m-14 0 3 3 5-6"/></svg>' : "");
+    // opts.icon: an inline SVG ahead of the text, for an action with its own mark (提前下班's moon); "ok" and "attn" bring theirs.
+    const icon = opts?.icon || (isOk ? TOAST_OK : kind === "attn" ? TOAST_WARN : "");
     if (icon) {
       ic = document.createElement("span");
       ic.className = "toast-ic";

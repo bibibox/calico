@@ -4600,7 +4600,7 @@
         stripThreadMarkdownLine, superWorkingPoolSig, supportsTopLayerExit, syncCoatPickerUI, syncDevModeUI,
         syncDispatchBarSwitchUI, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
         syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES, THINKING_PHRASE_PACKS, tilde,
-        tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen, title, toast, trackIME,
+        tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen, title, toast, TOAST_OK, TOAST_WARN, trackIME,
         triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow, updateQueuedLabel, updateQueuedNoteText,
         validateDelegateDecisionLabel, viewScroller, waitForNodesReconnect, when, workerDisplayName, workerLabelOf,
         workerStatus,

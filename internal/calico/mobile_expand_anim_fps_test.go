@@ -80,7 +80,7 @@ const appSrc = bundle.readWebAppJS();
 
   // 1g) Mobile notebook flattens .np-fold grids & kills remaining mobile backdrop-filter
   assert.ok(src.includes(".notepane .np-fold,\n  .notepane.is-expanded .np-fold { display: block;"), name + " mobile/tablet notebook must flatten .np-fold to display: block");
-  assert.ok(src.includes(".rv-head, .set-save-state { backdrop-filter: none; -webkit-backdrop-filter: none; }"), name + " mobile must disable backdrop-filter on .rv-head and .set-save-state");
+  assert.ok(src.includes(".rv-head { backdrop-filter: none; -webkit-backdrop-filter: none; }"), name + " mobile must disable backdrop-filter on .rv-head");
 
   // 1h) Bounded #super-thread sliding window must NEVER apply content-visibility: auto
   // (avoids intrinsic-size collapse/jitter during search jumps while retaining contain: layout style

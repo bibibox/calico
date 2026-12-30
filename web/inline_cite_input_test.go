@@ -1592,7 +1592,7 @@ section6.then(async () => {
   await tick();
   assert.equal(btn("fresh").disabled, false, "a refused clock-out leaves the button usable");
   assert.equal(toasts()[0]?.querySelector(".toast-msg").textContent, "没能提前下班，倒计时已变化");
-  assert.equal(lead(toasts()[0]), "toast-msg:", "a refused one is a plain warning, no moon");
+  assert.equal(lead(toasts()[0]), "toast-ic:", "a refused one leads with the plain warning mark, no moon");
 
   const offers = () => toasts().filter((t) => t.querySelector(".toast-act")).length;
   replies = [reply(200, { ok: true, early: "2026-12-14T03:50:06.000000003Z" }), reply(200, { ok: true, early: "2026-12-14T03:50:08.000000004Z" })];

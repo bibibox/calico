@@ -18,24 +18,7 @@
   background: var(--float-bg, var(--fg)); color: var(--float-fg, var(--bg)); box-shadow: var(--float-shadow, var(--shadow));
   overflow-wrap: anywhere; animation: toast-in .18s ease-out;
 }
-/* A warning keeps its solid tone; its icon, action, rule and close share the body's on-solid ink so they stay legible on it. */
-.toast.attn {
-  background: var(--attn-solid); color: var(--on-attn-solid); --float-act: var(--on-attn-solid);
-  --float-muted: color-mix(in srgb, var(--on-attn-solid) 78%, transparent); --float-rule: color-mix(in srgb, var(--on-attn-solid) 32%, transparent);
-}
-:root[data-theme="dark"] .toast.attn { border: 1px solid var(--attn-line); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .toast.attn { border: 1px solid var(--attn-line); }
-}
 .toast-msg { flex: 1 1 auto; min-width: 0; }
-.toast-act {
-  flex: none; border: 0; border-radius: 6px; padding: 2px 8px; margin: -2px 0;
-  background: color-mix(in srgb, currentColor 16%, transparent); color: currentColor;
-  font: 500 12px/1.45 var(--sans); white-space: nowrap; cursor: pointer;
-  transition: background-color .12s ease;
-}
-.toast-act:hover { background: color-mix(in srgb, currentColor 26%, transparent); }
-.toast-act:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 /* A 13px mark; its ::before keeps the old 20px+ hit area and carries the hover tint. */
 .toast-x {
   position: relative; flex: none; display: inline-grid; place-items: center;
@@ -51,15 +34,21 @@
 .toast-ic { display: flex; align-items: center; height: 1lh; }
 .toast-ic svg { width: 16px; height: 16px; stroke-width: 1.7; }
 /* A done copy: a green circled check, no close. Other coats lift their ok ink off the inverted toast. */
-.toast.ok .toast-ic { color: var(--float-ok, color-mix(in oklab, var(--ok-fg) 45%, var(--bg))); }
-.toast.ok .toast-ic svg { width: 17px; height: 17px; }
-/* An action (撤销) sits past a hairline rule, as do the undo bars. */
+.toast:is(.ok, .saved) .toast-ic { color: var(--float-ok, color-mix(in oklab, var(--ok-fg) 45%, var(--bg))); }
+.toast:is(.ok, .saved) .toast-ic svg { width: 17px; height: 17px; }
+.toast.error .toast-ic { color: var(--float-trash, color-mix(in oklab, var(--danger-fg) 45%, var(--bg))); }
+/* An action (查看, 撤销) sits past a hairline rule, in toasts, the undo bars and the update bar alike. Pointed at, a soft
+   tint comes up behind its words; nothing moves. */
 .toast-act {
-  margin: 0 0 0 3px; padding: 0 0 0 12px; border: 0; border-left: 1px solid var(--float-rule, color-mix(in srgb, currentColor 22%, transparent)); border-radius: 0;
-  background: transparent; font: inherit; font-weight: 560; cursor: pointer;
+  position: relative; isolation: isolate; margin: 0 0 0 4px; padding: 0 0 0 14px; border: 0; border-left: 1px solid var(--float-rule, color-mix(in srgb, currentColor 22%, transparent));
+  background: none; font: inherit; font-weight: 560; white-space: nowrap; cursor: pointer;
 }
-.toast-act:hover { text-decoration: underline; text-underline-offset: 3px; }
-.toast-act:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.toast-act::before { content: ""; position: absolute; z-index: -1; inset: -4px -8px -4px 6px; border-radius: 7px; transition: background-color .12s ease; }
+#update-bar:hover .toast-act::before, .toast-act:hover::before { background: color-mix(in srgb, currentColor 13%, transparent); }
+.toast-act:active::before { background: color-mix(in srgb, currentColor 22%, transparent); }
+.toast-act:focus-visible { outline: none; }
+.toast-act:focus-visible::before { outline: 2px solid currentColor; }
+:is(.proj-undo, .chat-undo-bar) .toast-act { color: var(--float-act, inherit); }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes toast-in { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 760px) {
@@ -71,6 +60,7 @@
 }
 @media (pointer: coarse) {
   .toast-x::before { inset: -7px; }
+  .toast-act::after { content: ""; position: absolute; inset: -12px -6px -12px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .toasts[popover] { transition: none; }
@@ -98,8 +88,7 @@
     body.show-main .main { content-visibility: visible; visibility: visible; pointer-events: auto; }
   }
   .rv-head { background: var(--bg); }
-  .rv-head, .set-save-state { backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .set-save-state { background: var(--bg); }
+  .rv-head { backdrop-filter: none; -webkit-backdrop-filter: none; }
   .back { display: inline-grid; }
   .d-head { padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px)); gap: 8px; }
   .seg button { padding: 0 9px; }
@@ -2676,7 +2665,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .more-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 35%, transparent); outline-offset: 1px; }
 
 /* a newer web app is on the hub */
-#update-bar { position: fixed; z-index: var(--z-update-bar); left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); border: 1px solid var(--float-line, transparent); border-radius: 999px; padding: 7px 15px; background: var(--float-bg, var(--fg)); color: var(--float-fg, var(--bg)); font-size: 13px; box-shadow: var(--shadow-sm, 0 2px 8px rgba(0,0,0,.15)); animation: toast-in .18s ease-out; }
+#update-bar { position: fixed; z-index: var(--z-update-bar); left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); }
 
 /* a desktop/terminal session that is still running, at the end of its thread */
 .working-row { display: flex; align-items: center; gap: 8px; margin-top: -12px; padding: 0 max(20px, calc((100% - var(--col)) / 2)) 24px; font-size: 13px; color: var(--fg-3); }
