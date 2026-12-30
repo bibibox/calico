@@ -148,14 +148,12 @@
   <aside class="side is-plan-a">
     <div class="side-full" id="side-full">
       <header class="side-head">
-        <div class="main-chat">
-          <a class="nav-calico" id="nav-calico" href="#/calico" data-i18n-title="side.brandHome" title="回到 Calico 主会话">
-            <span class="nav-ico"><img src="/icon.svg" alt=""></span>
-            <span class="name">Calico</span>
-            <span class="nav-st"><span class="dot" id="nav-calico-dot" aria-hidden="true"><calico-purr></calico-purr></span><span id="nav-calico-sub"></span></span>
-          </a>
-          <button type="button" class="count-pill unread" id="nav-pending" aria-haspopup="dialog" aria-controls="global-pending" hidden></button>
-        </div>
+        <a class="nav-calico" id="nav-calico" href="#/calico" data-i18n-title="side.brandHome" title="回到 Calico 主会话">
+          <span class="nav-ico"><img src="/icon.svg" alt=""></span>
+          <span class="name">Calico</span>
+          <span id="nav-pending" role="img" hidden></span>
+          <span class="nav-st"><span class="dot" id="nav-calico-dot" aria-hidden="true"><calico-purr></calico-purr></span><span id="nav-calico-sub"></span></span>
+        </a>
         <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
           <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
           <span class="hub-trig-lbl" id="hub-switch-lbl"></span>
@@ -301,15 +299,13 @@
         <span id="gp-total"></span>
         <button type="button" class="icon-btn" id="gp-next" aria-keyshortcuts="ArrowRight" data-i18n-aria="gp.next" aria-label="下一件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
-      <button type="button" id="gp-read" data-i18n="side.readAll" hidden>全部已读</button>
       <button type="button" class="icon-btn" id="gp-close" data-i18n-aria="common.close" aria-label="关闭" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div id="gp-body">
       <div id="gp-list"></div>
-      <section id="gp-unread" hidden></section>
     </div>
     <div id="gp-status" role="status"></div>
-    <footer id="gp-foot" hidden>
+    <footer id="gp-foot">
       <details class="gp-context" id="gp-context" hidden><summary data-i18n="gp.context">查看上下文</summary><div></div></details>
       <button type="button" id="gp-source" data-i18n="gp.source">查看原会话</button>
     </footer>

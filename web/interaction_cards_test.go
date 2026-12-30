@@ -231,11 +231,11 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   const modal = {open:true, contains:el => el === draft, close(){ this.open = false; }};
   const redraw = {
     tx, esc, SIDE_PAGE:false, document:{activeElement:draft}, globalPendingOpen:"old", globalPendingPage:0,
-    globalPendingOrder:[], globalPendingUnread:false, globalPendingPicks:new Map(), globalPendingHold:0, globalPendingDone:false,
-    mainUnreadIds:() => unread, renderMainUnread(ids) { redraw.listed = ids; }, globalAskDrafts:new Map(), globalPendingItems:() => queued, globalPendingKey:() => "new",
+    globalPendingOrder:[], globalPendingPicks:new Map(), globalPendingHold:0, globalPendingDone:false,
+    globalAskDrafts:new Map(), globalPendingItems:() => queued, globalPendingKey:() => "new",
     $:id => id === "#global-pending" ? modal : els[id] ||= {classList:{toggle(k, on){ this[k] = on; }}, setAttribute(){}}, setText(el, t){ el.text = t; }
   };
-  let queued = [{type:"answer", p:{id:"e"}}], unread = [];
+  let queued = [{type:"answer", p:{id:"e"}}];
   const els = {};
   const otherSession = load(redraw, ["syncGlobalPending", "globalPendingIndex", "globalPendingId", "orderGlobalPending", "isEditableActiveElement"]);
   otherSession.syncGlobalPending();
@@ -267,7 +267,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   otherSession.syncGlobalPending();
   assert.equal(ticked.on, true);
 
-  // The sheet leaves with its last request, unread or not. The bubble has a last word only for an answer given here.
+  // The sheet leaves with its last request. The bubble has a last word only for an answer given here.
   const bubble = els["#gp-button"], leave = (pick) => {
     Object.assign(redraw, { globalPendingPicks:new Map(pick && [[pick, ""]]), globalPendingDone:false });
     modal.open = true;
@@ -275,7 +275,6 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
     otherSession.syncGlobalPending();
     return [modal.open, bubble.hidden, bubble.disabled];
   };
-  unread = ["u"];
   assert.deepEqual(leave(null), [false, true, true], "answered elsewhere: gone at once");
   assert.deepEqual(leave("other"), [false, true, true]);
   bubble.offsetParent = null;
@@ -293,16 +292,6 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   otherSession.syncGlobalPending();
   assert.equal(bubble.disabled, false, "nothing moves while an answer's tick shows");
   redraw.globalPendingHold = 0;
-  // The unread list is a sheet of its own: no requests in it, and gone once all is read.
-  queued = [{type:"answer", p:{id:"e"}}];
-  Object.assign(redraw, { globalPendingUnread:true, globalPendingPicks:new Map() });
-  modal.open = true;
-  otherSession.syncGlobalPending();
-  assert.deepEqual([modal.open, els["#gp-foot"].hidden, els["#gp-read"].hidden, redraw.listed], [true, true, false, ["u"]]);
-  assert.match(els["#gp-info"].html, /主对话未读 · 1/);
-  unread = [];
-  otherSession.syncGlobalPending();
-  assert.equal(modal.open, false);
   const missing = G.globalPendingHeader({ ...rows[0], v:null, pane:"w@other" });
   assert.match(missing, /w@other/);
   assert.doesNotMatch(missing, /Calico|本机/);
@@ -366,7 +355,7 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   gc.document = {};
   gc.performance = {now:() => 800};
   Object.assign(gc, { globalAskDrafts:new Map(), globalPendingReadyAt:0, globalPendingHold:0, globalPendingPicks:new Map(), clearTimeout() {}, setTimeout(fn) { timers.push(fn); return 1; } });
-  gc.$ = (id) => ({get open() { return sheet.open; }, style:{setProperty() {}}, showModal() {}, addEventListener(k, fn) {
+  gc.$ = (id) => ({get open() { return sheet.open; }, style:{setProperty() {}}, showModal() { sheet.shown = true; }, addEventListener(k, fn) {
     listeners[id === "#gp-list" ? k : id + k] = fn;
   }});
   gc.syncGlobalPending = (step) => step && steps.push(step);
@@ -486,17 +475,16 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   await click(option);
   assert.deepEqual([option.ticked, gc.globalPendingPicks.has(row._sideKey), gc.globalPendingHold], [false, false, 0]);
 
-  // The unread count opens the unread list, the bubble the queue, the rail whichever there is.
   Object.assign(gc, { patchKeyedList() {}, globalPendingDone:true });
   listeners["#gp-buttonanimationend"]();
   assert.equal(gc.globalPendingDone, false, "the bubble's last word ends with its fold");
-  const lists = (id) => { listeners[id + "click"]({ currentTarget:{ id:id.slice(1), getBoundingClientRect:() => ({ bottom:0 }) } }); return gc.globalPendingUnread; };
-  assert.deepEqual(["#nav-pending", "#gp-button", "#gp-rail"].map(lists), [true, false, false]);
-  gc.activeTodo = () => [];
-  gc.state.agents = [];
-  assert.equal(lists("#gp-rail"), true);
-  gc.activeTodo = () => [entry];
-  gc.state.agents = [worker, qPane];
+  // The bubble and the rail's button each open the queue from its start.
+  for (const id of ["gp-button", "gp-rail"]) {
+    Object.assign(gc, { globalPendingOpen:"old", globalPendingPage:2 });
+    sheet.shown = false;
+    listeners["#" + id + "click"]({ currentTarget:{ id, getBoundingClientRect:() => ({ bottom:0 }) } });
+    assert.deepEqual([sheet.shown, gc.globalPendingOpen, gc.globalPendingPage], [true, null, 0]);
+  }
 
   // A queue's single ordinary question sends on a fresh click only. The
   // composer's previous selection and a custom answer both stay drafts.

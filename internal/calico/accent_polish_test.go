@@ -86,7 +86,7 @@ assert.ok(
 );
 
 // True attention anchors use --attn cleanly
-for (const sel of [".count-pill.attn", ".count-pill.unread", ".super-jump .sj-badge", "#router-ctx.warn"]) {
+for (const sel of [".count-pill.attn", ".super-jump .sj-badge", "#router-ctx.warn"]) {
   assert.ok(cssBlock(sel).includes("--attn"), sel + " must use --attn");
 }
 assert.ok(!/\.toast\.attn\s*\{/.test(cssSrc), "a warning toast wears the shared coat; its mark carries the tone");

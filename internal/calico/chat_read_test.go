@@ -990,11 +990,11 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(getEl("#super-jump").getAttribute("aria-label"), "跳到未读开头，105 条未读", "stage 1 aria-label preserves exact 105 unread count");
   assert.equal(getEl("#super-jump").title, "跳到未读开头，105 条未读", "stage 1 title preserves exact 105 unread count");
 
-  // 11) Unread and actionable entries share a dialog, with distinct triggers on every view.
-  assert.ok(cssSrc.includes(".count-pill.unread"), "CSS must define subtle .count-pill.unread style");
+  // 11) The unread count is part of the way into the main chat on every view; the bubble and the rail's button hold
+  // only what needs an answer.
   const np = getEl("#nav-pending"), bubble = getEl("#gp-button");
   const index = fs.readFileSync(path.resolve(process.argv[1], "web/index.html"), "utf8");
-  assert.match(index, /<button [^>]*class="count-pill unread" id="nav-pending"[^>]*aria-controls="global-pending"/);
+  assert.match(index, /<a [^>]*id="nav-calico" href="#\/calico"(?:(?!<\/a>)[^])*<span id="nav-pending"/);
   serverLastRead = "e4";
   T.resetReadState("", "");
   T.setView("calico");
@@ -1055,8 +1055,9 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(np.hidden, false, "ordinary unread still shown");
   assert.equal(np.textContent, "1", "pending e2 excluded from unread count");
   assert.equal(np.title, "1 条未读");
-  assert.equal(getEl("#gp-rail").getAttribute("aria-label"), "待处理 · 1 项确认 · 1 条未读");
-  assert.equal(getEl("#gp-badge").textContent, "2", "collapsed rail counts each row once");
+  assert.equal(getEl("#rail-calico").getAttribute("aria-description"), "1 条未读", "the collapsed rail's dot in words");
+  assert.equal(getEl("#gp-rail").getAttribute("aria-label"), "待处理 · 1 项确认");
+  assert.equal(getEl("#gp-badge").textContent, "1", "the collapsed rail counts what needs an answer");
   assert.deepEqual(titleBadge(), ["(2) Calico", 2], "e2, unread and pending, counts once; e3 with it");
   T.commitChatRead("e3", { immediate: true });
   assert.deepEqual(titleBadge(), ["(1) Calico", 1], "a read moves it at once; e2, seen but not settled, stays");
@@ -1065,6 +1066,7 @@ const mkEntry = (n, role, text, extra = {}) => ({
   T.setSup({ router: { status: "idle" }, entries: manyEntries, workers: [], pending: [], pinned: [], last_read_entry_id: "e12" });
   T.renderSide();
   assert.equal(np.hidden, true, "advancing server last_read_entry_id clears sidebar unread pill");
+  assert.equal(getEl("#rail-calico").getAttribute("aria-description"), "");
   assert.deepEqual(titleBadge(), ["Calico", 0], "nothing left: plain title, badge cleared");
   doc.title = "a.md · Calico";
   T.setView("file");

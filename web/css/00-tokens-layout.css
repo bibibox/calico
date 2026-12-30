@@ -1766,13 +1766,6 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   color: var(--attn);
   box-shadow: inset 0 0 0 1px var(--attn-line);
 }
-.count-pill.unread {
-  background: color-mix(in oklab, var(--attn) 10%, var(--bg));
-  color: var(--attn);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--attn) 30%, transparent);
-}
-.nav-item:hover .count-pill.unread { background: color-mix(in oklab, var(--attn) 14%, var(--bg)); }
 
 .side-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; touch-action: pan-y; scroll-padding-top: 8px; scroll-padding-bottom: 16px; padding: 0 8px 16px; border-top: 1px solid var(--line); margin-top: 4px; contain: layout style; }
 .group { margin-top: 14px; }

@@ -121,9 +121,8 @@
   }
 
   let globalPendingOpen = null, globalPendingPage = 0, globalPendingReadyAt = 0, globalPendingOrder = [];
-  // Unread: the sheet lists the main chat's unread instead of the queue. Hold: the timer
-  // while an answer's tick shows. Done: the bubble says all is done.
-  let globalPendingUnread = false, globalPendingHold = 0, globalPendingDone = false;
+  // Hold: the timer while an answer's tick shows. Done: the bubble says all is done.
+  let globalPendingHold = 0, globalPendingDone = false;
   // The answers given here to requests still in the queue: key -> its button ("" for words).
   const globalPendingPicks = new Map();
   const globalAskDrafts = new Map();
@@ -138,19 +137,11 @@
   function resetGlobalPending() {
     const dlg = $("#global-pending");
     if (dlg?.open) dlg.close?.();
-    for (const id of ["#gp-list", "#gp-unread"]) patchKeyedList($(id), []);
+    patchKeyedList($("#gp-list"), []);
     globalAskDrafts.clear();
     resetPaneQuestions();
   }
-  function renderMainUnread(ids) {
-    const host = $("#gp-unread");
-    host.hidden = !ids.length;
-    projPatch(host, ids.map((id) => {
-      const text = markdownToChatPlainText(findChatEntryById(id)?.text || "").trim() || tx("topic.mainAnchor", "主对话");
-      return [id, `<button type="button" data-gp-entry="${esc(id)}"><span class="dot unread-done"></span><span>${esc(text.slice(0, 160))}</span></button>`];
-    }));
-  }
-  function syncGlobalPending(step = 0, unread = mainUnreadIds()) {
+  function syncGlobalPending(step = 0) {
     const btn = $("#gp-button"), dlg = $("#global-pending");
     if (!btn || !dlg || SIDE_PAGE || typeof SPLIT_PAGE !== "undefined" && SPLIT_PAGE || globalPendingHold) return;
     const items = globalPendingItems(), n = items.length;
@@ -163,7 +154,7 @@
     const counts = [approvals && tx("gp.approvals", "{n} 项审批", { n: approvals }), questions && tx("gp.questions", "{n} 个问题", { n: questions }),
       checks && tx("gp.checks", "{n} 项确认", { n: checks })].filter(Boolean).join(" · ");
     // Only the last answer given in the sheet is worth a word, and only where the bubble shows.
-    globalPendingDone = !n && (globalPendingDone || dlg.open && !globalPendingUnread && btn.offsetParent !== null
+    globalPendingDone = !n && (globalPendingDone || dlg.open && btn.offsetParent !== null
       && globalPendingPicks.has(globalPendingOpen));
     btn.hidden = !n && !globalPendingDone;
     btn.disabled = !n;
@@ -171,27 +162,19 @@
     btn.classList.toggle("has-items", n > 0);
     setText($("#gp-summary"), summary);
     const rail = $("#gp-rail");
-    rail.hidden = !n && !unread.length;
+    rail.hidden = !n;
     rail.classList.toggle("has-items", n > 0);
-    btn.title = [name, counts || summary].join(" · ");
-    rail.title = [n && btn.title, unread.length && tx("side.unreadCount", "{n} 条未读", { n: unread.length })].filter(Boolean).join(" · ");
+    rail.title = btn.title = [name, counts || summary].join(" · ");
     rail.setAttribute("aria-label", rail.title);
-    setText($("#gp-badge"), String(n + unread.length || ""));
-    if (dlg.open && !(globalPendingUnread ? unread.length : n)) return dlg.close?.();
+    setText($("#gp-badge"), String(n || ""));
+    if (dlg.open && !n) return dlg.close?.();
     if (!dlg.open && !globalAskDrafts.size) return;
-    if (dlg.open && !globalPendingUnread) orderGlobalPending(items);
+    if (dlg.open) orderGlobalPending(items);
     const keys = items.map(globalPendingKey);
     for (const kept of [globalAskDrafts, globalPendingPicks]) for (const key of kept.keys()) if (!keys.includes(key)) kept.delete(key);
     if (!dlg.open) return;
     const list = $("#gp-list"), context = $("#gp-context");
-    $("#gp-read").hidden = !globalPendingUnread;
-    $("#gp-nav").hidden = globalPendingUnread || n < 2;
-    $("#gp-foot").hidden = globalPendingUnread;
-    renderMainUnread(globalPendingUnread ? unread : []);
-    if (globalPendingUnread) {
-      setHTML($("#gp-info"), `<div><strong>${esc(tx("side.mainUnread", "主对话未读"))} · ${unread.length}</strong></div>`);
-      return;
-    }
+    $("#gp-nav").hidden = n < 2;
     const index = globalPendingIndex(keys, globalPendingOpen, globalPendingPage, step);
     const item = items[index], key = keys[index];
     const active = document.activeElement;
@@ -286,7 +269,6 @@
       globalPendingOrder = [];
       globalPendingPicks.clear();
       setText($("#gp-status"), "");
-      globalPendingUnread = e.currentTarget.id === "nav-pending" || !globalPendingItems().length;
       patchKeyedList(list, []);
       const anchor = e.currentTarget.getBoundingClientRect();
       dlg.style.setProperty("--gp-top", (e.currentTarget.id === "gp-rail" ? 16 : anchor.bottom + 8) + "px");
@@ -300,17 +282,8 @@
     };
     $("#gp-button").addEventListener("click", open);
     $("#gp-rail").addEventListener("click", open);
-    $("#nav-pending").addEventListener("click", open);
     // The bubble's last word has folded away, or its sidebar has.
     for (const end of ["animationend", "animationcancel"]) $("#gp-button").addEventListener(end, () => { globalPendingDone = false; syncGlobalPending(); });
-    $("#gp-read").addEventListener("click", () => { markAllTopicsRead(); syncGlobalPending(); });
-    $("#gp-unread").addEventListener("click", (e) => {
-      const id = e.target.closest("[data-gp-entry]")?.dataset.gpEntry;
-      if (!id) return;
-      dlg.close();
-      markTopicReadByEntryId(id);
-      openGlobalSource({ p: { id } });
-    });
     $("#gp-source").addEventListener("click", () => {
       const item = globalPendingItems().find((i) => globalPendingKey(i) === globalPendingOpen);
       if (!item) return syncGlobalPending();

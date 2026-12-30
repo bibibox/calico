@@ -101,7 +101,6 @@
   #prefs-tabs button:nth-child(-n+3) { flex-basis: 30%; }
   .tabs button { min-height: 36px; }
   #side-toggle-btn { display: none; }
-  #nav-pending { min-width: 24px; line-height: 24px; }
   #worker-group, #proj-side-head { padding-top: 0; }
   #proj-side-head .proj-search input { font-size: 16px; }
   #proj-side-head .ps-pins { max-height: 21dvh; }

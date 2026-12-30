@@ -240,7 +240,7 @@
   }
   function syncNavPendingBadge() {
     const unread = mainUnreadIds();
-    if (typeof syncGlobalPending === "function") syncGlobalPending(0, unread);
+    if (typeof syncGlobalPending === "function") syncGlobalPending();
     const totalPending = unifiedPendingCount();
     syncDocTitleAndBadge(unread);
     if (typeof syncNotebookPendingIndicators === "function") syncNotebookPendingIndicators(totalPending, todoAskPanes().size);
@@ -250,7 +250,11 @@
     np.hidden = !n;
     setText(np, n > 99 ? "99+" : n ? String(n) : "");
     const label = tx("side.unreadCount", "{n} 条未读", { n });
-    if (np.title !== label) { np.title = label; np.setAttribute("aria-label", label); }
+    if (np.title !== label) {
+      np.title = label;
+      np.setAttribute("aria-label", label);
+      $("#rail-calico")?.setAttribute("aria-description", n ? label : ""); // its dot alone says nothing aloud
+    }
     const dot = $("#rail-calico-dot");
     if (dot) dot.hidden = !n && !totalPending;
   }
