@@ -820,6 +820,12 @@
     }
     return { name, effort: finalEffort };
   }
+  // A Claude Code session keeps its Magpie on the model ID (magpie_engines.go). Its agent kind stays "claude".
+  const MAGPIE_SOURCE_RE = /@([a-z0-9][a-z0-9-]*-[0-9a-f]{10})$/;
+  function modelCatalogKind(kind, model) {
+    const source = kind === "claude" && MAGPIE_SOURCE_RE.exec(model)?.[1];
+    return source ? "claude-" + source : kind;
+  }
   function friendlyModelDisplay(rawModelId, opts = {}) {
     const rawId = String(rawModelId || "").trim();
     const keepEffortInName = !!opts.keepEffortInName;
@@ -842,7 +848,7 @@
         return { name: cleaned.name, effort: cleaned.effort, rawId, fromCatalog: false };
       }
     }
-    const bare = rawId.replace(/@[a-z0-9][a-z0-9-]*-[0-9a-f]{10}$/, ""); // kept with its Magpie (@<source>): reads as the model
+    const bare = rawId.replace(MAGPIE_SOURCE_RE, "");
     const norm = normalizeModelSlug(bare, effort);
     const embeddedEffort = norm.embeddedEffort;
     if (!effort && embeddedEffort) effort = embeddedEffort;
@@ -884,7 +890,7 @@
     let effort = normalizeEffortValue(rawEffort);
     const info = opts.info || (
       kind && typeof normModelKind === "function" && typeof modelInfoResolved !== "undefined"
-        ? modelInfoResolved[normModelKind(kind) + "@" + machine] || null
+        ? modelInfoResolved[modelCatalogKind(normModelKind(kind), rawModel) + "@" + machine] || null
         : null
     );
     let modelId = rawModel;

@@ -342,7 +342,8 @@
     el._key = key;
     if (!key) { clearDetailModel(); return; }
     const isPeer = !!hubOf(v.pane_id);
-    const cachedInfo = isPeer ? {} : modelInfoResolved[kind + "@" + (machine || "")];
+    const catalog = modelCatalogKind(kind, run[0]);
+    const cachedInfo = isPeer ? {} : modelInfoResolved[catalog + "@" + (machine || "")];
     if (cachedInfo) {
       applyDetailModelDisplay(el, formatRunModelDisplay(run, kind, cachedInfo), kind, cachedInfo);
       syncQuotaContext();
@@ -353,7 +354,7 @@
     } else {
       clearDetailModel();
     }
-    const info = await modelsFor(kind, machine || "", { passive: true }).catch(() => ({}));
+    const info = await modelsFor(catalog, machine || "", { passive: true }).catch(() => ({}));
     if (el._key !== key) return;
     applyDetailModelDisplay(el, formatRunModelDisplay(run, kind, info), kind, info);
     syncQuotaContext();
@@ -373,8 +374,9 @@
       return;
     }
     const how = view === "pane" ? actsOf(v).model || "" : "", kind = normModelKind(v?.kind);
-    const info = how && modelInfoResolved[kind + "@"], [model, effort] = resolveWorkerRunTuple(v, null, null) || ["", ""];
-    if (how && !info) modelsFor(kind, "", { passive: true }).then((i) => { if (hasModelCatalog(i) && current === v.pane_id) syncRunPicks(find(current)); }, () => {});
+    const [model, effort] = resolveWorkerRunTuple(v, null, null) || ["", ""];
+    const catalog = modelCatalogKind(kind, model), info = how && modelInfoResolved[catalog + "@"];
+    if (how && !info) modelsFor(catalog, "", { passive: true }).then((i) => { if (hasModelCatalog(i) && current === v.pane_id) syncRunPicks(find(current)); }, () => {});
     const off = runSwitch === current || (how === "reopen" && !RUN_REST.includes(effectiveAgentStatus(v)));
     const perms = (how && actsOf(v).permissions) || [], perm = v?.perm || "";
     fillRunPicks("d", { kind, info, model, effort, perm, perms, off, force, id: how && current });
@@ -390,10 +392,12 @@
     mSel._key = key;
     for (const sel of [mSel, eSel, pSel]) if (pickOpen === sel) closePick();
     const { effs, html } = info ? launchEffortOptions(info, kind, model) : { effs: [], html: "" };
-    const own = (h, val, name) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val && (!resume || kind === "codex") ? h.replace(/<option value="".*?<\/option>/s, "") : h);
+    const canReset = resume && kind !== "codex";
+    const own = (h, val, name, reset) => (val && !h.includes(`value="${esc(val)}"`) ? `<option value="${esc(val)}">${esc(name)}</option>` : "") + (val && !reset ? h.replace(/<option value="".*?<\/option>/s, "") : h);
     const models = info ? launchModelOptions(info) : "";
-    mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model);
-    eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort);
+    // An empty model would reopen on Claude Code's default gateway, losing the session's Magpie.
+    mSel.innerHTML = own(models, model, friendlyModelDisplay(model, { kind, info }).name || model, canReset && modelCatalogKind(kind, model) === kind);
+    eSel.innerHTML = own(html, effort, EFFORT_LABEL[effort] || effort, canReset);
     const keep = resume && kind === "codex" ? tx("ext.resumePerm", "不指定权限") : tx("nc.permDefault", "默认权限");
     const mode = perm || kind === "codex" ? launchPermLabel(perm || "custom", kind) : keep;
     const fallback = resume ? (perms.includes("custom") ? "" : `<option value="">${esc(keep)}</option>`)
@@ -436,8 +440,9 @@
     return live ? (effs.includes(info.default_effort) ? info.default_effort : effs[0] || "") : "";
   }
   async function switchRun(model, effort, perm) {
-    const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind), info = modelInfoResolved[kind + "@"] || {};
+    const src = current, v = find(src), how = actsOf(v).model, kind = normModelKind(v?.kind);
     const was = resolveWorkerRunTuple(v, null, null) || ["", ""];
+    const info = modelInfoResolved[modelCatalogKind(kind, was[0]) + "@"] || {};
     if (model !== was[0]) effort = effortAfterModelChange(info, kind, model, effort, how === "live");
     perm ??= v.perm || "";
     const offered = actsOf(v).permissions || [], moved = perm !== (v.perm || ""), kept = offered.includes(perm) || perm === "read-only" ? perm : ""; // read-only: a Codex's, not offered but still taken
@@ -500,8 +505,8 @@
   // On a history page, only the draft changes. Its first send takes the picks.
   function syncResumePicks(h, force = false) {
     const settings = actsOf(h).resume_settings, kind = normModelKind(h?.kind);
-    const info = settings?.model && modelInfoResolved[kind + "@"];
-    if (settings?.model && !info) modelsFor(kind, "", { passive: true }).then((i) => {
+    const catalog = modelCatalogKind(kind, h?.model), info = settings?.model && modelInfoResolved[catalog + "@"];
+    if (settings?.model && !info) modelsFor(catalog, "", { passive: true }).then((i) => {
       if (hasModelCatalog(i) && currentHistory()?.id === h.id) syncResumePicks(currentHistory());
     });
     const picked = resumePicks(h);
@@ -513,7 +518,10 @@
     if (!actsOf(h).resume_settings) return;
     const kind = normModelKind(h.kind), was = resumePicks(h);
     permission ??= was?.permission;
-    if (model !== (was?.model ?? h.model ?? "")) effort = effortAfterModelChange(modelInfoResolved[kind + "@"] || {}, kind, model, effort, kind === "codex");
+    if (model !== (was?.model ?? h.model ?? "")) {
+      const info = modelInfoResolved[modelCatalogKind(kind, h.model) + "@"] || {};
+      effort = effortAfterModelChange(info, kind, model, effort, kind === "codex");
+    }
     if (permission !== was?.permission && riskyPermission(permission)) {
       const ok = await askUser({ icon: "shield", danger: true,
         title: tx("detail.runConfirm", "换成「{name}」？", { name: launchPermLabel(permission, kind) }),

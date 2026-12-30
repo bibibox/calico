@@ -7,7 +7,8 @@ import "testing"
 // Code's mode alone changes as it runs, and takes a restart only when its session has no such mode.
 func TestSwitchRun(t *testing.T) {
 	t.Parallel()
-	code := cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const projLaunchDlg") +
+	code := cutJS(t, "00-core-api-pickers.js", "  const MAGPIE_SOURCE_RE", "  function friendlyModelDisplay(") +
+		cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const projLaunchDlg") +
 		cutJS(t, "07g-project-launch.js", "  const launchPermText", "\n\n") +
 		"\n" + cutJS(t, "12-agent-view.js", "  const RUN_REST = [", "  // ───────────────────────────── one agent: streams")
 	out, err := runNodeScript(t, "", `
@@ -90,6 +91,26 @@ async function pick(v, what, beforeChange) {
   c.asked = () => { c.current = "w3:p1"; c.v = codex("read-only"); };
   await pick(claude("auto"), ["model", "sonnet"]);
   assert.deepEqual([JSON.stringify(c.sent), el("#d-run-model").value, el("#d-run-perm").value], ["[]", "gpt", "read-only"]);
+
+  // The agent is still Claude Code. Its Magpie alone lists the models and their efforts, even after clocking out.
+  const src = "@dev-box-0123456789", sol = "ark/gpt-6.2-sol" + src, next = "ark/other" + src;
+  const v = { ...claude("auto"), run: [sol, "high"] };
+  c.asked = null;
+  c.yes = true;
+  c.modelInfoResolved["claude-dev-box-0123456789@"] = { models: [{ id: sol, label: "Sol 7.5x" }, { id: next, label: "Other" }] };
+  c.launchModelOptions = (info) => '<option value="">Default</option>' + (info.models || []).map(m => '<option value="' + m.id + '">' + m.label + '</option>').join("");
+  c.effortsFor = (info) => info.models ? ["low"] : ["high"];
+  const options = '<option value="' + sol + '">Sol 7.5x</option><option value="' + next + '">Other</option>';
+  await pick(v, ["model", next], () => assert.equal(el("#d-run-model").innerHTML, options));
+  assert.equal(JSON.stringify(c.sent), JSON.stringify([{ model: next, effort: "", permission: "auto" }]));
+  const h = { id: "hist", kind: "claude", model: sol, effort: "high", actions: { resume_settings: { model: true } } };
+  c.currentHistory = () => h;
+  c.sessionDrafts = { resume: new Map() };
+  c.resumePicks = () => c.sessionDrafts.resume.get(h.id)?.input;
+  c.syncResumePicks(h);
+  assert.equal(el("#x-run-model").innerHTML, options, "an empty model would leave the original Magpie");
+  await c.changeResumePicks(next, "high");
+  assert.deepEqual([c.resumePicks().model, c.resumePicks().effort], [next, ""]);
 })().catch((e) => { console.error(e); process.exit(1); });
 `, code)
 	if err != nil {
