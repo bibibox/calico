@@ -2,8 +2,8 @@
   // activeThreadRoot is the topic shown, null the main chat. #super-thread draws either: renderSuper takes a topic's
   // messages from resolveFilteredSuperEntries. A topic not on the page yet is fetched first, the old view staying until
   // its messages are here (pendingTopicSwitch); tdOpenSeq tells an answer that comes too late.
-  const [tsbEl, tcTrackEl, tcThumbEl, tcMainBtn, tcTodayBtn, tcMainSep, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tcCtxMenu, tcCtxList, tcCtxPinBtn, tcCtxRenameBtn, tcCtxSep, tcCtxCloseBtn] = [
-    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-today-btn", "tc-main-sep", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tc-ctx-menu", "tc-ctx-list", "tc-ctx-pin", "tc-ctx-rename", "tc-ctx-sep", "tc-ctx-close",
+  const [tsbEl, tcTrackEl, tcThumbEl, tcMainBtn, tcTodayBtn, tcMainSep, tcRecentSep, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tcCtxMenu, tcCtxList, tcCtxPinBtn, tcCtxRenameBtn, tcCtxSep, tcCtxCloseBtn] = [
+    "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-today-btn", "tc-main-sep", "tc-recent-sep", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tc-ctx-menu", "tc-ctx-list", "tc-ctx-pin", "tc-ctx-rename", "tc-ctx-sep", "tc-ctx-close",
   ].map((id) => $("#" + id));
   const TOPBAR_MAX_PINS = 4, TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8;
   const TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
@@ -16,7 +16,7 @@
   var _topicHiddenHead = 0; // earlier messages in memory not drawn yet; -1 until the first draw counts them
   var _topicSliceLRU = new Map(), _topicScrollPos = new Map(), _topicFilterHashSynced = false;
   var tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
-  var _stageRenameGen = 0, _notesRenameGen = 0, _tsbUiSig = "", _deferredMenuTimer = 0, _tfAnim = null, _nbLoadingActive = false;
+  var _stageRenameGen = 0, _notesRenameGen = 0, _tsbUiSig = "", _deferredMenuTimer = 0, _nbLoadingActive = false;
   const focusNS = (el) => el?.focus?.({ preventScroll: true });
   const stopEv = (e) => { e.preventDefault(); e.stopPropagation(); };
   const isEntryId = (id) => /^e\d+$/.test(id || "");
@@ -296,6 +296,7 @@
     tsLRUDel(prevRoot, topic.topic);
     if (activeThreadRoot !== prevRoot) return true;
     activeThreadRoot = next.root_id;
+    migrateLastUnpinnedTopicRoot(prevRoot, next.root_id, next.topic);
     if (!isEntryId(activeThreadAnchor)) activeThreadAnchor = next.latest_id;
     if (next.topic) _topicFilterFallbackTopic = cleanTopicText(next.topic);
     syncTopicFilterHash(next.root_id);
@@ -430,10 +431,15 @@
       try {
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
         const fetched = fetchKey ? await fetchThreadTopic("entry", fetchKey, cur, "", fo) : await fetchThreadTopic("topic", _topicFilterFallbackTopic, cur, "", fo);
-        if (cur() && fetched?.root_id && fetched.root_id !== activeThreadRoot) {
-          activeThreadRoot = expectedRoot = fetched.root_id;
-          if (!isEntryId(activeThreadAnchor)) activeThreadAnchor = fetched.latest_id || fetched.root_id;
-          syncTopicFilterHash(activeThreadRoot);
+        if (cur() && fetched?.root_id) {
+          const prevRoot = activeThreadRoot, topic = cleanTopicText(fetched.topic || _topicFilterFallbackTopic);
+          if (fetched.root_id !== prevRoot) {
+            activeThreadRoot = expectedRoot = fetched.root_id;
+            if (!isEntryId(activeThreadAnchor)) activeThreadAnchor = fetched.latest_id || fetched.root_id;
+            syncTopicFilterHash(activeThreadRoot);
+          }
+          if (fetched.root_id !== prevRoot && _recentMatches({ rootId: prevRoot, topic })) migrateLastUnpinnedTopicRoot(prevRoot, fetched.root_id, topic);
+          else if (topic) rememberRecentUnpinnedTopic({ rootId: fetched.root_id, topic });
         } else if (cur() && !fetched) tdPageError = "before";
       } catch (err) {
         if (cur() && err?.status === 404 && !resolveActiveTopicThread()?.list?.length) { // a link to a topic that is gone
@@ -583,7 +589,11 @@
         tdEntries = [];
         applyFetchedTopicResult(staged);
         _topicHiddenHead = 0;
-        if (st.root_id !== activeThreadRoot) { activeThreadRoot = st.root_id; syncTopicFilterHash(activeThreadRoot); }
+        if (st.root_id !== activeThreadRoot) {
+          migrateLastUnpinnedTopicRoot(activeThreadRoot, st.root_id, st.topic);
+          activeThreadRoot = st.root_id;
+          syncTopicFilterHash(activeThreadRoot);
+        }
         renderSuper({ force: true, noEnterAnim: true });
         return { status: "switched" };
       }
@@ -649,10 +659,110 @@
   function scheduleDeferredThreadsMenuRender() {
     _deferredMenuTimer ||= setTimeout(() => { _deferredMenuTimer = 0; renderCalicoThreadsMenu(); }, 0);
   }
-  // The list of the view just switched to fades in.
-  function fadeViewIn(list = $("#super-thread")) {
-    _tfAnim?.cancel();
-    _tfAnim = gmLive() ? list.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 140, easing: "ease-out" }) : null;
+  // The view switched to slides in from the side its tab is on: else a topic looks like the main chat scrolled. As in Collie.
+  const _tfShownTarget = () => (todayOpen ? { type: "today" } : activeThreadRoot ? { type: "topic", rootId: activeThreadRoot, topic: _topicFilterFallbackTopic } : { type: "main" });
+  var _tfAnims = new Map();
+  var _tfAltSeq = 0;
+  function _tfResolveSlotIndex(target) {
+    if (!target || target.type === "main") return 0;
+    if (target.type === "today") return 1;
+    const rootId = String(target.rootId || "").trim();
+    const tk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(target.topic || "") : String(target.topic || "").trim().toLowerCase();
+    // 1. Prefer live #tc-track pill order when available (exact left-to-right visual order).
+    const track = typeof tcTrackEl !== "undefined" ? tcTrackEl : null;
+    if (track?.children?.length) {
+      let idx = 0;
+      let maxIdx = 1;
+      for (const ch of track.children) {
+        if (!ch || ch.hidden || !ch.classList?.contains?.("tc-seg-item")) continue;
+        if (ch.classList.contains("tc-pin-item")) {
+          const curIdx = Math.max(idx, 2);
+          if (curIdx > maxIdx) maxIdx = curIdx;
+          const chRoot = String(ch.dataset?.tcRoot || "").trim();
+          const chTk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(ch.dataset?.tcTopic || "") : String(ch.dataset?.tcTopic || "").trim().toLowerCase();
+          if ((rootId && chRoot === rootId) || (tk && chTk && chTk === tk)) return curIdx;
+          idx = curIdx + 1;
+        } else if (ch === (typeof tcMainBtn !== "undefined" ? tcMainBtn : null)) {
+          idx = Math.max(idx, 1);
+        } else if (ch === (typeof tcTodayBtn !== "undefined" ? tcTodayBtn : null)) {
+          idx = Math.max(idx, 2);
+        } else {
+          idx++;
+        }
+      }
+      // Target not yet mounted in #tc-track (new/unpinned temp topic): always enters from the right.
+      return Math.max(maxIdx + 1, idx, 2);
+    }
+    // 2. Fallback logical order: main (0) -> today (1) -> pinned (2..N) -> unpinned/new (100).
+    if (typeof topbarPinnedItems === "function") {
+      try {
+        const pins = topbarPinnedItems();
+        if (Array.isArray(pins)) {
+          const pIdx = pins.findIndex((p) => (rootId && p?.rootId === rootId) || (tk && p?.topicKey === tk));
+          if (pIdx >= 0) return 2 + pIdx;
+        }
+      } catch {}
+    }
+    return 100;
+  }
+  function _tfResolveDir(from, to) {
+    if (!from || !to) return "";
+    if (from.type === to.type) {
+      if (from.type !== "topic") return "";
+      const fr = String(from.rootId || "").trim(), tr = String(to.rootId || "").trim();
+      if (fr && tr && fr === tr) return "";
+    }
+    const fromIdx = _tfResolveSlotIndex(from);
+    const toIdx = _tfResolveSlotIndex(to);
+    if (toIdx > fromIdx) return "next";
+    if (toIdx < fromIdx) return "prev";
+    if (from.type === "topic" && to.type === "topic") return "next";
+    return "";
+  }
+  function cancelTfAnim(box = $("#super-thread")) {
+    if (!box) return;
+    const st = _tfAnims.get(box);
+    if (st) {
+      _tfAnims.delete(box);
+      if (st.t) clearTimeout(st.t);
+      if (st.onEnd) {
+        box.removeEventListener?.("animationend", st.onEnd);
+        box.removeEventListener?.("animationcancel", st.onEnd);
+      }
+    }
+    box.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-next", "is-tf-prev", "is-tf-swap", "is-tf-exit");
+    if (box.dataset) { delete box.dataset.tf; delete box.dataset.tfAlt; }
+  }
+  function playTfAnim(box, dir = "next", opts = null) {
+    if (!box || (dir !== "next" && dir !== "prev")) return false;
+    cancelTfAnim(box);
+    if (opts?.immediate) return false;
+    if (typeof gmLive === "function" && !gmLive()) return false;
+    if (typeof isMobNavAnimating === "function" && isMobNavAnimating(box)) return false;
+    const isMob = typeof narrow === "function" && narrow();
+    const dur = isMob ? 190 : 200;
+    const alt = (_tfAltSeq++ & 1) ? "1" : "0";
+    if (box.dataset) {
+      box.dataset.tf = dir;
+      if (alt === "1") box.dataset.tfAlt = "1";
+      else delete box.dataset.tfAlt;
+    }
+    box.classList?.add?.("is-tf-enter", dir === "prev" ? "is-tf-prev" : "is-tf-next");
+    const animName = dir === "prev"
+      ? (alt === "1" ? "tf-slide-prev-b" : "tf-slide-prev")
+      : (alt === "1" ? "tf-slide-next-b" : "tf-slide-next");
+    const st = { t: 0, onEnd: null, dir };
+    st.onEnd = (ev) => {
+      if (_tfAnims.get(box) !== st) return;
+      if (ev && ev.target && ev.target !== box) return;
+      if (ev?.animationName && ev.animationName !== animName) return;
+      cancelTfAnim(box);
+    };
+    box.addEventListener?.("animationend", st.onEnd);
+    box.addEventListener?.("animationcancel", st.onEnd);
+    st.t = setTimeout(() => { if (_tfAnims.get(box) === st) cancelTfAnim(box); }, dur + 80);
+    _tfAnims.set(box, st);
+    return true;
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
@@ -742,6 +852,7 @@
   }
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "calico" ? viewScroller("calico") : null, departing = activeThreadRoot;
+    const slideDir = opts.immediate ? "" : _tfResolveDir(_tfShownTarget(), { type: "topic", rootId: canonRoot, topic: cleanTopicText(opts.fallbackTopic || resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot)?.topic || "") });
     if (departing !== canonRoot) {
       saveViewScrollPos(sc);
       _resetTopicScroll();
@@ -760,6 +871,7 @@
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
+    rememberRecentUnpinnedTopic({ rootId: canonRoot, topic: _topicFilterFallbackTopic, info });
     const focus = focusMsgId && !opts.defaultBottom ? focusMsgId : "";
     const explicit = opts.restoreSnap || null;
     const saved = !focus && !explicit && !opts.ignoreSavedPos ? getSavedTopicScrollPos(canonRoot, _topicFilterFallbackTopic) : null;
@@ -780,7 +892,8 @@
       if (restore) draw({ restore });
       else if (focus) { draw(); if (!focusEntryInTopicStage(focus)) draw({ scrollBottom: true }); }
       else draw({ scrollBottom: true });
-      if (!opts.immediate && prev !== canonRoot) fadeViewIn();
+      if (slideDir) playTfAnim($("#super-thread"), slideDir);
+      else cancelTfAnim();
     } else if (deferMenu) scheduleDeferredThreadsMenuRender();
     else renderCalicoThreadsMenu(info);
     if (opts.focusInput !== false && !opts.immediate && !superSearchOpen && shouldAutoFocusInput()) focusNS(superInputEl());
@@ -848,7 +961,10 @@
           openTopicByTitle(effFallback, { fromSearch: !!opts.fromSearch, skipHash: !!opts.skipHash, ignoreSavedPos: fetchKey === savedAnchorId });
           return;
         }
-        if (err?.status === 404) takeInGoneDraft(key);
+        if (err?.status === 404) {
+          takeInGoneDraft(key);
+          if (clearLastUnpinnedTopicIfMatch({ rootId: canonRoot, topic: effFallback })) syncTopicStageUI();
+        }
         syncTopicFilterHash(activeThreadRoot || ""); // Back or a link came here, or to one called off for this: the address goes back too
         if (activeThreadRoot && tdPageError) renderSuper({ noEnterAnim: true });
         if (err?.message) toast(err.message, "attn", err.toastOpts || null);
@@ -909,6 +1025,7 @@
       if (sw?.skipHash && !opts.skipHash) syncTopicFilterHash("");
       return;
     }
+    const slideDir = opts.immediate ? "" : _tfResolveDir(_tfShownTarget(), { type: "main" });
     saveViewScrollPos(view === "calico" ? viewScroller("calico") : null);
     tsLRUSaveActive();
     tdOpenSeq++;
@@ -938,6 +1055,7 @@
     syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
     if (opts.rerender === false || view !== "calico") {
+      cancelTfAnim();
       scheduleDeferredThreadsMenuRender();
       return;
     }
@@ -949,7 +1067,8 @@
     }
     renderSuper({ force: true, noEnterAnim: true, deferMenu: !opts.immediate, ...(opts.skipRestoreMain ? {} : atEnd ? { unreadAnchor: true, opened: true } : { restore: savedMain }) });
     markProgrammaticScroll(); // the composer's other draft may change its height, and the browser scroll the list for it
-    if (!opts.immediate) fadeViewIn();
+    if (slideDir) playTfAnim($("#super-thread"), slideDir);
+    else cancelTfAnim();
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }
@@ -994,6 +1113,7 @@
       if (activeThreadRoot && tdPageError) renderSuper({ noEnterAnim: true });
       closeSearch();
       syncTopicFilterHash(activeThreadRoot || "");
+      if (err?.status === 404 && clearLastUnpinnedTopicIfMatch({ topic })) syncTopicStageUI();
       if (err?.status === 404) topicNotFound(topic, !opts.fromSearch && isTopicRowPinned({ topic, topicKey: tk }));
       else toast(err.message, "attn", err.toastOpts || null);
     }
@@ -1001,6 +1121,7 @@
   // topic: "" when its messages were just deleted, which needs no telling.
   function leaveGoneTopic(topic) {
     const key = superDraftKey;
+    clearLastUnpinnedTopicIfMatch({ rootId: activeThreadRoot, topic });
     topicNotFound(topic);
     exitTopicFilter({ replace: true });
     takeInGoneDraft(key);
@@ -1097,6 +1218,7 @@
     clearTopicSliceLRU();
     _tsbUiSig = "";
     if (nextRoot) {
+      if (nextRoot !== activeThreadRoot) migrateLastUnpinnedTopicRoot(activeThreadRoot, nextRoot, reloadTopic);
       activeThreadRoot = activeThreadAnchor = nextRoot;
       if (!next?.skipHash) syncTopicFilterHash(nextRoot); // Back or a link: the address is the other topic's already
     }
@@ -1124,7 +1246,12 @@
         if (!cur()) return;
         if (!fetched) throw new Error("stale");
         tdTopicRevisionReload = null;
-        if (fetched.root_id !== activeThreadRoot) { activeThreadRoot = fetched.root_id; activeThreadAnchor = fetched.latest_id || fetched.root_id; syncTopicFilterHash(activeThreadRoot); }
+        if (fetched.root_id !== activeThreadRoot) {
+          migrateLastUnpinnedTopicRoot(activeThreadRoot, fetched.root_id, fetched.topic || reloadTopic);
+          activeThreadRoot = fetched.root_id;
+          activeThreadAnchor = fetched.latest_id || fetched.root_id;
+          syncTopicFilterHash(activeThreadRoot);
+        }
         syncTopicStageUI();
         if (view === "calico") renderSuper({ force: true, noEnterAnim: true });
       }).catch((err) => {
@@ -1151,6 +1278,10 @@
     for (const [lk, lv] of [...pinnedTopicsLocal]) if (lk === canonKey || cands.some((ck) => lv.keys.includes(ck))) pinnedTopicsLocal.delete(lk);
     const keys = cands.length ? cands : [canonKey], rec = { key: canonKey, root_id: cleanRootId, topic: cleanTopic };
     pinnedTopicsLocal.set(canonKey, { canonKey, pinned: nextPinned, seq: opSeq, inflight: true, keys, rootId: cleanRootId, topic: cleanTopic });
+    // Unpinned while it is shown, it goes on as the topic last shown.
+    const active = !!activeThreadRoot && (cleanRootId === activeThreadRoot || activeTopicKey() === normalizeTopicKey(cleanTopic));
+    if (!nextPinned && active) rememberRecentUnpinnedTopic({ rootId: activeThreadRoot, topic: cleanTopic });
+    else clearLastUnpinnedTopicIfMatch({ rootId: cleanRootId, topic: cleanTopic });
     const refresh = () => { syncPinnedTopicsFallbackFromState(); _refreshPinsUI(); };
     const dropLoc = () => { if (pinnedTopicsLocal.get(canonKey)?.seq === opSeq) pinnedTopicsLocal.delete(canonKey); };
     const settle = () => { const ok = opSeq >= (_topicPinSettledSeq.get(canonKey) || 0); if (ok) _topicPinSettledSeq.set(canonKey, opSeq); return ok; };
@@ -1207,6 +1338,7 @@
       for (const k of ["topics", "threads"]) sup[k] = (sup[k] || []).map((t) => (t && normalizeTopicKey(t.topic) === tk ? { ...t, closed } : t));
       if (_threadTopicDetail && normalizeTopicKey(_threadTopicDetail.topic.topic) === tk) _threadTopicDetail = { ..._threadTopicDetail, topic: { ..._threadTopicDetail.topic, closed } };
       tsLRUDel("", topic);
+      if (closed) clearLastUnpinnedTopicIfMatch({ topic });
       _topicInfoCache = _topicRenderKeyCache = null;
       _refreshPinsUI();
       toast(closed ? tx("topic.closedToast", "已结束「{topic}」", { topic }) : tx("topic.reopenedToast", "已重新打开「{topic}」", { topic }));
@@ -1413,7 +1545,9 @@
       if (anchor && pendingTopicRenameAnchor === anchor) pendingTopicRenameAnchor = { oldRootId, to, newRootId: nextRoot, at: Date.now() };
       moveThreadDraft(fromTopic ? "#" + normalizeTopicKey(fromTopic) : rootId, "#" + normalizeTopicKey(to));
       if (owns()) { hideTopicMergeBar("all"); cancel({ skipSync: true }); }
+      const wasRecent = _recentMatches({ rootId: oldRootId, topic: fromTopic });
       applyOptimisticTopicRenameLocal({ rootId, fromTopic, entryIDs, workers }, to, res);
+      if (wasRecent) migrateLastUnpinnedTopicRoot(lastUnpinnedTopicRoot, nextRoot || oldRootId, to);
       let reload = false;
       if (shown && activeThreadRoot && seq === tdOpenSeq) {
         if (nextRoot && nextRoot !== activeThreadRoot) { activeThreadRoot = activeThreadAnchor = nextRoot; syncTopicFilterHash(nextRoot); }
@@ -1442,13 +1576,257 @@
     }
   }
 
-  // ── The bar: the main chat, then the pinned topics, then the topic shown if it isn't one of them.
+  // ── The topic last opened that has no tab among the pinned ones: it keeps one after them, on this device. As in Collie.
+  const LAST_UNPINNED_TOPIC_KEY = "calico.lastUnpinnedTopicRoot";
+  const LAST_UNPINNED_TOPIC_META_KEY = "calico.lastUnpinnedTopicMeta";
+  const ICON_TC_RECENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.3l2.1 1.3"/></svg>';
+  var lastUnpinnedTopicRoot = (() => {
+    try { return String((typeof localStorage !== "undefined" ? localStorage.getItem(LAST_UNPINNED_TOPIC_KEY) : "") || "").trim(); }
+    catch { return ""; }
+  })();
+  function _normLastUnpinnedTopicMeta(raw, fallbackRoot = "") {
+    if (!raw || typeof raw !== "object") return null;
+    const topic = cleanTopicText(raw.topic || "");
+    if (!topic) return null;
+    const rootId = String(raw.rootId || fallbackRoot || "").trim();
+    const title = cleanNotebookTitle(raw.title || "") || cleanTopicText(raw.title || "") || topic;
+    const latestId = String(raw.latestId || rootId || "").trim();
+    return { rootId, topic, title, latestId, offWindow: !!raw.offWindow };
+  }
+  var lastUnpinnedTopicMeta = (() => {
+    if (!lastUnpinnedTopicRoot) return null;
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(LAST_UNPINNED_TOPIC_META_KEY) : "";
+      if (!raw) return null;
+      const parsed = _normLastUnpinnedTopicMeta(JSON.parse(raw), lastUnpinnedTopicRoot);
+      return parsed && (!parsed.rootId || parsed.rootId === lastUnpinnedTopicRoot) ? parsed : null;
+    } catch { return null; }
+  })();
+  function getLastUnpinnedTopicRoot() { return lastUnpinnedTopicRoot; }
+  function getLastUnpinnedTopicMeta() { return lastUnpinnedTopicMeta ? { ...lastUnpinnedTopicMeta } : null; }
+  function _sameRecentMeta(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a.rootId === b.rootId && a.topic === b.topic && a.title === b.title && a.latestId === b.latestId && !!a.offWindow === !!b.offWindow;
+  }
+  function _saveLastUnpinnedTopicRoot(rootId, meta = undefined) {
+    const next = String(rootId || "").trim();
+    const nextMeta = next
+      ? (meta === undefined
+        ? (lastUnpinnedTopicMeta && lastUnpinnedTopicMeta.rootId === next ? lastUnpinnedTopicMeta : null)
+        : _normLastUnpinnedTopicMeta(meta, next))
+      : null;
+    if (next === lastUnpinnedTopicRoot && _sameRecentMeta(nextMeta, lastUnpinnedTopicMeta)) return false;
+    lastUnpinnedTopicRoot = next;
+    lastUnpinnedTopicMeta = nextMeta;
+    try {
+      if (typeof localStorage !== "undefined") {
+        if (next) {
+          localStorage.setItem(LAST_UNPINNED_TOPIC_KEY, next);
+          if (nextMeta) localStorage.setItem(LAST_UNPINNED_TOPIC_META_KEY, JSON.stringify(nextMeta));
+          else localStorage.removeItem(LAST_UNPINNED_TOPIC_META_KEY);
+        } else {
+          localStorage.removeItem(LAST_UNPINNED_TOPIC_KEY);
+          localStorage.removeItem(LAST_UNPINNED_TOPIC_META_KEY);
+        }
+      }
+    } catch {}
+    if (typeof scheduleSnapCacheWrite === "function") scheduleSnapCacheWrite();
+    return true;
+  }
+  function restoreLastUnpinnedTopicRoot(rootId, meta = undefined) { return _saveLastUnpinnedTopicRoot(rootId, meta); }
+  const _recentGroups = () => {
+    const out = [...(sup?.topics || []), ...(sup?.threads || [])];
+    const at = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    if (at?.root_id) out.push(at);
+    return out;
+  };
+  function _isInShownTopPins(rootId, topicKey, topPins = null) {
+    const pins = Array.isArray(topPins)
+      ? topPins
+      : (typeof collectTopbarPinnedTopics === "function" && typeof collectNotebookTopicRows === "function"
+        ? collectTopbarPinnedTopics(collectNotebookTopicRows().allRows)
+        : []);
+    return pins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+  }
+  function rememberRecentUnpinnedTopic(ctx = {}) {
+    const rid = String(ctx.rootId || "").trim(), reId = String(ctx.reEntry || "").trim();
+    const rawTopic = cleanTopicText(ctx.topic || (/^topic:/i.test(rid) ? rid.slice(6) : "")), tk = normalizeTopicKey(rawTopic);
+    const supTopics = Array.isArray(sup?.topics) ? sup.topics : [];
+    const supThreads = Array.isArray(sup?.threads) ? sup.threads : [];
+    const at = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    const findIn = (arr) => (rid && arr.find((g) => g && (g.root_id === rid || g.entry_ids?.includes?.(rid))))
+      || (tk && arr.find((g) => g && normalizeTopicKey(g.topic || "") === tk))
+      || (reId && arr.find((g) => g && (g.root_id === reId || g.latest_id === reId || g.entry_ids?.includes?.(reId))))
+      || null;
+    // Prefer sup.topics over activeThreadTopic() so a cross-window historical root_id aligns with the live sup.topics row.
+    let supHit = findIn(supTopics);
+    let hit = supHit || findIn(supThreads) || (at?.root_id ? findIn([at]) : null);
+    if (!hit && reId) {
+      const thInfo = ctx.info || (typeof computeReplyThreads === "function" ? computeReplyThreads(allKnownEntries()) : null);
+      const mr = thInfo?.allMsgToRoot?.get?.(reId) || "";
+      if (mr) {
+        supHit = supTopics.find((g) => g && g.root_id === mr) || null;
+        hit = supHit || supThreads.find((g) => g && g.root_id === mr) || thInfo?.allThreads?.get?.(mr) || null;
+      }
+    }
+    const effRoot = String(supHit?.root_id || hit?.root_id || hit?.rootId || rid || "").trim();
+    const effTopic = cleanTopicText(supHit?.topic || hit?.topic || rawTopic || ""), effTk = normalizeTopicKey(effTopic);
+    if (!effRoot || !effTopic || supHit?.closed || hit?.closed || _isTopicClosedByKey(effTk) || _isInShownTopPins(effRoot, effTk)) return false;
+    const effTitle = cleanNotebookTitle(supHit?.title || hit?.title || "") || cleanTopicText(supHit?.title || hit?.title || "") || effTopic;
+    const effLatest = String(supHit?.latest_id || hit?.latest_id || hit?.latest?.id || effRoot).trim();
+    return _saveLastUnpinnedTopicRoot(effRoot, {
+      rootId: effRoot,
+      topic: effTopic,
+      title: effTitle,
+      latestId: effLatest,
+      offWindow: !supHit,
+    });
+  }
+  function _recentMatches(ctx = {}) {
+    if (!lastUnpinnedTopicRoot) return false;
+    const rid = String(ctx.rootId || "").trim(), tk = normalizeTopicKey(ctx.topic || "");
+    if (rid && rid === lastUnpinnedTopicRoot) return true;
+    if (!tk) return false;
+    if (/^topic:/i.test(lastUnpinnedTopicRoot) && normalizeTopicKey(lastUnpinnedTopicRoot.slice(6)) === tk) return true;
+    if (lastUnpinnedTopicMeta?.topic && normalizeTopicKey(lastUnpinnedTopicMeta.topic) === tk) return true;
+    const hit = _recentGroups().find((g) => g && g.root_id === lastUnpinnedTopicRoot);
+    return !!(hit && normalizeTopicKey(hit.topic || "") === tk);
+  }
+  function clearLastUnpinnedTopicIfMatch(ctx = {}) { return _recentMatches(ctx) ? _saveLastUnpinnedTopicRoot("") : false; }
+  function migrateLastUnpinnedTopicRoot(fromRoot, toRoot, nextTopic = "") {
+    const from = String(fromRoot || "").trim(), to = String(toRoot || "").trim();
+    if (!lastUnpinnedTopicRoot || !from) return false;
+    const cleanNext = cleanTopicText(nextTopic || ""), tk = normalizeTopicKey(cleanNext);
+    const matched = lastUnpinnedTopicRoot === from || (!!tk && _recentMatches({ rootId: from, topic: cleanNext }));
+    if (!matched) return false;
+    if (cleanNext && (_isInShownTopPins(to || from, tk) || _isTopicClosedByKey(tk))) return _saveLastUnpinnedTopicRoot("");
+    if (!to) return false;
+    const supTopics = Array.isArray(sup?.topics) ? sup.topics : [];
+    const supHit = supTopics.find((g) => g && (g.root_id === to || (tk && normalizeTopicKey(g.topic || "") === tk))) || null;
+    const effRoot = String(supHit?.root_id || to).trim();
+    const effTopic = cleanTopicText(supHit?.topic || cleanNext || lastUnpinnedTopicMeta?.topic || "");
+    const effTitle = cleanNotebookTitle(supHit?.title || "") || cleanTopicText(supHit?.title || "") || (cleanNext || lastUnpinnedTopicMeta?.title || effTopic);
+    const effLatest = String(supHit?.latest_id || lastUnpinnedTopicMeta?.latestId || effRoot).trim();
+    return _saveLastUnpinnedTopicRoot(effRoot, effTopic ? {
+      rootId: effRoot,
+      topic: effTopic,
+      title: effTitle || effTopic,
+      latestId: effLatest,
+      offWindow: !supHit && !!lastUnpinnedTopicMeta?.offWindow,
+    } : null);
+  }
+  function _isTopicClosedByKey(tk) {
+    if (!tk) return false;
+    for (const arr of [sup?.topics, sup?.threads]) if (Array.isArray(arr)) for (const x of arr) if (x && normalizeTopicKey(x.topic) === tk) return !!x.closed;
+    const at = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    return !!(at && normalizeTopicKey(at.topic) === tk && at.closed);
+  }
+  function resolveRecentUnpinnedTopicItem(nbData, topPins, canPrune = false) {
+    if (!lastUnpinnedTopicRoot) return null;
+    if (typeof isPendingChatDelete === "function" && isPendingChatDelete(lastUnpinnedTopicRoot)) {
+      _saveLastUnpinnedTopicRoot("");
+      return null;
+    }
+    const rows = nbData?.allRows || [];
+    const meta = lastUnpinnedTopicMeta && (!lastUnpinnedTopicMeta.rootId || lastUnpinnedTopicMeta.rootId === lastUnpinnedTopicRoot)
+      ? lastUnpinnedTopicMeta
+      : null;
+    const metaTk = normalizeTopicKey(meta?.topic || (/^topic:/i.test(lastUnpinnedTopicRoot) ? lastUnpinnedTopicRoot.slice(6) : ""));
+    let row = rows.find((r) => r?.th?.rootId === lastUnpinnedTopicRoot) || null;
+    if (!row && metaTk) {
+      row = rows.find((r) => r?.th?.topicKey === metaTk) || null;
+    }
+    if (row) {
+      const th = row.th || {}, topic = cleanTopicText(th.topic || ""), topicKey = normalizeTopicKey(topic), rootId = String(th.rootId || "").trim();
+      const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+      if (!topic || row.isClosed || inTopPins) {
+        if (canPrune) _saveLastUnpinnedTopicRoot("");
+        return null;
+      }
+      const title = cleanNotebookTitle(th.title) || cleanTopicText(th.title) || topic || tx("drawer.threadTitle");
+      const latestId = String(th.latest?.id || rootId || "").trim();
+      const inSupTopics = Array.isArray(sup?.topics) && sup.topics.some((t) => t && (t.root_id === rootId || (topicKey && normalizeTopicKey(t.topic || "") === topicKey)));
+      const nextOffWindow = !inSupTopics;
+      if (rootId && (rootId !== lastUnpinnedTopicRoot || !meta || meta.topic !== topic || meta.title !== title || meta.offWindow !== nextOffWindow)) {
+        _saveLastUnpinnedTopicRoot(rootId, { rootId, topic, title, latestId, offWindow: nextOffWindow });
+      }
+      return {
+        key: rootId ? `r:${rootId}` : `t:${topicKey}`,
+        rootId,
+        latestId,
+        topic,
+        topicKey,
+        title,
+        status: topbarTopicStatus(row),
+        isTemp: true,
+        isRecent: true,
+        isPinned: !!row.isPinned,
+        isSelected: false,
+      };
+    }
+    // Check quiet historical threads in sup.threads before considering off-window metadata fallback.
+    const supThreads = Array.isArray(sup?.threads) ? sup.threads : [];
+    const thMatch = supThreads.find((t) => t && (t.root_id === lastUnpinnedTopicRoot || (metaTk && normalizeTopicKey(t.topic || "") === metaTk))) || null;
+    if (thMatch) {
+      const topic = cleanTopicText(thMatch.topic || meta?.topic || ""), topicKey = normalizeTopicKey(topic), rootId = String(thMatch.root_id || lastUnpinnedTopicRoot || "").trim();
+      const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+      if (!topic || thMatch.closed || _isTopicClosedByKey(topicKey) || inTopPins) {
+        if (canPrune) _saveLastUnpinnedTopicRoot("");
+        return null;
+      }
+      const title = cleanNotebookTitle(thMatch.title || "") || cleanTopicText(thMatch.title || "") || topic || tx("drawer.threadTitle");
+      const latestId = String(thMatch.latest_id || rootId || "").trim();
+      if (rootId && (rootId !== lastUnpinnedTopicRoot || !meta || meta.topic !== topic || meta.title !== title)) {
+        _saveLastUnpinnedTopicRoot(rootId, { rootId, topic, title, latestId, offWindow: true });
+      }
+      return {
+        key: rootId ? `r:${rootId}` : `t:${topicKey}`,
+        rootId,
+        latestId,
+        topic,
+        topicKey,
+        title,
+        status: "idle",
+        isTemp: true,
+        isRecent: true,
+        isPinned: isTopicRowPinned({ rootId, topic, topicKey }),
+        isSelected: false,
+      };
+    }
+    // Preserve off-window (>24h / >200-entry) historical topics not shown in top 4 pins via lightweight metadata unless closed/deleted.
+    if (meta?.topic && (meta.offWindow || !!sup?.earlier)) {
+      const topic = cleanTopicText(meta.topic), topicKey = normalizeTopicKey(topic), rootId = lastUnpinnedTopicRoot;
+      const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+      if (!topic || _isTopicClosedByKey(topicKey) || inTopPins) {
+        if (canPrune) _saveLastUnpinnedTopicRoot("");
+        return null;
+      }
+      return {
+        key: rootId ? `r:${rootId}` : `t:${topicKey}`,
+        rootId,
+        latestId: String(meta.latestId || rootId || "").trim(),
+        topic,
+        topicKey,
+        title: meta.title || topic || tx("drawer.threadTitle"),
+        status: "idle",
+        isTemp: true,
+        isRecent: true,
+        isPinned: isTopicRowPinned({ rootId, topic, topicKey }),
+        isSelected: false,
+      };
+    }
+    if (canPrune) _saveLastUnpinnedTopicRoot("");
+    return null;
+  }
+
+  // ── The bar: the main chat, then the pinned topics, then the topic shown if it isn't one of them, else the one last opened.
   const _tcAnims = new Map();
   var _tcDrag = null, _tcNoClickUntil = 0;
   const topbarTopicStatus = (r) => (r.isClosed ? "idle" : r.hasBlockedWorker || r.pending ? "attn" : r.hasActiveWorker || r.hasCalicoBusy ? "running" : r.unread ? "attn" : "idle");
   function topicTab(r) {
     const th = r.th, topic = cleanTopicText(th.topic || (th._pinKey ? th.title : "")), rootId = th.rootId || "";
-    return { key: rootId ? `r:${rootId}` : `t:${normalizeTopicKey(topic)}`, rootId, latestId: th.latest?.id || rootId, topic, title: cleanNotebookTitle(th.title) || topic || tx("drawer.threadTitle", "话题线"), status: topbarTopicStatus(r) };
+    return { key: rootId ? `r:${rootId}` : `t:${normalizeTopicKey(topic)}`, rootId, latestId: th.latest?.id || rootId, topic, topicKey: normalizeTopicKey(topic), title: cleanNotebookTitle(th.title) || topic || tx("drawer.threadTitle", "话题线"), status: topbarTopicStatus(r) };
   }
   const sameTopicTab = (it, st) => it.key === st.key || (!!st.rootId && it.rootId === st.rootId) || (!!st.topicKey && normalizeTopicKey(it.topic) === st.topicKey);
   const findTopicTab = (st) => [...tcTrackEl.querySelectorAll(".tc-pin-item")].find((b) => sameTopicTab({ key: b.dataset.tcKey, rootId: b.dataset.tcRoot, topic: b.dataset.tcTopic }, st));
@@ -1463,8 +1841,10 @@
   function syncTopicStageUI(rows = null) {
     const active = !!activeThreadRoot, today = syncTodayPane(), input = $("#super-input"), gated = input?.dataset?.onbGated === "1" || !!cachePreAuth;
     const pinned = pinnedTopicsLocal.size || sup.pinned_topics?.length || (!serverHasPinnedTopics && loadPinnedTopicsFallback().length);
-    rows ||= active || pinned ? collectNotebookTopicRows().allRows : [];
+    rows ||= active || pinned || lastUnpinnedTopicRoot ? collectNotebookTopicRows().allRows : [];
     const items = pinned ? collectTopbarPinnedTopics(rows) : [];
+    const known = liveSuperSynced || (booted && !hydratedFromCache && !!(sup.chat_revision || sup.topics?.length || sup.entries?.length)); // else a topic not here may just not have come yet
+    const recent = resolveRecentUnpinnedTopicItem({ allRows: rows }, items, !gated && known);
     const info = active || pendingTopicSwitch ? computeReplyThreads(allKnownEntries()) : null, to = composerThread(info), title = cleanTopicText(to?.topic);
     if (superDraftKey !== (to ? topicDraftKeyOf(to) : MAIN_DRAFT)) showSuperDraft(to, info); // also when renamed, or its first message changed
     if (active) {
@@ -1472,10 +1852,12 @@
       let cur = items.find((it) => it.rootId === activeThreadRoot || (key && normalizeTopicKey(it.topic) === key));
       if (!cur) {
         const r = rows.find((x) => x.th.rootId === activeThreadRoot || (key && x.th.topicKey === key)) || { th: th || { rootId: activeThreadRoot, topic: _topicFilterFallbackTopic, title: _topicFilterFallbackTopic } };
-        items.push(cur = { ...topicTab(r), key: `r:${activeThreadRoot}`, rootId: activeThreadRoot, isTemp: true });
+        const tab = topicTab(r), isPinned = !!r.isPinned && !r.isClosed, isRecent = isPinned || _recentMatches({ rootId: activeThreadRoot, topic: tab.topic }); // pinned: one too many for the bar
+        items.push(cur = { ...tab, key: (isRecent && !isPinned && recent?.key) || `r:${activeThreadRoot}`, rootId: activeThreadRoot, isTemp: true, isRecent, isPinned });
       }
       cur.isSelected = true;
     }
+    if (recent && !items.some((it) => it.isTemp)) items.push(recent);
     const renamed = tsbRenameState && items.find((it) => sameTopicTab(it, tsbRenameState));
     if (tsbRenameState && !renamed) cancelStageTitleRename({ skipSync: true }); // its tab is gone: closed, unpinned or merged elsewhere
     const sig = JSON.stringify([active, today, gated, curLang(), items, renamed?.key || "", !!to, title]);
@@ -1496,12 +1878,12 @@
     _tcAnims.set(el, a);
     a.onfinish = a.oncancel = () => { if (_tcAnims.get(el) === a) _tcAnims.delete(el); done?.(); };
   }
-  // The topics scroll under the two fixed tabs, however wide those are.
+  // The topics scroll under the two fixed tabs, however wide those are: only a topic's tab has to be brought into sight.
   function fitTopicBar() {
     const main = tcMainBtn.offsetWidth;
     tcTrackEl.style.setProperty("--tc-main", `${main + 3}px`);
     tcTrackEl.style.setProperty("--tc-fixed", `${main + tcTodayBtn.offsetWidth + 9}px`);
-    if (tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) tcTrackEl.querySelector(".tc-seg-item.is-selected:not([hidden])")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1) tcTrackEl.querySelector(".tc-pin-item.is-selected:not([hidden])")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   if (tcMainBtn && typeof ResizeObserver === "function") { // drawn while another page shows, they have no width yet
     const ro = new ResizeObserver(fitTopicBar);
@@ -1522,18 +1904,21 @@
       if (!b) {
         const lbl = mkTopicEl("span", "tc-pin-lbl");
         b = mkTopicEl("button", "", "", { type: "button" });
-        b._parts = [mkTopicEl("span", "", "", { "aria-hidden": "true" }), lbl, mkTopicEl("span", "tc-pin-txt")];
+        b._parts = [mkTopicEl("span", "", "", { "aria-hidden": "true" }), lbl, mkTopicEl("span", "tc-pin-txt"), mkTopicEl("span", "tc-recent-ico", "", { "aria-hidden": "true" })];
+        b._parts[3].innerHTML = ICON_TC_RECENT;
         lbl.appendChild(b._parts[2]);
-        b.appendChild(b._parts[0]);
-        b.appendChild(lbl);
+        for (const el of [b._parts[0], b._parts[3], lbl]) b.appendChild(el);
         fresh.push(b);
       }
       had.delete(it.key);
-      const [dot, lbl, txt] = b._parts;
-      b.className = `tc-seg-item tc-pin-item${it.isSelected ? " is-selected" : ""}${it.isTemp ? " is-temp" : ""}`;
-      Object.assign(b.dataset, { tcKey: it.key, tcRoot: it.rootId, tcTopic: it.topic, tcLatest: it.latestId, tcStatus: it.status });
+      const [dot, lbl, txt, ico] = b._parts, clock = !!it.isRecent && !it.isPinned;
+      b.className = `tc-seg-item tc-pin-item${it.isSelected ? " is-selected" : ""}${it.isTemp ? " is-temp" : ""}${it.isRecent ? " is-recent" : ""}`;
+      Object.assign(b.dataset, { tcKey: it.key, tcRoot: it.rootId, tcTopic: it.topic, tcLatest: it.latestId, tcStatus: it.status, tcTitle: it.title });
       b.setAttribute("aria-pressed", String(!!it.isSelected));
-      b.title = it.title;
+      b.title = clock ? tx("topic.recentSlotTitle", "最近打开 · {title}", { title: it.title }) : it.title;
+      if (clock) b.setAttribute("aria-description", tx("topic.recentSlotHint", "最近打开的未置顶话题"));
+      else b.removeAttribute("aria-description");
+      ico.hidden = !clock;
       b.hidden = it === renamed;
       dot.className = `tc-pin-dot is-${it.status}`;
       dot.hidden = it.status === "idle";
@@ -1545,7 +1930,10 @@
     if (!renamed && tsbRenameForm.parentNode !== tsbEl) tsbEl.append(tsbRenameForm);
     // The title being edited stays put, the tabs go around it: moved, it would lose the focus and what an IME is composing.
     let ref = null;
-    for (const el of nodes.flatMap((b) => (b.hidden ? [tsbRenameForm, b] : [b])).reverse()) {
+    const order = nodes.flatMap((b) => (b.hidden ? [tsbRenameForm, b] : [b])), at = items.findIndex((it) => it.isRecent);
+    tcRecentSep.hidden = at < 1; // alone, the line after Today is enough
+    if (at > 0) order.splice(order.indexOf(nodes[at]) - (nodes[at].hidden ? 1 : 0), 0, tcRecentSep);
+    for (const el of order.reverse()) {
       const here = el.parentNode === tcTrackEl;
       if (!here || (el.nextSibling !== ref && el !== tsbRenameForm)) here && tcTrackEl.moveBefore ? tcTrackEl.moveBefore(el, ref) : tcTrackEl.insertBefore(el, ref);
       ref = el;
@@ -1572,7 +1960,15 @@
   }
 
   // The room for the tabs changes with the drawers and the notebook beside them: the one shown stays in sight.
-  if (typeof ResizeObserver === "function") new ResizeObserver(() => tcTrackEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" })).observe(tcTrackEl);
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => tcTrackEl.querySelector(".tc-pin-item.is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" })).observe(tcTrackEl);
+
+  // A mouse wheel moves the tabs along when they do not all fit. As in Collie.
+  tcTrackEl?.addEventListener?.("wheel", (e) => {
+    if (!e || tcTrackEl.scrollWidth <= tcTrackEl.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    tcTrackEl.scrollLeft += e.deltaY;
+    e.preventDefault?.();
+  }, { passive: false });
 
   // A tab's menu: right click, or the menu key or arrow down on it.
   let _tcCtxTarget = null;
@@ -1589,7 +1985,7 @@
     if (!topic && !isEntryId(rootId)) return;
     const row = (sup.topics || []).find((t) => t && ((topicKey && normalizeTopicKey(t.topic) === topicKey) || t.root_id === rootId)) || (activeThreadRoot === rootId ? activeThreadTopic() : null);
     const closed = !!row?.closed, pinned = !!topic && isTopicRowPinned({ rootId, topic, topicKey });
-    _tcCtxTarget = { key: btn.dataset.tcKey, rootId, topic, title: btn.title, closed, opener: btn };
+    _tcCtxTarget = { key: btn.dataset.tcKey, rootId, topic, title: btn.dataset.tcTitle, closed, opener: btn };
     tcCtxPinBtn.textContent = pinned ? tx("notes.unpinTopic", "取消置顶话题") : tx("notes.pinTopic", "置顶话题");
     tcCtxRenameBtn.textContent = topic ? tx("topic.renameTitle", "重命名话题") : tx("topic.nameTitle", "命名此话题");
     tcCtxCloseBtn.textContent = closed ? tx("topic.reopenAction", "重新打开话题") : tx("topic.closeAction", "结束话题");

@@ -92,6 +92,7 @@ function makeHarness() {
     _tdReplies: new Map(),
     _tdDraftRoots: new Map(),
     _topicSavedAnchorWin: null,
+    lastUnpinnedTopicRoot: "", clearLastUnpinnedTopicIfMatch: () => false, migrateLastUnpinnedTopicRoot: () => false, rememberRecentUnpinnedTopic: () => false, _recentMatches: () => false,
     _topicFilterSavedMainPos: null,
     pendingOlderCommit: null,
     stickyRenderedQuotes: new Set(),

@@ -366,6 +366,76 @@ func TestSuperTopicViewReadsColdSQLiteHistory(t *testing.T) {
 	}
 }
 
+func TestSuperTopicsInMemoryCrossWindowTopicAlignsRootIDWithTopicView(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	st := env.sp.st
+	now := time.Now()
+	add := func(role, text, topic, parent string, at time.Time) string {
+		e := &Entry{ID: st.nextID("e"), Thread: mainThread, Role: role, Text: text, Topic: topic, At: at}
+		if parent != "" {
+			e.Re = &Quote{Entry: parent}
+		}
+		st.Entries = append(st.Entries, e)
+		return e.ID
+	}
+	const title = "Cross Day Sync"
+	histRoot := add("user", "Earlier kickoff", title, "", now.Add(-12*time.Hour))
+	histReply := add("calico", "Earlier update", title, histRoot, now.Add(-11*time.Hour))
+	for i := 0; i < 600; i++ {
+		add("user", fmt.Sprintf("Filler message %d", i), "", "", now.Add(-10*time.Hour+time.Duration(i)*time.Second))
+	}
+	recentMsg := add("calico", "Latest follow-up in hot window", title, "", now.Add(-2*time.Minute))
+	env.sp.dirty = true
+	if err := env.sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(st.Entries, func(e *Entry) bool { return e.ID == histRoot || e.ID == histReply }) {
+		t.Fatal("historical root must be outside in-memory window")
+	}
+	if !slices.ContainsFunc(st.Entries, func(e *Entry) bool { return e.ID == recentMsg }) {
+		t.Fatal("recent message must remain inside in-memory window")
+	}
+
+	supRec := env.call(http.MethodGet, "/api/super", nil)
+	if supRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super status=%d body=%s", supRec.Code, supRec.Body.String())
+	}
+	var supSnap struct {
+		Topics []SuperTopicView `json:"topics"`
+	}
+	if err := json.Unmarshal(supRec.Body.Bytes(), &supSnap); err != nil {
+		t.Fatalf("decode /api/super: %v", err)
+	}
+	var supTopic *SuperTopicView
+	for i := range supSnap.Topics {
+		if supSnap.Topics[i].Topic == title {
+			supTopic = &supSnap.Topics[i]
+			break
+		}
+	}
+	if supTopic == nil {
+		t.Fatalf("expected %q in /api/super topics", title)
+	}
+
+	viewRec := env.call(http.MethodGet, "/api/super/topics/view?entry="+recentMsg, nil)
+	if viewRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/topics/view status=%d body=%s", viewRec.Code, viewRec.Body.String())
+	}
+	var viewSnap struct {
+		Topic SuperTopicView `json:"topic"`
+	}
+	if err := json.Unmarshal(viewRec.Body.Bytes(), &viewSnap); err != nil {
+		t.Fatalf("decode /api/super/topics/view: %v", err)
+	}
+	if viewSnap.Topic.RootID != histRoot {
+		t.Fatalf("topics/view root_id=%q, want historical root %q", viewSnap.Topic.RootID, histRoot)
+	}
+	if supTopic.RootID != viewSnap.Topic.RootID {
+		t.Fatalf("/api/super root_id=%q diverged from /api/super/topics/view root_id=%q", supTopic.RootID, viewSnap.Topic.RootID)
+	}
+}
+
 func TestSuperTopicTaskProgressFollowsExactWorkerAndFileEdits(t *testing.T) {
 	t.Parallel()
 	env := newTopicPinTestEnv(t)

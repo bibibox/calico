@@ -536,6 +536,12 @@ function createEnv(opts = {}) {
     "    readByScroll: () => maybeAdvanceReadByScroll(),",
     "    readCursor: () => readCursorId,",
     "    openToday: () => openToday(),",
+    "    closeToday: () => closeToday(),",
+    "    recordSlides: (log) => { playTfAnim = (box, dir) => { log.push(box.id + ' ' + dir); }; },",
+    "    recentTopic: () => [lastUnpinnedTopicMeta?.topic || '', localStorage.getItem('calico.lastUnpinnedTopicRoot')],",
+    "    togglePin: (root, topic) => toggleTopicPin('', root, topic),",
+    "    closeTopic: (topic) => toggleTopicClosed(topic, true),",
+    "    renameTopic: (rootId, fromTopic, to) => submitTopicRename('notes', { rootId, fromTopic }, to),",
     "    todayOpen: () => todayOpen,",
     "    mainPlace: () => scrollByRoute.get('calico'),",
     "    readingPlace: () => ScrollController.readingPosition,",
@@ -1022,7 +1028,7 @@ function isoAt(min) {
     const before = reads().length;
     E.T.exitTopicFilter();
     E.flushRAF();
-    assert.deepEqual(tabs(), ["话题乙"], "left, its tab goes");
+    assert.deepEqual(tabs(), ["话题乙", "话题甲"], "left, its tab stays");
     E.advanceTime(1000);
     E.scroller.scrollTop = E.scroller.scrollHeight - E.scroller.clientHeight;
     E.scroller.dispatchEvent({ type: "scroll" });
@@ -1032,6 +1038,90 @@ function isoAt(min) {
     await E.flushMicrotasks();
     const main = reads().slice(before).filter((r) => !r.topic);
     assert.ok(main.length > 0 && main.every((r) => r.timeline_only === true), "the main chat's end is read alone: " + JSON.stringify(reads()));
+  }
+
+  // ─── Case 6b: After the four pinned topics, one tab more for the topic last opened (or written to) that has none ───
+  {
+    let say = { body: { ok: true, entry: "e90" } };
+    const E = createEnv({ onFetch: (url, body) => (url === "/api/super/say" ? say : url === "/api/super/topics/organize" ? { body: { to: body.to, root_id: "e13" } } : null) });
+    const names = [..."甲乙丙丁戊己庚"], root = (t) => "e" + (2 * names.indexOf(t) + 1);
+    let all = names.flatMap((t, i) => ["user", "calico"].map((role, k) => ({ id: "e" + (2 * i + 1 + k), role, topic: t, text: t, at: isoAt(2 * i + 1 + k) }))), rev = 1;
+    const show = (pins, more = {}) => {
+      const topics = [...new Set(all.map((e) => e.topic))].map((t) => { const l = all.filter((e) => e.topic === t); return topicRow(t, l.map((e) => e.id), l.at(-1), {}); });
+      E.T.applyLiveSuper({ chat_revision: 1, router: { alive: true, status: "idle" }, entries: all.slice(), topics, workers: [], pending: [], pinned: [], pinned_topics: pins, last_read_entry_id: "e14", topic_read_floor: "e14", state_revision: rev++, ...more });
+      E.flushRAF();
+    };
+    const pins = () => E.getEl("#tc-track").children.filter((b) => b.classList.contains("tc-pin-item"));
+    const tabs = () => pins().map((b) => (b.classList.contains("is-selected") ? "*" : "") + b.dataset.tcTopic).join("");
+    const clock = () => pins().map((b) => (b._parts[3].hidden ? "-" : "c")).join(""), line = () => !E.getEl("#tc-recent-sep").hidden;
+    const open = (t) => { E.T.enterTopicFilter(root(t), "", "e" + (2 * names.indexOf(t) + 2), { defaultBottom: true, fallbackTopic: t }); E.flushRAF(); };
+    const main = () => { E.T.exitTopicFilter(); E.flushRAF(); };
+    const five = ["乙", "丙", "丁", "戊", "己"], recent = () => [...E.T.recentTopic()];
+
+    show(five);
+    assert.deepEqual([tabs(), line()], ["乙丙丁戊", false]);
+    open("甲");
+    assert.deepEqual([tabs(), clock(), line(), pins()[4].title], ["乙丙丁戊*甲", "----c", true, "最近打开 · 甲"]);
+    const tab = pins()[4];
+    main();
+    assert.deepEqual([tabs(), pins()[4] === tab, recent()], ["乙丙丁戊甲", true, ["甲", "e1"]], "left for the main chat, it stays, over a reload too");
+    E.T.openToday(); E.flushRAF();
+    assert.equal(tabs(), "乙丙丁戊甲", "for Today");
+    open("丙");
+    assert.equal(tabs(), "乙*丙丁戊甲", "for a pinned topic");
+    open("庚");
+    assert.equal(tabs(), "乙丙丁戊*庚", "another takes its place");
+    open("己"); main();
+    assert.deepEqual([tabs(), clock(), line()], ["乙丙丁戊己", "-----", true], "a pinned topic with no tab of its own takes it too, without the clock");
+
+    open("甲"); main();
+    say = { status: 500, body: { error: "no" } };
+    await assert.rejects(E.T.sendSuper("好", { entry: "e13", who: "你", text: "庚" }));
+    assert.equal(tabs(), "乙丙丁戊甲", "not sent: as before");
+    say = { body: { ok: true, entry: "e90" } };
+    await E.T.sendSuper("好", { entry: "e13", who: "你", text: "庚" }); E.flushRAF();
+    assert.equal(tabs(), "乙丙丁戊庚", "an answer to it from the main chat counts as opening it");
+
+    assert.equal(await E.T.renameTopic("e13", "庚", "辛"), true);
+    all = all.map((e) => (e.topic === "庚" ? { ...e, topic: "辛" } : e));
+    show(five, { chat_revision: 2 });
+    assert.deepEqual([tabs(), recent()[0]], ["乙丙丁戊辛", "辛"], "renamed, it goes on");
+    await E.T.togglePin("e13", "辛"); E.flushRAF();
+    assert.deepEqual([tabs(), recent()], ["辛乙丙丁", ["", null]], "pinned, it is one of those");
+    show(five, { chat_revision: 2 });
+    open("乙"); await E.T.togglePin("e3", "乙"); E.flushRAF();
+    assert.equal(tabs(), "丙丁戊己*乙", "unpinned while shown, it moves there");
+    main();
+    assert.equal(tabs(), "丙丁戊己乙");
+    await E.T.closeTopic("乙"); E.flushRAF();
+    assert.deepEqual([tabs(), recent()], ["丙丁戊己", ["", null]], "closed, it goes");
+    open("甲"); main();
+    all = all.filter((e) => e.topic !== "甲");
+    show(five.slice(1), { chat_revision: 3, deleted_entries: ["e1", "e2"] });
+    assert.deepEqual([tabs(), recent()], ["丙丁戊己", ["", null]], "deleted, it goes");
+    show([], { chat_revision: 3 });
+    open("丙"); main();
+    assert.deepEqual([tabs(), line(), E.getEl("#tc-main-sep").hidden], ["丙", false, false], "nothing pinned: one line, not two");
+
+    open("己");
+    all = all.map((e) => (e.topic === "己" ? { ...e, topic: "丁" } : e));
+    show([], { chat_revision: 4 });
+    main();
+    assert.deepEqual([tabs(), recent()], ["丁", ["丁", "e7"]], "merged into another while shown, that one is the last opened");
+    open("乙"); main();
+    all = all.filter((e) => e.topic !== "乙");
+    show([], { chat_revision: 4, earlier: true });
+    assert.equal(tabs(), "乙", "older than what the page holds, it stays");
+    show([], { chat_revision: 5, earlier: true, deleted_entries: ["e3", "e4"] });
+    assert.deepEqual([tabs(), recent()], ["", ["", null]], "until it is deleted");
+
+    // Each view slides in once, from the side its tab is on.
+    const slides = [], slid = (go) => { slides.length = 0; go(); E.flushRAF(); return slides.join(); };
+    const today = () => E.T.openToday(), leaveToday = () => E.T.closeToday();
+    E.T.recordSlides(slides);
+    show(["丙", "丁"], { chat_revision: 5 });
+    assert.deepEqual([() => open("戊"), () => open("丙"), () => open("丁"), main, today, () => open("丙"), today, leaveToday, () => open("戊"), () => open("戊")].map(slid),
+      ["super-thread next", "super-thread prev", "super-thread next", "super-thread prev", "today-pane next", "super-thread next", "today-pane prev", "super-thread prev", "super-thread next", ""]);
   }
 
   // ─── Case 7: A later reply to an earlier message is one jump away, with a dot until its topic is read ───

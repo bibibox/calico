@@ -1287,6 +1287,16 @@
     }
     noteUserActive();
     const localTopic = effTopic || (normRe?.entry ? cleanTopicText(findChatEntryById(normRe.entry)?.topic || "") : "");
+    const prevRecentRoot = typeof getLastUnpinnedTopicRoot === "function" ? getLastUnpinnedTopicRoot() : "";
+    const prevRecentMeta = typeof getLastUnpinnedTopicMeta === "function" ? getLastUnpinnedTopicMeta() : null;
+    let recentUpdatedBySend = false;
+    if ((activeThreadRoot || localTopic) && typeof rememberRecentUnpinnedTopic === "function") {
+      recentUpdatedBySend = !!rememberRecentUnpinnedTopic({
+        rootId: activeThreadRoot || "",
+        topic: localTopic,
+        reEntry: normRe?.entry || "",
+      });
+    }
     const localSendTok = beginSuperLocalSend({
       isPick,
       topic: localTopic,
@@ -1368,6 +1378,7 @@
       r = await api("/api/super/say", { body: payload, local: isPick });
       if (!isPick && hasActiveSuperUpload()) pulseSuperTyping({ uploading: true });
     } catch (err) {
+      if (recentUpdatedBySend && typeof restoreLastUnpinnedTopicRoot === "function") restoreLastUnpinnedTopicRoot(prevRecentRoot, prevRecentMeta);
       cancelSuperLocalSend(localSendTok);
       if (mine) {
         clearPendingSayTimer(mine._localId);
@@ -1396,6 +1407,9 @@
     }
     if (r?.switched && !r?.requeued) cancelSuperLocalSend(localSendTok);
     else ackSuperLocalSend(localSendTok, r?.entry || "");
+    if (r?.entry && (activeThreadRoot || localTopic) && typeof rememberRecentUnpinnedTopic === "function") {
+      rememberRecentUnpinnedTopic({ rootId: activeThreadRoot || "", topic: localTopic, reEntry: normRe?.entry || r.entry });
+    }
     if (mine) {
       mine.id = r?.entry || mine.id || "";
       if (mine.id) rememberPromotedPending(mine.id, mine._localId);

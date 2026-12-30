@@ -8,7 +8,7 @@
 
   // opts: skipHash, immediate (the page is only now opening: no animation).
   function openToday(date = "", opts = {}) {
-    const was = todayOpen, sw = pendingTopicSwitch;
+    const was = todayOpen, sw = pendingTopicSwitch, slideDir = was || opts.immediate ? "" : _tfResolveDir(_tfShownTarget(), { type: "today" });
     clearPendingTopicSwitch({ cancel: true, rerender: false });
     todayOpen = true;
     todayDate = /^\d{4}-\d\d-\d\d$/.test(date) && Date.parse(date) ? date : "";
@@ -16,7 +16,7 @@
     else if (sw) renderSuper({ noEnterAnim: true }); // only now: drawn uncovered, what came meanwhile would count as read
     if (!opts.skipHash && location.hash !== todayHash()) pushHash(todayHash());
     syncTopicStageUI();
-    if (!was && !opts.immediate) fadeViewIn(todayPane);
+    if (slideDir) playTfAnim(todayPane, slideDir);
     const place = _todayPlace?.date === todayDate ? _todayPlace.top : 0;
     _todayPlace = null;
     if (mountAppTodayIfRegistered()) _todayApi.showToday(place);
@@ -36,7 +36,7 @@
     syncTopicStageUI();
     if (opts.away) { pendingUnreadAnchorOnVisible = false; return; }
     if (!flushPendingUnreadAnchor()) snapCalicoStickBottom();
-    fadeViewIn();
+    playTfAnim($("#super-thread"), "prev");
   }
   function leaveToday() {
     if (!todayOpen) return;

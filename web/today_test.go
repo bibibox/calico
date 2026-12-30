@@ -27,7 +27,7 @@ const api = { showToday: (top) => shown.push(todayDate + "@" + top), refreshToda
 const mountAppTodayIfRegistered = () => (ready ? (_todayApi = api) : null), ensureAppTodayLoaded = () => (fail ? Promise.reject(fail) : Promise.resolve(_todayApi = api));
 const syncTopicStageUI = () => { calls.push("ui:" + syncTodayPane()); }, exitTopicFilter = (o) => { clearPendingTopicSwitch(); assert(o.skipHash && todayOpen); activeThreadRoot = null; syncTopicStageUI(); };
 const renderSuper = () => calls.push("chat drawn, covered: " + todayOpen);
-const clearPendingTopicSwitch = (o) => { if (pendingTopicSwitch) { pendingTopicSwitch = null; syncTopicStageUI(); if (o?.cancel && o.rerender !== false) renderSuper(); } }, fadeViewIn = () => {}, snapCalicoStickBottom = () => calls.push("bottom"), flushPendingUnreadAnchor = () => pendingUnreadAnchorOnVisible && (calls.push("unread"), !(pendingUnreadAnchorOnVisible = false));
+const clearPendingTopicSwitch = (o) => { if (pendingTopicSwitch) { pendingTopicSwitch = null; syncTopicStageUI(); if (o?.cancel && o.rerender !== false) renderSuper(); } }, _tfShownTarget = () => ({}), _tfResolveDir = () => "next", playTfAnim = () => {}, snapCalicoStickBottom = () => calls.push("bottom"), flushPendingUnreadAnchor = () => pendingUnreadAnchorOnVisible && (calls.push("unread"), !(pendingUnreadAnchorOnVisible = false));
 const toast = (m) => calls.push(m), lazyFailText = (e, m) => m, todoSig = () => "", topicReadsSig = () => "";
 `+projJSCut(t, "17b-today-stub.js", "  var todayOpen", "")+`
 const topic = (root) => { activeThreadRoot = root; syncTopicStageUI(); location.hash = "#/calico?topic=" + root; }; // as commitTopicFilter does

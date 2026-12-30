@@ -1427,6 +1427,12 @@
         committingChatDeleteIds.clear();
       }
     }
+    if (hasDeletes && typeof getLastUnpinnedTopicRoot === "function") {
+      const recentRoot = getLastUnpinnedTopicRoot();
+      if (recentRoot && (!contiguous || gone.has(recentRoot)) && typeof clearLastUnpinnedTopicIfMatch === "function") {
+        clearLastUnpinnedTopicIfMatch({ rootId: recentRoot });
+      }
+    }
     const topicRows = tdEntries;
     if (!contiguous) {
       tdEntries = [];

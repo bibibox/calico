@@ -364,6 +364,7 @@
       if (activeThreadRoot && !knownThreadInfo.allThreads.has(activeThreadRoot) && activeThreadAnchor) {
         const migrated = knownThreadInfo.allMsgToRoot.get(activeThreadAnchor);
         if (migrated && knownThreadInfo.allThreads.has(migrated)) {
+          migrateLastUnpinnedTopicRoot(activeThreadRoot, migrated, knownThreadInfo.allThreads.get(migrated).topic);
           activeThreadRoot = migrated;
           syncTopicFilterHash(migrated);
         }

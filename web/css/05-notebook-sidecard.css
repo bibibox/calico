@@ -848,6 +848,13 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
     max-width: min(100%, var(--col), max(160px, calc(100cqi - 2 * var(--tc-s) - 2 * var(--tc-r))));
   }
   .app #v-calico.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
+  /* Where a view slides in to (tf-slide-*), and never from behind the notebook at its left. */
+  #v-calico.has-notes:not(.notes-left) :is(#super-thread, #today-pane) {
+    --tf-base-x: var(--notes-shift, 0px);
+  }
+  .app #v-calico.has-notes.notes-left > .viewer.chatbg:has(> #super-thread.is-tf-enter) {
+    clip-path: inset(0 0 0 var(--notes-dock-w));
+  }
   #v-calico.has-notes.notes-left > .turn-nav { left: var(--notes-dock-w); }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
      clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */

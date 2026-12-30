@@ -8,6 +8,8 @@
   // v5: agents keep the Hub's duty and updated; v4 snapshots would flash off-duty sessions in 上班喵.
   const SCHEMA_VERSION = 5;
   const KEY_PREFIX = "calico.snap.";
+  const LAST_UNPINNED_TOPIC_KEY = "calico.lastUnpinnedTopicRoot";
+  const LAST_UNPINNED_TOPIC_META_KEY = "calico.lastUnpinnedTopicMeta";
   const MAX_ENTRIES = 45;
   const MAX_PENDING = 40;
   const MAX_PINNED = 40;
@@ -529,7 +531,7 @@
       if (t.has_waiting_timer) item.has_waiting_timer = true;
       const wtNext = validWaitingTimerTime(t.waiting_timer_next_run);
       if (wtNext) item.waiting_timer_next_run = wtNext;
-      for (const key of ["pinned", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
+      for (const key of ["pinned", "closed", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
         if (typeof t[key] === "boolean") item[key] = t[key];
       }
       for (const key of ["preview_role", "focus_id", "full_title", "branch_count", "progress", "active_workers", "worker_links"]) {
@@ -543,7 +545,16 @@
       return item;
     };
     if (Array.isArray(rawSup.topics) && rawSup.topics.length) {
-      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).slice(0, 30).map(compactTopic);
+      const seen = new Set();
+      const recentRoot = readLastUnpinnedTopicRoot(opts);
+      const recentTopicKey = readLastUnpinnedTopicKey(opts);
+      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).filter((t, i) => {
+        const id = String(t.root_id);
+        const tk = recentTopicKey ? String(t.topic || "").trim().toLowerCase() : "";
+        const isRecent = (!!recentRoot && id === recentRoot) || (!!recentTopicKey && tk === recentTopicKey);
+        if (seen.has(id) || (i >= 30 && !t.pinned && !isRecent)) return false;
+        return seen.add(id);
+      }).map(compactTopic);
     }
     if (Array.isArray(rawSup.threads) && rawSup.threads.length) {
       compactSup.threads = rawSup.threads.filter((t) => t?.root_id && t.entry_ids?.some((id) => keptEntryIDs.has(id))).map(compactTopic);
@@ -841,6 +852,32 @@
     }
   }
 
+  function readLastUnpinnedTopicRoot(opts) {
+    const explicit = typeof opts?.lastUnpinnedTopicRoot === "string" ? opts.lastUnpinnedTopicRoot.trim() : "";
+    if (explicit) return explicit;
+    try {
+      const storage = resolveStorage(opts?.storage);
+      const raw = storage && typeof storage.getItem === "function" ? storage.getItem(LAST_UNPINNED_TOPIC_KEY) : "";
+      return String(raw || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  function readLastUnpinnedTopicKey(opts) {
+    const explicit = typeof opts?.lastUnpinnedTopicKey === "string" ? opts.lastUnpinnedTopicKey.trim().toLowerCase() : "";
+    if (explicit) return explicit;
+    try {
+      const storage = resolveStorage(opts?.storage);
+      const raw = storage && typeof storage.getItem === "function" ? storage.getItem(LAST_UNPINNED_TOPIC_META_KEY) : "";
+      if (!raw) return "";
+      const parsed = JSON.parse(raw);
+      return String(parsed?.topic || "").trim().toLowerCase();
+    } catch {
+      return "";
+    }
+  }
+
   function writeNow(payload, opts = {}) {
     const storage = resolveStorage(opts.storage);
     if (!storage || typeof storage.setItem !== "function") {
@@ -853,7 +890,9 @@
     const maxBytes = Math.max(2048, Number(opts.maxBytes) || MAX_BYTES);
     const maxEntries = Math.max(1, Number(opts.maxEntries) || MAX_ENTRIES);
 
-    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries });
+    const recentRoot = readLastUnpinnedTopicRoot({ ...opts, storage });
+    const recentTopicKey = readLastUnpinnedTopicKey({ ...opts, storage });
+    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries, lastUnpinnedTopicRoot: recentRoot, lastUnpinnedTopicKey: recentTopicKey });
     const envelope = {
       v: SCHEMA_VERSION,
       origin,
@@ -885,6 +924,8 @@
       for (const k of listSnapKeys(storage, origin)) safeRemove(storage, k);
       const retryCompacted = compactPayload(payload?.sup, payload?.state, {
         maxEntries: Math.min(maxEntries, QUOTA_RETRY_ENTRIES),
+        lastUnpinnedTopicRoot: recentRoot,
+        lastUnpinnedTopicKey: recentTopicKey,
       });
       const retryEnv = {
         v: SCHEMA_VERSION,

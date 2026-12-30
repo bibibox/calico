@@ -208,7 +208,7 @@
       const pending = !!pendingKind;
       const isPinned = isTopicRowPinned(th, topic, pinSet);
       const hasBlockedWorker = !!topic.stuck;
-      const isCur = isShown(topic.root_id, th.topicKey);
+      const isCur = isShown(topic.root_id, th.topicKey), isRecentSlot = !!lastUnpinnedTopicRoot && topic.root_id === lastUnpinnedTopicRoot;
       const activeWorkers = resolveTopicActiveWorkers(topic.active_workers, isCur);
       const hasActiveWorker = activeWorkers.length > 0;
       const hasCalicoBusy = !!topic.router_busy;
@@ -221,7 +221,7 @@
       const hasTodoRef = hadTodoPending || todoIds.has(topic.root_id) || todoIds.has(topic.latest_id);
       const hasTopicContext = !!th.topic || isPinned || hasActiveWorker || hasBlockedWorker || hasWaitingTimer || !!progress || isCur;
       if (!hasTopicContext && th.totalCount < 3 && (pendingKind === "check" || hasTodoRef)) continue;
-      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCalicoBusy && !pending && !isCur && th.totalCount <= 1 && hasTodoRef) continue;
+      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCalicoBusy && !pending && !isCur && !isRecentSlot && th.totalCount <= 1 && hasTodoRef) continue;
       if (isStub && !unread && !th.topic && !isPinned && !isCur) continue;
       const latestAt = toValidTs(th.latest?.at);
       const recent = !isClosed && !isStub && latestAt > 0 && now - latestAt <= recentMs;
@@ -454,7 +454,7 @@
     }).join(",")).join(";");
     const routerHealthKey = isHubDisconnected() ? "offline" : String(sup.router?.health || "");
     const rowsKey = [topicRenderKey(), pendingKey, activeWorkersKey, pendingChatDeleteSig(), pinnedTopicsFingerprint(),
-      readCursorId, serverReadCursorId, topicFloorId, _sessionReadGen, activeThreadRoot, curLang(), identityProfile.rev, routerHealthKey].join("|");
+      readCursorId, serverReadCursorId, topicFloorId, _sessionReadGen, activeThreadRoot, lastUnpinnedTopicRoot, curLang(), identityProfile.rev, routerHealthKey].join("|");
     if (_nextTopicRecentExpireAt && now > _nextTopicRecentExpireAt) invalidateCalicoThreadsMenu({ keepDomSig: true });
     const nbColdLoading = isNotebookColdLoading();
     // The topic shown: its workers' times and ends, and, on the compact card, its row among the first.

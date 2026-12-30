@@ -1445,6 +1445,8 @@ func (sp *Super) topicWindowEntries(ctx context.Context, st *State, h historySna
 
 	seen := make(map[string]bool, len(entries))
 	inMemChatTopics := make(map[string]bool)
+	inMemTopicSpellings := make(map[string][]string)
+	inMemSpellingSeen := make(map[string]bool)
 	roots := slices.Clone(st.PendingIDs)
 	for _, w := range st.Workers {
 		if w != nil && !w.Ended && !w.Stopped {
@@ -1459,8 +1461,14 @@ func (sp *Super) topicWindowEntries(ctx context.Context, st *State, h historySna
 			continue
 		}
 		if e.Role == "user" || e.Role == "calico" {
-			if tk := normalizeTopicKey(e.Topic); tk != "" {
-				inMemChatTopics[tk] = true
+			if rawTopic := cleanTopic(e.Topic); rawTopic != "" {
+				if tk := normalizeTopicKey(rawTopic); tk != "" {
+					inMemChatTopics[tk] = true
+					if !inMemSpellingSeen[rawTopic] {
+						inMemSpellingSeen[rawTopic] = true
+						inMemTopicSpellings[tk] = append(inMemTopicSpellings[tk], rawTopic)
+					}
+				}
 			}
 		}
 		if e.Role == "event" {
@@ -1664,9 +1672,9 @@ func (sp *Super) topicWindowEntries(ctx context.Context, st *State, h historySna
 		}
 	}
 
-	if len(coldTopicsToHydrate) > 0 {
+	if len(coldTopicsToHydrate) > 0 || len(inMemChatTopics) > 0 {
 		var anchorIDs []string
-		earliestByTopic := make([]string, 0, len(coldTopicsToHydrate))
+		earliestByTopic := make([]string, 0, len(coldTopicsToHydrate)+len(inMemChatTopics))
 		anchorSeen := map[string]bool{}
 		addAnchor := func(id string) {
 			if id != "" && !seen[id] && !anchorSeen[id] {
@@ -1690,6 +1698,35 @@ func (sp *Super) topicWindowEntries(ctx context.Context, st *State, h historySna
 			}
 			for _, id := range tailIDs {
 				addAnchor(id)
+			}
+		}
+		// Align root_id for in-memory cross-window named topics with /api/super/topics/view
+		// by hydrating only each topic's earliest historical anchor (when older than the hot window).
+		if len(inMemChatTopics) > 0 {
+			inMemKeys := make([]string, 0, len(inMemChatTopics))
+			for tk := range inMemChatTopics {
+				inMemKeys = append(inMemKeys, tk)
+			}
+			sort.Strings(inMemKeys)
+			for _, tk := range inMemKeys {
+				spellings := inMemTopicSpellings[tk]
+				if len(recentSpellings[tk]) > 0 {
+					merged := slices.Clone(spellings)
+					for _, spName := range recentSpellings[tk] {
+						if !slices.Contains(merged, spName) {
+							merged = append(merged, spName)
+						}
+					}
+					spellings = merged
+				}
+				firstID, err := queryTopicEarliestEntryID(ctx, rdb, spellings)
+				if err != nil {
+					return entries, err
+				}
+				if firstID != "" && !seen[firstID] {
+					addAnchor(firstID)
+					earliestByTopic = append(earliestByTopic, firstID)
+				}
 			}
 		}
 		if len(anchorIDs) > 0 {
@@ -1933,10 +1970,7 @@ func queryTopicLatestChatEntryNum(ctx context.Context, db *sql.DB, spellings []s
 	return maxN, nil
 }
 
-func queryTopicAnchorEntryIDs(ctx context.Context, db *sql.DB, spellings []string) (string, []string, error) {
-	if len(spellings) == 0 {
-		return "", nil, nil
-	}
+func topicAnchorBaseQuery(spellings []string) (string, []any) {
 	ph := strings.Repeat("?,", len(spellings)-1) + "?"
 	args := make([]any, 0, len(spellings)*2)
 	for _, s := range spellings {
@@ -1955,6 +1989,27 @@ func queryTopicAnchorEntryIDs(ctx context.Context, db *sql.DB, spellings []strin
 		  AND json_extract(data,'$.topic') IN (` + ph + `)
 		  AND thread IN ('','chat:main')
 		  AND json_extract(data,'$.role') IN ('user','calico')`
+	return base, args
+}
+
+func queryTopicEarliestEntryID(ctx context.Context, db *sql.DB, spellings []string) (string, error) {
+	if len(spellings) == 0 {
+		return "", nil
+	}
+	base, args := topicAnchorBaseQuery(spellings)
+	var firstID string
+	var dummyAt, dummyN int64
+	if err := db.QueryRowContext(ctx, `SELECT id, at, n FROM (`+base+`) ORDER BY at ASC, n ASC LIMIT 1`, args...).Scan(&firstID, &dummyAt, &dummyN); err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	return firstID, nil
+}
+
+func queryTopicAnchorEntryIDs(ctx context.Context, db *sql.DB, spellings []string) (string, []string, error) {
+	if len(spellings) == 0 {
+		return "", nil, nil
+	}
+	base, args := topicAnchorBaseQuery(spellings)
 	var firstID string
 	var dummyAt, dummyN int64
 	if err := db.QueryRowContext(ctx, `SELECT id, at, n FROM (`+base+`) ORDER BY at ASC, n ASC LIMIT 1`, args...).Scan(&firstID, &dummyAt, &dummyN); err != nil && err != sql.ErrNoRows {

@@ -22,7 +22,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .topic-crumb { --tc-pill: color-mix(in srgb, var(--fg) 11.5%, transparent); --tc-hover: color-mix(in srgb, var(--fg) 5.5%, transparent); }
 }
-.topic-crumb[hidden], .tc-thumb[hidden], .tc-sep[hidden], .tc-seg-item[hidden], .tc-pin-dot[hidden],
+.topic-crumb[hidden], .tc-thumb[hidden], .tc-sep[hidden], .tc-seg-item[hidden], .tc-pin-dot[hidden], .tc-recent-ico[hidden],
 .tsb-rename-form[hidden], .tsb-rename-err[hidden], .tsb-more-item[hidden], .tsb-more-sep[hidden] { display: none; }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
   #v-calico.has-notes .topic-crumb {
@@ -64,6 +64,29 @@
 :is(.tc-main-item, .tc-today-item):is(.is-selected, :hover) { background: linear-gradient(var(--tc-pill) 0 0), var(--bg) !important; }
 .tc-track.is-gliding :is(.tc-main-item, .tc-today-item).is-selected { box-shadow: none; }
 .tc-pin-item { max-width: 144px; }
+/* The topic last opened, after the pinned ones: a clock tells it from them. */
+.tc-pin-item.is-recent { min-width: 88px; }
+.tc-recent-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 11.5px;
+  height: 11.5px;
+  color: currentColor;
+  opacity: .58;
+  transition: opacity 120ms ease;
+}
+.tc-recent-ico svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tc-pin-item.is-recent:is(.is-selected, :hover) .tc-recent-ico { opacity: .82; }
 .tc-seg-item:not(.is-selected):hover { background: var(--tc-hover); color: var(--fg); }
 .tc-seg-item.is-selected, .tc-seg-item:not(.is-selected):active { background: var(--tc-pill); color: var(--fg); }
 .tc-track.is-gliding .tc-seg-item.is-selected { background: transparent; }
@@ -151,9 +174,31 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 .tf-skel-g:nth-child(3) { opacity: .44; }
 .tf-skel .sk { height: 13px; border-radius: 6.5px; opacity: .66; }
 .tf-skel .sk.user { height: 34px; margin-bottom: 14px; }
+/* The view switched to slides in from the side its tab is on (playTfAnim); each way has two names, to start over at once. */
+@keyframes tf-slide-next {
+  from { opacity: .32; transform: translate3d(calc(var(--tf-base-x, 0px) + 18px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--tf-base-x, 0px), 0, 0); }
+}
+@keyframes tf-slide-next-b {
+  from { opacity: .32; transform: translate3d(calc(var(--tf-base-x, 0px) + 18px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--tf-base-x, 0px), 0, 0); }
+}
+@keyframes tf-slide-prev {
+  from { opacity: .32; transform: translate3d(calc(var(--tf-base-x, 0px) - 18px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--tf-base-x, 0px), 0, 0); }
+}
+@keyframes tf-slide-prev-b {
+  from { opacity: .32; transform: translate3d(calc(var(--tf-base-x, 0px) - 18px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--tf-base-x, 0px), 0, 0); }
+}
 @keyframes th-dot-pulse { 50% { opacity: .32; } }
 @media (prefers-reduced-motion: no-preference) {
   .tf-skel { animation: cm-inline-open 120ms ease-out both; }
+  :is(#super-thread, #today-pane).is-tf-enter { will-change: transform, opacity; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-next { animation: tf-slide-next 200ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) backwards; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-next[data-tf-alt="1"] { animation-name: tf-slide-next-b; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation: tf-slide-prev 200ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) backwards; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev[data-tf-alt="1"] { animation-name: tf-slide-prev-b; }
   .th-pop-main:has(.is-loading) .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
 }
 @media (prefers-reduced-motion: reduce) { .tf-skel .sk, .tc-seg-item { animation: none; transition: none; } }
@@ -164,7 +209,8 @@ html.tc-dragging .tc-pin-item:not(.is-dragging) { transition: translate 160ms cu
 }
 /* No room for all of them (a wide drawer beside the chat): the main chat and the topic shown. */
 @container calico-top (inline-size < 540px) {
-  .tc-pin-item:not(.is-selected) { display: none; }
+  .tc-pin-item:not(.is-selected), .tc-recent-sep, .tc-recent-ico, #tc-main-sep:not(:has(~ .tc-pin-item.is-selected, ~ .tsb-rename-form:not([hidden]))) { display: none; }
+  .tc-pin-item.is-recent { min-width: 0; }
 }
 @media (forced-colors: active) {
   .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; }

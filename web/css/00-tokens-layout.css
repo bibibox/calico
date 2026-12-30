@@ -19,6 +19,7 @@
 @property --notes-free { syntax: "<length>"; inherits: false; initial-value: 180px; }
 @property --notes-shift-abs { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --notes-shift { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --tf-base-x { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --comp-pl { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @property --comp-pr { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @font-face {
