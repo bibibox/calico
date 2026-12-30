@@ -38,8 +38,12 @@
 }
 
 /* Keep the editable choices inside the box. The environment and usage share its baseline below it. */
-.detail:not(.chat-mode) #d-stop, #composer.has-text #d-stop, .chat-mode #composer:not(.has-text):has(#d-stop:not([hidden])) .send[type="submit"] { display: none; }
-#d-stop.is-armed { background: var(--danger-solid-bg); color: var(--danger-solid-fg); }
+.detail:not(.chat-mode) #d-stop, #composer.has-text #d-stop { display: none; }
+/* The stop lies over the send button, whose cat shows it (09-calico.css). */
+.send-slot { display: grid; }
+.send-slot > * { grid-area: 1 / 1; }
+#d-stop { position: relative; z-index: 1; padding: 0; border: 0; border-radius: 10px; background: none; touch-action: manipulation; }
+@media (pointer: coarse) { #d-stop::after { content: ""; position: absolute; inset: -6px; } }
 .session-env { display: flex; align-items: center; justify-content: space-between; margin: 3px 4px -6px; gap: 8px; }
 .session-env:not(:has(> :not([hidden]))) { display: none; }
 .session-path { color: var(--fg-3); font: 450 12px/1.4 var(--sans); gap: 16px; }

@@ -625,8 +625,8 @@ function readAt(E, id, pad = 40) {
     assert.ok(baseFocus.includes("background: color-mix(in srgb, var(--fg) 6.4%, var(--bg));") && !baseFocus.includes("box-shadow") && !baseFocus.includes("border"), "inline focus deepens surface tint only with zero 1px ring");
     assert.equal(cssSrc.includes(".reply-inline-cancel"), false, "redundant .reply-inline-cancel chrome removed");
     const sendBtn = cssBlock(".reply-inline-send");
-    assert.ok(sendBtn.includes("border: 0;") && sendBtn.includes("background: var(--accent);") && sendBtn.includes("color: var(--on-accent);"), "inline send button unifies on solid monochrome accent language");
-    assert.ok(cssBlock(".reply-inline-send:disabled").includes("opacity: .26;"), "disabled inline send keeps quiet transparent gray arrow");
+    assert.ok(sendBtn.includes("border: 0;") && sendBtn.includes("background: none; color: var(--fg-2);"), "inline send is a plain grey return");
+    assert.ok(cssBlock(".reply-inline-send:disabled").includes("opacity: .55;"), "with nothing to send the return is fainter");
     assert.ok(cssBlock(".reply-inline-attach").includes("opacity: .42;"), "inline attach + stays quiet at rest");
     const form = cssBlock(".reply-inline.is-comment");
     assert.ok(form.includes("border: 0") && form.includes("border-radius: 12px") && form.includes("box-shadow: none") && form.includes("width: 100%") && form.includes("padding: 6px 8px 6px 12px"), "comment input uses full-width borderless soft tinted paper surface");

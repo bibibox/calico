@@ -1910,10 +1910,13 @@
         || (!!opts.allowEmpty && !hasText && !opts.allowEmpty());
       form.classList?.toggle?.("has-text", hasText);
       if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !typed && hasUploading());
+      if (btn?.dataset?.i18nTitle === "common.sendEnter") btn.title = sendTitle();
+      if (hasText && form.dataset?.feed) playFeed(form); // the next message's fish
     };
     const syncAfterTextChange = () => {
       growFn(input);
       syncBtn();
+      feedTyped(form);
       opts.onDraftChange?.(input.value);
       if (opts.routerTyping) pulseSuperTyping({ hasDraft: !!String(input.value || "").trim(), uploading: hasUploading() });
     };
@@ -1950,6 +1953,8 @@
     }
     const ime = trackIME(input);
     if (btn) {
+      mountFeed(form, btn, opts.feedAfter);
+      btn.addEventListener("pointerenter", syncBtn); // its tooltip, after the send key changed
       // Keep textarea focused & soft keyboard open on Send tap.
       btn.addEventListener("mousedown", (e) => {
         if (inputFocused()) e.preventDefault();
@@ -2062,6 +2067,10 @@
       growFn(input);
       opts.onDraftChange?.("");
       input.dispatchEvent?.(new Event("calico:sent")); // what was offered for the draft goes with it (cite list, 12b's suggestion)
+      if (batch.length || draft.trim() || files.length) {
+        syncBtn();
+        playFeed(form, "send");
+      }
       if (keepFocusOnSend && !inputFocused()) {
         input.focus?.({ preventScroll: true });
       }
@@ -2140,6 +2149,8 @@
     function show(key) {
       if (store.live.get(shown) === putLive) store.live.delete(shown);
       shown = key;
+      form._feedRun = ""; // a run seen in another conversation, or before I left, ends unseen
+      playFeed(form);
       if (key || !opts.drafts) store.live.set(key, putLive);
     }
     // Brings draft d back as it was left: text, selection and an editor's own state.
@@ -2390,12 +2401,18 @@
       return find(s)?.machine ?? (at >= 0 ? s.slice(at + 1) : bang >= 0 ? s.slice(bang) : "");
     },
     // grow() sizes the textarea; the editor sizes itself (max-height in CSS).
-    { allowEmpty: () => curMode() !== "chat", drafts: sessionDrafts, scope: () => (view === "pane" && current ? paneSid(current) || "p:" + current : ""), grow: () => grow($("#input")),
+    { allowEmpty: () => curMode() !== "chat", drafts: sessionDrafts,
+      feedAfter: () => curMode() !== "chat" || !find(current)?.is_agent ? "done" : $("#d-stop").hidden ? "wait" : "",
+      scope: () => (view === "pane" && current ? paneSid(current) || "p:" + current : ""), grow: () => grow($("#input")),
       beforeSend: () => {
         if (!launchingPanes.has(current)) { const v = find(current); return { id: current, v: asSent(v), w: asSent(liveWorkerOf(v)), op: newOpId() }; }
         toast(tx("launch.notReady", "会话还在启动，就绪后再发送；草稿会保留"), "attn", { key: "launch-not-ready" });
         return false;
       } });
+
+  // A stop that comes up under a resting pointer shows the cat looking out; only a moving one asks for the stop.
+  $("#d-stop").addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") e.currentTarget.classList.add("is-hot"); });
+  $("#d-stop").addEventListener("pointerleave", (e) => e.currentTarget.classList.remove("is-hot"));
 
   // The side panel's first question (12e): a draft per source session, sent to its pane as listed now.
   sideInput = composerEditor($("#sdc-input"));
@@ -2560,6 +2577,7 @@
         const c = paneCmd(v); // the second click confirms this very run's
         const sent = triggerArmedInterrupt("detail", btn, cmdKey(c), () => {
           const restore = returnUnsentTo(v.pane_id);
+          $("#composer")._feedCut = true;
           sendToTargetPane(c, "interrupt", {}).then(restore);
         }, { replaceText: btn.id !== "d-stop" });
         if (!sent) {

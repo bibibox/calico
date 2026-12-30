@@ -53,6 +53,7 @@ var AppJSFiles = []string{
 	"js/05b-calico-chat-render.js",
 	"js/05c-calico-chat-motion.js",
 	"js/05d-message-actions.js",
+	"js/05e-send-button.js",
 	"js/06-calico-onboarding.js",
 	"js/06-super-render.js",
 	"js/06-super-scroll.js",

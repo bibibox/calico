@@ -16,6 +16,7 @@
       syncRemindBell($("#d-remind"), null);
       syncSessionHead("d", null, "", "", false);
       $("#d-stop").hidden = $("#d-status").hidden = $("#d-bg").hidden = true;
+      feedRun($("#composer"), $("#d-stop"), "");
       if (view === "pane" && current) {
         clearDetailLive();
         const th = $("#thread");
@@ -77,6 +78,7 @@
     const stopBtn = $("#d-stop");
     stopBtn.hidden = !followUp || !actsOf(v).interrupt;
     if (stopBtn.hidden && stopBtn.classList.contains("is-armed")) disarmInterrupt("detail");
+    feedRun($("#composer"), stopBtn, curMode() === "chat" ? current : "", stVal === "idle" || stVal === "done");
     $("#d-bg").hidden = !v.background; // beside the status, which it leaves alone
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();

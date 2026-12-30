@@ -2141,11 +2141,11 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer;
 }
 .note-pop .note-save {
-  position: relative; display: grid; place-items: center; width: 27px; height: 27px; margin-bottom: 1px;
-  border-radius: 50%; background: var(--apricot); color: var(--apricot-ink);
+  position: relative; height: 28px; padding: 0 11px; border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 8%, var(--bg)); font: 500 13px/1 var(--sans);
 }
-.note-pop .note-save svg { width: 16px; height: 16px; stroke-width: 1.9; }
-.note-pop .note-save:disabled { background: var(--bg-2); color: var(--fg-3); cursor: default; }
+.note-pop .note-save:enabled:hover { background: color-mix(in srgb, var(--fg) 14%, var(--bg)); }
+.note-pop .note-save:disabled { background: none; color: var(--fg-3); cursor: default; }
 .reply-notes {
   position: relative; margin: 0 14px; padding: 4px 0; border-bottom: 1px solid var(--line);
   font: 13px/1.45 var(--sans); color: var(--fg);
@@ -3361,8 +3361,8 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-freeform-input::placeholder { color: var(--fg-3); }
 .ask-freeform-input:disabled { opacity: .6; }
 .ask-freeform-send {
-  flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
-  background: var(--fg); color: var(--bg); font: 500 12.5px/1 var(--sans);
+  flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 9px;
+  background: var(--accent); color: var(--on-accent); font: 500 12.5px/1 var(--sans);
   white-space: nowrap; cursor: pointer; transition: opacity .12s ease;
 }
 .ask-freeform-send:hover { opacity: .88; }
@@ -4789,7 +4789,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cbar .chips > * { flex: none; }
 .cbar .chips > .dispatch-pill { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; }
 .cbar .chips:not(.is-collapsed) > .dispatch-pill { flex: none; }
-.cbar > .send, .cbar > .attach, .cbar > .cite-mark { flex: none; }
+.cbar > :is(.send, .send-slot), .cbar > .attach, .cbar > .cite-mark { flex: none; }
 .cbar > .cite-mark { color: var(--fg-3); }
 .cbar > .cite-mark:disabled { opacity: .4; background: none; cursor: default; }
 .cbar > .cite-mark:not(:disabled):is(:hover, .is-active) { color: var(--fg); background: var(--st-tint); }
@@ -4956,10 +4956,9 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   .mine-group > .att { max-width: min(88%, 340px); }
 }
 .fv-html-sandbox { width: 100%; height: 100%; flex: 1; min-width: 0; max-width: 100%; min-height: 0; border: 0; display: block; background: var(--bg); }
-.send { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 0; background: var(--accent); color: var(--on-accent); touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: transform 90ms ease, opacity .15s; }
-.send svg { width: 17px; height: 17px; }
+.send { position: relative; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: none; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: transform 90ms ease, opacity .15s; }
 .send:active { transform: scale(.92); }
-.send:disabled { opacity: .35; }
+.send:disabled { cursor: default; }
 .send.is-wait-upload { opacity: .52; }
 @media (prefers-reduced-motion: reduce) {
   .send:active { transform: none; }

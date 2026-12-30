@@ -1330,7 +1330,6 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
 .wd-cbar .td-attach:hover { color: var(--fg); background: var(--bg-2); }
 .wd-cbar .td-attach svg { width: 17px; height: 17px; stroke-width: 1.8; }
 .wd-cbar .send { margin-left: auto; width: 30px; height: 30px; }
-.wd-cbar .send svg { width: 16px; height: 16px; stroke-width: 1.9; }
 #wd-hint { flex: 1; min-width: 0; font-size: 11px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wd-peek-note {
   display: inline-flex; align-items: center; gap: 6px;

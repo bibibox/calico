@@ -56,6 +56,10 @@
     }
     return m;
   }
+  // A send button's tooltip, by the key that sends. Composers bind before prefs above is set, so it asks the store.
+  function sendTitle() {
+    return store.get("sendKey", "enter") === "mod" ? tx("common.sendMod", "发送 (⌘/Ctrl + Enter)") : tx("common.sendEnter", "发送 (Enter)");
+  }
   function syncThemeColor(t, dark, coatId = prefs.coat()) {
     const coat = COAT_BY_ID.get(coatId) || COATS[0];
     const lightBg = coat.bgLight, darkBg = coat.bgDark;

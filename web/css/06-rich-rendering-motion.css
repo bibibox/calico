@@ -252,23 +252,15 @@
 }
 .reply-inline-send {
   display: inline-grid; place-items: center;
-  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px; flex: none;
-  background: var(--accent);
-  color: var(--on-accent);
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; flex: none;
+  background: none; color: var(--fg-2);
   cursor: pointer;
-  transition: background .12s, color .12s, transform .1s, opacity .14s;
+  transition: background .12s, color .12s;
 }
-.reply-inline-send svg { width: 13px; height: 13px; stroke-width: 2.1; }
-.reply-inline-send:not(:disabled):hover {
-  opacity: .88;
-}
-.reply-inline-send:not(:disabled):active { transform: scale(.94); }
+.reply-inline-send svg { width: 16px; height: 16px; stroke-width: 1.8; }
+.reply-inline-send:enabled:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
 .reply-inline-send:focus-visible { outline: 2px solid var(--fg-3); outline-offset: 1px; }
-.reply-inline-send:disabled {
-  background: transparent; color: var(--fg-3); opacity: .26;
-  cursor: default;
-}
-.reply-inline:focus-within .reply-inline-send:disabled { opacity: .34; }
+.reply-inline-send:disabled { color: var(--fg-3); opacity: .55; cursor: default; }
 @media (max-width: 760px) {
   .reply-more-btn { border-radius: 18px; }
   .reply-opt.reply-opt-delegate { border-radius: 18px; white-space: nowrap; }

@@ -540,7 +540,7 @@
             </div>
             <button type="button" class="cbar-quota-alert" id="super-quota-alert" aria-controls="quota-popover" aria-expanded="false" hidden><span class="cqa-dot" aria-hidden="true"></span><span class="cqa-text" id="super-quota-alert-text"></span></button>
             <span class="spacer"></span>
-            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"></button>
           </div>
         </div>
         <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
@@ -597,7 +597,7 @@
                 <select id="nc-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度"></select>
                 <select id="nc-perm" data-pick="chip" data-i18n-pick-title="nc.permTitle" data-i18n-title="nc.permTitle" data-title="这次启动的权限模式" title="这次启动的权限模式" hidden></select>
                 <span class="spacer"></span>
-                <button class="send" type="submit" data-i18n-title="nc.sendTitle" title="发送并启动"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+                <button class="send" type="submit" data-i18n-title="nc.sendTitle" title="发送并启动"></button>
               </div>
             </div>
             <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
@@ -653,7 +653,7 @@
             <select id="x-run-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度" hidden></select>
             <select id="x-run-perm" data-pick="chip" data-i18n-pick-title="detail.runPermTitle" data-i18n-title="detail.runPermTitle" data-title="权限模式" title="权限模式" hidden></select>
             <span class="spacer"></span>
-            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"></button>
           </div>
         </div>
         <div class="session-env">
@@ -789,8 +789,10 @@
             <select id="d-run-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度" hidden></select>
             <select id="d-run-perm" data-pick="chip" data-i18n-pick-title="detail.runPermTitle" data-i18n-title="detail.runPermTitle" data-title="权限模式" title="权限模式" hidden></select>
             <span class="spacer"></span>
-            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-            <button type="button" class="send" id="d-stop" data-act="interrupt" data-i18n-aria="worker.interruptAria" data-i18n-title="worker.interruptAria" title="中断当前执行" aria-label="中断当前执行" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
+            <span class="send-slot">
+              <button type="button" id="d-stop" data-act="interrupt" data-i18n-aria="worker.interruptAria" data-i18n-title="worker.interruptAria" title="中断当前执行" aria-label="中断当前执行" hidden></button>
+              <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"></button>
+            </span>
           </div>
         </div>
         <div class="session-env">
@@ -822,7 +824,7 @@
           <textarea id="sdc-input" rows="2" data-i18n-placeholder="sidechat.ph" placeholder="在侧边问一个问题…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <span class="spacer"></span>
-            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+            <button class="send" type="submit" data-i18n-title="common.sendEnter" title="发送 (Enter)"></button>
           </div>
         </div>
       </form>
@@ -1061,9 +1063,7 @@
               </button>
               <span class="td-hint" id="wd-hint">Enter 发送 · 直达该任务会话</span>
               <button type="button" class="wd-collapse-btn" id="wd-composer-collapse" data-i18n="common.collapse" data-i18n-title="worker.collapseInputTitle" title="收起输入框">收起</button>
-              <button class="send" id="wd-send" type="submit" data-i18n-title="common.sendEnter" data-i18n-aria="common.send" title="发送 (Enter)" aria-label="发送" disabled>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-              </button>
+              <button class="send" id="wd-send" type="submit" data-i18n-title="common.sendEnter" data-i18n-aria="common.send" title="发送 (Enter)" aria-label="发送" disabled></button>
             </div>
           </div>
           <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">

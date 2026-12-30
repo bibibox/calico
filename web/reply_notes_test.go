@@ -8,7 +8,7 @@ func TestReplyNotePopover(t *testing.T) {
 		cutJS(t, "20-input-menus-boot.js", "  function trackIME(", "  // Newline edit") +
 		cutJS(t, "19b-reply-notes.js", "  function bindNoteKeys(", "  function replyNoteMessage(") + `
 const window = {}, innerWidth = 390, innerHeight = 844, narrow = () => true;
-const CSS = { supports: () => true }, ICON_SEND_UP = "", prefs = { sendKey: () => "enter" };
+const CSS = { supports: () => true }, esc = s => s, prefs = { sendKey: () => "enter" };
 const rect = { left: 64, top: 300, bottom: 320, height: 20 }, range = { getBoundingClientRect: () => rect }, message = {};
 const block = { isConnected: true, getBoundingClientRect: () => ({ top: 256, bottom: 336, height: 80 }) };
 let resize, top = 50, bottom = 730, pop, input, add, saved;
@@ -47,7 +47,7 @@ pop.close();
 open(1);
 assert(input.value === "未写完" && !add.disabled, "selecting the passage again resumes the draft");
 add.onclick();
-assert(!pop.open && saved[0] === "未写完" && saved[1] === false, "the arrow adds to the composer without sending");
+assert(!pop.open && saved[0] === "未写完" && saved[1] === false, "Add puts it in the composer without sending");
 open(1);
 assert(!input.value, "an added comment is no longer a pending draft");
 `

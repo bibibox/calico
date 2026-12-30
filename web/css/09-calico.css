@@ -62,13 +62,102 @@
     transition: transform .42s ease-in-out, background-color .42s ease-in-out;
   }
 }
-button.send {
-  background: var(--apricot);
-  color: var(--apricot-ink);
-  transition: transform 90ms ease, opacity .15s, background-color .17s, color .17s;
+
+/* ─── the send button (05e-send-button.js): a fish is the message, the cat the agent ───
+   With nothing to send the fish is an outline. #composer's stop is a clear button over it: while it shows, the cat looks
+   out from below, and under the pointer its eyes close into a square. */
+:root { --fish: #ee7f33; --feed-ear: var(--fish); --feed-spring: cubic-bezier(.34, 1.56, .64, 1); }
+:root[data-coat]:not([data-coat="default"]) { --feed-ear: color-mix(in srgb, var(--accent) 58%, var(--bg)); }
+.feed, .feed i, .feed svg { position: absolute; display: block; pointer-events: none; }
+.feed { inset: 0; width: 32px; height: 32px; margin: auto; forced-color-adjust: none; }
+.wd-cbar .feed { inset: -1px; scale: .9375; }
+.feed svg { inset: 0; width: 32px; height: 32px; overflow: visible; stroke: none; }
+.feed svg * { transform-box: fill-box; transform-origin: center; }
+.fs-body { stroke: var(--fg-3); stroke-width: 1.9; fill: transparent; transition: fill .2s, stroke .2s; }
+.fs-dot { fill: var(--fg-3); transition: fill .2s; }
+.fs-fish, .fs-swim { transition: opacity .25s; }
+.fs-tilt { transition: rotate .3s var(--feed-spring), translate .3s var(--feed-spring); }
+.feed .fs-tail { transform-origin: 100% 50%; }
+.fs-drop { fill: var(--fish); opacity: 0; }
+.fs-bones { stroke: var(--fg-3); stroke-width: 1.9; opacity: 0; }
+.fs-cat { inset: 0; overflow: hidden; border-radius: 0 0 10px 10px; }
+.fs-head { inset: 0; translate: 0 36px; transition: translate .4s var(--feed-spring); }
+.fs-face { left: 3px; top: 8px; width: 26px; height: 22px; border-radius: 50% 50% 46% 46%; background: var(--accent); transition: background-color .2s; }
+.feed .fs-ear { fill: var(--accent); stroke: var(--accent); stroke-width: 2.4; transform-origin: 50% 100%; transition: fill .2s, stroke .2s; }
+.feed .fs-ear + .fs-ear { fill: var(--feed-ear); stroke: var(--feed-ear); }
+.fs-eye { left: 10px; top: 17px; width: 3.4px; height: 5.4px; border-radius: 2px; background: var(--on-accent); transition: all .2s; }
+.fs-eye + .fs-eye { left: 18.6px; }
+.fs-mouth { left: 12.2px; top: 20.5px; width: 7.6px; height: 6.5px; border-radius: 45% 45% 50% 50%; background: var(--on-accent); scale: 0; }
+
+/* Something to send. A shell takes a bare Enter as well; the worker drawer's button is off when there is nothing. */
+:is(:is(.has-text, .wd-foot, .detail:not(.chat-mode)) .send:enabled, [data-feed="send"] .send) .fs-body { fill: var(--fish); stroke: var(--fish); }
+:is(:is(.has-text, .wd-foot, .detail:not(.chat-mode)) .send:enabled, [data-feed="send"] .send) .fs-dot { fill: #fff; }
+@media (hover: hover) {
+  :is(.has-text, .wd-foot, .detail:not(.chat-mode)) .send:enabled:hover .fs-tilt { rotate: -32deg; translate: 0 -2px; }
 }
-button.send:enabled:hover { background: #efb57c; }
-button.send:disabled { background: #8a8a8e2e; color: #8a8a8e; opacity: 1; }
+/* The cat is out: it caught the fish, waits for the run, or the run is on. */
+:is([data-feed="send"] .send, :is([data-feed="wait"] .send, .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]) + .send)) .fs-head { translate: 0 8px; }
+:is([data-feed="wait"] .send, .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]) + .send) .fs-fish { opacity: 0; transition: none; }
+:is([data-feed="send"], [data-feed="done"]) .fs-eye {
+  width: 6px; height: 5px; margin-left: -1.3px; border-radius: 50% 50% 0 0; background: none; box-shadow: inset 0 2.2px 0 var(--on-accent);
+}
+.chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]):is(.is-hot, :focus-visible, .is-armed) + .send .fs-head { translate: 0 0; }
+.chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]):is(.is-hot, :focus-visible, .is-armed) + .send .fs-eye { left: 11px; top: 14px; width: 10px; height: 10px; border-radius: 2.5px; }
+.chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]).is-armed + .send .fs-face { background: var(--danger-solid-bg); }
+.chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]).is-armed + .send .fs-ear { fill: var(--danger-solid-bg); stroke: var(--danger-solid-bg); }
+.chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]).is-armed + .send .fs-eye { background: var(--danger-solid-fg); }
+/* Leaving, its place is the animation's alone (--feed-from): a transition would add to it and throw the head up. */
+:is([data-feed="done"], [data-feed="stop"]) :is(.fs-head, .fs-swim) { transition: none; }
+:is([data-feed="done"], [data-feed="stop"]) .fs-swim { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .is-typing.has-text .fs-swim { animation: feed-bob 1.5s ease-in-out infinite; }
+  .is-typing.has-text .fs-tail { animation: feed-wag .5s ease-in-out infinite; }
+  [data-feed="send"] .fs-swim { animation: feed-toss .72s cubic-bezier(.35, 0, .55, 1) both; }
+  [data-feed="send"] .fs-drop { animation: feed-splash .5s .12s ease-out; }
+  [data-feed="send"] .fs-drop:nth-child(1) { --splash: -13px, -9px; }
+  [data-feed="send"] .fs-drop:nth-child(2) { --splash: -1px, -15px; }
+  [data-feed="send"] .fs-drop:nth-child(3) { --splash: 11px, -8px; }
+  [data-feed="send"] .fs-head { animation: feed-catch 1s both; }
+  [data-feed="send"] .fs-mouth { animation: feed-gape 1s; }
+  [data-feed="send"] .fs-eye { transition-delay: .62s; }
+  :is([data-feed="wait"] .send, .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]) + .send) .fs-eye { animation: feed-peek 2.8s cubic-bezier(.6, 0, .2, 1) infinite; }
+  :is([data-feed="wait"] .send, .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]) + .send) .fs-ear { animation: feed-twitch .3s .9s 2; }
+  :is([data-feed="wait"] .send, .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]) + .send) .fs-ear + .fs-ear { animation-delay: 1.7s; }
+  .chat-mode #composer:not(.has-text, [data-feed="send"]) #d-stop:not([hidden]):is(.is-hot, :focus-visible, .is-armed) + .send :is(.fs-eye, .fs-ear) { animation: none; }
+  :is([data-feed="done"], [data-feed="stop"]) .fs-head { animation: feed-leave .62s ease-in both; }
+  [data-feed="done"] .fs-bones { animation: feed-bones .95s .5s both; }
+  html.is-bg .feed * { animation-play-state: paused !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feed * { transition: none; }
+}
+@keyframes feed-bob { 50% { transform: translateY(-1.8px) rotate(-3deg); } }
+@keyframes feed-wag { 50% { transform: scaleX(.45); } }
+@keyframes feed-toss {
+  14% { transform: translate(-3px, 4px) rotate(12deg); }
+  52% { transform: translate(1px, -40px) rotate(-30deg); }
+  66% { transform: translate(3px, -36px) rotate(45deg); opacity: 1; }
+  96% { transform: translate(0, 0) rotate(92deg) scale(.62); opacity: 1; }
+  100% { transform: translate(0, 3px) rotate(92deg) scale(.4); opacity: 0; }
+}
+@keyframes feed-splash { from { opacity: 1; } to { opacity: 0; transform: translate(var(--splash)); } }
+@keyframes feed-catch {
+  0%, 34% { transform: translateY(28px); }
+  60% { transform: translateY(-4px); }
+  72% { transform: translateY(1px) scale(1.1, .86); }
+  82% { transform: translateY(-1px) scale(.96, 1.05); }
+  91% { transform: scale(1.04, .96); }
+}
+@keyframes feed-gape { 0%, 40% { scale: 0; } 54%, 66% { scale: 1; } 74%, 100% { scale: 0; } }
+@keyframes feed-peek {
+  0%, 26%, 100% { transform: translateX(-3.5px); }
+  36%, 62% { transform: translateX(3.5px); }
+  72%, 76%, 82%, 90% { transform: none; }
+  79% { transform: scaleY(.12); }
+}
+@keyframes feed-twitch { 40% { transform: rotate(-13deg) scaleY(.86); } 70% { transform: rotate(7deg); } }
+@keyframes feed-leave { 0% { transform: translateY(var(--feed-from)); } 35% { transform: translateY(calc(var(--feed-from) - 4px)); } 100% { transform: none; } }
+@keyframes feed-bones { 0% { opacity: 0; transform: scale(.6); } 25%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(5px) rotate(8deg); } }
 .cbox { transition: border-color .15s, box-shadow .15s; }
 .cbox:focus-within, .td-cbox:focus-within { border-color: var(--composer-focus); }
 .cbox:focus-within { box-shadow: 0 0 11px var(--composer-glow), var(--shadow); }

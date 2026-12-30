@@ -35,7 +35,7 @@ function extractFn(name) {
 
 // Wiring: below the input beside the working directory in #composer, cleared on open / reset / close, redrawn by renderHead.
 const composer = html.slice(html.indexOf('id="composer"'));
-assert.match(composer.split("</form>")[0], /class="send" type="submit"[^]*?<\/button>\s*<button type="button" class="send" id="d-stop"[^]*?<\/button>\s*<\/div>\s*<\/div>\s*<div class="session-env">\s*<button [^>]*id="d-env"[^>]*><\/button>\s*<button [^>]*id="ctx-ring"/);
+assert.match(composer.split("</form>")[0], /<button type="button" id="d-stop"[^]*?<\/button>\s*<button class="send" type="submit"[^]*?<\/button>\s*<\/span>\s*<\/div>\s*<\/div>\s*<div class="session-env">\s*<button [^>]*id="d-env"[^>]*><\/button>\s*<button [^>]*id="ctx-ring"/);
 const openChat = extractFn("openChat");
 assert.match(openChat, /leaveChatFeed\(th\);\s*clearCtxUsage\(\);/);
 assert.match(openChat, /chat\.reset = \(\) => \{\s*if \(!alive\(\)\) return;\s*clearCtxUsage\(\);/);

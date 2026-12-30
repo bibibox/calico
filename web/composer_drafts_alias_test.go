@@ -35,6 +35,7 @@ func TestComposerDraftsComeBack(t *testing.T) {
 
 const composerDraftStubs = `
 const sidAliases = new Map(), canonSid = (k) => sidAliases.get(k) || k;
+const mountFeed = () => {}, feedTyped = () => {}, playFeed = () => {};
 const $ = () => null, grow = () => {}, seedUploadedThumbs = () => {}, tx = (k, s) => s, toasts = [], acts = [], toast = (m, k, o) => { toasts.push(m); acts.push(o?.action); };
 const formatWithFiles = (fs, t) => t + "\n附件：" + fs.map((f) => f.path).join(",");
 const assert = (ok, what) => { if (!ok) throw new Error(what); };

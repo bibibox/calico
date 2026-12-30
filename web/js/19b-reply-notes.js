@@ -54,7 +54,7 @@
       : tx("notes.keys", "Enter 添加，⌘/Ctrl + Enter 直接发送");
     pop.setAttribute("aria-label", tx("notes.label", "批注"));
     pop.innerHTML = '<blockquote></blockquote><textarea autofocus rows="1"></textarea>'
-      + '<button type="button" class="note-save">' + ICON_SEND_UP + '</button>';
+      + '<button type="button" class="note-save">' + esc(tx("common.add", "添加")) + '</button>';
     const input = pop.querySelector("textarea"), add = pop.querySelector(".note-save");
     pop.querySelector("blockquote").textContent = note.quote;
     input.placeholder = title;
