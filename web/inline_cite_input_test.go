@@ -1300,6 +1300,15 @@ const section6 = (async () => {
   assert.equal(T.isSuperCiteSuggestOpen(), false, "the list goes with its box");
   E.typeInput("#");
   assert.deepEqual([wrap.classList.contains("is-floating"), wrap.parentElement === E.superComposer], [false, true], "back above the composer");
+
+  // A pane's composer has the plan on top in its box, and maybe notes: the list opens under both, by the words.
+  const form = E.makeEl("", "FORM"), cbox = E.makeEl("", "DIV"), parts = ["plan", "reply-notes", "files"].map((c) => { const e = E.makeEl("", "DIV"); e.className = c; cbox.appendChild(e); return e; });
+  cbox.className = "cbox";
+  form.appendChild(cbox);
+  E.superInput._cite.form = form;
+  E.typeInput("");
+  E.typeInput("#");
+  assert.deepEqual([wrap.parentElement === cbox, cbox.children.indexOf(wrap), cbox.children.indexOf(parts[2])], [true, 2, 3]);
 }
 
 // ─── 7. Unlisted @ reference: read-only by exact kind, full id and machine; stale replies isolated ───

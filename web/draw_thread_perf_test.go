@@ -2124,7 +2124,7 @@ async function paneTurnCardsTest() {
   const strip = H.getEl("#d-plan"), bar = H.getEl("#d-plan-bar"), panel = H.getEl("#d-plan-steps");
   // The strip as it reads folded: its word, the step in hand and the number, with how the plan stands; "" while hidden.
   const chip = () => (strip.hidden ? "" : [strip.dataset.state, bar.querySelector(".plan-say")?.textContent, bar.querySelector(".plan-what").textContent].filter(Boolean).join(" ") + " " + bar.querySelector(".plan-n").textContent);
-  const paws = () => bar.querySelectorAll(".plan-paw").map((p) => p.className.replace(/plan-paw is-| is-new/g, ""));
+  const paws = () => bar.querySelectorAll(".plan-paw").map((p) => p.className.replace(/plan-paw is-| is-new| is-far/g, ""));
   const lists = () => panel.querySelectorAll(".turn-plan");
   const steps = () => lists().flatMap((c) => c.querySelectorAll("li").map((li) => li.className + " " + li.textContent));
 
@@ -2138,7 +2138,8 @@ async function paneTurnCardsTest() {
   // A single strip. Neither a second copy under the work nor a step for the tool call.
   patch(u, first, run(1, going));
   assert.deepEqual([keys(), steps()], [["u", "cap:c-1"], ["is-active 读代码", "is-pending 修好它"]]);
-  assert.deepEqual([chip(), paws(), panel.querySelector("p").textContent], ["run 读代码 1/2", ["active", "pending"], "先看一眼"]);
+  assert.deepEqual([chip(), paws(), bar.querySelector(".plan-lead").textContent], ["run 读代码 1/2", ["active", "pending"], "先看一眼"]);
+  assert.deepEqual(panel.querySelectorAll("li").map((li) => li.querySelector("i").getAttribute("aria-label")), ["进行中", "待办"]);
   assert.equal(th.querySelectorAll(".turn-plan").length, 0);
   assert.deepEqual([th.querySelectorAll(".tl-step").length, th.textContent.includes("PLAN_STEP")], [1, false]);
   // More work and words leave the list itself untouched.
@@ -2165,13 +2166,13 @@ async function paneTurnCardsTest() {
   patch(...upTo("第二处也好了，再核对输出", "[x] 读代码\n[>] 修好它"));
   H.flushRAF(60);
   assert.deepEqual([chip(), paws(), steps()], ["run 修好它 2/2", ["done", "active"], ["is-done 读代码", "is-active 修好它"]]);
-  assert.ok(panel.querySelectorAll(".plan-paw")[0].classList.contains("is-new") && !panel.querySelectorAll(".plan-paw")[1].classList.contains("is-new"), "the step just walked stamps its paw");
+  assert.deepEqual(bar.querySelectorAll(".plan-paw").map((p) => p.classList.contains("is-new")), [true, false], "the step just walked stamps its paw");
   assert.ok(th.textContent.includes("再核对输出"));
 
   // Claude's incremental call after a steer is a fresh snapshot under the new user line.
   const steer = { ...u, turn_id: "c-2", text: "再查一下测试", started_at: 14000 };
   patch(u, first, run(1), steer);
-  assert.ok(panel.querySelector("small"));
+  assert.equal(bar.querySelector(".plan-lead").textContent, "你上一条消息之前的计划");
   assert.equal(chip(), "stale 你上一条消息之前的计划 1/2", "an old plan says so, and is not the step in hand");
   const advance = { ...first, turn_id: steer.turn_id, step_id: "plan:2", started_at: 15000, plan_steps: [
     { content: "读代码", status: "completed" }, { content: "修好它", status: "in_progress" }
@@ -2301,6 +2302,7 @@ async function paneTurnCardsTest() {
   assert.deepEqual([chip(), paws()], ["run Write 2/3", ["done", "failed", "pending"]], "a step that failed is where it stands");
   patch(u, { ...plan(Array.from({ length: 20 }, (_, i) => (i < 14 ? "[x] " : i > 14 ? "[ ] " : "[>] ") + "s" + i).join("\n")), name: "update_plan" });
   assert.deepEqual([chip(), paws().length, paws().indexOf("active")], ["run s14 15/20", 12, 6], "a long plan: the paws around the step in hand");
+  assert.deepEqual(bar.querySelectorAll(".plan-paw").flatMap((p, i) => (p.classList.contains("is-far") ? [] : [i])), [4, 5, 6, 7, 8, 9], "the six by it, for a narrow row");
 
   const snap = (name) => ({ ...first, name, plan_steps: [
     { content: "Read", status: "completed", started_at: 10000, ended_at: 130000 },

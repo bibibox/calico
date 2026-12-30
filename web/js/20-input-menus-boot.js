@@ -6290,7 +6290,11 @@
     pop.innerHTML = html;
     // One list, above the box of the composer it is for (placeCiteSuggest: the new chat's, a comment's).
     const form = inp?._cite?.form, wrap = $("#cite-suggest-wrap");
-    if (form && wrap && wrap.parentElement !== form) form.querySelector(".cbox")?.before(wrap);
+    if (form && wrap && !form.contains(wrap)) {
+      const box = form.querySelector(".cbox");
+      if (box?.querySelector(".plan")) box.querySelector(".files").before(wrap); // under the plan and the notes, by the words
+      else box?.before(wrap);
+    }
     if (!placeCiteSuggest()) return;
     syncElVH(pop);
     pop.hidden = false;

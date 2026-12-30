@@ -772,11 +772,11 @@
       <div id="launch-notice" role="alert" hidden></div>
       <form class="composer" id="composer">
         <div class="q-card" id="q-card" role="group" data-i18n-aria="detail.qTitle" aria-label="Codex 在问你" hidden></div>
-        <section class="plan" id="d-plan" data-i18n-aria="run.progress" aria-label="任务进度" hidden>
-          <button type="button" id="d-plan-bar" aria-controls="d-plan-steps" aria-expanded="false"></button>
-          <div class="plan-fold"><div id="d-plan-steps" tabindex="0"></div></div>
-        </section>
         <div class="cbox">
+          <section class="plan" id="d-plan" data-i18n-aria="run.progress" aria-label="任务进度" hidden>
+            <button type="button" id="d-plan-bar" aria-controls="d-plan-steps" aria-expanded="false"></button>
+            <div class="plan-fold"><div id="d-plan-steps" tabindex="0"></div></div>
+          </section>
           <div class="files" hidden></div>
           <button type="button" class="sugg-take" data-i18n="detail.suggTake" data-i18n-aria="detail.suggTakeAria" aria-label="把建议填入输入框" hidden>填入</button>
           <textarea id="input" rows="1" data-i18n-placeholder="detail.inputPh" placeholder="给 agent 发消息…" enterkeyhint="send"></textarea>

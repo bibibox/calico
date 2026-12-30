@@ -274,7 +274,9 @@
     const clear = panel.querySelector(".note-clear"), list = panel.querySelector("ol");
     clear.disabled = notes.some(n => n.edit != null);
     clear.onclick = () => change([]);
-    form.querySelector(".cbox").prepend(panel);
+    const box = form.querySelector(".cbox"), plan = box.querySelector(".plan");
+    if (plan) plan.after(panel);
+    else box.prepend(panel);
     const rows = notes.map((n, i) => {
       const row = document.createElement("li");
       list.append(row);

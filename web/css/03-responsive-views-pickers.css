@@ -1537,7 +1537,7 @@ select.picked { display: none !important; }
 /* a terminal takes a plain command line: one full-width row, monospace */
 .detail:not(.chat-mode) .composer { padding: 8px 12px 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .detail:not(.chat-mode) .cbox { flex-direction: row; flex-wrap: wrap; align-items: center; border-radius: 12px; box-shadow: none; }
-.detail:not(.chat-mode) .cbox .files { width: 100%; }
+.detail:not(.chat-mode) .cbox :is(.files, .cite-suggest-wrap) { width: 100%; }
 .detail:not(.chat-mode) .composer textarea { flex: 1; min-width: 0; min-height: 40px; padding: 9px 12px; font: 13px/1.5 var(--mono); }
 .detail:not(.chat-mode) .cbar { padding: 0 5px 0 0; }
 .detail:not(.chat-mode) .cbar .spacer { display: none; }
@@ -3310,58 +3310,61 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .wrap-done > :is(.recap, .opts) { margin-top: 6px; }
 
-/* The current plan, on the composer's top edge (12f): a strip tucked behind the box, unfolding upward in the flow.
-   Its paws: walked, pressing down, ahead. */
-.plan {
-  --paw: light-dark(#d9741c, #f0a052);
-  margin: 4px 12px -17px; padding-bottom: 17px; border: 1px solid var(--line); border-radius: 15px 15px 0 0;
-  background: var(--composer-bg, var(--bg)); container: plan / inline-size;
-}
-.plan + .cbox { position: relative; }
+/* The current plan, on top in the composer's box (12f): a row of paws, walked, pressing down or ahead; its steps unfold
+   below. */
+.plan { --paw: light-dark(#d9741c, #f0a052); border-bottom: 1px solid var(--line); container: plan / inline-size; }
 .detail:not(.chat-mode) .plan { display: none; }
+:where(.composer:not(.drop)) > .cbox:has(> .plan :focus) { border-color: var(--line-2); box-shadow: var(--shadow); } /* the box's ring is for writing */
 #d-plan-bar {
-  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 0 12px; border: 0;
-  border-radius: 14px 14px 0 0; background: none; color: var(--fg); font: 13.5px/1.4 var(--sans); text-align: left; cursor: pointer;
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 0 14px 0 15px; border: 0;
+  border-radius: 17px 17px 0 0; background: none; color: var(--fg-2); font: 13px/1.4 var(--sans); text-align: left; cursor: pointer;
 }
 #d-plan-bar:focus-visible { outline: 2px solid var(--fg-3); outline-offset: -3px; }
-#d-plan-bar > b { font-weight: 600; }
 .plan-n, .turn-plan time { flex: none; color: var(--fg-3); font-size: 12.5px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-trail { flex: none; display: flex; align-items: center; gap: 2px; }
-.plan-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#d-plan-bar > .plan-say { flex: none; }
+.plan-what, .plan-lead { min-width: 0; margin-left: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-lead, .plan[data-state="stale"] .plan-what { color: var(--fg-3); }
+#d-plan-bar > .plan-say { flex: none; margin-left: 3px; }
 .plan .plan-say { color: var(--attn); }
 .plan[data-state="fail"] .plan-say { color: var(--danger-fg); }
-.plan[data-state="stale"] .plan-what { color: var(--fg-3); }
-.plan-chev { width: 13px; height: 13px; color: var(--fg-3); transform: rotate(-90deg); }
-.plan-n { margin-left: auto; }
-#d-plan-bar[aria-expanded="true"] { box-shadow: inset 0 -1px var(--line); }
+.plan-chev { flex: none; width: 13px; height: 13px; margin-left: auto; color: var(--fg-3); transform: rotate(-90deg); }
 #d-plan-bar[aria-expanded="true"] > .plan-chev { transform: rotate(90deg); }
-#d-plan-bar[aria-expanded="true"] > :is(.plan-trail, .plan-say, .plan-what), #d-plan-bar[aria-expanded="false"] > b { display: none; }
-@container plan (max-width: 460px) {
-  #d-plan-bar { gap: 8px; font-size: 13px; }
-}
-.plan-paw { flex: none; width: 17px; height: 17px; stroke-width: 1.5; color: color-mix(in srgb, var(--fg-3) 48%, var(--bg-2)); transform: rotate(var(--turn, 0deg)); }
+#d-plan-bar[aria-expanded="true"] > :is(.plan-say, .plan-what), #d-plan-bar[aria-expanded="false"] > .plan-lead { display: none; }
+.plan-paw { --turn: 24deg; flex: none; width: 17px; height: 17px; stroke-width: 1.5; color: color-mix(in srgb, var(--fg-3) 48%, var(--bg-2)); transform: rotate(var(--turn)); }
 .plan-paw.is-done { color: var(--paw); fill: currentColor; }
 .plan-paw.is-active { color: var(--paw); fill: color-mix(in srgb, var(--paw) 26%, transparent); }
 .plan-paw.is-skipped { fill: currentColor; }
 .plan-paw.is-failed, .plan[data-state="fail"] .plan-paw.is-active { color: var(--danger); fill: color-mix(in srgb, var(--danger) 18%, transparent); }
 .plan:is([data-state="ask"], [data-state="stale"]) .plan-paw.is-active { fill: none; }
-:is(.plan-trail, .turn-plan ol) > :nth-child(odd) { --turn: -13deg; }
-:is(.plan-trail, .turn-plan ol) > :nth-child(even) { --turn: 13deg; }
-li > .plan-paw { margin-top: 1.5px; }
-.plan-trail > :nth-child(odd) { margin-top: 5px; }
-.plan-trail > :nth-child(even) { margin-bottom: 5px; }
-.plan-trail.is-many { gap: 0; }
-.is-many > .plan-paw { width: 13px; height: 13px; }
+.plan-paw:nth-child(odd) { margin-top: 3px; }
+.plan-paw:nth-child(even) { margin-bottom: 3px; }
+@container plan (width > 460px) {
+  .is-many > .plan-paw { width: 14px; height: 14px; }
+}
+@container plan (width <= 460px) {
+  .plan-paw.is-far { display: none; }
+  .plan-lead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+}
 .plan-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; }
 [aria-expanded="true"] + .plan-fold { grid-template-rows: 1fr; visibility: visible; }
 #d-plan-steps { position: relative; min-height: 0; max-height: min(260px, 34dvh); overflow: hidden; overscroll-behavior: contain; }
 [aria-expanded="true"] + .plan-fold > #d-plan-steps { overflow-y: auto; }
-.turn-plan { padding: 9px 13px 10px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.turn-plan p { margin: 0 0 5px; color: var(--fg-2); font-size: 13px; }
-.turn-plan small { display: block; margin: 0 0 5px; font-size: 12px; color: var(--fg-3); }
-.turn-plan ol { margin: 0; padding: 0; list-style: none; }
-.turn-plan li { display: flex; align-items: flex-start; gap: 11px; padding: 5.5px 0; color: var(--fg-3); }
+@supports (animation-timeline: scroll(self)) {
+  #d-plan-steps { /* cut short by a fade at either end */
+    --fade-size: 18px; mask-image: linear-gradient(transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+    animation: strip-fade-start linear both, strip-fade-end linear both; animation-timeline: scroll(self);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+#d-plan-steps:focus-visible { mask-image: none; outline: 2px solid var(--fg-3); outline-offset: -3px; }
+.turn-plan { margin: 0; padding: 0 16px 11px 15px; list-style: none; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.turn-plan li { display: flex; align-items: flex-start; gap: 11px; padding: 4.5px 0; color: var(--fg-3); }
+.turn-plan li > i { flex: none; width: 6px; height: 6px; margin: 7px 0 0 5px; border-radius: 50%; background: var(--line-2); forced-color-adjust: none; }
+.turn-plan .is-done > i { background: var(--paw); }
+.turn-plan .is-skipped > i { background: var(--fg-3); }
+.turn-plan .is-failed > i { background: var(--danger); }
+.turn-plan .is-active > i { background: none; box-shadow: 0 0 0 1.5px var(--paw); }
+.plan[data-state="fail"] .is-active > i { box-shadow: 0 0 0 1.5px var(--danger); }
 .turn-plan li > span { min-width: 0; }
 .turn-plan li.is-pending { color: var(--fg-2); }
 .turn-plan li.is-active { color: var(--fg); font-weight: 600; }

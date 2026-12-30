@@ -1,5 +1,5 @@
   // ───────────────────────────── a personal chat's progress and turn cards
-  // The run line ends the conversation while a turn goes; the current plan lives on the composer's top edge. Inside each turn: what still runs behind the reply, the tasks it proposes
+  // The run line ends the conversation while a turn goes; the current plan tops the composer's box. Inside each turn: what still runs behind the reply, the tasks it proposes
   // for sessions of their own (session_tasks.go), and its end-of-turn box (renderTurnAsk).
   const TURN_PLAN_TOOL = "mcp__ccd_turn__update_plan";
   const TURN_TASK_TOOL = "mcp__ccd_session__start_session";
@@ -43,12 +43,12 @@
   }
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
-  // ── the current plan, on the composer's top edge: a paw a step, walked, pressing down or ahead. Folded they walk in a
-  // row beside the step in hand; unfolded each stands before its own step. The number is where the last one stands.
+  // ── the current plan, on top in the composer's box: a paw a step in a row, walked, pressing down or ahead, and the number
+  // where the last one stands. Folded, the step in hand is beside them; unfolded, what the agent said of the plan, over its steps.
   const planBox = $("#d-plan"), planBar = $("#d-plan-bar"), planSteps = $("#d-plan-steps");
-  const PLAN_PAWS = 12; // a row's most: a longer plan shows those around the step in hand
+  const PLAN_PAWS = 12, PLAN_NEAR = 6; // a row's most, and a narrow one's: a longer plan shows those around the step in hand
   const PLAN_PAW = '<ellipse cx="4.5" cy="10" rx="1.7" ry="2.3" transform="rotate(-20 4.5 10)"/><ellipse cx="9.1" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="15" cy="5.7" rx="1.8" ry="2.5"/><ellipse cx="19.5" cy="10" rx="1.7" ry="2.3" transform="rotate(20 19.5 10)"/><path d="M6.4 15.4c1.4-1.5 2.6-4.2 5.6-4.2s4.1 2.7 5.6 4.2c2.1 2.6.7 5.6-2.2 5.1-2.4-.5-4.4-.5-6.8 0-2.9.5-4.3-2.5-2.2-5.1Z"/>';
-  const planPaw = (status, says) => `<svg class="plan-paw is-${status}" viewBox="0 0 24 24" ${says ? `role="img" aria-label="${esc(says)}"` : 'aria-hidden="true"'}>${PLAN_PAW}</svg>`;
+  const planPaw = (status, far) => `<svg class="plan-paw is-${status}${far ? " is-far" : ""}" viewBox="0 0 24 24" aria-hidden="true">${PLAN_PAW}</svg>`;
   // How the plan stands: "" (over, or cut short: nothing to show), stale, ask (waits for me), fail, done or run.
   function planState({ todos, stale }, live) {
     if (stale) return "stale";
@@ -62,7 +62,7 @@
     const v = find(current);
     return state === "ask" ? blockedWorkerLabel(v) : state === "fail" ? stopKindLabel(stopKind("error", v)) || tx("calico.st.failed", "出错了") : "";
   }
-  function planCardHTML({ todos, intro, stale }, state) {
+  function planCardHTML(todos, state) {
     const says = {
       done: tx("md.stepDone", "已完成"), active: tx("md.stepActive", "进行中"), pending: tx("md.stepTodo", "待办"),
       failed: tx("md.stepError", "阻塞或失败"), skipped: tx("worker.todoSkipped", "已跳过"),
@@ -74,9 +74,8 @@
       if (end > start) return `<time>${formatCompactDuration(end - start)}</time>`;
       return state === "run" && status === "active" ? `<time data-at="${start}"></time>` : "";
     };
-    return `<section class="turn-plan">` + (intro ? `<p>${esc(intro)}</p>` : "")
-      + (stale ? `<small>${esc(tx("run.planBefore", "你上一条消息之前的计划"))}</small>` : "") + "<ol>"
-      + todos.items.map((it) => `<li class="is-${it.status}">${planPaw(it.status, says[it.status])}<span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol></section>`;
+    return `<ol class="turn-plan">` + todos.items.map((it) =>
+      `<li class="is-${it.status}"><i role="img" aria-label="${esc(says[it.status])}"></i><span>${esc(it.title)}</span>${time(it)}</li>`).join("") + `</ol>`;
   }
   // Between two steps the next one is in hand, as the title has it (parseWorkerTodoMsg): paws, number and title agree.
   function planInHand(todos) {
@@ -84,12 +83,13 @@
     if (at < 0) at = todos.items.findIndex((it) => it.status === "pending" || it.status === "failed");
     return { ...todos, at, items: todos.items.map((it, i) => (i === at && it.status === "pending" ? { ...it, status: "active" } : it)) };
   }
-  function planBarHTML({ todos: { items, at }, planState: state, planLabel }) {
+  function planBarHTML({ todos: { items, at }, planState: state, planLabel, planLead }) {
     const n = items.length, word = planSays(state), step = at < 0 ? n : at + 1;
-    const from = Math.max(0, Math.min(step - PLAN_PAWS / 2, n - PLAN_PAWS));
-    return `<span class="plan-trail${n > 6 ? " is-many" : ""}">${items.slice(from, from + PLAN_PAWS).map((it) => planPaw(it.status)).join("")}</span>`
+    const first = (row) => Math.max(0, Math.min(step - row / 2, n - row)), from = first(PLAN_PAWS), near = first(PLAN_NEAR);
+    const paws = items.map((it, i) => planPaw(it.status, i < near || i >= near + PLAN_NEAR)).slice(from, from + PLAN_PAWS);
+    return `<span class="plan-trail${n > PLAN_NEAR ? " is-many" : ""}">${paws.join("")}</span><span class="plan-n">${step}/${n}</span>`
       + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : planLabel)}</span>`
-      + `<b>${esc(tx("run.progress", "任务进度"))}</b><span class="plan-n">${step}/${n}</span>`
+      + (planLead ? `<span class="plan-lead" title="${esc(planLead)}">${esc(planLead)}</span>` : "")
       + `<svg class="plan-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
   }
   // It takes its height from the chat above: one read at its end stays at its end.
@@ -110,10 +110,10 @@
     tick();
     planBox._clock = setInterval(tick, 1000);
   }
-  // The step in hand, amid a list too long to show whole.
+  // The step in hand, amid a list too long to show whole: by the height it unfolds to, none yet as I open it.
   function showPlanStep() {
     const li = planSteps.querySelector("li.is-active");
-    if (li) planSteps.scrollTop = li.offsetTop - planSteps.clientHeight / 2;
+    if (li) planSteps.scrollTop = li.offsetTop - parseFloat(getComputedStyle(planSteps).maxHeight) / 2;
   }
   // How it comes up: on a computer unfolded, unless I folded it there; on a phone, or a page as low as one on its side,
   // folded, but in the turn I unfolded it in. From then on only my click changes it.
@@ -146,7 +146,6 @@
     // A step just walked stamps its paw.
     if (was?.length === items.length) items.forEach((it, i) => {
       if (it.status !== "done" || was[i].status === "done" || was[i].title !== it.title) return;
-      planSteps.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
       if (items.length <= PLAN_PAWS) planBar.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
     });
     showPlanStep();
@@ -312,8 +311,9 @@
     const going = liveTurnOpen(live), todo = !!plan && plan.todos.done < plan.todos.total;
     if (!plan || !planStands(tail, agentsOf(tail)) || !(plan.stale ? going && todo : going || todo)) return {};
     const todos = plan.todos = planInHand(plan.todos), state = planState(plan, live);
-    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(plan, state),
-      planLabel: plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : todos.activeTitle };
+    const before = plan.stale && tx("run.planBefore", "你上一条消息之前的计划");
+    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(todos, state),
+      planLabel: before || todos.activeTitle, planLead: before || plan.intro };
   }
   // What a personal chat's turns show beside their messages: running and plan, in the last; tasks, by turn, key telling
   // which and where; asks: one of the last turn's waits for me, its box till then only if the work does (blocked). One
