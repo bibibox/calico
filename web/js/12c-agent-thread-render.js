@@ -958,6 +958,17 @@
     return all;
   }
 
+  // A new turn of the agent's ended what it had asked before and got no answer to (new_turn): those asks say so from now
+  // on. The turn that began before it did the same for the ones further back.
+  function endAsks(turns) {
+    for (let at = turns.length - 1; at >= 0; at--) {
+      const open = turns[at].asks.filter((a) => !a.over && !a.replied);
+      for (const a of open) a.over = true;
+      if (open.length) forgetTurns(turns.slice(at));
+      if (turns[at].user?.msg.new_turn) return;
+    }
+  }
+
   // A chat's turns as the hub grouped them (chat_turns.go), its live tail, history and previews alike: a user
   // line opens a turn; a step carries its run of work (block), prose its phase, an API error its err_kind, a
   // compaction or retry its kind; a collapsed run is one "work" message, its steps read when it opens
@@ -983,6 +994,7 @@
         || (!!opts.fullTask && isSameBriefText(parseUserParts(u.text).bodyRaw || u.text, opts.fullTask)));
       seenUser = seenUser || !!u;
       const settled = !!u?.replies && settleAsks(turns, u.replies);
+      if (u?.new_turn) endAsks(turns);
       cur = { kind: "turn", id: n ? `${base}-${n}` : base, user: u ? { msg: u, index: at, isFirstUser, settled } : null,
         rawItems: [], segments: [], replies: [], asks: [], status: "done", isLastTurn: false, isRetrying: false, isWaiting: false };
       turns.push(cur);

@@ -73,6 +73,10 @@ type Message struct {
 	// user: the answers it brings to questions the agent asked and went on
 	// without; Text has them in words, with what was asked.
 	Replies []askReply `json:"replies,omitempty"`
+	// user: Codex began a turn since my message before, which ends what it had
+	// asked and went on without (codexQuestionScan); one it took into its
+	// running turn ends nothing.
+	NewTurn bool `json:"new_turn,omitempty"`
 	// The end-of-turn box's buttons in order, its replies (Options) and app
 	// actions; Blocked: the work waits on the answer.
 	Actions    []wrapAction  `json:"actions,omitempty"`
@@ -127,6 +131,7 @@ type transcript struct {
 	lastID             string
 	turnID             string   // current turn_id (immutable byte-offset key of the turn's user line)
 	headTurn           string   // the turn a read begun mid-turn starts in, till its own first user line (fillHeadTurn)
+	turnBegan          bool     // codex: a turn began since the last message of mine
 	stepLine           int64    // the line the last synthesized step id came from
 	stepN              int      // steps synthesized from that line so far
 	lastPlan           *Message // latest update_steps / TodoWrite / update_plan tool call across the full log
@@ -1503,6 +1508,7 @@ func (t *transcript) add(m *Message) {
 		}
 		t.turnID = fmt.Sprintf("turn-%d", t.lineAt)
 		t.userCount++
+		m.NewTurn, t.turnBegan = t.turnBegan, false
 	}
 	if m.TurnID == "" {
 		m.TurnID = t.curTurnID()

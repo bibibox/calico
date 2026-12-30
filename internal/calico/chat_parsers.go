@@ -797,6 +797,8 @@ func (t *transcript) codexLine(line []byte) bool {
 	}
 	if e.Type == "event_msg" {
 		switch p.Type {
+		case "task_started":
+			t.turnBegan = true
 		case "task_complete", "turn_complete", "agent_turn_complete":
 			// A failed turn may say so only here, with no error event before.
 			msg := codexTurnError(p.Error)

@@ -118,7 +118,7 @@
     try {
       const segSig = (turn.segments || []).map((s) => `${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.waiting ? "w" : ""}:${s.interrupted ? "i" : ""}:${s.steps ? s.steps.length : 1}`).join(",");
       const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.settled ? 1 : 0}:${turn.user.msg.text || ""}` : "",
-        turn.asks.map((a) => (a.replied ? JSON.stringify(a.replied) : "")).join()];
+        turn.asks.map((a) => (a.replied ? JSON.stringify(a.replied) : "") + (a.over ? "x" : "")).join()];
       for (const it of turn.rawItems) {
         const m = it.msg;
         parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
@@ -260,6 +260,9 @@
   }
   function tlDoneCheckSvg() {
     return `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".45"/><path d="M5.6 8.2l1.6 1.6 3.4-3.6"/></svg>`;
+  }
+  function tlCrossSvg() {
+    return `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".45"/><path d="M6.1 6.1l3.8 3.8M9.9 6.1l-3.8 3.8"/></svg>`;
   }
   function tlRetryResumeIconSvg() {
     return `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.6 8a4.6 4.6 0 1 1-1.35-3.25"/><path d="M11.6 2.7v2.4h-2.4"/></svg>`;
@@ -880,14 +883,16 @@
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
       + `</div>`;
   }
-  // replied: the answers a later message of mine brought (settleAsks).
-  function renderTurnAsk(m, msgs, idx, el, liveCtx, replied = null) {
-    const qa = (m.qa || []).map((q, i) => ({ asked: q.question, answer: q.answer || replied?.[i] })).filter((q) => q.asked);
+  // item: the ask as its turn has it, with what later messages of mine made of it: the answers they brought (settleAsks),
+  // or its end without one (endAsks).
+  function renderTurnAsk(m, msgs, idx, el, liveCtx, item = null) {
+    const qa = (m.qa || []).map((q, i) => ({ asked: q.question, answer: q.answer || item?.replied?.[i] })).filter((q) => q.asked);
     const given = qa.filter((q) => q.answer).length;
-    if (given) {
-      return `<div class="ask-card is-answered"><div class="ask-done">${tlDoneCheckSvg()}<span>${esc(askAnsweredText(given, qa.length))}</span></div>`
+    if (given || (item?.over && qa.length && !m.output)) {
+      return `<div class="ask-card is-${given ? "answered" : "over"}"><div class="ask-done">${given ? tlDoneCheckSvg() : tlCrossSvg()}`
+        + `<span>${esc(given ? askAnsweredText(given, qa.length) : tx("ask.replaced", "未回答，已被新消息取代"))}</span></div>`
         + qa.map((q) => `<div class="ask-qa"><div class="asked">${esc(q.asked)}</div>`
-          + `<div class="said${q.answer ? "" : " none"}">${esc(q.answer || tx("ask.unanswered", "未回答"))}</div></div>`).join("") + `</div>`;
+          + (given ? `<div class="said${q.answer ? "" : " none"}">${esc(q.answer || tx("ask.unanswered", "未回答"))}</div>` : "") + `</div>`).join("") + `</div>`;
     }
     const after = msgs.slice(idx + 1), next = after.findIndex((x) => x?.kind === "user"), later = next >= 0;
     const box = m.name === "wrap_up";
@@ -1028,7 +1033,7 @@
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
-        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, liveCtx, seg.item.replied);
+        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, liveCtx, seg.item);
         partsHtml.push(askHtml.replace(/^<div /, `<div data-seg-key="ask:${askSeq++}" data-anchor-key="${esc(askAnchor)}" `));
       } else if (seg.kind === "compaction") {
         const cm = seg.item.msg;

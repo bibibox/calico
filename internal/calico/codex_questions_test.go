@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +116,37 @@ func TestCodexReplyNamesItsQuestion(t *testing.T) {
 	appendFile(t, p, log)
 	if o, _ := overviewOf(p, "codex", ""); len(o.Turns) != 3 || o.Turns[1].Text != "推送" {
 		t.Fatalf("my messages: %+v", o.Turns)
+	}
+}
+
+// A message of mine that began a turn of Codex's says so, there and in the pages read back; one its running turn took
+// does not: where codexQuestionScan drops the questions left open.
+func TestCodexMessageBeganTurn(t *testing.T) {
+	t.Parallel()
+	done := `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好"}]}}` + "\n"
+	p := filepath.Join(t.TempDir(), "rollout.jsonl")
+	appendFile(t, p, codexTurnLine("task_started", "t1")+codexUserMessageLine("开始")+
+		`{"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c1","arguments":"{\"cmd\":\"make\"}"}}`+"\n"+
+		codexUserMessageLine("顺便看下测试")+done+codexTurnLine("task_complete", "t1")+
+		codexTurnLine("task_started", "t2")+codexUserMessageLine("继续")+done)
+	began := func(msgs []*Message) (out []bool) {
+		for _, m := range msgs {
+			if m.Kind == "user" {
+				out = append(out, m.NewTurn)
+			}
+		}
+		return out
+	}
+	r := overviewReaderOf(p, "codex")
+	page, _, _ := r.page(-1, 0)
+	if got := began(page); !slices.Equal(got, []bool{true, false, true}) {
+		t.Fatalf("began a turn: %v", got)
+	}
+	// The first one's command ends only now: its turn is grouped again, from its own lines.
+	appendFile(t, p, `{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"ok"}}`+"\n")
+	page, _, _ = r.page(-1, 0)
+	if got := began(page); !slices.Equal(got, []bool{true, false, true}) || r.idx.turns[0].late == nil {
+		t.Fatalf("grouped again: %v, late %v", got, r.idx.turns[0].late)
 	}
 }
 

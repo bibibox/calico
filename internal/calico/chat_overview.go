@@ -264,8 +264,8 @@ func (r *overviewReader) regroup(t *indexedTurn, end int64) *indexedTurn {
 		return t
 	}
 	g := y.turns[0]
-	if t.user != nil {
-		g.shown[0].First = t.shown[0].First
+	if t.user != nil { // what lines before its own tell
+		g.shown[0].First, g.shown[0].NewTurn = t.shown[0].First, t.shown[0].NewTurn
 	}
 	g.waiting, g.late = t.waiting, t.late // the calls the reader's own read fills in
 	return g

@@ -744,6 +744,17 @@ function createHarness() {
   assert.deepEqual(H.getRenderCalls(), ["t5"], "settled once: the turn that asked stays as it is");
   H.T.drawThread([answers(0, 1), say(5)], H.getEl("#wd-thread"));
   assert.ok(H.getEl("#wd-thread").textContent.includes("发布吗？ → 发布"), "its card is not loaded: whole");
+
+  // Never answered: a message its running turn took leaves it open, one that began a turn ends it, once.
+  draw(0, before);
+  assert.equal(card().className, "ask-card", "it may still be answered");
+  draw(6, [{ ...user(4, "继续"), new_turn: true }, say(4)]);
+  assert.deepEqual(H.getRenderCalls(), ["t1", "t3", "t4"]);
+  assert.equal(card().className, "ask-card is-over");
+  assert.equal(card().textContent, "未回答，已被新消息取代发布吗？通知谁？");
+  draw(8, [{ ...ask, turn_id: "t4", step_id: "ask:c2", started_at: 9 }, { ...user(5, "再来"), new_turn: true }, say(5)]);
+  assert.deepEqual(H.getRenderCalls(), ["t4", "t5"], "the first stays as it is");
+  assert.equal(el.querySelectorAll(".ask-card.is-over").length, 2);
 }
 
 // ─── 1. dataSigAll short-circuit & main-path incremental turn skip ───
