@@ -3337,6 +3337,16 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-more, .ask-less { margin: 0 0 8px; border: 0; padding: 2px 0; background: none; color: var(--accent); font-size: 12.5px; }
 .ask-more:hover, .ask-less:hover { text-decoration: underline; }
 :is(.ask, .pq-row-body).is-full .ask-more, :is(.ask, .pq-row-body):not(.is-full) .ask-less { display: none; }
+/* Opened in the live card, the code scrolls behind Show less, which stays under it. A fade says there is more, and
+   goes at the end; a browser that can't tell the end has none, for it would dim the last line for good. */
+.ask-q .ask-less { position: sticky; bottom: 0; display: block; width: 100%; margin: -6px 0 0; padding: 8px 0 10px; background: var(--bg); text-align: start; }
+@supports (animation-timeline: scroll()) {
+  .ask-q .ask-less::before {
+    content: ""; position: absolute; inset: auto 0 100%; height: 28px; background: linear-gradient(transparent, var(--bg)); pointer-events: none;
+    opacity: 0; animation: ask-more-fade linear both; animation-timeline: scroll(); animation-range: calc(100% - 28px) 100%;
+  }
+}
+@keyframes ask-more-fade { from { opacity: 1; } }
 .ask-raw { margin: 0 16px 12px; padding: 10px 12px; max-height: 30vh; overflow: auto; border-radius: 10px; background: var(--term-bg); border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .ask-freeform {
   display: flex; align-items: center; gap: 8px;
@@ -3359,6 +3369,8 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-freeform-send:active { opacity: .78; }
 .ask-freeform-send:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .ask-freeform-send:disabled { opacity: .38; cursor: default; }
+/* Nothing typed: as quiet as the composer's own, so Allow leads. */
+.ask-freeform-input:placeholder-shown + .ask-freeform-send { background: #8a8a8e2e; color: #8a8a8e; }
 /* A pane's live sheet (#live, #wd-live) takes at most 40% of its chat, the thread above keeping the rest; a long
    one scrolls inside under its head, which holds the fold. Folded (toggleAskFold), only the head shows, as one
    line: the pending dot, the question and Expand. */
