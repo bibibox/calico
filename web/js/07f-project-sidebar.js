@@ -268,8 +268,12 @@
     projPatch(tree, rows);
     const boxes = tree.querySelectorAll(".ps-kids");
     kids.forEach((k, i) => projPatch(boxes[i], k));
-    const shells = $("#shell-group");
-    if (shells) shells.hidden = !!projSide.scope || focused;
+    projSideShells();
+  }
+  // The terminals show once there are any, under the whole list alone: not in a project, nor with a search or a filter.
+  function projSideShells() {
+    const st = projSideState(), shells = $("#shell-group");
+    if (shells) shells.hidden = !state.shells?.length || !!projSide.scope || !!(st.q.trim() || st.f);
   }
 
   function projSideScope(id) {

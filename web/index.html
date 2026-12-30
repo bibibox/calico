@@ -211,13 +211,10 @@
           </div>
           <ul class="list" id="recent-list"></ul>
         </section>
-        <details class="group" id="shell-group">
+        <details class="group" id="shell-group" hidden>
           <summary class="shell-head" data-i18n-lead="side.terminals">
             <svg class="shell-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m7 9 3 3-3 3m5 0h5"/></svg>
             <h2>终端 <span class="count" id="shell-count"></span></h2>
-            <button type="button" class="group-add-btn" id="shell-add-btn" data-i18n-aria="side.newShell" data-i18n-title="side.newShell" aria-label="开一个本机终端" title="开一个本机终端">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
           </summary>
           <ul class="list" id="shells"></ul>
         </details>
@@ -1102,41 +1099,12 @@
   </div>
 </search>
 
-<!-- ───────────── launcher: a terminal (its Agent tab opens the new-session picker) ───────────── -->
 <dialog class="sheet" id="split-picker" closedby="any" aria-labelledby="split-title">
   <header><h2 id="split-title" data-i18n="split.pick">选择并排查看的会话</h2>
     <button type="button" class="icon-btn" data-i18n-aria="common.close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <input type="search" data-i18n-placeholder="side.recentFindAria" data-i18n-aria="side.recentFindAria" placeholder="搜索会话" aria-label="搜索会话" autofocus>
   <div id="split-choices"></div>
 </dialog>
-<dialog class="sheet" id="launch">
-  <form method="dialog" id="launch-form">
-    <header class="sheet-head">
-      <h3 id="launch-title" data-i18n="launch.title">新建</h3>
-      <button class="icon-btn" value="cancel" formnovalidate data-i18n-title="common.close" data-i18n-aria="common.close" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </header>
-    <div class="sheet-body">
-      <div class="launch-seg" id="launch-mode-seg" role="tablist" data-i18n-aria="launch.modeAria" aria-label="新建类型切换">
-        <button type="button" class="launch-seg-btn" id="launch-tab-agent" role="tab" aria-selected="false" tabindex="-1" data-launch-mode="agent" data-i18n="launch.tabAgent">独立 Agent</button>
-        <button type="button" class="launch-seg-btn" id="launch-tab-shell" role="tab" aria-selected="true" tabindex="0" data-launch-mode="shell" data-i18n="launch.tabShell">终端</button>
-      </div>
-      <div class="field" id="l-machine-field" hidden>
-        <label data-i18n="launch.machine">在哪台电脑上</label>
-        <div class="machine-pick" id="l-machines"></div>
-      </div>
-      <div class="field">
-        <label for="l-cwd" data-i18n="launch.cwd">目录</label>
-        <input id="l-cwd" class="mono" value="~" data-i18n-placeholder="set.cwdPh" placeholder="~ 或输入任意目录路径" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-      </div>
-      <p class="form-error" id="launch-error"></p>
-    </div>
-    <footer class="sheet-foot">
-      <button class="btn" value="cancel" formnovalidate data-i18n="common.cancel">取消</button>
-      <button class="btn primary" id="launch-go" value="go" data-i18n="common.open">打开</button>
-    </footer>
-  </form>
-</dialog>
-
 <!-- ───────────── project create / edit ───────────── -->
 <dialog class="sheet proj-sheet" id="proj-modal" closedby="any" aria-labelledby="proj-modal-title">
   <form id="proj-form" novalidate>

@@ -273,7 +273,8 @@ const menu = { open: false, innerHTML: "", on: {}, style: {}, attrs: {}, offsetW
   contains: (a) => !!a?.inMenu, querySelector: () => ({ focus() { document.activeElement = { inMenu: true }; } }) };
 const box = { scrollTop: 0, cls: new Set(), classList: { toggle: (c, f) => (f ? box.cls.add(c) : box.cls.delete(c)) } };
 const body = { scrollTop: 0 };
-const els = { "#proj-side-tree": tree, "#proj-side-head": head, ".side-scroll": box, "#projects-body": body, "#nav-projects": nav, "#proj-side-menu": menu };
+const shellGroup = { hidden: false };
+const els = { "#shell-group": shellGroup, "#proj-side-tree": tree, "#proj-side-head": head, ".side-scroll": box, "#projects-body": body, "#nav-projects": nav, "#proj-side-menu": menu };
 const $ = (s) => els[s] || null;
 const ev = (dataset) => ({ prevented: false, preventDefault() { this.prevented = true; }, target: { closest: () => ({ dataset }) } });
 const clickTree = (psA, ps) => { const e = ev({ psA, ps }); tree.fire("click", e); return e; };
@@ -427,6 +428,25 @@ clickTree("m","p1");
 assert(box.scrollTop===17 && head.querySelector("input").value==="t5 Codex", "scope remembers query and scroll");
 clickTree("clear","p1");
 clickTree("b","p1");
+// The terminals: once there are any, under the whole list alone, whoever draws.
+assert(shellGroup.hidden, "no terminal, no group");
+state.shells = [{}];
+const terms = () => { const drawn = !shellGroup.hidden; projSideShells(); assert(drawn === !shellGroup.hidden, "a draw and a new state agree"); return drawn; };
+projSideDraw();
+assert(terms(), "the first terminal shows the group");
+clickTree("m","p1");
+assert(!terms(), "not in a project");
+clickTree("b","p1");
+assert(terms(), "back in the whole list");
+clickTree("search",""); search("t");
+assert(!terms(), "not while searching");
+clickTree("clear","");
+assert(terms(), "the search cleared");
+clickTree("s","work");
+assert(!terms(), "not under a filter");
+clickTree("s","");
+assert(terms(), "the filter off");
+delete state.shells;
 
 A = A.filter(a=>a.session!=="s1" && a.session!=="s4");
 O = [[K(1),Date.parse(mins(10))],[K(4),Date.parse(mins(35))]];

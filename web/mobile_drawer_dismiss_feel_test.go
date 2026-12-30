@@ -545,6 +545,10 @@ function createEnv(opts = {}) {
     assert.equal(el.style.willChange, "", label + " must clear inline will-change");
   };
 
+  // A plain dialog.sheet, bound as the app binds its own.
+  T.bindDrawerSheetDrag(launchDialog, null, [launchHead], () => launchDialog.open, () => launchDialog.close("cancel"), {
+    isDialog: true, handleClickCloses: false, slideOutOnDismiss: true, fadeRatio: 0.65, fadeMin: 200,
+  });
   return {
     T, getEl, makeEl, flushRAF, advanceTime, advanceTimers, setViewport, setReduced, assertCleanDismissStyles,
     setTrackReflow: (on) => { trackReflow = !!on; if (on) reflowReads.length = 0; },
@@ -683,13 +687,13 @@ function createEnv(opts = {}) {
   assert.equal(filePane.hidden, false, "old dismiss timer must not hide reopened drawer");
 }
 
-// ─── 3. Mobile (390x844) dialog.sheet (#launch) & popover (.pick-pop.sheet) slideOutOnDismiss:true ───
+// ─── 3. Mobile (390x844) dialog.sheet & popover (.pick-pop.sheet) slideOutOnDismiss:true ───
 {
   const env = createEnv({ width: 390, height: 844, coarse: true });
   const { T, flushRAF, advanceTime, advanceTimers, assertCleanDismissStyles } = env;
   const { launchDialog, launchHead } = env.els;
 
-  // 3a) #launch fast flick vs slow release
+  // 3a) dialog fast flick vs slow release
   const flickLaunch = (stepMs, pauseMs, endY) => {
     launchDialog.showModal();
     assert.equal(launchDialog.open, true);

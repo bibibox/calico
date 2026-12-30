@@ -97,7 +97,6 @@ const allAppSrc = bundle.readWebAllAppJS();
   ]) {
     assert.ok(src.includes(sym), name + " missing " + sym);
   }
-  assert.ok(src.includes('sheet.addEventListener("cancel"'), name + " must guard Escape/cancel on #launch when a picker is open");
   assert.ok(src.includes('if (__S.dirCtx && intModal.contains(__S.dirCtx.input))'), name + " must guard #int-modal against open dir/pick popovers");
   assert.ok(src.includes('if (__S.dirCtx && timerModal.contains(__S.dirCtx.input))'), name + " must guard #timer-modal against open dir/pick popovers");
   assert.ok(

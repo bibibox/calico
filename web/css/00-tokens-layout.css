@@ -1383,7 +1383,7 @@ a { color: inherit; }
 .btn.ghost:hover { border-color: transparent; background: var(--bg-3); color: var(--fg); }
 .btn.block { width: 100%; }
 .btn:disabled { opacity: .45; pointer-events: none; }
-.btn:focus-visible, .icon-btn:focus-visible, .seg button:focus-visible, .chip-btn:focus-visible, .tm-days button:focus-visible, .machine-pick button:focus-visible, .switch:focus-visible {
+.btn:focus-visible, .icon-btn:focus-visible, .seg button:focus-visible, .chip-btn:focus-visible, .tm-days button:focus-visible, .switch:focus-visible {
   outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 10%, transparent);
 }
 .icon-btn {

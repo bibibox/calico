@@ -102,10 +102,6 @@
     box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);
     contain: style;
   }
-  dialog#launch {
-    height: min(520px, 84dvh, calc(var(--vh, 100dvh) - 20px));
-    max-height: min(520px, 84dvh, calc(var(--vh, 100dvh) - 20px));
-  }
   .sheet-head {
     padding-left: max(20px, env(safe-area-inset-left, 0px));
     padding-right: max(20px, env(safe-area-inset-right, 0px));
@@ -230,20 +226,6 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
 }
 .btn.danger-ghost { color: var(--fg-2); border-color: var(--line-2); background: transparent; }
 .btn.danger-ghost:hover, .btn.danger-ghost:focus-visible { color: var(--danger-fg); background: var(--danger-tint); border-color: transparent; }
-
-/* launcher: which computer */
-.machine-pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.machine-pick button {
-  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 8px;
-  border: 1px solid var(--line-2); background: var(--bg); color: var(--fg-2); font-size: 13px;
-  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
-}
-.machine-pick button:hover { border-color: var(--line-2); background: var(--st-tint); color: var(--fg); }
-.machine-pick button small { color: var(--fg-3); font: 11.5px var(--sans); }
-.machine-pick button.on { border-color: transparent; background: var(--st-tint-strong); color: var(--fg); font-weight: 550; box-shadow: none; }
-@media (forced-colors: active) {
-  .machine-pick button.on { outline: 2px solid Highlight; outline-offset: -1px; }
-}
 
 /* devices */
 .pair-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -3421,7 +3403,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   /* Below 16px, iOS zooms the page in on focus. */
   input:where(:not([type=checkbox], [type=radio])), .mem-search-wrap .mem-search-input, .policy input[data-f=source], textarea, select, .composer textarea { font-size: 16px; }
   .mem-search-wrap { height: 42px; }
-  input:where(:not([type=checkbox], [type=radio])), select, .pick:not(.chip), .btn.small, .seg, .chip-btn, .tm-days button, .machine-pick button { height: 36px; }
+  input:where(:not([type=checkbox], [type=radio])), select, .pick:not(.chip), .btn.small, .seg, .chip-btn, .tm-days button { height: 36px; }
   .set-sec .pick, .set-sec .pick.compact, .set-sec input:where(:not([type=checkbox], [type=radio])), .tm-target .pick { height: 38px; }
   .tm-days button { width: 36px; }
   .dir-field > input { padding-right: 44px; }

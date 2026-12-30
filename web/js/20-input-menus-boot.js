@@ -2710,39 +2710,7 @@
     } catch (err) { toast(err.message, "attn"); }
   });
 
-  // ───────────────────────────── launcher: a terminal, on a computer, in a folder. Its Agent tab hands
-  // over to the new-session picker (07g), the one way to start an agent by hand.
-  const sheet = $("#launch");
-  const cwdInput = $("#l-cwd");
-  const launchModeSeg = $("#launch-mode-seg");
-  const launchTabAgent = $("#launch-tab-agent");
-  const launchTabShell = $("#launch-tab-shell");
-
-  function syncLaunchModeTabs() {
-    launchTabAgent?.setAttribute("aria-selected", "false");
-    if (launchTabAgent) launchTabAgent.tabIndex = -1;
-    launchTabShell?.setAttribute("aria-selected", "true");
-    if (launchTabShell) launchTabShell.tabIndex = 0;
-  }
-  function setLaunchMode(mode) {
-    if (mode === "agent") {
-      if (sheet.open) sheet.close();
-      projLaunchOpen();
-      return;
-    }
-    syncLaunchModeTabs();
-    const lb = sheet?.querySelector?.(".sheet-body");
-    if (lb) lb.scrollTop = 0;
-  }
-  launchModeSeg?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-launch-mode]");
-    if (b) setLaunchMode(b.dataset.launchMode);
-  });
-  launchModeSeg?.addEventListener("keydown", (e) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    setLaunchMode(e.key === "End" ? "shell" : "agent");
-  });
+  // ───────────────────────────── launching an agent (the new-session picker: 07g)
   // A launch's model choices from an agent's catalog: "" is its own default (named when known).
   function launchModelOptions(info) {
     const def = defaultModelName(info);
@@ -2760,24 +2728,6 @@
         effs.map((e) => `<option value="${esc(e)}" data-short="${esc(tx("effort.chipPrefix", "思考 · {v}", { v: EFFORT_LABEL[e] || e }))}">${esc(EFFORT_LABEL[e] || e)}</option>`).join("");
     return { effs, html };
   }
-  let pickMachine = "";
-  const recentKey = () => dirRecentKey(pickMachine);
-  const launchDirCtrl = enhanceDirInput(cwdInput, { getMachine: () => pickMachine });
-  function renderMachinePick() {
-    const ms = (state.machines || []).filter((m) => m.local ? state.ok : m.online);
-    $("#l-machine-field").hidden = ms.length < 2;
-    if (!ms.some((m) => m.id === pickMachine)) pickMachine = ms[0]?.id || "";
-    $("#l-machines").innerHTML = ms.map((m) => {
-      const alias = String(m.alias || "").trim();
-      const raw = String(m.name || "").trim();
-      const rawDiffers = alias && raw && raw !== alias;
-      // Secondary line: raw hostname when an alias is set, otherwise the
-      // "hub" marker for this hub's own machine.
-      const sub = rawDiffers ? raw : (m.local ? "hub" : "");
-      return `<button type="button" class="${m.id === pickMachine ? "on" : ""}" data-m="${esc(m.id)}" title="${esc(rawDiffers ? tx("dev.renameRawTitle", "自定义名 · 原始名称：{name}（点击修改）", { name: raw }) : machineDisplay(m))}">
-      <span class="dot online"></span>${esc(machineDisplay(m))}${sub ? `<small>${esc(sub)}</small>` : ""}</button>`;
-    }).join("");
-  }
   // Whether built-in agent k (canonical) can start on machine: it is listed there, or an installed
   // engine override runs it. Windows Codex only where the computer says it has it.
   function builtinAgentOn(k, machine) {
@@ -2787,83 +2737,6 @@
     const ov = latestSettingsBase?.engine_overrides?.[k];
     return !!(builtinFileOverrideFor(k, machine)?.installed || ov?.command);
   }
-  function resetDir() {
-    const recent = store.get(recentKey(), []);
-    cwdInput.value = recent[0] || "~";
-    launchDirCtrl?.refresh();
-  }
-  $("#l-machines").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-m]");
-    if (!b) return;
-    pickMachine = b.dataset.m;
-    store.set("machine", pickMachine);
-    renderMachinePick();
-    resetDir();
-  });
-  // A terminal; { mode: "agent" } (any older caller) goes to the new-session picker instead.
-  function openLauncher(opts = {}) {
-    if (opts?.mode === "agent") { setLaunchMode("agent"); return; }
-    $("#launch-error").textContent = "";
-    pickMachine = store.get("machine", "");
-    renderMachinePick();
-    cwdInput.value = store.get(recentKey(), [])[0] || "~";
-    syncLaunchModeTabs();
-    const go = $("#launch-go");
-    go.disabled = false;
-    go.textContent = tx("common.open", "打开");
-    launchDirCtrl?.close();
-    sheet.showModal();
-    const lb = sheet?.querySelector?.(".sheet-body");
-    if (lb) lb.scrollTop = 0;
-    if (prefs.notify() && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
-  }
-  sheet.addEventListener("cancel", (e) => {
-    if (dirCtx && sheet.contains(dirCtx.input)) {
-      e.preventDefault();
-      closeDirPick(!narrow());
-      return;
-    }
-    if (pickOpen && sheet.contains(pickOpen)) {
-      e.preventDefault();
-      closePick(true);
-    }
-  });
-  sheet.addEventListener("close", () => { closePick(); launchDirCtrl?.close(); });
-  bindDrawerSheetDrag(
-    sheet,
-    null,
-    [sheet.querySelector(".sheet-head")],
-    () => !!sheet?.open && !pickOpen && !dirCtx,
-    () => { if (sheet?.open) sheet.close("cancel"); },
-    {
-      scrollAreas: [sheet.querySelector(".sheet-body")],
-      isDialog: true,
-      handleClickCloses: false,
-      slideOutOnDismiss: true,
-      fadeRatio: 0.65,
-      fadeMin: 200,
-    },
-  );
-  $("#launch-form").addEventListener("submit", async (e) => {
-    if (e.submitter?.value !== "go") return;
-    e.preventDefault();
-    launchDirCtrl?.close();
-    const c = launchCmd((state.machines || []).find((m) => m.id === pickMachine), pickMachine);
-    const body = { kind: "shell", cwd: cwdInput.value.trim(), machine: c.target.machine };
-    const go = $("#launch-go");
-    go.disabled = true;
-    go.textContent = tx("common.opening", "打开中…");
-    $("#launch-error").textContent = "";
-    try {
-      const r = await sessionCommand(c, "launch", body);
-      recordRecentDir(pickMachine, body.cwd);
-      if (r.warning) toast(r.warning, "attn");
-      if (!sheet.open) return; // dismissed while it opened: it shows in the list, the page stays where the user went
-      sheet.close();
-      location.hash = "#/p/" + encodeURIComponent(r.pane_id);
-    } catch (err) { $("#launch-error").textContent = err.message; }
-    finally { go.disabled = false; go.textContent = tx("common.open", "打开"); }
-  });
   // A local Codex / Claude Code session opens as soon as its pane exists: asked {early: true},
   // the hub answers with the pane, then with how the launch went (earlyLaunchReply), as NDJSON
   // lines. This returns the first; the launch settles on its own after. Until then the pane
@@ -6695,7 +6568,7 @@
     for (const d of document.querySelectorAll?.("dialog") || []) {
       if (d?.open) return true;
     }
-    for (const sel of ["#launch", "#int-modal", "#timer-modal", "#mem-import-modal", "#mobile-connect-sheet"]) {
+    for (const sel of ["#int-modal", "#timer-modal", "#mem-import-modal", "#mobile-connect-sheet"]) {
       if ($(sel)?.open) return true;
     }
     for (const m of document.querySelectorAll?.('[aria-modal="true"]') || []) {

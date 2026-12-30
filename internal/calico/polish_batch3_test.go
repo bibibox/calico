@@ -213,10 +213,6 @@ assert.ok(cssSrc.includes(".tl-ticker-shell") && cssSrc.includes("display: none"
 assert.ok(!htmlSrc.includes("wd-todo-close"), "floating todo overlay has no redundant close button in header");
 // Item 2: frameless day-sep
 assert.ok(cssSrc.includes(".day-sep::before") && cssSrc.includes(".day-sep > span"), "CSS defines frameless hairline .day-sep");
-// Item 3: Agent/Terminal launch tabs (the Agent tab hands over to the new-session picker, which lists
-// only the agents a computer can start); the old agent form is gone.
-assert.ok(htmlSrc.includes('id="launch-mode-seg"') && htmlSrc.includes('id="launch-tab-agent"') && htmlSrc.includes('id="launch-tab-shell"'), "HTML includes Agent/Terminal 2-segment toggle");
-assert.ok(!htmlSrc.includes('id="kinds"') && !htmlSrc.includes('id="l-prompt"') && !htmlSrc.includes('id="l-model"'), "the old agent form (cards, model, first task) is gone from #launch");
 // Item 4: default 话题 tab first & selected in HTML (2 slash tabs: 话题 / 书签)
 assert.ok(htmlSrc.indexOf('id="np-tab-threads"') < htmlSrc.indexOf('id="np-tab-pins"'), "话题 tab appears first in #np-tabs");
 assert.ok(htmlSrc.includes('id="np-tab-threads" role="tab" aria-selected="true"'), "话题 tab is aria-selected=true by default");
@@ -393,7 +389,7 @@ const expose = [
   "    setWorkerCwd: (c) => { wdCurrentCwd = c; },",
   "    renderWorkerUserBubble, parseUserParts, tlShortenPath, extractWorkerTodos, syncWorkerTodoUI, setWdTodoOpen,",
   "    localDayKey, daySepLabel, renderSuper,",
-  "    openLauncher, setLaunchMode, builtinAgentOn,",
+  "    projLaunchOpen, builtinAgentOn,",
   "    setSideCollapsed, computeCalicoShiftPx, getSideGlideGen: () => _sideGlideGen,",
   "    patchAskCardInPlace, isAgentAskVisible,",
   "    bindFiles, isMachineOnline, isOfflineMachineUploadResp, friendlyUploadError,",
@@ -458,30 +454,19 @@ const superHtml = getEl("#super-thread").innerHTML;
 assert.equal((superHtml.match(/class="day-sep"/g) || []).length, 1, "emits exactly 1 cross-day divider between yesterday and today");
 assert.ok(superHtml.includes('>今天</span>'), "cross-day divider renders centered 今天");
 
-// ─── Item 3: Terminal sheet; its Agent tab opens the new-session picker with only installed agents ───
+// ─── Item 3: the new-session picker offers only installed agents ───
 T.setState({
   ok: true,
   machines: [{ id: "", name: "hub", local: true, online: true, agents: ["claude", "codex"] }],
   agents: [],
   shells: [],
 });
-T.openLauncher({ mode: "shell" });
-assert.equal(getEl("#launch").open, true, "the terminal sheet opens");
-assert.equal(getEl("#launch-go").textContent, "打开", "terminal CTA reads 打开");
-assert.equal(getEl("#launch-tab-shell").getAttribute("aria-selected"), "true");
-assert.equal(getEl("#launch-tab-agent").getAttribute("aria-selected"), "false");
-assert.equal(getEl("#l-machine-field").hidden, true, "one computer: no computer choice");
-assert.equal(getEl("#l-cwd").value, "~", "the folder starts at home");
-T.setLaunchMode("agent");
-assert.equal(getEl("#launch").open, false, "the Agent tab closes the terminal sheet");
+T.projLaunchOpen();
 const picker = getEl("#proj-launch").innerHTML;
-assert.equal(getEl("#proj-launch").open, true, "and opens the new-session picker");
+assert.equal(getEl("#proj-launch").open, true, "the new-session picker opens");
 assert.ok(picker.includes('data-pl-kind="claude"') && picker.includes('data-pl-kind="codex"'), "installed agents are offered");
 assert.ok(!picker.includes('data-pl-kind="cursor"'), "uninstalled cursor is not offered");
 assert.ok(T.builtinAgentOn("codex", "") && !T.builtinAgentOn("cursor", ""), "builtinAgentOn follows the computer's agents");
-getEl("#proj-launch").close();
-T.openLauncher({ mode: "agent" });
-assert.ok(getEl("#proj-launch").open && !getEl("#launch").open, "an agent launch from anywhere goes to the picker too");
 getEl("#proj-launch").close();
 
 // ─── Item 5: P0-A staging before steady-state (zero post-write layout read & zero .side.offsetWidth) & P0-B generation-guarded tail ───

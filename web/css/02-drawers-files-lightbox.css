@@ -104,10 +104,6 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
 .sheet form { display: flex; flex-direction: column; max-height: inherit; }
 dialog.sheet[open] { display: flex; flex-direction: column; overflow: hidden; }
 dialog.sheet > form { flex: 1 1 auto; min-height: 0; max-height: none; }
-dialog#launch {
-  height: min(520px, calc(var(--vh, 100dvh) - 48px));
-  max-height: min(520px, calc(var(--vh, 100dvh) - 48px));
-}
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 6px; flex: none; }
 .sheet-head h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
 .sheet-body { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; flex: 1; min-height: 0; scrollbar-width: thin; }
@@ -2551,23 +2547,6 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 @media (pointer: coarse) {
   .lb-btn { min-width: 36px; height: 36px; padding: 0 8px; }
 }
-.launch-seg {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 3px;
-  padding: 3px; margin-bottom: 14px;
-  border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line);
-}
-.launch-seg-btn {
-  height: 30px; padding: 0 12px;
-  border: 1px solid transparent; border-radius: 7px;
-  background: transparent; color: var(--fg-3);
-  font: 500 13px/1 var(--sans); cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.launch-seg-btn:hover { color: var(--fg-2); }
-.launch-seg-btn[aria-selected="true"] {
-  background: var(--bg); color: var(--fg); border-color: var(--line);
-}
-.launch-seg-btn:focus-visible { outline: 2px solid var(--fg); outline-offset: -1px; }
 .field > label { display: block; font-size: 12px; font-weight: 600; color: var(--fg-2); margin-bottom: 8px; }
 .field small { display: block; margin-top: 6px; font-size: 12px; }
 .dir-field { position: relative; display: flex; align-items: center; min-width: 0; width: 100%; }

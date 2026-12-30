@@ -26,7 +26,6 @@ const allAppSrc = bundle.readWebAllAppJS();
 
 // ─── 1. Static CSS contracts ───
 const cssMarkers = [
-  "dialog#launch {\n  height: min(520px, calc(var(--vh, 100dvh) - 48px));",
   "dialog.mem-io-sheet {\n  margin: auto; padding: 0;\n  width: min(460px, calc(100vw - 32px)); max-width: calc(100vw - 32px);\n  height: min(440px, calc(var(--vh, 100dvh) - 56px));",
   "dialog.tm-sheet {\n  margin: auto; padding: 0;\n  width: min(520px, calc(100vw - 32px)); max-width: calc(100vw - 32px);\n  height: min(440px, calc(var(--vh, 100dvh) - 56px));",
   ".tm-when { display: flex; align-items: center; align-content: flex-start; gap: 8px; flex-wrap: wrap; min-width: 0; }",
@@ -47,7 +46,7 @@ const cssMarkers = [
   }
   assert.doesNotMatch(src, /\.tm-when\s*\{[^}]*min-height:\s*112px/, name + ": .tm-when must not force 112px empty vertical gap");
   // WebKit red line: none of the modal dialogs may introduce contain: layout
-  for (const sel of [".sheet", "dialog#launch", "dialog.int-sheet", "dialog.tm-sheet", "dialog.mem-io-sheet", ".mobile-connect-sheet"]) {
+  for (const sel of [".sheet", "dialog.int-sheet", "dialog.tm-sheet", "dialog.mem-io-sheet", ".mobile-connect-sheet"]) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const re = new RegExp("(?:^|\\n)[ \\t]*" + escaped + "\\s*\\{[^}]*contain:\\s*[^;]*layout");
     assert.doesNotMatch(src, re, name + ": " + sel + " must not set contain: layout");
@@ -165,7 +164,6 @@ for (const [formSel, inputSel] of [["#super-composer", "#super-input"], ["#compo
 }
 getEl("#re-draft")._qs[".re-t"] = makeEl("#re-draft .re-t");
 getEl("#re-draft")._qs["button"] = makeEl("#re-draft button");
-getEl("#launch")._qs[".sheet-body"] = getEl("#launch-body");
 
 let resolveCfgFetch;
 const storage = new Map();
@@ -228,7 +226,7 @@ ctx.globalThis = ctx;
 const marker = "  boot();\n})();";
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__test = { setIntPayload: (v) => { intPayload = v; }, setPluginsPayload: (v) => { pluginsPayload = v; }, openIntModal, openPluginModal, switchPluginTab, renderIntModal, setLaunchMode, getDraft: () => intModalDraft, mountAppPanelsIfRegistered };\n})();"
+  "  globalThis.__test = { setIntPayload: (v) => { intPayload = v; }, setPluginsPayload: (v) => { pluginsPayload = v; }, openIntModal, openPluginModal, switchPluginTab, renderIntModal, getDraft: () => intModalDraft, mountAppPanelsIfRegistered };\n})();"
 );
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 vm.runInNewContext(panelsSrc, ctx, { filename: "web/app-panels.js" });
@@ -279,17 +277,6 @@ const T = ctx.__test;
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(bodyEl.innerHTML.includes("plg-config-form"), "config form renders once fetch settles");
   assert.equal(tabsEl._htmlWrites, initialTabWrites, "async config resolution must not destroy tab bar DOM");
-
-  // 3d) The launcher's terminal tab resets #launch .sheet-body scrollTop to 0; its Agent tab hands over
-  // to the new-session picker (07g) instead of a form of its own.
-  const launchBody = getEl("#launch-body");
-  launchBody.scrollTop = 140;
-  T.setLaunchMode("shell");
-  assert.equal(launchBody.scrollTop, 0, "switching #launch to shell tab resets scrollTop to 0");
-  getEl("#launch").showModal();
-  T.setLaunchMode("agent");
-  assert.equal(getEl("#launch").open, false, "the Agent tab closes the terminal sheet");
-  assert.ok(getEl("#proj-launch").open && getEl("#proj-launch").innerHTML.includes("data-pl-kind="), "and opens the new-session picker");
 
   console.log("OK: all modal tab jitter contracts passed");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -43,7 +43,6 @@ const quotaJsSrc = fs.readFileSync("web/quota.js", "utf8");
     "scrollAreas: [$(\"#np-body\")]",
     "scrollAreas: [wdThreadEl, wdLogEl]",
     "scrollAreas: [$(\"#int-modal-body\")]",
-    "scrollAreas: [sheet.querySelector(\".sheet-body\")]",
     "scrollAreas: [timerModal.querySelector(\".tm-sheet-body\")]",
     "scrollAreas: [memImportModal.querySelector(\".mem-io-body\")]",
     "scrollAreas: [pickPop]",
@@ -223,7 +222,7 @@ function getEl(sel) {
   if (!els.has(sel)) {
     const id = sel.startsWith("#") ? sel.slice(1) : sel;
     const tag = (id === "launch" || id === "int-modal" || id === "timer-modal" || id === "mem-import-modal" || id === "lightbox" || id === "mobile-connect-sheet") ? "DIALOG"
-      : (id.endsWith("-input") || id === "l-prompt" || id === "input" ? "TEXTAREA" : "DIV");
+      : (id.endsWith("-input") || id === "input" ? "TEXTAREA" : "DIV");
     const el = makeEl(id, tag);
     el.parentElement = makeEl(id + ":parent");
     els.set(sel, el);
@@ -272,9 +271,6 @@ const intBody = getEl("#int-modal-body");
 intBody.parentElement = intModal;
 intModal.offsetHeight = 560;
 
-const launchDlg = getEl("#launch");
-const launchBody = launchDlg.querySelector(".sheet-body");
-launchDlg.offsetHeight = 500;
 const timerDlg = getEl("#timer-modal");
 const timerBody = timerDlg.querySelector(".tm-sheet-body");
 timerDlg.offsetHeight = 456;
@@ -740,7 +736,7 @@ assert.equal(histIdx, histBeforeWdBack);
 T.setSidePaneOverlay("");
 T.syncNotebookVisibility({ immediate: true });
 
-// ─── 2l) Modal <dialog class="sheet"> bottom sheets (#int-modal, #launch, #timer-modal, #mem-import-modal) ───
+// ─── 2l) Modal <dialog class="sheet"> bottom sheets (#int-modal, #timer-modal, #mem-import-modal) ───
 intModal.showModal();
 intBody.scrollTop = 0;
 nowMs += 300;
@@ -756,33 +752,18 @@ assert.equal(intModal.classList.contains("is-drag-dismissing"), true, "dialog pl
 advanceTimers(300);
 assert.equal(intModal.open, false, "#int-modal closes cleanly after slide-out");
 
-// #launch: textarea excluded, normal .sheet-body dismisses
-launchDlg.showModal();
-launchBody.scrollTop = 0;
-const lPrompt = makeEl("l-prompt", "TEXTAREA");
-lPrompt.parentElement = launchBody;
-nowMs += 200;
-launchBody.dispatch("touchstart", touchEv(lPrompt, [[195, 400]]));
-nowMs += 20;
-launchBody.dispatch("touchmove", touchEv(lPrompt, [[195, 560]]));
-flushRAF();
-assert.equal(launchDlg.classList.contains("is-dragging"), false, "textarea inside #launch must not trigger pull-to-dismiss");
-launchBody.dispatch("touchend", { target: lPrompt, touches: [] });
-
-nowMs += 200;
-launchBody.dispatch("touchstart", touchEv(launchBody, [[195, 340]]));
-nowMs += 20;
-launchBody.dispatch("touchmove", touchEv(launchBody, [[195, 500]]));
-flushRAF();
-assert.equal(launchDlg.classList.contains("is-dragging"), true);
-nowMs += 16;
-launchBody.dispatch("touchend", { target: launchBody, touches: [] });
-advanceTimers(300);
-assert.equal(launchDlg.open, false, "#launch closes cleanly after slide-out");
-
-// #timer-modal
+// #timer-modal: a drag from its textarea stays there, one from its body dismisses it
 timerDlg.showModal();
 timerBody.scrollTop = 0;
+const tmText = makeEl("tm-text", "TEXTAREA");
+tmText.parentElement = timerBody;
+nowMs += 200;
+timerBody.dispatch("touchstart", touchEv(tmText, [[195, 400]]));
+nowMs += 20;
+timerBody.dispatch("touchmove", touchEv(tmText, [[195, 560]]));
+flushRAF();
+assert.equal(timerDlg.classList.contains("is-dragging"), false, "textarea inside a sheet must not trigger pull-to-dismiss");
+timerBody.dispatch("touchend", { target: tmText, touches: [] });
 nowMs += 200;
 timerBody.dispatch("touchstart", touchEv(timerBody, [[195, 360]]));
 nowMs += 20;

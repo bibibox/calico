@@ -36,7 +36,6 @@ assert.ok(headBlock, "side-head must exist");
 assert.doesNotMatch(headBlock[1], /nav-prefs-mobile|href="#\/prefs"/, "mobile header must not duplicate prefs gear");
 assert.doesNotMatch(headBlock[1], /id="new-btn"/, "side-head drops global + button");
 assert.match(html, /id="recent-add-btn"/, "Strays group keeps subtle + trigger");
-assert.match(html, /id="shell-add-btn"/, "Terminals group keeps subtle + trigger");
 const footBlock = html.match(/<footer class="side-foot">([\s\S]*?)<\/footer>/);
 assert.ok(footBlock, "side-foot must exist");
 assert.match(footBlock[1], /id="nav-devices"/, "side-foot keeps device status link");

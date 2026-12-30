@@ -676,7 +676,7 @@
     renderSessions(wtMap, allEntries);
     patchKeyedList($("#shells"), (state.shells || []).map((s) => itemSpec(s, wtMap, allEntries)), 1);
     setText($("#shell-count"), (state.shells || []).length || "");
-    $("#shell-group").hidden = false;
+    projSideShells();
 
     const hydratingLocalState = !state.ok && !state.error && !!$(".side-scroll")?.classList?.contains("is-side-hydrating");
     const online = hydratingLocalState ? 1 : machines.filter((m) => m.local ? state.ok : m.online).length;

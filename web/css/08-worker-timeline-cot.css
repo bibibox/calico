@@ -2213,7 +2213,6 @@ dialog::backdrop {
     max-height: min(64px, 22dvh);
   }
   dialog.sheet,
-  dialog#launch,
   dialog#timer-modal,
   dialog#int-modal,
   dialog#int-modal[data-modal-kind],

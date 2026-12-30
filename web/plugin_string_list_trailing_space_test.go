@@ -138,7 +138,6 @@ for (const [formSel, inputSel] of [["#super-composer", "#super-input"], ["#compo
 }
 getEl("#re-draft")._qs[".re-t"] = makeEl("#re-draft .re-t");
 getEl("#re-draft")._qs["button"] = makeEl("#re-draft button");
-getEl("#launch")._qs[".sheet-body"] = getEl("#launch-body");
 
 const schemaFixture = [
   { key: "triggers", label: "Triggers", type: "string_list", preserve_trailing_space: true, required: true, default: ["收到 "] },

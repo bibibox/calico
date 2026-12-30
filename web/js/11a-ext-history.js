@@ -2537,12 +2537,6 @@
     drawerShell().closeSidebarOverlay();
     projLaunchOpen(); // 07g: pick a computer and an agent, then a blank chat
   });
-  $("#shell-add-btn")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    drawerShell().closeSidebarOverlay();
-    openLauncher({ mode: "shell" });
-  });
   $("#recent-list").addEventListener("click", (ev) => {
     if (ev.target.closest("[data-act=older-tasks]")) {
       ev.preventDefault();

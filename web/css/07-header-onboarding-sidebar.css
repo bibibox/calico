@@ -1575,8 +1575,6 @@
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   height: 33px; margin: 0 0 4px; padding: 0 4px 0 8px;
 }
-#shell-add-btn { opacity: 1; color: var(--fg-3); }
-#shell-add-btn svg { width: 16px; height: 16px; }
 #shell-group > summary.shell-head h2 {
   display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0;
 }

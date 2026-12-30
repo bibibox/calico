@@ -442,7 +442,6 @@ const appJs = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAllAp
 
 // 1. HTML structure contracts:
 assert.doesNotMatch(html, /id="calico-pending-bar"/, "main chat must not render persistent amber #calico-pending-bar (seamless handover)");
-assert.match(html, /id="l-cwd"/, "launcher must keep #l-cwd input");
 assert.doesNotMatch(html, /id="dir-up"/, "legacy launcher #dir-up should be replaced by unified picker");
 assert.match(html, /id="nav-calico"[\s\S]*?id="gp-button"[\s\S]*?id="proj-side-head"/, "main chat precedes its bubble and project selector");
 const footMatch = html.match(/<footer class="side-foot">([\s\S]*?)<\/footer>/);
@@ -467,7 +466,6 @@ assert.match(appJs, /id="settings-save-state"/, "settings must render #settings-
 assert.doesNotMatch(appJs, /<div class="set-actions">[\s\S]*?>保存<\/button>/, "settings must not render bottom Save button");
 assert.match(appJs, /data-act="logout"/, "prefs must expose logout button");
 assert.match(appJs, /enhanceDirInput\(form\.worker_cwd/, "settings worker_cwd must use unified dir picker");
-assert.match(appJs, /enhanceDirInput\(cwdInput/, "launcher #l-cwd must use unified dir picker");
 assert.doesNotMatch(html, /<select[^>]*data-native/, "no HTML select may opt out of custom dropdown");
 assert.doesNotMatch(appJs, /<select[^>]*data-native/, "no dynamic JS select may opt out of custom dropdown");
 
@@ -489,9 +487,8 @@ assert.match(html, /<dialog class="sheet tm-sheet" id="timer-modal" closedby="an
 assert.doesNotMatch(html, /id="nav-prefs-mobile"/, "sidebar header must not duplicate prefs gear; prefs stays in side-foot");
 const sideHeadMatch = html.match(/<header class="side-head">([\s\S]*?)<\/header>/);
 assert.ok(sideHeadMatch, "side-head must exist");
-assert.doesNotMatch(sideHeadMatch[1], /id="new-btn"/, "side-head drops global + button; manual creation lives beside Strays and Terminals");
+assert.doesNotMatch(sideHeadMatch[1], /id="new-btn"/, "side-head drops global + button; manual creation lives beside Strays");
 assert.match(html, /id="recent-add-btn"/, "Strays group header exposes subtle add-agent button");
-assert.match(html, /id="shell-add-btn"/, "Terminals group header exposes subtle add-shell button");
 assert.doesNotMatch(sideHeadMatch[1], /href="#\/prefs"/, "side-head must not duplicate prefs gear");
 assert.doesNotMatch(css, /\.side-foot\s+\.side-prefs-btn\s*\{\s*display:\s*none;/, "mobile side-foot must keep prefs gear visible");
 assert.doesNotMatch(appJs, /class="set-top-meta"/, "settings must not reserve static top auto-save row");

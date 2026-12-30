@@ -445,7 +445,8 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   }));
 
   const agents10 = makeWorkingAgents(10);
-  T.setState({ ok: true, agents: agents10, shells: [], machines: oneMachine });
+  const shells = [{ pane_id: "sh:p1", status: "shell", cwd: "/tmp/sh" }]; // the Terminals group is there
+  T.setState({ ok: true, agents: agents10, shells, machines: oneMachine });
   T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: [] });
   T.setExt([]);
   T.setHist([{ id: "h1", name: "Older", kind: "claude", cwd: "/tmp/o", ended: ts(30) }]);
@@ -466,7 +467,7 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   // Render 12: off-screen agent #10 (beyond LIVE_N=8 cap) flips working -> done.
   // #live-count changes (10 个在跑 -> 9/10 在跑), #live-list HTML does NOT change -> ZERO gmSnap.
   const agents10OneDone = agents10.map((a, idx) => (idx === 9 ? { ...a, status: "done" } : a));
-  T.setState({ ok: true, agents: agents10OneDone, shells: [], machines: oneMachine });
+  T.setState({ ok: true, agents: agents10OneDone, shells, machines: oneMachine });
   E.resetTrackers();
   T.renderSessions();
   assert.equal(getEl("#live-count").textContent, "9/10 在跑", "off-screen status updates #live-count");
@@ -478,7 +479,7 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
     { pane_id: "live0:p1", name: "agent-0", kind: "claude", status: "working", is_agent: true, cwd: "/tmp/live0", created_at: ts(0) },
     ...agents10OneDone,
   ];
-  T.setState({ ok: true, agents: agents11, shells: [], machines: oneMachine });
+  T.setState({ ok: true, agents: agents11, shells, machines: oneMachine });
   E.resetTrackers();
   T.renderSessions();
   assert.equal(getEl("#live-count").textContent, "10/11 在跑", "#live-count updated on live-list change");

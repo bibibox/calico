@@ -251,9 +251,9 @@ const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   // Item 5: Persistent amber model-switch top banners removed
   assert.ok(!html.includes('id="calico-pending-bar"') && !html.includes('id="settings-pending-bar"'), name + ": persistent amber pending bars removed");
 
-  // Item 6: Sidebar global + removed; subtle + beside Strays and Terminals
+  // Item 6: Sidebar global + removed; subtle + beside Strays
   assert.ok(!html.includes('id="new-btn"') && !html.includes('id="rail-new-btn"') && !html.includes('id="plus-menu"'), name + ": global + buttons and plus-menu removed");
-  assert.ok(html.includes('id="recent-add-btn"') && html.includes('id="shell-add-btn"'), name + ": subtle + triggers beside Strays and Terminals");
+  assert.ok(html.includes('id="recent-add-btn"'), name + ": subtle + trigger beside Strays");
 }
 
 {
@@ -499,7 +499,7 @@ assert.match(workerHtml, /data-open-worker="wk-unread".*?>刚做完未读<\/span
 assert.ok(!workerHtml.includes("wk-read") && !getEl("#live-list").innerHTML.includes("wk-read") && !getEl("#recent-list").innerHTML.includes("wk-read"), "Item 3: finished-and-read Calico worker retires cleanly from sidebar (hidden, not 下班喵)");
 assert.ok(!(workerHtml + getEl("#live-list").innerHTML).match(/item-close-btn|item-th-btn/), "Item 3: sidebar rows omit hover close and thread buttons");
 assert.equal(getEl("#recent-group").hidden, false, "Item 6: empty Strays group keeps heading visible for manual +");
-assert.equal(getEl("#shell-group").hidden, false, "Item 6: empty Terminals group keeps heading visible for manual +");
+assert.equal(getEl("#shell-group").hidden, true, "Item 6: no terminal, no Terminals group");
 
 // Item 3 critical human override: linked memory/tasks attach cleanly onto their owning topic inside 话题 (while unlinked orphan files stay out)
 T.setNotebookData({

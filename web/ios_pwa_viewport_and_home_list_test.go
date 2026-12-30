@@ -482,7 +482,7 @@ function bootEnv(appSrc, label, initOpts = {}) {
     for (const want of ["Alpha Benchmark", "Beta Pipeline", "Gamma Verify"]) {
       assert.ok(liveHtml.includes(want), label + ": #live-list must include " + want);
     }
-    assert.equal(E.getEl("#shell-group").hidden, false, label + ": #shell-group stays visible below #live-group");
+    assert.equal(E.getEl("#shell-group").hidden, true, label + ": no terminal, no #shell-group");
 
     // Incremental update tick must preserve all 3 rows without dropping any item.
     workers[2].status = "working";
