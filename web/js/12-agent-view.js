@@ -1379,6 +1379,7 @@
   }
   function closeStream() {
     syncPlan(null);
+    forgetLive();
     leaveChatFeed($("#thread"));
     clearPaneSuggestion(paneInputEl());
     clearCtxUsage();

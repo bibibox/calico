@@ -30,7 +30,7 @@ Object.defineProperty(th, "innerHTML", { set() { th.cards = []; } });
 Object.assign(composer, { hidden: false, _sendText: (t) => did.push("send " + t) });
 const pane = { pane_id: PANE, sid: "s1", binding: "b1" };
 let live = { isEnded: false }, click;
-const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: v => v?.sid || "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
+const c = { console, lastLive: null, setTimeout, clearTimeout, navigator: { platform: "" }, state: {}, sidOf: v => v?.sid || "", view: "pane", current: PANE, wdPaneId: "w5:p1", stream: null, streamRetryTimer: 0, paneQueues: new Map(), $: el,
   ncPending: new Map(),
   openChatPlace: (el, key) => { el._placeKey = key; el._expandedPromptKeys = null; },
   document: { hidden: false, addEventListener: (t, f) => { if (t === "click") click = f; } },
@@ -44,7 +44,7 @@ const c = { console, setTimeout, clearTimeout, navigator: { platform: "" }, stat
   sendMessageToPane: async (id, text) => { did.push(id + " " + text); }, wdRun: () => null,
   drawThread(msgs, box) {
     box._sig = "drawn";
-    box._grp = { list: msgs };
+    box._grp = { list: msgs, turns: [] };
     box.beside = c.turnCards(box, [{ id: "all", rawItems: msgs.map((msg) => ({ msg })) }], msgs, live);
     box._tlTurns = msgs.flatMap((m, index) => (m.name === "wrap_up" ? [{ id: m.turn_id, wrap: { msg: m, index } }] : []));
     box.cards = box._tlTurns.map(({ id, wrap }) => ({ id, html: c.wrapClosed(wrap.msg) ? "" : c.renderTurnAsk(wrap.msg, msgs, wrap.index, box, live) }));
@@ -54,6 +54,7 @@ for (const f of ["clearStartupFallback", "stopTlLiveTicker", "cancelBriefAutoCol
   "syncStartupStatus", "renderSide", "setText", "landOnReply"]) c[f] = () => {};
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
+Object.assign(c, { paneLiveCtx: () => live, syncPlan() {} });
 
 const user = (id) => ({ kind: "user", turn_id: id, text: "go" });
 const turn = (id) => [user(id), { kind: "ask", name: "wrap_up", turn_id: id, started_at: 5, text: "接着做吗？", actions: [{ label: "继续" }, { action: "commit" }, { action: "archive" }] }];
@@ -163,7 +164,29 @@ live = { isEnded: false, isLiveWorking: true };
 const task = [{ id: "a", title: "修测试", state: "open" }];
 reopen();
 send("tasks", task);
-assert.deepEqual(beside(), [false, 0], "kept messages, maybe another run's, get neither");
+assert.deepEqual(beside(), [true, 0], "kept messages of the run the pane is on: their plan at once");
+pane.binding = "b7";
+reopen();
+send("tasks", task);
+assert.deepEqual(beside(), [false, 0], "another run's get neither");
+patch(planned);
+pane.binding = "";
+reopen();
+patch(planned);
+reopen();
+send("tasks", task);
+assert.deepEqual(beside(), [false, 0], "nor do those of a run without a name");
+pane.binding = "b8";
+reopen();
+patch(planned);
+reopen();
+assert.deepEqual(beside(), [true, 0]);
+send("reset");
+send("tasks", task);
+assert.deepEqual(beside(), [false, 0], "nor another transcript's");
+reopen();
+send("tasks", task);
+assert.deepEqual(beside(), [false, 0], "nor once opened again before a patch");
 arrive(planned);
 frame();
 assert.deepEqual(beside(), [true, 1]);

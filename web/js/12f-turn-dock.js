@@ -94,7 +94,10 @@
   }
   // It takes its height from the chat above: one read at its end stays at its end.
   let planPin = 0, planWas = null;
-  const holdChatEnd = () => { planPin = nearBottom($("#thread")) ? performance.now() + 400 : 0; };
+  const holdChatEnd = () => {
+    const th = $("#thread"), place = th._restore; // where one drawn again is about to go
+    planPin = nearBottom(th) && (!place || place.atBottom) ? performance.now() + 400 : 0;
+  };
   if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin && !chatLanded($("#thread"))) stick($("#thread"), true); }).observe(planBox);
   function tickPlan() {
     clearInterval(planBox._clock);
@@ -147,6 +150,16 @@
       if (items.length <= PLAN_PAWS) planBar.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
     });
     showPlanStep();
+  }
+  // Whether el shows the run its pane is on now: by its stream; until that speaks, by the run its messages were kept from.
+  // Another run's plan, or that of a run without a name, is never shown.
+  const keptRunIsCurrent = () => { const v = find(current); return !!(v?.binding || v?.session) && threadCache.get("p:" + current)?.run === paneRun(current); };
+  const showsPaneRun = (el) => (!!el._msgs && el._chatView?.hasCurrentRun?.() !== false) || keptRunIsCurrent();
+  // The plan of a personal chat back on screen, by its kept messages and how its pane is listed, till its stream speaks.
+  function restorePlan(th) {
+    const v = find(current), drawn = th._renderedCacheKey === "p:" + current && th._grp;
+    const own = drawn && v && !isShell() && !isCalicoOwned(v) && keptRunIsCurrent();
+    syncPlan(own ? planCards(th, drawn.turns, drawn.list, paneLiveCtx()) : null);
   }
   // ── the run line, after the last message: how long this turn has run, less what it waited for me, its tokens and what
   // it is at. Up from the moment I send, before the agent stirs, till the turn ends or an approval card takes its place.
@@ -218,6 +231,7 @@
     const th = $("#thread"), now = Date.now(), pane = view === "pane" && curMode() === "chat" && current || "";
     if (run.pane !== pane) Object.assign(run, RUN_IDLE, { pane });
     const ctx = pane ? paneLiveCtx() : endedLiveCtx(), sent = pane ? runSentAt(th) : 0, msgs = pane ? threadMsgs(th) : [];
+    const kept = !!pane && !th._msgs && !th._startup && threadCache.has("p:" + pane); // last time's messages, until the stream's
     const going = ctx.isWorking || ctx.isRetrying, asks = ctx.isBlocked || (!!pane && liveDialogShown());
     // The pane's stream says it works, not its row alone, which may be behind: the sends without an echo before that are in.
     if (ctx.live) for (const s of runSends) if (s.pane === pane && s.at < (ctx.live.at || now)) runSends.delete(s);
@@ -226,8 +240,11 @@
       if (!run.held) run.since = 0; // a turn of its own, whatever ran before it
       run.held = now + RUN_HANDOFF_MS;
     }
-    const on = !asks && !!(sent || (going && msgs.length) || (now < run.held && msgs.at(-1)?.kind === "user"));
-    if (on) {
+    const on = !asks && !!(sent || (going && (msgs.length || kept)) || (now < run.held && msgs.at(-1)?.kind === "user"));
+    if (on && kept && !sent) { // its place alone: those tell no time of the turn under way
+      Object.assign(run, RUN_IDLE);
+      setText($("#d-run-text"), "");
+    } else if (on) {
       const { live } = ctx, { tail, meta } = splitLiveTailMeta(live?.tail, live?.meta), ran = liveClockMs(meta);
       if (run.asked && run.since) run.since += now - run.asked; // what it waited for me is not its time, as its own clock has it
       run.asked = 0;
@@ -280,6 +297,21 @@
   function planStands(turn, agents) {
     return !!agents || turn.rawItems.findLast(({ msg: m }) => m.kind !== "compaction")?.msg.phase !== "final";
   }
+  const agentsOf = (turn) => turn.rawItems.filter(({ msg: m }) => m.subagent?.background && m.status === "running").length;
+  // The plan that stands after turns, as syncPlan takes it; empty for none.
+  function planCards(el, turns, msgs, live) {
+    const tail = turns[turns.length - 1];
+    if (!tail || live.isEnded || !showsPaneRun(el)) return {};
+    // A paged-back tool may predate a wrap_up or rejection. Only fall back to older pages on feeds without a snapshot.
+    const kept = el._msgs ? null : threadCache.get("p:" + current);
+    const own = el._serverPlan === undefined ? msgs : el._msgs || kept.slice(Math.max(0, kept.length - kept.live));
+    const plan = turnPlan(own, el._serverPlan);
+    const going = liveTurnOpen(live), todo = !!plan && plan.todos.done < plan.todos.total;
+    if (!plan || !planStands(tail, agentsOf(tail)) || !(plan.stale ? going && todo : going || todo)) return {};
+    const todos = plan.todos = planInHand(plan.todos), state = planState(plan, live);
+    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(plan, state),
+      planLabel: plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : todos.activeTitle };
+  }
   // What a personal chat's turns show beside their messages: running and plan, in the last; tasks, by turn, key telling
   // which and where; asks: one of the last turn's waits for me, its box till then only if the work does (blocked). One
   // that waits from before these messages is in the last, never out of sight. The last turn is marked with all of it: its
@@ -288,25 +320,13 @@
     const cards = { running: "", plan: "", tasks: new Map(), key: "", asks: false }, tail = turns[turns.length - 1];
     el._cardsSig = cardsSig(el);
     if (!tail || live.isEnded) return cards;
-    const going = liveTurnOpen(live);
-    // A paged-back tool may predate a wrap_up or rejection. Only fall back to older pages on feeds without a snapshot.
-    const source = el._serverPlan === undefined ? msgs : el._msgs;
-    const plan = el._msgs && el._chatView?.hasCurrentRun?.() !== false ? turnPlan(source, el._serverPlan) : null;
-    const agents = tail.rawItems.filter(({ msg: m }) => m.subagent?.background && m.status === "running").length;
-    const todo = !!plan && plan.todos.done < plan.todos.total;
-    if (plan && planStands(tail, agents) && (plan.stale ? going && todo : going || todo)) {
-      plan.todos = cards.todos = planInHand(plan.todos);
-      cards.planState = planState(plan, live);
-      cards.planTurn = current + " " + tail.id;
-      cards.planLabel = plan.stale ? tx("run.planBefore", "你上一条消息之前的计划") : plan.todos.activeTitle;
-      cards.plan = planCardHTML(plan, cards.planState);
-    }
-    if (!going) {
+    Object.assign(cards, planCards(el, turns, msgs, live));
+    if (!liveTurnOpen(live)) {
       // The plan is off the composer by then. Its agents remain reachable on the reply's background row.
       // The overview counts all turns and can lag the current turn's own list.
       const run = runningBehind(el);
       const says = [countRunning("run.cmd", "1 个后台命令运行中", "{n} 个后台命令运行中", run.cmds),
-        agentsRunning(Math.max(run.agents, cards.plan ? agents : 0))];
+        agentsRunning(Math.max(run.agents, cards.plan ? agentsOf(tail) : 0))];
       if (says.some(Boolean)) cards.running = `<button type="button" class="turn-running d-bg" data-seg-key="running" data-running>${esc(says.filter(Boolean).join(" · "))}</button>`;
     }
     for (const t of currentTasks(el)) {

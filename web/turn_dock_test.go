@@ -112,7 +112,7 @@ const row = { cwd: "/w", machine: "", sid: "sA", binding: "b1" }; // one object,
 let answer = async () => ({ ok: true }), live = { isLiveWorking: true }, direct = async () => { throw new Error("not over the composer"); };
 const th = el("#thread");
 el("#composer")._sendText = (t) => sent.push(t);
-const c = { console, view: "pane", current: "w1:p1", location: { hash: "" }, $: el, esc: String, tx: (k, zh, p) => zh.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? ""), curMode: () => "chat",
+const c = { console, threadCache: new Map(), view: "pane", current: "w1:p1", location: { hash: "" }, $: el, esc: String, tx: (k, zh, p) => zh.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? ""), curMode: () => "chat",
   find: (id) => Object.assign(row, { pane_id: id }), asSent: (o) => (o ? { ...o } : null), sidOf: (o) => (o.sid ? "k:" + o.sid : ""), newOpId: () => "op", isShell: () => false, isCalicoOwned: () => false, resolveThreadLiveContext: () => live, liveTurnOpen: (l) => !!(l.isLiveWorking || l.isBlocked),
   threadMsgs: (e) => e._msgs, setText: (e, t) => { e.textContent = t; }, curLang: () => "zh", hashField: String, turnMemo: (t) => (t.memo ||= {}), tlHash32: String,
   store: { get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; } }, api: (url, o) => { calls.push([url, JSON.parse(JSON.stringify(o.body))]); return answer(); }, paneURL: (id, rest) => id + "/" + rest,
@@ -209,7 +209,7 @@ assert.deepEqual(shown([user, tool({ plan: [{ step: "a", status: "in_progress" }
 assert.deepEqual(shown([user, tool({ todos: [{ content: "b", status: "completed" }] })], on), ["done", undefined, "done b"]);
 assert.equal(shown([user, plan("[>] a")], { isEnded: true }), "");
 th._msgs = null;
-assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages kept from before may be another run's");
+assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages not known to be of this run");
 
 (async () => {
   const card = (id, more) => ({ id, title: "修测试 " + id, prompt: "修 parser_test", background: "背景", context: "fresh", state: "open", ...more });

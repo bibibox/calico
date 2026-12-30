@@ -38,6 +38,7 @@ function createHarness() {
   const openedES = [];
   const storeMap = new Map();
   const media = new Set(); // the media queries that match
+  const observers = []; // of an element's size
 
   function escAttr(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -409,7 +410,7 @@ function createHarness() {
     URL, URLSearchParams, AbortController,
     Event: class { constructor(t) { this.type = t; } },
     HTMLElement: { prototype: {} }, HTMLDialogElement: { prototype: {} },
-    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    ResizeObserver: class { constructor(f) { this.f = f; } observe(el) { observers.push([el, this.f]); } unobserve() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
     EventSource: FakeES,
@@ -449,11 +450,11 @@ function createHarness() {
 
   const expose = [
     "  globalThis.__perf = {",
-    "    echoPaneSend, drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
+    "    echoPaneSend, chatPlaces, chatPlaceKey, drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
     "    getChatPatchRAF: () => chatDrawRAF,",
     "    ncTurns, ncPending, ncUnknown, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
-    "    getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
+    "    getLastLive: () => lastLive, getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
     "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyOutputReviews(); },",
     "    setHist: (rows) => { hist = rows; },",
@@ -515,6 +516,7 @@ function createHarness() {
     getEl,
     openedES,
     media,
+    resized: (el) => { for (const [of, f] of observers) if (of === el) f([]); },
     intervals,
     getRAFCount: () => rafQueue.length,
     getRenderCalls: () => Array.from(ctx.__perf.getRenderCalls()),
@@ -2379,6 +2381,160 @@ async function paneTurnCardsTest() {
   assert.equal(chip(), "", "its old messages cannot bring the former plan back");
 }
 
+// ─── 6c. Back on a personal chat, till its stream speaks: its plan and the run line's place, by what was kept of it ───
+async function paneBackTest() {
+  const u = { kind: "user", turn_id: "c-1", text: "改解析器", started_at: 1000 };
+  const plan = (detail) => ({ kind: "tool", turn_id: "c-1", step_id: "plan:1", name: "mcp__ccd_turn__update_plan", category: "plan", detail, output: "ok", status: "done", started_at: 1100 });
+  const run = (n) => ({ kind: "tool", turn_id: "c-1", step_id: "tool:" + n, name: "Bash", category: "command", input: "go test ./" + n, output: "", status: "running", started_at: 1200 + n });
+  const msgs = [u, plan("[x] A\n[>] B"), run(1)];
+  const start = (row) => {
+    const H = createHarness(), th = H.getEl("#thread"), strip = H.getEl("#d-plan"), line = H.getEl("#d-run");
+    strip.hidden = line.hidden = true;
+    const list = (o) => H.T.setState({ agents: ["p1", "p2"].map((id) => ({ pane_id: id, binding: "b1", status: "working", is_agent: true, kind: "claude", cwd: "/tmp", ...row, ...(id === "p1" && o) })) });
+    const open = (id, anew) => { H.T.setView("pane", id); if (anew) H.T.resetChat(); H.T.openChat(id); H.T.renderHead(); };
+    const c = { H, th, list,
+      emit: (type, d) => { H.openedES.at(-1).emit(type, d); H.flushRAF(2); },
+      patch: (list, more) => c.emit("patch", { base: 0, from: 0, msgs: list, ...more }),
+      // Off to the front page, or to another chat, and back once p1 is listed as o.
+      away: (other, o) => {
+        H.T.closeStream();
+        H.T.setView("calico");
+        H.advance(2000);
+        if (other) { open("p2", true); H.T.closeStream(); }
+        list(o);
+        open("p1", other);
+      },
+      card: () => (strip.hidden ? "" : strip.querySelector(".plan-what").textContent + " " + strip.querySelector(".plan-n").textContent),
+      line: () => (line.hidden ? null : H.getEl("#d-run-text").textContent),
+    };
+    strip.querySelector = (q) => H.getEl("#d-plan-bar").querySelector(q);
+    list();
+    open("p1");
+    return c;
+  };
+  for (const other of [false, true]) {
+    const why = other ? " (by way of another chat)" : "";
+    let c = start();
+    c.patch(msgs);
+    c.emit("live", { status: "working", tail: "Musing…", meta: "2m 3s" });
+    assert.deepEqual([c.card(), c.line()], ["B 2/2", "2m 3s"]);
+    c.away(other);
+    assert.deepEqual([c.card(), c.line(), c.th.textContent.includes("改解析器")], ["B 2/2", "", true], "at once, no time told" + why);
+    c.patch(msgs);
+    c.emit("live", { status: "working", tail: "Musing…", meta: "5s" });
+    assert.deepEqual([c.card(), c.line()], ["B 2/2", "5s"], "the turn's own time" + why);
+    c.away(other, { status: "idle" });
+    assert.deepEqual([c.card(), c.line()], ["", null], "over meanwhile" + why);
+    c.patch(msgs);
+    c.away(other, { binding: "b2" });
+    assert.equal(c.card(), "", "on another run" + why);
+    c.patch(msgs);
+    c.away(other, { binding: "" });
+    c.patch(msgs);
+    c.away(other, { binding: "" });
+    assert.equal(c.card(), "", "on runs without a name" + why);
+
+    c = start({ worker_group: "g" });
+    c.patch(msgs);
+    assert.equal(c.card(), "");
+    c.away(other);
+    assert.equal(c.card(), "", "a pane Calico owns has none" + why);
+
+    // Moved to another run between a patch and its paint: what is painted is the former's.
+    c = start();
+    c.H.openedES.at(-1).emit("patch", { base: 0, from: 0, msgs });
+    c.list({ binding: "b2" });
+    c.H.T.renderHead();
+    c.H.flushRAF(2);
+    c.away(other, { binding: "b2" });
+    assert.equal(c.card(), "", "painted late" + why);
+  }
+
+  // No word from the stream: the list alone moves it, and a log not found takes it away.
+  let c = start();
+  c.patch(msgs);
+  c.away(true);
+  c.list({ status: "idle" });
+  c.H.T.renderHead();
+  assert.deepEqual([c.card(), c.line()], ["", null]);
+  c.patch(msgs);
+  c.away(true);
+  assert.equal(c.card(), "B 2/2");
+  c.emit("meta", { kind: "claude", status: "working", structured: false });
+  c.H.T.renderHead();
+  assert.deepEqual([c.card(), c.line(), c.th.textContent.includes("改解析器")], ["", null, false]);
+
+  // Its pane closed meanwhile, the list yet to say so.
+  c = start();
+  c.patch(msgs);
+  c.away(true);
+  c.emit("gone", {});
+  c.H.T.renderHead();
+  assert.equal(c.card(), "", "gone");
+
+  // Left at an approval: it stays, with what its buttons answer by, while the pane is listed as waiting, and goes once not.
+  c = start();
+  c.patch(msgs);
+  c.list({ status: "blocked" });
+  c.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
+  const dialog = () => [c.card(), !c.H.getEl("#live").hidden, c.H.T.getLastLive()?.status];
+  c.away(false, { status: "blocked" });
+  assert.deepEqual(dialog(), ["B 2/2", true, "blocked"]);
+  c.away(false, { status: "working" });
+  assert.deepEqual([...dialog(), c.line()], ["B 2/2", false, undefined, ""], "answered elsewhere, at work again");
+  c.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
+  c.away(false, { status: "idle" });
+  assert.deepEqual(dialog(), ["", false, undefined], "and over");
+
+  // Earlier pages read: the plan is the live view's and the Hub's, never those pages'.
+  const readBack = async (messages) => {
+    c.H.ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ messages, earlier: 0 }), text: async () => JSON.stringify({ messages, earlier: 0 }) });
+    await c.H.T.loadEarlier(c.th);
+    for (let i = 0; i < 20; i++) { await new Promise((ok) => setTimeout(ok)); c.H.flushRAF(1); c.H.advance(50); }
+    assert.equal(c.th._older?.length, messages.length);
+  };
+  for (const [held, card] of [[null, ""], [plan("[x] A\n[x] B"), "都走完了 2/2"]]) for (const more of [false, true]) {
+    c = start();
+    c.patch([run(1), run(2)], { plan: held, earlier: 100 });
+    await readBack([u, plan("[>] A\n[ ] B")]);
+    if (more) c.emit("patch", { base: 0, from: 2, msgs: [run(3)], plan: held });
+    c.away(true);
+    assert.deepEqual([c.card(), c.th.textContent.includes("改解析器")], [card, true], "held: " + !!held + ", more: " + more);
+  }
+
+  // Cleared twice, the stream telling the first and the list the second: pages read of the one between go with it.
+  const chat = (n, text) => [{ ...u, turn_id: n, text }, { ...plan("[>] " + text + "\n[ ] Z"), turn_id: n }, { ...run(1), turn_id: n }];
+  const two = chat("t2", "第二段"), three = chat("t3", "第三段"), tail = { base: 100, from: 100, earlier: 50, plan: two[1] };
+  c = start();
+  c.patch(msgs);
+  c.emit("reset", {});
+  c.patch(two.slice(2), tail);
+  c.list({ binding: "b2" });
+  c.H.T.renderHead();
+  c.patch(two.slice(2), tail);
+  await readBack(two.slice(0, 2));
+  c.emit("patch", { base: 100, from: 101, msgs: [{ ...run(2), turn_id: "t2" }], earlier: 50 });
+  c.list({ binding: "b3" });
+  c.H.T.renderHead();
+  c.patch(three);
+  c.away(true, { binding: "b3" });
+  assert.deepEqual([c.card(), c.th.textContent.includes("第二段"), c.th.textContent.includes("第三段")], ["第三段 1/2", false, true]);
+
+  // Left while reading further up, it opens there, not at its end.
+  c = start();
+  const sc = c.H.getEl("#viewer"), old = Array.from({ length: 6 }, (_, i) => ({ ...u, turn_id: "o-" + i }));
+  Object.defineProperties(sc, { isConnected: { value: true }, scrollHeight: { get: () => Math.max(760, c.th.children.length * 1000) } });
+  c.patch([...old, ...msgs]);
+  c.H.advance(1000);
+  c.H.T.chatPlaces.set(c.H.T.chatPlaceKey("p:p1"), { scrollTop: 1500, atBottom: false });
+  c.away(true);
+  const at = sc.scrollTop;
+  assert.equal(c.card(), "B 2/2");
+  c.H.resized(c.H.getEl("#d-plan"));
+  c.H.flushRAF(2);
+  assert.deepEqual([at, sc.scrollTop], [1500, 1500]);
+}
+
 // A history snapshot can race a SID-only receipt. Use only the current
 // successful read, even if another history entry used the same element.
 async function launchHistoryTest() {
@@ -2619,7 +2775,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

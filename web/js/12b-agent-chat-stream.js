@@ -590,6 +590,7 @@
     const th = $("#thread");
     leaveChatFeed(th);
     clearCtxUsage();
+    if (lastLive?.status === "blocked" && find(id)?.status !== "blocked") clearDetailLive(); // a dialog answered while I was away
     if (streamRetryTimer) { clearTimeout(streamRetryTimer); streamRetryTimer = 0; }
     if (stream) { try { stream.close(); } catch {} stream = null; }
     const cacheKey = "p:" + id;
@@ -625,9 +626,10 @@
     openChatPlace(th, "p:" + id);
     th._redraw = redraw;
     if (!th._msgs && !th._opening && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
+    else restorePlan(th);
     const suggest = paneSuggester(paneInputEl(), id, alive);
     const showPane = (msgs) => {
-      keepThread(cacheKey, msgs);
+      keepThread(cacheKey, msgs, got ? reading : "", th._serverPlan === undefined ? undefined : th._msgs?.length);
       keepThreadPlan(cacheKey, th._serverPlan || null);
       if (th._older && th._older.length) keepThreadEarlier(cacheKey, msgs, earlierCursor(th));
       drawThread(msgs, th, undefined, { cacheKey });
@@ -647,6 +649,7 @@
       reading = paneRun(id);
       chat.run = null;
       got = false;
+      keepThread(cacheKey, threadCache.get(cacheKey)); // of a run no longer known
       echoSeen = ""; // another transcript: its offsets start over
       th._queued = []; // and its queue
       th._tasks = null; // and what it proposed
@@ -1924,9 +1927,9 @@
       }
       el._olderEarlier = nextCursor;
       if (el._earlierIdentity && (addedCount > 0 || el._older.length > 0)) {
-        const merged = threadMsgs(el);
+        const merged = threadMsgs(el), was = threadCache.get(el._earlierIdentity);
         const curCursor = earlierCursor(el);
-        keepThread(el._earlierIdentity, merged);
+        keepThread(el._earlierIdentity, merged, was?.run, was?.live);
         keepThreadEarlier(el._earlierIdentity, merged, curCursor);
         if (typeof keepWdEarlier === "function") {
           keepWdEarlier(el._earlierIdentity, merged.length <= 240 ? curCursor : 0);
@@ -2134,10 +2137,13 @@
       el._fresh = !el._restore;
     } else el.innerHTML = SKELETON;
   }
-  function keepThread(key, msgs) {
+  // run: the one a pane's messages are of (paneRun), "" where not known; pages kept from another go. live: how many of
+  // the last are its live view's, which alone tell its plan (planCards).
+  function keepThread(key, msgs, run = "", live = msgs?.length) {
     if (!key || !msgs || !msgs.length) return;
+    if ((threadCache.get(key)?.run || "") !== run) clearThreadEarlierCache(key);
     threadCache.delete(key);
-    threadCache.set(key, msgs.slice(-240));
+    threadCache.set(key, Object.assign(msgs.slice(-240), { run, live }));
     while (threadCache.size > 20) threadCache.delete(threadCache.keys().next().value);
   }
 

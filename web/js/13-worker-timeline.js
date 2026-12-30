@@ -1682,13 +1682,16 @@
   }
   // Asked again as the draw runs: the session may have moved meanwhile, or an earlier draw already showed this context.
   function redrawOnLiveChange(th) {
-    if (th?._chatView?.hasCurrentRun?.() === false) syncPlan(null);
+    if (th?._chatView && !th._msgs) restorePlan(th); // nothing from its stream yet
+    else if (th && !showsPaneRun(th)) syncPlan(null);
     syncRunLine();
     const v = find(current);
     if (v?.status === "blocked") syncAskStop($("#live"), lastLive, stopKind("blocked", v));
     syncAskActs($("#live"), !!actsOf(find(current)).approve); // each drawLive and each header refresh (renderHead)
     if (liveRedrawDue(th)) queueMicrotask(() => { if (current && curMode() === "chat" && liveRedrawDue(th)) th._redraw(); });
   }
+  // Its stream closed: the work it told of may be over by the time I am back. A dialog stays, as its card does on screen.
+  function forgetLive() { if (lastLive?.status !== "blocked") lastLive = null; }
   // The open pane's terminal shows a dialog the chat offers to answer.
   function liveDialogShown() {
     const l = lastLive;
