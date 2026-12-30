@@ -614,7 +614,7 @@ assert.ok(!wdThread.innerHTML.includes("termcard"), "no raw termcard above confi
   const esDelayDetail = openedES[openedES.length - 1];
   esDelayDetail.emit("meta", { kind: "codex", status: "starting", structured: false });
   esDelayDetail.emit("log", { text: "dev@box$ codex --full-auto", boot_only: true });
-  assert.ok(getEl("#thread").innerHTML.includes("wd-startup-note") && !getEl("#thread").innerHTML.includes("termcard") && !getEl("#thread").innerHTML.includes("--full-auto"), "detail cold load with meta.kind=codex never leaks .termcard");
+  assert.ok(getEl("#thread").innerHTML.includes("thread-skel") && !getEl("#thread").innerHTML.includes("termcard") && !getEl("#thread").innerHTML.includes("--full-auto"), "detail cold load with meta.kind=codex never leaks .termcard");
   T.closeStream();
   T.setView("calico");
 

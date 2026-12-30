@@ -1313,7 +1313,7 @@ for (const block of [{}, { block: "s1" }]) {
   assert.equal(wdThread.innerHTML.includes("is-ready"), true, "ready state persists past 20s waiting for first message");
   T.closeWorkerDrawer({ immediate: true });
 
-  // F3: Standalone #detail (post-handover Router): live/meta idle/done clears stale non-auth error, preserves auth wall, and ready:true renders solo neutral ready state
+  // F3: Standalone #detail: live/meta idle/done clears stale non-auth error, preserves auth wall, and ready:true reads as an empty chat
   T.setView("pane");
   T.setCurrent("w1:p78");
   T.openChat("w1:p78");
@@ -1340,17 +1340,16 @@ for (const block of [{}, { block: "s1" }]) {
   esF3.emit("meta", { kind: "claude", status: "done", structured: false });
   assert.equal(detailTh.innerHTML.includes("is-alert-auth"), true, "meta status=done preserves explicit auth wall alert");
 
-  // Explicit ready:true clears auth alert and shows centered neutral ready prompt without 20s timeout
+  // Explicit ready:true clears auth alert and shows an empty chat, nothing of its terminal, without 20s timeout
   esF3.emit("log", { text: "", ready: true, alert: "" });
   assert.equal(detailTh.innerHTML.includes("is-alert-auth"), false, "explicit ready:true clears auth alert");
-  assert.equal(detailTh.innerHTML.includes("wd-startup-note is-solo is-ready"), true, "standalone detail renders centered neutral ready state");
-  assert.equal(detailTh.innerHTML.includes("新会话已就绪，等待消息"), true, "standalone detail shows ZH ready copy");
+  assert.equal(detailTh.innerHTML, '<div class="thread-empty">还没有对话。发一条消息开始吧。</div>', "a ready chat with no messages is an empty chat");
   advanceTimers(T.STARTUP_FALLBACK_MS + 10000);
   assert.equal(detailTh.innerHTML.includes("is-timeout"), false, "standalone ready session never triggers 20s timeout");
 
   // First real message replaces ready placeholder cleanly
   esF3.emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", text: "Hello" }, { kind: "assistant", text: "Ready to help." }] });
-  assert.equal(detailTh.innerHTML.includes("is-ready"), false, "first transcript patch clears neutral ready placeholder");
+  assert.equal(detailTh.innerHTML.includes("thread-empty"), false, "first transcript patch replaces the empty chat");
   assert.equal(detailTh.innerHTML.includes("Ready to help."), true, "first transcript message renders");
   T.closeStream();
   T.setView("calico");

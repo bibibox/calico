@@ -663,6 +663,8 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
+			} else if (status == "idle" || status == "done") && s.codexTitlePending(id) {
+				// Its log is known in a moment: till then neither an empty session nor a failed start.
 			} else if kind != "" {
 				// Known agent/worker without a structured transcript yet: if the
 				// session is already idle/done at an interactive prompt without an

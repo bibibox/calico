@@ -24,6 +24,7 @@ type streamChatMockHerdr struct {
 	cwd            string
 	session        map[string]any // agent_session, if any
 	screen         string
+	title          string
 	agentGetCalls  int
 	detectionCalls int
 	readErr        error
@@ -89,6 +90,8 @@ func (m *streamChatMockHerdr) handle(method string, params map[string]any) (any,
 				"agent_status":  m.status,
 				"cwd":           m.cwd,
 				"agent_session": m.session,
+
+				"terminal_title_stripped": m.title,
 			},
 		}, nil
 	case "pane.read":

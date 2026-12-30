@@ -1,7 +1,9 @@
 package calico
 
 import (
+	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -616,5 +618,45 @@ func TestCodexTitleRestartWithoutDaemon(t *testing.T) {
 	}
 	if s.codexTitles["w2:p1"] != nil {
 		t.Fatal("a gone pane kept its thread")
+	}
+}
+
+// A chat opened right after a Calico restart, its thread still being confirmed,
+// goes straight to its messages: never told first it is ready for a first one.
+// A confirmed thread nobody has written to is.
+func TestCodexTitleRestartChatNotReadyFirst(t *testing.T) {
+	f := newCodexTitleFixture(t)
+	start := time.Now().Add(-time.Minute)
+	for n, c := range []struct{ message, want string }{{"hello", "patch"}, {"", "log"}} {
+		id, _ := f.thread(start.Add(time.Duration(n+1)*time.Second), n+1, c.message) // a second apart, or their clipped titles read the same
+		mock := &streamChatMockHerdr{kind: "codex", status: "idle", cwd: f.cwd, screen: "› ", title: "proj | " + id[:29] + "..."}
+		h := newHerdr("", "", t.TempDir())
+		h.local.conn = mock.conn()
+		h.LoadBorn(map[string]time.Time{"w1:p1": start}, nil)
+		s := &Server{home: f.root, herdr: h}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req := httptest.NewRequest("GET", "/api/panes/w1:p1/chat", nil).WithContext(ctx)
+		req.SetPathValue("id", "w1:p1")
+		rec, done := newSSETestRecorder(), make(chan struct{})
+		go func() { defer close(done); s.streamChat(rec, req) }()
+		got := ""
+		for got == "" && ctx.Err() == nil {
+			select {
+			case <-rec.flushed:
+			case <-ctx.Done():
+			}
+			for _, e := range rec.events() {
+				if e.Event == "patch" || e.Event == "log" {
+					got = e.Event
+					break
+				}
+			}
+		}
+		cancel()
+		<-done
+		if got != c.want {
+			t.Errorf("message %q: %q came first, want %q", c.message, got, c.want)
+		}
 	}
 }

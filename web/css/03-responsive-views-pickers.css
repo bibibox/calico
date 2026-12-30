@@ -141,7 +141,9 @@
   input:where(:not([type=checkbox], [type=radio])), .policy input[data-f=source], textarea, select { font-size: 16px; }
 }
 
-/* While a decision card is up, the raw terminal fallback and startup note stay hidden. */
+/* While a decision card is up, the raw terminal fallback, the startup note and an empty chat's own rows stay hidden. */
+#thread.asking > .thread-skel,
+#thread.asking > .thread-empty,
 #thread.asking > .termcard,
 #thread.asking > .fallback-note,
 #thread.asking > .wd-startup-note,

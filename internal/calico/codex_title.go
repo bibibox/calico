@@ -99,6 +99,14 @@ func (s *Server) codexTitleFor(pane string) (p codexTitlePane, ok bool) {
 	return p, ok && s.herdr.Born(local)
 }
 
+// codexTitlePending: pane, with no rollout found for it a moment ago, may have
+// one: its title names a thread the daemon hasn't confirmed yet, as after a
+// Calico restart, or has since.
+func (s *Server) codexTitlePending(pane string) bool {
+	p, ok := s.codexTitleFor(pane)
+	return ok && p.prefix != "" && (p.id == "" || tccPermGuard.isFile(p.path))
+}
+
 // codexTitleTranscript is the rollout of a pane watchCodexTitle marked: its
 // confirmed thread's once written, else "" (never a guess). ok is false for
 // other panes.

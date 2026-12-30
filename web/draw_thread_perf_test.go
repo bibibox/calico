@@ -628,6 +628,64 @@ function createHarness() {
   assert.match(el.textContent, /response/);
 }
 
+// Any other way into a chat of my own (a reload, a restart on another model, a branch): loading till its messages are
+// read, and its terminal is named only when something is wrong. A worker's pane still tells of its start.
+{
+  const H = createHarness(), el = H.getEl("#thread");
+  const pane = { pane_id: "p1", sid: "s1", status: "idle", kind: "claude", is_agent: true, binding: "a", actions: { read: true, terminal: true } };
+  const open = (more) => {
+    H.T.setState({ agents: [{ ...pane, ...more }] });
+    H.T.setView("pane", "p1");
+    H.T.resetChat();
+    H.T.openChat("p1");
+    return H.openedES.at(-1);
+  };
+  const shows = () => ["thread-skel", "thread-empty", "wd-startup-note", "startup-term"].filter((c) => el.innerHTML.includes(c));
+  let es = open();
+  const writes = el._innerHTMLWrites;
+  el._redraw(); // its card's list came first
+  es.emit("meta", { kind: "claude", status: "starting", structured: false });
+  es.emit("log", { text: "", alert: "", boot_only: true });
+  assert.deepEqual([shows(), el._innerHTMLWrites], [["thread-skel"], writes], "still loading, its rows left alone");
+  es.emit("log", { text: "", alert: "auth" });
+  assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "a sign-in is asked for");
+  es.emit("log", { text: "", alert: "" });
+  assert.deepEqual(shows(), ["thread-skel"], "signed in: loading again");
+  H.drainTimers();
+  assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "no log found in time: a way to its terminal");
+  es.emit("log", { text: "", ready: true });
+  assert.deepEqual(shows(), ["thread-empty"], "at its prompt, nothing sent yet");
+  es.emit("log", { text: "", alert: "" });
+  assert.deepEqual(shows(), ["thread-empty"], "at work on the first one, its log not found yet: no loading rows");
+  es.emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "t", text: "hi" }] });
+  H.flushRAF(2);
+  assert.deepEqual([shows(), H.getTurnNodes(el).length], [[], 1]);
+
+  es = open();
+  es.emit("meta", { kind: "claude", status: "idle", structured: false });
+  es.emit("log", { text: "", alert: "error", detail: "no such file" });
+  es.emit("live", { status: "idle" });
+  assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "a failed start at rest keeps the way to its terminal");
+  es.emit("meta", { kind: "claude", status: "idle", structured: true });
+  assert.deepEqual(shows(), ["thread-skel"], "its log found after all");
+  es.emit("meta", { kind: "claude", status: "blocked", structured: false });
+  es.emit("log", { text: "", alert: "prompt" });
+  es.emit("meta", { kind: "claude", status: "idle", structured: false });
+  es.emit("log", { text: "", alert: "" });
+  es.emit("live", { status: "idle" });
+  assert.deepEqual(shows(), ["thread-skel"], "its folder trusted: loading, not failed");
+
+  es = open();
+  es.emit("meta", { kind: "claude", status: "idle", structured: true });
+  es.emit("patch", { base: 0, from: 0, msgs: [] });
+  H.flushRAF(2);
+  assert.deepEqual(shows(), ["thread-empty"], "a log with no messages yet");
+
+  es = open({ worker_group: "g" });
+  es.emit("meta", { kind: "claude", status: "starting", structured: false });
+  assert.deepEqual(shows(), ["wd-startup-note", "startup-term"], "Calico's own pane");
+}
+
 // A process may fail after naming its pane. A follow-up draft must never be typed into
 // the shell left behind, including when an agent appeared briefly between the two lines.
 {

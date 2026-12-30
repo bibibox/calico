@@ -1418,9 +1418,10 @@
     }
     if (!isIdleOrDone && !isActiveWorking) return false;
     if (!st.alert || st.alert === "auth") return false;
+    // A failed start at rest, still with no log, keeps the way to its terminal; a prompt just answered goes on loading.
+    st.delayed = st.alert === "error" && isIdleOrDone && !st.ready && startsQuietly(el, st.task);
     st.alert = "";
     st.detail = "";
-    st.delayed = false;
     if (!st.ready && !st.timer) {
       scheduleStartupFallback(el, {
         scope: st.scope,
@@ -1506,6 +1507,13 @@
     if ((hadSkel || hadColdWait) && el.id === "wd-thread") triggerWdContentReveal(el, { fromSkel: hadSkel, skelOpacity });
   }
 
+  // A chat of my own speaks of its start only when something is wrong: till its messages are read it is loading, and with
+  // none to read it is an empty chat.
+  function startsQuietly(el, task) {
+    const v = el.id === "thread" ? find(current) : null;
+    return el.id === "thread" && !task && !(v && isCalicoOwned(v));
+  }
+
   function renderStartupPlaceholder(el, task, noteText, opts = null) {
     if (!el) return;
     setSessCardRaw(sessCardOf(el), false); // an agent starting: its card, not a terminal's
@@ -1531,7 +1539,14 @@
     const paneId = st?.paneId || (scope === "wd" ? wdPaneId : current) || "";
     let html = "";
     let sig = "";
-    if (isReady) {
+    if (!isDelayed && startsQuietly(el, rawTask)) {
+      if (isReady || el._msgs) {
+        const label = tx("detail.emptyThread", "还没有对话。发一条消息开始吧。");
+        html = `<div class="thread-empty">${esc(label)}</div>`;
+        sig = `startup-empty:${label}`;
+      } else if (el.querySelector?.(".thread-skel, .thread-empty")) return; // an empty one stays so till its first message is in
+      else html = sig = SKELETON;
+    } else if (isReady) {
       const readyLabel = noteText || tx("worker.startupReady", "新会话已就绪，等待消息");
       const btnLabel = tx("worker.startupFullTerm", "打开实时终端");
       const actionHtml = paneId ? startupTermBtnHtml(scope, paneId, btnLabel, true) : "";
