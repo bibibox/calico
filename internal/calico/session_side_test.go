@@ -233,6 +233,7 @@ func TestSideChatForksCodex(t *testing.T) {
 		if native {
 			s.native.ctx = t.Context()
 			want["config"] = map[string]any{"tools.update_plan.enabled": true}
+			want["developerInstructions"] = strings.TrimSpace(codexPlanPrompt)
 		}
 		id, err := s.forkNow(t.Context(), src)
 		mu.Lock()

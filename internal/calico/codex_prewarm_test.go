@@ -31,13 +31,13 @@ func TestCodexPrewarmFirstSend(t *testing.T) {
 		case "hooks/list":
 			return warmHooks(h.dir, "sessionStart")
 		case "config/read":
-			if p["cwd"] != h.dir || p["includeLayers"] != true {
+			if p["cwd"] != h.dir {
 				t.Errorf("configuration check: %v", p)
 			}
 			return warmConfig("v1")
 		case "thread/start":
 			config, _ := p["config"].(map[string]any)
-			if p["model"] != "gpt" || p["cwd"] != h.dir || p["approvalsReviewer"] != "auto_review" || p["ephemeral"] != nil || config["tools.update_plan.enabled"] != true {
+			if p["model"] != "gpt" || p["cwd"] != h.dir || p["approvalsReviewer"] != "auto_review" || p["ephemeral"] != nil || config["tools.update_plan.enabled"] != true || p["developerInstructions"] == nil {
 				t.Errorf("preparing %v", p)
 			}
 			start <- struct{}{}
@@ -90,7 +90,7 @@ func TestCodexPrewarmFirstSend(t *testing.T) {
 	})
 	close(release)
 	<-done
-	if !slices.Equal(calls(), []string{"initialize", "hooks/list", "config/read", "thread/start", "thread/read", "config/read", "thread/name/set", "turn/start"}) ||
+	if !slices.Equal(calls(), []string{"initialize", "hooks/list", "config/read", "config/read", "thread/start", "thread/read", "config/read", "thread/name/set", "turn/start"}) ||
 		len(s.personalList()) != 1 || countProjectLaunches(t, s.sup.db) != 1 {
 		t.Fatalf("first send: %v", calls())
 	}
@@ -170,7 +170,7 @@ func TestCodexPrewarmConnectionOnly(t *testing.T) {
 				t.Fatalf("premature open: %v", calls())
 			}
 			o.Cwd = "/repo"
-			if _, err := s.openNativeCodex(t.Context(), "", o); err != nil || !slices.Equal(calls(), append(want, "thread/start", "thread/name/set")) {
+			if _, err := s.openNativeCodex(t.Context(), "", o); err != nil || !slices.Equal(calls(), append(want, "config/read", "thread/start", "thread/name/set")) {
 				t.Fatalf("connection reuse: %v %v", calls(), err)
 			}
 		})

@@ -139,6 +139,9 @@ func (s *Server) prepareCodex(life context.Context, o nativeCodexOptions, w *cod
 	}
 	if len(w.layers) > 0 {
 		method, params, err := o.params("")
+		if err == nil {
+			c.withPlanPrompt(params)
+		}
 		if err != nil || c.call(method, params, &w.reply) != nil || w.reply.Thread.ID == "" || w.reply.Thread.Status.Type != "idle" {
 			w.cancel()
 			return

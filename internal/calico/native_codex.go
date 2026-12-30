@@ -3,6 +3,7 @@ package calico
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +109,28 @@ func nativeCodexConfig(effort string) map[string]any {
 		config["model_reasoning_effort"] = effort
 	}
 	return config
+}
+
+//go:embed codex_plan.md
+var codexPlanPrompt string
+
+// withPlanPrompt asks the thread p opens to keep the progress card. A thread's
+// developerInstructions replace the user's own from config.toml, so theirs go
+// first; if those can't be read, only the prompt is left out. A resume or fork
+// needs it too: compacting rebuilds the context from what was passed last.
+func (c *codexRPC) withPlanPrompt(p map[string]any) {
+	var r struct {
+		Config struct {
+			Own string `json:"developer_instructions"`
+		} `json:"config"`
+	}
+	in := map[string]any{"includeLayers": false}
+	if cwd, _ := p["cwd"].(string); cwd != "" {
+		in["cwd"] = cwd
+	}
+	if c.call("config/read", in, &r) == nil {
+		p["developerInstructions"] = strings.TrimSpace(r.Config.Own + "\n\n" + codexPlanPrompt)
+	}
 }
 
 func (o nativeCodexOptions) params(thread string) (string, map[string]any, error) {
@@ -263,6 +286,9 @@ func (s *Server) subscribeCodex(caller context.Context, thread string, o nativeC
 		}
 	}
 	if reply.Thread.ID == "" {
+		if !reclaim { // a live thread keeps the instructions it has
+			c.withPlanPrompt(p)
+		}
 		err = c.call(method, p, &reply)
 	}
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -148,7 +149,7 @@ func TestNativeCodexDriverAndLifecycle(t *testing.T) {
 	if err := s.releaseNativeCodex(ctx, thread); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"initialize", "thread/start", "thread/name/set", "thread/compact/start", "turn/start", "turn/start", "config/read", "thread/settings/update", "thread/turns/list", "turn/interrupt", "initialize", "thread/turns/list", "thread/read", "thread/backgroundTerminals/list", "thread/unsubscribe"}
+	want := []string{"initialize", "config/read", "thread/start", "thread/name/set", "thread/compact/start", "turn/start", "turn/start", "config/read", "thread/settings/update", "thread/turns/list", "turn/interrupt", "initialize", "thread/turns/list", "thread/read", "thread/backgroundTerminals/list", "thread/unsubscribe"}
 	if !slices.Equal(calls(), want) {
 		t.Fatalf("daemon calls: %q", calls())
 	}
@@ -237,7 +238,7 @@ func TestNativeCodexRejectsActiveWriter(t *testing.T) {
 	s := &Server{}
 	calls := fakeNativeCodex(t, s, codexTestThread, map[string]any{"method": "turn/started"})
 	_, err := s.openNativeCodex(t.Context(), codexTestThread, nativeCodexOptions{Permission: "auto"})
-	if err == nil || errors.Is(err, errNativeUnavailable) || s.native.current(codexTestThread) != nil || !slices.Equal(calls(), []string{"initialize", "thread/resume"}) {
+	if err == nil || errors.Is(err, errNativeUnavailable) || s.native.current(codexTestThread) != nil || !slices.Equal(calls(), []string{"initialize", "config/read", "thread/resume"}) {
 		t.Fatalf("active writer: %v %q", err, calls())
 	}
 }
@@ -369,6 +370,46 @@ func TestNativeCodexApplyOnResume(t *testing.T) {
 				t.Fatalf("overrides ignored: %v %v", err, calls())
 			}
 		})
+	}
+}
+
+// The prompt that fills the progress card must not cost the user their own.
+func TestNativeCodexPlanPrompt(t *testing.T) {
+	for _, thread := range []string{"", codexTestThread} {
+		for _, own := range []any{nil, "Answer in French.", codexRefusal("unreadable")} {
+			want := codexPlanPrompt
+			switch own := own.(type) {
+			case string:
+				want = own + "\n\n" + want
+			case codexRefusal:
+				want = "" // the user's own stay in force
+			}
+			s := &Server{isolated: true}
+			s.native.ctx = t.Context()
+			opened := false
+			_, _, _ = fakeCodexDaemon(t, func(method string, p map[string]any) any {
+				switch method {
+				case "config/read":
+					if _, refused := own.(codexRefusal); refused {
+						return own
+					}
+					if p["cwd"] != "/repo" {
+						t.Errorf("read another folder's settings: %v", p)
+					}
+					return map[string]any{"config": map[string]any{"developer_instructions": own}}
+				case "thread/start", "thread/resume":
+					opened = true
+					if got, _ := p["developerInstructions"].(string); got != strings.TrimSpace(want) {
+						t.Errorf("%s with own %v: %q", method, own, got)
+					}
+					return map[string]any{"thread": map[string]any{"id": codexTestThread, "status": map[string]any{"type": "idle"}}}
+				}
+				return map[string]any{}
+			})
+			if _, err := s.openNativeCodex(t.Context(), thread, nativeCodexOptions{Cwd: "/repo"}); err != nil || !opened {
+				t.Fatalf("open %q: %v", thread, err)
+			}
+		}
 	}
 }
 
