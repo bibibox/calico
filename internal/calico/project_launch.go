@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -327,9 +328,9 @@ func (s *Server) checkProjectLaunch(ctx context.Context, req *projectLaunchReque
 }
 
 // The model and effort the new-session page picks for an agent on a machine:
-// those its last session from there whose first message went in started with.
-// Kept on the Hub, one kv row each, so every browser and device sees the same;
-// nothing else writes them.
+// those its last session from there whose first message went in started with,
+// and when: the page starts with the agent used last. Kept on the Hub, one kv
+// row each, so every browser and device sees the same; nothing else writes them.
 const launchModelPrefix = "launch_model:"
 
 type launchModel struct {
@@ -337,14 +338,16 @@ type launchModel struct {
 	Kind    string `json:"kind"`
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
+	At      string `json:"at,omitempty"` // Unix ms; "" = kept before the time was
 }
 
 func rememberLaunchModel(db *sql.DB, machine, kind, model, effort string) error {
-	v, _ := json.Marshal([2]string{model, effort})
+	v, _ := json.Marshal([3]string{model, effort, strconv.FormatInt(time.Now().UnixMilli(), 10)})
 	_, err := db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, launchModelPrefix+machine+"\n"+kind, string(v))
 	return err
 }
 
+// The one used last comes first.
 func loadLaunchModels(db *sql.DB) ([]launchModel, error) {
 	rows, err := db.Query(`SELECT k, v FROM kv WHERE substr(k, 1, ?) = ?`, len(launchModelPrefix), launchModelPrefix)
 	if err != nil {
@@ -354,15 +357,16 @@ func loadLaunchModels(db *sql.DB) ([]launchModel, error) {
 	out := []launchModel{}
 	for rows.Next() {
 		var k, v string
-		var run [2]string
+		var run [3]string
 		if err := rows.Scan(&k, &v); err != nil {
 			return nil, err
 		}
 		machine, kind, ok := strings.Cut(strings.TrimPrefix(k, launchModelPrefix), "\n")
 		if ok && json.Unmarshal([]byte(v), &run) == nil {
-			out = append(out, launchModel{machine, kind, run[0], run[1]})
+			out = append(out, launchModel{machine, kind, run[0], run[1], run[2]})
 		}
 	}
+	slices.SortStableFunc(out, func(a, b launchModel) int { return cmp.Compare(b.At, a.At) })
 	return out, rows.Err()
 }
 

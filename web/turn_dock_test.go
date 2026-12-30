@@ -119,7 +119,7 @@ const c = { console, threadCache: new Map(), view: "pane", current: "w1:p1", loc
   sendMessageToPane: (...a) => direct(...a), noteLaunch: (r) => "s:" + r.pane_id, paneComposer: { putBack: (key, text) => did.push("draft " + key + "|" + text) }, loadSessions() {}, toast: (m, kind, o) => { said.push(m); c.jump = o?.action; }, closeLiveSession: (o) => did.push("close " + o.pane.pane_id),
   navigator: { platform: "MacIntel" }, document: { addEventListener: (t, f) => { c.key = f; }, querySelector: () => c.dialog }, drawerShell: () => ({ isWorkerOpen: () => false, isAnyRightOpen: () => !!c.drawer }), paneInputEl: () => c.input, input: { value: "" },
   state: { agents: [{ pane_id: "w9:p2", sid: "sN", status: "working" }] }, sidRoute: (o) => (o.sid === "sN" ? "#/p/w9%3Ap2" : ""), effectiveAgentStatus: (v) => v.status, STATUS_LABEL: { working: "工作中" }, sessCardOf: () => ({ ov: c.ov }), blockedWorkerLabel: () => "等你确认", stopKind: () => "", stopKindLabel: () => "",
-  projLaunchOpen: () => did.push("new"), ncStart: (...a) => did.push(a.join("|")), ncDraft: () => c.draft, ncComposer: { hasDraft: () => false }, nc: { key: "k" }, draft: {} };
+  projLaunchOpen: () => did.push("new"), ncStart: (project, o) => did.push([project, o.machine, o.kind, o.carry].join("|")), ncDraft: () => c.draft, ncComposer: { hasDraft: () => false }, nc: { key: "k" }, draft: {} };
 vm.createContext(c);
 vm.runInContext(process.argv[1], c);
 
@@ -313,7 +313,7 @@ assert.equal(cards([user, plan("[>] a")], on).plan, "", "messages not known to b
   c.redrawTasks();
   assert.match(tasks.innerHTML, /data-task="g"[\s\S]*data-task-act="start">去编辑</);
   await press("g", "start");
-  assert.deepEqual([calls.splice(0), did.splice(0), c.draft.cwd], [[["w1:p1/tasks/g", { action: "edit", context: "" }]], ["|claude||修测试 g\n\n修 parser_test\n\n背景"], "/w"]);
+  assert.deepEqual([calls.splice(0), did.splice(0), c.draft.cwd], [[["w1:p1/tasks/g", { action: "edit", context: "" }]], ["||claude|修测试 g\n\n修 parser_test\n\n背景"], "/w"]);
   // Up, its brief not in: that waits in the new session's composer, one click away, and nothing says it runs.
   list(card("a"), card("g"), card("h"));
   assert.ok(tasks.innerHTML.match(/value="fresh" selected/g).length === 3 && !tasks.innerHTML.includes("去编辑"), "a pick goes with its card");

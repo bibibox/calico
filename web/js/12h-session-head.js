@@ -71,9 +71,8 @@
   }
   function drawSessionLocation(env) {
     const { machine, row: { cwd }, branch } = env._location;
-    const computer = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/></svg>';
     const item = (icon, text) => text ? `<span>${icon}<span>${esc(text)}</span></span>` : "";
-    setHTML(env, item(computer, machine) + item(PROJ_FOLDER_SVG, cwd && (cwd === "/" ? cwd : base(cwd))) + item(PROJ_BRANCH_SVG, branch));
+    setHTML(env, item(SESSION_PC_SVG, machine) + item(PROJ_FOLDER_SVG, cwd && (cwd === "/" ? cwd : base(cwd))) + item(PROJ_BRANCH_SVG, branch));
     const pop = $("#" + env.id[0] + "-location");
     const field = (label, value) => value ? `<div><span>${esc(label)}</span><span class="mono">${esc(value)}</span></div>` : "";
     setHTML(pop, field(tx("set.machine", "电脑"), machine) + field(tx("set.cwd", "目录"), cwd)

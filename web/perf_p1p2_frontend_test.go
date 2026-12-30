@@ -752,7 +752,7 @@ function buildSandbox(opts = {}) {
     });
     env.sideScroll.classList.add("is-side-hydrating");
     env.notesPane.classList.add("is-np-cold-hydrating");
-    const projectDialogs = ["proj-modal", "proj-launch", "proj-commit", "plk-modal", "po-modal"].map((id) => {
+    const projectDialogs = ["proj-modal", "proj-commit", "plk-modal", "po-modal"].map((id) => {
       const d = env.ctx.document.getElementById(id);
       d.open = true;
       d.close = () => { d.open = false; };

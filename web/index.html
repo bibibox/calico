@@ -569,16 +569,10 @@
 
     <!-- ── a new session's blank chat until its first message (07g-project-launch.js) ── -->
     <section class="view" id="v-new" hidden>
-      <header class="d-head">
-        <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div class="d-title"><div class="d-name" data-i18n="nc.head">新对话</div></div>
-        <button type="button" class="btn ghost small" id="nc-discard" data-i18n="nc.discard" data-i18n-title="nc.discardTitle" title="放弃这个新对话" hidden>放弃</button>
-      </header>
+      <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
       <div class="nc-body">
         <div class="nc-main is-empty" id="nc-main">
-          <div class="nc-who" id="nc-who"></div>
-          <h2 class="nc-hero" id="nc-hero"></h2>
-          <button type="button" class="btn primary nc-pick" id="nc-pick" data-i18n="nc.pick">选择 Agent</button>
+          <h2 class="nc-hero" data-i18n="nc.title">要做点什么？</h2>
           <form class="composer nc-composer" id="nc-composer">
             <div class="cbox">
               <div class="files" hidden></div>
@@ -586,8 +580,7 @@
               <div class="cbar">
                 <button type="button" class="icon-btn attach" data-i18n-title="common.attach" data-i18n-aria="common.attach" title="添加图片或文件" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 <select id="nc-cite" data-pick="chip" data-i18n-pick-title="nc.citeTitle" data-i18n-title="nc.citeTitle" data-title="引用一个会话" title="引用一个会话"><option value="" data-short="@" disabled selected data-i18n="nc.citePick">选一个会话插入引用</option></select>
-                <select id="nc-model" data-pick="chip" data-i18n-pick-title="nc.modelTitle" data-i18n-title="nc.modelTitle" data-title="启动时用的模型" title="启动时用的模型"></select>
-                <select id="nc-effort" data-pick="chip" data-i18n-pick-title="effort.title" data-i18n-title="effort.title" data-title="思考强度" title="思考强度"></select>
+                <button type="button" class="pick chip nc-run-btn" id="nc-run" popovertarget="nc-runs" aria-haspopup="dialog" aria-expanded="false"></button>
                 <select id="nc-perm" data-pick="chip" data-i18n-pick-title="nc.permTitle" data-i18n-title="nc.permTitle" data-title="这次启动的权限模式" title="这次启动的权限模式" hidden></select>
                 <span class="spacer"></span>
                 <button class="send" type="submit" data-i18n-title="nc.sendTitle" title="发送并启动"></button>
@@ -596,6 +589,7 @@
             <input type="file" multiple class="file-picker-input" tabindex="-1" data-i18n-aria="common.attach" aria-label="添加图片或文件">
           </form>
           <div class="nc-ctx">
+            <select id="nc-machine" data-pick="chip" data-i18n-pick-title="launch.machine" data-i18n-title="launch.machine" data-title="在哪台电脑上" title="在哪台电脑上" hidden></select>
             <select id="nc-project" data-pick="chip" data-i18n-pick-title="nc.projectTitle" data-i18n-title="nc.projectTitle" data-title="归入哪个项目" title="归入哪个项目"></select>
             <input id="nc-cwd" class="mono" data-i18n-placeholder="nc.cwdPh" placeholder="不填则新建独立目录" data-i18n-title="nc.cwdTitle" title="在哪个目录启动" data-i18n-aria="nc.cwdTitle" aria-label="在哪个目录启动" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             <select id="nc-branch" data-pick="chip" data-i18n-pick-title="nc.branchTitle" data-i18n-title="nc.branchTitle" data-title="Git 分支（worktree）" title="Git 分支（worktree）" hidden></select>
@@ -603,6 +597,7 @@
           <p class="form-error nc-error" id="nc-error" role="alert"></p>
         </div>
       </div>
+      <div class="nc-runs" id="nc-runs" popover role="dialog" data-i18n-aria="nc.runTitle" aria-label="Agent、模型和思考强度"></div>
     </section>
 
     <!-- ── an agent running in another terminal: read-only, can be taken over ── -->
@@ -1142,9 +1137,6 @@
     </footer>
   </form>
 </dialog>
-
-<!-- ───────────── new session: computer + agent picker (filled by 07g-project-launch.js) ───────────── -->
-<dialog class="sheet proj-sheet" id="proj-launch" aria-labelledby="proj-launch-title"></dialog>
 
 <!-- ───────────── project: commit details (filled by 07h-project-activity.js) ───────────── -->
 <dialog class="sheet proj-sheet" id="proj-commit" aria-labelledby="pa-title"></dialog>

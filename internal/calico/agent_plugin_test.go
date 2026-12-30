@@ -897,13 +897,13 @@ for (const needle of [
   "function localPluginsListHTML",
   'data-engine-plugins-sec',
   'data-act="plugins-reload"',
-  // The new-session picker (07g) lists a computer's installed plugin agents beside the built-ins.
+  // A new session (07g) lists a computer's installed plugin agents beside the built-ins.
   "function ncAgents(machine)",
   "...standalonePluginsFor(machine).filter((p) => p.installed",
 ]) {
   assert.ok(app.includes(needle), "web/app.js missing: " + needle);
 }
-for (const cls of [".eng-ov-row", ".eng-plugin-row", ".eng-plugin-tag", ".pl-kind"]) {
+for (const cls of [".eng-ov-row", ".eng-plugin-row", ".eng-plugin-tag", ".nc-rail"]) {
   assert.ok(css.includes(cls), "web/app.css missing: " + cls);
 }
 assert.ok(i18n.includes('"set.enginesTitle"') && i18n.includes('"Local engines & command overrides"'), "i18n must include bilingual engine plugin strings");

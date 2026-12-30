@@ -28,7 +28,7 @@
   // (07g) is listed by the conversation its launch named (sid) until its native session shows up, so pending
   // rows stay apart.
   const projSessKey = (s) => [String(s?.kind || "").toLowerCase(), s?.machine || "", s?.session || (s?.sid ? "sid:" + s.sid : "")].join("\n");
-  const projLaunchBtn = () => `<button type="button" class="btn primary" data-proj-launch aria-haspopup="dialog">＋ ${esc(tx("projects.launch", "新建会话"))}</button>`;
+  const projLaunchBtn = () => `<button type="button" class="btn primary" data-proj-launch>＋ ${esc(tx("projects.launch", "新建会话"))}</button>`;
   const projKindName = (k) => (k && (typeof engineDisplayName === "function" ? engineDisplayName(k) : KIND_LABEL[k])) || k || "";
   // A row's title is its agent's own; the hub sends none until the agent gives one (as the sidebar's title()), and the
   // session store's newer one replaces it once listed there (projLiveRows).

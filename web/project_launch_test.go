@@ -5,17 +5,17 @@ import (
 	"testing"
 )
 
-// 07g-project-launch.js in node against a stubbed page: the picker lists only online computers and the
-// agents each can start (canonical kinds, installed plugins, escaped); an agent opens its blank chat with
-// nothing started; each new draft takes the Hub's last model and effort from its own ask, once, while
-// the catalog still has them, never the permission mode, and never what an earlier draft was told (the
-// same-tab re-pick bug); a send made before that lands waits for it and goes once with what it lands on;
-// a sent draft's settings hold; settings survive leaving the page and switching drafts; a project brings
+// 07g-project-launch.js in node against a stubbed page: ＋ opens a blank chat at once, nothing started, on the agent last
+// sent to that can still start (the Hub's launch prefs, asked by each new draft, once), with its last model and effort while
+// the catalog still has them, never the permission mode; a send made before that lands waits for it and goes once with
+// what it lands on; a sent draft's settings hold. The panel switches the agent and the row below the computer, the words
+// staying: each agent comes back as this draft had it, a computer brings the project's folder there. Each project's ＋ finds
+// its own unsent draft, an empty one gives way, one being sent is left to it. A project brings
 // its first usable directory until one is picked, the folder reads with ~ but goes as its path, and a
 // repository's worktrees are its branches; the first send posts the contract body once (early for a
 // local Claude Code / Codex), a refusal keeps the draft, a pane that came of it takes the unsent message,
 // never a second start; @ inserts a picked session's link and read command into that draft only;
-// discarding asks first; sign-out drops every draft.
+// sign-out drops every draft.
 func TestProjectLaunchBehavior(t *testing.T) {
 	t.Parallel()
 	raw, err := rawFS.ReadFile("js/07g-project-launch.js")
@@ -45,14 +45,6 @@ func TestProjectLaunchBehavior(t *testing.T) {
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "ok") {
 		t.Fatalf("project launch checks failed: %v\n%s", err, out)
 	}
-	// The picker's last line (its hint) keeps clear of the sheet's bottom edge.
-	css, err := rawFS.ReadFile("css/10-projects.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(css), "#proj-launch .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 24px; padding-right: 24px; padding-bottom: 20px;") {
-		t.Fatal("css/10-projects.css: #proj-launch .sheet-body lost its 20px bottom padding")
-	}
 }
 
 // Stand-ins for the page and for the helpers 00/02/06/07d/07e/11a/20 provide in the shared scope.
@@ -75,8 +67,7 @@ const liveSessionView = (r) => r?.backend ? {...r, pane_id:r.id} : r;
 const opHeaders = op => ({ "X-Calico-Operation": op }), sidOf = (r) => r?.sid ? "sid:" + r.sid : "";
 const sentFile = (path) => ({path});
 const document = { activeElement: null };
-const PROJ_INBOX = "inbox", PROJ_FOLDER_SVG = "<svg>F</svg>", PROJ_INBOX_SVG = "<svg>I</svg>", PROJ_X_SVG = "<svg>X</svg>";
-const projIco = (p) => '<span class="proj-ico proj-c' + (p.n - 1) % 6 + '">' + PROJ_FOLDER_SVG + "</span>";
+const PROJ_INBOX = "inbox", PROJ_FOLDER_SVG = "", PROJ_BRANCH_SVG = "", SESSION_PC_SVG = "";
 const AGENT_LABEL = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", "windows-codex": "Windows Codex", doubao: "Doubao", cursor: "Cursor", pi: "Pi", omp: "Oh My Pi" };
 const engineGlyph = (k) => "<g>" + k + "</g>";
 const pluginGlyph = (p) => "<p>" + p.id + "</p>";
@@ -85,7 +76,7 @@ const standalonePluginsFor = (m) => plugins[m] || [];
 const pluginLoads = [];
 const loadAgentPlugins = (m) => new Promise((res) => pluginLoads.push({ m, res }));
 const state = { machines: [{ id: "", local: true, agents: ["claude", "codex", "agy"] }, { id: "studio", online: true, agents: ["codex"] }, { id: "old" }] };
-const projMachines = () => [{ id: "", name: "mbp", online: true }, { id: "studio", name: "Studio", online: true }, { id: "old", name: "Old", online: false }];
+let projMachines = () => [{ id: "", name: "mbp", online: true }, { id: "studio", name: "Studio", online: true }, { id: "old", name: "Old", online: false }];
 const builtinAgentOn = (k, m) => (state.machines.find((x) => x.id === m)?.agents || []).includes(k);
 const projUI = { at: "", gen: 0, pBusy: 0, roots: [{ project: "p0", machine: "", path: "/u/me/gone", status: "missing" }],
   list: [{ id: "p1", n: 1, name: "Alpha", directories: [{ machine: "", path: "/u/me/app" }, { machine: "studio", path: "/w/app" }] },
@@ -98,15 +89,17 @@ const dirInfo = {};
 const projDirInfo = async (m, p) => dirInfo[p] || { status: "plain", path: p };
 const loadProjects = async () => {};
 const catalogs = { claude: { models: [{ id: "opus" }, { id: "sonnet" }], efforts: ["low", "high"] }, codex: { models: [{ id: "gpt" }, { id: "gpt-6-mini" }], efforts: ["low", "medium"] }, agy: { models: [], efforts: [] } };
-const modelsFor = async (k) => catalogs[k] || { models: [], efforts: [] };
+let catalogGate = null; // a slow computer's catalog: resolve it to land
+const modelsFor = async (k) => { await catalogGate?.p; return catalogs[k] || { models: [], efforts: [] }; };
 const effortsFor = (info) => info?.efforts || [];
-const launchModelOptions = (info) => ["", ...(info.models || []).map((m) => m.id)].map((v) => '<option value="' + v + '">').join("");
-const launchEffortOptions = (info) => ({ effs: info?.efforts || [], html: (info?.efforts || []).join(",") });
+const launchModelChoices = (info) => [{ id: "", name: "默认" }, ...(info.models || []).map((m) => ({ id: m.id, name: m.id, sub: "" }))];
+const EFFORT_LABEL = {}, riskyPermission = (p) => ["bypassPermissions", "full-access", "bypass"].includes(p);
+const innerWidth = 1400, innerHeight = 900, narrow = () => false;
 const syncPick = () => {};
 let pickOpen = null;
 const closePick = () => {};
-const calls = { api: [], early: [], putBack: [], toasts: [], route: 0, sessions: 0, back: 0, recent: [], pasted: [], ranked: [] };
-const prefsReply = { models: [{ machine: "", kind: "claude", model: "opus", effort: "high" }, { machine: "studio", kind: "codex", model: "retired", effort: "max" }],
+const calls = { api: [], early: [], putBack: [], toasts: [], route: 0, sessions: 0, back: 0, recent: [], pasted: [], ranked: [], homes: [] };
+const prefsReply = { models: [{ machine: "", kind: "claude", model: "opus", effort: "high", at: "2" }, { machine: "studio", kind: "codex", model: "retired", effort: "max", at: "1" }],
   permissions: { claude: ["acceptEdits", "plan", "bypassPermissions"], codex: ["auto", "auto-review", "full-access"], agy: ["request-review", "auto", "bypass"] },
   // What each agent starts with, by computer (launchActionsFor): early and echo for this one's Claude Code and Codex, modes where its Calico takes them.
   actions: { "": { claude: { early: true, echo: true, model: true, effort: true, permissions: ["acceptEdits", "plan", "bypassPermissions"] },
@@ -144,7 +137,7 @@ const newOpId = () => Date.now() + "." + String(++serial).padStart(32, "0"), lau
 const curMode = () => "chat";
 const formatWithFiles = (_, t) => t, PANE_ECHO_TTL_MS = 30000;
 let setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms).unref();
-const setHTML = (el, html) => { el.innerHTML = html; }, renderHead = () => {};
+const setHTML = (el, html) => { el.innerHTML = html; return true; }, renderHead = () => {};
 const fed = [], playFeed = (_, what) => fed.push(what);
 const paneComposer = { rekey: (a,b) => { calls.rekey = [a,b]; }, putBack: (key, text, files) => { calls.putBack.push([key, text]); calls.files = files; } };
 const toast = (msg, kind, opts) => calls.toasts.push({ msg, kind, opts });
@@ -193,11 +186,13 @@ const bindComposer = (form, input, send, machine, opts) => {
       if (next === shownScope) return;
       if (input.value) { drafts.set(shownScope, input.value); sels.set(shownScope, [input.selectionStart, input.selectionEnd]); }
       input.value = drafts.get(next) || "";
+      drafts.delete(next);
       input.setSelectionRange(...(sels.get(next) || [input.value.length, input.value.length]));
       shownScope = next;
     },
     hasDraft: (k) => !!drafts.get(k) || (k === shownScope && !!input.value), hasParkedDraft: () => false,
     take: (k) => { const text = drafts.get(k) || ""; drafts.delete(k); if (k === shownScope) input.value = ""; return { text, files: [] }; },
+    rehome: (from) => { calls.homes.push([machine(), from]); },
     putBack(k, text, files) { drafts.set(k, text); calls.files = files; } };
 };
 // As bindComposer submits: beforeSend, then (files done: uploads, a gap the test may fill) send; a throw puts the draft
@@ -222,64 +217,73 @@ function el(id) {
   return { id, innerHTML: "", textContent: "", value: "", title: "", hidden: false, disabled: false, readOnly: false, placeholder: "", on, cls,
     scrollLeft: 0, scrollWidth: 480, selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
     classList: { toggle(c, v) { if (v) cls.add(c); else cls.delete(c); } },
+    setAttribute() {}, getBoundingClientRect: () => ({ left: 500, top: 440, bottom: 470 }),
     addEventListener(t, f) { on[t] = f; }, focus() { focused = id; } };
 }
 const els = {};
-for (const id of ["nc-main", "nc-who", "nc-hero", "nc-discard", "launch-notice", "nc-cwd", "nc-model", "nc-effort", "nc-perm", "nc-cite",
-  "nc-project", "nc-branch", "nc-error", "nc-input", "nc-composer", "nc-pick"]) els["#" + id] = el(id);
-const dlg = { open: false, on: {}, innerHTML: "", addEventListener(t, f) { this.on[t] = f; },
-  showModal() { this.open = true; }, close() { if (!this.open) return; this.open = false; this.on.close(); },
-  querySelector(s) { return s === "[data-pl-kind]" && this.innerHTML.includes("data-pl-kind") ? { focus() { focused = "kind"; } } : null; } };
-els["#proj-launch"] = dlg;
+for (const id of ["nc-main", "launch-notice", "nc-cwd", "nc-run", "nc-machine", "nc-perm", "nc-cite",
+  "nc-project", "nc-branch", "nc-error", "nc-input", "nc-composer"]) els["#" + id] = el(id);
+const runs = els["#nc-runs"] = Object.assign(el("nc-runs"), { open: false, style: {}, matches() { return this.open; }, contains: () => false, querySelector: () => null,
+  hidePopover() { this.on.beforetoggle({ newState: "closed" }); this.open = false; this.on.toggle({ newState: "closed" }); } });
 const $ = (s) => els[s] || null;
 const win = {};
 const addEventListener = (t, f) => { win[t] = f; };
-const pickKind = (kind) => dlg.on.click({ target: { closest: (s) => (s === "[data-pl-kind]" ? { dataset: { plKind: kind } } : null) } });
-const pickOn = (machine, kind) => { projLaunchOpen(); dlg.on.change({ target: { name: "pl-machine", value: machine } }); pickKind(kind); };
+// The panel, and a button in it: run({ runAgent }), run({ runKind, runModel }) or run({ runEffort }).
+const openRuns = () => { runs.on.beforetoggle({ newState: "open" }); runs.open = true; return runs.innerHTML; };
+const run = (dataset) => runs.on.click({ target: { closest: () => ({ dataset }) } });
+const picks = () => { const d = ncDraft(); return [d.machine, d.kind, d.model, d.effort, d.perm].join("|"); };
+// The plain ＋, on that computer's agent.
+const pickOn = (machine, kind) => { projLaunchOpen(); ncUse(ncDraft(), machine, kind); };
 const change = (id, value) => { const e = $("#" + id); e.value = value; e.on.change({ target: e }); };
 // The route to #/new, as 02 runs it.
 const enter = async () => { location.hash = "#/new"; view = "new"; ncSyncScope(); ncOpen(); await tick(); };
 `
 
 const projLaunchChecks = `
-// Sidebar ＋: the online computers (the hub first) and the hub's agents by canonical kind; nothing starts.
+// ＋: a blank chat at once, nothing started, on the agent last sent to, with its last model and effort and its own mode.
 projLaunchOpen();
-let h = dlg.innerHTML;
-assert(dlg.open && focused === "kind" && !h.includes("pl-project"), "the picker opens on its agents, no project");
-assert(h.includes('value="" checked><span>mbp</span>') && h.includes('value="studio"><span>Studio</span>') && !h.includes("Old"), "online computers only");
-assert(h.includes('data-pl-kind="claude"') && h.includes('data-pl-kind="agy"><span class="pl-icon"><g>agy</g></span><span><b>Antigravity</b><small>agy</small>')
-  && !h.includes('data-pl-kind="doubao"') && !h.includes('data-pl-kind="windows-codex"'), "agents that can start there, Antigravity by its kind");
-assert(!starts() && pluginLoads.length === 1 && pluginLoads[0].m === "", "only the computer's plugins are asked for");
-
-// Another computer: its agents and installed plugins, escaped; a late catalog for the first is dropped.
-dlg.on.change({ target: { name: "pl-machine", value: "studio" } });
-h = dlg.innerHTML;
-assert(h.includes('data-pl-kind="codex"') && !h.includes('data-pl-kind="claude"') && h.includes('data-pl-kind="my-acp"') && h.includes("<b>My &lt;ACP&gt;</b>")
-  && !h.includes('data-pl-kind="gone"'), "the other computer's agents and plugins");
-pluginLoads[0].res();
-await tick();
-assert(dlg.innerHTML === h, "a late catalog for another computer leaves the picker");
-dlg.on.change({ target: { name: "pl-machine", value: "" } });
-
-// Claude Code: its blank chat; the Hub's last model and effort, the agent's own permission mode.
-pickKind("claude");
-assert(!dlg.open && location.hash === "#/new" && !starts(), "a blank chat, nothing started");
+assert(location.hash === "#/new" && !starts() && !pluginLoads.length, "a blank chat, nothing started, no other catalog asked for");
 await enter();
-assert(bound.opts.scope() === "\nclaude" && bound.machine() === "" && $("#nc-input").want(), "the composer holds this draft, files go to its computer");
-assert(!$("#nc-main").cls.has("is-empty") && $("#nc-who").innerHTML.includes("<b>Claude Code</b><span>· mbp</span>") && focused === "nc-input", "who it is, cursor in the box");
-assert($("#nc-model").value === "opus" && $("#nc-effort").value === "high" && !$("#nc-model").disabled, "last model and effort here");
+assert(!$("#nc-main").cls.has("is-empty") && focused === "nc-input" && $("#nc-input").want() && bound.opts.scope() === nc.key && bound.machine() === "", "cursor in the box, files go to its computer");
+assert(picks() === "|claude|opus|high|" && $("#nc-input").placeholder === "给 Claude Code 发第一条消息", "the last agent, model and effort");
+assert($("#nc-run").innerHTML.includes("<g>claude</g>") && $("#nc-run").innerHTML.includes('<span class="pt">opus</span><small>high</small>') && !$("#nc-run").disabled, "as one button");
 assert(!$("#nc-perm").hidden && $("#nc-perm").value === "" && $("#nc-perm").innerHTML.includes('value="bypassPermissions"'), "modes offered, the agent's own first");
 assert($("#nc-perm").innerHTML.includes(">默认（Auto）</option>"), "and named, as its settings there say");
+assert(!$("#nc-machine").hidden && $("#nc-machine").value === "" && $("#nc-machine").innerHTML.includes(">mbp</option>") && $("#nc-machine").innerHTML.includes(">Studio</option>") && !$("#nc-machine").innerHTML.includes("Old"), "online computers only");
 
-// Settings hold when the page is left and found again.
-change("nc-model", "sonnet");
+// The panel: this computer's agents by their marks, the open one's models and efforts; a pick closes it, another agent does not.
+let h = openRuns();
+assert(["claude", "codex", "agy"].every((k) => h.includes('data-run-agent="' + k + '"')) && !h.includes('data-run-agent="doubao"') && !h.includes('data-run-agent="windows-codex"') && h.includes('aria-label="Antigravity"'), "agents that can start there");
+assert(h.includes('data-run-agent="claude" aria-pressed="true"') && h.includes("<h3>Claude Code</h3>") && h.includes('data-run-model="opus" aria-pressed="true"') && h.includes('data-run-effort="high" aria-pressed="true"'), "what is picked");
+run({ runEffort: "low" });
+run({ runKind: "claude", runModel: "sonnet" });
+assert(!runs.open && picks() === "|claude|sonnet|low|" && focused === "nc-input", "model and effort picked, back to the words");
 change("nc-perm", "bypassPermissions");
 assert($("#nc-perm").value === "bypassPermissions", "mode picked");
+
+// Another agent: the words stay, it has the Hub's last pick for it, the first comes back as this draft had it. One pick
+// overtaking another's answer wins.
+$("#nc-input").value = "写了一半";
+openRuns();
+run({ runAgent: "codex" });
+assert(runs.open && $("#nc-run").innerHTML.includes("读取中") && $("#nc-perm").hidden, "the panel stays open while it reads");
+run({ runAgent: "agy" });
+run({ runAgent: "codex" });
+await tick();
+assert(runs.open && picks() === "|codex||" + "|auto-review" && runs.innerHTML.includes("<h3>Codex</h3>") && runs.innerHTML.includes('data-run-model="gpt-6-mini"'), "Codex as a new draft has it");
+run({ runAgent: "claude" });
+await tick();
+assert(picks() === "|claude|sonnet|low|bypassPermissions" && $("#nc-input").value === "写了一半" && !starts(), "Claude Code as it was, the words too");
+assert(calls.api.filter((c) => c.path === "/api/super/launch-prefs").length === 1, "one draft asks the Hub once");
+runs.hidePopover();
+
+// Settings hold when the page is left and found again.
 view = "pane";
 ncSyncScope();
 assert(bound.opts.scope() === "", "off the page the composer shows no draft");
 await enter();
-assert($("#nc-model").value === "sonnet" && $("#nc-effort").value === "high" && $("#nc-perm").value === "bypassPermissions" && scopeSyncs >= 3, "kept");
+assert(picks() === "|claude|sonnet|low|bypassPermissions" && $("#nc-input").value === "写了一半" && scopeSyncs >= 3, "kept");
+$("#nc-input").value = "";
 
 // A project brings its first usable directory there (as linked), shown with ~; a picked one stays.
 change("nc-project", "p1");
@@ -293,6 +297,22 @@ change("nc-cwd", "/u/me/x");
 change("nc-project", "p1");
 await tick();
 assert($("#nc-cwd").value === "~/x" && !$("#nc-branch").hidden && $("#nc-branch").value === "/u/me/x" && $("#nc-branch").innerHTML.includes(">fix</option>"), "the picked directory stays, its branches show");
+
+// Another computer: the project stays, its folder there takes the picked one's place, the agent stays while that one has it,
+// else the last used there; the files go along. No folder there: the field says what happens.
+change("nc-machine", "studio");
+await tick();
+assert(picks() === "studio|codex|||" && ncDraft().project === "p1" && $("#nc-cwd").value === "/w/app" && calls.homes.at(-1).join() === "studio,", "the project's folder there, an agent it has");
+change("nc-project", "p0");
+assert($("#nc-cwd").value === "" && $("#nc-cwd").placeholder === "这台电脑上没有它的目录，发送时新建一个", "no folder of it there");
+change("nc-machine", "");
+await tick();
+assert(picks() === "|claude|sonnet|low|bypassPermissions" && $("#nc-cwd").value === "~/a", "back here, as this draft had it here");
+run({ runAgent: "claude" });
+await tick();
+change("nc-project", "p1");
+change("nc-cwd", "/u/me/x");
+await tick();
 change("nc-branch", "/u/me/x-fix");
 await tick();
 assert($("#nc-cwd").value === "~/x-fix", "a branch is its worktree");
@@ -303,13 +323,25 @@ assert($("#nc-error").textContent === "目录不存在" && $("#nc-branch").hidde
 change("nc-cwd", "/u/me/x-fix");
 await tick();
 change("nc-cwd", "~/x-fix"); // the field as shown goes as written: the Hub reads ~ as this computer's home
+change("nc-perm", "bypassPermissions");
 await tick();
 
 const prewarms = () => calls.api.filter((c) => c.path === "/api/super/project-sessions/prewarm").map((c) => c.opts.body);
-assert(!prewarms().length, "no terminal for a scratch folder, no prewarm while directory changes settle");
+await new Promise((res) => globalThis.setTimeout(res, 260)); // while directory changes settle
 $("#nc-input").on.input();
-const preparedClaude = prewarms()[0];
-assert(preparedClaude.warm && preparedClaude.kind === "claude" && preparedClaude.cwd === "~/x-fix" && !("prompt" in preparedClaude), "prepare Claude in the final directory");
+const preparedClaude = prewarms().at(-1);
+assert(preparedClaude.warm && !preparedClaude.cancel && preparedClaude.kind === "claude" && preparedClaude.cwd === "~/x-fix" && !("prompt" in preparedClaude), "prepare Claude in the final directory");
+const n9 = prewarms().length;
+openRuns();
+run({ runAgent: "agy" });
+await tick();
+run({ runAgent: "claude" });
+await tick();
+assert(prewarms().length === n9 + 1 && prewarms().at(-1).cancel, "nothing prepared while still choosing");
+runs.hidePopover();
+await new Promise((res) => globalThis.setTimeout(res, 260));
+const settledClaude = prewarms().at(-1);
+assert(settledClaude.kind === "claude" && !settledClaude.cancel && settledClaude.permission === "bypassPermissions", "once chosen, it is");
 
 // The first send: once, early for a local Claude Code, the contract body; locked while it starts.
 const glides = [], sentFrom = {};
@@ -318,8 +350,8 @@ ncGlide = (box, hasFiles) => glides.push([box, view, hasFiles]);
 let p = submit("修一下登录", null, [{ name: "shot.png", uploading: true }]);
 await tick();
 assert(starts() === 1 && calls.early[0].url === "/api/super/project-sessions/new" && calls.early[0].opts.local === true && calls.early[0].opts.echo === true, "one early start on this hub, its first message shown at once");
-assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "high", permission: "bypassPermissions", warm: preparedClaude.warm, prompt: "修一下登录" }), "contract body");
-assert(view === "pane" && launchingPanes.has(current) && ncTurns.get(current).msg.text === "修一下登录" && $("#nc-model").disabled && $("#nc-discard").disabled && $("#nc-cite").disabled && bound.opts.beforeSend() === false, "no second start while it starts");
+assert(JSON.stringify(calls.early[0].body) === JSON.stringify({ project: "p1", kind: "claude", machine: "", cwd: "~/x-fix", model: "sonnet", effort: "low", permission: "bypassPermissions", warm: settledClaude.warm, prompt: "修一下登录" }), "contract body");
+assert(view === "pane" && launchingPanes.has(current) && ncTurns.get(current).msg.text === "修一下登录" && $("#nc-run").disabled && $("#nc-cite").disabled && bound.opts.beforeSend() === false, "no second start while it starts");
 const localPane = current;
 pending.pop().res({ pane_id: "w1:p1", sid: "s1", binding: "run1", starting: true });
 assert(await p === "sent", "sent");
@@ -331,12 +363,11 @@ assert(!launchStubs.has(localPane) && !ncTurns.has(localPane) && calls.rekey[0] 
 calls.early[0].opts.onLast({ sent: true }, current, "sid:s1");
 assert(ncOpening(current, { binding: "run1" })?.msg.text === "修一下登录" && !ncOpening(current, { binding: "run2" }), "only the intended run can show the first turn");
 assert(JSON.stringify(calls.recent) === JSON.stringify([["", "~/x-fix"]]), "the folder joins the recent ones");
+assert(!ncDrafts.size, "the draft is done with");
 await enter();
-assert($("#nc-main").cls.has("is-empty") && $("#nc-discard").hidden, "the draft is done with");
+assert(ncDraft() && picks() === "|claude|opus|high|" && ncDraft().project === "", "the page opened again: a new one");
 
 // Typed into the field, anything goes as written: the Hub reads ~ and links a project directory by its path.
-pickOn("", "claude");
-await enter();
 change("nc-project", "p1");
 change("nc-cwd", "~/elsewhere");
 change("nc-cwd", "~/app");
@@ -361,13 +392,12 @@ assert(calls.early.at(-1).body.cwd === "~", "~ is home, as written; nothing at a
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
 await p;
 editRetry();
-$("#nc-discard").on.click();
 
 // A remote agent: the whole start is waited for; a retired model and an effort it lacks fall back to
 // the defaults; no modes where that Calico would ignore them; a message not in waits in its pane.
 pickOn("studio", "codex");
 await enter();
-assert($("#nc-model").value === "" && $("#nc-effort").value === "" && $("#nc-perm").hidden && $("#nc-who").innerHTML.includes("· Studio"), "remote defaults, no modes");
+assert(picks() === "studio|codex|||" && $("#nc-perm").hidden && !ncDraft().project, "remote defaults, no modes, the empty draft before it gave way");
 p = submit("看看日志 [写周报](#/s/claude/abc)");
 pending.pop().res({ id: "s3" });
 await tick();
@@ -379,13 +409,10 @@ await p;
 assert(JSON.stringify(calls.putBack) === JSON.stringify([["sid:s2", "看看日志 [写周报](#/s/claude/abc)"]]) && noted.at(-1)[0] === "w2:p1@studio" && calls.toasts.at(-1).kind === "attn" && view === "pane", "the message waits as its conversation's draft, as written, on its pane");
 
 // Refused before a pane: the draft and its settings stay, unlocked; failed with a pane: it goes there.
+const warm0 = prewarms().length;
 pickOn("", "agy");
 await enter();
-assert(prewarms().every((x) => x.kind === "claude" && !x.machine && (x.cancel || x.cwd)), "no remote, scratch or unrelated prewarm");
-ncStart("", "agy", "p1");
-const projectWarm = prewarms().at(-1);
-ncStart("", "agy", ""); // sidebar ＋ reuses the empty draft for a project without a directory
-assert(projectWarm.cwd === "/u/me/app" && prewarms().at(-1).cancel && prewarms().at(-1).warm === projectWarm.warm, "release AGY on switching to a scratch folder");
+assert(prewarms().length === warm0, "no prewarm for a scratch folder");
 change("nc-cwd", "~/app");
 $("#nc-input").on.input();
 const preparedAgy = prewarms().at(-1);
@@ -402,7 +429,7 @@ const threw = await p;
 assert(view === "pane" && ncTurns.get(current).msg.text === "改个配置" && $("#launch-notice").innerHTML.includes("目录不存在"), "refusal stays in the chat with the first message and reason");
 editRetry();
 await tick();
-assert(threw?.message === "目录不存在" && $("#nc-perm").value === "bypass" && !$("#nc-perm").disabled && !$("#nc-discard").disabled && view === "new", "refused: kept for a retry");
+assert(threw?.message === "目录不存在" && $("#nc-perm").value === "bypass" && !$("#nc-perm").disabled && !$("#nc-run").disabled && view === "new", "refused: kept for a retry");
 const before = starts();
 p = submit("改个配置");
 await tick();
@@ -412,26 +439,27 @@ assert(JSON.stringify(calls.putBack.at(-1)) === JSON.stringify(["p:w3:p1", "改�
   "no conversation named yet: the message waits as its pane's own draft");
 assert(location.hash === "#/p/w3%3Ap1" && starts() === before + 1, "a pane came of it: on to it, nothing starts again");
 
-// The same-tab bug: a send makes the Hub keep its pick; picking that agent again asks again and waits
+// The same-tab bug: a send makes the Hub keep its pick; the next draft asks again and waits
 // for that answer instead of an earlier one. Sent before it lands, the draft holds what it was sent
 // with and goes once with what lands; another draft opened meanwhile keeps its own catalog and values.
 const warmed = () => prewarms().filter((x) => x.kind === "codex");
-assert(!warmed().length, "no prewarm for Codex on a remote machine");
+const w0 = warmed().length;
 pickOn("", "codex");
 await enter();
-const firstWarm = warmed()[0];
+const firstWarm = warmed()[w0];
 assert(firstWarm.warm && firstWarm.permission === "auto-review" && !("prompt" in firstWarm), "prepare a local Codex with its own settings only");
 assert($("#nc-perm").value === "auto-review" && $("#nc-perm").innerHTML.match(/value="[^"]*"|>[^<]+</g).join(" ") === 'value="auto" >请求批准< value="auto-review" >帮我批准< value="full-access" >完全访问权限< value="" >自定义 (config.toml)<', "Codex's as its app has them, its own setting the last, its reviewer picked");
 change("nc-perm", "");
 assert($("#nc-perm").value === "", "its own setting can be picked");
-change("nc-model", "gpt-6-mini");
-change("nc-effort", "low");
+openRuns();
+run({ runEffort: "low" });
+run({ runKind: "codex", runModel: "gpt-6-mini" });
 change("nc-perm", "full-access");
 $("#nc-input").value = "首发";
 $("#nc-input").on.input();
 $("#nc-input").on.input();
-const nextWarm = warmed()[1];
-assert(warmed().length === 2 && nextWarm.warm !== firstWarm.warm && nextWarm.permission === "full-access" &&
+const nextWarm = warmed().at(-1);
+assert(warmed().length === w0 + 2 && nextWarm.warm !== firstWarm.warm && nextWarm.permission === "full-access" &&
   !JSON.stringify(nextWarm).includes("首发"), "change settings once, never post draft contents while editing");
 $("#nc-input").value = "";
 p = submit("首发");
@@ -440,42 +468,104 @@ assert(calls.early.at(-1).body.warm === nextWarm.warm, "the actual send claims t
 assert(JSON.stringify([calls.early.at(-1).body.model, calls.early.at(-1).body.effort, calls.early.at(-1).body.permission]) === JSON.stringify(["gpt-6-mini", "low", "full-access"]), "the first launch's pick");
 pending.pop().res({ pane_id: "w5:p1", starting: true });
 await p;
-prefsReply.models.push({ machine: "", kind: "codex", model: "gpt-6-mini", effort: "low" }); // what the Hub keeps now
+prefsReply.models.unshift({ machine: "", kind: "codex", model: "gpt-6-mini", effort: "low", at: "3" }); // what the Hub keeps now, last used first
 const gate = deferred();
 prefsGate = gate;
-pickOn("", "codex");
+projLaunchOpen();
 await enter();
-assert($("#nc-model").disabled && $("#nc-model").innerHTML.includes("读取中") && $("#nc-effort").hidden && $("#nc-perm").hidden, "waits for this draft's own answer");
+assert($("#nc-run").innerHTML.includes("读取中") && $("#nc-perm").hidden && $("#nc-input").placeholder === "发第一条消息", "waits for this draft's own answer");
 const n0 = starts();
 p = submit("第二次");
 await tick();
 assert(starts() === n0 && view === "pane" && launchStubs.get(current).unbound && ncTurns.get(current).msg.text === "第二次", "Enter before it lands: held, shown, nothing starts");
 assert(await submit("再按一次") === "refused", "a second press while it waits does nothing");
-change("nc-model", "gpt");
 change("nc-perm", "full-access");
-pickOn("", "claude");
+const heldPane = current, held = ncDraft();
+run({ runAgent: "claude" });
+change("nc-machine", "studio");
+assert(held.kind === "" && held.machine === "", "nor does a pick");
+projLaunchOpen(null, "p1"); // ＋ while it is being sent: another draft
 await enter();
-assert(!$("#nc-model").innerHTML.includes("gpt") && bound.opts.scope() === "\nclaude", "the other draft never shows the first one's catalog");
+assert(ncDraft() !== held && held.busy && ncDraft().project === "p1" && $("#nc-input").value === "", "a new one beside it");
 gate.resolve();
 prefsGate = null;
 await tick();
 assert(starts() === n0 + 1 && JSON.stringify([calls.early.at(-1).body.kind, calls.early.at(-1).body.model, calls.early.at(-1).body.effort, calls.early.at(-1).body.permission])
-  === JSON.stringify(["codex", "gpt-6-mini", "low", "auto-review"]), "goes once, with the Hub's last pick, in the mode it starts at, never a remembered one");
-assert($("#nc-model").value === "opus" && $("#nc-effort").value === "high" && bound.opts.scope() === "\nclaude", "the open draft stays its own");
+  === JSON.stringify(["codex", "gpt-6-mini", "low", "auto-review"]) && launchStubs.get(heldPane).kind === "codex", "goes once, to the Hub's last pick, in the mode it starts at, never a remembered one");
+assert(picks() === "|codex|gpt-6-mini|low|auto-review" && !ncDraft().busy, "the open draft stays its own");
 pending.pop().res({ pane_id: "w6:p1", starting: true });
 await p;
 assert(calls.toasts.at(-1).msg === "已创建 Codex 会话" && view === "new", "started while another draft is open: a toast, no jump");
 
+// The last agent used can no longer start: the one before it. None left on record: the first there is. A computer that is
+// off is passed over, one that is on is gone to.
+const chosen = async (models, project) => { const kept = prefsReply.models; prefsReply.models = models; projLaunchOpen(null, project); await enter(); prefsReply.models = kept; return ncDraft().machine + "|" + ncDraft().kind; };
+assert(await chosen([{ machine: "old", kind: "codex", at: "9" }, { machine: "studio", kind: "codex", at: "8" }, { machine: "", kind: "claude", at: "7" }]) === "studio|codex", "its computer off: the next");
+assert(await chosen([{ machine: "studio", kind: "codex", at: "8" }, { machine: "", kind: "agy", at: "7" }], "p0") === "|agy", "a project with no folder on that computer: the last one where it has");
+const loads0 = pluginLoads.length, slowPlugins = chosen([{ machine: "", kind: "cursor", at: "9" }, { machine: "", kind: "agy", at: "8" }]);
+await tick();
+assert(ncDraft().kind === "" && pluginLoads.length === loads0 + 1 && pluginLoads.at(-1).m === "", "not a built-in one here: a plugin, maybe");
+pluginLoads.at(-1).res();
+await slowPlugins;
+await tick();
+assert(ncDraft().kind === "agy", "gone: the one before it");
+assert(await chosen([{ machine: "", kind: "codex" }]) === "|claude", "kept before the time was: no last one");
+const noneHere = state.machines[0].agents, allMachines = projMachines;
+state.machines[0].agents = [];
+projMachines = () => allMachines().slice(0, 1);
+projLaunchOpen();
+await enter();
+while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+assert(!ncDraft().kind && $("#nc-run").innerHTML.includes("没有可用的 Agent") && openRuns().includes("暂未检测到"), "no agent at all: said so");
+runs.hidePopover();
+assert(await submit("发给谁") === "refused" && calls.toasts.at(-1).kind === "attn" && !ncDraft().busy, "and nothing is sent");
+assert($("#nc-machine").hidden, "one computer: nothing to pick");
+state.machines[0].agents = noneHere;
+projMachines = allMachines;
+
+// Another Magpie here is Claude Code still: its models under its name, one mark for both, the mode kept across them.
+prefsReply.engines = [{ id: "claude-box", label: "Claude Code · Box" }];
+prefsReply.actions[""]["claude-box"] = prefsReply.actions[""].claude;
+catalogs["claude-box"] = { models: [{ id: "sol" }], efforts: ["low"] };
+pickOn("", "claude");
+await enter();
+change("nc-perm", "plan");
+openRuns();
+await tick();
+h = runs.innerHTML;
+assert(!h.includes('data-run-agent="claude-box"') && h.includes("<h4>Box</h4>") && h.includes('data-run-kind="claude-box" data-run-model="sol"'), "its models listed beside this one's");
+run({ runKind: "claude-box", runModel: "sol" });
+await tick();
+assert(!runs.open && picks() === "|claude-box|sol||plan" && $("#nc-run").innerHTML.includes("sol · Box") && $("#nc-run").innerHTML.includes("<g>claude</g>"), "one pick there");
+openRuns();
+run({ runAgent: "claude" });
+assert(ncDraft().kind === "claude-box", "its mark is the open one already");
+runs.hidePopover();
+delete prefsReply.engines;
+ncEngines = [];
+
+// A computer's own plugins: listed once its catalog is in, escaped, those not installed left out.
+projLaunchOpen();
+ncUse(ncDraft(), "studio", "codex");
+await enter();
+h = openRuns();
+assert(h.includes('data-run-agent="my-acp"') && h.includes('aria-label="My &lt;ACP&gt;"') && !h.includes('data-run-agent="gone"') && !h.includes('data-run-agent="claude"'), "the other computer's agents");
+run({ runAgent: "my-acp" });
+await tick();
+assert(ncDraft().kind === "my-acp" && !runs.innerHTML.includes("data-run-effort"), "no effort where a launch takes none");
+runs.hidePopover();
+
 // 07d's lists changed while the page is open (its repaint hook, set by 07g): the project choices follow.
+pickOn("", "claude");
+await enter();
 projUI.list.push({ id: "p2", name: "Beta", directories: [] });
 projUI.onRepaint();
 assert(projUI.onRepaint === ncProjectsSync && $("#nc-project").innerHTML.includes(">Beta</option>"), "a new project shows up in the choices");
-const [own0, cwd0] = [ncDraft().project, ncDraft().cwd];
+const cwd0 = ncDraft().cwd;
 change("nc-project", "p2");
 projUI.list.pop();
 projUI.onRepaint();
 assert(ncDraft().project === "" && $("#nc-project").value === "" && !$("#nc-project").innerHTML.includes("正在加载"), "its project deleted: the draft is uncategorized");
-change("nc-project", own0);
 assert(ncDraft().cwd === cwd0, "and as it was");
 
 // @: a picked session goes into this draft at the caret as its link, as typing @ puts it; sent, it goes by ID and read command.
@@ -499,23 +589,19 @@ assert(ref.path === "/api/super/ref" && ref.opts.local === true && JSON.stringif
 ref.res({});
 assert((await p)?.message === "没能取得引用会话的编号，消息没有发出" && starts() === s0, "no ID: not sent");
 editRetry();
-// Signed out while its links resolve, then a new draft on the same key: the old message starts nothing and leaves
+// Signed out while its links resolve, then a new draft: the old message starts nothing and leaves
 // the new draft be (nothing goes back into it).
-const k1 = nc.key;
 p = submit("旧的 [写周报](#/s/claude/abc)");
 ref = pending.pop();
-projUI.gen++;
-projLaunchReset();
-pickOn("", "claude");
-await enter();
+const redraft = async () => { projUI.gen++; projLaunchReset(); pickOn("", "claude"); await enter(); };
+await redraft();
 const fresh = ncDraft();
 ref.res({ id: "s9" });
-assert(nc.key === k1 && (await p) === "gone" && starts() === s0 && ncDraft() === fresh && !fresh.busy, "its draft gone: nothing launched, nothing put back");
+assert((await p) === "gone" && starts() === s0 && ncDraft() === fresh && !fresh.busy, "its draft gone: nothing launched, nothing put back");
 // The same while its files upload: the message never takes the new draft's settings, nor goes back into it.
-const redraft = async () => { projUI.gen++; projLaunchReset(); pickOn("", "claude"); await enter(); };
 let fresher = null;
 p = submit("上传中发的", async () => { await redraft(); fresher = ncDraft(); });
-assert((await p) === "gone" && starts() === s0 && ncDraft() === fresher && !fresher.busy && nc.key === k1, "gone while uploading: nothing launched, nothing put back");
+assert((await p) === "gone" && starts() === s0 && ncDraft() === fresher && !fresher.busy, "gone while uploading: nothing launched, nothing put back");
 // Started all the same, its draft gone by the answer: the page stays on the new draft, nothing put back.
 const hash0 = location.hash, back0 = calls.putBack.length;
 p = submit("启动后才知道");
@@ -555,188 +641,206 @@ assert((await p)?.message === "这个新对话已经不在了", "a launch no lon
 projUI.gen++;
 assert(launchCurrent() === false, "a sign-out ends what was started before it");
 
-// Discard asks when there is something to lose.
-pickOn("", "claude");
-await enter();
-drafts.set("\nclaude", "草稿");
-confirmAnswer = false;
-await $("#nc-discard").on.click();
-assert(confirms === 1 && calls.back === 1 && $("#nc-who").innerHTML.includes("Claude Code"), "kept when declined");
-confirmAnswer = true;
-await $("#nc-discard").on.click();
-assert(calls.back === 2 && !drafts.has("\nclaude"), "dropped");
-await enter();
-assert($("#nc-main").cls.has("is-empty"), "gone");
-
-// A project page presets its project; the pick files the draft there, with its directory.
-view = "projects"; projUI.at = "p1"; location.hash = "#/projects/p1";
-projLaunchOpen({});
-assert(dlg.innerHTML.includes('<span class="pl-project" title="Alpha"><span class="proj-ico proj-c0"><svg>F</svg></span><span>Alpha</span></span>'), "project chip");
-win.hashchange();
-assert(dlg.open, "the same page keeps it");
-pickKind("claude");
-await enter();
-assert($("#nc-project").value === "p1" && $("#nc-cwd").value === "~/app", "filed under the page's project");
-projLaunchOpen({});
-location.hash = "#/calico";
-win.hashchange();
-assert(!dlg.open, "another route closes the picker");
-
-// A sidebar project row's ＋ (07f), over any page: that row's project, not the open page's; the pick refiles the
-// agent's unsent draft there, nothing starts. Uncategorized by its tree id; the plain ＋ still presets none.
-drafts.set("\nclaude", "还没发");
+// Each ＋ has its own unsent draft: a project page's button (the open page's), a sidebar row's over any page, uncategorized
+// by its tree id. The plain ＋ goes back to the one last open; nothing written gives way.
+projLaunchReset();
+const leave = () => { view = "projects"; projUI.at = "p1"; location.hash = "#/projects/p1"; ncSyncScope(); };
+const at = async (...args) => { leave(); projLaunchOpen(...args); await enter(); return ncDraft().project + "|" + $("#nc-cwd").value + "|" + $("#nc-input").value; };
 const n1 = starts();
-view = "projects"; projUI.at = "p1"; location.hash = "#/projects/p1";
-projLaunchOpen(null, "p0");
-assert(dlg.innerHTML.includes('<span class="pl-project" title="Zero"><span class="proj-ico proj-c1"><svg>F</svg></span><span>Zero</span></span>') && !dlg.innerHTML.includes("Alpha"), "the row's project chip");
-pickKind("claude");
-assert(location.hash === "#/new" && starts() === n1, "its blank chat, nothing started");
-await enter();
-assert($("#nc-project").value === "p0" && $("#nc-cwd").value === "~/a" && drafts.get("\nclaude") === "还没发", "filed under the row's project, the draft kept");
-projLaunchOpen(null, PROJ_INBOX);
-assert(dlg.innerHTML.includes('<span class="pl-project" title="未归类"><span class="proj-ico"><svg>I</svg></span><span>未归类</span></span>'), "uncategorized chip");
-pickKind("claude");
-assert(view === "new" && $("#nc-project").value === "" && starts() === n1, "the open draft moves to uncategorized");
-projLaunchOpen(null, "p1");
-projLaunchOpen();
-assert(!dlg.innerHTML.includes("pl-project"), "the plain ＋ presets none");
-pickKind("claude");
-assert($("#nc-project").value === "", "and keeps the draft's");
-drafts.delete("\nclaude");
+assert(await at({}) === "p1|~/app|", "filed under the page's project, in its folder");
+const empty = ncDraft();
+assert(await at(null, "p0") === "p0|~/a|" && ncDraft() !== empty && ncDrafts.size === 1, "a row's own; the empty one gave way");
+$("#nc-input").value = "给 Zero 的";
+assert(await at(null, "p1") === "p1|~/app|" && ncDrafts.size === 2, "another project: another draft");
+$("#nc-input").value = "给 Alpha 的";
+assert(await at(null, "p0") === "p0|~/a|给 Zero 的", "back to that project's");
+assert(await at() === "p0|~/a|给 Zero 的", "the plain ＋: the one last open");
+assert(await at(null, PROJ_INBOX) === "||" && ncDrafts.size === 3, "uncategorized has none: a new one");
+assert(await at() === "p0|~/a|给 Zero 的" && ncDrafts.size === 2 && starts() === n1, "it gave way too, nothing started");
+$("#nc-input").value = "";
+change("nc-project", "p1");
+await tick();
+assert(ncDraft().project === "p1" && $("#nc-input").value === "给 Alpha 的" && ncDrafts.size === 1, "an empty draft moved to a project that has one goes to it");
+await at(null, "p0");
+$("#nc-input").value = "又给 Zero 的";
+change("nc-project", "p1");
+assert(ncDraft().project === "p0" && $("#nc-project").value === "p0" && calls.toasts.at(-1).msg === "Alpha · 有未发送的草稿" && ncDrafts.size === 2, "one with words stays: never two out of each other's sight");
+change("nc-project", "");
+assert(ncDraft().project === "" && $("#nc-input").value === "又给 Zero 的", "elsewhere it goes");
+
+// Settling on another computer while its catalog is slow: the page says where at once, with the project's folder there, and a
+// message sent before it lands goes just there. Sent, or a folder picked, before the computer is settled: it stays on its own.
+projLaunchReset();
+const kept0 = prefsReply.models, atStudio = [{ machine: "studio", kind: "codex", at: "9" }];
+prefsReply.models = atStudio;
+let slow = catalogGate = deferred();
+assert(await at(null, "p1") === "p1|/w/app|" && $("#nc-machine").value === "studio" && $("#nc-run").innerHTML.includes("<g>codex</g>") && !ncDraft().inited, "where it goes shows first");
+p = submit("去 Studio");
+await tick();
+assert(!pending.length || !/new$/.test(pending.at(-1).path), "held");
+slow.resolve();
+catalogGate = null;
+await tick();
+let sentTo = pending.pop();
+assert(sentTo.opts.body.machine === "studio" && sentTo.opts.body.cwd === "/w/app" && sentTo.opts.body.kind === "codex", "there, in the folder it showed");
+sentTo.rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
+await p;
+projLaunchReset();
+prefsReply.models = [{ machine: "studio", kind: "my-other", at: "9" }, ...atStudio];
+await at(null, "p1");
+assert(ncDraft().kind === "" && pluginLoads.at(-1).m === "studio", "asking that computer for its plugins");
+const upTo = bound.machine();
+p = submit("先发了");
+await tick();
+pluginLoads.at(-1).res();
+await tick();
+assert(calls.early.at(-1).body.machine === upTo && upTo === "" && calls.early.at(-1).body.cwd === "/u/me/app" && calls.early.at(-1).body.kind === "claude", "sent: where its files went, in the folder it showed");
+pending.pop().res({ pane_id: "w20:p1", starting: true });
+await p;
+await at(null, "p1");
+change("nc-cwd", "~/mine");
+pluginLoads.at(-1).res();
+await tick();
+assert(ncDraft().machine === "" && $("#nc-cwd").value === "~/mine", "a folder picked here keeps it here");
+prefsReply.models = kept0;
+
+// Refused while another draft is open: its toast is the way back to it.
+projLaunchReset();
+await at(null, "p1");
+p = submit("被拒的");
+await tick();
+const refused = ncDraft();
+await at(null, "p1");
+$("#nc-input").value = "后写的";
+pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
+await p;
+assert($("#nc-input").value === "后写的" && calls.toasts.at(-1).msg === "不行" && calls.toasts.at(-1).opts.action.label === "编辑并重试", "said so");
+calls.toasts.at(-1).opts.action.run();
+assert(ncDraft() === refused && !refused.busy, "and back");
+
+// A computer that came on since the draft began: its actions are asked for. Another Magpie's agent is that computer's
+// Claude Code there. None to start when it opened, one since: it starts with that.
+projLaunchReset();
+const lateActions = prefsReply.actions.studio;
+delete prefsReply.actions.studio;
+await at(null, "p1");
+$("#nc-input").value = "等它上线";
+prefsReply.actions.studio = { ...lateActions, claude: { model: true, permissions: ["plan"] } };
+prefsReply.engines = [{ id: "claude-box", label: "Claude Code · Box" }];
+ncEngines = prefsReply.engines;
+state.machines[1].agents.push("claude");
+run({ runAgent: "claude-box" });
+await tick();
+assert(ncDraft().kind === "claude-box", "through another Magpie");
+change("nc-machine", "studio");
+await tick();
+assert(ncDraft().kind === "claude" && !$("#nc-perm").hidden && $("#nc-perm").innerHTML.includes('value="plan"'), "Claude Code there, its modes offered");
+change("nc-machine", "");
+await tick();
+assert(ncDraft().kind === "claude-box", "and through that Magpie again here");
+state.machines[1].agents.pop();
+delete prefsReply.engines;
+ncEngines = [];
+prefsReply.actions.studio = lateActions;
+projLaunchReset();
+const agents0 = state.machines[0].agents;
+state.machines[0].agents = [];
+await at(null, "p0");
+while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+$("#nc-input").value = "等 Agent";
+state.machines[0].agents = agents0;
+projUI.onRepaint();
+await tick();
+assert(ncDraft().kind === "codex" && $("#nc-input").value === "等 Agent", "it found the last one used");
+// The same, on a computer that was off when it opened: what that one starts with is asked for too, and an open folder
+// picker does not stay on this one's folders.
+projLaunchReset();
+state.machines[0].agents = [];
+projMachines = () => allMachines().slice(0, 1);
+delete prefsReply.actions.studio;
+await at(null, "");
+while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+$("#nc-input").value = "等 Studio";
+projMachines = allMachines;
+prefsReply.actions.studio = lateActions;
+let shutDirs = 0;
+$("#nc-cwd")._dir = { close: () => shutDirs++ };
+projUI.onRepaint();
+while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+delete $("#nc-cwd")._dir;
+assert(picks() === "studio|codex|||" && ncDraft().acts.model && shutDirs === 1, "there, with its own choices");
+state.machines[0].agents = agents0;
 
 // A quote brought along (projLaunchOpen(true, project, { text, machine })): refused with nothing opened while
 // its project is gone (never the open page's instead) or the file's computer is off (never another one).
+projLaunchReset();
 const q1 = "引用 A：~/app/main.go@v1", q2 = "引用 B：https://x.test/doc";
-const leave = () => { view = "projects"; location.hash = "#/projects/p1"; ncSyncScope(); };
 const n2 = starts(), toastsAt = calls.toasts.length;
 leave();
 projLaunchOpen(true, "p9", { text: q1, machine: "" });
 projLaunchOpen(true, "", { text: q1, machine: "" });
-assert(!dlg.open && calls.toasts.slice(toastsAt).map((x) => x.msg + x.kind).join() === "这个项目已不存在attn,这个项目已不存在attn", "a gone project: refused");
+assert(view === "projects" && !ncDrafts.size && calls.toasts.slice(toastsAt).map((x) => x.msg + x.kind).join() === "这个项目已不存在attn,这个项目已不存在attn", "a gone project: refused");
 projLaunchOpen(true, "p1", { text: q1, machine: "old" });
-assert(!dlg.open && calls.toasts.at(-1).msg === "Old 现在不在线，连上后才能继续。", "the file's computer off: refused");
-// A file's computer is the only choice; the quote goes into that draft once the agent is picked, nothing starts.
-projLaunchOpen(true, "p1", { text: q1, machine: "studio" });
-h = dlg.innerHTML;
-assert(dlg.open && h.includes('title="Alpha"') && !h.includes('name="pl-machine"') && h.includes('data-pl-kind="codex"') && !h.includes('data-pl-kind="claude"'), "only the file's computer");
-pickKind("codex");
-await enter();
-assert(bound.opts.scope() === "studio\ncodex" && $("#nc-input").value === q1 + "\n" && $("#nc-input").selectionStart === q1.length + 1 && $("#nc-project").value === "p1" && starts() === n2, "in that draft, filed there, nothing started");
-// The same quote again: not added twice.
-leave();
-projLaunchOpen(true, "p1", { text: q1, machine: "studio" });
-pickKind("codex");
-await enter();
-assert($("#nc-input").value === q1 + "\n", "no second copy");
+assert(!ncDrafts.size && calls.toasts.at(-1).msg === "Old 现在不在线，连上后才能继续。", "the file's computer off: refused");
+// It goes into that project's draft, on the file's computer, nothing started; the same quote again is not added twice.
+assert(await at(true, "p1", { text: q1, machine: "studio" }) === "p1|/w/app|" + q1 + "\n" && picks() === "studio|codex|||" && $("#nc-input").selectionStart === q1.length + 1 && starts() === n2, "on that computer, with the agent last used there");
+assert(await at(true, "p1", { text: q1, machine: "studio" }) === "p1|/w/app|" + q1 + "\n", "no second copy");
 // A line that merely starts with it is not the same quote.
 $("#nc-input").value = q1 + "2";
-leave();
-projLaunchOpen(true, "p1", { text: q1, machine: "studio" });
-pickKind("codex");
-await enter();
-assert($("#nc-input").value === q1 + "2\n" + q1, "a partial match still takes the quote");
-
-// A link keeps the picker's computer choice; another project's draft with something in it stays as it is,
-// and the quote takes a draft of its own for this project.
-leave();
-pickOn("", "claude");
-await enter();
-$("#nc-input").value = "未归类的草稿";
-leave();
-projLaunchOpen(true, "p1", { text: q2, machine: null });
-h = dlg.innerHTML;
-assert(h.includes('value="" checked><span>mbp</span>') && h.includes('value="studio"><span>Studio</span>'), "a link: any computer, the last choice kept");
-pickKind("claude");
-await enter();
-assert(bound.opts.scope() === "\nclaude\n1" && $("#nc-input").value === q2 + "\n" && $("#nc-project").value === "p1", "a draft of its own");
-assert(ncDrafts.get("\nclaude").project === "" && drafts.get("\nclaude") === "未归类的草稿", "the other project's draft neither refiled nor mixed");
-// Cancelled, the quote goes nowhere; each draft opens again from its own project.
-leave();
-projLaunchOpen(true, "p1", { text: q1, machine: "" });
-dlg.on.click({ target: { closest: (s) => (s === "[data-pl-close]" ? {} : null) } });
-projLaunchOpen();
-pickKind("claude");
-await enter();
-assert(!dlg.open && bound.opts.scope() === "\nclaude" && $("#nc-input").value === "未归类的草稿", "cancelled: nothing carried, the plain ＋ opens its own");
-leave();
-projLaunchOpen(null, "p1");
-pickKind("claude");
-await enter();
-assert(bound.opts.scope() === "\nclaude\n1" && $("#nc-input").value === q2 + "\n" && ncDrafts.get("\nclaude").project === "", "the project's ＋ finds its draft, the other stays put");
-// Refiled by hand onto the project whose draft here holds something: said so, the choice goes back.
-change("nc-project", "");
-assert(calls.toasts.at(-1).msg === "未归类 · 有未发送的草稿" && $("#nc-project").value === "p1" && ncDraft().project === "p1" && drafts.get("\nclaude") === "未归类的草稿", "never two drafts for one project");
-// Into a draft with text: at its end on a line of its own; the selection stays.
+assert((await at(true, "p1", { text: q1, machine: "studio" })).endsWith(q1 + "2\n" + q1), "a partial match still takes the quote");
+// A link goes along wherever the draft is; a file on another computer takes the draft there, and says so.
 $("#nc-input").value = q2 + "\n为什么？";
 $("#nc-input").setSelectionRange(3, 5);
-leave();
-projLaunchOpen(true, "p1", { text: q1, machine: "" });
-assert(dlg.innerHTML.includes('<b>Claude Code</b><small class="is-draft">'), "the picker shows that draft");
-pickKind("claude");
-await enter();
-assert($("#nc-input").value === q2 + "\n为什么？\n" + q1 && $("#nc-input").selectionStart === 3 && $("#nc-input").selectionEnd === 5 && starts() === n2, "appended, selection kept, nothing sent");
-// The same project's draft being sent takes no quote: said so, nothing opened, asked for or started.
+assert((await at(true, "p1", { text: q2, machine: null })).endsWith(q2 + "\n为什么？") && ncDraft().machine === "studio", "a link: any computer");
+const said = calls.toasts.length;
+assert(await at(true, "p1", { text: q1, machine: "" }) === "p1|~/app|" + q2 + "\n为什么？\n" + q1 && ncDraft().machine === "" && $("#nc-input").selectionStart === 3 && $("#nc-input").selectionEnd === 5, "appended, selection kept, its folder here");
+assert(calls.toasts.length === said + 1 && calls.toasts.at(-1).msg === "已换到 mbp，引用的文件在那台电脑上" && starts() === n2, "said so, nothing sent");
+// Another project's draft is neither refiled nor mixed. The one being sent takes no quote: a new one does.
+assert(await at(true, "p0", { text: q2, machine: null }) === "p0|~/a|" + q2 + "\n" && ncDrafts.size === 2, "a draft of its own");
+await at(null, "p1");
 p = submit("发出去");
 await tick();
-leave();
-projLaunchOpen(true, "p1", { text: q2, machine: "" }); // the picker asks for this computer's engines
-const nd0 = ncDrafts.size, a0 = calls.api.length;
-pickKind("claude");
-assert(!dlg.open && view === "projects" && ncDrafts.size === nd0 && calls.api.length === a0 && calls.toasts.at(-1).msg === "Alpha · 发送中" && starts() === n2 + 1, "refused while it is sent");
+const sending = ncDraft();
+assert((await at(true, "p1", { text: q2, machine: "" })) === "p1|~/app|" + q2 + "\n" && ncDraft() !== sending && sending.busy && !sending.carry, "a new one beside the one being sent");
 pending.pop().rej(Object.assign(new Error("不行"), { status: 409, data: { error: "不行" } }));
 await p;
-projLaunchOpen(null, "p1");
-pickKind("claude");
-await enter();
-assert(bound.opts.scope() === "\nclaude\n1" && !ncDraft().busy, "refused there, it is still that project's one draft");
-// An empty draft there gives way; the plain ＋ then finds this one.
-drafts.set("\nclaude", "");
-change("nc-project", "");
-assert(ncDraft().project === "" && !ncDrafts.has("\nclaude"), "the empty one gave way");
-leave();
-projLaunchOpen();
-pickKind("claude");
-await enter();
-assert(bound.opts.scope() === "\nclaude\n1", "the plain ＋ finds it");
-await $("#nc-discard").on.click();
-assert(!ncDrafts.has("\nclaude\n1") && ncDrafts.has("studio\ncodex"), "discarded alone");
-// The project gone while picking: refused, no draft.
-leave();
-projUI.list.push({ id: "p2", name: "Beta", directories: [] });
-projLaunchOpen(true, "p2", { text: q1, machine: "" });
-projUI.list.pop();
-const nd = ncDrafts.size;
-pickKind("claude");
-assert(!dlg.open && view === "projects" && ncDrafts.size === nd && calls.toasts.at(-1).msg === "这个项目已不存在" && starts() === n2 + 1, "gone while picking: refused");
-pickOn("", "claude");
-await enter();
+assert(!sending.busy && ncDrafts.size === 3, "refused, it is unsent again");
 
-// A task's brief to edit first (12f's editTask: no project): the agent's draft takes it, unless that one is being
-// sent and goes once it starts. Then it has one of its own, which the next brief finds, and the one sent stays as it was.
-const brief = "修测试\n\n修 parser_test", sentOff = ncDraft(), n3 = starts();
-assert(ncFind("", "claude", null, true) === "\nclaude", "the agent's own draft while it is not being sent");
+// A task's brief to edit first (12f's editTask: its computer and Claude Code): that agent's unsent draft takes it, never
+// one with another agent or one being sent.
+projLaunchReset();
+pickOn("", "codex");
+await enter();
+$("#nc-input").value = "给 Codex 的";
+const brief = "修测试\n\n修 parser_test", n3 = starts(), task = (carry) => ncStart(null, { machine: "", kind: "claude", carry });
+leave();
+task(brief);
+await enter();
+assert(picks() === "|claude|opus|high|" && $("#nc-input").value === brief + "\n" && ncDrafts.size === 2, "a draft of its own, with that agent");
+leave();
+task("第二个任务");
+await enter();
+assert($("#nc-input").value === brief + "\n第二个任务" && ncDrafts.size === 2, "the next brief joins it");
 p = submit("先发这个");
 await tick();
+const sentOff = ncDraft();
 leave();
-ncStart("", "claude", null, brief);
+task(brief);
 await enter();
-const briefKey = nc.key;
-assert(briefKey !== "\nclaude" && !ncDraft().busy && $("#nc-input").value === brief + "\n", "a draft of its own, the brief in it");
-assert(ncDrafts.get("\nclaude") === sentOff && sentOff.busy && !sentOff.carry && starts() === n3 + 1, "the one being sent as it was");
-leave();
-ncStart("", "claude", null, "第二个任务");
-await enter();
-assert(nc.key === briefKey && $("#nc-input").value === brief + "\n第二个任务", "the next brief joins the one not being sent");
-assert(ncFind("", "claude", null, false) === "\nclaude", "the plain ＋ still goes back to the one being sent");
+assert(ncDraft() !== sentOff && $("#nc-input").value === brief + "\n" && sentOff.busy && !sentOff.carry && starts() === n3 + 1, "the one being sent as it was");
 pending.pop().res({ pane_id: "w7:p1", starting: true });
 await p;
-assert(!ncDrafts.has("\nclaude") && nc.key === briefKey && $("#nc-input").value === brief + "\n第二个任务", "started: the brief is still there to edit");
+assert(![...ncDrafts.values()].includes(sentOff) && $("#nc-input").value === brief + "\n", "started: the brief is still there to edit");
 
-// Sign-out: the picker closes and every draft goes.
+// Sign-out: every draft goes; the page waits for what comes after it.
 projUI.gen++;
+openRuns();
 projLaunchReset();
 await tick();
-assert(!dlg.open && $("#nc-main").cls.has("is-empty") && !ncHasDraft(), "nothing left");
+assert(!runs.open && $("#nc-main").cls.has("is-empty") && !ncHasDraft() && !ncDrafts.size, "nothing left");
+projUI.onRepaint();
+assert(!ncDraft(), "nor made while signed out");
+prefsReply.models.shift();
 
 // The POST went out but its response never arrived. A mobile resume while
 // the POST is still hanging may only check the original operation.
@@ -1025,7 +1129,7 @@ for (const delivery of ["written", "confirmed", "held", "rejected"]) {
   else if (delivery === "rejected") {
     editRetry();
     assert($("#nc-input").value === "核对历史", "a refusal without a route restores the draft");
-  } else assert(!ncDraft() && calls.toasts.at(-1).msg === "首条消息已提交，暂时找不到会话记录", "no resend offered for a conclusive receipt without a route");
+  } else assert(!ncHolds(nc.key) && !ncDraft().busy && calls.toasts.at(-1).msg === "首条消息已提交，暂时找不到会话记录", "no resend offered for a conclusive receipt without a route");
 }
 
 // A transcript can beat the second NDJSON line. Only the same run's
@@ -1068,6 +1172,41 @@ assert(ncPending.has(sidOp) && !visible.gone, "another conversation or a follow-
 ncReadFirst(row.pane_id,row,[line]);
 assert(!ncPending.has(sidOp) && visible.gone && !sessionStorage[NC_STORED+sidOp], "remove the obsolete restore offer along with the record");
 `
+
+// A draft moved to another computer (20's _rehome): each file goes up again there, whatever became of it here, one still
+// being read once it is; one known by its path alone says it is elsewhere until the draft comes back.
+func TestDraftFilesFollowComputer(t *testing.T) {
+	t.Parallel()
+	script := `
+const eq = (a, b, why) => { a = JSON.stringify(a); b = JSON.stringify(b); if (a !== b) throw new Error(why + ": " + a); };
+const tx = (k, zh) => zh, form = {}, ups = [];
+let to = "", fileChipSeq = 0, draws = 0;
+const machine = () => to, draw = () => { draws++; };
+const uploadEntry = async (f, m) => { f.uploading = true; ups.push(f.name + ">" + m); }, trackUpload = (f, job) => job;
+` + cutJS(t, "20-input-menus-boot.js", "    form._rehome = ", "    // Edit the list in place: a pending paste") + `
+let aborted = 0;
+const up = { id: "a", name: "up", target: "", blob: {}, path: "/hub/up" }, going = { id: "b", name: "going", target: "", blob: {}, uploading: true, abort: { abort: () => aborted++ } };
+const bad = { id: "c", name: "bad", target: "", blob: {}, err: "x", retryable: true }, reading = { id: "d", name: "reading", target: "", blob: null, path: "" }, sent = { id: "e", name: "sent", path: "/hub/sent" };
+form._files = [up, going, bad, reading, sent];
+const list = form._files;
+form._rehome();
+eq([ups.length, draws], [0, 0], "nothing to move");
+to = "studio";
+form._rehome("");
+eq(ups, ["up>studio", "going>studio", "bad>studio"], "up again there");
+eq([up.removed, going.removed, aborted, form._files === list], [true, true, 1, true], "the old uploads end, the list is the same one");
+eq(list.map((f) => [f.name, f.target, f.path, !!f.err]), [["up", "studio", "", false], ["going", "studio", "", false], ["bad", "studio", "", false], ["reading", "studio", "", false], ["sent", "", "/hub/sent", true]], "one by its path stays, and says so");
+form._rehome("");
+eq([ups.length, draws], [3, 1], "once");
+to = "";
+form._rehome("");
+eq([ups.slice(3), list[4].err, list[4].path], [["up>", "going>", "bad>"], "", "/hub/sent"], "back again");
+process.stdout.write("ok");
+`
+	if out, err := runNodeScriptOutput(t, "", script); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("draft files: %v\n%s", err, out)
+	}
+}
 
 // The folder picker (00): ~ is only this computer's home once that is known, so a shown path names one place;
 // browsing only looks, and the field takes a folder when one is picked, Enter as the footer would once browsed.

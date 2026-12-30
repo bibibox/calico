@@ -369,7 +369,7 @@
     if (view === "projects" && projUI.at === id && projSideHas(id)) projSideTabNow(tab);
     else projSideGo(id, tab);
   }
-  // ＋: 07g's new-session picker set to this project (PROJ_INBOX: uncategorized).
+  // ＋: 07g's blank chat, filed under this project (PROJ_INBOX: uncategorized).
   function projSideNew(id) {
     if (typeof projLaunchOpen === "function") projLaunchOpen(null, id);
   }

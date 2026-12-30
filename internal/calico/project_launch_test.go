@@ -392,12 +392,34 @@ func TestProjectLaunchLocal(t *testing.T) {
 		Permissions json.RawMessage `json:"permissions"` // each agent's modes are its actions' alone
 	}
 	if err := json.Unmarshal(raw, &prefs); err != nil || resp.StatusCode != http.StatusOK || len(prefs.Models) != 3 ||
-		!slices.Contains(prefs.Models, launchModel{"", "claude", "", ""}) || !slices.Contains(prefs.Models, launchModel{"", "agy", "", ""}) ||
-		!slices.Contains(prefs.Models, launchModel{"", "codex", "gpt-5.2", "high"}) || prefs.Permissions != nil ||
+		!hasLaunchModel(prefs.Models, "", "claude", "", "") || !hasLaunchModel(prefs.Models, "", "agy", "", "") ||
+		!hasLaunchModel(prefs.Models, "", "codex", "gpt-5.2", "high") || prefs.Permissions != nil ||
 		!slices.Equal(prefs.Actions[""]["claude"].Permissions, []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"}) ||
 		!slices.Equal(prefs.Actions[""]["agy"].Permissions, []string{"request-review", "auto", "bypass"}) {
 		t.Fatalf("launch prefs = %d %s", resp.StatusCode, raw)
 	}
+
+	// The page starts with the agent used last: first here. One kept before the time was goes after them all.
+	for kind, v := range map[string]string{"agy": `["gemini",""]`, "claude": `["","","1700000000001"]`, "codex": `["gpt","low","1700000000000"]`} {
+		if _, err := db.Exec(`UPDATE kv SET v=? WHERE k=?`, v, launchModelPrefix+"\n"+kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []launchModel{{"", "claude", "", "", "1700000000001"}, {"", "codex", "gpt", "low", "1700000000000"}, {"", "agy", "gemini", "", ""}}
+	if got, err := loadLaunchModels(db); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("last used first: %v %v", got, err)
+	}
+	if err := rememberLaunchModel(db, "", "agy", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := loadLaunchModels(db); len(got) != 3 || got[0].Kind != "agy" || got[0].At == "" {
+		t.Fatalf("used again: %v", got)
+	}
+}
+
+// Whether models has that pick, at any time.
+func hasLaunchModel(models []launchModel, machine, kind, model, effort string) bool {
+	return slices.ContainsFunc(models, func(m launchModel) bool { return m.At != "" && m == launchModel{machine, kind, model, effort, m.At} })
 }
 
 // A node's own launchAgent takes a mode only from the whitelist, for a fresh
@@ -632,7 +654,7 @@ func TestProjectLaunchOnNode(t *testing.T) {
 		sent["kind"] != "my-acp" || recorded(sent["name"].(string)) != (row{join("w4:p1", "mac"), "my-acp", "mac", app, "", one.ID, false}) {
 		t.Fatalf("unsent launch = %d %v; node got %v", code, res, sent)
 	}
-	if models, err := loadLaunchModels(db); err != nil || !slices.Equal(models, []launchModel{{"mac", "agy", "gemini-x", ""}}) {
+	if models, err := loadLaunchModels(db); err != nil || len(models) != 1 || !hasLaunchModel(models, "mac", "agy", "gemini-x", "") {
 		t.Fatalf("remembered %v %v", models, err)
 	}
 

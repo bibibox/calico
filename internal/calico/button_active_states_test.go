@@ -187,7 +187,7 @@ const requiredTokens = [
   }
 
   // 2.5 Effort / chips / segmented / switches / days: zero double borders & shadows
-  assert.equal(cssBlock(src, '.chp-pop .eff-opt[aria-pressed="true"]').includes("var(--st-tint-strong)"), true, label + " .eff-opt pressed must use --st-tint-strong");
+  assert.equal(cssBlock(src, ':is(.chp-pop, .nc-runs) .eff-opt[aria-pressed="true"]').includes("var(--st-tint-strong)"), true, label + " .eff-opt pressed must use --st-tint-strong");
   assert.equal(cssBlock(src, ".seg button.on").includes("var(--st-tint-strong)") && cssBlock(src, ".seg button.on").includes("box-shadow: none"), true, label + " .seg button.on must drop shadow");
   assert.equal(cssBlock(src, '.ready-model-chip[aria-checked="true"]').includes("var(--st-tint-strong)") && cssBlock(src, '.ready-model-chip[aria-checked="true"]').includes("box-shadow: none"), true, label + " .ready-model-chip checked must drop shadow");
   assert.equal(cssBlock(src, '.model-chip[aria-pressed="true"]').includes("var(--st-tint-strong)") && cssBlock(src, '.model-chip[aria-pressed="true"]').includes("box-shadow: none"), true, label + " .model-chip pressed must drop shadow");

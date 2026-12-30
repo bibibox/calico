@@ -224,7 +224,7 @@ func TestMagpieEngineLaunch(t *testing.T) {
 	if err := h.srv.sup.db.QueryRow(`SELECT kind FROM project_launches`).Scan(&kind); err != nil || kind != "claude" {
 		t.Fatalf("recorded as %q %v", kind, err)
 	}
-	if models, _ := loadLaunchModels(h.srv.sup.db); !slices.Contains(models, launchModel{"", engine, sol, ""}) {
+	if models, _ := loadLaunchModels(h.srv.sup.db); !hasLaunchModel(models, "", engine, sol, "") {
 		t.Fatalf("remembered %v", models)
 	}
 	body := withLaunch(projectLaunchBody("", engine, "", "", "~"), "model", "claude/opus", "prompt", "hi")

@@ -31,7 +31,7 @@ const i18nSrc = fs.readFileSync(path.resolve("web/i18n.js"), "utf8");
     ".item:hover .glyph, .item.active .glyph { color: var(--fg-2); }",
     ".item:hover .glyph svg, .item.active .glyph svg { opacity: 1; }",
     ".side.is-plan-a #recent-list .glyph svg { width: 14px; height: 14px; }",
-    ".pl-icon svg, .pl-icon img { display: block; width: 18px; height: 18px; }",
+    ".nc-rail :is(svg, img) { display: block; width: 19px; height: 19px; }",
     ".pick .pi svg, .pick-pop .pi svg { width: 15px; height: 15px; display: block; }",
     ".chp-eng-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; color: currentColor; }",
     ".engine-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; color: var(--fg-2); }",
@@ -40,13 +40,11 @@ const i18nSrc = fs.readFileSync(path.resolve("web/i18n.js"), "utf8");
   }
 }
 
-// 2) The new-session picker draws its agent icons from engineGlyph (Magpie engines Claude Code's, plugins from pluginGlyph), never inline SVGs
+// 2) A new session's agents draw their icons from engineGlyph (Magpie engines Claude Code's, plugins from pluginGlyph), never inline SVGs
 {
-  const name = "web/index.html", html = htmlSrc;
-  const dlg = html.match(/<dialog[^>]*id="proj-launch"[^>]*><\/dialog>/);
-  assert.ok(dlg, name + " must keep #proj-launch empty for 07g to fill");
-  assert.ok(appSrc.includes("const ncGlyph = (kind, machine) => (kind in NC_KINDS ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph(\"claude\") : pluginGlyph("), "web/app.js picker icons must come from engineGlyph / pluginGlyph");
-  assert.ok(appSrc.includes('<span class="pl-icon">${ncGlyph(a.kind, projLn.machine)}</span>'), "web/app.js picker cards must use ncGlyph");
+  assert.ok(/<div[^>]*id="nc-runs"[^>]*><\/div>/.test(htmlSrc), "web/index.html must keep #nc-runs empty for 07g to fill");
+  assert.ok(appSrc.includes("const ncGlyph = (kind, machine) => (NC_KINDS.includes(kind) ? engineGlyph(kind) : ncEngine(machine, kind) ? engineGlyph(\"claude\") : pluginGlyph("), "web/app.js new-session icons must come from engineGlyph / pluginGlyph");
+  assert.ok(appSrc.includes('">${ncGlyph(k, machine)}</button>'), "web/app.js agent buttons must use ncGlyph");
 }
 
 // 3) Bilingual i18n keys for worker.todoStepRatio

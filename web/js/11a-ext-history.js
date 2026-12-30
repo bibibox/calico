@@ -2535,7 +2535,7 @@
     e.preventDefault();
     e.stopPropagation();
     drawerShell().closeSidebarOverlay();
-    projLaunchOpen(); // 07g: pick a computer and an agent, then a blank chat
+    projLaunchOpen(); // 07g: a blank chat
   });
   $("#recent-list").addEventListener("click", (ev) => {
     if (ev.target.closest("[data-act=older-tasks]")) {

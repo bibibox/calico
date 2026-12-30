@@ -1403,6 +1403,7 @@
           blob: null,
           mime: primaryMime,
           machine: "",
+          target,
           path: "",
           err: "",
           errTag: "",
@@ -1461,7 +1462,7 @@
             try { f.thumb = URL.createObjectURL(f.blob); } catch { f.thumb = ""; }
           }
           draw();
-          await uploadEntry(f, target);
+          await uploadEntry(f, f.target);
         })(), primary?.blob || primary);
         list.push(f);
       }
@@ -1575,6 +1576,28 @@
       e.preventDefault();
       addEntries(buildTransferEntries(rawFiles, htmlImgs, "drop"), "drop");
     });
+    // The draft goes to another computer now: its files go up again there. One known by its path alone (sent before) is on
+    // the computer it went to, from; it can't, and says so until the draft is back.
+    form._rehome = (from = machine()) => {
+      const to = machine(), n = form._files.length;
+      let moved = false;
+      for (let i = 0; i < n; i++) {
+        const f = form._files[i];
+        if ((f.target ??= from) === to ? !f.away : f.away) continue;
+        moved = true;
+        if (!f.blob && !f.path) { f.target = to; continue; } // still being read: it goes there once it is
+        if (!f.blob) {
+          f.away = f.target !== to;
+          f.err = f.away ? tx("up.otherMachine", "这个文件在另一台电脑上，请移除后重新添加") : "";
+          continue;
+        }
+        const next = form._files[i] = { ...f, id: "fi" + (++fileChipSeq), target: to, machine: "", path: "", err: "", errTag: "", retryable: false, abort: null };
+        f.removed = true;
+        try { f.abort?.abort(); } catch {}
+        next.done = trackUpload(next, uploadEntry(next, to));
+      }
+      if (moved) draw();
+    };
     // Edit the list in place: a pending paste holds on to it.
     form._takeFiles = () => { const taken = form._files.splice(0); draw(); return taken; };
     form._restoreFiles = (files) => { if (!files?.length) return; form._files.unshift(...files); draw(); };
@@ -2193,6 +2216,7 @@
     return {
       putBack: (key, text, files, batch) => { putBack(key, text, files, batch); syncBtn(); },
       notes: form._notes,
+      rehome: (from) => form._rehome?.(from),
       comment(note, selection) {
         const key = shown;
         editReplyNote(note, selection, (updated, sendNow) => {
@@ -2712,13 +2736,19 @@
 
   // ───────────────────────────── launching an agent (the new-session picker: 07g)
   // A launch's model choices from an agent's catalog: "" is its own default (named when known).
-  function launchModelOptions(info) {
+  function launchModelChoices(info) {
     const def = defaultModelName(info);
-    return `<option value="" data-short="${esc(def ? tx("calico.defaultModelShort", "默认 · {name}", { name: def }) : tx("common.defaultModel", "默认模型"))}" data-sub="${esc(def ? tx("calico.nowModel", "现在是 {name}", { name: def }) : tx("calico.agentOwnSettingShort", "agent 自己的设置"))}">${esc(def ? tx("calico.defaultWithVal", "默认（{val}）", { val: def }) : tx("common.default", "默认"))}</option>` +
-      (info.models || []).map((m) => {
-        const disp = friendlyCatalogModelName(m) || m.id;
-        return `<option value="${esc(m.id)}" data-sub="${esc(disp && disp !== m.id ? m.id : "")}">${esc(disp)}</option>`;
-      }).join("");
+    return [{ id: "", name: def ? tx("calico.defaultWithVal", "默认（{val}）", { val: def }) : tx("common.default", "默认"),
+      short: def ? tx("calico.defaultModelShort", "默认 · {name}", { name: def }) : tx("common.defaultModel", "默认模型"),
+      sub: def ? tx("calico.nowModel", "现在是 {name}", { name: def }) : tx("calico.agentOwnSettingShort", "agent 自己的设置") },
+    ...(info.models || []).map((m) => {
+      const name = friendlyCatalogModelName(m) || m.id;
+      return { id: m.id, name, sub: name !== m.id ? m.id : "" };
+    })];
+  }
+  function launchModelOptions(info) {
+    return launchModelChoices(info).map((m) =>
+      `<option value="${esc(m.id)}"${m.short ? ` data-short="${esc(m.short)}"` : ""} data-sub="${esc(m.sub)}">${esc(m.name)}</option>`).join("");
   }
   // And its efforts for model ("" the default): none when it takes no effort of its own.
   function launchEffortOptions(info, kind, model) {

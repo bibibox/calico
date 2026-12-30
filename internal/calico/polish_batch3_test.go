@@ -454,20 +454,18 @@ const superHtml = getEl("#super-thread").innerHTML;
 assert.equal((superHtml.match(/class="day-sep"/g) || []).length, 1, "emits exactly 1 cross-day divider between yesterday and today");
 assert.ok(superHtml.includes('>今天</span>'), "cross-day divider renders centered 今天");
 
-// ─── Item 3: the new-session picker offers only installed agents ───
+// ─── Item 3: a new session offers only installed agents ───
 T.setState({
   ok: true,
   machines: [{ id: "", name: "hub", local: true, online: true, agents: ["claude", "codex"] }],
   agents: [],
   shells: [],
 });
+ctx.location.hash = "#/calico";
 T.projLaunchOpen();
-const picker = getEl("#proj-launch").innerHTML;
-assert.equal(getEl("#proj-launch").open, true, "the new-session picker opens");
-assert.ok(picker.includes('data-pl-kind="claude"') && picker.includes('data-pl-kind="codex"'), "installed agents are offered");
-assert.ok(!picker.includes('data-pl-kind="cursor"'), "uninstalled cursor is not offered");
+assert.equal(ctx.location.hash, "#/new", "＋ opens a new session's blank chat at once");
 assert.ok(T.builtinAgentOn("codex", "") && !T.builtinAgentOn("cursor", ""), "builtinAgentOn follows the computer's agents");
-getEl("#proj-launch").close();
+ctx.location.hash = "#/calico";
 
 // ─── Item 5: P0-A staging before steady-state (zero post-write layout read & zero .side.offsetWidth) & P0-B generation-guarded tail ───
 getEl("#v-calico").classList.add("has-notes");

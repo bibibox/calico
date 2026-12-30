@@ -471,7 +471,7 @@
   }
   // The brief as a draft on the new-session page, in this session's folder unless a draft there has its own.
   function editTask(v, t) {
-    ncStart(v.machine || "", "claude", null, [t.title, t.prompt, t.background].filter(Boolean).join("\n\n"));
+    ncStart(null, { machine: v.machine || "", kind: "claude", carry: [t.title, t.prompt, t.background].filter(Boolean).join("\n\n") });
     const d = ncDraft();
     if (d && !d.busy && v.cwd && !ncComposer?.hasDraft(nc.key)) Object.assign(d, { cwd: v.cwd, picked: true });
   }

@@ -29,7 +29,7 @@ assert.ok(appSrc.includes("effortsFor(info, kindKey, checkedId)"), "effort choic
 assert.ok(/chpPickEffort\(pickEff\.dataset\.pickEffort \|\| ""\)/.test(appSrc), "click delegation must route data-pick-effort to chpPickEffort");
 assert.ok(appSrc.includes("router_effort: next"), "effort save must POST router_effort through /api/super/settings");
 assert.ok(cssSrc.includes(".chp-pop .pop-sec-effort"), "effort section must have popover-scoped CSS");
-assert.ok(cssSrc.includes('.chp-pop .eff-opt[aria-pressed="true"]'), "selected effort pill must have a pressed style");
+assert.ok(cssSrc.includes(':is(.chp-pop, .nc-runs) .eff-opt[aria-pressed="true"]'), "selected effort pill must have a pressed style");
 
 // ─── 2. Runtime harness over the real bundled app ────────────────────
 function makeClassList() {

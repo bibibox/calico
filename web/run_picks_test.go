@@ -8,7 +8,7 @@ import "testing"
 func TestSwitchRun(t *testing.T) {
 	t.Parallel()
 	code := cutJS(t, "00-core-api-pickers.js", "  const MAGPIE_SOURCE_RE", "  function friendlyModelDisplay(") +
-		cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const projLaunchDlg") +
+		cutJS(t, "07g-project-launch.js", "  const NC_PERM = {", "  const NC_WARN_SVG") +
 		cutJS(t, "07g-project-launch.js", "  const launchPermText", "\n\n") +
 		"\n" + cutJS(t, "12-agent-view.js", "  const RUN_REST = [", "  // ───────────────────────────── one agent: streams")
 	out, err := runNodeScript(t, "", `

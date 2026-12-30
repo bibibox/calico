@@ -502,79 +502,66 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 .proj-dir-hint[data-tone="ok"] { color: var(--fg-2); }
 .proj-dir-hint[data-tone="warn"] { color: var(--warn, #c2410c); }
 
-/* New session picker (07g): computer pills when there are several, then agent cards that open its blank chat. */
-#proj-launch {
-  width: min(526px, calc(100vw - 32px));
-  border-color: var(--float-edge, var(--line)); background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg));
-  box-shadow: var(--float-shadow, var(--shadow-lg));
-}
-/* Calico only: lift inner hairlines (.pl-machine > span, .pl-kind) so they read on the dark float panel. */
-:root:not([data-coat]) #proj-launch { --line: var(--float-rule); }
-#proj-launch .sheet-head { gap: 10px; padding: 22px 24px 6px; }
-#proj-launch .sheet-head h3 { flex: none; white-space: nowrap; font-weight: 600; }
-.pl-project {
-  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 60%; height: 24px;
-  margin-right: auto; padding: 0 9px 0 7px; border-radius: 12px; background: var(--st-tint);
-  font-size: 12.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.pl-project > :not(.proj-ico) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pl-project .proj-ico { flex: none; width: 16px; height: 16px; }
-.pl-project .proj-ico svg { width: 14px; height: 14px; }
-#proj-launch .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 24px; padding-right: 24px; padding-bottom: 20px; overflow-y: auto; overscroll-behavior: contain; }
-#proj-launch .pl-field { display: block; min-width: 0; margin: 0; padding: 0; border: 0; }
-#proj-launch .pl-field + .pl-field { margin-top: 20px; }
-.pl-field > legend, label.pl-field > span { display: block; margin: 0 0 8px; padding: 0; font-size: 12.5px; font-weight: 550; color: var(--fg-2); }
-
-.pl-machines { display: flex; flex-wrap: wrap; gap: 6px; }
-.pl-machine { position: relative; cursor: pointer; }
-.pl-machine > input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.pl-machine > span {
-  display: inline-flex; align-items: center; height: 30px; max-width: 220px; padding: 0 12px; border: 1px solid var(--line); border-radius: 15px;
-  font-size: 13px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: border-color .12s, background-color .12s, color .12s;
-}
-.pl-machine:hover > span { border-color: color-mix(in srgb, var(--fg) 26%, transparent); }
-.pl-machine:has(:checked) > span { border-color: color-mix(in srgb, var(--fg) 60%, transparent); background: var(--st-tint); color: var(--fg); }
-.pl-machine:has(:focus-visible) > span { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; }
-
-.pl-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.pl-kind {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; column-gap: 10px;
-  min-height: 58px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent;
-  color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .12s, background-color .12s;
-}
-.pl-kind:hover { border-color: color-mix(in srgb, var(--fg) 26%, transparent); background: var(--bg-2); }
-.pl-kind:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; }
-.pl-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--st-tint); }
-.pl-icon svg, .pl-icon img { display: block; width: 18px; height: 18px; }
-.pl-kind > span:last-child { min-width: 0; }
-.pl-kind b, .pl-kind small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pl-kind b { font-size: 13.5px; font-weight: 600; }
-.pl-kind small { margin-top: 2px; font-size: 12px; color: var(--fg-2); }
-.pl-kind small.is-draft { color: var(--fg); font-weight: 500; }
-.pl-empty { margin: 0; font-size: 13px; color: var(--fg-2); }
-.pl-hint { margin: 16px 0 0; font-size: 13px; line-height: 1.6; color: var(--float-muted, var(--fg-2)); }
-
-/* A new session's blank chat (#/new): who it will be, a centered composer with the model, effort and
-   permission chips in its bar, then the project, folder and branch it starts with. */
-#v-new .d-head { min-height: 52px; flex: none; }
-#v-new .d-head .d-name { font-size: 13.5px; font-weight: 500; }
+/* A new session's blank chat (#/new): a centered composer with its agent, model and permission in its bar, then the
+   computer, project, folder and branch it starts with on a line of their own. */
+#v-new > .back { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + 6px); left: max(8px, env(safe-area-inset-left)); margin: 0; }
 .nc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; padding: 24px 24px 14vh; }
 .nc-main { width: min(var(--col), 100%); margin: auto; }
-.nc-who { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 22px; font-size: 13px; color: var(--fg-2); }
-.nc-who b { font-weight: 600; color: var(--fg); }
-.nc-ico { display: grid; place-items: center; width: 20px; height: 20px; }
-.nc-ico svg, .nc-ico img { display: block; width: 18px; height: 18px; }
-.nc-hero { margin: 8px 0 22px; text-align: center; font-size: 24px; font-weight: 600; letter-spacing: -.01em; color: var(--fg); }
-.nc-pick { display: block; margin: 0 auto; }
-.nc-main:not(.is-empty) .nc-pick, .nc-main.is-empty :is(.nc-composer, .nc-ctx, .nc-error) { display: none; }
+.nc-hero { margin: 0 0 22px; text-align: center; font-size: 24px; font-weight: 600; letter-spacing: -.01em; color: var(--fg); }
+.nc-main.is-empty :is(.nc-composer, .nc-ctx, .nc-error) { display: none; }
 #nc-composer { padding: 0; contain: none; }
 #nc-composer textarea { min-height: 76px; }
 #nc-composer .cbar { gap: 2px; }
 #nc-composer .cm-input .cm-editor { min-height: 76px; }
-.nc-ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 10px 6px 0; }
-.nc-ctx .dir-field { flex: 0 1 320px; min-width: 180px; }
-#nc-cwd { height: 28px; padding: 0 30px 0 10px; border-radius: 14px; border-color: transparent; background: transparent; font-size: 12.5px; color: var(--fg-2); }
+.nc-run-btn small { flex: none; color: var(--fg-3); font-size: inherit; }
+.nc-warn { flex: none; width: 14px; height: 14px; }
+.pick:not(.is-risky) > .nc-warn { display: none; }
+.pick.chip.is-risky, .pick.chip.is-risky:hover { color: var(--danger-fg); }
+.nc-ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 8px 6px 0; }
+.nc-ctx .pick.chip, #nc-cwd { height: 30px; }
+.nc-ctx .pick.chip { gap: 5px; padding: 0 8px; }
+.nc-ctx .pick > svg:first-child { flex: none; width: 14px; height: 14px; color: var(--fg-3); }
+/* The folder takes the width of its words; a click on them opens the folder picker, with no button beside it. */
+.nc-ctx .dir-field { flex: 0 1 auto; width: auto; max-width: min(320px, 100%); }
+.nc-ctx .dir-field-btn { display: none; }
+#nc-cwd { field-sizing: content; min-width: 40px; max-width: 100%; padding: 0 8px; border-radius: 15px; border-color: transparent; background: transparent; font-size: 12.5px; color: var(--fg-2); text-overflow: ellipsis; }
+@supports not (field-sizing: content) { .nc-ctx .dir-field { flex-basis: 320px; } }
+#nc-cwd:placeholder-shown { font-family: var(--sans); }
+#nc-cwd::placeholder { color: var(--fg-3); }
 #nc-cwd:hover, #nc-cwd:focus { background: var(--bg-2); color: var(--fg); }
+
+/* Its agent, model and effort (07g's ncDrawRuns): the agents down the left, the open one's models beside them. */
+.nc-runs {
+  position: fixed; inset: auto; margin: 0; padding: 0; width: 372px; max-height: 440px; overflow: hidden;
+  border: 1px solid var(--float-edge, var(--line-2)); border-radius: 14px; box-shadow: var(--float-shadow, var(--shadow-lg));
+  background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg)); font-size: 13px;
+}
+.nc-runs:popover-open { display: flex; animation: pick-in .12s ease-out; }
+.nc-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-right: 1px solid var(--float-rule, var(--line)); overflow-y: auto; scrollbar-width: none; }
+.nc-rail button { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fg-2); cursor: pointer; }
+.nc-rail :is(svg, img) { display: block; width: 19px; height: 19px; }
+.nc-rail button:hover { background: var(--st-tint); color: var(--fg); }
+.nc-rail button[aria-pressed="true"] { background: var(--float-on, var(--st-tint-strong)); color: var(--float-act, var(--fg)); }
+.nc-rail button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
+.nc-run { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.nc-models { flex: 1; min-height: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.nc-models h3 { margin: 0; padding: 4px 10px 6px; font-size: 13px; font-weight: 600; }
+.nc-models h4 { margin: 0; padding: 10px 10px 4px; font-size: 12px; font-weight: 400; color: var(--float-muted, var(--fg-3)); }
+.nc-models p { margin: 0; padding: 6px 10px 10px; color: var(--float-muted, var(--fg-2)); }
+.nc-models .po { min-block-size: 34px; }
+.nc-effort { flex: none; padding: 8px; border-top: 1px solid var(--float-rule, var(--line)); }
+.nc-effort > span { display: block; padding: 0 10px 4px; font-size: 12px; color: var(--float-muted, var(--fg-3)); }
+@media (max-width: 760px) {
+  .nc-runs { inset: auto 0 0; width: 100%; max-width: none; max-height: min(72dvh, calc(var(--vh) - 20px)); padding-bottom: env(safe-area-inset-bottom); border-width: 1px 0 0; border-radius: 18px 18px 0 0; }
+  .nc-runs:popover-open { animation: pick-up .24s cubic-bezier(.32, .72, 0, 1); }
+  /* The page's own, not ::backdrop, which lets a tap through to the button under it. */
+  #v-new:has(> .nc-runs:popover-open)::after { content: ""; position: absolute; inset: 0; z-index: 2; background: rgba(0, 0, 0, .28); }
+  #v-new { padding-top: calc(env(safe-area-inset-top) + 44px); } /* the way back stands clear of a long draft */
+  .nc-rail button { width: 46px; height: 46px; }
+  .nc-models .po { min-block-size: 44px; font-size: 15px; }
+  .nc-effort .eff-opt { min-height: 40px; font-size: 13px; }
+  .nc-ctx .pick.chip, #nc-cwd { height: 36px; }
+}
 .nc-error:empty { display: none; }
 .nc-error { margin: 8px 6px 0; }
 /* Its first message sent (ncGlide): it fades out behind the conversation, whose composer and bubble set out from its box,
@@ -589,7 +576,7 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 @keyframes nc-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pl-kind, .pl-machine > span { transition: none; }
+  .nc-runs:popover-open { animation: none; }
   .proj-srow.is-new > .proj-sopen { animation: none; }
 }
 
