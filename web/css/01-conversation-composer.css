@@ -3372,23 +3372,19 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .ask-freeform-send:disabled { opacity: .38; cursor: default; }
 /* Nothing typed: as quiet as the composer's own, so Allow leads. */
 .ask-freeform-input:placeholder-shown + .ask-freeform-send { background: #8a8a8e2e; color: #8a8a8e; }
-/* A pane's live sheet (#live, #wd-live) takes at most 40% of its chat, the thread above keeping the rest; a long
+/* A pane's live sheet (#live, #wd-live) takes at most 65% of its chat, the thread above keeping the rest; a long
    one scrolls inside under its head, which holds the fold. Folded (toggleAskFold), only the head shows, as one
    line: the pending dot, the question and Expand. */
-.live:has(> .ask) { display: flex; flex-direction: column; max-height: 40%; }
-/* A command or edit takes more, for its choices to show under it without scrolling. */
-.live:has(> .ask .ctx-code) { max-height: 65%; }
-.live > .ask { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.live:has(> .ask) { display: flex; flex-direction: column; max-height: 65%; }
+.live > .ask { min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .live > .ask > .ask-head { position: sticky; top: 0; z-index: 1; padding-bottom: 6px; background: var(--bg); }
-.live > .ask > .ask-q { padding-top: 4px; }
-/* With code, the code alone gives way and scrolls, in all the room the title, the choices and the input row leave;
-   those stay whole. Its floor is no more than any code fills, and where even that won't fit the card scrolls. */
-.live > .ask:has(.ctx-code) { display: flex; flex-direction: column; }
-.live > .ask:has(.ctx-code) > .ask-q { display: contents; }
-.live > .ask:has(.ctx-code) > .ask-q > .q { margin: 4px 14px 0; }
-.live > .ask:has(.ctx-code) > .ask-q > .ctx { margin-inline: 14px; min-height: 36px; max-height: none; }
-.live > .ask:has(.ctx-code) > .ask-q > .ctx:has(> .is-long) { min-height: 96px; }
-.live > .ask:has(.ctx-code) > .ask-raw { min-height: 72px; }
+/* What it asks alone gives way and scrolls, in all the room the choices and the input row leave; those stay whole.
+   Its text or code goes first, the title only when that is down to a line. As the height is only the item's least
+   (its basis is the content), a short one keeps its own; where even that won't fit the card scrolls. */
+.live > .ask > .ask-q { display: flex; flex-direction: column; flex: 0 1 content; height: 126px; padding-top: 4px; }
+.live > .ask > .ask-q > .q { min-height: 0; overflow-y: auto; }
+.live > .ask > .ask-q > .ctx { flex-shrink: 99999; min-height: 18px; max-height: none; }
+.live > .ask > .ask-raw { min-height: 72px; }
 .ask-head .ask-sum { display: none; }
 .live > .ask.is-folded > :not(.ask-head),
 .live > .ask.is-folded > .ask-head > :is(.who, .spacer, [data-raw]) { display: none; }

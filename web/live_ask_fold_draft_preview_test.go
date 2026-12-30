@@ -164,6 +164,15 @@ F.patchAskCardInPlace(live, card("d2", "i2", "Push?", 1));
 assert.ok(live.classList.contains("is-full"), "its long code stays open");
 F.patchAskCardInPlace(live, card("d2", "i3", "Push?"));
 assert.ok(!live.classList.contains("is-full"), "till another request");
+{ // its text, scrolled in place, is read from its top for another request, and stays put for the same one
+  const c = card("d3", "i1", "Go?", 0, "why");
+  const text = c.querySelector(".ctx");
+  text.scrollTop = 30;
+  F.patchAskCardInPlace(c, card("d3", "i1", "Go?", 1, "why"));
+  assert.equal(text.scrollTop, 30);
+  F.patchAskCardInPlace(c, card("d3", "i2", "Go?", 0, "why not"));
+  assert.deepEqual([c.querySelector(".ctx"), text.scrollTop], [text, 0]);
+}
 // An older node's card names no dialog: its words and digits as they read tell one request from the next; its
 // cursor moving or its spacing is the same one.
 const old = card("", "", "Choose job 123?", 0, "in /srv/a");
@@ -201,18 +210,15 @@ assert.match(extractFn("drawWdLive"), /mountOrPatchAskBox\(wdLiveEl, html, wdPan
 assert.match(extractFn("primeWdLiveForOpen"), /mountOrPatchAskBox\(wdLiveEl, html, id\);/);
 assert.match(extractFn("mountWdWorkingBar"), /mountOrPatchAskBox\(wdLiveEl, ""\);/);
 
-// 3. The sheet keeps to 40% of its chat and scrolls under its head; folded, the head line alone.
+// 3. The sheet keeps to 65% of its chat and scrolls under its head; folded, the head line alone.
 const block = (sel) => { const i = css.indexOf("\n" + sel + " {"); assert.ok(i >= 0, "missing " + sel); return css.slice(i, css.indexOf("}", i)); };
-assert.match(block(".live:has(> .ask)"), /max-height: 40%/);
+assert.match(block(".live:has(> .ask)"), /max-height: 65%/);
 assert.match(block(".live > .ask"), /min-height: 0; overflow: auto/);
 assert.match(block(".live > .ask > .ask-head"), /position: sticky; top: 0/);
-// With code, that alone shrinks: no cap of its own (one by the window's height once pushed the input row out of
-// the card), and a floor. The rules come before the fold's, which hides it at the same specificity.
-const code = ".live > .ask:has(.ctx-code)";
-assert.match(block(code), /display: flex; flex-direction: column/);
-assert.match(block(code + " > .ask-q"), /display: contents/);
-assert.match(block(code + " > .ask-q > .ctx"), /min-height: 36px; max-height: none/);
-assert.ok(css.indexOf(code + " > .ask-q {") < css.indexOf(".live > .ask.is-folded > :not(.ask-head)"));
+// What it asks alone shrinks: its text has no cap of its own (one by the window's height once pushed the input row
+// out of the card).
+assert.match(block(".live > .ask > .ask-q"), /flex: 0 1 content; height: 126px/);
+assert.match(block(".live > .ask > .ask-q > .ctx"), /flex-shrink: 99999; min-height: 18px; max-height: none/);
 assert.ok(css.includes(".live > .ask.is-folded > :not(.ask-head),\n.live > .ask.is-folded > .ask-head > :is(.who, .spacer, [data-raw]) { display: none; }"));
 `
 	if out, err := runNodeScript(t, ".", script, js, cssPath); err != nil {

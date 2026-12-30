@@ -1791,7 +1791,7 @@
     if (moved) { // folded, opened and scrolled for the last request only
       setAskFold(curAsk, false);
       curAsk.classList?.toggle("is-full", false);
-      curAsk.scrollTop = 0;
+      for (const n of [curAsk, curAsk.querySelector?.(".q"), curAsk.querySelector?.(".ctx")]) if (n) n.scrollTop = 0;
     }
     const curHead = curAsk.querySelector?.(".ask-head");
     const nextHead = nextAsk.querySelector?.(".ask-head");
