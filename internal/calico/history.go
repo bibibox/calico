@@ -44,6 +44,8 @@ type Ended struct {
 	Ended       time.Time `json:"ended"`
 	// LaunchBackend identifies a run this Hub opened without a pane.
 	LaunchBackend string `json:"launch_backend,omitempty"`
+	// A fresh personal thread can be closed before its first prompt.
+	TitleOnSend bool `json:"title_on_send,omitempty"`
 	// PermissionInferred marks a displayed mode that must not be applied on resume.
 	PermissionInferred bool `json:"permission_inferred,omitempty"`
 	// SID: on the list's copies only (endedViews), the hub's record of the

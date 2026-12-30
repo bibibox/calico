@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -110,6 +111,7 @@ func fakeCodexDaemon(t *testing.T, reply func(method string, params map[string]a
 }
 
 func TestCodexSuggestionSamplesLatestTurnOnly(t *testing.T) {
+	lightCatalog(t)
 	codexSuggested.Lock()
 	clear(codexSuggested.m)
 	codexSuggested.Unlock()
@@ -137,7 +139,7 @@ func TestCodexSuggestionSamplesLatestTurnOnly(t *testing.T) {
 		t.Fatalf("suggestion = %q (%s)", got, why)
 	}
 	mu.Lock()
-	if sampled["expectedTurnId"] != "turn-9" || sampled["threadId"] != "T1" || sampled["threadSource"] != "composer_predictions" || sampled["disableMcp"] != true || sampled["effort"] != "low" {
+	if sampled["expectedTurnId"] != "turn-9" || sampled["threadId"] != "T1" || sampled["threadSource"] != "composer_predictions" || sampled["disableMcp"] != true || sampled["effort"] != "low" || sampled["model"] != "gpt-6-luna" {
 		t.Errorf("sample params = %v", sampled)
 	}
 	mu.Unlock()
@@ -167,6 +169,43 @@ func TestCodexSuggestionSamplesLatestTurnOnly(t *testing.T) {
 			t.Errorf("%s failing: %q (%s), want %s", method, got, why, want)
 		}
 	}
+}
+
+func TestCodexSuggestionConcurrentTabs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const thread = "shared-prediction"
+		first, finish := make(chan string), make(chan string)
+		start := func(turn, result string) {
+			go func() {
+				text, _ := codexPrediction(t.Context(), thread, turn, func() (string, string) {
+					first <- turn
+					return result, <-finish
+				})
+				if text != result {
+					t.Errorf("%s got %q", turn, text)
+				}
+			}()
+		}
+		start("one", "")
+		<-first
+		start("one", "")
+		synctest.Wait()
+		finish <- ""
+		synctest.Wait()
+		if text, why := codexPrediction(t.Context(), thread, "one", func() (string, string) {
+			t.Fatal("resampled an empty answer")
+			return "", ""
+		}); text != "" || why != "" {
+			t.Fatalf("empty suggestion: %q %q", text, why)
+		}
+		start("two", "")
+		<-first
+		start("two", "下一步")
+		synctest.Wait()
+		finish <- "canceled"
+		<-first // one tab went away, the other still gets its answer
+		finish <- ""
+	})
 }
 
 // The hub log tells why a suggestion was or wasn't offered and what the chat

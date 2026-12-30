@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -22,7 +23,9 @@ import (
 // Never the suggestion, the conversation or an error's text.
 func (s *Server) paneSuggestion(w http.ResponseWriter, r *http.Request) {
 	id, req, start := r.PathValue("id"), suggestionReqs.Add(1), time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	// A Codex Responses connection can spend 15s warming up before the
+	// sample itself starts. Still bound the whole ask, including reconnects.
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	text, kind, why := s.nextLineSuggestion(ctx, id)
 	if why == "" {
@@ -154,59 +157,97 @@ func (s *Server) codexSuggestion(ctx context.Context, thread string) (text, why 
 	if !ids[thread] {
 		return "", "not_loaded"
 	}
-	var turns struct {
-		Data []struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"data"`
-	}
-	if c.call("thread/turns/list", map[string]any{"threadId": thread, "limit": 1, "itemsView": "notLoaded"}, &turns) != nil {
+	turn, status, err := c.lastTurn(thread)
+	if err != nil {
 		return "", ctxReason(ctx, "turns_failed")
 	}
-	if len(turns.Data) == 0 || turns.Data[0].ID == "" || turns.Data[0].Status != "completed" {
+	if turn == "" || status != "completed" {
 		return "", "turn_incomplete"
 	}
-	turn := turns.Data[0].ID
-	codexSuggested.Lock()
-	kept, ok := codexSuggested.m[thread]
-	codexSuggested.Unlock()
-	if ok && kept[0] == turn {
-		return kept[1], ""
-	}
+	return codexPrediction(ctx, thread, turn, func() (string, string) {
+		return c.sampleSuggestion(thread, turn)
+	})
+}
+
+func (c *codexRPC) sampleSuggestion(thread, turn string) (string, string) {
 	var out struct {
 		SourceTurnID string `json:"sourceTurnId"`
 		Text         string `json:"text"`
 	}
-	if c.call("thread/sample", map[string]any{
-		"threadId":       thread,
-		"expectedTurnId": turn,
-		"prompt":         codexSuggestionPrompt,
-		"effort":         "low", // one short line: medium took up to ~9s
-		"threadSource":   "composer_predictions",
-		"turnTrigger":    "composer_predictions",
-		"disableMcp":     true,
-	}, &out) != nil {
-		return "", ctxReason(ctx, "sample_failed")
+	params := map[string]any{
+		"threadId":          thread,
+		"expectedTurnId":    turn,
+		"prompt":            codexSuggestionPrompt,
+		"effort":            "low",
+		"threadSource":      "composer_predictions",
+		"turnTrigger":       "composer_predictions",
+		"disableMcp":        true,
+		"interruptOnCancel": true,
+	}
+	if model := codexLightModel(); model != "" {
+		params["model"] = model
+	}
+	if c.call("thread/sample", params, &out) != nil {
+		return "", ctxReason(c.ctx, "sample_failed")
 	}
 	if out.SourceTurnID != turn {
 		return "", "missed_turn"
 	}
-	text = strings.TrimSpace(out.Text)
-	codexSuggested.Lock()
-	if len(codexSuggested.m) >= 256 {
-		clear(codexSuggested.m)
-	}
-	codexSuggested.m[thread] = [2]string{turn, text}
-	codexSuggested.Unlock()
-	return text, ""
+	return strings.TrimSpace(out.Text), ""
 }
 
-// codexSuggested keeps each thread's last sample by the turn it followed, so
-// the same turn asked again (a chat reopened, another tab) is not sampled twice.
+// Share one sample across tabs while it runs. A successful empty answer
+// counts too. A failed call may be retried on a later visit.
+type codexPredictionResult struct {
+	turn, text, why string
+	done            chan struct{}
+}
+
 var codexSuggested = struct {
 	sync.Mutex
-	m map[string][2]string // thread -> {turn, text}
-}{m: map[string][2]string{}}
+	m map[string]*codexPredictionResult
+}{m: map[string]*codexPredictionResult{}}
+
+func codexPrediction(ctx context.Context, thread, turn string, sample func() (string, string)) (string, string) {
+	for {
+		codexSuggested.Lock()
+		prev := codexSuggested.m[thread]
+		if prev == nil || prev.turn != turn {
+			break
+		}
+		done := prev.done
+		codexSuggested.Unlock()
+		if done != nil {
+			select {
+			case <-done:
+				if prev.why == "canceled" && ctx.Err() == nil {
+					continue // the other tab went away, try on this one's connection
+				}
+			case <-ctx.Done():
+				return "", ctxReason(ctx, "canceled")
+			}
+		}
+		return prev.text, prev.why
+	}
+	if len(codexSuggested.m) >= 256 {
+		maps.DeleteFunc(codexSuggested.m, func(_ string, v *codexPredictionResult) bool { return v.done == nil })
+	}
+	v := &codexPredictionResult{turn: turn, done: make(chan struct{})}
+	codexSuggested.m[thread] = v
+	codexSuggested.Unlock()
+	text, why := sample()
+	codexSuggested.Lock()
+	defer codexSuggested.Unlock()
+	if codexSuggested.m[thread] != v {
+		text, why = "", "missed_turn"
+	} else if why != "" {
+		delete(codexSuggested.m, thread)
+	}
+	v.text, v.why = text, why
+	close(v.done)
+	v.done = nil
+	return text, why
+}
 
 // parseClaudePromptSuggestion is the suggestion Claude Code shows dim in its
 // empty input box; "" when something is typed there or it is the stock hint.

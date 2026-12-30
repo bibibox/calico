@@ -1075,6 +1075,22 @@ func (s *Server) claudeModels(ctx context.Context, info *ModelInfo) {
 	add(ModelOpt{ID: cfg.Model})
 }
 
+// Reuse the local picker's catalog. Do not start another app-server or wait
+// for a model refresh on the path of a title or next-line prediction.
+func codexLightModel() string {
+	modelCache.Lock()
+	mark := modelCache.m["codex"]
+	modelCache.Unlock()
+	if mark.info != nil && time.Since(mark.at) <= modelCacheTTL {
+		for _, m := range mark.info.Models {
+			if m.ID == "gpt-6-luna" && (m.Efforts == nil || slices.Contains(m.Efforts, "low")) {
+				return m.ID
+			}
+		}
+	}
+	return "" // use the original model
+}
+
 func (s *Server) codexModels(ctx context.Context, info *ModelInfo) {
 	home := s.codexHome()
 	// The configured default (config.toml's top-level model / model_reasoning_effort).

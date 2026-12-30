@@ -1906,6 +1906,26 @@ section6.then(async () => {
   chat("p9").turn(turns(1));
   await settle();
   assert.deepEqual([asks().length - n, input.placeholder], [3, "下一句 p9"], "but is on the next");
+
+  // The first turn can finish while only the launch stub is listed.
+  s = chat("p10", "codex", "done", false);
+  const row = listed.get("p10");
+  row.binding = "first";
+  s.turn(turns(1));
+  assert.equal(asks().length - n, 3);
+  row.actions.suggest = true;
+  release = hold();
+  s.recheck();
+  s.recheck();
+  await settle();
+  assert.equal(asks().length - n, 4, "one ask once the Hub lists this run's actions");
+  row.binding = "other";
+  release();
+  await settle();
+  assert.equal(input.placeholder, ph, "the former run's answer stays out");
+  s.turn(turns(1));
+  await settle();
+  assert.deepEqual([asks().length - n, input.placeholder], [5, "下一句 p10"], "a new run can reuse the pane and turn id");
 }).then(async () => {
   // ─── 10. A new local session: its pane first, sends held until the launch settles, its first task echoed, and given back if it never went out ───
   const enc = new TextEncoder();

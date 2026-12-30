@@ -90,6 +90,7 @@ func (s *Server) closePersonal(ctx context.Context, p personalRun, off *time.Tim
 	}
 	e := &Ended{Kind: p.Kind, LaunchBackend: p.Kind, Cwd: p.Cwd, Name: p.Name, Title: s.personalTitle(p), Model: p.Model, Effort: p.Effort,
 		Session: p.Session, CalicoBorn: true, Ended: time.Now()}
+	e.TitleOnSend = p.TitleOnSend && e.Title == p.options().Name
 	if off != nil {
 		s.seen.pinMu.Lock()
 		defer s.seen.pinMu.Unlock()

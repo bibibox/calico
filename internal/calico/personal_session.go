@@ -19,6 +19,7 @@ import (
 type personalRun struct {
 	SID, Binding, Kind, Session string
 	Name, Label, Cwd            string
+	TitleOnSend                 bool   `json:",omitempty"` // fresh and waiting for its first accepted prompt
 	Model, Effort, Permission   string // only an explicit permission may be sent on reconnect
 	DisplayPermission           string // inferred from the server; never a launch override
 	Created                     time.Time

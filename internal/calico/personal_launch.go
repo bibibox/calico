@@ -76,22 +76,28 @@ func (s *Server) startPersonal(ctx context.Context, a agentRun, thread string, r
 		}
 	}
 	p := personalRun{Kind: a.canon, Name: a.name, Label: a.label, Cwd: a.cwd, Model: a.launch.model, Effort: a.launch.effort, Permission: a.perm, Created: time.Now(), Status: workerStatusIdle}
-	if p.Label == p.Name || p.Label == "" {
+	if p.Label == p.Name {
 		p.Label = ""
-		if thread != "" {
-			for _, e := range s.endedSessions() {
-				if e.key() == newSessionKey(p.Kind, thread, "") {
-					p.Label = e.Title
-					break
-				}
+	}
+	if thread == "" {
+		p.TitleOnSend = a.fresh && a.userPrompt && a.fork == nil && p.Label == ""
+	} else {
+		for _, e := range s.endedSessions() {
+			if e.key() == newSessionKey(p.Kind, thread, "") {
+				// The history page sends its displayed title back as the label.
+				p.Label = cmp.Or(p.Label, e.Title)
+				p.TitleOnSend = e.TitleOnSend && e.LaunchBackend == p.Kind && a.userPrompt && a.fork == nil && p.Label == e.Title
+				break
 			}
 		}
-		if p.Label == "" && thread != "" {
+		if p.Label == "" {
 			if path, _ := s.findTranscriptByExplicitID(p.Kind, thread); path != "" {
 				p.Label = sideChatTitle(codexRolloutMetaFull(path, nil).firstPrompt)
 			}
 		}
-		p.Label = cmp.Or(p.Label, sideChatTitle(a.prompt))
+	}
+	if p.Label == "" {
+		p.Label = sideChatTitle(a.prompt)
 	}
 	var err error
 	p.Session, err = s.openNativeCodex(ctx, thread, p.options())
@@ -124,7 +130,7 @@ func (s *Server) startPersonal(ctx context.Context, a agentRun, thread string, r
 	sent := false
 	if task := strings.TrimSpace(a.prompt); task != "" {
 		asked := time.Now()
-		err = s.nativeCodexDriver(p.Session).Send(ctx, task)
+		err = s.nativeCodexDriver(&p).Send(ctx, task)
 		opSent(ctx, err)
 		sent = err == nil
 		if sent {

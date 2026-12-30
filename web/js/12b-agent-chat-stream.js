@@ -96,11 +96,10 @@
         clearPaneSuggestion(input);
       });
       const take = (e) => {
-        const s = input._sugg;
-        if (!s || input.value || input.placeholder !== s.text) return;
+        const s = input._sugg, t = input._suggTurn?.();
+        if (!s || !t || input.value || input.placeholder !== s.text) return;
         e.preventDefault();
-        const t = input._suggTurn?.();
-        if (t) t.off = true; // taken
+        t.off = true; // taken
         clearPaneSuggestion(input);
         input.value = s.text;
         input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -117,19 +116,19 @@
         if (focused) input.focus();
       });
     }
-    let status = "", turn = "";
+    let status = "", turn = "", run = null;
     const local = () => !!actsOf(find(id)).suggest; // the pane's actions, as listed now
     const idle = () => status === "idle" || status === "done";
     const note = (outcome, req = 0) => api(paneURL(id, "suggestion/outcome"), { body: { outcome, req } }).catch(() => {});
     const tell = (e, outcome) => { if (!e.told.has(outcome)) { e.told.add(outcome); note(outcome, e.req); } };
     const busyBox = () => !!input.value || !!input._imeTracker?.composing; // a draft, or IME under way
-    const kept = () => { const e = paneSuggs.get(id); return e?.key === turn ? e : null; };
+    const kept = () => { const e = paneSuggs.get(id); return e?.key === turn && e.run === run && run === paneRun(id) ? e : null; };
     input._suggTurn = () => (alive() ? kept() : null);
     // Shows an answer kept for the turn this open chat rests on, or names why not.
     const offer = input._suggOffer = (e) => {
       if (e.pane !== id || !alive()) return "left";
       if (status === "blocked") return "blocked";
-      if (e !== kept() || !idle() || paneEchoes.has(id)) return "turn";
+      if (e !== kept() || !local() || !idle() || paneEchoes.has(id)) return "turn";
       if (e.off || busyBox()) return "typed";
       if (input._sugg?.text !== e.text) {
         clearPaneSuggestion(input);
@@ -149,7 +148,7 @@
     };
     const ask = (e) => {
       e.asked = true;
-      api(paneURL(id, "suggestion"), { body: {} }).then((r) => {
+      api(paneURL(id, "suggestion"), { body: {}, timeout: 40000 }).then((r) => {
         e.text = String(r?.text || "").trim();
         e.req = r?.req || 0;
         if (e.text) tell(e, input._suggOffer(e)); // whichever chat the input shows by now
@@ -157,13 +156,13 @@
       }, () => { e.retry = true; note("failed"); });
     };
     const check = () => {
-      if (!local() || !turn || !idle() || !alive() || paneEchoes.has(id)) return;
+      if (!turn || !idle() || !alive() || !local() || run !== paneRun(id) || paneEchoes.has(id)) return;
       const k = kept();
       if (k) { // show it, or ask once the box is empty, or wait for the answer on its way
         if (k.text) { if (offer(k) === "shown") tell(k, "shown"); } else if (!k.asked && !k.off && !busyBox()) ask(k);
         return;
       }
-      const e = { pane: id, key: turn, text: "", req: 0, off: false, asked: false, told: new Set(), retry: false };
+      const e = { pane: id, run, key: turn, text: "", req: 0, off: false, asked: false, told: new Set(), retry: false };
       paneSuggs.delete(id); // re-set goes last, so the oldest pane's is the one dropped past 50
       paneSuggs.set(id, e);
       if (paneSuggs.size > 50) paneSuggs.delete(paneSuggs.keys().next().value);
@@ -188,11 +187,14 @@
     // After each draw of the chat's msgs: the turn it rests on now.
     suggest.turn = (msgs) => {
       const t = doneTurn(msgs);
-      if (t === turn) return;
+      if (t === turn && run === paneRun(id)) return;
+      run = paneRun(id);
       turn = t;
       clearPaneSuggestion(input);
       check();
     };
+    // A fast first reply can precede the listing that enables suggestions.
+    suggest.recheck = check;
     return suggest;
   }
   function suggButton(input) { return input.form?.querySelector?.(".sugg-take"); }
@@ -719,7 +721,12 @@
     // the run's it left. Only a new connection tells, reading what the pane runs as it opens.
     chat.recheck = () => {
       if (th._opening && !ncOpening(id, find(id))) resetChat();
-      if (!got || reading === paneRun(id)) return;
+      if (!got) return;
+      if (reading === paneRun(id)) {
+        if (chat.run != null) suggest.recheck?.();
+        return;
+      }
+      suggest.turn([]);
       reading = paneRun(id);
       chat.run = null;
       got = false;

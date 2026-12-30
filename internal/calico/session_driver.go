@@ -34,7 +34,7 @@ var errNoneQueued = errors.New("nothing queued")
 // there and its terminal is on now, else its terminal.
 func (s *Server) driverOf(ctx context.Context, pane string) sessionDriver {
 	if r := s.personalByID(pane); r != nil {
-		return s.nativeCodexDriver(r.Session)
+		return s.nativeCodexDriver(r)
 	}
 	typed := terminalDriver{s, pane}
 	if _, machine := split(pane); machine != "" {
@@ -51,7 +51,7 @@ func (s *Server) driverOf(ctx context.Context, pane string) sessionDriver {
 	if a, err := s.agentIn(ctx, pane); err != nil || !s.codexPaneRuns(pane, a, thread) {
 		return typed
 	}
-	return codexDriver{s, pane, thread}
+	return codexDriver{s: s, pane: pane, thread: thread}
 }
 
 // driverFor is driverOf for text typed in the chat: a command of the agent's
@@ -59,7 +59,7 @@ func (s *Server) driverOf(ctx context.Context, pane string) sessionDriver {
 // after one, which may have put it on another thread (/new).
 func (s *Server) driverFor(ctx context.Context, pane, text string) sessionDriver {
 	if r := s.personalByID(pane); r != nil {
-		return s.nativeCodexDriver(r.Session)
+		return s.nativeCodexDriver(r)
 	}
 	if terminalCommand(text) || s.threads.moving(pane, time.Now()) {
 		return terminalDriver{s, pane}
@@ -125,13 +125,14 @@ func (d terminalDriver) Stop(ctx context.Context) ([]string, error) {
 // drops that as the turn is stopped: Calico keeps what it sent (codexThreads)
 // and asks which of it a turn took (codexUntaken).
 type codexDriver struct {
-	s      *Server
-	pane   string // empty for a native subscription
-	thread string
+	s        *Server
+	pane     string // empty for a native subscription
+	thread   string
+	personal *personalRun
 }
 
-func (s *Server) nativeCodexDriver(thread string) sessionDriver {
-	return codexDriver{s: s, thread: thread}
+func (s *Server) nativeCodexDriver(p *personalRun) sessionDriver {
+	return codexDriver{s: s, thread: p.Session, personal: p}
 }
 
 // codexDriveWait is how long the daemon may take over one message or stop.
@@ -171,6 +172,9 @@ func (d codexDriver) Send(ctx context.Context, text string) error {
 	if d.pane == "" {
 		err = d.s.withNativeCodex(ctx, d.thread, func(c *codexRPC) error {
 			turn, err = c.startTurn(ctx, d.thread, text, m.id)
+			if err == nil && turn != "" && d.personal.TitleOnSend {
+				d.s.startPersonalTitle(*d.personal, trimmed)
+			}
 			return err
 		})
 	} else {
