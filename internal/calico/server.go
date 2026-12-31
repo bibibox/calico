@@ -3131,7 +3131,7 @@ func (s *Server) static() http.Handler {
 		if v, ok := cache.Load(key); ok {
 			return v.(*staticAsset)
 		}
-		b, err := fs.ReadFile(s.web, p)
+		b, err := web.ReadServed(s.web, p)
 		if err != nil {
 			return nil
 		}
@@ -3151,7 +3151,7 @@ func (s *Server) static() http.Handler {
 			contentType:  ct,
 			compressible: isCompressibleStatic(p),
 		}
-		if customCSS {
+		if customCSS || web.Minifies(p) { // not as s.web has it
 			a.body = b
 		}
 		if a.compressible && len(b) > 0 {

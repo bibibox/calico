@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/coder/websocket v1.8.15
+	github.com/evanw/esbuild v0.28.2
 	github.com/hashicorp/yamux v0.1.2
 	github.com/klauspost/compress v1.19.1
 	github.com/larksuite/oapi-sdk-go/v3 v3.14.0

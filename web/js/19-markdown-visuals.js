@@ -2573,8 +2573,9 @@
     } else {
       out = headInject + out;
     }
-    if (/<\/body>/i.test(out)) return out.replace(/<\/body>/i, bridge + "</body>");
-    if (/<\/html>/i.test(out)) return out.replace(/<\/html>/i, bridge + "</html>");
+    // By functions: a script's "$&" is no pattern of replace's.
+    if (/<\/body>/i.test(out)) return out.replace(/<\/body>/i, () => bridge + "</body>");
+    if (/<\/html>/i.test(out)) return out.replace(/<\/html>/i, () => bridge + "</html>");
     return out + bridge;
   }
   function fmtHtmlCardSize(bytes) {

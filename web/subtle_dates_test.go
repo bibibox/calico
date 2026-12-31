@@ -20,29 +20,26 @@ func TestSubtleLayeredDatesUIAndBoundaries(t *testing.T) {
 	}
 
 	// Guard served first-screen gzip size budget and log asset breakdown.
-	servedAppJS, err := FS.ReadFile("app.js")
+	servedAppJS, err := ReadServed(FS, "app.js")
 	if err != nil {
-		t.Fatalf("FS.ReadFile(app.js): %v", err)
+		t.Fatalf("ReadServed(app.js): %v", err)
 	}
 	servedAppCSS, err := FS.ReadFile("app.css")
 	if err != nil {
 		t.Fatalf("FS.ReadFile(app.css): %v", err)
 	}
-	servedPanelsJS, err := FS.ReadFile("app-panels.js")
+	servedPanelsJS, err := ReadServed(FS, "app-panels.js")
 	if err != nil {
-		t.Fatalf("FS.ReadFile(app-panels.js): %v", err)
+		t.Fatalf("ReadServed(app-panels.js): %v", err)
 	}
 	appJSGz := gzipLen(servedAppJS)
 	appCSSGz := gzipLen(servedAppCSS)
 	panelsJSGz := gzipLen(servedPanelsJS)
-	if appJSGz > 960*1024 {
-		t.Fatalf("served app.js gzip = %d B, exceeds 960 KB budget", appJSGz)
-	}
 	firstScreenGz := 0
 	for _, name := range firstScreenFiles {
-		b, rerr := FS.ReadFile(name)
+		b, rerr := ReadServed(FS, name)
 		if rerr != nil {
-			t.Fatalf("FS.ReadFile(%s): %v", name, rerr)
+			t.Fatalf("ReadServed(%s): %v", name, rerr)
 		}
 		firstScreenGz += gzipLen(b)
 	}

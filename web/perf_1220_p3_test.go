@@ -37,9 +37,9 @@ func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 	}
 	var totalBest, totalDef int
 	for _, name := range firstScreenFiles {
-		b, err := FS.ReadFile(name)
+		b, err := ReadServed(FS, name)
 		if err != nil {
-			t.Fatalf("FS.ReadFile(%s): %v", name, err)
+			t.Fatalf("ReadServed(%s): %v", name, err)
 		}
 		totalBest += gzLen(b, gzip.BestCompression)
 		totalDef += gzLen(b, gzip.DefaultCompression)

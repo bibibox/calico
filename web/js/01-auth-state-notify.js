@@ -735,6 +735,7 @@
   let paneInput = null; // #composer's input: the #input textarea, or its CodeMirror stand-in (composerEditor)
   const paneInputEl = () => paneInput || $("#input");
   let superInput = null; // #super-composer's input: the #super-input textarea, or its CodeMirror stand-in
+  const lateComposers = []; // what turns each composer into an editor once CodeMirror is here (composerEditor)
   const superInputEl = () => superInput || $("#super-input");
   let superComposerCtrl = null; // its bindComposer
   // Whose draft it shows: the main chat's, or a topic's (17-topic-view.js).

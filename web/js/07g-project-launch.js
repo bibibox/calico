@@ -300,7 +300,7 @@
       onSubmit: ncSubmit,
       onError: ({ d }, key, err) => ncFailed(key, d, err.message),
     });
-    bindCiteSuggest(ncInput, { form: $("#nc-composer"), active: () => view === "new" && !!ncInput.editor });
+    bindCiteSuggest(ncInput, { form: $("#nc-composer"), active: () => view === "new" && !!ncInput.wanted });
     for (const [id, svg] of [["machine", SESSION_PC_SVG], ["project", PROJ_FOLDER_SVG], ["branch", PROJ_BRANCH_SVG], ["perm", NC_WARN_SVG]])
       $("#nc-" + id)._pick?.insertAdjacentHTML("afterbegin", svg);
     enhanceDirInput($("#nc-cwd"), {

@@ -2330,10 +2330,11 @@
 
   // Composers edit in CodeMirror (web/vendor/cm-composer.js): Markdown-aware newline, long pastes
   // folded, cite tokens shown as pills, and one EditorState per draft. The editor stands in for the textarea
-  // with the members bindComposer, bindFiles, trackIME, the cite list and paneSuggester use. Shells and
-  // pages without CalicoCM keep their textarea.
+  // with the members bindComposer, bindFiles, trackIME, the cite list and paneSuggester use. Shells keep their
+  // textarea, and so does every composer till CalicoCM is here (loadComposerEditors).
   function composerEditor(ta, { want = () => true } = {}) {
-    if (!ta || typeof CalicoCM === "undefined") return ta;
+    const real = typeof HTMLTextAreaElement === "function" && ta instanceof HTMLTextAreaElement;
+    if (!ta || (typeof CalicoCM === "undefined" && !real)) return ta;
     const host = document.createElement("div");
     host.className = "cm-input";
     host.hidden = true;
@@ -2342,25 +2343,32 @@
     // must follow the view displaying it, including the placeholder and input events.
     const ph = host._placeholder = document.createElement("span");
     const editorHost = (view) => view.dom?.parentElement || host;
-    const cm = CalicoCM.mount(host, {
-      placeholder: (view) => editorHost(view)._placeholder,
-      pasteLabel: ({ lines, chars }) => (lines >= 10
-        ? tx("detail.pastedLines", "[粘贴了 {n} 行]", { n: lines })
-        : tx("detail.pastedChars", "[粘贴了 {n} 字]", { n: chars })),
-      citePill: composerCitePill,
-      onChange: (view) => editorHost(view).dispatchEvent(new Event("input", { bubbles: true })),
-    });
+    let cm = null;
+    const mount = () => {
+      cm = CalicoCM.mount(host, {
+        placeholder: (view) => editorHost(view)._placeholder,
+        pasteLabel: ({ lines, chars }) => (lines >= 10
+          ? tx("detail.pastedLines", "[粘贴了 {n} 行]", { n: lines })
+          : tx("detail.pastedChars", "[粘贴了 {n} 字]", { n: chars })),
+        citePill: composerCitePill,
+        onChange: (view) => editorHost(view).dispatchEvent(new Event("input", { bubbles: true })),
+      });
+      syncPh();
+      const desc = ta.getAttribute("aria-description");
+      if (desc) cm.view.contentDOM.setAttribute("aria-description", desc);
+    };
     // The textarea's placeholder (i18n, onboarding, a suggestion) is the editor's, and its accessible name as it was the
     // textarea's (CodeMirror's own placeholder is hidden from assistive tech).
     const syncPh = () => {
       ph.textContent = ta.placeholder;
-      cm.view.contentDOM.setAttribute("aria-label", ta.placeholder);
+      cm?.view.contentDOM.setAttribute("aria-label", ta.placeholder);
     };
     syncPh();
     new MutationObserver(syncPh).observe(ta, { attributeFilter: ["placeholder"] });
     // Dropped files become attachments (bindFiles on the form), not their text inlined by CodeMirror.
     host.addEventListener("drop", (e) => { if (hasDragFiles(e.dataTransfer)) e.preventDefault(); }, true);
     let on = false;
+    const wants = () => !!cm && want();
     const park = () => {
       if (!on) return { text: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
       const s = cm.view.state, { anchor, head } = s.selection.main;
@@ -2369,10 +2377,7 @@
     const load = (d, useCM) => {
       const hadFocus = ed.hasFocus();
       on = useCM;
-      ta.hidden = on;
-      host.hidden = !on;
       if (on) {
-        ta.value = "";
         // EditorState extensions belong to one window. A draft crossing columns takes its text and selection.
         cm.swap(d.state?.constructor === cm.view.state.constructor ? d.state : cm.createState(d.text, d.start, d.end));
         cm.view.dispatch({ scrollIntoView: true }); // setState keeps scrollTop at 0: bring the cursor back into view
@@ -2380,6 +2385,11 @@
         ta.value = d.text;
         ta.setSelectionRange?.(Math.min(d.start, d.end), Math.max(d.start, d.end));
       }
+      // Hiding the one in focus blurs it there and then: the other has the text by now, and shows. With neither there,
+      // the chat above would be laid out taller and lose its bottom.
+      (on ? host : ta).hidden = false;
+      (on ? ta : host).hidden = true;
+      if (on) ta.value = "";
       if (hadFocus) ed.focus({ preventScroll: true });
     };
     const ed = {
@@ -2387,6 +2397,7 @@
       form: ta.form,
       textarea: ta,
       get editor() { return on; },
+      get wanted() { return want(); }, // an agent's composer, no shell's: also while CodeMirror is on its way
       get value() { return on ? cm.getText() : ta.value; },
       // Like a textarea's: a programmatic value starts fresh, without undo history.
       set value(v) { if (on) cm.swap(cm.createState(String(v ?? ""))); else ta.value = v; },
@@ -2404,8 +2415,8 @@
       get disabled() { return ta.disabled; },
       set disabled(v) { ta.disabled = v; host.inert = !!v; },
       get dataset() { return ta.dataset; },
-      setAttribute: (k, v) => (on ? cm.view.contentDOM : ta).setAttribute(k, v),
-      removeAttribute: (k) => (on ? cm.view.contentDOM : ta).removeAttribute(k),
+      setAttribute(k, v) { ta.setAttribute(k, v); cm?.view.contentDOM.setAttribute(k, v); },
+      removeAttribute(k) { ta.removeAttribute(k); cm?.view.contentDOM.removeAttribute(k); },
       contains: (n) => ta.contains(n) || host.contains(n),
       hasFocus: () => (on ? cm.view.hasFocus : document.activeElement === ta),
       focus: (o) => (on ? cm.focus() : ta.focus(o)),
@@ -2432,13 +2443,32 @@
         else ta.value = text + ta.value;
       },
       park,
-      unpark: (d) => load(d, want()),
+      unpark: (d) => load(d, wants()),
       // The pane can turn out to be a shell (or an agent) once state arrives: carry the draft over.
-      syncMode() { if (want() !== on) load(park(), !on); },
+      syncMode() { if (wants() !== on) load(park(), !on); },
     };
     if (ta.disabled) ed.disabled = true;
-    if (want()) load(park(), true);
+    const ime = trackIME(ta);
+    const upgrade = () => {
+      // Never from under an input method, nor from under the phone's keyboard, which would go down.
+      const until = isCoarsePrimary() ? (document.activeElement === ta && "blur") : (ime.composing && "compositionend");
+      if (until) { ta.addEventListener(until, () => setTimeout(upgrade, 120), { once: true }); return; }
+      mount();
+      ed.syncMode();
+      if (ed.hasFocus()) syncSuperCiteSuggest({ force: true }, ed); // the @ or # list open meanwhile closed as the textarea lost focus
+    };
+    if (typeof CalicoCM === "undefined") lateComposers.push(upgrade);
+    else upgrade();
     return ed;
+  }
+  // CodeMirror comes once a page is up: a third of a megabyte the first screen does without.
+  var composerEditorsAsked = false;
+  function loadComposerEditors() {
+    if (composerEditorsAsked || typeof CalicoCM !== "undefined") return;
+    composerEditorsAsked = true;
+    loadLazyScriptBundle("vendor/cm-composer.js", () => typeof CalicoCM !== "undefined" && CalicoCM).then(
+      () => { for (const upgrade of lateComposers.splice(0)) upgrade(); },
+      () => { composerEditorsAsked = false; setTimeout(loadComposerEditors, 10000); });
   }
   // Use the message's chips, without any navigation while editing.
   function composerCitePill(label, target) {
@@ -4129,6 +4159,7 @@
     cancelBootWatchdog();
     cancelBootRetry();
     hideBootOfflineOverlay();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(loadComposerEditors)); // once it is painted
   }
   async function runBoot() {
     clearSideHydrating();
@@ -6550,8 +6581,8 @@
     if (!pop) return;
     bindCiteSuggest(superInputEl(), { form: $("#super-composer"), hash: true, active: () => view === "calico" });
     // An agent's pane of this Hub (in its editor; a shell's textarea takes `@` as typed, a linked Hub's IDs are its own).
-    bindCiteSuggest(paneInputEl(), { form: $("#composer"), choose: true, active: () => view === "pane" && !!paneInputEl().editor && !find(current)?.hub });
-    bindCiteSuggest(xInput, { form: $("#x-composer"), choose: true, active: () => view === "ext" && !!xInput.editor && !(currentHistory() || shownExt())?.hub });
+    bindCiteSuggest(paneInputEl(), { form: $("#composer"), choose: true, active: () => view === "pane" && !!paneInputEl().wanted && !find(current)?.hub });
+    bindCiteSuggest(xInput, { form: $("#x-composer"), choose: true, active: () => view === "ext" && !!xInput.wanted && !(currentHistory() || shownExt())?.hub });
 
     for (const b of $("#super-composer")?.querySelectorAll?.(".cite-mark") || []) {
       b.addEventListener("mousedown", (ev) => ev.preventDefault()); // the caret stays

@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,7 +20,21 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 	srv := &Server{token: "test-tok", home: t.TempDir(), web: web.FS}
 	h := srv.Routes()
 
-	firstScreenPaths := []string{"/", "/app.css", "/app.js", "/icon.svg", "/manifest.webmanifest"}
+	// All the page itself asks for: whatever is added to it counts.
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	firstScreenPaths := []string{"/"}
+	for _, m := range regexp.MustCompile(`<(?:link|script|img)\b[^>]*? (?:href|src)="(/[^"?]+)[^>]*>`).FindAllStringSubmatch(page.Body.String(), -1) {
+		later := strings.Contains(m[0], `loading="lazy"`) || strings.Contains(m[0], `rel="apple-touch-icon"`)
+		if !later && !slices.Contains(firstScreenPaths, m[1]) {
+			firstScreenPaths = append(firstScreenPaths, m[1])
+		}
+	}
+	for _, want := range []string{"/app.css", "/app.js", "/i18n.js", "/cache.js", "/icon.svg", "/manifest.webmanifest"} {
+		if !slices.Contains(firstScreenPaths, want) {
+			t.Fatalf("%s is not among what the page asks for: %v", want, firstScreenPaths)
+		}
+	}
 	totalGzBytes := 0
 	totalRawBytes := 0
 
@@ -28,7 +43,7 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 		if fsPath == "" {
 			fsPath = "index.html"
 		}
-		orig, err := fs.ReadFile(web.FS, fsPath)
+		orig, err := web.ReadServed(web.FS, fsPath)
 		if err != nil {
 			t.Fatalf("read web.FS %s: %v", fsPath, err)
 		}
@@ -112,114 +127,9 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 		}
 	}
 
-	// Hard budget: cold-start first-screen gzipped transfer <= 620 KB.
-	// The cap guards against eager vendor bundles (v0.3.18 merged baseline
-	// reached 500.4 KB vs ~2.1 MB in v0.3.11). It was raised from 530 KB
-	// with the Plan B immersive header (2026-11): the five measured assets
-	// total ~535 KB gzipped once the native-Popover header module, its
-	// styles and bilingual strings are included. It was raised again from
-	// 560 KB with the #t16604 Style A centered onboarding (four empty/not
-	// ready phases, ~90 bilingual keys with inline fallbacks, scoped CSS)
-	// and the #t16637 inline boot watchdog: the five assets measure
-	// ~564 KB gzipped. The 580 KB cap was consumed to its edge by the
-	// #t16866–#t17087 UX batches; #t17167's minimal "Always notify" switch
-	// raised it to 582 KB (~580.1 KB measured). It was raised to 600 KB by
-	// #t17107's unified local engine plugin & command-override UI (~585 KB
-	// across the five assets) and stays at 600 KB with #t17152, which
-	// relocates the three official routine cards into Automation → Timers →
-	// Recommended (markup moves, not duplicates) and adds the partition
-	// header/state plus a small debounced full-settings saver (~589 KB).
-	// #t17134/#t17158 then add the shared loginAuthHintHTML hint plus the
-	// one-click "Signed in — Retry" pill (markup, scoped CSS and the global
-	// click branch in app.js/app.css; the bilingual copies live in i18n.js,
-	// which is not among these five assets). #t17280 only rewrites the router doc
-	// prompt (ROUTER.md, not a first-screen asset). #t16992 Plan A (restrained
-	// sidebar refinement: pinned three-state herd rows with amber micro-bar/cues,
-	// Recent capped at 3 with expand/persist, noun-led structured device footer and
-	// scoped CSS; its 11 zh/en keys live in i18n.js) measured ~580.9 KB on its
-	// b897abd base; the rebased union with the #t17107-#t17280 sidebar-adjacent
-	// batches measures ~595.3 KB gzipped / ~2468.5 KB raw across the five assets.
-	// #t17083/#t17085 then add the custom nickname + restrained avatar and Pals
-	// avatar sync on top of the same merged main line (identity resolution, Canvas
-	// center-crop/128px/WebP quality-ladder pipeline, preferences identity card,
-	// Pals card/list/letter surfaces, the lightweight peer avatar protocol field
-	// with server validation, dark-mode bitmap opt-out rules and bilingual copy).
-	// Its branch measured 588.5 KB gzipped (raw 2441.8 KB, 75.9% reduction) on its
-	// first rebase onto a07dcbd, 597.6 KB (raw 2478.2 KB) after rebasing onto
-	// c39e95b and 599.9 KB (raw 2485.5 KB, 75.9% reduction) on fb23847. On the
-	// final union rebased onto ad7a7a5 (which additionally carries #t16992 Plan
-	// A) the combined five-asset total measures 603.5 KB gzipped (raw
-	// 2497.1 KB, 75.8% reduction) — both UI batches together push past the
-	// old 600 KB edge.
-	// push past the old 600 KB edge. The cap was raised to 620 KB, then to
-	// 640 KB after the combined search-jump positioning, generic external source
-	// badge + copy-and-open handoff, thread-drawer title/rail UX, and mobile
-	// keyboard zero-reflow FLIP batches landed together (~625.3 KB gzipped
-	// across the five first-screen assets), and to 660 KB after the model
-	// catalog popover retry and lightweight sidebar/command-palette task search
-	// landed (~641.1 KB gzipped), and to 680 KB after the outbound-only peer
-	// pull-fallback UI, generic local plugins management plane (~659.9 KB at the
-	// 660 KB edge) and Automation -> Integrations peer-overview collapse (~0.7 KB,
-	// ~660.7 KB total) landed, and to 700 KB after the Worker drawer 3-layer
-	// conversation flow + vertical execution timeline + CoT & Unified Diff
-	// inspection UI landed (~685.9 KB gzipped across the five first-screen
-	// assets), and to 720 KB after Worker CoT v2 cardless micro-viewport +
-	// in-place keyed stream reconciliation (#t20976/#t21066), Main Chat Natural
-	// Adoption (#t21010), and iPad drawer/scrim unification (#t21025/#t21041)
-	// landed (~706 KB gzipped across the five first-screen assets), and to
-	// 740 KB after Polish Batch 3 (Worker drawer minimalist immersion + floating
-	// execution-plan overlay + interjection/inline image paste, cross-day
-	// hairlines, dual-state launch modal, default Topics tab, P0-A/P0-B sidebar
-	// jank root fix, keyed ask-card in-place patching, and offline upload Hub
-	// fallback, ~729 KB gzipped), and to 780 KB after the v0.3.33 UI polish
-	// batch (slim Pals modal + steady GPU tab motion, custom.css hook, model
-	// picker sync, quiet sidebar automation nav, humanized inbox source labels,
-	// minimalist topic unread dot + cleaned topic list summary, worker error
-	// card noise suppression, inline reply jitter + attachment flash fix, and
-	// desktop portrait worker drawer twitch/backfill/boot polish, ~756 KB
-	// gzipped across the five first-screen assets), and to 820 KB after the
-	// v0.3.34 UI batch (Automation 5-tab v3 borderless layout, Router quota
-	// fallback picker & one-click recovery, Calico-native Pals chat history,
-	// Worker startup auto-expanded brief & 1px coaxial rail, and Worker earlier
-	// breathing loader & zero-jump prepend motion, ~783.3 KB gzipped across the
-	// five first-screen assets), and to 860 KB after the v0.3.34 polish batch 6
-	// (sidebar error-badge dedup, 100ms bridge streaming with scoped hydration,
-	// worker-drawer task brief/summary stability across open/reconnect/loadEarlier,
-	// memory paper-flow & H1 titles, main-chat 0-CLS jitter elimination, and
-	// Fluid Reveal v2 + tall-reply smart scroll + semantic waiting micro-status,
-	// ~822.6 KB gzipped across the five first-screen assets), remained within
-	// 860 KB in v0.4.0 (~845.0 KB gzipped across the five assets with served
-	// /app.js comment stripping), was raised to 880 KB after long-turn
-	// earlier-prefix caching, silent-ack monochrome paw micro-confirmation,
-	// bare known-worker chip linkification, and terminal earlier-load 404
-	// handling landed (~862.6 KB gzipped across the five assets), and to
-	// 900 KB after the worker drawer linked-topics header + unified engine
-	// icon & friendly model badge, unread-preserving send + return-to-unread
-	// jump pill, and quiet auto-retry timeline notice batches landed together
-	// (~883.6 KB gzipped across the five assets), and to 920 KB after the
-	// cross-engine effort preview & busy switch queue, chat message/turn delete
-	// (#25), quota pacing (#20), waiting-timer active topics (#27), cross-topic
-	// header restore (#24), and reply-provenance batches landed together
-	// (~901.7 KB gzipped across the five assets), and to 940 KB after the
-	// v0.4.7 grounding hints, notebook v3.1 2-tab fusion & topic pinning,
-	// 12-item full-site UX polish, and pure-WAAPI notebook morph batches landed
-	// together (~921.0 KB gzipped across the five assets), and to 960 KB after
-	// selection-quote replies, foldable multi-form adaptation, perf regression
-	// fixes, 5s chat delete undo, customizable decision-bar delegate label, and
-	// velocity-matched mobile drawer dismiss physics landed together
-	// (~946.2 KB gzipped across the five assets), and to 980 KB after the
-	// v0.4.9 batch (iPhone portrait keyboard fixes, grounding double-tap
-	// verification, thinking phrase packs, pinned topic prefix cleanup, peers
-	// modal pet coat theme tokens #31, seamless Hub upgrade UI, and startup
-	// alert false-positive suppression, ~960.2 KB gzipped across the five
-	// assets), and reclaimed back down to 960 KB after safe JS operator/newline
-	// stripping in BundleFS brought the five assets to ~941.4 KB gzipped
-	// (while also stripping lazy share-card.js/.css on demand), and to 1024 KB
-	// after jumping to old messages from the session card pushed the five assets
-	// just past 960 KB (~960.0 KB gzipped), and to 1040 KB after the directory
-	// picker that opens on the computer's Git repositories (~1025.0 KB gzipped);
-	// it still rejects any accidental vendor/eager asset regression.
-	const maxBudgetBytes = 1040 * 1024
+	// What a phone on a slow network waits for before it sees anything. Over it, load the new part once the page is up
+	// (loadLazyScriptBundle, loadLazyStyle) rather than raise this.
+	const maxBudgetBytes = 980 * 1024
 	if totalGzBytes > maxBudgetBytes {
 		t.Fatalf("first-screen gzipped transfer = %d bytes (%.1f KB), exceeds %d KB budget", totalGzBytes, float64(totalGzBytes)/1024, maxBudgetBytes/1024)
 	}

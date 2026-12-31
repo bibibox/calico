@@ -351,7 +351,7 @@
   // chat's and those under cards, up to 32768 characters), and a box only in focus. What is unsent in a topic always
   // counts, shown or not: the text (one stored for all tabs), files, a message picked to reply to or on its way.
   function hasUpdateDraft(kept = true) {
-    const stored = (el) => !kept && el.value.length <= 32768 && ((el === superInputEl() && superDraftKey === MAIN_DRAFT) || !!el.dataset?.inlineInput);
+    const stored = (el) => !kept && el.value.length <= 32768 && (((el === superInputEl() || el === superInputEl()?.textarea) && superDraftKey === MAIN_DRAFT) || !!el.dataset?.inlineInput);
     if (replyTo || hasParkedReply() || superLocalSend || (kept && inlineDecisionDrafts.size) || inlineDecisionFiles.size || devRename.key || devHubAddOpen || (typeof ncHasDraft === "function" && ncHasDraft())) return true;
     if (hasQuestionDraft() || hasSideChatDraft() || hasSplitDraft(kept)) return true;
     if ([$("#wd-input"), xInput, sideInput, paneInputEl(), superInputEl()].some((input) => input

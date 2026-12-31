@@ -16,9 +16,13 @@ const fn = name => {
 };
 
 class El extends EventTarget {
-  hidden = false; value = ''; placeholder = ''; selectionStart = 0; selectionEnd = 0; readOnly = false; disabled = false; id = 'input';
+  #hidden = false; value = ''; placeholder = ''; selectionStart = 0; selectionEnd = 0; readOnly = false; disabled = false; id = 'input';
   setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
+  get hidden() { return this.#hidden; }
+  set hidden(v) { this.#hidden = v; if (v && document.activeElement === this) { document.activeElement = null; this.dispatchEvent(new Event('blur')); } } // there and then, as in Chrome
   setAttribute(k, v) { (this.attrs ||= {})[k] = String(v); }
+  getAttribute(k) { return this.attrs?.[k] ?? null; }
+  removeAttribute(k) { delete this.attrs?.[k]; }
   after(n) { this.next = n; }
   focus() { document.activeElement = this; }
 }
@@ -46,7 +50,7 @@ function mount(host, opts) {
 const panes = { a: {}, b: {}, sh: { shell: true } };
 let hub = null; // the pending POST /api/super/ref: { body, res }
 const stubs = {
-  renderReplyNotes() {}, editReplyNote: (note, rect, save) => save(note, false),
+  syncSuperCiteSuggest() {}, renderReplyNotes() {}, editReplyNote: (note, rect, save) => save(note, false),
   mountFeed() {}, feedTyped() {}, playFeed() {}, // 05e's: the send button's fish and cat
   CalicoCM: { mount, insertNewline, prepend }, document, Event, MutationObserver: class { observe() {} },
   isCoarsePrimary: () => true, tx: (k, zh, v) => zh.replace(/\{(\w+)\}/g, (m, n) => v[n]), hasDragFiles: () => false,
@@ -63,19 +67,25 @@ const stubs = {
   // 12b's: a local agent pane that takes suggestions.
   actsOf: o => o?.actions || { suggest: true }, paneURL: (id, p) => (p.endsWith('outcome') ? 'outcome' : p), paneEchoes: new Map(),
 };
+stubs.bundle = null; // loadLazyScriptBundle's file, for the test that waits for it
+stubs.setTimeout = (f, ms) => setTimeout(f, ms > 1000 ? 5 : ms);
 const told = [], toasts = [];
 let uploads = Promise.resolve();
 const make = new Function(...Object.keys(stubs), `
   let view = "pane", current = "";
   const isShell = () => !!find(current)?.shell;
+  const lateComposers = [];
+  var composerEditorsAsked = false;
+  const loadLazyScriptBundle = (name, got) => bundle(name).then((lib) => { CalicoCM = lib; return got(); });
   const paneSuggs = new Map();
-  ${['replyNotesMessage', 'composerEditor', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
+  ${['replyNotesMessage', 'composerEditor', 'loadComposerEditors', 'composerCitePill', 'inputHasFocus', 'trackIME', 'bindComposer', 'insertCiteTokenIntoValue', 'extractSessionCiteTrigger',
     'applySuperInputCiteValue', 'syncSuperInputCiteValue', 'sessionRefId', 'sessionCiteText', 'sessionLinks', 'withSessionIDs',
     'measureMdIndent', 'listItemContentIndent', 'isMarkdownFenceInfo', 'matchNestedFenceOpen', 'scanFencedBlockEnd', 'stripFencedBlocks',
     'doneTurn', 'paneRun', 'paneSuggester', 'suggButton', 'clearPaneSuggestion'].map(fn).join('')}
   return {
     composerEditor, bindComposer, insertCiteTokenIntoValue, extractSessionCiteTrigger, applySuperInputCiteValue, withSessionIDs, paneSuggester,
     go: (id) => { current = id; },
+    loadComposerEditors,
     // #input's, as 20 mounts it: an agent's pane, not a shell's.
     paneEditor: (ta) => composerEditor(ta, { want: () => { const v = view === "pane" && find(current); return !!v && !isShell() && !isCalicoOwned(v); } }),
   };
@@ -491,4 +501,55 @@ test('reply comments travel with the draft, stay out of card answers, and return
   await settle(true, submit());
   assert.equal(sent[2], '> 原文\n>\n> \\> next\n\n修改这里\n\n> 另一段\n\n也改这里');
   assert.equal(comp.hasDraft('a'), false);
+});
+
+test('a composer is a textarea till CodeMirror comes, which takes its text over once nothing is being typed into it', async () => {
+  globalThis.HTMLTextAreaElement = El;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    for (const [touch, busy, over] of [[false, 'compositionstart', 'compositionend'], [true, 'focus', 'blur']]) {
+      let asked = 0;
+      const bundle = async name => { assert.equal(name, 'vendor/cm-composer.js'); if (++asked === 1) throw new Error('offline'); return stubs.CalicoCM; };
+      const env = make(...Object.values({ ...stubs, CalicoCM: undefined, isCoarsePrimary: () => touch, bundle }));
+      const mkEd = () => {
+        const ta = new El(), ed = env.composerEditor(ta), seen = [];
+        for (const type of ['input', 'blur']) ta.addEventListener(type, () => seen.push(type + ':' + ed.value));
+        return { ta, ed, seen };
+      };
+      const idle = mkEd(), typing = mkEd();
+      assert.deepEqual([idle.ed.editor, idle.ed.wanted, idle.ta.hidden, idle.ta.next.hidden], [false, true, false, true]);
+      idle.ed.value = '看 [冻结](#e12)';
+      idle.ed.setSelectionRange(1, 1);
+      idle.ed.setAttribute('aria-description', '按 Tab 填入');
+      typing.ta.value = 'ni';
+      document.activeElement = touch ? typing.ta : idle.ta;
+      typing.ta.dispatchEvent(new Event(busy));
+
+      // With neither box there, even for a moment, the chat above is laid out taller and loses its bottom.
+      for (const [el, other] of [[idle.ta, idle.ta.next], [idle.ta.next, idle.ta]]) el.addEventListener('blur', () => assert.ok(!other.hidden, 'no box at all'));
+      env.loadComposerEditors();
+      env.loadComposerEditors();
+      await wait(40);
+      assert.equal(asked, 2, 'asked for once, and again after it failed');
+      assert.deepEqual([idle.ed.editor, idle.ta.hidden, idle.ta.next.hidden, idle.ta.value], [true, true, false, '']);
+      assert.deepEqual([idle.ed.value, idle.ed.selectionStart], ['看 [冻结](#e12)', 1], 'text and caret go along');
+      assert.deepEqual(idle.seen, touch ? [] : ['blur:看 [冻结](#e12)'], 'no edit, and never empty to who listens');
+      assert.equal(typing.ed.editor, false, 'left alone while it is typed into');
+
+      typing.ta.value = '你';
+      typing.ta.setSelectionRange(1, 1);
+      document.activeElement = null;
+      typing.ta.dispatchEvent(new Event(over));
+      await wait(200);
+      assert.deepEqual([typing.ed.editor, typing.ed.value], [true, '你']);
+    }
+    // What describes the box to assistive tech goes along too.
+    const env = make(...Object.values({ ...stubs, CalicoCM: undefined, bundle: async () => stubs.CalicoCM })), ta = new El(), ed = env.composerEditor(ta);
+    ed.setAttribute('aria-description', '按 Tab 填入');
+    env.loadComposerEditors();
+    await wait(10);
+    assert.equal(cm.view.contentDOM.getAttribute('aria-description'), '按 Tab 填入');
+    ed.removeAttribute('aria-description');
+    assert.equal(cm.view.contentDOM.getAttribute('aria-description'), null);
+  } finally { delete globalThis.HTMLTextAreaElement; document.activeElement = null; }
 });

@@ -579,8 +579,8 @@ process.stdout.write("OK:" + a.length);
 // (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
-// The same 1 MiB ceiling applies to both best compression and the default wire encoding.
-const firstScreenGzipBudgetKiB = 1024
+// The same ceiling applies to both best compression and the default wire encoding.
+const firstScreenGzipBudgetKiB = 780
 
 func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()
@@ -600,9 +600,9 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 	}
 	var totalBest, totalDef int
 	for _, name := range firstScreenFiles {
-		b, err := FS.ReadFile(name)
+		b, err := ReadServed(FS, name)
 		if err != nil {
-			t.Fatalf("FS.ReadFile(%s): %v", name, err)
+			t.Fatalf("ReadServed(%s): %v", name, err)
 		}
 		best, def := gzLen(b, gzip.BestCompression), gzLen(b, gzip.DefaultCompression)
 		totalBest += best
@@ -610,9 +610,9 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 		t.Logf("first %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
 	}
 	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "quota.js"} {
-		b, err := FS.ReadFile(lazy)
+		b, err := ReadServed(FS, lazy)
 		if err != nil {
-			t.Fatalf("FS.ReadFile(%s): %v", lazy, err)
+			t.Fatalf("ReadServed(%s): %v", lazy, err)
 		}
 		t.Logf("lazy   %-22s raw=%7d B | gzBest=%7.2f KiB", lazy, len(b), float64(gzLen(b, gzip.BestCompression))/1024)
 	}

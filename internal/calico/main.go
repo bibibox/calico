@@ -283,6 +283,7 @@ func serve() {
 	if watchPID > 1 {
 		go watchParentPID(ctx, watchPID, cancel)
 	}
+	go func() { _, _ = web.ReadServed(web.FS, "app.js") }() // takes half a second: ready by the first page
 	srv.reapPrewarms(ctx)
 	go sup.Run(ctx)
 	go sup.watchLock(ctx, lockWatchEvery, lockWatchTries, restartStuck)
