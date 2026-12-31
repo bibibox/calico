@@ -31,3 +31,18 @@ jobs:
       - run: go test -timeout 30m ./...
       - run: npm ci && npm test
         working-directory: tools/cm-composer
+  race:
+    # Every night and by hand only: it takes several times as long. scripts/release.sh does not ask for it.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The test skipped holds a request to 150 ms, which the detector alone takes up.
+      - run: go test -race -timeout 80m -skip '^TestSuperNotebookProdScaleMatchesNaiveReferenceAndMeetsLatencyBudget$' ./internal/calico

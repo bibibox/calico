@@ -875,6 +875,7 @@ type stateBroadcaster struct {
 	running          bool
 	always           bool // serve runs it, pages or not
 	stopCancel       context.CancelFunc
+	ended            chan struct{} // closed once the run a page started is over
 	pollInterval     time.Duration
 	coalesceInterval time.Duration  // 0 => auto (1.5s for normal pollInterval >= 500ms); <0 disables
 	wake             chan struct{}  // a first page asks the always-on run for a full refresh
@@ -1006,16 +1007,20 @@ func (b *stateBroadcaster) subscribe(s *Server) (<-chan struct{}, func()) {
 	}
 	if !b.running {
 		ctx, cancel := context.WithCancel(context.Background())
+		ended := make(chan struct{})
 		b.gen++
 		runGen := b.gen
-		b.stopCancel = cancel
+		b.stopCancel, b.ended = cancel, ended
 		b.running = true
 		b.snap = stateSnapshot{}
 		interval := b.pollInterval
 		if interval <= 0 {
 			interval = 1 * time.Second
 		}
-		go b.run(ctx, s, runGen, interval, false)
+		go func() {
+			defer close(ended)
+			b.run(ctx, s, runGen, interval, false)
+		}()
 	} else if b.snap.seq > 0 {
 		select {
 		case ch <- struct{}{}:
@@ -1031,7 +1036,7 @@ func (b *stateBroadcaster) subscribe(s *Server) (<-chan struct{}, func()) {
 			// Super and quota stop refreshing; the state keeps going.
 			b.snap = stateSnapshot{seq: b.snap.seq, state: b.snap.state, panes: b.snap.panes}
 		} else if len(b.subs) == 0 && b.running {
-			cancel := b.stopCancel
+			cancel, ended := b.stopCancel, b.ended
 			b.stopCancel = nil
 			b.running = false
 			b.gen++
@@ -1039,6 +1044,7 @@ func (b *stateBroadcaster) subscribe(s *Server) (<-chan struct{}, func()) {
 			b.mu.Unlock()
 			if cancel != nil {
 				cancel()
+				<-ended // with b.mu free, which the run takes; it must not outlive its last page
 			}
 			return
 		}

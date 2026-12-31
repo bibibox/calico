@@ -142,6 +142,7 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
+	child := isCalicoTestSubprocess()     // before the next line marks this process, and so its children
 	cleanupEnv := isolateTestProcessEnv() // after TMPDIR: its sockets go there
 	// Keep unit tests hermetic and fast: never probe real host CLIs (`agy models`),
 	// never spawn real host `herdr server` daemons, and skip artificial auth/pair
@@ -166,22 +167,26 @@ func TestMain(m *testing.M) {
 	}
 	// Tests expect the built-in agents to be installed; stand-ins make that hold
 	// on any machine and keep the real ones out of reach.
-	bins, err := os.MkdirTemp("", "calico-test-bin-")
-	if err == nil {
-		for _, name := range []string{"claude", "codex", "agy"} {
-			err = errors.Join(err, writeExecFile(filepath.Join(bins, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	// A child has its parent's on PATH, and is often killed before it could clean up its own.
+	var bins string
+	if !child {
+		var err error
+		if bins, err = os.MkdirTemp("", "calico-test-bin-"); err == nil {
+			for _, name := range []string{"claude", "codex", "agy"} {
+				err = errors.Join(err, writeExecFile(filepath.Join(bins, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+			}
+			err = errors.Join(err, os.Setenv("PATH", bins+string(os.PathListSeparator)+os.Getenv("PATH")))
 		}
-		err = errors.Join(err, os.Setenv("PATH", bins+string(os.PathListSeparator)+os.Getenv("PATH")))
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "stand-in agents: %v\n", err)
-		os.Exit(1)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "stand-in agents: %v\n", err)
+			os.Exit(1)
+		}
 	}
 	// Known up front: the background look would run in whichever test's home came
 	// first, and outlive it.
 	localAgentList.list, localAgentList.at = []string{"claude", "codex", "agy"}, time.Now().Add(24*time.Hour)
 	code := m.Run()
-	os.RemoveAll(bins)
+	os.RemoveAll(bins) // "" is nothing
 	cleanupEnv()
 	os.Exit(code)
 }

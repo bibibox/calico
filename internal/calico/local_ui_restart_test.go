@@ -72,10 +72,9 @@ func TestLocalUIRidesOutHubRestart(t *testing.T) {
 // Dropped once it was sent, a read is asked again and a message never is; only one refused outright is known not to
 // have reached the hub.
 func TestLocalUIHubUnreachable(t *testing.T) {
-	var asked atomic.Int32
-	var drops int32
+	var asked, drops atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if asked.Add(1) <= drops {
+		if asked.Add(1) <= drops.Load() {
 			conn, _, _ := w.(http.Hijacker).Hijack()
 			conn.Close()
 			return
@@ -117,7 +116,7 @@ func TestLocalUIHubUnreachable(t *testing.T) {
 		{"POST", 1, 502, 1},
 	} {
 		asked.Store(0)
-		drops = tc.drops
+		drops.Store(tc.drops)
 		resp, out := ask(appProxyTo(t, addr), tc.method, "/api/x")
 		if resp.StatusCode != tc.status || asked.Load() != tc.asked {
 			t.Fatalf("%s dropped %d times = %d after %d asks", tc.method, tc.drops, resp.StatusCode, asked.Load())
