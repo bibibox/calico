@@ -269,11 +269,11 @@ func keepWithdrawn(pane string, popped []queuedMsg, words map[int64]string) (str
 
 // inputBox is what is typed into pane's input box; seen: a box is on screen.
 func (s *Server) inputBox(ctx context.Context, pane string) (typed string, seen bool, err error) {
-	screen, err := s.boxScreen(ctx, pane)
+	rr, err := s.herdr.Read(ctx, pane, "visible", "ansi", 0)
 	if err != nil {
 		return "", false, err
 	}
-	typed, _, seen = promptBox(screen)
+	typed, _, seen = promptBox(rr.Text)
 	return typed, seen, nil
 }
 

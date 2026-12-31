@@ -65,7 +65,6 @@ func TestModelCommandReopensClaude(t *testing.T) {
 		{"beside another terminal", func() { r.panes["w1:p2"] = [2]string{"w1", "t3"} }, func() { delete(r.panes, "w1:p2") }, r.mine, in, 409, "别的终端"},
 		{"text typed there", func() { r.screen = inputBoxScreen("❯\u00a0半句话") }, func() { r.screen = inputBoxScreen("❯\u00a0") }, r.mine, in, 409, "半句话"},
 		{"a shell command begun", func() { r.screen = inputBoxScreen("!\u00a0echo build") }, func() { r.screen = inputBoxScreen("❯\u00a0") }, r.mine, in, 409, "! echo build"},
-		{"on a panel", func() { r.screen = claudeConfigPanel }, func() { r.screen = inputBoxScreen("❯\u00a0") }, r.mine, in, 409, "没有停在输入框"},
 	} {
 		set(c.on)
 		code, says, sent := r.do("model", c.target, c.in)

@@ -36,11 +36,8 @@ type paneRig struct {
 	gets, lists int
 
 	screen    string // what every pane shows
-	bottom    string // what "recent" reads instead, if anything
-	back      int    // rows every pane is scrolled back
 	cwd       string // where the Claude Code runs, at rest unless busy
 	busy      bool
-	starting  bool   // herdr has not seen its input box yet
 	exited    bool   // no agent process is left in a pane
 	title     string // the Claude Code's, which /rename sets
 	startErr  *HerdrError
@@ -54,7 +51,7 @@ const paneRigNative = "11111111-1111-4111-8111-111111111111"
 func newPaneRig(t *testing.T) *paneRig {
 	t.Helper()
 	resetTitlesForTest(t) // the next test may have a w1:p1 of its own
-	r := &paneRig{h: newTestAPIHub(t, "hub"), panes: map[string][2]string{"w1:p1": {"w1", "t1"}, "w2:p1": {"w2", "t2"}}, claude: "w1:p1", screen: inputBoxScreen("❯\u00a0")}
+	r := &paneRig{h: newTestAPIHub(t, "hub"), panes: map[string][2]string{"w1:p1": {"w1", "t1"}, "w2:p1": {"w2", "t2"}}, claude: "w1:p1"}
 	startFakeHerdrSocket(t, filepath.Join(r.h.dir, "herdr.sock"), r.herdr)
 	var err error
 	if r.sid, err = reserveSession(r.h.sup.db, sessionKey{"claude", "", paneRigNative}); err != nil {
@@ -81,14 +78,11 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 	}
 	at, ok := r.panes[id]
 	view := func(id string, at [2]string) map[string]any {
-		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1], "scroll": map[string]any{"offset_from_bottom": r.back}}
+		v := map[string]any{"pane_id": id, "workspace_id": at[0], "terminal_id": at[1]}
 		if id == r.claude {
 			v["agent"], v["agent_session"] = cmp.Or(r.kind, "claude"), map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
 			v["terminal_title_stripped"] = r.title
 			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
-			if r.starting {
-				v["agent_status"] = "unknown"
-			}
 		}
 		return v
 	}
@@ -115,9 +109,6 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 		}
 		return map[string]any{"agent": view(id, at)}, nil, false
 	case "pane.read":
-		if r.bottom != "" && p["source"] == "recent" {
-			return map[string]any{"read": map[string]any{"text": r.bottom}}, nil, false
-		}
 		return map[string]any{"read": map[string]any{"text": r.screen}}, nil, false
 	case "agent.prompt":
 		if r.promptErr != nil {

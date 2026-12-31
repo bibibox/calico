@@ -210,7 +210,7 @@ func TestRenameClaudePane(t *testing.T) {
 	r.mu.Lock()
 	screens := map[string]string{
 		"a dialog":     claudeDialog("rm x", "Remove it", ""),
-		"a long panel": claudeConfigPanel,
+		"a long panel": "  Status   Config   Usage   Stats\n\n  ⌕ Search settings…\n\n  ❯ Auto-compact                                on\n" + strings.Repeat("    Theme                                       Dark mode ›\n", 12) + "\n  ↑/↓ to navigate · space to toggle · / to search · esc to close\n",
 	}
 	r.mu.Unlock()
 	for on, screen := range screens {

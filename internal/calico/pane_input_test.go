@@ -67,58 +67,24 @@ const codexRateLimitSwitch = "• 改好了。\n\n" +
 	"  3. Keep current model (never show again)  \x1b[2mHide future rate limit reminders about switching models\x1b[0m\n" +
 	"  \x1b[2menter select · esc back\x1b[0m"
 
-// Claude Code 2.1.355's /config: too many rows for a dialog, and herdr calls the pane idle.
-var claudeConfigPanel = "  Settings  Status   Config   Usage   Stats\n\n  ⌕ Search settings…\n\n  ❯ Auto-compact                                on\n" +
-	strings.Repeat("    Theme                                       Dark mode ›\n", 12) + "\n  ↑/↓ to navigate · space to toggle · / to search · esc to close\n"
-
-// A message goes only into an input box: joined to a shell mode's command it
-// would run, and on another screen its keys do something else there. One still
-// starting has no box yet, and screen reader mode never.
-func TestPromptAgentOnlyIntoInputBox(t *testing.T) {
+// A message joined to a shell mode's command, or typed into an empty one, would
+// run: it is refused until the user asks to clear the box.
+func TestPromptAgentKeepsOutOfShellMode(t *testing.T) {
 	defer func(d time.Duration) { clearInputSettle = d }(clearInputSettle)
 	clearInputSettle = 0
 	r := newPaneRig(t)
-	shell := func(cmd string) string { return inputBoxScreen("!\u00a0" + cmd) }
-	r.onKeys = func(string) { // ctrl+e ctrl+u empties the line, backspace leaves shell mode
-		if strings.Contains(r.screen, "!\u00a0") {
-			r.screen = inputBoxScreen("❯\u00a0")
-		}
-	}
-	const keys = "keys w1:p1 [ctrl+e ctrl+u backspace]"
-	for _, c := range []struct {
-		on, screen string
-		bottom     string // what "recent" reads
-		back       int
-		starting   bool
-		clear      bool
-		code       int
-		says       string
-		sent       []string
-	}{
-		{"a shell command begun", shell("echo build"), "", 0, false, false, 409, "! echo build", nil},
-		{"shell mode, nothing typed", shell(""), "", 0, false, false, 409, "shell 模式", nil},
-		{"a shell command, cleared", shell("echo build"), "", 0, false, true, 200, "", []string{keys, "prompt w1:p1 普通消息"}},
-		{"shell mode, cleared", shell(""), "", 0, false, true, 200, "", []string{keys, "prompt w1:p1 普通消息"}},
-		{"a long panel", claudeConfigPanel, "", 0, false, false, 409, "agent_blocked", nil},
-		{"a long panel, cleared", claudeConfigPanel, "", 0, false, true, 409, "agent_blocked", nil},
-		{"the transcript", "● 好的\n\n" + strings.Repeat("─", 40) + "\n  Showing detailed transcript · ctrl+o to toggle · ↑/↓ to scroll", "", 0, false, false, 409, "agent_blocked", nil},
-		{"its list of agents, a box for a new one", inputBoxScreen("❯ \x1b[2mdescribe a task for a new session\x1b[0m"), "", 0, false, false, 409, "agent_blocked", nil},
-		{"starting, no box yet", "$ claude --resume x\n", "", 0, true, false, 200, "", []string{"prompt w1:p1 普通消息"}},
-		{"screen reader mode", "claude: 好的\nauto mode on (shift+tab to cycle)\n$\n", "", 0, false, false, 200, "", []string{"prompt w1:p1 普通消息"}},
-		{"screen reader mode, a shell command begun", "claude: 好的\n! for shell mode\nls\n", "", 0, false, false, 409, "agent_blocked", nil},
-		{"a dialog with blank rows under it", claudeDialog("rm x", "Remove it", ""), "\n", 0, true, false, 409, "showing a question", nil},
-		{"scrolled back", "❯ 更早的一条\n\n● 好的", inputBoxScreen("❯\u00a0"), 30, false, false, 200, "", []string{"prompt w1:p1 普通消息"}},
-		{"scrolled back over a shell command", "❯ 更早的一条\n\n● 好的", shell("echo build"), 30, false, false, 409, "! echo build", nil},
-	} {
-		r.mu.Lock()
-		r.screen, r.bottom, r.back, r.starting = c.screen, c.bottom, c.back, c.starting
-		r.mu.Unlock()
-		in := map[string]any{"text": "普通消息"}
-		if c.clear {
-			in["clear"] = true
-		}
-		if code, says, sent := r.do("prompt", r.mine, in); code != c.code || !strings.Contains(says, c.says) || !slices.Equal(sent, c.sent) {
-			t.Errorf("%s: %d %s, sent %q", c.on, code, says, sent)
+	r.onKeys = func(string) { r.screen = inputBoxScreen("❯\u00a0") } // ctrl+e ctrl+u empties the line, backspace leaves shell mode
+	cleared := []string{"keys w1:p1 [ctrl+e ctrl+u backspace]", "prompt w1:p1 普通消息"}
+	for _, typed := range []string{"echo build", ""} {
+		for _, clear := range []bool{false, true} {
+			r.mu.Lock()
+			r.screen = inputBoxScreen("!\u00a0" + typed)
+			r.mu.Unlock()
+			code, says, sent := r.do("prompt", r.mine, map[string]any{"text": "普通消息", "clear": clear})
+			if clear && (code != 200 || !slices.Equal(sent, cleared)) ||
+				!clear && (code != 409 || !strings.Contains(says, "input_pending") || !strings.Contains(says, "shell 模式") || !strings.Contains(says, strings.TrimSpace("! "+typed)) || len(sent) != 0) {
+				t.Errorf("! %s, clear %v: %d %s, sent %q", typed, clear, code, says, sent)
+			}
 		}
 	}
 }
@@ -231,12 +197,5 @@ func TestPromptAgentAsksBeforeClearingInput(t *testing.T) {
 	mu.Unlock()
 	if w = post(`{"text":"3"}`); w.Code != 200 || len(prompts) != 3 {
 		t.Fatalf("working with box: %d %s, prompts %q", w.Code, w.Body, prompts)
-	}
-	// Codex 0.179 shades its box, with no rules, in a terminal that tells its background.
-	mu.Lock()
-	status, dialog = "idle", "• 改好了。\n\n\x1b[0m\x1b[1m\x1b[48;2;57;57;57m›\x1b[0m\x1b[48;2;57;57;57m \x1b[2mAsk Codex to do anything\x1b[0m\n\n  gpt-6 default · ~/proj"
-	mu.Unlock()
-	if w = post(`{"text":"4"}`); w.Code != 200 || len(prompts) != 4 {
-		t.Fatalf("a shaded box: %d %s, prompts %q", w.Code, w.Body, prompts)
 	}
 }

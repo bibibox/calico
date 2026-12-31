@@ -178,7 +178,7 @@ exec /bin/cat
 }
 
 func fakeClaudeAgent(id string) map[string]any {
-	return map[string]any{"agent": map[string]any{"agent": "claude", "agent_status": "unknown", "agent_session": map[string]string{"kind": "id", "value": id}}}
+	return map[string]any{"agent": map[string]any{"agent": "claude", "agent_session": map[string]string{"kind": "id", "value": id}}}
 }
 
 // TestProjectLaunchLocal starts sessions on the hub's own machine as the

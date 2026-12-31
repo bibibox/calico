@@ -155,31 +155,6 @@ func isGrey(color []string) bool {
 	return false
 }
 
-// boxScreen is what pane shows or, scrolled back to where no input box is in
-// sight, its bottom. Only then: "recent" leaves out rows of a dialog with
-// blank ones under it.
-func (s *Server) boxScreen(ctx context.Context, pane string) (string, error) {
-	rr, err := s.herdr.Read(ctx, pane, "visible", "ansi", 0)
-	if _, _, ok := promptBox(rr.Text); err != nil || ok {
-		return rr.Text, err
-	}
-	var at struct {
-		Pane struct {
-			Scroll struct {
-				Back int `json:"offset_from_bottom"`
-			} `json:"scroll"`
-		} `json:"pane"`
-	}
-	if s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": pane}, &at) == nil && at.Pane.Scroll.Back > 0 {
-		rr, err = s.herdr.Read(ctx, pane, "recent", "ansi", strings.Count(rr.Text, "\n")+1)
-	}
-	return rr.Text, err
-}
-
-// axBoxRe: the input line of Claude Code's screen reader mode, which draws no
-// box; in shell mode it has no "$".
-var axBoxRe = regexp.MustCompile("(?m)^\\$(\u00a0|$)")
-
 // paneInput is what is typed into the input box of the Claude Code or Codex
 // in pane, which a prompt sent now would be appended to; "" when the box is
 // empty or another agent's (they draw their screens their own way).
@@ -187,10 +162,7 @@ var axBoxRe = regexp.MustCompile("(?m)^\\$(\u00a0|$)")
 // agent: it can call Codex's rate-limit model switch idle and ready, or still
 // working (agent.get and pane.read are not one snapshot), and the prompt's
 // Enter would pick the dialog's highlighted choice. An unreadable screen may
-// be showing one, so that fails too. So does a Claude Code with anything else
-// there (a settings panel, the transcript, its list of agents), but not one
-// still starting, which herdr calls unknown. Codex often draws its box with no
-// rules, unseen here.
+// be showing one, so that fails too.
 func (s *Server) paneInput(ctx context.Context, pane string) (string, error) {
 	var info struct {
 		Agent agentDetail `json:"agent"`
@@ -198,24 +170,18 @@ func (s *Server) paneInput(ctx context.Context, pane string) (string, error) {
 	if s.herdr.Call(ctx, "agent.get", map[string]any{"target": pane}, &info) != nil {
 		return "", nil
 	}
-	kind := deref(info.Agent.Agent)
-	if kind != "claude" && kind != "codex" {
+	if k := deref(info.Agent.Agent); k != "claude" && k != "codex" {
 		return "", nil
 	}
-	screen, err := s.boxScreen(ctx, pane)
+	rr, err := s.herdr.Read(ctx, pane, "visible", "ansi", 0)
 	if err != nil {
 		return "", err
 	}
-	typed, _, ok := promptBox(screen)
-	switch plain := stripANSI(screen); {
-	case ok:
-		return typed, nil
-	case screenAsks(plain):
+	typed, _, ok := promptBox(rr.Text)
+	if !ok && screenAsks(stripANSI(rr.Text)) {
 		return "", &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
-	case kind == "claude" && info.Agent.Status != "unknown" && !axBoxRe.MatchString(plain):
-		return "", &HerdrError{Code: "agent_blocked", Message: "agent is not at its input box"}
 	}
-	return "", nil
+	return typed, nil
 }
 
 var clearInputSettle = 200 * time.Millisecond

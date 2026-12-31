@@ -1920,23 +1920,23 @@ func (s *Server) runAgent(ctx context.Context, a agentRun, reply func(int, map[s
 // resumedInputBlocked says why a reopened session's first task must not be
 // typed in now, or "". herdr's agent.prompt can call the pane ready, and the
 // paste lost, while a dialog (a hooks review) or Codex's lock on a thread
-// another client holds stands in for the input box; paneInput does not tell
-// the lock from a dialog. Text already in the box would run on into the task. Only the
+// another client holds stands in for the input box; screenAsks does not know
+// the lock. Text already in the box would run on into the task. Only the
 // user clears any of these: no key is pressed here.
 func (s *Server) resumedInputBlocked(ctx context.Context, pane string) string {
+	typed, err := s.paneInput(ctx, pane)
+	if err != nil {
+		return "终端停在一个对话框上，或读不到屏幕，请在页面里处理"
+	}
+	if typed != "" {
+		return typedNote(typed)
+	}
 	rr, err := s.herdr.Read(ctx, pane, "visible", "text", 0)
 	if err != nil {
 		return "读不到终端屏幕：" + err.Error()
 	}
 	if strings.Contains(rr.Text, "open in another app") {
 		return "这个会话在另一个应用里打开着，终端锁住了"
-	}
-	typed, err := s.paneInput(ctx, pane)
-	if err != nil {
-		return "终端停在一个对话框或面板上，或读不到屏幕，请在页面里处理"
-	}
-	if typed != "" {
-		return typedNote(typed)
 	}
 	return ""
 }
