@@ -907,22 +907,22 @@ func (m *LocalPluginManager) subSpecCommandsChanged(it *discoveredLocalPlugin, s
 		}
 		if oldProv != nil {
 			var oldReposCmd, newReposCmd, oldCommentCmd, newCommentCmd []string
-			if oldProv.spec.ReposCmd != nil {
-				oldReposCmd = oldProv.spec.ReposCmd.Cmd
+			if oldProv.Spec().ReposCmd != nil {
+				oldReposCmd = oldProv.Spec().ReposCmd.Cmd
 			}
-			if newProv.spec.ReposCmd != nil {
-				newReposCmd = newProv.spec.ReposCmd.Cmd
+			if newProv.Spec().ReposCmd != nil {
+				newReposCmd = newProv.Spec().ReposCmd.Cmd
 			}
-			if oldProv.spec.CommentCmd != nil {
-				oldCommentCmd = oldProv.spec.CommentCmd.Cmd
+			if oldProv.Spec().CommentCmd != nil {
+				oldCommentCmd = oldProv.Spec().CommentCmd.Cmd
 			}
-			if newProv.spec.CommentCmd != nil {
-				newCommentCmd = newProv.spec.CommentCmd.Cmd
+			if newProv.Spec().CommentCmd != nil {
+				newCommentCmd = newProv.Spec().CommentCmd.Cmd
 			}
-			if !slices.Equal(oldProv.spec.Probe.Cmd, newProv.spec.Probe.Cmd) ||
+			if !slices.Equal(oldProv.Spec().Probe.Cmd, newProv.Spec().Probe.Cmd) ||
 				!slices.Equal(oldReposCmd, newReposCmd) ||
-				!slices.Equal(oldProv.spec.PollCmd, newProv.spec.PollCmd) ||
-				!slices.Equal(oldProv.spec.SampleCmd, newProv.spec.SampleCmd) ||
+				!slices.Equal(oldProv.Spec().PollCmd, newProv.Spec().PollCmd) ||
+				!slices.Equal(oldProv.Spec().SampleCmd, newProv.Spec().SampleCmd) ||
 				!slices.Equal(oldCommentCmd, newCommentCmd) {
 				return true
 			}

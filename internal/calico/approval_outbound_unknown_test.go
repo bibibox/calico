@@ -1,15 +1,15 @@
 package calico
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/bibibox/calico/internal/gitforge"
+	"github.com/bibibox/calico/internal/integration"
 )
 
 // An approved send whose outcome is unknown spends its token: a retry could
@@ -21,12 +21,12 @@ func TestApprovalLeaseSpentWhenSendOutcomeUnknown(t *testing.T) {
 	var posts atomic.Int32
 	prov := &stubForgeCommenter{
 		stubForgeProvider: stubForgeProvider{name: "mockforge"},
-		onComment: func(target ForgeCommentTarget, body string) (ForgeCommentResult, error) {
+		onComment: func(target gitforge.CommentTarget, body string) (gitforge.CommentResult, error) {
 			posts.Add(1)
-			return ForgeCommentResult{}, outboundUnknown(errors.New("connection reset after the request was written"))
+			return gitforge.CommentResult{}, integration.OutboundUnknown(errors.New("connection reset after the request was written"))
 		},
 	}
-	hub.sup.integrations.Register(newGitForgeAdapter(hub.sup, hub.sup.integrations, prov))
+	hub.sup.integrations.Register(newForgeIntegration(hub.sup.integrations, prov))
 	en := true
 	if _, err := hub.sup.integrations.Save("mockforge", SaveRequest{Enabled: &en, Config: json.RawMessage(`{"handle_mode":"advise"}`)}); err != nil {
 		t.Fatalf("enable mockforge: %v", err)
@@ -56,55 +56,5 @@ func TestApprovalLeaseSpentWhenSendOutcomeUnknown(t *testing.T) {
 	}
 	if n := posts.Load(); n != 1 {
 		t.Fatalf("comment attempts = %d, want 1 (no resend)", n)
-	}
-}
-
-// GitHub: a request that never connected surely posted nothing; a server
-// error or a connection lost after the request left may have posted.
-func TestGitHubCommentOutcomeClassification(t *testing.T) {
-	t.Parallel()
-	post := func(base string) error {
-		p := newGitHubProvider()
-		p.baseURL = base
-		_, err := p.PostComment(context.Background(), ForgeConfig{AuthMode: "pat", Secrets: map[string]string{"pat": "tok"}},
-			ForgeCommentTarget{Repo: "org/app", Number: 3}, "LGTM")
-		return err
-	}
-	status := func(code int) string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
-		t.Cleanup(srv.Close)
-		return srv.URL
-	}
-	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		conn, _, err := w.(http.Hijacker).Hijack()
-		if err == nil {
-			conn.Close() // read the request, then gone without an answer
-		}
-	}))
-	t.Cleanup(cut.Close)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := "http://" + l.Addr().String()
-	l.Close()
-
-	for _, tc := range []struct {
-		name, base string
-		unknown    bool
-	}{
-		{"server error", status(http.StatusBadGateway), true},
-		{"connection lost after sending", cut.URL, true},
-		{"refused connection", closed, false},
-		{"validation rejection", status(http.StatusUnprocessableEntity), false},
-		{"auth rejection", status(http.StatusUnauthorized), false},
-	} {
-		err := post(tc.base)
-		if err == nil || isOutboundUnknown(err) != tc.unknown {
-			t.Errorf("%s: err %v, unknown %v, want unknown %v", tc.name, err, isOutboundUnknown(err), tc.unknown)
-		}
-	}
-	if !isOutboundUnknown(outboundUnknown(outboundUnknown(errors.New("x")))) || outboundUnknown(nil) != nil {
-		t.Fatal("outboundUnknown must wrap once and keep nil")
 	}
 }

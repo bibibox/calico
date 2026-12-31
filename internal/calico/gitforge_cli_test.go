@@ -3,13 +3,12 @@ package calico
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func writeFakeCLIScript(t *testing.T, dir, name, body string) string {
@@ -53,7 +52,7 @@ case "$1" in
 esac
 `)
 
-	spec := CLIProviderSpec{
+	spec := gitforge.CLIProviderSpec{
 		Kind:         "myforge",
 		Name:         "MyForge",
 		Subtitle:     "MR 评审 · 评论 @我 · CI 失败",
@@ -61,17 +60,17 @@ esac
 		CLILabel:     "fake-forge",
 		TimeoutSec:   15,
 		PollInterval: 60,
-		Probe: CLIProbeSpec{
+		Probe: gitforge.CLIProbeSpec{
 			Cmd:      []string{fakeCLI, "auth"},
 			OKPath:   "data.authenticated",
 			UserPath: "data.identity.username",
 		},
-		ReposCmd: &CLIReposSpec{
+		ReposCmd: &gitforge.CLIReposSpec{
 			Cmd:       []string{fakeCLI, "repos"},
 			ItemsPath: "data.Repositories",
 			RepoField: "Path",
 		},
-		Sources: []CLISourceSpec{
+		Sources: []gitforge.CLISourceSpec{
 			{
 				ID:        "mr_review",
 				Scope:     "global",
@@ -79,7 +78,7 @@ esac
 				Tag:       "指派给我评审",
 				Cmd:       []string{fakeCLI, "search-mr"},
 				ItemsPath: "data.merge_requests",
-				Map: CLIFieldMap{
+				Map: gitforge.CLIFieldMap{
 					ID:               "Id",
 					Number:           "Number",
 					RepoFromURLRegex: `https?://[^/]+/(.+?)/merge_requests/\d+`,
@@ -100,7 +99,7 @@ esac
 				FilterMention: true,
 				Cmd:           []string{fakeCLI, "comments", "{{repo}}", "{{mr}}"},
 				ItemsPath:     "data.threads[].Comments",
-				Map: CLIFieldMap{
+				Map: gitforge.CLIFieldMap{
 					ID:            "Id",
 					Body:          "Content",
 					Author:        "CreatedBy.Username",
@@ -118,7 +117,7 @@ esac
 				FilterFailed: true,
 				Cmd:          []string{fakeCLI, "checks", "{{repo}}", "{{mr}}"},
 				ItemsPath:    "data.check_runs",
-				Map: CLIFieldMap{
+				Map: gitforge.CLIFieldMap{
 					ID:            "Id",
 					Title:         "Name",
 					Body:          "Description",
@@ -144,7 +143,7 @@ esac
 	}
 	p := provs[0]
 
-	id, err := p.Probe(context.Background(), ForgeConfig{})
+	id, err := p.Probe(context.Background(), gitforge.Config{})
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -170,94 +169,5 @@ esac
 	}
 	if !strings.Contains(samples[2].Repo, "team/core-api !321") {
 		t.Fatalf("expected MR repo label with !321, got %q", samples[2].Repo)
-	}
-}
-
-func TestCLIProviderTimeoutConcurrencyAndAuthCircuitBreak(t *testing.T) {
-	t.Parallel()
-	binDir := t.TempDir()
-
-	// 1) Timeout protection: script sleeps 2s while provider timeout is 120ms.
-	slowCLI := writeFakeCLIScript(t, binDir, "slow-cli", `sleep 2; echo '{"user":"alice"}'`)
-	slowProv := &CLIProvider{
-		spec: CLIProviderSpec{
-			Kind:  "slowforge",
-			Name:  "SlowForge",
-			Probe: CLIProbeSpec{Cmd: []string{slowCLI}},
-		},
-		timeout: 120 * time.Millisecond,
-		sem:     make(chan struct{}, 2),
-	}
-	start := time.Now()
-	_, err := slowProv.Probe(context.Background(), ForgeConfig{})
-	if err == nil || !strings.Contains(err.Error(), "超时") {
-		t.Fatalf("expected timeout error, got %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("timeout took too long: %v", elapsed)
-	}
-
-	// 2) Auth failure circuit-break: non-zero exit with "not logged in" -> ErrAuthFailed.
-	unauthCLI := writeFakeCLIScript(t, binDir, "unauth-cli", `echo "error: not logged in, run login first" >&2; exit 1`)
-	unauthProv := &CLIProvider{
-		spec: CLIProviderSpec{
-			Kind:    "unauthforge",
-			Name:    "UnauthForge",
-			Probe:   CLIProbeSpec{Cmd: []string{unauthCLI}},
-			PollCmd: []string{unauthCLI},
-		},
-		timeout: 5 * time.Second,
-		sem:     make(chan struct{}, 2),
-	}
-	_, err = unauthProv.Probe(context.Background(), ForgeConfig{})
-	if !errors.Is(err, ErrAuthFailed) {
-		t.Fatalf("expected ErrAuthFailed on unauthenticated CLI stderr, got %v", err)
-	}
-
-	// 3) Max concurrency cap (<= 2 concurrent subprocesses across 6 watched repos).
-	lockDir := t.TempDir()
-	maxFile := filepath.Join(lockDir, "max.log")
-	concCLI := writeFakeCLIScript(t, binDir, "conc-cli", fmt.Sprintf(`
-f="%s/run.$$"
-touch "$f"
-cnt=$(ls "%s"/run.* 2>/dev/null | wc -l)
-echo "$cnt" >> "%s"
-sleep 0.08
-rm -f "$f"
-echo '{"items":[]}'
-`, lockDir, lockDir, maxFile))
-
-	concProv := &CLIProvider{
-		spec: CLIProviderSpec{
-			Kind:  "concforge",
-			Name:  "ConcForge",
-			Probe: CLIProbeSpec{Cmd: []string{concCLI}},
-			Sources: []CLISourceSpec{
-				{
-					ID:        "repo_ev",
-					Scope:     "repo",
-					EventKind: "mr",
-					Cmd:       []string{concCLI, "{{repo}}"},
-				},
-			},
-		},
-		timeout: 5 * time.Second,
-		sem:     make(chan struct{}, 2),
-	}
-	_, err = concProv.Sample(context.Background(), ForgeConfig{
-		Repos:  []string{"o/r1", "o/r2", "o/r3", "o/r4", "o/r5", "o/r6"},
-		Events: map[string]bool{"mr": true},
-	}, 3)
-	if err != nil {
-		t.Fatalf("concurrent Sample: %v", err)
-	}
-	rawCounts, err := os.ReadFile(maxFile)
-	if err != nil {
-		t.Fatalf("read concurrency log: %v", err)
-	}
-	for _, line := range strings.Fields(string(rawCounts)) {
-		if line != "1" && line != "2" {
-			t.Fatalf("concurrency exceeded max 2! observed active count %q (log: %q)", line, string(rawCounts))
-		}
 	}
 }

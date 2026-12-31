@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 const (
@@ -239,7 +241,7 @@ type LocalPluginManifest struct {
 	ConfigFile        string                                  `json:"config_file,omitempty"`
 	ConfigSchema      []LocalPluginField                      `json:"config_schema,omitempty"`
 	ProviderFile      string                                  `json:"provider_file,omitempty"`
-	Provider          *CLIProviderSpec                        `json:"provider,omitempty"`
+	Provider          *gitforge.CLIProviderSpec               `json:"provider,omitempty"`
 	AgentFile         string                                  `json:"agent_file,omitempty"`
 	Agent             *AgentPluginSpec                        `json:"agent,omitempty"`
 	QuotaKind         string                                  `json:"quota_kind,omitempty"`
@@ -572,7 +574,7 @@ type discoveredLocalPlugin struct {
 	isSymlink        bool
 	readOnly         bool
 	legacySource     string
-	legacyProvider   *CLIProvider
+	legacyProvider   *gitforge.CLIProvider
 	legacyAgent      *AgentPluginSpec
 	duplicateWarning string
 	permError        string

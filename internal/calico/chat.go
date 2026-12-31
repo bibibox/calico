@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/bibibox/calico/internal/text"
 )
 
 // SubagentCall carries structured metadata for a subagent invocation tool call
@@ -342,16 +344,7 @@ func newTranscript(path, format string) *transcript {
 	return t
 }
 
-func clipRaw(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	cut := n
-	for cut > 0 && (s[cut]&0xC0) == 0x80 {
-		cut--
-	}
-	return s[:cut] + " …"
-}
+func clipRaw(s string, n int) string { return text.ClipRaw(s, n) }
 
 func clip(s string, n int) string {
 	return clipRaw(strings.TrimSpace(s), n)

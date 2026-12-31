@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 // Super is Calico's super-agent: one resident Router session (the herdr agent
@@ -869,9 +871,9 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	sp.integrations.Register(sp.feishu)
 	sp.integrations.Register(sp.telegram)
 	sp.integrations.Register(sp.wechat)
-	sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, newGitHubProvider()))
+	sp.integrations.Register(newForgeIntegration(sp.integrations, gitforge.NewGitHubProvider(thisComputer)))
 	for _, cliProv := range DiscoverCLIProviders(dir) {
-		sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, cliProv))
+		sp.integrations.Register(newForgeIntegration(sp.integrations, cliProv))
 	}
 	sp.plugins = newLocalPluginManager(dir, s.home, sec, sp.integrations, func() {
 		sp.mu.Lock()

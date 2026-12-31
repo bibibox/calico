@@ -19,6 +19,8 @@ import (
 	larkcallback "github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 const (
@@ -744,7 +746,7 @@ func (f *FeishuAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestRes
 		return TestResult{
 			OK:        false,
 			LatencyMs: latency,
-			Message:   "凭据校验失败，请核对 App ID、App Secret 与平台区域（" + clip(cleanAuthError(err), 120) + "）",
+			Message:   "凭据校验失败，请核对 App ID、App Secret 与平台区域（" + clip(integration.CleanAuthError(err), 120) + "）",
 		}
 	}
 

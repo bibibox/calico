@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 // ---------------------------------------------------------------- Zero-breaking provider & agent bridge integration
 
-func (m *LocalPluginManager) loadProviderSpec(it *discoveredLocalPlugin) (*CLIProvider, error) {
+func (m *LocalPluginManager) loadProviderSpec(it *discoveredLocalPlugin) (*gitforge.CLIProvider, error) {
 	if it.manifest.Provider != nil {
 		spec := *it.manifest.Provider
 		if spec.Kind == "" {
@@ -26,14 +28,14 @@ func (m *LocalPluginManager) loadProviderSpec(it *discoveredLocalPlugin) (*CLIPr
 		if spec.Name == "" {
 			spec.Name = it.manifest.Name
 		}
-		return buildCLIProviderFromSpec(spec, it.manifestPath)
+		return gitforge.NewCLIProvider(spec, it.manifestPath, thisComputer)
 	}
 	if it.manifest.ProviderFile != "" {
 		p, err := m.resolveSubSpecPath(it.manifest.ProviderFile, it.resolvedDir)
 		if err != nil {
 			return nil, err
 		}
-		return loadCLIProvider(p)
+		return gitforge.LoadCLIProvider(p, thisComputer)
 	}
 	return nil, nil
 }
@@ -111,13 +113,13 @@ func (m *LocalPluginManager) syncProviderRegistration(it *discoveredLocalPlugin)
 	if err != nil || cp == nil {
 		return
 	}
-	m.integrations.Register(newGitForgeAdapter(m.integrations.sp, m.integrations, cp))
+	m.integrations.Register(newForgeIntegration(m.integrations, cp))
 	m.integrations.Reload(it.id)
 }
 
 // discoverPluginCLIProviders scans <calicoDir>/plugins/<id>/plugin.json for
 // kind=="provider" plugins so DiscoverCLIProviders stays 100% compatible with both layouts.
-func discoverPluginCLIProviders(calicoDir string) ([]*CLIProvider, map[string]bool) {
+func discoverPluginCLIProviders(calicoDir string) ([]*gitforge.CLIProvider, map[string]bool) {
 	if strings.TrimSpace(calicoDir) == "" {
 		return nil, nil
 	}
@@ -128,7 +130,7 @@ func discoverPluginCLIProviders(calicoDir string) ([]*CLIProvider, map[string]bo
 		return nil, nil
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	var out []*CLIProvider
+	var out []*gitforge.CLIProvider
 	disabled := map[string]bool{}
 	for _, ent := range entries {
 		name := ent.Name()

@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
+	"github.com/bibibox/calico/internal/integration"
 )
 
 // External integration configuration, probing, Feishu pairing/onboarding/reply,
@@ -175,7 +178,7 @@ func (s *Server) superSampleIntegration(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	limit := forgeDefaultSampleLimit
+	limit := gitforge.DefaultSampleLimit
 	if q := strings.TrimSpace(r.URL.Query().Get("limit")); q != "" {
 		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 10 {
 			limit = n
@@ -185,7 +188,7 @@ func (s *Server) superSampleIntegration(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	samples, err := s.sup.integrations.SamplePull(ctx, kind, req, limit)
 	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": cleanAuthError(err), "samples": []SampleEvent{}})
+		writeJSON(w, 200, map[string]any{"ok": false, "error": integration.CleanAuthError(err), "samples": []SampleEvent{}})
 		return
 	}
 	if samples == nil {
@@ -424,7 +427,7 @@ func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(msg, "feishu feedback reply failed") {
 			status = http.StatusBadGateway
 		}
-		if isOutboundUnknown(err) {
+		if integration.IsOutboundUnknown(err) {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": outboundUnknownMessage + "（" + msg + "）", "code": "outbound_result_unknown"})
 			return
 		}
@@ -474,7 +477,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 	payloadSHA := sha256HexString(commentBody)
 	preTarget := strings.TrimSpace(req.Thread)
 	if preTarget == "" && strings.TrimSpace(req.Repo) != "" && req.Number > 0 {
-		preTarget = fmt.Sprintf("%s:%s#%d", kind, normalizeForgeRepo(req.Repo), req.Number)
+		preTarget = fmt.Sprintf("%s:%s#%d", kind, gitforge.NormalizeRepo(req.Repo), req.Number)
 	}
 	if err := s.sup.validateApprovalTokenWithPayload(token, approvalActionForgeComment, preTarget, payloadSHA); err != nil {
 		writeApprovalError(w, err)
@@ -483,7 +486,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 	repo := strings.TrimSpace(req.Repo)
 	number := req.Number
 	if strings.TrimSpace(req.Thread) != "" {
-		prov, trRepo, trNum, ok := parseForgeThread(req.Thread)
+		prov, trRepo, trNum, ok := gitforge.ParseThread(req.Thread)
 		if !ok {
 			writeJSON(w, 400, map[string]any{"error": "无效的 thread 格式，应为 <provider>:<owner>/<repo>#<number>"})
 			return
@@ -492,7 +495,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"error": fmt.Sprintf("thread 所属平台 %q 与目标接入 %q 不一致", prov, kind)})
 			return
 		}
-		if repo != "" && normalizeForgeRepo(repo) != trRepo {
+		if repo != "" && gitforge.NormalizeRepo(repo) != trRepo {
 			writeJSON(w, 400, map[string]any{"error": "repo 与 thread 中的仓库不一致"})
 			return
 		}
@@ -513,13 +516,13 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": fmt.Sprintf("未找到代码托管接入：%s", kind)})
 		return
 	}
-	ga, ok := adapter.(*GitForgeAdapter)
+	ga, ok := adapter.(forgeIntegration)
 	if !ok {
 		writeJSON(w, 400, map[string]any{"error": fmt.Sprintf("接入 %s 不支持发表代码托管评论", kind)})
 		return
 	}
 
-	finalTarget := fmt.Sprintf("%s:%s#%d", kind, normalizeForgeRepo(repo), number)
+	finalTarget := fmt.Sprintf("%s:%s#%d", kind, gitforge.NormalizeRepo(repo), number)
 	lease, err := s.sup.acquireApprovalLeaseWithPayload(token, approvalActionForgeComment, finalTarget, payloadSHA)
 	if err != nil {
 		writeApprovalError(w, err)
@@ -529,7 +532,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	res, err := ga.PostComment(ctx, ForgeCommentTarget{
+	res, err := ga.PostComment(ctx, gitforge.CommentTarget{
 		Repo:   repo,
 		Number: number,
 		Kind:   strings.TrimSpace(req.Kind),
@@ -538,7 +541,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		if serr := lease.settle(err); serr != nil {
 			log.Printf("gitforge %s: settle approval lease after failed comment: %v", kind, serr)
 		}
-		if isOutboundUnknown(err) {
+		if integration.IsOutboundUnknown(err) {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": outboundUnknownMessage + "（" + err.Error() + "）", "code": "outbound_result_unknown"})
 			return
 		}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 // TestDelegateDecisionBackendApprovalSafety verifies two backend guarantees for
@@ -232,11 +234,11 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 	}
 
 	// 2) GitForge advise + agent-fallback guardrails require --approve-opt on mixed cards (never "可选").
-	for _, mode := range []string{forgeModeAdvise, forgeModeAgent} {
+	for _, mode := range []string{gitforge.ModeAdvise, gitforge.ModeAgent} {
 		fsp, mgr, adapter, _ := newTestForgeEnv(t, &stubForgeProvider{name: "mockforge"})
 		fsp.bin = "calico"
 		sink := &managerSink{mgr: mgr, kind: "mockforge"}
-		ok, err := adapter.emitItem(context.Background(), ForgeConfig{HandleMode: mode}, ForgeItem{
+		ok, err := adapter.Emit(context.Background(), gitforge.Config{HandleMode: mode}, gitforge.Item{
 			Kind:   "comment",
 			Repo:   "octo/calico",
 			Number: 42,
@@ -259,6 +261,7 @@ func TestExternalApprovalPromptGuidanceContracts(t *testing.T) {
 		if !strings.Contains(trigs[0].Text, want) ||
 			!strings.Contains(trigs[0].Text, "混合卡必填 `--approve-opt <发送选项标签或序号>`") ||
 			!strings.Contains(trigs[0].Text, "--approve-opt 1") ||
+			!strings.Contains(trigs[0].Text, "--confirm=<approval_token> - <<'EOF'") || // single-quoted: the shell leaves it alone
 			strings.Contains(trigs[0].Text, "可选 `--approve-opt") {
 			t.Fatalf("gitforge(%s) guardrail missing required mixed-card --approve-opt guidance:\n%s", mode, trigs[0].Text)
 		}

@@ -13,52 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bibibox/calico/internal/integration"
 )
-
-// ErrAuthFailed signals a permanent credential/permission failure. When an
-// Integration.Run returns an error matching ErrAuthFailed, IntegrationManager
-// immediately stops retrying and marks the integration as HealthError until
-// the user updates its configuration.
-var ErrAuthFailed = errors.New("authentication failed")
-
-type HealthState string
-
-const (
-	HealthUnconfigured HealthState = "unconfigured"
-	HealthDisabled     HealthState = "disabled"
-	HealthConnecting   HealthState = "connecting"
-	HealthConnected    HealthState = "connected"
-	HealthError        HealthState = "error"
-)
-
-// IntegrationConfig passes an integration's persisted config, cursor, and
-// in-memory secrets to Run/Test/SamplePull. Secrets is json:"-" so it can
-// never be serialized into HTTP API responses or SQLite.
-type IntegrationConfig struct {
-	Kind    string            `json:"kind"`
-	Enabled bool              `json:"enabled"`
-	Config  json.RawMessage   `json:"config"`
-	Cursor  json.RawMessage   `json:"cursor,omitempty"`
-	Secrets map[string]string `json:"-"`
-}
-
-// IntegrationHealth is a thread-safe runtime snapshot surfaced in HTTP/SSE.
-type IntegrationHealth struct {
-	State        HealthState `json:"state"`
-	Detail       string      `json:"detail,omitempty"`
-	LastError    string      `json:"last_error,omitempty"`
-	LastOKAt     *time.Time  `json:"last_ok_at,omitempty"`
-	LastActiveAt *time.Time  `json:"last_active_at,omitempty"`
-	TodayCount   int         `json:"today_count"`
-}
-
-// TestResult is returned by Integration.Test without polluting chat or inbox.
-type TestResult struct {
-	OK        bool           `json:"ok"`
-	Message   string         `json:"message"`
-	LatencyMs int64          `json:"latency_ms,omitempty"`
-	Detail    map[string]any `json:"detail,omitempty"`
-}
 
 // OutboundReceipt identifies a delivered message for later updates or records
 // that delivery was skipped because the entry was already resolved.
@@ -70,25 +27,26 @@ type OutboundReceipt struct {
 	skippedResolved bool     // The entry was resolved before delivery. No fallback is needed.
 }
 
-// SampleEvent is one read-only preview item returned by PullSampler.
-type SampleEvent struct {
-	Kind   string    `json:"kind"`
-	Repo   string    `json:"repo,omitempty"`
-	Tag    string    `json:"tag,omitempty"`
-	Title  string    `json:"title"`
-	URL    string    `json:"url,omitempty"`
-	At     time.Time `json:"at"`
-	Action string    `json:"action,omitempty"`
-}
+// What the integrations in packages of their own share with those here.
+type (
+	HealthState       = integration.HealthState
+	IntegrationConfig = integration.Config
+	IntegrationHealth = integration.Health
+	IntegrationMeta   = integration.Meta
+	TestResult        = integration.TestResult
+	SampleEvent       = integration.SampleEvent
+	ExternalEvent     = integration.Event
+)
 
-// IntegrationMeta describes an integration for the UI store grid.
-type IntegrationMeta struct {
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
-	Subtitle    string `json:"subtitle"`
-	Description string `json:"description"`
-	Order       int    `json:"-"`
-}
+const (
+	HealthUnconfigured = integration.HealthUnconfigured
+	HealthDisabled     = integration.HealthDisabled
+	HealthConnecting   = integration.HealthConnecting
+	HealthConnected    = integration.HealthConnected
+	HealthError        = integration.HealthError
+)
+
+var ErrAuthFailed = integration.ErrAuthFailed
 
 // Integration is the minimal interface every external integration implements.
 type Integration interface {
@@ -161,80 +119,6 @@ type AuthHalfOpenProber interface {
 	SupportsAuthHalfOpen(cfg IntegrationConfig) bool
 }
 
-// ForgeProvider defines the Phase 2 pluggable code-hosting data source contract.
-type ForgeProvider interface {
-	Name() string
-	Probe(ctx context.Context, cfg ForgeConfig) (ForgeIdentity, error)
-	Poll(ctx context.Context, cfg ForgeConfig, cursor ForgeCursor) ([]ForgeItem, ForgeCursor, time.Duration, error)
-	Sample(ctx context.Context, cfg ForgeConfig, limit int) ([]ForgeItem, error)
-}
-
-// ForgeCommentTarget identifies a PR/MR or Issue on a GitForge provider for a
-// human-confirmed comment.
-type ForgeCommentTarget struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	Kind   string `json:"kind,omitempty"` // optional: "pr" | "mr" | "issue"
-}
-
-// ForgeCommentResult describes a posted comment returned by ForgeCommenter.
-type ForgeCommentResult struct {
-	Provider  string `json:"provider"`
-	Repo      string `json:"repo"`
-	Number    int    `json:"number"`
-	CommentID string `json:"comment_id,omitempty"`
-	URL       string `json:"url,omitempty"`
-}
-
-// ForgeCommenter is optionally implemented by ForgeProvider implementations
-// that support posting a human-confirmed comment back to a PR/MR or Issue.
-type ForgeCommenter interface {
-	PostComment(ctx context.Context, cfg ForgeConfig, target ForgeCommentTarget, body string) (ForgeCommentResult, error)
-}
-
-type ForgeConfig struct {
-	Repos         []string          `json:"repos,omitempty"`
-	WatchMentions bool              `json:"watch_mentions"`
-	Events        map[string]bool   `json:"events,omitempty"`
-	HandleMode    string            `json:"handle_mode,omitempty"`
-	AuthMode      string            `json:"auth_mode,omitempty"`
-	PollInterval  int               `json:"poll_interval,omitempty"`
-	IgnoreBots    *bool             `json:"ignore_bots,omitempty"`
-	Configured    bool              `json:"configured,omitempty"`
-	Secrets       map[string]string `json:"-"`
-}
-
-type ForgeIdentity struct {
-	User      string         `json:"user,omitempty"`
-	Repos     []string       `json:"repos,omitempty"`
-	RateLimit map[string]any `json:"rate_limit,omitempty"`
-	Detail    string         `json:"detail,omitempty"`
-}
-
-type ForgeCursor struct {
-	ETag         string            `json:"etag,omitempty"`
-	LastModified string            `json:"last_modified,omitempty"`
-	Watermark    time.Time         `json:"watermark,omitempty"`
-	RepoETags    map[string]string `json:"repo_etags,omitempty"`
-	RepoLastMod  map[string]string `json:"repo_last_mod,omitempty"`
-	Initialized  bool              `json:"initialized,omitempty"`
-}
-
-type ForgeItem struct {
-	DedupKey   string    `json:"dedup_key"`
-	Kind       string    `json:"kind"`
-	Repo       string    `json:"repo"`
-	Number     int       `json:"number,omitempty"`
-	Tag        string    `json:"tag,omitempty"`
-	Title      string    `json:"title"`
-	Body       string    `json:"body,omitempty"`
-	Author     string    `json:"author,omitempty"`
-	AuthorBot  bool      `json:"author_bot,omitempty"`
-	Conclusion string    `json:"conclusion,omitempty"`
-	URL        string    `json:"url,omitempty"`
-	At         time.Time `json:"at"`
-}
-
 // HumanEvent represents a trusted human message or card action from an external
 // chat channel that enters chat:main with full human-interrupt priority.
 type HumanEvent struct {
@@ -257,23 +141,6 @@ type HumanEvent struct {
 	cardAction    bool
 	onPick        func(entryID string)
 	OnEntry       func(entryID string) // optional: invoked with the exact created entry ID for non-pick user messages
-}
-
-// ExternalEvent represents an automated event from an external platform (PR/MR,
-// CI, issue) routed through durable deduplication and rate limiting.
-type ExternalEvent struct {
-	Meta       map[string]string
-	Source     string
-	DedupKey   string
-	Thread     string
-	From       string
-	Text       string
-	Ref        string
-	Action     string // optional override: "respond" | "candidate" | "notify"
-	Target     string // optional explicit target (e.g. "calico"); empty uses thread subscribers fast path
-	NotifyOnly bool   // write inbox + user summary without waking Router
-	Summary    string // concise human-facing summary when NotifyOnly is true
-	Tone       string // event tone when NotifyOnly is true ("info" | "error")
 }
 
 // EventSink is passed by IntegrationManager to each running integration.
@@ -767,7 +634,7 @@ func (m *IntegrationManager) runLoop(ctx context.Context, done chan struct{}, it
 			attempt = 0
 			m.reportHealth(kind, HealthConnecting, "连接已断开，正在重连…")
 		} else if errors.Is(err, ErrAuthFailed) {
-			msg := m.redact(cleanAuthError(err))
+			msg := m.redact(integration.CleanAuthError(err))
 			alreadyBroken := authCircuitBroken
 			m.reportHealthError(kind, msg)
 			if !m.supportsAuthHalfOpen(item.adapter, cfg) {
@@ -814,16 +681,6 @@ func (m *IntegrationManager) runLoop(ctx context.Context, done chan struct{}, it
 		case <-timer.C:
 		}
 	}
-}
-
-func cleanAuthError(err error) string {
-	s := strings.TrimSpace(err.Error())
-	s = strings.TrimPrefix(s, ErrAuthFailed.Error()+":")
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "凭据校验失败，请检查配置后重试"
-	}
-	return s
 }
 
 func formatShortWait(d time.Duration) string {

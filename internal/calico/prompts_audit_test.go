@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func TestCLITimerAddAndReorderKnownFlagsFirst(t *testing.T) {
@@ -87,7 +89,7 @@ func TestDeliverSpillPreservesGuardrailsAndWorkerBrief(t *testing.T) {
 	sp.bin = "/opt/bin/calico"
 	sink := &managerSink{mgr: mgr, kind: "mockforge"}
 	longBody := strings.Repeat("详细的 PR 变更说明与压测数据记录，", 80) // >1200 runes
-	ok, err := adapter.emitItem(context.Background(), ForgeConfig{HandleMode: forgeModeAdvise}, ForgeItem{
+	ok, err := adapter.Emit(context.Background(), gitforge.Config{HandleMode: gitforge.ModeAdvise}, gitforge.Item{
 		Kind:   "review",
 		Repo:   "octo/calico",
 		Number: 88,

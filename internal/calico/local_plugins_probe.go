@@ -197,9 +197,9 @@ func (m *LocalPluginManager) discover() ([]*discoveredLocalPlugin, []LocalPlugin
 	// 2. Legacy read-only projection: ~/.calico/providers/*.json
 	for _, cp := range discoverLegacyCLIProviders(m.calicoDir) {
 		id := cp.Name()
-		legacyDisp := m.displayPath(cp.sourcePath)
+		legacyDisp := m.displayPath(cp.Source())
 		if existing := byID[id]; existing != nil {
-			if !m.managesProviderFile(existing, cp.sourcePath) {
+			if !m.managesProviderFile(existing, cp.Source()) {
 				existing.duplicateWarning = fmt.Sprintf("检测到旧目录存在同名配置 %s，当前以 ~/.calico/plugins/%s/ 为权威视图。", legacyDisp, id)
 			}
 			continue
@@ -207,9 +207,9 @@ func (m *LocalPluginManager) discover() ([]*discoveredLocalPlugin, []LocalPlugin
 		meta := cp.Meta()
 		it := &discoveredLocalPlugin{
 			id:             id,
-			dir:            filepath.Dir(cp.sourcePath),
-			resolvedDir:    filepath.Dir(cp.sourcePath),
-			manifestPath:   cp.sourcePath,
+			dir:            filepath.Dir(cp.Source()),
+			resolvedDir:    filepath.Dir(cp.Source()),
+			manifestPath:   cp.Source(),
 			readOnly:       true,
 			legacySource:   legacyDisp,
 			legacyProvider: cp,
@@ -221,7 +221,7 @@ func (m *LocalPluginManager) discover() ([]*discoveredLocalPlugin, []LocalPlugin
 				Kind:        "provider",
 				Version:     "legacy",
 				Icon:        "git",
-				Manager:     "CLIProvider (" + filepath.Base(cp.sourcePath) + ")",
+				Manager:     "CLIProvider (" + filepath.Base(cp.Source()) + ")",
 			},
 		}
 		byID[id] = it
@@ -836,12 +836,12 @@ func (m *LocalPluginManager) runProbe(ctx context.Context, it *discoveredLocalPl
 				}
 			}
 		}
-		if len(it.legacyProvider.spec.Probe.Cmd) > 0 {
-			if bin := resolvePluginCommand(it.legacyProvider.spec.Probe.Cmd[0], m.home); bin != "" {
+		if len(it.legacyProvider.Spec().Probe.Cmd) > 0 {
+			if bin := resolvePluginCommand(it.legacyProvider.Spec().Probe.Cmd[0], m.home); bin != "" {
 				return cachedPluginProbe{state: "connected", rawState: "ready", enabled: true, summary: it.legacySource}
 			}
 		}
-		return cachedPluginProbe{state: "error", rawState: "error", enabled: false, summary: "未找到 CLI 可执行文件", errMsg: "无法在 PATH 中定位 " + it.legacyProvider.spec.Probe.Cmd[0]}
+		return cachedPluginProbe{state: "error", rawState: "error", enabled: false, summary: "未找到 CLI 可执行文件", errMsg: "无法在 PATH 中定位 " + it.legacyProvider.Spec().Probe.Cmd[0]}
 	}
 
 	// Legacy read-only agent bridge projection
@@ -1002,11 +1002,11 @@ func (m *LocalPluginManager) runProbe(ctx context.Context, it *discoveredLocalPl
 				}
 			}
 		}
-		if cp, err := m.loadProviderSpec(it); err == nil && cp != nil && len(cp.spec.Probe.Cmd) > 0 {
-			if resolvePluginCommand(cp.spec.Probe.Cmd[0], m.home) != "" {
-				return cachedPluginProbe{state: "connected", rawState: "ready", enabled: true, summary: "CLI 就绪 · " + cp.spec.Probe.Cmd[0]}
+		if cp, err := m.loadProviderSpec(it); err == nil && cp != nil && len(cp.Spec().Probe.Cmd) > 0 {
+			if resolvePluginCommand(cp.Spec().Probe.Cmd[0], m.home) != "" {
+				return cachedPluginProbe{state: "connected", rawState: "ready", enabled: true, summary: "CLI 就绪 · " + cp.Spec().Probe.Cmd[0]}
 			}
-			return cachedPluginProbe{state: "error", rawState: "error", enabled: true, summary: "未找到 " + cp.spec.Probe.Cmd[0], errMsg: "未找到 CLI 可执行文件 " + cp.spec.Probe.Cmd[0]}
+			return cachedPluginProbe{state: "error", rawState: "error", enabled: true, summary: "未找到 " + cp.Spec().Probe.Cmd[0], errMsg: "未找到 CLI 可执行文件 " + cp.Spec().Probe.Cmd[0]}
 		}
 		return cachedPluginProbe{state: "connected", rawState: "ready", enabled: true, summary: "已就绪"}
 

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 // ---------------------------------------------------------------- Compatibility, upgrade diff, doctor & validate
@@ -955,7 +957,7 @@ func validateOnePluginDir(dir, calicoDir, home string, strict bool) LocalPluginV
 		p, err := mgr.resolveSubSpecPath(mf.ProviderFile, cleanDir)
 		if err != nil {
 			add("provider_file", "fail", err.Error())
-		} else if _, err := loadCLIProvider(p); err != nil {
+		} else if _, err := gitforge.LoadCLIProvider(p, thisComputer); err != nil {
 			add("provider_file", "fail", err.Error())
 		} else {
 			add("provider_file", "ok", displayPathInHome(home, p))

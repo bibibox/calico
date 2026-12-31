@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 const (
@@ -1270,7 +1272,7 @@ func (t *TelegramAdapter) sendChunks(ctx context.Context, snap IntegrationConfig
 		id, err := t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, ch.html, ch.plain, ch.replyMarkup)
 		if err != nil {
 			if errors.Is(err, ErrAuthFailed) {
-				t.mgr.reportHealthError(telegramKind, cleanAuthError(err))
+				t.mgr.reportHealthError(telegramKind, integration.CleanAuthError(err))
 			}
 			return OutboundReceipt{}, err
 		}

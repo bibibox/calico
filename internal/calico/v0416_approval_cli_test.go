@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func TestApprovalTwoPhaseLeaseUnitLifecycleAndReload(t *testing.T) {
@@ -124,7 +126,7 @@ func TestApprovalTwoPhaseLeaseForgeRollbackConcurrencyAndPayload(t *testing.T) {
 	)
 	prov := &stubForgeCommenter{
 		stubForgeProvider: stubForgeProvider{name: "mockforge"},
-		onComment: func(target ForgeCommentTarget, body string) (ForgeCommentResult, error) {
+		onComment: func(target gitforge.CommentTarget, body string) (gitforge.CommentResult, error) {
 			mu.Lock()
 			ech, rch := enterCh, releaseCh
 			shouldFail := failNext
@@ -139,15 +141,15 @@ func TestApprovalTwoPhaseLeaseForgeRollbackConcurrencyAndPayload(t *testing.T) {
 				<-rch
 			}
 			if shouldFail {
-				return ForgeCommentResult{}, errors.New("upstream 502 temporary outage")
+				return gitforge.CommentResult{}, errors.New("upstream 502 temporary outage")
 			}
 			mu.Lock()
 			postBodies = append(postBodies, body)
 			mu.Unlock()
-			return ForgeCommentResult{Provider: "mockforge", Repo: target.Repo, Number: target.Number, CommentID: "c-ok"}, nil
+			return gitforge.CommentResult{Provider: "mockforge", Repo: target.Repo, Number: target.Number, CommentID: "c-ok"}, nil
 		},
 	}
-	hub.sup.integrations.Register(newGitForgeAdapter(hub.sup, hub.sup.integrations, prov))
+	hub.sup.integrations.Register(newForgeIntegration(hub.sup.integrations, prov))
 	en := true
 	if _, err := hub.sup.integrations.Save("mockforge", SaveRequest{
 		Enabled: &en,
@@ -781,13 +783,9 @@ func TestCLIShellTrapsHelpExitZeroAndRouterDocAlignment(t *testing.T) {
 		t.Fatalf("timer deliver prompt must use shell-safe --re t456 without bare #:\n%s", delivered)
 	}
 
-	// 3) Outbound Feishu & Forge prompt templates avoid double-quoted positional examples.
+	// 3) Outbound Feishu prompt templates (forge: TestDelegateDecision…) avoid double-quoted positional examples.
 	fsPrompt := formatFeishuGroupFeedbackWithOptions("calico", "Alice", "oc_1", "om_1", "bug", "", false)
 	if !strings.Contains(fsPrompt, "--confirm=<approval_token> - <<'EOF'") {
 		t.Fatalf("feishu prompt should recommend single-quoted heredoc:\n%s", fsPrompt)
-	}
-	fgPrompt := formatForgeAdviseGuardrail("只读调研建议", "github:org/repo#1", "calico")
-	if !strings.Contains(fgPrompt, "--confirm=<approval_token> - <<'EOF'") {
-		t.Fatalf("forge prompt should recommend single-quoted heredoc:\n%s", fgPrompt)
 	}
 }

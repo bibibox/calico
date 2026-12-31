@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 const (
@@ -1134,34 +1136,14 @@ func (l *approvalLease) Release() error {
 }
 
 // settle ends a lease after its external write: a write that went out, or may
-// have (sendErr marked by outboundUnknown), spends the token; only a write
+// have (sendErr marked by integration.OutboundUnknown), spends the token; only a write
 // that surely never landed rolls it back for a retry. A retry after an unknown
 // outcome would send the same message twice.
 func (l *approvalLease) settle(sendErr error) error {
-	if sendErr == nil || isOutboundUnknown(sendErr) {
+	if sendErr == nil || integration.IsOutboundUnknown(sendErr) {
 		return l.Commit()
 	}
 	return l.Release()
-}
-
-// outboundUnknownError marks an external write whose request may have reached
-// the other side with no answer saying whether it landed: a transport error
-// or timeout once the request left, a server error, a CLI killed mid-run.
-type outboundUnknownError struct{ err error }
-
-func (e *outboundUnknownError) Error() string { return e.err.Error() }
-func (e *outboundUnknownError) Unwrap() error { return e.err }
-
-func outboundUnknown(err error) error {
-	if err == nil || isOutboundUnknown(err) {
-		return err
-	}
-	return &outboundUnknownError{err}
-}
-
-func isOutboundUnknown(err error) bool {
-	var u *outboundUnknownError
-	return errors.As(err, &u)
 }
 
 // outboundUnknownMessage is what a caller is told when such a write fails.

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func TestTasksIndexGenerationUpFrontAndExclusions(t *testing.T) {
@@ -318,12 +320,12 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 	var forgePosts atomic.Int32
 	forgeStub := &stubForgeCommenter{
 		stubForgeProvider: stubForgeProvider{name: "mockforge"},
-		onComment: func(_ ForgeCommentTarget, _ string) (ForgeCommentResult, error) {
+		onComment: func(_ gitforge.CommentTarget, _ string) (gitforge.CommentResult, error) {
 			n := forgePosts.Add(1)
-			return ForgeCommentResult{Provider: "mockforge", Repo: "org/app", Number: 7, CommentID: fmt.Sprintf("c%d", n), URL: "https://example.com/7"}, nil
+			return gitforge.CommentResult{Provider: "mockforge", Repo: "org/app", Number: 7, CommentID: fmt.Sprintf("c%d", n), URL: "https://example.com/7"}, nil
 		},
 	}
-	forgeAdapter := newGitForgeAdapter(hubA.sup, hubA.sup.integrations, forgeStub)
+	forgeAdapter := newForgeIntegration(hubA.sup.integrations, forgeStub)
 	hubA.sup.integrations.Register(forgeAdapter)
 	enForge := true
 	if _, err := hubA.sup.integrations.Save("mockforge", SaveRequest{
@@ -614,12 +616,12 @@ func TestDeferredApprovalTokensLifecycleChannelsPersistenceAndRace(t *testing.T)
 
 type stubForgeCommenter struct {
 	stubForgeProvider
-	onComment func(target ForgeCommentTarget, body string) (ForgeCommentResult, error)
+	onComment func(target gitforge.CommentTarget, body string) (gitforge.CommentResult, error)
 }
 
-func (s *stubForgeCommenter) PostComment(_ context.Context, _ ForgeConfig, target ForgeCommentTarget, body string) (ForgeCommentResult, error) {
+func (s *stubForgeCommenter) PostComment(_ context.Context, _ gitforge.Config, target gitforge.CommentTarget, body string) (gitforge.CommentResult, error) {
 	if s.onComment != nil {
 		return s.onComment(target, body)
 	}
-	return ForgeCommentResult{Provider: s.name, Repo: target.Repo, Number: target.Number, CommentID: "c1"}, nil
+	return gitforge.CommentResult{Provider: s.name, Repo: target.Repo, Number: target.Number, CommentID: "c1"}, nil
 }

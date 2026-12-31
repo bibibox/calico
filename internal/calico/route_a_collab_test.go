@@ -17,6 +17,8 @@ import (
 	"time"
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func TestFeishuFeedbackControlledReplyGuardrailsAndSuccess(t *testing.T) {
@@ -976,14 +978,14 @@ func TestFeishuFeedbackReplyGuardsConcurrentRace(t *testing.T) {
 func TestGitForgeControlledCommentGitHubAndCLIProvider(t *testing.T) {
 	t.Parallel()
 	// 1. Thread parser checks.
-	if p, r, n, ok := parseForgeThread("github:octo/calico#42"); !ok || p != "github" || r != "octo/calico" || n != 42 {
+	if p, r, n, ok := gitforge.ParseThread("github:octo/calico#42"); !ok || p != "github" || r != "octo/calico" || n != 42 {
 		t.Fatalf("parseForgeThread github failed: %q %q %d %v", p, r, n, ok)
 	}
-	if p, r, n, ok := parseForgeThread("myforge:team/sub/repo!18"); !ok || p != "myforge" || r != "team/sub/repo" || n != 18 {
+	if p, r, n, ok := gitforge.ParseThread("myforge:team/sub/repo!18"); !ok || p != "myforge" || r != "team/sub/repo" || n != 18 {
 		t.Fatalf("parseForgeThread bang failed: %q %q %d %v", p, r, n, ok)
 	}
 	for _, bad := range []string{"", "github:octo/calico", "github:badrepo#1", "github:octo/calico#0", "no-colon#1"} {
-		if _, _, _, ok := parseForgeThread(bad); ok {
+		if _, _, _, ok := gitforge.ParseThread(bad); ok {
 			t.Fatalf("parseForgeThread(%q) should fail", bad)
 		}
 	}
@@ -1070,13 +1072,13 @@ echo '[]'
 	}()
 	s.sup = sp
 
-	ghAdapter := sp.integrations.Adapter(githubKind).(*GitForgeAdapter)
-	ghProv := ghAdapter.provider.(*GitHubProvider)
-	ghProv.baseURL = ghSrv.URL
-	ghProv.httpClient = ghSrv.Client()
+	ghAdapter := sp.integrations.Adapter(gitforge.GitHubKind).(forgeIntegration)
+	ghProv := ghAdapter.Provider().(*gitforge.GitHubProvider)
+	ghProv.BaseURL = ghSrv.URL
+	ghProv.HTTPClient = ghSrv.Client()
 
 	en := true
-	if _, err := sp.integrations.Save(githubKind, SaveRequest{
+	if _, err := sp.integrations.Save(gitforge.GitHubKind, SaveRequest{
 		Enabled: &en,
 		Config:  json.RawMessage(`{"auth_mode":"pat","repos":["octo/calico"],"handle_mode":"advise","configured":true}`),
 		Secrets: map[string]string{"pat": testPAT},

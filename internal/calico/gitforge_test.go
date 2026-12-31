@@ -9,14 +9,16 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 type stubForgeProvider struct {
 	name      string
 	termPR    string
-	probeFn   func(ctx context.Context, cfg ForgeConfig) (ForgeIdentity, error)
-	pollFn    func(ctx context.Context, cfg ForgeConfig, cursor ForgeCursor) ([]ForgeItem, ForgeCursor, time.Duration, error)
-	sampleFn  func(ctx context.Context, cfg ForgeConfig, limit int) ([]ForgeItem, error)
+	probeFn   func(ctx context.Context, cfg gitforge.Config) (gitforge.Identity, error)
+	pollFn    func(ctx context.Context, cfg gitforge.Config, cursor gitforge.Cursor) ([]gitforge.Item, gitforge.Cursor, time.Duration, error)
+	sampleFn  func(ctx context.Context, cfg gitforge.Config, limit int) ([]gitforge.Item, error)
 	pollCalls atomic.Int32
 }
 
@@ -34,34 +36,34 @@ func (s *stubForgeProvider) DefaultAuthMode() string { return "cli" }
 func (s *stubForgeProvider) DefaultEvents() map[string]bool {
 	return map[string]bool{"pr": true, "issue": true, "ci": true}
 }
-func (s *stubForgeProvider) IsConfigured(_ IntegrationConfig, fc ForgeConfig) bool {
+func (s *stubForgeProvider) IsConfigured(_ IntegrationConfig, fc gitforge.Config) bool {
 	return fc.Configured
 }
 func (s *stubForgeProvider) SecretSet(_ IntegrationConfig) bool { return false }
 func (s *stubForgeProvider) ExtraView(_ IntegrationConfig) map[string]any {
 	return map[string]any{"provider_type": "cli"}
 }
-func (s *stubForgeProvider) Probe(ctx context.Context, cfg ForgeConfig) (ForgeIdentity, error) {
+func (s *stubForgeProvider) Probe(ctx context.Context, cfg gitforge.Config) (gitforge.Identity, error) {
 	if s.probeFn != nil {
 		return s.probeFn(ctx, cfg)
 	}
-	return ForgeIdentity{User: "alice"}, nil
+	return gitforge.Identity{User: "alice"}, nil
 }
-func (s *stubForgeProvider) Poll(ctx context.Context, cfg ForgeConfig, cursor ForgeCursor) ([]ForgeItem, ForgeCursor, time.Duration, error) {
+func (s *stubForgeProvider) Poll(ctx context.Context, cfg gitforge.Config, cursor gitforge.Cursor) ([]gitforge.Item, gitforge.Cursor, time.Duration, error) {
 	s.pollCalls.Add(1)
 	if s.pollFn != nil {
 		return s.pollFn(ctx, cfg, cursor)
 	}
 	return nil, cursor, 15 * time.Millisecond, nil
 }
-func (s *stubForgeProvider) Sample(ctx context.Context, cfg ForgeConfig, limit int) ([]ForgeItem, error) {
+func (s *stubForgeProvider) Sample(ctx context.Context, cfg gitforge.Config, limit int) ([]gitforge.Item, error) {
 	if s.sampleFn != nil {
 		return s.sampleFn(ctx, cfg, limit)
 	}
 	return nil, nil
 }
 
-func newTestForgeEnv(t *testing.T, prov ForgeProvider) (*Super, *IntegrationManager, *GitForgeAdapter, string) {
+func newTestForgeEnv(t *testing.T, prov gitforge.Provider) (*Super, *IntegrationManager, forgeIntegration, string) {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := openDB(filepath.Join(dir, "herd.db"))
@@ -80,8 +82,8 @@ func newTestForgeEnv(t *testing.T, prov ForgeProvider) (*Super, *IntegrationMana
 	sp := &Super{db: db, st: st, subs: map[chan struct{}]bool{}}
 	mgr := newIntegrationManager(sp, db, sec)
 	sp.integrations = mgr
-	adapter := newGitForgeAdapter(sp, mgr, prov)
-	adapter.minPollInterval = 10 * time.Millisecond
+	adapter := newForgeIntegration(mgr, prov)
+	adapter.MinPollInterval = 10 * time.Millisecond
 	mgr.Register(adapter)
 	return sp, mgr, adapter, dir
 }
@@ -97,7 +99,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 
 	prov := &stubForgeProvider{
 		name: "mockforge",
-		pollFn: func(ctx context.Context, cfg ForgeConfig, cursor ForgeCursor) ([]ForgeItem, ForgeCursor, time.Duration, error) {
+		pollFn: func(ctx context.Context, cfg gitforge.Config, cursor gitforge.Cursor) ([]gitforge.Item, gitforge.Cursor, time.Duration, error) {
 			mu.Lock()
 			pollNum++
 			n := pollNum
@@ -105,12 +107,12 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 			if n == 1 {
 				// Priming cold-start poll returns old backlog items that MUST be discarded.
 				cursor.ETag = `"etag-prime"`
-				return []ForgeItem{
+				return []gitforge.Item{
 					{DedupKey: "old:1", Kind: "pr", Repo: "acme/app", Number: 10, Title: "Ancient PR", Author: "bob", At: base.Add(-2 * time.Hour)},
 				}, cursor, 15 * time.Millisecond, nil
 			}
 			if n == 2 {
-				return []ForgeItem{
+				return []gitforge.Item{
 					// Older than watermark -> skipped.
 					{DedupKey: "stale:1", Kind: "pr", Repo: "acme/app", Number: 11, Title: "Old item", Author: "bob", At: base.Add(-5 * time.Minute)},
 					// Self-authored PR comment -> skipped.
@@ -130,7 +132,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 	}
 
 	sp, mgr, adapter, _ := newTestForgeEnv(t, prov)
-	adapter.nowFn = func() time.Time { return time.Unix(0, curNow.Load()).UTC() }
+	adapter.Now = func() time.Time { return time.Unix(0, curNow.Load()).UTC() }
 
 	enabled := true
 	_, err := mgr.Save("mockforge", SaveRequest{
@@ -148,7 +150,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 
 	wantWatermark := base.Add(70 * time.Second)
 	waitUntil(t, 5*time.Second, "second poll cursor", func() bool {
-		return parseForgeCursor(mgr.Cursor("mockforge")).Watermark.Equal(wantWatermark)
+		return gitforge.ParseCursor(mgr.Cursor("mockforge")).Watermark.Equal(wantWatermark)
 	})
 
 	sp.mu.Lock()
@@ -172,7 +174,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 		t.Fatalf("advise mode text missing read-only guardrail: %q", trigs[0].Text)
 	}
 	// Cursor must have persisted ETag and advanced watermark.
-	cur := parseForgeCursor(mgr.Cursor("mockforge"))
+	cur := gitforge.ParseCursor(mgr.Cursor("mockforge"))
 	if !cur.Initialized || cur.ETag != `"etag-prime"` || !cur.Watermark.Equal(wantWatermark) {
 		t.Fatalf("unexpected persisted cursor: %+v", cur)
 	}
@@ -181,7 +183,7 @@ func TestGitForgeColdStartWatermarkAndNoiseFiltering(t *testing.T) {
 func TestGitForgeThreeHandleModesAndSamplePullReadOnly(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
-	sampleItems := []ForgeItem{
+	sampleItems := []gitforge.Item{
 		{DedupKey: "s:1", Kind: "pr", Repo: "acme/web", Number: 42, Tag: "PR 评审", Title: "Polish modal", Author: "carol", URL: "https://example.com/acme/web/pull/42", At: now.Add(-2 * time.Minute)},
 		{DedupKey: "s:2", Kind: "ci", Repo: "acme/web", Number: 42, Tag: "CI 失败", Title: "lint job", Author: "ci-bot", Conclusion: "failure", URL: "https://example.com/acme/web/runs/1", At: now.Add(-5 * time.Minute)},
 		{DedupKey: "s:3", Kind: "issue", Repo: "acme/web", Number: 7, Tag: "Issue 讨论", Title: "Dark mode contrast", Author: "dave", URL: "https://example.com/acme/web/issues/7", At: now.Add(-9 * time.Minute)},
@@ -193,7 +195,7 @@ func TestGitForgeThreeHandleModesAndSamplePullReadOnly(t *testing.T) {
 
 	prov := &stubForgeProvider{
 		name: "mockforge",
-		sampleFn: func(ctx context.Context, cfg ForgeConfig, limit int) ([]ForgeItem, error) {
+		sampleFn: func(ctx context.Context, cfg gitforge.Config, limit int) ([]gitforge.Item, error) {
 			return sampleItems, nil
 		},
 	}
@@ -238,7 +240,7 @@ func TestGitForgeThreeHandleModesAndSamplePullReadOnly(t *testing.T) {
 	sink := &managerSink{mgr: mgr, kind: "mockforge"}
 
 	// 2. Mode 1: notify — writes inbox trigger with status="done" (never wakes Router) + posts summary entry.
-	ok, err := adapter.emitItem(context.Background(), ForgeConfig{HandleMode: forgeModeNotify}, sampleItems[0], sink)
+	ok, err := adapter.Emit(context.Background(), gitforge.Config{HandleMode: gitforge.ModeNotify}, sampleItems[0], sink)
 	if err != nil || !ok {
 		t.Fatalf("emitItem notify: ok=%v err=%v", ok, err)
 	}
@@ -252,14 +254,14 @@ func TestGitForgeThreeHandleModesAndSamplePullReadOnly(t *testing.T) {
 		t.Fatalf("notify mode must add human summary event entry, got %+v", sp.st.Entries)
 	}
 	// Duplicate dedup key must be rejected persistently.
-	okDup, err := adapter.emitItem(context.Background(), ForgeConfig{HandleMode: forgeModeNotify}, sampleItems[0], sink)
+	okDup, err := adapter.Emit(context.Background(), gitforge.Config{HandleMode: gitforge.ModeNotify}, sampleItems[0], sink)
 	if err != nil || okDup {
 		t.Fatalf("duplicate dedup key should be rejected: ok=%v err=%v", okDup, err)
 	}
 
 	// 3. Mode 3: agent — subscribed thread (#42) leaves Targets empty for fast-path subscriber routing;
 	// unsubscribed thread (#7) degrades cleanly to advise mode targeting routerName with guardrail.
-	ok, err = adapter.emitItem(context.Background(), ForgeConfig{HandleMode: forgeModeAgent}, sampleItems[1], sink)
+	ok, err = adapter.Emit(context.Background(), gitforge.Config{HandleMode: gitforge.ModeAgent}, sampleItems[1], sink)
 	if err != nil || !ok {
 		t.Fatalf("emitItem agent subscribed: ok=%v err=%v", ok, err)
 	}
@@ -268,7 +270,7 @@ func TestGitForgeThreeHandleModesAndSamplePullReadOnly(t *testing.T) {
 		t.Fatalf("subscribed agent trigger should leave Targets empty for Thread.Subscribers fast path: %+v", subTrig)
 	}
 
-	ok, err = adapter.emitItem(context.Background(), ForgeConfig{HandleMode: forgeModeAgent}, sampleItems[2], sink)
+	ok, err = adapter.Emit(context.Background(), gitforge.Config{HandleMode: gitforge.ModeAgent}, sampleItems[2], sink)
 	if err != nil || !ok {
 		t.Fatalf("emitItem agent unsubscribed fallback: ok=%v err=%v", ok, err)
 	}

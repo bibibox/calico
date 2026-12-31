@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bibibox/calico/internal/text"
 )
 
 // Dreaming: while Calico sleeps (nightly, or on demand) a separate session
@@ -1964,7 +1966,7 @@ func selectDreamSessionParts(parts []dreamSessionPart, budget int) (kept []strin
 	return kept, len(parts) - len(kept)
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+func oneLine(s string) string { return text.OneLine(s) }
 
 func renderDreamPrompt(date, bin string, budgetKB int, migrate string, askPermissions bool) string {
 	bin = orStr(strings.TrimSpace(bin), "calico")

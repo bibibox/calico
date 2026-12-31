@@ -16,6 +16,8 @@ import (
 	larksdk "github.com/larksuite/oapi-sdk-go/v3"
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 // ---------------------------------------------------------------- outbound cards & reverse sync
@@ -333,7 +335,7 @@ func (f *FeishuAdapter) ReplyFeedbackGroup(ctx context.Context, chatID, replyToM
 		Build()
 	resp, err := client.Im.V1.Message.Reply(sctx, req)
 	if err != nil {
-		return OutboundReceipt{}, outboundUnknown(err) // sent or not, no answer says
+		return OutboundReceipt{}, integration.OutboundUnknown(err) // sent or not, no answer says
 	}
 	if !resp.Success() {
 		return OutboundReceipt{}, fmt.Errorf("feishu feedback reply failed: code=%d msg=%s", resp.Code, resp.Msg)

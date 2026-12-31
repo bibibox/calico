@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 func newTestPluginCLIRunner(t *testing.T, s *Server, home, calicoDir, cwd string) (*pluginCLIRunner, *bytes.Buffer, *bytes.Buffer) {
@@ -241,16 +243,16 @@ func TestPluginSubprocessEnvIsolation(t *testing.T) {
 	}
 
 	// Also verify CLIProvider.runCmdWithInput strips CALICO_TOKEN & HERDR_SOCKET_PATH.
-	prov, err := buildCLIProviderFromSpec(CLIProviderSpec{
+	prov, err := gitforge.NewCLIProvider(gitforge.CLIProviderSpec{
 		Kind:    "env-check-prov",
 		Name:    "Env Check Provider",
-		Probe:   CLIProbeSpec{Cmd: []string{"sh", "-c", "env"}},
+		Probe:   gitforge.CLIProbeSpec{Cmd: []string{"sh", "-c", "env"}},
 		PollCmd: []string{"echo", "[]"},
-	}, "")
+	}, "", thisComputer)
 	if err != nil {
-		t.Fatalf("buildCLIProviderFromSpec: %v", err)
+		t.Fatalf("NewCLIProvider: %v", err)
 	}
-	provOut, err := prov.runCmdWithInput(context.Background(), []string{"sh", "-c", "env"}, nil)
+	provOut, err := prov.Run(context.Background(), []string{"sh", "-c", "env"}, nil)
 	if err != nil {
 		t.Fatalf("CLIProvider runCmdWithInput: %v", err)
 	}

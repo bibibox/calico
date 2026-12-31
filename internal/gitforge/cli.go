@@ -1,4 +1,4 @@
-package calico
+package gitforge
 
 import (
 	"bytes"
@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -17,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bibibox/calico/internal/integration"
+	"github.com/bibibox/calico/internal/text"
 )
 
 const (
@@ -133,6 +135,7 @@ var defaultAuthErrorPatterns = []string{
 type CLIProvider struct {
 	spec       CLIProviderSpec
 	sourcePath string
+	on         Computer
 	timeout    time.Duration
 	sem        chan struct{}
 
@@ -140,72 +143,14 @@ type CLIProvider struct {
 	lastUser string
 }
 
-// DiscoverCLIProviders scans <calicoDir>/plugins/<id>/plugin.json (authoritative)
-// and <calicoDir>/providers/*.json (legacy) and returns all valid CLIProvider
-// instances. Missing directories or malformed files are ignored with a log line
-// so a bad user plugin never prevents Calico from starting.
-func DiscoverCLIProviders(calicoDir string) []*CLIProvider {
-	seen := map[string]bool{feishuKind: true, githubKind: true}
-	seenSource := map[string]string{}
-	var out []*CLIProvider
-	plugProvs, disabledIDs := discoverPluginCLIProviders(calicoDir)
-	for id := range disabledIDs {
-		seen[id] = true
-	}
-	for _, p := range plugProvs {
-		if seen[p.Name()] {
-			log.Printf("skip duplicate plugin provider kind %q", p.Name())
-			continue
-		}
-		seen[p.Name()] = true
-		seenSource[p.Name()] = p.sourcePath
-		out = append(out, p)
-	}
-	for _, p := range discoverLegacyCLIProviders(calicoDir) {
-		if seen[p.Name()] {
-			if disabledIDs[p.Name()] || sameLocalPluginFile(seenSource[p.Name()], p.sourcePath) {
-				continue
-			}
-			log.Printf("skip duplicate legacy provider kind %q from %s (shadowed by plugins/)", p.Name(), p.sourcePath)
-			continue
-		}
-		seen[p.Name()] = true
-		out = append(out, p)
-	}
-	return out
+// Computer is how commands run on this computer.
+type Computer struct {
+	Prepare func(cmd *exec.Cmd)      // sets a command's directory, process group and environment
+	Show    func(path string) string // a path as the page shows it
 }
 
-func discoverLegacyCLIProviders(calicoDir string) []*CLIProvider {
-	dir := filepath.Join(calicoDir, "providers")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-
-	seen := map[string]bool{feishuKind: true, githubKind: true}
-	var out []*CLIProvider
-	for _, ent := range entries {
-		if ent.IsDir() || strings.HasPrefix(ent.Name(), ".") || !strings.HasSuffix(strings.ToLower(ent.Name()), ".json") {
-			continue
-		}
-		full := filepath.Join(dir, ent.Name())
-		p, err := loadCLIProvider(full)
-		if err != nil {
-			log.Printf("skip provider %s: %v", full, err)
-			continue
-		}
-		if seen[p.Name()] {
-			log.Printf("skip duplicate provider kind %q from %s", p.Name(), full)
-			continue
-		}
-		seen[p.Name()] = true
-		out = append(out, p)
-	}
-	return out
-}
-
-func loadCLIProvider(path string) (*CLIProvider, error) {
+// LoadCLIProvider reads a provider from its JSON file.
+func LoadCLIProvider(path string, on Computer) (*CLIProvider, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -214,10 +159,11 @@ func loadCLIProvider(path string) (*CLIProvider, error) {
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return nil, fmt.Errorf("parse json: %w", err)
 	}
-	return buildCLIProviderFromSpec(spec, path)
+	return NewCLIProvider(spec, path, on)
 }
 
-func buildCLIProviderFromSpec(spec CLIProviderSpec, sourcePath string) (*CLIProvider, error) {
+// NewCLIProvider is the provider spec, found in the file sourcePath, describes.
+func NewCLIProvider(spec CLIProviderSpec, sourcePath string, on Computer) (*CLIProvider, error) {
 	spec.Kind = strings.ToLower(strings.TrimSpace(spec.Kind))
 	if !cliKindRe.MatchString(spec.Kind) {
 		return nil, fmt.Errorf("invalid kind %q", spec.Kind)
@@ -245,6 +191,7 @@ func buildCLIProviderFromSpec(spec CLIProviderSpec, sourcePath string) (*CLIProv
 	return &CLIProvider{
 		spec:       spec,
 		sourcePath: sourcePath,
+		on:         on,
 		timeout:    timeout,
 		sem:        make(chan struct{}, conc),
 	}, nil
@@ -252,7 +199,12 @@ func buildCLIProviderFromSpec(spec CLIProviderSpec, sourcePath string) (*CLIProv
 
 func (p *CLIProvider) Name() string { return p.spec.Kind }
 
-func (p *CLIProvider) Meta() IntegrationMeta {
+func (p *CLIProvider) Spec() CLIProviderSpec { return p.spec }
+
+// Source is the file it comes from.
+func (p *CLIProvider) Source() string { return p.sourcePath }
+
+func (p *CLIProvider) Meta() integration.Meta {
 	sub := strings.TrimSpace(p.spec.Subtitle)
 	if sub == "" {
 		sub = fmt.Sprintf("%s 评审 · 评论 @我 · CI 追踪", p.TermPR())
@@ -261,7 +213,7 @@ func (p *CLIProvider) Meta() IntegrationMeta {
 	if desc == "" {
 		desc = "通过本机声明式 CLI 插件复用已登录态，免公网增量追踪待评审变更、评论 @我 与失败检查。"
 	}
-	return IntegrationMeta{
+	return integration.Meta{
 		Kind:        p.spec.Kind,
 		Name:        p.spec.Name,
 		Subtitle:    sub,
@@ -293,26 +245,24 @@ func (p *CLIProvider) DefaultEvents() map[string]bool {
 	return map[string]bool{"pr": true, "issue": true, "ci": true}
 }
 
-func (p *CLIProvider) IsConfigured(_ IntegrationConfig, fc ForgeConfig) bool {
+func (p *CLIProvider) IsConfigured(_ integration.Config, fc Config) bool {
 	return fc.Configured
 }
 
-func (p *CLIProvider) SecretSet(_ IntegrationConfig) bool { return false }
+func (p *CLIProvider) SecretSet(_ integration.Config) bool { return false }
 
-func (p *CLIProvider) ExtraView(_ IntegrationConfig) map[string]any {
+func (p *CLIProvider) ExtraView(_ integration.Config) map[string]any {
 	cliLabel := strings.TrimSpace(p.spec.CLILabel)
 	if cliLabel == "" && len(p.spec.Probe.Cmd) > 0 {
 		cliLabel = p.spec.Probe.Cmd[0]
 	}
-	home, _ := os.UserHomeDir()
-	displayPath := displayPathInHome(home, p.sourcePath)
 	out := map[string]any{
 		"supports_pat":     false,
 		"supports_gh":      false,
 		"supports_comment": p.spec.CommentCmd != nil && len(p.spec.CommentCmd.Cmd) > 0,
 		"provider_type":    "cli",
 		"cli_label":        cliLabel,
-		"provider_path":    displayPath,
+		"provider_path":    p.on.Show(p.sourcePath),
 	}
 	p.mu.RLock()
 	if p.lastUser != "" {
@@ -325,10 +275,11 @@ func (p *CLIProvider) ExtraView(_ IntegrationConfig) map[string]any {
 // ---------------------------------------------------------------- subprocess execution
 
 func (p *CLIProvider) runCmd(ctx context.Context, argv []string) ([]byte, error) {
-	return p.runCmdWithInput(ctx, argv, nil)
+	return p.Run(ctx, argv, nil)
 }
 
-func (p *CLIProvider) runCmdWithInput(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+// Run runs argv as one of the provider's commands and returns what it prints.
+func (p *CLIProvider) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
 	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 		return nil, errors.New("empty command")
 	}
@@ -343,12 +294,13 @@ func (p *CLIProvider) runCmdWithInput(ctx context.Context, argv []string, stdin 
 	defer cancel()
 
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
-	if d := darwinSafeSubprocessDir(""); d != "" {
-		cmd.Dir = d
-	}
-	configureCLIProcGroup(cmd)
+	p.on.Prepare(cmd)
 	cmd.WaitDelay = time.Second
-	cmd.Env = mergePluginEnv(sanitizePluginBaseEnv(os.Environ()), p.spec.Env)
+	for _, k := range slices.Sorted(maps.Keys(p.spec.Env)) {
+		if k != "" {
+			cmd.Env = append(cmd.Env, k+"="+p.spec.Env[k]) // the last of a name counts
+		}
+	}
 	if len(stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -358,44 +310,42 @@ func (p *CLIProvider) runCmdWithInput(ctx context.Context, argv []string, stdin 
 	err := cmd.Run()
 	if err != nil {
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
-			return nil, outboundUnknown(fmt.Errorf("本机 CLI 执行超时（>%s）", p.timeout))
+			return nil, integration.OutboundUnknown(fmt.Errorf("本机 CLI 执行超时（>%s）", p.timeout))
 		}
 		if ctx.Err() != nil {
-			return nil, outboundUnknown(ctx.Err())
+			return nil, integration.OutboundUnknown(ctx.Err())
 		}
 		combined := strings.TrimSpace(stderr.String() + "\n" + stdout.String())
 		if p.isAuthErrorText(combined) {
-			return nil, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", ErrAuthFailed, p.spec.Name)
+			return nil, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", integration.ErrAuthFailed, p.spec.Name)
 		}
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, fmt.Errorf("%w: 未找到本机 CLI 可执行文件 %q", ErrAuthFailed, argv[0])
+			return nil, fmt.Errorf("%w: 未找到本机 CLI 可执行文件 %q", integration.ErrAuthFailed, argv[0])
 		}
 		if combined != "" {
-			return nil, fmt.Errorf("CLI 执行失败：%s", clip(oneLine(combined), 160))
+			return nil, fmt.Errorf("CLI 执行失败：%s", text.Clip(text.OneLine(combined), 160))
 		}
 		return nil, fmt.Errorf("CLI 执行失败：%v", err)
 	}
 	return stdout.Bytes(), nil
 }
 
-// PostComment implements ForgeCommenter by running the provider's declarative
+// PostComment implements Commenter by running the provider's declarative
 // comment_cmd template after explicit human confirmation.
-func (p *CLIProvider) PostComment(ctx context.Context, _ ForgeConfig, target ForgeCommentTarget, body string) (ForgeCommentResult, error) {
+func (p *CLIProvider) PostComment(ctx context.Context, _ Config, target CommentTarget, body string) (CommentResult, error) {
 	if p.spec.CommentCmd == nil || len(p.spec.CommentCmd.Cmd) == 0 {
-		home, _ := os.UserHomeDir()
-		displayPath := displayPathInHome(home, p.sourcePath)
-		return ForgeCommentResult{}, fmt.Errorf("插件 %s 未配置 comment_cmd，无法自动回评（请在 %s 中补充 comment_cmd）", p.spec.Name, displayPath)
+		return CommentResult{}, fmt.Errorf("插件 %s 未配置 comment_cmd，无法自动回评（请在 %s 中补充 comment_cmd）", p.spec.Name, p.on.Show(p.sourcePath))
 	}
-	repo := normalizeForgeRepo(target.Repo)
+	repo := NormalizeRepo(target.Repo)
 	if repo == "" || !cliRepoRe.MatchString(repo) {
-		return ForgeCommentResult{}, errors.New("无效的仓库名称（需形如 owner/repo）")
+		return CommentResult{}, errors.New("无效的仓库名称（需形如 owner/repo）")
 	}
 	if target.Number <= 0 {
-		return ForgeCommentResult{}, errors.New("缺少有效的 PR/MR 编号")
+		return CommentResult{}, errors.New("缺少有效的 PR/MR 编号")
 	}
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return ForgeCommentResult{}, errors.New("评论内容不能为空")
+		return CommentResult{}, errors.New("评论内容不能为空")
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(target.Kind))
@@ -422,12 +372,12 @@ func (p *CLIProvider) PostComment(ctx context.Context, _ ForgeConfig, target For
 		vars["body"] = body
 	}
 	argv := renderArgTemplate(p.spec.CommentCmd.Cmd, vars)
-	raw, err := p.runCmdWithInput(ctx, argv, stdin)
+	raw, err := p.Run(ctx, argv, stdin)
 	if err != nil {
-		return ForgeCommentResult{}, err
+		return CommentResult{}, err
 	}
 
-	res := ForgeCommentResult{
+	res := CommentResult{
 		Provider: p.spec.Kind,
 		Repo:     repo,
 		Number:   target.Number,
@@ -435,14 +385,14 @@ func (p *CLIProvider) PostComment(ctx context.Context, _ ForgeConfig, target For
 	var doc any
 	if json.Unmarshal(bytes.TrimSpace(raw), &doc) == nil && doc != nil {
 		if authFailed, ok := jsonPath(doc, "auth_failed").(bool); ok && authFailed {
-			return ForgeCommentResult{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", ErrAuthFailed, p.spec.Name)
+			return CommentResult{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", integration.ErrAuthFailed, p.spec.Name)
 		}
 		if st := strings.ToLower(anyString(jsonPath(doc, "status"))); st == "error" || st == "failed" {
 			errTxt := anyString(jsonPath(doc, "error"))
 			if p.isAuthErrorText(errTxt) {
-				return ForgeCommentResult{}, fmt.Errorf("%w: %s 登录态已失效", ErrAuthFailed, p.spec.Name)
+				return CommentResult{}, fmt.Errorf("%w: %s 登录态已失效", integration.ErrAuthFailed, p.spec.Name)
 			}
-			return ForgeCommentResult{}, fmt.Errorf("回评命令返回错误：%s", clip(errTxt, 160))
+			return CommentResult{}, fmt.Errorf("回评命令返回错误：%s", text.Clip(errTxt, 160))
 		}
 		idPaths := []string{p.spec.CommentCmd.IDPath, "id", "data.id", "data.Id", "comment_id"}
 		for _, path := range idPaths {
@@ -500,35 +450,35 @@ func renderArgTemplate(tpl []string, vars map[string]string) []string {
 
 // ---------------------------------------------------------------- Probe / Poll / Sample
 
-func (p *CLIProvider) Probe(ctx context.Context, _ ForgeConfig) (ForgeIdentity, error) {
+func (p *CLIProvider) Probe(ctx context.Context, _ Config) (Identity, error) {
 	raw, err := p.runCmd(ctx, p.spec.Probe.Cmd)
 	if err != nil {
-		return ForgeIdentity{}, err
+		return Identity{}, err
 	}
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return ForgeIdentity{}, fmt.Errorf("CLI probe 返回非法 JSON：%v", err)
+		return Identity{}, fmt.Errorf("CLI probe 返回非法 JSON：%v", err)
 	}
 
 	if p.spec.Probe.AuthFailedPath != "" {
 		if v := jsonPath(doc, p.spec.Probe.AuthFailedPath); truthy(v) {
-			return ForgeIdentity{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", ErrAuthFailed, p.spec.Name)
+			return Identity{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", integration.ErrAuthFailed, p.spec.Name)
 		}
 	}
 	if authFailed, ok := jsonPath(doc, "auth_failed").(bool); ok && authFailed {
-		return ForgeIdentity{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", ErrAuthFailed, p.spec.Name)
+		return Identity{}, fmt.Errorf("%w: %s 登录态已失效，请重新登录本机 CLI", integration.ErrAuthFailed, p.spec.Name)
 	}
 	if p.spec.Probe.OKPath != "" {
 		if v := jsonPath(doc, p.spec.Probe.OKPath); v != nil && !truthy(v) {
-			return ForgeIdentity{}, fmt.Errorf("%w: %s 尚未完成本机登录", ErrAuthFailed, p.spec.Name)
+			return Identity{}, fmt.Errorf("%w: %s 尚未完成本机登录", integration.ErrAuthFailed, p.spec.Name)
 		}
 	}
 	if st := strings.ToLower(anyString(jsonPath(doc, "status"))); st == "error" || st == "failed" {
 		errTxt := anyString(jsonPath(doc, "error"))
 		if p.isAuthErrorText(errTxt) {
-			return ForgeIdentity{}, fmt.Errorf("%w: %s 登录态已失效", ErrAuthFailed, p.spec.Name)
+			return Identity{}, fmt.Errorf("%w: %s 登录态已失效", integration.ErrAuthFailed, p.spec.Name)
 		}
-		return ForgeIdentity{}, fmt.Errorf("CLI 探测返回错误：%s", clip(errTxt, 120))
+		return Identity{}, fmt.Errorf("CLI 探测返回错误：%s", text.Clip(errTxt, 120))
 	}
 
 	userPath := p.spec.Probe.UserPath
@@ -542,7 +492,7 @@ func (p *CLIProvider) Probe(ctx context.Context, _ ForgeConfig) (ForgeIdentity, 
 	if user == "" {
 		// If neither user nor explicit ok_path succeeded, check if auth failed.
 		if p.spec.Probe.OKPath == "" {
-			return ForgeIdentity{}, fmt.Errorf("%w: 未能识别 %s 本机登录用户，请先完成本机 CLI 登录", ErrAuthFailed, p.spec.Name)
+			return Identity{}, fmt.Errorf("%w: 未能识别 %s 本机登录用户，请先完成本机 CLI 登录", integration.ErrAuthFailed, p.spec.Name)
 		}
 	}
 
@@ -571,14 +521,14 @@ func (p *CLIProvider) Probe(ctx context.Context, _ ForgeConfig) (ForgeIdentity, 
 	}
 	p.mu.Unlock()
 
-	return ForgeIdentity{
+	return Identity{
 		User:   user,
 		Repos:  repos,
 		Detail: "本机 CLI 就绪",
 	}, nil
 }
 
-func (p *CLIProvider) Poll(ctx context.Context, cfg ForgeConfig, cursor ForgeCursor) ([]ForgeItem, ForgeCursor, time.Duration, error) {
+func (p *CLIProvider) Poll(ctx context.Context, cfg Config, cursor Cursor) ([]Item, Cursor, time.Duration, error) {
 	items, err := p.fetch(ctx, cfg, cursor.Watermark, 20, true)
 	if err != nil {
 		return nil, cursor, 0, err
@@ -587,14 +537,14 @@ func (p *CLIProvider) Poll(ctx context.Context, cfg ForgeConfig, cursor ForgeCur
 	return items, cursor, interval, nil
 }
 
-func (p *CLIProvider) Sample(ctx context.Context, cfg ForgeConfig, limit int) ([]ForgeItem, error) {
+func (p *CLIProvider) Sample(ctx context.Context, cfg Config, limit int) ([]Item, error) {
 	if limit <= 0 {
 		limit = 9
 	}
 	return p.fetch(ctx, cfg, time.Time{}, limit, false)
 }
 
-func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Time, limit int, isPoll bool) ([]ForgeItem, error) {
+func (p *CLIProvider) fetch(ctx context.Context, cfg Config, since time.Time, limit int, isPoll bool) ([]Item, error) {
 	p.mu.RLock()
 	selfUser := p.lastUser
 	p.mu.RUnlock()
@@ -604,7 +554,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 		sinceStr = since.UTC().Format(time.RFC3339)
 	}
 
-	// Mode A: canonical poll_cmd / sample_cmd returning ForgeItem JSON.
+	// Mode A: canonical poll_cmd / sample_cmd returning Item JSON.
 	if len(p.spec.Sources) == 0 {
 		tpl := p.spec.PollCmd
 		if !isPoll && len(p.spec.SampleCmd) > 0 {
@@ -627,8 +577,8 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 	}
 
 	// Mode B: declarative multi-source queries.
-	var all []ForgeItem
-	bySource := map[string][]ForgeItem{}
+	var all []Item
+	bySource := map[string][]Item{}
 
 	// First pass: global & repo scoped sources.
 	for _, src := range p.spec.Sources {
@@ -648,7 +598,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 				"user":  selfUser,
 			}, isPoll, selfUser)
 			if err != nil {
-				if errors.Is(err, ErrAuthFailed) {
+				if errors.Is(err, integration.ErrAuthFailed) {
 					return nil, err
 				}
 				continue
@@ -677,7 +627,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 					mu.Lock()
 					defer mu.Unlock()
 					if err != nil {
-						if errors.Is(err, ErrAuthFailed) && authErr == nil {
+						if errors.Is(err, integration.ErrAuthFailed) && authErr == nil {
 							authErr = err
 						}
 						return
@@ -701,7 +651,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 		if !eventEnabled(cfg.Events, normalizeEventKind(src.EventKind)) {
 			continue
 		}
-		var parents []ForgeItem
+		var parents []Item
 		if src.ParentSource != "" {
 			parents = append(parents, bySource[src.ParentSource]...)
 		} else {
@@ -714,7 +664,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 		}
 		// Deduplicate parent (repo, number) pairs and cap fan-out.
 		seenParent := map[string]bool{}
-		var uniq []ForgeItem
+		var uniq []Item
 		for _, par := range parents {
 			if !cliRepoRe.MatchString(par.Repo) || par.Number <= 0 {
 				continue
@@ -756,7 +706,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
-					if errors.Is(err, ErrAuthFailed) && authErr == nil {
+					if errors.Is(err, integration.ErrAuthFailed) && authErr == nil {
 						authErr = err
 					}
 					return
@@ -787,7 +737,7 @@ func (p *CLIProvider) fetch(ctx context.Context, cfg ForgeConfig, since time.Tim
 func validCLIRepos(repos []string) []string {
 	var out []string
 	for _, r := range repos {
-		nr := normalizeForgeRepo(r)
+		nr := NormalizeRepo(r)
 		if nr != "" && cliRepoRe.MatchString(nr) && !slices.Contains(out, nr) {
 			out = append(out, nr)
 		}
@@ -795,7 +745,7 @@ func validCLIRepos(repos []string) []string {
 	return out
 }
 
-func (p *CLIProvider) runSource(ctx context.Context, src CLISourceSpec, vars map[string]string, isPoll bool, selfUser string) ([]ForgeItem, error) {
+func (p *CLIProvider) runSource(ctx context.Context, src CLISourceSpec, vars map[string]string, isPoll bool, selfUser string) ([]Item, error) {
 	argv := renderArgTemplate(src.Cmd, vars)
 	if isPoll && len(src.PollExtraArgs) > 0 && vars["since"] != "" {
 		argv = append(argv, renderArgTemplate(src.PollExtraArgs, vars)...)
@@ -813,17 +763,17 @@ func (p *CLIProvider) runSource(ctx context.Context, src CLISourceSpec, vars map
 		return nil, fmt.Errorf("source %s invalid JSON: %w", src.ID, err)
 	}
 	if authFailed, ok := jsonPath(doc, "auth_failed").(bool); ok && authFailed {
-		return nil, fmt.Errorf("%w: %s 登录态已失效", ErrAuthFailed, p.spec.Name)
+		return nil, fmt.Errorf("%w: %s 登录态已失效", integration.ErrAuthFailed, p.spec.Name)
 	}
 	if st := strings.ToLower(anyString(jsonPath(doc, "status"))); st == "error" || st == "failed" {
 		errTxt := anyString(jsonPath(doc, "error"))
 		if p.isAuthErrorText(errTxt) {
-			return nil, fmt.Errorf("%w: %s 登录态已失效", ErrAuthFailed, p.spec.Name)
+			return nil, fmt.Errorf("%w: %s 登录态已失效", integration.ErrAuthFailed, p.spec.Name)
 		}
 		return nil, fmt.Errorf("source %s error: %s", src.ID, errTxt)
 	}
 
-	// If no custom mapping and no items_path, accept canonical ForgeItem JSON.
+	// If no custom mapping and no items_path, accept canonical Item JSON.
 	if src.ItemsPath == "" && src.Map.ID == "" && src.Map.Title == "" && src.Map.Body == "" {
 		return parseCanonicalForgeItems(raw)
 	}
@@ -834,7 +784,7 @@ func (p *CLIProvider) runSource(ctx context.Context, src CLISourceSpec, vars map
 		repoURLRe, _ = regexp.Compile(src.Map.RepoFromURLRegex)
 	}
 
-	out := make([]ForgeItem, 0, len(rows))
+	out := make([]Item, 0, len(rows))
 	for _, row := range rows {
 		it, ok := mapCLIRow(p.spec.Kind, src, row, vars, repoURLRe, selfUser)
 		if !ok {
@@ -845,7 +795,7 @@ func (p *CLIProvider) runSource(ctx context.Context, src CLISourceSpec, vars map
 	return out, nil
 }
 
-func mapCLIRow(kind string, src CLISourceSpec, row any, vars map[string]string, repoURLRe *regexp.Regexp, selfUser string) (ForgeItem, bool) {
+func mapCLIRow(kind string, src CLISourceSpec, row any, vars map[string]string, repoURLRe *regexp.Regexp, selfUser string) (Item, bool) {
 	m := src.Map
 	id := strings.TrimSpace(anyString(jsonPath(row, m.ID)))
 	num := anyInt(jsonPath(row, m.Number))
@@ -865,12 +815,12 @@ func mapCLIRow(kind string, src CLISourceSpec, row any, vars map[string]string, 
 	if repo == "" {
 		repo = vars["repo"]
 	}
-	repo = normalizeForgeRepo(repo)
+	repo = NormalizeRepo(repo)
 
 	title := strings.TrimSpace(anyString(jsonPath(row, m.Title)))
 	body := strings.TrimSpace(anyString(jsonPath(row, m.Body)))
 	if title == "" && body != "" {
-		title = clip(oneLine(body), 120)
+		title = text.Clip(text.OneLine(body), 120)
 	}
 	if title == "" && vars["title"] != "" {
 		title = vars["title"]
@@ -893,12 +843,12 @@ func mapCLIRow(kind string, src CLISourceSpec, row any, vars map[string]string, 
 
 	concl := strings.TrimSpace(anyString(jsonPath(row, m.Conclusion)))
 	if src.FilterFailed && !isCIFailureConclusion(concl) {
-		return ForgeItem{}, false
+		return Item{}, false
 	}
 	if src.FilterMention && selfUser != "" {
 		hay := strings.ToLower(title + "\n" + body)
 		if !strings.Contains(hay, "@"+strings.ToLower(selfUser)) {
-			return ForgeItem{}, false
+			return Item{}, false
 		}
 	}
 
@@ -925,7 +875,7 @@ func mapCLIRow(kind string, src CLISourceSpec, row any, vars map[string]string, 
 		}
 	}
 
-	return ForgeItem{
+	return Item{
 		DedupKey:   dedup,
 		Kind:       normalizeEventKind(src.EventKind),
 		Repo:       repo,
@@ -949,22 +899,22 @@ func renderTemplateString(tpl string, vars map[string]string) string {
 	return s
 }
 
-func parseCanonicalForgeItems(raw []byte) ([]ForgeItem, error) {
+func parseCanonicalForgeItems(raw []byte) ([]Item, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return nil, nil
 	}
 	if trimmed[0] == '[' {
-		var list []ForgeItem
+		var list []Item
 		if err := json.Unmarshal(trimmed, &list); err != nil {
 			return nil, err
 		}
 		return list, nil
 	}
 	var env struct {
-		AuthFailed bool        `json:"auth_failed"`
-		Error      string      `json:"error"`
-		Items      []ForgeItem `json:"items"`
+		AuthFailed bool   `json:"auth_failed"`
+		Error      string `json:"error"`
+		Items      []Item `json:"items"`
 	}
 	if err := json.Unmarshal(trimmed, &env); err != nil {
 		return nil, err
@@ -974,7 +924,7 @@ func parseCanonicalForgeItems(raw []byte) ([]ForgeItem, error) {
 		if msg == "" {
 			msg = "本机 CLI 登录态已失效"
 		}
-		return nil, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+		return nil, fmt.Errorf("%w: %s", integration.ErrAuthFailed, msg)
 	}
 	if env.Error != "" {
 		return nil, errors.New(env.Error)

@@ -45,4 +45,4 @@ jobs:
         with:
           node-version: 24
       # The test skipped holds a request to 150 ms, which the detector alone takes up.
-      - run: go test -race -timeout 80m -skip '^TestSuperNotebookProdScaleMatchesNaiveReferenceAndMeetsLatencyBudget$' ./internal/calico
+      - run: go test -race -timeout 80m -skip '^TestSuperNotebookProdScaleMatchesNaiveReferenceAndMeetsLatencyBudget$' ./internal/...

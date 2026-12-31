@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 const (
@@ -1154,7 +1156,7 @@ func (w *WeChatAdapter) sendChunks(ctx context.Context, snap IntegrationConfig, 
 		id, err := w.sendTextMessage(ctx, baseURL, strings.TrimSpace(snap.Secrets["bot_token"]), wc.ILinkUserID, strings.TrimSpace(snap.Secrets["context_token"]), ch.text)
 		if err != nil {
 			if errors.Is(err, ErrAuthFailed) {
-				w.mgr.reportHealthError(wechatKind, cleanAuthError(err))
+				w.mgr.reportHealthError(wechatKind, integration.CleanAuthError(err))
 			}
 			return OutboundReceipt{}, err
 		}

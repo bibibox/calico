@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/bibibox/calico/internal/gitforge"
 )
 
 // The same binary doubles as the tool surface for router and worker sessions:
@@ -2206,7 +2208,7 @@ func parseForgeCommentWithOutputs(args []string, in io.Reader, tty bool, helpOut
 	n := *number
 	th := strings.TrimSpace(*thread)
 	if th != "" {
-		tp, tr, tn, ok := parseForgeThread(th)
+		tp, tr, tn, ok := gitforge.ParseThread(th)
 		if !ok {
 			return "", nil, fmt.Errorf("invalid --thread %q (expected <provider>:<owner>/<repo>#<number>)", th)
 		}
