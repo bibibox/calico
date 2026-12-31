@@ -22,7 +22,7 @@
     const k = v.hub;
     if (v.backend && v.id) return { hub: rowHub(v), backend: v.backend,
       target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), id: v.id } };
-    return { hub: rowHub(v), target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), pane_id: bareId(v.pane_id, k),
+    return { hub: rowHub(v), ...(k && v.binding && actsOf(v).queue && { queues: true }), target: { sid: v.sid, binding: v.binding, machine: bareId(v.machine, k), pane_id: bareId(v.pane_id, k),
       workspace_id: bareId(v.workspace_id, k), terminal_id: v.terminal_id, ...(!k && w && { worker_id: w.id, worker_run: w.worker_run }) } };
   }
   // A worker run to stop, on its pane or with none.
@@ -91,7 +91,7 @@
     }, (err) => { throw Object.assign(err instanceof Error ? err : new Error(String(err)), { delivery: deliveryOf(err) }); });
   }
   // A linked Hub's: its public API, as any client of it asks. Forks, stops and early reopening are this Hub's own.
-  function peerCommand({ target: t, row, backend }, action, input) {
+  function peerCommand({ target: t, row, backend, queues }, action, input) {
     if (backend) {
       const path = action === "prompt" ? `/api/agents/${encodeURIComponent(t.id)}/prompt` : paneURL(t.id, action);
       return [path + "?binding=" + encodeURIComponent(t.binding), input];
@@ -100,7 +100,9 @@
     switch (action) {
       case "prompt": return [`/api/agents/${encodeURIComponent(t.pane_id)}/prompt`, input];
       case "text": case "keys": case "send-now": case "withdraw": return [paneURL(t.pane_id, action), input];
-      case "interrupt": return [paneURL(t.pane_id, "keys"), { keys: ["ctrl+c"] }];
+      case "queue": return [paneURL(t.pane_id, action) + "?binding=" + encodeURIComponent(t.binding), input];
+      // Where it keeps a queue, the stop holds that too.
+      case "interrupt": return queues ? peerCommand({ target: t }, "queue", { op: "stop" }) : [paneURL(t.pane_id, "keys"), { keys: ["ctrl+c"] }];
       case "close": return [`/api/workspaces/${encodeURIComponent(t.workspace_id)}/close`, {}];
       case "external-send": return [x("send"), input];
       case "takeover": case "reveal": return [x(action), {}];

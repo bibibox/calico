@@ -32,6 +32,8 @@ type sessionActions struct {
 	Fork      bool `json:"fork,omitempty"`      // a message forks it (forkPane)
 	Rename    bool `json:"rename,omitempty"`    // its title is edited (session_title.go)
 	Suggest   bool `json:"suggest,omitempty"`   // the next-line suggestion (paneSuggestion)
+	Queue     bool `json:"queue,omitempty"`     // a message sent at work waits in the Hub for its round to end (session_queue.go)
+	Insert    bool `json:"insert,omitempty"`    // its agent takes a message into a round under way, between two steps
 	Echo      bool `json:"echo,omitempty"`      // a sent message shows at once, until its transcript line lands
 	Early     bool `json:"early,omitempty"`     // reopened with a first message, its pane opens first (launchEarly)
 	Remind    bool `json:"remind,omitempty"`    // a session reminder can name it (session_reminders.go)
@@ -130,6 +132,8 @@ func paneActions(f paneFacts) *sessionActions {
 	native := f.kind == "claude" || f.kind == "codex"
 	a.Read, a.Approve, a.Send = f.readable, true, sendPrompt
 	a.Echo = !f.owned && echoKindRe.MatchString(f.kind)
+	a.Queue = personal && !f.node && f.readable // it shows in the chat alone
+	a.Insert = a.Queue && native
 	a.Suggest = local && !f.node && !f.system && native
 	a.Answer = local && personal && canonicalSessionKind(f.kind) == "codex"
 	a.Fork = local && !f.node && personal && native && f.born && !f.custom && f.session != ""

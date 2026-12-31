@@ -23,11 +23,22 @@ func (s *Server) personalCommand(w http.ResponseWriter, r *http.Request, action 
 		rejectCommand(w)
 		return
 	}
+	prompt := func(input json.RawMessage) {
+		s.commandOnMachine(w, r, "POST /api/agents/{target}/prompt", t.ID, input, s.promptAgent)
+	}
 	switch action {
 	case "prompt":
-		s.commandOnMachine(w, r, "POST /api/agents/{target}/prompt", t.ID, input, s.promptAgent)
+		prompt(input)
+	case "queue":
+		var in queueInput
+		if json.Unmarshal(input, &in) != nil {
+			badCommand(w, "invalid queue input")
+			return
+		}
+		s.queueSendCommand(w, r, t, in, prompt)
 	case "interrupt":
-		s.stopTurn(w, r, t.ID)
+		s.pauseQueue(t.SID, "")
+		s.stopTurn(w, r, t.ID, true)
 	case "send-now":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/send-now", t.ID, input, s.sendQueuedNow)
 	case "fork":

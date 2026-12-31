@@ -411,7 +411,7 @@
   // no agent; one it says nothing of takes nothing), an outside session's can_send / via / can_take_over / live,
   // an ended one's reading and reopening by hand. What only this Hub does with its own sessions (forks, the
   // next-line suggestion, reminders, reopening early or on a message, the desktop app) never. Resume args and
-  // the desktop app a Hub that judges may grant its own; its judgment otherwise only narrows these. An ended one
+  // the desktop app a Hub that judges may grant its own, and a queue for what I send its sessions at work; its judgment otherwise only narrows these. An ended one
   // of a Hub that judges nothing reopens with its built-in kind's args as this Hub's history gives them (resume:
   // peer_resume, history.go). Stale (its Hub away, its list failing too): reading only.
   const PEER_ECHO_RE = /^(?:codex|claude)(?:$|[-_])/i;
@@ -441,6 +441,10 @@
       if (Array.isArray(args) && args.length) out.resume = args;
     }
     if (live && own?.reveal && list === "ext") out.reveal = true;
+    if (out.send === "prompt" && own?.queue) { // its Hub keeps the queue (12j); an older one has none
+      out.queue = true;
+      if (own.insert) out.insert = true;
+    }
     return Object.keys(out).length ? out : null;
   }
 

@@ -1,0 +1,41 @@
+/* What waits for the session's round to end, on top in the composer's box, below the plan (12j). */
+.sq { border-bottom: 1px solid var(--line); font: 13px/1.45 var(--sans); }
+.detail:not(.chat-mode) .sq { display: none; }
+:where(.composer:not(.drop)) > .cbox:has(> .sq :focus) { border-color: var(--line-2); box-shadow: var(--shadow); } /* the box's ring is for writing */
+.sq button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sq button:disabled { cursor: default; }
+.sq button:focus-visible { outline: 2px solid var(--fg-3); outline-offset: -2px; border-radius: 7px; }
+.sq-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 8px 0 15px; color: var(--fg-3); font-size: 12.5px; }
+.sq-n { flex: none; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.sq-why { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-head.is-paused .sq-why { color: var(--attn); white-space: normal; overflow-wrap: anywhere; }
+.sq .sq-go { flex: none; padding: 4px 10px; border-radius: 8px; background: var(--st-tint); color: var(--fg); font-weight: 550; }
+.sq .sq-go:hover { background: var(--st-tint-strong); }
+.sq-list { max-height: min(208px, 30dvh); margin: 0; padding: 0 8px 6px 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.sq-list > li { display: flex; align-items: center; gap: 2px; min-height: 34px; border-radius: 9px; }
+.sq-list > li:hover { background: var(--st-tint); }
+.sq-list > li.is-dragged { background: var(--st-tint-strong); }
+.sq-grip, .sq-more { flex: none; display: grid; place-items: center; width: 26px; height: 30px; padding: 0; }
+.sq :is(.sq-grip, .sq-more) { color: var(--fg-3); }
+.sq :is(.sq-grip, .sq-more):not(:disabled):hover { color: var(--fg); }
+.sq .sq-grip { cursor: grab; touch-action: none; }
+.sq .sq-grip:disabled { opacity: .35; cursor: default; }
+.is-dragged > .sq-grip { cursor: grabbing; }
+:is(.sq-grip, .sq-more) > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.sq .sq-text { flex: 1; display: flex; align-items: baseline; gap: 7px; min-width: 0; padding: 6px 4px; color: var(--fg); text-align: left; }
+.sq-text > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-text > small { flex: none; color: var(--fg-3); font-size: 12px; }
+.sq .is-sending > .sq-text, .sq .is-adding > .sq-text { color: var(--fg-3); }
+.sq-st { flex: none; padding: 0 6px; color: var(--fg-3); font-size: 12px; }
+.is-unsure > .sq-st { color: var(--attn); }
+.sq-list > .is-busy { opacity: .5; pointer-events: none; }
+.sq .sq-in { flex: none; padding: 4px 8px; border-radius: 7px; color: var(--fg-2); }
+.sq .sq-in:not(:disabled):hover { background: var(--st-tint-strong); color: var(--fg); }
+.sq-menu { /* as .menu, which any click on the page closes */
+  position: fixed; inset: auto; min-width: 132px; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); box-shadow: var(--shadow); color: var(--fg); font: 13px/1.45 var(--sans);
+}
+.sq-menu button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sq-menu button:hover, .sq-menu button:focus-visible { background: var(--st-tint); }
+.sq-menu button.danger:hover, .sq-menu button.danger:focus-visible { background: var(--danger-tint); color: var(--danger-fg); }
+#composer .send { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* held to insert */

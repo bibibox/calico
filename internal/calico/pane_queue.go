@@ -185,24 +185,13 @@ func (s *Server) withdrawQueued(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "input_pending", "error": "终端输入框里已经有还没发送的文字，先处理完再撤回"})
 		return
 	}
-	if err := s.paneKeys(ctx, id, "up"); err != nil {
+	if told, err := s.popQueue(ctx, id, tr, before); err != nil {
 		fail(w, err)
 		return
-	}
-	// The log says what became of each: taken back, or taken by the agent just before. Until it has said so of all,
-	// nothing in the box is touched.
-	left := func() bool {
-		return slices.ContainsFunc(before, func(q queuedMsg) bool { return slices.Contains(tr.queued, q) })
-	}
-	for end := time.Now().Add(withdrawWait); left() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		tr.update()
-	}
-	if left() {
+	} else if !told {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "not_withdrawn", "error": "没能确认待送达的消息已经收回，终端里的内容没有动，请到终端核对"})
 		return
 	}
-	time.Sleep(clearInputSettle) // the box after its log, and what the queue had besides (a slash command)
-	tr.update()
 	popped, unsent, unsure := tr.popped, []queuedMsg{}, []queuedMsg{}
 	if len(popped) == 0 { // all taken by the agent: Up brought up an earlier message, Down puts it away
 		s.paneKeys(ctx, id, "down")
@@ -253,6 +242,63 @@ func (s *Server) withdrawQueued(w http.ResponseWriter, r *http.Request) {
 		s.sup.touchPaneActivity(id)
 	}
 	writeJSON(w, 200, out)
+}
+
+// popQueue has the Claude Code in pane put its queue, before by its log tr,
+// back into its empty input box (tr.popped). told: the log says what became of
+// each: taken back, or taken by the agent just before. Until it has said so of
+// all, nothing in the box is to be touched.
+func (s *Server) popQueue(ctx context.Context, pane string, tr *transcript, before []queuedMsg) (told bool, err error) {
+	if err := s.paneKeys(ctx, pane, "up"); err != nil {
+		return false, err
+	}
+	left := func() bool {
+		return slices.ContainsFunc(before, func(q queuedMsg) bool { return slices.Contains(tr.queued, q) })
+	}
+	for end := time.Now().Add(withdrawWait); left() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		tr.update()
+	}
+	if left() {
+		return false, nil
+	}
+	time.Sleep(clearInputSettle) // the box after its log, and what the queue had besides (a slash command)
+	tr.update()
+	return true, nil
+}
+
+// takeBackQueue empties the queue of the Claude Code a in pane ahead of a
+// stop: as the round ends, what waits there would start one of its own. The
+// messages come back from its input box, which the caller empties once it has
+// stopped the round.
+// ponytail: a queue with an image is left as it is, its path is known only to
+// the page that sent it: that one still goes in after the stop.
+func (s *Server) takeBackQueue(ctx context.Context, pane string, a agentDetail) (texts []string) {
+	tr := s.transcriptFor(pane, pane, a, map[string]*transcript{})
+	if tr == nil {
+		return nil
+	}
+	tr.openView()
+	tr.popped = nil
+	before := slices.Clone(tr.queued)
+	if len(before) == 0 || slices.ContainsFunc(before, func(q queuedMsg) bool { return q.Image }) {
+		return nil
+	}
+	if res, err := s.herdr.Read(ctx, pane, "detection", "text", 0); err != nil || !claudeQueueShown(res.Text) {
+		return nil
+	}
+	if typed, seen, err := s.inputBox(ctx, pane); err != nil || !seen || typed != "" {
+		return nil
+	}
+	if told, err := s.popQueue(ctx, pane, tr, before); err != nil || !told {
+		return nil
+	}
+	for _, q := range tr.popped {
+		texts = append(texts, q.Text)
+	}
+	if len(texts) == 0 { // all taken just before: Up brought up an earlier message
+		s.paneKeys(ctx, pane, "down")
+	}
+	return texts
 }
 
 // keepWithdrawn writes the messages a withdrawal took out to a file, there

@@ -60,6 +60,12 @@
   function sendTitle() {
     return store.get("sendKey", "enter") === "mod" ? tx("common.sendMod", "发送 (⌘/Ctrl + Enter)") : tx("common.sendEnter", "发送 (Enter)");
   }
+  // The same while a message would wait for the round to end (12j).
+  function queueSendTitle() {
+    const mod = store.get("sendKey", "enter") === "mod", keys = mod ? "⌘/Ctrl + Enter" : "Enter";
+    return actsOf(find(current)).insert ? tx("queue.sendTitle", "排队 ({keys}) · 插入本轮 ({insert})，或按住", { keys, insert: mod ? "⌘/Ctrl + Shift + Enter" : "⌘/Ctrl + Enter" })
+      : tx("queue.sendOnly", "排队 ({keys})", { keys });
+  }
   function syncThemeColor(t, dark, coatId = prefs.coat()) {
     const coat = COAT_BY_ID.get(coatId) || COATS[0];
     const lightBg = coat.bgLight, darkBg = coat.bgDark;

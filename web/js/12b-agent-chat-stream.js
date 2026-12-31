@@ -335,7 +335,8 @@
       }, PANE_ECHO_TTL_MS);
     };
     return send().then((r) => {
-      wait();
+      if (r?.queued) dropPaneEcho(paneId, item); // its round was not over: it waits in the Hub (12j)
+      else wait();
       return r;
     }, (err) => {
       if (err?.delivery === "unknown") {
@@ -517,11 +518,11 @@
   function returnUnsentTo(id) {
     const scope = paneSid(id) || "p:" + id, q = paneEchoes.get(id), binding = find(id)?.binding;
     return (r) => {
-      const unsent = r?.unsent || [];
-      if (!unsent.length) return;
+      const unsent = r?.unsent || [], kept = r?.requeued || []; // kept: they wait in its queue now (12j)
       if (q && binding === find(id)?.binding && scope === (paneSid(id) || "p:" + id)) {
-        for (const t of unsent) dropPaneEcho(id, q.items.find((it) => it.text === t));
+        for (const t of [...unsent, ...kept]) dropPaneEcho(id, q.items.find((it) => it.text === t));
       }
+      if (!unsent.length) return;
       paneComposer.putBack(scope, unsent.join("\n\n"));
       toast([tx("detail.unsentBack", "还没被取走的消息已放回输入框"), r.warning].filter(Boolean).join("\n"), "attn");
     };

@@ -412,7 +412,7 @@
         ${phraseRowHtml}
       </div>
       <div class="card"><div class="card-h">${esc(tx("prefs.chat", "对话"))}</div>
-        ${row(esc(tx("prefs.sendKey", "发送消息")), esc(tx("prefs.sendKeySub", "另一种按法用来换行；Shift+Enter 总是换行")), seg("sendKey", prefs.sendKey(), [["enter", "Enter"], ["mod", mac ? "⌘ Enter" : "Ctrl Enter"]]))}
+        ${row(esc(tx("prefs.sendKey", "发送消息")), esc(tx("prefs.sendKeySub", "另一种按法用来换行；Shift+Enter 总是换行。会话在忙时，消息先排队；⌘/Ctrl+Enter 直接插入（用它发送时再加 Shift）")), seg("sendKey", prefs.sendKey(), [["enter", "Enter"], ["mod", mac ? "⌘ Enter" : "Ctrl Enter"]]))}
         ${row(esc(tx("prefs.fold", "折叠连续的工具步骤")), esc(tx("prefs.foldSub", "两段文字之间的步骤收成一行，点开看每一步")), sw("fold", prefs.fold()))}
         ${row(esc(tx("prefs.thinking", "显示思考过程")), esc(tx("prefs.thinkingSub", "在步骤里列出模型的思考；关掉时只在思考那会儿提示一下")), sw("thinking", prefs.thinking()))}
         ${row(esc(tx("prefs.delegateDecision", "决策条委托键")), esc(tx("prefs.delegateDecisionSub", "在多选项决策条末尾显示 1 个快捷委托键，一键把决定权交回 Calico")), `<button type="button" class="switch" role="switch" aria-checked="${delEnabled}" data-delegate-pref="enabled" aria-label="${esc(tx("prefs.delegateDecision", "决策条委托键"))}"></button>`)}

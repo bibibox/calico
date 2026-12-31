@@ -142,7 +142,7 @@ func TestNativeCodexDriverAndLifecycle(t *testing.T) {
 	if err := s.setNativeCodex(ctx, thread, nativeCodexOptions{Model: "gpt", Effort: "high", Permission: "auto"}); err != nil {
 		t.Fatal(err)
 	}
-	left, err := d.Stop(ctx)
+	left, err := d.Stop(ctx, true)
 	if err != nil || !slices.Equal(left, messages) {
 		t.Fatalf("stop: %v %v", left, err)
 	}

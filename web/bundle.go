@@ -85,6 +85,7 @@ var AppJSFiles = []string{
 	"js/12f-turn-dock.js",
 	"js/12g-split.js",
 	"js/12h-session-head.js",
+	"js/12j-send-queue.js",
 	"js/12a-stream-pacer.js",
 	"js/13-worker-timeline.js",
 	"js/14-files-lightbox.js",
@@ -167,6 +168,7 @@ var AppCSSFiles = []string{
 	"css/12g-split.css",
 	"css/12h-session-head.css",
 	"css/12i-agent-graph.css",
+	"css/12j-send-queue.css",
 	"css/13-phone.css",
 }
 

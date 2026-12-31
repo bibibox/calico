@@ -59,6 +59,9 @@ F.echoPaneSend("p1", "提交", () => Promise.reject(new Error("refused"))).then(
   assert.ok(held.every((b) => !b.disabled) && ctx.paneEchoes.get("p1").items.length === 1);
 });
 
+// One the Hub queued after all shows there, not here (12j).
+F.echoPaneSend("p3", "排队", async () => ({ queued: "op" }), true).then(() => assert.equal(ctx.paneEchoes.has("p3"), false));
+
 // What a waiting message says and offers: both agents take it once their step ends; Codex's send-now ends the turn, and says so.
 const st = { tx, esc, current: "p1", find: () => ({ kind: st.kind }), echoBusy: new Set(), paneQueues: new Map(), echoCan: {} };
 const S = load(st, ["echoStateHTML"]);

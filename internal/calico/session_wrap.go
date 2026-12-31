@@ -29,6 +29,18 @@ var wrapReads = struct {
 	m map[string]wrapRead
 }{m: map[string]wrapRead{}}
 
+// logTail is what the last wrapTail of the Claude Code log at path, size long,
+// says.
+func logTail(path string, size int64) []*Message {
+	t := newTranscript(path, "claude")
+	t.limit, t.planSought = size, true // this much alone: no look back for the turn's list
+	if size > wrapTail {
+		t.offset, t.partial = size-wrapTail, true
+	}
+	t.update()
+	return t.msgs
+}
+
 // lastWrap is the box the Claude Code log at path ends on, nil once a message
 // of mine follows it. Only a log that changed is read again.
 func lastWrap(path string) *wrapNote {
@@ -43,13 +55,7 @@ func lastWrap(path string) *wrapNote {
 	if ok && was.size == now.size && was.mod == now.mod {
 		return was.wrap
 	}
-	t := newTranscript(path, "claude")
-	t.limit, t.planSought = now.size, true // this much alone: no look back for the turn's list
-	if now.size > wrapTail {
-		t.offset, t.partial = now.size-wrapTail, true
-	}
-	t.update()
-	for _, m := range slices.Backward(t.msgs) {
+	for _, m := range slices.Backward(logTail(path, now.size)) {
 		if m.Kind == "user" {
 			break
 		}

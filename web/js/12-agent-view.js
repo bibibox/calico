@@ -25,6 +25,7 @@
         }
       }
       if (typeof syncSidePanel === "function") syncSidePanel();
+      syncSendQueue();
       return;
     }
     markSeen(v);
@@ -126,7 +127,7 @@
       redrawOnLiveChange($("#thread")); // the pane's status may be the last word on a turn the live stream already ended
     }
     const ph = v.name === ROUTER ? tx("detail.inputRouterPh", "直接在 Calico 的终端里输入…")
-      : followUp ? tx("detail.followUpPh", "追加一条消息…") : isKnown ? agentInputPlaceholder(dispKind) : tx("detail.inputShellPh", "输入命令…");
+      : followUp ? (queuesSends(v) && curMode() === "chat" ? tx("queue.ph", "排队一条消息…") : tx("detail.followUpPh", "追加一条消息…")) : isKnown ? agentInputPlaceholder(dispKind) : tx("detail.inputShellPh", "输入命令…");
     const inp = paneInputEl();
     // Its conversation as listed now: another (/new, a reused pane) parks this one's draft and shows its own.
     paneComposer?.syncScope();
@@ -135,6 +136,7 @@
     else inp.placeholder = ph;
     drawCtxUsage($("#ctx-ring")?._ctx, current);
     syncQuotaContext();
+    syncSendQueue();
   }
   // A pane whose actions say remind (a personal session, not a worker's or Calico's own) can be reminded about by its session.
   function paneRemindSrc(v) {
@@ -637,6 +639,7 @@
       if (b.dataset.mode === "chat") b.hidden = noChat;
       if (b.dataset.mode === "log") b.hidden = !prefs.devMode();
     });
+    syncSendQueue();
   }
   function setMode(m) {
     if (view === "pane" && termView()) shellMode = m;

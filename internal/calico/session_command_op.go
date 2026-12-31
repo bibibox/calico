@@ -29,7 +29,7 @@ import (
 const opHeader = "X-Calico-Operation"
 
 var (
-	opActions = map[string]bool{"prompt": true, "text": true, "keys": true, "external-send": true, "resume-send": true}
+	opActions = map[string]bool{"prompt": true, "text": true, "keys": true, "external-send": true, "resume-send": true, "queue": true}
 	opIDRe    = regexp.MustCompile(`^[0-9]{13}\.[0-9a-f]{32}$`)
 )
 

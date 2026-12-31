@@ -1390,6 +1390,7 @@ func (b *stateBroadcaster) refresh(ctx context.Context, s *Server, runGen uint64
 		// The page and the reminders take the same change from the same state,
 		// worked as markPaneTransitions left it (no round of a run just begun).
 		s.watchSessionReminders(st, worked)
+		s.sendQueues(st)
 		if prune && (st.OK || len(st.Agents) > 0) { // each machine's ending by its own sample (observeEndings)
 			b.handOff(st)
 		}

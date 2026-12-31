@@ -126,6 +126,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, machine, path s
 			// The node keeps its own pane ids; 上班喵 here reads the hub's, machine included.
 			if target := r.PathValue("target"); target != "" && strings.HasSuffix(r.URL.Path, "/prompt") && resp.StatusCode == http.StatusOK {
 				s.seen.noteSent(target, start)
+				s.noteWent(target)
 			}
 			if r.URL.Path == "/api/file" && r.URL.Query().Get("download") != "1" && r.URL.Query().Get("as") == "html" && resp.StatusCode == http.StatusOK && isHTMLPath(r.URL.Query().Get("path")) {
 				setHTMLSandboxHeaders(resp.Header)

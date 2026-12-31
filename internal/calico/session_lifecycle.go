@@ -116,6 +116,9 @@ func (sp *seenPanes) lifeLocked(v *AgentView, over, keep bool, wall, now time.Ti
 		if side && rest == restNews {
 			rest = restSettled
 		}
+		if v.Queue != nil && rest != restBusy { // what I wrote it waits here: it is not off for good
+			rest = restNews
+		}
 		next := d.take(rest, now, sp.waitLocked(paneDuty{Side: side}))
 		if next != (paneDuty{}) {
 			next.Side = side

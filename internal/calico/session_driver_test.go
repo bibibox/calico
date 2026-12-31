@@ -120,7 +120,7 @@ func TestCodexPaneGoesByItsDaemon(t *testing.T) {
 
 	stop := func() string {
 		t.Helper()
-		code, body := driverPost(func(w http.ResponseWriter, r *http.Request) { s.stopTurn(w, r, "w1:p1") }, nil)
+		code, body := driverPost(func(w http.ResponseWriter, r *http.Request) { s.stopTurn(w, r, "w1:p1", true) }, nil)
 		if code != 200 {
 			t.Fatalf("stop: %d %s", code, body)
 		}
@@ -176,7 +176,7 @@ func TestCodexUntakenMessages(t *testing.T) {
 			t.Fatalf("%q: %d %s", text, code, body)
 		}
 	}
-	stop := func(w http.ResponseWriter, r *http.Request) { s.stopTurn(w, r, "w1:p1") }
+	stop := func(w http.ResponseWriter, r *http.Request) { s.stopTurn(w, r, "w1:p1", true) }
 	expect := func(what string, h func(http.ResponseWriter, *http.Request), code int, body string) {
 		t.Helper()
 		if c, b := driverPost(h, nil); c != code || !strings.Contains(b, body) {

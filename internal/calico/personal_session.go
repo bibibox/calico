@@ -238,7 +238,7 @@ func (s *Server) personalViews(now time.Time) []AgentView {
 		v := AgentView{ID: id, Backend: p.Kind, SID: p.SID, Binding: p.Binding, Session: p.Session, IsAgent: true,
 			Name: p.Name, Kind: p.Kind, Title: topic, Topic: topic, Cwd: p.Cwd, CreatedAt: &p.Created,
 			Run: &[2]string{p.Model, p.Effort}, Model: p.Model, Effort: p.Effort, Perm: s.personalPermission(p),
-			ForkedFrom: s.forkOriginOf(p.Kind, p.Session), Foreground: p.Status, Questions: s.nativeCodexQuestions(id)}
+			ForkedFrom: s.forkOriginOf(p.Kind, p.Session), Foreground: p.Status, Questions: s.nativeCodexQuestions(id), Queue: s.queueOf(p.SID)}
 		if p.Status == workerStatusWorking {
 			v.Todo = parseTodoProgressFromPlan(s.native.plan(p.Session))
 		}

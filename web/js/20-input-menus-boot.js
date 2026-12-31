@@ -76,9 +76,10 @@
   // here() false: the sender has moved on to another session, so neither show
   // that text nor ask there; the caller puts the message back in its draft. opId: the send's operation (00b);
   // cleared and sent again on the user's word, it is another one.
-  async function promptAgentPane(c, text, here = () => true, opId = "") {
+  // queues: it waits in the Hub if its round goes on (12j).
+  async function promptAgentPane(c, text, here = () => true, opId = "", queues = false) {
     try {
-      return await sessionCommand(c, "prompt", { text }, opId);
+      return await (queues ? sessionCommand(c, "queue", { op: "add", id: opId, text }, opId) : sessionCommand(c, "prompt", { text }, opId));
     } catch (err) {
       if (err.code !== "input_pending") throw err;
       const yes = here() && await askUser({ icon: "term", danger: true, title: tx("detail.inputPendingClear", "清空终端里的文字，再发送这条消息？"),
@@ -93,7 +94,7 @@
   // neither, takes nothing: it throws and the draft stays. v: the pane as listed when the user sent (w: the worker
   // run named, as paneCmd takes it), the one it goes to. opId: a composer's delivery (00b), which goes to that pane
   // as listed then or nowhere, never one looked up again; it settles as delivered() says.
-  async function sendMessageToPane(paneId, text, here, v = find(paneId), w, opId = "") {
+  async function sendMessageToPane(paneId, text, here, v = find(paneId), w, opId = "", queues = false) {
     if (!paneId) return;
     if (!v && !opId) {
       try { setLocalState(await api("/api/state")); renderSide(); } catch {}
@@ -109,7 +110,9 @@
     }
     if (!prompt && (v?.is_agent || !acts.terminal)) throw new Error(tx("detail.cantSend", "这个会话现在不能从这里发送；草稿会保留"));
     try {
-      return prompt ? await promptAgentPane(c, text, here, opId) : await sessionCommand(c, "text", { text, enter: true }, opId);
+      const r = prompt ? await promptAgentPane(c, text, here, opId, queues) : await sessionCommand(c, "text", { text, enter: true }, opId);
+      if (r?.queued) takeQueue(paneId, r);
+      return r;
     } catch (err) {
       if (err.code === "input_pending" || !err.message.includes("blocked")) throw err;
       if (!acts.terminal) throw Object.assign(err, { message: tx("detail.blockedSendErr", "agent 正在等你确认，先处理上面的确认卡片") });
@@ -1933,7 +1936,7 @@
         || (!!opts.allowEmpty && !hasText && !opts.allowEmpty());
       form.classList?.toggle?.("has-text", hasText);
       if (btn) btn.classList?.toggle?.("is-wait-upload", !sending && !typed && hasUploading());
-      if (btn?.dataset?.i18nTitle === "common.sendEnter") btn.title = sendTitle();
+      if (btn?.dataset?.i18nTitle === "common.sendEnter") btn.title = opts.sendTitle?.() || sendTitle();
       if (hasText && form.dataset?.feed) playFeed(form); // the next message's fish
     };
     const syncAfterTextChange = () => {
@@ -1975,6 +1978,13 @@
       });
     }
     const ime = trackIME(input);
+    // Sends the draft into the round under way rather than behind it (12j); false where it can't go now.
+    function submitInsert() {
+      if (isBusy() || btn?.disabled || !form.classList?.contains?.("has-text")) return false;
+      form._insert = true;
+      try { form.requestSubmit(); } finally { form._insert = false; }
+      return true;
+    }
     if (btn) {
       mountFeed(form, btn, opts.feedAfter);
       btn.addEventListener("pointerenter", syncBtn); // its tooltip, after the send key changed
@@ -1982,7 +1992,20 @@
       btn.addEventListener("mousedown", (e) => {
         if (inputFocused()) e.preventDefault();
       });
-      let sendTouch = null;
+      // Held, it inserts (opts.canInsert), and the release sends nothing more.
+      let sendTouch = null, holdTimer = 0, holdAt = [], held = false;
+      if (opts.canInsert) {
+        btn.addEventListener("pointerdown", (e) => {
+          held = false;
+          clearTimeout(holdTimer);
+          holdAt = [e.clientX, e.clientY];
+          if (!e.button && opts.canInsert()) holdTimer = setTimeout(() => { held = submitInsert(); if (held) navigator.vibrate?.(10); }, 500);
+        });
+        btn.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 14) clearTimeout(holdTimer); });
+        for (const n of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(n, () => clearTimeout(holdTimer));
+        btn.addEventListener("contextmenu", (e) => { if (e.pointerType === "touch") e.preventDefault(); });
+        btn.addEventListener("click", (e) => { if (held) e.preventDefault(); held = false; });
+      }
       btn.addEventListener("touchstart", (e) => {
         if (!inputFocused() || e.touches?.length !== 1) {
           sendTouch = null;
@@ -2013,7 +2036,7 @@
         }
         // Prevent touchend default to keep iOS keyboard open.
         e.preventDefault();
-        if (isBusy() || btn.disabled) return;
+        if (held || isBusy() || btn.disabled) { held = false; return; }
         if (typeof form.requestSubmit === "function") form.requestSubmit();
         else form.dispatchEvent(new Event("submit", { cancelable: true }));
       }, { passive: false });
@@ -2036,6 +2059,11 @@
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.shiftKey === (prefs.sendKey() === "mod") && opts.canInsert?.()) {
+        e.preventDefault();
+        if (!e.repeat) submitInsert();
+        return;
+      }
       // "mod": Enter makes a new line and ⌘/Ctrl+Enter sends.
       if (!e.shiftKey && (prefs.sendKey() === "mod" ? mod : !mod)) {
         e.preventDefault();
@@ -2284,6 +2312,12 @@
       },
       hasParkedDraft: form._hasParkedDraft,
       textOf(key) { key = canonSid(key); return key === shown ? String(input.value || "") : drafts.get(key)?.text || ""; },
+      // The same, null for a draft with files or notes besides.
+      onlyText(key) {
+        key = canonSid(key);
+        const d = key === shown ? { text: String(input.value || ""), files: form._files || [], notes } : drafts.get(key);
+        return d?.files.length || d?.notes?.length ? null : d?.text || "";
+      },
       // Whether key's draft has unsent text or files, shown or parked.
       hasDraft(key) {
         key = canonSid(key);
@@ -2427,18 +2461,19 @@
   // ended page), else one of its own; route() and renderHead call syncScope. A send still goes to the pane it left,
   // as listed when sent (beforeSend).
   paneComposer = bindComposer($("#composer"), paneInput,
-    (text, { id, v, w, op }) => withSessionIDs(text, (t) => echoPaneSend(id, t, () => sendMessageToPane(id, t, () => view === "pane" && current === id, v, w, op), null, v?.binding), v),
+    (text, sent) => withSessionIDs(text, (t) => sendFromPane(t, sent), sent.v),
     // Files go to the pane's machine: tagged "m!hub" / "!hub" for a peer hub (routeReq follows the tag), else read off the id.
     () => {
       const s = current || "", at = s.lastIndexOf("@"), bang = s.lastIndexOf("!");
       return find(s)?.machine ?? (at >= 0 ? s.slice(at + 1) : bang >= 0 ? s.slice(bang) : "");
     },
     // grow() sizes the textarea; the editor sizes itself (max-height in CSS).
-    { allowEmpty: () => curMode() !== "chat", drafts: sessionDrafts,
+    { allowEmpty: () => curMode() !== "chat", drafts: sessionDrafts, canInsert: canInsertNow,
+      sendTitle: () => (view === "pane" && curMode() === "chat" && queuesSends(find(current)) && sendWaits(find(current)) ? queueSendTitle() : ""),
       feedAfter: () => curMode() !== "chat" || !find(current)?.is_agent ? "done" : $("#d-stop").hidden ? "wait" : "",
       scope: () => (view === "pane" && current ? paneSid(current) || "p:" + current : ""), grow: () => grow($("#input")),
       beforeSend: () => {
-        if (!launchingPanes.has(current)) { const v = find(current); return { id: current, v: asSent(v), w: asSent(liveWorkerOf(v)), op: newOpId() }; }
+        if (!launchingPanes.has(current)) { const v = find(current); return { id: current, v: asSent(v), w: asSent(liveWorkerOf(v)), op: newOpId(), queues: curMode() === "chat" && queuesSends(v) && !$("#composer")._insert }; }
         toast(tx("launch.notReady", "会话还在启动，就绪后再发送；草稿会保留"), "attn", { key: "launch-not-ready" });
         return false;
       } });
@@ -2526,7 +2561,9 @@
       ? (v.is_agent ? title(v) : (v.workspace_label || wsId || base(tilde(v.cwd))))
       : (workerDisplayName(supW) || workerName || wsId);
     const away = opts.archive && !managedWorker && v?.session && !v.hub ? { kind: v.kind, machine: v.machine || "", session: v.session } : null;
-    const note = v?.backend ? "" : tx("detail.closeWsNote", "里面的后台进程会被结束。");
+    const waiting = v?.queue?.items.length || 0;
+    const note = (v?.backend ? "" : tx("detail.closeWsNote", "里面的后台进程会被结束。"))
+      + (waiting ? tx("queue.closeNote", "还有 {n} 条排队的消息没发出，重新打开这个会话后可以继续。", { n: waiting }) : "");
     if (!await askUser({ icon: "close", danger: true, text: [note + (away ? tx("detail.archiveKeeps", "对话会保留，可以在「按项目」的会话筛选里找到「已归档」来恢复。") : "")].filter(Boolean), ...(managedWorker
       ? { title: tx("worker.stopSessionConfirm", "停止任务「{name}」并关闭会话？", { name: displayName }), ok: tx("worker.stopSessionOk", "停止并关闭") }
       : away ? { title: tx("detail.archiveWsConfirm", "关闭并归档会话「{name}」？", { name: displayName }), ok: tx("detail.archiveWsOk", "关闭并归档") }

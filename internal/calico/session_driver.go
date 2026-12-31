@@ -1,9 +1,12 @@
 package calico
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -25,8 +28,9 @@ type sessionDriver interface {
 	// (errNoneQueued: nothing waits). unsent: what could not be sent again.
 	SendNow(ctx context.Context) (unsent []string, err error)
 	// Stop ends the turn it runs; with none, nothing happens where the agent
-	// can tell. unsent: what the turn had not taken, nowhere now but here.
-	Stop(ctx context.Context) (unsent []string, err error)
+	// can tell. unsent: what the turn had not taken, nowhere now but here. An
+	// agent that keeps such messages itself keeps them, unless takeBack.
+	Stop(ctx context.Context, takeBack bool) (unsent []string, err error)
 }
 
 var errNoneQueued = errors.New("nothing queued")
@@ -110,13 +114,26 @@ func (d terminalDriver) SendNow(ctx context.Context) ([]string, error) {
 	return nil, d.s.paneKeys(ctx, d.pane, keys...)
 }
 
-func (d terminalDriver) Stop(ctx context.Context) ([]string, error) {
+func (d terminalDriver) Stop(ctx context.Context, takeBack bool) ([]string, error) {
 	a, _ := d.s.agentIn(ctx, d.pane)
 	if canonicalSessionKind(deref(a.Agent)) == "codex" && (a.Status == workerStatusIdle || a.Status == workerStatusDone) {
 		return nil, nil // the key would quit it
 	}
+	var unsent []string
+	if takeBack && deref(a.Agent) == "claude" && a.Status == workerStatusWorking {
+		unsent = d.s.takeBackQueue(ctx, d.pane, a)
+	}
 	opSending(ctx)
-	return nil, d.s.paneKeys(ctx, d.pane, "ctrl+c")
+	if err := d.s.paneKeys(ctx, d.pane, "ctrl+c"); err != nil {
+		return nil, err // what was taken back stays in its input box
+	}
+	if len(unsent) > 0 {
+		if err := d.s.emptyInput(ctx, d.pane); err != nil {
+			// Some of it may be left there, which holds the next message up till it is cleared.
+			log.Printf("pane %s: its input box, with what was taken back at its stop: %v", d.pane, err)
+		}
+	}
+	return unsent, nil
 }
 
 // ---------------------------------------------------------------- Codex's daemon
@@ -209,7 +226,7 @@ func (d codexDriver) SendNow(ctx context.Context) ([]string, error) {
 		s.threads.settled(d.thread, sent...)
 		return nil, nil
 	}
-	texts, err := d.Stop(ctx)
+	texts, err := d.Stop(ctx, true)
 	if err == nil && len(texts) == 0 {
 		err = errors.New("消息刚好被取走，这一轮也停下了；再发一句，它会接着做")
 	}
@@ -228,7 +245,7 @@ func (d codexDriver) SendNow(ctx context.Context) ([]string, error) {
 	return nil, err
 }
 
-func (d codexDriver) Stop(ctx context.Context) ([]string, error) {
+func (d codexDriver) Stop(ctx context.Context, _ bool) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexDriveWait)
 	defer cancel()
 	s := d.s
@@ -433,16 +450,19 @@ func (t *codexThreads) waits(pane string) bool {
 
 // ---------------------------------------------------------------- HTTP
 
-// stopTurn ends the turn the agent in a pane here runs; unsent: the messages
-// that turn had not taken, for the page to put back.
-func (s *Server) stopTurn(w http.ResponseWriter, r *http.Request, pane string) {
+// stopTurn ends the turn the agent in a pane here runs. The messages that turn
+// had not taken wait in the session's queue (requeued), paused, or, where it
+// has none, go back to the page (unsent). takeBack: they have where to wait, so
+// what the agent keeps of them comes along (sessionDriver.Stop).
+func (s *Server) stopTurn(w http.ResponseWriter, r *http.Request, pane string, takeBack bool) {
 	done, ok := s.holdSend(w, pane)
 	if !ok {
 		return
 	}
 	defer done()
 	ctx := context.WithoutCancel(r.Context()) // what it gives back is nowhere else, even if the page goes
-	unsent, err := s.driverOf(ctx, pane).Stop(ctx)
+	unsent, err := s.driverOf(ctx, pane).Stop(ctx, takeBack)
+	kept := len(unsent) > 0 && s.requeue(ctx, pane, unsent)
 	if opSent(ctx, err); err != nil {
 		fail(w, err)
 		return
@@ -451,7 +471,45 @@ func (s *Server) stopTurn(w http.ResponseWriter, r *http.Request, pane string) {
 		s.sup.touchPaneActivity(pane)
 	}
 	s.seen.noteStop(pane, s.dutyNow()) // a round this ends is not news (session_reminders.go)
+	if kept {
+		writeJSON(w, 200, map[string]any{"ok": true, "requeued": unsent})
+		return
+	}
 	writeJSON(w, 200, sentBack(unsent, nil))
+}
+
+// stopPane: POST /api/panes/{id}/interrupt {take_back}, on the computer the
+// pane is on.
+func (s *Server) stopPane(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TakeBack bool `json:"take_back"`
+	}
+	if decode(w, r, &body) {
+		s.stopTurn(w, r, r.PathValue("id"), body.TakeBack)
+	}
+}
+
+// stopRemote is stopTurn for a pane of another computer, whose node hands back
+// what the round had not taken; one from before that gets the key alone.
+func (s *Server) stopRemote(w http.ResponseWriter, r *http.Request, pane string, takeBack bool) {
+	in, _ := json.Marshal(map[string]any{"take_back": takeBack})
+	b := &replyBuffer{header: http.Header{}}
+	ctx, cancel := context.WithTimeout(context.Background(), queueSend) // what it hands back is nowhere else, even if the page goes
+	defer cancel()
+	s.commandOnMachine(b, r.WithContext(ctx), "POST /api/panes/{id}/interrupt", pane, in, s.stopPane)
+	var got struct {
+		Unsent []string `json:"unsent"`
+	}
+	switch json.Unmarshal(b.Bytes(), &got); {
+	case b.code == http.StatusNotFound:
+		s.commandOnMachine(w, r, "POST /api/panes/{id}/keys", pane, json.RawMessage(`{"keys":["ctrl+c"]}`), s.sendKeys)
+	case len(got.Unsent) > 0 && s.requeue(ctx, pane, got.Unsent):
+		writeJSON(w, 200, map[string]any{"ok": true, "requeued": got.Unsent})
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(cmp.Or(b.code, http.StatusOK))
+		w.Write(b.Bytes())
+	}
 }
 
 func sentBack(unsent []string, why error) map[string]any {

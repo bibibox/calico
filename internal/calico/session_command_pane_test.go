@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,11 +39,13 @@ type paneRig struct {
 	screen    string // what every pane shows
 	cwd       string // where the Claude Code runs, at rest unless busy
 	busy      bool
+	status    string // what herdr calls it instead of idle or working, if anything
 	exited    bool   // no agent process is left in a pane
 	title     string // the Claude Code's, which /rename sets
 	startErr  *HerdrError
 	onRun     func(starts bool) // an agent started, or its workspace closed, under mu
 	onKeys    func(keys string) // a pane took keys, under mu
+	onPrompt  func()            // the Claude Code took a prompt, under mu
 	promptErr *HerdrError
 }
 
@@ -83,6 +86,9 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 			v["agent"], v["agent_session"] = cmp.Or(r.kind, "claude"), map[string]any{"kind": "id", "value": cmp.Or(r.native, paneRigNative)}
 			v["terminal_title_stripped"] = r.title
 			v["cwd"], v["agent_status"] = r.cwd, map[bool]string{false: "idle", true: "working"}[r.busy]
+			if r.status != "" {
+				v["agent_status"] = r.status
+			}
 		}
 		return v
 	}
@@ -109,12 +115,19 @@ func (r *paneRig) herdr(method string, p map[string]any) (any, *HerdrError, bool
 		}
 		return map[string]any{"agent": view(id, at)}, nil, false
 	case "pane.read":
-		return map[string]any{"read": map[string]any{"text": r.screen}}, nil, false
+		text := r.screen
+		if p["strip_ansi"] == true {
+			text = stripANSI(text)
+		}
+		return map[string]any{"read": map[string]any{"text": text}}, nil, false
 	case "agent.prompt":
 		if r.promptErr != nil {
 			return nil, r.promptErr, false
 		}
 		r.sent = append(r.sent, fmt.Sprintf("prompt %v %v", p["target"], p["text"]))
+		if r.onPrompt != nil {
+			r.onPrompt()
+		}
 		if name, ok := strings.CutPrefix(fmt.Sprint(p["text"]), "/rename "); ok && !r.exited {
 			r.title = name
 		}
@@ -333,13 +346,21 @@ func TestPaneCommandOnItsNode(t *testing.T) {
 	startFakeHerdrSocket(t, sock, node.herdr)
 	var mu sync.Mutex
 	var got []string
+	old := false // from before a node stopped a turn itself
 	r.h.srv.herdr.attach(&Machine{ID: "mac", Name: "mac", Online: true,
 		conn: &herdrConn{dial: func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", sock) }},
 		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			b, _ := io.ReadAll(req.Body)
 			mu.Lock()
 			got = append(got, req.Method+" "+req.URL.Path+" "+string(b)+" "+req.Header.Get("Authorization"))
+			refused := old && strings.HasSuffix(req.URL.Path, "/interrupt")
 			mu.Unlock()
+			if err := req.Context().Err(); err != nil {
+				return nil, err
+			}
+			if refused {
+				return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("404 page not found")), Request: req}, nil
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
 				Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Request: req}, nil
 		})}})
@@ -350,5 +371,24 @@ func TestPaneCommandOnItsNode(t *testing.T) {
 	}
 	if code, _, _ := r.do("keys", with(target, "terminal_id", "t1"), keys); code != 409 || len(got) != 1 {
 		t.Fatalf("keys to another terminal on mac: %d, node got %q", code, got)
+	}
+	for _, o := range []bool{false, true} {
+		got, old = nil, o
+		want := []string{`POST /api/panes/w1:p1/interrupt {"take_back":false} `}
+		if o {
+			want = append(want, `POST /api/panes/w1:p1/keys {"keys":["ctrl+c"]} `)
+		}
+		if code, _, _ := r.do("interrupt", target, map[string]any{}); code != 200 || !slices.Equal(got, want) {
+			t.Fatalf("a stop on mac, old node %v: %d, node got %q", o, code, got)
+		}
+	}
+	// The page goes before the node answers: what it hands back is still heard.
+	got, old = nil, false
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	r.h.srv.stopRemote(w, httptest.NewRequest("POST", "/", nil).WithContext(gone), "w1:p1@mac", true)
+	if w.Code != 200 || !slices.Equal(got, []string{`POST /api/panes/w1:p1/interrupt {"take_back":true} `}) {
+		t.Fatalf("a stop whose page went: %d %s, node got %q", w.Code, w.Body, got)
 	}
 }

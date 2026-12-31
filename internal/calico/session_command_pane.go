@@ -29,6 +29,16 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 		}
 		bad = bad || len(extra) > 0
 	}
+	var queue queueInput
+	if action == "queue" {
+		if json.Unmarshal(input, &queue) != nil {
+			badCommand(w, "invalid queue input")
+			return
+		}
+		if t.SID != "" && s.queueEdit(w, t, queue) {
+			return
+		}
+	}
 	if t.ID != "" && !bad {
 		s.personalCommand(w, r, action, t, input, away)
 		return
@@ -68,19 +78,33 @@ func (s *Server) paneCommand(w http.ResponseWriter, r *http.Request, action stri
 		unavailableCommand(w)
 		return
 	}
+	prompt := func(input json.RawMessage) {
+		s.commandOnMachine(w, r, "POST /api/agents/{target}/prompt", t.PaneID, input, func(w http.ResponseWriter, r *http.Request) { s.prompt(w, r, current) })
+	}
 	switch action {
 	case "prompt":
-		s.commandOnMachine(w, r, "POST /api/agents/{target}/prompt", t.PaneID, input, func(w http.ResponseWriter, r *http.Request) { s.prompt(w, r, current) })
+		prompt(input)
+	case "queue":
+		s.queueSendCommand(w, r, t, queue, prompt)
 	case "text":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/text", t.PaneID, input, s.sendText)
 	case "keys":
+		var in struct{ Keys []string }
+		if json.Unmarshal(input, &in) == nil && stopsRound(in.Keys) {
+			s.pauseQueue(t.SID, "")
+		}
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/keys", t.PaneID, input, s.sendKeys)
 	case "interrupt":
+		s.pauseQueue(t.SID, "")
+		keeps := false
+		if t.SID != "" {
+			_, keeps = s.queueKeeper(r.Context(), t.PaneID)
+		}
 		if t.Machine == "" {
-			s.stopTurn(w, r, t.PaneID)
+			s.stopTurn(w, r, t.PaneID, keeps)
 			return
 		}
-		s.commandOnMachine(w, r, "POST /api/panes/{id}/keys", t.PaneID, json.RawMessage(`{"keys":["ctrl+c"]}`), s.sendKeys)
+		s.stopRemote(w, r, t.PaneID, keeps)
 	case "send-now":
 		s.commandOnMachine(w, r, "POST /api/panes/{id}/send-now", t.PaneID, input, s.sendQueuedNow)
 	case "withdraw":
@@ -186,7 +210,7 @@ func (s *Server) ranOff(pane string, p livePane, e *paneBinding) bool {
 // agent only, never a terminal; a pane with none closes only as a shell or the
 // Hub's own, never a session's agent taken for a shell.
 func (s *Server) paneAllows(action string, t commandTarget, e *paneBinding, p livePane) bool {
-	f := paneFacts{kind: p.kind, machine: t.Machine, agent: p.agent, stale: s.samples.stale(t.Machine), node: s.node,
+	f := paneFacts{kind: p.kind, machine: t.Machine, agent: p.agent, readable: p.agent && s.readsTranscript(p.kind, t.Machine), stale: s.samples.stale(t.Machine), node: s.node,
 		owned:  t.WorkerID != "" || p.name == routerName,
 		system: isHubSystemPane(AgentView{Name: p.name, WorkspaceLabel: s.samples.label(t.WorkspaceID)})}
 	if e != nil {
@@ -202,6 +226,8 @@ func (s *Server) paneAllows(action string, t commandTarget, e *paneBinding, p li
 		return false
 	case action == "prompt" || action == "send-now" || action == "withdraw":
 		return e != nil && a.Send == sendPrompt
+	case action == "queue":
+		return e != nil && a.Queue
 	case action == "fork" || action == "side":
 		return e != nil && a.Fork
 	case action == "model":

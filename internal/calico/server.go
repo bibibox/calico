@@ -71,8 +71,9 @@ type Server struct {
 	codexTitleGen  uint64
 	codexTitleBusy bool // lookupCodexTitles is running
 
-	bindings paneBindings // pane → the session run it has (session_bindings.go)
-	samples  herdrSamples // machine → its last full herdr list (session_samples.go)
+	bindings paneBindings  // pane → the session run it has (session_bindings.go)
+	queues   sessionQueues // what waits for a session's round to end (session_queue.go)
+	samples  herdrSamples  // machine → its last full herdr list (session_samples.go)
 
 	agyResuming    sync.Map // CLI history IDs currently starting in herdr
 	cursorResuming sync.Map // Cursor CLI history IDs currently starting in herdr
@@ -399,6 +400,7 @@ func (s *Server) Routes() http.Handler {
 	api("GET /api/events", s.streamState)
 	api("POST /api/off-duty", s.offDuty)                // this Hub's own clocks, never a node's
 	api("POST /api/session/{action}", s.sessionCommand) // this Hub's page's commands (session_command.go)
+	api("POST /api/panes/{id}/queue", s.peerQueue)      // a linked Hub's page's (session_queue.go)
 	s.machineRoutes(mux, func(h http.HandlerFunc) http.Handler { return s.auth(s.routed(h)) })
 	s.superRoutes(mux)
 	s.hubRoutes(mux)
@@ -429,7 +431,7 @@ func (s *Server) machineRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) h
 	mux.Handle("POST /api/panes/{id}/text", wrap(s.sendText))
 	mux.Handle("POST /api/panes/{id}/keys", wrap(s.sendKeys))
 	mux.Handle("POST /api/panes/{id}/send-now", wrap(s.personalRoute("send-now", s.sendQueuedNow)))
-	mux.Handle("POST /api/panes/{id}/interrupt", wrap(s.personalRoute("interrupt", nil)))
+	mux.Handle("POST /api/panes/{id}/interrupt", wrap(s.personalRoute("interrupt", s.stopPane)))
 	mux.Handle("POST /api/panes/{id}/close", wrap(s.personalRoute("close", nil)))
 	mux.Handle("POST /api/panes/{id}/withdraw", wrap(s.withdrawQueued))
 	mux.Handle("POST /api/panes/{id}/suggestion", wrap(s.paneSuggestion))
@@ -696,6 +698,8 @@ type AgentView struct {
 	TransitionID   string        `json:"transition_id,omitempty"`
 	// Questions a local personal Codex session asked without stopping (codex_questions.go), oldest first.
 	Questions []codexQuestion `json:"questions,omitempty"`
+	// Queue is what waits in this Hub for its round to end, nil for nothing (session_queue.go).
+	Queue *queueView `json:"queue,omitempty"`
 	// Working: blocked on its Questions, its turn still runs, as herdr tells;
 	// Status (and its reminders, finish and alerts) stays blocked.
 	Working bool `json:"working,omitempty"`
@@ -1033,6 +1037,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 				it.SID, it.Binding = v.SID, v.Binding
 			}
 		}
+		v.Queue = s.queueOf(v.SID)
 		// On the run it has, which may not be the one its clocks hold:
 		// shown, not moved: only the broadcaster's pass does (advanceLifecycle).
 		s.seen.look(v, pollNow)
@@ -1481,7 +1486,8 @@ func (s *Server) sendKeys(w http.ResponseWriter, r *http.Request) {
 	if s.sup != nil {
 		s.sup.touchPaneActivity(id)
 	}
-	if slices.ContainsFunc(body.Keys, func(k string) bool { return k == "esc" || k == "ctrl+c" }) {
+	if stopsRound(body.Keys) {
+		s.pauseQueue("", id)
 		s.seen.noteStop(id, s.dutyNow()) // a round this ends is not news (session_reminders.go)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -1494,8 +1500,9 @@ func (s *Server) promptAgent(w http.ResponseWriter, r *http.Request) { s.prompt(
 // same pane only, and only while current holds.
 func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() bool) {
 	var body struct {
-		Text  string `json:"text"`
-		Clear bool   `json:"clear"` // empty the agent's input box first (see paneInput)
+		Text   string        `json:"text"`
+		Clear  bool          `json:"clear"`  // empty the agent's input box first (see paneInput)
+		Queued *queuedPrompt `json:"queued"` // it waited in the Hub for a round to end (session_queue.go)
 	}
 	if !decode(w, r, &body) {
 		return
@@ -1510,6 +1517,12 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 		return
 	}
 	defer done()
+	if body.Queued != nil {
+		if why := s.queueHolds(r.Context(), target, *body.Queued); why != "" {
+			writeJSON(w, http.StatusConflict, map[string]any{"code": why, "error": "这一轮还没结束，或是被停止、出错了，排队的消息先不发送"})
+			return
+		}
+	}
 	text := body.Text
 	if kind, native := s.paneSession(target); native != "" {
 		text = s.sideChatText(kind, native, text)
@@ -1554,6 +1567,7 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request, current func() b
 		return
 	}
 	s.seen.noteSent(target, asked)
+	s.noteWent(target)
 	if p := s.personalByID(target); p != nil {
 		if p.Label == "" {
 			if err := s.updatePersonal(*p, func(v *personalRun) { v.Label = sideChatTitle(body.Text) }); err != nil {

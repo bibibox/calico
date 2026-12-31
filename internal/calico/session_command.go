@@ -72,7 +72,7 @@ type commandRunner func(w http.ResponseWriter, r *http.Request, t commandTarget,
 func (s *Server) commandFor(action string) commandRunner {
 	var run func(w http.ResponseWriter, r *http.Request, action string, t commandTarget, input json.RawMessage)
 	switch action {
-	case "prompt", "text", "keys", "interrupt", "close", "fork", "side", "model", "rename", "send-now", "withdraw":
+	case "prompt", "text", "keys", "interrupt", "close", "fork", "side", "model", "rename", "send-now", "withdraw", "queue":
 		run = s.paneCommand
 	case "fork-history":
 		return s.forkHistory

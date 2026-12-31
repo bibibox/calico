@@ -202,3 +202,14 @@
   :is(#super-thread, #today-pane).is-tf-enter.is-tf-next,
   :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation-duration: 190ms; }
 }
+/* What waits for a session's round to end (12j-send-queue.css). */
+@media (max-width: 760px) {
+  .sq-head { min-height: 40px; }
+  .sq .sq-go { min-height: 34px; padding: 4px 14px; }
+  .sq-list > li { min-height: 44px; }
+  .sq :is(.sq-grip, .sq-more) { width: 34px; height: 44px; }
+  .sq .sq-text { padding-block: 11px; }
+  .sq .sq-in { min-height: 44px; padding-inline: 10px; }
+  .sq-menu button { min-height: 44px; }
+  .app.is-kb-open .sq-list { max-height: 96px; }
+}
