@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -104,6 +105,9 @@ func TestFindGitRepos(t *testing.T) {
 		{Path: at("bare"), Worktrees: []string{at("bare", "tree")}},
 		{Path: at("code", "alone-1"), Worktrees: []string{at("code", "alone-2")}},
 	}
+	if desktopGOOS == "darwin" {
+		want = slices.Delete(want, 2, 3) // there no link is followed
+	}
 	if got := findGitRepos(t.Context(), home, name); !reflect.DeepEqual(got, want) {
 		t.Fatalf("repositories\n got %+v\nwant %+v", got, want)
 	}
@@ -137,7 +141,10 @@ func TestFindGitRepos(t *testing.T) {
 
 // Listing repositories must not make macOS ask for a permission: its protected folders are left out.
 func TestFindGitReposSkipsMacOSProtectedFolders(t *testing.T) {
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir()) // as git writes its paths; a Mac's /tmp is a link
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{"Documents/a", "Library/b", "Library/CloudStorage/Drive/e", "Pictures/c", "code/d"} {
 		if err := os.MkdirAll(filepath.Join(home, dir, ".git"), 0o700); err != nil {
 			t.Fatal(err)
