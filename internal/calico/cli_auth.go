@@ -202,7 +202,7 @@ var (
 	// Paired cues for an interactive OAuth / device-code browser-wait screen ("Signing in...
 	// Your browser should open automatically. If not: https://.../oauth2/auth?...").
 	cliAuthWaitingHeaderRe = regexp.MustCompile(`(?i)^(?:signing\s+in\b|opening\s+(?:your\s+)?browser\s+to\s+(?:sign|log)\s*in|opening\s+(?:the\s+)?(?:authentication|auth|sign[- ]?in|login)\s+page|waiting\s+for\s+(?:browser\s+)?(?:authentication|authorization|sign[- ]?in|login)|browser\s+didn'?t\s+open|your\s+browser\s+should\s+open\s+automatically|follow\s+these\s+steps\s+to\s+(?:sign|log)\s*in|open\s+this\s+link\s+in\s+your\s+browser|finish\s+signing\s+in\s+via\s+your\s+browser)`)
-	cliAuthURLPrefixRe     = regexp.MustCompile(`(?i)^(?:https?://|(?:url|link|go\s+to|visit|open)\s*[:：]\s*https?://)`)
+	cliAuthURLPrefixRe     = regexp.MustCompile(`(?i)^(?:https?://|(?:url|link|go\s+to|visit|open(?:\s+in\s+(?:your\s+)?browser)?)\s*[:：]\s*https?://)`)
 	cliAuthOAuthURLRe      = regexp.MustCompile(`(?i)(?:https?://[^\s]*(?:/o/oauth2/auth|/oauth/authorize|/oauth2/auth|/device|accounts\.google\.com/o/oauth|claude\.ai/oauth|auth\.openai\.com|cursor\.com/login|authenticator\.cursor\.sh)|your\s+browser\s+should\s+open\s+automatically)`)
 
 	// Standalone "Not logged in" / "Not signed in" paired with a CLI login hint.
@@ -210,12 +210,20 @@ var (
 	cliAuthNotLoggedRe = regexp.MustCompile(`(?i)^not\s+(?:logged|signed)\s+in[.:·]?$`)
 	cliAuthLoginCueRe  = regexp.MustCompile(`(?i)^(?:(?:please\s+)?(?:(?:run|type|use)\s+['"]?)?(?:/login\b|claude\s+auth\s+login\b|codex\s+login\b|(?:cursor-)?agent\s+login\b|pi\s+auth\s+login\b|opencode\s+auth\s+login\b|doubao\s+login\b)|(?:please\s+)?(?:sign\s+in|log\s*in)\s+to\s+continue\b)`)
 
+	// Paired cues for interactive account-verification walls (e.g. Antigravity /
+	// Google account "Verification Required" modal or stderr gate). Standalone
+	// URLs are gated through cliAuthURLPrefixRe + narrow Google account paths
+	// and paired within maxVerifyCueLineGap raw lines of the header.
+	cliAuthVerifyHeaderRe = regexp.MustCompile(`(?i)^(?:account\s+)?verification\s+required(?:\s+(?:to|before|for)\b|\s*[:：.!]|$)`)
+	cliAuthVerifyCueRe    = regexp.MustCompile(`(?i)(?:verify\s+account\s*[:：]\s*https?://\S+|verify\s+your\s+account\s+(?:to\s+continue|in\s+(?:your\s+)?browser)\b|(?:account\s+)?verification\s+in\s+(?:your\s+)?browser\b)`)
+	cliAuthVerifyURLRe    = regexp.MustCompile(`(?i)https?://(?:accounts\.google\.com/(?:signin|AccountChooser|ServiceLogin|v3/signin|challenge)(?:[/?#]\S*|$)|myaccount\.google\.com/\S+)`)
+
 	// Timeout/expiry qualifier for mapping banner hits to login_timeout vs login_banner.
 	cliAuthTimeoutRuleRe = regexp.MustCompile(`(?i)(?:time\s+limit|timed?\s*out|expired|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期)|二维码已?过期))`)
 
 	// Used to classify whether an auth RouterErrorView specifically represents
 	// "underlying CLI not signed in yet" versus an expired token / 401.
-	cliAuthNotSignedInRe = regexp.MustCompile(`(?i)(?:not\s+signed\s+in|not\s+logged\s+in|select\s+(?:a\s+)?(?:login|auth(?:entication)?)\s+method|choose\s+how\s+you\s+want\s+to\s+use|how\s+would\s+you\s+like\s+to\s+(?:sign\s+in|log\s*in|authenticate)|sign\s+in\s+with\s+chatgpt|connect\s+a\s+provider|signing\s+in\.\.\.|your\s+browser\s+should\s+open\s+automatically|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|authentication\s+required\.?\s*(?:[:：]\s*)?(?:please\s+)?(?:visit|run)|please\s+(?:sign|log)\s*in|(?:please\s+)?(?:run|type|use)\s+/login\b|(?:pi|opencode)\s+auth\s+login\b|(?:cursor-)?agent\s+login\b|no\s+api\s+key(?:\s+(?:found|configured|for|set))\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|尚未登录|未登录|登录(?:超时|已?过期|已?失效|二维码已?过期)|请(?:重新|先|扫码)登录)`)
+	cliAuthNotSignedInRe = regexp.MustCompile(`(?i)(?:not\s+signed\s+in|not\s+logged\s+in|select\s+(?:a\s+)?(?:login|auth(?:entication)?)\s+method|choose\s+how\s+you\s+want\s+to\s+use|how\s+would\s+you\s+like\s+to\s+(?:sign\s+in|log\s*in|authenticate)|sign\s+in\s+with\s+chatgpt|connect\s+a\s+provider|signing\s+in\.\.\.|your\s+browser\s+should\s+open\s+automatically|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|authentication\s+required\.?\s*(?:[:：]\s*)?(?:please\s+)?(?:visit|run)|(?s:(?:account\s+)?verification\s+required\b.*(?:verify|browser|account))|verify\s+your\s+account\s+(?:to\s+continue|in\s+(?:your\s+)?browser)|please\s+(?:sign|log)\s*in|(?:please\s+)?(?:run|type|use)\s+/login\b|(?:pi|opencode)\s+auth\s+login\b|(?:cursor-)?agent\s+login\b|no\s+api\s+key(?:\s+(?:found|configured|for|set))\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|尚未登录|未登录|登录(?:超时|已?过期|已?失效|二维码已?过期)|请(?:重新|先|扫码)登录)`)
 )
 
 var (
@@ -368,7 +376,8 @@ func isUnindentedHardErrorOrAuthStart(trimmed string) bool {
 		matchCLIAuthBannerLine(trimmed) != "" ||
 		cliAuthUnindentedLeadRe.MatchString(trimmed) ||
 		cliAuthUnindentedErrCodeRe.MatchString(trimmed) ||
-		cliAuthNotLoggedLeadRe.MatchString(trimmed) {
+		cliAuthNotLoggedLeadRe.MatchString(trimmed) ||
+		cliAuthVerifyHeaderRe.MatchString(trimmed) {
 		return true
 	}
 	if rest, isBraille, hadSpinner := stripLeadingSpinnerRune(trimmed); hadSpinner {
@@ -1334,6 +1343,7 @@ func classifyCLIAuthRule(reasonOrRule string) string {
 	}
 	cue, _, _ := stripLeadingSpinnerRune(s)
 	cue = cliAuthChoicePrefixRe.ReplaceAllString(cue, "")
+	clean := cliAuthDiagnosticPrefixRe.ReplaceAllString(trimVerifyLine(s), "")
 	low := strings.ToLower(s)
 	switch {
 	case cliAuthWaitingHeaderRe.MatchString(cue) || cliAuthOAuthURLRe.MatchString(cue) || strings.Contains(low, "visit the url to log in"):
@@ -1344,7 +1354,7 @@ func classifyCLIAuthRule(reasonOrRule string) string {
 		return cliAuthRuleLoginSelector
 	case cliAuthWelcomeSignInRe.MatchString(cue):
 		return cliAuthRuleSignInChooser
-	case matchCLIAuthBannerLine(s) != "":
+	case matchCLIAuthBannerLine(s) != "" || cliAuthVerifyHeaderRe.MatchString(clean):
 		return cliAuthRuleLoginBanner
 	case cliAuthNotLoggedRe.MatchString(cue):
 		return cliAuthRuleNotLoggedIn
@@ -1372,6 +1382,30 @@ func detectCLIAuthWallEx(screen string, opts cliAuthDetectOptions) (cliAuthWall,
 	rawLines := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
 	boundary := analyzeCalicoInputBoundary(rawLines, opts)
 	return detectCLIAuthWallWithBoundary(rawLines, boundary, boundary.scanStart)
+}
+
+const maxVerifyCueLineGap = 6
+
+// trimVerifyLine is trimWorkerErrorLine for a line led by the emoji ⚠️ too.
+// Upstream has that for every error line; an agent's own closing words often
+// open so ("⚠️ 额度已用完，worker 已停。"), and are no error of its CLI.
+func trimVerifyLine(s string) string {
+	return trimWorkerErrorLine(strings.NewReplacer("\ufe0f", "", "\ufe0e", "").Replace(s))
+}
+
+func isCLIAuthVerifyHeaderLine(line string) bool {
+	clean := cliAuthDiagnosticPrefixRe.ReplaceAllString(trimVerifyLine(line), "")
+	return cliAuthVerifyHeaderRe.MatchString(clean)
+}
+
+func isCLIAuthAssistantBreakLine(trimmed string) bool {
+	if hasExplicitErrorPrefix(trimmed) || isCLIAuthVerifyHeaderLine(trimmed) {
+		return true
+	}
+	if rest, _, spinner := stripLeadingSpinnerRune(trimmed); spinner && cliAuthWaitingHeaderRe.MatchString(rest) {
+		return true
+	}
+	return false
 }
 
 // detectCLIAuthWallWithBoundary: a menu on screen is a sign-in page by what it
@@ -1405,7 +1439,11 @@ func signInMenu(a *Approval) bool {
 func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (cliAuthWall, bool) {
 	// Walk the full active tail to retain fence and assistant state, even
 	// when a reply is long enough that its first lines cannot be candidates.
-	var visible []string
+	type visibleLine struct {
+		text   string
+		rawIdx int
+	}
+	var visible []visibleLine
 	candidateStart := len(lines)
 	for count := 0; candidateStart > start && count < 32; {
 		candidateStart--
@@ -1417,7 +1455,9 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 	var fenceMarker byte
 	fenceLen := 0
 	for i := start; i < len(lines); i++ {
-		t := strings.TrimSpace(lines[i])
+		raw := lines[i]
+		isIndented := raw != strings.TrimLeft(raw, " \t")
+		t := strings.TrimSpace(raw)
 		if cliAuthSignedInRe.MatchString(t) { // since what is above it
 			visible = visible[:0]
 			continue
@@ -1447,6 +1487,16 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 				}
 				t = inner
 			}
+		} else if !isIndented {
+			if inner, ok := unwrapTUIBoxLine(t); ok {
+				if inner == "" || isCalicoRelayOrMetaLine(inner) || looksLikeToolJSONLine(inner) || isCodeOrDiffLine(inner) || isDetectorSourceOrGrepLine(inner) {
+					continue
+				}
+				if isCLIAuthAssistantBreakLine(inner) {
+					inAssistantReply = false
+					t = inner
+				}
+			}
 		}
 		if isCalicoRelayOrMetaLine(t) || isToolOutputLine(t) || looksLikeToolJSONLine(t) || isCodeOrDiffLine(t) || isDetectorSourceOrGrepLine(t) {
 			continue
@@ -1459,7 +1509,7 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 			if matchCLIAuthBannerLine(t) != "" {
 				inAssistantReply = false
 				if i >= candidateStart {
-					visible = append(visible, t)
+					visible = append(visible, visibleLine{text: t, rawIdx: i})
 				}
 			} else if !strings.HasPrefix(t, "⎿") {
 				inAssistantReply = true
@@ -1467,19 +1517,23 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 			}
 			continue
 		}
-		if rest, _, spinner := stripLeadingSpinnerRune(t); hasExplicitErrorPrefix(t) || (spinner && cliAuthWaitingHeaderRe.MatchString(rest)) {
+		if !isIndented && isCLIAuthAssistantBreakLine(t) {
 			inAssistantReply = false
 		}
 		if !inAssistantReply && i >= candidateStart {
-			visible = append(visible, t)
+			visible = append(visible, visibleLine{text: t, rawIdx: i})
 		}
 	}
 
-	var banner, waiting, selector, chooser, notLogged string
-	var oauthCue, selectorChoice, keyChoice, loginCue bool
-	for _, line := range visible {
+	var banner, waiting, selector, chooser, notLogged, verify string
+	var oauthCue, selectorChoice, keyChoice, loginCue, verifyCue bool
+	lastVerifyHeader := ""
+	lastVerifyIdx := -1
+	for _, entry := range visible {
+		line := entry.text
 		cue, _, _ := stripLeadingSpinnerRune(line)
 		cue = cliAuthChoicePrefixRe.ReplaceAllString(cue, "")
+		clean := cliAuthDiagnosticPrefixRe.ReplaceAllString(trimVerifyLine(line), "")
 		if cliAuthWaitingHeaderRe.MatchString(cue) {
 			waiting = firstNonEmpty(waiting, line)
 			oauthCue = oauthCue || cliAuthOAuthURLRe.MatchString(cue)
@@ -1488,6 +1542,21 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 		}
 		if m := matchCLIAuthBannerLine(line); m != "" {
 			banner = firstNonEmpty(banner, m)
+		}
+		if !verifyCue {
+			if cliAuthVerifyHeaderRe.MatchString(clean) {
+				lastVerifyHeader = trimVerifyLine(line)
+				lastVerifyIdx = entry.rawIdx
+				if cliAuthVerifyCueRe.MatchString(clean) || cliAuthVerifyURLRe.MatchString(clean) {
+					verify = lastVerifyHeader
+					verifyCue = true
+				}
+			} else if lastVerifyIdx >= 0 && entry.rawIdx-lastVerifyIdx <= maxVerifyCueLineGap {
+				if cliAuthVerifyCueRe.MatchString(clean) || (cliAuthURLPrefixRe.MatchString(clean) && cliAuthVerifyURLRe.MatchString(clean)) {
+					verify = lastVerifyHeader
+					verifyCue = true
+				}
+			}
 		}
 		if cliAuthSelectHeaderRe.MatchString(cue) {
 			selector = firstNonEmpty(selector, line)
@@ -1514,6 +1583,8 @@ func scanCLIAuthWall(lines []string, boundary calicoInputBoundary, start int) (c
 			rule = cliAuthRuleLoginTimeout
 		}
 		return cliAuthWall{Reason: clip(banner, 180), Rule: rule}, true
+	case verify != "" && verifyCue:
+		return cliAuthWall{Reason: clip(verify, 180), Rule: cliAuthRuleLoginBanner}, true
 	case selector != "" && selectorChoice:
 		return cliAuthWall{Reason: clip(selector, 180), Rule: cliAuthRuleLoginSelector}, true
 	case chooser != "" && keyChoice:

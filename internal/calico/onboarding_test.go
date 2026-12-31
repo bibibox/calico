@@ -28,6 +28,8 @@ func TestClassifyRouterErrorCode(t *testing.T) {
 		{"auth expired en", "401 Unauthorized: token expired, please reauth", "auth"},
 		{"auth login zh", "Antigravity 登录态已过期，凭据失效，请重新登录", "auth"},
 		{"auth 403", "403 Forbidden: permission denied", "auth"},
+		{"auth verification required single-line", "Verification required. Please complete verification in your browser to continue.", "auth"},
+		{"auth verification required multi-line", "Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1", "auth"},
 		{"quota", "quota exceeded: insufficient balance, billing required", "quota"},
 		{"quota zh", "额度已用完，账户余额不足，请充值", "quota"},
 		{"region failed precondition", `API Error: 400 {"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}`, "region"},

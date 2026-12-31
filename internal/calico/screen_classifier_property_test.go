@@ -175,6 +175,8 @@ func TestScreenClassifierPropertyMutualExclusion(t *testing.T) {
 		"  1 timer running",
 		"  1 active timer",
 		"  2 local agents",
+		"? for shortcuts      Gemini Neon · high · 1 subagent · /agents",
+		"? for shortcuts      Gemini Neon · high · 3 subagents · /agents",
 	}
 
 	dialogBlocks := []string{
@@ -310,6 +312,9 @@ func TestScreenClassifierPropertyMutualExclusion(t *testing.T) {
 			"│", "─", "═", "╭", "╰", "1.", "2.", "3.", "Yes", "No",
 			"Enter to confirm", "Esc to cancel", "esc to interrupt", "? for shortcuts",
 			"Working…", "Worked for 5s", "1 background task running", "· 1 shell · ↓ to manage",
+			"· 1 subagent · /agents", "● Agent(worker: demo)  Editing · 10s",
+			"● Swarm(demo)  Done · alt+x dismiss", "● Swarm(demo)  post · 3 posts · alt+s board",
+			"● Swarm(Very long title…", "> Summary:", "| 1 subagent | ok |",
 			"Press Enter to continue", "bypass permissions on", "85% context left",
 			"user@host:~$ ", "Booting", "中文", "🚀", "\n", " ", "  ", "\t", "",
 		}
@@ -447,6 +452,62 @@ func TestScreenClassifierPropertyRegressions(t *testing.T) {
 		scPropAssertHardInvariants(t, "md-list-working", screen, r)
 		if r.asks || !r.working || r.idle {
 			t.Fatalf("Markdown list above working line misclassified: %+v (want asks=false working=true)", r)
+		}
+	})
+
+	t.Run("regression_agy_swarm_active_subagent_is_bg_not_idle", func(t *testing.T) {
+		t.Parallel()
+		screen := strings.Join([]string{
+			"● Used SwarmWait (Waiting for @mentions after #10)",
+			"──────────────────────────────────────────────────────",
+			">",
+			"──────────────────────────────────────────────────────",
+			"  ● Swarm(Release Checklist)  backend-author: @coordinator [done] tests green… · 10 posts · alt+s board · alt+x dismiss",
+			"  ● Agent(worker: Swarm Worker (ui-author))  Editing files · 10m59s",
+			"──────────────────────────────────────────────────────",
+			"? for shortcuts      Gemini Neon · high · 1 subagent · /agents",
+		}, "\n")
+		r := scPropClassify(screen)
+		scPropAssertHardInvariants(t, "agy-swarm-active", screen, r)
+		if !r.bg || r.idle || r.working || r.asks || !r.activeWork || !r.agentUI || r.claudeBg {
+			t.Fatalf("active agy swarm screen misclassified: %+v", r)
+		}
+	})
+
+	t.Run("regression_agy_swarm_done_tray_is_idle_not_bg", func(t *testing.T) {
+		t.Parallel()
+		screen := strings.Join([]string{
+			"All tests passed.",
+			"──────────────────────────────────────────────────────",
+			">",
+			"──────────────────────────────────────────────────────",
+			"  ● Swarm(Release Checklist)  Done · 15 posts · alt+s board · alt+x dismiss",
+			"──────────────────────────────────────────────────────",
+			"? for shortcuts      Gemini Neon · high",
+		}, "\n")
+		r := scPropClassify(screen)
+		scPropAssertHardInvariants(t, "agy-swarm-done", screen, r)
+		if r.bg || !r.idle || r.working || r.asks || r.activeWork {
+			t.Fatalf("finished agy swarm Done tray misclassified: %+v (want idle=true bg=false)", r)
+		}
+	})
+
+	t.Run("regression_agy_subagent_markdown_table_and_prose_not_bg", func(t *testing.T) {
+		t.Parallel()
+		for _, screen := range []string{
+			"| Item | Status |\n| 1 subagent | ok |\n",
+			"> Summary:\n| 1 subagent | ok |\n",
+			"> Captured tray:\n● Agent(worker: demo) finished.\n",
+			"> Summary:\n· 1 subagent\n",
+			"Summary:\n1. Spawned 2 subagents earlier.\n",
+			"1 background task running\n>\n  ● Swarm(Very long title…\n",
+			"● Agent(worker: demo) finished.\n──────────────────────────────────────────────────────\n>\n──────────────────────────────────────────────────────\n? for shortcuts      Gemini Neon · high\n",
+		} {
+			r := scPropClassify(screen)
+			scPropAssertHardInvariants(t, "agy-subagent-non-bg", screen, r)
+			if r.bg {
+				t.Fatalf("non-bg screen falsely triggered hasBackground: %+v\nscreen:\n%s", r, screen)
+			}
 		}
 	})
 }

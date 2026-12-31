@@ -565,23 +565,32 @@ func nodeScriptArg(args []string) string {
 // false when an option ahead of it is not a known one: it might take the next
 // argument, or change what runs.
 func nodeScript(args []string) (script string, sure bool) {
+	i, sure := nodeScriptIndex(args)
+	if i < 0 {
+		return "", sure
+	}
+	return args[i], sure
+}
+
+// nodeScriptIndex is where nodeScript's script is in args, -1 for none.
+func nodeScriptIndex(args []string) (script int, sure bool) {
 	sure = true
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "" {
 			// An empty first positional argument is never skipped by Node to
 			// execute a following data argument as the entrypoint script.
-			return "", sure
+			return -1, sure
 		}
 		switch {
 		case arg == "--":
 			if i+1 < len(args) {
-				return args[i+1], sure
+				return i + 1, sure
 			}
-			return "", sure
+			return -1, sure
 		case arg == "-":
 			// Node reads script source from stdin; following args are script argv.
-			return "", sure
+			return -1, sure
 		case arg == "-e" || arg == "--eval" ||
 			arg == "-p" || arg == "--print" ||
 			arg == "-c" || arg == "--check" ||
@@ -603,14 +612,14 @@ func nodeScript(args []string) (script string, sure bool) {
 			strings.HasPrefix(arg, "-p="):
 			// Non-script execution modes (stdin, inline eval/print, syntax check,
 			// package script runner, test runner, snapshot build, REPL/info).
-			return "", sure
+			return -1, sure
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 &&
 			strings.ContainsAny(arg[1:], "epcivh"):
 			// Combined short flags like -pe, -ep, -ic.
-			return "", sure
+			return -1, sure
 		case isNodeValueFlag(arg):
 			if i+1 >= len(args) {
-				return "", sure
+				return -1, sure
 			}
 			i++
 			continue
@@ -627,9 +636,9 @@ func nodeScript(args []string) (script string, sure bool) {
 			sure = false
 			continue
 		}
-		return arg, sure
+		return i, sure
 	}
-	return "", sure
+	return -1, sure
 }
 
 func isNodeEqFlag(flag string) bool {

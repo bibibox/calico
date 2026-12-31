@@ -357,7 +357,7 @@ func classifyRouterErrorCode(detail string) string {
 	case has("429", "rate limit", "rate-limit", "too many requests", "retry-after",
 		"频率限制", "限流", "请求过于频繁", "触发频率", "请求次数过多"):
 		return "rate"
-	case has("unauthorized", "unauthenticated", "invalid api key", "invalid apikey",
+	case isCLIAuthNotSignedIn(detail) || has("unauthorized", "unauthenticated", "invalid api key", "invalid apikey",
 		"api key", "apikey", "credential", "credentials", "not logged in", "not signed in",
 		"please log in", "please login", "log in", "login", "sign in", "auth token",
 		"token expired", "token has expired", "reauth", "authentication", "auth failed",

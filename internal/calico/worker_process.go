@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -268,7 +269,11 @@ func bridgedServer(argv []string, provider string, parent []string) bool {
 	}
 	for i, arg := range argv[1:] {
 		switch strings.ToLower(arg) {
-		case "acp", "--acp", "--mode=rpc":
+		case "acp":
+			if i == 0 || !takesValue(argv[i]) { // not the value of --project and the like
+				return true
+			}
+		case "--acp", "--mode=rpc":
 			return true
 		case "--mode":
 			if i+2 < len(argv) && strings.EqualFold(argv[i+2], "rpc") {
@@ -469,6 +474,117 @@ func isMCPName(name string) bool {
 		strings.HasSuffix(name, "-mcp-helper")
 }
 
+// mcpVersionRe is the version a server's file name can end in: codebase-memory-mcp-0.13.0.
+var mcpVersionRe = regexp.MustCompile(`-v?\d+(?:\.\d+)+$`)
+
+// isMCPArg reports whether arg names an MCP server.
+func isMCPArg(arg string) bool {
+	// Plugin entry points can launch a persistent server of their own.
+	clean := filepath.Clean(arg)
+	dir, file := filepath.Split(clean)
+	if filepath.Base(dir) == "mcp" {
+		stem, ext, _ := strings.Cut(file, ".")
+		if (stem == "server" || stem == "launch") && ext != "" {
+			return true
+		}
+	}
+	slash := filepath.ToSlash(clean)
+	if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
+		return true
+	}
+	if pkg := packageNameFromPath(slash); pkg != "" && isMCPName(normalizedToolToken(pkg)) {
+		return true
+	}
+	return isMCPName(normalizedToolToken(arg))
+}
+
+// mcpEntryArgs is what argv hands the MCP server it runs by name, as its
+// command or its script. ok is false when it runs none. Only here may the name
+// end in a version: elsewhere foo-mcp-1.2.3 can be a file a job works on.
+func mcpEntryArgs(argv []string, liveFS bool) (args []string, ok bool) {
+	named := func(arg string) bool {
+		return isMCPArg(arg) || isMCPName(mcpVersionRe.ReplaceAllString(normalizedToolToken(arg), ""))
+	}
+	cmd := paneCommandName(argv[0])
+	if !isJSRuntimeCmd(cmd) {
+		return argv[1:], named(argv[0])
+	}
+	i, _ := nodeScriptIndex(argv[1:])
+	if i < 0 {
+		return nil, false
+	}
+	script, args := argv[i+1], argv[i+2:]
+	// It need not still exist: an update may have removed it. A bin shim
+	// (npm/Homebrew/nvm/fnm) can name the server only where it leads.
+	if !named(script) {
+		if resolved, ok := resolveJSEntrypointPath(script, liveFS); !ok || !named(resolved) {
+			return nil, false
+		}
+	}
+	if cmd == "bun" && len(args) > 0 && args[0] == "--" { // Bun drops the first; a second is the script's own
+		args = args[1:]
+	}
+	return args, true
+}
+
+// takesValue reports whether flag is a common one whose value is the next argument.
+func takesValue(flag string) bool {
+	switch flag {
+	case "-p", "-C", "-m", "-f", "-o", "-H":
+		return true
+	}
+	switch strings.ToLower(flag) {
+	case "--project", "--profile", "--workspace", "--config", "--db", "--root",
+		"--cwd", "--dir", "--workdir", "--data-dir", "--model", "--name",
+		"--output", "--log-level", "--log", "--log-file", "--host", "--port",
+		"--listen", "--addr", "--address", "--transport", "--file", "--target",
+		"--env", "--session", "--thread", "--format", "--repo", "--socket":
+		return true
+	}
+	return false
+}
+
+// mcpOneShot reports whether args have an MCP binary do one thing and exit: a
+// cli, help or version subcommand, `config get`, or a help or version flag.
+// -v is verbose, and -H a host.
+func mcpOneShot(args []string) bool {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[:i]
+	}
+	seen := false // the first word is the subcommand
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		lower := strings.ToLower(arg)
+		name, _, hasValue := strings.Cut(lower, "=")
+		switch {
+		case arg == "":
+		case arg == "-h" || arg == "-V" || arg == "-?" || name == "--help" || name == "--version" || name == "--usage":
+			return true
+		case strings.HasPrefix(arg, "-"):
+			switch lower {
+			case "--quiet", "--verbose", "--debug", "--no-telemetry", "--stdio",
+				"--mcp", "--mcp-server", "--headless", "--json", "--readonly", "--read-only":
+				continue
+			}
+			short := !strings.HasPrefix(arg, "--")
+			if hasValue || short && (strings.Trim(arg[1:], "qv") == "" || len(arg) > 2 && takesValue(arg[:2])) {
+				continue
+			}
+			// An unknown flag's next word is taken for its value, but not cli.
+			if takesValue(arg) || i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && !strings.EqualFold(args[i+1], "cli") {
+				i++
+			}
+		case !seen:
+			seen = true
+			if lower == "cli" || lower == "help" || lower == "version" ||
+				lower == "config" && i+1 < len(args) && (strings.EqualFold(args[i+1], "get") || strings.EqualFold(args[i+1], "list")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func matchesServerSubcommand(args []string, verb string, follow ...string) bool {
 	if len(args) == 0 || strings.ToLower(args[0]) != verb {
 		return false
@@ -507,25 +623,6 @@ func paneMCPServerArgvWithMode(argv []string, liveFS bool) bool {
 	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
 		return false
 	}
-	server := func(arg string) bool {
-		// Plugin entry points can launch a persistent server of their own.
-		clean := filepath.Clean(arg)
-		dir, file := filepath.Split(clean)
-		if filepath.Base(dir) == "mcp" {
-			stem, ext, _ := strings.Cut(file, ".")
-			if (stem == "server" || stem == "launch") && ext != "" {
-				return true
-			}
-		}
-		slash := filepath.ToSlash(clean)
-		if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
-			return true
-		}
-		if pkg := packageNameFromPath(slash); pkg != "" && isMCPName(normalizedToolToken(pkg)) {
-			return true
-		}
-		return isMCPName(normalizedToolToken(arg))
-	}
 	if isJSRuntimeCmd(cmd) {
 		// Non-script JS execution modes (stdin `-`, `-e`/`--eval`, `-p`/`--print`,
 		// `-c`/`--check`, `--test`, `--run`, REPL, etc.) never qualify as a
@@ -541,21 +638,19 @@ func paneMCPServerArgvWithMode(argv []string, liveFS bool) bool {
 		if isAgentMemoryStandalonePath(filepath.Clean(script)) {
 			return paneAgentMemorySidecarArgvWithMode(argv, liveFS)
 		}
-		// A bin shim (npm/Homebrew/nvm/fnm) can name the server only where it leads.
-		if resolved, ok := resolveJSEntrypointPath(script, liveFS); ok && server(resolved) {
-			return true
-		}
 	} else if paneAgentMemorySidecarArgvWithMode(argv, liveFS) {
 		return true
 	}
+	if args, ok := mcpEntryArgs(argv, liveFS); ok {
+		return !mcpOneShot(args)
+	}
 	// Any argument, not the script alone: launchers (tsx, pnpm dlx, bun x) take the
-	// server as theirs. Nor need it still exist: an update may have removed it.
-	// A flag after `--` is data.
+	// server as theirs. A flag after `--` is data.
 	args := argv[1:]
 	if i := slices.Index(args, "--"); i >= 0 {
 		args = append(slices.Clone(args[:i]), slices.DeleteFunc(slices.Clone(args[i+1:]), func(a string) bool { return strings.HasPrefix(a, "-") })...)
 	}
-	if server(argv[0]) || (isScriptRuntime(cmd) && slices.ContainsFunc(args, server)) {
+	if isScriptRuntime(cmd) && slices.ContainsFunc(args, isMCPArg) {
 		return true
 	}
 	// Calico's own, beside each session it gives them (runTools).
@@ -877,6 +972,9 @@ func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 		if resolved, ok := resolveJSEntrypointPath(script, liveFS); ok && isLSPName(resolved) {
 			return true
 		}
+	}
+	if args, ok := mcpEntryArgs(norm, liveFS); ok {
+		return !mcpOneShot(args)
 	}
 	if cmd == "gitstatusd" || strings.HasPrefix(cmd, "gitstatusd-") || paneMCPServerArgvWithMode(norm, liveFS) || claudeGitWatcher(norm) {
 		return true

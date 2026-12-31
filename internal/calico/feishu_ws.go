@@ -50,19 +50,20 @@ const (
 )
 
 var (
-	feishuQuoteFetchTimeout     = 8 * time.Second
-	feishuGroupCtxFetchTimeout  = 3 * time.Second
-	feishuQuoteImageTimeout     = 15 * time.Second
-	feishuQuoteTotalTimeout     = 25 * time.Second
-	feishuQuoteMaxImageBytes    = int64(20 << 20)
-	feishuQuoteMaxImages        = 4
-	feishuMergeForwardMaxImages = 8
-	feishuMaxFileBytes          = int64(maxUpload)
-	feishuFileTimeout           = 25 * time.Second
-	feishuMergeForwardMaxFiles  = 6
-	feishuInFlightParentWait    = 20 * time.Second
-	feishuParentReorderWindow   = 10 * time.Second
-	feishuParentReorderWait     = 600 * time.Millisecond
+	feishuQuoteFetchTimeout        = 8 * time.Second
+	feishuFeedbackMetaFetchTimeout = 5 * time.Second
+	feishuGroupCtxFetchTimeout     = 3 * time.Second
+	feishuQuoteImageTimeout        = 15 * time.Second
+	feishuQuoteTotalTimeout        = 25 * time.Second
+	feishuQuoteMaxImageBytes       = int64(20 << 20)
+	feishuQuoteMaxImages           = 4
+	feishuMergeForwardMaxImages    = 8
+	feishuMaxFileBytes             = int64(maxUpload)
+	feishuFileTimeout              = 25 * time.Second
+	feishuMergeForwardMaxFiles     = 6
+	feishuInFlightParentWait       = 20 * time.Second
+	feishuParentReorderWindow      = 10 * time.Second
+	feishuParentReorderWait        = 600 * time.Millisecond
 
 	// Official Feishu reaction emoji_type codes (case-sensitive, per
 	// open.feishu.cn im-v1/message-reaction/emojis-introduce), shared by DM
@@ -557,6 +558,8 @@ func (f *FeishuAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		f.feedbackThreadOrder = nil
 		f.sentCards = map[string]string{}
 		f.sentCardOrder = nil
+		f.feedbackMsgChats = map[string]feishuFeedbackMsgMeta{}
+		f.feedbackMsgOrder = nil
 		f.msgEntries = map[string]feishuInboundEntry{}
 		f.msgEntryOrder = nil
 		f.senderNames = map[string]feishuSenderCache{}

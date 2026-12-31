@@ -149,6 +149,16 @@ func TestRouterErrorClassification(t *testing.T) {
 			msg:  "⚠ 登录已失效，请重新登录",
 			want: routerErrPermanent,
 		},
+		{
+			name: "account verification required single-line is permanent",
+			msg:  "Verification required. Please complete verification in your browser to continue.",
+			want: routerErrPermanent,
+		},
+		{
+			name: "account verification required multi-line is permanent",
+			msg:  "Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1",
+			want: routerErrPermanent,
+		},
 	}
 
 	for _, tc := range cases {

@@ -1053,3 +1053,57 @@ func TestPaneWorkBridgeUnderAJob(t *testing.T) {
 		}
 	}
 }
+
+// An idle session keeps its MCP servers, also those whose file name ends in a
+// version; the same binary asked for one thing is work.
+func TestVersionedMCPServerAndOneShots(t *testing.T) {
+	t.Parallel()
+	const mcp = "codebase-memory-mcp-0.13.0"
+	for _, tc := range []struct {
+		argv   []string
+		server bool
+	}{
+		{[]string{mcp}, true},
+		{[]string{"/opt/bin/codebase-memory-mcp-v1.2.3"}, true},
+		{[]string{"/opt/bin/codebase-memory-mcp_1.0.0"}, true},
+		{[]string{mcp + ".exe"}, true},
+		{[]string{"env", "FOO=1", mcp, "--db", "/tmp/a.db", "--no-telemetry"}, true},
+		{[]string{mcp, "mcp", "start"}, true},
+		{[]string{mcp, "config"}, true},
+		{[]string{mcp, "--db", "cli"}, true},
+		{[]string{mcp, "--", "--help"}, true},
+		{[]string{"mcp-server-git", "-v", "--repository", "/repo"}, true},
+		{[]string{"node", "/opt/bin/foo-mcp-1.2.3.js", "--db", "/tmp/a.db"}, true},
+		{[]string{"node", "/opt/bin/foo-mcp-1.2.3.js", "--", "cli"}, true},
+		{[]string{"bun", "/opt/bin/foo-mcp-1.2.3.cjs", "--", "--", "cli"}, true},
+
+		{[]string{mcp, "--help"}, false},
+		{[]string{mcp, "-V"}, false},
+		{[]string{mcp, "cli", "search_graph"}, false},
+		{[]string{mcp, "cli", "--mcp"}, false},
+		{[]string{mcp, "config", "get", "auto_watch"}, false},
+		{[]string{mcp, "--db=test", "cli"}, false},
+		{[]string{mcp, "--db", "test", "cli"}, false},
+		{[]string{mcp, "-vv", "cli"}, false},
+		{[]string{mcp, "--dry-run", "cli"}, false},
+		{[]string{mcp, "-Hlocalhost", "cli"}, false},
+		{[]string{"codebase-memory-mcp", "cli"}, false},
+		{[]string{"node", "/opt/bin/foo-mcp-1.2.3.js", "cli", "--stdio"}, false},
+		{[]string{"bun", "/opt/bin/foo-mcp-1.2.3.cjs", "--", "cli"}, false},
+		{[]string{"node", "--title", "/opt/bin/foo-mcp-1.2.3.js", "/opt/bin/foo-mcp-1.2.3.js", "cli"}, false},
+		{[]string{"foo-mcp-1"}, false},
+		{[]string{"foo-mcp-1.2.3-beta"}, false},
+		{[]string{"python3", "./worker.py", "--input", "foo-mcp-1.2.3"}, false},
+	} {
+		tree := []procTreeEntry{{PID: 20, PPID: 10}, {PID: 30, PPID: 20}}
+		info := PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20, ForegroundProcesses: []PaneProcess{{PID: 20, Name: "claude", Argv: []string{"claude"}}}}
+		work := (&Server{}).paneHasWorkDescendant(info, "claude", tree, map[int][]string{20: {"claude"}, 30: tc.argv})
+		if paneMCPServer(tc.argv) != tc.server || panePersistentHelper(tc.argv) != tc.server || work == tc.server {
+			t.Errorf("%q: mcp=%v helper=%v work=%v, want server=%v", tc.argv, paneMCPServer(tc.argv), panePersistentHelper(tc.argv), work, tc.server)
+		}
+	}
+	shell := []string{"/bin/sh", "-c", "x"}
+	if bridgedServer([]string{"my-agent", "--project", "acp"}, "custom-acp", shell) || !bridgedServer([]string{"my-agent", "--project", "demo", "acp"}, "custom-acp", shell) {
+		t.Error("acp is the server's mode, not a flag's value")
+	}
+}

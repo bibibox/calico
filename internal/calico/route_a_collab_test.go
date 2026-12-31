@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
@@ -417,7 +419,7 @@ func TestFeishuFeedbackReplyAutoMention(t *testing.T) {
 		t.Fatalf("no_mention should suppress <at>: text=%q raw=%s", txtNoMention, rawNoMention)
 	}
 
-	// 4. Missing feedbackMsgChats record (e.g., after Hub restart) degrades safely without blocking.
+	// 4. Missing feedbackMsgChats record when OpenAPI returns empty degrades safely without blocking.
 	_, rawMissing, txtMissing := postReply(t, `{"chat_id":"oc_feedback_at","reply_to_message_id":"om_unknown_after_restart","text":"重启后仍可回群。","confirm":true}`)
 	if txtMissing != "重启后仍可回群。" || strings.Contains(rawMissing, "<at") {
 		t.Fatalf("missing meta should degrade cleanly: text=%q raw=%s", txtMissing, rawMissing)
@@ -451,6 +453,523 @@ func TestFeishuFeedbackReplyAutoMention(t *testing.T) {
 	}
 	if !strings.HasPrefix(txtEvil, `<at user_id="ou_colleague_named">`) || !strings.HasSuffix(txtEvil, `</at> 已处理。`) {
 		t.Fatalf("unexpected sanitized mention output: %q", txtEvil)
+	}
+}
+
+func TestFeishuFeedbackReplySelfGuardAndRestartRecovery(t *testing.T) {
+	t.Parallel()
+
+	type mockMsgResp struct {
+		status int
+		body   string
+	}
+	var (
+		mockMu         sync.Mutex
+		msgResponses   = map[string]mockMsgResp{}
+		getMsgCounts   = map[string]int{}
+		contactHits    atomic.Int32
+		replyHits      atomic.Int32
+		replySeq       atomic.Int32
+		lastReplyPath  string
+		lastRawContent string
+		lastReplyText  string
+	)
+	setMsg := func(msgID string, status int, body string) {
+		mockMu.Lock()
+		msgResponses[msgID] = mockMsgResp{status: status, body: body}
+		mockMu.Unlock()
+	}
+	getCount := func(msgID string) int {
+		mockMu.Lock()
+		defer mockMu.Unlock()
+		return getMsgCounts[msgID]
+	}
+
+	feishuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t-guard-token","expire":7200}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/open-apis/contact/v3/users/"):
+			contactHits.Add(1)
+			uid := strings.TrimPrefix(r.URL.Path, "/open-apis/contact/v3/users/")
+			if uid == "ou_human_after_restart" {
+				_, _ = w.Write([]byte(`{"code":0,"data":{"user":{"name":"陈同学"}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/") && strings.HasSuffix(r.URL.Path, "/reply"):
+			replyHits.Add(1)
+			raw, _ := io.ReadAll(r.Body)
+			var reqBody struct {
+				MsgType string `json:"msg_type"`
+				Content string `json:"content"`
+			}
+			_ = json.Unmarshal(raw, &reqBody)
+			var inner struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal([]byte(reqBody.Content), &inner)
+			id := fmt.Sprintf("om_bot_sent_%d", replySeq.Add(1))
+			mockMu.Lock()
+			lastReplyPath = r.URL.Path
+			lastRawContent = reqBody.Content
+			lastReplyText = inner.Text
+			mockMu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"msg":"success","data":{"message_id":"` + id + `","chat_id":"oc_feedback_01"}}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/"):
+			mid := strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/")
+			mockMu.Lock()
+			getMsgCounts[mid]++
+			resp, ok := msgResponses[mid]
+			mockMu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"code":230011,"msg":"message not found"}`))
+				return
+			}
+			if resp.status > 0 {
+				w.WriteHeader(resp.status)
+			}
+			_, _ = w.Write([]byte(resp.body))
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		}
+	}))
+	defer feishuSrv.Close()
+
+	dir := t.TempDir()
+	s := &Server{token: "tok-guard", home: dir}
+	sp, err := newSuper(s, dir)
+	if err != nil {
+		t.Fatalf("newSuper: %v", err)
+	}
+	defer func() {
+		sp.feishuOnboard.Close()
+		_ = sp.db.Close()
+	}()
+	s.sup = sp
+	sp.feishu.baseURLOverride = feishuSrv.URL
+	sp.feishu.httpClient = feishuSrv.Client()
+
+	cfg := FeishuConfig{
+		Region:           "cn",
+		AppID:            "cli_guard_01",
+		AllowOpenIDs:     []string{"ou_owner_01"},
+		FeedbackChatIDs:  []string{"oc_feedback_01", "oc_feedback_02"},
+		GroupMentionOnly: true,
+		InstantChatSync:  true,
+	}
+	cfgJSON, _ := json.Marshal(cfg)
+	en := true
+	if _, err := sp.integrations.Save(feishuKind, SaveRequest{
+		Enabled: &en,
+		Config:  cfgJSON,
+		Secrets: map[string]string{"app_id": "cli_guard_01", "app_secret": "sec_guard_secret"},
+	}); err != nil {
+		t.Fatalf("save feishu config: %v", err)
+	}
+	sp.feishu.mu.Lock()
+	sp.feishu.activeCfg = cfg
+	sp.feishu.activeClient = sp.feishu.newSDKClient("cli_guard_01", "sec_guard_secret", "cn")
+	sp.feishu.botOpenID = "ou_bot_guard"
+	sp.feishu.botName = "Calico"
+	sp.feishu.mu.Unlock()
+
+	mux := http.NewServeMux()
+	s.superRoutes(mux)
+
+	postWithScopedToken := func(t *testing.T, chatID, replyTo, text string, noMention bool) (*httptest.ResponseRecorder, string) {
+		t.Helper()
+		scope, err := normalizeApprovalScope(approvalActionFeishuReply, chatID+":"+replyTo, "", nil, []string{"确认发送", "取消"})
+		if err != nil {
+			t.Fatalf("normalizeApprovalScope: %v", err)
+		}
+		e, _, _, _, err := sp.postReplyWithRemind(mainThread, "回群草稿", "", "", []string{"确认发送", "取消"}, false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, scope)
+		if err != nil {
+			t.Fatalf("postReplyWithRemind: %v", err)
+		}
+		sp.mu.Lock()
+		tok, ok := sp.activateApprovalOnPickLocked(e.ID, "确认发送", "t_pick_guard", sp.now())
+		sp.mu.Unlock()
+		if !ok || tok == "" {
+			t.Fatalf("failed to activate approval token")
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"chat_id":             chatID,
+			"reply_to_message_id": replyTo,
+			"text":                text,
+			"confirm":             tok,
+			"no_mention":          noMention,
+		})
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedReq(http.MethodPost, "/api/super/integrations/feishu/reply", string(payload), s.token))
+		return rec, e.ID
+	}
+
+	// (a) Replying to an in-memory known bot own message must be rejected locally
+	//     without hitting Feishu GET/reply APIs or consuming the approval token.
+	sp.feishu.recordFeedbackMessage("om_user_seed", "oc_feedback_01", "ou_seed_user", "张同学")
+	recSeed, seedEntryID := postWithScopedToken(t, "oc_feedback_01", "om_user_seed", "已收到排查中", false)
+	if recSeed.Code != http.StatusOK || replyHits.Load() != 1 {
+		t.Fatalf("seed reply failed: code=%d hits=%d body=%s", recSeed.Code, replyHits.Load(), recSeed.Body.String())
+	}
+	if st, _ := sp.approvalStatusForEntry(seedEntryID); st.Status != approvalStatusUsed {
+		t.Fatalf("seed reply should consume approval token, got %+v", st)
+	}
+	var seedResp struct {
+		MessageID string `json:"message_id"`
+	}
+	_ = json.Unmarshal(recSeed.Body.Bytes(), &seedResp)
+	if seedResp.MessageID != "om_bot_sent_1" {
+		t.Fatalf("unexpected seed sent message_id: %q", seedResp.MessageID)
+	}
+
+	// Also seed an empty-text sentCards entry and a feedbackThreads-only bot message.
+	sp.feishu.recordSentCard("om_bot_empty_card", "")
+	sp.feishu.recordFeedbackThreadParticipation(cfg, "oc_feedback_01", "omt_fb_1", "om_user_seed", "om_bot_thread_only", sp.feishu.now())
+
+	for _, ownMsgID := range []string{"om_bot_sent_1", "om_bot_empty_card", "om_bot_thread_only"} {
+		recSelf, entryID := postWithScopedToken(t, "oc_feedback_01", ownMsgID, "不应回复自己", false)
+		if recSelf.Code != http.StatusBadRequest || !strings.Contains(recSelf.Body.String(), "机器人自身") {
+			t.Fatalf("self-reply %s must be rejected with 400: code=%d body=%s", ownMsgID, recSelf.Code, recSelf.Body.String())
+		}
+		if getCount(ownMsgID) != 0 {
+			t.Fatalf("in-memory own message %s must be rejected before OpenAPI GET, got %d GETs", ownMsgID, getCount(ownMsgID))
+		}
+		if st, _ := sp.approvalStatusForEntry(entryID); st.Status != approvalStatusActive {
+			t.Fatalf("rejected self-reply %s must not consume approval token, got %+v", ownMsgID, st)
+		}
+	}
+	if replyHits.Load() != 1 {
+		t.Fatalf("rejected self-replies must not call Feishu reply API, hits=%d", replyHits.Load())
+	}
+
+	// Simulate Hub restart: clear all in-memory Feishu caches and botOpenID.
+	simulateRestart := func(clearBotOpenID bool) {
+		sp.feishu.mu.Lock()
+		sp.feishu.feedbackMsgChats = map[string]feishuFeedbackMsgMeta{}
+		sp.feishu.feedbackMsgOrder = nil
+		sp.feishu.sentCards = map[string]string{}
+		sp.feishu.sentCardOrder = nil
+		sp.feishu.feedbackThreads = map[feishuGroupThreadKey]time.Time{}
+		sp.feishu.feedbackThreadOrder = nil
+		sp.feishu.senderNames = map[string]feishuSenderCache{}
+		if clearBotOpenID {
+			sp.feishu.botOpenID = ""
+		} else {
+			sp.feishu.botOpenID = "ou_bot_guard"
+		}
+		sp.feishu.mu.Unlock()
+	}
+
+	// (b) After restart (feedbackMsgChats & sentCards empty), OpenAPI fallback detects
+	//     bot/app messages (sender_type == "app"/"bot", own app_id, own botOpenID) and rejects.
+	simulateRestart(true)
+	setMsg("om_restart_own_app", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_own_app","chat_id":"oc_feedback_01","sender":{"id":"cli_guard_01","id_type":"app_id","sender_type":"app"}}]}}`)
+	setMsg("om_restart_other_app", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_other_app","chat_id":"oc_feedback_01","sender":{"id":"cli_other_bot","id_type":"app_id","sender_type":"app"}}]}}`)
+	setMsg("om_restart_bot_type", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_bot_type","chat_id":"oc_feedback_01","sender":{"id":"ou_any_bot","id_type":"open_id","sender_type":"bot"}}]}}`)
+	setMsg("om_restart_own_open_id", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_own_open_id","chat_id":"oc_feedback_01","sender":{"id":"ou_bot_guard","id_type":"open_id","sender_type":"user"}}]}}`)
+
+	for _, tc := range []struct {
+		name      string
+		msgID     string
+		wantSub   string
+		noMention bool
+		keepBotID bool
+	}{
+		{"own_app_sender_type", "om_restart_own_app", "机器人自身", false, false},
+		{"other_app_sender_type", "om_restart_other_app", "机器人或应用", false, false},
+		{"other_app_even_with_no_mention", "om_restart_other_app", "机器人或应用", true, false},
+		{"bot_sender_type", "om_restart_bot_type", "机器人或应用", false, false},
+		{"own_bot_open_id", "om_restart_own_open_id", "机器人自身", false, true},
+	} {
+		simulateRestart(!tc.keepBotID)
+		rec, entryID := postWithScopedToken(t, "oc_feedback_01", tc.msgID, "重启后不应回机器人", tc.noMention)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.wantSub) {
+			t.Fatalf("%s: expected 400 containing %q, got %d %s", tc.name, tc.wantSub, rec.Code, rec.Body.String())
+		}
+		if st, _ := sp.approvalStatusForEntry(entryID); st.Status != approvalStatusActive {
+			t.Fatalf("%s: rejected reply must not consume approval token, got %+v", tc.name, st)
+		}
+	}
+	if replyHits.Load() != 1 {
+		t.Fatalf("post-restart bot/app rejections must not hit Feishu reply API, hits=%d", replyHits.Load())
+	}
+
+	// Persisted own bot message in SQLite integration_messages is also rejected locally
+	// after restart even when OpenAPI returns 404.
+	simulateRestart(true)
+	persistedBotEntry := &Entry{
+		ID:     "e_persisted_bot_msg",
+		Role:   "calico",
+		Thread: mainThread,
+		Text:   "重启前发出的机器人回复",
+		At:     time.Now().Add(-time.Minute),
+	}
+	sp.mu.Lock()
+	sp.st.Entries = append(sp.st.Entries, persistedBotEntry)
+	sp.mu.Unlock()
+	if err := saveIntegrationMessage(sp.db, IntegrationMessage{
+		EntryID:    persistedBotEntry.ID,
+		Kind:       feishuKind,
+		ChatID:     "oc_feedback_01",
+		ExternalID: "om_persisted_bot_404",
+		CreatedAt:  time.Now().Add(-time.Minute).Unix(),
+	}); err != nil {
+		t.Fatalf("saveIntegrationMessage: %v", err)
+	}
+	recPersisted, entryPersisted := postWithScopedToken(t, "oc_feedback_01", "om_persisted_bot_404", "不应回复历史机器人消息", false)
+	if recPersisted.Code != http.StatusBadRequest || !strings.Contains(recPersisted.Body.String(), "机器人自身") {
+		t.Fatalf("persisted own message must be rejected: code=%d body=%s", recPersisted.Code, recPersisted.Body.String())
+	}
+	if getCount("om_persisted_bot_404") != 0 {
+		t.Fatalf("persisted own message should be blocked locally without GET, got %d", getCount("om_persisted_bot_404"))
+	}
+	if st, _ := sp.approvalStatusForEntry(entryPersisted); st.Status != approvalStatusActive {
+		t.Fatalf("rejected persisted own message must not consume approval token, got %+v", st)
+	}
+
+	// (c) After restart (feedbackMsgChats empty), OpenAPI fallback recovers human sender
+	//     metadata, verifies chat_id, restores <at> mention, and backfills cache.
+	simulateRestart(true)
+	setMsg("om_restart_human_1", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_human_1","chat_id":"oc_feedback_01","sender":{"id":"ou_human_after_restart","id_type":"open_id","sender_type":"user"}}]}}`)
+	recHuman1, entryHuman1 := postWithScopedToken(t, "oc_feedback_01", "om_restart_human_1", "重启后已定位并修复。", false)
+	if recHuman1.Code != http.StatusOK {
+		t.Fatalf("post-restart human reply failed: code=%d body=%s", recHuman1.Code, recHuman1.Body.String())
+	}
+	if st, _ := sp.approvalStatusForEntry(entryHuman1); st.Status != approvalStatusUsed {
+		t.Fatalf("successful post-restart reply must consume token, got %+v", st)
+	}
+	mockMu.Lock()
+	path1, raw1, txt1 := lastReplyPath, lastRawContent, lastReplyText
+	mockMu.Unlock()
+	wantHuman1 := `<at user_id="ou_human_after_restart">陈同学</at> 重启后已定位并修复。`
+	if path1 != "/open-apis/im/v1/messages/om_restart_human_1/reply" || txt1 != wantHuman1 {
+		t.Fatalf("post-restart mention recovery mismatch: path=%q text=%q want=%q", path1, txt1, wantHuman1)
+	}
+	if strings.Contains(raw1, `\u003c`) || strings.Contains(raw1, `\u003e`) {
+		t.Fatalf("recovered mention JSON must not escape angle brackets: %s", raw1)
+	}
+	if getCount("om_restart_human_1") != 1 {
+		t.Fatalf("expected 1 OpenAPI GET for om_restart_human_1, got %d", getCount("om_restart_human_1"))
+	}
+
+	// Verify feedbackMsgChats was backfilled: second reply uses cache without extra GET.
+	recHuman2, _ := postWithScopedToken(t, "oc_feedback_01", "om_restart_human_1", "补充一条回归结论。", false)
+	if recHuman2.Code != http.StatusOK {
+		t.Fatalf("second reply after cache backfill failed: code=%d body=%s", recHuman2.Code, recHuman2.Body.String())
+	}
+	if getCount("om_restart_human_1") != 1 {
+		t.Fatalf("second reply should hit backfilled feedbackMsgChats cache, got %d GETs", getCount("om_restart_human_1"))
+	}
+	mockMu.Lock()
+	txt2 := lastReplyText
+	mockMu.Unlock()
+	if txt2 != `<at user_id="ou_human_after_restart">陈同学</at> 补充一条回归结论。` {
+		t.Fatalf("cached reply text mismatch: %q", txt2)
+	}
+
+	// Inline sender_name in message.get avoids an extra contact API lookup.
+	beforeContacts := contactHits.Load()
+	setMsg("om_restart_inline_name", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_inline_name","chat_id":"oc_feedback_01","sender":{"id":"ou_inline_user","id_type":"open_id","sender_type":"user","sender_name":"赵同学"}}]}}`)
+	recInline, _ := postWithScopedToken(t, "oc_feedback_01", "om_restart_inline_name", "已核对。", false)
+	if recInline.Code != http.StatusOK {
+		t.Fatalf("inline sender_name reply failed: code=%d body=%s", recInline.Code, recInline.Body.String())
+	}
+	mockMu.Lock()
+	txtInline := lastReplyText
+	mockMu.Unlock()
+	if txtInline != `<at user_id="ou_inline_user">赵同学</at> 已核对。` {
+		t.Fatalf("inline sender_name mismatch: %q", txtInline)
+	}
+	if contactHits.Load() != beforeContacts {
+		t.Fatalf("inline sender_name should not call contact API: before=%d after=%d", beforeContacts, contactHits.Load())
+	}
+
+	// no_mention=true on a post-restart human message suppresses <at> while succeeding.
+	simulateRestart(true)
+	recNoMention, _ := postWithScopedToken(t, "oc_feedback_01", "om_restart_inline_name", "不艾特纯回复。", true)
+	if recNoMention.Code != http.StatusOK {
+		t.Fatalf("post-restart no_mention reply failed: code=%d body=%s", recNoMention.Code, recNoMention.Body.String())
+	}
+	mockMu.Lock()
+	txtNM := lastReplyText
+	mockMu.Unlock()
+	if txtNM != "不艾特纯回复。" {
+		t.Fatalf("no_mention reply should omit <at>, got %q", txtNM)
+	}
+
+	// OpenAPI lookup error (e.g. 500/403) degrades gracefully without blocking reply.
+	simulateRestart(true)
+	setMsg("om_restart_api_err", http.StatusForbidden, `{"code":99991672,"msg":"no permission"}`)
+	recDegrade, _ := postWithScopedToken(t, "oc_feedback_01", "om_restart_api_err", "查单失败降级发送。", false)
+	if recDegrade.Code != http.StatusOK {
+		t.Fatalf("OpenAPI error should degrade cleanly: code=%d body=%s", recDegrade.Code, recDegrade.Body.String())
+	}
+	mockMu.Lock()
+	txtDegrade := lastReplyText
+	mockMu.Unlock()
+	if txtDegrade != "查单失败降级发送。" {
+		t.Fatalf("degraded reply should omit <at>, got %q", txtDegrade)
+	}
+
+	// (d) After restart (feedbackMsgChats empty), OpenAPI fallback detects cross-chat
+	//     chat_id mismatch and rejects (both with and without no_mention), without
+	//     calling Feishu reply API, consuming approval token, or poisoning cache.
+	simulateRestart(true)
+	setMsg("om_restart_cross_chat", http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_restart_cross_chat","chat_id":"oc_feedback_02","sender":{"id":"ou_other_group_user","id_type":"open_id","sender_type":"user"}}]}}`)
+	hitsBeforeCross := replyHits.Load()
+	for _, nm := range []bool{false, true} {
+		recCross, entryCross := postWithScopedToken(t, "oc_feedback_01", "om_restart_cross_chat", "跨群不应发送", nm)
+		if recCross.Code != http.StatusBadRequest || !strings.Contains(recCross.Body.String(), "不匹配") {
+			t.Fatalf("cross-chat (no_mention=%v) must fail 400: code=%d body=%s", nm, recCross.Code, recCross.Body.String())
+		}
+		if st, _ := sp.approvalStatusForEntry(entryCross); st.Status != approvalStatusActive {
+			t.Fatalf("rejected cross-chat reply must not consume token, got %+v", st)
+		}
+	}
+	if replyHits.Load() != hitsBeforeCross {
+		t.Fatalf("rejected cross-chat replies must not hit Feishu reply API: before=%d after=%d", hitsBeforeCross, replyHits.Load())
+	}
+	sp.feishu.mu.RLock()
+	_, cachedCross := sp.feishu.feedbackMsgChats["om_restart_cross_chat"]
+	sp.feishu.mu.RUnlock()
+	if cachedCross {
+		t.Fatalf("rejected cross-chat message must not be cached in feedbackMsgChats")
+	}
+}
+
+func TestFeishuFeedbackReplyGuardsConcurrentRace(t *testing.T) {
+	t.Parallel()
+
+	var (
+		seq      atomic.Int32
+		sentMu   sync.Mutex
+		sentText = map[string]string{}
+	)
+	feishuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t-race-token","expire":7200}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/open-apis/contact/v3/users/"):
+			_, _ = w.Write([]byte(`{"code":0,"data":{"user":{"name":"并发用户"}}}`))
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/") && strings.HasSuffix(r.URL.Path, "/reply"):
+			raw, _ := io.ReadAll(r.Body)
+			var reqBody struct {
+				Content string `json:"content"`
+			}
+			_ = json.Unmarshal(raw, &reqBody)
+			var inner struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal([]byte(reqBody.Content), &inner)
+			id := fmt.Sprintf("om_race_sent_%d", seq.Add(1))
+			sentMu.Lock()
+			sentText[id] = inner.Text
+			sentMu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"msg":"success","data":{"message_id":"` + id + `","chat_id":"oc_race_fb"}}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/"):
+			mid := strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/")
+			switch {
+			case strings.HasPrefix(mid, "om_race_app_"):
+				_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"message_id":"` + mid + `","chat_id":"oc_race_fb","sender":{"id":"cli_race_01","id_type":"app_id","sender_type":"app"}}]}}`))
+			case strings.HasPrefix(mid, "om_race_cross_"):
+				_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"message_id":"` + mid + `","chat_id":"oc_other_grp","sender":{"id":"ou_race_other","id_type":"open_id","sender_type":"user"}}]}}`))
+			case strings.HasPrefix(mid, "om_race_human_"):
+				_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"message_id":"` + mid + `","chat_id":"oc_race_fb","sender":{"id":"ou_race_human","id_type":"open_id","sender_type":"user"}}]}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"code":230011,"msg":"not found"}`))
+			}
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+		}
+	}))
+	defer feishuSrv.Close()
+
+	dir := t.TempDir()
+	s := &Server{token: "tok-race", home: dir}
+	sp, err := newSuper(s, dir)
+	if err != nil {
+		t.Fatalf("newSuper: %v", err)
+	}
+	defer func() {
+		sp.feishuOnboard.Close()
+		_ = sp.db.Close()
+	}()
+	s.sup = sp
+	fa := sp.feishu
+	fa.baseURLOverride = feishuSrv.URL
+	fa.httpClient = feishuSrv.Client()
+
+	cfg := FeishuConfig{
+		Region:          "cn",
+		AppID:           "cli_race_01",
+		AllowOpenIDs:    []string{"ou_owner_race"},
+		FeedbackChatIDs: []string{"oc_race_fb"},
+	}
+	cfgJSON, _ := json.Marshal(cfg)
+	en := true
+	if _, err := sp.integrations.Save(feishuKind, SaveRequest{
+		Enabled: &en,
+		Config:  cfgJSON,
+		Secrets: map[string]string{"app_id": "cli_race_01", "app_secret": "sec_race_secret"},
+	}); err != nil {
+		t.Fatalf("save feishu config: %v", err)
+	}
+	fa.mu.Lock()
+	fa.activeCfg = cfg
+	fa.activeClient = fa.newSDKClient("cli_race_01", "sec_race_secret", "cn")
+	fa.botOpenID = "ou_bot_race"
+	fa.mu.Unlock()
+	fa.recordSentCard("om_race_mem_own", "已回复")
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errCh := make(chan error, 128)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 12; i++ {
+				switch i % 5 {
+				case 0:
+					if _, err := fa.ReplyFeedbackGroup(ctx, "oc_race_fb", "om_race_mem_own", "self"); err == nil {
+						errCh <- fmt.Errorf("goroutine %d: expected mem self-reply rejection", id)
+					}
+				case 1:
+					if _, err := fa.ReplyFeedbackGroup(ctx, "oc_race_fb", fmt.Sprintf("om_race_app_%d", i%3), "app"); err == nil {
+						errCh <- fmt.Errorf("goroutine %d: expected API app rejection", id)
+					}
+				case 2:
+					if _, err := fa.ReplyFeedbackGroup(ctx, "oc_race_fb", fmt.Sprintf("om_race_cross_%d", i%3), "cross"); err == nil {
+						errCh <- fmt.Errorf("goroutine %d: expected API cross-chat rejection", id)
+					}
+				case 3:
+					rcpt, err := fa.ReplyFeedbackGroup(ctx, "oc_race_fb", fmt.Sprintf("om_race_human_%d", i%4), "ok")
+					if err != nil {
+						errCh <- fmt.Errorf("goroutine %d: human reply failed: %w", id, err)
+						continue
+					}
+					sentMu.Lock()
+					got := sentText[rcpt.ExternalID]
+					sentMu.Unlock()
+					if !strings.HasPrefix(got, `<at user_id="ou_race_human">并发用户</at> `) {
+						errCh <- fmt.Errorf("goroutine %d: missing recovered mention in %q", id, got)
+					}
+				case 4:
+					fa.recordSentCard(fmt.Sprintf("om_race_extra_%d_%d", id, i), "note")
+					fa.recordFeedbackMessage(fmt.Sprintf("om_race_fb_%d_%d", id, i), "oc_race_fb", "ou_race_human", "并发用户")
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }
 

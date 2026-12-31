@@ -1920,11 +1920,22 @@ func routerScreenErrorWithBoundary(lines []string, boundary calicoInputBoundary)
 		}
 		start = tailStart
 	}
-	formatErrBlock := func(idx int, first string) string {
+	formatErrBlock := func(idx int, first string, inBox bool) string {
 		// Messages wrap in the terminal: keep following lines of the same block.
 		msg := first
 		for j := idx + 1; j < len(lines) && j <= idx+3; j++ {
-			next := strings.TrimSpace(lines[j])
+			rawNext := lines[j]
+			next := strings.TrimSpace(rawNext)
+			if inBox {
+				if rawNext != strings.TrimLeft(rawNext, " \t") {
+					break
+				}
+				inner, ok := unwrapTUIBoxLine(next)
+				if !ok {
+					break
+				}
+				next = inner
+			}
 			if next == "" || boundary.ignored(j) || isRouterPromptChromeLine(next) ||
 				hasExplicitErrorPrefix(next) || strings.HasPrefix(next, "Error ID") {
 				break
@@ -1940,9 +1951,23 @@ func routerScreenErrorWithBoundary(lines []string, boundary calicoInputBoundary)
 		if boundary.ignored(i) {
 			continue
 		}
-		l := strings.TrimSpace(lines[i])
+		raw := lines[i]
+		isIndented := raw != strings.TrimLeft(raw, " \t")
+		l := strings.TrimSpace(raw)
 		if l == "" {
 			continue
+		}
+		inBox := false
+		if !isIndented {
+			if inner, ok := unwrapTUIBoxLine(l); ok {
+				if inner == "" {
+					continue
+				}
+				if hasExplicitErrorPrefix(inner) || isCLIAuthVerifyHeaderLine(inner) || isAgentErrLine(inner) {
+					l = inner
+					inBox = true
+				}
+			}
 		}
 		if isCalicoRelayOrMetaLine(l) || isToolCallHeaderLine(l) || isDetectorSourceOrGrepLine(l) ||
 			isToolOutputLine(l) || isCodeOrDiffLine(l) || routerThinkingLineRe.MatchString(l) {
@@ -1955,7 +1980,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary calicoInputBoundary)
 					break
 				}
 				if agentWarnHardAPIErrRe.MatchString(next) {
-					return formatErrBlock(i+1, next)
+					return formatErrBlock(i+1, next, false)
 				}
 				i++
 			}
@@ -1964,7 +1989,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary calicoInputBoundary)
 		if !isAgentErrLine(l) {
 			continue
 		}
-		return formatErrBlock(i, l)
+		return formatErrBlock(i, l, inBox)
 	}
 	return ""
 }
@@ -2419,7 +2444,7 @@ func classifyRouterTurnError(msg string) routerErrorClass {
 	if isRegionRestrictedError(s) {
 		return routerErrRegionTransient
 	}
-	if routerPermanentErrRe.MatchString(s) {
+	if routerPermanentErrRe.MatchString(s) || isCLIAuthNotSignedIn(s) {
 		return routerErrPermanent
 	}
 	if routerServerBackoffErrRe.MatchString(s) {

@@ -210,12 +210,16 @@ var feishuSafeIDRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,128}$`)
 // read-only feedback group message. It strictly enforces:
 //  1. chat_id must be in the configured feedback_chat_ids allowlist;
 //  2. reply_to_message_id is mandatory (prevents unsolicited group broadcasts);
-//  3. if reply_to_message_id was observed in another chat, reject cross-chat mixup;
-//  4. sends a clean plain-text quote-reply (never exposes private Hub jump links
+//  3. never replies to bot/app messages (checked via local sent records first,
+//     then verified via Feishu OpenAPI when feedbackMsgChats misses);
+//  4. if reply_to_message_id belongs to another chat (from memory or OpenAPI
+//     fallback), rejects cross-chat mixup before invoking BeforeSend or reply;
+//  5. sends a clean plain-text quote-reply (never exposes private Hub jump links
 //     or interactive buttons, and never mutates lastInbound / lastP2P routing);
-//  5. unless disabled via NoMention, auto-prefixes an <at user_id="..."> mention
-//     for the original feedback sender recorded in memory (degrading safely when
-//     missing or invalid, and never leaking raw open_id to LLM/UI/sentCards).
+//  6. unless disabled via NoMention, auto-prefixes an <at user_id="..."> mention
+//     for the original feedback sender (recovering & caching metadata via
+//     im.v1.message.get after restarts, degrading safely if lookup fails, and
+//     never leaking raw open_id to LLM/UI/sentCards).
 func (f *FeishuAdapter) ReplyFeedbackGroup(ctx context.Context, chatID, replyToMessageID, text string, opts ...FeishuFeedbackReplyOptions) (OutboundReceipt, error) {
 	chatID = strings.TrimSpace(chatID)
 	replyToMessageID = strings.TrimSpace(replyToMessageID)
@@ -249,16 +253,55 @@ func (f *FeishuAdapter) ReplyFeedbackGroup(ctx context.Context, chatID, replyToM
 		if len(latestCfg.FeedbackChatIDs) > 0 || len(cfg.FeedbackChatIDs) == 0 {
 			cfg.FeedbackChatIDs = latestCfg.FeedbackChatIDs
 		}
+		if cfg.AppID == "" {
+			cfg.AppID = latestCfg.AppID
+		}
 	}
 	if !f.isFeedbackChat(cfg, chatID) {
 		return OutboundReceipt{}, errors.New("目标群未配置在只读反馈群（feedback_chat_ids）中，已拒绝外发")
 	}
 
 	f.mu.RLock()
+	appID := strings.TrimSpace(cfg.AppID)
+	if appID == "" {
+		appID = strings.TrimSpace(f.activeCfg.AppID)
+	}
+	botOpenID := strings.TrimSpace(f.botOpenID)
+	ownSent := f.isOwnSentMessageLocked(replyToMessageID) || f.hasFeedbackBotMessageLocked(appID, chatID, replyToMessageID)
 	meta, hasMeta := f.feedbackMsgChats[replyToMessageID]
 	f.mu.RUnlock()
-	if hasMeta && meta.chatID != "" && meta.chatID != chatID {
-		return OutboundReceipt{}, errors.New("目标消息 ID 与指定群 ID 不匹配，已拒绝外发")
+
+	if ownSent || f.isPersistedOwnFeishuMessage(f.db(), appID, chatID, replyToMessageID) {
+		return OutboundReceipt{}, errors.New("目标消息为机器人自身发出的消息，已拒绝外发")
+	}
+	if hasMeta {
+		if meta.chatID != "" && meta.chatID != chatID {
+			return OutboundReceipt{}, errors.New("目标消息 ID 与指定群 ID 不匹配，已拒绝外发")
+		}
+		if botOpenID != "" && meta.senderOpenID != "" && meta.senderOpenID == botOpenID {
+			return OutboundReceipt{}, errors.New("目标消息为机器人自身发出的消息，已拒绝外发")
+		}
+	} else {
+		fetched, isBot, isOwnBot, found := f.fetchFeedbackReplyTargetMeta(ctx, client, chatID, replyToMessageID, appID, botOpenID)
+		if ctx.Err() != nil {
+			return OutboundReceipt{}, ctx.Err()
+		}
+		if found {
+			if fetched.chatID != "" && fetched.chatID != chatID {
+				return OutboundReceipt{}, errors.New("目标消息 ID 与指定群 ID 不匹配，已拒绝外发")
+			}
+			if isBot {
+				if isOwnBot {
+					return OutboundReceipt{}, errors.New("目标消息为机器人自身发出的消息，已拒绝外发")
+				}
+				return OutboundReceipt{}, errors.New("目标消息为机器人或应用发出的消息，已拒绝外发")
+			}
+			meta = fetched
+			hasMeta = true
+			if meta.chatID == chatID {
+				f.recordFeedbackMessage(replyToMessageID, meta.chatID, meta.senderOpenID, meta.senderName)
+			}
+		}
 	}
 
 	var opt FeishuFeedbackReplyOptions
@@ -314,6 +357,107 @@ func (f *FeishuAdapter) ReplyFeedbackGroup(ctx context.Context, chatID, replyToM
 		ChatID:     chatID,
 		ExternalID: sentID,
 	}, nil
+}
+
+func classifyFeishuBotSender(sender *larkim.Sender, appID, botOpenID string) (isBot, isOwnBot bool) {
+	if sender == nil {
+		return false, false
+	}
+	st := strings.ToLower(strings.TrimSpace(deref(sender.SenderType)))
+	idType := strings.ToLower(strings.TrimSpace(deref(sender.IdType)))
+	id := strings.TrimSpace(deref(sender.Id))
+	openBotID := strings.TrimSpace(deref(sender.OpenBotId))
+
+	if botOpenID != "" && ((id != "" && id == botOpenID) || (openBotID != "" && openBotID == botOpenID)) {
+		return true, true
+	}
+	if appID != "" && id != "" && id == appID {
+		return true, true
+	}
+	if st == "app" || st == "bot" || idType == "app_id" || openBotID != "" {
+		return true, false
+	}
+	return false, false
+}
+
+func (f *FeishuAdapter) fetchFeedbackReplyTargetMeta(ctx context.Context, client *larksdk.Client, targetChatID, replyToMessageID, appID, botOpenID string) (meta feishuFeedbackMsgMeta, isBot, isOwnBot, found bool) {
+	if client == nil || strings.TrimSpace(replyToMessageID) == "" {
+		return feishuFeedbackMsgMeta{}, false, false, false
+	}
+	timeout := feishuFeedbackMetaFetchTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	items, err := f.fetchMessageItems(lookupCtx, client, replyToMessageID)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("feishu-ws: fetch feedback target message %s failed (degrading): %v", maskIdentifier(replyToMessageID), err)
+		}
+		return feishuFeedbackMsgMeta{}, false, false, false
+	}
+	item := findFeishuMessageItem(items, replyToMessageID)
+	if item == nil {
+		return feishuFeedbackMsgMeta{}, false, false, false
+	}
+
+	msgChatID := strings.TrimSpace(deref(item.ChatId))
+	if msgChatID != "" && targetChatID != "" && msgChatID != targetChatID {
+		return feishuFeedbackMsgMeta{chatID: msgChatID}, false, false, true
+	}
+	isBot, isOwnBot = classifyFeishuBotSender(item.Sender, appID, botOpenID)
+	if isBot {
+		return feishuFeedbackMsgMeta{chatID: msgChatID}, true, isOwnBot, true
+	}
+
+	var senderOpenID, senderName string
+	if item.Sender != nil {
+		id := strings.TrimSpace(deref(item.Sender.Id))
+		idType := strings.ToLower(strings.TrimSpace(deref(item.Sender.IdType)))
+		if id != "" && (idType == "" || idType == "open_id" || strings.HasPrefix(id, "ou_")) {
+			senderOpenID = sanitizeFeishuMentionOpenID(id)
+		}
+		senderName = strings.TrimSpace(deref(item.Sender.SenderName))
+		if senderName == "" && item.Sender.SenderI18nNames != nil {
+			for _, cand := range []*string{item.Sender.SenderI18nNames.ZhCn, item.Sender.SenderI18nNames.EnUs, item.Sender.SenderI18nNames.JaJp} {
+				if name := strings.TrimSpace(deref(cand)); name != "" {
+					senderName = name
+					break
+				}
+			}
+		}
+		if senderName == "" && senderOpenID != "" {
+			senderName = f.resolveSenderName(lookupCtx, client, senderOpenID)
+		}
+	}
+	return feishuFeedbackMsgMeta{
+		chatID:       msgChatID,
+		senderOpenID: senderOpenID,
+		senderName:   senderName,
+	}, false, false, true
+}
+
+func (f *FeishuAdapter) hasFeedbackBotMessageLocked(appID, chatID, messageID string) bool {
+	if len(f.feedbackThreads) == 0 || chatID == "" || messageID == "" {
+		return false
+	}
+	if _, ok := f.feedbackThreads[feishuGroupThreadKey{appID: appID, chatID: chatID, kind: feishuGroupRefBotMsg, refID: messageID}]; ok {
+		return true
+	}
+	if appID != "" {
+		if _, ok := f.feedbackThreads[feishuGroupThreadKey{appID: "", chatID: chatID, kind: feishuGroupRefBotMsg, refID: messageID}]; ok {
+			return true
+		}
+		return false
+	}
+	for k := range f.feedbackThreads {
+		if k.chatID == chatID && k.kind == feishuGroupRefBotMsg && k.refID == messageID {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *FeishuAdapter) memoryOriginCap() int {
