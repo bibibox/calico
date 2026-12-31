@@ -586,7 +586,7 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 .nc-runs {
   position: fixed; inset: auto; margin: 0; padding: 0; width: 396px; height: 440px; overflow: hidden;
   border: 1px solid var(--float-edge, var(--line-2)); border-radius: 14px; box-shadow: var(--float-shadow, var(--shadow-lg));
-  background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg)); font-size: 13px;
+  background: var(--float-panel, var(--bg)); color: var(--fg); font-size: 13px;
 }
 .nc-runs:popover-open { display: flex; animation: pick-in .12s ease-out; }
 .nc-rail { flex: none; display: flex; flex-direction: column; gap: 4px; width: 80px; padding: 8px; border-right: 1px solid var(--float-rule, var(--line)); overflow-y: auto; scrollbar-width: none; }
@@ -594,7 +594,7 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 .nc-rail :is(svg, img) { display: block; width: 19px; height: 19px; }
 .nc-rail span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; }
 .nc-rail button:hover { background: var(--st-tint); color: var(--fg); }
-.nc-rail button[aria-pressed="true"] { background: var(--float-on, var(--st-tint-strong)); color: var(--float-act, var(--fg)); }
+.nc-rail button[aria-pressed="true"] { background: var(--st-tint-strong); color: var(--fg); font-weight: 600; }
 .nc-rail button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -1px; }
 .nc-run { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .nc-run h3 { flex: none; margin: 0; padding: 11px 18px 3px; font-size: 13px; line-height: 20px; font-weight: 600; }

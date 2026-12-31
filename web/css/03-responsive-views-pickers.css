@@ -1375,7 +1375,7 @@ select.picked { display: none !important; }
 .pick-pop {
   position: fixed; inset: auto; z-index: var(--z-picker); margin: 0;
   width: auto; height: auto; max-width: min(360px, calc(100vw - 16px)); max-height: min(380px, calc(var(--vh) - 24px)); overflow: auto;
-  padding: 5px; background: var(--float-panel, var(--bg)); color: var(--float-fg, var(--fg));
+  padding: 5px; background: var(--float-panel, var(--bg)); color: var(--fg);
   border: 1px solid var(--float-edge, var(--line-2)); border-radius: var(--radius-menu); box-shadow: var(--float-shadow, var(--shadow-lg));
   box-sizing: border-box; scrollbar-width: thin; font-size: 13px;
 }
@@ -1430,7 +1430,7 @@ select.picked { display: none !important; }
   }
   :is(.po, .model-opt).picking::before {
     content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
-    background: var(--float-on, var(--st-tint-strong));
+    background: var(--st-tint-strong);
   }
   :is(.po, .model-opt).picking::before, .picking :is(.ck, .model-check) {
     animation: pick-change var(--motion-hover) var(--ease-out-expo);
@@ -1448,18 +1448,15 @@ select.picked { display: none !important; }
   background: transparent; color: inherit; text-align: left; font-size: 13px; cursor: pointer; outline: none;
   transition: background-color var(--motion-hover);
 }
-.po:hover, .po:focus-visible { background: var(--bg-2); }
+.po:hover, .po:focus-visible { background: var(--st-tint); }
 .po:focus-visible { outline: 2px solid var(--float-act, var(--attn)); outline-offset: -2px; }
 .po:disabled { opacity: .45; cursor: default; }
 .po .pl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .po .pl > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.po small { font-size: 11.5px; color: var(--fg-3); }
+.po small { font-size: 11.5px; font-weight: 400; color: var(--fg-3); }
 .po .ck { width: 16px; height: 16px; flex: none; stroke-width: 1.7; visibility: hidden; }
-.po.on { font-weight: 550; color: var(--float-act, var(--fg)); background: var(--float-on, color-mix(in srgb, var(--fg) 4%, transparent)); }
-.po.on:hover, .po.on:focus-visible { background: var(--float-on, var(--bg-2)); }
-.po.on:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent); }
-.po.on:focus-visible { outline-color: currentColor; }
-.po.on .ck { visibility: visible; }
+.po.on { font-weight: 600; background: var(--st-tint-strong); }
+.po.on .ck { color: var(--float-act); visibility: visible; }
 .pick-back {
   position: fixed; inset: 0; z-index: var(--z-picker-scrim);
   width: 100%; height: 100%; max-width: none; max-height: none;
