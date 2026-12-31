@@ -518,11 +518,18 @@ assert(pinned()==="s4,s7" && entered.length===1,"pin history without opening or 
 projUI.archived=[mk(11,"p1",{archived:true,status:"read"})];
 openMenu("f","");pick("archived");
 assert(order()==="s11" && pinned()==="s4,s7" && !btn("pin",K(11)) && btn("c",K(11)), "archived only with restore action");
-openMenu("f","");pick("");
+openMenu("f","");pick("confirm");
 clickTree("search","");
+search("   ");
+assert(tree.querySelector(".ps-note") && !tree.querySelector("calico-cat"), "a filter alone keeps the plain note");
+openMenu("f","");pick("");
 search("beta");
 assert(!order() && pinned()==="s4,s7" && tree.innerHTML.includes("没有匹配"), "empty search result");
+const cat = tree.querySelector('calico-cat[pose="search"]');
+search("beta 2");
+assert(cat && tree.querySelector("calico-cat") === cat, "typing another unmatched term keeps the same cat");
 search("alpha");
+assert(!tree.querySelector("calico-cat"), "matching sessions replace the search cat");
 assert(pinned()==="s4,s7" && !rowOf("inbox") && order().includes("s1"), "search matches project name and includes history");
 clickTree("clear","");
 

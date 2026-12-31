@@ -308,7 +308,12 @@
       list.forEach((p) => add(p.id, String(p.name || p.id), projIco(p)));
       add(PROJ_INBOX, tx("projects.inbox", "未归类"), `<span class="proj-ico">${PROJ_INBOX_SVG}</span>`);
     } else if (m.has("")) add("", projSide.scope ? projSideName(projSide.scope) : tx("side.sessions", "会话"));
-    if (!rows.length) rows.push(["_n", `<p class="ps-note">${esc(focused ? tx("projects.noMatch", "没有匹配的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]);
+    if (!rows.length) {
+      const note = esc(focused ? tx("projects.noMatch", "没有匹配的会话") : tx("projects.sideEmpty", "暂无会话"));
+      rows.push(["_n", st.q.trim()
+        ? `<div class="ps-no-match"><calico-cat pose="search"></calico-cat><p role="status">${note}</p></div>`
+        : `<p class="ps-note">${note}</p>`]);
+    }
     projPatch(tree, rows);
     const boxes = tree.querySelectorAll(".ps-kids");
     kids.forEach((k, i) => projSidePatch(boxes[i], k, motion));

@@ -8,6 +8,12 @@
   :is(.menu, .seg) button:enabled:active, .po:enabled:active { background-color: var(--st-tint-strong); }
   .toast-x::before { inset: -13px; }
   .side-full { padding-top: env(safe-area-inset-top); }
+  .ps-no-match p { font-size: 14px; }
+  .app.is-kb-open .ps-no-match { padding-top: 6px; }
+  .app.is-kb-open .ps-no-match calico-cat { width: 95px; }
+  .app.is-kb-open .ps-no-match p { margin-top: 6px; }
+  .app.is-kb-open .nc-body { padding-block: 10px; }
+  .app.is-kb-open .nc-main calico-cat { width: 86px; margin-bottom: 3px; }
   #global-pending {
     inset: auto 0 0; margin-inline: auto; width: 100vw; max-width: 460px; border-radius: 18px 18px 0 0;
     max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
@@ -125,6 +131,12 @@
   .session-pop > button, .session-rename .btn { min-height: 40px; }
   .session-pop-title .icon-btn { width: 40px; height: 40px; margin: -9px -8px -9px 0; }
   .ctx-parts > div, .ctx-parts summary { min-height: 40px; }
+}
+/* Short windows keep the compact layout from 10-project-cats.css. */
+@media (max-width: 760px) and (min-height: 581px) {
+  .nc-main calico-cat { width: clamp(132px, 40vw, 166px); margin-bottom: 10px; }
+  .ps-no-match { padding-top: clamp(24px, 9dvh, 96px); }
+  .ps-no-match calico-cat { width: 148px; }
 }
 /* A phone's composers: below 16px, iOS zooms the page in on focus. A frame or window as narrow on a computer keeps their own size. */
 @media (max-width: 760px) and (pointer: coarse) {
