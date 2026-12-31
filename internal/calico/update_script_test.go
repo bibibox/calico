@@ -3,9 +3,11 @@ package calico
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -296,6 +298,55 @@ func TestUpdateScriptFirstLaunch(t *testing.T) {
 	var x string
 	if err := db.QueryRow(`SELECT x FROM t`).Scan(&x); err != nil || x != "live" {
 		t.Fatalf("herd.db backup missing the live row: %q %v", x, err)
+	}
+}
+
+// Only this script's own backups are thinned out, and only once an update landed.
+func TestUpdateScriptKeepsNewestBackups(t *testing.T) {
+	e := newUpdateScriptEnvOn(t, false)
+	dir := filepath.Join(e.home, ".calico", "backups")
+	stamp := func(day int) string { return fmt.Sprintf("update-202001%02d-000000-0123456789ab-abcd_%03d", day, day) }
+	mine := []string{"lan-20200101-000000-x", "update-before-the-move", stamp(1) + "_keep"}
+	for day := 1; day <= 7; day++ {
+		mine = append(mine, stamp(day))
+	}
+	for _, name := range mine {
+		if err := os.MkdirAll(filepath.Join(dir, name, "data"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() (names []string) {
+		entries, _ := os.ReadDir(dir)
+		for _, en := range entries {
+			if en.IsDir() {
+				names = append(names, en.Name())
+			}
+		}
+		return names
+	}
+
+	crash := filepath.Join(e.state, "crash")
+	if err := os.WriteFile(crash, []byte(e.rev), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, ok := e.update(t); ok || len(left()) != len(mine)+1 {
+		t.Fatalf("a failed update must delete no backup, left %v:\n%s", left(), out)
+	}
+	if err := os.Remove(crash); err != nil {
+		t.Fatal(err)
+	}
+	out, _, ok := e.update(t)
+	if !ok {
+		t.Fatalf("update failed:\n%s", out)
+	}
+	got := left()
+	for _, name := range append(mine[:3:3], stamp(5), stamp(6), stamp(7)) {
+		if !slices.Contains(got, name) {
+			t.Errorf("%s is gone", name)
+		}
+	}
+	if len(got) != 3+5 { // three days, the failed update's and this one's
+		t.Errorf("left %v, want the newest five and what the script did not make:\n%s", got, out)
 	}
 }
 

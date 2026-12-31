@@ -21,7 +21,8 @@
 # must stay up (runs = 1) and pass /api/state and /api/version. Any failure after
 # the stop puts the old binary back, starts the service again and exits non-zero.
 # Data is never restored automatically, and the hub is never kickstarted or
-# signalled directly.
+# signalled directly. After a successful update only the newest 5 backups/update-*
+# stay (CALICO_KEEP_BACKUPS=<n> keeps n); a failed one deletes none.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 exec python3 -I -X utf8 - "$root" "$@" <<'PY'
@@ -63,6 +64,7 @@ DOMAIN = "gui/%d" % os.getuid()
 TARGET = DOMAIN + "/" + LABEL if MAC else LABEL
 NEVER = "(never exited)"
 START_TIMEOUT = 60
+KEEP_BACKUPS = os.environ.get("CALICO_KEEP_BACKUPS") or "5"
 # Not copied from the top of ~/.calico (herd.db gets an online SQLite copy);
 # sockets and FIFOs are skipped at any depth.
 SKIP_TOP = {"backups", "cache", "herd.db", "herd.db-wal", "herd.db-shm", "herd.db-journal"}
@@ -351,6 +353,20 @@ def backup(bdir, old_sha, conf_sha):
         raise Fail("herd.db 备份校验失败：%s" % check)
 
 
+def prune(bdir):
+    """Delete all but the newest KEEP_BACKUPS of this script's own backups; bdir, just made, always stays."""
+    made = re.compile(r"update-\d{8}-\d{6}-[0-9a-f]{12}-[a-z0-9_]{8}")  # as mkdtemp names them: a renamed one stays
+    old = sorted((e.name for e in os.scandir(BACKUPS) if made.fullmatch(e.name) and e.is_dir(follow_symlinks=False)
+                  and e.path != bdir), reverse=True)[int(KEEP_BACKUPS) - 1:]
+    failed = []
+    for name in old:
+        shutil.rmtree(os.path.join(BACKUPS, name), onerror=lambda f, path, exc: failed.append(path))
+    if old:
+        say("    只保留最近 %s 份备份，清理了 %d 份旧的" % (KEEP_BACKUPS, len(old)))
+    if failed:
+        say("!! 有 %d 个旧备份文件没删掉，例如 %s" % (len(failed), failed[0]), err=True)
+
+
 def stop():
     if not MAC:
         run("systemctl", "--user", "stop", LABEL, timeout=120)  # returns once stopped; TimeoutStopSec is 90 s
@@ -437,6 +453,8 @@ def main():
         raise Fail("用法：scripts/update.sh [<commit>]（默认 HEAD）")
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, interrupted)
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", KEEP_BACKUPS):
+        raise Fail("CALICO_KEEP_BACKUPS 应为正整数，现在是 " + KEEP_BACKUPS)
     if not os.path.isdir(DATA):
         raise Fail("找不到 " + DATA)
     os.makedirs(BACKUPS, 0o700, exist_ok=True)
@@ -480,6 +498,10 @@ def main():
     say("    %s：%s" % (MANAGER, evidence(info)))
     say("    健康检查：/api/state ok=true，/api/version = %s" % new_version)
     say("    备份：%s" % bdir)
+    try:
+        prune(bdir)
+    except OSError as e:  # the update itself is done
+        say("!! 清理旧备份失败：%s" % e, err=True)
 
 
 try:
