@@ -99,10 +99,9 @@ func TestTurnTools(t *testing.T) {
 		says       string
 	}{
 		{"update_plan", `{"advance":true}`, true, "there is none"},
-		{"update_plan", `{"items":[{"content":"Read","status":"in_progress"}],"scope":"first_task"}`, true, "intro"},
-		{"update_plan", `{"intro":"i","items":[{"content":"Read","status":"in_progress"}]}`, true, "scope"},
-		{"update_plan", `{"intro":"i","scope":"first_task","items":[{"content":"a","status":"in_progress"},{"content":"b","status":"in_progress"}]}`, true, "only one"},
-		{"update_plan", `{"intro":"i","scope":"first_task","items":[{"content":"Read","status":"in_progress"},{"content":"Build","status":"pending"},{"content":"Ship","status":"pending"}]}`, false, "0 of 3 steps done; now: Read. App actions wrap_up can offer: archive, new_session."},
+		{"update_plan", `{"items":[{"content":"Read","status":"in_progress"}]}`, true, "intro"},
+		{"update_plan", `{"intro":"i","items":[{"content":"a","status":"in_progress"},{"content":"b","status":"in_progress"}]}`, true, "only one"},
+		{"update_plan", `{"intro":"i","items":[{"content":"Read","status":"in_progress"},{"content":"Build","status":"pending"},{"content":"Ship","status":"pending"}]}`, false, "0 of 3 steps done; now: Read. App actions wrap_up can offer: archive, new_session."},
 		{"update_plan", `{"advance":true}`, false, "1 of 3 steps done; now: Build."},
 		{"update_plan", `{"done":[4]}`, true, "no step 4"},
 		{"update_plan", `{"done":[0]}`, true, "no step 0"},
@@ -149,6 +148,7 @@ func TestTurnToolsCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// scope: an older session's calls still say it
 	const plan, wrap = `{"intro":"i","scope":"first_task","items":[{"content":"Read","status":"in_progress"}]}`,
 		`{"recap":"r","ask":"Commit?","actions":[{"action":"commit"},{"label":"Not now"}]}`
 	tools := &turnTools{dir: sub}
@@ -237,7 +237,7 @@ func TestClaudeInitialTools(t *testing.T) {
 	home := t.TempDir()
 	s := &Server{home: home, dataDir: home, sup: &Super{bin: filepath.Join(home, "calico")}}
 	dir := must(os.MkdirTemp(home, claudeLaunchPrefix))
-	ctx, env := claudeToolsEnv(t.Context(), map[string]string{"KEEP": "1"}, must(s.claudeToolArgs(nil, true)), dir)
+	ctx, env := claudeToolsEnv(t.Context(), map[string]string{"KEEP": "1"}, must(s.claudeToolArgs(nil)), dir)
 	settings := func(ctx context.Context) string {
 		args := must(s.claudeSettingsArgs(ctx, nil, home, false))
 		return args[slices.Index(args, "--settings")+1]
@@ -252,17 +252,16 @@ func TestClaudeInitialTools(t *testing.T) {
 
 	t.Setenv(claudeToolDirEnv, dir)
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
-	toolCalls(t, []string{"turn"}, list)
-	toolCalls(t, []string{"session", "/unused"}, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	toolCalls(t, []string{"turn"}, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	synctest.Test(t, func(t *testing.T) {
 		go func() {
 			time.Sleep(250 * time.Millisecond)
-			toolCalls(t, []string{"session", "/unused"}, list)
+			toolCalls(t, []string{"turn"}, list)
 		}()
 		start := time.Now()
 		toolCalls(t, []string{"wait"})
 		if d := time.Since(start); d < 250*time.Millisecond || d >= time.Second {
-			t.Fatalf("waited %v for two tool lists", d)
+			t.Fatalf("waited %v for the tool list", d)
 		}
 	})
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -272,7 +271,7 @@ func TestClaudeInitialTools(t *testing.T) {
 		start := time.Now()
 		toolCalls(t, []string{"wait"})
 		if d := time.Since(start); d != time.Second {
-			t.Fatalf("waited %v without both tool lists", d)
+			t.Fatalf("waited %v without the tool list", d)
 		}
 	}
 	// A long trust dialog outlived the directory: wait without recreating it.
@@ -280,9 +279,8 @@ func TestClaudeInitialTools(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("expired launch directory recreated: %v", err)
 	}
-	// One server disabled: let the prompt through, with the one that listed.
+	// The server disabled: let the prompt through all the same.
 	t.Setenv(claudeToolDirEnv, must(os.MkdirTemp(home, claudeLaunchPrefix)))
-	toolCalls(t, []string{"turn"}, list)
 	synctest.Test(t, waitBudget)
 }
 
@@ -299,7 +297,6 @@ func TestClaudeToolArgs(t *testing.T) {
 				Servers map[string]struct {
 					Command string
 					Args    []string
-					Env     map[string]string
 				} `json:"mcpServers"`
 			}
 			switch {
@@ -311,11 +308,10 @@ func TestClaudeToolArgs(t *testing.T) {
 				}
 				for name, c := range cfg.Servers {
 					servers = append(servers, name)
-					if name == taskServer && (c.Args[2] != filepath.Join(dir, "asks.sock") || c.Env["HERDR_PANE_ID"] == "") || c.Command == "" || c.Args[0] != "_tools" {
+					if c.Command == "" || !slices.Equal(c.Args, []string{"_tools", "turn"}) {
 						t.Fatalf("%s: %+v", name, c)
 					}
 				}
-				slices.Sort(servers)
 			case flag == "--allowedTools":
 				allowed = v
 			case flag == "--append-system-prompt-file":
@@ -332,60 +328,54 @@ func TestClaudeToolArgs(t *testing.T) {
 			t.Fatalf("%s holds %q, want %q", file, got, want)
 		}
 	}
-	args := must(s.claudeToolArgs([]string{"--session-id", "x"}, true))
+	args := must(s.claudeToolArgs([]string{"--session-id", "x"}))
 	line := strings.Join(args, " ")
 	servers, allowed, file := read(args)
-	if !slices.Equal(servers, []string{taskServer, turnServer}) || strings.Contains(line, "\n") || len(line) > 2900 ||
-		allowed != "mcp__ccd_turn__update_plan,mcp__ccd_turn__wrap_up,mcp__ccd_session__start_session,mcp__ccd_session__dismiss_task" {
+	if !slices.Equal(servers, []string{turnServer}) || strings.Contains(line, "\n") || len(line) > 2900 ||
+		allowed != "mcp__ccd_turn__update_plan,mcp__ccd_turn__wrap_up" {
 		t.Fatalf("%d bytes: %q", len(line), args)
 	}
-	servers, allowed, turnFile := read(must(s.claudeToolArgs(nil, false, "my-claude", "--verbose")))
-	if !slices.Equal(servers, []string{turnServer}) || strings.Contains(allowed, taskServer) {
-		t.Fatalf("a wrapper's: %q %q", servers, allowed)
+	if !strings.Contains(claudeTurnPrompt, planTool) || strings.Contains(claudeTurnPrompt, taskServer) {
+		t.Fatal("the prompt must refer only to tools the launch brings")
 	}
-	if !strings.Contains(claudeTurnPrompt, planTool) || strings.Contains(claudeTurnPrompt, taskServer) ||
-		!strings.Contains(claudeTaskPrompt, "mcp__"+taskServer+"__start_session") {
-		t.Fatal("each prompt must refer only to tools available for its launch")
-	}
-	holds(turnFile, claudeTurnPrompt)
-	holds(file, claudeTurnPrompt+claudeTaskPrompt) // the wrapper's left it alone
+	holds(file, claudeTurnPrompt)
 	t.Chdir(dir)
 	s.dataDir = "."
-	if _, _, got := read(must(s.claudeToolArgs(nil, false))); got != turnFile {
-		t.Errorf("from a relative data directory: %q, want %q", got, turnFile)
+	if _, _, got := read(must(s.claudeToolArgs(nil))); got != file {
+		t.Errorf("from a relative data directory: %q, want %q", got, file)
 	}
 	s.dataDir = dir
 
 	was := must(os.Stat(file))
-	must(s.claudeToolArgs(nil, true))
+	must(s.claudeToolArgs(nil))
 	if !os.SameFile(was, must(os.Stat(file))) {
 		t.Error("the same prompt was written again")
 	}
 	if err := os.WriteFile(file, []byte("an older one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	must(s.claudeToolArgs(nil, true))
-	holds(file, claudeTurnPrompt+claudeTaskPrompt)
+	must(s.claudeToolArgs(nil))
+	holds(file, claudeTurnPrompt)
 	s.dataDir = file
-	if got, err := s.claudeToolArgs(nil, true); err == nil || got != nil {
+	if got, err := s.claudeToolArgs(nil); err == nil || got != nil {
 		t.Errorf("with no place for the file: %q %v", got, err)
 	}
 	s.dataDir = dir
 
 	for _, got := range [][]string{
-		must(s.claudeToolArgs(nil, true, "env", "-S", `claude --append-system-prompt "Be brief"`)),
-		must(s.claudeToolArgs([]string{"--append-system-prompt-file=mine.md"}, true)),
+		must(s.claudeToolArgs(nil, "env", "-S", `claude --append-system-prompt "Be brief"`)),
+		must(s.claudeToolArgs([]string{"--append-system-prompt-file=mine.md"})),
 	} {
-		if servers, _, file := read(got); len(servers) != 2 || file != "" {
+		if servers, _, file := read(got); len(servers) != 1 || file != "" {
 			t.Errorf("over a prompt of its own: %q", got)
 		}
 	}
 	s.recordForkOrigin("claude", paneRigNative, "", &ForkOrigin{Kind: "claude", Session: "src", Side: "why?"})
 	for why, got := range map[string][]string{
-		"its own settings": must(s.claudeToolArgs([]string{"--settings", "team.json"}, true)),
-		"a wrapper's":      must(s.claudeToolArgs(nil, true, "claude", "--settings=team.json")),
-		"a side chat":      must(s.claudeToolArgs([]string{"--resume", paneRigNative}, true)),
-		"a node's":         must((&Server{node: true, home: dir, dataDir: dir}).claudeToolArgs(nil, true)),
+		"its own settings": must(s.claudeToolArgs([]string{"--settings", "team.json"})),
+		"a wrapper's":      must(s.claudeToolArgs(nil, "claude", "--settings=team.json")),
+		"a side chat":      must(s.claudeToolArgs([]string{"--resume", paneRigNative})),
+		"a node's":         must((&Server{node: true, home: dir, dataDir: dir}).claudeToolArgs(nil)),
 	} {
 		if got != nil {
 			t.Errorf("%s: %q", why, got)

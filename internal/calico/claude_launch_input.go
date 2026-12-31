@@ -35,7 +35,7 @@ func (s *Server) nativeClaudeLaunch(ctx context.Context, args []string, cwd stri
 	var tools []string
 	var err error
 	if born { // a personal session: no router, worker or takeover
-		if tools, err = s.claudeToolArgs(args, true); err != nil {
+		if tools, err = s.claudeToolArgs(args); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -97,7 +97,7 @@ func (in *claudeLaunchInput) close() {
 	}
 	in.reader.Close()
 	in.writer.Close()
-	// SessionStart still needs the directory to meet the two MCP servers.
+	// SessionStart still needs the directory to meet the MCP server.
 	// It removes it; cover a startup that never reaches the hook too.
 	time.AfterFunc(time.Minute, func() { os.RemoveAll(in.dir) })
 }

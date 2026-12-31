@@ -2188,8 +2188,8 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 			if herdrKind == "claude" { // a wrapper hands Claude Code its args: Calico's settings (claudeSettingsArgs) go along
 				own := append([]string{ov.Command}, ov.Args...)
 				var tools []string
-				if anchor.born { // no session is started from a wrapper's (forkSource)
-					if tools, err = s.claudeToolArgs(args, false, own...); err != nil {
+				if anchor.born {
+					if tools, err = s.claudeToolArgs(args, own...); err != nil {
 						return "", "", false, err
 					}
 				}

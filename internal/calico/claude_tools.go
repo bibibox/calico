@@ -31,11 +31,12 @@ import (
 //	                              session's log, a refused call never.
 //	calico _tools session <sock>  start_session, dismiss_task: work for a session
 //	                              of its own, kept by the Hub (session_tasks.go),
-//	                              which starts one on the human's click alone.
+//	                              which starts one on the human's click alone. No
+//	                              launch brings them any more: they serve the
+//	                              sessions started while one did.
 //
 // They go by the app's names: a log reads the same whichever of the two wrote
-// it, and a session taken from one to the other finds the tools it knows. None
-// of them writes or sends anything by itself, nor runs more than a read-only
+// it. None of them writes or sends anything by itself, nor runs more than a read-only
 // git status (canCommit), so they need no leave.
 
 const (
@@ -66,28 +67,22 @@ const (
 // button here, and none is made up.
 var wrapApps = []string{"archive", "new_session", commitApp}
 
-// A shell can truncate input past 4 KB. Pass the prompts by file, including
-// the separate-session rules only when the session tools are available.
-var (
-	//go:embed claude_turn.md
-	claudeTurnPrompt string
+// A shell can truncate input past 4 KB. Pass the prompt by file.
+//
+//go:embed claude_turn.md
+var claudeTurnPrompt string
 
-	//go:embed claude_task.md
-	claudeTaskPrompt string
-)
-
-// Keep the core choice in the MCP instructions too. A launch with its own
-// appended prompt gets the tools without our prompt files.
+// claudeTaskAbout is what the session tools' server says of them.
 const claudeTaskAbout = "Quick things (a question, a read, one edit, a handful of tool calls) stay here. So do a correction, the next iteration, acting on what you just suggested, and testing, checking, reviewing or demoing what you built. When unsure, it is a continuation. " +
 	"Unrelated work the user named in their latest message, or work they asked you to suggest or split off, opens with start_session (offer, title only, alone in its message). Use user_asked when they told you to start it in its own session. " +
 	"Look for a follow-up before each wrap-up, but most turns leave none. A piece you left or could not verify is still this task. Finish or check it now, or name it in the recap. " +
 	"One piece of work that acts on what this session just found stays here while this session has nothing else in flight (no unfinished change or open PR for other work). Ask with wrap_up. When unsure, a brief that would mostly retell what you found here means the work stays here. " +
 	"A follow-up of real value that stands on its own gets a start_session card (own_initiative, complete brief), even after a question. After ExitPlanMode, independent steps of an accepted plan may also get cards as described in the session instructions. Three per turn at most, at most three open, none twice. Withdraw one gone stale with dismiss_task. Nothing starts before the user clicks. Calico brings no report back."
 
-// claudeToolArgs adds the turn tools and, for native launches, the session
-// tools. Respect settings and appended prompts in both the wrapper's fixed
-// command and the launch arguments. Use '=' so flags consume one argument.
-func (s *Server) claudeToolArgs(args []string, tasks bool, fixed ...string) ([]string, error) {
+// claudeToolArgs adds the turn tools. Respect settings and appended prompts in
+// both the wrapper's fixed command and the launch arguments. Use '=' so flags
+// consume one argument.
+func (s *Server) claudeToolArgs(args []string, fixed ...string) ([]string, error) {
 	all := append(slices.Clone(unwrapEnvArgv(fixed)), args...)
 	brings := func(flags ...string) bool {
 		return slices.ContainsFunc(all, func(a string) bool {
@@ -101,22 +96,13 @@ func (s *Server) claudeToolArgs(args []string, tasks bool, fixed ...string) ([]s
 	if i := slices.Index(args, "--resume"); i >= 0 && i+1 < len(args) && s.sideChatOrigin("claude", args[i+1], "") != nil {
 		return nil, nil // a side chat only answers
 	}
-	server := func(args ...string) map[string]any {
-		return map[string]any{"type": "stdio", "command": s.calicoBinFor(""), "args": append([]string{"_tools"}, args...)}
+	flags := []string{
+		"--mcp-config=" + string(jsonNoEscape(map[string]any{"mcpServers": map[string]any{turnServer: map[string]any{
+			"type": "stdio", "command": s.calicoBinFor(""), "args": []string{"_tools", "turn"}}}})),
+		"--allowedTools=" + planTool + ",mcp__" + turnServer + "__wrap_up",
 	}
-	servers := map[string]any{turnServer: server("turn")}
-	allowed := []string{planTool, "mcp__" + turnServer + "__wrap_up"}
-	file, prompt := "turn.md", claudeTurnPrompt
-	if tasks {
-		own := server("session", s.claudeAskSock())
-		own["env"] = map[string]string{"HERDR_PANE_ID": "${HERDR_PANE_ID:-}"} // the pane is made after these flags
-		servers[taskServer] = own
-		allowed = append(allowed, "mcp__"+taskServer+"__start_session", "mcp__"+taskServer+"__dismiss_task")
-		file, prompt = "turn-task.md", claudeTurnPrompt+claudeTaskPrompt
-	}
-	flags := []string{"--mcp-config=" + string(jsonNoEscape(map[string]any{"mcpServers": servers})), "--allowedTools=" + strings.Join(allowed, ",")}
 	if !brings("--append-system-prompt", "--append-system-prompt-file") {
-		path, err := s.claudePromptFile(file, prompt)
+		path, err := s.claudePromptFile("turn.md", claudeTurnPrompt)
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +139,6 @@ func toolArgs(raw json.RawMessage, v any) bool {
 // planCall is an update_plan call: a whole new list, or a change to the one kept.
 type planCall struct {
 	Intro   string     `json:"intro"`
-	Scope   string     `json:"scope"`
 	Items   []planStep `json:"items"`
 	Advance bool       `json:"advance"`
 	Done    []float64  `json:"done"`  // from 1
@@ -209,9 +194,9 @@ func (c planCall) check(was []planStep) error {
 	if c.Items == nil {
 		switch {
 		case !c.Advance && len(c.Done) == 0 && c.Start == 0:
-			return errors.New("Task list not changed: send intro, scope and items, or advance, or done and start.")
+			return errors.New("Task list not changed: send intro and items, or advance, or done and start.")
 		case len(was) == 0:
-			return errors.New("Task list not changed: there is none in this run yet. Send intro, scope and items first.")
+			return errors.New("Task list not changed: there is none in this run yet. Send intro and items first.")
 		case c.Advance && (len(c.Done) > 0 || c.Start != 0):
 			return errors.New("Task list not changed: advance goes alone; use done and start for steps out of order.")
 		}
@@ -234,9 +219,6 @@ func (c planCall) check(was []planStep) error {
 	}
 	if strings.TrimSpace(c.Intro) == "" {
 		return errors.New("Task list not changed: items needs intro, one short sentence on what you are about to do.")
-	}
-	if !slices.Contains([]string{"first_task", "continuation", "new_task"}, c.Scope) {
-		return errors.New(`Task list not changed: items needs scope: "first_task", "continuation" or "new_task".`)
 	}
 	active := 0
 	for i, it := range c.Items {
@@ -325,7 +307,7 @@ func (c wrapCall) check(canCommit func() bool) error {
 type toolCall func(ctx context.Context, name string, args json.RawMessage) (string, error)
 
 // A prompt on stdin can beat MCP discovery. Only a launch with that prompt
-// and both Calico servers gets the wait hook. The private directory already
+// and Calico's server gets the wait hook. The private directory already
 // holding its input keeps concurrent starts (even of the same cwd) apart.
 type waitClaudeToolsKey struct{}
 
@@ -349,24 +331,23 @@ func claudeToolDir() string {
 	return ""
 }
 
-// SessionStart runs concurrently with MCP startup. Each server marks its
-// tools/list reply. Bound the wait in case the user disabled either server.
+// SessionStart runs concurrently with MCP startup. The server marks its
+// tools/list reply. Bound the wait in case the user disabled it.
 func waitClaudeTools() {
 	const budget = time.Second
 	dir := claudeToolDir()
 	if dir == "" {
 		// A folder trust dialog can outlast the launch directory. Give
-		// discovery its full budget when its replies can't be observed.
+		// discovery its full budget when its reply can't be observed.
 		time.Sleep(budget)
 		return
 	}
-	turn, task := filepath.Join(dir, turnServer), filepath.Join(dir, taskServer)
+	turn := filepath.Join(dir, turnServer)
 	defer syscall.Rmdir(dir) // empty directories only, never a file
 	defer syscall.Rmdir(turn)
-	defer syscall.Rmdir(task)
 	for until := time.Now().Add(budget); time.Now().Before(until); {
-		if isDir(turn) && isDir(task) {
-			// Claude batches changes to its tool list after reading the replies.
+		if isDir(turn) {
+			// Claude batches changes to its tool list after reading the reply.
 			time.Sleep(60 * time.Millisecond)
 			return
 		}
@@ -598,17 +579,16 @@ func serveTools(in io.Reader, out io.Writer, name, about string, tools json.RawM
 // not behind a tool search. Claude Code cuts a description at 2 KB.
 var turnToolDefs = json.RawMessage(`[
 {"name":"update_plan",
- "description":"Keep the task list the app shows under your latest message while you work. Every request that edits files or runs more than one command gets one (implement-and-test, investigate-then-fix, anything the user listed); only a single-command answer or pure conversation does not.\n\nNever spend a message on this tool alone: send it IN THE SAME MESSAGE as another tool call (in parallel), so it costs no extra round trip.\n- First call: with the VERY FIRST tool call of the turn, even one that only reads or lists files: {\"intro\": \"...\", \"scope\": \"...\", \"items\": [...]}, the whole plan in order, short imperative phrases (at most ~7 words, no numbering), the step you are starting \"in_progress\", the rest \"pending\". If you must look around first, make \"Look at how X is set up\" step one and refine the list once you know.\n- Next step: {\"advance\": true} alongside the call that begins it (completes the in_progress step, starts the next pending one); wrap_up checks off the last step.\n- Out of order: {\"done\": [2], \"start\": 4} (1-based).\n- Plan changed, including right after the user interrupts or sends a new instruction mid-task: intro, scope and {\"items\": [...]} again, the new whole list, so the pinned list never shows an abandoned plan.\n- Every {\"items\"} call says in \"scope\" what this request is to the session: \"first_task\" (nothing finished here yet); after that, \"new_task\" (unrelated work: it builds on nothing done, found or decided here) or \"continuation\" (everything else: anything a few tool calls settle, the next iteration, acting on what you just investigated or suggested, even if that work gets its own commit or PR; when unsure, this one).\nKeep exactly one step in_progress while working and none when everything is done. Do not also write the plan as a numbered list in your message: the pinned list is the plan.",
+ "description":"Keep the task list the app shows under your latest message while you work. Every request that takes two or more steps gets one (implement-and-test, investigate-then-fix, anything the user listed); a one-step request or pure conversation does not.\n\nNever spend a message on this tool alone: send it IN THE SAME MESSAGE as another tool call (in parallel), so it costs no extra round trip.\n- First call: with the VERY FIRST tool call of the turn, even one that only reads or lists files: {\"intro\": \"...\", \"items\": [...]}, the whole plan in order, short imperative phrases (at most ~7 words, no numbering), the step you are starting \"in_progress\", the rest \"pending\". If you must look around first, make \"Look at how X is set up\" step one and refine the list once you know.\n- Next step: {\"advance\": true} alongside the call that begins it (completes the in_progress step, starts the next pending one); wrap_up checks off the last step.\n- Out of order: {\"done\": [2], \"start\": 4} (1-based).\n- Plan changed, including right after the user interrupts or sends a new instruction mid-task: intro and {\"items\": [...]} again, the new whole list, so the pinned list never shows an abandoned plan.\nKeep exactly one step in_progress while working and none when everything is done. Do not also write the plan as a numbered list in your message: the pinned list is the plan.",
  "inputSchema":{"type":"object","additionalProperties":false,"properties":{
   "intro":{"type":"string","description":"Required with items: one short sentence telling the user what you are about to do. The app shows it above the list."},
-  "scope":{"type":"string","enum":["first_task","continuation","new_task"],"description":"Required with items: \"first_task\", \"continuation\" or \"new_task\" (see the tool description). Omit on advance / done / start updates."},
   "items":{"type":"array","minItems":1,"maxItems":12,"description":"The whole plan, in order (1–12 steps); replaces the previous list.","items":{"type":"object","additionalProperties":false,"required":["content","status"],"properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}}}},
   "advance":{"type":"boolean"},
   "done":{"type":"array","items":{"type":"number"},"description":"Steps now completed, counted from 1."},
   "start":{"type":"number","description":"The step now in progress, counted from 1."}}},
  "annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true}},
 {"name":"wrap_up",
- "description":"Fill the \"next step\" box the app shows at the end of your turn: a two-or-three-sentence recap and, when this turn leaves the user a decision to make or a step to take, one question and buttons that answer it; a turn with nothing pending ends with the recap alone, and the app then draws no box. Call it once in EVERY turn in which you kept a task list, changed files, ran commands, or completed multi-step work: when this turn's work is done, before any closing message (it also checks off the task list; no closing update_plan is needed). Skip it for short answers, pure conversation, or a brief read-and-explain turn — a reply that names a follow-up is not brief: ask or propose it, and call this.\n\nYour closing message is ordinary text right after this call, the last thing you say this turn: your answer to the user in full, which the recap never replaces. Never write it before this call, where it can reach the user cut to a short summary. The result says whether the box shows your question: ask in the message only a question it does not show.\n\nFields (write recap last) — ask and recap are said to the user, in the second person; a reply button's label is the user's words back to you:\n- ask (with actions, only when the next move is the user's call — a choice of approach, a go-ahead to fix, commit, push, post or send, an approval): just that ONE decision in one short sentence, never two joined by \"and\" (\"Which fix first?\"), with no reason or recommendation and without listing the options the buttons give: your pick, actions[0], is drawn as the primary button. At most 100 characters.\n- recap: what is now true or changed, then where it stands, including what is not done or not verified (for example: nothing committed, or not checked in the app). Two or three short sentences, about 40 words / 300 characters, in the project's own words. No recommendation here.\nEvery field is a top-level parameter holding plain prose (actions: a JSON array); none contains markup or another field.",
+ "description":"Fill the \"next step\" box the app shows at the end of your turn: a two-or-three-sentence recap and, when this turn leaves the user a decision to make or a step to take, one question and buttons that answer it; a turn with nothing pending ends with the recap alone, and the app then draws no box. Call it once in EVERY turn in which you kept a task list, changed files, ran commands, or completed multi-step work: when this turn's work is done, before any closing message (it also checks off the task list; no closing update_plan is needed). Skip it for short answers, pure conversation, or a brief read-and-explain turn — a reply that names a follow-up is not brief: ask about it, and call this.\n\nYour closing message is ordinary text right after this call, the last thing you say this turn: your answer to the user in full, which the recap never replaces. Never write it before this call, where it can reach the user cut to a short summary. The result says whether the box shows your question: ask in the message only a question it does not show.\n\nFields (write recap last) — ask and recap are said to the user, in the second person; a reply button's label is the user's words back to you:\n- ask (with actions, only when the next move is the user's call — a choice of approach, a go-ahead to fix, commit, push, post or send, an approval): just that ONE decision in one short sentence, never two joined by \"and\" (\"Which fix first?\"), with no reason or recommendation and without listing the options the buttons give: your pick, actions[0], is drawn as the primary button. At most 100 characters.\n- recap: what is now true or changed, then where it stands, including what is not done or not verified (for example: nothing committed, or not checked in the app). Two or three short sentences, about 40 words / 300 characters, in the project's own words. No recommendation here.\nEvery field is a top-level parameter holding plain prose (actions: a JSON array); none contains markup or another field.",
  "inputSchema":{"type":"object","additionalProperties":false,"required":["recap"],"properties":{
   "ask":{"type":"string","description":"The one question (≤100 chars) when the next move is the user's call — a choice, a go-ahead (to act here on what this turn found, say), an approval: the decision alone, with no reason or recommendation and without listing the options the buttons give (actions[0] is your pick). Like the recap, never point at anything else in the conversation. Omit it, and actions, when nothing waits on the user."},
   "blocked":{"type":"boolean","description":"true when your work stops here until the user answers (the app marks the session as waiting on them); omit when the answer can wait."},
