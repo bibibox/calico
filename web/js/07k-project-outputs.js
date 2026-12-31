@@ -60,7 +60,7 @@
   function poWhere(x, ms) {
     if (x.url) { try { return new URL(x.url).host; } catch { return x.url; } }
     const m = projMachineOf(ms, x.machine);
-    return !m.id ? tx("projects.dirLocal", "本机") : m.online ? m.name : tx("projects.outOffline", "{name} · 离线", { name: m.name });
+    return !m.id ? tx("projects.dirLocal", "Hub") : m.online ? m.name : tx("projects.outOffline", "{name} · 离线", { name: m.name });
   }
   const poTip = (x, ms) => poName(x) + "\n" + (x.url || poWhere(x, ms) + " · " + x.path);
   // A file's numbered name as the hub's artifactVersionRe reads it (spec-v2.md): [its computer, directory, name up to

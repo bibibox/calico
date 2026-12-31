@@ -1121,25 +1121,24 @@
       <button type="button" class="icon-btn" id="proj-close" data-i18n-title="common.closeEsc" data-i18n-aria="common.close" title="关闭 (Esc)" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <div class="sheet-body">
-      <div class="field">
-        <label for="proj-name" data-i18n="projects.name">名称</label>
-        <input id="proj-name" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-placeholder="projects.namePh" placeholder="例如：家庭账本" aria-describedby="proj-error">
-      </div>
-      <div class="field">
-        <label for="proj-desc"><span data-i18n="projects.desc">简介</span> <span class="muted" data-i18n="common.optional">可选</span></label>
-        <input id="proj-desc" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="projects.descPh" placeholder="一句话说明这个项目" aria-describedby="proj-error">
-      </div>
-      <div class="field proj-dirs">
-        <label for="proj-dir-path"><span data-i18n="projects.dirs">工作目录</span> <span class="muted" data-i18n="common.optional">可选</span></label>
+      <div class="field proj-dirs" id="proj-dirs-field" role="group" aria-labelledby="proj-dirs-label">
+        <span class="lbl" id="proj-dirs-label"><span data-i18n="projects.dirs">工作目录</span> <span class="muted" data-i18n="common.optional">可选</span></span>
         <div class="proj-dirs-ctl">
           <ul class="proj-dir-list" id="proj-dir-list" data-i18n-aria="projects.dirs" aria-label="工作目录" hidden></ul>
-          <div class="proj-dir-add">
-            <select id="proj-dir-machine" data-i18n-aria="projects.dirMachine" aria-label="电脑"></select>
-            <input id="proj-dir-path" class="mono" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="projects.dirPathPhNew" placeholder="留空则不关联目录" aria-describedby="proj-dir-hint proj-error">
-            <button type="button" class="btn" id="proj-dir-add" data-i18n="projects.dirAdd" hidden>添加</button>
-          </div>
-          <p class="proj-dir-hint" id="proj-dir-hint" aria-live="polite"></p>
+          <button type="button" class="btn" id="proj-dir-open" aria-expanded="false" data-i18n="projects.dirPick">选择工作目录</button>
+          <div id="proj-dir-pick"></div>
         </div>
+      </div>
+      <div class="field">
+        <label for="proj-name" data-i18n="projects.name">名称</label>
+        <div>
+          <input id="proj-name" autocomplete="off" spellcheck="false" enterkeyhint="done" data-i18n-placeholder="projects.namePh" placeholder="例如：家庭账本" aria-describedby="proj-name-auto proj-error">
+          <p class="proj-dir-hint" id="proj-name-auto" data-i18n="projects.nameAuto" hidden>取自目录名，可以改</p>
+        </div>
+      </div>
+      <div class="field" id="proj-desc-field">
+        <label for="proj-desc"><span data-i18n="projects.desc">简介</span> <span class="muted" data-i18n="common.optional">可选</span></label>
+        <input id="proj-desc" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="projects.descPh" placeholder="一句话说明这个项目" aria-describedby="proj-error">
       </div>
       <p class="form-error" id="proj-error" role="alert"></p>
     </div>

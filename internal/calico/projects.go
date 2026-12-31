@@ -28,7 +28,7 @@ import (
 // and listing reads SQLite alone.
 
 const (
-	maxHubProjectNameRunes        = 16
+	maxHubProjectNameRunes        = 32 // a repository's name fits
 	maxHubProjectDescriptionRunes = 60
 	maxHubProjectDirectories      = 50
 )

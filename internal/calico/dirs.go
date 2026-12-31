@@ -48,6 +48,7 @@ type DirListResponse struct {
 	Hidden        bool          `json:"hidden,omitempty"`
 	Dirs          []string      `json:"dirs"`
 	Recent        []DirShortcut `json:"recent"`
+	Repos         []DirRepo     `json:"repos,omitempty"` // only when asked for (repos=1); an older node leaves it out
 	Note          string        `json:"note,omitempty"`
 }
 
@@ -58,22 +59,18 @@ func (s *Server) listDirs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	rawPath := q.Get("path")
 	showHidden := q.Get("hidden") == "1" || strings.EqualFold(q.Get("hidden"), "true")
+	repos := q.Get("repos") == "1"
 
-	if s.node {
-		resp := s.readLocalDirs(r.Context(), rawPath, showHidden)
-		writeJSON(w, 200, resp)
-		return
+	if !s.node {
+		if machine := s.resolveDirMachine(strings.TrimSpace(q.Get("machine"))); machine != "" {
+			writeJSON(w, 200, s.readRemoteDirs(r.Context(), machine, rawPath, showHidden, repos))
+			return
+		}
 	}
-
-	rawMachine := strings.TrimSpace(q.Get("machine"))
-	machine := s.resolveDirMachine(rawMachine)
-	if machine == "" {
-		resp := s.readLocalDirs(r.Context(), rawPath, showHidden)
-		writeJSON(w, 200, resp)
-		return
+	resp := s.readLocalDirs(r.Context(), rawPath, showHidden)
+	if repos {
+		resp.Repos = findGitRepos(r.Context(), s.home, s.projectDirNamer())
 	}
-
-	resp := s.readRemoteDirs(r.Context(), machine, rawPath, showHidden)
 	writeJSON(w, 200, resp)
 }
 
@@ -399,7 +396,7 @@ func localDirShortcuts(home string) []DirShortcut {
 	return out
 }
 
-func (s *Server) readRemoteDirs(ctx context.Context, machine, rawPath string, showHidden bool) DirListResponse {
+func (s *Server) readRemoteDirs(ctx context.Context, machine, rawPath string, showHidden, repos bool) DirListResponse {
 	var mHome string
 	if s.herdr != nil {
 		for _, m := range s.herdr.Machines() {
@@ -460,6 +457,9 @@ func (s *Server) readRemoteDirs(ctx context.Context, machine, rawPath string, sh
 	q.Set("path", rawPath)
 	if showHidden {
 		q.Set("hidden", "1")
+	}
+	if repos {
+		q.Set("repos", "1")
 	}
 	req, err := http.NewRequestWithContext(rctx, http.MethodGet, "http://node/api/dirs?"+q.Encode(), nil)
 	if err != nil {

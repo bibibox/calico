@@ -1875,8 +1875,12 @@
   }).observe(document.body, { childList: true, subtree: true });
   $$("select").forEach(enhance);
 
-  // ───────────────────────────── directory picker (unified pick + free typing)
+  // ───────────────────────────── directory picker
+  // One picker for every directory field. It opens on the computer's Git repositories, found by name; a typed path
+  // lists what is there instead, and "browse" walks the folders. It drops below its field, is a sheet on a phone, or
+  // stands in a form (inlineDirPick). One searches in the picker's own box: a field holds nothing but folders.
   const DIR_FOLDER_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5a2 2 0 0 1 2-2h4.2l2 2h6.8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>';
+  const DIR_REPO_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4.5-11 2.5-11 7"/></svg>';
   const DIR_CHEV_SVG = '<svg class="dp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg>';
   const dirBack = document.createElement("div");
   dirBack.className = "dir-back"; dirBack.hidden = true;
@@ -1895,25 +1899,23 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </header>
-    <div class="dp-sheet-input">
-      <input type="text" id="dp-sheet-input" class="mono" data-i18n-placeholder="set.cwdPh" placeholder="${esc(tx("set.cwdPh", "~ 或输入任意目录路径"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-        </div>
-        <div class="dp-sec" id="dp-recent-sec" hidden>
-          <div class="dp-sec-h" data-i18n="dir.recent">${esc(tx("dir.recent", "常用 / 最近"))}</div>
-      <div class="dp-recent" id="dp-recent"></div>
-    </div>
-    <div class="dp-nav">
-      <button type="button" class="dp-nav-btn" id="dp-up" data-i18n-title="dir.up" data-i18n-aria="dir.up" title="${esc(tx("dir.up", "上一级"))}" aria-label="${esc(tx("dir.up", "上一级"))}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18V6M7 11l5-5 5 5"/></svg>
-      </button>
+    <div class="dp-pcs" id="dp-pcs" role="group" data-i18n-aria="projects.dirMachine" aria-label="${esc(tx("projects.dirMachine", "电脑"))}" hidden></div>
+    <label class="dp-find">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="text" id="dp-find" role="combobox" aria-expanded="true" aria-controls="dp-list" data-i18n-aria="dir.findPh" aria-label="${esc(tx("dir.findPh", "搜索仓库，或粘贴路径"))}" data-i18n-placeholder="dir.findPh" placeholder="${esc(tx("dir.findPh", "搜索仓库，或粘贴路径"))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <div class="dp-sub" id="dp-sub" aria-live="polite"></div>
+    <div class="dp-nav" id="dp-nav" hidden>
+      <button type="button" class="dp-nav-btn" id="dp-repos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg><span data-i18n="dir.repos">${esc(tx("dir.repos", "仓库"))}</span></button>
       <div class="dp-crumbs" id="dp-crumbs" data-i18n-aria="dir.crumbsAria" aria-label="${esc(tx("dir.crumbsAria", "当前路径"))}"></div>
       <button type="button" class="dp-nav-btn" id="dp-hidden-btn" data-i18n-title="dir.hiddenTitle" title="${esc(tx("dir.hiddenTitle", "显示以 . 开头的隐藏目录"))}" aria-pressed="false">.*</button>
     </div>
     <div class="dp-body" id="dp-body"></div>
     <div class="dp-note" id="dp-note" hidden></div>
     <footer class="dp-foot">
-      <span class="dp-cur" id="dp-cur">~</span>
-      <button type="button" class="btn primary small dp-use" id="dp-use" data-i18n="dir.useCur">${esc(tx("dir.useCur", "选定当前目录"))}</button>
+      <span class="dp-cur" id="dp-cur"></span>
+      <button type="button" class="btn small" id="dp-browse" data-i18n="dir.browse">${esc(tx("dir.browse", "浏览其他目录"))}</button>
+      <button type="button" class="btn primary small dp-use" id="dp-use" hidden></button>
     </footer>`;
   document.body.append(dirBack, dirPop);
 
@@ -1941,6 +1943,7 @@
     if (!b || b === "/") return "/" + name;
     return b.replace(/\/+$/, "") + "/" + name;
   }
+  const dirName = (p) => String(p || "").replace(/\/+$/, "").split("/").pop() || p;
   function buildDirBreadcrumbs(displayPath, fullPath, home) {
     const disp = String(displayPath || fullPath || "~").trim() || "~";
     const out = [];
@@ -1968,8 +1971,14 @@
     return out;
   }
 
-  let dirCtx = null; // { input, btn, wrap, opts, machine, showHidden, reqSeq, data, hiIndex, debounce, loadTimer }
-  const dpSheetInput = $("#dp-sheet-input", dirPop);
+  // { input, btn, wrap, opts, machine; mode: "repos", "path" (one typed) or "browse"; repos: the repositories' answer,
+  //   trees: each tree's path to its repository; data: the last folder listed, stale while a newer one is asked for,
+  //   enter: Enter pressed meanwhile; hi: the highlighted row; more: linked repositories unfolded; slow: say it is
+  //   reading; keepTop: one render keeps the list's scroll; showHidden, reqSeq, debounce, loadTimer }
+  let dirCtx = null;
+  const dpFind = $("#dp-find", dirPop);
+  const dirIsPath = (s) => /^(\/|~(\/|$))/.test(s);
+  const dirQuery = () => dpFind.value.trim();
 
   function clearDirDesktopStyles() {
     clearPopoverAnchorStyles(dirPop, ["width", "left", "right", "top", "bottom", "max-height"]);
@@ -1977,8 +1986,20 @@
 
   function positionDirPop() {
     if (!dirCtx || dirPop.hidden) return;
-    const sheetMode = narrow();
+    const sheetMode = narrow(), inline = !!dirCtx.opts.inline && !sheetMode;
     dirPop.classList.toggle("sheet", sheetMode);
+    dirPop.classList.toggle("inline", inline);
+    dirPop.setAttribute("role", inline ? "group" : "dialog");
+    if (inline) {
+      if (dirPop.parentNode === dirCtx.wrap) return;
+      syncOverlayLayer(dirPop, dirBack, { showPop: false, showBack: false });
+      clearDirDesktopStyles();
+      dirPop.removeAttribute("popover"); // part of the form, not over it
+      dirCtx.wrap.append(dirPop);
+      dirPop.hidden = false;
+      return;
+    }
+    initManualPopover(dirPop);
     const host = dirCtx.input.closest("dialog[open]") || document.body;
     syncOverlayLayer(dirPop, dirBack, { showPop: true, showBack: sheetMode, host });
     if (sheetMode) {
@@ -2013,7 +2034,7 @@
     const home = data?.home || (state.machines || []).find((m) => m.id === (machine || ""))?.home || "";
     const push = (rawPath, display, label) => {
       const d = (display || tildeForMachine(rawPath, machine, home)).replace(/\/+$/, "") || "/";
-      if (!d || seen.has(d)) return;
+      if (!d || seen.has(d) || /^~\/\.calico(\/|$)/.test(d)) return; // Calico's own folders are nobody's work
       seen.add(d);
       out.push({ display: d, path: rawPath || d, label: label || "" });
     };
@@ -2027,163 +2048,255 @@
     return out.slice(0, 10);
   }
 
+  // A folder in the list: its path as shown, whether it is a repository, why it can't be picked ("" when it can), and
+  // what tells it from others of its name.
+  function dirRow(ctx, path, from = "") {
+    const tree = ctx.trees.get(path), home = String((ctx.repos || ctx.data)?.home || "").replace(/\/+$/, "");
+    const full = (p) => (home && /^~(\/|$)/.test(p) ? home + p.slice(1) : p);
+    return { path, from, repo: !!tree, taken: ctx.opts.taken?.(ctx.machine, (tree ? [tree.path, ...tree.worktrees] : [path]).map(full)) || "" };
+  }
+  // The rows shown. ctx.folded counts the linked repositories left out of them.
+  function dirRows(ctx) {
+    const q = dirQuery().toLowerCase(), row = (path, from) => dirRow(ctx, path, from);
+    ctx.folded = 0;
+    if (ctx.mode !== "repos") {
+      const d = ctx.data, at = d?.browse_display || "~";
+      if (!d) return [];
+      const kids = d.dirs.map((n) => row(joinDirPath(at, n)));
+      return ctx.mode === "path" && d.exists ? [row(at), ...kids] : kids;
+    }
+    const out = new Map(), add = (path, from) => { if (!out.has(path)) out.set(path, row(path, from)); };
+    const up = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) || "/" : "");
+    const has = (p) => p.toLowerCase().includes(q), from = (...parts) => parts.filter(Boolean).join(" · ");
+    if (!ctx.opts.inline && ctx.repos) {
+      for (const s of mergeDirShortcuts(ctx.machine, ctx.repos, ctx.opts.shortcuts?.() || [])) if (has(s.display)) add(s.display, s.display === "~" ? "~" : from(up(s.display), s.label));
+    }
+    for (const r of ctx.repos?.repos || []) {
+      if (has(r.path)) add(r.path, from(up(r.path), r.worktrees.length && tx("projects.dirWts", "{n} 个 worktree", { n: r.worktrees.length })));
+      else for (const w of r.worktrees) if (has(w)) add(w, from(up(w), tx("dir.wtOf", "{name} 的 worktree", { name: dirName(r.path) })));
+    }
+    const all = [...out.values()], free = all.filter((r) => !r.taken), named = (r) => dirName(r.path).toLowerCase().includes(q);
+    if (q) return all.sort((a, b) => !!a.taken - !!b.taken || named(b) - named(a));
+    ctx.folded = all.length - free.length;
+    return ctx.more ? [...free, ...all.filter((r) => r.taken)] : free;
+  }
+
+  // A form links a folder for good: never a whole home or disk.
+  const dirTooWide = (ctx, path) => !!ctx.opts.inline && /^[~/]?\/*$/.test(path);
+  // In "browse" any row can be marked, to enter it; the footer says whether it can be picked.
+  const dirPickable = (ctx, r) => !!r && (ctx.mode === "browse" || !(r.taken || dirTooWide(ctx, r.path)));
+
   function renderDirPop() {
     if (!dirCtx) return;
-    const machine = dirCtx.machine || "";
-    const mInfo = (state.machines || []).find((m) => m.id === machine);
-    const mOnline = dirCtx.data ? !dirCtx.data.offline : (mInfo ? (mInfo.local ? state.ok !== false : !!mInfo.online) : true);
-    const mLabel = mInfo ? (mInfo.local ? mInfo.name + tx("common.hubSuffix", "（hub）") : mInfo.name) : (machine || tx("common.localMachine", "本机"));
-    $("#dp-mach", dirPop).innerHTML = `<span class="dot ${mOnline ? "online" : "offline"}"></span><span>${esc(mLabel)}</span>`;
+    const ctx = dirCtx, machine = ctx.machine || "", { mode, opts } = ctx;
+    const ms = state.machines || [], mInfo = ms.find((m) => m.id === machine) || (machine ? null : ms.find((m) => m.local && !m.hub));
+    const ans = mode === "repos" ? ctx.repos : ctx.data;
+    const mOnline = ans ? !ans.offline : (mInfo ? (mInfo.local ? state.ok !== false : !!mInfo.online) : true);
+    const mName = mInfo?.alias || mInfo?.name || machine || tx("common.localMachine", "本机");
+    $("#dp-mach", dirPop).innerHTML = `<span class="dot ${mOnline ? "online" : "offline"}"></span><span>${esc(mName + (mInfo?.local ? tx("common.hubSuffix", "（Hub）") : ""))}</span>`;
+    const pcs = opts.machines?.() || [], pcsEl = $("#dp-pcs", dirPop);
+    pcsEl.hidden = pcs.length < 2;
+    pcsEl.innerHTML = pcs.length < 2 ? "" : pcs.map((m) => `<button type="button" data-dp-pc="${esc(m.id)}" aria-pressed="${m.id === machine}"><span class="dot ${m.online ? "online" : "offline"}"></span>${esc((m.name || tx("common.localMachine", "本机")) + (m.id ? "" : tx("common.hubSuffix", "（Hub）")))}</button>`).join("");
 
-    const data = dirCtx.data;
-    const shortcuts = mergeDirShortcuts(machine, data, dirCtx.opts.shortcuts?.() || []);
-    const curVal = dirCtx.input.value.trim();
-    const curDisp = tildeForMachine(curVal || "~", machine, data?.home);
-    const recSec = $("#dp-recent-sec", dirPop);
-    recSec.hidden = !shortcuts.length;
-    $("#dp-recent", dirPop).innerHTML = shortcuts.map((sc) =>
-      `<button type="button" class="dp-chip${sc.display === curDisp ? " on" : ""}" data-dp-pick="${esc(sc.display)}" title="${esc(sc.display)}"><span class="dp-chip-t">${esc(sc.display)}</span>${sc.label ? `<span class="dp-chip-tag">${esc(sc.label)}</span>` : ""}</button>`
-    ).join("");
-
-    const browseDisp = data?.browse_display || data?.display || curDisp || "~";
-    const crumbs = buildDirBreadcrumbs(browseDisp, data?.browse_path || data?.path || "", data?.home || "");
-    const crumbsEl = $("#dp-crumbs", dirPop);
-    crumbsEl.innerHTML = crumbs.map((c, i) =>
-      `${i > 0 ? '<span class="dp-sep" aria-hidden="true">/</span>' : ""}<button type="button" class="dp-crumb${i === crumbs.length - 1 ? " cur" : ""}" data-dp-go="${esc(c.path)}">${esc(c.label)}</button>`
-    ).join("");
-    crumbsEl.scrollLeft = crumbsEl.scrollWidth;
-
-    const upBtn = $("#dp-up", dirPop);
-    const upTarget = data?.parent_display || data?.parent || "";
-    upBtn.disabled = !upTarget || !!data?.offline;
-    upBtn.dataset.dpGo = upTarget;
-
-    const hidBtn = $("#dp-hidden-btn", dirPop);
-    const effHidden = !!(dirCtx.showHidden || data?.hidden);
-    hidBtn.classList.toggle("on", effHidden);
-    hidBtn.setAttribute("aria-pressed", String(effHidden));
-
-    const body = $("#dp-body", dirPop);
-    if (dirCtx.loading && !data) {
-      body.innerHTML = `<div class="dp-empty">${esc(tx("dir.reading", "正在读取目录…"))}</div>`;
-    } else if (data?.offline) {
-      body.innerHTML = `<div class="dp-empty">${esc(tx("dir.offline", "这台电脑当前离线，可点上方常用目录或直接手动输入路径"))}</div>`;
-    } else if (data && data.dirs.length) {
-      const hi = dirCtx.hiIndex;
-      body.innerHTML = `<ul class="dp-list" role="listbox" aria-label="${esc(tx("dir.subdirsAria", "子目录"))}">${data.dirs.map((d, i) =>
-        `<li><button type="button" class="dp-item${i === hi ? " hi" : ""}" role="option" aria-selected="${i === hi}" data-dp-enter="${esc(d)}"><span class="dp-ico">${DIR_FOLDER_SVG}</span><span class="dp-name">${esc(d)}</span>${DIR_CHEV_SVG}</button></li>`
-      ).join("")}</ul>`;
-    } else if (data) {
-      body.innerHTML = `<div class="dp-empty">${data.prefix ? esc(tx("dir.noMatch", "「{prefix}」下没有匹配的子目录，可直接手输使用", { prefix: data.prefix })) : esc(tx("dir.noSubdirs", "当前目录下没有子目录"))}</div>`;
+    const q = dirQuery(), rows = dirRows(ctx), pathy = mode === "path", browse = mode === "browse";
+    if (ctx.hi >= rows.length) ctx.hi = -1;
+    const nav = $("#dp-nav", dirPop), sub = $("#dp-sub", dirPop);
+    nav.hidden = !browse;
+    sub.hidden = browse;
+    if (browse) {
+      const d = ctx.data, crumbs = buildDirBreadcrumbs(d?.browse_display || "~", d?.browse_path || "", d?.home || ""), crumbsEl = $("#dp-crumbs", dirPop);
+      crumbsEl.innerHTML = crumbs.map((c, i) =>
+        `${i > 0 ? '<span class="dp-sep" aria-hidden="true">/</span>' : ""}<button type="button" class="dp-crumb${i === crumbs.length - 1 ? " cur" : ""}" data-dp-go="${esc(c.path)}">${esc(c.label)}</button>`
+      ).join("");
+      crumbsEl.scrollLeft = crumbsEl.scrollWidth;
+      $("#dp-repos", dirPop).hidden = !!opts.inline && !ctx.repos?.repos?.length;
+      const hidBtn = $("#dp-hidden-btn", dirPop), effHidden = !!(ctx.showHidden || d?.hidden);
+      hidBtn.classList.toggle("on", effHidden);
+      hidBtn.setAttribute("aria-pressed", String(effHidden));
     } else {
-      body.innerHTML = `<div class="dp-empty">${esc(tx("dir.typeAny", "可直接输入任意目录路径"))}</div>`;
+      sub.textContent = pathy ? tx("dir.onMachine", "{name} 上的目录", { name: mName }) : q ? tx("dir.hits", "{n} 个匹配", { n: rows.length })
+        : opts.inline ? tx("dir.reposOn", "{name} 上的 Git 仓库，最近用过的在前", { name: mName }) : tx("dir.recentRepos", "常用目录和 Git 仓库");
     }
 
-    const noteEl = $("#dp-note", dirPop);
-    const noteText = data?.note || "";
-    noteEl.hidden = !noteText;
-    noteEl.className = "dp-note" + (data?.offline ? " warn" : "");
-    noteEl.textContent = noteText;
+    const mark = (s) => {
+      const key = (pathy ? q.slice(q.lastIndexOf("/") + 1) : q).toLowerCase(), i = key && !browse ? s.toLowerCase().indexOf(key) : -1;
+      return i < 0 ? esc(s) : esc(s.slice(0, i)) + "<mark>" + esc(s.slice(i, i + key.length)) + "</mark>" + esc(s.slice(i + key.length));
+    };
+    const li = (r, i) => {
+      const off = !dirPickable(ctx, r), name = r.path === "~" ? tx("dir.home", "主目录") : dirName(r.path);
+      return `<li class="dp-row${i === ctx.hi ? " hi" : ""}${off ? " off" : ""}" role="presentation"><button type="button" class="dp-item" role="option" id="dp-o${i}" data-dp-row="${i}" tabindex="-1" aria-selected="${i === ctx.hi}"${off ? ' aria-disabled="true"' : ""} title="${esc(r.path)}">`
+        + `<span class="dp-ico">${r.repo ? DIR_REPO_SVG : DIR_FOLDER_SVG}</span><span class="dp-name">${mark(name)}</span>${r.from ? `<span class="dp-from">${esc(r.from)}</span>` : ""}${r.taken ? `<span class="dp-taken">${esc(r.taken)}</span>` : ""}</button>`
+        + (mode === "repos" ? "" : `<button type="button" class="dp-in" data-dp-go="${esc(r.path)}" tabindex="-1" aria-label="${esc(tx("dir.enter", "进入 {name}", { name }))}">${DIR_CHEV_SVG}</button>`) + "</li>";
+    };
+    const free = rows.filter((r) => !r.taken).length;
+    const fold = ctx.folded ? `<li role="presentation"><button type="button" class="dp-more" id="dp-more" aria-expanded="${!!ctx.more}">${DIR_CHEV_SVG}${esc(tx("dir.linked", "已关联到项目 · {n}", { n: ctx.folded }))}</button></li>` : "";
+    // A field that can do without: said first, while it has one.
+    const none = opts.none && ctx.input.value && mode === "repos" && !q ? `<li role="presentation"><button type="button" class="dp-more" id="dp-none">${esc(opts.none())}</button></li>` : "";
+    const body = $("#dp-body", dirPop), top = body.scrollTop;
+    let empty = "";
+    if (!rows.length && !fold) {
+      empty = !ans ? (ctx.slow ? tx("dir.reading", "正在读取目录…") : " ")
+        : ans.offline ? tx("dir.offline", "这台电脑当前离线，可以直接输入完整路径")
+        : pathy ? tx("dir.noPath", "{name} 上没有这个目录", { name: mName })
+        : browse ? tx("dir.noSubdirs", "当前目录下没有子目录")
+        : q ? tx("dir.noRepo", "没有找到「{q}」。不是 Git 仓库的话，点下面的「浏览其他目录」", { q }) : tx("dir.noRepos", "这台电脑上还没有 Git 仓库");
+    }
+    body.innerHTML = empty ? `<div class="dp-empty">${esc(empty)}</div>`
+      : `<ul class="dp-list" id="dp-list" role="listbox" aria-label="${esc(tx("dir.title", "选择目录"))}">${none}${rows.slice(0, free).map(li).join("")}${fold && mode === "repos" ? fold : ""}${rows.slice(free).map((r, i) => li(r, free + i)).join("")}</ul>`;
+    body.scrollTop = ctx.keepTop ? top : 0;
+    ctx.keepTop = false;
+    if (ctx.hi >= 0) $("#dp-o" + ctx.hi, dirPop)?.scrollIntoView?.({ block: "nearest" });
+    if (ctx.hi >= 0) dpFind.setAttribute("aria-activedescendant", "dp-o" + ctx.hi);
+    else dpFind.removeAttribute("aria-activedescendant");
 
-    const commitPath = dirCommitPath(dirCtx);
-    const useBtn = $("#dp-use", dirPop);
-    $("#dp-cur", dirPop).textContent = commitPath;
-    $("#dp-cur", dirPop).title = commitPath;
-    useBtn.dataset.dpCommit = commitPath;
-    useBtn.textContent = data && !data.exists && curVal ? tx("dir.usePath", "使用此路径") : tx("dir.useCur", "选定当前目录");
+    // In a form only a folder that is there can be picked; elsewhere a path may name one to be made.
+    const noteEl = $("#dp-note", dirPop), note = !empty && (mode !== "repos" || ans?.offline) && (!opts.inline || ans?.offline || ans?.truncated) ? ans?.note || "" : "";
+    noteEl.hidden = !note;
+    noteEl.className = "dp-note" + (ans?.offline ? " warn" : "");
+    noteEl.textContent = note;
+
+    const useBtn = $("#dp-use", dirPop), curEl = $("#dp-cur", dirPop), at = dirCommitPath(ctx), hiRow = browse ? rows[ctx.hi] : null;
+    const taken = browse && (hiRow || dirRow(ctx, at)).taken;
+    useBtn.hidden = !at;
+    $("#dp-browse", dirPop).hidden = browse || !!at;
+    useBtn.dataset.dpCommit = at;
+    useBtn.disabled = !!taken || dirTooWide(ctx, at);
+    useBtn.textContent = browse ? tx("dir.use", "选择 {name}", { name: at === "~" ? tx("dir.home", "主目录") : dirName(at) }) : tx("dir.usePath", "使用此路径");
+    curEl.textContent = taken || at || (dirPop.classList.contains("sheet") ? "" : pathy ? tx("dir.keysPath", "Tab 补全，回车选中") : tx("dir.keys", "↑ ↓ 移动，回车选中"));
+    curEl.title = at;
+    curEl.classList.toggle("is-hint", !at || !!taken);
     positionDirPop();
   }
 
-  // What the footer picks: the browsed folder, or a typed path that does not exist (yet).
+  // What the footer picks: the folder highlighted or browsed to, or a typed path nothing is at (yet); "" for none.
   function dirCommitPath(ctx) {
-    const cur = ctx.input.value.trim(), data = ctx.data;
-    return data && !data.exists && cur ? cur : (data?.browse_display || cur || "~");
+    if (ctx.mode === "browse") return dirRows(ctx)[ctx.hi]?.path || ctx.data?.browse_display || "";
+    const d = ctx.data;
+    return ctx.mode === "path" && d && !ctx.stale && !d.exists && (!ctx.opts.inline || d.offline) ? dirQuery() : "";
   }
 
-  async function loadDirPop(targetPath, opts = {}) {
-    if (!dirCtx) return;
-    const ctx = dirCtx;
-    const seq = ++ctx.reqSeq;
-    if (opts.syncInput) ctx.browsed = true; // a folder gone to in the picker, which Enter then picks
-    const p = targetPath !== undefined ? targetPath : ctx.input.value;
-    ctx.hiIndex = -1;
+  // An answer still out after a moment is said to be on its way.
+  function dirSlowly(ctx) {
     clearTimeout(ctx.loadTimer);
-    ctx.loadTimer = setTimeout(() => {
-      if (dirCtx === ctx && ctx.reqSeq === seq && !ctx.data) {
-        ctx.loading = true;
-        renderDirPop();
-      }
-    }, 120);
-    const q = new URLSearchParams();
-    q.set("path", p || "~");
+    ctx.slow = false;
+    ctx.loadTimer = setTimeout(() => { if (dirCtx === ctx) { ctx.slow = true; renderDirPop(); } }, 150);
+  }
+  async function loadDirRepos(ctx) {
+    const machine = ctx.machine, q = new URLSearchParams({ path: "~", repos: "1" });
+    dirSlowly(ctx);
+    if (machine) q.set("machine", machine);
+    let r;
+    try { r = await api("/api/dirs?" + q.toString(), { local: !!ctx.opts.local }); }
+    catch { r = { offline: true, note: tx("dir.cantList", "无法读取目录列表，可以直接输入完整路径") }; }
+    if (dirCtx !== ctx || ctx.machine !== machine) return;
+    if (ctx.mode === "repos") clearTimeout(ctx.loadTimer);
+    const show = (p) => tildeForMachine(p, machine, r.home);
+    ctx.repos = { ...r, repos: (r.repos || []).map((x) => ({ path: show(x.path), worktrees: (x.worktrees || []).map(show) })) };
+    ctx.trees = new Map(ctx.repos.repos.flatMap((x) => [x.path, ...x.worktrees].map((p) => [p, x])));
+    // No repository there, or an older Calico that can't tell: straight to its folders.
+    if (ctx.opts.inline && ctx.mode === "repos" && !dirQuery() && !ctx.repos.repos.length && !r.offline) return browseDirs("~");
+    if (ctx.mode === "repos" && dirQuery()) ctx.hi = dirFirst(ctx);
+    renderDirPop();
+    if (ctx.mode === "repos" && ctx.enter) { ctx.enter = false; dirEnter(ctx); }
+  }
+  // The row Enter picks right after typing: the folder typed when it is there, else the first one free.
+  function dirFirst(ctx) {
+    const rows = dirRows(ctx);
+    if (ctx.mode === "path" && ctx.data?.exists) return dirPickable(ctx, rows[0]) ? 0 : -1;
+    return dirQuery() ? rows.findIndex((r) => dirPickable(ctx, r)) : -1;
+  }
+
+  async function loadDirPop(path) {
+    const ctx = dirCtx;
+    if (!ctx) return;
+    const seq = ++ctx.reqSeq;
+    ctx.hi = -1;
+    ctx.stale = true;
+    clearTimeout(ctx.debounce);
+    if (!ctx.data) dirSlowly(ctx);
+    const q = new URLSearchParams({ path: path || "~" });
     if (ctx.machine) q.set("machine", ctx.machine);
     if (ctx.showHidden) q.set("hidden", "1");
-    try {
-      // opts.local: the caller's machines belong to this hub, so a "!peer" in the path never reroutes.
-      const r = await api("/api/dirs?" + q.toString(), { local: !!ctx.opts.local });
-      if (dirCtx !== ctx || ctx.reqSeq !== seq) return;
-      clearTimeout(ctx.loadTimer);
-      ctx.loading = false;
-      ctx.data = {
-        ...r,
-        dirs: Array.isArray(r.dirs) ? r.dirs : [],
-        recent: Array.isArray(r.recent) ? r.recent : [],
-      };
-      // Browsing only looks: the field changes when a folder is picked (commitDirChoice) or typed.
-      if (opts.syncInput && ctx.data.browse_display && !dirPop.hidden && dirPop.classList.contains("sheet")) dpSheetInput.value = ctx.data.browse_display;
-      renderDirPop();
-    } catch {
-      if (dirCtx !== ctx || ctx.reqSeq !== seq) return;
-      clearTimeout(ctx.loadTimer);
-      ctx.loading = false;
-      ctx.data = {
-        path: p || "~", display: p || "~", browse_path: p || "~", browse_display: p || "~",
-        exists: false, offline: true, dirs: [], recent: [],
-        note: tx("dir.cantList", "无法读取目录列表，仍可直接手动输入路径"),
-      };
-      renderDirPop();
-    }
+    let r;
+    // opts.local: the caller's machines belong to this hub, so a "!peer" in the path never reroutes.
+    try { r = await api("/api/dirs?" + q.toString(), { local: !!ctx.opts.local }); }
+    catch { r = { browse_display: path || "~", exists: false, offline: true, note: tx("dir.cantList", "无法读取目录列表，可以直接输入完整路径") }; }
+    if (dirCtx !== ctx || ctx.reqSeq !== seq) return;
+    clearTimeout(ctx.loadTimer);
+    ctx.stale = false;
+    ctx.hi = -1; // one marked meanwhile was of the list before
+    ctx.data = { ...r, dirs: Array.isArray(r.dirs) ? r.dirs : [] };
+    // A form picks what is there. A field may name a folder to be made, which is no other one of like name.
+    if (ctx.mode === "path" && (ctx.opts.inline || ctx.data.exists)) ctx.hi = dirFirst(ctx);
+    renderDirPop();
+    if (ctx.enter) { ctx.enter = false; dirEnter(ctx); }
+  }
+
+  // Browsing only looks: the field changes when a folder is picked (commitDirChoice) or typed.
+  function browseDirs(path) {
+    const ctx = dirCtx;
+    if (!ctx) return;
+    dirReset(ctx);
+    ctx.mode = "browse";
+    return loadDirPop(path);
+  }
+  // Back to the list as it opened, with nothing typed.
+  function dirReset(ctx) {
+    dpFind.value = "";
+    clearTimeout(ctx.debounce);
+    ctx.reqSeq++;
+    Object.assign(ctx, { mode: "repos", hi: -1, stale: false, enter: false });
+  }
+  function dirTyped() {
+    const ctx = dirCtx;
+    if (!ctx) return;
+    const q = dirQuery(), mode = dirIsPath(q) ? "path" : "repos";
+    clearTimeout(ctx.debounce);
+    ctx.reqSeq++;
+    ctx.enter = false;
+    if (mode !== ctx.mode) ctx.data = null;
+    ctx.mode = mode;
+    ctx.stale = mode === "path";
+    ctx.hi = ctx.stale ? -1 : dirFirst(ctx);
+    if (ctx.stale) ctx.debounce = setTimeout(() => loadDirPop(q), 180);
+    renderDirPop();
+  }
+  // Something typed, marked or browsed to, and not picked.
+  function dirPending(ctx) {
+    const at = ctx.data?.browse_display;
+    return !!dirQuery() || (ctx.mode === "browse" && (ctx.hi >= 0 || (!!at && at !== "~")));
   }
 
   function commitDirChoice(pathVal) {
     if (!dirCtx) return;
     const ctx = dirCtx;
-    const v = String(pathVal || "").trim() || "~";
-    ctx.input.value = v;
+    const v = String(pathVal).trim();
     recordRecentDir(ctx.machine, v);
-    closeDirPick(false);
-    ctx.input.dispatchEvent(new Event("input", { bubbles: true }));
-    ctx.input.dispatchEvent(new Event("change", { bubbles: true }));
-    ctx.opts.onPick?.(v);
+    if (!ctx.opts.inline) ctx.input.value = v; // a form keeps its own list, and starts over next time
+    closeDirPick(!ctx.opts.inline && !narrow());
+    if (!ctx.opts.inline) for (const type of ["input", "change"]) ctx.input.dispatchEvent(new Event(type, { bubbles: true }));
+    ctx.opts.onPick?.(v, ctx.machine);
   }
 
-  function openDirPick(input, { focusSheet = false } = {}) {
+  function openDirPick(input) {
     const ctrl = input?._dir;
     if (!ctrl) return;
     closePick();
-    if (dirCtx && dirCtx.input !== input) closeDirPick(false);
+    if (dirCtx) closeDirPick(false);
     const host = input.closest("dialog[open]") || document.body;
-    const machine = ctrl.opts.getMachine?.() || "";
-    const changedMachine = !dirCtx || dirCtx.machine !== machine;
-    if (!dirCtx) {
-      dirCtx = {
-        input, btn: ctrl.btn, wrap: ctrl.wrap, opts: ctrl.opts,
-        machine, showHidden: false, reqSeq: 0, data: null, loading: false, hiIndex: -1, debounce: null, loadTimer: null,
-      };
-    } else {
-      dirCtx.machine = machine;
-      if (changedMachine) { dirCtx.data = null; dirCtx.showHidden = false; }
-    }
+    const ctx = dirCtx = {
+      input, btn: ctrl.btn, wrap: ctrl.wrap, opts: ctrl.opts, machine: ctrl.opts.getMachine?.() || "",
+      mode: "repos", repos: null, trees: new Map(), data: null, stale: false, enter: false, hi: -1, more: false, folded: 0, keepTop: false, slow: false,
+      showHidden: false, reqSeq: 0, debounce: null, loadTimer: null,
+    };
     dirPop.hidden = false;
-    ctrl.btn.setAttribute("aria-expanded", "true");
-    dpSheetInput.value = input.value;
+    ctrl.btn?.setAttribute("aria-expanded", "true");
+    dpFind.value = "";
     renderDirPop();
     if (host.tagName === "DIALOG") trackOverlayDuringDialogAnim(host, positionDirPop);
-    loadDirPop(input.value);
-    if (narrow()) {
-      if (focusSheet) setTimeout(() => { dpSheetInput.focus({ preventScroll: true }); dpSheetInput.setSelectionRange?.(dpSheetInput.value.length, dpSheetInput.value.length); }, 20);
-      else input.blur?.();
-    }
+    loadDirRepos(ctx);
+    if (narrow()) input.blur?.(); // no keyboard over the sheet until one searches
+    else dpFind.focus({ preventScroll: true });
   }
 
   function closeDirPick(refocus = false) {
@@ -2191,50 +2304,105 @@
     dirPop._cancelSheetDrag?.();
     cancelOverlayAnimTrack();
     const ctx = dirCtx;
-    const focusTarget = document.activeElement === ctx.btn ? ctx.btn : ctx.input;
+    const focusTarget = ctx.opts.inline ? ctx.opts.back?.() || ctx.btn : ctx.input;
     clearTimeout(ctx.debounce);
     clearTimeout(ctx.loadTimer);
-    ctx.btn.setAttribute("aria-expanded", "false");
+    dpFind.value = "";
+    ctx.btn?.setAttribute("aria-expanded", "false");
     dirCtx = null;
+    dirPop.classList.remove("inline");
     syncOverlayLayer(dirPop, dirBack, { showPop: false, showBack: false });
-    if (refocus) focusTarget.focus({ preventScroll: true });
+    initManualPopover(dirPop);
+    if (refocus) focusTarget?.focus({ preventScroll: true });
+  }
+
+  // Enter: the row highlighted, else the folder browsed to or a path to be made.
+  function dirEnter(ctx) {
+    const r = dirRows(ctx)[ctx.hi], use = $("#dp-use", dirPop);
+    if (ctx.mode !== "browse" && r) { if (dirPickable(ctx, r)) commitDirChoice(r.path); }
+    else if (!r && (ctx.stale || (dirQuery() && !ctx.repos))) ctx.enter = true;
+    else if (!use.hidden && !use.disabled) commitDirChoice(use.dataset.dpCommit);
+  }
+  function dirKeydown(e) {
+    const ctx = dirCtx;
+    if (!ctx || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return;
+    const browse = ctx.mode === "browse", rows = dirRows(ctx), done = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      done();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      let i = ctx.hi < 0 && step < 0 ? rows.length : ctx.hi;
+      for (let n = 0; n < rows.length; n++) {
+        i = (i + step + rows.length) % rows.length;
+        if (dirPickable(ctx, rows[i])) { ctx.hi = i; break; }
+      }
+      ctx.keepTop = true;
+      renderDirPop();
+    } else if (e.key === "Enter") {
+      done(); // never the form's
+      dirEnter(ctx);
+    } else if (e.key === "Tab" && !e.shiftKey && ctx.mode === "path" && rows[ctx.hi]) {
+      done();
+      dpFind.value = rows[ctx.hi].path.replace(/\/*$/, "/");
+      dirTyped();
+    } else if (e.key === "ArrowRight" && browse && rows[ctx.hi]) {
+      done();
+      browseDirs(rows[ctx.hi].path);
+    } else if (e.key === "ArrowLeft" && browse) {
+      const up = ctx.data?.parent_display || ctx.data?.parent;
+      done();
+      if (up) browseDirs(up);
+    }
+  }
+  // Escape: in a form it first undoes what was typed or browsed, and the form is next; elsewhere it closes the picker.
+  function dirEscape(e) {
+    const ctx = dirCtx, form = dirPop.classList.contains("inline");
+    if (form && (dirPending(ctx) || (ctx.mode === "browse" && ctx.repos?.repos?.length))) {
+      const home = ctx.mode === "browse" && !ctx.repos?.repos?.length;
+      dirReset(ctx);
+      dpFind.dispatchEvent(new Event("input", { bubbles: true })); // the form hears it too: what it said of it is over
+      if (home) browseDirs("~");
+    }
+    else if (form && ctx.opts.stay?.()) return;
+    else closeDirPick(form || !narrow());
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   dirPop.addEventListener("mousedown", (e) => {
     // Keep desktop input focus stable while clicking navigation buttons inside the dropdown.
     if (!dirPop.classList.contains("sheet") && !e.target.closest("input")) e.preventDefault();
   });
-  dirPop.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeDirPick(!narrow());
-    }
-  });
   dirPop.addEventListener("click", (e) => {
-    if (!dirCtx) return;
-    if (e.target.closest("#dp-close")) { closeDirPick(!narrow()); return; }
-    const pick = e.target.closest("[data-dp-pick]");
-    if (pick) { commitDirChoice(pick.dataset.dpPick); return; }
-    const use = e.target.closest("#dp-use");
-    if (use) { commitDirChoice(use.dataset.dpCommit); return; }
-    if (e.target.closest("#dp-hidden-btn")) {
-      dirCtx.showHidden = !dirCtx.showHidden;
-      const cur = dirCtx.data?.browse_display || dirCtx.input.value || "~";
-      loadDirPop(cur);
+    const ctx = dirCtx, hit = (s) => e.target.closest(s);
+    if (!ctx) return;
+    if (hit("#dp-close")) { closeDirPick(!narrow()); return; }
+    if (hit("#dp-use")) { commitDirChoice(hit("#dp-use").dataset.dpCommit); return; }
+    if (hit("#dp-none")) { commitDirChoice(""); return; }
+    if (hit("#dp-browse")) { browseDirs(!ctx.opts.inline && dirIsPath(ctx.input.value) ? ctx.input.value.replace(/\/*$/, "/") : "~"); return; }
+    if (hit("#dp-repos")) { dirReset(ctx); renderDirPop(); return; }
+    if (hit("#dp-more")) { ctx.more = !ctx.more; ctx.keepTop = true; renderDirPop(); return; }
+    if (hit("#dp-hidden-btn")) {
+      ctx.showHidden = !ctx.showHidden;
+      loadDirPop(ctx.data?.browse_display || "~");
       return;
     }
-    const go = e.target.closest("[data-dp-go]");
-    if (go && !go.disabled && go.dataset.dpGo) {
-      loadDirPop(go.dataset.dpGo, { syncInput: true });
+    const pc = hit("[data-dp-pc]"), go = hit("[data-dp-go]"), at = hit("[data-dp-row]");
+    if (pc) {
+      if (pc.dataset.dpPc === ctx.machine) return;
+      dirReset(ctx);
+      Object.assign(ctx, { machine: pc.dataset.dpPc, repos: null, trees: new Map(), data: null, more: false, showHidden: false });
+      renderDirPop();
+      loadDirRepos(ctx);
       return;
     }
-    const enter = e.target.closest("[data-dp-enter]");
-    if (enter) {
-      const base = dirCtx.data?.browse_display || dirCtx.input.value || "~";
-      const next = joinDirPath(base, enter.dataset.dpEnter);
-      loadDirPop(next, { syncInput: true });
-    }
+    if (go) { browseDirs(go.dataset.dpGo); return; }
+    const i = +at?.dataset.dpRow, r = at && dirRows(ctx)[i];
+    if (r?.path !== at?.title || !dirPickable(ctx, r)) return; // a list on its way out
+    if (ctx.mode !== "browse") { commitDirChoice(r.path); return; }
+    if (e.detail === 2) { browseDirs(r.path); return; }
+    ctx.hi = i;
+    ctx.keepTop = true;
+    renderDirPop();
   });
   dirBack.addEventListener("click", (e) => { e.stopPropagation(); closeDirPick(false); });
   bindDrawerSheetDrag(
@@ -2255,29 +2423,11 @@
       thresholdMax: 94,
     },
   );
-  dpSheetInput.addEventListener("input", () => {
-    if (!dirCtx) return;
-    dirCtx.input.value = dpSheetInput.value;
-    dirCtx.input.dispatchEvent(new Event("input", { bubbles: true }));
-    clearTimeout(dirCtx.debounce);
-    dirCtx.debounce = setTimeout(() => loadDirPop(dpSheetInput.value), 180);
-  });
-  dpSheetInput.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDirPick(false); return; }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (e.isComposing || e.keyCode === 229) return;
-      commitDirChoice(dpSheetInput.value);
-    }
-  });
+  dpFind.addEventListener("input", dirTyped);
+  dpFind.addEventListener("keydown", dirKeydown);
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
-    if (dirCtx) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeDirPick(!narrow());
-      return;
-    }
+    if (dirCtx && !pickOpen) { dirEscape(e); return; }
     if (pickOpen) {
       e.preventDefault();
       e.stopPropagation();
@@ -2285,7 +2435,7 @@
     }
   }, true);
   document.addEventListener("pointerdown", (e) => {
-    if (dirCtx && !dirPop.contains(e.target) && !dirCtx.wrap.contains(e.target)) closeDirPick(false);
+    if (dirCtx && !dirPop.contains(e.target) && !dirCtx.wrap.contains(e.target) && !dirPop.classList.contains("inline")) closeDirPick(false);
   }, true);
   addEventListener("resize", () => positionDirPop());
   window.visualViewport?.addEventListener("resize", () => positionDirPop());
@@ -2307,26 +2457,16 @@
     btn.type = "button";
     btn.className = "dir-field-btn";
     btn.title = tx("dir.browseTitle", "浏览并选择目录");
-      btn.setAttribute("aria-label", tx("dir.browseTitle", "浏览并选择目录"));
+    btn.setAttribute("aria-label", tx("dir.browseTitle", "浏览并选择目录"));
     btn.setAttribute("aria-expanded", "false");
     btn.innerHTML = DIR_FOLDER_SVG;
     wrap.append(btn);
 
     const ctrl = {
       input, btn, wrap, opts,
-      open: (focusSheet = false) => openDirPick(input, { focusSheet }),
       close: () => { if (dirCtx?.input === input) closeDirPick(false); },
-      refresh: () => {
-        if (dirCtx?.input !== input) return;
-        const m = ctrl.opts.getMachine?.() || "";
-        if (dirCtx.machine !== m) {
-          dirCtx.machine = m;
-          dirCtx.data = null;
-          dirCtx.showHidden = false;
-        }
-        dpSheetInput.value = input.value;
-        loadDirPop(input.value);
-      },
+      // The field's computer changed: its folders, from the start.
+      refresh: () => { if (dirCtx?.input === input) openDirPick(input); },
     };
     input._dir = ctrl;
 
@@ -2334,59 +2474,39 @@
       e.preventDefault();
       e.stopPropagation();
       if (dirCtx?.input === input) closeDirPick(!narrow());
-      else openDirPick(input, { focusSheet: false });
+      else openDirPick(input);
     });
-    btn.addEventListener("keydown", (e) => {
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && dirCtx?.input !== input) {
-        e.preventDefault();
-        openDirPick(input, { focusSheet: false });
-      }
+    // The field stays one to write a path in: a click opens the picker, writing in the field puts it away.
+    input.addEventListener("click", () => { if (dirCtx?.input !== input) openDirPick(input); });
+    input.addEventListener("input", () => { if (dirCtx?.input === input) closeDirPick(false); });
+    for (const el of [input, btn]) el.addEventListener("keydown", (e) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.isComposing) return;
+      e.preventDefault();
+      if (dirCtx?.input === input) dpFind.focus({ preventScroll: true });
+      else openDirPick(input);
     });
-    // opts.autoOpen === false: only the folder button and ArrowUp/Down open the picker, never focus/click.
-    input.addEventListener("focus", () => {
-      if (ctrl.opts.autoOpen !== false && !narrow()) openDirPick(input, { focusSheet: false });
-    });
-    input.addEventListener("click", () => {
-      if (ctrl.opts.autoOpen === false) return;
-      if (narrow()) openDirPick(input, { focusSheet: true });
-      else if (dirCtx?.input !== input) openDirPick(input, { focusSheet: false });
-    });
-    input.addEventListener("input", () => {
-      if (dirCtx?.input !== input) return;
-      if (dirPop.classList.contains("sheet")) dpSheetInput.value = input.value;
-      clearTimeout(dirCtx.debounce);
-      dirCtx.debounce = setTimeout(() => loadDirPop(input.value), 180);
-    });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        if (dirCtx?.input !== input) { openDirPick(input, { focusSheet: false }); return; }
-        const n = dirCtx.data?.dirs?.length || 0;
-        if (!n) return;
-        dirCtx.hiIndex = (dirCtx.hiIndex + (e.key === "ArrowDown" ? 1 : -1) + n) % n;
-        renderDirPop();
-        $(".dp-item.hi", dirPop)?.scrollIntoView({ block: "nearest" });
-        return;
-      }
-      if (e.key === "Escape" && dirCtx?.input === input) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeDirPick(true);
-        return;
-      }
-      if (e.key === "Enter" && dirCtx?.input === input) {
-        if (e.isComposing || e.keyCode === 229) return;
-        if (dirCtx.hiIndex >= 0 && dirCtx.data?.dirs?.[dirCtx.hiIndex]) {
-          e.preventDefault();
-          const base = dirCtx.data.browse_display || input.value || "~";
-          loadDirPop(joinDirPath(base, dirCtx.data.dirs[dirCtx.hiIndex]), { syncInput: true });
-          return;
-        }
-        // The folder browsed to, as the footer would pick it; with none, the field stays. A form still submits.
-        if (dirCtx.browsed) commitDirChoice(dirCommitPath(dirCtx));
-        else closeDirPick(false);
-      }
-    });
+    return ctrl;
+  }
+
+  // The picker standing in a form, at host; on a phone, the sheet btn opens. opts.onPick(path, machine) gets what is
+  // picked; opts.machines() lists the computers to choose from; opts.taken(machine, paths) says why a folder (or any
+  // tree of a repository) can't be picked, "" when it can; opts.stay() keeps it open on Escape; opts.back() is what has
+  // the focus once it closes, btn unless it says.
+  function inlineDirPick(host, btn, opts) {
+    if (!host) return null;
+    const input = document.createElement("input");
+    input.type = "hidden";
+    host.append(input);
+    const mine = () => dirCtx?.input === input;
+    const ctrl = input._dir = {
+      input, btn, wrap: host, opts: { ...opts, inline: true },
+      open: () => openDirPick(input),
+      close: () => { if (mine()) closeDirPick(false); },
+      toggle: () => (mine() ? closeDirPick(true) : ctrl.open()),
+      pending: () => mine() && dirPending(dirCtx),
+      focus: () => dpFind.focus({ preventScroll: true }),
+    };
+    btn?.addEventListener("click", ctrl.toggle);
     return ctrl;
   }
 

@@ -82,8 +82,6 @@ func TestSidebarStraysCopyAndCollapseContract(t *testing.T) {
 	mustContain(i18nJS, `"side.recentFindAria": "Search sessions"`, "en side.recentFindAria copy")
 	mustContain(i18nJS, `"plg.logsRecent": "最近"`, "time-range plg.logsRecent ZH untouched")
 	mustContain(i18nJS, `"plg.logsRecent": "Last"`, "time-range plg.logsRecent EN untouched")
-	mustContain(i18nJS, `"dir.recent": "常用 / 最近"`, "dir.recent ZH untouched")
-	mustContain(i18nJS, `"dir.recent": "Frequent / Recent"`, "dir.recent EN untouched")
 	mustContain(i18nJS, `"dev.recentSeen": "最近 {time}"`, "dev.recentSeen ZH untouched")
 	mustContain(i18nJS, `"mem.msgsTitle": "最近说过的话"`, "mem.msgsTitle ZH untouched")
 	mustContain(i18nJS, `"mem.msgsTitle": "Recent messages"`, "mem.msgsTitle EN untouched")
@@ -249,7 +247,6 @@ assert.equal(env1.ctx.CalicoI18n.t("side.recentFindAria"), "搜索会话", "ZH s
 env1.ctx.CalicoI18n.setLang("en", { notify: false, persist: false });
 assert.equal(env1.ctx.CalicoI18n.t("side.recent"), "Off duty", "EN heading is Off duty");
 assert.equal(env1.ctx.CalicoI18n.t("side.recentFindAria"), "Search sessions", "EN search aria is Search sessions");
-assert.equal(env1.ctx.CalicoI18n.t("dir.recent"), "Frequent / Recent", "EN dir.recent untouched");
 assert.equal(env1.ctx.CalicoI18n.t("plg.logsRecent"), "Last", "EN plg.logsRecent untouched");
 env1.ctx.CalicoI18n.setLang("zh", { notify: false, persist: false });
 

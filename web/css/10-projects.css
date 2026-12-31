@@ -454,17 +454,23 @@ div.pa-item:hover, div.pa-item:hover .pa-node { background: var(--bg); }
 #proj-modal { width: min(620px, calc(100vw - 32px)); }
 #proj-del { margin-right: auto; margin-left: -12px; }
 #proj-del:is(:hover, :focus-visible), #proj-side-menu [data-psm="delete"]:is(:hover, :focus-visible) { color: var(--danger-fg); background: var(--danger-tint); }
-#proj-modal .sheet-body { max-height: min(560px, calc(100dvh - 180px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
+#proj-modal .sheet-body { max-height: min(600px, calc(100dvh - 160px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 761px) {
   #proj-modal .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 20px; align-items: start; margin: 0; padding: 14px 0; }
   #proj-modal .field + .field { border-top: 1px solid var(--line); }
   #proj-modal .field:first-child { padding-top: 2px; }
-  #proj-modal .field > label { margin: 0; padding-top: 8px; line-height: 1.35; }
+  #proj-modal .field > :is(label, .lbl) { margin: 0; padding-top: 8px; line-height: 1.35; }
   #proj-modal .form-error { padding-left: 116px; }
+  #proj-modal .form-error:not(:empty) { padding-bottom: 12px; }
 }
-.proj-dirs-ctl { min-width: 0; }
-.proj-dir-list { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.proj-dirs-ctl { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.proj-dirs-ctl > :is(ul, #proj-dir-pick) { width: 100%; }
+.proj-dirs-ctl > :is(#proj-dir-pick:not(:has(.dir-pop)), [hidden]) { display: none; }
+/* A new project's list of folders needs no button to open it. */
+.proj-dirs-ctl:has(> #proj-dir-list[hidden]):has(.dir-pop.inline) > #proj-dir-open { display: none; }
+.proj-dir-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
 .proj-dir { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; padding: 8px 6px 8px 12px; }
+.proj-dir:has(> [data-proj-dir="change"]) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 .proj-dir + .proj-dir { border-top: 1px solid var(--line); }
 .proj-dir-none { padding: 11px 12px; font-size: 12.5px; color: var(--fg-3); }
 .proj-dir-info { min-width: 0; }
@@ -499,8 +505,6 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 .proj-dir-add > .dir-field, .proj-dir-add > input { flex: 1 1 auto; min-width: 0; }
 .proj-dir-add > .btn { flex: none; }
 .proj-dir-hint { margin: 6px 0 0; min-height: 1.45em; font-size: 12px; line-height: 1.45; color: var(--fg-3); overflow-wrap: anywhere; }
-.proj-dir-hint[data-tone="ok"] { color: var(--fg-2); }
-.proj-dir-hint[data-tone="warn"] { color: var(--warn, #c2410c); }
 
 /* A new session's blank chat (#/new): a centered composer with its agent, model and permission in its bar, then the
    computer, project, folder and branch it starts with on a line of their own. */

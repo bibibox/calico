@@ -64,7 +64,7 @@ func TestProjectsAPICreateUpdateList(t *testing.T) {
 		t.Fatalf("created %+v, want trimmed Alpha/first with an id", a)
 	}
 	b := save(create, body("测试项目", ""), http.StatusOK)
-	c := save(create, body(strings.Repeat("项", 16), strings.Repeat("述", 60)), http.StatusOK)
+	c := save(create, body(strings.Repeat("项", 32), strings.Repeat("述", 60)), http.StatusOK)
 	d := save(create, body("Équipe", ""), http.StatusOK)
 
 	for _, bad := range []string{
@@ -72,7 +72,7 @@ func TestProjectsAPICreateUpdateList(t *testing.T) {
 		body("   ", ""),
 		`{"description":"x"}`,
 		body("a\x00b", ""),
-		body(strings.Repeat("a", 17), ""),
+		body(strings.Repeat("a", 33), ""),
 		body("Delta", strings.Repeat("述", 61)),
 		`not json`,
 	} {
@@ -97,7 +97,7 @@ func TestProjectsAPICreateUpdateList(t *testing.T) {
 	want := []hubProject{
 		{ID: a.ID, N: 1, Name: "GAMMA", Description: "own name, new case"},
 		{ID: b.ID, N: 2, Name: "测试项目"},
-		{ID: c.ID, N: 3, Name: strings.Repeat("项", 16), Description: strings.Repeat("述", 60)},
+		{ID: c.ID, N: 3, Name: strings.Repeat("项", 32), Description: strings.Repeat("述", 60)},
 		{ID: d.ID, N: 4, Name: "Équipe"},
 		{ID: e.ID, N: 5, Name: "équipe"},
 		{ID: f.ID, N: 6, Name: "alpha", Description: "freed by rename"},

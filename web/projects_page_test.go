@@ -87,7 +87,7 @@ const vm = require("node:vm");
 //    patched by 01's real patchKeyedList (KEYED).
 const src = KEYED + fs.readFileSync("js/07d-projects.js", "utf8") + fs.readFileSync("js/07e-project-sessions.js", "utf8");
 
-const doc = dom.document;
+const doc = dom.document, order = [];
 function makeEl(id) {
   const ls = new Map(), attrs = new Map();
   const el = {
@@ -100,6 +100,7 @@ function makeEl(id) {
     focus() { doc.activeElement = el; },
     showModal() { el.open = true; },
     close() { if (!el.open) return; el.open = false; el.fire("close"); },
+    after(x) { order.push(id + " " + x.id); }, parentNode: { prepend(x) { order.push("first " + x.id); } },
     contains: () => false, querySelector: () => null, querySelectorAll: () => [],
   };
   return el;
@@ -122,13 +123,14 @@ const toasts = [], asked = [], went = [];
 const timers = new Map();
 let timerId = 0;
 const flush = () => { const due = [...timers.values()]; timers.clear(); due.forEach((f) => f()); };
-let picker = null;
+let picker = null, phone = false;
 const ctx = vm.createContext({
   $, api, view: "projects",
   state: { ok: true, machines: [] },
   setTimeout: (f) => { timers.set(++timerId, f); return timerId; },
   clearTimeout: (id) => { timers.delete(id); },
-  enhanceDirInput: (input, opts) => { picker = { input, opts }; },
+  narrow: () => phone, dirName: (p) => p.split("/").pop(),
+  inlineDirPick: (host, btn, opts) => (picker = { host, btn, opts, text: "", shown: 0, asks: 0, open() { picker.shown++; }, toggle() { picker.shown++; }, close() { picker.shown = 0; }, pending: () => !!picker.text, focus() { picker.asks++; } }),
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]),
   tx: (k, fb, vars) => String(fb).replace(/\{(\w+)\}/g, (_, n) => (vars && n in vars ? String(vars[n]) : "")),
   toast: (msg, kind) => toasts.push((kind || "") + ":" + msg),
@@ -203,13 +205,14 @@ const submit = () => form.fire("submit");
   assert.equal(modal.open, true);
   assert.equal($("#proj-modal-title").textContent, "新建项目");
   assert.equal(save.textContent, "创建");
-  assert.equal(doc.activeElement, nameIn);
+  assert.equal(order.at(-1), "first #proj-dirs-field", "a new project starts from its directory");
+  assert.equal(picker.shown, 1, "with the picker open");
   const n0 = calls.length;
   nameIn.value = "   "; submit();
   assert.equal(errBox.textContent, "请填写项目名称");
   assert.equal(nameIn.getAttribute("aria-invalid"), "true");
-  nameIn.value = "a".repeat(17); submit();
-  assert.equal(errBox.textContent, "名称最多 16 个字");
+  nameIn.value = "a".repeat(33); submit();
+  assert.equal(errBox.textContent, "名称最多 32 个字");
   nameIn.value = " ALPHA "; submit();
   assert.equal(errBox.textContent, "已有同名项目");
   nameIn.value = "Beta"; descIn.value = "x".repeat(61); submit();
@@ -224,8 +227,8 @@ const submit = () => form.fire("submit");
   nameIn.value = "alpha"; form.fire("input");
   assert.equal(errBox.textContent, "已有同名项目");
 
-  // Create: 16 Unicode characters fit; trimmed draft goes to the local hub once.
-  const cats = "🐱".repeat(16);
+  // Create: 32 Unicode characters fit; trimmed draft goes to the local hub once.
+  const cats = "🐱".repeat(32);
   nameIn.value = "  " + cats + "  "; descIn.value = " 猫 ";
   submit();
   assert.equal(calls.length, n0 + 1);
@@ -413,9 +416,10 @@ const submit = () => form.fire("submit");
   assert.doesNotMatch(body.innerHTML, /Alpha|Gamma/);
 
   // 3. Working directories. Only this hub's own computers are offered ("" is the hub itself).
-  const sel = $("#proj-dir-machine"), pathIn = $("#proj-dir-path"), hint = $("#proj-dir-hint"), dirList = $("#proj-dir-list");
+  const dirList = $("#proj-dir-list"), openBtn = $("#proj-dir-open");
   const dirAsk = (m, p) => "/api/project-dir?machine=" + encodeURIComponent(m) + "&path=" + encodeURIComponent(p);
-  assert.equal(picker?.input, pathIn, "the path field gets the folder browser");
+  const pick = (path, machine = "") => picker.opts.onPick(path, machine);
+  assert.deepEqual([picker.host, picker.btn], [$("#proj-dir-pick"), openBtn]);
   assert.equal(picker.opts.local, true, "the folder browser asks this hub");
   ctx.state.machines = [
     { id: "mbp", local: true, name: "mbp", alias: "MacBook" },
@@ -430,49 +434,74 @@ const submit = () => form.fire("submit");
   assert.match(body.innerHTML, /2 个工作目录/);
   assert.match(body.innerHTML, /1 个工作目录/);
 
-  // New project: one optional directory, no list or Add button.
+  // New project: the picker offers this hub's own computers; what is picked is shown, named after, and checked.
   click(body, {});
   assert.equal(dirList.hidden, true);
-  assert.equal($("#proj-dir-add").hidden, true);
-  assert.match(sel.innerHTML, /<option value="">MacBook · 本机</);
-  assert.match(sel.innerHTML, /<option value="studio">studio · 离线</);
-  assert.doesNotMatch(sel.innerHTML, /Far/);
-  // Switching computers drops the other computer's late answer.
-  sel.value = "studio"; sel.fire("change");
-  assert.equal(picker.opts.getMachine(), "studio");
-  pathIn.value = "~/site"; pathIn.fire("input"); flush();
-  const askStudio = last();
-  assert.equal(askStudio.path, dirAsk("studio", "~/site"));
-  sel.value = ""; sel.fire("change");
-  askStudio.resolve({ machine: "studio", path: "/w/site", display: "~/site", status: "offline" });
+  assert.equal(JSON.stringify(picker.opts.machines()), JSON.stringify([{ id: "", name: "MacBook", online: true }, { id: "studio", name: "studio", online: false }]));
+  assert.equal(picker.opts.taken("", ["/u/me/taken-fix", "/u/me/taken"]), "已属于 Beta", "any tree of a repository counts");
+  assert.equal(picker.opts.taken("studio", ["/u/me/taken"]), "", "the same path on another computer is another folder");
+  assert.equal(picker.opts.stay(), true, "Escape leaves a new project's list open");
+  pick("~/two");
+  assert.equal(nameIn.value, "two");
+  assert.equal(doc.activeElement, nameIn);
+  assert.equal($("#proj-name-auto").hidden, false);
+  assert.deepEqual([dirList.hidden, openBtn.hidden, picker.opts.stay()], [false, true, false]);
+  assert.match(dirList.innerHTML, /~\/two[\s\S]*正在识别/);
+  const askTwo = last();
+  assert.equal(askTwo.path, dirAsk("", "~/two"));
+  // Another takes its place, and the name follows until it is typed; the first one's late answer is dropped.
+  click(dirList, { projDir: "change", i: "0" });
+  assert.equal(picker.shown, 2);
+  pick("~/one");
+  assert.equal(nameIn.value, "one");
+  askTwo.resolve({ machine: "", path: "/u/me/two", display: "~/two", status: "git", worktrees: [] });
   await tick();
-  assert.doesNotMatch(hint.textContent, /site|离线/);
-  // Checks wait for a typing pause; only the latest path's answer is shown.
-  const nAsk = calls.length;
-  pathIn.value = "~/o"; pathIn.fire("input");
-  pathIn.value = "~/one"; pathIn.fire("input");
-  assert.equal(calls.length, nAsk, "no request while typing");
-  flush();
-  const askOne = last();
-  assert.equal(askOne.path, dirAsk("", "~/one"));
-  assert.match(hint.textContent, /正在识别/);
-  pathIn.value = "~/two"; pathIn.fire("input"); flush();
-  last().resolve({ machine: "", path: "/u/me/two", display: "~/two", status: "git", worktrees: [{ path: "/u/me/two", display: "~/two", branch: "main" }] });
-  askOne.resolve({ machine: "", path: "/u/me/one", display: "~/one", status: "missing" });
+  assert.doesNotMatch(dirList.innerHTML, /two/);
+  nameIn.value = "Delta"; form.fire("input");
+  assert.equal($("#proj-name-auto").hidden, true);
+  // One that can't be linked leaves again, saying why, and the one before it is back.
+  last().resolve({ machine: "", path: "/u/me/one", display: "~/one", status: "missing" });
   await tick();
-  assert.equal(hint.textContent, "~/two · Git · main");
-  // A path known to be missing blocks the save; a good one is created with the project, canonical.
+  assert.equal(errBox.textContent, "~/one · 这台电脑上没有这个目录");
+  assert.equal(nameIn.getAttribute("aria-invalid"), null);
+  assert.match(dirList.innerHTML, /~\/two[\s\S]*Git/);
+  assert.equal(nameIn.value, "Delta");
+  click(dirList, { projDir: "rm", i: "0" });
+  assert.deepEqual([dirList.hidden, openBtn.hidden], [true, false]);
+  nameIn.value = ""; pick("~/two"); pick("~/gone");
+  last().resolve({ machine: "", path: "/u/me/gone", display: "~/gone", status: "missing" });
+  await tick();
+  assert.equal(nameIn.value, "two", "with the name it gave");
+  // A name another project has shows at once; a directory taken off is not sent.
+  nameIn.value = "";
+  pick("~/x/alpha");
+  assert.equal(errBox.textContent, "已有同名项目");
+  assert.equal($("#proj-name-auto").hidden, true);
+  click(dirList, { projDir: "rm", i: "0" });
+  assert.equal(dirList.hidden, true);
+  // A good one is created with the project, canonical.
   nameIn.value = "Delta";
-  pathIn.value = "~/one"; submit();
-  assert.equal(calls.length, nAsk + 2);
-  assert.equal(errBox.textContent, "这台电脑上没有这个目录");
-  assert.equal(pathIn.getAttribute("aria-invalid"), "true");
-  assert.equal(hint.textContent, "可以留空，之后在项目设置里添加", "a directory error shows once, in #proj-error only");
-  pathIn.value = "~/two"; submit();
+  pick("~/two");
+  await tick();
+  submit();
   assert.equal(JSON.stringify(last().opts.body), JSON.stringify({ name: "Delta", description: "", directories: [{ machine: "", path: "/u/me/two" }] }));
   last().resolve({ id: "d", name: "Delta", description: "", directories: [{ machine: "", path: "/u/me/two" }] });
   await tick();
   assert.equal(modal.open, false);
+  // Something typed in the picker and not picked is neither sent nor dropped unsaid. On a phone nothing opens by itself.
+  phone = true;
+  click(body, {});
+  assert.equal(picker.shown, 0);
+  phone = false;
+  const nTyped = calls.length;
+  nameIn.value = "Typed"; picker.text = "~/projects/"; submit();
+  assert.deepEqual([calls.length, picker.asks, errBox.textContent], [nTyped, 1, "目录还没选定：选一个，或按 Esc 取消"]);
+  picker.text = ""; picker.shown = 1; submit();
+  assert.equal(picker.shown, 0, "nothing can be picked while it saves");
+  assert.equal("directories" in last().opts.body, false);
+  last().reject(Object.assign(new Error("disk full"), { status: 500 }));
+  await tick();
+  $("#proj-cancel").fire("click");
 
   // Edit: each saved directory is checked once; a repo with several worktrees expands in place.
   const appGit = { machine: "", path: "/u/me/app", display: "~/app", status: "git", worktrees: [{ path: "/u/me/app", display: "~/app", branch: "main" }, { path: "/u/me/app-fix", display: "~/app-fix", branch: "fix" }] };
@@ -480,12 +509,14 @@ const submit = () => form.fire("submit");
   const nOpen = calls.length;
   click(body, { projEdit: "a" });
   assert.equal(dirList.hidden, false);
+  assert.equal(order.at(-1), "#proj-desc-field #proj-dirs-field", "one being edited starts from its name");
+  assert.deepEqual([picker.shown, doc.activeElement, openBtn.textContent], [0, nameIn, "添加目录"]);
   assert.deepEqual(calls.slice(nOpen).map((c) => c.path), [dirAsk("", "/u/me/app"), dirAsk("studio", "/w/site")]);
   assert.match(dirList.innerHTML, /正在识别/);
   calls[nOpen].resolve(appGit);
   calls[nOpen + 1].resolve(siteOff);
   await tick();
-  for (const re of [/MacBook/, /本机/, /studio/, /离线/, /未核验/, /2 个 worktree/]) assert.match(dirList.innerHTML, re);
+  for (const re of [/MacBook/, /Hub/, /studio/, /离线/, /未核验/, /2 个 worktree/]) assert.match(dirList.innerHTML, re);
   assert.doesNotMatch(dirList.innerHTML, /app-fix/);
   click(dirList, { projDir: "wt", i: "0" });
   assert.match(dirList.innerHTML, /~\/app-fix/);
@@ -504,20 +535,26 @@ const submit = () => form.fire("submit");
   calls[nEdit].resolve(appGit);
   calls[nEdit + 1].resolve(siteOff);
   await tick();
-  // Adding checks first: another project's directory and a sibling worktree of a listed repo are refused.
-  pathIn.value = "~/taken"; pathIn.fire("keydown", { key: "Enter" });
+  // Adding: another project's directory and a sibling worktree of a listed repo leave again; one taken off comes back.
+  assert.equal(picker.opts.taken("", ["/u/me/app-fix", "/u/me/app"]), "已在列表中");
+  pick("~/taken");
   last().resolve({ machine: "", path: "/u/me/taken", display: "~/taken", status: "plain" });
   await tick();
-  assert.equal(hint.textContent, "已关联到项目「Beta」");
-  pathIn.value = "~/app-fix"; pathIn.fire("keydown", { key: "Enter" });
+  assert.equal(errBox.textContent, "~/taken · 已属于 Beta");
+  pick("~/app-fix");
   last().resolve({ ...appGit, path: "/u/me/app-fix", display: "~/app-fix" });
   await tick();
-  assert.equal(hint.textContent, "已在列表中");
-  pathIn.value = "~/new"; $("#proj-dir-add").fire("click");
+  assert.equal(errBox.textContent, "~/app-fix · 已在列表中");
+  click(dirList, { projDir: "rm", i: "1" });
+  pick("~/site", "studio");
+  last().resolve(siteOff);
+  await tick();
+  assert.doesNotMatch(dirList.innerHTML, /保存后移除/);
+  pick("~/new");
   last().resolve({ machine: "", path: "/u/me/new", display: "~/new", status: "plain" });
   await tick();
-  assert.equal(pathIn.value, "");
   assert.match(dirList.innerHTML, /~\/new[\s\S]*普通目录/);
+  assert.equal(nameIn.value, "Alpha", "an existing project keeps its name");
   // Save sends the whole list; a directory conflict is not a name clash, and the draft survives it.
   click(dirList, { projDir: "rm", i: "1" });
   submit();
@@ -548,13 +585,15 @@ const submit = () => form.fire("submit");
   last().resolve({ id: "b", name: "Beta 2", description: "" });
   await tick();
   assert.equal(modal.open, false);
-  // Closing the dialog drops a pending check.
+  // Closing the dialog drops an answer still out.
   click(body, {});
-  pathIn.value = "~/late"; pathIn.fire("input");
+  pick("~/late");
   modal.close();
-  const nClosed = calls.length;
-  flush();
-  assert.equal(calls.length, nClosed);
+  click(body, {});
+  last().resolve({ machine: "", path: "/u/me/late", display: "~/late", status: "plain" });
+  await tick();
+  assert.deepEqual([dirList.hidden, nameIn.value, errBox.textContent], [true, "", ""]);
+  modal.close();
 
   // 4. Project pages. A fresh session: projects and sessions load side by side; the overview never waits for sessions.
   const sLast = () => sCalls[sCalls.length - 1];
@@ -695,7 +734,7 @@ const submit = () => form.fire("submit");
   // rewrites the saved project's row only.
   const item = (id) => body.querySelector('[data-proj-edit="' + id + '"]').parentNode, itemA = item("a"), itemB = item("b"), inboxItem = $("#proj-inbox").firstElementChild;
   click(body, { projEdit: "b" });
-  pathIn.value = "~/b"; submit();
+  pick("~/b"); submit();
   assert.equal(JSON.stringify(last().opts.body.directories), JSON.stringify([{ machine: "", path: "~/b" }]));
   last().resolve({ id: "b", name: "<b>Beta</b>", description: "", directories: [{ machine: "", path: "/u/me/b" }] });
   await tick();

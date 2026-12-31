@@ -306,6 +306,7 @@
     enhanceDirInput($("#nc-cwd"), {
       getMachine: () => ncDraft()?.machine || "", local: true,
       shortcuts: () => { const d = ncDraft(); return d ? ncProjectDirs(d) : []; },
+      none: () => tx("nc.cwdNew", "不用现有目录，新建一个独立目录"),
     });
   }
   // The composer shows the open draft, and none off this page (02 route calls this on every route).
@@ -344,7 +345,7 @@
     d.inited = false;
     d.ready = ncPrepare(d);
   }
-  const ncWhere = (machine) => projMachines().find((x) => x.id === machine)?.name || tx("projects.dirLocal", "本机");
+  const ncWhere = (machine) => projMachines().find((x) => x.id === machine)?.name || tx("projects.dirLocal", "Hub");
   function ncRender() {
     const d = ncDraft(), main = $("#nc-main");
     if (!main) return;

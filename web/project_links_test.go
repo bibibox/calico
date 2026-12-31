@@ -30,6 +30,7 @@ func TestProjectLinksBehavior(t *testing.T) {
 
 const projLinksStubs = `
 const assert = (c, m) => { if (!c) throw new Error("FAIL: " + m); };
+const inlineDirPick = () => null;
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const tx = (k, zh, vars) => String(zh).replace(/\{(\w+)\}/g, (m, n) => (vars && vars[n] != null ? String(vars[n]) : m));
 const tick = () => new Promise((r) => setImmediate(r));

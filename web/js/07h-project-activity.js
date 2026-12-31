@@ -198,7 +198,7 @@
     if (paUI.err) out.push(paRow("nc", paNote(tx("projects.paStale", "刷新失败，显示的是上次的结果：{msg}", { msg: paUI.err }), "alert", "data-pa-refresh")));
     else if (d.unavailable.length) {
       const ms = projMachines(), n = d.unavailable.length, off = d.unavailable.every((u) => !projMachineOf(ms, u.machine || "").online);
-      const where = d.unavailable.map((u) => [projMachineOf(ms, u.machine || "").name || tx("projects.dirLocal", "本机"), u.path].join(" · ")).join("\n");
+      const where = d.unavailable.map((u) => [projMachineOf(ms, u.machine || "").name || tx("projects.dirLocal", "Hub"), u.path].join(" · ")).join("\n");
       out.push(paRow("nc", paNote(off ? tx("projects.paOffline", "电脑离线，暂时读不到 {n} 个目录的提交", { n }) : tx("projects.paUnavailable", "暂时读不到 {n} 个目录的提交", { n }), "", "data-pa-refresh", where)));
     }
     if (d.more) out.push(paRow("cap", paNote(tx("projects.paCap", "每个仓库只显示最近 {n} 条提交", { n: d.limit }))));
@@ -219,7 +219,7 @@
         + (s.branch ? `<span>${PROJ_BRANCH_SVG}<span>${esc(projBranch(s))}</span></span>` : "")
         + (where ? `<span class="mono" title="${esc(where)}">${esc(where)}</span>` : "") + `</small></span>` + (x.s ? `</button>` : `</div>`), x.s && "data-pa-session", x.si);
     }
-    const c = x.c, m = projMachineOf(ms, c.machine), name = m.name || tx("projects.dirLocal", "本机");
+    const c = x.c, m = projMachineOf(ms, c.machine), name = m.name || tx("projects.dirLocal", "Hub");
     const src = multi ? [mMulti ? name : "", paBase(c.path)].filter(Boolean).join(" · ") : "";
     return paRow(["c", c.machine, c.path, c.hash].join("\n"), `<button type="button" class="pa-item" data-pa-commit="${x.i}">${paTimeHTML(c.time, x.t, day)}<span class="pa-node is-commit"></span>`
       + `<span class="pa-info"><b title="${esc(c.title)}">${esc(c.title || paSha(c))}</b><small><span class="mono">${esc(paSha(c))}</span>`
@@ -298,7 +298,7 @@
     return `<dl class="pa-meta">` + row("projects.paHash", "提交", `<span class="mono">${esc(c.hash)}</span>`)
       + (c.branch ? row("projects.paBranch", "分支", `${PROJ_BRANCH_SVG}<span>${esc(projBranch(c))}</span><small>${esc(tx("projects.paBranchNote", "包含这个提交的工作树分支之一，不一定是提交时所在的分支"))}</small>`) : "")
       + row("projects.paTime", "时间", Number.isFinite(t) ? `<time datetime="${esc(c.time)}">${esc(new Date(t).toLocaleString())}</time>` : "—")
-      + row("projects.paWhere", "目录", `<span class="proj-dot${m.online ? " is-on" : ""}"></span>${esc(m.name || tx("projects.dirLocal", "本机"))} · <span class="mono" title="${esc(c.path)}">${esc(c.path)}</span>`
+      + row("projects.paWhere", "目录", `<span class="proj-dot${m.online ? " is-on" : ""}"></span>${esc(m.name || tx("projects.dirLocal", "Hub"))} · <span class="mono" title="${esc(c.path)}">${esc(c.path)}</span>`
         + (c.cached ? `<small>${esc(paCachedTip())}</small>` : ""))
       + `</dl>`;
   }

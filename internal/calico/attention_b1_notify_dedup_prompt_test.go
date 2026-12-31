@@ -190,7 +190,7 @@ const i18nSrc = fs.readFileSync(path.join(root, "web", "i18n.js"), "utf8");
       blur() {},
       closest() { return null; },
       matches() { return false; },
-      querySelector(sel) { return sel && sel.includes("dp-sheet") ? makeEl("", "DIV") : null; },
+      querySelector(sel) { return sel && sel.includes("dp-find") ? makeEl("", "DIV") : null; },
       querySelectorAll() { return []; },
       getBoundingClientRect() { return { top: 0, bottom: 100, left: 0, right: 600, width: 600, height: 100 }; },
       get className() { return this._cls; },

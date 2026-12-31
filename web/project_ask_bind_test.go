@@ -28,7 +28,7 @@ const api = (path) => {
 const sidKey = (hub, sid) => (sid ? JSON.stringify([hub || "", sid]) : "");
 const ctx = vm.createContext({
   $, api, URLSearchParams, AbortController, performance, routeReq: (path) => ({ url: path, hub: null }), loginSeq: 0, view: "calico", state: { ok: true, machines: [] }, location: { hash: "#/calico" }, window: {},
-  setTimeout: (f) => timers.push(f), clearTimeout() {}, enhanceDirInput() {}, toast() {}, patchKeyedList() {},
+  setTimeout: (f) => timers.push(f), clearTimeout() {}, enhanceDirInput() {}, inlineDirPick() {}, narrow: () => false, toast() {}, patchKeyedList() {},
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]),
   tx: (k, fb, vars) => String(fb).replace(/\{(\w+)\}/g, (_, n) => (vars && n in vars ? String(vars[n]) : "")),
   document: { activeElement: null, body: {} },

@@ -2,7 +2,7 @@
   // This hub's own project list. One dialog creates and edits; the list (and the sessions, see
   // 07e) loads when the page opens and is patched from save answers (no background polling).
   // The overview lists projects plus a virtual "uncategorized" entry; #/projects/<id> is a project page.
-  const PROJ_NAME_MAX = 16, PROJ_DESC_MAX = 60, PROJ_PAGE = 100;
+  const PROJ_NAME_MAX = 32, PROJ_DESC_MAX = 60, PROJ_PAGE = 100;
   const PROJ_FOLDER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>`;
   const SESSION_PC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/></svg>';
   const PROJ_BRANCH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4.5-11 2.5-11 7"/></svg>`;
@@ -15,7 +15,8 @@
   // dialog open/close so a late save answer never touches a newer dialog; busy = dlgSeq in flight, 0 for none, so dlgSeq starts at 1.
   // gen bumps on sign-out so answers from the old session are dropped.
   // Dialog draft: dirs [{ machine, path, removed }] (a removal stays undoable until saved), dirs0 the
-  // saved list as JSON. info caches GET /api/project-dir for this dialog by machine + path (as typed
+  // saved list as JSON; autoName the name a new project took from its directory. info caches
+  // GET /api/project-dir for this dialog by machine + path (as typed
   // and canonical) as { p: promise, v: answer once landed }; wtOpen holds rows showing their worktrees.
   // Page (07e): at is the route ("" overview, "inbox", or a project id); sessions (null until loaded),
   // archived (put away by hand, 11a's archiveSession) and roots (and recorded, 07h's history rows) come from GET /api/super/project-sessions (sSeq drops stale answers, sBusy while in flight;
@@ -34,7 +35,7 @@
   // onRepaint: what a later module does after the lists change (07g's new-session page), set once that
   // module has run, so a repaint during boot never reaches its state.
   const projUI = {
-    list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), peekTimer: 0,
+    list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), autoName: "",
     at: "", sessions: null, archived: [], roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
     idx: null, indexed: null, over: new Map(), facts: [], seen: null,
     onRepaint: null,
@@ -223,11 +224,11 @@
 
   // Fields go read-only (not disabled) while saving so focus and Escape keep working.
   function projLock(on) {
-    for (const sel of ["#proj-name", "#proj-desc", "#proj-dir-path"]) {
+    for (const sel of ["#proj-name", "#proj-desc"]) {
       const el = $(sel);
       if (el) el.readOnly = on;
     }
-    for (const sel of ["#proj-save", "#proj-del", "#proj-dir-add", "#proj-dir-machine"]) {
+    for (const sel of ["#proj-save", "#proj-del", "#proj-dir-open"]) {
       const el = $(sel);
       if (el) el.disabled = on;
     }
@@ -235,18 +236,17 @@
   function projSetError(e) {
     const box = $("#proj-error");
     if (box) box.textContent = e?.msg || "";
-    for (const [field, sel] of [["name", "#proj-name"], ["desc", "#proj-desc"], ["dir", "#proj-dir-path"]]) {
+    if (e?.field === "dir") box?.scrollIntoView?.({ block: "nearest" }); // the picker may have pushed it out of view
+    for (const [field, sel] of [["name", "#proj-name"], ["desc", "#proj-desc"]]) {
       if (e?.field === field) $(sel)?.setAttribute("aria-invalid", "true");
       else $(sel)?.removeAttribute("aria-invalid");
     }
-    // A directory error is said once, in #proj-error; the hint goes back to its plain text.
-    if (e?.field === "dir") { clearTimeout(projUI.peekTimer); projHint(); }
+    const auto = $("#proj-name-auto");
+    if (auto) auto.hidden = e?.field === "name" || !projUI.autoName || $("#proj-name").value !== projUI.autoName;
   }
 
   // ── working directories (draft only; the hub stores them on save)
   const projDirKey = (machine, path) => (machine || "") + "\n" + path;
-  const projSelMachine = () => $("#proj-dir-machine")?.value || "";
-  const projDirTyped = () => $("#proj-dir-path")?.value.trim() || "";
   const projWts = (v) => (v?.status === "git" && Array.isArray(v.worktrees) ? v.worktrees : []);
   // git reports a detached HEAD as the branch "HEAD".
   const projBranch = (w) => (w?.branch && w.branch !== "HEAD" ? w.branch : tx("projects.dirDetached", "detached"));
@@ -266,7 +266,7 @@
     return out;
   }
   const projMachineOf = (ms, id) => ms.find((m) => m.id === id) || { id, name: id, online: false };
-  const projWhere = (m) => (!m.id ? tx("projects.dirLocal", "本机") : m.online ? tx("projects.dirOnline", "在线") : tx("projects.dirOffline", "离线"));
+  const projWhere = (m) => (!m.id ? tx("projects.dirLocal", "Hub") : m.online ? tx("projects.dirOnline", "在线") : tx("projects.dirOffline", "离线"));
   // This hub's computers as <option>s ("" the hub itself), for picking where a directory (or 07k's output) is.
   const projMachineOptsHTML = () => projMachines().map((m) => `<option value="${esc(m.id)}">${esc([m.name, projWhere(m)].filter(Boolean).join(" · "))}</option>`).join("");
 
@@ -286,18 +286,21 @@
     cache.set(k, e);
     return e.p;
   }
-  // Why a checked directory can't join this draft, or "". dup also refuses one already listed (its repo counts).
-  function projDirProblem(machine, v, dup) {
+  // Whose any of these paths on machine already is: another project's, or on this draft's list (d left out); "" for free.
+  function projDirTaken(machine, paths, d) {
+    const hits = (x) => x !== d && !x.removed && (x.machine || "") === machine && paths.includes(x.path);
+    const owner = (projUI.list || []).find((p) => p.id !== projUI.editId && (p.directories || []).some(hits));
+    if (owner) return tx("projects.dirOf", "已属于 {name}", { name: owner.name });
+    return projUI.editId && projUI.dirs.some(hits) ? tx("projects.dirDup", "已在列表中") : ""; // a new project's one is replaced
+  }
+  // Why d, checked as v, can't be linked, or "".
+  function projDirProblem(d, v) {
     const st = v?.status;
     if (st === "missing") return tx("projects.dirMissingHere", "这台电脑上没有这个目录");
     if (st === "invalid") return v.error || tx("projects.dirInvalid", "请填写绝对路径，或以 ~ 开头的路径");
     if (st === "error") return tx("projects.dirError", "暂时无法识别这个目录，请稍后再试");
     if (st !== "git" && st !== "plain" && st !== "offline") return tx("projects.dirUnavailable", "无法读取这台电脑上的目录");
-    const paths = new Set([v.path, ...projWts(v).map((w) => w.path)]);
-    const hits = (d) => (d.machine || "") === machine && paths.has(d.path);
-    const owner = (projUI.list || []).find((p) => p.id !== projUI.editId && (p.directories || []).some(hits));
-    if (owner) return tx("projects.dirTaken", "已关联到项目「{name}」", { name: owner.name });
-    return dup && projUI.dirs.some((d) => !d.removed && hits(d)) ? tx("projects.dirDup", "已在列表中") : "";
+    return projDirTaken(d.machine, [v.path, ...projWts(v).map((w) => w.path)], d);
   }
   // A row's directory state as [text, tone]; no answer yet means still checking.
   function projDirState(v) {
@@ -311,21 +314,16 @@
       default: return [tx("projects.dirUnreadable", "无法读取"), "is-warn"];
     }
   }
-  function projHint(text, tone = "") {
-    const el = $("#proj-dir-hint");
-    if (!el) return;
-    el.textContent = text ?? (projUI.editId ? tx("projects.dirHint", "选择电脑并填写目录，会自动识别 Git worktree") : tx("projects.dirHintNew", "可以留空，之后在项目设置里添加"));
-    el.dataset.tone = tone;
-  }
   // A directory row's parts, shared by the dialog and the project page: computer + path (info), its
   // state word (kind; a toggle carrying `toggle` when the repo has several worktrees) and the open worktrees.
-  function projDirParts(d, v, m, wantOpen, toggle, removed) {
+  // name: said in place of the computer, for a dialog with only one to choose.
+  function projDirParts(d, v, m, wantOpen, toggle, removed, name = "") {
     const w = projWts(v), open = w.length > 1 && wantOpen, shown = v?.display || d.path;
     const [word, tone] = removed ? [tx("projects.dirRemoved", "保存后移除"), "is-muted"] : projDirState(v);
     return {
       shown,
-      info: `<span class="proj-dir-info"><span class="proj-dir-m"><span class="proj-dot${m.online ? " is-on" : ""}"></span>`
-        + (m.name ? `<b>${esc(m.name)}</b>` : "") + `<small>${esc(projWhere(m))}</small></span>`
+      info: `<span class="proj-dir-info"><span class="proj-dir-m">` + (name ? `<b>${esc(name)}</b>` : `<span class="proj-dot${m.online ? " is-on" : ""}"></span>`
+        + (m.name ? `<b>${esc(m.name)}</b>` : "") + `<small>${esc(projWhere(m))}</small>`) + "</span>"
         + `<span class="proj-dir-p mono" title="${esc(d.path)}">${esc(shown)}</span></span>`,
       kind: !removed && w.length > 1
         ? `<button type="button" class="proj-dir-kind" ${toggle} aria-expanded="${open}">${PROJ_BRANCH_SVG}<span>${esc(word)}</span>${PROJ_CHEV_SVG}</button>`
@@ -335,11 +333,13 @@
   }
   function projDirRowHTML(d, i, ms) {
     const k = projDirKey(d.machine, d.path), at = `data-i="${i}"`;
-    const x = projDirParts(d, projUI.info.get(k)?.v, projMachineOf(ms, d.machine), projUI.wtOpen.has(k), `data-proj-dir="wt" ${at}`, d.removed);
+    const x = projDirParts(d, projUI.info.get(k)?.v, projMachineOf(ms, d.machine), projUI.wtOpen.has(k), `data-proj-dir="wt" ${at}`, d.removed, ms.length < 2 && dirName(d.path));
     const act = d.removed
       ? `<button type="button" class="btn small" data-proj-dir="undo" ${at}>${esc(tx("projects.dirUndo", "撤销"))}</button>`
       : `<button type="button" class="icon-btn proj-dir-rm" data-proj-dir="rm" ${at} title="${esc(tx("projects.dirRemoveTitle", "从项目移除，不会删除文件"))}" aria-label="${esc(tx("projects.dirRemove", "移除 {path}", { path: x.shown }))}">${PROJ_X_SVG}</button>`;
-    return `<li class="proj-dir${d.removed ? " is-removed" : ""}">${x.info}${x.kind}${act}${x.wts}</li>`;
+    // A new project has one, which another can take the place of.
+    const swap = projUI.editId ? "" : `<button type="button" class="btn small" data-proj-dir="change" ${at}>${esc(tx("projects.dirChange", "更换"))}</button>`;
+    return `<li class="proj-dir${d.removed ? " is-removed" : ""}">${x.info}${x.kind}${swap}${act}${x.wts}</li>`;
   }
   // focus: selector to focus after painting; by default a focused row button keeps focus.
   function projDirsRender(focus) {
@@ -347,73 +347,48 @@
     if (!list) return;
     const a = document.activeElement;
     if (!focus && a?.dataset?.projDir && list.contains?.(a)) focus = `[data-proj-dir="${a.dataset.projDir}"][data-i="${a.dataset.i}"]`;
-    const ms = projMachines();
+    const ms = projMachines(), fresh = !projUI.editId, open = $("#proj-dir-open");
+    list.hidden = fresh && !projUI.dirs.length;
+    if (open) open.hidden = fresh && !!projUI.dirs.length;
     list.innerHTML = projUI.dirs.length ? projUI.dirs.map((d, i) => projDirRowHTML(d, i, ms)).join("")
       : `<li class="proj-dir-none">${esc(tx("projects.dirsNone", "还没有关联工作目录"))}</li>`;
-    if (focus) list.querySelector?.(focus)?.focus?.();
+    if (focus) (list.querySelector?.(focus) || $(focus))?.focus?.();
   }
   // Fresh draft for a newly opened dialog; saved directories get their Git facts right away.
   function projDirsReset(p) {
-    const seq = projUI.dlgSeq, sel = $("#proj-dir-machine"), input = $("#proj-dir-path");
+    const seq = projUI.dlgSeq, open = $("#proj-dir-open");
     projUI.dirs = (p?.directories || []).map((d) => ({ machine: d.machine || "", path: d.path }));
     projUI.dirs0 = JSON.stringify(projUI.dirs);
     projUI.info = new Map();
     projUI.wtOpen = new Set();
-    clearTimeout(projUI.peekTimer);
-    sel.innerHTML = projMachineOptsHTML();
-    sel.value = "";
-    input.value = "";
-    const ph = p ? ["projects.dirPathPh", "~/path/to/project"] : ["projects.dirPathPhNew", "留空则不关联目录"];
-    input.dataset.i18nPlaceholder = ph[0];
-    input.placeholder = tx(...ph);
-    $("#proj-dir-list").hidden = $("#proj-dir-add").hidden = !p;
-    projHint();
+    projUI.autoName = "";
+    open.dataset.i18n = p ? "projects.dirAdd" : "projects.dirPick";
+    open.textContent = p ? tx("projects.dirAdd", "添加目录") : tx("projects.dirPick", "选择工作目录");
     projDirsRender();
     for (const d of projUI.dirs) projDirInfo(d.machine, d.path).then(() => { if (seq === projUI.dlgSeq) projDirsRender(); });
   }
-  function projPeekSoon() {
-    clearTimeout(projUI.peekTimer);
-    projHint();
-    if (projDirTyped()) projUI.peekTimer = setTimeout(() => projPeek(), 350);
-  }
-  // Check the typed path (after a typing pause, or at once to add it). An answer for a path or
-  // computer no longer in the form is dropped, so a slow reply never labels another directory.
-  async function projPeek(add = false) {
-    const seq = projUI.dlgSeq, machine = projSelMachine(), raw = projDirTyped();
-    clearTimeout(projUI.peekTimer);
-    if (projUI.busy === seq) return;
-    if (!raw) { if (add) $("#proj-dir-path")?.focus(); return; }
-    if (!projUI.info.get(projDirKey(machine, raw))?.v) projHint(tx("projects.dirChecking", "正在识别…"));
-    const v = await projDirInfo(machine, raw);
-    if (seq !== projUI.dlgSeq || projUI.busy === seq || machine !== projSelMachine() || raw !== projDirTyped()) return;
-    const bad = projDirProblem(machine, v, true);
-    if (bad || !add) {
-      const word = v.status === "git" ? ["Git", projGitWord(v)].filter(Boolean).join(" · ")
-        : v.status === "offline" ? tx("projects.dirOfflineNote", "电脑离线，上线后核验") : tx("projects.dirPlain", "普通目录");
-      projHint(bad || (v.display || v.path) + " · " + word, bad ? "warn" : "ok");
-      return;
-    }
-    const path = v.path || raw, old = projUI.dirs.find((d) => d.machine === machine && d.path === path);
-    if (old) old.removed = false;
-    else projUI.dirs.push({ machine, path });
-    $("#proj-dir-path").value = "";
-    $("#proj-dir-path")._dir?.close?.();
-    projHint(tx("projects.dirAdded", "已加入列表，保存后生效"), "ok");
+  // A folder picked joins the draft at once, and names a new project that has no name of its own. The hub then says
+  // what it is; one that can't be linked leaves again, to the one it took the place of.
+  async function projDirPicked(path, machine) {
+    const seq = projUI.dlgSeq, d = { machine, path }, name = $("#proj-name"), fresh = !projUI.editId;
+    const was = { dirs: projUI.dirs, name: name.value, auto: projUI.autoName };
+    projUI.dirs = fresh ? [d] : [...projUI.dirs, d];
+    if (fresh && (!name.value.trim() || name.value === projUI.autoName)) name.value = projUI.autoName = dirName(path);
+    projDirsRender();
+    projSetError(projCheck(name.value.trim(), $("#proj-desc").value.trim(), true));
+    if (fresh && !narrow()) { name.focus(); name.select?.(); }
+    const v = await projDirInfo(machine, path);
+    if (seq !== projUI.dlgSeq || projUI.busy === seq || !projUI.dirs.includes(d)) return;
+    const bad = projDirProblem(d, v), back = projUI.dirs.find((x) => x.removed && x.machine === machine && x.path === v.path);
+    if (bad || back) projUI.dirs = fresh ? was.dirs : projUI.dirs.filter((x) => x !== d);
+    if (bad && fresh && name.value === projUI.autoName) { name.value = was.name; projUI.autoName = was.auto; }
+    if (bad) projSetError({ field: "dir", msg: (v.display || path) + " · " + bad });
+    else if (back) back.removed = false; // the one just taken off
+    else d.path = v.path || path;
     projDirsRender();
   }
-  // Directories to send: the draft minus removals, plus a typed path not yet added (never dropped
-  // silently). Only a verdict already in hand blocks here; anything else is the hub's call on save.
-  function projDirsOut() {
-    const list = projUI.dirs.filter((d) => !d.removed).map(({ machine, path }) => ({ machine, path }));
-    const machine = projSelMachine(), raw = projDirTyped();
-    if (!raw) return { list };
-    const v = projUI.info.get(projDirKey(machine, raw))?.v;
-    const bad = v && v.status !== "error" && projDirProblem(machine, v, false);
-    if (bad) return { bad };
-    const path = v?.path || raw;
-    if (!list.some((d) => d.machine === machine && d.path === path)) list.push({ machine, path });
-    return { list };
-  }
+  // Directories to send: the draft minus removals.
+  const projDirsOut = () => projUI.dirs.filter((d) => !d.removed).map(({ machine, path }) => ({ machine, path }));
 
   function openProjectModal(id = "") {
     const p = id ? (projUI.list || []).find((x) => x.id === id) : null;
@@ -431,8 +406,12 @@
     projDirsReset(p);
     projLock(false);
     projSetError(null);
+    // A new project starts from its directory, one being edited from its name.
+    if (p) $("#proj-desc-field").after($("#proj-dirs-field"));
+    else $("#proj-dirs-field").parentNode.prepend($("#proj-dirs-field"));
     if (!projModal.open) projModal.showModal();
-    $("#proj-name").focus();
+    if (p) $("#proj-name").focus();
+    else if (!narrow()) projDirPick?.open();
   }
   function closeProjectModal() {
     if (projModal?.open) projModal.close();
@@ -447,14 +426,15 @@
       $(bad.field === "desc" ? "#proj-desc" : "#proj-name").focus();
       return;
     }
-    const dirs = projDirsOut();
-    if (dirs.bad) {
-      projSetError({ field: "dir", msg: dirs.bad });
-      $("#proj-dir-path").focus();
+    if (projDirPick?.pending()) { // neither sent as it stands nor dropped unsaid
+      projSetError({ field: "dir", msg: tx("projects.dirPending", "目录还没选定：选一个，或按 Esc 取消") });
+      projDirPick.focus();
       return;
     }
+    projDirPick?.close();
+    const dirs = projDirsOut();
     // Editing sends directories only when they changed (absent keeps the hub's list; [] clears it).
-    if (id ? JSON.stringify(dirs.list) !== projUI.dirs0 : dirs.list.length) draft.directories = dirs.list;
+    if (id ? JSON.stringify(dirs) !== projUI.dirs0 : dirs.length) draft.directories = dirs;
     projUI.busy = seq;
     projLock(true);
     projSetError(null);
@@ -474,8 +454,8 @@
       if (fail.authRevoked) { closeProjectModal(); return; }
       const msg = projErrText(fail);
       if (!live) { toast(msg, "attn"); return; }
-      // A directory conflict is also a 409; it points at the typed path when there is one, never the name.
-      const field = fail.code === "project_directory" ? (projDirTyped() && "dir") : fail.status === 409 && "name";
+      // A directory conflict is also a 409; it never points at the name.
+      const field = fail.code === "project_directory" ? "dir" : fail.status === 409 && "name";
       projSetError({ field: field || "", msg });
       projLock(false);
       return;
@@ -550,23 +530,22 @@
   projForm?.addEventListener("input", () => {
     if (projUI.busy !== projUI.dlgSeq) projSetError(projCheck($("#proj-name").value.trim(), $("#proj-desc").value.trim(), true));
   });
-  const projDirIn = $("#proj-dir-path");
-  // The launch sheet's folder browser, asking this hub (never a paired one) about the chosen computer.
-  // autoOpen off: focusing the field (also after a save error) must not cover the buttons and hint.
-  if (projDirIn && typeof enhanceDirInput === "function") enhanceDirInput(projDirIn, { getMachine: projSelMachine, local: true, autoOpen: false });
-  projDirIn?.addEventListener("input", projPeekSoon);
-  // Enter adds the typed path while editing; otherwise (new project, empty field) it submits as before.
-  projDirIn?.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || !projUI.editId || !projDirTyped() || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    projPeek(true);
+  // Asks this hub (never a paired one) about the computer chosen.
+  const projDirPick = inlineDirPick($("#proj-dir-pick"), $("#proj-dir-open"), {
+    local: true, machines: projMachines, taken: projDirTaken, onPick: projDirPicked, stay: () => !projUI.editId && !projUI.dirs.length,
+    back: () => $("#proj-dir-list")?.querySelector('[data-proj-dir="change"]'),
   });
-  $("#proj-dir-machine")?.addEventListener("change", () => { projDirIn?._dir?.refresh?.(); projPeekSoon(); });
-  $("#proj-dir-add")?.addEventListener("click", () => projPeek(true));
   $("#proj-dir-list")?.addEventListener("click", (e) => {
     const b = e.target?.closest?.("[data-proj-dir]"), d = projUI.dirs[+b?.dataset.i];
     if (!d || projUI.busy === projUI.dlgSeq) return;
     const act = b.dataset.projDir, k = projDirKey(d.machine, d.path);
+    if (act === "change") { projDirPick?.toggle(); return; }
+    if (act === "rm" && !projUI.editId) { // nothing saved to undo
+      projUI.dirs = [];
+      projDirsRender("#proj-dir-open");
+      if (!narrow()) projDirPick?.open();
+      return;
+    }
     if (act === "wt") projUI.wtOpen[projUI.wtOpen.has(k) ? "delete" : "add"](k);
     else d.removed = act === "rm";
     projDirsRender(`[data-proj-dir="${act === "rm" ? "undo" : act === "undo" ? "rm" : "wt"}"][data-i="${b.dataset.i}"]`);
@@ -576,8 +555,7 @@
   projModal?.addEventListener("close", () => {
     if (projModal.open) return;
     projUI.dlgSeq++;
-    clearTimeout(projUI.peekTimer);
-    projDirIn?._dir?.close?.();
+    projDirPick?.close();
     const a = document.activeElement;
     if (view === "projects" && (!a || a === document.body)) projFocus(projUI.editId);
   });

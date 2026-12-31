@@ -82,6 +82,10 @@
   :is(.proj-dhead, .proj-home .topline) { flex-wrap: wrap; gap: 14px; }
   :is(.proj-dhead, .proj-home .topline) > :first-child { flex: 1 0 100%; min-width: 0; }
   .proj-dir-add { flex-wrap: wrap; }
+  #proj-dir-open { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 44px; }
+  #proj-dir-open[hidden] { display: none; }
+  #proj-dir-open::after { content: ""; width: 7px; height: 7px; margin-right: 3px; border: solid var(--fg-3); border-width: 1.6px 1.6px 0 0; rotate: 45deg; }
+  .proj-dir > :is(.btn, .icon-btn) { min-height: 40px; }
   .proj-dir-add > :is(select, .pick) { flex: 1 0 100%; }
   :is(.proj-cols, .pa-overview) { grid-template-columns: minmax(0, 1fr); row-gap: 32px; }
 

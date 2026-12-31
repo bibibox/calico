@@ -33,6 +33,7 @@ func TestProjectOutputsBehavior(t *testing.T) {
 
 const projOutputsStubs = `
 const assert = (c, m) => { if (!c) throw new Error("FAIL: " + m); };
+const inlineDirPick = () => null;
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const tx = (k, zh, vars) => String(zh).replace(/\{(\w+)\}/g, (m, n) => (vars && vars[n] != null ? String(vars[n]) : m));
 const tick = () => new Promise((r) => setImmediate(r));
@@ -132,8 +133,8 @@ let h = sec("proj-outputs");
 assert((h.match(/class="po-row"/g) || []).length === 3 && h.indexOf('data-po-view="a1"') < h.indexOf('data-po-view="a2"') && h.indexOf('data-po-view="a2"') < h.indexOf('data-po-view="a3"') && !h.includes("Chart") && !h.includes("data-po-rm"), "the latest three, newest first, nothing removable");
 assert(h.includes('data-pa-tab="resources">全部资料'), "the way to all resources");
 assert(h.includes('<span class="plk-ico is-web"><svg') && h.includes('<span class="po-ext">HTML</span>')
-  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="a1" aria-haspopup="dialog" title="Report &lt;b&gt;\n本机 · /r/app/out/report.html">Report &lt;b&gt;</button></div>'), "a file: kind, extension, escaped title, where it is");
-assert(h.includes('<span class="po-where">本机</span><span class="po-sep" aria-hidden="true">·</span><button type="button" class="po-src" data-po-src="a1" title="回到原会话">Draft &lt;x&gt;</button>') && h.includes(">今天 "), "the source session and the time");
+  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="a1" aria-haspopup="dialog" title="Report &lt;b&gt;\nHub · /r/app/out/report.html">Report &lt;b&gt;</button></div>'), "a file: kind, extension, escaped title, where it is");
+assert(h.includes('<span class="po-where">Hub</span><span class="po-sep" aria-hidden="true">·</span><button type="button" class="po-src" data-po-src="a1" title="回到原会话">Draft &lt;x&gt;</button>') && h.includes(">今天 "), "the source session and the time");
 assert(h.includes('<span class="po-where">Studio</span><span class="po-sep" aria-hidden="true">·</span><span class="mono" title="/Users/me/Desktop/report.html">/Users/me/Desktop/report.html</span>') && h.includes('data-po-src="a2" title="回到原会话">新会话</button>'), "another computer; a shared name shows its path");
 assert(h.includes('<button type="button" class="po-t" data-po-view="a3" aria-haspopup="dialog" title="Preview\nhttps://example.com/p?a=1&amp;b=&lt;2&gt;">Preview</button></div>') && !h.includes("po-vers") && h.includes('<span class="po-where">example.com</span><span class="po-sep" aria-hidden="true">·</span><span>手动添加</span>')
   && h.includes('class="icon-btn po-pin is-on" data-po-pin="a3" aria-pressed="true" title="取消固定" aria-label="固定到常用 · Preview"'), "an address added by hand, pinned");
@@ -349,7 +350,7 @@ gets().at(-1).res({ artifacts: vrows });
 await tick();
 h = sec("proj-outputs");
 assert((h.match(/class="po-row"/g) || []).length === 5 && !h.includes('data-po-view="v1"') && !h.includes('data-po-view="d1"') && !h.includes('data-po-vers="u1"')
-  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="v2" aria-haspopup="dialog" title="site-v2.html\n本机 · /r/app/out/site-v2.html">site-v2.html</button><button type="button" class="po-vers" data-po-vers="v2" aria-haspopup="dialog" aria-label="2 个版本 · site-v2.html">2 个版本</button></div>')
+  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="v2" aria-haspopup="dialog" title="site-v2.html\nHub · /r/app/out/site-v2.html">site-v2.html</button><button type="button" class="po-vers" data-po-vers="v2" aria-haspopup="dialog" aria-label="2 个版本 · site-v2.html">2 个版本</button></div>')
   && h.includes('aria-label="固定到常用 · site-v2.html · 第 2 版"') && h.includes('data-po-rm="v2" title="移除记录" aria-label="移除记录 · site-v2.html · 第 2 版"'), "one line per group, its newest, its count");
 click("data-pa-tab", "overview");
 h = sec("proj-outputs");
@@ -437,7 +438,7 @@ click("data-po-view", "u1");
 assert(fetches.length === nfetch && pv("box").includes('<p class="mono">https://ex.com/spec</p>') && pv("vers") === "" && !pv("head").includes("data-pov-unlink")
   && pv("foot").includes('<a class="btn" href="https://ex.com/spec" target="_blank" rel="noopener noreferrer" data-pov-open="u1">打开原件</a>'), "an address is only shown");
 pclick("data-pov-link");
-assert(!els["#pov-pick"].hidden && pv("cands").includes('<button type="button" data-pov-cand="v1"><span>site-v1.html · 第 1 版</span><small class="mono">本机 · /r/app/out/site-v1.html</small></button>') && pv("cands").includes('data-pov-cand="o1"') && !pv("cands").includes('data-pov-cand="u1"'), "linking lists the others with their whole paths");
+assert(!els["#pov-pick"].hidden && pv("cands").includes('<button type="button" data-pov-cand="v1"><span>site-v1.html · 第 1 版</span><small class="mono">Hub · /r/app/out/site-v1.html</small></button>') && pv("cands").includes('data-pov-cand="o1"') && !pv("cands").includes('data-pov-cand="u1"'), "linking lists the others with their whole paths");
 els["#pov-q"].value = "DECK";
 els["#pov-q"].oninput();
 assert(pv("cands").includes('data-pov-cand="d2"') && pv("cands").includes('data-pov-cand="d1"') && !pv("cands").includes('data-pov-cand="v1"'), "filtered");
