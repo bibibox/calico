@@ -156,34 +156,26 @@ func TestConsecutiveCalicoMsgBoundaryPlanA(t *testing.T) {
 				t.Fatalf("%s hairline ::after must not toggle on hover/focus", tc.name)
 			}
 
-			// 4. High-contrast forced-colors fallback and theme token coverage across light/dark + 6 coats.
+			// 4. High-contrast forced-colors fallback and theme token coverage across light/dark and system.
 			if !forcedColorsRe.MatchString(noComments) {
 				t.Fatalf("%s missing @media (forced-colors: active) fallback for consecutive hairline", tc.name)
 			}
-			for _, coatSel := range []string{
-				`:root[data-coat="shiba"]`,
-				`:root[data-coat="husky"]`,
-				`:root[data-coat="russian-blue"]`,
-				`:root[data-coat="ragdoll"]`,
-				`:root[data-coat="black-cat"]`,
+			for _, themeSel := range []string{
+				`:root`,
+				`:root:not([data-theme="light"])`,
 				`:root[data-theme="dark"]`,
-				`:root[data-theme="dark"][data-coat="shiba"]`,
-				`:root[data-theme="dark"][data-coat="husky"]`,
-				`:root[data-theme="dark"][data-coat="russian-blue"]`,
-				`:root[data-theme="dark"][data-coat="ragdoll"]`,
-				`:root[data-theme="dark"][data-coat="black-cat"]`,
 			} {
-				idx := strings.Index(noComments, coatSel+" {")
+				idx := strings.Index(noComments, themeSel+" {")
 				if idx < 0 {
-					t.Fatalf("%s missing theme block %s", tc.name, coatSel)
+					t.Fatalf("%s missing theme block %s", tc.name, themeSel)
 				}
 				end := strings.Index(noComments[idx:], "}")
 				if end < 0 {
-					t.Fatalf("%s unterminated theme block %s", tc.name, coatSel)
+					t.Fatalf("%s unterminated theme block %s", tc.name, themeSel)
 				}
 				blk := noComments[idx : idx+end]
 				if !strings.Contains(blk, "--line:") || !strings.Contains(blk, "--line-2:") {
-					t.Fatalf("%s theme block %s must define both --line and --line-2 for hairline gradient", tc.name, coatSel)
+					t.Fatalf("%s theme block %s must define both --line and --line-2 for hairline gradient", tc.name, themeSel)
 				}
 			}
 		})

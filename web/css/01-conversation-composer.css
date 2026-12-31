@@ -963,11 +963,21 @@
 .msg-acts button:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 35%, transparent); outline-offset: 1px; }
 .msg-acts button:disabled { opacity: .45; cursor: progress; }
 .msg-acts .act-sep { width: 1px; height: 12px; margin: 0 2px; background: var(--line-2); opacity: .72; flex: none; pointer-events: none; }
-.msg-acts button.copy-btn .ic-ok { display: none; stroke-width: 2.1; }
+.msg-acts button.copy-btn svg { grid-area: 1 / 1; }
+.msg-acts button.copy-btn .ic-ok { stroke-width: 2.1; }
 .msg-acts button.copy-btn[data-copied] { color: var(--ok-fg); background: var(--ok-tint); }
 .msg-acts button.copy-btn[data-copied]:hover { color: var(--ok-fg); background: var(--ok-tint); }
-.msg-acts button.copy-btn[data-copied] .ic-copy { display: none; }
-.msg-acts button.copy-btn[data-copied] .ic-ok { display: block; }
+:is(.msg-acts .copy-btn, .mini-btn) .ic-ok { opacity: 0; }
+:is(.msg-acts .copy-btn[data-copied], .mini-btn.is-done) .ic-copy { opacity: 0; }
+:is(.msg-acts .copy-btn[data-copied], .mini-btn.is-done) .ic-ok { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.msg-acts .copy-btn, .mini-btn) :is(.ic-copy, .ic-ok) { transition: opacity var(--motion-tap); }
+  :is(.msg-acts .copy-btn[data-copied], .mini-btn.is-done) .ic-ok {
+    stroke-dasharray: 24;
+    animation: copy-check var(--motion-select) var(--ease-out-expo);
+  }
+}
+@keyframes copy-check { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
 .msg-acts button.pin-btn svg { stroke-width: 1.6; }
 .msg-acts button.pin-btn .pin-body { fill: transparent; transition: fill .16s ease; }
 .msg-acts button.pin-btn.on { color: var(--pin); background: var(--st-tint); }
@@ -2004,6 +2014,11 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 #v-calico .msg.user.is-media-only.flash { border-radius: 14px; }
 .re-draft { display: flex; align-items: center; gap: 6px; margin: 10px 12px 0; padding-left: 8px; border-left: 2px solid var(--line-2); font-size: 12px; line-height: 18px; color: var(--fg-3); min-width: 0; }
 .re-draft[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .re-draft:not([hidden]) { transition: opacity var(--motion-hover), translate var(--motion-select) var(--ease-out-expo); }
+  @starting-style { .re-draft:not([hidden]) { opacity: 0; translate: 0 -4px; } }
+}
+::highlight(quoted-passage) { background-color: color-mix(in srgb, #f7ae62 42%, transparent); }
 .re-draft .re-who { flex: none; color: var(--fg-2); font-weight: 500; }
 .re-draft .re-topic { flex: none; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: 5px; background: var(--bg-2); color: var(--fg-2); font-size: 11px; line-height: 18px; }
 .re-draft .re-topic[hidden] { display: none; }
@@ -2351,14 +2366,17 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 #v-calico .msg[tabindex="-1"]:focus:not(:focus-visible), #v-calico .event:focus:not(:focus-visible) { outline: none; }
 #v-calico .msg[tabindex="-1"]:focus-visible, #v-calico .event:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #v-calico .msg, #v-calico .event { position: relative; }
+#v-calico .msg.flash .flash-quote { position: relative; }
+#v-calico .msg.flash:has(.flash-quote)::before { content: none; }
+#v-calico .msg.flash .flash-quote::after,
 #v-calico .msg.flash::before,
 #v-calico .event.flash::before {
   content: "";
   position: absolute;
   inset: -6px -10px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--attn) 14%, transparent);
-  border-left: 2px solid color-mix(in srgb, var(--attn) 72%, transparent);
+  background: color-mix(in srgb, #f7ae62 19%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--attn) 52%, transparent);
   opacity: 0;
   pointer-events: none;
   z-index: -1;
@@ -2405,6 +2423,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
+  #v-calico .msg.flash .flash-quote::after,
   #v-calico .msg.flash::before,
   #v-calico .event.flash::before,
   #v-calico .inplace-receipt.flash::after,
@@ -2413,6 +2432,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  #v-calico .msg.flash .flash-quote::after,
   #v-calico .msg.flash::before,
   #v-calico .event.flash::before,
   #v-calico .inplace-receipt.flash::after,
@@ -2422,9 +2442,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 }
 @keyframes cm-flash-breath {
   0%   { opacity: 0; }
-  16%  { opacity: 1; }
-  42%  { opacity: .55; }
-  58%  { opacity: .9; }
+  12%, 28% { opacity: 1; }
   100% { opacity: 0; }
 }
 @keyframes cm-flash-reduced {
@@ -2432,6 +2450,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   100% { opacity: 0; }
 }
 @media (forced-colors: active) {
+  #v-calico .msg.flash .flash-quote::after,
   #v-calico .msg.flash::before,
   #v-calico .event.flash::before {
     background: transparent;
@@ -3970,9 +3989,9 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   transition:
     display 140ms,
     visibility 140ms,
-    opacity 170ms var(--ease-out-expo),
-    translate 180ms var(--ease-out-expo),
-    scale 180ms var(--ease-out-expo),
+    opacity var(--motion-hover) var(--ease-out-expo),
+    translate var(--motion-select) var(--ease-out-expo),
+    scale var(--motion-select) var(--ease-out-expo),
     border-color .15s,
     background .15s,
     color .15s,

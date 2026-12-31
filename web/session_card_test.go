@@ -988,17 +988,52 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   // and drops a jump on its way.
   {
     const sc = { addEventListener() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }, stuck = [], frames = [];
-    const btn = { hidden: true, addEventListener: (t, fn) => { btn[t] = fn; } };
+    const badge = {}, rolls = [];
+    const btn = { hidden: true, addEventListener: (t, fn) => { btn[t] = fn; }, querySelector: () => badge, setAttribute: (k, v) => btn[k] = v };
     const box = vm.createContext({ $: () => null, scroller: () => sc, ResizeObserver: undefined, jumpToSessTurn() {}, syncSessTurnCur() {}, mountGraph() {},
+      tx: (k, zh, vars) => zh.replace("{n}", vars?.n), rollCounterSlot: (el, n, animate) => { rolls.push([n, animate]); el.textContent = n; },
       nearBottom: () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80, setSuperJumpVisible: (b, show) => { b.hidden = !show; },
       stick: (el, was) => stuck.push([el, was]), requestAnimationFrame: (fn) => frames.push(fn) });
-    vm.runInContext(["mountSessCard", "syncChatJump", "syncSessTurnCurSoon"].map(extractFn).join("\n") + ";globalThis.__t = { mountSessCard, syncSessTurnCurSoon };", box);
+    vm.runInContext(["mountSessCard", "syncChatJump", "syncSessTurnCurSoon", "samePatchMsg"].map(extractFn).join("\n") + ";globalThis.__t = { mountSessCard, syncSessTurnCurSoon };", box);
     const th = { closest() {} };
     const card = box.__t.mountSessCard({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: { parentElement: { querySelector: (s) => (s.includes(".chat-jump") ? btn : null) } } }, th);
     const at = (top) => { sc.scrollTop = top; box.__t.syncSessTurnCurSoon(card); frames.pop()(); return !btn.hidden; };
     assert.deepEqual([at(600), at(100), at(560), at(0)], [false, true, false, true]);
+    th._base = 20;
+    th._msgs = [{ kind: "user" }];
+    at(0);
+    assert.equal(badge.hidden, true, "the first draw establishes a baseline");
+    th._older = [{ kind: "assistant" }];
+    th._msgs.push({ kind: "thought" }, { kind: "tool" }, { kind: "assistant", text: "a" });
+    at(0);
+    assert.equal(badge.textContent, "1", "only the reply counts");
+    th._msgs.at(-1).text += "b";
+    at(0);
+    assert.equal(badge.textContent, "1", "a streamed chunk stays in one message");
+    th._base++;
+    th._msgs.shift();
+    const reply = started_at => ({ kind: "assistant", turn_id: "turn-7", started_at, text: "another reply" });
+    th._msgs.push(reply(101));
+    at(0);
+    assert.deepEqual(rolls.slice(-2), [["1", true], ["2", true]], "a sliding live window keeps the count and rolls once per change");
+    assert.match(btn["aria-label"], /2/);
+    const reconnect = list => { th._base = 0; th._msgs = list.map(m => ({ ...m })); at(0); return badge.textContent; };
+    assert.equal(reconnect([...th._msgs, reply(102)]), "3", "a reconnect renumbers the window and brings a new reply");
+    assert.equal(reconnect(th._msgs), "3", "a replay of the same window adds nothing");
+    assert.equal(reconnect([...th._msgs.slice(1), reply(103)]), "4", "a new tail can have the same base and length");
+    assert.equal(reconnect([...th._older, ...th._msgs]), "4", "older lines arriving with a replay do not count");
+    assert.equal(reconnect([reply(200), reply(201)]), "4", "no overlap keeps the badge and starts a new baseline");
+    assert.equal(reconnect([...th._msgs, reply(202)]), "5");
     btn.click();
     assert.ok(stuck.length === 1 && stuck[0][0] === th && stuck[0][1] === true && card.jumpSeq === 1);
+    at(600);
+    assert.ok(badge.hidden && !badge.textContent, "returning to the end clears the badge");
+    th._streamFollowBottom = true;
+    sc.scrollHeight += 168;
+    th._msgs.push(reply(203));
+    assert.ok(!at(600) && badge.hidden, "a reply drawing before smooth follow catches up never flashes unread");
+    th._streamFollowBottom = false;
+    assert.ok(at(0) && badge.hidden, "stopping follow leaves the new baseline in place");
     for (const [id, next] of [["d-jump", '<div class="live" id="live"'], ["x-jump", '<form class="composer" id="x-composer"']]) {
       assert.match(html, new RegExp('<div class="chat-jump"><button type="button" class="super-jump" id="' + id + '"[^\\n]* hidden>[^\\n]*</button></div>\\n *' + next));
     }

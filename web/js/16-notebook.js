@@ -585,8 +585,6 @@
     const prevExtra = _npRefExtras.todos, prevHidden = !!npTodosSecEl.hidden;
     _npRefTotals.todos = list.length;
     _npRefExtras.todos = extra;
-    const nextHidden = !list.length;
-    if (npTodosSecEl.hidden !== nextHidden) npTodosSecEl.hidden = nextHidden;
     const sig = `${curLang()}|${dayBounds()}|${open ? 1 : 0}|${extra}|` + shown.map((t) => `${t.id}:${t.remind_at || ""}:${t.at || ""}:${t.summary || ""}`).join("|");
     if (sig !== _npTodosSig) {
       _npTodosSig = sig;
@@ -596,9 +594,30 @@
         return `<li class="np-todo"><button type="button" class="np-todo-ck" data-dismiss="${esc(t.id)}" title="${mark}" aria-label="${mark}"><svg class="np-ring" viewBox="0 0 12 12" aria-hidden="true"><circle class="np-ring-tr" cx="6" cy="6" r="4.75"/><path class="np-todo-tick" d="M3.8 6.1l1.5 1.5 2.9-3"/></svg></button><button type="button" class="np-plan-row" data-goto-pending="${esc(t.id)}" title="${esc(t.summary)}"><span class="np-plan-main"><span class="np-plan-title">${esc(t.summary)}</span><span class="np-plan-cue${t.remind_at ? " is-at" : ""}">${esc(cue)}</span></span></button></li>`;
       }).join("");
     }
+    const nextHidden = !list.length && !npTodosListEl.childElementCount;
+    if (npTodosSecEl.hidden !== nextHidden) npTodosSecEl.hidden = nextHidden;
     if (!opts.skipRefSync && (prevHidden !== nextHidden || prevExtra !== extra || !nextHidden)) {
       syncNotebookRefSections();
     }
+  }
+  // The click has already updated the queue. Keep only the departing row for its check and fold.
+  // A rollback (or another list) replaces it immediately through renderNbTodos.
+  function finishNotebookTodo(row, at, filled) {
+    const last = npTodosSecEl.hidden;
+    if (last) npTodosSecEl.hidden = npRefEl.hidden = false;
+    row.inert = true;
+    row.classList.add("is-handled");
+    npTodosListEl.insertBefore(row, npTodosListEl.children[at] || null);
+    const full = { height: row.offsetHeight + "px", opacity: 1, marginBottom: "0px" };
+    const gone = { height: "0px", opacity: 0, marginBottom: "-2px" }; // list gap
+    const timing = { delay: 145, duration: 195, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" };
+    if (filled) npTodosListEl.lastElementChild.animate([gone, full], { ...timing, fill: "backwards" });
+    row.animate([full, gone], timing).onfinish = () => {
+      if (!row.isConnected) return;
+      row.remove();
+      if (last) renderNbTodos();
+      else scheduleNotebookScrollEdge();
+    };
   }
   function pickCompactGoals(allPlans, limit = NOTES_COMPACT_PLANS) {
     const doing = [], ready = [], confirm = [], waiting = [];
@@ -1426,11 +1445,16 @@
       return;
     }
     // Marking one done by keyboard redraws the list: stay on the ring that takes its place.
-    const at = ev.detail === 0 ? [...npTodosListEl.querySelectorAll(".np-todo-ck")].indexOf(ev.target.closest(".np-todo-ck")) : -1;
+    const ring = ev.target.closest(".np-todo-ck");
+    const rings = ring && [...npTodosListEl.querySelectorAll(".np-todo-ck")].filter((r) => !r.parentElement?.inert);
+    const at = ring ? rings.indexOf(ring) : -1;
     pqWrapClick(ev);
     if (at >= 0) {
-      const rings = npTodosListEl.querySelectorAll(".np-todo-ck");
-      rings[Math.min(at, rings.length - 1)]?.focus();
+      const next = npTodosListEl.querySelectorAll(".np-todo-ck");
+      if (ev.detail === 0) next[Math.min(at, next.length - 1)]?.focus();
+      if (ring.animate && !ring.isConnected && dismissedLocal.has(ring.dataset.dismiss) && gmLive()) {
+        finishNotebookTodo(ring.parentElement, at, rings.length === next.length);
+      }
     }
   });
   notesPane?.addEventListener("click", (ev) => {

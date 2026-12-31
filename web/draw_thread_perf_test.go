@@ -2246,6 +2246,7 @@ async function paneTurnCardsTest() {
   H.flushRAF(60);
   assert.deepEqual([chip(), paws(), steps()], ["run 修好它 2/2", ["done", "active"], ["is-done 读代码", "is-active 修好它"]]);
   assert.deepEqual(bar.querySelectorAll(".plan-paw").map((p) => p.classList.contains("is-new")), [true, false], "the step just walked stamps its paw");
+  assert.ok(bar.querySelector(".plan-n").classList.contains("is-new"), "the number changes with the stamp");
   assert.ok(th.textContent.includes("再核对输出"));
 
   // Claude's incremental call after a steer is a fresh snapshot under the new user line.
@@ -2379,6 +2380,7 @@ async function paneTurnCardsTest() {
   assert.deepEqual([chip(), paws()], ["run Write 3/3", ["done", "skipped", "active"]], "between two steps the next one is in hand: title, number and paws agree");
   patch(u, { ...plan("[x] Read\n[!] Write\n[ ] Test"), name: "update_plan" });
   assert.deepEqual([chip(), paws()], ["run Write 2/3", ["done", "failed", "pending"]], "a step that failed is where it stands");
+  assert.ok(!bar.querySelector(".plan-n").classList.contains("is-new"), "no success feedback on a failed step");
   patch(u, { ...plan(Array.from({ length: 20 }, (_, i) => (i < 14 ? "[x] " : i > 14 ? "[ ] " : "[>] ") + "s" + i).join("\n")), name: "update_plan" });
   assert.deepEqual([chip(), paws().length, paws().indexOf("active")], ["run s14 15/20", 12, 6], "a long plan: the paws around the step in hand");
   assert.deepEqual(bar.querySelectorAll(".plan-paw").flatMap((p, i) => (p.classList.contains("is-far") ? [] : [i])), [4, 5, 6, 7, 8, 9], "the six by it, for a narrow row");
@@ -2570,6 +2572,8 @@ async function paneBackTest() {
   slides[0].onfinish();
   assert.deepEqual(moves(), [["in", 0, true]], "its height its own again");
   c.patch([u, all, run(1)]);
+  const trail = c.H.getEl("#d-plan-bar").querySelector(".plan-trail");
+  assert.ok(trail.classList.contains("is-finished"), "the last step lights the trail");
   c.H.advance(200);
   const doneAt = 500 - 200 - 32; // two frames a patch
   c.patch([u, all, over]);
@@ -2577,6 +2581,21 @@ async function paneBackTest() {
   assert.deepEqual([c.card(), slides.map((m) => [m.out, m.delay])], ["都走完了 2/2", [[true, doneAt]]], "once, after its moment");
   c.patch(msgs);
   assert.deepEqual([c.card(), moves()], ["B 2/2", [["out", doneAt, true]]], "work again before it is gone");
+  c.patch([u, all, run(1)]);
+  c.H.advance(510);
+  assert.equal(slides.length, 1, "the list folds even when a final reply has not come yet");
+  slides[0].onfinish();
+  c.patch([u, all, run(2)]);
+  assert.deepEqual([c.card(), moves()], ["", [["out", 0, true]]], "the same completed snapshot stays folded");
+  c.list({ status: "blocked" });
+  c.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
+  assert.deepEqual([c.card(), moves()], ["", []], "a later approval cannot bring the list back");
+  c.away(true);
+  c.patch([u, all, run(2)]);
+  assert.deepEqual([c.card(), moves()], ["", []], "nor can returning to the pane");
+  c.patch(msgs);
+  slides[0].onfinish();
+  assert.deepEqual([c.card(), moves()], ["B 2/2", [["in", 0, true]]], "the next work shows at once");
   c.patch([u, all, over]);
   c.H.T.closeStream();
   assert.deepEqual([c.card(), moves()[0][2]], ["", true], "left meanwhile: gone at once");
@@ -2585,6 +2604,58 @@ async function paneBackTest() {
   c.H.media.add("(prefers-reduced-motion: reduce)");
   c.patch([u, run(1)]);
   assert.deepEqual([c.card(), moves()], ["", []], "no motion asked for");
+
+  // A steer changes the log's turn id, not the daemon's, even if I left mid-fold.
+  c = start({ kind: "codex" });
+  const daemon = (status) => ({ plan: { kind: "tool", name: "turn/plan/updated", turn_id: "daemon",
+    plan_steps: [{ content: "A", status: "completed" }, { content: "B", status }] } });
+  c.H.getEl("#d-plan").animate = strip.animate;
+  c.patch([u, run(1)], daemon("in_progress"));
+  assert.equal(c.card(), "B 2/2");
+  c.patch([u, run(1)], daemon("completed"));
+  assert.equal(c.card(), "都走完了 2/2");
+  c.H.advance(510);
+  assert.equal(slides[0].out, true);
+  c.away(true);
+  assert.equal(c.card(), "", "the cached snapshot stays folded");
+  c.patch([u, run(1), { ...u, turn_id: "c-2", text: "再看看" }], daemon("completed"));
+  assert.equal(c.card(), "", "the daemon's completed plan stays folded across a steer");
+
+  c = start();
+  c.patch([u, all, run(1)]);
+  const bar = c.H.getEl("#d-plan-bar");
+  bar.emit("click");
+  c.list({ status: "blocked" });
+  c.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
+  assert.equal(c.H.getEl("#d-plan").dataset.state, "ask", "an open completed list still follows approval requests");
+  c.list({ status: "working" });
+  c.emit("live", { status: "working" });
+  assert.deepEqual([c.H.getEl("#d-plan").dataset.state, bar.querySelector(".plan-trail").classList.contains("is-finished")],
+    ["done", false], "answering clears the wait without replaying completion");
+
+  for (const [last, want] of [[all, "都走完了 2/2"], [msgs[1], ""], [plan("[x] A\n[!] B"), ""]]) {
+    c = start();
+    c.patch(msgs);
+    c.H.getEl("#d-plan-bar").emit("click");
+    c.patch([u, last, over]);
+    assert.equal(c.card(), want, "a closing reply keeps an open list only if its snapshot shows completion");
+  }
+
+  // Reading the list before or just after completion keeps it open until I close it.
+  for (const openedFirst of [true, false]) {
+    c = start();
+    const toggle = () => c.H.getEl("#d-plan-bar").emit("click");
+    c.patch(msgs);
+    if (openedFirst) toggle();
+    c.patch([u, all, run(1)]);
+    if (!openedFirst) toggle();
+    c.H.advance(750);
+    assert.equal(c.card(), "都走完了 2/2");
+    c.patch([u, all, over]);
+    assert.equal(c.card(), "都走完了 2/2");
+    toggle();
+    assert.equal(c.card(), "");
+  }
 
   // No word from the stream: the list alone moves it, and a log not found takes it away.
   c = start();
@@ -2621,6 +2692,25 @@ async function paneBackTest() {
   c.emit("live", { status: "blocked", approval: { question: "Run?", choices: [] } });
   c.away(false, { status: "idle" });
   assert.deepEqual(dialog(), ["", false, undefined], "and over");
+
+  const q = c.H.getEl("#q-card");
+  let pulses = 0;
+  q.animate = () => pulses++;
+  q.getAnimations = () => [];
+  const ask = (id) => ({ actions: { answer: true }, questions: [{ call: "q", index: 0, title: "Run?", interaction: { id } }] });
+  c.list(ask("1"));
+  c.H.T.renderHead();
+  c.away(true, ask("1"));
+  assert.equal(pulses, 1, "the same question does not pulse again on return");
+  c.list(ask("2"));
+  c.H.T.renderHead();
+  assert.equal(pulses, 2, "a new showing of the question gets its own pulse");
+  c.H.ctx.document.hidden = true;
+  c.list(ask("3"));
+  c.H.T.renderHead();
+  c.H.ctx.document.hidden = false;
+  c.away(true, ask("3"));
+  assert.equal(pulses, 2, "a question mounted in the background never flashes on return");
 
   // Earlier pages read: the plan is the live view's and the Hub's, never those pages'.
   const readBack = async (messages) => {

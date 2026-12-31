@@ -136,19 +136,6 @@ const requiredTokens = [
   assert.equal(contrast(dangerDark, blendHex(dangerDark, "#111113", 0.13)) >= 4.5, true, label + " dark --danger-fg vs --danger-tint < 4.5");
   assert.equal(contrast(dangerSolidDarkFg, dangerSolidDark) >= 4.5, true, label + " dark danger solid contrast < 4.5");
 
-  // All 5 non-default coat themes (light + system dark + explicit dark) must inherit sakura --like-* and brick --danger-* cleanly
-  for (const coatId of ["shiba", "husky", "russian-blue", "ragdoll", "black-cat"]) {
-    for (const sel of [
-      ':root[data-coat="' + coatId + '"]',
-      ':root:not([data-theme="light"])[data-coat="' + coatId + '"]',
-      ':root[data-theme="dark"][data-coat="' + coatId + '"]',
-    ]) {
-      const coatBlk = cssBlock(src, sel);
-      assert.equal(coatBlk.includes("--like-"), false, label + " " + sel + " must inherit sakura --like-* tokens cleanly");
-      assert.equal(coatBlk.includes("--danger"), false, label + " " + sel + " must not alter brick-red --danger* tokens");
-    }
-  }
-
   // ─── 2. All 6 Inconsistency Unifications ───
   // 2.1 Action row semantic separation (👍 rose / 👎 neutral gray / 📌 solid pin / 💬 focus)
   const clapOn = cssBlock(src, ".clap-btn.on");

@@ -201,6 +201,7 @@
     // Only what is drawn: a redraw for what is typed, or for a showing's own state or version, would take the caret away.
     const sig = JSON.stringify([curLang(), g.key, g.more, g.group.map((q) => [q.index, q.title, q.options, q.details, q.secret]), Object.entries(picks).map(([i, p]) => [i, p.opt]), s]);
     if (box._sig === sig && !box.hidden) return;
+    if (box.animate && box._key !== g.key && !s) highlightRequest(box, g.key);
     box._sig = sig;
     box._key = g.key; // the showing the card is drawn for: its clicks and typing answer only that one
     const dis = busy ? " disabled" : "";

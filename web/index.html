@@ -67,17 +67,8 @@
   <script>
     try {
       const g = (k) => { try { return JSON.parse(localStorage.getItem("calico." + k) || "null"); } catch { return null; } };
-      const t = g("theme"), c = g("coat"), f = g("font"), x = g("text");
-      const coatBg = {
-        shiba: ["#faf4e8", "#1c1713"],
-        husky: ["#f4f7fa", "#11161d"],
-        "russian-blue": ["#f3f6f6", "#111616"],
-        ragdoll: ["#f8f7fb", "#14131b"],
-        "black-cat": ["#f7f7f8", "#0d0d0f"],
-      };
-      const pair = Object.prototype.hasOwnProperty.call(coatBg, c) ? coatBg[c] : null;
-      if (pair) document.documentElement.dataset.coat = c;
-      const bgL = pair ? pair[0] : "#ffffff", bgD = pair ? pair[1] : "#111113";
+      const t = g("theme"), f = g("font"), x = g("text");
+      const bgL = "#ffffff", bgD = "#111113";
       if (t === "light" || t === "dark") {
         document.documentElement.dataset.theme = t;
         const cs = document.querySelector('meta[name="color-scheme"]');
@@ -91,12 +82,6 @@
             m.setAttribute("media", "not all");
             m.content = tc;
           }
-        });
-      } else if (pair) {
-        document.querySelectorAll('meta[name="theme-color"]').forEach((m, i) => {
-          const k = m.dataset && m.dataset.themeColor;
-          if (k === "light" || (!k && i === 0)) m.content = bgL;
-          else if (k === "dark" || (!k && i === 1)) m.content = bgD;
         });
       }
       if (f === "serif" || f === "mono") document.documentElement.dataset.font = f;
@@ -630,7 +615,7 @@
         <div class="thread" id="x-thread"></div>
         <div class="working-row" id="x-working" hidden></div>
       </div>
-      <div class="chat-jump"><button type="button" class="super-jump" id="x-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
+      <div class="chat-jump"><button type="button" class="super-jump" id="x-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg><span class="sj-badge" aria-hidden="true" hidden></span></button></div>
       <form class="composer" id="x-composer" hidden>
         <div class="muted" id="x-resume-hint" data-i18n="ext.resumeOnSend" hidden>发送时自动恢复原会话</div>
         <div class="cbox">
@@ -734,7 +719,7 @@
             <div class="pane-echo" id="pane-echo" hidden></div>
             <div class="run-line" id="d-run" hidden><span class="run-dots" role="img" data-i18n-aria="st.working" aria-label="工作中"><i></i><i></i><i></i></span><span id="d-run-text"></span></div>
           </div>
-          <div class="chat-jump"><button type="button" class="super-jump" id="d-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg></button></div>
+          <div class="chat-jump"><button type="button" class="super-jump" id="d-jump" data-i18n-title="calico.jumpBottom" data-i18n-aria="calico.jumpBottom" title="回到底部" aria-label="回到底部" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5v11M7.25 12.75L12 17.5l4.75-4.75"/></svg><span class="sj-badge" aria-hidden="true" hidden></span></button></div>
           <div class="live" id="live" hidden></div>
         </div>
         <div class="screen" id="screen" tabindex="-1"></div>

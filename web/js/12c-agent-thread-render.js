@@ -804,10 +804,7 @@
         const text = m?.kind !== (kind === "u" ? "user" : "assistant") ? ""
           : kind === "u" ? parseUserParts(m.text).bodyRaw : String(m.text || "");
         if (across) { quoteAcross(text); return; }
-        Promise.resolve(text && copyText(text)).then((ok) => {
-          if (ok) flashCopyButtonOk(msgCopy, 1500);
-          toast(ok ? tx("common.copied", "已复制") : tx("common.copyFailed", "复制失败"), ok ? "ok" : "attn");
-        });
+        Promise.resolve(text && copyText(text)).then((ok) => reportCopy(msgCopy, ok));
         return;
       }
       const btn = ev.target?.closest?.("[data-copy-step]");
@@ -1410,6 +1407,7 @@
 
   function markNodeEntering(node) {
     if (!node?.classList) return;
+    if (node.animate && node.matches('.task-card, .ask-card.open:not([data-next="suggest"])')) return highlightRequest(node);
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) return;
     node.classList.add("is-entering");

@@ -109,6 +109,9 @@ assert.ok(!who(far)[0].includes("z") && lines(far).cats.startsWith("a:done@28,42
 const bad = lines(card([sub("a", "error", 1), sub("b", "stopped", 2), sub("c", "running", 3)], { ended: true }));
 assert.equal(bad.cats, "a:error@28,42 b:stopped@28,86 c:stopped@28,130 :main@12,14");
 assert.ok(bad.svg.match(/ag-rim/g).length === 2 && !bad.svg.includes("ag-back"));
+const resting = (g) => g.svg.slice(g.svg.indexOf('class="ag-cat is-main"')).includes('class="ag-lids"');
+assert.deepEqual([resting(wait), resting(both), resting(bad)], [false, true, false], "the main cat rests only when every sub-agent got home");
+assert.equal(resting(lines(card([sub("a", "done", 1)], { mainAwake: true }))), false, "the main agent's own turn is still open");
 // Those running folded: the main agent's line goes down to their row, which goes on from there by itself.
 assert.equal(lines(card(abc.map((id, i) => sub(id, "running", i + 1)))).stems[0], "main M12 14V204");
 assert.match(T.graphHTML(card(abc.map((id, i) => sub(id, "running", i + 1)))).html, /<li class="ag-fold is-live"><svg aria-hidden="true"><path class="ag-line" d="M12 0V6"\/><path class="ag-line is-running" d="M12 6V6a8 8 0 0 0 8 8H28"\/>/);

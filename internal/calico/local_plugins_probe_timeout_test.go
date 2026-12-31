@@ -639,22 +639,15 @@ func TestIntegrationsErrorStylesUseSemanticDangerNotAccent(t *testing.T) {
 	checkRule(".int-modal-alert", []string{"var(--danger)", "var(--danger-soft)"})
 	checkRule(".int-modal-alert strong", []string{"var(--danger)"})
 
-	// Verify legacy data-accent presets are removed and no coat theme overrides semantic --danger.
-	if strings.Contains(tokensCSS, `data-accent="`) {
-		t.Fatal("web/css/00-tokens-layout.css must not retain legacy data-accent override blocks")
-	}
-	coatRe := regexp.MustCompile(`(?s):root(?:\[data-theme="dark"\]|:not\(\[data-theme="light"\]\))?\[data-coat="[^"]+"\]\s*\{([^}]*)\}`)
-	coatMatches := coatRe.FindAllStringSubmatch(tokensCSS, -1)
-	if len(coatMatches) == 0 {
-		t.Fatal("web/css/00-tokens-layout.css missing :root[data-coat=...] blocks")
-	}
-	for _, m := range coatMatches {
-		if strings.Contains(m[1], "--danger") {
-			t.Fatalf("coat theme block must not override semantic --danger token: %s", m[1])
-		}
+	// No legacy palette can override semantic red in either appearance.
+	if strings.Contains(tokensCSS, "data-accent") || strings.Contains(tokensCSS, "data-coat") {
+		t.Fatal("web/css/00-tokens-layout.css must not retain legacy palette overrides")
 	}
 	if !strings.Contains(tokensCSS, "--danger: #b42318;") || !strings.Contains(tokensCSS, "--danger-soft: #fdf3f2;") {
 		t.Fatal("00-tokens-layout.css missing semantic red --danger / --danger-soft root definitions")
+	}
+	if strings.Count(tokensCSS, "--danger: #e38c85;") != 2 || strings.Count(tokensCSS, "--danger-soft: #221617;") != 2 {
+		t.Fatal("both system and explicit dark mode must define semantic red --danger / --danger-soft")
 	}
 }
 

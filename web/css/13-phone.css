@@ -1,6 +1,12 @@
 /* Phones, Calico on the home screen among them: what a finger and a narrow page need. Last, so it can adjust any part. */
 @media (max-width: 760px) {
   .side { padding-top: 0; }
+  /* A swipe has already taken the sheet offscreen. Never pull it back to the entry offset. */
+  :is(.pick-pop, .dir-pop).sheet[hidden] { --pop-from: translateY(100%); }
+  :is(.menu, .seg, .pick-pop) button { touch-action: manipulation; }
+  .menu button { min-height: 44px; }
+  :is(.menu, .seg) button:enabled:active, .po:enabled:active { background-color: var(--st-tint-strong); }
+  .toast-x::before { inset: -13px; }
   .side-full { padding-top: env(safe-area-inset-top); }
   #global-pending {
     inset: auto 0 0; margin-inline: auto; width: 100vw; max-width: 460px; border-radius: 18px 18px 0 0;

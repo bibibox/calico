@@ -64,6 +64,7 @@
         if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) giveWay();
       }, { passive: true });
       card.jump = box?.querySelector?.(".chat-jump > .super-jump");
+      card.jumpBadge = card.jump?.querySelector(".sj-badge");
       card.jump?.addEventListener("click", () => { giveWay(); stick(thread, true); syncSessTurnCurSoon(card); });
       // The chat's length also changes with no scroll or draw: a run folded or opened, the window resized.
       thread.addEventListener?.("transitionend", () => syncChatJump(card));
@@ -191,6 +192,7 @@
     card.ov = null; card.ovV = ""; card.cur = ""; card.jumped = null; card.raw = false;
     card.open = {}; forgetGraph(card);
     if (card.jump) card.jump.hidden = true; // till a draw finds the chat off its end
+    card.jumpLast = null;
     renderSessOverview(card);
   }
   // The chat shows raw terminal text, not a log: no list beside it till it draws a log again. Its read
@@ -337,7 +339,9 @@
     const first = th._opening?.msg || (!preview && !ov?.turns?.length && th.id === "thread" && th._msgs?.[0]?.first && th._msgs[0]);
     const ready = first || preview ? 2 : th._msgs ? (th._msgs.length || th._older?.length ? 2 : 1) : 0;
     const subs = ov?.subagents || [];
-    const sig = [curLang(), new Date().toDateString(), card.ovGen, card.ovV, !!ov, ready, sessEnded(card)].join("|");
+    const live = subs.length && th._live?.();
+    card.mainAwake = !!live && (liveTurnOpen(live) || live.isFailed || (th.id === "x-thread" && !live.isEnded));
+    const sig = [curLang(), new Date().toDateString(), card.ovGen, card.ovV, !!ov, ready, sessEnded(card), card.mainAwake].join("|");
     card.root.hidden = (!first && (!card.ovURL || (card.ovFailed && !card.ov))) || !!card.raw;
     settleSessCalls(card, subs); // on every draw: the messages it brought may hold a call finished meanwhile
     if (sig === card.listSig && first === card.first && previous === card.preview && card.root.hidden === card.wasHidden) return;
@@ -512,7 +516,32 @@
   // The chat's back-to-bottom button, the main chat's: there while the chat is scrolled off its end, where new
   // messages no longer pull it along.
   function syncChatJump(card) {
-    if (card.jump) setSuperJumpVisible(card.jump, !nearBottom(card.thread), scroller(card.thread));
+    const { jump, jumpBadge, thread } = card;
+    if (!jump) return;
+    // A smooth follow starts before its first scroll frame. Its temporary gap is not unread.
+    const show = !thread._streamFollowBottom && !nearBottom(thread);
+    setSuperJumpVisible(jump, show, scroller(thread));
+    // An ordinary append keeps the old tail at its absolute position. A reconnect numbers
+    // the live window anew: find that message from the end, even if base and length stayed
+    // the same. With no overlap, keep the count but don't count the replay as new.
+    const list = thread._msgs, base = thread._base || 0;
+    const prev = card.jumpLast, last = list?.at(-1);
+    let n = show && prev && last ? card.jumpCount : 0;
+    if (show && prev && last && prev !== last) {
+      let at = card.jumpEnd - base - 1;
+      if (list[at] !== prev) at = list.findLastIndex(m => samePatchMsg(m, prev));
+      if (at >= 0) for (let i = at + 1; i < list.length; i++) {
+        if (list[i].kind === "assistant" || list[i].kind === "user") n++;
+      }
+    }
+    card.jumpLast = last;
+    card.jumpEnd = base + (list?.length || 0);
+    if (n === card.jumpCount) return;
+    card.jumpCount = n;
+    rollCounterSlot(jumpBadge, n > 99 ? "99+" : n ? String(n) : "", !!n);
+    jumpBadge.hidden = !n;
+    jump.title = n ? tx("calico.jumpNewActivity", "跳到最新，有 {n} 条新动态", { n }) : tx("calico.jumpBottom", "回到底部");
+    jump.setAttribute("aria-label", jump.title);
   }
 
   // On every scroll and draw of the chat, once a frame.

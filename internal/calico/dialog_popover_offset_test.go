@@ -213,6 +213,30 @@ assert.equal(pop.parentNode, body);
 assert.equal(back.parentNode, body);
 assert.deepEqual(topLayerStack, []);
 
+// A native exit keeps both nodes in the dialog until it finishes. A quick reopen wins.
+let finish, cancel;
+pop.getAnimations = () => [{ transitionProperty: "display", finished: { then(ok, fail) { finish = ok; cancel = fail; } } }];
+syncOverlayLayer(pop, back, { showPop: true, showBack: true, host: dialog });
+syncOverlayLayer(pop, back, { showPop: false, showBack: false });
+assert.equal(pop.hidden, true);
+assert.deepEqual(topLayerStack, []);
+assert.equal(pop.parentNode, dialog);
+syncOverlayLayer(pop, back, { showPop: true, showBack: true, host: dialog });
+cancel();
+assert.equal(pop.parentNode, dialog);
+assert.deepEqual(topLayerStack, [back, pop]);
+syncOverlayLayer(pop, back, { showPop: false, showBack: false });
+finish();
+assert.equal(pop.parentNode, body);
+assert.equal(back.parentNode, body);
+
+// Inline project picker: only the pop moves into the form, its backdrop stays on body.
+dialog.append(pop);
+pop.hidden = false;
+syncOverlayLayer(pop, back, { showPop: false, showBack: false });
+assert.equal(pop.parentNode, body, "inline picker must leave the form synchronously for the next open");
+assert.equal(back.parentNode, body);
+
 // 3e) Anchor visibility clips against scrollable .sheet-body as well as viewport
 const scroller = { getBoundingClientRect: () => ({ top: 120, bottom: 520, height: 400 }) };
 const anchorEl = { closest: (sel) => (sel.includes(".sheet-body") ? scroller : null) };

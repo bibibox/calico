@@ -609,10 +609,14 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 .np-todo .np-plan-cue { max-width: 84px; font-variant-numeric: tabular-nums; }
 .np-todo-ck { position: relative; display: grid; place-items: center; width: 12px; height: 12px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .np-todo-ck::before { content: ""; position: absolute; inset: -6px; }
-.np-todo-ck .np-ring-tr { stroke: var(--fg-3); transition: stroke .12s; }
-.np-todo-tick { fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .12s; }
+.np-todo-ck .np-ring-tr { stroke: var(--fg-3); transition: stroke var(--motion-hover); }
+.np-todo-tick { fill: none; stroke: var(--fg); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .np-todo-ck:hover .np-ring-tr, .np-todo-ck:focus-visible .np-ring-tr { stroke: var(--fg); }
-.np-todo-ck:hover .np-todo-tick, .np-todo-ck:focus-visible .np-todo-tick { opacity: 1; }
+.np-todo.is-handled { overflow: clip; pointer-events: none; }
+.np-todo.is-handled .np-todo-tick { opacity: 1; stroke-dasharray: 8; animation: todo-check var(--motion-hover) ease-out; }
+.np-todo.is-handled .np-plan-main { animation: todo-dim var(--motion-hover) ease-out both; }
+@keyframes todo-check { from { stroke-dashoffset: 8; } }
+@keyframes todo-dim { to { opacity: .55; } }
 .np-todo-ck:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: 2px; border-radius: 50%; }
 .np-plan-cue.is-at { color: var(--fg-2); }
 @media (hover: none), (pointer: coarse) { .np-todo-ck::before { inset: -14px -6px -14px -10px; } }

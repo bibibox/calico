@@ -1,15 +1,4 @@
   // ───────────────────────────── preferences (per device, in localStorage)
-  // IDs are the persisted/wire values; the first three keep their legacy IDs
-  // (border-calico = 三花猫, shiba = 橘猫, husky = 银渐层).
-  const COATS = [
-    { id: "border-calico", name: "三花猫", tone: "纯白墨黑 · 无彩石墨", isDefault: true, bgLight: "#ffffff", bgDark: "#111113" },
-    { id: "shiba", name: "橘猫", tone: "暖米纸 · 赤陶焦糖", isDefault: false, bgLight: "#faf4e8", bgDark: "#1c1713" },
-    { id: "husky", name: "银渐层", tone: "冷雾银白 · 冰岩蓝灰", isDefault: false, bgLight: "#f4f7fa", bgDark: "#11161d" },
-    { id: "russian-blue", name: "俄蓝", tone: "青雾银灰 · 松烟青", isDefault: false, bgLight: "#f3f6f6", bgDark: "#111616" },
-    { id: "ragdoll", name: "布偶", tone: "柔白奶雾 · 海豹紫灰", isDefault: false, bgLight: "#f8f7fb", bgDark: "#14131b" },
-    { id: "black-cat", name: "黑猫", tone: "极简浓墨 · 琥珀金", isDefault: false, bgLight: "#f7f7f8", bgDark: "#0d0d0f" },
-  ];
-  const COAT_BY_ID = new Map(COATS.map((c) => [c.id, c]));
   const FONTS = [
     ["sans", "默认"],
     ["serif", "衬线"],
@@ -19,10 +8,6 @@
   const prefs = {
     lang: () => (window.CalicoI18n ? window.CalicoI18n.getPref() : store.get("lang", "auto")),
     theme: () => store.get("theme", "system"),
-    coat: () => {
-      const v = store.get("coat", "border-calico");
-      return COAT_BY_ID.has(v) ? v : "border-calico";
-    },
     font: () => {
       const v = store.get("font", "sans");
       return VALID_FONTS.has(v) ? v : "sans";
@@ -66,9 +51,8 @@
     return actsOf(find(current)).insert ? tx("queue.sendTitle", "排队 ({keys}) · 插入本轮 ({insert})，或按住", { keys, insert: mod ? "⌘/Ctrl + Shift + Enter" : "⌘/Ctrl + Enter" })
       : tx("queue.sendOnly", "排队 ({keys})", { keys });
   }
-  function syncThemeColor(t, dark, coatId = prefs.coat()) {
-    const coat = COAT_BY_ID.get(coatId) || COATS[0];
-    const lightBg = coat.bgLight, darkBg = coat.bgDark;
+  function syncThemeColor(t, dark) {
+    const lightBg = "#ffffff", darkBg = "#111113";
     const color = dark ? darkBg : lightBg;
     const scheme = t === "light" || t === "dark" ? t : "light dark";
     const root = document.documentElement;
@@ -98,7 +82,7 @@
   var _themeSwitchUnparkFn = null;
   function applyLook() {
     const root = document.documentElement, sw = "is-theme-switching";
-    const t = prefs.theme(), c = prefs.coat(), f = prefs.font(), x = prefs.text();
+    const t = prefs.theme(), f = prefs.font(), x = prefs.text();
     const freeze = lookReady && root.classList?.add;
     if (freeze) {
       if (themeRAF) cancelAnimationFrame(themeRAF);
@@ -109,7 +93,6 @@
       root.classList.add(sw);
     }
     if (t === "system") delete root.dataset.theme; else root.dataset.theme = t;
-    if (c === "border-calico") delete root.dataset.coat; else root.dataset.coat = c;
     if (f === "sans") delete root.dataset.font; else root.dataset.font = f;
     delete root.dataset.accent;
     if (x === "normal") delete root.dataset.text; else root.dataset.text = x;
@@ -120,7 +103,7 @@
       cs.setAttribute?.("content", scheme);
     }
     const dark = t === "dark" || (t === "system" && darkMQ.matches);
-    syncThemeColor(t, dark, c);
+    syncThemeColor(t, dark);
     if (freeze) {
       void root.offsetHeight;
       const done = () => {
@@ -140,7 +123,7 @@
   }
   darkMQ.addEventListener("change", applyLook);
   addEventListener("storage", (ev) => {
-    if (!ev.key || ev.key === "calico.theme" || ev.key === "calico.coat" || ev.key === "calico.font" || ev.key === "calico.text") {
+    if (!ev.key || ev.key === "calico.theme" || ev.key === "calico.font" || ev.key === "calico.text") {
       applyLook();
       if (view === "prefs") renderPrefs();
     }
@@ -180,9 +163,6 @@
   var phraseCustomSyncTimer = 0;
   var phraseCustomPendingVal = null;
   const PHRASE_CUSTOM_SYNC_DEBOUNCE_MS = 480;
-  function normalizeCoatPref(raw) {
-    return typeof raw === "string" && COAT_BY_ID.has(raw) ? raw : "border-calico";
-  }
   function resetUIPrefsSyncState() {
     uiPrefsSynced = false;
     uiPrefsUpdatedAt = 0;
@@ -194,18 +174,22 @@
     if (phraseCustomSyncTimer) { clearTimeout(phraseCustomSyncTimer); phraseCustomSyncTimer = 0; }
     phraseCustomPendingVal = null;
   }
-  function syncCoatPickerUI(isTheme = false) {
+  function syncThemePickerUI() {
     const body = $("#prefs-body");
-    const btns = body?.querySelector?.(isTheme ? '.seg[data-pref="theme"]' : '.coat-pick[data-pref="coat"]')?.querySelectorAll?.(isTheme ? "button[data-v]" : 'button[role="radio"]');
+    const btns = body?.querySelector?.('.seg[data-pref="theme"]')?.querySelectorAll?.("button[data-v]");
     if (!btns?.length) return false;
-    const cur = isTheme ? prefs.theme() : prefs.coat();
+    const cur = prefs.theme();
+    const options = [...btns];
+    const prev = options.find((b) => b.classList.contains("on"));
+    const next = options.find((b) => b.dataset.v === cur);
+    if (prev && next && prev !== next && next.style) {
+      next.style.setProperty("--seg-x", (prev.offsetLeft - next.offsetLeft) + "px");
+      next.style.setProperty("--seg-w", String(prev.offsetWidth / (next.offsetWidth || 1)));
+    }
     for (const btn of btns) {
       const on = btn.dataset.v === cur;
       btn.classList.toggle("on", on);
-      if (!isTheme) {
-        btn.setAttribute("aria-checked", on ? "true" : "false");
-        btn.tabIndex = on ? 0 : -1;
-      }
+      btn.setAttribute("aria-pressed", String(on));
     }
     if (body._prefsSig) body._prefsSig = computePrefsSig();
     return true;
@@ -221,11 +205,6 @@
   }
   function buildLegacyUIPrefsMigrationPatch(srv) {
     const patch = {};
-    const localCoat = prefs.coat();
-    const srvCoat = normalizeCoatPref(srv.coat);
-    if (localCoat !== "border-calico" && srvCoat === "border-calico") {
-      patch.coat = localCoat;
-    }
     const localPack = prefs.phrasePack();
     const srvPack = normalizeThinkingPhrasePack(srv.phrase_pack);
     if (localPack !== "calico" && srvPack === "calico") {
@@ -256,7 +235,7 @@
   function applyUIPrefsFromHub(raw, opts = {}) {
     if (!raw || typeof raw !== "object" || opts.hydrating) return false;
     const hasOwn = (k) => Object.prototype.hasOwnProperty.call(raw, k);
-    const hasAnyKnown = hasOwn("coat") || hasOwn("phrase_pack") || hasOwn("phrase_custom")
+    const hasAnyKnown = hasOwn("phrase_pack") || hasOwn("phrase_custom")
       || hasOwn("delegate_decision_enabled") || hasOwn("delegate_decision_label")
       || hasOwn("composer_dispatch_bar_enabled") || hasOwn("updated_at");
     if (!hasAnyKnown) return false;
@@ -287,17 +266,6 @@
       }
       return !stale && !uiPrefsDirtyFields.has(field);
     };
-
-    let coatChanged = false;
-    if (hasOwn("coat") && typeof raw.coat === "string" && canApplyField("coat")) {
-      const nextCoat = normalizeCoatPref(raw.coat);
-      const prevCoat = prefs.coat();
-      store.set("coat", nextCoat);
-      if (nextCoat !== prevCoat) {
-        coatChanged = true;
-        applyLook();
-      }
-    }
 
     let phraseChanged = false;
     const focusedCustom = document.activeElement?.id === "prefs-phrase-custom";
@@ -337,7 +305,7 @@
       dispatchBarChanged = applyComposerDispatchBarPref(raw.composer_dispatch_bar_enabled === true, { persist: true, rerender: false });
     }
 
-    if (view === "prefs" && (coatChanged || phraseChanged || delChanged || dispatchBarChanged)) {
+    if (view === "prefs" && (phraseChanged || delChanged || dispatchBarChanged)) {
       const focusedDel = document.activeElement?.id === "prefs-delegate-label";
       const needDelRender = delChanged && opts.deferSuperRender && !focusedDel;
       if (needDelRender && !focusedCustom) {
@@ -346,13 +314,12 @@
         renderPrefs();
       } else {
         let needFullRender = false;
-        if (coatChanged && !syncCoatPickerUI()) needFullRender = true;
         if (phraseChanged && !syncPhrasePickerUI({ preserveTextarea: focusedCustom, immediate: true })) needFullRender = true;
         if (dispatchBarChanged && !syncDispatchBarSwitchUI()) needFullRender = true;
         if (needFullRender && !focusedCustom && !focusedDel) renderPrefs();
       }
     }
-    return coatChanged || phraseChanged || delChanged || dispatchBarChanged;
+    return phraseChanged || delChanged || dispatchBarChanged;
   }
   async function loadUIPrefs(force = false) {
     if (uiPrefsLoadPromise && !force) return uiPrefsLoadPromise;
@@ -411,18 +378,6 @@
     const val = phraseCustomPendingVal;
     phraseCustomPendingVal = null;
     void syncUIPrefsPatch({ phrase_custom: val }, { silent: true });
-  }
-  function selectCoatPref(nextCoat, opts = {}) {
-    const v = normalizeCoatPref(nextCoat);
-    store.set("coat", v);
-    applyLook();
-    if (!syncCoatPickerUI()) {
-      renderPrefs();
-    }
-    if (opts.focusRadio) {
-      $(`.coat-pick[data-pref="coat"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
-    }
-    void syncUIPrefsPatch({ coat: v }, { silent: true });
   }
   applyLook();
 

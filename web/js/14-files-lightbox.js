@@ -1392,7 +1392,7 @@
   // Under each Calico message, on hover (and persistently when clapped): clap (monochrome fine-line thumbs-up SVG, zero emoji), copy, quote, focus-thread (when no inline capsule), pin, and when it was said.
   const ICON_CLAP = `<svg class="clap-ico" viewBox="0 0 24 24" aria-hidden="true"><path class="clap-body" d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/><path class="clap-seam" d="M7 10v12"/></svg>`;
   const ICON_COPY = `<svg class="ic-copy" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>`;
-  const ICON_COPY_OK = `<svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
+  const ICON_COPY_OK = `<svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>`;
   const ICON_DOWNVOTE = `<svg class="dv-ico" viewBox="0 0 24 24" aria-hidden="true"><path class="dv-body" d="M15 18.12 14 14h5.83a2 2 0 0 0 1.92-2.56l-2.33-8A2 2 0 0 0 17.5 2H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2.76a2 2 0 0 1 1.79 1.11L12 22a3.13 3.13 0 0 0 3-3.88Z"/><path class="dv-seam" d="M7 14V2"/></svg>`;
   const clapActBtn = (id, claps = 0, extraCls = "") => {
     const n = clampClaps(claps);
@@ -1836,7 +1836,7 @@
   function closeMsgMore() {
     if (isMsgMoreOpen()) msgMoreMenu.hidePopover?.();
   }
-  const placeMsgMore = () => anchorPopover(msgMoreMenu, msgMoreMenu._btn, { align: msgMoreMenu._btn.closest(".mine") ? "end" : "start", measureRect: true, useVisualViewport: true });
+  const placeMsgMore = () => anchorPopover(msgMoreMenu, msgMoreMenu._btn, { align: msgMoreMenu._btn.closest(".mine") ? "end" : "start", transformOrigin: true, useVisualViewport: true });
   document.addEventListener("click", (ev) => {
     const btn = ev.target.closest(".msg-more-btn[data-msg-more]");
     if (!btn) return;
@@ -2169,14 +2169,13 @@
     const e = findChatEntryById(b.dataset.copy);
     if (e) {
       if (!String(e.text || "").trim() && isStructuredExternalQuote(e.re)) {
-        const ok = await copyText(e.re.text);
-        if (ok) flashCopyButtonOk(b, 1500);
-        toast(ok ? tx("common.copied", "已复制") : tx("common.copyFailed", "复制失败"), ok ? "ok" : "attn");
+        reportCopy(b, await copyText(e.re.text));
         return;
       }
       const ok = await copyText(e.text);
-      if (ok) flashCopyButtonOk(b, 1500);
-      toast(ok ? tx("common.copied", "已复制") : tx("common.copyFailed", "复制失败"), ok ? "ok" : "attn");
+      if (!ok) return reportCopy(b, false);
+      flashCopyButtonOk(b, 1500);
+      toast(tx("common.copied", "已复制"), "ok");
     }
   });
   function findEntryForGrounding(entryId) {
@@ -2340,6 +2339,7 @@
       const opts = {};
       if (focus) opts.focus = true;
       if (isCite || isInPlaceReply || originId) opts.recordReturn = originId || true;
+      if (originId && a.classList.contains("is-excerpt")) opts.excerpt = findChatEntryById(originId)?.re?.text;
       if (activeThreadRoot && a.classList.contains("re")) opts.fromTopicQuote = true;
       if (isCite) followCite(a.querySelector(".cite-lbl")?.textContent || "", a.dataset.goto, opts);
       else jumpToEntry(a.dataset.goto, Object.keys(opts).length ? opts : undefined);
@@ -2691,20 +2691,6 @@
     const remain = Math.max(0, total - head);
     block.classList?.toggle("is-collapsed", !expanded);
     btn?.setAttribute?.("aria-expanded", String(!!expanded));
-    clearTimeout(block._foldAnimTimer);
-    block._foldAnimTimer = 0;
-    if (persist && expanded) {
-      const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reduced) {
-        block.classList?.add("is-just-expanded");
-        block._foldAnimTimer = setTimeout(() => {
-          block._foldAnimTimer = 0;
-          block.classList?.remove("is-just-expanded");
-        }, 180);
-      }
-    } else {
-      block.classList?.remove("is-just-expanded");
-    }
     if (tail) {
       if (expanded) {
         tail.removeAttribute?.("hidden");
@@ -2728,6 +2714,34 @@
       const k = getRichBlockKey(block, "code", ".md-code[data-foldable]");
       if (k) setRichUiState(k, !!expanded);
     }
+  }
+  // Only a click animates, never a restored fold, a stream patch or Find in Page. Sample
+  // the visible height before cancelling so a second click reverses from the current frame.
+  function toggleCodeBlock(block) {
+    const body = block.querySelector(".md-code-body");
+    const rect = body?.animate && !document.hidden && !prefersReducedMotion() && body.getBoundingClientRect();
+    const viewer = rect && block.closest(".viewer")?.getBoundingClientRect();
+    // An offscreen fold must settle inside withCalicoStreamScrollAnchor's synchronous restore.
+    const visible = rect?.height && (!viewer || (rect.bottom > viewer.top && rect.top < viewer.bottom));
+    if (body?._foldMotion) {
+      body._foldMotion.cancel();
+      body.classList.remove("is-folding");
+    }
+    // The chevron's transition can end before the clip is removed, with no scroll event afterwards.
+    const syncJump = () => syncSessTurnCurSoon(sessCardOf(block.closest(".thread")));
+    setCodeBlockExpanded(block, block.classList.contains("is-collapsed"));
+    if (!visible) return syncJump();
+    const to = body.getBoundingClientRect().height;
+    if (rect.height === to) return syncJump();
+    body.classList.add("is-folding");
+    const motion = body._foldMotion = body.animate({ height: [rect.height + "px", to + "px"] },
+      { duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    motion.onfinish = motion.oncancel = () => {
+      if (body._foldMotion !== motion) return;
+      body._foldMotion = null;
+      body.classList.remove("is-folding");
+      syncJump();
+    };
   }
   function extractCodeBlockText(block) {
     if (!block) return "";
@@ -3101,9 +3115,7 @@
           changed = true;
         }
       } else if (isHeightOnly) {
-        clearTimeout(block._foldAnimTimer);
-        block._foldAnimTimer = 0;
-        block.classList?.remove("is-height-fold", "is-collapsed", "is-just-expanded");
+        block.classList?.remove("is-height-fold", "is-collapsed");
         block.removeAttribute?.("data-height-fold");
         block.removeAttribute?.("data-foldable");
         const dynBtn = block.querySelector?.("[data-height-fold-btn]");
@@ -3265,9 +3277,7 @@
       ev.preventDefault();
       const block = foldBtn.closest?.(".md-code[data-foldable]");
       if (block) {
-        withCalicoStreamScrollAnchor(block, () => {
-          setCodeBlockExpanded(block, block.classList.contains("is-collapsed"), true);
-        });
+        withCalicoStreamScrollAnchor(block, () => toggleCodeBlock(block));
       }
       return;
     }

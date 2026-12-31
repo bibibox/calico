@@ -947,6 +947,27 @@ function createEnv(opts = {}) {
     assert.deepEqual(firstVisible(), before3, "far return restores the same entry at the same offset");
   }
 
+  // An excerpt points to a paragraph only if the visible text identifies it uniquely.
+  {
+    const Q = createEnv({});
+    Q.T.setView("calico");
+    Q.T.applyLiveSuper({ router: { kind: "claude", status: "idle", alive: true }, entries: [
+      { id: "e1", role: "calico", text: "重复内容。\n\n第二段，包含 唯一 的引用和重复内容。" },
+      { id: "e2", role: "user", text: "再解释一下", re: { entry: "e1", who: "calico", text: "包含 唯一 的引用", excerpt: true } },
+    ] }, { force: true });
+    Q.flushRAF();
+    const quote = Q.superThread.querySelector('a.is-excerpt[data-goto="e1"]');
+    assert.ok(quote);
+    Q.clickOn(quote);
+    await Q.flushMicrotasks();
+    Q.flushRAF();
+    assert.match(Q.superThread.querySelector(".flash-quote").textContent, /^第二段/);
+    await Q.T.jumpToEntry("e1", { excerpt: "重复内容" });
+    Q.flushRAF();
+    assert.equal(Q.superThread.querySelector(".flash-quote"), null, "ambiguous excerpt falls back to the message");
+    assert.ok(Q.superThread.querySelector('.msg[data-id="e1"]').classList.contains("flash"));
+  }
+
   console.log("PASS: inline cite pill & single-slot jump-return contracts");
 })().catch((err) => {
   console.error(err);

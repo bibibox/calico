@@ -64,8 +64,7 @@ function sliceBetween(text, startNeedle, endNeedle) {
 }
 
 const applyLookSrc = sliceBetween(src, "  let lookReady = 0, themeRAF = 0", "  darkMQ.addEventListener");
-const syncCoatSrc = sliceBetween(src, "  function syncCoatPickerUI(", "  function syncDispatchBarSwitchUI()");
-const selectCoatSrc = sliceBetween(src, "  function selectCoatPref(", "  }\n  applyLook();") + "  }\n";
+const syncThemeSrc = sliceBetween(src, "  function syncThemePickerUI(", "  function syncDispatchBarSwitchUI()");
 const clickBranchSrc = sliceBetween(panelSrc, '      const key = b.closest("[data-pref]").dataset.pref, v = b.dataset.v;', "    }\n    renderPrefs();");
 
 const events = [];
@@ -77,7 +76,7 @@ let offsetHeightReads = 0;
 let renderPrefsCalls = 0;
 let sigSeq = 0;
 const syncCalls = [];
-const data = { theme: "system", coat: "border-calico", font: "sans", text: "normal" };
+const data = { theme: "system", font: "sans", text: "normal" };
 
 function makeBtn(v, extra = {}) {
   const cls = new Set();
@@ -105,11 +104,8 @@ function makeBtn(v, extra = {}) {
 
 const themeBtns = [makeBtn("system"), makeBtn("light"), makeBtn("dark")];
 themeBtns[0].classList.toggle("on", true);
-const coatBtns = [makeBtn("border-calico"), makeBtn("shiba"), makeBtn("husky")];
-coatBtns[0].classList.toggle("on", true);
 
 let hasThemeSeg = true;
-let hasCoatPick = true;
 let innerHTMLWrites = 0;
 const prefsBody = {
   _prefsSig: "sig-0",
@@ -118,9 +114,6 @@ const prefsBody = {
   querySelector(sel) {
     if (sel === '.seg[data-pref="theme"]') {
       return hasThemeSeg ? { querySelectorAll: () => themeBtns } : null;
-    }
-    if (sel === '.coat-pick[data-pref="coat"]') {
-      return hasCoatPick ? { querySelectorAll: () => coatBtns } : null;
     }
     return null;
   },
@@ -155,7 +148,6 @@ const ctx = {
   },
   prefs: {
     theme: () => data.theme,
-    coat: () => data.coat,
     font: () => data.font,
     text: () => data.text,
   },
@@ -164,8 +156,8 @@ const ctx = {
     get(k, d) { return k in data ? data[k] : d; },
   },
   darkMQ: { matches: false },
-  syncThemeColor(t, dark, c) {
-    events.push("syncThemeColor:" + t + ":" + (dark ? "dark" : "light") + ":" + c + ":frozen=" + classes.has("is-theme-switching"));
+  syncThemeColor(t, dark) {
+    events.push("syncThemeColor:" + t + ":" + (dark ? "dark" : "light") + ":frozen=" + classes.has("is-theme-switching"));
   },
   dispatchEvent(ev) { events.push("event:" + ev.type); },
   Event: class Event { constructor(type) { this.type = type; } },
@@ -178,8 +170,6 @@ const ctx = {
     cancelledRAFs.push(id);
     rafQueue.delete(id);
   },
-  COAT_BY_ID: new Map([["border-calico", {}], ["shiba", {}], ["husky", {}]]),
-  normalizeCoatPref: (v) => (["border-calico", "shiba", "husky"].includes(v) ? v : "border-calico"),
   computePrefsSig: () => "sig-" + (++sigSeq),
   renderPrefs: () => { renderPrefsCalls++; },
   syncUIPrefsPatch: (patch) => { syncCalls.push(patch); return Promise.resolve(); },
@@ -190,13 +180,12 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext(
   applyLookSrc + "\n" +
-  syncCoatSrc + "\n" +
-  selectCoatSrc + "\n" +
+  syncThemeSrc + "\n" +
   "function handlePrefClick(b) {\n" +
   clickBranchSrc + "\n" +
   "  renderPrefs();\n" +
   "}\n" +
-  "this.__T = { applyLook, syncCoatPickerUI, selectCoatPref, handlePrefClick };\n",
+  "this.__T = { applyLook, syncThemePickerUI, handlePrefClick };\n",
   ctx
 );
 
@@ -222,7 +211,7 @@ ctx.__T.handlePrefClick({
 });
 assert.equal(classes.has("is-theme-switching"), true, "theme switch must keep is-theme-switching active for first frame");
 assert.equal(events.indexOf("add:is-theme-switching") < events.findIndex((e) => e.startsWith("syncThemeColor:")), true, "class must be added before theme/color mutations");
-assert.equal(events.some((e) => e === "syncThemeColor:dark:dark:border-calico:frozen=true"), true, "syncThemeColor must run while transitions are frozen");
+assert.equal(events.some((e) => e === "syncThemeColor:dark:dark:frozen=true"), true, "syncThemeColor must run while transitions are frozen");
 assert.equal(events.some((e) => e === "flush:offsetHeight:frozen=true"), true, "offsetHeight flush must run while transitions are frozen");
 assert.equal(renderPrefsCalls, 0, "theme switch must not rebuild #prefs-body via renderPrefs");
 assert.equal(innerHTMLWrites, 0, "theme switch must not rewrite #prefs-body.innerHTML");
@@ -237,23 +226,23 @@ assert.equal(classes.has("is-theme-switching"), true, "class must stay active af
 flushOneRAF();
 assert.equal(classes.has("is-theme-switching"), false, "class must be removed after 2nd rAF");
 
-// 3. Rapid coat switches cancel the previous rAF and update coat picker in place.
+// 3. Rapid theme switches cancel the previous rAF and update theme picker in place.
 ctx.__T.handlePrefClick({
-  dataset: { v: "shiba" },
-  closest: () => ({ dataset: { pref: "coat" } }),
+  dataset: { v: "system" },
+  closest: () => ({ dataset: { pref: "theme" } }),
 });
 const firstQueuedId = [...rafQueue.keys()][0];
 assert.ok(firstQueuedId > 0);
 ctx.__T.handlePrefClick({
-  dataset: { v: "husky" },
-  closest: () => ({ dataset: { pref: "coat" } }),
+  dataset: { v: "light" },
+  closest: () => ({ dataset: { pref: "theme" } }),
 });
-assert.equal(cancelledRAFs.includes(firstQueuedId), true, "rapid coat switch must cancel previous rAF");
+assert.equal(cancelledRAFs.includes(firstQueuedId), true, "rapid theme switch must cancel previous rAF");
 assert.equal(classes.has("is-theme-switching"), true);
-assert.equal(renderPrefsCalls, 0, "coat switch must not rebuild #prefs-body via renderPrefs");
-assert.equal(coatBtns[2].classList.contains("on"), true);
-assert.equal(coatBtns[2].getAttribute("aria-checked"), "true");
-assert.equal(coatBtns[0].classList.contains("on"), false);
+assert.equal(renderPrefsCalls, 0, "theme switch must not rebuild #prefs-body via renderPrefs");
+assert.equal(themeBtns[1].classList.contains("on"), true);
+assert.equal(themeBtns[1].getAttribute("aria-pressed"), "true");
+assert.equal(themeBtns[0].classList.contains("on"), false);
 flushOneRAF();
 assert.equal(classes.has("is-theme-switching"), true);
 flushOneRAF();

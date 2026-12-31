@@ -299,13 +299,14 @@ pop.dispatch("toggle", { newState: "closed" });
 assert.equal(T.getState().chpOpen, false, "toggle close sets chpOpen=false");
 assert.equal(T.getState().chpEngineMenuOpen, false, "toggle close resets chpEngineMenuOpen");
 assert.equal(T.getState().chpMaintOpen, false, "toggle close resets chpMaintOpen");
-assert.equal(pop.classList.contains("is-maint-open"), false, "toggle close leaves the maintenance view");
+assert.equal(pop.classList.contains("is-maint-open"), true, "do not flash model options during the maintenance view exit");
 assert.equal(T.getState().chpPopSig, "", "toggle close clears chpPopSig when chpMaintOpen changed");
 
 // Reopen: because chpPopSig was cleared, renderCalicoHeadPop re-renders collapsed details.
 pop.showPopover();
 pop.dispatch("beforetoggle", { newState: "open" });
 pop.dispatch("toggle", { newState: "open" });
+assert.equal(pop.classList.contains("is-maint-open"), false, "model options are visible again on reopen");
 assert.equal(pop.innerHTML.includes('<details class="pop-sec chp-maint-fold">'), true, "reopen after toggle-close restores collapsed details");
 assert.equal(pop.innerHTML.includes('<details class="pop-sec chp-maint-fold" open>'), false, "reopen must not retain stale open attribute");
 

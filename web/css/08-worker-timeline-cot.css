@@ -361,7 +361,7 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .tl-chev {
-    transition: transform 160ms var(--ease-out-expo), color 120ms ease;
+    transition: transform var(--motion-select) var(--ease-out-expo), color var(--motion-hover) ease;
   }
   .tl-node-live::after {
     animation: tl-breathe 2.2s var(--ease-out-expo) infinite;

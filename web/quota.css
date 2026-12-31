@@ -220,7 +220,7 @@ progress.q-ring.is-unavailable {
   transition-behavior: allow-discrete;
 }
 
-:root:not([data-coat]) #quota-popover { --fg-3: var(--float-muted); }
+:root #quota-popover { --fg-3: var(--float-muted); }
 
 #quota-popover:not(:popover-open):not(.\:popover-open) {
   display: none;

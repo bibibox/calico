@@ -1472,7 +1472,18 @@
       hideManualPopover(pop);
       hideManualPopover(back);
       if (document.body && pop.parentNode && pop.parentNode !== document.body) {
-        try { document.body.append(back, pop); } catch {}
+        // Reparenting cancels a top-layer transition. An interrupted exit must never
+        // pull a reopened picker (possibly in another dialog) out of its new host.
+        const owner = pop.parentNode;
+        // Inline directory fields live inside the form without a backdrop or a popover.
+        const exit = back.parentNode === owner && pop.getAnimations?.().find((a) => a.transitionProperty === "display");
+        if (!exit) document.body.append(back, pop);
+        else {
+          const restore = () => {
+            if (pop.hidden && pop.parentNode === owner && back.parentNode === owner) document.body.append(back, pop);
+          };
+          exit.finished.then(restore, restore);
+        }
       }
     }
   }
@@ -1604,6 +1615,8 @@
       const h = Math.min(pop.offsetHeight || avail, avail);
       const left = Math.min(Math.max(margin, opts.align === "end" ? r.right - w : r.left), vw - w - margin);
       setPopoverStyle(style, "left", `${Math.round(left)}px`);
+      const originX = Math.max(0, Math.min(w, r.left + r.width / 2 - left));
+      setPopoverStyle(style, "transformOrigin", Math.round(originX) + "px " + (openBelow ? "top" : "bottom"), "transform-origin");
       if (openBelow) {
         setPopoverStyle(style, "top", `${Math.round(r.bottom + gap)}px`);
         setPopoverStyle(style, "bottom", "auto");
@@ -1647,7 +1660,8 @@
     }
 
     if (opts.transformOrigin) {
-      setPopoverStyle(style, "transformOrigin", placedAbove ? "bottom left" : "top left", "transform-origin");
+      const edge = opts.align === "end" ? "right" : "left";
+      setPopoverStyle(style, "transformOrigin", (placedAbove ? "bottom " : "top ") + edge, "transform-origin");
     }
 
     if (opts.align === "right-inset") {
@@ -1791,6 +1805,16 @@
     const o = e.target.closest(".po");
     if (!o || !pickOpen) return;
     const sel = pickOpen;
+    // Commit immediately. Only the highlight and check travel during the native exit.
+    const prev = $(".po.on", pickPop);
+    if (prev && prev !== o) {
+      const dy = prev.offsetTop - o.offsetTop;
+      prev.classList.remove("on");
+      prev.setAttribute("aria-selected", "false");
+      o.style.setProperty("--pick-from", Math.abs(dy) < pickPop.clientHeight ? dy + "px" : "0px");
+      o.classList.add("on", "picking");
+      o.setAttribute("aria-selected", "true");
+    }
     closePick(true);
     if (sel.value === o.dataset.v) return;
     sel.value = o.dataset.v;
@@ -2086,7 +2110,7 @@
   // In "browse" any row can be marked, to enter it; the footer says whether it can be picked.
   const dirPickable = (ctx, r) => !!r && (ctx.mode === "browse" || !(r.taken || dirTooWide(ctx, r.path)));
 
-  function renderDirPop() {
+  function renderDirPop(direction = 0) {
     if (!dirCtx) return;
     const ctx = dirCtx, machine = ctx.machine || "", { mode, opts } = ctx;
     const ms = state.machines || [], mInfo = ms.find((m) => m.id === machine) || (machine ? null : ms.find((m) => m.local && !m.hub));
@@ -2144,6 +2168,10 @@
     body.innerHTML = empty ? `<div class="dp-empty">${esc(empty)}</div>`
       : `<ul class="dp-list" id="dp-list" role="listbox" aria-label="${esc(tx("dir.title", "选择目录"))}">${none}${rows.slice(0, free).map(li).join("")}${fold && mode === "repos" ? fold : ""}${rows.slice(free).map((r, i) => li(r, free + i)).join("")}</ul>`;
     body.scrollTop = ctx.keepTop ? top : 0;
+    if (direction && body.animate && !prefersReducedMotion()) {
+      body.animate([{ opacity: .55, transform: "translateX(" + direction * 12 + "px)" }, {}],
+        { duration: 160, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    }
     ctx.keepTop = false;
     if (ctx.hi >= 0) $("#dp-o" + ctx.hi, dirPop)?.scrollIntoView?.({ block: "nearest" });
     if (ctx.hi >= 0) dpFind.setAttribute("aria-activedescendant", "dp-o" + ctx.hi);
@@ -2225,10 +2253,12 @@
     clearTimeout(ctx.loadTimer);
     ctx.stale = false;
     ctx.hi = -1; // one marked meanwhile was of the list before
+    const from = ctx.data?.browse_path, to = r.browse_path;
+    const back = from && to && from.startsWith(to.replace(/\/$/, "") + "/");
     ctx.data = { ...r, dirs: Array.isArray(r.dirs) ? r.dirs : [] };
     // A form picks what is there. A field may name a folder to be made, which is no other one of like name.
     if (ctx.mode === "path" && (ctx.opts.inline || ctx.data.exists)) ctx.hi = dirFirst(ctx);
-    renderDirPop();
+    renderDirPop(ctx.mode === "browse" && to && to !== from ? (back ? -1 : 1) : 0);
     if (ctx.enter) { ctx.enter = false; dirEnter(ctx); }
   }
 
@@ -2310,8 +2340,8 @@
     dpFind.value = "";
     ctx.btn?.setAttribute("aria-expanded", "false");
     dirCtx = null;
-    dirPop.classList.remove("inline");
     syncOverlayLayer(dirPop, dirBack, { showPop: false, showBack: false });
+    dirPop.classList.remove("inline");
     initManualPopover(dirPop);
     if (refocus) focusTarget?.focus({ preventScroll: true });
   }
@@ -2379,7 +2409,7 @@
     if (hit("#dp-use")) { commitDirChoice(hit("#dp-use").dataset.dpCommit); return; }
     if (hit("#dp-none")) { commitDirChoice(""); return; }
     if (hit("#dp-browse")) { browseDirs(!ctx.opts.inline && dirIsPath(ctx.input.value) ? ctx.input.value.replace(/\/*$/, "/") : "~"); return; }
-    if (hit("#dp-repos")) { dirReset(ctx); renderDirPop(); return; }
+    if (hit("#dp-repos")) { dirReset(ctx); renderDirPop(-1); return; }
     if (hit("#dp-more")) { ctx.more = !ctx.more; ctx.keepTop = true; renderDirPop(); return; }
     if (hit("#dp-hidden-btn")) {
       ctx.showHidden = !ctx.showHidden;
@@ -2614,13 +2644,13 @@
       }
     }
   }
-  function dismissToastsWhere(pred) {
+  function dismissToastsWhere(pred, immediate = false) {
     const host = $("#toasts");
     if (!host || !host.children?.length) return 0;
     let count = 0;
     for (const el of [...host.children]) {
-      if (!el || !pred(el)) continue;
-      if (typeof el._dismiss === "function") el._dismiss(false);
+      if (!el || el._gone || !pred(el)) continue;
+      if (typeof el._dismiss === "function") el._dismiss(false, immediate);
       else { el.remove?.(); syncToastPopover(host); }
       count++;
     }
@@ -2645,14 +2675,14 @@
     const host = $("#toasts");
     if (!host) return;
     const conn = opts?.action ? null : connToast(text);
-    if (conn && [...host.children].some((el) => el.dataset?.toastKey === conn.key)) return;
+    if (conn && [...host.children].some((el) => !el._gone && el.dataset?.toastKey === conn.key)) return;
     opts = conn ? { ...opts, ...conn } : opts;
     const key = opts?.key ? String(opts.key) : "";
     const kindStr = String(kind || "");
     if (key) {
-      dismissToastsWhere((el) => el.dataset?.toastKey === key);
+      dismissToastsWhere((el) => el.dataset?.toastKey === key, true);
     } else if (text) { // but one with an offer stands for its own message or session
-      dismissToastsWhere((el) => !el.dataset?.toastKey && !el.querySelector?.(".toast-act") && el.dataset?.msg === text && (el.dataset?.toastKind || "") === kindStr);
+      dismissToastsWhere((el) => !el.dataset?.toastKey && !el.querySelector?.(".toast-act") && el.dataset?.msg === text && (el.dataset?.toastKind || "") === kindStr, true);
     }
     const t = document.createElement("div");
     t.className = "toast" + (kind ? " " + kind : "");
@@ -2680,7 +2710,7 @@
       act.type = "button";
       act.className = "toast-act";
       act.textContent = opts.action.label;
-      act.addEventListener("click", () => { ran = true; dismiss(true); opts.action.run(); });
+      act.addEventListener("click", () => { if (t._gone) return; ran = true; dismiss(true); opts.action.run(); });
     }
     if (!isOk) {
       closeBtn = document.createElement("button");
@@ -2702,14 +2732,21 @@
     const fixedTtl = opts?.ttl > 0;
     const ttl = fixedTtl ? opts.ttl : opts?.stay > 0 ? opts.stay : kind === "attn" ? Math.min(10000, Math.max(5200, text.length * 140)) : 2600;
     let timer = 0, hovered = false, focused = false;
-    const dismiss = (manual = false) => {
+    const dismiss = (manual = false, immediate = false) => {
       clearTimeout(timer);
       if (t._gone) return;
       t._gone = true;
       const hadFocus = !!(document.activeElement && (document.activeElement === t || t.contains?.(document.activeElement)));
-      const nextBtn = hadFocus ? (t.nextElementSibling?.querySelector?.(".toast-x") || t.previousElementSibling?.querySelector?.(".toast-x")) : null;
-      t.remove();
-      syncToastPopover(host);
+      const nextBtn = hadFocus && [...host.children].filter((el) => !el._gone)
+        .map((el) => el.querySelector?.(".toast-x")).find(Boolean);
+      const remove = () => { t.remove(); syncToastPopover(host); };
+      if (t.animate && !immediate && !document.hidden && !prefersReducedMotion()) {
+        // Release focus, actions and the timer now. Collapse the row and its flex gap together.
+        t.inert = true;
+        const exit = t.animate([{}, { opacity: 0, transform: "translateY(-5px)", marginBottom: -(t.offsetHeight + 8) + "px" }],
+          { duration: 160, easing: "cubic-bezier(.32, .72, 0, 1)" });
+        exit.onfinish = exit.oncancel = remove;
+      } else remove();
       if (hadFocus && (manual || nextBtn || toastPriorFocus?.isConnected)) {
         if (nextBtn) nextBtn.focus?.({ preventScroll: true });
         else if (toastPriorFocus?.isConnected) { toastPriorFocus.focus?.({ preventScroll: true }); toastPriorFocus = null; }
@@ -2719,7 +2756,7 @@
     t._dismiss = dismiss;
     const arm = (ms = ttl) => {
       clearTimeout(timer);
-      if (hovered || focused) return;
+      if (t._gone || hovered || focused) return;
       timer = setTimeout(() => dismiss(false), ms);
     };
     closeBtn?.addEventListener("click", () => dismiss(true));
@@ -2734,9 +2771,9 @@
       });
     }
     while ((host.children?.length ?? 0) >= 4) {
-      const first = host.firstElementChild;
-      if (typeof first?._dismiss === "function") first._dismiss(false);
-      else first?.remove();
+      const first = [...host.children].find((el) => el._gone) || host.firstElementChild;
+      if (first._gone || !first._dismiss) first.remove();
+      else first._dismiss(false, true);
     }
     host.append(t);
     syncToastPopover(host, { promoteTopLayer: true });

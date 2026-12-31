@@ -142,18 +142,6 @@ function checkCoatAttnContrast(label, block, wantAttn, wantSolid) {
 checkCoatAttnContrast("border-calico light", cssBlock(":root"), "#9e4908", "#9e4908");
 checkCoatAttnContrast("border-calico system dark", cssBlock(':root:not([data-theme="light"])'), "#e0a258", "#9e4908");
 checkCoatAttnContrast("border-calico explicit dark", cssBlock(':root[data-theme="dark"]'), "#e0a258", "#9e4908");
-for (const [coatId, lAttn, lSolid, dAttn, dSolid] of [
-  ["shiba", "#a44127", "#a44127", "#e0886b", "#9c3b22"],
-  ["husky", "#9e4908", "#9e4908", "#e0a258", "#9e4908"],
-  ["russian-blue", "#9e4908", "#9e4908", "#e0a258", "#9e4908"],
-  ["ragdoll", "#9e4908", "#9e4908", "#e0a258", "#9e4908"],
-  ["black-cat", "#8f6008", "#8f6008", "#dda642", "#8f6008"],
-]) {
-  checkCoatAttnContrast(coatId + " light", cssBlock(':root[data-coat="' + coatId + '"]'), lAttn, lSolid);
-  checkCoatAttnContrast(coatId + " system dark", cssBlock(':root:not([data-theme="light"])[data-coat="' + coatId + '"]'), dAttn, dSolid);
-  checkCoatAttnContrast(coatId + " explicit dark", cssBlock(':root[data-theme="dark"][data-coat="' + coatId + '"]'), dAttn, dSolid);
-}
-
 // Residual real error/failed/invalid selectors converged to brick-red --danger-fg (no --attn leakage)
 for (const sel of [
   "input:where(:not([type=range], [type=checkbox], [type=radio])):user-invalid, textarea:user-invalid",
@@ -513,10 +501,10 @@ assert.equal(initialHtml.includes("accent-pick"), false, "appearance panel must 
 assert.equal(initialHtml.includes("点睛色"), false, "appearance panel must not show retired 点睛色 label");
 assert.equal(
   initialHtml.indexOf('data-pref="lang"') < initialHtml.indexOf('data-pref="theme"') &&
-  initialHtml.indexOf('data-pref="theme"') < initialHtml.indexOf('data-pref="coat"') &&
-  initialHtml.indexOf('data-pref="coat"') < initialHtml.indexOf('data-pref="text"'),
+  initialHtml.indexOf('data-pref="theme"') < initialHtml.indexOf('data-pref="font"') &&
+  initialHtml.indexOf('data-pref="font"') < initialHtml.indexOf('data-pref="text"'),
   true,
-  "appearance panel must stay converged as lang -> theme -> coat -> text"
+  "appearance panel must stay converged as lang -> theme -> font -> text"
 );
 
 // Legacy browser localStorage calico.accent values are silently ignored on applyLook and storage events

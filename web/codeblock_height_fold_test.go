@@ -206,6 +206,7 @@ const ctx = {
   setTimeout() { return 1; },
   clearTimeout() {},
   matchMedia() { return { matches: false, addEventListener() {} }; },
+  prefersReducedMotion() { return false; },
   console,
   Map, Set, WeakSet, WeakMap, Math, Number, String, Array, Object,
   SUPPORTS_UNTIL_FOUND: true,
@@ -247,6 +248,7 @@ const extractFn = (name) => {
 
 const codeBlockSrc = [
   extractFn("setCodeBlockExpanded"),
+  extractFn("toggleCodeBlock"),
   extractFn("isWrappedCodeBlock"),
   extractFn("syncCodeBlocksBatch"),
   extractFn("syncCodeBlockScroll"),
@@ -254,7 +256,7 @@ const codeBlockSrc = [
     appSrc.indexOf("  const CODE_FOLD_HEIGHT_THRESHOLD ="),
     appSrc.indexOf("  function hydrateDetails(root) {")
   ),
-].join("\n\n") + "\nglobalThis.__T = { setCodeBlockExpanded, syncCodeHeightFolds, hydrateCodeBlocks, CODE_FOLD_HEIGHT_THRESHOLD, getCodeHeightRO: () => codeHeightRO };";
+].join("\n\n") + "\nglobalThis.__T = { setCodeBlockExpanded, toggleCodeBlock, syncCodeHeightFolds, hydrateCodeBlocks, CODE_FOLD_HEIGHT_THRESHOLD, getCodeHeightRO: () => codeHeightRO };";
 
 vm.runInNewContext(codeBlockSrc, ctx);
 const T = ctx.__T;
@@ -363,6 +365,36 @@ function flushRAF() {
   assert.equal(b.block.hasAttribute("data-foldable"), true, "line-fold attribute preserved");
   assert.equal(b.block.classList.contains("is-collapsed"), true, "line-fold collapsed state preserved");
   assert.equal(b.block.querySelectorAll("[data-code-fold]").length, 1);
+}
+
+// Reversing a disclosure starts where the previous animation was interrupted. An
+// old completion cannot clear the new clip, and an offscreen fold restores synchronously.
+{
+  const { block, body } = makeBlock({ key: "rapid", lineFolded: true });
+  let top = 40, running;
+  const syncs = [];
+  ctx.sessCardOf = () => ({});
+  ctx.syncSessTurnCurSoon = () => syncs.push(body.classList.contains("is-folding"));
+  block.closest = () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 640 }) });
+  body.getBoundingClientRect = () => {
+    const height = running ? 350 : block.classList.contains("is-collapsed") ? 240 : 500;
+    return { top, bottom: top + height, height };
+  };
+  body.animate = frames => running = { frames, cancel() { running = null; } };
+  T.toggleCodeBlock(block);
+  const first = running;
+  T.toggleCodeBlock(block);
+  first.oncancel();
+  assert.deepEqual([...running.frames.height], ["350px", "240px"]);
+  assert.ok(body.classList.contains("is-folding"));
+  running.onfinish();
+  assert.ok(!body.classList.contains("is-folding"));
+  assert.deepEqual(syncs, [false], "only the settled fold refreshes the jump button, after removing the clip");
+  running = null;
+  top = -600;
+  T.toggleCodeBlock(block);
+  assert.equal(running, null);
+  assert.equal(ctx.richUiState.get("rapid"), true);
 }
 
 // D. Streaming open-fence block is skipped

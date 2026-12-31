@@ -1058,7 +1058,7 @@
       ev.stopPropagation();
       const targetEntry = findChatEntryById(citeBtn.dataset.cite);
       if (targetEntry && targetEntry.id && typeof insertEntryCiteIntoSuperInput === "function") {
-        insertEntryCiteIntoSuperInput(targetEntry);
+        if (insertEntryCiteIntoSuperInput(targetEntry)) flashQuotedPassage({ entryId: targetEntry.id });
       }
       return;
     }
@@ -1088,6 +1088,7 @@
           grow(inp);
         }
       }
+      flashQuotedPassage({ entryId: e.id });
       setReply(e, { mode: "quote" });
     }
   });

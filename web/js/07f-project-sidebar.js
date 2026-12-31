@@ -7,7 +7,7 @@
     grouped: store.get("projSideMode", "project") !== "status",
     open: Array.isArray(projSideIds) ? new Set(projSideIds.map(String)) : null,
     off: new Set(), folded: new Set(), limits: new Map(), scope: null, scoped: new Map(),
-    pend: null, cur: "", pins: [], extras: [], counts: {},
+    pend: null, cur: "", pins: [], pinFrom: new Map(), extras: [], counts: {},
     pop: $("#proj-side-menu"), menu: null, shut: null,
   };
   const projSideHash = (id) => "#/projects/" + encodeURIComponent(id);
@@ -133,6 +133,7 @@
     const name = `<span class="ps-name" title="${esc(title)}">${esc(projSideCut(title))}`
       + (detail ? `<small title="${esc(detail)}">${esc(detail)}</small>` : "") + "</span>";
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
+      + (here ? '<span class="ps-selection" aria-hidden="true"></span>' : "")
       + `<span class="ps-glyph" data-kind="${esc(kind)}">${engineGlyph(kind)}</span>${name}`
       + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
       + `<span class="ps-st">${duty ? "" : projDotHTML(status, ` role="img" aria-label="${st}" title="${st}"`, true)}</span></button>`;
@@ -142,6 +143,46 @@
     const actions = !s.session || s.sideHref ? "" : (s.archived ? "" : tool("pin", "ps-pin", pin, ICON_TOPIC_PIN, ` aria-pressed="${pinned}"`))
       + tool("c", "more", tx("projects.more", "更多操作"), PROJ_MORE_SVG, ' aria-haspopup="menu" aria-expanded="false"');
     return ["k" + k, `<div class="entry">${body}${actions}</div>`];
+  }
+
+  // A live frame may replace an entry, but should never measure the list.
+  // Keep the outgoing mark only for the actual working → done → read edges.
+  function projSidePatch(box, rows, motion) {
+    const nodes = motion && box?._keyedMap;
+    if (!nodes?.size) return projPatch(box, rows);
+    const changed = [];
+    for (const [key, html] of rows) {
+      const node = nodes.get(key);
+      if (node && node._sideSig !== html) changed.push([key, node]);
+    }
+    projPatch(box, rows);
+    for (const [key, old] of changed) {
+      const row = nodes.get(key), dot = row?.querySelector(".ps-st .dot");
+      if (!dot) continue;
+      if (dot.classList.contains("unread-done")) {
+        const wave = old.querySelector(".ps-st .working calico-purr");
+        if (!wave?.inViewport) continue;
+        wave.setAttribute("aria-hidden", "true");
+        wave.onanimationend = wave.onanimationcancel = () => wave.remove();
+        dot.parentNode.appendChild(wave);
+        gmIn(dot, "ps-finished");
+      } else if (dot.classList.contains("read-done") && old.querySelector(".ps-st .unread-done")) {
+        gmIn(row, "ps-read");
+      }
+    }
+  }
+
+  // The selection itself moves. Its current position is also the start point
+  // for a second click, while the buttons stay put for hit testing.
+  function projSideSelect(from, marker) {
+    if (!marker) return;
+    const to = marker.getBoundingClientRect();
+    if (!to.height) return;
+    const dy = from ? from.top - to.top : 0;
+    if (from?.height && from.left === to.left && Math.abs(dy) <= 5 * to.height) {
+      marker.style.setProperty("--ps-y", dy + "px");
+      gmIn(marker, "ps-slide");
+    } else gmIn(marker, "ps-fade");
   }
 
   // An unfiltered group has a single history disclosure. A query lists
@@ -213,7 +254,7 @@
     return !f ? tx("projects.sideFAll", "全部") : f === "on" ? tx("projects.sideOn", "上班") : f === "off" ? tx("projects.sideOff", "下班")
       : f === "done" ? tx("projects.sideUnread", "未读") : f === "archived" ? tx("st.archived", "已归档") : projStatusLabel(f);
   }
-  function projSideHeader(st, data, on) {
+  function projSideHeader(st, data, on, motion) {
     const host = $("#proj-side-head"), id = projSide.scope, { pins, focused, counts } = data;
     const name = id ? projSideName(id) : tx("side.allProjects", "全部项目");
     const search = tx("side.recentFindAria", "搜索会话");
@@ -244,13 +285,13 @@
     projPatch(host, rows);
     const input = host.querySelector("input");
     if (input && input.value !== st.q) input.value = st.q;
-    if (pins.length) projPatch(host.querySelector(".ps-pins"), pins.map((s) => projSideEntry(s, on(s), null, true, true)));
+    if (pins.length) projSidePatch(host.querySelector(".ps-pins"), pins.map((s) => projSideEntry(s, on(s), null, true, true)), motion);
   }
 
-  function projSideTreeDraw(tree, cur) {
+  function projSideTreeDraw(tree, cur, motion) {
     const st = projSideState(), data = projSideGroups(st), { m, grouped, focused } = data;
     const matches = projSideMatches(cur), on = (s) => s.sideHref ? location.hash === s.sideHref : matches(s);
-    projSideHeader(st, data, on);
+    projSideHeader(st, data, on, motion);
     const rows = [], kids = [], list = projUI.list || [], at = view === "projects" ? projUI.at : "";
     const add = (id, name, ico) => {
       const g = m.get(id) || PROJ_SIDE_NONE;
@@ -270,7 +311,7 @@
     if (!rows.length) rows.push(["_n", `<p class="ps-note">${esc(focused ? tx("projects.noMatch", "没有匹配的会话") : tx("projects.sideEmpty", "暂无会话"))}</p>`]);
     projPatch(tree, rows);
     const boxes = tree.querySelectorAll(".ps-kids");
-    kids.forEach((k, i) => projPatch(boxes[i], k));
+    kids.forEach((k, i) => projSidePatch(boxes[i], k, motion));
     projSideShells();
   }
   // The terminals show once there are any, under the whole list alone: not in a project, nor with a search or a filter.
@@ -294,8 +335,58 @@
   function projSideRefilter() {
     projSide.folded.clear();
     projSide.limits.clear();
+    projSideReflow("filter");
+  }
+  // Only a disclosure or a filter moves the list as a whole. 01's FLIP
+  // keeps the live, keyed rows (and their focus), skipping offscreen targets.
+  function projSideReflow(action, id) {
+    const box = $(".side-scroll"), tree = $("#proj-side-tree");
+    const filter = action === "filter", rows = filter ? ".ps-row, .entry" : ".entry";
+    const motion = gmLive() && (!filter || box.scrollTop <= box.clientHeight);
+    const old = motion && (filter || action === "d") && new Set(tree.querySelectorAll(rows));
+    // Filters return to the top. Measure just one page, and for disclosures
+    // move the following groups as units even if thousands of rows are open.
+    const before = motion && gmSnap(filter ? [...old].slice(0, PROJ_SIDE_PAGE) : tree.children);
+    if (motion) for (const row of tree.querySelectorAll(".ps-fill")) gmIn(row, "");
     projSideDraw();
-    $(".side-scroll").scrollTop = 0;
+    if (filter) box.scrollTop = 0;
+    if (!before) return;
+    if (old) {
+      const { top, bottom } = box.getBoundingClientRect(), added = [];
+      for (const row of tree.querySelectorAll(rows)) {
+        if (before.has(row) || (!filter && old.has(row))) continue;
+        const r = row.getBoundingClientRect();
+        if (r.top >= bottom) break;
+        if (r.bottom <= top) continue;
+        if (old.has(row)) before.set(row, bottom);
+        else if (added.length < 8) added.push(row);
+        if (!filter && added.length === 8) break;
+      }
+      for (const row of added) gmIn(row, "ps-fill");
+    }
+    gmFlip(before, box);
+    if (action === "t") gmIn(tree._keyedMap?.get("g" + id), "ps-expand");
+  }
+
+  // The pin crosses two separately clipped scrollers. Only a noninteractive
+  // copy flies above them, while the real row is already live in its new slot.
+  function projSideLand(head, key, from) {
+    const pins = head.querySelector(".ps-pins"), row = pins?._keyedMap?.get("k" + key);
+    if (!row) return;
+    pins.scrollTop = 0;
+    if (!from) return;
+    const to = row.getBoundingClientRect(), side = head.closest(".side-full");
+    if (!to.height || !side) return;
+    gmIn(head.querySelector(".ps-ot"), "ps-land", false, 520);
+    gmIn(row, "ps-land", false, 520);
+    if (!from.height) return;
+    const r = side.getBoundingClientRect(), copy = document.createElement("span");
+    copy.className = "ps-flight";
+    copy.setAttribute("aria-hidden", "true");
+    copy.append(row.querySelector(".ps-glyph").cloneNode(true), row.querySelector(".ps-name").cloneNode(true));
+    copy.style.cssText = `top:${to.top - r.top}px;left:${to.left - r.left}px;width:${from.width}px;height:${to.height}px;--ps-x:${from.left - to.left}px;--ps-y:${from.top - to.top}px`;
+    copy.onanimationend = copy.onanimationcancel = () => copy.remove();
+    side.appendChild(copy);
   }
   function projSideDraw() {
     const tree = $("#proj-side-tree"), head = $("#proj-side-head");
@@ -305,14 +396,27 @@
     const sel = f === "q" && [a.selectionStart, a.selectionEnd];
     const mores = () => [...tree.querySelectorAll('[data-ps-a="c"]')], at = f === "c" ? mores().indexOf(a) : -1;
     const cur = projSideCur(), sig = projSideSig(cur);
+    const motion = gmLive();
+    const marker = () => head.querySelector(".ps-selection") || tree.querySelector(".ps-selection");
+    const select = motion && sig && sig !== projSide.cur;
+    const from = select && marker()?.getBoundingClientRect();
+    // Either the request or a live frame can be the first to publish a pin.
+    const land = [];
+    for (const [k, el] of projSide.pinFrom) {
+      if (!projSide.pins.some((p) => p.join("\n") === k)) continue;
+      land.push([k, motion && el.getBoundingClientRect()]);
+      projSide.pinFrom.delete(k);
+    }
     if (projSide.scope && projUI.list && !projSideHas(projSide.scope)) projSide.scope = null;
     if (sig && sig !== projSide.cur && projSide.open) {
       const row = projUI.sessions?.find(projSideMatches(cur));
       if (row && !projSide.pins.some((p) => p.join("\n") === projSessKey(row))) projSideSave(new Set(projSide.open).add(row.project || PROJ_INBOX));
     }
     projSide.cur = sig;
-    projSideTreeDraw(tree, cur);
+    projSideTreeDraw(tree, cur, motion);
     if (typeof syncSplitRow === "function") syncSplitRow();
+    if (select) projSideSelect(from, marker());
+    for (const [k, rect] of land) projSideLand(head, k, rect);
     if (f && document.activeElement !== a) {
       const el = [head, tree].flatMap((box) => [...box.querySelectorAll("[data-ps-a]")]).find((x) => x.dataset.psA === f && x.dataset.ps === v)
         || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]")));
@@ -327,9 +431,11 @@
     const s = projSideRow(k), gen = projUI.gen;
     if (!s?.session || s.archived || s.sideHref || b.disabled) return;
     b.disabled = true;
+    const pinned = b.getAttribute("aria-pressed") !== "true";
+    const entry = b.closest(".entry");
+    if (pinned && entry) projSide.pinFrom.set(k, entry);
     try {
       const { kind, session, machine } = s;
-      const pinned = b.getAttribute("aria-pressed") !== "true";
       const before = projSide.pins;
       const r = await projApi("/api/super/session-pin", { kind, session, machine, pinned });
       if (gen !== projUI.gen) return;
@@ -338,11 +444,12 @@
       if (projSide.pins === before) projSide.pins = r.session_pins || [];
       else { resyncLocalState(); return; }
       projSideDraw();
-      const box = $("#proj-side-head .ps-pins");
-      if (pinned && box) box.scrollTop = 0;
     } catch (err) {
       if (gen === projUI.gen) toast(err.message, "attn");
-    } finally { b.disabled = false; }
+    } finally {
+      if (projSide.pinFrom.get(k) === entry) projSide.pinFrom.delete(k);
+      b.disabled = false;
+    }
   }
   function projSidePaint() {
     projSideDraw();
@@ -413,6 +520,7 @@
     m.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + "px";
     const top = r.bottom + 4 + h > vh && r.top - 4 - h > 0 ? r.top - 4 - h : r.bottom + 4;
     m.style.top = Math.max(8, Math.min(top, vh - h - 8)) + "px";
+    m.style.transformOrigin = (r.right - r.width / 2 - parseFloat(m.style.left)) + "px " + (top < r.bottom ? "bottom" : "top");
     (m.querySelector('[aria-checked="true"]') || m.querySelector("button"))?.focus();
   }
   function projSideChoose(v) {
@@ -456,11 +564,11 @@
         if (!open.delete(id)) open.add(id);
         projSideSave(open);
       }
-      projSideDraw();
+      projSideReflow(act, id);
     } else if (act === "d") {
       if (!projSide.off.delete(id)) projSide.off.add(id);
-      projSideDraw();
-    } else if (act === "e") { projSide.limits.set(id, Infinity); projSideDraw(); }
+      projSideReflow(act, id);
+    } else if (act === "e") { projSide.limits.set(id, Infinity); projSideReflow(act, id); }
     else if (act === "search" || act === "clear") {
       st.search = act === "search";
       if (!st.search) st.q = "";
@@ -484,6 +592,8 @@
     projSide.limits.clear();
     projSide.extras = [];
     projSide.pins = [];
+    projSide.pinFrom.clear();
+    $(".side-full")?.querySelectorAll(".ps-flight").forEach((e) => e.remove());
     projSide.extraSig = "";
     projPatch($("#proj-side-head"), []);
     projSide.off.clear();

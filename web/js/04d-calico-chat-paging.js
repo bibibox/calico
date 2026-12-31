@@ -1183,6 +1183,7 @@
     if (typeof document?.querySelectorAll !== "function") return;
     for (const el of document.querySelectorAll("#v-calico .msg.flash, #v-calico .event.flash, #v-calico .msg-worker-row.flash, #v-calico .inplace-receipt.flash, #v-calico .reply-receipt.flash, #v-calico .rf-row.flash")) {
       el.classList.remove("flash", "is-flash-soft");
+      el.querySelector?.(".flash-quote")?.classList.remove("flash-quote");
     }
   }
   function findJumpSubReceipt(hit, sourceId, targetId) {
@@ -1204,6 +1205,7 @@
     if (sameAlready) void hit.offsetWidth;
     hit.classList.add("flash");
     if (opts?.soft) hit.classList.add("is-flash-soft");
+    if (activeJump?.passage && hit.contains(activeJump.passage)) activeJump.passage.classList.add("flash-quote");
     if (sourceId && sourceId !== targetId && typeof hit.querySelector === "function") {
       const sub = findJumpSubReceipt(hit, sourceId, targetId)
         || hit.querySelector(".reply-receipt");
@@ -1285,7 +1287,7 @@
     const bottomReserve = ch >= 260 ? 48 : 16;
     const availH = Math.max(40, ch - topPad - bottomReserve);
     const parentWant = computeCenteredJumpTop(sc, mr, sr, ch, maxTop);
-    const sub = findJumpSubReceipt(el, sourceId, targetId);
+    const sub = activeJump?.passage && el.contains(activeJump.passage) ? activeJump.passage : findJumpSubReceipt(el, sourceId, targetId);
     if (sub && typeof sub.getBoundingClientRect === "function") {
       const subR = sub.getBoundingClientRect();
       const inHit = typeof el.contains === "function" ? el.contains(sub) : true;
@@ -1809,7 +1811,16 @@
     const sc = box?.parentElement;
     if (!sc) { cancelActiveJump(); return; }
     if (isKbFlipActive()) clearKbFlip();
-    if (activeJump?.seq === seq) activeJump.phase = "scrolling";
+    if (activeJump?.seq === seq) {
+      activeJump.phase = "scrolling";
+      // A quoted excerpt has text but no offset. Resolve once, using the same positioning
+      // as a receipt in a long message. Ambiguous or edited quotes fall back to the message.
+      if (opts?.excerpt && sourceId === targetId) {
+        const text = cleanSelectionQuoteText(opts.excerpt);
+        const hits = [...m.querySelectorAll("p")].filter(p => p.textContent.replace(/\s+/g, " ").includes(text));
+        if (text && hits.length === 1 && hits[0].offsetHeight) activeJump.passage = hits[0];
+      }
+    }
     if (switchedWindow || opts?.expectKbDismiss) {
       if (candidateOrigin) {
         const want = switchedWindow ? null : measureJumpTargetTop(sc, m, sourceId, targetId);

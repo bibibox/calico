@@ -4564,7 +4564,7 @@
         applyComposerDispatchBarPref, applyDelegateDecisionPref, applyLook, archiveForWorker, askUser, AT_BOTTOM_PX,
         authFetch, autoCache, base, bindDrawerSheetDrag, builtinFileOverrideFor, cacheSettingsData, calicoAvatarImgHTML,
         canApplyQueuedAutoUpdate, cancelQueuedUpdate, canTransitionDisplay, checkUpdates, chpCancelSettingsRefresh,
-        chpHandleLiveRouter, chpSyncSettingsBase, cleanUpdateError, closeDirPick, closePick, COATS,
+        chpHandleLiveRouter, chpSyncSettingsBase, cleanUpdateError, closeDirPick, closePick,
         composerDispatchBarEnabled, computeInboxSig, computeSettingsPlgSig, computeSettingsSig, computeTimersSig, copy,
         copyText, curLang, currentHubBaseUrl, currentHubDisplayName, defaultModelName, DELEGATE_DECISION_MAX_RUNES,
         delegateDecisionCustomLabel, delegateDecisionDefaultLabel, delegateDecisionEnabled, delegateDecisionPrefSig,
@@ -4587,9 +4587,9 @@
         recommendedRoutinesFrom, refPillsHtml, remote, renderCalicoHead, renderRouterPendingBars, renderSide,
         renderSidePluginPages, renderSuper, renderTarget, renderUpdateEntry, replaceHash, requestHubUpdate,
         resetSuperWorkingPhraseDeck, resetUpdateFlow, resolveThinkingPhrasePool, restoreSimpleScroll, route, ROUTER,
-        runeCount, saveIdentityPatch, schedulePhraseCustomHubSync, scheduleUnparkSuperRows, selectCoatPref,
+        runeCount, saveIdentityPatch, schedulePhraseCustomHubSync, scheduleUnparkSuperRows,
         setLocalState, setMode, setText, showLogin, SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store,
-        stripThreadMarkdownLine, superWorkingPoolSig, supportsTopLayerExit, syncCoatPickerUI, syncDevModeUI,
+        stripThreadMarkdownLine, superWorkingPoolSig, supportsTopLayerExit, syncThemePickerUI, syncDevModeUI,
         syncDispatchBarSwitchUI, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
         syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES, THINKING_PHRASE_PACKS, tilde,
         tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen, title, toast, TOAST_OK, TOAST_WARN, trackIME,
@@ -5205,6 +5205,22 @@
     el.focus({ preventScroll: true });
   }
   var closeSelectionBar; // a page changed in place (no hashchange) closes it (route)
+  // Keep just the quoted words lit as focus moves into the editor. This does not touch
+  // the message DOM or enter the jump controller's scroll hold.
+  function flashQuotedPassage({ range, entryId }) {
+    if (!window.CSS?.highlights) return;
+    if (!range) {
+      const message = document.querySelector(entrySelector(entryId));
+      if (!message) return;
+      range = document.createRange();
+      range.selectNodeContents(message);
+    }
+    const mark = new Highlight(range);
+    CSS.highlights.set("quoted-passage", mark);
+    setTimeout(() => {
+      if (CSS.highlights.get("quoted-passage") === mark) CSS.highlights.delete("quoted-passage");
+    }, 560);
+  }
   function initSelectionQuoteReply() {
     if (typeof document === "undefined" || typeof window === "undefined" || typeof document.addEventListener !== "function") return;
     const pop = $("#sel-quote-pop");
@@ -5566,6 +5582,7 @@
         composer.comment(note, { rect, block, range: t.range, message: t.message, scrollEl: t.scrollEl });
         return true;
       }
+      if (t && !isShare) flashQuotedPassage(t);
       if (t?.scope === "session") {
         lastAppliedAt = now;
         lastAppliedKey = applyKey;

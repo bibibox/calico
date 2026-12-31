@@ -47,7 +47,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 /* ─── sheet ─── */
 .sheet {
   width: min(560px, calc(100vw - 32px)); max-height: calc(var(--vh) - 48px); padding: 0;
-  border: 1px solid var(--line); border-radius: 18px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg);
+  border: 1px solid var(--line); border-radius: var(--radius-sheet); background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg);
   contain: style;
 }
 .sheet::backdrop {
@@ -66,7 +66,7 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
-    transform: translate3d(0, 12px, 0) scale(.985);
+    transform: scale(.97);
   }
 }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop {
@@ -88,7 +88,7 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
-    @starting-style { transform: translate3d(0, 12px, 0) scale(.985); }
+    @starting-style { transform: scale(.97); }
   }
   &::backdrop {
     opacity: 1;
@@ -2566,14 +2566,14 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
   width: 100%; height: 100%; max-width: none; max-height: none;
   margin: 0; padding: 0; border: 0; overflow: hidden;
   overscroll-behavior: contain; touch-action: none;
-  background: rgba(0, 0, 0, .28); animation: pick-fade .15s;
+  background: rgba(0, 0, 0, .28);
 }
 .dir-pop {
   position: fixed; inset: auto; z-index: var(--z-dir-picker); margin: 0; padding: 0;
   display: flex; flex-direction: column;
   width: min(460px, calc(100vw - 16px)); height: auto; max-height: min(440px, calc(var(--vh) - 24px));
   background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-lg);
-  overflow: hidden; box-sizing: border-box; animation: pick-in .12s ease-out;
+  overflow: hidden; box-sizing: border-box;
 }
 .dir-pop[hidden], .dir-back[hidden] { display: none; }
 .dir-pop[popover]:not(:is(:popover-open, .\:popover-open)),
@@ -2587,7 +2587,6 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
   box-shadow: 0 -2px 12px rgba(0, 0, 0, .08);
   contain: layout style;
   overscroll-behavior: contain;
-  animation: pick-up .24s cubic-bezier(.32, .72, 0, 1);
 }
 .dir-pop.sheet .dp-head { touch-action: none; }
 .dir-pop.sheet .dp-body { overscroll-behavior: contain; }
@@ -2972,7 +2971,7 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 /* Project session actions and undo. */
 .proj-owner-menu {
   position: fixed; inset: auto; margin: 0; min-width: 200px; max-width: 280px; max-height: min(360px, calc(100dvh - 16px)); overflow-y: auto;
-  padding: 4px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow);
+  padding: 5px; border: 1px solid var(--float-edge); border-radius: var(--radius-menu); background: var(--float-panel); color: var(--fg); box-shadow: var(--float-shadow);
 }
 .proj-owner-menu button {
   position: relative; display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 7px 10px 7px 28px;

@@ -74,7 +74,7 @@ assert.ok(
   cssSrc.includes("--human-bg: #25252a;") &&
   cssSrc.includes("--human-line: #ededeb;") &&
   cssSrc.includes("--user-bubble-shadow: inset 0 0 0 1px rgba(255,255,255,.07);") &&
-  cssSrc.includes("--fg-3: #858580;"),
+  cssSrc.includes("--fg-3: #9c9c98;"),
   "dark mode uses Plan A Linear Deep Graphite palette with eye-friendly charcoal user bubbles (#t12900)"
 );
 assert.ok(!htmlSrc.includes('<input type="file" multiple hidden>') && htmlSrc.includes('class="file-picker-input"'), "composer file pickers stay mounted in render tree (not display:none) for desktop/PWA reliability (#t12920)");

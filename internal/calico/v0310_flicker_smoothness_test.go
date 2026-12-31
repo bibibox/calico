@@ -23,7 +23,7 @@ const appSrc = bundle.readWebInlinedAppJS();
 
 // 1a) Dark-mode image anti-white-flash tokens & zero hardcoded #f6f6f4 (#t12961)
 assert.ok(!cssSrc.includes("#f6f6f4"), "web/app.css must not hardcode bright #f6f6f4 on image containers");
-assert.ok(cssSrc.includes("--img-bg: #f4f4f2;") && cssSrc.includes("--img-bg: #1b1b1f;"), "light/dark --img-bg tokens must exist");
+assert.ok(cssSrc.includes("--img-bg: #f4f4f2;") && cssSrc.includes("--img-bg: #222225;"), "light/dark --img-bg tokens must exist");
 assert.ok(cssSrc.includes(".thumb img.is-img-loading") && cssSrc.includes(".md-img-btn img.is-img-loading"), "image loading reveal classes must exist");
 
 // 1b) Left sidebar merged Calico icon toggle (#t12988) + zero rail pop-in flicker (#t12984)

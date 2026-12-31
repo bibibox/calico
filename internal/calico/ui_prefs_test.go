@@ -655,7 +655,7 @@ function runSuite(label, src, panels) {
         return e;
       },
       querySelector(sel) {
-        if (sel === '.coat-pick[data-pref="coat"]' || sel === '.phrase-pick[data-pref="phrasePack"]') {
+        if (sel === '.phrase-pick[data-pref="phrasePack"]') {
           return el._qs[sel] || null;
         }
         if (el._qs[sel]) return el._qs[sel];
@@ -778,7 +778,7 @@ function runSuite(label, src, panels) {
     const hook = [
       "  globalThis.__U = {",
       "    prefs, applyLook, renderPrefs, setView: (v) => { view = v; }, setPrefsTab,",
-      "    applyUIPrefsFromHub, loadUIPrefs, selectCoatPref, selectThinkingPhrasePack,",
+      "    applyUIPrefsFromHub, loadUIPrefs, selectThinkingPhrasePack,",
       "    flushPhraseCustomHubSync, resetUIPrefsSyncState,",
       "    normSup, applyLiveSuper, renderSuper, replyOptsMarkup,",
       "    delegateDecisionEnabled, delegateDecisionLabel, delegateDecisionCustomLabel,",
@@ -823,13 +823,13 @@ function runSuite(label, src, panels) {
         return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(hubState) };
       });
       assert.equal(env.appEl.classList.contains("side-collapsed"), true, label + ": sideCollapsed restored with zero TDZ");
-      assert.equal(env.doc.documentElement.dataset.coat, "shiba", label + ": initial coat applied from localStorage cache");
+      assert.equal(env.doc.documentElement.dataset.coat, undefined, label + ": ignore legacy coat on boot");
 
       // First live snapshot with updated_at === 0 triggers one-time silent migration.
       env.U.applyUIPrefsFromHub(hubState, { fromSSE: true });
       await new Promise((r) => setTimeout(r, 0));
       assert.equal(env.patchCalls.length, 1, label + ": exactly one migration PATCH sent");
-      assert.equal(env.patchCalls[0].coat, "shiba");
+      assert.equal(env.patchCalls[0].coat, undefined);
       assert.equal(env.patchCalls[0].phrase_pack, "neko");
       assert.equal(env.patchCalls[0].phrase_custom, "自定义迁移一…\n自定义迁移二…");
       assert.equal(env.patchCalls[0].delegate_decision_enabled, false);
@@ -880,8 +880,8 @@ function runSuite(label, src, panels) {
       });
       await new Promise((r) => setTimeout(r, 0));
       assert.equal(env.patchCalls.length, 0, label + ": authoritative Hub (updated_at > 0) must not trigger migration");
-      assert.equal(env.doc.documentElement.dataset.coat, "black-cat", label + ": SSE hot-updates data-coat");
-      assert.equal(env.storage.get("calico.coat"), JSON.stringify("black-cat"), label + ": SSE updates localStorage coat cache");
+      assert.equal(env.doc.documentElement.dataset.coat, undefined, label + ": ignore legacy coat in SSE");
+      assert.equal(env.storage.get("calico.coat"), JSON.stringify("shiba"), label + ": SSE leaves legacy cache untouched");
       assert.equal(env.storage.get("calico.phrasePack"), JSON.stringify("custom"), label + ": SSE updates localStorage phrasePack cache");
       assert.equal(env.storage.get("calico.delegateDecisionLabel"), JSON.stringify("<b>原神，启动！</b>"), label + ": SSE updates delegate cache");
       assert.equal(env.storage.get("calico.composerDispatchBarEnabled"), JSON.stringify(true), label + ": SSE updates composerDispatchBar cache");
@@ -905,8 +905,8 @@ function runSuite(label, src, panels) {
       env.U.setPrefsTab("appearance");
       env.U.renderPrefs();
       const html = env.prefsBody.innerHTML;
-      assert.equal(html.includes('data-v="black-cat"'), true);
-      assert.equal(html.includes('class="coat-opt on" role="radio" aria-checked="true" tabindex="0" data-v="black-cat"'), true, label + ": coat radio synced");
+      assert.equal(html.includes('data-v="black-cat"'), false);
+      assert.equal(html.includes('data-pref="coat"'), false);
       assert.equal(html.includes("<img src=x onerror=alert(1)>"), false, label + ": prefs HTML must not contain unescaped img tag");
       assert.equal(html.includes("&lt;img src=x onerror=alert(1)&gt;"), true, label + ": prefs HTML escapes custom phrase");
       assert.equal(html.includes("&lt;b&gt;原神，启动！&lt;/b&gt;"), true, label + ": prefs HTML escapes delegate label");
@@ -930,15 +930,12 @@ function runSuite(label, src, panels) {
       }
       assert.equal(env.patchCalls.length, 0, label + ": device-local prefs issue no settings PATCH");
 
-      // Whitelisted coat & phrasePack still work locally even when Hub is offline (zero crash).
-      env.U.selectCoatPref("ragdoll");
+      // phrasePack still works locally even when Hub is offline (zero crash).
       env.U.selectThinkingPhrasePack("worker");
       await new Promise((r) => setTimeout(r, 0));
-      assert.equal(env.storage.get("calico.coat"), JSON.stringify("ragdoll"));
       assert.equal(env.storage.get("calico.phrasePack"), JSON.stringify("worker"));
-      assert.equal(env.patchCalls.length, 2, label + ": coat and phrasePack attempt PATCH " + patchPath);
-      assert.equal(env.patchCalls[0].coat, "ragdoll");
-      assert.equal(env.patchCalls[1].phrase_pack, "worker");
+      assert.equal(env.patchCalls.length, 1, label + ": phrasePack attempts PATCH " + patchPath);
+      assert.equal(env.patchCalls[0].phrase_pack, "worker");
     }
   })();
 }

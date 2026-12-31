@@ -155,7 +155,7 @@ function makeMeta(name, content, media = "", themeColorKind = "") {
   assert.equal(runPrePaint([]).root.dataset.font, undefined, label + " unset font must omit data-font");
   assert.equal(runPrePaint([["calico.font", JSON.stringify("sans")]]).root.dataset.font, undefined, label + " sans must omit data-font");
 
-  // "serif" and "mono" restore synchronously and orthogonally alongside theme + coat
+  // "serif" and "mono" restore synchronously and orthogonally alongside theme + legacy coat
   for (const preset of ["serif", "mono"]) {
     const r = runPrePaint([
       ["calico.theme", JSON.stringify("dark")],
@@ -166,10 +166,10 @@ function makeMeta(name, content, media = "", themeColorKind = "") {
     ]);
     assert.equal(r.root.dataset.font, preset, label + " must restore font " + preset);
     assert.equal(r.root.dataset.theme, "dark", label + " font must not clobber theme");
-    assert.equal(r.root.dataset.coat, "shiba", label + " font must not clobber coat");
+    assert.equal(r.root.dataset.coat, undefined, label + " font must ignore legacy coat");
     assert.equal(r.root.dataset.accent, undefined, label + " retired calico.accent must stay silently ignored");
     assert.equal(r.root.dataset.text, "large", label + " font must not clobber text");
-    assert.equal(r.lightM.content, "#1c1713", label + " font must not alter coat theme-color");
+    assert.equal(r.lightM.content, "#111113", label + " font must not alter theme-color");
   }
 
   // Invalid / prototype / malformed JSON font values fall back cleanly without breaking other look keys
@@ -182,7 +182,7 @@ function makeMeta(name, content, media = "", themeColorKind = "") {
     ]);
     assert.equal(r.root.dataset.font, undefined, label + " must reject invalid font " + raw);
     assert.equal(r.root.dataset.theme, "light", label + " invalid font must not break theme restore");
-    assert.equal(r.root.dataset.coat, "husky", label + " invalid font must not break coat restore");
+    assert.equal(r.root.dataset.coat, undefined, label + " invalid font must ignore legacy coat");
     assert.equal(r.root.dataset.text, "small", label + " invalid font must not break text restore");
   }
 }
@@ -338,13 +338,13 @@ const prefsBody = getEl("#prefs-body");
 assert.equal(T.prefs.font(), "sans");
 assert.equal(htmlEl.dataset.font, undefined, "default sans must omit data-font");
 
-// 3b) Render appearance panel in Chinese: placed directly below coat and above text
+// 3b) Render appearance panel in Chinese: placed directly below theme and above text
 T.setView("prefs");
 T.renderPrefs();
 const zhHtml = prefsBody.innerHTML;
 assert.equal(zhHtml.includes('<b id="pref-font-label">阅读字体</b>'), true);
 assert.equal(zhHtml.includes('class="seg font-seg" role="radiogroup" aria-labelledby="pref-font-label" aria-describedby="pref-font-sub" data-pref="font"'), true);
-assert.equal(zhHtml.indexOf('data-pref="coat"') < zhHtml.indexOf('data-pref="font"'), true, "font control must follow coat picker");
+assert.equal(zhHtml.indexOf('data-pref="theme"') < zhHtml.indexOf('data-pref="font"'), true, "font control must follow coat picker");
 assert.equal(zhHtml.indexOf('data-pref="font"') < zhHtml.indexOf('data-pref="text"'), true, "font control must precede text size control");
 const fontRadioMatches = zhHtml.match(/class="font-opt font-opt-(?:sans|serif|mono)(?:\s+on)?"/g) || [];
 assert.equal(fontRadioMatches.length, 3, "font segmented control must render exactly 3 radio options");
@@ -376,7 +376,7 @@ for (const id of ["serif", "mono", "sans"]) {
   assert.equal(storage.get("calico.font"), JSON.stringify(id));
   assert.equal(T.prefs.font(), id);
   assert.equal(htmlEl.dataset.font, id === "sans" ? undefined : id);
-  assert.equal(htmlEl.dataset.coat, "ragdoll", "switching font must not alter coat");
+  assert.equal(htmlEl.dataset.coat, undefined, "switching font must ignore legacy coat");
   assert.equal(htmlEl.dataset.theme, "dark", "switching font must not alter theme");
   assert.equal(themeEvents > beforeEv, true, "calico:theme event dispatched for font " + id);
   assert.equal(

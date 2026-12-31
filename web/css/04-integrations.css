@@ -257,7 +257,7 @@ dialog.int-sheet {
   width: min(544px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
   height: min(560px, calc(var(--vh, 100dvh) - 44px));
   max-height: min(560px, calc(var(--vh, 100dvh) - 44px));
-  border: 1px solid var(--line); border-radius: 18px;
+  border: 1px solid var(--line); border-radius: var(--radius-sheet);
   background: var(--bg); color: var(--fg); box-shadow: var(--shadow-lg);
   overflow: hidden;
   font-family: var(--sans);
@@ -277,7 +277,7 @@ dialog.int-sheet[data-modal-kind="plugin-update-all"] {
   max-height: min(560px, calc(var(--vh, 100dvh) - 44px));
 }
 @media (prefers-reduced-motion: no-preference) {
-  dialog.int-sheet { transform: translate3d(0, 10px, 0) scale(.985); }
+  dialog.int-sheet { transform: scale(.97); }
 }
 dialog.int-sheet:modal {
   overscroll-behavior: contain;
@@ -302,7 +302,7 @@ dialog.int-sheet::backdrop {
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
-    @starting-style { transform: translate3d(0, 10px, 0) scale(.985); }
+    @starting-style { transform: scale(.97); }
   }
   &::backdrop {
     opacity: 1;

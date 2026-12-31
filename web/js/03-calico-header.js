@@ -1063,6 +1063,10 @@
     const scrollTop = pop.scrollTop || 0, listTop = pop.querySelector?.(".model-list")?.scrollTop || 0;
     // Section by section: as the context meter moves, the model list stays as it is under the pointer.
     const secs = chpPopHtml(r, { pct, warn, doneNow, kindKey }), els = [...(pop.children || [])];
+    const checked = '.model-opt[aria-checked="true"]';
+    const prev = chpOpen && !chpMaintOpen && secs.some((html, i) => html !== chpPopSecs[i] && html.includes("pop-sec-models"))
+      && pop.querySelector?.(checked);
+    const from = prev && prev.offsetTop;
     if (els.length && els.length === secs.length && chpPopSecs.length === secs.length) {
       secs.forEach((html, i) => { if (html !== chpPopSecs[i]) els[i].outerHTML = html; });
     } else pop.innerHTML = secs.join("");
@@ -1070,6 +1074,11 @@
     pop.scrollTop = scrollTop;
     const list = listTop && pop.querySelector?.(".model-list");
     if (list) list.scrollTop = listTop;
+    const next = prev && pop.querySelector?.(checked);
+    if (next && next.offsetTop !== from && Math.abs(from - next.offsetTop) < next.parentElement.clientHeight) {
+      next.style.setProperty("--pick-from", (from - next.offsetTop) + "px");
+      gmIn(next, "picking");
+    }
     try { window.__calicoQuota?.syncTriggers?.(); } catch {}
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
@@ -1083,10 +1092,16 @@
       chpPopSecs = [];
     }
     const pop = chpPopEl();
-    pop?.classList?.toggle?.("is-maint-open", open);
-    if (!pop || !chpOpen) return;
+    if (!pop || !chpOpen) return; // keep the outgoing view intact through its fade
+    pop.classList.toggle("is-maint-open", open);
     pop.scrollTop = 0;
-    if (open && !prefersReducedMotion()) pop.querySelector?.(".chp-maint-list")?.animate?.([{ opacity: 0, transform: "translateY(-4px)" }, {}], { duration: 140, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    if (!prefersReducedMotion()) {
+      const sections = open ? ".chp-maint-list" : ".pop-sec-models, .pop-sec-effort, .pop-sec-ctx";
+      for (const section of pop.querySelectorAll?.(sections) || []) {
+        section.animate?.([{ opacity: .55, transform: open ? "translateX(12px)" : "translateX(-12px)" }, {}],
+          { duration: 160, easing: "cubic-bezier(.22, 1, .36, 1)" });
+      }
+    }
     requestAnimationFrame(clipClampIfNeeded);
   }
 
@@ -1185,6 +1200,13 @@
     });
   }
 
+  // A discrete display transition keeps the menu visible at its old coordinates.
+  // Reopening cancels that transition, so its finish cannot clear the new position.
+  function releaseChpPosition(pop) {
+    const exit = pop.getAnimations?.().find((a) => a.transitionProperty === "display");
+    if (!exit) resetChpPopPos(pop);
+    else exit.addEventListener("finish", () => { if (!chpOpen) resetChpPopPos(pop); }, { once: true });
+  }
   function closeCalicoHeadPop() {
     chpOpen = false;
     chpEngineMenuOpen = false;
@@ -1192,13 +1214,13 @@
     const btn = chpBtnEl(), pop = chpPopEl();
     if (btn) btn.setAttribute("aria-expanded", "false");
     if (pop) {
-      resetChpPopPos(pop);
       pop.classList.remove("chp-fallback-open");
       if (hasNativePopover && typeof pop.hidePopover === "function") {
         try { if (isPopoverShown(pop)) pop.hidePopover(); } catch {}
       } else {
         pop.hidden = true;
       }
+      releaseChpPosition(pop);
     }
   }
 
@@ -1857,6 +1879,7 @@
 
     const openPop = () => {
       chpOpen = true;
+      pop.classList.toggle("is-maint-open", chpMaintOpen);
       chpLastReposW = window.innerWidth || 0;
       resetChpPopPos(pop);
       btn.setAttribute("aria-expanded", "true");
@@ -1893,10 +1916,10 @@
       chpOpen = open;
       btn.setAttribute("aria-expanded", open ? "true" : "false");
       if (!open) {
-        resetChpPopPos(pop);
         pop.classList.remove("chp-fallback-open");
         chpEngineMenuOpen = false;
         setChpMaint(false);
+        releaseChpPosition(pop);
       }
     });
     pop.addEventListener("keydown", (e) => {

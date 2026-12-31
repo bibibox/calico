@@ -266,7 +266,7 @@
     const machines = (__S.state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: __S.state.ok }]);
     const machSig = machines.map((m) => `${m.id}:${m.alias || m.name}:${m.online ? 1 : 0}`).join(",");
     return [
-      curLang(), __S.prefsTab, langPref, prefs.theme(), prefs.coat(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), __S.mode, prefs.sendKey(), prefs.fold(), prefs.thinking(), devOn ? 1 : 0,
+      curLang(), __S.prefsTab, langPref, prefs.theme(), prefs.font(), prefs.text(), prefs.phrasePack(), prefs.phraseCustom(), __S.mode, prefs.sendKey(), prefs.fold(), prefs.thinking(), devOn ? 1 : 0,
       `del:${delegateDecisionPrefSig()}`,
       `dbar:${composerDispatchBarEnabled() ? 1 : 0}`,
       env.active ? 1 : 0, env.supported ? 1 : 0, env.warn ? 1 : 0, env.text, mac ? 1 : 0,
@@ -296,17 +296,13 @@
     body._prefsSettingsSig = setSig;
     body._prefsRendered = true;
     const seg = (key, cur, opts) => `<div class="seg" data-pref="${key}">${opts.map(([v, label]) =>
-      `<button type="button" data-v="${v}" class="${v === cur ? "on" : ""}">${label}</button>`).join("")}</div>`;
+      `<button type="button" aria-pressed="${v === cur}" data-v="${v}" class="${v === cur ? "on" : ""}">${label}</button>`).join("")}</div>`;
     const langSeg = (cur) => `<div class="seg" role="radiogroup" aria-label="${esc(tx("prefs.lang", "语言"))}" data-pref="lang">${[
       ["auto", esc(tx("prefs.langAuto", "自动"))],
       ["zh", '<span lang="zh-CN">简体中文</span>'],
       ["en", '<span lang="en">English</span>'],
     ].map(([v, label]) =>
       `<button type="button" role="radio" aria-checked="${v === cur}" tabindex="${v === cur ? "0" : "-1"}" data-v="${v}" class="${v === cur ? "on" : ""}">${label}</button>`).join("")}</div>`;
-    const coatPick = (cur) => `<div class="coat-pick" role="radiogroup" aria-label="${esc(tx("prefs.coat", "毛色主题"))}" data-pref="coat"><div class="coat-grid">${COATS.map((c) => {
-      const on = c.id === cur;
-      return `<button type="button" class="coat-opt${on ? " on" : ""}" role="radio" aria-checked="${on}" tabindex="${on ? "0" : "-1"}" data-v="${c.id}"><span class="coat-dot coat-${c.id}" aria-hidden="true"></span><span class="coat-meta"><span class="coat-name"><span>${esc(tx("prefs.coat." + c.id, c.name))}</span>${c.isDefault ? `<span class="coat-def">${esc(tx("prefs.coat.default", "默认"))}</span>` : ""}</span><span class="coat-tone">${esc(tx("prefs.coat." + c.id + ".tone", c.tone))}</span></span><svg class="coat-chk" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg></button>`;
-    }).join("")}</div></div>`;
     const fontSeg = (cur) => `<div class="seg font-seg" role="radiogroup" aria-labelledby="pref-font-label" aria-describedby="pref-font-sub" data-pref="font">${FONTS.map(([v, label]) => {
       const on = v === cur;
       return `<button type="button" role="radio" aria-checked="${on}" tabindex="${on ? "0" : "-1"}" data-v="${v}" class="font-opt font-opt-${v}${on ? " on" : ""}">${esc(tx("prefs.font." + v, label))}</button>`;
@@ -406,7 +402,6 @@
       <div class="card"><div class="card-h">${esc(tx("prefs.appearance", "外观"))}</div>
         ${row(esc(tx("prefs.lang", "语言")), esc(tx("prefs.langSub", "自动时跟随系统语言，切换后立即生效")), langSeg(langPref))}
         ${row(esc(tx("prefs.theme", "主题")), esc(tx("prefs.themeSub", "跟随系统时，设备切到深色模式这里也跟着变")), seg("theme", prefs.theme(), [["system", `<span class="theme-swatch system"></span>${esc(tx("prefs.themeSystem", "跟随系统"))}`], ["light", `<span class="theme-swatch light"></span>${esc(tx("prefs.themeLight", "浅色"))}`], ["dark", `<span class="theme-swatch dark"></span>${esc(tx("prefs.themeDark", "深色"))}`]]))}
-        <div class="pref pref-coat"><div class="pl"><b>${esc(tx("prefs.coat", "毛色主题"))}</b><small>${esc(tx("prefs.coatSub", "微调纸底、气泡、边框与点缀色，浅色与深色模式自动配套"))}</small></div>${coatPick(prefs.coat())}</div>
         <div class="pref pref-font"><div class="pl"><b id="pref-font-label">${esc(tx("prefs.font", "阅读字体"))}</b><small id="pref-font-sub">${esc(tx("prefs.fontSub", "切换界面与正文阅读字体，代码块与终端始终保持等宽"))}</small></div>${fontSeg(prefs.font())}</div>
         ${row(esc(tx("prefs.text", "对话文字")), "", seg("text", prefs.text(), [["small", esc(tx("prefs.textSmall", "小"))], ["normal", esc(tx("prefs.textNormal", "标准"))], ["large", esc(tx("prefs.textLarge", "大"))]]))}
         ${phraseRowHtml}
@@ -522,7 +517,7 @@
     }
     const link = e.target.closest("a[data-auto-tab]");
     if (link) __S.autoTab = link.dataset.autoTab;
-    const b = e.target.closest(".seg[data-pref] button, .coat-pick[data-pref] button, button.switch[data-pref]");
+    const b = e.target.closest(".seg[data-pref] button, button.switch[data-pref]");
     if (!b || b.disabled) return;
     if (b.classList.contains("switch")) {
       const key = b.dataset.pref, on = b.getAttribute("aria-checked") !== "true";
@@ -548,10 +543,6 @@
       if (key === "devMode") syncDevModeUI();
     } else {
       const key = b.closest("[data-pref]").dataset.pref, v = b.dataset.v;
-      if (key === "coat") {
-        selectCoatPref(v);
-        return;
-      }
       if (key === "lang") {
         if (window.CalicoI18n) window.CalicoI18n.setLang(v);
         else store.set("lang", v);
@@ -563,7 +554,7 @@
       }
       if (key === "theme") {
         applyLook();
-        if (syncCoatPickerUI(true)) return;
+        if (syncThemePickerUI()) return;
       } else if (key === "font" || key === "text") {
         applyLook();
       }
@@ -785,7 +776,7 @@
   });
 
   $("#prefs-body")?.addEventListener("keydown", (e) => {
-    const group = e.target.closest('.coat-pick[role="radiogroup"], .phrase-pick[role="radiogroup"], .seg[data-pref="lang"][role="radiogroup"], .seg[data-pref="font"][role="radiogroup"]');
+    const group = e.target.closest('.phrase-pick[role="radiogroup"], .seg[data-pref="lang"][role="radiogroup"], .seg[data-pref="font"][role="radiogroup"]');
     if (!group) return;
     const opts = [...group.querySelectorAll('button[role="radio"]')];
     const idx = opts.indexOf(e.target.closest('button[role="radio"]'));
@@ -804,8 +795,6 @@
       else store.set("lang", v);
       renderPrefs();
       $(`.seg[data-pref="lang"] button[data-v="${CSS.escape(v)}"]`, $("#prefs-body"))?.focus();
-    } else if (prefKey === "coat") {
-      selectCoatPref(v, { focusRadio: true });
     } else if (prefKey === "font") {
       store.set("font", v);
       applyLook();

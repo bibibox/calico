@@ -71,20 +71,21 @@
   // One whose text is sealed: a tin.
   const CAT_TIN = '<path class="ag-tin" d="M-7-3.8v7.2C-7 5-3.9 6 0 6s7-1 7-2.6v-7.2Z"/><path d="M-7-1.6v4C-7 4-3.9 5 0 5s7-1 7-2.6v-4C7 0 3.9 1 0 1S-7 0-7-1.6Z"/><ellipse class="ag-lid" cy="-3.8" rx="7" ry="2.3"/>';
   // id: whose, "" the main agent; none for those of a fold.
-  function graphCat(st, x, y, id, k = 1) {
+  function graphCat(st, x, y, id, k = 1, resting = false) {
     if (st === "over") st = "stopped"; // never finished on a log that has ended: how it ended is not told
     const [l, r] = st === "error" ? CAT_EARS_BAD : CAT_EARS;
+    const lids = resting ? CAT_LIDS.done : CAT_LIDS[st];
     return `<g class="ag-cat is-${esc(st)}"${id === undefined ? "" : ` data-of="${esc(id)}"`} transform="translate(${x} ${y}) scale(${k})"><g>`
       + (st === "stopped" ? '<path class="ag-rim" d="M-6.7 1-6.3-6.4-2.3-4.3Q0-4.9 2.3-4.3L6.3-6.4 6.7 1A6.7 5.6 0 0 1-6.7 1Z"/>'
         : `<path class="ag-ear" d="${l}"/><path class="ag-ear" d="${r}"/><ellipse class="ag-face" cy="1" rx="6.7" ry="5.6"/>`)
-      + (CAT_LIDS[st] ? `<path class="ag-lids" d="${CAT_LIDS[st]}"/>` : '<path class="ag-eyes" d="M-3.1 0v1.7M3.1 0v1.7"/>') + "</g></g>";
+      + (lids ? `<path class="ag-lids" d="${lids}"/>` : '<path class="ag-eyes" d="M-3.1 0v1.7M3.1 0v1.7"/>') + "</g></g>";
   }
   // Down a line and off it, a quarter of a circle, to the head at x, y.
   const graphTurn = (x, y) => `V${y - GRAPH_TURN}a${GRAPH_TURN} ${GRAPH_TURN} 0 0 0 ${GRAPH_TURN} ${GRAPH_TURN}H${x}`;
   // The lines of rows, each with its y, and the way from the main agent to each: a path's d. The main agent's goes down
   // to h, else to the last off it. One done stays out on its branch while one it made still runs, or when its maker is
   // back too, to show whose it is.
-  function graphLines(rows, stands, awaits, h) {
+  function graphLines(rows, stands, awaits, h, resting) {
     const top = { lane: 0, last: 14 }, at = new Map([["", top]]), ways = new Map([["", `M${GRAPH_LANES[0]} 14V14`]]);
     const path = (st, d, more = '"') => `<path class="ag-line is-${esc(st)}${more} d="${d}"/>`;
     let branches = "", cats = "";
@@ -100,7 +101,7 @@
       cats += graphCat(st, X, N, id);
     }
     const stems = rows.filter((r) => r.last).reverse().map((r) => path(stands(r.s), `M${GRAPH_LANES[r.lane]} ${r.y + 14}V${r.last}`)); // a maker's over those of the ones it made
-    return { ways, svg: `<svg aria-hidden="true">${path("main", `M${GRAPH_LANES[0]} 14V${h || top.last}`)}${stems.join("")}${branches}${cats}${graphCat("main", GRAPH_LANES[0], 14, "", 1.06)}</svg>` };
+    return { ways, svg: `<svg aria-hidden="true">${path("main", `M${GRAPH_LANES[0]} 14V${h || top.last}`)}${stems.join("")}${branches}${cats}${graphCat("main", GRAPH_LANES[0], 14, "", 1.06, resting)}</svg>` };
   }
   function graphHTML(card) {
     const { rows, folds, hid, awaits } = graphRows(card), stands = (s) => subStands(card, s), pad = (x) => `style="padding-left:${x}px"`, [L0, L1] = GRAPH_LANES;
@@ -108,7 +109,7 @@
     const fish = `<svg class="ag-fish" viewBox="2.6 8 26.4 16" role="img" aria-label="${esc(tx("subs.fresh", "还没看过"))}">${CAT_FISH}</svg>`;
     let y = GRAPH_BAR + (folds.over ? GRAPH_BAR : 0);
     for (const r of rows) { r.y = y; y += GRAPH_ROW; }
-    const { svg, ways } = graphLines(rows, stands, awaits, folds.live && y);
+    const { svg, ways } = graphLines(rows, stands, awaits, folds.live && y, !card.mainAwake && card.ov.subagents.every((s) => s.status === "done"));
     // Two small heads for those folded, over a piece of the lines of its own: this row stays in reach as the rest scrolls by.
     const fold = (what, st, x, line, more, less) => (!folds[what] ? "" : `<li class="ag-fold is-${what}"><svg aria-hidden="true">${line}${graphCat(st, x - 5, 14, undefined, 0.56)}${graphCat(st, x + 5, 14, undefined, 0.56)}</svg>`
       + `<button type="button" class="ag-row" data-fold="${what}" aria-expanded="${!hid[what]}" ${pad(x + 15)}>`
@@ -250,7 +251,7 @@
   // said: the log's own subSays, another's once the chat reads another log.
   function sendSubNote(card, note, said) {
     const from = note.from || "", to = note.to || "", ov = card.ov;
-    if (said !== card.subSays || !ov?.subagents || !card.graphWays) return;
+    if (said !== card.subSays || !ov?.subagents || !card.graphWays || document.hidden || !card.graph.getClientRects().length) return;
     const name = subName(ov.subagents.find((s) => s.id === from)), text = subGist(note.text); // none for one Codex logs encrypted: only whether it is new work
     const says = from ? (text ? tx("subs.from", "{name}：{text}", { name, text }) : note.task ? tx("subs.fromTask", "{name} 派来新任务", { name }) : tx("subs.fromOne", "{name} 发来消息", { name }))
       : text ? tx("subs.got", "收到：{text}", { text }) : note.task ? tx("subs.gotTask", "接到新任务") : tx("subs.gotOne", "收到补充说明");

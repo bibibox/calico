@@ -46,6 +46,7 @@
 /* ── Popover surface (native Top Layer) ──── */
 .chp-pop {
   box-sizing: border-box;
+  flex-direction: column; /* keep the same layout during the discrete exit */
   width: min(336px, calc(100vw - 24px));
   max-height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
   padding: 0;
@@ -53,7 +54,7 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   border: 1px solid var(--float-edge, var(--pin-list-line));
-  border-radius: 14px;
+  border-radius: var(--radius-menu);
   background: var(--float-panel, var(--pin-list-bg));
   color: var(--float-fg, var(--fg));
   box-shadow: var(--float-shadow, var(--pin-list-shadow));
@@ -65,25 +66,10 @@
 }
 .chp-pop::backdrop { background: transparent; }
 /* Calico only: status popover secondary text matches the preview's muted tone. */
-:root:not([data-coat]) .chp-pop { --fg-3: var(--float-muted); }
+:root .chp-pop { --fg-3: var(--float-muted); }
 .chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; }
-.chp-pop:is(:popover-open, .chp-fallback-open) {
-  display: flex;
-  flex-direction: column;
-}
-.chp-pop.chp-fallback-open { display: block; z-index: var(--z-header-pop); }
-
-@media (prefers-reduced-motion: no-preference) {
-  @keyframes chp-pop-in {
-    from { opacity: 0; } /* no transform: clipClampIfNeeded measures it as it opens */
-  }
-  .chp-pop:is(:popover-open, .chp-fallback-open) {
-    animation: chp-pop-in .12s ease-out both;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chp-pop:is(:popover-open, .chp-fallback-open) { animation: none; }
-}
+.chp-pop:is(:popover-open, .chp-fallback-open) { display: flex; }
+.chp-pop.chp-fallback-open { z-index: var(--z-header-pop); }
 
 @supports (position-area: block-end) {
   .chp-pop[popover] {

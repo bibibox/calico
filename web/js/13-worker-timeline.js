@@ -1903,6 +1903,7 @@
     } else if (curHint && !nextHint) {
       curHint.remove();
     }
+    if (moved && curAsk.animate) highlightRequest(curAsk);
     return true;
   }
   // pane: whose card it is. Another pane's card is drawn anew, never patched: its fold, draft and busy are not this one's.
@@ -1931,6 +1932,7 @@
     }
     box._html = html;
     box.innerHTML = html;
+    if (box.firstElementChild?.animate) highlightRequest(box.firstElementChild);
   }
   // A live card folds to its head line on this page alone: nothing goes to its pane, and its choices and typed
   // answer stay as they are, only hidden. Patches of the request it shows keep it folded; another request

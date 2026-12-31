@@ -1,34 +1,20 @@
-/* Keep the original layout, status colours and explicit coat preferences. */
 :root {
   --apricot: #f4c795;
   --fold: #f7c499;
   --apricot-ink: #432811;
   --apricot-ring: #c66d30;
-  --composer-focus: #8ec5f2;
-  --composer-glow: rgb(120 182 240 / .30);
+  --composer-focus: #cf9358;
+  --composer-glow: rgb(223 154 75 / .14);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --composer-focus: #7ab6ea;
-    --composer-glow: rgb(110 170 240 / .34);
+    --composer-focus: #d7a574;
+    --composer-glow: rgb(214 144 66 / .16);
   }
 }
 :root[data-theme="dark"] {
-  --composer-focus: #7ab6ea;
-  --composer-glow: rgb(110 170 240 / .34);
-}
-:root:not([data-coat]):not([data-theme="dark"]),
-:root[data-coat="default"]:not([data-theme="dark"]) {
-  --user-bubble-bg: #f2f2f3;
-  --user-bubble-fg: #242427;
-  --composer-bg: #fff;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]):is(:not([data-coat]), [data-coat="default"]) {
-    --user-bubble-bg: var(--human-bg);
-    --user-bubble-fg: var(--human-line);
-    --composer-bg: var(--bg);
-  }
+  --composer-focus: #d7a574;
+  --composer-glow: rgb(214 144 66 / .16);
 }
 .msg.user:not(.is-media-only) {
   position: relative;
@@ -67,7 +53,6 @@
    With nothing to send the fish is an outline. #composer's stop is a clear button over it: while it shows, the cat looks
    out from below, and under the pointer its eyes close into a square. */
 :root { --fish: #ee7f33; --feed-ear: var(--fish); --feed-spring: cubic-bezier(.34, 1.56, .64, 1); }
-:root[data-coat]:not([data-coat="default"]) { --feed-ear: color-mix(in srgb, var(--accent) 58%, var(--bg)); }
 .feed, .feed i, .feed svg { position: absolute; display: block; pointer-events: none; }
 .feed { inset: 0; width: 32px; height: 32px; margin: auto; forced-color-adjust: none; }
 .wd-cbar .feed { inset: -1px; scale: .9375; }
@@ -158,7 +143,7 @@
 @keyframes feed-twitch { 40% { transform: rotate(-13deg) scaleY(.86); } 70% { transform: rotate(7deg); } }
 @keyframes feed-leave { 0% { transform: translateY(var(--feed-from)); } 35% { transform: translateY(calc(var(--feed-from) - 4px)); } 100% { transform: none; } }
 @keyframes feed-bones { 0% { opacity: 0; transform: scale(.6); } 25%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(5px) rotate(8deg); } }
-.cbox { transition: border-color .15s, box-shadow .15s; }
+.cbox { transition: border-color var(--motion-hover), box-shadow var(--motion-hover); }
 .cbox:focus-within, .td-cbox:focus-within { border-color: var(--composer-focus); }
 .cbox:focus-within { box-shadow: 0 0 11px var(--composer-glow), var(--shadow); }
 .td-cbox:focus-within { box-shadow: 0 0 11px var(--composer-glow); }

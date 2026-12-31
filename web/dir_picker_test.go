@@ -36,7 +36,7 @@ const c = vm.createContext({
   api: (url) => new Promise((resolve, reject) => asked.push({ q: Object.fromEntries(new URLSearchParams(url.split("?")[1])), resolve, reject })),
 });
 c.document.body = new El();
-vm.runInContext(cut("  const tilde = ", "\n") + "\n" + cut("  const dirRecentKey", "  function renderDirPop()") + cut("  // What the footer picks", '  dirPop.addEventListener("mousedown"') + cut("  function enhanceDirInput(", "  let toastPriorFocus")
+vm.runInContext(cut("  const tilde = ", "\n") + "\n" + cut("  const dirRecentKey", "  function renderDirPop(") + cut("  // What the footer picks", '  dirPop.addEventListener("mousedown"') + cut("  function enhanceDirInput(", "  let toastPriorFocus")
   // What the page would show of it: the footer's button, and the sheet or form it is in.
   + "function renderDirPop() { const at = dirCommitPath(dirCtx), use = $('#dp-use'); positionDirPop(); use.hidden = !at; use.disabled = dirTooWide(dirCtx, at); use.dataset.dpCommit = at; }"
   + "globalThis.rows = () => dirRows(dirCtx); globalThis.ctx = () => dirCtx;", c);

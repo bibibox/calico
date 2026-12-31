@@ -459,6 +459,24 @@ function makeFakeFile({ name, type, bytes, failRead = false, readOnce = false, s
   assert.equal(toastHost.children.length, 0);
   assert.equal(toastHost._popoverOpen, false, "popover hides when last toast dismissed");
 
+  // A leaving row cannot evict a still usable draft when the stack is full.
+  let released = 0;
+  const dismissDraft = ctx.__test.toast("草稿", "", { action: { label: "放回", run() {}, unused() { released++; } } });
+  const other = ["a", "b", "c"].map(msg => ctx.__test.toast(msg));
+  const leaving = toastHost.children[2], exit = {};
+  leaving.animate = () => exit;
+  other[1]();
+  assert.equal(leaving.inert, true);
+  const last = ctx.__test.toast("新通知");
+  assert.equal(released, 0);
+  assert.equal(toastHost.children.length, 4);
+  exit.onfinish();
+  assert.equal(toastHost.children.length, 4);
+  dismissDraft();
+  assert.equal(released, 1);
+  other[0](); other[2](); last();
+  assert.equal(toastHost.children.length, 0);
+
   // Modal dialog open -> toast shows IMMEDIATELY and re-promotes #toasts above <dialog> in Top Layer (#t12623)
   openDialog = makeEl("dialog");
   openDialog.open = true;

@@ -8,7 +8,7 @@ import (
 )
 
 // TestIOSPWAThemeColorPortraitThumbAndSelectionQuote covers three iOS PWA / WebKit fixes:
-//  1. Runtime theme & coat switches rebuild <meta name="theme-color"> nodes (zero media="not all"
+//  1. Runtime theme switches with legacy coats rebuild <meta name="theme-color"> nodes (zero media="not all"
 //     leftovers) and sync documentElement.style.colorScheme + html/body backgroundColor without
 //     mutating apple-mobile-web-app-status-bar-style to black-translucent.
 //  2. Single user thumbnails (.mine-media.is-single .thumb) keep a 4:3 placeholder only while
@@ -518,14 +518,14 @@ function buildEnv(opts = {}) {
   assert.equal(m1.length, 1, "explicit dark must keep exactly 1 theme-color meta");
   assert.equal(m1[0] === m0[0] || m1[0] === m0[1], false, "explicit dark must insert a brand new meta node");
   assert.equal(m1[0].hasAttribute("media"), false, "explicit dark meta must have no media attribute");
-  assert.equal(m1[0].content, "#14131b", "dark ragdoll theme-color must be #14131b");
+  assert.equal(m1[0].content, "#111113", "dark theme-color despite stored ragdoll must be #111113");
   assert.equal(E.head.children.some((n) => n.getAttribute?.("media") === "not all"), false, "zero media='not all' leftovers");
   assert.equal(E.metaCS.content, "dark");
   assert.equal(E.doc.documentElement.style.colorScheme, "dark");
-  assert.equal(E.doc.documentElement.style.backgroundColor, "#14131b");
-  assert.equal(E.doc.body.style.backgroundColor, "#14131b");
+  assert.equal(E.doc.documentElement.style.backgroundColor, "#111113");
+  assert.equal(E.doc.body.style.backgroundColor, "#111113");
 
-  // Switch dark ragdoll -> light shiba: replaces with fresh #faf4e8 single node
+  // Switch dark ragdoll -> light shiba: replaces with fresh #ffffff single node
   E.storage.set("calico.theme", JSON.stringify("light"));
   E.storage.set("calico.coat", JSON.stringify("shiba"));
   E.T.applyLook();
@@ -533,11 +533,11 @@ function buildEnv(opts = {}) {
   assert.equal(m2.length, 1);
   assert.equal(m2[0] === m1[0], false, "switching coat/theme must rebuild meta node");
   assert.equal(m2[0].hasAttribute("media"), false);
-  assert.equal(m2[0].content, "#faf4e8");
+  assert.equal(m2[0].content, "#ffffff");
   assert.equal(E.metaCS.content, "light");
   assert.equal(E.doc.documentElement.style.colorScheme, "light");
-  assert.equal(E.doc.documentElement.style.backgroundColor, "#faf4e8");
-  assert.equal(E.doc.body.style.backgroundColor, "#faf4e8");
+  assert.equal(E.doc.documentElement.style.backgroundColor, "#ffffff");
+  assert.equal(E.doc.body.style.backgroundColor, "#ffffff");
 
   // Switch back to system with OS dark + husky coat: 2 fresh media-scoped nodes
   E.setOsDark(true);
@@ -548,13 +548,13 @@ function buildEnv(opts = {}) {
   assert.equal(m3.length, 2);
   assert.equal(m3[0] === m2[0] || m3[1] === m2[0], false, "returning to system must insert 2 fresh nodes");
   assert.equal(m3[0].getAttribute("media"), "(prefers-color-scheme: light)");
-  assert.equal(m3[0].content, "#f4f7fa");
+  assert.equal(m3[0].content, "#ffffff");
   assert.equal(m3[1].getAttribute("media"), "(prefers-color-scheme: dark)");
-  assert.equal(m3[1].content, "#11161d");
+  assert.equal(m3[1].content, "#111113");
   assert.equal(E.head.children.some((n) => n.getAttribute?.("media") === "not all"), false);
   assert.equal(E.doc.documentElement.style.colorScheme, "light dark");
-  assert.equal(E.doc.documentElement.style.backgroundColor, "#11161d");
-  assert.equal(E.doc.body.style.backgroundColor, "#11161d");
+  assert.equal(E.doc.documentElement.style.backgroundColor, "#111113");
+  assert.equal(E.doc.body.style.backgroundColor, "#111113");
 
   // OS dark -> light change event updates html/body background and rebuilds fresh nodes
   E.setOsDark(false);
@@ -562,8 +562,8 @@ function buildEnv(opts = {}) {
   const m4 = metas();
   assert.equal(m4.length, 2);
   assert.equal(m4[0] === m3[0], false);
-  assert.equal(E.doc.documentElement.style.backgroundColor, "#f4f7fa");
-  assert.equal(E.doc.body.style.backgroundColor, "#f4f7fa");
+  assert.equal(E.doc.documentElement.style.backgroundColor, "#ffffff");
+  assert.equal(E.doc.body.style.backgroundColor, "#ffffff");
 }
 
 // ─── Bug 2: Single portrait/landscape thumbnail aspect-ratio & grid isolation ───

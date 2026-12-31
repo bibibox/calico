@@ -1120,6 +1120,7 @@
       projOwnMenu.style.left = Math.max(8, Math.min(r.right - w, (window.innerWidth || 0) - w - 8)) + "px";
       const top = r.bottom + 4 + h > vh && r.top - 4 - h > 0 ? r.top - 4 - h : r.bottom + 4;
       projOwnMenu.style.top = Math.max(8, Math.min(top, vh - h - 8)) + "px";
+      projOwnMenu.style.transformOrigin = (r.right - r.width / 2 - parseFloat(projOwnMenu.style.left)) + "px " + (top < r.bottom ? "bottom" : "top");
     }
     const checked = !pin && projOwnMenu.querySelector?.('[aria-checked="true"]');
     (checked || projOwnMenu.querySelector?.("button:not([disabled])"))?.focus?.();

@@ -28,6 +28,7 @@
     // Paint on insertion. A mark that scrolls out of view keeps its phase.
     const viewport = new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
+        target.inViewport = isIntersecting;
         target.shadowRoot.querySelector("svg").style.setProperty("--purr-play", isIntersecting ? "" : "paused");
       }
     });

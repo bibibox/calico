@@ -40,7 +40,7 @@ func projKeyedJS(t *testing.T) string {
 // dom.muts counts writes; a removed node takes focus with it, as a browser's does; dom.root() makes a connected box.
 const projMiniDOM = `
 const dom = (() => {
-  const D = { muts: 0, onfocus: null }, VOID = new Set(["input", "img", "br", "hr"]);
+  const D = { muts: 0, reads: 0, onfocus: null }, VOID = new Set(["input", "img", "br", "hr"]);
   const enc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dec = (v) => v.replace(/&(amp|lt|gt|quot|#39);/g, (m, n) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[n]));
   const data = (k) => "data-" + String(k).replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
@@ -71,6 +71,7 @@ const dom = (() => {
     get tagName() { return this.tag.toUpperCase(); }
     get children() { return this.nodes.filter((n) => n instanceof El); }
     get firstElementChild() { return this.children[0] || null; }
+    remove() { this.parentNode?.removeChild(this); }
     get nextElementSibling() { const s = this.parentNode ? this.parentNode.children : []; return s[s.indexOf(this) + 1] || null; }
     get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return !!n.root; }
     get id() { return this.getAttribute("id") || ""; }
@@ -89,7 +90,7 @@ const dom = (() => {
     set value(v) { this._v = String(v); }
     setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; }
     focus() { D.document.activeElement = this; D.onfocus?.(this); }
-    getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
+    getBoundingClientRect() { D.reads++; return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
     addEventListener(t, f) { (this.ls[t] ||= []).push(f); }
     fire(t, ev) { for (const f of this.ls[t] || []) f(ev); }
     contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
@@ -177,7 +178,9 @@ func TestProjectSidebarBehavior(t *testing.T) {
 	}
 	// 07d's projPatch; 11a's order of the duty split's native rows (compareLiveSession with its times) and, as they
 	// are, what it asks of 04 (the worker a pane runs), 11a (transcriptKindOf) and 18 (normTranscriptKind).
-	slices := projJSCut(t, "07e-project-sessions.js", "  const PROJ_DOT =", "  const PROJ_BACK_SVG =") +
+	slices := projJSCut(t, "01-auth-state-notify.js", "  function gmIn(", "  function gmStop(") +
+		projJSCut(t, "01-auth-state-notify.js", "  function gmFlip(", "  for (const root of [") +
+		projJSCut(t, "07e-project-sessions.js", "  const PROJ_DOT =", "  const PROJ_BACK_SVG =") +
 		projJSCut(t, "07d-projects.js", "  const projPatch = ", "\n") + "\n" +
 		projJSCut(t, "11a-ext-history.js", "  const LIVE_KEY_COLLATOR", "  function renderExt(") +
 		projJSCut(t, "04-calico-chat.js", "  var _allKnownWorkersCache = null;", "  const _goalTaskCache") +
@@ -198,6 +201,8 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const tx = (k, zh, vars) => String(zh).replace(/\{(\w+)\}/g, (m, n) => (vars && vars[n] != null ? String(vars[n]) : m));
 const sleep = () => new Promise((r) => setTimeout(r, 5));
 const mem = {};
+let motion = false;
+const gmLive = () => motion;
 const store = { get: (k, d) => (k in mem ? JSON.parse(mem[k]) : d), set: (k, v) => { mem[k] = JSON.stringify(v); } };
 let view = "calico", focused = null;
 const location = { hash: "#/calico" }, document = dom.document, innerWidth = 1200, innerHeight = 800;
@@ -348,7 +353,25 @@ assert(before === dom.muts && n3 === kidNode(S[2]), "identical repaint writes no
 S[1].status = "work"; projSidePaint();
 assert(kidNode(S[1]).innerHTML.includes("<calico-purr>") && !projDotHTML("work").includes("calico-purr"), "only the sidebar uses the waveform for a running project session");
 assert(kidNode(S[0]) === n1 && rowNode("p1") === r1 && !kidTag(S[1]).includes("is-unread"), "status patches only its row");
-S[1].status = "done";
+motion = true;
+const reads = dom.reads;
+kidNode(S[1]).querySelector("calico-purr").inViewport = true;
+S[1].status = "done"; projSidePaint();
+const finished = kidNode(S[1]), wave = finished.querySelector("calico-purr");
+assert(wave?.getAttribute("aria-hidden") === "true" && finished.querySelector(".unread-done.ps-finished"), "only the old waveform folds into the new unread mark");
+wave.onanimationend();
+projSidePaint();
+assert(kidNode(S[1]) === finished && !finished.querySelector("calico-purr"), "a second live frame does not restart the transition");
+S[1].status = "read"; projSidePaint();
+assert(kidNode(S[1]).closest(".ps-read") && kidNode(S[1]).querySelector(".read-done"), "reading an unread session relaxes its title and keeps the read ring");
+S[1].status = "error"; projSidePaint();
+assert(!kidNode(S[1]).closest(".ps-read") && !kidNode(S[1]).querySelector(".ps-finished"), "errors never get the completed treatment");
+S[1].status = "work"; projSidePaint();
+kidNode(S[1]).querySelector("calico-purr").inViewport = false;
+S[1].status = "done"; projSidePaint();
+assert(!kidNode(S[1]).querySelector("calico-purr") && !kidNode(S[1]).querySelector(".ps-finished"), "a hidden wave never restarts to signal completion");
+assert(dom.reads === reads, "live status transitions perform no geometry reads");
+motion = false;
 A[0].sent_at = mins(99); lists();
 assert(order().startsWith("s3,s2,s1") && kidNode(S[0]) === n1, "reorder keeps neighboring rows");
 A[0].sent_at = mins(40); lists();
@@ -528,10 +551,20 @@ clickTree("t","p1");
 lists();
 assert(!tree.innerHTML.includes("下班喵 126"), "an explicitly closed project stays closed");
 clickTree("t","p1");
+motion = true;
+box.clientHeight = 800;
+box.getBoundingClientRect = () => ({ top: -1, bottom: 799 }); // All mock rows sit at y=0.
 clickTree("d","p1");
 assert(tree.querySelectorAll(".ps-kid").length===60 && tree.innerHTML.includes("展开其余 66 个"), "expanding history shows only the first page");
+assert(tree.querySelectorAll(".ps-fill").length===8, "only eight newly inserted rows may fade in");
 clickTree("e","p1");
 assert(tree.querySelectorAll(".ps-kid").length===126 && !btn("e","p1"), "the full history is reachable");
+assert(!tree.querySelector(".ps-fill"), "show all cancels pending fades and starts none");
+const scan = dom.reads;
+projSideState().q="no results"; projSideRefilter();
+assert(dom.reads-scan <= PROJ_SIDE_PAGE, "search never snapshots more than one page of history");
+projSideState().q="";
+motion = false;
 projUI.sessions=null; projUI.sErr="boom <x>"; projSidePaint();
 assert(tree.innerHTML.includes("boom &lt;x&gt;"),"escaped load error");
 clickTree("r","");assert(calls.enter===1,"retry");

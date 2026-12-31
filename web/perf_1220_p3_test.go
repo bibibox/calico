@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix verifies all three P3 items:
+// TestPerf1220P3LazyPrefsBudgetTheme verifies both P3 items:
 //  1. First-screen gzip budget (both BestCompression and DefaultCompression/wire)
 //     stays within firstScreenGzipBudgetKiB after moving settings & plugin panels into
 //     lazy /app-panels.js, and cold boot never eagerly loads /app-panels.js.
@@ -18,10 +18,7 @@ import (
 //     Mermaid re-renders in onRichVisualThemeChange, coalescing rapid toggles via rAF,
 //     reconciling Mermaid cards on return via syncHtmlCardsOnShow, and isolating
 //     settings cards & hidden notebook via CSS containment / content-visibility.
-//  3. Coat palette cards reserve full title width for the default coat name without
-//     truncation by positioning .coat-chk cleanly at bottom-right with tone clearance
-//     and stepping down to 2 columns below 540px.
-func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
+func TestPerf1220P3LazyPrefsBudgetTheme(t *testing.T) {
 	t.Parallel()
 
 	// 1. First-screen gzip budget (firstScreenGzipBudgetKiB) for both gz9 (Best) and wire (Default).
@@ -54,7 +51,7 @@ func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 		t.Fatalf("first-screen gzDef(wire) = %.2f KiB, want <= %d KiB", float64(totalDef)/1024, firstScreenGzipBudgetKiB)
 	}
 
-	// 2. CSS containment + Coat palette non-truncation rules in web/.
+	// 2. CSS containment rules in web/.
 	cssStr := string(AppCSS())
 	for _, pair := range []struct {
 		label string
@@ -65,10 +62,6 @@ func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 		for _, needle := range []string{
 			".prefs > .card { contain: layout style; }",
 			".is-theme-settle,",
-			".coat-opt.on .coat-tone { padding-right: 18px; }",
-			"position: absolute; right: 8px; bottom: 8px;",
-			"@container coat-pick (inline-size < 540px)",
-			"@container coat-pick (inline-size < 360px)",
 			".notepane.is-hidden:not(.is-dragging):not(.is-drag-dismissing)",
 			"content-visibility: hidden;",
 		} {
@@ -269,15 +262,15 @@ function flushOneRAF() {
   assert.equal(P3.isAppPanelsLoaded(), false);
   assert.ok(prefsBody.innerHTML.includes('data-act="retry-prefs-panels"'), "offline failure must show retry button");
 
-  // Retry succeeds -> mounts app-panels.js & renders full appearance tab with the default Calico coat
+  // Retry succeeds -> mounts app-panels.js & renders full appearance tab
   P3.openPrefs();
   assert.equal(injectedScripts.length, 2, "retry injects fresh app-panels.js script tag");
   vm.runInContext(panelsSrc, ctx, { filename: "app-panels.js" });
   injectedScripts[1].dispatch("load");
   await new Promise((r) => setImmediate(r));
   assert.equal(P3.isAppPanelsLoaded(), true, "retry must register app-panels.js");
-  assert.ok(prefsBody.innerHTML.includes('data-pref="coat"'), "loaded settings panel must render coat palette");
-  assert.ok(prefsBody.innerHTML.includes('<span>Calico</span><span class="coat-def">'), "English coat palette renders the default Calico coat");
+  assert.ok(prefsBody.innerHTML.includes('data-pref="theme"'), "loaded settings panel must render theme selector");
+  assert.ok(!prefsBody.innerHTML.includes('data-pref="coat"'));
 
   // 3c) Theme switch calls _themeSwitchParkFn before freezing and _themeSwitchUnparkFn after 2nd rAF.
   let parkCalls = 0, unparkCalls = 0;

@@ -70,6 +70,7 @@ function cssRuleBody(src, selector) {
     label + ": prefers-reduced-motion: reduce must disable .pin-eyebrow opacity transitions"
   );
 
+  assert.ok(css.includes("@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }"), "the toast alone slides in above the conversation");
   // Unified pure-opacity micro-animations (zero vertical translateY/translate3d slide across message & card local animations)
   for (const kf of [
     "wd-prompt-reveal",
@@ -87,7 +88,6 @@ function cssRuleBody(src, selector) {
     "wd-turn-lift",
     "wd-stream-in",
     "wd-switch-lift",
-    "toast-in",
     "pair-status-in",
     "dev-hub-add-in",
   ]) {

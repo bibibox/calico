@@ -2443,6 +2443,11 @@ blockquote[data-quote-src] { display: flow-root; }
   max-height: var(--code-fold-max-h, 240px);
   overflow: hidden;
 }
+/* Keep the lines behind the shrinking clip until the last frame. Their semantic
+   hidden state and the fold button already reflect the user's latest action. */
+.md-code .md-code-body.is-folding { overflow: clip; }
+.md-code.is-height-fold.is-collapsed .md-code-body.is-folding { max-height: none; }
+.md-code-body.is-folding .code-tail[hidden] { display: block !important; content-visibility: visible; }
 .md-code.is-collapsed .md-code-body::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 38px;
   background: linear-gradient(to bottom, transparent, var(--code-bg));
@@ -2457,7 +2462,7 @@ blockquote[data-quote-src] { display: flow-root; }
 }
 .md-code-fold-btn:hover { background: var(--bg-3); color: var(--fg); }
 .md-code-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.md-code-fold-btn svg.ico { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; transition: transform .16s ease; }
+.md-code-fold-btn svg.ico { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--motion-select) var(--ease-out-expo); }
 .md-code:not(.is-collapsed) .md-code-fold-btn svg.ico { transform: rotate(180deg); }
 
 .md-gallery {

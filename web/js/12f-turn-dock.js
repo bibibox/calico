@@ -6,13 +6,33 @@
   const taskBusy = new Set(); // cards with an answer on its way
   const taskWay = new Map(); // how a card is to start, once picked: fresh, fork, or edit (as a draft on the new-session page)
 
+  // A showing can be mounted again on returning to its pane. Keep its id, never the card or its text.
+  const seenRequests = new Set();
+  function highlightRequest(card, key) {
+    if (!key) {
+      const { askInteraction, askId, task, anchorKey } = card.dataset;
+      const pane = card.parentElement?._askPane || current;
+      key = [paneRun(pane) || pane, askInteraction || askId || task || anchorKey || hashField(card.querySelector(".ask-q")?.textContent)].join("|");
+    }
+    if (!document.hidden) card.getAnimations().find((a) => a.id === "request-edge")?.cancel();
+    if (seenRequests.has(key) || card.querySelector(".dot.is-router, .dot.is-quota")) return;
+    seenRequests.add(key);
+    if (seenRequests.size > 200) seenRequests.delete(seenRequests.values().next().value);
+    if (document.hidden || prefersReducedMotion()) return;
+    card.animate([
+      { outline: "3px solid transparent" },
+      { outline: "3px solid color-mix(in srgb, var(--attn) 14%, transparent)", borderColor: "var(--attn)", offset: .28 },
+      { outline: "3px solid transparent" },
+    ], { id: "request-edge", duration: 620, easing: "ease-out" });
+  }
+
   // The list as the turn under way last left it, all done once wrapped up; stale: from before the message I sent into
   // that turn. held: the Hub's latest, for a turn longer than the messages here.
   function turnPlan(msgs, held) {
     // The daemon reports only the current turn. Its id is unrelated to the log's user-line offsets.
     if (held?.name === "turn/plan/updated") {
       const todos = parseWorkerTodoMsg(held);
-      return todos && { todos, stale: false };
+      return todos && { todos, stale: false, daemonTurn: held.turn_id };
     }
     // Claude Code logs my interrupting it as a message of mine: the list it cut short is still that turn's.
     const cut = (m) => m?.kind === "user" && /^\[Request interrupted by user/.test(m.text || "");
@@ -55,7 +75,8 @@
     // Its stream may say working while a question waits, as the header has it; not once that is answered.
     const v = find(current);
     if (live.isBlocked || (v?.status === "blocked" && (v.questions?.length || isAgentPendingAskVisible(v)))) return "ask";
-    if (!liveTurnOpen(live)) return live.isFailed ? "fail" : "";
+    if (live.isFailed) return "fail";
+    if (!liveTurnOpen(live)) return "";
     return todos.items.every((it) => it.status === "done" || it.status === "skipped") ? "done" : "run";
   }
   function planSays(state) {
@@ -84,10 +105,12 @@
     if (at < 0) at = todos.items.findIndex((it) => it.status === "pending" || it.status === "failed");
     return { ...todos, at, items: todos.items.map((it, i) => (i === at && it.status === "pending" ? { ...it, status: "active" } : it)) };
   }
-  function planBarHTML({ todos: { items, at, activeTitle }, planState: state }) {
-    const n = items.length, word = planSays(state), step = at < 0 ? n : at + 1;
-    const first = (row) => Math.max(0, Math.min(step - row / 2, n - row)), from = first(PLAN_PAWS), near = first(PLAN_NEAR);
-    const paws = items.map((it, i) => planPaw(it.status, i < near || i >= near + PLAN_NEAR)).slice(from, from + PLAN_PAWS);
+  const planStep = ({ at, items }) => at < 0 ? items.length : at + 1;
+  const firstPaw = (todos, row) => Math.max(0, Math.min(planStep(todos) - row / 2, todos.items.length - row));
+  function planBarHTML({ todos, planState: state }) {
+    const { items, activeTitle } = todos, n = items.length, word = planSays(state), step = planStep(todos);
+    const from = firstPaw(todos, PLAN_PAWS), near = firstPaw(todos, PLAN_NEAR);
+    const paws = items.slice(from, from + PLAN_PAWS).map((it, i) => planPaw(it.status, from + i < near || from + i >= near + PLAN_NEAR));
     return `<span class="plan-trail${n > PLAN_NEAR ? " is-many" : ""}">${paws.join("")}</span><span class="plan-n">${step}/${n}</span>`
       + (state === "stale" ? `<span class="plan-old">${esc(tx("run.planBefore", "之前的计划"))}</span>` : "")
       + (word ? `<span class="plan-say">${esc(word)}</span>` : "") + `<span class="plan-what">${esc(state === "done" ? tx("run.planDone", "都走完了") : activeTitle)}</span>`
@@ -95,9 +118,9 @@
   }
   // It takes its height from the chat above: one read at its end stays at its end.
   let planPin = 0, planWas = null;
-  const holdChatEnd = () => {
+  const holdChatEnd = (delay = 0) => {
     const th = $("#thread"), place = th._restore; // where one drawn again is about to go
-    planPin = nearBottom(th) && (!place || place.atBottom) ? performance.now() + 400 : 0;
+    planPin = nearBottom(th) && (!place || place.atBottom) ? performance.now() + delay + 400 : 0;
   };
   function letChatEndGo() { planPin = 0; } // I scroll
   if (planBox && typeof ResizeObserver === "function") new ResizeObserver(() => { if (performance.now() < planPin && !chatLanded($("#thread"))) stick($("#thread"), true); }).observe(planBox);
@@ -121,65 +144,101 @@
   // as one on its side, but in the turn I unfolded it in. From then on only my click changes it.
   const planSmall = () => narrow() || matchMedia("(max-height: 500px)").matches;
   let planTurn = "", planPeek = ""; // the turn it shows; the one I unfolded it in, there
+  const closedPlans = new Set(); // completed and put away, including after a switch or a later approval
   const planOpens = () => (planSmall() ? planTurn === planPeek : !store.get("planFolded", true));
+  const planExpanded = () => planBar.getAttribute("aria-expanded") === "true";
   planBar?.addEventListener("click", () => {
-    if (!planSlide?.out) endPlanSlide();
-    const open = planBar.getAttribute("aria-expanded") !== "true";
+    const done = planWas?.at < 0;
+    if (!planSlide?.out || done) endPlanSlide();
+    const open = !planExpanded();
+    if (done && open) closedPlans.delete(planWas.key);
     if (planSmall()) planPeek = open ? planTurn : "";
     else store.set("planFolded", !open);
     holdChatEnd();
     planBar.setAttribute("aria-expanded", String(open));
     showPlanStep();
+    if (done && !open) slidePlan(true);
   });
   // It slides up as it comes and down as it goes, its last step done for a moment first; only in a chat I am reading
   // (drawn: by a draw of its messages, after one of the same run). In one I come to or leave, it is there or not at once.
   const PLAN_DONE_MS = 500;
-  let planRead = "", planDoneAt = 0, planSlide = null;
+  let planRead = "", planDoneAt = 0, planTimer = 0, planSlide = null;
   function slidePlan(out) {
-    const end = () => { const read = planRead; if (out) syncPlan(null); else endPlanSlide(); planRead = read; }; // the chat still is
+    if (out && planWas?.at < 0) { // leaving mid-slide cancels its finish
+      closedPlans.add(planWas.key);
+      if (closedPlans.size > 24) closedPlans.delete(closedPlans.values().next().value);
+    }
+    const end = () => {
+      if (!out) return endPlanSlide();
+      const read = planRead;
+      syncPlan(null);
+      planRead = read;
+    };
     if (!planBox.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return end();
     const frames = [{ height: "0px", opacity: 0 }, { height: planBox.offsetHeight + "px", opacity: 1 }];
-    const delay = out ? Math.max(0, planDoneAt + PLAN_DONE_MS - performance.now()) : 0;
+    const delay = out && planDoneAt ? Math.max(0, planDoneAt + PLAN_DONE_MS - performance.now()) : 0;
+    if (out) holdChatEnd(delay);
     planSlide = planBox.animate(out ? frames.reverse() : frames, { duration: out ? 220 : 280, delay, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "both" });
     planSlide.out = out;
     planSlide.onfinish = end;
   }
   function endPlanSlide() {
+    clearTimeout(planTimer);
     if (planSlide) planSlide.onfinish = null;
     planSlide?.cancel();
     planSlide = null;
   }
   function syncPlan(cards, drawn = false) {
     if (!planBox) return;
+    if (cards?.todos && closedPlans.has(cards.todos.key)) {
+      if (cards.todos.at < 0) cards = null;
+      else closedPlans.delete(cards.todos.key); // more work in the same turn
+    }
     const state = cards?.planState || "", bar = state && planBarHTML(cards), list = state && cards.plan;
     const read = drawn && $("#thread")._chatView?.hasCurrentRun?.() ? paneRun(current) : "", slides = !!read && read === planRead;
+    const sameTurn = slides && planTurn === cards?.planTurn, before = planBox.dataset.state;
     planRead = read;
     if (state) planTurn = cards.planTurn;
-    if (!state && slides && planBox.dataset.state) {
+    if (!state && slides && before) {
+      if (sameTurn && planWas?.at < 0 && planExpanded()) return;
       if (!planSlide?.out) { endPlanSlide(); slidePlan(true); }
       return;
     }
     if (!state || planSlide?.out) endPlanSlide();
-    if (planBox.dataset.state === state && planBar._html === bar && planSteps._html === list) return;
+    if (before === state && planBar._html === bar && planSteps._html === list) return;
     holdChatEnd();
-    const comes = state && !planBox.dataset.state;
-    if (state === "done" && planBox.dataset.state !== state) planDoneAt = performance.now();
+    const comes = state && !before;
+    if (state !== "done" || !sameTurn) { clearTimeout(planTimer); planDoneAt = 0; }
     if (comes) planBar.setAttribute("aria-expanded", String(planOpens()));
     planBox.dataset.state = state;
     setHTML(planBar, bar);
     setHTML(planSteps, list);
     planBox.hidden = !state;
     if (comes && slides) slidePlan(false);
-    const items = state ? cards.todos.items : null, was = planWas;
-    planWas = items;
+    const was = planWas;
+    planWas = state ? cards.todos : null;
     tickPlan();
-    if (!items) return;
-    // A step just walked stamps its paw.
-    if (was?.length === items.length) items.forEach((it, i) => {
-      if (it.status !== "done" || was[i].status === "done" || was[i].title !== it.title) return;
-      if (items.length <= PLAN_PAWS) planBar.querySelectorAll(".plan-paw")[i]?.classList.add("is-new");
-    });
+    if (!planWas) return;
+    if (sameTurn && before === "run" && (state === "run" || state === "done") && !document.hidden) walkPlan(was, planWas);
     showPlanStep();
+  }
+  // Only steps walked here: no stamp for a restored list, a failed step or an interrupted turn.
+  function walkPlan(was, todos) {
+    const { items, at } = todos;
+    if (was.items.length !== items.length || items.some((it) => it.status === "failed")) return;
+    const walked = (it, i) => it.status === "done" && was.items[i].status !== "done" && was.items[i].title === it.title;
+    if (!items.some(walked)) return;
+    const paws = planBar.querySelectorAll(".plan-paw"), from = firstPaw(todos, PLAN_PAWS);
+    if (at < 0) {
+      endPlanSlide();
+      planDoneAt = performance.now();
+      planBar.querySelector(".plan-trail").classList.add("is-finished");
+      paws.forEach((p, i) => p.style.setProperty("--beat", Math.min(52, 250 / paws.length) * i + "ms"));
+      if (!planExpanded()) planTimer = setTimeout(() => slidePlan(true), PLAN_DONE_MS);
+    } else {
+      paws.forEach((p, i) => { if (walked(items[from + i], from + i)) p.classList.add("is-new"); });
+    }
+    if (at < 0 || planStep(was) !== planStep(todos)) planBar.querySelector(".plan-n").classList.add("is-new");
   }
   // Whether el shows the run its pane is on now: by its stream; until that speaks, by the run its messages were kept from.
   // Another run's plan, or that of a run without a name, is never shown.
@@ -341,10 +400,16 @@
     const kept = el._msgs ? null : threadCache.get("p:" + current);
     const own = el._serverPlan === undefined ? msgs : el._msgs || kept.slice(Math.max(0, kept.length - kept.live));
     const plan = turnPlan(own, el._serverPlan);
-    const going = liveTurnOpen(live), todo = !!plan && plan.todos.done < plan.todos.total;
-    if (!plan || !planStands(tail, agentsOf(tail)) || !(plan.stale ? going && todo : going || todo)) return {};
-    const todos = plan.todos = planInHand(plan.todos), state = planState(plan, live);
-    return { todos, planState: state, planTurn: current + " " + tail.id, plan: planCardHTML(todos, plan.intro, state) };
+    const run = paneRun(current), turn = run + " " + tail.id;
+    if (!plan) return { planTurn: turn };
+    const going = liveTurnOpen(live), todo = plan.todos.done < plan.todos.total;
+    const stands = planStands(tail, agentsOf(tail)) && (plan.stale ? going && todo : going || todo);
+    // The last update can arrive with the closing reply. Keep a list I am reading only on an actual completed snapshot.
+    if (!stands && (todo || plan.stale || live.isFailed || live.isBlocked || turn !== planTurn || !planWas || !planExpanded())) return { planTurn: turn };
+    const todos = plan.todos = planInHand(plan.todos), state = stands ? planState(plan, live) : "done";
+    // A steer advances the log's turn, but not the daemon's plan.
+    todos.key = plan.daemonTurn ? run + " daemon:" + plan.daemonTurn : turn;
+    return { todos, planState: state, planTurn: turn, plan: planCardHTML(todos, plan.intro, state) };
   }
   // What a personal chat's turns show beside their messages: running and plan, in the last; tasks, by turn, key telling
   // which and where; asks: one of the last turn's waits for me, its box till then only if the work does (blocked). One

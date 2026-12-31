@@ -565,6 +565,7 @@ function runSelectionRuntime(label, appSrc) {
   const winObj = {
     innerWidth: 1440,
     innerHeight: 900,
+    CSS: { highlights: new Map() },
     getSelection: () => activeSel,
     matchMedia: (q) => ({ matches: touchMode && (q.includes("coarse") || q.includes("hover: none")) }),
     addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
@@ -572,6 +573,8 @@ function runSelectionRuntime(label, appSrc) {
 
   const sandbox = {
     window: winObj,
+    CSS: winObj.CSS,
+    Highlight: class { constructor(range) { this.range = range; } },
     document: docObj,
     navigator: { maxTouchPoints: 0 },
     performance: { now: () => fakeNow },
@@ -672,6 +675,7 @@ function runSelectionRuntime(label, appSrc) {
   assert.equal(extractMdFromShareCard(shareCalls[0].opts.selectionSnapshot), "Reuse the **floating bar**.\n\n- Keep **formatting**", label + ": snapshot serializes to preserved Markdown");
   assert.equal(pop.classList.contains("is-open"), false, label + ": closes floating pop after Share click");
   assert.equal(quoteCalls.length, 0, label + ": Share click never triggers quote reply");
+  assert.equal(winObj.CSS.highlights.size, 0, label + ": sharing does not mark the passage as quoted");
 
   // 4b) Boundary: cross-message selection (msg1 -> msg2) stays closed
   const rCross = makeRange(msg1.firstChild, msg2Text.firstChild, makeEl("#fragment", { children: [makeText("cross")] }));
@@ -734,6 +738,8 @@ function runSelectionRuntime(label, appSrc) {
   popBtn.dispatch("pointerdown");
   popBtn.dispatch("click");
   assert.equal(draft.value, "note\n\n> server:\n>   port: 8080\n>\n> end\n\n", label + ": quoted below the draft, line by line");
+  assert.equal(winObj.CSS.highlights.get("quoted-passage").range.startContainer, reply.firstChild, label + ": the original selection stays lit");
+  advance(200);
   assert.deepEqual([draft.at, draft.focused, quoteCalls.length, pop.classList.contains("is-open")], [[4, 4], 1, 0, false], label + ": added at the end, ready to type");
   assert.equal(pickIn(reply.firstChild, reply.firstChild, code) && !popSideBtn.hidden, true, label + ": a session that forks can be asked beside");
   popSideBtn.dispatch("pointerdown");
@@ -751,6 +757,10 @@ function runSelectionRuntime(label, appSrc) {
   popBtn.dispatch("pointerdown");
   popBtn.dispatch("click");
   assert.deepEqual([extDraft.value, draft.focused], ["> outside\n\n", 1], label + ": quoted into its own draft");
+  advance(400);
+  assert.equal(winObj.CSS.highlights.get("quoted-passage").range.startContainer, xReply.firstChild, label + ": an earlier timeout cannot clear the newer quote");
+  advance(300);
+  assert.equal(winObj.CSS.highlights.size, 0, label + ": the final highlight expires");
   sandbox.view = "calico";
   activeSel = { isCollapsed: false, rangeCount: 1, toString: () => "Reuse the floating bar", getRangeAt: () => rDesktop, removeAllRanges() {} };
   docObj.dispatch("pointerup");
