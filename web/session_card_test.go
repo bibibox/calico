@@ -54,8 +54,8 @@ const ctx = vm.createContext({
   tx: (k, fb, v) => fb.replace(/\{(\w+)\}/g, (_, n) => v[n]),
   esc: (x) => String(x ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";"),
   setText: (e, s) => { if (e) e.textContent = String(s ?? ""); }, setHTML: (e, s) => { e.innerHTML = s; },
-  // The cats have their own test (cat_tree_test.go): here, whose shelf each draw would leave.
-  forgetCats() {}, drawCats: (c) => { c.cats = (c.ov?.subagents || []).filter((x) => ctx.sessStandsOut(c, x)).map((x) => x.id).join(); },
+  // The sub-agents have their own test (agent_graph_test.go): here, who stands out at each draw.
+  forgetGraph() {}, drawGraph: (c) => { c.subs = (c.ov?.subagents || []).filter((x) => ctx.sessStandsOut(c, x)).map((x) => x.id).join(); },
   parseUserParts: (raw) => ({ bodyRaw: raw.replace(/\[image:[^\]]*\]\s*/g, ""), imgs: [] }),
   firstCleanThreadLine: (t) => t.split("\n").map((l) => l.trim()).find(Boolean) || "",
   setTimeout: (fn, ms) => { if (ms === 50) return Promise.resolve().then(fn); calls.push("timer"); return 1; }, clearTimeout() {},
@@ -392,30 +392,30 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   T.syncSessTurnCur(c);
   assert.ok(c.cur === "turn-200" && c.jumped === null, "scrolled: the reading line decides again");
 
-  // Sub-agents: the cats beside the card (12i), told at each draw; its cards in the chat open them while it has any.
+  // Sub-agents: a card of their own (12i), told at each draw; its cards in the chat open them while it has any.
   const s = mk();
   s.ovURL = "/api/panes/w1%3Ap1/overview";
   s.thread = { _msgs: [{ kind: "user", turn_id: "turn-0" }], classList: cls() };
   s.ov = { v: "1", turns: [{ id: "turn-0", at: 0, text: "hi" }] };
   T.renderSessOverview(s);
-  assert.ok(s.cmds.hidden && s.cats === "" && !s.thread.classList.contains("has-subagents"), "none of either");
+  assert.ok(s.cmds.hidden && s.subs === "" && !s.thread.classList.contains("has-subagents"), "none of either");
   const running = { id: "a1", name: "Fix the bug", type: "general-purpose", status: "running", background: true, started_at: 1, call: "tool:b1", turn: "turn-0", at: 0 };
   const done = { id: "a2", name: "Map the parser", type: "Explore", status: "done" };
   s.ov = { v: "2", kind: "claude", turns: s.ov.turns, subagents: [running, done] };
   s.ovV = "2";
   s.list.innerHTML = "as it was"; s.list.scrollTop = 7;
   T.renderSessOverview(s);
-  assert.ok(s.cats === "a1" && s.thread.classList.contains("has-subagents") && s.meta.textContent === "1" && s.cmds.hidden);
+  assert.ok(s.subs === "a1" && s.thread.classList.contains("has-subagents") && s.meta.textContent === "1" && s.cmds.hidden);
   assert.ok(s.list.innerHTML === "as it was" && s.list.scrollTop === 7, "my messages the same: their list stays as I scrolled it");
   // A log that has ended: one never finished is not said to run.
   s.ovDone = true; s.listSig = "";
   T.renderSessOverview(s);
-  assert.equal(s.cats, "");
+  assert.equal(s.subs, "");
   s.ovDone = false; s.listSig = "";
   // One that ended badly stands out till my next message.
   const failed = { ...done, status: "error", changed_at: 50 };
-  assert.ok(ctx.sessStandsOut({ ov: { turns: [{ started_at: 50 }] } }, failed) && !ctx.sessStandsOut({ ov: { turns: [{ started_at: 51 }] } }, failed));
-  assert.ok(!ctx.sessStandsOut({ ov: {} }, { ...failed, status: "stopped" }) && ctx.sessStandsOut({ ov: {} }, { ...failed, status: "stopped" }, ["error", "stopped"]));
+  assert.ok(ctx.sessStandsOut({ ov: { turns: [{ started_at: 50 }] } }, failed)
+    && !ctx.sessStandsOut({ ov: { turns: [{ started_at: 51 }] } }, failed) && !ctx.sessStandsOut({ ov: {} }, { ...failed, status: "stopped" }));
 
   // A row opens it read-only in the worker drawer, read from its own URL beside the card's overview.
   s.ov = { v: "2", kind: "claude", turns: s.ov.turns, subagents: [running, done] }; s.ovV = "2";
@@ -448,7 +448,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   ctx.api = async () => ({ v: "4", kind: "claude", turns: [], subagents: [{ ...running, status: "done" }, done] });
   await T.fetchSessOverview(s);
   assert.ok(calls.length === 0 && reloads.join() === "running,done", "settled: read once more, then no longer watched (a draw reads again)");
-  assert.equal(s.cats, "");
+  assert.equal(s.subs, "");
 
   // A read of the drawer slower than the card's: one at a time, the ones asked meanwhile run once after it.
   await new Promise((r) => setImmediate(r));
@@ -531,11 +531,11 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   calls.length = 0;
   T.pokeSessOverview(s);
   T.renderSessOverview(s);
-  assert.ok(calls.length === 0 && s.cats === "", "ended: no read again, none said to run");
+  assert.ok(calls.length === 0 && s.subs === "", "ended: no read again, none said to run");
   liveNow = true;
   T.renderSessOverview(s);
   T.pokeSessOverview(s);
-  assert.ok(calls.join() === "timer" && s.cats === "a1", "going on again: read again, said to run");
+  assert.ok(calls.join() === "timer" && s.subs === "a1", "going on again: read again, said to run");
   s.ovTimer = 0;
 
   // Its listing landing after it opened, or changing: the card says so and, going on, reads again.
@@ -550,12 +550,12 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   liveNow = true;
   T.syncSessCardEnded(s);
   await new Promise((r) => setImmediate(r));
-  assert.ok(liveReads.length === 1 && s.cats === "a1", "going on: read again, its running one marked");
+  assert.ok(liveReads.length === 1 && s.subs === "a1", "going on: read again, its running one marked");
   T.syncSessCardEnded(s);
   assert.equal(liveReads.length, 1, "unchanged: nothing more");
   liveNow = false;
   T.syncSessCardEnded(s);
-  assert.ok(liveReads.length === 1 && s.cats === "", "ended: no running mark, no read");
+  assert.ok(liveReads.length === 1 && s.subs === "", "ended: no running mark, no read");
 
   // The card's reads, one scheduler (a fake clock): what each read finds decides the one poll that follows.
   {
@@ -767,7 +767,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     // Its click opens it.
     const on = {};
     const box = vm.createContext({ $: () => null, scroller: () => ({ addEventListener() {} }), syncSessTurnCurSoon() {}, ResizeObserver: undefined,
-      jumpToSessTurn() {}, mountCats() {}, openSessSub: (card, id) => box.opened.push(id), openSessRunning: () => box.opened.push("running"), opened: [] });
+      jumpToSessTurn() {}, mountGraph() {}, openSessSub: (card, id) => box.opened.push(id), openSessRunning: () => box.opened.push("running"), opened: [] });
     vm.runInContext(extractFn("mountSessCard") + ";globalThis.__mount = mountSessCard;", box);
     box.__mount({ innerHTML: "", querySelector: () => ({ addEventListener() {} }), parentElement: null }, { closest() {}, addEventListener: (t, fn) => { on[t] = fn; } });
     const click = (sel, dataset) => on.click({ target: { closest: (s) => (s.includes(sel) ? { dataset } : null) }, preventDefault() {} });
@@ -813,11 +813,11 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     const ck = opened.pop().histId, ct = sub(ck);
     assert.ok(ck.startsWith("cmd:") && ct.cmd.id === "bfail1" && !ct.sub && ct.url === "/api/panes/w1%3Ap1/subagent?task=bfail1");
     // What the chat says still runs: several, all of them here, lit up; where the card is not shown, or for one alone, that one.
-    const lit = { classList: cls(), offsetWidth: 0 };
+    const lit = { classList: cls(), offsetWidth: 0, scrollIntoView() { this.inView = true; } };
     s.rail.querySelectorAll = () => [lit];
     s.root.getClientRects = () => [1];
     T.openSessRunning(s);
-    assert.ok(s.open.more && lit.classList.contains("is-called") && !opened.length);
+    assert.ok(s.open.live && lit.inView && lit.classList.contains("is-called") && !opened.length);
     s.rail.querySelectorAll = () => [];
     s.root.getClientRects = () => [];
     T.openSessRunning(s);
@@ -894,7 +894,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   {
     const on = {};
     const sc = { addEventListener: (t, fn) => { on[t] = fn; } };
-    const box = vm.createContext({ $: () => null, scroller: () => sc, syncSessTurnCurSoon() {}, ResizeObserver: undefined, jumpToSessTurn() {}, mountCats() {} });
+    const box = vm.createContext({ $: () => null, scroller: () => sc, syncSessTurnCurSoon() {}, ResizeObserver: undefined, jumpToSessTurn() {}, mountGraph() {} });
     vm.runInContext(extractFn("mountSessCard") + ";globalThis.__mount = mountSessCard;", box);
     const q = (s) => ({ addEventListener() {} });
     const card = box.__mount({ innerHTML: "", querySelector: q, parentElement: null }, { closest() {} });
@@ -909,7 +909,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   {
     const sc = { addEventListener() {}, scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }, stuck = [], frames = [];
     const btn = { hidden: true, addEventListener: (t, fn) => { btn[t] = fn; } };
-    const box = vm.createContext({ $: () => null, scroller: () => sc, ResizeObserver: undefined, jumpToSessTurn() {}, syncSessTurnCur() {}, mountCats() {},
+    const box = vm.createContext({ $: () => null, scroller: () => sc, ResizeObserver: undefined, jumpToSessTurn() {}, syncSessTurnCur() {}, mountGraph() {},
       nearBottom: () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80, setSuperJumpVisible: (b, show) => { b.hidden = !show; },
       stick: (el, was) => stuck.push([el, was]), requestAnimationFrame: (fn) => frames.push(fn) });
     vm.runInContext(["mountSessCard", "syncChatJump", "syncSessTurnCurSoon"].map(extractFn).join("\n") + ";globalThis.__t = { mountSessCard, syncSessTurnCurSoon };", box);
@@ -963,7 +963,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   assert.equal(src.match(/\bsidePanePref = /g).length, 3, "the declaration (marked once loaded), persistSidePanePref and the return below");
   assert.match(src, /if \(sidePanePref !== targetTab\) \{ sidePanePref = targetTab; markNotesOff\(\); \}/);
   for (const [id, view] of [["x-card", "v-ext"], ["d-card", "detail"]]) {
-    assert.match(html, new RegExp('<section class="view[^"]*" id="' + view + '"[\\s\\S]*?<div class="sess-rail">\\n        <aside class="sess-card" id="' + id + '" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>\\n        <section class="cat-tree" data-i18n-aria="sess.subs" aria-label="子 agent" hidden></section>\\n      </div>\\n    </section>'));
+    assert.match(html, new RegExp('<section class="view[^"]*" id="' + view + '"[\\s\\S]*?<div class="sess-rail">\\n        <aside class="sess-card" id="' + id + '" data-i18n-aria="sess.cardAria" aria-label="本次会话" hidden></aside>\\n        <section class="sess-card sess-subs" data-i18n-aria="sess.subs" aria-label="子 agent" hidden></section>\\n      </div>\\n    </section>'));
   }
   for (const k of ["sess.cardAria", "sess.turns", "sess.empty", "sess.turnNotLoaded", "tl.verbContinue", "sess.cmdsOver", "sess.cmdsOverBad", "sess.cmds", "sess.cmdFailed", "sess.cmdTail", "sess.subs", "sess.subRunningSt", "sess.subDone", "sess.subBackground", "sess.subLocate", "tl.openSub"]) {
     assert.equal(i18n.split('"' + k + '":').length - 1, 2, k + " in zh and en");

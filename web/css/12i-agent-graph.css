@@ -1,0 +1,45 @@
+/* ─── a personal chat's sub-agents, as branches (12i-agent-graph.js), in a card under the one beside it (05's .sess-card) ───
+   The lines are one picture under the rows, by the rows' heights: 44px a sub-agent, 28px any other. */
+.sess-subs { --run: light-dark(#2b8a83, #6cc4bb); --card: var(--np-bg, var(--bg)); }
+.sess-subs[hidden] { display: none; }
+.sess-subs svg { position: absolute; left: 0; top: 0; z-index: 1; width: 66px; height: 100%; stroke: none; overflow: visible; pointer-events: none; }
+.sess-subs ol { margin: 0; padding: 0; list-style: none; }
+.ag-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 26px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; }
+.ag-row.is-sub { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; height: 44px; }
+button.ag-row { cursor: pointer; }
+button.ag-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.ag-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px; }
+.ag-top { display: flex; align-items: baseline; gap: 8px; }
+:is(.ag-name, .ag-says) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-top .ag-name { flex: 1; }
+:is(.is-running, .is-error, [data-sub=""]) .ag-name { color: var(--fg); }
+[data-sub=""] .ag-name { flex: none; }
+:is(.ag-says, .ag-row time) { font-size: 11.5px; color: var(--fg-3); }
+.ag-row time { flex: none; font-variant-numeric: tabular-nums; }
+.ag-row.is-error :is(.ag-says, time) { color: var(--danger); }
+.ag-row .ag-says.is-said { color: var(--attn); }
+/* What folds them again stays in reach, over the lines but the main agent's; a row brought into view stops short of it. */
+.sess-subs .sc-list { scroll-padding: 28px 0; overflow-anchor: none; } /* drawGraph keeps its place */
+.ag-fold { position: relative; color: var(--fg-3); }
+.ag-fold:has([aria-expanded="true"]) { position: sticky; z-index: 2; background: linear-gradient(to right, transparent 18px, var(--card) 18px); }
+.ag-fold.is-over { top: 0; }
+.ag-fold.is-live { bottom: 0; }
+.ag-fold i { position: absolute; left: 21px; top: 12.5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; box-shadow: 5.5px 0, 11px 0; }
+.ag-fold.is-live i { color: var(--run); }
+
+.ag-line { fill: none; stroke: color-mix(in srgb, var(--fg-3) 70%, var(--card)); stroke-width: 1.8; stroke-linecap: round; }
+.ag-line.is-main { stroke: color-mix(in srgb, var(--fg) 62%, var(--card)); }
+.ag-line.is-running { stroke: var(--run); }
+.ag-line.is-error { stroke: var(--danger); }
+.ag-tail { stroke-dasharray: 1.5 4.5; }
+.ag-dot { fill: color-mix(in srgb, var(--fg-3) 78%, var(--card)); }
+.ag-dot.is-main { fill: color-mix(in srgb, var(--fg) 78%, var(--card)); }
+.ag-dot.is-running { fill: var(--card); stroke: var(--run); stroke-width: 2; }
+.ag-x { fill: none; stroke: var(--danger); stroke-width: 2; stroke-linecap: round; }
+.ag-mail { fill: var(--fish); }
+@media (prefers-reduced-motion: no-preference) {
+  .ag-line.is-new { stroke-dasharray: 1; animation: ag-draw .55s ease-out both; }
+  .ag-says.is-said { animation: ag-say .2s ease-out; }
+}
+@keyframes ag-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ag-say { from { opacity: 0; transform: translateY(3px); } }

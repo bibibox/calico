@@ -132,6 +132,8 @@ type transcript struct {
 	tools              map[string]*Message
 	pending            []*Message // agy: tool calls waiting for their output, in order
 	lastID             string
+	idAt               int64    // claude: where the first line of the API message lastID names starts
+	askedAt            int64    // a Claude sub-agent's log: where another agent's latest message to it starts; its chat shows none
 	turnID             string   // current turn_id (immutable byte-offset key of the turn's user line)
 	headTurn           string   // the turn a read begun mid-turn starts in, till its own first user line (fillHeadTurn)
 	stepLine           int64    // the line the last synthesized step id came from

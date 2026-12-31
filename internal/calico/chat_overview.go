@@ -50,6 +50,7 @@ type overviewReader struct {
 	live         map[string]*agentReader // its running sub-agents' own logs, by id (subagent_live.go)
 	kidCalls     []*Message              // the calls that made its sub-agents' own
 	notes        []agentNote             // the messages between agents, as their logs name them
+	answers      map[string]agentAnswer  // what its finished sub-agents answered, by id
 	used         time.Time
 }
 
@@ -225,7 +226,7 @@ func (r *overviewReader) reset() {
 	r.t = newTranscript(r.path, r.format)
 	r.idx = turnIndex{collapse: true}
 	r.calls, r.agents, r.commands, r.early = nil, map[string]agentState{}, map[string]*commandRow{}, map[string][]taskEvent{}
-	r.live, r.kidCalls, r.notes = map[string]*agentReader{}, nil, nil
+	r.live, r.kidCalls, r.notes, r.answers = map[string]*agentReader{}, nil, nil, map[string]agentAnswer{}
 	r.t.onNote = func(n agentNote) { r.takeNote("", n) }
 	r.t.onTask = func(ev taskEvent) { // a command's launch, or the end of one it knows; else a sub-agent's
 		switch c := r.commands[ev.id]; {

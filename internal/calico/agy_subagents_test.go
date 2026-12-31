@@ -144,6 +144,25 @@ func TestAgySubagents(t *testing.T) {
 	if got := notes(o); !strings.HasSuffix(got, "2>:The parser is fine.\n3>:[done] One problem.\n") {
 		t.Fatalf("notes:\n%s", got)
 	}
+	if got := rows[id(2)].Answer; got != "The parser is fine." { // what it sent its maker, not that it did
+		t.Fatalf("answer %q", got)
+	}
+	agyLog(t, log(2), told(16, id(4), "That is all."), say(17, "Nothing new."))
+	if rows, _ = read(); rows[id(2)].Status != "done" || rows[id(2)].Answer != "Nothing new." { // woken by another: never the run before's
+		t.Fatalf("answer of the next run %+v", rows[id(2)])
+	}
+	agyLog(t, log(2), say(18, "", call("send_message", map[string]string{"Recipient": id(1), "Message": "One more thing."})), result(18, "sent"), told(18, id(4), "Me too."), say(19, "Reported again."))
+	if rows, _ = read(); rows[id(2)].Answer != "One more thing." { // told by another before it ended: the same run
+		t.Fatalf("answer of a run told something meanwhile %+v", rows[id(2)])
+	}
+	agyLog(t, log(2), told(21, id(4), "Bye."), say(22, "", call("swarm_wait", nil)), result(23, "waiting"))
+	if rows, _ = read(); rows[id(2)].Status != "done" || rows[id(2)].Answer != "One more thing." { // on, saying nothing: as before, not that it had reported
+		t.Fatalf("answer after a silent run %+v", rows[id(2)])
+	}
+	agyLog(t, log(2), told(24, id(4), "Still there?"), say(25, "Yes."), told(26, id(4), "Good."), say(27, "", call("swarm_wait", nil)), result(28, "waiting"))
+	if rows, _ = read(); rows[id(2)].Answer != "Yes." { // the last run that said something, never one before it
+		t.Fatalf("answer after a reply and a silent run %+v", rows[id(2)])
+	}
 	card(1, 3, "worker", "Swarm Worker (reviewer)", "KILLED", 20)
 	if rows, _ = read(); rows[id(3)].Status != "stopped" || rows[id(3)].ChangedAt != ms(20) {
 		t.Fatalf("killed: %+v", rows[id(3)])

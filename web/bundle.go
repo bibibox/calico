@@ -79,7 +79,7 @@ var AppJSFiles = []string{
 	"js/12-agent-view.js",
 	"js/12b-agent-chat-stream.js",
 	"js/12c-agent-thread-render.js",
-	"js/12i-cat-tree.js",
+	"js/12i-agent-graph.js",
 	"js/12d-session-card.js",
 	"js/12e-side-chat.js",
 	"js/12f-turn-dock.js",
@@ -166,7 +166,7 @@ var AppCSSFiles = []string{
 	"css/12-topic-view.css",
 	"css/12g-split.css",
 	"css/12h-session-head.css",
-	"css/12i-cat-tree.css",
+	"css/12i-agent-graph.css",
 	"css/13-phone.css",
 }
 

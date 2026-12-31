@@ -488,6 +488,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if e.IsMeta && !e.IsCompactSummary {
 		// A message Calico delivered through the peer inbox is logged as meta; it is the human's.
 		if e.Type != "user" || e.Origin == nil || e.Origin.Kind != "peer" || e.Origin.Name != "Calico" {
+			if t.sidechain && e.Type == "user" && e.Origin != nil && (e.Origin.Kind == "coordinator" || e.Origin.Kind == "peer") {
+				t.askedAt = t.lineAt
+			}
 			if e.Type == "user" && len(t.queued) > 0 { // a prompt of its own schedule, queued as mine are
 				return t.queueLine("remove", textOf(e.Message.Content), 0)
 			}
@@ -621,6 +624,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 		return changed
 	case "assistant":
 		t.noteRawAssistant(tsMs)
+		if e.Message.ID != t.lastID {
+			t.idAt = t.lineAt
+		}
 		var blocks []struct {
 			Type      string          `json:"type"`
 			Text      string          `json:"text"`
@@ -680,8 +686,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 				} else {
 					t.finishRunningThoughts(tsMs)
 				}
-				// Claude Code streams one API message as several entries; merge them, but no reply into a narration.
-				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == e.IsAPIErrorMessage && t.msgs[n-1].Phase != "interim" {
+				// Claude Code streams one API message as several entries; merge them, but no reply into a narration, nor
+				// into the message before, when all this one had said yet was a thought left empty.
+				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].at >= t.idAt && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == e.IsAPIErrorMessage && t.msgs[n-1].Phase != "interim" {
 					t.msgs[n-1].Text += "\n\n" + b.Text
 				} else {
 					t.add(&Message{Kind: "assistant", Text: b.Text, Error: e.IsAPIErrorMessage, StartedAt: tsMs})
@@ -787,7 +794,6 @@ func (t *transcript) codexLine(line []byte) bool {
 			Error     json.RawMessage `json:"error"`  // task_complete: what the turn failed on
 			Item      json.RawMessage `json:"item"`   // item_completed: a FileChange's patch
 			Author    string          `json:"author"` // agent_message: the agent it is from
-			Recipient string          `json:"recipient"`
 		} `json:"payload"`
 	}
 	if json.Unmarshal(line, &e) != nil {
@@ -980,12 +986,6 @@ func (t *transcript) codexLine(line []byte) bool {
 			return true
 		}
 	case "agent_message":
-		if t.onNote != nil {
-			if n := codexFinalNote(p.Author, p.Recipient, textOf(p.Content)); n != nil {
-				n.ID, n.At = fmt.Sprintf("line:%d", t.lineAt), tsMs
-				t.onNote(*n)
-			}
-		}
 		return t.codexChildAnswered(p.Author, p.Content, tsMs)
 	}
 	return false

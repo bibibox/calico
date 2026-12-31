@@ -100,6 +100,7 @@ func agySubagents(path string, calls []*Message) []subagentRow {
 			case stop < len(halted):
 				st.status, st.at = "stopped", halted[stop]
 			}
+			row.since = st.said
 			row.Status, row.StartedAt, row.ChangedAt = st.status, orZero(st.born, row.StartedAt), orZero(st.at, row.StartedAt)
 			rows = append(rows, row)
 			theirs := slices.Clip(halted)
@@ -122,6 +123,7 @@ type agyStand struct {
 	status string // how its turn ended, done or stopped; "" while one goes on
 	at     int64  // when it did
 	since  int64  // when it last had something to do again
+	said   int64  // and when it last had, of the times it then said something
 	born   int64
 	ran    int64 // when it was last told something or replied: one that failed or was stopped has run on if after that
 	step   int64 // its latest reply's, the calls it made, how many of them have results, and whether its swarm_wait's is in
@@ -262,6 +264,9 @@ func (s *agyStand) take(line []byte, failed int64, halted []int64) {
 			}
 		}
 		s.ran = at
+	}
+	if e.Type == "PLANNER_RESPONSE" && strings.TrimSpace(e.Content) != "" {
+		s.said = s.since
 	}
 	if s.status = ended; ended != "" {
 		s.at = at

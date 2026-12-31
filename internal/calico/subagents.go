@@ -39,8 +39,10 @@ type subagentRow struct {
 	At         int64  `json:"at,omitempty"`         // where that turn's lines start: a jump back reads from there
 	Parent     string `json:"parent,omitempty"`     // the sub-agent that made it; the session's own has none, and only it a call here
 
-	Doing *agentDoing `json:"doing,omitempty"` // while it runs (subagent_live.go)
-	path  string      // a Codex child's task path
+	Doing  *agentDoing `json:"doing,omitempty"`  // while it runs (subagent_live.go)
+	Answer string      `json:"answer,omitempty"` // once done: how what it answered opens
+	path   string      // a Codex child's task path
+	since  int64       // when its latest run that said anything began, Unix ms: an Antigravity one's, whose log does not show it
 }
 
 // agentState is where a Claude sub-agent stands by its log's events so far (the reader's onTask), the
@@ -107,7 +109,7 @@ func orZero(a, b int64) int64 {
 func subagentsSig(rows []subagentRow) string {
 	h := fnv.New64a()
 	for _, r := range rows {
-		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d|%s\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At, r.Parent)
+		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d|%s|%s\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At, r.Parent, r.Answer)
 		if r.Doing != nil {
 			fmt.Fprintf(h, "%s|%s\n", r.Doing.Category, r.Doing.What)
 		}

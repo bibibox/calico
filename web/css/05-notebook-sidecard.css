@@ -1288,7 +1288,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
 }
 
 /* Beside a personal chat, at the notebook card's place and only by the wide rule above: the card of my messages and
-   the background commands (12d-session-card.js), and at the foot the sub-agents' cat tree (12i-cat-tree.css). */
+   the background commands (12d-session-card.js), and under it the one of its sub-agents (12i-agent-graph.css). */
 .sess-rail {
   display: none;
   position: absolute;
@@ -1299,8 +1299,7 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   z-index: var(--z-notes-card);
   container-type: size;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 18px;
+  gap: 12px;
   pointer-events: none;
 }
 .sess-rail > * { pointer-events: auto; }
@@ -1320,10 +1319,13 @@ a.np-link-a:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--fg) 38
   font: 13px/1.45 var(--sans);
   color: var(--fg-2);
 }
-/* Short of room, my messages give way first, down to five rows; then each list scrolls. */
+/* Short of room, my messages give way first, down to five rows (two in a low window), then the
+   commands, to three (one); then the sub-agents. */
+.sess-rail > :first-child { flex-shrink: 1000; min-height: calc(46px + min(max(var(--n, 0), 1), var(--n-min, 5)) * 28px + min(var(--c, 0), 1) * 37px + min(var(--c, 0), var(--c-min, 3)) * 28px); }
+@container (max-height: 460px) { .sess-card { --n-min: 2; --c-min: 1; } }
 .sess-card .sc-sec { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.sess-card .sc-mine { flex-shrink: 1000; min-height: calc(23px + min(var(--n, 0), 5) * 28px); }
-.sess-card .sc-cmds { padding-top: 14px; }
+.sess-card .sc-mine { flex-shrink: 1000; min-height: calc(23px + min(var(--n, 0), var(--n-min, 5)) * 28px); }
+.sess-card .sc-cmds { padding-top: 14px; min-height: calc(37px + min(var(--c, 0), var(--c-min, 3)) * 28px); }
 .sess-card .sc-title { flex: none; margin: 0; padding: 0 8px 5px; font: 600 12px/1.5 var(--sans); color: var(--fg-3); }
 .sess-card .sc-title > span + span { margin-left: 5px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .sess-card .sc-list {

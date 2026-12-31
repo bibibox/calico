@@ -44,7 +44,7 @@ const ctx = vm.createContext({
   connectHub: (h) => ctx.remote.has(h.key) || ctx.remote.set(h.key, { hub: h }), sidAliases: new Map(),
   clearTimeout() {}, dropHubLoad() {}, dropTranscriptKeyCaches() {}, hubStateView() {}, mergedState() {}, showSessionList() {}, renderSide() {},
   closeHubChatFeeds() {}, // its chat feeds' end has its own test
-  keepThread: (k, m) => threadCache.set(k, m), keepThreadPlan() {}, keepWdEarlier() {}, forgetCats() {},
+  keepThread: (k, m) => threadCache.set(k, m), keepThreadPlan() {}, keepWdEarlier() {}, forgetGraph() {},
   threadCache, threadPlanCache: new Map(), threadEarlierCache: new Map(), wdHistoryEarlier: new Map(), wdHistoryFetchedAt: new Map(),
   // The chats (#thread, #wd-thread, #x-thread) paging back, their cards and runs: no page drawn, no timer run.
   $: (s) => els[s] || null, sessCardOf: (th) => cards.find((c) => c.thread === th) || null, setTimeout: () => 0,

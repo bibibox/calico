@@ -85,7 +85,7 @@ func TestClaudeSubagentsLive(t *testing.T) {
 		t.Fatalf("its own done: %+v", k.Subagents)
 	}
 
-	// Handing back as it ends: its last word is read, and nothing is doing any more.
+	// Handing back as it ends: that is its answer, and nothing is doing any more.
 	appendLines(t, log("aa1"), sideUse("h1", "SubagentHandback", `{"message":"No problem found."}`))
 	appendLines(t, p, `{"type":"user","isMeta":true,"origin":{"kind":"task-notification"},"message":{"content":"<task-notification><task-id>aa1</task-id><tool-use-id>c1</tool-use-id><status>completed</status></task-notification>"}}`)
 	o3, _ := overviewOf(p, "claude", "")
@@ -93,11 +93,41 @@ func TestClaudeSubagentsLive(t *testing.T) {
 	if o4, _ := overviewOf(p, "claude", ""); row(o4, "ab9").StartedAt != time.Date(2026, 12, 30, 10, 0, 5, 0, time.UTC).UnixMilli() || row(o4, "ab9").Status != "done" {
 		t.Fatalf("its own, read anew: %+v", o4.Subagents)
 	}
-	if r := row(o3, "aa1"); r.Status != "done" || r.Doing != nil {
-		t.Fatalf("over: %+v", r)
+	if r := row(o3, "aa1"); r.Status != "done" || r.Doing != nil || r.Answer != "No problem found." || len(o3.Notes) != 2 {
+		t.Fatalf("over: %+v, notes %+v", r, o3.Notes)
 	}
-	if n := o3.Notes[len(o3.Notes)-1]; len(o3.Notes) != 3 || n.From != "aa1" || n.To != "" || n.Text != "No problem found." {
-		t.Fatalf("its hand-back: %+v", o3.Notes)
+	if r := row(o3, "ab9"); r.Answer != "" {
+		t.Fatalf("one that said nothing: %+v", r)
+	}
+	// Asked again by the main agent, a line its chat shows nothing of, and done with no hand-back: the last it said,
+	// never the run before's; that, only when it said nothing.
+	asked := `{"parentUuid":"u","isSidechain":true,"type":"user","isMeta":true,"origin":{"kind":"coordinator"},"message":{"content":"The coordinator sent a message while you were working:\nonce more"}}`
+	said := func(id, block string) string {
+		return `{"parentUuid":"u","isSidechain":true,"type":"assistant","message":{"id":"` + id + `","content":[` + block + `]}}`
+	}
+	for i, step := range []struct {
+		want  string
+		lines []string
+	}{
+		{"No problem found.", []string{asked}},
+		{"Still fine.", []string{said("e1", `{"type":"text","text":"Still fine."}`)}},
+		{"Fixed now.", []string{asked, said("e2", `{"type":"thinking","thinking":""}`), said("e2", `{"type":"text","text":"Fixed now."}`)}},
+	} {
+		appendLines(t, log("aa1"), step.lines...)
+		if o, _ := overviewOf(p, "claude", ""); row(o, "aa1").Answer != step.want {
+			t.Fatalf("answer %d: %q, want %q", i, row(o, "aa1").Answer, step.want)
+		}
+	}
+	// Read again only once the log grew.
+	r := &overviewReader{path: p, format: "claude", answers: map[string]agentAnswer{}}
+	r.answer("aa1", 0)
+	r.answers["aa1"] = agentAnswer{r.answers["aa1"].size, "as read before"}
+	if got := r.answer("aa1", 0); got != "as read before" {
+		t.Fatalf("read anew: %q", got)
+	}
+	appendLines(t, log("aa1"), asked)
+	if got := r.answer("aa1", 0); got != "Fixed now." {
+		t.Fatalf("grown: %q", got)
 	}
 	if r := overviewReaderOf(p, "claude"); r.live["aa1"] != nil || len(r.live) != 0 {
 		t.Fatalf("still reading %v", r.live)
@@ -161,8 +191,8 @@ func TestClaudeKidsAcrossLogs(t *testing.T) {
 	}
 }
 
-// Codex logs what agents write each other encrypted, but for a child's final answer; its children's own are
-// rollouts among the same days'.
+// Codex logs what agents write each other encrypted: who and whether it is new work is known, not what it says. A
+// child's final answer is plain in its own log. Its children's own are rollouts among the same days'.
 func TestCodexSubagentsLive(t *testing.T) {
 	root := t.TempDir()
 	const parentID, childID, kidID = "01a26bb3-4736-7192-82f3-3a72e61de64f", "01a26bb7-9067-7101-8011-526bece43ffe", "01a26bb8-1111-7101-8011-526bece43ffe"
@@ -198,11 +228,32 @@ func TestCodexSubagentsLive(t *testing.T) {
 	if d := o.Subagents[1].Doing; d == nil || d.Category != "command" || !strings.Contains(d.What, "go vet") {
 		t.Fatalf("doing %+v", d)
 	}
-	if n := o.Notes; len(n) != 2 || n[0].To != childID || n[1].From != childID || n[1].To != "" || n[0].Text+n[1].Text != "" {
+	if n := o.Notes; len(n) != 2 || n[0].To != childID || !n[0].Task || n[1].From != childID || n[1].To != "" || n[1].Task || n[0].Text+n[1].Text != "" {
 		t.Fatalf("encrypted notes say who, not what: %+v", n)
 	}
-	appendLines(t, parent, `{"timestamp":"2026-12-12T19:29:00Z","type":"response_item","payload":{"type":"agent_message","author":"/root/review","recipient":"/root","content":[{"type":"input_text","text":"Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/review\nPayload:\nLooks good."}]}}`)
-	if o, _ = overviewOf(parent, "codex", o.V); len(o.Notes) != 3 || o.Notes[2].Text != "Looks good." || o.Notes[2].From != childID {
-		t.Fatalf("its final answer %+v", o.Notes)
+	appendLines(t, child, `{"timestamp":"2026-12-12T19:28:59Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Looks good."}]}}`,
+		`{"timestamp":"2026-12-12T19:29:00Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Looks good."}}`)
+	if o, _ = overviewOf(parent, "codex", o.V); len(o.Subagents) != 2 || o.Subagents[1].Status != "done" || o.Subagents[1].Answer != "Looks good." || len(o.Notes) != 2 {
+		t.Fatalf("its final answer %+v", o.Subagents)
+	}
+}
+
+// What a Codex call written as code does: its command or its file, never the code.
+func TestCodexCodeDoing(t *testing.T) {
+	for code, want := range map[string]agentDoing{
+		"text(await tools.exec_command({cmd:`rg -n 'a' web\ngit status`,workdir:'/w'}))":             {"command", "rg -n 'a' web"},
+		"await eval(load('w'))(`git status -sb; git log -1":                                          {"command", "git status -sb; git log -1"},
+		`text((await tools.exec_command({cmd:"go test ./..."})).output)`:                             {"command", "go test ./..."},
+		"text(await tools.apply_patch(`*** Begin Patch\n*** Update File: web/js/a.js\n@@\n-x":        {"edit", "web/js/a.js"},
+		"text(await tools.exec_command({cmd:`cd ${load('home')} && python3 ${load(\"tmp\")}/a.py`})": {"command", "python3 …/a.py"},
+		`text(await tools.exec_command({cmd:"echo ${HOME}"}))`:                                       {"command", "echo ${HOME}"},
+		"text([load('w'),load('edit')])":                                                             {"command", ""},
+	} {
+		if got := codexCodeDoing(code); got == nil || *got != want {
+			t.Errorf("%s: %+v, want %+v", code, got, want)
+		}
+	}
+	if got := codexCodeDoing("text(await tools.write_stdin({session_id:1,chars:'',yield_time_ms:9}))"); got != nil {
+		t.Errorf("waiting for the one before: %+v", got)
 	}
 }

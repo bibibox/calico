@@ -2,8 +2,8 @@
   // A herdr agent's chat (#thread) and a session outside herdr (#x-thread) each keep one, shown on wide
   // screens where the chat sits where the main chat does beside its notebook card (CSS decides when).
   // It lists the messages I sent over the whole log, as the hub reads it (chat_overview.go), to jump back to, and
-  // under them the background commands, each opened read-only in the worker drawer. Its sub-agents are the cats at
-  // the foot of the rail it is in (12i).
+  // under them the background commands, each opened read-only in the worker drawer. Its sub-agents have
+  // a card of their own below it (12i).
   const SESS_OVERVIEW_EVERY_MS = 2000;
   function mountSessCard(root, thread) {
     if (!root || !thread) return null;
@@ -32,8 +32,8 @@
         card.cmdsList.querySelector(".sc-fold")?.focus({ preventScroll: true });
       }
     });
-    mountCats(card);
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => showSessCur(card)).observe(card.list); // the cats took some of its room
+    mountGraph(card);
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => showSessCur(card)).observe(card.list); // the sub-agents took some of its room
     // A sub-agent's card in the chat opens it too (the button shows where the card lists sub-agents), as does a
     // message sent to one (data-open-sub-id).
     thread.addEventListener?.("click", (e) => {
@@ -189,7 +189,7 @@
     sessHold(card); // nothing read again for it, till it draws a log
     card.ovGen++;
     card.ov = null; card.ovV = ""; card.cur = ""; card.jumped = null; card.raw = false;
-    card.open = {}; forgetCats(card);
+    card.open = {}; forgetGraph(card);
     if (card.jump) card.jump.hidden = true; // till a draw finds the chat off its end
     renderSessOverview(card);
   }
@@ -212,7 +212,7 @@
       card.ovURL = url || "";
       card.ovGen++; card.ovBackoff = 0;
       card.ov = null; card.ovV = ""; card.cur = ""; card.jumped = null; card.ovFailed = false; card.raw = false;
-      card.open = {}; forgetCats(card);
+      card.open = {}; forgetGraph(card);
       renderSessOverview(card);
     }
     card.ovState = "idle"; // opened: neither paused nor gone any more
@@ -326,8 +326,9 @@
     const listed = rows.map((t) => ({ ...t, label: sessTurnLabel(t.text) })).filter((t) => t.label);
     const turns = ready === 2 ? listed : [];
     card.thread.classList?.toggle("has-subagents", subs.length > 0); // its sub-agent cards in the chat open them too
+    card.root.style.setProperty("--n", turns.length); // with --c, how tall the card stays: drawGraph scrolls to the end by it
     renderSessCmds(card);
-    drawCats(card);
+    drawGraph(card);
     tickSess(card);
     setText(card.label, tx("sess.turns", "我的消息"));
     setText(card.meta, turns.length ? String(turns.length) : "");
@@ -340,7 +341,6 @@
     }).join("");
     if (html === card.listHTML) return; // while an agent runs this is read every 2 s: the list stays as I scrolled it
     card.list.innerHTML = card.listHTML = html;
-    card.root.style.setProperty("--n", turns.length);
     card.cur = "";
     if (!turns.length) return;
     card.list.scrollTop = card.list.scrollHeight; // the latest in view, till the chat says which one I read
@@ -349,8 +349,8 @@
 
   // Whether a sub-agent or a command still stands out: running (not on a log that has ended), or ended badly since my
   // last message. The rest are over.
-  function sessStandsOut(card, s, bad = ["error"]) {
-    return !sessEnded(card) && (s.status === "running" || bad.includes(s.status) && (s.changed_at || 0) >= (card.ov?.turns?.at(-1)?.started_at || 0));
+  function sessStandsOut(card, s) {
+    return !sessEnded(card) && (s.status === "running" || s.status === "error" && (s.changed_at || 0) >= (card.ov?.turns?.at(-1)?.started_at || 0));
   }
   const SC_ICONS = {
     done: '<path d="M3 7.4 5.8 10 11 4.2"/>', error: '<path d="m4 4 6 6m0-6-6 6"/>', stopped: '<rect x="4" y="4" width="6" height="6" rx="1"/>',
@@ -380,6 +380,7 @@
     const fold = !over.length ? "" : `<li><button type="button" class="sc-fold" aria-expanded="${open}"><span class="sc-cmd-name">`
       + esc(bad ? tx("sess.cmdsOverBad", "{n} 条已结束，{bad} 条失败", { n: over.length, bad }) : tx("sess.cmdsOver", "{n} 条已结束", { n: over.length })) + `</span>${scIcon("fold")}</button></li>`;
     setHTML(card.cmdsList, up.map(row).join("") + fold + (open ? over.map(row).join("") : ""));
+    card.root.style.setProperty("--c", up.length + (over.length && 1 + (open && over.length)));
   }
   // The times of what runs, once a second while the chat is on screen; each read of the list starts it again.
   function tickSess(card) {
@@ -461,9 +462,10 @@
   function openSessRunning(card) {
     const live = (list) => (list || []).filter((s) => s.status === "running"), subs = live(card.ov?.subagents), cmds = live(card.ov?.commands);
     if (subs.length + cmds.length > 1 && card.root.getClientRects().length) {
-      card.open.more = true;
-      drawCats(card);
-      for (const row of card.rail.querySelectorAll("button.is-running")) {
+      card.open.live = true;
+      drawGraph(card);
+      for (const row of [...card.rail.querySelectorAll("button.is-running")].reverse()) { // the first of each list in view last
+        row.scrollIntoView({ block: "nearest" });
         row.classList.remove("is-called");
         void row.offsetWidth; // again, if it still glows from the last time
         row.classList.add("is-called");
