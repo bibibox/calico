@@ -147,7 +147,7 @@ func (s *Server) renameClaude(ctx context.Context, pane, title string) error {
 	}
 	switch typed, seen, err := s.inputBox(ctx, pane); {
 	case err != nil || !seen:
-		return errors.New("终端没有停在输入框上（开着对话框、面板或 shell 模式，或读不到屏幕），处理后再改名")
+		return errors.New("终端没有停在输入框上（开着对话框或面板，或读不到屏幕），处理后再改名")
 	case typed != "":
 		return errors.New("终端输入框里还有没发送的文字：「" + clip(typed, 200) + "」，发送或清空后再改名")
 	}

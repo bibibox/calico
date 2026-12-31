@@ -102,6 +102,7 @@ func TestOffDutyCodexResume(t *testing.T) {
 		{"thread lock", "■ This conversation is open in another app.\n", "另一个应用"},
 		{"hooks review", "  Hooks need review\n› 1. Review hooks\n  2. Trust all and continue", "对话框"},
 		{"draft", inputBoxScreen("› 草稿"), "草稿"},
+		{"shell mode", inputBoxScreen("!"), "shell 模式"},
 	} {
 		code, res, _, prompts := launch(born, "", "继续", tc.screen)
 		if w, _ := res["warning"].(string); code != 202 || res["pane_id"] != "w1:p1" || !strings.Contains(w, tc.why) || len(prompts) != 0 {

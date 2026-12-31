@@ -18,6 +18,7 @@ import (
 //	──────────
 //
 // The upper one has the name of a Claude Code session given one (isBoxTop).
+// In shell mode both draw "!" for the "❯", and Enter runs what is there.
 // Dim text in it is not input: Claude Code's next-line suggestion, or a
 // placeholder; some themes of Claude Code draw it grey instead. A prompt Calico
 // pastes in lands after whatever is typed there, and the chat view never shows
@@ -27,9 +28,14 @@ import (
 // drawn: the character is part of it.
 var cursorFirstRe = regexp.MustCompile("\x1b\\[7m([^\x1b])\x1b\\[0m(\x1b\\[[0-9;]+m)")
 
+// boxLineRe: the first line of an input box; Codex's empty one in shell mode
+// ends at the "!".
+var boxLineRe = regexp.MustCompile("^(❯\u00a0|› |!(\u00a0| |$))")
+
 // promptBox returns what is typed into the input box on screen and the dim
-// text its first line shows. ok is false when no input box is on screen (a
-// dialog or menu, a shell), or a dialog over it has its keys (overBox).
+// text its first line shows. Shell mode's "!" counts as typed: a box with that
+// alone is not empty. ok is false when no input box is on screen (a dialog or
+// menu, a shell), or a dialog over it has its keys (overBox).
 func promptBox(screen string) (typed, dim string, ok bool) {
 	if over, ok := overBox(stripANSI(screen)); ok && screenAsks(over) {
 		return "", "", false
@@ -37,8 +43,7 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	start := -1
 	for i := 1; i < len(lines); i++ {
-		p := stripANSI(lines[i])
-		if (strings.HasPrefix(p, "❯\u00a0") || strings.HasPrefix(p, "› ")) && isBoxTop(stripANSI(lines[i-1])) {
+		if boxLineRe.MatchString(stripANSI(lines[i])) && isBoxTop(stripANSI(lines[i-1])) {
 			start = i
 		}
 	}
@@ -46,11 +51,12 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 		return "", "", false
 	}
 	var typedLines []string
-	claude := strings.HasPrefix(stripANSI(lines[start]), "❯")
+	first := stripANSI(lines[start])
+	claude := !strings.HasPrefix(first, "›")
 	for i := start; i < len(lines) && !isRuleLine(stripANSI(lines[i])); i++ {
 		line := lines[i]
 		if i == start {
-			j := strings.IndexAny(line, "❯›")
+			j := strings.IndexAny(line, "❯›!")
 			_, n := utf8.DecodeRuneInString(line[j:])
 			line = cursorFirstRe.ReplaceAllString(line[j+n:], "$2$1")
 		}
@@ -60,7 +66,19 @@ func promptBox(screen string) (typed, dim string, ok bool) {
 			dim = strings.TrimSpace(d)
 		}
 	}
-	return strings.TrimSpace(strings.Join(typedLines, "\n")), dim, true
+	typed = strings.TrimSpace(strings.Join(typedLines, "\n"))
+	if strings.HasPrefix(first, "!") {
+		typed = strings.TrimSpace("! " + typed)
+	}
+	return typed, dim, true
+}
+
+// typedNote tells the person of typed, found in the input box (promptBox).
+func typedNote(typed string) string {
+	if strings.HasPrefix(typed, "!") {
+		return "终端停在 shell 模式，直接发送会被当成命令执行。输入框里现在是：「" + clip(typed, 200) + "」"
+	}
+	return "终端输入框里已经有还没发送的文字：「" + clip(typed, 200) + "」"
 }
 
 func isRuleLine(plain string) bool {
@@ -137,6 +155,31 @@ func isGrey(color []string) bool {
 	return false
 }
 
+// boxScreen is what pane shows or, scrolled back to where no input box is in
+// sight, its bottom. Only then: "recent" leaves out rows of a dialog with
+// blank ones under it.
+func (s *Server) boxScreen(ctx context.Context, pane string) (string, error) {
+	rr, err := s.herdr.Read(ctx, pane, "visible", "ansi", 0)
+	if _, _, ok := promptBox(rr.Text); err != nil || ok {
+		return rr.Text, err
+	}
+	var at struct {
+		Pane struct {
+			Scroll struct {
+				Back int `json:"offset_from_bottom"`
+			} `json:"scroll"`
+		} `json:"pane"`
+	}
+	if s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": pane}, &at) == nil && at.Pane.Scroll.Back > 0 {
+		rr, err = s.herdr.Read(ctx, pane, "recent", "ansi", strings.Count(rr.Text, "\n")+1)
+	}
+	return rr.Text, err
+}
+
+// axBoxRe: the input line of Claude Code's screen reader mode, which draws no
+// box; in shell mode it has no "$".
+var axBoxRe = regexp.MustCompile("(?m)^\\$(\u00a0|$)")
+
 // paneInput is what is typed into the input box of the Claude Code or Codex
 // in pane, which a prompt sent now would be appended to; "" when the box is
 // empty or another agent's (they draw their screens their own way).
@@ -144,7 +187,10 @@ func isGrey(color []string) bool {
 // agent: it can call Codex's rate-limit model switch idle and ready, or still
 // working (agent.get and pane.read are not one snapshot), and the prompt's
 // Enter would pick the dialog's highlighted choice. An unreadable screen may
-// be showing one, so that fails too.
+// be showing one, so that fails too. So does a Claude Code with anything else
+// there (a settings panel, the transcript, its list of agents), but not one
+// still starting, which herdr calls unknown. Codex often draws its box with no
+// rules, unseen here.
 func (s *Server) paneInput(ctx context.Context, pane string) (string, error) {
 	var info struct {
 		Agent agentDetail `json:"agent"`
@@ -152,18 +198,24 @@ func (s *Server) paneInput(ctx context.Context, pane string) (string, error) {
 	if s.herdr.Call(ctx, "agent.get", map[string]any{"target": pane}, &info) != nil {
 		return "", nil
 	}
-	if k := deref(info.Agent.Agent); k != "claude" && k != "codex" {
+	kind := deref(info.Agent.Agent)
+	if kind != "claude" && kind != "codex" {
 		return "", nil
 	}
-	rr, err := s.herdr.Read(ctx, pane, "visible", "ansi", 0)
+	screen, err := s.boxScreen(ctx, pane)
 	if err != nil {
 		return "", err
 	}
-	typed, _, ok := promptBox(rr.Text)
-	if !ok && screenAsks(stripANSI(rr.Text)) {
+	typed, _, ok := promptBox(screen)
+	switch plain := stripANSI(screen); {
+	case ok:
+		return typed, nil
+	case screenAsks(plain):
 		return "", &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+	case kind == "claude" && info.Agent.Status != "unknown" && !axBoxRe.MatchString(plain):
+		return "", &HerdrError{Code: "agent_blocked", Message: "agent is not at its input box"}
 	}
-	return typed, nil
+	return "", nil
 }
 
 var clearInputSettle = 200 * time.Millisecond

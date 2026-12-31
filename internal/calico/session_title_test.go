@@ -196,6 +196,7 @@ func TestRenameClaudePane(t *testing.T) {
 		{"cut as shown", "【急】登录", "❯\u00a0", false, 400, "文字或数字开头", ""},
 		{"an escape", "a\x1b[31mb", "❯\u00a0", false, 400, "不能用的字符", ""},
 		{"a draft in the box", "新名字", "❯\u00a0写到一半", false, 409, "写到一半", ""},
+		{"a shell command begun", "新名字", "!\u00a0echo build", false, 409, "! echo build", ""},
 		{"no word of it", "没生效", "❯\u00a0", true, 409, "没能确认", "/rename 没生效"},
 	} {
 		r.mu.Lock()
@@ -208,9 +209,8 @@ func TestRenameClaudePane(t *testing.T) {
 	}
 	r.mu.Lock()
 	screens := map[string]string{
-		"a dialog":              claudeDialog("rm x", "Remove it", ""),
-		"a shell command begun": inputBoxScreen("!\u00a0echo build"),
-		"a long panel":          "  Status   Config   Usage   Stats\n\n  ⌕ Search settings…\n\n  ❯ Auto-compact                                on\n" + strings.Repeat("    Theme                                       Dark mode ›\n", 12) + "\n  ↑/↓ to navigate · space to toggle · / to search · esc to close\n",
+		"a dialog":     claudeDialog("rm x", "Remove it", ""),
+		"a long panel": claudeConfigPanel,
 	}
 	r.mu.Unlock()
 	for on, screen := range screens {

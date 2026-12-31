@@ -154,7 +154,7 @@ func (s *Server) reopenWith(w http.ResponseWriter, r *http.Request, t commandTar
 		refuseModel(w, "这个会话的窗口里还开着别的终端，先关掉它们再换")
 		return
 	case err != nil:
-		fail(w, err)
+		refuseModel(w, "终端没有停在输入框上（开着对话框或面板，或读不到屏幕），处理后再换")
 		return
 	case typed != "":
 		refuseModel(w, "终端输入框里还有没发送的文字：「"+clip(typed, 200)+"」，先发送或清空它再换")
