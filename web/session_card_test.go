@@ -273,7 +273,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   const sc = { scrollTop: 100, getBoundingClientRect: () => ({ top: 60 }) };
   Object.assign(ctx, {
     scroller: () => sc, getThreadTurnNodes: () => [target, later], threadMsgs: () => msgs, toast: (m) => toasts.push(m),
-    cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {},
+    cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {}, armThreadAnchorPin() {},
   });
   T.jumpToSessTurn(c, "turn-100");
   assert.equal(sc.scrollTop, 100 + 500 - 60 - 12);

@@ -955,20 +955,7 @@
         }
         return;
       }
-      if (pin.mode === "anchor") {
-        if (Math.abs(st - pin.lastWrittenST) <= 4) return;
-        const resolved = resolvePrependAnchor(el, sc, pin.anchors);
-        if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
-          const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-          if (Math.abs(curRelTop - resolved.anchor.relTop) <= 4) {
-            pin.lastWrittenST = st;
-            pin.baseSH = sh;
-            pin.baseST = st;
-            return;
-          }
-        }
-        cancelThreadScrollPin(el, { userAction: true });
-      }
+      if (pin.mode === "anchor" && st !== pin.lastWrittenST) reconcileThreadScrollPin(el, true);
     }, { passive: true });
     sc.addEventListener("load", () => {
       const el = sc._activePinEl;
@@ -1176,7 +1163,7 @@
     if (pin.sc && pin.sc._activePinEl === el) pin.sc._activePinEl = null;
   }
 
-  function reconcileThreadScrollPin(el) {
+  function reconcileThreadScrollPin(el, fromScroll = false) {
     const pin = el?._scrollPin;
     if (!pin) return false;
     const sc = pin.sc;
@@ -1219,23 +1206,21 @@
       const st = sc.scrollTop;
       if (ch <= 0) return false;
       const resolved = resolvePrependAnchor(el, sc, pin.anchors, pin);
-      if (Math.abs(st - pin.lastWrittenST) > 4) {
-        if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
-          const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-          if (Math.abs(curRelTop - resolved.anchor.relTop) <= 4) {
-            pin.lastWrittenST = st;
-            pin.baseSH = sh;
-            pin.baseST = st;
-            return true;
-          }
-        }
+      // A shorter page can force scrollTop back to its new maximum.
+      // The reader's own wheel, touch and keys already cancel the pin.
+      const clamped = st < pin.lastWrittenST && Math.abs(sh - ch - st) <= 1;
+      const moved = !clamped && Math.abs(st - pin.lastWrittenST) > 4;
+      const delta = resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function"
+        ? resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top - resolved.anchor.relTop : null;
+      // Let small inertial scrolls accumulate past the gesture threshold.
+      // Layout checks still correct drift on the next frame and on load.
+      if (fromScroll && !clamped && !moved && (delta == null || Math.abs(delta) > 0.5)) return false;
+      if (moved && (delta == null || Math.abs(delta) > 4)) {
         cancelThreadScrollPin(el);
         return false;
       }
-      if (resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function") {
-        const curRelTop = resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-        const delta = curRelTop - resolved.anchor.relTop;
-        if (Math.abs(delta) > 0.5) {
+      if (delta != null) {
+        if (!moved && Math.abs(delta) > 0.5) {
           const prevOA = sc.style ? sc.style.overflowAnchor : "";
           if (sc.style) sc.style.overflowAnchor = "none";
           pin.applying = true;
@@ -1249,7 +1234,8 @@
         }
         pin.lastWrittenST = sc.scrollTop;
         pin.baseSH = sc.scrollHeight;
-        pin.baseST = sc.scrollTop;
+        pin.baseST = pin.lastWrittenST;
+        pin.onAdjust?.(pin.lastWrittenST);
         return true;
       }
       if (pin.allowSHFallback && getThreadTurnNodes(el).length === pin.commitTurnCount) {
@@ -1300,6 +1286,7 @@
       hasWritten: mode === "anchor" ? true : !!opts?.hasWritten,
       lastWrittenST: typeof opts?.lastWrittenST === "number" ? opts.lastWrittenST : (sc.scrollTop || 0),
       anchors: opts?.anchors || null,
+      onAdjust: opts?.onAdjust,
       baseSH: typeof opts?.baseSH === "number" ? opts.baseSH : 0,
       baseST: typeof opts?.baseST === "number" ? opts.baseST : 0,
       allowSHFallback: !!opts?.allowSHFallback,

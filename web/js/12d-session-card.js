@@ -685,34 +685,45 @@
       if (th._earlierFailed) { card.restoring = null; return; }
       n = locate();
     }
-    if (place) {
-      // Near a page's end the browser can clamp scrollTop. Fill the space
-      // below the saved paragraph and align that same paragraph once more.
-      if (applyChatPlace(th, place, n)) {
-        await loadEarlier(th, { later: true, auto: true });
-        if (!current()) return;
-        applyChatPlace(th, place, locate());
-      }
-      card.restoring = null;
-      return;
-    }
-    if (!n) {
+    if (!n && !place) {
       toast(tx("sess.turnNotLoaded", "这条消息还没加载，往上滚动可以加载更早的消息"));
       return;
     }
     const sc = scroller(th);
-    cancelThreadScrollPin(th);
-    stopStreamBottomFollow(th);
-    markProgrammaticScroll(160);
     const call = step ? th.querySelector(`[data-step-id="${CSS.escape(step)}"]`) : null;
-    const to = call?.getClientRects().length ? call : n;
-    sc.scrollTop += to.getBoundingClientRect().top - sc.getBoundingClientRect().top - (to === n ? 12 : sc.clientHeight / 3);
-    card.jumped = { id, st: sc.scrollTop };
+    const visibleCall = call?.getClientRects().length;
+    const align = () => {
+      if (place) return applyChatPlace(th, place, n);
+      cancelThreadScrollPin(th);
+      stopStreamBottomFollow(th);
+      markProgrammaticScroll(160);
+      const to = visibleCall ? call : n;
+      const offset = sc.scrollTop + to.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+      const top = offset - (visibleCall ? sc.clientHeight / 3 : 12);
+      sc.scrollTop = top;
+      const jump = card.jumped = { id, st: sc.scrollTop };
+      // Keep the actual landing, even if the end of the log left it lower.
+      const anchor = { node: to, relTop: offset - jump.st };
+      if (visibleCall) Object.assign(anchor, { isStep: true, stepId: step });
+      armThreadAnchorPin(th, { anchors: [anchor], onAdjust: st => { jump.st = st; } });
+      return !step && th._reading && top > jump.st + 1;
+    };
+    // A short page can clamp scrollTop. Fill below the selected message
+    // or saved paragraph and locate it again in the joined view.
+    if (align()) {
+      if (th._loadingEarlier) await th._earlierLoad; // the read ahead aborted above
+      if (!current()) return;
+      if (th._reading) await loadEarlier(th, { later: true, auto: true });
+      if (!current()) return;
+      n = locate();
+      if (n || place) align();
+    }
+    if (place) { card.restoring = null; return; }
     if (!th._msgs && card.preview) { // keep the jump even if we leave before the live read
       const at = turnAt(card.preview.find((m) => m.turn_id === id));
       if (at >= 0) th._restore = saveChatPlace(th, sc, { turnId: id, at, relTop: 12, scrollTop: sc.scrollTop });
     }
-    if (to === call) {
+    if (visibleCall) {
       call.classList.remove("is-located");
       void call.offsetWidth; // again, if it still glows from the last jump
       call.classList.add("is-located");

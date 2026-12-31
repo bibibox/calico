@@ -1739,6 +1739,43 @@ async function chatPagesTest() {
   await T.loadEarlier(th, { later: true });
   check(450, 501);
   assert.ok(!th._reading, "a contiguous page rejoins the newest live tail");
+  const sc = H.getEl("#viewer");
+  H.getEl("#body").appendChild(sc);
+  // A jump on the joined page has 50px of space below it. A late
+  // shrink above it makes the browser clamp scrollTop to the new end.
+  const oldHeight = Object.getOwnPropertyDescriptor(sc, "scrollHeight");
+  let end = 438;
+  Object.defineProperty(sc, "scrollHeight", { get: () => sc.clientHeight + end });
+  nodes()[6].getBoundingClientRect = () => ({ top: 60 + end - 50 + 12 - sc.scrollTop });
+  await jump(456);
+  assert.equal(sc.scrollTop, 388);
+  end -= 116;
+  sc.scrollTop = end;
+  sc.emit("scroll", {});
+  H.flushRAF();
+  assert.equal(sc.scrollTop, 272, "a browser clamp on the live tail is not a manual scroll");
+  assert.equal(card.jumped.st, 272, "the selected message stays highlighted after the correction");
+  // Inertia after touchend can move by just a few pixels per event.
+  for (let i = 0; i < 2; i++) {
+    sc.scrollTop -= 3;
+    sc.emit("scroll", {});
+  }
+  H.flushRAF();
+  assert.equal(sc.scrollTop, 266, "slow scrolling adds up instead of snapping back to the anchor");
+  assert.ok(!th._scrollPin);
+  // The next message cannot reach the header, even before the reflow.
+  const oldTop = Object.getOwnPropertyDescriptor(sc, "scrollTop");
+  let pos = sc.scrollTop;
+  Object.defineProperty(sc, "scrollTop", { get: () => Math.min(pos, end), set: n => { pos = Math.min(n, end); } });
+  nodes()[7].getBoundingClientRect = () => ({ top: 60 + end + 90 - sc.scrollTop });
+  await jump(457);
+  assert.equal(sc.scrollTop, end);
+  end -= 116;
+  sc.emit("scroll", {});
+  H.flushRAF();
+  assert.deepEqual({ ...card.jumped }, { id: "turn-4570", st: end }, "a jump already at the bottom stays selected");
+  Object.defineProperty(sc, "scrollTop", oldTop);
+  Object.defineProperty(sc, "scrollHeight", oldHeight);
   let release;
   hold = new Promise(done => { release = done; });
   const firstSeek = jump(90), stale = calls.at(-1), next = jump(0);
@@ -1802,7 +1839,6 @@ async function chatPagesTest() {
   // A single turn spans many pages. The live tail starts after the user
   // line, and a paragraph near a part's end needs the next part below it.
   const part = at => [{ kind: "assistant", turn_id: "turn-0", text: "reply at " + at }];
-  const sc = H.getEl("#viewer");
   th._placeKey = "long";
   T.resetEarlier(th, c => src.url + "before=" + c, "first", src);
   T.applyPatch(th, { base: 0, from: 0, msgs: [...turn(0), ...part(1800)], earlier: 0 });
@@ -1877,12 +1913,33 @@ async function chatPagesTest() {
   assert.deepEqual(nodes().map(n => n.dataset.turnId), ["part-1200", "part-1800"]);
   assert.equal(top, 400, "the browser's initial scroll clamp is undone once the next part fits");
   assert.ok(th._copyMsgs.every(m => m.turn_id === "turn-0"), "actions keep the real turn id");
+  await jump(0);
+  assert.deepEqual(loaded.splice(2), [0, 600], "a short page needs more space below the selected user message");
+  assert.equal(top, 388, "the message reaches 12px below the header after the browser can scroll");
+  assert.deepEqual({ ...card.jumped }, { id: "turn-0", st: top }, "keep the highlight at the corrected position");
+  nodes()[0].getBoundingClientRect = () => ({ top: 344 - top, bottom: 884 - top });
+  H.flushRAF();
+  assert.equal(top, 272, "late layout above the selected message keeps it in place");
+  assert.equal(card.jumped.st, top);
   const sub = { call: "tool:worker", turn: "turn-0", at: 0, call_at: 2650 };
   await T.jumpToSessCall({ card, sub });
   assert.deepEqual(loaded, [1200, 1800, 2650], "request the call's page, not the first page of its turn");
   assert.equal(card.jumped.id, sub.turn, "a folded step can land on a part with no user line");
+  const cap = H.ctx.document.createElement("div"), call = H.ctx.document.createElement("div");
+  cap.className = "tl-capsule is-expanded";
+  call.className = "tl-step";
+  call.dataset.stepId = sub.call;
+  call.getClientRects = () => cap.classList.contains("is-expanded") ? [1] : [];
+  call.getBoundingClientRect = () => ({ top: call.getClientRects().length ? 440 - top : 0 });
+  cap.appendChild(call);
+  nodes()[0].appendChild(cap);
   await T.jumpToSessCall({ card, sub });
   assert.equal(loaded.length, 3, "jumping within the same part needs no read");
+  assert.ok(call.classList.contains("is-located"));
+  const landed = top;
+  cap.classList.remove("is-expanded");
+  H.flushRAF(2);
+  assert.equal(top, landed, "a step folded by a stream update is no longer a scroll anchor");
 
   // A reconnect can begin on a different copy of the same status line.
   const repeat = line => ({ kind: "assistant", turn_id: "turn-0", text: "still working", line });
