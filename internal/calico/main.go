@@ -285,6 +285,7 @@ func serve() {
 	}
 	srv.reapPrewarms(ctx)
 	go sup.Run(ctx)
+	go sup.watchLock(ctx, lockWatchEvery, lockWatchTries, restartStuck)
 	go srv.broadcaster().serve(ctx, srv)
 	go srv.watchEndings(ctx)
 	srv.serveAsks(ctx)

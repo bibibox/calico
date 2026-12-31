@@ -398,6 +398,7 @@ func (s *Server) Routes() http.Handler {
 	api("GET /api/ui-prefs", s.getUIPrefs)
 	api("PATCH /api/ui-prefs", s.patchUIPrefs)
 	api("GET /api/events", s.streamState)
+	api("GET /api/debug/pprof/{name}", debugProfile)
 	api("POST /api/off-duty", s.offDuty)                // this Hub's own clocks, never a node's
 	api("POST /api/session/{action}", s.sessionCommand) // this Hub's page's commands (session_command.go)
 	api("POST /api/panes/{id}/queue", s.peerQueue)      // a linked Hub's page's (session_queue.go)

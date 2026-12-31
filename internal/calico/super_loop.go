@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -158,7 +159,7 @@ func (sp *Super) Run(ctx context.Context) {
 func runTickSafely(phase string, run func()) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("super %s tick panic: %v", phase, r)
+			log.Printf("super %s tick panic: %v\n%s", phase, r, debug.Stack())
 		}
 	}()
 	run()
