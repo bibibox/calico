@@ -65,7 +65,46 @@ var (
 	agyWorkerBriefRe = regexp.MustCompile(`Local collaboration notes for worker "([^"]+)"`)
 )
 
+// agyMetas keeps what parseAgyMetaFile read from each file, for as long as the file stays as it was: the sidebar's
+// list asks for every conversation of the week every few seconds.
+var agyMetas struct {
+	sync.Mutex
+	m map[string]agyMetaOf
+}
+
+type agyMetaOf struct {
+	file fs.FileInfo
+	meta agyMeta
+}
+
+// ponytail: past this many files it starts over; an LRU once someone has more.
+const agyMetasMax = 4096
+
 func parseAgyMetaFile(path string) agyMeta {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return agyMeta{}
+	}
+	agyMetas.Lock()
+	was, ok := agyMetas.m[path]
+	agyMetas.Unlock()
+	if ok && os.SameFile(fi, was.file) && fi.Size() == was.file.Size() && fi.ModTime().Equal(was.file.ModTime()) {
+		return was.meta
+	}
+	meta := readAgyMetaFile(path)
+	if !meta.parsed {
+		return meta // it may be there, or readable, next time
+	}
+	agyMetas.Lock()
+	defer agyMetas.Unlock()
+	if agyMetas.m == nil || len(agyMetas.m) >= agyMetasMax {
+		agyMetas.m = map[string]agyMetaOf{}
+	}
+	agyMetas.m[path] = agyMetaOf{fi, meta}
+	return meta
+}
+
+func readAgyMetaFile(path string) agyMeta {
 	f, err := os.Open(path)
 	if err != nil {
 		return agyMeta{}

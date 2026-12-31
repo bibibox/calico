@@ -268,3 +268,47 @@ func TestCalicoTranscriptMarkedClassifiesBriefs(t *testing.T) {
 		t.Fatalf("bare task title must not be classified by title alone")
 	}
 }
+
+// What a transcript's first line said is read once, till the file is another.
+func TestAgyTranscriptMetaFollowsTheFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "transcript.jsonl")
+	write := func(typ string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"type":"`+typ+`","content":"hi"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write("SYSTEM_MESSAGE", at)
+	if !agyTranscriptMeta(path).subagent {
+		t.Fatal("a system message first is a subagent's")
+	}
+	write("USER_INPUT_NEW", at) // as long, at the same time, in the same file: taken for unchanged
+	if !agyTranscriptMeta(path).subagent {
+		t.Fatal("an unchanged file was read again")
+	}
+	write("USER_INPUT", at.Add(time.Second))
+	if m := agyTranscriptMeta(path); m.subagent || m.firstPrompt != "hi" {
+		t.Fatalf("a changed file kept its old meta: %+v", m)
+	}
+	os.Remove(path)
+	if agyTranscriptMeta(path).parsed {
+		t.Fatal("a deleted file kept its meta")
+	}
+	if os.Getuid() == 0 {
+		return // reads everything
+	}
+	write("SYSTEM_MESSAGE", at)
+	os.Chmod(path, 0)
+	if agyTranscriptMeta(path).parsed {
+		t.Fatal("read a file it may not")
+	}
+	os.Chmod(path, 0o600)
+	if !agyTranscriptMeta(path).subagent {
+		t.Fatal("a read that failed once was kept")
+	}
+}
