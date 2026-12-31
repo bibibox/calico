@@ -26,8 +26,10 @@
   const poIsUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[a-z]:[\\/]/i.test(s);
   const poName = (x) => x.title || x.url || paBase(x.path);
   const poFind = (id) => po.list?.find((x) => x.id === id) || po.removed?.find((x) => x.id === id) || null;
-  const poBtn = (attr, v) => [...($("#projects-body")?.querySelectorAll?.(`.proj-outputs [${attr}]`) || [])].find((b) => b.getAttribute(attr) === v);
-  const PO_KEYS = ["data-po-view", "data-po-vers", "data-po-open", "data-po-src", "data-po-pin", "data-po-rm", "data-po-restore", "data-po-removed", "data-po-back", "data-po-add", "data-po-refresh", "data-po-retry", "data-pa-tab"];
+  function poBtn(attr, v) {
+    return [...($("#projects-body")?.querySelectorAll?.(`.proj-outputs [${attr}]`) || [])].find((b) => b.getAttribute(attr) === v);
+  }
+  const PO_KEYS = ["data-po-view", "data-po-vers", "data-po-open", "data-po-src", "data-po-pin", "data-po-menu", "data-po-restore", "data-po-removed", "data-po-back", "data-po-add", "data-po-refresh", "data-po-retry", "data-pa-tab"];
   const poKey = (a) => { const n = PO_KEYS.find((k) => a?.hasAttribute?.(k)); return n ? [n, a.getAttribute(n)] : null; };
   const poLists = (r) => ({ list: poParse(r?.artifacts), removed: poParse(r?.removed) });
 
@@ -105,8 +107,9 @@
     ? `<a class="${cls}" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" data-po-open="${esc(x.id)}" title="${esc(tip)}">${inner}</a>`
     : `<button type="button" class="${cls}" data-po-open="${esc(x.id)}" title="${esc(tip)}">${inner}</button>`);
   // A toggle: its name stays, aria-pressed says whether it is pinned; the tooltip says what a click does.
+  const poPinText = (x) => x.pinned ? tx("projects.outUnpin", "取消固定") : tx("projects.outPin", "固定到常用");
   const poPinHTML = (x, name) => {
-    const t = x.pinned ? tx("projects.outUnpin", "取消固定") : tx("projects.outPin", "固定到常用");
+    const t = poPinText(x);
     return `<button type="button" class="icon-btn po-pin${x.pinned ? " is-on" : ""}" data-po-pin="${esc(x.id)}" aria-pressed="${x.pinned}" title="${esc(t)}"`
       + ` aria-label="${esc(tx("projects.outPin", "固定到常用") + " · " + name)}">${PO_PIN_SVG}</button>`;
   };
@@ -203,21 +206,23 @@
   // g: the row's group, newest first; its newest (x) stands for it, its title and version count open the dialog.
   function poRowHTML(g, mode, ms, dup) {
     const x = g[0], [k, ext] = poKind(x), name = poName(x), label = poLabel(x), t = Date.parse(x.at), when = paWhen(t);
-    const rm = tx("projects.outRemove", "移除记录"), rs = tx("projects.outRestore", "恢复");
+    const rs = tx("projects.outRestore", "恢复");
     const s = x.source, sep = `<span class="po-sep" aria-hidden="true">·</span>`, where = poWhere(x, ms);
     // A name another row shares shows its whole path (or address), so the two can be told apart.
-    const meta = [`<span class="po-where">${esc(where)}</span>`, dup ? `<span class="mono" title="${esc(x.url || x.path)}">${esc(x.url || x.path)}</span>` : "",
+    const meta = x.url && !s ? `<span class="po-where" title="${esc(x.url)}">${esc(x.url)}</span>`
+      : [`<span class="po-where">${esc(where)}</span>`, dup ? `<span class="mono" title="${esc(x.url || x.path)}">${esc(x.url || x.path)}</span>` : "",
       s ? `<button type="button" class="po-src" data-po-src="${esc(x.id)}" title="${esc(tx("projects.outSource", "回到原会话"))}">${esc(projTitle(s))}</button>`
         : `<span>${esc(tx("projects.outManual", "手动添加"))}</span>`].filter(Boolean).join(sep);
     const vers = tx("projects.outVers", "{n} 个版本", { n: g.length });
     const head = mode === "removed" ? poOpenHTML(x, "po-t", esc(name), poTip(x, ms))
       : `<button type="button" class="po-t" data-po-view="${esc(x.id)}" aria-haspopup="dialog" title="${esc(poTip(x, ms))}">${esc(name)}</button>`
-        + (g.length > 1 ? `<button type="button" class="po-vers" data-po-vers="${esc(x.id)}" aria-haspopup="dialog" aria-label="${esc(vers + " · " + name)}">${esc(vers)}</button>` : "");
+        + (g.length > 1 ? `<button type="button" class="po-vers" data-po-vers="${esc(x.id)}" aria-haspopup="dialog" aria-label="${esc(vers + " · " + name)}">${esc(tx("projects.outVersShort", "{n} 版", { n: g.length }))}</button>` : "");
     return `<li class="po-row"><span class="plk-ico is-${k}">${plkSvg(PO_ART[k])}${ext ? `<span class="po-ext">${esc(ext)}</span>` : ""}</span>`
-      + `<div class="po-data"><div class="po-head">${head}</div><div class="po-meta">${meta}</div></div>`
+      + `<div class="po-data"><div class="po-head">${head}</div><div class="po-meta">${meta}`
       + (when ? `<time datetime="${esc(x.at)}" title="${esc(new Date(t).toLocaleString())}">${esc(when)}</time>` : "")
+      + `</div></div>`
       + (mode === "removed" ? `<button type="button" class="btn small" data-po-restore="${esc(x.id)}" aria-label="${esc(rs + " · " + name)}">${esc(rs)}</button>`
-        : poPinHTML(x, label) + (mode === "all" ? `<button type="button" class="icon-btn po-rm" data-po-rm="${esc(x.id)}" title="${esc(rm)}" aria-label="${esc(rm + " · " + label)}">${PROJ_X_SVG}</button>` : ""))
+        : poPinHTML(x, label) + (mode === "all" ? projResourceMore("po", x.id, label) : ""))
       + `</li>`;
   }
   // The resources page's head: 已移除 (its count once any) and refresh / add, or back to all outputs and refresh.
@@ -261,8 +266,12 @@
 
   async function poPin(x) {
     if (!x || po.saving) return;
-    const { fail } = await poWrite({ id: x.id, pinned: !x.pinned });
+    const { fail, gone } = await poWrite({ id: x.id, pinned: !x.pinned });
     if (fail && !fail.authRevoked) toast(tx("projects.outPinFailed", "常用没有更新：{msg}", { msg: plkErrText(fail) }), "attn");
+    if (!gone && !fail && !x.pinned && poFind(x.id)?.pinned) {
+      poBtn("data-po-pin", x.id)?.classList.add("just-pinned");
+      (plkBtn("data-po-open", x.id) || plkBtn("data-po-view", x.id))?.classList.add("just-pinned");
+    }
   }
   // Confirmed first; done, a toast offers undo for a while. Its toasts are tagged "po" so a reset takes them away, and
   // an offer only acts while its project's list is still the one shown (gen). True once removed.
@@ -568,15 +577,21 @@
   }
 
   $("#projects-body")?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-po-view], [data-po-vers], [data-po-open], [data-po-src], [data-po-pin], [data-po-rm], [data-po-restore], [data-po-removed], [data-po-back], [data-po-add], [data-po-refresh], [data-po-retry]"), d = b?.dataset;
+    const b = e.target?.closest?.("[data-po-view], [data-po-vers], [data-po-open], [data-po-src], [data-po-pin], [data-po-menu], [data-po-restore], [data-po-removed], [data-po-back], [data-po-add], [data-po-refresh], [data-po-retry]"), d = b?.dataset;
     if (!d) return;
-    const x = poFind(d.poOpen ?? d.poSrc ?? d.poPin ?? d.poRm ?? d.poRestore);
+    const x = poFind(d.poOpen ?? d.poSrc ?? d.poPin ?? d.poMenu ?? d.poRestore);
     if (d.poView !== undefined || d.poVers !== undefined) povOpen(d.poView ?? d.poVers, b);
     // An address opens by its own link.
     else if (d.poOpen !== undefined) { if (x?.path) openFile(x.path, { onlyMachine: x.machine || "" }); }
     else if (d.poSrc !== undefined) { if (x?.source) projEnterSession(x.source); }
     else if (d.poPin !== undefined) poPin(x);
-    else if (d.poRm !== undefined) poRemove(x);
+    else if (d.poMenu !== undefined) {
+      if (!x) return;
+      const items = [[poPinText(x), () => poPin(x)]];
+      if (x.source) items.push([tx("projects.outSource", "回到原会话"), () => projEnterSession(x.source)]);
+      items.push([tx("projects.outRemove", "移除记录"), () => poRemove(x)]);
+      projResourceShow(b, items);
+    }
     else if (d.poRestore !== undefined) poRestore(x);
     else if (d.poRemoved !== undefined || d.poBack !== undefined) {
       po.rmv = d.poRemoved !== undefined;

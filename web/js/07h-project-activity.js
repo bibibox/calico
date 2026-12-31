@@ -1,6 +1,6 @@
   // ───────────────────────────── project home (#/projects/<id>: Overview | Resources | Activity)
-  // A real project's page gets tabs: an overview (where work last stopped, 07k's latest outputs | 07j's links, sessions
-  // needing a reply, working directories), resources (links and all outputs), and one timeline of the project's sessions
+  // A real project's page gets tabs: an overview (where work last stopped, follow-ups, 07k's latest outputs |
+  // 07j's links, working directories), resources (links and all outputs), and one timeline of the project's sessions
   // and Git commits. GET /api/super/project-activity (commits only; sessions
   // stay 07e's project-sessions) runs when the page opens or its directories change, again on the Activity tab
   // once stale, and on refresh (which also asks 07e's sessions again); never polled or tied to repaints.
@@ -31,14 +31,17 @@
   }
   const paTag = (key, fb, tipKey, tipFb) => `<span class="proj-tag" title="${esc(tx(tipKey, tipFb))}">${esc(tx(key, fb))}</span>`;
   const paCachedTip = () => tx("projects.paCachedTip", "目录暂时读不到，这是上次记录的提交");
-  const paTimeHTML = (iso, t, day) => `<time datetime="${esc(iso || "")}"${Number.isFinite(t) ? ` title="${esc(new Date(t).toLocaleString())}"` : ""}>${esc(projWhen(t, day))}</time>`;
+  function paTimeHTML(iso, t, day) {
+    const when = esc(projWhen(t, day)).replace(/^(\d{4})\//, "<small>$1</small>");
+    return `<time datetime="${esc(iso || "")}"${Number.isFinite(t) ? ` title="${esc(new Date(t).toLocaleString())}"` : ""}>${when}</time>`;
+  }
   // "今天 14:20", "昨天 09:05", "2025/3/2"; "" for an unreadable time.
   function paWhen(t) {
     if (!Number.isFinite(t)) return "";
     const day = paDay(t);
     return [day === 0 ? tx("projects.today", "今天") : day === 1 ? tx("projects.yesterday", "昨天") : "", projWhen(t, day)].filter(Boolean).join(" ");
   }
-  const paSh = (title, right = "") => `<div class="sh"><h2>${esc(title)}</h2>${right}</div>`;
+  const paSh = (title, right = "", count = 0) => `<div class="sh"><h2>${esc(title)}${count ? `<span class="proj-count">${count}</span>` : ""}</h2>${right}</div>`;
   const paLinks = (p, editing) => (typeof projLinksHTML === "function" ? projLinksHTML(p, editing) : "");
   const paOutputs = (p, all) => (typeof projOutputsHTML === "function" ? projOutputsHTML(p, all) : "");
   // Rows for 01's patchKeyedList, judged by their HTML less their index (attr="i", set on a kept node by paPatch), so a row
@@ -58,7 +61,7 @@
       if (dirs.length) paLoad();
     }
     const t = paUI.tab;
-    const tab = (id, key, fb) => `<button type="button" data-pa-tab="${id}" aria-pressed="${t === id}">${esc(tx(key, fb))}</button>`;
+    const tab = (id, key, fb) => `<button type="button" data-pa-tab="${id}" aria-pressed="${t === id}">${esc(tx(key, fb))}${t === id ? '<span class="pa-line"></span>' : ""}</button>`;
     return {
       tabs: `<div class="pa-tabs">${tab("overview", "projects.overview", "概览")}${tab("resources", "projects.resources", "资料")}`
         + `${tab("activity", "projects.paActivity", "活动")}</div>`,
@@ -66,10 +69,10 @@
         : t === "resources" ? `<div class="shelf">${paLinks(p, true)}${paOutputs(p, true)}</div>` : paOverviewHTML(p, all),
     };
   }
-  // Overview: where work last stopped and the latest outputs | links, follow-ups and working directories.
+  // Empty follow-ups move to the secondary column in paOverviewSync.
   function paOverviewHTML(p, all) {
-    return `<div class="pa-overview"><div><section>${paSh(tx("projects.lastStop", "上次停在这里"))}${paUI.last = paLastHTML(all)}</section>${paOutputs(p, false)}</div>`
-      + `<div>${paLinks(p, false)}<section class="pa-follow"></section>`
+    return `<div class="pa-overview"><div><section>${paSh(tx("projects.lastStop", "上次停在这里"))}${paUI.last = paLastHTML(all)}</section>`
+      + `<section class="pa-follow"></section>${paOutputs(p, false)}</div><div>${paLinks(p, false)}`
       + `<section class="pa-dirs">${paSh(tx("projects.sideDirs", "工作目录"))}${projDirsHTML(p)}</section></div></div>`;
   }
   // Where work last stopped: the newest of the page's sessions (ss, null until they land; "continue" opens ss[0]).
@@ -82,15 +85,16 @@
       + (s.branch ? `<span>${PROJ_BRANCH_SVG}<span>${esc(projBranch(s))}</span></span>` : "")
       + (s.machine ? `<span>${esc(projMachineOf(projMachines(), s.machine).name)}</span>` : "")
       + (when ? `<time datetime="${esc(s.updated)}" title="${esc(new Date(t).toLocaleString())}">${esc(when)}</time>` : "")
-      + `</p><button type="button" class="btn small" data-pa-resume>${esc(tx("projects.resume", "继续对话"))}</button></div>`;
+      + `</p><button type="button" class="btn small" data-pa-resume>${esc(tx("projects.resume", "继续对话"))}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button></div>`;
   }
   // Sessions of this project (ss) waiting for a reply or stopped on an error, by the status sidebar's live status; each opens itself.
   function paFollowItems(ss) {
     const ms = projMachines();
     paUI.follow = (ss || []).filter((s) => s.status === "confirm" || s.status === "error");
-    const rows = paUI.follow.map((s, i) => paRow(projSessKey(s), `<li><button type="button" data-pa-follow="${i}">${projDotHTML(s.status, ` role="img" aria-label="${esc(projStatusLabel(s.status))}"`)}`
-      + `<span>${esc(projTitle(s))}${s.machine ? ` <small>${esc(projMachineOf(ms, s.machine).name)}</small>` : ""}</span></button></li>`, "data-pa-follow", i));
-    return [paRow("sh", paSh(tx("projects.follow", "需要跟进"))), ...(rows.length ? [paShell("ul", "<ul></ul>", rows)]
+    const rows = paUI.follow.map((s, i) => paRow(projSessKey(s), `<li><button type="button" data-pa-follow="${i}">${projDotHTML(s.status)}`
+      + `<span>${esc(projTitle(s))}${s.machine ? ` <small>${esc(projMachineOf(ms, s.machine).name)}</small>` : ""}</span>`
+      + `<span class="pa-status" data-proj-status="${s.status}">${esc(projStatusLabel(s.status))}</span>${PROJ_CHEV_SVG}</button></li>`, "data-pa-follow", i));
+    return [paRow("sh", paSh(tx("projects.follow", "需要跟进"), "", rows.length)), ...(rows.length ? [paShell("ul", "<ul></ul>", rows)]
       : ss ? [paRow("none", `<p class="pa-hint">${esc(tx("projects.followNone", "没有待确认或出错的会话"))}</p>`)] : [])];
   }
   // Drops the data, answers in flight and the commit dialog; all also forgets the page's tab and filter (and 07j's links,
@@ -156,12 +160,17 @@
       el = kept;
     }
     paPatch(paUI.box = el, act ? paActivityItems(ss) : paFollowItems(ss));
-    if (!act) paLastSync(ss);
+    if (!act) paOverviewSync(el, ss);
     return el;
   }
-  // Where work stopped, written again only once it changed (a live title or status, another newest session).
-  function paLastSync(ss) {
-    const h = paLastHTML(ss), el = $("#projects-body")?.querySelector?.(".pa-overview section")?.lastElementChild;
+  // Keep the live list in place unless it crosses between empty and actionable.
+  function paOverviewSync(follow, ss) {
+    const last = $(".pa-overview section"), anchor = paUI.follow.length ? last : $(".pa-dirs");
+    if (anchor && anchor.parentElement !== follow.parentElement) {
+      if (paUI.follow.length) anchor.after(follow);
+      else anchor.before(follow);
+    }
+    const h = paLastHTML(ss), el = last?.lastElementChild;
     if (h === paUI.last || !el) return;
     paUI.last = h;
     el.outerHTML = h;
@@ -214,10 +223,11 @@
       return paRow((x.s ? "s:" : "r:") + projSessKey(s), (x.s ? `<button type="button" class="pa-item" data-pa-session="${x.si}">` : `<div class="pa-item" tabindex="-1">`) + paTimeHTML(s.updated, x.t, day)
         + `<span class="pa-node" title="${esc(projKindName(s.kind))}">${engineGlyph(s.kind || "")}</span>`
         + `<span class="pa-info"><b title="${esc(title)}">${esc(title)}</b><small>`
-        + (x.r ? paTag("projects.paRecorded", "历史记录", "projects.paRecordedTip", "过去记录的会话信息，原会话现在不在这个项目里或已不可用")
-          : st ? `<span>${projDotHTML(st)}${esc(projStatusLabel(st))}</span>` : "")
+        + (x.r ? paTag("projects.paRecorded", "历史记录", "projects.paRecordedTip", "过去记录的会话信息，原会话现在不在这个项目里或已不可用") : "")
         + (s.branch ? `<span>${PROJ_BRANCH_SVG}<span>${esc(projBranch(s))}</span></span>` : "")
-        + (where ? `<span class="mono" title="${esc(where)}">${esc(where)}</span>` : "") + `</small></span>` + (x.s ? `</button>` : `</div>`), x.s && "data-pa-session", x.si);
+        + (where ? `<span class="mono" title="${esc(where)}">${esc(where)}</span>` : "") + `</small></span>`
+        + (x.s && st ? `<span class="pa-status" data-proj-status="${esc(st)}">${projDotHTML(st)}${esc(projStatusLabel(st))}</span>` : "")
+        + (x.s ? `</button>` : `</div>`), x.s && "data-pa-session", x.si);
     }
     const c = x.c, m = projMachineOf(ms, c.machine), name = m.name || tx("projects.dirLocal", "Hub");
     const src = multi ? [mMulti ? name : "", paBase(c.path)].filter(Boolean).join(" · ") : "";
@@ -280,8 +290,17 @@
   function paTab(t) {
     if (!["overview", "resources", "activity"].includes(t) || !paUI.pid) return;
     if (t === "activity" && paUI.linked.size && !paUI.busy && Date.now() - paUI.at > PA_STALE) paLoad();
+    // Measure the visible underline, even mid-transition. Live repaints never start a tab animation.
+    const from = t !== paUI.tab && $(".pa-line")?.getBoundingClientRect();
     paUI.tab = t;
     renderProjects();
+    const line = from && $(".pa-line");
+    if (!line?.animate || !from.width) return;
+    const to = line.getBoundingClientRect();
+    if (!to.width) return;
+    const easing = "cubic-bezier(.22, 1, .36, 1)";
+    line.animate([{ transform: `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})` }, { transform: "none" }], { duration: 230, easing });
+    $(".pa-tabs + *")?.animate([{ opacity: .5, transform: "translateY(4px)" }, {}], { duration: 200, easing });
   }
   // On the Activity tab also asks again for 07e's sessions (with the recorded rows), so it works without directories.
   function paRefresh() {
@@ -364,9 +383,11 @@
     else if (d.paFollow !== undefined) { const s = paUI.follow[+d.paFollow]; if (s) projEnterSession(s); }
     else if (d.paFilter !== undefined) {
       if (!["all", "sessions", "commits"].includes(d.paFilter)) return;
+      const changed = paUI.filter !== d.paFilter;
       paUI.filter = d.paFilter;
       paUI.limit = PA_PAGE;
       paPaint();
+      if (changed) for (const group of paUI.box.querySelectorAll(".pa-time")) group.animate?.([{ opacity: .6 }, { opacity: 1 }], 160);
     } else if (d.paRefresh !== undefined) paRefresh();
     else if (d.paMore !== undefined) {
       const from = paUI.limit;

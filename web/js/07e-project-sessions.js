@@ -330,7 +330,7 @@
       + (s.branch ? `<span class="proj-sbr">${PROJ_BRANCH_SVG}<span>${esc(projBranch(s))}</span></span>` : "")
       + `<span class="proj-swhere" title="${esc(where)}">${esc(where)}</span></small></span>`
       + (s.manual ? `<span class="proj-tag" title="${esc(tx("projects.manualTip", "手动调整过归属"))}">${esc(tx("projects.manual", "手动"))}</span>` : "")
-      + `<span class="proj-sst">${projDotHTML(st)}${esc(projStatusLabel(st))}</span>`
+      + `<span class="proj-sst" data-proj-status="${esc(st)}">${projDotHTML(st)}${esc(projStatusLabel(st))}</span>`
       + `<time class="proj-stime" datetime="${esc(s.updated || "")}"${Number.isFinite(t) ? ` title="${esc(new Date(t).toLocaleString())}"` : ""}>${esc(projWhen(t, day))}</time></button>`
       + `<button type="button" class="icon-btn proj-smore" data-proj-menu="${i}"${s.session ? "" : " disabled"} aria-haspopup="menu" title="${esc(more)}" aria-label="${esc(more + " · " + title)}">${PROJ_MORE_SVG}</button></li>`;
   }
@@ -422,9 +422,9 @@
     }
     // Without what projSessPaint keeps: the list, the filter button's state; renderProjects sets the search's text.
     const ph = tx("projects.searchPh", "搜索会话");
-    const name = inbox ? tx("projects.inbox", "未归类") : p.name, desc = inbox ? tx("projects.inboxDesc", "还没有归入任何项目的会话") : p.description || "";
+    const name = inbox ? tx("projects.inbox", "未归类") : p.name;
     return `<div class="proj-page proj-detail">${back}<header class="proj-dhead"><div class="proj-head-l"><h1>${esc(name)}</h1>`
-      + `<p class="proj-sub${desc ? "" : " is-empty"}">${esc(desc || tx("projects.noDesc", "还没有简介"))}</p></div>`
+      + (p?.description ? `<p class="proj-sub">${esc(p.description)}</p>` : "") + `</div>`
       + `<div class="proj-actions">${inbox ? "" : `<button type="button" class="btn" data-proj-edit="${esc(p.id)}">${esc(tx("projects.edit", "编辑项目"))}</button>`}${projLaunchBtn()}</div></header>`
       + `<div class="proj-cols"><section class="proj-sess"><div class="proj-sbar"><h2>${esc(tx("projects.sessions", "会话"))}<span class="proj-count">${all ? all.length : ""}</span></h2>`
       + `<label class="proj-search">${PROJ_SEARCH_SVG}<input id="proj-q" type="search" placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`

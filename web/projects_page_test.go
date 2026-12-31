@@ -184,12 +184,15 @@ const submit = () => form.fire("submit");
   await tick();
   assert.doesNotMatch(body.innerHTML, /stale/);
 
-  // Rows: escaped name/description, empty description hint.
+  // The header counts real projects only. Empty descriptions leave just the name.
   P.loadProjects();
   last().resolve({ projects: [{ id: "a", name: "Alpha", description: "" }, { id: "b<", name: "<i>x</i>", description: "d & e" }] });
   await tick();
   assert.match(body.innerHTML, /data-proj-edit="a"/);
-  assert.match(body.innerHTML, /还没有简介/);
+  assert.match(body.innerHTML, /全部项目 <span class="proj-count">2<\/span>[\s\S]*>会话<[\s\S]*>目录</);
+  assert.match(body.innerHTML, /<b>Alpha<\/b><\/span>/);
+  assert.match(body.innerHTML, /class="proj-nums"><span aria-hidden="true"><\/span><span class="proj-dn is-empty" title="0 个工作目录"/,
+    "before sessions load the directory count stays in its own column");
   assert.match(body.innerHTML, /&lt;i&gt;x&lt;\/i&gt;/);
   assert.doesNotMatch(body.innerHTML, /<i>x/);
   assert.match(body.innerHTML, /d &amp; e/);
@@ -653,6 +656,7 @@ const submit = () => form.fire("submit");
   assert.match(page, /今天[\s\S]*Fix &lt;login&gt;[\s\S]*昨天[\s\S]*Site deploy[\s\S]*更早[\s\S]*Refactor/);
   assert.doesNotMatch(page, /Old notes|<login>/);
   assert.equal(page.match(/class="proj-tag"/g).length, 1, "only the manual session is tagged");
+  assert.match(page, /data-proj-status="confirm"><span class="dot blocked"[^>]*><\/span>待确认/);
   for (const re of [/进行中/, /待确认/, /已完成/, /detached/, /class="eng-codex"/, /2 个 worktree/, /未核验/]) assert.match(page, re);
   // Statuses as the status sidebar draws them (its dot classes).
   for (const re of [/<span class="dot working" aria-hidden="true"><\/span>进行中/, /<span class="dot blocked" aria-hidden="true"><\/span>待确认/, /<span class="dot unread-done" aria-hidden="true"><\/span>已完成/]) assert.match(page, re);

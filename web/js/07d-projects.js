@@ -3,7 +3,9 @@
   // 07e) loads when the page opens and is patched from save answers (no background polling).
   // The overview lists projects plus a virtual "uncategorized" entry; #/projects/<id> is a project page.
   const PROJ_NAME_MAX = 32, PROJ_DESC_MAX = 60, PROJ_PAGE = 100;
-  const PROJ_FOLDER_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>`;
+  const projFolderSVG = (front = "") => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>${front}</svg>`;
+  const PROJ_FOLDER_SVG = projFolderSVG();
+  const PROJ_OPEN_FOLDER_SVG = projFolderSVG('<path class="proj-flap" d="M4 17.8 5.7 11.6Q6 10.5 7 10.5h13q1.2 0 .9 1.5l-1.3 5.1Q19.2 19 17.7 19H5.9Q4 19 4 17.8Z"/>');
   const SESSION_PC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/></svg>';
   const PROJ_BRANCH_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4.5-11 2.5-11 7"/></svg>`;
   const PROJ_CHEV_SVG = `<svg class="proj-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5l5.5 5.5-5.5 5.5"/></svg>`;
@@ -65,7 +67,7 @@
     return err?.message || tx("projects.saveFailed", "保存失败，请重试");
   }
 
-  const projNumHTML = (svg, n, label) => `<span class="proj-dn${n ? "" : " is-empty"}" title="${esc(label)}">${svg}<span aria-hidden="true">${n}</span><span class="visually-hidden">${esc(label)}</span></span>`;
+  const projNumHTML = (n, label) => `<span class="proj-dn${n ? "" : " is-empty"}" title="${esc(label)}"><span aria-hidden="true">${n}</span><span class="visually-hidden">${esc(label)}</span></span>`;
   // Sessions per project id ("" = uncategorized), or null until the sessions land.
   function projCounts() {
     if (!projUI.sessions) return null;
@@ -75,26 +77,27 @@
   }
   const projSessNum = (counts, id) => {
     const n = counts?.get(id) || 0;
-    return counts ? projNumHTML(PROJ_CHAT_SVG, n, tx("projects.sessCount", "{n} 个会话", { n })) : "";
+    // Reserve the session column while its request is pending, without reporting a zero.
+    return counts ? projNumHTML(n, tx("projects.sessCount", "{n} 个会话", { n })) : '<span aria-hidden="true"></span>';
   };
   // Colored by n, the order it was made in, so it keeps its color when another is deleted.
-  const projIco = (p) => `<span class="proj-ico proj-c${(p.n - 1) % 6}">${PROJ_FOLDER_SVG}</span>`;
+  const projIco = (p, svg = PROJ_FOLDER_SVG) => `<span class="proj-ico proj-c${(p.n - 1) % 6}">${svg}</span>`;
   // The row links to the project page; editing stays its own button on the right.
   function projRowHTML(p, counts) {
     const desc = p.description || "", edit = tx("projects.edit", "编辑项目");
     const n = Array.isArray(p.directories) ? p.directories.length : 0;
     return `<div class="proj-item"><a class="proj-row" href="#/projects/${esc(encodeURIComponent(p.id))}">`
-      + projIco(p)
-      + `<span class="proj-nm"><b>${esc(p.name)}</b><small${desc ? "" : ' class="is-empty"'}>${esc(desc || tx("projects.noDesc", "还没有简介"))}</small></span>`
-      + `<span class="proj-nums">${projSessNum(counts, p.id)}${projNumHTML(PROJ_FOLDER_SVG, n, tx("projects.dirCount", "{n} 个工作目录", { n }))}</span></a>`
+      + projIco(p, PROJ_OPEN_FOLDER_SVG)
+      + `<span class="proj-nm"><b>${esc(p.name)}</b>${desc ? `<small>${esc(desc)}</small>` : ""}</span>`
+      + `<span class="proj-nums">${projSessNum(counts, p.id)}${projNumHTML(n, tx("projects.dirCount", "{n} 个工作目录", { n }))}</span></a>`
       + `<button type="button" class="icon-btn proj-edit" data-proj-edit="${esc(p.id)}" title="${esc(edit)}" aria-label="${esc(edit + " · " + p.name)}">${PROJ_EDIT_SVG}</button></div>`;
   }
   // The virtual "uncategorized" entry, always under the projects (also when there are none).
   function projInboxHTML(counts) {
     return `<div class="proj-item"><a class="proj-row" href="#/projects/inbox">`
       + `<span class="proj-ico">${PROJ_INBOX_SVG}</span>`
-      + `<span class="proj-nm"><b>${esc(tx("projects.inbox", "未归类"))}</b><small>${esc(tx("projects.inboxDesc", "还没有归入任何项目的会话"))}</small></span>`
-      + `<span class="proj-nums">${projSessNum(counts, "")}</span></a></div>`;
+      + `<span class="proj-nm"><b>${esc(tx("projects.inbox", "未归类"))}</b><small>${esc(tx("projects.inboxDesc", "暂时没有归属项目的会话"))}</small></span>`
+      + `${projSessNum(counts, "")}${PROJ_CHEV_SVG}</a></div>`;
   }
   function projFocus(id) {
     const body = $("#projects-body");
@@ -105,15 +108,16 @@
   function projOverviewHTML() {
     const list = projUI.list;
     const newBtn = (cls) => `<button type="button" class="btn${cls}" data-proj-new>${esc(tx("projects.newBtn", "＋ 新建项目"))}</button>`;
-    const main = list?.length ? `<div class="proj-list" id="proj-rows"></div>`
+    const main = list?.length ? `<div class="proj-columns"><span>${esc(tx("projects.back", "全部项目"))} <span class="proj-count">${list.length}</span></span>`
+      + `<span class="proj-nums"><span>${esc(tx("projects.sessions", "会话"))}</span><span>${esc(tx("projects.dirColumn", "目录"))}</span></span></div>`
+      + `<div class="proj-list" id="proj-rows"></div>`
       : list ? `<div class="proj-empty"><b>${esc(tx("projects.emptyTitle", "还没有项目"))}</b><p>${esc(tx("projects.emptyDesc", "新建一个项目，给相关的工作起个名字。"))}</p>${newBtn("")}</div>`
       : projUI.err ? `<div class="proj-empty" role="alert"><p>${esc(projUI.err)}</p><button type="button" class="btn" data-proj-retry>${esc(tx("projects.retry", "重试"))}</button></div>`
       : `<p class="proj-note" role="status">${esc(tx("projects.loading", "正在加载…"))}</p>`;
     const sFail = projUI.sErr && !projUI.sessions
       ? `<p class="proj-note" role="alert">${esc(projUI.sErr)} <button type="button" class="btn small" data-proj-sretry>${esc(tx("projects.retry", "重试"))}</button></p>` : "";
-    return `<div class="proj-page"><header class="proj-head"><div class="proj-head-l">`
-      + `<div class="proj-ttl"><h1>${esc(tx("projects.title", "项目"))}</h1><img class="proj-art" src="/calico-nap.svg" alt=""></div>`
-      + `<p class="proj-sub">${esc(tx("projects.subtitle", "按项目整理你的工作"))}</p></div>${newBtn(" primary")}</header>${main}`
+    return `<div class="proj-page"><header class="proj-head"><div class="proj-ttl"><h1>${esc(tx("projects.title", "项目"))}</h1>`
+      + `<img class="proj-art" src="/calico-nap.svg" alt=""></div>${newBtn(" primary")}</header>${main}`
       + (list ? `<div class="proj-list proj-inbox" id="proj-inbox"></div>` + sFail : "") + `</div>`;
   }
   // The overview's rows by project, with their counts (07e projSessPaint does a page's sessions).

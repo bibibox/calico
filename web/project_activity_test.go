@@ -66,6 +66,7 @@ function part(host, open, close) {
   if (!host.html.includes(open)) return null;
   const at = () => { const i = host.html.indexOf(open) + open.length; return [i, host.html.indexOf(close, i)]; };
   return { isConnected: true, contains: () => false, querySelector: (s) => find(host.html, s), querySelectorAll: () => [],
+    get parentElement() { return host.html.indexOf(open) < host.html.indexOf('<section class="plk">') ? "main" : "side"; },
     get innerHTML() { const [i, j] = at(); return host.html.slice(i, j); },
     set innerHTML(v) { const [i, j] = at(); host.html = host.html.slice(0, i) + v + host.html.slice(j); } };
 }
@@ -77,7 +78,16 @@ const dlg = { html: "", open: false, on: {},
   get innerHTML() { return this.html; }, set innerHTML(v) { this.html = v; },
   addEventListener(t, f) { this.on[t] = f; }, showModal() { this.open = true; }, close() { if (!this.open) return; this.open = false; this.on.close(); },
   querySelector(s) { return s === ".sheet-body" ? part(this, '<div class="sheet-body">', "</div><footer") : find(this.html, s); } };
-const $ = (s) => s === ".pa-activity" || s === ".pa-follow" ? body.querySelector(s) : ({ "#projects-body": body, "#proj-commit": dlg }[s] || null);
+// Model the two places a live follow-up section can occupy in the overview.
+function moveFollow(el, before) {
+  const html = '<section class="pa-follow">' + el.innerHTML + '</section>';
+  body.html = body.html.replace(html, "").replace('<section class="' + before + '">', (tag) => html + tag);
+}
+const $ = (s) => s === ".pa-activity" || s === ".pa-follow" ? body.querySelector(s) : ({
+  "#projects-body": body, "#proj-commit": dlg,
+  ".pa-overview section": { parentElement: "main", after: (el) => moveFollow(el, "proj-outputs") },
+  ".pa-dirs": { parentElement: "side", before: (el) => moveFollow(el, "pa-dirs") },
+}[s] || null);
 function target(attr, v) {
   const t = { dataset: { [attr.slice(5).replace(/-(\w)/g, (m, c) => c.toUpperCase())]: v }, closest: (s) => (s.includes("[" + attr + "]") ? t : null) };
   return t;
@@ -113,24 +123,26 @@ projUI.at = "p1";
 renderProjects();
 renderProjects();
 let h = body.html, a = gets("project-activity");
-assert(h.includes('<div class="pa-tabs"><button type="button" data-pa-tab="overview" aria-pressed="true">概览</button><button type="button" data-pa-tab="resources" aria-pressed="false">资料</button><button type="button" data-pa-tab="activity" aria-pressed="false">活动</button></div><div class="pa-overview">'), "tabs");
+assert(h.includes('<div class="pa-tabs"><button type="button" data-pa-tab="overview" aria-pressed="true">概览<span class="pa-line"></span></button><button type="button" data-pa-tab="resources" aria-pressed="false">资料</button><button type="button" data-pa-tab="activity" aria-pressed="false">活动</button></div><div class="pa-overview">'), "tabs");
 assert(h.includes('<div class="proj-page proj-detail proj-home">') && h.includes('<span class="proj-ico proj-c0">') && h.includes('data-proj-edit="p1">项目设置</button>') && h.includes("data-proj-launch")
   && !h.includes("proj-q") && !h.includes("proj-cols") && !h.includes("提交"), "home head; no session list or commits on the overview");
 assert(a.length === 1 && a[0].path === "/api/super/project-activity?project=p1" && a[0].opts.local === true, "one GET to this hub per entry");
 // Overview: the newest session (title, agent, branch-less, time) continues in place; links read-only; directories; follow-ups by live status.
 assert(h.includes('<div class="pa-last"><h3 title="Fix &lt;x&gt;">Fix &lt;x&gt;</h3>') && h.includes("<span>Claude Code</span>") && h.includes(">今天 ") && !h.includes("Old</h3>"), "the latest session");
 assert(h.includes('<section class="plk">links p1 false</section><section class="pa-follow">') && h.includes("没有待确认或出错的会话") && h.includes("/r/app")
-  && h.includes('</div></section><section class="proj-outputs">outputs p1 false</section></div><div><section class="plk">'), "links, follow-ups, directories; the latest outputs under where work stopped");
+  && h.includes('</div></section><section class="proj-outputs">outputs p1 false</section></div><div><section class="plk">'), "empty follow-ups below links; the latest outputs under where work stopped");
 click("data-pa-resume");
 assert(entered.length === 1 && entered[0].session === "s1", "continue opens the latest session");
 // What the session store lists live of s2 now (11a projLive's facts).
 projLiveSet([{ o: { kind: "claude", session: "s2", pane_id: "7" }, st: "confirm", name: "", duty: true, t: 0, sig: "" }], true);
 h = sectionOf("pa-follow");
-assert(h.includes('<li><button type="button" data-pa-follow="0"><span class="dot blocked" role="img" aria-label="待确认"></span><span>Old</span></button></li>') && !h.includes("Fix"), "a session waiting for a reply shows, live");
+assert(body.html.includes('</div></section><section class="pa-follow">' + h + '</section><section class="proj-outputs">'), "a live follow-up moves before the latest outputs");
+assert(h.includes('需要跟进<span class="proj-count">1</span>') && h.includes('<li><button type="button" data-pa-follow="0"><span class="dot blocked" aria-hidden="true"></span><span>Old</span><span class="pa-status" data-proj-status="confirm">待确认</span>') && !h.includes("Fix"), "a session waiting for a reply shows, live, with its visible status");
 click("data-pa-follow", "0");
 assert(entered.length === 2 && entered[1].session === "s2", "a follow-up opens itself");
 projLiveSet([], true);
-assert(sectionOf("pa-follow").includes("没有待确认或出错的会话") && projUI.sessions[1].status === "done", "gone once the status is");
+assert(body.html.includes('links p1 false</section><section class="pa-follow">') && sectionOf("pa-follow").includes("没有待确认或出错的会话")
+  && !sectionOf("pa-follow").includes("proj-count") && projUI.sessions[1].status === "done", "the last follow-up clears and the hint returns below links");
 entered.length = 0;
 click("data-pa-tab", "resources");
 h = body.html;
@@ -145,6 +157,7 @@ projUI.sessions[0].status = "confirm";
 paPaint();
 const f1 = fRows();
 assert(f0.size === 1 && f1.size === 2 && [...f0].every(([k, v]) => f1.get(k) === v) && sectionOf("pa-follow").includes('data-pa-follow="1"><span class="dot error"'), "a follow-up above moves the other as it was");
+assert(sectionOf("pa-follow").includes('需要跟进<span class="proj-count">2</span>') && sectionOf("pa-follow").includes('data-proj-status="error">出错</span>'), "the count and error label track live changes");
 projUI.sessions[0].status = "work";
 projUI.sessions[1].status = "done";
 paPaint();
@@ -172,7 +185,8 @@ assert(h.includes('data-pa-filter="all" aria-pressed="true">全部<span>5</span>
 assert(h.includes("每个仓库只显示最近 50 条提交") && h.includes('<h3 class="proj-day">今天 <span class="proj-count">2</span></h3><div class="pa-time">')
   && h.includes('<h3 class="proj-day">昨天 <span class="proj-count">1</span></h3>') && h.includes('<h3 class="proj-day">更早 <span class="proj-count">2</span></h3>'), "days with counts, the cap said");
 assert(h.includes('<span class="pa-node is-commit"></span>') && h.includes("<span>main</span>") && h.includes("<span>detached</span>") && h.includes('title="Studio · /r/lib">Studio · lib</span>') && h.includes(">mbp · app</span>"), "branches and sources");
-assert(h.includes('data-pa-session="0"') && h.includes("Fix &lt;x&gt;") && h.includes('<span class="dot working" aria-hidden="true"></span>进行中'), "session rows");
+assert(h.includes('data-pa-session="0"') && h.includes("Fix &lt;x&gt;") && h.includes('</small></span><span class="pa-status" data-proj-status="work"><span class="dot working" aria-hidden="true"></span>进行中'), "session rows with a separate status column");
+assert(h.includes('<small>2020</small>1/2</time>'), "an earlier year fits above the month and day");
 click("data-pa-session", "1");
 assert(entered.length === 1 && entered[0].session === "s2", "a listed session opens itself");
 // Timeline rows are keyed too: 07d's full repaint fills the section once, every row as it was; a session joining above

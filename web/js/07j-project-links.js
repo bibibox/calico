@@ -19,7 +19,7 @@
   // Only well-formed http(s) rows ever reach an href.
   const plkParse = (r) => (Array.isArray(r?.links) ? r.links : []).filter((x) => x && typeof x.id === "string" && x.id && typeof x.title === "string" && /^https?:\/\//i.test(x.url));
   const plkBtn = (attr, v) => [...($("#projects-body")?.querySelectorAll?.(`.plk [${attr}]`) || [])].find((b) => b.getAttribute(attr) === v);
-  const PLK_KEYS = ["data-plk-edit", "data-plk-rm", "data-plk-add", "data-plk-retry", "data-pa-tab", "data-po-open", "data-po-pin"];
+  const PLK_KEYS = ["data-plk-menu", "data-plk-add", "data-plk-retry", "data-pa-tab", "data-po-open", "data-po-view", "data-po-pin"];
   const plkKey = (a) => { const n = PLK_KEYS.find((k) => a?.hasAttribute?.(k)); return n ? [n, a.getAttribute(n)] : null; };
 
   // Roughly what a link is, by host and path: a Git repo, a document, a board, or anything else.
@@ -48,6 +48,8 @@
   }
   // 07h paReset(true) (sign-out via 07d resetProjects, leaving the page): drops the list, answers in flight and the dialog.
   function projLinksReset() {
+    const menu = $("#proj-resource-menu");
+    if (menu && isPopoverOpen(menu)) menu.hidePopover();
     plk.seq++;
     plk.gen++;
     plk.dseq++;
@@ -84,15 +86,83 @@
   }
   const plkErrText = (err) => err?.message || tx("projects.saveFailed", "保存失败，请重试");
 
+  // Keep the menu outside the page that session refreshes repaint. Rebind to the same row, never its old position.
+  function projResourceMore(kind, id, name) {
+    const more = tx("projects.more", "更多操作");
+    return `<button type="button" class="icon-btn proj-resource-more" data-${kind}-menu="${esc(id)}" popovertarget="proj-resource-menu" aria-haspopup="menu" title="${esc(more)}" aria-label="${esc(more + " · " + name)}">${PROJ_MORE_SVG}</button>`;
+  }
+  function projResourceDismiss(m, target) {
+    const restore = m.contains(document.activeElement);
+    m.hidePopover();
+    if (restore) target?.focus({ preventScroll: true });
+  }
+  function projResourcePlace(m) {
+    if (!isPopoverOpen(m)) return;
+    if (!m._from.isConnected) {
+      const { plkMenu, poMenu } = m._from.dataset;
+      m._from = plkMenu !== undefined ? plkBtn("data-plk-menu", plkMenu) : poBtn("data-po-menu", poMenu);
+      if (!m._from) return projResourceDismiss(m, plkMenu !== undefined ? plkBtn("data-plk-add", "") : poBtn("data-po-add", ""));
+    }
+    const r = m._from.getBoundingClientRect(), box = $("#projects-body").getBoundingClientRect();
+    if (r.bottom <= box.top || r.top >= box.bottom) projResourceDismiss(m, m._from);
+    else anchorPopover(m, m._from, { anchorRect: r, align: "end", gap: 4, transformOrigin: true, useVisualViewport: true });
+  }
+  function projResourceShow(b, items) {
+    const m = b.popoverTargetElement;
+    if (isPopoverOpen(m)) {
+      if (m._from === b) return;
+      m.hidePopover();
+    }
+    m._from = b;
+    m.setAttribute("aria-label", b.getAttribute("aria-label"));
+    m.innerHTML = items.map(([label], i) => `<button type="button" role="menuitem" value="${i}">${esc(label)}</button>`).join("");
+    const close = (action) => {
+      const from = m._from;
+      m.hidePopover();
+      from.focus({ preventScroll: true });
+      action?.(from);
+    };
+    m.onclick = (e) => {
+      const item = e.target.closest("button");
+      if (item) close(items[item.value][1]);
+    };
+    m.onkeydown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const i = +e.target.value + (e.key === "ArrowDown" ? 1 : -1);
+      m.children[(i + items.length) % items.length].focus();
+    };
+    m.onbeforetoggle = (e) => {
+      if (e.newState !== "open") return;
+      const body = $("#projects-body"), place = () => projResourcePlace(m);
+      const resize = new ResizeObserver(place), paint = new MutationObserver(place);
+      resize.observe(body);
+      paint.observe(body, { childList: true, subtree: true });
+      body.addEventListener("scroll", place);
+      const frame = requestAnimationFrame(() => {
+        place();
+        m.firstElementChild.focus({ preventScroll: true });
+      });
+      m.onbeforetoggle = () => {
+        cancelAnimationFrame(frame);
+        resize.disconnect();
+        paint.disconnect();
+        body.removeEventListener("scroll", place);
+        m._from = m.onclick = m.onkeydown = m.onbeforetoggle = null;
+      };
+    };
+  }
+
   function plkRowHTML(x) {
     const k = plkKind(x.url);
     const a = `<a class="plk-link" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.title + "\n" + x.url)}">`
       + `<span class="plk-ico is-${k}">${plkSvg(PLK_ART[k])}</span><span class="plk-t">${esc(x.title)}</span><span class="plk-go">${plkSvg("M6 18 18 6M7 6h11v11")}</span></a>`;
-    if (!plk.edit) return `<li>${a}</li>`;
-    const e = tx("projects.linkEdit", "编辑链接"), rm = tx("projects.linkRemove", "移除链接");
-    return `<li>${a}<span class="plk-acts">`
-      + `<button type="button" class="icon-btn" data-plk-edit="${esc(x.id)}" title="${esc(e)}" aria-label="${esc(e + " · " + x.title)}">${PROJ_EDIT_SVG}</button>`
-      + `<button type="button" class="icon-btn" data-plk-rm="${esc(x.id)}" title="${esc(rm)}" aria-label="${esc(rm + " · " + x.title)}">${PROJ_X_SVG}</button></span></li>`;
+    return `<li>${a}${plk.edit ? projResourceMore("plk", x.id, x.title) : ""}</li>`;
   }
   function plkInner() {
     const more = tx("projects.linksManage", "管理常用资料");
@@ -188,14 +258,17 @@
   }
 
   $("#projects-body")?.addEventListener("click", (e) => {
-    const b = e.target?.closest?.("[data-plk-add], [data-plk-edit], [data-plk-rm], [data-plk-retry]"), d = b?.dataset;
+    const b = e.target?.closest?.("[data-plk-add], [data-plk-menu], [data-plk-retry]"), d = b?.dataset;
     if (!d) return;
     if (d.plkRetry !== undefined) {
       plk.err = "";
       plkLoad();
       plkPaint();
-    } else if (d.plkRm !== undefined) plkRemove(d.plkRm);
-    else plkOpen(d.plkEdit || "", b);
+    } else if (d.plkMenu !== undefined) projResourceShow(b, [
+      [tx("projects.linkEdit", "编辑链接"), (from) => plkOpen(d.plkMenu, from)],
+      [tx("projects.linkRemove", "移除链接"), () => plkRemove(d.plkMenu)],
+    ]);
+    else plkOpen("", b);
   });
   $("#plk-form")?.addEventListener("submit", (e) => { e.preventDefault(); plkSubmit(); });
   $("#plk-form")?.addEventListener("input", () => { if (!plk.saving) plkSetError(null); });
@@ -212,5 +285,5 @@
     const from = plk.from, id = plk.id;
     plk.dseq++;
     plk.from = null;
-    if (from) (from.isConnected ? from : plkBtn(id ? "data-plk-edit" : "data-plk-add", id || ""))?.focus?.();
+    if (from) (from.isConnected ? from : plkBtn(id ? "data-plk-menu" : "data-plk-add", id || ""))?.focus?.();
   });

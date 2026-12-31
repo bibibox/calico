@@ -11,6 +11,11 @@ import (
 // draft), and another project, leaving or a reset dropping answers in flight.
 func TestProjectLinksBehavior(t *testing.T) {
 	t.Parallel()
+	html, err := rawFS.ReadFile("index.html")
+	if err != nil || !strings.Contains(string(html), `<div class="proj-body" id="projects-body"></div>
+      <div class="proj-owner-menu proj-resource-menu" id="proj-resource-menu" role="menu" popover="auto">`) {
+		t.Fatal("the project resource menu must survive a repaint of #projects-body")
+	}
 	var src strings.Builder
 	for _, name := range []string{"js/07d-projects.js", "js/07h-project-activity.js", "js/07j-project-links.js"} {
 		b, err := rawFS.ReadFile(name)
@@ -20,7 +25,7 @@ func TestProjectLinksBehavior(t *testing.T) {
 		src.Write(b)
 		src.WriteString("\n")
 	}
-	script := "(async () => {\n" + projLinksStubs + src.String() + projLinksChecks +
+	script := "(async () => {\n" + projLinksStubs + projResourceMenuStubs + src.String() + projLinksChecks +
 		"\n})().then(() => process.stdout.write(\"ok\"), (e) => { process.stdout.write(\"FAIL \" + (e && e.stack || e)); process.exitCode = 1; });\n"
 	out, err := runNodeScriptOutput(t, "", script)
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "ok") {
@@ -28,7 +33,31 @@ func TestProjectLinksBehavior(t *testing.T) {
 	}
 }
 
+// Exercise both kinds of row through the shared menu, including a repaint before choosing.
+const projResourceMenuStubs = `
+const isPopoverOpen = m => m.open, anchorPopover = (m, b) => { m.anchor = b; };
+function resourceChoice(key, id, label) {
+  const menu = { setAttribute() {}, hidePopover() { this.open = false; } };
+  const trigger = { dataset: { [key + "Menu"]: id }, popoverTargetElement: menu, getAttribute() { return id; },
+    closest: (s) => s.includes("[data-" + key + "-menu]") ? trigger : null };
+  for (const f of body.on.click) f({ target: trigger });
+  menu.open = true;
+  const row = { ...trigger, isConnected: true, getBoundingClientRect: () => ({ top: 10, bottom: 50 }), focus() { this.focused = true; } };
+  const query = body.querySelectorAll;
+  body.getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+  body.querySelectorAll = () => [{ getAttribute: () => "other" }, row];
+  projResourcePlace(menu);
+  body.querySelectorAll = query;
+  assert(menu.anchor === row && menu.open, "repaint reanchors to the same record");
+  const item = [...menu.innerHTML.matchAll(/role="menuitem" value="(\d+)">([^<]+)<\/button>/g)].find((x) => x[2] === label);
+  assert(item, key + " menu offers " + label);
+  menu.onclick({ target: { closest: () => ({ value: item[1] }) } });
+  assert(!menu.open && row.focused, "the choice dismisses its menu and focuses the current row");
+}
+`
+
 const projLinksStubs = `
+const PROJ_MORE_SVG = "<svg></svg>";
 const assert = (c, m) => { if (!c) throw new Error("FAIL: " + m); };
 const inlineDirPick = () => null;
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -89,8 +118,8 @@ assert(plkKind("https://code.example.org/a/b") === "repo" && plkKind("https://x.
 
 show(P1, true);
 h = block();
-assert(h.includes('<button type="button" class="btn small" data-plk-add>添加链接</button></div>') && h.includes('data-plk-edit="a" title="编辑链接" aria-label="编辑链接 · Repo &lt;b&gt;"')
-  && h.includes('data-plk-rm="a"') && gets().length === 1, "resources page: add, edit, remove; nothing asked again");
+assert(h.includes('<button type="button" class="btn small" data-plk-add>添加链接</button></div>') && h.includes('data-plk-menu="a" popovertarget="proj-resource-menu" aria-haspopup="menu" title="更多操作" aria-label="更多操作 · Repo &lt;b&gt;"')
+  && gets().length === 1, "resources page: add, edit, remove; nothing asked again");
 
 click("data-plk-add");
 assert(dlg.open && $("#plk-title").textContent === "添加链接" && name.value === "" && focused === name, "add dialog");
@@ -115,7 +144,7 @@ posts()[1].res({ links: two });
 await tick();
 assert(!dlg.open && block().includes(">Wiki</span>") && !block().includes("Spec") && gets().length === 1, "the answer replaces the list in place");
 
-click("data-plk-edit", "w");
+resourceChoice("plk", "w", "编辑链接");
 assert(dlg.open && $("#plk-title").textContent === "编辑链接" && name.value === "Wiki" && url.value === "https://wiki.example.com/x", "edit fills the draft");
 name.value = "Team wiki";
 submit();
@@ -125,18 +154,18 @@ await tick();
 assert(!dlg.open && block().includes(">Team wiki</span>"), "edited");
 
 okConfirm = false;
-click("data-plk-rm", "a");
+resourceChoice("plk", "a", "移除链接");
 await tick();
 okConfirm = true;
-click("data-plk-rm", "a");
+resourceChoice("plk", "a", "移除链接");
 await tick();
-click("data-plk-rm", "w");
+resourceChoice("plk", "w", "移除链接");
 await tick();
 assert(posts().length === 4 && JSON.stringify(posts()[3].opts.body) === '{"id":"a","remove":true}', "declined removal asks nothing; one write at a time");
 posts()[3].rej(new Error("down"));
 await tick();
 assert(toasts.at(-1) === "移除失败：down" && block().includes(">Repo</span>"), "a failed removal says so and keeps the row");
-click("data-plk-rm", "a");
+resourceChoice("plk", "a", "移除链接");
 await tick();
 posts()[4].res({ links: [] });
 await tick();
@@ -183,7 +212,7 @@ gets().at(-1).res({ links: two });
 await tick();
 const sent = posts().length;
 asking = () => { projUI.at = "p2"; location.hash = "#/projects/p2"; show(P2, true); };
-click("data-plk-rm", "a");
+resourceChoice("plk", "a", "移除链接");
 await tick();
 assert(posts().length === sent, "another project by then: nothing removed");
 `

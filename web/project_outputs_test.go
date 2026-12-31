@@ -23,7 +23,7 @@ func TestProjectOutputsBehavior(t *testing.T) {
 		src.Write(b)
 		src.WriteString("\n")
 	}
-	script := "(async () => {\n" + projOutputsStubs + src.String() + projOutputsChecks +
+	script := "(async () => {\n" + projOutputsStubs + projResourceMenuStubs + src.String() + projOutputsChecks +
 		"\n})().then(() => process.stdout.write(\"ok\"), (e) => { process.stdout.write(\"FAIL \" + (e && e.stack || e)); process.exitCode = 1; });\n"
 	out, err := runNodeScriptOutput(t, "", script)
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), "ok") {
@@ -130,13 +130,13 @@ calls.find((c) => c.path.endsWith("/links")).res({ links: [] });
 gets()[0].res({ artifacts: rows });
 await tick();
 let h = sec("proj-outputs");
-assert((h.match(/class="po-row"/g) || []).length === 3 && h.indexOf('data-po-view="a1"') < h.indexOf('data-po-view="a2"') && h.indexOf('data-po-view="a2"') < h.indexOf('data-po-view="a3"') && !h.includes("Chart") && !h.includes("data-po-rm"), "the latest three, newest first, nothing removable");
+assert((h.match(/class="po-row"/g) || []).length === 3 && h.indexOf('data-po-view="a1"') < h.indexOf('data-po-view="a2"') && h.indexOf('data-po-view="a2"') < h.indexOf('data-po-view="a3"') && !h.includes("Chart") && !h.includes("data-po-menu"), "the latest three, newest first, nothing removable");
 assert(h.includes('data-pa-tab="resources">全部资料'), "the way to all resources");
 assert(h.includes('<span class="plk-ico is-web"><svg') && h.includes('<span class="po-ext">HTML</span>')
   && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="a1" aria-haspopup="dialog" title="Report &lt;b&gt;\nHub · /r/app/out/report.html">Report &lt;b&gt;</button></div>'), "a file: kind, extension, escaped title, where it is");
 assert(h.includes('<span class="po-where">Hub</span><span class="po-sep" aria-hidden="true">·</span><button type="button" class="po-src" data-po-src="a1" title="回到原会话">Draft &lt;x&gt;</button>') && h.includes(">今天 "), "the source session and the time");
 assert(h.includes('<span class="po-where">Studio</span><span class="po-sep" aria-hidden="true">·</span><span class="mono" title="/Users/me/Desktop/report.html">/Users/me/Desktop/report.html</span>') && h.includes('data-po-src="a2" title="回到原会话">新会话</button>'), "another computer; a shared name shows its path");
-assert(h.includes('<button type="button" class="po-t" data-po-view="a3" aria-haspopup="dialog" title="Preview\nhttps://example.com/p?a=1&amp;b=&lt;2&gt;">Preview</button></div>') && !h.includes("po-vers") && h.includes('<span class="po-where">example.com</span><span class="po-sep" aria-hidden="true">·</span><span>手动添加</span>')
+assert(h.includes('<button type="button" class="po-t" data-po-view="a3" aria-haspopup="dialog" title="Preview\nhttps://example.com/p?a=1&amp;b=&lt;2&gt;">Preview</button></div>') && !h.includes("po-vers") && h.includes('<span class="po-where" title="https://example.com/p?a=1&amp;b=&lt;2&gt;">https://example.com/p?a=1&amp;b=&lt;2&gt;</span><time')
   && h.includes('class="icon-btn po-pin is-on" data-po-pin="a3" aria-pressed="true" title="取消固定" aria-label="固定到常用 · Preview"'), "an address added by hand, pinned");
 assert(!body.html.includes("x1") && !body.html.includes("x2.example") && !body.html.includes("javascript") && !body.html.includes("/dup"), "only well-formed rows, once each");
 h = sec("plk");
@@ -168,19 +168,21 @@ assert(sec("plk").includes('data-po-open="a1"') && sec("proj-outputs").includes(
 click("data-pa-tab", "resources");
 h = sec("proj-outputs");
 assert(h.startsWith('<div class="sh"><h2>全部产物</h2><span class="po-acts"><button type="button" class="pa-shlink" data-po-removed>已移除</button><button type="button" class="btn small" data-po-refresh>刷新</button><button type="button" class="btn small" data-po-add aria-haspopup="dialog">添加产物</button></span></div>')
-  && (h.match(/class="po-row"/g) || []).length === 5 && h.includes('data-po-rm="a5" title="移除记录" aria-label="移除记录 · Chart"') && h.includes('<span class="plk-ico is-pic"><svg') && h.includes(">PNG<") && h.includes(">2020/1/2</time>"), "resources: all rows");
+  && (h.match(/class="po-row"/g) || []).length === 5 && h.includes('data-po-menu="a5" popovertarget="proj-resource-menu" aria-haspopup="menu" title="更多操作" aria-label="更多操作 · Chart"') && h.includes('<span class="plk-ico is-pic"><svg') && h.includes(">PNG<") && h.includes(">2020/1/2</time>"), "resources: all rows");
 assert(sec("plk").includes('<span class="plk-acts"><button type="button" class="icon-btn po-pin is-on" data-po-pin="a3"'), "unpin in the editable 常用");
+resourceChoice("po", "a1", "回到原会话");
+assert(entered.length === 2 && entered[1].session === "019a-full-session-id", "the menu opens this output's source");
 okConfirm = false;
-click("data-po-rm", "a5");
+resourceChoice("po", "a5", "移除记录");
 await tick();
 assert(posts().length === 2 && asked === "从项目资料中移除「Chart」？只移除这条记录，不会删除原文件。", "declined removal asks nothing");
 okConfirm = true;
 asking = () => { po.gen++; }; // another project's list by then
-click("data-po-rm", "a5");
+resourceChoice("po", "a5", "移除记录");
 await tick();
 assert(posts().length === 2, "not removed from another project");
 asking = () => {};
-click("data-po-rm", "a5");
+resourceChoice("po", "a5", "移除记录");
 await tick();
 assert(JSON.stringify(posts()[2].opts.body) === '{"id":"a5","remove":true}', "removal sends the id only");
 posts()[2].res({ artifacts: rows.slice(0, 4), removed: [rows[4], { id: "a1" }] });
@@ -199,7 +201,7 @@ t.o.action.run();
 assert(JSON.stringify(posts()[4].opts.body) === '{"id":"a5","restore":true}', "retry restores the same");
 posts()[4].res({ artifacts: rows.slice(0, 5), removed: [] });
 await tick();
-assert(sec("proj-outputs").includes('data-po-rm="a5"') && sec("proj-outputs").includes("data-po-removed>已移除</button>"), "undone");
+assert(sec("proj-outputs").includes('data-po-menu="a5"') && sec("proj-outputs").includes("data-po-removed>已移除</button>"), "undone");
 
 // Refresh: asks again; a failure keeps what was read and offers retry.
 click("data-po-refresh");
@@ -220,7 +222,7 @@ click("data-po-removed");
 h = sec("proj-outputs");
 assert(h.startsWith('<div class="sh"><h2>已移除的产物</h2><span class="po-acts"><button type="button" class="pa-shlink" data-po-back>返回全部产物</button><button type="button" class="btn small" data-po-refresh>刷新</button></span></div>')
   && (h.match(/class="po-row"/g) || []).length === 2 && h.includes('<span class="po-where">gone-mac · 离线</span>') && h.includes('data-po-src="a2" title="回到原会话">新会话</button>') && h.includes(">今天 ")
-  && h.includes('<button type="button" class="btn small" data-po-restore="a4" aria-label="恢复 · report.html">恢复</button>') && !h.includes("data-po-pin") && !h.includes("data-po-rm") && !h.includes("data-po-add"), "the removed rows, restorable only");
+  && h.includes('<button type="button" class="btn small" data-po-restore="a4" aria-label="恢复 · report.html">恢复</button>') && !h.includes("data-po-pin") && !h.includes("data-po-menu") && !h.includes("data-po-add"), "the removed rows, restorable only");
 click("data-po-src", "a2");
 assert(entered.at(-1).session === "s2", "a removed row leads back to its session");
 click("data-po-restore", "a4");
@@ -239,7 +241,7 @@ posts()[6].res({ artifacts: rows.slice(0, 5), removed: [] });
 await tick();
 assert(sec("proj-outputs").includes('data-po-back>返回全部产物</button>') && sec("proj-outputs").includes('<p class="pa-hint">没有已移除的产物'), "nothing removed: said, with the way back");
 click("data-po-back");
-assert(sec("proj-outputs").includes("<h2>全部产物</h2>") && sec("proj-outputs").includes('data-po-rm="a2"'), "back to all outputs");
+assert(sec("proj-outputs").includes("<h2>全部产物</h2>") && sec("proj-outputs").includes('data-po-menu="a2"'), "back to all outputs");
 
 // Add by hand: checked before asking; a file goes with its computer, an address alone; failures keep the draft.
 click("data-po-add");
@@ -350,8 +352,8 @@ gets().at(-1).res({ artifacts: vrows });
 await tick();
 h = sec("proj-outputs");
 assert((h.match(/class="po-row"/g) || []).length === 5 && !h.includes('data-po-view="v1"') && !h.includes('data-po-view="d1"') && !h.includes('data-po-vers="u1"')
-  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="v2" aria-haspopup="dialog" title="site-v2.html\nHub · /r/app/out/site-v2.html">site-v2.html</button><button type="button" class="po-vers" data-po-vers="v2" aria-haspopup="dialog" aria-label="2 个版本 · site-v2.html">2 个版本</button></div>')
-  && h.includes('aria-label="固定到常用 · site-v2.html · 第 2 版"') && h.includes('data-po-rm="v2" title="移除记录" aria-label="移除记录 · site-v2.html · 第 2 版"'), "one line per group, its newest, its count");
+  && h.includes('<div class="po-head"><button type="button" class="po-t" data-po-view="v2" aria-haspopup="dialog" title="site-v2.html\nHub · /r/app/out/site-v2.html">site-v2.html</button><button type="button" class="po-vers" data-po-vers="v2" aria-haspopup="dialog" aria-label="2 个版本 · site-v2.html">2 版</button></div>')
+  && h.includes('aria-label="固定到常用 · site-v2.html · 第 2 版"') && h.includes('data-po-menu="v2" popovertarget="proj-resource-menu" aria-haspopup="menu" title="更多操作" aria-label="更多操作 · site-v2.html · 第 2 版"'), "one line per group, its newest, its count");
 click("data-pa-tab", "overview");
 h = sec("proj-outputs");
 assert((h.match(/class="po-row"/g) || []).length === 3 && h.includes('data-po-vers="d2"') && h.includes('data-po-view="u1"') && !h.includes('data-po-view="i1"'), "the overview: the latest three groups");
