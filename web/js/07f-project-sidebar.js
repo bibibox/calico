@@ -40,21 +40,22 @@
     return rows;
   }
 
-  function projSideSyncSource(f) {
+  function projSideSyncSource(f, draw = true) {
     const extras = projSideExtras(f), pins = state.session_pins || [];
     const sig = JSON.stringify([pins, extras.map((s) => [s.sideHref, s.pinKey, s.status, s.phase, s.title, s.sideDuty, s.sideTime, s.source.sent_at, s.source.off_at])]);
     if (projSide.extraSig === sig) return;
     projSide.extraSig = sig;
     projSide.extras = extras;
     projSide.pins = pins;
-    projSideDraw();
+    if (draw) projSideDraw();
+    return true;
   }
 
   function projSideGroups(st) {
     const grouped = projSide.grouped && projSide.scope === null, focused = !!(st.q.trim() || st.f);
     const names = new Map((projUI.list || []).map((p) => [p.id, p.name]));
     const words = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean), ms = words.length && projMachines();
-    const m = new Map(), pins = [], D = projDuty, ended = D.ready && getHistIndex().bySid;
+    const m = new Map(), pins = [], D = projDuty;
     const pinOrder = new Map(projSide.pins.map((p, i) => [p.join("\n"), i]));
     const counts = Object.fromEntries(PROJ_SIDE_STS.map((f) => [f, 0]));
     const include = (s, archived) => {
@@ -86,18 +87,11 @@
       if (!m.has(key)) m.set(key, { on: [], off: [], x: new Map() });
       const g = m.get(key);
       if (live) { g.on.push(s); if (o) g.x.set(s, o); }
-      else {
-        g.off.push(s);
-        g.x.set(s, s.sideTime || (s.talked && toValidTs(s.updated)) || D.off.get(k) || toValidTs(ended && ended.get(sidOf(s))?.ended) || toValidTs(s.updated));
-      }
+      else g.off.push(s);
     };
     for (const s of projUI.sessions || []) include(s, false);
     for (const s of projSide.extras) if (s.source.hub || !projRowOf(s.source)) include(s, false);
     for (const s of projUI.archived) include(s, true);
-    if (D.ready) for (const g of m.values()) {
-      g.on.sort((a, b) => compareLiveSession(g.x.get(a), g.x.get(b)));
-      g.off.sort((a, b) => g.x.get(b) - g.x.get(a));
-    }
     projSide.counts = counts;
     return { m, pins: pins.filter(Boolean), grouped, focused, counts };
   }
@@ -170,9 +164,18 @@
         if (current) push(current);
         return list.length - limit - Number(!!current);
       };
+      if (projDuty.ready) g.on.sort((a, b) => compareLiveSession(g.x.get(a), g.x.get(b)));
       let rest = draw(g.on, projDuty.ready ? Infinity : page);
       if (history) rows.push(["_d", `<button type="button" class="ps-all ps-offt" ${projSideAct("d", historyId)} aria-expanded="${expanded}">${DUTY_MOON}${esc(tx("side.recent", "下班喵"))} ${g.off.length} ${PROJ_CHEV_SVG}</button>`]);
-      if (!history || expanded) rest += draw(g.off, page);
+      // A collapsed history needs its count and status only, never its order.
+      if (g.off.length && (!history || expanded)) {
+        const ended = projDuty.ready && getHistIndex().bySid;
+        for (const s of g.off) {
+          g.x.set(s, s.sideTime || (s.talked && toValidTs(s.updated)) || projDuty.off.get(projSideKey(s)) || toValidTs(ended && ended.get(sidOf(s))?.ended) || toValidTs(s.updated));
+        }
+        if (projDuty.ready) g.off.sort((a, b) => g.x.get(b) - g.x.get(a));
+        rest += draw(g.off, page);
+      }
       if (rest) rows.push(["_e", `<button type="button" class="ps-all" ${projSideAct("e", id)}>${esc(tx("side.liveMore", "展开其余 {n} 个", { n: rest }))} ${PROJ_CHEV_SVG}</button>`]);
       if (!rows.length) rows.push(["_n", `<span class="ps-note">${esc(tx("projects.sideEmpty", "暂无会话"))}</span>`]);
     }

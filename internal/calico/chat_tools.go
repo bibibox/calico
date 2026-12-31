@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	logjson "github.com/segmentio/encoding/json"
 )
 
 func thoughtSummary(text string) string {
@@ -1049,7 +1051,7 @@ func (t *transcript) codexFileChange(raw json.RawMessage, tsMs int64) bool {
 			MovePath    string `json:"move_path"`
 		} `json:"changes"`
 	}
-	if json.Unmarshal(raw, &it) != nil || it.Type != "FileChange" || it.Status != "completed" || len(it.Changes) == 0 {
+	if logjson.Unmarshal(raw, &it) != nil || it.Type != "FileChange" || it.Status != "completed" || len(it.Changes) == 0 {
 		return false
 	}
 	if m := t.tools[it.ID]; m != nil && m.DiffStat != nil {

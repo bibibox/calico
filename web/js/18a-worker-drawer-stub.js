@@ -37,6 +37,7 @@
         syncEarlierRow(el, "none");
       }
       const card = sessCardOf(el);
+      for (const url of card?.ovCache?.keys() || []) if (via(url)) card.ovCache.delete(url);
       if (card && via(card.ovURL)) clearSessCard(card);
       if (el._workSteps && el._workURL && via(el._workURL({ block: "" }))) el._workSteps = new Map();
     }

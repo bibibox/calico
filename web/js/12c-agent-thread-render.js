@@ -2285,7 +2285,7 @@
     const sessCard = sessCardOf(el);
     if (sessCard) {
       setSessCardRaw(sessCard, false);
-      renderSessOverview(sessCard);
+      renderSessOverview(sessCard, msgs);
       pokeSessOverview(sessCard);
       syncSessTurnCurSoon(sessCard); // once this draw is on screen
     }

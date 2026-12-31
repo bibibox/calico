@@ -90,7 +90,11 @@ const projDirInfo = async (m, p) => dirInfo[p] || { status: "plain", path: p };
 const loadProjects = async () => {};
 const catalogs = { claude: { models: [{ id: "opus" }, { id: "sonnet" }], efforts: ["low", "high"] }, codex: { models: [{ id: "gpt" }, { id: "gpt-6-mini" }], efforts: ["low", "medium"] }, agy: { models: [], efforts: [] } };
 let catalogGate = null; // a slow computer's catalog: resolve it to land
-const modelsFor = async (k) => { await catalogGate?.p; return catalogs[k] || { models: [], efforts: [] }; };
+const modelsFor = async (k, machine, { localInfo } = {}) => {
+  if (!machine && localInfo?.kind === k) return localInfo;
+  await catalogGate?.p;
+  return catalogs[k] || { models: [], efforts: [] };
+};
 let effortsFor = (info) => info?.efforts || [];
 const launchModelChoices = (info) => [{ id: "", name: "默认" }, ...(info.models || []).map((m) => ({ id: m.id, name: m.id, sub: "" }))];
 let launchEffortOptions = (info) => ({ effs: info?.efforts || [], html: (info?.efforts || []).join(",") });
@@ -242,11 +246,17 @@ const enter = async () => { location.hash = "#/new"; view = "new"; ncSyncScope()
 
 const projLaunchChecks = `
 // ＋: a blank chat at once, nothing started, on the agent last sent to, with its last model and effort and its own mode.
+prefsReply.info = { kind: "claude", ...catalogs.claude };
+catalogGate = deferred();
 projLaunchOpen();
 assert(location.hash === "#/new" && !starts() && !pluginLoads.length, "a blank chat, nothing started, no other catalog asked for");
 await enter();
 assert(!$("#nc-main").cls.has("is-empty") && focused === "nc-input" && $("#nc-input").want() && bound.opts.scope() === nc.key && bound.machine() === "", "cursor in the box, files go to its computer");
 assert(picks() === "|claude|opus|high|" && $("#nc-input").placeholder === "给 Claude Code 发第一条消息", "the last agent, model and effort");
+assert(calls.api.filter((c) => c.path.startsWith("/api/super/launch-perm?")).length === 1, "the model catalog arriving does not restart the permission read");
+delete prefsReply.info;
+catalogGate.resolve();
+catalogGate = null;
 assert($("#nc-run").innerHTML.includes("<g>claude</g>") && $("#nc-run").innerHTML.includes('<span class="pt">opus</span></span>') && !$("#nc-run").disabled, "agent and model as one button");
 assert(!$("#nc-effort").hidden && !$("#nc-effort").disabled && $("#nc-effort").value === "high" && $("#nc-effort").innerHTML === "low,high", "its effort beside it");
 assert(!$("#nc-perm").hidden && $("#nc-perm").value === "" && $("#nc-perm").innerHTML.includes('value="bypassPermissions"'), "modes offered, the agent's own first");
@@ -766,21 +776,25 @@ await tick();
 assert(ncDraft().kind === "codex" && $("#nc-input").value === "等 Agent", "it found the last one used");
 // The same, on a computer that was off when it opened: what that one starts with is asked for too, and an open folder
 // picker does not stay on this one's folders.
-projLaunchReset();
-state.machines[0].agents = [];
-projMachines = () => allMachines().slice(0, 1);
-delete prefsReply.actions.studio;
-await at(null, "");
-while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
-$("#nc-input").value = "等 Studio";
-projMachines = allMachines;
-prefsReply.actions.studio = lateActions;
-let shutDirs = 0;
-$("#nc-cwd")._dir = { close: () => shutDirs++ };
-projUI.onRepaint();
-while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
-delete $("#nc-cwd")._dir;
-assert(picks() === "studio|codex|||" && ncDraft().acts.model && shutDirs === 1, "there, with its own choices");
+for (const duringLookup of [false, true]) {
+  projLaunchReset();
+  state.machines[0].agents = [];
+  projMachines = () => allMachines().slice(0, 1);
+  delete prefsReply.actions.studio;
+  await at(null, "");
+  if (duringLookup) assert(!ncDraft().inited, "the local plugin lookup is still pending");
+  else while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+  $("#nc-input").value = "等 Studio";
+  projMachines = allMachines;
+  prefsReply.actions.studio = lateActions;
+  let shutDirs = 0;
+  $("#nc-cwd")._dir = { close: () => shutDirs++ };
+  projUI.onRepaint();
+  while (!ncDraft().inited) { pluginLoads.at(-1).res(); await tick(); }
+  delete $("#nc-cwd")._dir;
+  assert(picks() === "studio|codex|||" && ncDraft().acts.model && shutDirs === 1, "there, with its own choices");
+  assert($("#nc-input").value === "等 Studio", "the new computer keeps the draft");
+}
 state.machines[0].agents = agents0;
 
 // A quote brought along (projLaunchOpen(true, project, { text, machine })): refused with nothing opened while

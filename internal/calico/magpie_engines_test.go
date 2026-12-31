@@ -70,7 +70,7 @@ func TestMagpieEngines(t *testing.T) {
 	magpiePair(t, s)
 	ctx := context.Background()
 
-	_, engines := s.magpieCatalogs(ctx)
+	engines := s.magpieEngines(ctx)
 	if len(engines) != 1 || engines[0].id != "claude-"+devboxSrc || engines[0].label != "Claude Code · Devbox" {
 		t.Fatalf("engines %+v", engines)
 	}
@@ -86,8 +86,11 @@ func TestMagpieEngines(t *testing.T) {
 	again := pair[0]
 	again.id, again.key, again.claudeGateway = "codex-1111111111", "codex-key", false
 	qm.magpieList = func() []magpieSource { return append(slices.Clone(pair), again) }
-	if _, engines = s.magpieCatalogs(ctx); len(engines) != 1 || engines[0].id != "claude-"+devboxSrc {
+	if engines = s.magpieEngines(ctx); len(engines) != 1 || engines[0].id != "claude-"+devboxSrc {
 		t.Fatalf("own Magpie by another key: %+v", engines)
+	}
+	if len(qm.catalogs) != 1 || qm.catalogs[devboxSrc] == nil {
+		t.Fatal("listing engines probed Claude Code's own gateway")
 	}
 	claude := &ModelInfo{Kind: "claude"}
 	s.claudeModels(ctx, claude)

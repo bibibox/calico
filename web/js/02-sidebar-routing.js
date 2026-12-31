@@ -329,7 +329,7 @@
     if (!opts.skipBadge) syncNavPendingBadge(opts.allEntries || null);
     syncAnimPowerState();
     if (typeof syncSplitRow === "function") syncSplitRow();
-    return foundTarget;
+    return foundTarget || !!$(".side-full .ps-kid.is-current");
   }
   // ───────────────────────────── quick hub switcher
   let _hubSwitchSig = "", _hubSwitchPopTrigger = null, _hubSwitchPendingClose = null, _hubSwitchInFlight = null, _hubSwitchGen = 0;
@@ -666,15 +666,12 @@
 
   function renderSide() {
     sideRenderedOnce = true;
-    const allEntries = chatEntries();
-    const wtMap = computeWorkerThreadMap(null, allEntries);
-    // Plan A: blocked rows pin to top of #live-list inside renderSessions().
 
     const machines = (state.machines || [{ id: "", name: tx("common.localMachine", "本机"), local: true, online: state.ok }]);
     const multi = machines.length > 1;
 
-    renderSessions(wtMap, allEntries);
-    patchKeyedList($("#shells"), (state.shells || []).map((s) => itemSpec(s, wtMap, allEntries)), 1);
+    renderSessions({ sync: false });
+    patchKeyedList($("#shells"), (state.shells || []).map((s) => itemSpec(s)), 1);
     setText($("#shell-count"), (state.shells || []).length || "");
     projSideShells();
 
@@ -709,7 +706,7 @@
     setText($("#nav-calico-sub"), navStText);
     const dotCls = "dot " + (outage ? outage.dot : calicoDot(r.status));
     if ($("#nav-calico-dot").className !== dotCls) $("#nav-calico-dot").className = dotCls;
-    syncNavPendingBadge(allEntries);
+    syncNavPendingBadge();
     if (typeof renderSidePluginPages === "function") renderSidePluginPages();
     if (typeof renderHubSwitcher === "function") renderHubSwitcher();
     syncSideActive({ skipBadge: true });

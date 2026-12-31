@@ -821,6 +821,19 @@ type modelMark struct {
 	info *ModelInfo
 }
 
+func (m modelMark) fresh() *ModelInfo {
+	if m.info != nil && len(m.info.Models) > 0 && time.Since(m.at) <= modelCacheTTL {
+		return m.info
+	}
+	return nil
+}
+
+func cachedModelInfo(kind string) *ModelInfo {
+	modelCache.Lock()
+	defer modelCache.Unlock()
+	return modelCache.m[kind].fresh()
+}
+
 // cachedPluginModelWindow reads per-model or catalog-level context window
 // metadata from the in-memory modelCache for spec without running subprocesses.
 func cachedPluginModelWindow(spec *AgentPluginSpec, modelID string) contextWindowSpec {
@@ -886,6 +899,37 @@ func (s *Server) probeModels(ctx context.Context, kind string, plugin *AgentPlug
 	return info
 }
 
+func (s *Server) withModelDefaults(kind string, info *ModelInfo, plugin *AgentPluginSpec) *ModelInfo {
+	if info == nil {
+		return info
+	}
+	if plugin != nil && !plugin.supportsEffort() {
+		if info.DefaultEffort == "" && len(info.Efforts) == 0 {
+			return info
+		}
+		cp := *info
+		cp.DefaultEffort = ""
+		cp.Efforts = []string{}
+		return &cp
+	}
+	configured := s.engineDefaultEfforts()
+	if len(configured) == 0 {
+		return info
+	}
+	def := ""
+	if plugin != nil {
+		def = resolvePluginEffort(kind, info.Default, "", plugin.supportsEffort(), info.DefaultEffort, configured)
+	} else {
+		def = defaultEngineEffort(kind, info.Default, configured)
+	}
+	if def != "" {
+		cp := *info
+		cp.DefaultEffort = def
+		return &cp
+	}
+	return info
+}
+
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("kind")
 	if q == "agy" { // the web app's short name
@@ -911,51 +955,10 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	}
 	refresh := r.URL.Query().Get("refresh") != ""
 
-	applyConfiguredDefaultEffort := func(info *ModelInfo) *ModelInfo {
-		if info == nil {
-			return info
-		}
-		if plugin != nil && !plugin.supportsEffort() {
-			if info.DefaultEffort == "" && len(info.Efforts) == 0 {
-				return info
-			}
-			cp := *info
-			cp.DefaultEffort = ""
-			cp.Efforts = []string{}
-			return &cp
-		}
-		if s.sup == nil {
-			return info
-		}
-		s.sup.mu.Lock()
-		var configured map[string]string
-		if s.sup.st != nil {
-			configured = cloneStringMap(s.sup.st.Settings.EngineDefaultEfforts)
-		}
-		s.sup.mu.Unlock()
-		if len(configured) == 0 {
-			return info
-		}
-		def := ""
-		if plugin != nil {
-			def = resolvePluginEffort(kind, info.Default, "", plugin.supportsEffort(), info.DefaultEffort, configured)
-		} else {
-			def = defaultEngineEffort(kind, info.Default, configured)
-		}
-		if def != "" {
-			cp := *info
-			cp.DefaultEffort = def
-			return &cp
-		}
-		return info
-	}
-
 	modelCache.Lock()
-	mk := modelCache.m[cacheKey]
-	if !refresh && mk.info != nil && len(mk.info.Models) > 0 && time.Since(mk.at) <= modelCacheTTL {
-		info := mk.info
+	if info := modelCache.m[cacheKey].fresh(); !refresh && info != nil {
 		modelCache.Unlock()
-		writeJSON(w, 200, applyConfiguredDefaultEffort(info))
+		writeJSON(w, 200, s.withModelDefaults(kind, info, plugin))
 		return
 	}
 	fl := modelCache.inflight[cacheKey]
@@ -994,7 +997,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 
 	select {
 	case <-fl.done:
-		writeJSON(w, 200, applyConfiguredDefaultEffort(fl.info))
+		writeJSON(w, 200, s.withModelDefaults(kind, fl.info, plugin))
 	case <-r.Context().Done():
 		// Caller disconnected; let the detached singleflight probe finish and
 		// warm modelCache for the next caller instead of aborting it mid-flight.
@@ -1077,9 +1080,10 @@ func (s *Server) claudeModels(ctx context.Context, info *ModelInfo) {
 		add(o)
 	}
 	// The Magpie Claude Code reaches lists its models itself (another Magpie is an engine of its own).
-	own, _ := s.magpieCatalogs(ctx)
-	for _, m := range own {
-		add(m.opt)
+	for _, list := range s.magpieCatalogs(ctx, true) {
+		for _, m := range list.models {
+			add(m.opt)
+		}
 	}
 	add(ModelOpt{ID: cfg.Model})
 }
@@ -1087,11 +1091,8 @@ func (s *Server) claudeModels(ctx context.Context, info *ModelInfo) {
 // Reuse the local picker's catalog. Do not start another app-server or wait
 // for a model refresh on the path of a title or next-line prediction.
 func codexLightModel() string {
-	modelCache.Lock()
-	mark := modelCache.m["codex"]
-	modelCache.Unlock()
-	if mark.info != nil && time.Since(mark.at) <= modelCacheTTL {
-		for _, m := range mark.info.Models {
+	if info := cachedModelInfo("codex"); info != nil {
+		for _, m := range info.Models {
 			if m.ID == "gpt-6-luna" && (m.Efforts == nil || slices.Contains(m.Efforts, "low")) {
 				return m.ID
 			}

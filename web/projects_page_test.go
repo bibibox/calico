@@ -115,7 +115,7 @@ const $ = (sel) => {
 };
 // The sessions GET has its own queue (sCalls) so the project-list call order above stays as it was.
 const calls = [], sCalls = [];
-const api = (path, opts = {}) => new Promise((resolve, reject) => (path === "/api/super/project-sessions" ? sCalls : calls).push({ path, opts, resolve, reject }));
+const api = (path, opts = {}) => new Promise((resolve, reject) => ((path === "/api/super/project-sessions" || path === "/api/super/project-sessions?sidebar=1") ? sCalls : calls).push({ path, opts, resolve, reject }));
 // The session actions and owner menu live in another module; record how the page calls them.
 const entered = [], owners = [], hooks = { closes: 0 };
 const toasts = [], asked = [], went = [];
@@ -850,6 +850,24 @@ const submit = () => form.fire("submit");
   assert.doesNotMatch(body.innerHTML, /Late one/);
   P.openProjects();
   assert.match(body.innerHTML, /正在加载会话/);
+
+  // A sidebar request can be in flight when entering the project page.
+  P.resetProjects();
+  ctx.view = "calico";
+  P.loadSessions();
+  const side = sLast();
+  assert.equal(side.path, "/api/super/project-sessions?sidebar=1");
+  ctx.view = "projects";
+  P.openProjects();
+  assert.equal(side, sLast(), "share the sidebar request while waiting");
+  side.resolve({ sessions: [pend], roots: [] });
+  await tick();
+  assert.equal(U.sessions[0].pane_id, pend.pane_id, "sidebar rows land immediately");
+  assert.equal(sLast().path, "/api/super/project-sessions", "the page requests its activity records");
+  sLast().resolve({ sessions: [pend], roots: [], recorded: [{ session: "past" }] });
+  await tick();
+  assert.equal(U.recorded[0].session, "past");
+  assert.equal(U.sBusy, false);
 
   assert.ok([...calls, ...sCalls].every((c) => c.opts.local === true), "every project call stays on this hub");
 })().catch((err) => { console.error(err); process.exit(1); });

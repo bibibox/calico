@@ -21,7 +21,7 @@ const els = new Map();
 const $ = (sel) => { if (!els.has(sel)) els.set(sel, el()); return els.get(sel); };
 const sCalls = [], tCalls = [], timers = [];
 const api = (path) => {
-  if (path === "/api/super/project-sessions") return new Promise((resolve) => sCalls.push(resolve));
+  if (path === "/api/super/project-sessions?sidebar=1") return new Promise((resolve) => sCalls.push(resolve));
   if (path.startsWith("/api/transcript?")) { tCalls.push(path); return Promise.resolve({ messages: [{ kind: "assistant", text: "hello" }] }); }
   return new Promise(() => {});
 };

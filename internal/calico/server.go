@@ -2983,13 +2983,12 @@ func init() {
 }
 
 type staticAsset struct {
-	body         []byte // set where it is not the embedded file as is
-	gz           []byte
-	hash         string
-	etag         string
-	gzETag       string
-	contentType  string
-	compressible bool
+	body        []byte        // set where it is not the embedded file as is
+	gzip        func() []byte // nil for non-compressible assets
+	hash        string
+	etag        string
+	gzETag      string
+	contentType string
 }
 
 // hubManifestNames returns the PWA manifest name and <=16-rune short_name.
@@ -3122,15 +3121,9 @@ func (s *Server) static() http.Handler {
 	// by its content, cache its gzipped representation in memory, and negotiate
 	// Content-Encoding with distinct ETags for compressed vs raw responses.
 	var cache sync.Map
-	buildHash := web.AssetBuildHash(s.web)
-	loadAsset := func(p string, customCSS bool) *staticAsset {
-		key := p
-		if customCSS {
-			key += "+" + customCSSFileName
-		}
-		if v, ok := cache.Load(key); ok {
-			return v.(*staticAsset)
-		}
+	// Building the version assembles every script. Keep it off the Routes startup path.
+	buildHash := sync.OnceValue(func() string { return web.AssetBuildHash(s.web) })
+	readAsset := func(p string, customCSS bool) *staticAsset {
 		b, err := web.ReadServed(s.web, p)
 		if err != nil {
 			return nil
@@ -3138,35 +3131,51 @@ func (s *Server) static() http.Handler {
 		if customCSS { // last in the head: the user's rules win
 			b = bytes.Replace(b, []byte("</head>"), []byte(`<link rel="stylesheet" href="/`+customCSSFileName+`">`+"\n</head>"), 1)
 		}
-		sum := sha256.Sum256(b)
-		base := hex.EncodeToString(sum[:8])
+		base := web.AssetContentHash(b)
 		ct := mime.TypeByExtension(path.Ext(p))
 		if ct == "" {
 			ct = http.DetectContentType(b)
 		}
 		a := &staticAsset{
-			hash:         base,
-			etag:         `"` + base + `"`,
-			gzETag:       `"` + base + `-gz"`,
-			contentType:  ct,
-			compressible: isCompressibleStatic(p),
+			hash:        base,
+			etag:        `"` + base + `"`,
+			gzETag:      `"` + base + `-gz"`,
+			contentType: ct,
 		}
 		if customCSS || web.Minifies(p) { // not as s.web has it
 			a.body = b
 		}
-		if a.compressible && len(b) > 0 {
-			var buf bytes.Buffer
-			zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-			if err == nil {
-				if _, werr := zw.Write(b); werr == nil {
-					if cerr := zw.Close(); cerr == nil && buf.Len() > 0 && buf.Len() < len(b) {
-						a.gz = buf.Bytes()
-					}
+		if isCompressibleStatic(p) {
+			// Only the cached asset will compress, on its first gzip request.
+			a.gzip = sync.OnceValue(func() []byte {
+				var buf bytes.Buffer
+				zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+				_, _ = zw.Write(b)
+				_ = zw.Close()
+				if buf.Len() >= len(b) {
+					return nil
 				}
-			}
+				return buf.Bytes()
+			})
 		}
-		actual, _ := cache.LoadOrStore(key, a)
-		return actual.(*staticAsset)
+		return a
+	}
+	loadAsset := func(p string, customCSS bool) *staticAsset {
+		key := struct {
+			path      string
+			customCSS bool
+		}{p, customCSS}
+		load, ok := cache.Load(key)
+		if !ok {
+			load, _ = cache.LoadOrStore(key, sync.OnceValue(func() *staticAsset {
+				a := readAsset(p, customCSS)
+				if a == nil {
+					cache.Delete(key) // never retain arbitrary missing paths
+				}
+				return a
+			}))
+		}
+		return load.(func() *staticAsset)()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
@@ -3178,22 +3187,26 @@ func (s *Server) static() http.Handler {
 		}
 		if a := loadAsset(p, p == "index.html" && s.hasCustomCSS()); a != nil {
 			qv := r.URL.Query().Get("v")
+			versioned := qv != "" && (qv == a.hash || qv == buildHash())
 			// A page left open over an update must not run a part of itself from another build.
-			if strings.HasPrefix(p, "app-") && strings.HasSuffix(p, ".js") && qv != "" && qv != a.hash && qv != buildHash {
+			if strings.HasPrefix(p, "app-") && strings.HasSuffix(p, ".js") && qv != "" && !versioned {
 				w.Header().Set("Cache-Control", "no-store")
 				http.NotFound(w, r)
 				return
 			}
-			if a.compressible {
+			var gz []byte
+			if a.gzip != nil {
 				w.Header().Add("Vary", "Accept-Encoding")
+				if r.Header.Get("Range") == "" && acceptsGzip(r) {
+					gz = a.gzip()
+				}
 			}
-			useGzip := a.compressible && len(a.gz) > 0 && r.Header.Get("Range") == "" && acceptsGzip(r)
 			tag := a.etag
-			if useGzip {
+			if len(gz) > 0 {
 				tag = a.gzETag
 			}
 			w.Header().Set("ETag", tag)
-			isVersionedImmutable := p != "index.html" && p != "manifest.webmanifest" && qv != "" && (qv == a.hash || (buildHash != "" && qv == buildHash))
+			isVersionedImmutable := p != "index.html" && p != "manifest.webmanifest" && versioned
 			if strings.HasPrefix(p, "vendor/katex/fonts/") || isVersionedImmutable {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {
@@ -3203,13 +3216,13 @@ func (s *Server) static() http.Handler {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
-			if useGzip {
+			if len(gz) > 0 {
 				w.Header().Set("Content-Encoding", "gzip")
 				w.Header().Set("Content-Type", a.contentType)
-				w.Header().Set("Content-Length", strconv.Itoa(len(a.gz)))
+				w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
 				w.WriteHeader(http.StatusOK)
 				if r.Method != http.MethodHead {
-					_, _ = w.Write(a.gz)
+					_, _ = w.Write(gz)
 				}
 				return
 			}

@@ -202,11 +202,11 @@ func (r *overviewReader) subagents() []subagentRow {
 }
 
 // page is a page of the log's grouped turns (turnPage), with its latest plan.
-func (r *overviewReader) page(from, before int64) (msgs []*Message, earlier int64, plan *Message) {
+func (r *overviewReader) page(from, before int64, want int) (msgs []*Message, earlier int64, plan *Message) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readOn()
-	msgs, earlier = turnPage(r.idx.all(), from, before)
+	msgs, earlier = turnPage(r.idx.all(), from, before, want)
 	for i, m := range msgs { // sent after r.mu is let go, while reading on may fold into the turn
 		c := *m
 		if c.Work != nil {

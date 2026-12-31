@@ -71,12 +71,13 @@
   const PROJ_PEND_WAIT = 3000, PROJ_PEND_MAX = 100;
   async function loadSessions() {
     // A first list learns the facts it was asked under, so what the store listed while it was on its way still asks (projAsk).
-    const seq = ++projUI.sSeq, facts = projUI.sessions ? null : projUI.facts;
+    const seq = ++projUI.sSeq, facts = projUI.sessions ? null : projUI.facts, sidebar = view !== "projects";
     clearTimeout(projUI.sTimer);
     projUI.sBusy = true;
     projUI.sDirty = false;
     try {
-      const r = await projApi("/api/super/project-sessions");
+      const r = await projApi("/api/super/project-sessions" + (sidebar ? "?sidebar=1" : ""));
+      if (projUI.liveReady) await projUI.liveReady;
       if (seq !== projUI.sSeq) return;
       const own = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s === "object" && !s.worker) : []);
       projUI.sessions = own(r?.sessions);
@@ -88,9 +89,15 @@
       if (facts && facts !== projUI.facts) projAsk(projUI.facts);
       projLiveRows();
       projUI.roots = Array.isArray(r?.roots) ? r.roots.filter(Boolean) : [];
-      projUI.recorded = own(r?.recorded);
+      if (!sidebar || r?.recorded) projUI.recorded = own(r?.recorded);
       projUI.archived = own(r?.archived);
       projUI.sErr = "";
+      // Route entry shares a request already in flight. If the sidebar response
+      // lacks Activity records, paint its sessions now and ask for the full list.
+      if (sidebar && view === "projects" && !r?.recorded) {
+        projRepaint();
+        return loadSessions();
+      }
       projUI.sPend = r?.pending ? projUI.sPend + 1 : 0;
       if (projUI.sPend && projUI.sPend <= PROJ_PEND_MAX) projUI.sTimer = setTimeout(() => { if (seq === projUI.sSeq) loadSessions(); }, PROJ_PEND_WAIT);
     } catch (err) {
@@ -172,11 +179,11 @@
   // land (a session the rows can't place asks first, projAsk), the rows show them; then the tree when its rows or
   // grouping moved, the open page's list (focus kept) or 07h's live part (follow-ups, activity) when its own rows
   // changed. Nothing loads, opens or is marked seen.
-  function projLiveSet(facts, ready) {
+  function projLiveSet(facts, ready, redraw = false) {
     projUI.facts = facts;
     projAsk(facts);
     const { hit, moved } = projLiveRows(ready);
-    if (!hit.size && !moved) return;
+    if (!hit.size && !moved && !redraw) return;
     if (typeof projSideDraw === "function") projSideDraw();
     if (!hit.size) return;
     if (typeof syncReplyReference === "function") syncReplyReference();

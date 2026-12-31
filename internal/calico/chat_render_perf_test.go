@@ -4,16 +4,67 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 
 	"github.com/bibibox/calico/web"
 )
+
+type countedStaticFS struct {
+	fs.FS
+	opens atomic.Int32
+}
+
+func (f *countedStaticFS) Open(name string) (fs.File, error) {
+	f.opens.Add(1)
+	return f.FS.Open(name)
+}
+
+func TestStaticLazyConcurrentLoad(t *testing.T) {
+	t.Parallel()
+	files := fstest.MapFS{"app.css": {Data: bytes.Repeat([]byte("div{color:red}"), 500)}}
+	assets := &countedStaticFS{FS: files}
+	h := (&Server{web: assets}).static()
+	if assets.opens.Load() != 0 {
+		t.Fatal("registering routes read the web bundle")
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			w := get("/app.css")
+			if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "gzip" {
+				t.Errorf("app.css: %d %v", w.Code, w.Header())
+			}
+		})
+	}
+	requests.Wait()
+	if n := assets.opens.Load(); n != 1 {
+		t.Fatalf("opened app.css %d times, want once", n)
+	}
+	if get("/missing.css").Code != http.StatusNotFound {
+		t.Fatal("missing asset should return 404")
+	}
+	files["missing.css"] = files["app.css"]
+	if get("/missing.css").Code != http.StatusOK {
+		t.Fatal("cached a failed read")
+	}
+}
 
 func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 	t.Parallel()

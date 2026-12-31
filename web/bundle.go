@@ -6,7 +6,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"regexp"
@@ -243,19 +242,34 @@ func zhKeys(i18n []byte) map[string]bool {
 
 // dropTxFallbacks takes out of tx calls the text for a key the dictionary has: it is never used.
 func dropTxFallbacks(src []byte, zh map[string]bool) []byte {
-	return txFallback.ReplaceAllFunc(src, func(call []byte) []byte {
-		m := txFallback.FindSubmatch(call)
-		if !zh[string(m[2])] {
-			return call
+	// The pattern starts with a boundary. Skip directly to each literal prefix
+	// before asking the regexp to check the boundary and the rest of the call.
+	var out []byte
+	last := 0
+	for pos := 0; pos < len(src); {
+		n := bytes.Index(src[pos:], []byte(`tx("`))
+		if n < 0 {
+			break
 		}
-		out := fmt.Appendf(nil, `%stx("%s"`, m[1], m[2])
-		if m[3][0] == ',' {
-			out = append(out, `,"",`...)
-		} else {
-			out = append(out, ')')
+		start := max(0, pos+n-1)
+		m := txFallback.FindSubmatchIndex(src[start:])
+		if m == nil {
+			break
 		}
-		return out
-	})
+		pos = start + m[1] + 1 // a following call still needs a boundary byte
+		if !zh[string(src[start+m[4]:start+m[5]])] {
+			continue
+		}
+		out = append(out, src[last:start+m[5]+1]...) // through the quoted key
+		last = start + m[6]
+		if src[last] == ',' {
+			out = append(out, `,""`...)
+		}
+	}
+	if out == nil {
+		return src
+	}
+	return append(out, src[last:]...)
 }
 
 // dropI18nAttrs leaves plain text labels, titles and placeholders to i18n.js,
@@ -1408,6 +1422,14 @@ func AssetContentHash(data []byte) string {
 // versioned first-screen assets in fsys so index.html can append one shared
 // ?v=<hash> token across static assets with minimal gzip overhead.
 func AssetBuildHash(fsys fs.FS) string {
+	if b, ok := fsys.(*BundleFS); ok {
+		b.hashOnce.Do(func() { b.hash = assetBuildHash(b) })
+		return b.hash
+	}
+	return assetBuildHash(fsys)
+}
+
+func assetBuildHash(fsys fs.FS) string {
 	h := sha256.New()
 	anyAsset := false
 	for _, asset := range versionedIndexAssets {
@@ -1438,6 +1460,9 @@ type strippedAsset struct {
 
 type BundleFS struct {
 	raw embed.FS
+
+	hashOnce sync.Once
+	hash     string
 
 	jsOnce  sync.Once
 	jsBytes []byte

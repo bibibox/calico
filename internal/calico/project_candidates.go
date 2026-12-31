@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -53,8 +54,13 @@ func candidateStatus(status string) string {
 // (paneAgents, hubExternalFacts, ended) and the apps' older conversations.
 func (s *Server) projectCandidates(ctx context.Context) ([]projectCandidate, map[sessionKey]bool, error) {
 	panes, ended := s.paneAgents(ctx), s.endedSessions()
-	ext, _ := s.hubExternalFacts()
+	// External discovery can wait for a node. Read the local app indexes
+	// in the meantime, then combine the two in their usual priority order.
+	var ext []*External
+	var wg sync.WaitGroup
+	wg.Go(func() { ext, _ = s.hubExternalFacts() })
 	hist, archived := s.projectHistory()
+	wg.Wait()
 	cands := s.collectProjectCandidates(panes, ext, hist, ended, archived)
 	cands, err := s.withProjectLaunches(panes, cands)
 	return cands, archived, err
@@ -70,10 +76,14 @@ func (s *Server) projectCandidates(ctx context.Context) ([]projectCandidate, map
 // left out.
 func (s *Server) collectProjectCandidates(panes []AgentView, ext, hist []*External, ended []*Ended, archived map[sessionKey]bool) []projectCandidate {
 	rows := s.personalRows(panes, slices.Concat(ext, hist), ended)
-	running, fresh := map[sessionKey]bool{}, map[sessionKey]bool{}
+	running, fresh := map[sessionKey]bool{}, make(map[sessionKey]bool, len(rows))
 	note := func(k sessionKey, live, stale bool) {
-		running[k] = running[k] || live
-		fresh[k] = fresh[k] || !stale
+		if live {
+			running[k] = true
+		}
+		if !stale {
+			fresh[k] = true
+		}
 	}
 	for _, a := range panes {
 		note(newSessionKey(a.Kind, a.Session, a.Machine), true, a.Stale)
@@ -81,8 +91,8 @@ func (s *Server) collectProjectCandidates(panes []AgentView, ext, hist []*Extern
 	for _, r := range rows {
 		note(r.key(), r.live, r.stale)
 	}
-	var out []projectCandidate
-	at := map[sessionKey]int{}
+	out := make([]projectCandidate, 0, len(rows))
+	at := make(map[sessionKey]int, len(rows))
 	add := func(c projectCandidate) {
 		k := c.key()
 		if archived[k] && !running[k] {

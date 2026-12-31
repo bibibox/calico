@@ -14,12 +14,13 @@ const vm = require("node:vm");
 
 const jsSrc = fs.readFileSync("quota.js", "utf8");
 const cssSrc = fs.readFileSync("quota.css", "utf8");
+const appCssSrc = require("../scripts/web-bundle.cjs").readWebAppCSS("..");
 const i18nSrc = fs.readFileSync("i18n.js", "utf8");
 
 // 1. Static CSS guardrails: calm neutral fallback ring tokens across themes, no red/amber alarm,
 // and red center dot explicitly gated off for .is-fallback.
-assert.ok((cssSrc.match(/--q-fallback-ring:/g) || []).length >= 3, "light + media dark + data-theme dark must define --q-fallback-ring");
-assert.ok((cssSrc.match(/--q-fallback-track:/g) || []).length >= 3, "light + media dark + data-theme dark must define --q-fallback-track");
+assert.ok((appCssSrc.match(/--q-fallback-ring:/g) || []).length >= 3, "light + media dark + data-theme dark must define --q-fallback-ring");
+assert.ok((appCssSrc.match(/--q-fallback-track:/g) || []).length >= 3, "light + media dark + data-theme dark must define --q-fallback-track");
 const fbRule = cssSrc.match(/progress\.q-ring\.is-fallback\s*\{[^}]*\}/);
 assert.ok(fbRule && !/danger|attn/i.test(fbRule[0]), "progress.q-ring.is-fallback must remain neutral gray without danger/attn");
 assert.ok(cssSrc.includes(".q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after"), "red center dot rule must exclude .is-fallback");

@@ -290,3 +290,31 @@ func TestSessionBindResumeAndNew(t *testing.T) {
 		t.Fatalf("%d records, want 4", n)
 	}
 }
+
+func TestSessionIdentityGroups(t *testing.T) {
+	db := keptTestDB(t)
+	local, remote, other := sessionKey{"claude", "", "same"}, sessionKey{"claude", "node", "same"}, sessionKey{"agy", "", "same"}
+	missing := sessionKey{"claude", "", "missing"}
+	before := sessionKey{"claude", "", "before"}
+	want := map[sessionKey]string{}
+	for _, k := range []sessionKey{local, remote, other} {
+		want[k] = reserveTestSession(t, db, k)
+	}
+	var merged []string
+	for range 2 {
+		id := reserveTestSession(t, db, sessionKey{"claude", "", ""})
+		mustBind(t, db, id, local)
+		merged = append(merged, id)
+	}
+	// The first two entries of this group lack records. Only the fresh
+	// one gets an ID. A repeated key never repeats its aliases.
+	ids, aliases, err := readSessionIdentities(db, []sessionKey{before, remote, missing, local, other, local}, map[sessionKey]bool{missing: true, remote: true})
+	if err != nil || len(ids) != 4 || ids[before] == "" || ids[missing] != "" || len(aliases) != 1 || !slices.Equal(aliases[want[local]], merged) {
+		t.Fatalf("ids %v, aliases %v, err %v", ids, aliases, err)
+	}
+	for k, id := range want {
+		if ids[k] != id {
+			t.Fatalf("%v got %s, want %s", k, ids[k], id)
+		}
+	}
+}

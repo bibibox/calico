@@ -146,7 +146,9 @@ func writeJSONETag(w http.ResponseWriter, r *http.Request, v any) {
 	}
 	etag := jsonContentETag(b)
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "no-cache")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	if etagMatches(r, etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return

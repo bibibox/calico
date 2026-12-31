@@ -155,48 +155,55 @@ func staleOnly(keys []sessionKey, stale []bool) map[sessionKey]bool {
 // readSessionIdentities is sessionIdentities making none for those of keys
 // in readOnly (staleOnly): each has its ID only if known.
 func readSessionIdentities(db *sql.DB, keys []sessionKey, readOnly map[sessionKey]bool) (map[sessionKey]string, map[string][]string, error) {
-	ids, aliases := map[sessionKey]string{}, map[string][]string{}
-	var want []sessionKey
-	asked := map[sessionKey]bool{}
+	ids, aliases := make(map[sessionKey]string, len(keys)), map[string][]string{}
+	// One flat list per agent kind and machine lets SQLite probe the unique
+	// index directly. Return the position instead of decoding each triple
+	// again and copying three strings back across the database boundary.
+	groups := make(map[[2]string][]string)
+	asked := make(map[sessionKey]bool, len(keys))
 	for _, k := range keys {
 		if k[0] != "" && k[2] != "" && !asked[k] {
 			asked[k] = true
-			want = append(want, k)
+			group := [2]string{k[0], k[1]}
+			groups[group] = append(groups[group], k[2])
 		}
 	}
-	if len(want) == 0 {
+	if len(groups) == 0 {
 		return ids, aliases, nil
 	}
-	b, err := json.Marshal(want)
-	if err != nil {
-		return nil, nil, err
-	}
-	err = inTx(db, func(tx *sql.Tx) error {
-		rs, err := tx.Query(`SELECT s.kind, s.machine, s.native, s.id, a.alias FROM json_each(?) j
-			JOIN sessions s ON s.kind = j.value ->> 0 AND s.machine = j.value ->> 1 AND s.native = j.value ->> 2
-			LEFT JOIN session_aliases a ON a.sid = s.id ORDER BY a.rowid`, string(b))
-		if err != nil {
-			return err
-		}
-		for rs.Next() {
-			var k sessionKey
-			var id string
-			var alias sql.NullString
-			if err := rs.Scan(&k[0], &k[1], &k[2], &id, &alias); err != nil {
-				rs.Close()
+	err := inTx(db, func(tx *sql.Tx) error {
+		for group, native := range groups {
+			b, err := json.Marshal(native)
+			if err != nil {
 				return err
 			}
-			ids[k] = id
-			if alias.Valid {
-				aliases[id] = append(aliases[id], alias.String)
+			rs, err := tx.Query(`SELECT j.key, s.id, a.alias FROM json_each(?) j
+				JOIN sessions s ON s.kind = ? AND s.machine = ? AND s.native = j.value
+				LEFT JOIN session_aliases a ON a.sid = s.id ORDER BY a.rowid`, string(b), group[0], group[1])
+			if err != nil {
+				return err
+			}
+			for rs.Next() {
+				var i int
+				var id string
+				var alias sql.NullString
+				if err := rs.Scan(&i, &id, &alias); err != nil {
+					rs.Close()
+					return err
+				}
+				ids[sessionKey{group[0], group[1], native[i]}] = id
+				if alias.Valid {
+					aliases[id] = append(aliases[id], alias.String)
+				}
+			}
+			rs.Close()
+			if err := rs.Err(); err != nil {
+				return err
 			}
 		}
-		rs.Close()
-		if err := rs.Err(); err != nil {
-			return err
-		}
 		var add *sql.Stmt
-		for _, k := range want {
+		var err error
+		for k := range asked {
 			if ids[k] != "" || readOnly[k] {
 				continue
 			}

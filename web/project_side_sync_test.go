@@ -31,7 +31,7 @@ function makeEl(id) {
 const els = new Map();
 const $ = (sel) => { if (!els.has(sel)) els.set(sel, makeEl(sel)); return els.get(sel); };
 const calls = [], sCalls = [], timers = [];
-const api = (path, opts = {}) => new Promise((resolve, reject) => (path === "/api/super/project-sessions" ? sCalls : calls).push({ path, opts, resolve, reject }));
+const api = (path, opts = {}) => new Promise((resolve, reject) => ((path === "/api/super/project-sessions" || path === "/api/super/project-sessions?sidebar=1") ? sCalls : calls).push({ path, opts, resolve, reject }));
 const side = { paint: 0, reset: 0, tags: 0 };
 let created = 0;
 const sidKey = (hub, sid) => (sid ? JSON.stringify([hub || "", sid]) : "");
@@ -260,7 +260,7 @@ const sCalls = [], seen = { draw: 0, pa: 0 }, paints = [], L = { agents: [], ext
 const sidKey = (hub, sid) => (sid ? JSON.stringify([hub || "", sid]) : ""), aliases = new Map();
 const ctx = vm.createContext({
   $, view: "calico", state: { ok: true, machines: [] }, ROUTER: "calico",
-  api: (path) => new Promise((resolve, reject) => (path === "/api/super/project-sessions" ? sCalls : []).push({ resolve, reject })),
+  api: (path) => new Promise((resolve, reject) => ((path === "/api/super/project-sessions" || path === "/api/super/project-sessions?sidebar=1") ? sCalls : []).push({ resolve, reject })),
   setTimeout() {}, clearTimeout() {}, enhanceDirInput() {}, inlineDirPick() {}, narrow: () => false, toast() {},
   esc: (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]),
   tx: (k, fb, vars) => String(fb).replace(/\{(\w+)\}/g, (_, n) => (vars && n in vars ? String(vars[n]) : "")),

@@ -623,6 +623,21 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 	}
 }
 
+func TestTxFallbackBoundaries(t *testing.T) {
+	t.Parallel()
+	const src = `tx("k","a\"b");ctx("k","a");$tx("k","a");obj.tx("k","a")
+ tx("k","a"),tx("k","b");tx("k", "c");tx("k","d",{v:tx("k","e")})
+tx("k","f",tx("k","g"))`
+	// The first match consumes its final comma. An adjacent nested tx has no
+	// remaining boundary byte, as in the original non-overlapping regexp scan.
+	const want = `tx("k");ctx("k","a");$tx("k","a");obj.tx("k","a")
+ tx("k"),tx("k");tx("k", "c");tx("k","",{v:tx("k")})
+tx("k","",tx("k","g"))`
+	if got := string(dropTxFallbacks([]byte(src), map[string]bool{"k": true})); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 // The served scripts and page leave out Chinese that i18n.js has under the same key: what tx gives and what the page
 // shows stay the same in both languages. Anything else in quotes is left alone.
 func TestServedFilesLeaveTextToTheDictionary(t *testing.T) {

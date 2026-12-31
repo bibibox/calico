@@ -1336,7 +1336,7 @@ section6.then(async () => {
   readOnly("opened over a working external");
   await go("#/s/claude/b-ref");
   await go("#/s/codex/" + A + "@mac3");
-  assert.deepEqual(reads(), [{ kind: "codex", session: A, machine: "mac3", grouped: "1" }, { kind: "claude", session: "b-ref", grouped: "1" }, { kind: "codex", session: A, machine: "mac3", grouped: "1" }]);
+  assert.deepEqual(reads(), [{ kind: "codex", session: A, machine: "mac3", grouped: "1", tail: "1" }, { kind: "claude", session: "b-ref", grouped: "1", tail: "1" }, { kind: "codex", session: A, machine: "mac3", grouped: "1", tail: "1" }]);
   slow[2](resp(200, { messages: [{ kind: "user", turn_id: "t1", text: "look" }, { kind: "assistant", turn_id: "t1", phase: "final", text: "A2_TRANSCRIPT_OK" }], earlier: 900 }));
   await tick();
   slow[0](resp(404, { error: "A1_STALE_ERROR" }));
@@ -1350,7 +1350,7 @@ section6.then(async () => {
   assert.equal(T.fileContextMachine(), "mac3");
   $x("#x-thread")._loadMore();
   await tick();
-  assert.deepEqual(reads().at(-1), { kind: "codex", session: A, machine: "mac3", grouped: "1", before: "900" }, "load earlier keeps the exact query");
+  assert.deepEqual(reads().at(-1), { kind: "codex", session: A, machine: "mac3", grouped: "1", tail: "1", before: "900" }, "load earlier keeps the exact query");
 
   // Forced clicks never continue, take over, delete or send; no pseudo records.
   $x("#x-takeover").dispatchEvent({ type: "click" });

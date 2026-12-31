@@ -248,7 +248,7 @@ func (s *Server) projectArtifactRows(ctx context.Context, project string, scan b
 			return nil, nil, err
 		}
 	}
-	rows, _, recorded, _, err := s.projectSessionRowsFor(ctx, owners, machines)
+	rows, _, recorded, _, err := s.projectSessionRowsFor(ctx, projectSessionQuery{owners: owners, machines: machines})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -457,7 +457,13 @@ func TestAutoIntegrationsDecoupledRender(t *testing.T) {
 	if sessionIdx < 0 {
 		t.Fatal(`api("/api/session") not found in boot()`)
 	}
-	postSession := bootBody[sessionIdx:]
+	// The saved view may route while /api/session is in flight. Only the
+	// authenticated route may start a live integrations load.
+	checkedIdx := strings.Index(bootBody, "await sessionP")
+	if checkedIdx <= sessionIdx || strings.Contains(bootBody[:checkedIdx], "warmAutoIntegrations();") {
+		t.Fatal("boot() must await the session check before warming integrations")
+	}
+	postSession := bootBody[checkedIdx:]
 	warmIdx := strings.Index(postSession, "warmAutoIntegrations();")
 	liveRouteIdx := strings.Index(postSession, "route();")
 	if warmIdx < 0 || liveRouteIdx < 0 || warmIdx > liveRouteIdx {

@@ -53,20 +53,27 @@ type projectRootInfo struct {
 }
 
 func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
-	rows, roots, recorded, pending, err := s.projectSessionRows(r.Context())
+	sidebar := r.URL.Query().Get("sidebar") == "1"
+	rows, roots, recorded, pending, err := s.projectSessionRowsFor(r.Context(), projectSessionQuery{sidebar: sidebar})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	shown, archived := []projectSessionRow{}, []projectSessionRow{}
-	for _, r := range rows {
+	shown, archived := make([]*projectSessionRow, 0, len(rows)), []*projectSessionRow{}
+	for i := range rows {
+		r := &rows[i]
 		if r.Archived {
 			archived = append(archived, r)
 		} else {
 			shown = append(shown, r)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": shown, "archived": archived, "roots": roots, "recorded": recorded, "pending": pending})
+	out := map[string]any{"sessions": shown, "archived": archived, "roots": roots, "pending": pending}
+	if !sidebar {
+		out["recorded"] = recorded
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	writeJSONETag(w, r, out)
 }
 
 // projectSessionRows files every session as of now and records the project
@@ -77,28 +84,33 @@ func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
 // or not. A list waits projectTalkWait for talk times not read yet (pending:
 // some still were then, so asking again soon gets more).
 func (s *Server) projectSessionRows(ctx context.Context) ([]projectSessionRow, []projectRootInfo, []projectSessionRow, bool, error) {
-	return s.projectSessionRowsFor(ctx, nil, nil)
+	return s.projectSessionRowsFor(ctx, projectSessionQuery{})
 }
 
-// An output review checks current membership but needs neither talk times nor
-// activity updates. Only probe machines that may have an automatic match.
-func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKey]string, machines map[string]bool) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
+type projectSessionQuery struct {
+	// Only project pages need unlisted rows for the Activity tab.
+	sidebar bool
+	// An output review only checks current membership. Probe the machines
+	// that may have a match, without reading talk times or updating activity.
+	owners   map[sessionKey]string
+	machines map[string]bool
+}
+
+func (s *Server) projectSessionRowsFor(ctx context.Context, q projectSessionQuery) (rows []projectSessionRow, roots []projectRootInfo, recorded []projectSessionRow,
 	pending bool, err error) {
 	seen := time.Now()
-	type listed struct {
-		cands    []projectCandidate
-		archived map[sessionKey]bool
-		err      error
-	}
-	ch := make(chan listed, 1)
-	go func() {
-		cands, archived, err := s.projectCandidates(ctx)
-		ch <- listed{cands, archived, err}
-	}()
-	roots, err = s.listProjectRootsFor(ctx, machines)
-	got := <-ch
+	// Listing the machines can involve a network request or a process scan.
+	// The directory probes and the activity table need none of its results.
+	var cands []projectCandidate
+	var archived map[sessionKey]bool
+	var listErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { cands, archived, listErr = s.projectCandidates(ctx) })
+	roots, err = s.listProjectRootsFor(ctx, q.machines)
+	stored, serr := loadProjectActivity(s.sup.db)
+	wg.Wait()
 	if err == nil {
-		err = got.err
+		err = listErr
 	}
 	var manual map[sessionKey]string
 	if err == nil {
@@ -115,7 +127,7 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 	// A pinned terminal may no longer have a process or desktop index entry.
 	// Keep it addressable without launching it or inventing a live pane.
 	for _, k := range s.seen.sessionPins() {
-		if _, archived := away[k]; archived || got.archived[k] || slices.ContainsFunc(got.cands, func(c projectCandidate) bool { return c.key() == k }) {
+		if _, hidden := away[k]; hidden || archived[k] || slices.ContainsFunc(cands, func(c projectCandidate) bool { return c.key() == k }) {
 			continue
 		}
 		ref := SessionRef{Kind: k[0], Machine: k[1], Session: k[2]}
@@ -125,26 +137,25 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 		}
 		unlisted[k] = archivedSession{SessionRef: ref}
 	}
-	for _, c := range got.cands {
+	for _, c := range cands {
 		delete(unlisted, c.key())
 	}
 	for _, a := range slices.SortedFunc(maps.Values(unlisted), func(a, b archivedSession) int { return cmp.Compare(b.at, a.at) }) {
-		got.cands = append(got.cands, projectCandidate{SessionRef: a.SessionRef, Status: candidateRead})
+		cands = append(cands, projectCandidate{SessionRef: a.SessionRef, Status: candidateRead})
 	}
-	if owners != nil {
-		got.cands = slices.DeleteFunc(got.cands, func(c projectCandidate) bool { return owners[c.key()] == "" })
+	if owners := q.owners; owners != nil {
+		cands = slices.DeleteFunc(cands, func(c projectCandidate) bool { return owners[c.key()] == "" })
 	}
-	rows = s.assignSessionProjects(roots, manual, got.cands)
+	rows = s.assignSessionProjects(roots, manual, cands)
 	for i := range rows {
 		_, rows[i].Archived = away[rows[i].key()]
 	}
-	stored, serr := loadProjectActivity(s.sup.db)
-	if owners != nil {
+	if owners := q.owners; owners != nil {
 		if serr != nil {
 			return nil, nil, nil, false, serr
 		}
 		stored = slices.DeleteFunc(stored, func(r projectSessionRow) bool { return owners[r.key()] == "" })
-		recorded = s.recordProjectActivity(time.Time{}, roots, manual, rows, stored, nil, got.archived)
+		recorded = s.recordProjectActivity(time.Time{}, roots, manual, rows, stored, nil, archived)
 		for _, list := range [][]projectSessionRow{rows, recorded} {
 			for i := range list {
 				list[i].SID = owners[list[i].key()]
@@ -157,11 +168,23 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 	}
 	// Listed first, newest first, so they are read first; then those recorded, less the archived.
 	keys := make([]sessionKey, 0, len(rows)+len(stored))
-	asked := map[sessionKey]bool{}
-	for i, r := range slices.Concat(rows, stored) {
-		if k := r.key(); r.Session != "" && !asked[k] && (i < len(rows) || !got.archived[k]) {
+	asked := make(map[sessionKey]bool, cap(keys))
+	for _, r := range rows {
+		if k := r.key(); r.Session != "" && !asked[k] {
 			asked[k] = true
 			keys = append(keys, k)
+		}
+	}
+	if q.sidebar {
+		// Keep the previous talk times and activity writes for listed rows.
+		// Don't read logs of sessions that only appear in the timeline.
+		stored = slices.DeleteFunc(stored, func(r projectSessionRow) bool { return !asked[r.key()] })
+	} else {
+		for _, r := range stored {
+			if k := r.key(); r.Session != "" && !asked[k] && !archived[k] {
+				asked[k] = true
+				keys = append(keys, k)
+			}
 		}
 	}
 	tctx, cancel := context.WithTimeout(ctx, projectTalkWait)
@@ -177,7 +200,10 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 	}
 	recorded = []projectSessionRow{}
 	if serr == nil {
-		recorded = s.recordProjectActivity(seen, roots, manual, rows, stored, talk, got.archived)
+		recorded = s.recordProjectActivity(seen, roots, manual, rows, stored, talk, archived)
+	}
+	if q.sidebar {
+		recorded = nil
 	}
 	if err := identifyProjectRows(s.sup.db, rows, recorded); err != nil {
 		return nil, nil, nil, false, err
@@ -191,8 +217,11 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, owners map[sessionKe
 // launch's row with none has the launch's already. A session only stale rows
 // name gets none made.
 func identifyProjectRows(db *sql.DB, lists ...[]projectSessionRow) error {
-	var keys []sessionKey
-	var stale []bool
+	n := 0
+	for _, rows := range lists {
+		n += len(rows)
+	}
+	keys, stale := make([]sessionKey, 0, n), make([]bool, 0, n)
 	for _, rows := range lists {
 		for _, r := range rows {
 			keys, stale = append(keys, r.key()), append(stale, r.stale)

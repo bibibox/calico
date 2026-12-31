@@ -4170,8 +4170,27 @@
     const t = q.get("t"), code = q.get("pair");
     const hasAuthParam = !!(t || code);
 
+    if (hasAuthParam) {
+      const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
+      if (isAccountSwitch) clearSnapCache();
+      let authRedirect = "";
+      dropParams("t", "pair");
+      try { authRedirect = (code ? await pair(code) : await login(t)) || ""; }
+      catch (err) {
+        if (code) {
+          loginPairFailed = true;
+          $("#login-error").textContent = err.message;
+        }
+      }
+      if (maybeRedirectToDefaultPlugin(authRedirect)) return;
+    }
+
+    const seqBeforeFetch = loginSeq; // another sign-in since has its own boot
+    // Overlap the session check with painting the saved snapshot. The page
+    // may throw on old cache data, so handle rejection even before the await.
+    const sessionP = api("/api/session", { timeout: 8000 }).then(() => null, (err) => err);
+
     // SWR instant paint from cached local snapshot.
-    let paintedFromCache = false;
     if (!hasAuthParam && !liveSuperSynced && !sup.entries.length) {
       const snap = readSnapCache();
       if (snap?.sup) {
@@ -4195,29 +4214,15 @@
         view = undefined;
         route();
         booted = true;
-        paintedFromCache = true;
         bootShown();
       }
     }
 
-    if (hasAuthParam) {
-      const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
-      if (isAccountSwitch) clearSnapCache();
-      let authRedirect = "";
-      dropParams("t", "pair");
-      try { authRedirect = (code ? await pair(code) : await login(t)) || ""; }
-      catch (err) {
-        if (code) {
-          loginPairFailed = true;
-          $("#login-error").textContent = err.message;
-        }
-      }
-      if (maybeRedirectToDefaultPlugin(authRedirect)) return;
-    }
-
-    const seqBeforeFetch = loginSeq; // another sign-in since has its own boot
-    try { await api("/api/session", { timeout: 8000 }); } catch (err) {
-      if (loginSeq !== seqBeforeFetch) return;
+    // A retry may already have the snapshot on screen.
+    const paintedFromCache = !hasAuthParam && hydratedFromCache;
+    const err = await sessionP;
+    if (loginSeq !== seqBeforeFetch) return;
+    if (err) {
       cachePreAuth = false;
       if (isLoginVisible()) return; // genuine 401/403 already switched to #login
       offlineBootPending = true;
@@ -4228,7 +4233,6 @@
       scheduleBootRetry();
       return;
     }
-    if (loginSeq !== seqBeforeFetch) return;
     cancelSessionAutoRecover();
     cancelLoginSelfHeal();
     cachePreAuth = false;
@@ -4243,24 +4247,20 @@
 
     let stateSettled = false;
     let liveSt = null;
+    const bootRoute = location.hash || (!narrow() && store.get("last", "#/calico")) || "";
     const bootAutoTab = parseAutoHashTab(location.hash);
     if (bootAutoTab) { autoTab = bootAutoTab; store.set("autoTab", autoTab); }
-    if (location.hash === "#/auto" || location.hash.startsWith("#/auto?") || (!location.hash && !narrow() && store.get("last", "#/calico") === "#/auto")) {
+    if (bootRoute === "#/auto" || bootRoute.startsWith("#/auto?")) {
       if (autoTab === "integrations") warmAutoIntegrations();
       else if (autoTab === "settings") fetchSettingsCached().catch(() => null);
-    } else if (location.hash === "#/prefs" || location.hash.startsWith("#/prefs?") || (!location.hash && !narrow() && store.get("last", "#/calico") === "#/prefs")) {
+    } else if (bootRoute === "#/prefs" || bootRoute.startsWith("#/prefs?")) {
       fetchSettingsCached().catch(() => null);
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
+    const histBootP = loadHistory();
+    const extBootP = loadExternal();
     const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null)).catch(() => null);
-    loadAgentPlugins("").then((rec) => {
-      if ((rec?.plugins || []).length) {
-        renderSide();
-        renderTarget();
-        renderCalicoHead();
-      }
-    }).catch(() => {});
     const stateP = api("/api/state", { etagKey: "state", timeout: 12000 }).then((v) => {
       stateSettled = true;
       liveSt = (v && !v._notModified) ? v : null;
@@ -4269,6 +4269,22 @@
       stateSettled = true;
       return null;
     });
+    // A cached pane lacks its session IDs, even on a boot retry. Fetch the
+    // index now but join it only when boot has applied the live state.
+    if (paintedFromCache) {
+      projUI.liveReady = Promise.allSettled([bootInFlight, stateP]).then(() => {
+        if (loginSeq === seqBeforeFetch) projUI.liveReady = null;
+      });
+    }
+    const projectsRoute = bootRoute === "#/projects" || bootRoute.startsWith("#/projects/");
+    if (!projectsRoute && typeof projSideBoot === "function") projSideBoot();
+    loadAgentPlugins("").then((rec) => {
+      if (loginSeq === seqBeforeFetch && booted && (rec?.plugins || []).length) {
+        renderSide();
+        renderTarget();
+        renderCalicoHead();
+      }
+    }).catch(() => {});
     const liveSup = await superP;
     if (loginSeq !== seqBeforeFetch) return;
     if (liveSup?.plugins_summary) {
@@ -4286,26 +4302,33 @@
     if (paintedFromCache) {
       clearSideHydrating();
       if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
-      if (liveSup) {
-        applyLiveSuper(liveSup, { fromCacheReconcile: true, allowNotify: false, liveState: liveSt });
-      } else if (liveSt) {
-        setLocalState(liveSt);
+    }
+    const reminderSeq = sessRemindSeq;
+    if (liveSup) {
+      applyLiveSuper(liveSup, { fromCacheReconcile: paintedFromCache, skipRender: !paintedFromCache, allowNotify: false, liveState: liveSt });
+    } else if (liveSt) {
+      setLocalState(liveSt);
+      if (paintedFromCache) {
         renderSide();
         if (view === "calico") renderSuper({ noEnterAnim: true });
+      }
+      scheduleSnapCacheWrite();
+    }
+    if (!stateSettled) {
+      stateP.then((lateSt) => {
+        if (!lateSt || loginSeq !== seqBeforeFetch) return;
+        setLocalState(lateSt);
+        // Refresh the tree's live rows before a waiting index can use them.
+        renderSide();
+        scheduleLiveUpdates(LIVE_UPDATE_ENTRY | (view === "pane" ? LIVE_HEAD : 0) | (view === "calico" ? LIVE_SUPER : 0));
         scheduleSnapCacheWrite();
-      }
-      if (!stateSettled) {
-        stateP.then((lateSt) => {
-          if (!lateSt || loginSeq !== seqBeforeFetch) return;
-          setLocalState(lateSt);
-          scheduleLiveUpdates(LIVE_SIDE | LIVE_UPDATE_ENTRY | (view === "pane" ? LIVE_HEAD : 0) | (view === "calico" ? LIVE_SUPER : 0));
-          scheduleSnapCacheWrite();
-        });
-      }
+      });
+    }
+    loadHubs();
+    checkUpdates();
+    if (paintedFromCache) {
       connect();
       startQuota();
-      loadHubs();
-      checkUpdates();
       if (view === "calico") {
         calicoBgHydrated = true;
         renderTarget(true);
@@ -4316,24 +4339,8 @@
         route();
       }
     } else {
-      if (liveSup) {
-        applyLiveSuper(liveSup, { skipRender: true, allowNotify: false, liveState: liveSt });
-      } else if (liveSt) {
-        setLocalState(liveSt);
-        scheduleSnapCacheWrite();
-      }
-      if (!stateSettled) {
-        stateP.then((lateSt) => {
-          if (!lateSt || loginSeq !== seqBeforeFetch) return;
-          setLocalState(lateSt);
-          scheduleLiveUpdates(LIVE_SIDE | LIVE_UPDATE_ENTRY | (view === "pane" ? LIVE_HEAD : 0) | (view === "calico" ? LIVE_SUPER : 0));
-          scheduleSnapCacheWrite();
-        });
-      }
-      loadHubs();
-      checkUpdates();
       const sideScrollEl = $(".side-scroll");
-      if (sideScrollEl && (!stateSettled || (!ext.length && !hist.length))) {
+      if (sideScrollEl && !stateSettled) {
         sideScrollEl.classList.add("is-side-hydrating");
       } else {
         clearSideHydrating();
@@ -4345,18 +4352,23 @@
       startQuota();
       booted = false;
       view = undefined;
-      route();
+      // Give the usable desktop sidebar a paint before laying out a long chat.
+      if (liveSt && liveSup?.entries?.length && bootRoute === "#/calico" && !narrow() && !sideRailVisible() && !document.hidden) {
+        renderSide();
+        hideBootOfflineOverlay();
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        if (loginSeq !== seqBeforeFetch) return;
+      }
+      if (view === undefined) route();
       booted = true;
       bootShown();
     }
     ncRestoreLaunch();
     scheduleAutoWarmup();
     whenIdle(prefetchLazyFiles);
-    if (typeof projSideBoot === "function") projSideBoot();
-    loadSessionReminders();
-    const extBootP = loadExternal();
+    if (projectsRoute && view !== "projects" && typeof projSideBoot === "function") projSideBoot();
+    if (sessRemindSeq === reminderSeq) loadSessionReminders(); // a new reminder in liveSup already asked
     clearInterval(extTimer);
-    const histBootP = loadHistory();
     Promise.allSettled([extBootP, histBootP]).then(() => {
       if (loginSeq !== seqBeforeFetch) return;
       const settleRecentH = () => {
@@ -4682,6 +4694,8 @@
   var lazyFilesPrefetched = false;
   async function prefetchLazyFiles() {
     if (lazyFilesPrefetched) return;
+    const connection = globalThis.navigator?.connection;
+    if (connection?.saveData || ["slow-2g", "2g"].includes(connection?.effectiveType)) return;
     lazyFilesPrefetched = true;
     for (const fileName of ["app-worker.js", "app-viewer.js", "app-today.js", "app-panels.js"]) {
       try { await (await fetch(assetUrl(fileName), { priority: "low" })).blob(); } catch {}

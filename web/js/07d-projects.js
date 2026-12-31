@@ -37,7 +37,7 @@
   const projUI = {
     list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), autoName: "",
     at: "", sessions: null, archived: [], roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
-    idx: null, indexed: null, over: new Map(), facts: [], seen: null,
+    idx: null, indexed: null, over: new Map(), facts: [], seen: null, liveReady: null,
     onRepaint: null,
   };
   const projModal = $("#proj-modal"), projForm = $("#proj-form");
@@ -204,6 +204,7 @@
     if ($("#por-modal")?.open) $("#por-modal").close?.();
     projUI.seq++;
     projUI.sSeq++;
+    projUI.liveReady = null;
     clearTimeout(projUI.sTimer);
     projUI.busy = projUI.pBusy = projUI.sPend = 0;
     projUI.list = null;

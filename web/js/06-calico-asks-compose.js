@@ -195,7 +195,10 @@
       if (machine) q.set("machine", machine);
       if (force) q.set("refresh", "1");
       let failed = false;
-      const req = api("/api/models?" + q).catch(() => {
+      // A launch-prefs reply can carry the same local catalog. Let later
+      // pickers share it through the usual cache and expiry path.
+      const ready = !force && !machine && opts?.localInfo?.kind === normKind && hasModelCatalog(opts.localInfo);
+      const req = (ready ? Promise.resolve(opts.localInfo) : api("/api/models?" + q)).catch(() => {
         failed = true;
         return emptyModelInfo(normKind);
       }).then((info) => {

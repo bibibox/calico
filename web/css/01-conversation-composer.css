@@ -2200,10 +2200,17 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
   font: 600 11px/1 var(--sans); background: var(--attn-soft); color: var(--attn);
 }
 .reply-notes .note-num { height: 18px; }
-::highlight(notes-thread), ::highlight(notes-x-thread), ::highlight(notes-super-thread) {
+/* Limit highlight resolution to the annotated thread. Checking for the
+   sibling layer with :has() restyles long threads on each DOM patch. */
+:where(#thread.has-note-marks) ::highlight(notes-thread),
+:where(#x-thread.has-note-marks) ::highlight(notes-x-thread),
+:where(#super-thread.has-note-marks) ::highlight(notes-super-thread) {
   background: color-mix(in srgb, var(--attn) 16%, transparent);
 }
-::highlight(note-selection), ::highlight(notes-thread-hot), ::highlight(notes-x-thread-hot), ::highlight(notes-super-thread-hot) {
+:where(.thread) ::highlight(note-selection),
+:where(#thread.has-note-marks) ::highlight(notes-thread-hot),
+:where(#x-thread.has-note-marks) ::highlight(notes-x-thread-hot),
+:where(#super-thread.has-note-marks) ::highlight(notes-super-thread-hot) {
   background: color-mix(in srgb, var(--attn) 32%, transparent);
 }
 

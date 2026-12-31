@@ -184,7 +184,9 @@
   // Whether el shows the run its pane is on now: by its stream; until that speaks, by the run its messages were kept from.
   // Another run's plan, or that of a run without a name, is never shown.
   const keptRunIsCurrent = () => { const v = find(current); return !!(v?.binding || v?.session) && threadCache.get("p:" + current)?.run === paneRun(current); };
-  const showsPaneRun = (el) => (!!el._msgs && el._chatView?.hasCurrentRun?.() !== false) || keptRunIsCurrent();
+  function showsPaneRun(el) {
+    return (!!el._msgs && el._chatView?.hasCurrentRun?.() !== false) || keptRunIsCurrent();
+  }
   // The plan of a personal chat back on screen, by its kept messages and how its pane is listed, till its stream speaks.
   function restorePlan(th) {
     const v = find(current), drawn = th._renderedCacheKey === "p:" + current && th._grp;

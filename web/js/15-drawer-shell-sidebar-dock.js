@@ -3208,6 +3208,9 @@
   // ───────────────────────────── Desktop & iPad landscape docked sidebar + tablet portrait (761-1000px) GPU overlay
   let sideCollapsed = !!store.get("sideCollapsed", false);
   let sideOverlayOpen = false, lastSideOverlayMode = null, _sideGlideRAF = 0, _sideGlideFallbackTimer = 0, _sideGlideCleanup = null, _sideGlideGen = 0;
+  function sideRailVisible() {
+    return isOverlaySidebarViewport() || (sideCollapsed && !narrow());
+  }
   function syncSideToggleAria(collapsed) {
     for (const tb of [$("#side-toggle-btn"), $("#side-collapse-btn"), $("#side-expand-btn")]) {
       if (!tb) continue;

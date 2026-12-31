@@ -1609,7 +1609,7 @@ assert.ok(
 assert.ok(!cssSrc.includes("#quota-popover.is-sheet:is(:popover-open, .\\:popover-open)::backdrop"), "mobile sheet must render dimming via blocking #quota-scrim instead of non-modal ::backdrop");
 
 // Modern Web Guidance checks
-assert.ok(cssSrc.includes("@property --q-val"), "ring animation must register @property --q-val");
+assert.ok(appCssSrc.includes("@property --q-val"), "ring animation must register @property --q-val");
 assert.ok(cssSrc.includes("background-clip: border-area") && cssSrc.includes("@supports not (background-clip: border-area)"), "ring must use border-area with mask-image fallback");
 assert.ok(cssSrc.includes("forced-colors: active") && cssSrc.includes("forced-color-adjust: none"), "ring must support forced-colors mode");
 assert.ok(cssSrc.includes("@supports (position-area: block-start)"), "anchor positioning inset:auto must be gated inside @supports");
@@ -2641,11 +2641,11 @@ assert.strictEqual(navBtn.getAttribute("aria-expanded"), "false");
 // ─── 7. Three-State UX Distinction: API Error/503 vs No Rolling Quota vs True 0% Exhausted ───
 {
   // 7a. Dual-theme CSS, high-contrast and forced-colors contracts
-  assert.strictEqual((cssSrc.match(/--q-muted-ring:/g) || []).length >= 3, true, "web/quota.css must define --q-muted-ring for light, prefers-color-scheme dark, and data-theme=dark");
-  assert.strictEqual((cssSrc.match(/--q-muted-fg:/g) || []).length >= 3, true, "web/quota.css must define --q-muted-fg across themes");
-  assert.strictEqual((cssSrc.match(/--q-muted-sub:/g) || []).length >= 3, true, "web/quota.css must define --q-muted-sub across themes");
-  assert.strictEqual((cssSrc.match(/--q-fallback-ring:/g) || []).length >= 3, true, "web/quota.css must define --q-fallback-ring across themes");
-  assert.strictEqual((cssSrc.match(/--q-fallback-track:/g) || []).length >= 3, true, "web/quota.css must define --q-fallback-track across themes");
+  assert.strictEqual((appCssSrc.match(/--q-muted-ring:/g) || []).length >= 3, true, "app stylesheet must define --q-muted-ring for light, prefers-color-scheme dark, and data-theme=dark");
+  assert.strictEqual((appCssSrc.match(/--q-muted-fg:/g) || []).length >= 3, true, "app stylesheet must define --q-muted-fg across themes");
+  assert.strictEqual((appCssSrc.match(/--q-muted-sub:/g) || []).length >= 3, true, "app stylesheet must define --q-muted-sub across themes");
+  assert.strictEqual((appCssSrc.match(/--q-fallback-ring:/g) || []).length >= 3, true, "app stylesheet must define --q-fallback-ring across themes");
+  assert.strictEqual((appCssSrc.match(/--q-fallback-track:/g) || []).length >= 3, true, "app stylesheet must define --q-fallback-track across themes");
   assert.ok(cssSrc.includes("progress.q-ring.is-fallback"), "calm fallback ring style must exist");
   assert.ok(cssSrc.includes(".q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after"), "CSS red center dot must explicitly exclude .is-fallback");
   const fallbackRingBlock = cssSrc.match(/progress\.q-ring\.is-fallback\s*\{[^}]*\}/);

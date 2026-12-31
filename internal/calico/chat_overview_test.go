@@ -148,6 +148,48 @@ func TestOverviewCodex(t *testing.T) {
 	}
 }
 
+// Complete records only, including blocks with escaped newlines. A malformed
+// record or a partial write cannot move the next user's jump to the wrong line.
+func TestOverviewLogRecords(t *testing.T) {
+	const content = `[{"type":"text","text":"hello\n\u4e16\u754c\ud83d\udc31\ud800\u0021"}]`
+	for kind, line := range map[string]string{
+		"codex":  `{"TYPE":"response_item","Payload":{"type":"message","role":"user","Content":` + content + `}}`,
+		"claude": `{"TYPE":"user","Message":{"Content":` + content + `}}`,
+	} {
+		p := filepath.Join(t.TempDir(), "s.jsonl")
+		bad := line + " junk\n" + line[:len(line)-1] + "\n"
+		appendLog(t, p, bad+line[:len(line)/2])
+		o, _ := overviewOf(p, kind, "")
+		if len(o.Turns) != 0 {
+			t.Fatalf("%s accepted incomplete record: %+v", kind, o)
+		}
+		appendLog(t, p, line[len(line)/2:]+"\n")
+		next, _ := overviewOf(p, kind, o.V)
+		if len(next.Turns) != 1 || next.Turns[0].At != int64(len(bad)) || next.Turns[0].Text != "hello\n世界🐱\uFFFD!" {
+			t.Fatalf("%s after append: %+v", kind, next)
+		}
+	}
+}
+
+func TestLogMixedBlockTypes(t *testing.T) {
+	const content = `[{"type":"text","text":42},{"type":"text","text":"kept"}]`
+	for kind, line := range map[string]string{
+		"codex":  `{"type":"response_item","payload":{"type":"message","role":"user","content":` + content + `}}`,
+		"claude": `{"type":"user","message":{"content":` + content + `}}`,
+	} {
+		tr := newTranscript("", kind)
+		buf := []byte(line)
+		tr.line(buf)
+		clear(buf)
+		if len(tr.msgs) != 1 || tr.msgs[0].Text != "kept" {
+			t.Fatalf("%s lost the valid block after a type error", kind)
+		}
+	}
+	if textOf([]byte(content)) != "kept" || textOf([]byte(`[{"text":"partial"},`)) != "" {
+		t.Fatal("tool output must keep valid blocks on a type error but reject incomplete JSON")
+	}
+}
+
 // The Claude desktop app's plan tool is a plan like TodoWrite, its steps under "items".
 func TestClaudeDesktopPlan(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.jsonl")
@@ -178,7 +220,7 @@ func TestOverviewRepeat(t *testing.T) {
 		t.Fatalf("unanswered repeat: %+v", o.Turns)
 	}
 	for range 2 { // folded on each read, the turn it folds into left as it was
-		if page, _, _ := overviewReaderOf(p, "claude").page(-1, 0); page[0].Repeats != 1 || shownKinds(page) != "user final" {
+		if page, _, _ := overviewReaderOf(p, "claude").page(0, 0, turnPageMsgs); page[0].Repeats != 1 || shownKinds(page) != "user final" {
 			t.Fatalf("page: %s, repeats %d", shownKinds(page), page[0].Repeats)
 		}
 	}

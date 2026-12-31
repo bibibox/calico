@@ -22,6 +22,7 @@
 @property --tf-base-x { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --comp-pl { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @property --comp-pr { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --q-val { syntax: "<number>"; inherits: true; initial-value: 0; }
 @font-face {
   font-family: "Calico EmDash";
   src: local("PingFang SC"), local("Hiragino Sans GB"), local("Microsoft YaHei"), local("Noto Sans CJK SC");
@@ -225,6 +226,23 @@
   color-scheme: light dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  --q-danger: #b42318;
+  --q-danger-soft: rgba(180, 35, 24, .08);
+  --q-danger-line: rgba(180, 35, 24, .26);
+  --q-attn-soft: rgba(180, 114, 24, .09);
+  --q-attn-line: rgba(180, 114, 24, .28);
+  --q-bn-bg: rgba(17, 17, 17, .04);
+  --q-bn-tag-bg: rgba(17, 17, 17, .085);
+  --q-soft: rgba(17, 17, 17, .035);
+  --q-ring-track: #deded9;
+  --q-ring-fill: #55554f;
+  --q-ring-fill-hover: #111111;
+  --q-fallback-ring: #82827c;
+  --q-fallback-track: #e6e6e1;
+  --q-muted-ring: #9a9a94;
+  --q-muted-fg: #73736d;
+  --q-muted-sub: #8a8a84;
+  --q-scrim: rgba(17, 17, 17, .28);
 }
 /* Dark (Linear Deep Graphite) */
 @media (prefers-color-scheme: dark) {
@@ -352,6 +370,23 @@
     --shadow: 0 2px 4px rgba(0,0,0,.26), 0 12px 30px rgba(0,0,0,.34);
     --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
     color-scheme: dark;
+    --q-danger: #e57368;
+    --q-danger-soft: rgba(229, 115, 104, .12);
+    --q-danger-line: rgba(229, 115, 104, .34);
+    --q-attn-soft: rgba(235, 173, 76, .13);
+    --q-attn-line: rgba(235, 173, 76, .34);
+    --q-bn-bg: rgba(255, 255, 255, .05);
+    --q-bn-tag-bg: rgba(255, 255, 255, .12);
+    --q-soft: rgba(255, 255, 255, .055);
+    --q-ring-track: #303038;
+    --q-ring-fill: #9b9b95;
+    --q-ring-fill-hover: #ededeb;
+    --q-fallback-ring: #767670;
+    --q-fallback-track: #28282f;
+    --q-muted-ring: #6f6f6a;
+    --q-muted-fg: #8f8f89;
+    --q-muted-sub: #767670;
+    --q-scrim: rgba(0, 0, 0, .56);
   }
 }
 :root[data-theme="dark"] {
@@ -478,8 +513,37 @@
   --shadow: 0 2px 4px rgba(0,0,0,.26), 0 12px 30px rgba(0,0,0,.34);
   --shadow-lg: 0 4px 10px rgba(0,0,0,.34), 0 22px 54px rgba(0,0,0,.48);
   color-scheme: dark;
+  --q-danger: #e57368;
+  --q-danger-soft: rgba(229, 115, 104, .12);
+  --q-danger-line: rgba(229, 115, 104, .34);
+  --q-attn-soft: rgba(235, 173, 76, .13);
+  --q-attn-line: rgba(235, 173, 76, .34);
+  --q-bn-bg: rgba(255, 255, 255, .05);
+  --q-bn-tag-bg: rgba(255, 255, 255, .12);
+  --q-soft: rgba(255, 255, 255, .055);
+  --q-ring-track: #303038;
+  --q-ring-fill: #9b9b95;
+  --q-ring-fill-hover: #ededeb;
+  --q-fallback-ring: #767670;
+  --q-fallback-track: #28282f;
+  --q-muted-ring: #6f6f6a;
+  --q-muted-fg: #8f8f89;
+  --q-muted-sub: #767670;
+  --q-scrim: rgba(0, 0, 0, .56);
 }
 :root[data-theme="light"] { color-scheme: light; }
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"] {
+    --q-fallback-ring: var(--fg-2);
+    --q-fallback-track: var(--q-ring-track);
+    --q-muted-ring: var(--fg-2);
+    --q-muted-fg: var(--fg-2);
+    --q-muted-sub: var(--fg-2);
+  }
+}
+
 :root.is-theme-switching *,
 :root.is-theme-switching *::before,
 :root.is-theme-switching *::after { transition: none !important; }

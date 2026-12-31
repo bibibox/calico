@@ -8,6 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	// Large log records. Use the copying defaults: a transcript keeps
+	// messages long after the read buffer is gone.
+	logjson "github.com/segmentio/encoding/json"
 )
 
 // noise filters harness-injected text that isn't part of the human conversation.
@@ -49,17 +53,26 @@ func dropImageMarks(s string, n int) string {
 	return s
 }
 
+// Keep later blocks when a field has the wrong type. The fast decoder stops
+// there, while encoding/json fills the rest and rejects syntax errors as a whole.
+func decodeLogBlocks[T any](raw json.RawMessage, blocks *[]T) {
+	if err := logjson.Unmarshal(raw, blocks); err != nil {
+		*blocks = nil
+		_ = json.Unmarshal(raw, blocks)
+	}
+}
+
 // textOf flattens string-or-blocks content into plain text.
 func textOf(raw json.RawMessage) string {
 	var s string
-	if json.Unmarshal(raw, &s) == nil {
+	if len(raw) > 0 && raw[0] != '[' && logjson.Unmarshal(raw, &s) == nil {
 		return s
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
-	json.Unmarshal(raw, &blocks)
+	decodeLogBlocks(raw, &blocks)
 	var b strings.Builder
 	for _, bl := range blocks {
 		if bl.Text != "" {
@@ -376,7 +389,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 			Status string `json:"status"`
 		} `json:"attachment"`
 	}
-	if json.Unmarshal(line, &e) != nil || e.Sidechain && !t.sidechain {
+	if logjson.Unmarshal(line, &e) != nil || e.Sidechain && !t.sidechain {
 		return false
 	}
 	if t.sidechain && e.Type == "assistant" && e.ParentUUID == nil { // a fork opens with its parent's call that made it
@@ -509,7 +522,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 	switch e.Type {
 	case "user":
 		var s string
-		if json.Unmarshal(e.Message.Content, &s) == nil {
+		if e.Message.Content[0] != '[' && logjson.Unmarshal(e.Message.Content, &s) == nil {
 			s = unwrapPastedContent(s)
 			isCompact := e.IsCompactSummary || isClaudeCompactContinuation(s)
 			if !isCompact {
@@ -542,7 +555,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 			IsError   bool            `json:"is_error"`
 			Source    imageSource     `json:"source"`
 		}
-		json.Unmarshal(e.Message.Content, &blocks)
+		decodeLogBlocks(e.Message.Content, &blocks)
 		changed := false
 		var text []string
 		imgs := 0
@@ -561,7 +574,8 @@ func (t *transcript) claudeLine(line []byte) bool {
 					continue
 				}
 				if m := t.tools[b.ToolUseID]; m != nil {
-					attachToolOutput(m, textOf(b.Content), b.IsError)
+					output := textOf(b.Content)
+					attachToolOutput(m, output, b.IsError)
 					m.outAt = t.lineAt
 					if m.Kind == "ask" {
 						m.claudeAnswers(e.ToolUseResult)
@@ -575,7 +589,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 					}
 					if u, ok := t.bgUses[b.ToolUseID]; ok {
 						delete(t.bgUses, b.ToolUseID)
-						t.backgroundResult(u, textOf(b.Content), e.ToolUseResult, b.IsError, tsMs)
+						t.backgroundResult(u, output, e.ToolUseResult, b.IsError, tsMs)
 					}
 					if m.Subagent != nil && !b.IsError && launched { // only launched: it runs on
 						m.Status, m.Subagent.Background = "running", true
@@ -584,8 +598,10 @@ func (t *transcript) claudeLine(line []byte) bool {
 					}
 					// The patch Claude Code keeps with an edit's result knows the file around it: its count,
 					// MultiEdit's and replace_all's included, is the one to keep.
-					if a, d, ok := claudePatchLines(e.ToolUseResult); ok && len(blocks) == 1 && !b.IsError && m.Category == "edit" {
-						m.DiffStat = diffStatOf(a, d)
+					if len(blocks) == 1 && !b.IsError && m.Category == "edit" {
+						if a, d, ok := claudePatchLines(e.ToolUseResult); ok {
+							m.DiffStat = diffStatOf(a, d)
+						}
 					}
 					if tsMs > 0 && m.StartedAt > 0 && tsMs >= m.StartedAt {
 						m.DurationMs = tsMs - m.StartedAt
@@ -636,7 +652,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 			Name      string          `json:"name"`
 			Input     json.RawMessage `json:"input"`
 		}
-		json.Unmarshal(e.Message.Content, &blocks)
+		decodeLogBlocks(e.Message.Content, &blocks)
 		changed := false
 		sawToolUse := false
 		for bi, b := range blocks {
@@ -796,7 +812,7 @@ func (t *transcript) codexLine(line []byte) bool {
 			Author    string          `json:"author"` // agent_message: the agent it is from
 		} `json:"payload"`
 	}
-	if json.Unmarshal(line, &e) != nil {
+	if logjson.Unmarshal(line, &e) != nil {
 		return false
 	}
 	tsMs := parseTimestampMs(e.Timestamp)
@@ -883,7 +899,7 @@ func (t *transcript) codexLine(line []byte) bool {
 		var blocks []struct {
 			Text string `json:"text"`
 		}
-		json.Unmarshal(p.Content, &blocks)
+		decodeLogBlocks(p.Content, &blocks)
 		var parts []string
 		var replies []askReply
 		for _, b := range blocks {
@@ -999,7 +1015,7 @@ func (t *transcript) noteSentAt(raw json.RawMessage, tsMs int64) bool {
 		ClientID string          `json:"client_id"`
 		Content  json.RawMessage `json:"content"`
 	}
-	if json.Unmarshal(raw, &it) != nil || it.Type != "UserMessage" {
+	if logjson.Unmarshal(raw, &it) != nil || it.Type != "UserMessage" {
 		return false
 	}
 	at := codexSentAt(it.ClientID)

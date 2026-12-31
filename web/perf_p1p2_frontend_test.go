@@ -351,7 +351,7 @@ function buildSandbox(opts = {}) {
     "    armNotebookColdLoad, isNotebookColdLoading, applySuperUnreadAnchorScroll, scheduleCalicoLayoutBatch,",
     "    warmAutoIntegrations, loadAuto, openCliGuideModal,",
     "    modelsFor, resolveActiveQuotaContext, syncQuotaContext,",
-    "    buildCalicoSessionFilter, collectSearchableTasks,",
+    "    buildCalicoSessionFilter, collectSearchableTasks, projUI,",
     "    openDevices, loadDevices, ensureShareCardLoaded, openShareCardForEntry, shareCardAssetUrl,",
     "    ensureAppPanelsLoaded, isAppPanelsLoaded, mountAppPanelsIfRegistered, loadNotebook, scheduleNotebookRefresh,",
     "    openThreadDrawer, closeThreadDrawer, computeReplyThreads,",
@@ -467,17 +467,27 @@ function buildSandbox(opts = {}) {
 
   // ─── P1b: Cold boot sidebar .is-side-hydrating -> pure-opacity .is-side-reveal once state settles ───
   {
-    let resolveState = null;
+    let resolveState = null, resolveAuth, resolveSuper;
+    const bootRequests = [];
     const env = buildSandbox({
       fetch: (url) => {
+        bootRequests.push(url);
         const mk = (obj) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(obj), json: async () => obj });
+        if (url === "/api/session") return new Promise((res) => { resolveAuth = () => res(mk({ ok: true })); });
         if (url === "/api/state") return new Promise((res) => { resolveState = () => res(mk({ ok: true, stream: "st-p1", revision: 1, agents: [{ pane_id: "%1", name: "w1", is_agent: true, status: "working" }], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] })); });
-        if (url === "/api/super") return Promise.resolve(mk({ router: { status: "idle", alive: true }, entries: [{ id: "e1", role: "calico", text: "Hi", at: "2026-12-10T10:00:00Z" }], last_read_entry_id: "e1", workers: [], pending: [], pinned: [] }));
+        if (url === "/api/super") return new Promise((res) => { resolveSuper = () => res(mk({ router: { status: "idle", alive: true }, entries: [{ id: "e1", role: "calico", text: "Hi", at: "2026-12-10T10:00:00Z" }], last_read_entry_id: "e1", workers: [], pending: [], pinned: [] })); });
         if (url === "/api/external" || url === "/api/history") return Promise.resolve(mk({ stream: "ls-p1", revision: 1, sessions: [] }));
         return Promise.resolve(mk({ ok: true }));
       },
     });
     const bootP = env.T.boot();
+    await env.flushMicrotasks(20);
+    const sidebarReads = () => bootRequests.filter((url) => /^\/api\/(history|external|super\/project-sessions)(\?|$)/.test(url));
+    assert.deepEqual(sidebarReads(), [], "sidebar waits for sign-in");
+    resolveAuth();
+    await env.flushMicrotasks(20);
+    assert.deepEqual(sidebarReads().sort(), ["/api/external", "/api/history", "/api/super/project-sessions?sidebar=1"], "sidebar starts independently of /api/super");
+    resolveSuper();
     await env.flushMicrotasks(20);
     env.advanceMs(50); // past 40ms stateP race cutoff while /api/state is still pending
     await env.flushMicrotasks(20);
@@ -740,12 +750,15 @@ function buildSandbox(opts = {}) {
   }
 
   // ─── P2-4: .side-scroll.is-side-hydrating & .is-np-cold-hydrating cleared on showLogin, boot entry, and paintedFromCache ───
-  {
+  for (const start of ["cached", "retry", "projects"]) {
+    let resolveState, indexReads = 0, offline = start === "retry";
     const env = buildSandbox({
       fetch: (url) => {
         const mk = (obj) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(obj), json: async () => obj });
+        if (url === "/api/session" && offline) throw Error("offline");
+        if (url.startsWith("/api/super/project-sessions")) indexReads++;
         if (url === "/api/super") return Promise.resolve(mk({ router: { status: "idle", alive: true }, entries: [{ id: "e1", role: "calico", text: "Hi", at: "2026-12-10T10:00:00Z" }], last_read_entry_id: "e1", workers: [], pending: [], pinned: [] }));
-        if (url === "/api/state") return Promise.resolve(mk({ ok: true, stream: "st-p1", revision: 1, agents: [], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] }));
+        if (url === "/api/state") return new Promise((res) => { resolveState = () => res(mk({ ok: true, stream: "st-p1", revision: 1, agents: [{ pane_id: "%1", is_agent: true, session: "s1", kind: "codex" }], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] })); });
         if (url === "/api/external" || url === "/api/history") return Promise.resolve(mk({ stream: "ls-p1", revision: 1, sessions: [] }));
         return Promise.resolve(mk({ ok: true }));
       },
@@ -766,13 +779,30 @@ function buildSandbox(opts = {}) {
     // Residual hydrating classes before boot() with cached snapshot (paintedFromCache) are unconditionally cleared
     env.ctx.window.__calicoCache.writeNow({
       sup: { router: { status: "idle", alive: true }, entries: [{ id: "e1", role: "calico", text: "Cached", at: "2026-12-10T10:00:00Z" }], workers: [], pending: [], pinned: [] },
-      state: { ok: true, agents: [], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] },
+      state: { ok: true, agents: [{ pane_id: "%1", is_agent: true, session: "s1", kind: "codex" }], shells: [], machines: [{ id: "", name: "local", local: true, online: true }] },
     }, env.T.snapCacheOpts());
+    if (start === "projects") env.ctx.location.hash = "#/projects";
+    if (offline) {
+      await env.T.boot();
+      assert.equal(indexReads, 0, "no project reads while signed out");
+      offline = false;
+    }
     env.sideScroll.classList.add("is-side-hydrating");
     env.notesPane.classList.add("is-np-cold-hydrating");
-    await env.T.boot();
+    const bootP = env.T.boot();
+    await env.flushMicrotasks(30);
+    env.advanceMs(50);
+    await env.flushMicrotasks(20);
+    await bootP;
     assert.equal(env.sideScroll.classList.contains("is-side-hydrating"), false, "P2-4: boot() / paintedFromCache clears .is-side-hydrating");
     assert.equal(env.notesPane.classList.contains("is-np-cold-hydrating"), false, "P2-4: boot() / paintedFromCache clears .is-np-cold-hydrating");
+    assert.equal(indexReads, 1, "the tree starts reading even before the live state arrives");
+    assert.equal(env.T.projUI.sessions, null, "cached panes lack session IDs and must not be joined to the index");
+    resolveState();
+    await env.flushMicrotasks(20);
+    assert.equal(indexReads, 1, "the live state reuses the same request");
+    assert(Array.isArray(env.T.projUI.sessions), "the list lands once the live state is available");
+    assert.equal(env.T.projUI.facts[0]?.o.session, "s1", "the first join already has the live pane identity");
   }
 
   // ─── P3-1: /api/models empty/error passive backoff stops infinite warmDefaultModel -> syncQuotaContext loop ───
@@ -815,6 +845,13 @@ function buildSandbox(opts = {}) {
     const recovered = await env.T.modelsFor("claude", "");
     assert.equal(modelsCalls, 2, "P3-1: interactive modelsFor bypasses passive backoff");
     assert.equal(recovered?.default, "claude-sonnet-4", "P3-1: interactive modelsFor recovers full catalog cleanly");
+    const localInfo = { kind: "codex", models: [{ id: "local" }] };
+    assert.equal(await env.T.modelsFor("codex", "", { localInfo }), localInfo);
+    assert.equal(await env.T.modelsFor("codex", ""), localInfo, "resume shares the launch catalog");
+    assert.equal(modelsCalls, 2, "no redundant catalog request");
+    await env.T.modelsFor("codex", "remote", { localInfo });
+    await env.T.modelsFor("codex", "", { localInfo, refresh: true });
+    assert.equal(modelsCalls, 4, "remote and explicit refresh still fetch");
   }
 
   // ─── P4-1: /app-panels.js lazy loading (promise dedupe, ?v= inheritance, error retry, zero boot load) ───

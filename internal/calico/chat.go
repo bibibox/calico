@@ -709,25 +709,19 @@ func hasPrefixASCIIFold(b []byte, lower string) bool {
 }
 
 func chunkHasPlanMarker(b []byte) bool {
-	if len(b) < len("todowrite") {
-		return false
-	}
-	last := len(b) - len("todowrite")
-	for i := 0; i <= last; i++ {
-		switch b[i] {
-		case 'u', 'U':
-			if hasPrefixASCIIFold(b[i+1:], "pdate_") {
-				rest := b[i+len("update_"):]
-				if hasPrefixASCIIFold(rest, "steps") || hasPrefixASCIIFold(rest, "plan") {
-					return true
-				}
+	// All four names have d as their third byte. Let IndexByte skip the rest
+	// of a long log instead of testing a prefix at every t and u.
+	for _, d := range []byte("dD") {
+		for i := 2; i < len(b); i++ {
+			n := bytes.IndexByte(b[i:], d)
+			if n < 0 {
+				break
 			}
-		case 't', 'T':
-			if hasPrefixASCIIFold(b[i+1:], "odo") {
-				rest := b[i+len("todo"):]
-				if hasPrefixASCIIFold(rest, "write") || hasPrefixASCIIFold(rest, "_write") {
-					return true
-				}
+			i += n
+			s := b[i-2:]
+			if hasPrefixASCIIFold(s, "update_steps") || hasPrefixASCIIFold(s, "update_plan") ||
+				hasPrefixASCIIFold(s, "todowrite") || hasPrefixASCIIFold(s, "todo_write") {
+				return true
 			}
 		}
 	}

@@ -1327,8 +1327,8 @@ function createShareEnv({ lang = "zh", theme = "light", coat = "border-calico", 
   // ─── 7b. Regression guard: lazy on-demand init, lazy DOM mount & resolveShareCardContext symbol resolution in assembled app.js ───
   {
     // Boot/SWR paths stay zero-cost; openShareCardForEntry/ensureShareCardLoaded wire __calicoShareCard.init on demand.
-    const cacheStart = appSrc.indexOf("let paintedFromCache = false;");
-    const cacheEnd = appSrc.indexOf("paintedFromCache = true;", cacheStart);
+    const cacheStart = appSrc.indexOf('const sessionP = api("/api/session"');
+    const cacheEnd = appSrc.indexOf("const err = await sessionP;", cacheStart);
     assert.equal(cacheStart >= 0 && cacheEnd > cacheStart, true, "app.js contains SWR paintedFromCache boot block");
     assert.equal(
       appSrc.slice(cacheStart, cacheEnd).includes("__calicoShareCard"),

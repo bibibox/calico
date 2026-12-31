@@ -531,24 +531,28 @@ func fold(last, g *indexedTurn, end int64, keep bool) *indexedTurn {
 	return f
 }
 
-// turnPageMsgs is about how many grouped messages one page of turns brings.
-const turnPageMsgs = 60
+// A chat opens at the end. A short first page keeps the initial layout small,
+// then scrolling back loads more at once. Neither size splits a turn.
+const (
+	turnTailMsgs = 12
+	turnPageMsgs = 60
+)
 
-// turnPage picks whole turns: with from >= 0 all from that line on (a jump back), else the last
-// ones before `before` (0: the end) bringing about turnPageMsgs messages. earlier is where the turns
+// turnPage picks whole turns: with want == 0 all from that line on (a jump back), else the last
+// ones before `before` (0: the end) bringing about want messages. earlier is where the turns
 // before them start, 0 when there are none.
-func turnPage(turns []*indexedTurn, from, before int64) (msgs []*Message, earlier int64) {
+func turnPage(turns []*indexedTurn, from, before int64, want int) (msgs []*Message, earlier int64) {
 	end := len(turns)
 	for end > 0 && before > 0 && turns[end-1].at >= before {
 		end--
 	}
 	start := end
-	if from >= 0 {
+	if want == 0 {
 		for start > 0 && turns[start-1].at >= from {
 			start--
 		}
 	} else {
-		for n := 0; start > 0 && (start == end || n < turnPageMsgs); n += len(turns[start].shown) {
+		for n := 0; start > 0 && n < want; n += len(turns[start].shown) {
 			start--
 		}
 	}
@@ -557,7 +561,7 @@ func turnPage(turns []*indexedTurn, from, before int64) (msgs []*Message, earlie
 	}
 	switch {
 	case start == 0:
-	case start == end && from >= 0: // a jump that found nothing from its line on: all before it is still to read
+	case start == end: // a jump that found nothing from its line on: all before it is still to read
 		earlier = from
 	default:
 		earlier = turns[start].at

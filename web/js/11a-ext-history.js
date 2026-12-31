@@ -113,10 +113,9 @@
     if (changed || now - _lastHistRenderAt >= 30000) {
       _lastHistSig = sig;
       _lastHistRenderAt = now;
-      renderHist();
+      renderHist(changed);
     }
     if (changed && view === "calico") renderSuper();
-    if (changed && typeof projSideDraw === "function") projSideDraw();
     if (changed && typeof projArchiveCheck === "function") projArchiveCheck(hist);
     if (changed && superSearchOpen) window.__calicoRefreshSearchResults?.();
     if (changed && drawerShell().isWorkerOpen() && !drawerShell().workerPaneId) {
@@ -279,7 +278,7 @@
     return (h.name && !autoName(h.name) ? h.name : base(tilde(h.cwd)));
   };
   const histOnline = (h) => !h.machine || (state.machines || []).some((m) => m.id === h.machine && m.online);
-  const renderHist = () => renderSessions();
+  const renderHist = (historyChanged = false) => renderSessions({ historyChanged });
   // `s:<kind>/<session>[@machine]`: a sent @-reference no list has, read-only by exactly these.
   function sessionRefOf(id) {
     const m = String(id || "").startsWith("s:") && ("/s/" + id.slice(2)).match(SESSION_REF_TARGET_RE);
@@ -371,24 +370,33 @@
     primeThread(el, cacheKey);
     if (!ref && !hist.some((h) => h.id === hid)) await loadHistory();
     if (!mine()) return;
-    renderHistHead(hid, ref);
     const h = ref || hist.find((x) => x.id === hid);
-    if (!h) { el.innerHTML = ""; el._restore = null; return; }
+    if (!h) { renderHistHead(hid, ref); el.innerHTML = ""; el._restore = null; return; }
     if (h.sid && el._placeKey === "x:" + key) openChatPlace(el, "x:" + key);
     const q = new URLSearchParams({ kind: h.kind, session: h.session });
     if (!ref) q.set("cwd", h.cwd); // a reference's link cwd is never trusted
     if (h.machine) q.set("machine", h.machine);
     openSessCard(sessCardOf(el), `/api/transcript/overview?${q}`, true);
     const g = new URLSearchParams(q);
-    g.set("grouped", "1"); // whole turns as the hub groups them; an older computer answers plain messages
+    g.set("grouped", "1"); g.set("tail", "1"); // a short page of whole turns; an older computer answers plain messages
     try {
-      const r = await readTranscript(g, { signal: read.signal });
+      // Start both log reads before laying out the composer and its pickers.
+      const pending = readTranscript(g, { signal: read.signal });
+      renderHistHead(hid, ref);
+      const r = await pending;
       if (mine()) {
         resetEarlier(el, (c) => `/api/transcript?${g}&before=${c}`);
         el._workURL = (w) => `/api/transcript/work?${q}&from=${w.from}&to=${w.to}&block=${encodeURIComponent(w.block)}`;
         el._msgs = r.messages || []; el._liveEarlier = r.earlier || 0;
         keepThread(cacheKey, el._msgs);
-        token.checkLaunch = () => { if (mine()) ncReadFirst("", h, threadMsgs(el)); };
+        // A SID-only receipt may arrive after the short page. Check one more
+        // page for the first user line, using the normal prepend and redraw.
+        const checkEarlier = () => {
+          if (!r.grouped || !r.earlier || el._loadingEarlier || token.checkedEarlier) return;
+          token.checkedEarlier = true;
+          loadEarlier(el, { auto: true });
+        };
+        token.checkLaunch = () => { if (mine()) ncReadFirst("", h, threadMsgs(el), checkEarlier); };
         el._redraw = () => {
           if (!mine()) return;
           token.checkLaunch();
@@ -1537,7 +1545,7 @@
   }
   function renderExt() { renderSessions(); if (todayOpen) _todayApi?.drawToday(); }
   // ── the status sidebar: which sessions list (buildCalicoSessionFilter), in which group and order (sideGroups), which
-  // rows show (capRows, revealLive); renderSideLists only draws them, each row under its sideKey.
+  // rows show (capRows, revealLive); renderStatusLists draws the status rows, each row under its sideKey.
   // A managed worker by its Hub's grouping: "hidden" (read or idle) drops out, "recent" (seen, or an error superseded)
   // goes to 下班喵, else 喵小弟; the pane open here or in the drawer stays in 喵小弟 until it is closed.
   function sideWorkerGroup(a) {
@@ -1553,26 +1561,29 @@
   // (下班喵: off duty or ended, by when each last worked, as { kind, o, key, t }). This Hub's personal sessions go to
   // 下班喵 once it puts them off duty, open or not; linked Hubs' agents keep full rows.
   function sideGroups({ visibleAgents, visibleExt, visibleHist }) {
-    const workers = [], blocked = [], errs = [], live = [], recent = [];
+    const status = !liveGroup.hidden, workers = [], blocked = [], errs = [], live = [], recent = [];
     const off = (kind, o, t) => recent.push({ kind, o, t, key: sideKey(o, kind) });
     for (const a of visibleAgents) {
       const st = effectiveAgentStatus(a), group = sideWorkerGroup(a);
       // "hidden" was judged on the pane's display; a newer effective status (e.g. /api/super error) keeps the row.
       if (group === "hidden" && st === hubDisplayStatus(a)) continue;
-      if (group === "recent" || isOffDuty(a)) off("pane", a, offPaneMs(a));
-      else if (a.worker_group && !a.hub) workers.push(a);
+      if (group === "recent" || isOffDuty(a)) {
+        if (status) off("pane", a, offPaneMs(a));
+      } else if (a.worker_group && !a.hub) workers.push(a);
       else if (st === "blocked") blocked.push(a);
       else if (st === "error" && !(a.duty && !a.hub && a.seen)) errs.push(a);
       else live.push(a);
     }
     for (const e of visibleExt) {
       if (extOnDuty(e)) live.push(e);
-      else off("ext", e, offExtMs(e));
+      else if (status) off("ext", e, offExtMs(e));
     }
-    for (const h of visibleHist) off("hist", h, toValidTs(h.ended) || 0);
     workers.sort((a, b) => sidePin(a) - sidePin(b) || compareLiveSession(a, b));
-    for (const list of [blocked, errs, live]) list.sort(compareLiveSession);
-    recent.sort((x, y) => y.t - x.t);
+    if (status) {
+      for (const h of visibleHist) off("hist", h, toValidTs(h.ended) || 0);
+      for (const list of [blocked, errs, live]) list.sort(compareLiveSession);
+      recent.sort((x, y) => y.t - x.t);
+    }
     return { workers, blocked, errs, live, recent };
   }
   // Whether status row o (a pane, ext or hist one) is the session this tab shows.
@@ -1599,6 +1610,7 @@
     const i = g.live.findIndex((s) => (s.pane_id || s.id) === id);
     if (i < 0) return out;
     liveRevealTarget = null;
+    if (liveGroup.hidden) return out;
     if (!liveGroup.open) {
       out.openLive = true;
       store.set("liveGroupOpen", true);
@@ -1609,17 +1621,85 @@
     }
     return out;
   }
-  // The session store's one selection, drawn by the status sidebar (its pane open here read, markPaneSeen), then
-  // projected onto the project rows (projLive).
-  function renderSessions(workerThreadMap = null, allEntries = null) {
+  // The project tree replaces both status lists. Workers and the collapsed rail
+  // still use their live groups, and an open pane is read before projecting it.
+  function renderSessions({ sync = true, historyChanged = false } = {}) {
     const f = buildCalicoSessionFilter();
-    renderSideLists(f, workerThreadMap, allEntries);
-    if (typeof projSideSyncSource === "function") projSideSyncSource(f);
-    projLive(f);
+    const g = sideGroups(f), reveal = revealLive(g);
+    if (!liveGroup.hidden) renderStatusLists(g, reveal);
+    const statusTip = (s, st) => {
+      const lastErr = st === "error" ? effectiveAgentLastError(s) : "";
+      return `${st === "blocked" ? blockedWorkerLabel(s) : stopKindLabel(stopKind(st, s)) || STATUS_LABEL[st] || st}${lastErr ? `：${lastErr}` : ""}`;
+    };
+    const workerItems = g.workers.map((a) => {
+      const st = effectiveAgentStatus(a) || "idle";
+      const label = agentLabelOf(a) || (a.topic !== a.name && cleanLabel(a.topic)) || extractGoalFromTask(findWorkerForAgent(a)?.task).goal || a.name;
+      const dot = workerLinkStatus(null, a), status = statusTip(a, st), stop = stopKind(st, a);
+      const tip = `${label}${label !== a.name ? ` (${a.name})` : ""} · ${status}`;
+      const html = `<li><a class="worker-link ps-kid" href="#/p/${encodeURIComponent(a.pane_id)}" data-open-worker="${esc(a.name)}" data-worker-status="${esc(dot)}" title="${esc(tip)}">`
+        + `<span class="ps-glyph" data-kind="${esc(a.kind || "")}" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
+        + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"><calico-purr></calico-purr></span></span></a></li>`;
+      return { key: "w:" + sideKey(a, "pane"), sig: html, html };
+    });
+
+    // 喵小弟 sits above 加班喵: how many, and how many wait on you (pinned first: a question or an unread error).
+    const wantWorkerHid = !workerItems.length, workerNeed = g.workers.filter((a) => sidePin(a) < 2).length, needEl = $("#worker-need");
+    if (workerGroup.hidden && !wantWorkerHid) workerGroup.open = true;
+    if (workerGroup.hidden !== wantWorkerHid) workerGroup.hidden = wantWorkerHid;
+    patchKeyedList($("#worker-list"), workerItems, 1);
+    setText($("#worker-count"), g.workers.length ? String(g.workers.length) : "");
+    if (needEl.hidden !== !workerNeed) needEl.hidden = !workerNeed;
+    setText(needEl, workerNeed ? tx("side.workersNeed", "{n} 待查看", { n: workerNeed }) : "");
+    // Its list scrolls on its own: the pane just opened shows there.
+    if (reveal.worker) revealSideRow("#/p/" + encodeURIComponent(reveal.worker));
+    // Active pane settles straight into read-done on completion.
+    if (view === "pane" && current) markPaneSeen(current);
+    syncPaneView();
+
+    // Collapsed 54px Icon Rail: restrained vertical monogram + status dot strip for active agents (#t12760)
+    const railLiveEl = $("#rail-live");
+    const railSepEl = $("#rail-live-sep");
+    if (railLiveEl) {
+      const railItems = [...g.workers, ...g.blocked, ...g.errs, ...g.live].sort(compareLiveSession).slice(0, 10);
+      const wantSepHid = railItems.length === 0;
+      if (railSepEl && railSepEl.hidden !== wantSepHid) railSepEl.hidden = wantSepHid;
+      const monoOf = (str) => {
+        const s = String(str || "").replace(/^[^A-Za-z0-9\u4e00-\u9fff]+/, "").trim();
+        const ch = Array.from(s)[0] || "•";
+        return /[a-z]/.test(ch) ? ch.toUpperCase() : ch;
+      };
+      const railSpecs = railItems.map((s) => {
+        if (s.pane_id) {
+          const lbl = title(s);
+          const rw = liveWorkerOf(s);
+          const st = effectiveAgentStatus(s) || "idle";
+          // todo (working) and last error (error) never coexist.
+          const todoTxt = (st === "working" || st === "retrying") ? (formatSidebarTodo(s.todo)?.text || "") : "";
+          const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, st)}${todoTxt ? ` · ${todoTxt}` : ""}`;
+          const stop = stopKind(st, s);
+          const cls = `sr-agent${st === "error" || stop === "quota" ? " is-error" : st === "blocked" && !stop ? " is-blocked" : ""}`;
+          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
+          return { key: "r:" + sideKey(s, "pane"), sig: html, html };
+        }
+        const lbl = extName(s);
+        const st = s.status || "unknown";
+        // One only counting down to 下班喵 isn't running.
+        const tip = `${lbl} · ${s.live ? EXT_STATE[st] || tx("ext.st.running", "正在运行") : tx("ext.lastActive", "上次活动 {ago} · {app}", { ago: ago(s.updated || s.started), app: s.app || engineDisplayName(s.kind) })}`;
+        const html = `<a class="sr-agent" role="listitem" href="#/x/${encodeURIComponent(s.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
+        return { key: "r:" + sideKey(s, "ext"), sig: html, html };
+      });
+      // Keep the rail ready to open, without measuring its hidden rows for FLIP.
+      patchKeyedList(railLiveEl, railSpecs, sideRailVisible() ? 1 : 0, $(".sr-mid"));
+    }
+
+    const changed = typeof projSideSyncSource === "function" && projSideSyncSource(f, false);
+    projLive(f, changed || historyChanged);
+    if (sync) syncSideActive({ skipBadge: true });
   }
-  function renderSideLists(f, workerThreadMap, allEntries) {
-    const entries = allEntries || chatEntries();
-    const wtMap = workerThreadMap || computeWorkerThreadMap(null, entries);
+
+  function renderStatusLists(g, reveal) {
+    const entries = chatEntries(), wtMap = computeWorkerThreadMap(null, entries);
+    const liveCountText = busyCountText([...g.blocked, ...g.errs, ...g.live]);
     const many = (state.machines || []).length > 1;
     const extSpec = (e, rowOpts = null) => {
       const name = extName(e);
@@ -1665,23 +1745,6 @@
 
     // A pane's row (02's itemSpec) under its stable key.
     const paneSpec = (a, opts = null) => ({ ...itemSpec(a, wtMap, entries, opts), key: sideKey(a, "pane") });
-
-    const g = sideGroups(f), reveal = revealLive(g);
-    const liveCountText = busyCountText([...g.blocked, ...g.errs, ...g.live]);
-    const statusTip = (s, st) => {
-      const lastErr = st === "error" ? effectiveAgentLastError(s) : "";
-      return `${st === "blocked" ? blockedWorkerLabel(s) : stopKindLabel(stopKind(st, s)) || STATUS_LABEL[st] || st}${lastErr ? `：${lastErr}` : ""}`;
-    };
-    const workerItems = g.workers.map((a) => {
-      const st = effectiveAgentStatus(a) || "idle";
-      const label = agentLabelOf(a) || (a.topic !== a.name && cleanLabel(a.topic)) || extractGoalFromTask(findWorkerForAgent(a)?.task).goal || a.name;
-      const dot = workerLinkStatus(null, a), status = statusTip(a, st), stop = stopKind(st, a);
-      const tip = `${label}${label !== a.name ? ` (${a.name})` : ""} · ${status}`;
-      const html = `<li><a class="worker-link ps-kid" href="#/p/${encodeURIComponent(a.pane_id)}" data-open-worker="${esc(a.name)}" data-worker-status="${esc(dot)}" title="${esc(tip)}">`
-        + `<span class="ps-glyph" data-kind="${esc(a.kind || "")}" title="${esc(engineDisplayName(a.kind))}">${engineGlyph(a.kind)}</span><span class="ps-name">${esc(label)}</span>`
-        + `<span class="ps-st"><span class="dot ${esc(dot)}${stop ? ` is-${esc(stop)}` : ""}" role="img" aria-label="${esc(status)}"><calico-purr></calico-purr></span></span></a></li>`;
-      return { key: "w:" + sideKey(a, "pane"), sig: html, html };
-    });
 
     const liveShown = capRows(g.live, LIVE_N, liveAll, liveHere);
     // Blocked & unread terminal-error rows stay pinned in full above the 8-row cap.
@@ -1831,54 +1894,6 @@
     // gmSnap(nodeMap.values()) also runs before any DOM mutation in renderSessions.
     patchKeyedList(liveBox, liveItems, 2);
     setText($("#live-count"), liveCountText);
-    // 喵小弟 sits above 加班喵: how many, and how many wait on you (pinned first: a question or an unread error).
-    const wantWorkerHid = !workerItems.length, workerNeed = g.workers.filter((a) => sidePin(a) < 2).length, needEl = $("#worker-need");
-    if (workerGroup.hidden && !wantWorkerHid) workerGroup.open = true;
-    if (workerGroup.hidden !== wantWorkerHid) workerGroup.hidden = wantWorkerHid;
-    patchKeyedList($("#worker-list"), workerItems, 1);
-    setText($("#worker-count"), g.workers.length ? String(g.workers.length) : "");
-    if (needEl.hidden !== !workerNeed) needEl.hidden = !workerNeed;
-    setText(needEl, workerNeed ? tx("side.workersNeed", "{n} 待查看", { n: workerNeed }) : "");
-    // Its list scrolls on its own: the pane just opened shows there.
-    if (reveal.worker) revealSideRow("#/p/" + encodeURIComponent(reveal.worker));
-    // Active pane settles straight into read-done on completion.
-    if (view === "pane" && current) markPaneSeen(current);
-    syncPaneView();
-
-    // Collapsed 54px Icon Rail: restrained vertical monogram + status dot strip for active agents (#t12760)
-    const railLiveEl = $("#rail-live");
-    const railSepEl = $("#rail-live-sep");
-    if (railLiveEl) {
-      const railItems = [...g.workers, ...g.blocked, ...g.errs, ...g.live].sort(compareLiveSession).slice(0, 10);
-      const wantSepHid = railItems.length === 0;
-      if (railSepEl && railSepEl.hidden !== wantSepHid) railSepEl.hidden = wantSepHid;
-      const monoOf = (str) => {
-        const s = String(str || "").replace(/^[^A-Za-z0-9\u4e00-\u9fff]+/, "").trim();
-        const ch = Array.from(s)[0] || "•";
-        return /[a-z]/.test(ch) ? ch.toUpperCase() : ch;
-      };
-      const railSpecs = railItems.map((s) => {
-        if (s.pane_id) {
-          const lbl = title(s);
-          const rw = liveWorkerOf(s);
-          const st = effectiveAgentStatus(s) || "idle";
-          // todo (working) and last error (error) never coexist.
-          const todoTxt = (st === "working" || st === "retrying") ? (formatSidebarTodo(s.todo)?.text || "") : "";
-          const tip = `${lbl}${s.name && lbl !== s.name ? ` (${s.name})` : ""} · ${statusTip(s, st)}${todoTxt ? ` · ${todoTxt}` : ""}`;
-          const stop = stopKind(st, s);
-          const cls = `sr-agent${st === "error" || stop === "quota" ? " is-error" : st === "blocked" && !stop ? " is-blocked" : ""}`;
-          const html = `<a class="${cls}" role="listitem" href="#/p/${encodeURIComponent(s.pane_id)}" data-rail-pane="${esc(s.pane_id)}"${rw ? ` data-rail-worker="${esc(rw.name)}"` : ""} title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}${stop ? ` is-${esc(stop)}` : ""}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
-          return { key: "r:" + sideKey(s, "pane"), sig: html, html };
-        }
-        const lbl = extName(s);
-        const st = s.status || "unknown";
-        // One only counting down to 下班喵 isn't running.
-        const tip = `${lbl} · ${s.live ? EXT_STATE[st] || tx("ext.st.running", "正在运行") : tx("ext.lastActive", "上次活动 {ago} · {app}", { ago: ago(s.updated || s.started), app: s.app || engineDisplayName(s.kind) })}`;
-        const html = `<a class="sr-agent" role="listitem" href="#/x/${encodeURIComponent(s.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="sr-mono" aria-hidden="true">${esc(monoOf(lbl))}</span><span class="sr-dot ${esc(st)}" aria-hidden="true"><calico-purr></calico-purr></span></a>`;
-        return { key: "r:" + sideKey(s, "ext"), sig: html, html };
-      });
-      patchKeyedList(railLiveEl, railSpecs, 1, $(".sr-mid"));
-    }
 
     // A search shows its matches in 下班喵's list, right under 上班喵's header, in place of both lists.
     $(".side-scroll")?.classList.toggle("is-finding", !!activeRecentQuery);
@@ -1914,7 +1929,6 @@
       ...liveShown.map((s) => (s.pane_id ? paneRow(s) : ["#/x/" + encodeURIComponent(s.id), s])),
       ...recentShown.filter((x) => x.kind !== "pane" || isOffDuty(x.o)).map((x) => (x.kind === "pane" ? paneRow(x.o) : [(x.kind === "ext" ? "#/x/" : "#/h/") + encodeURIComponent(x.o.id), x.o])),
     ], !!activeRecentQuery);
-    syncSideActive({ skipBadge: true });
   }
   // ── project tags on personal status rows (07e's projTagOf): a small name after the row's title, only for
   // a project it belongs to. A tag is written only when it changes. The last rows are kept for repaints after the
@@ -1951,7 +1965,7 @@
   // Hub's state and its outside list both landed (07f guesses nothing off duty before). 01's markPaneSeen calls it bare
   // once opening a finished pane reads it, so its row reads at once.
   const PROJ_LIVE_ST = { working: "work", waiting: "work", starting: "work", retrying: "work", blocked: "confirm", done: "done", error: "error" };
-  function projLive({ visibleAgents, visibleExt } = buildCalicoSessionFilter()) {
+  function projLive({ visibleAgents, visibleExt } = buildCalicoSessionFilter(), redraw = false) {
     const facts = [];
     const put = (o, s, duty, t, name) => {
       const d = duty && dutyOf(o);
@@ -1967,7 +1981,7 @@
       const duty = extOnDuty(e);
       put(e, e.live && e.status, duty, duty ? 0 : offExtMs(e), cleanLabel(e.title));
     }
-    projLiveSet(facts, !!(state.ok || state.error) && !!_lastExtSig);
+    projLiveSet(facts, !!(state.ok || state.error) && !!_lastExtSig, redraw);
   }
   // Show a clicked @-reference's row: open its group, clear a search hiding it, and scroll its list
   // only when it is not fully visible.

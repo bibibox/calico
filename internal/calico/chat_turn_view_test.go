@@ -31,6 +31,41 @@ func clResult(id, out string) string {
 
 func clCall(id string) string { return claudeToolUse(id, "Bash", `{"command":"echo `+id+`"}`) }
 
+// The short first page and regular pages use the same offsets as a full read.
+func TestGroupedHistoryTail(t *testing.T) {
+	s, home := historyServer(t)
+	var turns [][]string
+	for i := range 39 {
+		turns = append(turns, cxTurn(fmt.Sprint(i), fmt.Sprint("q", i), "ok"))
+	}
+	turns = append(turns, cxToolTurn(39)) // one extra message: the short page falls mid-turn
+	cxRollout(t, home, cxP, cxLines(cxMeta(cxP, "", "", 0, 0), turns...)...)
+	get := func(q string) ([]Message, int64) {
+		t.Helper()
+		var page struct {
+			Messages []Message
+			Earlier  int64
+		}
+		rec := historyGet(s.getTranscript, cxP, "&grouped=1"+q)
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != 200 {
+			t.Fatalf("page %q: %d, %v", q, rec.Code, err)
+		}
+		return page.Messages, page.Earlier
+	}
+	tail, cursor := get("&tail=1")
+	if len(tail) != turnTailMsgs+1 || cursor == 0 || tail[0].Text != "q34" {
+		t.Fatalf("tail: %d messages, cursor %d", len(tail), cursor)
+	}
+	prev, earlier := get(fmt.Sprintf("&tail=1&before=%d", cursor))
+	if len(prev) != turnPageMsgs || earlier == 0 || prev[len(prev)-2].Text != "q33" {
+		t.Fatalf("previous page: %d messages, cursor %d", len(prev), earlier)
+	}
+	jump, earlier := get("&tail=1&from=0")
+	if len(jump) != 81 || earlier != 0 {
+		t.Fatalf("jump: %d messages, cursor %d", len(jump), earlier)
+	}
+}
+
 // turnLines reads a chat's messages as the turns they show, a line each: a run of work is one line
 // however it came, its steps or the stand-in a collapsed read sends, with what it did.
 func turnLines(msgs []*Message) []string {
@@ -131,10 +166,10 @@ func TestLiveAndReopenedReadTheSameTurns(t *testing.T) {
 
 	// Reopened: the finished conversation's grouped pages, its runs collapsed.
 	rd := overviewReaderOf(p, "claude")
-	hist, earlier, _ := rd.page(-1, 0)
+	hist, earlier, _ := rd.page(0, 0, turnPageMsgs)
 	for earlier > 0 {
 		var page []*Message
-		page, earlier, _ = rd.page(-1, earlier)
+		page, earlier, _ = rd.page(0, earlier, turnPageMsgs)
 		hist = append(page, hist...)
 	}
 	lt, ht := turnLines(live), turnLines(hist)

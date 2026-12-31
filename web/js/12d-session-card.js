@@ -135,7 +135,7 @@
     const card = sessCardOf(th);
     if (!th._placeKey || th._restore || !th._turnIds?.length || (card && card.restoring === card.jumpSeq)) return null;
     if (th._msgs && th._chatView?.hasCurrentRun?.() === false) return null;
-    if (!place.atBottom) {
+    if (!place.atBottom && !place.turnId) {
       const sr = sc.getBoundingClientRect();
       const visible = (n) => n.getBoundingClientRect().bottom > sr.top + 4;
       const turn = getThreadTurnNodes(th).find(visible);
@@ -186,8 +186,8 @@
   function clearSessCard(card) {
     if (!card) return;
     card.thread._serverPlan = null;
-    sessHold(card); // nothing read again for it, till it draws a log
-    card.ovGen++;
+    sessHold(card, true); // nothing read again for it, till it draws a log
+    card.preview = null;
     card.ov = null; card.ovV = ""; card.cur = ""; card.jumped = null; card.raw = false;
     card.open = {}; forgetGraph(card);
     if (card.jump) card.jump.hidden = true; // till a draw finds the chat off its end
@@ -207,10 +207,14 @@
     if (!card) return;
     card.ovDone = done;
     card.endedSeen = sessEnded(card); // as this session stands now, for its listing to tell a change (syncSessCardEnded)
-    if (url !== card.ovURL) {
-      sessHold(card);
+    if (url !== card.ovURL || card.ovLogin !== loginSeq) {
+      sessHold(card, true);
+      if (card.ovLogin !== loginSeq) { card.ovCache = new Map(); card.ovLogin = loginSeq; }
+      // History may have drawn its cached tail before it knew the URL. Only preview a
+      // cache from a log already seen on this sign-in and link (dropHubThreads).
+      if (card.ovURL || !card.ovCache.has(url)) card.preview = null;
       card.ovURL = url || "";
-      card.ovGen++; card.ovBackoff = 0;
+      card.ovBackoff = 0;
       card.ov = null; card.ovV = ""; card.cur = ""; card.jumped = null; card.ovFailed = false; card.raw = false;
       card.open = {}; forgetGraph(card);
       renderSessOverview(card);
@@ -234,7 +238,8 @@
   //     just launched starts: idle, read again as the chat draws, in 2 s if it drew meanwhile;
   //   another log (openSessCard), the chat no longer shown (clearSessCard, leaving it) or the session ended
   //     (syncSessCardEnded): nothing pending; another log reads anew, its own backoff and generation.
-  function sessHold(card) {
+  function sessHold(card, leave = false) {
+    if (leave) { card.ovGen++; card.ovRead?.abort(); }
     clearTimeout(card.ovTimer);
     card.ovTimer = 0; card.ovAgain = false;
     if (card.ovState === "polling") card.ovState = "idle";
@@ -258,23 +263,33 @@
   }
   async function fetchSessOverview(card) {
     const url = card.ovURL, gen = card.ovGen;
-    if (!url || sessStopped(card)) return;
+    if (!url || sessStopped(card) || card.ovLogin !== loginSeq) return;
     if (card.ovBusy === gen) { card.ovAgain = true; return; }
     card.ovBusy = gen; card.ovAgain = false;
+    // Only the Hub can confirm a previous visit's list: even the same pane may now read another log.
+    const cache = card.ovCache, prev = cache.get(url);
+    card.ovRead = new AbortController();
     let r = null, err = null;
     try {
-      r = await api(url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(card.ovV));
+      const v = card.ovV || prev?.v || "";
+      r = await api(url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(v), { signal: card.ovRead.signal });
+      if (r?.same && !card.ov && prev && prev.v === r.v) r = prev;
     } catch (e) { // an older computer, a session kept in a database, one gone: no list to show
       err = e || {};
     }
     if (card.ovBusy === gen) card.ovBusy = null;
-    if (gen !== card.ovGen) return; // a read for a log left behind neither blocks the new one nor lands
+    if (gen !== card.ovGen || card.ovLogin !== loginSeq) return; // a read for a log left behind neither blocks the new one nor lands
     const again = card.ovAgain;
     sessHold(card);
     if (err?.status === 401 && !err.transient) { card.ovState = "paused"; return; }
     if (!r !== card.ovFailed || (r && !r.same)) {
       card.ovFailed = !r;
-      if (r && !r.same) { card.ov = r; card.ovV = r.v || ""; }
+      if (r && !r.same) {
+        card.ov = r; card.ovV = r.v || "";
+        cache.delete(url);
+        if (r.v) cache.set(url, r);
+        while (cache.size > 12) cache.delete(cache.keys().next().value);
+      }
       renderSessOverview(card);
       if (r) echoListed();
     }
@@ -303,27 +318,42 @@
     if (!parts.bodyRaw && parts.imgs.length) return tx("calico.imageMsg", "图片消息");
     return firstCleanThreadLine(parts.bodyRaw || text) || "";
   }
-  // Shown with its heading as soon as the chat reads a log; its rows once both the list and the chat's own
-  // messages are in (a row is there to jump to them), saying so when the list is empty. Hidden where the
+  // Shown with its heading as soon as the chat reads a log. While either read
+  // is on its way, list only turns already drawn, including a cached tail.
+  // A page back needs the first live cursor, so the whole list waits for it too. Hidden where the
   // hub keeps no list for the chat, or the chat shows raw terminal text. Cheap when nothing changed:
   // drawThread asks on every draw.
-  function renderSessOverview(card) {
-    const ov = card.ov, th = card.thread;
+  function renderSessOverview(card, msgs) {
+    const ov = card.ov, th = card.thread, previous = card.preview;
+    if (th._opening || (ov && th._msgs)) card.preview = null;
+    else if (msgs) {
+      const seen = th._msgs || !card.ovURL || card.ovCache.has(card.ovURL);
+      const mine = seen && (th.id !== "thread" || showsPaneRun(th)) ? msgs.filter((m) => m?.kind === "user" && m.turn_id) : [];
+      if (mine.length !== previous?.length || mine.some((m, i) => m !== previous[i])) card.preview = mine;
+    }
+    const preview = card.preview?.length ? card.preview : null;
     // The overview can lag behind the first turn. Its link always points to the
     // turn currently rendered, even if the server already assigned a different id.
-    const first = th._opening?.msg || (!ov?.turns?.length && th.id === "thread" && th._msgs?.[0]?.first && th._msgs[0]);
-    const ready = first ? 2 : th._msgs ? (th._msgs.length || th._older?.length ? 2 : 1) : 0;
+    const first = th._opening?.msg || (!preview && !ov?.turns?.length && th.id === "thread" && th._msgs?.[0]?.first && th._msgs[0]);
+    const ready = first || preview ? 2 : th._msgs ? (th._msgs.length || th._older?.length ? 2 : 1) : 0;
     const subs = ov?.subagents || [];
     const sig = [curLang(), new Date().toDateString(), card.ovGen, card.ovV, !!ov, ready, sessEnded(card)].join("|");
     card.root.hidden = (!first && (!card.ovURL || (card.ovFailed && !card.ov))) || !!card.raw;
     settleSessCalls(card, subs); // on every draw: the messages it brought may hold a call finished meanwhile
-    if (sig === card.listSig && first === card.first && card.root.hidden === card.wasHidden) return;
+    if (sig === card.listSig && first === card.first && previous === card.preview && card.root.hidden === card.wasHidden) return;
     card.wasHidden = card.root.hidden;
     card.first = first;
     card.listSig = sig;
     if (th.id === "thread") redrawOnLiveChange(th); // what runs behind the chat shows in it too
-    const rows = first ? [{ ...first, id: first.turn_id }] : ov?.turns || [];
-    const listed = rows.map((t) => ({ ...t, label: sessTurnLabel(t.text) })).filter((t) => t.label);
+    const rows = first ? [first] : preview || ov?.turns || [];
+    const listed = rows.map((t) => {
+      let text = t.replies?.map((r) => r.answer).join("、") || t.text || "";
+      if (preview && text.length > 100) { // the Hub clips to 300 UTF-8 bytes (overviewTurnText)
+        const { read } = new TextEncoder().encodeInto(text, new Uint8Array(300));
+        if (read < text.length) text = text.slice(0, read) + " …";
+      }
+      return { id: t.turn_id || t.id, started_at: t.started_at, label: sessTurnLabel(text) };
+    }).filter((t) => t.label);
     const turns = ready === 2 ? listed : [];
     card.thread.classList?.toggle("has-subagents", subs.length > 0); // its sub-agent cards in the chat open them too
     card.root.style.setProperty("--n", turns.length); // with --c, how tall the card stays: drawGraph scrolls to the end by it
@@ -532,7 +562,7 @@
     const th = card.thread, seq = ++card.jumpSeq, gen = th._earlierGen;
     th._restore = null;
     if (place) card.restoring = seq; // even a matching turn id may be only the tail of the turn
-    let n = sessTurnNode(th, id);
+    let n = sessTurnNode(th, id, !th._msgs && card.preview);
     for (let reads = 0; !n && at != null && reads < 3;) {
       if (th._loadingEarlier) await th._earlierLoad;
       else if (at < earlierCursor(th)) {
@@ -557,6 +587,10 @@
     const to = call?.getClientRects().length ? call : n;
     sc.scrollTop += to.getBoundingClientRect().top - sc.getBoundingClientRect().top - (to === n ? 12 : sc.clientHeight / 3);
     card.jumped = { id, st: sc.scrollTop };
+    if (!th._msgs && card.preview) { // keep the jump even if we leave before the live read
+      const at = turnAt(card.preview.find((m) => m.turn_id === id));
+      if (at >= 0) th._restore = saveChatPlace(th, sc, { turnId: id, at, relTop: 12, scrollTop: sc.scrollTop });
+    }
     if (to === call) {
       call.classList.remove("is-located");
       void call.offsetWidth; // again, if it still glows from the last jump
@@ -570,12 +604,11 @@
   function dropSessJumps() {
     for (const c of sessCards) {
       c.jumpSeq++;
-      sessHold(c);
-      c.ovGen++;
+      sessHold(c, true);
     }
   }
-  function sessTurnNode(th, id) {
-    const msgs = threadMsgs(th), nodes = getThreadTurnNodes(th);
+  function sessTurnNode(th, id, preview) {
+    const msgs = preview || threadMsgs(th), nodes = getThreadTurnNodes(th);
     for (let i = msgs.findIndex((m) => m?.kind === "user" && m.turn_id === id); i >= 0; i--) {
       const n = msgs[i]?.kind === "user" && nodes.find((x) => x.dataset?.turnId === msgs[i].turn_id);
       if (n) return n;

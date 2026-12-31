@@ -152,7 +152,7 @@
   // catalog still has them. Nothing comes from another draft or an earlier answer; a failed ask leaves
   // the agent's own defaults, and no actions: it starts with none of these. picked: what this draft had it at before.
   async function ncPrepare(d, picked = {}) {
-    const seq = d.seq = (d.seq || 0) + 1, catalog = () => d.kind && modelsFor(d.kind, d.machine).catch(() => null);
+    const seq = d.seq = (d.seq || 0) + 1, catalog = (localInfo) => d.kind && modelsFor(d.kind, d.machine, { localInfo }).catch(() => null);
     const ask = () => (d.prefs = api("/api/super/launch-prefs", { local: true }).catch(() => null)), asked = catalog();
     const models = () => (Array.isArray(prefs?.models) ? prefs.models : []);
     let prefs = await (d.prefs || ask());
@@ -167,7 +167,8 @@
     if (prefs && !prefs.actions?.[d.machine]) prefs = await ask(); // a computer that came on since
     if (d.seq !== seq) return d.ready;
     if (!prefs) d.prefs = null; // asked again for the next one
-    const info = await (asked || catalog());
+    // Only the initial automatic choice may use the catalog in this reply.
+    const info = await (asked || catalog(seq === 1 ? prefs?.info : null));
     if (d.seq !== seq) return d.ready;
     const acts = d.acts = prefs?.actions?.[d.machine]?.[d.kind] || NO_ACTS;
     d.info = info && typeof info === "object" ? info : {};
@@ -177,7 +178,7 @@
     d.model = acts.model && (d.info.models || []).some((x) => x.id === pick.model) ? pick.model : "";
     d.effort = acts.effort && effortsFor(d.info, d.kind, d.model).includes(pick.effort) ? pick.effort : "";
     d.inited = true;
-    if (ncShown(d)) ncRender();
+    if (ncShown(d)) ncRenderSettings(d);
   }
   // The computers a draft may still go to: any that is on, with a project those that have its folder. Its own alone once
   // one is picked, a folder there is, or it is sent.
@@ -354,14 +355,19 @@
     // A sent draft's box takes nothing more (typing, files, Enter): it would stay behind under this key.
     $("#nc-composer").inert = !!d?.busy;
     if (!d) return;
-    ncRevive(d);
     if (!projUI.list && !projUI.pBusy) loadProjects(); // its projRepaint brings the choices (ncProjectsSync)
-    ncIn().placeholder = d.kind ? tx("nc.inputPh", "给 {agent} 发第一条消息", { agent: ncLabel(d.kind, d.machine) }) : tx("nc.inputPhAny", "发第一条消息");
     $("#nc-cwd").readOnly = d.busy;
     $("#nc-cite").disabled = d.busy;
     syncPick($("#nc-cite"));
     ncComposer?.rehome(d.from);
     ncRenderCtx();
+    ncRenderSettings(d);
+  }
+  // A catalog arriving changes the controls, not the project, directory
+  // or branch. Keep those reads and the agent's permission lookup in flight.
+  function ncRenderSettings(d) {
+    ncRevive(d); // a computer may have come online during the plugin lookup
+    ncIn().placeholder = d.kind ? tx("nc.inputPh", "给 {agent} 发第一条消息", { agent: ncLabel(d.kind, d.machine) }) : tx("nc.inputPhAny", "发第一条消息");
     ncFillRun();
     ncFillPerm();
     ncWarm();
@@ -799,14 +805,15 @@
   }
   // The first user line can precede or follow an uncertain receipt. A
   // subsequent message (even the same words) cannot confirm this send.
-  function ncReadFirst(id, v, msgs) {
+  function ncReadFirst(id, v, msgs, readMore) {
     if (!v?.sid || (id && !v.binding) || !msgs?.length) return;
     for (const p of ncPending.values()) {
       if (p.seen || !p.scope || sidOf(p.o) !== sidOf(v)) continue;
       // Only a receipt routed by SID has given up the original pane binding.
       if (p.pane && (p.pane !== id || p.o.binding !== v.binding)) continue;
       const first = msgs.find((m) => m.first && m.kind === "user");
-      if (!first?.text) return;
+      if (!first) return readMore?.();
+      if (!first.text) return;
       const sent = p.sent || p.o.msg?.text || formatWithFiles(p.paths.map(sentFile), p.draft);
       if (first.text.trim() !== sent.trim() && (echoWords(first.text) !== echoWords(sent) || echoHasImage(first.text) !== echoHasImage(sent))) continue;
       p.seen = true;

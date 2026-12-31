@@ -1,5 +1,4 @@
 /* 喵小弟, pinned sessions, search, project scope and shortcuts stay above the scrollable list. */
-.side-scroll > :is(#live-group, #recent-group) { display: none; }
 #worker-group, #proj-side-head { flex: none; padding: 6px 10px 0; color: var(--fg-3); font: 12px/1.4 var(--sans); }
 #worker-group:not([hidden]) + #proj-side-head { padding-top: 12px; }
 #proj-side-head :is(button, input) { font-family: inherit; }

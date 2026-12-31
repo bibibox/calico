@@ -786,6 +786,9 @@ func (s *Server) transcriptKindForHistory(kind string) string {
 
 // getTranscript reads a finished conversation on this machine.
 func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request) {
+	// A browser switching back can reuse its page, but only after this Hub
+	// has checked access and the content (including any late tool results).
+	w.Header().Set("Cache-Control", "private, no-cache")
 	q := r.URL.Query()
 	kind, session := q.Get("kind"), q.Get("session")
 	kind = s.transcriptKindForHistory(kind)
@@ -804,15 +807,19 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rd := overviewReaderOf(path, format); rd != nil {
+			before := queryOffset(r)
 			if want > 0 {
-				from = -1 // no jump back: a page
+				want = turnPageMsgs
+				if before == 0 && q.Get("tail") == "1" {
+					want = turnTailMsgs
+				}
 			}
-			msgs, earlier, plan := rd.page(from, queryOffset(r))
+			msgs, earlier, plan := rd.page(from, before, want)
 			resp := map[string]any{"messages": msgs, "earlier": earlier, "grouped": true}
-			if plan != nil && queryOffset(r) == 0 {
+			if plan != nil && before == 0 {
 				resp["plan"] = plan
 			}
-			writeJSON(w, 200, resp)
+			writeJSONETag(w, r, resp)
 			return
 		}
 	}
@@ -826,7 +833,7 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request) {
 	if plan != nil {
 		resp["plan"] = plan
 	}
-	writeJSON(w, 200, resp)
+	writeJSONETag(w, r, resp)
 }
 
 // writeHistoryErr answers a read historyTranscript refused: 404 when the log

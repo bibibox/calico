@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -66,27 +67,43 @@ type magpieEngine struct {
 	models    []ModelOpt // their IDs carry the engine's Magpie
 }
 
-// magpieCatalogs is the models of Claude Code's own Magpie (every source that
-// reaches it) and this machine's engines, one for each other Magpie that
-// lists a model.
-func (s *Server) magpieCatalogs(ctx context.Context) (own []magpieModel, engines []magpieEngine) {
+type magpieListing struct {
+	src    magpieSource
+	models []magpieModel
+}
+
+// The picker needs Claude Code's own gateway; the engine list needs only
+// the others. Ask just that set, together on a cold cache, in source order.
+func (s *Server) magpieCatalogs(ctx context.Context, own bool) []magpieListing {
 	qm := s.quotaMgr()
 	if qm == nil {
-		return nil, nil
+		return nil
 	}
 	srcs := qm.listMagpieSources()
 	claudes := map[string]bool{}
 	for _, src := range srcs {
 		claudes[src.baseURL] = claudes[src.baseURL] || src.claudeGateway
 	}
+	var lists []magpieListing
 	for _, src := range srcs {
-		models := qm.magpieModels(ctx, src)
-		if claudes[src.baseURL] {
-			own = append(own, models...)
-			continue
+		if claudes[src.baseURL] == own {
+			lists = append(lists, magpieListing{src: src})
 		}
+	}
+	var wg sync.WaitGroup
+	for i := range lists {
+		wg.Go(func() { lists[i].models = qm.magpieModels(ctx, lists[i].src) })
+	}
+	wg.Wait()
+	return lists
+}
+
+func (s *Server) magpieEngines(ctx context.Context) []magpieEngine {
+	var engines []magpieEngine
+	for _, list := range s.magpieCatalogs(ctx, false) {
+		src := list.src
 		e := magpieEngine{id: "claude-" + src.id, label: "Claude Code · " + src.name}
-		for _, m := range models {
+		for _, m := range list.models {
 			opt := m.opt
 			opt.ID = magpieModelID(opt.ID, src.id)
 			e.models = append(e.models, opt)
@@ -95,12 +112,11 @@ func (s *Server) magpieCatalogs(ctx context.Context) (own []magpieModel, engines
 			engines = append(engines, e)
 		}
 	}
-	return own, engines
+	return engines
 }
 
 func (s *Server) magpieEngine(ctx context.Context, id string) *magpieEngine {
-	_, engines := s.magpieCatalogs(ctx)
-	for _, e := range engines {
+	for _, e := range s.magpieEngines(ctx) {
 		if e.id == id {
 			return &e
 		}

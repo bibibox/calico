@@ -587,7 +587,7 @@ function createHarness({ desktop = true } = {}) {
       addEventListener: noop,
     }),
     CSS: { escape: (s) => String(s), supports: () => true },
-    URL, URLSearchParams,
+    URL, URLSearchParams, AbortController,
     Event: class { constructor(t) { this.type = t; } },
     HTMLElement: { prototype: {} }, HTMLDialogElement: { prototype: {} },
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },

@@ -417,6 +417,36 @@ func TestProjectLaunchLocal(t *testing.T) {
 	}
 }
 
+func TestLaunchPrefsLocalCatalog(t *testing.T) {
+	h := newTestAPIHub(t, "hub")
+	if err := rememberLaunchModel(h.srv.sup.db, "", "codex", "gpt", "high"); err != nil {
+		t.Fatal(err)
+	}
+	modelCache.Lock()
+	prev, had := modelCache.m["codex"]
+	modelCache.Unlock()
+	t.Cleanup(func() {
+		modelCache.Lock()
+		defer modelCache.Unlock()
+		if had {
+			modelCache.m["codex"] = prev
+		} else {
+			delete(modelCache.m, "codex")
+		}
+	})
+	for _, age := range []time.Duration{0, modelCacheTTL + time.Second} {
+		modelCache.Lock()
+		modelCache.m["codex"] = modelMark{at: time.Now().Add(-age), info: &ModelInfo{Kind: "codex", Models: []ModelOpt{{ID: "gpt"}}}}
+		modelCache.Unlock()
+		resp, raw := h.doOwner(http.MethodGet, "/api/super/launch-prefs", nil)
+		var prefs struct{ Info *ModelInfo }
+		if resp.StatusCode != 200 || json.Unmarshal(raw, &prefs) != nil || (prefs.Info != nil) != (age == 0) ||
+			(prefs.Info != nil && (prefs.Info.Kind != "codex" || len(prefs.Info.Models) != 1 || prefs.Info.Models[0].ID != "gpt")) {
+			t.Fatalf("catalog age %s: %s", age, raw)
+		}
+	}
+}
+
 // Whether models has that pick, at any time.
 func hasLaunchModel(models []launchModel, machine, kind, model, effort string) bool {
 	return slices.ContainsFunc(models, func(m launchModel) bool { return m.At != "" && m == launchModel{machine, kind, model, effort, m.At} })

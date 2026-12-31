@@ -403,12 +403,27 @@ func (s *Server) superLaunchPrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	// This computer's Magpie engines start as its Claude Code does.
 	actions, listed := s.launchActionsFor(), []map[string]string{}
-	_, engines := s.magpieCatalogs(r.Context())
-	for _, e := range engines {
-		if by := actions[""]; by != nil && by["claude"] != nil {
-			by[e.id] = by["claude"]
-			listed = append(listed, map[string]string{"id": e.id, "label": e.label})
+	// Include the last local agent's catalog when already available. A draft
+	// may pick a different computer, so never start a probe on its behalf.
+	var last string
+	if len(models) > 0 && models[0].At != "" && models[0].Machine == "" {
+		last = models[0].Kind
+	}
+	reply := map[string]any{"models": models, "actions": actions}
+	if actions[""][last] != nil {
+		if info := cachedModelInfo(last); info != nil {
+			reply["info"] = s.withModelDefaults(last, info, nil)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": models, "actions": actions, "engines": listed})
+	if by := actions[""]; by["claude"] != nil {
+		for _, e := range s.magpieEngines(r.Context()) {
+			by[e.id] = by["claude"]
+			listed = append(listed, map[string]string{"id": e.id, "label": e.label})
+			if e.id == last {
+				reply["info"] = e.info()
+			}
+		}
+	}
+	reply["engines"] = listed
+	writeJSON(w, http.StatusOK, reply)
 }

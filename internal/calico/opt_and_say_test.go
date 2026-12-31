@@ -371,6 +371,7 @@ const ctx = {
   CSS: { escape: (s) => String(s) },
   URL: FakeURL,
   URLSearchParams,
+  AbortController,
   crypto: { randomUUID: () => "uuid-" + (++saySeq) },
   performance: { now: () => 0 },
   requestAnimationFrame: () => 0,

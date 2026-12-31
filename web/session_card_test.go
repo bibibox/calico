@@ -41,11 +41,11 @@ const el = () => ({ hidden: true, textContent: "", innerHTML: "", style: { setPr
   classList: cls(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } });
 const mk = () => ({ root: el(), thread: { _serverPlan: null }, label: el(), meta: el(), list: el(), empty: el(),
   cmds: el(), cmdsLabel: el(), cmdsMeta: el(), cmdsList: el(), rail: { querySelectorAll: () => [] }, open: {}, tickTimer: 0,
-  ov: null, ovV: "", ovURL: "", ovGen: 0, ovTimer: 0, ovBusy: null, ovAgain: false, ovFailed: false, raw: false, listSig: "", cur: "", curRAF: 0, jumpSeq: 0 });
+  ov: null, ovV: "", ovURL: "", ovLogin: ctx.loginSeq, ovCache: new Map(), ovGen: 0, ovTimer: 0, ovBusy: null, ovAgain: false, ovFailed: false, raw: false, listSig: "", cur: "", curRAF: 0, jumpSeq: 0 });
 let lang = "zh";
 const calls = [], opened = [], fmtAt = [], read = [];
 const ctx = vm.createContext({
-  SESS_OVERVIEW_EVERY_MS: 2000, curLang: () => lang, calls, echoListed() {},
+  SESS_OVERVIEW_EVERY_MS: 2000, curLang: () => lang, calls, echoListed() {}, loginSeq: 1, AbortController, TextEncoder,
   sessSubTargets: new Map(), openWorkerDrawer: (o) => opened.push(o), formatCalendarTimeCompact: (ms) => (ms ? (fmtAt.push(ms), "03:25") : ""),
   normalizeToolView: (m) => ({ name: m.name, error: false }), tlFormatDurMs: (ms) => Math.round(ms / 1000) + "s",
   tlInferCategory: () => "other", tlVerbLabel: () => "调用", tlParseDiffStat: () => null, tlSummaryFromText: (x) => x || "",
@@ -243,6 +243,80 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   T.jumpToSessTurn(c, "turn-100");
   assert.equal(sc.scrollTop, 100 + 500 - 60 - 12);
   assert.deepEqual({ ...c.jumped }, { id: "turn-100", st: 100 + 500 - 60 - 12 }, "the card keeps the message jumped to, for its highlight");
+  {
+    const saved = sc.scrollTop, requests = [], url = "/api/panes/p1/overview", a = mk();
+    ctx.api = (path, { signal }) => new Promise((resolve) => requests.push({ path, resolve, signal }));
+    const flush = () => new Promise((r) => setImmediate(r));
+    let currentRun = true;
+    ctx.redrawOnLiveChange = () => {};
+    ctx.turnAt = (m) => Number(m.turn_id.slice(5));
+    ctx.showsPaneRun = () => currentRun;
+    const tail = [{ kind: "user", turn_id: "turn-100", text: "my turn" },
+      { kind: "assistant", text: "answer" }, { kind: "user", turn_id: "turn-900", text: "question", replies: [{ answer: "yes" }] }];
+    a.thread = { id: "thread", _msgs: tail };
+    T.openSessCard(a, url);
+    T.renderSessOverview(a, tail);
+    assert.ok(a.meta.textContent === "2" && a.list.innerHTML.includes("yes") && !a.list.innerHTML.includes("answer"));
+    const overview = { v: "A", turns: [{ id: "turn-1", at: 1, text: "earlier" }, { id: "turn-100", at: 100, text: "my turn" }, { id: "turn-900", at: 900, text: "yes" }] };
+    requests[0].resolve(overview);
+    await flush();
+    assert.equal(a.meta.textContent, "3", "the list replaces the tail, no duplicates");
+    T.clearSessCard(a);
+    a.thread._msgs = null;
+    T.openSessCard(a, url);
+    assert.ok(requests[1].path.endsWith("?v=A") && !a.ov && a.list.innerHTML === "", "the kept list waits for confirmation");
+    T.renderSessOverview(a, tail);
+    assert.equal(a.meta.textContent, "2", "show the cached tail on return");
+    const hold = ctx.threadMsgs;
+    ctx.threadMsgs = () => [];
+    Object.assign(ctx, { paneLands: "", chatPlaces: new Map(), canonSid: k => k, sessCardOf: () => a });
+    vm.runInContext(["chatPlaceKey", "openChatPlace", "saveChatPlace"].map(extractFn).join("\n"), ctx);
+    a.thread._turnIds = ["turn-100", "turn-900"];
+    ctx.openChatPlace(a.thread, "s1");
+    await T.jumpToSessTurn(a, "turn-100");
+    assert.equal(sc.scrollTop, saved + 500 - 60 - 12, "a cached turn can be jumped to before the live read");
+    assert.equal(a.thread._restore.at, 100, "the incoming live view will keep the jump");
+    ctx.saveChatPlace(a.thread, sc, { atBottom: false, scrollTop: sc.scrollTop });
+    ctx.openChatPlace(a.thread, "s2");
+    assert.equal(a.thread._restore, null);
+    ctx.openChatPlace(a.thread, "s1");
+    assert.equal(a.thread._restore?.turnId, "turn-100", "leaving before the live read keeps the cached jump");
+    ctx.threadMsgs = hold;
+    sc.scrollTop = saved;
+    requests[1].resolve({ v: "A", same: true });
+    await flush();
+    assert.equal(a.meta.textContent, "2", "older rows wait for a paging cursor");
+    a.thread._msgs = tail;
+    T.renderSessOverview(a, tail);
+    assert.ok(a.ov === overview && a.meta.textContent === "3", "confirmed by version on return");
+    T.fetchSessOverview(a);
+    T.clearSessCard(a);
+    assert.ok(requests[2].signal.aborted, "leaving cancels the pending read");
+    currentRun = false;
+    a.thread._msgs = null;
+    T.openSessCard(a, url);
+    T.renderSessOverview(a, tail);
+    assert.equal(a.list.innerHTML, "", "same pane, different run: no previous tail");
+    requests[2].resolve(overview);
+    requests[3].resolve({ v: "B", turns: [{ id: "turn-1", at: 1, text: "new run" }] });
+    await flush();
+    assert.equal(a.list.innerHTML, "", "no jump before the current run is drawn");
+    currentRun = true;
+    a.thread._msgs = [{ kind: "user", turn_id: "turn-1", text: "new run" }];
+    T.renderSessOverview(a, a.thread._msgs);
+    assert.ok(a.meta.textContent === "1" && a.list.innerHTML.includes("new run") && !a.list.innerHTML.includes("earlier"));
+    T.clearSessCard(a);
+    a.thread._msgs = null;
+    ctx.loginSeq++;
+    T.openSessCard(a, url);
+    T.renderSessOverview(a, tail);
+    assert.equal(a.list.innerHTML, "", "no cached preview from another sign-in");
+    assert.ok(requests[4].path.endsWith("?v="), "another sign-in never sends the previous version");
+    ctx.loginSeq++;
+    requests[4].resolve(overview);
+    await flush();
+    assert.equal(a.ov, null, "a response after sign-out is dropped");
+  }
   sc.scrollTop = 0;
   T.jumpToSessTurn(c, "turn-140");
   assert.equal(sc.scrollTop, 500 - 60 - 12, "a folded repeat lands on the turn it was folded into");
@@ -937,10 +1011,10 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   const openExt = extractFn("openExt"), openHist = extractFn("openHist");
   assert.match(openExt, /clearSessCard\(sessCardOf\(el\)\);[^\n]*\n    openSessCard\(sessCardOf\(el\), \x60\/api\/external\/\$\{encodeURIComponent\(id\)\}\/overview\x60, \(\) => !ext\.find\(\(x\) => x\.id === id\)\?\.live\);[^\n]*\n    primeThread/, "an outside session's list ends as its listing says it does");
   assert.match(openHist, /clearSessCard\(sessCardOf\(el\)\);\n    openSessCard\(sessCardOf\(el\), ""\);\n    primeThread/);
-  assert.match(openHist, /if \(h\.machine\) q\.set\("machine", h\.machine\);\n    openSessCard\(sessCardOf\(el\), \x60\/api\/transcript\/overview\?\$\{q\}\x60, true\);\n(?:    [^\n]*\n){0,2}    try \{\n      const r = await readTranscript\(g, \{ signal: read\.signal \}\);/, "the list is asked for with the record, not after its log, once");
+  assert.match(openHist, /if \(h\.machine\) q\.set\("machine", h\.machine\);\n    openSessCard\(sessCardOf\(el\), \x60\/api\/transcript\/overview\?\$\{q\}\x60, true\);\n    const g = new URLSearchParams\(q\);\n    g\.set\("grouped", "1"\); g\.set\("tail", "1"\);[^\n]*\n    try \{\n      \/\/[^\n]*\n      const pending = readTranscript\(g, \{ signal: read\.signal \}\);\n      renderHistHead\(hid, ref\);\n      const r = await pending;/, "both reads start for this record before the header and its pickers");
   assert.match(src, /\n    if \(prevView === "pane" \|\| prevView === "ext"\) dropSessJumps\(\);[^\n]*\n    if \(view === "ext" && \(next !== "ext" \|\| id !== extCur\)\) \{ clearSessionHead\("x"\); closeExt\(\); \}\n    if \(view === "pane" && \(next !== "pane" \|\| id !== current\)\) \{ clearSessionHead\("d"\);/, "leaving a chat drops its jumps and header state, boot routing again does not");
   assert.match(extractFn("loadEarlierPage"), /const r = await api\(el\._earlierURL\(cursor\) \+ \(opts\?\.from != null \? "&from=" \+ opts\.from : ""\)\);/, "a jump back asks for all from its line on");
-  assert.match(draw, /const sessCard = sessCardOf\(el\);\n    if \(sessCard\) \{\n      setSessCardRaw\(sessCard, false\);\n      renderSessOverview\(sessCard\);\n      pokeSessOverview\(sessCard\);\n      syncSessTurnCurSoon\(sessCard\);[^\n]*\n    \}\n    if \(!msgs\.length\) \{/, "every draw, an empty one too: the card back, its rows, read again");
+  assert.match(draw, /const sessCard = sessCardOf\(el\);\n    if \(sessCard\) \{\n      setSessCardRaw\(sessCard, false\);\n      renderSessOverview\(sessCard, msgs\);\n      pokeSessOverview\(sessCard\);\n      syncSessTurnCurSoon\(sessCard\);[^\n]*\n    \}\n    if \(!msgs\.length\) \{/, "every draw, an empty one too: the card back, its rows, read again");
   assert.match(openHist, /\} catch \(err\) \{\n      if \(mine\(\)\) \{[^\n]*\n[^\n]*\n        openSessCard\(sessCardOf\(el\), ""\);/, "no list beside a log that failed to read");
   assert.match(src, /for \(const c of sessCards\) renderSessOverview\(c\);/, "a language switch repaints the cards");
   // The worker drawer reads a session card's sub-agent as an archived record of its own, from its own URL.

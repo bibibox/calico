@@ -980,6 +980,27 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   assert.deepEqual(tree().filter(inP1), status().filter(inP1), "answered: one order in both");
 }
 
+// The project sidebar in index.html hides both status groups. Live data still
+// updates the project tree, workers and rail, without building the hidden lists.
+{
+  const { T, getEl } = buildEnv(true);
+  getEl("#live-group").hidden = getEl("#recent-group").hidden = true;
+  const pane = { pane_id: "mine", name: "main", kind: "claude", is_agent: true, status: "working", session: "p" };
+  const worker = { ...pane, pane_id: "wk", name: "helper", session: "w", worker_group: "active" };
+  T.setState({ ok: true, agents: [pane, worker], shells: [], machines: oneMachine });
+  T.setSup({ entries: [], workers: [] });
+  T.setExtLanded();
+  const old = { kind: "claude", session: "old", status: "read", talked: true, get updated() { throw new Error("sorted collapsed history"); } };
+  Object.assign(T.projUI, { list: [], sessions: [{ kind: "claude", session: "p" }, old] });
+  T.renderSessions();
+  assert.deepEqual(hrefIds(getEl("#worker-list").innerHTML), ["wk"]);
+  assert.ok(hrefIds(getEl("#rail-live").innerHTML).includes("mine"));
+  assert.ok(getEl("#proj-side-tree").innerHTML.includes("下班喵 1 "));
+  assert.equal(getEl("#live-list")._kItems, undefined);
+  assert.equal(getEl("#recent-list")._kItems, undefined);
+  assert.equal(getEl("#recent-group").hidden, true);
+}
+
 // One conversation, one row under one key (its sid on its Hub), whichever lists bring it in: its pane, else its outside
 // row, else its newest ended record; another Hub's same sid is its own. A pane moving on (/new) is another row and what
 // it left ends; resumed in another pane it is the same row. A Hub whose state fails, or a linked one away, sends

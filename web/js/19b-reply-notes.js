@@ -192,6 +192,7 @@
     const layer = document.createElement("div");
     layer.className = "note-marks";
     viewer.append(layer);
+    thread.classList.add("has-note-marks");
     const marks = CSS.highlights && new Highlight(), hot = marks && new Highlight();
     const name = "notes-" + thread.id;
     CSS.highlights?.set(name, marks);
@@ -260,6 +261,7 @@
       changes.disconnect();
       size.disconnect();
       layer.remove();
+      thread.classList.remove("has-note-marks");
       CSS.highlights?.delete(name);
       CSS.highlights?.delete(name + "-hot");
     };

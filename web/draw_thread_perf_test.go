@@ -2679,10 +2679,11 @@ async function launchHistoryTest() {
   T.setView("ext");
   T.setHist([{id:"done",sid:"s1",session:"log",kind:"claude",cwd:"/tmp"}]);
   T.setExtCur("h:done");
-  let reads = 0;
+  const reads = [];
+  let page = {messages:[msg]}, earlier;
   H.ctx.fetch = async url => {
-    if (String(url).startsWith("/api/transcript?")) reads++;
-    const body = JSON.stringify({messages:[msg]});
+    if (String(url).startsWith("/api/transcript?")) reads.push(String(url));
+    const body = JSON.stringify(String(url).includes("&before=") ? earlier : page);
     return {ok:true,status:200,headers:{get:()=>"application/json"},text:async()=>body,json:async()=>JSON.parse(body)};
   };
   const p = {op:"check",pane:"",scope:"s1",d:{},o:{sid:"s1",msg,unknown:true}};
@@ -2697,7 +2698,26 @@ async function launchHistoryTest() {
   T.setExtCur("h:done");
   T.ncUnknown(later);
   assert.equal(T.ncPending.size,0,"the receipt found the first user line already loaded");
-  assert.equal(reads,1,"reconciliation did not fetch a transcript");
+  assert.equal(reads.length,1,"reconciliation did not fetch a transcript");
+
+  // The short page has the same words, not the first send. A late SID-only
+  // receipt can ask for the previous page once, even if it too has no proof.
+  page = {grouped:true, earlier:100, messages:[{...msg,first:false,turn_id:"turn-100"}]};
+  for (const found of [false,true]) {
+    const op = {...p,seen:false,pane:"still-bound",o:{sid:"s1",msg}};
+    T.ncPending.set(op.op,op);
+    const before = reads.length;
+    earlier = {earlier:found ? 0 : 10,messages:[{...msg,first:found,turn_id:"turn-10"}]};
+    await T.openExt("h:done");
+    assert.equal(reads.length,before+1,"the old binding cannot ask for more history");
+    op.pane = "";
+    T.ncUnknown(op);
+    x._histOpen.checkLaunch();
+    await x._earlierLoad;
+    assert.equal(reads.length,before+2,"one extra page, even after a redraw");
+    assert.match(reads.at(-1), /&before=100$/);
+    assert.equal(T.ncPending.has(op.op),!found,"only the marked first line can dismiss the offer");
+  }
 }
 
 // ─── 7. A grouped read (chat_turns.go): the hub's turns as they are; a collapsed run says what it did, read when it opens ───

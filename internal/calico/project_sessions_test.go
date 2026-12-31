@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,5 +170,61 @@ func TestSessionProjectOverridesPersistAcrossReopen(t *testing.T) {
 	want := map[[3]string]string{{"claude", "", "a"}: p.ID, {"claude", "mac", "a"}: ""}
 	if got, err := loadSessionProjectOverrides(db); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("after reopen = %v, %v; want %v", got, err, want)
+	}
+}
+
+func TestProjectSidebarSessions(t *testing.T) {
+	h := newTestAPIHub(t, "sidebar")
+	setupTCCGuardTest(t)
+	isolateHistory(t)
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("CODEX_HOME", dir)
+	p, err := createHubProject(h.sup.db, hubProjectRequest{Name: "Project", Directories: []projectDirectory{{"", dir}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := projectSessionRow{SessionRef: SessionRef{Kind: "claude", Session: "listed", Cwd: dir}, Updated: "2026-12-01T01:02:03Z", Talked: true, Project: p.ID, Automatic: p.ID, bound: dir}
+	old := seen
+	old.Session = "unlisted"
+	if err := saveProjectActivity(h.sup.db, 1, []projectSessionRow{seen, old}); err != nil {
+		t.Fatal(err)
+	}
+	history.Lock()
+	history.list, history.loaded = []*Ended{{ID: "h", Kind: "claude", Session: "listed", Cwd: dir, Title: "Changed", CalicoBorn: true, Ended: time.Now()}}, true
+	history.Unlock()
+	type response struct {
+		Sessions, Archived, Recorded []projectSessionRow
+		Roots                        []projectRootInfo
+	}
+	get := func(query string) (response, string) {
+		t.Helper()
+		resp, raw := h.doOwner(http.MethodGet, "/api/super/project-sessions"+query, nil)
+		var r response
+		if err := json.Unmarshal(raw, &r); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET: %d %s", resp.StatusCode, raw)
+		}
+		return r, resp.Header.Get("ETag")
+	}
+	side, tag := get("?sidebar=1")
+	if side.Recorded != nil || len(side.Roots) != 1 || side.Archived == nil || !slices.ContainsFunc(side.Sessions, func(r projectSessionRow) bool {
+		return r.Session == seen.Session && r.Project == p.ID && r.Talked && r.Updated == seen.Updated && r.SID != ""
+	}) {
+		t.Fatalf("sidebar lost project data or included activity: %+v", side)
+	}
+	stored, err := loadProjectActivity(h.sup.db)
+	if err != nil || !slices.ContainsFunc(stored, func(r projectSessionRow) bool { return r.Session == seen.Session && r.Title == "Changed" }) {
+		t.Fatalf("sidebar activity: %+v %v", stored, err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/super/project-sessions?sidebar=1", nil)
+	req.Header.Set("If-None-Match", tag)
+	rec := httptest.NewRecorder()
+	h.srv.superProjectSessions(rec, req)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("unchanged sidebar: %d, %d bytes, %v", rec.Code, rec.Body.Len(), rec.Header())
+	}
+	full, fullTag := get("")
+	if tag == fullTag || !reflect.DeepEqual(side.Sessions, full.Sessions) || len(full.Recorded) != 1 || full.Recorded[0].Session != old.Session {
+		t.Fatalf("full project list: %+v", full)
 	}
 }

@@ -159,7 +159,7 @@ func TestTurnIndexPagesAndWork(t *testing.T) {
 	if o := rd.read(""); len(o.Turns) != 30 || o.Turns[4].Text != "ask 4" {
 		t.Fatalf("the card lists %d messages of mine, a repeat folded", len(o.Turns))
 	}
-	page, earlier, _ := rd.page(-1, 0)
+	page, earlier, _ := rd.page(0, 0, turnPageMsgs)
 	if earlier == 0 || page[0].Kind != "user" || page[len(page)-1].Text != "done 29" {
 		t.Fatalf("last page: earlier %d, %s", earlier, shownKinds(page))
 	}
@@ -172,7 +172,7 @@ func TestTurnIndexPagesAndWork(t *testing.T) {
 		if pages > 10 {
 			t.Fatal("paging up does not end")
 		}
-		page, earlier, _ = rd.page(-1, earlier)
+		page, earlier, _ = rd.page(0, earlier, turnPageMsgs)
 		all = append(page, all...)
 	}
 	var users []string
@@ -192,7 +192,7 @@ func TestTurnIndexPagesAndWork(t *testing.T) {
 	}
 
 	// A jump back to ask 20: all from there on in one read.
-	page, earlier, _ = rd.page(asks[20], 0)
+	page, earlier, _ = rd.page(asks[20], 0, 0)
 	if page[0].Text != "ask 20" || earlier != asks[20] {
 		t.Fatalf("jump: first %q, earlier %d", page[0].Text, earlier)
 	}
@@ -217,7 +217,7 @@ func TestTurnIndexLateOutput(t *testing.T) {
 	appendLines(t, p, clUser("one"), clCall("a0"), clResult("a0", "ok"), clCall("a1"), clUser("two"))
 	first := func(rd *overviewReader, errors int) *Message {
 		t.Helper()
-		page, _, _ := rd.page(-1, 0)
+		page, _, _ := rd.page(0, 0, turnPageMsgs)
 		if len(page) < 3 || page[0].Text != "one" || page[1].Kind != "work" || page[1].Work.Errors != errors {
 			t.Fatalf("the first turn, %d errors: %s %+v", errors, shownKinds(page), page[1].Work)
 		}
@@ -391,7 +391,7 @@ func TestTurnIndexACPChunks(t *testing.T) {
 		`{"type":"assistant","id":"a2","text":"done"}`)
 	rd := overviewReaderOf(p, "acp")
 	for i, want := range []string{"[next]", "[next more]"} { // the open turn, then closed by another message of mine
-		page, _, _ := rd.page(-1, 0)
+		page, _, _ := rd.page(0, 0, turnPageMsgs)
 		if got := users(page); fmt.Sprint(got) != want || !strings.HasPrefix(shownKinds(page), "retry final user") || !page[2].First {
 			t.Fatalf("after a blank head and a retry: %s %v", shownKinds(page), got)
 		}
@@ -413,7 +413,7 @@ func TestTurnIndexACPChunks(t *testing.T) {
 	if last := tr.msgs[len(tr.msgs)-1]; tr.msgs[2].Kind != "user" || tr.msgs[2].TurnID != want || last.TurnID != want {
 		t.Fatalf("the read: %s %q, its reply %q, want %q", tr.msgs[2].Kind, tr.msgs[2].TurnID, last.TurnID, want)
 	}
-	page, _, _ := overviewReaderOf(q, "acp").page(-1, 0)
+	page, _, _ := overviewReaderOf(q, "acp").page(0, 0, turnPageMsgs)
 	if got := shownKinds(page); got != "user final user final" || page[2].TurnID != want || page[3].TurnID != want {
 		t.Fatalf("grouped: %s, %q", got, page[2].TurnID)
 	}
@@ -433,10 +433,10 @@ func TestTurnIndexACPChunks(t *testing.T) {
 func TestTurnPageJumpPastTheEnd(t *testing.T) {
 	t.Parallel()
 	turns := []*indexedTurn{{at: 10, shown: []*Message{{Kind: "user"}}}, {at: 20, shown: []*Message{{Kind: "user"}}}}
-	if msgs, earlier := turnPage(turns, 25, 0); len(msgs) != 0 || earlier != 25 {
+	if msgs, earlier := turnPage(turns, 25, 0, 0); len(msgs) != 0 || earlier != 25 {
 		t.Fatalf("past the end: %d messages, earlier %d", len(msgs), earlier)
 	}
-	if msgs, earlier := turnPage(turns, 15, 0); len(msgs) != 1 || earlier != 20 {
+	if msgs, earlier := turnPage(turns, 15, 0, 0); len(msgs) != 1 || earlier != 20 {
 		t.Fatalf("to the last turn: %d messages, earlier %d", len(msgs), earlier)
 	}
 }
@@ -514,7 +514,7 @@ func TestClaudeReplyStaysWhenWokenAgain(t *testing.T) {
 			t.Fatalf("live %v: %s", live, got)
 		}
 	}
-	page, _, _ := overviewReaderOf(p, "claude").page(-1, 0)
+	page, _, _ := overviewReaderOf(p, "claude").page(0, 0, turnPageMsgs)
 	if got := shownKinds(page); got != first+"tool@tool:b interim tool@tool:c final" { // single steps show as themselves
 		t.Fatalf("collapsed: %s", got)
 	}

@@ -54,7 +54,7 @@ func TestSidebarStraysCopyAndCollapseContract(t *testing.T) {
 		}
 		return indexHTML[i:j]
 	}
-	liveHead := slice(`<details class="group" id="live-group" open>`, `<ul class="list" id="live-list"></ul>`)
+	liveHead := slice(`<details class="group" id="live-group" open hidden>`, `<ul class="list" id="live-list"></ul>`)
 	if got := strings.Count(liveHead, "<button "); got != 3 {
 		t.Errorf("上班喵's header must have exactly 3 buttons (find trigger, add-agent trigger, inline clear), got %d:\n%s", got, liveHead)
 	}

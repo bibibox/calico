@@ -18,7 +18,18 @@ const assetUrl = (f) => f, fetch = async (f) => {
   return { blob: async () => { busy--; } };
 };
 ` + projJSCut(t, "20-input-menus-boot.js", "  var lazyFilesPrefetched", "  // Before the user's own stylesheet") + `
-Promise.all([prefetchLazyFiles(), prefetchLazyFiles()]).then(() => process.stdout.write(asked.join(" ")));
+(async () => {
+  const connection = { saveData: true };
+  Object.defineProperty(globalThis, "navigator", { value: { connection }, configurable: true });
+  await prefetchLazyFiles();
+  connection.saveData = false;
+  connection.effectiveType = "2g";
+  await prefetchLazyFiles();
+  if (asked.length) throw Error("unexpected prefetch on metered or slow connection");
+  connection.effectiveType = "4g";
+  await Promise.all([prefetchLazyFiles(), prefetchLazyFiles()]);
+  process.stdout.write(asked.join(" "));
+})();
 `
 	out, err := runNodeScript(t, "", script)
 	files := strings.Fields(string(out))

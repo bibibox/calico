@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,6 +73,30 @@ func cxTurn(turn, q, a string) []string {
 
 func cxLines(first string, rest ...[]string) []string {
 	return append([]string{first}, slices.Concat(rest...)...)
+}
+
+func TestTranscriptRevalidation(t *testing.T) {
+	s, home := historyServer(t)
+	p, _ := cxRollout(t, home, cxP, cxLines(cxMeta(cxP, "", "", 0, 0), cxToolTurn(1))...)
+	read := func(tag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/transcript?kind=codex&session="+cxP+"&grouped=1", nil)
+		req.Header.Set("If-None-Match", tag)
+		rec := httptest.NewRecorder()
+		s.getTranscript(rec, req)
+		return rec
+	}
+	first := read("")
+	tag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || tag == "" || first.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("first page: %d %v", first.Code, first.Header())
+	}
+	if same := read("W/" + tag); same.Code != http.StatusNotModified || same.Body.Len() != 0 {
+		t.Fatalf("unchanged page: %d, %d bytes", same.Code, same.Body.Len())
+	}
+	appendLines(t, p, cxTurn("t2", "another question", "new reply")...)
+	if next := read(tag); next.Code != http.StatusOK || next.Header().Get("ETag") == tag || !strings.Contains(next.Body.String(), "new reply") {
+		t.Fatalf("changed page: %d %s", next.Code, next.Body)
+	}
 }
 
 // cxForkUsers reads a fork's whole history as forking does: its questions.
