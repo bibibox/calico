@@ -622,10 +622,8 @@ func TestPaneSentAt(t *testing.T) {
 	// A pane gone from a full list, or relaunched by Calico, starts over; one sent after the list was taken stays.
 	s.seen.noteSent("gone:p1", t0)
 	s.seen.noteSent("fresh:p1", t0.Add(time.Second))
-	s.seen.noteSent("off:p1@mac", t0) // on a computer not listed now
-	s.herdr.mu.Lock()
-	s.herdr.lastListOK = map[string]bool{"": true}
-	s.herdr.mu.Unlock()
+	s.seen.noteSent("off:p1@mac", t0)       // on a computer not listed now
+	snap.listed = map[string]bool{"": true} // a title refresh can change herdr's last list
 	s.statePass(t.Context(), snap, true)
 	if !s.seen.sentAt("gone:p1").IsZero() || s.seen.sentAt("fresh:p1").IsZero() || s.seen.sentAt("me:p1").IsZero() || s.seen.sentAt("off:p1@mac").IsZero() {
 		t.Fatalf("after pruning: sent = %v", s.seen.sent)
