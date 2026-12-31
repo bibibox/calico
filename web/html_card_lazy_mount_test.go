@@ -43,7 +43,7 @@ function verifyBundle(label, appSrc, cssSrc) {
   const expose = [
     "  globalThis.__H = {",
     "    md, hubs, mountAppViewerIfRegistered,",
-    "    observeRichVisuals,",
+    "    observeRichVisuals, armThreadBottomPin,",
     "    mountHtmlCard,",
     "    disposeHtmlCard,",
     "    carryRichVisualState,",
@@ -525,18 +525,56 @@ function verifyBundle(label, appSrc, cssSrc) {
 
     // A hub-like marker in a local image name is never a routing instruction.
     ctx.Image = function() { return Object.assign(makeEl("img"), { decode: async () => {} }); };
-    const picture = makeEl("section"), stage = makeEl("button");
-    picture.className = "reply-output rv-card is-pending";
-    Object.assign(picture.dataset, { rvKind: "image-file", outputMachine: "", outputPath: "/work/!peer.png" });
-    stage.className = "reply-output-image";
-    picture.appendChild(stage);
-    viewer.appendChild(picture);
-    H.observeRichVisuals(picture);
+    const thread = makeEl("div");
+    thread.id = "thread";
+    thread.className = "thread";
+    viewer.appendChild(thread);
+    function showPicture(hash = "picture") {
+      const picture = makeEl("section"), stage = makeEl("button");
+      picture.className = "reply-output rv-card is-pending";
+      Object.assign(picture.dataset, { rvKind: "image-file", rvHash: hash, outputMachine: "", outputPath: "/work/!peer.png" });
+      stage.className = "reply-output-image";
+      Object.defineProperty(stage, "offsetHeight", { get: () => parseFloat(stage.style.height) || (stage.querySelector("img") ? 460 : 72) });
+      picture.appendChild(stage);
+      thread.replaceChildren(picture);
+      H.observeRichVisuals(picture);
+      return { picture, stage };
+    }
+    async function loadPicture({ picture, stage }) {
+      ioList.find((io) => io.targets.has(picture)).emit(picture, true);
+      await new Promise((r) => setImmediate(r));
+      assert.ok(stage.querySelector("img"));
+    }
+    const first = showPicture();
     assert.equal(fetchCalls.length, before + 1);
-    ioList.find((io) => io.targets.has(picture)).emit(picture, true);
-    await new Promise((r) => setImmediate(r));
+    // One screen of text plus the preview. At the bottom scrollTop equals the preview height.
+    viewer.clientHeight = 600;
+    Object.defineProperty(viewer, "scrollHeight", { get: () => viewer.clientHeight + thread.firstChild.firstChild.offsetHeight });
+    let top = 72;
+    Object.defineProperty(viewer, "scrollTop", {
+      get: () => top,
+      set: (v) => { top = Math.min(v, viewer.scrollHeight - viewer.clientHeight); },
+    });
+    H.armThreadBottomPin(thread);
+    await loadPicture(first);
     assert.match(fetchCalls.at(-1), /^\/api\/file\?path=%2Fwork%2F!peer.png&as=image&w=\d+&exact=1$/);
-    assert.ok(stage.querySelector("img"));
+    assert.equal(viewer.scrollTop, 460, "stay at the bottom as soon as the decoded image mounts, before the next timer");
+
+    const back = showPicture();
+    assert.equal(back.stage.offsetHeight, 460, "reopening reserves the image height before lazy loading");
+    assert.equal(fetchCalls.length, before + 2);
+    await loadPicture(back);
+    assert.equal(back.stage.style.height, "", "a loaded image can resize with the column");
+
+    viewer.dispatch("wheel");
+    const reading = showPicture("reading");
+    viewer.scrollTop = 42;
+    await loadPicture(reading);
+    assert.equal(viewer.scrollTop, 42, "respect a small scroll up while waiting for the image");
+    const slow = showPicture("slow");
+    viewer.scrollTop = 72;
+    await loadPicture(slow);
+    assert.equal(viewer.scrollTop, 460, "a late image still follows the bottom without a pin");
   });
 }
 

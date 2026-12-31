@@ -2098,6 +2098,12 @@
     if (!h) return "";
     return `${isCompactHtmlCard(card) ? "c" : "w"}:${h}`;
   }
+  function rememberRvHeight(card, height) {
+    const key = rvHeightKey(card);
+    if (!key || !height) return;
+    rvHeightCache.set(key, height);
+    if (rvHeightCache.size > RV_HEIGHT_CACHE_MAX) rvHeightCache.delete(rvHeightCache.keys().next().value);
+  }
   function rvRandToken() {
     if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
       const a = new Uint32Array(2);
@@ -2325,15 +2331,8 @@
       const srcEl = card.querySelector?.(".rv-source");
       if (srcEl) srcEl.hidden = !showSource;
       if (!showSource) {
-        const hk = rvHeightKey(card);
         const mh = Math.round(stage.offsetHeight || 0);
-        if (hk && mh > 40) {
-          if (rvHeightCache.size >= RV_HEIGHT_CACHE_MAX) {
-            const oldest = rvHeightCache.keys().next().value;
-            if (oldest !== undefined) rvHeightCache.delete(oldest);
-          }
-          rvHeightCache.set(hk, mh);
-        }
+        if (mh > 40) rememberRvHeight(card, mh);
       }
       bindRichStageScroll(card, stage);
     });
@@ -2956,14 +2955,7 @@
     withCalicoStreamScrollAnchor(rec.card, () => {
       rec.lastH = clamped;
       rec.stage.style.height = clamped + "px";
-      const hk = rvHeightKey(rec.card);
-      if (hk) {
-        if (rvHeightCache.size >= RV_HEIGHT_CACHE_MAX) {
-          const oldest = rvHeightCache.keys().next().value;
-          if (oldest !== undefined) rvHeightCache.delete(oldest);
-        }
-        rvHeightCache.set(hk, clamped);
-      }
+      rememberRvHeight(rec.card, clamped);
     }, { skipStick: !!opts.skipStick });
   }
   function handleRichCardMessage(ev) {
@@ -3108,22 +3100,34 @@
   async function mountReplyImage(card) {
     const { outputPath: path, outputMachine: machine } = card.dataset;
     const stage = card.querySelector(".reply-output-image");
+    let img;
     try {
       const f = await fetchFile(path, machine, EXACT_QS, { thumbW: thumbRequestWidth() * 2 });
       if (!card.isConnected) return;
       if (f?.kind !== "image") throw new Error();
-      const img = new Image();
+      img = new Image();
       img.alt = card.getAttribute("aria-label");
       img.src = URL.createObjectURL(new Blob([f.blob], { type: f.thumbMime || imgMime(path) }));
       try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
-      if (card.isConnected) withCalicoStreamScrollAnchor(card, () => {
-        stage.replaceChildren(img);
-        card.classList.remove("is-pending");
-      });
     } catch {
-      stage.textContent = tx("lb.loadErr", "这张图片加载失败了。");
-      card.classList.remove("is-pending");
+      img = null;
     }
+    if (!card.isConnected) return;
+    // A slow first preview may outlive the opening scroll pin. Follow only if still at the end.
+    const th = card.closest(".thread");
+    const sc = th && isChatPage(th) && !th._scrollPin && !th._restore ? scroller(th) : null;
+    const atEnd = sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight <= 1;
+    withCalicoStreamScrollAnchor(card, () => {
+      stage.style.height = "";
+      if (img) stage.replaceChildren(img);
+      else stage.textContent = tx("lb.loadErr", "这张图片加载失败了。");
+      card.classList.remove("is-pending");
+    });
+    if (img) rememberRvHeight(card, stage.offsetHeight);
+    else rvHeightCache.delete(rvHeightKey(card));
+    // The image loaded off-DOM, so the thread's capture listener missed its load event.
+    if (atEnd) sc.scrollTop = sc.scrollHeight;
+    else reconcileThreadScrollPin(th);
   }
   function activateRichCard(card) {
     if (!card || !card.isConnected) return;
@@ -3364,6 +3368,10 @@
       }
       if (card.dataset.rvWatched === "1") continue;
       card.dataset.rvWatched = "1";
+      if (kind === "image-file") {
+        const height = rvHeightCache.get(rvHeightKey(card));
+        if (height) card.querySelector(".reply-output-image").style.height = height + "px";
+      }
       const obs = kind === "html-file" ? getHtmlFileObserver(card) : getRichVisualObserver(card);
       if (obs) obs.observe(card);
       else activateRichCard(card);
