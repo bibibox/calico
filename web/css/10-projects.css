@@ -510,21 +510,26 @@ div.pa-item:hover, div.pa-item:hover .pa-node { background: var(--bg); }
 .pa-add { color: #16a34a; }
 .pa-del { color: #e5484d; }
 
-/* Settings dialog: label | control rows with light separators; only the body scrolls, so
-   the header and Cancel / Save stay put however many directories there are. */
-#proj-modal { width: min(620px, calc(100vw - 32px)); }
+/* Only the body scrolls, keeping the project title and actions in view. */
+#proj-modal { width: min(620px, calc(100vw - 32px)); border-color: var(--elevation-edge); background: light-dark(#fff, #1d1d20); }
+#proj-modal .sheet-head { padding-bottom: 12px; }
+#proj-modal .sheet-body { max-height: min(600px, calc(100dvh - 160px)); padding-block: 4px 10px; scrollbar-gutter: auto; }
+#proj-modal .sheet-foot { gap: 8px; padding-top: 16px; border-color: var(--elevation-line); background: transparent; }
+#proj-modal .field { padding: 0; }
+#proj-modal .field + .field { margin-top: 20px; }
+#proj-modal .form-error:not(:empty) { margin-top: 8px; }
+#proj-modal .proj-dir-list { border-color: var(--elevation-edge); }
+#proj-modal .proj-dir + .proj-dir { border-color: var(--elevation-line); }
 #proj-del { margin-right: auto; margin-left: -12px; }
 #proj-del:is(:hover, :focus-visible), #proj-side-menu [data-psm="delete"]:is(:hover, :focus-visible) { color: var(--danger-fg); background: var(--danger-tint); }
-#proj-modal .sheet-body { max-height: min(600px, calc(100dvh - 160px)); padding-left: 20px; padding-right: 20px; overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 761px) {
-  #proj-modal .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 20px; align-items: start; margin: 0; padding: 14px 0; }
-  #proj-modal .field + .field { border-top: 1px solid var(--line); }
-  #proj-modal .field:first-child { padding-top: 2px; }
+  #proj-modal { box-shadow: 0 3px 8px -3px light-dark(#2517051f, #0005), 0 20px 48px -12px light-dark(#2c1e103d, #0009); }
+  #proj-modal :is(.sheet-head, .sheet-body, .sheet-foot) { padding-inline: 24px; }
+  #proj-modal .field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; align-items: start; }
   #proj-modal .field > :is(label, .lbl) { margin: 0; padding-top: 8px; line-height: 1.35; }
-  #proj-modal .form-error { padding-left: 116px; }
-  #proj-modal .form-error:not(:empty) { padding-bottom: 12px; }
+  #proj-modal .form-error { padding-left: 112px; }
 }
-.proj-dirs-ctl { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.proj-dirs-ctl { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
 .proj-dirs-ctl > :is(ul, #proj-dir-pick) { width: 100%; }
 .proj-dirs-ctl > :is(#proj-dir-pick:not(:has(.dir-pop)), [hidden]) { display: none; }
 /* A new project's list of folders needs no button to open it. */

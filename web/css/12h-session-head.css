@@ -56,13 +56,23 @@
   box-shadow: var(--shadow); padding: 16px; font: 400 13px/1.55 var(--sans); overflow-wrap: anywhere;
 }
 .session-pop:popover-open { display: flex; flex-direction: column; gap: 11px; overscroll-behavior: contain; }
+.session-head > .session-pop, #more-menu {
+  background: light-dark(#fff, #262628); border-color: var(--elevation-edge);
+  box-shadow: 0 2px 5px -2px light-dark(#271b0b13, #0003), 0 12px 32px -10px light-dark(#2c201229, #0007);
+}
+.session-head > .session-pop { gap: 9px; padding-inline: 18px; }
+.session-head > .session-pop > div { grid-template-columns: 68px minmax(0, 1fr); }
+.session-pop > div:has(> #d-machine) { margin-top: 9px; }
+#more-menu { min-width: 208px; }
+.menu:where(#more-menu) > button { min-height: 36px; padding-inline: 12px; }
+#more-menu hr { margin-inline: 12px; border-color: var(--elevation-line); }
 /* Opened from the ring, its right edge on the ring's: up and to the left. */
 #d-context { width: min(360px, calc(100vw - 16px)); transform-origin: 100% 100%; }
 @media (prefers-reduced-motion: no-preference) {
   #d-context:popover-open { animation: ctx-open .16s cubic-bezier(.2, .8, .3, 1); }
   @keyframes ctx-open { from { opacity: 0; transform: translateY(4px) scale(.97); } }
 }
-.session-pop-title { display: flex; align-items: flex-start; gap: 8px; padding-bottom: 9px; border-bottom: 1px solid var(--line); }
+.session-pop-title { display: flex; align-items: flex-start; gap: 8px; padding-bottom: 12px; margin-bottom: 3px; border-bottom: 1px solid var(--elevation-line); }
 .session-pop-title[hidden] { display: none; }
 .session-pop-title strong { flex: 1; min-width: 0; font-size: 15px; }
 .session-pop-title .icon-btn { flex: none; width: 28px; height: 28px; margin: -3px -4px -3px 0; }

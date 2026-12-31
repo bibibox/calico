@@ -573,6 +573,8 @@
   /* Menus, the status pop and small dialogs sit on a neutral panel with a soft lift. */
   --float-panel: light-dark(#fff, #252527);
   --float-edge: light-dark(#24211d1c, #fff2);
+  --elevation-edge: light-dark(#30231419, #ffffff15);
+  --elevation-line: light-dark(#30231412, #ffffff14);
   --float-danger: #b83d35;
   --float-trash: light-dark(#b63832, #ff9389);
   --float-danger-ink: #fff;
