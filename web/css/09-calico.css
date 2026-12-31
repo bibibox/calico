@@ -3,18 +3,18 @@
   --fold: #f7c499;
   --apricot-ink: #432811;
   --apricot-ring: #c66d30;
-  --composer-focus: #cf9358;
-  --composer-glow: rgb(223 154 75 / .14);
+  --composer-focus: #8ec5f2;
+  --composer-glow: rgb(120 182 240 / .30);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --composer-focus: #d7a574;
-    --composer-glow: rgb(214 144 66 / .16);
+    --composer-focus: #7ab6ea;
+    --composer-glow: rgb(110 170 240 / .34);
   }
 }
 :root[data-theme="dark"] {
-  --composer-focus: #d7a574;
-  --composer-glow: rgb(214 144 66 / .16);
+  --composer-focus: #7ab6ea;
+  --composer-glow: rgb(110 170 240 / .34);
 }
 .msg.user:not(.is-media-only) {
   position: relative;
@@ -58,6 +58,7 @@
 .wd-cbar .feed { inset: -1px; scale: .9375; }
 .feed svg { inset: 0; width: 32px; height: 32px; overflow: visible; stroke: none; }
 .feed svg * { transform-box: fill-box; transform-origin: center; }
+form:not(.has-text, [data-feed]) .fs-swim { --fg-3: light-dark(#8e8e88, #858580); }
 .fs-body { stroke: var(--fg-3); stroke-width: 1.9; fill: transparent; transition: fill .2s, stroke .2s; }
 .fs-dot { fill: var(--fg-3); transition: fill .2s; }
 .fs-fish, .fs-swim { transition: opacity .25s; }
