@@ -140,14 +140,19 @@
   #proj-side-head .ps-pins { max-height: 21dvh; }
   #proj-side-head .square, #proj-side-tree .square, .ps-toggle { width: 34px; height: 38px; }
   .ps-row, .ps-quick button, .scope-name, .ps-all, .ps-kid, #proj-side-menu button { min-height: 40px; }
-  .ps-kids { margin-left: 12px; }
+  .ps-kids { margin-left: 21px; }
+  .ps-toggle { margin-right: -1px; }
+  .ps-row .square.more { margin-right: 0; }
+  .local-top { padding-right: 0; }
   .ps-quick .scope-name, .ps-main, .ps-kid { font-size: 14px; }
   :is(#proj-side-tree,#proj-side-head) .entry > .more { opacity: 1; pointer-events: auto; }
   :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { display: none; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-glyph { visibility: visible; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-project { display: block; max-width: 27%; }
-  :is(#proj-side-tree,#proj-side-head) .entry:has(.square) .ps-st { margin-left: 34px; }
-  .entry .ps-sort { display: none; }
+  :is(#proj-side-tree,#proj-side-head) .entry:has(.square) .ps-st { margin-left: 39px; }
+  .entry :is(time, .ps-project) { font-size: 12px; }
+  #proj-side-tree .entry .ps-sort { display: none; }
+  #proj-side-tree .entry time:not(.ps-sort) { display: block; }
   #proj-side-head .ps-quick, #proj-side-head .local-top { padding-block: 0; }
   .side-full .side-foot { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .chp-pop .model-opt { min-height: 40px; }
