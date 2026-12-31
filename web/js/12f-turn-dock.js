@@ -333,7 +333,7 @@
       if (!run.held) Object.assign(run, { since: 0, ran: Infinity, read: 0, past: turnBegan(msgs) }); // a turn of its own, whatever ran before it
       run.held = now + RUN_HANDOFF_MS;
     }
-    const on = !asks && !!(sent || (going && (msgs.length || kept)) || (now < run.held && msgs.at(-1)?.kind === "user"));
+    const on = !th._reading && !asks && !!(sent || (going && (msgs.length || kept)) || (now < run.held && msgs.at(-1)?.kind === "user"));
     if (on && kept && !sent) { // its place alone: those tell no time of the turn under way
       Object.assign(run, RUN_IDLE);
       setText($("#d-run-text"), "");

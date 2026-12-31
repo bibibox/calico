@@ -433,11 +433,11 @@ func TestTurnIndexACPChunks(t *testing.T) {
 func TestTurnPageJumpPastTheEnd(t *testing.T) {
 	t.Parallel()
 	turns := []*indexedTurn{{at: 10, shown: []*Message{{Kind: "user"}}}, {at: 20, shown: []*Message{{Kind: "user"}}}}
-	if msgs, earlier := turnPage(turns, 25, 0, 0); len(msgs) != 0 || earlier != 25 {
-		t.Fatalf("past the end: %d messages, earlier %d", len(msgs), earlier)
+	if p := turnPage(turns, 25, 0, 0, false); len(p.Messages) != 0 || p.Earlier != 25 {
+		t.Fatalf("past the end: %d messages, earlier %d", len(p.Messages), p.Earlier)
 	}
-	if msgs, earlier := turnPage(turns, 15, 0, 0); len(msgs) != 1 || earlier != 20 {
-		t.Fatalf("to the last turn: %d messages, earlier %d", len(msgs), earlier)
+	if p := turnPage(turns, 15, 0, 0, false); len(p.Messages) != 1 || p.Earlier != 20 {
+		t.Fatalf("to the last turn: %d messages, earlier %d", len(p.Messages), p.Earlier)
 	}
 }
 

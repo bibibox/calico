@@ -3,6 +3,8 @@ package calico
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,33 @@ func claudeToolUse(id, name, input string) string {
 
 func claudeToolResult(id string, isErr bool) string {
 	return fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"%s","is_error":%t,"content":"ok"}]}}`, id, isErr)
+}
+
+func TestOverviewRenewsPageToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	appendLines(t, path, clUser("one"))
+	s := &Server{}
+	poll := func(prev chatOverview, status int) chatOverview {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		q := url.Values{"v": {prev.V}, "log": {prev.Log}}
+		s.writeOverview(rec, httptest.NewRequest("GET", "/overview?"+q.Encode(), nil), path, "claude")
+		var o chatOverview
+		if rec.Code != status || json.Unmarshal(rec.Body.Bytes(), &o) != nil {
+			t.Fatalf("got %d %s", rec.Code, rec.Body)
+		}
+		return o
+	}
+	first := poll(chatOverview{}, 200)
+	appendLines(t, path, clSay("a", "reply"))
+	same := poll(first, 200)
+	appendLines(t, path, clUser("two"))
+	next := poll(same, 200)
+	if first.Log == "" || !same.Same || first.Log == same.Log || same.Log == next.Log || next.Same || len(next.Turns) != 2 {
+		t.Fatal("both a new reply and a new turn must renew the page token")
+	}
+	writeFile(t, path, clUser("replacement")+"\n")
+	poll(next, 409)
 }
 
 // The card lists my messages over the whole log under the chat's own turn ids; reading on

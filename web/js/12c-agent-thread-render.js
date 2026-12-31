@@ -735,6 +735,11 @@
         const st = ensureTlState(el);
         const segKey = cap.dataset.capsule;
         if (!segKey) return;
+        const work = cap.querySelector?.(".tl-rail-inner[data-lazy-work]");
+        if (work && el._pages?.expired && !cap.classList.contains("is-expanded")) {
+          toast(el._pages.expired, "attn");
+          return;
+        }
         const expanded = cap.classList.toggle("is-expanded");
         const headBtn = cap.querySelector?.(".tl-cap-head");
         if (headBtn) headBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
@@ -746,7 +751,6 @@
         }
         pickTlRow(el, segKey, expanded);
         if (expanded) {
-          const work = cap.querySelector?.(".tl-rail-inner[data-lazy-work]");
           if (work && !work.childElementCount) work.innerHTML = tlWorkLoadingHtml();
           if (work) void loadWorkSteps(el, work);
           const inner = cap.querySelector?.(".tl-rail-inner[data-lazy-turn]");
@@ -916,20 +920,28 @@
   // block on the chat till it reads another log. rail is the run's rail, its data saying which run.
   async function loadWorkSteps(el, rail) {
     const got = el?._workSteps, block = rail?.dataset?.lazyWork;
-    if (!got || !el._workURL || !block || got.has(block)) return;
+    if (!got || !el._workURL || !block || got.has(block) || el._pages?.expired) return;
     got.set(block, null); // on its way
     let msgs = null, failed = "";
     try {
-      msgs = (await api(el._workURL({ block, from: rail.dataset.workFrom || "0", to: rail.dataset.workTo || "0" })))?.messages || [];
+      const log = el._pages?.log;
+      const url = el._workURL({ block, from: rail.dataset.workFrom || "0", to: rail.dataset.workTo || "0" });
+      msgs = (await api(url + (log ? "&log=" + encodeURIComponent(log) : "")))?.messages || [];
     } catch (err) {
+      if (err.code === "log_changed" && el._workSteps === got && got.has(block)) {
+        return discardChatPages(el, err.message);
+      }
       failed = err.message;
     }
-    if (el._workSteps !== got) return; // another log meanwhile
+    if (el._workSteps !== got || !got.has(block)) return; // another log or page meanwhile
     if (!msgs?.length) { // failed, or its log changed since: folded back with a word, read again when it opens next
       got.delete(block);
       toast(failed || tx("tl.stepsGone", "读不到这段步骤，会话记录可能已经变了"), "attn");
       const key = rail.closest?.(".tl-capsule[data-capsule]")?.dataset?.capsule;
       if (key) pickTlRow(el, key, false);
+      // The click opened the DOM directly. On a second failed read the
+      // old render signature already says "closed".
+      el._sig = "";
     } else got.set(block, msgs);
     el._grp = null; // its run's turn groups anew
     el._redraw?.();
@@ -986,7 +998,7 @@
     starts.length = bases.length = keep;
     let cur = null, seenUser = turns.some((t) => t.user);
     const startTurn = (u, at, first) => {
-      const base = first?.turn_id || "turn-" + tlHash32(u ? "u:" + String(u.text || "").slice(0, 96) : "pre:" + turns.length);
+      const base = first?._partAt ? "part-" + first._partAt : first?.turn_id || "turn-" + tlHash32(u ? "u:" + String(u.text || "").slice(0, 96) : "pre:" + turns.length);
       const n = ids.get(base) || 0;
       ids.set(base, n + 1);
       const isFirstUser = !!u && !seenUser && (!!u.first || !opts.hasEarlier || isExplicitTaskBriefText(u.text)
@@ -1013,7 +1025,7 @@
           return;
         }
         const nth = segs.filter((s) => s.kind === "steps").length;
-        const seg = { kind: "steps", segKey: nth ? `${cur.id}:seg${nth}` : cur.id, block, status: "done", work, interrupted: !!work?.interrupted, steps: [] };
+        const seg = { kind: "steps", segKey: nth ? `${cur.id}:seg${nth}` : cur.id, line: m.line, block, status: "done", work, interrupted: !!work?.interrupted, steps: [] };
         if (m.kind === "work") seg.lazyWork = { block, from: work?.from || 0, to: work?.to || 0 };
         else seg.steps.push(item);
         segs.push(seg);
@@ -1034,7 +1046,7 @@
       const m = msgs[i];
       if (!m) continue;
       if (m.kind === "user") { startTurn(m, i, m); continue; }
-      if (!cur) startTurn(null, i, m);
+      if (!cur || m._partAt) startTurn(null, i, m);
       const item = { msg: m, index: i };
       cur.rawItems.push(item);
       const read = m.kind === "work" && opts.workSteps?.get?.(m.block);
@@ -1061,7 +1073,7 @@
     }
     const groups = groupThreadMsgs(msgs, opts, prior);
     // What stands of it next draw (n): a live view's list (threadMsgs) up to where applyPatch writes it; any other none.
-    el._grp = { ...prior, key, workSteps: opts.workSteps, list: msgs, n: msgs === el._view?.all ? msgs.length : 0 };
+    el._grp = { ...prior, key, workSteps: opts.workSteps, list: msgs, n: msgs === el._view?.all || msgs === el._reading?.messages ? msgs.length : 0 };
     return groups;
   }
   // The tail's last run: live while it ends the turn and the session works or a step of it still runs (one says so,
@@ -1719,9 +1731,13 @@
     const curRail = curCap.querySelector(":scope > .tl-rail-shell .tl-rail-inner");
     const nextRail = nextCap.querySelector(":scope > .tl-rail-shell .tl-rail-inner");
     if (curRail && nextRail) {
-      const nextLazy = nextRail.getAttribute?.("data-lazy-turn");
-      if (nextLazy) curRail.setAttribute?.("data-lazy-turn", nextLazy);
-      else curRail.removeAttribute?.("data-lazy-turn");
+      // A rail can keep its anchor while changing from inline steps to
+      // a history block, or back after the block has loaded.
+      for (const attr of ["data-lazy-turn", "data-lazy-work", "data-work-from", "data-work-to"]) {
+        const value = nextRail.getAttribute(attr);
+        if (value == null) curRail.removeAttribute(attr);
+        else curRail.setAttribute(attr, value);
+      }
       patchTlRailInPlace(curRail, nextRail, dirtyNodes);
     }
     return true;
@@ -2253,6 +2269,8 @@
   }
 
   function drawThread(msgs, el = $("#thread"), empty = tx("detail.emptyThread", "还没有对话。发一条消息开始吧。"), drawOpts = null) {
+    const reading = el._reading;
+    if (reading) msgs = reading.messages;
     // Render the local first turn without changing the stream's patch offsets.
     if (el._opening && msgs[0] !== el._opening.msg) msgs = [el._opening.msg, ...msgs];
     const wasChunking = !!el._chunking;
@@ -2341,7 +2359,7 @@
     const splitActs = msgActs && typeof splitPaired === "function" && splitPaired();
     // Give prepended messages negative button numbers so old turns keep their HTML.
     // The live view sliding and a cached page rejoining it leave those numbers alone.
-    el._copyBase = msgActs ? -(el._older?.prepended || 0) : 0;
+    el._copyBase = msgActs ? (reading?.base ?? -(el._older?.prepended || 0)) : 0;
     el._copyMsgs = msgActs ? msgs : null;
     el._forkSession = forkActs ? source.session : "";
     // Messages can arrive before the pane's actions say fork: the session seen so far, for renderHead to draw again once they do.
@@ -2395,16 +2413,19 @@
       el._taskBriefPreview = brief.preview;
       if (activeWorkerKey) syncWdSummaryBar();
     }
-    const liveCtx = resolveThreadLiveContext(el);
-    el._lastLiveWorking = !!liveCtx.isLiveWorking;
-    el._lastLiveWaiting = !!liveCtx.isWaiting;
-    el._lastLiveBlocked = !!liveCtx.isBlocked;
-    el._lastLiveRetrying = !!liveCtx.isRetrying;
-    el._lastLiveFailed = !!liveCtx.isFailed;
+    const live = resolveThreadLiveContext(el), liveCtx = reading ? endedLiveCtx() : live;
+    el._lastLiveWorking = !!live.isLiveWorking;
+    el._lastLiveWaiting = !!live.isWaiting;
+    el._lastLiveBlocked = !!live.isBlocked;
+    el._lastLiveRetrying = !!live.isRetrying;
+    el._lastLiveFailed = !!live.isFailed;
     el._isEnded = !!liveCtx.isEnded;
     const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, workSteps: el._workSteps, copyBase: el._copyBase }, from);
     const cards = selfChat ? turnCards(el, groups, msgs, liveCtx) : null;
-    if (el.id === "thread") syncPlan(cards, true);
+    if (el.id === "thread") {
+      // The composer belongs to the current turn, even while a past turn is on screen.
+      syncPlan(reading && selfChat ? readingPlan(el, live) : cards, true);
+    }
     const hasProgress = hasTurnRealProgress(groups);
     el._hasInitialTaskAtTop = !!(groups[0]?.user?.isFirstUser);
     if (el.id === "wd-thread") el._renderedWorkerKey = activeWorkerKey || "";
@@ -2422,9 +2443,10 @@
     if (el.id === "thread") syncRunLine();
     shareTlPicks(tlState, groups, el._grp.keep);
     const foldEnabled = prefs.fold();
-    if (el._streamMeta?.basePath === basePath) {
+    // A page jump must draw its target synchronously even as a reply is being typed.
+    if (!el._skipAutoStick && el._streamMeta?.basePath === basePath) {
       if (tryFeedThreadStreamPacer(el, groups, msgs, liveCtx, { was, skipSyncScroll, shouldReveal, drawOpts, prevChunkState })) return;
-      if (!skipSyncScroll && !shouldReveal && !el._animateEarlierPrepend && holdDrawForStreamPacer(el, groups, liveCtx)) return;
+      if (!skipSyncScroll && !shouldReveal && holdDrawForStreamPacer(el, groups, liveCtx)) return;
     }
     if (el._streamPacer) {
       cancelThreadStreamPacer(el);
@@ -2776,6 +2798,16 @@
     const oldRunFlags = el._turnRunFlags;
     const oldKeys = el._turnContentKeys;
     const turnNodes = getThreadTurnNodes(el);
+    // An upward page can retire the far end. Keep the common turns mounted
+    // so the ordinary prepend patch preserves selection, open steps and focus.
+    if (reading && el._animateEarlierPrepend && oldIds && turnNodes.length === oldIds.length) {
+      const keep = oldIds.indexOf(turnIds.at(-1)) + 1;
+      if (keep && keep < oldIds.length) {
+        for (const node of turnNodes.splice(keep)) node.remove();
+        for (const list of [old, oldIds, oldDataSigs, oldKeys, oldRunFlags]) if (list) list.length = keep;
+        el._last = turnNodes.at(-1);
+      }
+    }
     const domMatchesOld = !!(
       old && oldIds && oldDataSigs &&
       turnNodes.length === old.length &&

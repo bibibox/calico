@@ -118,6 +118,19 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   await T.fetchSessOverview(c);
   assert.equal(asked.pop(), "/api/panes/w1%3Ap1/overview?v=1.1.0");
   assert.equal(c.ov.turns.length, 1, "same: nothing changes");
+  const kept = { log: "page/one" };
+  ctx.getThreadEarlierCache = () => kept;
+  c.thread._pages = { log: kept.log };
+  answer = { v: "1.2.0", log: "page/two", turns: c.ov.turns };
+  await T.fetchSessOverview(c);
+  assert.ok(asked.pop().endsWith("?v=1.1.0&log=page%2Fone"));
+  assert.equal(kept.log, "page/two");
+  answer = { v: "1.2.0", same: true, log: "page/three" };
+  await T.fetchSessOverview(c);
+  assert.ok(asked.pop().endsWith("?v=1.2.0&log=page%2Ftwo"));
+  assert.equal(c.thread._pages.log, "page/three");
+  assert.equal(kept.log, c.ov.log);
+  c.thread._pages = null;
   // A slow read of the old log neither blocks the new log's read nor lands after it.
   const waiting = [];
   ctx.api = (u) => new Promise((r) => waiting.push({ u, r }));
@@ -200,7 +213,7 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
       resolveCalicoAnchorBlock: (n, snap) => n === seg && snap.blockPath[0] === 4 ? block : null,
       cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {}, armThreadAnchorPin() {},
     });
-    vm.runInContext(["chatPlaceKey", "openChatPlace", "saveChatPlace", "restoreChatPlace", "applyChatPlace", "findNodeByTurnId"].map(extractFn).join("\n"), box);
+    vm.runInContext(["chatPlaceKey", "openChatPlace", "saveChatPlace", "restoreChatPlace", "chatPlaceNode", "applyChatPlace", "findNodeByTurnId", "findNodeByAnchorKey"].map(extractFn).join("\n"), box);
     box.openChatPlace(th, "x:h:1");
     box.extDraftScope = () => "s1"; // the list came in after the page opened
     th._expandedPromptKeys = new Set(["a"]);
@@ -226,6 +239,28 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     box.jumpToSessTurn = (c, id, at) => { paged = [id, at]; };
     box.restoreChatPlace(card, { turnId: "turn-30", at: 30 });
     assert.deepEqual(paged, ["turn-30", 30], "the same turn id on a partial tail still needs its earlier page");
+    const group = { id: "turn-30", rawItems: [{ msg: { turn_id: "turn-30" } }], segments: [{ segKey: "cut" }] };
+    th._grp = { turns: [group] };
+    seg.dataset = { capsule: "cut", anchorKey: "cap:step50" };
+    const place = box.saveChatPlace(th, sc, { atBottom: false, scrollTop: 120 });
+    assert.ok(place.cutWork && place.at === 100);
+    group.segments = [{ segKey: "first", line: 40, work: { last_line: 98 } },
+      { segKey: "full", line: 99, work: { last_line: 210 } }];
+    seg.dataset = { capsule: "full", anchorKey: "cap:step49" };
+    assert.equal(box.chatPlaceNode(th, place), seg, "a run initially cut midway restores to the full block");
+    seg.dataset = { segKey: "cards:tasks" };
+    assert.equal(box.saveChatPlace(th, sc, { atBottom: false }).segKey, "cards:tasks", "a card on a partial turn has no paragraph anchor");
+    // The previous page was already joined above a tool run cut in two by
+    // the live tail. A resumed log folds both halves and a repeated user.
+    group.user = { msg: { turn_id: "turn-30" } };
+    seg.dataset = { capsule: "second", segKey: "cap:second", anchorKey: "cap:@150" };
+    const joined = box.saveChatPlace(th, sc, { atBottom: false });
+    assert.equal(joined.at, 150);
+    seg.dataset = { capsule: "full", anchorKey: "cap:@99" };
+    group.user.msg.turn_id = "turn-10";
+    assert.equal(box.chatPlaceNode(th, joined), seg, "same run after a repeat was folded");
+    group.segments[1].line = 160;
+    assert.ok(!box.chatPlaceNode(th, joined), "later tools cannot stand in for an earlier run that slid out");
   }
 
   // Jumping: onto my message's turn when the chat has loaded it; a repeat the chat folded into the
@@ -1042,13 +1077,15 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   assert.match(extractFn("resetChat"), /clearSessCard\(sessCardOf\(th\)\);/);
   assert.match(extractFn("renderStartupPlaceholder"), /^  function \w+\([^)]*\) \{\n    if \(!el\) return;\n    setSessCardRaw\(sessCardOf\(el\), false\);/, "a startup note keeps the card: the same pane, the same log, an agent's");
   assert.match(extractFn("renderPlainShellFallback"), /^  function \w+\([^)]*\) \{\n    if \(!el\) return;\n    setSessCardRaw\(sessCardOf\(el\), true\);/);
-  assert.match(src, /resetEarlier\(th, \(c\) => paneURL\(id, "earlier"\) \+ "\?before=" \+ c, cacheKey\);\n    openSessCard\(sessCardOf\(th\), paneURL\(id, "overview"\)\);\n[^\n]*\n[^\n]*\n    if \(!th\._msgs[^\n]*primeThread/);
+  const paneChat = extractFn("openChat");
+  assert.match(paneChat, /const pages = \{ url: paneURL\(id, "earlier"\) \+ "\?", work: paneURL\(id, "work"\) \+ "\?" \};\n    const before = c => pages\.url \+ "before=" \+ c;\n    const bindPages = \(\) => resetEarlier\(th, before, cacheKey, \{ \.\.\.pages, run: reading \}\);/);
+  assert.match(paneChat, /bindPages\(\);\n      openSessCard\(sessCardOf\(th\), paneURL\(id, "overview"\)\);\n    \};\n    openPages\([^\n]+\);\n[^\n]*\n[^\n]*\n    if \(!th\._msgs[^\n]*primeThread/, "paging and overview belong to the run before its cache can draw");
   const openExt = extractFn("openExt"), openHist = extractFn("openHist");
   assert.match(openExt, /clearSessCard\(sessCardOf\(el\)\);[^\n]*\n    openSessCard\(sessCardOf\(el\), \x60\/api\/external\/\$\{encodeURIComponent\(id\)\}\/overview\x60, \(\) => !ext\.find\(\(x\) => x\.id === id\)\?\.live\);[^\n]*\n    primeThread/, "an outside session's list ends as its listing says it does");
   assert.match(openHist, /clearSessCard\(sessCardOf\(el\)\);\n    openSessCard\(sessCardOf\(el\), ""\);\n    primeThread/);
   assert.match(openHist, /if \(h\.machine\) q\.set\("machine", h\.machine\);\n    openSessCard\(sessCardOf\(el\), \x60\/api\/transcript\/overview\?\$\{q\}\x60, true\);\n    const g = new URLSearchParams\(q\);\n    g\.set\("grouped", "1"\); g\.set\("tail", "1"\);[^\n]*\n    try \{\n      \/\/[^\n]*\n      const pending = readTranscript\(g, \{ signal: read\.signal \}\);\n      renderHistHead\(hid, ref\);\n      const r = await pending;/, "both reads start for this record before the header and its pickers");
   assert.match(src, /\n    if \(prevView === "pane" \|\| prevView === "ext"\) dropSessJumps\(\);[^\n]*\n    if \(view === "ext" && \(next !== "ext" \|\| id !== extCur\)\) \{ clearSessionHead\("x"\); closeExt\(\); \}\n    if \(view === "pane" && \(next !== "pane" \|\| id !== current\)\) \{ clearSessionHead\("d"\);/, "leaving a chat drops its jumps and header state, boot routing again does not");
-  assert.match(extractFn("loadEarlierPage"), /const r = await api\(el\._earlierURL\(cursor\) \+ \(opts\?\.from != null \? "&from=" \+ opts\.from : ""\), \{ signal: ahead\?\.signal \}\);/, "a jump back asks for all from its line on");
+  assert.match(extractFn("loadEarlierPage"), /const r = await api\(el\._earlierURL\(cursor\) \+ \(opts\?\.from != null \? "&from=" \+ opts\.from : ""\), \{ signal: ahead\?\.signal \}\);/, "a jump on an older Hub still uses its from/before protocol");
   assert.match(draw, /const sessCard = sessCardOf\(el\);\n    if \(sessCard\) \{\n      setSessCardRaw\(sessCard, false\);\n      renderSessOverview\(sessCard, msgs\);\n      pokeSessOverview\(sessCard\);\n      syncSessTurnCurSoon\(sessCard\);[^\n]*\n    \}\n    if \(!msgs\.length\) \{/, "every draw, an empty one too: the card back, its rows, read again");
   assert.match(openHist, /\} catch \(err\) \{\n      if \(mine\(\)\) \{[^\n]*\n[^\n]*\n        openSessCard\(sessCardOf\(el\), ""\);/, "no list beside a log that failed to read");
   assert.match(src, /for \(const c of sessCards\) renderSessOverview\(c\);/, "a language switch repaints the cards");

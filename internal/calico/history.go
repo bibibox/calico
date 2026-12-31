@@ -796,39 +796,39 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "bad session"})
 		return
 	}
+	path, format, err := s.historyTranscript(kind, session, s.expand(q.Get("cwd")))
+	if err != nil {
+		writeHistoryErr(w, err)
+		return
+	}
+	if q.Get("window") == "1" && s.writeTurnWindow(w, r, path, format) {
+		return
+	}
 	from, want := queryFrom(r)
+	before := queryOffset(r)
 	// grouped=1: whole turns, their runs collapsed (chat_turns.go), from the log's reader.
-	// ponytail: a cold reader reads the whole log before the first page (a 153 MB log ~1.2 s, once a run); keep the index in herd.db if that shows.
 	// A session kept in a database has no reader: its plain page (whole turns, runs as their steps) answers, without grouped.
 	if q.Get("grouped") == "1" {
-		path, format, err := s.historyTranscript(kind, session, s.expand(q.Get("cwd")))
-		if err != nil {
-			writeHistoryErr(w, err)
-			return
-		}
-		if rd := overviewReaderOf(path, format); rd != nil {
-			before := queryOffset(r)
-			if want > 0 {
+		if rd := s.overviewReaderOf(path, format); rd != nil {
+			tail := want > 0 && before == 0 && q.Get("tail") == "1"
+			if tail {
+				want = turnTailMsgs
+			} else if want > 0 {
 				want = turnPageMsgs
-				if before == 0 && q.Get("tail") == "1" {
-					want = turnTailMsgs
-				}
 			}
-			msgs, earlier, plan := rd.page(from, before, want)
-			resp := map[string]any{"messages": msgs, "earlier": earlier, "grouped": true}
-			if plan != nil && before == 0 {
-				resp["plan"] = plan
+			resp := rd.groupedPage(from, before, want, tail && q.Get("window") == "tail")
+			if !tail {
+				resp.Log = ""
+			}
+			if before != 0 {
+				resp.Plan = nil
 			}
 			writeJSONETag(w, r, resp)
 			return
 		}
 	}
 	// raw=1: the log's own messages, ungrouped (sessionRefPage's); a node before it ignores it and sends those anyway.
-	msgs, earlier, plan, err := s.transcriptPage(kind, session, s.expand(q.Get("cwd")), from, queryOffset(r), want, q.Get("raw") == "1")
-	if err != nil {
-		writeHistoryErr(w, err)
-		return
-	}
+	msgs, earlier, plan := s.logPage(path, format, from, before, want, q.Get("raw") == "1", false)
 	resp := map[string]any{"messages": msgs, "earlier": earlier}
 	if plan != nil {
 		resp["plan"] = plan
@@ -901,17 +901,17 @@ func (s *Server) transcriptPage(kind, session, cwd string, from, before int64, w
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	msgs, earlier, plan = logPage(path, format, from, before, want, raw, false)
+	msgs, earlier, plan = s.logPage(path, format, from, before, want, raw, false)
 	return msgs, earlier, plan, nil
 }
 
 // logPage is transcriptPage's read of the log at path; live: its last turn is still being written.
-func logPage(path, format string, from, before int64, want int, raw, live bool) (msgs []*Message, earlier int64, plan *Message) {
+func (s *Server) logPage(path, format string, from, before int64, want int, raw, live bool) (msgs []*Message, earlier int64, plan *Message) {
 	if before > 0 {
 		if raw {
-			msgs, _, earlier = earlierLog(path, format, from, before, want)
+			msgs, _, earlier = s.earlierLog(path, format, from, before, want)
 		} else {
-			msgs, earlier = earlierMessages(path, format, from, before, want)
+			msgs, earlier = s.earlierMessages(path, format, from, before, want)
 		}
 		if msgs == nil {
 			msgs = []*Message{}
@@ -944,9 +944,12 @@ func queryFrom(r *http.Request) (from int64, want int) {
 	return from, 0
 }
 
-func writeEarlier(w http.ResponseWriter, r *http.Request, path, format string) {
+func (s *Server) writeEarlier(w http.ResponseWriter, r *http.Request, path, format string) {
+	if r.URL.Query().Get("window") == "1" && s.writeTurnWindow(w, r, path, format) {
+		return
+	}
 	from, want := queryFrom(r)
-	msgs, cursor := earlierMessages(path, format, from, queryOffset(r), want)
+	msgs, cursor := s.earlierMessages(path, format, from, queryOffset(r), want)
 	if msgs == nil {
 		msgs = []*Message{}
 	}
@@ -960,7 +963,7 @@ func (s *Server) externalEarlier(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "这个会话没有记录"})
 		return
 	}
-	writeEarlier(w, r, e.path, e.format)
+	s.writeEarlier(w, r, e.path, e.format)
 }
 
 // paneEarlier: older messages of the agent in a herdr pane.
@@ -973,7 +976,7 @@ func (s *Server) paneEarlier(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "这个 agent 没有会话记录"})
 		return
 	}
-	writeEarlier(w, r, tr.path, tr.format)
+	s.writeEarlier(w, r, tr.path, tr.format)
 }
 
 // paneTranscript is the log of the agent in the herdr pane {id}, nil while it

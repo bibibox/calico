@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS project_activity_sessions (kind TEXT NOT NULL, machin
                                      title TEXT NOT NULL, cwd TEXT NOT NULL, updated TEXT NOT NULL, project TEXT NOT NULL,
                                      automatic TEXT NOT NULL, manual INTEGER NOT NULL, branch TEXT NOT NULL, worker INTEGER NOT NULL,
                                      bound TEXT NOT NULL, seen INTEGER NOT NULL, talked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, machine, session));
+CREATE TABLE IF NOT EXISTS chat_index (path TEXT NOT NULL, format TEXT NOT NULL, part INTEGER NOT NULL,
+    saved INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, data BLOB NOT NULL,
+    PRIMARY KEY (path, format, part));
+CREATE INDEX IF NOT EXISTS chat_index_age ON chat_index(saved DESC, bytes, path, format) WHERE part = -1;
 CREATE TABLE IF NOT EXISTS session_talk (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mod INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS personal_runs (sid TEXT PRIMARY KEY, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS session_bindings (pane TEXT PRIMARY KEY, sid TEXT NOT NULL, binding TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '',

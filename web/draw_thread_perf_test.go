@@ -450,8 +450,8 @@ function createHarness() {
 
   const expose = [
     "  globalThis.__perf = {",
-    "    echoPaneSend, chatPlaces, chatPlaceKey, drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
-    "    getChatPatchRAF: () => chatDrawRAF,",
+    "    echoPaneSend, chatPlaces, chatPlaceKey, jumpToSessTurn, jumpToSessCall, drawThread, redrawWhenForkable, pickTlRow, renderHead, find, openChat, closeStream, resetChat, getThreadTurnNodes, prefs, store, threadCache, loadEarlier, endedLiveCtx,",
+    "    getChatPatchRAF: () => chatDrawRAF, sessCardOf, keepThreadEarlier, earlierCursor, saveChatPlace, restoreChatPlace,",
     "    ncTurns, ncPending, ncUnknown, ncNotice, launchStubs, launchingPanes, projLaunchReset,",
     "    openWorkerDrawerStream, closeWorkerDrawerStream, openExt, closeExt, chatFeedSnapshot,",
     "    getLastLive: () => lastLive, getWdLastLive: () => wdLastLive, setExtCur: (id) => { extCur = id; },",
@@ -1291,9 +1291,14 @@ function createHarness() {
   H.flushRAF(2);
   const gen = th._earlierGen, url = th._earlierURL;
   Object.assign(th, { _older: [{ kind: "user", turn_id: "turn-300", text: "old" }], _olderEarlier: 300, _loadingEarlier: true });
+  th._pages.log = "old";
+  H.T.sessCardOf(th).ov = { log: "old" };
+  const seek = th._seek = th._earlierAhead = new AbortController();
   es.emit("reset", {});
   assert.ok(th._earlierGen > gen && !th._loadingEarlier && th._older === null && th._olderEarlier === 0, "the old transcript's paging is dropped");
+  assert.ok(seek.signal.aborted && !th._seek && !th._pages.log && !H.T.sessCardOf(th).ov, "a new log on the same pane starts without the previous seek or token");
   assert.equal(th._earlierURL, url, "and the pane still pages back");
+  assert.equal(th._earlierIdentity, "p:p1", "later reads and invalidation still own the same pane cache");
   // Not before the new transcript's first messages: older ones would have no live view to join.
   th._liveEarlier = 900;
   H.T.loadEarlier(th);
@@ -1661,6 +1666,280 @@ async function paneMsgActsTest() {
   assert.deepEqual(H.getRenderCalls(), [], "a matching live read reuses the cached page, including its older turns");
   await click(bars()[1][1].querySelector("[data-copy-msg]"));
   assert.equal(copied.at(-1), "assistant2");
+}
+
+// A deep seek, two-way reading and a moving live tail, through the real request,
+// grouping, DOM patch and copy handlers. Offsets are ten bytes apart in this log.
+async function chatPagesTest() {
+  const H = createHarness(), T = H.T, th = H.getEl("#thread");
+  T.setView("pane", "p1");
+  T.setState({ agents: [{ pane_id: "p1", name: "agent", kind: "codex", status: "working", is_agent: true, cwd: "/w" }] });
+  const turn = n => ["user", "assistant"].map(kind => ({ kind, turn_id: "turn-" + 10*n, text: kind + n }));
+  const src = { url: "/api/panes/p1/earlier?", work: "/api/panes/p1/work?", log: "log/one" };
+  th.offsetParent = th;
+  th._redraw = () => T.drawThread(T.threadMsgs(th), th, "empty", { noBirthPace: true });
+  T.resetEarlier(th, c => src.url + "before=" + c, "p1", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: turn(500), earlier: 5000 });
+  th._redraw();
+  const card = T.sessCardOf(th);
+  const jump = n => T.jumpToSessTurn(card, "turn-" + 10*n, 10*n);
+  const calls = [];
+  let hold, empty = false;
+  H.ctx.fetch = async (url, { signal }) => {
+    const q = new URL(url, "https://test").searchParams;
+    const start = q.has("before") ? Math.max(0, +q.get("before") / 10 - 30) :
+      q.has("at") ? Math.max(0, +q.get("at") / 10 - 6) : +q.get("after") / 10;
+    const end = Math.min(start + 30, +(q.get("stop") || q.get("before")) / 10);
+    const reply = { window: true, log: src.log, earlier: start * 10, later: end * 10,
+      messages: Array.from({ length: end - start }, (_, i) => turn(start + i)).flat() };
+    calls.push({ q, signal });
+    if (hold) await hold;
+    return { ok: true, status: 200, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(empty ? { window: true, earlier: 0, messages: [] } : reply) };
+  };
+  const nodes = () => H.getTurnNodes(th);
+  const check = (lo, hi) => {
+    assert.deepEqual(nodes().map(t => t.dataset.turnId), Array.from({ length: hi-lo+1 }, (_, i) => "turn-" + (lo+i) * 10));
+    for (const t of nodes()) {
+      const btn = t.querySelector("[data-copy-msg]");
+      const i = Number(btn.dataset.copyMsg.split(":")[1]) - th._copyBase;
+      assert.equal(th._copyMsgs[i]?.turn_id, t.dataset.turnId, "copy still points to the visible message");
+    }
+  };
+  await jump(36);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].q.get("at"), "360");
+  assert.equal(calls[0].q.get("stop"), "5000");
+  check(30, 59);
+  const first = nodes()[0];
+  T.keepThreadEarlier("p1", [...turn(499), ...turn(500), ...turn(501)], 4990);
+  T.applyPatch(th, { base: 2, from: 2, msgs: turn(501), earlier: 5010 });
+  th._redraw();
+  assert.deepEqual(Array.from(T.threadMsgs(th), m => m.text), ["user501", "assistant501"]);
+  assert.equal(nodes()[0], first, "the live view advances independently");
+  await T.loadEarlier(th);
+  check(0, 59);
+  assert.equal(nodes()[30], first, "prepends retain the visible turn");
+  await T.loadEarlier(th, { later: true });
+  check(0, 89);
+  const kept = nodes()[83];
+  for (const t of nodes()) t.getBoundingClientRect = () => ({ top: -5000, bottom: -4800 });
+  await T.loadEarlier(th, { later: true });
+  check(60, 119);
+  assert.equal(nodes()[23], kept, "dropping the far end reuses the visible DOM");
+  assert.equal(calls.at(-1).q.get("after"), "900");
+  for (const t of nodes()) t.getBoundingClientRect = () => ({ top: 5000, bottom: 5200 });
+  await T.loadEarlier(th);
+  const anchor = nodes()[10];
+  await T.loadEarlier(th);
+  check(0, 59);
+  assert.equal(nodes()[40], anchor, "dropping the tail keeps the visible DOM too");
+  await jump(456);
+  check(450, 479);
+  await T.loadEarlier(th, { later: true });
+  check(450, 501);
+  assert.ok(!th._reading, "a contiguous page rejoins the newest live tail");
+  let release;
+  hold = new Promise(done => { release = done; });
+  const firstSeek = jump(90), stale = calls.at(-1), next = jump(0);
+  release();
+  await Promise.all([firstSeek, next]);
+  assert.ok(stale.signal.aborted, "a superseded seek never lands, even if it answers");
+  check(0, 29);
+  assert.equal(calls.at(-1).q.get("at"), "0");
+  await jump(501);
+  check(501, 501);
+  hold = new Promise(done => { release = done; });
+  const pending = jump(240), request = calls.at(-1);
+  await T.echoPaneSend("p1", "/compact", async () => {});
+  release();
+  await pending;
+  assert.ok(request.signal.aborted && calls.at(-1) === request, "sending cancels a seek without letting it retry");
+  check(501, 501);
+  const live = turn(501);
+  live[1].text += " typing a longer answer";
+  T.applyPatch(th, { base: 2, from: 3, msgs: live.slice(1), earlier: 5010 });
+  th._redraw();
+  assert.ok(th._streamPacer?.active, "the reply is still being typed");
+  await jump(490);
+  check(484, 501);
+  assert.ok(!th._streamPacer, "a seek into the adjoining page draws before the next animation frame");
+  // A brand new connection numbers its patch from zero, including when no
+  // more messages arrived between the page request and the disconnect.
+  T.applyPatch(th, { base: 0, from: 0, msgs: live, earlier: 5010 });
+  th._redraw();
+  check(484, 501);
+  assert.equal(T.earlierCursor(th), 4840);
+  await T.loadEarlier(th);
+  await T.loadEarlier(th);
+  for (const t of nodes()) t.getBoundingClientRect = () => ({ top: -5000, bottom: -4800 });
+  const added = Array.from({ length: 20 }, (_, i) => turn(502+i)).flat();
+  T.applyPatch(th, { base: 40, from: 2, msgs: added, earlier: 5210 });
+  th._redraw();
+  check(461, 521);
+  assert.equal(T.earlierCursor(th), 4610, "the live feed sliding alone also bounds the joined page");
+  empty = true;
+  await T.loadEarlier(th);
+  assert.equal(T.earlierCursor(th), 0, "a metadata-only prefix finishes paging");
+  assert.equal(th.querySelector(".earlier-row"), null);
+  assert.ok(calls.every(({q}) => q.get("log") === "log/one" && !q.has("from") && q.get("window") === "1"));
+
+  // Reopening with the very same live message must not bring back the
+  // stale history or token that caused the server to reject a read.
+  T.resetEarlier(th, null);
+  T.resetEarlier(th, c => src.url + "before=" + c, "p1", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: turn(521), earlier: 5210 });
+  assert.ok(th._older?.length);
+  H.ctx.fetch = async () => ({ ok: false, status: 409, headers: { get: () => "application/json" },
+    text: async () => JSON.stringify({ error: "log replaced", code: "log_changed" }) });
+  await T.jumpToSessTurn(card, "turn-10", 10);
+  assert.ok(th._earlierTerminal && !th._older && !th._pages.log);
+  T.resetEarlier(th, null);
+  T.resetEarlier(th, c => src.url + "before=" + c, "p1", { ...src, log: "log/two" });
+  T.applyPatch(th, { base: 0, from: 0, msgs: turn(521), earlier: 5210 });
+  assert.ok(!th._older && !th._earlierTerminal && th._pages.log === "log/two");
+
+  // A single turn spans many pages. The live tail starts after the user
+  // line, and a paragraph near a part's end needs the next part below it.
+  const part = at => [{ kind: "assistant", turn_id: "turn-0", text: "reply at " + at }];
+  const sc = H.getEl("#viewer");
+  th._placeKey = "long";
+  T.resetEarlier(th, c => src.url + "before=" + c, "first", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: [...turn(0), ...part(1800)], earlier: 0 });
+  th._redraw();
+  for (const n of nodes()[0].children) {
+    if (n.dataset.segKey === "rep:1") break;
+    n.getBoundingClientRect = () => ({ top: -20, bottom: 60 });
+  }
+  const whole = T.saveChatPlace(th, sc, { atBottom: false, scrollTop: 40 });
+  assert.equal(whole.at, 0);
+  assert.equal(whole.segKey, "rep:1");
+  // A reply still being written can start deep in a turn, after a repeat.
+  // Its position survives a changing text, user id and page boundary.
+  T.resetEarlier(th, c => src.url + "before=" + c, "growing", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: [...turn(1), { kind: "assistant", turn_id: "turn-10", text: "typing", line: 4810 }], earlier: 10 });
+  th._redraw();
+  for (const n of nodes()[0].children) {
+    if (n.dataset.segKey === "rep:1") break;
+    n.getBoundingClientRect = () => ({ top: -20, bottom: 60 });
+  }
+  const growing = T.saveChatPlace(th, sc, { atBottom: false, scrollTop: 20 });
+  assert.equal(growing.at, 4810);
+  T.resetEarlier(th, c => src.url + "before=" + c, "long", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: [...part(3600), ...part(4200)], earlier: 3600 });
+  th._redraw();
+  const kids = Array.from(nodes()[0].children);
+  const lastReply = kids.find(n => n.dataset.segKey === "rep:1");
+  assert.equal(lastReply.nextElementSibling.dataset.segKey, "acts:rep:1");
+  for (const n of kids.slice(0, kids.indexOf(lastReply) + 1)) n.getBoundingClientRect = () => ({ top: -20, bottom: 60 });
+  const saved = T.saveChatPlace(th, sc, { atBottom: false, scrollTop: 10 });
+  assert.equal(saved.at, 3600, "the initial half-turn restores at the live cut, not at its author's line");
+  assert.equal(saved.partOf, "turn-0");
+  assert.equal(saved.anchorKey, lastReply.dataset.anchorKey, "a visible copy bar follows its own reply");
+  sc.scrollTop = 0;
+  lastReply.getBoundingClientRect = () => ({ top: 180, bottom: 280 });
+  T.restoreChatPlace(card, { ...saved, turnId: "part-4200", at: 4200 });
+  assert.equal(sc.scrollTop, 200, "a history part and a live tail share a paragraph, not a DOM id");
+  T.resetEarlier(th, c => src.url + "before=" + c, "longer", src);
+  T.applyPatch(th, { base: 0, from: 0, msgs: part(6000), earlier: 6000 });
+  th._redraw();
+  const loaded = [];
+  H.ctx.fetch = async url => {
+    const q = new URL(url, "https://test").searchParams;
+    const start = +(q.get("at") || q.get("after"));
+    loaded.push(start);
+    const r = { window: true, continued: start > 0, earlier: start, later: start + 600, messages: start ? part(start) : turn(0) };
+    if (start === 4810) Object.assign(r, { earlier: 4800, later: 5400,
+      messages: [{ kind: "assistant", turn_id: "turn-0", line: 4810, text: "typing is over" }] });
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(r) };
+  };
+  assert.equal(nodes()[0].dataset.turnId, whole.turnId, "a tail can have the same id without the original user line");
+  await T.jumpToSessTurn(card, whole.turnId, whole.at, "", whole);
+  assert.deepEqual(loaded.splice(0), [0, 600, 1200, 1800], "a whole turn can grow to four parts while away");
+  assert.equal(nodes().at(-1).firstElementChild.dataset.anchorKey, whole.anchorKey);
+  await T.jumpToSessTurn(card, saved.turnId, saved.at, "", saved);
+  assert.deepEqual(loaded.splice(0), [3600, 4200], "the old live tail now spans two parts, seek then advance");
+  assert.equal(nodes()[1].firstElementChild.dataset.anchorKey, saved.anchorKey);
+  await T.jumpToSessTurn(card, growing.turnId, growing.at, "", growing);
+  assert.deepEqual(loaded.splice(0), [4810], "one read goes straight to the paragraph after more than four parts");
+  assert.equal(nodes()[0].firstElementChild.dataset.anchorKey, growing.anchorKey);
+  assert.ok(nodes()[0].textContent.includes("typing is over"));
+  let top = 0;
+  Object.defineProperty(sc, "scrollTop", { get: () => top,
+    set: n => { top = Math.min(nodes().length === 1 ? 200 : 1000, n); } });
+  const draw = th._redraw;
+  th._redraw = () => {
+    draw();
+    nodes()[0].getBoundingClientRect = () => ({ top: 460 - top, bottom: 1000 - top });
+  };
+  await T.jumpToSessTurn(card, "part-1200", 1200, "", { turnId: "part-1200", at: 1200, relTop: 0 });
+  assert.deepEqual(loaded, [1200, 1800]);
+  assert.deepEqual(nodes().map(n => n.dataset.turnId), ["part-1200", "part-1800"]);
+  assert.equal(top, 400, "the browser's initial scroll clamp is undone once the next part fits");
+  assert.ok(th._copyMsgs.every(m => m.turn_id === "turn-0"), "actions keep the real turn id");
+  const sub = { call: "tool:worker", turn: "turn-0", at: 0, call_at: 2650 };
+  await T.jumpToSessCall({ card, sub });
+  assert.deepEqual(loaded, [1200, 1800, 2650], "request the call's page, not the first page of its turn");
+  assert.equal(card.jumped.id, sub.turn, "a folded step can land on a part with no user line");
+  await T.jumpToSessCall({ card, sub });
+  assert.equal(loaded.length, 3, "jumping within the same part needs no read");
+
+  // A reconnect can begin on a different copy of the same status line.
+  const repeat = line => ({ kind: "assistant", turn_id: "turn-0", text: "still working", line });
+  T.resetEarlier(th, c => src.url + "before=" + c, "repeat", src);
+  T.keepThreadEarlier("repeat", [repeat(100), repeat(200), repeat(300)], 100);
+  T.applyPatch(th, { base: 0, from: 0, msgs: [repeat(300)], earlier: 300 });
+  assert.deepEqual(Array.from(T.threadMsgs(th), m => m.line), [100, 200, 300], "keep both preceding copies");
+}
+
+// Going home closes the feed but keeps the pane. Returning directly to
+// it does not run resetChat, even if the log was replaced while away.
+async function reopenPagesTest() {
+  const H = createHarness(), T = H.T, th = H.getEl("#thread");
+  T.setView("pane", "p1");
+  const pane = { pane_id: "p1", kind: "codex", status: "idle", binding: "a", is_agent: true, actions: { read: true } };
+  T.setState({ agents: [pane] });
+  th.offsetParent = th;
+  let log = "one";
+  const asked = [];
+  H.ctx.fetch = async url => {
+    const u = new URL(url, "https://test"), token = u.searchParams.get("log");
+    if (u.pathname.endsWith("/overview") || u.pathname.endsWith("/earlier")) asked.push([u.pathname.split("/").at(-1), token]);
+    const bad = token && token !== log;
+    const page = u.pathname.endsWith("/overview") ? { v: log, log, turns: [] } :
+      { window: true, log, earlier: 0, later: 20, messages: [{ kind: "user", turn_id: "turn-0", text: log }] };
+    return { ok: !bad, status: bad ? 409 : 200, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(bad ? { error: "log replaced", code: "log_changed" } : page) };
+  };
+  const open = async () => {
+    T.openChat("p1");
+    H.openedES.at(-1).emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "turn-20", text: "tail" }], earlier: 20 });
+    H.flushRAF(3);
+    await new Promise(r => setImmediate(r));
+  };
+  await open();
+  await T.loadEarlier(th);
+  assert.equal(th._pages.log, "one");
+  T.closeStream();
+  log = "two";
+  await open();
+  assert.ok(th._pages.expired && th._earlierTerminal, "the previous token was rejected");
+  T.closeStream();
+  asked.length = 0;
+  await open();
+  assert.ok(!th._pages.expired && !th._earlierTerminal, "reopening the same pane recovers");
+  await T.loadEarlier(th);
+  assert.equal(th._pages.log, log);
+  assert.ok(asked.every(([, token]) => token !== "one"), "no request uses the rejected overview token");
+  T.closeStream();
+  log = "three";
+  pane.binding = "b";
+  asked.length = 0;
+  await open();
+  assert.ok(!th._older && !th._earlierTerminal && asked.every(([, token]) => token !== "two"), "a new run starts without carrying over the old log");
+  await T.loadEarlier(th);
+  assert.equal(th._pages.log, log);
+  T.closeStream();
 }
 
 // ─── 5b. A self-started Claude pane: the tail reply forks once its turn is over, whichever reports that last ───
@@ -2886,9 +3165,17 @@ async function groupedReadTest() {
     { kind: "assistant", turn_id: "turn-5", phase: "final", text: "FINAL_SAY" },
   ];
   Object.assign(x, { _live: H.T.endedLiveCtx, _workSteps: new Map(), _workURL: (w) => "/api/transcript/work?from=" + w.from + "&to=" + w.to + "&block=" + w.block });
+  // History can paint its cache before the request installs the page URLs.
+  const line = n => H.T.drawThread([{ ...msgs[2], line: n }], x, "empty", { noBirthPace: true });
+  line(100);
+  assert.equal(x.querySelector(".msg.assistant").dataset.anchorKey, "rep:@100");
+  x._pages = {};
+  line(200);
+  assert.equal(x.querySelector(".msg.assistant").dataset.anchorKey, "rep:@200", "identical text at a different log position");
   x._redraw = () => H.T.drawThread(msgs, x, "empty", { noBirthPace: true });
   x._redraw();
   const cap = () => x.querySelectorAll(".tl-capsule")[0];
+  const historyAnchor = cap().dataset.anchorKey;
   assert.equal(x.querySelectorAll(".tl-capsule").length, 1, "the run is one folded line");
   assert.equal(cap().querySelector(".tl-cap-summary").textContent, "运行 2 条命令、改 1 个文件", "its line is the hub's summary");
   assert.ok(cap().innerHTML.includes('<span class="diff-add">+3</span><span class="diff-del">−1</span>'));
@@ -2911,6 +3198,7 @@ async function groupedReadTest() {
   H.flushRAF(2);
   assert.ok(cap().classList.contains("is-expanded") && cap().textContent.includes("go vet"), "opened, its steps drawn: " + cap().textContent);
   assert.equal(cap().querySelectorAll(".tl-step.is-tool").length, 2);
+  assert.equal(cap().querySelector(".tl-rail-inner").getAttribute("data-lazy-work"), null, "opening a run retires its pending marker");
   assert.equal(cap().querySelector(".tl-cap-summary").textContent, "运行 2 条命令、改 1 个文件", "the hub's summary still says it");
 
   // A run that reads back nothing (its log changed since): folded back, read again when it opens next.
@@ -2932,6 +3220,48 @@ async function groupedReadTest() {
   assert.ok(cap().classList.contains("is-expanded"), "the other run stays open");
   await openB();
   assert.equal(asked.filter((u) => u.includes("block=tool:b")).length, 2, "read again on the next open, not before");
+  assert.ok(!capB().classList.contains("is-expanded") && !capB().textContent.includes("正在读取步骤"), "another empty read also folds back");
+  x._pages = { log: "old" };
+  x._earlierTerminal = true; // the pane disappeared while paging
+  await openB();
+  assert.equal(asked.filter((u) => u.includes("block=tool:b")).length, 3, "tool reads still settle after pagination stopped");
+  assert.ok(!capB().textContent.includes("正在读取步骤") && !capB().classList.contains("is-expanded"));
+  x._earlierTerminal = false;
+  let expired = 0;
+  H.ctx.fetch = async () => {
+    expired++;
+    return { ok: false, status: 409, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify({ error: "log replaced", code: "log_changed" }) };
+  };
+  await openB();
+  assert.equal(expired, 1, "ask the hub for missing work");
+  assert.equal(x._earlierTerminal, true, "reject the stale transcript");
+  assert.ok(!capB().classList.contains("is-expanded"), "the rejected run folds back");
+  assert.ok(!capB().textContent.includes("正在读取步骤"), "no loading row after log replacement");
+  await openB();
+  assert.equal(expired, 1, "a replaced log is not read again");
+  assert.ok(!capB().classList.contains("is-expanded") && !capB().textContent.includes("正在读取步骤"), "no loading row on retry");
+  assert.ok(cap().classList.contains("is-expanded") && cap().textContent.includes("go vet"), "the visible steps stay readable");
+
+  // A planner's next thought has its own block but the live view can
+  // still render it inside the capsule of the tools immediately before it.
+  H.T.drawThread([msgs[0], ...x._workSteps.get("tool:a"), { kind: "thought", block: "work:20", turn_id: "turn-5", text: "next" }, msgs[2]],
+    x, "empty", { noBirthPace: true });
+  assert.ok(historyAnchor && cap().dataset.anchorKey === historyAnchor, "a merged live capsule anchors to the first block");
+  H.T.store.set("thinking", true);
+  const first = { ...x._workSteps.get("tool:a")[0], line: 10 };
+  const thought = { kind: "thought", turn_id: "turn-5", step_id: "t", block: "t", line: 20, text: "next" };
+  const second = { ...first, step_id: "tool:c", block: "tool:c", line: 20 };
+  const draw = m => H.T.drawThread([msgs[0], first, m, { ...msgs[2], line: 20 }, second], x, "empty", { noBirthPace: true });
+  draw(thought);
+  const liveCaps = x.querySelectorAll(".tl-capsule");
+  assert.equal(liveCaps.length, 2);
+  const toolAnchor = liveCaps[1].dataset.anchorKey;
+  draw({ ...thought, kind: "work", work: { items: 1, thoughts: 1, from: 5 } });
+  const storedCaps = x.querySelectorAll(".tl-capsule");
+  assert.equal(storedCaps.length, 3);
+  assert.equal(storedCaps[2].dataset.anchorKey, toolAnchor, "the tool after same-line prose keeps its live anchor");
+  assert.notEqual(storedCaps[1].dataset.anchorKey, toolAnchor, "the preceding thought has a separate anchor");
 }
 
 // ─── 8. A long chat as it streams: only what changed is grouped, signed and drawn again, older pages included ───
@@ -3072,7 +3402,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(chatPagesTest).then(reopenPagesTest).then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

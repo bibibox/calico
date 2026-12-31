@@ -30,7 +30,8 @@ type SubagentCall struct {
 	Model  string `json:"model,omitempty"`
 	ID     string `json:"id,omitempty"`
 	// Launched to run on its own: its call is answered at once and stays running till it finishes.
-	Background bool `json:"background,omitempty"`
+	Background bool  `json:"background,omitempty"`
+	launchAt   int64 // its launch result line, even after its completion replaces outAt
 }
 
 // DiffStat summarizes line-level additions and removals for an edit tool call.
@@ -101,6 +102,7 @@ type Message struct {
 	DurationMs int64         `json:"duration_ms,omitempty"` // elapsed ms
 	Truncated  bool          `json:"truncated,omitempty"`   // thought body clipped at maxThought
 	// The hub's word on how the chat reads (chat_turns.go), on the reads a chat shows.
+	Line       int64        `json:"line,omitempty"`       // source offset of the displayed segment (mine already have it in turn_id)
 	Block      string       `json:"block,omitempty"`      // the run of work it is a step or note of
 	ErrKind    string       `json:"err_kind,omitempty"`   // an API error the agent ran into: api | stream | rate-limit | failed
 	Repeats    int          `json:"repeats,omitempty"`    // mine: sent again that many times before an answer
@@ -1637,7 +1639,17 @@ func (t *transcript) webStart() int {
 	if i >= 0 && len(t.msgs)-i <= maxTailTurnMessages {
 		return i
 	}
-	return max(0, (t.dropped+s)/maxMessages*maxMessages-t.dropped)
+	s = max(0, (t.dropped+s)/maxMessages*maxMessages-t.dropped)
+	return messageLineStart(t.msgs, s)
+}
+
+// The earlier cursor names a line, which can hold several steps.
+// Keep all of them on this side of the cut.
+func messageLineStart(msgs []*Message, s int) int {
+	for s > 0 && msgs[s-1].at == msgs[s].at {
+		s--
+	}
+	return s
 }
 
 // turnView is the view a chat shows, from webStart on, grouped as chat_turns.go reads turns; live: its
@@ -1679,7 +1691,7 @@ func pageStart(msgs []*Message, want int, whole bool) (start int, ok bool) {
 	i, sure := turnStart(msgs, s)
 	switch {
 	case s-max(i, 0) > maxTailTurnMessages:
-		return s, true
+		return messageLineStart(msgs, s), true
 	case i >= 0 && (sure || whole):
 		return i, true
 	}
@@ -1687,8 +1699,8 @@ func pageStart(msgs []*Message, want int, whole bool) (start int, ok bool) {
 }
 
 // earlierMessages is earlierLog's page grouped as a chat shows it (turnView's is).
-func earlierMessages(path, format string, from, before int64, want int) ([]*Message, int64) {
-	msgs, mine, cursor := earlierLog(path, format, from, before, want)
+func (s *Server) earlierMessages(path, format string, from, before int64, want int) ([]*Message, int64) {
+	msgs, mine, cursor := s.earlierLog(path, format, from, before, want)
 	return groupMsgs(msgs, mine, false), cursor
 }
 
@@ -1700,7 +1712,7 @@ func earlierMessages(path, format string, from, before int64, want int) ([]*Mess
 // output; one still waiting gets it as the whole log's read has it: read on
 // in its turn, or from the line the log's reader saw bring it past the turn.
 // ponytail: a jump reads its whole range in one go; send old turns as summaries if huge logs make it slow.
-func earlierLog(path, format string, from, before int64, want int) (msgs []*Message, mine bool, cursor int64) {
+func (s *Server) earlierLog(path, format string, from, before int64, want int) (msgs []*Message, mine bool, cursor int64) {
 	if from >= before { // nothing asked for: what is older is still to read
 		return nil, false, max(before, 0)
 	}
@@ -1713,7 +1725,7 @@ func earlierLog(path, format string, from, before int64, want int) (msgs []*Mess
 		return nil, false, 0
 	}
 	end := min(size, before+1<<20)
-	for win := probe.earlierWindow(size, from, before, want); ; win *= 4 {
+	for win := s.readers().earlierWindow(probe, size, from, before, want); ; win *= 4 {
 		start := before - win
 		whole := want == 0 || start < from // this read reaches from: all that is asked for
 		if whole {
@@ -1761,7 +1773,7 @@ func earlierLog(path, format string, from, before int64, want int) (msgs []*Mess
 			}
 		}
 		if slices.ContainsFunc(msgs, awaitsOutput) { // its output is further on in its turn, or where the log's reader saw it come after
-			late, turnEnd := overviewReaderOf(path, format).lateIn(msgs[0].at, before)
+			late, turnEnd := s.overviewReaderOf(path, format).lateIn(msgs[0].at, before)
 			if turnEnd == 0 {
 				turnEnd = size
 			}

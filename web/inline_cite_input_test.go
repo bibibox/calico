@@ -1336,7 +1336,8 @@ section6.then(async () => {
   readOnly("opened over a working external");
   await go("#/s/claude/b-ref");
   await go("#/s/codex/" + A + "@mac3");
-  assert.deepEqual(reads(), [{ kind: "codex", session: A, machine: "mac3", grouped: "1", tail: "1" }, { kind: "claude", session: "b-ref", grouped: "1", tail: "1" }, { kind: "codex", session: A, machine: "mac3", grouped: "1", tail: "1" }]);
+  const tail = { grouped: "1", tail: "1", window: "tail" };
+  assert.deepEqual(reads(), [{ kind: "codex", session: A, machine: "mac3", ...tail }, { kind: "claude", session: "b-ref", ...tail }, { kind: "codex", session: A, machine: "mac3", ...tail }]);
   slow[2](resp(200, { messages: [{ kind: "user", turn_id: "t1", text: "look" }, { kind: "assistant", turn_id: "t1", phase: "final", text: "A2_TRANSCRIPT_OK" }], earlier: 900 }));
   await tick();
   slow[0](resp(404, { error: "A1_STALE_ERROR" }));

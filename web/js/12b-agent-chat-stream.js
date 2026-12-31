@@ -38,7 +38,9 @@
     cancelThreadScrollPin(th);
     clearEarlierLoadTimers(th);
     th._hasInitialTaskAtTop = false;
-    th._earlierIdentity = "";
+    th._earlierIdentity = opts?.cacheKey || "";
+    th._earlierAhead?.abort();
+    th._reading = null;
     th._pendingReconnectAnchor = null;
     const keepTl = opts?.preserveTlState ? th._tlState : null;
     clearTimeout(th._chunkTimer);
@@ -316,7 +318,7 @@
   function echoPaneSend(paneId, text, send, first = null, bind = "") {
     const th = $("#thread"), here = view === "pane" && current === paneId && curMode() === "chat";
     const echo = first ?? (here && !!actsOf(find(paneId)).echo);
-    if (here) { th._restore = null; stick(th, true); } // one's own message shows at the end, wherever the chat was read
+    if (here) followSentChat(th);
     if (!text.trim() || /^\s*\/[\w-]+(?:\s|$)/.test(text)) return send();
     if (!echo) return here ? runWhileSending(send) : send();
     let q = paneEchoes.get(paneId);
@@ -690,18 +692,35 @@
       stampRun();
     };
     clearStartupFallback(th);
-    resetEarlier(th, (c) => paneURL(id, "earlier") + "?before=" + c, cacheKey);
-    openSessCard(sessCardOf(th), paneURL(id, "overview"));
+    const pages = { url: paneURL(id, "earlier") + "?", work: paneURL(id, "work") + "?" };
+    const before = c => pages.url + "before=" + c;
+    const bindPages = () => resetEarlier(th, before, cacheKey, { ...pages, run: reading });
+    const openPages = (fresh) => {
+      // Returning directly from home can keep this pane's DOM. A different
+      // run or a rejected log must start with fresh cursors and overview.
+      if (fresh) {
+        th._earlierIdentity = "";
+        clearThreadEarlierCache(cacheKey);
+        clearSessCard(sessCardOf(th));
+      }
+      bindPages();
+      openSessCard(sessCardOf(th), paneURL(id, "overview"));
+    };
+    openPages(th._earlierIdentity === cacheKey && (th._earlierTerminal || th._pages?.run !== reading));
     openChatPlace(th, "p:" + id);
     th._redraw = redraw;
     if (!th._msgs && !th._opening && !(th._renderedCacheKey === cacheKey && th._sig)) primeThread(th, cacheKey);
     else restorePlan(th);
     const suggest = paneSuggester(paneInputEl(), id, alive);
+    let drawnOlder = null;
     const showPane = (msgs) => {
       keepThread(cacheKey, msgs, got ? reading : "", th._serverPlan === undefined ? undefined : th._msgs?.length);
       keepThreadPlan(cacheKey, th._serverPlan || null);
-      if (th._older && th._older.length) keepThreadEarlier(cacheKey, msgs, earlierCursor(th));
-      drawThread(msgs, th, undefined, { cacheKey });
+      if (th._older?.length) keepThreadEarlier(cacheKey, msgs, th._olderEarlier, th._pages?.log);
+      if (th._reading && th._grp?.list === th._reading.messages) syncReadingTail(th);
+      else drawThread(msgs, th, undefined, { cacheKey });
+      if (th._older && th._older !== drawnOlder) loadOpenWork(th);
+      drawnOlder = th._older;
       if (!th._chunking) th._renderedCacheKey = cacheKey;
       stampRun();
       syncPaneEcho(id, msgs, th._queued || []);
@@ -732,7 +751,8 @@
       suggest.turn([]); // and the old one's turn, with any answer on its way, is past
       // another transcript: paging starts over
       th._earlierIdentity = "";
-      resetEarlier(th, th._earlierURL, cacheKey);
+      bindPages();
+      if (!receivedPatch) clearSessCard(sessCardOf(th)); // even an overview that arrived before the first patch
       if (th._opening && !th._msgs?.length) {
         th._msgs = null;
         th._base = undefined;
@@ -746,7 +766,7 @@
       }
       if (receivedPatch) clearThreadEarlierCache(cacheKey);
       const place = th._restore, expanded = th._expandedPromptKeys;
-      resetChat({ preserveBriefPref: true, preserveTlState: true });
+      resetChat({ preserveBriefPref: true, preserveTlState: true, cacheKey });
       if (!receivedPatch) { th._restore = place; th._expandedPromptKeys = expanded; }
     };
     chat.meta = (meta) => {
@@ -807,7 +827,7 @@
     // The pane is listed under another run than these messages were drawn under: the list was behind them, or they are
     // the run's it left. Only a new connection tells, reading what the pane runs as it opens.
     chat.recheck = () => {
-      if (th._opening && !ncOpening(id, find(id))) resetChat();
+      if (th._opening && !ncOpening(id, find(id))) resetChat({ cacheKey });
       if (!got) return;
       if (reading === paneRun(id)) {
         if (chat.run != null) suggest.recheck?.();
@@ -815,6 +835,7 @@
       }
       suggest.turn([]);
       reading = paneRun(id);
+      openPages(true);
       chat.run = null;
       got = false;
       if (chat.feed && !chat.feed.dead) openChatFeedES(chat.feed);
@@ -866,7 +887,7 @@
   }
   // Threads on a .viewer.chatbg scroll the viewer around them.
   const scroller = (el) => el.closest(".viewer.chatbg") || el;
-  const nearBottom = (el) => { const s = scroller(el); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; };
+  const nearBottom = (el) => { const s = scroller(el); return !el._reading && s.scrollHeight - s.scrollTop - s.clientHeight < 80; };
 
   const THREAD_PIN_DELAYS = [120, 240, 360, 600, 1000];
   const activeThreadScrollPins = new Set();
@@ -1362,7 +1383,8 @@
     }
   }
   function scheduleAutoLoadEarlier(el) {
-    if (!el || el._autoLoadEarlierTimer || el._hasInitialTaskAtTop || !el._earlierURL || el._loadingEarlier || el._earlierFailed || earlierCursor(el) <= 0) return;
+    if (!el || el._autoLoadEarlierTimer || !el._earlierURL || el._loadingEarlier || el._earlierFailed) return;
+    if (!el._reading && (el._hasInitialTaskAtTop || earlierCursor(el) <= 0)) return;
     const gen = el._earlierGen || 0;
     el._autoLoadEarlierTimer = setTimeout(() => {
       el._autoLoadEarlierTimer = 0;
@@ -1370,13 +1392,23 @@
       // Measure once the row and scroll anchor are in place. A chat left
       // in the meantime has no viewport to fill.
       const s = scroller(el);
-      if (!s?.clientHeight || s.scrollHeight > s.clientHeight + 100) return;
-      if (!el._hasInitialTaskAtTop && !el._loadingEarlier && !el._earlierFailed && earlierCursor(el) > 0) loadEarlier(el, { auto: true });
+      if (!s?.clientHeight) return;
+      if (el._loadingEarlier || el._earlierFailed) return;
+      if (s.scrollHeight > s.clientHeight + 100) {
+        // A fast reversal can hit the opposite edge while the other page
+        // is in flight. There may be no further scroll event at that edge.
+        if (!el._reading) return;
+        if (s.scrollTop <= 1 && earlierCursor(el) > 0) loadEarlier(el, { auto: true });
+        else if (s.scrollHeight - s.scrollTop - s.clientHeight <= 1) loadEarlier(el, { later: true, auto: true });
+        return;
+      }
+      if (el._reading) loadEarlier(el, { later: true, auto: true });
+      else if (!el._hasInitialTaskAtTop && earlierCursor(el) > 0) loadEarlier(el, { auto: true });
     });
   }
 
   const stick = (el, was, opts = null) => {
-    if (!was) return;
+    if (!was || el._reading) return;
     const s = scroller(el);
     if (!s) return;
     if (s._stickRAF && typeof cancelAnimationFrame === "function") {
@@ -1397,7 +1429,8 @@
   function samePatchMsg(a, b) {
     if (!a || !b) return false;
     if (a.kind !== b.kind) return false;
-    // The hub's turn and step ids are the same wherever a read of the log began.
+    // A turn can contain many identical status messages.
+    if (a.line && b.line && a.line !== b.line) return false;
     if (a.turn_id && b.turn_id && a.turn_id !== b.turn_id) return false;
     if (a.step_id && b.step_id && a.step_id !== b.step_id) return false;
     if (a.started_at && b.started_at && a.started_at !== b.started_at) return false;
@@ -1478,13 +1511,14 @@
           }
         }
       }
-      if (!preservedOlder && p.from === p.base && incoming.length > 0 && el._earlierIdentity) {
+      if (!preservedOlder && !el._reading && p.from === p.base && incoming.length > 0 && el._earlierIdentity) {
         const ec = getThreadEarlierCache(el._earlierIdentity);
         if (ec && ec.msgs.length) {
           const overlapIdx = findCachedPrefixOverlap(ec.msgs, incoming);
           if (overlapIdx > 0) {
             el._older = ec.msgs.slice(0, overlapIdx);
             el._olderEarlier = ec.earlier;
+            if (el._pages && ec.log) el._pages.log = ec.log;
             preservedOlder = true;
             const sc = scroller(el);
             if (sc && !nearBottom(el) && sc.clientHeight > 0) {
@@ -1535,9 +1569,11 @@
       el._serverPlan = p.plan || null;
     }
     if (p.queued || p.from === p.base) el._queued = p.queued || [];
+    const slid = el._base !== base;
     el._msgs = list; el._base = base; el._liveEarlier = p.earlier || 0;
     if (v) v.live = list;
     else el._view = null;
+    if (slid && el._pages?.log && el._older && !el._loadingEarlier) trimChatTail(el);
     return threadMsgs(el);
   }
   // A thread's messages: the older ones loaded on request, then the live view, as one list (el._view) kept while
@@ -1562,7 +1598,7 @@
     const v = el._view, older = el._older || null, live = el._msgs || null;
     return v && v.older === older && v.live === live && v.all.length === (older?.length || 0) + (live?.length || 0) ? v : null;
   }
-  const earlierCursor = (el) => (el._older ? el._olderEarlier : el._liveEarlier) || 0;
+  const earlierCursor = (el) => (el._reading ? el._reading.earlier : el._older ? el._olderEarlier : el._liveEarlier) || 0;
   const isChatPage = (el) => el.id === "thread" || el.id === "x-thread";
   const WD_EARLIER_AUTO_DELAY_MS = 200;
   const WD_EARLIER_MANUAL_DELAY_MS = 190;
@@ -1613,8 +1649,8 @@
     return list.length ? list : null;
   }
   function desiredEarlierRowState(el) {
-    if (!el) return "none";
-    if (el._loadingEarlier) {
+    if (!el || el._earlierTerminal) return "none";
+    if (el._loadingEarlier && !el._seek && !el._loadingLater) {
       if (el._earlierLoadingDelayTimer && !el._earlierLoadingVisual) {
         return (!el._hasInitialTaskAtTop && el._earlierURL && earlierCursor(el) > 0) ? "idle" : "none";
       }
@@ -1697,10 +1733,11 @@
     if (scEl.style) scEl.style.overflowAnchor = prevOA;
     return row;
   }
-  function findNodeByAnchorKey(el, key) {
+  function findNodeByAnchorKey(el, key, groups = null) {
     if (!el || !key) return null;
     const turns = getThreadTurnNodes(el);
     for (let i = 0; i < turns.length; i++) {
+      if (groups && !groups.some(g => g.id === turns[i].dataset.turnId)) continue;
       const kids = turns[i]?.children;
       if (!kids || !kids.length) continue;
       for (let j = 0; j < kids.length; j++) {
@@ -1874,7 +1911,7 @@
     }
     el._earlierScrollers = targets;
   }
-  function resetEarlier(el, url, identityKey = null) {
+  function resetEarlier(el, url, identityKey = null, pages = null) {
     if (!el) return;
     const sameIdentity = !!(identityKey && el._earlierIdentity && el._earlierIdentity === identityKey && url);
     el._earlierURL = url;
@@ -1890,7 +1927,14 @@
     el._earlierGen = (el._earlierGen || 0) + 1;
     el._earlierAhead?.abort();
     el._earlierAhead = null;
+    el._seek = null; el._loadingLater = false;
     el._earlierIdentity = identityKey || "";
+    el._reading = null;
+    el._pages = pages && { ...pages };
+    if (pages) {
+      el._workSteps = new Map();
+      el._workURL = (w) => pages.work + "from=" + w.from + "&to=" + w.to + "&block=" + encodeURIComponent(w.block);
+    }
     el._older = null; el._olderEarlier = 0; el._liveEarlier = 0;
     el._loadingEarlier = false; el._earlierTerminal = false; el._earlierLeaving = false;
     el._earlierLoadingVisual = false; el._hasInitialTaskAtTop = false;
@@ -1904,7 +1948,8 @@
 
   // A jump (opts.from) can cancel a read ahead. Other reads share one page in flight.
   function loadEarlier(el, opts) {
-    if (!el._loadingEarlier) el._earlierLoad = loadEarlierPage(el, opts);
+    if (!el._loadingEarlier) el._earlierLoad = el._pages && useChatPages(el, opts)
+      ? loadChatPage(el, opts) : loadEarlierPage(el, opts);
     return el._earlierLoad;
   }
   async function loadEarlierPage(el, opts) {
@@ -2072,6 +2117,11 @@
       return;
     }
 
+    redrawAroundAnchor(el);
+  }
+
+  function redrawAroundAnchor(el, prepend = true) {
+    const s = scroller(el), gen = el._earlierGen || 0;
     if (s?._stickRAF && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(s._stickRAF);
       s._stickRAF = 0;
@@ -2099,7 +2149,7 @@
     const mutatedTurnIds = new Set();
     el._mutatedPrependNodes = mutatedNodes;
     el._mutatedPrependTurnIds = mutatedTurnIds;
-    el._animateEarlierPrepend = true;
+    el._animateEarlierPrepend = prepend;
     el._skipAutoStick = true;
     el._deferEarlierRowSync = true;
     try {
@@ -2183,6 +2233,10 @@
         }
       }
       if (s.style) s.style.overflowAnchor = prevOA;
+      // A wheel event can lift the programmatic guard before the browser
+      // delivers this scroll. Measure its direction from the corrected top.
+      const target = earlierScrollTargets.get(s);
+      if (target?.el === el && el._pages) target.top = s.scrollTop;
       armThreadAnchorPin(el, {
         anchors,
         lastWrittenST: s.scrollTop,
@@ -2204,18 +2258,23 @@
     const now = target.time = performance.now();
     if (!el._loadMore || el._loadingEarlier) return;
     if (now < programmaticScrollUntil && target.userUntil !== programmaticScrollUntil) return;
-    const h = s.clientHeight;
-    if (at >= 40) {
-      if (!isChatPage(el) || at >= top || el._earlierFailed) return;
-      // Give the page about half a second, looking one to four screens ahead.
-      // After a pause the previous scroll says little about the next one.
+    const h = s.clientHeight, range = s.scrollHeight - h;
+    if (range <= 100) return;
+    const later = el._reading && (at > top || at >= range - 1);
+    const gap = later ? range - at : at;
+    if (gap >= 40) {
+      if (!isChatPage(el) || (!later && at >= top) || el._earlierFailed) return;
+      // Normally allow 550 ms, at most four screens. If the last request
+      // took over 400 ms, extend both up to 2x for this chat. A pause or
+      // slow reading still needs only one screen.
       const dt = now - time;
-      const ahead = dt > 0 && dt < 100 ? (top - at) * 550 / dt : 0;
-      if (at > Math.max(h, Math.min(4 * h, ahead))) return;
+      const ahead = dt > 0 && dt < 100 ? Math.abs(top - at) * 550 / dt : 0;
+      const scale = Math.min(2, Math.max(1, (el._pages?.pageMs || 0) / 400));
+      if (gap > Math.max(h, scale * Math.min(4 * h, ahead))) return;
     }
-    const range = s.scrollHeight - h;
-    if (range <= 100 || at > range * 0.8) return;
-    el._loadMore(at >= 40 ? { ahead: true } : undefined);
+    if (gap > range * 0.8) return;
+    if (later) loadEarlier(el, { later: true });
+    else el._loadMore(gap >= 40 ? { ahead: true } : undefined);
   }, { capture: true, passive: true });
 
   const threadCache = new Map();
@@ -2225,11 +2284,11 @@
   function getThreadEarlierCache(key) {
     return (key && threadEarlierCache.get(key)) || null;
   }
-  function keepThreadEarlier(key, msgs, earlier) {
+  function keepThreadEarlier(key, msgs, earlier, log) {
     if (!key || !Array.isArray(msgs) || !msgs.length) return;
     threadEarlierCache.delete(key);
     if (msgs.length > THREAD_EARLIER_CACHE_MAX_MSGS) return;
-    threadEarlierCache.set(key, { msgs: msgs.slice(), earlier: Number(earlier) || 0 });
+    threadEarlierCache.set(key, { msgs: msgs.slice(), earlier: Number(earlier) || 0, log });
     while (threadEarlierCache.size > 12) threadEarlierCache.delete(threadEarlierCache.keys().next().value);
   }
   function clearThreadEarlierCache(key) {

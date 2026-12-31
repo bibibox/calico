@@ -6815,12 +6815,7 @@
   hydrateMainComposerDraft();
   initSuperCiteSuggest();
   for (const [input, th] of [[paneInputEl(), $("#thread")], [xInput, $("#x-thread")]]) {
-    input.addEventListener("calico:sent", () => {
-      const card = sessCardOf(th);
-      if (card) card.jumpSeq++;
-      th._restore = null;
-      stick(th, true);
-    });
+    input.addEventListener("calico:sent", () => followSentChat(th));
   }
   initSelectionQuoteReply();
   window.CalicoI18n?.onChange?.(() => refreshAllForLang());

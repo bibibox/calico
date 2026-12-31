@@ -88,6 +88,9 @@ func TestClaudeSubagents(t *testing.T) {
 	if fg.ID != "af1" || fg.Status != "done" || fg.Background || fg.Call != "tool:f1" || fg.Type != "Explore" {
 		t.Fatalf("foreground row %+v", fg)
 	}
+	if fg.CallAt <= fg.At || bg.CallAt <= fg.CallAt || bg.At != fg.At || own.CallAt != 0 {
+		t.Fatalf("calls within a single turn need their own offsets: %+v", o.Subagents)
+	}
 	if again, _ := overviewOf(p, "claude", o.V); !again.Same {
 		t.Fatalf("unchanged: %+v", again)
 	}
@@ -732,6 +735,9 @@ func TestClaudeTaskNoticeOrder(t *testing.T) {
 	}
 	tr := newTranscript(q, "claude")
 	tr.update()
+	if len(tr.enqueued) != 2 {
+		t.Fatalf("retained %d task notices, want only the two still queued", len(tr.enqueued))
+	}
 	for _, m := range tr.msgs {
 		if m.Text == "still mine" && m.background {
 			t.Fatal("an enqueued notice started a turn of its own")

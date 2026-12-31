@@ -378,16 +378,17 @@
     if (h.machine) q.set("machine", h.machine);
     openSessCard(sessCardOf(el), `/api/transcript/overview?${q}`, true);
     const g = new URLSearchParams(q);
-    g.set("grouped", "1"); g.set("tail", "1"); // a short page of whole turns; an older computer answers plain messages
+    g.set("grouped", "1"); g.set("tail", "1"); g.set("window", "tail"); // older computers still answer their ordinary short page
     try {
       // Start both log reads before laying out the composer and its pickers.
       const pending = readTranscript(g, { signal: read.signal });
       renderHistHead(hid, ref);
       const r = await pending;
       if (mine()) {
-        resetEarlier(el, (c) => `/api/transcript?${g}&before=${c}`);
-        el._workURL = (w) => `/api/transcript/work?${q}&from=${w.from}&to=${w.to}&block=${encodeURIComponent(w.block)}`;
-        el._msgs = r.messages || []; el._liveEarlier = r.earlier || 0;
+        g.delete("window");
+        const pages = { url: `/api/transcript?${g}&`, work: `/api/transcript/work?${q}&`, log: r.log };
+        resetEarlier(el, (c) => pages.url + "before=" + c, null, pages);
+        el._msgs = chatPageMessages(r); el._liveEarlier = r.earlier || 0;
         keepThread(cacheKey, el._msgs);
         // A SID-only receipt may arrive after the short page. Check one more
         // page for the first user line, using the normal prepend and redraw.
@@ -2024,7 +2025,7 @@
   function extWorking(gone) {
     const box = $("#x-working");
     const e = !gone && !extCur?.startsWith("h:") && ext.find((x) => x.id === extCur);
-    const st = e && e.live ? e.status : "";
+    const st = e?.live && !$("#x-thread")._reading ? e.status : "";
     const text = { working: tx("ext.stillRunningThere", "{app}里还在跑…", { app: (e && e.app) || tx("ext.otherTerm", "另一个终端") }), blocked: tx("ext.st.blocked", "等电脑那边确认") }[st] || "";
     const prev = box.hidden ? "" : box.textContent;
     if (!text) { box.hidden = true; return; }
@@ -2578,14 +2579,14 @@
     if (ref || id.startsWith("h:")) return openHist(id.slice(2), ref);
     const el = $("#x-thread");
     el._msgs = null;
-    el._workSteps = null; el._workURL = null; // its stream's messages: no collapsed runs to read
+    const pages = { url: `/api/external/${encodeURIComponent(id)}/earlier?`, work: `/api/external/${encodeURIComponent(id)}/work?` };
+    resetEarlier(el, (c) => pages.url + "before=" + c, null, pages);
     // Its tail: an outside session runs on that computer, its steps saying so; listed no longer live, it ended.
     el._live = () => idleLiveCtx(!ext.find((x) => x.id === id)?.live);
     openChatPlace(el, "x:" + id);
     clearSessCard(sessCardOf(el)); // what it drew (from the cache too) is this session's
     openSessCard(sessCardOf(el), `/api/external/${encodeURIComponent(id)}/overview`, () => !ext.find((x) => x.id === id)?.live); // ended as listed, its tail too
     primeThread(el, "x:" + id);
-    resetEarlier(el, (c) => `/api/external/${encodeURIComponent(id)}/earlier?before=${c}`);
     extSoonN = 0;
     if (!ext.some((e) => e.id === id)) void loadExternal();
     renderExtHead();
@@ -2593,9 +2594,10 @@
     const chat = {}; // its view on the session's feed (11-chat-feed), which reconnects keeping what shows
     const here = () => mine() && el._chatView === chat;
     let received = false;
-    const show = (msgs) => {
+    const show = (msgs, patch = false) => {
       keepThread("x:" + id, msgs);
-      drawThread(msgs, el, tx("ext.noMsgsYet", "这个会话还没有消息。"));
+      if (patch && el._reading && el._grp?.list === el._reading.messages) syncReadingTail(el);
+      else drawThread(msgs, el, tx("ext.noMsgsYet", "这个会话还没有消息。"));
       extWorking();
     };
     // Finite snapshot read while remote stream warms up.
@@ -2610,7 +2612,7 @@
       }
     }, 4000);
     el._redraw = () => { if (mine()) show(threadMsgs(el)); }; // given up on, it still shows what it read
-    chat.draw = (msgs) => { if (here()) show(msgs !== null ? msgs : threadMsgs(el)); };
+    chat.draw = (msgs) => { if (here()) show(msgs !== null ? msgs : threadMsgs(el), true); };
     chat.meta = (m) => {
       if (!here()) return;
       extSoonN = 0;

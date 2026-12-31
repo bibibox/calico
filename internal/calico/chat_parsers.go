@@ -147,7 +147,11 @@ func (t *transcript) startClaudeBackgroundTurn(tsMs int64, text string, sent int
 			i = slices.Index(q, sent)
 		}
 		if i >= 0 {
-			t.enqueued[key] = slices.Delete(q, i, i+1)
+			if len(q) == 1 {
+				delete(t.enqueued, key)
+			} else {
+				t.enqueued[key] = slices.Delete(q, i, i+1)
+			}
 			return false
 		}
 	}
@@ -593,6 +597,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 					}
 					if m.Subagent != nil && !b.IsError && launched { // only launched: it runs on
 						m.Status, m.Subagent.Background = "running", true
+						m.Subagent.launchAt = t.lineAt
 						changed = true
 						continue
 					}
@@ -994,6 +999,7 @@ func (t *transcript) codexLine(line []byte) bool {
 			m.outAt = t.lineAt
 			if task := codexSpawnedTask(m, out); task != "" { // spawned: it runs on till its final answer comes
 				m.Status, m.Subagent.ID, m.Subagent.Background = "running", task, true
+				m.Subagent.launchAt = t.lineAt
 				return true
 			}
 			if tsMs > 0 && m.StartedAt > 0 && tsMs >= m.StartedAt {

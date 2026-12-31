@@ -13,7 +13,7 @@ import (
 //   - to the next thousand for what it would misread or damage. It then refuses the database.
 //
 // 0 is any database from before there was a version.
-const dbSchemaVersion = 1000
+const dbSchemaVersion = 1001
 
 // checkDBVersion comes before openDB changes anything, if only the journal mode: what is in a database this Calico
 // cannot use stays as it is. It opens the file for writing all the same, for SQLite to put away the log of a Hub that

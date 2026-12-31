@@ -27,7 +27,8 @@ type overviewTurn struct {
 }
 
 type chatOverview struct {
-	V         string         `json:"v"` // asked with the same v: nothing else is sent
+	Log       string         `json:"log,omitempty"` // validates the log prefix up through this read
+	V         string         `json:"v"`             // asked with the same v: nothing else is sent
 	Same      bool           `json:"same,omitempty"`
 	Turns     []overviewTurn `json:"turns,omitempty"`
 	Subagents []subagentRow  `json:"subagents,omitempty"` // its sub-agents, and theirs (subagents.go)
@@ -38,13 +39,19 @@ type chatOverview struct {
 
 type overviewReader struct {
 	mu           sync.Mutex
+	sup          *Super
+	index        indexProgress
+	logID        string // stable generation shared by the index blocks
+	logToken     string // this generation and the prefix sent to the client
+	replacedLogs replacedLogs
 	path, format string
 	t            *transcript
 	file         os.FileInfo // the log read: another file there is read from the top
 	gen          int64       // this read of the log, unique in this run
 	idx          turnIndex
 	calls        []*Message              // its sub-agent calls, as the read settles them
-	agents       map[string]agentState   // its Claude sub-agents, as its events left them
+	agents       map[string]agentState   // its Claude sub-agents, as its own log left them
+	liveAgents   map[string]agentState   // once a child log contributes events: the combined view, never persisted
 	commands     map[string]*commandRow  // its background commands, as its events left them
 	early        map[string][]taskEvent  // notices of tasks it knows nothing of yet: a command's, its result to come
 	live         map[string]*agentReader // its running sub-agents' own logs, by id (subagent_live.go)
@@ -54,10 +61,19 @@ type overviewReader struct {
 	used         time.Time
 }
 
-var overviews = struct {
+type overviewCache struct {
 	sync.Mutex
 	m map[string]*overviewReader
-}{m: map[string]*overviewReader{}}
+}
+
+var overviews overviewCache // no hub (node only)
+
+func (s *Server) readers() *overviewCache {
+	if s != nil && s.sup.hasDB() {
+		return &s.sup.overviews
+	}
+	return &overviews
+}
 
 // Versions differ across reads of different logs and across runs of the hub,
 // so a card never keeps another log's list for this one's.
@@ -71,96 +87,119 @@ const (
 	overviewTurnText = 300 // enough to find the first line worth showing
 )
 
-// overviewOf reads what was added to the log since last time. v is what the
-// caller has: when nothing changed, only Same comes back. ok is false for a
-// session kept in a database rather than a log read line by line.
-func overviewOf(path, format, v string) (o chatOverview, ok bool) {
-	r := overviewReaderOf(path, format)
-	if r == nil {
-		return chatOverview{}, false
-	}
-	return r.read(v), true
-}
-
 // overviewReaderOf is the reader of a log, nil for one kept in a database.
-func overviewReaderOf(path, format string) *overviewReader {
+func (s *Server) overviewReaderOf(path, format string) *overviewReader {
 	if format == "cursor-store" {
 		return nil
 	}
 	key := format + "\x00" + path
-	overviews.Lock()
-	r := overviews.m[key]
+	c := s.readers()
+	c.Lock()
+	defer c.Unlock()
+	if c.m == nil {
+		c.m = map[string]*overviewReader{}
+	}
+	r := c.m[key]
 	if r == nil {
-		if len(overviews.m) >= maxOverviews {
+		if len(c.m) >= maxOverviews {
 			var oldest string
-			for k, o := range overviews.m {
-				if oldest == "" || o.used.Before(overviews.m[oldest].used) {
+			for k, o := range c.m {
+				if oldest == "" || o.used.Before(c.m[oldest].used) {
 					oldest = k
 				}
 			}
-			delete(overviews.m, oldest)
+			delete(c.m, oldest)
 		}
 		r = &overviewReader{path: path, format: format}
-		overviews.m[key] = r
+		if s != nil {
+			r.sup = s.sup
+		}
+		c.m[key] = r
 	}
 	r.used = time.Now()
-	overviews.Unlock()
 	return r
 }
 
 // readOn reads what was added to the log since last time; r.mu is held. A turn is grouped once my next
 // message closes it, and again when an output of its calls is logged after that.
 func (r *overviewReader) readOn() {
-	if fi, err := os.Stat(resolveTranscriptPath(r.path, r.format)); r.t == nil || err == nil && !sameLogFile(r.path, fi, r.file) {
-		r.reset()
+	fi, err := os.Stat(resolveTranscriptPath(r.path, r.format))
+	if r.t == nil {
+		r.reset(false)
+		r.loadIndex()
+	} else if reuse, replaced := r.checkLog(fi); !reuse {
+		r.reset(replaced || r.file != nil && os.IsNotExist(err))
+	} else {
+		if fi.Size() != r.file.Size() {
+			r.logToken = ""
+		}
+		r.file = fi
 	}
+	r.sampleIndex()
 	r.t.update()
 	if r.t.onAdd == nil { // the read started over on its own (a rewritten log): so does the list
-		r.reset()
+		r.reset(true)
+		r.sampleIndex()
 		r.t.update()
 	}
 	r.idx.lateOutputs(r.regroup)
 	r.t.forgetDone()
+	if r.logToken == "" {
+		r.logToken = r.newLogToken()
+	}
+	r.checkpoint()
 }
 
-func (r *overviewReader) read(v string) chatOverview {
+// Refresh the page token even if the list has not changed. A cached
+// page may cover more of the file than a restored checkpoint does.
+func (r *overviewReader) readOverview(v, token string) (chatOverview, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readOn()
-	var turns []overviewTurn
-	text := 0
-	mine := func(m *Message) { // ACP fills a message in over several lines: read when asked
-		if m != nil && m.Kind == "user" {
-			said := m.Text
-			if len(m.Replies) > 0 { // what I answered, not what was asked
-				var answers []string
-				for _, r := range m.Replies {
-					answers = append(answers, r.Answer)
-				}
-				said = strings.Join(answers, "、")
-			}
-			turns = append(turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(said, overviewTurnText), Reply: len(m.Replies) > 0})
+	if !r.acceptsLog(token) {
+		return chatOverview{}, false
+	}
+	// Most polls only confirm the same list. Count the current text (ACP
+	// fills it over several lines) before building any labels for the card.
+	turns := r.idx.all()
+	count, text := 0, 0
+	for _, t := range turns {
+		if m := t.user; m != nil && m.Kind == "user" {
+			count++
 			text += len(m.Text)
 		}
 	}
-	for _, t := range r.idx.all() {
-		mine(t.user)
-	}
 	subs, notes := r.liveSubagents()
 	cmds := r.commandRows()
-	o := chatOverview{V: fmt.Sprintf("%s.%d.%d.%d", overviewRun, r.gen, len(turns), text)}
+	o := chatOverview{Log: r.logToken, V: fmt.Sprintf("%s.%d.%d.%d", overviewRun, r.gen, count, text)}
 	if len(subs) > 0 || len(cmds) > 0 {
 		o.V += "." + subagentsSig(subs) + "." + commandsSig(cmds) + "." + notesSig(notes)
 	}
 	if o.V == v {
 		o.Same = true
-		return o
+		return o, true
 	}
-	o.Turns, o.Subagents, o.Notes, o.Commands = turns, subs, notes, cmds
+	o.Turns = make([]overviewTurn, 0, count)
+	for _, t := range turns {
+		m := t.user
+		if m == nil || m.Kind != "user" {
+			continue
+		}
+		said := m.Text
+		if len(m.Replies) > 0 { // what I answered, not what was asked
+			answers := make([]string, len(m.Replies))
+			for i, reply := range m.Replies {
+				answers[i] = reply.Answer
+			}
+			said = strings.Join(answers, "、")
+		}
+		o.Turns = append(o.Turns, overviewTurn{ID: m.TurnID, At: m.at, StartedAt: m.StartedAt, Text: clip(said, overviewTurnText), Reply: len(m.Replies) > 0})
+	}
+	o.Subagents, o.Notes, o.Commands = subs, notes, cmds
 	if len(subs) > 0 || len(cmds) > 0 {
 		o.Kind = r.format
 	}
-	return o
+	return o, true
 }
 
 // commandRows are its background commands, running ones first, then by their latest change, newest first.
@@ -201,35 +240,51 @@ func (r *overviewReader) subagents() []subagentRow {
 	return r.subagentRows()
 }
 
-// page is a page of the log's grouped turns (turnPage), with its latest plan.
-func (r *overviewReader) page(from, before int64, want int) (msgs []*Message, earlier int64, plan *Message) {
+// groupedPage is a page of the log's grouped turns with its latest plan.
+func (r *overviewReader) groupedPage(from, before int64, want int, boundedTail bool) groupedPage {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readOn()
-	msgs, earlier = turnPage(r.idx.all(), from, before, want)
+	page := turnPage(r.idx.all(), from, before, want, boundedTail)
+	cloneTurnMessages(page.Messages)
+	page.Log = r.logToken
+	if r.t.lastPlan != nil {
+		p := *r.t.lastPlan
+		page.Plan = &p
+	}
+	return page
+}
+
+func cloneTurnMessages(msgs []*Message) {
 	for i, m := range msgs { // sent after r.mu is let go, while reading on may fold into the turn
 		c := *m
 		if c.Work != nil {
 			w := *c.Work
 			c.Work = &w
 		}
+		if c.Subagent != nil { // a later launch result fills its id and background flag
+			s := *c.Subagent
+			c.Subagent = &s
+		}
 		msgs[i] = &c
 	}
-	if r.t.lastPlan != nil {
-		p := *r.t.lastPlan
-		plan = &p
-	}
-	return msgs, earlier, plan
 }
 
-func (r *overviewReader) reset() {
+// Every rescan starts a new read and rebuilds all blocks. Keep the log's
+// identity until replacement so that even its earliest tokens retire then.
+func (r *overviewReader) reset(replaced bool) {
+	if replaced {
+		r.replacedLogs.add(r.logID)
+	}
 	r.t = newTranscript(r.path, r.format)
 	if r.format == "codex" || r.format == "claude" {
 		r.t.pageAt = []int64{}
 	}
+	r.index = indexProgress{}
 	r.idx = turnIndex{collapse: true}
 	r.calls, r.agents, r.commands, r.early = nil, map[string]agentState{}, map[string]*commandRow{}, map[string][]taskEvent{}
 	r.live, r.kidCalls, r.notes, r.answers = map[string]*agentReader{}, nil, nil, map[string]agentAnswer{}
+	r.liveAgents = nil
 	r.t.onNote = func(n agentNote) { r.takeNote("", n) }
 	r.t.onTask = func(ev taskEvent) { // a command's launch, or the end of one it knows; else a sub-agent's
 		switch c := r.commands[ev.id]; {
@@ -240,6 +295,7 @@ func (r *overviewReader) reset() {
 					c.settle(p)
 				}
 				delete(r.agents, ev.id)
+				delete(r.liveAgents, ev.id)
 			}
 			delete(r.early, ev.id)
 		case c != nil:
@@ -249,6 +305,9 @@ func (r *overviewReader) reset() {
 				r.early[ev.id] = append(r.early[ev.id], ev)
 			}
 			foldAgent(r.agents, ev)
+			if r.liveAgents != nil {
+				foldAgent(r.liveAgents, ev)
+			}
 		}
 	}
 	r.t.onAdd = func(m *Message) {
@@ -262,18 +321,22 @@ func (r *overviewReader) reset() {
 	}
 	r.file, _ = os.Stat(r.t.path)
 	r.gen = overviewGens.Add(1)
+	r.logToken = ""
+	if replaced || r.logID == "" {
+		r.logID = fmt.Sprintf("%s.%d", overviewRun, r.gen)
+	}
 }
 
 // earlierWindow uses an existing overview without waiting for one. Skip only
 // windows too small for the raw messages. Keep the usual window sizes: the
 // context before a page affects plan timestamps. earlierLog still finds the turn.
-func (t *transcript) earlierWindow(size, from, before int64, want int) int64 {
+func (c *overviewCache) earlierWindow(t *transcript, size, from, before int64, want int) int64 {
 	const first = 512 << 10
-	if from != 0 || want <= 0 || before <= first || before > size || t.base != nil || t.side || !overviews.TryLock() {
+	if from != 0 || want <= 0 || before <= first || before > size || t.base != nil || t.side || !c.TryLock() {
 		return first
 	}
-	r := overviews.m[t.format+"\x00"+t.path]
-	overviews.Unlock()
+	r := c.m[t.format+"\x00"+t.path]
+	c.Unlock()
 	if r == nil || !r.mu.TryLock() {
 		return first
 	}
@@ -282,7 +345,7 @@ func (t *transcript) earlierWindow(size, from, before int64, want int) int64 {
 	if r.t != nil && r.t.offset <= size {
 		offsets = r.t.pageAt
 	}
-	file := r.file
+	file, stamp := r.file, r.index.stamp
 	r.mu.Unlock()
 	// Each complete line can add several messages at the same offset.
 	i, ok := slices.BinarySearch(offsets, before)
@@ -300,7 +363,7 @@ func (t *transcript) earlierWindow(size, from, before int64, want int) int64 {
 		win *= 4
 	}
 	if win > first {
-		if fi, err := os.Stat(t.path); err != nil || !sameLogFile(t.path, fi, file) {
+		if fi, err := os.Stat(t.path); err != nil || !sameLogFile(t.path, fi, file) || stamp.Size > 0 && !stamp.matches(t.path, fi) {
 			return first
 		}
 	}
@@ -309,19 +372,41 @@ func (t *transcript) earlierWindow(size, from, before int64, want int) int64 {
 
 // regroup groups the closed turn t, its lines [t.at, end), again, with the outputs logged after it.
 func (r *overviewReader) regroup(t *indexedTurn, end int64) *indexedTurn {
-	y := turnIndex{collapse: r.idx.collapse, sawUser: true}
-	for _, m := range readLines(r.path, r.format, t.at, end, t.late) {
-		y.add(m)
-	}
-	y.close(end)
-	if len(y.turns) != 1 { // the log changed under it: the next read starts over
+	g := r.groupLines(t, end, end)
+	if g == nil { // the log changed under it: the next read starts over
 		return t
 	}
+	g.waiting, g.late = t.waiting, t.late // the calls the reader's own read fills in
+	return g
+}
+
+// groupLines groups [t.at, to). A live tail can cut this short of the turn's end.
+func (r *overviewReader) groupLines(t *indexedTurn, to, end int64) *indexedTurn {
+	var msgs []*Message
+	if open := r.idx.open; open != nil && open.at == t.at && to != end {
+		// The active turn already has its raw steps and their latest outputs.
+		n, _ := slices.BinarySearchFunc(open.body, to, func(m *Message, at int64) int { return cmp.Compare(m.at, at) })
+		msgs = make([]*Message, 0, n+1)
+		if open.user != nil {
+			msgs = append(msgs, open.user)
+		}
+		msgs = append(msgs, open.body[:n]...)
+		markContinued(msgs)
+	} else {
+		msgs = readLines(r.path, r.format, t.at, to, end, t.late)
+	}
+	y := turnIndex{collapse: r.idx.collapse, sawUser: true}
+	for _, m := range msgs {
+		y.add(m)
+	}
+	y.close(to)
+	if len(y.turns) != 1 {
+		return nil
+	}
 	g := y.turns[0]
-	if t.user != nil {
+	if g.user != nil && t.user != nil {
 		g.shown[0].First = t.shown[0].First
 	}
-	g.waiting, g.late = t.waiting, t.late // the calls the reader's own read fills in
 	return g
 }
 
@@ -332,6 +417,11 @@ func (r *overviewReader) lateIn(from, to int64) (late []int64, end int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.readOn()
+	return r.lateInLocked(from, to)
+}
+
+func (r *overviewReader) lateInLocked(from, to int64) (late []int64, end int64) {
+	end = to // a range before the first turn has no reason to read on
 	ts := r.idx.turns
 	i, _ := slices.BinarySearchFunc(ts, from+1, func(t *indexedTurn, at int64) int { return cmp.Compare(t.at, at) })
 	for i = max(i-1, 0); i < len(ts) && ts[i].at < to; i++ { // from the one from falls in
@@ -348,10 +438,9 @@ func (r *overviewReader) lateIn(from, to int64) (late []int64, end int64) {
 	return slices.Compact(late), end
 }
 
-// readLines reads the messages of the lines [from, to) (to 0: to the log's end), as the whole log's
-// read has them: with what the line at to, my next message's, ends in them, and the outputs their
-// calls got from the lines at late, past them.
-func readLines(path, format string, from, to int64, late []int64) []*Message {
+// readLines reads [from, to) with the results its calls got up to the end of
+// their turn and on the lines at late, past it. Zero means the end of the log.
+func readLines(path, format string, from, to, end int64, late []int64) []*Message {
 	t := newTranscript(path, format)
 	size, ok := t.size()
 	if !ok {
@@ -361,8 +450,8 @@ func readLines(path, format string, from, to int64, late []int64) []*Message {
 		t.offset, t.partial = from-1, true // the line at from is its first
 	}
 	t.limit = size
-	if to > 0 {
-		t.limit = min(size, to+1)
+	if end > 0 {
+		t.limit = min(size, end+1)
 	}
 	t.update()
 	n := len(t.msgs)
@@ -370,7 +459,23 @@ func readLines(path, format string, from, to int64, late []int64) []*Message {
 		n--
 	}
 	t.readLate(late, size)
+	if to != end {
+		markContinued(t.msgs[:n])
+	}
 	return t.msgs[:n]
+}
+
+// Cutting before the live tail doesn't turn an interim note into a final
+// reply. Keep the reader's own message intact for subsequent full reads.
+func markContinued(msgs []*Message) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Kind != "compaction" {
+			m := *msgs[i]
+			m.goesOn = true
+			msgs[i] = &m
+			return
+		}
+	}
 }
 
 // readLate reads each line at late that t has not read past, alone: the outputs it brings t's calls.
@@ -386,21 +491,34 @@ func (t *transcript) readLate(late []int64, size int64) {
 // workSteps reads the steps of the run of work block in the turn(s) whose lines are
 // [from, to) (to 0: to the log's end), grouped as the reader that collapsed it grouped them, with the
 // outputs its calls got after the turn.
-func workSteps(path, format string, from, to int64, block string) []*Message {
-	if format == "cursor-store" || from < 0 || to < 0 || (to > 0 && to <= from) {
-		return []*Message{}
+func (r *overviewReader) workSteps(from, to int64, block, token string) ([]*Message, bool) {
+	if r == nil {
+		return []*Message{}, token == ""
+	}
+	if from < 0 || to < 0 || (to > 0 && to <= from) {
+		return []*Message{}, true
 	}
 	var late []int64
-	if to > 0 {
-		late, _ = overviewReaderOf(path, format).lateIn(from, to)
+	var end int64
+	if to > 0 || token != "" {
+		r.mu.Lock()
+		r.readOn()
+		match := r.acceptsLog(token)
+		if to > 0 && match {
+			late, end = r.lateInLocked(from, to)
+		}
+		r.mu.Unlock()
+		if !match {
+			return nil, false
+		}
 	}
 	out := []*Message{}
-	for _, m := range groupMsgs(readLines(path, format, from, to, late), true, false) {
+	for _, m := range groupMsgs(readLines(r.path, r.format, from, to, end, late), true, false) {
 		if m.Block == block {
 			out = append(out, m)
 		}
 	}
-	return out
+	return out, true
 }
 
 // paneOverview: GET /api/panes/{id}/overview?v=, the card's view of a herdr agent's whole conversation.
@@ -413,7 +531,7 @@ func (s *Server) paneOverview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, chatOverview{})
 		return
 	}
-	writeOverview(w, tr.path, tr.format, r.URL.Query().Get("v"))
+	s.writeOverview(w, r, tr.path, tr.format)
 }
 
 // externalOverview: GET /api/external/{id}/overview?v=, the same for a session outside herdr.
@@ -423,7 +541,7 @@ func (s *Server) externalOverview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "这个会话没有记录"})
 		return
 	}
-	writeOverview(w, e.path, e.format, r.URL.Query().Get("v"))
+	s.writeOverview(w, r, e.path, e.format)
 }
 
 // transcriptWork: GET /api/transcript/work?kind=&session=&cwd=&from=&to=&block=, the steps of a run of
@@ -436,13 +554,44 @@ func (s *Server) transcriptWork(w http.ResponseWriter, r *http.Request) {
 		writeHistoryErr(w, err)
 		return
 	}
+	s.writeWork(w, r, path, format)
+}
+
+func (s *Server) paneWork(w http.ResponseWriter, r *http.Request) {
+	tr, ok := s.paneTranscript(w, r)
+	if !ok {
+		return
+	}
+	if tr == nil {
+		writeJSON(w, 404, map[string]any{"error": "这个 agent 没有会话记录"})
+		return
+	}
+	s.writeWork(w, r, tr.path, tr.format)
+}
+
+func (s *Server) externalWork(w http.ResponseWriter, r *http.Request) {
+	e := s.viewableByID(r.PathValue("id"))
+	if e == nil || e.path == "" {
+		writeJSON(w, 404, map[string]any{"error": "这个会话没有记录"})
+		return
+	}
+	s.writeWork(w, r, e.path, e.format)
+}
+
+func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, path, format string) {
+	q := r.URL.Query()
 	from, err1 := strconv.ParseInt(q.Get("from"), 10, 64)
 	to, err2 := strconv.ParseInt(orStr(q.Get("to"), "0"), 10, 64)
 	if err1 != nil || err2 != nil || q.Get("block") == "" {
 		writeJSON(w, 400, map[string]any{"error": "from, to and block say which run to read"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"messages": workSteps(path, format, from, to, q.Get("block"))})
+	msgs, ok := s.overviewReaderOf(path, format).workSteps(from, to, q.Get("block"), q.Get("log"))
+	if !ok {
+		writeLogChanged(w)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"messages": msgs})
 }
 
 // transcriptOverview: GET /api/transcript/overview?kind=&session=&cwd=&v=, the same for a finished conversation.
@@ -453,13 +602,19 @@ func (s *Server) transcriptOverview(w http.ResponseWriter, r *http.Request) {
 		writeHistoryErr(w, err)
 		return
 	}
-	writeOverview(w, path, format, q.Get("v"))
+	s.writeOverview(w, r, path, format)
 }
 
-func writeOverview(w http.ResponseWriter, path, format, v string) {
-	o, ok := overviewOf(path, format, v)
-	if !ok {
+func (s *Server) writeOverview(w http.ResponseWriter, r *http.Request, path, format string) {
+	rd := s.overviewReaderOf(path, format)
+	if rd == nil {
 		writeJSON(w, 404, map[string]any{"error": "这类会话没有概览", "code": "no_overview"})
+		return
+	}
+	q := r.URL.Query()
+	o, ok := rd.readOverview(q.Get("v"), q.Get("log"))
+	if !ok {
+		writeLogChanged(w)
 		return
 	}
 	writeJSON(w, 200, o)

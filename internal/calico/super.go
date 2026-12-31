@@ -37,6 +37,8 @@ import (
 //   - deliveryQueue: router delivery/debounce/ack queue, say-dedup, approval tokens, outbox, and presence
 //   - searchSync:    memory I/O locks, metadata cache, FTS5 search backfill/sync, and WAL checkpointing
 type Super struct {
+	overviews overviewCache
+
 	s    *Server
 	db   *sql.DB
 	roDB *sql.DB // dedicated read-only WAL connection pool; nil falls back to db

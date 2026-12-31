@@ -13,7 +13,7 @@ import (
 
 // What a new database looks like at dbSchemaVersion. Once this differs, raise that as it says there, then put the new
 // hash here.
-const dbSchemaHash = "d8cc83e7ae47"
+const dbSchemaHash = "c266079d7116"
 
 func TestDBSchemaChangesRaiseTheVersion(t *testing.T) {
 	t.Parallel()

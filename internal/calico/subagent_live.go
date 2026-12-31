@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -209,8 +210,13 @@ func (r *overviewReader) openAgent(id string) *agentReader {
 	a.t.onNote = func(n agentNote) { r.takeNote(id, n) }
 	a.t.onTask = func(ev taskEvent) { // its own sub-agents', by ids no other in the session has
 		// The session's log, read before this one, may have told of what came later: an end noticed there.
-		if ev.cmd == nil && (ev.at == 0 || ev.at >= r.agents[ev.id].last) {
-			foldAgent(r.agents, ev)
+		if ev.cmd == nil && (ev.at == 0 || ev.at >= r.agentStates()[ev.id].last) {
+			// The parent's checkpoint can resume only its own log. A child's
+			// status must come from its current log when it is opened again.
+			if r.liveAgents == nil {
+				r.liveAgents = maps.Clone(r.agents)
+			}
+			foldAgent(r.liveAgents, ev)
 		}
 	}
 	return a
@@ -256,8 +262,15 @@ func (r *overviewReader) liveSubagents() ([]subagentRow, []agentNote) {
 	return rows, r.notesAmong(rows)
 }
 
+func (r *overviewReader) agentStates() map[string]agentState {
+	if r.liveAgents != nil {
+		return r.liveAgents
+	}
+	return r.agents
+}
+
 func (r *overviewReader) subagentRows() []subagentRow {
-	return subagentsOf(r.path, r.format, slices.Concat(r.calls, r.kidCalls), r.agents)
+	return subagentsOf(r.path, r.format, slices.Concat(r.calls, r.kidCalls), r.agentStates())
 }
 
 // notesAmong are the latest messages between the agents listed, oldest first, by their ids: a log names an agent by

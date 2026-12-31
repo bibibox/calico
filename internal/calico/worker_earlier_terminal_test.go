@@ -497,6 +497,42 @@ async function run() {
     assert.equal(sc.scrollTop, 250 - 28, "removing the row does not move the line being read");
   }
 
+  // A wheel tick can arrive before the scroll event for the prepend itself.
+  // Do not fetch in reverse. A slow read should give the next flick a head start.
+  {
+    const E = createEnv(), th = E.getEl("#thread"), sc = E.getEl("#viewer"), reads = [];
+    sc.classList.add("viewer", "chatbg");
+    sc.appendChild(th);
+    let wheel, answer;
+    sc.addEventListener = (type, fn) => { if (type === "wheel") wheel = fn; };
+    const scroll = y => { sc.scrollTop = y; E.fireScroll(sc); };
+    E.setFetch(url => new Promise(resolve => {
+      reads.push(url);
+      answer = () => resolve({ ok: true, status: 200, headers: { get: () => "application/json" },
+        text: async () => JSON.stringify({ window: true, earlier: 100, messages: [{ kind: "user", text: "older" }] }) });
+    }));
+    E.T.resetEarlier(th, c => "/api/earlier?before=" + c, "p", { url: "/api/earlier?", log: "one" });
+    th.offsetParent = sc;
+    th._msgs = [{ kind: "user", text: "latest" }];
+    th._liveEarlier = 400;
+    th._reading = { earlier: 200, later: 300, base: -1, messages: [{ kind: "user", text: "middle" }] };
+    th._redraw = () => { sc.scrollHeight += 5000; };
+    sc.clientHeight = 600; sc.scrollHeight = 1600;
+    scroll(520);
+    E.advance(635); scroll(500);
+    E.advance(15); answer();
+    await E.flushAsync();
+    assert.equal(sc.scrollTop, 5500);
+    wheel({ type: "wheel", deltaY: -40 });
+    E.advance(16); scroll(5460);
+    assert.equal(reads.length, 1, "an upward wheel during compensation cannot fetch a later page");
+    E.advance(30); scroll(4880);
+    assert.equal(reads.length, 1, "even a slow connection never reads over eight screens ahead");
+    E.advance(30); scroll(3150);
+    assert.equal(reads.length, 2, "after a slow page, a fast flick can read more than four screens ahead");
+    assert.match(reads[1], /before=100/);
+  }
+
   // ─── Case 1: Repeated scroll events + 404 (pane_agent_gone) -> /earlier requested ONCE, 0 toasts, top row removed, sameIdentity preserves terminal ───
   {
     const E = createEnv();

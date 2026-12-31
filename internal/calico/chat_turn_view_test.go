@@ -66,6 +66,40 @@ func TestGroupedHistoryTail(t *testing.T) {
 	}
 }
 
+// A client that can continue a split turn asks for just the last part.
+// A client with only whole-turn cursors must still get the entire turn.
+func TestGroupedHistoryLongTail(t *testing.T) {
+	s, home := historyServer(t)
+	turn := cxTurn("a", "question", "first")
+	lines := cxLines(cxMeta(cxP, "", "", 0, 0), turn[:4])
+	for i := range maxTailTurnMessages + 8 {
+		lines = append(lines, cxTurn("a", "", fmt.Sprint(i))[3])
+	}
+	path, _ := cxRollout(t, home, cxP, append(lines, turn[4])...)
+	get := func(extra string) groupedPage {
+		t.Helper()
+		rec := historyGet(s.getTranscript, cxP, "&grouped=1&tail=1"+extra)
+		var p groupedPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); rec.Code != 200 || err != nil {
+			t.Fatalf("tail: %d %v", rec.Code, err)
+		}
+		return p
+	}
+	old, tail := get(""), get("&window=tail")
+	if len(old.Messages) != maxTailTurnMessages+10 || old.Earlier != 0 || old.Continued ||
+		len(tail.Messages) != 10 || !tail.Continued || tail.Earlier == 0 || tail.Log != old.Log {
+		t.Fatalf("whole turn %d, last part %d at %d", len(old.Messages), len(tail.Messages), tail.Earlier)
+	}
+	prev := get(fmt.Sprintf("&window=1&before=%d&log=%s", tail.Earlier, tail.Log))
+	if len(prev.Messages) != turnPageMsgs || prev.Messages[turnPageMsgs-1].Text != "237" || tail.Messages[0].Text != "238" {
+		t.Fatal("parts do not meet")
+	}
+	appendLines(t, path, cxTurn("b", "next", "yes")...)
+	if p := get("&window=tail"); p.Continued || p.Earlier == 0 || len(p.Messages) != 2 || p.Messages[0].Text != "next" {
+		t.Fatal("the short tail included a much larger previous turn")
+	}
+}
+
 // turnLines reads a chat's messages as the turns they show, a line each: a run of work is one line
 // however it came, its steps or the stand-in a collapsed read sends, with what it did.
 func turnLines(msgs []*Message) []string {

@@ -42,12 +42,17 @@ type workSummary struct {
 	// Where its turn's lines are, to read its steps from: [From, To), To 0 the log's end.
 	From int64 `json:"from"`
 	To   int64 `json:"to,omitempty"`
+	// A live view may have begun within this run, at a different first step.
+	LastLine int64 `json:"last_line,omitempty"`
 }
 
 // summarizeWork sums up a run of work.
 // ponytail: an apply_patch over several files names them in one target, so it counts as one file.
 func summarizeWork(items []*Message, interrupted bool) *workSummary {
 	s := &workSummary{Items: len(items), Interrupted: interrupted}
+	if len(items) > 1 && items[0].at != items[len(items)-1].at {
+		s.LastLine = items[len(items)-1].at
+	}
 	files := map[string]bool{}
 	var end, sum int64
 	for _, m := range items {
@@ -222,6 +227,7 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 		turnID = items[0].TurnID
 	}
 	show := func(m *Message) {
+		m.Line = m.at
 		m.TurnID = orStr(turnID, m.TurnID)
 		shown = append(shown, m)
 	}
@@ -292,6 +298,13 @@ func groupTurn(user *Message, body []*Message, collapse, open bool) (shown []*Me
 		}
 		switch m.Kind {
 		case "thought", "tool":
+			// A planner line can hold a thought, prose, then tools. Keep
+			// its opening thought out of the preceding line's work: a
+			// live or paged view can start at this very line.
+			if m.Kind == "thought" && len(run) > 0 && run[len(run)-1].at < m.at &&
+				j+1 < len(items) && items[j+1].at == m.at && items[j+1].Kind == "assistant" {
+				emit(false)
+			}
 			run, reply = append(run, m), nil
 		case "ask":
 			emit(false)
@@ -353,6 +366,7 @@ type indexedTurn struct {
 	shown    []*Message // grouped, once closed
 	works    []*Message // its collapsed runs, whose range a fold widens
 	answered bool
+	saved    bool       // closed and unchanged since it was indexed in herd.db
 	waiting  []*Message // closed: its tool calls with no output yet, as the log's read has them
 	late     []int64    // where the lines start that brought their outputs after it
 }
@@ -459,6 +473,11 @@ func (x *turnIndex) lateOutputs(regroup func(t *indexedTurn, end int64) *indexed
 		}
 		still, n := t.waiting[:0], len(t.late)
 		for _, m := range t.waiting {
+			// A background launch can itself arrive past the turn. Keep its
+			// line even when the same read brings the final answer too.
+			if s := m.Subagent; s != nil && s.launchAt >= end && !slices.Contains(t.late, s.launchAt) {
+				t.late = append(t.late, s.launchAt)
+			}
 			switch {
 			case awaitsOutput(m):
 				still = append(still, m)
@@ -468,6 +487,7 @@ func (x *turnIndex) lateOutputs(regroup func(t *indexedTurn, end int64) *indexed
 		}
 		t.waiting = still
 		if len(t.late) > n {
+			t.saved = false
 			slices.Sort(t.late)
 			t.late = slices.Compact(t.late)
 			x.turns[i] = regroup(t, end)
@@ -508,6 +528,7 @@ func fold(last, g *indexedTurn, end int64, keep bool) *indexedTurn {
 			f.shown[i] = &mc
 		}
 	} else {
+		f.saved = false
 		f.waiting = append(f.waiting, g.waiting...)
 	}
 	if g.user != nil {
@@ -532,16 +553,26 @@ func fold(last, g *indexedTurn, end int64, keep bool) *indexedTurn {
 }
 
 // A chat opens at the end. A short first page keeps the initial layout small,
-// then scrolling back loads more at once. Neither size splits a turn.
+// then scrolling back loads more at once.
 const (
 	turnTailMsgs = 12
 	turnPageMsgs = 60
 )
 
+type groupedPage struct {
+	Grouped   bool       `json:"grouped"`
+	Messages  []*Message `json:"messages"`
+	Earlier   int64      `json:"earlier"`
+	Plan      *Message   `json:"plan,omitempty"`
+	Log       string     `json:"log,omitempty"`
+	Continued bool       `json:"continued,omitempty"`
+}
+
 // turnPage picks whole turns: with want == 0 all from that line on (a jump back), else the last
-// ones before `before` (0: the end) bringing about want messages. earlier is where the turns
-// before them start, 0 when there are none.
-func turnPage(turns []*indexedTurn, from, before int64, want int) (msgs []*Message, earlier int64) {
+// ones preceding the cursor (0: the end) bringing about want messages. Only a client that can read
+// intermediate windows asks for a bounded tail of a very long turn.
+func turnPage(turns []*indexedTurn, from, before int64, want int, boundedTail bool) groupedPage {
+	p := groupedPage{Grouped: true, Messages: []*Message{}}
 	end := len(turns)
 	for end > 0 && before > 0 && turns[end-1].at >= before {
 		end--
@@ -553,21 +584,29 @@ func turnPage(turns []*indexedTurn, from, before int64, want int) (msgs []*Messa
 		}
 	} else {
 		for n := 0; start > 0 && n < want; n += len(turns[start].shown) {
+			if t := turns[start-1]; boundedTail && len(t.shown) > maxTailTurnMessages {
+				if start < end { // a newer turn fits on its own
+					break
+				}
+				msgs, earlier := t.lastWindowPart()
+				if earlier > 0 {
+					p.Messages = slices.Clone(msgs)
+					p.Earlier, p.Continued = earlier, true
+					return p
+				}
+			}
 			start--
 		}
 	}
 	for _, t := range turns[start:end] {
-		msgs = append(msgs, t.shown...)
+		p.Messages = append(p.Messages, t.shown...)
 	}
 	switch {
 	case start == 0:
 	case start == end: // a jump that found nothing from its line on: all before it is still to read
-		earlier = from
+		p.Earlier = from
 	default:
-		earlier = turns[start].at
+		p.Earlier = turns[start].at
 	}
-	if msgs == nil {
-		msgs = []*Message{}
-	}
-	return msgs, earlier
+	return p
 }

@@ -56,7 +56,7 @@
       sc.addEventListener("scroll", () => syncSessTurnCurSoon(card), { passive: true });
       // Scrolling the chat by hand (the keys the chat's own follow gives way to): a jump still reading its
       // page gives way. A sideways wheel, as over a wide table, is no scroll of the chat.
-      const giveWay = () => { card.jumpSeq++; thread._restore = null; };
+      const giveWay = () => { card.jumpSeq++; thread._seek?.abort(); thread._restore = null; };
       sc.addEventListener("wheel", (e) => { if (e.deltaY) giveWay(); }, { passive: true });
       sc.addEventListener("touchmove", giveWay, { passive: true });
       sc.addEventListener("pointerdown", giveWay, { passive: true }); // its scrollbar dragged
@@ -65,7 +65,7 @@
       }, { passive: true });
       card.jump = box?.querySelector?.(".chat-jump > .super-jump");
       card.jumpBadge = card.jump?.querySelector(".sj-badge");
-      card.jump?.addEventListener("click", () => { giveWay(); stick(thread, true); syncSessTurnCurSoon(card); });
+      card.jump?.addEventListener("click", () => { giveWay(); if (thread._reading) showChatTail(thread); stick(thread, true); syncSessTurnCurSoon(card); });
       // The chat's length also changes with no scroll or draw: a run folded or opened, the window resized.
       thread.addEventListener?.("transitionend", () => syncChatJump(card));
       if (typeof ResizeObserver === "function") new ResizeObserver(() => syncChatJump(card)).observe(sc);
@@ -134,6 +134,7 @@
   }
   function saveChatPlace(th, sc, place) {
     const card = sessCardOf(th);
+    if (th._reading) place.atBottom = false;
     if (!th._placeKey || th._restore || !th._turnIds?.length || (card && card.restoring === card.jumpSeq)) return null;
     if (th._msgs && th._chatView?.hasCurrentRun?.() === false) return null;
     if (!place.atBottom && !place.turnId) {
@@ -141,14 +142,30 @@
       const visible = (n) => n.getBoundingClientRect().bottom > sr.top + 4;
       const turn = getThreadTurnNodes(th).find(visible);
       if (!turn) return null;
-      const seg = Array.from(turn.children).find(visible) || turn;
+      const kids = Array.from(turn.children), i = kids.findIndex(visible);
+      // Copy and fork bars move with the message just above them.
+      const seg = (kids[i]?.dataset.segKey?.startsWith("acts:") ? kids[i - 1] : kids[i]) || turn;
       const rect = seg.getBoundingClientRect();
       place.turnId = turn.dataset.turnId;
-      place.segKey = seg.dataset.segKey;
+      place.anchorKey = seg.dataset.anchorKey;
       place.relTop = rect.top - sr.top;
-      // Only transcript ids encode a log offset. Generated display ids cannot page the log.
-      const at = turnAt(th._grp?.turns.find(t => t.id === place.turnId)?.user?.msg);
-      if (at >= 0) place.at = at;
+      // Seek straight to the visible line even if a single turn has grown
+      // by many pages or the agent has appended to this paragraph.
+      const line = Number(/:@(\d+)/.exec(place.anchorKey)?.[1]);
+      if (line) {
+        place.at = line;
+        if (seg.dataset.capsule) place.cutWork = line;
+      } else {
+        // A user, a card, or an older hub. A segment number restarts at
+        // each cut, so prefer a paragraph anchor on a partial turn.
+        const group = th._grp?.turns.find(t => t.id === place.turnId);
+        const msg = group?.user?.msg || group?.rawItems?.[0]?.msg;
+        if (place.anchorKey) place.partOf = msg?.turn_id;
+        if (!group || group.user || !place.anchorKey) place.segKey = seg.dataset.segKey;
+        const at = msg?._partAt ?? (group && !group.user ? earlierCursor(th) : turnAt(msg));
+        if (at >= 0) place.at = at;
+        if (seg.dataset.capsule && !group?.user && group?.segments[0]?.segKey === seg.dataset.capsule) place.cutWork = at;
+      }
       const block = pickCalicoAnchorBlock(seg, sr, rect);
       if (block) Object.assign(place, { blockPath: block.blockPath, blockTag: block.blockTag, blockOffset: block.blockOffset });
     }
@@ -167,19 +184,43 @@
         return;
       }
     }
-    applyChatPlace(th, place, findNodeByTurnId(th, place.turnId));
+    applyChatPlace(th, place, chatPlaceNode(th, place));
   }
-  function applyChatPlace(th, place, turn) {
+  function chatPlaceNode(th, place) {
+    if (place.anchorKey) {
+      // Line anchors are log-wide. For older, text-based anchors prefer
+      // the original turn unless its id disappeared in a folded repeat.
+      const groups = th._grp?.turns || [];
+      const same = place.partOf && groups.filter(g => (g.user?.msg || g.rawItems[0]?.msg)?.turn_id === place.partOf);
+      const exact = findNodeByAnchorKey(th, place.anchorKey, same?.length ? same : null);
+      if (exact) return exact;
+      // A clipped run of tools may now be the middle of a longer run.
+      if (place.cutWork != null) {
+        for (const g of groups) {
+          const run = g.segments.find(s => s.work?.last_line >= place.cutWork && (s.line || 0) <= place.cutWork);
+          if (run) return Array.from(findNodeByTurnId(th, g.id)?.children || []).find(n => n.dataset.capsule === run.segKey);
+        }
+      }
+      if (!place.segKey) return;
+    }
+    // A still-growing reply may have changed its text. Its number is
+    // meaningful only when the beginning of that turn is still here.
+    if (th._msgs && place.at != null && place.at < earlierCursor(th)) return;
+    const turn = findNodeByTurnId(th, place.turnId);
+    return turn && place.segKey ? Array.from(turn.children).find(n => n.dataset.segKey === place.segKey) : turn;
+  }
+  function applyChatPlace(th, place, seg) {
     const sc = scroller(th);
     cancelThreadScrollPin(th);
     stopStreamBottomFollow(th);
     markProgrammaticScroll(120);
-    const seg = place.segKey ? turn && Array.from(turn.children).find(n => n.dataset.segKey === place.segKey) : turn;
     if (!seg) { sc.scrollTop = place.scrollTop; return; }
     const block = resolveCalicoAnchorBlock(seg, place);
     const node = block || seg, relTop = block ? place.blockOffset : place.relTop;
-    sc.scrollTop += node.getBoundingClientRect().top - sc.getBoundingClientRect().top - relTop;
+    const top = sc.scrollTop + node.getBoundingClientRect().top - sc.getBoundingClientRect().top - relTop;
+    sc.scrollTop = top;
     armThreadAnchorPin(th, { anchors: [{ node, relTop }] });
+    return th._reading && top > sc.scrollTop + 1;
   }
   // The chat stops showing what it showed (another pane, a fresh stream, a startup note, raw terminal
   // text): the card forgets its list until the chat draws a log again. So does the chat its stream's plan,
@@ -270,17 +311,33 @@
     card.ovBusy = gen; card.ovAgain = false;
     // Only the Hub can confirm a previous visit's list: even the same pane may now read another log.
     const cache = card.ovCache, prev = cache.get(url);
+    const pages = card.thread._pages, log = pages?.log;
     card.ovRead = new AbortController();
     let r = null, err = null;
     try {
       const v = card.ovV || prev?.v || "";
-      r = await api(url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(v), { signal: card.ovRead.signal });
-      if (r?.same && !card.ov && prev && prev.v === r.v) r = prev;
+      const query = "v=" + encodeURIComponent(v) + (log ? "&log=" + encodeURIComponent(log) : "");
+      r = await api(url + (url.includes("?") ? "&" : "?") + query, { signal: card.ovRead.signal });
     } catch (e) { // an older computer, a session kept in a database, one gone: no list to show
       err = e || {};
     }
     if (card.ovBusy === gen) card.ovBusy = null;
     if (gen !== card.ovGen || card.ovLogin !== loginSeq) return; // a read for a log left behind neither blocks the new one nor lands
+    // Both a new turn and a longer reply extend the verified prefix. A
+    // page read may already have renewed it while the overview was away.
+    if (log && pages === card.thread._pages && log === pages.log) {
+      if (err?.code === "log_changed") {
+        discardChatPages(card.thread, err.message);
+      } else if (r?.log && r.log !== log) {
+        pages.log = r.log;
+        const kept = getThreadEarlierCache(card.thread._earlierIdentity);
+        if (kept?.log === log) kept.log = r.log;
+      }
+    }
+    if (r?.same && prev?.v === r.v) {
+      if (r.log) prev.log = r.log;
+      if (!card.ov) r = prev;
+    }
     const again = card.ovAgain;
     sessHold(card);
     if (err?.status === 401 && !err.transient) { card.ovState = "paused"; return; }
@@ -375,6 +432,7 @@
     }).join("");
     if (html === card.listHTML) return; // while an agent runs this is read every 2 s: the list stays as I scrolled it
     card.list.innerHTML = card.listHTML = html;
+    card.rows = null;
     card.cur = "";
     if (!turns.length) return;
     card.list.scrollTop = card.list.scrollHeight; // the latest in view, till the chat says which one I read
@@ -451,7 +509,7 @@
     card.subNames = names;
     // (Only one run in the background runs again: a foreground call does not outlive its turn.)
     const st = new Map(subs.filter((s) => s.call && (s.status !== "running" || s.background)).map((s) => [s.call, s.status === "stopped" ? "interrupted" : s.status]));
-    for (const list of st.size ? [threadMsgs(card.thread), ...(card.thread._workSteps?.values() || [])] : []) {
+    for (const list of st.size ? [threadMsgs(card.thread), card.thread._reading?.messages, ...(card.thread._workSteps?.values() || [])] : []) {
       for (const m of list || []) {
         if (m?.kind === "tool" && st.has(m.step_id) && m.status !== st.get(m.step_id)) {
           m.status = st.get(m.step_id);
@@ -510,7 +568,7 @@
   // Back to where it was called: the turn of its call, read in as a jump to my message reads it, then its card.
   function jumpToSessCall(t) {
     const s = t?.sub;
-    if (s?.call && t.card) void jumpToSessTurn(t.card, s.turn || "", s.at || 0, s.call);
+    if (s?.call && t.card) return jumpToSessTurn(t.card, s.turn || "", s.call_at ?? s.at ?? 0, s.call);
   }
 
   // The chat's back-to-bottom button, the main chat's: there while the chat is scrolled off its end, where new
@@ -560,22 +618,25 @@
     const x = tr.left + pl + (tr.width - pl - pr) / 2, y = r.top + Math.min(sc.clientHeight * 0.28, 132);
     let id = "";
     if (card.jumped && Math.abs(sc.scrollTop - card.jumped.st) < 2) id = card.jumped.id;
-    else if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2) id = getThreadTurnNodes(th).at(-1)?.dataset?.turnId || "";
+    else if (!th._reading && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 2) id = getThreadTurnNodes(th).at(-1)?.dataset?.turnId || "";
     else {
       for (const dy of [0, 24, -24, 48]) {
         const t = document.elementFromPoint(x, y + dy)?.closest?.(".turn[data-turn-id]");
         if (t && th.contains(t)) { id = t.dataset.turnId; break; }
       }
     }
+    if (id.startsWith("part-")) id = th._grp?.turns.find(t => t.id === id)?.rawItems[0]?.msg.turn_id || "";
     if (id !== card.jumped?.id) card.jumped = null;
     if (!id || id === card.cur) return;
+    // The list may have thousands of entries. Only the previous and current
+    // buttons change when the reading line moves into another turn.
+    if (!card.rows) card.rows = new Map(Array.from(card.list.querySelectorAll(".sc-turn"), b => [b.dataset.turn, b]));
+    const old = card.rows.get(card.cur), row = card.rows.get(id);
+    old?.classList.toggle("is-cur", false);
+    old?.removeAttribute("aria-current");
+    row?.classList.toggle("is-cur", true);
+    row?.setAttribute("aria-current", "true");
     card.cur = id;
-    let row = null;
-    for (const b of card.list.querySelectorAll(".sc-turn")) {
-      const on = b.dataset.turn === id;
-      b.classList.toggle("is-cur", on);
-      if (on) { b.setAttribute("aria-current", "true"); row = b; } else b.removeAttribute("aria-current");
-    }
     showSessCur(card, row);
   }
   function showSessCur({ list }, row = list.querySelector(".is-cur")) {
@@ -589,24 +650,52 @@
   // step: a call in that turn to land on instead, where its card shows (not in a folded run of work).
   async function jumpToSessTurn(card, id, at = card.ov?.turns?.find((t) => t.id === id)?.at, step = "", place = null) {
     const th = card.thread, seq = ++card.jumpSeq, gen = th._earlierGen;
+    if (at == null && id.startsWith("part-")) at = Number(id.slice(5));
+    const current = () => card.jumpSeq === seq && th._earlierGen === gen && th.offsetParent;
+    const locate = () => place ? chatPlaceNode(th, place) : sessTurnNode(th, id, !th._msgs && card.preview, step ? at : null);
+    th._seek?.abort();
     th._restore = null;
     if (place) card.restoring = seq; // even a matching turn id may be only the tail of the turn
-    let n = sessTurnNode(th, id, !th._msgs && card.preview);
+    let n = locate();
+    if (n) th._earlierAhead?.abort();
+    let following, lastEnd = -1;
     for (let reads = 0; !n && at != null && reads < 3;) {
       if (th._loadingEarlier) {
         th._earlierAhead?.abort(); // a jump reads straight to its target, past the page on its way
         await th._earlierLoad;
       }
-      else if (at < earlierCursor(th)) {
+      else if (place?.partOf && reads && th._reading) {
+        // Older text anchors may lie on a later part. Follow only this
+        // turn, under the id it has now if a repeat has been folded.
+        const page = th._reading;
+        following ||= page.messages[0]?.turn_id;
+        if (!following || page.messages.at(-1)?.turn_id !== following || page.later <= lastEnd) break;
+        lastEnd = page.later;
+        await loadEarlier(th, { later: true, auto: true });
+      } else if (place && reads && (th._reading || !th._msgs)) {
+        break;
+      } else if (th._reading && at >= th._liveEarlier) {
+        showChatTail(th);
+      } else if (th._reading || at < earlierCursor(th)) {
         th._earlierFailed = false;
         reads++;
         await loadEarlier(th, { from: at, auto: !!place });
       } else break;
-      if (card.jumpSeq !== seq || th._earlierGen !== gen || !th.offsetParent) return;
+      if (!current()) return;
       if (th._earlierFailed) { card.restoring = null; return; }
-      n = sessTurnNode(th, id);
+      n = locate();
     }
-    if (place) { card.restoring = null; applyChatPlace(th, place, n); return; }
+    if (place) {
+      // Near a page's end the browser can clamp scrollTop. Fill the space
+      // below the saved paragraph and align that same paragraph once more.
+      if (applyChatPlace(th, place, n)) {
+        await loadEarlier(th, { later: true, auto: true });
+        if (!current()) return;
+        applyChatPlace(th, place, locate());
+      }
+      card.restoring = null;
+      return;
+    }
     if (!n) {
       toast(tx("sess.turnNotLoaded", "这条消息还没加载，往上滚动可以加载更早的消息"));
       return;
@@ -640,8 +729,17 @@
       sessHold(c, true);
     }
   }
-  function sessTurnNode(th, id, preview) {
-    const msgs = preview || threadMsgs(th), nodes = getThreadTurnNodes(th);
+  function sessTurnNode(th, id, preview, callAt) {
+    const msgs = preview || th._reading?.messages || threadMsgs(th), nodes = getThreadTurnNodes(th);
+    // A call can be in another part even when the user line is visible.
+    // With its steps folded, land on the part containing the call.
+    if (callAt != null && th._pages && !preview) {
+      if (callAt < earlierCursor(th) || (th._reading && callAt >= th._reading.later)) return;
+      const part = msgs.findLast(m => m?.turn_id === id && m._partAt <= callAt);
+      if (part) id = "part-" + part._partAt;
+      else if (msgs[0]?.turn_id === id) return nodes[0];
+    }
+    if (id.startsWith("part-")) return nodes.find(n => n.dataset?.turnId === id);
     for (let i = msgs.findIndex((m) => m?.kind === "user" && m.turn_id === id); i >= 0; i--) {
       const n = msgs[i]?.kind === "user" && nodes.find((x) => x.dataset?.turnId === msgs[i].turn_id);
       if (n) return n;

@@ -37,6 +37,7 @@ type subagentRow struct {
 	Call       string `json:"call,omitempty"`       // the step id of the call that made it, in the parent's chat
 	Turn       string `json:"turn,omitempty"`       // the turn that call is in
 	At         int64  `json:"at,omitempty"`         // where that turn's lines start: a jump back reads from there
+	CallAt     int64  `json:"call_at,omitempty"`    // the call itself can be several pages into a long turn
 	Parent     string `json:"parent,omitempty"`     // the sub-agent that made it; the session's own has none, and only it a call here
 
 	Doing  *agentDoing `json:"doing,omitempty"`  // while it runs (subagent_live.go)
@@ -109,7 +110,7 @@ func orZero(a, b int64) int64 {
 func subagentsSig(rows []subagentRow) string {
 	h := fnv.New64a()
 	for _, r := range rows {
-		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d|%s|%s\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At, r.Parent, r.Answer)
+		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%t|%d|%d|%s|%d|%d|%s|%s\n", r.ID, r.Name, r.Type, r.Status, r.Call, r.Background, r.StartedAt, r.ChangedAt, r.Turn, r.At, r.CallAt, r.Parent, r.Answer)
 		if r.Doing != nil {
 			fmt.Fprintf(h, "%s|%s\n", r.Doing.Category, r.Doing.What)
 		}
@@ -119,7 +120,7 @@ func subagentsSig(rows []subagentRow) string {
 
 // placeCall fills in where the call that made it is, and its status as the parent's log has it.
 func (r *subagentRow) placeCall(m *Message) {
-	r.Call, r.Turn = m.StepID, m.TurnID
+	r.Call, r.Turn, r.CallAt = m.StepID, m.TurnID, m.at
 	r.At, _ = strconv.ParseInt(strings.TrimPrefix(m.TurnID, "turn-"), 10, 64) // a turn's id is where its line starts
 	if m.StartedAt > 0 {
 		r.StartedAt, r.ChangedAt = m.StartedAt, m.StartedAt
@@ -194,7 +195,7 @@ func claudeSubagents(path string, calls []*Message, agents map[string]agentState
 			row.Status = "done"
 		}
 		if row.Parent != "" { // its call is in its parent's chat, not in this one
-			row.Call, row.Turn, row.At = "", "", 0
+			row.Call, row.Turn, row.At, row.CallAt = "", "", 0, 0
 			row.StartedAt = orZero(row.StartedAt, claudeLogBegan(filepath.Join(dir, "agent-"+id+".jsonl")))
 		}
 		rows = append(rows, row)
@@ -733,14 +734,14 @@ func subagentLog(path, format, id string) (string, bool) {
 // writeSubagentPage answers a page of the sub-agent ?sub= of the session logged at path, as a finished
 // conversation's plain read pages it (?before=, ?from=): its own part only, its last turn read as still
 // being written while it runs (never once the session ended).
-func writeSubagentPage(w http.ResponseWriter, r *http.Request, path, format string, ended bool) {
+func (s *Server) writeSubagentPage(w http.ResponseWriter, r *http.Request, path, format string, ended bool) {
 	if task := r.URL.Query().Get("task"); task != "" { // a background command: its own page
-		writeCommandPage(w, path, format, task)
+		s.writeCommandPage(w, path, format, task)
 		return
 	}
 	id := r.URL.Query().Get("sub")
 	var row *subagentRow
-	if rd := overviewReaderOf(path, format); rd != nil {
+	if rd := s.overviewReaderOf(path, format); rd != nil {
 		rows := rd.subagents()
 		for i := range rows {
 			if rows[i].ID == id {
@@ -754,7 +755,7 @@ func writeSubagentPage(w http.ResponseWriter, r *http.Request, path, format stri
 		return
 	}
 	from, want := queryFrom(r)
-	msgs, earlier, plan := logPage(log, format, from, queryOffset(r), want, false, !ended && row.Status == "running")
+	msgs, earlier, plan := s.logPage(log, format, from, queryOffset(r), want, false, !ended && row.Status == "running")
 	resp := map[string]any{"messages": msgs, "earlier": earlier}
 	if plan != nil {
 		resp["plan"] = plan
@@ -772,7 +773,7 @@ func (s *Server) paneSubagent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "这个 agent 没有会话记录"})
 		return
 	}
-	writeSubagentPage(w, r, tr.path, tr.format, false)
+	s.writeSubagentPage(w, r, tr.path, tr.format, false)
 }
 
 // externalSubagent: GET /api/external/{id}/subagent?sub=, the same for a session outside herdr.
@@ -782,7 +783,7 @@ func (s *Server) externalSubagent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "这个会话没有记录"})
 		return
 	}
-	writeSubagentPage(w, r, e.path, e.format, !e.Live)
+	s.writeSubagentPage(w, r, e.path, e.format, !e.Live)
 }
 
 // transcriptSubagent: GET /api/transcript/subagent?kind=&session=&cwd=&sub=, the same for a finished conversation.
@@ -793,7 +794,7 @@ func (s *Server) transcriptSubagent(w http.ResponseWriter, r *http.Request) {
 		writeHistoryErr(w, err)
 		return
 	}
-	writeSubagentPage(w, r, path, format, true)
+	s.writeSubagentPage(w, r, path, format, true)
 }
 
 // ---------------------------------------------------------------- background commands (Claude Code)
@@ -995,9 +996,9 @@ func readTaskOutput(path string) (out string, truncated, ok bool) {
 
 // writeCommandPage answers ?task= of the session logged at path: the background command, and the end of
 // its output.
-func writeCommandPage(w http.ResponseWriter, path, format, id string) {
+func (s *Server) writeCommandPage(w http.ResponseWriter, path, format, id string) {
 	var c *commandRow
-	if rd := overviewReaderOf(path, format); rd != nil {
+	if rd := s.overviewReaderOf(path, format); rd != nil {
 		c = rd.command(id)
 	}
 	if c == nil {

@@ -973,9 +973,11 @@
   function renderTurnBlock(turn, msgs, el, renderOpts) {
     const { fullTask, basePath, tlState, foldEnabled, liveCtx, cards } = renderOpts;
     const partsHtml = [];
-    const seenAnchors = new Map();
-    const allocAnchorKey = (prefix, seed) => {
-      const base = `${prefix}:${tlHash32(seed)}`;
+    const seenAnchors = new Map(), chat = isChatPage(el);
+    // A log line survives a growing reply, a folded repeat, and a different
+    // page boundary. Several items on one line are always paged together.
+    const allocAnchorKey = (prefix, seed, line) => {
+      const base = chat && line ? `${prefix}:@${line}` : `${prefix}:${tlHash32(seed)}`;
       const cnt = seenAnchors.get(base) || 0;
       seenAnchors.set(base, cnt + 1);
       return cnt === 0 ? base : `${base}-${cnt}`;
@@ -1036,17 +1038,24 @@
         const capSeed = refStep
           ? `${rawRef?.step_id || ""}|${refStep.kind || ""}|${refStep.startedAt || Number(rawRef?.started_at) || 0}|${refStep.rawName || rawRef?.name || ""}|${String(refStep.target || refStep.text || rawRef?.text || "").slice(0, 64)}`
           : segKey;
-        const capAnchor = allocAnchorKey("cap", capSeed);
-        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, (!cut && seg.work) || null, seg.lazyWork || null, tlRowPick(tlState, seg), renderOpts));
+        // In a paged chat the first step also identifies the collapsed run.
+        // Older hubs can use one block for several separate capsules.
+        const firstStep = chat && (seg.steps[0]?.msg.step_id || seg.lazyWork?.block);
+        // A thought, some prose and another tool can share one line.
+        // The thought may join the previous live run, changing the order.
+        const capLine = firstStep && seg.line ? `${seg.line}:${tlHash32(firstStep)}` : seg.line;
+        const capAnchor = allocAnchorKey("cap", firstStep || capSeed, capLine);
+        const pick = seg.lazyWork && el?._pages?.expired ? false : tlRowPick(tlState, seg);
+        partsHtml.push(renderTurnTimelineSegment(turn, built, segKey, tlState, foldEnabled, segStatus, capAnchor, !!seg.waiting, !!seg.interrupted, (!cut && seg.work) || null, seg.lazyWork || null, pick, renderOpts));
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
-        const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
+        const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`, am.line);
         const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, liveCtx, seg.item);
         partsHtml.push(askHtml.replace(/^<div /, `<div data-seg-key="ask:${askSeq++}" data-anchor-key="${esc(askAnchor)}" `));
       } else if (seg.kind === "compaction") {
         const cm = seg.item.msg;
         const compactKey = `${turn.id}:cmp:${compactSeq++}`;
-        const cmpAnchor = allocAnchorKey("cmp", `${cm.started_at || 0}|${(cm.text || "").length}|${String(cm.text || "").slice(0, 96)}`);
+        const cmpAnchor = allocAnchorKey("cmp", `${cm.started_at || 0}|${(cm.text || "").length}|${String(cm.text || "").slice(0, 96)}`, cm.line);
         const isOpen = !!el?._openCompactKeys?.has?.(compactKey);
         const label = [cm.idle ? tx("thread.compactIdle", "离开期间压缩了上下文") : tx("thread.compactContinuation", "上下文已自动压缩续接"),
           cm.pre_tokens > 0 ? tx("thread.compactFrom", "原 {n} tokens", { n: chpCompactTokens(cm.pre_tokens) }) : ""].filter(Boolean).join(" · ");
@@ -1067,15 +1076,15 @@
       } else if (seg.kind === "retry") {
         const rm = seg.item.msg;
         const rtyKey = `rty:${retrySeq++}`;
-        const rtyAnchor = allocAnchorKey("rty", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 96)}`);
+        const rtyAnchor = allocAnchorKey("rty", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 96)}`, rm.line);
         partsHtml.push(renderSystemRetryNoticeHtml(rm.text || "", ` data-seg-key="${rtyKey}" data-anchor-key="${esc(rtyAnchor)}"`));
       } else if (seg.kind === "refusal") {
         const fm = seg.item.msg;
-        partsHtml.push(renderRefusalNoticeHtml(fm.name, ` data-seg-key="rfs:${refusalSeq++}" data-anchor-key="${esc(allocAnchorKey("rfs", String(fm.started_at || 0)))}"`));
+        partsHtml.push(renderRefusalNoticeHtml(fm.name, ` data-seg-key="rfs:${refusalSeq++}" data-anchor-key="${esc(allocAnchorKey("rfs", String(fm.started_at || 0), fm.line))}"`));
       } else if (seg.kind === "api-error") {
         const em = seg.item.msg;
         const errKey = `err:${apiErrSeq++}`;
-        const errAnchor = allocAnchorKey("err", `${em.started_at || 0}|${(em.text || "").length}|${String(em.text || "").slice(0, 96)}`);
+        const errAnchor = allocAnchorKey("err", `${em.started_at || 0}|${(em.text || "").length}|${String(em.text || "").slice(0, 96)}`, em.line);
         // Its open state lives with the compactions', so a redraw keeps it.
         const errOpenKey = `${turn.id}:${errKey}`;
         // Retried only on a retry that follows in its turn, retrying only while
@@ -1091,7 +1100,7 @@
         const isInterim = seg.kind === "interim";
         const rm = seg.item.msg;
         const segKey = `rep:${proseSeq++}`;
-        const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`);
+        const repAnchor = allocAnchorKey("rep", `${rm.started_at || 0}|${(rm.text || "").length}|${String(rm.text || "").slice(0, 128)}`, rm.line);
         const output = !isInterim && (!rm.status || rm.status === "done") && renderOpts.outputMachine !== undefined && mayIncludeReplyFile(rm.text)
           ? { machine: renderOpts.outputMachine, at: Number(rm.started_at) || 0 } : null;
         // Some logs append chunks without a status. Keep an already displayed preview if the
@@ -1120,7 +1129,7 @@
     const wm = turn.wrap?.msg;
     if (wm?.name === "wrap_up" && !wrapClosed(wm) && !(renderOpts.selfChat && turn.isLastTurn && (liveCtx?.isLiveWorking || (cards?.asks && !wm.blocked)))) {
       const wrapHtml = renderTurnAsk(wm, msgs, turn.wrap.index, el, liveCtx);
-      const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`);
+      const wrapAnchor = allocAnchorKey("ask", `${wm.started_at || 0}|${wm.name || ""}|${(wm.text || "").length}|${String(wm.text || "").slice(0, 96)}`, wm.line);
       if (wrapHtml) partsHtml.push(wrapHtml.replace(/^<\w+/, `$& data-seg-key="ask:wrap" data-anchor-key="${esc(wrapAnchor)}"`));
     }
 

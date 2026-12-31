@@ -78,6 +78,7 @@ var AppJSFiles = []string{
 	"js/11d-global-pending.js",
 	"js/12-agent-view.js",
 	"js/12b-agent-chat-stream.js",
+	"js/12k-chat-pages.js",
 	"js/12c-agent-thread-render.js",
 	"js/12i-agent-graph.js",
 	"js/12d-session-card.js",
