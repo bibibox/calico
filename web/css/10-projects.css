@@ -94,7 +94,7 @@
 }
 .ps-all { width: fit-content; gap: 2px; padding: 0 8px 0 11px; color: var(--fg-3); font-size: 12px; }
 .ps-all svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.ps-kid:hover, .ps-all:hover { background: var(--st-tint); color: var(--fg); }
+.worker-link.ps-kid:hover, .ps-all:hover { background: var(--st-tint); color: var(--fg); }
 .ps-main:hover, .ps-kid:hover { text-decoration: none; }
 .ps-kid { min-height: 33px; height: auto; padding: 5px 8px 5px 10px; border-radius: 8px; }
 .ps-name small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--danger-fg); font: 12px/17px var(--sans); }
@@ -103,19 +103,21 @@
 .ps-offt .moon { margin-right: 4px; flex: none; }
 .entry :is(time, .ps-project) { max-width: 34%; font-size: 11.5px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--fg-3); }
 .entry .ps-sort { display: none; }
-.ps-kids:is(:hover,:focus-within) .ps-sort { display: block; }
+.ps-kids:is(:hover,:has(:focus-visible)) .ps-sort { display: block; }
 :is(#proj-side-tree, #proj-side-head) .entry { position: relative; }
-.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-kid {
-  background: var(--st-tint);
+@media (hover: hover) {
+  .entry:hover .ps-kid { background: var(--st-tint); }
+  .ps-kid:hover, .ps-duty:hover > .ps-kid { color: var(--fg); }
 }
-.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) :is(time,.ps-project) { display: none; }
-.entry:has(.square):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-st { margin-left: 31px; }
-.entry:has(.ps-pin):is(:hover,:focus-within,:has([aria-expanded="true"])) .ps-glyph { visibility: hidden; }
+.entry:has([aria-expanded="true"]) .ps-kid { background: var(--st-tint); }
+.entry:has(.square):is(:hover,:has(:focus-visible,[aria-expanded="true"])) :is(time,.ps-project) { display: none; }
+.entry:has(.square):is(:hover,:has(:focus-visible,[aria-expanded="true"])) .ps-st { margin-left: 31px; }
+.entry:has(.ps-pin):is(:hover,:has(:focus-visible,[aria-expanded="true"])) .ps-glyph { visibility: hidden; }
 :is(#proj-side-tree,#proj-side-head) .entry > .square { position: absolute; top: 50%; transform: translateY(-50%); right: 33px; opacity: 0; pointer-events: none; }
 :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { left: 5px; right: auto; }
 #proj-side-tree .ps-kids:not(.ps-flat) .entry > .ps-pin { left: 3px; }
 :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin[aria-pressed="true"] { color: var(--attn); }
-:is(#proj-side-tree,#proj-side-head) .entry:is(:hover,:focus-within,:has([aria-expanded="true"])) > .square { opacity: 1; pointer-events: auto; }
+:is(#proj-side-tree,#proj-side-head) .entry:is(:hover,:has(:focus-visible,[aria-expanded="true"])) > .square { opacity: 1; pointer-events: auto; }
 .ps-main .ps-name, .ps-kid:is(.is-current, .is-unread) .ps-name { font-weight: 600; }
 .ps-kid.is-unread, .ps-kid:has(.dot:is(.working, .retrying, .blocked, .error)) { color: var(--fg); }
 :is(#proj-side-tree,#proj-side-head) .ps-kid:is(.is-current, .sp-current) {
@@ -130,8 +132,10 @@
 }
 .ps-selection.ps-slide { animation: ps-slide var(--motion-select) var(--ease-out-expo); }
 .ps-selection.ps-fade { animation: ps-fade var(--motion-hover) ease-out; }
+.ps-selection.ps-deepen { animation: ps-deepen var(--motion-hover) ease-out; }
 @keyframes ps-slide { from { transform: translateY(var(--ps-y)); } }
 @keyframes ps-fade { from { opacity: 0; } }
+@keyframes ps-deepen { from { background-color: var(--st-tint); } }
 .ps-st { flex: none; display: grid; place-items: center; width: 16px; height: 18px; }
 .ps-st .dot { margin: 0; grid-area: 1 / 1; }
 .ps-st > calico-purr { display: block; grid-area: 1 / 1; --purr-motion: none; animation: ps-gather var(--motion-hover) ease-in both; }
@@ -193,7 +197,9 @@
   flex: none; display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--fg-2); cursor: pointer;
 }
-:is(#proj-side-tree,#proj-side-head) .square:hover { background: var(--st-tint-strong); color: var(--fg); }
+@media (hover: hover) {
+  :is(#proj-side-tree,#proj-side-head) .square:hover { background: var(--st-tint-strong); color: var(--fg); }
+}
 :is(#proj-side-tree,#proj-side-head) .square svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 :is(#proj-side-tree,#proj-side-head) .square.more svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
 @media (hover: hover) and (pointer: fine) {
@@ -204,7 +210,6 @@
 
 /* A countdown to 下班喵 on a tree row: 03's button over the empty status slot. */
 .ps-duty { position: relative; }
-.ps-duty:hover > .ps-kid:not(.is-current, .sp-current) { background: var(--st-tint); color: var(--fg); }
 .ps-duty > .duty { top: calc(50% - 12px); right: 6px; width: 22px; height: 24px; padding-left: 2px; }
 .ps-duty > .duty svg { width: 18px; height: 18px; stroke-width: 1.6; }
 /* By status: the owning project trails the title of live and recent rows, keeping up to 40% while the title gives way. */

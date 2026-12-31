@@ -145,6 +145,7 @@
   .ps-row .square.more { margin-right: 0; }
   .local-top { padding-right: 0; }
   .ps-quick .scope-name, .ps-main, .ps-kid { font-size: 14px; }
+  .entry:active .ps-kid { background: var(--st-tint); }
   :is(#proj-side-tree,#proj-side-head) .entry > .more { opacity: 1; pointer-events: auto; }
   :is(#proj-side-tree,#proj-side-head) .entry > .ps-pin { display: none; }
   :is(#proj-side-tree,#proj-side-head) .entry .ps-glyph { visibility: visible; }

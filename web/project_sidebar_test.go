@@ -496,6 +496,18 @@ assert(!currents().length, "the same native id on another machine stays separate
 extCur="s:codex/s2";
 projSideFollow();
 assert(kidTag(S[1]).includes("is-current") && currents().length===1, "read-only reference highlights its native row");
+motion = true;
+const marker = kidNode(S[1]).querySelector(".ps-selection");
+marker.getBoundingClientRect = () => ({ top: 0, left: 0, height: 33 });
+marker.style.setProperty = (key, value) => { marker.style[key] = value; };
+const far = { top: 170, left: 0, height: 33 };
+projSideSelect(far, marker, K(2));
+assert(marker.classList.contains("ps-deepen"), "a distant click starts at the target's hover tint");
+projSideSelect(far, marker, K(1));
+assert(marker.classList.contains("ps-fade"), "a different hovered row cannot tint a distant jump");
+projSideSelect({ ...far, top: 165 }, marker, K(2));
+assert(marker.classList.contains("ps-slide") && marker.style["--ps-y"] === "165px", "even a hovered target slides within five rows");
+motion = false;
 view="calico";location.hash="#/calico";projSideFollow();
 openMenu("f","");pick("off");
 assert(order()==="s4,s1" && pinned()==="s7" && !tree.innerHTML.includes("ps-offt"),"filter shows off duty directly");

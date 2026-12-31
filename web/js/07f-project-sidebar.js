@@ -174,7 +174,7 @@
 
   // The selection itself moves. Its current position is also the start point
   // for a second click, while the buttons stay put for hit testing.
-  function projSideSelect(from, marker) {
+  function projSideSelect(from, marker, hovered) {
     if (!marker) return;
     const to = marker.getBoundingClientRect();
     if (!to.height) return;
@@ -182,7 +182,7 @@
     if (from?.height && from.left === to.left && Math.abs(dy) <= 5 * to.height) {
       marker.style.setProperty("--ps-y", dy + "px");
       gmIn(marker, "ps-slide");
-    } else gmIn(marker, "ps-fade");
+    } else gmIn(marker, hovered && hovered === marker.parentNode.dataset.ps ? "ps-deepen" : "ps-fade");
   }
 
   // An unfiltered group has a single history disclosure. A query lists
@@ -397,9 +397,11 @@
     const mores = () => [...tree.querySelectorAll('[data-ps-a="c"]')], at = f === "c" ? mores().indexOf(a) : -1;
     const cur = projSideCur(), sig = projSideSig(cur);
     const motion = gmLive();
-    const marker = () => head.querySelector(".ps-selection") || tree.querySelector(".ps-selection");
+    const inSide = (selector) => head.querySelector(selector) || tree.querySelector(selector);
     const select = motion && sig && sig !== projSide.cur;
-    const from = select && marker()?.getBoundingClientRect();
+    const from = select && inSide(".ps-selection")?.getBoundingClientRect();
+    // The patch replaces the hovered row. Keep its tint even if the pointer leaves mid-fade.
+    const hovered = select && matchMedia("(hover: hover)").matches && inSide(".entry:hover .ps-kid")?.dataset.ps;
     // Either the request or a live frame can be the first to publish a pin.
     const land = [];
     for (const [k, el] of projSide.pinFrom) {
@@ -415,7 +417,7 @@
     projSide.cur = sig;
     projSideTreeDraw(tree, cur, motion);
     if (typeof syncSplitRow === "function") syncSplitRow();
-    if (select) projSideSelect(from, marker());
+    if (select) projSideSelect(from, inSide(".ps-selection"), hovered);
     for (const [k, rect] of land) projSideLand(head, k, rect);
     if (f && document.activeElement !== a) {
       const el = [head, tree].flatMap((box) => [...box.querySelectorAll("[data-ps-a]")]).find((x) => x.dataset.psA === f && x.dataset.ps === v)
