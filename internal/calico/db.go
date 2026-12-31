@@ -220,6 +220,10 @@ func beginWriteTx(db *sql.DB) (*sql.Tx, error) {
 }
 
 func openDB(path string) (*sql.DB, error) {
+	version, err := checkDBVersion(path)
+	if err != nil {
+		return nil, err
+	}
 	// On a brand-new database file (missing or 0 bytes), configure
 	// auto_vacuum=INCREMENTAL before DSN's journal_mode(WAL) writes page 1 so
 	// future deletions can reclaim dead pages without a full VACUUM. Existing
@@ -245,6 +249,10 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := migrateDB(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := markDBVersion(db, version); err != nil {
 		db.Close()
 		return nil, err
 	}
