@@ -21,18 +21,19 @@ const vm = require("node:vm");
 const src = fs.readFileSync(process.argv[1], "utf8"), i18n = fs.readFileSync("i18n.js", "utf8");
 const extractFn = (name) => { const i = src.indexOf("\n  function " + name + "("); assert.ok(i >= 0, name); return src.slice(i + 1, src.indexOf("\n  }\n", i) + 4); };
 const later = []; // what a timer would run
-let calm = true, arrive; // reduced motion; what a dot on its way does once there
-const page = { hidden: false, activeElement: null, createElementNS: () => ({ setAttribute() {}, remove() {}, getTotalLength: () => 3, getPointAtLength: (y) => ({ x: 0, y }),
-    animate: () => ({ finished: { then(ok) { arrive = ok; } } }) }) };
+let calm = true, arrive, sent; // reduced motion; what a fish on its way does once there; the last one
+const kept = new Map(); // what this browser keeps
+const page = { hidden: false, activeElement: null, createElementNS: () => ({ style: {}, setAttribute() {}, remove() {}, getTotalLength: () => 3, getPointAtLength: (y) => ({ x: 0, y }),
+    animate(frames) { sent = { html: this.innerHTML, way: this.style, frames }; return { finished: { then(ok) { arrive = ok; } } }; } }) };
 const ctx = vm.createContext({
   tx: (k, fb, v) => fb.replace(/\{(\w+)\}/g, (_, n) => v[n]), tlFormatDurMs: () => "8s", setText: (e, x) => { e.textContent = x; },
   firstCleanThreadLine: (x) => x.split("\n")[0].replace(/[*#]/g, "").trim(),
   esc: (x) => String(x ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";"), formatCalendarTimeCompact: () => "03:25", sessEnded: (c) => !!c.ended,
-  document: page,
+  document: page, store: { get: (k, d) => kept.get(k) ?? d, set: (k, v) => kept.set(k, v) }, sessSubOpen: () => null,
   prefersReducedMotion: () => calm, setTimeout: (fn, ms, ...a) => { later.push(() => fn(...a)); },
 });
-vm.runInContext(fs.readFileSync("js/12i-agent-graph.js", "utf8") + ["sessStandsOut", "sessSubStatus", "tlPhasePhrase"].map(extractFn).join("\n")
-  + ";globalThis.T = { forgetGraph, graphRows, graphHTML, drawGraph, sendSubNote, writeGraph, subDoing, subMail, subGist };", ctx);
+vm.runInContext(fs.readFileSync("js/12i-agent-graph.js", "utf8") + ["sessStandsOut", "sessSubStatus", "tlPhasePhrase", "hashField", "computeDualTextHash", "fnv1aFold", "djb2Fold"].map(extractFn).join("\n")
+  + ";globalThis.T = { mountGraph, forgetGraph, graphRows, graphHTML, drawGraph, readSub, sendSubNote, writeGraph, subDoing, subMail, subGist };", ctx);
 const T = ctx.T, plain = (x) => JSON.parse(JSON.stringify(x));
 const sub = (id, status, at, more = {}) => ({ id, name: "Sub " + id, type: "general-purpose", status, started_at: at, changed_at: at, ...more });
 const card = (subagents, more = {}) => { const c = { ov: { subagents, turns: [{ started_at: 0 }] }, open: {}, ...more }; T.forgetGraph(c); return c; };
@@ -78,21 +79,68 @@ const past = card([sub("a", "running", 1), sub("b", "done", 2)], { ended: true }
 assert.deepEqual(who(past), ["a b", 0, 0]);
 assert.ok(!T.graphHTML(past).html.includes("is-running") && T.graphHTML(past).html.includes('is-sub is-over" data-sub="a"'));
 
-// The lines: a branch off the maker's lane into each one's own; a tail while it runs, back into it once done, within
-// the rows it takes up with those it made; the innermost first where several join. Each way starts at the main agent.
-const lines = (c) => { const g = T.graphHTML(c), svg = g.html.match(/<svg[^]*<\/svg>/)[0]; return { svg, ways: g.ways, of: (id, cls) => svg.match(new RegExp('<path class="ag-line is-\\w+ ' + cls + '" data-of="' + id + '" pathLength="1" d="([^"]*)"'))?.[1] }; };
+// The lines: a branch off its maker's lane for each one out, a quarter of a circle into its cheek; one done is back on
+// that lane, its branch there only to be taken in. Each way starts at the main agent.
+const lines = (c) => {
+  const g = T.graphHTML(c), svg = g.html.match(/<svg[^]*?<\/svg>/)[0];
+  const of = (id, cls) => svg.match(new RegExp('<path class="ag-line is-(\\w+) ' + cls + '" data-of="' + id + '" pathLength="1" d="([^"]*)"'))?.slice(1).join(" ");
+  const cats = [...svg.matchAll(/<g class="ag-cat is-(\w+)" data-of="(\w*)" transform="translate\((\d+) (\d+)\)/g)].map((m) => m[2] + ":" + m[1] + "@" + m[3] + "," + m[4]).join(" ");
+  const stems = [...svg.matchAll(/<path class="ag-line is-(\w+)" d="([^"]*)"/g)].map((m) => m[1] + " " + m[2]);
+  const pads = [...g.html.matchAll(/data-sub="(\w+)"[^>]*? style="padding-left:(\d+)px"/g)].map((m) => m[1] + m[2]).join(" ");
+  return { svg, ways: plain([...g.ways]), of, cats, stems, pads };
+};
 const two = lines(card([sub("a", "running", 1), sub("k", "done", 2, { parent: "a" })]));
-assert.equal(two.of("a", "ag-off"), "M12 24V24C12 35 28 29 28 37");
-assert.equal(two.of("k", "ag-off"), "M28 68V68C28 79 44 73 44 81");
-assert.equal(two.of("k", "ag-join"), "M44 91V91C44 101.5 28 101.5 28 112");
-assert.ok(two.svg.includes('is-running ag-tail" d="M28 72V112"') && !two.of("a", "ag-join"), "it runs on past the one it made");
-assert.deepEqual(plain([...two.ways]), [["", "M12 14V14"], ["a", "M12 14V14V24C12 35 28 29 28 37"], ["k", "M12 14V14V24C12 35 28 29 28 37V68C28 79 44 73 44 81"]]);
+assert.equal(two.of("a", "ag-off"), "running M12 34V34a8 8 0 0 0 8 8H28");
+assert.equal(two.of("k", "ag-back"), "done M28 78V78a8 8 0 0 0 8 8H44");
+assert.equal(two.cats, "a:running@28,42 k:done@28,86 :main@12,14");
+assert.deepEqual(two.stems, ["main M12 14V34", "running M28 42V86"], "each line as far as the last on it");
+assert.deepEqual(two.ways, [["", "M12 14V14"], ["a", "M12 14V14V34a8 8 0 0 0 8 8H28"], ["k", "M12 14V14V34a8 8 0 0 0 8 8H28V86"]]);
+assert.equal(two.pads, "a42 k42", "the words after the head");
+// One done waits on its branch for what it made; back, what it made hangs off it still, to show whose it is.
+const wait = lines(card([sub("a", "done", 1), sub("k", "done", 2, { parent: "a" }), sub("g", "running", 3, { parent: "k" })]));
+assert.equal(wait.cats, "a:done@28,42 k:done@44,86 g:running@60,130 :main@12,14");
 const both = lines(card([sub("a", "done", 1), sub("k", "done", 2, { parent: "a" })]));
-assert.deepEqual([both.of("k", "ag-join"), both.of("a", "ag-join")], ["M44 91V91C44 96.25 28 96.25 28 101.5", "M28 68V101.5C28 106.75 12 106.75 12 112"]);
-const bad = lines(card([sub("a", "error", 1), sub("b", "stopped", 2)]));
-assert.ok(bad.svg.includes("ag-x") && bad.svg.includes("<rect") && !bad.svg.includes("ag-join") && !bad.svg.includes("ag-tail"));
-const lost = lines(card([sub("a", "error", 1), sub("k", "done", 2, { parent: "a" })]));
-assert.ok(lost.of("k", "ag-join").endsWith(" 28 112") && lost.svg.includes('<path class="ag-line is-error" d="M28 47V112"/>'), "one that failed goes on till what it made is back");
+assert.equal(both.cats, "a:done@12,42 k:done@28,86 :main@12,14");
+assert.deepEqual([both.stems, both.pads], [["main M12 14V42", "done M12 42V78"], "a26 k42"]);
+// So it does for one that is folded.
+const far = card([sub("a", "done", 1), ...abc.slice(1).map((id, i) => sub(id, "running", i + 2)), sub("z", "running", 9, { parent: "a" })]);
+assert.ok(!who(far)[0].includes("z") && lines(far).cats.startsWith("a:done@28,42 "));
+// One that failed or was stopped, or whose end is not told, stays out.
+const bad = lines(card([sub("a", "error", 1), sub("b", "stopped", 2), sub("c", "running", 3)], { ended: true }));
+assert.equal(bad.cats, "a:error@28,42 b:stopped@28,86 c:stopped@28,130 :main@12,14");
+assert.ok(bad.svg.match(/ag-rim/g).length === 2 && !bad.svg.includes("ag-back"));
+// Those running folded: the main agent's line goes down to their row, which goes on from there by itself.
+assert.equal(lines(card(abc.map((id, i) => sub(id, "running", i + 1)))).stems[0], "main M12 14V204");
+assert.match(T.graphHTML(card(abc.map((id, i) => sub(id, "running", i + 1)))).html, /<li class="ag-fold is-live"><svg aria-hidden="true"><path class="ag-line" d="M12 0V6"\/><path class="ag-line is-running" d="M12 6V6a8 8 0 0 0 8 8H28"\/>/);
+
+// An answer that came since my last message leaves a fish till I open it; one folded away, before how many are.
+{
+  kept.clear();
+  const fish = (c) => { const h = T.graphHTML(c).html; return [[...h.matchAll(/ is-fresh" data-sub="(\w+)"[^]*?<svg class="ag-fish"/g)].map((m) => m[1]).join(), /data-fold="over"[^]*?<\/button>/.exec(h)?.[0].includes("ag-fish")]; };
+  const c = card([sub("a", "done", 5, { answer: "x" }), sub("b", "done", 9, { answer: "y" }), sub("c", "done", 9), sub("d", "running", 9)]);
+  assert.deepEqual(fish(c), ["a,b", undefined], "none for one that answered nothing, or runs");
+  c.ov.turns = [{ started_at: 1 }, { started_at: 6 }];
+  assert.deepEqual(fish(c), ["b", undefined]);
+  assert.deepEqual([T.readSub(c.ov.subagents[1]), T.readSub(c.ov.subagents[1]), T.readSub(c.ov.subagents[3])], [true, false, false]);
+  assert.deepEqual(fish(c), ["", undefined]);
+  c.ov.subagents[1] = sub("b", "done", 12, { answer: "y" });
+  assert.deepEqual(fish(c), ["", undefined], "when it ended told anew: the same answer");
+  c.ov.subagents[1] = sub("b", "done", 12, { answer: "z" });
+  assert.deepEqual(fish(c), ["b", undefined], "resumed and done again: another answer");
+  c.ended = true;
+  assert.deepEqual(fish(c), ["", false]);
+  const many = card(abc.map((id, i) => sub(id, "done", i + 1, { answer: id })));
+  assert.deepEqual(fish(many), ["f", true]);
+  for (const s of many.ov.subagents.slice(0, 5)) T.readSub(s);
+  assert.deepEqual(fish(many), ["f", false]);
+  for (let i = 0; i < 250; i++) T.readSub(sub("x" + i, "done", i));
+  assert.equal(kept.get("subsRead").length, 200);
+  for (const odd of [5, null, { a: 1 }]) {
+    kept.set("subsRead", odd);
+    assert.ok(fish(many)[0] === "f" && T.readSub(many.ov.subagents[5]) && fish(many)[0] === "", "whatever is kept there");
+  }
+  kept.clear();
+}
 
 // The rows: names and all else escaped, the answer whole in the tip.
 const one = T.graphHTML(card([sub('a"<', "done", 1, { name: "<b>", answer: "**结论**\n<没有问题>" })])).html;
@@ -164,13 +212,14 @@ assert.deepEqual(plain(T.subMail(burst).map((n) => n.id || n.text)), ["c", "n", 
   const list = { scrollTop: 0, scrollHeight: 500, clientHeight: 100 }, box = { drawn: 0, hidden: true, parts: [], rows: [], mail: [], contains: (x) => !!x, getClientRects: () => [1],
     get innerHTML() { return this.html; }, set innerHTML(x) {
       this.html = x; this.drawn++; list.scrollTop = 0; this.mail = [];
-      this.parts = [...x.matchAll(/<path class="([^"]*)" data-of="([^"]*)"/g)].map((m) => ({ dataset: { of: m[2] }, matches: (q) => m[1].includes(q.slice(1)), classList: { toggle(k, on) { this.on = on; } } }));
+      this.parts = [...x.matchAll(/<(?:path|g|button) [^>]*?class="([^"]*)"[^>]*? data-of="([^"]*)"/g)].map((m) => ({ dataset: { of: m[2] }, cls: m[1].split(" "), matches(q) { return q.split(", ").some((o) => o.split(".").slice(1).every((k) => this.cls.includes(k))); },
+        style: { setProperty(k, v) { this[k] = v; } }, classList: { toggle(k, on) { this[k] = on; }, add(k) { this[k] = true; } } }));
       this.rows = [...x.matchAll(/data-sub="([^"]*)"/g)].map((m) => ({ dataset: { sub: m[1] }, line: { classList: { toggle() {} } }, time: { dataset: {} }, querySelector(q) { return q === "time" ? this.time : this.line; } }));
     },
     querySelector(q) { return !this.html ? null : q === ".sc-list" ? list : { append: (...x) => { this.mail.push(...x); } }; },
-    querySelectorAll(q) { return q === "[data-sub]" ? this.rows : q === "[data-of]" ? this.parts : q === ".ag-mail" ? this.mail
+    querySelectorAll(q) { return q === "[data-sub]" ? this.rows : q === "[data-of]" ? this.parts : q === ".ag-cat" ? this.parts.filter((p) => p.cls.includes("ag-cat")) : q === ".ag-mail" ? this.mail
       : q === "button" ? this.rows.map((r) => ({ dataset: r.dataset, focus() { box.focused = r.dataset.sub; } })) : []; } };
-  const fresh = () => box.parts.filter((p) => p.classList.on).map((p) => p.dataset.of).join(), said = (id) => box.rows.find((r) => r.dataset.sub === id).line.textContent;
+  const moves = (k) => box.parts.filter((p) => p.classList[k] && (k === "is-new" || !p.cls.includes("ag-line"))).map((p) => p.dataset.of + ":" + p.cls.find((c) => /^ag-(off|back|cat|row)$/.test(c)) + (k === "is-moved" ? p.style["--dx"] : "")).join(), fresh = () => moves("is-new"), said = (id) => box.rows.find((r) => r.dataset.sub === id).line.textContent;
   // Drawn before the log is read, or found: what it turns out to have is old.
   for (const before of [null, { turns: [] }]) {
     const past = card([], { graph: box, root: {}, ov: before });
@@ -185,7 +234,7 @@ assert.deepEqual(plain(T.subMail(burst).map((n) => n.id || n.text)), ["c", "n", 
   assert.ok(box.hidden && fresh() === "");
   live.ov = { subagents: [sub("a", "running", at)], notes: [] };
   T.drawGraph(live);
-  assert.ok(!box.hidden && fresh() === "a" && list.scrollTop === 500, "made since: it branches off");
+  assert.ok(!box.hidden && fresh() === "a:ag-off,a:ag-cat,a:ag-row" && moves("is-moved") === "" && list.scrollTop === 500, "made since: it branches off");
   const n = box.drawn;
   live.ov = { subagents: [sub("a", "running", at, { doing: { category: "read", what: "b.go" } })], notes: [] };
   T.drawGraph(live);
@@ -193,18 +242,23 @@ assert.deepEqual(plain(T.subMail(burst).map((n) => n.id || n.text)), ["c", "n", 
   list.scrollTop = 150;
   live.ov = { subagents: [sub("a", "done", at, { answer: "fine" })], notes: [] };
   T.drawGraph(live);
-  assert.ok(box.drawn === n + 1 && fresh() === "a" && list.scrollTop === 150, "scrolled up, it stays there");
+  assert.ok(box.drawn === n + 1 && fresh() === "a:ag-back" && moves("is-moved") === "a:ag-cat16px,a:ag-row16px" && list.scrollTop === 150, "back on the line; scrolled up, it stays there");
   // Its answer is on its way: told here, and to no other chat's.
   assert.equal(later.length, 1);
   later.shift()();
   assert.equal(said(""), "Sub a：fine");
+  assert.ok(box.parts.find((p) => p.cls.includes("is-main")).classList["is-fed"], "the one that got it");
   later.shift()();
   assert.equal(said(""), "完成");
   const old = live.subSays;
   T.sendSubNote(live, { from: "a", to: "", text: "late" }, old);
   assert.equal(said(""), "Sub a：late");
-  calm = false; // one on its way as I leave for another chat is told in neither
-  T.sendSubNote(live, { from: "a", to: "", text: "on its way" }, old);
+  calm = false; // a fish; a tin for one whose text is sealed. Its size is no part of where it is (the scale property would be)
+  T.sendSubNote(live, { from: "a", to: "", text: "" }, old);
+  assert.ok(sent.html.includes("ag-tin") && sent.way.offsetRotate === "0deg");
+  T.sendSubNote(live, { from: "a", to: "", text: "on its way" }, old); // as I leave for another chat: told in neither
+  assert.ok(!sent.html.includes("ag-tin") && sent.way.offsetRotate === "auto" && /^path\("M0\.0 [\d.]+L/.test(sent.way.offsetPath));
+  assert.deepEqual(plain(sent.frames.map((f) => [f.offsetDistance, f.transform, "scale" in f])), [["0%", "scale(0.3)", false], ["14%", "scale(1)", false], ["88%", "scale(1)", false], ["100%", "scale(0.3)", false]]);
   T.forgetGraph(live);
   arrive();
   assert.ok(live.subSays.size === 0 && old.get("") === "Sub a：late");
@@ -220,12 +274,46 @@ assert.deepEqual(plain(T.subMail(burst).map((n) => n.id || n.text)), ["c", "n", 
   list.scrollTop = 400; live.open.live = true;
   T.drawGraph(live, true);
   assert.equal(list.scrollTop, 400);
-  // Drawn anew, the row I am on keeps the focus, and a dot on its way goes on.
+  // Drawn anew, the row I am on keeps the focus, and a fish on its way goes on.
   page.activeElement = { dataset: { sub: "b" } }; calm = false; box.mail = [];
   T.sendSubNote(live, { from: "a", to: "", text: "x" }, live.subSays);
   live.ov.subagents = live.ov.subagents.slice(0, 3);
   T.drawGraph(live);
   assert.deepEqual([box.focused, box.mail.length], ["b", 1]);
+  // One that fails shivers; one done while its process is open beside the chat is read.
+  live.ov.subagents = [sub("a", "error", at), sub("b", "running", at), sub("c", "running", at)];
+  T.drawGraph(live);
+  assert.equal(fresh(), "a:ag-cat");
+  ctx.sessSubOpen = (c) => c === live && { id: "b" };
+  live.ov.subagents = [sub("a", "error", at), sub("b", "done", at, { answer: "x" }), sub("c", "done", at, { answer: "y" })];
+  T.drawGraph(live);
+  assert.ok(kept.get("subsRead").length === 1 && kept.get("subsRead")[0].startsWith("b:"));
+  // One done waits for what it made, then both walk back; folding moves none.
+  live.ov.subagents = [sub("a", "done", at), sub("k", "running", at, { parent: "a" })];
+  T.drawGraph(live);
+  live.ov.subagents = [sub("a", "done", at), sub("k", "done", at, { parent: "a" })];
+  T.drawGraph(live);
+  assert.equal(moves("is-moved"), "a:ag-cat16px,k:ag-cat16px,a:ag-row16px,k:ag-row16px");
+  live.ov.subagents = [...live.ov.subagents, sub("n", "running", at)];
+  T.drawGraph(live);
+  assert.ok(moves("is-moved") === "" && fresh() === "n:ag-off,n:ag-cat,n:ag-row", "those back already stay as they are");
+  live.ov.subagents = [sub("a", "running", at), sub("k", "done", at, { parent: "a" })];
+  T.drawGraph(live, true);
+  assert.equal(moves("is-moved"), "");
+  // Nor does anything while I am not there to see it.
+  page.hidden = true; later.length = 0;
+  live.ov.subagents = [sub("a", "done", at, { answer: "x" }), sub("k", "done", at, { parent: "a" }), sub("n", "running", at)];
+  T.drawGraph(live);
+  assert.ok(moves("is-moved") === "" && fresh() === "" && !later.length);
+  page.hidden = false;
+  // What started a motion is taken off once it ends: it does not start again as the rail comes back.
+  const on = {}, gone = [];
+  T.mountGraph({ rail: { querySelector: () => ({ addEventListener: (k, fn) => { on[k] = fn; } }) } });
+  const ends = (animationName) => on.animationend({ animationName, target: { closest: (q) => q === ".is-new, .is-moved, .is-fed" && { classList: { remove: (...k) => gone.push(...k) } } } });
+  ends("ag-say");
+  assert.deepEqual(gone, [], "a word that came in meanwhile");
+  ends("ag-slide");
+  assert.deepEqual(gone, ["is-new", "is-moved", "is-fed"]);
 }
 
 for (const k of new Set(src.match(/"subs\.\w+"/g))) assert.equal(i18n.split(k + ":").length - 1, 2, k + " in zh and en");

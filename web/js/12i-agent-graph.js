@@ -1,8 +1,10 @@
-  // ───────────────────────────── a personal chat's sub-agents, as branches
-  // In a card of their own under the one beside the chat (12d), drawn as commits are: the main agent's line runs down the
-  // left, each sub-agent is a branch off its maker's, and joins it again once done. Its row says what it is doing, else
-  // what it answered; a message between two of them is a dot along the lines. A click opens one's process.
-  const GRAPH_LANES = [12, 28, 44, 60], GRAPH_ROW = 44, GRAPH_BAR = 28; // the lines' x, a sub-agent's height, any other row's
+  // ───────────────────────────── a personal chat's sub-agents, as cats on branches
+  // In a card of their own under the one beside the chat (12d): the main agent's line runs down the left, each sub-agent
+  // out at work is a cat's head on a branch off its maker's; done, it is back on that line, asleep. Its row says what it
+  // is doing, else what it answered; a message between two of them is a fish along the lines, and so is an answer I have
+  // not read yet, before it. A click opens one's process.
+  const GRAPH_LANES = [12, 28, 44, 60], GRAPH_TURN = 8; // the lines' x, and how far before a head its branch turns off: into its cheek
+  const GRAPH_ROW = 44, GRAPH_BAR = 28; // a sub-agent's height, any other row's
   const GRAPH_LIVE = 4, GRAPH_OVER = 3; // how many running, and how many over, show before the rest fold
 
   function mountGraph(card) {
@@ -15,11 +17,14 @@
         drawGraph(card, true);
       } else if (b) openSessSub(card, b.dataset.sub);
     });
+    box?.addEventListener("animationend", (e) => { // else again each time the rail comes back; a word coming in ends none of them
+      if (e.animationName !== "ag-say") e.target.closest?.(".is-new, .is-moved, .is-fed")?.classList.remove("is-new", "is-moved", "is-fed");
+    });
   }
   // Another log's: the lines drawn, the messages seen, how each stood and what they last said.
   function forgetGraph(card) {
     card.graphHTML = "";
-    card.graphWays = card.subNotes = card.subWas = null;
+    card.graphWays = card.graphAt = card.subNotes = card.subWas = null;
     card.subSays = new Map();
   }
 
@@ -53,54 +58,90 @@
     };
     put("", 0, "");
     const hid = { live: live.filter((s) => !shown.has(s)).length, over: over.filter((s) => !shown.has(s)).length };
-    return { rows, folds, hid };
+    const awaits = new Set(); // those with one they made, or theirs, still running, shown or not
+    for (const s of live) for (let p = s.parent; p && !awaits.has(p); p = byId.get(p)?.parent) awaits.add(p);
+    return { rows, folds, hid, awaits };
   }
-  // The lines of rows, each with its y, and the way from the main agent to each: a path's d.
-  function graphLines(rows, stands, h) {
-    const [L0] = GRAPH_LANES, lines = [], dots = [`<circle class="ag-dot is-main" cx="${L0}" cy="14" r="4.5"/>`], ways = new Map([["", `M${L0} 14V14`]]);
-    rows.forEach((r, i) => { // the last of those it made, and theirs
-      let j = i;
-      while (rows[j + 1]?.d > r.d) j++;
-      r.end = rows[j];
-    });
-    const joins = (r) => { // where it starts back and where it is there: of several that join where the same row ends, the innermost first
-      const at = rows.filter((x) => x.end === r.end && stands(x.s) === "done").reverse(), one = 21 / at.length, top = r.end.y + 19 + one * at.indexOf(r);
-      return [top, top + one];
-    };
-    rows.forEach((r) => {
-      const { s, y, d, end } = r, P = GRAPH_LANES[d], X = GRAPH_LANES[d + 1], N = y + 14, st = stands(s), cls = `ag-line is-${esc(st)}`, of = `data-of="${esc(s.id)}"`;
-      const kid = rows.findLast((x) => x.of === s.id), from = kid ? kid.y - 4 : N + 5, branch = `V${y - 4}C${P} ${y + 7} ${X} ${y + 1} ${X} ${N - 5}`;
-      ways.set(s.id, ways.get(r.of) + branch);
-      lines.push(`<path class="${cls} ag-off" ${of} pathLength="1" d="M${P} ${y - 4}${branch}"/>`);
-      const on = kid && !["running", "done"].includes(st) && stands(kid.s) === "done" ? joins(kid)[1] : from; // one that failed goes on till what it made is back
-      if (kid) lines.push(`<path class="${cls}" d="M${X} ${N + 5}V${on}"/>`);
-      if (st === "running") lines.push(`<path class="${cls} ag-tail" d="M${X} ${from + 4}V${end.y + 40}"/>`);
-      else if (st === "done") {
-        const [top, back] = joins(r), mid = (top + back) / 2;
-        lines.push(`<path class="${cls} ag-join" ${of} pathLength="1" d="M${X} ${from}V${top}C${X} ${mid} ${P} ${mid} ${P} ${back}"/>`);
-      }
-      dots.push(st === "error" ? `<path class="ag-x" d="M${X - 3.5} ${N - 3.5}l7 7m0-7-7 7"/>` : st === "stopped" ? `<rect class="ag-dot" x="${X - 3.8}" y="${N - 3.8}" width="7.6" height="7.6" rx="1.5"/>`
-        : `<circle class="ag-dot is-${esc(st)}" cx="${X}" cy="${N}" r="4"/>`);
-    });
-    lines.unshift(`<path class="ag-line is-main" d="M${L0} 14V${h}"/>`);
-    return { svg: `<svg aria-hidden="true">${lines.join("")}${dots.join("")}</svg>`, ways };
+  // A head by how one stands: eyes open at work, shut once done, its ears aside when it failed, an outline when stopped.
+  const CAT_EARS = ["M-6.5 1-6.2-6.4-1.3-3.7Z", "M6.5 1 6.2-6.4 1.3-3.7Z"], CAT_EARS_BAD = ["M-6.7 1-8.5-5-2.1-4.2Z", "M6.7 1 8.5-5 2.1-4.2Z"];
+  const CAT_LIDS = {
+    done: "M-4.7.7q1.5 1.6 3 0M1.7.7q1.5 1.6 3 0", error: "M-4.6-.8l2.4 1.8-2.4 1.8M4.6-.8 2.2 1l2.4 1.8", stopped: "M-4.6 1.1h2.6M2 1.1h2.6",
+  };
+  const CAT_FISH = '<path d="M10.5 16 3.6 10.2C5.3 14 5.3 18 3.6 21.8ZM28 16C23.5 8.6 14.5 8.4 9.6 16c4.9 7.6 13.9 7.4 18.4 0Z"/><circle cx="22.4" cy="14.4" r="1.7"/>'; // the send button's (05e)
+  // One whose text is sealed: a tin.
+  const CAT_TIN = '<path class="ag-tin" d="M-7-3.8v7.2C-7 5-3.9 6 0 6s7-1 7-2.6v-7.2Z"/><path d="M-7-1.6v4C-7 4-3.9 5 0 5s7-1 7-2.6v-4C7 0 3.9 1 0 1S-7 0-7-1.6Z"/><ellipse class="ag-lid" cy="-3.8" rx="7" ry="2.3"/>';
+  // id: whose, "" the main agent; none for those of a fold.
+  function graphCat(st, x, y, id, k = 1) {
+    if (st === "over") st = "stopped"; // never finished on a log that has ended: how it ended is not told
+    const [l, r] = st === "error" ? CAT_EARS_BAD : CAT_EARS;
+    return `<g class="ag-cat is-${esc(st)}"${id === undefined ? "" : ` data-of="${esc(id)}"`} transform="translate(${x} ${y}) scale(${k})"><g>`
+      + (st === "stopped" ? '<path class="ag-rim" d="M-6.7 1-6.3-6.4-2.3-4.3Q0-4.9 2.3-4.3L6.3-6.4 6.7 1A6.7 5.6 0 0 1-6.7 1Z"/>'
+        : `<path class="ag-ear" d="${l}"/><path class="ag-ear" d="${r}"/><ellipse class="ag-face" cy="1" rx="6.7" ry="5.6"/>`)
+      + (CAT_LIDS[st] ? `<path class="ag-lids" d="${CAT_LIDS[st]}"/>` : '<path class="ag-eyes" d="M-3.1 0v1.7M3.1 0v1.7"/>') + "</g></g>";
+  }
+  // Down a line and off it, a quarter of a circle, to the head at x, y.
+  const graphTurn = (x, y) => `V${y - GRAPH_TURN}a${GRAPH_TURN} ${GRAPH_TURN} 0 0 0 ${GRAPH_TURN} ${GRAPH_TURN}H${x}`;
+  // The lines of rows, each with its y, and the way from the main agent to each: a path's d. The main agent's goes down
+  // to h, else to the last off it. One done stays out on its branch while one it made still runs, or when its maker is
+  // back too, to show whose it is.
+  function graphLines(rows, stands, awaits, h) {
+    const top = { lane: 0, last: 14 }, at = new Map([["", top]]), ways = new Map([["", `M${GRAPH_LANES[0]} 14V14`]]);
+    const path = (st, d, more = '"') => `<path class="ag-line is-${esc(st)}${more} d="${d}"/>`;
+    let branches = "", cats = "";
+    for (const r of rows) {
+      const up = at.get(r.of), id = r.s.id, st = stands(r.s), P = GRAPH_LANES[up.lane], N = r.y + 14, off = (kind) => ` ${kind}" data-of="${esc(id)}" pathLength="1"`;
+      r.home = st === "done" && !up.home && !awaits.has(id);
+      r.lane = up.lane + (r.home ? 0 : 1);
+      const X = GRAPH_LANES[r.lane];
+      up.last = r.home ? N : N - GRAPH_TURN; // how far its maker's line goes
+      at.set(id, r);
+      ways.set(id, ways.get(r.of) + (r.home ? `V${N}` : graphTurn(X, N)));
+      branches += r.home ? path(st, `M${P} ${N - GRAPH_TURN}${graphTurn(P + 16, N)}`, off("ag-back")) : path(st, `M${P} ${N - GRAPH_TURN}${graphTurn(X, N)}`, off("ag-off"));
+      cats += graphCat(st, X, N, id);
+    }
+    const stems = rows.filter((r) => r.last).reverse().map((r) => path(stands(r.s), `M${GRAPH_LANES[r.lane]} ${r.y + 14}V${r.last}`)); // a maker's over those of the ones it made
+    return { ways, svg: `<svg aria-hidden="true">${path("main", `M${GRAPH_LANES[0]} 14V${h || top.last}`)}${stems.join("")}${branches}${cats}${graphCat("main", GRAPH_LANES[0], 14, "", 1.06)}</svg>` };
   }
   function graphHTML(card) {
-    const { rows, folds, hid } = graphRows(card), stands = (s) => subStands(card, s), pad = (d) => `style="padding-left:${GRAPH_LANES[d + 1] + 12}px"`;
+    const { rows, folds, hid, awaits } = graphRows(card), stands = (s) => subStands(card, s), pad = (x) => `style="padding-left:${x}px"`, [L0, L1] = GRAPH_LANES;
+    const read = subsRead(), fresh = new Set(card.ov.subagents.filter((s) => subFresh(card, s, read)).map((s) => s.id));
+    const fish = `<svg class="ag-fish" viewBox="2.6 8 26.4 16" role="img" aria-label="${esc(tx("subs.fresh", "还没看过"))}">${CAT_FISH}</svg>`;
     let y = GRAPH_BAR + (folds.over ? GRAPH_BAR : 0);
     for (const r of rows) { r.y = y; y += GRAPH_ROW; }
-    const { svg, ways } = graphLines(rows, stands, folds.live ? y + 14 : y - 4);
-    const fold = (what, more, less) => (!folds[what] ? "" : `<li class="ag-fold is-${what}"><button type="button" class="ag-row" data-fold="${what}" aria-expanded="${!hid[what]}" ${pad(0)}><i aria-hidden="true"></i>`
-      + `<span class="ag-name">${esc(hid[what] ? more(hid[what]) : less)}${hid[what] ? '<span aria-hidden="true"> ›</span>' : ""}</span></button></li>`);
-    const row = ({ s, d }) => {
+    const { svg, ways } = graphLines(rows, stands, awaits, folds.live && y);
+    // Two small heads for those folded, over a piece of the lines of its own: this row stays in reach as the rest scrolls by.
+    const fold = (what, st, x, line, more, less) => (!folds[what] ? "" : `<li class="ag-fold is-${what}"><svg aria-hidden="true">${line}${graphCat(st, x - 5, 14, undefined, 0.56)}${graphCat(st, x + 5, 14, undefined, 0.56)}</svg>`
+      + `<button type="button" class="ag-row" data-fold="${what}" aria-expanded="${!hid[what]}" ${pad(x + 15)}>`
+      + `<span class="ag-name">${esc(hid[what] ? more(hid[what]) : less)}${hid[what] ? '<span aria-hidden="true"> ›</span>' : ""}</span>${what === "over" && [...fresh].some((id) => !rows.some((r) => r.s.id === id)) ? fish : ""}</button></li>`);
+    const row = ({ s, lane }) => {
       const says = [sessSubStatus(s.status, sessEnded(card)), s.type !== s.name && s.type, s.background && tx("sess.subBackground", "后台")].filter(Boolean).join(" · ");
-      const tip = [subName(s), says, s.status === "done" && s.answer].filter(Boolean).join("\n");
-      return `<li><button type="button" class="ag-row is-sub is-${esc(stands(s))}" data-sub="${esc(s.id)}" title="${esc(tip)}" ${pad(d)}>`
-        + `<span class="ag-top"><span class="ag-name">${esc(subName(s))}</span><time></time></span><span class="ag-says"></span></button></li>`;
+      const tip = [subName(s), says, s.status === "done" && s.answer].filter(Boolean).join("\n"), line = '<span class="ag-says"></span>';
+      return `<li><button type="button" class="ag-row is-sub is-${esc(stands(s))}${fresh.has(s.id) ? " is-fresh" : ""}" data-sub="${esc(s.id)}" title="${esc(tip)}" ${pad(GRAPH_LANES[lane] + 14)} data-of="${esc(s.id)}">`
+        + `<span class="ag-top"><span class="ag-name">${esc(subName(s))}</span><time></time></span>${fresh.has(s.id) ? `<span class="ag-top">${fish}${line}</span>` : line}</button></li>`;
     };
-    return { ways, html: `<h3 class="sc-title"><span>${esc(tx("sess.subs", "子 agent"))}</span><span>${card.ov.subagents.length}</span></h3><div class="sc-list">${svg}<ol>`
+    return { ways, lanes: new Map(rows.map((r) => [r.s.id, GRAPH_LANES[r.lane]])), html: `<h3 class="sc-title"><span>${esc(tx("sess.subs", "子 agent"))}</span><span>${card.ov.subagents.length}</span></h3><div class="sc-list">${svg}<ol>`
       + `<li class="ag-row" data-sub=""><span class="ag-name">${esc(tx("subs.main", "主 agent"))}</span><span class="ag-says"></span></li>`
-      + fold("over", (n) => tx("subs.older", "更早的 {n} 个已结束", { n }), tx("subs.lessOver", "收起已结束的")) + rows.map(row).join("") + fold("live", (n) => tx("subs.more", "还有 {n} 个在忙", { n }), tx("common.collapse", "收起")) + "</ol></div>" };
+      + fold("over", "done", L0, `<path class="ag-line" d="M${L0} 0V${GRAPH_BAR}"/>`, (n) => tx("subs.older", "更早的 {n} 个已结束", { n }), tx("subs.lessOver", "收起已结束的")) + rows.map(row).join("")
+      + fold("live", "running", L1, `<path class="ag-line" d="M${L0} 0V6"/><path class="ag-line is-running" d="M${L0} 6${graphTurn(L1, 14)}"/>`, (n) => tx("subs.more", "还有 {n} 个在忙", { n }), tx("common.collapse", "收起")) + "</ol></div>" };
+  }
+
+  // Its answer came since my last message, and I have not opened it. On a log that has ended none is.
+  // Known by what it answered, as far as the hub tells it: when it ended may be told anew. One resumed that says the very
+  // same again stays read.
+  const subReadKey = (s) => s.id + ":" + hashField(s.answer);
+  function subsRead() {
+    const v = store.get("subsRead", []);
+    return Array.isArray(v) ? v : [];
+  }
+  function subFresh(card, s, read) {
+    return s.status === "done" && !!s.answer && !sessEnded(card) && (s.changed_at || 0) >= (card.ov.turns?.at(-1)?.started_at || 0) && !read.includes(subReadKey(s));
+  }
+  // ponytail: kept in this browser alone, the last 200; on the hub if another device is to know too
+  function readSub(s) {
+    const read = subsRead(), k = subReadKey(s);
+    if (s.status !== "done" || read.includes(k)) return false;
+    store.set("subsRead", [...read, k].slice(-200));
+    return true;
   }
 
   // Draws them as the hub last told of them: with the same ones standing the same, only what each says is written anew.
@@ -115,27 +156,29 @@
       if (card.ov?.v && !card.ov.subagents?.length) { card.subWas ||= new Map(); card.subNotes ||= new Set(); } // a log with none: the first to come is new
       return;
     }
+    const open = sessSubOpen(card);
+    if (open) card.ov.subagents.filter((s) => s.id === open.id).forEach(readSub); // done while its process is open beside the chat
     const was = card.subWas, notes = subMail(card), seen = !document.hidden && box.getClientRects().length > 0;
-    const { html, ways } = graphHTML(card);
+    const { html, ways, lanes } = graphHTML(card), from = !folded && seen && card.graphAt; // each one's lane, as last drawn
+    card.graphAt = lanes;
     if (html !== card.graphHTML) {
-      const old = box.querySelector(".sc-list"), at = old?.scrollTop || 0, toEnd = !folded && (!old || old.scrollHeight - old.clientHeight - at < 4);
+      const old = box.querySelector(".sc-list"), top = old?.scrollTop || 0, toEnd = !folded && (!old || old.scrollHeight - old.clientHeight - top < 4);
       const f = box.contains(document.activeElement) ? { ...document.activeElement.dataset } : null, sent = box.querySelectorAll(".ag-mail"); // on their way: they go on
       card.graphWays = ways;
       box.innerHTML = card.graphHTML = html;
       const list = box.querySelector(".sc-list");
       box.querySelector("svg").append(...sent);
-      list.scrollTop = toEnd ? list.scrollHeight : at;
+      list.scrollTop = toEnd ? list.scrollHeight : top;
       if (f) [...box.querySelectorAll("button")].find((b) => (f.fold ? b.dataset.fold === f.fold : b.dataset.sub === f.sub))?.focus({ preventScroll: true });
-      if (was && seen) { // one just made branches off, one just done joins
-        const now = new Map(card.ov.subagents.map((s) => [s.id, s.status]));
-        for (const p of box.querySelectorAll("[data-of]")) {
-          const id = p.dataset.of;
-          p.classList.toggle("is-new", p.matches(".ag-off") ? !was.has(id) : was.get(id) === "running" && now.get(id) === "done");
-        }
+      for (const p of was && seen ? box.querySelectorAll("[data-of]") : []) { // one just made branches off, one that failed shivers, and one in another lane, as when done, walks there
+        const id = p.dataset.of, dx = from && from.has(id) ? from.get(id) - lanes.get(id) : 0;
+        p.classList.toggle("is-new", p.matches(".ag-back") ? dx > 0 : p.matches(".ag-cat.is-error") ? was.get(id) === "running" : !!id && !was.has(id));
+        p.classList.toggle("is-moved", !!dx);
+        p.style.setProperty("--dx", dx + "px");
       }
     }
     writeGraph(card);
-    if (seen) notes.forEach((n, i) => setTimeout(sendSubNote, i * 700 + (n.done ? 500 : 0), card, n, card.subSays)); // one done joins first
+    if (seen) notes.forEach((n, i) => setTimeout(sendSubNote, i * 700 + (n.done ? 500 : 0), card, n, card.subSays)); // one done is back first
   }
 
   const subName = (s) => s?.name || s?.type || s?.id || "";
@@ -178,7 +221,7 @@
     }
   }
 
-  // ── a message between two of them: a dot along the lines, then what it says under the one that got it
+  // ── a message between two of them: a fish along the lines, then what it says under the one that got it
   const SUB_NEWS_MS = 120000;
   // Those new since the last read, the answers of those done since among them, and new indeed: one resumed has its log
   // read anew, and I may have been away; an answer sent as a message is told once. At a log's first read all it has are old.
@@ -215,6 +258,7 @@
       if (said !== card.subSays || !card.ov?.subagents) return;
       said.set(to, says);
       writeGraph(card);
+      [...card.graph.querySelectorAll(".ag-cat")].find((c) => c.dataset.of === to)?.classList.add("is-fed");
       setTimeout(() => {
         if (said.get(to) !== says) return;
         said.delete(to);
@@ -223,9 +267,13 @@
     };
     const a = card.graphWays.get(from), b = card.graphWays.get(to), svg = card.graph.querySelector("svg");
     if (!a || !b || !svg || prefersReducedMotion()) return land(); // one of them folded: no line to it
-    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    dot.setAttribute("r", "4");
-    dot.setAttribute("class", "ag-mail");
-    svg.append(dot);
-    dot.animate(graphWay(a, b).map((p) => ({ transform: `translate(${p.x}px, ${p.y}px)` })), { duration: 760, easing: "ease-in-out", fill: "both" }).finished.then(() => { dot.remove(); land(); }, () => dot.remove());
+    const fish = document.createElementNS("http://www.w3.org/2000/svg", "g"), way = graphWay(a, b);
+    fish.setAttribute("class", "ag-mail");
+    fish.innerHTML = text ? `<g transform="scale(.62) translate(-16 -16)">${CAT_FISH}</g>` : `<g transform="scale(.86)">${CAT_TIN}</g>`;
+    fish.style.offsetPath = `path("M${way.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L")}")`;
+    fish.style.offsetRotate = text ? "auto" : "0deg";
+    svg.append(fish);
+    const far = (at, k, offset) => ({ offsetDistance: at + "%", transform: `scale(${k})`, ...(offset && { offset }) }); // not the scale property, which would scale the way too
+    fish.animate([far(0, 0.3), far(14, 1, 0.16), far(88, 1, 0.86), far(100, 0.3)],
+      { duration: Math.min(1500, 480 + way.length * 10), easing: "ease-in-out", fill: "both" }).finished.then(() => { fish.remove(); land(); }, () => fish.remove());
   }

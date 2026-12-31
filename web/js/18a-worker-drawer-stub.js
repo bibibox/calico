@@ -122,6 +122,11 @@
     if (ended) sessHold(card); // nothing pending for it: no retry, no read asked meanwhile
     else void fetchSessOverview(card); // a card paused or gone stays so
   }
+  // The sub-agent of this card whose process the drawer shows, if any.
+  function sessSubOpen(card) {
+    const t = activeWorkerKey ? sessSubTargets.get(wdHistId) : null;
+    return t?.card === card ? t.sub : null;
+  }
   function curWdMode() {
     if (!wdPaneId || !find(wdPaneId)) return "chat";
     if (isWdShell()) return prefs.devMode() ? (wdMode === "chat" ? "screen" : wdMode) : "screen";

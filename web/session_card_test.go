@@ -43,7 +43,7 @@ const mk = () => ({ root: el(), thread: { _serverPlan: null }, label: el(), meta
   cmds: el(), cmdsLabel: el(), cmdsMeta: el(), cmdsList: el(), rail: { querySelectorAll: () => [] }, open: {}, tickTimer: 0,
   ov: null, ovV: "", ovURL: "", ovGen: 0, ovTimer: 0, ovBusy: null, ovAgain: false, ovFailed: false, raw: false, listSig: "", cur: "", curRAF: 0, jumpSeq: 0 });
 let lang = "zh";
-const calls = [], opened = [], fmtAt = [];
+const calls = [], opened = [], fmtAt = [], read = [];
 const ctx = vm.createContext({
   SESS_OVERVIEW_EVERY_MS: 2000, curLang: () => lang, calls, echoListed() {},
   sessSubTargets: new Map(), openWorkerDrawer: (o) => opened.push(o), formatCalendarTimeCompact: (ms) => (ms ? (fmtAt.push(ms), "03:25") : ""),
@@ -55,7 +55,7 @@ const ctx = vm.createContext({
   esc: (x) => String(x ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";"),
   setText: (e, s) => { if (e) e.textContent = String(s ?? ""); }, setHTML: (e, s) => { e.innerHTML = s; },
   // The sub-agents have their own test (agent_graph_test.go): here, who stands out at each draw.
-  forgetGraph() {}, drawGraph: (c) => { c.subs = (c.ov?.subagents || []).filter((x) => ctx.sessStandsOut(c, x)).map((x) => x.id).join(); },
+  forgetGraph() {}, readSub: (x) => { read.push(x.id); return x.status === "done"; }, drawGraph: (c) => { c.drawn = (c.drawn || 0) + 1; c.subs = (c.ov?.subagents || []).filter((x) => ctx.sessStandsOut(c, x)).map((x) => x.id).join(); },
   parseUserParts: (raw) => ({ bodyRaw: raw.replace(/\[image:[^\]]*\]\s*/g, ""), imgs: [] }),
   firstCleanThreadLine: (t) => t.split("\n").map((l) => l.trim()).find(Boolean) || "",
   setTimeout: (fn, ms) => { if (ms === 50) return Promise.resolve().then(fn); calls.push("timer"); return 1; }, clearTimeout() {},
@@ -64,9 +64,9 @@ vm.runInContext(["clearSessCard", "setSessCardRaw", "openSessCard", "pokeSessOve
   "sessTurnLabel", "renderSessOverview", "jumpToSessTurn", "sessTurnNode", "dropSessJumps", "syncSessTurnCur",
   "showSessCur", "renderSessCmds", "sessStandsOut", "scIcon", "tickSess", "sessSubStatus", "openSessSub", "openSessRunning", "syncSessSubDrawer", "refreshSessSubDrawer", "settleSessCalls", "jumpToSessCall",
   "workerLiveCtx", "idleLiveCtx", "endedLiveCtx", "sessEnded", "syncSessCardEnded", "buildTlStep", "renderTlStep",
-  "sessHold", "sessPollIn", "sessStopped", "sessRunning", "sessCmdStatus", "sessCmdTook", "loadSessCmd"].map(extractFn).join("\n")
+  "sessSubOpen", "sessHold", "sessPollIn", "sessStopped", "sessRunning", "sessCmdStatus", "sessCmdTook", "loadSessCmd"].map(extractFn).join("\n")
   + src.slice(src.indexOf("  const SC_ICONS = "), src.indexOf("  function scIcon("))
-  + "\n;globalThis.__t = { clearSessCard, setSessCardRaw, openSessCard, pokeSessOverview, fetchSessOverview, renderSessOverview, jumpToSessTurn, dropSessJumps, syncSessTurnCur, openSessSub, openSessRunning, jumpToSessCall, syncSessSubDrawer, workerLiveCtx, refreshSessSubDrawer, syncSessCardEnded, buildTlStep, renderTlStep, loadSessCmd };", ctx);
+  + "\n;globalThis.__t = { clearSessCard, setSessCardRaw, openSessCard, pokeSessOverview, fetchSessOverview, renderSessOverview, jumpToSessTurn, dropSessJumps, syncSessTurnCur, openSessSub, openSessRunning, jumpToSessCall, syncSessSubDrawer, workerLiveCtx, refreshSessSubDrawer, syncSessCardEnded, buildTlStep, renderTlStep, loadSessCmd, sessSubOpen };", ctx);
 // syncSessTurnCur reads the page; until the test sets one up there is none to read.
 ctx.scroller = () => ({ getBoundingClientRect: () => ({ height: 0 }) });
 const T = ctx.__t;
@@ -425,8 +425,10 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   const tg = sub(op.histId);
   assert.ok(tg.url === "/api/panes/w1%3Ap1/subagent?sub=a1" && tg.kind === "claude" && tg.session === "a1" && tg.sub === running && tg.card === s);
   s.ovURL = "/api/transcript/overview?kind=codex&session=s";
+  const times = s.drawn;
   T.openSessSub(s, "a2");
   assert.equal(sub(opened.pop().histId).url, "/api/transcript/subagent?kind=codex&session=s&sub=a2");
+  assert.ok(read.join() === "a1,a2" && s.drawn === times + 1, "read: its row says so at once");
   assert.equal(sub(op.histId), null, "one at a time");
 
   // While one runs it is read again, the chat idle or not; the drawer showing it follows it there, and
@@ -434,12 +436,14 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
   s.ovURL = "/api/panes/w1%3Ap1/overview";
   T.openSessSub(s, "a1");
   const key = opened.pop().histId, reloads = [];
+  assert.equal(T.sessSubOpen(s), null, "no drawer open");
   Object.assign(ctx, { activeWorkerKey: key, wdHistId: key, wdThreadEl: { _trackedAtBottom: true },
     syncWorkerDrawerMeta() {}, loadWdHistory: (t) => { reloads.push(t.sub.status); } });
   calls.length = 0;
   ctx.api = async () => ({ v: "2", same: true });
   await T.fetchSessOverview(s);
   assert.ok(calls.join() === "timer" && reloads.join() === "running");
+  assert.ok(T.sessSubOpen(s).id === "a1" && T.sessSubOpen(mk()) === null);
   s.ovTimer = 0; calls.length = 0;
   ctx.wdThreadEl._trackedAtBottom = false;
   await T.fetchSessOverview(s);
@@ -809,7 +813,9 @@ const sub = (id) => ctx.sessSubTargets.get(id) || null;
     s.ovDone = s.open.cmds = false;
     // A command row opens the drawer on its own page, as plain text: what it runs, the end of its output.
     s.ov = { ...s.ov, v: "c4", commands: cmds }; s.ovV = "c4";
+    const reads = read.length;
     T.openSessSub(s, "bfail1", "cmd");
+    assert.equal(read.length, reads, "no answer to read there");
     const ck = opened.pop().histId, ct = sub(ck);
     assert.ok(ck.startsWith("cmd:") && ct.cmd.id === "bfail1" && !ct.sub && ct.url === "/api/panes/w1%3Ap1/subagent?task=bfail1");
     // What the chat says still runs: several, all of them here, lit up; where the card is not shown, or for one alone, that one.

@@ -456,6 +456,7 @@
       url: url + (url.includes("?") ? "&" : "?") + (what === "cmd" ? "task=" : "sub=") + encodeURIComponent(id),
     });
     openWorkerDrawer({ histId: key, archiveOnly: true, title });
+    if (what === "sub" && readSub(row)) drawGraph(card);
   }
   // What the chat says still runs behind it (12f's data-running): the one that does, opened; of several, all of them
   // here, lit up, where the card shows.
