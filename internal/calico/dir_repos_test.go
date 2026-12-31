@@ -167,8 +167,10 @@ func TestFindGitReposSkipsMacOSProtectedFolders(t *testing.T) {
 	desktopGOOS, macOSFDAProbeFn = "darwin", func(string) bool { return false }
 	resetMacOSFDACache()
 	t.Cleanup(func() { desktopGOOS, macOSFDAProbeFn = oldGOOS, oldProbe; resetMacOSFDACache() })
-	got := findGitRepos(t.Context(), home, (&Server{home: home}).projectDirNamer())
-	if want := []DirRepo{{Path: filepath.Join(home, "code/d")}, {Path: filepath.Join(home, "code/tree")}}; !reflect.DeepEqual(got, want) {
+	name := (&Server{home: home}).projectDirNamer()
+	shown := func(dir string) string { s, _ := name(filepath.Join(home, dir)); return s } // a Mac's /private/tmp as /tmp
+	got := findGitRepos(t.Context(), home, name)
+	if want := []DirRepo{{Path: shown("code/d")}, {Path: shown("code/tree")}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
