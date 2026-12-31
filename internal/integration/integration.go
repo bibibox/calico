@@ -124,3 +124,13 @@ func IsOutboundUnknown(err error) bool {
 	var u *outboundUnknownError
 	return errors.As(err, &u)
 }
+
+// MaskID is enough of id to know it by.
+func MaskID(id string) string {
+	id = strings.TrimSpace(id)
+	r := []rune(id)
+	if len(r) <= 8 {
+		return "***"
+	}
+	return string(r[:4]) + "…" + string(r[len(r)-3:])
+}

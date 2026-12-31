@@ -16,6 +16,7 @@ import (
 
 	"github.com/bibibox/calico/internal/gitforge"
 	"github.com/bibibox/calico/internal/integration"
+	"github.com/bibibox/calico/internal/wechat"
 )
 
 // External integration configuration, probing, Feishu pairing/onboarding/reply,
@@ -363,7 +364,7 @@ func (s *Server) superWeChatOnboardCancel(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.sup.wechatOnboard.Cancel()
-	writeJSON(w, 200, map[string]any{"ok": true, "state": wechatOnboardStateIdle})
+	writeJSON(w, 200, map[string]any{"ok": true, "state": wechat.OnboardIdle})
 }
 
 func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {

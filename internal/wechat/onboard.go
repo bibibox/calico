@@ -1,4 +1,4 @@
-package calico
+package wechat
 
 import (
 	"context"
@@ -20,7 +20,7 @@ const (
 	wechatOnboardTTL            = 5 * time.Minute
 	wechatOnboardPollInterval   = 2 * time.Second
 	wechatOnboardQRSize         = 320
-	wechatOnboardStateIdle      = "idle"
+	OnboardIdle                 = "idle"
 	wechatOnboardStateWaiting   = "waiting"
 	wechatOnboardStateScanned   = "scanned"
 	wechatOnboardStateCompleted = "completed"
@@ -28,9 +28,9 @@ const (
 	wechatOnboardStateError     = "error"
 )
 
-// WeChatOnboardView is the QR login as the web page sees it: never with the
+// OnboardView is the QR login as the web page sees it: never with the
 // bot_token or the QR code's ticket.
-type WeChatOnboardView struct {
+type OnboardView struct {
 	State        string `json:"state"`
 	QRDataURL    string `json:"qr_data_url,omitempty"`
 	RemainingSec int    `json:"remaining_sec,omitempty"`
@@ -53,7 +53,7 @@ type ilinkQRCodeStatusResp struct {
 	BaseURL     string `json:"baseurl"`
 }
 
-type wechatOnboardSession struct {
+type onboardSession struct {
 	state     string
 	baseURL   string
 	qrTicket  string
@@ -63,11 +63,11 @@ type wechatOnboardSession struct {
 	cancel    context.CancelFunc
 }
 
-func (s *wechatOnboardSession) view() WeChatOnboardView {
+func (s *onboardSession) view() OnboardView {
 	if s == nil {
-		return WeChatOnboardView{State: wechatOnboardStateIdle}
+		return OnboardView{State: OnboardIdle}
 	}
-	v := WeChatOnboardView{State: s.state, Error: s.errMsg}
+	v := OnboardView{State: s.state, Error: s.errMsg}
 	if s.state == wechatOnboardStateWaiting || s.state == wechatOnboardStateScanned {
 		v.QRDataURL = s.qrDataURL
 		v.RemainingSec = max(0, int(time.Until(s.expiresAt).Seconds()))
@@ -75,32 +75,32 @@ func (s *wechatOnboardSession) view() WeChatOnboardView {
 	return v
 }
 
-// wechatOnboarder runs the QR login that binds a personal WeChat ClawBot, one
+// Onboarder runs the QR login that binds a personal WeChat ClawBot, one
 // code at a time.
-type wechatOnboarder struct {
-	wx *WeChatAdapter
+type Onboarder struct {
+	wx *Adapter
 
 	mu      sync.Mutex // also held while a confirmed code is saved, so a cancel cannot slip in between
-	session *wechatOnboardSession
+	session *onboardSession
 
 	// Test seams.
 	pollInterval time.Duration
 	ttl          time.Duration
 }
 
-func newWeChatOnboarder(wx *WeChatAdapter) *wechatOnboarder {
-	return &wechatOnboarder{wx: wx, pollInterval: wechatOnboardPollInterval, ttl: wechatOnboardTTL}
+func NewOnboarder(wx *Adapter) *Onboarder {
+	return &Onboarder{wx: wx, pollInterval: wechatOnboardPollInterval, ttl: wechatOnboardTTL}
 }
 
-func (o *wechatOnboarder) Status() WeChatOnboardView {
+func (o *Onboarder) Status() OnboardView {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.session.view()
 }
 
-func (o *wechatOnboarder) Cancel() { o.replace(nil) }
+func (o *Onboarder) Cancel() { o.replace(nil) }
 
-func (o *wechatOnboarder) replace(sess *wechatOnboardSession) {
+func (o *Onboarder) replace(sess *onboardSession) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.session != nil {
@@ -109,28 +109,28 @@ func (o *wechatOnboarder) replace(sess *wechatOnboardSession) {
 	o.session = sess
 }
 
-func (o *wechatOnboarder) Start(ctx context.Context) (WeChatOnboardView, error) {
-	baseURL, err := o.wx.effectiveBaseURL(parseWeChatConfig(o.wx.mgr.ConfigSnapshot(wechatKind).Config))
+func (o *Onboarder) Start(ctx context.Context) (OnboardView, error) {
+	baseURL, err := o.wx.effectiveBaseURL(parseWeChatConfig(o.wx.hub.Config().Config))
 	if err != nil {
-		return WeChatOnboardView{}, err
+		return OnboardView{}, err
 	}
 	o.Cancel()
 
 	var qr ilinkGetQRCodeResp
 	if err := o.getJSON(ctx, baseURL, "/ilink/bot/get_bot_qrcode?bot_type="+wechatBotTypePersonal, &qr); err != nil {
-		return WeChatOnboardView{}, fmt.Errorf("获取微信二维码失败：%w", err)
+		return OnboardView{}, fmt.Errorf("获取微信二维码失败：%w", err)
 	}
 	if code := ilinkResultCode(qr.Ret, qr.ErrCode); code != 0 {
-		return WeChatOnboardView{}, fmt.Errorf("微信返回错误码 %d：%s", code, strings.TrimSpace(qr.ErrMsg))
+		return OnboardView{}, fmt.Errorf("微信返回错误码 %d：%s", code, strings.TrimSpace(qr.ErrMsg))
 	}
 	qrDataURL, err := encodeWeChatQRDataURL(qr.QRCodeImgContent)
 	if err != nil || strings.TrimSpace(qr.QRCode) == "" {
-		return WeChatOnboardView{}, errors.New("微信未返回有效的二维码内容，请稍后重试")
+		return OnboardView{}, errors.New("微信未返回有效的二维码内容，请稍后重试")
 	}
 
 	expiresAt := time.Now().Add(o.ttl)
 	pollCtx, cancel := context.WithDeadline(context.Background(), expiresAt)
-	sess := &wechatOnboardSession{
+	sess := &onboardSession{
 		state:     wechatOnboardStateWaiting,
 		baseURL:   baseURL,
 		qrTicket:  strings.TrimSpace(qr.QRCode),
@@ -144,7 +144,7 @@ func (o *wechatOnboarder) Start(ctx context.Context) (WeChatOnboardView, error) 
 	return view, nil
 }
 
-func (o *wechatOnboarder) getJSON(ctx context.Context, baseURL, path string, out any) error {
+func (o *Onboarder) getJSON(ctx context.Context, baseURL, path string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
 		return err
@@ -175,7 +175,7 @@ func encodeWeChatQRDataURL(content string) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
 }
 
-func (o *wechatOnboarder) poll(ctx context.Context, sess *wechatOnboardSession) {
+func (o *Onboarder) poll(ctx context.Context, sess *onboardSession) {
 	defer sess.cancel()
 	tick := time.NewTicker(o.pollInterval)
 	defer tick.Stop()
@@ -200,7 +200,7 @@ func (o *wechatOnboarder) poll(ctx context.Context, sess *wechatOnboardSession) 
 
 // advance applies what WeChat says about sess's code and reports whether that
 // ends it. A code that was cancelled or replaced no longer binds anything.
-func (o *wechatOnboarder) advance(sess *wechatOnboardSession, st ilinkQRCodeStatusResp) (done bool) {
+func (o *Onboarder) advance(sess *onboardSession, st ilinkQRCodeStatusResp) (done bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.session != sess {
@@ -222,14 +222,14 @@ func (o *wechatOnboarder) advance(sess *wechatOnboardSession, st ilinkQRCodeStat
 	return false
 }
 
-func (o *wechatOnboarder) bind(st ilinkQRCodeStatusResp) error {
+func (o *Onboarder) bind(st ilinkQRCodeStatusResp) error {
 	botToken, userID := strings.TrimSpace(st.BotToken), strings.TrimSpace(st.ILinkUserID)
 	if botToken == "" || userID == "" {
 		return errors.New("微信未返回完整的登录凭据，请重试")
 	}
 	cfg := map[string]string{"ilink_bot_id": strings.TrimSpace(st.ILinkBotID), "ilink_user_id": userID}
 	if base := strings.TrimSpace(st.BaseURL); base != "" {
-		if _, err := validateWeChatBaseURL(base, o.wx.baseURLOverride != ""); err != nil {
+		if _, err := validateWeChatBaseURL(base, o.wx.BaseURL != ""); err != nil {
 			return fmt.Errorf("微信返回了不受信任的 baseurl，已拒绝绑定：%w", err)
 		}
 		cfg["base_url"] = base
@@ -239,12 +239,5 @@ func (o *wechatOnboarder) bind(st ilinkQRCodeStatusResp) error {
 		return err
 	}
 	o.wx.resetConsecutiveConflicts()
-	enabled := true
-	_, err = o.wx.mgr.Save(wechatKind, SaveRequest{
-		Enabled:     &enabled,
-		Config:      raw,
-		Secrets:     map[string]string{"bot_token": botToken},
-		ClearSecret: true, // the last account's context_token and poll position too
-	})
-	return err
+	return o.wx.hub.Bind(raw, map[string]string{"bot_token": botToken})
 }

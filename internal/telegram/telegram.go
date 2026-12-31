@@ -1,7 +1,8 @@
-package calico
+package telegram
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,11 +18,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bibibox/calico/internal/channel"
 	"github.com/bibibox/calico/internal/integration"
+	"github.com/bibibox/calico/internal/text"
 )
 
 const (
-	telegramKind                = "telegram"
+	Kind                        = "telegram"
 	telegramDefaultAPIBase      = "https://api.telegram.org"
 	telegramMaxMessageRunes     = 3800 // Safe headroom under Telegram's 4096-character limit for HTML tags and chunk headers.
 	telegramMaxRetryAttempts    = 3
@@ -45,11 +48,11 @@ var (
 	telegramURLUserinfoRe  = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
 )
 
-// TelegramConfig holds non-sensitive settings for the Telegram Bot channel.
+// Config holds non-sensitive settings for the Telegram Bot channel.
 // BotToken (and optional authenticated ProxyURL with credentials) are strictly
 // stored in SecretStore (~/.calico/secrets.json, 0600) and never persisted in
 // SQLite.
-type TelegramConfig struct {
+type Config struct {
 	ChatID              string  `json:"chat_id"`
 	AllowedUserIDs      []int64 `json:"allowed_user_ids,omitempty"`
 	MessageThreadID     int64   `json:"message_thread_id,omitempty"`
@@ -61,15 +64,15 @@ type TelegramConfig struct {
 	ChatSince           int64   `json:"chat_since,omitempty"` // Unix time ChatID or its topic was set
 }
 
-// TelegramCursor persists the getUpdates offset in SQLite's integrations.cursor
+// Cursor persists the getUpdates offset in SQLite's integrations.cursor
 // so Hub restarts do not replay previously processed updates.
-type TelegramCursor struct {
+type Cursor struct {
 	BotID        int64 `json:"bot_id,omitempty"` // whose updates are counted: each bot has its own
 	NextUpdateID int64 `json:"next_update_id,omitempty"`
 }
 
-func defaultTelegramConfig() TelegramConfig {
-	return TelegramConfig{
+func defaultTelegramConfig() Config {
+	return Config{
 		Bidirectional:      true,
 		SyncHubMessages:    false,
 		DisableLinkPreview: true,
@@ -163,7 +166,7 @@ func parseTelegramAllowedUserIDs(raw json.RawMessage) ([]int64, error) {
 	return nil, errors.New("allowed_user_ids 格式无效，请填写正整数 Telegram 用户 ID")
 }
 
-func parseTelegramConfigWithErr(raw json.RawMessage) (TelegramConfig, error) {
+func parseTelegramConfigWithErr(raw json.RawMessage) (Config, error) {
 	cfg := defaultTelegramConfig()
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return cfg, nil
@@ -232,7 +235,7 @@ func parseTelegramConfigWithErr(raw json.RawMessage) (TelegramConfig, error) {
 	return cfg, nil
 }
 
-func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
+func parseTelegramConfig(raw json.RawMessage) Config {
 	cfg, err := parseTelegramConfigWithErr(raw)
 	if err != nil {
 		return defaultTelegramConfig()
@@ -240,8 +243,8 @@ func parseTelegramConfig(raw json.RawMessage) TelegramConfig {
 	return cfg
 }
 
-func parseTelegramCursor(raw json.RawMessage) TelegramCursor {
-	var cur TelegramCursor
+func parseTelegramCursor(raw json.RawMessage) Cursor {
+	var cur Cursor
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return cur
 	}
@@ -309,12 +312,9 @@ type telegramClientPool struct {
 	pollClient *http.Client
 }
 
-// TelegramAdapter implements Integration, IntegrationDescriptor,
-// OutboundIntegration, NoticeIntegration, InstantOutboundIntegration, and
-// TypingIntegration for Telegram Bot two-way chat and outbound notifications.
-type TelegramAdapter struct {
-	sp  *Super
-	mgr *IntegrationManager
+// Adapter is the channel.Channel of a Telegram bot.
+type Adapter struct {
+	hub channel.Hub
 
 	mu          sync.RWMutex
 	botUsername string
@@ -322,38 +322,37 @@ type TelegramAdapter struct {
 	clientMu   sync.Mutex
 	clientPool *telegramClientPool
 
-	typing  typingLoop
-	sending sendTurn
+	typing  channel.Typing
+	sending channel.Turn
 
-	// Overridable seams for deterministic unit tests.
-	apiBaseURL     string
-	pollTimeoutSec int
-	pollIdleDelay  time.Duration
-	retryBase      time.Duration
-	typingInterval time.Duration
-	sleepFn        func(ctx context.Context, d time.Duration) error
+	// Telegram's address, and the pace of things; tests set others.
+	APIBase        string
+	PollTimeoutSec int
+	PollIdle       time.Duration
+	RetryBase      time.Duration
+	TypingInterval time.Duration
+	Sleep          func(ctx context.Context, d time.Duration) error
 }
 
-func newTelegramAdapter(sp *Super, mgr *IntegrationManager) *TelegramAdapter {
-	return &TelegramAdapter{
-		sp:             sp,
-		mgr:            mgr,
-		sending:        make(sendTurn, 1),
-		pollTimeoutSec: telegramDefaultPollTimeout,
-		pollIdleDelay:  300 * time.Millisecond,
-		retryBase:      500 * time.Millisecond,
-		typingInterval: telegramTypingInterval,
+func New(hub channel.Hub) *Adapter {
+	return &Adapter{
+		hub:            hub,
+		sending:        make(channel.Turn, 1),
+		PollTimeoutSec: telegramDefaultPollTimeout,
+		PollIdle:       300 * time.Millisecond,
+		RetryBase:      500 * time.Millisecond,
+		TypingInterval: telegramTypingInterval,
 	}
 }
 
-func (t *TelegramAdapter) Kind() string { return telegramKind }
+func (t *Adapter) Kind() string { return Kind }
 
-func (t *TelegramAdapter) sleep(ctx context.Context, d time.Duration) error {
+func (t *Adapter) sleep(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
-	if t.sleepFn != nil {
-		return t.sleepFn(ctx, d)
+	if t.Sleep != nil {
+		return t.Sleep(ctx, d)
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -365,9 +364,9 @@ func (t *TelegramAdapter) sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (t *TelegramAdapter) Meta() IntegrationMeta {
-	return IntegrationMeta{
-		Kind:        telegramKind,
+func (t *Adapter) Meta() integration.Meta {
+	return integration.Meta{
+		Kind:        Kind,
 		Name:        "Telegram 机器人",
 		Subtitle:    "双向对话 · 支持群组与代理",
 		Description: "在 Telegram 私聊或群里直接给 Calico 派活，回复与选项按钮自动同步，点一下就能拍板；只听允许名单里的人。",
@@ -375,7 +374,7 @@ func (t *TelegramAdapter) Meta() IntegrationMeta {
 	}
 }
 
-func (t *TelegramAdapter) IsConfigured(cfg IntegrationConfig) bool {
+func (t *Adapter) IsConfigured(cfg integration.Config) bool {
 	tc := parseTelegramConfig(cfg.Config)
 	if strings.TrimSpace(tc.ChatID) == "" || strings.TrimSpace(cfg.Secrets["bot_token"]) == "" {
 		return false
@@ -386,11 +385,11 @@ func (t *TelegramAdapter) IsConfigured(cfg IntegrationConfig) bool {
 	return true
 }
 
-func (t *TelegramAdapter) SecretSet(cfg IntegrationConfig) bool {
+func (t *Adapter) SecretSet(cfg integration.Config) bool {
 	return strings.TrimSpace(cfg.Secrets["bot_token"]) != ""
 }
 
-func (t *TelegramAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
+func (t *Adapter) SanitizeConfig(cfg integration.Config) map[string]any {
 	tc := parseTelegramConfig(cfg.Config)
 	botUser := ""
 	if t.SecretSet(cfg) {
@@ -418,7 +417,7 @@ func (t *TelegramAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 	}
 }
 
-func (t *TelegramAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
+func (t *Adapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
 	tc, err := parseTelegramConfigWithErr(raw)
 	if err != nil {
 		return nil, err
@@ -439,7 +438,7 @@ func (t *TelegramAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, er
 		}
 		tc.ProxyURL = cleanProxy
 	}
-	prev := parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config)
+	prev := parseTelegramConfig(t.hub.Config().Config)
 	tc.ChatSince = prev.ChatSince
 	if tc.ChatID != prev.ChatID || tc.MessageThreadID != prev.MessageThreadID {
 		tc.ChatSince = time.Now().Unix()
@@ -447,19 +446,17 @@ func (t *TelegramAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, er
 	return json.Marshal(tc)
 }
 
-// addressedSince is when the bot was pointed at its present chat: what was
+// AddressedSince is when the bot was pointed at its present chat: what was
 // asked before that, in another one, is not answered here.
-func (t *TelegramAdapter) addressedSince() time.Time {
-	return time.Unix(parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config).ChatSince, 0)
+func (t *Adapter) AddressedSince() time.Time {
+	return time.Unix(parseTelegramConfig(t.hub.Config().Config).ChatSince, 0)
 }
 
-func (t *TelegramAdapter) Health() IntegrationHealth {
-	return t.mgr.Health(telegramKind)
-}
+func (t *Adapter) ExtraView() map[string]any { return nil }
 
-func (t *TelegramAdapter) baseURL() string {
-	if strings.TrimSpace(t.apiBaseURL) != "" {
-		return strings.TrimRight(strings.TrimSpace(t.apiBaseURL), "/")
+func (t *Adapter) baseURL() string {
+	if strings.TrimSpace(t.APIBase) != "" {
+		return strings.TrimRight(strings.TrimSpace(t.APIBase), "/")
 	}
 	return telegramDefaultAPIBase
 }
@@ -478,7 +475,7 @@ func telegramProxySecretMatchesHost(secretRaw, cfgProxy string) bool {
 	return strings.EqualFold(su.Scheme, cu.Scheme) && strings.EqualFold(su.Host, cu.Host)
 }
 
-func (t *TelegramAdapter) effectiveProxyURL(tc TelegramConfig, secrets map[string]string) (string, error) {
+func (t *Adapter) effectiveProxyURL(tc Config, secrets map[string]string) (string, error) {
 	cfgProxy := strings.TrimSpace(tc.ProxyURL)
 	if cfgProxy == "" {
 		return "", nil
@@ -493,7 +490,7 @@ func (t *TelegramAdapter) effectiveProxyURL(tc TelegramConfig, secrets map[strin
 // active proxyURL. Both short API calls and long-poll getUpdates share one
 // underlying *http.Transport; a new Transport is created only on first use or
 // when proxyURL changes (closing idle connections on the superseded pool).
-func (t *TelegramAdapter) getHTTPClient(proxyRaw string, forPoll bool) (*http.Client, error) {
+func (t *Adapter) getHTTPClient(proxyRaw string, forPoll bool) (*http.Client, error) {
 	normProxy := strings.TrimSpace(proxyRaw)
 
 	t.clientMu.Lock()
@@ -520,8 +517,8 @@ func (t *TelegramAdapter) getHTTPClient(proxyRaw string, forPoll bool) (*http.Cl
 	t.clientPool = &telegramClientPool{
 		proxyURL:   normProxy,
 		transport:  tr,
-		apiClient:  &http.Client{Transport: tr, Timeout: telegramAPIHTTPTimeout, CheckRedirect: refuseRedirect},
-		pollClient: &http.Client{Transport: tr, Timeout: telegramPollHTTPTimeout, CheckRedirect: refuseRedirect},
+		apiClient:  &http.Client{Transport: tr, Timeout: telegramAPIHTTPTimeout, CheckRedirect: channel.RefuseRedirect},
+		pollClient: &http.Client{Transport: tr, Timeout: telegramPollHTTPTimeout, CheckRedirect: channel.RefuseRedirect},
 	}
 	if forPoll {
 		return t.clientPool.pollClient, nil
@@ -529,7 +526,7 @@ func (t *TelegramAdapter) getHTTPClient(proxyRaw string, forPoll bool) (*http.Cl
 	return t.clientPool.apiClient, nil
 }
 
-func (t *TelegramAdapter) clientFor(tc TelegramConfig, secrets map[string]string, forPoll bool) (*http.Client, error) {
+func (t *Adapter) clientFor(tc Config, secrets map[string]string, forPoll bool) (*http.Client, error) {
 	proxyURL, err := t.effectiveProxyURL(tc, secrets)
 	if err != nil {
 		return nil, err
@@ -630,7 +627,7 @@ func (e *telegramHTTPError) isRetryable() bool {
 	return e.statusCode == http.StatusTooManyRequests || e.errorCode == http.StatusTooManyRequests || e.statusCode >= 500
 }
 
-func (t *TelegramAdapter) callAPI(ctx context.Context, client *http.Client, token, method string, payload any) (json.RawMessage, error) {
+func (t *Adapter) callAPI(ctx context.Context, client *http.Client, token, method string, payload any) (json.RawMessage, error) {
 	endpoint := t.baseURL() + "/bot" + token + "/" + method
 	var bodyReader io.Reader
 	httpMethod := http.MethodGet
@@ -661,7 +658,7 @@ func (t *TelegramAdapter) callAPI(ctx context.Context, client *http.Client, toke
 	var apiResp telegramAPIResponse
 	if err := json.Unmarshal(raw, &apiResp); err != nil {
 		if resp.StatusCode >= 300 {
-			return nil, &telegramHTTPError{statusCode: resp.StatusCode, description: clip(scrubTelegramSecrets(string(raw), token), 200)}
+			return nil, &telegramHTTPError{statusCode: resp.StatusCode, description: text.Clip(scrubTelegramSecrets(string(raw), token), 200)}
 		}
 		return nil, fmt.Errorf("Telegram 响应解析失败：%w", err)
 	}
@@ -684,7 +681,7 @@ func (t *TelegramAdapter) callAPI(ctx context.Context, client *http.Client, toke
 	return apiResp.Result, nil
 }
 
-func (t *TelegramAdapter) getMe(ctx context.Context, client *http.Client, token string) (telegramBotInfo, error) {
+func (t *Adapter) getMe(ctx context.Context, client *http.Client, token string) (telegramBotInfo, error) {
 	raw, err := t.callAPI(ctx, client, token, "getMe", nil)
 	if err != nil {
 		return telegramBotInfo{}, err
@@ -696,7 +693,7 @@ func (t *TelegramAdapter) getMe(ctx context.Context, client *http.Client, token 
 	return info, nil
 }
 
-func (t *TelegramAdapter) deleteWebhook(ctx context.Context, client *http.Client, token string, dropPending bool) error {
+func (t *Adapter) deleteWebhook(ctx context.Context, client *http.Client, token string, dropPending bool) error {
 	cctx, cancel := context.WithTimeout(ctx, telegramSetupAPITimeout)
 	defer cancel()
 	_, err := t.callAPI(cctx, client, token, "deleteWebhook", map[string]any{
@@ -705,7 +702,7 @@ func (t *TelegramAdapter) deleteWebhook(ctx context.Context, client *http.Client
 	return err
 }
 
-func (t *TelegramAdapter) getUpdates(ctx context.Context, client *http.Client, token string, offset int64, timeoutSec int) ([]telegramUpdate, error) {
+func (t *Adapter) getUpdates(ctx context.Context, client *http.Client, token string, offset int64, timeoutSec int) ([]telegramUpdate, error) {
 	body := map[string]any{
 		"timeout":         timeoutSec,
 		"limit":           telegramPollLimit,
@@ -725,7 +722,7 @@ func (t *TelegramAdapter) getUpdates(ctx context.Context, client *http.Client, t
 	return updates, nil
 }
 
-func (t *TelegramAdapter) sendChatActionTyping(ctx context.Context, client *http.Client, token string, tc TelegramConfig) {
+func (t *Adapter) sendChatActionTyping(ctx context.Context, client *http.Client, token string, tc Config) {
 	tctx, cancel := context.WithTimeout(ctx, telegramTypingTimeout)
 	defer cancel()
 	body := map[string]any{
@@ -738,19 +735,19 @@ func (t *TelegramAdapter) sendChatActionTyping(ctx context.Context, client *http
 	_, _ = t.callAPI(tctx, client, token, "sendChatAction", body)
 }
 
-func (t *TelegramAdapter) startTyping(ctx context.Context, client *http.Client, token string, tc TelegramConfig) {
-	t.typing.start(ctx, t.typingInterval, telegramTypingMaxTTL, func(ctx context.Context) {
+func (t *Adapter) startTyping(ctx context.Context, client *http.Client, token string, tc Config) {
+	t.typing.Start(ctx, t.TypingInterval, telegramTypingMaxTTL, func(ctx context.Context) {
 		t.sendChatActionTyping(ctx, client, token, tc)
 	}, nil)
 }
 
-func (t *TelegramAdapter) StopTyping() { t.typing.stop() }
+func (t *Adapter) StopTyping() { t.typing.Stop() }
 
-func (t *TelegramAdapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string) (string, error) {
+func (t *Adapter) sendMessageWithRetry(ctx context.Context, client *http.Client, token string, tc Config, htmlText, plainText string) (string, error) {
 	return t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, htmlText, plainText, nil)
 }
 
-func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, client *http.Client, token string, tc TelegramConfig, htmlText, plainText string, markup *telegramInlineKeyboardMarkup) (string, error) {
+func (t *Adapter) sendMessageWithMarkupAndRetry(ctx context.Context, client *http.Client, token string, tc Config, htmlText, plainText string, markup *telegramInlineKeyboardMarkup) (string, error) {
 	useHTML := strings.TrimSpace(htmlText) != ""
 	var lastErr error
 	for attempt := 0; attempt < telegramMaxRetryAttempts; attempt++ {
@@ -791,7 +788,7 @@ func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, cli
 				continue
 			}
 			if tgErr.isAuthError() {
-				return "", fmt.Errorf("%w: Telegram Bot Token 无效或已失效，请检查 @BotFather 令牌", ErrAuthFailed)
+				return "", fmt.Errorf("%w: Telegram Bot Token 无效或已失效，请检查 @BotFather 令牌", integration.ErrAuthFailed)
 			}
 			if !tgErr.isRetryable() {
 				return "", tgErr
@@ -799,7 +796,7 @@ func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, cli
 			lastErr = tgErr
 			wait := tgErr.retryAfter
 			if wait <= 0 {
-				wait = t.retryBase * time.Duration(1<<attempt)
+				wait = t.RetryBase * time.Duration(1<<attempt)
 			}
 			if attempt+1 < telegramMaxRetryAttempts {
 				if serr := t.sleep(ctx, wait); serr != nil {
@@ -810,7 +807,7 @@ func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, cli
 		}
 		lastErr = err
 		if attempt+1 < telegramMaxRetryAttempts {
-			wait := t.retryBase * time.Duration(1<<attempt)
+			wait := t.RetryBase * time.Duration(1<<attempt)
 			if serr := t.sleep(ctx, wait); serr != nil {
 				return "", serr
 			}
@@ -819,7 +816,7 @@ func (t *TelegramAdapter) sendMessageWithMarkupAndRetry(ctx context.Context, cli
 	return "", lastErr
 }
 
-func (t *TelegramAdapter) answerCallbackQuery(ctx context.Context, client *http.Client, token, callbackID, text string) {
+func (t *Adapter) answerCallbackQuery(ctx context.Context, client *http.Client, token, callbackID, note string) {
 	if strings.TrimSpace(callbackID) == "" {
 		return
 	}
@@ -828,15 +825,15 @@ func (t *TelegramAdapter) answerCallbackQuery(ctx context.Context, client *http.
 	body := map[string]any{
 		"callback_query_id": callbackID,
 	}
-	if s := strings.TrimSpace(text); s != "" {
-		body["text"] = clip(s, 180)
+	if s := strings.TrimSpace(note); s != "" {
+		body["text"] = text.Clip(s, 180)
 	}
 	if _, err := t.callAPI(cctx, client, token, "answerCallbackQuery", body); err != nil {
 		log.Printf("telegram answerCallbackQuery: %s", scrubTelegramSecrets(err.Error(), token))
 	}
 }
 
-func (t *TelegramAdapter) clearMessageReplyMarkup(ctx context.Context, client *http.Client, token string, chatID string, messageID int64) {
+func (t *Adapter) clearMessageReplyMarkup(ctx context.Context, client *http.Client, token string, chatID string, messageID int64) {
 	if strings.TrimSpace(chatID) == "" || messageID <= 0 {
 		return
 	}
@@ -856,7 +853,7 @@ func (t *TelegramAdapter) clearMessageReplyMarkup(ctx context.Context, client *h
 // From.ID against the configured owner allowlist. Bots, missing senders
 // (anonymous admins/channel posts), and any non-whitelisted group member are
 // unconditionally rejected.
-func telegramIsAllowedSender(tc TelegramConfig, from *telegramUser, selfBotID int64) bool {
+func telegramIsAllowedSender(tc Config, from *telegramUser, selfBotID int64) bool {
 	if from == nil || from.IsBot || from.ID <= 0 {
 		return false
 	}
@@ -876,115 +873,104 @@ func telegramIsAllowedSender(tc TelegramConfig, from *telegramUser, selfBotID in
 
 // handleCallbackQuery records a tap on an option button and reports whether
 // Calico has a new choice to work on.
-func (t *TelegramAdapter) handleCallbackQuery(ctx context.Context, client *http.Client, token string, liveCfg TelegramConfig, selfBotID int64, cq *telegramCallbackQuery, sink EventSink) bool {
+func (t *Adapter) handleCallbackQuery(ctx context.Context, client *http.Client, token string, liveCfg Config, selfBotID int64, cq *telegramCallbackQuery, in channel.Inbox) bool {
 	// A stranger's tap gets no answer: sending one would hold up the polling.
 	if cq.Message == nil || !telegramMatchesTargetChat(liveCfg, cq.Message) || !telegramIsAllowedSender(liveCfg, cq.From, selfBotID) {
 		return false
 	}
-	pick := channelPick{problem: "这个按钮无效"}
+	pick := channel.Pick{Problem: "这个按钮无效"}
 	if entryID, number, ok := parseTelegramOptionCallbackData(cq.Data); ok {
-		ev := HumanEvent{
-			Source:    telegramKind,
-			DedupKey:  "cb:" + cq.ID,
-			Thread:    mainThread,
-			From:      telegramKind,
-			ChatID:    strconv.FormatInt(cq.Message.Chat.ID, 10),
-			MessageID: strconv.FormatInt(cq.Message.MessageID, 10),
-			ChatType:  telegramChatType(cq.Message.Chat),
+		tap := channel.Message{
+			Key:    "cb:" + cq.ID,
+			ID:     strconv.FormatInt(cq.Message.MessageID, 10),
+			ChatID: strconv.FormatInt(cq.Message.Chat.ID, 10),
+			Group:  !telegramIsPrivate(cq.Message.Chat),
 		}
-		took, err := t.mgr.tookHuman(ctx, ev)
+		took, err := in.Took(ctx, tap)
 		if took {
 			return false
 		}
 		if err == nil {
-			pick, err = t.mgr.pickOption(ctx, sink, ev, entryID, number-1)
+			pick, err = in.PickOption(ctx, tap, entryID, number-1)
 		} else {
-			pick.open = true
+			pick.Open = true
 		}
 		if err != nil {
 			log.Printf("telegram pick: %s", scrubTelegramSecrets(err.Error(), token))
-			pick.problem = "没能记下来，请再点一次"
+			pick.Problem = "没能记下来，请再点一次"
 		}
 	}
-	t.answerCallbackQuery(ctx, client, token, cq.ID, orStr(pick.problem, "已选择："+clip(pick.option, 60)))
-	if !pick.open {
+	t.answerCallbackQuery(ctx, client, token, cq.ID, cmp.Or(pick.Problem, "已选择："+text.Clip(pick.Option, 60)))
+	if !pick.Open {
 		t.clearMessageReplyMarkup(ctx, client, token, liveCfg.ChatID, cq.Message.MessageID)
 	}
-	return pick.problem == ""
+	return pick.Problem == ""
 }
 
-func telegramChatType(c telegramChat) string {
-	if c.Type == "private" || c.Type == "" {
-		return "p2p"
-	}
-	return "group"
-}
+func telegramIsPrivate(c telegramChat) bool { return c.Type == "private" || c.Type == "" }
 
 // handleMessage passes an allowlisted message to Calico and reports whether
 // there was one. After an error the message is still to be handled.
-func (t *TelegramAdapter) handleMessage(ctx context.Context, client *http.Client, token string, liveCfg TelegramConfig, selfBotID int64, msg *telegramMessage, sink EventSink) (bool, error) {
+func (t *Adapter) handleMessage(ctx context.Context, client *http.Client, token string, liveCfg Config, selfBotID int64, msg *telegramMessage, in channel.Inbox) (bool, error) {
 	// Both the chat (and its topic) and the sender must be allowed.
 	if !telegramMatchesTargetChat(liveCfg, msg) || !telegramIsAllowedSender(liveCfg, msg.From, selfBotID) {
 		return false, nil
 	}
-	text := firstNonEmpty(strings.TrimSpace(msg.Text), strings.TrimSpace(msg.Caption))
-	if text == "" || text == "/start" { // Telegram sends /start itself when a chat with the bot opens
+	words := cmp.Or(strings.TrimSpace(msg.Text), strings.TrimSpace(msg.Caption))
+	if words == "" || words == "/start" { // Telegram sends /start itself when a chat with the bot opens
 		return false, nil
 	}
-	ev := HumanEvent{
-		Source:    telegramKind,
-		DedupKey:  fmt.Sprintf("msg:%d:%d:%d", selfBotID, msg.Chat.ID, msg.MessageID), // each bot counts its own messages
-		Thread:    mainThread,
-		From:      telegramKind,
-		Text:      text,
-		ChatID:    strconv.FormatInt(msg.Chat.ID, 10),
-		MessageID: strconv.FormatInt(msg.MessageID, 10),
-		ChatType:  telegramChatType(msg.Chat),
+	said := channel.Message{
+		Key:    fmt.Sprintf("msg:%d:%d:%d", selfBotID, msg.Chat.ID, msg.MessageID), // each bot counts its own messages
+		ID:     strconv.FormatInt(msg.MessageID, 10),
+		ChatID: strconv.FormatInt(msg.Chat.ID, 10),
+		Group:  !telegramIsPrivate(msg.Chat),
+		Text:   words,
 	}
-	if took, err := t.mgr.tookHuman(ctx, ev); err != nil || took {
+	if took, err := in.Took(ctx, said); err != nil || took {
 		return false, err
 	}
-	var answers *IntegrationMessage
+	var answers *channel.Sent
 	var answersID int64
 	switch {
 	case msg.ForwardOrigin != nil:
-		ev.Text = "[转发的消息]\n" + text // not the sender's own words
+		said.Text = "[转发的消息]\n" + words // not the sender's own words
 	case msg.ReplyToMessage != nil:
 		answersID = msg.ReplyToMessage.MessageID
 		var err error
-		answers, err = getIntegrationMessageByExternal(t.mgr.db, telegramKind, telegramMessagePrefix(token, liveCfg.ChatID)+strconv.FormatInt(answersID, 10))
+		answers, err = t.hub.SentAs(telegramMessagePrefix(token, liveCfg.ChatID) + strconv.FormatInt(answersID, 10))
 		if err != nil {
 			return false, err
 		}
 		if answers != nil {
-			ev.ReEntryID = answers.EntryID
+			said.Entry = answers.EntryID
 		} else if r := msg.ReplyToMessage; r.From != nil && r.From.ID == selfBotID {
 			// An earlier part of a long answer: only the last one is on record.
-			ev.Prompt = formatReplyQuoteContext(&Quote{Who: "Calico", Text: r.Text}) + "\n" + text
+			said.Quoted = r.Text
 		}
-	case ev.ChatType == "p2p": // in a group, a bare "ok" may be meant for someone else
-		if last := t.mgr.lastSent(telegramKind); last != nil {
+	case !said.Group: // in a group, a bare "ok" may be meant for someone else
+		if last := t.hub.LastSent(); last != nil {
 			// Message IDs go up: one typed before that was sent does not answer it.
-			if answersID = telegramMessageID(token, liveCfg.ChatID, last.ExternalID); answersID > 0 && answersID < msg.MessageID {
+			if answersID = telegramMessageID(token, liveCfg.ChatID, last.MessageID); answersID > 0 && answersID < msg.MessageID {
 				answers = last
 			}
 		}
 	}
-	pick, err := t.mgr.takeTyped(ctx, sink, ev, answers)
+	pick, err := in.Take(ctx, said, answers)
 	if err != nil {
 		return false, err
 	}
 	if pick == nil {
-		if msg.ReplyToMessage != nil && answers != nil && t.sp.optionCardClosed(answers.EntryID) {
+		if msg.ReplyToMessage != nil && answers != nil && t.hub.CardClosed(answers.EntryID) {
 			t.clearMessageReplyMarkup(ctx, client, token, liveCfg.ChatID, answersID) // answered in words
 		}
 		return true, nil
 	}
-	if !pick.open {
+	if !pick.Open {
 		t.clearMessageReplyMarkup(ctx, client, token, liveCfg.ChatID, answersID)
 	}
-	if pick.problem != "" {
-		if _, err := t.sendMessageWithRetry(ctx, client, token, liveCfg, "", pick.problem); err != nil {
+	if pick.Problem != "" {
+		if _, err := t.sendMessageWithRetry(ctx, client, token, liveCfg, "", pick.Problem); err != nil {
 			log.Printf("telegram pick reply: %s", scrubTelegramSecrets(err.Error(), token))
 		}
 		return false, nil
@@ -1016,13 +1002,13 @@ func telegramMessageID(token, chatID, externalID string) int64 {
 	return n
 }
 
-func (t *TelegramAdapter) saveCursor(cur TelegramCursor) {
+func (t *Adapter) saveCursor(cur Cursor) {
 	if b, err := json.Marshal(cur); err == nil {
-		_ = t.mgr.SaveCursor(telegramKind, b)
+		_ = t.hub.SaveCursor(b)
 	}
 }
 
-func telegramMatchesTargetChat(tc TelegramConfig, msg *telegramMessage) bool {
+func telegramMatchesTargetChat(tc Config, msg *telegramMessage) bool {
 	if msg == nil {
 		return false
 	}
@@ -1048,18 +1034,18 @@ func telegramMatchesTargetChat(tc TelegramConfig, msg *telegramMessage) bool {
 // Run verifies the Telegram Bot Token via getMe and, when Bidirectional is
 // enabled, runs the getUpdates long-polling loop to route configured-chat
 // messages from allowlisted From.ID senders into Calico's chat:main pipeline.
-func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink EventSink) error {
+func (t *Adapter) Run(ctx context.Context, cfg integration.Config, in channel.Inbox) error {
 	tc := parseTelegramConfig(cfg.Config)
 	token := strings.TrimSpace(cfg.Secrets["bot_token"])
 	if token == "" || strings.TrimSpace(tc.ChatID) == "" {
-		return fmt.Errorf("%w: 请先填写 Telegram Bot Token 和 Chat ID", ErrAuthFailed)
+		return fmt.Errorf("%w: 请先填写 Telegram Bot Token 和 Chat ID", integration.ErrAuthFailed)
 	}
 	if tc.Bidirectional && len(tc.AllowedUserIDs) == 0 {
-		return fmt.Errorf("%w: 双向对话模式必须配置 allowed_user_ids 白名单", ErrAuthFailed)
+		return fmt.Errorf("%w: 双向对话模式必须配置 allowed_user_ids 白名单", integration.ErrAuthFailed)
 	}
 	client, err := t.clientFor(tc, cfg.Secrets, false)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		return fmt.Errorf("%w: %v", integration.ErrAuthFailed, err)
 	}
 
 	verifyBot := func(bidirectional bool) error {
@@ -1069,7 +1055,7 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		if err != nil {
 			var tgErr *telegramHTTPError
 			if errors.As(err, &tgErr) && tgErr.isAuthError() {
-				return fmt.Errorf("%w: Bot Token 无效或已被吊销", ErrAuthFailed)
+				return fmt.Errorf("%w: Bot Token 无效或已被吊销", integration.ErrAuthFailed)
 			}
 			return err
 		}
@@ -1084,7 +1070,7 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		if info.Username != "" {
 			detail = fmt.Sprintf("@%s · %s", info.Username, modeLabel)
 		}
-		sink.ReportHealth(HealthConnected, detail)
+		in.ReportHealth(integration.HealthConnected, detail)
 		return nil
 	}
 
@@ -1113,31 +1099,31 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 	if err := t.deleteWebhook(ctx, client, token, false); err != nil {
 		var tgErr *telegramHTTPError
 		if errors.As(err, &tgErr) && tgErr.isAuthError() {
-			return fmt.Errorf("%w: Bot Token 无效或已被吊销", ErrAuthFailed)
+			return fmt.Errorf("%w: Bot Token 无效或已被吊销", integration.ErrAuthFailed)
 		}
 		log.Printf("telegram deleteWebhook: %s", scrubTelegramSecrets(err.Error(), token))
 	}
 
 	pollClient, err := t.clientFor(tc, cfg.Secrets, true)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		return fmt.Errorf("%w: %v", integration.ErrAuthFailed, err)
 	}
 	selfBotID := telegramBotID(token)
-	cur := parseTelegramCursor(t.mgr.Cursor(telegramKind)) // cfg's is from the last save: each reconnect passes it again
+	cur := parseTelegramCursor(t.hub.Cursor()) // cfg's is from the last save: each reconnect passes it again
 	if cur.BotID != selfBotID {
-		cur = TelegramCursor{BotID: selfBotID}
+		cur = Cursor{BotID: selfBotID}
 	}
 
 	defer func() {
-		t.typing.stop()
-		t.typing.wg.Wait()
+		t.typing.Stop()
+		t.typing.Wait()
 	}()
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		updates, err := t.getUpdates(ctx, pollClient, token, cur.NextUpdateID, t.pollTimeoutSec)
+		updates, err := t.getUpdates(ctx, pollClient, token, cur.NextUpdateID, t.PollTimeoutSec)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -1145,7 +1131,7 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 			var tgErr *telegramHTTPError
 			if errors.As(err, &tgErr) {
 				if tgErr.isAuthError() {
-					return fmt.Errorf("%w: Bot Token 无效或已被吊销", ErrAuthFailed)
+					return fmt.Errorf("%w: Bot Token 无效或已被吊销", integration.ErrAuthFailed)
 				}
 				if tgErr.isConflictError() {
 					return errors.New("Telegram getUpdates 冲突（409）：可能存在另一套进程在拉取同一机器人，或机器人已配置 Webhook")
@@ -1155,21 +1141,21 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		}
 
 		// The allowlist may have changed during the poll.
-		liveCfg := parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config)
+		liveCfg := parseTelegramConfig(t.hub.Config().Config)
 		next := cur
 		emitted := false
 		var failed error
 		for _, upd := range updates {
 			if emitted {
-				if err := t.sleep(ctx, channelInboundSpacing); err != nil {
+				if err := t.sleep(ctx, channel.InboundSpacing); err != nil {
 					break
 				}
 			}
 			got := false
 			if upd.CallbackQuery != nil {
-				got = t.handleCallbackQuery(ctx, client, token, liveCfg, selfBotID, upd.CallbackQuery, sink)
+				got = t.handleCallbackQuery(ctx, client, token, liveCfg, selfBotID, upd.CallbackQuery, in)
 			} else if upd.Message != nil {
-				if got, failed = t.handleMessage(ctx, client, token, liveCfg, selfBotID, upd.Message, sink); failed != nil {
+				if got, failed = t.handleMessage(ctx, client, token, liveCfg, selfBotID, upd.Message, in); failed != nil {
 					break // the next poll brings it again
 				}
 			}
@@ -1186,107 +1172,73 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 		if emitted {
 			t.startTyping(ctx, client, token, liveCfg)
 		}
-		if t.pollIdleDelay > 0 {
-			if err := t.sleep(ctx, t.pollIdleDelay); err != nil {
+		if t.PollIdle > 0 {
+			if err := t.sleep(ctx, t.PollIdle); err != nil {
 				return nil
 			}
 		}
 	}
 }
 
-// ShouldInstantSync reports whether Calico's reply should be forwarded
-// immediately to Telegram (bypassing the 20s notification batch and 75s
-// Web-active silence). Strict source-channel affinity ensures replies pinned to
-// another channel or unpinned Web UI / timer replies are never hijacked onto
-// Telegram.
-func (t *TelegramAdapter) ShouldInstantSync(e *Entry, fromChannel bool) bool {
-	if e.replyChannel != "" && e.replyChannel != telegramKind {
-		return false
-	}
-	snap := t.mgr.ConfigSnapshot(telegramKind)
-	if !snap.Enabled || !t.IsConfigured(snap) {
-		return false
-	}
-	tc := parseTelegramConfig(snap.Config)
-	if !tc.Bidirectional {
-		return false
-	}
-	if fromChannel || e.replyChannel == telegramKind {
-		return true
-	}
-	return e.replyChannel == "" && e.instantBroadcast && tc.SyncHubMessages
-}
-
 // SyncHubMessages reports whether Calico Hub messages (Web UI, timers, and
 // proactive notifications with no specific channel origin) should be pushed to
 // Telegram. Defaults to false.
-func (t *TelegramAdapter) SyncHubMessages() bool {
-	return parseTelegramConfig(t.mgr.ConfigSnapshot(telegramKind).Config).SyncHubMessages
+func (t *Adapter) SyncHubMessages() bool {
+	return parseTelegramConfig(t.hub.Config().Config).SyncHubMessages
 }
 
 // CanInstantSend reports whether Telegram bidirectional chat is enabled and
 // configured for immediate urgent system events.
-func (t *TelegramAdapter) CanInstantSend() bool {
-	snap := t.mgr.ConfigSnapshot(telegramKind)
+func (t *Adapter) CanInstantSend() bool {
+	snap := t.hub.Config()
 	if !snap.Enabled || !t.IsConfigured(snap) {
 		return false
 	}
 	return parseTelegramConfig(snap.Config).Bidirectional
 }
 
-// SendReply implements OutboundIntegration, forwarding Calico's reply and
-// decision options immediately to Telegram without duplicating into batched
-// SendNotices.
-func (t *TelegramAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
-	if !t.ShouldInstantSync(e, e.replyChannel == telegramKind) {
-		return OutboundReceipt{}, nil
-	}
-	defer t.StopTyping()
-	snap := t.mgr.ConfigSnapshot(telegramKind)
-	return t.sendChunks(ctx, snap, formatTelegramEntryChunks(e, telegramMaxMessageRunes))
-}
-
-// sendChunks returns the receipt of the last message, the one with the buttons.
-func (t *TelegramAdapter) sendChunks(ctx context.Context, snap IntegrationConfig, chunks []telegramFormattedChunk) (receipt OutboundReceipt, err error) {
+// Send forwards Calico's words and decision options.
+func (t *Adapter) Send(ctx context.Context, cards []channel.Card) (sent channel.Sent, err error) {
+	snap, chunks := t.hub.Config(), formatTelegramCards(cards, telegramMaxMessageRunes)
 	tc := parseTelegramConfig(snap.Config)
 	token := strings.TrimSpace(snap.Secrets["bot_token"])
 	client, err := t.clientFor(tc, snap.Secrets, false)
 	if err != nil {
-		return OutboundReceipt{}, err
+		return channel.Sent{}, err
 	}
-	ctx, done, err := t.sending.take(ctx)
+	ctx, done, err := t.sending.Take(ctx)
 	if err != nil {
-		return OutboundReceipt{}, err
+		return channel.Sent{}, err
 	}
 	defer done()
-	if now := t.mgr.ConfigSnapshot(telegramKind); !now.Enabled || now.Secrets["bot_token"] != snap.Secrets["bot_token"] || parseTelegramConfig(now.Config).ChatSince != tc.ChatSince {
-		return OutboundReceipt{}, errReaddressed
+	if now := t.hub.Config(); !now.Enabled || now.Secrets["bot_token"] != snap.Secrets["bot_token"] || parseTelegramConfig(now.Config).ChatSince != tc.ChatSince {
+		return channel.Sent{}, channel.ErrReaddressed
 	}
 	for i, ch := range chunks {
-		t.mgr.rememberSent(telegramKind, ch.entryID, tc.ChatID, unsentMessage)
+		t.hub.Remember(channel.Sent{EntryID: ch.entryID, ChatID: tc.ChatID, MessageID: channel.Unsent})
 		if i > 0 {
 			if err := t.sleep(ctx, telegramDefaultChunkSpacing); err != nil {
-				return OutboundReceipt{}, err
+				return channel.Sent{}, err
 			}
 		}
 		id, err := t.sendMessageWithMarkupAndRetry(ctx, client, token, tc, ch.html, ch.plain, ch.replyMarkup)
 		if err != nil {
-			if errors.Is(err, ErrAuthFailed) {
-				t.mgr.reportHealthError(telegramKind, integration.CleanAuthError(err))
+			if errors.Is(err, integration.ErrAuthFailed) {
+				t.hub.ReportError(integration.CleanAuthError(err))
 			}
-			return OutboundReceipt{}, err
+			return channel.Sent{}, err
 		}
-		receipt = OutboundReceipt{Kind: telegramKind, ChatID: tc.ChatID, ExternalID: telegramMessagePrefix(token, tc.ChatID) + id}
-		t.mgr.rememberSent(telegramKind, ch.entryID, receipt.ChatID, receipt.ExternalID)
+		sent = channel.Sent{EntryID: ch.entryID, ChatID: tc.ChatID, MessageID: telegramMessagePrefix(token, tc.ChatID) + id}
+		t.hub.Remember(sent)
 	}
-	return receipt, nil
+	return sent, nil
 }
 
-// SyncResolved implements OutboundIntegration, removing stale inline keyboard
+// Resolved removes stale inline keyboard
 // buttons from the Telegram message when an option card is resolved from Web UI
 // or a text reply (best-effort, non-fatal).
-func (t *TelegramAdapter) SyncResolved(ctx context.Context, receipt OutboundReceipt, _ string) error {
-	snap := t.mgr.ConfigSnapshot(telegramKind)
+func (t *Adapter) Resolved(ctx context.Context, messageID string) error {
+	snap := t.hub.Config()
 	if !snap.Enabled || !t.IsConfigured(snap) {
 		return nil
 	}
@@ -1296,40 +1248,40 @@ func (t *TelegramAdapter) SyncResolved(ctx context.Context, receipt OutboundRece
 	if err != nil {
 		return nil
 	}
-	t.clearMessageReplyMarkup(ctx, client, token, tc.ChatID, telegramMessageID(token, tc.ChatID, receipt.ExternalID))
+	t.clearMessageReplyMarkup(ctx, client, token, tc.ChatID, telegramMessageID(token, tc.ChatID, messageID))
 	return nil
 }
 
 // Test verifies the Bot Token via getMe and sends a harmless test message to
 // the target chat_id (and optional message_thread_id) without polluting chat.
-func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestResult {
+func (t *Adapter) Test(ctx context.Context, cfg integration.Config) integration.TestResult {
 	start := time.Now()
 	tc, perr := parseTelegramConfigWithErr(cfg.Config)
 	if perr != nil {
-		return TestResult{OK: false, Message: perr.Error()}
+		return integration.TestResult{OK: false, Message: perr.Error()}
 	}
 	token := strings.TrimSpace(cfg.Secrets["bot_token"])
 	if token == "" {
-		return TestResult{OK: false, Message: "请先填写 Telegram Bot Token"}
+		return integration.TestResult{OK: false, Message: "请先填写 Telegram Bot Token"}
 	}
 	if strings.TrimSpace(tc.ChatID) == "" {
-		return TestResult{OK: false, Message: "请先填写目标 Chat ID"}
+		return integration.TestResult{OK: false, Message: "请先填写目标 Chat ID"}
 	}
 	if tc.Bidirectional && len(tc.AllowedUserIDs) == 0 {
-		return TestResult{OK: false, Message: "双向对话模式请先填写允许的用户 ID（allowed_user_ids）"}
+		return integration.TestResult{OK: false, Message: "双向对话模式请先填写允许的用户 ID（allowed_user_ids）"}
 	}
 	client, err := t.clientFor(tc, cfg.Secrets, false)
 	if err != nil {
-		return TestResult{OK: false, Message: err.Error()}
+		return integration.TestResult{OK: false, Message: err.Error()}
 	}
 
 	info, err := t.getMe(ctx, client, token)
 	if err != nil {
 		var tgErr *telegramHTTPError
 		if errors.As(err, &tgErr) && tgErr.isAuthError() {
-			return TestResult{OK: false, Message: "Bot Token 无效，请核对 @BotFather 生成的令牌"}
+			return integration.TestResult{OK: false, Message: "Bot Token 无效，请核对 @BotFather 生成的令牌"}
 		}
-		return TestResult{OK: false, Message: "连接 Telegram 失败：" + scrubTelegramSecrets(err.Error(), token)}
+		return integration.TestResult{OK: false, Message: "连接 Telegram 失败：" + scrubTelegramSecrets(err.Error(), token)}
 	}
 
 	testPlain := "Telegram 通知通路正常。"
@@ -1342,7 +1294,7 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 		if strings.Contains(strings.ToLower(msg), "chat not found") || strings.Contains(strings.ToLower(msg), "bot was blocked") {
 			msg += "（请确认已向机器人发送 /start 或已将机器人加入目标群组）"
 		}
-		return TestResult{OK: false, Message: "测试消息发送失败：" + msg}
+		return integration.TestResult{OK: false, Message: "测试消息发送失败：" + msg}
 	}
 
 	lat := time.Since(start).Milliseconds()
@@ -1350,7 +1302,7 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 	if info.Username != "" {
 		botLabel = "@" + info.Username
 	}
-	return TestResult{
+	return integration.TestResult{
 		OK:        true,
 		LatencyMs: lat,
 		Message:   fmt.Sprintf("已通过 %s 发送测试提醒（%dms）", botLabel, lat),
@@ -1359,24 +1311,6 @@ func (t *TelegramAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestR
 			"chat_id":      tc.ChatID,
 		},
 	}
-}
-
-// CanSendNotices reports whether Telegram is enabled and configured for
-// outbound notifications.
-func (t *TelegramAdapter) CanSendNotices() bool {
-	snap := t.mgr.ConfigSnapshot(telegramKind)
-	return snap.Enabled && t.IsConfigured(snap)
-}
-
-// SendNotices formats, chunks, and delivers batched Calico notices to Telegram.
-func (t *TelegramAdapter) SendNotices(ctx context.Context, ns []notice, _ string) error {
-	snap := t.mgr.ConfigSnapshot(telegramKind)
-	if !snap.Enabled || !t.IsConfigured(snap) {
-		return nil
-	}
-	ns = filterNoticesForChannel(ns, telegramKind, parseTelegramConfig(snap.Config).SyncHubMessages)
-	_, err := t.sendChunks(ctx, snap, formatTelegramNoticeChunks(ns, telegramMaxMessageRunes))
-	return err
 }
 
 func sanitizeTelegramExternalLink(raw string) string {

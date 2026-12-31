@@ -1,13 +1,17 @@
-package calico
+package telegram
 
 import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/bibibox/calico/internal/channel"
+	"github.com/bibibox/calico/internal/text"
 )
 
 const (
@@ -32,7 +36,7 @@ type telegramFormattedChunk struct {
 	entryID     string
 }
 
-type telegramNoticePiece struct {
+type telegramPiece struct {
 	html        string
 	plain       string
 	replyMarkup *telegramInlineKeyboardMarkup
@@ -48,18 +52,17 @@ var (
 // Calico --opt quick choices, enforcing Telegram's 64-byte callback_data limit.
 func buildTelegramOptionsMarkup(entryID string, options []string) *telegramInlineKeyboardMarkup {
 	eid := strings.TrimSpace(entryID)
-	opts := cleanOptions(options)
-	if eid == "" || len(opts) == 0 {
+	if eid == "" || len(options) == 0 {
 		return nil
 	}
-	rows := make([][]telegramInlineKeyboardButton, 0, len(opts))
-	for i, opt := range opts {
+	rows := make([][]telegramInlineKeyboardButton, 0, len(options))
+	for i, opt := range options {
 		idx := i + 1
 		cbData := fmt.Sprintf("opt:%s:%d", eid, idx)
 		if len(cbData) > telegramCallbackDataMaxBytes {
 			return nil
 		}
-		label := fmt.Sprintf("%d. %s", idx, clip(opt, telegramButtonLabelMaxRunes))
+		label := fmt.Sprintf("%d. %s", idx, text.Clip(opt, telegramButtonLabelMaxRunes))
 		rows = append(rows, []telegramInlineKeyboardButton{{
 			Text:         label,
 			CallbackData: cbData,
@@ -551,7 +554,7 @@ func splitMarkdownBlocksForTelegram(text string, maxRunes int) []string {
 	var atomicParts []string
 	for _, seg := range segs {
 		if !seg.isCode {
-			atomicParts = append(atomicParts, splitTextByRunes(seg.text, maxRunes)...)
+			atomicParts = append(atomicParts, channel.Split(seg.text, maxRunes)...)
 			continue
 		}
 		full := wrapFence(seg.lang, seg.text)
@@ -564,7 +567,7 @@ func splitMarkdownBlocksForTelegram(text string, maxRunes int) []string {
 		if innerLimit < 80 {
 			innerLimit = 80
 		}
-		for _, sub := range splitTextByRunes(seg.text, innerLimit) {
+		for _, sub := range channel.Split(seg.text, innerLimit) {
 			atomicParts = append(atomicParts, wrapFence(seg.lang, sub))
 		}
 	}
@@ -600,38 +603,18 @@ func splitMarkdownBlocksForTelegram(text string, maxRunes int) []string {
 	return chunks
 }
 
-// formatTelegramEntryChunks converts a single Calico Entry into clean,
-// minimalist Telegram HTML + plain chunks with optional native InlineKeyboard
-// buttons for --opt decision options.
-func formatTelegramEntryChunks(e *Entry, maxRunes int) []telegramFormattedChunk {
-	if e == nil {
-		return nil
-	}
-	n := notice{
-		tone:    e.Tone,
-		text:    e.Text,
-		options: cleanOptions(e.Options),
-		check:   e.Check,
-		entryID: e.ID,
-	}
-	if strings.TrimSpace(n.text) == "" && len(n.options) == 0 {
-		return nil
-	}
-	return formatTelegramNoticeChunks([]notice{n}, maxRunes)
-}
-
-// formatTelegramNoticeChunks formats notices into minimalist HTML and
+// formatTelegramCards formats cards into minimalist HTML and
 // plain-text chunks strictly bounded by maxRunes, preserving valid balanced
 // HTML tags in every chunk and attaching native InlineKeyboard buttons for
 // --opt options without cross-merging distinct interactive cards.
-func formatTelegramNoticeChunks(ns []notice, maxRunes int) []telegramFormattedChunk {
+func formatTelegramCards(cards []channel.Card, maxRunes int) []telegramFormattedChunk {
 	if maxRunes < 200 {
 		maxRunes = 200
 	}
 
-	var pieces []telegramNoticePiece
-	for _, n := range ns {
-		pieces = append(pieces, splitSingleNoticeForTelegram(n, maxRunes-80)...)
+	var pieces []telegramPiece
+	for _, n := range cards {
+		pieces = append(pieces, splitTelegramCard(n, maxRunes-80)...)
 	}
 	if len(pieces) == 0 {
 		return nil
@@ -695,17 +678,17 @@ func formatTelegramNoticeChunks(ns []notice, maxRunes int) []telegramFormattedCh
 	return chunks
 }
 
-func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePiece {
+func splitTelegramCard(n channel.Card, maxBodyRunes int) []telegramPiece {
 	if maxBodyRunes < 120 {
 		maxBodyRunes = 120
 	}
 	var optsPlain, optsHTML string
 	var markup *telegramInlineKeyboardMarkup
-	if opts := cleanOptions(n.options); len(opts) > 0 { // numbered as on the buttons
+	if opts := slices.Clone(n.Options); len(opts) > 0 { // numbered as on the buttons
 		for i, o := range opts {
 			opts[i] = fmt.Sprintf("%d. %s", i+1, o)
 		}
-		markup = buildTelegramOptionsMarkup(n.entryID, n.options)
+		markup = buildTelegramOptionsMarkup(n.EntryID, n.Options)
 		hint := "（回复序号即可拍板）"
 		if markup != nil {
 			hint = "（点击下方按钮或回复序号即可拍板）"
@@ -714,7 +697,7 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 		optsHTML = html.EscapeString(optsPlain)
 	}
 
-	body := strings.TrimSpace(n.text)
+	body := strings.TrimSpace(n.Text)
 	if body == "" && optsPlain == "" {
 		return nil
 	}
@@ -743,7 +726,7 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 		boundedParts = append(boundedParts, splitMarkdownBlocksForTelegram(part, subLimit)...)
 	}
 
-	out := make([]telegramNoticePiece, 0, len(boundedParts))
+	out := make([]telegramPiece, 0, len(boundedParts))
 	for i, part := range boundedParts {
 		var pHTML, pPlain strings.Builder
 		if part != "" {
@@ -761,11 +744,11 @@ func splitSingleNoticeForTelegram(n notice, maxBodyRunes int) []telegramNoticePi
 			pieceMarkup = markup
 		}
 		if pPlain.Len() > 0 {
-			out = append(out, telegramNoticePiece{
+			out = append(out, telegramPiece{
 				html:        pHTML.String(),
 				plain:       pPlain.String(),
 				replyMarkup: pieceMarkup,
-				entryID:     strings.TrimSpace(n.entryID),
+				entryID:     strings.TrimSpace(n.EntryID),
 			})
 		}
 	}

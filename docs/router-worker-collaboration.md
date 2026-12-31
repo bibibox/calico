@@ -31,7 +31,7 @@ Calico 启动主助手时，会在专门的工作目录下生成指令文件。�
 
 三个文件都是指向 `ROUTER.md` 的软链接，利用不同 Agent 原生加载项目指令的能力。文件系统不支持软链接时，Calico 会写入同样内容的副本。
 
-[`routerDoc` 模板](../internal/calico/cli.go#L2673)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1591) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
+[`routerDoc` 模板](../internal/calico/cli.go#L2675)定义了常驻指令。[`writeRouterFiles`](../internal/calico/super_router.go#L1591) 会根据当前设置填入 CLI 路径、回复字数、默认 Worker 类型、工作目录、模型和权限等信息。[测试](../internal/calico/router_prompt_contract_test.go#L16)要求生成的 `ROUTER.md` 全文不超过 5.5 KB（5632 字节）。
 
 常驻指令只保留每一轮都用得上的规则。富文本语法、外发审批参数等细节放在 `calico <命令> --help` 里，用到时再查。
 
@@ -276,7 +276,7 @@ calico reply --re t101 --topic "项目记忆" \
 
 这里有两个不同的编号。`e81` 标识聊天记录中的一条消息，`t101` 标识 Calico 把这件事交给模型处理的事件。回复时可以用 `--re t101` 指向事件。
 
-Go 程序把消息记成[待投递的事件](../internal/calico/super.go#L2656)，[拼好提示词](../internal/calico/super_delivery.go#L881)，再[通过 herdr 投递给对应的 Agent](../internal/calico/super_delivery.go#L1511)。Agent 在 Shell 里执行 `calico reply` 时，[CLI 会把回复发回 Hub](../internal/calico/cli.go#L621)。
+Go 程序把消息记成[待投递的事件](../internal/calico/super.go#L2657)，[拼好提示词](../internal/calico/super_delivery.go#L881)，再[通过 herdr 投递给对应的 Agent](../internal/calico/super_delivery.go#L1511)。Agent 在 Shell 里执行 `calico reply` 时，[CLI 会把回复发回 Hub](../internal/calico/cli.go#L623)。
 
 ## 四、引用其他会话时，提示词有什么变化？
 
@@ -424,7 +424,7 @@ Worker 仍然可以自己通过 CLI 帮助发现其他命令。提示词没有�
 
 这些命令都是普通的 Shell 命令。Calico 还会给[原生 Claude Worker](../internal/calico/agent_launch.go#L138) 添加对应的 `--allowedTools` 配置，预先允许它调用 Calico CLI。Hub 仍会校验登录或设备配对身份。
 
-Worker 直接执行 [`calico report`](../internal/calico/cli.go#L1087) 时，CLI 会带上环境变量 `HERDR_PANE_ID`。[Hub 根据所在窗格识别 Worker](../internal/calico/super_workers.go#L1329)，所以通常不用每次手动填写 `--worker w103`。
+Worker 直接执行 [`calico report`](../internal/calico/cli.go#L1089) 时，CLI 会带上环境变量 `HERDR_PANE_ID`。[Hub 根据所在窗格识别 Worker](../internal/calico/super_workers.go#L1329)，所以通常不用每次手动填写 `--worker w103`。
 
 ## 六、Worker 开始工作之后，状态怎么流转？
 

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/bibibox/calico/internal/integration"
 )
 
 // SecretStore keeps integration credentials outside SQLite (herd.db) in a
@@ -234,11 +236,4 @@ func (s *SecretStore) Redact(text string) string {
 
 // maskIdentifier shortens a non-secret external identifier (such as an open_id)
 // for safe logging without exposing full personal IDs.
-func maskIdentifier(id string) string {
-	id = strings.TrimSpace(id)
-	r := []rune(id)
-	if len(r) <= 8 {
-		return "***"
-	}
-	return string(r[:4]) + "…" + string(r[len(r)-3:])
-}
+func maskIdentifier(id string) string { return integration.MaskID(id) }

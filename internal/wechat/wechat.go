@@ -1,7 +1,8 @@
-package calico
+package wechat
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,17 +16,20 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/bibibox/calico/internal/channel"
 	"github.com/bibibox/calico/internal/integration"
+	"github.com/bibibox/calico/internal/text"
 )
 
 const (
-	wechatKind                   = "wechat"
+	Kind                         = "wechat"
 	wechatDefaultBaseURL         = "https://ilinkai.weixin.qq.com"
 	wechatChannelVersion         = "1.0.2"
 	wechatClientVersionHeader    = "1"
@@ -55,11 +59,11 @@ const (
 	wechatSessionExpired            = "expired"
 )
 
-// WeChatConfig holds non-sensitive settings for the Personal WeChat ClawBot
+// Config holds non-sensitive settings for the Personal WeChat ClawBot
 // (iLink Bot API) channel. Sensitive bot_token and context_token are stored
 // exclusively in SecretStore (~/.calico/secrets.json, 0600) and never written
 // to SQLite.
-type WeChatConfig struct {
+type Config struct {
 	BaseURL         string `json:"base_url,omitempty"`
 	ILinkBotID      string `json:"ilink_bot_id,omitempty"`
 	ILinkUserID     string `json:"ilink_user_id,omitempty"`
@@ -69,16 +73,16 @@ type WeChatConfig struct {
 	UserSince       int64  `json:"user_since,omitempty"` // Unix time ILinkUserID was bound
 }
 
-// WeChatCursor persists non-sensitive synchronization and session-window
+// Cursor persists non-sensitive synchronization and session-window
 // metadata in SQLite's integrations.cursor column.
-type WeChatCursor struct {
+type Cursor struct {
 	GetUpdatesBuf    string `json:"get_updates_buf,omitempty"`
 	ContextUpdatedAt string `json:"context_updated_at,omitempty"`
 	ContextExpired   bool   `json:"context_expired,omitempty"`
 }
 
-func defaultWeChatConfig() WeChatConfig {
-	return WeChatConfig{
+func defaultWeChatConfig() Config {
+	return Config{
 		BaseURL:         wechatDefaultBaseURL,
 		Bidirectional:   true,
 		SyncHubMessages: false,
@@ -86,7 +90,7 @@ func defaultWeChatConfig() WeChatConfig {
 	}
 }
 
-func parseWeChatConfig(raw json.RawMessage) WeChatConfig {
+func parseWeChatConfig(raw json.RawMessage) Config {
 	cfg, err := mergeWeChatConfig(defaultWeChatConfig(), raw)
 	if err != nil {
 		return defaultWeChatConfig()
@@ -95,19 +99,19 @@ func parseWeChatConfig(raw json.RawMessage) WeChatConfig {
 }
 
 // mergeWeChatConfig overlays the fields raw has on cfg.
-func mergeWeChatConfig(cfg WeChatConfig, raw json.RawMessage) (WeChatConfig, error) {
+func mergeWeChatConfig(cfg Config, raw json.RawMessage) (Config, error) {
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			return cfg, errors.New("微信配置格式无效")
 		}
 	}
-	cfg.BaseURL = orStr(strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"), wechatDefaultBaseURL)
+	cfg.BaseURL = cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"), wechatDefaultBaseURL)
 	cfg.ILinkBotID, cfg.ILinkUserID = strings.TrimSpace(cfg.ILinkBotID), strings.TrimSpace(cfg.ILinkUserID)
 	return cfg, nil
 }
 
-func parseWeChatCursor(raw json.RawMessage) WeChatCursor {
-	var cur WeChatCursor
+func parseWeChatCursor(raw json.RawMessage) Cursor {
+	var cur Cursor
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return cur
 	}
@@ -369,12 +373,9 @@ type wechatTypingCache struct {
 	fetchedAt    time.Time
 }
 
-// WeChatAdapter implements Integration, IntegrationDescriptor,
-// OutboundIntegration, NoticeIntegration, InstantOutboundIntegration, and
-// TypingIntegration for Personal WeChat ClawBot (iLink Bot API).
-type WeChatAdapter struct {
-	sp  *Super
-	mgr *IntegrationManager
+// Adapter is the channel.Channel of a personal WeChat ClawBot (iLink Bot API).
+type Adapter struct {
+	hub channel.Hub
 
 	cursorMu sync.Mutex
 
@@ -383,47 +384,46 @@ type WeChatAdapter struct {
 	consecutiveConflicts int
 	conflictTokenHash    string
 
-	typing  typingLoop
-	sending sendTurn
+	typing  channel.Typing
+	sending channel.Turn
 
 	httpClient *http.Client
 	pollClient *http.Client
 
-	// Overridable seams for deterministic unit tests.
-	baseURLOverride string
-	retryBase       time.Duration
-	pollIdleDelay   time.Duration
-	typingInterval  time.Duration
-	sleepFn         func(ctx context.Context, d time.Duration) error
+	// The pace of things, and a stand-in on this computer for WeChat; tests set others.
+	BaseURL        string
+	RetryBase      time.Duration
+	PollIdle       time.Duration
+	TypingInterval time.Duration
+	Sleep          func(ctx context.Context, d time.Duration) error
 }
 
 // newWeChatHTTPClient follows no redirect: one could lead past the host
 // allowlist, along with the tokens and messages.
 func newWeChatHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, CheckRedirect: refuseRedirect}
+	return &http.Client{Timeout: timeout, CheckRedirect: channel.RefuseRedirect}
 }
 
-func newWeChatAdapter(sp *Super, mgr *IntegrationManager) *WeChatAdapter {
-	return &WeChatAdapter{
-		sp:             sp,
-		mgr:            mgr,
-		sending:        make(sendTurn, 1),
+func New(hub channel.Hub) *Adapter {
+	return &Adapter{
+		hub:            hub,
+		sending:        make(channel.Turn, 1),
 		httpClient:     newWeChatHTTPClient(wechatSendTimeout),
 		pollClient:     newWeChatHTTPClient(wechatPollTimeout),
-		retryBase:      500 * time.Millisecond,
-		pollIdleDelay:  300 * time.Millisecond,
-		typingInterval: wechatTypingInterval,
+		RetryBase:      500 * time.Millisecond,
+		PollIdle:       300 * time.Millisecond,
+		TypingInterval: wechatTypingInterval,
 	}
 }
 
-func (w *WeChatAdapter) Kind() string { return wechatKind }
+func (w *Adapter) Kind() string { return Kind }
 
-func (w *WeChatAdapter) sleep(ctx context.Context, d time.Duration) error {
+func (w *Adapter) sleep(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
-	if w.sleepFn != nil {
-		return w.sleepFn(ctx, d)
+	if w.Sleep != nil {
+		return w.Sleep(ctx, d)
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -435,9 +435,9 @@ func (w *WeChatAdapter) sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (w *WeChatAdapter) Meta() IntegrationMeta {
-	return IntegrationMeta{
-		Kind:        wechatKind,
+func (w *Adapter) Meta() integration.Meta {
+	return integration.Meta{
+		Kind:        Kind,
 		Name:        "微信 ClawBot",
 		Subtitle:    "个人微信双向对话 · 扫码绑定",
 		Description: "扫码绑定个人微信，发消息就能派活，回个序号就能拍板。微信只允许在你最后一条消息后的 24 小时内推送。",
@@ -445,21 +445,21 @@ func (w *WeChatAdapter) Meta() IntegrationMeta {
 	}
 }
 
-func (w *WeChatAdapter) IsConfigured(cfg IntegrationConfig) bool {
+func (w *Adapter) IsConfigured(cfg integration.Config) bool {
 	wc := parseWeChatConfig(cfg.Config)
 	return strings.TrimSpace(cfg.Secrets["bot_token"]) != "" && strings.TrimSpace(wc.ILinkUserID) != ""
 }
 
-func (w *WeChatAdapter) SecretSet(cfg IntegrationConfig) bool {
+func (w *Adapter) SecretSet(cfg integration.Config) bool {
 	return strings.TrimSpace(cfg.Secrets["bot_token"]) != ""
 }
 
-func (w *WeChatAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
+func (w *Adapter) SanitizeConfig(cfg integration.Config) map[string]any {
 	wc := parseWeChatConfig(cfg.Config)
 	return map[string]any{
 		"base_url":          wc.BaseURL,
-		"ilink_bot_id":      maskIdentifier(wc.ILinkBotID),
-		"ilink_user_id":     maskIdentifier(wc.ILinkUserID),
+		"ilink_bot_id":      integration.MaskID(wc.ILinkBotID),
+		"ilink_user_id":     integration.MaskID(wc.ILinkUserID),
 		"bidirectional":     wc.Bidirectional,
 		"sync_hub_messages": wc.SyncHubMessages,
 		"ack_on_activate":   wc.AckOnActivate,
@@ -467,8 +467,8 @@ func (w *WeChatAdapter) SanitizeConfig(cfg IntegrationConfig) map[string]any {
 }
 
 // ValidateSave keeps what raw leaves out: the UI only has the bound IDs masked.
-func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
-	prev := parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config)
+func (w *Adapter) ValidateSave(raw json.RawMessage) (json.RawMessage, error) {
+	prev := parseWeChatConfig(w.hub.Config().Config)
 	wc, err := mergeWeChatConfig(prev, raw)
 	if err != nil {
 		return nil, err
@@ -481,7 +481,7 @@ func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, erro
 		wc.ILinkBotID, wc.ILinkUserID = "", ""
 		w.resetConsecutiveConflicts()
 	}
-	if wc.BaseURL, err = validateWeChatBaseURL(wc.BaseURL, w.baseURLOverride != ""); err != nil {
+	if wc.BaseURL, err = validateWeChatBaseURL(wc.BaseURL, w.BaseURL != ""); err != nil {
 		return nil, err
 	}
 	wc.UserSince = prev.UserSince
@@ -491,14 +491,10 @@ func (w *WeChatAdapter) ValidateSave(raw json.RawMessage) (json.RawMessage, erro
 	return json.Marshal(wc)
 }
 
-// addressedSince is when the present user was bound: what another one asked
+// AddressedSince is when the present user was bound: what another one asked
 // before that is not answered to them.
-func (w *WeChatAdapter) addressedSince() time.Time {
-	return time.Unix(parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config).UserSince, 0)
-}
-
-func (w *WeChatAdapter) Health() IntegrationHealth {
-	return w.mgr.Health(wechatKind)
+func (w *Adapter) AddressedSince() time.Time {
+	return time.Unix(parseWeChatConfig(w.hub.Config().Config).UserSince, 0)
 }
 
 type wechatSessionSnapshot struct {
@@ -507,7 +503,7 @@ type wechatSessionSnapshot struct {
 	RemainingSec int64
 }
 
-func (w *WeChatAdapter) evaluateSession(cfg IntegrationConfig, now time.Time) wechatSessionSnapshot {
+func (w *Adapter) evaluateSession(cfg integration.Config, now time.Time) wechatSessionSnapshot {
 	snap := wechatSessionSnapshot{
 		Bound: w.IsConfigured(cfg),
 		State: wechatSessionUnbound,
@@ -577,28 +573,28 @@ func formatWeChatSessionDetail(s wechatSessionSnapshot, bidirectional bool) stri
 	}
 }
 
-func (w *WeChatAdapter) ExtraView() map[string]any {
-	cfg := w.mgr.ConfigSnapshot(wechatKind)
+func (w *Adapter) ExtraView() map[string]any {
+	cfg := w.hub.Config()
 	wc := parseWeChatConfig(cfg.Config)
 	sess := w.evaluateSession(cfg, time.Now())
 	return map[string]any{
 		"bound":                 sess.Bound,
-		"bot_id_masked":         maskIdentifier(wc.ILinkBotID),
-		"user_id_masked":        maskIdentifier(wc.ILinkUserID),
+		"bot_id_masked":         integration.MaskID(wc.ILinkBotID),
+		"user_id_masked":        integration.MaskID(wc.ILinkUserID),
 		"session_state":         sess.State,
 		"context_remaining_sec": sess.RemainingSec,
 	}
 }
 
-func (w *WeChatAdapter) effectiveBaseURL(wc WeChatConfig) (string, error) {
-	if strings.TrimSpace(w.baseURLOverride) != "" {
-		return validateWeChatBaseURL(w.baseURLOverride, true)
+func (w *Adapter) effectiveBaseURL(wc Config) (string, error) {
+	if strings.TrimSpace(w.BaseURL) != "" {
+		return validateWeChatBaseURL(w.BaseURL, true)
 	}
 	return validateWeChatBaseURL(wc.BaseURL, false)
 }
 
-func (w *WeChatAdapter) postILinkJSON(ctx context.Context, forPoll bool, baseURL, path, botToken string, reqBody any, respOut any, extraSecrets ...string) error {
-	cleanBase, err := validateWeChatBaseURL(baseURL, strings.TrimSpace(w.baseURLOverride) != "")
+func (w *Adapter) postILinkJSON(ctx context.Context, forPoll bool, baseURL, path, botToken string, reqBody any, respOut any, extraSecrets ...string) error {
+	cleanBase, err := validateWeChatBaseURL(baseURL, strings.TrimSpace(w.BaseURL) != "")
 	if err != nil {
 		return err
 	}
@@ -635,7 +631,7 @@ func (w *WeChatAdapter) postILinkJSON(ctx context.Context, forPoll bool, baseURL
 	if resp.StatusCode >= 300 {
 		return &ilinkAPIError{
 			statusCode: resp.StatusCode,
-			msg:        clip(scrubWeChatSecrets(string(raw), append([]string{botToken}, extraSecrets...)...), 200),
+			msg:        text.Clip(scrubWeChatSecrets(string(raw), append([]string{botToken}, extraSecrets...)...), 200),
 		}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -656,7 +652,7 @@ func ilinkResultCode(ret, errcode int) int {
 	return ret
 }
 
-func (w *WeChatAdapter) getUpdates(ctx context.Context, baseURL, botToken, buf string) (ilinkGetUpdatesResp, error) {
+func (w *Adapter) getUpdates(ctx context.Context, baseURL, botToken, buf string) (ilinkGetUpdatesResp, error) {
 	var resp ilinkGetUpdatesResp
 	req := ilinkGetUpdatesReq{
 		GetUpdatesBuf: buf,
@@ -675,7 +671,7 @@ func (w *WeChatAdapter) getUpdates(ctx context.Context, baseURL, botToken, buf s
 	return resp, nil
 }
 
-func (w *WeChatAdapter) sendTextMessage(ctx context.Context, baseURL, botToken, toUserID, contextToken, text string) (string, error) {
+func (w *Adapter) sendTextMessage(ctx context.Context, baseURL, botToken, toUserID, contextToken, text string) (string, error) {
 	clientID := randomWeChatClientID()
 	req := ilinkSendMessageReq{
 		Msg: ilinkSendMsgBody{
@@ -722,7 +718,7 @@ func (w *WeChatAdapter) sendTextMessage(ctx context.Context, baseURL, botToken, 
 				return "", apiErr
 			}
 			if apiErr.isAuthError() {
-				return "", fmt.Errorf("%w: 微信 ClawBot 凭据失效，请重新扫码绑定", ErrAuthFailed)
+				return "", fmt.Errorf("%w: 微信 ClawBot 凭据失效，请重新扫码绑定", integration.ErrAuthFailed)
 			}
 			if !apiErr.isRetryable() {
 				return "", apiErr
@@ -730,7 +726,7 @@ func (w *WeChatAdapter) sendTextMessage(ctx context.Context, baseURL, botToken, 
 		}
 		lastErr = err
 		if attempt+1 < wechatMaxRetryAttempts {
-			wait := w.retryBase * time.Duration(1<<attempt)
+			wait := w.RetryBase * time.Duration(1<<attempt)
 			if serr := w.sleep(ctx, wait); serr != nil {
 				return "", serr
 			}
@@ -739,7 +735,7 @@ func (w *WeChatAdapter) sendTextMessage(ctx context.Context, baseURL, botToken, 
 	return "", lastErr
 }
 
-func (w *WeChatAdapter) getTypingTicket(ctx context.Context, baseURL, botToken, userID, contextToken string) (string, error) {
+func (w *Adapter) getTypingTicket(ctx context.Context, baseURL, botToken, userID, contextToken string) (string, error) {
 	now := time.Now()
 	w.mu.RLock()
 	cached := w.typingCache
@@ -775,7 +771,7 @@ func (w *WeChatAdapter) getTypingTicket(ctx context.Context, baseURL, botToken, 
 	return ticket, nil
 }
 
-func (w *WeChatAdapter) sendTyping(ctx context.Context, baseURL, botToken, userID, contextToken string, status int) error {
+func (w *Adapter) sendTyping(ctx context.Context, baseURL, botToken, userID, contextToken string, status int) error {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(contextToken) == "" || strings.TrimSpace(botToken) == "" {
 		return nil
 	}
@@ -806,22 +802,22 @@ func (w *WeChatAdapter) sendTyping(ctx context.Context, baseURL, botToken, userI
 	return nil
 }
 
-func (w *WeChatAdapter) startTyping(ctx context.Context, baseURL, botToken, userID, contextToken string) {
-	w.typing.start(ctx, w.typingInterval, wechatTypingMaxTTL, func(ctx context.Context) {
+func (w *Adapter) startTyping(ctx context.Context, baseURL, botToken, userID, contextToken string) {
+	w.typing.Start(ctx, w.TypingInterval, wechatTypingMaxTTL, func(ctx context.Context) {
 		_ = w.sendTyping(ctx, baseURL, botToken, userID, contextToken, wechatTypingStatusOn)
 	}, func() {
 		_ = w.sendTyping(context.Background(), baseURL, botToken, userID, contextToken, wechatTypingStatusOff)
 	})
 }
 
-func (w *WeChatAdapter) StopTyping() { w.typing.stop() }
+func (w *Adapter) StopTyping() { w.typing.Stop() }
 
 func wechatTokenDigest(tok string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(tok)))
 	return hex.EncodeToString(sum[:8])
 }
 
-func (w *WeChatAdapter) noteConsecutiveConflict(botToken string) int {
+func (w *Adapter) noteConsecutiveConflict(botToken string) int {
 	h := wechatTokenDigest(botToken)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -833,7 +829,7 @@ func (w *WeChatAdapter) noteConsecutiveConflict(botToken string) int {
 	return w.consecutiveConflicts
 }
 
-func (w *WeChatAdapter) resetConsecutiveConflicts() {
+func (w *Adapter) resetConsecutiveConflicts() {
 	w.mu.Lock()
 	w.consecutiveConflicts = 0
 	w.mu.Unlock()
@@ -841,26 +837,26 @@ func (w *WeChatAdapter) resetConsecutiveConflicts() {
 
 // updateCursor changes what is stored, for the poll loop and the senders each
 // own a part of it.
-func (w *WeChatAdapter) updateCursor(change func(cur *WeChatCursor)) {
+func (w *Adapter) updateCursor(change func(cur *Cursor)) {
 	w.cursorMu.Lock()
 	defer w.cursorMu.Unlock()
-	old := parseWeChatCursor(w.mgr.Cursor(wechatKind))
+	old := parseWeChatCursor(w.hub.Cursor())
 	cur := old
 	change(&cur)
 	if cur == old {
 		return
 	}
 	if b, err := json.Marshal(cur); err == nil {
-		if err := w.mgr.SaveCursor(wechatKind, b); err != nil {
+		if err := w.hub.SaveCursor(b); err != nil {
 			log.Printf("wechat save cursor: %v", err)
 		}
 	}
 }
 
-func (w *WeChatAdapter) markContextExpired() {
-	w.updateCursor(func(cur *WeChatCursor) { cur.ContextExpired = true })
-	wc := parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config)
-	w.mgr.reportHealth(wechatKind, HealthConnected, formatWeChatSessionDetail(wechatSessionSnapshot{Bound: true, State: wechatSessionExpired}, wc.Bidirectional))
+func (w *Adapter) markContextExpired() {
+	w.updateCursor(func(cur *Cursor) { cur.ContextExpired = true })
+	wc := parseWeChatConfig(w.hub.Config().Config)
+	w.hub.ReportHealth(integration.HealthConnected, formatWeChatSessionDetail(wechatSessionSnapshot{Bound: true, State: wechatSessionExpired}, wc.Bidirectional))
 }
 
 func isWeChatKeepalivePing(text string) bool {
@@ -900,33 +896,33 @@ func wechatInboundDedupKey(m ilinkInboundMessage, text string) string {
 // continuously refresh context_token (keeping the 24h session window alive)
 // and, when Bidirectional is enabled, enter Calico's chat:main pipeline with
 // pending-option quick picking and typing indicators.
-func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink EventSink) error {
+func (w *Adapter) Run(ctx context.Context, cfg integration.Config, in channel.Inbox) error {
 	wc := parseWeChatConfig(cfg.Config)
 	botToken := strings.TrimSpace(cfg.Secrets["bot_token"])
 	if botToken == "" || wc.ILinkUserID == "" {
-		return fmt.Errorf("%w: 尚未扫码绑定个人微信 ClawBot", ErrAuthFailed)
+		return fmt.Errorf("%w: 尚未扫码绑定个人微信 ClawBot", integration.ErrAuthFailed)
 	}
 	baseURL, err := w.effectiveBaseURL(wc)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		return fmt.Errorf("%w: %v", integration.ErrAuthFailed, err)
 	}
-	pollFrom := parseWeChatCursor(w.mgr.Cursor(wechatKind)).GetUpdatesBuf // cfg's is from the last save: each reconnect passes it again
+	pollFrom := parseWeChatCursor(w.hub.Cursor()).GetUpdatesBuf // cfg's is from the last save: each reconnect passes it again
 	defer func() {
-		w.typing.stop()
-		w.typing.wg.Wait()
+		w.typing.Stop()
+		w.typing.Wait()
 	}()
 
 	reportSessionHealth := func() {
-		snap := w.mgr.ConfigSnapshot(wechatKind)
+		snap := w.hub.Config()
 		sess := w.evaluateSession(snap, time.Now())
-		sink.ReportHealth(HealthConnected, formatWeChatSessionDetail(sess, parseWeChatConfig(snap.Config).Bidirectional))
+		in.ReportHealth(integration.HealthConnected, formatWeChatSessionDetail(sess, parseWeChatConfig(snap.Config).Bidirectional))
 	}
 	reportSessionHealth()
 
 	// Another account can be bound while a batch is handled: nothing of this one
 	// may be stored over it.
 	replaced := func() bool {
-		now := parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config)
+		now := parseWeChatConfig(w.hub.Config().Config)
 		return ctx.Err() != nil || now.ILinkBotID != wc.ILinkBotID || now.ILinkUserID != wc.ILinkUserID
 	}
 
@@ -942,14 +938,14 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 			var apiErr *ilinkAPIError
 			if errors.As(err, &apiErr) {
 				if apiErr.isAuthError() {
-					return fmt.Errorf("%w: 微信 ClawBot 登录凭据已失效，请重新扫码绑定", ErrAuthFailed)
+					return fmt.Errorf("%w: 微信 ClawBot 登录凭据已失效，请重新扫码绑定", integration.ErrAuthFailed)
 				}
 				if apiErr.isSessionConflict() {
 					conflicts := w.noteConsecutiveConflict(botToken)
 					conflictMsg := "检测到微信长连接会话冲突或过期（-14）：请确认未与其他客户端实例共用同一 ClawBot 账号，或重新扫码绑定"
 					if conflicts >= wechatMaxConsecutiveConflict {
 						w.resetConsecutiveConflicts()
-						return fmt.Errorf("%w: %s", ErrAuthFailed, conflictMsg)
+						return fmt.Errorf("%w: %s", integration.ErrAuthFailed, conflictMsg)
 					}
 					return errors.New(conflictMsg)
 				}
@@ -958,7 +954,7 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		}
 		w.resetConsecutiveConflicts()
 
-		prevSnap := w.mgr.ConfigSnapshot(wechatKind)
+		prevSnap := w.hub.Config()
 		prevSess := w.evaluateSession(prevSnap, time.Now())
 		liveCfg := parseWeChatConfig(prevSnap.Config)
 
@@ -974,42 +970,33 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 				continue
 			}
 			text := extractWeChatText(m)
-			ev := HumanEvent{
-				Source:    wechatKind,
-				DedupKey:  liveCfg.ILinkBotID + ":" + wechatInboundDedupKey(m, text),
-				Thread:    mainThread,
-				From:      wechatKind,
-				Text:      text,
-				ChatID:    from,
-				MessageID: string(m.MessageID),
-				ChatType:  "p2p",
-			}
-			if took, err := w.mgr.tookHuman(ctx, ev); err != nil {
+			said := channel.Message{Key: liveCfg.ILinkBotID + ":" + wechatInboundDedupKey(m, text), ID: string(m.MessageID), ChatID: from, Text: text}
+			if took, err := in.Took(ctx, said); err != nil {
 				return err
 			} else if took {
 				continue // nor does an old one renew the 24 hours
 			}
 			if tok := strings.TrimSpace(m.ContextToken); tok != "" {
 				latestToken, latestText = tok, text
-				if err := w.mgr.secrets.Update(wechatKind, map[string]string{"context_token": tok}); err != nil {
+				if err := w.hub.SaveSecrets(map[string]string{"context_token": tok}); err != nil {
 					log.Printf("wechat save context token: %v", err)
 				}
-				w.updateCursor(func(cur *WeChatCursor) {
+				w.updateCursor(func(cur *Cursor) {
 					cur.ContextUpdatedAt, cur.ContextExpired = time.Now().UTC().Format(time.RFC3339), false
 				})
 			}
 			if !liveCfg.Bidirectional || text == "" {
-				if _, err := dedupInsert(w.mgr.db, ev.Source, ev.DedupKey, time.Now()); err != nil {
+				if err := in.Skip(said); err != nil {
 					return err
 				}
 				continue
 			}
 			if emitted {
-				if err := w.sleep(ctx, channelInboundSpacing); err != nil {
+				if err := w.sleep(ctx, channel.InboundSpacing); err != nil {
 					return nil
 				}
 			}
-			got, err := w.handleMessage(ctx, baseURL, botToken, latestToken, ev, m.CreateTimeMs/1000, sink)
+			got, err := w.handleMessage(ctx, baseURL, botToken, latestToken, said, m.CreateTimeMs/1000, in)
 			if err != nil {
 				// The poll position is not saved yet, so the next poll brings it again.
 				return fmt.Errorf("保存微信消息失败：%s", scrubWeChatSecrets(err.Error(), botToken, latestToken))
@@ -1021,7 +1008,7 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 		}
 		if resp.GetUpdatesBuf != "" {
 			pollFrom = resp.GetUpdatesBuf
-			w.updateCursor(func(cur *WeChatCursor) { cur.GetUpdatesBuf = pollFrom })
+			w.updateCursor(func(cur *Cursor) { cur.GetUpdatesBuf = pollFrom })
 		}
 		reportSessionHealth()
 
@@ -1035,8 +1022,8 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 			cancel()
 		}
 
-		if w.pollIdleDelay > 0 {
-			if err := w.sleep(ctx, w.pollIdleDelay); err != nil {
+		if w.PollIdle > 0 {
+			if err := w.sleep(ctx, w.PollIdle); err != nil {
 				return nil
 			}
 		}
@@ -1045,17 +1032,17 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 
 // handleMessage passes the bound user's message, typed at a Unix time if known,
 // to Calico and reports whether there is something new to work on.
-func (w *WeChatAdapter) handleMessage(ctx context.Context, baseURL, botToken, contextToken string, ev HumanEvent, typedAt int64, sink EventSink) (bool, error) {
-	answers := w.mgr.lastSent(wechatKind)
-	if answers != nil && (answers.ChatID != ev.ChatID || typedAt > 0 && typedAt < answers.CreatedAt) {
+func (w *Adapter) handleMessage(ctx context.Context, baseURL, botToken, contextToken string, said channel.Message, typedAt int64, in channel.Inbox) (bool, error) {
+	answers := w.hub.LastSent()
+	if answers != nil && (answers.ChatID != said.ChatID || typedAt > 0 && typedAt < answers.At) {
 		answers = nil // that went to another user, or after this was typed
 	}
-	pick, err := w.mgr.takeTyped(ctx, sink, ev, answers)
+	pick, err := in.Take(ctx, said, answers)
 	if err != nil || pick == nil {
 		return err == nil, err
 	}
-	if pick.problem != "" {
-		if _, err := w.sendTextMessage(ctx, baseURL, botToken, ev.ChatID, contextToken, pick.problem); err != nil {
+	if pick.Problem != "" {
+		if _, err := w.sendTextMessage(ctx, baseURL, botToken, said.ChatID, contextToken, pick.Problem); err != nil {
 			log.Printf("wechat pick reply: %s", scrubWeChatSecrets(err.Error(), botToken, contextToken))
 		}
 		return false, nil
@@ -1063,44 +1050,17 @@ func (w *WeChatAdapter) handleMessage(ctx context.Context, baseURL, botToken, co
 	return true, nil
 }
 
-// ShouldInstantSync reports whether Calico's reply should be forwarded
-// immediately to personal WeChat (bypassing the 20s notification batch and 75s
-// Web-active silence). Strict source-channel affinity ensures replies pinned to
-// another channel or unpinned Web UI / timer replies are never hijacked onto
-// WeChat.
-func (w *WeChatAdapter) ShouldInstantSync(e *Entry, fromChannel bool) bool {
-	if e.replyChannel != "" && e.replyChannel != wechatKind {
-		return false
-	}
-	snap := w.mgr.ConfigSnapshot(wechatKind)
-	if !snap.Enabled || !w.IsConfigured(snap) {
-		return false
-	}
-	wc := parseWeChatConfig(snap.Config)
-	if !wc.Bidirectional {
-		return false
-	}
-	sess := w.evaluateSession(snap, time.Now())
-	if sess.State != wechatSessionActive && sess.State != wechatSessionExpiringSoon {
-		return false
-	}
-	if fromChannel || e.replyChannel == wechatKind {
-		return true
-	}
-	return e.replyChannel == "" && e.instantBroadcast && wc.SyncHubMessages
-}
-
 // SyncHubMessages reports whether Calico Hub messages (Web UI, timers, and
 // proactive notifications with no specific channel origin) should be pushed to
 // WeChat. Defaults to false.
-func (w *WeChatAdapter) SyncHubMessages() bool {
-	return parseWeChatConfig(w.mgr.ConfigSnapshot(wechatKind).Config).SyncHubMessages
+func (w *Adapter) SyncHubMessages() bool {
+	return parseWeChatConfig(w.hub.Config().Config).SyncHubMessages
 }
 
 // CanInstantSend reports whether WeChat bidirectional chat is enabled, bound,
 // and has an active 24h context_token for urgent immediate system events.
-func (w *WeChatAdapter) CanInstantSend() bool {
-	snap := w.mgr.ConfigSnapshot(wechatKind)
+func (w *Adapter) CanInstantSend() bool {
+	snap := w.hub.Config()
 	if !snap.Enabled || !w.IsConfigured(snap) {
 		return false
 	}
@@ -1112,86 +1072,75 @@ func (w *WeChatAdapter) CanInstantSend() bool {
 	return sess.State == wechatSessionActive || sess.State == wechatSessionExpiringSoon
 }
 
-// SendReply implements OutboundIntegration, immediately forwarding Calico's
-// reply and decision options to personal WeChat during active bidirectional
-// conversations without duplicating into the 20s notification batch.
-func (w *WeChatAdapter) SendReply(ctx context.Context, e *Entry, _ string) (OutboundReceipt, error) {
-	if !w.ShouldInstantSync(e, e.replyChannel == wechatKind) {
-		return OutboundReceipt{}, nil
-	}
-	defer w.StopTyping()
-	return w.sendChunks(ctx, w.mgr.ConfigSnapshot(wechatKind), formatWeChatEntryChunks(e, wechatMaxMessageRunes))
-}
-
-// sendChunks sends chunks in order to the bound user, while WeChat allows it:
-// up to 24 hours after their last message. It returns the last one's receipt.
-func (w *WeChatAdapter) sendChunks(ctx context.Context, snap IntegrationConfig, chunks []wechatChunk) (receipt OutboundReceipt, err error) {
+// Send sends cards in order to the bound user, while WeChat allows it: up to 24 hours after their last message.
+func (w *Adapter) Send(ctx context.Context, cards []channel.Card) (sent channel.Sent, err error) {
+	snap, chunks := w.hub.Config(), formatWeChatCards(cards, wechatMaxMessageRunes)
 	switch w.evaluateSession(snap, time.Now()).State {
 	case wechatSessionAwaitingActivation:
-		return OutboundReceipt{}, errors.New("微信 ClawBot 尚未激活：请先在微信向机器人发送任意消息获取 context_token")
+		return channel.Sent{}, errors.New("微信 ClawBot 尚未激活：请先在微信向机器人发送任意消息获取 context_token")
 	case wechatSessionExpired:
 		w.markContextExpired()
-		return OutboundReceipt{}, errors.New("微信 ClawBot 24h 会话窗口已过期：请先在微信向机器人发送任意消息续期")
+		return channel.Sent{}, errors.New("微信 ClawBot 24h 会话窗口已过期：请先在微信向机器人发送任意消息续期")
 	}
 	wc := parseWeChatConfig(snap.Config)
 	baseURL, err := w.effectiveBaseURL(wc)
 	if err != nil {
-		return OutboundReceipt{}, err
+		return channel.Sent{}, err
 	}
-	ctx, done, err := w.sending.take(ctx)
+	ctx, done, err := w.sending.Take(ctx)
 	if err != nil {
-		return OutboundReceipt{}, err
+		return channel.Sent{}, err
 	}
 	defer done()
-	if now := w.mgr.ConfigSnapshot(wechatKind); !now.Enabled || now.Secrets["bot_token"] != snap.Secrets["bot_token"] || parseWeChatConfig(now.Config).UserSince != wc.UserSince {
-		return OutboundReceipt{}, errReaddressed
+	if now := w.hub.Config(); !now.Enabled || now.Secrets["bot_token"] != snap.Secrets["bot_token"] || parseWeChatConfig(now.Config).UserSince != wc.UserSince {
+		return channel.Sent{}, channel.ErrReaddressed
 	}
 	for i, ch := range chunks {
-		w.mgr.rememberSent(wechatKind, ch.entryID, wc.ILinkUserID, unsentMessage)
+		w.hub.Remember(channel.Sent{EntryID: ch.entryID, ChatID: wc.ILinkUserID, MessageID: channel.Unsent})
 		if i > 0 {
 			if err := w.sleep(ctx, wechatDefaultChunkSpacing); err != nil {
-				return OutboundReceipt{}, err
+				return channel.Sent{}, err
 			}
 		}
 		id, err := w.sendTextMessage(ctx, baseURL, strings.TrimSpace(snap.Secrets["bot_token"]), wc.ILinkUserID, strings.TrimSpace(snap.Secrets["context_token"]), ch.text)
 		if err != nil {
-			if errors.Is(err, ErrAuthFailed) {
-				w.mgr.reportHealthError(wechatKind, integration.CleanAuthError(err))
+			if errors.Is(err, integration.ErrAuthFailed) {
+				w.hub.ReportError(integration.CleanAuthError(err))
 			}
-			return OutboundReceipt{}, err
+			return channel.Sent{}, err
 		}
-		receipt = OutboundReceipt{Kind: wechatKind, ChatID: wc.ILinkUserID, ExternalID: id}
-		w.mgr.rememberSent(wechatKind, ch.entryID, receipt.ChatID, receipt.ExternalID)
+		sent = channel.Sent{EntryID: ch.entryID, ChatID: wc.ILinkUserID, MessageID: id}
+		w.hub.Remember(sent)
 	}
-	return receipt, nil
+	return sent, nil
 }
 
-// SyncResolved implements OutboundIntegration. Because iLink Bot API has no
+// Resolved does nothing. Because iLink Bot API has no
 // in-place message edit endpoint, resolved Web/other-channel decisions are
 // acknowledged silently to avoid extra chat noise in personal WeChat.
-func (w *WeChatAdapter) SyncResolved(_ context.Context, _ OutboundReceipt, _ string) error {
+func (w *Adapter) Resolved(context.Context, string) error {
 	return nil
 }
 
 // Test validates binding, context_token activation, and 24h session window,
 // then sends a harmless test notification via iLink sendmessage.
-func (w *WeChatAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestResult {
+func (w *Adapter) Test(ctx context.Context, cfg integration.Config) integration.TestResult {
 	start := time.Now()
 	wc := parseWeChatConfig(cfg.Config)
 	botToken := strings.TrimSpace(cfg.Secrets["bot_token"])
 	if botToken == "" || strings.TrimSpace(wc.ILinkUserID) == "" {
-		return TestResult{OK: false, Message: "尚未扫码绑定个人微信 ClawBot，请先点击「生成绑定二维码」完成扫码登录。"}
+		return integration.TestResult{OK: false, Message: "尚未扫码绑定个人微信 ClawBot，请先点击「生成绑定二维码」完成扫码登录。"}
 	}
 	sess := w.evaluateSession(cfg, start)
 	switch sess.State {
 	case wechatSessionAwaitingActivation:
-		return TestResult{
+		return integration.TestResult{
 			OK:      false,
 			Message: "已完成扫码绑定，但尚未获取 context_token：请打开个人微信向该 ClawBot 发送任意一条消息（如「你好」）激活后再测试。",
 			Detail:  map[string]any{"session_state": sess.State},
 		}
 	case wechatSessionExpired:
-		return TestResult{
+		return integration.TestResult{
 			OK:      false,
 			Message: "24 小时会话窗口已过期，微信服务端会拦截主动推送：请打开微信向该 ClawBot 发送任意一条消息续期后再测试。",
 			Detail:  map[string]any{"session_state": sess.State},
@@ -1200,7 +1149,7 @@ func (w *WeChatAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestRes
 	ctxTok := strings.TrimSpace(cfg.Secrets["context_token"])
 	baseURL, err := w.effectiveBaseURL(wc)
 	if err != nil {
-		return TestResult{OK: false, Message: err.Error()}
+		return integration.TestResult{OK: false, Message: err.Error()}
 	}
 	testText := "Calico · 测试提醒：个人微信 ClawBot 通知通路正常。"
 	if wc.Bidirectional {
@@ -1209,24 +1158,24 @@ func (w *WeChatAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestRes
 	if _, err := w.sendTextMessage(ctx, baseURL, botToken, wc.ILinkUserID, ctxTok, testText); err != nil {
 		var apiErr *ilinkAPIError
 		if errors.As(err, &apiErr) && apiErr.isContextExpired() {
-			return TestResult{
+			return integration.TestResult{
 				OK:      false,
 				Message: "微信返回会话已过期（ret: -2）：请打开个人微信向该 ClawBot 发送任意一条消息刷新 context_token 后重试。",
 				Detail:  map[string]any{"session_state": wechatSessionExpired},
 			}
 		}
 		if errors.As(err, &apiErr) && apiErr.isSessionConflict() {
-			return TestResult{
+			return integration.TestResult{
 				OK:      false,
 				Message: "微信返回会话冲突或超时（-14）：请确认没有与其他客户端实例共用同一 ClawBot 账号，或重新扫码绑定。",
 				Detail:  map[string]any{"session_state": sess.State},
 			}
 		}
-		return TestResult{OK: false, Message: "发送测试消息失败：" + scrubWeChatSecrets(err.Error(), botToken, ctxTok)}
+		return integration.TestResult{OK: false, Message: "发送测试消息失败：" + scrubWeChatSecrets(err.Error(), botToken, ctxTok)}
 	}
 	lat := time.Since(start).Milliseconds()
 	hrs := max(1, int((sess.RemainingSec+1800)/3600))
-	return TestResult{
+	return integration.TestResult{
 		OK:        true,
 		LatencyMs: lat,
 		Message:   fmt.Sprintf("测试提醒已发送到个人微信（%dms · 24h 会话窗口剩余约 %d 小时）", lat, hrs),
@@ -1237,50 +1186,12 @@ func (w *WeChatAdapter) Test(ctx context.Context, cfg IntegrationConfig) TestRes
 	}
 }
 
-// CanSendNotices reports whether Personal WeChat ClawBot is enabled and bound.
-func (w *WeChatAdapter) CanSendNotices() bool {
-	snap := w.mgr.ConfigSnapshot(wechatKind)
-	return snap.Enabled && w.IsConfigured(snap)
-}
-
-// SendNotices delivers batched Calico notices to personal WeChat via iLink
-// sendmessage when an active (<24h) context_token is available.
-func (w *WeChatAdapter) SendNotices(ctx context.Context, ns []notice, _ string) error {
-	snap := w.mgr.ConfigSnapshot(wechatKind)
-	if !snap.Enabled || !w.IsConfigured(snap) {
-		return nil
-	}
-	ns = filterNoticesForChannel(ns, wechatKind, parseWeChatConfig(snap.Config).SyncHubMessages)
-	if len(ns) == 0 {
-		return nil
-	}
-	_, err := w.sendChunks(ctx, snap, formatWeChatNoticeChunks(ns, wechatMaxMessageRunes))
-	return err
-}
-
 type wechatChunk struct {
 	text    string
 	entryID string // of the last entry in it
 }
 
-func formatWeChatEntryChunks(e *Entry, maxRunes int) []wechatChunk {
-	if e == nil {
-		return nil
-	}
-	n := notice{
-		tone:    e.Tone,
-		text:    e.Text,
-		options: cleanOptions(e.Options),
-		check:   e.Check,
-		entryID: e.ID,
-	}
-	if strings.TrimSpace(n.text) == "" && len(n.options) == 0 {
-		return nil
-	}
-	return formatWeChatNoticeChunks([]notice{n}, maxRunes)
-}
-
-func formatWeChatNoticeChunks(ns []notice, maxRunes int) []wechatChunk {
+func formatWeChatCards(cards []channel.Card, maxRunes int) []wechatChunk {
 	var chunks []wechatChunk
 	var cur wechatChunk
 	flush := func() {
@@ -1289,20 +1200,20 @@ func formatWeChatNoticeChunks(ns []notice, maxRunes int) []wechatChunk {
 		}
 		cur = wechatChunk{}
 	}
-	for _, n := range ns {
-		text := strings.TrimSpace(n.text)
-		opts := cleanOptions(n.options)
+	for _, n := range cards {
+		text := strings.TrimSpace(n.Text)
+		opts := slices.Clone(n.Options)
 		if len(opts) > 0 {
 			for i, o := range opts {
 				opts[i] = fmt.Sprintf("%d. %s", i+1, o)
 			}
 			text = strings.TrimSpace(text + "\n\n" + strings.Join(opts, "\n") + "\n（回复序号即可拍板）")
 		}
-		for _, part := range splitTextByRunes(text, maxRunes-40) {
+		for _, part := range channel.Split(text, maxRunes-40) {
 			if cur.text != "" && utf8.RuneCountInString(cur.text+"\n\n"+part) > maxRunes {
 				flush()
 			}
-			cur = wechatChunk{text: strings.TrimPrefix(cur.text+"\n\n"+part, "\n\n"), entryID: n.entryID}
+			cur = wechatChunk{text: strings.TrimPrefix(cur.text+"\n\n"+part, "\n\n"), entryID: n.EntryID}
 		}
 		if len(opts) > 0 {
 			flush() // the numbers of two cards in one message would be ambiguous

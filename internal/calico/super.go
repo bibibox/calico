@@ -19,6 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/bibibox/calico/internal/gitforge"
+	"github.com/bibibox/calico/internal/telegram"
+	"github.com/bibibox/calico/internal/wechat"
 )
 
 // Super is Calico's super-agent: one resident Router session (the herdr agent
@@ -83,9 +85,7 @@ type Super struct {
 	integrations  *IntegrationManager
 	feishu        *FeishuAdapter
 	feishuOnboard *feishuOnboarder
-	telegram      *TelegramAdapter
-	wechat        *WeChatAdapter
-	wechatOnboard *wechatOnboarder
+	wechatOnboard *wechat.Onboarder
 	plugins       *LocalPluginManager
 	autoApprove   *unattendedApprovalAllowlist
 }
@@ -865,12 +865,11 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	sp.integrations = newIntegrationManager(sp, db, sec)
 	sp.feishu = newFeishuAdapter(sp, sp.integrations)
 	sp.feishuOnboard = newFeishuOnboarder(sp, sp.integrations)
-	sp.telegram = newTelegramAdapter(sp, sp.integrations)
-	sp.wechat = newWeChatAdapter(sp, sp.integrations)
-	sp.wechatOnboard = newWeChatOnboarder(sp.wechat)
+	wx := wechat.New(chatHub{sp.integrations, wechat.Kind})
+	sp.wechatOnboard = wechat.NewOnboarder(wx)
 	sp.integrations.Register(sp.feishu)
-	sp.integrations.Register(sp.telegram)
-	sp.integrations.Register(sp.wechat)
+	sp.integrations.Register(newChatChannel(sp.integrations, telegram.New(chatHub{sp.integrations, telegram.Kind})))
+	sp.integrations.Register(newChatChannel(sp.integrations, wx))
 	sp.integrations.Register(newForgeIntegration(sp.integrations, gitforge.NewGitHubProvider(thisComputer)))
 	for _, cliProv := range DiscoverCLIProviders(dir) {
 		sp.integrations.Register(newForgeIntegration(sp.integrations, cliProv))

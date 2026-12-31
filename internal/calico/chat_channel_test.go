@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +17,10 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/bibibox/calico/internal/channel"
+	"github.com/bibibox/calico/internal/telegram"
+	"github.com/bibibox/calico/internal/wechat"
 )
 
 // fakeILink is WeChat with the messages of one user; a poll position is how
@@ -27,10 +33,16 @@ type fakeILink struct {
 	again  bool
 	refuse bool
 	sent   []string
+	hold   chan struct{} // what is sent waits for its close
 }
 
 func (f *fakeILink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
+	if hold := f.hold; hold != nil && r.URL.Path == "/ilink/bot/sendmessage" {
+		f.mu.Unlock()
+		<-hold
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	if r.URL.Path != "/ilink/bot/getupdates" {
 		if f.refuse && r.URL.Path == "/ilink/bot/sendmessage" {
@@ -38,9 +50,15 @@ func (f *fakeILink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/ilink/bot/sendmessage" {
-			var req ilinkSendMessageReq
+			var req struct {
+				Msg struct {
+					Items []struct {
+						Text struct{ Text string } `json:"text_item"`
+					} `json:"item_list"`
+				}
+			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			f.sent = append(f.sent, req.Msg.ItemList[0].TextItem.Text)
+			f.sent = append(f.sent, req.Msg.Items[0].Text.Text)
 		}
 		_, _ = w.Write([]byte(`{"ret":0,"typing_ticket":"t"}`))
 		return
@@ -51,9 +69,11 @@ func (f *fakeILink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	var req ilinkGetUpdatesReq
+	var req struct {
+		From string `json:"get_updates_buf"`
+	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	from, _ := strconv.Atoi(req.GetUpdatesBuf)
+	from, _ := strconv.Atoi(req.From)
 	if f.again {
 		f.again, from = false, 0
 	}
@@ -63,6 +83,45 @@ func (f *fakeILink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"item_list": []any{map[string]any{"type": 1, "text_item": map[string]any{"text": f.texts[i]}}}})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ret": 0, "get_updates_buf": strconv.Itoa(len(f.texts)), "msgs": msgs})
+}
+
+func setupWeChatTestEnv(t *testing.T, handler http.HandlerFunc) (*Super, *IntegrationManager, *chatChannel, *wechat.Adapter) {
+	t.Helper()
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "calico.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, err := openSecretStore(dir)
+	if err != nil {
+		t.Fatalf("openSecretStore: %v", err)
+	}
+	st, err := loadState(db, dir)
+	if err != nil {
+		t.Fatalf("loadState: %v", err)
+	}
+	st.Settings.NotifyLevel = "normal"
+	st.Settings.AlwaysNotify = true
+
+	sp := &Super{dir: dir, db: db, st: st, secrets: sec}
+	mgr := newIntegrationManager(sp, db, sec)
+	sp.integrations = mgr
+
+	wx := wechat.New(chatHub{mgr, wechat.Kind})
+	wx.BaseURL = srv.URL
+	wx.RetryBase = time.Millisecond
+	wx.PollIdle = 5 * time.Millisecond
+	wx.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	ch := newChatChannel(mgr, wx)
+	mgr.Register(ch)
+	return sp, mgr, ch, wx
 }
 
 // chatEnv is a hub connected to a fake chat service by the manager's own loop.
@@ -76,6 +135,7 @@ type chatEnv struct {
 	fail   *int
 	again  *bool
 	refuse *bool
+	hold   *chan struct{}
 	shown  func() int      // messages sent, and those whose buttons were removed
 	texts  func() []string // messages sent
 	say    func(text string)
@@ -102,27 +162,27 @@ func forEachChatChannel(t *testing.T, test func(t *testing.T, c *chatEnv)) {
 		t.Cleanup(func() { cancel(); c.mgr.Stop(3 * time.Second) })
 		test(t, c)
 	}
-	t.Run(telegramKind, func(t *testing.T) {
+	t.Run(telegram.Kind, func(t *testing.T) {
 		bot := &fakeBotAPI{id: 1}
-		sp, mgr, tg, _ := setupTelegramTestEnv(t, bot.ServeHTTP)
-		tg.sleepFn = shortSleep
+		sp, mgr, _, tg := setupTelegramTestEnv(t, bot.ServeHTTP)
+		tg.Sleep = shortSleep
 		enableTelegram(t, mgr, "1:TOKEN", 777)
 		var updates int64
-		start(t, &chatEnv{kind: telegramKind, sp: sp, mgr: mgr, mu: &bot.mu, polls: &bot.polls, fail: &bot.fail, again: &bot.again, refuse: &bot.refuse,
+		start(t, &chatEnv{kind: telegram.Kind, sp: sp, mgr: mgr, mu: &bot.mu, polls: &bot.polls, fail: &bot.fail, again: &bot.again, refuse: &bot.refuse, hold: &bot.hold,
 			shown: func() int { return int(bot.sent) + len(slices.Compact(slices.Sorted(slices.Values(bot.cleared)))) },
 			texts: func() []string { return slices.Clone(bot.texts) },
 			say:   func(text string) { updates++; bot.say(updates, 777, text) }})
 	})
-	t.Run(wechatKind, func(t *testing.T) {
+	t.Run(wechat.Kind, func(t *testing.T) {
 		wx := &fakeILink{}
-		sp, mgr, a, _, _ := setupWeChatTestEnv(t, wx.ServeHTTP)
-		a.sleepFn = shortSleep
+		sp, mgr, _, a := setupWeChatTestEnv(t, wx.ServeHTTP)
+		a.Sleep = shortSleep
 		enabled := true
-		if _, err := mgr.Save(wechatKind, SaveRequest{Enabled: &enabled, Config: json.RawMessage(`{"ilink_bot_id":"bot@im.bot","ilink_user_id":"owner@im.wechat"}`),
+		if _, err := mgr.Save(wechat.Kind, SaveRequest{Enabled: &enabled, Config: json.RawMessage(`{"ilink_bot_id":"bot@im.bot","ilink_user_id":"owner@im.wechat"}`),
 			Secrets: map[string]string{"bot_token": "tok", "context_token": "ctx"}}); err != nil {
 			t.Fatal(err)
 		}
-		start(t, &chatEnv{kind: wechatKind, sp: sp, mgr: mgr, mu: &wx.mu, polls: &wx.polls, fail: &wx.fail, again: &wx.again, refuse: &wx.refuse,
+		start(t, &chatEnv{kind: wechat.Kind, sp: sp, mgr: mgr, mu: &wx.mu, polls: &wx.polls, fail: &wx.fail, again: &wx.again, refuse: &wx.refuse, hold: &wx.hold,
 			shown: func() int { return len(wx.sent) },
 			texts: func() []string { return slices.Clone(wx.sent) },
 			say:   func(text string) { wx.mu.Lock(); wx.texts = append(wx.texts, text); wx.mu.Unlock() }})
@@ -398,7 +458,7 @@ func TestPinnedNoticeRefusedHoldsUpNoOther(t *testing.T) {
 	enableTelegram(t, mgr, "1:TOKEN", 777)
 	sp.mu.Lock()
 	for _, text := range []string{"前面的", "坏的", "后面的"} {
-		sp.publishEntryLocked(&Entry{ID: sp.st.nextID("e"), Role: "calico", Thread: mainThread, Text: text, Options: []string{"好", "不好"}, At: time.Now().Add(time.Second), replyChannel: telegramKind}, false)
+		sp.publishEntryLocked(&Entry{ID: sp.st.nextID("e"), Role: "calico", Thread: mainThread, Text: text, Options: []string{"好", "不好"}, At: time.Now().Add(time.Second), replyChannel: telegram.Kind}, false)
 	}
 	sp.mu.Unlock()
 	for range pinnedNoticeTries + 1 {
@@ -418,16 +478,11 @@ func TestTelegramQuotesAndRepeatedTaps(t *testing.T) {
 	bot := &fakeBotAPI{id: 1}
 	sp, mgr, tg, _ := setupTelegramTestEnv(t, bot.ServeHTTP)
 	enableTelegram(t, mgr, "1:TOKEN", 777)
-	c := &chatEnv{t: t, kind: telegramKind, sp: sp, mgr: mgr}
-	client, _ := tg.getHTTPClient("", false)
-	cfg := parseTelegramConfig(mgr.ConfigSnapshot(telegramKind).Config)
-	sink := &managerSink{mgr: mgr, kind: telegramKind}
+	c := &chatEnv{t: t, kind: telegram.Kind, sp: sp, mgr: mgr}
 	chat, owner := telegramChat{ID: 777, Type: "private"}, &telegramUser{ID: 777}
 	quote := func(id int64, text string, quoted telegramMessage) {
 		t.Helper()
-		if _, err := tg.handleMessage(context.Background(), client, "1:TOKEN", cfg, 1, &telegramMessage{MessageID: id, Chat: chat, From: owner, Text: text, ReplyToMessage: &quoted}, sink); err != nil {
-			t.Fatal(err)
-		}
+		bot.deliver(t, tg, telegramUpdate{UpdateID: id, Message: &telegramMessage{MessageID: id, Chat: chat, From: owner, Text: text, ReplyToMessage: &quoted}})
 	}
 
 	c.send("发布吗？", "发", "不发") // 901
@@ -442,60 +497,136 @@ func TestTelegramQuotesAndRepeatedTaps(t *testing.T) {
 		t.Errorf("the assistant gets %q, want the quoted part with it", last.Text)
 	}
 
-	card := c.send("部署吗？", "部署", "不部署")
+	card, before := c.send("部署吗？", "部署", "不部署"), len(sp.st.Triggers)
 	tap := &telegramCallbackQuery{ID: "x", From: owner, Data: "opt:" + card.ID + ":1", Message: &telegramMessage{MessageID: 900 + bot.sent, Chat: chat}}
-	first := tg.handleCallbackQuery(context.Background(), client, "1:TOKEN", cfg, 1, tap, sink)
-	if again := tg.handleCallbackQuery(context.Background(), client, "1:TOKEN", cfg, 1, tap, sink); !first || again {
-		t.Errorf("tap = %v, the same again = %v; want only the first to count", first, again)
+	bot.deliver(t, tg, telegramUpdate{UpdateID: 1003, CallbackQuery: tap}, telegramUpdate{UpdateID: 1004, CallbackQuery: tap})
+	if got := len(sp.st.Triggers) - before; got != 1 || c.picked(card) != "部署" {
+		t.Errorf("a tap that came twice was passed on %d times, picking %q; want once", got, c.picked(card))
 	}
 }
 
 func TestChatChannelWaitingReplyStopsWithTheChannel(t *testing.T) {
 	forEachChatChannel(t, func(t *testing.T, c *chatEnv) {
-		turn := sendTurn(nil)
-		if c.kind == telegramKind {
-			turn = c.sp.telegram.sending
-		} else {
-			turn = c.sp.wechat.sending
+		hold := make(chan struct{})
+		c.mu.Lock()
+		*c.hold = hold
+		c.mu.Unlock()
+		var sends sync.WaitGroup
+		for _, text := range []string{"正在发", "在排队"} {
+			sends.Go(func() { c.send(text) })
+			time.Sleep(50 * time.Millisecond) // the first is being sent, the other waits by now
 		}
-		_, done, err := turn.take(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		sent := make(chan struct{})
-		go func() { defer close(sent); c.send("在排队") }()
-		time.Sleep(50 * time.Millisecond) // it waits by now
 		off := false
 		if _, err := c.mgr.Save(c.kind, SaveRequest{Enabled: &off, ClearSecret: true}); err != nil {
 			t.Fatal(err)
 		}
-		done()
-		<-sent
+		close(hold)
+		sends.Wait()
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if got := c.texts(); len(got) != 0 {
-			t.Fatalf("sent %q after the channel was cleared", got)
+		if got := c.texts(); len(got) != 1 || !strings.Contains(got[0], "正在发") {
+			t.Fatalf("sent %q, want nothing more after the channel was cleared", got)
 		}
 	})
 }
 
-func TestSendTurnTimesTheSendingNotTheWait(t *testing.T) {
-	turn := make(sendTurn, 1)
-	short, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	defer cancel()
-	ctx, done, err := turn.take(short)
-	if err != nil {
+// What was said on no channel, or on another, stays off this one unless it is asked to take the former too.
+func TestChatChannelGetsOnlyItsOwn(t *testing.T) {
+	forEachChatChannel(t, func(t *testing.T, c *chatEnv) {
+		c.sayPlain("看一下") // WeChat takes messages for 24 hours after one
+		send := func() string {
+			c.mgr.SendNotices(context.Background(), []notice{
+				{entryID: "e_page", text: "页面上的"}, {entryID: "e_here", text: "这里的", targetChannel: c.kind}, {entryID: "e_there", text: "别处的", targetChannel: "feishu"},
+			}, "")
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return strings.Join(c.texts(), "|")
+		}
+		if got := send(); !strings.Contains(got, "这里的") || strings.Contains(got, "页面上的") || strings.Contains(got, "别处的") {
+			t.Fatalf("sent %q, want only what is for this channel", got)
+		}
+		cfg := map[string]any{}
+		_ = json.Unmarshal(c.mgr.ConfigSnapshot(c.kind).Config, &cfg)
+		cfg["sync_hub_messages"] = true
+		raw, _ := json.Marshal(cfg)
+		if _, err := c.mgr.Save(c.kind, SaveRequest{Config: raw}); err != nil {
+			t.Fatal(err)
+		}
+		if got := send(); !strings.Contains(got, "页面上的") || strings.Contains(got, "别处的") {
+			t.Fatalf("sent %q, want the page's too, and still nothing of another channel's", got)
+		}
+
+		ch := c.mgr.Adapter(c.kind).(*chatChannel)
+		for _, tc := range []struct {
+			replyChannel     string
+			broadcast, asked bool
+			want             bool
+		}{
+			{c.kind, false, false, true},
+			{"feishu", true, true, false},
+			{"", false, true, true},
+			{"", true, false, true}, // as it takes the page's
+			{"", false, false, false},
+		} {
+			if got := ch.ShouldInstantSync(&Entry{replyChannel: tc.replyChannel, instantBroadcast: tc.broadcast}, tc.asked); got != tc.want {
+				t.Errorf("at once %v for %+v", got, tc)
+			}
+		}
+	})
+}
+
+type stubChannel struct {
+	channel.Channel
+	cards   []channel.Card
+	stopped int
+}
+
+func (s *stubChannel) Kind() string          { return "stub" }
+func (s *stubChannel) CanInstantSend() bool  { return true }
+func (s *stubChannel) SyncHubMessages() bool { return false }
+func (s *stubChannel) StopTyping()           { s.stopped++ }
+func (s *stubChannel) Send(_ context.Context, cards []channel.Card) (channel.Sent, error) {
+	s.cards = append(s.cards, cards...)
+	return channel.Sent{EntryID: cards[0].EntryID, ChatID: "c", MessageID: "m"}, nil
+}
+
+// A reply ends the typing hint kept up since the question; one that goes elsewhere leaves it.
+func TestChatChannelReplyEndsTheTypingHint(t *testing.T) {
+	stub := &stubChannel{}
+	ch := newChatChannel(nil, stub)
+	if r, err := ch.SendReply(context.Background(), &Entry{ID: "e1", Text: "别处的", replyChannel: "feishu"}, ""); err != nil || r.ExternalID != "" || stub.stopped != 0 || len(stub.cards) != 0 {
+		t.Fatalf("receipt %+v (%v), %d cards, stopped %d times; want nothing done", r, err, len(stub.cards), stub.stopped)
+	}
+	r, err := ch.SendReply(context.Background(), &Entry{ID: "e2", Text: "发布吗？", Options: []string{" 发 ", "发", "不发"}, replyChannel: "stub"}, "")
+	if err != nil || r.Kind != "stub" || r.ChatID != "c" || r.ExternalID != "m" || stub.stopped != 1 {
+		t.Fatalf("receipt %+v (%v), stopped %d times", r, err, stub.stopped)
+	}
+	if got := stub.cards[0]; got.EntryID != "e2" || !slices.Equal(got.Options, []string{"发", "不发"}) {
+		t.Fatalf("card %+v, want the options as they are numbered elsewhere", got)
+	}
+}
+
+// A new account gets none of the last one's: neither its secrets nor its place in the messages.
+func TestChatHubBindReplacesTheAccount(t *testing.T) {
+	_, mgr, _, _ := setupWeChatTestEnv(t, func(http.ResponseWriter, *http.Request) {})
+	hub := chatHub{mgr, wechat.Kind}
+	bind := func(user, token string) {
+		t.Helper()
+		if err := hub.Bind(json.RawMessage(`{"ilink_user_id":"`+user+`"}`), map[string]string{"bot_token": token}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind("old@im.wechat", "tok-old")
+	if err := errors.Join(hub.SaveSecrets(map[string]string{"context_token": "ctx-old"}), hub.SaveCursor(json.RawMessage(`{"get_updates_buf":"9"}`))); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := turn.take(short); err == nil {
-		t.Fatal("two at a time")
+	if got := hub.Config(); got.Secrets["bot_token"] != "tok-old" || got.Secrets["context_token"] != "ctx-old" {
+		t.Fatalf("secrets %v, want the token and the context", got.Secrets)
 	}
-	if until, _ := ctx.Deadline(); ctx.Err() != nil || time.Until(until) < channelSendTimeout/2 {
-		t.Fatalf("the sending ends with the wait: %v, until %v", ctx.Err(), until)
-	}
-	done()
-	if _, _, err := turn.take(context.Background()); err != nil || ctx.Err() == nil {
-		t.Fatalf("after done: turn %v, sending %v; want it free and the sending over", err, ctx.Err())
+	bind("new@im.wechat", "tok-new")
+	got := hub.Config()
+	if !got.Enabled || got.Secrets["bot_token"] != "tok-new" || got.Secrets["context_token"] != "" || string(hub.Cursor()) != "{}" || !strings.Contains(string(got.Config), "new@im.wechat") {
+		t.Fatalf("bound %+v with cursor %s, want only the new account's", got, hub.Cursor())
 	}
 }
 
@@ -512,7 +643,7 @@ func TestLastSentGoesByDelivery(t *testing.T) {
 		mgr.nowFn = func() time.Time { return base.Add(time.Duration(at) * time.Second) }
 		mgr.rememberSent("x", entryID, "chat", messageID)
 	}
-	remember(0, "a", unsentMessage)
+	remember(0, "a", channel.Unsent)
 	remember(10, "b", "m1")
 	want(10, "b")
 	remember(20, "a", "m2") // delivered only now: what was typed until then is not for it
@@ -530,10 +661,10 @@ func TestLastSentGoesByDelivery(t *testing.T) {
 // one's context token or poll position.
 func TestWeChatOldLoopStoresNothingForTheNewAccount(t *testing.T) {
 	wx := &fakeILink{texts: []string{"看一下", "再看一下"}}
-	_, mgr, a, _, _ := setupWeChatTestEnv(t, wx.ServeHTTP)
+	_, mgr, a, _ := setupWeChatTestEnv(t, wx.ServeHTTP)
 	enabled := true
 	bind := func(user string) error {
-		_, err := mgr.Save(wechatKind, SaveRequest{Enabled: &enabled, ClearSecret: true, Secrets: map[string]string{"bot_token": "tok-" + user},
+		_, err := mgr.Save(wechat.Kind, SaveRequest{Enabled: &enabled, ClearSecret: true, Secrets: map[string]string{"bot_token": "tok-" + user},
 			Config: json.RawMessage(`{"ilink_bot_id":"bot-` + user + `","ilink_user_id":"` + user + `@im.wechat"}`)})
 		return err
 	}
@@ -543,7 +674,7 @@ func TestWeChatOldLoopStoresNothingForTheNewAccount(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	taken := 0
-	if err := a.Run(ctx, mgr.ConfigSnapshot(wechatKind), &funcSink{onHuman: func(HumanEvent) error {
+	if err := a.Run(ctx, mgr.ConfigSnapshot(wechat.Kind), &funcSink{onHuman: func(HumanEvent) error {
 		if taken++; taken == 1 {
 			return bind("other")
 		}
@@ -551,7 +682,7 @@ func TestWeChatOldLoopStoresNothingForTheNewAccount(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	snap := mgr.ConfigSnapshot(wechatKind)
+	snap := mgr.ConfigSnapshot(wechat.Kind)
 	if taken != 1 || snap.Secrets["context_token"] != "" || string(snap.Cursor) != "{}" {
 		t.Fatalf("%d messages taken; the new account has context token %q and cursor %s of the old one", taken, snap.Secrets["context_token"], snap.Cursor)
 	}
@@ -576,19 +707,16 @@ func TestTelegramWhichCardAMessageAnswers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bot := &fakeBotAPI{id: 1}
 			sp, mgr, tg, _ := setupTelegramTestEnv(t, bot.ServeHTTP)
-			cfg := TelegramConfig{ChatID: strconv.FormatInt(tc.chat.ID, 10), AllowedUserIDs: []int64{owner}, Bidirectional: true}
+			cfg := telegram.Config{ChatID: strconv.FormatInt(tc.chat.ID, 10), AllowedUserIDs: []int64{owner}, Bidirectional: true}
 			raw, _ := json.Marshal(cfg)
 			enabled := true
-			if _, err := mgr.Save(telegramKind, SaveRequest{Enabled: &enabled, Config: raw, Secrets: map[string]string{"bot_token": "1:TOKEN"}}); err != nil {
+			if _, err := mgr.Save(telegram.Kind, SaveRequest{Enabled: &enabled, Config: raw, Secrets: map[string]string{"bot_token": "1:TOKEN"}}); err != nil {
 				t.Fatal(err)
 			}
-			c := &chatEnv{t: t, kind: telegramKind, sp: sp, mgr: mgr}
+			c := &chatEnv{t: t, kind: telegram.Kind, sp: sp, mgr: mgr}
 			older, newer := c.send("older", "发", "不发"), c.send("newer", "发", "不发")
-			client, _ := tg.getHTTPClient("", false)
 			tc.msg.Chat, tc.msg.From, tc.msg.Text = tc.chat, &telegramUser{ID: owner}, "1"
-			if _, err := tg.handleMessage(context.Background(), client, "1:TOKEN", cfg, 1, &tc.msg, &managerSink{mgr: mgr, kind: telegramKind}); err != nil {
-				t.Fatal(err)
-			}
+			bot.deliver(t, tg, telegramUpdate{UpdateID: 1, Message: &tc.msg})
 			got := ""
 			for _, e := range []*Entry{older, newer} {
 				if c.picked(e) != "" {
@@ -615,7 +743,7 @@ func TestChatChannelNewAddresseeStartsAfresh(t *testing.T) {
 		}
 		asked.At = asked.At.Add(-time.Minute)
 		config := `{"ilink_user_id":"other@im.wechat"}`
-		if c.kind == telegramKind {
+		if c.kind == telegram.Kind {
 			config = `{"chat_id":"-100888","allowed_user_ids":[777]}`
 		}
 		if _, err := c.mgr.Save(c.kind, SaveRequest{Config: json.RawMessage(config)}); err != nil {
@@ -641,7 +769,7 @@ func TestTelegramCardOfAnotherChatIsLeftAlone(t *testing.T) {
 	bot := &fakeBotAPI{id: 1}
 	_, mgr, tg, _ := setupTelegramTestEnv(t, bot.ServeHTTP)
 	enableTelegram(t, mgr, "1:TOKEN", 777)
-	for _, id := range []string{"1:888:901", "2:777:901", unsentMessage, "901", "1:777:905"} {
+	for _, id := range []string{"1:888:901", "2:777:901", channel.Unsent, "901", "1:777:905"} {
 		if err := tg.SyncResolved(context.Background(), OutboundReceipt{ExternalID: id}, ""); err != nil {
 			t.Fatal(err)
 		}
