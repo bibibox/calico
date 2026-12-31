@@ -3279,7 +3279,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   transition: background-color var(--motion-hover);
 }
 @media (hover: hover) {
-  #d-plan-bar:hover { background: var(--float-on); }
+  #d-plan-bar:hover { background: var(--st-tint); }
 }
 #d-plan-bar:active { background: var(--st-tint-strong); }
 #d-plan-bar:focus-visible { outline: 2px solid var(--fg-3); outline-offset: -3px; }
