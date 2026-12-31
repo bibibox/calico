@@ -171,6 +171,58 @@ func TestOverviewLogRecords(t *testing.T) {
 	}
 }
 
+func TestEarlierWindowFromOverview(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	var log strings.Builder
+	for i := range earlierPage + 10 {
+		fmt.Fprintf(&log, `{"type":"user","message":{"content":"ask %d"}}`+"\n", i)
+	}
+	log.WriteString(`{"ignored":"` + strings.Repeat("x", 2<<20) + `"}` + "\n")
+	before := int64(log.Len())
+	log.WriteString(`{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","id":"a","name":"Bash"}]}}` + "\n")
+	appendLog(t, p, log.String())
+	tr := newTranscript(p, "claude")
+	cold, cursor := earlierMessages(p, "claude", 0, before, earlierPage)
+	r := overviewReaderOf(p, "claude")
+	r.read("")
+	const extra = `{"type":"user","message":{"content":"later"}}` + "\n"
+	appendLog(t, p, extra)
+	log.WriteString(extra)
+	size := int64(log.Len())
+	if win := tr.earlierWindow(size, 0, before, earlierPage); win != 8<<20 {
+		t.Fatalf("first window %d, want to skip the two smaller windows", win)
+	}
+	warm, next := earlierMessages(p, "claude", 0, before, earlierPage)
+	a, _ := json.Marshal(cold)
+	b, _ := json.Marshal(warm)
+	if next != cursor || len(warm) != earlierPage || string(a) != string(b) {
+		t.Fatalf("warm page %d/%d differs from cold %d/%d", len(warm), next, len(cold), cursor)
+	}
+	if tr.earlierWindow(size, 0, before+1, earlierPage) != 512<<10 || tr.earlierWindow(size, 1, before, 0) != 512<<10 {
+		t.Fatal("used a hint for an unknown cursor or a jump")
+	}
+	r.read("")
+	appendLog(t, p+".new", log.String())
+	if err := os.Rename(p+".new", p); err != nil {
+		t.Fatal(err)
+	}
+	if tr.earlierWindow(size, 0, before, earlierPage) != 512<<10 {
+		t.Fatal("used the previous file's offsets for a replacement of the same size")
+	}
+}
+
+func TestEarlierWindowCountsCodexPatchFiles(t *testing.T) {
+	// A partial read without the original tool call emits both edits.
+	tr := newTranscript("", "codex")
+	tr.pageAt = []int64{}
+	tr.tools["e"] = &Message{DiffStat: &DiffStat{}}
+	tr.lineAt = 42
+	change := []byte(`{"type":"FileChange","id":"e","status":"completed","changes":{"a":{},"b":{}}}`)
+	if tr.codexFileChange(change, 0) || len(tr.pageAt) != 2 || tr.pageAt[0] != 42 || tr.pageAt[1] != 42 {
+		t.Fatal("a suppressed patch must still count towards the earlier page window")
+	}
+}
+
 func TestLogMixedBlockTypes(t *testing.T) {
 	const content = `[{"type":"text","text":42},{"type":"text","text":"kept"}]`
 	for kind, line := range map[string]string{

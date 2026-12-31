@@ -876,6 +876,9 @@
     sc._pinAbortBound = true;
     const abortByGesture = (ev) => {
       letChatEndGo();
+      // A second flick can reach the top during the previous prepend's scroll guard.
+      const target = earlierScrollTargets.get(sc);
+      if (target && isChatPage(target.el)) target.userUntil = programmaticScrollUntil;
       const el = sc._activePinEl;
       if (el && el._scrollPin) {
         cancelThreadScrollPin(el, { userAction: true });
@@ -1360,12 +1363,14 @@
   }
   function scheduleAutoLoadEarlier(el) {
     if (!el || el._autoLoadEarlierTimer || el._hasInitialTaskAtTop || !el._earlierURL || el._loadingEarlier || el._earlierFailed || earlierCursor(el) <= 0) return;
-    const s = scroller(el);
-    if (!s || s.scrollHeight > s.clientHeight + 100) return;
     const gen = el._earlierGen || 0;
     el._autoLoadEarlierTimer = setTimeout(() => {
       el._autoLoadEarlierTimer = 0;
       if ((el._earlierGen || 0) !== gen) return;
+      // Measure once the row and scroll anchor are in place. A chat left
+      // in the meantime has no viewport to fill.
+      const s = scroller(el);
+      if (!s?.clientHeight || s.scrollHeight > s.clientHeight + 100) return;
       if (!el._hasInitialTaskAtTop && !el._loadingEarlier && !el._earlierFailed && earlierCursor(el) > 0) loadEarlier(el, { auto: true });
     });
   }
@@ -1558,6 +1563,7 @@
     return v && v.older === older && v.live === live && v.all.length === (older?.length || 0) + (live?.length || 0) ? v : null;
   }
   const earlierCursor = (el) => (el._older ? el._olderEarlier : el._liveEarlier) || 0;
+  const isChatPage = (el) => el.id === "thread" || el.id === "x-thread";
   const WD_EARLIER_AUTO_DELAY_MS = 200;
   const WD_EARLIER_MANUAL_DELAY_MS = 190;
   const WD_EARLIER_MIN_VISIBLE_MS = 420;
@@ -1845,7 +1851,7 @@
   function unregisterEarlierScroller(el) {
     if (!el || !el._earlierScrollers) return;
     for (const sc of el._earlierScrollers) {
-      if (sc && earlierScrollTargets.get(sc) === el) {
+      if (sc && earlierScrollTargets.get(sc)?.el === el) {
         earlierScrollTargets.delete(sc);
       }
     }
@@ -1858,7 +1864,7 @@
     const addTarget = (node) => {
       if (!node || typeof node !== "object" || targets.includes(node)) return;
       targets.push(node);
-      earlierScrollTargets.set(node, el);
+      earlierScrollTargets.set(node, { el, top: Infinity });
     };
     addTarget(el);
     if (typeof el.closest === "function") addTarget(scroller(el));
@@ -1871,17 +1877,22 @@
   function resetEarlier(el, url, identityKey = null) {
     if (!el) return;
     const sameIdentity = !!(identityKey && el._earlierIdentity && el._earlierIdentity === identityKey && url);
-    if (sameIdentity) {
-      el._earlierURL = url;
+    el._earlierURL = url;
+    el._earlierFailed = false;
+    el._loadMore = url && ((opts) => {
+      if (el._earlierTerminal || !earlierCursor(el)) return;
       el._earlierFailed = false;
-      el._loadMore = () => { if (el._earlierTerminal) return; el._earlierFailed = false; if (earlierCursor(el) > 0) loadEarlier(el); };
-      registerEarlierScroller(el);
-      return;
-    }
+      loadEarlier(el, opts);
+    });
+    if (url) registerEarlierScroller(el);
+    else unregisterEarlierScroller(el);
+    if (sameIdentity) return;
     el._earlierGen = (el._earlierGen || 0) + 1;
+    el._earlierAhead?.abort();
+    el._earlierAhead = null;
     el._earlierIdentity = identityKey || "";
-    el._older = null; el._olderEarlier = 0; el._liveEarlier = 0; el._earlierURL = url;
-    el._loadingEarlier = false; el._earlierFailed = false; el._earlierTerminal = false; el._earlierLeaving = false;
+    el._older = null; el._olderEarlier = 0; el._liveEarlier = 0;
+    el._loadingEarlier = false; el._earlierTerminal = false; el._earlierLeaving = false;
     el._earlierLoadingVisual = false; el._hasInitialTaskAtTop = false;
     el._keepEmptyEarlierSlot = false; el._animateEarlierPrepend = false; el._deferEarlierRowSync = false;
     el._pendingReconnectAnchor = null;
@@ -1889,12 +1900,9 @@
     el._mutatedPrependTurnIds = null;
     clearEarlierLoadTimers(el);
     cancelThreadScrollPin(el);
-    el._loadMore = url && (() => { if (el._earlierTerminal) return; el._earlierFailed = false; if (earlierCursor(el) > 0) loadEarlier(el); });
-    if (url) registerEarlierScroller(el);
-    else unregisterEarlierScroller(el);
   }
 
-  // The page on its way stays on el for a jump to wait on; opts.from: all from that line on.
+  // A jump (opts.from) can cancel a read ahead. Other reads share one page in flight.
   function loadEarlier(el, opts) {
     if (!el._loadingEarlier) el._earlierLoad = loadEarlierPage(el, opts);
     return el._earlierLoad;
@@ -1902,13 +1910,15 @@
   async function loadEarlierPage(el, opts) {
     // not before the live view's first messages
     if (!el || el._loadingEarlier || el._earlierTerminal || !el._earlierURL || !el._msgs) return;
-    const cursor = earlierCursor(el);
+    let cursor = earlierCursor(el);
     if (!cursor) return;
     const gen = el._earlierGen || 0;
-    const isAuto = !!opts?.auto;
+    const ahead = opts?.ahead ? new AbortController() : null;
+    const isAuto = !!opts?.auto || !!ahead;
     const nowMs = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
     const loadStartMs = nowMs();
     el._loadingEarlier = true;
+    el._earlierAhead = ahead;
     el._earlierLeaving = false;
     el._keepEmptyEarlierSlot = false;
     clearEarlierLoadTimers(el);
@@ -1946,12 +1956,30 @@
     let nextCursor = 0;
     let failed = false;
     try {
-      const r = await api(el._earlierURL(cursor) + (opts?.from != null ? "&from=" + opts.from : ""));
-      if ((el._earlierGen || 0) !== gen) return;
-      incoming = Array.isArray(r?.messages) ? r.messages : [];
-      nextCursor = r?.earlier || 0;
+      for (let attempt = 0; ; attempt++) {
+        const r = await api(el._earlierURL(cursor) + (opts?.from != null ? "&from=" + opts.from : ""), { signal: ahead?.signal });
+        if ((el._earlierGen || 0) !== gen) return;
+        if (ahead?.signal.aborted) throw ahead.signal.reason;
+        // A live update can move the start of the first page while we read it.
+        // The reader may already be at the top, with no scroll event left to fire.
+        // Retry once here. A jump has its own retry in jumpToSessTurn.
+        const current = earlierCursor(el);
+        if (!attempt && current && current !== cursor && opts?.from == null && isChatPage(el) && el.offsetParent !== null) {
+          cursor = current;
+          continue;
+        }
+        incoming = Array.isArray(r?.messages) ? r.messages : [];
+        nextCursor = r?.earlier || 0;
+        break;
+      }
     } catch (err) {
       if ((el._earlierGen || 0) !== gen) return;
+      if (ahead?.signal.aborted) {
+        clearEarlierLoadTimers(el);
+        el._loadingEarlier = false;
+        syncEarlierRow(el);
+        return;
+      }
       failed = true;
       el._earlierFailed = true; // scrolling up tries again; nothing loops on its own
       if (err?.status === 404 || err?.code === "pane_agent_gone") {
@@ -1962,6 +1990,8 @@
       } else if (el.offsetParent !== null) { // not for a chat left
         toast(err.message, "attn", { key: "earlier-load:" + (el._earlierIdentity || el._earlierURL || "") });
       }
+    } finally {
+      if (el._earlierAhead === ahead) el._earlierAhead = null;
     }
     if ((el._earlierGen || 0) !== gen) return;
     clearTimeout(el._earlierLoadingDelayTimer);
@@ -1970,7 +2000,7 @@
       ? (el._earlierLoadingShownAt || 0)
       : ((nowMs() - loadStartMs) >= WD_EARLIER_MANUAL_DELAY_MS ? (loadStartMs + WD_EARLIER_MANUAL_DELAY_MS) : 0);
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reduced && !failed && shownAt > 0) {
+    if (!isChatPage(el) && !reduced && !failed && shownAt > 0) {
       const remainMs = Math.ceil(WD_EARLIER_MIN_VISIBLE_MS - Math.max(0, nowMs() - shownAt));
       if (remainMs > 0) {
         const dwellAborted = await new Promise((res) => {
@@ -1997,7 +2027,11 @@
     if (!failed && el._earlierURL && earlierCursor(el) === cursor) {
       addedCount = incoming ? incoming.length : 0;
       if (addedCount) {
-        el._older = incoming.concat(el._older || []);
+        const older = incoming.concat(el._older || []);
+        // Only prepends shift the buttons already drawn. A live patch appends
+        // to this array, and a fresh view (including a cached one) starts at zero.
+        if (isChatPage(el)) older.prepended = (el._older?.prepended || 0) + addedCount;
+        el._older = older;
       } else if (!el._older) {
         el._older = [];
       }
@@ -2028,14 +2062,11 @@
         el._earlierLeaveTimer = 0;
         if ((el._earlierGen || 0) !== gen || el._loadingEarlier) return;
         el._earlierLeaving = false;
-        if (el._earlierTerminal) {
-          el._keepEmptyEarlierSlot = false;
-          syncEarlierRow(el, "none");
-        } else if (hasMoreAfter) {
+        if (hasMoreAfter) {
           syncEarlierRow(el, "idle");
-        } else if (s && s.scrollTop > 80) {
+        } else if (el._earlierTerminal || (s && s.scrollTop > 80)) {
           el._keepEmptyEarlierSlot = false;
-          syncEarlierRow(el, "none");
+          syncEarlierRowPreservingScroll(el, "none");
         }
       }, WD_EARLIER_LEAVE_MS);
       return;
@@ -2166,12 +2197,25 @@
   }
   document.addEventListener("scroll", (ev) => {
     const s = ev.target;
-    if (!s || typeof s !== "object") return;
-    const el = earlierScrollTargets.get(s);
-    if (!el || !el._loadMore) return;
-    if (performance.now() < programmaticScrollUntil) return;
-    if (s.scrollTop >= 40 || s.scrollHeight <= s.clientHeight + 100) return;
-    el._loadMore();
+    const target = earlierScrollTargets.get(s);
+    if (!target) return;
+    const { el, top, time } = target;
+    const at = target.top = s.scrollTop;
+    const now = target.time = performance.now();
+    if (!el._loadMore || el._loadingEarlier) return;
+    if (now < programmaticScrollUntil && target.userUntil !== programmaticScrollUntil) return;
+    const h = s.clientHeight;
+    if (at >= 40) {
+      if (!isChatPage(el) || at >= top || el._earlierFailed) return;
+      // Give the page about half a second, looking one to four screens ahead.
+      // After a pause the previous scroll says little about the next one.
+      const dt = now - time;
+      const ahead = dt > 0 && dt < 100 ? (top - at) * 550 / dt : 0;
+      if (at > Math.max(h, Math.min(4 * h, ahead))) return;
+    }
+    const range = s.scrollHeight - h;
+    if (range <= 100 || at > range * 0.8) return;
+    el._loadMore(at >= 40 ? { ahead: true } : undefined);
   }, { capture: true, passive: true });
 
   const threadCache = new Map();

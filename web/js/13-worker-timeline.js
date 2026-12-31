@@ -116,12 +116,13 @@
   }
   function tlTurnDataSig(turn) {
     try {
+      const base = turn.copyBase || 0;
       const segSig = (turn.segments || []).map((s) => `${s.kind}:${s.segKey || ""}:${s.status || ""}:${s.waiting ? "w" : ""}:${s.interrupted ? "i" : ""}:${s.steps ? s.steps.length : 1}`).join(",");
-      const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.settled ? 1 : 0}:${turn.user.msg.text || ""}` : "",
+      const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${base + turn.user.index}:${turn.user.settled ? 1 : 0}:${turn.user.msg.text || ""}` : "",
         turn.asks.map((a) => (a.replied ? JSON.stringify(a.replied) : "") + (a.over ? "x" : "")).join()];
       for (const it of turn.rawItems) {
         const m = it.msg;
-        parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
+        parts.push(`${base + it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
       }
       return parts.join("|");
     } catch {
@@ -950,7 +951,7 @@
     return total === 1 ? tx("ask.answered", "已回答") : tx("ask.answeredN", "已回答 {n} 个问题", { n: given < total ? `${given}/${total}` : total });
   }
   // Pane chat (#thread) time + copy bar, a sibling right after its message so streaming
-  // patches never touch it. The button holds only the msgs index; the click reads the
+  // patches never touch it. The button holds the message number. The click reads the
   // text from el._copyMsgs (the msgs drawThread last saw).
   // canFork (a personal Codex / Claude Code session this Hub started): a fork button after the
   // copy one, read the same way (forkPaneMsg).
@@ -998,7 +999,7 @@
         partsHtml.push(bubbleHtml.replace(/^<div /, `<div data-seg-key="u" data-anchor-key="${esc(uAnchor)}" `));
       }
       if (renderOpts.msgActs) {
-        partsHtml.push(threadMsgActsHtml("u", m, turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs, renderOpts.splitActs));
+        partsHtml.push(threadMsgActsHtml("u", m, turn.copyBase + turn.user.index, true, !!parts.bodyRaw.trim(), !!renderOpts.forkActs, renderOpts.splitActs));
       }
     }
 
@@ -1107,7 +1108,7 @@
         const canFork = !!renderOpts.forkActs && !isInterim && !!turn.user && turn.status === "done"
           && turn.segments.slice(si + 1).every((s) => s.kind === "compaction")
           && !(turn.isLastTurn && liveTurnOpen(liveCtx));
-        if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, seg.item.index, false, true, canFork, renderOpts.splitActs));
+        if (renderOpts.msgActs) partsHtml.push(threadMsgActsHtml(segKey, rm, turn.copyBase + seg.item.index, false, true, canFork, renderOpts.splitActs));
       }
     }
     if (turn.isLastTurn && cards) partsHtml.push(cards.running);

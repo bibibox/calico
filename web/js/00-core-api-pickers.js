@@ -1149,24 +1149,23 @@
     const t = timeoutSignal(opts.timeout);
     let signal = t.signal;
     let combinedAbort = null;
+    const aborted = (cause) => Object.assign(new Error("aborted", { cause }), { name: "AbortError", aborted: true });
     if (opts.signal) {
       if (opts.signal.aborted) {
         t.clear();
-        const abErr = new Error("aborted");
-        abErr.name = "AbortError";
-        abErr.aborted = true;
-        throw abErr;
+        throw aborted();
       }
-      if (typeof AbortController !== "undefined") {
+      // Without a timeout, pass the signal through to the body as well as the headers.
+      if (t.signal && typeof AbortController !== "undefined") {
         const ac = new AbortController();
         const onExt = () => ac.abort(opts.signal.reason);
-        const onTmo = () => ac.abort(t.signal?.reason);
+        const onTmo = () => ac.abort(t.signal.reason);
         opts.signal.addEventListener("abort", onExt, { once: true });
-        if (t.signal) t.signal.addEventListener("abort", onTmo, { once: true });
+        t.signal.addEventListener("abort", onTmo, { once: true });
         signal = ac.signal;
         combinedAbort = () => {
           opts.signal.removeEventListener("abort", onExt);
-          if (t.signal) t.signal.removeEventListener("abort", onTmo);
+          t.signal.removeEventListener("abort", onTmo);
         };
       } else {
         signal = opts.signal;
@@ -1184,12 +1183,7 @@
         signal,
       });
     } catch (err) {
-      if (opts.signal?.aborted) {
-        const abErr = new Error("aborted", { cause: err });
-        abErr.name = "AbortError";
-        abErr.aborted = true;
-        throw abErr;
-      }
+      if (opts.signal?.aborted) throw aborted(err);
       if (err?.name === "TimeoutError" || err?.name === "AbortError") {
         const e = new Error(opts.timeoutMessage || tx("common.networkTimeout", "请求超时，请检查网络后重试"), { cause: err });
         e.transient = true;
@@ -1209,7 +1203,10 @@
     }
     let raw = "", data = {}, jsonOk = false;
     if (typeof res.text === "function") {
-      raw = await res.text().catch((err) => { throw r.hub ? err : Object.assign(hubLostError(err), { transient: false }); }); // cut off halfway: it ran
+      raw = await res.text().catch((err) => {
+        if (opts.signal?.aborted) throw aborted(err);
+        throw r.hub ? err : Object.assign(hubLostError(err), { transient: false }); // cut off halfway: it ran
+      });
       const parsed = parseJSONBody(res, raw);
       data = parsed.data;
       jsonOk = parsed.ok;

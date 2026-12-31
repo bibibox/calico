@@ -593,7 +593,10 @@
     if (place) card.restoring = seq; // even a matching turn id may be only the tail of the turn
     let n = sessTurnNode(th, id, !th._msgs && card.preview);
     for (let reads = 0; !n && at != null && reads < 3;) {
-      if (th._loadingEarlier) await th._earlierLoad;
+      if (th._loadingEarlier) {
+        th._earlierAhead?.abort(); // a jump reads straight to its target, past the page on its way
+        await th._earlierLoad;
+      }
       else if (at < earlierCursor(th)) {
         th._earlierFailed = false;
         reads++;
@@ -633,6 +636,7 @@
   function dropSessJumps() {
     for (const c of sessCards) {
       c.jumpSeq++;
+      c.thread._earlierAhead?.abort();
       sessHold(c, true);
     }
   }

@@ -636,6 +636,7 @@
         }
       }
     }, true);
+    const buttonMsg = (idx) => el._copyMsgs?.[Number(idx) - el._copyBase];
     el.addEventListener("click", (ev) => {
       const stepSum = ev.target?.closest?.("summary.tl-step-sum");
       if (stepSum) {
@@ -784,13 +785,13 @@
         ev.preventDefault();
         ev.stopPropagation();
         const [kind, idx] = String(forkBtn.dataset.forkMsg || "").split(":");
-        const m = el._copyMsgs?.[Number(idx)];
+        const m = buttonMsg(idx);
         if (m && el._forkSession && m.kind === (kind === "u" ? "user" : "assistant")) forkPaneMsg(forkBtn, m, el._forkSession);
         return;
       }
       const toMain = ev.target?.closest?.("[data-to-main]");
       if (toMain) {
-        sideToMain(el._copyMsgs?.[Number(toMain.dataset.toMain)]?.text);
+        sideToMain(buttonMsg(toMain.dataset.toMain)?.text);
         return;
       }
       const across = ev.target?.closest?.("[data-split-quote]");
@@ -800,7 +801,7 @@
         ev.stopPropagation();
         // Read the message drawThread last saw at this index, so a streamed or replaced text copies current.
         const [kind, idx] = String(msgCopy.dataset.splitQuote || msgCopy.dataset.copyMsg || "").split(":");
-        const m = el._copyMsgs?.[Number(idx)];
+        const m = buttonMsg(idx);
         const text = m?.kind !== (kind === "u" ? "user" : "assistant") ? ""
           : kind === "u" ? parseUserParts(m.text).bodyRaw : String(m.text || "");
         if (across) { quoteAcross(text); return; }
@@ -993,7 +994,7 @@
       seenUser = seenUser || !!u;
       const settled = !!u?.replies && settleAsks(turns, u.replies);
       if (u && !u.replies) endAsks(turns, u);
-      cur = { kind: "turn", id: n ? `${base}-${n}` : base, user: u ? { msg: u, index: at, isFirstUser, settled } : null,
+      cur = { kind: "turn", id: n ? `${base}-${n}` : base, copyBase: opts.copyBase || 0, user: u ? { msg: u, index: at, isFirstUser, settled } : null,
         rawItems: [], segments: [], replies: [], asks: [], status: "done", isLastTurn: false, isRetrying: false, isWaiting: false };
       turns.push(cur);
       starts.push(at);
@@ -1051,7 +1052,7 @@
   // before that, short of the last (its live marks move), stand as they were; a new start or anything else that groups
   // them (a first brief, earlier pages, its runs read so far) groups them all again.
   function groupThreadFor(el, grp, msgs, opts, from) {
-    const key = `${opts.hasEarlier ? 1 : 0}|${opts.fullTask || ""}`;
+    const key = `${opts.hasEarlier ? 1 : 0}|${opts.copyBase}|${opts.fullTask || ""}`;
     let prior = { keep: 0 };
     if (grp && from > 0 && grp.key === key && grp.workSteps === opts.workSteps) {
       let keep = grp.turns.length - 1;
@@ -2338,6 +2339,9 @@
     const source = selfChat ? curPaneObj : outsideChat ? currentHistory() : null;
     const forkActs = !el._opening && !SIDE_PAGE && !!actsOf(source).fork && !!source.session;
     const splitActs = msgActs && typeof splitPaired === "function" && splitPaired();
+    // Give prepended messages negative button numbers so old turns keep their HTML.
+    // The live view sliding and a cached page rejoining it leave those numbers alone.
+    el._copyBase = msgActs ? -(el._older?.prepended || 0) : 0;
     el._copyMsgs = msgActs ? msgs : null;
     el._forkSession = forkActs ? source.session : "";
     // Messages can arrive before the pane's actions say fork: the session seen so far, for renderHead to draw again once they do.
@@ -2398,7 +2402,7 @@
     el._lastLiveRetrying = !!liveCtx.isRetrying;
     el._lastLiveFailed = !!liveCtx.isFailed;
     el._isEnded = !!liveCtx.isEnded;
-    const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, workSteps: el._workSteps }, from);
+    const groups = groupThreadFor(el, grp, msgs, { ...liveCtx, hasEarlier, fullTask, workSteps: el._workSteps, copyBase: el._copyBase }, from);
     const cards = selfChat ? turnCards(el, groups, msgs, liveCtx) : null;
     if (el.id === "thread") syncPlan(cards, true);
     const hasProgress = hasTurnRealProgress(groups);
@@ -2738,7 +2742,7 @@
           }
           if (scEl.style) scEl.style.overflowAnchor = prevOA;
         }
-        if (prependedNodes) {
+        if (prependedNodes && !msgActs) {
           markEarlierNodesEntering(prependedNodes);
         }
         cs.curStart = nextStart;
@@ -2919,6 +2923,17 @@
           for (const node of newPrefixNodes) {
             el.insertBefore(node, refNode);
           }
+          if (msgActs && el._animateEarlierPrepend) hydrateTargets = newPrefixNodes.slice();
+          const patchEarlierTurn = (cur, html) => {
+            const next = parseHtmlNodes(html)?.[0];
+            if (!cur || !next) return;
+            if (cur.dataset && next.dataset) cur.dataset.turnId = next.dataset.turnId || "";
+            if (patchTurnInPlace(cur, next, false, el)) hydrateTargets?.push(cur);
+            else {
+              cur.replaceWith(next);
+              hydrateTargets?.push(next);
+            }
+          };
           for (let s = 0; s < suffixMatched; s++) {
             const oldIdx = oldPrefixLen + s;
             const newIdx = newPrefixLen + s;
@@ -2929,25 +2944,13 @@
             }
             renderAt(newIdx);
             if (!curNode || old[oldIdx] === blocks[newIdx]) continue;
-            const nextNode = parseHtmlNodes(blocks[newIdx])?.[0];
-            if (nextNode) {
-              if (curNode.dataset && nextNode.dataset) curNode.dataset.turnId = nextNode.dataset.turnId || "";
-              if (!patchTurnInPlace(curNode, nextNode, false, el)) {
-                curNode.replaceWith(nextNode);
-              }
-            }
+            patchEarlierTurn(curNode, blocks[newIdx]);
           }
           if (tailPatched) {
-            renderAt(groups.length - 1);
-            const lastCur = turnNodes[oldKeys.length - 1];
-            const lastNext = parseHtmlNodes(blocks[blocks.length - 1])?.[0];
-            if (lastCur && lastNext) {
-              if (lastCur.dataset && lastNext.dataset) lastCur.dataset.turnId = lastNext.dataset.turnId || "";
-              if (!patchTurnInPlace(lastCur, lastNext, false, el)) lastCur.replaceWith(lastNext);
-            }
+            patchEarlierTurn(turnNodes[oldKeys.length - 1], renderAt(groups.length - 1));
           }
           if (!el._deferEarlierRowSync) syncEarlierRowPreservingScroll(el, desiredEarlierRowState(el), { skipSyncScroll });
-          if (el._animateEarlierPrepend) {
+          if (el._animateEarlierPrepend && !msgActs) {
             markEarlierNodesEntering(newPrefixNodes);
           }
         }
@@ -2981,7 +2984,7 @@
                 el.insertBefore(node, curTurn);
               }
             }
-            markEarlierNodesEntering([...(prefixNodes || []), ...earlierNodes]);
+            if (!msgActs) markEarlierNodesEntering([...(prefixNodes || []), ...earlierNodes]);
             if (!el._deferEarlierRowSync) syncEarlierRowPreservingScroll(el, desiredEarlierRowState(el), { skipSyncScroll });
           }
         }

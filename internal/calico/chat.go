@@ -171,7 +171,8 @@ type transcript struct {
 	baseErr  error // why the base cannot be read
 	// A reader of the whole log (chat_overview.go) sees every message as it is
 	// read, before any trimming. Starting over drops it.
-	onAdd func(*Message)
+	onAdd  func(*Message)
+	pageAt []int64 // the overview's line offsets before grouping, one per message a page may read
 	// It sees each background task's state change in the log too, as its lines are read (subagents.go): a
 	// sub-agent launched or resumed, a command launched or stopped, either's notice. bgUses are the calls
 	// that start or stop a command, waiting on their results.
@@ -1712,7 +1713,7 @@ func earlierLog(path, format string, from, before int64, want int) (msgs []*Mess
 		return nil, false, 0
 	}
 	end := min(size, before+1<<20)
-	for win := int64(512 << 10); ; win *= 4 {
+	for win := probe.earlierWindow(size, from, before, want); ; win *= 4 {
 		start := before - win
 		whole := want == 0 || start < from // this read reaches from: all that is asked for
 		if whole {

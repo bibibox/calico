@@ -458,7 +458,7 @@ function createHarness() {
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
     "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyReference(); },",
     "    setHist: (rows) => { hist = rows; },",
-    "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, getTodos: () => wdTodosState,",
+    "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, split, resetEarlier, primeThread, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
     "    getDrawCalls: () => __drawCalls.slice(),",
@@ -1610,6 +1610,57 @@ async function paneMsgActsTest() {
   const wd = H.getEl("#wd-thread");
   draw(base, wd);
   assert.equal(bars(wd).flat().length, 0, "no bars in #wd-thread");
+
+  // A real prepend moves all array indices. The old bars stay put, including as
+  // the live window slides and the dropped turn joins the page just read.
+  H.T.setSup({});
+  forkState("idle");
+  const turn = (i) => ["user", "assistant"].map(kind => ({ kind, turn_id: "p-" + i, text: kind + i }));
+  let fork, quoted;
+  Object.assign(H.T.split, { frame: {}, peer: { quote: text => (quoted = text) } });
+  H.ctx.fetch = async (url, opts) => {
+    const isFork = url === "/api/session/fork";
+    if (isFork) fork = JSON.parse(opts.body);
+    const data = isFork ? { starting: true, pane_id: "fork" } : { messages: turn(1), earlier: 10 };
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data, text: async () => JSON.stringify(data) };
+  };
+  const pageURL = c => "/api/pane/p1/earlier?before=" + c;
+  H.T.resetEarlier(th, pageURL, "p1");
+  th._redraw = () => draw(H.T.threadMsgs(th));
+  const live = { base: 0, from: 0, msgs: [2, 3, 4].flatMap(turn), earlier: 20 };
+  H.T.applyPatch(th, live);
+  th._redraw();
+  const kept = bars()[1][1];
+  H.T.resetRenderCalls();
+  await H.T.loadEarlier(th);
+  assert.ok(H.getRenderCalls().every(id => id === "p-1" || id === "p-2"), "only the new page and its boundary may render");
+  assert.equal(bars()[2][1], kept, "the old reply keeps its buttons");
+  assert.ok(!th.querySelector(".is-earlier-entering"), "a personal page is visible on arrival");
+  await click(bars()[0][1].querySelector("[data-copy-msg]"));
+  await click(bars()[1][0].querySelector("[data-copy-msg]"));
+  assert.deepEqual(copied.slice(-2), ["assistant1", "user2"]);
+  H.T.resetRenderCalls();
+  H.T.applyPatch(th, { base: 2, from: 6, msgs: turn(5), earlier: 30 });
+  th._redraw();
+  assert.equal(bars().length, 5);
+  assert.ok(H.getRenderCalls().every(id => id === "p-4" || id === "p-5"), "the sliding window leaves old turns intact");
+  await click(bars()[2][1].querySelector("[data-split-quote]"));
+  assert.ok(quoted.endsWith("assistant3"));
+  await click(bars()[0][0].querySelector("[data-fork-msg]"));
+  const input = fork.input || fork;
+  assert.deepEqual([input.session, input.turn_id, input.msg, input.text], ["s-1", "p-1", "user", "user1"]);
+
+  H.T.resetEarlier(th, null);
+  th._msgs = null;
+  H.T.resetEarlier(th, pageURL, "p1");
+  H.T.primeThread(th, "p1");
+  assert.equal(bars().length, 4);
+  H.T.resetRenderCalls();
+  H.T.applyPatch(th, live);
+  th._redraw();
+  assert.deepEqual(H.getRenderCalls(), [], "a matching live read reuses the cached page, including its older turns");
+  await click(bars()[1][1].querySelector("[data-copy-msg]"));
+  assert.equal(copied.at(-1), "assistant2");
 }
 
 // ─── 5b. A self-started Claude pane: the tail reply forks once its turn is over, whichever reports that last ───

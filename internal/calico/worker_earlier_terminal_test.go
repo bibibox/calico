@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -342,7 +343,7 @@ function createEnv() {
     sessionStorage: { getItem: () => null, setItem: noop, removeItem: noop },
     matchMedia: () => ({ matches: false, addEventListener: noop }),
     CSS: { escape: (s) => String(s), supports: () => true },
-    URL, URLSearchParams, Element: FakeElement,
+    URL, URLSearchParams, AbortController, Element: FakeElement,
     Event: class { constructor(t) { this.type = t; } },
     HTMLElement: { prototype: {} }, HTMLDialogElement: { prototype: {} },
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -372,7 +373,7 @@ function createEnv() {
   const marker = "  boot();\n})();";
   const expose = [
     "  globalThis.__et = {",
-    "    resetEarlier, loadEarlier, earlierCursor, findEarlierRow, resolveWorkerContextFor,",
+    "    resetEarlier, loadEarlier, scheduleAutoLoadEarlier, earlierCursor, findEarlierRow, jumpToSessTurn, resolveWorkerContextFor,",
     "    setState: (s) => { state = { ok: true, machines: [], agents: [], shells: [], ...s }; },",
     "    setSup: (s) => { sup = { router: { alive: true, status: 'idle' }, entries: [], workers: [], ...s }; },",
     "    setHist: (h) => { hist = h; },",
@@ -401,6 +402,101 @@ function createEnv() {
 }
 
 async function run() {
+  // A personal pane and a history page read on the way up. The drawer waits for the top.
+  for (const id of ["thread", "x-thread", "wd-thread"]) {
+    const E = createEnv(), th = E.getEl("#" + id), sc = E.getEl("#viewer");
+    sc.classList.add("viewer", "chatbg");
+    sc.appendChild(th);
+    let wheel;
+    sc.addEventListener = (type, fn) => { if (type === "wheel") wheel = fn; };
+    const scroll = (y) => { sc.scrollTop = y; E.fireScroll(sc); };
+    const reads = [];
+    E.setFetch(async (url, { signal }) => {
+      const body = new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason));
+        reads.push({ url, signal, answer: (text) => resolve(JSON.stringify({ messages: [{ kind: "user", text }], earlier: 100 })) });
+      });
+      if (id === "thread") await body; // cancel before headers here, during the body on the history page
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, text: () => body };
+    });
+    E.T.resetEarlier(th, (c) => "/api/transcript?before=" + c);
+    th._msgs = [{ kind: "user", text: "latest" }];
+    th._liveEarlier = 400;
+    th._redraw = () => { sc.scrollHeight += 500; };
+    sc.scrollHeight = sc.clientHeight;
+    E.T.scheduleAutoLoadEarlier(th);
+    sc.scrollHeight = sc.clientHeight = 0;
+    E.advance(10);
+    assert.equal(reads.length, 0, "a page hidden before the short-page check does not keep loading");
+    sc.clientHeight = 600; sc.scrollHeight = 1600;
+    scroll(1000); scroll(960);
+    assert.equal(reads.length, 0, "no eager read at the bottom of a short page");
+    if (id === "thread") {
+      sc.scrollHeight = 4600;
+      scroll(3800);
+      E.advance(16); scroll(2700);
+      E.advance(120); scroll(1820);
+      E.advance(20); scroll(1800);
+      assert.equal(reads.length, 0, "no read over four screens away, after a pause or when reading slowly");
+      E.advance(20); scroll(1720);
+      assert.equal(reads.length, 1, "a fast flick starts the page earlier");
+    } else {
+      scroll(580);
+    }
+    scroll(430);
+    if (id === "wd-thread") {
+      assert.equal(reads.length, 0, "the drawer keeps its own threshold");
+      continue;
+    }
+    assert.equal(reads.length, 1, "one in-flight page before reaching the top");
+    E.advance(240);
+    if (id === "thread") {
+      th._liveEarlier = 420;
+      scroll(0);
+      reads[0].answer("stale");
+      await E.flushAsync();
+      assert.equal(reads.length, 2, "a shifted live cursor needs no second gesture");
+      assert.match(reads[1].url, /before=420$/);
+      E.advance(240);
+    }
+    const count = reads.length, top = sc.scrollTop;
+    reads.at(-1).answer("earlier");
+    await E.flushAsync();
+    assert.equal(th._older?.[0].text, "earlier", "the current page lands without a minimum spinner time");
+    assert.equal(sc.scrollTop, top + 500, "stay on the line being read");
+    scroll(sc.scrollTop);
+    if (id === "thread") wheel({ type: "wheel", deltaY: -450 }); // still inside the compensation guard
+    else E.advance(200);
+    scroll(sc.scrollTop + 8);
+    assert.equal(reads.length, count, "neither compensation nor scrolling down reads another page");
+    scroll(360);
+    assert.equal(reads.length, count + 1, "a new gesture can immediately reach the next page");
+    await E.flushAsync();
+    th.offsetParent = sc;
+    const jump = E.T.jumpToSessTurn({ thread: th, jumpSeq: 0 }, "turn-20", 20);
+    await E.flushAsync();
+    assert.ok(reads[count].signal.aborted, "a direct jump cancels the read ahead");
+    assert.match(reads[count + 1].url, /before=100&from=20$/);
+    assert.equal(th._earlierFailed, false);
+    assert.equal(E.getEl("#toasts").children.length, 0, "cancellation is not a network error");
+    th.offsetParent = null;
+    reads[count + 1].answer("jump");
+    await jump;
+
+    // An empty page or a pane gone can remove the row well above the viewport.
+    th.offsetParent = sc;
+    E.advance(200);
+    Object.defineProperty(sc, "scrollHeight", { get: () => 3000 + (E.T.findEarlierRow(th) ? 28 : 0) });
+    const gone = id === "thread";
+    E.setFetch(async () => ({ ok: !gone, status: gone ? 404 : 200, headers: { get: () => "application/json" },
+      text: async () => '{"messages":[],"earlier":0}' }));
+    scroll(250);
+    await E.flushAsync();
+    E.advance(400);
+    assert.equal(E.T.findEarlierRow(th), null);
+    assert.equal(sc.scrollTop, 250 - 28, "removing the row does not move the line being read");
+  }
+
   // ─── Case 1: Repeated scroll events + 404 (pane_agent_gone) -> /earlier requested ONCE, 0 toasts, top row removed, sameIdentity preserves terminal ───
   {
     const E = createEnv();
@@ -532,7 +628,7 @@ run().then(() => {
 });
 `
 	out, err := runNodeTest(t, filepath.Join("..", ".."), script)
-	if err != nil {
+	if err != nil || !strings.Contains(string(out), "ALL_EARLIER_TERMINAL_VM_TESTS_OK") {
 		t.Fatalf("earlier terminal VM test failed: %v\n%s", err, string(out))
 	}
 	t.Log(string(out))

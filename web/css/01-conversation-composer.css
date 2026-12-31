@@ -2222,7 +2222,7 @@ a.src-badge.is-link:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 :where(#super-thread.has-note-marks) ::highlight(notes-super-thread) {
   background: color-mix(in srgb, var(--attn) 16%, transparent);
 }
-:where(.thread) ::highlight(note-selection),
+:where(.thread)::highlight(note-selection),
 :where(#thread.has-note-marks) ::highlight(notes-thread-hot),
 :where(#x-thread.has-note-marks) ::highlight(notes-x-thread-hot),
 :where(#super-thread.has-note-marks) ::highlight(notes-super-thread-hot) {

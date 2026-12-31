@@ -1055,6 +1055,12 @@ func (t *transcript) codexFileChange(raw json.RawMessage, tsMs int64) bool {
 		return false
 	}
 	if m := t.tools[it.ID]; m != nil && m.DiffStat != nil {
+		// A page starting after this call can still emit one message per file.
+		if t.pageAt != nil {
+			for range it.Changes {
+				t.pageAt = append(t.pageAt, t.lineAt)
+			}
+		}
 		return false
 	}
 	paths := make([]string, 0, len(it.Changes))

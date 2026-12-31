@@ -224,6 +224,9 @@ func (r *overviewReader) page(from, before int64, want int) (msgs []*Message, ea
 
 func (r *overviewReader) reset() {
 	r.t = newTranscript(r.path, r.format)
+	if r.format == "codex" || r.format == "claude" {
+		r.t.pageAt = []int64{}
+	}
 	r.idx = turnIndex{collapse: true}
 	r.calls, r.agents, r.commands, r.early = nil, map[string]agentState{}, map[string]*commandRow{}, map[string][]taskEvent{}
 	r.live, r.kidCalls, r.notes, r.answers = map[string]*agentReader{}, nil, nil, map[string]agentAnswer{}
@@ -249,6 +252,9 @@ func (r *overviewReader) reset() {
 		}
 	}
 	r.t.onAdd = func(m *Message) {
+		if r.t.pageAt != nil {
+			r.t.pageAt = append(r.t.pageAt, m.at)
+		}
 		r.idx.add(m)
 		if m.Subagent != nil {
 			r.calls = append(r.calls, m)
@@ -256,6 +262,49 @@ func (r *overviewReader) reset() {
 	}
 	r.file, _ = os.Stat(r.t.path)
 	r.gen = overviewGens.Add(1)
+}
+
+// earlierWindow uses an existing overview without waiting for one. Skip only
+// windows too small for the raw messages. Keep the usual window sizes: the
+// context before a page affects plan timestamps. earlierLog still finds the turn.
+func (t *transcript) earlierWindow(size, from, before int64, want int) int64 {
+	const first = 512 << 10
+	if from != 0 || want <= 0 || before <= first || before > size || t.base != nil || t.side || !overviews.TryLock() {
+		return first
+	}
+	r := overviews.m[t.format+"\x00"+t.path]
+	overviews.Unlock()
+	if r == nil || !r.mu.TryLock() {
+		return first
+	}
+	// Appends leave the indexed prefix intact. A reset installs a new transcript.
+	var offsets []int64
+	if r.t != nil && r.t.offset <= size {
+		offsets = r.t.pageAt
+	}
+	file := r.file
+	r.mu.Unlock()
+	// Each complete line can add several messages at the same offset.
+	i, ok := slices.BinarySearch(offsets, before)
+	if !ok {
+		return first
+	}
+	var start int64
+	if i > want {
+		start = offsets[i-want]
+	}
+	win := int64(first)
+	// A partial read can split a merged message at the boundary. Skip only
+	// windows with strictly fewer than want messages; pageStart needs more.
+	for win < 32<<20 && win < before-start {
+		win *= 4
+	}
+	if win > first {
+		if fi, err := os.Stat(t.path); err != nil || !sameLogFile(t.path, fi, file) {
+			return first
+		}
+	}
+	return win
 }
 
 // regroup groups the closed turn t, its lines [t.at, end), again, with the outputs logged after it.
