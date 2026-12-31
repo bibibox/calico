@@ -581,13 +581,6 @@
     if (!mapped) return { statusFilter: "", textQuery: trimmed };
     return { statusFilter: mapped, textQuery: parts.slice(1).join(" ").trim() };
   }
-  // The removed project Dream's panes by their exact names and labels (the Hub's projectDreamNames / projectDreamLabels):
-  // their ended records keep its old sessions Calico's own. A name only starting alike is the user's.
-  const PD_SLOT_NAME_RE = /^calico-project-dream(?:-[1-3])?$/, PD_SLOT_LABEL_RE = /^calico · project dream(?: [1-3])?$/;
-  const isSystemAgentName = (name) => name === ROUTER || name === "calico-dream" || PD_SLOT_NAME_RE.test(name || "");
-  // Calico's own router and dream panes (an old project Dream's too), as the Hub tells them (isHubSystemPane): its name can lag, its workspace label doesn't.
-  const isSystemPane = (a) => !!a && (a.hubRouter || isSystemAgentName(a.name) || a.workspace_label === "calico · router" ||
-    a.workspace_label === "calico · dream" || PD_SLOT_LABEL_RE.test(a.workspace_label || ""));
   // The status sidebar's sessions as the current projection (state, ext, hist) lists them: each personal conversation
   // once, as its pane, else its outside row, else its newest ended record. One is its sid (sidOf, which names the Hub),
   // else, for a row of none, its full native session (transcriptKey): two sids are two conversations whatever session

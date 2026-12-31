@@ -1798,8 +1798,9 @@
   function notifyTransitions(next) {
     if (SIDE_PAGE || SPLIT_PAGE) return; // its source's window tells
     // Calico's own panes (02's isCalicoOwned), a worker's that ended (findWorkerForAgent) and one that was its last
-    // frame report through Calico; a personal session the Hub marks (duty) or a linked Hub's pane never does.
-    const isManagedWorker = (a) => !!a && (isCalicoOwned(a)
+    // frame report through Calico; a personal session the Hub marks (duty) or a linked Hub's pane never does. A Dream
+    // (isSystemPane), a linked Hub's too, is silent: its pane closes seconds after it is done.
+    const isManagedWorker = (a) => !!a && (isCalicoOwned(a) || (isSystemPane(a) && !a.hubRouter)
       || (!a.hub && !a.duty && (prevWorkerPanes.has(a.pane_id) || !!findWorkerForAgent(a))));
     const nextWorkerPanes = new Set();
     const nextDelivered = new Map();
@@ -3904,6 +3905,13 @@
   };
   const paneOf = (name) => (name ? getAgentByName().get(name)?.pane_id : undefined);
   const isActiveWorker = (w) => !!(w && !w.ended && String(w.kind || "").trim().toLowerCase() !== "shell");
+  // The removed project Dream's panes by their exact names and labels (the Hub's projectDreamNames / projectDreamLabels):
+  // their ended records keep its old sessions Calico's own. A name only starting alike is the user's.
+  const PD_SLOT_NAME_RE = /^calico-project-dream(?:-[1-3])?$/, PD_SLOT_LABEL_RE = /^calico · project dream(?: [1-3])?$/;
+  const isSystemAgentName = (name) => name === ROUTER || name === "calico-dream" || PD_SLOT_NAME_RE.test(name || "");
+  // Calico's own router and dream panes (an old project Dream's too), as the Hub tells them (isHubSystemPane): its name can lag, its workspace label doesn't.
+  const isSystemPane = (a) => !!a && (a.hubRouter || isSystemAgentName(a.name) || a.workspace_label === "calico · router" ||
+    a.workspace_label === "calico · dream" || PD_SLOT_LABEL_RE.test(a.workspace_label || ""));
   // The Hub's display_status is the final UI status; raw status only backs old cache/local objects.
   function hubDisplayStatus(v) {
     return String(v?.display_status || v?.status || "");

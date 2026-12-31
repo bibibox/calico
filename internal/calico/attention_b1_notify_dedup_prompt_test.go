@@ -413,6 +413,18 @@ const i18nSrc = fs.readFileSync(path.join(root, "web", "i18n.js"), "utf8");
   hubFrame([hub("h-solo", "claude-2", "idle"), hub("h-blk", "claude-3", "working"), hub("h-late", "claude-4", "blocked", "blocked", "t3")], ["h-late"]);
   assert.equal(toasts.length + notified.length, 5, "a repeated episode, its dialog flickering back, or a closed one never re-alerts");
 
+  // Calico's Dream ends in silence, by its name or its workspace's label alone; stuck on a dialog it still alerts.
+  notified.length = 0;
+  toasts.length = 0;
+  const dream = (status, tr, id) => [hub("d-1", "calico-dream", status, tr, id), { ...hub("d-2", "", status, tr, id), workspace_label: "calico · dream" }];
+  hubFrame(dream("working"));
+  hubFrame(dream("done", "done", "dr1"));
+  hubFrame(dream("working"));
+  hubFrame(dream("error", "error", "dr2"));
+  assert.equal(toasts.length + notified.length, 0, "a Dream's end or error toasts nothing");
+  hubFrame(dream("blocked", "blocked", "dr3"), ["d-1"]);
+  assert.deepEqual([toasts.map((x) => x.o.paneId), notified.map((n) => n.opts.tag)], [["d-1"], ["calico-blocked-d-1"]]);
+
   // Each alert says what the session waits for.
   notified.length = 0;
   toasts.length = 0;
