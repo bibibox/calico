@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -103,12 +104,22 @@ func (in *claudeLaunchInput) close() {
 }
 
 func (in *claudeLaunchInput) start(ctx context.Context, s *Server, pane, name string, args []string) error {
-	script := filepath.Join(in.dir, "run")
-	cmd := "export HERDR_AGENT=claude\nexec claude"
+	script, prompt := filepath.Join(in.dir, "run"), shellQuote(filepath.Join(in.dir, "prompt"))
+	shell, cmd, stdin := "/bin/sh", "export HERDR_AGENT=claude\n", " < "+prompt
+	if runtime.GOOS == "darwin" {
+		// Claude never gets to the end of a named FIFO there and hangs with
+		// the message read, so cat hands it on through an anonymous pipe. The
+		// FIFO is open before Claude shows, as unlink needs. A write can't
+		// tell that Claude has exited then: claudeInputWarning does.
+		// -p and +o posix: bash as /bin/sh would be, whatever the user exports.
+		shell, stdin = "/bin/bash -p", ""
+		cmd = "set +o posix\n" + cmd + "exec 3< " + prompt + " || exit\nexec < <(exec /bin/cat <&3) 3<&-\n"
+	}
+	cmd += "exec claude"
 	for _, arg := range args {
 		cmd += " " + shellQuote(arg)
 	}
-	cmd += " < " + shellQuote(filepath.Join(in.dir, "prompt")) + "\n"
+	cmd += stdin + "\n"
 	if err := os.WriteFile(script, []byte(cmd), 0600); err != nil {
 		return err
 	}
@@ -123,7 +134,7 @@ func (in *claudeLaunchInput) start(ctx context.Context, s *Server, pane, name st
 	// the descriptor stays open. Start the budget before it can launch.
 	in.until = time.Now().Add(2 * time.Second)
 	if err := s.herdr.Call(ctx, "pane.send_input", map[string]any{
-		"pane_id": pane, "text": "/bin/sh " + shellQuote(script), "keys": []string{"Enter"},
+		"pane_id": pane, "text": shell + " " + shellQuote(script), "keys": []string{"Enter"},
 	}, nil); err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -142,9 +143,15 @@ func fakeClaudeStdin(t *testing.T) func(*Server, map[string]any) ([]string, <-ch
 	t.Helper()
 	bin := t.TempDir()
 	t.Setenv("TMPDIR", bin) // clean up the FIFO directory: the fake runs no SessionStart hook
+	named := "0"
+	if runtime.GOOS == "darwin" { // the real one hangs on a FIFO that has a name, a link (claudeLaunchInput.start)
+		named = "$(/usr/bin/stat -f %l /dev/fd/0)"
+	}
 	writeExecutable(t, bin, "claude", `#!/bin/sh
+named=`+named+`
 printf '%s\000' "$@"
 echo
+[ "$named" = 0 ] || echo "hangs on a named FIFO:"
 exec /bin/cat
 `)
 	return func(s *Server, p map[string]any) ([]string, <-chan string, error) {
