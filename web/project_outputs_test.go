@@ -15,7 +15,8 @@ import (
 func TestProjectOutputsBehavior(t *testing.T) {
 	t.Parallel()
 	var src strings.Builder
-	for _, name := range []string{"js/07d-projects.js", "js/07e-project-sessions.js", "js/07h-project-activity.js", "js/07j-project-links.js", "js/07k-project-outputs.js"} {
+	src.WriteString("const __S = { get view() { return view; } };\n")
+	for _, name := range []string{"js/07d-projects.js", "js/07e-project-sessions.js", "js/07h-project-shared.js", "js/07h-project-activity.js", "js/07j-project-links.js", "js/07k-project-outputs.js"} {
 		b, err := rawFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

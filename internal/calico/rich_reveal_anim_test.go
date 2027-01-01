@@ -17,8 +17,11 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = process.argv[1];
-const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppJS(root);
-const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppCSS(root);
+const bundle = require(path.resolve(root, "scripts/web-bundle.cjs"));
+const appSrc = bundle.readWebAppJS(root);
+const cssSrc = bundle.readWebAppCSS(root);
+const viewerSrc = bundle.readWebAppViewerJS(root,
+  "  Object.assign(globalThis.__anim, { mountHtmlCard, handleRichCardMessage, htmlCardFrames, applyMermaidSvg, applySanitizedSvg, onRichVisualThemeChange, renderMermaidCard, mermaidSvgCache, svgSanitizedCache });\n");
 
 // ─── 1. Static CSS contracts ───
 {
@@ -83,14 +86,11 @@ const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppC
   );
 }
 {
-  const label = "web/app.js", js = appSrc;
-  assert.ok(
-    js.includes("function scheduleRichReveal(") &&
-      js.includes("function fadeOutAndRemoveEl(") &&
-      js.includes("function armRichDiagramReveal(") &&
-      js.includes("function showOlderRowIfAtTop("),
-    label + " must contain rich visual reveal and main earlier-load helpers"
-  );
+  for (const helper of ["scheduleRichReveal", "fadeOutAndRemoveEl", "armRichDiagramReveal"]) {
+    assert.ok(viewerSrc.includes("function " + helper + "("), "viewer must contain " + helper);
+    assert.ok(!appSrc.includes("function " + helper + "("), "initial bundle must omit " + helper);
+  }
+  assert.ok(appSrc.includes("function showOlderRowIfAtTop("), "main earlier-load helper stays in app.js");
 }
 
 // ─── 2. Runtime Harness (real controllable IO + timers + rAF + reduced-motion toggle) ───
@@ -460,8 +460,9 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker));
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__anim = { observeRichVisuals, mountHtmlCard, handleRichCardMessage, htmlCardFrames, applyMermaidSvg, applySanitizedSvg, carryRichVisualState, onRichVisualThemeChange, renderMermaidCard, mermaidSvgCache, svgSanitizedCache, renderSuper, loadOlder, showOlderRowIfAtTop, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, getOlderShowRow: () => olderShowRow };\n})();"
+  "  globalThis.__anim = { observeRichVisuals, carryRichVisualState, renderSuper, loadOlder, showOlderRowIfAtTop, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, getOlderShowRow: () => olderShowRow };\n  mountAppViewerIfRegistered();\n})();"
 );
+vm.runInNewContext(viewerSrc, ctx, { filename: "web/app-viewer.js" });
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 bootFinished = true;
 const A = ctx.__anim;

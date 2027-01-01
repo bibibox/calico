@@ -2464,6 +2464,7 @@
       }
     }
     syncQuotaContext();
+    if (booted && next !== prevView) warmComposerEditors();
     if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId && !sameChat))) {
       const vEl = (v) => v ? $(v === "pane" ? "#detail" : "#v-" + v) : (narrow() ? $(".side") : 0);

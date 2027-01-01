@@ -863,7 +863,7 @@ function createHarness() {
   sandbox.self = sandbox;
 
   vm.runInNewContext(i18nSrc, sandbox, { filename: "web/i18n.js" });
-  const hook = "\n;globalThis.__TEST_EXPORTS__ = { drawThread, hydrateRichContent, hydrateRichNodes, patchAssistantContentInPlace, md, mermaidSvgCache };\n";
+  const hook = "\n;globalThis.__TEST_EXPORTS__ = { drawThread, hydrateRichContent, hydrateRichNodes, patchAssistantContentInPlace, md };\n";
   const marker = "  boot();\n})();";
   assert.ok(appSrc.includes(marker), "web/app.js must end with boot()");
   const instrumented = appSrc.replace(marker, hook + "})();");

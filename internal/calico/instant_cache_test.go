@@ -315,6 +315,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const cacheSrc = fs.readFileSync(process.argv[1], "utf8");
+const index = fs.readFileSync(path.join(path.dirname(process.argv[2]), "index.html"), "utf8");
+const sessionScript = [...index.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m => m[1].includes("__calicoBootSession"))[1];
 const appSrc = require(path.resolve(path.dirname(process.argv[2]), "..", "scripts/web-bundle.cjs")).readWebAsset(process.argv[2]);
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
@@ -771,6 +773,28 @@ function makeEntries(from, to) {
 }
 
 (async () => {
+  // A new login/pair cannot reuse the previous account's cookie.
+  for (const search of ["?t=test", "?a=1&pair=abc"]) {
+    const h = createDomHarness();
+    h.sandbox.location.search = search;
+    vm.runInNewContext(sessionScript, h.sandbox);
+    assert.equal(h.sandbox.__calicoBootSession, undefined);
+    assert.equal(h.fetchLog.length, 0);
+  }
+  // A failed or expired early request must fall back to the normal check.
+  for (const failed of [true, false]) {
+    const h = createDomHarness();
+    h.setFetch(async () => {
+      if (failed) throw Error("offline");
+      return mkRes(200, { ok: true });
+    });
+    vm.runInNewContext(sessionScript, h.sandbox);
+    if (!failed) h.sandbox.__calicoBootSession.signal = AbortSignal.abort();
+    h.setFetch(async () => mkRes(401, { error: "unauthorized" }, { "X-Calico-Auth": "required" }));
+    await h.T.boot();
+    assert.equal(h.fetchLog.filter(x => x.url === "/api/session").length, 2);
+    assert.equal(h.getEl("#login").hidden, false);
+  }
   // ─── Scenario A: 0ms Cold-Start Snapshot Hit + Delayed /api/super Seamless In-Place Reconciliation ───
   {
     const h = createDomHarness({ origin: "http://127.0.0.1:7788", hash: "#/calico", mobile: true });
@@ -808,8 +832,11 @@ function makeEntries(from, to) {
       return Promise.resolve(mkRes(200, { ok: true }));
     });
 
-    // Fire boot() WITHOUT awaiting network!
+    // The page has already sent the cookie check while app.js is loading.
+    vm.runInNewContext(sessionScript, h.sandbox);
+    assert.deepEqual(h.fetchLog.map(x => x.url), ["/api/session"]);
     const bootPromise = h.T.boot();
+    assert.equal(h.sandbox.__calicoBootSession, undefined, "the early request is consumed only once");
 
     // IMMEDIATELY (0ms, synchronously before ANY fetch resolves):
     assert.equal(h.getEl("#app").hidden, false, "0ms paint: #app must be visible synchronously before /api/session resolves");

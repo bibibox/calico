@@ -2461,10 +2461,19 @@
     else upgrade();
     return ed;
   }
-  // CodeMirror comes once a page is up: a third of a megabyte the first screen does without.
+  // A phone opens on the session list. Wait for an actual composer before
+  // downloading CodeMirror, and let the textarea paint before upgrading it.
   var composerEditorsAsked = false;
+  function hasComposerView() {
+    return view === "calico" || view === "pane" || view === "ext" || view === "new";
+  }
+  function warmComposerEditors() {
+    if (!composerEditorsAsked && hasComposerView() && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => setTimeout(loadComposerEditors));
+    }
+  }
   function loadComposerEditors() {
-    if (composerEditorsAsked || typeof CalicoCM !== "undefined") return;
+    if (composerEditorsAsked || !hasComposerView() || typeof CalicoCM !== "undefined") return;
     composerEditorsAsked = true;
     loadLazyScriptBundle("vendor/cm-composer.js", () => typeof CalicoCM !== "undefined" && CalicoCM).then(
       () => { for (const upgrade of lateComposers.splice(0)) upgrade(); },
@@ -4159,7 +4168,6 @@
     cancelBootWatchdog();
     cancelBootRetry();
     hideBootOfflineOverlay();
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(loadComposerEditors)); // once it is painted
   }
   async function runBoot() {
     clearSideHydrating();
@@ -4169,6 +4177,8 @@
     const q = new URLSearchParams(location.search);
     const t = q.get("t"), code = q.get("pair");
     const hasAuthParam = !!(t || code);
+    const early = window.__calicoBootSession;
+    delete window.__calicoBootSession;
 
     if (hasAuthParam) {
       const isAccountSwitch = !!(code || (t && t.trim() !== authBackup.get()));
@@ -4188,7 +4198,8 @@
     const seqBeforeFetch = loginSeq; // another sign-in since has its own boot
     // Overlap the session check with painting the saved snapshot. The page
     // may throw on old cache data, so handle rejection even before the await.
-    const sessionP = api("/api/session", { timeout: 8000 }).then(() => null, (err) => err);
+    const preload = !hasAuthParam && !loginSeq && early && !early.signal.aborted ? early.response : null;
+    const sessionP = api("/api/session", { timeout: 8000, preload }).then(() => null, (err) => err);
 
     // SWR instant paint from cached local snapshot.
     if (!hasAuthParam && !liveSuperSynced && !sup.entries.length) {
@@ -4215,6 +4226,7 @@
         route();
         booted = true;
         bootShown();
+        warmComposerEditors();
       }
     }
 
@@ -4365,6 +4377,7 @@
     }
     ncRestoreLaunch();
     scheduleAutoWarmup();
+    warmComposerEditors();
     whenIdle(prefetchLazyFiles);
     if (projectsRoute && view !== "projects" && typeof projSideBoot === "function") projSideBoot();
     if (sessRemindSeq === reminderSeq) loadSessionReminders(); // a new reminder in liveSup already asked
@@ -4664,7 +4677,9 @@
     if (err?.hubLost) return err.message;
     return document.getElementById("update-bar") ? tx("common.pageOutdated", "Calico 已更新，刷新页面后再打开") : otherText;
   }
+  var requestedScripts = new Set();
   function loadLazyScriptBundle(fileName, mountFn) {
+    requestedScripts.add(fileName);
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = assetUrl(fileName);
@@ -4689,16 +4704,35 @@
     if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 1200 });
     else setTimeout(fn, 350);
   }
-  // The lazy files into the browser's cache, one after another: at hand as one is first wanted, and still this build's in
-  // a page left open while the Hub is updated. By fetch: Safari takes no prefetch links.
+  // Warm one script at a time after paint. Keep a copy for a page left
+  // open over a Hub update, without running any of the modules yet.
   var lazyFilesPrefetched = false;
-  async function prefetchLazyFiles() {
-    if (lazyFilesPrefetched) return;
+  function canPrefetchScripts() {
     const connection = globalThis.navigator?.connection;
-    if (connection?.saveData || ["slow-2g", "2g"].includes(connection?.effectiveType)) return;
+    return !connection?.saveData && !["slow-2g", "2g"].includes(connection?.effectiveType);
+  }
+  async function prefetchLazyFiles() {
+    if (lazyFilesPrefetched || !canPrefetchScripts()) return;
     lazyFilesPrefetched = true;
-    for (const fileName of ["app-worker.js", "app-viewer.js", "app-today.js", "app-panels.js"]) {
-      try { await (await fetch(assetUrl(fileName), { priority: "low" })).blob(); } catch {}
+    const first = ["pane", "ext", "file"].includes(view) ? "app-viewer.js"
+      : view === "projects" ? "app-projects.js" : "app-panels.js";
+    for (const file of [first, ...Object.keys(globalThis.__calicoAssets || {})]) {
+      if (!/^app-.*\.js$/.test(file) || requestedScripts.has(file)) continue;
+      requestedScripts.add(file);
+      // WebKit can download a fetch() response again for a <script>. Use
+      // the script destination and preload there since it lacks prefetch.
+      await new Promise((resolve) => {
+        const link = document.createElement("link");
+        link.rel = link.relList?.supports?.("prefetch") ? "prefetch" : "preload";
+        link.as = "script";
+        link.fetchPriority = "low";
+        link.href = assetUrl(file);
+        // An ignored hint may fire no event. Let the queue advance without
+        // cancelling a slow download that can still complete.
+        const timer = setTimeout(resolve, 5000);
+        link.onload = link.onerror = () => { clearTimeout(timer); link.remove(); resolve(); };
+        (document.head || document.body || document.documentElement).appendChild(link);
+      });
     }
   }
   // Before the user's own stylesheet, whose rules win.
@@ -4914,9 +4948,12 @@
         hydrateRichContent, IMG_EXT, IMG_TYPE, imgMime, isDrawerHistorySyncEnabled, isStandaloneMode, lbTabProtected,
         lightbox, loadHubs, machineName, markProgrammaticScroll, md, MD_EXT, narrow, openSandboxedHtmlWindow,
         parseDelimitedTable, probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq,
-        serializeSvgForExport, showFilePane, showLogin, supportsTopLayerExit, syncActiveFileMarks, syncElVH,
+        showFilePane, showLogin, supportsTopLayerExit, syncActiveFileMarks, syncElVH,
         thumbDims, thumbMeta, thumbs, toast, totalDrawerReturnDepth, triggerBlobDownload, tx, VIDEO_EXT, viewScroller,
         wideFileHash,
+        CALICO_FONT_MONO, CALICO_FONT_SANS, cancelHtmlDwellTimer, cancelParkedSuperTimer, darkMQ, htmlFileCache, ICON_RV_VISUAL,
+        isAnyMobileSheetAnimating, isLayoutGliding, prefersReducedMotion, rememberRvHeight, richVisualHash,
+        rvHeightCache, rvHeightKey, rvHeightMax, withCalicoStreamScrollAnchor,
         kb, paBase, porButton, porCurrent, porDlg, porLoading, porURL, porError, porDispose, projTitle,
         api, askUser, newOpId, poName, poFind, projSessKey, sendProjectReview, noteComposer, captureNotesReturnTo, captureWorkerReturnTo,
       },
@@ -4931,6 +4968,7 @@
         get fvLastReqPath() { return fvLastReqPath; }, set fvLastReqPath(v) { fvLastReqPath = v; },
         get navCur() { return navCur; },
         get rvCur() { return rvCur; }, set rvCur(v) { rvCur = v; },
+        get rvIOSeen() { return rvIOSeen; },
         get state() { return state; },
         get view() { return view; },
         get wideFileUrl() { return wideFileUrl; }, set wideFileUrl(v) { wideFileUrl = v; },
@@ -4974,6 +5012,22 @@
       }
       return false;
     });
+  }
+
+  function buildAppProjectsHost() {
+    return {
+      fn: {
+        $, PROJ_BRANCH_SVG, PROJ_CHEV_SVG, PROJ_MORE_SVG, PROJ_X_SVG, anchorPopover, askUser, authFetch,
+        dismissToastsWhere, engineGlyph, esc, isPopoverOpen, kb, loadSessions, openFile, patchKeyedList,
+        porOpen, projApi, projBranch, projDirKey, projDirsHTML, projDotHTML, projEnterSession, projKindName,
+        projLaunchOpen, projLen, projMachineOf, projMachineOptsHTML, projMachines, projScope, projSessKey,
+        projStatusLabel, projTitle, projUI, projWhen, renderProjects, syncPick, toast, tx,
+        PLK_ART, PLK_TITLE_MAX, paBase, plkKind, plkSvg, plkUrlBad, po, poFind, poName, poPath, reviewableFile,
+      },
+      s: {
+        get view() { return view; },
+      },
+    };
   }
 
   var _todayApi = null;

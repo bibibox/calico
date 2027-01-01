@@ -15,9 +15,34 @@ import (
 	"testing/fstest"
 )
 
+// Test the page for eager loads without matching file names in the version table.
+func indexWithoutAssetTable(html []byte) string {
+	return regexp.MustCompile(` data-assets='[^']*'`).ReplaceAllString(string(html), "")
+}
+
+func TestAssetVersionsAreIndependent(t *testing.T) {
+	t.Parallel()
+	files := fstest.MapFS{
+		"app.js":          {Data: []byte("boot()")},
+		"app.css":         {Data: []byte(".side {display: grid}")},
+		"app-projects.js": {Data: []byte("projects()")},
+	}
+	before := Versions(files)
+	files["app.css"].Data = []byte(".side {display: flex}")
+	after := Versions(files)
+	if before.Build == after.Build || before.For("app.css") == after.For("app.css") {
+		t.Fatal("a stylesheet update must invalidate the page and its CSS")
+	}
+	for _, name := range []string{"app.js", "app-projects.js"} {
+		if before.For(name) == "" || before.For(name) != after.For(name) {
+			t.Errorf("stylesheet update invalidated %s", name)
+		}
+	}
+}
+
 func TestBundleFSCompliance(t *testing.T) {
 	t.Parallel()
-	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
+	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-projects.js", "app-today.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppProjectsJSFiles[0], AppCSSFiles[0]); err != nil {
 		t.Fatalf("fstest.TestFS(web.FS): %v", err)
 	}
 }
@@ -44,12 +69,12 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 			t.Fatalf("%s manifest mismatch:\n  manifest=%v\n  embedded=%v", dir, manifest, disk)
 		}
 	}
-	allJSManifest := slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles)
+	allJSManifest := slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles, AppProjectsJSFiles)
 	checkDir("js", ".js", allJSManifest)
 	checkDir("css", ".css", AppCSSFiles)
 
 	// Guard against accidentally reintroducing monolith source files in web/.
-	for _, legacy := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "app.css"} {
+	for _, legacy := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-projects.js", "app-today.js", "app.css"} {
 		if _, err := os.Stat(legacy); err == nil {
 			t.Fatalf("monolith web/%s must not exist on disk; edit web/js/*.js or web/css/*.css instead", legacy)
 		}
@@ -59,7 +84,7 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	t.Parallel()
 	// 1. Every individual web/js/*.js module must pass `node --check` and strict parse.
-	for _, rel := range slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles) {
+	for _, rel := range slices.Concat(AppJSFiles, AppPanelsJSFiles, AppWorkerJSFiles, AppViewerJSFiles, AppTodayJSFiles, AppProjectsJSFiles) {
 		if out, err := runNodeCheck(t, "", rel); err != nil {
 			t.Fatalf("node --check web/%s failed: %v\n%s", rel, err, string(out))
 		}
@@ -81,6 +106,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	checkSync("readWebAppPanelsJS", AppPanelsJS())
 	checkSync("readWebAppWorkerJS", AppWorkerJS())
 	checkSync("readWebAppViewerJS", AppViewerJS())
+	checkSync("readWebAppProjectsJS", AppProjectsJS())
 	checkSync("readWebAppTodayJS", AppTodayJS())
 	checkSync("readWebAppCSS", AppCSS())
 
@@ -93,6 +119,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 		{"app-panels.js", AppPanelsJS()},
 		{"app-worker.js", AppWorkerJS()},
 		{"app-viewer.js", AppViewerJS()},
+		{"app-projects.js", AppProjectsJS()},
 		{"app-today.js", AppTodayJS()},
 	} {
 		servedJS, err := FS.ReadFile(tc.name)
@@ -576,11 +603,11 @@ process.stdout.write("OK:" + a.length);
 
 // Calico's first-screen measure, the same as TestSubtleLayeredDatesUIAndBoundaries: the served gzip of the
 // page and the scripts it runs before first paint. What loads later never counts here: the app-*.js bundles
-// (drawers, viewer, settings, devices), quota.js, and i18n-en.js, which pages in English add.
+// (drawers, viewer, settings, devices, project details), quota.js, and i18n-en.js, which pages in English add.
 var firstScreenFiles = []string{"index.html", "i18n.js", "cache.js", "app.js"}
 
 // The same ceiling applies to both best compression and the default wire encoding.
-const firstScreenGzipBudgetKiB = 780
+const firstScreenGzipBudgetKiB = 752
 
 func TestFirstScreenGzipBudget(t *testing.T) {
 	t.Parallel()
@@ -609,7 +636,7 @@ func TestFirstScreenGzipBudget(t *testing.T) {
 		totalDef += def
 		t.Logf("first %-22s raw=%7d B | gzBest=%7.2f KiB | gzDef=%7.2f KiB", name, len(b), float64(best)/1024, float64(def)/1024)
 	}
-	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "quota.js"} {
+	for _, lazy := range []string{"app-panels.js", "app-worker.js", "app-viewer.js", "app-projects.js", "app-today.js", "quota.js"} {
 		b, err := ReadServed(FS, lazy)
 		if err != nil {
 			t.Fatalf("ReadServed(%s): %v", lazy, err)

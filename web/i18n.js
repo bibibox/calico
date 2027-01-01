@@ -7674,7 +7674,9 @@
 
   // Pages get this file without D.en and D.hubEn, and those as /i18n-en.js once they show English
   // (splitI18n in bundle.go). Read whole, as tests do, both are here.
-  const enSrc = typeof document === "undefined" ? "" : String(document.currentScript?.src || "").replace("i18n.js", "i18n-en.js");
+  const enVersion = globalThis.__calicoAssets?.["i18n-en.js"];
+  const enSrc = enVersion ? "/i18n-en.js?v=" + enVersion
+    : typeof document === "undefined" ? "" : String(document.currentScript?.src || "").replace("i18n.js", "i18n-en.js");
   let enLoad = null;
   function loadEn() {
     enLoad ||= new Promise((resolve, reject) => {

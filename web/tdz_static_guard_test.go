@@ -1798,7 +1798,6 @@ var knownAuditedBootCallLateSymbols = map[string]map[string]bool{
 		"_calicoShiftCur": true,
 		"_lastCalicoTopH": true,
 		"_lastThreadW":    true,
-		"htmlCardFrames":  true,
 		"notesPane":       true,
 		"setThreadW":      true,
 		"setWorkerW":      true,
@@ -2017,9 +2016,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/15-drawer-shell-sidebar-dock.js -> js/16-notebook.js : sidePanePref":                     true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdDrawer":              true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/18a-worker-drawer-stub.js : wdThreadEl":            true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _pendingHtmlCardHeights":  true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStagePending":          true,
-	"js/15-drawer-shell-sidebar-dock.js -> js/19-markdown-visuals.js : _rvStageRAF":              true,
 	"js/15-drawer-shell-sidebar-dock.js -> js/20-input-menus-boot.js : rootVHSyncTimer":          true,
 	"js/16-notebook.js -> js/18a-worker-drawer-stub.js : wdDrawer":                               true,
 }
@@ -2139,7 +2135,7 @@ func TestLazyBundlesGetWhatTheyUse(t *testing.T) {
 	}
 	names := regexp.MustCompile(`[\w$]+`)
 	for host, files := range map[string][]string{
-		"buildAppPanelsHost": AppPanelsJSFiles,
+		"buildAppPanelsHost": AppPanelsJSFiles, "buildAppProjectsHost": AppProjectsJSFiles,
 		"buildAppWorkerHost": AppWorkerJSFiles, "buildAppViewerHost": AppViewerJSFiles, "buildAppTodayHost": AppTodayJSFiles,
 	} {
 		_, body, _ := strings.Cut(string(boot), "  function "+host+"() {\n")

@@ -9,7 +9,7 @@ import (
 
 func TestServedScriptsAreMinified(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "i18n.js", "i18n-en.js",
+	for _, name := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-projects.js", "app-today.js", "i18n.js", "i18n-en.js",
 		"cache.js", "quota.js", "share-card.js", "sse-worker.js"} {
 		src, err := FS.ReadFile(name)
 		if err != nil {

@@ -499,7 +499,7 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 	srv := &Server{token: "tok", home: t.TempDir(), web: web.FS}
 	h := srv.Routes()
 
-	// 1) GET / serves index.html with ?v=<buildHash> on versioned assets.
+	// 1) Preloads and tags use the exact same per-file version.
 	buildHash := web.AssetBuildHash(web.FS)
 	if len(buildHash) != 8 {
 		t.Fatalf("AssetBuildHash = %q, want 8-hex string", buildHash)
@@ -513,14 +513,25 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 		t.Fatalf("GET / Cache-Control = %q, want no-cache", cc)
 	}
 	htmlBody := recIdx.Body.String()
-	for _, want := range []string{
-		`href="/app.css?v=` + buildHash + `"`,
-		`href="/icon.svg?v=` + buildHash + `"`,
-		`src="/app.js?v=` + buildHash + `"`,
-		`src="/i18n.js?v=` + buildHash + `"`,
-	} {
-		if !strings.Contains(htmlBody, want) {
-			t.Fatalf("GET / HTML missing %q", want)
+	versions := web.Versions(web.FS)
+	for _, name := range []string{"app.js", "i18n.js", "app.css", "icon.svg", "cache.js", "vendor/cm-composer.js", "app-projects.js"} {
+		key := versions.For(name)
+		if len(key) != 16 || !strings.Contains(htmlBody, `"`+name+`":"`+key+`"`) {
+			t.Fatalf("missing version for %s in page manifest: %q", name, key)
+		}
+		url := "/" + name + "?v=" + key
+		if name == "app.js" || name == "i18n.js" {
+			if !strings.Contains(htmlBody, `rel="preload" as="script" href="`+url+`"`) || !strings.Contains(htmlBody, `src="`+url+`"`) {
+				t.Fatalf("preload does not match script %s", url)
+			}
+		}
+		if (name == "app.css" || name == "icon.svg") && !strings.Contains(htmlBody, `href="`+url+`"`) {
+			t.Fatalf("missing stylesheet or icon %s", url)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("GET %s = %d, %s", url, rec.Code, rec.Header().Get("Cache-Control"))
 		}
 	}
 
@@ -546,7 +557,7 @@ func TestStaticVersionedImmutableCacheAndPluginIDCache(t *testing.T) {
 	}
 
 	// A lazy part of the page is never another build's.
-	for v, want := range map[string]int{"?v=" + buildHash: http.StatusOK, "": http.StatusOK, "?v=deadbeef": http.StatusNotFound} {
+	for v, want := range map[string]int{"?v=" + buildHash: http.StatusOK, "?v=" + versions.For("app-worker.js"): http.StatusOK, "?v=" + versions.For("app-projects.js"): http.StatusNotFound, "": http.StatusOK, "?v=deadbeef": http.StatusNotFound} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app-worker.js"+v, nil))
 		if rec.Code != want {

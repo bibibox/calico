@@ -15,8 +15,9 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert/strict");
 
-const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
-const appSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const bundle = require("./scripts/web-bundle.cjs");
+const cssSrc = bundle.readWebAppCSS();
+const appSrc = bundle.readWebAppJS();
 
 // ─── 1. Static CSS, iPadOS WebKit red-line contracts ───
 {
@@ -301,8 +302,6 @@ const hook = [
   "    syncCalicoResizeBaseline: () => syncCalicoResizeBaseline(),",
   "    preserveCalicoChromeAnchor,",
   "    withCalicoStreamScrollAnchor,",
-  "    applyMermaidSvg,",
-  "    applyHtmlCardHeight,",
   "    renderRouterPendingBars,",
   "    setRouterPending: (r) => { sup.router = r; },",
   "    setStickBottom: (v) => { setCalicoBottomStick(!!v); },",
@@ -313,10 +312,13 @@ const hook = [
   "    getSuperScrollRAF: () => superScrollRAF,",
   "    rvHeightCache,",
   "  };",
+  "  mountAppViewerIfRegistered();",
   "})();",
 ].join("\n");
 
 assert.ok(appSrc.includes(marker), label + ": boot marker");
+const viewerSrc = bundle.readWebAppViewerJS(".", "  Object.assign(globalThis.__test, { applyMermaidSvg, applyHtmlCardHeight });\n");
+vm.runInNewContext(viewerSrc, ctx, { filename: "web/app-viewer.js" });
 vm.runInNewContext(appSrc.replace(marker, hook), ctx, { filename: label });
 const T = ctx.__test;
 T.setView("calico");

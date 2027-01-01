@@ -121,8 +121,8 @@ func TestLoginBrowserTokenRestoreAndRevocation(t *testing.T) {
 	}
 
 	// 2. Session works with paired cookie, fails when cookie is evicted.
-	if r := doJSONReq(t, h, http.MethodGet, "/api/session", nil, "", pairCookie); r.Code != 200 {
-		t.Fatalf("GET /api/session with paired cookie = %d", r.Code)
+	if r := doJSONReq(t, h, http.MethodGet, "/api/session", nil, "", pairCookie); r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GET /api/session with paired cookie = %d, cache %q", r.Code, r.Header().Get("Cache-Control"))
 	}
 	if r := doJSONReq(t, h, http.MethodGet, "/api/session", nil, ""); r.Code != 401 {
 		t.Fatalf("GET /api/session without cookie = %d, want 401", r.Code)
@@ -574,9 +574,14 @@ const T = sandbox.__authTest;
     }
     throw new Error("unexpected url: " + url);
   };
-  const sess = await T.api("/api/session");
-  assert.deepEqual(sess, { ok: true });
-  assert.deepEqual(calls, ["/api/session", "/api/login", "/api/session"]);
+  for (const early of [false, true]) {
+    calls.length = 0;
+    cookieRestored = false;
+    const preload = early ? fetchImpl("/api/session", {}) : null;
+    const sess = await T.api("/api/session", { preload });
+    assert.deepEqual(sess, { ok: true });
+    assert.deepEqual(calls, ["/api/session", "/api/login", "/api/session"]);
+  }
   assert.equal(getEl("#login").hidden, true, "login view must stay hidden on seamless restore");
 
   // 3. Revoked device (POST /api/login returns 401) clears localStorage, tries loopback restore on 127.0.0.1, shows #login, no loop.

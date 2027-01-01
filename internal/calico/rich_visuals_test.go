@@ -71,8 +71,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = process.argv[1];
-const appSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppJS(root);
-const cssSrc = require(path.resolve(root, "scripts/web-bundle.cjs")).readWebAppCSS(root);
+const bundle = require(path.resolve(root, "scripts/web-bundle.cjs"));
+const appSrc = bundle.readWebAppJS(root);
+const cssSrc = bundle.readWebAppCSS(root);
 
 // Static CSS contract checks
 assert.ok(cssSrc.includes(".rv-mermaid") && cssSrc.includes(".rv-svg") && cssSrc.includes(".rv-html-card"), "CSS must style Mermaid, SVG, and inline HTML cards");
@@ -562,8 +563,11 @@ const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail in web/app.js");
 const instrumented = appSrc.replace(
   marker,
-  "  globalThis.__rv = { mdRender, stripFencedBlocks, parseHtmlCardInfo, renderEntryArtifacts, HTML_SANDBOX_ATTR, mermaidConfig, renderMermaidCard, rewriteMermaidLrToTd, extractSvgViewBoxWidth, onRichVisualViewportChange, sanitizeSvgElement, serializeSvgForExport, syncSvgAnimState, applyResponsiveSvgSizing, computeResponsiveSvgMetrics, renderSvgCard, svgSanitizedCache, mountHtmlCard, handleRichCardMessage, setRichCardMode, buildSandboxedCardSrcdoc, htmlCardFrames, mermaidSvgCache, onRichVisualThemeChange, renderSuper, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, syncActiveFileMarks, isWrappedCodeBlock, syncCodeBlocksBatch, hydrateCodeBlocks };\n})();"
+  "  globalThis.__rv = { mdRender, stripFencedBlocks, parseHtmlCardInfo, renderEntryArtifacts, HTML_SANDBOX_ATTR, setRichCardMode, buildSandboxedCardSrcdoc, renderSuper, setSup: (s) => { sup = normSup(s); }, setView: (v) => { view = v; }, syncActiveFileMarks, isWrappedCodeBlock, syncCodeBlocksBatch, hydrateCodeBlocks };\n  mountAppViewerIfRegistered();\n})();"
 );
+const viewerSrc = bundle.readWebAppViewerJS(root,
+  "  Object.assign(globalThis.__rv, { mermaidConfig, renderMermaidCard, rewriteMermaidLrToTd, extractSvgViewBoxWidth, onRichVisualViewportChange, sanitizeSvgElement, serializeSvgForExport, syncSvgAnimState, applyResponsiveSvgSizing, computeResponsiveSvgMetrics, renderSvgCard, svgSanitizedCache, mountHtmlCard, handleRichCardMessage, htmlCardFrames, mermaidSvgCache, onRichVisualThemeChange });\n");
+vm.runInNewContext(viewerSrc, ctx, { filename: "web/app-viewer.js" });
 vm.runInNewContext(instrumented, ctx, { filename: "web/app.js" });
 bootFinished = true;
 const R = ctx.__rv;

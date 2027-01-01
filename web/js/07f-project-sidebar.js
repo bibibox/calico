@@ -535,7 +535,7 @@
     const p = projSide.pend;
     if (!p) return;
     if (location.hash !== p.hash || p.gen !== projUI.gen) { projSide.pend = null; return; }
-    if (view !== "projects" || projUI.at !== p.at || !projSideHas(p.at)) return;
+    if (view !== "projects" || projUI.at !== p.at || !projSideHas(p.at) || !projectHomeReady()) return;
     projSide.pend = null;
     setTimeout(() => { if (location.hash === p.hash && p.gen === projUI.gen && view === "projects" && projUI.at === p.at) projSideTabNow(p.tab); });
   }
@@ -543,6 +543,7 @@
     const hash = projSideHash(at);
     projSide.pend = tab ? { hash, at, gen: projUI.gen, tab } : null;
     if (location.hash !== hash) location.hash = hash;
+    else if (at !== PROJ_INBOX && !projectHomeReady()) loadProjectHome(); // same route: retry a failed script
   }
   // Activity: 07h's tab on the project's page, from its top.
   function projSideTabNow(tab) {
@@ -551,7 +552,7 @@
     if (b) b.scrollTop = 0;
   }
   function projSideTab(id, tab) {
-    if (view === "projects" && projUI.at === id && projSideHas(id)) projSideTabNow(tab);
+    if (view === "projects" && projUI.at === id && projSideHas(id) && projectHomeReady()) projSideTabNow(tab);
     else projSideGo(id, tab);
   }
   // ＋: 07g's blank chat, filed under this project (PROJ_INBOX: uncategorized).
@@ -573,6 +574,7 @@
     const item = (v, label, checked, tail = "") => `<button type="button" ${checked === undefined ? 'role="menuitem"' : `role="${v === "group" ? "menuitemcheckbox" : "menuitemradio"}" aria-checked="${checked}"`} data-psm="${esc(v)}"><span>${esc(label)}</span>${tail}</button>`;
     const f = projSideState().f;
     projSide.menu = { b, kind, id };
+    if (kind === "o" && id !== PROJ_INBOX && canPrefetchScripts()) loadProjectHome();
     m.setAttribute("role", "menu");
     m.setAttribute("aria-label", b.title || projSideName(id));
     const line = '<hr role="separator">';

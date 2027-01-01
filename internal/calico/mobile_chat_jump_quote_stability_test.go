@@ -719,7 +719,7 @@ function runSuite(label, appSrc) {
     "  cancelInitialAnchor: () => cancelInitialAnchor(),",
     "  triggerJumpFlash: (id) => triggerJumpFlash(id),",
     "  clearFlash: () => { flashEntry = { id: '', sourceId: '', until: 0 }; clearJumpFlashes(); },",
-    "  mountHtmlCard: (c) => mountHtmlCard(c),",
+    "  mountAppViewerIfRegistered,",
     "  degradeFileGalleryTile: (b) => degradeFileGalleryTile(b),",
     "  degradeVideoCard: (c) => degradeVideoCard(c),",
     "  revealDecodedImg: (img, k) => revealDecodedImg(img, k),",
@@ -980,6 +980,9 @@ function runSuite(label, appSrc) {
       assert.ok(Math.abs(readPara.getBoundingClientRect().top - wantY) <= 1, label + " [3d]: <details> toggle expand above readPara drift <= 1px (got " + (readPara.getBoundingClientRect().top - wantY) + ")");
 
       // 3e: HTML file load failure sets stage.style.height = "auto" (-180px) above readPara -> synchronous drift <= 1px!
+      const viewerSrc = bundle.readWebAppViewerJS(rootDir, "  globalThis.__MJ.mountHtmlCard = mountHtmlCard;\n");
+      vm.runInContext(viewerSrc, ctx, { filename: "web/app-viewer.js" });
+      T.mountAppViewerIfRegistered();
       fetchHandler = async () => ({ ok: false, status: 404, headers: { get: () => "application/json" }, json: async () => ({ error: "not found" }), text: async () => "not found" });
       await T.mountHtmlCard(htmlCard);
       assert.equal(htmlCard.classList.contains("is-error"), true, label + " [3e]: HTML file error state set");

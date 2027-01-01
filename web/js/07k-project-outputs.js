@@ -12,7 +12,6 @@
   // rmv: the resources page shows the removed rows instead (never the overview or 常用).
   // Dialog: dseq bumps on open / close so a late answer never touches a newer dialog; from its opener.
   const PO_RECENT = 3;
-  const po = { pid: "", key: "", seq: 0, gen: 0, list: null, removed: null, rmv: false, err: "", busy: false, saving: false, dseq: 0, from: null, gsrc: null, groups: [], gix: new Map() };
   const poDlg = $("#po-modal");
   const PO_ART = {
     ...PLK_ART,
@@ -21,11 +20,8 @@
     file: PLK_ART.doc,
   };
   const PO_PIN_SVG = plkSvg("M9 3h6l-1 7 4 4v1H6v-1l4-4-1-7M7 3h10m-5 12v6");
-  const poPath = (pid = po.pid) => "/api/super/projects/" + encodeURIComponent(pid) + "/artifacts";
   // A scheme makes it an address (C:\ is a drive, a path poCheck refuses); anything else is a file path.
   const poIsUrl = (s) => /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[a-z]:[\\/]/i.test(s);
-  const poName = (x) => x.title || x.url || paBase(x.path);
-  const poFind = (id) => po.list?.find((x) => x.id === id) || po.removed?.find((x) => x.id === id) || null;
   function poBtn(attr, v) {
     return [...($("#projects-body")?.querySelectorAll?.(`.proj-outputs [${attr}]`) || [])].find((b) => b.getAttribute(attr) === v);
   }
@@ -254,7 +250,7 @@
   // restored row's, 已移除 / back after a switch) hands it on to back in the removed view, else 已移除 or add.
   function poPaint() {
     povSync();
-    if (view !== "projects" || projUI.at !== po.pid) return;
+    if (__S.view !== "projects" || projUI.at !== po.pid) return;
     plkPaint();
     const el = $("#projects-body")?.querySelector?.(".proj-outputs");
     if (!el) return;
@@ -435,8 +431,6 @@
     }
     povPaint();
   }
-
-  const reviewableFile = (path) => /\.(?:html?|md|markdown|txt|csv|tsv|png|jpe?g|webp|gif|svg)$/i.test(path);
 
   // Everything follows the selected version, its read (povRead) settled first so nothing shows another's.
   function povPaint() {

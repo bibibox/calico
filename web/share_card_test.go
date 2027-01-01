@@ -36,7 +36,7 @@ func TestShareCardEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read served index.html: %v", err)
 	}
-	html := string(htmlBytes)
+	html := indexWithoutAssetTable(htmlBytes)
 	for _, eager := range []string{
 		`share-card.css`,
 		`share-card.js`,

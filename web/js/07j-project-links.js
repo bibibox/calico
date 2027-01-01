@@ -5,33 +5,14 @@
   // pid: the project the list is for; seq drops stale reads; gen (bumped on a reset or another
   // project) drops write answers; edit: the block painted last is the resources page's editable one.
   // Dialog: dseq bumps on open / close so a late answer never touches a newer dialog; id "" adds; from its opener.
-  const PLK_TITLE_MAX = 100, PLK_URL_MAX = 4096;
   const plk = { pid: "", seq: 0, gen: 0, links: null, err: "", edit: false, saving: false, dseq: 0, id: "", from: null };
   const plkDlg = $("#plk-modal");
-  const plkSvg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-  const PLK_ART = {
-    repo: "M5 3h14v18H5V3zm0 14h14M9 3v14M12 7h4",
-    doc: "M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h5",
-    stats: "M4 4v16h16M8 16v-4m5 4V6m5 10V9",
-    link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
-  };
   const plkPath = () => "/api/super/projects/" + encodeURIComponent(plk.pid) + "/links";
   // Only well-formed http(s) rows ever reach an href.
   const plkParse = (r) => (Array.isArray(r?.links) ? r.links : []).filter((x) => x && typeof x.id === "string" && x.id && typeof x.title === "string" && /^https?:\/\//i.test(x.url));
   const plkBtn = (attr, v) => [...($("#projects-body")?.querySelectorAll?.(`.plk [${attr}]`) || [])].find((b) => b.getAttribute(attr) === v);
   const PLK_KEYS = ["data-plk-menu", "data-plk-add", "data-plk-retry", "data-pa-tab", "data-po-open", "data-po-view", "data-po-pin"];
   const plkKey = (a) => { const n = PLK_KEYS.find((k) => a?.hasAttribute?.(k)); return n ? [n, a.getAttribute(n)] : null; };
-
-  // Roughly what a link is, by host and path: a Git repo, a document, a board, or anything else.
-  function plkKind(url) {
-    let u;
-    try { u = new URL(url); } catch { return "link"; }
-    const h = u.hostname.toLowerCase(), s = h + u.pathname.toLowerCase();
-    if (/(^|\.)(github|gitlab|gitee|bitbucket|codeberg)\.|^(git|code)\./.test(h) || s.endsWith(".git")) return "repo";
-    if (/\bdoc[sx]?\b|wiki|notion|confluence|readme|\.md$/.test(s)) return "doc";
-    if (/dashboard|grafana|kanban|\bboards?\b|jira|trello|metabase|analytics/.test(s)) return "stats";
-    return "link";
-  }
 
   // From the project page (07e/07h) for a real project p: the whole block; editing adds the add / edit / remove controls.
   function projLinksHTML(p, editing) {
@@ -180,7 +161,7 @@
   }
   // Repaints only this block (also when 07k's pinned rows change); a focused control keeps focus (a removed row's hands it to the add button).
   function plkPaint() {
-    const el = view === "projects" && projUI.at === plk.pid ? $("#projects-body")?.querySelector?.(".plk") : null;
+    const el = __S.view === "projects" && projUI.at === plk.pid ? $("#projects-body")?.querySelector?.(".plk") : null;
     if (!el) return;
     const a = document.activeElement, k = el.contains?.(a) ? plkKey(a) : null;
     el.innerHTML = plkInner();
@@ -197,12 +178,6 @@
   }
 
   // ── add / edit dialog: checks what it can before asking; the hub has the final say.
-  // Not a whole http(s) address without credentials (also 07k's outputs).
-  function plkUrlBad(url) {
-    let u = null;
-    try { u = new URL(url); } catch { u = null; }
-    return !u || projLen(url) > PLK_URL_MAX || /[\u0000-\u001f\u007f]/.test(url) || !/^https?:$/.test(u.protocol) || !u.hostname || !!u.username || !!u.password;
-  }
   function plkCheck(title, url) {
     if (!title) return { field: "name", msg: tx("projects.linkErrName", "请填写名称") };
     if (projLen(title) > PLK_TITLE_MAX) return { field: "name", msg: tx("projects.errNameLong", "名称最多 {n} 个字", { n: PLK_TITLE_MAX }) };

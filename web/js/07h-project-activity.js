@@ -21,7 +21,6 @@
   };
   const paDlg = $("#proj-commit");
   const paSha = (c) => c.hash.slice(0, 7);
-  const paBase = (p) => String(p).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
   const paNote = (text, role = "", retry = "", title = "") => `<p class="pa-note"${role ? ` role="${role}"` : ""}${title ? ` title="${esc(title)}"` : ""}>${esc(text)}`
     + (retry ? ` <button type="button" class="btn small" ${retry}>${esc(tx("projects.retry", "重试"))}</button>` : "") + `</p>`;
   // 0 today, 1 yesterday, 2 earlier (07e's groups); an unreadable time is earlier.
@@ -191,7 +190,7 @@
   // Fill the open tab and restore keyboard focus if repainting moved it.
   function paMark(fill) {
     const act = paUI.tab === "activity";
-    const box = view === "projects" && projUI.at === paUI.pid && (act || paUI.tab === "overview") ? $("#projects-body")?.querySelector?.(act ? ".pa-activity" : ".pa-follow") : null;
+    const box = __S.view === "projects" && projUI.at === paUI.pid && (act || paUI.tab === "overview") ? $("#projects-body")?.querySelector?.(act ? ".pa-activity" : ".pa-follow") : null;
     if (box && (fill || box !== paUI.box)) paFill(box);
     const f = paUI.refocus, a = document.activeElement;
     paUI.refocus = null;
@@ -422,7 +421,7 @@
   addEventListener("keydown", (e) => {
     if ((e.key !== "r" && e.key !== "R") || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const t = e.target;
-    if (view !== "projects" || paUI.tab !== "activity" || !paUI.key || t?.isContentEditable || t?.closest?.("input, textarea, select, dialog")) return;
+    if (__S.view !== "projects" || paUI.tab !== "activity" || !paUI.key || t?.isContentEditable || t?.closest?.("input, textarea, select, dialog")) return;
     e.preventDefault();
     paRefresh();
   });

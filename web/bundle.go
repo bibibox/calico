@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -19,16 +20,18 @@ import (
 // single strict-mode IIFE closure so all hoisted functions and shared lexical
 // state keep their exact evaluation order without global pollution or TDZ bugs.
 const (
-	AppJSHeader       = "/* Calico — web console + super-agent for herdr. No build step, no framework. */\n(() => {\n  \"use strict\";\n"
-	AppJSFooter       = "})();\n"
-	AppPanelsJSHeader = "/* Calico — lazy automation/memory/settings panels. No build step, no framework. */\nwindow.__calicoRegisterPanels = function(__H) {\n  \"use strict\";\n"
-	AppPanelsJSFooter = "  return __panelsExport;\n};\n"
-	AppWorkerJSHeader = "/* Calico — lazy worker live task drawer. No build step, no framework. */\nwindow.__calicoRegisterWorker = function(__H) {\n  \"use strict\";\n"
-	AppWorkerJSFooter = "  return __workerExport;\n};\n"
-	AppViewerJSHeader = "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n"
-	AppViewerJSFooter = "  return __viewerExport;\n};\n"
-	AppTodayJSHeader  = "/* Calico — lazy Today page. No build step, no framework. */\nwindow.__calicoRegisterToday = function(__H) {\n  \"use strict\";\n"
-	AppTodayJSFooter  = "  return __todayExport;\n};\n"
+	AppJSHeader         = "/* Calico — web console + super-agent for herdr. No build step, no framework. */\n(() => {\n  \"use strict\";\n"
+	AppJSFooter         = "})();\n"
+	AppPanelsJSHeader   = "/* Calico — lazy automation/memory/settings panels. No build step, no framework. */\nwindow.__calicoRegisterPanels = function(__H) {\n  \"use strict\";\n"
+	AppPanelsJSFooter   = "  return __panelsExport;\n};\n"
+	AppWorkerJSHeader   = "/* Calico — lazy worker live task drawer. No build step, no framework. */\nwindow.__calicoRegisterWorker = function(__H) {\n  \"use strict\";\n"
+	AppWorkerJSFooter   = "  return __workerExport;\n};\n"
+	AppViewerJSHeader   = "/* Calico — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__calicoRegisterViewer = function(__H) {\n  \"use strict\";\n"
+	AppViewerJSFooter   = "  return __viewerExport;\n};\n"
+	AppProjectsJSHeader = "/* Calico — lazy project home. No build step, no framework. */\nwindow.__calicoRegisterProjects = function(__H) {\n  \"use strict\";\n"
+	AppProjectsJSFooter = "  return __projectsExport;\n};\n"
+	AppTodayJSHeader    = "/* Calico — lazy Today page. No build step, no framework. */\nwindow.__calicoRegisterToday = function(__H) {\n  \"use strict\";\n"
+	AppTodayJSFooter    = "  return __todayExport;\n};\n"
 )
 
 // AppJSFiles is the deterministic load order for the modular browser runtime
@@ -66,11 +69,10 @@ var AppJSFiles = []string{
 	"js/07e-project-sessions.js",
 	"js/11-chat-feed.js",
 	"js/11a-ext-history.js",
-	"js/07h-project-activity.js",
+	"js/07h-project-shared.js",
 	"js/07f-project-sidebar.js",
 	"js/07g-project-launch.js",
-	"js/07j-project-links.js",
-	"js/07k-project-outputs.js",
+	"js/07h-project-stub.js",
 	"js/07l-project-review-dialog.js",
 	"js/07m-project-review-send.js",
 	"js/11b-prefs-ui.js",
@@ -104,6 +106,15 @@ var AppJSFiles = []string{
 	"js/20-input-menus-boot.js",
 }
 
+// Project details load only on #/projects/<id>. The project tree and inbox stay in app.js.
+var AppProjectsJSFiles = []string{
+	"js/07p-projects-bridge.js",
+	"js/07h-project-activity.js",
+	"js/07j-project-links.js",
+	"js/07k-project-outputs.js",
+	"js/07p-projects-export.js",
+}
+
 // AppPanelsJSFiles is the deterministic load order for the on-demand lazy
 // panels bundle assembled into /app-panels.js (automation tabs, memory editor,
 // integrations, settings & devices). Excluded from first-screen /app.js.
@@ -132,6 +143,7 @@ var AppWorkerJSFiles = []string{
 var AppViewerJSFiles = []string{
 	"js/14p-viewer-bridge.js",
 	"js/14p-file-lightbox.js",
+	"js/19p-rich-visuals.js",
 	"js/07l-project-review-frame.js",
 	"js/07l-project-review-view.js",
 	"js/07l-project-review.js",
@@ -207,6 +219,10 @@ func AssembleAppWorkerJS(fsys fs.FS) ([]byte, error) {
 
 func AssembleAppViewerJS(fsys fs.FS) ([]byte, error) {
 	return assembleJS(fsys, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter, nil)
+}
+
+func AssembleAppProjectsJS(fsys fs.FS) ([]byte, error) {
+	return assembleJS(fsys, AppProjectsJSHeader, AppProjectsJSFiles, AppProjectsJSFooter, nil)
 }
 
 func AssembleAppTodayJS(fsys fs.FS) ([]byte, error) {
@@ -1367,6 +1383,15 @@ func AppViewerJS() []byte {
 	return b
 }
 
+// AppProjectsJS returns the assembled embedded /app-projects.js bytes.
+func AppProjectsJS() []byte {
+	b, err := AssembleAppProjectsJS(rawFS)
+	if err != nil {
+		panic("web: assemble embedded app-projects.js: " + err.Error())
+	}
+	return b
+}
+
 // AppTodayJS returns the assembled embedded /app-today.js bytes.
 func AppTodayJS() []byte {
 	b, err := AssembleAppTodayJS(rawFS)
@@ -1385,12 +1410,33 @@ func AppCSS() []byte {
 	return b
 }
 
-// versionedIndexAssets lists root-relative static assets referenced from
-// index.html (or loaded later at the same version) that receive content-hash ?v=<hash> query tags in the embedded
-// BundleFS so browsers can cache them with Cache-Control: immutable across
-// revisits while picking up upgrades instantaneously via index.html.
-var versionedIndexAssets = []string{
+// Use the same ordered bundles for assembly, cache versioning and directory entries.
+var scriptBundles = []struct {
+	name, header string
+	files        []string
+	footer       string
+}{
+	{"app.js", AppJSHeader, AppJSFiles, AppJSFooter},
+	{"app-panels.js", AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter},
+	{"app-worker.js", AppWorkerJSHeader, AppWorkerJSFiles, AppWorkerJSFooter},
+	{"app-viewer.js", AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter},
+	{"app-today.js", AppTodayJSHeader, AppTodayJSFiles, AppTodayJSFooter},
+	{"app-projects.js", AppProjectsJSHeader, AppProjectsJSFiles, AppProjectsJSFooter},
+}
+
+func scriptNames() []string {
+	names := make([]string, len(scriptBundles))
+	for i, js := range scriptBundles {
+		names[i] = js.name
+	}
+	return names
+}
+
+// The index names the versions of both direct and on-demand assets.
+// Only those whose contents changed need downloading after an upgrade.
+var versionedIndexAssets = append([]string{
 	"icon.svg",
+	"calico-nap.svg",
 	"manifest.webmanifest",
 	"app.css",
 	"quota.css",
@@ -1407,12 +1453,7 @@ var versionedIndexAssets = []string{
 	"vendor/xterm.js",
 	"vendor/katex/katex.min.css",
 	"vendor/katex/katex.min.js",
-	"app-panels.js",
-	"app-worker.js",
-	"app-viewer.js",
-	"app-today.js",
-	"app.js",
-}
+}, scriptNames()...)
 
 // AssetContentHash returns the deterministic 16-hex SHA-256 prefix matching
 // Server.static()'s ETag token.
@@ -1421,35 +1462,42 @@ func AssetContentHash(data []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// AssetBuildHash returns a compact 8-hex build fingerprint derived from the
-// versioned first-screen assets in fsys so index.html can append one shared
-// ?v=<hash> token across static assets with minimal gzip overhead.
-func AssetBuildHash(fsys fs.FS) string {
-	if b, ok := fsys.(*BundleFS); ok {
-		b.hashOnce.Do(func() { b.hash = assetBuildHash(b) })
-		return b.hash
-	}
-	return assetBuildHash(fsys)
+// Each key uses the assembled source, before minification. This keeps upgrades
+// from invalidating unrelated files and avoids compiling lazy scripts for the
+// index. The build-wide key remains valid for clients using a shared version.
+type AssetVersions struct {
+	Build string
+	files map[string]string
 }
 
-func assetBuildHash(fsys fs.FS) string {
+func (v AssetVersions) For(name string) string { return v.files[name] }
+
+func Versions(fsys fs.FS) AssetVersions {
+	if b, ok := fsys.(*BundleFS); ok {
+		return b.versions()
+	}
+	return assetVersions(fsys)
+}
+
+func AssetBuildHash(fsys fs.FS) string { return Versions(fsys).Build }
+
+func assetVersions(fsys fs.FS) AssetVersions {
+	v := AssetVersions{files: make(map[string]string, len(versionedIndexAssets))}
 	h := sha256.New()
-	anyAsset := false
 	for _, asset := range versionedIndexAssets {
 		data, err := fs.ReadFile(fsys, asset)
 		if err != nil {
 			continue
 		}
-		anyAsset = true
-		h.Write([]byte(asset))
-		h.Write([]byte{0})
-		h.Write(data)
-		h.Write([]byte{0})
+		key := AssetContentHash(data)
+		v.files[asset] = key
+		io.WriteString(h, asset)
+		io.WriteString(h, key)
 	}
-	if !anyAsset {
-		return ""
+	if len(v.files) > 0 {
+		v.Build = hex.EncodeToString(h.Sum(nil)[:4])
 	}
-	return hex.EncodeToString(h.Sum(nil)[:4])
+	return v
 }
 
 // BundleFS wraps an embedded web filesystem and exposes virtual app.js,
@@ -1464,28 +1512,9 @@ type strippedAsset struct {
 type BundleFS struct {
 	raw embed.FS
 
-	hashOnce sync.Once
-	hash     string
+	versions func() AssetVersions
 
-	jsOnce  sync.Once
-	jsBytes []byte
-	jsErr   error
-
-	panelsOnce  sync.Once
-	panelsBytes []byte
-	panelsErr   error
-
-	workerOnce  sync.Once
-	workerBytes []byte
-	workerErr   error
-
-	viewerOnce  sync.Once
-	viewerBytes []byte
-	viewerErr   error
-
-	todayOnce  sync.Once
-	todayBytes []byte
-	todayErr   error
+	scripts map[string]func() ([]byte, error)
 
 	cssOnce  sync.Once
 	cssBytes []byte
@@ -1513,7 +1542,14 @@ var (
 )
 
 func newBundleFS(raw embed.FS) *BundleFS {
-	return &BundleFS{raw: raw}
+	b := &BundleFS{raw: raw, scripts: make(map[string]func() ([]byte, error), len(scriptBundles))}
+	b.versions = sync.OnceValue(func() AssetVersions { return assetVersions(b) })
+	for _, js := range scriptBundles {
+		b.scripts[js.name] = sync.OnceValues(func() ([]byte, error) {
+			return assembleServedJS(raw, js.header, js.files, js.footer)
+		})
+	}
+	return b
 }
 
 func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
@@ -1526,11 +1562,17 @@ func (b *BundleFS) buildVersionedIndexHTML() ([]byte, error) {
 		return nil, err
 	}
 	out := migrateBrowserKeys(dropI18nAttrs(stripServedHTML(raw), zhKeys(dict)))
-	h := AssetBuildHash(b)
-	if h == "" {
-		return out, nil
+	versions := b.versions()
+	table, err := json.Marshal(versions.files)
+	if err != nil {
+		return nil, err
 	}
+	out = bytes.Replace(out, []byte("data-assets='{}'"), []byte("data-assets='"+string(table)+"'"), 1)
 	for _, asset := range versionedIndexAssets {
+		h := versions.For(asset)
+		if h == "" {
+			continue
+		}
 		for _, attr := range []string{`href="/`, `src="/`} {
 			oldTok := []byte(attr + asset + `"`)
 			newTok := []byte(attr + asset + "?v=" + h + `"`)
@@ -1568,32 +1610,11 @@ func (b *BundleFS) loadStrippedAsset(slot *strippedAsset, name string, strip fun
 }
 
 func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
+	if build := b.scripts[name]; build != nil {
+		buf, err := build()
+		return buf, true, err
+	}
 	switch name {
-	case "app.js":
-		b.jsOnce.Do(func() {
-			b.jsBytes, b.jsErr = assembleServedJS(b.raw, AppJSHeader, AppJSFiles, AppJSFooter)
-		})
-		return b.jsBytes, true, b.jsErr
-	case "app-panels.js":
-		b.panelsOnce.Do(func() {
-			b.panelsBytes, b.panelsErr = assembleServedJS(b.raw, AppPanelsJSHeader, AppPanelsJSFiles, AppPanelsJSFooter)
-		})
-		return b.panelsBytes, true, b.panelsErr
-	case "app-worker.js":
-		b.workerOnce.Do(func() {
-			b.workerBytes, b.workerErr = assembleServedJS(b.raw, AppWorkerJSHeader, AppWorkerJSFiles, AppWorkerJSFooter)
-		})
-		return b.workerBytes, true, b.workerErr
-	case "app-viewer.js":
-		b.viewerOnce.Do(func() {
-			b.viewerBytes, b.viewerErr = assembleServedJS(b.raw, AppViewerJSHeader, AppViewerJSFiles, AppViewerJSFooter)
-		})
-		return b.viewerBytes, true, b.viewerErr
-	case "app-today.js":
-		b.todayOnce.Do(func() {
-			b.todayBytes, b.todayErr = assembleServedJS(b.raw, AppTodayJSHeader, AppTodayJSFiles, AppTodayJSFooter)
-		})
-		return b.todayBytes, true, b.todayErr
 	case "app.css":
 		b.cssOnce.Do(func() {
 			b.cssBytes, b.cssErr = AssembleServedAppCSS(b.raw)
@@ -1698,7 +1719,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if name != "." {
 		return entries, nil
 	}
-	merged := make([]fs.DirEntry, 0, len(entries)+2)
+	merged := make([]fs.DirEntry, 0, len(entries)+len(scriptBundles)+2)
 	has := map[string]bool{}
 	for _, e := range entries {
 		if data, ok, err := b.loadVirtual(e.Name()); ok {
@@ -1712,7 +1733,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app-today.js", "i18n-en.js"} {
+	for _, virt := range append(scriptNames(), "app.css", "i18n-en.js") {
 		if has[virt] {
 			continue
 		}

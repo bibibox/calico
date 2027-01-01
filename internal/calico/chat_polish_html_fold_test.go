@@ -463,7 +463,10 @@ ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 
 const marker = "  boot();\n})();";
 assert.ok(appSrc.includes(marker), "expected boot() tail");
-const probe = "  globalThis.__P = { mountHtmlCard, disposeHtmlCard, disposeHtmlCardsIn, hasMountedHtmlCardIn, htmlCardFrames, handleRichCardMessage, buildSandboxedCardSrcdoc, onRichVisualViewportChange, syncHtmlCardsOnShow, setRichCardMode, patchHtmlCardInPlace, patchAssistantBlocksFrom, patchCalicoContentInPlace, estimateUserMsgLines, shouldFoldUserMessage, renderUserMsgBubbleHtml, setUserMsgFoldExpanded, expandedUserFoldKeys, promoteUserNodeInPlace, parseUserParts, setView: (v) => { view = v; } };\n})();";
+const probe = "  globalThis.__P = { disposeHtmlCard, disposeHtmlCardsIn, buildSandboxedCardSrcdoc, syncHtmlCardsOnShow, setRichCardMode, patchHtmlCardInPlace, patchAssistantBlocksFrom, patchCalicoContentInPlace, estimateUserMsgLines, shouldFoldUserMessage, renderUserMsgBubbleHtml, setUserMsgFoldExpanded, expandedUserFoldKeys, promoteUserNodeInPlace, parseUserParts, setView: (v) => { view = v; } };\n  mountAppViewerIfRegistered();\n})();";
+const viewerSrc = bundle.readWebAppViewerJS(rootDir,
+  "  Object.assign(globalThis.__P, { mountHtmlCard, hasMountedHtmlCardIn, htmlCardFrames, handleRichCardMessage, onRichVisualViewportChange });\n");
+vm.runInNewContext(viewerSrc, ctx, { filename: "web/app-viewer.js" });
 vm.runInNewContext(appSrc.replace(marker, probe), ctx, { filename: "web/app.js" });
 bootDone = true;
 const P = ctx.__P;

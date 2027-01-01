@@ -17,7 +17,8 @@ func TestProjectLinksBehavior(t *testing.T) {
 		t.Fatal("the project resource menu must survive a repaint of #projects-body")
 	}
 	var src strings.Builder
-	for _, name := range []string{"js/07d-projects.js", "js/07h-project-activity.js", "js/07j-project-links.js"} {
+	src.WriteString("const __S = { get view() { return view; } };\n")
+	for _, name := range []string{"js/07d-projects.js", "js/07h-project-shared.js", "js/07h-project-activity.js", "js/07j-project-links.js"} {
 		b, err := rawFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

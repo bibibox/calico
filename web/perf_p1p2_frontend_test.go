@@ -59,12 +59,12 @@ func TestPerfP1P2FrontendContracts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read served index.html: %v", err)
 	}
-	htmlStr := string(htmlBytes)
+	htmlStr := indexWithoutAssetTable(htmlBytes)
 	if strings.Contains(htmlStr, "share-card.js") || strings.Contains(htmlStr, "share-card.css") || strings.Contains(htmlStr, `id="share-card-modal"`) {
 		t.Fatalf("served index.html must not synchronously mount share-card.js, share-card.css, or #share-card-modal")
 	}
-	if strings.Contains(htmlStr, "app-panels.js") || strings.Contains(htmlStr, "app-thread.js") {
-		t.Fatalf("served index.html must not synchronously mount lazy app-panels.js or app-thread.js")
+	if strings.Contains(htmlStr, "app-projects.js") || strings.Contains(htmlStr, "app-panels.js") || strings.Contains(htmlStr, "app-thread.js") {
+		t.Fatalf("served index.html must not synchronously mount lazy app-projects.js, app-panels.js or app-thread.js")
 	}
 
 	// Verify P4-4 CLS thumbnail aspect-ratio placeholders stay locked in served app.css.
@@ -85,6 +85,10 @@ func TestPerfP1P2FrontendContracts(t *testing.T) {
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	panelsJSPath := filepath.Join(tmpDir, "app-panels.js")
+	projectsJSPath := filepath.Join(tmpDir, "app-projects.js")
+	if err := os.WriteFile(projectsJSPath, AppProjectsJS(), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
@@ -349,9 +353,9 @@ function buildSandbox(opts = {}) {
     "  globalThis.__T = {",
     "    boot, route, renderSuper, renderSide, renderNotebook, syncNotebookVisibility, setNotesExpanded, showLogin, snapCacheOpts,",
     "    armNotebookColdLoad, isNotebookColdLoading, applySuperUnreadAnchorScroll, scheduleCalicoLayoutBatch,",
-    "    warmAutoIntegrations, loadAuto, openCliGuideModal,",
+    "    warmAutoIntegrations, loadAuto, openCliGuideModal, warmComposerEditors,",
     "    modelsFor, resolveActiveQuotaContext, syncQuotaContext,",
-    "    buildCalicoSessionFilter, collectSearchableTasks, projUI,",
+    "    buildCalicoSessionFilter, collectSearchableTasks, projUI, projRoute, paDetail, projectHomeReady,",
     "    openDevices, loadDevices, ensureShareCardLoaded, openShareCardForEntry, shareCardAssetUrl,",
     "    ensureAppPanelsLoaded, isAppPanelsLoaded, mountAppPanelsIfRegistered, loadNotebook, scheduleNotebookRefresh,",
     "    openThreadDrawer, closeThreadDrawer, computeReplyThreads,",
@@ -414,6 +418,20 @@ function buildSandbox(opts = {}) {
 }
 
 (async () => {
+  // A session list needs no editor. Entering a chat upgrades after the first paint.
+  {
+    const env = buildSandbox();
+    const editors = () => env.createdNodes.filter(n => n.tagName === "SCRIPT" && n.src?.includes("cm-composer.js"));
+    env.T.setBooted(true);
+    env.T.setView("");
+    env.T.warmComposerEditors();
+    env.flushRAF(); env.advanceMs(0);
+    assert.equal(editors().length, 0);
+    env.T.route(); // #/calico
+    assert.equal(editors().length, 0);
+    env.flushRAF(); env.advanceMs(0);
+    assert.equal(editors().length, 1);
+  }
   // ─── P1a: Zero .side.offsetWidth read, cold-reveal skips morph, single-rAF read-before-write batch ───
   {
     const env = buildSandbox();
@@ -765,6 +783,25 @@ function buildSandbox(opts = {}) {
     });
     env.sideScroll.classList.add("is-side-hydrating");
     env.notesPane.classList.add("is-np-cold-hydrating");
+    // These dialogs only exist as live UI after the first project visit.
+    env.ctx.__calicoAssets = { "app-projects.js": "project-version" };
+    const homeScripts = () => env.createdNodes.filter((n) => n.tagName === "SCRIPT" && n.src?.includes("app-projects.js"));
+    env.T.projRoute("#/projects");
+    env.T.projRoute("#/projects/inbox");
+    assert.equal(homeScripts().length, 0, "no details on the list or inbox");
+    env.T.projRoute("#/projects/one");
+    env.T.projRoute("#/projects/two");
+    assert.equal(homeScripts().length, 1, "share a pending download across projects");
+    assert.equal(homeScripts()[0].src, "/app-projects.js?v=project-version", "use the project file's own version");
+    homeScripts()[0].dispatch("error");
+    await env.flushMicrotasks();
+    assert.match(env.T.paDetail().body, /data-proj-home-retry/);
+    env.T.projRoute("#/projects/two");
+    assert.equal(homeScripts().length, 2);
+    vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), env.ctx, { filename: "app-projects.js" });
+    homeScripts()[1].dispatch("load");
+    await env.flushMicrotasks();
+    assert(env.T.projectHomeReady());
     const projectDialogs = ["proj-modal", "proj-commit", "plk-modal", "po-modal"].map((id) => {
       const d = env.ctx.document.getElementById(id);
       d.open = true;
@@ -1023,7 +1060,7 @@ function buildSandbox(opts = {}) {
 });
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, panelsJSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, panelsJSPath, projectsJSPath)
 	if err != nil {
 		t.Fatalf("perf P1/P2 frontend node test failed: %v\n%s", err, string(out))
 	}

@@ -173,7 +173,7 @@ const dom = (() => {
 // Exercise the real keyed DOM, ordering and scope controls against a changing session store.
 func TestProjectSidebarBehavior(t *testing.T) {
 	t.Parallel()
-	if !strings.Contains(strings.Join(AppJSFiles, ","), "js/07d-projects.js,js/07e-project-sessions.js,js/11-chat-feed.js,js/11a-ext-history.js,js/07h-project-activity.js,js/07f-project-sidebar.js,js/07g-project-launch.js") {
+	if !strings.Contains(strings.Join(AppJSFiles, ","), "js/07d-projects.js,js/07e-project-sessions.js,js/11-chat-feed.js,js/11a-ext-history.js,js/07h-project-shared.js,js/07f-project-sidebar.js,js/07g-project-launch.js") {
 		t.Fatal("load order must be 07d,07e,11,11a,07h,07f,07g: 07h uses 07e's projKindName/projScope/projSessKey, and must run before 07f boots")
 	}
 	raw, err := rawFS.ReadFile("js/07f-project-sidebar.js")
@@ -259,6 +259,9 @@ function projSideHTML(p) { return p; }
 const calls = { enter: 0, launch: [], tab: [], edit: [], del: [], owner: [] };
 const projSideEnter = () => calls.enter++;
 const projLaunchOpen = (from, at) => calls.launch.push([from, at]);
+let homeReady = true, homeRequests = 0;
+const loadProjectHome = () => { homeRequests++; };
+const projectHomeReady = () => homeReady, canPrefetchScripts = () => false;
 const paTab = (t) => calls.tab.push(t);
 const openProjectModal = (id) => calls.edit.push(id);
 const deleteProject = (id) => calls.del.push(id);
@@ -554,6 +557,12 @@ assert(calls.tab.join() === "activity" && body.scrollTop === 0 && location.hash 
 openMenu("o", "p2"); pick("activity");
 assert(location.hash === "#/projects/p2" && calls.tab.length === 1, "another page: its route first");
 projUI.at = "p2"; body.scrollTop = 25;
+homeReady = false;
+projSidePaint(); await sleep();
+assert(calls.tab.length === 1 && projSide.pend?.at === "p2", "wait for the project's lazy script");
+openMenu("o", "p2"); pick("activity");
+assert(homeRequests === 1 && calls.tab.length === 1, "on the same route Activity retries even without prefetch");
+homeReady = true;
 projSidePaint();
 assert(calls.tab.length === 1, "not inside the route's paint");
 await sleep();

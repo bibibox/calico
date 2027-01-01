@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
+	"github.com/andybalholm/brotli"
 	"github.com/bibibox/calico/web"
 )
 
@@ -31,9 +33,16 @@ func (f *countedStaticFS) Open(name string) (fs.File, error) {
 
 func TestStaticLazyConcurrentLoad(t *testing.T) {
 	t.Parallel()
-	files := fstest.MapFS{"app.css": {Data: bytes.Repeat([]byte("div{color:red}"), 500)}}
+	files := fstest.MapFS{
+		"app.css":    {Data: bytes.Repeat([]byte("div{color:red}"), 500)},
+		"index.html": {Data: bytes.Repeat([]byte("<p>Calico</p>"), 50)},
+	}
+	for _, name := range []string{"app.js", "i18n.js", "cache.js"} {
+		files[name] = &fstest.MapFile{Data: bytes.Repeat([]byte("window.x=1;"), 50)}
+	}
 	assets := &countedStaticFS{FS: files}
-	h := (&Server{web: assets}).static()
+	srv := &Server{web: assets}
+	h := srv.static()
 	if assets.opens.Load() != 0 {
 		t.Fatal("registering routes read the web bundle")
 	}
@@ -56,6 +65,18 @@ func TestStaticLazyConcurrentLoad(t *testing.T) {
 	requests.Wait()
 	if n := assets.opens.Load(); n != 1 {
 		t.Fatalf("opened app.css %d times, want once", n)
+	}
+	srv.warmStatic()
+	if n := assets.opens.Load(); int(n) != len(files) {
+		t.Fatalf("warmup opened %d files, want only the five first-screen assets once each", n)
+	}
+	for name := range files {
+		if w := get("/" + name); w.Code != http.StatusOK {
+			t.Fatalf("warmed %s: %d", name, w.Code)
+		}
+	}
+	if n := assets.opens.Load(); int(n) != len(files) {
+		t.Fatal("the handler reloaded an asset after warmup")
 	}
 	if get("/missing.css").Code != http.StatusNotFound {
 		t.Fatal("missing asset should return 404")
@@ -86,7 +107,8 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 			t.Fatalf("%s is not among what the page asks for: %v", want, firstScreenPaths)
 		}
 	}
-	totalGzBytes := 0
+	var totalGzBytes, totalBrBytes int
+	var appBrTag string
 	totalRawBytes := 0
 
 	for _, reqPath := range firstScreenPaths {
@@ -100,10 +122,26 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 		}
 		totalRawBytes += len(orig)
 
+		// Browsers advertising both encodings should receive the smaller Brotli bundle.
+		reqBr := httptest.NewRequest(http.MethodGet, reqPath, nil)
+		reqBr.Header.Set("Accept-Encoding", "gzip, deflate, br")
+		recBr := httptest.NewRecorder()
+		h.ServeHTTP(recBr, reqBr)
+		totalBrBytes += recBr.Body.Len()
+		if reqPath == "/app.js" {
+			appBrTag = recBr.Header().Get("ETag")
+		}
+		if recBr.Code != http.StatusOK || recBr.Header().Get("Content-Encoding") != "br" {
+			t.Fatalf("GET %s (br): %d %v", reqPath, recBr.Code, recBr.Header())
+		}
+		if decoded, err := io.ReadAll(brotli.NewReader(recBr.Body)); err != nil || !bytes.Equal(decoded, orig) {
+			t.Fatalf("GET %s Brotli round trip: %v, %d bytes", reqPath, err, len(decoded))
+		}
+
 		// 1) Gzip request
 		recGz := httptest.NewRecorder()
 		reqGz := httptest.NewRequest(http.MethodGet, reqPath, nil)
-		reqGz.Header.Set("Accept-Encoding", "br, gzip;q=0.9, deflate")
+		reqGz.Header.Set("Accept-Encoding", "br;q=0.8, gzip;q=0.9, deflate")
 		h.ServeHTTP(recGz, reqGz)
 		if recGz.Code != http.StatusOK {
 			t.Fatalf("GET %s (gzip) status = %d, want 200", reqPath, recGz.Code)
@@ -180,12 +218,15 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 
 	// What a phone on a slow network waits for before it sees anything. Over it, load the new part once the page is up
 	// (loadLazyScriptBundle, loadLazyStyle) rather than raise this.
-	const maxBudgetBytes = 980 * 1024
+	const maxBudgetBytes = 955 * 1024
+	if totalBrBytes > 845*1024 {
+		t.Fatalf("first-screen Brotli transfer = %d bytes, exceeds 845 KiB budget", totalBrBytes)
+	}
 	if totalGzBytes > maxBudgetBytes {
 		t.Fatalf("first-screen gzipped transfer = %d bytes (%.1f KB), exceeds %d KB budget", totalGzBytes, float64(totalGzBytes)/1024, maxBudgetBytes/1024)
 	}
-	t.Logf("first-screen transfer: raw=%.1f KB -> gzip=%.1f KB (%.1f%% reduction)",
-		float64(totalRawBytes)/1024, float64(totalGzBytes)/1024, 100*(1-float64(totalGzBytes)/float64(totalRawBytes)))
+	t.Logf("first-screen transfer: raw=%.1f KiB, gzip=%.1f KiB, br=%.1f KiB",
+		float64(totalRawBytes)/1024, float64(totalGzBytes)/1024, float64(totalBrBytes)/1024)
 
 	// 4) HEAD request returns Content-Encoding + Content-Length with empty body
 	recHead := httptest.NewRecorder()
@@ -206,6 +247,15 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 		t.Fatalf("Range GET /app.js failed: code=%d ce=%q len=%d", recRange.Code, recRange.Header().Get("Content-Encoding"), recRange.Body.Len())
 	}
 
+	// A byte range of the compressed representation cannot be resumed on the raw one.
+	reqRange.Header.Set("If-Range", appBrTag)
+	reqRange.Header.Set("Accept-Encoding", "gzip, br")
+	full := httptest.NewRecorder()
+	h.ServeHTTP(full, reqRange)
+	if full.Code != http.StatusOK || full.Header().Get("Content-Encoding") != "" || full.Body.Len() <= 32 {
+		t.Fatalf("If-Range mismatch returned %d, %d bytes", full.Code, full.Body.Len())
+	}
+
 	// 6) Non-compressible binary assets are never gzipped; KaTeX fonts get immutable cache
 	recFont := httptest.NewRecorder()
 	reqFont := httptest.NewRequest(http.MethodGet, "/vendor/katex/fonts/KaTeX_Main-Regular.woff2", nil)
@@ -216,6 +266,61 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 	}
 	if cc := recFont.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
 		t.Fatalf("woff2 Cache-Control = %q, want immutable", cc)
+	}
+}
+
+func TestStaticBrotli(t *testing.T) {
+	t.Parallel()
+	data := bytes.Repeat([]byte("div{color:red}"), 500)
+	h := (&Server{web: fstest.MapFS{"app.css": {Data: data}}}).static()
+	request := func(method, accept, tag, span string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/app.css?v="+web.AssetContentHash(data), nil)
+		r.Header.Set("Accept-Encoding", accept)
+		r.Header.Set("If-None-Match", tag)
+		r.Header.Set("Range", span)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	br := request("GET", "br, gzip;q=0.9, deflate", "", "")
+	tag := br.Header().Get("ETag")
+	length := strconv.Itoa(br.Body.Len())
+	if br.Code != 200 || br.Header().Get("Content-Encoding") != "br" || br.Header().Get("Content-Length") != length {
+		t.Fatalf("Brotli GET: %d %v", br.Code, br.Header())
+	}
+	body, err := io.ReadAll(brotli.NewReader(br.Body))
+	if err != nil || !bytes.Equal(body, data) || !strings.HasSuffix(tag, `-br"`) {
+		t.Fatalf("Brotli round trip: %v, %d bytes, ETag=%q", err, len(body), tag)
+	}
+	for _, tc := range []struct {
+		method, accept, match, span string
+		status                      int
+		encoding                    string
+	}{
+		{"HEAD", "gzip, br", "", "", 200, "br"},
+		{"GET", "BR", tag, "", 304, ""},
+		{"GET", "br;q=0, gzip", tag, "", 200, "gzip"},
+		{"GET", "gzip;q=0, br;q=0", tag, "", 200, ""},
+		{"GET", "gzip;q=0.5, br; Q=0.8, identity", "", "", 200, ""},
+		{"GET", "*;q=0.5, br;q=0", "", "", 200, "gzip"},
+		{"GET", "br, gzip", tag, "bytes=0-31", 206, ""},
+		{"GET", "*;q=0", "", "", 406, ""},
+	} {
+		w := request(tc.method, tc.accept, tc.match, tc.span)
+		if w.Code != tc.status || w.Header().Get("Content-Encoding") != tc.encoding || !strings.Contains(w.Header().Get("Vary"), "Accept-Encoding") {
+			t.Errorf("%+v: got %d %v", tc, w.Code, w.Header())
+		}
+		if tc.method == "HEAD" || tc.status == 304 {
+			if w.Body.Len() != 0 || w.Header().Get("ETag") != tag || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+				t.Errorf("%+v: got %d bytes and %v", tc, w.Body.Len(), w.Header())
+			}
+		}
+		if tc.method == "HEAD" && w.Header().Get("Content-Length") != length {
+			t.Errorf("HEAD length differs from GET: %v", w.Header())
+		}
+		if tc.status == 206 && !bytes.Equal(w.Body.Bytes(), data[:32]) {
+			t.Error("range is not of the original bytes")
+		}
 	}
 }
 

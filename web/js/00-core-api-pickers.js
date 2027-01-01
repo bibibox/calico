@@ -25,6 +25,8 @@
   const kb = (n) => (n / 1024).toFixed(1) + " KB";
   function runeCount(s) { return Array.from(String(s || "")).length; }
   function lazyAssetUrl(fileName, refSel, refFile) {
+    const version = globalThis.__calicoAssets?.[fileName];
+    if (version) return "/" + fileName + "?v=" + version;
     try {
       const el = document.querySelector?.(refSel);
       const raw = el?.getAttribute?.(refSel.startsWith("link") ? "href" : "src") || "";
@@ -1178,7 +1180,10 @@
     }
     let res;
     try {
-      res = await fetch(r.url, {
+      // A request started by the page still goes through the usual response
+      // and login checks. A retry after restoring the cookie must go to the Hub.
+      if (opts.preload && !opts._retried) res = await opts.preload;
+      if (!res) res = await fetch(r.url, {
         method,
         headers, body: r.body,
         credentials: r.hub ? "omit" : "same-origin",

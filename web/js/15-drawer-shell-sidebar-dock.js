@@ -401,7 +401,7 @@
       if (inVis) {
         if (already) toUnpark.push(el);
       } else if (!already) {
-        if (el.classList.contains("flash") || hasMountedHtmlCardIn(el)) continue;
+        if (el.classList.contains("flash") || _viewerApi?.hasMountedHtmlCardIn(el)) continue;
         const padY = el.classList.contains("event")
           ? (el.classList.contains("error") ? 18 : 8)
           : (realDom
@@ -649,17 +649,7 @@
       _codeHeightPending.clear();
       syncCodeHeightFolds(batch);
     }
-    if (_rvStagePending.size) {
-      if (_rvStageRAF && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(_rvStageRAF); _rvStageRAF = 0; }
-      const batch = [..._rvStagePending];
-      _rvStagePending.clear();
-      for (const c of batch) if (c.isConnected) syncRichStageScroll(c);
-    }
-    if (_pendingHtmlCardHeights.size) {
-      const entries = [..._pendingHtmlCardHeights.entries()];
-      _pendingHtmlCardHeights.clear();
-      for (const [rec, h] of entries) applyHtmlCardHeight(rec, h, { skipStick: true });
-    }
+    _viewerApi?.flushRichVisuals();
     flushDeferredToastOffset();
   }
   function finishDrawerGlide(snapToEnd = true) {

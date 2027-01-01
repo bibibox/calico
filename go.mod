@@ -3,6 +3,7 @@ module github.com/bibibox/calico
 go 1.25.0
 
 require (
+	github.com/andybalholm/brotli v1.2.2
 	github.com/coder/websocket v1.8.15
 	github.com/evanw/esbuild v0.28.2
 	github.com/hashicorp/yamux v0.1.2

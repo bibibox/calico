@@ -113,7 +113,8 @@ const appSrc = bundle.readWebAppJS();
   assert.ok(src.includes("is-just-expanded"), name + " prompt/code expand must toggle transient .is-just-expanded class");
   // Desktop / iPad landscape docked drawer zero-twitch JS contracts (#t15047)
   assert.ok(src.includes("_roLastW") && src.includes("flushPostGlideRichSync") && src.includes("syncCalicoResizeBaseline"), name + " rich ROs must be width-only, glide-deferred, and sync resize baseline on glide end");
-  assert.ok(src.includes("_pendingHtmlCardHeights") && src.includes("function applyHtmlCardHeight("), name + " HTML card height updates must defer during layout glide and preserve bottom stick");
+  const viewer = bundle.readWebAppViewerJS();
+  assert.ok(src.includes("_viewerApi?.flushRichVisuals()") && viewer.includes("_pendingHtmlCardHeights") && viewer.includes("function applyHtmlCardHeight("), name + " HTML card height updates must defer during layout glide and preserve bottom stick");
 }
 
 // ─── 2. Runtime VM Verification: Render Classes, 0 Forced Reflow, Mobile Progressive Slice & Warm Reuse ───

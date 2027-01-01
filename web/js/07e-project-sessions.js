@@ -55,6 +55,7 @@
   function projRoute(h) {
     let at = "";
     try { at = decodeURIComponent(h.slice("#/projects/".length)); } catch { at = ""; }
+    if (at && at !== PROJ_INBOX && typeof loadProjectHome === "function") loadProjectHome();
     if (at === projUI.at) return;
     projUI.at = at;
     projUI.fresh = "";

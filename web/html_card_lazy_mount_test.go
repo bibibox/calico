@@ -42,15 +42,12 @@ function verifyBundle(label, appSrc, cssSrc) {
 
   const expose = [
     "  globalThis.__H = {",
-    "    md, hubs, mountAppViewerIfRegistered,",
+    "    md, hubs,",
     "    observeRichVisuals, armThreadBottomPin,",
-    "    mountHtmlCard,",
     "    disposeHtmlCard,",
     "    carryRichVisualState,",
     "    patchAssistantBlocksFrom,",
     "    htmlFileCache,",
-    "    htmlFileDeferredSizes,",
-    "    htmlCardFrames, handleRichCardMessage,",
     "    rvHeightCache,",
     "    rvHeightKey,",
     "  };",
@@ -292,7 +289,7 @@ function verifyBundle(label, appSrc, cssSrc) {
       addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
       removeEventListener() {},
       dispatch(t, ev) { for (const fn of [...(docListeners.get(t) || [])]) fn({ preventDefault() {}, ...ev }); },
-      querySelector() { return !bootDone ? makeEl("div") : null; },
+      querySelector(sel) { return !bootDone || sel.startsWith("#lb-") ? makeEl("div") : null; },
       querySelectorAll() { return []; },
       getElementById() { return makeEl("div"); },
       createElement(tag) {
@@ -312,10 +309,15 @@ function verifyBundle(label, appSrc, cssSrc) {
   vm.runInContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   vm.runInContext(cacheSrc, ctx, { filename: "web/cache.js" });
   vm.runInContext(injected, ctx, { filename: label + "/app.js" });
-  vm.runInContext(bundle.readWebAppViewerJS("."), ctx, { filename: label + "/app-viewer.js" });
-  ctx.__H.mountAppViewerIfRegistered();
   bootDone = true;
   const H = ctx.__H;
+  const viewerScripts = () => headEl.children.filter((el) => el.src?.includes("app-viewer.js"));
+  function loadViewer() {
+    const src = bundle.readWebAppViewerJS(".",
+      "  Object.assign(globalThis.__H, { mountHtmlCard, htmlCardFrames, handleRichCardMessage });\n");
+    vm.runInContext(src, ctx, { filename: label + "/app-viewer.js" });
+    viewerScripts()[0].dispatch("load");
+  }
 
   function advance(ms) {
     nowMs += ms;
@@ -366,12 +368,42 @@ function verifyBundle(label, appSrc, cssSrc) {
   advance(300);
   assert.equal(fetchCalls.length, 0, label + ": fast-scroll fly-by must issue 0 /api/file fetches");
   assert.equal(big1.stage.querySelector("iframe"), null, label + ": fast-scroll fly-by must mount 0 iframes");
+  assert.equal(viewerScripts().length, 0, label + ": fast-scroll fly-by must not request the viewer");
 
-  // Case 2: User scrolls back and STOPS on big 2.4 MiB HTML attachment -> early cancel + quiet click placeholder!
-  fileIO.emit(big1.card, true);
-  advance(200);
   return Promise.resolve().then(async () => {
+    // Image outputs share the observer, but can paint before the viewer has even been requested.
+    ctx.Image = function() { return Object.assign(makeEl("img"), { decode: async () => {} }); };
+    const thread = makeEl("div");
+    thread.id = "thread";
+    thread.className = "thread";
+    viewer.appendChild(thread);
+    await loadPicture(showPicture("cold-image"));
+    assert.match(fetchCalls.shift(), /as=image/);
+    assert.equal(viewerScripts().length, 0, label + ": image previews must not request the viewer");
+    thread.remove();
+
+    // Case 2: User scrolls back and STOPS on big 2.4 MiB HTML attachment -> early cancel + quiet click placeholder!
+    fileIO.emit(big1.card, true);
+    advance(200);
+    assert.equal(viewerScripts().length, 1, label + ": settled card requests the viewer");
+    viewerScripts()[0].dispatch("error");
     await new Promise((r) => setImmediate(r));
+    assert.equal(fetchCalls.length, 0, label + ": no file fetch when viewer failed");
+    const retry = big1.stage.querySelector("button");
+    assert.ok(retry?.textContent, label + ": failed viewer can be retried in place");
+    assert.equal(big1.card.classList.contains("is-pending"), false, label + ": a failed load must not block scroll settling");
+    retry.dispatch("click");
+    const stale = makeFileCard("~/reports/stale.html", "h-stale");
+    viewer.appendChild(stale.card);
+    H.observeRichVisuals(stale.card);
+    fileIO.emit(stale.card, true);
+    advance(200);
+    assert.equal(viewerScripts().length, 1, label + ": concurrent cards share the retry");
+    H.disposeHtmlCard(stale.card);
+    loadViewer();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(stale.stage.querySelector("iframe"), null, label + ": disposed card cannot resume after viewer loads");
+    stale.card.remove();
     assert.equal(fetchCalls.length, 1, label + ": settled dwell probes big HTML header once");
     assert.equal(canceledBodies, 1, label + ": large HTML auto-probe cancels response body early via X-File-Size");
     assert.equal(big1.stage.querySelector("iframe"), null, label + ": large HTML (>512 KiB) must NOT auto-mount iframe");
@@ -524,10 +556,6 @@ function verifyBundle(label, appSrc, cssSrc) {
     assert.equal(foot.childElementCount, 0);
 
     // A hub-like marker in a local image name is never a routing instruction.
-    ctx.Image = function() { return Object.assign(makeEl("img"), { decode: async () => {} }); };
-    const thread = makeEl("div");
-    thread.id = "thread";
-    thread.className = "thread";
     viewer.appendChild(thread);
     function showPicture(hash = "picture") {
       const picture = makeEl("section"), stage = makeEl("button");

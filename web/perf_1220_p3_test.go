@@ -79,11 +79,15 @@ func TestPerf1220P3LazyPrefsBudgetTheme(t *testing.T) {
 	tmpDir := t.TempDir()
 	appPath := filepath.Join(tmpDir, "app.js")
 	panelsPath := filepath.Join(tmpDir, "app-panels.js")
+	viewerPath := filepath.Join(tmpDir, "app-viewer.js")
 	i18nPath := filepath.Join(tmpDir, "i18n.js")
 	if err := os.WriteFile(appPath, AppJS(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(panelsPath, AppPanelsJS(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(viewerPath, AppViewerJS(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	i18nBytes, err := rawFS.ReadFile("i18n.js")
@@ -102,6 +106,7 @@ const vm = require("node:vm");
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const panelsSrc = fs.readFileSync(process.argv[2], "utf8");
 const i18nSrc = fs.readFileSync(process.argv[3], "utf8");
+const viewerSrc = fs.readFileSync(process.argv[4], "utf8");
 
 function makeClassList(initial = []) {
   const s = new Set(initial);
@@ -231,7 +236,7 @@ const hook = [
   "    isAppPanelsLoaded, openPrefs, renderPrefs, applyLook, store,",
   "    setView: (v) => { view = v; },",
   "    setThemeParkHooks: (parkFn, unparkFn) => { _themeSwitchParkFn = parkFn; _themeSwitchUnparkFn = unparkFn; },",
-  "    onRichVisualThemeChange, syncHtmlCardsOnShow,",
+  "    mountAppViewerIfRegistered, syncHtmlCardsOnShow,",
   "  };",
   "})();",
 ].join("\n");
@@ -289,6 +294,8 @@ function flushOneRAF() {
   assert.equal(unparkCalls, 1, "unpark runs cleanly after 2nd rAF");
 
   // 3d) Parked Mermaid card is skipped during theme switches and reconciled only on syncHtmlCardsOnShow.
+  vm.runInContext(viewerSrc, ctx, { filename: "app-viewer.js" });
+  assert.ok(P3.mountAppViewerIfRegistered());
   let parkedCardQueried = 0;
   let parkedFlag = true;
   const fakeCard = {
@@ -322,7 +329,7 @@ function flushOneRAF() {
   process.exit(1);
 });
 `
-	if out, err := runNodeScript(t, tmpDir, script, appPath, panelsPath, i18nPath); err != nil {
+	if out, err := runNodeScript(t, tmpDir, script, appPath, panelsPath, i18nPath, viewerPath); err != nil {
 		t.Fatalf("P3 VM verification failed: %v\n%s", err, string(out))
 	}
 }
