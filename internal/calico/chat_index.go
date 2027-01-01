@@ -30,8 +30,11 @@ const (
 // A checkpoint is optional. Keep only the common, seekable single-file logs:
 // inherited history has more than one file to validate, children a moving top.
 func (r *overviewReader) indexable() bool {
-	t := r.t
-	return r.sup.hasDB() && r.file != nil && r.file.Mode().IsRegular() &&
+	return r.sup.hasDB() && r.t.singleLog(r.file)
+}
+
+func (t *transcript) singleLog(fi os.FileInfo) bool {
+	return fi != nil && fi.Mode().IsRegular() &&
 		(t.format == "claude" || t.format == "codex") && !t.side && !t.sidechain && t.top == 0 &&
 		!isZstLog(t.path) && t.base == nil && t.baseErr == nil
 }
@@ -126,12 +129,18 @@ func (r *overviewReader) sampleIndex() {
 	if r.file == nil || !r.file.Mode().IsRegular() || isZstLog(r.t.path) || r.index.stamp.Size == r.file.Size() {
 		return
 	}
-	sum, ok := sampleLog(r.t.path, r.file.Size())
-	if !ok {
-		return
+	if stamp := stampLog(r.t.path, r.file); stamp != nil {
+		r.index.stamp = *stamp
 	}
-	dev, ino := logFileID(r.file)
-	r.index.stamp = indexStamp{dev, ino, r.file.Size(), r.file.ModTime().UnixNano(), sum}
+}
+
+func stampLog(path string, fi os.FileInfo) *indexStamp {
+	sum, ok := sampleLog(path, fi.Size())
+	if !ok {
+		return nil
+	}
+	dev, ino := logFileID(fi)
+	return &indexStamp{dev, ino, fi.Size(), fi.ModTime().UnixNano(), sum}
 }
 
 func (r *overviewReader) checkpoint() {

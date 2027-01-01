@@ -47,7 +47,10 @@ type talkKey struct{ kind, session string } // on one machine
 // talkLog is a log as last read: its size and file time (Unix ns) then, and
 // its talk time (Unix ms), 0 for none, -1 when it could not be read (kept in
 // memory only, so it is tried again once the file changes or Calico restarts).
-type talkLog struct{ size, mod, at int64 }
+type talkLog struct {
+	size, mod, at int64
+	stamp         *indexStamp // in memory only, at a complete line we can resume from
+}
 
 // talkPath is where a session's log was found when last looked for; "" none.
 type talkPath struct {
@@ -228,14 +231,16 @@ func (s *Server) readTalks() {
 		if err != nil {
 			p.path = ""
 		} else {
-			l = talkLog{size: fi.Size(), mod: fi.ModTime().UnixNano()}
 			c.mu.Lock()
 			old, ok := c.logs[p.path]
 			c.mu.Unlock()
-			if ok && old.size == l.size && old.mod == l.mod {
+			if ok && old.size == fi.Size() && old.mod == fi.ModTime().UnixNano() {
 				l = old
-			} else if l.at = readTalk(p.path, p.format); l.at >= 0 {
-				s.storeTalk(p.path, &l)
+			} else {
+				l = p.read(fi, old)
+				if l.at >= 0 {
+					s.storeTalk(p.path, &l)
+				}
 			}
 		}
 		gone := was != "" && was != p.path
@@ -360,35 +365,55 @@ func (s *Server) claudeLogIndex() map[string]string {
 	return m
 }
 
-// readTalk is the talk time of the log at path: 0 when it has none, -1 when
-// it can't be read now.
-func readTalk(path, format string) int64 {
-	tr := newTranscript(path, format)
+// A long turn can append megabytes of tools and commentary without talking.
+// On a plain Codex log with a matching prefix, look only in the new bytes.
+func (p talkPath) read(fi os.FileInfo, old talkLog) talkLog {
+	if fi == nil {
+		return talkLog{at: -1}
+	}
+	l := talkLog{size: fi.Size(), mod: fi.ModTime().UnixNano()}
+	tr := newTranscript(p.path, p.format)
 	size, ok := tr.size()
 	if !ok {
-		return -1
+		l.at = -1
+		return l
+	}
+	var start int64
+	if p.format == "codex" && size >= talkWindow && size == l.size && tr.singleLog(fi) {
+		if old.stamp != nil && old.size < size && old.stamp.matches(p.path, fi) {
+			start, l.at = old.size, old.at
+		}
+		l.stamp = stampLog(p.path, fi)
 	}
 	for win := int64(talkWindow); ; win *= 4 {
-		tr = tr.restart()
-		if win < size {
-			tr.offset, tr.partial = size-win, true
-		}
+		from := max(start, size-win)
+		tr.offset, tr.partial = from, from > start
+		tr.limit = size // keep the speaker even when it has scrolled out of the chat view
 		tr.update()
-		if at := lastTalk(tr.msgs); at > 0 || win >= size {
-			return at
+		m := lastTalk(tr.msgs)
+		if m == nil && from > start {
+			tr = tr.restart()
+			continue
 		}
+		if m != nil {
+			l.at = m.StartedAt
+		}
+		// A later tool can reclassify untagged prose as commentary. A
+		// partial last line also needs its beginning on the next read.
+		if tr.offset != size || (m != nil && m.Kind == "assistant" && m.Phase == "") {
+			l.stamp = nil
+		}
+		return l
 	}
 }
 
-// lastTalk is when the last message of msgs that talks was sent, by its log's
-// own time (Unix ms); 0 when none has one.
-func lastTalk(msgs []*Message) int64 {
+func lastTalk(msgs []*Message) *Message {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if m := msgs[i]; m != nil && (m.Kind == "user" || m.Kind == "assistant") && m.StartedAt > 0 && talkText(m) != "" {
-			return m.StartedAt
+			return m
 		}
 	}
-	return 0
+	return nil
 }
 
 // talkText is what m says worth keeping, as it says it: a user message

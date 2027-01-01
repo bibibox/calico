@@ -81,6 +81,10 @@ func talkRollout(t *testing.T, home, id string, day time.Time, lines ...string) 
 // compressed rollout reads the same; a log with no timed message has none,
 // one that can't be read is told apart.
 func TestReadTalk(t *testing.T) {
+	readTalk := func(path, format string) int64 {
+		fi, _ := statTalkLog(path)
+		return (talkPath{path: path, format: format}).read(fi, talkLog{}).at
+	}
 	home := t.TempDir()
 	const id = "019b0000-1111-4222-8333-444444444441"
 	asked, answered := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC), time.Date(2026, 11, 24, 10, 5, 0, 0, time.UTC)
@@ -105,6 +109,49 @@ func TestReadTalk(t *testing.T) {
 	if got := readTalk(filepath.Join(home, "gone.jsonl"), "claude"); got != -1 {
 		t.Fatalf("missing log: %d, want unreadable", got)
 	}
+}
+
+func TestTalkLongTurn(t *testing.T) {
+	const id = "019b0000-1111-4222-8333-444444444448"
+	asked := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	later := asked.Add(time.Hour)
+	home := t.TempDir()
+	note := cxSaid(later, "assistant", "commentary", strings.Repeat("x", 1200))
+	notes := strings.Repeat(note+"\n", maxTailTurnMessages+1)
+	write := func(at time.Time, tail string) string {
+		return talkRollout(t, home, id, asked, cxMeta(id, "", "", 0, 0), cxSaid(at, "user", "", "开始"), notes+tail)
+	}
+	p := talkPath{path: write(asked, ""), format: "codex"}
+	var old talkLog
+	check := func(want time.Time, resume bool) {
+		t.Helper()
+		fi, err := os.Stat(p.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old = p.read(fi, old)
+		if old.at != want.UnixMilli() || (old.stamp != nil) != resume {
+			t.Fatalf("got %v, resumable=%t, want %v, %t", time.UnixMilli(old.at), old.stamp != nil, want, resume)
+		}
+	}
+	check(asked, true)         // the speaker is outside the chat view and the first read window
+	old.at = later.UnixMilli() // the cached time stands until a new speaker or a rewrite
+	appendLines(t, p.path, note)
+	check(later, true)
+	replaced := asked.Add(-time.Hour)
+	write(replaced, strings.Repeat(note+"\n", 3))
+	check(replaced, true)
+
+	// A tool following untagged prose makes it commentary retroactively.
+	appendLines(t, p.path, cxSaid(later, "assistant", "", "我先看看"))
+	check(later, false)
+	appendLines(t, p.path, cxAt(later, "response_item", map[string]any{"type": "function_call", "name": "shell"}))
+	check(replaced, true)
+	final := cxSaid(later, "assistant", "final_answer", "好了")
+	appendLog(t, p.path, final[:20])
+	check(replaced, false)
+	appendLines(t, p.path, final[20:])
+	check(later, true)
 }
 
 // A session's log is found once, by one walk, and read again only when it

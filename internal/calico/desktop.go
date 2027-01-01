@@ -578,6 +578,28 @@ func codexTurn(path string, wait time.Duration) (running bool, ended time.Time, 
 	return t.open && silent <= 20*time.Minute, t.ended, t.aborted, t.failed
 }
 
+// Find all three marks in one pass over the chunk. A single open turn can
+// span many chunks with no mark at all.
+func turnMarks(b []byte) (started, complete, stopped int) {
+	started, complete, stopped = -1, -1, -1
+	for off := 0; ; {
+		i := bytes.Index(b[off:], []byte(`"type":"t`))
+		if i < 0 {
+			return
+		}
+		i += off
+		switch {
+		case bytes.HasPrefix(b[i:], []byte(`"type":"task_started"`)):
+			started = i
+		case bytes.HasPrefix(b[i:], []byte(`"type":"task_complete"`)):
+			complete = i
+		case bytes.HasPrefix(b[i:], []byte(`"type":"turn_aborted"`)):
+			stopped = i
+		}
+		off = i + 1
+	}
+}
+
 // lastTurnOpen reads backwards a chunk at a time until a start or an end
 // turns up: a long turn's start can sit megabytes back. aborted: the last
 // end was a stop (turn_aborted), not a finish; failed: the error that finish
@@ -591,8 +613,7 @@ func lastTurnOpen(r io.ReaderAt, size int64) (open bool, ended time.Time, aborte
 		if _, err := r.ReadAt(b, off); err != nil && err != io.EOF {
 			return false, time.Time{}, false, ""
 		}
-		started := bytes.LastIndex(b, []byte(`"type":"task_started"`))
-		complete, stopped := bytes.LastIndex(b, []byte(`"type":"task_complete"`)), bytes.LastIndex(b, []byte(`"type":"turn_aborted"`))
+		started, complete, stopped := turnMarks(b)
 		done := max(complete, stopped)
 		if started > done {
 			return true, time.Time{}, false, ""
