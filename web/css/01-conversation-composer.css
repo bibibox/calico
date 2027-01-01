@@ -23,6 +23,7 @@
   }
 }
 .chatbg .thread { overflow: visible; min-height: 100%; }
+.thread.is-chat-gliding iframe { pointer-events: none; } /* a touch on a card stops the scroll as well */
 .chatbg .thread:has(~ :is(.working-row, .pane-echo, .run-line):not([hidden])) { min-height: 0; }
 #v-calico > .viewer.chatbg {
   display: flex;

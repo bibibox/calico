@@ -391,16 +391,17 @@
 
   // Measure the natural body, never the clipped box. Width, text size and Markdown
   // all change how much room a question needs. Short messages get no control.
+  function foldPrompt(body, { width, height }) {
+    if (!body.isConnected || !width) return;
+    const msg = body.parentElement.parentElement;
+    const tall = height > 12 * parseFloat(getComputedStyle(body).lineHeight) + 0.5;
+    if (tall === msg.classList.contains("is-collapsible")) return;
+    msg.classList.toggle("is-collapsible", tall);
+    if (!tall) { msg.querySelector(".wd-prompt-toggle")?.remove(); return; }
+    msg.insertAdjacentHTML("beforeend", `<button type="button" class="wd-prompt-toggle" aria-expanded="${msg.classList.contains("is-expanded")}" aria-controls="${esc(body.id)}"><span class="wd-pt-more">${esc(tx("worker.promptExpand", "展开全文"))}</span><span class="wd-pt-less">${esc(tx("worker.promptCollapse", "收起"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button>`);
+  }
   const promptSizes = typeof ResizeObserver === "function" && new ResizeObserver((entries) => {
-    for (const { target, contentRect } of entries) {
-      if (!target.isConnected || !contentRect.width) continue;
-      const msg = target.parentElement.parentElement;
-      const tall = contentRect.height > 12 * parseFloat(getComputedStyle(target).lineHeight) + 0.5;
-      if (tall === msg.classList.contains("is-collapsible")) continue;
-      msg.classList.toggle("is-collapsible", tall);
-      if (!tall) { msg.querySelector(".wd-prompt-toggle")?.remove(); continue; }
-      msg.insertAdjacentHTML("beforeend", `<button type="button" class="wd-prompt-toggle" aria-expanded="${msg.classList.contains("is-expanded")}" aria-controls="${esc(target.id)}"><span class="wd-pt-more">${esc(tx("worker.promptExpand", "展开全文"))}</span><span class="wd-pt-less">${esc(tx("worker.promptCollapse", "收起"))}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></button>`);
-    }
+    for (const { target, contentRect } of entries) foldPrompt(target, contentRect);
   });
 
   function cancelBriefAutoCollapse(el) {

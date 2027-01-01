@@ -20,7 +20,7 @@ const th = { _streamFollowBottom: false };
 const pane = { pane_id: PANE, status: "done", updated: "" };
 const c = vm.createContext({ Date: Object.assign(function () {}, { now: () => now, parse: Date.parse }), state: { agents: [pane] }, effectiveAgentStatus: (v) => v.status,
   chatPlaces: new Map(), paneSid: () => "", canonSid: (k) => k, extDraftScope: (k) => "x:" + k, $: () => th, scroller: () => sc,
-  curMode: () => "chat", esOpenState: () => 1, flushThreadStreamPacer() {}, nearBottom: () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80, flushChatDraw() {}, cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {},
+  curMode: () => "chat", esOpenState: () => 1, flushThreadStreamPacer() {}, nearBottom: () => sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80, flushChatDraw() {}, cancelThreadScrollPin() {}, stopStreamBottomFollow() {}, markProgrammaticScroll() {}, isCoarsePrimary: () => false,
   armThreadAnchorPin: (el, o) => pins.push(o.anchors[0]),
   getThreadTurnNodes: () => [{ querySelector: (s) => nodes[/"(.+)"/.exec(s)[1]] || null }] });
 vm.runInContext(process.argv[1] + "\nglobalThis.came = (at) => { paneCameAt = at; }; globalThis.lands = (id) => { if (id !== undefined) paneLands = id; return paneLands; };", c);

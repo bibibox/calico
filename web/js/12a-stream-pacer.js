@@ -356,7 +356,7 @@
     if (!el) return;
     const sc = scroller(el);
     if (!sc) return;
-    if (el._scrollPin) cancelThreadScrollPin(el);
+    if (el._scrollPin || chatGlide?.el === el) cancelThreadScrollPin(el);
     bindThreadScrollPinAbort(sc);
     sc._activeStreamEl = el;
     el._streamFollowBottom = true;

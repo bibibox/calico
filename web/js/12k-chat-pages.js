@@ -91,17 +91,19 @@
     // Keep some of the old page too. The incoming messages have no DOM
     // yet, so a cut within them could never pass the visibility check.
     const keep = Math.max(120, added + 60);
-    const i = forward
-      ? msgs.findLastIndex((m, j) => j <= msgs.length - keep && chatBoundary(m) > 0)
-      : msgs.findIndex((m, j) => j >= keep && chatBoundary(m) > 0);
-    if (i <= 0) return -1;
-    const node = findNodeByTurnId(el, msgs[i]._partAt ? "part-" + msgs[i]._partAt : msgs[i].turn_id);
-    if (!node) return -1;
-    const edge = node.getBoundingClientRect().top;
-    return (forward ? edge < rect.top - sc.clientHeight : edge > rect.bottom + sc.clientHeight) ? i : -1;
+    // A phone reads on to keep more around the reader (scheduleAutoLoadEarlier), so its cut may have to be
+    // further off: at twice that, or the keyboard would have pages cut as it comes and read again as it goes.
+    const phone = isCoarsePrimary(), room = (phone ? 2 * (forward ? CHAT_AHEAD : CHAT_BELOW) : 1) * sc.clientHeight;
+    for (let i = forward ? msgs.length - keep : keep; i > 0 && i < msgs.length; i += forward ? -1 : 1) {
+      if (!(chatBoundary(msgs[i]) > 0)) continue;
+      const edge = findNodeByTurnId(el, msgs[i]._partAt ? "part-" + msgs[i]._partAt : msgs[i].turn_id)?.getBoundingClientRect().top;
+      if (forward ? edge < rect.top - room : edge > rect.bottom + room) return i;
+      if (!phone) return -1;
+    }
+    return -1;
   }
 
-  function joinChatPage(el, r, dir) {
+  function joinChatPage(el, r, dir, go) {
     const prev = el._reading;
     let msgs = chatPageMessages(r), earlier = r.earlier, later = r.later, base = -msgs.length;
     if (dir === "before") {
@@ -118,7 +120,8 @@
       earlier = prev.earlier;
       base = prev.base;
       msgs = prev.messages.concat(msgs);
-      const cut = chatPageCut(el, msgs, true, r.messages.length);
+      // A phone may be scrolling. What is added below is fine then, what is cut above waits.
+      const cut = isCoarsePrimary() ? -1 : chatPageCut(el, msgs, true, r.messages.length);
       if (cut > 0) {
         earlier = chatBoundary(msgs[cut]);
         base += cut;
@@ -127,22 +130,33 @@
     }
     setChatPage(el, msgs, earlier, later, base);
     if (dir === "at") drawChatPage(el);
-    else redrawAroundAnchor(el, dir === "before");
+    else redrawAroundAnchor(el, dir === "before", go);
     loadOpenWork(el);
+    if (dir === "after" && isCoarsePrimary()) trimChatAtRest(el);
   }
 
   // While following a busy chat the feed can move many more turns from
   // _msgs into _older without a single page request. Trim on those moves too.
   function trimChatTail(el) {
-    const msgs = el._older, base = -(msgs.prepended || 0);
-    if (msgs.length <= CHAT_PAGE_LIMIT) return;
+    const page = el._reading, msgs = page?.messages || el._older;
+    if (!(msgs?.length > CHAT_PAGE_LIMIT)) return false;
+    const base = page ? page.base : -(msgs.prepended || 0), later = page?.later || el._liveEarlier;
     const start = chatPageCut(el, msgs, true);
     if (start > 0) {
-      setChatPage(el, msgs.slice(start), chatBoundary(msgs[start]), el._liveEarlier, base + start);
-    } else {
-      const end = chatPageCut(el, msgs, false);
-      if (end > 0) setChatPage(el, msgs.slice(0, end), el._olderEarlier, chatBoundary(msgs[end]), base);
+      setChatPage(el, msgs.slice(start), chatBoundary(msgs[start]), later, base + start);
+      return true;
     }
+    const end = chatPageCut(el, msgs, false);
+    if (end > 0) setChatPage(el, msgs.slice(0, end), page ? page.earlier : el._olderEarlier, chatBoundary(msgs[end]), base);
+    return end > 0;
+  }
+  // Cutting above moves what is read, which a phone takes only at rest, like a page joining there.
+  async function trimChatAtRest(el) {
+    if (el._trimming || !((el._reading?.messages || el._older)?.length > CHAT_PAGE_LIMIT)) return;
+    el._trimming = true;
+    const gen = el._earlierGen, go = await pageTurn(el, true);
+    el._trimming = false;
+    if (gen === el._earlierGen && scroller(el).clientHeight && trimChatTail(el)) redrawAroundAnchor(el, false, go);
   }
 
   function setChatPage(el, msgs, earlier, later, base) {
@@ -184,12 +198,12 @@
         syncEarlierRowPreservingScroll(el, "loading", { ready: true });
       }, WD_EARLIER_AUTO_DELAY_MS);
     }
-    let r;
+    let r, go;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const stop = el._liveEarlier;
-        const cursor = dir === "at" ? opts.from : dir === "after" ? el._reading.later : earlierCursor(el);
-        if (dir !== "before" && (!stop || cursor >= stop)) {
+        const cursor = dir === "at" ? opts.from : dir === "after" ? el._reading?.later : earlierCursor(el);
+        if (dir !== "before" && (!stop || !(cursor < stop))) {
           if (el._reading) showChatTail(el);
           return;
         }
@@ -200,20 +214,22 @@
         const start = performance.now();
         r = await api(url, { signal: ctrl.signal });
         source.pageMs = performance.now() - start;
-        if (dir !== "at") await touchScrollStill(el, ctrl.signal);
+        if (dir === "before") go = await pageTurn(el, false, ctrl.signal);
         if (!current() || el.offsetParent === null) return;
-        // The live feed can slide its first turn during a read. Never join over a gap.
-        if (dir === "before" ? cursor === earlierCursor(el) : stop === el._liveEarlier) break;
+        if (go?.leave) break;
+        // The live feed can slide its first turn during a read, and a phone cut what it follows.
+        // Never join over a gap.
+        if (dir === "before" ? cursor === earlierCursor(el) : stop === el._liveEarlier && (dir === "at" || cursor === el._reading?.later)) break;
         r = null;
       }
     } catch (err) {
       if (!current()) return;
-      el._earlierFailed = true;
+      el._earlierFailed = opts?.quiet ? "quiet" : true;
       // An offset from another log is never retried against this one. A
       // transcript reset or reopening supplies a fresh overview and cursor.
       if (err?.code === "log_changed") return discardChatPages(el, err.message);
       if (err?.status === 404 || err?.code === "pane_agent_gone") el._earlierTerminal = true;
-      if (el.offsetParent !== null) toast(err.message, "attn", { key: "chat-page:" + source.url });
+      if (!opts?.quiet && el.offsetParent !== null) toast(err.message, "attn", { key: "chat-page:" + source.url });
       return;
     } finally {
       if (el._seek === ctrl) el._seek = null;
@@ -225,6 +241,7 @@
       }
     }
     if (!r) return;
+    if (go?.leave) return loadEarlier(el, { later: true });
     if (!r.window) {
       // An older Hub ignores window. Never splice its plain response into
       // an already detached slice.
@@ -232,7 +249,7 @@
       return;
     }
     if (r.log) source.log = r.log;
-    if (r.messages?.length) joinChatPage(el, r, dir);
+    if (r.messages?.length) joinChatPage(el, r, dir, go);
     else if (dir === "before" && !r.earlier) {
       if (el._reading) el._reading.earlier = 0;
       else {

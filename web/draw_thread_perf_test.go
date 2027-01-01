@@ -459,7 +459,7 @@ function createHarness() {
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
     "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyReference(); },",
     "    setHist: (rows) => { hist = rows; },",
-    "    applyPatch, threadMsgs, registerEarlierScroller, workerMsgsRawSig, wrapKey, split, resetEarlier, primeThread, getTodos: () => wdTodosState,",
+    "    applyPatch, threadMsgs, registerEarlierScroller, scheduleAutoLoadEarlier, startStreamBottomFollow, stopStreamBottomFollow, workerMsgsRawSig, wrapKey, split, resetEarlier, primeThread, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
     "    getDrawCalls: () => __drawCalls.slice(),",
@@ -1951,29 +1951,36 @@ async function chatPagesTest() {
   assert.deepEqual(Array.from(T.threadMsgs(th), m => m.line), [100, 200, 300], "keep both preceding copies");
 }
 
-// iOS drops a scrollTop write while a finger or its momentum scrolls the chat.
-// A page joined then leaves the reader at its start, near enough to read the next.
+// While a finger or its momentum scrolls the chat, iOS puts back the scrollTop from before a write.
+// A page joined then leaves the reader at its start, near enough to read the next, up to the top.
 async function touchPagesTest(paged) {
   const H = createHarness(), T = H.T, th = H.getEl("#thread"), sc = H.getEl("#viewer");
   H.getEl("#body").appendChild(sc);
+  sc.appendChild(th);
   H.media.add("(pointer: coarse)");
   T.setView("pane", "p1");
   T.setState({ agents: [{ pane_id: "p1", name: "agent", kind: "codex", status: "working", is_agent: true, cwd: "/w" }] });
   const turn = n => ["user", "assistant"].map(kind => ({ kind, turn_id: "turn-" + 10*n, text: kind + n }));
   const ids = () => H.getTurnNodes(th).map(t => Number(t.dataset.turnId.slice(5)) / 10);
   const range = (lo, hi) => Array.from({ length: hi-lo+1 }, (_, i) => lo + i);
-  const tall = 1000;
-  let pos = 1500, native = false, opened = 0;
-  const end = () => ids().length * tall - sc.clientHeight;
-  Object.defineProperty(sc, "scrollHeight", { get: () => ids().length * tall });
+  let tall = 1000, pages = 10, down = false, overflow = "";
+  let pos = 1500, native = false, opened = 0, stops = 0, play = null, late = 0;
+  const end = () => sc.scrollHeight - sc.clientHeight;
+  Object.defineProperty(sc, "scrollHeight", { get: () => ids().length * tall + late });
   Object.defineProperty(sc, "scrollTop", { get: () => pos, set: n => { if (!native) pos = Math.max(0, Math.min(n, end())); } });
-  const reading = () => ids()[Math.floor(pos / tall)] + (pos % tall) / tall;
+  Object.defineProperty(sc.style, "overflowY", { get: () => overflow, set: v => { overflow = v; if (v === "hidden") { native = false; stops++; } } });
+  // The glide: y is how far it has got.
+  th.animate = (frames, { duration }) => (play = { y: 0, frames, duration, cancel() { play = null; } });
+  H.ctx.getComputedStyle = () => ({ transform: String(play?.y || 0), lineHeight: "24px", getPropertyValue: () => "" });
+  H.ctx.DOMMatrixReadOnly = class { constructor(y) { this.m42 = Number(y); } };
+  const reading = () => { const at = pos - (play?.y || 0); return ids()[Math.floor(at / tall)] + (at % tall) / tall; };
   th.offsetParent = th;
   th._redraw = () => {
     T.drawThread(T.threadMsgs(th), th, "empty", { noBirthPace: true });
+    pos = Math.max(0, Math.min(pos, end())); // as the browser does once the chat is shorter
     for (const n of H.getTurnNodes(th)) for (const x of [n, ...n.children]) {
       x.getBoundingClientRect = () => {
-        const top = sc.getBoundingClientRect().top + H.getTurnNodes(th).indexOf(n) * tall - pos;
+        const top = sc.getBoundingClientRect().top + H.getTurnNodes(th).indexOf(n) * tall - pos + (play?.y || 0);
         return { top, bottom: top + tall };
       };
     }
@@ -1981,10 +1988,11 @@ async function touchPagesTest(paged) {
   const calls = [];
   let hold;
   H.ctx.fetch = async url => {
-    const q = new URL(url, "https://test").searchParams, dir = q.has("at") ? "at" : "before";
-    const hi = dir === "at" ? +q.get("at") / 10 + 4 : +q.get("before") / 10, lo = hi - 10;
-    calls.push(dir + hi);
+    const q = new URL(url, "https://test").searchParams, dir = ["at", "after"].find(k => q.has(k)) || "before", at = q.get(dir) / 10;
+    const hi = dir === "at" ? at + 4 : dir === "after" ? Math.min(at + pages, q.get("stop") / 10) : at, lo = dir === "after" ? at : hi - (dir === "at" ? 10 : pages);
+    calls.push(dir + (dir === "after" ? lo : hi));
     if (hold) await hold;
+    if (down) throw new Error("offline");
     return { ok: true, status: 200, headers: { get: () => "application/json" },
       text: async () => JSON.stringify({ window: !!paged, log: "one", earlier: lo * 10, later: hi * 10, messages: range(lo, hi - 1).flatMap(turn) }) };
   };
@@ -1993,8 +2001,9 @@ async function touchPagesTest(paged) {
   const scroll = async by => { pos = Math.max(0, pos + by); H.docEvents.emit("scroll", { target: sc }); await frames(1); };
   const touch = () => {
     const node = H.ctx.document.createElement("div");
-    native = true;
     H.docEvents.emit("touchstart", { target: node, touches: [1] });
+    sc.emit("touchstart", { type: "touchstart" });
+    native = true; // once the finger moves
     return () => node.emit("touchend", { target: node, touches: [] }); // the node alone hears it once a redraw removed it
   };
   const url = "/api/panes/p1/earlier?";
@@ -2007,9 +2016,10 @@ async function touchPagesTest(paged) {
     th._redraw();
     await frames(20); // past the scroll guard of opening it
     pos = 1500;
-    calls.length = 0;
+    calls.length = stops = 0;
   };
 
+  // A flick about to run out of chat: the page joins at once, and the scroll goes on as an animation.
   await open();
   let lift = touch();
   for (let i = 0; i < 4; i++) await scroll(-200);
@@ -2017,21 +2027,65 @@ async function touchPagesTest(paged) {
   await frames(20);
   assert.deepEqual(ids(), range(500, 503), "a finger still on the chat holds the page back");
   lift();
-  for (let i = 0; i < 20; i++) await scroll(-20);
-  assert.deepEqual(ids(), range(500, 503), "so does its momentum");
-  const at = reading();
-  native = false;
-  await frames(12);
-  assert.deepEqual(ids(), range(490, 503));
-  assert.equal(reading(), at, "the reader stays on the same line");
-  assert.equal(calls.length, 1, "one flick reads one page");
+  let at = 0;
+  for (let i = 0; i < 8 && !play; i++) { at = reading() - 0.06; await scroll(-60); }
+  assert.deepEqual([ids()[0], stops, overflow], [490, 1, ""], "the page joins with the scroll stopped for it alone");
+  assert.ok(Math.abs(reading() - at) < 1e-9, "on the same line");
+  const far = Number(/, ([\d.]+)px/.exec(play.frames.at(-1).transform)[1]);
+  assert.ok(far > 1700 && far < 1900 && play.duration > 2000, "3.75px/ms goes some 1870px further, as on iOS");
+  play.y = 100;
+  const top = pos;
+  T.loadEarlier(th, { auto: true });
+  await frames(20);
+  assert.equal(pos, top, "keeping the line in place does not fight the glide");
+  assert.deepEqual([calls.length, ids()[0]], [2, 490], "nothing else joins while it glides");
+  play.y = 1200;
+  at = reading();
+  play.onfinish();
+  assert.ok(!play && !th.classList.contains("is-chat-gliding"));
+  assert.equal(reading(), at, "it ends where it is seen");
   // WebKit can put a chat resting at its top back there once the page has joined.
   pos = 0;
   sc.emit("scroll", {});
   assert.equal(reading(), at, "no gesture took the reader to the top");
+  await frames(12);
+  assert.deepEqual([ids()[0], reading()], [480, at], "the next one joins at rest");
 
-  // A busy page can go long without a frame, the answer landing meanwhile, and a touch on
-  // an HTML card is its frame's alone. The chat scrolls on all the same.
+  // A touch stops it right there, and presses nothing.
+  await open();
+  lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  lift();
+  for (let i = 0; i < 8 && !play; i++) await scroll(-60);
+  play.y = 300;
+  at = reading();
+  touch()();
+  assert.equal(play, null);
+  native = false;
+  assert.equal(reading(), at);
+  const click = () => { const said = []; H.docEvents.emit("click", { target: th, preventDefault() { said.push("default"); }, stopImmediatePropagation() { said.push("rest"); } }); return said; };
+  assert.deepEqual(click(), ["default", "rest"], "not a link, nor what else listens for an image");
+  H.advance(200);
+  assert.deepEqual(click(), []);
+
+  // With little above it ends at the top, for the next page to join.
+  await open();
+  pages = 1;
+  lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  lift();
+  for (let i = 0; i < 8 && !play; i++) await scroll(-60);
+  assert.equal(Number(/, ([\d.]+)px/.exec(play.frames.at(-1).transform)[1]), pos);
+  assert.ok(play.duration < 1000);
+  // Following a reply takes over from it, even after the line in place is let go.
+  H.advance(1200);
+  T.startStreamBottomFollow(th);
+  T.stopStreamBottomFollow(th);
+  assert.equal(play, null);
+  pages = 10;
+
+  // One that will rest before the top is left alone till it does. A busy page can go long without
+  // a frame, the answer landing meanwhile, and a touch on an HTML card is its frame's alone.
   for (const landing of [false, true]) {
     await open();
     let land;
@@ -2041,12 +2095,12 @@ async function touchPagesTest(paged) {
     H.advance(400);
     if (landing) { land(); hold = null; await tick(); }
     await frames(1); // it can come before word of the scroll does
-    for (let i = 0; i < 20; i++) await scroll(-20);
+    for (let i = 0; i < 20; i++) await scroll(-10);
     assert.deepEqual(ids(), range(500, 503), "a stall is no rest");
-    const at = reading();
+    at = reading();
     native = false;
     await frames(12);
-    assert.deepEqual([calls.length, ids()[0], reading()], [1, 490, at]);
+    assert.deepEqual([calls.length, ids()[0], reading(), play], [1, 490, at, null]);
   }
 
   // The live view can let go of its first turn during the wait.
@@ -2060,6 +2114,63 @@ async function touchPagesTest(paged) {
   await frames(24); // two reads, each waited on
   assert.deepEqual(calls, ["before500", "before501"], "the page is read again up to the new start");
   assert.deepEqual(ids(), range(491, 504), "no turn is missing or shown twice");
+
+  // At rest, a phone reads on till some twenty screens are ready above. The chat stays at its end, or at
+  // the reply it opened on. That reply comes first. A computer waits to be scrolled.
+  for (const [how, got] of [["end", 2], ["landed", 2], ["landing", 0], ["computer", 0]]) {
+    await open();
+    pos = how === "landed" ? end() - 30 : end();
+    th._landedAt = how === "landed" ? pos : -1;
+    th._restore = how === "landing" ? { land: true, atBottom: true } : null;
+    if (how === "computer") H.media.delete("(pointer: coarse)");
+    T.scheduleAutoLoadEarlier(th);
+    for (let i = 0; i < 4; i++) { H.advance(1); await frames(12); }
+    assert.deepEqual([how, calls.length, ids()[0]], [how, got, 500 - 10 * got]);
+    assert.equal(end() - pos, how === "landed" ? 30 : 0);
+    assert.equal(th._landedAt, how === "landed" ? pos : -1, "a reply landed on is still that");
+    if (how !== "end") continue;
+    late = 200; // an image in the last reply
+    H.advance(600);
+    assert.equal(pos, end(), "still at its end");
+    late = 0;
+  }
+  for (let i = 0; i < 4; i++) await scroll(-650);
+  assert.deepEqual([calls.length, ids()[0], stops, play], [1, 490, 0, null], "there a page joins on arrival, mid-scroll, as ever");
+  H.media.add("(pointer: coarse)");
+
+  // A chat at its end that gets shorter moves up. That is no flick.
+  await open();
+  tall = 250;
+  late = 200;
+  pos = end();
+  touch()();
+  native = false;
+  T.loadEarlier(th, { auto: true });
+  await frames(3);
+  late = 0;
+  await scroll(end() - pos);
+  await frames(14);
+  assert.deepEqual([ids()[0], play, pos], [490, null, end()]);
+  tall = 1000;
+
+  // Reading ahead on its own fails quietly, once. The reader's next scroll asks again.
+  await open();
+  pos = end();
+  down = true;
+  for (let i = 0; i < 3; i++) { T.scheduleAutoLoadEarlier(th); H.advance(1); await frames(2); }
+  assert.deepEqual([calls.length, th._earlierFailed], [1, "quiet"]);
+  down = false;
+  for (let i = 0; i < 2; i++) await scroll(-900);
+  assert.equal(calls.length, 2);
+  await frames(12);
+  // A page on its way does not call off the landing on a reply either.
+  T.loadEarlier(th, { auto: true });
+  th._restore = { land: true, by: Infinity };
+  await frames(20);
+  assert.ok(th._restore && ids()[0] === 490);
+  th._restore = null;
+  await frames(12);
+  assert.equal(ids()[0], 480);
 
   if (!paged) {
     // The worker drawer first keeps its loading row up a moment: time for another flick.
@@ -2093,6 +2204,91 @@ async function touchPagesTest(paged) {
   assert.deepEqual(calls, ["before500", "at304"], "a jump waits for no page on its way");
   await jump;
   assert.ok(ids().includes(300) && !ids().includes(499));
+  await open();
+  lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  lift();
+  for (let i = 0; i < 8 && !play; i++) await scroll(-60);
+  assert.ok(play);
+  await T.jumpToSessTurn(T.sessCardOf(th), "turn-3000", 3000);
+  assert.equal(play, null, "a jump ends the glide");
+  // A later page moves nothing that is read, so it joins under the finger.
+  await frames(20);
+  pos = end() - 900;
+  calls.length = 0;
+  lift = touch();
+  for (let i = 0; i < 3; i++) await scroll(150);
+  at = reading();
+  await frames(2);
+  assert.equal(calls[0], "after304");
+  assert.deepEqual([ids().at(-1), reading()], [313, at]);
+  lift();
+
+  // Short turns: twenty screens are many messages, yet they do not add up for good.
+  const held = () => (th._reading?.messages || th._older).length;
+  await open();
+  tall = 200;
+  for (let i = 0; i < 36; i++) { pos = 12000; T.loadEarlier(th, { auto: true }); await frames(12); }
+  assert.ok(th._reading && held() < 260, held() + " messages kept reading up");
+  // About to run out of chat below, with a page for above in hand: what is below comes first.
+  pos = end() - 1500;
+  calls.length = 0;
+  const first = ids()[0], last = ids().at(-1);
+  native = true;
+  T.loadEarlier(th, { auto: true });
+  for (let i = 0; i < 6; i++) await scroll(200);
+  assert.deepEqual([calls[1], ids()[0], ids().at(-1)], ["after" + (last + 1), first, last + 10]);
+  // What a page below follows can be cut while it is on its way.
+  let land;
+  hold = new Promise(done => { land = done; });
+  const load = T.loadEarlier(th, { later: true }), { messages } = th._reading;
+  th._reading.later = Number(messages.at(-4).turn_id.slice(5));
+  messages.length -= 4;
+  hold = null;
+  land();
+  await load;
+  assert.deepEqual(ids(), range(first, ids().at(-1)), "no turn is missing");
+  // Reading down, the top goes once the chat rests, never mid-scroll.
+  for (let i = 0; i < 16; i++) { pos = end(); T.loadEarlier(th, { later: true }); await scroll(0); }
+  assert.ok(held() > 400 && ids()[0] === first);
+  at = reading();
+  native = false;
+  await frames(12);
+  assert.ok(held() < 420 && ids()[0] > first && pos > 20 * sc.clientHeight, held() + " messages kept reading down");
+  assert.ok(Math.abs(reading() - at) < 1e-9);
+
+  // So with the live view sliding as the agent works.
+  await open();
+  for (let i = 0; i < 20; i++) { pos = end(); T.loadEarlier(th, { auto: true }); await frames(12); }
+  pos = end() - 300; // nearer the end than what goes above is tall
+  native = true;
+  await scroll(-10);
+  const before = ids()[0];
+  T.applyPatch(th, { base: 2, from: 8, msgs: turn(504), earlier: 5010 });
+  th._redraw();
+  for (let i = 0; i < 12; i++) await scroll(-10);
+  assert.equal(ids()[0], before, "nothing is cut above mid-scroll");
+  at = reading();
+  native = false;
+  for (let i = 0; i < 20 && ids()[0] === before; i++) await frames(1);
+  assert.ok(ids()[0] > before && pos > 20 * sc.clientHeight);
+  assert.ok(Math.abs(reading() - at) < 1e-9, "the line read stays, without a frame elsewhere");
+  // At its end, following a reply as it grows, it goes on doing so.
+  for (let i = 0; i < 10; i++) { pos = end(); T.loadEarlier(th, { auto: true }); await frames(12); }
+  late = 60;
+  T.startStreamBottomFollow(th);
+  await frames(40);
+  assert.ok(th._streamHasWrittenST && end() - pos < 2);
+  const full = ids().length;
+  T.applyPatch(th, { base: 4, from: 10, msgs: turn(505), earlier: 5020 });
+  th._redraw();
+  pos = end();
+  await frames(14);
+  assert.ok(ids().length < full);
+  late = 120;
+  T.startStreamBottomFollow(th);
+  await frames(40);
+  assert.ok(end() - pos < 2, "still following");
 }
 
 // Going home closes the feed but keeps the pane. Returning directly to

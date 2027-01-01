@@ -897,6 +897,13 @@
     sc._pinAbortBound = true;
     const abortByGesture = (ev) => {
       letChatEndGo();
+      if (chatGlide && scroller(chatGlide.el) === sc) {
+        endChatGlide();
+        if (ev.type.startsWith("touch") || ev.pointerType === "touch") {
+          glideTouched = true;
+          glideTouchedAt = performance.now();
+        }
+      }
       // A second flick can reach the top during the previous prepend's scroll guard.
       const target = earlierScrollTargets.get(sc);
       if (target && isChatPage(target.el)) target.userUntil = programmaticScrollUntil;
@@ -1148,6 +1155,10 @@
 
   function cancelThreadScrollPin(el) {
     if (!el) return;
+    if (chatGlide?.el === el) endChatGlide(); // whoever moves the chat next starts from where it is seen
+    releaseThreadScrollPin(el);
+  }
+  function releaseThreadScrollPin(el) {
     cancelFoldRevealScroll(scroller(el));
     el._scrollPinGen = (el._scrollPinGen || 0) + 1;
     const pin = el._scrollPin;
@@ -1212,7 +1223,7 @@
       const clamped = st < pin.lastWrittenST && (st === 0 || Math.abs(sh - ch - st) <= 1);
       const moved = !clamped && Math.abs(st - pin.lastWrittenST) > 4;
       const delta = resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function"
-        ? resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top - resolved.anchor.relTop : null;
+        ? resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top - resolved.anchor.relTop - glideOffset(el) : null;
       // Let small inertial scrolls accumulate past the gesture threshold.
       // Layout checks still correct drift on the next frame and on load.
       if (fromScroll && !clamped && !moved && (delta == null || Math.abs(delta) > 0.5)) return false;
@@ -1322,7 +1333,7 @@
     const scheduleNext = () => {
       if (!stillActive()) return;
       if (idx >= delays.length) {
-        cancelThreadScrollPin(el);
+        releaseThreadScrollPin(el);
         return;
       }
       const nextAt = delays[idx++];
@@ -1334,7 +1345,7 @@
         reconcileThreadScrollPin(el);
         if (!stillActive()) return;
         if (idx >= delays.length) {
-          cancelThreadScrollPin(el);
+          releaseThreadScrollPin(el);
         } else {
           scheduleNext();
         }
@@ -1383,6 +1394,15 @@
       if (!s?.clientHeight) return;
       if (el._loadingEarlier || el._earlierFailed) return;
       if (s.scrollHeight > s.clientHeight + 100) {
+        // On a phone pages join while the chat rests, so have plenty ready before the next flick.
+        // Not before an unread reply is landed on (landOnReply): a page joining would call that off.
+        if (isCoarsePrimary() && isChatPage(el)) {
+          if (el._restore) return;
+          const quiet = { auto: true, ahead: true, quiet: true };
+          if (el._reading && s.scrollHeight - s.scrollTop - s.clientHeight < CHAT_BELOW * s.clientHeight) loadEarlier(el, { ...quiet, later: true });
+          else if (!el._hasInitialTaskAtTop && s.scrollTop < CHAT_AHEAD * s.clientHeight && earlierCursor(el) > 0) loadEarlier(el, quiet);
+          return;
+        }
         // A fast reversal can hit the opposite edge while the other page
         // is in flight. There may be no further scroll event at that edge.
         if (!el._reading) return;
@@ -1561,7 +1581,10 @@
     el._msgs = list; el._base = base; el._liveEarlier = p.earlier || 0;
     if (v) v.live = list;
     else el._view = null;
-    if (slid && el._pages?.log && el._older && !el._loadingEarlier) trimChatTail(el);
+    if (slid && el._pages?.log && el._older) {
+      if (isCoarsePrimary()) trimChatAtRest(el);
+      else if (!el._loadingEarlier) trimChatTail(el);
+    }
     return threadMsgs(el);
   }
   // A thread's messages: the older ones loaded on request, then the live view, as one list (el._view) kept while
@@ -1988,10 +2011,11 @@
     let incoming = null;
     let nextCursor = 0;
     let failed = false;
+    let go = null;
     try {
       for (let attempt = 0; ; attempt++) {
         const r = await api(el._earlierURL(cursor) + (opts?.from != null ? "&from=" + opts.from : ""), { signal: ahead?.signal });
-        if (isChatPage(el) && opts?.from == null) await touchScrollStill(el, ahead?.signal);
+        if (isChatPage(el) && opts?.from == null) go = await pageTurn(el, false, ahead?.signal);
         if ((el._earlierGen || 0) !== gen) return;
         if (ahead?.signal.aborted) throw ahead.signal.reason;
         // A live update can move the start of the first page while we read it.
@@ -2015,13 +2039,13 @@
         return;
       }
       failed = true;
-      el._earlierFailed = true; // scrolling up tries again; nothing loops on its own
+      el._earlierFailed = opts?.quiet ? "quiet" : true; // scrolling up tries again; nothing loops on its own
       if (err?.status === 404 || err?.code === "pane_agent_gone") {
         el._earlierTerminal = true;
         el._liveEarlier = 0;
         el._olderEarlier = 0;
         el._keepEmptyEarlierSlot = false;
-      } else if (el.offsetParent !== null) { // not for a chat left
+      } else if (!opts?.quiet && el.offsetParent !== null) { // not for a chat left
         toast(err.message, "attn", { key: "earlier-load:" + (el._earlierIdentity || el._earlierURL || "") });
       }
     } finally {
@@ -2058,7 +2082,7 @@
       }
     }
     if (!isChatPage(el) && !failed) {
-      await touchScrollStill(el); // a chat page has waited above, before checking its cursor
+      await pageTurn(el); // a chat page has waited above, before checking its cursor
       if ((el._earlierGen || 0) !== gen || !el._loadingEarlier) return; // or the drawer was reset
     }
     let addedCount = 0;
@@ -2110,10 +2134,24 @@
       return;
     }
 
-    redrawAroundAnchor(el);
+    redrawAroundAnchor(el, true, go);
   }
 
-  function redrawAroundAnchor(el, prepend = true) {
+  // go: what pageTurn found. A phone's scroll is stopped for the redraw and played on after it.
+  function redrawAroundAnchor(el, prepend = true, go = null) {
+    if (!go) return redrawInPlace(el, prepend);
+    const s = scroller(el), was = s.style.overflowY;
+    s.style.overflowY = "hidden";
+    void s.scrollTop; // makes it so
+    try {
+      redrawInPlace(el, prepend, go);
+      void s.offsetHeight;
+    } finally {
+      s.style.overflowY = was;
+    }
+    if (go.v > 0.05) startChatGlide(el, go);
+  }
+  function redrawInPlace(el, prepend, go = null) {
     const s = scroller(el), gen = el._earlierGen || 0;
     if (s?._stickRAF && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(s._stickRAF);
@@ -2123,6 +2161,10 @@
     el._restore = null;
     const prevST = s ? s.scrollTop : 0;
     const prevSH = s ? s.scrollHeight : 0;
+    const landed = !!go && isChatPage(el) && chatLanded(el);
+    const atEnd = !!go && !landed && !el._reading && prevSH - prevST - s.clientHeight <= 1;
+    const jumped = go && sessCardOf(el)?.jumped;
+    const jump = jumped && Math.abs(jumped.st - prevST) < 2 ? jumped : null;
     const prevTurnCount = getThreadTurnNodes(el).length;
     const prevRow = findEarlierRow(el);
     let prevRowFootprint = 0;
@@ -2155,6 +2197,8 @@
       el._mutatedPrependTurnIds = null;
     }
 
+    // Fold long messages before the place is kept. promptSizes would a frame later, in full view.
+    if (go) for (const [body, r] of Array.from(el.querySelectorAll(".wd-prompt-body"), (n) => [n, n.getBoundingClientRect()])) foldPrompt(body, r);
     const nextRowState = desiredEarlierRowState(el);
     let deferRowCheckToRead = false;
     if (nextRowState === "none") {
@@ -2199,7 +2243,8 @@
         }
         compensatedByAnchor = true;
         if (Math.abs(measuredDelta) > 0.5) {
-          s.scrollTop = Math.max(0, prevST + measuredDelta);
+          // Measured from where it is now: a shorter chat may have been clamped to its new end.
+          s.scrollTop = Math.max(0, s.scrollTop + measuredDelta);
           compensated = true;
         }
       }
@@ -2226,11 +2271,22 @@
         }
       }
       if (s.style) s.style.overflowAnchor = prevOA;
+      const moved = (st) => {
+        if (landed) el._landedAt = st;
+        if (jump) jump.st = st;
+      };
+      moved(s.scrollTop);
       // A wheel event can lift the programmatic guard before the browser
       // delivers this scroll. Measure its direction from the corrected top.
       const target = earlierScrollTargets.get(s);
       if (target?.el === el && el._pages) target.top = s.scrollTop;
+      if (atEnd) { // stays there, and goes on following from there
+        go.v = 0;
+        stopStreamBottomFollow(el);
+        return armThreadBottomPin(el);
+      }
       armThreadAnchorPin(el, {
+        onAdjust: moved,
         anchors,
         lastWrittenST: s.scrollTop,
         baseSH: s.scrollHeight,
@@ -2242,25 +2298,81 @@
       });
     }
   }
-  // iOS drops a scrollTop write while a finger or its momentum scrolls the chat. A page
-  // joined then leaves the reader at its start, near enough to read the next, up to the top.
+  // While a finger or its momentum scrolls the chat, iOS puts back the scrollTop it had before a
+  // write (so does its own scroll anchoring). A page joined then leaves the reader at its start,
+  // near enough to read the next, up to the top. So on a phone pages are read well ahead and join
+  // while the chat rests. Should a flick reach the top first, the page joins there and then: the
+  // scroll is stopped for it, which iOS does respect, and played on from there as an animation.
+  const CHAT_AHEAD = 20, CHAT_BELOW = 5; // screens kept ready around what is read
   const TOUCH_STILL_MS = 150;
-  let touchHeld = false;
-  const touchLifted = (ev) => { touchHeld = !!ev.touches?.length; };
-  async function touchScrollStill(el, signal) {
-    if (!isCoarsePrimary()) return;
-    let still = 0, last = performance.now(), seen = el._scrolls;
+  let touchHeld = false, touchLiftedAt = -Infinity;
+  const touchLifted = (ev) => {
+    touchHeld = !!ev.touches?.length;
+    touchLiftedAt = performance.now();
+    if (glideTouched) glideTouchedAt = touchLiftedAt;
+    glideTouched = false;
+  };
+  // Waits for what moves the reader's place to have its turn, and tells how: null, at once as ever.
+  // { v, t }: with the scroll stopped, going on at v px/ms as of t. { leave }: not now, the
+  // reader is about to run out of chat below instead.
+  async function pageTurn(el, rest = false, signal = null) {
+    if (!isCoarsePrimary()) return null;
+    const s = scroller(el), tops = [];
+    let still = 0, last = performance.now(), seen = el._scrolls, was = s.scrollTop;
     while (still < TOUCH_STILL_MS && !signal?.aborted) {
       await new Promise((done) => requestAnimationFrame(done));
-      const now = performance.now();
+      const now = performance.now(), gliding = chatGlide?.el === el, landing = el._restore?.land && Date.now() < el._restore.by;
       // A busy page can go long without a frame while the chat scrolls on: a stall counts as two at most.
       // Any scroll counts, as a touch that began in an HTML card's frame is not heard here.
-      still = touchHeld || seen !== el._scrolls ? 0 : still + Math.min(now - last, 34);
+      still = touchHeld || gliding || landing || seen !== el._scrolls ? 0 : still + Math.min(now - last, 34);
       last = now;
       seen = el._scrolls;
+      if (rest || landing || !isChatPage(el)) continue;
+      const h = s.clientHeight, top = s.scrollTop, down = top > was;
+      was = top;
+      if (down && el._reading && s.scrollHeight - h - top < h) return { leave: true };
+      if (touchHeld || gliding) { tops.length = 0; continue; }
+      if (top <= 0) return { v: 0, t: now };
+      tops.push({ t: now, top });
+      while (now - tops[0].t > 60) tops.shift();
+      const ms = now - tops[0].t, v = ms > 40 ? (tops[0].top - top) / ms : 0;
+      // Only after a touch heard to be let go: a drag on an HTML card looks the same otherwise.
+      if (top < h && glideBy(v, Infinity) > top && now - touchLiftedAt < 4000) return { v, t: now };
     }
+    return { v: 0, t: last };
   }
 
+  // How far a scroll let go at v px/ms gets in ms, slowing as it does on iOS.
+  const GLIDE_KEEP = 0.998;
+  const glideBy = (v, ms) => v * (1 - GLIDE_KEEP ** ms) / -Math.log(GLIDE_KEEP);
+  let chatGlide = null, glideTouched = false, glideTouchedAt = -Infinity;
+  // The system plays it: writing scrollTop frame by frame feels rough on an iPhone.
+  function startChatGlide(el, { v, t }) {
+    // Till it is too slow to see, or at the top.
+    const s = scroller(el), most = s.scrollTop, all = glideBy(v, Infinity);
+    const ms = Math.log(Math.max(0.02 / v, 1 - most / all)) / Math.log(GLIDE_KEEP);
+    const frames = Array.from({ length: 61 }, (_, i) => ({ transform: `translate3d(0, ${Math.min(most, glideBy(v, ms * i / 60))}px, 0)` }));
+    const plays = Array.from(s.children, (n) => n.animate(frames, { duration: ms, fill: "both" }));
+    for (const p of plays) p.currentTime = performance.now() - t; // the scroll went on while the page was drawn
+    chatGlide = { el, plays };
+    el.classList.add("is-chat-gliding");
+    plays[0].onfinish = endChatGlide;
+  }
+  function glideOffset(el) {
+    return chatGlide?.el === el ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : 0;
+  }
+  function endChatGlide() {
+    const { el, plays } = chatGlide, s = scroller(el), by = glideOffset(el);
+    chatGlide = null;
+    for (const p of plays) p.cancel();
+    el.classList.remove("is-chat-gliding");
+    markProgrammaticScroll(120);
+    s.scrollTop -= by;
+    const target = earlierScrollTargets.get(s);
+    if (target?.el === el) target.top = s.scrollTop;
+    armThreadAnchorPin(el, { anchors: capturePrependAnchors(el, s) }); // what loads late above moves it no further
+    scheduleAutoLoadEarlier(el);
+  }
   document.addEventListener("scroll", (ev) => {
     const s = ev.target;
     const target = earlierScrollTargets.get(s);
@@ -2276,14 +2388,15 @@
     const later = el._reading && (at > top || at >= range - 1);
     const gap = later ? range - at : at;
     if (gap >= 40) {
-      if (!isChatPage(el) || (!later && at >= top) || el._earlierFailed) return;
+      if (!isChatPage(el) || (!later && at >= top) || el._earlierFailed === true) return;
       // Normally allow 550 ms, at most four screens. If the last request
       // took over 400 ms, extend both up to 2x for this chat. A pause or
       // slow reading still needs only one screen.
       const dt = now - time;
       const ahead = dt > 0 && dt < 100 ? Math.abs(top - at) * 550 / dt : 0;
       const scale = Math.min(2, Math.max(1, (el._pages?.pageMs || 0) / 400));
-      if (gap > Math.max(h, scale * Math.min(4 * h, ahead))) return;
+      const most = !later && isCoarsePrimary() ? CHAT_AHEAD * h : Math.max(h, scale * Math.min(4 * h, ahead));
+      if (gap > most) return;
     }
     if (gap > range * 0.8) return;
     if (later) loadEarlier(el, { later: true });
@@ -2295,6 +2408,12 @@
     ev.target.addEventListener("touchend", touchLifted, { passive: true });
     ev.target.addEventListener("touchcancel", touchLifted, { passive: true });
   }, { capture: true, passive: true });
+  // As with the system's own momentum, the touch that stops it presses nothing, nor opens an image.
+  document.addEventListener("click", (ev) => {
+    if (performance.now() - glideTouchedAt > 150) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
 
   const threadCache = new Map();
   const threadPlanCache = new Map();

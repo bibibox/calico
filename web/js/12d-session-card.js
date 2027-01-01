@@ -119,6 +119,7 @@
     sc.scrollTop += node.getBoundingClientRect().top - sc.getBoundingClientRect().top - relTop;
     th._landedAt = sc.scrollHeight - sc.scrollTop - sc.clientHeight > 2 ? sc.scrollTop : -1;
     armThreadAnchorPin(th, { anchors: [{ node, relTop }] }); // what loads late in the reply moves it no further
+    if (isCoarsePrimary()) scheduleAutoLoadEarlier(th); // it waited for this
   }
   // Still where it landed: near the end maybe, yet not following it.
   function chatLanded(th) { return scroller(th).scrollTop === th._landedAt; }
