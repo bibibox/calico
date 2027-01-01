@@ -276,7 +276,7 @@ assert.deepEqual([opens(true), opens(false)], ["chat", "screen"]);
 	css := string(AppCSS())
 	for _, rule := range []string{
 		"@media (max-width: 760px) and (pointer: coarse) {\n  :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }",
-		"@media (pointer: fine) { html[data-side-page] .msg { font-size: var(--msg-fs, 15px); } }",
+		"@media (pointer: fine) { html[data-side-page] .msg { --msg-size: var(--msg-fs, 15px); } }",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("css: %q not found", rule)

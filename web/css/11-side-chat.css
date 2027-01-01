@@ -27,4 +27,4 @@
 html[data-side-page] .app { grid-template-columns: minmax(0, 1fr); }
 html[data-side-page] :is(.side, .d-head, .sess-rail, .keys, #kbd-toggle, .side-drawer, .notepane) { display: none !important; }
 /* Narrow, but on a computer no phone: its messages are the size of the session's beside it. */
-@media (pointer: fine) { html[data-side-page] .msg { font-size: var(--msg-fs, 15px); } }
+@media (pointer: fine) { html[data-side-page] .msg { --msg-size: var(--msg-fs, 15px); } }

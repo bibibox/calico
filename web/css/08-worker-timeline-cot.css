@@ -15,12 +15,11 @@
 .turn > .msg.assistant {
   align-self: stretch;
   min-width: 0;
-  font-size: 14.5px;
   line-height: 1.72;
   color: var(--fg);
 }
 .turn > .msg.assistant.is-interim {
-  font-size: 14px;
+  font-size: calc(var(--msg-size) - 1px);
   line-height: 1.65;
   color: var(--fg);
 }

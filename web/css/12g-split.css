@@ -20,7 +20,7 @@ html[data-split-page] #app > .main { grid-column: 1; grid-row: 1; }
 .app.has-split:not(.sp-compact) :is(#detail, #v-ext) .d-head { padding-block: 0; min-height: 58px; }
 .app.has-split:not(.sp-compact) :is(#thread, #x-thread) { padding-top: 32px; --thread-gap: 28px; }
 .app.has-split:not(.sp-compact) :is(#thread, #x-thread) > .turn { gap: 11px; }
-.app.has-split:not(.sp-compact) :is(#thread, #x-thread) .msg { font-size: var(--msg-fs, 15px); }
+.app.has-split:not(.sp-compact) :is(#thread, #x-thread) .msg { --msg-size: var(--msg-fs, 15px); }
 .app.has-split.sp-passive .session-title { color: var(--fg-3); }
 .app.has-split .d-mode-tabs button { padding-inline: 6px; }
 .sp-controls { display: flex; align-items: center; }

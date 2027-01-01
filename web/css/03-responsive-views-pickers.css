@@ -1002,7 +1002,7 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
     padding: 22px max(16px, env(safe-area-inset-right, 0px)) var(--thread-pb) max(16px, env(safe-area-inset-left, 0px));
     --thread-gap: 22px;
   }
-  .msg { font-size: var(--msg-fs-m, 15.5px); }
+  .msg { --msg-size: var(--msg-fs-m, 15.5px); }
   .filepane .fv-body:not(.is-code):not(.is-html):not(.is-csv) {
     padding: 12px max(16px, env(safe-area-inset-right, 0px)) max(28px, calc(16px + env(safe-area-inset-bottom))) max(16px, env(safe-area-inset-left, 0px));
     overflow-x: hidden;
@@ -1010,7 +1010,7 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
   .filepane .fv-md { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }
   .filepane .fv-md h2 { font-size: 1.07em; line-height: 1.42; margin: 1.25em 0 .45em; }
   .filepane .fv-md h3, .filepane .fv-md h4 { font-size: 1em; line-height: 1.45; margin: 1.15em 0 .4em; }
-  .workerpane .wd-thread .msg.assistant { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }
+  .workerpane .wd-thread .msg.assistant { line-height: 1.68; }
   .dev-row { grid-template-columns: auto 1fr auto !important; }
   #v-calico {
     --say-av: 22px;
@@ -1048,7 +1048,7 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
 :root[data-font="mono"] .msg.assistant { line-height: 1.72; }
 :root[data-font="mono"] .msg.user { line-height: 1.62; }
 :root[data-font="mono"] .msg code { font-size: .92em; }
-:root[data-font="mono"] .msg.assistant :is(h2, h3, h4) { font-size: 14.5px; letter-spacing: -.015em; }
+:root[data-font="mono"] .msg.assistant :is(h2, h3, h4) { letter-spacing: -.015em; }
 
 /* preferences & unified settings */
 .prefs { max-width: 680px; }

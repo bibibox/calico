@@ -106,8 +106,8 @@ const cssSrc = require("./scripts/web-bundle.cjs").readWebAppCSS();
     name + " mobile file preview markdown must use calibrated drawer prose size relative to --msg-fs-m",
   );
   assert.ok(
-    src.includes(".workerpane .wd-thread .msg.assistant { font-size: calc(var(--msg-fs-m, 15.5px) - 1px); line-height: 1.68; }"),
-    name + " mobile worker drawer assistant prose must match calibrated drawer scale",
+    src.includes(".workerpane .wd-thread .msg.assistant { line-height: 1.68; }"),
+    name + " mobile worker drawer assistant prose must keep the drawer line height at the message text size",
   );
   assert.ok(
     src.includes(".fv-md { max-width: none; width: 100%; min-width: 0; background: none; padding: 0; }"),

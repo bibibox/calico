@@ -446,6 +446,53 @@ func TestCSSFolds(t *testing.T) {
 	}
 }
 
+// Messages and their headings all follow the text size setting: only these rules size them, none in fixed pixels.
+// Where messages are another size (a phone, a split, a side page, a file read full screen), --msg-size is what changes.
+func TestCSSMessageSizes(t *testing.T) {
+	t.Parallel()
+	parens := regexp.MustCompile(`\([^()]*\)`)
+	message := regexp.MustCompile(`\.msg(\.(assistant|user|is-interim))*( h[234]| :is)?(,|$)`) // any of a list, :is(h2, h3) as :is
+	got := map[string]string{}
+	sources, files := loadGuardedCSSSources(t)
+	for _, file := range files {
+		for _, d := range parseCSSDecls(file, sources[file]) {
+			sel := d.selector
+			for parens.MatchString(sel) {
+				sel = parens.ReplaceAllString(sel, "")
+			}
+			if d.prop == "--msg-size" || d.prop == "font-size" && message.MatchString(sel) {
+				got[d.file+" "+d.selector+" "+d.prop] = d.val
+			}
+		}
+	}
+	checkCSSDecls(t, got, map[string]string{
+		"css/01-conversation-composer.css .msg --msg-size":                                                   "var(--msg-fs, 15px)",
+		"css/01-conversation-composer.css .msg font-size":                                                    "var(--msg-size)",
+		"css/02-drawers-files-lightbox.css .rv-md --msg-size":                                                "var(--msg-fs, 15.5px)",
+		"css/03-responsive-views-pickers.css .msg --msg-size":                                                "var(--msg-fs-m, 15.5px)",
+		"css/11-side-chat.css html[data-side-page] .msg --msg-size":                                          "var(--msg-fs, 15px)",
+		"css/12g-split.css .app.has-split:not(.sp-compact) :is(#thread, #x-thread) .msg --msg-size":          "var(--msg-fs, 15px)",
+		"css/08-worker-timeline-cot.css .turn > .msg.assistant.is-interim font-size":                         "calc(var(--msg-size) - 1px)",
+		"css/01-conversation-composer.css .msg.assistant h2, .msg.assistant h3, .msg.assistant h4 font-size": "calc(1em + 2px)",
+		"css/01-conversation-composer.css .msg.assistant h4 font-size":                                       "calc(1em + 1px)",
+	})
+}
+
+// checkCSSDecls: got holds the declarations wanted and no others.
+func checkCSSDecls(t *testing.T, got, want map[string]string) {
+	t.Helper()
+	for decl := range want {
+		if _, ok := got[decl]; !ok {
+			t.Errorf("%s: gone, want %q", decl, want[decl])
+		}
+	}
+	for decl, val := range got {
+		if val != want[decl] {
+			t.Errorf("%s: %q, want %q", decl, val, want[decl])
+		}
+	}
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 

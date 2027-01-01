@@ -43,7 +43,8 @@
 }
 .thread-empty { margin: auto; text-align: center; color: var(--fg-3); font-size: 13px; }
 .thread-empty > .wd-startup-btn { display: flex; margin: 8px auto 0; }
-.msg { max-width: 100%; min-width: 0; font-size: var(--msg-fs, 15px); line-height: 1.75; overflow-wrap: anywhere; }
+/* Where messages are another size, a rule changes --msg-size and not font-size: interim prose is a pixel under it. */
+.msg { --msg-size: var(--msg-fs, 15px); max-width: 100%; min-width: 0; font-size: var(--msg-size); line-height: 1.75; overflow-wrap: anywhere; }
 .msg.user {
   align-self: flex-end; max-width: min(84%, 620px); background: var(--user-bubble-bg, var(--human-bg)); color: var(--user-bubble-fg, var(--human-line));
   box-shadow: var(--user-bubble-shadow, none);
@@ -216,7 +217,8 @@
 .msg.assistant > :not(.grounding-meta):has(+ :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts)) { margin-bottom: 0; }
 .msg.assistant p { margin: 0 0 1em; }
 .msg hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
-.msg.assistant h2, .msg.assistant h3, .msg.assistant h4 { font-size: 15.5px; font-weight: 600; margin: 1.5em 0 .5em; letter-spacing: -.01em; }
+.msg.assistant h2, .msg.assistant h3, .msg.assistant h4 { font-size: calc(1em + 2px); font-weight: 600; margin: 1.5em 0 .5em; letter-spacing: -.01em; }
+.msg.assistant h4 { font-size: calc(1em + 1px); }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 1em; padding-left: 1.3em; }
 .msg.assistant li { margin: .4em 0; padding-left: .15em; }
 .msg.assistant li::marker { color: var(--fg-3); }
