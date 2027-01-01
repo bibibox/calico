@@ -31,40 +31,44 @@
         </g>
       </g>`;
 
-    const searchCat = (head) => `
-      <g transform="translate(32 48) rotate(9) scale(.61)" stroke="none" fill="var(--cat-track)">
+    const deskPaw = `
+      <path d="M-14 0C-14-9-8-13 0-13C9-13 15-8 15 1C15 8 10 10 0 10C-9 10-14 8-14 0Z" fill="#fff4e5" stroke-width="3.7"/>
+      <path d="M-4 9Q-5 5-4 3M4 9Q3 5 4 3" stroke-width="2.2"/>`;
+
+    const searchCat = (head, desk) => `
+      <g transform="translate(21 96) rotate(8) scale(.59) translate(-12 -12)" fill="var(--cat-track)" stroke="none">
         ${PAW_SVG_INNER}
       </g>
-      <g transform="translate(53 27) rotate(21) scale(.61)" stroke="none" fill="var(--cat-track)">
+      <g transform="translate(29 73) rotate(25) scale(.61) translate(-12 -12)" fill="var(--cat-track)" stroke="none">
         ${PAW_SVG_INNER}
       </g>
-      <g class="plume">
-        <path fill="#fff4e5" d="M67 123C37 126 29 110 36 95C40 87 37 81 31 80C23 78 15 89 15 105C14 133 39 143 68 141Z"/>
-        <path fill="#ff8b16" stroke="none" d="M17 98C20 87 26 81 31 82Q39 84 34 94L32 101Q25 97 17 98Z"/>
-        <path fill="#37312e" stroke="none" d="M16 111Q25 108 33 111Q35 118 42 120Q36 127 35 135Q19 127 16 111Z"/>
+      <g transform="translate(202 54) rotate(13) scale(.92)">
+        <g class="puzzle">
+          <path d="M-9 -6C-10 -19 11 -20 10 -8C10 -1 0 -1 0 6" stroke-width="4.8" stroke="var(--cat-question)"/>
+          <circle cy="15" r="2.9" fill="var(--cat-question)" stroke="none"/>
+        </g>
       </g>
-      <path fill="#fff4e5" d="M113 143Q98 147 76 144C51 142 41 129 45 107C50 77 78 62 113 70L123 113"/>
-      <path fill="#ff8b16" stroke="none" d="M47 108C51 84 72 67 99 70Q96 94 80 97C69 99 61 115 47 108Z"/>
-      <path stroke-width="3.3" d="M59 120C66 105 88 111 87 128Q87 139 75 144"/>
-      <path fill="#fff4e5" d="M102 106C97 134 103 146 121 146L141 146C158 146 156 126 143 125Q135 124 137 107"/>
-      <path stroke-width="2.6" d="M135 145q-1-5 2-8M143 145q-1-5 2-8"/>
-      <g class="snoop">
-        <path fill="#fff4e5" d="M154 103C152 129 169 140 191 132L195 113L170 97"/>
-        <g transform="translate(80 7) scale(.94) rotate(5 64 70)">
+      <defs><clipPath id="${desk}"><rect width="240" height="125"/></clipPath></defs>
+      <g clip-path="url(#${desk})">
+        <g transform="translate(111 83) rotate(5) scale(1.115) translate(-64 -74)">
           ${head}
         </g>
-        <path stroke-width="14" d="M185 100L207 135"/>
-        <path stroke="#d68a4c" stroke-width="6" d="M185 100L207 135"/>
-        <circle cx="169" cy="74" r="25.5" fill="#87c3d0" fill-opacity=".15" stroke-width="8"/>
-        <circle cx="169" cy="74" r="25.5" stroke="#f8ad45" stroke-width="2.8"/>
-        <path d="M151 68Q153 61 160 57M166 55h.5" stroke="#fff" stroke-width="3.6"/>
-        <path fill="#fff4e5" d="M176 121C179 112 191 105 199 110C208 115 206 126 196 131Q188 135 179 134"/>
-        <path stroke-width="2.5" d="M203 115q-4 0-7 3M203 123q-4 0-7 3"/>
       </g>
-      <g class="puzzle" stroke="var(--cat-question)" stroke-width="4.6">
-        <path d="M205 28C204 16 225 16 224 28C224 36 214 36 214 43"/>
-        <circle fill="var(--cat-question)" stroke="none" cx="214" cy="52" r="2.9"/>
-      </g>`;
+      <path d="M17 125h6M32 125Q92 124 151 125L202 125M212 125h7" stroke-width="3.9" stroke="var(--cat-desk)"/>
+      <path d="M49 136h30M88 136h4M137 137h16" stroke-width="2.5" stroke="var(--cat-track)"/>
+      <g transform="translate(66 127) rotate(-6) scale(1.03)">${deskPaw}</g>
+      <g transform="translate(143 80) rotate(-31) scale(1.08)">
+        <path d="M0 30V70" stroke-width="14"/>
+        <path d="M0 30V70" stroke-width="6" stroke="#de9350"/>
+        <circle r="25" fill="#82bacd" fill-opacity=".14" stroke-width="8.3"/>
+        <circle r="25" stroke="#ffb044" stroke-width="2.85"/>
+        <path transform="rotate(31)" d="M-18 -7Q-16 -14 -9 -17M-3 -19h.5" stroke-width="3.7" stroke="#fff"/>
+      </g>
+      <g transform="translate(171 126) rotate(-21) scale(1.02)">${deskPaw}</g>`;
+
+    const folderGround = `
+      <ellipse fill="var(--cat-shade)" stroke="none" cx="119" cy="148" rx="80" ry="6"/>
+      <path stroke="var(--cat-pencil)" stroke-width="2.5" d="M24 145h22m-35 0h4m175 0h18m8 0h5"/>`;
 
     const folderCat = (head) => `
       <g class="tail">
@@ -146,9 +150,8 @@
         const pencil = "cat-pencil-" + ++pencilId;
         button.innerHTML = `<svg viewBox="0 0 240 164" aria-hidden="true">
           ${pencilFilter(pencil, search)}
-          <ellipse fill="var(--cat-shade)" stroke="none" cx="119" cy="148" rx="${search ? 91 : 80}" ry="6"/>
-          <path stroke="var(--cat-pencil)" stroke-width="2.5" d="M24 145h22m-35 0h4m175 0h18m8 0h5"/>
-          <g filter="url(#${pencil})">${search ? searchCat(head) : folderCat(head)}</g>
+          ${search ? "" : folderGround}
+          <g filter="url(#${pencil})">${search ? searchCat(head, pencil + "-desk") : folderCat(head)}</g>
         </svg>`;
         // A tap shouldn't move the caret out of the draft or the search field.
         button.addEventListener("pointerdown", (e) => { if (e.button === 0) e.preventDefault(); });

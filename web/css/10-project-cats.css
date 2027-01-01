@@ -1,10 +1,11 @@
-/* The two poses share a face. The search cat turns with the lens and the paw holding it. */
+/* The two poses share a face. The search cat peeks over the desk. */
 calico-cat {
   --cat-shade: light-dark(#33201013, #0005);
   --cat-pencil: light-dark(#bba890, #938984);
-  --cat-track: light-dark(#d4c8b9, #736861);
+  --cat-track: light-dark(#d5c5b1, #978371);
+  --cat-desk: light-dark(#bca78e, #877466);
   --cat-star-edge: light-dark(#e39534, #ffc069);
-  --cat-question: light-dark(#ad6622, #f6aa5b);
+  --cat-question: light-dark(#ae631e, #ffb35d);
   display: block; max-width: 82%; margin-inline: auto; aspect-ratio: 240 / 164;
 }
 calico-cat button {
@@ -33,9 +34,6 @@ calico-cat .wave { transform-origin: 0 6px; }
 calico-cat .tail { transform-origin: 176px 138px; }
 calico-cat .paper { transform-origin: 130px 84px; }
 calico-cat .twinkle { transform-box: fill-box; transform-origin: center; }
-calico-cat .snoop { transform-origin: 155px 122px; }
-calico-cat .plume { transform-origin: 55px 125px; }
-calico-cat .puzzle { transform-origin: 215px 36px; }
 calico-cat :is(.cat-head, .cat-right) { transition: transform 220ms cubic-bezier(.22, .68, .26, 1); }
 @media (hover: hover) {
   calico-cat button:hover .cat-right { transform: rotate(6deg); }
@@ -43,7 +41,7 @@ calico-cat :is(.cat-head, .cat-right) { transition: transform 220ms cubic-bezier
   calico-cat[pose="welcome"] button:hover .cat-head { transform: translateY(-2px) rotate(-3deg); }
 }
 calico-cat[pose="welcome"] button:active .cat-head { transform: translateY(3px) scale(1.02, .96); }
-calico-cat .playing .cat-left { animation: cat-ear .75s .06s ease-out; }
+calico-cat[pose="welcome"] .playing .cat-left { animation: cat-ear .75s .06s ease-out; }
 calico-cat[pose="welcome"] .playing .cat-head { animation: cat-peek .84s cubic-bezier(.32, .72, .25, 1); }
 calico-cat[pose="welcome"] .playing :is(.cat-smile, .cat-flush) { animation: cat-happy 1s; }
 calico-cat[pose="welcome"] .playing .cat-eyes { animation: cat-shut 1s; }
@@ -51,10 +49,11 @@ calico-cat .playing .wave { animation: cat-wave .91s cubic-bezier(.39, .66, .2, 
 calico-cat .playing .tail { animation: cat-wag .84s ease-in-out; }
 calico-cat .playing .paper { animation: cat-rock .86s ease-out; }
 calico-cat .playing .twinkle { animation: cat-shine .8s ease both; }
-calico-cat[pose="search"] .playing .cat-eyes { animation: cat-blink .92s .07s; }
-calico-cat .playing .snoop { animation: cat-snoop 1.2s ease-in-out; }
-calico-cat .playing .plume { animation: cat-flick 1s ease-in-out; }
-calico-cat .playing .puzzle { animation: cat-puzzle 1.16s ease-in-out; }
+@media (prefers-reduced-motion: no-preference) {
+  calico-cat[pose="search"] .playing .cat-left { transform-origin: 20px 55px; animation: cat-twitch .83s ease-out; }
+  calico-cat[pose="search"] .playing .cat-eyes { animation: cat-blink .86s ease-in-out; }
+  calico-cat .playing .puzzle { animation: cat-puzzle 1s ease; }
+}
 @keyframes cat-appear { from { opacity: 0; translate: 0 4px; } }
 @keyframes cat-peek {
   0%, 100% { transform: none; }
@@ -69,7 +68,6 @@ calico-cat .playing .puzzle { animation: cat-puzzle 1.16s ease-in-out; }
 @keyframes cat-wag { 35% { transform: rotate(13deg); } 70% { transform: rotate(-6deg); } }
 @keyframes cat-rock { 34% { transform: rotate(7deg) translateY(-4px); } }
 @keyframes cat-shine { 12% { scale: .55; opacity: .6; } 47% { scale: 1.42; opacity: 1; } 78% { scale: .89; } }
-@keyframes cat-blink { 37%, 50% { transform: none; } 43% { transform: scaleY(.09); } }
-@keyframes cat-snoop { 25%, 43% { transform: translate(-3px, 1px) rotate(-7deg); } 68%, 81% { transform: translate(2px, -1px) rotate(5deg); } }
-@keyframes cat-flick { 24% { transform: rotate(-11deg); } 56% { transform: rotate(7deg); } 80% { transform: rotate(-4deg); } }
-@keyframes cat-puzzle { 35% { transform: translate(-3px, -4px) rotate(-10deg) scale(1.12); } 71% { transform: translate(4px, 1px) rotate(11deg); } }
+@keyframes cat-blink { 30%, 58% { transform: none; } 44% { transform: scaleY(.06); } }
+@keyframes cat-twitch { 25% { transform: rotate(-9deg); } 43% { transform: rotate(4deg); } 62% { transform: rotate(-3deg); } }
+@keyframes cat-puzzle { 35% { transform: translate(2px, -4px) rotate(9deg) scale(1.1); } 72% { transform: rotate(-5deg); } }
