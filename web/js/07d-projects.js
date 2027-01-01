@@ -24,6 +24,8 @@
   // archived (put away by hand, 11a's archiveSession) and roots (and recorded, 07h's history rows) come from GET /api/super/project-sessions (sSeq drops stale answers, sBusy while in flight;
   // sPend counts answers in a row whose talk times were still being read, sTimer asks again for them);
   // sessions are the hub's rows as shown now (07e projLiveRows: a live one's status and title on a copy);
+  // sBase is the sidebar's last network list, before filtering or live overlays. sEdited marks a
+  // local move or archive to reconcile even when that list turns out not to have changed.
   // q / kinds / sts / fOpen / limit are the list's search, filters and batch; rows the filtered order
   // on screen; rootOpen the page's directories showing their worktrees.
   // Live rows (07e, 11a): idx maps each listed row's conversation (sid, the ids merged into it) and native session
@@ -39,7 +41,7 @@
   const projUI = {
     list: null, err: "", seq: 0, pBusy: 0, dlgSeq: 1, busy: 0, editId: "", gen: 0, dirs: [], dirs0: "[]", info: new Map(), wtOpen: new Set(), autoName: "",
     at: "", sessions: null, archived: [], roots: [], recorded: [], sErr: "", sSeq: 0, sBusy: false, sDirty: false, sPend: 0, sTimer: 0, q: "", kinds: new Set(), sts: new Set(), fOpen: false, limit: PROJ_PAGE, rows: [], rootOpen: new Set(), fresh: "",
-    idx: null, indexed: null, over: new Map(), facts: [], seen: null, liveReady: null,
+    idx: null, indexed: null, over: new Map(), facts: [], seen: null, liveReady: null, sBase: null, sEdited: false,
     onRepaint: null,
   };
   const projModal = $("#proj-modal"), projForm = $("#proj-form");
@@ -209,6 +211,8 @@
     projUI.seq++;
     projUI.sSeq++;
     projUI.liveReady = null;
+    projUI.sBase = null;
+    projUI.sEdited = false;
     clearTimeout(projUI.sTimer);
     projUI.busy = projUI.pBusy = projUI.sPend = 0;
     projUI.list = null;
@@ -507,7 +511,9 @@
     }
     projUI.seq++; // a list asked for before still has it
     projUI.list = (projUI.list || []).filter((x) => x.id !== id);
-    // Its sessions show where they go at once, those under a live one too (07e's over); the hub's answer follows.
+    // Forget the base before editing these rows in place. Its sessions show where
+    // they go at once, those under a live one too (07e's over); the hub's answer follows.
+    projUI.sBase = null;
     for (const s of [...(projUI.sessions || []), ...[...projUI.over.values()].map((x) => x.base)]) {
       const to = projNext(s, id);
       if (s.project === id) { s.project = to; s.manual = false; }

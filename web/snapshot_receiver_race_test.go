@@ -37,6 +37,8 @@ import (
 //     GET, an event the page dropped or a local edit left the page; a stream
 //     opened anew starts from its whole event, one that vouched from that view.
 //  13. A row the page changes ahead of the Hub is the Hub's again with its next event.
+//  14. Sidebar deltas reconstruct the server list on its exact base. A gap
+//     reloads it whole, and a project 304 still follows pending talk times.
 func TestSnapshotReceiverRaceRegressions(t *testing.T) {
 	t.Parallel()
 
@@ -296,6 +298,7 @@ function makeHarness(label, src) {
     "    setBooted: (v) => { booted = !!v; cachePreAuth = false; },",
     "    setView: (v) => { view = v; },",
     "    loadHubs, loadExternal, loadHistory, getExt: () => ext, getHist: () => hist,",
+    "    loadSessions, projUI, projSessionChanged,",
     "  };",
     "})();",
   ].join("\n");
@@ -935,6 +938,81 @@ async function runSuite(label, src) {
     answers.at(-1).resolve(makeResponse({ stream: "h-b", revision: 2, sessions: [row("e")] }, { etag: '"hb-2"' }));
     await p6;
     assert.deepEqual([ids(), H.T.apiEtags.has("history")], [[], false], label + " [10]: begun before sign-out, it lands nowhere");
+  }
+
+  // ─── 14. Session list deltas use the network base, including rows the sidebar filters out.
+  {
+    const H = makeHarness(label + "#14", src), T = H.T;
+    T.setBooted(true);
+    const row = id => ({ id, session: id, title: id, kind: "claude" });
+    const response = (body, tag) => makeResponse({ stream: "s", ...body }, { etag: '"' + tag + '"' });
+    const replies = [];
+    H.setFetch(() => Promise.resolve(replies.shift()));
+    replies.push(response({ revision: 1, sessions: [row("a"), row("b"), row("c")] }, "a"));
+    await T.loadHistory();
+    const [a, , c] = T.getHist();
+    replies.push(response({ base: 1, revision: 2, patch: { sessions: [[2,1], row("d"), [0,1]] } }, "b"));
+    await T.loadHistory();
+    assert.equal(H.fetchCalls.at(-1).headers["X-Calico-Session-Delta"], "1");
+    assert.deepEqual(Array.from(T.getHist(), x => x.id), ["c", "d", "a"]);
+    assert.ok(T.getHist()[0] === c && T.getHist()[2] === a, "move and reuse untouched rows");
+    assert.equal(T.apiEtags.get("history"), '"b"');
+
+    const stale = makeDeferred();
+    replies.push(stale.promise, makeResponse(null, { status: 304 }));
+    const earlier = T.loadHistory({ force: true });
+    await T.loadHistory({ force: true });
+    stale.resolve(response({ stream: "old", revision: 1, sessions: [row("x")] }, "old"));
+    await earlier;
+    assert.equal(T.getHist()[0], c, "a later revalidation also supersedes an older response");
+
+    // An impossible run is never partially applied. The retry asks for the full snapshot.
+    replies.push(response({ base: 2, revision: 3, patch: { sessions: [row("x"), [2,2]] } }, "bad"), response({ stream: "new", revision: 1, sessions: [row("e")] }, "ok"));
+    await T.loadHistory();
+    assert.equal(H.fetchCalls.at(-2).headers["If-None-Match"], '"b"');
+    assert.equal(H.fetchCalls.at(-1).headers["If-None-Match"], undefined);
+    assert.deepEqual([T.getHist()[0].id, T.apiEtags.get("history")], ["e", '"ok"']);
+
+    const side = "/api/super/project-sessions?sidebar=1";
+    replies.push(response({ revision: 1, sessions: [{ ...row("worker"), worker: true }, row("a"), { ...row("b"), project: "old" }], archived: [], roots: [], pending: true }, "p"));
+    await T.loadSessions();
+    assert.equal(H.fetchCalls.at(-1).url, side);
+    const original = T.projUI.sessions;
+    assert.equal(original.length, 2);
+    replies.push(makeResponse(null, { status: 304 }));
+    await H.advanceTimers(3000);
+    assert.equal(H.fetchCalls.at(-1).headers["If-None-Match"], '"p"');
+    assert.equal(T.projUI.sessions, original, "304 keeps the existing projected list");
+    replies.push(response({ base: 1, revision: 2, patch: { sessions: [[2,1]], archived: [{ ...row("a"), archived: true }], pending: false } }, "q"));
+    await H.advanceTimers(3000);
+    assert.equal(T.projUI.sessions[0], original[1], "pending poll continued and copied from before worker filtering");
+    assert.equal(T.projUI.archived[0].id, "a");
+    const n = H.fetchCalls.length;
+    await H.advanceTimers(3000);
+    assert.equal(H.fetchCalls.length, n, "talk times are complete");
+
+    T.projSessionChanged(original[1], "new");
+    assert.equal(T.projUI.sessions[0].project, "new");
+    replies.push(makeResponse(null, { status: 304 }));
+    await T.loadSessions();
+    assert.equal(T.projUI.sessions[0].project, "old", "304 reconciles a local move undone in another tab");
+    T.projUI.list = [];
+    replies.push(makeResponse(null, { status: 304 }), makeResponse({ projects: [{ id: "old" }] }));
+    await T.loadSessions();
+    await H.flushMicrotasks();
+    assert.equal(H.fetchCalls.at(-1).url, "/api/super/projects", "missing projects still reload when sessions are unchanged");
+    assert.equal(T.projUI.list[0].id, "old");
+
+    replies.push(makeResponse(null, { status: 304 }), makeResponse({ sessions: [row("b")], recorded: [row("past")] }));
+    const opening = T.loadSessions();
+    H.getEl("#projects-body").querySelector = () => null; // The projects index has no activity tab.
+    T.setView("projects");
+    await opening;
+    assert.equal(T.projUI.sErr, "");
+    assert.equal(H.fetchCalls.at(-1).url, "/api/super/project-sessions");
+    assert.equal(T.projUI.recorded[0].id, "past", "route entry during a 304 still fetches activity");
+    T.showLogin();
+    assert.ok(!T.projUI.sBase && !T.apiEtags.has("sidebar"));
   }
 
   // ─── 11. A linked Hub away or failing keeps its rows read-only; linked again elsewhere, all of it goes

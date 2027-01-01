@@ -53,6 +53,40 @@
     scope.revision = fact.revision;
     if (fact.ok !== false) scope.trusted = fact;
   }
+  // A sidebar patch names the request's exact base. Each changed array is its
+  // new order: whole rows and [start, count] runs of unchanged rows. Never
+  // patch what the page is showing (live overlays, local moves, linked Hubs).
+  function applyListDelta(kind, base, d) {
+    if (!isVersionedSessions(base) || !isVersionedSessions(d) || d.stream !== base.stream || d.base !== base.revision
+      || d.revision !== d.base + 1 || !d.patch || typeof d.patch !== "object" || Array.isArray(d.patch)) return null;
+    const next = { ...base, revision: d.revision };
+    for (const [field, value] of Object.entries(d.patch)) {
+      if (!Object.hasOwn(base, field) || field === "stream" || field === "revision") return null;
+      const old = base[field];
+      if (!Array.isArray(old)) {
+        next[field] = value;
+        continue;
+      }
+      if (!Array.isArray(value)) return null;
+      const rows = [], used = new Uint8Array(old.length);
+      for (const part of value) {
+        if (!Array.isArray(part)) {
+          if (!part || typeof part !== "object" || (kind !== "sidebar" && !isSessionId(part.id))) return null;
+          rows.push(part);
+          continue;
+        }
+        const [start, count] = part;
+        if (part.length !== 2 || !Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1 || start + count > old.length) return null;
+        for (let i = start; i < start + count; i++) {
+          if (used[i]) return null;
+          used[i] = 1;
+          rows.push(old[i]);
+        }
+      }
+      next[field] = rows;
+    }
+    return next;
+  }
   // This Hub's ext or hist from its GET: lands with its version and ETag, or not at all (failed, a row of no id).
   function receiveSessionList(field, d) {
     const kind = field === "ext" ? "external" : "history", scope = localSessions[field];

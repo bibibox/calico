@@ -33,9 +33,9 @@ import (
 func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, manual map[sessionKey]string, rows, stored []projectSessionRow,
 	talk map[sessionKey]time.Time, archived map[sessionKey]bool) []projectSessionRow {
 	recorded := []projectSessionRow{}
-	old := make(map[sessionKey]projectSessionRow, len(stored))
-	for _, r := range stored {
-		old[r.key()] = r
+	old := make(map[sessionKey]*projectSessionRow, len(stored))
+	for i := range stored {
+		old[stored[i].key()] = &stored[i]
 	}
 	listed := map[sessionKey]bool{}
 	var changed, talked []projectSessionRow
@@ -46,13 +46,13 @@ func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, 
 		}
 		k := r.key()
 		listed[k] = true
-		o, ok := old[k]
-		if !r.Talked && o.Talked {
+		o := old[k]
+		if !r.Talked && o != nil && o.Talked {
 			r.Updated, r.Talked = o.Updated, true
 		}
 		w := *r
 		w.Status, w.PaneID, w.talk, w.Archived = "", "", 0, false
-		if !ok || o != w {
+		if o == nil || *o != w {
 			changed = append(changed, w)
 		}
 	}
@@ -62,9 +62,12 @@ func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, 
 	}
 	for _, r := range stored {
 		k := r.key()
+		if listed[k] {
+			continue
+		}
 		if t, ok := talk[k]; ok {
 			u := t.UTC().Format(time.RFC3339)
-			if !listed[k] && (u != r.Updated || !r.Talked) {
+			if u != r.Updated || !r.Talked {
 				talked = append(talked, projectSessionRow{SessionRef: r.SessionRef, Updated: u})
 			}
 			r.Updated, r.Talked, r.talk = u, true, t.UnixMilli()
@@ -77,7 +80,7 @@ func (s *Server) recordProjectActivity(seen time.Time, roots []projectRootInfo, 
 		if r.Project, r.Manual = p, moved; !moved && linked[[3]string{r.Machine, r.bound, r.Automatic}] {
 			r.Project = r.Automatic
 		}
-		if r.Project != "" && !listed[k] && !archived[k] {
+		if r.Project != "" && !archived[k] {
 			recorded = append(recorded, r)
 		}
 	}
@@ -102,8 +105,16 @@ func sortProjectRows(rows []projectSessionRow) {
 // loadProjectActivity reads every recorded personal session, newest first,
 // each by its record.
 func loadProjectActivity(db *sql.DB) ([]projectSessionRow, error) {
-	rows, err := db.Query(`SELECT s.kind, s.machine, s.native, a.title, a.cwd, a.updated, a.project, a.automatic, a.manual, a.branch, a.bound, a.talked
-		FROM project_activity_sessions a JOIN sessions s ON s.id = a.sid WHERE a.worker = 0 ORDER BY a.updated DESC, s.kind, s.machine, s.native`)
+	return queryProjectActivity(db, false)
+}
+
+func queryProjectActivity(db *sql.DB, sidebar bool) ([]projectSessionRow, error) {
+	query := `SELECT s.kind, s.machine, s.native, a.title, a.cwd, a.updated, a.project, a.automatic, a.manual, a.branch, a.bound, a.talked
+		FROM project_activity_sessions a JOIN sessions s ON s.id = a.sid WHERE a.worker = 0`
+	if !sidebar { // Only the timeline needs stored order. The sidebar looks up rows by key.
+		query += ` ORDER BY a.updated DESC, s.kind, s.machine, s.native`
+	}
+	rows, err := db.Query(query)
 	if err != nil {
 		return nil, err
 	}

@@ -1001,6 +1001,59 @@ const hrefIds = (html) => Array.from(String(html || "").matchAll(/href="#\/[pxh]
   assert.equal(getEl("#recent-group").hidden, true);
 }
 
+// A pane's state frame keeps the other rows and the collapsed history summary. A new live
+// conversation takes its own row back out of history, and returning it restores the hidden dot.
+{
+  const { T, getEl } = buildEnv(true);
+  const tree = getEl("#proj-side-tree");
+  getEl("#live-group").hidden = getEl("#recent-group").hidden = true;
+  T.setSup({ entries: [], workers: [] });
+  T.setExtLanded();
+  let reads = 0;
+  const pane = (id, status = "working") => ({ pane_id: id, name: id, kind: "claude", is_agent: true, status, session: id, created_at: ts(1) });
+  const frame = (...agents) => {
+    T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    T.renderSessions();
+  };
+  T.setHist([{ id: "ended", kind: "claude", session: "c", ended: ts(9), get name() { reads++; return "ended"; } }]);
+  Object.assign(T.projUI, { list: [], sessions: [
+    { kind: "claude", session: "a", status: "work" },
+    { kind: "claude", session: "b", status: "work" },
+    { kind: "claude", session: "c", sid: "canonical", get status() { reads++; return "error"; } },
+  ] });
+  frame(pane("a"), pane("b"));
+  assert.ok(reads && tree.querySelector(".ps-main .error") && tree.innerHTML.includes("下班喵 1 "));
+  reads = 0;
+  frame(pane("a", "waiting"), pane("b"));
+  assert.ok(tree.querySelector(".waiting") && tree.querySelector(".ps-main .error"));
+  assert.equal(reads, 0, "no history selection or hidden row scan on status alone");
+  const term = { id: "outside", kind: "claude", session: "b", live: true, duty: "on", status: "working" };
+  T.setExt([term]);
+  frame(pane("a"));
+  reads = 0;
+  T.setExt([{ ...term, title: "Renamed outside" }]);
+  T.renderSessions();
+  assert.ok(!reads && tree.innerHTML.includes("Renamed outside"), "a new outside title also keeps history");
+  T.setExt([]);
+  frame(pane("a"), pane("b"), pane("c"));
+  assert.equal(tree.querySelectorAll(".ps-kid").length, 3);
+  assert.ok(!tree.querySelector(".ps-offt") && !tree.querySelector(".ps-main .error"));
+  frame(pane("a"), pane("b"));
+  assert.ok(tree.querySelector(".ps-main .error") && tree.innerHTML.includes("下班喵 1 "));
+  tree.fire("click", { target: tree.querySelector(".ps-offt") });
+  assert.ok(tree.querySelector(".entry .error") && !tree.querySelector(".ps-main .error"), "expanding reads the actual history row");
+  tree.fire("click", { target: tree.querySelector(".ps-offt") });
+  T.setHist([{ id: "alias", kind: "claude", session: "other", sid: "old", ended: ts(9) }]);
+  T.renderSessions();
+  assert.ok(tree.innerHTML.includes("下班喵 2 "));
+  T.noteSidAliases([{ sid: "canonical", sid_aliases: ["old"] }]);
+  T.renderSessions();
+  assert.ok(tree.innerHTML.includes("下班喵 1 "), "a new alias merges the ended row without changing either list");
+  T.projUI.sessions = T.projUI.sessions.slice(0, 2);
+  tree.fire("click", { target: tree.querySelector(".ps-offt") });
+  assert.ok(!tree.querySelector(".ps-offt"), "a locally archived row cannot return through the previous history projection");
+}
+
 // One conversation, one row under one key (its sid on its Hub), whichever lists bring it in: its pane, else its outside
 // row, else its newest ended record; another Hub's same sid is its own. A pane moving on (/new) is another row and what
 // it left ends; resumed in another pane it is the same row. A Hub whose state fails, or a linked one away, sends

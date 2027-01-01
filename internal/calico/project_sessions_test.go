@@ -227,4 +227,29 @@ func TestProjectSidebarSessions(t *testing.T) {
 	if tag == fullTag || !reflect.DeepEqual(side.Sessions, full.Sessions) || len(full.Recorded) != 1 || full.Recorded[0].Session != old.Session {
 		t.Fatalf("full project list: %+v", full)
 	}
+
+	// Only versioned sidebar readers share a base. A cancelled directory
+	// probe must not get ahead of a concurrent, still complete answer.
+	req.Header.Set(sessionsHeader, "1")
+	req.Header.Del("If-None-Match")
+	rec = httptest.NewRecorder()
+	h.srv.superProjectSessions(rec, req)
+	version := jsonObject(t, rec.Body.Bytes())
+	if version["recorded"] != nil || version["revision"] != float64(1) || version["stream"] == nil || !variesBySessions(rec.Result()) {
+		t.Fatalf("versioned sidebar: %s", rec.Body)
+	}
+	held := h.srv.projectVersion.held
+	ctx, cancel := context.WithCancel(req.Context())
+	cancel()
+	h.srv.superProjectSessions(httptest.NewRecorder(), req.WithContext(ctx))
+	if h.srv.projectVersion.held != held {
+		t.Fatal("cancelled request published a sidebar snapshot")
+	}
+	req.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	req.Header.Set(listDeltaHeader, "1")
+	rec = httptest.NewRecorder()
+	h.srv.superProjectSessions(rec, req)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+		t.Fatalf("unchanged versioned sidebar: %d %s", rec.Code, rec.Body)
+	}
 }

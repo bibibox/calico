@@ -7,7 +7,7 @@
     grouped: store.get("projSideMode", "project") !== "status",
     open: Array.isArray(projSideIds) ? new Set(projSideIds.map(String)) : null,
     off: new Set(), folded: new Set(), limits: new Map(), scope: null, scoped: new Map(),
-    pend: null, cur: "", pins: [], pinFrom: new Map(), extras: [], counts: {},
+    pend: null, cur: "", pins: [], pinFrom: new Map(), extras: [], ended: [], counts: {}, entries: new Map(),
     pop: $("#proj-side-menu"), menu: null, shut: null,
   };
   const projSideHash = (id) => "#/projects/" + encodeURIComponent(id);
@@ -23,27 +23,30 @@
 
   // Rows not represented in this Hub's project index (linked Hubs, new
   // unbound panes) retain their original route, never a local session action.
-  function projSideExtras({ visibleAgents, visibleExt, visibleHist }) {
-    const rows = [];
-    const add = (o, route, title, st, duty, t) => {
-      if (!o.hub && projRowOf(o)) return;
-      const sideHref = "#/" + route + "/" + encodeURIComponent(o.pane_id || o.id);
-      // While the index loads, a local row already has its pin identity but still opens by route.
-      const pinKey = !o.hub && o.session ? projSessKey(o) : "";
-      rows.push({ source: o, title, sideHref, pinKey, status: PROJ_LIVE_ST[st] || "read", phase: projWorkPhase(st), sideDuty: duty, sideTime: t });
-    };
-    for (const a of visibleAgents) {
-      if (a.is_agent && !isCalicoOwned(a)) add(a, "p", cleanLabel(a.label) || cleanLabel(a.topic), effectiveAgentStatus(a), !isOffDuty(a), offPaneMs(a));
-    }
-    for (const e of visibleExt) add(e, "x", e.title, e.live && e.status, extOnDuty(e), offExtMs(e));
-    for (const h of visibleHist) add(h, "h", h.title || h.name, "", false, toValidTs(h.ended));
-    return rows;
+  function projSideExtra(o, route, title, st, duty, t) {
+    const sideHref = "#/" + route + "/" + encodeURIComponent(o.pane_id || o.id);
+    // While the index loads, a local row already has its pin identity but still opens by route.
+    const pinKey = !o.hub && o.session ? projSessKey(o) : "";
+    return { source: o, title, sideHref, pinKey, status: PROJ_LIVE_ST[st] || "read", phase: projWorkPhase(st), sideDuty: duty, sideTime: t };
   }
-
-  function projSideSyncSource(f, draw = true) {
-    const extras = projSideExtras(f), pins = state.session_pins || [];
+  function projSideSyncSource({ visibleAgents, visibleExt, visibleHist }, draw = true) {
+    const extras = [], pins = state.session_pins || [];
+    for (const a of visibleAgents) {
+      if (!a.is_agent || isCalicoOwned(a) || (!a.hub && projRowOf(a))) continue;
+      extras.push(projSideExtra(a, "p", cleanLabel(a.label) || cleanLabel(a.topic), effectiveAgentStatus(a), !isOffDuty(a), offPaneMs(a)));
+    }
+    for (const e of visibleExt) if (e.hub || !projRowOf(e)) extras.push(projSideExtra(e, "x", e.title, e.live && e.status, extOnDuty(e), offExtMs(e)));
+    // Keep just the ended rows missing at the time of the projection. Removing an indexed row
+    // locally (archive) must not immediately bring it back via an earlier history response.
+    const prev = projSide.ended;
+    if (visibleHist !== projSide.histSource || projUI.idx !== projSide.histIndex) {
+      const ended = visibleHist.filter((h) => h.hub || !projRowOf(h));
+      if (prev.length !== ended.length || prev.some((h, i) => h !== ended[i])) projSide.ended = ended;
+      projSide.histSource = visibleHist;
+      projSide.histIndex = projUI.idx;
+    }
     const sig = JSON.stringify([pins, extras.map((s) => [s.sideHref, s.pinKey, s.status, s.phase, s.title, s.sideDuty, s.sideTime, s.source.sent_at, s.source.off_at])]);
-    if (projSide.extraSig === sig) return;
+    if (projSide.extraSig === sig && projSide.ended === prev) return;
     projSide.extraSig = sig;
     projSide.extras = extras;
     projSide.pins = pins;
@@ -55,10 +58,19 @@
     const grouped = projSide.grouped && projSide.scope === null, focused = !!(st.q.trim() || st.f);
     const names = new Map((projUI.list || []).map((p) => [p.id, p.name]));
     const words = st.q.trim().toLowerCase().split(/\s+/).filter(Boolean), ms = words.length && projMachines();
-    const m = new Map(), pins = [], D = projDuty;
+    const m = new Map(), D = projDuty;
+    let pins = [];
     const pinOrder = new Map(projSide.pins.map((p, i) => [p.join("\n"), i]));
     const counts = Object.fromEntries(PROJ_SIDE_STS.map((f) => [f, 0]));
-    const include = (s, archived) => {
+    // With history closed, rows outside 07e's live overlay contribute only counts and hidden dots.
+    // Keep that summary for this index. A row that leaves the overlay is still projected by index;
+    // a new one invalidates the summary before it can be counted twice.
+    const compact = D.ready && !focused && !projSide.off.size && projUI.idx && projUI.indexed === projUI.sessions;
+    let saved = compact && projSide.history;
+    if (saved && (saved.idx !== projUI.idx || saved.scope !== projSide.scope || saved.grouped !== grouped ||
+        saved.pins !== projSide.pins || saved.ended !== projSide.ended || [...projUI.over.keys()].some((i) => !saved.live.has(i)))) saved = null;
+    const hidden = new Map(), ended = [];
+    const include = (s, archived, collapsed = false) => {
       const k = projSideKey(s);
       const rank = pinOrder.get(s.pinKey || k);
       if (!archived && rank !== undefined) { pins[rank] ??= s; return; }
@@ -84,14 +96,43 @@
         if (st.f && st.f !== (live ? "on" : "off") && st.f !== s.status) return;
       }
       const key = grouped ? id : "";
+      if (collapsed) {
+        if (!hidden.has(key)) hidden.set(key, { n: 0, states: new Set() });
+        const h = hidden.get(key);
+        h.n++;
+        h.states.add(s.phase || s.status);
+        return;
+      }
       if (!m.has(key)) m.set(key, { on: [], off: [], x: new Map() });
       const g = m.get(key);
       if (live) { g.on.push(s); if (o) g.x.set(s, o); }
       else g.off.push(s);
     };
-    for (const s of projUI.sessions || []) include(s, false);
+    if (!saved) {
+      const rows = projUI.sessions || [];
+      for (let i = 0; i < rows.length; i++) if (!compact || !projUI.over.has(i)) include(rows[i], false, compact);
+      for (const s of projUI.archived) include(s, true);
+      for (const h of projSide.ended) {
+        if (!h.hub && projRowOf(h)) continue;
+        const s = projSideExtra(h, "h", h.title || h.name, "", false, toValidTs(h.ended));
+        // A provisional pin yields to its live row. Otherwise an ended row belongs to history.
+        if (compact && !pinOrder.has(s.pinKey)) include(s, false, true);
+        else ended.push(s);
+      }
+      if (compact) {
+        saved = { idx: projUI.idx, live: new Set(projUI.over.keys()), grouped, scope: projSide.scope,
+          pins: projSide.pins, rows: pins.slice(), ended: projSide.ended, pending: ended, counts: { ...counts }, hidden };
+      }
+    }
+    projSide.history = saved;
+    if (saved) {
+      Object.assign(counts, saved.counts);
+      pins = saved.rows.slice();
+      for (const [id, h] of saved.hidden) m.set(id, { on: [], off: [], x: new Map(), hidden: h });
+      for (const i of saved.live) include(projUI.sessions[i], false);
+    }
     for (const s of projSide.extras) if (s.source.hub || !projRowOf(s.source)) include(s, false);
-    for (const s of projUI.archived) include(s, true);
+    for (const s of saved ? saved.pending : ended) include(s, false);
     projSide.counts = counts;
     return { m, pins: pins.filter(Boolean), grouped, focused, counts };
   }
@@ -130,30 +171,53 @@
     const time = tag && s.project ? `<span class="ps-project">${esc(projSideName(s.project))}</span>`
       : pinned ? "" : live ? projSideSortWhen(live) : projSideWhen(o);
     const detail = s.status === "error" && live?.pane_id && effectiveAgentLastError(live);
+    const clock = duty ? dutyButtonHTML(duty, title) : "", glyph = engineGlyph(kind);
+    const bell = !s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "";
+    const pin = pinned ? tx("side.unpin", "移出加班喵") : tx("side.pin", "加入加班喵"), more = tx("projects.more", "更多操作");
+    const tools = !!s.session && !s.sideHref;
+    // The title can change alone. Compare everything else the row displays, including the
+    // clock, relative date, error and reminder, which can change without a new project row.
+    const key = "k" + k, prev = projSide.entries.get(key);
+    const fields = [here, pinned, kind, glyph, time, detail, clock, bell, s.status, status, st, tools, s.archived, pin, more];
+    const same = prev && fields.every((v, i) => prev.fields[i] === v);
+    if (same && prev.title === title) {
+      projSide.nextEntries.set(key, prev);
+      return prev.row;
+    }
     const name = `<span class="ps-name" title="${esc(title)}">${esc(projSideCut(title))}`
       + (detail ? `<small title="${esc(detail)}">${esc(detail)}</small>` : "") + "</span>";
     const kid = `<button type="button" class="ps-kid${s.status === "done" ? " is-unread" : ""}${here ? " is-current" : ""}" ${projSideAct("k", k)}${here ? ' aria-current="page"' : ""}>`
       + (here ? '<span class="ps-selection" aria-hidden="true"></span>' : "")
-      + `<span class="ps-glyph" data-kind="${esc(kind)}">${engineGlyph(kind)}</span>${name}`
-      + (!s.sideHref && typeof remindBellHTML === "function" ? remindBellHTML(s) : "") + time
+      + `<span class="ps-glyph" data-kind="${esc(kind)}">${glyph}</span>${name}${bell}${time}`
       + `<span class="ps-st">${duty ? "" : projDotHTML(status, ` role="img" aria-label="${st}" title="${st}"`, true)}</span></button>`;
-    const body = duty ? `<div class="ps-duty">${kid}${dutyButtonHTML(duty, title)}</div>` : kid;
+    const body = duty ? `<div class="ps-duty">${kid}${clock}</div>` : kid;
     const tool = (act, cls, text, icon, attrs = "") => `<button type="button" class="square ${cls}" ${projSideAct(act, k)} title="${esc(text)}" aria-label="${esc(text + " · " + title)}"${attrs}>${icon}</button>`;
-    const pin = pinned ? tx("side.unpin", "移出加班喵") : tx("side.pin", "加入加班喵");
-    const actions = !s.session || s.sideHref ? "" : (s.archived ? "" : tool("pin", "ps-pin", pin, ICON_TOPIC_PIN, ` aria-pressed="${pinned}"`))
-      + tool("c", "more", tx("projects.more", "更多操作"), PROJ_MORE_SVG, ' aria-haspopup="menu" aria-expanded="false"');
-    return ["k" + k, `<div class="entry">${body}${actions}</div>`];
+    const actions = !tools ? "" : (s.archived ? "" : tool("pin", "ps-pin", pin, ICON_TOPIC_PIN, ` aria-pressed="${pinned}"`))
+      + tool("c", "more", more, PROJ_MORE_SVG, ' aria-haspopup="menu" aria-expanded="false"');
+    const row = [key, `<div class="entry">${body}${actions}</div>`];
+    projSide.nextEntries?.set(key, { fields, row, title, rename: same && !clock });
+    return row;
   }
 
   // A live frame may replace an entry, but should never measure the list.
   // Keep the outgoing mark only for the actual working → done → read edges.
   function projSidePatch(box, rows, motion) {
-    const nodes = motion && box?._keyedMap;
+    const nodes = box?._keyedMap;
     if (!nodes?.size) return projPatch(box, rows);
     const changed = [];
     for (const [key, html] of rows) {
       const node = nodes.get(key);
-      if (node && node._sideSig !== html) changed.push([key, node]);
+      if (!node || node._sideSig === html) continue;
+      const entry = projSide.nextEntries.get(key);
+      const name = entry?.rename && projSide.entries.get(key)?.row[1] === node._sideSig && node.querySelector(".ps-name");
+      if (name?.firstChild) {
+        // Replacing even a text child invalidates the group's :has() selectors. Retain the
+        // text node, any error beside it, and the buttons (including an open menu's anchor).
+        name.firstChild.nodeValue = projSideCut(entry.title);
+        name.setAttribute("title", entry.title);
+        for (const b of node.querySelectorAll(".square")) b.setAttribute("aria-label", b.getAttribute("title") + " · " + entry.title);
+        node._sideSig = html;
+      } else if (motion) changed.push([key, node]);
     }
     projPatch(box, rows);
     for (const [key, old] of changed) {
@@ -189,7 +253,7 @@
   // matches immediately, even in a project with no live sessions.
   function projSideKids(id, g, open, focused, on) {
     const rows = [], visible = new Set(), tag = !id && projSide.scope === null;
-    const history = !focused && g.off.length > 0;
+    const n = g.off.length + (g.hidden?.n || 0), history = !focused && n > 0;
     const historyId = id || projSide.scope || "";
     const expanded = projSide.off.has(historyId);
     const push = (s) => {
@@ -207,7 +271,7 @@
       };
       if (projDuty.ready) g.on.sort((a, b) => compareLiveSession(g.x.get(a), g.x.get(b)));
       let rest = draw(g.on, projDuty.ready ? Infinity : page);
-      if (history) rows.push(["_d", `<button type="button" class="ps-all ps-offt" ${projSideAct("d", historyId)} aria-expanded="${expanded}">${DUTY_MOON}${esc(tx("side.recent", "下班喵"))} ${g.off.length} ${PROJ_CHEV_SVG}</button>`]);
+      if (history) rows.push(["_d", `<button type="button" class="ps-all ps-offt" ${projSideAct("d", historyId)} aria-expanded="${expanded}">${DUTY_MOON}${esc(tx("side.recent", "下班喵"))} ${n} ${PROJ_CHEV_SVG}</button>`]);
       // A collapsed history needs its count and status only, never its order.
       if (g.off.length && (!history || expanded)) {
         const ended = projDuty.ready && getHistIndex().bySid;
@@ -233,7 +297,7 @@
     const here = id === at;
     const label = open ? tx("projects.sideCollapse", "收起{name}", { name }) : tx("projects.sideExpand", "展开{name}", { name });
     const hid = [...g.on, ...g.off].filter((s) => !vis.has(s));
-    const sig = ["error", "confirm", "done", "work", "retrying", "waiting"].find((st) => hid.some((s) => (s.phase || s.status) === st));
+    const sig = ["error", "confirm", "done", "work", "retrying", "waiting"].find((st) => g.hidden?.states.has(st) || hid.some((s) => (s.phase || s.status) === st));
     const sl = sig && esc(projStatusLabel(sig));
     return `<div class="ps-row${here ? " is-current" : ""}"><a class="ps-main" href="${esc(projSideHash(id))}" ${projSideAct("m", id)}${here ? ' aria-current="page"' : ""}>`
       + `${ico}<span class="ps-name" title="${esc(name)}">${esc(name)}</span>`
@@ -291,6 +355,8 @@
   function projSideTreeDraw(tree, cur, motion) {
     const st = projSideState(), data = projSideGroups(st), { m, grouped, focused } = data;
     const matches = projSideMatches(cur), on = (s) => s.sideHref ? location.hash === s.sideHref : matches(s);
+    // Keep just the mounted rows, including pins. Closing a large group releases its HTML.
+    projSide.nextEntries = new Map();
     projSideHeader(st, data, on, motion);
     const rows = [], kids = [], list = projUI.list || [], at = view === "projects" ? projUI.at : "";
     const add = (id, name, ico) => {
@@ -301,7 +367,7 @@
       if (id) rows.push(["r" + id, projSideRowHTML(id, name, ico, g, at, shown.visible, open)]);
       if (!open) return;
       rows.push(["g" + id, `<div class="ps-kids${id ? "" : " ps-flat"}" role="group" aria-label="${esc(name)}"></div>`]);
-      kids.push(shown.rows);
+      kids.push(["g" + id, shown.rows]);
     };
     if (!projUI.list || !projUI.sessions) rows.push(["_n", projSideNote(projUI.err || projUI.sErr, "")]);
     if (grouped) {
@@ -315,14 +381,15 @@
         : `<p class="ps-note">${note}</p>`]);
     }
     projPatch(tree, rows);
-    const boxes = tree.querySelectorAll(".ps-kids");
-    kids.forEach((k, i) => projSidePatch(boxes[i], k, motion));
+    for (const [key, children] of kids) projSidePatch(tree._keyedMap?.get(key), children, motion);
+    projSide.entries = projSide.nextEntries;
     projSideShells();
   }
   // The terminals show once there are any, under the whole list alone: not in a project, nor with a search or a filter.
   function projSideShells() {
     const st = projSideState(), shells = $("#shell-group");
-    if (shells) shells.hidden = !state.shells?.length || !!projSide.scope || !!(st.q.trim() || st.f);
+    const hide = !state.shells?.length || !!projSide.scope || !!(st.q.trim() || st.f);
+    if (shells && shells.hidden !== hide) shells.hidden = hide;
   }
 
   function projSideScope(id) {
@@ -459,6 +526,7 @@
     }
   }
   function projSidePaint() {
+    projSide.history = null;
     projSideDraw();
     projSidePend();
   }
@@ -598,6 +666,9 @@
     projSide.folded.clear();
     projSide.limits.clear();
     projSide.extras = [];
+    projSide.ended = [];
+    projSide.history = projSide.histSource = projSide.histIndex = null;
+    projSide.entries.clear();
     projSide.pins = [];
     projSide.pinFrom.clear();
     $(".side-full")?.querySelectorAll(".ps-flight").forEach((e) => e.remove());

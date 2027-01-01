@@ -3,6 +3,8 @@ package calico
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -41,11 +43,21 @@ func recordProjectLaunch(db *sql.DB, sid, name, pane, kind, machine, cwd, title,
 	})
 }
 
-// loadProjectLaunches reads every launch, its session by its record; a
-// project since deleted reads "".
-func loadProjectLaunches(db *sql.DB) ([]projectLaunch, error) {
-	rows, err := db.Query(`SELECT coalesce(l.sid, ''), l.kind, l.machine, l.cwd, coalesce(p.id, ''), l.manual, coalesce(s.native, ''), l.created_at
-		FROM project_launches l LEFT JOIN projects p ON p.id = l.project LEFT JOIN sessions s ON s.id = l.sid`)
+// loadProjectLaunches reads launches in insertion order, restricted to sids
+// when given. A project since deleted reads "".
+func loadProjectLaunches(db *sql.DB, sids ...string) ([]projectLaunch, error) {
+	query := `SELECT coalesce(l.sid, ''), l.kind, l.machine, l.cwd, coalesce(p.id, ''), l.manual, coalesce(s.native, ''), l.created_at
+		FROM project_launches l LEFT JOIN projects p ON p.id = l.project LEFT JOIN sessions s ON s.id = l.sid`
+	var args []any
+	if len(sids) > 0 {
+		raw, err := json.Marshal(sids)
+		if err != nil {
+			return nil, err
+		}
+		query += ` WHERE l.sid IN (SELECT value FROM json_each(?))`
+		args = append(args, string(raw))
+	}
+	rows, err := db.Query(query+` ORDER BY l.rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -68,15 +80,18 @@ func loadProjectLaunches(db *sql.DB) ([]projectLaunch, error) {
 // pane's agent if at all, for each launch whose live pane has none yet.
 // Listing binds nothing.
 func (s *Server) withProjectLaunches(panes []AgentView, cands []projectCandidate) ([]projectCandidate, error) {
-	launches, err := loadProjectLaunches(s.sup.db)
-	if err != nil || len(launches) == 0 {
-		return cands, err
-	}
 	live := map[string]AgentView{}
 	for _, a := range panes {
 		if a.IsAgent && a.SID != "" {
 			live[a.SID] = a
 		}
+	}
+	if len(live) == 0 {
+		return cands, nil
+	}
+	launches, err := loadProjectLaunches(s.sup.db, slices.Collect(maps.Keys(live))...)
+	if err != nil || len(launches) == 0 {
+		return cands, err
 	}
 	at := map[sessionKey]int{}
 	for i, c := range cands {
@@ -84,9 +99,8 @@ func (s *Server) withProjectLaunches(panes []AgentView, cands []projectCandidate
 	}
 	n := len(cands)
 	for _, l := range launches {
-		a, ok := live[l.sid]
+		a := live[l.sid]
 		switch {
-		case !ok:
 		case l.session != "":
 			if i, found := at[newSessionKey(l.kind, l.session, l.machine)]; found {
 				cands[i].pane = a.PaneID

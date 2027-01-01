@@ -44,7 +44,10 @@ const dom = (() => {
   const enc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dec = (v) => v.replace(/&(amp|lt|gt|quot|#39);/g, (m, n) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[n]));
   const data = (k) => "data-" + String(k).replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
-  class Text { constructor(raw) { this.raw = raw; this.parentNode = null; } }
+  class Text {
+    constructor(raw) { this.raw = raw; this.parentNode = null; }
+    set nodeValue(v) { D.muts++; this.raw = enc(v); }
+  }
   const ser = (n) => (n instanceof Text ? n.raw : "<" + n.tag + [...n.attrs].map(([k, v]) => " " + k + (v === null ? "" : '="' + v + '"')).join("")
     + (n.sc ? "/>" : ">" + (VOID.has(n.tag) ? "" : n.nodes.map(ser).join("") + "</" + n.tag + ">")));
   const PART = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/y;
@@ -70,6 +73,7 @@ const dom = (() => {
     constructor(tag) { this.tag = tag; this.attrs = new Map(); this.nodes = []; this.parentNode = null; this.scrollTop = 0; this.style = {}; this.ls = {}; }
     get tagName() { return this.tag.toUpperCase(); }
     get children() { return this.nodes.filter((n) => n instanceof El); }
+    get firstChild() { return this.nodes[0] || null; }
     get firstElementChild() { return this.children[0] || null; }
     remove() { this.parentNode?.removeChild(this); }
     get nextElementSibling() { const s = this.parentNode ? this.parentNode.children : []; return s[s.indexOf(this) + 1] || null; }
@@ -353,6 +357,16 @@ assert(before === dom.muts && n3 === kidNode(S[2]), "identical repaint writes no
 S[1].status = "work"; projSidePaint();
 assert(kidNode(S[1]).innerHTML.includes("<calico-purr>") && !projDotHTML("work").includes("calico-purr"), "only the sidebar uses the waveform for a running project session");
 assert(kidNode(S[0]) === n1 && rowNode("p1") === r1 && !kidTag(S[1]).includes("is-unread"), "status patches only its row");
+const anchor = btn("c", K(1)), titleBefore = S[0].title;
+anchor.focus();
+anchor.setAttribute("aria-expanded", "true");
+S[0].title = "<new> & " + "猫".repeat(80);
+projSidePaint();
+assert(kidNode(S[0]) === n1 && n1.querySelector(".ps-name").textContent === projSideCut(S[0].title), "renaming retains the row and clips only the text");
+assert(document.activeElement === anchor && anchor.getAttribute("aria-expanded") === "true" &&
+  [anchor, btn("pin", K(1))].every(b => b.getAttribute("aria-label") === b.getAttribute("title") + " · " + S[0].title), "menu anchor and both accessible names follow a rename");
+anchor.setAttribute("aria-expanded", "false");
+S[0].title = titleBefore; projSidePaint();
 motion = true;
 const reads = dom.reads;
 kidNode(S[1]).querySelector("calico-purr").inViewport = true;

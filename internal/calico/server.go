@@ -125,8 +125,9 @@ type Server struct {
 	superCacheMu sync.Mutex
 	superCache   [2]superHTTPCacheSlot
 
-	extVersion  listVersion // the page's /api/external, versioned (sessions_sync.go)
-	histVersion listVersion // and its /api/history
+	extVersion     listVersion // the page's /api/external, versioned (sessions_sync.go)
+	histVersion    listVersion // and its /api/history
+	projectVersion listVersion // /api/super/project-sessions?sidebar=1 only
 }
 
 func (s *Server) broadcasterRunning() bool {

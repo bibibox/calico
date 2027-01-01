@@ -127,7 +127,7 @@
   .proj-dir > :is(.btn, .icon-btn) { min-height: 40px; }
   .proj-dir-add > :is(select, .pick) { flex: 1 0 100%; }
   .pa-overview { grid-template-columns: minmax(0, 1fr); row-gap: 26px; }
-  .pa-overview > div > * + * { margin-top: 22px; }
+  .pa-overview > div > :where(:not(:first-child)) { margin-top: 22px; }
   .pa-last { padding: 13px 14px; }
   .pa-last .btn, .proj-home .actions > .btn { min-height: 36px; }
   .pa-follow li > button { min-height: 44px; font-size: 13px; }

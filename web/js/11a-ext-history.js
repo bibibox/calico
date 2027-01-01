@@ -33,7 +33,7 @@
   async function refreshLocalList(field) {
     const isExt = field === "ext", login = loginSeq;
     let r;
-    try { r = await api(isExt ? "/api/external" : "/api/history", { etagKey: isExt ? "external" : "history" }); } catch { return; }
+    try { r = await api(isExt ? "/api/external" : "/api/history", { etagKey: isExt ? "external" : "history", listBase: localSessions[field].fact }); } catch { return; }
     if (login !== loginSeq) return;
     if (isExt) _lastExtOkAt = Date.now(); else _lastHistOkAt = Date.now();
     if (receiveSessionList(field, r)) return showSessionList(field);
@@ -602,51 +602,61 @@
   let sessionPick = null;
   function buildCalicoSessionFilter() {
     const agents = state?.agents || [], ids = workerIds(), p = sessionPick;
-    if (p && p.agents === agents && p.n === agents.length && p.ext === ext && p.nx === ext.length && p.hist === hist && p.nh === hist.length && p.ids === ids) return p.f;
-    const f = pickCalicoSessions(agents);
+    const sameHist = p && p.hist === hist && p.nh === hist.length && p.ids === ids;
+    const sameExt = p && p.ext === ext && p.nx === ext.length;
+    if (sameHist && sameExt && p.agents === agents && p.n === agents.length) return p.f;
+    const f = pickCalicoSessions(agents, sameHist && p.f, sameExt);
     sessionPick = { agents, n: agents.length, ext, nx: ext.length, hist, nh: hist.length, ids, f };
     return f;
   }
-  function pickCalicoSessions(agents) {
+  function pickCalicoSessions(agents, prev, sameExt) {
     // One conversation is one agent's (kind) on one Hub and machine (a pane's by its id's @ suffix, machineOfPane);
     // another agent's same id is another session.
-    const sessionKey = (s) => (s?.session ? transcriptKey({ ...s, machine: machineOfPane(s) }) : "");
+    const host = (s) => s.pane_id && !s.machine ? { ...s, machine: machineOfPane(s) } : s;
+    const sessionKey = (s) => (s?.session ? transcriptKey(host(s)) : "");
     // Every worker's conversation; Calico's panes and ended sessions join below.
-    const ownedSessions = new Set(workerIds().sessions);
-    const isCalicoHist = (h) => !!(h && (isSystemAgentName(h.name) || h.created_by || isWorkerHist(h, ownedSessions)));
+    const ids = workerIds();
+    let ownedSessions = new Set(ids.sessions);
+    const isCalicoHist = (h) => !!(h && (isSystemAgentName(h.name) || h.created_by || (ids.handles.size && isWorkerHist(h, ownedSessions))));
     const addSess = (s) => {
       const k = sessionKey(s);
       if (k) ownedSessions.add(k);
+      return k;
     };
     // A row's whole native session (session_bindings.go wholeNative): no path, a Codex one only by its full ID; else "".
     const nativeKey = (s) => {
       if (!s?.session || /[/\\]/.test(s.session)) return "";
-      const m = { ...s, machine: machineOfPane(s) }, kind = transcriptKindOf(m);
+      const m = host(s), kind = transcriptKindOf(m);
       return (kind !== "codex" && kind !== "windows-codex") || UUID_FULL_RE.test(s.session) ? transcriptKey(m) : "";
     };
     // The conversations shown so far: their sids, and their full native sessions (true where a row of no sid names one).
     const sids = new Set(), natives = new Map();
-    const picked = (s, k = nativeKey(s)) => (s.sid ? sids.has(sidOf(s)) || !!natives.get(k) : natives.has(k));
-    const pick = (s) => {
-      const k = nativeKey(s);
-      if (s.sid) sids.add(sidOf(s));
-      if (k) natives.set(k, !s.sid || !!natives.get(k));
+    const picked = (sid, k) => (sid ? sids.has(sid) || !!natives.get(k) : natives.has(k));
+    const pick = (sid, k) => {
+      if (sid) sids.add(sid);
+      if (k) natives.set(k, !sid || !!natives.get(k));
     };
-    const panes = new Map();
+    const sameKeys = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+    const panes = new Map(), paneKeys = [];
     // Of two panes listing one conversation (a resume still leaving its old pane), one not from a stale sample, else the newer run.
     const fresher = (x, y) => (!x.stale - !y.stale) || liveCreatedMs(x) - liveCreatedMs(y);
     for (const a of agents) {
       if (!a) continue;
       const system = isSystemPane(a);
-      if (system || isCalicoOwned(a)) addSess(a);
-      if (a.is_agent) pick(a);
+      const owned = system || isCalicoOwned(a) ? addSess(a) : "";
+      const sid = a.is_agent && a.sid ? sidOf(a) : "", k = a.is_agent ? nativeKey(a) : "";
+      if (a.is_agent) pick(sid, k);
+      paneKeys.push(owned, sid, k);
       if (system) continue;
-      const k = sideKey(a, "pane"), was = panes.get(k);
-      if (!was || fresher(a, was) > 0) panes.set(k, a);
+      const key = sideKey(a, "pane"), was = panes.get(key);
+      if (!was || fresher(a, was) > 0) panes.set(key, a);
     }
-    for (const h of hist) {
-      if (isCalicoHist(h)) addSess(h);
-    }
+    // A state frame replaces the panes. Only their conversations and ownership can change which
+    // outside and ended sessions list. Keep both selections when those inputs stayed the same.
+    const visibleAgents = [...panes.values()], samePanes = prev && sameKeys(paneKeys, prev.paneKeys);
+    if (samePanes && sameExt) return { ...prev, visibleAgents };
+    if (samePanes) ownedSessions = prev.ownedSessions;
+    else for (const h of hist) if (isCalicoHist(h)) addSess(h);
     const isCalicoExternal = (e) => {
       if (!e) return false;
       const k = sessionKey(e);
@@ -656,20 +666,26 @@
       return false;
     };
     // An outside row of a conversation a pane runs is that pane (/api/external, polled apart, may list it from before).
-    const visibleExt = [];
+    const visibleExt = [], extKeys = [];
     for (const e of ext) {
-      if (!e?.id || e.archived || isCalicoExternal(e) || picked(e)) continue;
+      if (!e?.id || e.archived || isCalicoExternal(e)) continue;
+      const sid = sidOf(e), k = nativeKey(e);
+      if (picked(sid, k)) continue;
       visibleExt.push(e);
-      pick(e);
+      pick(sid, k);
+      extKeys.push(sid, k);
     }
+    if (samePanes && sameKeys(extKeys, prev.extKeys)) return { ...prev, visibleAgents, visibleExt };
     // An ended record whose conversation shows as a pane or outside row is that row. Of the rest that list (not
     // Calico's, a sid's newest), in hist's order: of one whole native session's, the last ended, unless both have a sid.
     const { bySid } = getHistIndex();
     const rows = [], newest = new Map(), endedMs = (h) => +new Date(h.ended) || 0;
     for (const h of hist) {
-      if (!h?.id || h.archived || isCalicoHist(h) || (h.sid && bySid.get(sidOf(h)) !== h)) continue;
+      if (!h?.id || h.archived || isCalicoHist(h)) continue;
+      const sid = sidOf(h);
+      if (sid && bySid.get(sid) !== h) continue;
       const k = nativeKey(h);
-      if (picked(h, k)) continue;
+      if (picked(sid, k)) continue;
       rows.push([h, k]);
       const n = k && newest.get(k);
       if (k && (!n || endedMs(h) >= endedMs(n))) newest.set(k, h);
@@ -679,7 +695,7 @@
       const n = k && newest.get(k);
       if (!n || n === h || (h.sid && n.sid)) visibleHist.push(h);
     }
-    return { visibleAgents: [...panes.values()], visibleExt, visibleHist, isCalicoExternal, isCalicoHist };
+    return { visibleAgents, paneKeys, visibleExt, extKeys, visibleHist, ownedSessions, isCalicoExternal, isCalicoHist };
   }
   // Workers ended longer ago than the Hub lists (12h): asked for as a search in the sidebar wants them, and again only once
   // later ones may have left its list. For searches alone: whose a session is (workerIds) goes by those the Hub lists.

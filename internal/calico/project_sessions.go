@@ -54,6 +54,10 @@ type projectRootInfo struct {
 
 func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
 	sidebar := r.URL.Query().Get("sidebar") == "1"
+	var q uint64
+	if sidebar && wantsSessions(w, r) {
+		q = s.projectVersion.begin()
+	}
 	rows, roots, recorded, pending, err := s.projectSessionRowsFor(r.Context(), projectSessionQuery{sidebar: sidebar})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -73,6 +77,10 @@ func (s *Server) superProjectSessions(w http.ResponseWriter, r *http.Request) {
 		out["recorded"] = recorded
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
+	if q != 0 {
+		s.projectVersion.write(w, r, q, out)
+		return
+	}
 	writeJSONETag(w, r, out)
 }
 
@@ -107,7 +115,7 @@ func (s *Server) projectSessionRowsFor(ctx context.Context, q projectSessionQuer
 	var wg sync.WaitGroup
 	wg.Go(func() { cands, archived, listErr = s.projectCandidates(ctx) })
 	roots, err = s.listProjectRootsFor(ctx, q.machines)
-	stored, serr := loadProjectActivity(s.sup.db)
+	stored, serr := queryProjectActivity(s.sup.db, q.sidebar)
 	wg.Wait()
 	if err == nil {
 		err = listErr
@@ -277,14 +285,21 @@ func (s *Server) listProjectRootsFor(ctx context.Context, machines map[string]bo
 // manual one if any. Only the hub's own cwds touch the disk, to resolve links;
 // other machines' are matched as written, after ~, and never against the hub's.
 func (s *Server) assignSessionProjects(roots []projectRootInfo, manual map[sessionKey]string, cands []projectCandidate) []projectSessionRow {
-	type root struct{ path, project, branch, bound string }
+	type root struct{ path, prefix, project, branch, bound string }
 	byMachine := map[string][]root{}
 	for _, r := range roots {
+		add := func(dir, branch string) {
+			prefix := strings.TrimSuffix(dir, "/") + "/"
+			byMachine[r.Machine] = append(byMachine[r.Machine], root{dir, prefix, r.Project, branch, r.bound})
+		}
 		// Worktrees first: on a tie the entry with a branch wins.
 		for _, wt := range r.Worktrees {
-			byMachine[r.Machine] = append(byMachine[r.Machine], root{wt.Path, r.Project, wt.Branch, r.bound})
+			add(wt.Path, wt.Branch)
 		}
-		byMachine[r.Machine] = append(byMachine[r.Machine], root{r.Path, r.Project, "", r.bound}, root{r.bound, r.Project, "", r.bound})
+		add(r.Path, "")
+		if r.bound != r.Path {
+			add(r.bound, "")
+		}
 	}
 	homes, aliases := map[string]string{"": s.home}, s.homeAliases()
 	localKeys := map[string]string{} // hub cwd -> resolved match key, probed once per request
@@ -321,7 +336,7 @@ func (s *Server) assignSessionProjects(roots []projectRootInfo, manual map[sessi
 			row.Cwd = tildeFor(home, dir)
 			var best root
 			for _, r := range byMachine[c.Machine] {
-				if len(r.path) > len(best.path) && (key == r.path || strings.HasPrefix(key, strings.TrimSuffix(r.path, "/")+"/")) {
+				if len(r.path) > len(best.path) && (key == r.path || strings.HasPrefix(key, r.prefix)) {
 					best = r
 				}
 			}

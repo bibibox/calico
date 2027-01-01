@@ -115,6 +115,10 @@ func TestProjectLaunchBinding(t *testing.T) {
 		t.Fatalf("/new bound as %s", s2)
 	}
 	launch(c, "ps-c", "p3", other, "", true)
+	// Equal timestamps keep launch order, independent of the live SID set's traversal order.
+	if live, err := loadProjectLaunches(db, c, a); err != nil || len(live) != 2 || live[0].sid != a || live[1].sid != c {
+		t.Fatalf("live launches = %+v, %v", live, err)
+	}
 	panes := []AgentView{pane("p1", a, "ps-a", "s1", dir), pane("p2", s2, "ps-b", "s2", other), pane("p3", c, "ps-c", "s5", other)}
 	panes[0].Topic = "修复登录跳转"
 	b0 := ended("ps-b", "s0", other, time.Hour)

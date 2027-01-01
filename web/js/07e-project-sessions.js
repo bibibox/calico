@@ -76,14 +76,28 @@
     projUI.sBusy = true;
     projUI.sDirty = false;
     try {
-      const r = await projApi("/api/super/project-sessions" + (sidebar ? "?sidebar=1" : ""));
+      const reply = await (sidebar
+        ? api("/api/super/project-sessions?sidebar=1", { local: true, etagKey: "sidebar", listBase: projUI.sBase })
+        : projApi("/api/super/project-sessions"));
       if (projUI.liveReady) await projUI.liveReady;
       if (seq !== projUI.sSeq) return;
+      const r = reply?._notModified ? projUI.sBase : reply;
+      projUI.sPend = r?.pending ? projUI.sPend + 1 : 0;
+      if (projUI.sPend && projUI.sPend <= PROJ_PEND_MAX) projUI.sTimer = setTimeout(() => { if (seq === projUI.sSeq) loadSessions(); }, PROJ_PEND_WAIT);
+      const keep = reply?._notModified && !projUI.sEdited && !projUI.sErr && !projUI.fresh && view !== "projects";
+      if (sidebar && reply?.stream) commitSnapshotRestTicket("sidebar", getSnapshotRestTicket("sidebar", reply));
+      projUI.sBase = sidebar ? r : null;
+      projUI.sEdited = false;
       const own = (list) => (Array.isArray(list) ? list.filter((s) => s && typeof s === "object" && !s.worker) : []);
-      projUI.sessions = own(r?.sessions);
+      if (!keep) projUI.sessions = own(r?.sessions);
+      // A project created in another tab may still be missing even on a 304.
       if (projUI.list && !projUI.pBusy) {
         const ids = new Set(projUI.list.map((p) => p.id));
         if (projUI.sessions.some((s) => s.project && !ids.has(s.project))) loadProjects();
+      }
+      if (keep) {
+        projUI.sBusy = false;
+        return;
       }
       projAsk(facts || projUI.facts);
       if (facts && facts !== projUI.facts) projAsk(projUI.facts);
@@ -98,8 +112,6 @@
         projRepaint();
         return loadSessions();
       }
-      projUI.sPend = r?.pending ? projUI.sPend + 1 : 0;
-      if (projUI.sPend && projUI.sPend <= PROJ_PEND_MAX) projUI.sTimer = setTimeout(() => { if (seq === projUI.sSeq) loadSessions(); }, PROJ_PEND_WAIT);
     } catch (err) {
       if (seq !== projUI.sSeq) return;
       projUI.sErr = err?.message || tx("projects.sessLoadFailed", "会话列表加载失败");
@@ -257,6 +269,7 @@
   function projSessionChanged(s, project, manual) {
     const i = projAt(s);
     if (i < 0) return;
+    projUI.sEdited = true;
     const rows = projUI.sessions, was = projUI.over.get(i), base = was?.base || rows[i], k = projSessKey(base);
     const auto = project === null || project === undefined;
     const owner = { project: auto ? base.automatic || "" : String(project), manual: auto ? false : manual !== false };
@@ -275,6 +288,7 @@
   // o was archived or restored (11a): it leaves the list it was in at once, and shows in the other with the hub's answer.
   function projSessionArchived(o) {
     if (!projUI.sessions) return;
+    projUI.sEdited = true;
     const k = projSessKey(o), row = projRowOf(o);
     if (row) projUI.sessions = projUI.sessions.filter((s) => s !== row);
     projUI.archived = projUI.archived.filter((s) => projSessKey(s) !== k);

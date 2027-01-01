@@ -265,20 +265,20 @@ func TestListVersionOlderQueryEndsLate(t *testing.T) {
 	t.Parallel()
 	var v listVersion
 	older, newer := v.begin(), v.begin()
-	body, etag := v.settle(newer, []byte(`{"sessions":["new"]}`))
-	if b, e := v.settle(older, []byte(`{"sessions":["old"]}`)); string(b) != string(body) || e != etag {
-		t.Fatalf("an older answer ending late: %s", b)
+	first := v.settle(newer, []byte(`{"sessions":["new"]}`))
+	if f := v.settle(older, []byte(`{"sessions":["old"]}`)); string(f.body) != string(first.body) || f.etag != first.etag {
+		t.Fatalf("an older answer ending late: %s", f.body)
 	}
-	m := jsonObject(t, body)
-	if s, _ := m["stream"].(string); s == "" || m["revision"] != float64(1) || etag != jsonContentETag(body) {
-		t.Fatalf("first version: %s", body)
+	m := jsonObject(t, first.body)
+	if s, _ := m["stream"].(string); s == "" || m["revision"] != float64(1) || first.etag != jsonContentETag(first.body) {
+		t.Fatalf("first version: %s", first.body)
 	}
-	if _, e := v.settle(v.begin(), []byte(`{"sessions":["new"]}`)); e != etag {
+	if f := v.settle(v.begin(), []byte(`{"sessions":["new"]}`)); f.etag != first.etag {
 		t.Fatal("the same content keeps its version")
 	}
-	b2, _ := v.settle(v.begin(), []byte(`{"sessions":["old"]}`))
-	if m2 := jsonObject(t, b2); m2["stream"] != m["stream"] || m2["revision"] != float64(2) || m2["sessions"].([]any)[0] != "old" {
-		t.Fatalf("next version: %s", b2)
+	second := v.settle(v.begin(), []byte(`{"sessions":["old"]}`))
+	if m2 := jsonObject(t, second.body); m2["stream"] != m["stream"] || m2["revision"] != float64(2) || m2["sessions"].([]any)[0] != "old" {
+		t.Fatalf("next version: %s", second.body)
 	}
 }
 
@@ -336,5 +336,64 @@ func TestSessionListsOverHTTP(t *testing.T) {
 	}
 	if code, _, _ := get("/api/external", true, extTag); code != http.StatusNotModified {
 		t.Fatalf("external keeps its version as history moves: %d", code)
+	}
+}
+
+// A page holds the exact base through its validator; any other reader gets
+// the full list, even if it is only one version behind and doesn't opt in.
+func TestSidebarListDelta(t *testing.T) {
+	t.Parallel()
+	var v listVersion
+	row := func(id string) map[string]any {
+		return map[string]any{"id": id, "title": strings.Repeat("read the history ", 8), "actions": map[string]any{"read": true}}
+	}
+	data := map[string]any{
+		"sessions": []any{row("first"), row("b"), row("c"), row("last")},
+		"archived": []any{}, "roots": []any{row("root")}, "pending": true,
+	}
+	get := func(tag string, delta bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set(sessionsHeader, "1")
+		r.Header.Set("If-None-Match", tag)
+		if delta {
+			r.Header.Set(listDeltaHeader, "1")
+		}
+		w := httptest.NewRecorder()
+		writeList(w, r, &v, func() any { return data })
+		return w
+	}
+	tag := get("", false).Header().Get("ETag")
+	changed := row("first")
+	delete(changed, "actions")
+	data["sessions"] = []any{row("last"), row("b"), row("c"), changed}
+	data["archived"], data["pending"] = []any{row("d")}, false
+	w := get("W/"+tag, true)
+	d := jsonObject(t, w.Body.Bytes())
+	want := map[string]any{
+		"sessions": []any{[]any{float64(3), float64(1)}, []any{float64(1), float64(2)}, changed},
+		"archived": []any{row("d")}, "pending": false,
+	}
+	if d["base"] != float64(1) || d["revision"] != float64(2) || !reflect.DeepEqual(d["patch"], want) || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("delta: %v, %s", w.Header(), w.Body)
+	}
+	next := w.Header().Get("ETag")
+	if rec := get(next, true); rec.Code != 304 || rec.Body.Len() != 0 {
+		t.Fatalf("validator after delta: %d %s", rec.Code, rec.Body)
+	}
+	if rec := get(tag, true); rec.Body.String() != w.Body.String() {
+		t.Fatalf("a second tab with the same base: %s", rec.Body)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{get(tag, false), get(tag+`, "another"`, true)} {
+		full := jsonObject(t, rec.Body.Bytes())
+		if stripWeakETagPrefix(next) != rec.Header().Get("ETag") || d["stream"] != full["stream"] || !reflect.DeepEqual(full["sessions"], data["sessions"]) {
+			t.Fatalf("expected a full snapshot: %s", rec.Body)
+		}
+	}
+	data["sessions"] = []any{row("b"), row("c")}
+	if rec := get(tag, true); jsonObject(t, rec.Body.Bytes())["sessions"] == nil {
+		t.Fatalf("skipped a revision: %s", rec.Body)
+	}
+	if rec := get(next, true); !strings.Contains(rec.Body.String(), `"sessions":[[1,2]]`) {
+		t.Fatalf("removal: %s", rec.Body)
 	}
 }

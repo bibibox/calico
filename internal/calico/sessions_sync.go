@@ -5,16 +5,20 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"hash/maphash"
 	"net/http"
 	"strconv"
 	"sync"
+
+	fastjson "github.com/segmentio/encoding/json"
 )
 
 // The local page reads its session lists versioned: GET /api/state,
-// /api/external and /api/history with X-Calico-Sessions: 1, and
+// /api/external, /api/history and /api/super/project-sessions?sidebar=1
+// with X-Calico-Sessions: 1, and
 // /api/events?sessions=1. A full snapshot is the public JSON plus stream (one
 // run of its source, never reused) and revision (its changes of content in
-// that stream), for three scopes apart: state, ext and hist. Requests without
+// that stream), for each scope separately. Requests without
 // them, as other Hubs, the CLI and nodes make, get the public JSON as before.
 const sessionsHeader = "X-Calico-Sessions"
 
@@ -48,7 +52,9 @@ func withVersion(raw []byte, stream string, rev uint64) []byte {
 // writeVersioned answers a full snapshot under its ETag, 304 when the page has it.
 func writeVersioned(w http.ResponseWriter, r *http.Request, body []byte, etag string) {
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "no-cache")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	if etagMatches(r, etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -205,9 +211,11 @@ func (s *Server) sessionState(w http.ResponseWriter, r *http.Request) {
 	writeVersioned(w, r, f.body, f.etag)
 }
 
-// ---------------------------------------------------------------- ext, hist
+// ---------------------------------------------------------------- sidebar lists
 
-// listVersion versions a list the page polls (ext, hist). A query begun before
+const listDeltaHeader = "X-Calico-Session-Delta"
+
+// listVersion versions one list (external, history or projects). A query begun before
 // the one whose answer it holds gets that answer, not its own older one.
 type listVersion struct {
 	mu     sync.Mutex
@@ -215,9 +223,14 @@ type listVersion struct {
 	begun  uint64 // queries begun
 	held   uint64 // the one whose answer it holds
 	rev    uint64
-	sum    string // that answer's content
-	body   []byte
-	etag   string
+	latest listFrame
+}
+
+type listFrame struct {
+	sum, etag string // hashes of the raw and versioned lists
+	body      []byte
+	baseETag  string
+	delta     func() []byte // from the previous version, built at most once
 }
 
 func (v *listVersion) begin() uint64 {
@@ -227,24 +240,30 @@ func (v *listVersion) begin() uint64 {
 	return v.begun
 }
 
-// settle takes query q's answer raw and gives the newest full snapshot.
-func (v *listVersion) settle(q uint64, raw []byte) ([]byte, string) {
+// settle takes query q's answer raw and gives the newest snapshot.
+func (v *listVersion) settle(q uint64, raw []byte) listFrame {
 	sum := jsonContentETag(raw)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if q > v.held {
 		v.held = q
-		if v.body == nil || sum != v.sum {
+		if sum != v.latest.sum {
 			if v.stream == "" {
 				v.stream = newStreamID()
 			}
 			v.rev++
-			v.sum = sum
-			v.body = withVersion(raw, v.stream, v.rev)
-			v.etag = jsonContentETag(v.body)
+			body := withVersion(raw, v.stream, v.rev)
+			f := listFrame{sum: sum, body: body, etag: jsonContentETag(body)}
+			if prev := v.latest.body; prev != nil {
+				f.baseETag = v.latest.etag
+				// Hold only the two byte slices. Neither older frames nor the
+				// list lock are needed to build a delta.
+				f.delta = sync.OnceValue(func() []byte { return listDelta(prev, body) })
+			}
+			v.latest = f
 		}
 	}
-	return v.body, v.etag
+	return v.latest
 }
 
 // writeList answers a GET of a list the page polls: versioned in v when it
@@ -255,11 +274,100 @@ func writeList(w http.ResponseWriter, r *http.Request, v *listVersion, view func
 		return
 	}
 	q := v.begin()
-	raw, err := json.Marshal(view())
+	v.write(w, r, q, view())
+}
+
+func (v *listVersion) write(w http.ResponseWriter, r *http.Request, q uint64, data any) {
+	// Directory and machine probes can return partial results on cancellation.
+	// Never publish those as the answer to other requests still in flight.
+	if r.Context().Err() != nil {
+		return
+	}
+	raw, err := json.Marshal(data)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	body, etag := v.settle(q, raw)
-	writeVersioned(w, r, body, etag)
+	f := v.settle(q, raw)
+	w.Header().Add("Vary", listDeltaHeader)
+	// Only an explicit, single validator names an unambiguous base. The
+	// validator on a patch denotes the reconstructed list. Don't cache a
+	// patch as a standalone response to a subsequent GET.
+	if f.delta != nil && r.Header.Get(listDeltaHeader) == "1" && stripWeakETagPrefix(r.Header.Get("If-None-Match")) == f.baseETag {
+		if delta := f.delta(); delta != nil {
+			w.Header().Set("Cache-Control", "private, no-store")
+			writeVersioned(w, r, delta, "W/"+f.etag)
+			return
+		}
+	}
+	writeVersioned(w, r, f.body, f.etag)
+}
+
+// listDelta describes only fields that changed. For a list of rows it gives
+// the new order as literal rows and [start, count] runs from the old list.
+// This also works for a launch that first gets a native ID, a row that moves,
+// and project rows with no sid. Compare the exact JSON, including actions.
+func listDelta(before, after []byte) []byte {
+	var old, cur map[string]json.RawMessage
+	if _, err := fastjson.Parse(before, &old, fastjson.ZeroCopy); err != nil {
+		return nil
+	}
+	if _, err := fastjson.Parse(after, &cur, fastjson.ZeroCopy); err != nil || len(old) != len(cur) {
+		return nil
+	}
+	patch := make(map[string]any)
+	for key, next := range cur {
+		prev := old[key]
+		if prev == nil {
+			return nil
+		}
+		if key == "revision" || bytes.Equal(prev, next) {
+			continue
+		}
+		switch key {
+		case "sessions", "archived", "roots":
+			var a, b []json.RawMessage
+			if _, err := fastjson.Parse(prev, &a, fastjson.ZeroCopy); err != nil || a == nil {
+				return nil
+			}
+			if _, err := fastjson.Parse(next, &b, fastjson.ZeroCopy); err != nil || b == nil {
+				return nil
+			}
+			patch[key] = listRowPatch(a, b)
+		default:
+			patch[key] = next
+		}
+	}
+	d, err := json.Marshal(map[string]any{"stream": cur["stream"], "base": old["revision"], "revision": cur["revision"], "patch": patch})
+	if err != nil || len(d) >= len(after) {
+		return nil
+	}
+	return d
+}
+
+func listRowPatch(old, next []json.RawMessage) []any {
+	// Index by a short hash to avoid copying every row to a string. A hash
+	// hit is just a candidate: only byte-identical rows can be reused.
+	seed := maphash.MakeSeed()
+	positions := make(map[uint64]int, len(old))
+	for i, row := range old {
+		positions[maphash.Bytes(seed, row)] = i
+	}
+	parts := []any{}
+	for i := 0; i < len(next); {
+		start, ok := positions[maphash.Bytes(seed, next[i])]
+		if !ok || !bytes.Equal(old[start], next[i]) {
+			parts = append(parts, next[i])
+			i++
+			continue
+		}
+		n := 1
+		for start+n < len(old) && i+n < len(next) && bytes.Equal(old[start+n], next[i+n]) {
+			n++
+		}
+		parts = append(parts, [2]int{start, n})
+		clear(old[start : start+n]) // a position may appear only once
+		i += n
+	}
+	return parts
 }

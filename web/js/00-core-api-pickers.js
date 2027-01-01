@@ -1007,8 +1007,8 @@
   const apiEtags = new Map();
   const API_NOT_MODIFIED = Object.freeze({ _notModified: true });
   // Unified live snapshot receiver state for /api/super + SSE "super",
-  // /api/state + SSE "state"/"state_delta", and this Hub's polled /api/external
-  // and /api/history. Every REST fetch mints a monotonic client request
+  // /api/state + SSE "state"/"state_delta", and this Hub's sidebar lists.
+  // Every REST fetch mints a monotonic client request
   // sequence paired with the channel's SSE generation and current loginSeq;
   // payload + ETag commit atomically only if no newer SSE frame, newer REST
   // response, or login reset landed in between.
@@ -1017,6 +1017,7 @@
     state: { reqSeq: 0, appliedReqSeq: 0, sseGen: 0, lastAppliedSource: "" },
     external: { reqSeq: 0, appliedReqSeq: 0, sseGen: 0, lastAppliedSource: "" },
     history: { reqSeq: 0, appliedReqSeq: 0, sseGen: 0, lastAppliedSource: "" },
+    sidebar: { reqSeq: 0, appliedReqSeq: 0, sseGen: 0, lastAppliedSource: "" },
   };
   let snapshotSseConnSeq = 0;
   let snapshotActiveSseConnId = 0;
@@ -1143,8 +1144,12 @@
     const snapTicket = snapKind ? beginSnapshotRestRequest(snapKind) : null;
     // This page's own session lists come versioned (00a); other Hubs are asked as any client asks.
     if (snapKind && snapKind !== "super") headers["X-Calico-Sessions"] = "1";
-    if (etagKey && apiEtags.has(etagKey)) {
-      headers["If-None-Match"] = apiEtags.get(etagKey);
+    const etag = etagKey && apiEtags.get(etagKey);
+    // A list conditional is valid only with the exact snapshot that earned it.
+    // Keep the request's own base even if another response lands in between.
+    if (etag && (opts.listBase === undefined || getSnapshotRestTicket(snapKind, opts.listBase)?.etag === etag)) {
+      headers["If-None-Match"] = etag;
+      if (opts.listBase) headers["X-Calico-Session-Delta"] = "1";
     }
     const t = timeoutSignal(opts.timeout);
     let signal = t.signal;
@@ -1199,6 +1204,11 @@
     if (!r.hub) noteBuild(res.headers?.get?.("X-Calico-Web"));
     if (res.status === 304 && etagKey) {
       hubAnswered();
+      // A newer revalidation also supersedes older in-flight list reads.
+      if (opts.listBase && etag === apiEtags.get(etagKey) && isSnapshotRestTicketFresh(snapKind, snapTicket)) {
+        attachSnapshotRestResponse(snapTicket, null, etag);
+        commitSnapshotRestTicket(snapKind, snapTicket);
+      }
       return API_NOT_MODIFIED;
     }
     let raw = "", data = {}, jsonOk = false;
@@ -1269,13 +1279,25 @@
       throw err;
     }
     if (snapTicket) {
+      if (opts.listBase !== undefined && Object.hasOwn(data, "patch")) {
+        data = applyListDelta(snapKind, opts.listBase, data);
+        if (!data) {
+          // Retry once, whole, unless another request has already taken over.
+          if (opts.listBase && snapTicket.reqSeq === snapshotChannels[snapKind].reqSeq && isSnapshotRestTicketFresh(snapKind, snapTicket)) {
+            return api(path, { ...opts, listBase: null });
+          }
+          throw new Error("Invalid session list delta");
+        }
+      }
       attachSnapshotRestResponse(snapTicket, data, res.headers?.get?.("ETag") || "");
     } else if (etagKey) {
       const et = res.headers?.get?.("ETag");
       if (et) apiEtags.set(etagKey, et);
     }
     if (!r.hub && method !== "GET" && (String(path).startsWith("/api/super/") || String(path).startsWith("/api/memory/"))) {
-      apiEtags.clear();
+      // These immutable bases are revalidated on every read, including right
+      // after an archive or a move. Other views may have been edited in place.
+      for (const key of apiEtags.keys()) if (key !== "external" && key !== "history" && key !== "sidebar") apiEtags.delete(key);
     }
     return r.hub ? tagIds(data, r.hub.key) : data;
   }

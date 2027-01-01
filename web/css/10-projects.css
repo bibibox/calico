@@ -103,7 +103,8 @@
 .ps-offt .moon { margin-right: 4px; flex: none; }
 .entry :is(time, .ps-project) { max-width: 34%; font-size: 11.5px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--fg-3); }
 .entry .ps-sort { display: none; }
-.ps-kids:is(:hover,:has(:focus-visible)) .ps-sort { display: block; }
+/* Only a group containing focus needs to check its descendants on a row change. */
+.ps-kids:is(:hover,:where(:focus-within):has(:focus-visible)) .ps-sort { display: block; }
 :is(#proj-side-tree, #proj-side-head) .entry { position: relative; }
 @media (hover: hover) {
   .entry:hover .ps-kid { background: var(--st-tint); }
@@ -418,7 +419,8 @@
 .pa-hint, .pa-dirs > p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--fg-3); }
 .pa-overview { display: grid; grid-template-columns: minmax(0, 1fr) min(252px, 32%); column-gap: 5%; margin-top: 23px; align-items: start; }
 .pa-overview > div { min-width: 0; }
-.pa-overview > div > * + *, .proj-home .shelf > * + * { margin-top: 25px; }
+/* Avoid a universal sibling selector: inserting a sidebar row can invalidate its whole group. */
+.pa-overview > div > :where(:not(:first-child)), .proj-home .shelf > :where(:not(:first-child)) { margin-top: 25px; }
 .proj-home .shelf { margin-top: 22px; }
 @container (width < 530px) {
   .pa-overview { grid-template-columns: minmax(0, 1fr); row-gap: 26px; }
