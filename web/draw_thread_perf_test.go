@@ -2519,6 +2519,39 @@ async function runLineTest() {
   assert.deepEqual([line(), durs().length > 0], [null, true]);
   says("working", "Gesticulating…", "3s");
 
+  // The model has not begun to answer: said once that is long, by the status line as last read, and only then.
+  const quiet = "模型还没有响应", wait = (meta, thinking, tail = "Gesticulating…") => { H.advance(16000); says("working", tail, meta, thinking); return line().includes(quiet); };
+  const waits = (...metas) => metas.map((m) => wait(m));
+  patch(...old, mine);
+  assert.deepEqual(waits("20s", "28s"), [false, true], "no tokens at all yet");
+  assert.equal(line(), "28s · " + quiet);
+  assert.equal(wait("44s", true), false, "it thinks");
+  assert.deepEqual(waits("52s", "1m 0s", "1m 8s"), [false, false, true], "counted anew");
+  assert.deepEqual(waits("1m 16s · ↓ 1.1k tokens", "1m 24s · ↓ 1.4k tokens", "1m 32s · ↓ 1.9k tokens"), [false, false, false], "its tokens move: it writes");
+  patch(...old, mine, step(1, { status: "running", output: "", duration_ms: 0 }), step(2));
+  assert.deepEqual(waits("1m 40s · ↓ 1.9k tokens", "1m 48s · ↓ 1.9k tokens", "1m 56s · ↓ 1.9k tokens"), [false, false, false], "a command still runs");
+  patch(...old, mine, { ...sub, subagent: { id: "a1", background: true } }, step(2));
+  assert.deepEqual(waits("2m 4s · ↓ 1.9k tokens", "2m 12s · ↓ 1.9k tokens"), [false, true], "a sub-agent behind it is no step in hand");
+  says("blocked");
+  H.advance(60000);
+  assert.equal(wait("2m 21s · ↓ 1.9k tokens"), false, "nor is a wait for me the model's");
+  wait("2m 29s", false, "Compacting conversation…");
+  assert.equal(wait("2m 37s · ↓ 1.9k tokens"), false);
+  H.advance(60000);
+  assert.ok(!line().includes(quiet), "our stream stalls, not the model");
+  wait("", false, "Waiting for 2 background agents to finish");
+  assert.equal(wait("", false, "Waiting for 2 background agents to finish"), false, "it waits for its agents");
+  assert.deepEqual([wait(""), wait("")], [false, false], "counted anew, before its clock shows");
+  assert.equal(wait("16s"), true);
+  wait("running UserPromptSubmit hooks… 1/3 · 32s");
+  assert.equal(wait("running UserPromptSubmit hooks… 1/3 · 48s"), false, "hooks run");
+  patch(...old, mine, step(1), said("先看看", "interim"));
+  assert.deepEqual(waits("3m 45s", "3m 53s", "4m 1s"), [false, false, false], "its answer has begun");
+  patch(...old, mine, step(1), said("好了", "final"));
+  assert.deepEqual(waits("2s", "18s"), [false, true], "woken after its reply, with no message of mine");
+  const mineRuns = "! sleep 70\n⎿ Running…";
+  assert.deepEqual([wait("", false, mineRuns), wait("", false, mineRuns), wait("", false, mineRuns)], [false, false, false], "a command I run in its terminal");
+
   // A plan under way hides nothing, and has no total of its own.
   const plan = { kind: "tool", turn_id: "turn-90", name: "TodoWrite", category: "plan", status: "done", started_at: at, plan_steps: [{ content: "Read", status: "in_progress", started_at: at }] };
   patch(...old, mine, plan);

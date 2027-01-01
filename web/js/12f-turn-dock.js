@@ -258,11 +258,15 @@
   const runBox = $("#d-run");
   const RUN_HANDOFF_MS = 3000; // the transcript has my message before the pane says it works
   const RUN_CLOCK_MS = 2000; // a turn younger than this shows its dots alone
+  // ponytail: a tool's input can come all at once when written, so a long one (about 10 KB) reads as silence till then; of
+  // 7485 answers 4 began so and took longer than this. A sign of its own from Claude Code would do better.
+  const RUN_QUIET_MS = 30000;
   // The open pane's turn. since: when it began, 0 not told; ran: its agent's clock as last read, Infinity where it has
   // not said; read: when that was read, 0 where the time since says nothing (a wait for me);
   // held: till when a message taken off its echo keeps the line up; asked: since when it waits for me, 0 while it does not;
-  // past: when the turn before my send began, which its messages still say till mine is among them.
-  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0, asked: 0, past: 0 };
+  // past: when the turn before my send began, which its messages still say till mine is among them;
+  // owed: what the model has yet to begin answering and the tokens by then, "" while it owes nothing; quiet: since when.
+  const RUN_IDLE = { since: 0, ran: Infinity, read: 0, held: 0, asked: 0, past: 0, quiet: 0, owed: "" };
   const run = { pane: "", timer: 0, ...RUN_IDLE };
   const runSends = new Set(); // sends under way that show no echo (only Codex's and Claude Code's do): { pane, at }
   // The agent's own clock, as its status line has it ("1h 2m 3s"); null where it shows none.
@@ -314,6 +318,18 @@
     if (find(current)?.kind === "claude" || seg?.kind === "reply" || (seg?.kind === "steps" && seg.steps.some((s) => s.msg.status === "running"))) return "";
     return /^thinking\W*$/i.test(tail) ? tx("tl.phaseThinking", "正在思考") : /^working\W*$/i.test(tail) ? "" : tail;
   }
+  // Whether Claude Code has waited long for the model to begin its answer. Its status line has no word for that (wordless:
+  // nor for anything else now, only its random one): its tokens stand still, where an answer being written moves them.
+  // at is when that line was read, so a stream of ours that stalls is not taken for the model's silence. Work after a final
+  // reply is a turn no message of mine began: a background task's notice, a slash command.
+  function runUnanswered(wordless, msgs, turn, tokens, at) {
+    const last = msgs.at(-1);
+    const owes = wordless && find(current)?.kind === "claude" && !!last && last.kind !== "thought" && (last.kind !== "assistant" || last.phase === "final")
+      && !turn?.rawItems.some(({ msg: m }) => m.status === "running" && !m.subagent?.background);
+    const owed = owes ? [last.step_id || last.turn_id, tokens].join(" ") : "";
+    if (!owed || owed !== run.owed) Object.assign(run, { owed, quiet: at });
+    return owes && at - run.quiet >= RUN_QUIET_MS;
+  }
   function runClock(ms) {
     const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
     return (h ? `${h}h ` : "") + (m ? `${m % 60}m ` : "") + `${s % 60}s`;
@@ -353,13 +369,18 @@
       if (at !== run.past) run.since ||= at;
       const tokens = meta.split("·").find((p) => /\d.*tokens?\s*$/.test(p))?.replace(/[↑↓]/, "").trim();
       const young = run.since && now - run.since < RUN_CLOCK_MS;
-      const phase = runPhase(ctx, tail, msgs, th._tlTurns?.at(-1)) || (sent && !run.since && th._opening ? tx("run.starting", "正在启动") : "");
+      const turn = th._tlTurns?.at(-1), said = runPhase(ctx, tail, msgs, turn);
+      // Its random word is one line; two are the screen's last, with no status line (a "!" command of mine runs).
+      const wordless = !said && /(…|\.{3})$/.test(tail) && !live?.tail.includes("\n") && !/\brunning \w+ hooks?\b/i.test(tail + meta);
+      const unanswered = runUnanswered(wordless, msgs, turn, tokens, live?.at || now);
+      const phase = said || (unanswered ? tx("run.unanswered", "模型还没有响应") : "")
+        || (sent && !run.since && th._opening ? tx("run.starting", "正在启动") : "");
       setText($("#d-run-text"), young ? "" : [run.since && runClock(now - run.since), tokens, phase].filter(Boolean).join(" · "));
       run.timer = setTimeout(syncRunLine, 1000 - (run.since ? Math.max(0, now - run.since) % 1000 : 0));
     } else if (asks) {
       // The same turn, its clock stopped, maybe well before this page saw it (a phone asleep): the agent's own, where it has
       // one, is taken as it goes on.
-      Object.assign(run, { ran: Infinity, read: 0, asked: run.asked || now });
+      Object.assign(run, { ran: Infinity, read: 0, asked: run.asked || now, owed: "" });
     } else Object.assign(run, RUN_IDLE);
     if (runBox.hidden !== on) return;
     const was = !!th.childElementCount && !th._restore && nearBottom(th) && !chatLanded(th);
