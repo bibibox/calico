@@ -80,6 +80,7 @@ const dom = (() => {
     get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return !!n.root; }
     get id() { return this.getAttribute("id") || ""; }
     get className() { return this.getAttribute("class") || ""; }
+    set className(v) { this.setAttribute("class", v); }
     get dataset() { return new Proxy({}, { get: (_, k) => this.getAttribute(data(k)) ?? undefined, set: (_, k, v) => (this.setAttribute(data(k), v), true), has: (_, k) => this.hasAttribute(data(k)) }); }
     get classList() {
       const list = () => this.className.split(/\s+/).filter(Boolean), set = (l) => this.setAttribute("class", l.join(" "));
@@ -132,6 +133,7 @@ const dom = (() => {
       return old;
     }
     replaceWith(n) { this.parentNode.replaceChild(n, this); }
+    cloneNode() { return D.el(ser(this)); }
   }
   const TAG = /<([a-zA-Z][\w-]*)/y, ATTR = /\s+([^\s=\/>]+)(?:="([^"]*)")?/y, END = /\s*(\/?)>/y;
   function parse(h, into) {
@@ -370,6 +372,7 @@ assert(document.activeElement === anchor && anchor.getAttribute("aria-expanded")
   [anchor, btn("pin", K(1))].every(b => b.getAttribute("aria-label") === b.getAttribute("title") + " · " + S[0].title), "menu anchor and both accessible names follow a rename");
 anchor.setAttribute("aria-expanded", "false");
 S[0].title = titleBefore; projSidePaint();
+const statusBefore = S[0].status;
 motion = true;
 const reads = dom.reads;
 kidNode(S[1]).querySelector("calico-purr").inViewport = true;
@@ -424,6 +427,63 @@ assert(pinned()==="s7,s3", "same button clears filter");
 const unpin = head.querySelectorAll('[data-ps-a="pin"]').find(b=>b.dataset.ps===K(3));
 await projSidePin(K(3),unpin);
 assert(pinned()==="s7" && tree.innerHTML.includes('data-duty-pane="w3"') && !posts.at(-1)[1].pinned, "unpin restores live countdown");
+
+// A pin and its removal carry the row across: the real one waits unseen in its slot until the copy lands.
+// Rows stack 33px apart in page order; a copy is caught at 500px.
+const El = Object.getPrototypeOf(tree), still = El.getBoundingClientRect;
+const at = (top, height = 33) => ({ top, bottom: top + height, height, left: 0, width: 200 });
+El.getBoundingClientRect = function () {
+  const y = [head, tree].flatMap((b) => b.querySelectorAll(".ps-ot, .entry, .local-top, .ps-quick, .ps-row")).filter((e) => !e.closest(".ps-flight")).indexOf(this);
+  return this.closest(".ps-flight") ? at(500) : y < 0 ? at(0, 9999) : at(33 * y);
+};
+El.animate = function (frames) { const a = { el: this, frames, currentTime: 0, cancel() { a.off = true; } }; return a; };
+const edge = { rect: box.getBoundingClientRect, clips: [] };
+box.getBoundingClientRect = () => at(0, 9999);
+box.animate = (frames) => { edge.clips.push(frames); return { cancel() {} }; };
+box.closest = () => null;
+globalThis.getComputedStyle = () => ({ paddingLeft: "8px", lineHeight: "18px" });
+globalThis.resyncLocalState = () => {};
+const copies = () => head.querySelectorAll(".ps-flight"), flight = () => projSide.flights.get(K(1));
+const unpinBtn = (k = K(1)) => head.querySelectorAll('[data-ps-a="pin"]').find((b) => b.dataset.ps === k);
+const topOf = (b) => b.closest(".entry").getBoundingClientRect().top, rise = (y) => "translate(0px, " + y + "px)";
+motion = true;
+const start = topOf(btn("pin", K(1)));
+await projSidePin(K(1), btn("pin", K(1)));
+const up = flight();
+assert(copies().length === 1 && up.row === unpinBtn().closest(".entry") && up.hide.el === up.row, "the pinned row stays unseen under its copy");
+assert(up.fly.frames[0].transform === rise(start - topOf(unpinBtn())) && start > topOf(unpinBtn()), "the copy leaves from the row's old place");
+assert(!copies()[0].querySelector("[data-ps-a]") && !copies()[0].querySelector("[data-ps]"), "a copy never answers for its row");
+assert(head.querySelector(".local-top").style.transition.includes("300ms") && edge.clips.at(-1)[0].marginTop === "-33px", "the rows below ease down with the list's top edge");
+up.fly.currentTime = 120;
+S[0].title += "!"; S[0].status = "error"; projSidePaint();
+assert(flight() === up && up.row === unpinBtn().closest(".entry") && up.hide.el === up.row && up.hide.currentTime === 120, "a live frame keeps the replaced row unseen for the rest of the flight");
+await projSidePin(K(1), unpinBtn());
+assert(up.hide.off && copies().length === 1 && flight().row === kidNode(S[0]).closest(".entry"), "unpinning midway turns the one copy back to the list");
+assert(flight().fly.frames[0].transform === rise(500 - topOf(btn("pin", K(1)))), "and from where the copy was");
+flight().fly.onfinish();
+assert(!copies().length && !projSide.flights.size, "landing leaves nothing behind");
+const late = projSidePin(K(1), btn("pin", K(1)));
+projSide.pins = [...projSide.pins];
+await late;
+assert(!flight() && projSide.pinGo.has(K(1)), "another list published meanwhile leaves the pin to a later frame");
+projSide.pins = [["codex", "", "s1"], ...projSide.pins]; projSidePaint();
+assert(flight().hide, "which still carries its row across");
+flight().fly.onfinish();
+clickTree("t", "p1");
+await projSidePin(K(1), unpinBtn());
+const fade = flight();
+assert(!kidNode(S[0]) && !fade.hide && copies()[0].style.cssText.includes("opacity:0"), "a folded project takes the copy in without opening");
+await projSidePin(K(7), unpinBtn(K(7)));
+assert(flight() === fade, "a copy fading out isn't shown again by another pin");
+await projSidePin(K(7), btn("pin", K(7)));
+for (const f of [...projSide.flights.values()]) f.fly.onfinish();
+motion = false;
+clickTree("t", "p1");
+S[0].title = titleBefore; S[0].status = statusBefore; lists();
+assert(pinned() === "s7" && !projSide.pinGo.size && !copies().length, "the flights leave the pins as they were");
+El.getBoundingClientRect = still;
+if (edge.rect) box.getBoundingClientRect = edge.rect; else delete box.getBoundingClientRect;
+
 openMenu("f","");
 assert(menu.innerHTML.includes("按项目分组") && menu.innerHTML.includes("已归档") && items().includes("off:下班"), "one menu for all statuses and grouping");
 pick("group");

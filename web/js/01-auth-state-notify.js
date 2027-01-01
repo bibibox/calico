@@ -4082,7 +4082,7 @@
     if (gmLive()) for (const e of els || []) { const r = e && !e.hidden && e.getBoundingClientRect?.(); if (r?.top != null) m.set(e, r.top); }
     return m;
   }
-  function gmFlip(list, sc, dur = 200) {
+  function gmFlip(list, sc, dur = 200, ease = "var(--ease-out-expo)") {
     if (!list || !gmLive()) return 0;
     const now = performance.now(), sr = sc?.getBoundingClientRect?.(), act = [], pd = new Map();
     for (const [e] of list) gmStop(e);
@@ -4102,7 +4102,7 @@
     void (sc || act[0][0]).offsetHeight;
     for (const [e, , d, b] of act) {
       e._gmAt = now; e._gmB = b; e._gmF = setTimeout(() => gmStop(e), d + 50);
-      e.style.transition = `transform ${d}ms var(--ease-out-expo)`; e.style.transform = "translate3d(0,0,0)";
+      e.style.transition = `transform ${d}ms ${ease}`; e.style.transform = "translate3d(0,0,0)";
     }
     return act.length;
   }

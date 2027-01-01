@@ -7,7 +7,7 @@
     grouped: store.get("projSideMode", "project") !== "status",
     open: Array.isArray(projSideIds) ? new Set(projSideIds.map(String)) : null,
     off: new Set(), folded: new Set(), limits: new Map(), scope: null, scoped: new Map(),
-    pend: null, cur: "", pins: [], pinFrom: new Map(), extras: [], ended: [], counts: {}, entries: new Map(),
+    pend: null, cur: "", pins: [], pinGo: new Map(), flights: new Map(), edge: null, extras: [], ended: [], counts: {}, entries: new Map(),
     pop: $("#proj-side-menu"), menu: null, shut: null,
   };
   const projSideHash = (id) => "#/projects/" + encodeURIComponent(id);
@@ -346,6 +346,7 @@
       const chip = st.f ? `<button type="button" ${projSideAct("s", "")}>${esc(projSideFilterName(st.f))} ×</button>` : "";
       rows.push(["chips", `<div class="ps-chips">${chip}<span>${esc(tx("projects.sessCount", "{n} 个会话", { n: counts[st.f] }))}</span></div>`]);
     }
+    rows.push(["sky", '<div class="ps-sky" aria-hidden="true" inert></div>']);
     projPatch(host, rows);
     const input = host.querySelector("input");
     if (input && input.value !== st.q) input.value = st.q;
@@ -440,26 +441,95 @@
     if (action === "t") gmIn(tree._keyedMap?.get("g" + id), "ps-expand");
   }
 
-  // The pin crosses two separately clipped scrollers. Only a noninteractive
-  // copy flies above them, while the real row is already live in its new slot.
-  function projSideLand(head, key, from) {
-    const pins = head.querySelector(".ps-pins"), row = pins?._keyedMap?.get("k" + key);
-    if (!row) return;
-    pins.scrollTop = 0;
-    if (!from) return;
-    const to = row.getBoundingClientRect(), side = head.closest(".side-full");
-    if (!to.height || !side) return;
-    gmIn(head.querySelector(".ps-ot"), "ps-land", false, 520);
-    gmIn(row, "ps-land", false, 520);
-    if (!from.height) return;
-    const r = side.getBoundingClientRect(), copy = document.createElement("span");
-    copy.className = "ps-flight";
-    copy.setAttribute("aria-hidden", "true");
-    copy.append(row.querySelector(".ps-glyph").cloneNode(true), row.querySelector(".ps-name").cloneNode(true));
-    copy.style.cssText = `top:${to.top - r.top}px;left:${to.left - r.left}px;width:${from.width}px;height:${to.height}px;--ps-x:${from.left - to.left}px;--ps-y:${from.top - to.top}px`;
-    copy.onanimationend = copy.onanimationcancel = () => copy.remove();
-    side.appendChild(copy);
+  // Pinning moves a row between two scrollers that clip it apart, so a noninteractive copy
+  // flies above them (.ps-sky). The real row is live in its slot at once, unseen until the
+  // copy lands on it. Every row beside it eases into place on the same clock.
+  const PROJ_FLY = { duration: 300, easing: "cubic-bezier(.4, 0, .2, 1)" };
+  const projSideOwner = (k) => { const p = projSideRow(k)?.project; return projSideHas(p) ? p : PROJ_INBOX; };
+  // The list a session belongs in while it isn't pinned.
+  const projSideHome = (k) => "g" + (projSide.grouped && projSide.scope === null ? projSideOwner(k) : "");
+  function projSideNode(k) {
+    return $("#proj-side-head").querySelector(".ps-pins")?._keyedMap?.get("k" + k)
+      || $("#proj-side-tree")._keyedMap?.get(projSideHome(k))?._keyedMap?.get("k" + k);
   }
+  // Every keyed box these sessions move between, parents first.
+  function projSideBoxes(keys) {
+    const head = $("#proj-side-head"), tree = $("#proj-side-tree");
+    const boxes = [["head", head], ["pins", head.querySelector(".ps-pins")], ["tree", tree], ...keys.map((k) => [projSideHome(k), tree._keyedMap?.get(projSideHome(k))])];
+    return new Map(boxes.filter(([, box]) => box?._keyedMap));
+  }
+  const projSideFits = (pins) => !pins || pins.scrollHeight <= pins.clientHeight;
+  // Before the patch: where the sessions (any still on the way to a row too) and their neighbours show now.
+  function projSideLift(pinned) {
+    const flying = [...projSide.flights].filter(([, f]) => f.hide).map(([k]) => k);
+    const keys = [...new Set([...flying, ...pinned])], from = new Map(), tops = new Map();
+    for (const k of keys) {
+      const el = projSide.flights.get(k)?.copy.firstElementChild || projSideNode(k), r = el?.getBoundingClientRect();
+      if (r?.height) from.set(k, { el, r });
+    }
+    for (const [name, box] of projSideBoxes(keys)) {
+      tops.set(name, new Map([...box._keyedMap].map(([key, el]) => [key, el.getBoundingClientRect().top])));
+    }
+    return { keys, from, tops, below: gmSnap([$("#shell-group")]), fit: projSideFits($("#proj-side-head").querySelector(".ps-pins")) };
+  }
+  function projSideLand({ keys, from, tops, below, fit }) {
+    const head = $("#proj-side-head"), box = $(".side-scroll"), moved = [];
+    projSide.edge?.cancel();
+    for (const [name, rows] of projSideBoxes(keys)) {
+      for (const [key, el] of rows._keyedMap) {
+        gmStop(el);
+        const was = tops.get(name);
+        if (was?.has(key)) moved.push([el, was.get(key), rows]);
+        else if (was && !from.has(key.slice(1))) gmIn(el, "ps-fill");
+      }
+    }
+    for (const [k, f] of from) projSideFly(k, f);
+    // The head's rows ease over the list's top edge. Carry the list's clip along with them.
+    const bar = head._keyedMap.get("bar"), dy = bar.getBoundingClientRect().top - tops.get("head").get("bar"), grow = Math.max(0, dy);
+    if (dy) {
+      projSide.edge = box.animate([-dy, 0].map((y) => ({ marginTop: -grow + "px", paddingTop: grow + "px", clipPath: `inset(${Math.round(y + grow)}px 0 0)` })), PROJ_FLY);
+    }
+    const pins = head.querySelector(".ps-pins");
+    if (pins && fit && projSideFits(pins)) gmIn(pins, "ps-moving", false, PROJ_FLY.duration);
+    // The first pin brings the heading to where the bar still is.
+    if (pins && !tops.get("head").has("pins")) head.querySelector(".ps-ot").animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], PROJ_FLY);
+    gmFlip([...moved, ...below], box.closest(".side-full"), PROJ_FLY.duration, PROJ_FLY.easing);
+  }
+  // Onto the session's row. One that isn't in view is met where it lies (its project's row or
+  // history when folded, the list's nearer edge otherwise), and the copy fades out on the way.
+  function projSideFly(k, { el, r }) {
+    const sky = $("#proj-side-head").querySelector(".ps-sky"), tree = $("#proj-side-tree"), row = projSideNode(k), st = projSideState();
+    projSide.flights.get(k)?.end();
+    let spot = row;
+    if (!row && !st.q.trim() && !st.f && (projSide.scope ?? projSideOwner(k)) === projSideOwner(k)) {
+      const group = tree._keyedMap.get(projSideHome(k))?._keyedMap;
+      spot = group ? group.get("_e") || group.get("_d") : tree._keyedMap.get("r" + projSideOwner(k));
+    }
+    const view = (row?.closest(".ps-pins") || $(".side-scroll")).getBoundingClientRect(), at = spot?.getBoundingClientRect();
+    if (!view.height) return;
+    const whole = row && at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+    const to = whole ? at : { left: r.left, width: r.width, top: Math.max(view.top, Math.min(at ? at.top : view.top, view.bottom - r.height)) };
+    const o = sky.getBoundingClientRect(), copy = document.createElement("div"), body = (whole ? row : el).cloneNode(true);
+    copy.className = "ps-flight";
+    copy.style.cssText = `top:${to.top - o.top}px;left:${to.left - o.left}px;width:${to.width}px;opacity:${+!!whole}`;
+    for (const b of body.querySelectorAll("[data-ps-a]")) { b.removeAttribute("data-ps-a"); b.removeAttribute("data-ps"); }
+    if (whole && !row.closest(".ps-pins")) {
+      // Its group's indent and line height, which the sky's own place in the head doesn't give.
+      const { paddingLeft, lineHeight } = getComputedStyle(row.querySelector(".ps-kid"));
+      Object.assign(body.querySelector(".ps-kid").style, { paddingLeft, lineHeight });
+    }
+    copy.appendChild(body);
+    sky.appendChild(copy);
+    const fly = copy.animate([{ transform: `translate(${r.left - to.left}px, ${r.top - to.top}px)`, width: r.width + "px", opacity: 1 }, { opacity: 1, offset: .5 }, {}], PROJ_FLY);
+    const f = { copy, fly, row, hide: whole && projSideHide(row), end() {
+      if (projSide.flights.get(k) === f) projSide.flights.delete(k);
+      if (f.hide) f.hide.cancel();
+      copy.remove();
+    } };
+    projSide.flights.set(k, f);
+    fly.onfinish = f.end;
+  }
+  const projSideHide = (row) => row.animate([{ opacity: 0 }, { opacity: 0 }], PROJ_FLY);
   function projSideDraw() {
     const tree = $("#proj-side-tree"), head = $("#proj-side-head");
     if (!tree || !head) return;
@@ -471,26 +541,35 @@
     const motion = gmLive();
     const inSide = (selector) => head.querySelector(selector) || tree.querySelector(selector);
     const select = motion && sig && sig !== projSide.cur;
-    const from = select && inSide(".ps-selection")?.getBoundingClientRect();
+    const from = select && inSide("[data-ps-a] .ps-selection")?.getBoundingClientRect();
     // The patch replaces the hovered row. Keep its tint even if the pointer leaves mid-fade.
     const hovered = select && matchMedia("(hover: hover)").matches && inSide(".entry:hover .ps-kid")?.dataset.ps;
-    // Either the request or a live frame can be the first to publish a pin.
-    const land = [];
-    for (const [k, el] of projSide.pinFrom) {
-      if (!projSide.pins.some((p) => p.join("\n") === k)) continue;
-      land.push([k, motion && el.getBoundingClientRect()]);
-      projSide.pinFrom.delete(k);
-    }
+    // Either the request or a live frame can be the first to publish a pin, or its removal.
+    const pins = new Set(projSide.pins.map((p) => p.join("\n"))), go = [...projSide.pinGo].filter(([k, pinned]) => pins.has(k) === pinned);
+    for (const [k] of go) projSide.pinGo.delete(k);
+    const lift = motion && go.length && projSideLift(go.map(([k]) => k));
     if (projSide.scope && projUI.list && !projSideHas(projSide.scope)) projSide.scope = null;
     if (sig && sig !== projSide.cur && projSide.open) {
       const row = projUI.sessions?.find(projSideMatches(cur));
-      if (row && !projSide.pins.some((p) => p.join("\n") === projSessKey(row))) projSideSave(new Set(projSide.open).add(row.project || PROJ_INBOX));
+      if (row && !pins.has(projSessKey(row))) projSideSave(new Set(projSide.open).add(row.project || PROJ_INBOX));
     }
     projSide.cur = sig;
     projSideTreeDraw(tree, cur, motion);
     if (typeof syncSplitRow === "function") syncSplitRow();
-    if (select) projSideSelect(from, inSide(".ps-selection"), hovered);
-    for (const [k, rect] of land) projSideLand(head, k, rect);
+    if (select) projSideSelect(from, inSide("[data-ps-a] .ps-selection"), hovered);
+    const pinned = go.some(([, on]) => on), top = pinned && head.querySelector(".ps-pins");
+    if (top) top.scrollTop = 0;
+    if (lift) {
+      projSideLand(lift);
+      if (pinned) gmIn(head.querySelector(".ps-ot"), "ps-land", false, 540);
+    } else for (const [k, it] of projSide.flights) {
+      // A live frame can replace the row while its copy is still on the way.
+      const row = it.hide && projSideNode(k);
+      if (!row || row === it.row) continue;
+      it.row = row;
+      it.hide = projSideHide(row);
+      it.hide.currentTime = it.fly.currentTime;
+    }
     if (f && document.activeElement !== a) {
       const el = [head, tree].flatMap((box) => [...box.querySelectorAll("[data-ps-a]")]).find((x) => x.dataset.psA === f && x.dataset.ps === v)
         || (at >= 0 && (mores()[at] || mores().at(-1) || tree.querySelector("[data-ps-a]")));
@@ -506,8 +585,7 @@
     if (!s?.session || s.archived || s.sideHref || b.disabled) return;
     b.disabled = true;
     const pinned = b.getAttribute("aria-pressed") !== "true";
-    const entry = b.closest(".entry");
-    if (pinned && entry) projSide.pinFrom.set(k, entry);
+    projSide.pinGo.set(k, pinned);
     try {
       const { kind, session, machine } = s;
       const before = projSide.pins;
@@ -519,9 +597,10 @@
       else { resyncLocalState(); return; }
       projSideDraw();
     } catch (err) {
+      // Otherwise the draw that shows it takes it, which may come with a later live frame.
+      if (projSide.pinGo.get(k) === pinned) projSide.pinGo.delete(k);
       if (gen === projUI.gen) toast(err.message, "attn");
     } finally {
-      if (projSide.pinFrom.get(k) === entry) projSide.pinFrom.delete(k);
       b.disabled = false;
     }
   }
@@ -672,8 +751,8 @@
     projSide.history = projSide.histSource = projSide.histIndex = null;
     projSide.entries.clear();
     projSide.pins = [];
-    projSide.pinFrom.clear();
-    $(".side-full")?.querySelectorAll(".ps-flight").forEach((e) => e.remove());
+    projSide.pinGo.clear();
+    projSide.flights.clear();
     projSide.extraSig = "";
     projPatch($("#proj-side-head"), []);
     projSide.off.clear();
