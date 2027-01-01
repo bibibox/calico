@@ -3,6 +3,7 @@ package calico
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -134,9 +135,12 @@ func warmForTest(t *testing.T, h *testAPIHub, body map[string]any) *preparedTerm
 }
 
 func TestTerminalPrewarmFirstSend(t *testing.T) {
-	for _, name := range []string{"claude", "claude after EOF", "agy"} {
+	for _, name := range []string{"claude", "claude after EOF", "claude with an image", "agy"} {
 		t.Run(name, func(t *testing.T) {
-			kind := strings.Fields(name)[0]
+			kind, prompt := strings.Fields(name)[0], "first"
+			if name == "claude with an image" {
+				prompt = "first\n附件：\n/tmp/a.png"
+			}
 			h, f, body := warmHub(t, kind)
 			w := warmForTest(t, h, body)
 			s := h.srv
@@ -149,11 +153,11 @@ func TestTerminalPrewarmFirstSend(t *testing.T) {
 				if len(snap.ws)+len(snap.agents)+len(snap.panes) != 0 || !snap.agentsOK || countProjectLaunches(t, s.sup.db) != 0 || s.herdr.Born("w1:p1") {
 					t.Fatal("published the draft before its first send")
 				}
-				if w.input != nil {
+				if name == "claude after EOF" {
 					w.input.until = time.Now() // at EOF, before the timer fires
 				}
 			}
-			resp, raw := h.doOwner("POST", projectLaunchAPI, withLaunch(body, "prompt", "first", "title", "title"))
+			resp, raw := h.doOwner("POST", projectLaunchAPI, withLaunch(body, "prompt", prompt, "title", "title"))
 			var r struct {
 				Sent bool
 				SID  string
@@ -175,7 +179,7 @@ func TestTerminalPrewarmFirstSend(t *testing.T) {
 				if f.typed != "\x1b[200~first\x1b[201~enter" || f.prompt != "" || f.starts != 2 {
 					t.Fatalf("typed %q, prompt %q, starts %d", f.typed, f.prompt, f.starts)
 				}
-			} else if got := <-f.stdin; got+f.prompt != "first" || (got == "first") != (name == "claude") || w.input.session != f.session {
+			} else if got := <-f.stdin; got+f.prompt != prompt || (got == prompt) != (name == "claude") || w.input.session != f.session {
 				t.Fatalf("stdin %q, prompt %q, session %q", got, f.prompt, f.session)
 			}
 		})
@@ -320,11 +324,20 @@ func TestTerminalPrewarmConfigFiles(t *testing.T) {
 }
 
 func TestTerminalPrewarmClaudeConfig(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("CLAUDE_CONFIG_DIR", root)
-	s := &Server{home: root}
-	a := &agentRun{canon: "claude", cwd: "/project"}
-	const cfg = `{"mcpServers":{"one":{"command":"a"}},"projects":{"/project":{"hasTrustDialogAccepted":true,"disabledMcpServers":["two"]}}}`
+	// The home is a link, as on a Devbox; Claude trusts the real path only.
+	home, project, moved := filepath.Join(t.TempDir(), "home"), filepath.Join(root, "project"), filepath.Join(root, "moved")
+	if err := errors.Join(os.Mkdir(project, 0700), os.MkdirAll(filepath.Join(moved, "project"), 0700), os.Symlink(root, home)); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{home: home}
+	a := &agentRun{canon: "claude", cwd: filepath.Join(home, "project")}
+	const trusted = `":{"hasTrustDialogAccepted":true,"disabledMcpServers":["two"]}`
+	cfg := `{"mcpServers":{"one":{"command":"a"}},"projects":{"` + project + trusted + `,"` + moved + "/project" + trusted + `}}`
 	state := func(raw string) string {
 		if err := writeFileAtomic0600(claudeStateFile(root), []byte(raw)); err != nil {
 			t.Fatal(err)
@@ -334,6 +347,12 @@ func TestTerminalPrewarmClaudeConfig(t *testing.T) {
 	before := state(cfg)
 	if before == "" || state(strings.Replace(cfg, `"a"`, `"b"`, 1)) == before || state(strings.Replace(cfg, "two", "one", 1)) == before {
 		t.Fatal("ignored user or project MCP settings")
+	}
+	if err := errors.Join(os.Remove(home), os.Symlink(moved, home)); err != nil {
+		t.Fatal(err)
+	}
+	if after := state(cfg); after == "" || after == before {
+		t.Fatal("would adopt a Claude running in the directory the link led to before")
 	}
 	if err := writeFileAtomic0600(filepath.Join(root, "settings.json"), []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo start"}]}]}}`)); err != nil {
 		t.Fatal(err)

@@ -56,6 +56,12 @@ func (s *Server) terminalConfig(a *agentRun) string {
 	if magpieAtRe.MatchString(a.launch.model) {
 		return ""
 	}
+	// Claude files trust and project settings under the directory's real
+	// path; a.cwd is under the home as spelled, which may itself be a link.
+	cwd, err := filepath.EvalSymlinks(a.cwd)
+	if err != nil {
+		return ""
+	}
 	// Ignore Claude's unrelated, frequently updated counters, but include
 	// both levels of server definitions and enable / disable lists.
 	type access struct {
@@ -69,11 +75,11 @@ func (s *Server) terminalConfig(a *agentRun) string {
 		Projects map[string]access
 	}
 	b, err := os.ReadFile(claudeStateFile(envOr("CLAUDE_CONFIG_DIR", s.home)))
-	if err != nil || json.Unmarshal(b, &cfg) != nil || !cfg.Projects[a.cwd].HasTrustDialogAccepted {
+	if err != nil || json.Unmarshal(b, &cfg) != nil || !cfg.Projects[cwd].HasTrustDialogAccepted {
 		return ""
 	}
 	hash := sha256.New()
-	json.NewEncoder(hash).Encode([2]access{cfg.access, cfg.Projects[a.cwd]})
+	json.NewEncoder(hash).Encode([]any{cwd, cfg.access, cfg.Projects[cwd]})
 
 	// A trusted CLI initializes its enabled plugins and MCP servers as
 	// usual. Leave explicit startup / shutdown hooks to the real launch.
@@ -81,10 +87,10 @@ func (s *Server) terminalConfig(a *agentRun) string {
 	if runtime.GOOS == "darwin" {
 		policy = "/Library/Application Support/ClaudeCode"
 	}
-	paths := []string{filepath.Join(root, "settings.json"), filepath.Join(a.cwd, ".claude", "settings.json"),
-		filepath.Join(a.cwd, ".claude", "settings.local.json"),
+	paths := []string{filepath.Join(root, "settings.json"), filepath.Join(cwd, ".claude", "settings.json"),
+		filepath.Join(cwd, ".claude", "settings.local.json"),
 		filepath.Join(policy, "managed-settings.json"), filepath.Join(policy, "managed-mcp.json")}
-	for dir := a.cwd; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+	for dir := cwd; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		paths = append(paths, filepath.Join(dir, ".mcp.json"))
 	}
 	dropins, err := os.ReadDir(filepath.Join(policy, "managed-settings.d"))
@@ -294,7 +300,7 @@ func (s *Server) takeTerminal(caller context.Context, a *agentRun) *terminalOwne
 			context.AfterFunc(caller, func() { s.discardTerminal(w) })
 		}
 	}()
-	if !w.matches(a) || terminalCommand(a.prompt) || (a.canon == "claude" && !claudeStdinPrompt(a.prompt)) {
+	if !w.matches(a) || terminalCommand(a.prompt) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(caller, 1500*time.Millisecond)
@@ -303,6 +309,9 @@ func (s *Server) takeTerminal(caller context.Context, a *agentRun) *terminalOwne
 	case <-ctx.Done():
 		return nil
 	case <-w.ready:
+	}
+	if w.ok && w.input != nil && !claudeStdinPrompt(a.prompt) {
+		w.input.until = time.Now() // leave it to the TUI: usable closes the pipe and waits for its input box
 	}
 	o, h := &w.owner, s.herdr
 	if !w.ok || w.config != s.terminalConfig(a) || !o.usable(ctx, s, w.input) {
