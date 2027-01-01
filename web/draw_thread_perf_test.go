@@ -383,6 +383,7 @@ function createHarness() {
   FakeES.CLOSED = 2;
 
   const noop = () => {};
+  const docEvents = makeEl();
   const ctx = {
     console,
     Date: Object.assign(function (...a) { return new Date(...a); }, { now: () => nowMs }),
@@ -425,7 +426,7 @@ function createHarness() {
       querySelector: (sel) => (sel.includes(".in-active-thread") ? null : getEl(sel)),
       querySelectorAll: () => [],
       createElement: (tag) => makeEl("", String(tag || "DIV").toUpperCase()),
-      addEventListener: noop, removeEventListener: noop,
+      addEventListener: (type, fn) => docEvents.addEventListener(type, fn), removeEventListener: noop,
     },
   };
   ctx.window = ctx;
@@ -458,7 +459,7 @@ function createHarness() {
     "    listExternal: (sessions) => { localSessions.ext.fact = { sessions }; showSessionList('ext'); },",
     "    listProjectRows: (sessions, archived = []) => { Object.assign(projUI, { sessions, archived }); syncReplyReference(); },",
     "    setHist: (rows) => { hist = rows; },",
-    "    applyPatch, threadMsgs, workerMsgsRawSig, wrapKey, split, resetEarlier, primeThread, getTodos: () => wdTodosState,",
+    "    applyPatch, threadMsgs, registerEarlierScroller, workerMsgsRawSig, wrapKey, split, resetEarlier, primeThread, getTodos: () => wdTodosState,",
     "    getRenderCalls: () => __rtbCalls.slice(),",
     "    resetRenderCalls: () => { __rtbCalls.length = 0; },",
     "    getDrawCalls: () => __drawCalls.slice(),",
@@ -512,6 +513,7 @@ function createHarness() {
   return {
     T: ctx.__perf,
     ctx,
+    docEvents,
     advance,
     getEl,
     openedES,
@@ -1947,6 +1949,150 @@ async function chatPagesTest() {
   T.keepThreadEarlier("repeat", [repeat(100), repeat(200), repeat(300)], 100);
   T.applyPatch(th, { base: 0, from: 0, msgs: [repeat(300)], earlier: 300 });
   assert.deepEqual(Array.from(T.threadMsgs(th), m => m.line), [100, 200, 300], "keep both preceding copies");
+}
+
+// iOS drops a scrollTop write while a finger or its momentum scrolls the chat.
+// A page joined then leaves the reader at its start, near enough to read the next.
+async function touchPagesTest(paged) {
+  const H = createHarness(), T = H.T, th = H.getEl("#thread"), sc = H.getEl("#viewer");
+  H.getEl("#body").appendChild(sc);
+  H.media.add("(pointer: coarse)");
+  T.setView("pane", "p1");
+  T.setState({ agents: [{ pane_id: "p1", name: "agent", kind: "codex", status: "working", is_agent: true, cwd: "/w" }] });
+  const turn = n => ["user", "assistant"].map(kind => ({ kind, turn_id: "turn-" + 10*n, text: kind + n }));
+  const ids = () => H.getTurnNodes(th).map(t => Number(t.dataset.turnId.slice(5)) / 10);
+  const range = (lo, hi) => Array.from({ length: hi-lo+1 }, (_, i) => lo + i);
+  const tall = 1000;
+  let pos = 1500, native = false, opened = 0;
+  const end = () => ids().length * tall - sc.clientHeight;
+  Object.defineProperty(sc, "scrollHeight", { get: () => ids().length * tall });
+  Object.defineProperty(sc, "scrollTop", { get: () => pos, set: n => { if (!native) pos = Math.max(0, Math.min(n, end())); } });
+  const reading = () => ids()[Math.floor(pos / tall)] + (pos % tall) / tall;
+  th.offsetParent = th;
+  th._redraw = () => {
+    T.drawThread(T.threadMsgs(th), th, "empty", { noBirthPace: true });
+    for (const n of H.getTurnNodes(th)) for (const x of [n, ...n.children]) {
+      x.getBoundingClientRect = () => {
+        const top = sc.getBoundingClientRect().top + H.getTurnNodes(th).indexOf(n) * tall - pos;
+        return { top, bottom: top + tall };
+      };
+    }
+  };
+  const calls = [];
+  let hold;
+  H.ctx.fetch = async url => {
+    const q = new URL(url, "https://test").searchParams, dir = q.has("at") ? "at" : "before";
+    const hi = dir === "at" ? +q.get("at") / 10 + 4 : +q.get("before") / 10, lo = hi - 10;
+    calls.push(dir + hi);
+    if (hold) await hold;
+    return { ok: true, status: 200, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify({ window: !!paged, log: "one", earlier: lo * 10, later: hi * 10, messages: range(lo, hi - 1).flatMap(turn) }) };
+  };
+  const tick = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
+  const frames = async n => { for (let i = 0; i < n; i++) { H.flushRAF(); await tick(); } };
+  const scroll = async by => { pos = Math.max(0, pos + by); H.docEvents.emit("scroll", { target: sc }); await frames(1); };
+  const touch = () => {
+    const node = H.ctx.document.createElement("div");
+    native = true;
+    H.docEvents.emit("touchstart", { target: node, touches: [1] });
+    return () => node.emit("touchend", { target: node, touches: [] }); // the node alone hears it once a redraw removed it
+  };
+  const url = "/api/panes/p1/earlier?";
+  const open = async () => {
+    native = false;
+    T.resetEarlier(th, null);
+    T.resetEarlier(th, c => url + "before=" + c, "p1-" + opened++, paged && { url, work: "/api/panes/p1/work?", log: "one" });
+    th._msgs = null;
+    T.applyPatch(th, { base: 0, from: 0, msgs: range(500, 503).flatMap(turn), earlier: 5000 });
+    th._redraw();
+    await frames(20); // past the scroll guard of opening it
+    pos = 1500;
+    calls.length = 0;
+  };
+
+  await open();
+  let lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  assert.deepEqual(calls, ["before500"], "the page is asked for ahead of the top");
+  await frames(20);
+  assert.deepEqual(ids(), range(500, 503), "a finger still on the chat holds the page back");
+  lift();
+  for (let i = 0; i < 20; i++) await scroll(-20);
+  assert.deepEqual(ids(), range(500, 503), "so does its momentum");
+  const at = reading();
+  native = false;
+  await frames(12);
+  assert.deepEqual(ids(), range(490, 503));
+  assert.equal(reading(), at, "the reader stays on the same line");
+  assert.equal(calls.length, 1, "one flick reads one page");
+  // WebKit can put a chat resting at its top back there once the page has joined.
+  pos = 0;
+  sc.emit("scroll", {});
+  assert.equal(reading(), at, "no gesture took the reader to the top");
+
+  // A busy page can go long without a frame, the answer landing meanwhile, and a touch on
+  // an HTML card is its frame's alone. The chat scrolls on all the same.
+  for (const landing of [false, true]) {
+    await open();
+    let land;
+    if (landing) hold = new Promise(done => { land = done; });
+    native = true;
+    for (let i = 0; i < 4; i++) await scroll(-200);
+    H.advance(400);
+    if (landing) { land(); hold = null; await tick(); }
+    await frames(1); // it can come before word of the scroll does
+    for (let i = 0; i < 20; i++) await scroll(-20);
+    assert.deepEqual(ids(), range(500, 503), "a stall is no rest");
+    const at = reading();
+    native = false;
+    await frames(12);
+    assert.deepEqual([calls.length, ids()[0], reading()], [1, 490, at]);
+  }
+
+  // The live view can let go of its first turn during the wait.
+  await open();
+  lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  T.applyPatch(th, { base: 2, from: 8, msgs: turn(504), earlier: 5010 });
+  th._redraw();
+  lift();
+  native = false;
+  await frames(24); // two reads, each waited on
+  assert.deepEqual(calls, ["before500", "before501"], "the page is read again up to the new start");
+  assert.deepEqual(ids(), range(491, 504), "no turn is missing or shown twice");
+
+  if (!paged) {
+    // The worker drawer first keeps its loading row up a moment: time for another flick.
+    const wd = H.getEl("#wd-thread");
+    T.resetEarlier(wd, c => url + "before=" + c, "w1");
+    T.applyPatch(wd, { base: 0, from: 0, msgs: turn(500), earlier: 5000 });
+    let land;
+    hold = new Promise(done => { land = done; });
+    const load = T.loadEarlier(wd);
+    H.advance(200);
+    land();
+    await tick();
+    lift = touch();
+    H.advance(500);
+    await frames(20);
+    assert.equal(T.threadMsgs(wd).length, 2, "nor does a page join under that one");
+    lift();
+    T.registerEarlierScroller(th);
+    for (let i = 0; i < 12; i++) await scroll(1);
+    assert.equal(T.threadMsgs(wd).length, 22, "the chat behind it may scroll on, as with a reply it follows");
+    await load;
+    return;
+  }
+  await open();
+  lift = touch();
+  for (let i = 0; i < 4; i++) await scroll(-200);
+  lift();
+  native = false;
+  const jump = T.jumpToSessTurn(T.sessCardOf(th), "turn-3000", 3000);
+  await frames(2);
+  assert.deepEqual(calls, ["before500", "at304"], "a jump waits for no page on its way");
+  await jump;
+  assert.ok(ids().includes(300) && !ids().includes(499));
 }
 
 // Going home closes the feed but keeps the pane. Returning directly to
@@ -3459,7 +3605,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(chatPagesTest).then(reopenPagesTest).then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(chatPagesTest).then(() => touchPagesTest(true)).then(() => touchPagesTest(false)).then(reopenPagesTest).then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

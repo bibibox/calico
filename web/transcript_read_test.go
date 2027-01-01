@@ -48,7 +48,7 @@ const ctx = vm.createContext({
   threadCache, threadPlanCache: new Map(), threadEarlierCache: new Map(), wdHistoryEarlier: new Map(), wdHistoryFetchedAt: new Map(),
   // The chats (#thread, #wd-thread, #x-thread) paging back, their cards and runs: no page drawn, no timer run.
   $: (s) => els[s] || null, sessCardOf: (th) => cards.find((c) => c.thread === th) || null, setTimeout: () => 0,
-  registerEarlierScroller() {}, cancelThreadScrollPin() {}, syncEarlierRow() {}, renderSessOverview() {}, toast() {},
+  isCoarsePrimary: () => false, registerEarlierScroller() {}, cancelThreadScrollPin() {}, syncEarlierRow() {}, renderSessOverview() {}, toast() {},
   threadMsgs: (el) => [...(el._older || []), ...el._msgs], keepThreadEarlier() {}, scroller: () => null,
   getThreadTurnNodes: () => [], findEarlierRow: () => null, capturePrependAnchors() {}, desiredEarlierRowState: () => "none",
 });

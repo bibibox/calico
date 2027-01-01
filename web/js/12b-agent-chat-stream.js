@@ -1206,9 +1206,10 @@
       const st = sc.scrollTop;
       if (ch <= 0) return false;
       const resolved = resolvePrependAnchor(el, sc, pin.anchors, pin);
-      // A shorter page can force scrollTop back to its new maximum.
+      // A shorter page can force scrollTop back to its new maximum, and WebKit
+      // can reset it to zero once a page joins a chat resting at its top.
       // The reader's own wheel, touch and keys already cancel the pin.
-      const clamped = st < pin.lastWrittenST && Math.abs(sh - ch - st) <= 1;
+      const clamped = st < pin.lastWrittenST && (st === 0 || Math.abs(sh - ch - st) <= 1);
       const moved = !clamped && Math.abs(st - pin.lastWrittenST) > 4;
       const delta = resolved && typeof resolved.node.getBoundingClientRect === "function" && typeof sc.getBoundingClientRect === "function"
         ? resolved.node.getBoundingClientRect().top - sc.getBoundingClientRect().top - resolved.anchor.relTop : null;
@@ -1990,6 +1991,7 @@
     try {
       for (let attempt = 0; ; attempt++) {
         const r = await api(el._earlierURL(cursor) + (opts?.from != null ? "&from=" + opts.from : ""), { signal: ahead?.signal });
+        if (isChatPage(el) && opts?.from == null) await touchScrollStill(el, ahead?.signal);
         if ((el._earlierGen || 0) !== gen) return;
         if (ahead?.signal.aborted) throw ahead.signal.reason;
         // A live update can move the start of the first page while we read it.
@@ -2054,6 +2056,10 @@
           return;
         }
       }
+    }
+    if (!isChatPage(el) && !failed) {
+      await touchScrollStill(el); // a chat page has waited above, before checking its cursor
+      if ((el._earlierGen || 0) !== gen || !el._loadingEarlier) return; // or the drawer was reset
     }
     let addedCount = 0;
     if (!failed && el._earlierURL && earlierCursor(el) === cursor) {
@@ -2236,6 +2242,25 @@
       });
     }
   }
+  // iOS drops a scrollTop write while a finger or its momentum scrolls the chat. A page
+  // joined then leaves the reader at its start, near enough to read the next, up to the top.
+  const TOUCH_STILL_MS = 150;
+  let touchHeld = false;
+  const touchLifted = (ev) => { touchHeld = !!ev.touches?.length; };
+  async function touchScrollStill(el, signal) {
+    if (!isCoarsePrimary()) return;
+    let still = 0, last = performance.now(), seen = el._scrolls;
+    while (still < TOUCH_STILL_MS && !signal?.aborted) {
+      await new Promise((done) => requestAnimationFrame(done));
+      const now = performance.now();
+      // A busy page can go long without a frame while the chat scrolls on: a stall counts as two at most.
+      // Any scroll counts, as a touch that began in an HTML card's frame is not heard here.
+      still = touchHeld || seen !== el._scrolls ? 0 : still + Math.min(now - last, 34);
+      last = now;
+      seen = el._scrolls;
+    }
+  }
+
   document.addEventListener("scroll", (ev) => {
     const s = ev.target;
     const target = earlierScrollTargets.get(s);
@@ -2243,6 +2268,7 @@
     const { el, top, time } = target;
     const at = target.top = s.scrollTop;
     const now = target.time = performance.now();
+    el._scrolls = (el._scrolls || 0) + 1;
     if (!el._loadMore || el._loadingEarlier) return;
     if (now < programmaticScrollUntil && target.userUntil !== programmaticScrollUntil) return;
     const h = s.clientHeight, range = s.scrollHeight - h;
@@ -2262,6 +2288,12 @@
     if (gap > range * 0.8) return;
     if (later) loadEarlier(el, { later: true });
     else el._loadMore(gap >= 40 ? { ahead: true } : undefined);
+  }, { capture: true, passive: true });
+  document.addEventListener("touchstart", (ev) => {
+    touchHeld = true;
+    // On the node itself: the document never hears the end of a touch whose node a redraw removed.
+    ev.target.addEventListener("touchend", touchLifted, { passive: true });
+    ev.target.addEventListener("touchcancel", touchLifted, { passive: true });
   }, { capture: true, passive: true });
 
   const threadCache = new Map();

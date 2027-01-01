@@ -184,7 +184,6 @@
         syncEarlierRowPreservingScroll(el, "loading", { ready: true });
       }, WD_EARLIER_AUTO_DELAY_MS);
     }
-    const start = performance.now();
     let r;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -198,7 +197,10 @@
         let url = source.url + "window=1&" + dir + "=" + cursor;
         if (dir !== "before") url += "&stop=" + stop;
         if (log) url += "&log=" + encodeURIComponent(log);
+        const start = performance.now();
         r = await api(url, { signal: ctrl.signal });
+        source.pageMs = performance.now() - start;
+        if (dir !== "at") await touchScrollStill(el, ctrl.signal);
         if (!current() || el.offsetParent === null) return;
         // The live feed can slide its first turn during a read. Never join over a gap.
         if (dir === "before" ? cursor === earlierCursor(el) : stop === el._liveEarlier) break;
@@ -229,7 +231,6 @@
       if (!el._reading) return loadEarlierPage(el, opts);
       return;
     }
-    source.pageMs = performance.now() - start;
     if (r.log) source.log = r.log;
     if (r.messages?.length) joinChatPage(el, r, dir);
     else if (dir === "before" && !r.earlier) {

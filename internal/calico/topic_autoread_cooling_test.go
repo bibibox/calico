@@ -589,7 +589,7 @@ async function runSuite(label, appSrc) {
     assert.equal(H.T.isTopicUnread("e20")?.visual, true, label + " [3/" + interactEv + "]: topic remains visually-unread until first real interaction");
 
     // First real interaction resumes passive read cleanly.
-    H.dispatchDoc(interactEv, interactEv === "wheel" ? { deltaY: 60 } : { key: "ArrowDown" });
+    H.dispatchDoc(interactEv, { target: H.getEl("body"), ...(interactEv === "wheel" ? { deltaY: 60 } : { key: "ArrowDown" }) });
     assert.equal(H.T.isUserRecentlyActive(), true, label + " [3/" + interactEv + "]: " + interactEv + " marks user active");
     H.advanceTime(500);
     assert.equal(H.T.getState().readCursorId, "e23", label + " [3/" + interactEv + "]: main readCursorId advances 450ms after " + interactEv);
