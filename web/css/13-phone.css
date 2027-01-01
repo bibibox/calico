@@ -54,7 +54,9 @@
   #split-picker input { font-size: 16px; }
   #split-choices button { min-height: 52px; }
   .side .sp-beside { display: none; }
-  :is(#detail.chat-mode, #v-ext) .turn > .msg-acts { opacity: 1; pointer-events: auto; }
+  :is(#detail.chat-mode, #v-ext) .turn > :not(.is-interim) + .msg-acts { opacity: 1; pointer-events: auto; }
+  /* With only the composer below, the chat's last buttons keep their own room, or it would cover them. */
+  :is(#thread, #x-thread):not(:has(~ :is(.working-row, .pane-echo, .run-line):not([hidden]))) > .turn:last-child > .msg-acts:last-child { margin-bottom: -11px; }
   .app.sp-compact .turn > .msg-acts .split-quote { width: 36px; min-height: 32px; }
   .reply-output-foot { gap: 0; padding: 0 3px; }
   .reply-output-foot :is(button, a) { min-width: 44px; min-height: 44px; }
@@ -191,6 +193,8 @@
 /* A phone's composers: below 16px, iOS zooms the page in on focus. A frame or window as narrow on a computer keeps their own size. */
 @media (max-width: 760px) and (pointer: coarse) {
   :is(#super-composer, #composer, #x-composer, #nc-composer, #sdc-form) .cm-input .cm-editor { font-size: 16px; }
+  /* A session's message buttons, as wide as the main conversation's. */
+  .turn > .msg-acts button { width: 32px; }
 }
 @media (max-width: 540px) {
   #v-calico .d-head { grid-template-columns: minmax(0, 1fr) auto auto; }

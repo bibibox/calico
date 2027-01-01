@@ -493,6 +493,25 @@ func checkCSSDecls(t *testing.T, got, want map[string]string) {
 	}
 }
 
+// On a phone the buttons under interim prose wait for a touch on it; those under my messages and the replies stay. The
+// chat's last ones sit clear of the composer, which would cover them; what shows below the chat has room for them already.
+func TestCSSPhoneMessageActions(t *testing.T) {
+	t.Parallel()
+	got := map[string]string{}
+	sources, _ := loadGuardedCSSSources(t)
+	for _, d := range parseCSSDecls("css/13-phone.css", sources["css/13-phone.css"]) {
+		if strings.Contains(d.selector, ".msg-acts") && !strings.Contains(d.selector, "#v-calico") && !strings.Contains(d.selector, ".split-quote") {
+			got[d.selector+" "+d.prop] = d.val
+		}
+	}
+	checkCSSDecls(t, got, map[string]string{
+		":is(#detail.chat-mode, #v-ext) .turn > :not(.is-interim) + .msg-acts opacity":                                                                        "1",
+		":is(#detail.chat-mode, #v-ext) .turn > :not(.is-interim) + .msg-acts pointer-events":                                                                 "auto",
+		":is(#thread, #x-thread):not(:has(~ :is(.working-row, .pane-echo, .run-line):not([hidden]))) > .turn:last-child > .msg-acts:last-child margin-bottom": "-11px",
+		".turn > .msg-acts button width": "32px",
+	})
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 
