@@ -1,73 +1,97 @@
-/* ─── a personal chat's sub-agents, as cats on branches (12i-agent-graph.js), in a card under the one beside it (05's .sess-card) ───
-   The lines are one picture under the rows, by the rows' heights: 44px a sub-agent, 28px any other. */
-.sess-subs { --run: light-dark(#2b8a83, #6cc4bb); --card: var(--np-bg, var(--bg)); --rest: color-mix(in srgb, var(--fg-3) 82%, var(--card)); }
+/* ─── a personal chat's sub-agents, as cats on the edge of their card (12i-agent-graph.js), under the one beside the chat (05's .sess-card) ───
+   The cats sit in the room over it, their tails down over its edge; the card holds a row for each, 44px, and 28px for what folds the rest. */
+.sess-subs { --run: light-dark(#2b8a83, #6cc4bb); --card: var(--np-bg, var(--bg)); --rest: color-mix(in srgb, var(--fg-3) 82%, var(--card)); position: relative; margin-top: 18px; padding-top: 14px; overflow: visible; }
 .sess-subs[hidden] { display: none; }
-.sess-subs svg { stroke: none; overflow: visible; pointer-events: none; }
-.sess-subs :is(.sc-list, .ag-fold) > svg { position: absolute; left: 0; top: 0; z-index: 1; width: 74px; height: 100%; }
+.sess-subs svg { stroke: none; }
+.sess-subs > .sc-sec { overflow: hidden; }
+.sess-subs .sc-title { display: flex; align-items: baseline; }
+.sess-subs .sc-title .ag-says { flex: 1; text-align: right; }
 .sess-subs ol { margin: 0; padding: 0; list-style: none; }
-.ag-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 27px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; }
+.ag-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; text-align: left; }
 .ag-row.is-sub { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; height: 44px; }
 button.ag-row { cursor: pointer; }
-button.ag-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.ag-row:is(:hover, .is-lit) { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 button.ag-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px; }
 .ag-top { display: flex; align-items: baseline; gap: 8px; }
 :is(.ag-name, .ag-says) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-top .ag-name { flex: 1; }
-:is(.is-running, .is-error, [data-sub=""]) .ag-name { color: var(--fg); }
-[data-sub=""] .ag-name { flex: none; }
-.ag-row.is-fresh .ag-name { color: var(--fg); }
+.ag-row:is(.is-running, .is-error, .is-fresh) .ag-name { color: var(--fg); }
 :is(.ag-says, .ag-row time) { font-size: 11.5px; color: var(--fg-3); }
 .ag-row time { flex: none; font-variant-numeric: tabular-nums; }
 .ag-row.is-error :is(.ag-says, time) { color: var(--danger); }
-.ag-row .ag-says.is-said { color: var(--attn); }
-/* What folds them again stays in reach, over the lines, with a piece of them of its own; a row brought into view stops short of it. */
+.sess-subs .ag-says.is-said { color: var(--attn); }
+/* What folds them again stays in reach; a row brought into view stops short of it. */
 .sess-subs .sc-list { scroll-padding: 28px 0; overflow-anchor: none; } /* drawGraph keeps its place */
-.ag-fold { position: relative; color: var(--fg-3); }
+.ag-fold { color: var(--fg-3); }
 .ag-fold:has([aria-expanded="true"]) { position: sticky; z-index: 2; background: var(--card); }
 .ag-fold.is-over { top: 0; }
 .ag-fold.is-live { bottom: 0; }
-
-.ag-line { fill: none; stroke: color-mix(in srgb, var(--fg-3) 52%, var(--card)); stroke-width: 1.8; stroke-linecap: round; }
-.ag-line.is-running { stroke: var(--run); }
-.ag-line.is-error { stroke: var(--danger); }
-.ag-line.ag-back { display: none; stroke: var(--run); } /* the one it was out on, shown only as it is taken in */
-/* A head: b its coat, y its eyes. The main agent's is the cat on the send button. */
-.ag-cat { --b: var(--rest); --y: var(--card); }
-.ag-cat.is-running { --b: var(--run); }
-.ag-cat.is-error { --b: var(--danger); }
-.ag-cat.is-main { --b: var(--accent); --y: var(--on-accent); }
-.ag-cat > g { transform-box: fill-box; transform-origin: 50% 60%; }
-:is(.ag-ear, .ag-face) { fill: var(--b); stroke: var(--b); stroke-width: 1.3; stroke-linejoin: round; }
-.ag-cat.is-main .ag-ear + .ag-ear { fill: var(--feed-ear); stroke: var(--feed-ear); }
-.ag-ear { transform-box: fill-box; transform-origin: 100% 100%; --tilt: -16deg; }
-.ag-ear + .ag-ear { transform-origin: 0 100%; --tilt: 16deg; }
-:is(.ag-eyes, .ag-lids) { fill: none; stroke: var(--y); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-.ag-eyes { stroke-width: 2; }
-.ag-rim { fill: var(--card); stroke: var(--rest); stroke-width: 1.4; stroke-linejoin: round; }
-.ag-cat.is-stopped .ag-lids { stroke: var(--rest); }
 .ag-fish { width: 13px; height: 8.5px; align-self: center; margin-right: -3px; }
 .ag-fold .ag-fish { margin: 0; }
 .ag-top:has(.is-said) > .ag-fish { display: none; }
+
+/* A cat: b its coat, y its eyes. The main agent's is the cat on the send button. Each has all it may show, by how it stands. */
+.ag-sill { position: absolute; left: 0; top: -40px; width: 100%; height: 40px; overflow: visible; pointer-events: none; }
+.ag-cat { --b: var(--rest); --y: var(--card); }
+.ag-cat:not(.is-main) { pointer-events: auto; cursor: pointer; }
+.ag-cat.is-running { --b: var(--run); }
+.ag-cat.is-error { --b: var(--danger); }
+.ag-cat.is-main { --b: var(--accent); --y: var(--on-accent); }
+:is(.ag-ears path, .ag-face, .ag-sit, .ag-curl) { fill: var(--b); stroke: var(--b); stroke-width: 1.3; stroke-linejoin: round; }
+.ag-cat .ag-curl { --b: color-mix(in srgb, var(--rest) 70%, var(--card)); opacity: 0; transform: scaleY(.4); }
+.ag-cat.is-main .ag-ears path + path { fill: var(--feed-ear); stroke: var(--feed-ear); }
+:is(.ag-tail, .ag-zz, .ag-eyes, .ag-lids) { fill: none; stroke: var(--b); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.ag-tail { transform-origin: 5px -1px; }
+.ag-eyes { stroke: var(--y); stroke-width: 2; transform-origin: 0 1px; }
+.ag-lids { stroke: var(--y); stroke-width: 1.25; }
+.ag-zz { stroke-width: 1.1; }
+.ag-head { transform: translate(0, -15px); }
+.ag-cat :is(.ag-zz, .ag-shut) { opacity: 0; }
+.ag-cat:not(.is-error) :is(.ag-aside, .ag-bristle, .ag-wince), .ag-cat:not(.is-stopped) .ag-flat { display: none; }
+.ag-cat.is-error :is(.ag-ears:not(.ag-aside), .ag-tail:not(.ag-bristle), .ag-eyes), .ag-cat.is-stopped .ag-eyes { display: none; }
+.ag-cat.is-error .ag-bristle { stroke-width: 4; }
+.ag-cat.is-stopped { --y: var(--rest); }
+.ag-cat.is-stopped :is(.ag-ears path, .ag-face, .ag-sit) { fill: var(--card); }
+.ag-cat.is-done .ag-head { transform: translate(5.5px, -6px); }
+.ag-cat.is-done .ag-curl { opacity: 1; transform: none; }
+.ag-cat.is-done :is(.ag-sit, .ag-tail) { opacity: 0; }
+.ag-cat:is(.is-done, .is-resting) .ag-eyes { opacity: 0; }
+.ag-cat:is(.is-done, .is-resting) .ag-shut { opacity: 1; }
+.ag-cat.is-done.is-last .ag-zz { opacity: .8; }
+.ag-cat.is-lit .ag-head { translate: 0 -2.5px; }
+.is-pointed .ag-cat:not(.is-lit) { opacity: .3; }
+
+/* On its way: a fish along its dashed leap, or a tin. */
 :is(.ag-fish, .ag-mail) { fill: var(--fish); }
 :is(.ag-fish, .ag-mail) circle { fill: #fff; stroke: none; }
+.ag-trail { fill: none; stroke: color-mix(in srgb, var(--fish) 55%, transparent); stroke-width: 1.1; stroke-linecap: round; stroke-dasharray: 2 3; }
 .ag-mail :is(path, ellipse) { paint-order: stroke; stroke: var(--card); stroke-width: 3; stroke-linejoin: round; }
 .ag-mail .ag-tin { fill: #9aa8b2; }
 .ag-mail .ag-tin ~ * { stroke: none; }
 .ag-lid { fill: #d3dbe0; }
+/* w: how long it waits before it goes, t: how long it walks, n: in how many steps; then it curls up. Only those at work
+   keep moving: with none there, nothing here does. */
 @media (prefers-reduced-motion: no-preference) {
-  .ag-line.is-new { stroke-dasharray: 1; animation: ag-draw .38s ease-out both; }
-  .ag-line.ag-back.is-new { display: inline; animation: ag-draw .42s .05s ease-in reverse both; }
-  .ag-cat.is-new > g { animation: ag-pop .3s .25s ease-out backwards; }
-  .ag-cat.is-moved > g { animation: ag-walk .46s ease-in-out; }
-  .ag-cat.is-error.is-new > g { animation: ag-shiver .32s; }
-  .ag-row.is-moved > * { animation: ag-slide .46s ease-in-out; }
-  .ag-cat.is-fed .ag-ear { animation: ag-twitch .46s; }
+  .ag-cat { transition: transform var(--t) linear var(--w), opacity .18s; }
+  .ag-cat :is(.ag-sit, .ag-tail, .ag-curl, .ag-eyes, .ag-shut, .ag-zz) { transition: opacity .3s, transform .4s; }
+  .ag-head { transition: transform .45s cubic-bezier(.4, 0, .3, 1), translate .15s; }
+  .ag-cat.is-done :is(.ag-sit, .ag-tail, .ag-curl, .ag-eyes, .ag-shut, .ag-zz) { transition-delay: calc(var(--w) + var(--t)); }
+  .ag-cat.is-done .ag-head { transition-delay: calc(var(--w) + var(--t)), 0s; }
+  .ag-cat.is-walk .ag-hop { animation: ag-step .25s ease-in-out var(--w) var(--n); }
+  .ag-cat.is-new .ag-hop { animation: ag-rise .45s ease-out; }
+  .ag-cat.is-hurt .ag-hop { animation: ag-shiver .32s; }
+  .ag-cat.is-fed .ag-ears path { --tilt: -16deg; transform-box: fill-box; transform-origin: 100% 100%; animation: ag-twitch .46s; }
+  .ag-cat.is-fed .ag-ears path + path { --tilt: 16deg; transform-origin: 0 100%; }
+  .ag-cat.is-running .ag-tail { animation: ag-sway 2.6s ease-in-out var(--d) infinite; }
+  .ag-cat.is-running .ag-eyes { animation: ag-blink 4.6s var(--d) infinite; }
+  .ag-cat.is-done.is-last .ag-zz { animation: ag-zed 3.2s ease-out calc(var(--w) + var(--t)) 3; }
   .ag-says.is-said { animation: ag-say .2s ease-out; }
 }
-@keyframes ag-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes ag-pop { from { transform: scale(0); } 60% { transform: scale(1.18); } }
-@keyframes ag-walk { from { transform: translate(var(--dx), 0); } 60% { transform: translate(calc(var(--dx) * .3), -2.6px); } }
-@keyframes ag-slide { from { transform: translateX(var(--dx)); } }
+@keyframes ag-step { 50% { transform: translateY(-2.4px); } }
+@keyframes ag-rise { from { transform: scale(.7, 0); } 60% { transform: translateY(-4px) scale(.94, 1.1); } }
 @keyframes ag-shiver { 25% { transform: translateX(-1.6px); } 50% { transform: translateX(1.6px); } 75% { transform: translateX(-1px); } }
 @keyframes ag-twitch { 25% { transform: rotate(var(--tilt)); } 50% { transform: none; } 75% { transform: rotate(calc(var(--tilt) * .55)); } }
+@keyframes ag-sway { 50% { transform: rotate(-13deg); } }
+@keyframes ag-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.1); } }
+@keyframes ag-zed { from { opacity: 0; transform: none; } 30% { opacity: .8; } to { opacity: 0; transform: translate(3px, -7px); } }
 @keyframes ag-say { from { opacity: 0; transform: translateY(3px); } }
