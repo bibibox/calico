@@ -881,7 +881,7 @@
   outline: none;
 }
 .silent-ack:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .silent-ack .ack-paw {
   width: 12px;
@@ -973,7 +973,7 @@
 .msg-state .ms-act:focus-visible,
 .silent-ack-slot .ms-act:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .msg-state .ms-act:disabled,
 .silent-ack-slot .ms-act:disabled {
@@ -1820,7 +1820,7 @@ html.is-idle .inplace-receipt .rr-ico {
 .rr-goto-new .rr-goto-arrow { display: inline-flex; align-items: center; line-height: 1; }
 .rr-goto-new .rr-goto-arrow svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .rr-goto-new:hover { border-color: var(--fg-3); color: var(--fg); background: var(--bg-3); }
-.rr-goto-new:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 14%, transparent); }
+.rr-goto-new:focus-visible { outline: none; box-shadow: 0 0 0 2.5px var(--focus-ring); }
 @media (max-width: 480px) {
   .rr-goto-new { padding: 3px 8px; font-size: 11px; }
 }
@@ -1947,7 +1947,7 @@ button.rr-orig-opt:disabled { opacity: .56; cursor: default; }
   transition: background .14s ease;
 }
 .snap-head:hover { background: var(--bg-2); }
-.snap-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 26%, transparent); }
+.snap-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .snap-head.is-active { background: color-mix(in srgb, var(--bg-3) 55%, var(--bg)); }
 .snap-head-main { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
 .snap-ico {
@@ -2179,7 +2179,7 @@ button.rr-orig-opt:disabled { opacity: .56; cursor: default; }
   overscroll-behavior: contain; outline: none;
   scrollbar-width: thin;
 }
-.csv-wrap:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent); }
+.csv-wrap:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .csv-table {
   width: max-content; min-width: 100%;
   border-collapse: separate; border-spacing: 0;

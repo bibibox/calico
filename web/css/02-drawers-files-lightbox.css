@@ -2866,7 +2866,7 @@ dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
 .inbox-routes-btn.is-open { color: var(--fg); background: var(--bg-2); border-color: var(--line-2); }
 .inbox-routes-btn:focus-visible {
   outline: none; border-color: var(--fg-2);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 8%, transparent);
+  box-shadow: 0 0 0 2.5px var(--focus-ring);
 }
 .inbox-routes-ico {
   width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor;

@@ -3,7 +3,7 @@
 #today-body { gap: 26px; padding-top: 18px; padding-bottom: 44px; font: 400 13.5px/1.55 var(--sans); color: var(--fg-2); --td-wash: color-mix(in oklab, var(--fg) 4%, transparent); }
 #today-body :is(p, h2, h3, ul) { margin: 0; padding: 0; list-style: none; }
 #today-body button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
-#today-body :is(button, a, summary):focus-visible { outline: 1.5px solid color-mix(in oklab, var(--fg) 45%, transparent); outline-offset: 1px; border-radius: 6px; }
+#today-body :is(button, a, summary):not(.td-open):focus-visible { outline: 1.5px solid color-mix(in oklab, var(--fg) 45%, transparent); outline-offset: 1px; border-radius: 6px; }
 #today-body time { font: 450 12px/1.4 var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }
 .td-ico { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .td-ico.is-ok { color: var(--sem-ok-dot); stroke-width: 2.1; }
@@ -34,7 +34,7 @@
 .td-line { display: flex; align-items: baseline; gap: 8px; }
 #today-body .td-open { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 14px; font-weight: 550; color: var(--fg); outline: 0; }
 .td-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.td-row:has(.td-open:focus-visible) { box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--fg) 45%, transparent); }
+.td-row:has(.td-open:focus-visible) { box-shadow: 0 0 0 1.5px var(--focus-ring); }
 .td-row::before { content: ""; position: absolute; left: 6px; top: 13px; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--fg-3); }
 .td-row.is-attn::before { border: 0; background: var(--sem-warn-dot); }
 .td-row.is-bad::before { border: 0; background: var(--sem-danger-dot); }

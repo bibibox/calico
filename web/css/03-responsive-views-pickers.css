@@ -47,7 +47,7 @@
 #update-bar:hover .toast-act::before, .toast-act:hover::before { background: color-mix(in srgb, currentColor 13%, transparent); }
 .toast-act:active::before { background: color-mix(in srgb, currentColor 22%, transparent); }
 .toast-act:focus-visible { outline: none; }
-.toast-act:focus-visible::before { outline: 2px solid currentColor; }
+.toast-act:focus-visible::before { outline: 2px solid var(--focus-ring); }
 :is(.proj-undo, .chat-undo-bar) .toast-act { color: var(--float-act, inherit); }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
@@ -186,7 +186,7 @@ a.foot-status.active { background: var(--st-tint-strong); color: var(--fg); }
 a.foot-status:hover .muted, a.foot-status.active .muted { color: var(--fg); }
 a.foot-status:hover .foot-chev, a.foot-status.active .foot-chev { color: var(--fg-2); opacity: 1; transform: translateX(1px); }
 a.foot-status:focus { outline: none; }
-a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 10%, transparent); }
+a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px var(--focus-ring); }
 .side-prefs-btn { flex: none; }
 .side-prefs-btn:focus:not(:focus-visible) { outline: none; }
 .side-prefs-btn svg { width: 16px; height: 16px; stroke-width: 1.7; }
@@ -1352,7 +1352,9 @@ select.picked { display: none !important; }
 .pick.compact { display: inline-flex; width: auto; max-width: 100%; flex: 0 0 auto; justify-self: start; padding: 0 8px 0 11px; }
 .pick:hover { border-color: var(--fg-3); }
 .pick:hover .pc { color: var(--fg-2); }
-.pick:focus-visible, .pick[aria-expanded="true"] { outline: none; border-color: var(--fg-2); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 8%, transparent); }
+.pick:focus-visible, .pick[aria-expanded="true"] { outline: none; border-color: var(--fg-2); }
+.pick[aria-expanded="true"] { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 8%, transparent); }
+.pick:focus-visible { box-shadow: 0 0 0 2.5px var(--focus-ring); }
 .pick .pv { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .pick.compact .pv { flex: 0 1 auto; }
 .pick .pt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1519,7 +1521,7 @@ select.picked { display: none !important; }
   background: transparent; color: var(--fg-3); flex: none; transition: background .12s, color .12s;
 }
 .mem-search-clear:hover { background: var(--bg-3); color: var(--fg); }
-.mem-search-clear:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 14%, transparent); }
+.mem-search-clear:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .mem-search-clear svg { width: 14px; height: 14px; }
 :where(#mem-content) ::highlight(mem-search) {
   background-color: var(--attn-soft);
@@ -1565,7 +1567,7 @@ mark.mem-hl {
   transition: background .12s, color .12s;
 }
 .mem-dream-row:hover { background: var(--bg-2); color: var(--fg); }
-.mem-dream-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 14%, transparent); }
+.mem-dream-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .mem-dream-sum-title {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   font-size: 12px; font-weight: 500; color: var(--fg-2); white-space: nowrap;
@@ -1650,7 +1652,7 @@ mark.mem-hl {
   transition: background .12s, border-color .12s, color .12s;
 }
 .mem-ins-btn:hover { background: var(--bg-3); border-color: var(--line-2); color: var(--fg); }
-.mem-ins-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 12%, transparent); }
+.mem-ins-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .mem-ins-btn.is-del:hover { color: var(--attn); border-color: color-mix(in srgb, var(--attn) 40%, var(--line-2)); background: var(--attn-soft); }
 .mem-ins-undo {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1816,7 +1818,7 @@ mark.mem-hl {
 }
 .mem-fold > summary { display: flex; align-items: center; gap: 12px; padding: 11px 16px; cursor: pointer; font-size: 13px; list-style: none; min-width: 0; }
 .mem-fold > summary::-webkit-details-marker { display: none; }
-.mem-fold > summary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 14%, transparent); }
+.mem-fold > summary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .mem-fold > summary .mem-sub { color: var(--fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mem-fold.is-label-only > summary .mem-sub { display: none; }
 .mem-fold.is-label-only > summary .mem-name { flex: 1; max-width: none; }
@@ -2165,7 +2167,7 @@ mark.mem-hl {
 }
 .tm-rec-summary::-webkit-details-marker { display: none; }
 .tm-rec-summary:hover { background: var(--bg-2); }
-.tm-rec-summary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 18%, transparent); }
+.tm-rec-summary:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .tm-rec-summary::before {
   content: ""; width: 13px; height: 13px; flex: none;
   background-color: var(--fg-3);
@@ -2320,7 +2322,7 @@ dialog.mem-io-sheet[open][data-closing] { display: flex; flex-direction: column;
   border-color: color-mix(in srgb, var(--attn) 52%, var(--line-2));
   background: var(--attn-soft);
 }
-.mem-io-opt:has(input:focus-visible) { outline: 2px solid var(--fg); outline-offset: 2px; }
+.mem-io-opt:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .mem-io-opt input[type="radio"] {
   margin: 2px 0 0; flex: none; width: 16px; height: 16px; accent-color: var(--fg); cursor: pointer;
 }
@@ -3645,7 +3647,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   transition: background-color 140ms ease;
 }
 .th-row-wrap:has(.th-pop-item:focus-visible) {
-  outline: 1.5px solid color-mix(in srgb, var(--fg) 40%, transparent);
+  outline: 1.5px solid var(--focus-ring);
   outline-offset: -1.5px;
 }
 .th-row-wrap.is-pinned:not(.is-active) { background: transparent; }

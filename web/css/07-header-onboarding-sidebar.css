@@ -952,6 +952,7 @@
 .onb-shell .idea-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
   outline-offset: 2px;
+  box-shadow: none;
 }
 
 .onb-loading-row {
@@ -1113,7 +1114,7 @@
 .onb-shell .btn:disabled { opacity: .58; pointer-events: none; }
 .onb-shell button:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 18%, transparent);
+  box-shadow: 0 0 0 2.5px var(--focus-ring);
 }
 
 /* None phase: supported-CLI checklist with detection status + copy commands. */

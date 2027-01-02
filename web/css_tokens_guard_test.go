@@ -538,6 +538,69 @@ func TestCSSNoBackdropBlur(t *testing.T) {
 	}
 }
 
+// The keyboard focus ring is one color. css/09-calico.css gives it to the outline of what has the focus; a ring drawn as a
+// box-shadow, or on another element, has to ask for it, and only what is listed here is something else.
+func TestCSSFocusRing(t *testing.T) {
+	t.Parallel()
+	forced := regexp.MustCompile(`@media[^{}]*forced-colors: active[^{}]*\{([^{}]*\{[^{}]*\})*[^{}]*\}`) // the system's colors there
+	parens := regexp.MustCompile(`:[a-z-]+\([^()]*\)`)
+	elsewhere := regexp.MustCompile(`:focus-visible[^\s,]*(::|[ >+~])`) // a pseudo-element or another element after it
+	rules, err := fs.ReadFile(rawFS, "css/09-calico.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := normalizeCSSWhitespace(stripCSSComments(string(rules)))
+	for _, want := range []string{
+		":root { --focus-ring: var(--float-act); }",
+		":where(:focus-visible:not(html, body, iframe, embed, object)) { outline: 2px solid var(--focus-ring); }",
+		"@media (forced-colors: none) { :focus-visible { outline-color: var(--focus-ring) !important; } }",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("css/09-calico.css: gone: %s", want)
+		}
+	}
+
+	got := map[string]string{}
+	for _, pattern := range []string{"*.css", "css/*.css"} {
+		files, err := fs.Glob(rawFS, pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no web/%s (%v)", pattern, err)
+		}
+		for _, file := range files {
+			raw, err := fs.ReadFile(rawFS, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range parseCSSDecls(file, forced.ReplaceAllString(stripCSSComments(string(raw)), "")) {
+				sel := stripFunctionalPseudo(d.selector, ":not(")
+				for parens.MatchString(sel) { // :is(), :has() and such, from the inside out
+					sel = parens.ReplaceAllStringFunc(sel, func(part string) string {
+						if !strings.Contains(part, ":focus-visible") {
+							return ""
+						}
+						if strings.HasPrefix(part, ":has(") || elsewhere.MatchString(part) {
+							return ":focus-visible::"
+						}
+						return ":focus-visible"
+					})
+				}
+				ring := d.prop == "box-shadow" && strings.Contains(sel, ":focus-visible") ||
+					(d.prop == "outline" || d.prop == "outline-color") && elsewhere.MatchString(sel)
+				if ring && d.val != "none" && d.val != "0" && !strings.Contains(d.val, "var(--focus-ring)") {
+					got[d.file+" "+d.selector+" "+d.prop] = d.val
+				}
+			}
+		}
+	}
+	checkCSSDecls(t, got, map[string]string{
+		// The lightbox is dark in both themes.
+		"css/02-drawers-files-lightbox.css .lb-btn:focus-visible, .lb-nav:focus-visible box-shadow": "0 0 0 2px rgba(255, 255, 255, .55)",
+		// Not rings: a state's own look, the same when pointed at.
+		`css/01-conversation-composer.css .msg-acts button.grounding-btn.is-confirming:is(:hover, :focus-visible), .grounding-meta > button.grounding-btn.is-confirming:is(:hover, :focus-visible) box-shadow`: "inset 0 0 0 1px color-mix(in oklab, var(--calico-attn, var(--attn)) 52%, var(--calico-line-2, var(--line-2)))",
+		`css/02-drawers-files-lightbox.css :is(.msg, .mem-body, .fv-md, .rv-md, .cm-cite) a.worker-link[data-worker-status="waiting"]:is(:hover, :focus-visible) > code.code-link::before box-shadow`:          "inset 0 0 0 1.35px var(--fg)",
+	})
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 

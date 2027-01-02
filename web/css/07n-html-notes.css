@@ -18,7 +18,7 @@
 }
 .hn-acts > [hidden] { display: none; }
 .hn-acts > :hover { background: rgba(255, 255, 255, .14); }
-.hn-acts > :focus-visible { outline: 2px solid rgba(255, 255, 255, .6); outline-offset: -2px; }
+.hn-acts > :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .hn-acts > [aria-pressed="true"] { background: rgba(255, 255, 255, .2); }
 .hn-acts > [data-hn="note"] { background: #f7f7f5; color: #111; }
 #hn.on .hn-acts > [data-hn="note"] { background: var(--hn-ring); color: #2e1700; }

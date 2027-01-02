@@ -3689,7 +3689,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   white-space: nowrap; cursor: pointer; transition: background .12s, color .12s;
 }
 .ss-clear:hover { background: var(--bg-3); color: var(--fg); }
-.ss-clear:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 14%, transparent); }
+.ss-clear:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .ss-close { width: 30px; height: 30px; color: var(--fg-3); }
 .ss-close svg { width: 15.5px; height: 15.5px; stroke-width: 1.75; }
 .ss-panel {
@@ -3847,7 +3847,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   cursor: pointer; transition: background .12s, border-color .12s;
 }
 .ss-empty-act:hover { background: var(--bg-3); border-color: var(--fg-3); }
-.ss-empty-act:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 22%, transparent); }
+.ss-empty-act:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .ss-foot {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 16px; border-top: 1px solid var(--line);
@@ -4883,7 +4883,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .dispatch-reset:hover { background: var(--bg-2); border-color: var(--line); color: var(--fg); }
 .dispatch-reset:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; }
 .dispatch-reset[hidden] { display: none; }
-.cbar .chips .pick.chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; }
+.cbar .chips .pick.chip:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 42%, transparent); outline-offset: -2px; box-shadow: none; }
 @media (max-width: 760px) {
   .dispatch-pill { max-inline-size: 100%; padding: 0 7px 0 9px; }
   .dispatch-reset { padding: 0 6px; }
@@ -5017,7 +5017,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .session-env:has(~ #d-context:popover-open) .ctx-ring::before { background: color-mix(in srgb, currentColor 13%, transparent); }
 .session-env:has(~ #d-context) .ctx-ring:active::before { background: color-mix(in srgb, currentColor 22%, transparent); }
 .ctx-ring:focus-visible { color: var(--fg-2); outline: none; }
-.ctx-ring:focus-visible::before { outline: 2px solid currentColor; }
+.ctx-ring:focus-visible::before { outline: 2px solid var(--focus-ring); }
 .ctx-ring svg { width: 14px; height: 14px; transform: rotate(-90deg); }
 .ctx-ring circle { stroke-width: 1.8; }
 .ctx-ring .rim { stroke: var(--line-2); }

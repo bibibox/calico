@@ -16,6 +16,26 @@
   --composer-focus: #7ab6ea;
   --composer-glow: rgb(110 170 240 / .34);
 }
+
+/* ─── the keyboard focus ring ───
+   One color for all of them, whatever color a rule gives its outline; how thick and how far out stays the rule's own.
+   A ring drawn as a box-shadow, or on another element, has to ask for --focus-ring itself. */
+:root { --focus-ring: var(--float-act); }
+/* Drawn inside a solid button, or over a page dimmed in both themes, it takes the color of the words there, and sits
+   further in: at the very edge it would run into what is around the button, which would only look smaller. */
+:is(.sel-quote-btn, .hn-acts > *, .menu button.is-armed, .sd-act-btn.is-stop.is-armed,
+  #gp-list :is([data-q-submit], [data-gp-send])):focus-visible {
+  --focus-ring: currentColor; outline-offset: -4px;
+}
+/* A picked answer can run to a few lines in a pill, with no room inside: around it, as for other solid buttons. */
+#q-card .pq-opt[aria-pressed="true"]:focus-visible { outline-offset: 2px; }
+/* In place of the browser's own ring; any outline: none still wins. Browsers draw none around the page itself or what is
+   embedded in it, and a rule here would. */
+:where(:focus-visible:not(html, body, iframe, embed, object)) { outline: 2px solid var(--focus-ring); }
+@media (forced-colors: none) {
+  :focus-visible { outline-color: var(--focus-ring) !important; }
+}
+
 .msg.user:not(.is-media-only) {
   position: relative;
   padding: 8px 24px 8px 16px;

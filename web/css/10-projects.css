@@ -179,7 +179,7 @@
 :is(.ps-kid, .ps-flight) .ps-glyph[data-kind="claude" i] { color: var(--claude); }
 .ps-main:focus-visible, .ps-toggle:focus-visible, .ps-kid:focus-visible, .ps-all:focus-visible,
 #proj-side-tree .square:focus-visible, #proj-side-head button:focus-visible {
-  outline: 2px solid var(--side-blue); outline-offset: -2px;
+  outline: 2px solid var(--focus-ring); outline-offset: -2px;
 }
 .ps-note { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px 0 11px; font-size: 12.5px; color: var(--fg-3); }
 #proj-side-tree > .ps-note { flex-wrap: wrap; padding: 4px 10px; }
@@ -697,7 +697,7 @@ button.proj-dir-kind[aria-expanded="true"] .proj-chev { transform: rotate(90deg)
 .pa-overview .plk-link { font-size: 13px; }
 .plk-link { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 39px; border-radius: 6px; font-size: 13.5px; color: var(--fg); text-decoration: none; }
 .plk-link:hover .plk-t { text-decoration: underline; text-underline-offset: 3px; }
-.plk-link:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--fg) 10%, transparent); }
+.plk-link:focus-visible { outline: none; box-shadow: 0 0 0 2.5px var(--focus-ring); }
 .plk-ico { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 6px; }
 .plk-ico.is-repo { background: color-mix(in srgb, #4c85c8 10%, var(--bg)); color: light-dark(#416ca4, #80b0ef); }
 .plk-ico.is-doc { background: color-mix(in srgb, #3e965a 10%, var(--bg)); color: light-dark(#387753, #69bb8e); }

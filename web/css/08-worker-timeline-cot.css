@@ -204,10 +204,16 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 .diff-add { color: var(--hl-add); }
 .diff-del { color: var(--hl-del); }
 
+/* A step fills the rail from side to side, and .tl-rail-clip would cut a ring around it: inside. */
 .tl-step-sum:focus-visible,
+.tl-group-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.tl-step.is-open-sub:focus-visible { outline-offset: -2px; }
 .copy-mini:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 16%, transparent);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .tl-done-warn {
   color: var(--attn);
@@ -578,7 +584,9 @@ details.tl-sys-note[open] .tl-sys-chev { transform: rotate(90deg); }
 /* A sub-agent's card opens its process where the chat's card lists the session's sub-agents (12d). */
 .tl-open-sub { display: none; }
 .has-subagents .tl-open-sub { display: inline-block; }
-.tl-step.is-open-sub { cursor: pointer; }
+/* Rounded, and with the room at its end the other steps have, for the ring inside it. */
+.tl-step.is-open-sub { cursor: pointer; border-radius: 8px; }
+.tl-step.is-open-sub > .tl-step-row { padding-right: 6px; }
 /* A background command in the worker drawer: what it runs, then the end of its output, as plain text. */
 .wd-cmd { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 16px; }
 .wd-cmd :is(.wd-cmd-line, .wd-cmd-out) { margin: 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1555,10 +1563,6 @@ a.msg-worker-row:focus-visible {
 }
 @media (hover: hover) {
   .tl-group-btn:hover { background: var(--bg-2); }
-}
-.tl-group-btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 16%, transparent);
 }
 .tl-step.is-read-group.is-group-open > .tl-group-btn .tl-chev {
   transform: rotate(90deg);
