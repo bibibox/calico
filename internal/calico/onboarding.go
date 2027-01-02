@@ -345,12 +345,13 @@ func classifyRouterErrorCode(detail string) string {
 		}
 		return false
 	}
+	exhausted, _ := classifyRouterQuotaError(detail)
 	switch {
 	case has("executable file not found", "command not found", "no such file or directory",
 		"enoent", "not installed", "isn't installed", "is not installed",
 		"没装", "未安装", "没有安装", "找不到命令", "无法找到该命令"):
 		return "not_installed"
-	case isQuotaExhaustedError(detail):
+	case exhausted:
 		return "quota"
 	case isRegionRestrictedError(detail):
 		return "region"

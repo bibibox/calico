@@ -504,6 +504,14 @@ func TestRouterErrorPermanentSkipsRetriesWithPlainNotice(t *testing.T) {
 			forbid:             []string{"400", "invalid_request_error", "context length exceeded"},
 			contextCooldownHit: true,
 		},
+		{
+			name:               "Claude Code's full context is no quota error",
+			screenLine:         "⎿  Context limit reached · /compact to continue",
+			wantContain:        "上下文超出模型限制",
+			wantCode:           "unknown",
+			forbid:             []string{"Context limit", "/compact", "额度"},
+			contextCooldownHit: true,
+		},
 	}
 
 	for _, tc := range cases {

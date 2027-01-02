@@ -176,6 +176,16 @@ func TestDeterministicQuotaExhaustionClassification(t *testing.T) {
 		})
 	}
 
+	for _, msg := range []string{ // tokens and requests a quota counts are no full context
+		"API Error: 429 quota exceeded: too many tokens per day",
+		"Error: daily limit reached: too many tokens used today",
+		"API Error: 429 insufficient_quota: request too large for your remaining credits",
+	} {
+		if exhausted, _ := classifyRouterQuotaError(msg); !exhausted {
+			t.Errorf("classifyRouterQuotaError(%q) exhausted=false, want true", msg)
+		}
+	}
+
 	transientCases := []string{
 		"API Error: 503 Service Unavailable",
 		"API Error: 502 Bad Gateway",
@@ -184,6 +194,7 @@ func TestDeterministicQuotaExhaustionClassification(t *testing.T) {
 		"HTTP 429 Too Many Requests, retry-after: 30",
 		"Rate limit reached for requests per min (RPM): try again in 20s",
 		"upstream stream error: unexpected EOF",
+		"Context limit reached · /compact to continue", // a full context, not a quota
 	}
 	for _, msg := range transientCases {
 		if exhausted, _ := classifyRouterQuotaError(msg); exhausted {

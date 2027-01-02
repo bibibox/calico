@@ -284,9 +284,10 @@ func extractQuotaResetHint(msg string) quotaResetHint {
 
 // classifyRouterQuotaError distinguishes deterministic quota exhaustion (which
 // should skip backoff retries immediately) from transient network/5xx/rate
-// jitter, and extracts any reset-time hint present in the error message.
+// jitter, and extracts any reset-time hint present in the error message. Claude
+// Code's "Context limit reached" is no quota: it gets a fresh session.
 func classifyRouterQuotaError(msg string) (bool, quotaResetHint) {
-	if !isQuotaExhaustedError(msg) {
+	if contextLimitBannerRe.MatchString(msg) || !isQuotaExhaustedError(msg) {
 		return false, quotaResetHint{}
 	}
 	return true, extractQuotaResetHint(msg)

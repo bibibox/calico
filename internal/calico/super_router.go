@@ -1712,20 +1712,36 @@ func cleanupLegacyRouterGuardFiles(dir string) {
 // which skips across Chinese prose.
 const routerErrChromePrefix = `[\s●⏺✦•○❯›>│┃|├└╰⎿╭╮┌┐┘─━═·*✗✘✕✖\-—–\[\(]*`
 
+// contextLimitBannerPattern matches Claude Code's banner for a full context
+// ("Context limit reached · /compact to continue").
+const contextLimitBannerPattern = `context\s+limit\s+reached\s*(?:[·∙.]|$)`
+
+var contextLimitBannerRe = regexp.MustCompile(`(?i)` + contextLimitBannerPattern)
+
 // agentHardNonQuotaErrPattern matches explicit CLI/API/auth/region/gRPC/HTTP
 // crash markers that are unambiguous errors regardless of surrounding quota
 // discussion phrasing.
-const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|invalid api key|not\s+signed\s+in|not\s+logged\s+in|not\s+authenticated|\bunauthenticated\b|authentication\s+(?:required|failed|timed?\s*out)|please\s+(?:sign|log)\s*in|select\s+login\s+method|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|failed_precondition|user\s+location\s+is\s+not\s+supported(?:\s+for\s+the\s+api\s+use)?|location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|\bresource_exhausted\b|\b402\s+payment\s+required\b|\b429\s+too\s+many\s+requests\b|overloaded|unauthori[sz]ed|unexpected status \d{3}|rpc error\s+-32000\b|has no llm config\b|no provider is configured\b|未登录|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|请重新登录|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持`
+const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired)\b|invalid api key|not\s+signed\s+in|not\s+logged\s+in|not\s+authenticated|\bunauthenticated\b|authentication\s+(?:required|failed|timed?\s*out)|please\s+(?:sign|log)\s*in|select\s+login\s+method|launch\s+the\s+cli\s+without\s+arguments\s+to\s+sign\s+in|failed_precondition|user\s+location\s+is\s+not\s+supported(?:\s+for\s+the\s+api\s+use)?|location\s+is\s+not\s+supported|region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|\bresource_exhausted\b|\b402\s+payment\s+required\b|\b429\s+too\s+many\s+requests\b|overloaded|unauthori[sz]ed|unexpected status \d{3}|rpc error\s+-32000\b|has no llm config\b|no provider is configured\b|` + contextLimitBannerPattern + `|未登录|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|请重新登录|当前(?:网络出口落在了该引擎不支持的)?地区不支持|所在地区不支持`
 
 // agentQuotaErrPattern matches explicit quota, credit, and rate-limit
 // exhaustion banners while avoiding bare status nouns ("weekly limit",
 // "usage limit", "credit balance") without exhaustion predicates.
-const agentQuotaErrPattern = `quota\s+(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
+const agentQuotaErrPattern = `quota\s+(?:has\s+been\s+)?(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,5}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
+
+// agentQuotaSubjectPattern matches the words a CLI or provider puts before the
+// exhausted quota itself ("You've", "Claude AI", "Opus weekly", "您的账户").
+const agentQuotaSubjectPattern = `(?:(?:you(?:['’](?:ve|re))?|are|have|has|your|the|current|third[\s-]*party|individual|account|plan|agent|api|model|session|daily|weekly|monthly|gemini|claude|gpt(?:-[\w.-]+)?|codex|openai|anthropic|google|opus|sonnet|haiku|fable|flash|spark|ai|pro|ultra|max|plus|team|enterprise|\d+(?:\.\d+)?)\s+){0,5}(?:当前|本|您的?|你的?)?(?:账户|账号|套餐|模型)?的?`
 
 // Match non-quota diagnostics at the start of the line after TUI chrome.
 var agentHardNonQuotaErrRe = regexp.MustCompile(`(?i)^(?:` + agentHardNonQuotaErrPattern + `)`)
 
-var agentQuotaErrRe = regexp.MustCompile(`(?i)(` + agentQuotaErrPattern + `)`)
+// Match quota banners at the start of the line too: prose summarizing a
+// worker's exhausted quota ("worker-a 的额度已用完") is no error of the router.
+var agentQuotaErrRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + agentQuotaSubjectPattern + `(?:` + agentQuotaErrPattern + `)`)
+
+// agentQuotaMentionRe finds them anywhere, for a line that begins as an error
+// does ("Request failed: rate limit exceeded", workerSummaryLeadRe).
+var agentQuotaMentionRe = regexp.MustCompile(`(?i)(?:` + agentQuotaErrPattern + `)`)
 
 // agentErrPrefixRe matches explicit CLI error prefixes at the start of a line
 // without matching key=value zero/null fields (such as "error=null" or "error=0").
@@ -1756,7 +1772,10 @@ var routerQuotaProseVetoRe = regexp.MustCompile(`(?i)(?:\b(?:remaining|remains?\
 // routerAssistantFatalLeadRe matches fatal CLI error banners that appear right
 // after an assistant bullet (e.g. "● Gemini quota reached." or "● Please run /login ..."),
 // distinguishing them from normal assistant narrative prose ("● Checked status: ...").
-var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:third[\s-]*party|gemini|claude|gpt|openai|model|account|plan|individual)\s+)?quota\s+(?:reached|exceeded|exhausted)\b`)
+// A quota banner ends there or goes on with its reset ("● 5-hour limit reached ∙
+// resets 3pm"); a sentence that goes on ("● 当前模型额度已满，所以…") is a reply.
+var routerAssistantFatalLeadRe = regexp.MustCompile(`(?i)^(?:(?:(?:third[\s-]*party|gemini|claude|gpt|openai|model|account|plan|individual)\s+)?quota\s+(?:reached|exceeded|exhausted)\b|` +
+	agentQuotaSubjectPattern + `(?:` + agentQuotaErrPattern + `)\s*(?:[.!。！]?$|[.。]\s|[∙·|]))`)
 
 // isAgentErrLine reports whether a single terminal line looks like a fatal
 // agent/API error rather than normal output, thinking chrome, tool JSON stdout,
@@ -1780,7 +1799,7 @@ func isAgentErrLine(line string) bool {
 		agentErrPrefixRe.MatchString(l) || matchCLIAuthBannerLine(l) != "" {
 		return true
 	}
-	if !agentQuotaErrRe.MatchString(l) {
+	if !agentQuotaErrRe.MatchString(l) && !(workerSummaryLeadRe.MatchString(body) && agentQuotaMentionRe.MatchString(body)) {
 		return false
 	}
 	if workerHardQuotaNegEnRe.MatchString(l) ||
@@ -2390,7 +2409,7 @@ var (
 		`token(?:\s+has)?\s+expired|auth_unavailable|\breauth\b|` +
 		`invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|` +
 		`invalid_request_error|failed_precondition|` +
-		`context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|` +
+		`context[_\s]+length[_\s]+exceeded|context\s+limit\s+reached|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|` +
 		`region\s+is\s+not\s+supported|unsupported\s+region|not\s+available\s+in\s+your\s+(?:country|region)|country,\s*region,\s*or\s*territory\s+not\s+supported|` +
 		`executable\s+file\s+not\s+found|command\s+not\s+found|failed\s+to\s+initialize\s+session\s+services|` +
 		`登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|状态已?(?:失效|过期))|未登录|请重新登录|凭[据证]失效|鉴权失败|认证失败|账号被禁用|账号异常|触发风控|内容审核|登录二维码已过期|模型不可用|不支持的模型|上下文超限` +
@@ -2428,7 +2447,7 @@ var (
 		`)`)
 
 	routerModelErrRe   = regexp.MustCompile(`(?i)(invalid model|unsupported model|unknown model|model not found|no models?\s+(?:available|configured)|模型不可用|不支持的模型)`)
-	routerContextErrRe = regexp.MustCompile(`(?i)(context[_\s]+length[_\s]+exceeded|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|上下文超限)`)
+	routerContextErrRe = regexp.MustCompile(`(?i)(context[_\s]+length[_\s]+exceeded|context\s+limit\s+reached|maximum\s+context\s+length|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+tokens|request\s+too\s+large|上下文超限)`)
 	routerRegionErrRe  = workerRegionRestrictedRe
 )
 

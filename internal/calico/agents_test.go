@@ -131,22 +131,51 @@ func TestAgentErrRe(t *testing.T) {
 	for l, want := range map[string]bool{
 		// Fatal API / auth / quota / prefix errors -> true
 		"● Please run /login · API Error: 403 Gateway: quota exceeded: Daily Limits exceeded.": true,
-		"⎿  API Error: 529 overloaded":         true,
-		"■ unexpected status 401 Unauthorized": true,
-		"■ stream disconnected unexpectedly":   true,
-		"Error: invalid api key":               true,
-		"error: connection refused":            true,
-		"Rate limit exceeded, try again later": true,
-		"unexpected status 502 Bad Gateway":    true,
-		"⚠ Credit balance is too low":          true,
-		"⚠ Error: upstream request failed":     true,
-		"⚠ Connection timed out":               true,
-		"⚠ Warning: API Error: 529 overloaded": true,
-		"API Error: 429 RESOURCE_EXHAUSTED":    true,
-		"RESOURCE_EXHAUSTED":                   true,
-		"Gemini quota reached. Resets in 2h.":  true,
-		"You've hit your limit":                true,
-		"You've hit your 5-hour usage limit.":  true,
+		"⎿  API Error: 529 overloaded":                                                 true,
+		"■ unexpected status 401 Unauthorized":                                         true,
+		"■ stream disconnected unexpectedly":                                           true,
+		"Error: invalid api key":                                                       true,
+		"error: connection refused":                                                    true,
+		"Rate limit exceeded, try again later":                                         true,
+		"unexpected status 502 Bad Gateway":                                            true,
+		"⚠ Credit balance is too low":                                                  true,
+		"⚠ Error: upstream request failed":                                             true,
+		"⚠ Connection timed out":                                                       true,
+		"⚠ Warning: API Error: 529 overloaded":                                         true,
+		"API Error: 429 RESOURCE_EXHAUSTED":                                            true,
+		"RESOURCE_EXHAUSTED":                                                           true,
+		"Gemini quota reached. Resets in 2h.":                                          true,
+		"You've hit your limit":                                                        true,
+		"You've hit your 5-hour usage limit.":                                          true,
+		"Claude AI usage limit reached. Resets at 14:00 UTC.":                          true,
+		"Claude 5-hour limit reached":                                                  true,
+		"Opus weekly limit reached ∙ resets Oct 6, 1pm":                                true,
+		"⎿  Session limit reached ∙ resets 5pm":                                        true,
+		"You’ve hit your Opus limit · resets 3pm":                                      true,
+		"Your quota has been reached":                                                  true,
+		"Your credit balance is too low to access the API":                             true,
+		"You exceeded your current quota, please check your plan and billing details.": true,
+		"You have reached your Google AI Ultra quota limit for Gemini 3.1 Pro.":        true,
+		"您的账户余额不足":                                                                     true,
+		"当前额度已用完，请稍后再试":                                                                true,
+
+		"⎿  API Error (429): You have reached your daily limit": true,
+		"Request failed: rate limit exceeded":                   true,
+		"HTTP 429: rate limit exceeded":                         true,
+		"stream error: rate limit exceeded":                     true,
+		"Daily quota exceeded":                                  true,
+		"Agent model quota exhausted.":                          true,
+		"⎿  Context limit reached · /compact to continue":       true,
+		"● 5-hour limit reached ∙ resets 3pm":                   true,
+
+		// Prose summarizing a worker's exhausted quota -> false
+		"Worker beta stopped after hitting usage limit reached and quota exceeded on its account.": false,
+		"The worker hit your weekly limit, so I moved the job to Codex.":                           false,
+		"● 本轮已完成汇总：子助手 worker-a 触发额度已满，已等待人工确认。":                                                   false,
+		"已复核：worker-a 的额度已用完，主助手自身无异常。":                                                            false,
+		"已复核：worker-a 报告 usage limit reached for gemini-4-neon-medium，主路由自身无异常。":                   false,
+		"Context limit reached 的处理逻辑在 router_retry.go，我加了测试。":                                      false,
+		"Your quota has not been reached yet.":                                                     false,
 
 		// Non-fatal CLI warnings (including model fallback and soft quota/limit notices) -> false
 		`⚠ Warning`: false,
@@ -350,6 +379,22 @@ func TestRouterScreenError(t *testing.T) {
 				t.Errorf("routerScreenError() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+	// A bulleted line is an error only as a whole banner, not as the start of a sentence.
+	for line, isErr := range map[string]bool{
+		"● 5-hour limit reached ∙ resets 3pm":                        true,
+		"● Claude usage limit reached. Your limit will reset at 3pm": true,
+		"● You've reached your quota limit. Resets 3pm":              true,
+		"● Gemini quota exceeded for quota metric 'requests'":        true,
+		"● 当前额度已用完。":                                                 true,
+		"● 当前模型额度已满，所以我把 worker-a 切到了 Codex。":                        false,
+		"● Claude 额度已满，我改用 Codex 继续。":                                false,
+		"● API rate limit exceeded 这个报错来自测试夹具，已经修好。":                 false,
+		"● Context limit reached 的处理逻辑在 router_retry.go，我加了测试。":      false,
+	} {
+		if got := routerScreenError("Reply with `calico reply` if needed.\n" + line + "\n❯ \n"); (got != "") != isErr {
+			t.Errorf("routerScreenError(%q) = %q, want an error: %v", line, got, isErr)
+		}
 	}
 }
 
