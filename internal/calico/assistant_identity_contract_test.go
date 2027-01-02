@@ -285,7 +285,7 @@ const expect = (name, label) => {
   await appCtx.saveIdentityPatch({ assistant_name: "" });
   expect("Calico", "和 Calico 对话");
   await appCtx.saveIdentityPatch({ assistant_name: "小可能" });
-  expect("小可能", "和 小可能 对话");
+  expect("小可能", "和小可能对话");
   await appCtx.saveIdentityPatch({ reset: true });
   expect("Calico", "和 Calico 对话");
 
@@ -307,7 +307,8 @@ const expect = (name, label) => {
 
 // TestAssistantNicknameI18nCopy: {assistant} copy follows the nickname in both
 // languages and repaints static nodes at once; the name is inserted verbatim
-// (escaped only for HTML templates); product / login / Feishu-bot copy keeps
+// (escaped only for HTML templates) and, in Chinese, Japanese or Korean, without
+// the spaces the copy has around "Calico"; product / login / Feishu-bot copy keeps
 // "Calico"; known hub event templates swap only their fixed wording.
 func TestAssistantNicknameI18nCopy(t *testing.T) {
 	t.Parallel()
@@ -340,10 +341,10 @@ assert.equal(I.t("calico.inputPlaceholder"), "告诉 Calico 你要做什么…",
 assert.equal(I.setAssistantName("  "), false, "blank keeps the default without a repaint");
 assert.equal(I.setAssistantName("小可能"), true);
 assert.equal(repaints, 1, "a rename repaints like a language switch");
-assert.equal(input.placeholder, "告诉 小可能 你要做什么…", "static placeholder follows immediately");
+assert.equal(input.placeholder, "告诉小可能你要做什么…", "static placeholder follows immediately");
 assert.equal(I.setAssistantName("小可能"), false);
 assert.equal(repaints, 1);
-assert.equal(I.t("calico.modelTitle", { model: " · M", effort: "" }), "小可能 自己用的模型 · M（设置 → 小可能 与派活）");
+assert.equal(I.t("calico.modelTitle", { model: " · M", effort: "" }), "小可能自己用的模型 · M（设置 → 小可能与派活）");
 assert.equal(I.t("app.title"), "Calico");
 assert.ok(I.t("calico.authNotice.titleExpired", { engine: "Codex", bin: "codex" }).startsWith("你已登录 Calico"));
 assert.equal(I.t("fs.mentionOnlyTitle"), "群聊中仅响应 @Calico");
@@ -362,12 +363,12 @@ assert.equal(I.t("calico.inputPlaceholder", { assistant: "X" }), "告诉 X 你�
 
 I.setAssistantName("小可能");
 const ev = (s) => I.localizeEventText(s);
-assert.equal(ev("Calico 醒了。整理记忆：Calico 记下了新约定"), "小可能 醒了。整理记忆：Calico 记下了新约定", "event params stay verbatim");
+assert.equal(ev("Calico 醒了。整理记忆：Calico 记下了新约定"), "小可能醒了。整理记忆：Calico 记下了新约定", "event params stay verbatim");
 assert.equal(ev("Calico 卡住了 5 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 Calico 换一个 agent"),
-  "小可能 卡住了 5 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给 小可能 换一个 agent");
+  "小可能卡住了 5 分钟没有动静，自动续跑未成功；可以在终端里看看它，或在 自动化 → 设置 里给小可能换一个 agent");
 assert.equal(ev("Calico 启动失败：Calico CLI 没装。装上它，或在 自动化 → 设置 → Calico 自己 里换一个 agent"),
-  "小可能 启动失败：Calico CLI 没装。装上它，或在 自动化 → 设置 → 小可能 自己 里换一个 agent");
-assert.equal(ev("这次整理记忆没有完成，Calico 先醒过来了"), "这次整理记忆没有完成，小可能 先醒过来了");
+  "小可能启动失败：Calico CLI 没装。装上它，或在 自动化 → 设置 → 小可能自己 里换一个 agent");
+assert.equal(ev("这次整理记忆没有完成，Calico 先醒过来了"), "这次整理记忆没有完成，小可能先醒过来了");
 assert.equal(ev("Calico 是个好名字"), "Calico 是个好名字", "unknown text stays verbatim");
 const login = "你已登录 Calico，但底层 Codex CLI（codex）尚未登录：请在终端运行 codex login 完成登录，再点「我已登录，重试」，或在左上角切换其他引擎";
 assert.equal(ev(login), login, "login copy keeps the product name");
@@ -375,6 +376,29 @@ I.setLang("en", { persist: false, notify: false });
 assert.equal(ev("Calico 上次的会话意外中断，未能恢复"), "小可能's last session was cut off unexpectedly and could not be resumed");
 assert.ok(ev(login).startsWith("You're signed in to Calico"));
 I.setLang("zh", { persist: false, notify: false });
+
+// The spaces around the name go by its characters on each side, whichever param brings it.
+const copy = (name, lang) => {
+  I.setAssistantName(name);
+  I.setLang(lang, { persist: false, notify: false });
+  return [
+    I.t("calico.inputPlaceholder"), I.t("calico.menuRestart"), I.t("calico.banner.working"), I.t("calico.waking"),
+    I.t("mem.dreamingBanner").split("：")[0], I.t("side.chatCalicoName", { name }), ev("Calico 启动失败：xxx"),
+  ];
+};
+assert.deepEqual(copy("小可能", "zh"), ["告诉小可能你要做什么…", "重启小可能", "小可能在想…", "正在唤醒小可能…",
+  "<b>小可能正在做梦</b>", "和小可能对话", "小可能启动失败：xxx"]);
+assert.deepEqual(copy("Calico", "zh"), ["告诉 Calico 你要做什么…", "重启 Calico", "Calico 在想…", "正在唤醒 Calico…",
+  "<b>Calico 正在做梦</b>", "和 Calico 对话", "Calico 启动失败：xxx"]);
+assert.deepEqual(copy("小K", "zh"), ["告诉小K 你要做什么…", "重启小K", "小K 在想…", "正在唤醒小K…",
+  "<b>小K 正在做梦</b>", "和小K 对话", "小K 启动失败：xxx"]);
+assert.deepEqual(copy("K 小 可", "zh").slice(0, 3), ["告诉 K 小 可你要做什么…", "重启 K 小 可", "K 小 可在想…"], "spaces in the name stay");
+assert.equal(copy("ミー", "zh")[0], "告诉ミー你要做什么…");
+assert.equal(copy("小<&可", "zh")[4], "<b>小&lt;&amp;可正在做梦</b>");
+assert.deepEqual(copy("小可能", "en").slice(0, 2), ["Tell 小可能 what to work on…", "Restart 小可能"]);
+I.setLang("zh", { persist: false, notify: false });
+assert.equal(I.t("side.chatCalicoName", { name: "别的项目" }), "和 别的项目 对话", "other params keep their spaces");
+assert.equal(I.t("none", { assistant: "小可能" }, "（{assistant} ） {assistant} ，{assistant} → {assistant} "), "（小可能）小可能，小可能 → 小可能 ", "full-width marks close up, other marks and the end of the copy do not");
 
 assert.equal(I.setAssistantName(""), true, "clearing restores the default");
 assert.equal(I.t("calico.inputPlaceholder"), "告诉 Calico 你要做什么…");
@@ -704,14 +728,14 @@ const searchHits = [
   assert.equal(superInput.value, "草稿 {assistant} $&", "rename keeps the composer draft");
   superInput.dataset.onbGated = "1";
   T.applyOnbComposer("inactive");
-  assert.equal(superInput.placeholder, "告诉 小可能 你要做什么…", "leaving the onboarding gate restores the nickname placeholder");
+  assert.equal(superInput.placeholder, "告诉小可能你要做什么…", "leaving the onboarding gate restores the nickname placeholder");
   assert.equal(T.title({ name: "calico" }), "小可能");
   assert.equal(T.histName({ name: "calico", title: "Calico · 交接前的会话（12-17 10:00）" }), "小可能 · 交接前的会话（12-17 10:00）");
   assert.equal(T.histName({ name: "calico", label: "周报会话", title: "Calico · 做梦前的会话（12-17 10:00）" }), "周报会话", "user labels stay");
   assert.equal(T.histName({ name: "claude-1", title: "Calico · 发布清单" }), "Calico · 发布清单", "worker titles stay verbatim");
   assert.equal(T.formatEventFromLabel("calico"), "小可能");
   const timerRow = T.renderTimerRowHTML({ id: "m1", spec: "daily 09:00", enabled: true, next_run: entries[0].at, owner: "calico", target: "", text: "check", runs: [] });
-  assert.ok(timerRow.includes("→ 小可能") && timerRow.includes("小可能 设的"), "timer target/owner follow the nickname");
+  assert.ok(timerRow.includes("→ 小可能") && timerRow.includes("小可能设的"), "timer target/owner follow the nickname");
   await T.saveIdentityPatch({ reset: true });
   assert.ok(ssList.innerHTML.includes('<span class="ss-who calico">Calico</span>'), "reset reverts search");
   assert.equal(preview(), "Calico：p99 is 14ms");

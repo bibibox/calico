@@ -82,11 +82,11 @@
 
   function interpolate(tpl, vars) {
     if (!vars || typeof tpl !== "string") return String(tpl ?? "");
-    return tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (
-      Object.prototype.hasOwnProperty.call(vars, k) && vars[k] !== undefined && vars[k] !== null
-        ? String(vars[k])
-        : m
-    ));
+    return closeUpName(tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => {
+      if (!Object.prototype.hasOwnProperty.call(vars, k) || vars[k] === undefined || vars[k] === null) return m;
+      const v = String(vars[k]);
+      return k === "assistant" || v === assistantName ? markName(v) : v;
+    }));
   }
 
   const D = {
@@ -7707,6 +7707,13 @@
   // Copy that names the assistant uses {assistant}; product/protocol "Calico" stays literal.
   const DEFAULT_ASSISTANT = "Calico";
   let assistantName = DEFAULT_ASSISTANT;
+  // Copy is spaced for the Latin "Calico". On a side where the nickname has a Chinese, Japanese or Korean
+  // character, that space goes when such text or a full-width mark is across it.
+  // Two noncharacters mark where the name went in, so no other space is touched, in the name or around it.
+  const CJK = "\\p{sc=Han}\\p{sc=Hira}\\p{sc=Kana}\\p{sc=Hang}\u30fc", CJK_OR_MARK = `[${CJK}\u3001-\u303f\uff01-\uff65]`;
+  const NAME_GAP_RE = new RegExp(`(?<=${CJK_OR_MARK}) (?=\ufdd0[${CJK}])|(?<=[${CJK}]\ufdd1) (?=${CJK_OR_MARK})`, "gu");
+  const markName = (name) => `\ufdd0${name}\ufdd1`;
+  const closeUpName = (s) => s.replace(NAME_GAP_RE, "").replace(/[\ufdd0\ufdd1]/g, "");
   const escHTML = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   function t(key, vars, fallback) {
@@ -7788,9 +7795,9 @@
     if (!raw) return raw;
     let out = translateEventText(raw, lang);
     if (assistantName === DEFAULT_ASSISTANT) return out;
-    const swap = (_, pre) => pre + assistantName;
-    if (ASSISTANT_EVENT_HEAD_RE.test(raw)) out = out.replace(/^Calico/, () => assistantName).replace(ASSISTANT_EVENT_TAIL_RE, swap);
-    return out.replace(ASSISTANT_EVENT_DREAM_RE, swap);
+    const swap = (_, pre) => pre + markName(assistantName);
+    if (ASSISTANT_EVENT_HEAD_RE.test(raw)) out = out.replace(/^Calico/, () => markName(assistantName)).replace(ASSISTANT_EVENT_TAIL_RE, swap);
+    return closeUpName(out.replace(ASSISTANT_EVENT_DREAM_RE, swap));
   }
 
   function translateEventText(raw, lang) {

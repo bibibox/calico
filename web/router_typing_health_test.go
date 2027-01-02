@@ -367,7 +367,7 @@ assert.ok(thPopList.innerHTML.includes("is-waiting"), "waiting timer topic must 
 // 2) Custom nickname ("小牧") propagates to topic list sr prefix
 H.setNickname("小牧");
 H.renderMenu();
-assert.ok(thPopList.innerHTML.includes("小牧 处理中，"), "custom nickname must update topic list sr prefix: " + thPopList.innerHTML);
+assert.ok(thPopList.innerHTML.includes("小牧处理中，"), "custom nickname must update topic list sr prefix: " + thPopList.innerHTML);
 
 // 3) Stage 2 slow: main timeline omits .working shimmer class, topbar dot is warn, topic list shows 耗时较久
 const slowRouter = {

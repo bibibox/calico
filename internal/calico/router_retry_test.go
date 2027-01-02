@@ -664,12 +664,12 @@ for (const [zh, wantEn] of samples) {
 I.setAssistantName("小可能");
 const nick = (s) => I.localizeEventText(s, "zh");
 for (const [zh] of samples) {
-  if (zh.startsWith("Calico ")) assert.strictEqual(nick(zh), "小可能" + zh.slice(6));
+  if (zh.startsWith("Calico ")) assert.strictEqual(nick(zh), "小可能" + zh.slice("Calico ".length));
 }
 assert.strictEqual(nick("Calico 投递消息后连续 3 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查 Calico 会话，或在 自动化 → 设置 里重启/切换引擎"),
-  "小可能 投递消息后连续 3 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查 小可能 会话，或在 自动化 → 设置 里重启/切换引擎");
-assert.strictEqual(nick("Calico 启动失败：Calico binary missing"), "小可能 启动失败：Calico binary missing");
-assert.strictEqual(nick("Calico 醒了。整理记忆：Calico 当前版本 v2.0"), "小可能 醒了。整理记忆：Calico 当前版本 v2.0");
+  "小可能投递消息后连续 3 次未被终端消费，已将消息放回队列等待重投；可以在终端里检查小可能会话，或在 自动化 → 设置 里重启/切换引擎");
+assert.strictEqual(nick("Calico 启动失败：Calico binary missing"), "小可能启动失败：Calico binary missing");
+assert.strictEqual(nick("Calico 醒了。整理记忆：Calico 当前版本 v2.0"), "小可能醒了。整理记忆：Calico 当前版本 v2.0");
 for (const s of ["Calico 当前版本 v2.0", "Calico 刚才的 PR", "Calicocontext menu", "Calico context menu", "Calico 醒了吗"]) {
   assert.strictEqual(nick(s), s, "ordinary text must stay literal: " + s);
 }

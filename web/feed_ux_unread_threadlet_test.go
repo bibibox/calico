@@ -752,7 +752,7 @@ function mkEntry(id, role, text, extra = {}) {
     E.flushRAF();
     const nickLink = msgE2.querySelector('a.inplace-reply[data-goto="e12"]');
     assert.equal(nickLink?.querySelector(".ir-reply-who")?.textContent, "小花狸", "Row 2 label follows the late nickname");
-    assert.ok(nickLink.getAttribute("title").startsWith("查看 小花狸 的回复："), "Row 2 title follows the late nickname: " + nickLink.getAttribute("title"));
+    assert.ok(nickLink.getAttribute("title").startsWith("查看小花狸的回复："), "Row 2 title follows the late nickname: " + nickLink.getAttribute("title"));
     assert.equal(nickLink.getAttribute("aria-label"), nickLink.getAttribute("title"), "Row 2 aria-label follows the late nickname");
     mockIdentity = { default_name: "Calico", assistant_name: "" };
     await E.T.loadIdentity();
@@ -969,7 +969,7 @@ function mkEntry(id, role, text, extra = {}) {
     const tlLink = msgA.querySelector('.inplace-threadlet > a.inplace-reply[data-goto="e59663"]');
     for (const [name, link] of [["decision receipt", recLink], ["threadlet", tlLink]]) {
       assert.equal(link?.querySelector(".ir-reply-who")?.innerHTML, "小花狸&lt;b&gt;", name + " reply label follows the late nickname, escaped");
-      assert.ok(link.getAttribute("title").startsWith("查看 小花狸<b> 的回复："), name + " reply title follows the late nickname: " + link.getAttribute("title"));
+      assert.ok(link.getAttribute("title").startsWith("查看小花狸<b> 的回复："), name + " reply title follows the late nickname: " + link.getAttribute("title"));
       assert.equal(link.getAttribute("aria-label"), link.getAttribute("title"), name + " reply aria-label follows the late nickname");
     }
     mockIdentity = null;

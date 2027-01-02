@@ -574,12 +574,12 @@ function fireDocEscape(btn) {
     assert.equal(win.CalicoI18n.setAssistantName("小可能"), true);
     assert.notEqual(hook.slotSig(ms), slotSig0, "msgStateSlotSig must follow the nickname");
     assert.notEqual(hook.pawSig(ms), pawSig0, "userLeftPawSig must follow the nickname");
-    assert.ok(hook.reactSlot("u1", ms.reactions).includes('aria-label="小可能 表示通过"'));
+    assert.ok(hook.reactSlot("u1", ms.reactions).includes('aria-label="小可能表示通过"'));
     assert.equal(hook.applyBtn(nickBtn, nickEntry), true);
     assert.equal(nickBtn.dataset.groundingSig, "zh~小可能|memory|");
-    assert.equal(nickBtn.querySelector(".gr-lbl").textContent, "基于 小可能 记忆");
-    assert.equal(nickBtn.getAttribute("title"), "本条基于 小可能 记忆回复，未调工具查实况；点击可现场核查");
-    assert.equal(nickBtn.getAttribute("aria-label"), "基于 小可能 记忆：本条回复未调工具查实况；点击可现场核查");
+    assert.equal(nickBtn.querySelector(".gr-lbl").textContent, "基于小可能记忆");
+    assert.equal(nickBtn.getAttribute("title"), "本条基于小可能记忆回复，未调工具查实况；点击可现场核查");
+    assert.equal(nickBtn.getAttribute("aria-label"), "基于小可能记忆：本条回复未调工具查实况；点击可现场核查");
     win.CalicoI18n.setAssistantName("");
     assert.equal(hook.slotSig(ms), slotSig0);
     assert.equal(hook.pawSig(ms), pawSig0);
