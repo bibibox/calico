@@ -4,7 +4,7 @@
 #today-body :is(p, h2, h3, ul) { margin: 0; padding: 0; list-style: none; }
 #today-body button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
 #today-body :is(button, a, summary):focus-visible { outline: 1.5px solid color-mix(in oklab, var(--fg) 45%, transparent); outline-offset: 1px; border-radius: 6px; }
-#today-body time { font: 450 12px/1.4 var(--mono); font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }
+#today-body time { font: 450 12px/1.4 var(--sans); font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }
 .td-ico { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .td-ico.is-ok { color: var(--sem-ok-dot); stroke-width: 2.1; }
 
