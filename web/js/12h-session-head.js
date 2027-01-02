@@ -1,4 +1,5 @@
-  // Personal conversations: the header describes the turn, the strip below the editor its environment.
+  // Personal conversations: the header describes the turn, the strip below the editor its environment. A running
+  // turn has the still mark its running step has (renderTlStep).
   function sessionStatus(el, status, text, error = "") {
     el.className = "status " + status;
     el.hidden = !status || ["idle", "done", "shell", "unknown"].includes(status);
@@ -10,7 +11,7 @@
       : esc(text || "");
     const jump = confirm && el.id === "d-status";
     setHTML(el, jump ? `<button type="button" class="session-confirm">${label}</button>`
-      : busy ? `<span class="session-spin" role="img" aria-label="${esc(text)}"></span>`
+      : busy ? `<span class="tl-node-live" role="img" aria-label="${esc(text)}"><span class="tl-node-core"></span></span>`
       : `<span class="dot ${esc(status)}" aria-hidden="true"></span>${label}`);
   }
 

@@ -3265,7 +3265,7 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 .wrap-done { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .wrap-done > :is(.recap, .opts) { margin-top: 6px; }
 
-/* The current plan, on top in the composer's box (12f): a row of paws, walked, pressing down or ahead; its steps unfold
+/* The current plan, on top in the composer's box (12f): a row of paws, walked, in hand or ahead; its steps unfold
    below. */
 .plan { --paw: light-dark(#d9741c, #f0a052); border-bottom: 1px solid var(--line); overflow: clip; container: plan / inline-size; }
 .detail:not(.chat-mode) .plan { display: none; }
@@ -3334,12 +3334,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 @media (prefers-reduced-motion: no-preference) {
   .plan-chev { transition: transform var(--motion-select) var(--ease-out-expo); }
   .plan-fold { transition: grid-template-rows var(--motion-panel) var(--ease-out-expo), visibility var(--motion-panel); }
-  .plan[data-state="run"] .plan-paw.is-active { animation: plan-press 1.8s ease-in-out infinite; }
   .plan[data-state="run"] .plan-paw.is-new { animation: plan-stamp .42s var(--ease-out-expo); }
   .plan:is([data-state="run"], [data-state="done"]) .plan-n.is-new { animation: plan-count .34s var(--ease-out-expo); }
   .plan[data-state="done"] .plan-trail.is-finished .is-done { animation: plan-finish var(--motion-panel) ease-in-out var(--beat); }
 }
-@keyframes plan-press { 50% { transform: rotate(var(--turn)) scale(.86); fill-opacity: .62; } }
 @keyframes plan-stamp { 0% { transform: rotate(var(--turn)) scale(1.5); opacity: .3; } 60% { transform: rotate(var(--turn)) scale(.88); opacity: 1; } }
 @keyframes plan-count { from { transform: translateY(4px); opacity: .4; } 50% { color: var(--paw); } }
 @keyframes plan-finish { 45% { transform: rotate(var(--turn)) scale(1.18); color: light-dark(#ff9a35, #ffce8d); } }

@@ -63,7 +63,7 @@
   }
   const countRunning = (key, one, many, n) => (!n ? "" : n === 1 ? tx(key + "One", one) : tx(key, many, { n }));
   const agentsRunning = (n) => countRunning("run.agent", "1 个子 agent 运行中", "{n} 个子 agent 运行中", n);
-  // ── the current plan, on top in the composer's box: a paw a step in a row, walked, pressing down or ahead, and the number
+  // ── the current plan, on top in the composer's box: a paw a step in a row, walked, in hand or ahead, and the number
   // where the last one stands. Folded, the step in hand is beside them; unfolded, its steps are below, under what the agent said of them.
   const planBox = $("#d-plan"), planBar = $("#d-plan-bar"), planSteps = $("#d-plan-steps");
   const PLAN_PAWS = 12, PLAN_NEAR = 6; // a row's most, and a narrow one's: a longer plan shows those around the step in hand

@@ -601,6 +601,41 @@ func TestCSSFocusRing(t *testing.T) {
 	})
 }
 
+// Still while a run is on: its mark in the header, which has the timeline's classes, its step's at the start of the row and
+// on the timeline, and the plan's paw. The row's needs a content of its own: with reduced motion the rule it covers is gone.
+func TestCSSRunMotion(t *testing.T) {
+	t.Parallel()
+	got := map[string]string{}
+	sources, _ := loadGuardedCSSSources(t)
+	for _, d := range parseCSSDecls("css/09-calico.css", sources["css/09-calico.css"]) {
+		if (d.prop == "animation" || d.prop == "content") && (strings.Contains(d.selector, ".tl-spin") || strings.Contains(d.selector, ".tl-node-live")) {
+			got[d.selector+" "+d.prop] = d.val
+		}
+	}
+	checkCSSDecls(t, got, map[string]string{
+		".tl-cap-ico > .tl-spin::after animation": "none",
+		".tl-cap-ico > .tl-spin::after content":   `""`,
+		".tl-node-live::after animation":          "none",
+	})
+	for _, pattern := range []string{"css/*.css", "js/*.js"} {
+		files, err := fs.Glob(rawFS, pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no web/%s (%v)", pattern, err)
+		}
+		for _, file := range files {
+			raw, err := fs.ReadFile(rawFS, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, gone := range []string{"session-spin", "plan-press"} {
+				if strings.Contains(string(raw), gone) {
+					t.Errorf("%s: %s is back", file, gone)
+				}
+			}
+		}
+	}
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 
