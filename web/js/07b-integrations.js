@@ -38,6 +38,7 @@
       if (ss === "expired") return tx("wx.cardExpired", "24h 会话已过期 · 需发消息续期");
       if (ss === "expiring_soon") return tx("wx.cardExpiring", "会话即将过期 · 请发消息保活");
     }
+    if (item.kind === "feishu" && !item.config?.allow_open_ids?.length) return tx("fs.cardNoAllow", "请先配对账号");
     if (item.health?.last_active_at) return tx("int.activeAgo", "{ago}活跃", { ago: ago(item.health.last_active_at) });
     if ((item.kind === "telegram" || item.kind === "wechat") && item.health?.detail) return locInt(item.health.detail);
     if (item.health?.last_ok_at) return tx("int.okAgo", "{ago}连通", { ago: ago(item.health.last_ok_at) });
@@ -1046,14 +1047,14 @@
 
     const allowlistFieldsHTML = `
       <div class="int-field">
-        <label class="int-field-label" for="fs-openid">${esc(tx("fs.openIdLabel", "允许对话的本人 OpenID"))} <span class="opt">${esc(tx("fs.strongRec", "强烈建议"))}</span></label>
+        <label class="int-field-label" for="fs-openid">${esc(tx("fs.openIdLabel", "允许对话的本人 OpenID"))} <span class="opt">${esc(tx("fs.chatRequired", "对话必填"))}</span></label>
         <div class="int-input-row has-multi">
           <input id="fs-openid" value="${esc(d.allow_open_id)}" placeholder="${esc(tx("fs.openIdPh", "ou_xxxxxxxxxxxx，多个逗号隔开"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
           <button type="button" class="btn small" id="fs-detect-id" title="${esc(tx("fs.detectIdTitle", "从本机 lark-cli 读取当前登录账号"))}">${esc(tx("fs.detectIdBtn", "自动填入"))}</button>
           <button type="button" class="btn small" id="fs-pair-btn" ${d.pairing?.active ? "disabled" : ""} title="${esc(tx("fs.pairBtnTitle", "给机器人发一条私信自动抓拍锁定"))}">${esc(tx("fs.pairBtn", "私信配对"))}</button>
         </div>
         ${pairBanner}
-        <p class="int-field-help">${esc(tx("fs.openIdHelp", "仅白名单账号可唤醒 Calico 与点击卡片拍板按钮，防止他人借机器人操作你的电脑。"))}</p>
+        <p class="int-field-help">${esc(tx("fs.openIdHelp", "仅白名单账号可唤醒 Calico 与点击卡片拍板按钮，防止他人借机器人操作你的电脑。留空时不响应任何人的对话。"))}</p>
       </div>
       <div class="int-field">
         <label class="int-field-label" for="fs-feedback-chats">${esc(tx("fs.feedbackLabel", "只读反馈监听群 Chat ID"))} <span class="opt">${esc(tx("common.optional", "可选"))}</span></label>

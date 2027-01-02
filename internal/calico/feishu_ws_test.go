@@ -6755,3 +6755,101 @@ func TestFeishuSendNoticesInstantChatSyncCompatibility(t *testing.T) {
 		}
 	})
 }
+
+func TestFeishuAllowSenderFailClosedAndPairingWindow(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "herd.db"))
+	if err != nil {
+		t.Fatalf("openDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sec, err := openSecretStore(dir)
+	if err != nil {
+		t.Fatalf("openSecretStore: %v", err)
+	}
+	sp := &Super{
+		db:      db,
+		st:      &State{Threads: map[string]*Thread{mainThread: {ID: mainThread}}, Workers: map[string]*Worker{}, Dismissed: map[string]bool{}},
+		secrets: sec,
+		subs:    map[chan struct{}]bool{},
+	}
+	mgr := newIntegrationManager(sp, db, sec)
+	fa := newFeishuAdapter(sp, mgr)
+	mgr.Register(fa)
+
+	emptyCfg := FeishuConfig{AppID: "cli_empty", AllowOpenIDs: nil}
+	if fa.allowSender(emptyCfg, "ou_stranger") {
+		t.Fatal("allowSender must fail closed when AllowOpenIDs is empty")
+	}
+	if fa.allowSender(emptyCfg, "") {
+		t.Fatal("allowSender must reject empty openID")
+	}
+
+	fa.mu.Lock()
+	fa.activeCfg = emptyCfg
+	fa.mu.Unlock()
+
+	sink := &recordingEventSink{}
+	ctx := context.Background()
+
+	mkDM := func(evID, msgID, openID, text string) *larkim.P2MessageReceiveV1 {
+		return &larkim.P2MessageReceiveV1{
+			EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: evID}},
+			Event: &larkim.P2MessageReceiveV1Data{
+				Sender: &larkim.EventSender{SenderId: &larkim.UserId{OpenId: strPtr(openID)}},
+				Message: &larkim.EventMessage{
+					MessageId:   strPtr(msgID),
+					ChatId:      strPtr("oc_p2p_1"),
+					ChatType:    strPtr("p2p"),
+					MessageType: strPtr("text"),
+					Content:     strPtr(`{"text":"` + text + `"}`),
+				},
+			},
+		}
+	}
+
+	// 1. Outside pairing window with empty AllowOpenIDs -> dropped.
+	if err := fa.handleMessageReceive(ctx, mkDM("evt_fc_1", "om_fc_1", "ou_stranger", "hi"), sink); err != nil {
+		t.Fatalf("handleMessageReceive: %v", err)
+	}
+	if got := len(sink.humanEvents()); got != 0 {
+		t.Fatalf("expected 0 events when AllowOpenIDs is empty outside pairing window, got %d", got)
+	}
+
+	// 2. Card action with empty AllowOpenIDs -> rejected with warning toast.
+	cardResp, err := fa.handleCardAction(ctx, &larkcallback.CardActionTriggerEvent{
+		EventV2Base: &larkevent.EventV2Base{Header: &larkevent.EventHeader{EventID: "evt_card_fc"}},
+		Event: &larkcallback.CardActionTriggerRequest{
+			Operator: &larkcallback.Operator{OpenID: "ou_stranger"},
+			Action:   &larkcallback.CallBackAction{Value: map[string]any{"action": "test_ping"}},
+		},
+	}, sink)
+	if err != nil || cardResp == nil || cardResp.Toast == nil || cardResp.Toast.Type != "warning" {
+		t.Fatalf("expected warning rejection for card action with empty AllowOpenIDs, got resp=%+v err=%v", cardResp, err)
+	}
+
+	// 3. Explicit 2-minute pairing window captures owner OpenID and persists allowlist.
+	fa.mu.Lock()
+	fa.pairUntil = time.Now().Add(feishuDefaultPairWindow)
+	fa.mu.Unlock()
+	if err := fa.handleMessageReceive(ctx, mkDM("evt_pair_1", "om_pair_1", "ou_real_owner", "pair me"), sink); err != nil {
+		t.Fatalf("handleMessageReceive pairing: %v", err)
+	}
+	if len(sink.humanEvents()) != 0 {
+		t.Fatalf("pairing capture message should complete pairing without emitting normal chat event")
+	}
+
+	// 4. After pairing: owner allowed, stranger still rejected.
+	if err := fa.handleMessageReceive(ctx, mkDM("evt_after_1", "om_after_1", "ou_real_owner", "hello"), sink); err != nil {
+		t.Fatalf("handleMessageReceive owner: %v", err)
+	}
+	if err := fa.handleMessageReceive(ctx, mkDM("evt_after_2", "om_after_2", "ou_stranger", "sneak"), sink); err != nil {
+		t.Fatalf("handleMessageReceive stranger: %v", err)
+	}
+	evs := sink.humanEvents()
+	if len(evs) != 1 || evs[0].Text != "hello" {
+		t.Fatalf("after pairing expected only owner event, got %+v", evs)
+	}
+}
