@@ -418,6 +418,7 @@ type askCheck struct {
 	approval *Approval // the dialog, while it asks
 	bgShell  bool      // a Claude background shell or monitor
 	bg       bool      // any background work (hasBackground)
+	queued   bool      // Antigravity holds messages for the turn it is in (screenHasQueuedFollowUpWorking)
 	perm     string    // the permission mode Claude Code last showed there (claudeScreenPerm)
 	busy     bool      // read while its agent worked (freshProbe): says nothing of a dialog once it stops
 }
@@ -453,6 +454,7 @@ func (h *Herdr) probeScreenStatus(ctx context.Context, pane string) askCheck {
 		}
 		next.bgShell = hasClaudeBackgroundShell(res.Text)
 		next.bg = next.bgShell || hasBackground(res.Text)
+		next.queued = !next.asks && screenHasQueuedFollowUpWorking(bottomNonEmptyLines(res.Text, 12))
 		next.perm = cmp.Or(claudeScreenPerm(res.Text), c.perm) // a dialog hides it
 	} else if machine != "" && fastRemote && readCtx.Err() != nil && ctx.Err() == nil {
 		// A slow node: keep its last probe and skip it for the cooldown.
@@ -534,8 +536,9 @@ func (h *Herdr) PendingAsk(ctx context.Context, pane string) (a *Approval, read 
 // fixStatus rewrites "idle", "done", "unknown", or "starting" to "blocked"
 // when the screen asks (agy can report "done" during file approval). A Codex
 // question queued while it works ("? 1 question") keeps herdr's "blocked": it
-// waits on you (codex_questions.go). Background work leaves the foreground
-// status as herdr reports it.
+// waits on you (codex_questions.go). Antigravity with a queued message is still
+// "working": its footer then hides the cue herdr goes by. Background work
+// leaves the foreground status as herdr reports it.
 func (h *Herdr) fixStatus(ctx context.Context, item map[string]any) bool {
 	pane, _ := item["pane_id"].(string)
 	st, _ := item["agent_status"].(string)
@@ -591,6 +594,7 @@ func (h *Herdr) bgHeld(pane, st, kind string) string {
 func (h *Herdr) probeStatus(ctx context.Context, pane, st, kind string, holdBg bool) string {
 	checkAsks := st == "idle" || st == "done" || st == "unknown" || st == "starting"
 	checkBg := holdBg && isClaudeAgentKind(kind) && (st == "idle" || st == "done")
+	checkQueued := canonicalSessionKind(kind) == "agy" && (st == "idle" || st == "done")
 	if pane == "" || kind == "" || (!checkAsks && !checkBg) {
 		return st
 	}
@@ -598,7 +602,7 @@ func (h *Herdr) probeStatus(ctx context.Context, pane, st, kind string, holdBg b
 	if checkAsks && probe.asks {
 		return "blocked"
 	}
-	if checkBg && probe.bgShell {
+	if checkBg && probe.bgShell || checkQueued && probe.queued {
 		return "working"
 	}
 	return st

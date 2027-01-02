@@ -65,6 +65,9 @@ var (
 	activeGlyphSpinnerRe = regexp.MustCompile(`^[✻✽✢✶✳✺✹✸✷◐◓◑◒◔◕]`)
 	completedSummaryRe   = regexp.MustCompile(`(?i)\bfor\s+\d+\s*[hms]\b`)
 	activeWorkingVerbRe  = regexp.MustCompile(`(?i)\b(working|thinking|pondering|running|interrupting|connecting|loading|compacting|searching|reading|writing|editing|executing|fetching)\b`)
+	agyQueuedFooterRe    = regexp.MustCompile(`(?i)^press up to edit queued messages(?:\s|$)`)
+	agyQueuedFollowUpRe  = regexp.MustCompile(`(?i)^▸\s+\S.*\(alt\+m to send immediately\)\s*$`)
+	tuiStartupFooterRe   = regexp.MustCompile(`(?i)^(?:[\x{2801}-\x{28ff}✻✽✢✶✳✺✹✸✷◐◓◑◒◔◕•·*]\s+)?waiting\s+for\s+startup(?:\s*(?:\.{1,3}|…)|\s+[·•|—-]\s*(?:esc|ctrl\+c)\s+(?:to\s+)?cancel\b|\s*$)`)
 	idlePromptLineRe     = regexp.MustCompile(`(?i)^\s*[❯›>](?:\s*$|\s+(?:try\s+|ask\s+|type\s+|message\s+|what\s+|describe\s+|enter\s+|resend\s+|auto mode:))`)
 	idleFooterLineRe     = regexp.MustCompile(`(?i)\?\s*for shortcuts\b|\bshift\+tab to cycle\b|⏎\s*send\b|\bbypass permissions on\b|\baccept edits on\b|\bplan mode on\b|\bauto mode on\b|\b\d{1,3}%\s+context\s+left\b|[·•|]\s*\d{1,3}%\s+left\b`)
 	codexPromptLineRe    = regexp.MustCompile(`^\s*›(?:\s*$|\s+\S)`)
@@ -97,6 +100,45 @@ func hasWorkingSpinnerTitle(title string) bool {
 		return false
 	}
 	return false
+}
+
+// screenHasQueuedFollowUpWorking reports whether bottom-up lines (from
+// bottomNonEmptyLines) show an active queued message cue strictly anchored
+// to a real interactive prompt: either "Press up to edit queued messages" in
+// the footer below the prompt, or a contiguous "▸ ... (alt+m to send
+// immediately)" row directly above the prompt (when no explicit idle footer is
+// shown below it). This catches Antigravity's queued-message layout even when
+// a long step list pushes the braille spinner out of the bottom scan window.
+func screenHasQueuedFollowUpWorking(lines []string) bool {
+	promptIdx := slices.IndexFunc(lines[:min(len(lines), 8)], idlePromptLineRe.MatchString)
+	if promptIdx < 0 {
+		return false
+	}
+	below := lines[:promptIdx]
+	if slices.ContainsFunc(below, agyQueuedFooterRe.MatchString) {
+		return true
+	}
+	if slices.ContainsFunc(below, idleFooterLineRe.MatchString) {
+		return false
+	}
+	for _, l := range lines[promptIdx+1:] {
+		if agyQueuedFollowUpRe.MatchString(l) {
+			return true
+		}
+		if !strings.HasPrefix(l, "▸") {
+			break
+		}
+	}
+	return false
+}
+
+// screenHasQueuedFollowUp reports whether screen displays an active queued
+// message cue strictly anchored to a real interactive prompt (and no
+// interactive approval/question dialog). Unlike the broader
+// screenLooksActivelyWorking, it never matches finished prose above an idle
+// prompt + shortcut footer, making it safe for done/idle veto paths.
+func screenHasQueuedFollowUp(screen string) bool {
+	return screenHasQueuedFollowUpWorking(bottomNonEmptyLines(screen, 12)) && !screenAsks(screen)
 }
 
 // screenLooksActivelyWorking reports whether the bottom area of a detection
@@ -135,20 +177,36 @@ func screenLooksActivelyWorking(screen string) bool {
 			}
 		}
 	}
-	if !matched {
+	if !matched && !screenHasQueuedFollowUpWorking(lines) {
 		return false
 	}
 	return !screenAsks(screen)
 }
 
+// screenHasStartupFooter reports whether the pane's bottom status bar
+// displays a cold-start waiting hint (e.g. "Waiting for startup  · esc cancel").
+// Scanning stops at the first composer prompt line so conversation prose or
+// quoted examples above an active prompt are never mistaken for a booting bar.
+func screenHasStartupFooter(screen string) bool {
+	for _, l := range bottomNonEmptyLines(screen, 4) {
+		if idlePromptLineRe.MatchString(l) || (codexPromptLineRe.MatchString(l) && !codexNumberedItemRe.MatchString(l)) {
+			return false
+		}
+		if tuiStartupFooterRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
 // screenLooksIdle reports whether a pane's screen positively shows an idle
 // prompt or shortcut footer with no dialog, no active working cue, no
-// background-task footer, and no bare shell prompt.
+// background-task footer, no startup footer, and no bare shell prompt.
 func screenLooksIdle(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) {
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) || screenHasStartupFooter(screen) {
 		return false
 	}
 	for _, l := range bottomNonEmptyLines(screen, 8) {
@@ -166,7 +224,7 @@ func screenLooksCodexReady(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) {
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) || screenHasStartupFooter(screen) {
 		return false
 	}
 	if _, authWall := detectCLIAuthWall(screen); authWall {
@@ -189,7 +247,7 @@ func screenLooksCodexBooting(screen string) bool {
 	if strings.TrimSpace(screen) == "" || screenLooksCodexReady(screen) {
 		return false
 	}
-	if screenLooksLikeBareShell(screen) {
+	if screenLooksLikeBareShell(screen) || screenHasStartupFooter(screen) {
 		return true
 	}
 	lines := bottomNonEmptyLines(screen, 6)

@@ -1178,6 +1178,18 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	hasBg := false
 	if !blocked && !errorOnly {
 		detectScreen, hasDetectScreen = sp.readWorkerDetectionScreen(ctx, &snapshot)
+		if hasDetectScreen && screenHasQueuedFollowUp(detectScreen) { // the status probe was older than this screen
+			sp.mu.Lock()
+			if w := sp.observedWorkerLocked(obs); w != nil && !probeExpired(ctx) &&
+				(w.Status != workerStatusRetrying || sp.workerRetryGen[w.Name] == retryGen) &&
+				w.Status != workerStatusWorking && w.Status != workerStatusError && w.Status != workerStatusBlocked {
+				if sp.transitionWorkerLiveLocked(w, workerStatusWorking, workerTransitionLiveWorking, "", sp.now()) {
+					sp.changedLocked()
+				}
+			}
+			sp.mu.Unlock()
+			return
+		}
 		hasBg = hasBackground(detectScreen)
 	}
 	outcome := sp.inspectWorkerTurnOutcome(ctx, &snapshot, base, checkedReportAt, turnAt, !blocked && !errorOnly && !hasBg)

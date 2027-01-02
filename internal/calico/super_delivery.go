@@ -109,10 +109,11 @@ func (sp *Super) agentReadyForAckLocked(target string, a liveAgent) bool {
 	return false
 }
 
-// nativePaneShowingDialog performs an uncached live detection-screen check so
+// nativePaneUnready performs an uncached live detection-screen check so
 // neither the 3s status-probe cache nor a mid-turn dialog allows prompt text +
-// Enter to be pasted into an interactive confirmation prompt.
-func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool {
+// Enter to be pasted into an interactive confirmation prompt, or into a CLI
+// that is still starting.
+func (sp *Super) nativePaneUnready(ctx context.Context, pane string) bool {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil || strings.TrimSpace(pane) == "" {
 		return false
 	}
@@ -126,7 +127,7 @@ func (sp *Super) nativePaneShowingDialog(ctx context.Context, pane string) bool 
 		sp.s.herdr.invalidateScreenProbe(pane)
 		return true
 	}
-	return false
+	return screenHasStartupFooter(rr.Text)
 }
 
 // agentReadyForDelivery reports whether a live agent pane can safely receive a
@@ -140,7 +141,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		return false
 	}
 	if a.Ready {
-		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneUnready(ctx, a.Pane) {
 			return false
 		}
 		return true
@@ -149,7 +150,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 		return false
 	}
 	if a.Kind != "codex" {
-		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneShowingDialog(ctx, a.Pane) {
+		if isNativeBypassCheckedKind(a.Kind) && sp.nativePaneUnready(ctx, a.Pane) {
 			return false
 		}
 		return true
@@ -163,7 +164,7 @@ func (sp *Super) agentReadyForDelivery(ctx context.Context, target string, a liv
 	}
 	if target != routerName && a.Status == "working" {
 		if _, stale := sp.workerStalePane(target); stale {
-			return !sp.nativePaneShowingDialog(ctx, a.Pane)
+			return !sp.nativePaneUnready(ctx, a.Pane)
 		}
 	}
 	if !routerAtIdleBoundary(a.Status, stale) {
@@ -1505,8 +1506,8 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 	}
 	var err error
-	if isNativeBypassCheckedKind(dialogKind) && dialogPane != "" && sp.nativePaneShowingDialog(pctx, dialogPane) {
-		err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+	if isNativeBypassCheckedKind(dialogKind) && dialogPane != "" && sp.nativePaneUnready(pctx, dialogPane) {
+		err = &HerdrError{Code: "agent_blocked", Message: "agent is showing a question or still starting"}
 	} else {
 		err = sp.s.herdr.Prompt(pctx, promptTarget, prompt)
 	}
