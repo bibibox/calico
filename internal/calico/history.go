@@ -980,7 +980,8 @@ func (s *Server) paneEarlier(w http.ResponseWriter, r *http.Request) {
 }
 
 // paneTranscript is the log of the agent in the herdr pane {id}, nil while it
-// has none. No agent there: the 404 is written and ok is false.
+// has none. No agent there: the 404 is written and ok is false. herdr failing
+// to say (a timeout, a restart, its machine offline) is a 503, to ask again.
 func (s *Server) paneTranscript(w http.ResponseWriter, r *http.Request) (tr *transcript, ok bool) {
 	id := r.PathValue("id")
 	if p := s.personalByID(id); p != nil {
@@ -991,7 +992,14 @@ func (s *Server) paneTranscript(w http.ResponseWriter, r *http.Request) (tr *tra
 	var info struct {
 		Agent agentDetail `json:"agent"`
 	}
-	if err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info); err != nil || info.Agent.Agent == nil {
+	if err := s.herdr.Call(ctx, "agent.get", map[string]any{"target": id}, &info); err != nil && !isHerdrNotFoundErr(err) {
+		if r.Context().Err() == nil { // not the reader gone
+			log.Printf("%s: agent.get: %v", r.URL.Path, err)
+		}
+		writeJSON(w, 503, map[string]any{"error": "暂时查不到这个窗格里的 agent"})
+		return nil, false
+	}
+	if info.Agent.Agent == nil {
 		writeJSON(w, 404, map[string]any{"error": "这个窗格里没有 agent", "code": "pane_agent_gone"})
 		return nil, false
 	}

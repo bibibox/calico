@@ -2310,19 +2310,39 @@ async function reopenPagesTest() {
     return { ok: !bad, status: bad ? 409 : 200, headers: { get: () => "application/json" },
       text: async () => JSON.stringify(bad ? { error: "log replaced", code: "log_changed" } : page) };
   };
-  const open = async () => {
-    T.openChat("p1");
+  const connected = async () => {
     H.openedES.at(-1).emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "turn-20", text: "tail" }], earlier: 20 });
     H.flushRAF(3);
     await new Promise(r => setImmediate(r));
   };
+  const open = () => { T.openChat("p1"); return connected(); };
+  const said = () => H.getEl("#toasts").children.at(-1)?.dataset.msg;
   await open();
   await T.loadEarlier(th);
   assert.equal(th._pages.log, "one");
   T.closeStream();
   log = "two";
+  const before = H.openedES.length;
   await open();
-  assert.ok(th._pages.expired && th._earlierTerminal, "the previous token was rejected");
+  const streams = H.openedES.length;
+  assert.equal(streams, before + 2, "the previous token was rejected: read anew on a new connection, for a pane come back to as well");
+  assert.ok(!th._pages.expired && !th._earlierTerminal);
+  assert.equal(said(), "会话记录有变化，已重新读取");
+  asked.length = 0;
+  await connected();
+  await T.loadEarlier(th);
+  assert.ok(th._pages.log === log && T.threadMsgs(th).length === 2, "paging goes on by itself");
+  assert.ok(asked.length && asked.every(([, token]) => token !== "one"));
+  // Refused again right away: no loop, it waits to be opened again, and a click on a message says why.
+  log = "other";
+  T.applyPatch(th, { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "turn-20", text: "tail" }], earlier: 20 });
+  th._older = null; th._olderEarlier = 20;
+  await T.loadEarlier(th);
+  assert.ok(th._pages.expired && th._earlierTerminal && H.openedES.length === streams);
+  H.getEl("#toasts").children.length = 0;
+  await T.jumpToSessTurn(T.sessCardOf(th), "turn-0", 0);
+  assert.equal(said(), "log replaced");
+  log = "two";
   T.closeStream();
   asked.length = 0;
   await open();
@@ -2338,7 +2358,119 @@ async function reopenPagesTest() {
   assert.ok(!th._older && !th._earlierTerminal && asked.every(([, token]) => token !== "two"), "a new run starts without carrying over the old log");
   await T.loadEarlier(th);
   assert.equal(th._pages.log, log);
+  H.advance(30000);
+  H.openedES.at(-1).emit("gone", {});
+  log = "four";
+  await T.loadEarlier(th);
+  assert.equal(said(), "log replaced", "its stream over, only opening it again reads it anew");
   T.closeStream();
+}
+
+// The same for a session outside herdr and a finished one: a replaced log is read anew by itself.
+async function rereadOutsideTest() {
+  const H = createHarness(), T = H.T, x = H.getEl("#x-thread");
+  const settle = async () => { for (let i = 0; i < 6; i++) { H.flushRAF(1); await new Promise(r => setImmediate(r)); } };
+  T.setView("ext");
+  T.setHist([{ id: "done", session: "log", kind: "claude", cwd: "/tmp" }]);
+  T.listExternal([{ id: "x1", sid: "s1", kind: "codex", cwd: "/tmp", live: true }]);
+  x.offsetParent = x;
+  const card = T.sessCardOf(x);
+  let log, seeks = 0;
+  H.ctx.fetch = async url => {
+    const q = new URL(url, "https://test").searchParams, token = q.get("log"), bad = token && token !== log;
+    if (q.has("at")) seeks++;
+    const at = q.has("before") || q.has("at") ? 0 : 20;
+    const body = JSON.stringify(bad ? { error: "log replaced", code: "log_changed" } : String(url).includes("/overview") ? { v: log, log, turns: [] } :
+      { window: true, grouped: true, log, earlier: at, later: 20, messages: [{ kind: "user", turn_id: "turn-" + at, text: log + at }] });
+    return { ok: !bad, status: bad ? 409 : 200, headers: { get: () => "application/json" }, json: async () => JSON.parse(body), text: async () => body };
+  };
+  for (const id of ["h:done", "x1"]) {
+    const patch = () => id === "x1" && H.openedES.at(-1).emit("patch", { base: 0, from: 0, msgs: [{ kind: "user", turn_id: "turn-20", text: log + 20 }], earlier: 20 });
+    log = "one";
+    T.setExtCur(id);
+    T.chatPlaces.set("x:" + id, { turnId: "turn-0", at: 0, relTop: 0, scrollTop: 0, atBottom: false }); // left there before its sid was listed
+    void T.openExt(id);
+    patch();
+    await settle();
+    log = "two";
+    seeks = 0;
+    card.restoring = card.jumpSeq;
+    await T.loadEarlier(x);
+    patch();
+    await settle();
+    assert.deepEqual([seeks, card.restoring], [0, null], "a place in the rejected log is not gone back to");
+    await T.loadEarlier(x);
+    assert.deepEqual([x._pages.log, !!x._earlierTerminal, T.threadMsgs(x).map(m => m.text).join()], ["two", false, "two0,two20"], id);
+  }
+  T.closeExt();
+}
+
+// A page that failed once is asked for again: by the next scroll, the next
+// click on a message, or the notice's own button. Whatever the failure.
+async function pageRetryTest(windowed) {
+  const H = createHarness(), T = H.T, th = H.getEl("#thread"), toasts = H.getEl("#toasts");
+  T.setView("pane", "p1");
+  T.setState({ agents: [{ pane_id: "p1", kind: "claude", status: "idle", is_agent: true }] });
+  th.offsetParent = th;
+  const turn = n => [{ kind: "user", turn_id: "turn-" + 10*n, text: "user" + n }];
+  const src = { url: "/api/panes/p1/earlier?", work: "/api/panes/p1/work?", log: windowed ? "log" : "" };
+  const card = T.sessCardOf(th);
+  let calls = 0, failures = 0, opened = 0;
+  H.ctx.fetch = async () => {
+    calls++;
+    const bad = failures-- > 0;
+    const page = { window: windowed, log: src.log, earlier: 0, later: 20, messages: [0, 1].flatMap(turn) };
+    return { ok: !bad, status: bad ? 404 : 200, headers: { get: () => "application/json" },
+      text: async () => JSON.stringify(bad ? { error: "no agent", code: "pane_agent_gone" } : page) };
+  };
+  const open = () => {
+    T.resetEarlier(th, null);
+    T.resetEarlier(th, c => src.url + "before=" + c, "open" + opened++, src); // nothing kept from the last one
+    card.ov = { turns: [] };
+    th._redraw = () => T.drawThread(T.threadMsgs(th), th, "empty", { noBirthPace: true });
+    T.applyPatch(th, { base: 0, from: 0, msgs: turn(2), earlier: 20 });
+    th._redraw();
+    toasts.children.length = calls = 0;
+    failures = 1;
+  };
+  const loaded = why => assert.deepEqual([calls, T.threadMsgs(th).map(m => m.turn_id).join(), th._earlierFailed], [2, "turn-0,turn-10,turn-20", false], why);
+  const jump = () => T.jumpToSessTurn(card, "turn-0", 0);
+  const retry = async () => {
+    const act = toasts.children.at(-1).querySelector(".toast-act");
+    assert.equal(act.textContent, "重试");
+    act.emit("click", {});
+    for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  };
+
+  open();
+  await T.loadEarlier(th);
+  assert.equal(toasts.children.at(-1).dataset.msg, "消息没加载出来：no agent");
+  assert.ok(!th._earlierTerminal && T.earlierCursor(th) === 20);
+  th._loadMore();
+  await th._earlierLoad;
+  loaded("the next scroll to the top");
+  open();
+  await jump();
+  await jump();
+  loaded("the next click on the message");
+  assert.equal(card.jumped.id, "turn-0");
+  open();
+  card.jumped = null;
+  await jump();
+  await retry();
+  loaded("the notice's button");
+  assert.equal(card.jumped.id, "turn-0", "goes on to the message");
+  open();
+  await T.loadEarlier(th);
+  await retry();
+  loaded("the button after a scroll");
+  // The button of a chat left since does nothing.
+  open();
+  await jump();
+  const left = toasts.children.at(-1).querySelector(".toast-act");
+  T.resetEarlier(th, null);
+  left.emit("click", {});
+  assert.equal(calls, 1);
 }
 
 // ─── 5b. A self-started Claude pane: the tail reply forks once its turn is over, whichever reports that last ───
@@ -3834,7 +3966,7 @@ async function longHistoryIncrementalTest() {
   assert.equal(H.T.workerMsgsRawSig(merged, 0, null), H.T.workerMsgsRawSig(JSON.parse(JSON.stringify(merged)), 0, null));
 }
 
-paneMsgActsTest().then(chatPagesTest).then(() => touchPagesTest(true)).then(() => touchPagesTest(false)).then(reopenPagesTest).then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
+paneMsgActsTest().then(chatPagesTest).then(() => touchPagesTest(true)).then(() => touchPagesTest(false)).then(reopenPagesTest).then(rereadOutsideTest).then(() => pageRetryTest(true)).then(() => pageRetryTest(false)).then(paneForkOnStatusTest).then(turnRunsTest).then(liveRowClockTest).then(runLineTest).then(paneTurnCardsTest).then(paneBackTest).then(launchHistoryTest).then(groupedReadTest).then(longHistoryIncrementalTest).then(() => console.log("ALL_DRAW_THREAD_PERF_AND_RAF_TESTS_OK"), (err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath)

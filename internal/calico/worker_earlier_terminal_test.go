@@ -16,29 +16,40 @@ import (
 )
 
 func TestPaneEarlierDeadPaneCodeAndPluginDetectAsTranscript(t *testing.T) {
-	t.Run("paneEarlier returns 404 with code pane_agent_gone when pane has no agent", func(t *testing.T) {
+	t.Run("paneEarlier says pane_agent_gone only when herdr says no agent is there", func(t *testing.T) {
 		dir := t.TempDir()
-		herdr := newHerdr(filepath.Join(dir, "missing.sock"), "devbox", dir)
-		herdr.local.conn.dial = func(context.Context) (net.Conn, error) { return nil, errors.New("not found") }
-		srv := &Server{herdr: herdr, token: "test-tok", home: dir, web: fstest.MapFS{}}
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /api/panes/{id}/earlier", srv.paneEarlier)
-
-		req := httptest.NewRequest(http.MethodGet, "/api/panes/w9:p1/earlier?before=4096", nil)
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404: %s", rec.Code, rec.Body.String())
+		answer := func(result any, herr *HerdrError) func(context.Context) (net.Conn, error) {
+			sock := filepath.Join(t.TempDir(), "h.sock")
+			startFakeHerdrSocket(t, sock, func(string, map[string]any) (any, *HerdrError, bool) { return result, herr, false })
+			return func(context.Context) (net.Conn, error) { return net.Dial("unix", sock) }
 		}
-		var body struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("decode body: %v", err)
-		}
-		if body.Code != "pane_agent_gone" {
-			t.Fatalf("code = %q, want pane_agent_gone (body=%+v)", body.Code, body)
+		for _, c := range []struct {
+			name string
+			dial func(context.Context) (net.Conn, error)
+			want int
+			code string
+		}{
+			{"no such agent", answer(nil, &HerdrError{Code: "agent_not_found", Message: "agent target w9:p1 not found"}), 404, "pane_agent_gone"},
+			{"a plain shell", answer(map[string]any{"agent": map[string]any{"pane_id": "w9:p1"}}, nil), 404, "pane_agent_gone"},
+			{"herdr out of reach", func(context.Context) (net.Conn, error) { return nil, errors.New("connection refused") }, 503, ""},
+			{"herdr failing", answer(nil, &HerdrError{Code: "internal", Message: "busy"}), 503, ""},
+		} {
+			herdr := newHerdr(filepath.Join(dir, "missing.sock"), "devbox", dir)
+			herdr.local.conn.dial = c.dial
+			srv := &Server{herdr: herdr, token: "test-tok", home: dir, web: fstest.MapFS{}}
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /api/panes/{id}/earlier", srv.paneEarlier)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/panes/w9:p1/earlier?before=4096", nil))
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s: decode body: %v", c.name, err)
+			}
+			if rec.Code != c.want || body.Code != c.code {
+				t.Errorf("%s: got %d %s, want %d with code %q", c.name, rec.Code, rec.Body, c.want, c.code)
+			}
 		}
 	})
 
@@ -483,16 +494,24 @@ async function run() {
     reads[count + 1].answer("jump");
     await jump;
 
-    // An empty page or a pane gone can remove the row well above the viewport.
+    // An empty page can remove the row well above the viewport. A 404 leaves it: the next try may land.
     th.offsetParent = sc;
     E.advance(200);
     Object.defineProperty(sc, "scrollHeight", { get: () => 3000 + (E.T.findEarlierRow(th) ? 28 : 0) });
-    const gone = id === "thread";
+    let gone = id === "thread";
     E.setFetch(async () => ({ ok: !gone, status: gone ? 404 : 200, headers: { get: () => "application/json" },
       text: async () => '{"messages":[],"earlier":0}' }));
     scroll(250);
     await E.flushAsync();
     E.advance(400);
+    if (gone) {
+      assert.ok(E.T.findEarlierRow(th) && E.T.earlierCursor(th) === 100);
+      assert.equal(sc.scrollTop, 250);
+      gone = false;
+      th._loadMore();
+      await E.flushAsync();
+      E.advance(400);
+    }
     assert.equal(E.T.findEarlierRow(th), null);
     assert.equal(sc.scrollTop, 250 - 28, "removing the row does not move the line being read");
   }

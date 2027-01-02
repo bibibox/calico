@@ -386,7 +386,7 @@
       const r = await pending;
       if (mine()) {
         g.delete("window");
-        const pages = { url: `/api/transcript?${g}&`, work: `/api/transcript/work?${q}&`, log: r.log };
+        const pages = { url: `/api/transcript?${g}&`, work: `/api/transcript/work?${q}&`, log: r.log, reread: () => openHist(hid, ref) };
         resetEarlier(el, (c) => pages.url + "before=" + c, null, pages);
         el._msgs = chatPageMessages(r); el._liveEarlier = r.earlier || 0;
         keepThread(cacheKey, el._msgs);
@@ -2595,7 +2595,7 @@
     if (ref || id.startsWith("h:")) return openHist(id.slice(2), ref);
     const el = $("#x-thread");
     el._msgs = null;
-    const pages = { url: `/api/external/${encodeURIComponent(id)}/earlier?`, work: `/api/external/${encodeURIComponent(id)}/work?` };
+    const pages = { url: `/api/external/${encodeURIComponent(id)}/earlier?`, work: `/api/external/${encodeURIComponent(id)}/work?`, reread: () => openExt(id) };
     resetEarlier(el, (c) => pages.url + "before=" + c, null, pages);
     // Its tail: an outside session runs on that computer, its steps saying so; listed no longer live, it ended.
     el._live = () => idleLiveCtx(!ext.find((x) => x.id === id)?.live);

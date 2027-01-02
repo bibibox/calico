@@ -695,6 +695,13 @@
     const pages = { url: paneURL(id, "earlier") + "?", work: paneURL(id, "work") + "?" };
     const before = c => pages.url + "before=" + c;
     const bindPages = () => resetEarlier(th, before, cacheKey, { ...pages, run: reading });
+    // Paging and the overview start over now, the messages with a new connection's first patch.
+    pages.reread = () => {
+      openPages(true);
+      chat.run = null;
+      got = false;
+      if (chat.feed && !chat.feed.dead) openChatFeedES(chat.feed);
+    };
     const openPages = (fresh) => {
       // Returning directly from home can keep this pane's DOM. A different
       // run or a rejected log must start with fresh cursors and overview.
@@ -835,10 +842,7 @@
       }
       suggest.turn([]);
       reading = paneRun(id);
-      openPages(true);
-      chat.run = null;
-      got = false;
-      if (chat.feed && !chat.feed.dead) openChatFeedES(chat.feed);
+      pages.reread();
     };
     chat.log = (d) => {
       if (!alive()) return;
@@ -881,6 +885,7 @@
       clearDetailLive();
       if (needRedraw) th._redraw();
       $("#gone").hidden = false;
+      if (th._pages) th._pages.reread = null; // no feed to read it on, till it is opened again
       closeStream();
     };
     joinChatFeed(th, paneURL(id, "chat"), chat, find(id)?.binding);
@@ -1934,7 +1939,10 @@
     });
     if (url) registerEarlierScroller(el);
     else unregisterEarlierScroller(el);
-    if (sameIdentity) return;
+    if (sameIdentity) {
+      if (pages && el._pages) el._pages.reread = pages.reread; // the view before this one has left its feed
+      return;
+    }
     el._earlierGen = (el._earlierGen || 0) + 1;
     el._earlierAhead?.abort();
     el._earlierAhead = null;
@@ -2040,7 +2048,9 @@
       }
       failed = true;
       el._earlierFailed = opts?.quiet ? "quiet" : true; // scrolling up tries again; nothing loops on its own
-      if (err?.status === 404 || err?.code === "pane_agent_gone") {
+      if (isChatPage(el)) { // no failure ends its paging (loadChatPage)
+        if (!opts?.quiet && el.offsetParent !== null) toastPageFailed(el, err, opts, "earlier-load:" + (el._earlierIdentity || ""));
+      } else if (err?.status === 404 || err?.code === "pane_agent_gone") {
         el._earlierTerminal = true;
         el._liveEarlier = 0;
         el._olderEarlier = 0;

@@ -86,6 +86,10 @@
     if (land) paneLands = "";
     th._placeKey = chatPlaceKey(page);
     const place = chatPlaces.get(th._placeKey) || chatPlaces.get(page);
+    if (place && page !== th._placeKey) { // named since it was left: one place still
+      chatPlaces.delete(page);
+      chatPlaces.set(th._placeKey, place);
+    }
     th._expandedPromptKeys = place?.expanded || null;
     th._restore = land ? chatLanding() : place && !place.atBottom ? place : null;
     th._landedAt = -1;
@@ -329,6 +333,7 @@
     if (log && pages === card.thread._pages && log === pages.log) {
       if (err?.code === "log_changed") {
         discardChatPages(card.thread, err.message);
+        if (gen !== card.ovGen) return; // the chat is being read anew, this list with it
       } else if (r?.log && r.log !== log) {
         pages.log = r.log;
         const kept = getThreadEarlierCache(card.thread._earlierIdentity);
@@ -653,6 +658,7 @@
     const th = card.thread, seq = ++card.jumpSeq, gen = th._earlierGen;
     if (at == null && id.startsWith("part-")) at = Number(id.slice(5));
     const current = () => card.jumpSeq === seq && th._earlierGen === gen && th.offsetParent;
+    const retry = () => jumpToSessTurn(card, id, at, step, place);
     const locate = () => place ? chatPlaceNode(th, place) : sessTurnNode(th, id, !th._msgs && card.preview, step ? at : null);
     th._seek?.abort();
     th._restore = null;
@@ -680,14 +686,17 @@
       } else if (th._reading || at < earlierCursor(th)) {
         th._earlierFailed = false;
         reads++;
-        await loadEarlier(th, { from: at, auto: !!place });
+        await loadEarlier(th, { from: at, auto: !!place, retry });
       } else break;
       if (!current()) return;
       if (th._earlierFailed) { card.restoring = null; return; }
       n = locate();
     }
     if (!n && !place) {
-      toast(tx("sess.turnNotLoaded", "这条消息还没加载，往上滚动可以加载更早的消息"));
+      // Only an older Hub lists no line to read from: there scrolling up is the way.
+      if (at == null) toast(tx("sess.turnNotLoaded", "这条消息还没加载，往上滚动可以加载更早的消息"));
+      else if (th._pages?.expired) toast(th._pages.expired, "attn");
+      else toast(tx("sess.turnLoadFailed", "这条消息没加载出来"), "attn", { key: "turn-load", action: { label: tx("common.retry", "重试"), run: () => { if (gen === th._earlierGen) void retry(); } } });
       return;
     }
     const sc = scroller(th);

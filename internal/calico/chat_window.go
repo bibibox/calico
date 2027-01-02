@@ -2,6 +2,7 @@ package calico
 
 import (
 	"cmp"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -77,7 +78,8 @@ func (t *indexedTurn) cutsFrom(dir string, at int64) []windowCut {
 	return cuts[j:]
 }
 
-func writeLogChanged(w http.ResponseWriter) {
+func writeLogChanged(w http.ResponseWriter, r *http.Request) {
+	log.Printf("%s: log_changed", r.URL.Path)
 	writeJSON(w, http.StatusConflict, map[string]any{"code": "log_changed", "error": "会话记录已更换，请重新打开会话"})
 }
 
@@ -118,14 +120,14 @@ func (s *Server) writeTurnWindow(w http.ResponseWriter, r *http.Request, path, f
 	rd := s.overviewReaderOf(path, format)
 	if rd == nil {
 		if q.Get("log") != "" {
-			writeLogChanged(w)
+			writeLogChanged(w, r)
 			return true
 		}
 		return false
 	}
 	page, ok := rd.window(dir, at, stop, q.Get("log"))
 	if !ok {
-		writeLogChanged(w)
+		writeLogChanged(w, r)
 		return true
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")

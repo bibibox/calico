@@ -18,8 +18,11 @@
   }
 
   // A matching first live message alone cannot revive a rejected log.
-  // Drop both its kept prefix and the one a later draw would cache again.
+  // Drop both its kept prefix and the one a later draw would cache again,
+  // then read the chat anew. Once: refused again right after, it says so
+  // and waits to be reopened.
   function discardChatPages(el, message) {
+    const { url, reread } = el._pages, last = el._reread;
     el._earlierAhead?.abort();
     el._earlierTerminal = true;
     el._pages.expired = message;
@@ -36,7 +39,31 @@
     el._olderEarlier = 0;
     el._sig = ""; // the loading rows may have opened since the last draw
     drawChatPage(el);
-    toast(message, "attn", { key: "chat-page:" + el._pages.url });
+    if (reread && el.offsetParent !== null && !(last?.url === url && Date.now() - last.at < 30000)) {
+      el._reread = { url, at: Date.now() };
+      // Nor is there a place in that log to go back to.
+      const card = sessCardOf(el);
+      if (card) card.restoring = null;
+      chatPlaces.delete(el._placeKey);
+      message = tx("thread.logReread", "会话记录有变化，已重新读取");
+      void reread();
+    }
+    toast(message, "attn", { key: "chat-page:" + url });
+  }
+
+  // Offers the failed read again while its chat is still the one open. The
+  // Hub out of reach keeps its own notice, one for all that run into it.
+  function toastPageFailed(el, err, opts, key) {
+    if (connToast(err.message)) return toast(err.message, "attn");
+    const gen = el._earlierGen;
+    toast(tx("thread.pageFailed", "消息没加载出来：{err}", { err: err.message }), "attn", { key, action: {
+      label: tx("common.retry", "重试"),
+      run: () => {
+        if (gen !== el._earlierGen) return;
+        el._earlierFailed = false;
+        void (opts?.retry ? opts.retry() : loadEarlier(el, opts));
+      },
+    } });
   }
 
   // Sending wins even if a jump is waiting for a prefetch to abort.
@@ -225,11 +252,11 @@
     } catch (err) {
       if (!current()) return;
       el._earlierFailed = opts?.quiet ? "quiet" : true;
-      // An offset from another log is never retried against this one. A
-      // transcript reset or reopening supplies a fresh overview and cursor.
+      // An offset from another log is never retried against this one. Reading
+      // the chat anew supplies a fresh overview and cursor. Any other failure,
+      // a 404 too, may pass: the pane's agent can be back by the next try.
       if (err?.code === "log_changed") return discardChatPages(el, err.message);
-      if (err?.status === 404 || err?.code === "pane_agent_gone") el._earlierTerminal = true;
-      if (!opts?.quiet && el.offsetParent !== null) toast(err.message, "attn", { key: "chat-page:" + source.url });
+      if (!opts?.quiet && el.offsetParent !== null) toastPageFailed(el, err, opts, "chat-page:" + source.url);
       return;
     } finally {
       if (el._seek === ctrl) el._seek = null;

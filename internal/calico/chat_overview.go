@@ -588,7 +588,7 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, path, format 
 	}
 	msgs, ok := s.overviewReaderOf(path, format).workSteps(from, to, q.Get("block"), q.Get("log"))
 	if !ok {
-		writeLogChanged(w)
+		writeLogChanged(w, r)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"messages": msgs})
@@ -614,7 +614,7 @@ func (s *Server) writeOverview(w http.ResponseWriter, r *http.Request, path, for
 	q := r.URL.Query()
 	o, ok := rd.readOverview(q.Get("v"), q.Get("log"))
 	if !ok {
-		writeLogChanged(w)
+		writeLogChanged(w, r)
 		return
 	}
 	writeJSON(w, 200, o)
