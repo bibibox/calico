@@ -260,7 +260,7 @@ func TestGetTranscriptSettlesRunningToolsOnEndedSession(t *testing.T) {
 		if m.Status == "running" || m.Status == "in_progress" || m.Status == "pending" {
 			t.Fatalf("ended /api/transcript leaked non-terminal status: %+v", m)
 		}
-		if m.Kind == "tool" && m.StepID == "tool:tc-1" {
+		if m.Kind == "tool" && strings.HasPrefix(m.StepID, "tool:tc-1:") {
 			foundTool = true
 			if m.Status != "interrupted" {
 				t.Fatalf("dangling ACP tool status = %q, want interrupted", m.Status)

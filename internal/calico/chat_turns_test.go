@@ -543,3 +543,199 @@ func TestClaudeReplyStaysWhenWokenAgain(t *testing.T) {
 		t.Fatalf("a page before a long gap: %q", shownKinds(msgs))
 	}
 }
+
+func TestACPReusedToolCallID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("acpLine resets status, artifacts, and timing on reused tool_call_id reentry and stays running across statusless updates", func(t *testing.T) {
+		t.Parallel()
+		tr := newTranscript("", "acp")
+		lines := []string{
+			`{"type":"user","text":"run multi-step job","ts":1000}`,
+			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","input":"{\"command\":\"echo step1 && echo detail\",\"description\":\"step 1\"}","ts":2000}`,
+			`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"completed","output":"phase 1 ok","diff":"--- a/file.go\n+++ b/file.go\n@@ -1 +1 @@\n-old\n+new\n","ts":3000}`,
+		}
+		for _, line := range lines {
+			tr.acpLine([]byte(line))
+		}
+		msgs := tr.view()
+		var toolMsg *Message
+		for _, m := range msgs {
+			if m != nil && m.Kind == "tool" {
+				toolMsg = m
+			}
+		}
+		if toolMsg == nil {
+			t.Fatalf("expected tool message in parsed transcript, got %+v", msgs)
+		}
+		if toolMsg.Status != "done" || toolMsg.Output == "" || toolMsg.Diff == "" || toolMsg.DiffStat == nil || toolMsg.DurationMs != 1000 {
+			t.Fatalf("pre-reentry state unexpected: status=%q out=%q diff=%q stat=%+v dur=%d",
+				toolMsg.Status, toolMsg.Output, toolMsg.Diff, toolMsg.DiffStat, toolMsg.DurationMs)
+		}
+		// Seed Detail to verify reentry clears it alongside Output/Diff/DiffStat.
+		toolMsg.Detail = "prior command detail"
+
+		// Reenter with same tool_call_id -> must clear prior artifacts and reset timing.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"in_progress","ts":4000}`))
+		if toolMsg.Status != "running" || toolMsg.Error ||
+			toolMsg.Output != "" || toolMsg.Diff != "" || toolMsg.DiffStat != nil || toolMsg.Detail != "" ||
+			toolMsg.StartedAt != 4000 || toolMsg.DurationMs != 0 {
+			t.Fatalf("reentered tool_call_id not cleanly reset: %+v", toolMsg)
+		}
+		if !workerTranscriptHasActiveTool(tr.view()) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection = (%v, %v) after reentry, want (true, true)",
+				workerTranscriptHasActiveTool(tr.view()), tr.hasRunningToolInCurrentTurn())
+		}
+
+		// Subsequent update without status field must keep Status="running" (never flip to "done" via stale Output)
+		// and compute DurationMs relative to the new StartedAt.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step (phase 2)","kind":"execute","ts":4650}`))
+		if toolMsg.Status != "running" || toolMsg.Error || toolMsg.StartedAt != 4000 || toolMsg.DurationMs != 650 {
+			t.Fatalf("statusless update after reentry corrupted state: status=%q error=%v start=%d dur=%d",
+				toolMsg.Status, toolMsg.Error, toolMsg.StartedAt, toolMsg.DurationMs)
+		}
+		if !workerTranscriptHasActiveTool(tr.view()) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection lost after statusless update")
+		}
+
+		// Error -> pending resets error/artifacts/timing; error -> completed clears m.Error.
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"failed","error":true,"output":"boom","ts":5000}`))
+		if toolMsg.Status != "error" || !toolMsg.Error {
+			t.Fatalf("expected error state before reentry, got status=%q error=%v", toolMsg.Status, toolMsg.Error)
+		}
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"pending","ts":6000}`))
+		if toolMsg.Status != "running" || toolMsg.Error || toolMsg.Output != "" || toolMsg.StartedAt != 6000 || toolMsg.DurationMs != 0 {
+			t.Fatalf("reentered after error not cleanly reset: %+v", toolMsg)
+		}
+		if !workerTranscriptHasActiveTool(tr.view()) {
+			t.Fatalf("workerTranscriptHasActiveTool = false after error -> pending reentry, want true")
+		}
+
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"failed","error":true,"ts":6200}`))
+		tr.acpLine([]byte(`{"type":"tool","id":"call-shared","title":"remote_step","kind":"execute","status":"completed","output":"recovered","ts":6500}`))
+		if toolMsg.Status != "done" || toolMsg.Error {
+			t.Fatalf("completed after error should clear Error flag: status=%q error=%v", toolMsg.Status, toolMsg.Error)
+		}
+	})
+
+	t.Run("acpLine isolates reused tool_call_id across user turns without mutating prior turn", func(t *testing.T) {
+		t.Parallel()
+		tr := newTranscript("", "acp")
+		lines := []string{
+			`{"type":"user","text":"turn 1 task","ts":1000}`,
+			`{"type":"tool","id":"call-fixed","title":"step_one","kind":"execute","status":"in_progress","ts":1100}`,
+			`{"type":"tool","id":"call-fixed","title":"step_one","kind":"execute","status":"completed","output":"turn 1 output","ts":1500}`,
+			`{"type":"assistant","text":"turn 1 finished","ts":1600}`,
+			`{"type":"turn_end","ts":1700}`,
+			`{"type":"user","text":"turn 2 task","ts":2000}`,
+			`{"type":"tool","id":"call-fixed","title":"step_two","kind":"execute","status":"in_progress","ts":2100}`,
+		}
+		for i, line := range lines {
+			tr.lineAt = int64(i) // a turn is told by where its line starts
+			tr.acpLine([]byte(line))
+		}
+		msgs := tr.view()
+		var tools []*Message
+		for _, m := range msgs {
+			if m != nil && m.Kind == "tool" {
+				tools = append(tools, m)
+			}
+		}
+		if len(tools) != 2 {
+			t.Fatalf("expected 2 isolated tool messages across 2 turns, got %d (%+v)", len(tools), tools)
+		}
+		if tools[0].Name != "step_one" || tools[0].Status != "done" || tools[0].Output != "turn 1 output" || tools[0].StartedAt != 1100 || tools[0].DurationMs != 400 {
+			t.Fatalf("turn 1 tool was mutated by turn 2 reuse: %+v", tools[0])
+		}
+		if tools[0].StepID == tools[1].StepID {
+			t.Fatalf("two calls share the step id %q: their steps open and load as one", tools[0].StepID)
+		}
+		if tools[1].Name != "step_two" || tools[1].Status != "running" || tools[1].Output != "" || tools[1].StartedAt != 2100 || tools[1].DurationMs != 0 {
+			t.Fatalf("turn 2 tool unexpected: %+v", tools[1])
+		}
+		if !workerTranscriptHasActiveTool(msgs) || !tr.hasRunningToolInCurrentTurn() {
+			t.Fatalf("active tool detection after cross-turn reuse = (%v, %v), want (true, true)",
+				workerTranscriptHasActiveTool(msgs), tr.hasRunningToolInCurrentTurn())
+		}
+	})
+
+	t.Run("a late end settles the call of an earlier turn, ended cleanly or not", func(t *testing.T) {
+		t.Parallel()
+		for _, end := range []string{`{"type":"turn_end","status":"done","ts":1200}`, `{"type":"turn_end","status":"canceled","error":true,"ts":1200}`} {
+			for _, title := range []string{"", `"title":"slow_step",`} {
+				tr := newTranscript("", "acp")
+				for i, line := range []string{
+					`{"type":"user","text":"turn 1","ts":1000}`,
+					`{"type":"tool","id":"bg","title":"slow_step","kind":"execute","status":"in_progress","ts":1100}`,
+					end,
+					`{"type":"user","text":"turn 2","ts":2000}`,
+					`{"type":"tool","id":"bg",` + title + `"status":"completed","output":"late","ts":2100}`,
+				} {
+					tr.lineAt = int64(i)
+					tr.acpLine([]byte(line))
+				}
+				msgs := tr.view()
+				if len(msgs) != 3 || msgs[1].Kind != "tool" || msgs[1].Status != "done" || msgs[1].Output != "late" {
+					t.Errorf("%s title=%q: late completion must land on turn 1's call, got %+v", end, title, msgs)
+				}
+			}
+		}
+	})
+
+	t.Run("later lines without a title or a status go to the right call", func(t *testing.T) {
+		t.Parallel()
+		const first = `{"type":"tool","id":"c","title":"one","kind":"execute","status":"in_progress","output":"part","ts":1100}`
+		for name, tc := range map[string]struct {
+			lines []string
+			want  string // each call: name status output
+		}{
+			"a begun call without a title leaves the ended one alone": {[]string{first,
+				`{"type":"tool","id":"c","status":"completed","output":"all","ts":1200}`, `{"type":"turn_end","ts":1300}`,
+				`{"type":"user","text":"two","ts":2000}`, `{"type":"tool","id":"c","kind":"execute","status":"in_progress","ts":2100}`},
+				"one done all|execute running "},
+			"a begun call without a status is no word on one whose end was not told": {[]string{first, `{"type":"turn_end","ts":1300}`,
+				`{"type":"user","text":"two","ts":2000}`, `{"type":"tool","id":"c","title":"two","kind":"execute","ts":2100}`,
+				`{"type":"tool","id":"c","status":"completed","output":"second","ts":2200}`},
+				"one done part|two done second"},
+			"a call taken as ended goes on with what it has": {[]string{first, `{"type":"turn_end","ts":1300}`,
+				`{"type":"tool","id":"c","status":"in_progress","ts":1400}`},
+				"one running part"},
+		} {
+			tr := newTranscript("", "acp")
+			for i, line := range append([]string{`{"type":"user","text":"one","ts":1000}`}, tc.lines...) {
+				tr.lineAt = int64(i)
+				tr.acpLine([]byte(line))
+			}
+			var got []string
+			for _, m := range tr.view() {
+				if m.Kind == "tool" {
+					got = append(got, m.Name+" "+m.Status+" "+m.Output)
+				}
+			}
+			if s := strings.Join(got, "|"); s != tc.want {
+				t.Errorf("%s: got %q, want %q", name, s, tc.want)
+			}
+		}
+	})
+
+	t.Run("a clean turn end settles calls left running, a failed one does not", func(t *testing.T) {
+		t.Parallel()
+		for end, want := range map[string]string{
+			`{"type":"turn_end","status":"done","ts":3000}`:                  "done",
+			`{"type":"turn_end","status":"canceled","error":true,"ts":3000}`: "running",
+		} {
+			tr := newTranscript("", "acp")
+			for _, line := range []string{
+				`{"type":"user","text":"go","ts":1000}`,
+				`{"type":"tool","id":"c","title":"step","kind":"execute","status":"in_progress","ts":1100}`,
+				`{"type":"assistant","text":"finished","ts":1600}`,
+			} {
+				tr.acpLine([]byte(line))
+			}
+			changed := tr.acpLine([]byte(end))
+			if got := tr.view()[1].Status; got != want || changed != (want == "done") || tr.turnEndClean != (want == "done") {
+				t.Errorf("%s: status=%q changed=%v clean=%v, want status %q", end, got, changed, tr.turnEndClean, want)
+			}
+		}
+	})
+}

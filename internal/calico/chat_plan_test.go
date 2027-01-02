@@ -263,8 +263,9 @@ func TestPlanPartialReadDoesNotInventStart(t *testing.T) {
 }
 
 func TestPlanNativeFailureAndRetry(t *testing.T) {
-	for _, format := range []string{"claude", "acp"} {
-		t.Run(format, func(t *testing.T) {
+	for _, name := range []string{"claude", "acp", "acp told of progress first"} {
+		t.Run(name, func(t *testing.T) {
+			format, progress, _ := strings.Cut(name, " ")
 			p := filepath.Join(t.TempDir(), format+".jsonl")
 			tr := newTranscript(p, format)
 			call := func(id, title string, at int) string {
@@ -276,6 +277,9 @@ func TestPlanNativeFailureAndRetry(t *testing.T) {
 			failure := claudeToolResult("p2", true)
 			if format == "acp" {
 				failure = `{"type":"tool","id":"p2","status":"failed"}`
+				if progress != "" {
+					failure = `{"type":"tool","id":"p2","status":"in_progress"}` + "\n" + failure
+				}
 			}
 			appendLines(t, p, call("p1", "read", 1), call("p2", "test", 2))
 			tr.update()
@@ -289,17 +293,17 @@ func TestPlanNativeFailureAndRetry(t *testing.T) {
 			late.offset, late.partial = start-1, true
 			late.update()
 			late.seekPlan()
-			if m := late.lastPlan; m == nil || m.StepID != "tool:p1" {
+			if m := late.lastPlan; m == nil || m.callKey() != "tool:p1" {
 				t.Errorf("partial rollback %+v", m)
 			}
-			if m := tr.lastPlan; m == nil || m.StepID != "tool:p1" {
+			if m := tr.lastPlan; m == nil || m.callKey() != "tool:p1" {
 				t.Errorf("live rollback %+v", m)
 			}
 			if got := transcriptTodoProgress(p, format); got == nil || got.Current != "read" {
 				t.Errorf("sidebar rollback %+v", got)
 			}
 			n, _ := logLen(p)
-			if m := findLatestPlanBefore(p, format, n); m == nil || m.StepID != "tool:p1" {
+			if m := findLatestPlanBefore(p, format, n); m == nil || m.callKey() != "tool:p1" {
 				t.Errorf("cold rollback %+v", m)
 			}
 			appendLines(t, p, call("p3", "test", 4))
@@ -340,6 +344,26 @@ func TestPlanFailureMatchesFieldValue(t *testing.T) {
 	} {
 		if got := planFailure(tc.format, []byte(tc.line)); got != tc.failed {
 			t.Errorf("%s: got %v for %s", tc.format, got, tc.line)
+		}
+	}
+}
+
+// An ACP call that fails says nothing of an earlier turn's plan made under the same id.
+func TestPlanKeptWhenACPIDReused(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "acp.jsonl")
+	appendLines(t, p,
+		`{"type":"user","text":"one","ts":1797909120000}`,
+		`{"type":"tool","id":"call_1","title":"update_steps","ts":1797909121000,"input":"[{\"title\":\"read\",\"status\":\"running\"}]"}`,
+		`{"type":"tool","id":"call_1","status":"completed","ts":1797909122000}`,
+		`{"type":"user","text":"two","ts":1797909123000}`,
+		`{"type":"tool","id":"call_1","title":"Bash","kind":"execute","status":"in_progress","ts":1797909124000}`,
+		`{"type":"tool","id":"call_1","status":"failed","ts":1797909125000}`)
+	tr := newTranscript(p, "acp")
+	tr.update()
+	n, _ := logLen(p)
+	for name, m := range map[string]*Message{"whole read": tr.lastPlan, "cold read": findLatestPlanBefore(p, "acp", n)} {
+		if m == nil || len(m.PlanSteps) != 1 {
+			t.Errorf("%s lost the plan: %+v", name, m)
 		}
 	}
 }

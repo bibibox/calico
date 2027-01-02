@@ -1397,10 +1397,23 @@ func (t *transcript) acpLine(line []byte) bool {
 		t.noteRawAssistant(e.TS)
 		t.finishRunningThoughts(e.TS)
 		t.markTurnAssistantsInterim()
+		stLow := strings.ToLower(strings.TrimSpace(e.Status))
+		starts := !e.Error && (stLow == "in_progress" || stLow == "pending" || stLow == "running")
 		var m *Message
 		if e.ID != "" {
 			m = t.tools[e.ID]
 		}
+		title := strings.TrimSpace(e.Title)
+		// Some ACP providers reuse a fixed tool_call_id. In a later turn it is
+		// another call if the last one ended, or if this begins one (with a title);
+		// else it is the late word of a call whose end was not told.
+		if m != nil && m.TurnID != t.curTurnID() {
+			ended := m.Status != "running" && !m.endAssumed
+			if ended && (title != "" || starts) || title != "" && (starts || stLow == "") {
+				m = nil
+			}
+		}
+		known := m != nil
 		if m == nil {
 			m = &Message{
 				Kind:      "tool",
@@ -1408,14 +1421,26 @@ func (t *transcript) acpLine(line []byte) bool {
 				StartedAt: e.TS,
 			}
 			if e.ID != "" {
-				m.StepID = "tool:" + e.ID
+				m.StepID = fmt.Sprintf("tool:%s:%d", e.ID, t.lineAt) // the id alone may come again
 				t.tools[e.ID] = m
 			}
 			t.add(m)
 			t.lastID = ""
+		} else if starts && m.Status != "running" {
+			// Reused within the turn (in_progress -> completed -> in_progress):
+			// drop what the last call left, so a later update without a status
+			// cannot turn it "done" by a stale Output. One only taken as ended
+			// goes on with what it has.
+			if !m.endAssumed || title != "" {
+				m.Output, m.Diff, m.DiffStat, m.Detail = "", "", nil, ""
+				m.StartedAt, m.DurationMs = e.TS, 0
+			}
+			m.Error, m.Status = false, "running"
+			if m.TurnID == t.curTurnID() {
+				t.turnEndClean = false
+			}
 		}
-		m.outAt = t.lineAt
-		title := strings.TrimSpace(e.Title)
+		m.outAt, m.endAssumed = t.lineAt, false
 		if title != "" && (m.Name == "" || title != doubaoPlaceholderTool) {
 			m.Name = title
 		}
@@ -1469,18 +1494,16 @@ func (t *transcript) acpLine(line []byte) bool {
 			m.Diff = clip(d, maxDiff)
 			m.DiffStat = diffStatFromUnified(m.Diff)
 		}
-		stLow := strings.ToLower(strings.TrimSpace(e.Status))
 		if e.Error || stLow == "failed" || stLow == "error" {
-			t.planFailed(e.ID)
+			if !known || m.TurnID != t.turnID { // its call may begin in an earlier chunk
+				t.planFailed(e.ID)
+			}
 			m.Error = true
 			m.Status = "error"
 		} else if stLow == "completed" || stLow == "done" {
+			m.Error = false
 			m.Status = "done"
-		} else if stLow == "in_progress" || stLow == "pending" || stLow == "running" {
-			if m.Status == "" {
-				m.Status = "running"
-			}
-		} else if m.Output != "" {
+		} else if !starts && m.Output != "" {
 			m.Status = "done"
 		}
 		if len(m.PlanSteps) > 0 && (m.Error || m.Status == "done") {
@@ -1491,17 +1514,20 @@ func (t *transcript) acpLine(line []byte) bool {
 		}
 		return true
 	case "turn_end", "result":
-		wasClean := t.turnEndClean
+		wasClean, settled := t.turnEndClean, false
 		t.sawExplicitTurnEnd = true
 		stLow := strings.ToLower(strings.TrimSpace(e.Status))
-		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled" &&
-			!t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+		cleanEnd := !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled"
+		if cleanEnd {
+			settled = t.finishRunningToolsInCurrentTurn()
+		}
+		if cleanEnd && !t.currentTurnTailIsError() {
 			t.turnEndUserCount = t.userCount
 			t.turnEndClean = true
 		} else {
 			t.turnEndClean = false
 		}
-		return wasClean != t.turnEndClean && len(t.msgs) > 0 && t.msgs[len(t.msgs)-1].Kind == "assistant"
+		return settled || wasClean != t.turnEndClean && len(t.msgs) > 0 && t.msgs[len(t.msgs)-1].Kind == "assistant"
 	case "error":
 		t.turnEndClean = false
 		if strings.TrimSpace(e.Text) == "" {

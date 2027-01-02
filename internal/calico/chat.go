@@ -113,6 +113,7 @@ type Message struct {
 	PreTokens  int          `json:"pre_tokens,omitempty"` // compaction: the context's size before it
 	at         int64        // where in the log its line starts
 	outAt      int64        // a tool: where the line that last brought its output or status starts
+	endAssumed bool         // ACP: done only because its turn ended cleanly; its own end may still come
 	background bool         // Claude task-notification response, for worker settlement
 	sent       *agentNote   // the message to another agent it sends (subagent_live.go)
 	asked      []askedID    // a Codex ask's questions, as its answers name them
@@ -238,14 +239,30 @@ func (t *transcript) noteRawAssistant(tsMs int64) {
 	}
 }
 
-// hasRunningToolInCurrentTurn reports whether the current foreground turn
-// still has an unfinished tool call in flight.
 // runningForegroundTool: a tool call its turn waits for. A sub-agent launched
 // to run on its own stays "running" past the turn's end.
 func runningForegroundTool(m *Message) bool {
 	return m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") && !(m.Subagent != nil && m.Subagent.Background)
 }
 
+// finishRunningToolsInCurrentTurn marks done the foreground calls a cleanly
+// ended ACP turn left running: some providers omit a call's last update. How
+// long such a call took stays unknown.
+func (t *transcript) finishRunningToolsInCurrentTurn() (changed bool) {
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m.TurnID != t.curTurnID() || m.Kind == "user" {
+			break
+		}
+		if !m.background && runningForegroundTool(m) {
+			m.Status, m.endAssumed, m.outAt, changed = "done", true, t.lineAt, true
+		}
+	}
+	return changed
+}
+
+// hasRunningToolInCurrentTurn reports whether the current foreground turn
+// still has an unfinished tool call in flight.
 func (t *transcript) hasRunningToolInCurrentTurn() bool {
 	if t == nil {
 		return false
@@ -583,7 +600,7 @@ func (t *transcript) datePlan(m, p *Message) {
 
 // notePlan is also called for ACP, where a tool may get its input after add.
 func (t *transcript) notePlan(m *Message) {
-	if t.rejectedTools[m.StepID] {
+	if t.rejectedTools[m.callKey()] {
 		return
 	}
 	t.datePlan(m, t.lastPlan)
@@ -623,6 +640,12 @@ func (t *transcript) seekPlan() {
 	}
 }
 
+// callKey is the StepID of m's call as its result names it: an ACP one also
+// says where the call began.
+func (m *Message) callKey() string {
+	return strings.TrimSuffix(m.StepID, fmt.Sprintf(":%d", m.at))
+}
+
 // A result can be in this read while the call is in an earlier chunk.
 func (t *transcript) planFailed(id string) bool {
 	if id == "" {
@@ -633,7 +656,7 @@ func (t *transcript) planFailed(id string) bool {
 		t.rejectedTools[key] = true
 	} else if t.began > 0 && t.limit == 0 {
 		t.seekPlan()
-		if p := t.lastPlan; p != nil && p.at < t.began && p.StepID == key {
+		if p := t.lastPlan; p != nil && p.at < t.began && p.callKey() == key {
 			t.lastPlan = t.latestPlanBefore(p.at)
 			return true
 		}
