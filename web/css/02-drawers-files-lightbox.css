@@ -102,7 +102,8 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
   dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop { transition-duration: .06s; }
 }
 .sheet form { display: flex; flex-direction: column; max-height: inherit; }
-dialog.sheet[open] { display: flex; flex-direction: column; overflow: hidden; }
+dialog.sheet { flex-direction: column; overflow: hidden; } /* not only [open]: the exit transition still draws it */
+dialog.sheet[open] { display: flex; }
 dialog.sheet > form { flex: 1 1 auto; min-height: 0; max-height: none; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 6px; flex: none; }
 .sheet-head h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; }

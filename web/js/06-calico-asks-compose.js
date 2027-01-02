@@ -2559,8 +2559,9 @@
             if (e.role !== "calico" || !e.id) continue;
             const tTop = topOf(e);
             if (tTop && seenT.has(tTop)) continue;
+            const isCard = !!(e.check || entryConfirmOptions(e).length), text = isCard ? "" : sgText(e.suggest);
+            if (!text && !isCard) continue; // a plain reply leaves its topic's last suggestion up
             if (tTop) seenT.add(tTop);
-            const text = !e.check && !entryConfirmOptions(e).length ? sgText(e.suggest) : "";
             if (!text || sg.sup.has(e.id) || used.has(e.id)) continue;
             const tRoot = rootOf(e.id);
             if (pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop))) continue;

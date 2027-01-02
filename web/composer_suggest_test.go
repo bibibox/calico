@@ -963,6 +963,56 @@ async function runSuite(label, appSrc) {
   assert.equal(inp.value, "屏内按 Tab 上屏", label + ": scrolled-back v2 fills composer again");
   inp.value = "";
   inp.dispatch("input");
+
+  // ── Case 11: Same-topic plain Calico follow-up (no suggest) must NOT shadow an earlier unreplied suggest ──
+  T.clearSup();
+  const st1 = { id: "st1", role: "calico", text: "First reply with suggest.", topic: "Deploy", suggest: "Run smoke checks", at: "2026-12-29T09:00:00Z" };
+  const st2 = { id: "st2", role: "calico", text: "Follow-up status note without suggest.", topic: "Deploy", at: "2026-12-29T09:00:10Z" };
+  const dom13Main = mountCalicoDOM([st1, st2]);
+  T.setActiveThread("");
+  T.setSup({ entries: [st1, st2], pending: [] });
+  T.sync({ entries: [st1, st2], knownEntries: [st1, st2], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom13Main.get("st1").msg), label + ": main view keeps st1 suggest when same-topic plain st2 follows");
+  assert.equal(sgRowOf(dom13Main.get("st2").msg), null, label + ": plain st2 mounts no suggest row");
+  assert.equal(T.tabTarget()?.entryId, "st1", label + ": st1 stays Tab target in main view");
+
+  // Topic view also keeps st1 suggest across plain same-topic follow-up st2.
+  const dom13Topic = mountCalicoDOM([st1, st2]);
+  T.setActiveThread("st1");
+  T.setSup({ entries: [st1, st2], pending: [] });
+  T.sync({ entries: [st1, st2], knownEntries: [st1, st2], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.ok(sgBtnOf(dom13Topic.get("st1").msg), label + ": topic view keeps st1 suggest when same-topic plain st2 follows");
+  assert.equal(T.tabTarget()?.entryId, "st1", label + ": st1 stays Tab target in topic view");
+
+  // A newer same-topic Calico reply carrying a new suggest replaces st1 in both topic and main views.
+  const st3 = { id: "st3", role: "calico", text: "Checks ready.", topic: "Deploy", suggest: "Promote release", at: "2026-12-29T09:00:20Z" };
+  const dom13NewTopic = mountCalicoDOM([st1, st2, st3]);
+  T.setSup({ entries: [st1, st2, st3], pending: [] });
+  T.sync({ entries: [st1, st2, st3], knownEntries: [st1, st2, st3], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.equal(sgRowOf(dom13NewTopic.get("st1").msg), null, label + ": topic view hides old st1 once st3 brings a new suggest");
+  assert.ok(sgBtnOf(dom13NewTopic.get("st3").msg), label + ": topic view shows new st3 suggest");
+  assert.equal(T.tabTarget()?.entryId, "st3", label + ": st3 becomes Tab target in topic view");
+
+  T.setActiveThread("");
+  const dom13NewMain = mountCalicoDOM([st1, st2, st3]);
+  T.setSup({ entries: [st1, st2, st3], pending: [] });
+  T.sync({ entries: [st1, st2, st3], knownEntries: [st1, st2, st3], onbActiveNow: false });
+  assert.equal(sgRowOf(dom13NewMain.get("st1").msg), null, label + ": main view hides old st1 once st3 brings a new suggest");
+  assert.ok(sgBtnOf(dom13NewMain.get("st3").msg), label + ": main view shows new st3 suggest");
+  assert.equal(T.tabTarget()?.entryId, "st3", label + ": st3 becomes Tab target in main view");
+
+  // A subsequent same-topic user message clears st3 suggest in both main and topic views.
+  const stU = { id: "stU", role: "user", topic: "Deploy", text: "On it.", at: "2026-12-29T09:00:30Z" };
+  T.sync({ entries: [st1, st2, st3, stU], knownEntries: [st1, st2, st3, stU], onbActiveNow: false });
+  assert.equal(sgRowOf(dom13NewMain.get("st3").msg), null, label + ": main view clears st3 after same-topic user reply");
+  assert.equal(sgRowOf(dom13NewMain.get("st1").msg), null, label + ": main view keeps st1 cleared after same-topic user reply");
+
+  T.setActiveThread("st1");
+  const dom13EndTopic = mountCalicoDOM([st1, st2, st3]);
+  T.sync({ entries: [st1, st2, st3, stU], knownEntries: [st1, st2, st3, stU], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.equal(sgRowOf(dom13EndTopic.get("st3").msg), null, label + ": topic view clears st3 after same-topic user reply");
+  assert.equal(sgRowOf(dom13EndTopic.get("st1").msg), null, label + ": topic view keeps st1 cleared after same-topic user reply");
+  T.setActiveThread("");
 }
 
 (async () => {
