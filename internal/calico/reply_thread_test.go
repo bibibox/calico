@@ -905,6 +905,8 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
     "non-worker title strips redundant Markdown symbols cleanly",
   );
   assert.equal(T.threadTitleFromText("   "), "话题线");
+  assert.equal(T.threadTitleFromText("> [!CAUTION]\n>\n> 磁盘空间已经释放"), "磁盘空间已经释放", "the head of a callout is not a title");
+  assert.equal(T.threadTitleFromText("> [!NOTE] 磁盘快满了"), "磁盘快满了");
 
   // 8b) Latest-reply preview & pending light dot in #calico-threads-list
   const pTs = (m) => new Date(now - m * 60000).toISOString();

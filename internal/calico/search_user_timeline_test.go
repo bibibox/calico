@@ -650,3 +650,21 @@ func TestPendingAndTopicSummaryStripsCalloutMarkers(t *testing.T) {
 		}
 	}
 }
+
+// An unnamed topic is called after the first line with words in it, or after the whole text when none has any.
+func TestUnnamedTopicTitleSkipsLinesWithoutWords(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"> [!CAUTION]\n> /data00 空间已释放（100% → 39%，可用 173G），不过不是本 worker 执行的": "/data00 空间已释放（100% → 39%，可用 173G），不过不是本 worker…",
+		"> [!NOTE] 磁盘快满了":               "磁盘快满了",
+		"> [!TIP]\n>\n> 先看结论\n> 再看细节":   "先看结论",
+		"[image:/tmp/a.png]\n截图里的按钮错位了": "截图里的按钮错位了",
+		"> [!CAUTION]": "> [!CAUTION]",
+	} {
+		root := &Entry{ID: "e1", Role: "calico", Text: in}
+		title, full, _ := topicSummaries("", root, nil, root, root)
+		if title != want || full != pendingSummary(in, nil) {
+			t.Errorf("topicSummaries(%q) = %q, %q, want title %q", in, title, full, want)
+		}
+	}
+}

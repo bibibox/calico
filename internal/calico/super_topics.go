@@ -2618,9 +2618,9 @@ func topicSummaries(topic string, root *Entry, missing *Quote, first, latest *En
 		body = pendingFenceRe.ReplaceAllString(body, "\n")
 		full = clip(pendingSummary(body, nil), 120)
 		for _, line := range strings.Split(body, "\n") {
-			line = pendingSummary(line, nil)
-			if line == "" {
-				continue
+			line = clip(pendingText(line), 120)
+			if !topicPreviewWord.MatchString(line) {
+				continue // the head of a callout, an image, a bare quote mark
 			}
 			title = strings.TrimSpace(topicAck.ReplaceAllString(line, ""))
 			if title != "" {

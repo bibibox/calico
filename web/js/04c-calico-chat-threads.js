@@ -11,6 +11,8 @@
   }
   function stripThreadMarkdownLine(raw) {
     return String(raw || "")
+      // The head of a callout and a bare quote mark hold no text.
+      .replace(/^\s*(?:>\s*)?(?:\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*|$)/i, "")
       .replace(/^\s*(?:[#>*•\-]+|\d+[.)])\s+/, "")
       .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
       .replace(/(\*\*|__|~~)/g, "")

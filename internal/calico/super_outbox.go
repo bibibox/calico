@@ -1506,7 +1506,8 @@ func pendingEntrySummary(e *Entry, opts []string) string {
 	return ""
 }
 
-func pendingSummary(text string, opts []string) string {
+// pendingText is text on one line without its Markdown marks, callout heads and images: empty if it has only those.
+func pendingText(text string) string {
 	s := pendingFenceRe.ReplaceAllString(text, " ")
 	s = pendingImgRe.ReplaceAllString(s, " ")
 	s = pendingLinkRe.ReplaceAllString(s, "$1")
@@ -1520,7 +1521,11 @@ func pendingSummary(text string, opts []string) string {
 			parts = append(parts, l)
 		}
 	}
-	out := oneLine(strings.Join(parts, " "))
+	return oneLine(strings.Join(parts, " "))
+}
+
+func pendingSummary(text string, opts []string) string {
+	out := pendingText(text)
 	if out == "" {
 		out = strings.Join(opts, " / ")
 	}
