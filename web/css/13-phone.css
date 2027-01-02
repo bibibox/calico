@@ -26,6 +26,8 @@
   #gp-list [data-always] { min-height: 44px; }
   #global-pending input { font-size: 16px; }
   #gp-close { min-width: 44px; }
+  .ask-freeform-input { height: 44px; font-size: 16px; }
+  .ask-freeform-send { height: 44px; }
 
   /* The way back stands in the title's column; what Calico is up to is cut short before the tabs are. */
   #v-calico .d-head > .chp-title { margin-inline-start: 32px; max-width: calc(100% - 32px); }

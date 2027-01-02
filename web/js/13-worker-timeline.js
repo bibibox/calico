@@ -1785,6 +1785,8 @@
       const v = nextAsk.getAttribute?.(k);
       if (v != null && curAsk.getAttribute?.(k) !== v) { curAsk.setAttribute(k, v); moved = true; }
     }
+    const ticks = nextAsk.getAttribute?.("data-ask-ticks") || "", ticked = ticks && curAsk.getAttribute?.("data-ask-ticks") === ticks;
+    curAsk.setAttribute("data-ask-ticks", ticks);
     // An older node's live card names no dialog: another question in it is another request too. Its question, text
     // and options as they read, every word and digit, block by block, spacing aside; not their cursor, nor the screen.
     if (!moved && nextAsk.getAttribute?.("data-ask-id") === "" && !nextAsk.getAttribute("data-ask-interaction")) {
@@ -1880,8 +1882,9 @@
     }
     let curFreeform = curAsk.querySelector?.(".ask-freeform");
     const nextFreeform = nextAsk.querySelector?.(".ask-freeform");
-    // Another request: its input starts clean, not with the last one's draft, disabled state or pending reply.
-    if (moved && curFreeform) {
+    // Another request: its input starts clean, not with the last one's draft, disabled state or pending reply. An answer
+    // ticked makes none (askTicks), unless a reply is on its way.
+    if (moved && curFreeform && !(ticked && !curFreeform.querySelector?.(".ask-freeform-input")?.disabled)) {
       curFreeform.remove();
       curFreeform = null;
     }
@@ -2089,13 +2092,14 @@
     return always ? tx(always[0], always[1], { what: c.what || "" }) : c.label;
   }
   // A dialog's buttons, one row of them; off: shown, not to press. A dialog with no choices takes Enter or Esc.
+  // A choice that is an input box (act "type") has no button: askFreeformHTML shows it.
   function askOptsHTML(a, { off = false, more = "", alwaysLast = false } = {}) {
     const choices = a.choices || [], dis = off ? " disabled" : "";
     // Read off the screen, it may not be all of it: it can be refused here, and allowed in its terminal (the Hub's rule too).
     const cut = (c) => (a.call?.cut && c.act !== "refuse" ? ` data-off${off ? "" : " disabled"}` : "");
-    const first = Math.max(0, choices.findIndex((c) => c.current));
+    const first = Math.max(0, choices.findIndex((c) => c.current && c.act !== "type"));
     const key = (k, label, cls = "is-ghost") => `<button type="button" class="pq-opt ${cls}" data-k="${k}"${dis}${k === "enter" ? cut({}) : ""}>${esc(label)}</button>`;
-    const rows = choices.map((c, i) => [c, i]);
+    const rows = choices.map((c, i) => [c, i]).filter(([c]) => c.act !== "type");
     if (alwaysLast) rows.sort(([a], [b]) => (a.act === "always") - (b.act === "always"));
     const picks = rows.map(([c, i]) => `<button type="button" class="pq-opt${i === first ? " is-primary" : ""}" data-choice="${i}"${alwaysLast && c.act === "always" ? " data-always" : ""}${dis}${cut(c)}><span>${esc(askChoiceSaid(c) || c.text || String(i + 1))}${c.desc ? `<span class="d">${esc(c.desc)}</span>` : ""}</span></button>`).join("");
     const keys = choices.some((c) => c.act === "refuse") ? "" // Esc is that choice
@@ -2233,19 +2237,38 @@
     }).join("");
   }
 
+  // A question that takes several answers, by its words without its ticks, else "": each answer ticked is another showing
+  // of it, and one being typed for it stays.
+  function askTicks(a) {
+    const words = [a?.question, ...(a?.choices || []).map((c) => c.label)].join("\n");
+    return /^\[[ ✔]\] /m.test(words) ? words.replace(/[✔☐☒]/g, " ").replace(/\s+/g, " ") : "";
+  }
+  // Choice i hands in a question that takes several answers while text typed for it was never sent: what to say instead.
+  function askUnsent(a, i, text) {
+    const c = a?.choices?.[i];
+    return text?.trim() && c && askTicks(a) && !/^\[[ ✔]\] /.test(c.label) ? tx("calico.askUnsent", "还有没发送的文字，先发送，或清空后再提交") : "";
+  }
+  // What an answer being typed in the queue or the sheet is for (globalAskDrafts).
+  function askDraftKey(pane, a) {
+    return JSON.stringify([pane, find(pane)?.binding || "", askTicks(a) || askShowing(a) || a?.key || a?.id || ""]);
+  }
+  // Where a dialog takes words: on a request for leave they refuse it and go to the agent; on a question they answer it,
+  // or note the option picked (Codex's). inForm: it goes inside a form, which can hold no other.
+  function askFreeformHTML(a, { off = false, inForm = false, draft = "" } = {}) {
+    const notes = a.choices?.length && !a.choices.some((c) => c.act === "type"), dis = off ? " disabled" : "";
+    const ph = esc(a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…")
+      : notes ? tx("calico.askNotesPlaceholder", "补充说明或自定义回复…") : tx("calico.askAnswerPlaceholder", "输入你的回答…"));
+    const tag = inForm ? "div" : "form";
+    return `<${tag} class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input"${draft && ` data-draft="${esc(draft)}"`} placeholder="${ph}" aria-label="${ph}" autocomplete="off" enterkeyhint="send"${dis}><button type="${inForm ? "button" : "submit"}" class="ask-freeform-send" data-ask-send${dis}>${esc(tx("calico.askSend", "发送"))}</button></${tag}>`;
+  }
+
   // The live card of a pane's dialog: who asks, what (askBodyHTML), and the answers (askOptsHTML).
   // stop: what it waits for besides you (stopKind), as the live event that brought it says, else (a node's) the state.
   function askHTML(a, who, router = false, stop = "") {
     const { q, blocks } = readDialog(a.question, a.call);
-    const choices = a.choices || [];
     const body = askBodyHTML(blocks);
-    // Words on a request for leave refuse it and go to the agent; on a question they answer it.
-    const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…")
-      : choices.length ? tx("calico.askNotesPlaceholder", "补充说明或自定义回复…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
-    const freeformHTML = a.freeform || !a.call && !choices.length
-      ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("calico.askSend", "发送"))}</button></form>`
-      : "";
-    return `<div class="ask" data-ask-id="${esc(a.key || a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}">
+    const freeformHTML = a.freeform || !a.call && !a.choices?.length ? askFreeformHTML(a) : "";
+    return `<div class="ask" data-ask-id="${esc(a.key || a.id || "")}" data-ask-interaction="${esc(a.interaction?.id || "")}" data-ask-ticks="${esc(askTicks(a))}">
       <div class="ask-head"><span class="dot blocked${stop ? ` is-${esc(stop)}` : ""}"></span><span class="who">${esc(who)}</span><span class="ask-wants">${esc(stopKindLabel(stop) || askWants(a.call))}</span><span class="ask-sum">${esc(q)}</span><span class="spacer"></span>
       ${a.screen ? `<button type="button" data-raw>${esc(showRaw ? tx("calico.askHideTerm", "收起终端") : tx("calico.askViewTerm", "查看终端"))}</button>` : ""}<button type="button" class="ask-fold" data-ask-fold aria-expanded="true" title="${esc(tx("calico.askFoldTip", "只折叠这张卡片，不会作答"))}">${esc(tx("calico.askFold", "折叠"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
@@ -2342,6 +2365,8 @@
     const id = ask?.dataset.askId, it = ask?.dataset.askInteraction || "";
     let p;
     if (b.dataset.choice != null) {
+      const unsent = askUnsent(lastLive?.approval, +b.dataset.choice, ask?.querySelector(".ask-freeform-input")?.value);
+      if (unsent) { toast(unsent, "attn"); return; }
       p = answerLiveChoice(current, lastLive?.approval, +b.dataset.choice, sendToPane, id, it);
       if (!p) return;
     } else if (b.dataset.k) {

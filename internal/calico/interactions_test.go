@@ -106,7 +106,7 @@ func askPost(s *Server, body map[string]any) (int, map[string]any) {
 }
 
 // A question answered by typing (Codex's: no options, or notes on its current
-// option, Tab first) takes the page's text through its showing as a menu
+// option, Tab first; Claude's: the row that is an input box) takes the page's text through its showing as a menu
 // takes a choice: once, only while it is the one the page saw, on its run;
 // its text, then Enter. One line only, never control sequences; never typed
 // into a menu, notes it doesn't say Tab takes, or a box that already holds
@@ -125,8 +125,12 @@ func TestTypedAnswerToAQuestion(t *testing.T) {
 		menu       = "Choose a format\n› 1. Compact\n  2. Detailed\nEnter to confirm · Esc to cancel"
 	)
 	var mu sync.Mutex
-	refuse := map[string]bool{} // herdr refuses the next send of these
+	refuse := map[string]bool{}  // herdr refuses the next send of these
+	var during func(text string) // while herdr takes a send
 	s, set, sent := askTestServerRefusing(t, question, func(text string) *HerdrError {
+		if during != nil {
+			during(text)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if refuse[text] {
@@ -238,6 +242,35 @@ func TestTypedAnswerToAQuestion(t *testing.T) {
 	for _, c := range []struct{ step, screen string }{{"notes typed in the terminal", notesIn}, {"notes without its Tab hint", notesNoTab}, {"notes before an option", notesFirst}} {
 		refused(c.step, now(c.screen), http.StatusConflict, "ask_text_unavailable")
 	}
+	// Claude's: the cursor to its input row, the text, Enter. Picking that row alone answers nothing.
+	q := now(askOne)
+	n := len(sent())
+	if code, _ := askAnswer(s, q.Interaction.ID, q.ID, 2); code != http.StatusBadRequest || len(sent()) != n {
+		t.Fatalf("its input row picked = %d, sent %q", code, sent()[n:])
+	}
+	at := time.Now() // each send gets time to show: an Enter right after long text would be part of it
+	if code, _ := typed(q, "都留着"); code != http.StatusOK || !slices.Equal(sent()[n:], []string{"keys:down down", "都留着", "keys:enter"}) || time.Since(at) < 3*menuEnterDelay {
+		t.Fatalf("its input row = %d after %v, sent %q", code, time.Since(at), sent()[n:])
+	}
+	refused("its input row again", q, http.StatusConflict, askSending)
+	// One that takes several answers: Down leaves the row, as Enter may untick it. Half typed, it is the same showing still.
+	n = len(sent())
+	ticks := now(askOldTicks)
+	mid := make(chan *Approval, 1)
+	during = func(text string) {
+		if text == "中号" {
+			a, _ := s.dialogOf("w1:p1", "", func() (*Approval, bool) { t.Error("its half typed screen is read"); return nil, false })
+			mid <- a
+		}
+	}
+	if code, _ := typed(ticks, "中号"); code != http.StatusOK || !slices.Equal(sent()[n:], []string{"keys:down down", "中号", "keys:down"}) {
+		t.Fatalf("its input row, several answers = %d, sent %q", code, sent()[n:])
+	}
+	during = nil
+	if a := <-mid; a == nil || a.Interaction.ID != ticks.Interaction.ID || a.Interaction.State != askSending {
+		t.Fatalf("half typed: %+v, want the same showing, on its way", a)
+	}
+	refused("its input row, typed in the terminal", now(strings.NewReplacer("❯ 1.", "  1.", "  3. Type something else", "❯ 3. 都").Replace(askOne)), http.StatusConflict, "ask_text_unavailable")
 	m := now(menu)
 	refused("a menu", m, http.StatusConflict, "ask_text_unavailable")
 	if code, _ := askAnswer(s, m.Interaction.ID, m.ID, 1); code != http.StatusOK || !slices.Equal(sent()[len(sent())-2:], []string{"keys:down", "keys:enter"}) {

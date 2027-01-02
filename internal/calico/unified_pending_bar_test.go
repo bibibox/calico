@@ -336,6 +336,22 @@ async function runSuite(label, appSrc) {
   T.renderPendingBar({ skipJump: true });
   assert.ok(getEl("#pending-list").innerHTML.includes('data-choice="0">'), label + ": approve back re-renders the answers enabled");
 
+  // An answer being typed is put back, focus and all, each time the list is drawn again.
+  const draft = { value: "中号", dataset: { draft: JSON.stringify(["w8:p1", "", "dlg-1"]) }, isConnected: false, selectionStart: 1, selectionEnd: 2 };
+  const fresh = { value: "", dataset: draft.dataset, focus() { this.on = true; }, setSelectionRange(...r) { this.range = r; } };
+  getEl("#pending-wrap").dispatch("input", { target: draft });
+  getEl("#pending-list").querySelectorAll = () => [fresh];
+  sandbox.document.activeElement = draft;
+  q[0].asking.freeform = true;
+  T.renderPendingBar({ skipJump: true });
+  assert.ok(getEl("#pending-list").innerHTML.includes('data-draft="' + draft.dataset.draft.replace(/"/g, "&quot;") + '"'), label + ": its input names its draft");
+  assert.deepEqual([fresh.value, fresh.on, fresh.range], ["中号", true, [1, 2]], label + ": the draft is back");
+  getEl("#pending-wrap").dispatch("input", { target: { value: "", dataset: draft.dataset } });
+  getEl("#pending-list").querySelectorAll = () => [];
+  sandbox.document.activeElement = null;
+  delete q[0].asking.freeform;
+  T.renderPendingBar({ skipJump: true });
+
   // A terminal approval choice goes to the Hub as (dialog id, choice index) in-place, without closing drawers or jumping;
   // the Hub checks the dialog and types the keys.
   T.setDrawers("e1", "bench-wk");

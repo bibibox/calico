@@ -167,14 +167,14 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
     activeTodo: () => [entry], todoAskPanes: () => new Set(["w"]), todoAsks: () => ({ asks: [entry] }),
     readDialog: (q, call) => ({q, blocks:[call?.note]}), askBodyHTML: (blocks) => blocks.join(""),
     api(url, opts) { assert.equal(opts.local, true); asked.push(JSON.parse(JSON.stringify(opts.body))); return new Promise((r) => { finish = r; }); },
-    setTimeout() {}, toast() {}, ASK_STATE_SAID: {}, askSending: new Map(), ASK_SEND_HOLD_MS: 4000,
+    setTimeout() {}, toast() {}, ASK_STATE_SAID: {}, askSending: new Map(), ASK_SEND_HOLD_MS: 4000, globalAskDrafts: new Map(),
   };
   const G = load(gc, ["globalPendingItems", "globalPendingKey", "canAnswerGlobal", "pendingKindOf", "paneQuestionGroup",
     "paneQuestionAnswers", "paneQuestionsReady", "renderPaneQuestions", "submitPaneQuestions", "pickPaneQuestion",
     "askShowing", "askQueueNote", "answerAsk", "answerPendingAsk", "askAnswerError", "bareId", "rowHub",
     "globalPendingContent", "globalPendingChoice", "globalPendingHeader", "globalPendingIndex",
     "globalPendingId", "orderGlobalPending", "pickGlobalPending", "unpickGlobalPending", "isIMEComposing", "isEditableActiveElement",
-    "bindGlobalPending", "hasExternalApprovalContext", "hasExplicitExternalApproval", "askOptsHTML", "stripThreadMarkdownLine"]);
+    "bindGlobalPending", "hasExternalApprovalContext", "hasExplicitExternalApproval", "askOptsHTML", "askChoiceSaid", "askTicks", "askDraftKey", "askUnsent", "stripThreadMarkdownLine"]);
   const rows = G.globalPendingItems();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].g.pane, "q");
@@ -211,6 +211,34 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   assert.doesNotMatch(writable, /data-k="enter"/);
   await G.answerPendingAsk("w", null, "", "simple", "", "typed");
   assert.deepEqual(asked[2], {pane:"w", id:"simple", text:"typed"});
+
+  // A question with an input row of its own is still a question, not a request for leave.
+  entry.ask = { id: "typed", question: "哪个？", freeform: true, choices: [{ label: "A" }, { label: "Type something else", act: "type" }] };
+  const question = G.globalPendingItems()[0];
+  assert.equal(question.type, "answer");
+  assert.match(G.globalPendingContent(question), /data-choice="0"(?![^]*data-choice)[^]*data-gp-send/);
+
+  // An answer being typed belongs to its showing; with several answers to take, to the question, whichever are ticked.
+  const ticks = (on, it, typed = "Type something else", at = "w") => G.askDraftKey(at, { interaction: { id: it }, question: "大小 " + (on ? "✔" : "") + "  Submit\n大小？",
+    choices: [{ label: (on ? "[✔]" : "[ ]") + " 大" }, { label: "[ ] " + typed }] });
+  assert.equal(ticks(false, "i1"), ticks(true, "i2"));
+  assert.notEqual(ticks(false, "i1"), ticks(true, "i2", "中号"), "one handed in is not typed again");
+  assert.notEqual(ticks(false, "i1"), ticks(false, "i1", undefined, "q"), "nor is it another session's");
+  const ran = ticks(false, "i1");
+  worker.binding = "runX";
+  assert.notEqual(ticks(false, "i1"), ran, "nor another run's");
+  worker.binding = "runW";
+  // Words typed and not sent stop it from being handed in.
+  entry.ask = { id: "t1", question: "大小？", choices: [{ label: "[✔] 大" }, { label: "[ ] Type something else", act: "type" }, { label: "Submit" }], freeform: true };
+  gc.globalAskDrafts.set(G.askDraftKey("w", entry.ask), "中号");
+  const before = asked.length;
+  assert.ok((await G.answerPendingAsk("w", 2, "", "t1", "")).error);
+  assert.equal(asked.length, before);
+  await G.answerPendingAsk("w", 0, "", "t1", "");
+  assert.deepEqual(asked.splice(before), [{ pane: "w", choice: 0, id: "t1" }], "ticking goes on");
+  gc.globalAskDrafts.clear();
+  const once = (it) => G.askDraftKey("w", { interaction: { id: it }, question: "哪个？", choices: [{ label: "A" }] });
+  assert.notEqual(once("i1"), once("i2"));
 
   const keys = ["a", "b", "c"];
   assert.equal(G.globalPendingIndex(keys, "a", 0, -1), 2);
@@ -254,6 +282,14 @@ const tx = (k, fb, p) => fb.replace(/\{(\w+)\}/g, (_, n) => p?.[n] ?? "");
   otherSession.syncGlobalPending();
   assert.equal(redraw.document.activeElement, replacement, "another call keeps the typing in place");
   assert.deepEqual(replacement.range, [1, 3, "forward"]);
+
+  // What is typed for a request shows again with it, and goes once its request has left.
+  const words = {value:"", dataset:{draft:"kept"}};
+  Object.assign(redraw, { askDraftKey:() => "kept", askShowing:() => "", globalAskDrafts:new Map([["kept", "中号"], ["left", "x"]]), renderPaneQuestions(){} });
+  queued = [{type:"answer", p:{id:"e", ask:{}}}];
+  redrawnCard.querySelector = (s) => s === ".gp-write input" ? words : null;
+  otherSession.syncGlobalPending();
+  assert.deepEqual([words.value, [...redraw.globalAskDrafts.keys()]], ["中号", ["kept"]]);
 
   // The next request takes no click for a moment. A tick left on a kept row goes, unless its answer is still on the way.
   const ticked = { disabled:false, classList:{ add(){ ticked.on = true; }, remove(){ ticked.on = false; } } };

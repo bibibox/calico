@@ -66,6 +66,7 @@
   function askShowing(ask) {
     return ask?.interaction?.id || "";
   }
+  var globalAskDrafts = new Map(); // askDraftKey -> the answer being typed, in the queue or the sheet
   // Why agent v (worker w) stands at status, as the Hub tells it: a dialog waits for "" you, "router" the main assistant,
   // or "quota", its CLI's own menu at a spent quota; an error is "quota" when that caused it.
   function stopKind(status, v, w = null) {
@@ -459,7 +460,7 @@
       : a.in_session ? `<div class="pq-opts">${open(goTo, "is-primary")}</div>`
       : a.freeform && !p.choices.length ? askOptsHTML(a, { off, more: open(goTo, "is-primary") })
         : askOptsHTML(a, { off, more: p.isRouterLogin || p.loginHint || call ? open(canViewTerminal(v) ? viewTerm : goTo) : p.choices.length ? "" : open(goTo) });
-    return `<div class="pq-row-body" data-ask-pane="${esc(p.paneId)}" data-ask-id="${esc(a?.key || a?.id || "")}" data-ask-interaction="${esc(askShowing(a))}">${body}${opts}${p.loginHint || ""}</div>`;
+    return `<div class="pq-row-body" data-ask-pane="${esc(p.paneId)}" data-ask-id="${esc(a?.key || a?.id || "")}" data-ask-interaction="${esc(askShowing(a))}">${body}${opts}${a?.freeform && !call && !a.in_session ? askFreeformHTML(a, { off, inForm: true, draft: askDraftKey(p.paneId, a) }) : ""}${p.loginHint || ""}</div>`;
   }
 
   function renderPendingBar(opts = {}) {
@@ -542,7 +543,7 @@
           p.id, p.asking?.key || p.asking?.id || "", askShowing(p.asking), p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].actionLabel,
           p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
           p.sending ? 1 : 0, p.loading ? 1 : 0,
-          p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0,
+          p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0, p.asking?.freeform ? 1 : 0,
           p.asking?.call ? { ...p.asking.call, note: askQueueNote(p.asking.call.note) } : 0,
           p.kind === "ask" && actsOf(find(p.paneId)).approve ? 1 : 0,
         ]),
@@ -573,7 +574,14 @@
           const askBodyHtml = meta.kind === "ask" ? renderPendingAskActions(p) : "";
           return `<div class="pending-item is-${meta.kind}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
         });
+        const was = document.activeElement; // an answer being typed goes on
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
+        for (const el of listEl.querySelectorAll?.(".ask-freeform-input") || []) {
+          el.value = globalAskDrafts.get(el.dataset.draft) || "";
+          if (was?.dataset?.draft !== el.dataset.draft || was.isConnected) continue;
+          el.focus({ preventScroll: true });
+          el.setSelectionRange(was.selectionStart, was.selectionEnd);
+        }
         syncPendingMorePopoverEvents();
       }
       listEl.hidden = false;
@@ -659,6 +667,8 @@
     let pick;
     if (choiceIdx !== null && choiceIdx !== undefined && choiceIdx !== "") {
       if (!ask.choices?.[Number(choiceIdx)]) return;
+      const error = askUnsent(ask, Number(choiceIdx), globalAskDrafts.get(askDraftKey(pane, ask)));
+      if (error) { toast(error, "attn"); return { error }; }
       pick = { choice: Number(choiceIdx) };
     } else if (keyName) {
       pick = { key: keyName };
@@ -704,6 +714,10 @@
     else location.hash = "#/p/" + encodeURIComponent(paneId);
   }
 
+  function sendPendingAskText(row) {
+    const text = row.querySelector(".ask-freeform-input").value.trim();
+    if (text) answerPendingAsk(row.dataset.askPane, null, "", row.dataset.askId, row.dataset.askInteraction, text);
+  }
   function pqWrapClick(ev) {
     const disAll = ev.target.closest("[data-dismiss-all]");
     if (disAll) { ev.preventDefault(); ev.stopPropagation(); dismissAllPending(); return; }
@@ -723,6 +737,7 @@
     if (dis) { ev.preventDefault(); ev.stopPropagation(); dismissPending(dis.dataset.dismiss); return; }
     const row = ev.target.closest("[data-ask-pane]");
     if (row && ev.target.closest("[data-ask-full]")) { ev.preventDefault(); ev.stopPropagation(); row.classList.toggle("is-full"); return; }
+    if (row && ev.target.closest("[data-ask-send]")) { ev.preventDefault(); ev.stopPropagation(); sendPendingAskText(row); return; }
     const askOpt = row && ev.target.closest("[data-choice], [data-k]");
     if (askOpt) { ev.preventDefault(); ev.stopPropagation(); answerPendingAsk(row.dataset.askPane, askOpt.dataset.choice ?? null, askOpt.dataset.k || "", row.dataset.askId, row.dataset.askInteraction); return; }
     if (ev.target.closest("[data-toggle-pending]")) {
@@ -749,6 +764,12 @@
     const wrap = $("#pending-wrap");
     if (!wrap) return;
     wrap.addEventListener("click", pqWrapClick);
+    wrap.addEventListener("input", (ev) => { if (ev.target.dataset.draft) globalAskDrafts.set(ev.target.dataset.draft, ev.target.value); });
+    wrap.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || !ev.target.matches(".ask-freeform-input")) return;
+      ev.preventDefault(); // never the composer's own send, which this row sits in
+      if (!isIMEComposing(ev)) sendPendingAskText(ev.target.closest("[data-ask-pane]"));
+    });
     document.addEventListener("click", (ev) => {
       if (!pendingOpen) return;
       const w = $("#pending-wrap");

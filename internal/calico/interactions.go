@@ -413,6 +413,10 @@ func (s *Server) dialogOf(pane, kind string, screen func() (*Approval, bool)) (a
 		s.showAsks(pane, askScreen, nil, true, nil)
 		return nil, true
 	}
+	if q, ok := s.typing.Load(pane); ok { // half typed, its screen reads as another question
+		cp := *q.(*Approval)
+		return &cp, true
+	}
 	shown, read := screen()
 	if !read {
 		return nil, false
@@ -548,20 +552,31 @@ type askPick struct {
 	text   string
 }
 
-// takesText: a screen's Codex question takes typed text now, and where: its
-// answer box (no options), or notes on its current option, where its hint
-// says Tab takes it ("tab to add notes") and its placeholder shows them
-// empty ("Add notes"): Tab first, so no digit picks an option. Either box
-// empty: a line "› …" there is text typed in the terminal, which an answer
-// typed from here would join.
-func takesText(a Approval) (notes, ok bool) {
+// takesText: a screen's question takes typed text now, the keys that lead to
+// where, and the key that hands it in: the row of Claude's that is an input
+// box (askType), the cursor moved there, then Enter; of one that takes several
+// answers, typing ticks it, and older versions' Enter unticks it again, so
+// Down leaves it; Codex's answer box (no options); or notes on Codex's current
+// option, where its hint says Tab takes it ("tab to add notes") and its
+// placeholder shows them empty ("Add notes"): Tab, so no digit picks an
+// option. Any of them empty: text typed there in the terminal, an answer typed
+// from here would join.
+func takesText(a Approval) (to []string, done string, ok bool) {
+	if i := slices.IndexFunc(a.Choices, func(c Choice) bool { return c.Act == askType }); i >= 0 {
+		keys := a.Choices[i].Keys // ends with the Enter that picks
+		done = "enter"
+		if strings.HasPrefix(a.Choices[i].Label, "[") {
+			done = "down"
+		}
+		return keys[:max(0, len(keys)-1)], done, a.cursors == 1
+	}
 	switch {
 	case !isFreeformApproval(a):
-		return false, false
+		return nil, "", false
 	case len(a.Choices) == 0:
-		return false, a.cursors == 0
+		return nil, "enter", a.cursors == 0
 	}
-	return true, a.cursors == 1 && tabToNotesRe.MatchString(a.Hint) && slices.ContainsFunc(strings.Split(a.Screen, "\n"), addNotesRe.MatchString)
+	return []string{"tab"}, "enter", a.cursors == 1 && tabToNotesRe.MatchString(a.Hint) && slices.ContainsFunc(strings.Split(a.Screen, "\n"), addNotesRe.MatchString)
 }
 
 var (
@@ -569,14 +584,15 @@ var (
 	addNotesRe   = regexp.MustCompile(`(?i)^\s*(?:[❯›>▸●➜→]\s*)?add\s+notes\s*$`)
 )
 
-// typeAnswer types text as the answer to pane's question (takesText), in its
-// notes when notes (Tab first), then Enter, as sendText does. Herdr refusing
-// the first send leaves nothing sent (a HerdrError); any other failure may
-// leave some of it in, or it submitted: unsure, never to be sent again.
-func (s *Server) typeAnswer(ctx context.Context, pane, text string, notes bool) error {
-	sends := []map[string]any{{"text": text}, {"keys": []string{"enter"}}}
-	if notes {
-		sends = slices.Insert(sends, 0, map[string]any{"keys": []string{"tab"}})
+// typeAnswer types text as the answer to pane's question, where the keys to
+// lead, then the key done (takesText). Herdr refusing the first send leaves
+// nothing sent (a HerdrError); any other failure may leave some of it in, or
+// it submitted: unsure, never to be sent again. It returns once the screen has
+// had time to show it handed in.
+func (s *Server) typeAnswer(ctx context.Context, pane, text string, to []string, done string) error {
+	sends := []map[string]any{{"text": text}, {"keys": []string{done}}}
+	if len(to) > 0 {
+		sends = slices.Insert(sends, 0, map[string]any{"keys": to})
 	}
 	for i, p := range sends {
 		method := "pane.send_keys"
@@ -586,7 +602,11 @@ func (s *Server) typeAnswer(ctx context.Context, pane, text string, notes bool) 
 		p["pane_id"] = pane
 		var he *HerdrError
 		switch err := s.herdr.Call(ctx, method, p, nil); {
-		case err == nil:
+		case err == nil: // Claude Code takes an Enter in one burst with long text for part of it
+			select {
+			case <-ctx.Done(): // the next send fails then
+			case <-time.After(menuEnterDelay):
+			}
 		case i == 0 && errors.As(err, &he):
 			return err
 		default:
@@ -658,7 +678,7 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 		return s.answerAgent(ctx, pane, want, a, pick, current)
 	}
 	it, bridge := *a.Interaction, a.Interaction.Source == askBridge
-	notes, typable := takesText(*a)
+	to, done, typable := takesText(*a)
 	c := Choice{Keys: []string{pick.key}}
 	switch {
 	case pick.choice != nil:
@@ -679,6 +699,9 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 	case bridge && pick.key != "esc": // a bridge's menu takes a number or Esc
 		return Choice{}, &askError{status: 400, msg: "no such choice"}
 	}
+	if c.Act == askType { // Enter there, empty, answers nothing
+		return Choice{}, &askError{status: 400, msg: "这一项要输入文字来回答"}
+	}
 	if a.Call != nil && a.Call.Cut && pick.key != "esc" && c.Act != askRefuse { // another that looks alike would pass for it
 		return Choice{}, &askError{status: 409, msg: "这条请求是从终端屏幕读到的，可能不完整，请到终端看全文再批准", extra: map[string]any{"code": "ask_cut"}}
 	}
@@ -696,7 +719,12 @@ func (s *Server) answerDialog(ctx context.Context, pane, want, seen string, pick
 	case bridge:
 		err = s.herdr.Call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": bridgeAnswer(it.pid, it.Version, cmp.Or(c.Text, pick.key))}, nil)
 	case pick.text != "": // unsure once something went: held, never sent again
-		err = s.typeAnswer(ctx, pane, pick.text, notes)
+		up := *a
+		up.Interaction = &it
+		it.State = askSending
+		s.typing.Store(pane, &up)
+		err = s.typeAnswer(ctx, pane, pick.text, to, done)
+		s.typing.Delete(pane)
 	default:
 		err = s.choose(ctx, pane, c)
 	}
@@ -787,7 +815,8 @@ func (s *Server) onRun(ctx context.Context, pane string, it Interaction) error {
 	return nil
 }
 
-// menuEnterDelay is how long a menu gets to move its cursor before Enter picks what it is on.
+// menuEnterDelay is how long a menu gets to move its cursor, or an input to
+// take its text, before the next keys.
 const menuEnterDelay = 200 * time.Millisecond
 
 // choose answers a menu in pane with one of its choices: cursor movement and

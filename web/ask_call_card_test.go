@@ -47,8 +47,8 @@ func TestAskCallCard(t *testing.T) {
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
 const ctx = { esc, tx, showRaw: false, loginAuthHintHTML: () => "", nearBottom: () => true, stick: () => {} };
 vm.createContext(ctx);
-vm.runInContext(cut("const CJK = /", "// Under the router's dialog, where the Hub says") + ["askHTML", "askBodyHTML", "toggleAskFull", "stopKindLabel", "pendingItemMeta", "pendingKindOf"].map(extractFn).join("\n")
-  + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askOptsHTML, askBodyHTML, toggleAskFull, pendingItemMeta };", ctx);
+vm.runInContext(cut("const CJK = /", "// Under the router's dialog, where the Hub says") + ["askHTML", "askTicks", "askFreeformHTML", "askBodyHTML", "toggleAskFull", "stopKindLabel", "pendingItemMeta", "pendingKindOf"].map(extractFn).join("\n")
+  + "\n;globalThis.__t = { readDialog, askChoiceSaid, askHTML, askFreeformHTML, askOptsHTML, askBodyHTML, toggleAskFull, pendingItemMeta };", ctx);
 const T = ctx.__t;
 const waits = (html) => html.match(/class="(dot[^"]*)".*?ask-wants">([^<]*)/).slice(1).join(" ");
 const cmd = { id: "d", question: "q", call: { kind: "command", detail: "ls" } };
@@ -106,8 +106,8 @@ assert.ok(html.includes('<div class="q">Pick a color?</div>') && html.includes("
 assert.deepEqual(buttons(html), ["No", "Esc 取消"]);
 
 // The to-do queue shows the same body and buttons, not the agent's reason alone.
-const env = { esc, tx, actsOf: () => ({ approve: true }), find: (pane_id) => pane_id === "local-s" ? { pane_id, backend: "codex" } : { pane_id }, askShowing: (a) => a?.interaction?.id || "", askOptsHTML: T.askOptsHTML, askBodyHTML: T.askBodyHTML, readDialog: T.readDialog };
-const Q = load(env, ["renderPendingAskActions", "askQueueNote", "canViewTerminal"]);
+const env = { esc, tx, actsOf: () => ({ approve: true }), find: (pane_id) => pane_id === "local-s" ? { pane_id, backend: "codex" } : { pane_id }, askShowing: (a) => a?.interaction?.id || "", askOptsHTML: T.askOptsHTML, askFreeformHTML: T.askFreeformHTML, askBodyHTML: T.askBodyHTML, readDialog: T.readDialog };
+const Q = load(env, ["renderPendingAskActions", "askQueueNote", "canViewTerminal", "askTicks", "askDraftKey", "askUnsent"]);
 const row = (call, more) => Q.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { id: "d1", interaction: { id: "i1" }, choices, ...(call && { call }) }, ...more });
 const opts = (h) => h.match(/<button[^>]*data-choice[\s\S]*?<\/button>/g);
 assert.deepEqual(opts(row({ kind: "command", detail: "rm" })), opts(ask({ kind: "command", detail: "rm" })), "one look");
@@ -119,6 +119,22 @@ assert.ok(opts(row({ detail: "x" }, { sending: true })).every((b) => b.includes(
 assert.ok(row({ detail: "x" }).includes("data-term"), "a legacy terminal is still reachable");
 assert.ok(!row({ detail: "x" }, { paneId: "local-s" }).includes("data-term"), "a terminal-free session opens in chat");
 assert.match(extractFn("renderPendingBar"), /p\.asking\?\.call \? \{ \.\.\.p\.asking\.call, note: askQueueNote/, "an open queue is drawn again as these change");
+
+// A choice that is an input box shows as one, in the card and the queue, never as a button; the others keep their place.
+const typing = { freeform: true, choices: [{ label: "Red" }, { label: "Type something else", act: "type", current: true }, { label: "Next" }] };
+const typeRow = (more) => Q.renderPendingAskActions({ paneId: "w1:p1", who: "x", choices: typing.choices, asking: { id: "d1", interaction: { id: "i1" }, ...typing }, ...more });
+for (const h of [ask(null, { question: "Pick?", ...typing }), typeRow()]) {
+  assert.deepEqual([...h.matchAll(/class="pq-opt([^"]*)" data-choice="(\d)"/g)].map((m) => m[1] + m[2]), [" is-primary0", "2"]);
+  assert.ok(!h.includes("Type something") && h.includes('placeholder="输入你的回答…"') && h.includes("data-ask-send"));
+}
+assert.ok(ask(null, { question: "Pick?", ...typing }).includes('data-ask-ticks=""'));
+const ticked = { question: "大小？", choices: [{ label: "[✔] 大" }, { label: "[ ] Type something else", act: "type" }, { label: "Submit" }] };
+assert.ok(ask(null, ticked).includes('data-ask-ticks="' + esc("大小？ [ ] 大 [ ] Type something else Submit") + '"'), "its card tells a tick from another question");
+// Handing it in with words typed and not sent would lose them; ticking, or a question with one answer, goes on.
+assert.deepEqual([[ticked, 2, " 中号"], [ticked, 2, " "], [ticked, 0, "中号"], [typing, 0, "中号"]].map((v) => !!Q.askUnsent(...v)), [true, false, false, false]);
+assert.match(typeRow({ sending: true }), /<input[^>]* disabled><button type="button"[^>]* disabled>/);
+assert.ok(!typeRow().includes("<form"), "the queue sits in the composer's form: one inside is dropped, and Enter would send the composer");
+assert.ok(!row({ detail: "x" }, {}).includes("ask-freeform") && !row(null).includes("ask-freeform"));
 
 // A card names all its dialog shows, where the Hub told that; dialogs alike in their last lines only are two.
 assert.match(ask({ detail: "x" }, { key: "d1/k1" }), /data-ask-id="d1&#47;k1"|data-ask-id="d1\/k1"/);
@@ -139,9 +155,9 @@ assert.deepEqual([sameDialog({ id: "a", key: "a/1" }, { id: "a", key: "a/2" }), 
   };
   // The queue's buttons answer the dialog their row is drawn for, not one that took its place.
   const now = { id: "d1", key: "d1/k1", interaction: { id: "i1" }, choices, call: { detail: "ls" } }, sent = [], said = [];
-  const P = load({ ...env, pendingOpen: true, view: "", askSending: new Map(), ASK_SEND_HOLD_MS: 1, setTimeout: () => 0,
+  const P = load({ ...env, pendingOpen: true, view: "", askSending: new Map(), ASK_SEND_HOLD_MS: 1, globalAskDrafts: new Map(), setTimeout: () => 0,
     todoAsks: () => ({ asks: [{ pane_id: "w1:p1", ask: now }] }), toast: (m) => said.push(m), askAnswerError: (e) => e.code, api: async (u, o) => { sent.push(o.body); } },
-    ["renderPendingAskActions", "askQueueNote", "canViewTerminal", "answerAsk", "answerPendingAsk", "pqWrapClick"]);
+    ["renderPendingAskActions", "askQueueNote", "canViewTerminal", "answerAsk", "answerPendingAsk", "pqWrapClick", "askTicks", "askDraftKey", "askUnsent"]);
   const drawn = P.renderPendingAskActions({ paneId: "w1:p1", who: "x", summary: why, choices, asking: { ...now } });
   const at = (k) => new RegExp("data-ask-" + k + '="([^"]*)"').exec(drawn)[1].replace(/&#47;/g, "/");
   const rowEl = { dataset: { askPane: at("pane"), askId: at("id"), askInteraction: at("interaction") }, classList: { toggle: (c) => said.push(c) } };
@@ -150,6 +166,21 @@ assert.deepEqual([sameDialog({ id: "a", key: "a/1" }, { id: "a", key: "a/2" }), 
   assert.deepEqual(JSON.parse(JSON.stringify([sent, said])), [[{ pane: "w1:p1", id: "d1/k1", interaction: "i1", choice: 2 }], []]);
   await click("[data-ask-full]", {});
   assert.deepEqual([sent.length, said.splice(0)], [1, ["is-full"]], "show all answers nothing");
+  // Words typed in its row answer it alike; none do nothing.
+  const on = {}, field = { value: "  都留着 " }, W = load({ _pqBound: false, document: { addEventListener() {} }, $: () => ({ addEventListener: (k, f) => { on[k] = f; } }),
+    answerPendingAsk: (...a) => said.push(a) }, ["bindPendingQueueEvents", "pqWrapClick", "sendPendingAskText", "isIMEComposing"]);
+  W.bindPendingQueueEvents();
+  const typedRow = { dataset: rowEl.dataset, querySelector: () => field };
+  let kept = 0;
+  const enter = (more) => on.keydown({ key: "Enter", preventDefault: () => kept++, target: { matches: () => true, closest: () => typedRow }, ...more });
+  enter({ isComposing: true });
+  assert.deepEqual([said.length, kept], [0, 1], "an Enter that picks a Chinese word sends nothing, here or in the composer");
+  enter();
+  on.click({ preventDefault() {}, stopPropagation() {}, target: { closest: (s) => s === "[data-ask-pane]" ? typedRow : s === "[data-ask-send]" ? {} : null } });
+  field.value = " ";
+  enter();
+  assert.equal(kept, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(said.splice(0))), Array(2).fill(["w1:p1", null, "", "d1/k1", "i1", "都留着"]));
   now.key = "d1/k2";
   await click("[data-choice]", { dataset: { choice: "2" } });
   assert.deepEqual([sent.length, said.length], [1, 1], "its first lines changed");

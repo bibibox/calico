@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // ---------------------------------------------------------------- locating
@@ -187,6 +188,7 @@ const (
 	askAllow  = "allow"
 	askAlways = "always" // allow, and don't ask again for what For and What say
 	askRefuse = "refuse"
+	askType   = "type" // its row is an input box: answered with text (takesText), never picked
 
 	forRule    = "rule"    // what What, a rule, matches
 	forPrefix  = "prefix"  // commands that start with What
@@ -206,7 +208,8 @@ type Approval struct {
 	Title    string   `json:"title"`
 	Question string   `json:"question"`
 	Choices  []Choice `json:"choices"`
-	// Freeform: the prompt takes typed text (POST /api/panes/{id}/text, enter).
+	// Freeform: the prompt takes typed text (POST /api/panes/{id}/text, enter),
+	// or one of its choices does (askType).
 	Freeform bool `json:"freeform,omitempty"`
 	SignIn   bool `json:"sign_in,omitempty"` // it is the CLI's own sign-in page (signInMenu)
 	// InSession: only the card in its session answers it (waitingDialog).
@@ -236,7 +239,10 @@ var (
 	pressEnterMultiKeyRe       = regexp.MustCompile(`(?i)(?:\bconfirm\b|\bselect\b|\bnavigate\b|\bcancel\b|\bnumber\b|\besc\b|\btab\b|↑|↓)`)
 	blockArtOnlyRe             = regexp.MustCompile(`^[\s.*░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝═║╭╮╰╯┌┐└┘─━│┃]+$`)
 	blockArtGlyphRe            = regexp.MustCompile(`[░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝]|(?:[.*]\s*){4,}`)
-	questionTitleRe            = regexp.MustCompile(`^\s*Ask · \S`)
+	questionTitleRe            = regexp.MustCompile(`^\s*Ask(?: · \S|\s{2,}\S.*\sSubmit\s*$)`) // one question; more, as tabs
+	typeRowRe                  = regexp.MustCompile(`^(?:\[ \] )?Type something(?: else|\.)?$`)
+	checkRowRe                 = regexp.MustCompile(`^\s*(?:❯\s*)?(\d)\. \[[ ✔]\] `)
+	checkDoneRe                = regexp.MustCompile(`^(\s*)(❯?)(\s+)(Next|Submit)\s*$`)
 	idleBelowRe                = regexp.MustCompile(`(?i)^\s*[❯›>]\s*$`)
 	frameRe                    = regexp.MustCompile(`^[\s│┃|╭╮╰╯─━═▔┌┐└┘╌┄┈]*$`)
 	ruleRe                     = regexp.MustCompile(`[─━═▔]{12,}`) // ▔ tops Claude Code's own panels
@@ -552,6 +558,29 @@ func parseDialog(screen string) Approval {
 		}
 	}
 
+	// Claude's question with several answers ends its numbered rows with an
+	// unnumbered one that hands them in: the next number, so one menu whichever
+	// row the cursor is on. Older versions number one more below it ("4. Chat
+	// about this"), which moves up by one.
+	for i, n := 0, byte(0); i < len(lines); i++ {
+		if m := checkRowRe.FindStringSubmatch(lines[i]); m != nil {
+			n = m[1][0]
+			continue
+		}
+		m := checkDoneRe.FindStringSubmatch(lines[i])
+		if m == nil || n == 0 || n > '7' {
+			continue
+		}
+		lines[i] = m[1] + m[2] + " " + string(n+1) + ". " + m[4]
+		for j := i + 1; j < min(i+4, len(lines)); j++ {
+			if at := numberedRe.FindStringSubmatchIndex(lines[j]); at != nil && lines[j][at[4]] == n+1 {
+				lines[j] = lines[j][:at[4]] + string(n+2) + lines[j][at[5]:]
+				break
+			}
+		}
+		n = 0
+	}
+
 	// Find the menu block: the last run of numbered or cursor-style options.
 	// Skip Codex's freeform/notes placeholder lines ("› Add notes",
 	// "› Type your answer (optional)", etc.) so they don't hijack `end` as a
@@ -756,6 +785,14 @@ func parseDialog(screen string) Approval {
 		}
 	}
 
+	from := max(0, start-18) // the dialog's top, at a rule or about here
+	for _, r := range rules {
+		if r.idx <= start {
+			from = r.idx
+		}
+	}
+	question := slices.ContainsFunc(lines[from:start], func(l string) bool { return approvalTabLineRe.MatchString(l) || questionTitleRe.MatchString(l) })
+
 	cur := -1
 	opts := lines[start : end+1]
 	for i, l := range opts {
@@ -771,14 +808,28 @@ func parseDialog(screen string) Approval {
 					// The terminal wraps a line only when the next word does
 					// not fit; a line that would have fit explains the option.
 					c, t := &a.Choices[n-1], strings.TrimSpace(l)
-					above := strings.TrimRight(opts[i-1], " ")
+					above, next, gap, room := strings.TrimRight(opts[i-1], " "), strings.Fields(t)[0], " ", width
+					if question { // its box ends two columns early, and Chinese wraps at any character, with no space there
+						room -= 2
+						wide := func(r rune) bool { return cells(string(r)) == 2 }
+						last, _ := utf8.DecodeLastRuneInString(above)
+						_, size := utf8.DecodeRuneInString(next)
+						switch at := strings.IndexFunc(next, wide); {
+						case at > 0:
+							next = next[:at]
+						case at == 0 && wide(last):
+							next, gap = next[:size], ""
+						case at == 0:
+							next = next[:size]
+						}
+					}
 					switch {
 					case c.Desc != "":
-						c.Desc += " " + t
-					case wrapped(l) && cells(above)+1+cells(strings.Fields(t)[0]) <= width:
+						c.Desc += gap + t
+					case wrapped(l) && cells(above)+len(gap)+cells(next) <= room:
 						c.Desc = t
 					default:
-						c.Label += " " + t
+						c.Label += gap + t
 					}
 				}
 				continue
@@ -857,13 +908,13 @@ func parseDialog(screen string) Approval {
 		a.Freeform = false
 	}
 	a.Question = dialogQuestion(lines, rules, start, true)
-	from := max(0, start-18) // the dialog's top, at a rule or about here
-	for _, r := range rules {
-		if r.idx <= start {
-			from = r.idx
+	a.question = question
+	for i := len(a.Choices) - 1; question && i >= 0; i-- { // text typed there takes its place, so this is the row empty
+		if typeRowRe.MatchString(a.Choices[i].Label) {
+			a.Choices[i].Act, a.Freeform = askType, true
+			break
 		}
 	}
-	a.question = slices.ContainsFunc(lines[from:start], func(l string) bool { return approvalTabLineRe.MatchString(l) || questionTitleRe.MatchString(l) })
 	a.SignIn = signInMenu(&a)
 	if numbered && len(a.Choices) > 0 {
 		a.Call = screenCall(screen, a.Choices[0].Label)

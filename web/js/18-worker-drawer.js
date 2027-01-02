@@ -3442,6 +3442,8 @@
       const id = ask?.dataset.askId, it = ask?.dataset.askInteraction || "";
       let p;
       if (b.dataset.choice != null) {
+        const unsent = askUnsent(__S.wdLastLive?.approval, +b.dataset.choice, ask?.querySelector(".ask-freeform-input")?.value);
+        if (unsent) { toast(unsent, "attn"); return; }
         p = answerLiveChoice(__S.wdPaneId, __S.wdLastLive?.approval, +b.dataset.choice, (kind, body) => sendToTargetPane(wdCmd(), kind, body), id, it);
         if (!p) return;
       } else if (b.dataset.k) {

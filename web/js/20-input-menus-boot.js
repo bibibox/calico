@@ -4795,7 +4795,7 @@
   function buildAppWorkerHost() {
     return {
       fn: {
-        $, actsOf, agentLabelOf, allKnownEntries, anchorPopover, answerLiveChoice, answerLiveKey, api, applyCalicoPos,
+        $, actsOf, agentLabelOf, allKnownEntries, anchorPopover, answerLiveChoice, answerLiveKey, api, askUnsent, applyCalicoPos,
         applyDrawerReturnOnOpen, archiveForWorker, armThreadBottomPin, askHTML, askSettled, asSent,
         beginCalicoLayoutLock, bindComposer, bindDrawerSheetDrag, bindTermScrollUX, bindTermUX,
         bindThreadScrollPinAbort, blockedWorkerLabel, cancelBriefAutoCollapse, cancelChatDraw,

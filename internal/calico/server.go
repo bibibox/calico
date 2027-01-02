@@ -90,6 +90,7 @@ type Server struct {
 	commands commandLocks // the page's session commands, one at a time per session (session_command.go)
 	ops      opStore      // their operations, run once each (session_command_op.go)
 	asks     askLedger    // each request to the human as shown, and what came of it (interactions.go)
+	typing   sync.Map     // pane → the question (*Approval) an answer is being typed into, as it was before (answerDialog)
 	desk     askDesk      // the requests for leave agents hold open to Calico (agent_asks.go)
 	waits    codexWaits   // the questions Codex turns wait on (codex_questions.go)
 	tasks    taskDesk     // the tasks sessions proposed for sessions of their own (session_tasks.go)

@@ -7,7 +7,7 @@
       const kind = pendingKindOf(p);
       const call = a?.call && { ...a.call, note: askQueueNote(a.call.note) };
       const entry = kind === "opt" && findChatEntryById(p.id);
-      const approval = kind === "ask" ? call || a?.choices?.some((c) => c.act)
+      const approval = kind === "ask" ? call || a?.choices?.some((c) => c.act && c.act !== "type")
         : entry && hasExternalApprovalContext(entry, allKnownEntries());
       const type = approval ? "approve" : kind === "check" ? "check" : "answer";
       return { p, v, pane, kind, type, call };
@@ -84,7 +84,7 @@
       if (a.freeform !== true) return text + options;
       const ph = a.call ? tx("calico.askRefusePlaceholder", "不同意？写下理由，它会按你说的继续…") : tx("calico.askAnswerPlaceholder", "输入你的回答…");
       const dis = sending ? " disabled" : "";
-      return text + options + `<div class="gp-write"><input class="q-other" autocomplete="off" placeholder="${esc(ph)}" aria-label="${esc(ph)}"${dis}><button type="button" class="pq-opt" data-gp-send${dis}>${esc(tx("calico.askSend", "发送"))}</button></div>`;
+      return text + options + `<div class="gp-write"><input class="q-other" data-draft="${esc(askDraftKey(pane, a))}" autocomplete="off" placeholder="${esc(ph)}" aria-label="${esc(ph)}"${dis}><button type="button" class="pq-opt" data-gp-send${dis}>${esc(tx("calico.askSend", "发送"))}</button></div>`;
     }
     // The Hub supplies a short plain summary. The report can be many pages
     // long, so keep it below the choices and convert it only on expansion,
@@ -125,7 +125,6 @@
   let globalPendingHold = 0, globalPendingDone = false;
   // The answers given here to requests still in the queue: key -> its button ("" for words).
   const globalPendingPicks = new Map();
-  const globalAskDrafts = new Map();
   // Follow the current request through reorders. When it leaves, take its
   // successor (or the previous page if it was last).
   function globalPendingIndex(keys, open, page, step) {
@@ -171,7 +170,8 @@
     if (!dlg.open && !globalAskDrafts.size) return;
     if (dlg.open) orderGlobalPending(items);
     const keys = items.map(globalPendingKey);
-    for (const kept of [globalAskDrafts, globalPendingPicks]) for (const key of kept.keys()) if (!keys.includes(key)) kept.delete(key);
+    const drafts = items.map(({ p, pane }) => p?.ask && askDraftKey(pane, p.ask));
+    for (const [kept, on] of [[globalAskDrafts, drafts], [globalPendingPicks, keys]]) for (const key of kept.keys()) if (!on.includes(key)) kept.delete(key);
     if (!dlg.open) return;
     const list = $("#gp-list"), context = $("#gp-context");
     $("#gp-nav").hidden = n < 2;
@@ -214,7 +214,7 @@
       row.animate([{ opacity: 0, transform: `translateX(${step < 0 ? -10 : 10}px)` }, {}], t);
     }
     const input = row.querySelector(".gp-write input");
-    if (input && !input.value) input.value = globalAskDrafts.get(globalPendingOpen) || "";
+    if (input && !input.value) input.value = globalAskDrafts.get(input.dataset.draft) || "";
     // A new call in the same pane redraws the question count and its input.
     if (editing && active !== document.activeElement) {
       const field = input || row.querySelector(`.q-other[data-q="${active.dataset.q}"]`);
@@ -316,7 +316,7 @@
     });
     list.addEventListener("input", (e) => {
       const el = e.target, box = el.closest(".q-card");
-      if (!box) { globalAskDrafts.set(globalPendingOpen, el.value); return; }
+      if (!box) { globalAskDrafts.set(el.dataset.draft, el.value); return; }
       const g = globalPendingItems().find((item) => globalPendingKey(item) === globalPendingOpen)?.g;
       if (g && g.key === box._key) writePaneQuestion(g, +el.dataset.q, el.value, box);
     });
@@ -352,7 +352,7 @@
         if (text) globalPendingPicks.set(key, "");
         else if (!b.matches("[data-gp-send]")) pickGlobalPending(key, b);
         const r = await answerPendingAsk(pane, b.dataset.choice ?? null, b.dataset.k || "", p.ask.key || p.ask.id, askShowing(p.ask), text);
-        if (r?.ok) globalAskDrafts.delete(key);
+        if (r?.ok && text) globalAskDrafts.delete(askDraftKey(pane, p.ask));
         if (!r || r.error && r.code !== "unconfirmed") unpickGlobalPending(key, b); // unconfirmed: sent, its terminal has yet to show it
         if (r?.error && globalPendingOpen === key) setText(status, r.error);
       } else if (b.matches("[data-gp-check]")) {

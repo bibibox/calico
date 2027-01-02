@@ -59,7 +59,7 @@ func TestLiveAskFold(t *testing.T) {
 	}
 	script := askFoldPrelude + `
 // 1. The head carries the question and the fold beside View terminal; Esc stays in the keys row.
-const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askBodyHTML", "askOptsHTML", "askChoiceSaid", "askWants", "stopKindLabel"]);
+const A = load({ esc, tx, showRaw: false, readDialog: (q) => ({ q, blocks: [] }), loginAuthHintHTML: () => "" }, ["askHTML", "askTicks", "askBodyHTML", "askOptsHTML", "askChoiceSaid", "askWants", "stopKindLabel"]);
 const html = A.askHTML({ id: "d1", interaction: { id: "i1" }, question: "Allow edit?", screen: "Allow edit?", choices: [{ text: "1", label: "Yes" }] }, "claude");
 const head = html.slice(html.indexOf('class="ask-head"'), html.indexOf('class="ask-q"'));
 assert.match(head, /<span class="ask-sum">Allow edit\?<\/span>/);
@@ -172,6 +172,20 @@ assert.ok(!live.classList.contains("is-full"), "till another request");
   assert.equal(text.scrollTop, 30);
   F.patchAskCardInPlace(c, card("d3", "i2", "Go?", 0, "why not"));
   assert.deepEqual([c.querySelector(".ctx"), text.scrollTop], [text, 0]);
+}
+{
+  // An answer ticked is another showing of its question: what is being typed stays, unless it is on its way.
+  const t = card("d4", "i1", "Which?"), was = t.querySelector(".ask-freeform-input");
+  const next = (it, ticks) => { const n = card("d" + it, it, "Which?"); n.setAttribute("data-ask-ticks", ticks); return n; };
+  F.patchAskCardInPlace(t, next("i2", "Which? [ ] a"));
+  const typed = t.querySelector(".ask-freeform-input");
+  assert.notEqual(typed, was);
+  typed.value = "typed";
+  F.patchAskCardInPlace(t, next("i3", "Which? [ ] a"));
+  assert.deepEqual([t.querySelector(".ask-freeform-input") === typed, typed.value], [true, "typed"]);
+  typed.disabled = true;
+  F.patchAskCardInPlace(t, next("i4", "Which? [ ] a"));
+  assert.notEqual(t.querySelector(".ask-freeform-input"), typed);
 }
 // An older node's card names no dialog: its words and digits as they read tell one request from the next; its
 // cursor moving or its spacing is the same one.

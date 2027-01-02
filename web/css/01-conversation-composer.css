@@ -3385,10 +3385,13 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   background: var(--bg); transition: background-color .12s ease;
 }
 .ask-freeform:focus-within { background: var(--bg-2); }
+.pq-row-body > .ask-freeform { padding: 2px 4px 2px 10px; border: 1px solid var(--line-2); border-radius: 10px; }
+.pq-row-body > .ask-freeform:focus-within { border-color: var(--fg-2); }
 .ask-freeform-input {
   flex: 1 1 auto; min-width: 0; border: 0; outline: 0; padding: 6px 0;
   background: transparent; color: var(--fg); font: 400 13px/1.45 var(--sans);
 }
+.ask-freeform-input:focus { box-shadow: none; } /* its row shows it */
 .ask-freeform-input::placeholder { color: var(--fg-3); }
 .ask-freeform-input:disabled { opacity: .6; }
 .ask-freeform-send {

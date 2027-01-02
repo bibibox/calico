@@ -229,6 +229,111 @@ func TestAskBox(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.355's question boxes, as its screen showed them: one
+// question, with Chinese wrapped by width; one of several, as tabs; one that
+// takes several answers, ending in a row without a number.
+const (
+	askOne = `───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 动效减法
+
+  这一波减掉哪些？
+  ❯ 1. 减三个 (Recommended)
+       去掉文字流光、展开后的节点呼吸、计划条的爪印按压；主对话工作中那一行的同款流光一并去掉。留下猫眼、当前步骤的转
+       圈、页头转圈、三个点，并把两处转圈的周期统一。
+    2. 这一波不动动效
+       只收三处聚焦环的位置问题，动效以后再说。
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel`
+	askTabs = `───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  颜色 ✔   大小   Submit
+
+  大小？
+  ❯ 1. [✔] 大
+           L
+    2. [ ] 小
+           S
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel`
+	// Claude Code 2.1.337's.
+	askOldTicks = `────────────────────────────────────────────────────────────────────────────────
+←  ☐ 大小  ✔ Submit  →
+
+大小？
+
+❯ 1. [ ] 大
+         L
+  2. [ ] 小
+         S
+  3. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel`
+)
+
+// The row of a question box that is an input box takes text, not a pick,
+// while it is empty; the row that hands several answers in is a choice
+// wherever the cursor is.
+func TestAskBoxInputRow(t *testing.T) {
+	t.Parallel()
+	moved := strings.NewReplacer("❯ 1.", "  1.")
+	for name, c := range map[string]struct {
+		screen string
+		rows   string // label=keys, the input row's in brackets
+		to     string // takesText's keys, then the one that hands it in; "-" for none taken
+	}{
+		"before 2.1.355": {askBox, "Red=enter|Blue=down enter|Green=down down enter|<Type something.>|Chat about this=down down down down enter", "down down down+enter"},
+		"one":            {askOne, "减三个 (Recommended)=enter|这一波不动动效=down enter|<Type something else>", "down down+enter"},
+		"on the row":     {strings.Replace(moved.Replace(askOne), "  3. Type", "❯ 3. Type", 1), "减三个 (Recommended)=up up enter|这一波不动动效=up enter|<Type something else>", "+enter"},
+		"typed there":    {strings.Replace(moved.Replace(askOne), "  3. Type something else", "❯ 3. 都留着", 1), "减三个 (Recommended)=up up enter|这一波不动动效=up enter|都留着=enter", "-"},
+		"several":        {askTabs, "[✔] 大=enter|[ ] 小=down enter|<[ ] Type something else>|Next=down down down enter", "down down+down"},
+		"on Next":        {strings.Replace(moved.Replace(askTabs), "     Next", "❯    Next", 1), "[✔] 大=up up up enter|[ ] 小=up up enter|<[ ] Type something else>|Next=enter", "up+down"},
+		"several, old":   {askOldTicks, "[ ] 大=enter|[ ] 小=down enter|<[ ] Type something>|Submit=down down down enter|Chat about this=down down down down enter", "down down+down"},
+		"old, on Submit": {strings.Replace(moved.Replace(askOldTicks), "     Submit", "❯    Submit", 1), "[ ] 大=up up up enter|[ ] 小=up up enter|<[ ] Type something>|Submit=enter|Chat about this=down enter", "up+down"},
+		"a menu alike":   {"Pick one\n❯ 1. Compact\n  2. Type something else\n\nEnter to confirm · Esc to cancel", "Compact=enter|Type something else=down enter", "-"},
+	} {
+		a, asks := screenAsk(c.screen)
+		var rows []string
+		for _, ch := range a.Choices {
+			row := ch.Label + "=" + strings.Join(ch.Keys, " ")
+			if ch.Act == askType {
+				row = "<" + ch.Label + ">"
+			}
+			rows = append(rows, row)
+		}
+		keys, done, ok := takesText(a)
+		to := "-"
+		if ok {
+			to = strings.Join(keys, " ") + "+" + done
+		}
+		if got := strings.Join(rows, "|"); !asks || got != c.rows || to != c.to || a.Freeform != ok {
+			t.Errorf("%s: asks %v, rows %q, text after %q, freeform %v; want %q, %q", name, asks, got, to, a.Freeform, c.rows, c.to)
+		}
+	}
+	a, _ := screenAsk(askOne)
+	if want := "去掉文字流光、展开后的节点呼吸、计划条的爪印按压；主对话工作中那一行的同款流光一并去掉。留下猫眼、当前步骤的转圈、页头转圈、三个点，并把两处转圈的周期统一。"; a.Choices[0].Desc != want || !questionDialog(&a) {
+		t.Errorf("its first option's description = %q, a question %v", a.Choices[0].Desc, questionDialog(&a))
+	}
+	// A Chinese title longer than its line goes on, two columns before the terminal's edge; words that would have fit explain it.
+	for _, c := range []struct{ rows, label, desc string }{
+		{"  ❯ 1. 先把这一波要减的动效全部都停掉，观察上两天之后再定\n       要不要继续往下减\n       只收三处聚焦环", "先把这一波要减的动效全部都停掉，观察上两天之后再定要不要继续往下减", "只收三处聚焦环"},
+		{"  ❯ 1. 都减\n       API文档说明，这一行写得很长很长很长很长很长很长很长", "都减", "API文档说明，这一行写得很长很长很长很长很长很长很长"},
+	} {
+		a, _ := screenAsk(strings.Repeat("─", 60) + "\n  Ask · 动效\n\n  减吗？\n" + c.rows + "\n    2. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel")
+		if len(a.Choices) != 2 || a.Choices[0].Label != c.label || a.Choices[0].Desc != c.desc {
+			t.Errorf("wrapped: %+v, want %q, %q", a.Choices, c.label, c.desc)
+		}
+	}
+	on, _ := screenAsk(strings.Replace(moved.Replace(askTabs), "     Next", "❯    Next", 1))
+	if b, _ := screenAsk(askTabs); b.ID != on.ID || !questionDialog(&b) {
+		t.Errorf("the cursor on Next makes it another dialog: %s, %s; a question %v", b.ID, on.ID, questionDialog(&b))
+	}
+}
+
 func TestCodexFolderAccessApproval(t *testing.T) {
 	t.Parallel()
 	codexFolder := "Folder access\n  /Users/u/agent-workspace/calico\n  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Back to Agent Command Center\n  enter continue · esc back"
