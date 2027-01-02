@@ -512,6 +512,32 @@ func TestCSSPhoneMessageActions(t *testing.T) {
 	})
 }
 
+// No frosted glass: what shows over something else has a background that reads by itself.
+func TestCSSNoBackdropBlur(t *testing.T) {
+	t.Parallel()
+	value := regexp.MustCompile(`(?i)backdrop-filter\s*:\s*([^;}]*)`)
+	var files []string
+	for _, pattern := range []string{"*.css", "css/*.css"} {
+		found, err := fs.Glob(rawFS, pattern)
+		if err != nil || len(found) == 0 {
+			t.Fatalf("no web/%s (%v)", pattern, err)
+		}
+		files = append(files, found...)
+	}
+	for _, file := range files {
+		raw, err := fs.ReadFile(rawFS, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := stripCSSComments(string(raw))
+		for _, m := range value.FindAllStringSubmatchIndex(src, -1) {
+			if val := strings.TrimSpace(src[m[2]:m[3]]); val != "none" {
+				t.Errorf("%s:%d: backdrop-filter: %s", file, 1+strings.Count(src[:m[0]], "\n"), val)
+			}
+		}
+	}
+}
+
 func TestCSSStaticGuardsCatchRegressions(t *testing.T) {
 	t.Parallel()
 

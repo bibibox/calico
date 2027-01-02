@@ -46,7 +46,7 @@ assert.ok(
   mobileRespBlock.includes(".login { background: var(--bg); }")
     && mobileRespBlock.includes(".side { border-right: 0; background: var(--bg); z-index: 2; content-visibility: visible; }")
     && mobileRespBlock.includes("body.show-main .side { z-index: 0; content-visibility: hidden; pointer-events: none; }")
-    && mobileRespBlock.includes(".rv-head { background: var(--bg); }"),
+    && /\n\.rv-head\s*\{[^}]*background:\s*var\(--bg\);/.test(cssSrc),
   "mobile <=760px eliminates --bg-2 top-edge pollution from .side/.login and locks all top surfaces to var(--bg)",
 );
 

@@ -78,9 +78,8 @@ const appSrc = bundle.readWebAppJS();
   assert.ok(src.includes(".wd-more-pop[popover]::backdrop { display: none; }"), name + " #wd-more-menu must hide ::backdrop to avoid per-frame backdrop recalc");
   assert.ok(src.includes(".workerpane:not(.is-sheet-opening):not(.is-dragging):not(.is-closing) .wd-more-btn { anchor-name: --wd-more-anchor; }"), name + " anchor-name must be gated while worker sheet is moving");
 
-  // 1g) Mobile notebook flattens .np-fold grids & kills remaining mobile backdrop-filter
+  // 1g) Mobile notebook flattens .np-fold grids
   assert.ok(src.includes(".notepane .np-fold,\n  .notepane.is-expanded .np-fold { display: block;"), name + " mobile/tablet notebook must flatten .np-fold to display: block");
-  assert.ok(src.includes(".rv-head { backdrop-filter: none; -webkit-backdrop-filter: none; }"), name + " mobile must disable backdrop-filter on .rv-head");
 
   // 1h) Bounded #super-thread sliding window must NEVER apply content-visibility: auto
   // (avoids intrinsic-size collapse/jitter during search jumps while retaining contain: layout style
