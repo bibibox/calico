@@ -328,6 +328,11 @@ func TestAskBoxInputRow(t *testing.T) {
 			t.Errorf("wrapped: %+v, want %q, %q", a.Choices, c.label, c.desc)
 		}
 	}
+	// The bar left of a question longer than a line is none of its words; one of its own stays.
+	long := strings.Replace(askOne, "  这一波减掉哪些？", "  │ 同屏有 7 种循环动效（猫眼、转圈、\n  │ 爪印）。\n  │\n  │ │ a │ b │\n  │ 这一波减掉哪些？", 1)
+	if a, _ := screenAsk(long); a.Question != "  Ask · 动效减法\n\n  同屏有 7 种循环动效（猫眼、转圈、\n  爪印）。\n\n  │ a │ b\n  这一波减掉哪些？" || len(a.Choices) != 3 {
+		t.Errorf("a long question = %q, %d choices", a.Question, len(a.Choices))
+	}
 	on, _ := screenAsk(strings.Replace(moved.Replace(askTabs), "     Next", "❯    Next", 1))
 	if b, _ := screenAsk(askTabs); b.ID != on.ID || !questionDialog(&b) {
 		t.Errorf("the cursor on Next makes it another dialog: %s, %s; a question %v", b.ID, on.ID, questionDialog(&b))

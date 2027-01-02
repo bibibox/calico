@@ -240,6 +240,7 @@ var (
 	blockArtOnlyRe             = regexp.MustCompile(`^[\s.*░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝═║╭╮╰╯┌┐└┘─━│┃]+$`)
 	blockArtGlyphRe            = regexp.MustCompile(`[░▒▓█▀▄\x{2580}-\x{259F}╔╗╚╝]|(?:[.*]\s*){4,}`)
 	questionTitleRe            = regexp.MustCompile(`^\s*Ask(?: · \S|\s{2,}\S.*\sSubmit\s*$)`) // one question; more, as tabs
+	questionBarRe              = regexp.MustCompile(`(?m)^( *)│(?: |$)`)                       // Claude draws one left of a question longer than a line
 	typeRowRe                  = regexp.MustCompile(`^(?:\[ \] )?Type something(?: else|\.)?$`)
 	checkRowRe                 = regexp.MustCompile(`^\s*(?:❯\s*)?(\d)\. \[[ ✔]\] `)
 	checkDoneRe                = regexp.MustCompile(`^(\s*)(❯?)(\s+)(Next|Submit)\s*$`)
@@ -908,7 +909,9 @@ func parseDialog(screen string) Approval {
 		a.Freeform = false
 	}
 	a.Question = dialogQuestion(lines, rules, start, true)
-	a.question = question
+	if a.question = question; question {
+		a.Question = questionBarRe.ReplaceAllString(a.Question, "$1")
+	}
 	for i := len(a.Choices) - 1; question && i >= 0; i-- { // text typed there takes its place, so this is the row empty
 		if typeRowRe.MatchString(a.Choices[i].Label) {
 			a.Choices[i].Act, a.Freeform = askType, true
