@@ -233,7 +233,7 @@
 .proj-ttl h1 { margin: 0; font-size: 29px; line-height: 41px; font-weight: 650; letter-spacing: -.035em; }
 .proj-art { width: 113px; height: 36px; min-width: 0; object-fit: contain; object-position: left center; }
 .proj-sub { margin: 4px 0 0; font-size: 13.5px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.proj-head > .btn { flex: none; font-size: 13px; height: 34px; padding-inline: 13px; border-radius: 10px; }
+.proj-head > .btn { flex: none; font-size: 13px; height: 34px; padding-inline: 13px; }
 
 .proj-columns {
   display: flex; align-items: center; justify-content: space-between; margin-top: 27px; padding: 0 var(--proj-edit) 11px 0;
@@ -397,7 +397,7 @@
 .proj-home .lineup .proj-ico { flex: none; }
 .proj-home h1 { margin: 0; font-size: 23px; line-height: 36px; font-weight: 625; letter-spacing: -.55px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .proj-home .actions { flex: none; display: flex; align-items: center; gap: 8px; }
-.proj-home .actions > .btn { height: 32px; padding: 0 11px; border-radius: 9px; font-size: 13px; font-weight: 500; }
+.proj-home .actions > .btn { height: 32px; padding: 0 11px; font-size: 13px; font-weight: 500; }
 .proj-home .actions > .btn.primary { font-weight: 550; }
 .proj-home .actions > .btn:not(.primary) { background: transparent; border-color: var(--line); box-shadow: none; color: var(--fg-2); }
 .proj-home .actions > .btn:not(.primary):hover { background: var(--bg-2); }
