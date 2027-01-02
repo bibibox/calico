@@ -4371,6 +4371,8 @@ a.cite-pill .cite-pending-dot {
   outline-offset: 2px;
   border-radius: 999px;
 }
+/* These two clip what leaves their lines, a ring around the pill too: drawn inside it. */
+:is(.ev-text, .tm-row-text) a.cite-pill:focus-visible { outline-offset: -2px; }
 a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 :is(.msg, .mem-body, .fv-md, .rv-md, .ev-text, .tm-row-text) a.cite-pill:active {
   background: color-mix(in srgb, var(--fg) 13%, transparent);

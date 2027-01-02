@@ -468,9 +468,11 @@
 .pa-tabs > button:hover { color: var(--fg); }
 .pa-tabs > button[aria-pressed="true"] { color: var(--fg); font-weight: 600; }
 .pa-line { position: absolute; inset: auto 0 -2px; height: 2px; border-radius: 4px; background: currentColor; transform-origin: left; pointer-events: none; }
-.pa-tabs > button:focus-visible, .pa-filter > button:focus-visible, .pa-item:focus-visible, .pa-follow li > button:focus-visible, .pa-shlink:focus-visible {
+.pa-tabs > button:focus-visible, .pa-filter > button:focus-visible, .pa-item:focus-visible, .pa-follow li > button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: -2px;
 }
+/* Words with no padding around them: a ring drawn inside would cover their ends. */
+.pa-shlink:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent); outline-offset: 2px; border-radius: 3px; }
 .pa-note { margin: 0; padding: 6px 0; font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere; }
 .pa-note .btn { margin-left: 8px; }
 #proj-commit .pa-note { padding: 36px 0; text-align: center; }
